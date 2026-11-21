@@ -77,27 +77,24 @@ func (g generations) take(project string) (*pathlock.Lock, error) {
 
 // bump honours a vet's bump lines: each live project's counter made greater than the line's
 // number, under that project's mutex, a line for a project no live user's (door.LiveUsersOf,
-// read now) skipped, its directory never made. It says whether it honoured one, of a live
-// project's, whatever its counter was.
-func (g generations) bump(bumps []vetBump) (bool, error) {
+// read now) skipped, its directory never made.
+func (g generations) bump(bumps []vetBump) error {
 	if len(bumps) == 0 || g.doorDir == "" {
-		return false, nil
+		return nil
 	}
 	live, err := liveProjects(door.LiveUsersOf(g.doorDir))
 	if err != nil {
-		return false, fmt.Errorf("the live project users' list: %w", err)
+		return fmt.Errorf("the live project users' list: %w", err)
 	}
-	asked := false
 	for _, b := range bumps {
 		if !live[b.project] {
 			continue
 		}
-		asked = true
 		if err := g.raise(b.project, b.n); err != nil {
-			return asked, err
+			return err
 		}
 	}
-	return asked, nil
+	return nil
 }
 
 // raise makes project's counter greater than n, under its mutex: n+1 when it is not already.

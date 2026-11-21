@@ -28,16 +28,18 @@ func vetSide(t *testing.T, said *bytes.Buffer) *doorSide {
 
 // A vet's exit says its verdict: 0 allows; 1 is the project's refusal, exit 2, which the door
 // ends with a line of its own built from the vet's prefix, its count when the vet printed a
-// problems line, saying that nothing started, or at a judge that nothing would; 2, any other
-// status and a vet that does not start are the admin's, said by W0011 for the project user to
-// pass on, exit doorForNow, of the moment for the project. Its stdout holds only whole lines of
-// its own forms, at most one problems line, within what the door reads: anything else is a
-// broken vet, the admin's.
+// problems line, saying that nothing started, or at a judge that nothing would; 3 is a refusal
+// for now, exit doorForNow, the door's line saying to try again; 2, any other status and a vet
+// that does not start are the admin's, said by W0011 for the project user to pass on, exit
+// doorForNow, of the moment for the project. Its stdout holds only whole lines of its own
+// forms, at most one problems line, within what the door reads: anything else is a broken vet,
+// the admin's, never run again even when it asked to be.
 func TestDoorVetVerdicts(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	refusal := "devopsy: error: refused by this server's check of the project's vetted.* labels"
 	failed := "devopsy: error: " + report.VetFailed.Msg() + "\ndevopsy: | " + report.VetFailed.ForAdmin() + "\n"
+	forNow := "devopsy: error: refused for now by this server's check of the project's vetted.* labels"
 	for name, c := range map[string]struct {
 		script string // the vet's, after reading stdin; "" for none there
 		code   int
@@ -48,11 +50,13 @@ func TestDoorVetVerdicts(t *testing.T) {
 		"the project's":         {"echo 'bad label' >&2; exit 1", 2, refusal + ", for what it says above, so nothing started\n"},
 		"the project's, counts": {"echo 'problems 2'; exit 1", 2, refusal + ": 2 problems, above, so nothing started\n"},
 		"the project's, one":    {"echo 'problems 1'; exit 1", 2, refusal + ": 1 problem, above, so nothing started\n"},
+		"for now":               {"echo 'blog still starts' >&2; exit 3", doorForNow, forNow + ", so nothing started: try again\n"},
 		"the admin's":           {"echo 'no jq' >&2; exit 2", doorForNow, failed},
-		"another status":        {"exit 3", doorForNow, failed},
+		"another status":        {"exit 4", doorForNow, failed},
 		"killed by a signal":    {"kill -9 $$", doorForNow, failed},
 		"not there":             {"", doorForNow, failed},
 		"another line":          {"echo hello; exit 0", doorForNow, failed},
+		"again, another line":   {"echo again; echo hello; exit 0", doorForNow, failed},
 		"a part of a line":      {"printf 'problems 2'; exit 1", doorForNow, failed},
 		"two counts":            {"echo 'problems 1'; echo 'problems 1'; exit 1", doorForNow, failed},
 		"a count of no form":    {"echo 'problems 02'; exit 1", doorForNow, failed},
@@ -68,25 +72,81 @@ func TestDoorVetVerdicts(t *testing.T) {
 			t.Errorf("%s: exit %d, said:\n%s\nwant exit %d, said:\n%s", name, code, said.String(), c.code, c.said)
 		}
 	}
-	vet := filepath.Join(dir, "judged")
-	write(t, vet, "#!/bin/sh\ncat >/dev/null\necho 'problems 2'; exit 1\n", 0o755)
-	var said bytes.Buffer
-	side := vetSide(t, &said)
-	side.judging = true
-	if code := side.vet(remote.DoorVet{Prefix: "vetted.", Command: vet}, nil); code != 2 || said.String() != refusal+": 2 problems, above, so nothing would start\n" {
-		t.Errorf("at a judge: exit %d, said:\n%s", code, said.String())
+	for _, c := range []struct {
+		script string
+		code   int
+		said   string
+	}{
+		{"echo 'problems 2'; exit 1", 2, refusal + ": 2 problems, above, so nothing would start\n"},
+		{"exit 3", doorForNow, forNow + ", so nothing would start: try again\n"},
+	} {
+		vet := filepath.Join(dir, "judged")
+		write(t, vet, "#!/bin/sh\ncat >/dev/null\n"+c.script+"\n", 0o755)
+		var said bytes.Buffer
+		side := vetSide(t, &said)
+		side.judging = true
+		if code := side.vet(remote.DoorVet{Prefix: "vetted.", Command: vet}, nil); code != c.code || said.String() != c.said {
+			t.Errorf("at a judge, %s: exit %d, said:\n%s", c.script, code, said.String())
+		}
 	}
 }
 
-// trappedVet is a vet's script that makes a temporary file at tmp, removed by its EXIT trap,
-// then starts a child that outlives it unless killed, its pid written to child once there.
+// A vet's bump lines are honoured after each of its runs, whatever its exit: each live
+// project's counter made greater than the line's number, never lowered, so the same line twice
+// is one bump, and a line for a project no live user's skipped, its directory never made. A run
+// that printed again runs once more, after its bumps, under its own bound, and the rerun's
+// verdict stands, an again in it running nothing more; a vet that did not print again runs
+// once, whatever it bumped and however it exited.
+func TestDoorVetBumpsThenRerunsWhenAsked(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	doorDir := filepath.Join(dir, "door")
+	write(t, door.LiveUsersOf(doorDir), "devopsy-shop shop 00000000000000aa\ndevopsy-blog blog 00000000000000bb\n", 0o600)
+	counter := door.GenerationCounterOf(doorDir, "blog")
+	// vet runs a vet whose first run runs first and every later one then, and gives the door's
+	// exit, how many runs there were and what the door said.
+	vet := func(t *testing.T, first, then string) (int, int, string) {
+		t.Helper()
+		d := t.TempDir()
+		runs, v := filepath.Join(d, "runs"), filepath.Join(d, "vet")
+		write(t, v, "#!/bin/sh\ncat >/dev/null\necho run >>"+runs+"\nif [ \"$(grep -c . "+runs+")\" = 1 ]; then\n"+first+"\nelse\n"+then+"\nfi\n", 0o755)
+		var said bytes.Buffer
+		side := vetSide(t, &said)
+		side.gens = generations{doorDir: doorDir}
+		code := side.vet(remote.DoorVet{Prefix: "vetted.", Command: v}, nil)
+		return code, strings.Count(readString(runs), "run\n"), said.String()
+	}
+	refusal := "devopsy: error: refused by this server's check of the project's vetted.* labels"
+	seen := filepath.Join(dir, "seen")
+	if code, n, said := vet(t, "echo 'bump blog 3'; echo 'bump gone 5'; echo again; exit 1", "cat "+counter+" >"+seen+"; echo 'problems 1'; exit 1"); code != 2 || n != 2 ||
+		said != refusal+": 1 problem, above, so nothing started\n" || readString(counter) != "4\n" || readString(seen) != "4\n" {
+		t.Errorf("a rerun asked after a bump: exit %d, %d runs, counter %q, %q at the rerun, said:\n%s", code, n, readString(counter), readString(seen), said)
+	}
+	if fileExists(door.GenerationsOf(doorDir, "gone")) {
+		t.Error("a bump made a directory for a project no live user's")
+	}
+	if code, n, said := vet(t, "echo 'bump blog 1'; exit 1", "exit 0"); code != 2 || n != 1 || said != refusal+", for what it says above, so nothing started\n" || readString(counter) != "4\n" {
+		t.Errorf("a refusal after a bump below the counter, no rerun asked: exit %d, %d runs, counter %q, said:\n%s", code, n, readString(counter), said)
+	}
+	if code, n, said := vet(t, "echo 'bump blog 4'; echo 'bump blog 4'; echo again; exit 1", "echo 'bump blog 4'; echo again; exit 0"); code != 0 || n != 2 || said != "" || readString(counter) != "5\n" {
+		t.Errorf("one bump asked twice a run, in two runs, the rerun asking again: exit %d, %d runs, counter %q, said:\n%s", code, n, readString(counter), said)
+	}
+	if code, n, _ := vet(t, "echo again; exit 0", "exit 1"); code != 2 || n != 2 {
+		t.Errorf("an allow asking a rerun: exit %d, %d runs", code, n)
+	}
+}
+
+// trappedVet is a vet's script that asks to be run again, makes a temporary file at tmp,
+// removed by its EXIT trap, then starts a child that outlives it unless killed, its pid written
+// to child once there.
 func trappedVet(tmp, child string) string {
-	return "#!/bin/sh\n: >" + tmp + "\ntrap 'rm -f " + tmp + "' EXIT\ntrap 'exit 143' TERM\nsleep 30 & echo $! >" + child + ".new\nmv " + child + ".new " + child + "\nwait\n"
+	return "#!/bin/sh\necho again\n: >" + tmp + "\ntrap 'rm -f " + tmp + "' EXIT\ntrap 'exit 143' TERM\nsleep 30 & echo $! >" + child + ".new\nmv " + child + ".new " + child + "\nwait\n"
 }
 
 // A vet runs bounded: past its bound, the door ends its process group, what it started
 // included, SIGTERM first so its traps clean up, and refuses the start as the admin's, by
-// W0012, the wait said, of the moment.
+// W0012, the wait said, of the moment, never running it again though it asked: the bound is
+// the whole wait.
 func TestDoorVetEndsAtItsBound(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

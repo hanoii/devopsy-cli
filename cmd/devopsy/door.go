@@ -75,9 +75,9 @@ func doorGroupHeld() error {
 const doorNotHere = 1
 
 // doorForNow is a judge's exit for a refusal of the moment, which the same request may pass
-// later: a vet's verdict of the admin's (vetVerdict: it did not start, ended past its bound,
-// failed) or a wait for a lock that ran out (the start locks, the generations). A start exits
-// 2 for it all the same (startExit).
+// later: a vet's refusal for now or its verdict of the admin's (vetVerdict: it did not start,
+// ended past its bound, failed) or a wait for a lock that ran out (the start locks, the
+// generations). A start exits 2 for it all the same (startExit).
 const doorForNow = 4
 
 // doorLog, once the server's space is known, keeps what was refused and who asked:

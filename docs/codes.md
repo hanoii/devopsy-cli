@@ -90,9 +90,9 @@ starts containers and carries their labels ([Project
 users](project-users.md#shared-networks-roles-and-vets)). A project user
 sees `W0011` when one could not judge its file: it did not start (not
 there, not executable), it exited 2, refusing for a reason of the
-server's own after saying it, it exited with another status than 0, 1
-or 2, or it printed on stdout a line that is no `bump` or `problems`
-line, more than 64 KiB, or a line cut short. It sees `W0012` when one
+server's own after saying it, it exited with another status than 0, 1,
+2 or 3, or it printed on stdout a line that is no `bump`, `problems` or
+`again` line, more than 64 KiB, or a line cut short. It sees `W0012` when one
 did not end within two minutes and was killed, with all it started.
 Either refuses the start; `<space>/refused.log` keeps the program's
 words and why.

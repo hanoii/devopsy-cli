@@ -751,13 +751,18 @@ says the verdict:
 - 2 refuses it for the server's admin to fix (a tool it lacks, a
   setting it cannot read), after saying why, and the door adds
   [`W0011`](codes.md#w0011-and-w0012) for the project user to pass on;
+- 3 refuses it for now, for a reason that may pass (another project's
+  starts still running, for example), after saying why, and the door
+  ends with `refused for now by this server's check of the project's
+  traefik.* labels, so nothing started: try again` (`so nothing would
+  start` before anything starts);
 - any other status refuses it with `W0011` too, as does a program
   that does not start.
 
 Its stdout carries only these lines, whole, 64 KiB at most: `problems
-<n>`, at most once, the number of problems it said, and `bump <project>
-<n>` (below). Anything else there refuses the file with `W0011`, so
-every tool the program runs prints elsewhere.
+<n>`, at most once, the number of problems it said, `again` and `bump
+<project> <n>` (below). Anything else there refuses the file with
+`W0011`, so every tool the program runs prints elsewhere.
 
 It runs for two minutes at most: past them the door ends it with all
 it started and refuses the file with `W0012`, and after a few seconds
@@ -787,13 +792,13 @@ descriptor of its own too), a missing file free, and never creates one
 <project> <n>`, whatever its exit: the door then makes that project's
 counter greater than `n`, so its later starts take another file, for a
 project that is still a live project user, and skips the line
-otherwise. When the program exits 1 after such a line, the door runs it
-once more, and the second run's verdict stands. A last run that exits
-1 with a `bump` line and no `problems` line refuses for now, the door
-saying to try again. `--gc` removes the
-lock files below each counter that no start holds, and the directory of
-a project that is no live project user's, and `remove --destroy` the
-project's directory.
+otherwise. A program that prints `again` is run once more after the
+door has done its `bump` lines, whatever its exit, and the second
+run's verdict stands; an `again` in the second run is ignored, and a
+program killed at its two minutes is not run again. Without `again`,
+it runs once. `--gc` removes the lock files below each counter that no
+start holds, and the directory of a project that is no live project
+user's, and `remove --destroy` the project's directory.
 
 The program runs under the door's group, so
 the firewall keeps it off the host's loopback and Docker's bridges: an

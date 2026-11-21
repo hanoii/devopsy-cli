@@ -33,56 +33,6 @@ func probeFree(t *testing.T, file string) bool {
 	return ok
 }
 
-// A vet's bump lines raise each live project's counter past the line's number, never lower it,
-// so the same line twice is one bump; a line for a project no live user's is skipped, its
-// directory never made. A vet that refused for the project after a bump runs once more, under
-// its own bound, and its verdict is the rerun's, said once; a bump in the rerun is done, and
-// nothing runs a third time. A vet that allowed, or refused with no bump of a live project's,
-// runs once. A last run that refused after a bump with no problems line said nothing for the
-// project to fix, its rerun meant to: of the moment, the door saying to try again.
-func TestDoorVetBumpsAndRerunsOnce(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	doorDir := filepath.Join(dir, "door")
-	write(t, door.LiveUsersOf(doorDir), "devopsy-shop shop 00000000000000aa\ndevopsy-blog blog 00000000000000bb\n", 0o600)
-	runs := filepath.Join(dir, "runs")
-	counter := door.GenerationCounterOf(doorDir, "blog")
-	vet := func(t *testing.T, out string, exit int) (int, int, string) {
-		t.Helper()
-		_ = os.Remove(runs)
-		v := filepath.Join(t.TempDir(), "vet")
-		write(t, v, "#!/bin/sh\ncat >/dev/null\necho run >>"+runs+"\nprintf '"+out+"'\nexit "+string(rune('0'+exit))+"\n", 0o755)
-		var said bytes.Buffer
-		side := vetSide(t, &said)
-		side.gens = generations{doorDir: doorDir}
-		code := side.vet(remote.DoorVet{Prefix: "vetted.", Command: v}, nil)
-		return code, strings.Count(readString(runs), "run\n"), said.String()
-	}
-	refusal := "devopsy: error: refused by this server's check of the project's vetted.* labels: 1 problem, above, so nothing started\n"
-	if code, n, said := vet(t, "bump blog 3\\nbump gone 5\\nproblems 1\\n", 1); code != 2 || n != 2 || said != refusal || readString(counter) != "4\n" {
-		t.Errorf("a refusal after a bump: exit %d, %d runs, counter %q, said:\n%s", code, n, readString(counter), said)
-	}
-	if fileExists(door.GenerationsOf(doorDir, "gone")) {
-		t.Error("a bump made a directory for a project no live user's")
-	}
-	if code, n, _ := vet(t, "bump blog 1\\n", 0); code != 0 || n != 1 || readString(counter) != "4\n" {
-		t.Errorf("an allow after a bump below the counter: exit %d, %d runs, counter %q", code, n, readString(counter))
-	}
-	forNow := "devopsy: error: refused for now by this server's check of the project's vetted.* labels, so nothing started: try again\n"
-	if code, n, said := vet(t, "bump blog 4\\nbump blog 4\\n", 1); code != doorForNow || n != 2 || said != forNow || readString(counter) != "5\n" {
-		t.Errorf("one bump asked twice a run, in two runs: exit %d, %d runs, counter %q, said:\n%s", code, n, readString(counter), said)
-	}
-	if code, n, said := vet(t, "bump gone 1\\n", 1); code != doorForNow || n != 1 || said != forNow {
-		t.Errorf("a refusal with a bump of no live project's alone: exit %d, %d runs, said:\n%s", code, n, said)
-	}
-	if code, n, _ := vet(t, "bump gone 1\\nproblems 1\\n", 1); code != 2 || n != 1 {
-		t.Errorf("a refusal with a bump and its problems: exit %d, %d runs", code, n)
-	}
-	if code, n, _ := vet(t, "", 1); code != 2 || n != 1 {
-		t.Errorf("a refusal with no bump: exit %d, %d runs", code, n)
-	}
-}
-
 // A bump whose wait for its project's mutex runs out refuses the start, saying so, the counter
 // left as it was: of the moment.
 func TestDoorVetBumpWaitEnds(t *testing.T) {
