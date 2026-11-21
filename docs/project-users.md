@@ -764,7 +764,7 @@ it started and refuses the file with `W0012`, and after a few seconds
 it says that it waits for it. A start interrupted meanwhile (a release
 cancelled) ends it the same way. The end is a `SIGTERM` to the
 program's process group, so its traps can remove what it made, and a
-`SIGKILL` two seconds later to what is still running.
+`SIGKILL` a second later to what is still running.
 
 A program that lets one project take over from another may need to
 know that the other's starts begun before a point have ended. The door

@@ -126,34 +126,44 @@ func waitGone(t *testing.T, file string) {
 }
 
 // A door interrupted while its vet runs (a release cancelled) ends the vet's process group,
-// SIGTERM first so its traps clean up, and ends with the signal's exit: a vet left running
-// would go on writing on the project's behalf. In a helper process (vetCutHelper), since the
-// door then exits.
+// SIGTERM first so its traps clean up, then SIGKILL for a vet that ignores it, and ends with the
+// signal's exit, within the two seconds sudo gives it before killing it (its terminate_command),
+// which would leave the vet's group running: a vet left running would go on writing on the
+// project's behalf. In a helper process (vetCutHelper), since the door then exits.
 func TestDoorVetCutBySignal(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	vet, child, tmp := filepath.Join(dir, "vet"), filepath.Join(dir, "child"), filepath.Join(dir, "tmp")
-	write(t, vet, trappedVet(tmp, child), 0o755)
-	c := exec.Command(os.Args[0], "-test.run", "^$")
-	c.Env = append(os.Environ(), "DEVOPSY_TEST_VET_CUT="+vet)
-	if err := c.Start(); err != nil {
-		t.Fatal(err)
-	}
-	for deadline := time.Now().Add(startWait); !fileExists(child); time.Sleep(20 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			_ = c.Process.Kill()
-			t.Fatal("the vet never started")
+	for _, c := range []struct{ name, script string }{
+		{"trapped", trappedVet(filepath.Join(dir, "tmp"), filepath.Join(dir, "trapped.child"))},
+		{"stubborn", "#!/bin/sh\ntrap '' TERM\necho $$ >" + filepath.Join(dir, "stubborn.child") + ".new\nmv " + filepath.Join(dir, "stubborn.child") + ".new " + filepath.Join(dir, "stubborn.child") + "\nwhile :; do sleep 0.1; done\n"},
+	} {
+		vet, child := filepath.Join(dir, c.name), filepath.Join(dir, c.name+".child")
+		write(t, vet, c.script, 0o755)
+		door := exec.Command(os.Args[0], "-test.run", "^$")
+		door.Env = append(os.Environ(), "DEVOPSY_TEST_VET_CUT="+vet)
+		if err := door.Start(); err != nil {
+			t.Fatal(err)
 		}
+		for deadline := time.Now().Add(startWait); !fileExists(child); time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				_ = door.Process.Kill()
+				t.Fatalf("%s: the vet never started", c.name)
+			}
+		}
+		if err := door.Process.Signal(syscall.SIGTERM); err != nil {
+			t.Fatal(err)
+		}
+		signalled := time.Now()
+		var exit *exec.ExitError
+		if err := door.Wait(); !errors.As(err, &exit) || exit.ExitCode() != 128+int(syscall.SIGTERM) {
+			t.Errorf("%s: the door went on past the signal (%v)", c.name, err)
+		}
+		if took := time.Since(signalled); took >= 2*time.Second {
+			t.Errorf("%s: the door ended %s after the signal, past sudo's two seconds", c.name, took)
+		}
+		waitGone(t, child)
 	}
-	if err := c.Process.Signal(syscall.SIGTERM); err != nil {
-		t.Fatal(err)
-	}
-	var exit *exec.ExitError
-	if err := c.Wait(); !errors.As(err, &exit) || exit.ExitCode() != 128+int(syscall.SIGTERM) {
-		t.Errorf("the door went on past the signal (%v)", err)
-	}
-	waitGone(t, child)
-	if fileExists(tmp) {
+	if fileExists(filepath.Join(dir, "tmp")) {
 		t.Error("the vet's EXIT trap never ran")
 	}
 }

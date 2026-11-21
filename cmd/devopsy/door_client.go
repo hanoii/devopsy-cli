@@ -204,8 +204,10 @@ func killGroupAfter(c *exec.Cmd, within time.Duration) func() {
 	return func() { t.Stop() }
 }
 
-// groupGrace is how long a process group stopGroup ends has between its SIGTERM and SIGKILL.
-const groupGrace = 2 * time.Second
+// groupGrace is how long a process group stopGroup ends has between its SIGTERM and SIGKILL:
+// within the two seconds sudo gives the door between its own SIGTERM and SIGKILL (sudo's
+// terminate_command, on a session gone), past which the door dies with the group still there.
+const groupGrace = time.Second
 
 // stopGroup ends the process group pgid: SIGTERM, then SIGKILL to what is left of it once
 // groupGrace passed, returning as soon as none of it is left. Its processes' traps run on the
