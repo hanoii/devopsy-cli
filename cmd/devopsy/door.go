@@ -260,8 +260,10 @@ type doorSide struct {
 	// asked is what the caller's session carries (doorEnvironment), for the commands its
 	// remedies offer alone: never in a refusal's log, never a decision.
 	asked remote.Session
-	// timing is the builders' waits (builderTiming), a test's own when set.
-	timing builderTiming
+	// timing is the builders' waits (builderTiming), a test's own when set, and vetWait a vet's
+	// bound (vetWait when 0).
+	timing  builderTiming
+	vetWait time.Duration
 }
 
 // memo is a value a door process reads once, its answer (an error included) kept for the
@@ -1323,15 +1325,18 @@ func takeFile(who, path string) (map[string]any, error) {
 
 // capBuffer holds at most max bytes of what a read of a caller's file writes, and fails the
 // write past them, which fails the read: a file a project user names, however large, takes no
-// more of the host's memory than the door would ever use of it. Its buffer is a field, never
-// embedded: io.Copy would take the buffer's ReadFrom, past this Write.
+// more of the host's memory than the door would ever use of it, and over says a write went
+// past them. Its buffer is a field, never embedded: io.Copy would take the buffer's ReadFrom,
+// past this Write.
 type capBuffer struct {
-	buf bytes.Buffer
-	max int
+	buf  bytes.Buffer
+	max  int
+	over bool
 }
 
 func (b *capBuffer) Write(p []byte) (int, error) {
 	if b.buf.Len()+len(p) > b.max {
+		b.over = true
 		return 0, errors.New("past what the door reads of a file")
 	}
 	return b.buf.Write(p)
@@ -1622,16 +1627,8 @@ func (s *doorSide) compose(config string, file map[string]any, profiles, dir str
 			if !carriesLabel(file, v.Prefix) {
 				continue
 			}
-			var said bytes.Buffer
-			c := exec.Command(v.Command)
-			c.Stdin, c.Stderr = bytes.NewReader(checked), io.MultiWriter(os.Stderr, &said)
-			c.Env = append(slices.Clone(s.env), "DEVOPSY_DOOR_PROJECT="+s.policy.Project, "DEVOPSY_DOOR_JOINABLE="+strings.Join(s.policy.Joinable, ","), "DEVOPSY_DOOR_USERS="+s.liveUsers)
-			if s.projectID != "" {
-				c.Env = append(c.Env, "DEVOPSY_DOOR_PROJECT_ID="+s.projectID)
-			}
-			if err := c.Run(); err != nil {
-				doorRecord("refused by the vet: " + strings.TrimSpace(said.String()))
-				return doorRefusal(s.handedOver)
+			if code := s.vet(v, checked); code != 0 {
+				return code
 			}
 		}
 	}

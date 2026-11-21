@@ -259,24 +259,58 @@ func (g *claimCut) run(c *exec.Cmd) error { return g.runWithin(c, 0) }
 
 // runWithin is run, its process group killed once within passed (none when 0).
 func (g *claimCut) runWithin(c *exec.Cmd, within time.Duration) error {
+	if err := g.start(c); err != nil {
+		return err
+	}
+	defer g.ended()
+	defer killGroupAfter(c, within)()
+	return c.Wait()
+}
+
+// runSaid is run, waited for through w, said and bounded as every wait is, its process group
+// killed once w's bound ends the wait: killed says it was, err is the run's.
+func (g *claimCut) runSaid(c *exec.Cmd, w boundedWait, log *report.Logger) (killed bool, err error) {
+	if err := g.start(c); err != nil {
+		return false, err
+	}
+	defer g.ended()
+	done := make(chan error, 1)
+	go func() { done <- c.Wait() }()
+	if w.wait(context.Background(), log, func() (bool, error) {
+		select {
+		case err = <-done:
+			return true, nil
+		default:
+			return false, nil
+		}
+	}) != nil {
+		_ = syscall.Kill(-c.Process.Pid, syscall.SIGKILL)
+		return true, <-done
+	}
+	return false, err
+}
+
+// start starts c in a process group of its own, as the claim's one child, which a signal stops
+// whole, or not at all once a signal came.
+func (g *claimCut) start(c *exec.Cmd) error {
 	g.mu.Lock()
+	defer g.mu.Unlock()
 	if g.cut {
-		g.mu.Unlock()
 		return errors.New("cut by a signal")
 	}
 	ownGroup(c)
 	if err := c.Start(); err != nil {
-		g.mu.Unlock()
 		return err
 	}
 	g.child = c
-	g.mu.Unlock()
-	defer killGroupAfter(c, within)()
-	err := c.Wait()
+	return nil
+}
+
+// ended is the end of the claim's child: a signal then has none to stop.
+func (g *claimCut) ended() {
 	g.mu.Lock()
 	g.child = nil
 	g.mu.Unlock()
-	return err
 }
 
 // end stops the watch and removes the claim's work directories.

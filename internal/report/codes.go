@@ -41,8 +41,17 @@ var NotDeployUser = Code{"W0009", "this login is not the server's deploy user"}
 // root writes it, and devopsy never guesses who it names.
 var DeployUserUnread = Code{"W0010", "the server's record of its deploy user cannot be read"}
 
+// VetFailed: the admin's program for a label prefix (door: vets:) did not judge a project's
+// file: it did not start, refused as the admin's (exit 2, its words above), exited with another
+// status than its own, or printed what no vet prints; VetTimedOut: it did not end within its
+// bound, and was killed. Either refuses the start.
+var (
+	VetFailed   = Code{"W0011", "the server's check of the project's labels failed"}
+	VetTimedOut = Code{"W0012", "the server's check of the project's labels did not end in time"}
+)
+
 // Codes is the registry, every code once, which docs/codes.md lists.
-var Codes = []Code{FirewallNotLoaded, SpaceUnguarded, OlderDevopsy, RebootNeeded, ClockUnsynced, KexecHandOver, SnapshotOnData, ToolMissing, NotDeployUser, DeployUserUnread}
+var Codes = []Code{FirewallNotLoaded, SpaceUnguarded, OlderDevopsy, RebootNeeded, ClockUnsynced, KexecHandOver, SnapshotOnData, ToolMissing, NotDeployUser, DeployUserUnread, VetFailed, VetTimedOut}
 
 // CodeOf is the registry's code by its ID.
 func CodeOf(id string) (Code, bool) {

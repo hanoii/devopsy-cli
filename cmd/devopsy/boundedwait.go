@@ -24,17 +24,19 @@ const waitEvery = 100 * time.Millisecond
 // did not end in <bound>" when the bound ends it.
 // held, for a what that is the thing locked rather than what holds it, names the holder in
 // the first line and makes the last "<what> still held by <held> after <bound>". A zero
-// bound is waitBound, a zero every waitEvery.
+// bound is waitBound, a zero every waitEvery. quiet, for a wait that most often ends soon (a
+// vet's run), is how long it goes on saying nothing, within its bound.
 type boundedWait struct {
-	what, held   string
-	bound, every time.Duration
+	what, held          string
+	bound, every, quiet time.Duration
 }
 
 // wait goes through try, which says whether what is waited for is done (a lock taken): at
-// once, saying nothing, else
+// once (or within quiet), saying nothing, else
 // trying again every so often, saying so through log, until it gets it or the bound or
 // ctx ends the wait, as an error. An error of try's ends it as it is.
 func (w boundedWait) wait(ctx context.Context, log *report.Logger, try func() (bool, error)) error {
+	clock := log.Timer()
 	if ok, err := try(); err != nil || ok {
 		return err
 	}
@@ -46,8 +48,18 @@ func (w boundedWait) wait(ctx context.Context, log *report.Logger, try func() (b
 	if w.held != "" {
 		start += ", held by " + w.held
 	}
-	timer := log.Start(start + ", up to " + boundWords(bound))
-	deadline := time.Now().Add(bound)
+	now := time.Now()
+	said, deadline := false, now.Add(bound)
+	say := func() {
+		if !said {
+			log.Info(start + ", up to " + boundWords(bound))
+			said = true
+		}
+	}
+	if w.quiet <= 0 {
+		say()
+	}
+	speak := now.Add(w.quiet)
 	tick := time.NewTicker(cmp.Or(w.every, waitEvery))
 	defer tick.Stop()
 	for {
@@ -62,11 +74,17 @@ func (w boundedWait) wait(ctx context.Context, log *report.Logger, try func() (b
 			return err
 		}
 		if ok {
-			timer.Stop("done waiting for " + w.what)
+			if said {
+				clock.Stop("done waiting for " + w.what)
+			}
 			return nil
 		}
 		if time.Now().After(deadline) {
+			say()
 			return w.ended(bound)
+		}
+		if time.Now().After(speak) {
+			say()
 		}
 	}
 }

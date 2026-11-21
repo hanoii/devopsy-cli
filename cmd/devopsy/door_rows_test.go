@@ -100,7 +100,8 @@ func TestDoorLogKeepsACallersWordsOnOneLine(t *testing.T) {
 	}
 }
 
-// A door's vet refuses by anything but 0, a missing program included; it reads what compose
+// A door's vet refuses by anything but 0, a missing program included (TestDoorVetVerdicts has
+// how each is said); it reads what compose
 // would run, its build block gone and its images pinned, with the project in
 // DEVOPSY_DOOR_PROJECT, its id in DEVOPSY_DOOR_PROJECT_ID and the live users' list in
 // DEVOPSY_DOOR_USERS, and says in the log. Case does not get a label past it.
@@ -165,7 +166,7 @@ func TestDoorVetSeesWhatComposeRuns(t *testing.T) {
 			t.Errorf("%s: the vet was told the project, its id and the live users are %q", label, got)
 		}
 	}
-	if got, _ := os.ReadFile(log); !strings.Contains(string(got), "refused by the vet: no") {
+	if got, _ := os.ReadFile(log); !strings.Contains(string(got), "refused: the vet "+vet+" exited 2: no") {
 		t.Errorf("not logged: %s", got)
 	}
 	if code := side(filepath.Join(dir, "missing")).compose("", file("vetted.x"), "", filepath.Join(tree, "prod"), []string{"up", "-d"}); code != 2 {

@@ -48,6 +48,16 @@ func TestBoundedWait(t *testing.T) {
 		n := 0
 		return func() (bool, error) { n++; return n > after, nil }
 	}
+	// Free once d has passed since its first try.
+	sinceStart := func(d time.Duration) func() (bool, error) {
+		var first time.Time
+		return func() (bool, error) {
+			if first.IsZero() {
+				first = time.Now()
+			}
+			return time.Since(first) >= d, nil
+		}
+	}
 	for _, c := range []struct {
 		name  string
 		w     boundedWait
@@ -71,6 +81,12 @@ func TestBoundedWait(t *testing.T) {
 			return ctx
 		}, "interrupted", `^devopsy: waiting for x, up to 10 minutes\n$`},
 		{"an error trying", boundedWait{what: "x"}, func() (bool, error) { return false, errors.New("bad lock") }, nil, "bad lock", `^$`},
+		// A quiet wait says nothing when it ends within its quiet stretch, and is said once past it.
+		{"quiet, done within it", boundedWait{what: "a check", bound: time.Minute, quiet: time.Minute}, free(3), nil, "", `^$`},
+		{"quiet, done past it", boundedWait{what: "a check", bound: time.Minute, quiet: 200 * time.Millisecond}, sinceStart(500 * time.Millisecond), nil, "",
+			`^devopsy: waiting for a check, up to a minute\ndevopsy: done waiting for a check \(<1s\)\n$`},
+		{"quiet, never done", boundedWait{what: "a check", bound: 300 * time.Millisecond, quiet: time.Minute}, free(1 << 30), nil,
+			"a check did not end in 300ms", `^devopsy: waiting for a check, up to 300ms\n$`},
 	} {
 		var out bytes.Buffer
 		ctx := context.Background()

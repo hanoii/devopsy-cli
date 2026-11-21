@@ -24,6 +24,8 @@ devopsy: | report W0001 to the server's admin
 | W0008 | the server lacks a tool devopsy uses | Install it with the system's packages; `--server-info` names it, with the topic whose steps install it. |
 | W0009 | this login is not the server's deploy user | Run the command again as the deploy user the error names; the error offers it with that address (for example `devopsy @devopsy@<server>: --upgrade`); `devopsy --server-setup-howto deploy-user` prints the steps to make another user the deploy user. |
 | W0010 | the server's record of its deploy user cannot be read | Open root's shell (`devopsy @<server>: --shell-host --root`) and write the deploy user's name in `/etc/devopsy/deploy-user`, on a line by itself (owner root, mode 644). |
+| W0011 | the server's check of the project's labels failed | Read the lines above it, the check's own; `<space>/refused.log` says what failed. Fix the program `door: vets:` names, or what it says it lacks. |
+| W0012 | the server's check of the project's labels did not end in time | Find what the program `door: vets:` names waits on (`<space>/refused.log` names it), and fix it: it runs for two minutes at most. |
 
 ## W0001
 
@@ -80,3 +82,17 @@ does not have. devopsy does not guess who
 it names, so it refuses every login but root and project users, the deploy
 user's and `--shell-host`'s too, until root corrects the file from root's own
 shell, `--shell-host --root`.
+
+## W0011 and W0012
+
+The door runs the programs `door: vets:` names on every file that
+starts containers and carries their labels ([Project
+users](project-users.md#shared-networks-roles-and-vets)). A project user
+sees `W0011` when one could not judge its file: it did not start (not
+there, not executable), it exited 2, refusing for a reason of the
+server's own after saying it, it exited with another status than 0, 1
+or 2, or it printed on stdout a line that is no `problems` line, more
+than 64 KiB, or a line cut short. It sees `W0012` when one
+did not end within two minutes and was killed, with all it started.
+Either refuses the start; `<space>/refused.log` keeps the program's
+words and why.

@@ -719,8 +719,31 @@ door checked and rewrote it, as JSON, on stdin, and these variables:
   start of every request, as `add`, `remove` and `remove --destroy` do,
   and replaces it whole.
 
-Exit 0 allows the file. Anything else refuses it, with what the
-program printed on stderr. The program runs under the door's group, so
+What it says goes on stderr, which the project user sees. Its exit
+says the verdict:
+
+- 0 allows the file;
+- 1 refuses it for the project to fix, and the door ends what the
+  program said with a line of its own, `refused by this server's check
+  of the project's traefik.* labels: 2 problems, above, so nothing
+  started` (the count from its `problems` line, below, else `for what
+  it says above`);
+- 2 refuses it for the server's admin to fix (a tool it lacks, a
+  setting it cannot read), after saying why, and the door adds
+  [`W0011`](codes.md#w0011-and-w0012) for the project user to pass on;
+- any other status refuses it with `W0011` too, as does a program
+  that does not start.
+
+Its stdout carries at most one line, whole: `problems <n>`, the number
+of problems it said. Anything else there refuses the file with
+`W0011`, so every tool the program runs prints elsewhere.
+
+It runs for two minutes at most: past them the door kills it with all
+it started and refuses the file with `W0012`, and after a few seconds
+it says that it waits for it. A start interrupted meanwhile (a release
+cancelled) kills it the same way.
+
+The program runs under the door's group, so
 the firewall keeps it off the host's loopback and Docker's bridges: an
 API it asks (Traefik's, for example) is reached at another of the
 host's addresses.
