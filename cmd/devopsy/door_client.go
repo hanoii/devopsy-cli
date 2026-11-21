@@ -297,95 +297,135 @@ func dockerConfig() string {
 // refused: the door gets the verb and what follows it, so it would run the command without.
 var composeLone = []string{"--compatibility", "--all-resources"}
 
-// dockerCompose renders what a compose command is about, with this user's rights,
-// and asks the door to run the verb on that.
-func dockerCompose(real string, args []string) int {
-	var global []string
-	profiles := []string{}
-	if p := os.Getenv("COMPOSE_PROFILES"); p != "" {
-		profiles = append(profiles, p)
-	}
-	dir, _ := os.Getwd()
-	// No daemon behind compose's own help.
-	if composeAsksHelp(args) {
-		return doorExec(real, append([]string{"compose"}, args...))
+// composeAsk is a compose command of a project user's as the door takes it: compose's global
+// flags that change what renders (global), the profiles asked (profiles, COMPOSE_PROFILES
+// first), compose's project directory (dir) and what follows the flags (rest, its verb first).
+type composeAsk struct {
+	global, profiles []string
+	dir              string
+	rest             []string
+}
+
+// readComposeAsk reads compose's arguments args, environ its environment (COMPOSE_PROFILES)
+// and dir its working directory, for dockerCompose and --check-start alike; help, when they
+// ask compose's help among its global flags. A global flag the door does not take is an error:
+// the door gets the verb and what follows it, so it would run the command without.
+func readComposeAsk(args, environ []string, dir string) (a composeAsk, help bool, err error) {
+	a.profiles, a.dir = []string{}, dir
+	if p := envValueOf(environ, "COMPOSE_PROFILES"); p != "" {
+		a.profiles = append(a.profiles, p)
 	}
 	i := 0
 loop:
 	for i < len(args) {
-		a := args[i]
+		arg := args[i]
 		switch {
-		case a == "--profile" && i+1 < len(args):
-			profiles = append(profiles, args[i+1])
+		case arg == "--profile" && i+1 < len(args):
+			a.profiles = append(a.profiles, args[i+1])
 			i += 2
-		case slices.Contains(cli.ComposeGlobalValueFlags, a) && i+1 < len(args):
-			if a == "--project-directory" {
-				dir = args[i+1]
+		case slices.Contains(cli.ComposeGlobalValueFlags, arg) && i+1 < len(args):
+			if arg == "--project-directory" {
+				a.dir = args[i+1]
 			}
-			global = append(global, a, args[i+1])
+			a.global = append(a.global, arg, args[i+1])
 			i += 2
-		case strings.HasPrefix(a, "-"):
-			name, value, valued := strings.Cut(a, "=")
+		case arg == "-h" || arg == "--help":
+			return a, true, nil
+		case strings.HasPrefix(arg, "-"):
+			name, value, valued := strings.Cut(arg, "=")
 			switch {
 			case valued && name == "--profile":
-				profiles = append(profiles, value)
+				a.profiles = append(a.profiles, value)
 			case valued && slices.Contains(cli.ComposeGlobalValueFlags, name):
 				if name == "--project-directory" {
-					dir = value
+					a.dir = value
 				}
-				global = append(global, a)
-			case !valued && slices.Contains(composeLone, a):
-				global = append(global, a)
+				a.global = append(a.global, arg)
+			case !valued && slices.Contains(composeLone, arg):
+				a.global = append(a.global, arg)
 			default:
-				report.Error("docker compose " + a + ": not taken for a project user, whose door runs the command without it")
-				return 1
+				return a, false, errors.New("docker compose " + arg + ": not taken for a project user, whose door runs the command without it")
 			}
 			i++
 		default:
 			break loop
 		}
 	}
-	rest := args[i:]
-	// No daemon behind it.
-	if len(rest) > 0 && rest[0] == "version" {
+	a.rest = args[i:]
+	return a, false, nil
+}
+
+// envValueOf is key's value in environ, "" when unset.
+func envValueOf(environ []string, key string) string {
+	for _, kv := range slices.Backward(environ) {
+		if v, ok := strings.CutPrefix(kv, key+"="); ok {
+			return v
+		}
+	}
+	return ""
+}
+
+// render renders what a's compose is about with this user's rights, every profile's services
+// in it, through real under environ, into a file of this user's for the door to take: its path.
+func (a composeAsk) render(real string, environ []string) (string, error) {
+	sweepRenders(os.TempDir(), time.Now())
+	f, err := os.CreateTemp("", "devopsy-door-*")
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	c := exec.Command(real, append(append([]string{"compose"}, a.global...), "--profile", "*", "config", "--format", "json")...)
+	c.Stdout, c.Stderr, c.Env = f, os.Stderr, environ
+	if err := c.Run(); err != nil {
+		os.Remove(f.Name())
+		return "", err
+	}
+	return f.Name(), nil
+}
+
+// door is the door's leading arguments for a's file f: compose's, or a judge's.
+func (a composeAsk) door(request, f string) []string {
+	return []string{request, dockerConfig(), f, strings.Join(a.profiles, ","), a.dir}
+}
+
+// dockerCompose renders what a compose command is about, with this user's rights,
+// and asks the door to run the verb on that.
+func dockerCompose(real string, args []string) int {
+	dir, _ := os.Getwd()
+	// No daemon behind compose's own help.
+	if composeAsksHelp(args) {
+		return doorExec(real, append([]string{"compose"}, args...))
+	}
+	a, help, err := readComposeAsk(args, os.Environ(), dir)
+	if err != nil {
+		report.Error(err.Error())
+		return 1
+	}
+	// No daemon behind these: compose's own help, and its version.
+	if help || (len(a.rest) > 0 && a.rest[0] == "version") {
 		return doorExec(real, append([]string{"compose"}, args...))
 	}
 	// A whole project by its name (composeDownProject): no file to render.
-	if len(rest) > 0 && rest[0] == "down" && !slices.Contains(global, "-f") {
-		if i := slices.Index(global, "-p"); i >= 0 {
-			return doorHandOver(append([]string{"down", global[i+1]}, rest[1:]...))
+	if len(a.rest) > 0 && a.rest[0] == "down" && !slices.Contains(a.global, "-f") {
+		if i := slices.Index(a.global, "-p"); i >= 0 {
+			return doorHandOver(append([]string{"down", a.global[i+1]}, a.rest[1:]...))
 		}
 	}
-	render := func() (string, error) {
-		sweepRenders(os.TempDir(), time.Now())
-		f, err := os.CreateTemp("", "devopsy-door-*")
-		if err != nil {
-			return "", err
-		}
-		defer f.Close()
-		c := exec.Command(real, append(append([]string{"compose"}, global...), "--profile", "*", "config", "--format", "json")...)
-		c.Stdout, c.Stderr = f, os.Stderr
-		if err := c.Run(); err != nil {
-			os.Remove(f.Name())
-			return "", err
-		}
-		return f.Name(), nil
-	}
-	if len(rest) > 0 && rest[0] == "config" {
+	if len(a.rest) > 0 && a.rest[0] == "config" {
 		// What a release is about to bind: steps write in an entry before anything
 		// starts, and only the door may make one. What Docker would make at `up`, sooner.
-		if f, err := render(); err == nil {
+		if f, err := a.render(real, os.Environ()); err == nil {
 			_, _ = doorAnswered(false, maxPath, doorAskWait, "entries", f)
 			os.Remove(f)
 		}
 		return doorExec(real, append([]string{"compose"}, args...))
 	}
-	f, err := render()
+	f, err := a.render(real, os.Environ())
 	if err != nil {
 		report.Error("the compose file does not render: " + err.Error())
 		return 1
 	}
-	code := doorHandOver(append([]string{"compose", dockerConfig(), f, strings.Join(profiles, ","), dir}, rest...))
+	code := doorHandOver(append(a.door("compose", f), a.rest...))
 	// Here only when sudo did not run: the door takes the file once it does.
 	os.Remove(f)
 	return code

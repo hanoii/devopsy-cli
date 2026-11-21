@@ -826,3 +826,8 @@ func (a *activation) afterSteps() string {
 	}
 	return s
 }
+
+// CheckStartAgain is --check-start's exit for a refusal of the moment (a check that did not
+// run in time, a wait for a lock that ran out), which the same release may pass later: the
+// restart after a failed release then says to try again, never to fix something first.
+const CheckStartAgain = 3

@@ -431,3 +431,63 @@ esac
 		t.Errorf("with another answer (%d):\n%s", code, out)
 	}
 }
+
+// --check-start renders the project's up as `devopsy -- up` would, every profile's services in
+// it, and asks the door's judge on that file, in the project's directory, images after it when
+// asked, passing the door's lines on: its exit is 0 when the judge allows, CheckStartAgain for
+// a refusal of the moment, 1 for any other refusal, said by the door alone, and 1 with one error
+// of its own for a sudo that failed. The render is gone after. A user with Docker of its own,
+// behind no door, gets 0 with nothing said and nothing asked.
+func TestCheckStartAsksTheDoorsJudge(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	project := filepath.Join(dir, "project")
+	write(t, filepath.Join(project, ".devopsy", "compose.yaml"), "services: {}\n", 0o644)
+	asked := filepath.Join(dir, "asked")
+	if out, code := runDevopsy(t, project, nil, "--check-start"); code != 0 || out != "" || fileExists(asked) {
+		t.Errorf("a user with Docker of its own: exit %d, asked %v, said:\n%s", code, fileExists(asked), out)
+	}
+	if syscall.Access(dockerSocket, 2) == nil {
+		t.Skip("this machine's Docker socket is writable: every user here reaches Docker")
+	}
+	// Behind the door: its docker is devopsy, and sudo the door, which keeps what it was asked
+	// and the file it was handed, and exits as told.
+	bin, real := filepath.Join(dir, "bin"), filepath.Join(dir, "real")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(binary, filepath.Join(bin, "docker")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\nprintf '%s\\n' \"$@\" >"+asked+"\nwhile [ \"$1\" != judge ]; do shift; done\ncp \"$3\" "+dir+"/rendered\necho 'devopsy: error: the door says no' >&2\nexit $(cat "+dir+"/exit)\n", 0o755)
+	write(t, filepath.Join(real, "docker"), "#!/bin/sh\necho \"$*\" >"+dir+"/render\necho '{\"name\":\"project\",\"services\":{}}'\n", 0o755)
+	env := []string{"PATH=" + bin + ":" + real + ":/usr/bin:/bin"}
+	for _, c := range []struct {
+		args       []string
+		door, code int
+		said       string
+	}{
+		{nil, 0, 0, "devopsy: error: the door says no\n"},
+		{[]string{"images"}, 0, 0, "devopsy: error: the door says no\n"},
+		{nil, doorForNow, remote.CheckStartAgain, "devopsy: error: the door says no\n"},
+		{nil, 2, 1, "devopsy: error: the door says no\n"},
+		{nil, 1, 1, "devopsy: error: the door says no\ndevopsy: error: this server's check of what would start did not run: exit status 1\n"},
+	} {
+		write(t, filepath.Join(dir, "exit"), strconv.Itoa(c.door)+"\n", 0o644)
+		out, code := runDevopsy(t, project, env, append([]string{"--check-start"}, c.args...)...)
+		words := strings.Split(strings.TrimSuffix(readString(asked), "\n"), "\n")
+		i := slices.Index(words, "--door")
+		// --door judge <config> <file> <profiles> <dir> [images]
+		if code != c.code || out != c.said || i < 0 || len(words) != i+6+len(c.args) || words[i+1] != "judge" || words[i+4] != "" ||
+			!strings.HasSuffix(words[i+5], "project") || !slices.Equal(words[i+6:], c.args) {
+			t.Errorf("%v, the door exiting %d: exit %d, asked %q, said:\n%s", c.args, c.door, code, readString(asked), out)
+			continue
+		}
+		if readString(filepath.Join(dir, "rendered")) != "{\"name\":\"project\",\"services\":{}}\n" || !strings.Contains(readString(filepath.Join(dir, "render")), "--profile * config --format json") {
+			t.Errorf("%v: the door was handed %q, rendered by %q", c.args, readString(filepath.Join(dir, "rendered")), readString(filepath.Join(dir, "render")))
+		}
+		if fileExists(words[i+3]) {
+			t.Errorf("%v: the render %s stays", c.args, words[i+3])
+		}
+	}
+}

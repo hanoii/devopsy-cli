@@ -268,6 +268,8 @@ func run() int {
 		return runCheckMounts(cwd, args[1:])
 	case cli.CheckImagesFlag:
 		return runCheckImages(cwd, args[1:])
+	case cli.CheckStartFlag:
+		return runCheckStart(cwd, args[1:])
 	case cli.EnvTraceFlag:
 		return runEnvTrace(cwd, args[1:])
 	case cli.MntOwnersFlag:
