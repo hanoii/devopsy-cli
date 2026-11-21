@@ -61,8 +61,23 @@ chown devopsy `+doorSpace+`
 chown devopsy /usr/local/bin/devopsy
 cat >/usr/local/bin/door-vet <<'V'
 #!/bin/sh
-# The admin's program: refuses a label naming what it was told to.
-if grep -q '"vetted.refuse"'; then echo "refused by the vet" >&2; exit 2; fi
+# The admin's program: refuses a label naming what it was told to, and for one asking it to
+# (vetted.slow) waits while `+doorVetHold+` is there, with a child and a temporary file of
+# its own, its pid and its child's in /tmp/door-vet-pids for the test.
+in=$(cat)
+case $in in *'"vetted.refuse"'*) echo "refused by the vet" >&2; exit 2 ;; esac
+case $in in *'"vetted.slow"'*)
+  # A child killed right after its fork may run on past its trap, holding the vet's stdout.
+  [ -e `+doorVetHold+` ] || exit 0
+  tmp=$(mktemp /tmp/door-vet-tmp.XXXXXX)
+  trap 'rm -f "$tmp"' EXIT
+  trap 'exit 143' TERM
+  sleep 600 & child=$!
+  echo "$$ $child" >/tmp/door-vet-pids
+  while [ -e `+doorVetHold+` ]; do sleep 0.2; done
+  kill "$child" ;;
+esac
+exit 0
 V
 chmod 755 /usr/local/bin/door-vet
 install -d -o devopsy -g devopsy /home/devopsy/.config /home/devopsy/.config/devopsy
@@ -89,6 +104,10 @@ su -s /bin/sh devopsy -c 'devopsy --util-image'
 	}
 	return name
 }
+
+// doorVetHold is the file the door server's vet waits on while it is there, for a label
+// vetted.slow: a test holding a vet makes it as root, and resetLane removes it.
+const doorVetHold = "/tmp/door-vet-hold"
 
 // doorBuildkitBase is the project builders' config as the door server's setup wrote it, the
 // lane's mirror in it: a test's registry adds itself to <space>/buildx/buildkitd.default.toml
@@ -2522,6 +2541,83 @@ func TestDoorReleaseCutOff(t *testing.T) {
 	}
 	if out, _ := as("cat doorcut/prod/current/../devopsy-log-server 2>&1"); !strings.Contains(out, "waiting") {
 		t.Errorf("the server's log of a release with no session: %s", out)
+	}
+}
+
+// A project user's release cancelled while the admin's vet runs, by the operator's Ctrl-C and by
+// the operator killed (a dropped session): the vet and its child end, its EXIT trap removes its
+// temporary file, the release lock is free and nothing live changes, and the next release goes
+// on through the same vet, so no start lock or generation stayed held either.
+func TestDoorCutReleaseEndsItsVet(t *testing.T) {
+	dir := doorProject(t, "doorvetcut", `services:
+  web:
+`+doorService+`    labels: {vetted.slow: "1"}
+    command: [sleep, infinity]
+`, nil)
+	user := "devopsy-doorvetcut"
+	t.Cleanup(func() {
+		op(t, "/", "pkill -9 -f '^devopsy @prod'; pkill -9 -x ssh; pkill -x script; true")
+		doorRoot(t, "rm -f "+doorVetHold+" /tmp/door-vet-pids /tmp/door-vet-tmp.*; pkill -f '[d]oor-vet'; true")
+	})
+	as := func(script string) (string, int) {
+		t.Helper()
+		out, code := execIn(t, []string{"-u", user, "-w", "/home/" + user, doorServer(t)}, script)
+		return strings.TrimSpace(out), code
+	}
+	current := func() string {
+		t.Helper()
+		out, _ := as("readlink doorvetcut/prod/current")
+		return out
+	}
+	if out, code := op(t, dir, "devopsy @prod --release"); code != 0 {
+		t.Fatalf("a first release (%d):\n%s", code, out)
+	}
+	first := current()
+	// cut starts a release held in the vet and cuts it as how says, then checks what is left.
+	cut := func(how string, run, end func()) {
+		t.Helper()
+		doorRoot(t, "rm -f /tmp/door-vet-pids; touch "+doorVetHold)
+		op(t, dir, `printf '# %s\n' "$(date +%s%N)" >>.devopsy/compose.yaml`)
+		run()
+		eventually(t, time.Minute, how+": the vet running", func() bool {
+			_, code := doorRoot(t, "test -s /tmp/door-vet-pids")
+			return code == 0
+		})
+		end()
+		eventually(t, quiet(6, 20*time.Second), how+": the release lock freed", func() bool {
+			_, code := as("flock -n doorvetcut/prod/.lock true")
+			return code == 0
+		})
+		// Each pid gone, a zombie (the server's init here reaps none) or another program's by now.
+		eventually(t, 20*time.Second, how+": the vet and its child gone", func() bool {
+			out, _ := doorRoot(t, "for p in $(cat /tmp/door-vet-pids); do ps -o stat=,args= -p $p; done | grep -v '^Z'")
+			return !strings.Contains(out, "door-vet") && !strings.Contains(out, "sleep 600")
+		})
+		if out, _ := doorRoot(t, "ls /tmp/door-vet-tmp.* 2>/dev/null"); strings.TrimSpace(out) != "" {
+			t.Errorf("%s: the vet's temporary file stayed: %s", how, out)
+		}
+		if now := current(); now != first {
+			t.Errorf("%s: current changed before the switch: %s, was %s", how, now, first)
+		}
+	}
+	cut("Ctrl-C", func() { inTerminal(t, dir, "devopsy @prod --release", "/tmp/doorvetcut") }, func() {
+		if out, code := op(t, "/", `pid=$(pgrep -n -f '^devopsy @prod') && kill -INT -$(ps -o pgid= -p "$pid" | tr -d ' ')`); code != 0 {
+			t.Fatalf("Ctrl-C (%d): %s", code, out)
+		}
+		if got := terminalCode(t, "/tmp/doorvetcut"); got != "exit=130" {
+			out, _ := op(t, "/", "cat /tmp/doorvetcut")
+			t.Errorf("Ctrl-C: %s\n%s", got, out)
+		}
+	})
+	cut("the operator killed", func() { background(t, dir, fast()+" devopsy @prod --release", "/tmp/doorvetcut.log") }, func() {
+		op(t, "/", "pkill -9 -f '^devopsy @prod'; pkill -9 -x ssh; true")
+	})
+	doorRoot(t, "rm -f "+doorVetHold)
+	if out, code := op(t, dir, "devopsy @prod --release"); code != 0 {
+		t.Fatalf("the next release (%d):\n%s", code, out)
+	}
+	if current() == first {
+		t.Error("the next release did not switch")
 	}
 }
 

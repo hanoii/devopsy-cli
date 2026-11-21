@@ -304,9 +304,9 @@ func resetLane(l lane) {
 	_, _ = docker("exec", l.server, "sh", "-c", remote.FirewallRemove())
 	_, _ = docker("exec", l.server, "sh", "-c", "ip link del srvfwmd0 2>/dev/null; docker rm -f srvfw-md >/dev/null 2>&1; tc qdisc del dev eth0 root 2>/dev/null; usermod -s /bin/sh devopsy; rm -f /etc/devopsy/deploy-user; userdel -r admin2 2>/dev/null; c=/home/devopsy/.config/devopsy; [ ! -e $c/server.yaml.e2e-made ] || rm -f $c/server.yaml $c/server.yaml.e2e-made; for m in $(awk '$2 ~ \"^/home/devopsy/\" {print $2}' /proc/mounts); do umount -l \"$m\"; done; true")
 	_, _ = docker("exec", l.server2(), "iptables", "-F", "INPUT")
-	// The door server's mounts a test made below the door's space (TestDoorReflinks' XFS), never
-	// the space's own: none there when the lane has no door server.
-	_, _ = docker("exec", "devopsy-e2e-door-"+l.run, "sh", "-c", "rm -f /etc/devopsy/deploy-user; for m in $(awk '$2 ~ \"^"+doorSpace+"/.\" || $2 ~ \"^/var/tmp/door\" {print $2}' /proc/mounts | sort -r); do umount -l \"$m\"; done; true")
+	// The door server's vet held (doorVetHold), and the mounts a test made below the door's space
+	// (TestDoorReflinks' XFS), never the space's own: none there when the lane has no door server.
+	_, _ = docker("exec", "devopsy-e2e-door-"+l.run, "sh", "-c", "rm -f /etc/devopsy/deploy-user "+doorVetHold+"; for m in $(awk '$2 ~ \"^"+doorSpace+"/.\" || $2 ~ \"^/var/tmp/door\" {print $2}' /proc/mounts | sort -r); do umount -l \"$m\"; done; true")
 	// A door's sshd part a test put and left untaken (doorReboot), on either door server.
 	for _, name := range []string{"devopsy-e2e-door-" + l.run, "devopsy-e2e-doorsrv2-" + l.run} {
 		_, _ = docker("exec", name, "sh", "-c", doorReboot+"; true")
