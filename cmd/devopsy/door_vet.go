@@ -115,6 +115,11 @@ func (s *doorSide) runVet(v remote.DoorVet, checked []byte) vetRun {
 	if s.gens.doorDir != "" {
 		c.Env = append(c.Env, "DEVOPSY_DOOR_GENERATIONS="+s.gens.dir())
 	}
+	// A process the vet left outside its group (a session of its own) that keeps its stdout or
+	// stderr open ends Wait a second after the vet, its exit then read from ProcessState
+	// (exec.ErrWaitDelay for one that succeeded): the group's end never reaches it, and the door
+	// would wait as long as it lives, past the bound, holding the start locks and the generation.
+	c.WaitDelay = time.Second
 	g := s.claimCut()
 	defer g.end()
 	w := boundedWait{what: vetWhat(v.Prefix), bound: cmp.Or(s.vetWait, vetWait), quiet: vetQuiet}
