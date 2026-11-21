@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"cmp"
-	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -46,9 +45,8 @@ func (g generations) mutex(project string) (*pathlock.Lock, error) {
 	if err := os.MkdirAll(door.GenerationsOf(g.doorDir, project), 0o700); err != nil {
 		return nil, err
 	}
-	return pathlock.Take(door.GenerationMutexOf(g.doorDir, project), "the record of "+project+"'s starts", syscall.LOCK_EX, func(what string, try func() (bool, error)) error {
-		return boundedWait{what: what, held: "another request", bound: cmp.Or(g.wait, generationsWait)}.wait(context.Background(), cmp.Or(g.log, report.Default()), try)
-	})
+	w := boundedWait{what: "the record of " + project + "'s starts", held: "another request", bound: cmp.Or(g.wait, generationsWait)}
+	return takeLock(door.GenerationMutexOf(g.doorDir, project), syscall.LOCK_EX, w, cmp.Or(g.log, report.Default()))
 }
 
 // take holds project's current generation for a start: under the project's mutex, its counter
@@ -126,20 +124,12 @@ func (g generations) sweep(project string) (int, error) {
 		return 0, err
 	}
 	defer m.Close()
-	counter, err := readCounter(door.GenerationCounterOf(g.doorDir, project))
-	if err != nil {
-		return 0, err
-	}
-	files, err := os.ReadDir(door.GenerationsOf(g.doorDir, project))
+	below, err := g.below(project)
 	if err != nil {
 		return 0, err
 	}
 	removed := 0
-	for _, f := range files {
-		k, ok := parseDecimal(f.Name())
-		if !ok || k >= counter {
-			continue
-		}
+	for _, k := range below {
 		path := door.GenerationLockOf(g.doorDir, project, k)
 		l, err := pathlock.Open(path)
 		if err != nil {
@@ -168,18 +158,32 @@ func (g generations) drained() (map[string]int, error) {
 		if !e.IsDir() || !remote.ValidName(e.Name()) {
 			continue
 		}
-		counter, err := readCounter(door.GenerationCounterOf(g.doorDir, e.Name()))
+		below, err := g.below(e.Name())
 		if err != nil {
 			return nil, err
 		}
-		files, err := os.ReadDir(door.GenerationsOf(g.doorDir, e.Name()))
-		if err != nil {
-			return nil, err
+		if len(below) > 0 {
+			out[e.Name()] = len(below)
 		}
-		for _, f := range files {
-			if k, ok := parseDecimal(f.Name()); ok && k < counter {
-				out[e.Name()]++
-			}
+	}
+	return out, nil
+}
+
+// below are the numbers of project's lock files below its counter, as its directory lists them
+// now: what drained counts and sweep tries.
+func (g generations) below(project string) ([]uint64, error) {
+	counter, err := readCounter(door.GenerationCounterOf(g.doorDir, project))
+	if err != nil {
+		return nil, err
+	}
+	files, err := os.ReadDir(door.GenerationsOf(g.doorDir, project))
+	if err != nil {
+		return nil, err
+	}
+	var out []uint64
+	for _, f := range files {
+		if k, ok := parseDecimal(f.Name()); ok && k < counter {
+			out = append(out, k)
 		}
 	}
 	return out, nil

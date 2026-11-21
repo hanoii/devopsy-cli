@@ -1,7 +1,7 @@
 package main
 
 import (
-	"context"
+	"cmp"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -30,11 +30,13 @@ import (
 const liveUsersWait = 10 * time.Second
 
 // doorUsers are the door's directory (remote.DoorDir) and how its users read
-// (remote.ServerDoor), for the ids and the live users' list, its waits said on log.
+// (remote.ServerDoor), for the ids and the live users' list, its waits said on log and bounded
+// by wait (liveUsersWait when 0).
 type doorUsers struct {
 	dir  string
 	read func() (*remote.Door, error)
 	log  *report.Logger
+	wait time.Duration
 }
 
 // serverDoorUsers are the server's own.
@@ -166,16 +168,11 @@ func (u doorUsers) writeUnderLock(file string) error {
 	if err := os.MkdirAll(u.dir, 0o700); err != nil {
 		return err
 	}
-	lock, err := os.OpenFile(file+".lock", os.O_CREATE|os.O_WRONLY, 0o600)
+	lock, err := takeLock(file+".lock", syscall.LOCK_EX, boundedWait{what: "another rewrite of the live project users' list", bound: cmp.Or(u.wait, liveUsersWait)}, u.log)
 	if err != nil {
 		return err
 	}
 	defer lock.Close()
-	if err := (boundedWait{what: "another rewrite of the live project users' list", bound: liveUsersWait}).wait(context.Background(), u.log, func() (bool, error) {
-		return tryFlock(lock, syscall.LOCK_EX)
-	}); err != nil {
-		return err
-	}
 	d, err := u.read()
 	if err != nil {
 		return err

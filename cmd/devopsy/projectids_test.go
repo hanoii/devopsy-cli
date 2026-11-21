@@ -1,13 +1,17 @@
 package main
 
 import (
+	"bytes"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/door"
+	"github.com/hanoii/devopsy-cli/internal/pathlock"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
@@ -97,6 +101,25 @@ func TestLiveUsersList(t *testing.T) {
 	write(t, door.ProjectIDFileOf(u.dir, "blog"), "not an id\n", 0o600)
 	if err := u.rewrite(); err == nil || !strings.Contains(err.Error(), door.ProjectIDFileOf(u.dir, "blog")) || readString(list) != before {
 		t.Errorf("an id that does not read: %v, the list now %q", err, readString(list))
+	}
+}
+
+// A rewrite of the live users' list waits for another, said and bounded, and leaves the list as
+// it was when the wait runs out.
+func TestLiveUsersListWaitsForAnother(t *testing.T) {
+	t.Parallel()
+	u := testDoorUsers(t, map[string]remote.DoorUser{"devopsy-shop": {Project: "shop"}})
+	var said bytes.Buffer
+	u.log, u.wait = report.New(&said, false, 0), 300*time.Millisecond
+	write(t, door.ProjectIDFileOf(u.dir, "shop"), "00000000000000aa\n", 0o600)
+	held, err := pathlock.Take(door.LiveUsersOf(u.dir)+".lock", "", syscall.LOCK_EX, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	if err := u.rewrite(); err == nil || !strings.HasSuffix(err.Error(), "another rewrite of the live project users' list did not end in 300ms") ||
+		said.String() != "devopsy: waiting for another rewrite of the live project users' list, up to 300ms\n" || fileExists(door.LiveUsersOf(u.dir)) {
+		t.Errorf("a rewrite beside another: %v, said:\n%s", err, said.String())
 	}
 }
 
