@@ -310,20 +310,25 @@ func (s *doorSide) docker(args ...string) *exec.Cmd {
 	return c
 }
 
-// carriesLabel says whether any service has a label under prefix, in any case:
-// labels are read that way by what reads them.
+// carriesLabel says whether any service has a label under prefix (underPrefix).
 func carriesLabel(file map[string]any, prefix string) bool {
 	services, _ := file["services"].(map[string]any)
 	for _, sv := range services {
 		svc, _ := sv.(map[string]any)
 		labels, _ := svc["labels"].(map[string]any)
 		for k := range labels {
-			if strings.HasPrefix(strings.ToLower(k), strings.ToLower(prefix)) {
+			if underPrefix(k, prefix) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// underPrefix says whether the label key is under prefix, in any case: labels are read that
+// way by what reads them, a vet's prefix (carriesLabel) and an image's own (checkImageLabels).
+func underPrefix(key, prefix string) bool {
+	return strings.HasPrefix(strings.ToLower(key), strings.ToLower(prefix))
 }
 
 // Real implements door.Paths: the project user's answer of where path ends, which is that
@@ -2002,13 +2007,8 @@ func (s *doorSide) checkImageLabels(file map[string]any, config string, may map[
 			sv["image"] = run
 		}
 		for k := range labels {
-			low := strings.ToLower(k)
 			// Compose stamps its own on what it builds, and overrides them on a container.
-			reserved := strings.HasPrefix(low, "devopsy.")
-			for _, v := range s.vets {
-				reserved = reserved || strings.HasPrefix(low, strings.ToLower(v.Prefix))
-			}
-			if reserved {
+			if underPrefix(k, "devopsy.") || slices.ContainsFunc(s.vets, func(v remote.DoorVet) bool { return underPrefix(k, v.Prefix) }) {
 				return &report.Failure{
 					Msg:      "service " + svc + ": its image sets a label this server does not take",
 					Details:  []string{"image: " + image, "label: " + k, "it comes from the image itself (a LABEL in its Dockerfile, or its base image's), not from the compose file"},
