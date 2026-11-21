@@ -798,12 +798,12 @@ otherwise. A program that prints `again` is run once more after the
 door has done its `bump` lines, whatever its exit, with
 `DEVOPSY_DOOR_RERUN` set, and the second run's verdict stands; an
 `again` in the second run is ignored, so a program that would ask once
-more says its refusal there instead, and a program killed at its two
-minutes is not run again. Without `again`,
-it runs once. `--gc` removes the lock files below each counter that no
-start holds, and the directory of a project no project user has (an
-entry file or a `door: users:` line), and `remove --destroy` the
-project's directory.
+more says its refusal there instead. A program killed at its two
+minutes is not run again, nor one refused with `W0011` for what its
+stdout holds. Without `again`, it runs once. `--gc` removes the lock
+files below each counter that no start holds, and the directory of a
+project no project user has (an entry file or a `door: users:` line),
+and `remove --destroy` the project's directory.
 
 The program runs under the door's group, so
 the firewall keeps it off the host's loopback and Docker's bridges: an
