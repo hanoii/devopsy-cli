@@ -80,15 +80,15 @@ func vetWhat(prefix string) string {
 // The user is asked for again before each run (stillAsked): a vet writes on the user's behalf.
 // Its bump lines are honoured after every run, whatever its exit (generations.bump), and a run
 // that asked to be run again (its again line) runs once more after them, under its own bound,
-// its verdict the rerun's alone: what the vet waited on may have ended long before the bump. An
-// again in the rerun runs nothing more, nor one of a broken vet's or one killed at its bound,
-// whose whole wait the bound is.
+// its verdict the rerun's alone, told it is one (runVet): what the vet waited on may have ended
+// long before the bump. An again in the rerun runs nothing more, so the rerun says its refusal
+// itself, nor one of a broken vet's or one killed at its bound, whose whole wait the bound is.
 func (s *doorSide) vet(v remote.DoorVet, checked []byte) int {
 	for rerun := false; ; rerun = true {
 		if err := s.stillAsked(); err != nil {
 			return doorRefusedOn(s.logger(), doorRefusal(s.handedOver), fmt.Errorf("refused: %w", err))
 		}
-		run := s.runVet(v, checked)
+		run := s.runVet(v, checked, rerun)
 		if err := s.gens.bump(run.bumps); err != nil {
 			doorRefusedOn(s.logger(), doorRefusal(s.handedOver), fmt.Errorf("refused: %w: try again", err))
 			return doorForNow
@@ -102,8 +102,9 @@ func (s *doorSide) vet(v remote.DoorVet, checked []byte) int {
 // runVet runs v once on checked, in a process group of its own, under a claim's guard
 // (claimCut), so a signal to the door kills it whole, and bounded (vetWait, the side's own when
 // set), its wait said past vetQuiet; its stdout read up to vetMaxOut (parseVetOut), its stderr
-// passed on as it comes.
-func (s *doorSide) runVet(v remote.DoorVet, checked []byte) vetRun {
+// passed on as it comes. A rerun (rerun) has DEVOPSY_DOOR_RERUN=1, the first run none, so a vet
+// whose again would be ignored says its refusal instead.
+func (s *doorSide) runVet(v remote.DoorVet, checked []byte, rerun bool) vetRun {
 	var said bytes.Buffer
 	out := capBuffer{max: vetMaxOut}
 	c := exec.Command(v.Command)
@@ -114,6 +115,9 @@ func (s *doorSide) runVet(v remote.DoorVet, checked []byte) vetRun {
 	}
 	if s.gens.doorDir != "" {
 		c.Env = append(c.Env, "DEVOPSY_DOOR_GENERATIONS="+s.gens.dir())
+	}
+	if rerun {
+		c.Env = append(c.Env, "DEVOPSY_DOOR_RERUN=1")
 	}
 	// A process the vet left outside its group (a session of its own) that keeps its stdout or
 	// stderr open ends Wait a second after the vet, its exit then read from ProcessState

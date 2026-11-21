@@ -95,8 +95,9 @@ func TestDoorVetVerdicts(t *testing.T) {
 // project's counter made greater than the line's number, never lowered, so the same line twice
 // is one bump, and a line for a project no live user's skipped, its directory never made. A run
 // that printed again runs once more, after its bumps, under its own bound, and the rerun's
-// verdict stands, an again in it running nothing more; a vet that did not print again runs
-// once, whatever it bumped and however it exited.
+// verdict stands, an again in it running nothing more, and the rerun alone is told it is one
+// (DEVOPSY_DOOR_RERUN=1, unset in the first run); a vet that did not print again runs once,
+// whatever it bumped and however it exited.
 func TestDoorVetBumpsThenRerunsWhenAsked(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -104,35 +105,36 @@ func TestDoorVetBumpsThenRerunsWhenAsked(t *testing.T) {
 	write(t, door.LiveUsersOf(doorDir), "devopsy-shop shop 00000000000000aa\ndevopsy-blog blog 00000000000000bb\n", 0o600)
 	counter := door.GenerationCounterOf(doorDir, "blog")
 	// vet runs a vet whose first run runs first and every later one then, and gives the door's
-	// exit, how many runs there were and what the door said.
-	vet := func(t *testing.T, first, then string) (int, int, string) {
+	// exit, a line for each run with its DEVOPSY_DOOR_RERUN ("unset" when it had none) and what
+	// the door said.
+	vet := func(t *testing.T, first, then string) (int, string, string) {
 		t.Helper()
 		d := t.TempDir()
 		runs, v := filepath.Join(d, "runs"), filepath.Join(d, "vet")
-		write(t, v, "#!/bin/sh\ncat >/dev/null\necho run >>"+runs+"\nif [ \"$(grep -c . "+runs+")\" = 1 ]; then\n"+first+"\nelse\n"+then+"\nfi\n", 0o755)
+		write(t, v, "#!/bin/sh\ncat >/dev/null\necho \"${DEVOPSY_DOOR_RERUN-unset}\" >>"+runs+"\nif [ \"$(grep -c . "+runs+")\" = 1 ]; then\n"+first+"\nelse\n"+then+"\nfi\n", 0o755)
 		var said bytes.Buffer
 		side := vetSide(t, &said)
 		side.gens = generations{doorDir: doorDir}
 		code := side.vet(remote.DoorVet{Prefix: "vetted.", Command: v}, nil)
-		return code, strings.Count(readString(runs), "run\n"), said.String()
+		return code, readString(runs), said.String()
 	}
 	refusal := "devopsy: error: refused by this server's check of the project's vetted.* labels"
 	seen := filepath.Join(dir, "seen")
-	if code, n, said := vet(t, "echo 'bump blog 3'; echo 'bump gone 5'; echo again; exit 1", "cat "+counter+" >"+seen+"; echo 'problems 1'; exit 1"); code != 2 || n != 2 ||
+	if code, runs, said := vet(t, "echo 'bump blog 3'; echo 'bump gone 5'; echo again; exit 1", "cat "+counter+" >"+seen+"; echo 'problems 1'; exit 1"); code != 2 || runs != "unset\n1\n" ||
 		said != refusal+": 1 problem, above, so nothing started\n" || readString(counter) != "4\n" || readString(seen) != "4\n" {
-		t.Errorf("a rerun asked after a bump: exit %d, %d runs, counter %q, %q at the rerun, said:\n%s", code, n, readString(counter), readString(seen), said)
+		t.Errorf("a rerun asked after a bump: exit %d, runs %q, counter %q, %q at the rerun, said:\n%s", code, runs, readString(counter), readString(seen), said)
 	}
 	if fileExists(door.GenerationsOf(doorDir, "gone")) {
 		t.Error("a bump made a directory for a project no live user's")
 	}
-	if code, n, said := vet(t, "echo 'bump blog 1'; exit 1", "exit 0"); code != 2 || n != 1 || said != refusal+", for what it says above, so nothing started\n" || readString(counter) != "4\n" {
-		t.Errorf("a refusal after a bump below the counter, no rerun asked: exit %d, %d runs, counter %q, said:\n%s", code, n, readString(counter), said)
+	if code, runs, said := vet(t, "echo 'bump blog 1'; exit 1", "exit 0"); code != 2 || runs != "unset\n" || said != refusal+", for what it says above, so nothing started\n" || readString(counter) != "4\n" {
+		t.Errorf("a refusal after a bump below the counter, no rerun asked: exit %d, runs %q, counter %q, said:\n%s", code, runs, readString(counter), said)
 	}
-	if code, n, said := vet(t, "echo 'bump blog 4'; echo 'bump blog 4'; echo again; exit 1", "echo 'bump blog 4'; echo again; exit 0"); code != 0 || n != 2 || said != "" || readString(counter) != "5\n" {
-		t.Errorf("one bump asked twice a run, in two runs, the rerun asking again: exit %d, %d runs, counter %q, said:\n%s", code, n, readString(counter), said)
+	if code, runs, said := vet(t, "echo 'bump blog 4'; echo 'bump blog 4'; echo again; exit 1", "echo 'bump blog 4'; echo again; exit 0"); code != 0 || runs != "unset\n1\n" || said != "" || readString(counter) != "5\n" {
+		t.Errorf("one bump asked twice a run, in two runs, the rerun asking again: exit %d, runs %q, counter %q, said:\n%s", code, runs, readString(counter), said)
 	}
-	if code, n, _ := vet(t, "echo again; exit 0", "exit 1"); code != 2 || n != 2 {
-		t.Errorf("an allow asking a rerun: exit %d, %d runs", code, n)
+	if code, runs, _ := vet(t, "echo again; exit 0", "exit 1"); code != 2 || runs != "unset\n1\n" {
+		t.Errorf("an allow asking a rerun: exit %d, runs %q", code, runs)
 	}
 }
 

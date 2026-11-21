@@ -725,7 +725,9 @@ door checked and rewrote it, as JSON, on stdin, and these variables:
   start of every request, as `add`, `remove` and `remove --destroy` do,
   and replaces it whole.
 - `DEVOPSY_DOOR_GENERATIONS`, a directory of the door's, read only
-  (below).
+  (below);
+- `DEVOPSY_DOOR_RERUN`, `1` in the run the door makes again after one
+  that printed `again` (below), unset in the first run.
 
 The program also runs before anything starts, on what a start would
 run: before a release, a rollback or a restore goes live, before the
@@ -793,9 +795,11 @@ descriptor of its own too), a missing file free, and never creates one
 counter greater than `n`, so its later starts take another file, for a
 project that is still a live project user, and skips the line
 otherwise. A program that prints `again` is run once more after the
-door has done its `bump` lines, whatever its exit, and the second
-run's verdict stands; an `again` in the second run is ignored, and a
-program killed at its two minutes is not run again. Without `again`,
+door has done its `bump` lines, whatever its exit, with
+`DEVOPSY_DOOR_RERUN` set, and the second run's verdict stands; an
+`again` in the second run is ignored, so a program that would ask once
+more says its refusal there instead, and a program killed at its two
+minutes is not run again. Without `again`,
 it runs once. `--gc` removes the lock files below each counter that no
 start holds, and the directory of a project no project user has (an
 entry file or a `door: users:` line), and `remove --destroy` the
