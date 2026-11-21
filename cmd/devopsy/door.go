@@ -76,8 +76,8 @@ const doorNotHere = 1
 
 // doorForNow is a judge's exit for a refusal of the moment, which the same request may pass
 // later: a vet's refusal for now or its verdict of the admin's (vetVerdict: it did not start,
-// ended past its bound, failed) or a wait for a lock that ran out (the start locks, the
-// generations). A start exits 2 for it all the same (startExit).
+// ended past its bound, failed) or a wait for a lock that ran out (the live users' list, the
+// start locks, the generations). A start exits 2 for it all the same (startExit).
 const doorForNow = 4
 
 // doorLog, once the server's space is known, keeps what was refused and who asked:
@@ -1071,15 +1071,30 @@ func runDoor(args []string) int {
 	if err := side.stillAsked(); err != nil {
 		return side.refused(fmt.Errorf("refused: %w", err))
 	}
-	// The live users' list is rewritten at every request's start, the vets' to read, a user under
-	// door: users: given its id first when it has none.
-	users := serverDoorUsers()
-	if side.projectID, err = users.atStart(policy.Project); err != nil {
-		return doorRefused(refusal, fmt.Errorf("refused: %w", err))
+	if code := side.begin(serverDoorUsers(), args); code != 0 {
+		return code
 	}
-	side.liveUsers = door.LiveUsersOf(users.dir)
-	side.gens = generations{doorDir: users.dir}
 	return side.answer(args, rendered, renderErr)
+}
+
+// begin is a request's start past its stillAsked, args its words: the live users' list
+// rewritten, the vets' to read, a user under door: users: given its id first when it has none
+// (doorUsers.atStart), and the user's id and generations taken from users. Its code is the
+// request's exit, 0 to go on: a wait for the list's lock that ran out is of the moment, a
+// judge's doorForNow, as the start locks' and the generation's are, and 2 at any other request,
+// as a compose request's is (startExit).
+func (s *doorSide) begin(users doorUsers, args []string) int {
+	var err error
+	if s.projectID, err = users.atStart(s.policy.Project); err != nil {
+		code := doorRefusedOn(s.logger(), doorRefusal(s.handedOver), fmt.Errorf("refused: %w", err))
+		if ended := waitEnded(""); len(args) > 0 && args[0] == "judge" && errors.As(err, &ended) {
+			return doorForNow
+		}
+		return code
+	}
+	s.liveUsers = door.LiveUsersOf(users.dir)
+	s.gens = generations{doorDir: users.dir}
+	return 0
 }
 
 // answer is the door's answer to a request, args its words (none of them trusted), rendered
