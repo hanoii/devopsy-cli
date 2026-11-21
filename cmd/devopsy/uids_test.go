@@ -55,14 +55,18 @@ func TestDirOwners(t *testing.T) {
 	}
 }
 
-// The door's answer to uids is two numbers and nothing else.
-func TestParseUIDPair(t *testing.T) {
+// The door's answer to uids is two numbers, then the project's id while it has one, and nothing
+// else.
+func TestParseUIDsAnswer(t *testing.T) {
 	t.Parallel()
-	if e, p, err := parseUIDPair("2000000001 1900000001\n"); err != nil || e != 2000000001 || p != 1900000001 {
-		t.Errorf("%d %d %v", e, p, err)
+	if e, p, id, err := parseUIDsAnswer("2000000001 1900000001\n"); err != nil || e != 2000000001 || p != 1900000001 || id != "" {
+		t.Errorf("%d %d %q %v", e, p, id, err)
 	}
-	for _, bad := range []string{"", "1", "1 2 3", "a 1", "1 -2", "99999999999 1"} {
-		if _, _, err := parseUIDPair(bad); err == nil {
+	if e, p, id, err := parseUIDsAnswer("2000000001 1900000001 0123456789abcdef\n"); err != nil || e != 2000000001 || p != 1900000001 || id != "0123456789abcdef" {
+		t.Errorf("with an id: %d %d %q %v", e, p, id, err)
+	}
+	for _, bad := range []string{"", "1", "1 2 3", "a 1", "1 -2", "99999999999 1", "1 2 0123456789ABCDEF", "1 2 0123456789abcdef x"} {
+		if _, _, _, err := parseUIDsAnswer(bad); err == nil {
 			t.Errorf("%q parsed", bad)
 		}
 	}

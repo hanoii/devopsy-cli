@@ -376,8 +376,9 @@ func TestDoorVerbsArityIsCompose(t *testing.T) {
 }
 
 // A project user's release shows its project id as DEVOPSY_PROJECT_ID in --env, over a value
-// of its own, the door's answer to "id" (its file is the deploy user's), and none while the door
-// has none for it; an answer of another form fails the load.
+// of its own, from the door's answer to "uids" (the id's file is the deploy user's), the one call
+// a load makes, and none while the door has none for it; an answer of another form fails the
+// load.
 func TestProjectUsersEnvHasItsProjectID(t *testing.T) {
 	t.Parallel()
 	if syscall.Access(dockerSocket, 2) == nil {
@@ -392,18 +393,19 @@ func TestProjectUsersEnvHasItsProjectID(t *testing.T) {
 	if err := os.Symlink(binary, filepath.Join(bin, "docker")); err != nil {
 		t.Fatal(err)
 	}
-	// The door, behind sudo: the uids, and the id as the test sets it.
+	// The door, behind sudo: the uids and the id as the test sets them.
 	write(t, filepath.Join(bin, "sudo"), `#!/bin/sh
 while [ "$1" != `+doorFlag+` ]; do shift; done
 shift
 echo "$*" >>`+asked+`
 case $1 in
-  uids) echo 10001 10002 ;;
-  id) cat `+answer+` ;;
+  uids) cat `+answer+` ;;
+  *) exit 2 ;;
 esac
 `, 0o755)
 	env := func() (string, int) {
 		t.Helper()
+		_ = os.Remove(asked)
 		c := exec.Command(binary, "--env")
 		c.Dir = filepath.Join(rel, remote.CodeDir)
 		c.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "HOME=" + t.TempDir(), "DEVOPSY_HOME=" + t.TempDir()}
@@ -416,15 +418,15 @@ esac
 		}
 		return string(out), code
 	}
-	write(t, answer, "0123456789abcdef\n", 0o644)
-	if out, code := env(); code != 0 || !strings.Contains(out, "DEVOPSY_PROJECT_ID='0123456789abcdef'\n") || !strings.Contains(readString(asked), "id\n") {
+	write(t, answer, "10001 10002 0123456789abcdef\n", 0o644)
+	if out, code := env(); code != 0 || !strings.Contains(out, "DEVOPSY_PROJECT_ID='0123456789abcdef'\n") || !strings.HasPrefix(readString(asked), "uids ") || strings.Count(readString(asked), "\n") != 1 {
 		t.Errorf("with an id (%d), the door asked %q:\n%s", code, readString(asked), out)
 	}
-	write(t, answer, "\n", 0o644)
+	write(t, answer, "10001 10002\n", 0o644)
 	if out, code := env(); code != 0 || strings.Contains(out, "DEVOPSY_PROJECT_ID='0123") {
 		t.Errorf("with none (%d):\n%s", code, out)
 	}
-	write(t, answer, "not an id\n", 0o644)
+	write(t, answer, "10001 10002 notanid\n", 0o644)
 	if out, code := env(); code == 0 || !strings.Contains(out, "no project id") {
 		t.Errorf("with another answer (%d):\n%s", code, out)
 	}

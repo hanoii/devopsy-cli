@@ -1121,10 +1121,6 @@ func (s *doorSide) answer(args []string, rendered map[string]any, renderErr erro
 		if len(args) == 1 {
 			return s.uidClaims(os.Stdout)
 		}
-	case "id":
-		if len(args) == 1 {
-			return s.id()
-		}
 	}
 	return s.refused(errors.New("refused: not a request: " + strings.Join(args[:min(1, len(args))], " ")))
 }
@@ -1137,13 +1133,6 @@ func (s *doorSide) answer(args []string, rendered map[string]any, renderErr erro
 func (s *doorSide) firewall() int {
 	allow, door := firewallAllowed()
 	fmt.Println(firewallAnswer(setupHost{}, s.real, allow, door))
-	return 0
-}
-
-// id answers "id": the caller's project id as the request's start read it, an empty line while
-// it has none, nothing else said. Its file is the deploy user's.
-func (s *doorSide) id() int {
-	fmt.Println(s.projectID)
 	return 0
 }
 
