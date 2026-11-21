@@ -74,6 +74,12 @@ func doorGroupHeld() error {
 // it has no rule for a user, which an ask takes for a server with no door (doorRefusedIt).
 const doorNotHere = 1
 
+// doorForNow is a judge's exit for a refusal of the moment, which the same request may pass
+// later: a vet's verdict of the admin's (vetVerdict: it did not start, ended past its bound,
+// failed) or a wait for a lock that ran out (the start locks, the generations). A start exits
+// 2 for it all the same (startExit).
+const doorForNow = 4
+
 // doorLog, once the server's space is known, keeps what was refused and who asked:
 // what a leaked key tried is worth having, and a real release asks for nothing refused.
 var doorLog string
@@ -269,6 +275,9 @@ type doorSide struct {
 	// bound (vetWait when 0).
 	timing  builderTiming
 	vetWait time.Duration
+	// judging is a judge's request (doorSide.judge): the door's own line after a vet's refusal
+	// says that nothing would start, never that nothing started. The vet is told nothing of it.
+	judging bool
 }
 
 // memo is a value a door process reads once, its answer (an error included) kept for the
@@ -1017,6 +1026,8 @@ func runDoor(args []string) int {
 		rendered, renderErr = takeFile(doorWho, args[2])
 	case len(args) == 2 && args[0] == "entries":
 		rendered, renderErr = takeFile(doorWho, args[1])
+	case len(args) >= 3 && args[0] == "judge":
+		rendered, renderErr = takeFile(doorWho, args[2])
 	}
 	settings, err := remote.DoorSettingsOf(doorWho)
 	if err != nil {
@@ -1103,6 +1114,13 @@ func (s *doorSide) answer(args []string, rendered map[string]any, renderErr erro
 			return s.refused(renderErr)
 		}
 		return s.compose(args[1], rendered, args[3], args[4], args[5:])
+	case "judge":
+		if len(args) == 5 || len(args) == 6 && args[5] == "images" {
+			if renderErr != nil {
+				return s.refused(renderErr)
+			}
+			return s.judge(args[1], rendered, args[3], args[4], len(args) == 6)
+		}
 	case "down":
 		if len(args) >= 2 {
 			return s.downProject(args[1], args[2:])
@@ -1563,65 +1581,115 @@ func (s *doorSide) bindEntries(file map[string]any, name string, real func(strin
 	return nil
 }
 
-// compose checks a rendered file and a verb, and runs compose on the checked file:
-// an unlinked file, so nothing of a project's environment stays on disk, with no .env,
-// in the release it says it is from, since devopsy reads compose's working_dir.
-func (s *doorSide) compose(config string, file map[string]any, profiles, dir string, argv []string) int {
+// startAsk is what asks for a file's checks (startChecks): a compose request, its verb
+// checked and a start's images judged before its vets, or a judge, which starts nothing, of
+// the vets (judgeVets) or of the image labels (judgeImages).
+type startAsk int
+
+const (
+	askCompose startAsk = iota
+	judgeVets
+	judgeImages
+)
+
+// startChecked is what startChecks leaves for the request: the real path of compose's project
+// directory, the file's compose name, the start locks and the generation it holds (none for a
+// verb that starts nothing), the file as compose gets it (checked), and answered when the
+// request is answered already (a pull).
+type startChecked struct {
+	real, name string
+	locks      []*uids.Lock
+	gen        *pathlock.Lock
+	checked    []byte
+	answered   bool
+}
+
+// release lets go of the locks c holds, a judge's: a start hands them to compose instead.
+func (c startChecked) release() {
+	closeLocks(c.locks)
+	if c.gen != nil {
+		c.gen.Close()
+	}
+}
+
+// startChecks are the checks a compose request and a judge share, in a start's order: the
+// request's directory in the project's tree; for a verb that starts containers its start
+// locks, then its project's generation while the door has vets; the verb itself (a compose
+// request's alone); no container the door did not make (foreign); the file (door.CheckFile),
+// what it binds of the release sealed only for a compose request (a judge's Paths keeps the
+// real path, unsealed); the door's labels; at a start the images it runs, pinned into the file
+// (mayStart, checkImageLabels: a compose request's and judgeImages'), and pull_policy never on
+// every service; then the vets, on the file marshalled after all that (none for judgeImages).
+// A vet is given the same environment either way, so one policy judges both: what differs on
+// its stdin is the door's (a pin of image:, a sealed bind's source). A pull is answered here,
+// after the file's check. Its code is the request's exit, 0 to go on: doorForNow for a
+// refusal of the moment, 2 for any other, both said.
+func (s *doorSide) startChecks(config string, file map[string]any, profiles, dir string, argv []string, ask startAsk) (c startChecked, code int) {
 	// A claim's copy is a work directory too, which a door killed mid-start leaves.
 	s.sweepWork()
 	real, err := s.Real(dir)
 	if err != nil || (real != s.policy.Tree && !s.policy.InTree(real)) {
-		return s.refused(errors.New("refused: not this project's directory: " + dir))
+		return c, s.refused(errors.New("refused: not this project's directory: " + dir))
 	}
+	c.real = real
 	// What its containers may run as: the claims of the environment the request's directory
 	// is of, never one the file's name picks, read again under its start locks when it starts
 	// containers, which compose then holds.
-	name, _ := file["name"].(string)
-	owners := dirOwners(s.policy.Project, s.policy.Tree, real, name, s.claims)
-	var locks []*uids.Lock
-	var gen *pathlock.Lock
-	if door.StartsContainers(argv[0]) {
-		if owners, locks, err = s.startLocks(real, name); err != nil {
-			return s.refused(fmt.Errorf("refused: the start locks of %s: %w", real, err))
+	c.name, _ = file["name"].(string)
+	owners := dirOwners(s.policy.Project, s.policy.Tree, real, c.name, s.claims)
+	starts := door.StartsContainers(argv[0])
+	if starts {
+		if owners, c.locks, err = s.startLocks(real, c.name); err != nil {
+			s.refused(fmt.Errorf("refused: the start locks of %s: %w", real, err))
+			return c, doorForNow
 		}
 		// The project's current generation, before its vets, kept to compose's end as the start
 		// locks are: a vet may wait for the starts of a generation to end.
 		if len(s.vets) > 0 {
-			if gen, err = s.gens.take(s.policy.Project); err != nil {
-				return s.refused(fmt.Errorf("refused: %w", err))
+			if c.gen, err = s.gens.take(s.policy.Project); err != nil {
+				s.refused(fmt.Errorf("refused: %w", err))
+				return c, doorForNow
 			}
 		}
 	}
 	s.policy.UIDs = uidsOfOwners(s.claims, owners)
 	s.policy.ImageMode = sync.OnceValue(func() bool { return s.imageMode(real) })
-	if err := s.policy.CheckVerb(argv); err != nil {
-		return s.refused(err)
+	if ask == askCompose {
+		if err := s.policy.CheckVerb(argv); err != nil {
+			return c, s.refused(err)
+		}
 	}
 	if err := s.foreign(); err != nil {
-		return s.refused(err)
+		return c, s.refused(err)
 	}
-	refused := door.CheckFile(file, s.policy, argv[0], s)
+	var paths door.Paths = s
+	if ask != askCompose {
+		paths = unsealed{s}
+	}
+	refused := door.CheckFile(file, s.policy, argv[0], paths)
 	if len(refused) > 0 {
 		var words []string
 		for _, r := range refused {
 			words = append(words, strings.TrimPrefix(r.Error(), "refused: "))
 		}
-		return s.refused(errors.New("refused: " + strings.Join(words, ", ")))
+		return c, s.refused(errors.New("refused: " + strings.Join(words, ", ")))
 	}
 	if argv[0] == "pull" {
-		return s.pull(config, file, profiles, dir, argv)
+		c.answered = true
+		return c, s.pull(config, file, profiles, dir, argv)
 	}
 	s.policy.Label(file)
-	starts := door.StartsContainers(argv[0])
 	// The image check pins what it checked into the file (startImage), so the file compose
 	// gets, and the vets judge, is marshalled after it.
 	if starts {
-		may, err := s.mayStart(file, profiles, dir, argv)
-		if err != nil {
-			return s.refused(err)
-		}
-		if err := s.checkImageLabels(file, config, may); err != nil {
-			return s.refused(err)
+		if ask != judgeVets {
+			may, err := s.mayStart(file, profiles, dir, argv)
+			if err != nil {
+				return c, s.refused(err)
+			}
+			if err := s.checkImageLabels(file, config, may); err != nil {
+				return c, s.refused(err)
+			}
 		}
 		// What starts is the image claimed: one gone in the moment since fails the start, never
 		// pulled by Docker's daemon, which contacts no registry a project names.
@@ -1632,20 +1700,68 @@ func (s *doorSide) compose(config string, file map[string]any, profiles, dir str
 			}
 		}
 	}
-	checked, err := json.Marshal(file)
-	if err != nil {
-		return s.refused(err)
+	if ask == judgeImages {
+		return c, 0
+	}
+	if c.checked, err = json.Marshal(file); err != nil {
+		return c, s.refused(err)
 	}
 	if starts {
 		for _, v := range s.vets {
 			if !carriesLabel(file, v.Prefix) {
 				continue
 			}
-			if code := s.vet(v, checked); code != 0 {
-				return code
+			if code := s.vet(v, c.checked); code != 0 {
+				return c, code
 			}
 		}
 	}
+	return c, 0
+}
+
+// unsealed is the door's Paths for a judge, which seals nothing: a read-only bind of the
+// release keeps its real path, which is all a vet sees of it.
+type unsealed struct{ *doorSide }
+
+func (unsealed) Seal(path string) (string, error) { return path, nil }
+
+// startExit is a compose request's exit for what startChecks gave: a refusal of the moment
+// is a refusal like any other there.
+func startExit(code int) int {
+	if code == doorForNow {
+		return 2
+	}
+	return code
+}
+
+// judge is a start's checks with nothing started (startChecks): `up` naming no service, on a
+// file rendered as its `up` would be, in its project directory dir, with its profiles. Without
+// images it runs the vets, skipping the image labels, and with images it judges the image
+// labels of what the `up` would start (mayStart, checkImageLabels, claiming as a start does)
+// and runs no vet. It seals nothing, makes no entry, builds nothing and execs nothing, its
+// locks let go as it returns: its answer is its exit, 0 when a start would pass, doorForNow
+// for a refusal of the moment, else 2.
+func (s *doorSide) judge(config string, file map[string]any, profiles, dir string, images bool) int {
+	s.judging = true
+	ask := judgeVets
+	if images {
+		ask = judgeImages
+	}
+	c, code := s.startChecks(config, file, profiles, dir, []string{"up"}, ask)
+	c.release()
+	return code
+}
+
+// compose checks a rendered file and a verb, and runs compose on the checked file:
+// an unlinked file, so nothing of a project's environment stays on disk, with no .env,
+// in the release it says it is from, since devopsy reads compose's working_dir.
+func (s *doorSide) compose(config string, file map[string]any, profiles, dir string, argv []string) int {
+	c, code := s.startChecks(config, file, profiles, dir, argv, askCompose)
+	if c.answered || code != 0 {
+		return startExit(code)
+	}
+	real, name, locks, gen, checked := c.real, c.name, c.locks, c.gen, c.checked
+	starts := door.StartsContainers(argv[0])
 	if starts {
 		// The checked file's sources are real paths already.
 		same := func(p string) (string, error) { return p, nil }

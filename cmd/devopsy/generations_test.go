@@ -78,7 +78,7 @@ func TestDoorVetBumpsAndRerunsOnce(t *testing.T) {
 }
 
 // A bump whose wait for its project's mutex runs out refuses the start, saying so, the counter
-// left as it was.
+// left as it was: of the moment.
 func TestDoorVetBumpWaitEnds(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -94,7 +94,7 @@ func TestDoorVetBumpWaitEnds(t *testing.T) {
 	var said bytes.Buffer
 	side := vetSide(t, &said)
 	side.gens = generations{doorDir: doorDir, log: side.log, wait: 300 * time.Millisecond}
-	if code := side.vet(remote.DoorVet{Prefix: "vetted.", Command: v}, nil); code != 2 ||
+	if code := side.vet(remote.DoorVet{Prefix: "vetted.", Command: v}, nil); code != doorForNow ||
 		!strings.Contains(said.String(), "devopsy: error: refused: the record of blog's starts still held by another request after 300ms: try again\n") ||
 		fileExists(door.GenerationCounterOf(doorDir, "blog")) {
 		t.Errorf("exit %d, counter %q, said:\n%s", code, readString(door.GenerationCounterOf(doorDir, "blog")), said.String())
