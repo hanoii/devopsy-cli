@@ -232,6 +232,9 @@ type doorSide struct {
 	real       string
 	env        []string
 	vets       []remote.DoorVet
+	// projectID is the caller's project id, "" while it has none, and liveUsers the live users'
+	// list (door.LiveUsersOf), both as the request's start left them (doorUsers.atStart).
+	projectID, liveUsers string
 	// made are this request's work directories, so that a refusal, or a claim cut by a
 	// signal (claimCut), leaves none behind; madeMu guards it for the latter's goroutine.
 	made   []string
@@ -1045,6 +1048,13 @@ func runDoor(args []string) int {
 	if err := side.stillAsked(); err != nil {
 		return side.refused(fmt.Errorf("refused: %w", err))
 	}
+	// The live users' list is rewritten at every request's start, the vets' to read, a user under
+	// door: users: given its id first when it has none.
+	users := serverDoorUsers()
+	if side.projectID, err = users.atStart(policy.Project); err != nil {
+		return doorRefused(refusal, fmt.Errorf("refused: %w", err))
+	}
+	side.liveUsers = door.LiveUsersOf(users.dir)
 	return side.answer(args, rendered, renderErr)
 }
 
@@ -1111,6 +1121,10 @@ func (s *doorSide) answer(args []string, rendered map[string]any, renderErr erro
 		if len(args) == 1 {
 			return s.uidClaims(os.Stdout)
 		}
+	case "id":
+		if len(args) == 1 {
+			return s.id()
+		}
 	}
 	return s.refused(errors.New("refused: not a request: " + strings.Join(args[:min(1, len(args))], " ")))
 }
@@ -1123,6 +1137,13 @@ func (s *doorSide) answer(args []string, rendered map[string]any, renderErr erro
 func (s *doorSide) firewall() int {
 	allow, door := firewallAllowed()
 	fmt.Println(firewallAnswer(setupHost{}, s.real, allow, door))
+	return 0
+}
+
+// id answers "id": the caller's project id as the request's start read it, an empty line while
+// it has none, nothing else said. Its file is the deploy user's.
+func (s *doorSide) id() int {
+	fmt.Println(s.projectID)
 	return 0
 }
 
@@ -1615,7 +1636,10 @@ func (s *doorSide) compose(config string, file map[string]any, profiles, dir str
 			var said bytes.Buffer
 			c := exec.Command(v.Command)
 			c.Stdin, c.Stderr = bytes.NewReader(checked), io.MultiWriter(os.Stderr, &said)
-			c.Env = append(slices.Clone(s.env), "DEVOPSY_DOOR_PROJECT="+s.policy.Project, "DEVOPSY_DOOR_JOINABLE="+strings.Join(s.policy.Joinable, ","))
+			c.Env = append(slices.Clone(s.env), "DEVOPSY_DOOR_PROJECT="+s.policy.Project, "DEVOPSY_DOOR_JOINABLE="+strings.Join(s.policy.Joinable, ","), "DEVOPSY_DOOR_USERS="+s.liveUsers)
+			if s.projectID != "" {
+				c.Env = append(c.Env, "DEVOPSY_DOOR_PROJECT_ID="+s.projectID)
+			}
 			if err := c.Run(); err != nil {
 				doorRecord("refused by the vet: " + strings.TrimSpace(said.String()))
 				return doorRefusal(s.handedOver)

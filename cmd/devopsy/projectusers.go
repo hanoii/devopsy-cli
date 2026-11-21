@@ -159,7 +159,7 @@ func runProjectUsersStep(args []string) int {
 	}
 	project := args[1]
 	who := door.UserOf(project)
-	entry := filepath.Join(remote.DoorDir(), "users", who+".yaml")
+	entry := door.EntryFileOf(remote.DoorDir(), project)
 	if args[0] == "remove" && len(args) > 2 {
 		return runUserDestroy(d, project, who, entry, len(args) == 4)
 	}
@@ -170,21 +170,33 @@ func runProjectUsersStep(args []string) int {
 }
 
 // listProjectUsers prints each project user: its project, whether its Unix user is there,
-// and how many keys it has; says each with no key that still holds something (keylessUsers);
-// and whether sshd waits for a reboot to take the door.
+// how many keys it has and its project id; says each id that does not read, and each user with
+// no key that still holds something (keylessUsers); and whether sshd waits for a reboot to take
+// the door.
 func listProjectUsers(d *remote.Door) int {
 	if d == nil || len(d.Users) == 0 {
 		report.Info("no project users on this server")
 	} else {
 		g := &layout.Grid{}
+		var unread []error
 		for _, name := range slices.Sorted(maps.Keys(d.Users)) {
 			exists := "no Unix user"
 			if _, err := user.Lookup(name); err == nil {
 				exists = "user there"
 			}
-			g.Rows = append(g.Rows, layout.Row{Cells: layout.Cells(report.Copyable(name), "project "+report.Copyable(d.Users[name].Project), exists, plural(keysOf(name), "key"))})
+			id := "no id"
+			if got, ok, err := readProjectID(door.ProjectIDFileOf(remote.DoorDir(), d.Users[name].Project)); err != nil {
+				id, unread = "id unread", append(unread, err)
+			} else if ok {
+				id = "id " + got
+			}
+			g.Rows = append(g.Rows, layout.Row{Cells: layout.Cells(report.Copyable(name), "project "+report.Copyable(d.Users[name].Project), exists, plural(keysOf(name), "key"), id)})
 		}
 		fmt.Print(g.String())
+		for _, err := range unread {
+			report.Say(report.WarnLevel, err.Error(), []string{"the door refuses every project user's request while it does not read"},
+				report.Fix("remove that file, then add the user again, which gives it a new id"))
+		}
 		for _, k := range keylessUsers(d) {
 			report.Default().Say(report.InfoLevel, keptUserLine(k), k.Held, keptUserHints(k.Project, sessionServer())...)
 		}
@@ -446,6 +458,14 @@ func addProjectUser(d *remote.Door, project, who, entry, ref string) int {
 	} else if err != nil {
 		return failErr(err)
 	}
+	// The project's id is its Unix user's: a new one, before its entry, for a user the host step
+	// makes now (given a uid above), whatever one of that name before left; else the one it has,
+	// one made if it has none.
+	users := serverDoorUsers()
+	if _, err := users.idOf(project, id != ""); err != nil {
+		report.Fail(err, report.Fix("remove that file, then add the user again, which gives it a new id"))
+		return 1
+	}
 	var out bytes.Buffer
 	if err := addUserRun(me.Username, devopsyPath(), who, tree, root, id).run(&out, func(err error) error {
 		return errors.New("making " + who + " failed: " + err.Error())
@@ -463,6 +483,9 @@ func addProjectUser(d *remote.Door, project, who, entry, ref string) int {
 		if err := os.WriteFile(entry, []byte(body), 0o600); err != nil {
 			return failErr(err)
 		}
+	}
+	if err := users.rewrite(); err != nil {
+		return failErr(err)
 	}
 	sayAdded(report.Default(), who, project, entry, ref, had, remote.KeysLeft(remote.DoorKeysFile(who)))
 	updated, reboot := hostScriptSaid(out.String())
@@ -757,6 +780,10 @@ func markRemoval(project, who string, also func() error) error {
 // finishRemoval is endRemoval, then says what stays.
 func finishRemoval(d *remote.Door, project, who string, end func(who string) error) int {
 	if err := endRemoval(d, project, who, end); err != nil {
+		return failErr(err)
+	}
+	// Its entry stays, and so it stays a live user, its containers still there.
+	if err := serverDoorUsers().rewrite(); err != nil {
 		return failErr(err)
 	}
 	stays, hints := "its entry, Unix user, home and tree stay, holding its names", keptUserHints(project, sessionServer())

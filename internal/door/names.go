@@ -66,3 +66,36 @@ func LoginsDirOf(space, project string) string { return filepath.Join(space, "lo
 func ImagesFileOf(space, project string) string {
 	return filepath.Join(space, "images", UserOf(project))
 }
+
+// EntryFileOf is a project's user's entry in doorDir (the deploy user's door directory), a file
+// of its own beside the config, merged into door: users:.
+func EntryFileOf(doorDir, project string) string {
+	return filepath.Join(doorDir, "users", UserOf(project)+".yaml")
+}
+
+// ProjectIDFileOf is a project's user's id in doorDir, apart from its entry and its keys: a
+// plain --project-users remove and a key's removal touch neither it nor its directory, and a
+// destroy's last step removes it.
+func ProjectIDFileOf(doorDir, project string) string {
+	return filepath.Join(doorDir, "ids", UserOf(project))
+}
+
+// LiveUsersOf is the list of the live project users in doorDir, a "<user> <project> <id>"
+// line each, which the door passes to its vets.
+func LiveUsersOf(doorDir string) string { return filepath.Join(doorDir, "live-users") }
+
+// ProjectIDLen is how long a project's id is: 8 random bytes in lowercase hex.
+const ProjectIDLen = 16
+
+// ValidProjectID says whether id has a project id's form: ProjectIDLen lowercase hex digits.
+func ValidProjectID(id string) bool {
+	if len(id) != ProjectIDLen {
+		return false
+	}
+	for _, c := range id {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}

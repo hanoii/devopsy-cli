@@ -374,3 +374,58 @@ func TestDoorVerbsArityIsCompose(t *testing.T) {
 		}
 	}
 }
+
+// A project user's release shows its project id as DEVOPSY_PROJECT_ID in --env, over a value
+// of its own, the door's answer to "id" (its file is the deploy user's), and none while the door
+// has none for it; an answer of another form fails the load.
+func TestProjectUsersEnvHasItsProjectID(t *testing.T) {
+	t.Parallel()
+	if syscall.Access(dockerSocket, 2) == nil {
+		t.Skip("this user reaches Docker's socket: its docker is no door")
+	}
+	root := t.TempDir()
+	rel := filepath.Join(root, "shop", "prod", "releases", "1")
+	write(t, filepath.Join(rel, remote.CodeDir, ".devopsy", "compose.yaml"), "services:\n  web:\n    image: busybox:1.37\n", 0o644)
+	write(t, filepath.Join(rel, remote.CodeDir, ".devopsy", ".env"), "DEVOPSY_PROJECT_ID=0000000000000000\n", 0o644)
+	write(t, filepath.Join(rel, remote.TargetEnvFile), "COMPOSE_PROJECT_NAME='shop-prod'\nDEVOPSY_PROJECT='shop'\nDEVOPSY_ENVIRONMENT='prod'\n", 0o644)
+	bin, asked, answer := t.TempDir(), filepath.Join(t.TempDir(), "asked"), filepath.Join(t.TempDir(), "answer")
+	if err := os.Symlink(binary, filepath.Join(bin, "docker")); err != nil {
+		t.Fatal(err)
+	}
+	// The door, behind sudo: the uids, and the id as the test sets it.
+	write(t, filepath.Join(bin, "sudo"), `#!/bin/sh
+while [ "$1" != `+doorFlag+` ]; do shift; done
+shift
+echo "$*" >>`+asked+`
+case $1 in
+  uids) echo 10001 10002 ;;
+  id) cat `+answer+` ;;
+esac
+`, 0o755)
+	env := func() (string, int) {
+		t.Helper()
+		c := exec.Command(binary, "--env")
+		c.Dir = filepath.Join(rel, remote.CodeDir)
+		c.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "HOME=" + t.TempDir(), "DEVOPSY_HOME=" + t.TempDir()}
+		out, err := c.CombinedOutput()
+		code := 0
+		if ee, ok := err.(*exec.ExitError); ok {
+			code = ee.ExitCode()
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		return string(out), code
+	}
+	write(t, answer, "0123456789abcdef\n", 0o644)
+	if out, code := env(); code != 0 || !strings.Contains(out, "DEVOPSY_PROJECT_ID='0123456789abcdef'\n") || !strings.Contains(readString(asked), "id\n") {
+		t.Errorf("with an id (%d), the door asked %q:\n%s", code, readString(asked), out)
+	}
+	write(t, answer, "\n", 0o644)
+	if out, code := env(); code != 0 || strings.Contains(out, "DEVOPSY_PROJECT_ID='0123") {
+		t.Errorf("with none (%d):\n%s", code, out)
+	}
+	write(t, answer, "not an id\n", 0o644)
+	if out, code := env(); code == 0 || !strings.Contains(out, "no project id") {
+		t.Errorf("with another answer (%d):\n%s", code, out)
+	}
+}

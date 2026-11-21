@@ -16,12 +16,16 @@ import (
 	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/cli"
+	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/uids"
 )
 
-func init() { cli.ClaimUIDs = claimUIDs }
+func init() {
+	cli.ClaimUIDs = claimUIDs
+	cli.ProjectID = projectID
+}
 
 // claimUIDs looks up a release's two uids: a project user asks the door, which holds the
 // claims; the deploy user looks them up in root's claims directory itself.
@@ -63,6 +67,32 @@ func askDoorUIDs(base string) (uint32, uint32, error) {
 	}
 	return parseUIDPair(string(out))
 }
+
+// projectID is a release's project id (cli.ProjectID): a project user asks the door's "id"
+// request, its file being the deploy user's; a deploy user's project has none.
+func projectID() (string, error) {
+	if !behindDoor() {
+		return "", nil
+	}
+	c, err := doorCommand("id")
+	if err != nil {
+		return "", err
+	}
+	c.Stderr = errOut
+	out, err := doorAnswer(c, 64, doorIDWait)
+	if err != nil {
+		return "", fmt.Errorf("the door gave no id: %w", err)
+	}
+	id := strings.TrimSuffix(string(out), "\n")
+	if id != "" && !door.ValidProjectID(id) {
+		return "", fmt.Errorf("the door's %q is no project id", id)
+	}
+	return id, nil
+}
+
+// doorIDWait bounds the door's answer to "id": sudo, the door's checks and its start's rewrite
+// of the live users' list.
+const doorIDWait = liveUsersWait + 30*time.Second
 
 func parseUIDPair(s string) (uint32, uint32, error) {
 	fields := strings.Fields(s)

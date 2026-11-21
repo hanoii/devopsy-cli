@@ -504,6 +504,18 @@ home, it also makes the project's tree under that root. The project
 user's entry goes in the deploy user's config directory ([Shared
 networks, roles and vets](#shared-networks-roles-and-vets)).
 
+`add` also gives the project an id, 16 lowercase hex digits drawn at
+random, in the deploy user's config directory
+(`~/.config/devopsy/door/ids/devopsy-shop`). The id is the Unix user's:
+an `add` that makes the user writes a new one, replacing any that a
+user of that name left, and an `add` of a user that is there keeps its
+id, or gives it one if it has none. A user under `door: users:` with no
+entry file gets its id at its first request through the door. An id
+file that holds no id of that form is an error, never replaced: every
+door request refuses, and so does an `add` of that user while it is
+there, until the file is removed, and an `add` then gives the user a
+new id. `remove` keeps the id, and `remove --destroy` removes it.
+
 The first `add` also puts on the server what the door needs, each piece
 checked before it lands: the `devopsy-projects` and `devopsy-door`
 groups, the door's sudo rules, a `docker` that is devopsy, sshd's part, which asks devopsy for a
@@ -540,7 +552,7 @@ user's projects there. `add` closes the deploy user's projects already
 in that root, and says which.
 
 `--project-users` lists the project users, whether each Unix user is
-there, and how many keys each has, and says each with no key whose
+there, how many keys each has and its id, and says each with no key whose
 project still holds anything its `remove --destroy` removes (uid claims,
 containers, volumes and networks under its names, its data, image names
 and directories in the door's space), as `--server-info` does, and each
@@ -575,6 +587,11 @@ another server needs its project user there too ([Syncs](syncs.md#how-the-data-t
 
 On the server, the project user's `docker compose` and `docker` work
 for what is its own: its containers, images, volumes and networks.
+
+In a release, devopsy sets `DEVOPSY_PROJECT_ID` to the project's id
+([Setting up a server](#setting-up-a-server)), over any value of the
+project's own, and `devopsy --env` shows it. While the project has no
+id, devopsy leaves the variable as the project sets it.
 
 An image with no registry host is a name on Docker Hub, so the door
 fetches it like any other at a start, even with `pull_policy: never`,
@@ -688,13 +705,25 @@ door:
 
 When a file that starts containers (`up`, `create`, `run`) has labels
 under a vet's prefix, the door runs its program with the file as the
-door checked and rewrote it, as JSON, on stdin, `DEVOPSY_DOOR_PROJECT`
-set to the project, and `DEVOPSY_DOOR_JOINABLE` to its joinable
-networks, separated by commas. Exit 0 allows the file. Anything else
-refuses it, with what the program printed on stderr. The program runs
-under the door's group, so the firewall keeps it off the host's
-loopback and Docker's bridges: an API it asks (Traefik's, for example)
-is reached at another of the host's addresses.
+door checked and rewrote it, as JSON, on stdin, and these variables:
+
+- `DEVOPSY_DOOR_PROJECT`, the project;
+- `DEVOPSY_DOOR_JOINABLE`, its joinable networks, separated by commas;
+- `DEVOPSY_DOOR_PROJECT_ID`, the project's id, unset while it has none:
+  a value a vet may use to tie a record kept outside the server to this
+  project, which a project of the same name added later does not share;
+- `DEVOPSY_DOOR_USERS`, a file listing the live project users, a
+  `<user> <project> <id>` line each: every project user with an id and
+  an entry file or a `door: users:` line, one `remove` kept included,
+  until its `remove --destroy` ends. The door writes it anew at the
+  start of every request, as `add`, `remove` and `remove --destroy` do,
+  and replaces it whole.
+
+Exit 0 allows the file. Anything else refuses it, with what the
+program printed on stderr. The program runs under the door's group, so
+the firewall keeps it off the host's loopback and Docker's bridges: an
+API it asks (Traefik's, for example) is reached at another of the
+host's addresses.
 
 ## Moving a project to its own user
 

@@ -1771,6 +1771,9 @@ func loadProject(cwd string, environ []string) (*loadedProject, error) {
 	if err := p.setUIDs(cwd, project); err != nil {
 		return nil, err
 	}
+	if err := p.setProjectID(); err != nil {
+		return nil, err
+	}
 	return p, nil
 }
 

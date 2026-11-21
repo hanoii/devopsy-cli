@@ -104,6 +104,29 @@ func (p *loadedProject) setUIDs(cwd string, project *remote.Project) error {
 	return nil
 }
 
+// ProjectIDEnv is a project user's project id in a release, as the server's door keeps it.
+const ProjectIDEnv = "DEVOPSY_PROJECT_ID"
+
+// ProjectID, when set (cmd/devopsy sets it), is a release's project id: the door's answer for
+// a project user, "" for a deploy user and for a project user with none yet.
+var ProjectID func() (string, error)
+
+// setProjectID sets ProjectIDEnv in a release, over every layer and the caller's own value, when
+// the project has an id: the id is the server's, never a variable's.
+func (p *loadedProject) setProjectID() error {
+	if ProjectID == nil || !InRelease(p.dir) {
+		return nil
+	}
+	id, err := ProjectID()
+	if err != nil {
+		return &ExitError{Code: 1, Msg: "the project's id: " + err.Error()}
+	}
+	if id != "" {
+		p.forceVar(ProjectIDEnv, id, "the door's record of the project user")
+	}
+	return nil
+}
+
 // forceVar sets k to v over every layer, the caller's included.
 func (p *loadedProject) forceVar(k, v, from string) {
 	p.env.Set(k, v)
