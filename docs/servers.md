@@ -590,6 +590,9 @@ gone. In this order:
   turn to read or prune it, and stops it again before the next, first
   giving it back its network when a prune took it (its container made
   again, its cache kept);
+- the door's lock files of project users' starts that ended
+  ([Project users](project-users.md#shared-networks-roles-and-vets)),
+  each removed once no start holds it;
 - release snapshots whose release is gone, as `--snapshots remove`
   prunes them, for every environment of the deploy user's. An
   environment whose snapshots are in use (a snapshot taken, a restore, a

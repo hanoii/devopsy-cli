@@ -100,10 +100,11 @@ func TestGCPlanEntries(t *testing.T) {
 		Left:      []gcLeft{{Retried: images.Retried{Ref: "shop-web:old", Release: "20261020120000", Name: "shop-prod"}, Last: true, Size: 100e6}, {Retried: images.Retried{Ref: "app:2", Release: "1", Name: "shop-stage"}}},
 		Util:      []gcTag{{Ref: "devopsy.internal/util:4", ID: "u4", Last: true, Size: 25e6}, {Ref: "devopsy.internal/util:3", ID: "u5"}},
 		Dangling:  gcDangling{Images: []gcImage{{"d1", 150e6}, {"d2", 150e6}, {"d3", 150e6}, {"d4", 150e6}}},
+		Starts:    []gcStarts{{Project: "shop", Files: 3}},
 		Unread:    []string{"the environments of /home/devopsy/blog: permission denied"},
 	}
-	if p.count() != 12 {
-		t.Errorf("count %d, want 12", p.count())
+	if p.count() != 13 {
+		t.Errorf("count %d, want 13", p.count())
 	}
 	var lines []string
 	for _, e := range p.entries() {
@@ -121,6 +122,7 @@ func TestGCPlanEntries(t *testing.T) {
 		"images: devopsy.internal/util:4, an old util image, 25.0 MB",
 		"images: devopsy.internal/util:3, an old util image, a name only (the image has others)",
 		"images: 4 dangling images no container uses, 600.0 MB",
+		"door: shop: 3 lock files of its starts that ended",
 		"not read: the environments of /home/devopsy/blog: permission denied: nothing of it removed",
 		"total: up to 2.2 GB",
 	}

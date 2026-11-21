@@ -718,6 +718,8 @@ door checked and rewrote it, as JSON, on stdin, and these variables:
   until its `remove --destroy` ends. The door writes it anew at the
   start of every request, as `add`, `remove` and `remove --destroy` do,
   and replaces it whole.
+- `DEVOPSY_DOOR_GENERATIONS`, a directory of the door's, read only
+  (below).
 
 What it says goes on stderr, which the project user sees. Its exit
 says the verdict:
@@ -734,14 +736,41 @@ says the verdict:
 - any other status refuses it with `W0011` too, as does a program
   that does not start.
 
-Its stdout carries at most one line, whole: `problems <n>`, the number
-of problems it said. Anything else there refuses the file with
-`W0011`, so every tool the program runs prints elsewhere.
+Its stdout carries only these lines, whole, 64 KiB at most: `problems
+<n>`, at most once, the number of problems it said, and `bump <project>
+<n>` (below). Anything else there refuses the file with `W0011`, so
+every tool the program runs prints elsewhere.
 
 It runs for two minutes at most: past them the door kills it with all
 it started and refuses the file with `W0012`, and after a few seconds
 it says that it waits for it. A start interrupted meanwhile (a release
 cancelled) kills it the same way.
+
+A program that lets one project take over from another may need to
+know that the other's starts begun before a point have ended. The door
+counts each project's starts in generations, under
+`DEVOPSY_DOOR_GENERATIONS`:
+
+- `<project>/counter`, the project's current generation, a decimal
+  number; a missing file reads as 0;
+- `<project>/<n>`, a lock file that every start of the project begun
+  while the counter was `n` holds shared, from before the programs run
+  until compose ends;
+- `<project>/lock`, which the door holds while it reads or raises the
+  counter.
+
+The program only reads them: it probes a lock file with a try
+exclusive on a descriptor it opens itself (`flock -n -x 9` in a
+subshell with `9<file`, under `flock -w` of `<project>/lock` on a
+descriptor of its own too), a missing file free, and never creates one
+(`flock <file> <command>` would). To end a generation it prints `bump
+<project> <n>`, whatever its exit: the door then makes that project's
+counter greater than `n`, so its later starts take another file, for a
+project that is still a live project user, and skips the line
+otherwise. When the program exits 1 after such a line, the door runs it
+once more, and the second run's verdict stands. `--gc` removes the
+lock files below each counter that no start holds, and `remove
+--destroy` the project's directory.
 
 The program runs under the door's group, so
 the firewall keeps it off the host's loopback and Docker's bridges: an

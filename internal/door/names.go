@@ -2,6 +2,7 @@ package door
 
 import (
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -98,4 +99,33 @@ func ValidProjectID(id string) bool {
 		}
 	}
 	return true
+}
+
+// GenerationsDirOf is where the door keeps its projects' generations of starts in doorDir, a
+// directory per project (GenerationsOf), which neither a plain remove nor a key's removal
+// touches: the door's to write, a vet's to read (internals/door.md).
+func GenerationsDirOf(doorDir string) string { return filepath.Join(doorDir, "generations") }
+
+// GenerationsOf is a project's generations in doorDir: its counter (GenerationCounterOf), its
+// mutex (GenerationMutexOf) and a lock file per number (GenerationLockOf).
+func GenerationsOf(doorDir, project string) string {
+	return filepath.Join(GenerationsDirOf(doorDir), project)
+}
+
+// GenerationCounterOf is a project's counter: its current generation, a decimal number, 0 while
+// the file is missing.
+func GenerationCounterOf(doorDir, project string) string {
+	return filepath.Join(GenerationsOf(doorDir, project), "counter")
+}
+
+// GenerationMutexOf is the lock under which a project's counter is read or raised and its lock
+// files probed or swept.
+func GenerationMutexOf(doorDir, project string) string {
+	return filepath.Join(GenerationsOf(doorDir, project), "lock")
+}
+
+// GenerationLockOf is the lock file of a project's generation n, which every start of it begun
+// while the counter was n holds shared.
+func GenerationLockOf(doorDir, project string, n uint64) string {
+	return filepath.Join(GenerationsOf(doorDir, project), strconv.FormatUint(n, 10))
 }

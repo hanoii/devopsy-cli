@@ -142,7 +142,15 @@ type gcPlan struct {
 	Left       []gcLeft      `json:"left,omitempty"`
 	Util       []gcTag       `json:"util,omitempty"`
 	Dangling   gcDangling    `json:"dangling,omitzero"`
+	Starts     []gcStarts    `json:"starts,omitempty"`
 	Unread     []string      `json:"unread,omitempty"`
+}
+
+// gcStarts are a door project's lock files of ended generations of starts, the ones below its
+// counter (generations.drained), the removal sweeping those no start holds (generations.sweep).
+type gcStarts struct {
+	Project string `json:"project"`
+	Files   int    `json:"files"`
 }
 
 // gcOneOff is an exited one-off container (a compose run's) of a listed environment.
@@ -247,7 +255,7 @@ func (d gcDangling) size() int64 {
 
 // count is how many things the plan removes.
 func (p gcPlan) count() int {
-	return len(p.OneOffs) + len(p.Builders) + len(p.Snapshots) + len(p.Left) + len(p.Util) + len(p.Dangling.Images)
+	return len(p.OneOffs) + len(p.Builders) + len(p.Snapshots) + len(p.Left) + len(p.Util) + len(p.Dangling.Images) + len(p.Starts)
 }
 
 // entries are the plan as --gc lists it: a key per kind, a line per thing with its size, what
@@ -292,6 +300,11 @@ func (p gcPlan) entries() []remote.StatusEntry {
 		total += p.Dangling.size()
 	}
 	add("images", lines...)
+	lines = nil
+	for _, st := range p.Starts {
+		lines = append(lines, st.Project+": "+plural(st.Files, "lock file")+" of its starts that ended")
+	}
+	add("door", lines...)
 	for _, u := range p.Unread {
 		es = append(es, remote.StatusEntry{Level: remote.StatusWarning, Key: "not read", Lines: []string{u + ": nothing of it removed"}})
 	}
@@ -341,6 +354,8 @@ type gcScope struct {
 	// devopsy that starts their stoppers (devopsyPath when "").
 	timing builderTiming
 	self   string
+	// gens are the door's generations of starts, none without a door.
+	gens generations
 }
 
 // runGCStep implements the hidden GCStepFlag list|remove|remove-listed, as the deploy user on
@@ -370,6 +385,9 @@ func runGCStep(args []string) int {
 		return failErr(err)
 	}
 	g := &gcScope{docker: "docker", root: r.Root, ages: r.GC, door: d, now: time.Now(), mode: args[0]}
+	if d != nil {
+		g.gens = generations{doorDir: remote.DoorDir()}
+	}
 	plan := g.find()
 	switch args[0] {
 	case "list":
@@ -396,6 +414,7 @@ func (p gcPlan) only(listing gcPlan) gcPlan {
 	p.Left = keepListed(p.Left, listing.Left, func(l gcLeft) string { return leftKey(l.Retried) })
 	p.Util = keepListed(p.Util, listing.Util, gcTag.key)
 	p.Dangling.Images = keepListed(p.Dangling.Images, listing.Dangling.Images, func(i gcImage) string { return i.ID })
+	p.Starts = keepListed(p.Starts, listing.Starts, func(st gcStarts) string { return st.Project })
 	return p
 }
 
@@ -497,6 +516,13 @@ func (g *gcScope) find() gcPlan {
 	unread("the old util images", err)
 	p.Dangling, err = g.dangling()
 	unread("the dangling images", err)
+	if g.gens.doorDir != "" && !g.counts {
+		drained, err := g.gens.drained()
+		unread("the door's records of starts", err)
+		for _, project := range slices.Sorted(maps.Keys(drained)) {
+			p.Starts = append(p.Starts, gcStarts{Project: project, Files: drained[project]})
+		}
+	}
 	return p
 }
 
@@ -1134,6 +1160,17 @@ func (g *gcScope) remove(p gcPlan) int {
 		}
 		if err != nil {
 			log.Warn("the build cache of "+b.who()+" stays", err.Error())
+			left = true
+		}
+	}
+	// The door's lock files of ended starts, each project's decided again under its mutex.
+	for _, st := range p.Starts {
+		n, err := g.gens.sweep(st.Project)
+		if n > 0 {
+			log.Info("removed " + plural(n, "lock file") + " of " + st.Project + "'s starts that ended")
+		}
+		if err != nil {
+			log.Warn("the lock files of "+st.Project+"'s starts that ended stay", err.Error())
 			left = true
 		}
 	}

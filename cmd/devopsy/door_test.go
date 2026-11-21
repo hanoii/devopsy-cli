@@ -1357,6 +1357,11 @@ case "$all" in
     echo "ARGS: $all"
     echo "CONFIG: $DOCKER_CONFIG"
     echo "DIR: $(pwd)"
+    # Whether a lock file is free to a try exclusive of its own: 0 free, 1 held.
+    if [ -n "${FAKE_PROBE:-}" ]; then
+      perl -e 'use Fcntl ":flock"; open(my $f, "<", $ARGV[0]) or exit 2; exit(flock($f, LOCK_EX|LOCK_NB) ? 0 : 1)' "$FAKE_PROBE"
+      echo "PROBE: $?"
+    fi
     # The file's descriptor was written and then handed over at its end: from its start.
     perl -e 'open(F, "<&=", $ARGV[0]) or die; seek(F, 0, 0); print while <F>;' "${f#/dev/fd/}" ;;
   'image inspect '*)
@@ -1509,6 +1514,13 @@ func TestDoorStartsItsOwnOrClaimedImages(t *testing.T) {
 	// Claimed already, its plain name still on another's image (sha256:p1, the store's): the
 	// start goes by the record, asking the registry nothing, not even the manifest's digest.
 	side.policy.Images, side.policy.Names = claimedImages(side.policy.ImagesFile())
+	// A vet and the door's generations (TestDoorStartHoldsItsGeneration), whose lock file the
+	// fake docker probes (FAKE_PROBE).
+	if vet := os.Getenv("DEVOPSY_TEST_DOOR_VET"); vet != "" {
+		side.vets = []remote.DoorVet{{Prefix: "vetted.", Command: vet}}
+	}
+	side.gens = generations{doorDir: os.Getenv("DEVOPSY_TEST_DOOR_GENERATIONS")}
+	side.env = append(side.env, "FAKE_PROBE="+os.Getenv("FAKE_PROBE"))
 	if got, err := start(private + ":1"); err != nil || strings.Contains(readString(calls), "imagetools") || got != pin {
 		t.Errorf("claimed already (%v), goes to compose as %q, asking its registry:\n%s", err, got, readString(calls))
 	}
@@ -2084,6 +2096,13 @@ func doorComposeHelper(dir string) {
 		asked: remote.SessionFrom(os.Getenv),
 	}
 	side.policy.Images, side.policy.Names = claimedImages(side.policy.ImagesFile())
+	// A vet and the door's generations (TestDoorStartHoldsItsGeneration), whose lock file the
+	// fake docker probes (FAKE_PROBE).
+	if vet := os.Getenv("DEVOPSY_TEST_DOOR_VET"); vet != "" {
+		side.vets = []remote.DoorVet{{Prefix: "vetted.", Command: vet}}
+	}
+	side.gens = generations{doorDir: os.Getenv("DEVOPSY_TEST_DOOR_GENERATIONS")}
+	side.env = append(side.env, "FAKE_PROBE="+os.Getenv("FAKE_PROBE"))
 	// A work directory the request made before (TestDoorClaimCutBySignalLeavesNoWork).
 	if os.Getenv("DEVOPSY_TEST_DOOR_WORK") != "" {
 		if _, err := side.workDir(""); err != nil {

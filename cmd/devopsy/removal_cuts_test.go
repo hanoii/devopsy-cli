@@ -64,6 +64,8 @@ func newRemovalCutIn(t *testing.T, home string) *removalCut {
 	c.id = door.ProjectIDFileOf(doorDir, "shop")
 	write(t, c.id, "00000000000000aa\n", 0o600)
 	write(t, door.LiveUsersOf(doorDir), who+" shop 00000000000000aa\n", 0o600)
+	write(t, door.GenerationCounterOf(doorDir, "shop"), "2\n", 0o600)
+	write(t, door.GenerationLockOf(doorDir, "shop", 2), "", 0o600)
 	write(t, c.keys, cutRemoved+cutKept, 0o600)
 	write(t, c.syncKeys, `restrict,command="true" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEuaxIKUCdcH/5b0njntAmDSby4e2SdCbfB+x/kDNl8g devopsy-sync-1`+"\n", 0o600)
 	write(t, c.logins, "{}\n", 0o600)
@@ -143,6 +145,9 @@ func (c *removalCut) removedLeft() []string {
 	}
 	if !fileExists(c.id) || !strings.Contains(readString(door.LiveUsersOf(filepath.Dir(filepath.Dir(c.id)))), "devopsy-shop shop 00000000000000aa\n") {
 		left = append(left, "no id in the live users' list, while its containers may still be there")
+	}
+	if readString(door.GenerationCounterOf(filepath.Dir(filepath.Dir(c.id)), "shop")) != "2\n" {
+		left = append(left, "no record of its starts, while its containers may still be there")
 	}
 	for name, f := range map[string]string{"its sync keys": c.syncKeys, "its logins": c.logins, "its record": c.record,
 		"its record's lock": c.record + ".lock", "its end's mark": c.ending, "its removal's mark": c.removing} {
@@ -377,6 +382,9 @@ func (c *removalCut) destroyedLeft(s *destroyServer) []string {
 	var left []string
 	if strings.Contains(readString(door.LiveUsersOf(filepath.Dir(filepath.Dir(c.id)))), "devopsy-shop") {
 		left = append(left, "its line in the live users' list")
+	}
+	if fileExists(door.GenerationsOf(filepath.Dir(filepath.Dir(c.id)), "shop")) {
+		left = append(left, "the record of its starts")
 	}
 	for name, f := range map[string]string{"its entry": c.entry, "its id": c.id, "its sync keys": c.syncKeys, "its logins": c.logins, "its record": c.record,
 		"its end's mark": c.ending, "its removal's mark": c.removing, "its destroy's mark": c.destroying,

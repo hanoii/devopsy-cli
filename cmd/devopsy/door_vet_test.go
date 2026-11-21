@@ -74,12 +74,13 @@ func TestDoorVetEndsAtItsBound(t *testing.T) {
 	write(t, vet, "#!/bin/sh\nsleep 30 & echo $! >"+child+"\nwait\n", 0o755)
 	var said bytes.Buffer
 	side := vetSide(t, &said)
-	side.vetWait = 300 * time.Millisecond
+	// Long enough for the vet to start its child under the parallel tests' load.
+	side.vetWait = 2 * time.Second
 	start := time.Now()
 	if code := side.vet(remote.DoorVet{Prefix: "vetted.", Command: vet}, nil); code != 2 || time.Since(start) > 10*time.Second {
 		t.Errorf("a vet past its bound: exit %d after %s", code, time.Since(start))
 	}
-	if want := "devopsy: waiting for this server's check of the project's vetted.* labels, up to 300ms\ndevopsy: error: " + report.VetTimedOut.Msg() + "\ndevopsy: | " + report.VetTimedOut.ForAdmin() + "\n"; said.String() != want {
+	if want := "devopsy: waiting for this server's check of the project's vetted.* labels, up to 2 seconds\ndevopsy: error: " + report.VetTimedOut.Msg() + "\ndevopsy: | " + report.VetTimedOut.ForAdmin() + "\n"; said.String() != want {
 		t.Errorf("said:\n%s\nwant:\n%s", said.String(), want)
 	}
 	waitGone(t, child)

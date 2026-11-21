@@ -99,8 +99,11 @@ func doorRefusal(handedOver bool) int {
 }
 
 // doorRefused says and records the door's refusal err, and is its exit, code.
-func doorRefused(code int, err error) int {
-	report.Fail(err)
+func doorRefused(code int, err error) int { return doorRefusedOn(report.Default(), code, err) }
+
+// doorRefusedOn is doorRefused, said through l.
+func doorRefusedOn(l *report.Logger, code int, err error) int {
+	l.Fail(err)
 	doorRecord(err.Error())
 	return code
 }
@@ -233,8 +236,10 @@ type doorSide struct {
 	env        []string
 	vets       []remote.DoorVet
 	// projectID is the caller's project id, "" while it has none, and liveUsers the live users'
-	// list (door.LiveUsersOf), both as the request's start left them (doorUsers.atStart).
+	// list (door.LiveUsersOf), both as the request's start left them (doorUsers.atStart); gens
+	// the generations of the door's projects' starts, which a start takes before its vets.
 	projectID, liveUsers string
+	gens                 generations
 	// made are this request's work directories, so that a refusal, or a claim cut by a
 	// signal (claimCut), leaves none behind; madeMu guards it for the latter's goroutine.
 	made   []string
@@ -1057,6 +1062,7 @@ func runDoor(args []string) int {
 		return doorRefused(refusal, fmt.Errorf("refused: %w", err))
 	}
 	side.liveUsers = door.LiveUsersOf(users.dir)
+	side.gens = generations{doorDir: users.dir}
 	return side.answer(args, rendered, renderErr)
 }
 
@@ -1573,9 +1579,17 @@ func (s *doorSide) compose(config string, file map[string]any, profiles, dir str
 	name, _ := file["name"].(string)
 	owners := dirOwners(s.policy.Project, s.policy.Tree, real, name, s.claims)
 	var locks []*uids.Lock
+	var gen *pathlock.Lock
 	if door.StartsContainers(argv[0]) {
 		if owners, locks, err = s.startLocks(real, name); err != nil {
 			return s.refused(fmt.Errorf("refused: the start locks of %s: %w", real, err))
+		}
+		// The project's current generation, before its vets, kept to compose's end as the start
+		// locks are: a vet may wait for the starts of a generation to end.
+		if len(s.vets) > 0 {
+			if gen, err = s.gens.take(s.policy.Project); err != nil {
+				return s.refused(fmt.Errorf("refused: %w", err))
+			}
 		}
 	}
 	s.policy.UIDs = uidsOfOwners(s.claims, owners)
@@ -1682,15 +1696,18 @@ func (s *doorSide) compose(config string, file map[string]any, profiles, dir str
 	if err := keepAcrossExec(locks); err != nil {
 		return s.refused(err)
 	}
-	if built != nil {
-		if err := built.KeepAcrossExec(); err != nil {
-			return s.refused(err)
+	for _, l := range []*pathlock.Lock{built, gen} {
+		if l != nil {
+			if err := l.KeepAcrossExec(); err != nil {
+				return s.refused(err)
+			}
 		}
 	}
 	err = execDecided(s.real, append(cmd, argv...), env)
 	// The locks' descriptors stay open up to the exec (main's KeepAlive says why).
 	runtime.KeepAlive(locks)
 	runtime.KeepAlive(built)
+	runtime.KeepAlive(gen)
 	return s.refused(err)
 }
 

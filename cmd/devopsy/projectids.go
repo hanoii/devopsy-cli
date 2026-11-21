@@ -133,14 +133,19 @@ func (u doorUsers) atStart(project string) (string, error) {
 }
 
 // drop removes project's user's id, and then each of also (its entry), then rewrites the live
-// users' list without them: a destroy's last step.
+// users' list without them, then removes the project's generations whole, which no bump makes
+// again for a project no longer live: a destroy's last step, whose start locks' free has waited
+// out its starts.
 func (u doorUsers) drop(project string, also ...string) error {
 	for _, f := range append([]string{door.ProjectIDFileOf(u.dir, project)}, also...) {
 		if err := os.Remove(f); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 	}
-	return u.rewrite()
+	if err := u.rewrite(); err != nil {
+		return err
+	}
+	return os.RemoveAll(door.GenerationsOf(u.dir, project))
 }
 
 // rewrite writes the live users' list anew under its lock, its wait said and bounded: a

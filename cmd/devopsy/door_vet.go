@@ -39,15 +39,24 @@ const (
 	vetForAdmin = 2
 )
 
+// vetBump is a vet's `bump <project> <n>` line: make project's counter greater than n
+// (generations.bump).
+type vetBump struct {
+	project string
+	n       uint64
+}
+
 // vetRun is what one run of a vet gave: its exit status (status, -1 for a signal's end), or
 // killed at its bound, or startErr when it did not start; broken says why its stdout is no
 // vet's (past vetMaxOut, a part of a line, a line of no form), else its problems line
-// (problems, -1 for none); said is what it said on stderr.
+// (problems, -1 for none); bumps are its bump lines, broken or not; said is what it said on
+// stderr.
 type vetRun struct {
 	status   int
 	killed   bool
 	startErr error
 	broken   string
+	bumps    []vetBump
 	problems int
 	said     string
 }
@@ -59,13 +68,26 @@ func vetWhat(prefix string) string {
 }
 
 // vet runs v on checked, the file compose is to run, and says its verdict: 0 when it allows,
-// else the door's exit, everything said (vetVerdict). The user is asked for again first
-// (stillAsked): a vet writes on the user's behalf.
+// else the door's exit, everything said (vetVerdict). The user is asked for again before each
+// run (stillAsked): a vet writes on the user's behalf. Its bump lines are honoured after every
+// run, whatever its exit (generations.bump), and a run that refused for the project after a
+// bump of a live project's runs once more, under its own bound, its verdict the rerun's alone:
+// what the vet waited on may have ended long before the bump. A bump in the rerun is done, and
+// nothing runs again.
 func (s *doorSide) vet(v remote.DoorVet, checked []byte) int {
-	if err := s.stillAsked(); err != nil {
-		return s.refused(fmt.Errorf("refused: %w", err))
+	for again := false; ; again = true {
+		if err := s.stillAsked(); err != nil {
+			return doorRefusedOn(s.logger(), doorRefusal(s.handedOver), fmt.Errorf("refused: %w", err))
+		}
+		run := s.runVet(v, checked)
+		bumped, err := s.gens.bump(run.bumps)
+		if err != nil {
+			return doorRefusedOn(s.logger(), doorRefusal(s.handedOver), fmt.Errorf("refused: %w: try again", err))
+		}
+		if !bumped || again || run.status != vetRefused || run.broken != "" {
+			return s.vetVerdict(v, run)
+		}
 	}
-	return s.vetVerdict(v, s.runVet(v, checked))
 }
 
 // runVet runs v once on checked, in a process group of its own, under a claim's guard
@@ -81,12 +103,15 @@ func (s *doorSide) runVet(v remote.DoorVet, checked []byte) vetRun {
 	if s.projectID != "" {
 		c.Env = append(c.Env, "DEVOPSY_DOOR_PROJECT_ID="+s.projectID)
 	}
+	if s.gens.doorDir != "" {
+		c.Env = append(c.Env, "DEVOPSY_DOOR_GENERATIONS="+s.gens.dir())
+	}
 	g := s.claimCut()
 	defer g.end()
 	w := boundedWait{what: vetWhat(v.Prefix), bound: cmp.Or(s.vetWait, vetWait), quiet: vetQuiet}
 	killed, err := g.runSaid(c, w, s.logger())
 	run := vetRun{status: -1, killed: killed, said: strings.TrimSpace(said.String())}
-	run.problems, run.broken = parseVetOut(out.Bytes(), out.over)
+	run.bumps, run.problems, run.broken = parseVetOut(out.Bytes(), out.over)
 	switch {
 	case killed:
 	case c.ProcessState == nil:
@@ -137,12 +162,13 @@ func vetRefusal(prefix string, problems int) string {
 }
 
 // parseVetOut reads a vet's stdout, out, over when it printed past what was kept of it: whole
-// lines only, a single `problems <n>` (a decimal number). Anything else makes the vet broken,
-// said in broken.
-func parseVetOut(out []byte, over bool) (problems int, broken string) {
+// lines only, each `bump <project> <n>` (a project's name, a decimal number) or a single
+// `problems <n>`. Anything else makes the vet broken, said in broken; the bump lines of its
+// well-formed lines are given all the same, the vet having written what they follow.
+func parseVetOut(out []byte, over bool) (bumps []vetBump, problems int, broken string) {
 	problems = -1
 	if over {
-		return -1, fmt.Sprintf("its output is past %d bytes", vetMaxOut)
+		return nil, -1, fmt.Sprintf("its output is past %d bytes", vetMaxOut)
 	}
 	text := string(out)
 	if text != "" && !strings.HasSuffix(text, "\n") {
@@ -154,17 +180,23 @@ func parseVetOut(out []byte, over bool) (problems int, broken string) {
 			break
 		}
 		f := strings.Split(line, " ")
-		if len(f) == 2 && f[0] == "problems" && problems < 0 {
+		switch {
+		case len(f) == 3 && f[0] == "bump" && remote.ValidName(f[1]):
+			if n, ok := parseDecimal(f[2]); ok {
+				bumps = append(bumps, vetBump{project: f[1], n: n})
+				continue
+			}
+		case len(f) == 2 && f[0] == "problems" && problems < 0:
 			if n, ok := parseDecimal(f[1]); ok {
 				problems = int(n)
 				continue
 			}
 		}
 		if broken == "" {
-			broken = "its output holds a line that is no problems line: " + strconv.Quote(line)
+			broken = "its output holds a line that is no bump or problems line: " + strconv.Quote(line)
 		}
 	}
-	return problems, broken
+	return bumps, problems, broken
 }
 
 // parseDecimal reads s as a decimal number as devopsy writes one: digits only, no leading zero
