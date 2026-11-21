@@ -641,7 +641,7 @@ func (a *activation) restartPrevious() string {
 	// up will be (--check-start, the file's vets, then its images' own
 	// labels, as get_images left them), before anything of it changes:
 	// its run step may stop services or raise a hold page before its up.
-	s += a.restartGate(devopsyCall(a.project, []string{CheckStartFlag}, false)+`) && (cd "$base/current" && `+devopsyCall(a.project, []string{CheckStartFlag, "images"}, false),
+	s += a.restartGate([]string{devopsyCall(a.project, []string{CheckStartFlag}, false), devopsyCall(a.project, []string{CheckStartFlag, "images"}, false)},
 		"this server's check refuses it too, for what it says above", "what the failed release left running still runs, as its run step left it, until a release goes live", true)
 	// Its entries of mnt to their owners, by its own labels: the new
 	// release's may have given them to others.
@@ -650,7 +650,7 @@ func (a *activation) restartPrevious() string {
 	// No bind source of it may lead out of its entry through a link in
 	// the data as the failed release left it (a sync's copy, a restore's):
 	// as a rollback checks before its switch (review).
-	s += a.restartGate(devopsyCall(a.project, []string{"--check-mounts", "restored", "restart"}, false),
+	s += a.restartGate([]string{devopsyCall(a.project, []string{"--check-mounts", "restored", "restart"}, false)},
 		"what the failed release started still runs, from its code, until a release goes live", "", false)
 	s += `    devopsy --say info "restarting ${prev#releases/} with its own run step"
     ` + inTTY(`"$base/current"`, devopsyCall(a.project, []string{"--release-steps", "restart", "run"}, false), `devopsy --say error "restarting ${prev#releases/} failed too ($?): its services may be down" `+sayRemedies(SeeHint(HintAddress(a.t), "what runs", "--status"), LogHint(HintAddress(a.t)))) + `    img ran "$base" "$base/$prev" || true
@@ -662,12 +662,13 @@ func (a *activation) restartPrevious() string {
 	return s
 }
 
-// restartGate is a check of the restart after a failed release, check run in current, that
-// refuses the restart in one shape: "not restarting <id>: <why>", its detail when there is one,
-// and the fix to release again once what the check says is fixed, or, with forNow and the
-// check's exit CheckStartAgain (a refusal of the moment), to try the release again; then the
-// activation's mark goes and the failure's exit stands.
-func (a *activation) restartGate(check, why, detail string, forNow bool) string {
+// restartGate is a check of the restart after a failed release, checks run in current one after
+// the other until one fails, that refuses the restart in one shape: "not restarting <id>:
+// <why>", its detail when there is one, and the fix to release again once what the check says
+// is fixed, or, with forNow and the failed check's exit CheckStartAgain (a refusal of the
+// moment), to try the release again; then the activation's mark goes and the failure's exit
+// stands.
+func (a *activation) restartGate(checks []string, why, detail string, forNow bool) string {
 	release := "devopsy @" + HintAddress(a.t) + " --release"
 	say := func(fix string) string {
 		line := `devopsy --say error "not restarting ${prev#releases/}: ` + why + `"`
@@ -677,7 +678,7 @@ func (a *activation) restartGate(check, why, detail string, forNow bool) string 
 		return line + " " + sayRemedies(report.Fix(fix, release))
 	}
 	s := `    rg=0
-    (cd "$base/current" && ` + check + `) || rg=$?
+    (cd "$base/current" && ` + strings.Join(checks, " && ") + `) || rg=$?
     if [ "$rg" -ne 0 ]; then
 `
 	if forNow {
