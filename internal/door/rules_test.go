@@ -667,6 +667,31 @@ func TestCheckFileBuildLandsWhereAStartReads(t *testing.T) {
 	}
 }
 
+// A release's file passes the door's check before its fetch as it does after: the server's judge
+// of what its up would start runs before the fetch, on a render with no devopsy-compose.yaml (a
+// build with no image:, a pull by its name), and the up after the switch runs on its bookmarks.
+// Its labels, which the vets judge, are the same either way.
+func TestCheckFilePassesBeforeAFetchAsAfter(t *testing.T) {
+	t.Parallel()
+	code := "/home/devopsy-shop/shop/prod/releases/20260101000000/code"
+	labels := `"labels":{"vetted.http.routers.shop-prod_web.rule":"Host(\u0060shop.example.com\u0060)"}`
+	for name, f := range map[string]string{
+		"before": `{"name":"shop-prod","services":{"web":{"build":{"context":"` + code + `"},"user":"10001:10001","security_opt":["no-new-privileges"],` + labels + `},` +
+			`"db":` + safe("") + `}}`,
+		"after": `{"name":"shop-prod","services":{"web":{"image":"devopsy.internal/shop-prod/web:devopsy-shop-prod-20260101000000","build":{"context":"` + code + `"},"user":"10001:10001","security_opt":["no-new-privileges"],` + labels + `},` +
+			`"db":{"image":"busybox:devopsy-shop-prod-20260101000000","user":"10001:10001","security_opt":["no-new-privileges"]}}}`,
+	} {
+		file := parse(t, f)
+		if errs := CheckFile(file, testPolicy, "up", &fakePaths{}); len(errs) != 0 {
+			t.Errorf("%s the fetch: %v", name, errs)
+		}
+		web := file["services"].(map[string]any)["web"].(map[string]any)
+		if got := web["labels"].(map[string]any)["vetted.http.routers.shop-prod_web.rule"]; got != "Host(`shop.example.com`)" || web["build"] != nil {
+			t.Errorf("%s the fetch: web is %v", name, web)
+		}
+	}
+}
+
 // A service with no build: whose image: is the name a service's build has (a sharer: migrate
 // on web's shop-web, or on shop-prod-web, compose's name for a build with no image:) runs that
 // build, by the door's name for it, for every verb but a pull: the name it wrote is a
