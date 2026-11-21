@@ -1122,7 +1122,7 @@ func TestDoorLabelsFromAnImageAndTheVet(t *testing.T) {
 	})
 	commitAll(t, dir)
 	out, code := op(t, dir, "devopsy @prod --release")
-	if code == 0 || !strings.Contains(out, "refused") || !strings.Contains(out, "devopsy.role") {
+	if code == 0 || !strings.Contains(out, "its image sets a label this server does not take") || !strings.Contains(out, "label: devopsy.role") {
 		t.Errorf("an image's label claiming a role (%d):\n%s", code, out)
 	}
 	if out, _ := doorRoot(t, "docker ps -q --filter label=devopsy.role=claimed"); strings.TrimSpace(out) != "" {

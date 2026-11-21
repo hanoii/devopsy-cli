@@ -2009,7 +2009,11 @@ func (s *doorSide) checkImageLabels(file map[string]any, config string, may map[
 				reserved = reserved || strings.HasPrefix(low, strings.ToLower(v.Prefix))
 			}
 			if reserved {
-				return fmt.Errorf("refused: %s: its image %s labels its containers %s", svc, image, k)
+				return &report.Failure{
+					Msg:      "service " + svc + ": its image sets a label this server does not take",
+					Details:  []string{"image: " + image, "label: " + k, "it comes from the image itself (a LABEL in its Dockerfile, or its base image's), not from the compose file"},
+					Remedies: []report.Remedy{report.Fix("remove the LABEL and build the image again, or use an image without it")},
+				}
 			}
 		}
 	}

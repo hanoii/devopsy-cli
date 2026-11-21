@@ -725,8 +725,16 @@ esac
 	if got := plain["services"].(map[string]any)["plain"].(map[string]any)["image"]; got != "sha256:p" {
 		t.Errorf("a build goes to compose as %v", got)
 	}
-	if err := side.checkImageLabels(file("labelled"), "", nil); err == nil || !strings.Contains(err.Error(), "devopsy.role") {
-		t.Errorf("a build labelled devopsy.role: %v", err)
+	// Said as where the label comes from and the way out, since the file has no such label.
+	var said bytes.Buffer
+	report.New(&said, false, 0).Fail(side.checkImageLabels(file("labelled"), "", nil))
+	if want := "devopsy: error: service labelled: its image sets a label this server does not take\n" +
+		"devopsy: | image: devopsy.internal/shop-prod/labelled\n" +
+		"devopsy: | label: devopsy.role\n" +
+		"devopsy: | it comes from the image itself (a LABEL in its Dockerfile, or its base image's), not from the compose file\n" +
+		"devopsy: | to fix it:\n" +
+		"devopsy: | remove the LABEL and build the image again, or use an image without it\n"; said.String() != want {
+		t.Errorf("a build labelled devopsy.role, said:\n%s\nwant:\n%s", said.String(), want)
 	}
 	if err := side.checkImageLabels(file("missing"), "", nil); err == nil || !strings.Contains(err.Error(), "not here") {
 		t.Errorf("a build not here yet, which compose would build at the start: %v", err)
@@ -735,7 +743,7 @@ esac
 		t.Errorf("the control: with no vet, a label of no one's is refused: %v", err)
 	}
 	side.vets = []remote.DoorVet{{Prefix: "vetted.", Command: "/bin/false"}}
-	if err := side.checkImageLabels(file("routed"), "", nil); err == nil || !strings.Contains(err.Error(), "Vetted.Enable") {
+	if err := side.checkImageLabels(file("routed"), "", nil); err == nil || !slices.Contains(report.Details(err), "label: Vetted.Enable") {
 		t.Errorf("a build labelled under a vet's prefix, in another case: %v", err)
 	}
 	if err := side.checkImageLabels(file("plain"), "", nil); err != nil {
@@ -1534,8 +1542,8 @@ func TestDoorStartsItsOwnOrClaimedImages(t *testing.T) {
 		t.Errorf("a copy not its hash recorded: %q", got)
 	}
 	restore()
-	if _, err := start(labelled + ":1"); err == nil || !strings.Contains(err.Error(), "devopsy.role") {
-		t.Errorf("a claimed image labelled devopsy.role: %v", err)
+	if _, err := start(labelled + ":1"); err == nil || !slices.Contains(report.Details(err), "label: devopsy.role") {
+		t.Errorf("a claimed image labelled devopsy.role: %v %q", err, report.Details(err))
 	}
 	for _, image := range []string{"registry.example.com/app:2", "sha256:0123", "blog-prod-web", "blog-prod-web:latest"} {
 		if _, err := start(image); err == nil || !strings.Contains(err.Error(), "its registry gives this project's logins no such image") {
