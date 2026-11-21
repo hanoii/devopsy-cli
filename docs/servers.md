@@ -592,7 +592,8 @@ gone. In this order:
   again, its cache kept);
 - the door's lock files of project users' starts that ended
   ([Project users](project-users.md#shared-networks-roles-and-vets)),
-  each removed once no start holds it;
+  each removed once no start holds it, and the whole record of starts
+  of a project that is no project user's any more;
 - release snapshots whose release is gone, as `--snapshots remove`
   prunes them, for every environment of the deploy user's. An
   environment whose snapshots are in use (a snapshot taken, a restore, a

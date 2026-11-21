@@ -185,6 +185,48 @@ func (g generations) drained() (map[string]int, error) {
 	return out, nil
 }
 
+// gone are the projects with generations here and no live project user's (door.LiveUsersOf),
+// as --gc lists them: a bump that read the project live just before a destroy's last step makes
+// its directory again after that step removed it.
+func (g generations) gone() ([]string, error) {
+	entries, err := os.ReadDir(g.dir())
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	live, err := liveProjects(door.LiveUsersOf(g.doorDir))
+	if err != nil {
+		return nil, fmt.Errorf("the live project users' list: %w", err)
+	}
+	var out []string
+	for _, e := range entries {
+		if e.IsDir() && remote.ValidName(e.Name()) && !live[e.Name()] {
+			out = append(out, e.Name())
+		}
+	}
+	return out, nil
+}
+
+// forget removes project's generations whole, under its mutex, when the live users' list read
+// then has no user of it (gone, decided again): --gc's. It says whether it removed them.
+func (g generations) forget(project string) (bool, error) {
+	m, err := g.mutex(project)
+	if err != nil {
+		return false, err
+	}
+	defer m.Close()
+	live, err := liveProjects(door.LiveUsersOf(g.doorDir))
+	if err != nil {
+		return false, fmt.Errorf("the live project users' list: %w", err)
+	}
+	if live[project] {
+		return false, nil
+	}
+	return true, os.RemoveAll(door.GenerationsOf(g.doorDir, project))
+}
+
 // readCounter is the number in a counter file, 0 when there is none; one of no decimal form
 // (parseDecimal) is an error, never read as 0: a counter gone back would hand a start a number
 // a vet waits to see free.

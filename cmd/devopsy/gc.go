@@ -147,10 +147,21 @@ type gcPlan struct {
 }
 
 // gcStarts are a door project's lock files of ended generations of starts, the ones below its
-// counter (generations.drained), the removal sweeping those no start holds (generations.sweep).
+// counter (generations.drained), the removal sweeping those no start holds (generations.sweep),
+// or, Gone, the whole record of a project no live project user's (generations.gone), the
+// removal taking it whole when it is still so (generations.forget).
 type gcStarts struct {
 	Project string `json:"project"`
 	Files   int    `json:"files"`
+	Gone    bool   `json:"gone,omitempty"`
+}
+
+// key is st as a listing names it, a gone project's record apart from its lock files.
+func (st gcStarts) key() string {
+	if st.Gone {
+		return st.Project + " gone"
+	}
+	return st.Project
 }
 
 // gcOneOff is an exited one-off container (a compose run's) of a listed environment.
@@ -302,6 +313,10 @@ func (p gcPlan) entries() []remote.StatusEntry {
 	add("images", lines...)
 	lines = nil
 	for _, st := range p.Starts {
+		if st.Gone {
+			lines = append(lines, st.Project+": the record of its starts, no project user's any more")
+			continue
+		}
 		lines = append(lines, st.Project+": "+plural(st.Files, "lock file")+" of its starts that ended")
 	}
 	add("door", lines...)
@@ -414,7 +429,7 @@ func (p gcPlan) only(listing gcPlan) gcPlan {
 	p.Left = keepListed(p.Left, listing.Left, func(l gcLeft) string { return leftKey(l.Retried) })
 	p.Util = keepListed(p.Util, listing.Util, gcTag.key)
 	p.Dangling.Images = keepListed(p.Dangling.Images, listing.Dangling.Images, func(i gcImage) string { return i.ID })
-	p.Starts = keepListed(p.Starts, listing.Starts, func(st gcStarts) string { return st.Project })
+	p.Starts = keepListed(p.Starts, listing.Starts, gcStarts.key)
 	return p
 }
 
@@ -519,8 +534,15 @@ func (g *gcScope) find() gcPlan {
 	if g.gens.doorDir != "" && !g.counts {
 		drained, err := g.gens.drained()
 		unread("the door's records of starts", err)
+		gone, err := g.gens.gone()
+		unread("the door's records of starts", err)
 		for _, project := range slices.Sorted(maps.Keys(drained)) {
-			p.Starts = append(p.Starts, gcStarts{Project: project, Files: drained[project]})
+			if !slices.Contains(gone, project) {
+				p.Starts = append(p.Starts, gcStarts{Project: project, Files: drained[project]})
+			}
+		}
+		for _, project := range gone {
+			p.Starts = append(p.Starts, gcStarts{Project: project, Gone: true})
 		}
 	}
 	return p
@@ -1163,8 +1185,20 @@ func (g *gcScope) remove(p gcPlan) int {
 			left = true
 		}
 	}
-	// The door's lock files of ended starts, each project's decided again under its mutex.
+	// The door's lock files of ended starts, and the records of projects gone, each project's
+	// decided again under its mutex.
 	for _, st := range p.Starts {
+		if st.Gone {
+			removed, err := g.gens.forget(st.Project)
+			if removed && err == nil {
+				log.Info("removed the record of " + st.Project + "'s starts, no project user's any more")
+			}
+			if err != nil {
+				log.Warn("the record of "+st.Project+"'s starts stays", err.Error())
+				left = true
+			}
+			continue
+		}
 		n, err := g.gens.sweep(st.Project)
 		if n > 0 {
 			log.Info("removed " + plural(n, "lock file") + " of " + st.Project + "'s starts that ended")

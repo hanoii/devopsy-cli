@@ -781,8 +781,9 @@ counter greater than `n`, so its later starts take another file, for a
 project that is still a live project user, and skips the line
 otherwise. When the program exits 1 after such a line, the door runs it
 once more, and the second run's verdict stands. `--gc` removes the
-lock files below each counter that no start holds, and `remove
---destroy` the project's directory.
+lock files below each counter that no start holds, and the directory of
+a project that is no live project user's, and `remove --destroy` the
+project's directory.
 
 The program runs under the door's group, so
 the firewall keeps it off the host's loopback and Docker's bridges: an
