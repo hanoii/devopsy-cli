@@ -194,14 +194,34 @@ func ownGroup(c *exec.Cmd) {
 	}
 }
 
-// killGroupAfter kills the process group of c, started in its own (ownGroup), once within has
-// passed (never when within is 0); what it gives stops the clock.
+// killGroupAfter ends the process group of c, started in its own (ownGroup), once within has
+// passed (never when within is 0), as stopGroup does; what it gives stops the clock.
 func killGroupAfter(c *exec.Cmd, within time.Duration) func() {
 	if within <= 0 {
 		return func() {}
 	}
-	t := time.AfterFunc(within, func() { _ = syscall.Kill(-c.Process.Pid, syscall.SIGKILL) })
+	t := time.AfterFunc(within, func() { stopGroup(c.Process.Pid) })
 	return func() { t.Stop() }
+}
+
+// groupGrace is how long a process group stopGroup ends has between its SIGTERM and SIGKILL.
+const groupGrace = 2 * time.Second
+
+// stopGroup ends the process group pgid: SIGTERM, then SIGKILL to what is left of it once
+// groupGrace passed, returning as soon as none of it is left. Its processes' traps run on the
+// SIGTERM (a vet's EXIT trap removing its temporary files), and the SIGKILL ends one that
+// ignores it. The group's leader must be reaped meanwhile (its exec.Cmd waited for), since a
+// zombie still counts in its group.
+func stopGroup(pgid int) {
+	if syscall.Kill(-pgid, syscall.SIGTERM) != nil {
+		return
+	}
+	for deadline := time.Now().Add(groupGrace); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if syscall.Kill(-pgid, 0) != nil {
+			return
+		}
+	}
+	_ = syscall.Kill(-pgid, syscall.SIGKILL)
 }
 
 // realDocker is the docker on PATH that is not this binary.

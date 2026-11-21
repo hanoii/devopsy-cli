@@ -226,13 +226,14 @@ func (s *doorSide) claimCut() *claimCut {
 	return g
 }
 
-// cutBy ends the door on sig: the child's group stopped, the request's work directories, the
-// claim's among them, removed, and the signal's own exit.
+// cutBy ends the door on sig: the child's group stopped (stopGroup, its traps run), the
+// request's work directories, the claim's among them, removed, and the signal's own exit.
 func (g *claimCut) cutBy(sig os.Signal) {
 	g.mu.Lock()
 	g.cut = true
 	if g.child != nil && g.child.Process != nil {
-		_ = syscall.Kill(-g.child.Process.Pid, syscall.SIGKILL)
+		// Its waiter, runWithin's or runSaid's, reaps it meanwhile.
+		stopGroup(g.child.Process.Pid)
 	}
 	g.s.madeMu.Lock()
 	for _, d := range g.s.made {
@@ -268,7 +269,7 @@ func (g *claimCut) runWithin(c *exec.Cmd, within time.Duration) error {
 }
 
 // runSaid is run, waited for through w, said and bounded as every wait is, its process group
-// killed once w's bound ends the wait: killed says it was, err is the run's.
+// ended once w's bound ends the wait (stopGroup): killed says it was, err is the run's.
 func (g *claimCut) runSaid(c *exec.Cmd, w boundedWait, log *report.Logger) (killed bool, err error) {
 	if err := g.start(c); err != nil {
 		return false, err
@@ -284,7 +285,7 @@ func (g *claimCut) runSaid(c *exec.Cmd, w boundedWait, log *report.Logger) (kill
 			return false, nil
 		}
 	}) != nil {
-		_ = syscall.Kill(-c.Process.Pid, syscall.SIGKILL)
+		stopGroup(c.Process.Pid)
 		return true, <-done
 	}
 	return false, err

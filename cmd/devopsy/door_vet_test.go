@@ -78,13 +78,20 @@ func TestDoorVetVerdicts(t *testing.T) {
 	}
 }
 
-// A vet runs bounded: past its bound, the door kills its process group, what it started
-// included, and refuses the start as the admin's, by W0012, the wait said, of the moment.
+// trappedVet is a vet's script that makes a temporary file at tmp, removed by its EXIT trap,
+// then starts a child that outlives it unless killed, its pid written to child once there.
+func trappedVet(tmp, child string) string {
+	return "#!/bin/sh\n: >" + tmp + "\ntrap 'rm -f " + tmp + "' EXIT\ntrap 'exit 143' TERM\nsleep 30 & echo $! >" + child + ".new\nmv " + child + ".new " + child + "\nwait\n"
+}
+
+// A vet runs bounded: past its bound, the door ends its process group, what it started
+// included, SIGTERM first so its traps clean up, and refuses the start as the admin's, by
+// W0012, the wait said, of the moment.
 func TestDoorVetEndsAtItsBound(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	vet, child := filepath.Join(dir, "vet"), filepath.Join(dir, "child")
-	write(t, vet, "#!/bin/sh\nsleep 30 & echo $! >"+child+"\nwait\n", 0o755)
+	vet, child, tmp := filepath.Join(dir, "vet"), filepath.Join(dir, "child"), filepath.Join(dir, "tmp")
+	write(t, vet, trappedVet(tmp, child), 0o755)
 	var said bytes.Buffer
 	side := vetSide(t, &said)
 	// Long enough for the vet to start its child under the parallel tests' load.
@@ -97,6 +104,9 @@ func TestDoorVetEndsAtItsBound(t *testing.T) {
 		t.Errorf("said:\n%s\nwant:\n%s", said.String(), want)
 	}
 	waitGone(t, child)
+	if fileExists(tmp) {
+		t.Error("the vet's EXIT trap never ran")
+	}
 }
 
 // waitGone fails unless the process whose pid is in file ends soon.
@@ -115,14 +125,15 @@ func waitGone(t *testing.T, file string) {
 	}
 }
 
-// A door interrupted while its vet runs (a release cancelled) kills the vet's process group and
-// ends with the signal's exit: a vet left running would go on writing on the project's behalf.
-// In a helper process (vetCutHelper), since the door then exits.
+// A door interrupted while its vet runs (a release cancelled) ends the vet's process group,
+// SIGTERM first so its traps clean up, and ends with the signal's exit: a vet left running
+// would go on writing on the project's behalf. In a helper process (vetCutHelper), since the
+// door then exits.
 func TestDoorVetCutBySignal(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	vet, child := filepath.Join(dir, "vet"), filepath.Join(dir, "child")
-	write(t, vet, "#!/bin/sh\nsleep 30 & echo $! >"+child+".new\nmv "+child+".new "+child+"\nwait\n", 0o755)
+	vet, child, tmp := filepath.Join(dir, "vet"), filepath.Join(dir, "child"), filepath.Join(dir, "tmp")
+	write(t, vet, trappedVet(tmp, child), 0o755)
 	c := exec.Command(os.Args[0], "-test.run", "^$")
 	c.Env = append(os.Environ(), "DEVOPSY_TEST_VET_CUT="+vet)
 	if err := c.Start(); err != nil {
@@ -142,6 +153,9 @@ func TestDoorVetCutBySignal(t *testing.T) {
 		t.Errorf("the door went on past the signal (%v)", err)
 	}
 	waitGone(t, child)
+	if fileExists(tmp) {
+		t.Error("the vet's EXIT trap never ran")
+	}
 }
 
 // vetCutHelper runs the vet at vet as the door does, for TestDoorVetCutBySignal to signal.

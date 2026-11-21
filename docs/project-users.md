@@ -759,10 +759,12 @@ Its stdout carries only these lines, whole, 64 KiB at most: `problems
 <n>` (below). Anything else there refuses the file with `W0011`, so
 every tool the program runs prints elsewhere.
 
-It runs for two minutes at most: past them the door kills it with all
+It runs for two minutes at most: past them the door ends it with all
 it started and refuses the file with `W0012`, and after a few seconds
 it says that it waits for it. A start interrupted meanwhile (a release
-cancelled) kills it the same way.
+cancelled) ends it the same way. The end is a `SIGTERM` to the
+program's process group, so its traps can remove what it made, and a
+`SIGKILL` two seconds later to what is still running.
 
 A program that lets one project take over from another may need to
 know that the other's starts begun before a point have ended. The door
