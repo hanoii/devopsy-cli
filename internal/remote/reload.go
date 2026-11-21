@@ -83,7 +83,7 @@ func startChecks(projectName string, run bool, env, refuse string, flags ...stri
 		s += `(cd "$base/current" && ` + env + devopsyCall(projectName, append([]string{"--check-images"}, flags...), false) + `) || ` + refuse + `
 `
 	}
-	return s + `(cd "$base/current" && ` + env + devopsyCall(projectName, []string{CheckStartFlag}, false) + `) || ` + refuse + `
+	return s + `(cd "$base/current" && ` + env + checkStartCall(projectName, false) + `) || ` + refuse + `
 `
 }
 

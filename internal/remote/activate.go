@@ -415,7 +415,7 @@ func (a *activation) checks() string {
 // door's vets, nothing without a door), before its images: a refused release builds and pulls
 // nothing, and nothing live changes, the watcher still armed.
 func (a *activation) checkStart() string {
-	return "(cd \"$code\" && " + devopsyCall(a.project, []string{CheckStartFlag}, false) + ") || not_live 1\n"
+	return "(cd \"$code\" && " + checkStartCall(a.project, false) + ") || not_live 1\n"
 }
 
 // fetch gets the release's images, the last stretch that a session gone
@@ -455,7 +455,7 @@ func (a *activation) fetch() string {
 	// images: a LABEL of an image the first judge never read), in the fetch's chain whole, so a
 	// refusal is the fetch's failure: undone under the image lock still held, a release
 	// snapshot's stopped pass skipped.
-	fetchStep += ` && [ -z "$fetch_sig" ] && (cd "$1/` + CodeDir + `" && ` + devopsyCall(a.project, []string{CheckStartFlag, "images"}, false) + `)`
+	fetchStep += ` && [ -z "$fetch_sig" ] && (cd "$1/` + CodeDir + `" && ` + checkStartCall(a.project, true) + `)`
 	// A release with snapshots on, replacing a current one, takes the
 	// snapshot of what it replaces (part 4 of snapshots): its locks and
 	// check before the fetch, its first pass during it, its stopped pass
@@ -641,7 +641,7 @@ func (a *activation) restartPrevious() string {
 	// up will be (--check-start, the file's vets, then its images' own
 	// labels, as get_images left them), before anything of it changes:
 	// its run step may stop services or raise a hold page before its up.
-	s += a.restartGate([]string{devopsyCall(a.project, []string{CheckStartFlag}, false), devopsyCall(a.project, []string{CheckStartFlag, "images"}, false)},
+	s += a.restartGate([]string{checkStartCall(a.project, false), checkStartCall(a.project, true)},
 		"this server's check refuses it too, for what it says above", "what the failed release left running still runs, as its run step left it, until a release goes live", true)
 	// Its entries of mnt to their owners, by its own labels: the new
 	// release's may have given them to others.
@@ -885,6 +885,17 @@ func (a *activation) afterSteps() string {
 // would start, judged by the server's door as a start is (its vets, or with images the images'
 // own labels), nothing started; nothing for a user with Docker of its own.
 const CheckStartFlag = "--check-start"
+
+// checkStartCall is the devopsy call of the server's judge (CheckStartFlag) in a script, for
+// the compose project projectName, with images the images' own labels: every script asks it
+// through here, so none asks it otherwise.
+func checkStartCall(projectName string, images bool) string {
+	args := []string{CheckStartFlag}
+	if images {
+		args = append(args, "images")
+	}
+	return devopsyCall(projectName, args, false)
+}
 
 // CheckStartAgain is --check-start's exit for a refusal of the moment (a check that did not
 // run in time, a wait for a lock that ran out), which the same release may pass later: the
