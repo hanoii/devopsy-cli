@@ -148,7 +148,7 @@ type gcPlan struct {
 
 // gcStarts are a door project's lock files of ended generations of starts, the ones below its
 // counter (generations.drained), the removal sweeping those no start holds (generations.sweep),
-// or, Gone, the whole record of a project no live project user's (generations.gone), the
+// or, Gone, the whole record of a project no project user is of (generations.gone), the
 // removal taking it whole when it is still so (generations.forget).
 type gcStarts struct {
 	Project string `json:"project"`
@@ -401,7 +401,7 @@ func runGCStep(args []string) int {
 	}
 	g := &gcScope{docker: "docker", root: r.Root, ages: r.GC, door: d, now: time.Now(), mode: args[0]}
 	if d != nil {
-		g.gens = generations{doorDir: remote.DoorDir()}
+		g.gens = generations{doorDir: remote.DoorDir(), read: remote.ServerDoor}
 	}
 	plan := g.find()
 	switch args[0] {

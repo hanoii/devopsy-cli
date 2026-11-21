@@ -29,11 +29,13 @@ import (
 const generationsWait = 10 * time.Second
 
 // generations are the door's generations in doorDir (remote.DoorDir), none when it is "", its
-// waits said on log (report's default when nil) and bounded by wait (generationsWait when 0).
+// waits said on log (report's default when nil) and bounded by wait (generationsWait when 0),
+// read the door's project users, for --gc's (remote.ServerDoor).
 type generations struct {
 	doorDir string
 	log     *report.Logger
 	wait    time.Duration
+	read    func() (*remote.Door, error)
 }
 
 // dir is where the projects' generations are, for the vets (DEVOPSY_DOOR_GENERATIONS).
@@ -186,9 +188,9 @@ func (g generations) below(project string) ([]uint64, error) {
 	return out, nil
 }
 
-// gone are the projects with generations here and no live project user's (door.LiveUsersOf),
-// as --gc lists them: a bump that read the project live just before a destroy's last step makes
-// its directory again after that step removed it.
+// gone are the projects with generations here and no project user (an entry or a door: users:
+// line, existing), as --gc lists them: a bump that read the project live just before a
+// destroy's last step makes its directory again after that step removed it.
 func (g generations) gone() ([]string, error) {
 	entries, err := os.ReadDir(g.dir())
 	if errors.Is(err, fs.ErrNotExist) {
@@ -197,35 +199,52 @@ func (g generations) gone() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	live, err := liveProjects(door.LiveUsersOf(g.doorDir))
+	there, err := g.existing()
 	if err != nil {
-		return nil, fmt.Errorf("the live project users' list: %w", err)
+		return nil, err
 	}
 	var out []string
 	for _, e := range entries {
-		if e.IsDir() && remote.ValidName(e.Name()) && !live[e.Name()] {
+		if e.IsDir() && remote.ValidName(e.Name()) && !there[e.Name()] {
 			out = append(out, e.Name())
 		}
 	}
 	return out, nil
 }
 
-// forget removes project's generations whole, under its mutex, when the live users' list read
-// then has no user of it (gone, decided again): --gc's. It says whether it removed them.
+// forget removes project's generations whole, under its mutex, when no project user is of it
+// then (existing, gone decided again): --gc's. It says whether it removed them.
 func (g generations) forget(project string) (bool, error) {
 	m, err := g.mutex(project)
 	if err != nil {
 		return false, err
 	}
 	defer m.Close()
-	live, err := liveProjects(door.LiveUsersOf(g.doorDir))
+	there, err := g.existing()
 	if err != nil {
-		return false, fmt.Errorf("the live project users' list: %w", err)
+		return false, err
 	}
-	if live[project] {
+	if there[project] {
 		return false, nil
 	}
 	return true, os.RemoveAll(door.GenerationsOf(g.doorDir, project))
+}
+
+// existing are the projects of the project users there are, an entry or a door: users: line
+// each (read), with an id or not: the live users' list leaves out a user with none, whose
+// starts take generations all the same.
+func (g generations) existing() (map[string]bool, error) {
+	d, err := g.read()
+	if err != nil {
+		return nil, fmt.Errorf("the project users: %w", err)
+	}
+	there := map[string]bool{}
+	if d != nil {
+		for _, u := range d.Users {
+			there[u.Project] = true
+		}
+	}
+	return there, nil
 }
 
 // readCounter is the number in a counter file, 0 when there is none; one of no decimal form

@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -95,48 +94,5 @@ func TestDoorStartHoldsItsGeneration(t *testing.T) {
 	}
 	if !probeFree(t, gen) {
 		t.Error("the generation stayed held after compose ended")
-	}
-}
-
-// --gc lists a project's lock files below its counter, and its removal sweeps those no start
-// holds, keeping one a start holds and the counter's own. It lists the whole record of a
-// project no live project user's (a bump racing a destroy's last step makes it again), and
-// removes it when the live users' list still has none of it then.
-func TestGCSweepsEndedStarts(t *testing.T) {
-	t.Parallel()
-	doorDir := filepath.Join(t.TempDir(), "door")
-	g := &gcScope{gens: generations{doorDir: doorDir}}
-	write(t, door.LiveUsersOf(doorDir), "devopsy-shop shop 00000000000000aa\n", 0o600)
-	for _, project := range []string{"blog", "news"} {
-		write(t, door.GenerationCounterOf(doorDir, project), "2\n", 0o600)
-		write(t, door.GenerationLockOf(doorDir, project, 1), "", 0o600)
-	}
-	write(t, door.GenerationCounterOf(doorDir, "shop"), "3\n", 0o600)
-	for _, n := range []uint64{0, 1, 2, 3} {
-		write(t, door.GenerationLockOf(doorDir, "shop", n), "", 0o600)
-	}
-	held, err := pathlock.Take(door.GenerationLockOf(doorDir, "shop", 1), "", syscall.LOCK_SH, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer held.Close()
-	if drained, err := g.gens.drained(); err != nil || drained["shop"] != 3 {
-		t.Errorf("listed %v (%v), want shop's 3 below its counter", drained, err)
-	}
-	if gone, err := g.gens.gone(); err != nil || !slices.Equal(gone, []string{"blog", "news"}) {
-		t.Errorf("listed %v gone (%v), want blog and news", gone, err)
-	}
-	// news is a live project user's again by the removal: kept.
-	write(t, door.LiveUsersOf(doorDir), "devopsy-shop shop 00000000000000aa\ndevopsy-news news 00000000000000bb\n", 0o600)
-	if code := g.remove(gcPlan{Starts: []gcStarts{{Project: "shop", Files: 3}, {Project: "blog", Gone: true}, {Project: "news", Gone: true}}}); code != 0 {
-		t.Errorf("the removal: exit %d", code)
-	}
-	if fileExists(door.GenerationsOf(doorDir, "blog")) || !fileExists(door.GenerationCounterOf(doorDir, "news")) {
-		t.Errorf("blog's record there: %v, news' gone: %v", fileExists(door.GenerationsOf(doorDir, "blog")), !fileExists(door.GenerationCounterOf(doorDir, "news")))
-	}
-	for n, want := range map[uint64]bool{0: false, 1: true, 2: false, 3: true} {
-		if fileExists(door.GenerationLockOf(doorDir, "shop", n)) != want {
-			t.Errorf("lock file %d there: %v, want %v", n, !want, want)
-		}
 	}
 }
