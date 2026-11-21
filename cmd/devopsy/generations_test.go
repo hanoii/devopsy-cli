@@ -38,7 +38,8 @@ func probeFree(t *testing.T, file string) bool {
 // directory never made. A vet that refused for the project after a bump runs once more, under
 // its own bound, and its verdict is the rerun's, said once; a bump in the rerun is done, and
 // nothing runs a third time. A vet that allowed, or refused with no bump of a live project's,
-// runs once.
+// runs once. A last run that refused after a bump with no problems line said nothing for the
+// project to fix, its rerun meant to: of the moment, the door saying to try again.
 func TestDoorVetBumpsAndRerunsOnce(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -67,11 +68,15 @@ func TestDoorVetBumpsAndRerunsOnce(t *testing.T) {
 	if code, n, _ := vet(t, "bump blog 1\\n", 0); code != 0 || n != 1 || readString(counter) != "4\n" {
 		t.Errorf("an allow after a bump below the counter: exit %d, %d runs, counter %q", code, n, readString(counter))
 	}
-	if code, n, _ := vet(t, "bump blog 4\\nbump blog 4\\n", 1); code != 2 || n != 2 || readString(counter) != "5\n" {
-		t.Errorf("one bump asked twice a run, in two runs: exit %d, %d runs, counter %q", code, n, readString(counter))
+	forNow := "devopsy: error: refused for now by this server's check of the project's vetted.* labels, so nothing started: try again\n"
+	if code, n, said := vet(t, "bump blog 4\\nbump blog 4\\n", 1); code != doorForNow || n != 2 || said != forNow || readString(counter) != "5\n" {
+		t.Errorf("one bump asked twice a run, in two runs: exit %d, %d runs, counter %q, said:\n%s", code, n, readString(counter), said)
 	}
-	if code, n, _ := vet(t, "bump gone 1\\n", 1); code != 2 || n != 1 {
-		t.Errorf("a refusal with a bump of no live project's alone: exit %d, %d runs", code, n)
+	if code, n, said := vet(t, "bump gone 1\\n", 1); code != doorForNow || n != 1 || said != forNow {
+		t.Errorf("a refusal with a bump of no live project's alone: exit %d, %d runs, said:\n%s", code, n, said)
+	}
+	if code, n, _ := vet(t, "bump gone 1\\nproblems 1\\n", 1); code != 2 || n != 1 {
+		t.Errorf("a refusal with a bump and its problems: exit %d, %d runs", code, n)
 	}
 	if code, n, _ := vet(t, "", 1); code != 2 || n != 1 {
 		t.Errorf("a refusal with no bump: exit %d, %d runs", code, n)

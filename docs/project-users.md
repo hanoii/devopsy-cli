@@ -786,7 +786,9 @@ descriptor of its own too), a missing file free, and never creates one
 counter greater than `n`, so its later starts take another file, for a
 project that is still a live project user, and skips the line
 otherwise. When the program exits 1 after such a line, the door runs it
-once more, and the second run's verdict stands. `--gc` removes the
+once more, and the second run's verdict stands. A last run that exits
+1 with a `bump` line and no `problems` line refuses for now, the door
+saying to try again. `--gc` removes the
 lock files below each counter that no start holds, and the directory of
 a project that is no live project user's, and `remove --destroy` the
 project's directory.

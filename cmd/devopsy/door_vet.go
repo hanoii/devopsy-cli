@@ -73,7 +73,8 @@ func vetWhat(prefix string) string {
 // run, whatever its exit (generations.bump), and a run that refused for the project after a
 // bump of a live project's runs once more, under its own bound, its verdict the rerun's alone:
 // what the vet waited on may have ended long before the bump. A bump in the rerun is done, and
-// nothing runs again.
+// nothing runs again: a last run that refused after a bump with no problems line is of the
+// moment (vetVerdict).
 func (s *doorSide) vet(v remote.DoorVet, checked []byte) int {
 	for again := false; ; again = true {
 		if err := s.stillAsked(); err != nil {
@@ -124,7 +125,9 @@ func (s *doorSide) runVet(v remote.DoorVet, checked []byte) vetRun {
 }
 
 // vetVerdict says what run gave and is the door's exit for it, 0 when it allows: a refusal of
-// the project's ends with the door's own line (vetRefusal), 2, and what is the admin's is said
+// the project's ends with the door's own line (vetRefusal), 2, one after a bump with no
+// problems line, which a rerun was to say, is of the moment (vetForNow), and what is the
+// admin's is said
 // for the admin, by its code (report.VetFailed, report.VetTimedOut), the vet's words above it,
 // doorForNow: the project has nothing to change for it. The refusals' log keeps the verdict
 // and the vet's words.
@@ -142,6 +145,12 @@ func (s *doorSide) vetVerdict(v remote.DoorVet, run vetRun) int {
 		doorRecord(fmt.Sprintf("refused: the vet %s is broken, %s: %s", v.Command, run.broken, run.said))
 	case run.status == 0:
 		return 0
+	case run.status == vetRefused && run.problems < 0 && len(run.bumps) > 0:
+		// A refusal after a bump with no problems line leaves its words to the rerun, which
+		// either did not run (no bump of a live project's) or bumped again.
+		line := vetForNow(v.Prefix, s.judging)
+		log.Error(line)
+		doorRecord(line + ": " + run.said)
 	case run.status == vetRefused:
 		line := vetRefusal(v.Prefix, run.problems, s.judging)
 		log.Error(line)
@@ -159,14 +168,26 @@ func (s *doorSide) vetVerdict(v remote.DoorVet, run vetRun) int {
 // own words, and ending in what came of it: nothing started, or at a judge (judging), before
 // anything was to start, that nothing would.
 func vetRefusal(prefix string, problems int, judging bool) string {
-	end := ", so nothing started"
-	if judging {
-		end = ", so nothing would start"
-	}
+	end := vetEnd(judging)
 	if problems < 0 {
 		return "refused by " + vetWhat(prefix) + ", for what it says above" + end
 	}
 	return "refused by " + vetWhat(prefix) + ": " + plural(problems, "problem") + ", above" + end
+}
+
+// vetForNow is the door's line for a refusal of the moment by the vet of prefix: one that
+// asked a bump and left what it found to its rerun, which did not settle it.
+func vetForNow(prefix string, judging bool) string {
+	return "refused for now by " + vetWhat(prefix) + vetEnd(judging) + ": try again"
+}
+
+// vetEnd is how the door's line after a vet's refusal ends: nothing started, or at a judge
+// (judging), before anything was to start, that nothing would.
+func vetEnd(judging bool) string {
+	if judging {
+		return ", so nothing would start"
+	}
+	return ", so nothing started"
 }
 
 // parseVetOut reads a vet's stdout, out, over when it printed past what was kept of it: whole
