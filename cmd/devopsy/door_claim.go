@@ -268,25 +268,28 @@ func (g *claimCut) runWithin(c *exec.Cmd, within time.Duration) error {
 	return c.Wait()
 }
 
-// runSaid is run, waited for through w, said and bounded as every wait is, its process group
-// ended once w's bound ends the wait (stopGroup): killed says it was, err is the run's.
+// runSaid is run, waited for through w, said and bounded as every wait is, ending the moment
+// c exits (boundedWait.done), its process group ended once w's bound ends the wait
+// (stopGroup): killed says it was, err is the run's.
 func (g *claimCut) runSaid(c *exec.Cmd, w boundedWait, log *report.Logger) (killed bool, err error) {
 	if err := g.start(c); err != nil {
 		return false, err
 	}
 	defer g.ended()
-	done := make(chan error, 1)
-	go func() { done <- c.Wait() }()
+	done := make(chan struct{})
+	go func() { err = c.Wait(); close(done) }()
+	w.done = done
 	if w.wait(context.Background(), log, func() (bool, error) {
 		select {
-		case err = <-done:
+		case <-done:
 			return true, nil
 		default:
 			return false, nil
 		}
 	}) != nil {
 		stopGroup(c.Process.Pid)
-		return true, <-done
+		<-done
+		return true, err
 	}
 	return false, err
 }

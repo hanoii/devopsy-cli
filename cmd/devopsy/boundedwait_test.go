@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -109,6 +110,21 @@ func TestBoundedWait(t *testing.T) {
 		if c.ctx != nil && took > time.Second {
 			t.Errorf("%s: ended after %s", c.name, took)
 		}
+	}
+	// A wait given done tries again as it closes, not at its next tick.
+	done := make(chan struct{})
+	time.AfterFunc(100*time.Millisecond, func() { close(done) })
+	closed := func() (bool, error) {
+		select {
+		case <-done:
+			return true, nil
+		default:
+			return false, nil
+		}
+	}
+	start := time.Now()
+	if err := (boundedWait{what: "a check", bound: time.Minute, every: time.Minute, quiet: time.Minute, done: done}).wait(context.Background(), report.New(io.Discard, false, 0), closed); err != nil || time.Since(start) > 10*time.Second {
+		t.Errorf("a wait given done: %v, after %s", err, time.Since(start))
 	}
 	for d, want := range map[time.Duration]string{time.Minute: "a minute", 10 * time.Minute: "10 minutes", time.Second: "a second", 30 * time.Second: "30 seconds", 1500 * time.Millisecond: "1.5s"} {
 		if got := boundWords(d); got != want {

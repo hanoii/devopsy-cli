@@ -25,10 +25,13 @@ const waitEvery = 100 * time.Millisecond
 // held, for a what that is the thing locked rather than what holds it, names the holder in
 // the first line and makes the last "<what> still held by <held> after <bound>". A zero
 // bound is waitBound, a zero every waitEvery. quiet, for a wait that most often ends soon (a
-// vet's run), is how long it goes on saying nothing, within its bound.
+// vet's run), is how long it goes on saying nothing, within its bound. done, for what can say
+// it ended (a process waited for), makes the wait try again the moment it is closed, never
+// later by every.
 type boundedWait struct {
 	what, held          string
 	bound, every, quiet time.Duration
+	done                <-chan struct{}
 }
 
 // wait goes through try, which says whether what is waited for is done (a lock taken): at
@@ -62,12 +65,16 @@ func (w boundedWait) wait(ctx context.Context, log *report.Logger, try func() (b
 	speak := now.Add(w.quiet)
 	tick := time.NewTicker(cmp.Or(w.every, waitEvery))
 	defer tick.Stop()
+	done := w.done
 	for {
 		select {
 		case <-ctx.Done():
 			// Its context's cancel (a signal, the session gone): an interrupt, never the bound.
 			return errInterrupted
 		case <-tick.C:
+		case <-done:
+			// Once: a closed channel is ready for good.
+			done = nil
 		}
 		ok, err := try()
 		if err != nil {
