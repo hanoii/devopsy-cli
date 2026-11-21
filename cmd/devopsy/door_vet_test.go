@@ -61,7 +61,9 @@ func TestDoorVetVerdicts(t *testing.T) {
 		"two counts":            {"echo 'problems 1'; echo 'problems 1'; exit 1", doorForNow, failed},
 		"a count of no form":    {"echo 'problems 02'; exit 1", doorForNow, failed},
 		"an empty line":         {"echo; exit 0", doorForNow, failed},
-		"past what is read":     {"head -c 70000 /dev/zero | tr '\\0' x; echo; exit 0", doorForNow, failed},
+		// A megabyte, past what is read and past a full pipe's size after it, so a door that
+		// stopped reading at its limit would leave the vet blocked on its write until its bound.
+		"past what is read": {"head -c 1048576 /dev/zero | tr '\\0' x; echo; exit 0", doorForNow, failed},
 	} {
 		vet := filepath.Join(dir, strings.ReplaceAll(name, " ", "-"))
 		if c.script != "" {
