@@ -162,10 +162,6 @@ const (
 	// is there; --hint for --vars, which only says what applies a value.
 	CheckImagesFlag = "--check-images"
 	MntOwnersFlag   = "--mnt-owners"
-	// CheckStartFlag [images], in a release: what its up would start, judged by the server's
-	// door as a start is (its vets, or with images the images' own labels), nothing started;
-	// nothing for a user with Docker of its own.
-	CheckStartFlag = "--check-start"
 )
 
 // DestroyDataFlag is --destroy's part where the project is, hidden: run in

@@ -388,6 +388,9 @@ func (a *activation) checks() string {
 		// restored code, whose binds the restored data meets.
 		s += "(cd \"$code\" && " + devopsyCall(a.project, []string{SnapshotStepFlag, "check-tars"}, false) + " \"$snap\") || not_live 1\n"
 	}
+	if a.rollback {
+		s += a.checkStart()
+	}
 	if !a.rollback {
 		// The checks reading compose's configuration, which fails while a
 		// required variable is unset: after the prepare steps that make
@@ -403,8 +406,16 @@ func (a *activation) checks() string {
 		// through a link (cli.CheckMounts); and the util image the owners'
 		// step needs after the switch.
 		s += "(cd \"$code\" && " + devopsyCall(a.project, []string{"--check-mounts"}, false) + ") || not_live 1\n"
+		s += a.checkStart()
 	}
 	return s
+}
+
+// checkStart is the server's judge of what the release's up would start (--check-start: the
+// door's vets, nothing without a door), before its images: a refused release builds and pulls
+// nothing, and nothing live changes, the watcher still armed.
+func (a *activation) checkStart() string {
+	return "(cd \"$code\" && " + devopsyCall(a.project, []string{CheckStartFlag}, false) + ") || not_live 1\n"
 }
 
 // fetch gets the release's images, the last stretch that a session gone
@@ -440,6 +451,11 @@ func (a *activation) fetch() string {
 		}
 		fetchStep = `{ img restore ` + restoreFlag + `"$1" "$base/$rb_from" || { [ $? -eq ` + strconv.Itoa(ImagesRebuildExit) + ` ] && [ -z "$fetch_sig" ] && fetch_images "$1" && img restore ` + restoreFlag + `--fetched "$1" "$base/$rb_from"; }; }`
 	}
+	// The images' own labels, judged by the server's door once they are here (--check-start
+	// images: a LABEL of an image the first judge never read), in the fetch's chain whole, so a
+	// refusal is the fetch's failure: undone under the image lock still held, a release
+	// snapshot's stopped pass skipped.
+	fetchStep += ` && [ -z "$fetch_sig" ] && (cd "$1/` + CodeDir + `" && ` + devopsyCall(a.project, []string{CheckStartFlag, "images"}, false) + `)`
 	// A release with snapshots on, replacing a current one, takes the
 	// snapshot of what it replaces (part 4 of snapshots): its locks and
 	// check before the fetch, its first pass during it, its stopped pass
@@ -621,6 +637,12 @@ func (a *activation) restartPrevious() string {
       img hold "$base/$prev" "$rel" || true
     }
 `
+	// What it would start, judged by the server's door as its run step's
+	// up will be (--check-start, the file's vets, then its images' own
+	// labels, as get_images left them), before anything of it changes:
+	// its run step may stop services or raise a hold page before its up.
+	s += a.restartGate(devopsyCall(a.project, []string{CheckStartFlag}, false)+`) && (cd "$base/current" && `+devopsyCall(a.project, []string{CheckStartFlag, "images"}, false),
+		"this server's check refuses it too, for what it says above", "what the failed release left running still runs, as its run step left it, until a release goes live", true)
 	// Its entries of mnt to their owners, by its own labels: the new
 	// release's may have given them to others.
 	s += `    (cd "$base/current" && ` + devopsyCall(a.project, []string{"--mnt-owners", "restored"}, false) + `) || devopsy --say error "giving the entries of mnt and the named volumes to their owners failed ($?): restarting ${prev#releases/} anyway"
@@ -628,11 +650,8 @@ func (a *activation) restartPrevious() string {
 	// No bind source of it may lead out of its entry through a link in
 	// the data as the failed release left it (a sync's copy, a restore's):
 	// as a rollback checks before its switch (review).
-	s += `    if ! (cd "$base/current" && ` + devopsyCall(a.project, []string{"--check-mounts", "restored", "restart"}, false) + `); then
-      devopsy --say error "not restarting ${prev#releases/}: what the failed release started still runs, from its code, until a release goes live" ` + sayRemedies(report.Fix("once what the check says is fixed:", "devopsy @"+HintAddress(a.t)+" --release")) + `
-      rm -f "$base/` + ActivatingFile + `"; exit "$status"
-    fi
-`
+	s += a.restartGate(devopsyCall(a.project, []string{"--check-mounts", "restored", "restart"}, false),
+		"what the failed release started still runs, from its code, until a release goes live", "", false)
 	s += `    devopsy --say info "restarting ${prev#releases/} with its own run step"
     ` + inTTY(`"$base/current"`, devopsyCall(a.project, []string{"--release-steps", "restart", "run"}, false), `devopsy --say error "restarting ${prev#releases/} failed too ($?): its services may be down" `+sayRemedies(SeeHint(HintAddress(a.t), "what runs", "--status"), LogHint(HintAddress(a.t)))) + `    img ran "$base" "$base/$prev" || true
 `
@@ -641,6 +660,40 @@ func (a *activation) restartPrevious() string {
 `
 	}
 	return s
+}
+
+// restartGate is a check of the restart after a failed release, check run in current, that
+// refuses the restart in one shape: "not restarting <id>: <why>", its detail when there is one,
+// and the fix to release again once what the check says is fixed, or, with forNow and the
+// check's exit CheckStartAgain (a refusal of the moment), to try the release again; then the
+// activation's mark goes and the failure's exit stands.
+func (a *activation) restartGate(check, why, detail string, forNow bool) string {
+	release := "devopsy @" + HintAddress(a.t) + " --release"
+	say := func(fix string) string {
+		line := `devopsy --say error "not restarting ${prev#releases/}: ` + why + `"`
+		if detail != "" {
+			line += ` "` + detail + `"`
+		}
+		return line + " " + sayRemedies(report.Fix(fix, release))
+	}
+	s := `    rg=0
+    (cd "$base/current" && ` + check + `) || rg=$?
+    if [ "$rg" -ne 0 ]; then
+`
+	if forNow {
+		s += `      if [ "$rg" -eq ` + fmt.Sprint(CheckStartAgain) + ` ]; then
+        ` + say("try again:") + `
+      else
+        ` + say("once what the check says is fixed:") + `
+      fi
+`
+	} else {
+		s += `      ` + say("once what the check says is fixed:") + `
+`
+	}
+	return s + `      rm -f "$base/` + ActivatingFile + `"; exit "$status"
+    fi
+`
 }
 
 // runStretch is what runs on the new release: owners, a sync, the run step.
@@ -826,6 +879,11 @@ func (a *activation) afterSteps() string {
 	}
 	return s
 }
+
+// CheckStartFlag [images] is the hidden flag a release's scripts run in a release: what its up
+// would start, judged by the server's door as a start is (its vets, or with images the images'
+// own labels), nothing started; nothing for a user with Docker of its own.
+const CheckStartFlag = "--check-start"
 
 // CheckStartAgain is --check-start's exit for a refusal of the moment (a check that did not
 // run in time, a wait for a lock that ran out), which the same release may pass later: the

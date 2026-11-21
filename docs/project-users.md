@@ -721,6 +721,17 @@ door checked and rewrote it, as JSON, on stdin, and these variables:
 - `DEVOPSY_DOOR_GENERATIONS`, a directory of the door's, read only
   (below).
 
+The program also runs before anything starts, on what a start would
+run: before a release, a rollback or a restore goes live, before the
+restart of the release before a failed one, and before a reload, a
+sync or an import stops anything, so a refusal comes while nothing has
+changed. It runs there with the same variables, and nothing tells it
+apart from a start. Its stdin differs in what the door writes: there
+`image:` is as the project named it, where a start has it pinned, and
+a read-only bind of the release has its own path, where a start has
+the door's copy. The door then checks the images' own labels too, once
+a release has fetched them. A start runs the program again.
+
 What it says goes on stderr, which the project user sees. Its exit
 says the verdict:
 
@@ -729,7 +740,8 @@ says the verdict:
   program said with a line of its own, `refused by this server's check
   of the project's traefik.* labels: 2 problems, above, so nothing
   started` (the count from its `problems` line, below, else `for what
-  it says above`);
+  it says above`), ending `so nothing would start` before anything
+  starts;
 - 2 refuses it for the server's admin to fix (a tool it lacks, a
   setting it cannot read), after saying why, and the door adds
   [`W0011`](codes.md#w0011-and-w0012) for the project user to pass on;

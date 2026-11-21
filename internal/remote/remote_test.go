@@ -1007,7 +1007,7 @@ exit 0
 	// inherited variables and its copy of the parent's server's levels
 	// are read, when they exist), to the run step; the record of what
 	// ran on the data after it (img ran) reads the listing, not compose.
-	if got := calls(root); got != "--missing-vars from= to="+file+"\n--check-names "+base+" from= to="+file+"\n--check-mounts from= to="+file+"\n-- config --format json from= to="+file+"\n-- --profile * config --format json from= to="+file+"\n-- --profile * pull --ignore-buildable from= to="+file+"\n-- config --format json from= to="+file+"\n-- --profile * config --format json from= to="+file+"\n--mnt-owners from= to="+file+"\n--sync-services prepare first from=vm1:prod to=vm2:dev"+file+"\n--sync-services finish go from=vm1:prod to=vm2:dev"+file+"\ndeploy from= to=\n" {
+	if got := calls(root); got != "--missing-vars from= to="+file+"\n--check-names "+base+" from= to="+file+"\n--check-mounts from= to="+file+"\n--check-start from= to="+file+"\n-- config --format json from= to="+file+"\n-- --profile * config --format json from= to="+file+"\n-- --profile * pull --ignore-buildable from= to="+file+"\n-- config --format json from= to="+file+"\n-- --profile * config --format json from= to="+file+"\n--check-start images from= to="+file+"\n--mnt-owners from= to="+file+"\n--sync-services prepare first from=vm1:prod to=vm2:dev"+file+"\n--sync-services finish go from=vm1:prod to=vm2:dev"+file+"\ndeploy from= to=\n" {
 		t.Errorf("go calls:\n%s", got)
 	}
 
@@ -1552,6 +1552,10 @@ case "$*" in
   deploy) exit ${FAIL_RUN:-0} ;;
   --mnt-owners*) [ "$id" != "${FAIL_OWNERS:-}" ] || exit 5 ;;
   "--check-mounts restored restart") exit ${FAIL_RESTART_CHECK:-0} ;;
+  --check-start*)
+    [ "$at" != current ] || exit ${FAIL_RESTART_START:-0}
+    [ "$*" != "--check-start images" ] || exit ${FAIL_START_IMAGES:-0}
+    exit ${FAIL_START:-0} ;;
   "--release-steps restart run") exit ${FAIL_RESTART:-0} ;;
 esac
 exit 0
@@ -1594,7 +1598,7 @@ exit 0
 	if out, err := release("1"); err != nil || current() != "releases/1/code" {
 		t.Fatalf("build (%v):\n%s", err, out)
 	}
-	if got, want := calls(root), "1: --missing-vars\n1: --check-names "+base+"\n1: --check-mounts\n1: -- config --format json\n1: -- --profile * config --format json\n1: -- --profile * pull --ignore-buildable\n1: -- build --pull\n1: -- config --format json\n1: -- --profile * config --format json\ncurrent: --mnt-owners\ncurrent: deploy\n"; got != want {
+	if got, want := calls(root), "1: --missing-vars\n1: --check-names "+base+"\n1: --check-mounts\n1: --check-start\n1: -- config --format json\n1: -- --profile * config --format json\n1: -- --profile * pull --ignore-buildable\n1: -- build --pull\n1: -- config --format json\n1: -- --profile * config --format json\n1: --check-start images\ncurrent: --mnt-owners\ncurrent: deploy\n"; got != want {
 		t.Errorf("build calls:\n%s\nwant:\n%s", got, want)
 	}
 	if image(root, "app-prod-app:devopsy-app-prod-1") != "1" || image(root, "mariadb:devopsy-app-prod-1") != "1" {
@@ -1625,7 +1629,7 @@ exit 0
 	if out, err := release("3", "FAIL_RUN=4"); err == nil || current() != "releases/1/code" || !strings.Contains(out, "images of 1 restored") {
 		t.Fatalf("failed run (%v), current %q:\n%s", err, current(), out)
 	}
-	if got, want := calls(root), "3: --missing-vars\n3: --check-names "+base+"\n3: --check-mounts\n3: -- config --format json\n3: -- --profile * config --format json\n3: -- --profile * pull --ignore-buildable\n3: -- build --pull\n3: -- config --format json\n3: -- --profile * config --format json\ncurrent: --mnt-owners\ncurrent: deploy\ncurrent: -- --profile * ps -a --format {{.Name}} {{.Service}} {{.State}} {{.ExitCode}} {{.Health}}\n1: -- config --format json\n1: -- --profile * config --format json\ncurrent: --mnt-owners restored\ncurrent: --check-mounts restored restart\ncurrent: --release-steps restart run\n"; got != want {
+	if got, want := calls(root), "3: --missing-vars\n3: --check-names "+base+"\n3: --check-mounts\n3: --check-start\n3: -- config --format json\n3: -- --profile * config --format json\n3: -- --profile * pull --ignore-buildable\n3: -- build --pull\n3: -- config --format json\n3: -- --profile * config --format json\n3: --check-start images\ncurrent: --mnt-owners\ncurrent: deploy\ncurrent: -- --profile * ps -a --format {{.Name}} {{.Service}} {{.State}} {{.ExitCode}} {{.Health}}\n1: -- config --format json\n1: -- --profile * config --format json\ncurrent: --check-start\ncurrent: --check-start images\ncurrent: --mnt-owners restored\ncurrent: --check-mounts restored restart\ncurrent: --release-steps restart run\n"; got != want {
 		t.Errorf("failed run calls:\n%s\nwant:\n%s", got, want)
 	}
 	rel1 := filepath.Join(base, "releases", "1")
@@ -1656,6 +1660,37 @@ exit 0
 		t.Fatalf("failed run, the restart failing too (%v), current %q:\n%s", err, current(), out)
 	}
 
+	// The server's judge refusing what the release would start: not
+	// live, nothing fetched, nothing run. Refusing its images' own
+	// labels once they are here: the fetch failed, not live either.
+	calls(root)
+	if out, err := release("341", "FAIL_START=1"); err == nil || current() != "releases/1/code" || !strings.Contains(out, "release 341 not made current") {
+		t.Fatalf("the judge refusing (%v), current %q:\n%s", err, current(), out)
+	}
+	if got := calls(root); strings.Contains(got, "pull") || strings.Contains(got, "build") || strings.Contains(got, "deploy") || strings.Contains(got, "--check-start images") {
+		t.Errorf("a release the judge refused fetched or ran:\n%s", got)
+	}
+	if out, err := release("342", "FAIL_START_IMAGES=1"); err == nil || current() != "releases/1/code" || strings.Contains(out, "the images of 342 are ready") || !strings.Contains(out, "release 342 not made current") {
+		t.Fatalf("the judge of images refusing (%v), current %q:\n%s", err, current(), out)
+	}
+	if got := calls(root); strings.Contains(got, "deploy") || !strings.HasSuffix(got, "342: --check-start images\n") {
+		t.Errorf("a release whose images the judge refused:\n%s", got)
+	}
+
+	// The restart's judge refusing: the previous release not
+	// restarted, in the check's words, nothing of it changed (its
+	// owners, its run step); to try again for a refusal of the moment.
+	for _, c := range []struct{ exit, fix, not string }{{"1", "once what the check says is fixed:", "try again:"}, {"3", "try again:", "once what the check says is fixed:"}} {
+		out, err := release("343"+c.exit, "FAIL_RUN=4", "FAIL_RESTART_START="+c.exit)
+		if err == nil || current() != "releases/1/code" || !strings.Contains(out, "not restarting 1: this server's check refuses it too, for what it says above") ||
+			!strings.Contains(out, "what the failed release left running still runs, as its run step left it, until a release goes live") || !strings.Contains(out, c.fix) || strings.Contains(out, c.not) {
+			t.Fatalf("the restart's judge exiting %s (%v), current %q:\n%s", c.exit, err, current(), out)
+		}
+		if got := calls(root); strings.Contains(got, "current: --mnt-owners restored") || strings.Contains(got, "--release-steps restart run") {
+			t.Errorf("a restart its judge refused went on:\n%s", got)
+		}
+	}
+
 	// Another failed run, while another compose project runs the
 	// mariadb:11 it pulled: that name stays on it, the rest go back.
 	write(t, filepath.Join(root, "users", "35m"), "stage-prod\napp-prod\n")
@@ -1676,8 +1711,10 @@ exit 0
 	}
 	// Its owners from its own labels, as a restored release: labels it
 	// cannot read only warn (cmd/devopsy's TestMntOwnersRelease).
-	if got := calls(root); strings.Contains(got, "pull") || strings.Contains(got, "build") || !strings.Contains(got, "current: --mnt-owners restored\n") {
-		t.Errorf("rollback fetched images, or gave owners as a release:\n%s", got)
+	// Judged by the server before its switch, its file then its images.
+	if got := calls(root); strings.Contains(got, "pull") || strings.Contains(got, "build") || !strings.Contains(got, "current: --mnt-owners restored\n") ||
+		!strings.Contains(got, "1: --check-mounts restored\n1: --check-start\n") || !strings.Contains(got, "1: --check-start images\ncurrent: --mnt-owners restored\n") {
+		t.Errorf("rollback fetched images, gave owners as a release, or was not judged:\n%s", got)
 	}
 
 	// Pruning drops the bookmarks of the releases it removes.
@@ -1731,7 +1768,7 @@ exit 0
 		t.Fatalf("image (%v):\n%s", err, out)
 	}
 	// Every profile's services without a build pulled too, never listed.
-	if got, want := calls(root), "1: --missing-vars\n1: --check-names "+filepath.Join(root, image2.Path)+"\n1: --check-mounts\n1: -- config --format json\n1: -- pull\n1: -- --profile * pull --ignore-buildable\n1: -- config --format json\n1: -- --profile * config --format json\ncurrent: --mnt-owners\ncurrent: deploy\n"; got != want {
+	if got, want := calls(root), "1: --missing-vars\n1: --check-names "+filepath.Join(root, image2.Path)+"\n1: --check-mounts\n1: --check-start\n1: -- config --format json\n1: -- pull\n1: -- --profile * pull --ignore-buildable\n1: -- config --format json\n1: -- --profile * config --format json\n1: --check-start images\ncurrent: --mnt-owners\ncurrent: deploy\n"; got != want {
 		t.Errorf("image calls:\n%s\nwant:\n%s", got, want)
 	}
 	// A profile's image that fails to pull fails the release before it

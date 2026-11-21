@@ -20,9 +20,10 @@ const ReloadingSays = "reloading "
 // an import or a restore completes its data), then in the current release
 // the imports read again into TargetReloadFile, which the checks read in
 // place of the release's (TargetPendingEnv): --missing-vars,
-// --check-names, --check-mounts and --check-images (a variable that needs
-// another image than the release fetched needs a release; a reload never
-// builds or pulls). A session gone or a signal until then changes nothing
+// --check-names, --check-mounts and startChecks (a variable that needs
+// another image than the release fetched needs a release, as a reload
+// never builds or pulls; and what the server's door would refuse at the
+// step's up). A session gone or a signal until then changes nothing
 // (waitBeat). From there on it goes on whatever happens to the session,
 // its output in the release's server log (followOutput): the new imports
 // in place, the owners given (an owner label may be a variable), the step.
@@ -51,8 +52,7 @@ export ` + TargetPendingEnv + `="$rl_pending"
 ` + call("--missing-vars") + ` || ` + refuse + `
 ` + call("--check-names") + ` "$base" || ` + refuse + `
 ` + call("--check-mounts") + ` || ` + refuse + `
-` + call("--check-images") + ` || ` + refuse + `
-if [ -n "${watch_pid:-}" ]; then
+` + startChecks(projectName, true, "", refuse) + `if [ -n "${watch_pid:-}" ]; then
 ` + waitBeat(`{ rm -f "$rl_pending"; devopsy --say error "the session ended: nothing reloaded"; exit 1; }`) + `fi
 trap '' INT TERM HUP PIPE
 # From here it goes on whatever happens to the session: the output to
@@ -69,17 +69,27 @@ exit "$rs"
 `
 }
 
-// checkImages refuses (exit 1, saying what) a script whose run step
-// would start the current release's services on variables that now need
-// another image than it fetched (--check-images): a sync's holder, a
-// --no-code restore. env is variables for the check alone (the pending
-// files standing in for what the step will read); nothing without run.
-func checkImages(projectName string, run bool, env, nothing string, flags ...string) string {
-	if !run {
-		return ""
-	}
-	return `(cd "$base/current" && ` + env + devopsyCall(projectName, append([]string{"--check-images"}, flags...), false) + `) || { devopsy --say error "` + nothing + `"; exit 1; }
+// startChecks refuse, before anything stops, a script that starts the current release's
+// services again (a reload, a sync's holder, a --no-code restore), with refuse, a shell
+// command that says so and exits: with run, its run step, a variable that now needs another
+// image than the release fetched (--check-images, which only a run step's up meets), and
+// whatever starts them, its run step's or devopsy's own (a holder's up), what the server's door
+// would refuse at that start (--check-start, nothing without a door). env is variables for the
+// checks alone (the pending files standing in for what the start will read), flags
+// --check-images' own.
+func startChecks(projectName string, run bool, env, refuse string, flags ...string) string {
+	s := ""
+	if run {
+		s += `(cd "$base/current" && ` + env + devopsyCall(projectName, append([]string{"--check-images"}, flags...), false) + `) || ` + refuse + `
 `
+	}
+	return s + `(cd "$base/current" && ` + env + devopsyCall(projectName, []string{CheckStartFlag}, false) + `) || ` + refuse + `
+`
+}
+
+// nothingSaid is a refusal of startChecks that says nothing (what) changed, and exits 1.
+func nothingSaid(what string) string {
+	return `{ devopsy --say error "` + what + `"; exit 1; }`
 }
 
 // cutRefusal refuses a reload of an activation cut off past its switch
