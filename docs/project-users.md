@@ -700,8 +700,14 @@ door:
   space: /var/lib/devopsy-door
   vets:
     - prefix: traefik.
-      command: /usr/local/bin/door-vet-traefik
+      command: /home/deploy/traefik/prod/current/.devopsy/lib/vet
 ```
+
+That one is the vet devopsy-template-traefik ships, in the Traefik
+release of a deploy user whose release root is its home
+([its docs](https://github.com/hanoii/devopsy-template-traefik/blob/main/docs/vet.md)).
+The command names the script in the current release, so a rollback of
+Traefik rolls its vet back.
 
 When a file that starts containers (`up`, `create`, `run`) has labels
 under a vet's prefix, the door runs its program with the file as the
