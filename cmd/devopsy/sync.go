@@ -1698,7 +1698,7 @@ func runDataHook(ctx context.Context, cwd, projectDir string, env []string, stdi
 	cmd.Stderr = errOut
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
-	cmd.WaitDelay = 10 * time.Second
+	cmd.WaitDelay = hookGrace
 	var gate, gated *os.File
 	if started != nil {
 		if gated, gate, err = os.Pipe(); err != nil {
@@ -1726,12 +1726,13 @@ func runDataHook(ctx context.Context, cwd, projectDir string, env []string, stdi
 		}
 	}
 	// What the hook left running in its group (a child it put in the
-	// background) ends with it: hooks run in the foreground, and nothing
-	// of one may write into a child past its sync. What it started
-	// outside its group (setsid, docker exec -d) is its own.
-	if cmd.Process != nil && syscall.Kill(-cmd.Process.Pid, 0) == nil {
+	// background) ends with it, killed past hookGrace: hooks run in the
+	// foreground, and nothing of one may write into a child past its
+	// sync. What it started outside its group (setsid, docker exec -d) is
+	// its own.
+	if cmd.Process != nil && groupAlive(cmd.Process.Pid) {
 		report.Warn("the data capability's " + strings.Join(args, " ") + " left processes running: ending them (hooks run in the foreground)")
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+		ending{group: true, grace: hookGrace}.end([]int{cmd.Process.Pid})
 		if errors.Is(err, exec.ErrWaitDelay) && cmd.ProcessState != nil && cmd.ProcessState.Success() {
 			err = nil
 		}
@@ -1826,7 +1827,7 @@ func importStream(ctx context.Context, name string, last bool) error {
 	cmd.Stdin = r
 	cmd.Env = append(os.Environ(), remote.SyncWatchEnv+"=1")
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
-	cmd.WaitDelay = 10 * time.Second
+	cmd.WaitDelay = hookGrace
 	err = cmd.Start()
 	r.Close()
 	if err == nil {

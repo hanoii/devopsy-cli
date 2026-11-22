@@ -204,28 +204,6 @@ func killGroupAfter(c *exec.Cmd, within time.Duration) func() {
 	return func() { t.Stop() }
 }
 
-// groupGrace is how long a process group stopGroup ends has between its SIGTERM and SIGKILL:
-// within the two seconds sudo gives the door between its own SIGTERM and SIGKILL (sudo's
-// terminate_command, on a session gone), past which the door dies with the group still there.
-const groupGrace = time.Second
-
-// stopGroup ends the process group pgid: SIGTERM, then SIGKILL to what is left of it once
-// groupGrace passed, returning as soon as none of it is left. Its processes' traps run on the
-// SIGTERM (a vet's EXIT trap removing its temporary files), and the SIGKILL ends one that
-// ignores it. The group's leader must be reaped meanwhile (its exec.Cmd waited for), since a
-// zombie still counts in its group.
-func stopGroup(pgid int) {
-	if syscall.Kill(-pgid, syscall.SIGTERM) != nil {
-		return
-	}
-	for deadline := time.Now().Add(groupGrace); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-		if syscall.Kill(-pgid, 0) != nil {
-			return
-		}
-	}
-	_ = syscall.Kill(-pgid, syscall.SIGKILL)
-}
-
 // realDocker is the docker on PATH that is not this binary.
 func realDocker() string {
 	self := selfPath()
