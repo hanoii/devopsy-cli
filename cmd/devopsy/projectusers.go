@@ -512,14 +512,11 @@ func takeProjectID(record, passwd, group string) (int, error) {
 	if err := os.MkdirAll(filepath.Dir(record), 0o700); err != nil {
 		return 0, err
 	}
-	lock, err := os.OpenFile(record+".lock", os.O_CREATE|os.O_WRONLY, 0o600)
+	lock, err := takeLock(record+".lock", syscall.LOCK_EX, boundedWait{what: "another --project-users add", bound: time.Minute}, report.Default())
 	if err != nil {
 		return 0, err
 	}
-	defer pathlock.Release(lock)
-	if err := (boundedWait{what: "another --project-users add", bound: time.Minute}).flock(report.Default(), lock, syscall.LOCK_EX); err != nil {
-		return 0, err
-	}
+	defer lock.Close()
 	highest := door.ProjectIDMin - 1
 	data, err := os.ReadFile(record)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {

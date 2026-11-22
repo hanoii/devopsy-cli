@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/cli"
+	"github.com/hanoii/devopsy-cli/internal/pathlock"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
@@ -232,5 +234,55 @@ func TestDockerDownIsNoLockGiveUp(t *testing.T) {
 	}
 	if code == remote.LockGaveUpExit {
 		t.Errorf("Docker not answering exits %d, the code for a lock wait that gave up:\n%s", code, out)
+	}
+}
+
+// A lock's file taken through takeLock (the door's, the project ids', the keys', the setup's
+// apply lock) is waited for as boundedWait says, and one its holder removed while it waited (a
+// destroy dropping the keys' lock) is taken again where the path is: a lock on a removed file
+// is on nothing.
+func TestTakeLockOnTheFileThePathNames(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "x.lock")
+	held, err := takeLock(path, syscall.LOCK_EX, boundedWait{what: "x"}, report.New(io.Discard, false, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	said, w := io.Pipe()
+	type taken struct {
+		l   *pathlock.Lock
+		err error
+	}
+	got := make(chan taken, 1)
+	go func() {
+		l, err := takeLock(path, syscall.LOCK_EX, boundedWait{what: "another edit", bound: time.Minute}, report.New(w, false, 0))
+		w.Close()
+		got <- taken{l, err}
+	}()
+	// Said once it waits, on the file it opened; then its holder removes it.
+	lines := bufio.NewScanner(said)
+	if !lines.Scan() || lines.Text() != "devopsy: waiting for another edit, up to a minute" {
+		t.Fatalf("the wait said %q", lines.Text())
+	}
+	go func() { _, _ = io.Copy(io.Discard, said) }()
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	held.Close()
+	select {
+	case r := <-got:
+		if r.err != nil {
+			t.Fatalf("taken after its file's removal: %v", r.err)
+		}
+		defer r.l.Close()
+		now, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fi, err := r.l.File().Stat(); err != nil || !os.SameFile(fi, now) {
+			t.Errorf("the lock taken is not on the file the path names: %v", err)
+		}
+	case <-time.After(startWait):
+		t.Fatal("never taken after its file's removal")
 	}
 }

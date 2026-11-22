@@ -18,7 +18,6 @@ import (
 
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/howto"
-	"github.com/hanoii/devopsy-cli/internal/pathlock"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/setup"
@@ -618,7 +617,7 @@ func applyDoorSetup(h setupHost, dir string, said []string, ref string) int {
 	if err != nil {
 		return failErr(err)
 	}
-	defer pathlock.Release(lock)
+	defer lock.Close()
 	rd, err := readDoorSetup(h, dir, ref)
 	if err != nil {
 		return failErr(err)

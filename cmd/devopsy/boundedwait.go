@@ -128,9 +128,17 @@ func (w boundedWait) flock(log *report.Logger, f *os.File, how int) error {
 // made when it is not there, and taken again where the path is now when it was removed while
 // w waited (pathlock.Take).
 func takeLock(path string, how int, w boundedWait, log *report.Logger) (*pathlock.Lock, error) {
-	return pathlock.Take(path, w.what, how, func(_ string, try func() (bool, error)) error {
+	return pathlock.Take(path, w.what, how, w.waiter(log))
+}
+
+// waiter is w as pathlock's wait (pathlock.Take, uids.Store.Wait), said on log: its what, else
+// the one the lock names.
+func (w boundedWait) waiter(log *report.Logger) func(what string, try func() (bool, error)) error {
+	return func(what string, try func() (bool, error)) error {
+		w := w
+		w.what = cmp.Or(w.what, what)
 		return w.wait(context.Background(), log, try)
-	})
+	}
 }
 
 // tryFlock takes f's lock (how, syscall.LOCK_EX or LOCK_SH) if it is free now: false, with no

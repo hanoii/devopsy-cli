@@ -1072,7 +1072,7 @@ func applySetup(h setupHost, a setupApply) int {
 		}
 		return failed(err.Error())
 	}
-	defer pathlock.Release(lock)
+	defer lock.Close()
 
 	// The root chosen is judged first, its refusal ending the apply with nothing changed, and
 	// everything after judges it as proposed; it goes into the config only once the deploy
@@ -1406,22 +1406,14 @@ func applySetup(h setupHost, a setupApply) int {
 // applyLock takes the server's apply lock beside its record (setup.LockPath), bounded and
 // said: --server-setup's and --upgrade's applies and --project-users setup's hold it, so no two
 // change the server at once.
-func applyLock(record string) (*os.File, error) {
+func applyLock(record string) (*pathlock.Lock, error) {
 	if record == "" {
 		return nil, errors.New("no home to keep devopsy's record of this server in")
 	}
 	if err := os.MkdirAll(filepath.Dir(record), 0o700); err != nil {
 		return nil, err
 	}
-	lock, err := os.OpenFile(setup.LockPath(record), os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
-		return nil, err
-	}
-	if err := (boundedWait{what: "another setup of this server"}).flock(report.Default(), lock, syscall.LOCK_EX); err != nil {
-		lock.Close()
-		return nil, err
-	}
-	return lock, nil
+	return takeLock(setup.LockPath(record), syscall.LOCK_EX, boundedWait{what: "another setup of this server"}, report.Default())
 }
 
 // refusalWords is how every command says a refusal of the setup's: its item and message, its
