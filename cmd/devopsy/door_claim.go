@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/images"
+	"github.com/hanoii/devopsy-cli/internal/pathlock"
 	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/klauspost/compress/zstd"
 )
@@ -747,26 +748,23 @@ func (s *doorSide) whileAUser(write func() error) error {
 	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 		return err
 	}
-	lock, err := os.OpenFile(file+".lock", os.O_CREATE|os.O_WRONLY, 0o600)
+	lock, err := recordLock(cmp.Or(s.log, report.Default()), file)
 	if err != nil {
 		return err
 	}
 	defer lock.Close()
-	if err := recordLock(cmp.Or(s.log, report.Default()), file, lock); err != nil {
-		return err
-	}
 	if err := s.stillAsked(); err != nil {
 		return fmt.Errorf("refused: %w", err)
 	}
 	return write()
 }
 
-// recordLock takes lock, the one beside record, a project's record of claimed images
-// (door.ImagesFileOf), exclusive, its wait said and bounded (waitBound): the door writes what
-// it keeps for its user under it (whileAUser), and a removal takes it to remove that
-// (removeKept).
-func recordLock(log *report.Logger, record string, lock *os.File) error {
-	return boundedWait{what: "another edit of " + record}.flock(log, lock, syscall.LOCK_EX)
+// recordLock takes the lock beside record, a project's record of claimed images
+// (door.ImagesFileOf), exclusive, its wait said and bounded (waitBound), again where the path
+// is when it was removed meanwhile (takeLock): the door writes what it keeps for its user under
+// it (whileAUser), and a removal takes it to remove that, the lock's file last (removeKept).
+func recordLock(log *report.Logger, record string) (*pathlock.Lock, error) {
+	return takeLock(record+".lock", syscall.LOCK_EX, boundedWait{what: "another edit of " + record}, log)
 }
 
 // writeRecord writes file, a record of claimed images, as edit makes it, by rename, and nothing

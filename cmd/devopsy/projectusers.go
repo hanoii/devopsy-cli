@@ -19,7 +19,6 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/howto"
 	"github.com/hanoii/devopsy-cli/internal/layout"
-	"github.com/hanoii/devopsy-cli/internal/pathlock"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/vocab"
@@ -664,7 +663,7 @@ func closeDeployProjects(root, space string, uid int) ([]string, error) {
 // under that lock.
 func removeKept(space, project string) error {
 	record := door.ImagesFileOf(space, project)
-	lock, err := os.OpenFile(record+".lock", os.O_CREATE|os.O_WRONLY, 0o600)
+	lock, err := recordLock(report.Default(), record)
 	if errors.Is(err, os.ErrNotExist) {
 		// No record was ever written, so no lock: only its logins, if any.
 		return os.RemoveAll(door.LoginsDirOf(space, project))
@@ -672,10 +671,7 @@ func removeKept(space, project string) error {
 	if err != nil {
 		return err
 	}
-	defer pathlock.Release(lock)
-	if err := recordLock(report.Default(), record, lock); err != nil {
-		return err
-	}
+	defer lock.Close()
 	if err := os.RemoveAll(door.LoginsDirOf(space, project)); err != nil {
 		return err
 	}

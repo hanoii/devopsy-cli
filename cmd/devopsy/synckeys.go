@@ -180,9 +180,9 @@ func takeKeysLock(file string) (*pathlock.Lock, error) {
 }
 
 // dropKeysLock removes the lock beside file, holding it, none when it is gone: a destroy's
-// last stretch, once its user is gone. Whoever waits on it meanwhile takes it again where the
-// path is then, a file it makes anew; it finds the destroy's mark, or no such user, and
-// changes nothing.
+// last stretch, once its user is gone. A Go waiter meanwhile takes it again where the path is
+// then, a file it makes anew, and the --ssh-keys scripts' keysLock keeps the removed one;
+// either finds the destroy's mark, or no such user, and changes nothing.
 func dropKeysLock(file string) error {
 	if _, err := os.Stat(keysLockFile(file)); errors.Is(err, fs.ErrNotExist) {
 		return nil
