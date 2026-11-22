@@ -794,7 +794,9 @@ descriptor of its own too), a missing file free, and never creates one
 <project> <n>`, whatever its exit: the door then makes that project's
 counter greater than `n`, so its later starts take another file, for a
 project that is still a live project user, and skips the line
-otherwise. A program that prints `again` is run once more after the
+otherwise. A run cut short (the request interrupted, a release
+cancelled) may lose its `bump` lines, so a program asks a bump again
+whenever it finds a counter not yet past what it needs. A program that prints `again` is run once more after the
 door has done its `bump` lines, whatever its exit, with
 `DEVOPSY_DOOR_RERUN` set, and the second run's verdict stands; an
 `again` in the second run is ignored, so a program that would ask once
