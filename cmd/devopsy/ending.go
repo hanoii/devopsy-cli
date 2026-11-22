@@ -13,9 +13,15 @@ import (
 // terminate_command, on a session gone), past which the door dies with the group still there.
 const groupGrace = time.Second
 
-// hookGrace is how long a data capability's action, or what it left in its group, has between
-// its SIGTERM and SIGKILL (runDataHook).
+// hookGrace is how long a data capability's action, with what it left in its group, has from
+// its first SIGTERM to its SIGKILL (runDataHook): one grace, whether the SIGTERM came from a
+// cut (its context) or from its return.
 const hookGrace = 10 * time.Second
+
+// importGrace is how long a devopsy running an import has from its SIGTERM to its SIGKILL
+// (importStream's WaitDelay, endWriters' writersWait): its hook's grace, then its own
+// cleanup (bringing down what it brought up, removing its spool).
+const importGrace = hookGrace + 5*time.Second
 
 // endEvery is how often an ending looks whether what it signalled is gone.
 const endEvery = 50 * time.Millisecond
@@ -23,9 +29,10 @@ const endEvery = 50 * time.Millisecond
 // ending is how devopsy ends processes, or process groups when group: SIGTERM to each first,
 // so their traps run (a vet's EXIT trap removing its temporary files), then SIGKILL to what is
 // left once grace passed, for one that ignores it, returning as soon as none is left. alive
-// says whether one still runs, by default any process of its group that is no zombie
-// (groupAlive): a pid recorded long ago may be another's now, and a caller that knows its own
-// (isSyncImport) says so. killed, when set, says each SIGKILL before it is sent.
+// says whether one still runs, by default any process of its group, or the process, that is
+// no zombie (groupAlive, processAlive): a pid recorded long ago may be another's now, and a
+// caller that knows its own (isSyncImport) says so. killed, when set, says each SIGKILL before
+// it is sent.
 type ending struct {
 	group  bool
 	grace  time.Duration
@@ -52,7 +59,10 @@ func (e ending) term(ids []int) []int {
 func (e ending) rest(ids []int) {
 	alive := e.alive
 	if alive == nil {
-		alive = groupAlive
+		alive = processAlive
+		if e.group {
+			alive = groupAlive
+		}
 	}
 	left := func() []int {
 		var l []int
@@ -91,7 +101,9 @@ func stopGroup(pgid int) { ending{group: true, grace: groupGrace}.end([]int{pgid
 
 // groupAlive reports whether a process of the group pgid still runs, a zombie not counted:
 // one nothing reaps (a container's init that does not, a leader not waited for yet) has ended,
-// and a SIGKILL changes nothing for it. Where there is no /proc (macOS), a zombie counts.
+// and a SIGKILL changes nothing for it. It takes the group for ended only when /proc shows
+// its processes and each is a zombie; a group kill reaches and /proc does not show (hidepid,
+// another pid namespace's /proc, no /proc on macOS) still runs.
 func groupAlive(pgid int) bool {
 	if syscall.Kill(-pgid, 0) != nil {
 		return false
@@ -100,24 +112,62 @@ func groupAlive(pgid int) bool {
 	if err != nil {
 		return true
 	}
-	group := strconv.Itoa(pgid)
+	group, seen := strconv.Itoa(pgid), false
 	for _, d := range entries {
 		if _, err := strconv.Atoi(d.Name()); err != nil {
 			continue
 		}
-		stat, err := os.ReadFile("/proc/" + d.Name() + "/stat")
-		if err != nil {
+		st, ok := procStat(d.Name())
+		if !ok || st.pgrp != group {
 			continue
 		}
-		// pid (comm) state ppid pgrp ...: comm may hold ") ", the last one ends it.
-		s := string(stat)
-		i := strings.LastIndex(s, ") ")
-		if i < 0 {
-			continue
-		}
-		if f := strings.Fields(s[i+2:]); len(f) >= 3 && f[0] != "Z" && f[2] == group {
+		if !st.zombie {
 			return true
 		}
+		seen = true
 	}
-	return false
+	return !seen
+}
+
+// processAlive reports whether the process pid still runs, a zombie not counted (groupAlive),
+// one /proc does not show counted as running.
+func processAlive(pid int) bool {
+	if syscall.Kill(pid, 0) != nil {
+		return false
+	}
+	st, ok := procStat(strconv.Itoa(pid))
+	return !ok || !st.zombie
+}
+
+// stat is what ending reads of a process in /proc: its group, and whether it is a zombie.
+type stat struct {
+	pgrp   string
+	zombie bool
+}
+
+// procStat reads /proc/<pid>/stat, ok false when it cannot. A process whose main thread exited
+// while others run on shows as a zombie there: it is one only with no other thread left in
+// /proc/<pid>/task.
+func procStat(pid string) (stat, bool) {
+	data, err := os.ReadFile("/proc/" + pid + "/stat")
+	if err != nil {
+		return stat{}, false
+	}
+	// pid (comm) state ppid pgrp ...: comm may hold ") ", the last one ends it.
+	s := string(data)
+	i := strings.LastIndex(s, ") ")
+	if i < 0 {
+		return stat{}, false
+	}
+	f := strings.Fields(s[i+2:])
+	if len(f) < 3 {
+		return stat{}, false
+	}
+	st := stat{pgrp: f[2], zombie: f[0] == "Z"}
+	if st.zombie {
+		if tasks, err := os.ReadDir("/proc/" + pid + "/task"); err == nil && len(tasks) > 1 {
+			st.zombie = false
+		}
+	}
+	return st, true
 }

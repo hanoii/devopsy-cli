@@ -2385,8 +2385,9 @@ func TestSyncInterrupt(t *testing.T) {
 	if strings.Contains(readString(s.log), "shop-dev compose -f "+filepath.Join(s.root, "shop", "dev", "current", ".devopsy", "compose.yaml")+" start db") {
 		t.Errorf("the child restored on a partial copy:\n%s", readString(s.log))
 	}
-	if _, err := os.Stat(filepath.Join(s.root, "shop", "dev", ".devopsy-sync.stream.db")); err == nil {
-		t.Errorf("the spool of an interrupted export stays")
+	// A spool is named by its sync (remote.StreamSpool).
+	if spools, _ := filepath.Glob(filepath.Join(s.root, "shop", "dev", ".devopsy-sync.stream.db*")); len(spools) > 0 {
+		t.Errorf("the spool of an interrupted export stays: %v", spools)
 	}
 }
 
@@ -3893,7 +3894,8 @@ func TestSyncImportCancelled(t *testing.T) {
 	_ = cmd.Wait()
 	waitFile(t, stopped, "the import's end", 10*time.Second, out)
 	for start := time.Now(); ; time.Sleep(50 * time.Millisecond) {
-		if _, err := os.Stat(filepath.Join(s.root, "shop", "dev", ".devopsy-sync.stream.db")); err != nil {
+		// A spool is named by its sync (remote.StreamSpool).
+		if spools, _ := filepath.Glob(filepath.Join(s.root, "shop", "dev", ".devopsy-sync.stream.db*")); len(spools) == 0 {
 			break
 		}
 		if time.Since(start) > 10*time.Second {
@@ -4552,12 +4554,13 @@ func TestSyncEndWriters(t *testing.T) {
 }
 
 // A sync hook runs in the foreground: what it leaves running in the
-// background ends when it returns, said, and the hook still succeeds.
+// background ends when it returns, said, killed past hookGrace when it
+// ignores SIGTERM, and the hook still succeeds.
 func TestSyncHookLeftovers(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
 	pidFile := filepath.Join(t.TempDir(), "pid")
-	write(t, filepath.Join(s.dot, "capabilities", "data", "finish"), "#!/bin/sh\n[ \"$1 $2\" = \"child go\" ] || exit 0\nsleep 30 >/dev/null 2>&1 &\necho $! >"+pidFile+"\n", 0o755)
+	write(t, filepath.Join(s.dot, "capabilities", "data", "finish"), "#!/bin/sh\n[ \"$1 $2\" = \"child go\" ] || exit 0\n(trap '' TERM; exec sleep 30) >/dev/null 2>&1 &\necho $! >"+pidFile+"\n", 0o755)
 	s.releaseProd(nil)
 	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
 		t.Fatalf("release (%d):\n%s", code, out)
@@ -5435,5 +5438,117 @@ func TestWordsAfterFromAreStillUsage(t *testing.T) {
 		if fileExists(s.sshLog) {
 			t.Errorf("%v opened a session before its usage error", args)
 		}
+	}
+}
+
+// A devopsy running a data hook ends within writersWait of its SIGTERM, whatever the hook
+// does with the signal: endWriters gives a sync's import that long before it kills it
+// outright, and a devopsy killed there ends nothing of its hook's and restores nothing.
+func TestHookEndsWithinWritersWait(t *testing.T) {
+	t.Parallel()
+	if _, err := os.Stat("/proc/self/stat"); err != nil {
+		t.Skip("no /proc: a group's zombies count, which is not what this checks")
+	}
+	s := newImportSetup(t)
+	ready := filepath.Join(s.tmp, "ready")
+	write(t, filepath.Join(s.dot, "capabilities", "data", "export"), "#!/bin/sh\ntrap '' TERM\necho $$ >"+ready+".tmp\nmv "+ready+".tmp "+ready+"\nsleep 120\n", 0o755)
+	cmd := exec.Command(binary, "--export", "db")
+	cmd.Dir = s.project
+	cmd.Env = append(append([]string{}, s.syncSetup.env...), "FAKE_DB=stream")
+	var errs bytes.Buffer
+	cmd.Stdout, cmd.Stderr = io.Discard, &errs
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.WaitDelay = time.Second
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(done) }()
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		if pgid, err := strconv.Atoi(strings.TrimSpace(readString(ready))); err == nil {
+			_ = syscall.Kill(-pgid, syscall.SIGKILL)
+		}
+	})
+	waitFile(t, ready, "the hook", startWait, errs.String)
+	begin := time.Now()
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(writersWait + hookGrace + 10*time.Second):
+		t.Fatalf("devopsy never ended:\n%s", errs.String())
+	}
+	if took := time.Since(begin); took > writersWait {
+		t.Errorf("devopsy ended %s after its SIGTERM, past writersWait (%s), when endWriters has killed it:\n%s", took.Round(time.Millisecond), writersWait, errs.String())
+	}
+}
+
+// A sync cancelled on one server during a stream's import ends what the import's hook left
+// in its group, killed past hookGrace when it ignores SIGTERM, and the import removes its
+// spool: nothing of a hook writes into a child past its sync.
+func TestSyncCutImportEndsHookLeftovers(t *testing.T) {
+	t.Parallel()
+	if _, err := os.Stat("/proc/self/stat"); err != nil {
+		t.Skip("no /proc: a sync's import is signalled only where /proc shows it")
+	}
+	s := newSyncSetup(t)
+	tmp := t.TempDir()
+	started, left := filepath.Join(tmp, "started"), filepath.Join(tmp, "left")
+	caps := filepath.Join(s.dot, "capabilities", "data")
+	write(t, filepath.Join(caps, "export"), "#!/bin/sh\necho dump\n", 0o755)
+	// The hook ends on SIGTERM; what it put in the background ignores it.
+	write(t, filepath.Join(caps, "import"), "#!/bin/sh\n"+
+		"sh -c 'trap \"\" TERM; echo $$ >\""+left+".tmp\"; mv \""+left+".tmp\" \""+left+"\"; exec sleep 60' </dev/null >/dev/null 2>&1 &\n"+
+		"cat >/dev/null\ntrap 'exit 1' TERM\ntouch \""+started+"\"\nsleep 60 &\nwait\n", 0o755)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("release (%d):\n%s", code, out)
+	}
+	s.logs()
+	s.labels("FAKE_DB=stream")
+	defer s.labels("")
+
+	outFile, err := os.CreateTemp(tmp, "out")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(binary, "@dev", "--sync", "--yes")
+	cmd.Dir = s.project
+	cmd.Env = append(append([]string{}, s.env...), "FAKE_SSH_DETACH=1")
+	cmd.Stdin = strings.NewReader("")
+	cmd.Stdout, cmd.Stderr = outFile, outFile
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	out := func() string { return readString(outFile.Name()) + readString(s.log) }
+	waitFile(t, started, "the import", startWait, out)
+	waitFile(t, left, "the hook's leftover", startWait, out)
+	pid, err := strconv.Atoi(strings.TrimSpace(readString(left)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	_ = cmd.Process.Signal(syscall.SIGTERM)
+	_ = cmd.Wait()
+	cut := time.Now()
+	// Gone, or a zombie nothing reaps (a container's init may not).
+	alive := func() bool {
+		if stat, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat"); err == nil {
+			_, rest, _ := strings.Cut(string(stat), ") ")
+			return !strings.HasPrefix(rest, "Z")
+		}
+		return syscall.Kill(pid, 0) == nil
+	}
+	spools := func() []string {
+		m, _ := filepath.Glob(filepath.Join(s.root, "shop", "dev", ".devopsy-sync.stream.db.*"))
+		return m
+	}
+	for alive() || len(spools()) > 0 {
+		if time.Since(cut) > hookGrace+10*time.Second {
+			t.Fatalf("%s after the cut: the hook's leftover %d running: %v; spools left: %v\n%s", time.Since(cut).Round(time.Second), pid, alive(), spools(), out())
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
 }

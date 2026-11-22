@@ -20,8 +20,8 @@ import (
 )
 
 // writersWait is how long endWriters waits for the imports it signalled
-// before killing them: runDataHook's own grace (hookGrace), and some.
-var writersWait = 15 * time.Second
+// before killing them: an import's devopsy's grace (importGrace).
+var writersWait = importGrace
 
 // endWriters ends whatever the sync's record (remote.SyncTakenFile, in
 // the child's directory base) names that may still write into the
@@ -396,9 +396,11 @@ func endLeftoverImport(cwd, base string, services []cli.SyncService, name string
 			alive = append(alive, pgid)
 		}
 	}
-	ending{group: true, grace: writersWait, alive: func(p int) bool { return isDataImport(p, compose) }, killed: func(p int) {
+	leftover := ending{group: true, grace: writersWait, alive: func(p int) bool { return isDataImport(p, compose) }, killed: func(p int) {
 		report.Warn(fmt.Sprintf("the import (process group %d) did not end: killing it", p))
-	}}.end(alive)
+	}}
+	leftover.term(alive)
+	leftover.rest(alive)
 	if len(rec.writers) > 0 {
 		if err := recordWriter(cwd, 0, false, false); err != nil {
 			return err

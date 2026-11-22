@@ -42,7 +42,9 @@ func TestEnding(t *testing.T) {
 	dir := t.TempDir()
 
 	trapped, ready := filepath.Join(dir, "trapped"), filepath.Join(dir, "ready")
-	c := start("trap 'echo >" + trapped + "; exit 0' TERM; echo >" + ready + "; sleep 30 & wait")
+	// Short sleeps: a SIGTERM landing in a child between its fork and its exec is lost (dash's
+	// trap handler takes it, the exec drops it), and a long one would then run out its time.
+	c := start("trap 'echo >" + trapped + "; exit 0' TERM; echo >" + ready + "; while :; do sleep 0.05; done")
 	reaped := make(chan struct{})
 	go func() { _ = c.Wait(); close(reaped) }()
 	started(ready)

@@ -173,7 +173,7 @@ devopsy-cli is `devopsy`, a Go CLI in front of Docker Compose for projects with 
 - Linux and macOS only; few dependencies, the standard library first.
 - `cli.Build` decides what to run and returns a `Plan`, running only helpers (for example the `env` capability) and never the command, which `cmd/devopsy`'s main executes.
 - Scripts run on servers are POSIX `sh` (dash) with GNU coreutils (for example `mv -T`), checked with `sh -n` in the tests; `install.sh` runs in dash and busybox ash too.
-- Every process or process group devopsy ends gets SIGTERM, then SIGKILL after a grace to what is left (`ending`), a zombie counted as ended: a SIGKILL alone runs no trap, and a zombie nothing reaps (a container's init) would hold the wait to its grace.
+- A process or group devopsy ends that may run a trap or still write (for example a vet, a data hook and what it left, an import) gets SIGTERM, then SIGKILL to what is left once one grace passed since that first SIGTERM (`ending`, started by `exec.Cmd`'s `Cancel` when a context ends it), a zombie counted as ended: a SIGKILL alone runs no trap, a second grace outlasts the bound of whatever waits on it, and a zombie nothing reaps (a container's init) would hold the wait to its grace.
 - `--debug` traces the loading itself (for example `Target.From`, `EnvDef`), never a second implementation of it, and a new source of variables records its definitions too: a second implementation shows what the real loading does not do.
 - `README.md` and `docs/` are what users see, so a change to behavior changes the doc that covers it (each area's line names it) in the same commit, and `internal/skill/SKILL.md` and the schemas (`--debug schema`, `TestSchemas`) with it when a flag, a label or a config key changes.
 

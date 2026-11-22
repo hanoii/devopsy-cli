@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -1697,7 +1698,14 @@ func runDataHook(ctx context.Context, cwd, projectDir string, env []string, stdi
 	}
 	cmd.Stderr = errOut
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
+	// A cut starts the group's one grace (hookGrace), its leader killed at its end
+	// (WaitDelay), what is left of the group after it (below): never a second grace.
+	group := ending{group: true, grace: hookGrace}
+	var cut atomic.Int64
+	cmd.Cancel = func() error {
+		cut.Store(time.Now().UnixNano())
+		return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+	}
 	cmd.WaitDelay = hookGrace
 	var gate, gated *os.File
 	if started != nil {
@@ -1726,13 +1734,19 @@ func runDataHook(ctx context.Context, cwd, projectDir string, env []string, stdi
 		}
 	}
 	// What the hook left running in its group (a child it put in the
-	// background) ends with it, killed past hookGrace: hooks run in the
+	// background) ends with it, killed once hookGrace passed since its
+	// first SIGTERM (a cut's, else this one): hooks run in the
 	// foreground, and nothing of one may write into a child past its
 	// sync. What it started outside its group (setsid, docker exec -d) is
 	// its own.
 	if cmd.Process != nil && groupAlive(cmd.Process.Pid) {
 		report.Warn("the data capability's " + strings.Join(args, " ") + " left processes running: ending them (hooks run in the foreground)")
-		ending{group: true, grace: hookGrace}.end([]int{cmd.Process.Pid})
+		if at := cut.Load(); at != 0 {
+			group.grace -= time.Since(time.Unix(0, at))
+			group.rest([]int{cmd.Process.Pid})
+		} else {
+			group.end([]int{cmd.Process.Pid})
+		}
 		if errors.Is(err, exec.ErrWaitDelay) && cmd.ProcessState != nil && cmd.ProcessState.Success() {
 			err = nil
 		}
@@ -1827,7 +1841,7 @@ func importStream(ctx context.Context, name string, last bool) error {
 	cmd.Stdin = r
 	cmd.Env = append(os.Environ(), remote.SyncWatchEnv+"=1")
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
-	cmd.WaitDelay = hookGrace
+	cmd.WaitDelay = importGrace
 	err = cmd.Start()
 	r.Close()
 	if err == nil {
