@@ -13,8 +13,8 @@ import (
 	"net"
 	"os"
 	"os/exec"
-	"path"
 	"os/user"
+	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -394,39 +394,61 @@ func serverFacts() (remote.ServerInfo, error) {
 	}
 	systemFacts(&info)
 	h := setupHost{root: os.Getenv(remote.HostRootEnv)}
-	// The firewall's chains read as root, for the setup's judgment and the door's listeners,
-	// an install's even where the setup cannot be read; a project user's, whose server's setup
-	// is its admin's and whose docker is the door, none of it nor of Docker but what the door
-	// tells (projectUserFacts): the door would refuse Docker's reads and log each.
-	read := ""
+	var hd hostDocker
 	if asProjectUser() {
 		info.Docker.Door = true
-		projectUserFacts(&info, askDoorFirewall)
 	} else {
 		var p setup.ProcFact
 		p, info.ProcRefused = procHidingAt(h, groupOf)
 		info.HidePID = p.HidePID
-		hd := readHostDocker(h)
+		hd = readHostDocker(h)
 		info.Docker = hd.facts
 		info.Docker.ClientProxies = clientProxies(dockerConfigDir())
-		// What the login cannot read of another deploy user, as root where the util image is
-		// there already, else said unread.
-		hr := h
-		hr.rootRead = rootReadOther(h, false)
-		if rd, err := readSetup(hr, hd); err == nil {
-			info.Setup = &rd.facts
-			read = readChains(rd.facts.Firewall, rd.docker, false)
-		} else if kind, _ := firewallHere(h); kind != setup.NoFirewall {
-			read = readChains(&setup.FirewallFact{Loaded: kind}, dockerHere(hd.facts), false)
-		}
 	}
-	info.Door = doorFacts(read, !asProjectUser())
+	// The images and the volumes, for what is left (leftFacts), each a listing of its own that
+	// waits on nothing else.
+	var lists dockerLists
+	var listsRead sync.WaitGroup
+	if !asProjectUser() && info.Docker.Error == "" {
+		listsRead.Go(func() { lists.images, lists.imagesErr = imageRows("docker") })
+		listsRead.Go(func() { lists.volumes, lists.volumesErr = hostVolumes("docker") })
+	}
+	// The firewall's chains read as root, for the setup's judgment and the door's listeners,
+	// an install's even where the setup cannot be read; a project user's, whose server's setup
+	// is its admin's and whose docker is the door, none of it nor of Docker but what the door
+	// tells (projectUserFacts): the door would refuse Docker's reads and log each. The slowest
+	// of the reads, a container's or a door's, so it runs beside the rest, which reads neither
+	// info.Setup, info.Door nor info.ForAdmin until it is done.
+	var rootReads sync.WaitGroup
+	rootReads.Go(func() {
+		read := ""
+		if asProjectUser() {
+			projectUserFacts(&info, askDoorFirewall)
+		} else {
+			// What the login cannot read of another deploy user, as root where the util image
+			// is there already, else said unread.
+			hr := h
+			hr.rootRead = rootReadOther(h, false)
+			if rd, err := readSetup(hr, hd); err == nil {
+				info.Setup = &rd.facts
+				read = readChains(rd.facts.Firewall, rd.docker, false)
+			} else if kind, _ := firewallHere(h); kind != setup.NoFirewall {
+				read = readChains(&setup.FirewallFact{Loaded: kind}, dockerHere(hd.facts), false)
+			}
+		}
+		info.Door = doorFacts(read, !asProjectUser())
+	})
 	info.Disks = diskFacts(info.Root, info.Docker.RootDir, containerdRoot(info.Docker), info.SnapshotRoot, true)
 	info.Missing = missingTools(anyTool)
 	trees := doorTrees(info.Root)
-	if info.Containers, err = hostContainers("docker", releaseDirs(info.Root, trees)); err != nil {
-		info.ContainersUnread = err.Error()
-	}
+	// The containers beside the environments: neither reads the other.
+	var containersRead sync.WaitGroup
+	containersRead.Go(func() {
+		var err error
+		if info.Containers, err = hostContainers("docker", releaseDirs(info.Root, trees)); err != nil {
+			info.ContainersUnread = err.Error()
+		}
+	})
 	for _, who := range trees {
 		info.DoorProjects = append(info.DoorProjects, strings.TrimPrefix(who, "devopsy-"))
 	}
@@ -436,14 +458,21 @@ func serverFacts() (remote.ServerInfo, error) {
 	}, ownedByMe); err != nil {
 		info.EnvironmentsUnread = err.Error()
 	}
+	containersRead.Wait()
+	var d *remote.Door
 	if asProjectUser() {
 		// The claims are the deploy user's, in a directory closed to every other user.
 		info.UIDs = askDoorClaims()
 		ownView(&info, currentLogin().name)
 	} else {
 		info.UIDsDir, info.UIDs = uidFacts(info.Root)
-		d, _ := remote.ServerDoor()
-		leftFacts(&info, r, d, trees)
+		d, _ = remote.ServerDoor()
+		listsRead.Wait()
+		leftFacts(&info, r, d, trees, lists)
+	}
+	rootReads.Wait()
+	if !asProjectUser() {
+		leftDoorFacts(&info, d)
 	}
 	return info, nil
 }
