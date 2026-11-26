@@ -30,24 +30,24 @@ import (
 // leftFacts reads, as the deploy user, what may be dead or gone into info: what --gc would
 // remove (its own listing, gcScope.find, counted: --server-info runs on a timer, and sizes and
 // the build cache are --gc's own listing's), the images with a tag, the volumes, what a cut
-// --destroy left, the snapshot root's environments and the project users with no key that
-// still hold environments. The containers are info's, as hostContainers read them, and the
+// --destroy left and the snapshot root's environments (the door's project users,
+// leftDoorFacts, once info.Door is read). Its images and volumes are lists', read beside the
+// rest of the facts. The containers are info's, as hostContainers read them, and the
 // images one docker image ls for both the count and the list, never read again. A read that
 // fails is said in its *Unread, never taken for none.
-func leftFacts(info *remote.ServerInfo, r remote.Releases, d *remote.Door, trees map[string]string) {
+func leftFacts(info *remote.ServerInfo, r remote.Releases, d *remote.Door, trees map[string]string, lists dockerLists) {
 	var containersErr error
 	if info.ContainersUnread != "" {
 		containersErr = errors.New(info.ContainersUnread)
 	}
 	g := &gcScope{docker: "docker", root: r.Root, ages: r.GC, door: d, now: time.Now(), counts: true, containers: info.Containers, containersErr: containersErr}
 	if info.Docker.Error == "" {
-		g.images, g.imagesErr = imageRows(g.docker)
-		g.imagesRead = true
+		g.images, g.imagesErr, g.imagesRead = lists.images, lists.imagesErr, true
 	}
 	info.GC = g.find().facts()
 	if info.Docker.Error == "" {
 		var err error
-		if info.Volumes, err = hostVolumes(g.docker); err != nil {
+		if info.Volumes, err = lists.volumes, lists.volumesErr; err != nil {
 			info.VolumesUnread = err.Error()
 		}
 		if info.Images, err = hostImages(g.images, g.imagesErr, info.Containers); err != nil {
@@ -58,6 +58,21 @@ func leftFacts(info *remote.ServerInfo, r remote.Releases, d *remote.Door, trees
 	if r.Snapshots.Root != "" {
 		info.SnapshotDirs = snapshotEnvDirs(r.Snapshots.Root)
 	}
+}
+
+// dockerLists are Docker's images (docker image ls' rows) and volumes as serverFacts read them
+// for leftFacts, each with its read's failure, read once Docker answered.
+type dockerLists struct {
+	images     []imageRow
+	imagesErr  error
+	volumes    []remote.HostVolume
+	volumesErr error
+}
+
+// leftDoorFacts reads into info.Door, once doorFacts filled it, what of the door's project
+// users may be dead or gone: those with no key that still hold environments and the destroys
+// pending.
+func leftDoorFacts(info *remote.ServerInfo, d *remote.Door) {
 	if info.Door != nil && d != nil && len(d.Users) > 0 {
 		info.Door.Keyless = keylessUsers(d)
 	}
