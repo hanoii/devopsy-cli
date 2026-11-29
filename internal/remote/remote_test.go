@@ -288,6 +288,25 @@ func allScripts() map[string]string {
 	}
 }
 
+// TestScriptsVerboseCalls keeps every script's call of devopsy a command
+// with -v too, when devopsyCall puts DEVOPSY_VERBOSE=1 before it: an
+// assignment after exec is the command's name, which sh does not find.
+// Not parallel: it sets Verbose.
+func TestScriptsVerboseCalls(t *testing.T) {
+	saved := Verbose
+	t.Cleanup(func() { Verbose = saved })
+	Verbose = true
+	assignedExec := regexp.MustCompile(`\bexec +[A-Za-z_][A-Za-z0-9_]*=`)
+	for name, s := range allScripts() {
+		if !strings.Contains(s, "DEVOPSY_VERBOSE=1 ") {
+			continue
+		}
+		if m := assignedExec.FindString(s); m != "" {
+			t.Errorf("%s: %q runs a variable's assignment as its command", name, m)
+		}
+	}
+}
+
 // A refusal of a sync's images names what the operator ran (img's
 // --again): a release that syncs its own flag (--release-sync, or
 // --release for a first one), a sync --sync or --reset, a --from kept.

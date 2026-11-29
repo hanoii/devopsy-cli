@@ -1445,7 +1445,7 @@ func RootUserShellScript() string {
 // UpgradeScript replaces the server's devopsy, as the deploy user, who owns
 // it (devopsy-server installs it so): devopsy --upgrade [version].
 func UpgradeScript(args []string) string {
-	return "set -eu\nexec " + devopsyCall("", append([]string{"--upgrade"}, args...), false) + "\n"
+	return "set -eu\n" + devopsyCall("", append([]string{"--upgrade"}, args...), true) + "\n"
 }
 
 // VersionScript prints the server's devopsy --version, its first line naming the version:
