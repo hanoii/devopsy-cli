@@ -96,12 +96,9 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 		}
 	}
 	if err != nil {
-		if help && len(args) > 2 {
-			// Help only explains: it never needs the target.
-			if h, ok := cli.RemoteCommandHelp[args[1]]; ok {
-				fmt.Print(styleFor(os.Stdout).help(h))
-				return 0
-			}
+		// Help only explains: it never needs the target.
+		if printFlagHelp(args[1:]) {
+			return 0
 		}
 		return failErr(err, server...)
 	}
@@ -119,8 +116,7 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 	}
 
 	// `devopsy @t --release --help` explains instead of releasing.
-	if help, ok := cli.RemoteCommandHelp[args[0]]; ok && len(args) > 1 && (args[1] == "--help" || args[1] == "-h") {
-		fmt.Print(styleFor(os.Stdout).help(help))
+	if printFlagHelp(args) {
 		return 0
 	}
 

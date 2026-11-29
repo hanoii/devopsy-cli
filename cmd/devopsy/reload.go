@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"regexp"
 
@@ -82,10 +81,6 @@ func reloadStep(projectDir string) (string, error) {
 // remote.ReloadDefault. No imports nor owners: a local release has none
 // to read again, and every local start gives the owners (Plan.Starts).
 func runLocalReload(cwd string, args []string, color bool) int {
-	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
-		fmt.Print(styleFor(os.Stdout).help(cli.RemoteCommandHelp["--reload"]))
-		return 0
-	}
 	if len(args) > 0 {
 		return takesNo(2, "--reload "+vocab.NoTarget, args[0], "", report.Fix("", "devopsy --reload"), report.Fix("a target's:", "devopsy @<target> --reload"))
 	}

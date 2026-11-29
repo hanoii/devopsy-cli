@@ -687,6 +687,15 @@ server's instance and project .env come below it, then parent.env.
     dev:
       parent: prod
 `,
+	"--init": `Usage: devopsy --init [project]
+
+Writes .devopsy/config.yaml in the project devopsy finds from here, else
+in a new .devopsy/ here: the project's name on servers (its directory and
+compose names), as given or asked at a terminal, and one environment,
+prod, released and rolled back with up -d --wait --remove-orphans. An
+existing config.yaml is left as it is; devopsy --debug schema documents
+every key.
+`,
 	"--release": `Usage: devopsy @<target> --release [--from @<target>] [--accept-image <service>,...] [--yes]
        devopsy @<target> --release-sync [--from @<target>] [--accept-image <service>,...] [--yes]
        devopsy @<target> --release-no-sync [--accept-image <service>,...]
