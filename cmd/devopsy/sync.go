@@ -1591,7 +1591,11 @@ func copiesService(ctx context.Context, projectDir string, services []cli.SyncSe
 	}
 	for _, k := range wantVols {
 		i := slices.IndexFunc(copiedVols, func(v cli.Volume) bool { return v.Key == k })
-		if ok, _ := volumeExists(ctx, copiedVols[max(i, 0)].Name); i < 0 || !ok {
+		ok := i >= 0
+		if ok {
+			ok, _ = volumeExists(ctx, copiedVols[i].Name)
+		}
+		if !ok {
 			missing = append(missing, "the volume "+k)
 		}
 	}

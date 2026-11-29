@@ -288,6 +288,50 @@ func allScripts() map[string]string {
 	}
 }
 
+// TestScriptsVerboseCalls keeps every script's call of devopsy a command
+// with -v too, when devopsyCall puts DEVOPSY_VERBOSE=1 before it: an
+// assignment after exec is the command's name, which sh does not find.
+// Not parallel: it sets Verbose.
+func TestScriptsVerboseCalls(t *testing.T) {
+	saved := Verbose
+	t.Cleanup(func() { Verbose = saved })
+	Verbose = true
+	assignedExec := regexp.MustCompile(`\bexec +[A-Za-z_][A-Za-z0-9_]*=`)
+	for name, s := range allScripts() {
+		if !strings.Contains(s, "DEVOPSY_VERBOSE=1 ") {
+			continue
+		}
+		if m := assignedExec.FindString(s); m != "" {
+			t.Errorf("%s: %q runs a variable's assignment as its command", name, m)
+		}
+	}
+}
+
+// TestRoleHoldersChecksServer keeps the role check, the first session of
+// a release with a role, a session like the others: what the release
+// needs is checked there (WithAlsoNeeds), so a server whose devopsy
+// lacks it refuses before Docker is asked anything.
+func TestRoleHoldersChecksServer(t *testing.T) {
+	t.Parallel()
+	bin := t.TempDir()
+	write(t, filepath.Join(bin, "devopsy"), "#!/bin/sh\nif [ \"$1\" = --release-settings ]; then printf 'root=/nowhere\\nfeatures=release-settings\\n'; fi\nexit 0\n")
+	log := filepath.Join(bin, "docker.log")
+	write(t, filepath.Join(bin, "docker"), "#!/bin/sh\necho \"$*\" >>"+log+"\n")
+	for _, name := range []string{"devopsy", "docker"} {
+		if err := os.Chmod(filepath.Join(bin, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tg := &Target{Name: "prod", Host: "h", Path: "app/prod", Project: &Project{Name: "app"}}
+	cmd := exec.Command("sh", "-c", WithNeeds(RoleHoldersScript(tg, "proxy"), "release-id"))
+	cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
+	out, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "the server's devopsy lacks what this needs (release-id)") || fileExists(log) {
+		docker, _ := os.ReadFile(log)
+		t.Errorf("the role check on a server lacking release-id (%v), docker %q:\n%s", err, docker, out)
+	}
+}
+
 // A refusal of a sync's images names what the operator ran (img's
 // --again): a release that syncs its own flag (--release-sync, or
 // --release for a first one), a sync --sync or --reset, a --from kept.

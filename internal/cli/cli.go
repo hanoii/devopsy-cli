@@ -687,6 +687,15 @@ server's instance and project .env come below it, then parent.env.
     dev:
       parent: prod
 `,
+	"--init": `Usage: devopsy --init [project]
+
+Writes .devopsy/config.yaml in the project devopsy finds from here, else
+in a new .devopsy/ here: the project's name on servers (its directory and
+compose names), as given or asked at a terminal, and one environment,
+prod, released and rolled back with up -d --wait --remove-orphans. An
+existing config.yaml is left as it is; devopsy --debug schema documents
+every key.
+`,
 	"--release": `Usage: devopsy @<target> --release [--from @<target>] [--accept-image <service>,...] [--yes]
        devopsy @<target> --release-sync [--from @<target>] [--accept-image <service>,...] [--yes]
        devopsy @<target> --release-no-sync [--accept-image <service>,...]
@@ -1791,7 +1800,7 @@ func Build(cwd string, args []string, environ []string) (*Plan, error) {
 		}
 		run, err := CheckCommand(projectDir, args[0], where)
 		if err != nil {
-			return nil, &ExitError{Code: 1, Msg: err.Error()}
+			return nil, &ExitError{Code: 1, Err: err}
 		}
 		if where == Addressed && run.Needs != "" {
 			env.Set(CommandTargetEnv, p.address)

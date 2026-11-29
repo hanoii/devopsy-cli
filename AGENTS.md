@@ -154,7 +154,7 @@ devopsy-cli is `devopsy`, a Go CLI in front of Docker Compose for projects with 
 - An unknown flag alone is an error naming the nearest flag (`cli.LoneUnknownFlag`, in `Build` and in `runRemote` before connecting); arguments that start with a flag and go on (for example `--profile x up`) go to compose unchecked.
 - A usage error for a word a flag does not take names that word, its usage as a detail (`takesNo`).
 - The bare help is devopsy's own; compose's is `devopsy -- --help` and `devopsy <command> --help`.
-- `@<target> <command> --help` only prints help, resolving the target leniently (`cli.RemoteCommandHelp`, `DescribeTarget`): help never needs a server.
+- `[@<target>] <flag> --help` only prints help, checked once before anything the flag checks (`printFlagHelp`, `cli.RemoteCommandHelp`), a target resolved leniently (`DescribeTarget`): help never needs a target, a project or a server.
 - A project command says where it runs (`## Run: local|target`, `## Needs: target|server`, `cli.CommandRun`), checked in `Build`, in `runRemote` before connecting and on release steps (`checkStepScopes`).
 - Whether a command runs in a release is decided by its directory (`cli.InRelease`, `devopsy-target.env` beside its `code/`), never by a variable: a shell on the server or a plain `ssh` has none, and a variable would reach every child.
 - A `Needs:` command runs on the operator's machine, in its project (`runAddressed`), with the address as typed in `DEVOPSY_COMMAND_TARGET` for that command only (passed as `DEVOPSY_INTERNAL_COMMAND_TARGET`) and never the target's variables, and calls devopsy with the address: an outer command's address must never reach an inner one.

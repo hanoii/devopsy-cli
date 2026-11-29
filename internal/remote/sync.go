@@ -1439,8 +1439,10 @@ const RsyncVanishedNotice = "some files vanished during the copy (a running serv
 // session's, so it needs no network and no port. rsync talks to its remote shell's pipes,
 // relayed to fds 3 and 4 kept before rsync's stdout goes to stderr for its messages; the
 // relay ends when the session's input does (the daemon done), and a background job's stdin
-// is /dev/null, hence fd 5.
-const ReceiveShim = `exec 3<&0 4>&1 1>&2; exec "$0" -e "sh -c 'exec 5<&0; cat <&5 >&4 & exec cat <&3'" "$@"`
+// is /dev/null, hence fd 5. --blocking-io: rsync gives any remote shell but rsh non-blocking
+// pipes, and the relay's cat takes the first EAGAIN, once rsync reads slower than the
+// session writes, for a failed write.
+const ReceiveShim = `exec 3<&0 4>&1 1>&2; exec "$0" --blocking-io -e "sh -c 'exec 5<&0; cat <&5 >&4 & exec cat <&3'" "$@"`
 
 // ReceiveFrom is the parent's daemon as the receive's rsync names it, over its session.
 const ReceiveFrom = "devopsy::"

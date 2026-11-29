@@ -1445,7 +1445,7 @@ func RootUserShellScript() string {
 // UpgradeScript replaces the server's devopsy, as the deploy user, who owns
 // it (devopsy-server installs it so): devopsy --upgrade [version].
 func UpgradeScript(args []string) string {
-	return "set -eu\nexec " + devopsyCall("", append([]string{"--upgrade"}, args...), false) + "\n"
+	return "set -eu\n" + devopsyCall("", append([]string{"--upgrade"}, args...), true) + "\n"
 }
 
 // VersionScript prints the server's devopsy --version, its first line naming the version:
@@ -2284,9 +2284,10 @@ func InstanceExistsScript(t *Target) string {
 }
 
 // RoleHoldersScript prints the compose projects running a container with
-// the role, one per line: --release checks it before uploading anything.
+// the role, one per line: --release checks it before uploading anything,
+// in its first session, which checks the server first (basePrelude).
 func RoleHoldersScript(t *Target, role string) string {
-	return "set -eu\ndocker ps --filter " + Quote("label=devopsy.role="+role) + ` --format '{{.Label "com.docker.compose.project"}}' | sort -u
+	return "set -eu\n" + basePrelude(t) + "docker ps --filter " + Quote("label=devopsy.role="+role) + ` --format '{{.Label "com.docker.compose.project"}}' | sort -u
 `
 }
 

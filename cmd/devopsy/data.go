@@ -279,10 +279,6 @@ func dockerRunIO(ctx context.Context, c container, stdin io.Reader, stdout io.Wr
 // runExport implements devopsy --export <service>: its data on stdout,
 // everything said on stderr.
 func runExport(cwd string, args []string, color bool) int {
-	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
-		fmt.Print(styleFor(os.Stdout).help(cli.RemoteCommandHelp[cli.ExportFlag]))
-		return 0
-	}
 	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
 		return fail("usage: devopsy [@<target>] " + cli.ExportFlag + " <service>")
 	}
@@ -1145,10 +1141,6 @@ func readyEntry(mnt string, e tarEntry) error {
 // service or --resolved. Without a target there is no mark: the error says
 // what stays down.
 func runImport(cwd string, args []string, color bool) int {
-	if len(args) >= 1 && (args[0] == "--help" || args[0] == "-h") {
-		fmt.Print(styleFor(os.Stdout).help(cli.RemoteCommandHelp[cli.ImportFlag]))
-		return 0
-	}
 	name, _, resolved, accept, err := importArgs(args)
 	if err != nil {
 		return fail(err.Error())

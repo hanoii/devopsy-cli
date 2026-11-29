@@ -24,10 +24,6 @@ import (
 // (a local image-mode project has no image of its own in a registry), then
 // run. Nothing to switch or go back to: a failure stops there.
 func runLocalRelease(cwd string, args []string, color bool) int {
-	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
-		fmt.Print(styleFor(os.Stdout).help(cli.RemoteCommandHelp["--release"]))
-		return 0
-	}
 	if len(args) > 0 {
 		return takesNo(1, "--release "+vocab.NoTarget, args[0], "", report.Fix("", "devopsy --release"), report.Fix("a target's:", "devopsy @<target> --release"))
 	}
@@ -55,7 +51,7 @@ func runLocalRelease(cwd string, args []string, color bool) int {
 			continue
 		}
 		if _, err := cli.CheckCommand(projectDir, a[0], cli.Bare); err != nil {
-			return fail("a release step: " + err.Error())
+			return failErr(stepScopeErr("a release step", err))
 		}
 	}
 	root := filepath.Dir(projectDir)
@@ -114,10 +110,6 @@ func runInPlace(root, phase string, a []string) int {
 // server devopsy then removes the environment's directory, which without
 // a target is the checkout.
 func runLocalDestroy(cwd string, args []string, color bool) int {
-	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
-		fmt.Print(styleFor(os.Stdout).help(cli.RemoteCommandHelp["--destroy"]))
-		return 0
-	}
 	yes := false
 	for _, a := range args {
 		switch a {
@@ -141,7 +133,7 @@ func runLocalDestroy(cwd string, args []string, color bool) int {
 	}
 	if len(step) > 0 {
 		if _, err := cli.CheckCommand(projectDir, step[0], cli.Bare); err != nil {
-			return fail("the destroy step: " + err.Error())
+			return failErr(stepScopeErr("the destroy step", err))
 		}
 	}
 	root := filepath.Dir(projectDir)

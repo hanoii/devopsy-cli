@@ -25,6 +25,10 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
+// releaseFlags are the flags that release to a target or roll it back
+// (runRemoteRelease), by name: --releases and --release-steps are none.
+var releaseFlags = []string{"--release", "--release-sync", "--release-no-sync", "--rollback"}
+
 // runRemote handles `devopsy @target ...`.
 func runRemote(cwd string, args []string, color bool, verbose int) int {
 	// Outside a project only aliases exist.
@@ -92,12 +96,9 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 		}
 	}
 	if err != nil {
-		if help && len(args) > 2 {
-			// Help only explains: it never needs the target.
-			if h, ok := cli.RemoteCommandHelp[args[1]]; ok {
-				fmt.Print(styleFor(os.Stdout).help(h))
-				return 0
-			}
+		// Help only explains: it never needs the target.
+		if printFlagHelp(args[1:]) {
+			return 0
 		}
 		return failErr(err, server...)
 	}
@@ -115,8 +116,7 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 	}
 
 	// `devopsy @t --release --help` explains instead of releasing.
-	if help, ok := cli.RemoteCommandHelp[args[0]]; ok && len(args) > 1 && (args[1] == "--help" || args[1] == "-h") {
-		fmt.Print(styleFor(os.Stdout).help(help))
+	if printFlagHelp(args) {
 		return 0
 	}
 
@@ -129,7 +129,8 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 	// A user-level target belongs to no project, so nothing may be released
 	// to it from wherever devopsy happens to run: only from its source,
 	// where it then acts as the project's own target.
-	if strings.HasPrefix(args[0], "--release") || args[0] == "--rollback" {
+	release := slices.Contains(releaseFlags, args[0])
+	if release {
 		ok, why := t.ReleasesHere(projectDir)
 		if !ok {
 			return fail(why)
@@ -155,6 +156,10 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 			return fail(err.Error())
 		}
 		return code
+	}
+
+	if release {
+		return runRemoteRelease(cwd, t, projectName, projectDir, projectEnv, args, color)
 	}
 
 	switch args[0] {
@@ -283,9 +288,6 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 		_, _ = os.Stdout.Write(joinLogs(out.Bytes()))
 		return code
 
-	case "--release", "--release-sync", "--release-no-sync", "--rollback":
-		return runRemoteRelease(cwd, t, projectName, projectDir, projectEnv, args, color)
-
 	default:
 		// A local command that needs an address runs on the operator's
 		// machine, given it as typed; one that takes none fails on the
@@ -294,7 +296,7 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 		if dir := commandsDir(t, projectDir); dir != "" && slices.Contains(cli.CustomCommands(dir), args[0]) {
 			run, err := cli.CheckCommand(dir, args[0], cli.Addressed)
 			if err != nil {
-				return fail(err.Error())
+				return failErr(err)
 			}
 			if run.RunsLocal() {
 				return runAddressed(filepath.Dir(dir), addr, args, verbose)
@@ -375,7 +377,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 		scoped = append(scoped, &remote.Steps{Run: t.Reload}, &remote.Steps{Run: t.Destroy})
 	}
 	if err := checkStepScopes(projectDir, scoped...); err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	phases := remote.RemotePhases(steps)
 	if rollback {
@@ -797,6 +799,14 @@ func commandsDir(t *remote.Target, projectDir string) string {
 	return ""
 }
 
+// stepScopeErr is err, cli.CheckCommand's refusal of the command a step
+// names, as step's refusal: its message alone, since the fix it carries is
+// the command to type instead (devopsy @<target> <name>), and a step is
+// fixed in the config that names it.
+func stepScopeErr(step string, err error) error {
+	return errors.New(step + ": " + err.Error())
+}
+
 // checkStepScopes refuses steps naming a project command where its ## Run:
 // and ## Needs: say it does not run, before anything changes: local steps run on the
 // operator's machine, the others on the server.
@@ -816,11 +826,11 @@ func checkStepScopes(projectDir string, steps ...*remote.Steps) error {
 			}
 		}
 		if _, err := cli.CheckCommand(projectDir, args[0], where); err != nil {
-			where := "a remote step"
+			step := "a remote step"
 			if !onTarget {
-				where = "a local step"
+				step = "a local step"
 			}
-			return fmt.Errorf("%s: %w", where, err)
+			return stepScopeErr(step, err)
 		}
 		return nil
 	}

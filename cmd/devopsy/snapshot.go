@@ -1820,10 +1820,6 @@ var takingSnapshot = regexp.MustCompile(regexp.QuoteMeta(report.Prefix) + `takin
 // session (remote.SnapshotScript), watched as an activation is
 // (liveSession), its log appended to the current release's.
 func runSnapshot(t *remote.Target, projectName string, args []string, color bool) int {
-	if len(args) > 0 && (args[0] == "--help" || args[0] == "-h") {
-		fmt.Print(styleFor(os.Stdout).help(cli.RemoteCommandHelp["--snapshot"]))
-		return 0
-	}
 	if len(args) > 0 {
 		var hint []report.Remedy
 		// A word of --snapshots' (restore, remove, export, import): said in words, since its

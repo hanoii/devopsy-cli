@@ -126,6 +126,12 @@ func run() int {
 	// directory cannot be read (another user's, as root's is for a deploy
 	// user).
 	if len(args) > 0 {
+		// A flag's help needs no target, project or server: before
+		// anything the flag checks. --debug's without a target is about
+		// this machine's config (runDebug).
+		if args[0] != "--debug" && printFlagHelp(args) {
+			return 0
+		}
 		if err := deployUserStep(args[0], asProjectUserStep); err != nil {
 			return failErr(err)
 		}
@@ -161,22 +167,6 @@ func run() int {
 			return runSSHKeysGenerate(nil, args[1:], color)
 		case howto.Flag:
 			return runHowto(args[1:], os.Stdout)
-		case "--project-users":
-			if len(args) > 1 && (args[1] == "--help" || args[1] == "-h") {
-				fmt.Print(styleFor(os.Stdout).help(cli.RemoteCommandHelp["--project-users"]))
-				return 0
-			}
-		case "--server-setup", "--gc", "--reboot":
-			if len(args) > 1 && (args[1] == "--help" || args[1] == "-h") {
-				fmt.Print(styleFor(os.Stdout).help(cli.RemoteCommandHelp[args[0]]))
-				return 0
-			}
-		case "--ssh-keys":
-			// Its help needs no target; the rest does (below).
-			if len(args) > 1 && (args[1] == "--help" || args[1] == "-h") {
-				fmt.Print(styleFor(os.Stdout).help(cli.RemoteCommandHelp["--ssh-keys"]))
-				return 0
-			}
 		case "--release-settings":
 			return runReleaseSettings(args[1:])
 		case remote.DeployUserCheckFlag:
@@ -451,4 +441,18 @@ func inDoorGroup(who string) bool {
 	}
 	ids, err := u.GroupIds()
 	return err == nil && slices.Contains(ids, g.Gid)
+}
+
+// printFlagHelp prints the help of the flag args start with when the word
+// after it asks for it (devopsy [@<target>] <flag> --help), and reports
+// whether it did.
+func printFlagHelp(args []string) bool {
+	if len(args) < 2 || (args[1] != "--help" && args[1] != "-h") {
+		return false
+	}
+	h, ok := cli.RemoteCommandHelp[args[0]]
+	if ok {
+		fmt.Print(styleFor(os.Stdout).help(h))
+	}
+	return ok
 }

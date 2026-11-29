@@ -325,6 +325,22 @@ func TestRemoteSubcommandHelp(t *testing.T) {
 			t.Errorf("%s --help (%d):\n%s", sub, code, out)
 		}
 	}
+	// Without a target, outside any project, each flag's help is the
+	// same: help needs neither (--debug's own is about this machine).
+	outside := t.TempDir()
+	for flag, help := range cli.RemoteCommandHelp {
+		if flag == "--debug" {
+			help = cli.DebugHelp
+		}
+		for _, word := range []string{"--help", "-h"} {
+			if out, code := runDevopsy(t, outside, nil, flag, word); code != 0 || out != help {
+				t.Errorf("%s %s without a target (%d):\n%s", flag, word, code, out)
+			}
+		}
+	}
+	if out, code := runDevopsy(t, outside, nil, "--init", "--help"); code != 0 || !strings.HasPrefix(out, "Usage: devopsy --init [project]\n") || fileExists(filepath.Join(outside, ".devopsy")) {
+		t.Errorf("--init --help (%d):\n%s", code, out)
+	}
 	// Server commands, on a server named alone or not resolvable at all.
 	for _, addr := range []string{"vm1", "vm1:", "pr-1"} {
 		for _, sub := range []string{"--ssh-keys", "--ssh-config", "--environments", "--upgrade", "--match-server-version"} {
@@ -391,6 +407,13 @@ func TestUserTargets(t *testing.T) {
 		if code == 0 || !strings.Contains(out, "without source") {
 			t.Errorf("%s (%d):\n%s", sub, code, out)
 		}
+	}
+	// What releases nothing (--releases lists them) goes through such an
+	// alias from anywhere, to the server.
+	sshLog := filepath.Join(tmp, "ssh.log")
+	write(t, filepath.Join(tmp, "ssh"), "#!/bin/sh\necho \"$@\" >>"+sshLog+"\nexit 255\n", 0o755)
+	if out, code := runDevopsy(t, tmp, append([]string{"DEVOPSY_SSH_COMMAND=" + filepath.Join(tmp, "ssh")}, env...), "@vm1-traefik", "--releases"); !fileExists(sshLog) {
+		t.Errorf("--releases through an alias without source did not connect (%d):\n%s", code, out)
 	}
 	// With source, only from that directory ("~/" is the home directory),
 	// where the guard lets it through to the usual release checks.
@@ -847,7 +870,9 @@ func TestReleaseSteps(t *testing.T) {
 		t.Fatalf("local command as a remote step (%d):\n%s", code, out)
 	}
 	write(t, filepath.Join(dot, "config.yaml"), strings.Replace(targets, "local: -v done", "local: -v deploy", 1), 0o644)
-	if out, code := run(nil, "@prod", "--release"); code == 0 || !strings.Contains(out, "a local step: deploy runs only on a target") {
+	// Its refusal ends the output: the command typed on a target, a
+	// typed command's fix, is not what fixes a step.
+	if out, code := run(nil, "@prod", "--release"); code == 0 || !strings.HasSuffix(out, "devopsy: error: a local step: deploy runs only on a target (## Run: target in "+filepath.Join(dot, "commands", "deploy")+")\n") {
 		t.Fatalf("target command as a local step (%d):\n%s", code, out)
 	}
 	write(t, filepath.Join(dot, "config.yaml"), targets, 0o644)
