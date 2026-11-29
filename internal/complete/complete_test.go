@@ -85,6 +85,8 @@ func TestComplete(t *testing.T) {
 		{[]string{"@b"}, []string{"@builder1:"}, nil, DirectiveNoFileComp | DirectiveNoSpace},
 		{[]string{"--up"}, []string{"--upgrade"}, []string{"--up"}, DirectiveNoFileComp},
 		{[]string{"-v", "@st"}, []string{"@staging"}, nil, DirectiveNoFileComp},
+		{[]string{"--ssh-option", "ForwardAgent=yes", "-vv", "--ssh-option", "Port=2222", "@st"}, []string{"@staging"}, nil, DirectiveNoFileComp},
+		{[]string{"-v", "--ssh-option", ""}, nil, nil, DirectiveNoFileComp},
 		{[]string{"de"}, []string{"deploy"}, []string{"de"}, DirectiveNoFileComp},
 		{[]string{"deploy", ""}, nil, nil, 0},
 		{[]string{"logs", ""}, nil, []string{"logs", ""}, 0},

@@ -100,9 +100,16 @@ func Complete(cwd string, words []string, environ []string) Result {
 	if len(words) == 0 {
 		words = []string{""}
 	}
-	// -v or -vv goes before everything else.
-	for len(words) > 1 && (words[0] == "-v" || words[0] == "-vv") {
-		words = words[1:]
+	// -v or -vv, and --ssh-option with its value, go before everything
+	// else, in any order, as devopsy takes them (cmd/devopsy's run).
+	for len(words) > 1 {
+		if words[0] == "-v" || words[0] == "-vv" {
+			words = words[1:]
+		} else if words[0] == cli.SSHOptionFlag && len(words) > 2 {
+			words = words[2:]
+		} else {
+			break
+		}
 	}
 	projectDir, _ := cli.FindProjectDir(cwd)
 	cur := words[len(words)-1]
