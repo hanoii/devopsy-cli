@@ -55,7 +55,7 @@ func runLocalRelease(cwd string, args []string, color bool) int {
 			continue
 		}
 		if _, err := cli.CheckCommand(projectDir, a[0], cli.Bare); err != nil {
-			return fail("a release step: " + err.Error())
+			return failErr(stepScopeErr("a release step", err))
 		}
 	}
 	root := filepath.Dir(projectDir)
@@ -141,7 +141,7 @@ func runLocalDestroy(cwd string, args []string, color bool) int {
 	}
 	if len(step) > 0 {
 		if _, err := cli.CheckCommand(projectDir, step[0], cli.Bare); err != nil {
-			return fail("the destroy step: " + err.Error())
+			return failErr(stepScopeErr("the destroy step", err))
 		}
 	}
 	root := filepath.Dir(projectDir)

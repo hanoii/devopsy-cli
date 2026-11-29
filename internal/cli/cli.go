@@ -1791,7 +1791,7 @@ func Build(cwd string, args []string, environ []string) (*Plan, error) {
 		}
 		run, err := CheckCommand(projectDir, args[0], where)
 		if err != nil {
-			return nil, &ExitError{Code: 1, Msg: err.Error()}
+			return nil, &ExitError{Code: 1, Err: err}
 		}
 		if where == Addressed && run.Needs != "" {
 			env.Set(CommandTargetEnv, p.address)

@@ -12,6 +12,7 @@ import (
 	"github.com/compose-spec/compose-go/v2/dotenv"
 
 	"github.com/hanoii/devopsy-cli/internal/remote"
+	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/testfile"
 	"github.com/hanoii/devopsy-cli/internal/vocab"
 )
@@ -400,6 +401,15 @@ func TestBuildCommandRun(t *testing.T) {
 		}
 		if _, ok := envValue(t, plan.Env, commandTargetInternal); ok {
 			t.Errorf("%s: %s reached the command", c.cmd, commandTargetInternal)
+		}
+	}
+	// A command typed without the address it needs is refused with the
+	// command to type instead.
+	os.Remove(release)
+	for cmd, fix := range map[string]string{"push": "devopsy @<target> push", "deploy": "devopsy @<target> deploy", "tunnel": "devopsy @<server> tunnel"} {
+		_, err := build(root, []string{cmd}, nil)
+		if r := report.Remedies(err); len(r) != 1 || !slices.Equal(r[0].Cmds, []string{fix}) {
+			t.Errorf("%s: %v, its fixes %+v, want %q", cmd, err, r, fix)
 		}
 	}
 }

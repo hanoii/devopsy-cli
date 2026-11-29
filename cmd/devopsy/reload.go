@@ -104,8 +104,7 @@ func runLocalReload(cwd string, args []string, color bool) int {
 			where = cli.OnServer
 		}
 		if _, err := cli.CheckCommand(projectDir, a[0], where); err != nil {
-			report.Error("the reload step: " + err.Error())
-			return 1
+			return failErr(stepScopeErr("the reload step", err))
 		}
 	}
 	root := filepath.Dir(projectDir)

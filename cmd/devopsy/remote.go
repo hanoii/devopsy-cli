@@ -300,7 +300,7 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 		if dir := commandsDir(t, projectDir); dir != "" && slices.Contains(cli.CustomCommands(dir), args[0]) {
 			run, err := cli.CheckCommand(dir, args[0], cli.Addressed)
 			if err != nil {
-				return fail(err.Error())
+				return failErr(err)
 			}
 			if run.RunsLocal() {
 				return runAddressed(filepath.Dir(dir), addr, args, verbose)
@@ -381,7 +381,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 		scoped = append(scoped, &remote.Steps{Run: t.Reload}, &remote.Steps{Run: t.Destroy})
 	}
 	if err := checkStepScopes(projectDir, scoped...); err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	phases := remote.RemotePhases(steps)
 	if rollback {
@@ -803,6 +803,14 @@ func commandsDir(t *remote.Target, projectDir string) string {
 	return ""
 }
 
+// stepScopeErr is err, cli.CheckCommand's refusal of the command a step
+// names, as step's refusal: its message alone, since the fix it carries is
+// the command to type instead (devopsy @<target> <name>), and a step is
+// fixed in the config that names it.
+func stepScopeErr(step string, err error) error {
+	return errors.New(step + ": " + err.Error())
+}
+
 // checkStepScopes refuses steps naming a project command where its ## Run:
 // and ## Needs: say it does not run, before anything changes: local steps run on the
 // operator's machine, the others on the server.
@@ -822,11 +830,11 @@ func checkStepScopes(projectDir string, steps ...*remote.Steps) error {
 			}
 		}
 		if _, err := cli.CheckCommand(projectDir, args[0], where); err != nil {
-			where := "a remote step"
+			step := "a remote step"
 			if !onTarget {
-				where = "a local step"
+				step = "a local step"
 			}
-			return fmt.Errorf("%s: %w", where, err)
+			return stepScopeErr(step, err)
 		}
 		return nil
 	}

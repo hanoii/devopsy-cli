@@ -854,7 +854,9 @@ func TestReleaseSteps(t *testing.T) {
 		t.Fatalf("local command as a remote step (%d):\n%s", code, out)
 	}
 	write(t, filepath.Join(dot, "config.yaml"), strings.Replace(targets, "local: -v done", "local: -v deploy", 1), 0o644)
-	if out, code := run(nil, "@prod", "--release"); code == 0 || !strings.Contains(out, "a local step: deploy runs only on a target") {
+	// Its refusal ends the output: the command typed on a target, a
+	// typed command's fix, is not what fixes a step.
+	if out, code := run(nil, "@prod", "--release"); code == 0 || !strings.HasSuffix(out, "devopsy: error: a local step: deploy runs only on a target (## Run: target in "+filepath.Join(dot, "commands", "deploy")+")\n") {
 		t.Fatalf("target command as a local step (%d):\n%s", code, out)
 	}
 	write(t, filepath.Join(dot, "config.yaml"), targets, 0o644)
