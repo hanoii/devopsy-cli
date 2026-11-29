@@ -257,7 +257,9 @@ loopback and the metadata services too, DNS aside, by its cgroup
 ([Registries](#registries)). The door's own registry clients (a
 build's, the read and the copy of an image) are held too, and kept off
 Docker's bridges as well: the door runs under a group of its own,
-`devopsy-door`, which no user is in, and refuses to run under any other.
+`devopsy-door`, which no user is in, and refuses to run under any other,
+or as any user but the deploy user, who owns devopsy's binary. Nothing
+the door makes gives that group anything.
 Docker's daemon still reaches the bridges, where its proxy connects to
 containers, which is why it never fetches a project's images.
 

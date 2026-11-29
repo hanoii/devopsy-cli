@@ -56,6 +56,22 @@ func doorEnvironment() (home string, asked remote.Session, err error) {
 	return u.HomeDir, asked, nil
 }
 
+// doorAsOwner refuses a door whose real or effective uid is not the uid that owns its binary,
+// self: the deploy user (deployUser), whose config and space the door obeys. sudo's rule runs
+// it as that user (-u), and a sudo that reads the rule's group as enough alone (sudo-rs, for
+// `sudo -g devopsy-door`) runs it as its caller, under the door's group, on a config and a
+// HOME of the caller's.
+func doorAsOwner(self string) error {
+	_, owner, ok := binaryOwnerOf(self)
+	if !ok {
+		return errors.New("refused: the door runs as its binary's owner, which is not known (" + self + ")")
+	}
+	if uid, euid := os.Getuid(), os.Geteuid(); uid != owner || euid != owner {
+		return fmt.Errorf("refused: the door runs as uid %d, who owns %s, never as uid %d (sudo -u, as its rule says)", owner, self, uid)
+	}
+	return nil
+}
+
 // doorGroupHeld refuses a door not running under remote.DoorRunGroup, its effective group, by
 // which the firewall covers what it starts on the host: sudo's rule gives it that group (-g),
 // and a door asked without it would start registry clients nothing holds.
@@ -449,7 +465,7 @@ func (s *doorSide) Seal(path string) (string, error) {
 		return filepath.Join(final, "x"), nil
 	}
 	dir := filepath.Join(work, "dir")
-	if err := os.Mkdir(dir, 0o755); err != nil {
+	if err := os.Mkdir(dir, 0o700); err != nil {
 		return "", err
 	}
 	if err := os.Rename(copied, filepath.Join(dir, "x")); err != nil {
@@ -469,10 +485,10 @@ func (s *doorSide) Seal(path string) (string, error) {
 // look at what a restart keeps (warnSealed) read through it, so the two hash alike.
 func (s *doorSide) sealRead(path string) (work, copied, sum string, err error) {
 	sealed := s.policy.Sealed()
-	if err := os.MkdirAll(filepath.Dir(sealed), 0o755); err != nil {
+	if err := doorDir(filepath.Dir(sealed), 0o700); err != nil {
 		return "", "", "", err
 	}
-	if err := os.MkdirAll(sealed, 0o750); err != nil {
+	if err := doorDir(sealed, 0o700); err != nil {
 		return "", "", "", err
 	}
 	work, err = os.MkdirTemp(sealed, ".seal-")
@@ -610,7 +626,10 @@ func shownIn(dir, path string) string {
 func (s *doorSide) untar(path, into string) error {
 	src := s.read("tar", path)
 	src.Stderr = nil
-	dst := exec.Command("tar", "-xf", "-", "-C", into, "--no-same-owner")
+	// The modes as the tar has them for others, who read a sealed copy (a container's uid owns
+	// none of it), and none for the door's group (doorDirMode): the door's own umask takes
+	// others' bits too.
+	dst := exec.Command("sh", "-c", `umask 070 && exec tar -xf - -C "$1" --no-same-owner`, "sh", into)
 	errs := pipeline(src, dst)
 	if errs[0] != nil {
 		return fmt.Errorf("%s is not readable", path)
@@ -795,7 +814,7 @@ func (s *doorSide) WorkDir() (string, error) {
 // a killed door leaves it.
 func (s *doorSide) workDir(perms string) (string, error) {
 	root := filepath.Join(s.policy.Space, "work")
-	if err := os.MkdirAll(root, 0o755); err != nil {
+	if err := doorDir(root, doorThrough); err != nil {
 		return "", err
 	}
 	d, err := os.MkdirTemp(root, s.policy.Project+"-")
@@ -808,7 +827,7 @@ func (s *doorSide) workDir(perms string) (string, error) {
 	if perms == "" {
 		return d, nil
 	}
-	if err := s.acl(d, perms, false); err != nil {
+	if err := s.acl(d, perms, "-", false); err != nil {
 		return "", err
 	}
 	return d, nil
@@ -1076,8 +1095,15 @@ func doorKnown() door.Known {
 // runDoor is the deploy user's side, from sudo: who asks comes from sudo and what
 // they may from this server's config, and every word of theirs is hostile.
 func runDoor(args []string) int {
-	// A caller's umask comes through sudo, and the door's modes are its own.
-	syscall.Umask(0o022)
+	// Before anything of the environment or a config is read: which user's config this is, is
+	// whose process this is.
+	if err := doorAsOwner(selfPath()); err != nil {
+		report.Error(err.Error())
+		return 2
+	}
+	// A caller's umask comes through sudo, and the door's modes are its own: none for its group
+	// (doorDirMode), each mode another user needs set where it is made.
+	syscall.Umask(0o077)
 	holdStops()
 	refusal := doorRefusal(handedOver(args))
 	if err := doorLimits(); err != nil {
@@ -1516,26 +1542,52 @@ const (
 	maxRecord       = 1 << 20
 )
 
-// closedDir makes a directory only the deploy user and this project user can reach.
+// closedDir makes a directory only the deploy user and this project user can reach, in a
+// directory of the space every project user goes through (doorThrough).
 func (s *doorSide) closedDir(path, perms string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := doorDir(filepath.Dir(path), doorThrough); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(path, 0o750); err != nil {
+	if err := doorDir(path, 0o700); err != nil {
 		return err
 	}
-	return s.acl(path, perms, false)
+	return s.acl(path, perms, "-", false)
 }
 
-// acl gives this project user perms on path, and on what is made under it if inherit.
-func (s *doorSide) acl(path, perms string, inherit bool) error {
-	return s.aclAs(path, path, perms, inherit)
+// doorThrough is the mode of a directory of the space every project user goes through to its
+// own (mnt, clones, work): a way through, no listing, as others' names are theirs.
+const doorThrough = 0o701
+
+// doorDir makes dir, a directory of the door's space, with mode exactly, the door's umask taking
+// nothing of it, and its parents when missing as the space's own are, a way through; one there
+// already is left as it is. The door runs under a group
+// of its own (remote.DoorRunGroup), which owns everything it makes and is given nothing: the
+// group is anyone's that a sudo lets hold it, and a mode's group bits would open a project's
+// files to them.
+func doorDir(dir string, mode fs.FileMode) error {
+	if err := os.MkdirAll(filepath.Dir(dir), doorThrough); err != nil {
+		return err
+	}
+	if err := os.Mkdir(dir, mode); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return nil
+		}
+		return err
+	}
+	return os.Chmod(dir, mode)
+}
+
+// acl gives this project user perms on path, the door's group nothing (doorDir) and others
+// others ("-" for none), and so to what is made under it if inherit, setting the whole ACL but
+// for other users' entries (none here).
+func (s *doorSide) acl(path, perms, others string, inherit bool) error {
+	return s.aclAs(path, path, perms, others, inherit)
 }
 
 // aclAs is acl, its failure naming path as shown (an entry by its name in mnt, never the
 // temporary name it is made under).
-func (s *doorSide) aclAs(path, shown, perms string, inherit bool) error {
-	spec := "u:" + s.policy.User + ":" + perms
+func (s *doorSide) aclAs(path, shown, perms, others string, inherit bool) error {
+	spec := "u:" + s.policy.User + ":" + perms + ",g::-,o::" + others
 	args := []string{"-m", spec, path}
 	if inherit {
 		args = []string{"-m", spec, "-d", "-m", spec, path}
@@ -1594,14 +1646,14 @@ func (s *doorSide) clone(path string) int {
 	if err := s.closedDir(root, "rX"); err != nil {
 		return s.refused(err)
 	}
-	if err := s.acl(root, "rX", true); err != nil {
+	if err := s.acl(root, "rX", "-", true); err != nil {
 		return s.refused(err)
 	}
 	if rest, ok := strings.CutPrefix(real, root+"/"); ok {
 		if !door.CloneDir(rest) {
 			return s.refused(errors.New("refused: not a clone's name: " + path))
 		}
-		if err := os.MkdirAll(real, 0o750); err != nil {
+		if err := s.cloneDir(real); err != nil {
 			return s.refused(err)
 		}
 		return 0
@@ -1611,11 +1663,21 @@ func (s *doorSide) clone(path string) int {
 	}
 	sum := sha256.Sum256([]byte(real))
 	dir := filepath.Join(root, hex.EncodeToString(sum[:])[:24])
-	if err := os.MkdirAll(dir, 0o750); err != nil {
+	if err := s.cloneDir(dir); err != nil {
 		return s.refused(err)
 	}
 	fmt.Println(dir)
 	return 0
+}
+
+// cloneDir makes dir, a clone's directory or a take's in it, for this project user to read,
+// its ACL set as the door's always is (acl), never left to the default ACL above it, which a
+// mode's group bits would make the mask of.
+func (s *doorSide) cloneDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	return s.acl(dir, "rX", "-", false)
 }
 
 // mark says a clone of this project's is complete.
@@ -1628,17 +1690,20 @@ func (s *doorSide) mark(dir, id string) int {
 		return s.refused(errors.New("refused: not a clone of this project's: " + dir))
 	}
 	// Under a directory a root container filled, whose owner may be anyone's: a file of
-	// the deploy user's, for a project user to read through the door's default ACL.
+	// the deploy user's, for a project user to read.
 	marker := filepath.Join(real, remote.SnapshotComplete)
 	if err := os.Remove(marker); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return s.refused(err)
 	}
-	f, err := os.OpenFile(marker, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o640)
+	f, err := os.OpenFile(marker, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return s.refused(err)
 	}
 	defer f.Close()
 	if _, err := f.WriteString(id + "\n"); err != nil {
+		return s.refused(err)
+	}
+	if err := s.acl(marker, "r", "-", false); err != nil {
 		return s.refused(err)
 	}
 	return 0
@@ -1688,14 +1753,16 @@ func (s *doorSide) makeEntry(path string, file bool) error {
 			os.Remove(tmp)
 		}
 	}()
-	mode := os.FileMode(0o755)
+	// Its group nothing (doorDir); others what a container reads in it (its uid owns none of
+	// an entry it only reads), through the ACL.
+	mode, others := os.FileMode(0o700), "rX"
 	if file {
-		mode = 0o664
+		mode, others = 0o600, "r"
 	}
 	if err := os.Chmod(tmp, mode); err != nil {
 		return fmt.Errorf("%s: %w", shown, bareErr(err))
 	}
-	if err := s.aclAs(tmp, shown, perms, !file); err != nil {
+	if err := s.aclAs(tmp, shown, perms, others, !file); err != nil {
 		return err
 	}
 	if err := place(tmp, path); err != nil {
@@ -2533,10 +2600,10 @@ func (s *doorSide) writeLogins(config string) (string, error) {
 
 // writeAuths writes a project's logins' directory, dir, holding auths alone.
 func writeAuths(dir string, auths map[string]map[string]string) error {
-	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+	if err := doorDir(filepath.Dir(dir), 0o700); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := doorDir(dir, 0o700); err != nil {
 		return err
 	}
 	data, err := json.Marshal(map[string]any{"auths": auths})
@@ -2581,13 +2648,10 @@ func (s *doorSide) composeEnv(config string, build bool) ([]string, error) {
 // writes (<space>/docker-empty), for a compose that needs no logins.
 func (s *doorSide) emptyConfig() (string, error) {
 	dir := filepath.Join(s.policy.Space, "docker-empty")
-	if err := os.MkdirAll(s.policy.Space, 0o755); err != nil {
+	if err := doorDir(dir, 0o500); err != nil {
 		return "", err
 	}
-	if err := os.Mkdir(dir, 0o555); err != nil && !errors.Is(err, os.ErrExist) {
-		return "", err
-	}
-	return dir, os.Chmod(dir, 0o555)
+	return dir, os.Chmod(dir, 0o500)
 }
 
 // request answers a Docker command other than compose.

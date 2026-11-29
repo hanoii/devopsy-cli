@@ -986,7 +986,7 @@ func TestDoorKeepsProjectsApart(t *testing.T) {
 `+doorService+`    volumes: [./mnt/open:/o, ./conf:/c:ro]
     command: sh -c 'echo s3cret-log; sleep 100000'
     environment: {SECRET: s3cret-env}
-`, map[string]string{".devopsy/conf/f": "x\n"})
+`, map[string]string{".devopsy/conf/f": "s3cret-sealed\n"})
 	if out, code := op(t, dir, "devopsy @prod --release"); code != 0 {
 		t.Fatalf("a release (%d):\n%s", code, out)
 	}
@@ -1019,6 +1019,39 @@ sudo -n -u devopsy -g devopsy-door /usr/local/bin/devopsy --door clone ~/doorsep
 	theirs := []string{home + "/doorsepv/prod/shared/open", home + "/.docker/config.json", clone + "/f"}
 	if out, _ := doorAs(t, "devopsy-doorsepv", "cat "+strings.Join(theirs, " ")); strings.Count(out, "s3cret") != len(theirs) {
 		t.Errorf("the control: its own project does not read its tree, its logins and its clone: %s", out)
+	}
+	sealed := doorSpace + "/sealed/doorsepv/*/x/f"
+	if out, _ := doorRoot(t, "cat "+sealed); !strings.Contains(out, "s3cret-sealed") {
+		t.Errorf("the control: no sealed copy of its release: %s", out)
+	}
+	// What sudo-rs makes of the door's rule asked as `sudo -g devopsy-door` alone: the caller
+	// as its own user, under the door's group. The door refuses to run so, even on a config of
+	// the caller's that names a space of its own, and the group reaches nothing of another's.
+	asGroup := "setpriv --reuid=devopsy-doorsep --regid=" + remote.DoorRunGroup + " --groups=" + remote.DoorRunGroup + "," + remote.DoorGroup + ",devopsy-doorsep env HOME=/home/devopsy-doorsep SUDO_USER=devopsy-doorsep "
+	if out, code := doorAs(t, "devopsy-doorsep", `set -e
+mkdir -p ~/.config/devopsy/door/users ~/.config/devopsy/door/keys
+printf 'door:\n  space: /dev/shm\n' >~/.config/devopsy/config.yaml
+printf 'project: doorsep\n' >~/.config/devopsy/door/users/devopsy-doorsep.yaml
+printf 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl x\n' >~/.config/devopsy/door/keys/devopsy-doorsep`); code != 0 {
+		t.Fatalf("the caller's own config (%d): %s", code, out)
+	}
+	t.Cleanup(func() { doorRoot(t, "rm -rf /home/devopsy-doorsep/.config/devopsy") })
+	if out, code := doorRoot(t, "cd / && "+asGroup+"/usr/local/bin/devopsy --door firewall 2>/dev/null"); code == 0 || strings.TrimSpace(out) != "" {
+		t.Errorf("the door ran as its caller under its group (%d): %q", code, out)
+	}
+	for name, cmd := range map[string]string{
+		"its entry's file":      "cat " + file,
+		"its mnt":               "ls " + doorSpace + "/mnt/doorsepv-prod && echo LISTED",
+		"its sealed copies":     "cat " + sealed + "; ls " + doorSpace + "/sealed/doorsepv && echo LISTED",
+		"its clone":             "cat " + clone + "/f; ls " + doorSpace + "/clones/doorsepv && echo LISTED",
+		"another's mnts, named": "ls " + doorSpace + "/mnt && echo LISTED",
+	} {
+		out, _ := doorRoot(t, "cd / && "+asGroup+"sh -c "+quote(cmd)+" 2>&1")
+		for _, word := range []string{"s3cret", "LISTED"} {
+			if strings.Contains(out, word) {
+				t.Errorf("under the door's group, %s: %q shows:\n%s", name, word, out)
+			}
+		}
 	}
 	web := "doorsepv-prod-web-1"
 	id, _ := doorRoot(t, "docker inspect -f '{{.Id}}' "+web)

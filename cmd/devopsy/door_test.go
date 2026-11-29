@@ -1801,7 +1801,7 @@ func TestDoorComposeHandsThePinnedFile(t *testing.T) {
 	if out, _ := c.CombinedOutput(); !strings.Contains(string(out), "ARGS: compose -p shop-prod down -v\nCONFIG: "+empty+"\nDIR: /\n") {
 		t.Errorf("a down by name: compose's DOCKER_CONFIG is not %s, or it runs elsewhere than /, where no compose file is anyone's:\n%s", empty, out)
 	}
-	if fi, err := os.Stat(empty); err != nil || fi.Mode().Perm() != 0o555 {
+	if fi, err := os.Stat(empty); err != nil || fi.Mode().Perm() != 0o500 {
 		t.Errorf("the empty config: %v %v", fi, err)
 	} else if entries, _ := os.ReadDir(empty); len(entries) > 0 {
 		t.Errorf("the empty config holds %v", entries)
