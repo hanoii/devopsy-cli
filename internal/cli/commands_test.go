@@ -160,6 +160,11 @@ func TestShell(t *testing.T) {
 	if got := plan.Args[len(plan.Args)-7 : len(plan.Args)-3]; !slices.Equal(got, []string{"exec", "--user", "2000000123:2000000123", "app"}) {
 		t.Errorf("a shell user from a variable: %q", got)
 	}
+	// Completion lists the same project's services by name, with no
+	// variables to read the labels with.
+	if got := Services(filepath.Join(withVar, ProjectDirName)); !slices.Equal(got, []string{"app"}) {
+		t.Errorf("services with a variable in a label: %q", got)
+	}
 
 	// A command after --: run directly, in the same service and user.
 	for args, want := range map[string][]string{

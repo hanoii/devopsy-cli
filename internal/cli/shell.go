@@ -114,36 +114,48 @@ func hasUserOption(args []string) bool {
 
 // Services lists the services in the compose files of the project at
 // projectDir (its .devopsy/), for completion; nil when it cannot tell.
+// Names only: their labels are never read, so a label's variable needs
+// no value.
 func Services(projectDir string) []string {
 	if projectDir == "" {
 		return nil
 	}
-	services, _, _, err := composeServices(&loadedProject{dir: projectDir, composeFile: filepath.Join(projectDir, "compose.yaml")})
+	read, err := readComposeServices(projectDir, filepath.Join(projectDir, "compose.yaml"))
 	if err != nil {
 		return nil
 	}
+	var services []string
+	for _, s := range read {
+		if !slices.Contains(services, s.name) {
+			services = append(services, s.name)
+		}
+	}
+	sort.Strings(services)
 	return services
 }
 
-// composeServices reads the services of the project's compose file and its
-// override, those labeled devopsy.shell=true, both sorted, and each
-// service's devopsy.shell.user. Labels are lists ("k=v") or maps, as compose
-// allows.
-func composeServices(p *loadedProject) (services, labeled []string, users map[string]string, err error) {
-	files := []string{p.composeFile}
+// composeService is one service as one compose file writes it.
+type composeService struct {
+	file, name string
+	labels     yaml.Node
+}
+
+// readComposeServices reads the services of the compose file at
+// composeFile and of its override in dir, file by file, labels as
+// written. Labels are lists ("k=v") or maps, as compose allows.
+func readComposeServices(dir, composeFile string) ([]composeService, error) {
+	files := []string{composeFile}
 	for _, name := range []string{"compose.override.yaml", "compose.override.yml"} {
-		if fi, err := os.Stat(filepath.Join(p.dir, name)); err == nil && fi.Mode().IsRegular() {
-			files = append(files, filepath.Join(p.dir, name))
+		if fi, err := os.Stat(filepath.Join(dir, name)); err == nil && fi.Mode().IsRegular() {
+			files = append(files, filepath.Join(dir, name))
 			break
 		}
 	}
-	all := map[string]bool{}
-	marked := map[string]bool{}
-	users = map[string]string{}
+	var read []composeService
 	for _, file := range files {
 		data, err := os.ReadFile(file)
 		if err != nil {
-			return nil, nil, nil, err
+			return nil, err
 		}
 		var doc struct {
 			Services map[string]struct {
@@ -151,35 +163,52 @@ func composeServices(p *loadedProject) (services, labeled []string, users map[st
 			} `yaml:"services"`
 		}
 		if err := yaml.Unmarshal(data, &doc); err != nil {
-			return nil, nil, nil, fmt.Errorf("%s: %w", file, err)
-		}
-		// A label's value takes the project's variables, as compose reads it: a shell user
-		// is the service's uid (devopsy.shell.user: "${DEVOPSY_UID:?}:${DEVOPSY_UID:?}").
-		value := func(name string, labels yaml.Node, key string) (string, bool, error) {
-			v, ok := labelValue(labels, key)
-			if !ok {
-				return "", false, nil
-			}
-			v, err := template.Substitute(v, p.env.Lookup)
-			if err != nil {
-				return "", false, fmt.Errorf("%s: service %s: %s: %v", file, name, key, err)
-			}
-			return v, true, nil
+			return nil, fmt.Errorf("%s: %w", file, err)
 		}
 		for name, s := range doc.Services {
-			all[name] = true
-			v, ok, err := value(name, s.Labels, ShellLabel)
-			if err != nil {
-				return nil, nil, nil, err
-			}
-			if ok {
-				marked[name] = v == "true"
-			}
-			if v, ok, err = value(name, s.Labels, ShellUserLabel); err != nil {
-				return nil, nil, nil, err
-			} else if ok {
-				users[name] = v
-			}
+			read = append(read, composeService{file: file, name: name, labels: s.Labels})
+		}
+	}
+	return read, nil
+}
+
+// composeServices reads the services of the project's compose file and its
+// override, those labeled devopsy.shell=true, both sorted, and each
+// service's devopsy.shell.user.
+func composeServices(p *loadedProject) (services, labeled []string, users map[string]string, err error) {
+	read, err := readComposeServices(p.dir, p.composeFile)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	all := map[string]bool{}
+	marked := map[string]bool{}
+	users = map[string]string{}
+	// A label's value takes the project's variables, as compose reads it: a shell user
+	// is the service's uid (devopsy.shell.user: "${DEVOPSY_UID:?}:${DEVOPSY_UID:?}").
+	value := func(s composeService, key string) (string, bool, error) {
+		v, ok := labelValue(s.labels, key)
+		if !ok {
+			return "", false, nil
+		}
+		v, err := template.Substitute(v, p.env.Lookup)
+		if err != nil {
+			return "", false, fmt.Errorf("%s: service %s: %s: %v", s.file, s.name, key, err)
+		}
+		return v, true, nil
+	}
+	for _, s := range read {
+		all[s.name] = true
+		v, ok, err := value(s, ShellLabel)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		if ok {
+			marked[s.name] = v == "true"
+		}
+		if v, ok, err = value(s, ShellUserLabel); err != nil {
+			return nil, nil, nil, err
+		} else if ok {
+			users[s.name] = v
 		}
 	}
 	for name := range all {
