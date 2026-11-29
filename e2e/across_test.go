@@ -63,10 +63,16 @@ func TestSyncAcrossServers(t *testing.T) {
 		t.Errorf("the sync's files left on the child: %s", left)
 	}
 
-	srv(t, "rm -f fail-export; echo three >across/prod/shared/mnt/data/stamp")
-	if out, code := op(t, dir, noAgent+" devopsy @dev --sync --yes"); code != 0 || stamp() != "three" || marked() || srv2State(t, "across", "dev", "data") != "running" {
-		t.Errorf("a complete sync (%d), stamp %q, marked %v:\n%s", code, stamp(), marked(), out)
+	// With a file larger than any socket's buffer: the receive's relay
+	// writes into rsync faster than rsync reads it.
+	srv(t, "rm -f fail-export; echo three >across/prod/shared/mnt/data/stamp && head -c 64M /dev/urandom >across/prod/shared/mnt/data/big")
+	want, _ := srv(t, "cksum <across/prod/shared/mnt/data/big")
+	out, code = op(t, dir, noAgent+" devopsy @dev --sync --yes")
+	got, _ := srv2(t, "cksum <across/dev/shared/mnt/data/big")
+	if code != 0 || stamp() != "three" || got != want || marked() || srv2State(t, "across", "dev", "data") != "running" {
+		t.Errorf("a complete sync (%d), stamp %q, the large file %v, marked %v:\n%s", code, stamp(), got == want, marked(), out)
 	}
+	srv(t, "rm -f across/prod/shared/mnt/data/big")
 
 	// A reset: the child wiped by the receive script at its first write
 	// (an entry no label copies goes too), then the copy and the run step.
