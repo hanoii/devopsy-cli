@@ -25,6 +25,10 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
+// releaseFlags are the flags that release to a target or roll it back
+// (runRemoteRelease), by name: --releases and --release-steps are none.
+var releaseFlags = []string{"--release", "--release-sync", "--release-no-sync", "--rollback"}
+
 // runRemote handles `devopsy @target ...`.
 func runRemote(cwd string, args []string, color bool, verbose int) int {
 	// Outside a project only aliases exist.
@@ -129,7 +133,8 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 	// A user-level target belongs to no project, so nothing may be released
 	// to it from wherever devopsy happens to run: only from its source,
 	// where it then acts as the project's own target.
-	if strings.HasPrefix(args[0], "--release") || args[0] == "--rollback" {
+	release := slices.Contains(releaseFlags, args[0])
+	if release {
 		ok, why := t.ReleasesHere(projectDir)
 		if !ok {
 			return fail(why)
@@ -155,6 +160,10 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 			return fail(err.Error())
 		}
 		return code
+	}
+
+	if release {
+		return runRemoteRelease(cwd, t, projectName, projectDir, projectEnv, args, color)
 	}
 
 	switch args[0] {
@@ -282,9 +291,6 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 		}
 		_, _ = os.Stdout.Write(joinLogs(out.Bytes()))
 		return code
-
-	case "--release", "--release-sync", "--release-no-sync", "--rollback":
-		return runRemoteRelease(cwd, t, projectName, projectDir, projectEnv, args, color)
 
 	default:
 		// A local command that needs an address runs on the operator's

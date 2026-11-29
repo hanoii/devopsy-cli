@@ -392,6 +392,13 @@ func TestUserTargets(t *testing.T) {
 			t.Errorf("%s (%d):\n%s", sub, code, out)
 		}
 	}
+	// What releases nothing (--releases lists them) goes through such an
+	// alias from anywhere, to the server.
+	sshLog := filepath.Join(tmp, "ssh.log")
+	write(t, filepath.Join(tmp, "ssh"), "#!/bin/sh\necho \"$@\" >>"+sshLog+"\nexit 255\n", 0o755)
+	if out, code := runDevopsy(t, tmp, append([]string{"DEVOPSY_SSH_COMMAND=" + filepath.Join(tmp, "ssh")}, env...), "@vm1-traefik", "--releases"); !fileExists(sshLog) {
+		t.Errorf("--releases through an alias without source did not connect (%d):\n%s", code, out)
+	}
 	// With source, only from that directory ("~/" is the home directory),
 	// where the guard lets it through to the usual release checks.
 	write(t, filepath.Join(home, "config.yaml"), "aliases:\n  vm1-traefik: {source: ~/app, to: \"nowhere.invalid:main\"}\n", 0o644)
