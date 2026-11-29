@@ -1388,8 +1388,8 @@ func PatternVar(pattern string) string {
 // InstanceServerVar is the variable naming the server of an instance's
 // environment, of a pattern's by its patternName, or of any of its
 // environments for env "": DEVOPSY_SERVER_, the instance, __ and the
-// environment, each as in EnvironmentVar (ieeecss and prod:
-// DEVOPSY_SERVER_IEEECSS__PROD; ieeecss alone: DEVOPSY_SERVER_IEEECSS__).
+// environment, each as in EnvironmentVar (eu and prod:
+// DEVOPSY_SERVER_EU__PROD; eu alone: DEVOPSY_SERVER_EU__).
 // Names never hold __ (uids.NameRe), so it never reads as another
 // instance's or environment's.
 func InstanceServerVar(instance, env string) string {
