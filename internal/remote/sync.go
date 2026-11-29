@@ -1074,14 +1074,10 @@ status=0
 trap '' PIPE
 ` + followOutput
 		s += "rs=0\nwith_tty " + Quote(devopsyCall(projectName, []string{"--release-steps", "release", "run"}, false)) + " || rs=$?\n"
-		// What ran on the data, as after a release's run step; and a
-		// release or a full restore cut off past its switch
-		// (ActivatingFile) has had its run step now, the one it skipped.
-		s += "img ran \"$base\" \"$rel\" || true\n" + `if [ "$rs" = 0 ] && [ "$(cut -f1 "$base/` + ActivatingFile + `" 2>/dev/null)" = "$id" ]; then
-  case "$(cut -f2 "$base/` + ActivatingFile + `")" in release|restore|restart) rm -f "$base/` + ActivatingFile + `" ;; esac
-fi
-exit "$rs"
-`
+		// What ran on the data, as after a release's run step; and an
+		// activation cut off past its switch has had its run step now,
+		// the one it skipped (clearCut).
+		s += "img ran \"$base\" \"$rel\" || true\nif [ \"$rs\" = 0 ]; then\n" + clearCut(`"$id"`) + "fi\nexit \"$rs\"\n"
 	}
 	return s
 }

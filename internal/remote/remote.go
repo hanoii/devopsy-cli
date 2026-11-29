@@ -93,11 +93,25 @@ const (
 // switch). --status and --releases say so (CUT); a --rollback finishes
 // a cut rollback, never going one release further back, and any other
 // activation marks the release it left rolled back; the next activation
-// replaces it, and a sync's run step (the release's own, run again)
-// removes a cut release's or full restore's. Decided 2026-10-27 over finishing it
-// by itself: a run step started by whatever takes the lock next would
-// surprise more than help.
+// replaces it, and the current release's run step run again (a sync's,
+// a --no-code restore's) removes a cut release's, full restore's or
+// restart's (clearCut). Decided 2026-10-27 over finishing it by itself: a
+// run step started by whatever takes the lock next would surprise more
+// than help.
 const ActivatingFile = ".devopsy-activating"
+
+// clearCut is the shell that removes ActivatingFile when it names the
+// release id (a shell word) as a cut release, full restore or restart,
+// for a script that just ran that release's run step again (a sync's
+// holder, a --no-code restore): the run step it may have skipped has run.
+// A cut rollback stays, finished only by a --rollback. The data's restore
+// mark (SyncIncompleteFile) is another file, never touched here.
+func clearCut(id string) string {
+	return `if [ "$(cut -f1 "$base/` + ActivatingFile + `" 2>/dev/null)" = ` + id + ` ]; then
+  case "$(cut -f2 "$base/` + ActivatingFile + `")" in release|restore|restart) rm -f "$base/` + ActivatingFile + `" ;; esac
+fi
+`
+}
 
 // Activating is an ActivatingFile's line: the release's id, the
 // activation's kind, the release it replaced (the failed one for a
