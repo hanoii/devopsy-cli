@@ -2284,9 +2284,10 @@ func InstanceExistsScript(t *Target) string {
 }
 
 // RoleHoldersScript prints the compose projects running a container with
-// the role, one per line: --release checks it before uploading anything.
+// the role, one per line: --release checks it before uploading anything,
+// in its first session, which checks the server first (basePrelude).
 func RoleHoldersScript(t *Target, role string) string {
-	return "set -eu\ndocker ps --filter " + Quote("label=devopsy.role="+role) + ` --format '{{.Label "com.docker.compose.project"}}' | sort -u
+	return "set -eu\n" + basePrelude(t) + "docker ps --filter " + Quote("label=devopsy.role="+role) + ` --format '{{.Label "com.docker.compose.project"}}' | sort -u
 `
 }
 
