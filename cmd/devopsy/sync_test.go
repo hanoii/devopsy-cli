@@ -5333,3 +5333,26 @@ func TestSyncEntryOfAnotherKind(t *testing.T) {
 		})
 	}
 }
+
+// TestCopiesServiceVolumeNotCopied keeps a marked child's volume that
+// the parent copies under no key a missing piece of the copy, said by
+// the refusal, whether the parent copies no volume at all or only
+// others: nothing is indexed by a key it lacks, nor is another volume
+// looked up in its place.
+func TestCopiesServiceVolumeNotCopied(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "mnt", "db"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, vols := range map[string][]cli.Volume{
+		"no volume":   nil,
+		"another one": {{Key: "cache", Name: "shop-prod_cache"}},
+	} {
+		services := []cli.SyncService{{Name: "db", HasData: true, Copy: cli.CopyVolumes, Dirs: []string{"db"}, Volumes: vols}}
+		missing, ok := copiesService(t.Context(), dir, services, nil, "db", nil, []string{"dbdata"})
+		if ok || !slices.Equal(missing, []string{"the volume dbdata"}) {
+			t.Errorf("%s copied: the child's dbdata (%v), missing %q", name, ok, missing)
+		}
+	}
+}
