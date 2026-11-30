@@ -1108,8 +1108,9 @@ the release root's filesystem, a tool the server needs missing, a role
 held twice, and an environment whose first release failed, cut off past
 its switch, with a sync, an import or a restore that did not complete or
 an import or a restore under way, services an operation left stopped,
-or containers restarting, paused, dead, unhealthy or exited on an error
-of their own, each as --status says it. It then exits 3, for
+containers restarting, paused, dead, unhealthy or exited on an error of
+their own, or a release none of whose containers runs, each as --status
+says it. It then exits 3, for
 CI: 0 says nothing needs attention. What kdump keeps is said with how to
 free it, never warned: crash dumps are a choice. What only the server's
 admin can fix carries a code, which a project user passes on: its report
@@ -1330,8 +1331,9 @@ off on it, the server's disks, then the same from the current release on
 the server, its images included.
 
 Exits 3 when something needs attention (a container unhealthy,
-restarting or exited on an error, a cut operation, a disk nearly full, a
-warning of the status capability's), as --server-info does.
+restarting or exited on an error, a release none of whose services runs,
+a cut operation, a disk nearly full, a warning of the status
+capability's), as --server-info does.
 
 Options:
   --json        the same as JSON on stdout, for scripts and agents

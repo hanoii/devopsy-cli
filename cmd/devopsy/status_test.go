@@ -216,6 +216,28 @@ printf 'info\trunning\t%s\n' "$DEVOPSY_STATUS_RUNNING"
 	}
 }
 
+// A live release none of whose services runs (a stop, a proxy down and every site with it)
+// needs attention: --status warns, exits 3 and offers the reload that starts them; a stop of
+// one service of two is no warning. --server-info's is TestServerInfoWarnings'.
+func TestStatusWarnsWhenNothingRuns(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@prod", "stop", "db"); code != 0 {
+		t.Fatalf("stop db (%d):\n%s", code, out)
+	}
+	if out, code := s.run(nil, "@prod", "--status"); code != 0 || strings.Contains(out, "running\n") && strings.Contains(out, "none of") {
+		t.Errorf("--status with one service of two stopped (%d):\n%s", code, out)
+	}
+	if out, code := s.run(nil, "@prod", "stop", "app", "db"); code != 0 {
+		t.Fatalf("stop (%d):\n%s", code, out)
+	}
+	out, code := s.run(nil, "@prod", "--status")
+	if code != statusWarned || !regexp.MustCompile(`\nservices +warning: none of 2 running\n +\| to fix it:\n +\| start them again:\n +\| \$ devopsy @devopsy@one:prod --reload\n`).MatchString(out) {
+		t.Errorf("--status with every service stopped (%d):\n%s", code, out)
+	}
+}
+
 // A plain devopsy directory on the server (no releases/) says so, and its
 // facts come from that directory: the containers, the capability's lines
 // and the disks.

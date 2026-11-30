@@ -474,9 +474,10 @@ them:
 - an environment with a failed first release, an activation cut off past
   its switch, a sync, an import or a restore that did not complete, an
   import or a restore under way (what it stopped stays down until it
-  completes), services an operation left stopped, or containers
+  completes), services an operation left stopped, containers
   restarting, paused, dead, unhealthy, or exited on an error of their
-  own (a stop's codes excepted), each as `--status` says it;
+  own (a stop's codes excepted), or a release none of whose containers
+  runs, each as `--status` says it (its fix there, `--reload`);
 - an entry of the claims directory that is no claim, with its removal by
   hand.
 

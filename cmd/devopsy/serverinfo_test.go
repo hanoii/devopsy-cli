@@ -454,6 +454,14 @@ func TestServerInfoReport(t *testing.T) {
 		{"restarting", func(i *remote.ServerInfo) {
 			i.Containers = append(i.Containers, remote.HostContainer{Project: "shop-prod", Service: "db", State: "restarting"}, remote.HostContainer{Project: "shop-prod", Service: "worker", State: "running", Health: "unhealthy"})
 		}, "", "db restarting, worker unhealthy|"},
+		// A release with containers and none running (a stop, a crash) is down.
+		{"none running", func(i *remote.ServerInfo) {
+			for j := range i.Containers {
+				if i.Containers[j].Project == "shop-staging" {
+					i.Containers[j].State = "exited"
+				}
+			}
+		}, "", "none of 1 running|"},
 		{"paused", func(i *remote.ServerInfo) {
 			i.Containers = append(i.Containers, remote.HostContainer{Project: "shop-prod", Service: "web", State: "paused"})
 		}, "", "web paused|"},

@@ -51,6 +51,10 @@ func runStatus(cwd string, args []string, color bool) int {
 	}
 	var r statusReport
 	r.addFacts(facts, "")
+	// A release on a server is meant to run; a checkout's project may be down.
+	if cli.InRelease(projectDir) {
+		r.judgeRunning(cmp.Or(sessionHint(cwd).On("--reload"), "devopsy --reload"))
+	}
 	return r.print(os.Stdout, styleFor(os.Stdout), "", mode)
 }
 
@@ -108,8 +112,12 @@ func runRemoteStatus(t *remote.Target, args []string, color bool) int {
 		return fail("the server's devopsy answered what this one cannot read: " + strings.TrimSpace(out.String()))
 	}
 	r := statusReport{Target: targetRef(t), Server: t.Host + ":" + t.Path}
-	r.addHeader(parseStatus(header), t)
+	h := parseStatus(header)
+	r.addHeader(h, t)
 	r.addFacts(facts, remote.ServerRef(t))
+	if h.id != "" {
+		r.judgeRunning("devopsy @" + targetRef(t) + " --reload")
+	}
 	return r.print(os.Stdout, styleFor(os.Stdout), fmt.Sprintf("@%s (%s:%s)", targetRef(t), t.Host, t.Path), mode)
 }
 
@@ -461,6 +469,38 @@ func (r *statusReport) addFacts(facts remote.StatusFacts, ref string) {
 		r.Containers = append(r.Containers, c)
 	}
 	r.Entries = append(r.Entries, facts.Entries...)
+}
+
+// judgeRunning warns, before the entries after the containers, when a live release has
+// services and none of them runs (a stop, a crash: every site behind a proxy down with it),
+// with reload, the command that starts them again.
+func (r *statusReport) judgeRunning(reload string) {
+	line := noneRunning(len(r.Containers), countRunning(r.Containers))
+	if line == "" {
+		return
+	}
+	e := remote.StatusEntry{Level: remote.StatusWarning, Key: "services", Lines: []string{line}, Remedies: []report.Remedy{report.Fix("start them again:", reload)}}
+	r.Entries = slices.Insert(r.Entries, r.head, e)
+}
+
+// countRunning is how many of cs run.
+func countRunning(cs []remote.StatusContainer) int {
+	n := 0
+	for _, c := range cs {
+		if c.State == "running" {
+			n++
+		}
+	}
+	return n
+}
+
+// noneRunning is the trouble of a live release with all services (or containers) of which
+// none runs, for --status and --server-info, else empty.
+func noneRunning(all, running int) string {
+	if all == 0 || running > 0 {
+		return ""
+	}
+	return fmt.Sprintf("none of %d running", all)
 }
 
 // containerLevel is a container's level: a warning when it needs
