@@ -8,6 +8,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -330,13 +331,20 @@ func (e *Env) Environ() []string {
 // LoadDotenv adds the variables of file that are not already set, so the
 // caller's environment wins, as in compose. Values are parsed and
 // interpolated by compose's own parser.
-func LoadDotenv(env *Env, file string) error {
+func LoadDotenv(env *Env, file string) error { return loadDotenv(env, file, false) }
+
+// loadDotenv is LoadDotenv, leaving out what a tool reads (remote.ToolVar) when elsewhere: a
+// file another server wrote (envFiles).
+func loadDotenv(env *Env, file string, elsewhere bool) error {
 	if _, err := os.Stat(file); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	vars, err := dotenv.ReadFile(file, env.Lookup)
 	if err != nil {
 		return &ExitError{Code: 1, Msg: fmt.Sprintf("%s: %v", file, err)}
+	}
+	if elsewhere {
+		maps.DeleteFunc(vars, func(k, _ string) bool { return remote.ToolVar(k) })
 	}
 	return setDotenv(env, file, vars)
 }
@@ -1657,22 +1665,27 @@ func (p *loadedProject) newSecrets() *Secrets { return NewSecrets(p.env, p.secre
 //   - per-target settings, written into each release by `devopsy @target --release` from
 //     config.yaml, below .env so a server can override them; during a reload's checks,
 //     its imports read again (TargetPendingEnv, PrepareRelease's reload).
+//
+// The two another server writes (elsewhere: inherit.env and parent.env, their pending forms
+// too) set no variable a tool reads from its own environment (remote.ToolVar), whoever wrote
+// the file: a parent's DOCKER_CONFIG would run a plugin from its data as this server's user.
 var envFiles = []struct {
-	name    string
-	path    func(projectDir string) string
-	pending func(env *Env) string
+	name      string
+	path      func(projectDir string) string
+	pending   func(env *Env) string
+	elsewhere bool
 }{
-	{".env", inProject(".env"), lookupOf(remote.DotenvPendingEnv)},
-	{remote.InheritFile, inProject(remote.InheritFile), lookupOf(remote.InheritPendingEnv)},
-	{"instance.env", inProject("instance.env"), nil},
-	{"project.env", inProject("project.env"), nil},
+	{".env", inProject(".env"), lookupOf(remote.DotenvPendingEnv), false},
+	{remote.InheritFile, inProject(remote.InheritFile), lookupOf(remote.InheritPendingEnv), true},
+	{"instance.env", inProject("instance.env"), nil, false},
+	{"project.env", inProject("project.env"), nil, false},
 	{remote.ParentEnvFile, inProject(remote.ParentEnvFile), func(env *Env) string {
 		if p, _ := env.Lookup(remote.InheritPendingEnv); p != "" {
 			return remote.ParentPendingOf(p)
 		}
 		return ""
-	}},
-	{remote.TargetEnvFile, func(dir string) string { return remote.ReleaseFile(dir, remote.TargetEnvFile) }, lookupOf(remote.TargetPendingEnv)},
+	}, true},
+	{remote.TargetEnvFile, func(dir string) string { return remote.ReleaseFile(dir, remote.TargetEnvFile) }, lookupOf(remote.TargetPendingEnv), false},
 }
 
 // envFileRank is where the envFiles file of that name stands, 0 the nearest, and one
@@ -1734,7 +1747,7 @@ func loadProject(cwd string, environ []string) (*loadedProject, error) {
 				}
 			}
 		}
-		if err := LoadDotenv(env, file); err != nil {
+		if err := loadDotenv(env, file, f.elsewhere); err != nil {
 			return nil, err
 		}
 		fileNames[file] = f.name

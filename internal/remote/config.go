@@ -921,8 +921,8 @@ func nullKeys(n *yaml.Node) map[string]bool {
 	return nulls
 }
 
-// checkInherit checks an inherit: list: variable names, each once, none of
-// devopsy's own (DEVOPSY_*, COMPOSE_PROJECT_NAME: deployment facts).
+// checkInherit checks an inherit: list: variable names, each once, none that a tool reads from
+// its own environment (ToolVar), devopsy's own among them (DEVOPSY_*, COMPOSE_PROJECT_NAME).
 func checkInherit(n *yaml.Node) error {
 	if n.Tag == "!!null" {
 		return nil
@@ -936,8 +936,8 @@ func checkInherit(n *yaml.Node) error {
 		switch {
 		case v.Kind != yaml.ScalarNode || !VarNameRe.MatchString(k):
 			return fmt.Errorf("%q is not a variable name", k)
-		case strings.HasPrefix(k, "DEVOPSY_") || k == "COMPOSE_PROJECT_NAME":
-			return fmt.Errorf("%s is devopsy's, set for each environment: not inherited", k)
+		case ToolVar(k):
+			return fmt.Errorf("%s is read by Docker, compose or devopsy themselves, never taken from another server: not inherited", k)
 		case seen[k]:
 			return fmt.Errorf("%s is listed twice", k)
 		}

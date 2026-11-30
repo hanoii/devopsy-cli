@@ -445,6 +445,15 @@ devopsy names any secret (`secrets:`) that is new in the copy. A value
 that must stay on its server belongs in its environment's `shared/.env`,
 which only `inherit:` copies, key by key.
 
+A variable that Docker, compose, buildx, a shell or devopsy read from
+their own environment (any `DOCKER_`, `COMPOSE_`, `BUILDX_`,
+`BUILDKIT_`, `DEVOPSY_`, `LD_`, `SSH_`, `GIT_` or `XDG_` name, `PATH`,
+`HOME`, `ENV`, `BASH_ENV`, `IFS`, `SHELL`, `TMPDIR`, `GODEBUG`,
+`GOTRACEBACK`) never comes from another server: the copy leaves it out
+and says so, `inherit:` refuses one, and a child's server loads none
+from `shared/parent.env` or `shared/inherit.env`. Set it on the child's
+own server if it needs one.
+
 On the parent's own server, its instance and project files are already
 the child's, so the child gets only the parent's `parent.env`, down a
 chain.

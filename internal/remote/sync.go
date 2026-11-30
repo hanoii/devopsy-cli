@@ -1492,6 +1492,24 @@ const inheritKeys = `if [ -d "$base/current/.devopsy" ]; then
 fi
 `
 
+// ToolVar says whether name is one that Docker, compose, buildx, the dynamic loader, a shell,
+// ssh, git or devopsy read from their own environment: what another server writes for this one
+// (a child's copy of its parent's .env, its inherited variables) never sets one, since it
+// reaches the process environment devopsy gives docker and the steps, and DOCKER_CONFIG or
+// DOCKER_HOST there runs what that server names as this one's user.
+func ToolVar(name string) bool {
+	for _, p := range []string{"DOCKER_", "COMPOSE_", "BUILDX_", "BUILDKIT_", "DEVOPSY_", "LD_", "SSH_", "GIT_", "XDG_"} {
+		if strings.HasPrefix(name, p) {
+			return true
+		}
+	}
+	switch name {
+	case "PATH", "HOME", "ENV", "BASH_ENV", "IFS", "SHELL", "TMPDIR", "GODEBUG", "GOTRACEBACK":
+		return true
+	}
+	return false
+}
+
 // ParseInherit is the keys in ParentCheckScript's or
 // ParentInheritScript's output.
 func ParseInherit(out string) []string {

@@ -702,6 +702,35 @@ func TestBuildLevelsPrecedence(t *testing.T) {
 	}
 }
 
+// What another server wrote for this one (a child's inherit.env and its copy of its parent's
+// server's .env, parent.env) sets no variable a tool reads from its own environment
+// (remote.ToolVar): devopsy gives the files' variables to docker and the steps as their
+// environment, and a parent's DOCKER_CONFIG ran a plugin from the synced data as the child's
+// deploy user. The child's own files set them as ever.
+func TestBuildTakesNoToolVarFromAnotherServer(t *testing.T) {
+	t.Parallel()
+	root := project(t, "shop", map[string]string{
+		"compose.yaml": minimalCompose,
+		"instance.env": "DOCKER_HOST=unix:///own.sock\n",
+		"inherit.env":  "KEPT=inherit\nDOCKER_CONFIG=/data/cfg\nLD_PRELOAD=/data/x.so\n",
+		"parent.env":   "# devopsy: copied from vm1:prod's instance and project .env\nALSO=parent\nCOMPOSE_FILE=/data/c.yaml\nDEVOPSY_INTERNAL_HOST_ROOT=/\nBASH_ENV=/data/rc\n",
+	})
+	plan, err := build(root, []string{"ps"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k, want := range map[string]string{"KEPT": "inherit", "ALSO": "parent", "DOCKER_HOST": "unix:///own.sock"} {
+		if got, _ := envValue(t, plan.Env, k); got != want {
+			t.Errorf("%s = %q, want %q", k, got, want)
+		}
+	}
+	for _, k := range []string{"DOCKER_CONFIG", "LD_PRELOAD", "COMPOSE_FILE", "DEVOPSY_INTERNAL_HOST_ROOT", "BASH_ENV"} {
+		if got, ok := envValue(t, plan.Env, k); ok {
+			t.Errorf("%s = %q, from another server", k, got)
+		}
+	}
+}
+
 func TestBuildCapability(t *testing.T) {
 	t.Parallel()
 	root := project(t, "traefik", map[string]string{

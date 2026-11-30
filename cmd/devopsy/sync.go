@@ -778,11 +778,11 @@ func inheritVars(ctx context.Context, job *syncJob, rlog *releaseLog, color bool
 		}
 	}
 	// With the copy, both in one session.
-	var copied []string
+	var copied, left []string
 	if copy {
 		var content string
 		var err error
-		if content, copied, err = copyContent(job.sourceRef(), read, job.from); err != nil {
+		if content, copied, left, err = copyContent(job.sourceRef(), read, job.from); err != nil {
 			return err
 		}
 		lines.WriteString(remote.ParentVarsSeparator + "\n" + content)
@@ -799,6 +799,7 @@ func inheritVars(ctx context.Context, job *syncJob, rlog *releaseLog, color bool
 	shadowed, before := remote.ParseParentVarsWritten(res.String())
 	if copy {
 		saidCopied(c, p, copied, before, log)
+		toolVarsLeft(c, p, left, log)
 	}
 	switch {
 	case len(keys) > 0 && pending:

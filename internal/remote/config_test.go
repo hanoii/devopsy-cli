@@ -214,6 +214,10 @@ func TestConfigErrors(t *testing.T) {
 		"inherit DEVOPSY_":   "project: app\nenvironments:\n  prod: {inherit: [DEVOPSY_DOMAINS]}\n",
 		"inherit compose":    "project: app\ndefaults: {inherit: [COMPOSE_PROJECT_NAME]}\nenvironments:\n  prod: {}\n",
 		"inherit twice":      "project: app\nenvironments:\n  prod: {inherit: [DB, DB]}\n",
+		// What Docker and compose read themselves: a child's server would run what its parent names.
+		"inherit DOCKER_CONFIG":    "project: app\nenvironments:\n  prod: {inherit: [DOCKER_CONFIG]}\n",
+		"inherit COMPOSE_PROFILES": "project: app\nenvironments:\n  prod: {inherit: [COMPOSE_PROFILES]}\n",
+		"inherit LD_PRELOAD":       "project: app\nenvironments:\n  prod: {inherit: [LD_PRELOAD]}\n",
 		// Environment names are lowercase: the compose name lowercases them, so Prod and prod
 		// would be two directories and two uids for one set of containers.
 		"uppercase environment": "project: app\nenvironments:\n  prod: {}\n  Stage: {}\n",
