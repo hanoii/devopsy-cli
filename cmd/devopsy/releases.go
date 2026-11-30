@@ -76,6 +76,10 @@ func runReleases(t *remote.Target, projectName string, args []string, color bool
 	if err != nil {
 		return failErr(err)
 	}
+	if kept := keptNewer(releases); len(kept) > 0 && slices.Contains(words[1:], "failed") {
+		report.Info("failed leaves "+report.JoinAnd(kept)+", INCOMPLETE and newer than the current release: each may be a release between its upload and its activation",
+			"to remove one, name it by its id")
+	}
 	if len(chosen) == 0 {
 		report.Info("no failed releases: nothing to remove")
 		return 0
@@ -108,6 +112,21 @@ func runReleases(t *remote.Target, projectName string, args []string, color bool
 		return failErr(err)
 	}
 	return code
+}
+
+// keptNewer are the incomplete releases newer than the current one, which failed leaves:
+// one may still be between its upload and its activation.
+func keptNewer(releases []remote.Release) []string {
+	var kept []string
+	for _, r := range releases {
+		if r.Current {
+			break
+		}
+		if r.Incomplete {
+			kept = append(kept, r.ID)
+		}
+	}
+	return kept
 }
 
 // chooseReleases resolves --releases remove's words against the listing,
@@ -149,7 +168,7 @@ func chooseReleases(t *remote.Target, releases []remote.Release, words []string)
 		switch {
 		case len(match) == 0:
 			return nil, &report.Failure{
-				Msg:     fmt.Sprintf("%s has no release %s: nothing removed", t.Address, w),
+				Msg:     fmt.Sprintf("@%s has no release %s: nothing removed", targetRef(t), w),
 				Details: []string{"its releases: " + strings.Join(ids, " ")},
 			}
 		case len(match) > 1:

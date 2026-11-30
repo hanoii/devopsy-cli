@@ -231,7 +231,7 @@ Before the switch, a release depends on your session:
   itself being stopped that long. A release that syncs waits 90 seconds.
   Syncs and `--export` do the same; `--import` waits for 2 minutes of
   silence.
-- Ctrl-C cancels the release.
+- Ctrl-C cancels the release, which `--releases` then shows `INCOMPLETE`.
 
 From the switch on (step 6 above), the release finishes on its own, or
 fails and brings the previous release back, and `--log` shows how. A
@@ -396,6 +396,25 @@ on a server through devopsy. A plain `docker compose up` lacks the file,
 so it recreates every container once, runs whatever the image names
 point to, and builds what devopsy built, since devopsy's builds never
 write those names.
+
+## Release states
+
+`--releases` marks a release by its state:
+
+- `FAILED`: it never went live, or its run step failed; it never counts
+  toward `keep`, and `--releases remove failed` removes it.
+- `ROLLED BACK`: a rollback left it; it is never rolled back to again,
+  and `--releases remove failed` removes it.
+- `IN PROGRESS`: a release being made now, between its upload and its
+  switch.
+- `INCOMPLETE`: uploaded and never made current, nothing working on it:
+  cut off before its switch (a Ctrl-C, a dropped session). Older than
+  the current release, `--releases remove failed` removes it; newer, it
+  may still be a release on its way, so only its id does.
+- `SYNCING`: the current release, while a sync into it runs.
+- `CUT`: the current release, made so by an activation cut off past its
+  switch, its run step perhaps never run; `--status` says what finishes
+  it (Dropped connections, above).
 
 ## Removing releases by hand
 

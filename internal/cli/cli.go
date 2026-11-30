@@ -672,7 +672,7 @@ With a target, asks for the environment's full name (<project>/
 [<instance>/]<environment>) on the terminal first (--yes skips it, and
 is required without a terminal), then imports under its release lock; a
 session cut before the import starts imports nothing, and once it
-started the import goes on on the server. A pipe cannot tell an export
+started the import goes on by itself on the server. A pipe cannot tell an export
 that failed halfway from one that ended, so a stream imports what it got
 (a tar is checked): when the export can fail, export to a file, check
 its exit code, then import that.
@@ -868,9 +868,9 @@ branch and commit (+dirty when made with uncommitted changes), FAILED for
 releases that never went live or whose run step failed, ROLLED BACK for
 one a rollback left (never kept nor rolled back to again), IN PROGRESS
 for one being released now, INCOMPLETE for one cut off before it went
-live, and CUT for the current one cut off past its switch, its run step
-perhaps never run (--status says what finishes it). * marks the
-current one. Under each, the images it runs: what a rollback to it
+live, SYNCING for the current one while a sync into it runs, and CUT for
+the current one cut off past its switch, its run step perhaps never run
+(--status says what finishes it). * marks the current one. Under each, the images it runs: what a rollback to it
 restores, and what removing it may free. Then the images the project's
 removals left, because a container (even a stopped one) uses them: each
 pruning on the server retries them. --borders draws the list in a box,

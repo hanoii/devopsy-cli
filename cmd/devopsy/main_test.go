@@ -2069,7 +2069,7 @@ func TestReleasesRemove(t *testing.T) {
 	if out, code := run(nil, "@prod", "--releases", "remove", first, current, "--yes"); code == 0 || !strings.Contains(out, "release "+current+" is the current one of devopsy@server:prod: nothing removed") {
 		t.Errorf("the current one (%d):\n%s", code, out)
 	}
-	if out, code := run(nil, "@prod", "--releases", "remove", "1999", "--yes"); code == 0 || !strings.Contains(out, "devopsy@server:prod has no release 1999: nothing removed") {
+	if out, code := run(nil, "@prod", "--releases", "remove", "1999", "--yes"); code == 0 || !strings.Contains(out, "@prod has no release 1999: nothing removed") {
 		t.Errorf("an unknown id (%d):\n%s", code, out)
 	}
 	if out, code := run(nil, "@prod", "--releases", "drop", first); code != 2 || !strings.Contains(out, "--releases takes no drop\ndevopsy: | usage: devopsy @prod --releases [--borders | --no-borders]\n") {

@@ -32,4 +32,8 @@ func TestChooseFailed(t *testing.T) {
 	if got, err := chooseReleases(&remote.Target{Name: "prod"}, rs, []string{"6"}); err != nil || len(got) != 1 || got[0].ID != "6" {
 		t.Errorf("by id: %v (%v)", got, err)
 	}
+	// What failed leaves is said: the incomplete ones newer than current.
+	if kept := keptNewer(rs); !slices.Equal(kept, []string{"6"}) {
+		t.Errorf("kept: %v", kept)
+	}
 }
