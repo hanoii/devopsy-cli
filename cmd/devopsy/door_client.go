@@ -141,6 +141,25 @@ func doorAnswer(c *exec.Cmd, max int, within time.Duration) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
+// composeAsksHelp says whether compose's arguments (its own flags, then its verb and what
+// follows) ask for compose's help: -h or --help among the flags before the verb, else as
+// composeHelp reads the verb's. The one test of compose's help, for a project user's compose
+// (dockerCompose) and devopsy's own (run): a program's -h in a container is the program's.
+func composeAsksHelp(args []string) bool {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "-h" || a == "--help":
+			return true
+		case (a == "--profile" || slices.Contains(composeGlobals, a)) && i+1 < len(args):
+			i++
+		case !strings.HasPrefix(a, "-"):
+			return composeHelp(args[i:])
+		}
+	}
+	return false
+}
+
 // composeHelp says whether a compose command (its verb first) asks for compose's help: -h or
 // --help among compose's own flags, which for exec and run stop at the service, what follows
 // it being the service's command (`exec web df -h`, `run web drush --help`), as door.CheckVerb
@@ -290,6 +309,10 @@ func dockerCompose(real string, args []string) int {
 		profiles = append(profiles, p)
 	}
 	dir, _ := os.Getwd()
+	// No daemon behind compose's own help.
+	if composeAsksHelp(args) {
+		return doorExec(real, append([]string{"compose"}, args...))
+	}
 	i := 0
 loop:
 	for i < len(args) {
@@ -304,9 +327,6 @@ loop:
 			}
 			global = append(global, a, args[i+1])
 			i += 2
-		case a == "-h" || a == "--help":
-			// Compose's own help, which no daemon is behind.
-			return doorExec(real, append([]string{"compose"}, args...))
 		case strings.HasPrefix(a, "-"):
 			name, value, valued := strings.Cut(a, "=")
 			switch {
@@ -329,8 +349,8 @@ loop:
 		}
 	}
 	rest := args[i:]
-	// No daemon behind these.
-	if (len(rest) > 0 && rest[0] == "version") || composeHelp(rest) {
+	// No daemon behind it.
+	if len(rest) > 0 && rest[0] == "version" {
 		return doorExec(real, append([]string{"compose"}, args...))
 	}
 	// A whole project by its name (composeDownProject): no file to render.

@@ -354,7 +354,7 @@ func run() int {
 	}
 	// Compose's own help, as devopsy's: "docker compose up" is "devopsy up"
 	// here, since the files are devopsy's to add. No notice: nothing runs.
-	if plan.Path == "docker" && len(plan.Args) > 1 && plan.Args[1] == "compose" && (slices.Contains(plan.Args, "--help") || slices.Contains(plan.Args, "-h")) {
+	if plan.Path == "docker" && len(plan.Args) > 1 && plan.Args[1] == "compose" && composeAsksHelp(plan.Args[2:]) {
 		cmd := exec.Command(path, plan.Args[1:]...)
 		cmd.Env = plan.Env
 		out, err := cmd.CombinedOutput()

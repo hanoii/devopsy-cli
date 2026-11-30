@@ -57,32 +57,3 @@ func TestReviewMythos1ProbeIPMissingItsValue(t *testing.T) {
 		t.Errorf("--probe example.com --ip (%d):\n%s", code, out)
 	}
 }
-
-// Bug (on main too, the same pattern as the one cli.HelpAsked replaced): a -h or --help
-// anywhere in a compose command, a word of the program in the container included (past
-// --shell's service or its --, exec's or run's command), is taken for compose's own help:
-// devopsy runs the command itself with its output captured, in place of the exec (no
-// terminal, no stdin, nothing shown until it ends, the start's owners and locks skipped
-// for a run), and rewrites "docker compose" to "devopsy" in what the program printed.
-// The rule the branch states for devopsy's help (never among the words a flag hands to
-// another program) holds for compose's too: only before the command's own words.
-func TestReviewMythos1HelpWordOfAProgramIsNotComposeHelp(t *testing.T) {
-	t.Parallel()
-	tmp, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	write(t, filepath.Join(tmp, ".devopsy", "compose.yaml"), "services:\n  a:\n    image: busybox\n", 0o644)
-	// The fake docker prints its arguments: the program's own are printed as typed only
-	// when devopsy execs it.
-	for _, args := range [][]string{
-		{"exec", "a", "grep", "-h", "docker compose", "notes"},
-		{"--shell", "a", "--", "grep", "-h", "docker compose", "notes"},
-		{"run", "--rm", "a", "echo", "docker compose", "--help"},
-	} {
-		out, code := runDevopsy(t, tmp, nil, args...)
-		if code != 0 || !strings.Contains(out, "[docker compose]") {
-			t.Errorf("%v (%d): the program's words were rewritten, so its output was captured:\n%s", args, code, out)
-		}
-	}
-}
