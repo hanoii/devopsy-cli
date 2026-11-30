@@ -1057,13 +1057,14 @@ func applySetup(h setupHost, a setupApply) int {
 	// be read last.
 	newRecord := ""
 	end := func() int {
-		if newRecord != "" && failures == 0 {
+		code := 0
+		if (refused || failures > 0) && !a.upgrade {
+			code = 1
+		}
+		if newRecord != "" && code == 0 && failures == 0 {
 			report.Info("this server is set up by devopsy now: its record is " + newRecord)
 		}
-		if (refused || failures > 0) && !a.upgrade {
-			return 1
-		}
-		return 0
+		return code
 	}
 	failed := func(msg string, details ...string) int {
 		fail(msg, details...)
