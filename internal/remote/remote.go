@@ -2363,17 +2363,18 @@ func RoleHoldersScript(t *Target, role string) string {
 // LeftoverScript lists, deepest first, the directories of t's levels (its
 // instance's, then its project's) that hold nothing but their .env (and
 // the lock --vars-project and --vars-instance take) once no environment
-// is left in them: what --destroy leaves, since the .env is shared by
+// is left in them, each after a tab "env", or "images" for one holding only
+// the record of the images its removals left: what --destroy leaves, since the .env is shared by
 // every environment of that level; one with neither is removed. With remove, it removes them instead,
 // checking again under the same rules: --destroy --purge.
 func LeftoverScript(t *Target, remove bool) string {
 	// Listing, a level holding nothing to ask about (no .env, no record:
 	// a lock alone) goes without a word (review: --destroy warned that
 	// its .env stays, about none).
-	act := `if [ -e "$d/.env" ] || [ -s "$d/` + ImagesLeftFile + `" ]; then echo "$d"; else rm -f "$d/.lock" "$d/` + ImagesLeftFile + `" "$d/` + ImagesLeftFile + `.tmp" && rmdir "$d" 2>/dev/null || exit 0; fi`
+	act := `if [ -e "$d/.env" ]; then printf '%s\tenv\n' "$d"; elif [ -s "$d/` + ImagesLeftFile + `" ]; then printf '%s\timages\n' "$d"; else rm -f "$d/.lock" "$d/` + ImagesLeftFile + `" "$d/` + ImagesLeftFile + `.tmp" && rmdir "$d" 2>/dev/null || exit 0; fi`
 	if remove {
 		act = `if [ -s "$d/` + ImagesLeftFile + `" ]; then
-  devopsy --say warning "forgetting the images $d's removals left: $(cut -f 4 "$d/` + ImagesLeftFile + `" | tr '\n' ' ')"
+  devopsy --say info "forgot the images $d's removals left for a later pruning: $(cut -f 4 "$d/` + ImagesLeftFile + `" | paste -sd, - | sed 's/,/, /g')"
 fi
 rm -f "$d/.env" "$d/.lock" "$d/` + ImagesLeftFile + `" "$d/` + ImagesLeftFile + `.tmp"
 # A level in a directory this user cannot change stays: a project user's tree, which root made

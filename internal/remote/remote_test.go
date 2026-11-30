@@ -2505,10 +2505,17 @@ func TestLeftoverImagesRecord(t *testing.T) {
 		}
 		return string(out)
 	}
-	if out := run(LeftoverScript(tg, false)); strings.TrimSpace(out) != filepath.Join(root, "app") {
+	if out := run(LeftoverScript(tg, false)); strings.TrimSpace(out) != filepath.Join(root, "app")+"\tenv" {
 		t.Errorf("leftovers: %q", out)
 	}
-	if out := run(LeftoverScript(tg, true)); !strings.Contains(out, "forgetting the images "+filepath.Join(root, "app")+"'s removals left: mariadb:devopsy-app-prod-1") || fileExists(filepath.Join(root, "app")) {
+	// Without a .env, only the record of the images its removals left: said so, so --destroy
+	// never warns of a .env that is not there.
+	os.Remove(filepath.Join(root, "app", ".env"))
+	if out := run(LeftoverScript(tg, false)); strings.TrimSpace(out) != filepath.Join(root, "app")+"\timages" {
+		t.Errorf("leftovers without a .env: %q", out)
+	}
+	write(t, filepath.Join(root, "app", ".env"), "")
+	if out := run(LeftoverScript(tg, true)); !strings.Contains(out, "devopsy: forgot the images "+filepath.Join(root, "app")+"'s removals left for a later pruning: mariadb:devopsy-app-prod-1\n") || fileExists(filepath.Join(root, "app")) {
 		t.Errorf("purge:\n%s", out)
 	}
 	// A level holding nothing to ask about (no .env, no record: its lock

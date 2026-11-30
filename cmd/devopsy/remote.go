@@ -1126,8 +1126,26 @@ func purgeLeftovers(t *remote.Target, purge, terminal bool, color bool) int {
 	if code, err := remote.SSH(t, remote.LeftoverScript(t, false), bytes.NewReader(nil), &out, false); err != nil || code != 0 {
 		return 0 // the environment is gone: what is left only waits
 	}
-	dirs := strings.Fields(out.String())
+	// Each level left with what it holds: its .env, else only the record of the images its
+	// removals left (LeftoverScript).
+	var dirs, envs []string
+	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		dir, what, _ := strings.Cut(line, "\t")
+		if dir == "" {
+			continue
+		}
+		dirs = append(dirs, dir)
+		if what == "env" {
+			envs = append(envs, dir)
+		}
+	}
 	if len(dirs) == 0 {
+		return 0
+	}
+	purgeHint := report.Hint("to remove them:", "devopsy @"+targetRef(t)+" --destroy --yes --purge")
+	if len(envs) == 0 && !purge {
+		// Nothing of the user's: a later pruning retries the images, and --purge forgets them.
+		report.Say(report.InfoLevel, t.Host+" keeps "+strings.Join(dirs, " and ")+" for the images their removals left, which a later pruning retries", nil, purgeHint)
 		return 0
 	}
 	if !purge && terminal {
@@ -1135,8 +1153,7 @@ func purgeLeftovers(t *remote.Target, purge, terminal bool, color bool) int {
 	}
 	if !purge {
 		report.Say(report.WarnLevel, t.Host+" keeps "+strings.Join(dirs, " and "),
-			[]string{"no environment is left there: its .env stays, with what --vars-project or --vars-instance set, for the next environment released there"},
-			report.Hint("to remove them:", "devopsy @"+targetRef(t)+" --destroy --yes --purge"))
+			[]string{"no environment is left there: its .env stays, with what --vars-project or --vars-instance set, for the next environment released there"}, purgeHint)
 		return 0
 	}
 	code, err := remote.SSH(t, remote.LeftoverScript(t, true), bytes.NewReader(nil), nil, false)
