@@ -1,11 +1,7 @@
 package main
 
 import (
-	"os"
-	"path/filepath"
 	"testing"
-
-	"github.com/hanoii/devopsy-cli/internal/cli"
 )
 
 // Review round 3 (opus3): the exit of an address the project lacks hangs on whether the
@@ -27,30 +23,5 @@ func TestReviewOpus3AddressExitByWhatFailed(t *testing.T) {
 	_, plain := runDevopsy(t, dir, nil, "@shopprd", "--releases")
 	if dotted != plain {
 		t.Errorf("an alias that is not configured, outside a project: @shop.prd exits %d, @shopprd exits %d", dotted, plain)
-	}
-}
-
-// Review round 3 (opus3): a project command's scope (cli.CheckCommand: needy needs a target,
-// aimed runs only on a target) is a usage error Build says after the env capability, so the
-// project's program runs first, and a capability that fails turns the usage error into its 1.
-// 82322bb moved --env's words, --context-hash's and an unknown word before it (typed), not this.
-func TestReviewOpus3CommandScopeBeforeEnvCapability(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	dot := filepath.Join(root, ".devopsy")
-	ran := filepath.Join(root, "ran")
-	write(t, filepath.Join(dot, "compose.yaml"), "services:\n  a:\n    image: busybox:1.37\n", 0o644)
-	write(t, filepath.Join(dot, "capabilities", "env", "compute"), "#!/bin/sh\ntouch "+ran+"\necho 'vault unreachable' >&2\nexit 1\n", 0o755)
-	write(t, filepath.Join(dot, "commands", "needy"), "#!/bin/sh\n## Needs a target\n## Needs: target\necho ran\n", 0o755)
-	write(t, filepath.Join(dot, "commands", "aimed"), "#!/bin/sh\n## Runs on a target\n## Run: target\necho ran\n", 0o755)
-	for _, args := range [][]string{{"needy"}, {"aimed"}} {
-		_ = os.Remove(ran)
-		out, code := runDevopsy(t, root, nil, args...)
-		if code != cli.UsageCode {
-			t.Errorf("%v: exit %d, want %d:\n%s", args, code, cli.UsageCode, out)
-		}
-		if _, err := os.Stat(ran); err == nil {
-			t.Errorf("%v: the env capability ran before the usage error", args)
-		}
 	}
 }

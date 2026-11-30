@@ -2298,6 +2298,29 @@ func TestEnvUsageErrorBeforeConnecting(t *testing.T) {
 	}
 }
 
+// A project command's scope (cli.CheckCommand: needy needs a target, aimed runs only on a
+// target) is a usage error said before the env capability runs the project's code (typed).
+func TestCommandScopeBeforeEnvCapability(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	dot := filepath.Join(root, ".devopsy")
+	ran := filepath.Join(root, "ran")
+	write(t, filepath.Join(dot, "compose.yaml"), "services:\n  a:\n    image: busybox:1.37\n", 0o644)
+	write(t, filepath.Join(dot, "capabilities", "env", "compute"), "#!/bin/sh\ntouch "+ran+"\necho 'vault unreachable' >&2\nexit 1\n", 0o755)
+	write(t, filepath.Join(dot, "commands", "needy"), "#!/bin/sh\n## Needs a target\n## Needs: target\necho ran\n", 0o755)
+	write(t, filepath.Join(dot, "commands", "aimed"), "#!/bin/sh\n## Runs on a target\n## Run: target\necho ran\n", 0o755)
+	for _, args := range [][]string{{"needy"}, {"aimed"}} {
+		_ = os.Remove(ran)
+		out, code := runDevopsy(t, root, nil, args...)
+		if code != cli.UsageCode {
+			t.Errorf("%v: exit %d, want %d:\n%s", args, code, cli.UsageCode, out)
+		}
+		if _, err := os.Stat(ran); err == nil {
+			t.Errorf("%v: the env capability ran before the usage error", args)
+		}
+	}
+}
+
 // An environment with no release steps is shown the same run step in
 // either mode, with no --pull: devopsy fetches the images before the
 // switch, and a project user's door refuses a --pull but never.

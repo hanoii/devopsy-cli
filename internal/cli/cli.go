@@ -1876,13 +1876,7 @@ func Build(cwd string, args []string, environ []string) (*Plan, error) {
 	custom := p.command(args[0])
 	secrets := p.newSecrets()
 	if custom != "" {
-		where := Bare
-		switch {
-		case InRelease(projectDir):
-			where = OnServer
-		case p.addressed:
-			where = Addressed
-		}
+		where := p.where()
 		run, err := CheckCommand(projectDir, args[0], where)
 		var typed *ExitError
 		switch {
@@ -1952,11 +1946,35 @@ func (p *loadedProject) typed(args, environ []string) error {
 		if len(args) > 2 {
 			return UsageError{Flag: "--context-hash " + args[1], Word: args[2]}.Err()
 		}
+	case "--capability":
+		if len(args) < 3 {
+			return WordsError("--capability", args[1:], "<name>", "<action>", "[args...]").Err()
+		}
 	}
-	if !strings.HasPrefix(args[0], "-") && p.command(args[0]) == "" && !isComposeCommand(args[0], p.env.Environ()) {
+	if strings.HasPrefix(args[0], "-") {
+		return nil
+	}
+	if p.command(args[0]) != "" {
+		// Where a project command runs, from its lines (## Run:, ## Needs:).
+		_, err := CheckCommand(p.dir, args[0], p.where())
+		return err
+	}
+	if !isComposeCommand(args[0], p.env.Environ()) {
 		return &ExitError{Code: UsageCode, Msg: unknownWord(args[0], p.dir)}
 	}
 	return nil
+}
+
+// where is where a project command of p runs: in a release on a server, addressed from the
+// operator's machine, or bare.
+func (p *loadedProject) where() Where {
+	switch {
+	case InRelease(p.dir):
+		return OnServer
+	case p.addressed:
+		return Addressed
+	}
+	return Bare
 }
 
 // running sets the plan's notice: the command line, with an argument of
@@ -1984,11 +2002,9 @@ var capabilityName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
 // capability plans `devopsy --capability <name> <action> [args...]`: the
 // executable capabilities/<name>/<action>, with the project's environment.
-// devopsy calls it, people never do: hidden from help and completion.
+// devopsy calls it, people never do: hidden from help and completion. Its words are
+// checked before (typed).
 func capability(p *loadedProject, args []string) (*Plan, error) {
-	if len(args) < 2 {
-		return nil, WordsError("--capability", args, "<name>", "<action>", "[args...]").Err()
-	}
 	name, action := args[0], args[1]
 	if !capabilityName.MatchString(name) || !capabilityName.MatchString(action) {
 		return nil, &ExitError{Code: 1, Msg: fmt.Sprintf("--capability: not a capability and action: %q %q", name, action)}
