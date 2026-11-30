@@ -65,7 +65,7 @@ cat >/usr/local/bin/door-vet <<'V'
 # (vetted.slow) waits while `+doorVetHold+` is there, with a child and a temporary file of
 # its own, its pid and its child's in /tmp/door-vet-pids for the test.
 in=$(cat)
-case $in in *'"vetted.refuse"'*) echo "refused by the vet" >&2; exit 2 ;; esac
+case $in in *'"vetted.refuse"'*) echo "refused by the vet" >&2; exit 1 ;; esac
 case $in in *'"vetted.slow"'*)
   # A child killed right after its fork may run on past its trap, holding the vet's stdout.
   [ -e `+doorVetHold+` ] || exit 0
@@ -1154,7 +1154,9 @@ func TestDoorLabelsFromAnImageAndTheVet(t *testing.T) {
 `+doorService+`    labels: {vetted.refuse: "1"}
     command: sleep 100000
 `, nil)
-	if out, code := op(t, vet, "devopsy @prod --release"); code == 0 || !strings.Contains(out, "refused by the vet") {
+	// The vet's refusal, the project's to fix, ends with the door's own line, before the switch.
+	if out, code := op(t, vet, "devopsy @prod --release"); code == 0 || !strings.Contains(out, "refused by the vet") ||
+		!strings.Contains(out, "refused by this server's check of the project's vetted.* labels, for what it says above, so nothing would start") {
 		t.Errorf("the vet (%d):\n%s", code, out)
 	}
 	if out, _ := doorRoot(t, "grep -c 'refused by the vet' "+doorSpace+"/refused.log"); strings.TrimSpace(out) == "0" {

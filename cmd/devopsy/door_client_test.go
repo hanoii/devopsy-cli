@@ -494,6 +494,9 @@ func TestCheckStartAsksTheDoorsJudge(t *testing.T) {
 	write(t, filepath.Join(project, ".devopsy", "compose.yaml"), "services: {}\n", 0o644)
 	write(t, filepath.Join(project, ".devopsy", "capabilities", "env", "compute"), "#!/bin/sh\necho SITE_RULE=computed\n", 0o755)
 	asked := filepath.Join(dir, "asked")
+	if out, code := runDevopsy(t, project, nil, "--check-start", "x"); code != cli.UsageCode || !strings.Contains(out, "--check-start takes no x") {
+		t.Errorf("a word it takes not (%d):\n%s", code, out)
+	}
 	if out, code := runDevopsy(t, project, nil, "--check-start"); code != 0 || out != "" || fileExists(asked) {
 		t.Errorf("a user with Docker of its own: exit %d, asked %v, said:\n%s", code, fileExists(asked), out)
 	}

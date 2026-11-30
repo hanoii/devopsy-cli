@@ -21,8 +21,7 @@ import (
 // moment, 1 for any other, a sudo or a door that failed with no refusal said by one error.
 func runCheckStart(cwd string, args []string) int {
 	if len(args) > 1 || len(args) == 1 && args[0] != "images" {
-		report.Error("usage: devopsy " + remote.CheckStartFlag + " [images]")
-		return 2
+		return usage(nil, cli.WordsError(remote.CheckStartFlag, args, "[images]"))
 	}
 	if !behindDoor() {
 		return 0
