@@ -225,18 +225,19 @@ func FindProjectDir(dir string) (string, error) {
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return "", &ExitError{Code: 1, Msg: ProjectDirName + "/ not found in this directory or any parent."}
+			return "", errNoProject
 		}
 		dir = parent
 	}
 }
 
+// errNoProject is FindProjectDir's error when no .devopsy/ is found, told apart from a refusal
+// by itself (ProjectRefused), never by its code, which is any failure's.
+var errNoProject = &ExitError{Code: 1, Msg: ProjectDirName + "/ not found in this directory or any parent."}
+
 // ProjectRefused says whether err, FindProjectDir's, is a project found and refused
 // (projectOwned), not one missing.
-func ProjectRefused(err error) bool {
-	var e *ExitError
-	return errors.As(err, &e) && e.Code != 100
-}
+func ProjectRefused(err error) bool { return err != nil && !errors.Is(err, errNoProject) }
 
 // SafeProjectsEnv names, read only from devopsy's own environment (never a .env), the projects
 // (their directories, the one .devopsy/ is in, :-separated, each with what is below it) run

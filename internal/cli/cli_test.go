@@ -944,6 +944,10 @@ func TestProjectOwned(t *testing.T) {
 	if dir, err := FindProjectDir(sub); err != nil || dir != filepath.Join(root, ProjectDirName) {
 		t.Errorf("its own project: %q %v", dir, err)
 	}
+	// None found is no refusal: a command that needs no project goes on.
+	if _, err := FindProjectDir(t.TempDir()); err == nil || ProjectRefused(err) {
+		t.Errorf("no project: %v, refused %v", err, ProjectRefused(err))
+	}
 }
 
 // A .devopsy that is a link is judged by the link's own owner, then by its target's, as git
