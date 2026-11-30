@@ -203,13 +203,15 @@ Without one, a command that would ask fails and says to add `--yes`.
 | 1 | the command failed (`error:` says why) |
 | 2 | a usage error: a word a flag does not take or lacks, a flag or a word devopsy does not know, an address missing; nothing ran |
 | 3 | a report found something that needs attention: `--status`, `--server-info`, and `--gc` with something left to remove |
+| 75 | a wait for a lock or another process gave up; nothing changed, run it again |
 | 130 | interrupted (Ctrl-C) |
+| 254 | a release's step exited 255, which is ssh's own code |
 
 These are devopsy's own. A command devopsy runs exits with its own code,
-whatever it is, 1, 2 and 3 included: compose or a project command run in
-devopsy's place (`devopsy up` exits as `docker compose up` does, Ctrl-C
-included), a command on a server, a release's step that failed. So a 2
-from `devopsy run app ...` may be the app's. 255 is ssh's: the
+whatever it is, and it can be any of these: compose or a project command
+run in devopsy's place (`devopsy up` exits as `docker compose up` does,
+Ctrl-C included), a command on a server, a release's step that failed.
+So a 2 from `devopsy run app ...` may be the app's. 255 is ssh's: the
 connection failed or was lost. 126 and 127 are the shells' codes for a
 command that could not run or was not found.
 

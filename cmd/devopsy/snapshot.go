@@ -350,7 +350,7 @@ func runSnapshotStep(cwd string, args []string) int {
 		return 0
 	case "release-check":
 		// Before a release's fetch: whether it takes the snapshot of what
-		// it replaces (3: skipped, said), and whether it would fit. It
+		// it replaces (remote.SnapshotSkippedExit: skipped, said), and whether it would fit. It
 		// holds the snapshot lock: what a take or a detached tar killed
 		// outright left is settled first, as a manual take's leftovers.
 		ctx, stop := interruptible()
@@ -360,7 +360,7 @@ func runSnapshotStep(cwd string, args []string) int {
 		}
 		if readMark(p.base) != nil {
 			report.Info("no release snapshot: the environment is marked, and a snapshot of its data would restore as complete")
-			return 3
+			return remote.SnapshotSkippedExit
 		}
 		d, err := readSnapshotData(ctx, cwd)
 		if err != nil {
@@ -368,7 +368,7 @@ func runSnapshotStep(cwd string, args []string) int {
 		}
 		if len(d.data) == 0 {
 			report.Info("no release snapshot: no service has data (" + cli.DataLabel + "=true)")
-			return 3
+			return remote.SnapshotSkippedExit
 		}
 		if err := snapshotCheckCopy(ctx, cwd, p, d); err != nil {
 			return failErr(interrupted(ctx, err))

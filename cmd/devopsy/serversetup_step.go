@@ -1507,11 +1507,11 @@ func runToken() string {
 	return hex.EncodeToString(b)
 }
 
-// scriptExit says whether err is the setup's root script's own exit (a put refused, 4; one
-// not written, 5), which no restart cuts.
+// scriptExit says whether err is the setup's root script's own exit (a put refused, one not
+// written), which no restart cuts.
 func scriptExit(err error) bool {
 	var ee *exec.ExitError
-	return errors.As(err, &ee) && (ee.ExitCode() == 4 || ee.ExitCode() == 5)
+	return errors.As(err, &ee) && (ee.ExitCode() == remote.RootPutRefused || ee.ExitCode() == remote.RootPutUnwritten)
 }
 
 // setupRun is remote.SetupRootScript's root run with its arguments: the host's network and

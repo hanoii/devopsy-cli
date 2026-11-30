@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/hanoii/devopsy-cli/internal/door"
@@ -155,7 +156,7 @@ umask 077
 	}
 	return `set -eu
 umask 077
-` + askedAsProjectUser + deployUserGate + `id -u ` + Quote(user) + ` >/dev/null 2>&1 || { ` + echoLine(report.ErrorLevel, "no project user "+user+" here") + `; exit 3; }
+` + askedAsProjectUser + deployUserGate + `id -u ` + Quote(user) + ` >/dev/null 2>&1 || { ` + echoLine(report.ErrorLevel, "no project user "+user+" here") + `; exit 1; }
 ` + doorDirShell + `
 f=$door/keys/` + user + `
 sf=$door/sync-keys/` + user + `
@@ -175,7 +176,7 @@ var keysLock = `d=$(dirname "$f")
 mkdir -p "$d"
 chmod 700 "$d"
 exec 9>"$d/.$(basename "$f").lock"
-flock -w 60 9 || { ` + echoLine(report.ErrorLevel, "another edit of $f did not end in a minute") + `; exit 75; }
+flock -w 60 9 || { ` + echoLine(report.ErrorLevel, "another edit of $f did not end in a minute") + `; exit ` + strconv.Itoa(LockGaveUpExit) + `; }
 `
 
 // keysSettle, under keysLock, finishes what a project user's key's removal or the user's own
@@ -218,14 +219,14 @@ func KeysReadScript(user, server string) string {
 }
 
 // KeysAddScript appends the authorized_keys line on stdin to user's keys ("" the deploy
-// user's), unless its key is there already (exit 3). It prints the file's path.
+// user's), unless its key is there already (exit 1). It prints the file's path.
 func KeysAddScript(user, server string) string {
 	return keysPrelude(user) + keysLock + keysSettle(user, server) + `line=$(cat)
 blob=$(printf '%s\n' "$line" | awk '{ for (i = 1; i <= NF; i++) if ($i ~ /^(ssh-|ecdsa-|sk-)/) { print $(i + 1); exit } }')
 [ -n "$blob" ] || { ` + echoLine(report.ErrorLevel, "not a public key") + `; exit 1; }
 if [ -f "$f" ] && grep -qF -- " $blob" "$f"; then
   ` + echoLine(report.ErrorLevel, "that key is authorized already") + `
-  exit 3
+  exit 1
 fi
 { [ ! -f "$f" ] || awk 1 "$f"; printf '%s\n' "$line"; } > "$f.tmp"
 mv -f "$f.tmp" "$f"
@@ -234,7 +235,7 @@ printf '%s\n' "$f"
 }
 
 // KeysRemoveScript drops from user's keys ("" the deploy user's) the lines whose key is the
-// blob on stdin: none (exit 3). The deploy user's last key stays (exit 4: it would lock
+// blob on stdin: none (exit 1). The deploy user's last key stays (exit 1: it would lock
 // everyone out); a project user's goes, which is how its logins stop, and its sync keys
 // with it (DoorSyncKeysFile). Any removal of a project user's key ends every process it runs
 // and its linger (EndProjectUserFlag): a key removed is one no longer trusted, and what it may
@@ -246,7 +247,7 @@ func KeysRemoveScript(user, server string) string {
 		last = `if ! ` + keysLeft(`"$f.tmp"`) + `; then
   rm -f "$f.tmp"
   ` + echoLine(report.ErrorLevel, "that is the last key: removing it would lock everyone out") + `
-  exit 4
+  exit 1
 fi
 `
 	} else {
@@ -262,8 +263,8 @@ rm -f "$f.ending"
 `
 	}
 	return keysPrelude(user) + keysLock + keysSettle(user, server) + `blob=$(cat)
-[ -f "$f" ] || { ` + echoLine(report.ErrorLevel, "no authorized keys on this server") + `; exit 3; }
-grep -qF -- " $blob" "$f" || { ` + echoLine(report.ErrorLevel, "that key is not authorized") + `; exit 3; }
+[ -f "$f" ] || { ` + echoLine(report.ErrorLevel, "no authorized keys on this server") + `; exit 1; }
+grep -qF -- " $blob" "$f" || { ` + echoLine(report.ErrorLevel, "that key is not authorized") + `; exit 1; }
 grep -vF -- " $blob" "$f" > "$f.tmp" || true
 ` + last + mark + `mv -f "$f.tmp" "$f"
 ` + end + `printf '%s\n' "$f"

@@ -70,8 +70,9 @@ func doorGroupHeld() error {
 	return nil
 }
 
-// doorNotHere is the door's exit when it has nothing to say of this user.
-const doorNotHere = 3
+// doorNotHere is the door's exit when it has nothing to say of this user: 1, as sudo's own when
+// it has no rule for a user, which an ask takes for a server with no door (doorRefusedIt).
+const doorNotHere = 1
 
 // doorLog, once the server's space is known, keeps what was refused and who asked:
 // what a leaked key tried is worth having, and a real release asks for nothing refused.

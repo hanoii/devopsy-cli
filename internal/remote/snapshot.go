@@ -271,7 +271,7 @@ rs=0
 ` + step("release-check") + ` || rs=$?
 case $rs in
   0) rs_id=$(devopsy ` + ReleaseIDFlag + ` "$snaps") ;;
-  3) ;;
+  ` + strconv.Itoa(SnapshotSkippedExit) + `) ;;
   *) exit 1 ;;
 esac
 rd_unsnap() {

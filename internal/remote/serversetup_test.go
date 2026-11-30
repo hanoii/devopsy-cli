@@ -115,7 +115,7 @@ func TestSetupRootScript(t *testing.T) {
 
 	// A daemon.json dockerd refuses: left as it was, nothing marked.
 	refused := []string{host, owner, "", root, "{\"bad\": 1}\n", "", "", "", "", "inv-1"}
-	if out, code := run([]string{"FAKE_DOCKERD_REFUSES=1"}, refused...); code != 4 || !strings.Contains(out, "did not pass its check") || read(setup.DaemonFile) != daemon || read(setup.RestartMarker) != "" {
+	if out, code := run([]string{"FAKE_DOCKERD_REFUSES=1"}, refused...); code != RootPutRefused || !strings.Contains(out, "did not pass its check") || read(setup.DaemonFile) != daemon || read(setup.RestartMarker) != "" {
 		t.Errorf("a refused daemon.json (%d):\n%s\nthe file: %s", code, out, read(setup.DaemonFile))
 	}
 	// Beside the other puts: daemon.json last, its refusal ends the run with the others put.
@@ -123,7 +123,7 @@ func TestSetupRootScript(t *testing.T) {
 		t.Fatal(err)
 	}
 	beside := []string{host, owner, "", root, "{\"bad\": 1}\n", setup.SysctlText(), "", "", "", "inv-1"}
-	if out, code := run([]string{"FAKE_DOCKERD_REFUSES=1"}, beside...); code != 4 || !strings.Contains(out, "put "+setup.SysctlFile+"\n") || read(setup.SysctlFile) != setup.SysctlText() || read(setup.DaemonFile) != daemon {
+	if out, code := run([]string{"FAKE_DOCKERD_REFUSES=1"}, beside...); code != RootPutRefused || !strings.Contains(out, "put "+setup.SysctlFile+"\n") || read(setup.SysctlFile) != setup.SysctlText() || read(setup.DaemonFile) != daemon {
 		t.Errorf("a refused daemon.json beside the sysctl file (%d):\n%s", code, out)
 	}
 
@@ -146,7 +146,7 @@ func TestSetupRootScript(t *testing.T) {
 
 	// A daemon.json dockerd refuses, whoever wrote it: never restarted on, which would keep
 	// Docker down.
-	if out, code := run([]string{"FAKE_DOCKERD_REFUSES=1"}, host, owner, "", root, "", "", "", "", "restart", "inv-2"); code != 4 || !strings.Contains(out, "so Docker would not start again: not restarted") || strings.Contains(read("calls"), "systemctl") {
+	if out, code := run([]string{"FAKE_DOCKERD_REFUSES=1"}, host, owner, "", root, "", "", "", "", "restart", "inv-2"); code != RootPutRefused || !strings.Contains(out, "so Docker would not start again: not restarted") || strings.Contains(read("calls"), "systemctl") {
 		t.Errorf("a restart on a file dockerd refuses (%d):\n%s", code, out)
 	}
 
@@ -241,10 +241,10 @@ func TestSetupRootScriptAsksTheServersDevopsy(t *testing.T) {
 		return string(out), c.ProcessState.ExitCode()
 	}
 	other := SetupOther + "\tops\tits setup record /home/ops/.config/devopsy/server.yaml"
-	if out, code := run("FAKE_DU_SAID=" + other); code != 4 || !strings.Contains(out, other+"\n") || readFile(record) != "" || strings.Contains(out, SetupPut) {
+	if out, code := run("FAKE_DU_SAID=" + other); code != RootPutRefused || !strings.Contains(out, other+"\n") || readFile(record) != "" || strings.Contains(out, SetupPut) {
 		t.Errorf("another deploy user (%d), the record %q:\n%s", code, readFile(record), out)
 	}
-	if out, code := run("FAKE_DU_EXIT=1"); code != 4 || !strings.Contains(out, SetupUnread+"\t") || readFile(record) != "" {
+	if out, code := run("FAKE_DU_EXIT=1"); code != RootPutRefused || !strings.Contains(out, SetupUnread+"\t") || readFile(record) != "" {
 		t.Errorf("a devopsy that does not answer (%d):\n%s", code, out)
 	}
 	if out, code := run(); code != 0 || !strings.Contains(out, SetupPut+" "+setup.DeployUserFile+"\n") || readFile(record) != setup.DeployUserText("admin") ||
@@ -254,7 +254,7 @@ func TestSetupRootScriptAsksTheServersDevopsy(t *testing.T) {
 	// A record there naming another user, which the server's devopsy says: left as it is.
 	write(t, record, setup.DeployUserText("deploy"))
 	said := SetupOther + "\tdeploy\tthe record " + setup.DeployUserFile + " names it"
-	if out, code := run("FAKE_DU_SAID=" + said); code != 4 || readFile(record) != setup.DeployUserText("deploy") || strings.Contains(out, SetupPut+" "+setup.DeployUserFile) {
+	if out, code := run("FAKE_DU_SAID=" + said); code != RootPutRefused || readFile(record) != setup.DeployUserText("deploy") || strings.Contains(out, SetupPut+" "+setup.DeployUserFile) {
 		t.Errorf("the root run replaced a record naming another user (%d): %q\n%s", code, readFile(record), out)
 	}
 }
@@ -273,7 +273,7 @@ func TestSetupRootScriptRefusedLeavesNoFile(t *testing.T) {
 	c := exec.Command("sh", "-c", SetupRootScript, "sh", host, "1000:1000", "", filepath.Join(host, "srv"), "", "", "", "", "", "inv-1", "", "", setup.DeployUserText("admin"), fake)
 	c.Env = append(os.Environ(), "PATH="+bin+":/usr/bin:/bin", "HOST="+host, "CALLS="+filepath.Join(host, "calls"))
 	out, _ := c.CombinedOutput()
-	if code := c.ProcessState.ExitCode(); code != 4 {
+	if code := c.ProcessState.ExitCode(); code != RootPutRefused {
 		t.Fatalf("the run was not refused (%d):\n%s", code, out)
 	}
 	left, _ := filepath.Glob(filepath.Join(host, filepath.Dir(setup.DeployUserFile), "*"))

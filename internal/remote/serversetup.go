@@ -3,9 +3,18 @@ package remote
 import (
 	"fmt"
 	"path"
+	"strconv"
 
 	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/setup"
+)
+
+// RootPutRefused and RootPutUnwritten are a root script's exits when a put's check refused its
+// file, or the script refused what it would put, said, and when a write failed (hostPut):
+// read by the setup's devopsy (scriptExit), between devopsy's pieces only.
+const (
+	RootPutRefused   = 4
+	RootPutUnwritten = 5
 )
 
 // ServerSetupFlag is the hidden flag behind --server-setup, run by its sessions on the server
@@ -43,10 +52,10 @@ const (
 	SetupNoSystem = "nosystemctl" // systemctl refused from the chroot: marked instead
 	// SetupOther: other <user> <evidence>, the deploy user's record not made, the server showing
 	// another deploy user (a docker member's setup record, a release root of another's), and
-	// nothing else applied (exit 4).
+	// nothing else applied (exit RootPutRefused).
 	SetupOther = "other"
 	// SetupUnread: unread\t<why>, the deploy user's record there and not readable, nothing else
-	// applied (exit 4).
+	// applied (exit RootPutRefused).
 	SetupUnread = "unread"
 )
 
@@ -100,7 +109,7 @@ changed=
 # The deploy user's record, put only where the server's devopsy, asked as root under this run's
 # own write (DeployUserOtherFlag), finds nothing against it: a record naming another user, one
 # it cannot read, or with none yet a server that shows another deploy user, each said on its
-# line, nothing else applied (exit 4), whatever the facts read before (another user's setup at
+# line, nothing else applied (exit RootPutRefused), whatever the facts read before (another user's setup at
 # once, a home the login could not see). A missing one is made by a link of a whole file, which
 # fails where a run at once made it first, then asked again.
 if [ -n "$deploy_user" ]; then
@@ -108,7 +117,7 @@ if [ -n "$deploy_user" ]; then
   mkdir -p "${du%/*}"
   ` + deployUserNameShell + `du_check() {
     du_said=$(` + HostRootEnv + `=$host_root "$devopsy_bin" ` + DeployUserOtherFlag + ` "$du_want" "${owner%%:*}" "$root") || du_said="` + SetupUnread + `	the server's devopsy could not tell"
-    [ -z "$du_said" ] || { printf '%s\n' "$du_said"; exit 4; }
+    [ -z "$du_said" ] || { printf '%s\n' "$du_said"; exit ` + strconv.Itoa(RootPutRefused) + `; }
   }
   du_want=$(printf '%s' "$deploy_user" | deploy_user_name /dev/stdin)
   du_check
@@ -163,7 +172,7 @@ case $after in
     # A file Docker refuses would keep it down: never restarted on one, whoever wrote it.
     if [ -e "$host_root` + setup.DaemonFile + `" ] && ! sh -c "$validate" sh "$host_root` + setup.DaemonFile + `"; then
       ` + echoLine(report.ErrorLevel, "dockerd refuses "+setup.DaemonFile+", so Docker would not start again: not restarted", report.Fix("correct the file, then run --server-setup again")) + `
-      exit 4
+      exit ` + strconv.Itoa(RootPutRefused) + `
     fi
     # The marker first, with the InvocationID read before the run: a restart that comes ends
     # it by its new id, and one that does not leaves Docker pending, whatever reaches the

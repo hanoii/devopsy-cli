@@ -31,20 +31,21 @@ import (
 // --release or --sync). mode <release>
 // (its record's mode, for the script's fetch), check <release> (its data
 // services against their data's history, before anything is built or
-// pulled: exit 3 when refused), data <environment> <release> (the
+// pulled: exit 1 when refused), data <environment> <release> (the
 // parent's data's windows, for a sync), sync-check <release> and
 // sync-done <environment> <release> (the child's side of a sync, the
 // parent's in images.SyncImagesEnv), record <release> [<release it
 // replaces>] (exit 1 when it cannot), restore [--restart | --restore]
-// <release> <release it replaces> [--fetched] [--as-built] (exit 1 when an
-// own image must be built again, 3 when refused or it cannot; a
+// <release> <release it replaces> [--fetched] [--as-built] (exit
+// remote.ImagesRebuildExit when an own image must be built again, which
+// the script fetches and tries again, 1 when refused or it cannot; a
 // rollback's checks its data services first; --restart, the restart
 // after a failed run step: none refused, --accept-image ignored;
 // --restore, a full restore: nothing checked; as built, the restart's
 // last try, neither exit; each derives its holds, images.Set.holdsFor),
 // hold <release> <failed release> (the restart's last resort once
 // get_images failed: the holds derived and written into the release's
-// listing and compose file without the image lock or Docker, exit 3 when
+// listing and compose file without the image lock or Docker, exit 1 when
 // one cannot be), ran <environment> <release> [cut] (the history of what
 // ran on the data; cut: of an activation cut off past its switch),
 // remove <release>... (exit 1 when Docker failed: keep the
@@ -53,7 +54,7 @@ import (
 // prune; for an environment's
 // releases (images.ToPrune, RollbackTarget, RemoveReleases): to-prune
 // <environment> <keep> (the ids, one per line), rollback-target
-// <environment> (exit 1 without one; 3 when the rule refuses it,
+// <environment> (exit 1 without one, said, or when the rule refuses it,
 // checked leniently: its config unreadable refuses nothing), remove-releases [--quiet]
 // [--gone-ok] <environment> <id>... (exit 1 when refused or a release
 // stays).
@@ -285,9 +286,7 @@ func runImages(args []string, color bool) int {
 		if len(rest) != 1 {
 			return imagesUsage(words, "<release>")
 		}
-		if err := s.Check(rest[0]); errors.Is(err, images.ErrRefused) {
-			return 3
-		} else if err != nil {
+		if s.Check(rest[0]) != nil {
 			return 1
 		}
 	case "record":
@@ -302,19 +301,17 @@ func runImages(args []string, color bool) int {
 			return imagesUsage(words, "<release>", "<release it replaces>")
 		}
 		if err := s.Restore(rest[0], rest[1], fetched); errors.Is(err, images.ErrGone) {
-			return 1
+			return remote.ImagesRebuildExit
 		} else if err != nil {
-			return 3
+			return 1
 		}
 	case "hold":
 		// The restart's last resort, without the image lock or Docker
-		// (images.Set.LastHold): exit 3 when a hold could not be written.
+		// (images.Set.LastHold): exit 1 when a hold could not be written.
 		if len(rest) != 2 {
 			return imagesUsage(words, "<release>", "<failed release>")
 		}
-		if err := s.LastHold(rest[0], rest[1]); errors.Is(err, images.ErrRefused) {
-			return 3
-		} else if err != nil {
+		if s.LastHold(rest[0], rest[1]) != nil {
 			return 1
 		}
 	case "data":
@@ -332,9 +329,7 @@ func runImages(args []string, color bool) int {
 		if len(rest) != 1 {
 			return imagesUsage(words, "<release>")
 		}
-		if err := s.CheckLanding(rest[0], s.SyncLanding(s.SyncData, "")); errors.Is(err, images.ErrRefused) {
-			return 3
-		} else if err != nil {
+		if s.CheckLanding(rest[0], s.SyncLanding(s.SyncData, "")) != nil {
 			return 1
 		}
 	case "sync-done":
@@ -411,10 +406,11 @@ func runImages(args []string, color bool) int {
 		}
 		id := images.RollbackTarget(rest[0])
 		if id == "" {
+			report.Error("no release before the current one")
 			return 1
 		}
 		if errors.Is(s.CheckRollback(filepath.Join(rest[0], "releases", id)), images.ErrRefused) {
-			return 3
+			return 1
 		}
 		fmt.Println(id)
 	case "remove-releases":

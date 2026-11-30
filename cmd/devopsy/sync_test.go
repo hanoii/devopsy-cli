@@ -5231,7 +5231,7 @@ func TestRollbackRefusedBeforeSteps(t *testing.T) {
 	// not make).
 	write(t, filepath.Join(s.root, "shop", "prod", images.HistoryFile), "1\tdb\tran\tshop-prod-db\tsha256:a\t\t11\t\n2\tdb\tran\tshop-prod-db\tsha256:b\t\t12\t\n", 0o644)
 	out, code := s.run([]string{"FAKE_DB_VERSION=11"}, "@prod", "--rollback")
-	if code != 3 || s.current("prod") != second || fileExists(marker) || !strings.Contains(out, "the rollback to "+filepath.Base(first)) || !strings.Contains(out, "devopsy.data.version=11 is lower than its data's version, 12") {
+	if code != 1 || s.current("prod") != second || fileExists(marker) || !strings.Contains(out, "the rollback to "+filepath.Base(first)) || !strings.Contains(out, "devopsy.data.version=11 is lower than its data's version, 12") {
 		t.Errorf("a rollback below the data's version (%d), current %q (want %q), marker %v:\n%s", code, s.current("prod"), second, fileExists(marker), out)
 	}
 	// Accepted, it goes, its before step first.

@@ -506,13 +506,17 @@ func valueMissing(args []string, i int) bool {
 // failErr says err whole (report.Fail: its details, fixes and the
 // failures it carries, each data service without its version among them)
 // and is a command's exit: a cli.ExitError's code (cli.UsageCode for a
-// usage error), else 1. Never err.Error() alone, which keeps only the
+// usage error), remote.LockGaveUpExit for a wait that gave up (waitEnded),
+// else 1. Never err.Error() alone, which keeps only the
 // first message.
 func failErr(err error, more ...report.Remedy) int {
 	report.Fail(err, more...)
 	var e *cli.ExitError
-	if errors.As(err, &e) {
+	switch {
+	case errors.As(err, &e):
 		return e.Code
+	case errors.As(err, new(waitEnded)):
+		return remote.LockGaveUpExit
 	}
 	return 1
 }

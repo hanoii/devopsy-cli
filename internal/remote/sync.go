@@ -3,13 +3,15 @@ package remote
 import (
 	"cmp"
 	"fmt"
-	"github.com/hanoii/devopsy-cli/internal/images"
 	"os"
 	"path"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/hanoii/devopsy-cli/internal/images"
 
 	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/vocab"
@@ -969,7 +971,7 @@ if [ "$status" = 0 ]; then
         sd_why=$(img sync-done "$base" "$rel") || status=$?
         image_unlock
       else
-        status=75
+        status=` + strconv.Itoa(LockGaveUpExit) + `
         sd_why="the server's images stayed held"
       fi
       if [ "$status" != 0 ]; then

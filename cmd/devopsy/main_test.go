@@ -1731,7 +1731,7 @@ func TestRemoteSSHKeys(t *testing.T) {
 	// and the removal that lists first.
 	for _, args := range [][]string{{"list"}, {"remove", "op@laptop"}} {
 		out, code := run("", append([]string{"@prod", "--ssh-keys", "--for", "nope"}, args...)...)
-		if code != 3 || !strings.Contains(out, "devopsy: error: no project user devopsy-nope here\n") || strings.Count(out, "error:") != 1 {
+		if code != 1 || !strings.Contains(out, "devopsy: error: no project user devopsy-nope here\n") || strings.Count(out, "error:") != 1 {
 			t.Errorf("%v for no project user (%d):\n%s", args, code, out)
 		}
 	}
@@ -1755,7 +1755,7 @@ func TestRemoteSSHKeys(t *testing.T) {
 	if out, code := run("", "@prod", "--ssh-keys", "add", pub); code != 0 || !strings.Contains(out, "devopsy: authorized SHA256:") || !strings.Contains(out, "(sample@test) for devopsy@server") || strings.Contains(out, "restricted:") {
 		t.Fatalf("add (%d):\n%s", code, out)
 	}
-	if out, code := run(key+"\n", "@prod", "--ssh-keys", "add", "-"); code != 3 || !strings.Contains(out, "authorized already") {
+	if out, code := run(key+"\n", "@prod", "--ssh-keys", "add", "-"); code != 1 || !strings.Contains(out, "authorized already") {
 		t.Errorf("add twice (%d):\n%s", code, out)
 	}
 	if out, code := run("", "@prod", "--ssh-keys", "add", priv); code == 0 || !strings.Contains(out, "private key") {

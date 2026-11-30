@@ -337,7 +337,7 @@ va_apply() (
   base=$1
   if [ -n "${3:-}" ]; then
     # Removed meanwhile: no environment to check.
-    [ -e "$base/.lock" ] || exit 3
+    [ -e "$base/.lock" ] || exit 1
     exec 7<"$base/.lock"
     ` + lockNow(7, "") + ` 2>/dev/null || { printf '` + VarsApplied + `%s\tbusy\n' "$2"; exit 0; }
     ` + staleHolders + `  fi

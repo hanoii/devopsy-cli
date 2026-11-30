@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
@@ -159,4 +160,21 @@ func TestImagesLock(t *testing.T) {
 		t.Error("an exclusive take let a shared one in")
 	}
 	unlock()
+}
+
+// A command's exit from its error (failErr): a wait that gave up exits remote.LockGaveUpExit,
+// the scripts' lockWait's, so a script or a caller runs it again either side; a usage error
+// cli.UsageCode; anything else 1.
+func TestFailErrExits(t *testing.T) {
+	t.Parallel()
+	gaveUp := fmt.Errorf("the claims: %w", waitEnded("another claim did not end in 10 minutes"))
+	for err, want := range map[error]int{
+		gaveUp: remote.LockGaveUpExit,
+		cli.UsageError{Flag: "--x", Word: "y"}.Err(): cli.UsageCode,
+		errors.New("no"): 1,
+	} {
+		if got := failErr(err); got != want {
+			t.Errorf("%v: %d, want %d", err, got, want)
+		}
+	}
 }

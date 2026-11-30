@@ -2,6 +2,7 @@ package remote
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/hanoii/devopsy-cli/internal/report"
@@ -171,7 +172,7 @@ func (a *activation) head() string {
 	s += `get_images() {
   image_lock shared fetching || return $?
   gi=0
-  img restore --restart "$1" "$2" || { [ $? -eq 1 ] && fetch_images "$1" && img restore --restart --fetched "$1" "$2"; } || img restore --restart --as-built "$1" "$2" || gi=$?
+  img restore --restart "$1" "$2" || { [ $? -eq ` + strconv.Itoa(ImagesRebuildExit) + ` ] && fetch_images "$1" && img restore --restart --fetched "$1" "$2"; } || img restore --restart --as-built "$1" "$2" || gi=$?
   image_unlock
   return "$gi"
 }
@@ -242,9 +243,9 @@ if [ -n "$cut_from" ]; then
   devopsy --say info "finishing the rollback to $id from $cut_from, cut off past its switch"
 fi
 if [ -z "$id" ]; then
-  # Its data services checked leniently first (exit 3, said): a refused
+  # Its data services checked leniently first (exit 1, said): a refused
   # rollback runs no before or prepare step.
-  id=$(img rollback-target "$base") || { rt=$?; [ "$rt" -ne 3 ] || exit 3; devopsy --say error "no release before the current one"; exit 1; }
+  id=$(img rollback-target "$base") || exit 1
   devopsy --say info "rolling back to $id"
 fi
 ` + RollbackNotLive
@@ -423,12 +424,12 @@ func (a *activation) fetch() string {
 	// and --releases remove recover; a rollback writes none, which
 	// would mark a good release failed.
 	// A new release: its data services against their data's history
-	// first (img check, exit 3: a refused release builds and pulls
+	// first (img check, exit 1: a refused release builds and pulls
 	// nothing), then its fetch and its record (img record: the listing,
 	// the bookmarks, devopsy's compose file). A rollback: its images
 	// restored against the release it leaves (img restore, which checks
 	// its data services before any pull), fetched again only when an image
-	// it builds is gone (exit 1); a full restore checks nothing (--restore:
+	// it builds is gone (ImagesRebuildExit); a full restore checks nothing (--restore:
 	// its data and their history come back from the snapshot). A signal
 	// during either (img ignores it) skips the fetch.
 	fetchStep := `{ [ -z "$fetch_sig" ] && img check ` + a.sync.againArg() + `"$1" && [ -z "$fetch_sig" ] && fetch_images "$1" && img record "$1" ${prev:+"$base/$prev"}; }`
@@ -437,7 +438,7 @@ func (a *activation) fetch() string {
 		if a.restore != nil {
 			restoreFlag = "--restore "
 		}
-		fetchStep = `{ img restore ` + restoreFlag + `"$1" "$base/$rb_from" || { [ $? -eq 1 ] && [ -z "$fetch_sig" ] && fetch_images "$1" && img restore ` + restoreFlag + `--fetched "$1" "$base/$rb_from"; }; }`
+		fetchStep = `{ img restore ` + restoreFlag + `"$1" "$base/$rb_from" || { [ $? -eq ` + strconv.Itoa(ImagesRebuildExit) + ` ] && [ -z "$fetch_sig" ] && fetch_images "$1" && img restore ` + restoreFlag + `--fetched "$1" "$base/$rb_from"; }; }`
 	}
 	// A release with snapshots on, replacing a current one, takes the
 	// snapshot of what it replaces (part 4 of snapshots): its locks and

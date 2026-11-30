@@ -481,7 +481,7 @@ func TestDataChecksFirst(t *testing.T) {
 		t.Errorf("a release still saves its names")
 	}
 	rollback := ActivateScript(tg, "", true, "app", Phases{Run: []string{"deploy"}}, nil)
-	order(rollback, `id=$(img rollback-target "$base") || { rt=$?; [ "$rt" -ne 3 ] || exit 3;`, `'\''rollback'\'' '\''before'\''`, `'\''rollback'\'' '\''prepare'\''`, `img restore "$1" "$base/$rb_from"`)
+	order(rollback, `id=$(img rollback-target "$base") || exit 1`, `'\''rollback'\'' '\''before'\''`, `'\''rollback'\'' '\''prepare'\''`, `img restore "$1" "$base/$rb_from"`)
 	order(release, `img restore --restart "$1" "$2"`, `img restore --restart --fetched "$1" "$2"`, `img restore --restart --as-built "$1" "$2"`)
 	full := RestoreScript(tg, "app", &RestoreOptions{Snapshot: "20261025120000"})
 	order(full, `img restore --restore "$1" "$base/$rb_from"`, `img restore --restore --fetched "$1"`)
@@ -2053,7 +2053,7 @@ exit 0
 	write(t, filepath.Join(base, images.HistoryFile), "1\tdb\tran\tmariadb:11.8\tI1\tmariadb@I1\t11.8\t11.8\n")
 	out, err := release("2", "DB=mariadb:11.4", "IMG=I0")
 	var exit *exec.ExitError
-	if !errors.As(err, &exit) || exit.ExitCode() != 3 || current() != "releases/1/code" || !strings.Contains(out, "db: devopsy.data.version=11.4 is lower than its data's version, 11.8") || !strings.Contains(out, "release 2 not made current") || !strings.Contains(out, "devopsy @"+HintAddress(tg)+" --release --accept-image db") || strings.Contains(out, "pulling") {
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 || current() != "releases/1/code" || !strings.Contains(out, "db: devopsy.data.version=11.4 is lower than its data's version, 11.8") || !strings.Contains(out, "release 2 not made current") || !strings.Contains(out, "devopsy @"+HintAddress(tg)+" --release --accept-image db") || strings.Contains(out, "pulling") {
 		t.Fatalf("refused release 2 (%v), current %q:\n%s", err, current(), out)
 	}
 	if fakeImage(root, "mariadb:11.4") != "" {
@@ -2083,7 +2083,7 @@ exit 0
 	cmd.Stdin = r
 	o, err := cmd.CombinedOutput()
 	r.Close()
-	if !errors.As(err, &exit) || exit.ExitCode() != 3 || current() != "releases/3/code" || !strings.Contains(string(o), "db: devopsy.data.version=11.4 is lower than the parent's data's version, 12.1") || strings.Contains(string(o), SyncMarker) || strings.Contains(string(o), "pulling") {
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 || current() != "releases/3/code" || !strings.Contains(string(o), "db: devopsy.data.version=11.4 is lower than the parent's data's version, 12.1") || strings.Contains(string(o), SyncMarker) || strings.Contains(string(o), "pulling") {
 		t.Fatalf("a release syncing from a parent that never ran its image (%v):\n%s", err, o)
 	}
 }

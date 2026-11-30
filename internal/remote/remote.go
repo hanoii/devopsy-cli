@@ -499,9 +499,9 @@ func devopsyCall(projectName string, args []string, exec bool) string {
 }
 
 // lockWait takes the lock on fd (shared with -s): at once, or saying what
-// it waits for, up to 10 minutes, then giving up with 75.
+// it waits for, up to 10 minutes, then giving up with LockGaveUpExit.
 func lockWait(fd int, shared bool, what string) string {
-	return lockWaitOr(fd, shared, what, "exit 75")
+	return lockWaitOr(fd, shared, what, "exit "+strconv.Itoa(LockGaveUpExit))
 }
 
 // lockWaitOr is lockWait running timeout when the wait ends: an
@@ -638,6 +638,20 @@ func serverPrelude(t *Target) string {
 	s.Path = ""
 	return basePrelude(&s)
 }
+
+// LockGaveUpExit is devopsy's exit when a wait for a lock or another process gave up, nothing
+// changed: run it again (lockWait in a script, boundedWait in Go). Documented, as 75 is
+// sysexits' EX_TEMPFAIL.
+const LockGaveUpExit = 75
+
+// SnapshotSkippedExit is --snapshot-step release-check's exit when the release takes no
+// snapshot (said), which its script goes on from: between devopsy's pieces only.
+const SnapshotSkippedExit = 3
+
+// ImagesRebuildExit is --images restore's exit when an image the release builds is gone, which
+// its script fetches and restores again: between devopsy's pieces only, every failure of
+// devopsy's exiting 1.
+const ImagesRebuildExit = 4
 
 // SettingsRefusedExit is --release-settings' exit when it refused the environment it was
 // given, having said why: the script then stops without a line of its own.
@@ -1073,9 +1087,9 @@ fi
 func releaseSnapshotSetup(t *Target, projectName string, restore bool) string {
 	// A restore holds the sync and snapshot locks already, to its end.
 	locks := `  exec 5>"$base/` + SyncLockFile + `"
-` + lockWaitOr(5, false, "a sync or an export from $base", "not_live 75") + `
+` + lockWaitOr(5, false, "a sync or an export from $base", "not_live "+strconv.Itoa(LockGaveUpExit)) + `
   exec 6>"$base/` + SnapshotLockFile + `"
-` + lockWaitOr(6, false, "a snapshot of $base", "not_live 75") + `
+` + lockWaitOr(6, false, "a snapshot of $base", "not_live "+strconv.Itoa(LockGaveUpExit)) + `
   rm -f "$base/` + SnapshotHoldingFile + `"
 `
 	unlock := "    exec 6>&- 5>&-\n"
@@ -1099,7 +1113,7 @@ if [ -n "$prev" ]; then
   (cd "$base/current" && ` + devopsyCall(projectName, []string{SnapshotStepFlag, "release-check"}, false) + `) || rs=$?
   case $rs in
     0) rs_id=$(devopsy ` + ReleaseIDFlag + ` "$snaps") ;;
-    3) ;;
+    ` + strconv.Itoa(SnapshotSkippedExit) + `) ;;
     *) not_live 1 ;;
   esac
   if [ -n "$rs_id" ]; then
@@ -1252,7 +1266,7 @@ func leftPath(t *Target) string {
 //   - image_lock shared|exclusive <doing> [now] and image_unlock: the
 //     server's image lock (ImagesLock) on fd 8, always taken after the
 //     release lock (fd 9). With now it never waits; otherwise up to 10
-//     minutes, naming the holders (image_holders). Returns 75 when it
+//     minutes, naming the holders (image_holders). Returns LockGaveUpExit when it
 //     could not take it, $il_busy saying why: removals also need Docker
 //     to answer, or every image would look gone. A flock ends with its
 //     processes, so a holder that dies frees it; a fetch's children keep
@@ -1293,7 +1307,7 @@ image_lock() {
     if [ "${3:-}" = now ]; then
       il_busy="the server's images are in use by $(image_holders)"
       exec 8>&-
-      return 75
+      return ` + strconv.Itoa(LockGaveUpExit) + `
     fi
     ` + timerStart("il_t") + `    devopsy --say info "waiting for the server's images, held by $(image_holders), up to 10 minutes"
     il_s=0
@@ -1303,14 +1317,14 @@ image_lock() {
       # Above 128, a signal ended the wait (Ctrl-C), not the 10 minutes.
       [ "$il_s" -gt 128 ] || devopsy --say error "$il_busy after 10 minutes"
       exec 8>&-
-      return 75
+      return ` + strconv.Itoa(LockGaveUpExit) + `
     fi
     ` + sayTook("il_t", `"done waiting for the server's images"`) + `  fi
   if [ "$1" = exclusive ] && ! docker version >/dev/null 2>&1; then
     il_busy="Docker is not answering"
     [ "${3:-}" = now ] || devopsy --say warning "$il_busy"
     exec 8>&-
-    return 75
+    return ` + strconv.Itoa(LockGaveUpExit) + `
   fi
   # Only for messages: a full disk must not fail the lock.
   mkdir -p "$images_dir/` + ImagesHolders + `" 2>/dev/null || true
@@ -1723,7 +1737,7 @@ func ReleasesRemoveScript(t *Target, projectName string, ids []string, goneOK bo
 fi
 ` + releaseLock(false, false) + releaseImages(projectName, t) + `prev=$(readlink "$base/current" 2>/dev/null || true)
 prev=${prev%/` + CodeDir + `}
-image_lock exclusive removing || { devopsy --say error "nothing removed"; exit 75; }
+image_lock exclusive removing || { devopsy --say error "nothing removed"; exit ` + strconv.Itoa(LockGaveUpExit) + `; }
 ` + lockedGate(true, "image_unlock; ") + `img recover "$base"
 # Every id checked first (gone, current: nothing removed), then each with
 # its images (images.RemoveReleases).
@@ -2221,7 +2235,7 @@ if [ -d "$base/.devopsy" ] && [ ! -d "$base/releases" ]; then
 fi
 ` + releaseLock(false, false) + `exec 5>"$base/` + SyncLockFile + `"
 ` + lockWait(5, false, "a sync or an export from $base") + `
-` + snapshotLock(false) + releaseImages(projectName, t) + `image_lock exclusive removing || { devopsy --say error "$base stays as it was"; exit 75; }
+` + snapshotLock(false) + releaseImages(projectName, t) + `image_lock exclusive removing || { devopsy --say error "$base stays as it was"; exit ` + strconv.Itoa(LockGaveUpExit) + `; }
 ` + lockedGate(true, "image_unlock; ") + `img recover "$base"
 dir=
 if [ -d "$base/current" ]; then
