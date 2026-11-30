@@ -53,11 +53,12 @@ func runHowto(args []string, out io.Writer) int {
 	}
 	t, ok := howto.Find(args[0])
 	if !ok {
-		why := "no topic " + args[0]
+		// Its topics are the binary's own: one it has not is the command line's mistake.
+		u := cli.UsageError{Flag: howto.Flag, Word: args[0], Remedies: []report.Remedy{report.Hint("the topics:", "devopsy "+howto.Flag)}}
 		if n := cli.Nearest(args[0], howto.Names()); n != "" {
-			why += " (did you mean " + n + "?)"
+			u.Details = []string{"did you mean " + n + "?"}
 		}
-		return failErr(&report.Failure{Msg: why, Remedies: []report.Remedy{report.Hint("the topics:", "devopsy "+howto.Flag)}})
+		return usage(nil, u)
 	}
 	fmt.Fprint(out, t.Text())
 	return 0

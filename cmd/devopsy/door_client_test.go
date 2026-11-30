@@ -264,7 +264,7 @@ func TestComposeHelpIsComposesOwn(t *testing.T) {
 		if got := composeHelp(strings.Fields(args)); got != want {
 			t.Errorf("%q: %v, want %v", args, got, want)
 		}
-	}	// Compose's own flags before the verb, as devopsy's plans and a project user's compose
+	} // Compose's own flags before the verb, as devopsy's plans and a project user's compose
 	// give them (composeAsksHelp).
 	for args, want := range map[string]bool{
 		"-f a.yaml -p shop up --help": true, "--help": true, "-p shop -h": true, "--profile x exec web df -h": false,

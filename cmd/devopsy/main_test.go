@@ -2173,6 +2173,7 @@ func TestUsageErrors(t *testing.T) {
 		{[]string{"--context-hash", "a", "b"}, "devopsy: error: --context-hash a takes no b\n", false},
 		{[]string{"--debug", "env", "--x"}, "devopsy: error: --debug env takes no --x\n", false},
 		{[]string{"--debug", "labels", "x"}, "devopsy: error: --debug labels takes no x\n", false},
+		{[]string{"--debug", "lables"}, "devopsy: error: --debug takes no lables\n", false},
 		{[]string{"--debug", "capabilities", "x"}, "devopsy: error: --debug capabilities takes no x\n", false},
 		{[]string{"--debug", "imports", "x"}, "devopsy: error: --debug imports takes no x\n", false},
 		{[]string{"--debug", "schema", "--user", "x"}, "devopsy: error: --debug schema takes no x\n", false},
