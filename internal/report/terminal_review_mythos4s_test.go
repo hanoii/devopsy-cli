@@ -80,3 +80,30 @@ func TestTerminalRelayedMarkShowsWhateverTheColors(t *testing.T) {
 		}
 	}
 }
+
+// Bug (review round 4, mythos4s): the same cause from the other side: the stream keeps one
+// color state for the rows a relay passed on and for the relaying server's own, so a color the
+// child leaves set (conceal) is written again after the mark of the parent's next rows: a line
+// of the parent's own that no Paint colors (a tool's, tar's warning, a step's output) shows
+// concealed, and the child has hidden what the parent said. A row's colors are its author's:
+// the child's end where the parent's own row starts, and the parent's where a relayed one does.
+func TestTerminalChildsColorsStayOnItsRows(t *testing.T) {
+	t.Parallel()
+	const own = "tar: mnt/db/base: file changed as we read it"
+	for name, color := range map[string]string{"conceal": "\x1b[8m", "black on black": "\x1b[30;40m"} {
+		var out strings.Builder
+		tt := NewTerminal()
+		s := tt.Stream(&out, "prod", 0, true, func() int { return 100 }).Relays("dev")
+		r := NewRelay(s, "dev")
+		_, _ = r.Write([]byte("copying" + color + "\n"))
+		_, _ = r.Own().Write([]byte(own + "\n"))
+		s.Flush()
+		found := false
+		for _, row := range seenOf(out.String(), 100) {
+			found = found || row == "@prod: "+own
+		}
+		if !found {
+			t.Errorf("%s: the parent's own row shows in the child's colors: seen %q\nwritten: %q", name, seenOf(out.String(), 100), out.String())
+		}
+	}
+}
