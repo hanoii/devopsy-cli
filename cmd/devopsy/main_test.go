@@ -1504,9 +1504,7 @@ func TestInstancesEndToEnd(t *testing.T) {
 	if !strings.Contains(string(data), "COMPOSE_PROJECT_NAME='shop-b-prod'") || !strings.Contains(string(data), "DEVOPSY_TARGET='devopsy@server:b/prod'") {
 		t.Errorf("target.env:\n%s", data)
 	}
-	// Known now: no question. In a new second: release ids are seconds,
-	// and a taken one is refused.
-	time.Sleep(time.Until(time.Now().Truncate(time.Second).Add(time.Second)))
+	// Known now: no question.
 	if out, code := run(nil, "@b/prod", "--release"); code != 0 {
 		t.Fatalf("second release (%d):\n%s", code, out)
 	}
@@ -2065,9 +2063,6 @@ func TestReleasesRemove(t *testing.T) {
 		return ids
 	}
 	for i, extra := range [][]string{nil, {"FAIL_REMOTE=1"}, nil, {"FAIL_REMOTE=1"}, nil} {
-		if i > 0 {
-			time.Sleep(1100 * time.Millisecond) // release ids are per second
-		}
 		if out, code := run(extra, "@prod", "--release"); (code == 0) != (extra == nil) {
 			t.Fatalf("release %d (%d):\n%s", i+1, code, out)
 		}
