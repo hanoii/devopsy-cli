@@ -466,8 +466,9 @@ case "$*" in
   # compressed) from the mirror to stdout, the data measured (du -sk:
   # FAKE_DU kilobytes each, 4 by default).
   # A snapshot's tar, decompressed (a fake take's is a plain tar, an
-  # import's copy zstd: unzstd) into the FIFO of -v <dir>:/o.
-  "run --rm --name devopsy-snapshot-"*"-check "*)
+  # import's copy zstd: unzstd) into the FIFO of -v <dir>:/o: an import's
+  # check, and a restore's look before its question.
+  "run --rm --name devopsy-snapshot-"*"-check "*|"run --rm --name devopsy-snapshot-"*"-look "*)
     # FAKE_STALE_CHECK: a check's container a devopsy killed outright
     # left, blocked on opening its FIFO: Docker refuses the name until
     # that container is removed (rm -f), as for any name in use.

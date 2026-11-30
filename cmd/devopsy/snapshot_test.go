@@ -4164,6 +4164,14 @@ func TestRestoreSaysItsRisksBeforeItsQuestion(t *testing.T) {
 	if i := strings.Index(out, differs); code == 0 || i < 0 || i < strings.Index(out, "devopsy: looking at snapshot "+m[1]+" before asking\n") || i > strings.Index(out, "to go on, type") || !strings.Contains(out, "$ devopsy @prod --snapshots restore "+m[1]+" --with-env\n") {
 		t.Errorf("the question, without the difference announced before it (%d):\n%s", code, out)
 	}
+	// Answered, a restore and a --no-code one say it once, in the look before the question
+	// (RestoreLookedEnv), never again past it; the look reads the tars (no fake's mkdir).
+	for _, words := range [][]string{nil, {"--no-code"}} {
+		out, code = atTerminalRun(t, s, "shop/prod\n", append([]string{"@prod", "--snapshots", "restore", m[1]}, words...)...)
+		if i := strings.Index(out, differs); code != 0 || i < 0 || i > strings.Index(out, "to go on, type") || strings.Count(out, differs) != 1 || strings.Contains(out, "mkdir:") {
+			t.Errorf("%v: a look at a terminal, the difference not said once before the question (%d):\n%s", words, code, out)
+		}
+	}
 	// Asked with --with-env, nothing differs that stays.
 	if out, _ := atTerminalRun(t, s, "nope\n", "@prod", "--snapshots", "restore", m[1], "--with-env"); strings.Contains(out, "differs") {
 		t.Errorf("the question with --with-env names a difference:\n%s", out)
