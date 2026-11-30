@@ -29,11 +29,11 @@ func runLocalRelease(cwd string, args []string, color bool) int {
 	}
 	projectDir, err := cli.FindProjectDir(cwd)
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	c, err := remote.LoadConfig(projectDir)
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	if c.Defaults == nil || c.Defaults.Release == nil {
 		return failErr(report.Errorf([]string{
@@ -121,15 +121,15 @@ func runLocalDestroy(cwd string, args []string, color bool) int {
 	}
 	projectDir, err := cli.FindProjectDir(cwd)
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	c, err := remote.LoadConfig(projectDir)
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	step, err := destroyStep(projectDir)
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	if len(step) > 0 {
 		if _, err := cli.CheckCommand(projectDir, step[0], cli.Bare); err != nil {
@@ -187,7 +187,7 @@ func runDestroyData(cwd string, args []string, color bool) int {
 	}
 	step, err := destroyStep(projectDir)
 	if err != nil {
-		report.Error("the release's destroy step: " + err.Error())
+		report.Fail(fmt.Errorf("the release's destroy step: %w", err))
 		return 1
 	}
 	return destroyData(filepath.Dir(projectDir), step, color)
@@ -207,7 +207,7 @@ func runReleaseInherit(cwd string, args []string) int {
 	}
 	t, err := remote.ReleaseEnvironment(projectDir)
 	if err != nil {
-		report.Error("the release's inherit: " + err.Error())
+		report.Fail(fmt.Errorf("the release's inherit: %w", err))
 		return 1
 	}
 	for _, k := range t.Inherit {
@@ -245,7 +245,7 @@ func runReleaseSteps(cwd string, args []string, color bool) int {
 	kind, phase := args[0], args[1]
 	projectDir, err := cli.FindProjectDir(cwd)
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	from := projectDir
 	if len(args) == 3 {
@@ -253,7 +253,7 @@ func runReleaseSteps(cwd string, args []string, color bool) int {
 	}
 	t, err := remote.ReleaseEnvironment(from)
 	if err != nil {
-		return fail("the release's steps: " + err.Error())
+		return failErr(fmt.Errorf("the release's steps: %w", err))
 	}
 	if kind == "reload" {
 		// One step, no phases: the release's reload:, else devopsy's own.
@@ -310,7 +310,7 @@ func runReleaseSteps(cwd string, args []string, color bool) int {
 func destroyData(cwd string, step []string, color bool) int {
 	projectDir, err := cli.FindProjectDir(cwd)
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	root := filepath.Dir(projectDir)
 	if len(step) > 0 {
@@ -334,7 +334,7 @@ func destroyData(cwd string, step []string, color bool) int {
 		}
 		// Destroy takes everything down anyway: no closure.
 		if err := endWriters(root, base, []cli.SyncService{}); err != nil {
-			return fail(err.Error() + ": nothing removed")
+			return failErr(fmt.Errorf("%w: nothing removed", err))
 		}
 		// Every container of devopsy's this environment has, whatever its
 		// task, is a leftover of a devopsy killed outright (--destroy holds
@@ -343,7 +343,7 @@ func destroyData(cwd string, step []string, color bool) int {
 		// rsync into it, a clone's, a snapshot's, writing as root into
 		// what goes, would fail the removal of $base.
 		if err := removeLeft(composeName(root), ""); err != nil {
-			return fail(err.Error() + ": nothing removed")
+			return failErr(fmt.Errorf("%w: nothing removed", err))
 		}
 	}
 	ctx, stop := interruptible()
@@ -377,7 +377,7 @@ func destroyData(cwd string, step []string, color bool) int {
 			base = filepath.Dir(filepath.Dir(base))
 		}
 		if err := images.RemoveHistory(base); err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 		// The snapshots' mirror, root's (rsync as root), as root, wherever
 		// the server's snapshot root puts them (basePrelude exports it).
@@ -385,18 +385,18 @@ func destroyData(cwd string, step []string, color bool) int {
 		// one a push or an export killed outright left (--destroy holds the
 		// sync lock: none is in use; their containers went above).
 		if err := removeClone(ctx, destroy.with("-clone"), filepath.Join(base, "snapshots"), snapshotClone); err != nil {
-			return fail("removing the snapshots' clone: " + err.Error())
+			return failErr(fmt.Errorf("removing the snapshots' clone: %w", err))
 		}
 		clones, _ := filepath.Glob(filepath.Join(base, remote.SyncClonePrefix+"*"))
 		for _, c := range clones {
 			if err := removeClone(ctx, destroy.with("-clone"), base, filepath.Base(c)); err != nil {
-				return fail("removing " + filepath.Base(c) + ": " + err.Error())
+				return failErr(fmt.Errorf("removing %s: %w", filepath.Base(c), err))
 			}
 		}
 		snaps := snapshotsOf(base)
 		if fileExists(filepath.Join(snaps, remote.SnapshotMirror)) {
 			if err := dockerRun(ctx, destroy.with("-mirror"), "-v", snaps+":/s", remote.UtilImage, "rm", "-rf", "/s/"+remote.SnapshotMirror); err != nil {
-				return fail("removing the snapshots' mirror: " + err.Error())
+				return failErr(fmt.Errorf("removing the snapshots' mirror: %w", err))
 			}
 		}
 	}

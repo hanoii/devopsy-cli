@@ -66,7 +66,7 @@ func runReleases(t *remote.Target, projectName string, args []string, color bool
 	if len(words) == 0 {
 		boxed, err := borders.on(os.Stdout)
 		if err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 		fmt.Print(remote.FormatReleases(out.String(), boxed, terminalWidth(os.Stdout)))
 		return 0

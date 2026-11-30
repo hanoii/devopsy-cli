@@ -145,15 +145,20 @@ func (l *Logger) Error(msg string, details ...string) { l.Say(ErrorLevel, msg, d
 
 // Fail says why the command fails, from err: its message, then the
 // details and fixes a Failure in its chain carries, then more fixes.
-func (l *Logger) Fail(err error, more ...Remedy) {
+func (l *Logger) Fail(err error, more ...Remedy) { l.SayErr(ErrorLevel, err, more...) }
+
+// SayErr says err whole at lv, as Fail does at ErrorLevel: lines it carries as said (Said)
+// passed on as they are, else its message, the details and fixes a Failure in its chain
+// carries, then more fixes, then each failure it carries after its own (Failure.Also).
+func (l *Logger) SayErr(lv Level, err error, more ...Remedy) {
 	if s, ok := SaidIn(err); ok {
 		l.PassOn(s.Lines)
 		return
 	}
 	fixes := Remedies(err)
-	l.Say(ErrorLevel, err.Error(), Details(err), append(fixes[:len(fixes):len(fixes)], more...)...)
+	l.Say(lv, err.Error(), Details(err), append(fixes[:len(fixes):len(fixes)], more...)...)
 	for _, f := range Also(err) {
-		l.Say(ErrorLevel, f.Msg, f.Details, f.Remedies...)
+		l.Say(lv, f.Msg, f.Details, f.Remedies...)
 	}
 }
 
@@ -240,6 +245,9 @@ func Error(msg string, details ...string) { std.Error(msg, details...) }
 
 // Fail says why the command fails, from err, through Default.
 func Fail(err error, more ...Remedy) { std.Fail(err, more...) }
+
+// SayErr says err whole at lv, through Default.
+func SayErr(lv Level, err error, more ...Remedy) { std.SayErr(lv, err, more...) }
 
 // Debug says what devopsy runs (-v), through Default.
 func Debug(msg string, details ...string) { std.Debug(msg, details...) }

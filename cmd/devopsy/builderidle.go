@@ -226,7 +226,8 @@ func runBuilderIdle(args []string) int {
 		args = args[:1]
 	}
 	closeInherited(keep)
-	fail := func(why string) int {
+	// answerFailed writes why on the answer, for its caller to say, and is the exit.
+	answerFailed := func(why string) int {
 		if answer != nil {
 			_, _ = answer.Write(append([]byte{stopperFailed}, why...))
 			answer.Close()
@@ -239,24 +240,24 @@ func runBuilderIdle(args []string) int {
 	project := args[0]
 	d, err := remote.ServerDoor()
 	if err != nil || d == nil || d.Space == "" {
-		return fail(fmt.Sprintf("the server's door does not read: %v", err))
+		return answerFailed(fmt.Sprintf("the server's door does not read: %v", err))
 	}
 	if u, ok := d.Users[door.UserOf(project)]; !ok || u.Project != project {
-		return fail(project + " is no project user's")
+		return answerFailed(project + " is no project user's")
 	}
 	lock, err := pathlock.Open(door.BuilderLockOf(d.Space, project))
 	if err != nil {
-		return fail(err.Error())
+		return answerFailed(err.Error())
 	}
 	defer lock.Close()
 	idle, err := pathlock.Open(door.BuilderIdleLockOf(d.Space, project))
 	if err != nil {
-		return fail(err.Error())
+		return answerFailed(err.Error())
 	}
 	defer idle.Close()
 	held, err := idle.Try(syscall.LOCK_EX)
 	if err != nil {
-		return fail(err.Error())
+		return answerFailed(err.Error())
 	}
 	say := byte(stopperDeclined)
 	if held {

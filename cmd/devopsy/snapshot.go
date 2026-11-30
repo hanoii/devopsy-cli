@@ -246,7 +246,7 @@ func runSnapshotStep(cwd string, args []string) int {
 	switch args[0] {
 	case "leftovers":
 		if err := snapshotLeftovers(cwd, p); err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 		return 0
 	case "check":
@@ -271,7 +271,7 @@ func runSnapshotStep(cwd string, args []string) int {
 			// No first pass: the stopped one clones the data or writes the
 			// tars.
 			if err := removeMirror(ctx, cwd, p); err != nil {
-				return fail("removing the snapshots' mirror: " + interrupted(ctx, err).Error())
+				return failErr(fmt.Errorf("removing the snapshots' mirror: %w", interrupted(ctx, err)))
 			}
 			return 0
 		}
@@ -366,7 +366,7 @@ func runSnapshotStep(cwd string, args []string) int {
 			return usage(nil, cli.WordsError(remote.SnapshotStepFlag, args, "receive", "<directory>"))
 		}
 		if err := snapshotReceive(os.Stdin, args[1]); err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 		return 0
 	case "release-check":
@@ -410,7 +410,7 @@ func runSnapshotStep(cwd string, args []string) int {
 		}
 		signal.Ignore(syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGPIPE)
 		if err := snapshotTar(cwd, p, args[1]); err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 		if pid, err := strconv.Atoi(args[2]); err == nil {
 			for start := time.Now(); syscall.Kill(pid, 0) == nil && time.Since(start) < time.Hour; time.Sleep(time.Second) {
@@ -429,7 +429,7 @@ func runSnapshotStep(cwd string, args []string) int {
 			return usage(nil, cli.WordsError(remote.SnapshotStepFlag, args, "release-record", "live|done", "<next release>"))
 		}
 		if err := releaseRecord(cwd, args[1], args[2]); err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 		return 0
 	case "restored":
@@ -437,7 +437,7 @@ func runSnapshotStep(cwd string, args []string) int {
 			return usage(nil, cli.WordsError(remote.SnapshotStepFlag, args, "restored", "<snapshot>"))
 		}
 		if err := snapshotRestored(cwd, p, args[1]); err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 		return 0
 	case "tar":
@@ -448,7 +448,7 @@ func runSnapshotStep(cwd string, args []string) int {
 		// gone (its writes go to the server's log).
 		signal.Ignore(syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGPIPE)
 		if err := snapshotTar(cwd, p, args[1]); err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 		pruneSnapshots(p, snapshotRemover(cwd, p, 0))
 		return 0
@@ -646,7 +646,7 @@ func snapshotStopped(cwd string, p snapshotPaths, id, rel, next string) int {
 	ctx, stopSig := interruptible()
 	defer stopSig()
 	if err := settleStops(cwd, p.base); err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	d, err := readSnapshotData(ctx, cwd)
 	if err != nil {
@@ -732,9 +732,9 @@ func snapshotStopped(cwd string, p snapshotPaths, id, rel, next string) int {
 		if rerr := restore(); rerr != nil {
 			undo()
 			if err != nil {
-				report.Error(err.Error())
+				report.Fail(err)
 			}
-			return fail(rerr.Error() + ": no snapshot taken")
+			return failErr(fmt.Errorf("%w: no snapshot taken", rerr))
 		}
 	}
 	if err != nil {
@@ -742,7 +742,7 @@ func snapshotStopped(cwd string, p snapshotPaths, id, rel, next string) int {
 		if ctx.Err() != nil {
 			return fail("interrupted: no snapshot taken, the services started again")
 		}
-		return fail(err.Error() + ": no snapshot taken")
+		return failErr(fmt.Errorf("%w: no snapshot taken", err))
 	}
 	// The mirror, or the tars, hold the snapshot: from here on nothing
 	// interrupts.
@@ -754,16 +754,16 @@ func snapshotStopped(cwd string, p snapshotPaths, id, rel, next string) int {
 		// What it left stopped, for the release to clear once its run step
 		// ended (release-record done).
 		if err := os.WriteFile(filepath.Join(next, releaseStoppedFile), []byte(strings.Join(stopped, "\n")+"\n"), 0o644); err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 	}
 	if err := writeSnapshotDir(cwd, p, d, tmp, id, rel, kind, how); err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	if how == "none" {
 		// Complete already: the tar step only prunes.
 		if err := os.Rename(tmp, filepath.Join(p.snaps, id)); err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 		snapshotTaken(id)
 	}
@@ -1750,7 +1750,7 @@ func runSnapshots(t *remote.Target, projectName string, args []string, color boo
 		}
 		boxed, err := borders.on(os.Stdout)
 		if err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 		g := snapshotsGrid(snaps, boxed)
 		g.MaxWidth = terminalWidth(os.Stdout)
@@ -2550,7 +2550,7 @@ func snapshotRestoreData(cwd string, p snapshotPaths, snap, rel string, noCode b
 	id := filepath.Base(snap)
 	m, err := readManifest(snap)
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	// Before anything stops, unless the look before the question said it.
 	if os.Getenv(remote.RestoreEnvEnv) == "" && os.Getenv(remote.RestoreLookedEnv) == "" {
@@ -2565,7 +2565,7 @@ func snapshotRestoreData(cwd string, p snapshotPaths, snap, rel string, noCode b
 	own := os.Getenv(remote.RestoreSnapshotEnv)
 	if rec, ok := readSyncRecord(cwd); own == "" || !ok || rec.snapID != own {
 		if err := settleStops(cwd, p.base); err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 	}
 	projectDir, services, err := cli.SyncServices(cwd, os.Environ())
@@ -2573,11 +2573,11 @@ func snapshotRestoreData(cwd string, p snapshotPaths, snap, rel string, noCode b
 		return failErr(err)
 	}
 	if err := endMarkedWriters(cwd, p.base, services); err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	mnt, err := dataMnt(projectDir)
 	if err != nil {
-		return fail("the project's mnt: " + err.Error())
+		return failErr(fmt.Errorf("the project's mnt: %w", err))
 	}
 	// Every tar goes where the restored code's services with data have it,
 	// a volume by the name compose gives its key there, never by what the
@@ -2641,7 +2641,7 @@ func snapshotRestoreData(cwd string, p snapshotPaths, snap, rel string, noCode b
 					continue
 				}
 				if there, err := volumeExists(ctx, v.Name); err != nil {
-					return fail(err.Error() + ": nothing restored")
+					return failErr(fmt.Errorf("%w: nothing restored", err))
 				} else if there {
 					bad = append(bad, "volume "+v.Key)
 				}
@@ -2659,7 +2659,7 @@ func snapshotRestoreData(cwd string, p snapshotPaths, snap, rel string, noCode b
 			continue
 		}
 		if err := ensureVolumes(ctx, restoredCode, composeName(cwd), []cli.Volume{volumes[t.name]}, restored); err != nil {
-			return fail(err.Error() + ": nothing restored")
+			return failErr(fmt.Errorf("%w: nothing restored", err))
 		}
 	}
 	// Stopped: the current release's services with data, and any of its
@@ -2677,15 +2677,15 @@ func snapshotRestoreData(cwd string, p snapshotPaths, snap, rel string, noCode b
 	// anything stops.
 	idmap, err := ownMap(cwd)
 	if err != nil {
-		return fail(fmt.Sprintf("this environment's own uids, which its data takes: %v: nothing restored", err))
+		return failErr(fmt.Errorf("this environment's own uids, which its data takes: %w: nothing restored", err))
 	}
 	_, restore, err := stopSet(cwd, set, true)
 	// Up to the mark, a failure starts again what was stopped.
 	before := func(err error) int {
 		if rerr := restore(); rerr != nil {
-			report.Error(rerr.Error())
+			report.Fail(rerr)
 		}
-		return fail(err.Error() + ": nothing restored")
+		return failErr(fmt.Errorf("%w: nothing restored", err))
 	}
 	if err != nil {
 		return before(err)

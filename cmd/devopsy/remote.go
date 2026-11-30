@@ -42,7 +42,7 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 	env := cli.NewEnv(os.Environ())
 	if projectDir != "" {
 		if err := cli.LoadDotenv(env, filepath.Join(projectDir, ".env")); err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 		projectEnv = env.Lookup
 	}
@@ -182,7 +182,7 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 	ssh := func(script string, stdin io.Reader, tty bool) int {
 		code, err := remote.SSH(t, script, stdin, nil, tty)
 		if err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 		return code
 	}
@@ -209,7 +209,7 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 			// and ~/.ssh/config's User.
 			code, err := remote.SSHWith(t, []string{"-l", "root"}, remote.RootUserShellScript(), nil, nil, tty, nil)
 			if err != nil {
-				return fail(err.Error())
+				return failErr(err)
 			}
 			return code
 		}
@@ -319,7 +319,7 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 		var out bytes.Buffer
 		code, err := remote.SSH(t, remote.LogReadScript(t, prefix), bytes.NewReader(nil), &out, false)
 		if err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 		// Both logs are the server's to write, the session's too: shown as a session's lines are.
 		printServers(t, string(joinLogs(out.Bytes())))
@@ -498,7 +498,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	// anything runs.
 	names, err := cli.ComposeVariables(projectDir)
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	readsUIDs := cli.ReadsUIDs(names)
 	for k := range t.Env {
@@ -527,11 +527,11 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	// anything is uploaded (--prepare-release checks it again, under the
 	// release lock).
 	if role, _, err := cli.ProjectRoles(projectDir); err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	} else if role != "" {
 		var out bytes.Buffer
 		if code, err := remote.SSHContext(early, t, nil, remote.RoleHoldersScript(t, role), bytes.NewReader(nil), &out, false, nil); err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		} else if code != 0 {
 			return code
 		}
@@ -547,7 +547,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 		var out bytes.Buffer
 		code, err := remote.SSHContext(early, t, nil, remote.InstanceExistsScript(t), bytes.NewReader(nil), &out, false, nil)
 		if err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 		if code != 0 {
 			return code
@@ -578,7 +578,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 		var out bytes.Buffer
 		code, err := remote.SSHContext(early, t, nil, remote.CurrentExistsScript(t, nil), bytes.NewReader(nil), &out, false, nil)
 		if err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 		if code != 0 {
 			return code

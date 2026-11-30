@@ -49,7 +49,7 @@ func runUpgrade(args []string, color bool) int {
 		exe, err = filepath.EvalSymlinks(exe)
 	}
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
@@ -62,7 +62,7 @@ func runUpgrade(args []string, color bool) int {
 		}
 	} else {
 		if tag, err = update.Latest(ctx, update.Repo); err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 		update.Remember(update.CacheFile(), tag)
 		if !update.Newer(tag, version) {
@@ -75,7 +75,7 @@ func runUpgrade(args []string, color bool) int {
 	if errors.Is(err, fs.ErrPermission) {
 		return failErr(&report.Failure{Msg: "cannot write to " + filepath.Dir(exe), Remedies: []report.Remedy{report.Fix("", "sudo devopsy --upgrade")}})
 	} else if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	report.Info(fmt.Sprintf("downloading devopsy %s", tag))
 	bin, err := update.Download(ctx, update.Repo, tag)
@@ -86,7 +86,7 @@ func runUpgrade(args []string, color bool) int {
 		os.Remove(tmp.Name())
 	}
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	if v := strings.TrimPrefix(tag, "v"); v == version {
 		report.Info(fmt.Sprintf("devopsy %s reinstalled (%s)", v, exe))
@@ -122,7 +122,7 @@ func runMatchServerVersion(t *remote.Target, args []string, color bool) int {
 	}
 	v, err := serverRelease(out.String())
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	if v == version {
 		report.Info("devopsy " + version + " is the server's already")

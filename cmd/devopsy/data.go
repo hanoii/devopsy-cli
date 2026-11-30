@@ -293,13 +293,13 @@ func runExport(cwd string, args []string, color bool) int {
 	}
 	s, err := dataService(services, name)
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	// On a target, what a snapshot's take killed outright left stopped
 	// starts again first (ExportScript holds the release lock).
 	if cli.InRelease(projectDir) {
 		if err := settleStops(cwd, filepath.Dir(cwd)); err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 	}
 	if data, err := os.ReadFile(filepath.Join(filepath.Dir(cwd), remote.SyncIncompleteFile)); err == nil {
@@ -330,7 +330,7 @@ func runExport(cwd string, args []string, color bool) int {
 		}
 	default:
 		if mnt, err = dataMnt(projectDir); err != nil {
-			return fail("the project's mnt: " + err.Error())
+			return failErr(fmt.Errorf("the project's mnt: %w", err))
 		}
 		for _, d := range s.Dirs {
 			if _, err := os.Lstat(filepath.Join(mnt, d)); err != nil {
@@ -342,7 +342,7 @@ func runExport(cwd string, args []string, color bool) int {
 		for _, v := range s.Volumes {
 			ok, err := volumeExists(ctx, v.Name)
 			if err != nil {
-				return fail(err.Error())
+				return failErr(err)
 			}
 			if !ok {
 				report.Info("the volume " + v.Key + " does not exist: skipped")
@@ -357,7 +357,7 @@ func runExport(cwd string, args []string, color bool) int {
 			return fail("mnt/" + e + " is a symlink: a tar would carry only the link: make it a directory, mounting what it points to there, to export it")
 		}
 		if err := ensureUtilImage(ctx); err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 	}
 	// What ran on the data goes with it (images.ExportData), for an
@@ -389,7 +389,7 @@ func runExport(cwd string, args []string, color bool) int {
 	canClone := false
 	if onTarget && s.Copy == cli.CopyVolumes {
 		if err := removeLeftoverClones(composeName(cwd), filepath.Dir(cwd)); err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 		canClone = slices.Contains(cli.StoppedNames(set), name) && cloneCheck(ctx, composeName(cwd), filepath.Dir(cwd), id, d)
 	}
@@ -405,9 +405,9 @@ func runExport(cwd string, args []string, color bool) int {
 		if canClone {
 			_ = os.Remove(checked)
 		}
-		code := fail(err.Error())
+		code := failErr(err)
 		if err := restore(); err != nil {
-			fail(err.Error())
+			failErr(err)
 		}
 		return code
 	}
@@ -457,7 +457,7 @@ func runExport(cwd string, args []string, color bool) int {
 			for _, e := range entries {
 				m, merr := bindMount(filepath.Join(mnt, e), "/x/"+e)
 				if merr != nil {
-					return fail(merr.Error())
+					return failErr(merr)
 				}
 				run = append(run, "--mount", m+",readonly")
 			}
@@ -470,13 +470,13 @@ func runExport(cwd string, args []string, color bool) int {
 	}
 	if err != nil {
 		err = interrupted(ctx, err)
-		code = fail("export " + name + ": " + err.Error() + ": what was written is incomplete")
+		code = failErr(fmt.Errorf("export %s: %w: what was written is incomplete", name, err))
 	}
 	if !restored {
 		restoreErr = restore()
 	}
 	if restoreErr != nil {
-		code = fail(restoreErr.Error())
+		code = failErr(restoreErr)
 	}
 	if code == 0 {
 		timer.Stop("exported " + name)
@@ -1201,7 +1201,7 @@ func runImport(cwd string, args []string, color bool) int {
 	}
 	s, err := dataService(services, name)
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	if s.Copy == cli.CopyCustom && !isExecutable(dataHookFile(projectDir, "import")) {
 		return fail(fmt.Sprintf("%s is labeled %s=%s: the project needs an executable .devopsy/capabilities/%s/import", name, cli.DataCopyLabel, cli.CopyCustom, cli.DataCapability))
@@ -1209,7 +1209,7 @@ func runImport(cwd string, args []string, color bool) int {
 	// What an mnt import extracts goes to its owner.
 	owners, err := cli.MntOwners(services)
 	if err != nil {
-		return fail(err.Error() + ": nothing imported")
+		return failErr(fmt.Errorf("%w: nothing imported", err))
 	}
 	// On a target the import keeps a mark and a record next to the
 	// release (none without a target: a release in place has nothing
@@ -1220,7 +1220,7 @@ func runImport(cwd string, args []string, color bool) int {
 	if onTarget {
 		var err error
 		if prior, err = importOnTarget(cwd, base, name, services); err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 		// What it starts again after its stop (a custom stream's up, a volumes import's up for a
 		// service whose held image changed) meets the server's door, which may refuse it: judged
@@ -1242,7 +1242,7 @@ func runImport(cwd string, args []string, color bool) int {
 	// waits for.
 	f, err := importSpool(projectDir, name)
 	if err != nil {
-		return fail("the spool for " + name + ": " + err.Error())
+		return failErr(fmt.Errorf("the spool for %s: %w", name, err))
 	}
 	spool := f.Name()
 	defer os.Remove(spool)
@@ -1257,7 +1257,7 @@ func runImport(cwd string, args []string, color bool) int {
 	receiving := report.Default().Start("receiving " + name + "'s data (nothing stops until it is all here)")
 	rest, err := readSpool(ctx, in, f, end, quiet)
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	if fi, err := os.Stat(spool); err == nil {
 		receiving.Stop("received " + humanBytes(fi.Size()))
@@ -1267,11 +1267,11 @@ func runImport(cwd string, args []string, color bool) int {
 	var idmap uids.Map
 	if s.Copy == cli.CopyVolumes {
 		if it, err = checkImportTar(ctx, s, services, projectDir, spool); err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 		// The environment's own uids, which what the tar carries takes (extractEntry).
 		if idmap, err = ownMap(cwd); err != nil {
-			return fail("this environment's own uids, which its data takes: " + err.Error() + ": nothing imported")
+			return failErr(fmt.Errorf("this environment's own uids, which its data takes: %w: nothing imported", err))
 		}
 	}
 	// The data lands on a target (images.Landing): the service's labels
@@ -1316,14 +1316,14 @@ func runImport(cwd string, args []string, color bool) int {
 	bringBack := func() int {
 		code := 0
 		if err := down(); err != nil {
-			code = fail(err.Error())
+			code = failErr(err)
 		}
 		if err := restore(); err != nil {
 			who := "devopsy start " + strings.Join(stopped, " ")
 			if onTarget {
 				who = "the next release or import starts them"
 			}
-			code = fail(err.Error() + ": " + strings.Join(stopped, ", ") + " stay down: " + who)
+			code = failErr(fmt.Errorf("%w: %s stay down: %s", err, strings.Join(stopped, ", "), who))
 		}
 		return code
 	}
@@ -1620,7 +1620,7 @@ func (r importRun) complete(down func() error) int {
 	code := 0
 	if !slices.Contains(r.prior.stops, r.name) {
 		if err := down(); err != nil {
-			code = fail(err.Error())
+			code = failErr(err)
 		}
 	}
 	// It lands before anything starts on it: the data's version is the
@@ -1632,7 +1632,7 @@ func (r importRun) complete(down func() error) int {
 	if r.imgs != nil {
 		if err := land(r.imgs, r.base, r.rel, r.imgs.ImportLanding(r.record, r.name)); err != nil {
 			if _, stopErr := endImport(r.cwd, r.name, r.services, true, r.wasUp); stopErr != nil {
-				report.Error(stopErr.Error())
+				report.Fail(stopErr)
 			}
 			return failErr(fmt.Errorf("the import of %s completed, but %w: what it stopped stays down, and the mark until an import of %s completes", r.name, err, r.name),
 				offer(report.Fix, "once that is fixed (the registry, Docker), accept the data and start them:", sessionHint(r.cwd).On(cli.ImportFlag+" "+r.name+" --resolved"),
@@ -1703,10 +1703,10 @@ func resolvedLanding(cwd, base, name string, services []cli.SyncService, since t
 // service and what depends on it stopped too; on a target recorded and
 // marked, with the ways out.
 func (r importRun) failed(cause error) int {
-	report.Error("import " + r.name + ": " + cause.Error())
+	report.Fail(fmt.Errorf("import %s: %w", r.name, cause))
 	more, err := endImport(r.cwd, r.name, r.services, r.onTarget, r.wasUp)
 	if err != nil {
-		report.Error(err.Error())
+		report.Fail(err)
 	}
 	down := slices.Clone(r.stopped)
 	for _, s := range more {
@@ -1773,7 +1773,7 @@ func markOf(base string) (*remote.Incomplete, error) {
 func runResolved(cwd, name string) int {
 	projectDir, err := cli.FindProjectDir(cwd)
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	base := filepath.Dir(cwd)
 	m := readMark(base)
@@ -1793,7 +1793,7 @@ func runResolved(cwd, name string) int {
 	}
 	signal.Ignore(syscall.SIGPIPE, syscall.SIGHUP)
 	if err := endLeftoverImport(cwd, base, services, name); err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	removeSpools(base, name)
 	// The command the operator ran, else this one on its environment.
@@ -2052,14 +2052,14 @@ func runRemoteExport(t *remote.Target, projectName string, args []string, color 
 	// export when the session goes, even silently.
 	r, w, err := os.Pipe()
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	defer r.Close()
 	defer w.Close()
 	defer heartbeat(w)()
 	code, err := remote.SSHWith(t, nil, "export "+remote.SyncWatchEnv+"=1\n"+remote.HeartbeatLine()+remote.ExportScript(t, projectName, args[0]), r, os.Stdout, false, nil)
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	if code == sshLost {
 		report.Say(report.ErrorLevel, lostSays(t, "", "the export is incomplete, and "+staysDown), nil, remote.SeeHint(targetRef(t), "its state", "--status"))
@@ -2094,7 +2094,7 @@ func runRemoteImport(t *remote.Target, projectName string, args []string, color 
 	// server tells a complete stream from a cut session by it.
 	nonce := make([]byte, 16)
 	if _, err := rand.Read(nonce); err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	end := "\n-- devopsy import end " + hex.EncodeToString(nonce) + " --\n"
 	// The session opens with the data's first byte: the server takes a
@@ -2105,7 +2105,7 @@ func runRemoteImport(t *remote.Target, projectName string, args []string, color 
 	_, _ = in.Peek(1)
 	r, w, err := os.Pipe()
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	// stdin stays open after the end line, for the byte; closed, the
 	// server imports nothing.
@@ -2188,7 +2188,7 @@ wait:
 	wasStarted := started
 	mu.Unlock()
 	if res.err != nil {
-		return fail(res.err.Error())
+		return failErr(res.err)
 	}
 	switch {
 	case wasStarted && ctx.Err() != nil:
@@ -2218,7 +2218,7 @@ func runRemoteResolved(t *remote.Target, projectName, name string, yes bool) int
 	var out bytes.Buffer
 	code, err := remote.SSH(t, remote.ResolvedCheckScript(t), bytes.NewReader(nil), &out, false)
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	if code != 0 {
 		return code
@@ -2276,7 +2276,7 @@ func runRemoteResolved(t *remote.Target, projectName, name string, yes bool) int
 	}
 	code, err = remote.SSH(t, remote.ResolvedScript(t, projectName, name), bytes.NewReader(nil), nil, false)
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	if code == sshLost {
 		report.Say(report.ErrorLevel, lostSays(t, "", "the import of "+name+" may not be resolved there"), nil,

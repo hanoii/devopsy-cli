@@ -57,10 +57,10 @@ environments:
   prod: {}
 `, name)
 	if err := os.MkdirAll(dot, 0o755); err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	if err := os.WriteFile(file, []byte(content), 0o644); err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	then := "then release it with --release, its server before prod in the address " + report.Example("@vm1:prod")
 	if _, err := os.Stat(filepath.Join(dot, "compose.yaml")); err != nil {

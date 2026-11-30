@@ -42,7 +42,7 @@ func runProjectUsers(t *remote.Target, args []string) int {
 	}
 	code, err := projectUsersSession(context.Background(), t, args, args)
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	return code
 }
@@ -510,7 +510,7 @@ func addProjectUser(d *remote.Door, project, who, entry, ref string) int {
 	if err := addUserRun(me.Username, devopsyPath(), who, tree, root, id).run(&out, func(err error) error {
 		return errors.New("making " + who + " failed: " + err.Error())
 	}); err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	if _, ok := d.Users[who]; !ok {
 		body := "project: " + project + "\n"

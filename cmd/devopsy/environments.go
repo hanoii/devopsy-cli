@@ -26,7 +26,7 @@ func runEnvironments(cwd string, args []string, color bool) int {
 	}
 	project, err := remote.LoadProject(projectDir)
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	if project == nil || project.Name == "" {
 		return fail("--environments: no project: in " + filepath.Join(projectDir, remote.ConfigFile))
@@ -35,11 +35,11 @@ func runEnvironments(cwd string, args []string, color bool) int {
 	// The caller's environment, then the project's .env, as for targets.
 	env := cli.NewEnv(os.Environ())
 	if err := cli.LoadDotenv(env, filepath.Join(projectDir, ".env")); err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	servers, err := remote.Servers(projectDir, env.Environ())
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	if len(servers) == 0 {
 		return failErr(&report.Failure{Msg: "--environments: no server", Remedies: []report.Remedy{report.Fix("name it before --environments " + report.Example("@vm1:")), report.Fix("set " + remote.ServerVar + ", DEVOPSY_SERVER_<ENVIRONMENT> for one environment, or DEVOPSY_SERVER_<INSTANCE>__<ENVIRONMENT> for one instance's")}})

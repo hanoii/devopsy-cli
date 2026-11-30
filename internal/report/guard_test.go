@@ -48,6 +48,26 @@ func TestNothingSaysAround(t *testing.T) {
 	}
 }
 
+// An error is said whole (failErr, report.Fail, report.SayErr): its details, its fixes, the
+// failures it carries and the lines it was said in (Said) travel with it, and a command's exit
+// is its code. Its text alone (err.Error()) keeps only its first message, so neither
+// cmd/devopsy's fail nor report.Error takes it.
+func TestErrorsSaidWhole(t *testing.T) {
+	t.Parallel()
+	said := regexp.MustCompile(`\breport\.Error\(.*\.Error\(\)`)
+	failed := regexp.MustCompile(`(^|[^\w.])fail\(.*\.Error\(\)`)
+	for _, f := range sources.Go(t, false) {
+		for i, line := range strings.Split(string(f.Data), "\n") {
+			if strings.HasPrefix(strings.TrimSpace(line), "//") {
+				continue
+			}
+			if said.MatchString(line) || strings.HasPrefix(f.Path, "cmd/devopsy/") && failed.MatchString(line) {
+				t.Errorf("%s:%d says an error's text alone: %s", f.Path, i+1, strings.TrimSpace(line))
+			}
+		}
+	}
+}
+
 // A fake passwd line in a test names its user by a uid no login has:
 // 61000 and up, or the running user's own through the test's helpers
 // (loginLine, os.Getuid). A literal in the login range (1000 to 49999)

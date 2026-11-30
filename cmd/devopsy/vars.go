@@ -76,7 +76,7 @@ func runVars(t *remote.Target, flag string, args []string, lookup func(string) (
 			return usage(t, u)
 		}
 		if err := uids.Reserved(k); err != nil && action == "set" {
-			return fail(err.Error())
+			return failErr(err)
 		}
 	}
 
@@ -94,19 +94,19 @@ func runVars(t *remote.Target, flag string, args []string, lookup func(string) (
 		var out bytes.Buffer
 		code, err := remote.SSH(t, remote.VarsReadScript(t, level), bytes.NewReader(nil), &out, false)
 		if err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 		if code != 0 {
 			return code
 		}
 		read, err := remote.ReadVarsOutput(out.String())
 		if err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 		file := read.File
 		vars, err := dotenv.UnmarshalWithLookup(read.Content, func(string) (string, bool) { return "", false })
 		if err != nil {
-			return fail(fmt.Sprintf("%s:%s: %v", t.Host, file, err))
+			return failErr(fmt.Errorf("%s:%s: %w", t.Host, file, err))
 		}
 		// The environment's trace, when its current release (or plain
 		// directory) gave one: what get gives, and what the list counts.
@@ -181,7 +181,7 @@ func runVars(t *remote.Target, flag string, args []string, lookup func(string) (
 		for _, k := range args {
 			v, err := varValue(k, len(args) == 1, show, lookup)
 			if err != nil {
-				return fail(err.Error())
+				return failErr(err)
 			}
 			if v == "" {
 				empty = append(empty, k)

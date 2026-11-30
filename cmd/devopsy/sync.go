@@ -837,7 +837,7 @@ func runInherit(t *remote.Target, projectDir string, projectEnv func(string) (st
 		}
 		code, err := remote.SSH(x, script, bytes.NewReader(nil), &out, false)
 		if err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 		if code != 0 {
 			return fail(fmt.Sprintf("could not check @%s (%d)", targetRef(x), code))
@@ -860,13 +860,13 @@ func runInherit(t *remote.Target, projectDir string, projectEnv func(string) (st
 		// replaces the file.
 		code, err := remote.SSHContext(remote.WithGate(context.Background()), t, nil, remote.InheritWriteScript(t, nil, ""), strings.NewReader(remote.GatedInput("")), io.Discard, false, nil)
 		if err != nil || code != 0 {
-			return fail(fmt.Sprintf("could not empty @%s's shared/%s (%v, %d)", targetRef(t), remote.InheritFile, err, code))
+			return failErr(fmt.Errorf("could not empty @%s's shared/%s (%w, %d)", targetRef(t), remote.InheritFile, err, code))
 		}
 		report.Warn(fmt.Sprintf("@%s inherits nothing: no inherit: on %s in @%s's current release, so its shared/%s is empty now", targetRef(t), p.Name, targetRef(p), remote.InheritFile))
 		return 0
 	}
 	if err := inheritVars(context.Background(), job, rlog, color, false, false); err != nil {
-		return fail("inherit: " + err.Error())
+		return failErr(fmt.Errorf("inherit: %w", err))
 	}
 	// What applies them, as --vars set says it.
 	var out bytes.Buffer
@@ -1324,7 +1324,7 @@ func syncEnv(flag string) (toDir, toProject string, err error) {
 // started again, and finish parent go|abort.
 func runSyncPush(cwd string, args []string, color bool) int {
 	if _, _, err := syncEnv(cli.SyncPushFlag); err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	keyed := false
 	for _, a := range args {
@@ -1342,7 +1342,7 @@ func runSyncPush(cwd string, args []string, color bool) int {
 	reset := os.Getenv(remote.SyncResetEnv) != ""
 	projectDir, err := cli.FindProjectDir(cwd)
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	base, project := filepath.Dir(cwd), composeName(cwd)
 	// Across servers, the sync's key first on stdin, before the session's
@@ -1350,7 +1350,7 @@ func runSyncPush(cwd string, args []string, color bool) int {
 	if keyed {
 		done, err := takeSyncKey(base)
 		if err != nil {
-			return fail("the sync's key: " + err.Error())
+			return failErr(fmt.Errorf("the sync's key: %w", err))
 		}
 		defer done()
 	}
@@ -1367,8 +1367,9 @@ func runSyncPush(cwd string, args []string, color bool) int {
 
 	in, code := pushChecks(ctx, cwd, projectDir, reset)
 	if in == nil {
-		if code == 1 {
-			// Refused before writing anything, said: the sync's other ends say no more of it.
+		if code == 1 || code == 130 {
+			// Refused, or interrupted, before writing anything, said: the sync's other ends say
+			// no more of it.
 			return remote.PushRefusedExit
 		}
 		return code
@@ -1391,7 +1392,7 @@ func runSyncPush(cwd string, args []string, color bool) int {
 			answer = "abort"
 		}
 		if err := runDataHook(context.Background(), cwd, projectDir, env, nil, nil, nil, "finish", "parent", answer); err != nil {
-			code = fail("the data capability's finish parent " + answer + ": " + err.Error())
+			code = failErr(fmt.Errorf("the data capability's finish parent %s: %w", answer, err))
 		}
 		return code
 	}
@@ -1400,10 +1401,10 @@ func runSyncPush(cwd string, args []string, color bool) int {
 	// stopped pass runs): the push's restore removes the record whole, its
 	// snapshot lines with it (review of 2026-10-25, round 3).
 	if err := settleStops(cwd, base); err != nil {
-		return finish(fail(err.Error()), false)
+		return finish(failErr(err), false)
 	}
 	if err := runDataHook(ctx, cwd, projectDir, env, nil, nil, nil, "prepare", "parent"); err != nil {
-		return finish(fail("the data capability's prepare parent: "+err.Error()), false)
+		return finish(failErr(fmt.Errorf("the data capability's prepare parent: %w", err)), false)
 	}
 	// On the same server, a child that decided already (its gate closed)
 	// is seen before anything stops here: the claim would refuse later.
@@ -1416,20 +1417,20 @@ func runSyncPush(cwd string, args []string, color bool) int {
 	// before anything stops when that start would be (gateBeforeStop:
 	// nothing when none of the set runs, as for a take and an export).
 	if err := gateBeforeStop(cwd, cwd, set); err != nil {
-		return finish(fail("the parent: "+err.Error()), false)
+		return finish(failErr(fmt.Errorf("the parent: %w", err)), false)
 	}
 	// What an earlier push or export left (its devopsy killed outright):
 	// this push holds the sync lock, so nothing else is using it.
 	if err := removeLeftoverClones(project, base); err != nil {
-		return finish(fail(err.Error()), false)
+		return finish(failErr(err), false)
 	}
 	var src dataSet
 	if len(dirs)+len(vols) > 0 {
 		if src, err = syncData(ctx, projectDir, dirs, vols); err != nil {
-			return finish(fail(err.Error()), false)
+			return finish(failErr(err), false)
 		}
 		if err := kindMismatch(src, child, reset, os.Getenv(remote.SyncToEnv) != ""); err != nil {
-			return finish(fail(err.Error()), false)
+			return finish(failErr(err), false)
 		}
 	}
 	// Where the data clones by reflinks, the services stopped for its
@@ -1456,9 +1457,9 @@ func runSyncPush(cwd string, args []string, color bool) int {
 		_ = os.Remove(checked)
 		// What it stopped before failing comes back: restoring reads the
 		// containers' state, not what stopping did.
-		code := fail(err.Error())
+		code := failErr(err)
 		if err := restoreParent(); err != nil {
-			fail(err.Error())
+			failErr(err)
 		}
 		return finish(code, false)
 	}
@@ -1488,7 +1489,7 @@ func runSyncPush(cwd string, args []string, color bool) int {
 				return
 			}
 			if err := syncRsync(ctx, from, project, childOwners(child), childShares(child), childUIDs, last); err != nil {
-				code = fail(err.Error())
+				code = failErr(err)
 			}
 		}
 	}
@@ -1502,7 +1503,7 @@ func runSyncPush(cwd string, args []string, color bool) int {
 				break
 			}
 			if err := do(i, name); err != nil {
-				code = fail(err.Error())
+				code = failErr(err)
 			}
 		}
 	}
@@ -1538,7 +1539,7 @@ func runSyncPush(cwd string, args []string, color bool) int {
 	}
 	copied := code == 0
 	if restoreErr != nil {
-		code = fail(restoreErr.Error())
+		code = failErr(restoreErr)
 	}
 	return finish(code, copied)
 }
@@ -1599,7 +1600,7 @@ func pushChecks(ctx context.Context, cwd, projectDir string, reset bool) (*pushI
 		rel := remote.ReleaseFile(projectDir, "")
 		set, err := serverImages(cwd, composeName(cwd), errOut)
 		if err != nil {
-			return nil, fail(err.Error())
+			return nil, failErr(err)
 		}
 		if images.Sum(set.ParentData(filepath.Dir(cwd), rel)) != sum {
 			h := sessionHint(cwd)
@@ -1617,7 +1618,7 @@ func pushChecks(ctx context.Context, cwd, projectDir string, reset bool) (*pushI
 	}
 	streams, err := cli.SyncCustomServices(services)
 	if err != nil {
-		return nil, fail(err.Error())
+		return nil, failErr(err)
 	}
 	dirs := cli.SyncDirs(services)
 	vols := copiedVolumes(services)
@@ -1629,7 +1630,7 @@ func pushChecks(ctx context.Context, cwd, projectDir string, reset bool) (*pushI
 	// nothing to copy here, for that mark.
 	child, mark, restoreMark, childUIDs, err := childServices(ctx)
 	if err != nil {
-		return nil, fail(err.Error())
+		return nil, failErr(err)
 	}
 	// One plan for the copy, on one server or across two: an entry or a volume the child's
 	// labels do not name (its release mounts another) is not copied, said here, before
@@ -1719,14 +1720,14 @@ func pushChecks(ctx context.Context, cwd, projectDir string, reset bool) (*pushI
 	}
 	if len(dirs)+len(vols) > 0 {
 		if err := ensureUtilImage(ctx); err != nil {
-			return nil, fail(err.Error())
+			return nil, failErr(err)
 		}
 		// Across servers the child's too, before anything stops here: a
 		// weekly rebuild there (a pull of its base) would otherwise lengthen
 		// this side's downtime, in its receive script.
 		if os.Getenv(remote.SyncToEnv) != "" {
 			if err := childUtilImage(ctx); err != nil {
-				return nil, fail(err.Error())
+				return nil, failErr(err)
 			}
 		}
 	}
@@ -3020,7 +3021,7 @@ func childAddress(typed, hint, name string) map[string]string {
 func runSyncExec(args []string, color bool) int {
 	toDir, toProject, err := syncEnv(cli.SyncExecFlag)
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	if len(args) == 0 {
 		return usage(nil, cli.WordsError(cli.SyncExecFlag, args, "<devopsy arguments>..."))
@@ -3032,14 +3033,14 @@ func runSyncExec(args []string, color bool) int {
 		sshArgs := childSSHArgs(to, syncRequest{Exec: args}, "ClearAllForwardings=yes")
 		cmd := remote.SSHCommand(sshArgs...)
 		err := syscall.Exec(cmd.Path, cmd.Args, os.Environ())
-		return fail(err.Error())
+		return failErr(err)
 	}
 	self, err := os.Executable()
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	if err := os.Chdir(path.Dir(toDir)); err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	env := cleanEnv(toProject)
 	// The working directory as the shell names it, current and not the
@@ -3047,7 +3048,7 @@ func runSyncExec(args []string, color bool) int {
 	env = append(env, "PWD="+path.Dir(toDir))
 	trace(append([]string{"devopsy"}, args...))
 	err = syscall.Exec(self, append([]string{"devopsy"}, args...), env)
-	return fail(err.Error())
+	return failErr(err)
 }
 
 // runSyncServices implements the hidden --sync-services, in the child's
@@ -3102,7 +3103,7 @@ func runSyncServices(cwd string, args []string, color bool) int {
 		// What is down then is what the record says.
 		report.Warn("settling with the record alone: "+err.Error(), report.Messages(err)[1:]...)
 		if projectDir, err = cli.FindProjectDir(cwd); err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 		services = nil
 	}
@@ -3120,13 +3121,13 @@ func runSyncServices(cwd string, args []string, color bool) int {
 	case "wipe":
 		signal.Ignore(syscall.SIGPIPE, syscall.SIGHUP)
 		if err := wipeData(p); err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 		return 0
 	case "end-import":
 		signal.Ignore(syscall.SIGPIPE, syscall.SIGHUP, syscall.SIGINT)
 		if _, err := importOnTarget(cwd, base, args[1], services); err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 		return 0
 	}
@@ -3157,15 +3158,15 @@ func recordHookEnv(cwd string, services []cli.SyncService) []string {
 func childList(p place, services []cli.SyncService) int {
 	states, err := serviceStates(p.cwd)
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	// Two owners on one entry would leave the parent to pick one.
 	if _, err := cli.MntOwners(services); err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	m, err := ownMap(p.cwd)
 	if err != nil {
-		return fail("the child's own uids: " + err.Error())
+		return failErr(fmt.Errorf("the child's own uids: %w", err))
 	}
 	mnt, _ := filepath.EvalSymlinks(filepath.Join(p.projectDir, "mnt"))
 	fmt.Printf("%s\t%d\t%d\n", listUIDs, m.Env, m.Project)
@@ -3187,7 +3188,7 @@ func childList(p place, services []cli.SyncService) int {
 		// of it a sync must copy to clear the mark.
 		mf, err := readManifest(filepath.Join(snapshotPathsOf(p.cwd).snaps, m.From))
 		if err != nil {
-			return fail("the snapshot a restore's mark names (" + m.From + "): " + err.Error())
+			return failErr(fmt.Errorf("the snapshot a restore's mark names (%s): %w", m.From, err))
 		}
 		for _, ms := range mf.services {
 			fmt.Printf("%s\t%s\t%s\t%s\n", listRestore, ms.name, strings.Join(ms.entries, " "), strings.Join(ms.volumes, " "))
@@ -3203,7 +3204,7 @@ func childSettle(p place, services []cli.SyncService) int {
 	// What a take killed outright left stopped starts again first,
 	// unless the environment is marked.
 	if err := settleStops(p.cwd, p.base); err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	// A gate left is a dead holder's (settle runs under the lock, before a
 	// holder opens its own): gone, nothing claims it, and its sync's key
@@ -3224,17 +3225,17 @@ func childSettle(p place, services []cli.SyncService) int {
 		_ = os.Rename(started, taken)
 	}
 	if err := endWriters(p.cwd, p.base, services); err != nil {
-		code = fail(err.Error())
+		code = failErr(err)
 	}
 	// A holder killed after marking it said why already; an import's
 	// mark is replaced: the data is partly a sync's now.
 	if err := markIncomplete(p.base, "", remote.IncompleteSettled, "a sync's holder ended before it decided: the data may be anything from untouched to complete", true); err != nil {
-		code = fail(err.Error())
+		code = failErr(err)
 	}
 	_ = os.Remove(taken)
 	syncLeftovers(p.base)
 	if err := runDataHook(context.Background(), p.cwd, p.projectDir, recordHookEnv(p.cwd, services), nil, nil, nil, "finish", "child", "partial"); err != nil {
-		code = fail("the data capability's finish child partial: " + err.Error())
+		code = failErr(fmt.Errorf("the data capability's finish child partial: %w", err))
 	}
 	return code
 }
@@ -3254,24 +3255,24 @@ func childPrepare(p place, services []cli.SyncService, set []cli.Stopped, env []
 	// imports create containers before finish looks.
 	states, err := serviceStates(p.cwd)
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	// A release with nothing current says so: a first one that
 	// failed may have left containers (an import's).
 	if err := startSyncState(p.cwd, len(states) == 0 || first); err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	// An import a killed devopsy left may still load: ended, and what
 	// it stops recorded, before anything streams into it; a restore's
 	// extracting containers likewise.
 	if err := endMarkedWriters(p.cwd, p.base, services); err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	if streams, _ := cli.SyncCustomServices(services); len(streams) > 0 && !isExecutable(dataHookFile(p.projectDir, "import")) {
 		return fail(fmt.Sprintf("%s labeled %s=%s: the child's release needs an executable .devopsy/capabilities/%s/import", strings.Join(streams, ", "), cli.DataCopyLabel, cli.CopyCustom, cli.DataCapability))
 	}
 	if err := runDataHook(context.Background(), p.cwd, p.projectDir, env, nil, nil, nil, "prepare", "child"); err != nil {
-		return fail("the data capability's prepare child: " + err.Error())
+		return failErr(fmt.Errorf("the data capability's prepare child: %w", err))
 	}
 	// What depends on the child's data services and runs on during
 	// the copy, unlabeled: named (the parent's labels say what is
@@ -3297,10 +3298,10 @@ func childPrepare(p place, services []cli.SyncService, set []cli.Stopped, env []
 	// release, a volume added since) as compose would: the parent's
 	// rsync never makes one.
 	if err := ensureVolumes(context.Background(), p.cwd, composeName(p.cwd), copiedVolumes(services), services); err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	if _, err := stopServices(p.cwd, set); err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	return 0
 }
@@ -3332,7 +3333,7 @@ func childFinish(p place, services []cli.SyncService, set []cli.Stopped, env []s
 				code = fail("the copy brings a symbolic link out of its entry where a service bind-mounts: " + strings.Join(bad, ", ") + ": nothing started")
 				why := "the copy completed, but brought a symbolic link out of its entry where a service bind-mounts (" + strings.Join(bad, ", ") + "), which Docker would mount from the host: nothing runs on the data until a sync without it completes"
 				if err := markIncomplete(p.base, "", remote.IncompleteFinish, why, false); err != nil {
-					fail(err.Error())
+					failErr(err)
 				}
 				word, hookEnv = "partial", recordHookEnv(p.cwd, services)
 			}
@@ -3344,9 +3345,9 @@ func childFinish(p place, services []cli.SyncService, set []cli.Stopped, env []s
 		// before anything starts on them (a reset's too, after its copy). When that fails the
 		// data stays marked and its services down, as a copy that did not complete leaves them.
 		if err := ownProjectVolumes(context.Background(), p.cwd, newContainer("sync", composeName(p.cwd), "finish-owners", remote.SyncTask("finish"))); err != nil {
-			code = fail(err.Error())
+			code = failErr(err)
 			if merr := markIncomplete(p.base, "", remote.IncompleteFinish, "the copy completed, but its volumes' roots could not be given to their owners: "+err.Error(), false); merr != nil {
-				fail(merr.Error())
+				failErr(merr)
 			}
 			break
 		}
@@ -3359,18 +3360,18 @@ func childFinish(p place, services []cli.SyncService, set []cli.Stopped, env []s
 			}
 		}
 		if err := restoreServices(p.cwd, services, restoreOpts{create: true, recreate: true, fallback: cli.StoppedNames(set), written: written}); err != nil {
-			code = fail(err.Error())
+			code = failErr(err)
 		}
 	case "abort":
 		// A first release's services are not created on empty data: it
 		// does not go live.
 		if err := restoreServices(p.cwd, services, restoreOpts{fallback: cli.StoppedNames(set)}); err != nil {
-			code = fail(err.Error())
+			code = failErr(err)
 		}
 	case "partial":
 		// Whatever may still write into the data ends first.
 		if err := endWriters(p.cwd, p.base, services); err != nil {
-			code = fail(err.Error())
+			code = failErr(err)
 		}
 		// The holder marked it already, saying why, when the copy wrote;
 		// when it wrote nothing the mark stays as it was, an import's too,
@@ -3378,12 +3379,12 @@ func childFinish(p place, services []cli.SyncService, set []cli.Stopped, env []s
 		// before stays down.
 		if readMark(p.base) == nil {
 			if err := markIncomplete(p.base, "", remote.IncompleteCopy, "the copy did not complete", false); err != nil {
-				code = fail(err.Error())
+				code = failErr(err)
 			}
 		}
 		if !fileExists(filepath.Join(p.base, remote.SyncTakenFile)) {
 			if err := restoreOwnStops(p.cwd); err != nil {
-				code = fail(err.Error())
+				code = failErr(err)
 			}
 		}
 		// A reset cut in its wipe took every container: nothing stays down that it stopped.
@@ -3400,13 +3401,13 @@ func childFinish(p place, services []cli.SyncService, set []cli.Stopped, env []s
 	// Whatever the word: this sync's imports took their spools.
 	syncLeftovers(p.base)
 	if err := runDataHook(context.Background(), p.cwd, p.projectDir, hookEnv, nil, nil, nil, "finish", "child", word); err != nil {
-		code = fail("the data capability's finish child " + word + ": " + err.Error())
+		code = failErr(fmt.Errorf("the data capability's finish child %s: %w", word, err))
 		// A sync completes with its finish: until one does, nothing runs
 		// on what it left (the hook says what stays up).
 		if word == "go" {
 			why := "the copy completed, but the project's data capability refused it: finish child go failed (" + err.Error() + "); a sync completes only once its finish accepts the copy, and nothing runs on the data until one does"
 			if err := markIncomplete(p.base, "", remote.IncompleteFinish, why, false); err != nil {
-				fail(err.Error())
+				failErr(err)
 			}
 		}
 	} else if word == "go" {
@@ -3462,7 +3463,7 @@ func syncImport(p place, name string, last bool, services []cli.SyncService, set
 	}
 	f, err := os.Open(spool)
 	if err != nil {
-		return fail(fmt.Sprintf("the spool for %s: %v", name, err))
+		return failErr(fmt.Errorf("the spool for %s: %w", name, err))
 	}
 	defer f.Close()
 	// A reset's first write wipes the child before anything is brought up
@@ -3470,16 +3471,16 @@ func syncImport(p place, name string, last bool, services []cli.SyncService, set
 	if os.Getenv(remote.SyncResetEnv) != "" {
 		first, err := claimWrite(p.base)
 		if err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 		if first {
 			// Recorded first, so a holder deciding meanwhile ends this
 			// devopsy, which wipes.
 			if err := recordWrite(p.base, remote.WriterLine(name, os.Getpid(), "none")); err != nil {
-				return fail(err.Error())
+				return failErr(err)
 			}
 			if err := wipeData(p); err != nil {
-				return fail(err.Error())
+				return failErr(err)
 			}
 		}
 	}
@@ -3495,32 +3496,32 @@ func syncImport(p place, name string, last bool, services []cli.SyncService, set
 		rec, _ := readSyncRecord(p.cwd)
 		down, state, err := upFor(ctx, p.cwd, name, rec.first && s.Active(composeProfiles(p.cwd)), !rec.first || len(rec.stops) > 0)
 		if err != nil {
-			code := fail(err.Error())
+			code := failErr(err)
 			if err := down(); err != nil {
-				fail(err.Error())
+				failErr(err)
 			}
 			return code
 		}
 		was = state
 		defer func() {
 			if err := down(); err != nil {
-				code = fail(err.Error())
+				code = failErr(err)
 			}
 		}()
 	}
 	// The service's data changes from here: claimed, and recorded, so a
 	// holder that decides while this runs ends it (endWriters).
 	if _, err := claimWrite(p.base); err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	if err := recordWrite(p.base, remote.WriterLine(name, os.Getpid(), was)); err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	if err := runDataHook(ctx, p.cwd, p.projectDir, env, f, nil, nil, "import", name); err != nil {
-		code = fail("the data capability's import " + name + ": " + err.Error())
+		code = failErr(fmt.Errorf("the data capability's import %s: %w", name, err))
 	} else if last {
 		if err := recordWrite(p.base, remote.DoneLine(os.Getenv(remote.SyncIDEnv))); err != nil {
-			code = fail(err.Error())
+			code = failErr(err)
 		}
 	}
 	return code

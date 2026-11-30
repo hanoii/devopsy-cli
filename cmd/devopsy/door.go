@@ -1120,7 +1120,7 @@ func runDoor(args []string) int {
 	holdStops()
 	refusal := doorRefusal(handedOver(args))
 	if err := doorLimits(); err != nil {
-		report.Error(err.Error())
+		report.Fail(err)
 		return refusal
 	}
 	doorWho = os.Getenv("SUDO_USER")

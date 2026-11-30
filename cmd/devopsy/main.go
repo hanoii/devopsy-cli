@@ -429,7 +429,7 @@ func run() int {
 	if errors.Is(err, syscall.ENOEXEC) {
 		err = syscall.Exec("/bin/sh", append([]string{"/bin/sh"}, plan.Args...), plan.Env)
 	}
-	report.Error(fmt.Sprintf("%s: %v", plan.Args[0], err))
+	report.Fail(fmt.Errorf("%s: %w", plan.Args[0], err))
 	return 126
 }
 

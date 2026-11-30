@@ -25,7 +25,7 @@ func runSyncKey(args []string) int {
 	if behindDoor() {
 		if _, err := doorAnswered(true, maxPath, doorAskWait, append([]string{"sync-key"}, args...)...); err != nil {
 			if !doorRefusedIt(err) {
-				return fail("the door: " + err.Error())
+				return failErr(fmt.Errorf("the door: %w", err))
 			}
 			return 1
 		}
@@ -33,7 +33,7 @@ func runSyncKey(args []string) int {
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	if err := editSyncKeys(filepath.Join(home, ".ssh", "authorized_keys"), selfPath(), args, time.Now(), nil); err != nil {
 		return failErr(err)

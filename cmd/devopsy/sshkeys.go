@@ -96,7 +96,7 @@ func (o keyEditor) add(k remote.AuthorizedKey, restricted bool) int {
 	}
 	fp, err := k.Fingerprint()
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	var buf bytes.Buffer
 	code, err := o.run(remote.KeysAddScript(o.user, targetRef(o.t)), strings.NewReader(k.Line()+"\n"), &buf)
@@ -104,7 +104,7 @@ func (o keyEditor) add(k remote.AuthorizedKey, restricted bool) int {
 		return 1
 	}
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	if code != 0 {
 		return code
@@ -166,7 +166,7 @@ func runSSHKeys(t *remote.Target, args []string, color bool) int {
 			return 1
 		}
 		if err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 		if code != 0 {
 			return code
@@ -207,7 +207,7 @@ func runSSHKeys(t *remote.Target, args []string, color bool) int {
 			content, err = os.ReadFile(words[0])
 		}
 		if err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 		if strings.Contains(string(content), "PRIVATE KEY") {
 			return fail(words[0] + " is a private key: add the public one (" + words[0] + ".pub)")
@@ -216,7 +216,7 @@ func runSSHKeys(t *remote.Target, args []string, color bool) int {
 		for _, line := range strings.Split(string(content), "\n") {
 			k, err := remote.ParseAuthorizedKey(line)
 			if err != nil {
-				return fail(err.Error())
+				return failErr(err)
 			}
 			if k != nil {
 				if key != nil {
@@ -243,7 +243,7 @@ func runSSHKeys(t *remote.Target, args []string, color bool) int {
 			return 1
 		}
 		if err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 		if code != 0 {
 			return code
@@ -291,7 +291,7 @@ func runSSHKeys(t *remote.Target, args []string, color bool) int {
 			return 1
 		}
 		if err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 		if code != 0 {
 			return code
@@ -359,7 +359,7 @@ func runSSHKeysGenerate(t *remote.Target, args []string, color bool) int {
 	if out == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 		out = filepath.Join(home, ".ssh", name)
 	}
@@ -383,20 +383,20 @@ func runSSHKeysGenerate(t *remote.Target, args []string, color bool) int {
 		return failErr(f)
 	}
 	if err := os.MkdirAll(filepath.Dir(out), 0o700); err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	cmd := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", name, "-f", out)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, os.Stderr, os.Stderr
 	if err := cmd.Run(); err != nil {
-		return fail("ssh-keygen: " + err.Error())
+		return failErr(fmt.Errorf("ssh-keygen: %w", err))
 	}
 	pub, err := os.ReadFile(out + ".pub")
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	k, err := remote.ParseAuthorizedKey(string(pub))
 	if err != nil || k == nil {
-		return fail(out + ".pub: " + errors.New("not a public key").Error())
+		return fail(out + ".pub: not a public key")
 	}
 	fp, _ := k.Fingerprint()
 	if t == nil {

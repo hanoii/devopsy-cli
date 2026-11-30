@@ -80,7 +80,7 @@ func endProjectUserWith(args []string, end func(string) error) int {
 		return fail(args[0] + " is no project user here: it is not in " + remote.DoorGroup)
 	}
 	if err := endProjectUser(args[0], end); err != nil {
-		return fail("the key is removed, but " + args[0] + ": " + err.Error())
+		return failErr(fmt.Errorf("the key is removed, but %s: %w", args[0], err))
 	}
 	if err := finishPendingRemoval(args[0]); err != nil {
 		return failErr(err)

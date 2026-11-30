@@ -1311,7 +1311,7 @@ func runServerInfo(t *remote.Target, args []string) int {
 	}
 	var info remote.ServerInfo
 	if err := json.Unmarshal(out.buf.Bytes(), &info); err != nil {
-		report.Error("the server's devopsy answered what this one cannot read: " + err.Error())
+		report.Fail(fmt.Errorf("the server's devopsy answered what this one cannot read: %w", err))
 		return 1
 	}
 	ref := remote.ServerRef(t)

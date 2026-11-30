@@ -82,7 +82,7 @@ func runReboot(t *remote.Target, args []string) int {
 		}
 		var look rebootLook
 		if err := json.Unmarshal(out.Bytes(), &look); err != nil {
-			return fail("the server's devopsy answered what this one cannot read: " + err.Error())
+			return failErr(fmt.Errorf("the server's devopsy answered what this one cannot read: %w", err))
 		}
 		what, details := rebootWhat(t, look)
 		if err := typeToGoOn(what, details, typed{"this server's hostname", look.Hostname}, "nothing rebooted", false, yesFix(commandWith(nil), false)); err != nil {
@@ -259,7 +259,7 @@ func runRebootStep(args []string) int {
 	}
 	hold, busy, err := holdServer(r.Root, holdHow{Setup: true, Look: look})
 	if err != nil {
-		return fail(err.Error() + ": nothing rebooted")
+		return failErr(fmt.Errorf("%w: nothing rebooted", err))
 	}
 	if busy != "" {
 		report.Say(report.ErrorLevel, busy+": nothing rebooted", nil, report.Fix("run --reboot again once it ends"))

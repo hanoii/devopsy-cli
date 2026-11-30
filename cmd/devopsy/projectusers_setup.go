@@ -57,7 +57,7 @@ func runProjectUsersSetup(t *remote.Target, args []string) int {
 	}
 	var f setup.DoorFacts
 	if err := json.Unmarshal(out.Bytes(), &f); err != nil {
-		return fail("the server's facts for project users: " + err.Error())
+		return failErr(fmt.Errorf("the server's facts for project users: %w", err))
 	}
 	es := doorSetupEntries(f)
 	newEntryTable(os.Stdout, styleFor(os.Stdout)).print(es)
@@ -610,9 +610,9 @@ func groupOf(key, who string) (name, gid string, member bool) {
 // again and what the operator should know.
 func applyDoorSetup(h setupHost, dir string, said []string, ref string) int {
 	failures := 0
-	fail := func(msg string, details ...string) {
+	fail := func(err error) {
 		failures++
-		report.Error(msg, details...)
+		report.Fail(err)
 	}
 	lock, err := applyLock(setup.RecordPath(remote.UserConfigFile()))
 	if err != nil {
@@ -676,7 +676,7 @@ func applyDoorSetup(h setupHost, dir string, said []string, ref string) int {
 			// The run's own failure, each said by the run.
 			failures++
 		case runErr != nil:
-			fail("devopsy could not run its setup as root: " + runErr.Error())
+			fail(fmt.Errorf("devopsy could not run its setup as root: %w", runErr))
 		}
 	}
 	// What the run did of each step, by its lines: only that is judged again, and a failure the
@@ -693,7 +693,7 @@ func applyDoorSetup(h setupHost, dir string, said []string, ref string) int {
 	// processes). One the space keeps waiting is said in the run's last words.
 	again, err := readDoorSetup(h, dir, ref)
 	if err != nil {
-		fail(err.Error())
+		fail(err)
 		return end()
 	}
 	var waits []string
@@ -704,12 +704,12 @@ func applyDoorSetup(h setupHost, dir string, said []string, ref string) int {
 			waits = append(waits, "door: space: is not added to "+f.ConfigFile+" while the project users' directory is not set up")
 		default:
 			if err := appendDoorConfig(f.ConfigFile, rd.space); err != nil {
-				fail("devopsy could not add the project users' directory to " + f.ConfigFile + ": " + err.Error())
+				fail(fmt.Errorf("devopsy could not add the project users' directory to %s: %w", f.ConfigFile, err))
 			} else {
 				did[setup.StepConfig] = true
 				report.Info("added the project users' directory to "+f.ConfigFile, strings.Split(strings.TrimSuffix(f.Config, "\n"), "\n")...)
 				if again, err = readDoorSetup(h, dir, ref); err != nil {
-					fail(err.Error())
+					fail(err)
 					return end()
 				}
 			}
@@ -729,7 +729,7 @@ func applyDoorSetup(h setupHost, dir string, said []string, ref string) int {
 		}
 	}
 	if len(left) > 0 {
-		fail("what was applied did not hold", left...)
+		fail(&report.Failure{Msg: "what was applied did not hold", Details: left})
 	}
 	if hasLine(out.String(), remote.SetupPut+" "+setup.MountsDropIn) {
 		have, _ := os.ReadFile(h.path(setup.MountsDropIn))

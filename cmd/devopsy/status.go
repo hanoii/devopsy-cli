@@ -43,11 +43,11 @@ func runStatus(cwd string, args []string, color bool) int {
 	}
 	projectDir, err := cli.FindProjectDir(cwd)
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	facts, err := statusFacts(cwd, projectDir, cli.InRelease(projectDir))
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	var r statusReport
 	r.addFacts(facts, "")
@@ -72,10 +72,10 @@ func runStatusFacts(cwd string, args []string) int {
 	default:
 		projectDir, err := cli.FindProjectDir(cwd)
 		if err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 		if facts, err = statusFacts(cwd, projectDir, true); err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 	}
 	out, err := json.Marshal(facts)
@@ -98,7 +98,7 @@ func runRemoteStatus(t *remote.Target, args []string, color bool) int {
 	var out bytes.Buffer
 	code, err := remote.SSH(t, remote.StatusScript(t), bytes.NewReader(nil), &out, false)
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	if code != 0 {
 		return code

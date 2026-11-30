@@ -60,7 +60,7 @@ func runServerSetup(t *remote.Target, args []string) int {
 			return f, code
 		}
 		if err := json.Unmarshal(out.Bytes(), &f); err != nil {
-			return f, fail("the server's setup facts: " + err.Error())
+			return f, failErr(fmt.Errorf("the server's setup facts: %w", err))
 		}
 		return f, 0
 	}

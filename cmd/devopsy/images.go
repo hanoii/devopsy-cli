@@ -244,12 +244,12 @@ func runImages(args []string, color bool) int {
 	}
 	cwd, err := os.Getwd()
 	if err != nil {
-		report.Error(err.Error())
+		report.Fail(err)
 		return 1
 	}
 	s, err := serverImages(cwd, name, os.Stderr)
 	if err != nil {
-		report.Error(err.Error())
+		report.Fail(err)
 		return 1
 	}
 	s.Address, s.Accept, s.AsBuilt, s.Restart, s.NoCheck, s.Again = address, accept, asBuilt, restart, fullRestore, again
@@ -263,7 +263,7 @@ func runImages(args []string, color bool) int {
 	if v := os.Getenv(images.SyncImagesEnv); v != "" {
 		data, err := images.DecodeData(v)
 		if err != nil {
-			report.Error("the parent's images (" + images.SyncImagesEnv + "): " + err.Error())
+			report.Fail(fmt.Errorf("the parent's images (%s): %w", images.SyncImagesEnv, err))
 			return 1
 		}
 		s.SyncData = data
@@ -321,7 +321,7 @@ func runImages(args []string, color bool) int {
 		// Labels that cannot be read refuse the sync, before its copy: a
 		// missing window would land as data of no version.
 		if _, err := s.ListAll(rest[1]); err != nil {
-			report.Error("could not read the labels of " + filepath.Base(rest[1]) + ": " + err.Error())
+			report.Fail(fmt.Errorf("could not read the labels of %s: %w", filepath.Base(rest[1]), err))
 			return 1
 		}
 		fmt.Print(s.ParentData(rest[0], rest[1]))
@@ -360,7 +360,7 @@ func runImages(args []string, color bool) int {
 		}
 		builds, err := s.WriteFetch(rest[0])
 		if err != nil {
-			report.Error("could not write the fetch's compose file: " + err.Error())
+			report.Fail(fmt.Errorf("could not write the fetch's compose file: %w", err))
 			return 1
 		}
 		// The script builds only what there is to build (fetchImages).

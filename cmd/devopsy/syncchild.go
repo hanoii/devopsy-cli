@@ -68,7 +68,7 @@ func runSyncChild(args []string) int {
 	}
 	id, base, to, reset := args[0], args[1], args[2], len(args) == 4
 	if err := remote.CheckSyncChild(id, base, to); err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	from, ok := syncOpen(base, id)
 	if !ok {
@@ -78,7 +78,7 @@ func runSyncChild(args []string) int {
 	dec := json.NewDecoder(strings.NewReader(os.Getenv("SSH_ORIGINAL_COMMAND")))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil {
-		return fail("not a sync's request: " + err.Error())
+		return failErr(fmt.Errorf("not a sync's request: %w", err))
 	}
 	toDir := path.Join(base, "current", ".devopsy")
 	// The child's own release says its compose project, never the
@@ -117,13 +117,13 @@ func runSyncChild(args []string) int {
 	}
 	script, err := syncChildScript(req, id, base, toDir, toProject, env, reset)
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	sh, err := exec.LookPath("sh")
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
-	return fail(syscall.Exec(sh, []string{"sh", "-c", script}, os.Environ()).Error())
+	return failErr(syscall.Exec(sh, []string{"sh", "-c", script}, os.Environ()))
 }
 
 // syncChildScript is the script for req, built from the child's facts.
@@ -243,15 +243,15 @@ func receiveOne(r *syncReceive, id, base, toDir, toProject string, env map[strin
 	signal.Ignore(syscall.SIGHUP, syscall.SIGPIPE)
 	mnt, err := filepath.EvalSymlinks(path.Join(toDir, "mnt"))
 	if err != nil {
-		return fail("the child's mnt: " + err.Error())
+		return failErr(fmt.Errorf("the child's mnt: %w", err))
 	}
 	child, m, err := childListAt(toDir, toProject, env)
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	plan, err := planReceive(r, child, m, mnt, toProject, reset)
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	if err := ensureUtilImage(context.Background()); err != nil {
 		return failErr(err)
@@ -273,7 +273,7 @@ func receiveOne(r *syncReceive, id, base, toDir, toProject string, env map[strin
 	}
 	if plan.entry != "" {
 		if err := readyEntry(mnt, tarEntry{name: plan.entry, file: plan.file}); err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 	}
 	report.Info("rsync " + plan.what)
@@ -318,7 +318,7 @@ func receiveOne(r *syncReceive, id, base, toDir, toProject string, env map[strin
 			err = cerr
 		}
 		if err != nil {
-			return fail("recording the copy done: " + err.Error())
+			return failErr(fmt.Errorf("recording the copy done: %w", err))
 		}
 	}
 	return 0

@@ -72,7 +72,7 @@ func runGC(t *remote.Target, args []string) int {
 	}
 	var plan gcPlan
 	if err := json.Unmarshal(out.Bytes(), &plan); err != nil {
-		return fail("the server's devopsy answered what this one cannot read: " + err.Error())
+		return failErr(fmt.Errorf("the server's devopsy answered what this one cannot read: %w", err))
 	}
 	es := plan.entries()
 	newEntryTable(os.Stdout, styleFor(os.Stdout)).print(es)
@@ -388,7 +388,7 @@ func runGCStep(args []string) int {
 			err = json.Unmarshal(b, &listing)
 		}
 		if err != nil {
-			return fail("nothing removed: the listing does not read: " + err.Error())
+			return failErr(fmt.Errorf("nothing removed: the listing does not read: %w", err))
 		}
 	}
 	r, err := remote.ReleaseSettings()

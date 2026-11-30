@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 
@@ -66,6 +67,6 @@ func judgeExit(err error) int {
 	case errors.As(err, &ee) && ee.ExitCode() == doorAskRefused:
 		return 1
 	}
-	report.Error("this server's check of what would start did not run: " + err.Error())
+	report.Fail(fmt.Errorf("this server's check of what would start did not run: %w", err))
 	return 1
 }
