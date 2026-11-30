@@ -116,6 +116,9 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 		}
 	}
 	args = args[1:]
+	if len(args) > 1 && (args[0] == "--help" || args[0] == "-h") {
+		return usage(nil, cli.UsageError{Flag: args[0], Word: args[1], Usage: "@" + addr + " --help"})
+	}
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
 		fmt.Print(styleFor(os.Stdout).help(cli.Usage(projectDir)))
 		return 0

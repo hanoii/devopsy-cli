@@ -1435,6 +1435,42 @@ Examples:
   devopsy @devopsy@vm1: --ssh-keys --for shop add ~/.ssh/id_ed25519.pub
   devopsy @devopsy@vm1: --ssh-keys-generate --for shop --restricted
 `,
+	"--completion": `Usage: devopsy --completion <shell>
+
+Prints the completion script for bash, zsh or fish, to load from the
+shell's startup file:
+
+  source <(devopsy --completion bash)   # ~/.bashrc
+  source <(devopsy --completion zsh)    # ~/.zshrc, after compinit
+  devopsy --completion fish | source    # fish
+
+The script asks devopsy at every Tab, so it follows the installed version,
+and never connects to a server.
+`,
+	"--context-hash": `Usage: devopsy --context-hash [service]
+
+Prints a hash of what the service's image is built from at HEAD (the
+only service with a build: when none is named): the build context as
+git tracks it, minus what its dockerignore leaves out, the Dockerfile,
+the build: section and each base image by the digest its registry gives
+now. To reuse an image across commits that do not change it:
+
+  tag=ctx-$(devopsy --context-hash app)
+`,
+	"--version": `Usage: devopsy --version
+
+Prints the versions of devopsy, docker (and its daemon's, when it
+differs), docker compose and buildx.
+`,
+	SSHOptionFlag: `Usage: devopsy ` + SSHOptionFlag + ` <key=value> [` + SSHOptionFlag + ` <key=value>]... <command>
+
+Before everything else, as many as needed: an ssh -o for every session
+the command opens, after DEVOPSY_SSH_COMMAND's options and before
+devopsy's own. devopsy sets ClearAllForwardings=yes and ForwardAgent=no
+on every session; ForwardAgent=yes here asks for the agent by hand.
+
+  devopsy ` + SSHOptionFlag + ` ForwardAgent=yes @vm1 --shell-host
+`,
 	"--probe": `Usage: devopsy --probe [--ip <server ip>] <host>...
 
 For each host, from where devopsy runs: DNS through 1.1.1.1, IPv4 and IPv6

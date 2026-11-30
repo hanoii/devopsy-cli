@@ -24,8 +24,7 @@ type UsageError struct {
 	// Address is the address as typed, which the usage names, and Server the one its forms
 	// for a server name (@<server>): "" for none.
 	Address, Server string
-	// Usage is the usage of a flag that has none in its help or Flags (a hidden flag's):
-	// what follows devopsy.
+	// Usage is the usage of a flag that has no help (a hidden flag's): what follows devopsy.
 	Usage string
 	// Details say why the word is wrong where the usage does not; Remedies what to run.
 	Details  []string
@@ -83,24 +82,13 @@ func usageForms(help string) []usageForm {
 	return forms
 }
 
-// flagForms are flag's forms: its help's (RemoteCommandHelp), else its rows' in Flags.
+// flagForms are flag's forms, its help's (RemoteCommandHelp): every flag of Flags has help
+// (TestEveryFlagHasHelp), a hidden one none.
 func flagForms(flag string) []usageForm {
-	if h, ok := RemoteCommandHelp[flag]; ok {
-		return usageForms(h)
-	}
-	var forms []usageForm
-	for _, g := range Flags {
-		for _, f := range g.Flags {
-			if f.Name == flag {
-				addr := strings.NewReplacer("t", "<target>", "s", "<server>").Replace(f.Scope.prefix())
-				forms = append(forms, usageForm{addr, f.Name, f.Args})
-			}
-		}
-	}
-	return forms
+	return usageForms(RemoteCommandHelp[flag])
 }
 
-// FlagUsage is how to type flag, a line for each form, as its help or its row in Flags says:
+// FlagUsage is how to type flag, a line for each form, as its help says:
 // the forms of flag itself (--vars-instance, not the --vars its help opens with); with an
 // address, those that take one, it in their place; without one, those that need none; with
 // sub, a word that follows the flag, the forms it starts, when it starts any. A form whose

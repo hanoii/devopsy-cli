@@ -117,20 +117,32 @@ func TestWordsError(t *testing.T) {
 func TestHelpAsked(t *testing.T) {
 	t.Parallel()
 	for args, want := range map[string]bool{
-		"--vars --help":            true,
-		"--vars set A -h":          true,
-		"--snapshots restore 1 -h": true,
-		"--vars":                   false,
-		"--vars set A":             false,
-		"--vars -- --help":         false,
-		"--shell --help":           true,
-		"--shell app --help":       false,
-		"--shell -- ls --help":     false,
-		"--completion --help":      false,
-		"--capability x --help":    false,
+		"--vars --help":                        true,
+		"--vars set A -h":                      true,
+		"--snapshots restore 1 -h":             true,
+		"--vars":                               false,
+		"--vars set A":                         false,
+		"--vars -- --help":                     false,
+		"--shell --help":                       true,
+		"--shell app --help":                   false,
+		"--shell -- ls --help":                 false,
+		"--completion --help":                  true,
+		"--ssh-option A=b @prod --vars --help": false,
+		"--capability x --help":                false,
 	} {
 		if got := HelpAsked(strings.Fields(args)); got != want {
 			t.Errorf("%s: %v, want %v", args, got, want)
+		}
+	}
+}
+
+// Every flag of Flags has help, whose Usage lines are its usage in a usage error: but -v and
+// --help, which main takes before any flag's help (devopsy -v --help is devopsy's help).
+func TestEveryFlagHasHelp(t *testing.T) {
+	t.Parallel()
+	for _, f := range flagsWhere(func(Scope) bool { return true }) {
+		if _, ok := RemoteCommandHelp[f.Name]; !ok && f.Name != "-v" && f.Name != "--help" {
+			t.Errorf("%s has no help", f.Name)
 		}
 	}
 }

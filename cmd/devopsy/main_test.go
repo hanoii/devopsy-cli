@@ -363,15 +363,21 @@ func TestRemoteSubcommandHelp(t *testing.T) {
 		}
 	}
 	// After the flag's later words too, all devopsy's own (cli.HelpAsked), up to a --; never
-	// after those --shell hands on, which are the command's.
+	// after those a flag hands on (--shell's command, --ssh-option's command line).
+	passes := map[string]bool{}
+	for _, g := range cli.Flags {
+		for _, f := range g.Flags {
+			passes[f.Name] = passes[f.Name] || f.Passes
+		}
+	}
 	for flag, help := range cli.RemoteCommandHelp {
 		if flag == "--debug" {
 			help = cli.DebugHelp
 		}
 		args := []string{flag, "x", "--help"}
-		if flag == "--shell" {
+		if passes[flag] {
 			if out, _ := runDevopsy(t, outside, nil, args...); out == help {
-				t.Errorf("--shell x --help printed devopsy's help:\n%s", out)
+				t.Errorf("%s x --help printed devopsy's help:\n%s", flag, out)
 			}
 			continue
 		}
@@ -2189,6 +2195,10 @@ func TestUsageErrors(t *testing.T) {
 		{[]string{"--probe", "example.com", "--ip"}, "devopsy: error: --probe --ip needs <server ip>\n", false},
 		{[]string{"--ssh-option", "nokey"}, "devopsy: error: --ssh-option takes no nokey\n", false},
 		{[]string{"--ssh-option"}, "devopsy: error: --ssh-option needs <key=value>\n", false},
+		{[]string{"--version", "x"}, "devopsy: error: --version takes no x\ndevopsy: | usage: devopsy --version\n", false},
+		{[]string{"--help", "x"}, "devopsy: error: --help takes no x\ndevopsy: | usage: devopsy --help\n", false},
+		{[]string{"@prod", "--help", "x"}, "devopsy: error: --help takes no x\ndevopsy: | usage: devopsy @prod --help\n", false},
+		{[]string{"--context-hash", "a", "b"}, "devopsy: error: --context-hash a takes no b\ndevopsy: | usage: devopsy --context-hash [service]\n", false},
 		{[]string{remote.SyncKeyFlag, "add", "1", "/b"}, "devopsy: error: " + remote.SyncKeyFlag + " add needs <to> reset|- <blob>\n", false},
 		{[]string{remote.ServerSetupFlag, "apply", "--bogus"}, "devopsy: error: " + remote.ServerSetupFlag + " apply takes no --bogus\n", false},
 		{[]string{remote.RebootStepFlag, "look", "5"}, "devopsy: error: " + remote.RebootStepFlag + " look takes no 5\n", false},

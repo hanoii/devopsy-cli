@@ -86,6 +86,9 @@ func run() int {
 	var sshOptions []string
 	var badSSHOption *cli.UsageError
 	for len(args) > 0 && (args[0] == "-v" || args[0] == "-vv" || args[0] == cli.SSHOptionFlag) {
+		if args[0] == cli.SSHOptionFlag && printFlagHelp(args, false) {
+			return 0
+		}
 		if args[0] == cli.SSHOptionFlag {
 			if len(args) < 2 || !cli.SSHOptionValue.MatchString(args[1]) {
 				badSSHOption = &cli.UsageError{Flag: cli.SSHOptionFlag, Needs: "<key=value>",
@@ -136,6 +139,9 @@ func run() int {
 		}
 		switch args[0] {
 		case "--version":
+			if len(args) > 1 {
+				return usage(nil, cli.UsageError{Flag: "--version", Word: args[1]})
+			}
 			fmt.Printf("devopsy %s\n", version)
 			fmt.Println(dockerVersion())
 			if out, err := exec.Command("docker", "compose", "version", "--short").Output(); err == nil {
@@ -220,6 +226,9 @@ func run() int {
 
 	// Built-ins are flags, so they never clash with project commands or
 	// docker compose commands, which are words.
+	if len(args) > 1 && (args[0] == "--help" || args[0] == "-h") {
+		return usage(nil, cli.UsageError{Flag: args[0], Word: args[1], Usage: "--help"})
+	}
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
 		projectDir, _ := cli.FindProjectDir(cwd)
 		fmt.Print(styleFor(os.Stdout).help(cli.Usage(projectDir)))
