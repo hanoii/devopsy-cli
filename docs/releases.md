@@ -212,9 +212,6 @@ served. If the copy fails, the release does not go live.
   asks for the environment's name first, as `--sync` does (`--yes` skips
   it).
 - `--release-no-sync` never syncs, even on a child's first release.
-- `--from @<address>` syncs such a release from another environment of
-  the project instead of the parent: on a child only, and only on a
-  release that syncs.
 
 What a sync copies is in [Parent environments and syncs](syncs.md).
 

@@ -190,10 +190,10 @@ from a server:
 ```
 devopsy: releasing to vm1:prod (vm1:shop/prod): 5 files, 6.4 kB, image
 devopsy: warning: uncommitted changes outside .devopsy/ are not released in image mode
-devopsy: error: dev's parent, prod, has no server
-devopsy: | devopsy reads a parent's server from variables only
+devopsy: error: the parent @vm1:prod has no current release
+devopsy: | a sync copies from a released parent
 devopsy: | to fix it:
-devopsy: | $ devopsy @dev --sync --from @vm1:prod
+devopsy: | $ devopsy @vm1:prod --release
 devopsy: debug: ssh -T vm1
 ```
 

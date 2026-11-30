@@ -6,7 +6,6 @@ import (
 	"os"
 	"path"
 	"regexp"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -697,7 +696,7 @@ type SyncOptions struct {
 	// on (SyncResetEnv), as the push's devopsy does.
 	Reset bool
 	// Again is what the operator ran (--release, --release-sync, --sync,
-	// --reset, with its --from), which a refusal of the child's images
+	// --reset), which a refusal of the child's images
 	// against the parent's data names with --accept-image (img's --again).
 	Again string
 	// SameServer: the parent is on the child's server (SyncSameServerEnv).
@@ -714,96 +713,12 @@ type SyncOptions struct {
 	// of a sync are of one kind, project users or deploy users, or the
 	// holder refuses before anything stops (KindsDiffer).
 	ParentProjectUser bool
-	// FromOther is a sync from another environment than the child's parent: the holder and a
-	// release's sync part refuse one that would drop a key the child inherits
-	// (keptInherited). nil for the parent's.
-	FromOther *InheritFrom
-}
-
-// InheritFrom is what a sync from another environment than the child's parent says when it
-// would give the child less than it inherits now: the source as typed (From), as config.yaml
-// names its environment (Name) and as a hint names it (Hint), the sync again (Again), and the
-// child's parent's sync (Parent), "" when the parent does not resolve.
-type InheritFrom struct{ From, Name, Hint, Again, Parent string }
-
-// lossMsg is InheritLoss's message, lost the keys (a script's variable in the holder's).
-func (w InheritFrom) lossMsg(t *Target, lost string) string {
-	return "@" + TypedAddress(t) + " would lose " + lost + ", which it inherits now and @" + w.From + " does not pass on: nothing changed"
-}
-
-// InheritLoss is the refusal of a sync into t from another environment than its parent that
-// would give t less than it inherits now: unnamed, keys the source's inherit: does not name,
-// and unset, keys it has no value for, a key in both when it is both. Each is a value t
-// inherits, which a sync from the source drops. Its fixes, alternatives: the source's, every
-// step in one (name what is not named, set what has no value, release it if its inherit:
-// changed), then sync again; and the parent's sync, when the parent resolves.
-func (w InheritFrom) InheritLoss(t *Target, unnamed, unset []string) *report.Failure {
-	lost := slices.Clone(unnamed)
-	for _, k := range unset {
-		if !slices.Contains(lost, k) {
-			lost = append(lost, k)
-		}
-	}
-	f := &report.Failure{Msg: w.lossMsg(t, report.JoinAnd(lost))}
-	var steps, cmds []string
-	if len(unnamed) > 0 {
-		f.Details = append(f.Details, report.JoinAnd(unnamed)+": not in "+w.Name+"'s inherit:")
-		steps = append(steps, "name "+report.JoinAnd(unnamed)+" in "+w.Name+"'s inherit: in config.yaml")
-	}
-	if len(unset) > 0 {
-		f.Details = append(f.Details, report.JoinAnd(unset)+": no value on @"+w.From)
-		steps = append(steps, "set "+report.JoinAnd(unset)+" on @"+w.From)
-		cmds = append(cmds, "devopsy @"+w.Hint+" --vars set "+strings.Join(unset, " "))
-	}
-	if len(unnamed) > 0 {
-		steps = append(steps, "release @"+w.From)
-		cmds = append(cmds, "devopsy @"+w.Hint+" --release")
-	}
-	f.Remedies = append(f.Remedies, report.Fix(strings.Join(steps, ", ")+", then sync again:", append(cmds, w.Again)...))
-	if w.Parent != "" {
-		f.Remedies = append(f.Remedies, report.Fix("sync from its parent instead:", w.Parent))
-	}
-	return f
-}
-
-// keptInherited is shell refusing, under the child's lock with what the sync gives in its
-// pending file (pending), a sync that would drop a key the child inherits now
-// (InheritedKeys): the operator's check (InheritLoss) said it before anything began, this
-// one holds whatever changed since, reading only the child's files, in its words where it
-// can tell (which of a source's keys are named is not on the child). refuse ends the script.
-// Nothing without w (a sync from the parent).
-func (w *InheritFrom) keptInherited(t *Target, pending, refuse string) string {
-	if w == nil {
-		return ""
-	}
-	fixes := []report.Remedy{report.Fix("name $ki_lost in "+w.Name+"'s inherit: in config.yaml and set it on @"+w.From+" where it has no value, release @"+w.From+", then sync again:", "devopsy @"+w.Hint+" --release", w.Again)}
-	if w.Parent != "" {
-		fixes = append(fixes, report.Fix("sync from its parent instead:", w.Parent))
-	}
-	return `if [ -f ` + pending + ` ]; then
-` + envSets + `  ki_keys=
-  for ki_k in $(` + InheritedKeys + `); do
-    env_sets "$ki_k" ` + pending + ` || ki_keys="$ki_keys $ki_k"
-  done
-  if [ -n "$ki_keys" ]; then
-    # As report.JoinAnd joins them: A, B and C.
-    ki_lost=$(printf '%s\n' $ki_keys | awk '{ k[NR] = $0 } END { for (i = 1; i <= NR; i++) printf "%s%s", (i == 1 ? "" : (i == NR ? " and " : ", ")), k[i] }')
-    devopsy --say error "` + w.lossMsg(t, "$ki_lost") + `" "$ki_lost: not in what @` + w.From + ` passes on now" ` + sayRemedies(fixes...) + `
-    ` + refuse + `
-  fi
-fi
-`
 }
 
 // envSets is shell succeeding when the file $2 sets the key $1 as the loader reads it
 // (export, spaces, KEY: or KEY=).
 const envSets = `env_sets() { [ -f "$2" ] && grep -Eq "^[[:space:]]*(export[[:space:]]+)?$1[[:space:]]*[=:]" "$2"; }
 `
-
-// InheritedKeys is shell (envSets defined) printing, one a line, the keys of $base's
-// shared/inherit.env that its own shared/.env does not set (its own value wins there, so
-// nothing of it is lost).
-const InheritedKeys = `{ sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' "$base/shared/` + InheritFile + `" 2>/dev/null | while read -r ik_k; do env_sets "$ik_k" "$base/shared/.env" || echo "$ik_k"; done; }`
 
 // sameServerCopy is the child's side of what a sync carries of its
 // parent's variables, right after its lock: an empty pending inherit
@@ -1237,7 +1152,7 @@ fi
 ` + o.wipingGuard(t, "exit 1") + `
 id=$(readlink "$base/current"); id=${id#releases/}; id=${id%/` + CodeDir + `}
 rel="$base/releases/$id"
-` + o.sameServerCopy() + o.FromOther.keptInherited(t, `"$base"/`+Quote(SyncInheritPending(o.ID)), "exit 1") + recoverFetch + startChecks(projectName, run, InheritPendingEnv+`="$base"/`+Quote(SyncInheritPending(o.ID))+" ", nothingSaid("nothing changed"), append([]string{"--sync"}, o.againFlags()...)...) + o.imagesExport() + `# Before anything stops, still armed: the child's data services'
+` + o.sameServerCopy() + recoverFetch + startChecks(projectName, run, InheritPendingEnv+`="$base"/`+Quote(SyncInheritPending(o.ID))+" ", nothingSaid("nothing changed"), append([]string{"--sync"}, o.againFlags()...)...) + o.imagesExport() + `# Before anything stops, still armed: the child's data services'
 # versions and tags must allow the parent's data (img sync-check), as
 # their labels read with the pending inherited variables: an abort or a
 # session gone meanwhile ends this, nothing stopped.
@@ -1466,7 +1381,6 @@ func CurrentExistsScript(t *Target, extra []string) string {
 	}
 	return "set -eu\n" + needs + basePrelude(t) + `if [ -d "$base/current/.devopsy" ]; then echo current; else echo none; fi
 ` + IncompleteCheck + `
-` + envSets + `printf 'inherited\t%s\n' "$(` + InheritedKeys + ` | tr '\n' ' ')"
 if ` + WipingCut + `; then echo wiping; fi
 if ` + ImportRunning + `; then echo importing; fi
 case "$server_features" in *" ` + DataCopyFeature + ` "*) echo ` + DataCopyFeature + ` ;; esac
@@ -1608,9 +1522,6 @@ type Current struct {
 	// Wiping: a reset was cut in its wipe (SyncWipingFile).
 	Wiping bool
 	Mark   *Incomplete
-	// Inherited are the keys of its shared/inherit.env its own shared/.env does not set
-	// (InheritedKeys): what a sync from another environment than its parent may drop.
-	Inherited []string
 	// ProjectUser: the session's user is a project user (KindsDiffer).
 	// HostKeys: its server's sshd host keys are readable, which a sync
 	// across servers sends the push (SyncOptions.Key).
@@ -1631,8 +1542,6 @@ func ParseCurrent(out string) Current {
 			c.Importing = true
 		case "wiping":
 			c.Wiping = true
-		case "inherited":
-			c.Inherited = strings.Fields(value)
 		case DataCopyFeature:
 			c.DataLabels = true
 		case "projectuser":

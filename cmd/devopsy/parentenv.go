@@ -87,15 +87,9 @@ func inheritVars(ctx context.Context, job *syncJob, rlog *releaseLog, pending bo
 	if len(job.inherit) == 0 {
 		return nil
 	}
-	var read parentVars
-	if job.read != nil {
-		// The check's read (checkInherited), one session for both.
-		read = *job.read
-	} else {
-		var err error
-		if read, err = readParent(ctx, p); err != nil {
-			return err
-		}
+	read, err := readParent(ctx, p)
+	if err != nil {
+		return err
 	}
 	// The inherited variables pending on a re-sync (a first release's are
 	// kept whatever happens: the next release is a first one again).

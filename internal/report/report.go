@@ -4,10 +4,10 @@
 //
 //	devopsy: releasing 20261019214911 to vm1:prod
 //	devopsy: warning: vm1 keeps traefik/.env
-//	devopsy: error: dev's parent, prod, has no server
-//	devopsy: | the parent resolves from DEVOPSY_SERVER_PROD or DEVOPSY_SERVER
+//	devopsy: error: the parent @vm1:prod has no current release
+//	devopsy: | a sync copies from a released parent
 //	devopsy: | to fix it:
-//	devopsy: | $ devopsy @dev --sync --from @vm1:prod
+//	devopsy: | $ devopsy @vm1:prod --release
 //
 // Info has no tag; details and fixes follow on "| " lines, commands to
 // copy after "$ ". Each line says what it is by itself, so coloring

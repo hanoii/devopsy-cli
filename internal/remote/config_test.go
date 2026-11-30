@@ -910,7 +910,7 @@ environments:
 	}
 	// The parent's server is never the child's: without a variable it
 	// has none, which only a sync minds.
-	if tg := load("vm1:dev"); tg.Parent != "prod" || tg.ParentTarget != nil || tg.ParentErr == nil || tg.ParentErr.Error() != "dev's parent, prod, has no server" || len(report.Details(tg.ParentErr)) != 1 || len(report.Remedies(tg.ParentErr)) != 1 || !strings.Contains(report.Remedies(tg.ParentErr)[0].Text, "DEVOPSY_SERVER_PROD=<server> (or DEVOPSY_SERVER") || tg.From["parent"] != filepath.Join(dir, ConfigFile) {
+	if tg := load("vm1:dev"); tg.Parent != "prod" || tg.ParentTarget != nil || tg.ParentErr == nil || tg.ParentErr.Error() != "dev's parent, prod, has no server" || len(report.Details(tg.ParentErr)) != 1 || len(report.Remedies(tg.ParentErr)) != 2 || !strings.Contains(report.Remedies(tg.ParentErr)[0].Text, "DEVOPSY_SERVER_PROD=<server> (or DEVOPSY_SERVER") || tg.From["parent"] != filepath.Join(dir, ConfigFile) {
 		t.Fatalf("dev: %+v %v", tg, tg.ParentErr)
 	}
 	t.Setenv("DEVOPSY_SERVER", "vm1")

@@ -345,8 +345,7 @@ func runRemote(cwd string, args []string, verbose int) int {
 
 // typedTarget loads an address as it was typed, its @ optional, by load (remote.LoadTarget,
 // ServerTarget, DescribeTarget): one that is none by its grammar (remote.AddressError, an empty
-// one among them) is the command line's mistake, a usage error, wherever it is typed (the first
-// argument, --from's value).
+// one among them) is the command line's mistake, a usage error.
 func typedTarget(load func(string, string, func(string) (string, bool)) (*remote.Target, error), projectDir, typed string, projectEnv func(string) (string, bool)) (*remote.Target, error) {
 	t, err := load(projectDir, strings.TrimPrefix(typed, "@"), projectEnv)
 	if errors.As(err, new(*remote.AddressError)) {
@@ -367,31 +366,15 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	if rollback {
 		kind = "rollback"
 	}
-	// A rollback takes no --from, and --release-no-sync refuses one: it never syncs.
-	w, done := readSyncWords(t, args[0], args[1:], !rollback && !noSync, func(a, next string) cli.UsageError {
-		if noSync && a == "--from" {
-			u := cli.UsageError{Flag: args[0], Word: a, Details: []string{"--release-no-sync never syncs"}}
-			if next != "" && !strings.HasPrefix(next, "-") {
-				u.Remedies = []report.Remedy{report.Fix("sync from it:", "devopsy @"+remote.HintAddress(t)+" --release-sync --from @"+strings.TrimPrefix(next, "@"))}
-			}
-			return u
-		}
+	w, done := readSyncWords(t, args[0], args[1:], func(a, next string) cli.UsageError {
 		return cli.UsageError{Flag: args[0], Word: a, Details: []string{fmt.Sprintf("what it runs is the environment's %s: steps in %s", kind, t.File)}}
 	})
 	if done >= 0 {
 		return done
 	}
-	// Resolved with the other words, before any session.
-	if done := w.loadFrom(t, projectDir, projectEnv); done >= 0 {
-		return done
-	}
-	yes, from, fromT, accept := w.yes, w.from, w.fromT, w.accept
-	if (syncFlag || from != "") && t.Parent == "" {
-		flag := args[0]
-		if from != "" {
-			flag = "--from"
-		}
-		return fail(fmt.Sprintf("%s: @%s is not a child: environment %s has no parent: in %s", flag, targetRef(t), t.Name, cmp.Or(t.File, "the project's config")))
+	yes, accept := w.yes, w.accept
+	if syncFlag && t.Parent == "" {
+		return fail(fmt.Sprintf("%s: @%s is not a child: environment %s has no parent: in %s", args[0], targetRef(t), t.Name, cmp.Or(t.File, "the project's config")))
 	}
 	steps := t.Release
 	if rollback {
@@ -603,35 +586,20 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 			report.Warn(msg + ": going on anyway (" + remote.FeatureCheckEnv + "=warn), and it may fail halfway")
 		}
 		if !noSync {
-			if from != "" && !syncFlag && !first {
-				return failErr(&report.Failure{Msg: fmt.Sprintf("--from: @%s has a release already, and --release only syncs a child's first one", targetRef(t)), Remedies: []report.Remedy{report.Fix("sync on any release:", fmt.Sprintf("devopsy @%s --release-sync --from @%s", remote.HintAddress(t), from))}})
-			}
 			if syncFlag || first {
 				p := t.ParentTarget
-				if fromT != nil {
-					p = fromT
-				} else if t.ParentErr != nil {
-					return failParent(t, args[0])
+				if t.ParentErr != nil {
+					return failParent(t)
 				}
-				if job, err = syncPreflight(t, p, projectName, false, from, &cur); err != nil {
+				if job, err = syncPreflight(t, p, projectName, false, &cur); err != nil {
 					return failErr(fmt.Errorf("%w: nothing changed", err), report.Fix("release without the parent's data:", "devopsy @"+remote.HintAddress(t)+" --release-no-sync"))
 				}
 				job.first = first
-				// A sync from another environment than its parent keeps what the child
-				// inherits (inheritVars), a first release's over a leftover inherit.env included.
-				job.inherited, job.flag = cur.Inherited, "--release-sync"
 				// What this release takes from its parent, by the config it carries.
 				if job.takes, err = remote.Inherits(projectDir, t.Name); err != nil {
 					return failErr(err)
 				}
 				job.takesKnown = true
-				job.inherited = slices.DeleteFunc(job.inherited, func(k string) bool { return !slices.Contains(job.takes, k) })
-				if first {
-					job.flag = "--release"
-				}
-				if err := job.checkInherited(); err != nil {
-					return failErr(err)
-				}
 			}
 			// Replacing a live child's data asks, as --sync does; a first
 			// release has none to lose.
@@ -757,7 +725,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 		if job.first {
 			flag = "--release"
 		}
-		script := imagesAccept(accept) + remote.ActivateScript(t, id, false, projectName, phases, job.sameServer(&remote.SyncOptions{From: job.parent.Address, Inherit: !job.first && len(job.inherit) > 0, ID: job.id, Images: job.images, NoInherit: len(job.inherit) == 0, Again: job.again(flag), FromOther: job.inheritFrom()}))
+		script := imagesAccept(accept) + remote.ActivateScript(t, id, false, projectName, phases, job.sameServer(&remote.SyncOptions{From: job.parent.Address, Inherit: !job.first && len(job.inherit) > 0, ID: job.id, Images: job.images, NoInherit: len(job.inherit) == 0, Again: flag}))
 		if code := runSyncSession(job, script, true, rlog); code != 0 {
 			return save(id, code)
 		}
@@ -771,21 +739,11 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 }
 
 // failParent reports a child whose parent could not be resolved
-// (ParentErr), with the way around it: a release without the parent's
-// data, then a sync from an address.
-func failParent(t *remote.Target, flag string) int {
+// (ParentErr, which says how to name its server), with the way around
+// it: a release without the parent's data for now.
+func failParent(t *remote.Target) int {
 	return failErr(t.ParentErr,
-		report.Fix("name "+t.Parent+"'s address for this release:", "devopsy @"+remote.HintAddress(t)+" "+flag+" --from "+parentGuess(t)),
-		report.Fix("release without "+t.Parent+"'s data for now, and sync it whenever you are ready:", "devopsy @"+remote.HintAddress(t)+" --release-no-sync", "devopsy @"+remote.HintAddress(t)+" --sync --from "+parentGuess(t)))
-}
-
-// parentGuess is the parent's address on the child's server, for a hint
-// to copy: often right, and the user's to change.
-func parentGuess(t *remote.Target) string {
-	if t.Instance != "" {
-		return "@" + t.Host + ":" + t.Instance + "/" + t.Parent
-	}
-	return "@" + t.Host + ":" + t.Parent
+		report.Fix("release without "+t.Parent+"'s data for now, and sync it once its server is named:", "devopsy @"+remote.HintAddress(t)+" --release-no-sync"))
 }
 
 // needsServer reports whether name is a local project command that needs

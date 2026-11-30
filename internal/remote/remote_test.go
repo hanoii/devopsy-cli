@@ -261,7 +261,7 @@ func allScripts() map[string]string {
 		"role holders":    RoleHoldersScript(tg, "proxy"),
 		"root shell":      RootShellScript(&Target{Host: "h"}),
 		"upgrade":         UpgradeScript([]string{"v1.2.3"}),
-		"activate+sync":   ActivateScript(tg, "20261005120000", false, "app", Phases{Prepare: [][]string{{"secrets"}}, Run: []string{"deploy"}}, &SyncOptions{From: "vm1:prod", ID: "1.2", Again: "--release-sync --from it's:prod"}),
+		"activate+sync":   ActivateScript(tg, "20261005120000", false, "app", Phases{Prepare: [][]string{{"secrets"}}, Run: []string{"deploy"}}, &SyncOptions{From: "vm1:prod", ID: "1.2", Again: "--release-sync"}),
 		"sync only":       ActivateScript(tg, "20261005120000", false, "app", Phases{Run: []string{"deploy"}}, &SyncOptions{From: "vm1:prod", ID: "1.2"}),
 		"holder":          HolderScript(tg, "app-dev", &SyncOptions{From: "vm1:prod", Inherit: true, ID: "1.2", Again: "--reset"}, true),
 		"holder plain":    HolderScript(tg, "app-dev", &SyncOptions{From: "vm1:prod", ID: "1.2"}, true),
@@ -334,11 +334,11 @@ func TestRoleHoldersChecksServer(t *testing.T) {
 
 // A refusal of a sync's images names what the operator ran (img's
 // --again): a release that syncs its own flag (--release-sync, or
-// --release for a first one), a sync --sync or --reset, a --from kept.
+// --release for a first one), a sync --sync or --reset.
 func TestImagesAgain(t *testing.T) {
 	t.Parallel()
 	s := allScripts()
-	if !strings.Contains(s["activate+sync"], `img check --again '--release-sync --from it'\''s:prod' "$1"`) {
+	if !strings.Contains(s["activate+sync"], `img check --again '--release-sync' "$1"`) {
 		t.Errorf("a release that syncs: no --again on its img check")
 	}
 	if !strings.Contains(s["holder"], `(export `+InheritPendingEnv+`="$base"/'.devopsy-sync.inherit.1.2.env'; img sync-check --again '--reset' "$rel")`) {

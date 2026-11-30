@@ -16,7 +16,7 @@ import (
 // `devopsy [@<target>] <flag> [<words>] --help` (HelpAsked); its Usage lines
 // are the flag's usage in a usage error (FlagUsage).
 var RemoteCommandHelp = map[string]string{
-	"--sync": `Usage: devopsy @<target> --sync [--from @<target>] [--accept-image <service>,...] [--yes]
+	"--sync": `Usage: devopsy @<target> --sync [--accept-image <service>,...] [--yes]
 
 Replaces a child environment's data (shared/mnt, and what its services
 hold) with its parent's, then runs its release's run step. A child is an
@@ -37,8 +37,6 @@ machine: the parent's server copies into the child's.
                     on the copy anyway, its history starting over:
                     refused otherwise, every sync (a custom copy is
                     never checked)
-  --from @<target>  copy from another environment of the project instead
-                    (@vm1:prod, @a/prod...), with its inherit:
   --yes             do not ask for the environment's name (CI)
 
 Services opt in, with labels on compose services, read by each side from
@@ -106,7 +104,9 @@ reachable from the parent's as ssh -G resolves it ` + vocab.Operator.On + `
 The parent comes from the child's instance and the usual server variables
 (DEVOPSY_SERVER_<INSTANCE>__<PARENT>, DEVOPSY_SERVER_<INSTANCE>__,
 DEVOPSY_SERVER_<PARENT>, DEVOPSY_SERVER), never the child's server:
-without one the sync fails naming the variable, or --from names it.
+without one the sync fails naming the variable, which a command line can
+set for one command (DEVOPSY_SERVER_PROD=vm1 devopsy @vm2:dev --sync). A
+sync copies from the parent alone.
 Before copying, the variables the parent's inherit: names are read from
 its server's .env files (shared/.env, its inherit.env, the instance's,
 then the project's, nearest first) and written as the child's
@@ -123,7 +123,7 @@ unless --yes. The log goes with the current release: devopsy @<target>
 --log. One service alone, from anywhere to anywhere: --export, --import.
 To start a child over instead: --reset.
 `,
-	"--reset": `Usage: devopsy @<target> --reset [--from @<target>] [--accept-image <service>,...] [--yes]
+	"--reset": `Usage: devopsy @<target> --reset [--accept-image <service>,...] [--yes]
 
 Starts a child environment over from its parent: a --sync that first
 throws away everything of the child's a sync leaves (every container,
@@ -134,7 +134,6 @@ images and its shared/.env (its secrets) stay. The way out of data
 nothing else fixes: a sync or an import that did not complete, a copy
 of what the parent no longer has.
 
-  --from @<target>  start over from another environment of the project
   --accept-image <service>,...  as for --sync
   --yes             do not ask for the environment's name (CI)
 
@@ -256,8 +255,8 @@ prod, released and rolled back with up -d --wait --remove-orphans. An
 existing config.yaml is left as it is; devopsy --debug schema documents
 every key.
 `,
-	"--release": `Usage: devopsy @<target> --release [--from @<target>] [--accept-image <service>,...] [--yes]
-       devopsy @<target> --release-sync [--from @<target>] [--accept-image <service>,...] [--yes]
+	"--release": `Usage: devopsy @<target> --release [--accept-image <service>,...] [--yes]
+       devopsy @<target> --release-sync [--accept-image <service>,...] [--yes]
        devopsy @<target> --release-no-sync [--accept-image <service>,...] [--yes]
        devopsy --release
 
@@ -343,9 +342,6 @@ that data and no empty site is served; a failed copy does not go live.
 name when it already has a current release (--yes skips it): new code
 and fresh data with one run step. --release-no-sync never syncs, a
 child's first release included (devopsy @<target> --sync --help).
---from @<target> copies from another environment of the project instead
-of the parent, as --sync --from does: for a parent whose server only the
-address names. Only on a release that syncs.
 
 Without a target, --release runs in place, in the local project: the
 release steps under defaults: in config.yaml, prepare, the variables

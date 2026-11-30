@@ -134,9 +134,9 @@ child's instance, on the server its own variables name
 `DEVOPSY_SERVER_<PARENT>`, `DEVOPSY_SERVER`), not the child's server.
 A guess could copy the wrong data, so a sync without one fails and says
 which variable to set. `@vm2:develop` with `DEVOPSY_SERVER_PROD=vm1` syncs
-from `vm1:prod`. Without the variable, an address does it for one
-command: `devopsy @vm2:develop --release --from @vm1:prod`, and likewise
-`--release-sync --from` and `--sync --from`.
+from `vm1:prod`. Set on the command line, the variable names it for one
+command: `DEVOPSY_SERVER_PROD=vm1 devopsy @vm2:develop --sync`. A sync
+copies from the parent alone.
 
 Parents can chain (`pr-*` from `staging` from `prod`), but cannot form a
 cycle. Two environments that were each other's parent could never be

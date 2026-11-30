@@ -12,7 +12,6 @@ checkout.
 ```sh
 devopsy @develop --sync                         # asks for the environment's name
 devopsy @develop --sync --yes                   # CI
-devopsy @develop --sync --from @b/prod          # another environment of the project
 devopsy @develop --sync --yes --accept-image database  # below prod's version, on purpose
 ```
 
@@ -22,21 +21,11 @@ devopsy @develop --sync --yes --accept-image database  # below prod's version, o
 already released. `--yes` skips the prompt, and a first release's sync
 never asks.
 
-`--from` copies from another environment of the project instead of the
-parent. It takes an address as you would type it after `devopsy`, with
-or without its `@`. The inherited variables then come from that
-environment, which passes on what its own `inherit:` names. A sync, `--release-sync` and a first release
-from an environment other than the parent refuse, before anything stops
-or is uploaded, when the source would not pass on a variable the child
-inherits now and does not set in its own `shared/.env`: one its
-`inherit:` leaves out (name it there and release the source), or names
-with no value there (a sibling released with `--release-no-sync`: set
-it there), or sync from the parent instead. `--from` naming the parent
-itself, its server and path, is the parent's sync; so is the parent's
-environment at the child's instance when the parent has no server set
-(a child synced by its parent's address). The parent named by another
-address of its machine, where the child is elsewhere, counts as another
-environment: a refusal then offers the parent's sync, which works.
+A sync copies from the child's parent alone. A parent whose server no
+variable names is named for one command on the command line
+(`DEVOPSY_SERVER_PROD=vm1 devopsy @vm2:develop --sync`, [Parents](config.md#parents)).
+Data from any other environment moves by hand ([Another environment's
+data](#another-environments-data)).
 
 A sync copies everything the labels say. Data that must never be copied
 is left out by label (`devopsy.data.exclude`, [Data
@@ -374,12 +363,30 @@ A reset whose parent has no data to copy is refused. Only children can
 be reset: an environment without a parent starts over with `--destroy`
 and a release. `--reset` asks for the environment's name, like `--sync`.
 
+## Another environment's data
+
+A sync never copies from an environment other than the parent: the
+values that fit the copied data are the parent's, and its children
+inherit them. To give a child another environment's data, move it by
+hand:
+
+- a snapshot of that environment, exported and imported on the child's
+  server, then restored with `--no-code` (`--with-env` only if you want
+  its variables too) ([Export and import](snapshots.md#export-and-import));
+- or one service at a time, with `--export` and `--import`
+  ([`--export` and `--import`](data.md#--export-and---import)).
+
+This is data alone, and it may not work under the child's variables: a
+database's raw files carry their own users and passwords, which a dump
+does not. No `finish child` step runs, so nothing is sanitized. The next
+sync from the parent replaces it.
+
 ## Inherited variables
 
 `inherit: [KEY, ...]` on an environment (or under `defaults:`) names
-the variables any sync from it gives, a child's from its parent or a
-`--from`'s, independently of what the labels say about the data. What
-counts is the source's current release, and the values it has. An
+the variables its children get from it on a sync, independently of what
+the labels say about the data. What counts is the parent's current
+release, and the values it has. An
 `inherit:` in a checkout changes nothing until the parent is released
 with it, so no
 one syncing a child takes more of the parent's variables than the

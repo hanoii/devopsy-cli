@@ -104,17 +104,8 @@ func (l Landing) after(now func(string) []ran) func(string) []ran {
 func (s *Set) SyncLanding(data, from string) Landing {
 	return Landing{windows: parseParentData(data), all: s.Reset, first: SyncedFrom + from, words: checkWords{
 		source: "the parent's", what: "the child would run the parent's data on an image its version does not allow", nothing: "nothing changed", flag: "--sync",
-		builds: "a sync builds nothing", rebuild: s.fix("release it with the sync, which builds its images:", ReleaseSync(s.Again)),
-		fetch: s.fix("release it with the sync, which fetches them:", ReleaseSync(s.Again))}}
-}
-
-// ReleaseSync is the release that syncs a refused sync's fix names, from
-// the source again (what the operator ran) names.
-func ReleaseSync(again string) string {
-	if _, from, ok := strings.Cut(again, " --from "); ok {
-		return "--release-sync --from " + from
-	}
-	return "--release-sync"
+		builds: "a sync builds nothing", rebuild: s.fix("release it with the sync, which builds its images:", "--release-sync"),
+		fetch: s.fix("release it with the sync, which fetches them:", "--release-sync")}}
 }
 
 // ResetLanding is a reset's wipe: the data every history described is

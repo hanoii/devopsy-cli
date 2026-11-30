@@ -25,7 +25,7 @@ func TestFlagUsage(t *testing.T) {
 		{"--status", "", "", []string{"devopsy --status [--json | --borders | --no-borders]"}},
 		{"--status", "", "prod", []string{"devopsy @prod --status [--json | --borders | --no-borders]"}},
 		// The forms of the flag itself, its help's first form's words where it says [...].
-		{"--release-sync", "", "prod", []string{"devopsy @prod --release-sync [--from @<target>] [--accept-image <service>,...] [--yes]"}},
+		{"--release-sync", "", "prod", []string{"devopsy @prod --release-sync [--accept-image <service>,...] [--yes]"}},
 		{"--vars-instance", "", "prod", []string{"devopsy @prod --vars-instance [--show | get KEY | set [--show] KEY... | unset KEY...]"}},
 		// A subcommand's own form; one no form starts keeps them all.
 		{"--snapshots", "export", "prod", []string{"devopsy @prod --snapshots export <id> > <file>"}},
@@ -36,7 +36,7 @@ func TestFlagUsage(t *testing.T) {
 		// The same form under two addresses is said once.
 		{"--shell-host", "", "vm1", []string{"devopsy @vm1 --shell-host [--root]"}},
 		// A flag that needs an address, said without one, keeps its placeholder.
-		{"--sync", "", "", []string{"devopsy @<target> --sync [--from @<target>] [--accept-image <service>,...] [--yes]"}},
+		{"--sync", "", "", []string{"devopsy @<target> --sync [--accept-image <service>,...] [--yes]"}},
 		// A server's own forms take the server's address, a session's (on a server) included.
 		{"--server-info", "", "vm1:", []string{"devopsy @vm1: --server-info [--json | --borders | --no-borders]"}},
 		// No help: its row.

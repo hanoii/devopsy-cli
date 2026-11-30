@@ -1965,9 +1965,10 @@ func resolveTarget(project *Project, envs map[string]*Target, a address, addr st
 		if parent {
 			// Never the child's server: a guess could sync the wrong data.
 			return nil, noParentServer{&report.Failure{
-				Msg:      "has no server",
-				Details:  []string{"devopsy reads a parent's server from variables only: it never takes it from the child's address, since the parent can live on another server"},
-				Remedies: []report.Remedy{report.Fix("set " + a.env + "'s server in .devopsy/.env, as the templates do: " + EnvironmentVar(a.env) + "=<server> (or " + ServerVar + " for every environment)")},
+				Msg:     "has no server",
+				Details: []string{"devopsy reads a parent's server from variables only: it never takes it from the child's address, since the parent can live on another server"},
+				Remedies: []report.Remedy{report.Fix("set " + a.env + "'s server in .devopsy/.env, as the templates do: " + EnvironmentVar(a.env) + "=<server> (or " + ServerVar + " for every environment)"),
+					report.Fix("name it for one command, before it: " + EnvironmentVar(a.env) + "=<server>")},
 			}}
 		}
 		return nil, noServer(addr, instance, a.env)

@@ -1550,10 +1550,10 @@ func TestDataSync(t *testing.T) {
 	if err := syncInto(t, prod, dev, false); !errors.Is(err, ErrRefused) || !strings.Contains(out.String(), "the child would run the parent's data on an image its version does not allow: nothing changed") || !strings.Contains(out.String(), "devopsy @vm1:dev --sync --accept-image database") {
 		dev.fail("a sync onto a lower child (%v)", err)
 	}
-	// A --reset's refusal names --reset, with its --from (img's --again).
-	dev.e.set.Again = "--reset --from vm1:prod"
+	// A --reset's refusal names --reset (img's --again).
+	dev.e.set.Again = "--reset"
 	out.Reset()
-	if err := syncInto(t, prod, dev, false); !errors.Is(err, ErrRefused) || !strings.Contains(out.String(), "devopsy @vm1:dev --reset --from vm1:prod --accept-image database") || strings.Contains(out.String(), "--sync --accept-image") {
+	if err := syncInto(t, prod, dev, false); !errors.Is(err, ErrRefused) || !strings.Contains(out.String(), "devopsy @vm1:dev --reset --accept-image database") || strings.Contains(out.String(), "--sync --accept-image") {
 		dev.fail("a --reset onto a lower child (%v)", err)
 	}
 	dev.e.set.Again = ""

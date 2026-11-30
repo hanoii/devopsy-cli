@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -189,17 +188,19 @@ func TestSyncSameHost(t *testing.T) {
 		t.Fatalf("--release-sync --yes (%d):\n%s", code, out)
 	}
 	s.logs()
-	// A rollback copies nothing: --from is refused (--yes is accepted).
-	if out, code := s.run(nil, "@dev", "--rollback", "--from", "@prod"); code != 2 || !strings.Contains(out, "--rollback takes no --from") {
-		t.Errorf("--rollback --from (%d):\n%s", code, out)
+	// A sync copies from the parent alone: no word names another source.
+	for _, flag := range []string{"--sync", "--reset", "--release", "--release-sync"} {
+		if out, code := s.run(nil, "@dev", flag, "--from", "@prod"); code != 2 || !strings.Contains(out, flag+" takes no --from") {
+			t.Errorf("%s --from (%d):\n%s", flag, code, out)
+		}
 	}
-	if out, code := s.run(nil, "@dev", "--sync", "--help"); code != 0 || !strings.Contains(out, "Usage: devopsy @<target> --sync [--from @<target>] [--accept-image <service>,...] [--yes]") || !strings.Contains(out, "devopsy.data.copy=custom") {
+	if out, code := s.run(nil, "@dev", "--sync", "--help"); code != 0 || !strings.Contains(out, "Usage: devopsy @<target> --sync [--accept-image <service>,...] [--yes]") || !strings.Contains(out, "devopsy.data.copy=custom") {
 		t.Errorf("--sync --help (%d):\n%s", code, out)
 	}
-	if out, code := s.run(nil, "@dev", "--release", "--help"); code != 0 || !strings.Contains(out, "--release-sync [--from @<target>] [--accept-image <service>,...] [--yes]") {
+	if out, code := s.run(nil, "@dev", "--release", "--help"); code != 0 || !strings.Contains(out, "--release-sync [--accept-image <service>,...] [--yes]") {
 		t.Errorf("--release --help (%d):\n%s", code, out)
 	}
-	if out, code := s.run(nil, "@dev"); code != 0 || !strings.Contains(out, "--sync [--from @<target>]") {
+	if out, code := s.run(nil, "@dev"); code != 0 || !strings.Contains(out, "--sync [--accept-image <svc>] [--yes]") {
 		t.Errorf("@dev help (%d):\n%s", code, out)
 	}
 	if out, code := s.run(nil, "--sync"); code == 0 || !strings.Contains(out, "--sync needs a target") {
@@ -265,9 +266,10 @@ func TestReleaseFirstSync(t *testing.T) {
 	}
 }
 
-// --from on a release: the parent's address when only the address names
-// its server, as --sync --from; only on a child's release that syncs.
-func TestReleaseFrom(t *testing.T) {
+// A child whose parent has no server in the project's variables refuses to sync, saying which
+// variable names it, for good or for one command, or a release without the parent's data;
+// named for one command, the release syncs from it.
+func TestReleaseParentWithoutServer(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
 	s.releaseProd(nil)
@@ -277,39 +279,15 @@ func TestReleaseFrom(t *testing.T) {
 	for _, want := range []string{
 		"devopsy: error: dev's parent, prod, has no server\n",
 		"devopsy: | to fix it, do one of these:\ndevopsy: | 1. set prod's server in .devopsy/.env",
-		"\ndevopsy: | 2. name prod's address for this release:\ndevopsy: |    $ devopsy @devopsy@one:dev --release --from @devopsy@one:prod\n",
-		"\ndevopsy: | 3. release without prod's data for now, and sync it whenever you are ready:\ndevopsy: |    $ devopsy @devopsy@one:dev --release-no-sync\ndevopsy: |    $ devopsy @devopsy@one:dev --sync --from @devopsy@one:prod\n",
+		"\ndevopsy: | 2. name it for one command, before it: DEVOPSY_SERVER_PROD=<server>\n",
+		"\ndevopsy: | 3. release without prod's data for now, and sync it once its server is named:\ndevopsy: |    $ devopsy @devopsy@one:dev --release-no-sync\n",
 	} {
 		if code == 0 || !strings.Contains(out, want) || s.current("dev") != "" {
 			t.Fatalf("no parent server, missing %q (%d):\n%s", want, code, out)
 		}
 	}
-	s.logs()
-
-	if out, code := s.run(nil, "@devopsy@one:dev", "--release", "--from", "@devopsy@one:prod"); code != 0 || !strings.Contains(out, "deploy in shop-dev") || readString(filepath.Join(s.mnt("dev"), "storage", "file.txt")) != "from prod\n" {
-		t.Fatalf("--release --from (%d):\n%s", code, out)
-	}
-	s.logs()
-	// Released: a plain release no longer syncs, so --from has no use there.
-	if out, code := s.run(nil, "@devopsy@one:dev", "--release", "--from", "devopsy@one:prod"); code == 0 || !strings.Contains(out, "devopsy: | $ devopsy @devopsy@one:dev --release-sync --from @devopsy@one:prod\n") {
-		t.Fatalf("--from on a released child (%d):\n%s", code, out)
-	}
-	write(t, filepath.Join(s.mnt("prod"), "storage", "file.txt"), "newer\n", 0o644)
-	if out, code := s.run(nil, "@devopsy@one:dev", "--release-sync", "--from", "devopsy@one:prod", "--yes"); code != 0 || readString(filepath.Join(s.mnt("dev"), "storage", "file.txt")) != "newer\n" {
-		t.Fatalf("--release-sync --from (%d):\n%s", code, out)
-	}
-	s.logs()
-	if out, code := s.run(nil, "@devopsy@one:solo", "--release", "--from", "@devopsy@one:prod"); code == 0 || !strings.Contains(out, "--from: @devopsy@one:solo is not a child") {
-		t.Fatalf("--from without a parent (%d):\n%s", code, out)
-	}
-	if out, code := s.run(nil, "@devopsy@one:dev", "--release-no-sync", "--from", "@devopsy@one:prod"); code != cli.UsageCode || !strings.Contains(out, "--release-no-sync takes no --from\n") || !strings.Contains(out, "--release-no-sync never syncs") || !strings.Contains(out, "$ devopsy @devopsy@one:dev --release-sync --from @devopsy@one:prod\n") {
-		t.Fatalf("--release-no-sync --from (%d):\n%s", code, out)
-	}
-	// An address --from cannot take says why, its fix with it.
-	for _, flag := range []string{"--sync", "--release-sync"} {
-		if out, code := s.run(nil, "@devopsy@one:dev", flag, "--from", "@ssh://one:prod", "--yes"); code == 0 || !strings.Contains(out, "devopsy: error: --from: server \"ssh://one\": not [user@]host[:port]\n") || !strings.Contains(out, "or a Host of ~/.ssh/config") {
-			t.Errorf("%s --from a server that is none (%d):\n%s", flag, code, out)
-		}
+	if out, code := s.run([]string{"DEVOPSY_SERVER_PROD=devopsy@one"}, "@devopsy@one:dev", "--release"); code != 0 || !strings.Contains(out, "deploy in shop-dev") || readString(filepath.Join(s.mnt("dev"), "storage", "file.txt")) != "from prod\n" {
+		t.Fatalf("the parent's server named for one command (%d):\n%s", code, out)
 	}
 }
 
@@ -1219,25 +1197,11 @@ func TestSyncGuards(t *testing.T) {
 	if out, code := s.run(nil, "@dev", "--sync", "--yes"); code == 0 || !strings.Contains(out, "has no current release\ndevopsy: | to fix it, do one of these:\ndevopsy: | 1. release it, which syncs on its own:\ndevopsy: |    $ devopsy @dev --release\ndevopsy: | 2. release it without the data, then sync it:\ndevopsy: |    $ devopsy @dev --release-no-sync\ndevopsy: |    $ devopsy @dev --sync\n") {
 		t.Errorf("child not released (%d):\n%s", code, out)
 	}
-	if out, code := s.run(nil, "@dev", "--sync", "--from", "dev", "--yes"); code == 0 || !strings.Contains(out, "and its parent are the same environment") {
-		t.Errorf("--from itself (%d):\n%s", code, out)
-	}
 	if out, code := s.run(nil, "@bare", "--sync", "--yes"); code == 0 || !strings.Contains(out, "environment bare has no release steps") {
 		t.Errorf("no run step (%d):\n%s", code, out)
 	}
 	if out, code := s.run(nil, "@dev", "--sync", "--bogus"); code == 0 || !strings.Contains(out, "usage: devopsy @dev --sync") {
 		t.Errorf("usage (%d):\n%s", code, out)
-	}
-	// --from another environment of the project works as the source.
-	if out, code := s.run(nil, "@solo", "--release"); code != 0 {
-		t.Fatalf("solo (%d):\n%s", code, out)
-	}
-	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
-		t.Fatalf("dev (%d):\n%s", code, out)
-	}
-	write(t, filepath.Join(s.mnt("solo"), "storage", "file.txt"), "from solo\n", 0o644)
-	if out, code := s.run(nil, "@dev", "--sync", "--from", "solo", "--yes"); code != 0 || readString(filepath.Join(s.mnt("dev"), "storage", "file.txt")) != "from solo\n" {
-		t.Errorf("--from solo (%d):\n%s", code, out)
 	}
 }
 
@@ -3266,11 +3230,8 @@ func TestSyncInheritedLabel(t *testing.T) {
 		t.Fatalf("a complete sync (%d):\n%s", code, out)
 	}
 
-	// From solo, which inherits nothing: a stale pending file goes before
-	// the child reads its labels (it would make db a stream here).
-	if out, code := s.run(nil, "@solo", "--release"); code != 0 {
-		t.Fatalf("solo (%d):\n%s", code, out)
-	}
+	// A stale pending file of another sync goes before the child reads its
+	// labels (it would make db a stream here).
 	write(t, filepath.Join(s.root, "shop", "dev", "shared", ".env"), "FAKE_DB=mnt+own\n", 0o600)
 	// Another sync's (its own id), never read here, and gone once this
 	// one finishes.
@@ -3280,7 +3241,7 @@ func TestSyncInheritedLabel(t *testing.T) {
 	if err := os.Chtimes(stale, old, old); err != nil {
 		t.Fatal(err)
 	}
-	if out, code := s.run(nil, "@dev", "--sync", "--from", "solo", "--yes"); code != 0 || strings.Contains(out, "garbage") {
+	if out, code := s.run(nil, "@dev", "--sync", "--yes"); code != 0 || strings.Contains(out, "garbage") {
 		t.Errorf("stale pending (%d):\n%s", code, out)
 	}
 	if fileExists(stale) {
@@ -3290,7 +3251,7 @@ func TestSyncInheritedLabel(t *testing.T) {
 	// never read or removed.
 	fresh := filepath.Join(s.root, "shop", "dev", remote.SyncInheritPending("3.4"))
 	write(t, fresh, "FAKE_DB='garbage'\n", 0o600)
-	if out, code := s.run(nil, "@dev", "--sync", "--from", "solo", "--yes"); code != 0 || strings.Contains(out, "garbage") || !fileExists(fresh) {
+	if out, code := s.run(nil, "@dev", "--sync", "--yes"); code != 0 || strings.Contains(out, "garbage") || !fileExists(fresh) {
 		t.Errorf("another sync's fresh pending (%d):\n%s", code, out)
 	}
 	os.Remove(fresh)
@@ -4608,59 +4569,6 @@ func TestSyncLandingHeldIsNoLockGiveUp(t *testing.T) {
 	}
 }
 
-// An address typed as --from's value follows the rule of one typed first (typedTarget): one that
-// is none by its grammar, an empty one included (a script's --from @$PARENT with the variable
-// unset), is a usage error before any session, for a sync, a reset and a release that syncs.
-func TestFromAddressGrammarIsUsage(t *testing.T) {
-	t.Parallel()
-	s := newSyncSetup(t)
-	s.releaseProd(nil)
-	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
-		t.Fatalf("dev's release (%d):\n%s", code, out)
-	}
-	for _, args := range [][]string{
-		{"@dev", "--sync", "--from", "PROD", "--yes"},
-		{"@dev", "--sync", "--from", "@a/b/c", "--yes"},
-		{"@dev", "--sync", "--from", "@", "--yes"},
-		{"@dev", "--reset", "--from", "@PROD", "--yes"},
-		{"@dev", "--release-sync", "--from", "PROD", "--yes"},
-		{"@dev", "--release-sync", "--from", "@", "--yes"},
-	} {
-		os.Remove(s.sshLog)
-		out, code := s.run(nil, args...)
-		if code != cli.UsageCode {
-			t.Errorf("%v: exit %d, want %d:\n%s", args, code, cli.UsageCode, out)
-		}
-		if fileExists(s.sshLog) {
-			t.Errorf("%v opened a session before its usage error", args)
-		}
-	}
-}
-
-// A word a flag does not take, or a value one lacks, is a usage error wherever it stands among
-// the words: --from's address is loaded once they are all read (syncWords.loadFrom), so one
-// naming nothing configured never ends the command before a word after it.
-func TestWordsAfterFromAreStillUsage(t *testing.T) {
-	t.Parallel()
-	s := newSyncSetup(t)
-	for _, args := range [][]string{
-		{"@dev", "--sync", "--bogus", "--from", "@nosuch"},
-		{"@dev", "--sync", "--from", "@nosuch", "--bogus"},
-		{"@dev", "--reset", "--from", "@nosuch", "--bogus"},
-		{"@dev", "--release-sync", "--from", "@nosuch", "--bogus"},
-		{"@dev", "--release", "--from", "@nosuch", "--accept-image"},
-	} {
-		os.Remove(s.sshLog)
-		out, code := s.run(nil, args...)
-		if code != cli.UsageCode {
-			t.Errorf("%v: exit %d, want %d:\n%s", args, code, cli.UsageCode, out)
-		}
-		if fileExists(s.sshLog) {
-			t.Errorf("%v opened a session before its usage error", args)
-		}
-	}
-}
-
 // A devopsy running a data hook ends within writersWait of its SIGTERM, whatever the hook
 // does with the signal: endWriters gives a sync's import that long before it kills it
 // outright, and a devopsy killed there ends nothing of its hook's and restores nothing.
@@ -4824,194 +4732,6 @@ func TestSyncParentReleasedMeanwhile(t *testing.T) {
 	out, code = s.run([]string{"FAKE_BEFORE_PUSH=" + mark}, "@dev", "--sync", "--yes")
 	if code != 1 || strings.Count(out, "devopsy: error: ") != 1 || !strings.Contains(out, "nothing synced from it") || fileExists(filepath.Join(s.root, "shop", "dev", remote.SyncIncompleteFile)) {
 		t.Errorf("a sync whose parent was marked meanwhile (%d):\n%s", code, out)
-	}
-}
-
-// A sync from another environment than the child's parent (--from a sibling) refuses, before
-// anything stops or is written, when it would give the child less than it inherits now: the
-// child would lose a value its parent gives it (a database's password, which its data needs),
-// and only its parent's sync brings it back. A key the source's inherit: does not name says to
-// name it there and release the source; one it names with no value there (a sibling released
-// with --release-no-sync) says to set it there; both offer the parent's sync. --release-sync
-// --from, and a first release from a sibling over a leftover inherit.env, refuse the same
-// before their upload. Not refused: a key the source passes on, a key the child's own
-// shared/.env sets (its value wins), and a --from naming the child's own parent by its address,
-// which is the parent's sync.
-func TestSyncFromASiblingKeepsWhatTheChildInherits(t *testing.T) {
-	t.Parallel()
-	s := newSyncSetup(t)
-	config := "project: shop\ndefaults:\n  mode: image\n  release: deploy\nenvironments:\n  prod: {inherit: [SHARED_KEY]}\n  dev: {parent: prod%s}\n  qa: {parent: prod}\n  rc: {parent: prod}\n"
-	write(t, filepath.Join(s.dot, "config.yaml"), fmt.Sprintf(config, ""), 0o644)
-	s.releaseProd(nil)
-	write(t, filepath.Join(s.root, "shop", "prod", "shared", ".env"), "SHARED_KEY=from-prod\n", 0o644)
-	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
-		t.Fatalf("dev (%d):\n%s", code, out)
-	}
-	if out, code := s.run(nil, "@qa", "--release"); code != 0 {
-		t.Fatalf("qa (%d):\n%s", code, out)
-	}
-	inherited := filepath.Join(s.root, "shop", "qa", "shared", remote.InheritFile)
-	releases := func() int { e, _ := os.ReadDir(filepath.Join(s.root, "shop", "qa", "releases")); return len(e) }
-	refused := func(what, detail, fix string, args ...string) {
-		t.Helper()
-		before := releases()
-		s.logs()
-		out, code := s.run(nil, args...)
-		docker, _ := s.logs()
-		if code == 0 || strings.Count(out, "devopsy: error: ") != 1 || !strings.Contains(out, "devopsy: error: @qa would lose SHARED_KEY, which it inherits now and @dev does not pass on: nothing changed\ndevopsy: | SHARED_KEY: "+detail+"\n") ||
-			!strings.Contains(out, fix+"\ndevopsy: |    $ devopsy @qa "+args[1]+" --from dev\n") ||
-			!strings.Contains(out, "devopsy: | 2. sync from its parent instead:\ndevopsy: |    $ devopsy @qa "+args[1]+"\n") ||
-			strings.Contains(docker, " stop ") || releases() != before || !strings.Contains(readString(inherited), "SHARED_KEY='from-prod'") || strings.Contains(out, "syncing ") {
-			t.Errorf("%s (%d), inherit.env %q, %d releases (%d before):\n%s\ndocker:\n%s", what, code, readString(inherited), releases(), before, out, docker)
-		}
-	}
-	// Neither named nor set on dev (it never synced): one way out with both steps.
-	both := "devopsy: | 1. name SHARED_KEY in dev's inherit: in config.yaml, set SHARED_KEY on @dev, release @dev, then sync again:\ndevopsy: |    $ devopsy @dev --vars set SHARED_KEY\ndevopsy: |    $ devopsy @dev --release"
-	refused("--sync from a sibling that names nothing", "not in dev's inherit:\ndevopsy: | SHARED_KEY: no value on @dev", both, "@qa", "--sync", "--from", "@dev", "--yes")
-	refused("--release-sync from a sibling that names nothing", "not in dev's inherit:\ndevopsy: | SHARED_KEY: no value on @dev", both, "@qa", "--release-sync", "--from", "@dev", "--yes")
-	// Set on dev but not named: naming it is the step.
-	write(t, filepath.Join(s.root, "shop", "dev", "shared", ".env"), "SHARED_KEY=on-dev\n", 0o644)
-	refused("--sync from a sibling holding the key, naming nothing", "not in dev's inherit:",
-		"devopsy: | 1. name SHARED_KEY in dev's inherit: in config.yaml, release @dev, then sync again:\ndevopsy: |    $ devopsy @dev --release", "@qa", "--sync", "--from", "@dev", "--yes")
-	write(t, filepath.Join(s.root, "shop", "dev", "shared", ".env"), "", 0o644)
-	// Named in the sibling's inherit:, with no value there (it never synced).
-	write(t, filepath.Join(s.dot, "config.yaml"), fmt.Sprintf(config, ", inherit: [SHARED_KEY]"), 0o644)
-	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
-		t.Fatalf("dev with its inherit: (%d):\n%s", code, out)
-	}
-	refused("--sync from a sibling naming the key, unset there", "no value on @dev",
-		"devopsy: | 1. set SHARED_KEY on @dev, then sync again:\ndevopsy: |    $ devopsy @dev --vars set SHARED_KEY", "@qa", "--sync", "--from", "@dev", "--yes")
-	// Set there: passed on, nothing lost.
-	write(t, filepath.Join(s.root, "shop", "dev", "shared", ".env"), "SHARED_KEY=from-dev\n", 0o644)
-	if out, code := s.run(nil, "@qa", "--sync", "--from", "@dev", "--yes"); code != 0 || !strings.Contains(readString(inherited), "SHARED_KEY='from-dev'") {
-		t.Errorf("--sync --from a sibling passing the key on (%d), inherit.env %q:\n%s", code, readString(inherited), out)
-	}
-	// The parent named by its address: the parent's sync.
-	if out, code := s.run(nil, "@qa", "--sync", "--from", "@devopsy@one:prod", "--yes"); code != 0 || !strings.Contains(readString(inherited), "SHARED_KEY='from-prod'") {
-		t.Errorf("--sync --from the parent's address (%d):\n%s", code, out)
-	}
-	// Set by the child's own shared/.env, as the loader reads it: its value wins, nothing lost.
-	write(t, filepath.Join(s.dot, "config.yaml"), fmt.Sprintf(config, ""), 0o644)
-	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
-		t.Fatalf("dev without it (%d):\n%s", code, out)
-	}
-	write(t, filepath.Join(s.root, "shop", "qa", "shared", ".env"), "export SHARED_KEY=qa-own\n", 0o600)
-	if out, code := s.run(nil, "@qa", "--release-sync", "--from", "@dev", "--yes"); code != 0 {
-		t.Errorf("--release-sync --from a sibling, the key qa's own (%d):\n%s", code, out)
-	}
-	// A first release from the sibling over a leftover inherit.env: refused before its upload.
-	write(t, filepath.Join(s.root, "shop", "rc", "shared", remote.InheritFile), "SHARED_KEY='from-prod'\n", 0o600)
-	out, code := s.run(nil, "@rc", "--release", "--from", "@dev")
-	if entries, _ := os.ReadDir(filepath.Join(s.root, "shop", "rc", "releases")); code == 0 || len(entries) != 0 || !strings.Contains(out, "@rc would lose SHARED_KEY") || !strings.Contains(out, "$ devopsy @rc --release --from dev\n") || readString(filepath.Join(s.root, "shop", "rc", "shared", remote.InheritFile)) != "SHARED_KEY='from-prod'\n" {
-		t.Errorf("a first release from a sibling over a leftover inherit.env (%d), %d releases:\n%s", code, len(entries), out)
-	}
-	// What the preflight refuses of a sibling names it the source, never the parent.
-	if out, code := s.run(nil, "@qa", "--sync", "--from", "@rc", "--yes"); code == 0 || !strings.Contains(out, "the source @rc (devopsy@one:shop/rc) has no current release") {
-		t.Errorf("a sync from a sibling never released (%d):\n%s", code, out)
-	}
-}
-
-// A --from is the parent's sync only when it names the parent's own server (ssh -G's reading,
-// or the machine the preflight's probe found) and path, as the parent resolves, else, the
-// parent unresolved for want of a server, its environment at the child's instance: the
-// parent's name on another server or instance is another environment.
-func TestSyncFromOtherThanTheParent(t *testing.T) {
-	t.Parallel()
-	parent := &remote.Target{Name: "prod", Host: "devopsy@one", Path: "shop/prod"}
-	child := &remote.Target{Name: "dev", Parent: "prod", ParentTarget: parent}
-	for _, c := range []struct {
-		from  *remote.Target
-		other bool
-	}{
-		{&remote.Target{Name: "prod", Host: "devopsy@one", Path: "shop/prod"}, false},
-		{&remote.Target{Name: "prod", Host: "devopsy@one", Path: "shop/us/prod"}, true},
-		{&remote.Target{Name: "qa", Host: "devopsy@one", Path: "shop/qa"}, true},
-		{&remote.Target{Name: "prod", Host: "devopsy@two", Path: "shop/prod"}, true},
-	} {
-		if got := (&syncJob{child: child, parent: c.from, from: true}).fromOther(); got != c.other {
-			t.Errorf("--from %s:%s: other %v, want %v", c.from.Host, c.from.Path, got, c.other)
-		}
-	}
-	// One machine by two names, as the preflight's probe found the source beside the child.
-	local := &remote.Target{Name: "dev", Parent: "prod", Host: "devopsy@localhost", ParentTarget: &remote.Target{Name: "prod", Host: "devopsy@localhost", Path: "shop/prod"}}
-	if (&syncJob{child: local, parent: &remote.Target{Name: "prod", Host: "devopsy@127.0.0.1", Path: "shop/prod"}, from: true, sameHost: true}).fromOther() {
-		t.Error("the parent by another name of its machine taken for another environment")
-	}
-	// The parent unresolved for want of a server: its environment at the child's instance.
-	loose := &remote.Target{Name: "dev", Parent: "prod", Instance: "eu", ParentErr: errors.New("no server")}
-	for from, other := range map[*remote.Target]bool{
-		{Name: "prod", Instance: "eu", Host: "devopsy@one"}: false,
-		{Name: "prod", Instance: "us", Host: "devopsy@one"}: true,
-		{Name: "qa", Instance: "eu", Host: "devopsy@one"}:   true,
-	} {
-		if got := (&syncJob{child: loose, parent: from, from: true}).fromOther(); got != other {
-			t.Errorf("an unresolved parent, --from %s/%s: other %v, want %v", from.Instance, from.Name, got, other)
-		}
-	}
-}
-
-// A child whose parent has no server in the project's variables syncs by the parent's address,
-// as its own refusal offers: that is the parent's sync (its environment at the child's
-// instance), never refused for what the parent's inherit: dropped; the key goes, as with a
-// parent that resolves.
-func TestSyncFromTheParentByAddressDropsAKey(t *testing.T) {
-	t.Parallel()
-	s := newSyncSetup(t)
-	// No server in the project's variables: every environment is named by its address.
-	write(t, filepath.Join(s.dot, ".env"), "", 0o644)
-	config := "project: shop\ndefaults:\n  mode: image\n  release: deploy\nenvironments:\n  prod: {%s}\n  qa: {parent: prod}\n"
-	write(t, filepath.Join(s.dot, "config.yaml"), strings.Replace(config, "%s", "inherit: [SHARED_KEY]", 1), 0o644)
-	if out, code := s.run(nil, "@devopsy@one:prod", "--release"); code != 0 {
-		t.Fatalf("prod (%d):\n%s", code, out)
-	}
-	write(t, filepath.Join(s.root, "shop", "prod", "shared", ".env"), "SHARED_KEY=from-prod\n", 0o644)
-	// The first release, as its refusal without --from offers it.
-	out, code := s.run(nil, "@devopsy@one:qa", "--release")
-	if code == 0 || !strings.Contains(out, "$ devopsy @devopsy@one:qa --release --from @devopsy@one:prod\n") {
-		t.Fatalf("a first release with no parent's server does not offer the parent's address (%d):\n%s", code, out)
-	}
-	if out, code := s.run(nil, "@devopsy@one:qa", "--release", "--from", "@devopsy@one:prod"); code != 0 {
-		t.Fatalf("qa's first release from its parent's address (%d):\n%s", code, out)
-	}
-	inherited := filepath.Join(s.root, "shop", "qa", "shared", remote.InheritFile)
-	if got := readString(inherited); !strings.Contains(got, "SHARED_KEY='from-prod'") {
-		t.Fatalf("qa's inherit.env after its first release: %q", got)
-	}
-	// The parent stops passing the key on, and is released.
-	write(t, filepath.Join(s.dot, "config.yaml"), strings.Replace(config, "%s", "", 1), 0o644)
-	if out, code := s.run(nil, "@devopsy@one:prod", "--release"); code != 0 {
-		t.Fatalf("prod without its inherit: (%d):\n%s", code, out)
-	}
-	// The parent's sync, by its address: the key goes, as with a parent that resolves.
-	out, code = s.run(nil, "@devopsy@one:qa", "--sync", "--from", "@devopsy@one:prod", "--yes")
-	if _, err := os.Stat(inherited); code != 0 || strings.Contains(readString(inherited), "SHARED_KEY") {
-		t.Errorf("the parent's sync by its address (%d), inherit.env %q (%v):\n%s", code, readString(inherited), err, out)
-	}
-}
-
-// A release that syncs from a sibling and would drop what the child inherits refuses before
-// its local before steps (a build, an image pushed) run, and before anything is said of it.
-func TestInheritLossBeforeLocalSteps(t *testing.T) {
-	t.Parallel()
-	s := newSyncSetup(t)
-	mark := filepath.Join(s.project, "before-ran")
-	write(t, filepath.Join(s.dot, "commands", "mark"), "#!/bin/sh\n## Run: local\n: >"+mark+"\n", 0o755)
-	write(t, filepath.Join(s.dot, "config.yaml"), "project: shop\ndefaults:\n  mode: image\n  release: deploy\nenvironments:\n  prod: {inherit: [SHARED_KEY]}\n  dev: {parent: prod}\n  qa: {parent: prod, release: {before: [local: mark], run: deploy}}\n", 0o644)
-	s.releaseProd(nil)
-	write(t, filepath.Join(s.root, "shop", "prod", "shared", ".env"), "SHARED_KEY=from-prod\n", 0o644)
-	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
-		t.Fatalf("dev (%d):\n%s", code, out)
-	}
-	if out, code := s.run(nil, "@qa", "--release"); code != 0 {
-		t.Fatalf("qa (%d):\n%s", code, out)
-	}
-	if err := os.Remove(mark); err != nil {
-		t.Fatal(err)
-	}
-	out, code := s.run(nil, "@qa", "--release-sync", "--from", "@dev", "--yes")
-	_, err := os.Stat(mark)
-	if code == 0 || !strings.Contains(out, "@qa would lose SHARED_KEY") || err == nil {
-		t.Errorf("--release-sync --from a sibling that names nothing (%d), the before step ran: %v:\n%s", code, err == nil, out)
 	}
 }
 

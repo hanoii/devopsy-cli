@@ -136,7 +136,7 @@ devopsy-cli is `devopsy`, a Go CLI in front of Docker Compose for projects with 
 - A stretch likely to take long (for example a fetch, a copy, a lock wait) says its time on a new line once it went through, never on a failure, through `report.Timer` in Go and `sayTook` in a script: a line the code or a test matches stops matching with a time on it.
 - A session's script, and an argument of several lines in the "running" notice, show only at `-vv`; below it the notice counts the argument's lines (`Plan.running`).
 - A hint, and a message naming the environment typed, names its address as typed (`targetRef`, for example `@prod` with its server from `DEVOPSY_SERVER`): the command works when copied where it was typed.
-- An environment devopsy resolved itself (for example a parent, a recorded `--from`) is named by its resolved address.
+- An environment devopsy resolved itself (for example a parent) is named by its resolved address.
 - A hint to release, roll back, sync or restore names an alias without `source:` by its resolved address (`remote.HintAddress`): such an alias cannot release.
 - A devopsy on a server takes both forms of the address from its session when the session is on the release it runs in, by compose name, or when it runs in none, else from its release's `DEVOPSY_TARGET` (`sessionHint`, `remote.Session.In`): a session opened on another environment (a shell that changed directory) would name that one.
 - A hint with no address known says its way out in words, never with a placeholder or its arguments alone (`offer`, `images.Set.fix`): copied, either fails.

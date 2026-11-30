@@ -20,12 +20,12 @@ import (
 func TestEntryTableQuotesBeforePainting(t *testing.T) {
 	t.Parallel()
 	es := []remote.StatusEntry{{Level: remote.StatusInfo, Key: "sync", Lines: []string{"none"},
-		Remedies: []report.Remedy{report.Hint("from its parent:", "devopsy @dev --sync --from @[2001:db8::1]:prod")}}}
+		Remedies: []report.Remedy{report.Hint("from its parent:", "devopsy @[2001:db8::1]:dev --sync")}}}
 	var b bytes.Buffer
 	newEntryTable(&b, style{on: true}).print(es)
 	want := "sync  none\n" +
 		"      \033[2m| \033[0mfrom its parent:\n" +
-		"      \033[2m| \033[0m\033[1m$ devopsy @dev --sync --from @'[2001:db8::1]:prod'\033[0m\n"
+		"      \033[2m| \033[0m\033[1m$ devopsy @'[2001:db8::1]:dev' --sync\033[0m\n"
 	if b.String() != want {
 		t.Errorf("a command ending in a bracketed address:\n%q\nwant:\n%q", b.String(), want)
 	}
