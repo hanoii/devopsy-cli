@@ -726,12 +726,18 @@ func TestDoorPullPastFailuresWarns(t *testing.T) {
 // What the door keeps for its user (its logins, its record of claimed images) is written only
 // while the user has a key, under the record's lock: --project-users remove empties its keys
 // and then takes that lock to remove both, so a request past its sudo before the removal
-// brings neither back.
+// brings neither back. Its wait for that lock is said and bounded (recordLock), as every
+// lock wait.
 func TestDoorKeepsNothingOfAUserWithNoKey(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	keys := filepath.Join(dir, "keys")
-	side := &doorSide{policy: door.Policy{Project: "shop", User: "devopsy-shop", Space: filepath.Join(dir, "space")}, keysFile: keys}
+	said, err := os.Create(filepath.Join(dir, "said"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer said.Close()
+	side := &doorSide{policy: door.Policy{Project: "shop", User: "devopsy-shop", Space: filepath.Join(dir, "space")}, keysFile: keys, log: report.New(said, false, 0)}
 	config := filepath.Join(dir, "none.json")
 	for name, body := range map[string]string{"no keys file": "", "keys emptied": "# none\n"} {
 		if body != "" {
@@ -757,8 +763,32 @@ func TestDoorKeepsNothingOfAUserWithNoKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	side.keysAt = at
-	if err := side.record("sha256:"+strings.Repeat("ab", 32), "registry.example.com/app:1", true); err != nil {
-		t.Errorf("the control: the record (%v)", err)
+	// Another edit holds the record's lock: the record waits for it, saying so.
+	lock, err := os.OpenFile(side.policy.ImagesFile()+".lock", os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	recorded := make(chan error, 1)
+	go func() {
+		recorded <- side.record("sha256:"+strings.Repeat("ab", 32), "registry.example.com/app:1", true)
+	}()
+	for start := time.Now(); !strings.Contains(readString(said.Name()), "devopsy: waiting for another edit of "+side.policy.ImagesFile()+", up to 10 minutes\n"); time.Sleep(50 * time.Millisecond) {
+		if time.Since(start) > startWait {
+			t.Fatalf("the record never said it waits for the record's lock:\n%s", readString(said.Name()))
+		}
+	}
+	_ = syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
+	select {
+	case err := <-recorded:
+		if err != nil {
+			t.Errorf("the control: the record (%v)", err)
+		}
+	case <-time.After(startWait):
+		t.Fatal("the record never went on once the lock was let go")
 	}
 	if _, err := (&doorSide{policy: side.policy, keysFile: keys, keysAt: at}).writeLogins(config); err != nil {
 		t.Errorf("the control: the logins (%v)", err)

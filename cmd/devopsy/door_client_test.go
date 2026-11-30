@@ -1,6 +1,9 @@
 package main
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"os/exec"
 	"os/user"
@@ -15,6 +18,45 @@ import (
 
 	"github.com/hanoii/devopsy-cli/internal/remote"
 )
+
+// Every ask of the door is bounded, its wait for the answer ended at its within (doorAnswered,
+// doorAnswer): only doorAnswered and the hand-over (doorHandOver), which becomes the command it
+// runs and waits as long as the operator's command, start the door (doorCommand). An ask
+// started anywhere else would wait as long as the door, which waits on locks a project user's
+// own requests hold.
+func TestDoorAsksAreBounded(t *testing.T) {
+	t.Parallel()
+	fset := token.NewFileSet()
+	pkgs, err := parser.ParseDir(fset, ".", func(fi os.FileInfo) bool { return !strings.HasSuffix(fi.Name(), "_test.go") }, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	starts := 0
+	for _, pkg := range pkgs {
+		for _, f := range pkg.Files {
+			for _, decl := range f.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok || fn.Body == nil {
+					continue
+				}
+				ast.Inspect(fn.Body, func(n ast.Node) bool {
+					if c, ok := n.(*ast.CallExpr); ok {
+						if id, ok := c.Fun.(*ast.Ident); ok && id.Name == "doorCommand" {
+							starts++
+							if fn.Name.Name != "doorAnswered" && fn.Name.Name != "doorHandOver" {
+								t.Errorf("%s: %s starts the door itself, not through doorAnswered", fset.Position(c.Pos()), fn.Name.Name)
+							}
+						}
+					}
+					return true
+				})
+			}
+		}
+	}
+	if starts != 2 {
+		t.Errorf("the door started in %d places, want doorAnswered and doorHandOver", starts)
+	}
+}
 
 // A read as a project user (--door-read) runs in a session of its own: in the caller's, its
 // process, which that project user can trace, would have the caller's terminal as its

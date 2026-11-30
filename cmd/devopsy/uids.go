@@ -23,10 +23,6 @@ import (
 
 func init() { cli.ClaimUIDs = claimUIDs }
 
-// doorUIDsWait bounds the door's answer to "uids": a claim waits for the claims' lock at most
-// as long as any lock wait.
-const doorUIDsWait = waitBound + time.Minute
-
 // claimUIDs looks up a release's two uids: a project user asks the door, which holds the
 // claims; the deploy user looks them up in root's claims directory itself.
 func claimUIDs(root string, env uids.Owner) (uint32, uint32, error) {
@@ -46,10 +42,22 @@ func claimsStore(root string) uids.Store {
 	return s
 }
 
+// claimsStoreWithin is claimsStore for a door ask's side: its waits, one after another (a free's
+// start locks and the claims' lock, a lookup's two claims), share one bound of total
+// (sharedBound), so the door never waits on past its caller's doorAskWait.
+func claimsStoreWithin(root string, total time.Duration) uids.Store {
+	s := uids.StoreAt(root)
+	b := newSharedBound(total)
+	s.Wait = func(what string, try func() (bool, error)) error {
+		return b.wait(boundedWait{what: what}, context.Background(), report.Default(), try)
+	}
+	return s
+}
+
 // askDoorUIDs asks the door's "uids" request for the environment at base, through
 // doorAnswered, its cap and its deadline.
 func askDoorUIDs(base string) (uint32, uint32, error) {
-	out, err := doorAnswered(true, 64, doorUIDsWait, "uids", base)
+	out, err := doorAnswered(true, 64, doorAskWait, "uids", base)
 	if err != nil {
 		return 0, 0, fmt.Errorf("the door gave no uids: %w", err)
 	}
@@ -83,7 +91,7 @@ func (s *doorSide) uids(base string) int {
 	if s.uidRoot == "" {
 		return doorRefused(errors.New("refused: the server has no uid claims"))
 	}
-	e, p, err := claimsStore(s.uidRoot).LookupPair(envOwner)
+	e, p, err := claimsStoreWithin(s.uidRoot, waitBound).LookupPair(envOwner)
 	if err != nil {
 		return doorRefused(fmt.Errorf("refused: the uids of %s: %w", envOwner, err))
 	}
@@ -274,7 +282,7 @@ func runFreeUIDs(args []string) int {
 		return 2
 	}
 	if behindDoor() {
-		if _, err := doorAsk(true, "free", args[0]); err != nil {
+		if _, err := doorAnswered(true, maxPath, doorAskWait, "free", args[0]); err != nil {
 			return 1
 		}
 		return 0
@@ -382,7 +390,7 @@ func (s *doorSide) free(base string) int {
 		c.Env, c.Dir, c.Stdout, c.Stderr = env, "/", os.Stderr, os.Stderr
 		return c.Run()
 	})
-	if err := freeUIDs(claimsStore(s.uidRoot), env, gone, down); err != nil {
+	if err := freeUIDs(claimsStoreWithin(s.uidRoot, waitBound), env, gone, down); err != nil {
 		return doorRefused(fmt.Errorf("refused: freeing the uid of %s: %w", name, err))
 	}
 	// Its mnt, which the --destroy emptied and left, goes once empty: rmdir fails on anything

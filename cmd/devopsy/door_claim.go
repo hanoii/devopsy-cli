@@ -714,13 +714,21 @@ func (s *doorSide) whileAUser(write func() error) error {
 		return err
 	}
 	defer lock.Close()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+	if err := recordLock(cmp.Or(s.log, report.Default()), file, lock); err != nil {
 		return err
 	}
 	if err := s.stillAsked(); err != nil {
 		return fmt.Errorf("refused: %w", err)
 	}
 	return write()
+}
+
+// recordLock takes lock, the one beside record, a project's record of claimed images
+// (door.ImagesFileOf), exclusive, its wait said and bounded (waitBound): the door writes what
+// it keeps for its user under it (whileAUser), and a removal takes it to remove that
+// (removeKept).
+func recordLock(log *report.Logger, record string, lock *os.File) error {
+	return boundedWait{what: "another edit of " + record}.flock(log, lock, syscall.LOCK_EX)
 }
 
 // writeRecord writes file, a record of claimed images, as edit makes it, by rename, and nothing
