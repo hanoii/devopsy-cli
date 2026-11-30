@@ -599,3 +599,8 @@ func TestStatusUnreadAnswerOnOneLine(t *testing.T) {
 		t.Errorf("the control: the answer refused (%d):\n%s", code, out)
 	}
 }
+
+// add appends an entry of one line.
+func (r *statusReport) add(level, key, line string) {
+	r.Entries = append(r.Entries, remote.StatusEntry{Level: level, Key: key, Lines: []string{line}})
+}

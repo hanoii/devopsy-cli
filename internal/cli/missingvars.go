@@ -125,10 +125,6 @@ func MissingVars(p *loadedProject) (missing []string, said []string, err error) 
 	return missing, said, nil
 }
 
-// VarsSet is the --vars set of keys, each by its name: a fix that works
-// when copied, asking each value.
-func VarsSet(keys []string) string { return VarsEdit("--vars", "set", keys) }
-
 // VarsEdit is flag's (--vars, --vars-instance, --vars-project) verb of keys, by their names.
 func VarsEdit(flag, verb string, keys []string) string {
 	return flag + " " + verb + " " + strings.Join(keys, " ")

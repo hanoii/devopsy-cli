@@ -507,7 +507,6 @@ case "$*" in
     for a; do case $a in *:/s) sd=${a%:/s} ;; esac; done
     rm -rf "$sd/.mirror" ;;
   "run --rm --name devopsy-snapshot-"*"-tar "*)
-    [ -z "${FAIL_SNAPSHOT_TAR:-}" ] || exit "$FAIL_SNAPSHOT_TAR"
     # FAKE_KILL_SNAPSHOT_TAR: the devopsy writing the tars killed
     # outright (SIGKILL, the OOM killer).
     [ -z "${FAKE_KILL_SNAPSHOT_TAR:-}" ] || { killParent; exit 137; }
@@ -624,8 +623,7 @@ exit 0
 
 // syncFakeSSH runs a session's script here (its last argument), logging
 // the options of each, and answers ssh -G from the destination and its
-// -p. Like a server, it forwards the agent only when asked, and never
-// with FAKE_RESTRICT (a restricted key).
+// -p. Like a server, it forwards the agent only when asked.
 const syncFakeSSH = `#!/bin/sh
 if [ "$1" = -G ]; then
   port=22
@@ -661,14 +659,10 @@ case "$opts" in *HostKeyAlias=devopsy-sync-*)
   ;;
 esac
 case "$opts" in *ForwardAgent=yes*) ;; *) unset SSH_AUTH_SOCK ;; esac
-[ -z "${FAKE_RESTRICT:-}" ] || unset SSH_AUTH_SOCK
 # FAKE_SSH_DETACH: the push outlives its ssh, as on a server, where only
 # its stdin closing tells it the session is gone. A background job's
 # stdin is /dev/null before its own redirections apply (dash), hence fd 3.
 exec 3<&0
-# FAKE_CHILD_PATH: the parent's sessions to the child (ChildSSH) find its
-# devopsy there first.
-case "$opts" in *BatchMode=yes*) [ -z "${FAKE_CHILD_PATH:-}" ] || PATH="$FAKE_CHILD_PATH:$PATH" ;; esac
 # FAKE_BEFORE_PUSH: run before the push's session, as a release of the parent between the
 # sync's preflight and its push would.
 case "$s" in *--sync-push*) [ -z "${FAKE_BEFORE_PUSH:-}" ] || sh -c "$FAKE_BEFORE_PUSH" ;; esac
@@ -6013,4 +6007,14 @@ func TestLoggerThroughErrOutEndsAServersRow(t *testing.T) {
 	if !slices.Equal(rows, want) {
 		t.Errorf("shown %q, want %q", rows, want)
 	}
+}
+
+// tarEntries is tarEntriesIn of the tar in spool.
+func tarEntries(spool string) ([]tarEntry, error) {
+	f, err := os.Open(spool)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return tarEntriesIn(f)
 }

@@ -1205,14 +1205,6 @@ func dockerRun(ctx context.Context, c container, args ...string) error {
 	return dockerRunIO(ctx, c, nil, nil, args...)
 }
 
-// docker runs docker args, its output to errOut.
-func docker(ctx context.Context, args ...string) error {
-	trace(append([]string{"docker"}, args...))
-	cmd := exec.CommandContext(ctx, "docker", args...)
-	cmd.Stdout, cmd.Stderr = errOut, errOut
-	return cmd.Run()
-}
-
 // dockerOut runs docker args and returns its output.
 func dockerOut(ctx context.Context, args ...string) (string, error) {
 	trace(append([]string{"docker"}, args...))

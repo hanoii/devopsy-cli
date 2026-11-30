@@ -4130,3 +4130,9 @@ exit 0
 		t.Errorf("the judge refusing for now: of the file the release exits %d, of the images %d (CheckStartAgain is %d), want both 1:\n%s", file, imgs, CheckStartAgain, out)
 	}
 }
+
+// WithNeeds is script with its needs (Needs) in front, for the prelude's
+// check, and also's (the needs of scripts a later session will send).
+func WithNeeds(script string, also ...string) string {
+	return needsLine(script, also...) + script
+}

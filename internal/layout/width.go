@@ -24,13 +24,13 @@ func Width(s string) int {
 	if !strings.Contains(s, "\x1b") {
 		return uniseg.StringWidth(s)
 	}
-	return uniseg.StringWidth(Strip(s))
+	return uniseg.StringWidth(strip(s))
 }
 
-// Strip is s without its ANSI escape sequences: a CSI (ESC [ ... a
+// strip is s without its ANSI escape sequences: a CSI (ESC [ ... a
 // final byte from @ to ~), an OSC (ESC ] ... BEL or ESC \), or any other
 // ESC with the byte after it.
-func Strip(s string) string {
+func strip(s string) string {
 	var b strings.Builder
 	for i := 0; i < len(s); i++ {
 		if s[i] != 0x1b {

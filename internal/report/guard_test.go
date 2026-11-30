@@ -27,7 +27,6 @@ func TestNothingSaysAround(t *testing.T) {
 	allowed := []struct{ file, line string }{
 		// Usage, devopsy's help: printed as it is.
 		{"internal/cli/cli.go", "`devopsy: docker compose for projects"},
-		{"cmd/devopsy/main.go", "fmt.Fprint(os.Stderr, styleFor(os.Stderr).help(help.Text))"},
 	}
 	for _, f := range sources.Go(t, false) {
 		if strings.HasPrefix(f.Path, "internal/report/") {

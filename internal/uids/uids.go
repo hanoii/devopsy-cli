@@ -103,12 +103,6 @@ func EnvOwner(project, instance, env string) (Owner, error) {
 	return o, o.check()
 }
 
-// ProjectOwner is a project's (or an instance's) owner, its parts checked.
-func ProjectOwner(project, instance string) (Owner, error) {
-	o := Owner{Project: project, Instance: instance}
-	return o, o.check()
-}
-
 // ProjectOf is the project owner of o's environment: the same project and instance.
 func (o Owner) ProjectOf() Owner { return Owner{Project: o.Project, Instance: o.Instance} }
 

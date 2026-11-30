@@ -590,7 +590,7 @@ export ` + images.SnapshotsEnv + `="$snaps" ` + images.BaseEnv + `="$base"
 	// and 9) and hold them while it asks GitHub. The checks of the
 	// server's devopsy say so with a plain echo: it may lack --say.
 	return `export DEVOPSY_NO_UPDATE_CHECK=1
-` + serverCheck(upgradeRef(t), t) + `root=$(printf '%s\n' "$settings" | sed -n 's/^root=//p')
+` + serverCheck(ServerRef(t), t) + `root=$(printf '%s\n' "$settings" | sed -n 's/^root=//p')
 images_dir=$(printf '%s\n' "$settings" | sed -n 's/^images=//p')
 keep=$(printf '%s\n' "$settings" | sed -n 's/^keep=//p')
 max_keep=$(printf '%s\n' "$settings" | sed -n 's/^max_keep=//p')
@@ -837,15 +837,11 @@ func MarkName(t *Target) string {
 }
 
 // UpgradeHint is the command that upgrades t's server's devopsy.
-func UpgradeHint(t *Target) string { return "devopsy @" + upgradeRef(t) + " --upgrade" }
+func UpgradeHint(t *Target) string { return "devopsy @" + ServerRef(t) + " --upgrade" }
 
-// ServerRef names t's server in hints: the alias as typed, else the
-// server alone (<host>:).
-func ServerRef(t *Target) string { return upgradeRef(t) }
-
-// upgradeRef names t's server for --upgrade, a server's command: the
-// alias as typed, else the server alone (<host>:).
-func upgradeRef(t *Target) string {
+// ServerRef names t's server in hints, a server's command's included (--upgrade): the alias
+// as typed, else the server alone (<host>:).
+func ServerRef(t *Target) string {
 	if t.Alias != "" {
 		return t.Alias
 	}

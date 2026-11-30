@@ -2323,7 +2323,8 @@ func TestUsageErrors(t *testing.T) {
 
 // A local usage error is said before the env capability runs the project's code (computeEnv),
 // one that fails included: devopsy --nope, --env x, a word that is no command, --context-hash
-// a b; and --nope before the project is looked for, outside one too.
+// a b; and --nope before the project is looked for, outside one too. Help, bare or --help,
+// needs no environment: printed, the capability never run.
 func TestUsageBeforeEnvCapability(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -2343,6 +2344,16 @@ func TestUsageBeforeEnvCapability(t *testing.T) {
 	}
 	if out, code := runDevopsy(t, t.TempDir(), nil, "--nope"); code != cli.UsageCode {
 		t.Errorf("--nope outside a project: exit %d, want %d:\n%s", code, cli.UsageCode, out)
+	}
+	for _, args := range [][]string{nil, {"--help"}, {"-h"}} {
+		_ = os.Remove(ran)
+		out, code := runDevopsy(t, root, nil, args...)
+		if code != 0 || !strings.Contains(out, "devopsy: docker compose for projects") {
+			t.Errorf("%v: exit %d:\n%s", args, code, out)
+		}
+		if _, err := os.Stat(ran); err == nil {
+			t.Errorf("%v: the env capability ran for help", args)
+		}
 	}
 }
 

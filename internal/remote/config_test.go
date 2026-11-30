@@ -1091,3 +1091,13 @@ func TestConfigBorders(t *testing.T) {
 		t.Errorf("a project's borders: %v", err)
 	}
 }
+
+// PatternVar is the server variable of an environment pattern, by its
+// patternName (pr-*: DEVOPSY_SERVER_PR, pr-big-*: DEVOPSY_SERVER_PR_BIG);
+// "" for "*" alone.
+func PatternVar(pattern string) string {
+	if name := patternName(pattern); name != "" {
+		return EnvironmentVar(name)
+	}
+	return ""
+}

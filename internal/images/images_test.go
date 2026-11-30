@@ -853,30 +853,6 @@ func usedNames(d *fakeDocker, other *env) map[string]string {
 	return used
 }
 
-// sharedNames are the names a restore may leave alone: whose image the
-// other environment's containers or one outside Compose use, or one of
-// its bookmarks, any release's, holds.
-func sharedNames(d *fakeDocker, other *env) map[string]string {
-	shared := map[string]string{}
-	for n, id := range d.names {
-		if isBookmark(n) {
-			continue
-		}
-		for _, c := range d.containers {
-			if (c.project == other.set.Name || c.project == "") && c.image == id {
-				shared[n] = id
-			}
-		}
-		tags, _ := d.Tags(id)
-		for _, tg := range tags {
-			if strings.Contains(tg, ":"+bookmarkPrefix(other.set.Name)) {
-				shared[n] = id
-			}
-		}
-	}
-	return shared
-}
-
 func assertKept(t *testing.T, d *fakeDocker, before map[string]string, log []string, out *bytes.Buffer) {
 	t.Helper()
 	for n, id := range before {

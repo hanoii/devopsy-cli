@@ -132,11 +132,6 @@ func (b *sharedBound) within(own time.Duration) time.Duration {
 	return left
 }
 
-// flock takes f's lock (how, syscall.LOCK_EX or LOCK_SH) as w waits, said through log.
-func (w boundedWait) flock(log *report.Logger, f *os.File, how int) error {
-	return w.wait(context.Background(), log, func() (bool, error) { return tryFlock(f, how) })
-}
-
 // takeLock takes path's lock, how (syscall.LOCK_EX or LOCK_SH), through w, said on log: the file
 // made when it is not there, and taken again where the path is now when it was removed while
 // w waited (pathlock.Take).

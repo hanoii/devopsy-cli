@@ -83,16 +83,6 @@ var dockerFloors = []floor{
 	{part: floorCompose, name: "compose", version: [3]int{2, 33, 0}, fix: "upgrade Docker's compose plugin"},
 }
 
-// floorOf is part's row of dockerFloors.
-func floorOf(part floorPart) floor {
-	for _, f := range dockerFloors {
-		if f.part == part {
-			return f
-		}
-	}
-	panic("no floor for part " + fmt.Sprint(part))
-}
-
 // floorRead is what a Docker answered of its floor: whether docker info's driver status names
 // the containerd image store (storeErr why docker info said nothing), and what buildx version
 // and compose version --short printed ("" for nothing).
@@ -108,8 +98,6 @@ type floorMiss struct {
 	floor floor
 	msg   string
 }
-
-func (m floorMiss) Error() string { return m.msg }
 
 // floorMissed is the one judgment of the floor: each of parts' rows r misses, in the table's
 // order, a version that cannot be read missing its floor.

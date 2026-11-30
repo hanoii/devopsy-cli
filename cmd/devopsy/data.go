@@ -691,29 +691,16 @@ type tarEntry struct {
 	size int64
 }
 
-// tarEntries lists the top-level entries of mnt the tar in spool carries,
-// sorted: a truncated archive fails here, before anything is emptied, and
-// so does one carrying mnt itself (./), whose owner and mode are no
-// entry's. Read here, not by tar -t, which takes a tar cut at a member
-// boundary for complete, its last member's zeros (a sparse file, a
-// database's pages) passing for the end-of-archive blocks. A member's
-// name must be a plain path (storage/x, ./storage/x: no ././, //, or
-// /./), so that each entry's extraction selects its members by name
-// (tarEntry.forms), and an entry is a file or a directory, never both.
-func tarEntries(spool string) ([]tarEntry, error) {
-	f, err := os.Open(spool)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	return tarEntriesIn(f)
-}
-
-// tarEntriesIn is tarEntries of the tar f streams (a snapshot's,
-// decompressed on the way). A symbolic link may lead anywhere: it is the
-// data, an app's absolute links included (review: a snapshot's made
-// every restore refuse, and an export's its import); what a bind source
-// makes of them is linkAtBind's.
+// tarEntriesIn lists the top-level entries of mnt the tar f streams carries (a spool's, a
+// snapshot's decompressed on the way), sorted: a truncated archive fails here, before anything
+// is emptied, and so does one carrying mnt itself (./), whose owner and mode are no entry's.
+// Read here, not by tar -t, which takes a tar cut at a member boundary for complete, its last
+// member's zeros (a sparse file, a database's pages) passing for the end-of-archive blocks. A
+// member's name must be a plain path (storage/x, ./storage/x: no ././, //, or /./), so that
+// each entry's extraction selects its members by name (tarEntry.forms), and an entry is a file
+// or a directory, never both. A symbolic link may lead anywhere: it is the data, an app's
+// absolute links included (review: a snapshot's made every restore refuse, and an export's its
+// import); what a bind source makes of them is linkAtBind's.
 func tarEntriesIn(f io.Reader) ([]tarEntry, error) { return readTar(context.Background(), f, nil) }
 
 // readTar is tarEntriesIn, and with out set, writes every member it accepts to out again, as

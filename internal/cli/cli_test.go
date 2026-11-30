@@ -475,12 +475,6 @@ func TestBuildWordsAreNotBuiltins(t *testing.T) {
 			t.Errorf("%s: %+v %v", word, plan, err)
 		}
 	}
-	for _, flag := range []string{"--help", "-h"} {
-		var h *Help
-		if _, err := build(root, []string{flag}, nil); !errors.As(err, &h) || h.Code != 0 {
-			t.Errorf("%s: %v", flag, err)
-		}
-	}
 	for _, env := range []string{"--env"} {
 		var out *Output
 		if _, err := build(root, []string{env}, nil); !errors.As(err, &out) || !strings.Contains(out.Text, "COMPOSE_PROJECT_NAME='app'") {
@@ -593,12 +587,6 @@ func TestEnvCapability(t *testing.T) {
 	var e *ExitError
 	if _, err := build(root, []string{"ps"}, nil); !errors.As(err, &e) || !strings.Contains(e.Msg, compute) || !strings.Contains(e.Msg, "broken") {
 		t.Errorf("failure: %v", err)
-	}
-	// Help needs no environment.
-	if _, err := build(root, nil, nil); err == nil {
-		t.Error("no help")
-	} else if _, ok := err.(*Help); !ok {
-		t.Errorf("help: %v", err)
 	}
 }
 

@@ -313,7 +313,7 @@ func sessionServer() string { return remote.SessionFrom(os.Getenv).Server }
 // not read in full, or the root holds no environment: with its disk not mounted, every
 // environment would read as gone.
 func liveNames(info remote.ServerInfo) (live map[string]bool, stale map[string]remote.UIDClaim, ok bool) {
-	live, stale = map[string]bool{}, map[string]remote.UIDClaim{}
+	live = map[string]bool{}
 	for _, e := range info.Environments {
 		if e.User == "" {
 			live[composeNameOf(e.Path)] = true

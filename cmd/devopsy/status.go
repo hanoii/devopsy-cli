@@ -337,11 +337,6 @@ type statusRelease struct {
 	Kept int `json:"kept"`
 }
 
-// add appends an entry of one line.
-func (r *statusReport) add(level, key, line string) {
-	r.Entries = append(r.Entries, remote.StatusEntry{Level: level, Key: key, Lines: []string{line}})
-}
-
 // addHeader adds the environment's state on the server (remote.EnvStatus,
 // read, envState.entries) and its current release, for JSON.
 func (r *statusReport) addHeader(h envState, t *remote.Target) {

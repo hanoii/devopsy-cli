@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -79,8 +80,8 @@ esac
 			continue
 		}
 		for i, want := range c.want {
-			if !strings.Contains(misses[i].Error(), want) {
-				t.Errorf("%s: %q, want %q", name, misses[i], want)
+			if !strings.Contains(misses[i].msg, want) {
+				t.Errorf("%s: %q, want %q", name, misses[i].msg, want)
 			}
 		}
 		if calls := readString(filepath.Join(dir, "calls")); len(c.parts) == 1 && strings.Count(calls, "\n") != 1 {
@@ -127,4 +128,14 @@ func TestDockerAnswersRefuseTheFloor(t *testing.T) {
 			}
 		}
 	}
+}
+
+// floorOf is part's row of dockerFloors.
+func floorOf(part floorPart) floor {
+	for _, f := range dockerFloors {
+		if f.part == part {
+			return f
+		}
+	}
+	panic("no floor for part " + fmt.Sprint(part))
 }

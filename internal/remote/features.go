@@ -259,12 +259,6 @@ func Needs(script string) []string {
 // SSHStreams in front of every script it sends.
 const needsEnv = "devopsy_needs"
 
-// WithNeeds is script with its needs (Needs) in front, for the prelude's
-// check, and also's (the needs of scripts a later session will send).
-func WithNeeds(script string, also ...string) string {
-	return needsLine(script, also...) + script
-}
-
 // needsLine is the line WithNeeds puts in front of script.
 func needsLine(script string, also ...string) string {
 	needs := Needs(script)

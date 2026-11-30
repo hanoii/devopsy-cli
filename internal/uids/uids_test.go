@@ -514,3 +514,9 @@ func TestBadEntryHoldsTheUIDItPointsAt(t *testing.T) {
 		t.Errorf("%s took %d, which the entry env:shop:prod:old points at", o, uid)
 	}
 }
+
+// ProjectOwner is a project's (or an instance's) owner, its parts checked.
+func ProjectOwner(project, instance string) (Owner, error) {
+	o := Owner{Project: project, Instance: instance}
+	return o, o.check()
+}

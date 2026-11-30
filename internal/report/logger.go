@@ -251,6 +251,3 @@ func SayErr(lv Level, err error, more ...Remedy) { std.SayErr(lv, err, more...) 
 
 // Debug says what devopsy runs (-v), through Default.
 func Debug(msg string, details ...string) { std.Debug(msg, details...) }
-
-// Trace says the scripts devopsy runs (-vv), through Default.
-func Trace(msg string, details ...string) { std.Trace(msg, details...) }

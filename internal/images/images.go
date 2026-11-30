@@ -1041,7 +1041,6 @@ const (
 )
 
 func (s *Set) snapshots() string { return cmp.Or(s.Snapshots, os.Getenv(SnapshotsEnv)) }
-func (s *Set) base() string      { return cmp.Or(s.Base, os.Getenv(BaseEnv)) }
 
 // idOf is the id rel's bookmarks carry: a release's id, s<id> for a
 // snapshot's directory (the two kinds' ids may be equal).

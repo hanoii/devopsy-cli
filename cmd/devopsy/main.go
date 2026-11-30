@@ -349,16 +349,12 @@ func run() int {
 	}
 
 	plan, err := cli.Build(cwd, args, os.Environ())
-	var help *cli.Help
 	var exitErr *cli.ExitError
 	var output *cli.Output
 	switch {
 	case errors.As(err, &output):
 		fmt.Print(output.Text)
 		return 0
-	case errors.As(err, &help):
-		fmt.Fprint(os.Stderr, styleFor(os.Stderr).help(help.Text))
-		return help.Code
 	case errors.As(err, &exitErr):
 		report.Fail(exitErr)
 		return exitErr.Code

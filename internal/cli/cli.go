@@ -193,14 +193,6 @@ type Output struct{ Text string }
 
 func (o *Output) Error() string { return o.Text }
 
-// Help is returned when devopsy only has to print usage.
-type Help struct {
-	Text string
-	Code int
-}
-
-func (h *Help) Error() string { return h.Text }
-
 // FindProjectDir walks up from dir until it finds a .devopsy directory, refusing one that is not
 // the running user's to run (projectOwned): finding a project is never trusting it.
 func FindProjectDir(dir string) (string, error) {
@@ -484,12 +476,6 @@ func TopLevelName(composeFile string) (string, error) {
 		return "", &ExitError{Code: 1, Msg: fmt.Sprintf("%s: %v", composeFile, err)}
 	}
 	return doc.Name, nil
-}
-
-// HasTopLevelName reports whether a compose file sets `name:`.
-func HasTopLevelName(composeFile string) (bool, error) {
-	name, err := TopLevelName(composeFile)
-	return name != "", err
 }
 
 // CustomCommands lists the executable files in commands/.
@@ -1910,11 +1896,7 @@ func Build(cwd string, args []string, environ []string) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
-	projectDir, env, verbose := p.dir, p.env, p.verbose
-
-	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
-		return nil, &Help{Text: Usage(projectDir), Code: 0}
-	}
+	env := p.env
 	// The command line's own mistakes before the env capability runs the project's code.
 	run, err := p.typed(args, environ)
 	if err != nil {
@@ -1923,7 +1905,7 @@ func Build(cwd string, args []string, environ []string) (*Plan, error) {
 	if err := p.computeEnv(); err != nil {
 		return nil, err
 	}
-	verbose = p.verbose
+	verbose := p.verbose
 	switch args[0] {
 	case "--env":
 		secrets := p.newSecrets()
