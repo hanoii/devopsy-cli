@@ -61,15 +61,26 @@ func doorEnvironment() (home string, asked remote.Session, err error) {
 // it as that user (-u), and a sudo that reads the rule's group as enough alone (sudo-rs, for
 // `sudo -g devopsy-door`) runs it as its caller, under the door's group, on a config and a
 // HOME of the caller's.
-func doorAsOwner(self string) error {
+// The refusal offers the request asked again as the rule says, args its words.
+func doorAsOwner(self string, args []string) error {
 	_, owner, ok := binaryOwnerOf(self)
 	if !ok {
 		return errors.New("refused: the door runs as its binary's owner, which is not known (" + self + ")")
 	}
-	if uid, euid := os.Getuid(), os.Geteuid(); uid != owner || euid != owner {
-		return fmt.Errorf("refused: the door runs as uid %d, who owns %s, never as uid %d (sudo -u, as its rule says)", owner, self, uid)
+	uid, euid := os.Getuid(), os.Geteuid()
+	if uid == owner && euid == owner {
+		return nil
 	}
-	return nil
+	name := strconv.Itoa(owner)
+	if u, err := user.LookupId(name); err == nil {
+		name = u.Username
+	}
+	words := []string{"sudo", "-u", name, "-g", remote.DoorRunGroup, remote.QuoteWord(self), doorFlag}
+	for _, a := range args {
+		words = append(words, remote.QuoteWord(a))
+	}
+	return &report.Failure{Msg: fmt.Sprintf("refused: the door runs as %s, who owns %s, never as uid %d", name, self, uid),
+		Remedies: []report.Remedy{report.Fix("ask it as its sudo rule says:", strings.Join(words, " "))}}
 }
 
 // doorGroupHeld refuses a door not running under remote.DoorRunGroup, its effective group, by
@@ -626,10 +637,10 @@ func shownIn(dir, path string) string {
 func (s *doorSide) untar(path, into string) error {
 	src := s.read("tar", path)
 	src.Stderr = nil
-	// The modes as the tar has them for others, who read a sealed copy (a container's uid owns
-	// none of it), and none for the door's group (doorDirMode): the door's own umask takes
-	// others' bits too.
-	dst := exec.Command("sh", "-c", `umask 070 && exec tar -xf - -C "$1" --no-same-owner`, "sh", into)
+	// Others read a sealed copy as the tar has it (a container's uid owns none of it), never
+	// write it, and the door's group gets nothing (doorDir): the door's own umask would take
+	// others' read too.
+	dst := exec.Command("sh", "-c", `umask 072 && exec tar -xf - -C "$1" --no-same-owner`, "sh", into)
 	errs := pipeline(src, dst)
 	if errs[0] != nil {
 		return fmt.Errorf("%s is not readable", path)
@@ -1097,8 +1108,8 @@ func doorKnown() door.Known {
 func runDoor(args []string) int {
 	// Before anything of the environment or a config is read: which user's config this is, is
 	// whose process this is.
-	if err := doorAsOwner(selfPath()); err != nil {
-		report.Error(err.Error())
+	if err := doorAsOwner(selfPath(), args); err != nil {
+		report.Fail(err)
 		return 2
 	}
 	// A caller's umask comes through sudo, and the door's modes are its own: none for its group
@@ -1558,15 +1569,19 @@ func (s *doorSide) closedDir(path, perms string) error {
 // own (mnt, clones, work): a way through, no listing, as others' names are theirs.
 const doorThrough = 0o701
 
-// doorDir makes dir, a directory of the door's space, with mode exactly, the door's umask taking
-// nothing of it, and its parents when missing as the space's own are, a way through; one there
-// already is left as it is. The door runs under a group
-// of its own (remote.DoorRunGroup), which owns everything it makes and is given nothing: the
-// group is anyone's that a sudo lets hold it, and a mode's group bits would open a project's
-// files to them.
+// doorDir makes dir, a directory of the door's space, with mode exactly, whatever the door's
+// umask (077) would take of it, and each parent missing the same way as a way through
+// (doorThrough); one there already is left as it is. The door runs under a group of its own
+// (remote.DoorRunGroup), which owns everything it makes and is given nothing: the group is
+// anyone's that a sudo lets hold it, and a mode's group bits would open a project's files to
+// them.
 func doorDir(dir string, mode fs.FileMode) error {
-	if err := os.MkdirAll(filepath.Dir(dir), doorThrough); err != nil {
-		return err
+	if parent := filepath.Dir(dir); parent != dir {
+		if _, err := os.Stat(parent); errors.Is(err, fs.ErrNotExist) {
+			if err := doorDir(parent, doorThrough); err != nil {
+				return err
+			}
+		}
 	}
 	if err := os.Mkdir(dir, mode); err != nil {
 		if errors.Is(err, fs.ErrExist) {
