@@ -228,6 +228,11 @@ func ServerDoor() (*Door, error) {
 	return d, nil
 }
 
+// ErrNotADoorUser is DoorSettingsOf's error for a user the server's door does not have, the
+// server having no door: or no such user under it; any other is a config that does not read,
+// the admin's.
+var ErrNotADoorUser = errors.New("not a project user of this server's door")
+
 // DoorSettingsOf reads what the deploy user's own config says of a project user.
 func DoorSettingsOf(who string) (DoorUser, error) {
 	d, err := ServerDoor()
@@ -235,11 +240,11 @@ func DoorSettingsOf(who string) (DoorUser, error) {
 		return DoorUser{}, err
 	}
 	if d == nil {
-		return DoorUser{}, errors.New("no door: in its config")
+		return DoorUser{}, fmt.Errorf("%w: no door: in its config", ErrNotADoorUser)
 	}
 	u, ok := d.Users[who]
 	if !ok {
-		return DoorUser{}, errors.New("not a project user of its door")
+		return DoorUser{}, ErrNotADoorUser
 	}
 	u.Space, u.Vets, u.Labels = d.Space, d.Vets, d.Labels
 	for name, other := range d.Users {

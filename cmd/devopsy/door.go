@@ -74,6 +74,20 @@ func doorGroupHeld() error {
 // it has no rule for a user, which an ask takes for a server with no door (doorRefusedIt).
 const doorNotHere = 1
 
+// refuseSettings says, through l, why the door has no settings for who (err, DoorSettingsOf's):
+// a user its door does not have is not the door saying no, doorNotHere, which a question whose
+// failure has a plain way on takes as such (doorRefusedIt); a config that does not read is the
+// admin's, said by its code (report.DoorConfigUnread) and nothing of the config, its path and
+// its words the deploy user's, who reads them in its own --project-users or --server-info.
+func refuseSettings(l *report.Logger, who string, err error) int {
+	if errors.Is(err, remote.ErrNotADoorUser) {
+		l.Error(fmt.Sprintf("refused: %s is not a project user here", who))
+		return doorNotHere
+	}
+	l.SayForAdmin(report.ErrorLevel, report.DoorConfigUnread)
+	return 2
+}
+
 // doorForNow is a judge's exit for a refusal of the moment, which the same request may pass
 // later: a vet's refusal for now or its verdict of the admin's (vetVerdict: it did not start,
 // ended past its bound, failed) or a wait for a lock that ran out (the live users' list, the
@@ -1033,10 +1047,7 @@ func runDoor(args []string) int {
 	}
 	settings, err := remote.DoorSettingsOf(doorWho)
 	if err != nil {
-		// Not the door saying no: there is none for this user, which a question whose failure
-		// has a plain way on takes as such (doorRefusedIt).
-		report.Error(fmt.Sprintf("refused: %s is not a project user here: %v", doorWho, err))
-		return doorNotHere
+		return refuseSettings(report.Default(), doorWho, err)
 	}
 	policy, err := doorPolicy(doorWho, settings)
 	if err != nil {

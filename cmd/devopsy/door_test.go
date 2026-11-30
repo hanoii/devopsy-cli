@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -2489,5 +2490,23 @@ func TestDoorEntryFoundGetsItsACL(t *testing.T) {
 		if !strings.Contains(string(log), entry) {
 			t.Errorf("an entry (%s) left with no ACL by a cut door got none from the next request: setfacl ran for %q", c.name, log)
 		}
+	}
+}
+
+// The door with no settings for its caller says why apart (refuseSettings): a user its door
+// does not have is the door having nothing to say (doorNotHere), and a config that does not
+// read is the admin's, said by its code (report.DoorConfigUnread) with nothing of the config,
+// whose path and words are the deploy user's.
+func TestDoorWithNoSettingsSaysWhy(t *testing.T) {
+	t.Parallel()
+	var said bytes.Buffer
+	l := report.New(&said, false, 0)
+	if code := refuseSettings(l, "devopsy-shop", fmt.Errorf("%w: no door: in its config", remote.ErrNotADoorUser)); code != doorNotHere || said.String() != "devopsy: error: refused: devopsy-shop is not a project user here\n" {
+		t.Errorf("a user missing: exit %d, said:\n%s", code, said.String())
+	}
+	said.Reset()
+	if code := refuseSettings(l, "devopsy-shop", errors.New("/home/devopsy/.config/devopsy/config.yaml: door: labels: devopsy.x overlaps devopsy.")); code != 2 ||
+		said.String() != "devopsy: error: "+report.DoorConfigUnread.Msg()+"\ndevopsy: | "+report.DoorConfigUnread.ForAdmin()+"\n" {
+		t.Errorf("a config that does not read: exit %d, said:\n%s", code, said.String())
 	}
 }

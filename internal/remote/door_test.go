@@ -1,6 +1,7 @@
 package remote
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -52,6 +53,21 @@ func TestServerDoorReadsUserEntries(t *testing.T) {
 	write(ConfigFile, "door:\n  space: /space\n")
 	if _, err := ServerDoor(); err == nil || !strings.Contains(err.Error(), "unknown key") {
 		t.Errorf("an entry with a key nobody knows: %v", err)
+	}
+	// A config that does not read is no user missing (ErrNotADoorUser), which the door says
+	// apart, by the admin's code.
+	if _, err := DoorSettingsOf("devopsy-shop"); err == nil || errors.Is(err, ErrNotADoorUser) {
+		t.Errorf("a config that does not read, taken for a user missing: %v", err)
+	}
+	if err := os.Remove(filepath.Join(home, "door", "users", "devopsy-shop.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DoorSettingsOf("devopsy-shop"); !errors.Is(err, ErrNotADoorUser) {
+		t.Errorf("a user the door does not have: %v", err)
+	}
+	write(ConfigFile, "projects: {}\n")
+	if _, err := DoorSettingsOf("devopsy-blog"); err == nil || errors.Is(err, ErrNotADoorUser) {
+		t.Errorf("a config.yaml that does not read: %v", err)
 	}
 }
 
