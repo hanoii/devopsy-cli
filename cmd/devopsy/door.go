@@ -165,8 +165,25 @@ func doorRefused(code int, err error) int { return doorRefusedOn(report.Default(
 // doorRefusedOn is doorRefused, said through l.
 func doorRefusedOn(l *report.Logger, code int, err error) int {
 	l.Fail(err)
-	doorRecord(err.Error())
+	what := err.Error()
+	if f, ok := err.(*report.Failure); ok && len(f.Details) > 0 {
+		what += ": " + strings.Join(f.Details, "; ")
+	}
+	doorRecord(what)
 	return code
+}
+
+// refusals is a compose file's refusals (door.CheckFile) as one error: one's own words, or
+// "refused" once with each refusal its own detail.
+func refusals(refused []error) error {
+	if len(refused) == 1 {
+		return refused[0]
+	}
+	f := &report.Failure{Msg: "refused"}
+	for _, r := range refused {
+		f.Details = append(f.Details, strings.TrimPrefix(r.Error(), "refused: "))
+	}
+	return f
 }
 
 // refused is s's doorRefused, with its request's code (doorRefusal).
@@ -1872,13 +1889,8 @@ func (s *doorSide) startChecks(config string, file map[string]any, profiles, dir
 	if ask != askCompose {
 		paths = unsealed{s}
 	}
-	refused := door.CheckFile(file, s.policy, argv[0], paths)
-	if len(refused) > 0 {
-		var words []string
-		for _, r := range refused {
-			words = append(words, strings.TrimPrefix(r.Error(), "refused: "))
-		}
-		return c, s.refusedLabels(errors.New("refused: "+strings.Join(words, ", ")), refused...)
+	if refused := door.CheckFile(file, s.policy, argv[0], paths); len(refused) > 0 {
+		return c, s.refusedLabels(refusals(refused), refused...)
 	}
 	if argv[0] == "pull" {
 		c.answered = true

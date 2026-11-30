@@ -772,6 +772,7 @@ esac
 // A refusal of a label under no prefix the server checks or lets through, in the file or its
 // image, ends with the admin's code for the project user to pass on (report.LabelUnchecked),
 // after the refusal it is of; another refusal says none, as only the project can fix it.
+// Several refusals of one file are said once, "refused", each a detail of its own.
 func TestDoorSaysTheCodeOfALabelUnchecked(t *testing.T) {
 	t.Parallel()
 	var said bytes.Buffer
@@ -788,6 +789,17 @@ func TestDoorSaysTheCodeOfALabelUnchecked(t *testing.T) {
 	side.refusedLabels(errors.New("refused: web: privileged"), errors.New("refused: web: privileged"))
 	if strings.Contains(said.String(), "W0013") {
 		t.Errorf("a refusal of no label:\n%s", said.String())
+	}
+	// Several refusals of a file: "refused" once, each its own detail.
+	said.Reset()
+	several := []error{errors.New("refused: web: privileged"), &door.UncheckedLabel{Service: "web", Keys: []string{"x"}}}
+	side.refusedLabels(refusals(several), several...)
+	if want := "devopsy: error: refused\n" +
+		"devopsy: | web: privileged\n" +
+		"devopsy: | web: the label x is under no prefix this server checks or lets through\n" +
+		"devopsy: error: W0013: a project's label is under no prefix the server checks or lets through\n" +
+		"devopsy: | report W0013 to the server's admin\n"; said.String() != want {
+		t.Errorf("several refusals said:\n%s\nwant:\n%s", said.String(), want)
 	}
 }
 
