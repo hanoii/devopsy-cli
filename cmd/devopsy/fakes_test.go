@@ -20,7 +20,7 @@ package main
 // FAKE_APP_MOUNT2 is a second entry app mounts (/cache). FAKE_APP_OWNER
 // is app's devopsy.mnt.owner, FAKE_DB_OWNER db's. devopsy-util is there
 // and fresh unless FAKE_UTIL_* say otherwise (below).
-const syncFakeDocker = `#!/bin/sh
+var syncFakeDocker = `#!/bin/sh
 ` + killParent + `# devopsy's own compose file (images.ComposeFile) is left out of the log:
 # the tests here match the project's compose commands. A sed only where
 # it has something to do: the fake runs thousands of times, and macOS
@@ -598,7 +598,7 @@ case "$*" in
   "compose "*" build "*)
     for a; do case $a in */devopsy-fetch.yaml) awk '/^  "/ { s = $1; gsub(/[":]/, "", s) } /^    image: / { t = $2; gsub(/"/, "", t); print t "=sha256:built-" s }' "$a" >>"$DOCKER_LOG.built" ;; esac; done ;;
   # Anything else is a call nobody faked, or a mistyped one: it fails the test.
-  *) echo "fake docker: unhandled: $*" >&2; exit 64 ;;
+  *) echo "fake docker: unhandled: $*" >&2; echo "$*" >>` + unhandledCalls + `; exit 64 ;;
 esac
 exit 0
 `
