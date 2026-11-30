@@ -1,6 +1,6 @@
 # Logs
 
-Two logs per release, never overlapping, neither rewritten, pruned with it. Code: `cmd/devopsy/releaselog.go`, `LogSaveScript` and `LogReadScript` in `internal/remote/remote.go`.
+Two logs per release, never overlapping, neither rewritten, pruned with it. Code: `cmd/devopsy/releaselog.go`, `LogSaveScript` and `LogReadScript` in `internal/remote/logs.go`.
 
 - The session's log (`LogFile`, `devopsy-log-session`, `releaseLog`) holds devopsy's messages, local steps' command lines and exit codes, and the sessions' output up to `SwitchMarker`, each line after its UTC time, saved by `LogSaveScript` once the server was reached, through `releaseLog.save` alone (a session that ran in a release appends its log to that release's).
 - Lines are cleaned before they are logged (`cleanLines`): no terminal codes or empty lines, and only the last frame of a progress display, a `cursorUp` code superseding the lines before it.

@@ -1,9 +1,10 @@
 package remote
 
 import (
-	"github.com/hanoii/devopsy-cli/internal/report"
 	"strings"
 	"testing"
+
+	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
 // getenv answers from m, as os.Getenv does.

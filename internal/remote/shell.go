@@ -1,0 +1,325 @@
+package remote
+
+import (
+	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/hanoii/devopsy-cli/internal/images"
+	"github.com/hanoii/devopsy-cli/internal/report"
+)
+
+// The shell every script is built from: quoting, devopsy's calls, the locks and their waits,
+// and the preludes.
+
+// prelude adds, for release scripts, the checks, the release lock and
+// the helpers they share: --destroy may remove $base meanwhile.
+//
+// Only the upload creates $base: an activation whose release went while
+// it waited (--destroy, a failed first release, --releases remove)
+// fails instead of making it again.
+// closeProject keeps the project's directory in $root its user's alone, failing with a word
+// when it cannot: under a root another user enters (a project user's, reaching its tree),
+// what its releases and their containers write would be theirs to read.
+func closeProject(project string) string {
+	dir := `"$root"/` + Quote(project)
+	return `chmod 700 ` + dir + ` 2>/dev/null || {
+  devopsy --say error "$root/` + project + ` cannot be closed to other users, its owner another: its releases would be theirs to read"
+  exit 1
+}
+`
+}
+
+func prelude(t *Target, create bool) string {
+	return "set -eu\n" + basePrelude(t) + releasePrelude(t, create)
+}
+
+// releasePrelude is prelude past basePrelude.
+func releasePrelude(t *Target, create bool) string {
+	return `if ` + plainDir + `; then
+  devopsy --say error "$base is a plain devopsy directory, not managed with releases: release and rollback do not apply"
+  exit 1
+fi
+if [ -d "$base/current" ] && [ ! -L "$base/current" ]; then
+  devopsy --say error "$base/current is a directory, not a link to a release" "containers of a failed release kept restarting and Docker recreated their bind mounts under it, as root" ` + sayRemedies(report.Fix("take them down, remove it, then release again:", "docker compose -p <project> down", `docker run --rm -v \"$base:/env\" alpine rm -rf /env/current`)) + `
+  exit 1
+fi
+` + releaseLock(false, create) + closeProject(strings.SplitN(t.Path, "/", 2)[0]) + `mkdir -p "$base/releases" "$base/shared"
+devopsy ` + MntReadyFlag + ` "$base"
+# An upload cut off leaves its .tmp, none running while the lock is held,
+# and so does an edit of the variables (sharedTemporaries).
+# A watcher's file goes with its script: a sync's holder arms its own
+# before it waits for this lock.
+rm -rf "$base"/releases/*.tmp
+for st in ` + strings.Join(sharedTemporaries, " ") + `; do rm -f "$base/shared/$st"; done
+for ws_f in "$base"/.devopsy-watch.*; do
+  ws_p=${ws_f##*/.devopsy-}
+  ws_p=${ws_p#*.}
+  [ ! -e "$ws_f" ] || kill -0 "${ws_p%%.*}" 2>/dev/null || rm -f "$ws_f"
+done
+# make_current releases/<id>: current points at its code.
+make_current() { ln -sfn "$1/` + CodeDir + `" "$base/current.new" && mv -Tf "$base/current.new" "$base/current"; }
+`
+}
+
+// Quote quotes s for a POSIX shell.
+func Quote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// inDQ is s spliced into double-quoted shell text as a value: the quotes closed, s through
+// Quote, the quotes opened again, so nothing of s expands.
+func inDQ(s string) string { return `"` + Quote(s) + `"` }
+
+// QuoteWord is s as one word of a command offered to copy: as it is when no shell reads
+// anything in it, else quoted (Quote).
+func QuoteWord(s string) string {
+	if plainWord.MatchString(s) {
+		return s
+	}
+	return Quote(s)
+}
+
+var plainWord = regexp.MustCompile(`^[A-Za-z0-9_./:@%+=,-]+$`)
+
+// runningLine is the line before a step runs.
+func runningLine(args []string, phase string) string {
+	return sayQuoted(report.InfoLevel, "running 'devopsy "+strings.Join(args, " ")+"' ("+phase+")")
+}
+
+func quoteAll(args []string) string {
+	q := make([]string, len(args))
+	for i, a := range args {
+		q[i] = Quote(a)
+	}
+	return strings.Join(q, " ")
+}
+
+// Verbose makes devopsy on the server verbose too (DEVOPSY_VERBOSE).
+var Verbose bool
+
+// Color says the operator's terminal takes colors: sessions' lines are
+// colored on the operator's machine as they arrive (Terminal),
+// and ColorEnv is exported into every session for what the server can
+// color itself.
+var Color bool
+
+// ColorEnv set means the output ends on a terminal that takes colors,
+// even through a pipe: devopsy on a server, whose session has none, so
+// its messages and Compose's output (--ansi always) come colored to the
+// operator (a sync's push gets it too). Internal: devopsy exports it into
+// every session when it colors on the operator's machine; what a person
+// sets is FORCE_COLOR (cli.ColorForced).
+const ColorEnv = "DEVOPSY_INTERNAL_COLOR"
+
+// Trace, when set, says each SSH command at debug level (-v), and the
+// script it runs at trace level (-vv), with the project's secrets masked.
+var Trace *report.Logger
+
+// devopsyCall is the remote devopsy invocation, with the project name fixed
+// when compose.yaml has none (the release directory would name it). With
+// exec, the shell is replaced by devopsy.
+func devopsyCall(projectName string, args []string, exec bool) string {
+	env := ""
+	if Verbose {
+		env = "DEVOPSY_VERBOSE=1 "
+	}
+	if projectName != "" {
+		env += "COMPOSE_PROJECT_NAME=" + Quote(projectName) + " "
+	}
+	if exec {
+		env += "exec "
+	}
+	return env + "devopsy " + quoteAll(args)
+}
+
+// lockWait takes the lock on fd (shared with -s): at once, or saying what
+// it waits for, up to 10 minutes, then giving up with LockGaveUpExit.
+func lockWait(fd int, shared bool, what string) string {
+	return lockWaitOr(fd, shared, what, lockGaveUpExit)
+}
+
+// lockGaveUpExit is lockWait's way out of a wait that ended.
+var lockGaveUpExit = "exit " + strconv.Itoa(LockGaveUpExit)
+
+// lockWaitOr is lockWait running timeout when the wait ends: an
+// activation's not_live, so a release that waited in vain is failed, not
+// left pending.
+func lockWaitOr(fd int, shared bool, what, timeout string) string {
+	opt := ""
+	if shared {
+		opt = "-s "
+	}
+	return fmt.Sprintf(`%s || { %sdevopsy --say info "waiting for %s, up to 10 minutes"; flock %s-w 600 %d || { devopsy --say error "%s did not end in 10 minutes"; %s; }; %s}`, lockNow(fd, opt), timerStart("lw_t"), what, opt, fd, what, timeout, sayTook("lw_t", `"done waiting for `+what+`"`))
+}
+
+// lockNow takes the lock on fd without waiting, opt its flock options (-s, shared, with
+// its space), failing when something holds it: lockWait's first try, image_lock's, and
+// a check that never waits (varsApply's in each environment under a level). Each caller
+// opens its own fd, image_lock creating its file, a check opening an existing one.
+func lockNow(fd int, opt string) string { return fmt.Sprintf("flock -n %s%d", opt, fd) }
+
+// staleHolders removes what an import or a sync's holder killed outright (a reboot) left,
+// once the release lock is held: no holder runs then, and their files would read as
+// running whenever anything holds the lock (SyncRunning).
+const staleHolders = `if [ -e "$base/` + SyncImportingFile + `" ] || [ -e "$base/` + SyncHoldingFile + `" ]; then rm -f "$base/` + SyncImportingFile + `" "$base/` + SyncHoldingFile + `"; fi
+`
+
+// releaseLock takes the environment's release lock on fd 9 (lockWait,
+// shared or exclusive), creating $base first with create; without it, a
+// $base gone meanwhile fails. A lock taken on a .lock that --destroy
+// removed while it waited is no lock (whoever opens
+// the path next locks another file), so it opens the path again.
+func releaseLock(shared, create bool) string {
+	mk := `[ -d "$base" ] || { devopsy --say error "$base is gone"; exit 1; }`
+	if create {
+		mk = `mkdir -p "$base"`
+	}
+	// /dev/fd names the open file on Linux, not on macOS (where -ef is
+	// always false): checked on the file just opened, compared after the
+	// wait only where it can, so the loop never spins. Then staleHolders.
+	// The environment named by the session's address, which the operator knows it by, else
+	// by its directory (env_on).
+	return `while :; do
+  ` + mk + `
+  exec 9>"$base/.lock"
+  if [ /dev/fd/9 -ef "$base/.lock" ]; then rl_check=1; else rl_check=; fi
+  ` + lockWait(9, shared, "the release running on ${env_on:-$base}") + `
+  if [ -z "$rl_check" ] || [ /dev/fd/9 -ef "$base/.lock" ]; then break; fi
+done
+` + staleHolders
+}
+
+// removeBase removes $base under its release lock (releaseLock): moved
+// aside first, so another session opening $base/.lock while rm -rf runs
+// neither locks the going directory nor puts a file in it while rm -rf
+// empties it. What rm -rf could not remove goes back to $base, unless a
+// new one exists already, so running it again finds it.
+const removeBase = `mv "$base" "$base.rm.$$" && { rm -rf "$base.rm.$$" || { [ -e "$base" ] || mv "$base.rm.$$" "$base"; false; }; }`
+
+// removeMoved removes what a removeBase cut off during its rm -rf (killed
+// outright, a reboot) left moved aside, once its devopsy is gone: its
+// data and images went before the move.
+const removeMoved = `for m in "$base".rm.*; do
+  [ -d "$m" ] || continue
+  ! kill -0 "${m##*.rm.}" 2>/dev/null || continue
+  rm -rf "$m" && devopsy --say info "removed $m, left by a --destroy cut off while it removed it"
+done
+`
+
+// FeatureCheckEnv set to warn turns the refusal of a server's devopsy
+// lacking what a script needs into a warning, the command going on at the
+// operator's risk (a local build ahead of the servers): passed to every
+// session (Call.Run).
+const FeatureCheckEnv = "DEVOPSY_FEATURE_CHECK"
+
+// basePrelude sets $root, $keep and $max_keep from the server's devopsy
+// (--release-settings: its user-level config's releases:), $base to the
+// target's directory (its path under $root), and $snaps to where its
+// snapshots go, with $snap_max_keep (its snapshots:). The
+// server decides where releases live, so a laptop and CI always agree.
+// It exports the environment's directories for the images' rules only
+// for an environment: a server named alone has none, and $base is then
+// the root, which every devopsy the script runs would take for one.
+func basePrelude(t *Target) string {
+	envExport := ""
+	if t.Path != "" {
+		envExport = `# The images' rules count a snapshot's bookmarks as the environment's own.
+export ` + images.SnapshotsEnv + `="$snaps" ` + images.BaseEnv + `="$base"
+` + envOn + readMark
+	}
+	// The detached update check would inherit the scripts' locks (fds 8
+	// and 9) and hold them while it asks GitHub. The checks of the
+	// server's devopsy say so with a plain echo: it may lack --say.
+	return `export DEVOPSY_NO_UPDATE_CHECK=1
+` + serverCheck(ServerRef(t), t) + `root=$(setting root)
+images_dir=$(setting images)
+keep=$(setting keep)
+max_keep=$(setting max_keep)
+base="$root"/` + Quote(t.Path) + `
+# Where this environment's snapshots go: the server's snapshot root, by
+# the same path, else its own snapshots/.
+snap_root=$(setting snapshot_root)
+snap_max_keep=$(setting snapshot_max_keep)
+snaps="$base/snapshots"
+[ -z "$snap_root" ] || snaps="$snap_root"/` + Quote(t.Path) + `
+` + envExport
+}
+
+// envOn sets $env_on, the environment as what a script says names it: the session's address
+// (as typed, which the operator knows it by), else its directory.
+const envOn = `env_on=$base; [ -z "${` + AddressEnv + `:-}" ] || env_on="@$` + AddressEnv + `"
+`
+
+// serverPrelude is basePrelude for a script of the server's (--gc, --server-info,
+// --project-users, --server-setup), which acts on no environment: t's path left out, even
+// for an environment's address, so that it exports none, which every devopsy it runs would
+// take for the one it acts on.
+func serverPrelude(t *Target) string {
+	s := *t
+	s.Path = ""
+	return basePrelude(&s)
+}
+
+// LockGaveUpExit is devopsy's exit when a wait for a lock or another process gave up, nothing
+// changed: run it again (lockWait in a script, boundedWait in Go). Documented, as 75 is
+// sysexits' EX_TEMPFAIL.
+const LockGaveUpExit = 75
+
+// SnapshotSkippedExit is --snapshot-step release-check's exit when the release takes no
+// snapshot (said), which its script goes on from: between devopsy's pieces only.
+const SnapshotSkippedExit = 3
+
+// CheckImagesReleaseExit is --check-images' exit when something needs another image than
+// the release fetched (a release applies it), and CheckImagesMissingExit --hint's when compose
+// requires a variable that is not set (neither a reload nor a release goes until it is): read
+// by --vars' check (Applied.Word), between devopsy's pieces only.
+const (
+	CheckImagesReleaseExit = 3
+	CheckImagesMissingExit = 4
+)
+
+// ImagesRebuildExit is --images restore's exit when an image the release builds is gone, which
+// its script fetches and restores again: between devopsy's pieces only, every failure of
+// devopsy's exiting 1.
+const ImagesRebuildExit = 4
+
+// SettingsRefusedExit is --release-settings' exit when it refused the environment it was
+// given, having said why: the script then stops without a line of its own.
+const SettingsRefusedExit = 3
+
+// serverCheck refuses a server's devopsy lacking a feature the script
+// needs ($devopsy_needs, WithNeeds), before anything else, naming @ref in
+// the upgrade hint: one too old to list its features (features=) lacks
+// them all. It leaves its --release-settings in $settings, which given
+// t's project and compose name refuses one that is not the server user's
+// to act on, only for a script on an environment (t.Path): a server's
+// script acts on none, even by an environment's address, and defines setting, which prints
+// one of them by its key. Its lines are a plain echo: the server's devopsy may lack --say.
+func serverCheck(ref string, t *Target) string {
+	upgrade := report.Fix("upgrade it:", "devopsy @"+ref+" --upgrade")
+	risk := report.Fix("set " + FeatureCheckEnv + "=warn to go on at your own risk")
+	env := ""
+	if name := t.ComposeName(); t.Path != "" && name != "" {
+		env = " " + Quote(t.Project.Name) + " " + Quote(name)
+	}
+	return `settings=$(devopsy --release-settings` + env + `) || { [ $? = ` + strconv.Itoa(SettingsRefusedExit) + ` ] || ` + echoLine(report.ErrorLevel, "the server's devopsy cannot tell its release settings", upgrade) + `; exit 1; }
+# setting prints one of them, by its key.
+setting() { printf '%s\n' "$settings" | sed -n "s/^$1=//p"; }
+# What this script calls that the server's devopsy lacks (Needs).
+server_features=" $(setting features) "
+missing=
+for f in ${` + needsEnv + `:-}; do
+  case "$server_features" in *" $f "*) ;; *) missing="$missing${missing:+, }$f" ;; esac
+done
+if [ -n "$missing" ]; then
+  if [ "${` + FeatureCheckEnv + `:-}" = warn ]; then
+    ` + echoLine(report.WarnLevel, "the server's devopsy lacks what this needs ($missing): going on anyway ("+FeatureCheckEnv+"=warn), and it may fail halfway", upgrade) + `
+  else
+    ` + echoLine(report.ErrorLevel, "the server's devopsy lacks what this needs ($missing)", upgrade, risk) + `
+    exit 1
+  fi
+fi
+`
+}
