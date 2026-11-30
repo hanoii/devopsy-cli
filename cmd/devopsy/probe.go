@@ -15,8 +15,6 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
-const probeUsage = "usage: devopsy --probe [--ip <server ip>] <host>..."
-
 // runProbe implements `devopsy --probe [--ip <server ip>] <host>...`: DNS,
 // the certificate and HTTPS of each host, checked from the operator's machine.
 // Exits 1 when any host has a problem, so it works as a smoke test.
@@ -25,18 +23,6 @@ func runProbe(args []string, color bool) int {
 	var hosts []string
 	for i := 0; i < len(args); i++ {
 		switch a := args[i]; {
-		case a == "--help" || a == "-h":
-			fmt.Println(probeUsage)
-			fmt.Print(`
-For each host, from where devopsy runs: DNS through 1.1.1.1, IPv4 and IPv6
-(and whether it points at --ip, either kind, or at a CDN proxy like
-Cloudflare: IPv4 ranges only), the certificate the
-server presents (at --ip, else where the host resolves; verified against
-the system's roots) and an HTTPS request as visitors make it. Exits 1 when
-a host has a problem. It knows no proxy: proxies' own commands print the
-line to run, like devopsy-template-traefik's domains.
-`)
-			return 0
 		case a == "--ip" && i+1 < len(args):
 			ip = args[i+1]
 			i++

@@ -31,11 +31,6 @@ import (
 // server's devopsy as the deploy user (ProjectUsersFlag), which does the work there; setup
 // has two (runProjectUsersSetup).
 func runProjectUsers(t *remote.Target, args []string) int {
-	// Help wherever it is among the words, each word's included: it only prints.
-	if slices.Contains(args, "--help") || slices.Contains(args, "-h") {
-		fmt.Print(styleFor(os.Stdout).help(cli.RemoteCommandHelp["--project-users"]))
-		return 0
-	}
 	if len(args) > 0 && args[0] == "setup" {
 		return runProjectUsersSetup(t, args[1:])
 	}

@@ -127,9 +127,8 @@ func run() int {
 	// user).
 	if len(args) > 0 {
 		// A flag's help needs no target, project or server: before
-		// anything the flag checks. --debug's without a target is about
-		// this machine's config (runDebug).
-		if args[0] != "--debug" && printFlagHelp(args) {
+		// anything the flag checks.
+		if printFlagHelp(args, false) {
 			return 0
 		}
 		if err := deployUserStep(args[0], asProjectUserStep); err != nil {
@@ -442,16 +441,18 @@ func inDoorGroup(who string) bool {
 	return err == nil && slices.Contains(ids, g.Gid)
 }
 
-// printFlagHelp prints the help of the flag args start with when the word
-// after it asks for it (devopsy [@<target>] <flag> --help), and reports
-// whether it did.
-func printFlagHelp(args []string) bool {
-	if len(args) < 2 || (args[1] != "--help" && args[1] != "-h") {
+// printFlagHelp prints the help of the flag args start with when its words
+// ask for it (cli.HelpAsked: devopsy [@<target>] <flag> [<words>] --help),
+// addressed or not, and reports whether it did. --debug's without a target is
+// about this machine's config (cli.DebugHelp).
+func printFlagHelp(args []string, addressed bool) bool {
+	if !cli.HelpAsked(args) {
 		return false
 	}
-	h, ok := cli.RemoteCommandHelp[args[0]]
-	if ok {
-		fmt.Print(styleFor(os.Stdout).help(h))
+	h := cli.RemoteCommandHelp[args[0]]
+	if args[0] == "--debug" && !addressed {
+		h = cli.DebugHelp
 	}
-	return ok
+	fmt.Print(styleFor(os.Stdout).help(h))
+	return true
 }

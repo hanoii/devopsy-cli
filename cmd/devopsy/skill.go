@@ -10,8 +10,6 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/skill"
 )
 
-const skillUsage = "usage: devopsy --ai-skill [--stub] [install [--global]]"
-
 // runAISkill implements `devopsy --ai-skill`: the agent skill for using
 // devopsy printed, or installed into the project (`install`) or the home
 // directory (`install --global`); `--stub` is the short form that sends
@@ -20,28 +18,6 @@ func runAISkill(args []string, color bool) int {
 	var stub, install, global bool
 	for _, a := range args {
 		switch a {
-		case "--help", "-h":
-			fmt.Println(skillUsage)
-			fmt.Print(`
-Prints the skill that teaches an agent (Claude Code, Codex, Cursor) to
-work on a project that runs on devopsy: the layout of .devopsy/, the
-labels, config.yaml, releases and what devopsy refuses. It is part of
-this binary, so it matches this version.
-
-install writes it to ` + skill.Dir + `/SKILL.md in the project (the
-directory with .devopsy/, found from here as every command finds it;
-outside a project, the current directory), or under $HOME with
---global, and links ` + skill.ClaudeDir + ` to it for Claude Code. Run
-it again after an upgrade: a copy devopsy wrote is replaced while it is
-as written; one you edited, or any other file there, is refused, so
-nothing of yours is overwritten (remove it to take this version).
-
---stub is the short form: a file that tells the agent to run
-devopsy --ai-skill, for a project that would rather not carry the text
-(a template, say) and still get the reference that matches the devopsy
-installed.
-`)
-			return 0
 		case "--stub":
 			stub = true
 		case "--global":

@@ -46,6 +46,9 @@ type Flag struct {
 	Args  string // what follows it, for help
 	Scope Scope
 	Desc  string
+	// Passes says its later words go on to another program (--shell's command), so a
+	// --help among them is that program's (HelpAsked).
+	Passes bool
 }
 
 // FlagGroup is a heading of devopsy's help and its flags, in order.
@@ -88,7 +91,7 @@ var Flags = []FlagGroup{
 	}},
 	{"Running", []Flag{
 		{Name: "--status", Args: "[--json | --[no-]borders]", Scope: LocalOrTarget, Desc: "containers, and the project's own status"},
-		{Name: "--shell", Args: "[service] [-- command...]", Scope: LocalOrTarget, Desc: "a shell, or the command, in a container"},
+		{Name: "--shell", Args: "[service] [-- command...]", Scope: LocalOrTarget, Desc: "a shell, or the command, in a container", Passes: true},
 		{Name: "--shell-host", Args: "[--root]", Scope: Server, Desc: "a shell on the server itself, or root's"},
 		{Name: "--environments", Scope: LocalOrServer, Desc: "the project's environments on its servers"},
 		{Name: "--debug", Args: "[topic]", Scope: LocalOrTarget, Desc: "what devopsy sees (--debug --help)"},

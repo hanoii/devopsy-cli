@@ -32,9 +32,6 @@ func runReleases(t *remote.Target, projectName string, args []string, color bool
 	var words []string
 	for _, a := range args {
 		switch a {
-		case "--help", "-h":
-			fmt.Print(styleFor(os.Stdout).help(cli.RemoteCommandHelp["--releases"]))
-			return 0
 		case "--yes", "-y":
 			yes = true
 		case "--borders", "--no-borders":

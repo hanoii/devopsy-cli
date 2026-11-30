@@ -62,7 +62,7 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 	// @[<server>:][<instance>/]<environment>, or an alias. Help needs no
 	// server: it only explains.
 	addr := strings.TrimPrefix(args[0], "@")
-	help := len(args) == 1 || args[1] == "--help" || args[1] == "-h" || (len(args) > 2 && (args[2] == "--help" || args[2] == "-h"))
+	help := len(args) == 1 || args[1] == "--help" || args[1] == "-h" || cli.HelpAsked(args[1:])
 	// A lone flag devopsy does not know is a typo, whatever the address:
 	// compose's flags never stand alone. Before any connection.
 	if err := cli.LoneUnknownFlag(args[1:]); err != nil {
@@ -97,7 +97,7 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 	}
 	if err != nil {
 		// Help only explains: it never needs the target.
-		if printFlagHelp(args[1:]) {
+		if printFlagHelp(args[1:], true) {
 			return 0
 		}
 		return failErr(err, server...)
@@ -116,7 +116,7 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 	}
 
 	// `devopsy @t --release --help` explains instead of releasing.
-	if printFlagHelp(args) {
+	if printFlagHelp(args, true) {
 		return 0
 	}
 

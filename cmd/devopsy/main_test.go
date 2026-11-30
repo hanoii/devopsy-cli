@@ -338,6 +338,43 @@ func TestRemoteSubcommandHelp(t *testing.T) {
 			}
 		}
 	}
+	// After the flag's later words too, all devopsy's own (cli.HelpAsked), up to a --; never
+	// after those --shell hands on, which are the command's.
+	for flag, help := range cli.RemoteCommandHelp {
+		if flag == "--debug" {
+			help = cli.DebugHelp
+		}
+		args := []string{flag, "x", "--help"}
+		if flag == "--shell" {
+			if out, _ := runDevopsy(t, outside, nil, args...); out == help {
+				t.Errorf("--shell x --help printed devopsy's help:\n%s", out)
+			}
+			continue
+		}
+		if out, code := runDevopsy(t, outside, nil, args...); code != 0 || out != help {
+			t.Errorf("%s x --help without a target (%d):\n%s", flag, code, out)
+		}
+		if out, _ := runDevopsy(t, outside, nil, flag, "--", "--help"); out == help {
+			t.Errorf("%s -- --help printed devopsy's help:\n%s", flag, out)
+		}
+	}
+	for _, args := range [][]string{
+		{"@prod", "--vars", "set", "A", "--help"},
+		{"@prod", "--releases", "remove", "1", "-h"},
+		{"@prod", "--snapshots", "restore", "1", "--yes", "--help"},
+		{"@prod", "--status", "--json", "--help"},
+		{"@vm1:", "--ssh-keys", "--for", "shop", "add", "key.pub", "--help"},
+		{"@vm1:", "--server-setup", "--yes", "--help"},
+		{"@vm1:", "--server-info", "--json", "--help"},
+	} {
+		out, code := runDevopsy(t, filepath.Join(tmp, "app"), nil, args...)
+		if code != 0 || out != cli.RemoteCommandHelp[args[1]] {
+			t.Errorf("%v (%d):\n%s", args, code, out)
+		}
+	}
+	if out, _ := runDevopsy(t, filepath.Join(tmp, "app"), []string{"DEVOPSY_SERVER=nowhere.invalid", "DEVOPSY_SSH_COMMAND=false"}, "@prod", "--shell", "app", "--help"); out == cli.RemoteCommandHelp["--shell"] {
+		t.Errorf("@prod --shell app --help printed devopsy's help:\n%s", out)
+	}
 	if out, code := runDevopsy(t, outside, nil, "--init", "--help"); code != 0 || !strings.HasPrefix(out, "Usage: devopsy --init [project]\n") || fileExists(filepath.Join(outside, ".devopsy")) {
 		t.Errorf("--init --help (%d):\n%s", code, out)
 	}

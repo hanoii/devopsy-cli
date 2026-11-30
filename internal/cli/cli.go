@@ -21,6 +21,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/howto"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/remote"
+	"github.com/hanoii/devopsy-cli/internal/skill"
 	"github.com/hanoii/devopsy-cli/internal/uids"
 	"go.yaml.in/yaml/v3"
 
@@ -449,8 +450,9 @@ func commandHeader(path, key string) string {
 	return ""
 }
 
-// RemoteCommandHelp is the detailed help of each `devopsy @<target>`
-// subcommand, shown by `devopsy @<target> <subcommand> --help`.
+// RemoteCommandHelp is the detailed help of each flag that has one, shown by
+// `devopsy [@<target>] <flag> [<words>] --help` (HelpAsked); its Usage lines
+// are the flag's usage in a usage error (FlagUsage).
 var RemoteCommandHelp = map[string]string{
 	"--sync": `Usage: devopsy @<target> --sync [--from @<target>] [--accept-image <service>,...] [--yes]
 
@@ -1431,6 +1433,37 @@ Examples:
   devopsy @devopsy@vm1: --ssh-keys --for shop add ~/.ssh/id_ed25519.pub
   devopsy @devopsy@vm1: --ssh-keys-generate --for shop --restricted
 `,
+	"--probe": `Usage: devopsy --probe [--ip <server ip>] <host>...
+
+For each host, from where devopsy runs: DNS through 1.1.1.1, IPv4 and IPv6
+(and whether it points at --ip, either kind, or at a CDN proxy like
+Cloudflare: IPv4 ranges only), the certificate the
+server presents (at --ip, else where the host resolves; verified against
+the system's roots) and an HTTPS request as visitors make it. Exits 1 when
+a host has a problem. It knows no proxy: proxies' own commands print the
+line to run, like devopsy-template-traefik's domains.
+`,
+	"--ai-skill": `Usage: devopsy --ai-skill [--stub] [install [--global]]
+
+Prints the skill that teaches an agent (Claude Code, Codex, Cursor) to
+work on a project that runs on devopsy: the layout of .devopsy/, the
+labels, config.yaml, releases and what devopsy refuses. It is part of
+this binary, so it matches this version.
+
+install writes it to ` + skill.Dir + `/SKILL.md in the project (the
+directory with .devopsy/, found from here as every command finds it;
+outside a project, the current directory), or under $HOME with
+--global, and links ` + skill.ClaudeDir + ` to it for Claude Code. Run
+it again after an upgrade: a copy devopsy wrote is replaced while it is
+as written; one you edited, or any other file there, is refused, so
+nothing of yours is overwritten (remove it to take this version).
+
+--stub is the short form: a file that tells the agent to run
+devopsy --ai-skill, for a project that would rather not carry the text
+(a template, say) and still get the reference that matches the devopsy
+installed.
+`,
+	howto.Flag: "Usage: devopsy " + howto.Flag + " [<topic>|" + howto.AllFlag + "]\n\n" + howto.Help(),
 }
 
 func init() {

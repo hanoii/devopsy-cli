@@ -35,9 +35,6 @@ func reportArgs(t *remote.Target, flag string, args []string, w io.Writer) (mode
 	given := ""
 	for _, a := range args {
 		switch a {
-		case "--help", "-h":
-			fmt.Print(styleFor(os.Stdout).help(cli.RemoteCommandHelp[flag]))
-			return textReport, 0
 		case "--json", "--borders", "--no-borders":
 			if given != "" && given != a {
 				return textReport, usage(t, cli.UsageError{Flag: flag + " " + given, Word: a})

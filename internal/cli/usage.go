@@ -135,6 +135,29 @@ func FlagUsage(flag, sub, address string) []string {
 	return out
 }
 
+// HelpAsked reports whether args, a flag and the words after it, ask for the flag's help
+// (RemoteCommandHelp): --help or -h right after the flag, or after any of its later words
+// when they are all devopsy's own, up to a --. A flag that hands its later words to another
+// program (Flag.Passes: --shell's command) takes it right after itself only: further on, it is
+// that program's.
+func HelpAsked(args []string) bool {
+	if len(args) < 2 {
+		return false
+	}
+	if _, ok := RemoteCommandHelp[args[0]]; !ok {
+		return false
+	}
+	words := args[1:]
+	// Past --, every word is another program's.
+	if i := slices.Index(words, "--"); i >= 0 {
+		words = words[:i]
+	}
+	if slices.ContainsFunc(flagsWhere(func(Scope) bool { return true }), func(f Flag) bool { return f.Name == args[0] && f.Passes }) {
+		words = words[:1]
+	}
+	return slices.ContainsFunc(words, func(w string) bool { return w == "--help" || w == "-h" })
+}
+
 // keepForms are the forms ok keeps, or all of them when it keeps none: a usage is never
 // empty for a filter that fits no form.
 func keepForms(forms []usageForm, ok func(usageForm) bool) []usageForm {

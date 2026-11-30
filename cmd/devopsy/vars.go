@@ -27,16 +27,13 @@ import (
 // .env on that server. Values
 // never travel in arguments: set sends them on SSH's stdin, and they come
 // from lookup (the caller's environment, plus the project's .env for project
-// targets), a prompt (hidden unless --show), or stdin. --help and --show can
-// go anywhere after --vars: names never start with "-".
+// targets), a prompt (hidden unless --show), or stdin. --show can go anywhere
+// after --vars, as --help can (cli.HelpAsked): names never start with "-".
 func runVars(t *remote.Target, flag string, args []string, lookup func(string) (string, bool), color bool) int {
 	show := false
 	var words []string
 	for _, a := range args {
 		switch a {
-		case "--help", "-h":
-			fmt.Print(styleFor(os.Stdout).help(cli.RemoteCommandHelp[flag]))
-			return 0
 		case "--show":
 			show = true
 		default:

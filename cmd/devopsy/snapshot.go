@@ -1625,9 +1625,6 @@ func runSnapshots(t *remote.Target, projectName string, args []string, color boo
 		case "--accept-image":
 			// Its value is runRestore's.
 			i++
-		case "--help", "-h":
-			fmt.Print(styleFor(os.Stdout).help(cli.RemoteCommandHelp["--snapshots"]))
-			return 0
 		case "--yes", "-y":
 			yes = true
 		case "--borders", "--no-borders":

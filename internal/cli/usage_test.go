@@ -98,3 +98,26 @@ func TestWordsError(t *testing.T) {
 		}
 	}
 }
+
+// A flag with help takes --help right after it, or after its later words up to a --; a flag
+// that hands its words on (--shell) only right after it; one with no help never.
+func TestHelpAsked(t *testing.T) {
+	t.Parallel()
+	for args, want := range map[string]bool{
+		"--vars --help":            true,
+		"--vars set A -h":          true,
+		"--snapshots restore 1 -h": true,
+		"--vars":                   false,
+		"--vars set A":             false,
+		"--vars -- --help":         false,
+		"--shell --help":           true,
+		"--shell app --help":       false,
+		"--shell -- ls --help":     false,
+		"--completion --help":      false,
+		"--capability x --help":    false,
+	} {
+		if got := HelpAsked(strings.Fields(args)); got != want {
+			t.Errorf("%s: %v, want %v", args, got, want)
+		}
+	}
+}

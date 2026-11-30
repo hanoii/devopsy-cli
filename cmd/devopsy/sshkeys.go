@@ -135,9 +135,6 @@ func runSSHKeys(t *remote.Target, args []string, color bool) int {
 	var words []string
 	for i := 0; i < len(args); i++ {
 		switch a := args[i]; a {
-		case "--help", "-h":
-			fmt.Print(styleFor(os.Stdout).help(cli.RemoteCommandHelp["--ssh-keys"]))
-			return 0
 		case "--restricted":
 			restricted = true
 		case "--for":
@@ -326,9 +323,6 @@ func runSSHKeysGenerate(t *remote.Target, args []string, color bool) int {
 	}
 	for i := 0; i < len(args); i++ {
 		switch a := args[i]; a {
-		case "--help", "-h":
-			fmt.Print(styleFor(os.Stdout).help(cli.RemoteCommandHelp["--ssh-keys-generate"]))
-			return 0
 		case "--out":
 			if i+1 >= len(args) {
 				return usage(t, cli.UsageError{Flag: "--ssh-keys-generate --out", Needs: "<file>"})
