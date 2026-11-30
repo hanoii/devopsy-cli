@@ -2115,7 +2115,7 @@ exit 0
 	write(t, filepath.Join(base, images.HistoryFile), "1\tdb\tran\tmariadb:11.8\tI1\tmariadb@I1\t11.8\t11.8\n")
 	out, err := release("2", "DB=mariadb:11.4", "IMG=I0")
 	var exit *exec.ExitError
-	if !errors.As(err, &exit) || exit.ExitCode() != 1 || current() != "releases/1/code" || !strings.Contains(out, "db: devopsy.data.version=11.4 is lower than its data's version, 11.8") || !strings.Contains(out, "release 2 not made current") || !strings.Contains(out, "devopsy @"+HintAddress(tg)+" --release --accept-image db") || strings.Contains(out, "pulling") {
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 || current() != "releases/1/code" || !strings.Contains(out, "db: devopsy.data.version=11.4 is lower than its data's version, 11.8") || !strings.Contains(out, "release 2 not made current") || !strings.Contains(out, "devopsy @"+HintAddress(tg)+" --release --accept-image db") || strings.Contains(out, "pulling") || strings.Count(out, "devopsy: error: ") != 1 {
 		t.Fatalf("refused release 2 (%v), current %q:\n%s", err, current(), out)
 	}
 	if fakeImage(root, "mariadb:11.4") != "" {
@@ -2355,7 +2355,7 @@ exit 0
 
 	// Release 4 gets SIGTERM while it builds, after pulling mariadb:11.
 	out4, code := interrupt(command("4", "FAKE_HANG=1"), func() {})
-	if code != 130 || !strings.Contains(out4, "the images' fetch was interrupted") || !strings.Contains(out4, "release 4 not made current") {
+	if code != 130 || !strings.Contains(out4, "the images' fetch was interrupted") || !strings.Contains(out4, "release 4 not made current") || strings.Count(out4, "devopsy: error: ") != 1 {
 		t.Fatalf("interrupted release 4 (exit %d):\n%s", code, out4)
 	}
 	if !exists("releases/4/"+FailedFile) || exists("releases/4/"+FetchingFile) {

@@ -527,7 +527,7 @@ func (a *activation) fetch() string {
   image_unlock
   return "$fr"
 }
-fetch_sig=
+fetch_sig= fi_failed=
 trap 'fetch_sig=1' INT TERM HUP
 trap '' PIPE
 `
@@ -546,7 +546,12 @@ fetch_release "$rel" || fr=$?
 # SIGPIPE, so nothing died sooner.
 [ "$fr" -ne 0 ] || devopsy --say info "the images of $id are ready" || not_live 1
 rm -f "$rel/` + FetchingFile + `"
-[ "$fr" -eq 0 ] || not_live "$fr" "its images' fetch"
+# Each failure of the fetch's chain said its own error (img check, the
+# images' judge, a lock given up, an interrupt) but compose's (fi_failed).
+if [ "$fr" -ne 0 ]; then
+  [ -z "${fi_failed:-}" ] || [ -n "$fetch_sig" ] || not_live "$fr" "its images' fetch"
+  not_live "$fr" ` + NotLiveSaid + `
+fi
 out="$rel/` + ServerLogFile + `"
 # Made before the switch: a full disk or a bad mode fails here, the
 # release not live, rather than at the log's first write after it.

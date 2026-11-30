@@ -1417,7 +1417,9 @@ func fetchImages(projectName string) string {
     fi
     fi_env=` + images.FetchComposeEnv + `
   fi
-  (cd "$1/` + CodeDir + `" && export "$fi_env=1" && with_tty "$fi_cmd") || return
+  # Compose's failure says only compose's lines: fi_failed tells the caller to say the
+  # error (not on a signal, which says its own).
+  (cd "$1/` + CodeDir + `" && export "$fi_env=1" && with_tty "$fi_cmd") || { fi_s=$?; [ -n "${fetch_sig:-}" ] || fi_failed=1; return "$fi_s"; }
   ` + sayTook("fi_t", `"images fetched"`) + `}
 `
 }
