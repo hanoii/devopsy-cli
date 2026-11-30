@@ -1456,10 +1456,17 @@ const (
 	NotLiveTold = "told"
 )
 
-// RollbackNotLive is not_live for a rollback: the release it would restore stays as it was.
-// It is the error, the restored release's steps (--release-steps) saying none when one fails.
+// RollbackNotLive is not_live for a rollback, in NotLive's modes: the release it would
+// restore stays as it was. Its error is the default, naming what failed when given (the
+// restored release's steps, --release-steps, say none when one fails); "said" when what
+// failed said its own, the outcome then info; "told", nothing.
 const RollbackNotLive = `not_live() {
-  devopsy --say error "nothing changed: current is still ${prev#releases/}"
+  case ${2:-} in
+    ` + NotLiveSaid + `) devopsy --say info "nothing changed: current is still ${prev#releases/}" ;;
+    ` + NotLiveTold + `) ;;
+    '') devopsy --say error "nothing changed: current is still ${prev#releases/}" ;;
+    *) devopsy --say error "nothing changed: current is still ${prev#releases/}" "$2 failed ($1)" ;;
+  esac
   exit "$1"
 }
 `

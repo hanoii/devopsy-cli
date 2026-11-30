@@ -2382,7 +2382,7 @@ exit 0
 			t.Errorf("the rollback marked release 1 as fetching")
 		}
 	})
-	if code != 130 || !strings.Contains(outR, "rolling back to 1") || !strings.Contains(outR, "the images' fetch was interrupted") || !strings.Contains(outR, "nothing changed: current is still 3") {
+	if code != 130 || !strings.Contains(outR, "rolling back to 1") || !strings.Contains(outR, "the images' fetch was interrupted") || !strings.Contains(outR, "nothing changed: current is still 3") || strings.Count(outR, "devopsy: error: ") != 1 {
 		t.Fatalf("interrupted rollback (exit %d):\n%s", code, outR)
 	}
 	if l, _ := os.Readlink(filepath.Join(base, "current")); l != "releases/3/code" {

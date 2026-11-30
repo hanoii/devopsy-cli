@@ -77,7 +77,7 @@ A release uploads the project as a new directory, then one activation session sw
 - `firstDown` is `down --remove-orphans` with volumes and `mnt` kept, never a stop: `restart: always` would bring a container back with its bind mounts through the gone `current` made again as root's.
 - When Docker does not answer after a failed run step (`timeout 5 docker version`) the script exits leaving `ActivatingFile`, the release cut off past its switch, never going back, and the step's exit code is no test, since a project's own timeout or the OOM killer give 143 and 137 with Docker fine: a restart without Docker puts current back on the failed release's images with no mark saying so.
 - A failure before the switch changes nothing live (`not_live`, `NotLive`, `RollbackNotLive`): the release is marked failed and no directory is removed, since removing a failed first release's directory takes a second release uploaded behind it.
-- `not_live` says the error unless its caller passes `said` (what failed said its own error, the outcome then info) or `told` (the operator's devopsy says the outcome), and names what failed when given (a step, which says no error of devopsy's): a call site that passes nothing fails loud.
+- `not_live`, a release's and a rollback's (`RollbackNotLive`), says the error unless its caller passes `said` (what failed said its own error, the outcome then info) or `told` (the operator's devopsy says the outcome), and names what failed when given (a step, or compose in the fetch, `fi_failed`, which say no error of devopsy's): a call site that passes nothing fails loud.
 - No prompts in an activation: what is missing is listed with its `--vars set` line.
 
 ## On disk
