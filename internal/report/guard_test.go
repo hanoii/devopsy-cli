@@ -26,7 +26,7 @@ func TestNothingSaysAround(t *testing.T) {
 	said := regexp.MustCompile(`(^|[^\\a-z])["` + "`" + `]devopsy: |\\"devopsy: |Fprint(f|ln)?\((os\.Stderr|errOut)\b|["` + "`" + `']\$ |\\"\$ |\bW[0-9]{4}\b|W%0?4d|to the server's admin`)
 	allowed := []struct{ file, line string }{
 		// Usage, devopsy's help: printed as it is.
-		{"internal/cli/cli.go", "`devopsy: docker compose for projects"},
+		{"internal/cli/help.go", "`devopsy: docker compose for projects"},
 	}
 	for _, f := range sources.Go(t, false) {
 		if strings.HasPrefix(f.Path, "internal/report/") {
