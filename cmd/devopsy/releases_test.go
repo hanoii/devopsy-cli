@@ -1,7 +1,9 @@
 package main
 
 import (
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/hanoii/devopsy-cli/internal/remote"
@@ -35,5 +37,25 @@ func TestChooseFailed(t *testing.T) {
 	// What failed leaves is said: the incomplete ones newer than current.
 	if kept := keptNewer(rs); !slices.Equal(kept, []string{"6"}) {
 		t.Errorf("kept: %v", kept)
+	}
+}
+
+// A rollback with no release before the current one, right after a rollback, says the newer
+// release is the one rolled back, which no rollback goes to again, and offers the release that
+// goes forward.
+func TestRollbackAfterARollback(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	write(t, filepath.Join(s.dot, "config.yaml"), strings.Replace(readString(filepath.Join(s.dot, "config.yaml")), "  release: deploy\n", "  release: deploy\n  rollback: deploy\n", 1), 0o644)
+	s.releaseProd(nil)
+	s.releaseProd(nil)
+	newer := strings.TrimPrefix(s.current("prod"), "releases/")
+	if out, code := s.run(nil, "@prod", "--rollback"); code != 0 {
+		t.Fatalf("rollback (%d):\n%s", code, out)
+	}
+	out, code := s.run(nil, "@prod", "--rollback")
+	if code == 0 || !strings.Contains(out, "devopsy: error: no release before the current one\ndevopsy: | "+newer+", the newer one, was rolled back, and a rollback never goes to it again\n") ||
+		!strings.Contains(out, "devopsy: | to go forward, release again:\ndevopsy: | $ devopsy @prod --release\n") {
+		t.Errorf("a second rollback (%d):\n%s", code, out)
 	}
 }

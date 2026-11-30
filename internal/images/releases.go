@@ -100,6 +100,20 @@ func RollbackTarget(base string) string {
 	return ""
 }
 
+// RolledBackAbove is the newest release newer than base's current one that a rollback left,
+// "" for none: what a rollback with no release to go to names, the newer one being there.
+func RolledBackAbove(base string) string {
+	for _, r := range releases(base) {
+		if r.current {
+			return ""
+		}
+		if r.rolledBack {
+			return r.id
+		}
+	}
+	return ""
+}
+
 // RemoveReleases removes releases by id, each with its images (Remove),
 // then its directory. Every id is checked first: one gone, or the
 // current one, refuses them all; with goneOK, one gone meanwhile (taken
