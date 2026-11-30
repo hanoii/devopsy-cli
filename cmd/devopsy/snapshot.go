@@ -731,7 +731,7 @@ func snapshotStopped(cwd string, p snapshotPaths, id, rel, next string) int {
 	if err != nil {
 		undo()
 		if ctx.Err() != nil {
-			return fail("interrupted: no snapshot taken, the services started again")
+			return failErr(fmt.Errorf("%w: no snapshot taken, the services started again", errInterrupted))
 		}
 		return failErr(fmt.Errorf("%w: no snapshot taken", err))
 	}

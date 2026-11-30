@@ -2148,13 +2148,51 @@ func TestImportInterruptedIsNotCalledKilled(t *testing.T) {
 	}
 	_ = s.wait(cmd, errs, "an import interrupted in its util image's update")
 	out := errs.String()
-	if !strings.Contains(out, "devopsy: error: interrupted") {
-		t.Fatalf("the import was not interrupted where this test means it (%d):\n%s", cmd.ProcessState.ExitCode(), out)
+	if !strings.Contains(out, "devopsy: error: interrupted") || cmd.ProcessState.ExitCode() != 130 {
+		t.Fatalf("the import was not interrupted where this test means it, or did not exit 130 (%d):\n%s", cmd.ProcessState.ExitCode(), out)
 	}
 	if strings.Contains(out, "was killed") {
 		t.Errorf("an import that ended on its own, saying it was interrupted, is said to have been killed (%d):\n%s", cmd.ProcessState.ExitCode(), out)
 	}
 	if s.mark() != nil || fileExists(s.imported) {
 		t.Errorf("the interrupted import left a mark %+v or imported", s.mark())
+	}
+}
+
+// An import's tar check cancelled (the session gone while the server's devopsy reads the spool)
+// is an interrupt as every other: errInterrupted in its error's chain, which failErr exits 130
+// for, in the words "interrupted: nothing imported".
+func TestImportTarCheckCancelledIsAnInterrupt(t *testing.T) {
+	t.Parallel()
+	spool := filepath.Join(t.TempDir(), "spool")
+	write(t, spool, string(tarOf(t, map[string]string{"storage/file.txt": "imported\n"})), 0o600)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := checkImportTar(ctx, cli.SyncService{Name: "app"}, nil, t.TempDir(), spool)
+	if !errors.Is(err, errInterrupted) {
+		t.Fatalf("a cancelled tar check is no interrupt: %v", err)
+	}
+	if got, want := err.Error(), "interrupted: nothing imported"; got != want {
+		t.Errorf("a cancelled tar check says %q, want %q", got, want)
+	}
+}
+
+// An import interrupted before its first write (its signal come while it stops what the
+// import stops) imports nothing, starts them again, says "interrupted: nothing imported" and
+// exits 130, as every interrupt does. Without a target: on one, the session's answer comes
+// before (awaitByte).
+func TestImportInterruptedBeforeItsFirstWrite(t *testing.T) {
+	t.Parallel()
+	s := newImportSetup(t)
+	stop := filepath.Join(s.tmp, "stop")
+	cmd, errs := s.start([]string{"FAKE_STOP_WAIT=" + stop, "FAKE_APP=mnt+import"}, tarOf(t, map[string]string{"storage/file.txt": "imported\n"}), "--import", "app", "--yes")
+	waitFile(t, stop, "the import's stop", startWait, errs.String)
+	_ = cmd.Process.Signal(syscall.SIGINT)
+	// The signal's delivery is asynchronous, and nothing shows it but what follows the stop.
+	time.Sleep(300 * time.Millisecond)
+	write(t, stop+".go", "", 0o644)
+	_ = s.wait(cmd, errs, "an import interrupted before its first write")
+	if code := cmd.ProcessState.ExitCode(); code != 130 || !strings.Contains(errs.String(), "devopsy: error: interrupted: nothing imported\n") || fileExists(filepath.Join(s.dot, "mnt", "storage", "file.txt")) {
+		t.Errorf("an import interrupted before its first write (%d):\n%s", code, errs)
 	}
 }

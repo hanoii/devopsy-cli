@@ -164,7 +164,7 @@ func runSyncPush(cwd string, args []string) int {
 	if ctx.Err() != nil {
 		// Cancelled during the check: nothing stopped, nothing copied.
 		_ = os.Remove(checked)
-		return finish(fail("interrupted: nothing copied"), false)
+		return finish(failErr(fmt.Errorf("%w: nothing copied", errInterrupted)), false)
 	}
 	stopped, err := stopServices(cwd, set)
 	if err != nil {
@@ -199,7 +199,7 @@ func runSyncPush(cwd string, args []string) int {
 		if code == 0 && len(dirs)+len(vols) > 0 {
 			if ctx.Err() != nil {
 				// Before the rsync's claim: none of its files written.
-				code = fail("interrupted: the files not copied")
+				code = failErr(fmt.Errorf("%w: the files not copied", errInterrupted))
 				return
 			}
 			if err := syncRsync(ctx, from, project, childOwners(child), childShares(child), childUIDs, last); err != nil {
@@ -213,7 +213,7 @@ func runSyncPush(cwd string, args []string) int {
 				break
 			}
 			if ctx.Err() != nil {
-				code = fail("interrupted: " + name + " not " + verb)
+				code = failErr(fmt.Errorf("%w: %s not %s", errInterrupted, name, verb))
 				break
 			}
 			if err := do(i, name); err != nil {

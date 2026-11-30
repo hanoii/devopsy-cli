@@ -138,7 +138,7 @@ func runExport(cwd string, args []string) int {
 	if ctx.Err() != nil {
 		// Cancelled before anything stops (during the check, say).
 		_ = os.Remove(checked)
-		return fail("export " + name + ": interrupted: nothing exported")
+		return failErr(fmt.Errorf("export %s: %w: nothing exported", name, errInterrupted))
 	}
 	timer := report.Default().Timer()
 	stopped, restore, err := stopSet(cwd, set, onTarget)

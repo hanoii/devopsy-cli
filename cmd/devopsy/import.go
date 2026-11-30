@@ -312,7 +312,7 @@ func readSpool(ctx context.Context, in <-chan chunk, f *os.File, end string, qui
 	select {
 	case c = <-done:
 	case <-ctx.Done():
-		return nil, errors.New("interrupted while reading stdin: nothing imported")
+		return nil, fmt.Errorf("%w while reading stdin: nothing imported", errInterrupted)
 	}
 	if c.err != nil {
 		return nil, fmt.Errorf("%w: nothing imported", c.err)
