@@ -304,14 +304,23 @@ type Said struct {
 	Err   error
 }
 
-func (e *Said) Error() string {
-	if e.Err != nil {
-		return e.Err.Error()
-	}
-	return strings.TrimSpace(e.Lines)
-}
+func (e *Said) Error() string { return strings.TrimSpace(e.Lines) }
 
 func (e *Said) Unwrap() error { return e.Err }
+
+// OneLine is err's words on one line, for a record or a status line: a Said's first line
+// with no prefix (its code first, when it has one), any other error's text with its spaces
+// joined.
+func OneLine(err error) string {
+	if s, ok := SaidIn(err); ok {
+		first, _, _ := strings.Cut(strings.TrimSpace(s.Lines), "\n")
+		for _, lv := range []Level{ErrorLevel, WarnLevel, InfoLevel} {
+			first = strings.TrimPrefix(first, Head(lv))
+		}
+		return first
+	}
+	return strings.Join(strings.Fields(err.Error()), " ")
+}
 
 // SaidIn is the Said in err's chain, if there is one.
 func SaidIn(err error) (*Said, bool) {

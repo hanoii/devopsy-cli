@@ -384,7 +384,7 @@ func runImages(args []string, color bool) int {
 		rm := s.Removal()
 		for _, r := range rest {
 			if err := rm.Remove(r); err != nil {
-				report.Error("the images of " + filepath.Base(r) + " could not all be removed (" + err.Error() + "): the release stays for the next removal")
+				s.SayRemoveFailed(filepath.Base(r), err)
 				code = 1
 			}
 		}

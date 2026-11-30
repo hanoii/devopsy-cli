@@ -671,7 +671,7 @@ func snapshotStopped(cwd string, p snapshotPaths, id, rel, next string) int {
 		// to the tars from the data, stopped already, never failing every
 		// take there.
 		if err = snapshotCloneData(ctx, cwd, p, d, id); err != nil && ctx.Err() == nil {
-			report.Warn(err.Error() + ": writing the tars instead, the services stopped")
+			report.Default().Sayf(report.WarnLevel, "%v: writing the tars instead, the services stopped", err)
 			_ = snapshotRemoveClone(context.Background(), cwd, p, id)
 			how = "none"
 			err = dataTars(ctx, cwd, d, tmp, id)

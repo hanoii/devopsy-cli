@@ -1575,7 +1575,7 @@ func syncClone(ctx context.Context, env, base, id string, src dataSet) (string, 
 	dir := filepath.Join(base, remote.SyncClonePrefix+id)
 	if err := cloneData(ctx, cloneContainer(env, id).with("-clone"), dir, src); err != nil {
 		if ctx.Err() == nil {
-			report.Warn(err.Error() + ": copying from the stopped data instead")
+			report.Default().Sayf(report.WarnLevel, "%v: copying from the stopped data instead", err)
 		}
 		if rerr := removeClone(context.Background(), cloneContainer(env, id).with("-unclone"), base, filepath.Base(dir)); rerr != nil {
 			report.Warn("removing the sync's clone: " + rerr.Error())

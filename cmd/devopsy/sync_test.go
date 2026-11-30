@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,6 +26,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/remote"
+	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/testfile"
 	"github.com/hanoii/devopsy-cli/internal/uids"
 	"github.com/hanoii/devopsy-cli/internal/vocab"
@@ -5550,5 +5552,32 @@ func TestSyncCutImportEndsHookLeftovers(t *testing.T) {
 			t.Fatalf("%s after the cut: the hook's leftover %d running: %v; spools left: %v\n%s", time.Since(cut).Round(time.Second), pid, alive(), spools(), out())
 		}
 		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// A sync's clone whose directory the door refused (cloneDirReady's report.Said) says the door's
+// lines first, as the door said them, a code for the admin among them, before its own warning
+// (report.Logger.Sayf), as the snapshot take's fallback does.
+//
+// Not parallel: it sets PATH and report's default logger.
+func TestSyncCloneSaysTheDoorsLines(t *testing.T) {
+	if syscall.Access(dockerSocket, 2) == nil {
+		t.Skip("this machine's Docker socket is writable: every user here reaches Docker")
+	}
+	bin, base := t.TempDir(), t.TempDir()
+	lines := "devopsy: error: W0014: the server's settings for project users do not read\ndevopsy: | report W0014 to the server's admin\n"
+	write(t, filepath.Join(bin, "said"), lines, 0o644)
+	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\ncat "+filepath.Join(bin, "said")+" >&2\nexit 2\n", 0o755)
+	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	t.Setenv("DOCKER_HOST", "")
+	old := report.Default()
+	defer report.SetDefault(old)
+	var said strings.Builder
+	report.SetDefault(report.New(&said, false, 0))
+	if _, ok := syncClone(context.Background(), "shop-dev", base, "1", dataSet{mnt: filepath.Join(base, "mnt"), entries: []string{"db"}}); ok {
+		t.Fatal("a clone the door refused cloned")
+	}
+	if !strings.HasPrefix(said.String(), lines) {
+		t.Errorf("the door's refusal of the clone, said:\n%s", said.String())
 	}
 }

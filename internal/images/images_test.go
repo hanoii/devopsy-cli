@@ -1527,3 +1527,55 @@ func TestImagesPassTheDoorsLinesOn(t *testing.T) {
 		t.Errorf("containers %v, said:\n%s", cs, out.String())
 	}
 }
+
+// refusingPulls is a Docker whose pulls fail with err: a project user's docker the door,
+// refusing in devopsy's own lines.
+type refusingPulls struct {
+	*fakeDocker
+	err error
+}
+
+func (d refusingPulls) Pull(string) error { return d.err }
+
+// An error docker gave in devopsy's own lines (report.Said: a project user's docker the door, its
+// code for the admin) is never folded into a line of the images' own, every line saying an
+// error in its words (Set.words, Set.say): a name docker refused to remove (leftAdd), a held
+// image gone whose pull by digest is refused (holdOn's detail); --status' line of a listing
+// the door refused holds its first line alone (report.OneLine).
+func TestImagesNeverFoldTheDoorsLines(t *testing.T) {
+	t.Parallel()
+	lines := "devopsy: error: W0014: the server's settings for project users do not read\ndevopsy: | report W0014 to the server's admin"
+	said := &report.Said{Lines: lines}
+	// folded says whether a line of text holds devopsy's prefix past its start: one of
+	// devopsy's lines inside another.
+	folded := func(text string) bool {
+		for _, l := range strings.Split(text, "\n") {
+			if strings.Contains(strings.TrimPrefix(l, report.Prefix), report.Prefix) {
+				return true
+			}
+		}
+		return false
+	}
+
+	var out bytes.Buffer
+	s := &Set{Docker: newFake(), Name: "shop-prod", Out: &out, Left: filepath.Join(t.TempDir(), "left")}
+	s.leftAdd("mariadb:11", "sha256:1", "1", said)
+	if !strings.HasPrefix(out.String(), lines+"\n") || folded(out.String()) {
+		t.Errorf("a name docker refused to remove, said:\n%s", out.String())
+	}
+
+	out.Reset()
+	s = &Set{Docker: refusingPulls{newFake(), said}, Name: "shop-prod", Out: &out}
+	if _, _, err := s.holdOn(entry{Service: "db", Ref: "mariadb:11"}, hold{}, entry{Service: "db", Kind: KindPulled, Digest: "mariadb@sha256:abc"}, "", nil); err == nil {
+		t.Fatalf("a held image gone whose pull is refused was held, said:\n%s", out.String())
+	}
+	if !strings.HasPrefix(out.String(), lines+"\n") || folded(out.String()) {
+		t.Errorf("a held image gone whose pull is refused, said:\n%s", out.String())
+	}
+
+	for _, l := range StatusLines(&fakeDocker{containersErr: said}, "shop-prod", t.TempDir()) {
+		if strings.Contains(l.Text, report.Prefix) {
+			t.Errorf("--status' line of a listing the door refused holds the door's lines: %q", l.Text)
+		}
+	}
+}

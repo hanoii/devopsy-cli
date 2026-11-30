@@ -541,6 +541,6 @@ func sayDoorRefusal(err error) bool {
 	if !ok {
 		return false
 	}
-	_, _ = errOut.Write([]byte(said.Lines))
+	report.Default().PassOn(said.Lines)
 	return true
 }

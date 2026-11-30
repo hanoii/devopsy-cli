@@ -1,8 +1,10 @@
 package report
 
 import (
+	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 )
 
@@ -86,6 +88,29 @@ func (l *Logger) Say(lv Level, msg string, details []string, remedies ...Remedy)
 // so a code's first line stays the first.
 func (l *Logger) PassOn(lines string) {
 	l.write(strings.Split(strings.TrimSuffix(lines, "\n"), "\n"))
+}
+
+// Words is err as a message says it: its text, or, for an error carrying devopsy's own lines
+// (Said), those lines passed on first as they were said (PassOn) and the words "as said above":
+// folded into a message, a code's first line would no longer be the first.
+func (l *Logger) Words(err error) string {
+	if s, ok := SaidIn(err); ok {
+		l.PassOn(s.Lines)
+		return "as said above"
+	}
+	return err.Error()
+}
+
+// Sayf says, at lv, the message format makes of args, as fmt.Sprintf does, each error among
+// them in its words (Words).
+func (l *Logger) Sayf(lv Level, format string, args ...any) {
+	args = slices.Clone(args)
+	for i, a := range args {
+		if err, ok := a.(error); ok {
+			args[i] = l.Words(err)
+		}
+	}
+	l.Say(lv, fmt.Sprintf(format, args...), nil)
 }
 
 // write writes lines in one write, each masked, teed and painted.

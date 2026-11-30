@@ -1335,7 +1335,7 @@ image_lock() {
     il_busy="Docker is not answering"
     # A project user's docker is the door: its refusal, in devopsy's own lines, as it said it.
     case $il_said in
-      "` + report.Prefix + `"*) il_busy="the door refused" ; [ "${3:-}" = now ] || printf '%s\n' "$il_said" >&2 ;;
+      "` + report.Prefix + `"*) il_busy="the door refused" ; printf '%s\n' "$il_said" >&2 ;;
       *) [ "${3:-}" = now ] || devopsy --say warning "$il_busy" ;;
     esac
     exec 8>&-
