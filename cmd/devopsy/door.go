@@ -1132,11 +1132,23 @@ func (s *doorSide) begin(users doorUsers, args []string) int {
 	users.bound = s.bound
 	var err error
 	if s.projectID, err = users.atStart(s.policy.Project); err != nil {
-		code := doorRefusedOn(s.logger(), doorRefusal(s.handedOver), fmt.Errorf("refused: %w", err))
-		if ended := waitEnded(""); len(args) > 0 && args[0] == "judge" && errors.As(err, &ended) {
-			return doorForNow
+		var unread *remote.DoorUnread
+		var ended waitEnded
+		switch {
+		case errors.As(err, &unread):
+			return refuseSettings(s.logger(), s.policy.User, doorRefusal(s.handedOver), err)
+		case errors.As(err, &ended):
+			// Its words name the list, never where the deploy user keeps it.
+			code := doorRefusedOn(s.logger(), doorRefusal(s.handedOver), fmt.Errorf("refused: %w", err))
+			if len(args) > 0 && args[0] == "judge" {
+				return doorForNow
+			}
+			return code
 		}
-		return code
+		// What failed is the deploy user's files, its paths in the refusals' log alone.
+		doorRecord(fmt.Sprintf("refused: the live users' list: %v", err))
+		s.logger().Error("refused: the door could not update its list of the server's project users, which the server's admin finds in its refusals' log")
+		return 2
 	}
 	s.liveUsers = door.LiveUsersOf(users.dir)
 	s.gens = generations{doorDir: users.dir, bound: s.bound}
@@ -1921,6 +1933,12 @@ func (s *doorSide) judge(config string, file map[string]any, profiles, dir strin
 	}
 	c, code := s.startChecks(config, file, profiles, dir, []string{"up"}, ask)
 	c.release()
+	// A refusal with under a second of the judge's time left is that time spent, whatever step
+	// it stopped at: of the moment, never the file's.
+	if code == 2 && s.bound != nil && s.bound.within(0) < time.Second {
+		s.logger().Error("refused for now: this server's check of what would start ran out of its time, spent waiting for other work on the server: try again")
+		return doorForNow
+	}
 	return code
 }
 

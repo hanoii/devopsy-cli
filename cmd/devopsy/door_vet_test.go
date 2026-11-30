@@ -448,3 +448,44 @@ func TestDoorJudgeStartsNothing(t *testing.T) {
 		t.Errorf("a start whose vet failed: exit %d", code)
 	}
 }
+
+// A judge refused with under a second of its shared bound left is that time spent, of the
+// moment (doorForNow), whatever step it stopped at, never a refusal of the file; with time
+// left, the same refusal is the file's.
+func TestDoorJudgeSpentIsForNow(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	file := map[string]any{"name": "shop-prod", "services": map[string]any{}}
+	for _, c := range []struct {
+		bound *sharedBound
+		code  int
+	}{{newSharedBound(-time.Second), doorForNow}, {nil, 2}} {
+		var said bytes.Buffer
+		side := &doorSide{policy: door.Policy{Project: "shop", User: "devopsy-shop", Tree: dir}, log: report.New(&said, false, 0), bound: c.bound}
+		if code := side.judge("", file, "", filepath.Join(dir, "nowhere"), false); code != c.code {
+			t.Errorf("bound %v: exit %d, want %d, said:\n%s", c.bound != nil, code, c.code, said.String())
+		}
+	}
+}
+
+// A request whose start fails on the live users' list says nothing of where the deploy user
+// keeps it: the door's settings that do not read by their code (W0014), any other failure in
+// words with no path, the path in the refusals' log alone.
+func TestDoorBeginSaysNoPath(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for _, c := range []struct {
+		err  error
+		want string
+	}{
+		{&remote.DoorUnread{Err: errors.New(dir + "/users/devopsy-shop.yaml: unknown key")}, report.DoorConfigUnread.Msg()},
+		{errors.New("open " + dir + "/live-users.tmp: permission denied"), "refused: the door could not update its list"},
+	} {
+		var said bytes.Buffer
+		users := doorUsers{dir: dir, read: func() (*remote.Door, error) { return nil, c.err }, log: report.New(io.Discard, false, 0)}
+		side := &doorSide{policy: door.Policy{Project: "shop", User: "devopsy-shop"}, log: report.New(&said, false, 0)}
+		if code := side.begin(users, []string{"compose"}); code == 0 || !strings.Contains(said.String(), c.want) || strings.Contains(said.String(), dir) {
+			t.Errorf("%v: exit %d, said:\n%s", c.err, code, said.String())
+		}
+	}
+}
