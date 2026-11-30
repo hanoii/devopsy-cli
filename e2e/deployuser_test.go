@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/setup"
 )
@@ -66,3 +67,17 @@ func TestDeployUserRefusesAnotherLogin(t *testing.T) {
 		t.Errorf("the deploy user (%d): %s", code, out)
 	}
 }
+
+// A project user is told by its uid's name in the passwd file (currentLogin), never by $USER: a
+// docker member whose uid the passwd file does not list, naming a project user in $USER, is
+// refused W0009 as any other login once the server records its deploy user.
+func TestDeployUserTellsAProjectUserByItsUID(t *testing.T) {
+	name := doorServer(t)
+	pu := doorUser(t, "byuid")
+	recordDeployUser(t, name, "devopsy")
+	out, code := execIn(t, []string{"-u", "61042:docker", "-e", "USER=" + pu, "-e", "HOME=/tmp", "-e", "DEVOPSY_HOME=/tmp", "-w", "/", name}, "devopsy --release-settings 2>&1")
+	if code != remote.SettingsRefusedExit || !saysWords(out, "error: "+report.NotDeployUser.Msg()) {
+		t.Errorf("a login of an unlisted uid naming the project user %s in $USER passed the deploy user's check (%d):\n%s", pu, code, out)
+	}
+}
+
