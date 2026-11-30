@@ -5384,3 +5384,32 @@ func TestSyncLandingHeldIsNoLockGiveUp(t *testing.T) {
 		t.Errorf("a sync that copied the data and marked the child exits %d, the code the docs give for nothing changed:\n%s", code, out)
 	}
 }
+
+// An address typed as --from's value follows the rule of one typed first (typedTarget): one that
+// is none by its grammar, an empty one included (a script's --from @$PARENT with the variable
+// unset), is a usage error before any session, for a sync, a reset and a release that syncs.
+func TestFromAddressGrammarIsUsage(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev's release (%d):\n%s", code, out)
+	}
+	for _, args := range [][]string{
+		{"@dev", "--sync", "--from", "PROD", "--yes"},
+		{"@dev", "--sync", "--from", "@a/b/c", "--yes"},
+		{"@dev", "--sync", "--from", "@", "--yes"},
+		{"@dev", "--reset", "--from", "@PROD", "--yes"},
+		{"@dev", "--release-sync", "--from", "PROD", "--yes"},
+		{"@dev", "--release-sync", "--from", "@", "--yes"},
+	} {
+		os.Remove(s.sshLog)
+		out, code := s.run(nil, args...)
+		if code != cli.UsageCode {
+			t.Errorf("%v: exit %d, want %d:\n%s", args, code, cli.UsageCode, out)
+		}
+		if fileExists(s.sshLog) {
+			t.Errorf("%v opened a session before its usage error", args)
+		}
+	}
+}

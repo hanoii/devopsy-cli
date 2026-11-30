@@ -80,7 +80,7 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 	case len(args) > 1 && strings.HasSuffix(addr, ":"):
 		return failErr(&cli.ExitError{Code: cli.UsageCode, Err: &report.Failure{Msg: args[1] + " needs an environment", Remedies: []report.Remedy{report.Fix("", "devopsy @"+addr+"<environment> "+args[1])}}})
 	}
-	t, err := load(projectDir, addr, projectEnv)
+	t, err := typedTarget(load, projectDir, args[0], projectEnv)
 	var server []report.Remedy
 	if err != nil && !help && len(args) > 1 {
 		// Maybe a server named alone, for a command that needs an
@@ -101,10 +101,10 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 		if printFlagHelp(args[1:], true) {
 			return 0
 		}
-		// An address that is none by its grammar, or a server named alone where an environment
-		// is needed (an address missing, as @<server>: is): what failed decides, never whether
-		// the address reads as a server (a project with no project: stays config).
-		if errors.As(err, new(*remote.AddressError)) || len(server) > 0 && errors.As(err, new(*remote.NoEnvironmentError)) {
+		// A server named alone where an environment is needed (an address missing, as
+		// @<server>: is): what failed decides, never whether the address reads as a server (a
+		// project with no project: stays config). One none by its grammar is typedTarget's.
+		if len(server) > 0 && errors.As(err, new(*remote.NoEnvironmentError)) {
 			err = &cli.ExitError{Code: cli.UsageCode, Err: err}
 		}
 		return failErr(err, server...)
@@ -334,6 +334,18 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 	}
 }
 
+// typedTarget loads an address as it was typed, its @ optional, by load (remote.LoadTarget,
+// ServerTarget, DescribeTarget): one that is none by its grammar (remote.AddressError, an empty
+// one among them) is the command line's mistake, a usage error, wherever it is typed (the first
+// argument, --from's value).
+func typedTarget(load func(string, string, func(string) (string, bool)) (*remote.Target, error), projectDir, typed string, projectEnv func(string) (string, bool)) (*remote.Target, error) {
+	t, err := load(projectDir, strings.TrimPrefix(typed, "@"), projectEnv)
+	if errors.As(err, new(*remote.AddressError)) {
+		err = &cli.ExitError{Code: cli.UsageCode, Err: err}
+	}
+	return t, err
+}
+
 // runRemoteRelease is @<target> --release, --release-sync, --release-no-sync
 // and --rollback.
 func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir string, projectEnv func(string) (string, bool), args []string, color bool) int {
@@ -347,6 +359,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 		kind = "rollback"
 	}
 	yes, from := false, ""
+	var fromT *remote.Target
 	var accept []string
 	for i := 1; i < len(args); i++ {
 		switch a := args[i]; {
@@ -374,6 +387,12 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 			// parent: an address, its @ optional.
 			if valueMissing(args, i) {
 				return usage(t, cli.UsageError{Flag: args[0] + " --from", Needs: "@<address>"})
+			}
+			// Resolved with the other words, before any session: an address that is none (an
+			// empty one included) is a usage error there.
+			var err error
+			if fromT, err = typedTarget(remote.LoadTarget, projectDir, args[i+1], projectEnv); err != nil {
+				return failErr(fmt.Errorf("--from: %w", err))
 			}
 			from = strings.TrimPrefix(args[i+1], "@")
 			i++
@@ -619,10 +638,8 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 			}
 			if syncFlag || first {
 				p := t.ParentTarget
-				if from != "" {
-					if p, err = remote.LoadTarget(projectDir, from, projectEnv); err != nil {
-						return failErr(fmt.Errorf("--from: %w", err))
-					}
+				if fromT != nil {
+					p = fromT
 				} else if t.ParentErr != nil {
 					return failParent(t, color, args[0])
 				}

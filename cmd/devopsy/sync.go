@@ -754,6 +754,7 @@ func runSync(t *remote.Target, projectDir string, projectEnv func(string) (strin
 		flag = "--reset"
 	}
 	yes, from := false, ""
+	var fromT *remote.Target
 	var accept []string
 	for i := 0; i < len(args); i++ {
 		switch a := args[i]; a {
@@ -762,6 +763,11 @@ func runSync(t *remote.Target, projectDir string, projectEnv func(string) (strin
 		case "--from":
 			if valueMissing(args, i) {
 				return usage(t, cli.UsageError{Flag: flag + " --from", Needs: "@<address>"})
+			}
+			// An address that is none (an empty one included) is a usage error (typedTarget).
+			var err error
+			if fromT, err = typedTarget(remote.LoadTarget, projectDir, args[i+1], projectEnv); err != nil {
+				return failErr(fmt.Errorf("--from: %w", err))
 			}
 			from = strings.TrimPrefix(args[i+1], "@")
 			i++
@@ -776,14 +782,11 @@ func runSync(t *remote.Target, projectDir string, projectEnv func(string) (strin
 		}
 	}
 	p := t.ParentTarget
-	if from == "" && t.ParentErr != nil {
+	if fromT == nil && t.ParentErr != nil {
 		return failErr(t.ParentErr, report.Fix("sync from an address instead:", "devopsy @"+targetRef(t)+" "+flag+" --from "+parentGuess(t)))
 	}
-	if from != "" {
-		var err error
-		if p, err = remote.LoadTarget(projectDir, from, projectEnv); err != nil {
-			return failErr(fmt.Errorf("--from: %w", err))
-		}
+	if fromT != nil {
+		p = fromT
 	}
 	job, err := syncPreflight(t, p, projectName, reset, nil)
 	if err != nil {
