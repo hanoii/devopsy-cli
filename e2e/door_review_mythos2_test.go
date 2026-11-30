@@ -6,15 +6,15 @@ import (
 	"testing"
 )
 
-// Review round 2 (mythos2), a bug: a project user's copy into an entry that is there (a sync
-// on the same server, a restore from a mirror, both the door's rsync form) fails with "exit
-// status 1" once the entry's owner changed the entry's own mode. The door now sets the project
-// user's ACL on an entry it finds (makeEntry, entryACL), as the deploy user, and an owned
-// entry (devopsy.mnt.owner) is its container's uid's since the owners' step: setfacl says
-// nothing while the ACL is as it would write it, and fails (EPERM, the deploy user neither the
-// owner nor root) once it differs, which a chmod by the owner makes it, its group bits being
-// the ACL's mask (a database's chmod 700 of its data directory at each start). The sync is
-// cut after its services stopped, and syncing again fails the same way. Before entryACL, an
+// Review round 2 (mythos2), a bug: a project user's sync on the same server (the door's rsync
+// form, the one request that names an entry already there for the door to make) fails with
+// "exit status 1" once the entry's owner changed the entry's own mode. The door now sets the
+// project user's ACL on an entry it finds (makeEntry, entryACL), as the deploy user, and an
+// owned entry (devopsy.mnt.owner) is its container's uid's since the owners' step: setfacl
+// says nothing while the ACL is as it would write it, and fails (EPERM, the deploy user neither
+// the owner nor root) once it differs, which a chmod by the owner makes it, its group bits
+// being the ACL's mask (a database's chmod 700 of its data directory at each start). The sync
+// is cut after its services stopped, and syncing again fails the same way. Before entryACL, an
 // entry found was left as it was, and the root container's regrant gave the project user its
 // rwX back after the copy.
 func TestDoorSyncIntoAnEntryItsOwnerSetTheModeOf(t *testing.T) {
