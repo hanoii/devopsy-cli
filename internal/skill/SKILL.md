@@ -327,7 +327,8 @@ what `config.yaml` sets.
   flag's usage under it: nothing ran, so fix the command line and run it
   again), 3 when `--status`, `--server-info` or `--gc` found something
   that needs attention, 75 when a wait for a lock gave up (nothing
-  changed: run it again), 130 when interrupted; a command devopsy runs
+  changed: run it again), 130 when interrupted, 254 when a step exited
+  255 (ssh's own code); a command devopsy runs
   (compose, a project command, a step) exits with its own code, any of
   these included.
 - A failed or odd release starts with `devopsy @<target> --status`

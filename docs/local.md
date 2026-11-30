@@ -205,7 +205,7 @@ Without one, a command that would ask fails and says to add `--yes`.
 | 3 | a report found something that needs attention: `--status`, `--server-info`, and `--gc` with something left to remove |
 | 75 | a wait for a lock or another process gave up; nothing changed, run it again |
 | 130 | interrupted (Ctrl-C) |
-| 254 | a release's step exited 255, which is ssh's own code |
+| 254 | a step exited 255 (a release's, a reload's, a sync's run step, a snapshot restore's), which is ssh's own code |
 
 These are devopsy's own. A command devopsy runs exits with its own code,
 whatever it is, and it can be any of these: compose or a project command

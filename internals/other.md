@@ -62,7 +62,7 @@ Code: `cmd/devopsy/status.go`, `serverinfo.go` (and its `_linux.go`, `_darwin.go
 - `--ssh-keys` edits the deploy user's own `~/.ssh/authorized_keys`, or with `--for <project>` a project user's keys in the door's directory (`DoorKeysFile`), over the usual session as the deploy user: no root, both files that user's. A project user's last key may go, the deploy user's never.
 - The same scripts edit both, the file a parameter (`keysPrelude`), and asked as a project user a `--for` script exits `AskedAsProjectUser` with the deploy user's name, for the hint: only the server knows it.
 - Lines are parsed on the operator's machine (`ParseAuthorizedKey`, the fingerprint from the blob, no ssh-keygen) and edited on the server under a lock next to the file, by blob: a comment never identifies a key.
-- `add` refuses a duplicate (exit 3) and `remove` the last key (exit 4; commented-out keys are none, and devopsy refuses it on the operator's machine before opening a session); `--restricted` on `add` writes `RestrictedKeyOptions`, the one place that line is written.
+- `add` refuses a duplicate and `remove` the last key, each said, exit 1 (commented-out keys are none, and devopsy refuses the last key's removal on the operator's machine before opening a session); `--restricted` on `add` writes `RestrictedKeyOptions`, the one place that line is written.
 - `--ssh-keys-generate [<name>] [--out <file>]` is its own flag, the pair always made by `ssh-keygen` on the operator's machine: without a target nothing is sent; with a server the `.pub` goes through `--ssh-keys add`'s own path (`keyEditor`), `--for` and `--restricted` included, and a pair whose add fails is removed.
 
 ## Completion and the skill
