@@ -237,7 +237,7 @@ DNS resolver.
 
 The metadata addresses are IPv4's link-local (`169.254.0.0/16`),
 Alibaba's and Azure's addresses outside it, and the IPv6 addresses of
-AWS, Google, OpenStack and Oracle. Containers on Docker's bridges
+AWS, Google, OpenStack, Oracle and Scaleway. Containers on Docker's bridges
 (`docker0`, `br-*`), the deploy user's included, cannot reach them
 either, on this server as on any that `--server-setup` set up
 ([Servers](servers.md#--server-setup)): an app that takes the
