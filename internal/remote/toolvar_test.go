@@ -7,9 +7,9 @@ import (
 	"testing"
 )
 
-// Review (mythos1, round 1), a bug while it fails: names a tool on the host reads from its
-// own environment that ToolVar lets another server set, so a parent's .env or an inherited
-// variable still reaches the process environment of what devopsy runs as the child's user:
+// ToolVar takes the names a tool on the host reads from its own environment, so neither a
+// parent's .env nor an inherited variable reaches what devopsy runs as the child's user with
+// one:
 //
 //   - SHELLOPTS, BASHOPTS and PS4: bash takes its options from the first two and expands PS4
 //     at every traced command, so SHELLOPTS=xtrace with a command substitution in PS4 runs
@@ -22,8 +22,9 @@ import (
 //   - what a credential helper the child's docker config names reads (AWS_CONFIG_FILE, whose
 //     credential_process is a command), and glibc's own list beside LD_*.
 //
-// A list of names stays one name behind.
-func TestReviewToolVarMisses(t *testing.T) {
+// And never a project's own (an app's AWS_ACCESS_KEY_ID, a GIT_REPO or SSH_KEY_NAME of its own,
+// what a child inherits for its host commands): copying those is the feature.
+func TestToolVarNames(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{
 		"SHELLOPTS", "BASHOPTS", "PS4", "CDPATH", "GLOBIGNORE",
@@ -35,6 +36,11 @@ func TestReviewToolVarMisses(t *testing.T) {
 	} {
 		if !ToolVar(name) {
 			t.Errorf("%s is no tool's variable to ToolVar: another server sets it for what devopsy runs as this one's user", name)
+		}
+	}
+	for _, name := range []string{"AWS_ACCESS_KEY_ID", "AWS_REGION", "GIT_REPO", "SSH_KEY_NAME", "XDG_APP", "DATA_DATABASE", "SITE_BASIC_AUTH", "PROXY_DOMAINS"} {
+		if ToolVar(name) {
+			t.Errorf("%s is a project's own, taken for a tool's", name)
 		}
 	}
 	bash, err := exec.LookPath("bash")

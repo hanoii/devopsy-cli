@@ -937,7 +937,7 @@ func checkInherit(n *yaml.Node) error {
 		case v.Kind != yaml.ScalarNode || !VarNameRe.MatchString(k):
 			return fmt.Errorf("%q is not a variable name", k)
 		case ToolVar(k):
-			return fmt.Errorf("%s is read by Docker, compose or devopsy themselves, never taken from another server: not inherited", k)
+			return fmt.Errorf("%s is a name a tool on the host reads itself, never taken from another server: not inherited", k)
 		case seen[k]:
 			return fmt.Errorf("%s is listed twice", k)
 		}

@@ -1492,23 +1492,58 @@ const inheritKeys = `if [ -d "$base/current/.devopsy" ]; then
 fi
 `
 
-// ToolVar says whether name is one that Docker, compose, buildx, the dynamic loader, a shell,
-// ssh, git or devopsy read from their own environment: what another server writes for this one
-// (a child's copy of its parent's .env, its inherited variables) never sets one, since it
-// reaches the process environment devopsy gives docker and the steps, and DOCKER_CONFIG or
-// DOCKER_HOST there runs what that server names as this one's user.
+// ToolVar says whether name is one a tool on the host reads from its own environment, known to
+// change how it runs: what another server writes for this one (a child's copy of its parent's
+// .env, its inherited variables) never sets one, since it reaches the process environment
+// devopsy gives docker, compose and the host's steps, and DOCKER_CONFIG or DOCKER_HOST there
+// runs what that server names as this one's user. A list of names known, never a boundary:
+// what the project's own commands read of those variables is the feature. Exact names where
+// projects use a prefix themselves (an app's AWS_ACCESS_KEY_ID, GIT_REPO).
 func ToolVar(name string) bool {
-	for _, p := range []string{"DOCKER_", "COMPOSE_", "BUILDX_", "BUILDKIT_", "DEVOPSY_", "LD_", "SSH_", "GIT_", "XDG_"} {
+	for _, p := range toolVarPrefixes {
 		if strings.HasPrefix(name, p) {
 			return true
 		}
 	}
-	switch name {
-	case "PATH", "HOME", "ENV", "BASH_ENV", "IFS", "SHELL", "TMPDIR", "GODEBUG", "GOTRACEBACK":
-		return true
-	}
-	return false
+	return toolVars[name]
 }
+
+// toolVarPrefixes are whole families a tool owns: Docker's CLI, compose, buildx and BuildKit,
+// devopsy's own, the dynamic loader (LD_PRELOAD, LD_LIBRARY_PATH), bash (BASH_ENV,
+// BASH_FUNC_*), OpenTelemetry's exporters, which compose and buildx read, and git's config
+// pairs (GIT_CONFIG_COUNT, GIT_CONFIG_KEY_<n>).
+var toolVarPrefixes = []string{"DOCKER_", "COMPOSE_", "BUILDX_", "BUILDKIT_", "DEVOPSY_", "LD_", "BASH_", "OTEL_", "GIT_CONFIG"}
+
+// toolVars are single names, by who reads them.
+var toolVars = func() map[string]bool {
+	m := map[string]bool{}
+	for _, group := range [][]string{
+		// The shells: sh and bash, their startup and their options (SHELLOPTS=xtrace with a
+		// command in PS4 runs it at each line).
+		{"PATH", "HOME", "SHELL", "ENV", "IFS", "SHELLOPTS", "BASHOPTS", "PS4", "CDPATH", "GLOBIGNORE"},
+		// glibc's unsecure list beside LD_*, what it ignores in a setuid program.
+		{"GCONV_PATH", "GETCONF_DIR", "GLIBC_TUNABLES", "HOSTALIASES", "LOCALDOMAIN", "LOCPATH", "MALLOC_ARENA_MAX", "MALLOC_ARENA_TEST",
+			"MALLOC_MMAP_MAX_", "MALLOC_MMAP_THRESHOLD_", "MALLOC_PERTURB_", "MALLOC_TOP_PAD_", "MALLOC_TRACE", "MALLOC_TRIM_THRESHOLD_",
+			"NIS_PATH", "NLSPATH", "RESOLV_HOST_CONF", "RES_OPTIONS", "TMPDIR", "TZDIR"},
+		// Go's runtime, net/http and crypto/x509, in docker's CLI, compose, buildx and devopsy:
+		// the proxy a registry's traffic goes through and the authorities it trusts.
+		{"GODEBUG", "GOTRACEBACK", "GOMAXPROCS", "GOMEMLIMIT", "GOGC",
+			"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR"},
+		// ssh and git as the steps and devopsy run them.
+		{"SSH_AUTH_SOCK", "SSH_ASKPASS", "SSH_ASKPASS_REQUIRE", "GIT_SSH", "GIT_SSH_COMMAND", "GIT_ASKPASS", "GIT_EXEC_PATH", "GIT_DIR", "GIT_WORK_TREE", "GIT_TEMPLATE_DIR"},
+		// Where tools find their config, a credential helper's among them (credential_process).
+		{"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE"},
+		// What tar, rsync and a pager run or read.
+		{"TAR_OPTIONS", "RSYNC_RSH", "LESSOPEN", "LESSCLOSE", "PAGER"},
+		// An interpreter's hooks, for a step or a capability in one.
+		{"PYTHONPATH", "PYTHONSTARTUP", "PYTHONHOME", "PERL5OPT", "PERL5LIB", "PERLLIB", "NODE_OPTIONS", "NODE_PATH", "RUBYOPT", "RUBYLIB"},
+	} {
+		for _, n := range group {
+			m[n] = true
+		}
+	}
+	return m
+}()
 
 // ParseInherit is the keys in ParentCheckScript's or
 // ParentInheritScript's output.
