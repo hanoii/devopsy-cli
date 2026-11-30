@@ -27,7 +27,10 @@ func runCheckStart(cwd string, args []string) int {
 	if !behindDoor() {
 		return 0
 	}
-	plan, err := cli.Compose(cwd, []string{"up"}, os.Environ())
+	// Built as `devopsy -- up` is, the env capability's variables included: a start's labels
+	// come from them (a site's host rule), and a judge of another file would pass what the
+	// start then refuses past the switch.
+	plan, err := cli.Build(cwd, []string{"--", "up"}, os.Environ())
 	if err != nil {
 		return failErr(err)
 	}
