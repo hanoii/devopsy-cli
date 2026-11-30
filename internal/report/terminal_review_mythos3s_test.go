@@ -224,3 +224,18 @@ func TestReviewMythos3sC1BytesAtATerminalWithoutUTF8(t *testing.T) {
 		}
 	}
 }
+
+// Review round 3 (mythos3s), a bug: two servers of one sync can have one mark. A mark keeps a
+// name's first 19 characters (markName), so two hosts that differ only past them, as two of
+// one domain do (shop-production-eu-1.example.com and shop-production-eu-2.example.com), mark
+// their rows alike: the operator cannot tell the child's holder from the parent's push, the one
+// thing a mark is for.
+func TestReviewMythos3sTwoServersOneMark(t *testing.T) {
+	t.Parallel()
+	tt := NewTerminal()
+	parent := tt.Stream(io.Discard, "shop-production-eu-1.example.com", 0, false, nil)
+	child := tt.Stream(io.Discard, "shop-production-eu-2.example.com", 0, false, nil)
+	if parent.mark == child.mark {
+		t.Errorf("two servers' rows are marked alike: %q", strings.TrimPrefix(parent.mark, reset))
+	}
+}
