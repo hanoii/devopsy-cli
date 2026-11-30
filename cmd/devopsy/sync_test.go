@@ -386,14 +386,14 @@ case "$*" in
       case $q in "${i%%=*}"|*"@${i#*@}") printf '{"Id":"%s","RepoDigests":["%s"]}\n' "${i%%=*}" "${i#*=}"; exit 0 ;; esac
     done
     echo "Error: No such image: $5" >&2; exit 1 ;;
-  # FAIL_PULL: every pull fails, as with the registry out of reach, and
-  # a name FAKE_NAMES does not list is no image.
+  # FAIL_PULL: every pull fails, as with the registry out of reach.
   "pull "*) [ -z "${FAIL_PULL:-}" ] || { echo "Error response from daemon: registry unreachable" >&2; exit 1; } ;;
   # FAKE_NAMES: space separated <name>=<id>, the image a name points to
-  # (images.CLI's ID); any other name answers nothing.
+  # (images.CLI's ID); any other name is no image, as Docker answers it.
   "image inspect --format {{.Id}} "*)
     for n in ${FAKE_NAMES:-}; do [ "${n%%=*}" != "$5" ] || { echo "${n#*=}"; exit 0; }; done
-    [ -z "${FAIL_PULL:-}" ] || { echo "Error: No such image: $5" >&2; exit 1; } ;;
+    [ ! -f "$DOCKER_LOG.built" ] || while IFS='=' read -r bn bi; do [ "$bn" != "$5" ] || { echo "$bi"; exit 0; }; done <"$DOCKER_LOG.built"
+    echo "Error: No such image: $5" >&2; exit 1 ;;
   # FAKE_USERS: the compose projects whose containers use any image
   # (images.CLI's Users: a container's id, then its project), none by
   # default.
@@ -617,6 +617,20 @@ case "$*" in
       tar -C "$t" -xf "$in" "$@" && cp -R "$t/$e/." "$src/"; exit $?
     fi
     exec tar -C "${src%/"$e"}" -xf "$in" "$@" ;;
+  # What devopsy asks that answers nothing here: no such container, image, volume or network
+  # listed, a removal, a tag or a prune done.
+  version|"version --format "*|"ps -q --no-trunc"|"ps -aq --no-trunc"|"ps -a --no-trunc --format "*|"ps -a --filter label=com.docker.compose.project="*" --format "*) ;;
+  "rm -f "*|"tag "*|"image rm "*|"image prune -f"|"image ls "*|"image inspect --format {{range .RepoTags}}"*|"volume ls "*|"volume inspect "*|"network ls "*) ;;
+  # compose's own commands, a project's through devopsy (pull, ps, run...) and a release's
+  # pulls: logged, nothing more.
+  "compose "*" pull --quiet"|"compose "*" pull --quiet --ignore-buildable"|"compose "*" ps -a --format "*) ;;
+  "compose "*" ps"|"compose "*" pull"|"compose "*" start"|"compose "*" run "*|"compose "*" scale "*|"compose "*" watch") ;;
+  # A build: a build-mode fetch's, devopsy's fetch file among its files (images.FetchFile),
+  # builds each image: it names, its id sha256:built-<service> from then on.
+  "compose "*" build "*)
+    for a; do case $a in */devopsy-fetch.yaml) awk '/^  "/ { s = $1; gsub(/[":]/, "", s) } /^    image: / { t = $2; gsub(/"/, "", t); print t "=sha256:built-" s }' "$a" >>"$DOCKER_LOG.built" ;; esac; done ;;
+  # Anything else is a call nobody faked, or a mistyped one: it fails the test.
+  *) echo "fake docker: unhandled: $*" >&2; exit 64 ;;
 esac
 exit 0
 `

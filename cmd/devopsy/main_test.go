@@ -170,7 +170,7 @@ var fakeBinOnce = sync.OnceValues(func() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	docker := "#!/bin/sh\n" + fakeRequired + "case \"$*\" in *' ps --help') echo 'Usage:  docker compose ps [OPTIONS] [SERVICE...]'; exit 0 ;; *' config --format json') echo '{\"services\":{\"x\":{\"image\":\"x\"}}}'; exit 0 ;; 'image inspect --format '*|'image inspect -f '*) echo 'No such image' >&2; exit 1 ;;\n  *' ps -a --format {{.Name}} '*) [ -z \"${FAKE_PS:-}\" ] || { printf \"$FAKE_PS\"; exit 0; } ;;\n  version) [ -z \"${FAKE_DOCKER_DOWN:-}\" ] || exit 1 ;;\n  # The floor (dockerFloors), as a release's --server-ready reads it.\n  'info --format {{json .}}') echo '{\"DriverStatus\":[[\"driver-type\",\"io.containerd.snapshotter.v1\"]]}'; exit 0 ;;\n  'compose version --short') echo 5.5.0; exit 0 ;;\n  # compose's commands, as its completion lists them (cli.ComposeCommands).\n  '__complete compose ') for c in attach build commit config cp create down events exec export images kill logs ls pause port ps publish pull push restart rm run scale start stats stop top unpause up version volumes wait watch; do printf '%s\\tx\\n' \"$c\"; done; echo :4; exit 0 ;;\n  'buildx version') echo 'github.com/docker/buildx v0.38.2 e25e2b7a4b6a'; exit 0 ;;\n  'inspect -f '*) [ -z \"${FAKE_HEALTH:-}\" ] || { echo \"$FAKE_HEALTH $4\"; exit 0; } ;; esac\nfor a in \"$@\"; do printf '[%s]' \"$a\"; done\necho\necho \"project=${COMPOSE_PROJECT_NAME:-unset} foo=${FOO:-unset}\"\n"
+	docker := "#!/bin/sh\n[ -z \"${DOCKER_LOG:-}\" ] || echo \"$*\" >>\"$DOCKER_LOG\"\n" + fakeRequired + "case \"$*\" in *' ps --help') echo 'Usage:  docker compose ps [OPTIONS] [SERVICE...]'; exit 0 ;; *' config --format json') echo '{\"services\":{\"x\":{\"image\":\"x\"}}}'; exit 0 ;; 'image inspect --format '*|'image inspect -f '*) echo 'No such image' >&2; exit 1 ;;\n  *' ps -a --format {{.Name}} '*) [ -z \"${FAKE_PS:-}\" ] || { printf \"$FAKE_PS\"; exit 0; } ;;\n  version) [ -z \"${FAKE_DOCKER_DOWN:-}\" ] || exit 1; exit 0 ;;\n  # The floor (dockerFloors), as a release's --server-ready reads it.\n  'info --format {{json .}}') echo '{\"DriverStatus\":[[\"driver-type\",\"io.containerd.snapshotter.v1\"]]}'; exit 0 ;;\n  'compose version --short') echo 5.5.0; exit 0 ;;\n  # compose's commands, as its completion lists them (cli.ComposeCommands).\n  '__complete compose ') for c in attach build commit config cp create down events exec export images kill logs ls pause port ps publish pull push restart rm run scale start stats stop top unpause up version volumes wait watch; do printf '%s\\tx\\n' \"$c\"; done; echo :4; exit 0 ;;\n  'buildx version') echo 'github.com/docker/buildx v0.38.2 e25e2b7a4b6a'; exit 0 ;;\n  'inspect -f '*) [ -z \"${FAKE_HEALTH:-}\" ] || echo \"$FAKE_HEALTH $4\"; exit 0 ;;\n  # What devopsy asks that answers nothing here: no container listed, a removal, a pull, a\n  # build or a run done.\n  'version --format '*|'ps -q '*|'ps -aq '*|'ps -a --no-trunc '*|'ps -a --filter '*|'rm -f '*|'pull -q '*|'inspect '*|'image prune -f'|'build -q -t '*) exit 0 ;;\n  # devopsy's own containers, compose's commands and a docker command handed on print their\n  # arguments below, which the tests read.\n  'run --rm --name devopsy-'*|'compose '*|'ps -a') ;;\n  # Anything else is a call nobody faked, or a mistyped one: it fails the test.\n  *) echo \"fake docker: unhandled: $*\" >&2; exit 64 ;;\nesac\nfor a in \"$@\"; do printf '[%s]' \"$a\"; done\necho\necho \"project=${COMPOSE_PROJECT_NAME:-unset} foo=${FOO:-unset}\"\n"
 	if err := testfile.Write(filepath.Join(bin, "docker"), []byte(docker), 0o755); err != nil {
 		return "", err
 	}
@@ -2005,15 +2005,16 @@ func TestLocalDestroy(t *testing.T) {
 		t.Errorf("--destroy without --yes or a terminal (%d):\n%s", code, out)
 	}
 	write(t, filepath.Join(dir, "mnt", "db", "data"), "x", 0o644)
-	out, code = runDevopsy(t, tmp, nil, "--destroy", "--yes")
+	dockerLog := filepath.Join(t.TempDir(), "docker.log")
+	out, code = runDevopsy(t, tmp, []string{"DOCKER_LOG=" + dockerLog}, "--destroy", "--yes")
 	if code != 0 || !strings.Contains(out, "DESTROYED in "+tmp) || !strings.Contains(out, "[find][/mnt][-mindepth][1][-delete]") {
 		t.Errorf("--destroy --yes (%d):\n%s", code, out)
 	}
-	// Its container labeled as devopsy's, and none removed by their
-	// labels: without a target nothing holds a lock, so another terminal's
-	// may run.
-	if !strings.Contains(out, "[--label][devopsy.env=app][--label][devopsy.task=destroy]") || strings.Contains(out, "[--filter]") {
-		t.Errorf("--destroy --yes, devopsy's containers:\n%s", out)
+	// Its container labeled as devopsy's, and none listed to be removed by their labels: without
+	// a target nothing holds a lock, so another terminal's may run.
+	calls := readString(dockerLog)
+	if !strings.Contains(out, "[--label][devopsy.env=app][--label][devopsy.task=destroy]") || !strings.Contains(calls, "run --rm --name devopsy-destroy-app-") || strings.Contains(calls, "--filter") {
+		t.Errorf("--destroy --yes, devopsy's containers:\n%s\ndocker's calls:\n%s", out, calls)
 	}
 	write(t, filepath.Join(dir, "commands", "destroy"), "#!/bin/sh\n## Description: d\nexit 3\n", 0o755)
 	out, code = runDevopsy(t, tmp, nil, "--destroy", "--yes")
