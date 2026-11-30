@@ -1145,7 +1145,7 @@ func HolderScript(t *Target, projectName string, o *SyncOptions, run bool) strin
   devopsy --say error "$base is a plain devopsy directory, not managed with releases: nothing to sync into"
   exit 1
 fi
-[ -d "$base/current/.devopsy" ] || { devopsy --say error "$base has no current release" ` + sayRemedies(report.Fix("release it, which syncs on its own:", "devopsy @"+HintAddress(t)+" --release"), report.Fix("release it without the data, then sync it:", "devopsy @"+HintAddress(t)+" --release-no-sync", "devopsy @"+HintAddress(t)+" --sync")) + `; exit 1; }
+[ -d "$base/current/.devopsy" ] || { ` + noCurrentSays(t) + `; exit 1; }
 ` + releaseImages(projectName, t) + watchSession(true) + releaseLock(false, false) + `exec 1>&2
 # A child's first release failing while this waited takes current away.
 [ -d "$base/current/.devopsy" ] || { devopsy --say error "$base has no current release any more: its release failed while this sync waited"; exit 1; }
@@ -1411,13 +1411,32 @@ func ParentInheritScript(t *Target) string {
 // (ReleaseInherits), not those it passes on.
 const InheritTakesWord = "takes"
 
+// releaseInherit is shell setting the variable named v to the keys the current release's
+// devopsy --release-inherit prints, with word (InheritTakesWord, or "" for what it passes on),
+// one space between them: a plain assignment, so a devopsy that fails ends a set -e script there,
+// never taken for a release that names nothing. In a script that checked $base/current exists.
+func releaseInherit(v, word string) string {
+	args := []string{"--release-inherit"}
+	if word != "" {
+		args = append(args, word)
+	}
+	return v + `=$(cd "$base/current" && devopsy ` + strings.Join(args, " ") + `)
+` + v + `=$(printf '%s ' $` + v + `)
+`
+}
+
+// noCurrentSays refuses a sync into t, whose $base has no current release, with the ways to
+// make one.
+func noCurrentSays(t *Target) string {
+	return `devopsy --say error "$base has no current release" ` + sayRemedies(report.Fix("release it, which syncs on its own:", "devopsy @"+HintAddress(t)+" --release"), report.Fix("release it without the data, then sync it:", "devopsy @"+HintAddress(t)+" --release-no-sync", "devopsy @"+HintAddress(t)+" --sync"))
+}
+
 // inheritKeys prints an inherit line for each key the inherit: of the
 // current release names (--release-inherit), if there is one: what is
 // deployed decides, never the operator's checkout, which could otherwise
 // take any variable of the parent's into a child.
-const inheritKeys = `if [ -d "$base/current/.devopsy" ]; then
-  pc_keys=$(cd "$base/current" && devopsy --release-inherit)
-  for k in $pc_keys; do printf 'inherit\t%s\n' "$k"; done
+var inheritKeys = `if [ -d "$base/current/.devopsy" ]; then
+  ` + releaseInherit("pc_keys", "") + `  for k in $pc_keys; do printf 'inherit\t%s\n' "$k"; done
 fi
 `
 

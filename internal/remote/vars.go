@@ -436,7 +436,7 @@ const InheritFile = "inherit.env"
 // lock is held), one a key, those the child takes from its parent as its target's InheritFile,
 // under its release lock, readable by the deploy user alone: takes, a release's (its
 // checkout's config, Inherits), else, nil, what its current release takes (--release-inherit
-// takes, the server's own devopsy, none without one). It prints a takes line for each key the
+// takes, the server's own devopsy), refused without one or when that read fails. It prints a takes line for each key the
 // child takes, and a shadowed line for each written that the child's own shared/.env also
 // sets, which wins over it. With pendingID, a re-sync's: into that sync's SyncInheritPending
 // instead, which it reads and moves into place on go.
@@ -447,11 +447,10 @@ func InheritWriteScript(t *Target, takes []string, pendingID string) string {
 	}
 	names := `iw_takes=` + Quote(strings.Join(takes, " ")) + "\n"
 	if takes == nil {
-		names = `iw_takes=
-if [ -d "$base/current/.devopsy" ]; then
-  iw_takes=$(cd "$base/current" && devopsy --release-inherit ` + InheritTakesWord + ` | tr '\n' ' ')
-fi
-`
+		// Read before anything is written: a read that fails ends the script with the file as it
+		// was.
+		names = `[ -d "$base/current/.devopsy" ] || { ` + noCurrentSays(t) + `; exit 1; }
+` + releaseInherit("iw_takes", InheritTakesWord)
 	}
 	return "set -eu\n" + basePrelude(t) + `if ` + plainDir + `; then
   devopsy --say error "$base is a plain directory: nothing of a parent's goes into it"

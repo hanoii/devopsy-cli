@@ -1389,6 +1389,30 @@ func TestSyncInheritTakesWhatTheChildNames(t *testing.T) {
 	}
 }
 
+// When the child's server cannot say what its current release takes (its devopsy
+// --release-inherit takes fails), --inherit and --sync fail and leave the child's inherit.env
+// as it was, never taken for a release that takes nothing.
+func TestInheritTakesReadFailureKeepsInheritEnv(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	write(t, filepath.Join(s.dot, "config.yaml"), "project: shop\ndefaults:\n  mode: image\n  release: deploy\nenvironments:\n  prod: {inherit: [KEY]}\n  dev: {parent: prod}\n", 0o644)
+	s.releaseProd(nil)
+	write(t, filepath.Join(s.root, "shop", "prod", "shared", ".env"), "KEY=k\n", 0o600)
+	inherited := filepath.Join(s.root, "shop", "dev", "shared", "inherit.env")
+	if out, code := s.run(nil, "@dev", "--release"); code != 0 || readString(inherited) != "KEY='k'\n" {
+		t.Fatalf("dev's first release (%d): %q\n%s", code, readString(inherited), out)
+	}
+	// The server's devopsy fails that one call (cut off, out of memory, a config it refuses).
+	replaceFake(t, filepath.Join(filepath.Dir(s.root), "bin", "devopsy"), "#!/bin/sh\nif [ \"${1:-}\" = --release-inherit ] && [ \"${2:-}\" = takes ]; then echo 'devopsy: error: cut off' >&2; exit 1; fi\nexec '"+binary+"' \"$@\"\n")
+	for _, args := range [][]string{{"--inherit"}, {"--sync", "--yes"}} {
+		write(t, inherited, "KEY='k'\n", 0o600)
+		out, code := s.run(nil, append([]string{"@dev"}, args...)...)
+		if code == 0 || readString(inherited) != "KEY='k'\n" {
+			t.Errorf("%s when the child's server cannot read what its release takes (%d): inherit.env %q\n%s", strings.Join(args, " "), code, readString(inherited), out)
+		}
+	}
+}
+
 // --sync reruns the run step of what is deployed on the child: the
 // release's own config on the server decides, as for a rollback or a
 // restart, never the checkout, which may be another branch.
