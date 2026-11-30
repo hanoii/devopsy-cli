@@ -1865,7 +1865,7 @@ func SSHStreams(ctx context.Context, t *Target, extra []string, script string, s
 	// The script's needs, read from the script alone: the lines added below are values, the
 	// operator's command among them, never a script's own words.
 	needs := needsLine(script, alsoNeeds(ctx)...)
-	script = sessionExports(t) + script
+	script = sessionExports(t, TTY != "" && !Color) + script
 	if Color {
 		script = ColorEnv + "=1; export " + ColorEnv + "\n" + script
 	}

@@ -283,8 +283,10 @@ over it.
 Releases and syncs run their SSH sessions without a terminal, so devopsy
 gives their steps, builds and run step a terminal on the server (`script`,
 from util-linux), sized like yours: a build's live progress shows as it
-would at your terminal. Logs are saved without the colors, and a progress
-display only as its final state.
+would at your terminal. With `NO_COLOR` set there, the server's side
+gets it too, so that terminal shows nothing in color either. Logs are
+saved without the colors, and a progress display only as its final
+state.
 
 Variables named `DEVOPSY_INTERNAL_*` pass these settings from one devopsy
 to another. Never set or read them, since any release may change them.

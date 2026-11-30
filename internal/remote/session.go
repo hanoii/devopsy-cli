@@ -236,12 +236,17 @@ func TypedAddress(t *Target) string {
 	return cmp.Or(t.Typed, t.Address, t.Name)
 }
 
-// sessionExports is the head of a session's script on t: Command, t's address as typed for
-// a server's command, and as typed and as a release's hint names it with its compose name,
+// sessionExports is the head of a session's script on t: NO_COLOR with noColor, Command,
+// t's address as typed for a server's command, and as typed and as a release's hint names it with its compose name,
 // unless t is a server named alone, which has no environment to name. Each value is one
 // quoted word of the script, whatever it holds.
-func sessionExports(t *Target) string {
+func sessionExports(t *Target, noColor bool) string {
 	s := ""
+	// A pseudo-terminal on the server while the operator's colors are off: its devopsy and
+	// compose would color what reaches the operator plain.
+	if noColor {
+		s += "NO_COLOR=1; export NO_COLOR\n"
+	}
 	if carried(Command) {
 		s += CommandEnv + "=" + Quote(Command) + "; export " + CommandEnv + "\n"
 	}
