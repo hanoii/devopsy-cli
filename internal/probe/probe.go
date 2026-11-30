@@ -16,6 +16,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/hanoii/devopsy-cli/internal/layout"
 )
 
 // CertInfo describes the certificate a server presents for a name.
@@ -284,7 +286,8 @@ func problems(r Report, ip string) []string {
 	return out
 }
 
-// Format renders reports for people.
+// Format renders reports for people: each host and its state, then its facts under it, their
+// names in one column as wide as "certificate" (internal/layout), a blank line after each.
 func Format(reports []Report) string {
 	var b strings.Builder
 	for _, r := range reports {
@@ -292,7 +295,11 @@ func Format(reports []Report) string {
 		if !r.OK() {
 			state = "problem"
 		}
-		fmt.Fprintf(&b, "%s  [%s]\n", r.Host, state)
+		g := &layout.Grid{Widths: layout.NewWidths().Min(0, 2+len("certificate"))}
+		g.Rows = append(g.Rows, layout.Row{Cells: []layout.Cell{{Text: r.Host, Span: true}, {Text: "[" + state + "]"}}})
+		fact := func(name, value string) {
+			g.Rows = append(g.Rows, layout.Row{Indent: 2, Cells: layout.Cells(name, value)})
+		}
 		if len(r.IPs) > 0 || r.DNSError != "" {
 			dns := strings.Join(r.IPs, ", ")
 			switch {
@@ -303,23 +310,23 @@ func Format(reports []Report) string {
 			case r.CDN != "":
 				dns += " (" + r.CDN + " proxy)"
 			}
-			fmt.Fprintf(&b, "  dns          %s\n", dns)
+			fact("dns", dns)
 		}
 		switch {
 		case r.CertError != "":
-			fmt.Fprintf(&b, "  certificate  error: %s\n", r.CertError)
+			fact("certificate", "error: "+r.CertError)
 		case r.Cert.Valid:
-			fmt.Fprintf(&b, "  certificate  valid, %s, expires %s (from %s)\n", r.Cert.Issuer, r.Cert.Expires.Format("2006-01-02"), r.CertIP)
+			fact("certificate", fmt.Sprintf("valid, %s, expires %s (from %s)", r.Cert.Issuer, r.Cert.Expires.Format("2006-01-02"), r.CertIP))
 		case r.Cert.Issuer != "":
-			fmt.Fprintf(&b, "  certificate  not valid for this name, %s (from %s)\n", r.Cert.Issuer, r.CertIP)
+			fact("certificate", fmt.Sprintf("not valid for this name, %s (from %s)", r.Cert.Issuer, r.CertIP))
 		}
 		if r.Status != 0 {
-			fmt.Fprintf(&b, "  https        %d\n", r.Status)
+			fact("https", fmt.Sprint(r.Status))
 		}
 		for _, p := range r.Problems {
-			fmt.Fprintf(&b, "  problem      %s\n", p)
+			fact("problem", p)
 		}
-		b.WriteString("\n")
+		b.WriteString(g.String() + "\n")
 	}
 	return b.String()
 }

@@ -96,12 +96,35 @@ func debugArgs(args []string) *cli.UsageError {
 	return nil
 }
 
+// pairs is a grid of key and value rows, --debug's: each key in its column at least min wide
+// (its rows' indent included), gap spaces after it, painted by key (nil for none).
+type pairs struct {
+	*layout.Grid
+	indent int
+	key    func(string) string
+}
+
+func newPairs(indent, min, gap int, key func(string) string) *pairs {
+	return &pairs{Grid: &layout.Grid{Widths: layout.NewWidths().Min(0, min).Gap(0, gap)}, indent: indent, key: key}
+}
+
+// add is a row of k and v, k painted by the grid's key.
+func (p *pairs) add(k, v string) { p.addWith(p.key, k, v) }
+
+// addWith is a row of k and v, k painted by paint.
+func (p *pairs) addWith(paint func(string) string, k, v string) {
+	p.Rows = append(p.Rows, layout.Row{Indent: p.indent, Cells: []layout.Cell{{Text: k, Paint: paint}, {Text: v}}})
+}
+
+// line is a row of s alone, running free of the columns.
+func (p *pairs) line(s string) {
+	p.Rows = append(p.Rows, layout.Row{Indent: p.indent, Cells: []layout.Cell{{Text: s, Span: true}}})
+}
+
 func debugSummary(st style, projectDir string) {
 	// The fields in two columns, the key bold, at least 22 wide.
-	fields := &layout.Grid{Widths: layout.NewWidths().Min(0, 22).Gap(0, 1)}
-	field := func(k, v string) {
-		fields.Rows = append(fields.Rows, layout.Row{Cells: []layout.Cell{{Text: k, Paint: st.head}, {Text: v}}})
-	}
+	fields := newPairs(0, 22, 1, st.head)
+	field := fields.add
 	self, _ := os.Executable()
 	field("devopsy", version+" "+st.dim("("+tilde(self)+")"))
 	compose := "not available"
@@ -317,7 +340,7 @@ func debugTargets(st style, projectDir, name string, asYAML bool) int {
 		}
 		fmt.Printf("%s  %s\n", st.name(st.head(n)), st.dim("("+tilde(t.File)+kind+")"))
 		// Its fields under it, the name bold, at least 9 wide.
-		rows := &layout.Grid{Widths: layout.NewWidths().Min(0, 2+9).Gap(0, 1)}
+		rows := newPairs(2, 2+9, 1, st.head)
 		row := func(field, value, from string) {
 			if value == "" {
 				return
@@ -325,7 +348,7 @@ func debugTargets(st style, projectDir, name string, asYAML bool) int {
 			if from != "" {
 				from = "  " + st.dim("("+tilde(from)+")")
 			}
-			rows.Rows = append(rows.Rows, layout.Row{Indent: 2, Cells: []layout.Cell{{Text: field, Paint: st.head}, {Text: value + from}}})
+			rows.add(field, value+from)
 		}
 		if t.Host != "" {
 			row("target", t.Address, "")
@@ -446,11 +469,9 @@ func debugEnv(st style, cwd string, args []string) int {
 	fmt.Println(st.dim("First wins: the caller's environment, .env, inherit.env, instance.env, project.env, parent.env, devopsy-target.env, the env capability."))
 	// Each variable, then where it is set and what it overrides in two
 	// columns under it, the first at least as wide as "overridden".
-	g := &layout.Grid{Widths: layout.NewWidths().Min(0, 2+len("overridden"))}
+	g := newPairs(2, 2+len("overridden"), layout.DefaultGap, nil)
 	line := func(s string) { g.Rows = append(g.Rows, layout.Row{Cells: []layout.Cell{{Text: s, Span: true}}}) }
-	def := func(label func(string) string, word, text string) {
-		g.Rows = append(g.Rows, layout.Row{Indent: 2, Cells: []layout.Cell{{Text: word, Paint: label}, {Text: text}}})
-	}
+	def := g.addWith
 	for _, v := range vars {
 		if len(v.Defs) == 0 {
 			line(st.name(v.Name) + " " + st.warn("not set"))
@@ -481,10 +502,8 @@ func debugCapabilities(st style, projectDir string) {
 	for _, c := range cli.Capabilities {
 		fmt.Printf("\n%s\n", st.name(st.head(c.Name)))
 		fmt.Printf("  %s\n", wrap(c.What, 76, "  "))
-		facts := &layout.Grid{Widths: layout.NewWidths().Gap(0, 1)}
-		fact := func(label, value string) {
-			facts.Rows = append(facts.Rows, layout.Row{Indent: 2, Cells: []layout.Cell{{Text: label, Paint: st.head}, {Text: value}}})
-		}
+		facts := newPairs(2, 0, 1, st.head)
+		fact := facts.add
 		fact("implemented by:", c.Who)
 		fact("called by:", c.CalledBy)
 		if projectDir != "" {
@@ -663,12 +682,12 @@ func debugImports(st style) int {
 		}
 		fmt.Printf("  %s  %s\n", st.name(s.Project), s.Import.String())
 		// Its labels as wide as "release:", whether it shows or not.
-		g := &layout.Grid{Widths: layout.NewWidths().Min(0, 6+len("release:")).Gap(0, 1)}
+		g := newPairs(6, 6+len("release:"), 1, nil)
 		if s.Imported {
-			g.Rows = append(g.Rows, layout.Row{Indent: 6, Cells: layout.Cells("release:", fmt.Sprintf("%q", s.Release))})
+			g.add("release:", fmt.Sprintf("%q", s.Release))
 		}
-		g.Rows = append(g.Rows, layout.Row{Indent: 6, Cells: layout.Cells("now:", now)},
-			layout.Row{Indent: 6, Cells: []layout.Cell{{Text: state, Span: true}}})
+		g.add("now:", now)
+		g.line(state)
 		fmt.Print(g.String())
 	}
 	if stale > 0 {
