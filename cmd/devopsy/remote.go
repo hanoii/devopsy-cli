@@ -720,7 +720,8 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	if readsUIDs {
 		upSession = remote.WithAlsoNeeded(upSession, remote.UIDsFeature)
 	}
-	code, err := remote.SSHStreams(upSession, t, nil, remote.HeartbeatLine()+remote.UploadScript(t, job != nil), pr, &idOut, progress.before(errOut), false, rlog)
+	// Its stderr alone is logged: its stdout is the server's answer, a result.
+	code, err := remote.SSHStreams(upSession, t, nil, remote.HeartbeatLine()+remote.UploadScript(t, job != nil), pr, &idOut, io.MultiWriter(progress.before(errOut), rlog), false, nil)
 	id := strings.TrimSpace(idOut.String())
 	pr.Close()
 	upInterrupted := upCtx.Err() != nil

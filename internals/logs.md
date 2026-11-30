@@ -7,7 +7,8 @@ Two logs per release, never overlapping, neither rewritten, pruned with it. Code
 - The session's log keeps at most `maxReleaseLog` of its lines, those a redraw supersedes dropped as they arrive (`redraw`), and past it says it was truncated and keeps only devopsy's own lines: a build's progress on a terminal sends many times its last frame, and devopsy's lines carry the release's result and the anchors.
 - A rollback's log goes to the restored release's log (its "rolling back to <id>" line), a sync's to the current one's ("syncing into").
 - Local steps' output is not piped into the log: it would lose its terminal.
-- The server's log (`ServerLogFile`) holds the raw lines from each switch on (internals/sessions.md).
+- The server's log (`ServerLogFile`) holds the raw lines from each switch on (internals/sessions.md), each part ending with its end's time and exit code (`fo_end`), written once the tail relayed the rest so the session never shows it.
+- The upload's stdout, the release's id, is its answer, never a line of the session's log.
 - Neither log carries devopsy's local coloring: `report.Colorize` writes only to terminal writers.
 - `--log` joins the two by anchors, never by time (`LogReadScript`, `joinLogs`): each server part goes after the session's anchor with its tag, cleaned the same way and indented; two machines' clocks, and lines of the same second, give no order.
-- Parts no anchor claims (an operator gone before saving) follow at the end under their `LogSection` time, never under a later anchor.
+- Parts no anchor claims (an operator gone before saving) follow at the end under their `LogSection` time, never under a later anchor; a part with no line shows no heading.

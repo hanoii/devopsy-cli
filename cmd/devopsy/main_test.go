@@ -1044,6 +1044,16 @@ func TestReleaseSteps(t *testing.T) {
 	if out, code := run(nil, "@prod", "--log", entries[0].Name()); code != 0 || !strings.Contains(out, "required variable NEEDED is missing a value: set it per environment") || !strings.Contains(out, "release exited 1") {
 		t.Fatalf("--log <id> (%d):\n%s", code, out)
 	}
+	// The upload's answer, the release's id on its stdout, is a result, never a line of the
+	// log; nor is the server's log's heading, which a release that never went live has none
+	// of.
+	if out, _ := run(nil, "@prod", "--log", entries[0].Name()); regexp.MustCompile(`(?m)^\S+ \S+ [0-9]{14}$`).MatchString(out) || strings.Contains(out, remote.LogAnchor) {
+		t.Errorf("--log of a release that never went live:\n%s", out)
+	}
+	// An id no release starts with is refused with the ids there are, and nothing after it.
+	if out, code := run(nil, "@prod", "--log", "1999"); code != 1 || !strings.Contains(out, "devopsy: error: no release starting with 1999 in ") || !strings.Contains(out, "devopsy: | its releases: "+entries[1].Name()+" "+entries[0].Name()+"\n") || strings.Contains(out, remote.LogAnchor) {
+		t.Errorf("--log of no release (%d):\n%s", code, out)
+	}
 
 	// A failing run goes back to the previous release and restarts it with
 	// its own run step, from its own config: the first release has no

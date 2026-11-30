@@ -985,7 +985,9 @@ const followOutput = `if tail --version >/dev/null 2>&1; then
       kill -9 $fo_sl; fo_drain ) </dev/null >/dev/null 2>&1 3<&- 5>&- 6>&- 8>&- 9>&- &
     fo_hp=$!
     echo "` + SwitchMarker + ` $fo_tag" >&2 || true
-    trap 'fo_s=$?; kill -9 $fo_hp 2>/dev/null || true; kill -9 $fo_sl 2>/dev/null || true; wait $fo_sl 2>/dev/null || true; fo_drain; wait $fo_tp 2>/dev/null || true; [ "$fo_s" != 255 ] || fo_s=254; exit $fo_s' EXIT
+    # fo_end: the part's end, once the tail relayed the rest: in the server's log alone.
+    fo_end() { devopsy --say info "the server's part ended at $(date -u '+%Y-%m-%d %H:%M:%S') UTC, exit $1" || true; }
+    trap 'fo_s=$?; kill -9 $fo_hp 2>/dev/null || true; kill -9 $fo_sl 2>/dev/null || true; wait $fo_sl 2>/dev/null || true; fo_drain; wait $fo_tp 2>/dev/null || true; fo_end $fo_s; [ "$fo_s" != 255 ] || fo_s=254; exit $fo_s' EXIT
   fi
   exec >>"$out" 2>&1
 fi
@@ -2208,10 +2210,17 @@ func LogReadScript(t *Target, prefix string) string {
 		s += `f=$(ls -1t "$base"/releases/*/` + LogFile + ` "$base"/releases/*/` + ServerLogFile + ` 2>/dev/null | head -n 1) || true
 [ -n "$f" ] || { devopsy --say error "no release logs in $base/releases yet"; exit 1; }
 d=$(dirname "$f")
+# A newer release under way (its pending file's lock held, asked without waiting, as
+# --releases does) has no log before it ends: the one shown is an earlier release's.
+n=$(ls -1 "$base/releases" 2>/dev/null | grep -v '\.tmp$' | sort -r | head -n 1) || true
+p="$base/releases/$n/` + PendingFile + `"
+if [ -n "$n" ] && [ "$base/releases/$n" != "$d" ] && [ -e "$p" ] && ! { flock -n -s 7; } 2>/dev/null 7<"$p"; then
+  devopsy --say info "release $n is under way: its log is saved once it ends, so this is an earlier release's"
+fi
 `
 	} else {
 		s += fmt.Sprintf(`r=$(ls -1 "$base/releases" 2>/dev/null | grep -v '\.tmp$' | grep -- "^"%s | sort -r | head -n 1) || true
-[ -n "$r" ] || { devopsy --say error "no release starting with "%s" in $base/releases"; exit 1; }
+[ -n "$r" ] || { devopsy --say error "no release starting with "%s" in $base/releases" "its releases: $(ls -1 "$base/releases" 2>/dev/null | grep -v '\.tmp$' | sort -r | tr '\n' ' ' | sed 's/ $//')"; exit 1; }
 d="$base/releases/$r"
 [ -f "$d/%s" ] || [ -f "$d/%s" ] || { devopsy --say error "release $r has no log"; exit 1; }
 `, Quote(prefix), Quote(prefix), LogFile, ServerLogFile)

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -158,5 +160,66 @@ func TestJoinLogsBeforeTheFirstSection(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in:\n%s", want, got)
 		}
+	}
+}
+
+// A release that never reached its switch has no server log, and a --log refused by the
+// server (no such release) has neither: no part is shown, its heading neither, where an empty
+// one printed the anchor's line alone, with a leading space.
+func TestJoinLogsWithoutAServerLog(t *testing.T) {
+	t.Parallel()
+	session := "2026-10-17 10:00:00 devopsy release: release of @prod\n" +
+		"2026-10-17 10:00:05 devopsy: error: release 1 not made current\n"
+	for name, c := range map[string]struct{ out, want string }{
+		"no server log":    {session + remote.LogServerPart + "\n", session},
+		"nothing at all":   {"", ""},
+		"an empty section": {session + remote.LogServerPart + "\n" + remote.LogSection + "2026-10-17 10:00:05 a1\n\n", session},
+	} {
+		if got := string(joinLogs([]byte(c.out))); got != c.want {
+			t.Errorf("%s: joined:\n%q\nwant:\n%q", name, got, c.want)
+		}
+	}
+}
+
+// --log with no id during a release, before its switch (no log of its own yet), shows the
+// latest log saved and says so, naming the release under way; a release cut off (its pending
+// file, no one holding it) is not one under way.
+func TestLogDuringARelease(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	id := strings.TrimPrefix(s.current("prod"), "releases/")
+	write(t, filepath.Join(s.root, "shop", "prod", "releases", "29990101000000", remote.PendingFile), "", 0o644)
+	const says = "release 29990101000000 is under way: its log is saved once it ends, so this is an earlier release's"
+	if out, code := s.run(nil, "@prod", "--log"); code != 0 || strings.Contains(out, says) || !strings.Contains(out, "releases/"+id) {
+		t.Errorf("--log beside a release cut off (%d):\n%s", code, out)
+	}
+	// Its pending file's lock held: the probe of it fails.
+	bin := filepath.Join(t.TempDir(), "bin")
+	write(t, filepath.Join(bin, "flock"), "#!/bin/sh\ncase \"$*\" in \"-n -s 7\") exit 1 ;; esac\nexec "+filepath.Join(filepath.Dir(s.root), "bin", "flock")+" \"$@\"\n", 0o755)
+	if out, code := s.run([]string{"PATH=" + bin + ":" + filepath.Join(filepath.Dir(s.root), "bin") + ":/usr/bin:/bin"}, "@prod", "--log"); code != 0 || !strings.Contains(out, "devopsy: "+says+"\n") || !strings.Contains(out, "releases/"+id) {
+		t.Errorf("--log during a release (%d):\n%s", code, out)
+	}
+}
+
+// The server's log ends saying when its part ended and how, written once the session's
+// relay of it is done: an operator gone past the switch never sees the release's end, and
+// --log is where it looks. Only where the follow runs (a tail that answers --version).
+func TestServerLogSaysItsEnd(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	tail := exec.Command("sh", "-c", "tail --version")
+	tail.Env = s.env
+	if tail.Run() != nil {
+		t.Skip("no tail answering --version here: the server's log is not followed")
+	}
+	out, code := s.run(nil, "@prod", "--release")
+	if code != 0 {
+		t.Fatalf("release (%d):\n%s", code, out)
+	}
+	id := strings.TrimPrefix(s.current("prod"), "releases/")
+	log := readString(filepath.Join(s.root, "shop", "prod", "releases", id, remote.ServerLogFile))
+	if !regexp.MustCompile(`\ndevopsy: the server's part ended at [0-9-]{10} [0-9:]{8} UTC, exit 0\n$`).MatchString(log) || strings.Contains(out, "the server's part ended") {
+		t.Errorf("the server's log, not ending on its end or said in the session:\n%s\nsession:\n%s", log, out)
 	}
 }

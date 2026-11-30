@@ -245,7 +245,9 @@ func joinLogs(out []byte) []byte {
 		b.WriteString(line)
 	}
 	for _, p := range parts {
-		if !p.shown {
+		// A part with nothing to show (no server log: a release cut before its switch, a
+		// --log the server refused) gets no heading either.
+		if !p.shown && len(cleanLines(p.lines)) > 0 {
 			b.WriteString(p.at + " " + remote.LogAnchor + "\n")
 			put(p)
 		}

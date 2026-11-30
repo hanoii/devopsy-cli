@@ -270,12 +270,15 @@ are two logs:
   local steps run, the server's lines, the copy's. Each line starts with
   its time in UTC (`2026-10-09 15:24:32`).
 - `devopsy-log-server`: what the server printed from there on, written
-  on the server however your session ends.
+  on the server however your session ends, ending with the time its part
+  ended and its exit code. A release that never reached its switch has
+  none.
 
 `--log` shows the two joined, with progress displays reduced to their
 final state: the most recent release's, or one release's with `--log
-<id>`. The local steps' output stays on your screen only, so they keep
-their terminal.
+<id>`. While a release runs and has no log yet, `--log` shows the latest
+one saved and says so. The local steps' output stays on your screen
+only, so they keep their terminal.
 
 What is likely to take long says its time when it goes through, on a line
 of its own and in the log too: `images fetched (1m12s)`, `'devopsy deploy'
