@@ -4391,3 +4391,23 @@ func TestSnapshotIDWholeWithYes(t *testing.T) {
 		t.Errorf("remove by the whole id (%d):\n%s", code, out)
 	}
 }
+
+// A restore whose restored release's step fails (here its prepare step, run through
+// --release-steps, which says nothing of devopsy's when a step fails) ends on devopsy's
+// error naming the step, as a release's does.
+func TestRestoreFailedStepSaysAnError(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	write(t, filepath.Join(s.dot, "config.yaml"), "project: shop\ndefaults:\n  mode: image\n  release: {prepare: [prep], run: deploy}\nenvironments:\n  prod: {}\n", 0o644)
+	write(t, filepath.Join(s.dot, "commands", "prep"), "#!/bin/sh\n[ -z \"${FAKE_FAIL_PREP:-}\" ] || { echo 'prep: failing on purpose'; exit 5; }\n", 0o755)
+	s.releaseProd(nil)
+	out, code := s.run(nil, "@prod", "--snapshot")
+	m := snapshotID.FindStringSubmatch(out)
+	if code != 0 || m == nil {
+		t.Fatalf("take (%d):\n%s", code, out)
+	}
+	out, code = s.run([]string{"FAKE_FAIL_PREP=1"}, "@prod", "--snapshots", "restore", m[1], "--yes")
+	if code != 5 || !strings.Contains(out, "prep: failing on purpose") || !regexp.MustCompile(`(?m)^devopsy: error: release \d+ not made current: its prepare step failed \(5\)$`).MatchString(out) {
+		t.Errorf("a restore whose prepare step failed (%d), without devopsy's error naming it:\n%s", code, out)
+	}
+}

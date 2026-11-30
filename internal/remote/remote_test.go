@@ -1613,7 +1613,8 @@ exit 0
 	// A failed build: not live, no run step. The pull it made before
 	// failing stays: devopsy never moves a pulled name back, which another
 	// environment may run (release 1's data services are held by digest).
-	if out, err := release("2", "FAIL_BUILD=3"); err == nil || current() != "releases/1/code" || !strings.Contains(out, "release 2 not made current") {
+	// compose's lines are its only words, so devopsy's error names the fetch.
+	if out, err := release("2", "FAIL_BUILD=3"); err == nil || current() != "releases/1/code" || !strings.Contains(out, "devopsy: error: release 2 not made current: its images' fetch failed (") {
 		t.Fatalf("failed build (%v), current %q:\n%s", err, current(), out)
 	}
 	if got := calls(root); strings.Contains(got, "deploy") {
@@ -1777,10 +1778,10 @@ exit 0
 		t.Errorf("image calls:\n%s\nwant:\n%s", got, want)
 	}
 	// A profile's image that fails to pull fails the release before it
-	// goes live, like any pull.
+	// goes live, like any pull, devopsy's error naming the fetch.
 	write(t, filepath.Join(root, image2.Path, "releases", "2", CodeDir, ".devopsy", "compose.yaml"), "services: {}\n")
 	writeRecord(t, filepath.Join(root, image2.Path), "2", ModeImage)
-	if out, err := run(root, script(image2, "2", false), "FAIL_PROFILE_PULL=1"); err == nil || !strings.Contains(out, "release 2 not made current") || strings.Contains(calls(root), "deploy") {
+	if out, err := run(root, script(image2, "2", false), "FAIL_PROFILE_PULL=1"); err == nil || !strings.Contains(out, "devopsy: error: release 2 not made current: its images' fetch failed (") || strings.Contains(calls(root), "deploy") {
 		t.Errorf("a profile's pull failing (%v):\n%s", err, out)
 	}
 	if l, _ := os.Readlink(filepath.Join(root, image2.Path, "current")); l != "releases/1/code" {

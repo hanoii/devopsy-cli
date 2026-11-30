@@ -12,33 +12,6 @@ import (
 // Review of fix/ux, round 1 (mythos1x). Each test below fails on the branch as reviewed and
 // names the bug it proves; the builder moves them into the files of what they cover.
 
-// BUG: a restore whose restored release's prepare step fails ends with no error at all. The
-// step runs through --release-steps, which says nothing of devopsy's when a step fails, and
-// not_live without what failed is now an info line ("release <id> not made current: nothing
-// live changed, ..."): the command exits non-zero on a line that reads as information. A
-// release names its failed step in an error (not_live's second argument); a rollback kept its
-// own error (RollbackNotLive); a restore, whose steps run as a rollback's but whose not_live
-// is a release's, fell between the two.
-func TestReviewRestoreFailedPrepareStepSaysAnError(t *testing.T) {
-	t.Parallel()
-	s := newSyncSetup(t)
-	write(t, filepath.Join(s.dot, "config.yaml"), "project: shop\ndefaults:\n  mode: image\n  release: {prepare: [prep], run: deploy}\nenvironments:\n  prod: {}\n", 0o644)
-	write(t, filepath.Join(s.dot, "commands", "prep"), "#!/bin/sh\n[ -z \"${FAKE_FAIL_PREP:-}\" ] || { echo 'prep: failing on purpose'; exit 5; }\n", 0o755)
-	s.releaseProd(nil)
-	out, code := s.run(nil, "@prod", "--snapshot")
-	m := snapshotID.FindStringSubmatch(out)
-	if code != 0 || m == nil {
-		t.Fatalf("take (%d):\n%s", code, out)
-	}
-	out, code = s.run([]string{"FAKE_FAIL_PREP=1"}, "@prod", "--snapshots", "restore", m[1], "--yes")
-	if code == 0 || !strings.Contains(out, "prep: failing on purpose") {
-		t.Fatalf("the restore's prepare step did not fail (%d):\n%s", code, out)
-	}
-	if !strings.Contains(out, "devopsy: error: ") {
-		t.Errorf("a restore whose prepare step failed (%d) says no error:\n%s", code, out)
-	}
-}
-
 // BUG: a release of a child while its --reset is in its wipe (the wipe's file there, the
 // release lock held by the reset) is refused as "was being reset when it was cut", with the
 // reset as its fix: nothing was cut, the reset runs. CurrentExistsScript says "wiping" for the

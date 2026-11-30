@@ -266,7 +266,7 @@ code="$rel/` + CodeDir + `"
 [ -d "$code" ] || { devopsy --say error "release $id is gone: removed while it waited for the release lock"; exit 1; }
 `
 	if a.sync == nil && !a.rollback {
-		s += partialGuard(a.t, a.project, "not_live 1")
+		s += partialGuard(a.t, a.project, "not_live 1 "+NotLiveSaid)
 	}
 	if a.sync != nil {
 		s += a.sync.wipingGuard(a.t)
@@ -297,7 +297,7 @@ func (a *activation) beforeSteps() string {
 	// release:, as a restart's are.
 	if a.rollback {
 		s += `rb_code="$rel/` + CodeDir + `"; export rb_code
-` + inTTY(`"$base/current"`, a.steps("before")+` "$rb_code"`, "not_live $?") + `unset rb_code
+` + inTTY(`"$base/current"`, a.steps("before")+` "$rb_code"`, "not_live $? "+Quote("its remote before step")) + `unset rb_code
 `
 	} else if len(a.p.Before) > 0 {
 		s += "if [ -n \"$prev\" ]; then\n"
@@ -369,12 +369,12 @@ func (a *activation) checks() string {
 		s += fmt.Sprintf(PrepareScript, devopsyCall(a.project, []string{"--prepare-release"}, false))
 	}
 	if a.rollback {
-		s += inTTY(`"$code"`, a.steps("prepare"), "not_live $?")
+		s += inTTY(`"$code"`, a.steps("prepare"), "not_live $? "+Quote("its prepare step"))
 	}
 	for _, args := range a.p.Prepare {
 		s += a.step("prepare", `"$code"`, args, "not_live $? "+Quote("its prepare step 'devopsy "+strings.Join(args, " ")+"'"))
 	}
-	s += fmt.Sprintf("(cd \"$code\" && %s) || not_live $?\n", devopsyCall(a.project, []string{"--missing-vars"}, false))
+	s += fmt.Sprintf("(cd \"$code\" && %s) || not_live $? "+NotLiveSaid+"\n", devopsyCall(a.project, []string{"--missing-vars"}, false))
 	if a.rollback {
 		// What the restored release's owners' step needs after the
 		// switch, and only that (its labels refuse nothing): the util
@@ -386,13 +386,13 @@ func (a *activation) checks() string {
 		if a.restore != nil {
 			snapArg = ` "$snap"`
 		}
-		s += "(cd \"$code\" && " + devopsyCall(a.project, []string{"--check-mounts", "restored"}, false) + snapArg + ") || not_live 1\n"
+		s += "(cd \"$code\" && " + devopsyCall(a.project, []string{"--check-mounts", "restored"}, false) + snapArg + ") || not_live 1 " + NotLiveSaid + "\n"
 	}
 	if a.restore != nil {
 		// The snapshot's tars read and checked whole, before anything
 		// stops (devopsy's own, still checked: they sit on disk), in the
 		// restored code, whose binds the restored data meets.
-		s += "(cd \"$code\" && " + devopsyCall(a.project, []string{SnapshotStepFlag, "check-tars"}, false) + " \"$snap\") || not_live 1\n"
+		s += "(cd \"$code\" && " + devopsyCall(a.project, []string{SnapshotStepFlag, "check-tars"}, false) + " \"$snap\") || not_live 1 " + NotLiveSaid + "\n"
 	}
 	if a.rollback {
 		s += a.checkStart()
@@ -405,13 +405,13 @@ func (a *activation) checks() string {
 		// the same name, or a network the project names that another
 		// project owns already: they would share it (cli.ProjectConflict,
 		// cli.NetworkConflicts).
-		s += "(cd \"$code\" && " + devopsyCall(a.project, []string{"--check-names"}, false) + " \"$base\") || not_live 1\n"
+		s += "(cd \"$code\" && " + devopsyCall(a.project, []string{"--check-names"}, false) + " \"$base\") || not_live 1 " + NotLiveSaid + "\n"
 		// Mounts whose data would not be what the labels say: a writable
 		// one in the release's tree, data or an owner with no entry, an
 		// entry with two owners, ./mnt whole writable, an owned path
 		// through a link (cli.CheckMounts); and the util image the owners'
 		// step needs after the switch.
-		s += "(cd \"$code\" && " + devopsyCall(a.project, []string{"--check-mounts"}, false) + ") || not_live 1\n"
+		s += "(cd \"$code\" && " + devopsyCall(a.project, []string{"--check-mounts"}, false) + ") || not_live 1 " + NotLiveSaid + "\n"
 		s += a.checkStart()
 	}
 	return s
@@ -421,7 +421,7 @@ func (a *activation) checks() string {
 // door's vets, nothing without a door), before its images: a refused release builds and pulls
 // nothing, and nothing live changes, the watcher still armed.
 func (a *activation) checkStart() string {
-	return "(cd \"$code\" && " + checkStartCall(a.project, false) + ") || not_live 1\n"
+	return "(cd \"$code\" && " + checkStartCall(a.project, false) + ") || not_live 1 " + NotLiveSaid + "\n"
 }
 
 // checkStartImages is the server's judge of the images' own labels (--check-start images) in the
@@ -546,13 +546,13 @@ fetch_release "$rel" || fr=$?
 # SIGPIPE, so nothing died sooner.
 [ "$fr" -ne 0 ] || devopsy --say info "the images of $id are ready" || not_live 1
 rm -f "$rel/` + FetchingFile + `"
-[ "$fr" -eq 0 ] || not_live "$fr"
+[ "$fr" -eq 0 ] || not_live "$fr" "its images' fetch"
 out="$rel/` + ServerLogFile + `"
 # Made before the switch: a full disk or a bad mode fails here, the
 # release not live, rather than at the log's first write after it.
 if ! (umask 077; : >>"$out"); then
   set +e
-` + a.undoLocked() + `  not_live 1
+` + a.undoLocked() + `  not_live 1 "the server log's creation"
 fi
 `
 	return s
@@ -579,8 +579,9 @@ if [ "$rd_status" != 0 ]; then
   # or makes again (images.Recreate), runs the current release's images by
   # its bookmarks, which the restore's fetch never moved.
 ` + a.undoLocked() + `` + killedSays(a.t, a.project, "rd_status", "nothing restored") + `  # Past its first write the mark says what is left, which devopsy says from where it runs (restoreOutcome).
-  [ "$(cut -f3 "$base/` + SyncIncompleteFile + `" 2>/dev/null)" != ` + IncompleteRestore + ` ] || not_live_said=1
-  not_live 1
+  rd_said=` + NotLiveSaid + `
+  [ "$(cut -f3 "$base/` + SyncIncompleteFile + `" 2>/dev/null)" != ` + IncompleteRestore + ` ] || rd_said=` + NotLiveTold + `
+  not_live 1 "$rd_said"
 fi
 ` + sayTook("restore_t", `"snapshot `+a.restore.Snapshot+`'s data restored"`)
 	}
@@ -602,7 +603,7 @@ func (a *activation) goLive() string {
 	// The mark before the pending file goes: a shell killed between them
 	// leaves a release still INCOMPLETE, whose mark --status and
 	// --releases ignore (its id is not current).
-	s += `printf '%s\t%s\t%s\t%s\n' "$id" ` + activating + ` "${prev#releases/}" ` + Quote(snapField) + ` >"$base/` + ActivatingFile + `" || not_live 1
+	s += `printf '%s\t%s\t%s\t%s\n' "$id" ` + activating + ` "${prev#releases/}" ` + Quote(snapField) + ` >"$base/` + ActivatingFile + `" || not_live 1 "the activating mark's write"
 `
 	if a.newRelease() {
 		s += `rm -f "$rel/` + PendingFile + `"

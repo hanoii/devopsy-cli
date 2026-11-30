@@ -1105,9 +1105,9 @@ fi
 func releaseSnapshotSetup(t *Target, projectName string, restore bool) string {
 	// A restore holds the sync and snapshot locks already, to its end.
 	locks := `  exec 5>"$base/` + SyncLockFile + `"
-` + lockWaitOr(5, false, "a sync or an export from $base", "not_live "+strconv.Itoa(LockGaveUpExit)) + `
+` + lockWaitOr(5, false, "a sync or an export from $base", "not_live "+strconv.Itoa(LockGaveUpExit)+" "+NotLiveSaid) + `
   exec 6>"$base/` + SnapshotLockFile + `"
-` + lockWaitOr(6, false, "a snapshot of $base", "not_live "+strconv.Itoa(LockGaveUpExit)) + `
+` + lockWaitOr(6, false, "a snapshot of $base", "not_live "+strconv.Itoa(LockGaveUpExit)+" "+NotLiveSaid) + `
   rm -f "$base/` + SnapshotHoldingFile + `"
 `
 	unlock := "    exec 6>&- 5>&-\n"
@@ -1124,7 +1124,7 @@ if [ -n "$prev" ]; then
   [ "$rs_k" -le "$max_keep" ] || rs_k=$max_keep
   if [ "$rs_k" -le 1 ]; then
     devopsy --say error "this server keeps 1 release (releases: keep), and a release snapshot goes with the release it belongs to: keep 2 or more, or turn release snapshots off"
-    not_live 1
+    not_live 1 ` + NotLiveSaid + `
   fi
 ` + locks + `  (umask 077; mkdir -p "$snaps")
   rs=0
@@ -1132,13 +1132,13 @@ if [ -n "$prev" ]; then
   case $rs in
     0) rs_id=$(devopsy ` + ReleaseIDFlag + ` "$snaps") ;;
     ` + strconv.Itoa(SnapshotSkippedExit) + `) ;;
-    *) not_live 1 ;;
+    *) not_live 1 ` + NotLiveSaid + ` ;;
   esac
   if [ -n "$rs_id" ]; then
     # A take from here to its detached tar's end, which keeps fd 6: the
     # holding file says so to --snapshots and --status.
     : >"$base/` + SnapshotHoldingFile + `"
-    (umask 077; : >>"$rel/` + ServerLogFile + `") || not_live 1
+    (umask 077; : >>"$rel/` + ServerLogFile + `") || not_live 1 "the server log's creation"
     not_live_hook() {
       if grep -q -e '^snapshot ' -e '^stop ' "$base/` + SyncStateFile + `" 2>/dev/null; then
         (cd "$base/current" && ` + devopsyCall(projectName, []string{"--sync-services", "settle"}, false) + `) || true
@@ -1421,26 +1421,33 @@ func fetchImages(projectName string) string {
 // build, every profile's included (fetchImages).
 var ProfilePull = []string{"--profile", "*", "pull", "--ignore-buildable"}
 
-// NotLive is not_live <code> [<what failed>], for a new release that does not go live:
-// marked failed, so rollbacks skip it and keep never counts it. With what failed (a step,
-// which says nothing of devopsy's) it is the error; without, the error is what failed's own,
-// said above, and this the outcome; with $not_live_said set (a restore's data step that
-// wrote, whose outcome the operator's devopsy says), nothing. A first one
-// leaves its environment's directory too: --destroy, or --releases
+// NotLive is not_live <code> [<what failed>|said|told], for a new release that does not go
+// live: marked failed, so rollbacks skip it and keep never counts it. Its error is the
+// default, naming what failed when given (a step, which says nothing of devopsy's when it
+// fails), so a caller that passes nothing fails loud; "said" when the caller's command said
+// its own error above, the outcome then an info line; "told" when devopsy on the operator's
+// side says the outcome (a restore's data step past its first write: restoreOutcome),
+// nothing. A first one leaves its environment's directory too: --destroy, or --releases
 // remove failed, takes it away. $rel and $id are set.
 const NotLive = `not_live() {
   ! command -v not_live_hook >/dev/null 2>&1 || not_live_hook
   touch "$rel/` + FailedFile + `"
-  if [ -n "${not_live_said:-}" ]; then
-    :
-  elif [ -n "${2:-}" ]; then
-    devopsy --say error "release $id not made current: $2 failed ($1)" "nothing live changed: the release stays on the server, marked failed"
-  else
-    devopsy --say info "release $id not made current: nothing live changed, and the release stays on the server, marked failed"
-  fi
+  case ${2:-} in
+    ` + NotLiveSaid + `) devopsy --say info "release $id not made current: nothing live changed, and the release stays on the server, marked failed" ;;
+    ` + NotLiveTold + `) ;;
+    '') devopsy --say error "release $id not made current ($1)" "nothing live changed: the release stays on the server, marked failed" ;;
+    *) devopsy --say error "release $id not made current: $2 failed ($1)" "nothing live changed: the release stays on the server, marked failed" ;;
+  esac
   exit "$1"
 }
 `
+
+// NotLiveSaid is not_live's second argument when what failed said its own error, and
+// NotLiveTold when devopsy on the operator's side says the outcome.
+const (
+	NotLiveSaid = "said"
+	NotLiveTold = "told"
+)
 
 // RollbackNotLive is not_live for a rollback: the release it would restore stays as it was.
 // It is the error, the restored release's steps (--release-steps) saying none when one fails.
@@ -1457,7 +1464,7 @@ const RollbackNotLive = `not_live() {
 // keep what each release had. Only for projects with those labels (outside
 // comments).
 const PrepareScript = `if grep -qsE '^[^#]*devopsy\.(role|import\.)' "$code"/.devopsy/compose.yaml "$code"/.devopsy/compose.override.y*ml; then
-  (cd "$code" && %s) || not_live 1
+  (cd "$code" && %s) || not_live 1 ` + NotLiveSaid + `
 fi
 `
 
