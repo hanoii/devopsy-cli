@@ -38,6 +38,10 @@ func TestReviewOpus1UsageErrorsMissed(t *testing.T) {
 		// --debug environments with an address refused by a Failure of its own, exit 1.
 		{"@prod --debug environments exits 1", []string{"@prod", "--debug", "environments"}},
 		{"a Needs: target command without one exits 1", []string{"remote-only"}},
+		// --init takes a project's name: a flag there exits 0 in a project ("nothing to do")
+		// and 1 outside one ("project \"--x\": lowercase letters..."), where --ssh-keys --for
+		// and --project-users add refuse a name of the wrong shape as a usage error.
+		{"--init --x is no usage error", []string{"--init", "--x"}},
 	} {
 		os.Remove(s.sshLog)
 		out, code := s.run(nil, c.args...)
