@@ -179,7 +179,7 @@ func (s *doorSide) vetVerdict(v remote.DoorVet, run vetRun) int {
 		line := vetRefusal(v.Prefix, run.problems, s.judging)
 		log.Error(line)
 		doorRecord(line + ": " + run.said)
-		return 2
+		return doorRefusal(s.handedOver)
 	default:
 		log.SayForAdmin(report.ErrorLevel, report.VetFailed)
 		doorRecord(fmt.Sprintf("refused: the vet %s exited %d: %s", v.Command, run.status, run.said))

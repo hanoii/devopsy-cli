@@ -111,7 +111,8 @@ const doorNotHere = 1
 // have is not the door saying no, doorNotHere, which a question whose failure has a plain way
 // on takes as such (doorRefusedIt); any other is the admin's, said by its code
 // (report.DoorConfigUnread) and nothing of the config, its path and its words the deploy
-// user's, who reads them in its own --project-users or --server-info (sayDoorUnread).
+// user's, who reads them in its own --project-users or --server-info (sayDoorUnread). code is the
+// request's refusal (doorRefusal).
 func refuseSettings(l *report.Logger, who string, code int, err error) int {
 	if errors.Is(err, remote.ErrNotADoorUser) {
 		l.Error(fmt.Sprintf("refused: %s is not a project user here", who))
@@ -1148,7 +1149,7 @@ func (s *doorSide) begin(users doorUsers, args []string) int {
 		// What failed is the deploy user's files, its paths in the refusals' log alone.
 		doorRecord(fmt.Sprintf("refused: the live users' list: %v", err))
 		s.logger().Error("refused: the door could not update its list of the server's project users, which the server's admin finds in its refusals' log")
-		return 2
+		return doorRefusal(s.handedOver)
 	}
 	s.liveUsers = door.LiveUsersOf(users.dir)
 	s.gens = generations{doorDir: users.dir, bound: s.bound}
@@ -1911,9 +1912,9 @@ func (unsealed) Seal(path string) (string, error) { return path, nil }
 
 // startExit is a compose request's exit for what startChecks gave: a refusal of the moment
 // is a refusal like any other there.
-func startExit(code int) int {
+func (s *doorSide) startExit(code int) int {
 	if code == doorForNow {
-		return 2
+		return doorRefusal(s.handedOver)
 	}
 	return code
 }
@@ -1935,7 +1936,7 @@ func (s *doorSide) judge(config string, file map[string]any, profiles, dir strin
 	c.release()
 	// A refusal with under a second of the judge's time left is that time spent, whatever step
 	// it stopped at: of the moment, never the file's.
-	if code == 2 && s.bound != nil && s.bound.within(0) < time.Second {
+	if code == doorAskRefused && s.bound != nil && s.bound.within(0) < time.Second {
 		s.logger().Error("refused for now: this server's check of what would start ran out of its time, spent waiting for other work on the server: try again")
 		return doorForNow
 	}
@@ -1948,7 +1949,7 @@ func (s *doorSide) judge(config string, file map[string]any, profiles, dir strin
 func (s *doorSide) compose(config string, file map[string]any, profiles, dir string, argv []string) int {
 	c, code := s.startChecks(config, file, profiles, dir, argv, askCompose)
 	if c.answered || code != 0 {
-		return startExit(code)
+		return s.startExit(code)
 	}
 	real, name, locks, gen, checked := c.real, c.name, c.locks, c.gen, c.checked
 	starts := door.StartsContainers(argv[0])

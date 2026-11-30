@@ -447,6 +447,13 @@ func TestDoorJudgeStartsNothing(t *testing.T) {
 	if code := side().compose("", file("busybox:1.37"), "", filepath.Join(tree, "prod"), []string{"up", "-d"}); code != 2 {
 		t.Errorf("a start whose vet failed: exit %d", code)
 	}
+	// Handed over, as a project user's compose is, its exit the command's: 1 for any refusal,
+	// one of the moment included.
+	handed := side()
+	handed.handedOver = true
+	if code := handed.compose("", file("busybox:1.37"), "", filepath.Join(tree, "prod"), []string{"up", "-d"}); code != 1 {
+		t.Errorf("a start handed over whose vet failed: exit %d, want 1", code)
+	}
 }
 
 // A judge refused with under a second of its shared bound left is that time spent, of the
