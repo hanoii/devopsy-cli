@@ -103,7 +103,8 @@ func (w boundedWait) flock(log *report.Logger, f *os.File, how int) error {
 // error, when another holds it.
 func tryFlock(f *os.File, how int) (bool, error) { return pathlock.TryFlock(f, how) }
 
-// ended is the error of a wait the bound, or its context, ended: a waitEnded.
+// ended is the error of a wait its bound ended: a waitEnded (its context's end is
+// errInterrupted).
 func (w boundedWait) ended(bound time.Duration) error {
 	if w.held != "" {
 		return waitEnded(w.what + " still held by " + w.held + " after " + boundWords(bound))

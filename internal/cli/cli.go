@@ -92,16 +92,16 @@ type Plan struct {
 // were stopped comes back root's).
 var startingCommands = []string{"up", "start", "restart", "run", "create", "watch", "scale"}
 
-// composeValueFlags are compose's global flags that take a value as the
-// next argument.
-var composeValueFlags = []string{"--ansi", "--env-file", "-f", "--file", "--parallel", "--profile", "--progress", "-p", "--project-name", "--project-directory"}
+// ComposeGlobalValueFlags are compose's global flags that take a value as the
+// next argument, the one table of them (a project user's compose reads it too).
+var ComposeGlobalValueFlags = []string{"--ansi", "--env-file", "-f", "--file", "--parallel", "--profile", "--progress", "-p", "--project-name", "--project-directory"}
 
 // composeCommand is the compose command in args (what follows docker
 // compose), past its global flags: "" without one.
 func composeCommand(args []string) string {
 	for i := 0; i < len(args); i++ {
 		switch a := args[i]; {
-		case slices.Contains(composeValueFlags, a):
+		case slices.Contains(ComposeGlobalValueFlags, a):
 			i++
 		case strings.HasPrefix(a, "-"):
 		default:
@@ -139,7 +139,7 @@ var ComposeValueFlags = map[string][]string{
 // only before its service, past which everything is the container's
 // command (run --rm app composer update --dry-run starts app: checked
 // with Compose 5.5, review of 2026-10-23, round 4). Never a flag's value
-// (ComposeValueFlags, composeValueFlags, which compose takes after the
+// (ComposeValueFlags, ComposeGlobalValueFlags, which compose takes after the
 // command too). The last one says, as a bool flag parses its value
 // (--dry-run=0 starts); a value compose cannot parse fails the command,
 // which starts nothing.
@@ -154,7 +154,7 @@ func dryRun(args []string) bool {
 		case strings.HasPrefix(a, "--dry-run="):
 			v, err := strconv.ParseBool(strings.TrimPrefix(a, "--dry-run="))
 			dry = err != nil || v
-		case slices.Contains(composeValueFlags, a) || slices.Contains(ComposeValueFlags[command], a):
+		case slices.Contains(ComposeGlobalValueFlags, a) || slices.Contains(ComposeValueFlags[command], a):
 			i++
 		case strings.HasPrefix(a, "-"):
 		case command == "":

@@ -264,7 +264,7 @@ func runImages(args []string, color bool) int {
 		data, err := images.DecodeData(v)
 		if err != nil {
 			report.Error("the parent's images (" + images.SyncImagesEnv + "): " + err.Error())
-			return 2
+			return 1
 		}
 		s.SyncData = data
 	}

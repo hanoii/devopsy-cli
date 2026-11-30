@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -16,6 +17,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/hanoii/devopsy-cli/internal/cli"
+	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 )
 
@@ -354,6 +357,20 @@ func TestDoorClientGivesComposesOwnHelp(t *testing.T) {
 	for _, flag := range []string{"--help", "-h"} {
 		if real, out := run("compose", flag); real != "compose "+flag {
 			t.Errorf("docker compose %s: the real docker was asked %q:\n%s", flag, real, out)
+		}
+	}
+}
+
+// The door's verbs (door.Verbs, what a project user may pass) say each flag's arity as compose's
+// own table does (cli.ComposeValueFlags), which composeHelp and dryRun read: a flag one takes
+// a value of and the other not would read a command's own words as compose's, or the reverse.
+func TestDoorVerbsArityIsCompose(t *testing.T) {
+	t.Parallel()
+	for verb, flags := range door.Verbs {
+		for flag, arity := range flags {
+			if got := slices.Contains(cli.ComposeValueFlags[verb], flag); got != (arity == 1) {
+				t.Errorf("%s %s: the door's arity %d, compose's table takes a value: %v", verb, flag, arity, got)
+			}
 		}
 	}
 }

@@ -150,7 +150,7 @@ func composeAsksHelp(args []string) bool {
 		switch {
 		case a == "-h" || a == "--help":
 			return true
-		case (a == "--profile" || slices.Contains(composeGlobals, a)) && i+1 < len(args):
+		case slices.Contains(cli.ComposeGlobalValueFlags, a) && i+1 < len(args):
 			i++
 		case !strings.HasPrefix(a, "-"):
 			return composeHelp(args[i:])
@@ -292,13 +292,10 @@ func dockerConfig() string {
 	return filepath.Join(config, "config.json")
 }
 
-// composeGlobals are compose's own flags that take a value, and composeLone those that take
-// none and change only what renders. Any other global flag (for example --dry-run) is
+// composeLone are compose's global flags that take no value and change only what renders,
+// beside those that take one (cli.ComposeGlobalValueFlags). Any other global flag (for example --dry-run) is
 // refused: the door gets the verb and what follows it, so it would run the command without.
-var (
-	composeGlobals = []string{"-f", "--file", "--project-directory", "-p", "--project-name", "--env-file", "--ansi", "--progress", "--parallel"}
-	composeLone    = []string{"--compatibility", "--all-resources"}
-)
+var composeLone = []string{"--compatibility", "--all-resources"}
 
 // dockerCompose renders what a compose command is about, with this user's rights,
 // and asks the door to run the verb on that.
@@ -321,7 +318,7 @@ loop:
 		case a == "--profile" && i+1 < len(args):
 			profiles = append(profiles, args[i+1])
 			i += 2
-		case slices.Contains(composeGlobals, a) && i+1 < len(args):
+		case slices.Contains(cli.ComposeGlobalValueFlags, a) && i+1 < len(args):
 			if a == "--project-directory" {
 				dir = args[i+1]
 			}
@@ -332,7 +329,7 @@ loop:
 			switch {
 			case valued && name == "--profile":
 				profiles = append(profiles, value)
-			case valued && slices.Contains(composeGlobals, name):
+			case valued && slices.Contains(cli.ComposeGlobalValueFlags, name):
 				if name == "--project-directory" {
 					dir = value
 				}
