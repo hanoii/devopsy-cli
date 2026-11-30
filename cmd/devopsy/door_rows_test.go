@@ -752,6 +752,51 @@ func TestDoorSealedCopyGivesOthersNoWrite(t *testing.T) {
 	})
 }
 
+// A space an older door made, with its group's bits (0755, 0750, a sealed copy's 0664), loses
+// them at the next request that reaches each part: the shared directories, the sealed copies'
+// and each copy's files, never by a step of an upgrade. A directory with an ACL is its maker's
+// to set (acl's g::-), never chmod's, which would set its mask.
+//
+// Not parallel: it sets PATH (doorFakes).
+func TestDoorTightensWhatAnOlderDoorMade(t *testing.T) {
+	doorFakes(t)
+	root := t.TempDir()
+	space, tree := filepath.Join(root, "space"), filepath.Join(root, "tree")
+	if err := os.MkdirAll(filepath.Join(tree, "prod", "conf"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	side := &doorSide{policy: door.Policy{Project: "shop", User: "devopsy-shop", Space: space, Tree: tree}, real: "docker", env: os.Environ()}
+	old := filepath.Join(side.policy.Sealed(), "0123456789abcdef01234567")
+	for dir, mode := range map[string]fs.FileMode{filepath.Join(space, "mnt"): 0o755, filepath.Join(space, "sealed"): 0o755, side.policy.Sealed(): 0o750, old: 0o755, filepath.Join(old, "x"): 0o775} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		defer os.Chmod(dir, 0o700)
+		if err := os.Chmod(dir, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := testfile.Write(filepath.Join(old, "x", "app.ini"), []byte("a=b\n"), 0o664); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(old, "x", "app.ini"), 0o664); err != nil {
+		t.Fatal(err)
+	}
+	if code := side.mnt(filepath.Join(tree, "prod")); code != 0 {
+		t.Fatalf("mnt: exit %d", code)
+	}
+	if _, err := side.Seal(filepath.Join(tree, "prod", "conf")); err != nil {
+		t.Fatal(err)
+	}
+	side.pruneSealed()
+	for _, p := range []string{filepath.Join(space, "mnt"), filepath.Join(space, "sealed"), side.policy.Sealed(), old, filepath.Join(old, "x"), filepath.Join(old, "x", "app.ini")} {
+		if fi, err := os.Stat(p); err != nil || fi.Mode().Perm()&0o072 != 0 {
+			rel, _ := filepath.Rel(space, p)
+			t.Errorf("%s stays %v (%v)", rel, fi.Mode().Perm(), err)
+		}
+	}
+}
+
 // An entry the door made a directory, not knowing it is a file (as Docker would at up), is
 // replaced by the file while it is empty; one that holds something stays, and is refused.
 //

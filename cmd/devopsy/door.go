@@ -751,7 +751,9 @@ func (s *doorSide) pruneSealed() {
 		// A killed door's half-made copy too, by the same age.
 		if err == nil && !held[e.Name()] && time.Since(fi.ModTime()) > time.Hour {
 			_ = os.RemoveAll(filepath.Join(sealed, e.Name()))
+			continue
 		}
+		closeCopy(filepath.Join(sealed, e.Name()))
 	}
 }
 
@@ -1571,7 +1573,10 @@ const doorThrough = 0o701
 
 // doorDir makes dir, a directory of the door's space, with mode exactly, whatever the door's
 // umask (077) would take of it, and each parent missing the same way as a way through
-// (doorThrough); one there already is left as it is. The door runs under a group of its own
+// (doorThrough); one there already is brought to mode at each call (an older door's, made with
+// its group's bits), unless it has an ACL, which its maker (closedDir, acl) sets whole at each
+// call, since a chmod there sets the mask and cuts the project user's own access. The door
+// runs under a group of its own
 // (remote.DoorRunGroup), which owns everything it makes and is given nothing: the group is
 // anyone's that a sudo lets hold it, and a mode's group bits would open a project's files to
 // them.
@@ -1584,12 +1589,35 @@ func doorDir(dir string, mode fs.FileMode) error {
 		}
 	}
 	if err := os.Mkdir(dir, mode); err != nil {
-		if errors.Is(err, fs.ErrExist) {
-			return nil
+		if !errors.Is(err, fs.ErrExist) {
+			return err
 		}
-		return err
+		if fi, err := os.Lstat(dir); err != nil || fi.Mode().Perm() == mode || hasACL(dir) {
+			return err
+		}
 	}
 	return os.Chmod(dir, mode)
+}
+
+// hasACL says whether path has an access ACL of its own beyond its mode.
+func hasACL(path string) bool {
+	n, err := unix.Lgetxattr(path, "system.posix_acl_access", nil)
+	return err == nil && n > 0
+}
+
+// closeCopy takes the door's group's bits and others' write from everything in dir, a sealed
+// copy an older door extracted under another umask, links aside: the copy's files are the
+// deploy user's, with no ACL.
+func closeCopy(dir string) {
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.Type()&fs.ModeSymlink != 0 {
+			return nil
+		}
+		if fi, err := d.Info(); err == nil && fi.Mode().Perm()&0o072 != 0 {
+			_ = os.Chmod(p, fi.Mode().Perm()&^0o072|fi.Mode()&(fs.ModeSetuid|fs.ModeSetgid|fs.ModeSticky))
+		}
+		return nil
+	})
 }
 
 // acl gives this project user perms on path, the door's group nothing (doorDir) and others
