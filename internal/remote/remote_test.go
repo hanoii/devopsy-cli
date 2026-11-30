@@ -635,6 +635,14 @@ func TestLockWaitSaysItsTime(t *testing.T) {
 	if out := run("false"); strings.Contains(out, "done waiting") || !strings.Contains(out, "x did not end in 10 minutes") {
 		t.Errorf("a wait that gave up said:\n%s", out)
 	}
+	// A wait on an environment's lock names it by the session's address, which the operator
+	// knows it by, else by its directory.
+	for address, want := range map[string]string{"prod": "waiting for a snapshot of @prod,", "": "waiting for a snapshot of /srv/shop/prod,"} {
+		script := "set -eu\ndevopsy() { echo \"$*\"; }\nflock() { [ \"$1\" != -n ]; }\nbase=/srv/shop/prod\n" + AddressEnv + "=" + Quote(address) + "\n" + envOn + lockWait(6, false, "a snapshot of ${env_on:-$base}")
+		if out, _ := exec.Command("sh", "-c", script).CombinedOutput(); !strings.Contains(string(out), want) {
+			t.Errorf("a wait, the session's address %q:\n%s", address, out)
+		}
+	}
 }
 
 // devopsy's containers found by their labels: only the push needs it,

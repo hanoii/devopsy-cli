@@ -65,7 +65,7 @@ const (
 // --status never says a snapshot is taken while another holds it.
 func snapshotLock(stdin bool) string {
 	return `exec 6>"$base/` + SnapshotLockFile + `"
-` + lockWait(6, stdin, "a snapshot of $base") + `
+` + lockWait(6, stdin, "a snapshot of ${env_on:-$base}") + `
 rm -f "$base/` + SnapshotHoldingFile + `"
 `
 }
@@ -112,7 +112,7 @@ trap - INT TERM HUP
 [ "$sb" = 0 ] || exit "$sb"`
 	}
 	snapLock := `exec 6>"$base/` + SnapshotLockFile + `"
-` + lockWait(6, false, "another snapshot of $base") + `
+` + lockWait(6, false, "another snapshot of ${env_on:-$base}") + `
 : >"$base/` + SnapshotHoldingFile + `"
 `
 	s := "set -eu\n" + basePrelude(t) + "exec 1>&2\n" + NoExit255
@@ -127,7 +127,7 @@ cd "$base/current"
 	refuse := markRefusal(t, "no snapshot taken", `"a snapshot of it would restore as complete" `+syncFixes(t), "exit 1")
 	s += refuse + snapLock + step("leftovers") + "\n" + step("check") + "\n" + step("mirror") + "\nexec 6>&-\n"
 	s += releaseLock(false, false) + `exec 5>"$base/` + SyncLockFile + `"
-` + lockWait(5, false, "a sync or an export from $base") + "\n" + settleSync(projectName) + snapLock + refuse
+` + lockWait(5, false, "a sync or an export from ${env_on:-$base}") + "\n" + settleSync(projectName) + snapLock + refuse
 	s += `cur=$(readlink "$base/current"); cur=${cur%/` + CodeDir + `}
 id=$(devopsy ` + ReleaseIDFlag + ` "$snaps")
 devopsy --say info "taking snapshot $id of ${cur#releases/}"
@@ -253,7 +253,7 @@ export ` + RestoreByEnv + `=` + Quote(r.By)
 	}
 	s += `
 ` + watchSession(false) + `exec 5>"$base/` + SyncLockFile + `"
-` + lockWait(5, false, "a sync or an export from $base") + `
+` + lockWait(5, false, "a sync or an export from ${env_on:-$base}") + `
 ` + settleSync(projectName) + snapshotLock(false) + `cur=$(readlink "$base/current"); cur=${cur%/` + CodeDir + `}
 ` + releaseImages(projectName, t) + recoverFetch + `devopsy --say info "restoring snapshot ` + r.Snapshot + `'s data under ${cur#releases/}"
 ` + timerStart("restore_t") + step("check-fit", `"$snap"`) + ` || exit 1

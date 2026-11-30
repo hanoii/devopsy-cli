@@ -1174,7 +1174,7 @@ trap '' PIPE
 // other). On fd 5, as in every script holding it.
 func syncSourceLock() string {
 	return releaseLock(true, false) + `exec 5>"$base/` + SyncLockFile + `"
-` + lockWait(5, false, "another sync from $base") + "\n"
+` + lockWait(5, false, "another sync from ${env_on:-$base}") + "\n"
 }
 
 // PushScript is the parent's side of a sync: under a shared hold of the

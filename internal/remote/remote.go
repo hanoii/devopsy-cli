@@ -612,7 +612,7 @@ func basePrelude(t *Target) string {
 	if t.Path != "" {
 		envExport = `# The images' rules count a snapshot's bookmarks as the environment's own.
 export ` + images.SnapshotsEnv + `="$snaps" ` + images.BaseEnv + `="$base"
-`
+` + envOn
 	}
 	// The detached update check would inherit the scripts' locks (fds 8
 	// and 9) and hold them while it asks GitHub. The checks of the
@@ -631,6 +631,11 @@ snaps="$base/snapshots"
 [ -z "$snap_root" ] || snaps="$snap_root"/` + Quote(t.Path) + `
 ` + envExport
 }
+
+// envOn sets $env_on, the environment as what a script says names it: the session's address
+// (as typed, which the operator knows it by), else its directory.
+const envOn = `env_on=$base; [ -z "${` + AddressEnv + `:-}" ] || env_on="@$` + AddressEnv + `"
+`
 
 // serverPrelude is basePrelude for a script of the server's (--gc, --server-info,
 // --project-users, --server-setup), which acts on no environment: t's path left out, even
@@ -1105,9 +1110,9 @@ fi
 func releaseSnapshotSetup(t *Target, projectName string, restore bool) string {
 	// A restore holds the sync and snapshot locks already, to its end.
 	locks := `  exec 5>"$base/` + SyncLockFile + `"
-` + lockWaitOr(5, false, "a sync or an export from $base", "not_live "+strconv.Itoa(LockGaveUpExit)+" "+NotLiveSaid) + `
+` + lockWaitOr(5, false, "a sync or an export from ${env_on:-$base}", "not_live "+strconv.Itoa(LockGaveUpExit)+" "+NotLiveSaid) + `
   exec 6>"$base/` + SnapshotLockFile + `"
-` + lockWaitOr(6, false, "a snapshot of $base", "not_live "+strconv.Itoa(LockGaveUpExit)+" "+NotLiveSaid) + `
+` + lockWaitOr(6, false, "a snapshot of ${env_on:-$base}", "not_live "+strconv.Itoa(LockGaveUpExit)+" "+NotLiveSaid) + `
   rm -f "$base/` + SnapshotHoldingFile + `"
 `
 	unlock := "    exec 6>&- 5>&-\n"
@@ -2295,7 +2300,7 @@ if [ -d "$base/.devopsy" ] && [ ! -d "$base/releases" ]; then
   exit 1
 fi
 ` + releaseLock(false, false) + `exec 5>"$base/` + SyncLockFile + `"
-` + lockWait(5, false, "a sync or an export from $base") + `
+` + lockWait(5, false, "a sync or an export from ${env_on:-$base}") + `
 ` + snapshotLock(false) + releaseImages(projectName, t) + `image_lock exclusive removing || { il_rc=$?; devopsy --say error "$base stays as it was"; exit "$il_rc"; }
 ` + lockedGate(true, "image_unlock; ") + `img recover "$base"
 dir=
