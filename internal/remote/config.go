@@ -1116,6 +1116,11 @@ type Config struct {
 // config.yaml and config.local.yaml (projectDir is its .devopsy/, "" outside
 // one).
 func LoadConfig(projectDir string) (*Config, error) {
+	return loadConfig(projectDir, ConfigFile, LocalConfigFile)
+}
+
+// loadConfig is LoadConfig reading the project's files named, in order.
+func loadConfig(projectDir string, names ...string) (*Config, error) {
 	c := &Config{Environments: map[string]*Target{}, Aliases: map[string]Alias{}}
 	if file := UserConfigFile(); file != "" {
 		f, err := readConfigFile(file, true)
@@ -1131,7 +1136,7 @@ func LoadConfig(projectDir string) (*Config, error) {
 		return c, nil
 	}
 	var defaults *Target
-	for _, name := range []string{ConfigFile, LocalConfigFile} {
+	for _, name := range names {
 		file := filepath.Join(projectDir, name)
 		f, err := readConfigFile(file, false)
 		if os.IsNotExist(err) {
@@ -2093,10 +2098,11 @@ func (c *Config) Inherits(name string) ([]string, error) {
 	return nil, nil
 }
 
-// Inherits is Config.Inherits by the project's config in projectDir (a checkout's: what a
-// release of it will take).
+// Inherits is Config.Inherits by the config a release of the checkout in projectDir carries:
+// its config.yaml, never config.local.yaml, which stays on its machine, so the write takes what
+// the release's loader will.
 func Inherits(projectDir, name string) ([]string, error) {
-	c, err := LoadConfig(projectDir)
+	c, err := loadConfig(projectDir, ConfigFile)
 	if err != nil {
 		return nil, err
 	}

@@ -1437,6 +1437,25 @@ func TestSyncNamesWhatTheChildTakesFromAParentPassingNothing(t *testing.T) {
 	}
 }
 
+// A release takes from its parent by the config it carries, its config.yaml: a
+// config.local.yaml, which never leaves the operator, changes nothing of what its first
+// inherit.env holds, as it changes nothing of what its loader reads.
+func TestReleaseTakesByTheConfigItCarries(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	write(t, filepath.Join(s.dot, "config.yaml"), "project: shop\ndefaults:\n  mode: image\n  release: deploy\nenvironments:\n  prod: {inherit: [KEY, EXTRA]}\n  dev: {parent: prod}\n", 0o644)
+	s.releaseProd(nil)
+	write(t, filepath.Join(s.root, "shop", "prod", "shared", ".env"), "KEY=k\nEXTRA=x\n", 0o600)
+	write(t, filepath.Join(s.dot, "config.local.yaml"), "environments:\n  prod: {inherit: [KEY]}\n", 0o644)
+	out, code := s.run(nil, "@dev", "--release")
+	if code != 0 {
+		t.Fatalf("dev's first release (%d):\n%s", code, out)
+	}
+	if got := readString(filepath.Join(s.root, "shop", "dev", "shared", "inherit.env")); got != "KEY='k'\nEXTRA='x'\n" {
+		t.Errorf("dev's first release, whose config.yaml takes KEY and EXTRA: %q\n%s", got, out)
+	}
+}
+
 // --sync reruns the run step of what is deployed on the child: the
 // release's own config on the server decides, as for a rollback or a
 // restart, never the checkout, which may be another branch.
