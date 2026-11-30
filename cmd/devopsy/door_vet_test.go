@@ -62,6 +62,10 @@ func TestDoorVetVerdicts(t *testing.T) {
 		"two counts":            {"echo 'problems 1'; echo 'problems 1'; exit 1", doorForNow, failed},
 		"a count of no form":    {"echo 'problems 02'; exit 1", doorForNow, failed},
 		"an empty line":         {"echo; exit 0", doorForNow, failed},
+		// A counter holds 18 digits (parseDecimal): a bump to past it would leave one no read
+		// takes back.
+		"a bump to the last number": {"echo 'bump shop 999999999999999998'; exit 0", 0, ""},
+		"a bump past the last":      {"echo 'bump shop 999999999999999999'; exit 0", doorForNow, failed},
 		// A megabyte, past what is read and past a full pipe's size after it, so a door that
 		// stopped reading at its limit would leave the vet blocked on its write until its bound.
 		"past what is read": {"head -c 1048576 /dev/zero | tr '\\0' x; echo; exit 0", doorForNow, failed},

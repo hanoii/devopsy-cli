@@ -228,7 +228,9 @@ func parseVetOut(out []byte, over bool) vetOut {
 			o.again = true
 			continue
 		case len(f) == 3 && f[0] == "bump" && remote.ValidName(f[1]):
-			if n, ok := parseDecimal(f[2]); ok {
+			// The counter the bump writes, past n, must read back: a number past what a
+			// counter holds would leave one no read takes.
+			if n, ok := parseDecimal(f[2]); ok && readsBack(n+1) {
 				o.bumps = append(o.bumps, vetBump{project: f[1], n: n})
 				continue
 			}
@@ -253,6 +255,12 @@ func parseDecimal(s string) (uint64, bool) {
 	}
 	n, err := strconv.ParseUint(s, 10, 64)
 	return n, err == nil
+}
+
+// readsBack says whether n, written as devopsy writes a number, reads back (parseDecimal).
+func readsBack(n uint64) bool {
+	_, ok := parseDecimal(strconv.FormatUint(n, 10))
+	return ok
 }
 
 // logger is what the side says through: its own log, else report's default.
