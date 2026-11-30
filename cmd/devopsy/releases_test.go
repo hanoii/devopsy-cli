@@ -38,6 +38,14 @@ func TestChooseFailed(t *testing.T) {
 	if kept := keptNewer(rs); !slices.Equal(kept, []string{"6"}) {
 		t.Errorf("kept: %v", kept)
 	}
+	// With none current, every incomplete one: none older than a current one to go.
+	none := []remote.Release{{ID: "3", Incomplete: true}, {ID: "2", Failed: true}, {ID: "1", Incomplete: true}}
+	if kept := keptNewer(none); !slices.Equal(kept, []string{"3", "1"}) {
+		t.Errorf("kept with none current: %v", kept)
+	}
+	if got, _, err := chooseReleases(&remote.Target{Name: "prod"}, none, []string{"failed"}, true); err != nil || len(got) != 1 || got[0].ID != "2" {
+		t.Errorf("failed with none current: %v (%v)", got, err)
+	}
 }
 
 // A rollback with no release before the current one, right after a rollback, says the newer

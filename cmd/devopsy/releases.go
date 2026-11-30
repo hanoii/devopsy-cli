@@ -78,7 +78,11 @@ func runReleases(t *remote.Target, projectName string, args []string, color bool
 		return failErr(err)
 	}
 	if kept := keptNewer(releases); len(kept) > 0 && slices.Contains(words[1:], "failed") {
-		report.Info("failed leaves "+report.JoinAnd(kept)+", INCOMPLETE and newer than the current release: each may be a release between its upload and its activation",
+		newer := "newer than the current release"
+		if !slices.ContainsFunc(releases, func(r remote.Release) bool { return r.Current }) {
+			newer = "with no release current"
+		}
+		report.Info("failed leaves "+report.JoinAnd(kept)+", INCOMPLETE and "+newer+": each may be a release between its upload and its activation",
 			"to remove one, name it by its id")
 	}
 	if len(chosen) == 0 {
@@ -115,8 +119,8 @@ func runReleases(t *remote.Target, projectName string, args []string, color bool
 	return code
 }
 
-// keptNewer are the incomplete releases newer than the current one, which failed leaves:
-// one may still be between its upload and its activation.
+// keptNewer are the incomplete releases newer than the current one, every one when none is
+// current, which failed leaves: one may still be between its upload and its activation.
 func keptNewer(releases []remote.Release) []string {
 	var kept []string
 	for _, r := range releases {
