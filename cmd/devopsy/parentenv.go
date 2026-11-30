@@ -466,8 +466,11 @@ func runInherit(t *remote.Target, projectDir string, projectEnv func(string) (st
 		// Nothing inherited now: what was goes, as a sync naming keys
 		// replaces the file.
 		code, err := remote.Call{Target: t, Script: remote.InheritWriteScript(t, nil, ""), Stdin: strings.NewReader(remote.GatedInput("")), Stdout: io.Discard, Gate: true}.Run(context.Background())
-		if err != nil || code != 0 {
-			return failErr(fmt.Errorf("could not empty @%s's shared/%s (%w, %d)", targetRef(t), remote.InheritFile, err, code))
+		if err != nil {
+			return failErr(fmt.Errorf("could not empty @%s's shared/%s: %w", targetRef(t), remote.InheritFile, err))
+		}
+		if code != 0 {
+			return fail(fmt.Sprintf("could not empty @%s's shared/%s (%d)", targetRef(t), remote.InheritFile, code))
 		}
 		report.Warn(fmt.Sprintf("@%s inherits nothing: no inherit: on %s in @%s's current release, so its shared/%s is empty now", targetRef(t), p.Name, targetRef(p), remote.InheritFile))
 		return 0
