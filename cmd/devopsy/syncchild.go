@@ -589,7 +589,7 @@ func runSyncServices(cwd string, args []string) int {
 			return failErr(err)
 		}
 		// What is down then is what the record says.
-		report.SayErr(report.WarnLevel, fmt.Errorf("settling with the record alone: %w", err))
+		report.SayAll(report.WarnLevel, "", fmt.Errorf("settling with the record alone: %w", err))
 		if projectDir, err = cli.FindProjectDir(cwd); err != nil {
 			return failErr(err)
 		}

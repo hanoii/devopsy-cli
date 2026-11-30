@@ -231,3 +231,33 @@ func TestFailPassesSaidLinesOn(t *testing.T) {
 		t.Errorf("said wrapped:\n%s\nwant:\n%s", out.String(), want)
 	}
 }
+
+// Words, which SayErr, Sayf and every detail built from an error use, says a wrapped Said with
+// its wrapper's own words ("docker inspect:") and "as said above" in the lines' place, the
+// lines passed on first: one error said one way by every helper.
+func TestWordsKeepsAWrappersWords(t *testing.T) {
+	t.Parallel()
+	said := &Said{Lines: "devopsy: error: refused", Err: errors.New("exit status 2")}
+	var out bytes.Buffer
+	l := New(&out, false, 0)
+	if got, want := l.Words(fmt.Errorf("docker inspect: %w", said)), "docker inspect: as said above"; got != want {
+		t.Errorf("Words: %q, want %q", got, want)
+	}
+	out.Reset()
+	l.Sayf(WarnLevel, "could not list: %v", fmt.Errorf("docker inspect: %w", said))
+	if want := "devopsy: error: refused\ndevopsy: warning: could not list: docker inspect: as said above\n"; out.String() != want {
+		t.Errorf("Sayf:\n%s\nwant:\n%s", out.String(), want)
+	}
+}
+
+// A Said with no lines (the door exiting 2, doorAskRefused, with nothing on its stderr: a Go
+// panic's exit is 2 too) said nothing: wrapped, it is said as its error under it, never "as said
+// above" with nothing above (SaidIn).
+func TestSayErrEmptySaidSaysNoAbove(t *testing.T) {
+	t.Parallel()
+	var out bytes.Buffer
+	New(&out, false, 0).Fail(fmt.Errorf("the door: %w: nothing changed", &Said{Err: errors.New("exit status 2")}))
+	if strings.Contains(out.String(), "as said above") || !strings.Contains(out.String(), "the door") {
+		t.Errorf("an empty Said wrapped:\n%s", out.String())
+	}
+}

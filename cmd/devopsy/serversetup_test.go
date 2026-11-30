@@ -3389,3 +3389,23 @@ func TestServerSetupRefusedNeverSaysSetUp(t *testing.T) {
 		t.Errorf("a setup a refusal failed (%d) says the server is set up:\n%s", code, out)
 	}
 }
+
+// A project user's release asks the door whether the firewall is right, quietly, and a door
+// that refuses the ask in its own lines (its settings do not read, the space unguarded, no key
+// left: exit 2, report.Said) is a debug line and no more: with no -v nothing is said, the
+// door's lines included (SayErr passes them on only at a level that shows).
+//
+// Not parallel: it sets PATH, for a sudo that is a door refusing in devopsy's own lines.
+func TestDoorFirewallRefusedInTheDoorsLinesIsADebugLine(t *testing.T) {
+	bin := t.TempDir()
+	lines := "devopsy: error: W0014: the server's settings for project users do not read\ndevopsy: | report W0014 to the server's admin\n"
+	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\nprintf '%s' \""+lines+"\" >&2\nexit 2\n", 0o755)
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	var b strings.Builder
+	if goesOn := warnDoorFirewallTo(report.New(&b, false, 0), askDoorFirewall); !goesOn {
+		t.Error("the release stops on a door that refused the ask")
+	}
+	if b.String() != "" {
+		t.Errorf("with no -v, a refused ask says:\n%s", b.String())
+	}
+}

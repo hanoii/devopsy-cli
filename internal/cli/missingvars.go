@@ -65,7 +65,7 @@ func ComposeVariables(projectDir string) ([]string, error) {
 		if model, again = composeModel(projectDir, func(o *loader.Options) { o.SkipInclude, o.SkipExtends = true, true }); again != nil {
 			return nil, again
 		}
-		report.SayErr(report.WarnLevel, fmt.Errorf("devopsy cannot follow what the compose files include or extend, and checks their own variables only: %w", err))
+		report.Warn("devopsy cannot follow what the compose files include or extend, and checks their own variables only", report.Default().Words(err))
 	}
 	var names []string
 	for name := range template.ExtractVariables(model, template.DefaultPattern) {

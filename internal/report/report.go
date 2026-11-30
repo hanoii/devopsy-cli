@@ -308,7 +308,13 @@ type Said struct {
 	Err   error
 }
 
-func (e *Said) Error() string { return strings.TrimSpace(e.Lines) }
+// Error is the lines said, else, with none, the error under them.
+func (e *Said) Error() string {
+	if l := strings.TrimSpace(e.Lines); l != "" || e.Err == nil {
+		return l
+	}
+	return e.Err.Error()
+}
 
 func (e *Said) Unwrap() error { return e.Err }
 
@@ -326,10 +332,14 @@ func OneLine(err error) string {
 	return strings.Join(strings.Fields(err.Error()), " ")
 }
 
-// SaidIn is the Said in err's chain, if there is one.
+// SaidIn is the Said in err's chain, if there is one with lines: one with none (a door that
+// exited with nothing on its stderr) said nothing, and is its error under them.
 func SaidIn(err error) (*Said, bool) {
 	var s *Said
-	return s, errors.As(err, &s)
+	if errors.As(err, &s) && strings.TrimSpace(s.Lines) != "" {
+		return s, true
+	}
+	return nil, false
 }
 
 // Errorf is a Failure with a formatted message and details.
@@ -354,16 +364,6 @@ func Also(err error) []*Failure {
 		return e.Also
 	}
 	return nil
-}
-
-// Messages are err's message and each of its Also's (Failure.Also), for
-// a warning that names them all on its detail lines.
-func Messages(err error) []string {
-	ms := []string{err.Error()}
-	for _, f := range Also(err) {
-		ms = append(ms, f.Msg)
-	}
-	return ms
 }
 
 // Remedies are err's, when a Failure is in its chain.

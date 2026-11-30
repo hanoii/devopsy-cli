@@ -588,7 +588,7 @@ func startLeftDown(cwd string, names []string) (down []string) {
 	}
 	_, services, err := cli.SyncServices(cwd, os.Environ())
 	if err != nil {
-		report.SayErr(report.WarnLevel, fmt.Errorf("reading the release's services: %w", err))
+		report.SayAll(report.WarnLevel, "", fmt.Errorf("reading the release's services: %w", err))
 		return names
 	}
 	var have []string

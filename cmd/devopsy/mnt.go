@@ -317,7 +317,7 @@ func runMntOwners(cwd string, args []string) int {
 	signal.Ignore(syscall.SIGPIPE, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
 	owned, err := projectOwners(cwd)
 	if err != nil && restored {
-		report.Warn("the entries of mnt and the named volumes keep their owners: the restored release's labels cannot be read", report.Messages(err)...)
+		report.SayAll(report.WarnLevel, "the entries of mnt and the named volumes keep their owners: the restored release's labels cannot be read", err)
 		return 0
 	}
 	// Under the release lock no other owners' step of this environment
@@ -463,7 +463,7 @@ func checkStartBinds(cwd string) error {
 		return nil
 	}
 	if err != nil {
-		report.Warn("the release's labels cannot be read: its bind sources are not checked before the start", report.Messages(err)...)
+		report.SayAll(report.WarnLevel, "the release's labels cannot be read: its bind sources are not checked before the start", err)
 		return nil
 	}
 	bad, fixes := cli.LeavingLines(services, nil)
@@ -601,7 +601,7 @@ func runCheckMounts(cwd string, args []string) int {
 	}
 	switch {
 	case restored && err != nil:
-		report.Warn("the restored release's labels cannot be read: the entries of mnt and the named volumes will keep their owners", report.Messages(err)...)
+		report.SayAll(report.WarnLevel, "the restored release's labels cannot be read: the entries of mnt and the named volumes will keep their owners", err)
 		return 0
 	case errors.Is(err, cli.ErrComposeConfig):
 		return 0
@@ -701,7 +701,7 @@ func ownedLinks(mnt string, owned map[string]string) []string {
 func localMnt(cwd string) error {
 	projectDir, services, err := cli.SyncServices(cwd, os.Environ())
 	if err != nil {
-		report.Warn("the entries of mnt and the named volumes are left as they are: the labels cannot be read", report.Messages(err)...)
+		report.SayAll(report.WarnLevel, "the entries of mnt and the named volumes are left as they are: the labels cannot be read", err)
 		return nil
 	}
 	owned := projectOwned{services: services}
@@ -713,7 +713,7 @@ func localMnt(cwd string) error {
 		owned.mnt, err = dataMnt(projectDir)
 	}
 	if err != nil {
-		report.Warn("the entries of mnt are left as they are: the labels cannot be read", report.Messages(err)...)
+		report.SayAll(report.WarnLevel, "the entries of mnt are left as they are: the labels cannot be read", err)
 		owned.entries = nil
 	}
 	wrong := map[string]string{}
