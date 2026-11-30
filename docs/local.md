@@ -207,21 +207,29 @@ worth knowing.
 Questions start with `devopsy:` too, and are asked only at a terminal.
 Without one, a command that would ask fails and says to add `--yes`.
 
-At a terminal, in a session devopsy drives (a release, a sync,
-`--log`, a target's compose command without `-t`), every row a server
-writes starts with its mark, `@vm1: ` (the alias you typed, else the
-server's host), so a row with no mark is your own devopsy's. A command to
-copy from a marked row is as trusted as everything that prints on that
-server. Colors pass, and every other control character shows escaped
-(`\x1b`). Nothing a server writes moves the cursor: a progress line
-redrawn on its row stays on it, a row too wide is broken and marked
-again, and a row the server writes in two parts, or after your own
-devopsy spoke, goes on as a new marked row. In a sync, the child's rows
-read `@prod: @dev: `.
-It does not cover a command's own terminal (`-t`: `logs -f`, `exec`, a
-shell), pipes and files, which get the bytes as they came (colored only
-when color is forced), CI logs, or rows a terminal wraps again after its
-window is narrowed.
+At a terminal, in a session devopsy drives (a release, a sync, a
+rollback, `--log`, `--snapshots`, `--server-setup` and the other flags
+that run on a server), every row a server writes starts with its mark,
+`@vm1: ` (the alias you typed, else the server's host), so a row with no
+mark is your own devopsy's. A command to copy from a marked row is as
+trusted as everything that prints on that server. The server's colors
+show only with yours on, and end with each of its rows; every other
+control character shows escaped (`\x1b`), and so does every byte from
+0x80 up when your locale is not UTF-8. Nothing a server writes moves the
+cursor: a progress line redrawn on its row stays on it, a row too wide
+is broken and marked again, and a row the server writes in two parts, or
+after your own devopsy spoke, goes on as a new marked row. In a sync,
+the child's rows read `@prod: @dev: ` on every row.
+
+The marks do not cover a project or compose command typed at a target
+from a terminal (`ps`, `logs`, `config` and `exec` alike), which runs
+with `-t` on the terminal as its own, pipes and files, which get the
+bytes as they came (colored only when color is forced), CI logs, rows a
+terminal wraps again after its window is narrowed, or a row the
+terminal's echo of your Enter splits while the server is writing it.
+A devopsy killed or stopped (Ctrl-Z) while it writes a server's rows can
+leave the terminal without line wrapping; `printf '\033[?7h'` turns it
+back on.
 
 ## Exit codes
 

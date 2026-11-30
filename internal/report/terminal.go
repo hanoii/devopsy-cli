@@ -1,10 +1,12 @@
 package report
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"os"
-	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -147,26 +149,51 @@ func markName(name string) string {
 	return string(b)
 }
 
+// MarkNamesApart is a and b as their marks name them where markName would name both alike (two
+// hosts of one domain, cut alike): both from the same byte before the first one they differ in,
+// cut there with a '~', so a sync's two servers never share a mark.
+func MarkNamesApart(a, b string) (string, string) {
+	if a == b || markName(a) != markName(b) {
+		return a, b
+	}
+	i := 0
+	for i < len(a) && i < len(b) && a[i] == b[i] {
+		i++
+	}
+	start := max(0, i-maxMark/2)
+	if start == 0 {
+		return a, b
+	}
+	return "~" + a[start:], "~" + b[start:]
+}
+
 // A Stream is one stream of a server's session on a Terminal (its stdout, its stderr): every row
 // it writes starts with "@<name>: ", including the rows it breaks itself at the terminal's width,
 // with autowrap off around each write, so the terminal never starts a row unmarked. Its colors
-// pass; a carriage return, a move to the first column and a line's erasing start its own row
-// again, erased, with that row's next cell, so the cursor never rests at the start of a row of
-// a server's; every other control character, a bidi control and any other sequence show
-// escaped (\x1b, as Copyable shows them).
+// pass with the operator's (an allow list, sgrAllowed), each row ending with them reset; a
+// carriage return, a move to the first column and a line's erasing start its own row again,
+// erased, with that row's next cell, so the cursor never rests at the start of a row of a
+// server's; every other control character, a bidi control, any other sequence, and at a terminal
+// that is not in UTF-8 every byte from 0x80 up, show escaped (\x1b, as Copyable shows them).
 type Stream struct {
 	t     *Terminal
 	w     io.Writer
 	color bool
+	// utf8 says the terminal reads UTF-8 (utf8Locale).
+	utf8  bool
 	width func() int
 	mark  string
 	markW int
+	// relay is the mark a relay on the server gives the rows of another server's it passes on
+	// (RelayMark, a sync's child on the push's stream), repeated on each row such a row goes on
+	// to; relayed says the row is one.
+	relay   []byte
+	relayed bool
 	// line is a row held whole to be painted (Paint, with color: one devopsy or compose paints
 	// by its start); carry an escape or a character a write cut.
 	line, carry []byte
 	// inRow: the server's row has cells since its start; col is their columns, head its first
-	// bytes, whose leading marks (a relay's, Relay) go again on a row continued; restart says
-	// the row starts again, erased, at its next cell.
+	// bytes (as many as relay has); restart says the row starts again, erased, at its next cell.
 	inRow   bool
 	col     int
 	head    []byte
@@ -180,11 +207,11 @@ type Stream struct {
 
 // Stream is the stream of the server named name writing to w, its rows marked "@<name>: "
 // (markName) padded to pad columns (a sync's two servers' marks alike), dim with color, which
-// also paints its lines (Paint); width is the terminal's columns, read at each write (0 for
-// unknown: no row broken).
+// also paints its lines (Paint) and lets a server's colors through; width is the terminal's
+// columns, read at each write (0 for unknown: no row broken).
 func (t *Terminal) Stream(w io.Writer, name string, pad int, color bool, width func() int) *Stream {
 	text := layout.Pad("@"+markName(name)+":", pad-1)
-	s := &Stream{t: t, w: w, color: color, width: width, markW: layout.Width(text) + 1}
+	s := &Stream{t: t, w: w, color: color, utf8: utf8Locale(), width: width, markW: layout.Width(text) + 1}
 	if color {
 		s.mark = reset + dim + text + reset + " "
 	} else {
@@ -196,10 +223,21 @@ func (t *Terminal) Stream(w io.Writer, name string, pad int, color bool, width f
 	return s
 }
 
+// Relays says the stream's server passes on another's rows through a relay of that name
+// (Relay): a row starting with its mark keeps it on every row the stream goes on to.
+func (s *Stream) Relays(name string) *Stream {
+	s.relay = []byte(RelayMark(name))
+	return s
+}
+
 const (
 	autowrapOff = "\x1b[?7l"
 	autowrapOn  = "\x1b[?7h"
 	eraseRight  = "\x1b[K"
+	// maxChunk is about the most a stream writes to the terminal at once, each part between
+	// autowrap off and on: a devopsy killed or stopped mid-write leaves autowrap off only within
+	// one part's write.
+	maxChunk = 32 << 10
 )
 
 func (s *Stream) Write(p []byte) (int, error) {
@@ -213,16 +251,29 @@ func (s *Stream) Write(p []byte) (int, error) {
 	data = data[:cut]
 	s.fresh = true
 	var out strings.Builder
+	var err error
+	emit := func() {
+		if out.Len() > 0 && err == nil {
+			_, err = io.WriteString(s.w, autowrapOff+out.String()+autowrapOn)
+		}
+		out.Reset()
+	}
 	for len(data) > 0 {
-		i := strings.IndexByte(string(data), '\n')
+		i := bytes.IndexByte(data, '\n')
 		if i < 0 {
 			s.line = append(s.line, data...)
 			break
 		}
-		line := append(s.line, data[:i+1]...)
+		line := data[:i+1]
+		if len(s.line) > 0 {
+			line = append(s.line, line...)
+		}
 		s.line = nil
 		data = data[i+1:]
 		out.WriteString(s.render(s.paintLine(line, true)))
+		if out.Len() >= maxChunk {
+			emit()
+		}
 	}
 	// A partial row goes now, but one with color that a Paint may color whole (devopsy's,
 	// compose's).
@@ -230,15 +281,12 @@ func (s *Stream) Write(p []byte) (int, error) {
 		out.WriteString(s.render(string(s.line)))
 		s.line = nil
 	}
-	if out.Len() == 0 {
-		return n, nil
-	}
-	_, err := io.WriteString(s.w, autowrapOff+out.String()+autowrapOn)
+	emit()
 	return n, err
 }
 
-// Flush writes what the stream holds and ends its row, its colors reset: what the operator
-// writes next starts a row of its own.
+// Flush writes what the stream holds and ends its row, its colors reset, and lets go of its
+// writer: what the operator writes next starts a row of its own.
 func (s *Stream) Flush() {
 	t := s.t
 	t.mu.Lock()
@@ -246,21 +294,37 @@ func (s *Stream) Flush() {
 	out := ""
 	s.fresh = true
 	if len(s.line)+len(s.carry) > 0 {
-		out = s.render(s.paintLine(s.line, false)) + s.render(escapeControls(string(s.carry)))
+		out = s.render(s.paintLine(s.line, false)) + s.render(escapeIn(string(s.carry), s.utf8))
 		s.line, s.carry = nil, nil
 	}
-	if t.open == s {
-		if t.colored {
-			out += reset
-			t.colored = false
-		}
-		out += "\r\n"
-		t.open = nil
+	switch {
+	case t.open == s:
+		out += s.endRow()
+	case t.open == nil && t.colored:
+		out += reset
+		t.colored = false
 	}
-	s.inRow, s.col, s.head, s.restart, s.sgr = false, 0, nil, false, ""
+	s.inRow, s.col, s.head, s.restart, s.sgr, s.relayed = false, 0, nil, false, "", false
 	if out != "" {
 		_, _ = io.WriteString(s.w, autowrapOff+out+autowrapOn)
 	}
+	terminalsMu.Lock()
+	if i := slices.Index(t.ws, s.w); i >= 0 {
+		t.ws = slices.Delete(t.ws, i, i+1)
+	}
+	terminalsMu.Unlock()
+}
+
+// endRow ends the row the cursor is in, its colors reset first, with t's lock held.
+func (s *Stream) endRow() string {
+	t := s.t
+	out := "\r\n"
+	if t.colored {
+		out = reset + out
+		t.colored = false
+	}
+	t.open = nil
+	return out
 }
 
 // paintable says whether a partial row may be painted whole once it ends: it starts as a
@@ -285,13 +349,6 @@ func (s *Stream) paintLine(line []byte, newline bool) string {
 	return body + text[len(strings.TrimRight(text, "\r")):] + nl
 }
 
-// innerMarks are the marks a row's text starts with, a relay's (Relay): "@<name>: ", one or
-// more.
-var innerMarks = regexp.MustCompile(`^(@[!-~]{1,40}: +)+`)
-
-// maxHead is how much of a row's start a stream keeps for its inner marks.
-const maxHead = 128
-
 // render is text as the terminal gets it from the stream, with t's lock held.
 func (s *Stream) render(text string) string {
 	t := s.t
@@ -301,43 +358,52 @@ func (s *Stream) render(text string) string {
 	}
 	var b strings.Builder
 	// newRow starts a row of the server's: whoever's row the cursor is in ended, the mark from
-	// the row's first column, the server's colors, and a row continued, its inner marks.
+	// the row's first column, the server's colors, and a relayed row continued, the relay's mark,
+	// cut to fit.
 	newRow := func(continued bool) {
 		if t.open != nil || t.operator {
-			b.WriteString("\r\n")
+			b.WriteString(s.endRow())
 		}
 		t.open, t.operator = s, false
 		b.WriteString("\r" + s.mark + s.sgr)
+		t.colored = t.colored || s.sgr != ""
 		s.col = 0
-		if continued {
-			if inner := innerMarks.Find(s.head); inner != nil && (width == 0 || s.markW+len(inner) < width) {
-				b.Write(inner)
-				s.col = len(inner)
+		if !continued {
+			s.head, s.relayed = nil, false
+			return
+		}
+		if s.relayed {
+			m := s.relay
+			if width > 0 {
+				m = m[:max(1, min(len(m), width-s.markW-1))]
 			}
-		} else {
-			s.head = nil
+			b.Write(m)
+			s.col = len(m)
 		}
 	}
 	cell := func(c string, w int) {
 		switch {
 		case s.restart && t.open == s:
 			b.WriteString("\r" + s.mark + s.sgr + eraseRight)
-			s.col, s.head = 0, nil
+			t.colored = s.sgr != ""
+			s.col, s.head, s.relayed = 0, nil, false
 		case s.restart, t.open != s, s.fresh:
 			// A row continued after another's turn, or in a later write, starts a new row.
 			newRow(s.inRow && !s.restart)
 		}
 		s.restart, s.fresh = false, false
 		if width > 0 && s.col > 0 && s.markW+s.col+w > width {
-			b.WriteString("\r\n")
-			t.open = nil
+			b.WriteString(s.endRow())
 			newRow(true)
 		}
 		b.WriteString(c)
 		s.col += w
 		s.inRow = true
-		if len(s.head) < maxHead {
+		if len(s.head) < len(s.relay) {
+			// Relayed while what the row wrote is the relay's mark so far: a break inside the
+			// mark keeps it too.
 			s.head = append(s.head, c...)
+			s.relayed = bytes.HasPrefix(s.relay, s.head) || bytes.HasPrefix(s.head, s.relay)
 		}
 	}
 	cells := func(text string) {
@@ -351,15 +417,13 @@ func (s *Stream) render(text string) string {
 		case c == '\n':
 			switch {
 			case t.open == s:
-				b.WriteString("\r\n")
-				t.open = nil
+				b.WriteString(s.endRow())
 			case !s.inRow:
 				// An empty row is marked too.
 				newRow(false)
-				b.WriteString("\r\n")
-				t.open = nil
+				b.WriteString(s.endRow())
 			}
-			s.inRow, s.col, s.head, s.restart = false, 0, nil, false
+			s.inRow, s.col, s.head, s.restart, s.relayed = false, 0, nil, false, false
 			i++
 			continue
 		case c == '\r':
@@ -367,9 +431,10 @@ func (s *Stream) render(text string) string {
 			i++
 			continue
 		case c == '\t':
-			// To the next stop counted from the mark, once the row is placed.
+			// To the next stop counted from the mark, once the row is placed: as many spaces as
+			// that takes from where the tab starts, none past a row's break.
 			cell(" ", 1)
-			for s.col%8 != 0 {
+			for k := (8 - s.col%8) % 8; k > 0 && (width == 0 || s.markW+s.col+1 <= width); k-- {
 				cell(" ", 1)
 			}
 			i++
@@ -381,31 +446,40 @@ func (s *Stream) render(text string) string {
 				cells(`\x1b`)
 				i++
 				continue
-			case final == 'm' && !strings.Contains(params, "?") && n <= 32:
+			case final == 'm' && sgrAllowed(params) && n <= 64:
+				if !s.color {
+					// No colors of a server's where the operator's are off (NO_COLOR).
+					break
+				}
 				seq := text[i : i+n]
-				if params == "" || params == "0" {
+				switch {
+				case params == "" || params == "0":
 					s.sgr = ""
-				} else if len(s.sgr) < 256 {
+				case strings.HasPrefix(params, "0;") || len(s.sgr) >= 256:
+					s.sgr = seq
+				default:
 					s.sgr += seq
 				}
 				// Written now on the server's own row, else after its next mark.
 				if t.open == s && !s.restart {
 					b.WriteString(seq)
-					t.colored = true
+					t.colored = s.sgr != ""
 				}
 			case final == 'K' && (params == "1" || params == "2"), final == 'G' && (params == "" || params == "1"):
 				s.restart = s.inRow
 			case final == 'K' && (params == "" || params == "0"):
 			default:
-				cells(escapeControls(text[i : i+n]))
+				cells(escapeIn(text[i:i+n], s.utf8))
 			}
 			i += n
 			continue
 		}
 		r, n := utf8.DecodeRuneInString(text[i:])
 		switch {
-		case r == utf8.RuneError && n == 1:
-			cells(fmt.Sprintf(`\x%02x`, c))
+		case r == utf8.RuneError && n == 1, r >= 0x80 && !s.utf8:
+			for k := range n {
+				cells(fmt.Sprintf(`\x%02x`, text[i+k]))
+			}
 		case isControl(r):
 			cells(fmt.Sprintf(`\x%02x`, r))
 		case bidi(r):
@@ -415,10 +489,63 @@ func (s *Stream) render(text string) string {
 		}
 		i += n
 	}
-	if s.sgr != "" && t.open == s {
-		t.colored = true
-	}
 	return b.String()
+}
+
+// sgrAllowed says whether a color sequence's parameters are colors and plain attributes alone:
+// a reset, bold, dim, italic, underline, blink, reverse, conceal, strike and their ends, the
+// colors of the text and the background (named, bright, 256 and RGB), never a font (10 to 20)
+// nor a parameter a terminal may read as anything else.
+func sgrAllowed(params string) bool {
+	if params == "" {
+		return true
+	}
+	parts := strings.Split(params, ";")
+	for i := 0; i < len(parts); i++ {
+		p := parts[i]
+		if ext, rest, ok := strings.Cut(p, ":"); ok {
+			// 38:5:n, 38:2::r:g:b and the like, for the text, the background and the underline.
+			if ext != "38" && ext != "48" && ext != "58" || strings.Trim(rest, "0123456789:") != "" {
+				return false
+			}
+			continue
+		}
+		v, err := strconv.Atoi(p)
+		switch {
+		case p == "":
+			v = 0
+		case err != nil:
+			return false
+		}
+		switch {
+		case v <= 9, v >= 21 && v <= 29, v >= 30 && v <= 37, v == 39, v >= 40 && v <= 47, v == 49,
+			v >= 90 && v <= 97, v >= 100 && v <= 107:
+		case v == 38 || v == 48:
+			// 5;n or 2;r;g;b.
+			switch {
+			case i+2 < len(parts) && parts[i+1] == "5":
+				i += 2
+			case i+4 < len(parts) && parts[i+1] == "2":
+				i += 4
+			default:
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// utf8Locale says whether the locale (LC_ALL, else LC_CTYPE, else LANG) reads UTF-8: a terminal
+// that does not takes the bytes 0x80 to 0x9f, a character's included, for controls.
+func utf8Locale() bool {
+	for _, k := range []string{"LC_ALL", "LC_CTYPE", "LANG"} {
+		if v := strings.ToLower(os.Getenv(k)); v != "" {
+			return strings.Contains(v, "utf-8") || strings.Contains(v, "utf8")
+		}
+	}
+	return false
 }
 
 // bidi says whether r is a bidirectional embedding, override or isolate, which reorders what
@@ -441,26 +568,37 @@ func csi(s string) (n int, params string, final byte) {
 	return i + 1, s[2:i], s[i]
 }
 
-// Relay is w with every row of what is written to it marked "@<name>: " (markName), a line
-// prefixer that keeps no state but whether a row has started: a mark before a row's first byte,
-// after a newline, a carriage return, a move to the first column or a line's erasing (what a
-// Stream takes for a row's start). What it relays is escaped where it is shown (a Stream on the
-// operator's terminal), never here, and nothing of its own but the marks is written: a sync's
-// push relays what the child's server says, so a row of the child's shows @<parent>: @<child>:,
-// never as the parent's.
-func Relay(w io.Writer, name string) io.Writer {
-	return &relay{w: w, mark: "@" + markName(name) + ": ", start: true}
+// RelayMark is the mark a relay of the server named name gives each row it passes on (Relay),
+// which the operator's stream of the relaying server keeps on every row such a row goes on to
+// (Stream.Relays).
+func RelayMark(name string) string { return "@" + markName(name) + ": " }
+
+// A Relay is a server's stream w shared by another server's rows it passes on (Write, each row
+// marked RelayMark: a sync's push on the parent's server, the child's) and its own bytes (Own),
+// a line prefixer that keeps no state but whose row is unended: a mark before a passed-on row's
+// first byte, after a newline, a carriage return, a move to the first column or a line's erasing
+// (what a Stream takes for a row's start), and either side's unended row ended with a newline
+// before the other writes, as speak ends a server's before the operator's line. What it passes
+// on is escaped where it is shown (a Stream on the operator's terminal), never here, and
+// nothing of its own but the marks and those newlines is written, so a row the child wrote reads
+// @<parent>: @<child>: on the operator's terminal, never as the parent's own.
+type Relay struct {
+	mu   sync.Mutex
+	w    io.Writer
+	mark string
+	// start: a passed-on row has not started, its mark owed; open says the server's own row
+	// is unended.
+	start, open bool
+	carry       []byte
 }
 
-type relay struct {
-	mu    sync.Mutex
-	w     io.Writer
-	mark  string
-	start bool
-	carry []byte
+// NewRelay is the relay of the server named name's rows onto w.
+func NewRelay(w io.Writer, name string) *Relay {
+	return &Relay{w: w, mark: RelayMark(name), start: true}
 }
 
-func (r *relay) Write(p []byte) (int, error) {
+// Write passes on the other server's bytes, every row marked.
+func (r *Relay) Write(p []byte) (int, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	n := len(p)
@@ -486,6 +624,10 @@ func (r *relay) Write(p []byte) (int, error) {
 			}
 		}
 		if r.start {
+			if r.open {
+				b.WriteByte('\n')
+				r.open = false
+			}
 			b.WriteString(r.mark)
 			r.start = false
 		}
@@ -497,4 +639,28 @@ func (r *relay) Write(p []byte) (int, error) {
 	}
 	_, err := io.WriteString(r.w, b.String())
 	return n, err
+}
+
+// Own is the writer of the relaying server's own bytes onto w: a passed-on row left unended is
+// ended first.
+func (r *Relay) Own() io.Writer { return relayOwn{r} }
+
+type relayOwn struct{ r *Relay }
+
+func (o relayOwn) Write(p []byte) (int, error) {
+	r := o.r
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(p) == 0 {
+		return 0, nil
+	}
+	pre := ""
+	if !r.start {
+		pre, r.start = "\n", true
+	}
+	r.open = p[len(p)-1] != '\n'
+	if _, err := io.WriteString(r.w, pre+string(p)); err != nil {
+		return 0, err
+	}
+	return len(p), nil
 }

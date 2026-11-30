@@ -688,22 +688,56 @@ type Shown struct {
 }
 
 // Show is how a session with t's server shows on the operator's stdout and stderr: at a terminal
-// as a stream each of the one report.Terminal, every row marked with the server (MarkName),
-// escaped, colored with Color; through a pipe as it came (a dump's bytes), painted alone with
-// Color forced (report.Painted).
-func Show(t *Target) *Shown { return show(t, os.Stdout, os.Stderr, isTerminal, Color, report.TTY()) }
+// as a stream each of the one report.Terminal, every row marked with the server (MarkName, apart
+// from a sync's other server's, MarkApart), escaped, colored with Color; through a pipe as it
+// came (a dump's bytes), painted alone with Color forced (report.Painted).
+func Show(t *Target) *Shown {
+	return show(t, os.Stdout, os.Stderr, isTerminal, Color, report.TTY(), "")
+}
 
 // MarkPad is the width every stream's mark takes at least: a sync's two servers' marks alike.
 var MarkPad int
 
+var (
+	markMu    sync.Mutex
+	markNames = map[*Target]string{}
+)
+
+// MarkApart marks the rows of a sync's two servers, a and b, apart where their names would mark
+// them alike (report.MarkNamesApart, two hosts of one domain), and alike wide (MarkPad).
+func MarkApart(a, b *Target) {
+	na, nb := report.MarkNamesApart(MarkName(a), MarkName(b))
+	markMu.Lock()
+	markNames[a], markNames[b] = na, nb
+	markMu.Unlock()
+	MarkPad = max(report.MarkWidth(na), report.MarkWidth(nb))
+}
+
+// markOf is the name t's rows are marked with: MarkApart's, else MarkName.
+func markOf(t *Target) string {
+	markMu.Lock()
+	defer markMu.Unlock()
+	if n, ok := markNames[t]; ok {
+		return n
+	}
+	return MarkName(t)
+}
+
 func isTerminal(f *os.File) bool { return term.IsTerminal(int(f.Fd())) }
 
-func show(t *Target, out, err *os.File, terminal func(*os.File) bool, color bool, tt *report.Terminal) *Shown {
+// show is Show on out and err, either nil for none, the stream at a terminal keeping the marks of
+// the rows a relay of that name passes on (report.Stream.Relays), none for "".
+func show(t *Target, out, err *os.File, terminal func(*os.File) bool, color bool, tt *report.Terminal, relay string) *Shown {
 	s := &Shown{}
 	pick := func(f *os.File) io.Writer {
 		switch {
+		case f == nil:
+			return nil
 		case terminal(f):
-			st := tt.Stream(f, MarkName(t), MarkPad, color, func() int { return termWidth(f) })
+			st := tt.Stream(f, markOf(t), MarkPad, color, func() int { return termWidth(f) })
+			if relay != "" {
+				st.Relays(relay)
+			}
 			s.streams = append(s.streams, st)
 			return st
 		case color:
@@ -715,6 +749,38 @@ func show(t *Target, out, err *os.File, terminal func(*os.File) bool, color bool
 	}
 	s.Out, s.Err = pick(out), pick(err)
 	return s
+}
+
+// sessionWriters are what a session's stdout and stderr write to: a caller's writer as it is
+// (parsed output, a file, a pipe), but the operator's own stream (nil) and any file that is a
+// terminal through show, so no session that is not -t writes to the operator's terminal unmarked.
+// A -t session's terminal is its command's own: nil there is the operator's stream as it is.
+func sessionWriters(t *Target, stdout, stderr io.Writer, tty bool, terminal func(*os.File) bool, color bool, tt *report.Terminal, relay string) (out, errw io.Writer, shown *Shown) {
+	out, errw = stdout, stderr
+	if tty {
+		return cmp.Or[io.Writer](out, os.Stdout), cmp.Or[io.Writer](errw, os.Stderr), nil
+	}
+	shownFile := func(w io.Writer, std *os.File) *os.File {
+		if w == nil {
+			return std
+		}
+		if f, ok := w.(*os.File); ok && terminal(f) {
+			return f
+		}
+		return nil
+	}
+	outF, errF := shownFile(stdout, os.Stdout), shownFile(stderr, os.Stderr)
+	if outF == nil && errF == nil {
+		return out, errw, nil
+	}
+	shown = show(t, outF, errF, terminal, color, tt, relay)
+	if outF != nil {
+		out = shown.Out
+	}
+	if errF != nil {
+		errw = shown.Err
+	}
+	return out, errw, shown
 }
 
 // Flush writes what the writers hold, and ends the server's rows.
@@ -734,6 +800,20 @@ func termWidth(f *os.File) int {
 		return 0
 	}
 	return w
+}
+
+type relayKey struct{}
+
+// WithRelay is ctx for a session whose server passes on another's rows through a relay of name
+// (a sync's push, its child's: RelayName): the operator's stream keeps their marks.
+func WithRelay(ctx context.Context, name string) context.Context {
+	return context.WithValue(ctx, relayKey{}, name)
+}
+
+// RelayName is the name a sync's push relays its child's rows under (report.NewRelay), from the
+// child's address as the operator named it: its login dropped.
+func RelayName(address string) string {
+	return cmp.Or(address[strings.LastIndex(address, "@")+1:], "child")
 }
 
 // MarkName is the name a session's rows are marked with: the alias as typed, else the server's
@@ -1969,24 +2049,9 @@ func SSHStreams(ctx context.Context, t *Target, extra []string, script string, s
 	// The terminal gets the session's lines as Show writes them; a caller's own writer
 	// (parsed output) and the log get them as they are. Never a tty session: the user types
 	// there, its terminal is the command's own, and the server's tty colors it anyway.
+	relay, _ := ctx.Value(relayKey{}).(string)
 	var shown *Shown
-	if !tty && (stdout == nil || stderr == nil) {
-		shown = Show(t)
-	}
-	cmd.Stdout = stdout
-	if stdout == nil {
-		cmd.Stdout = os.Stdout
-		if shown != nil {
-			cmd.Stdout = shown.Out
-		}
-	}
-	cmd.Stderr = stderr
-	if stderr == nil {
-		cmd.Stderr = os.Stderr
-		if shown != nil {
-			cmd.Stderr = shown.Err
-		}
-	}
+	cmd.Stdout, cmd.Stderr, shown = sessionWriters(t, stdout, stderr, tty, isTerminal, Color, report.TTY(), relay)
 	// A logged session (an activation, a sync's holder) may print
 	// SwitchMarker: it never shows, and the log stops at it with
 	// LogAnchor, where --log puts the server's own log (followOutput).

@@ -403,7 +403,7 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog,
 	// before the lines are colored for the terminal: the holder's
 	// streams are read here, not in SSHContext.
 	// The child's and the parent's sessions mark their rows alike wide.
-	remote.MarkPad = max(report.MarkWidth(remote.MarkName(job.child)), report.MarkWidth(remote.MarkName(job.parent)))
+	remote.MarkApart(job.child, job.parent)
 	shown := remote.Show(job.child)
 	out, errOut := shown.Out, shown.Err
 	// The marker comes on stderr: holders print on one stream.
@@ -702,7 +702,9 @@ func runPush(ctx context.Context, job *syncJob, base, hostKeys string, rlog *rel
 		}
 	}
 	defer heartbeat(w)()
-	code, err := remote.SSHContext(remote.WithoutInterrupt(ctx), p, nil, remote.PushScript(p, job.parentName, env), r, nil, false, rlog)
+	// The push relays the child's rows (childErr): its stream keeps their marks.
+	pushCtx := remote.WithRelay(remote.WithoutInterrupt(ctx), remote.RelayName(job.child.Address))
+	code, err := remote.SSHContext(pushCtx, p, nil, remote.PushScript(p, job.parentName, env), r, nil, false, rlog)
 	if err != nil {
 		log.Fail(err)
 		return 1
@@ -1036,31 +1038,48 @@ var errOut = &quietWriter{w: os.Stderr}
 
 // childErr is errOut for what a child's server says to a sync's push on its parent's (both of a
 // session's streams, an --sync-exec's included): each row marked with the child (its address as
-// the operator named it, its login dropped, report.Relay), as the operator's terminal then marks
-// the parent's and escapes both (report.Stream), so a row the child wrote reads
-// @<parent>: @<child>: and never as the parent's own. On one server, errOut itself: the child's
-// server is this one.
+// the operator named it, remote.RelayName) by a relay that errOut's own lines go through too
+// (report.Relay), so a row the child left unended is ended before the parent's next line; the
+// operator's terminal then marks the parent's and escapes both (report.Stream), so a row the
+// child wrote reads @<parent>: @<child>: and never as the parent's own. On one server, errOut
+// itself: the child's server is this one.
 var childErr = sync.OnceValue(func() io.Writer {
 	if os.Getenv(remote.SyncToEnv) == "" {
 		return errOut
 	}
-	name := os.Getenv(remote.SyncToTargetEnv)
-	name = name[strings.LastIndex(name, "@")+1:]
-	return report.Relay(errOut, cmp.Or(name, "child"))
+	r := report.NewRelay(rawQuiet{errOut}, remote.RelayName(os.Getenv(remote.SyncToTargetEnv)))
+	errOut.mu.Lock()
+	errOut.relay = r
+	errOut.mu.Unlock()
+	return r
 })
 
 // quietWriter never fails, and also appends to a file once the session
 // is gone (keep): what restores the parent's services then has a reader.
+// With a relay (childErr), its writes are the relaying server's own.
 type quietWriter struct {
-	w    io.Writer
-	mu   sync.Mutex
-	file *os.File
+	w     io.Writer
+	mu    sync.Mutex
+	file  *os.File
+	relay *report.Relay
 }
 
 // Unwrap is the writer q writes to: a logger on q speaks on the terminal that is (report).
 func (q *quietWriter) Unwrap() io.Writer { return q.w }
 
 func (q *quietWriter) Write(p []byte) (int, error) {
+	q.mu.Lock()
+	r := q.relay
+	q.mu.Unlock()
+	if r != nil {
+		_, _ = r.Own().Write(p)
+		return len(p), nil
+	}
+	return q.raw(p)
+}
+
+// raw is Write past the relay.
+func (q *quietWriter) raw(p []byte) (int, error) {
 	_, _ = q.w.Write(p)
 	q.mu.Lock()
 	if q.file != nil {
@@ -1069,6 +1088,11 @@ func (q *quietWriter) Write(p []byte) (int, error) {
 	q.mu.Unlock()
 	return len(p), nil
 }
+
+// rawQuiet is a quietWriter's writer past its relay, the relay's own.
+type rawQuiet struct{ q *quietWriter }
+
+func (r rawQuiet) Write(p []byte) (int, error) { return r.q.raw(p) }
 
 // keep sends what follows to $base/.devopsy-sync.log too, like the
 // holder does on the child when nobody reads the session any more: the

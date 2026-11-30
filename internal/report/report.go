@@ -376,17 +376,27 @@ func Remedies(err error) []Remedy {
 }
 
 // escapeControls is s with each control character but a tab (C0, DEL, C1), and each byte
-// that is no UTF-8 (an 8-bit terminal reads 0x9b as a control sequence), as \x<hex>.
+// that is no UTF-8 (an 8-bit terminal reads 0x9b as a control sequence), as \x<hex>; in a locale
+// that is not UTF-8 (utf8Locale), every byte from 0x80 up, a character's included, which such a
+// terminal reads as a control from 0x80 to 0x9f.
 func escapeControls(s string) string {
-	if !strings.ContainsFunc(s, isControl) && utf8.ValidString(s) {
+	return escapeIn(s, utf8Locale())
+}
+
+// escapeIn is escapeControls for a terminal that reads UTF-8 or not.
+func escapeIn(s string, utf8Term bool) string {
+	ascii := !strings.ContainsFunc(s, func(r rune) bool { return r >= 0x80 })
+	if !strings.ContainsFunc(s, isControl) && utf8.ValidString(s) && (utf8Term || ascii) {
 		return s
 	}
 	var b strings.Builder
 	for i := 0; i < len(s); {
 		r, n := utf8.DecodeRuneInString(s[i:])
 		switch {
-		case r == utf8.RuneError && n == 1:
-			fmt.Fprintf(&b, `\x%02x`, s[i])
+		case r == utf8.RuneError && n == 1, r >= 0x80 && !utf8Term:
+			for k := range n {
+				fmt.Fprintf(&b, `\x%02x`, s[i+k])
+			}
 		case isControl(r):
 			fmt.Fprintf(&b, `\x%02x`, r)
 		default:
