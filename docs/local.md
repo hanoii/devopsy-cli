@@ -198,14 +198,15 @@ follow on `| ` lines, then commands to copy after `$ `: the fixes under
 worth knowing.
 
 Questions start with `devopsy:` too, and are asked only at a terminal.
-
-At a terminal, what a server sends (a session's lines, `--log`) shows with every control character escaped (`\x1b`) but
-for colors, a cursor's moves and a line's erasing, which a progress
-display uses, and each line its devopsy says starts with the server's
-host, `vm1: devopsy: ...`, so it is never taken for one of yours. A
-command to copy from such a line is as trusted as that server. Through a
-pipe the bytes go as they came, colored only when color is forced.
 Without one, a command that would ask fails and says to add `--yes`.
+
+At a terminal, what a server sends (a session's lines, `--log`) shows
+with every control character escaped (`\x1b`) but for colors, a
+cursor's moves and a line's erasing, which a progress display uses, and
+each line its devopsy says starts with the server's host,
+`vm1: devopsy: ...`, so it is never taken for one of yours. A command
+to copy from such a line is as trusted as that server. Through a pipe
+the bytes go as they came, colored only when color is forced.
 
 ## Exit codes
 
