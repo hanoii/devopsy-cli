@@ -140,6 +140,11 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 			return usage(t, *u)
 		}
 	}
+	if args[0] == "--env" {
+		if u := cli.EnvWords(args[1:]); u != nil {
+			return usage(t, *u)
+		}
+	}
 
 	// A user-level target belongs to no project, so nothing may be released
 	// to it from wherever devopsy happens to run: only from its source,

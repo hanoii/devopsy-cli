@@ -158,7 +158,7 @@ var fakeBinOnce = sync.OnceValues(func() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	docker := "#!/bin/sh\n" + fakeRequired + "case \"$*\" in *' ps --help') echo 'Usage:  docker compose ps [OPTIONS] [SERVICE...]'; exit 0 ;; *' config --format json') echo '{\"services\":{\"x\":{\"image\":\"x\"}}}'; exit 0 ;; 'image inspect --format '*|'image inspect -f '*) echo 'No such image' >&2; exit 1 ;;\n  *' ps -a --format {{.Name}} '*) [ -z \"${FAKE_PS:-}\" ] || { printf \"$FAKE_PS\"; exit 0; } ;;\n  version) [ -z \"${FAKE_DOCKER_DOWN:-}\" ] || exit 1 ;;\n  # The floor (dockerFloors), as a release's --server-ready reads it.\n  'info --format {{json .}}') echo '{\"DriverStatus\":[[\"driver-type\",\"io.containerd.snapshotter.v1\"]]}'; exit 0 ;;\n  'compose version --short') echo 5.5.0; exit 0 ;;\n  'buildx version') echo 'github.com/docker/buildx v0.38.2 e25e2b7a4b6a'; exit 0 ;;\n  'inspect -f '*) [ -z \"${FAKE_HEALTH:-}\" ] || { echo \"$FAKE_HEALTH $4\"; exit 0; } ;; esac\nfor a in \"$@\"; do printf '[%s]' \"$a\"; done\necho\necho \"project=${COMPOSE_PROJECT_NAME:-unset} foo=${FOO:-unset}\"\n"
+	docker := "#!/bin/sh\n" + fakeRequired + "case \"$*\" in *' ps --help') echo 'Usage:  docker compose ps [OPTIONS] [SERVICE...]'; exit 0 ;; *' config --format json') echo '{\"services\":{\"x\":{\"image\":\"x\"}}}'; exit 0 ;; 'image inspect --format '*|'image inspect -f '*) echo 'No such image' >&2; exit 1 ;;\n  *' ps -a --format {{.Name}} '*) [ -z \"${FAKE_PS:-}\" ] || { printf \"$FAKE_PS\"; exit 0; } ;;\n  version) [ -z \"${FAKE_DOCKER_DOWN:-}\" ] || exit 1 ;;\n  # The floor (dockerFloors), as a release's --server-ready reads it.\n  'info --format {{json .}}') echo '{\"DriverStatus\":[[\"driver-type\",\"io.containerd.snapshotter.v1\"]]}'; exit 0 ;;\n  'compose version --short') echo 5.5.0; exit 0 ;;\n  # compose's commands, as its completion lists them (cli.ComposeCommands).\n  '__complete compose ') for c in attach build commit config cp create down events exec export images kill logs ls pause port ps publish pull push restart rm run scale start stats stop top unpause up version volumes wait watch; do printf '%s\\tx\\n' \"$c\"; done; echo :4; exit 0 ;;\n  'buildx version') echo 'github.com/docker/buildx v0.38.2 e25e2b7a4b6a'; exit 0 ;;\n  'inspect -f '*) [ -z \"${FAKE_HEALTH:-}\" ] || { echo \"$FAKE_HEALTH $4\"; exit 0; } ;; esac\nfor a in \"$@\"; do printf '[%s]' \"$a\"; done\necho\necho \"project=${COMPOSE_PROJECT_NAME:-unset} foo=${FOO:-unset}\"\n"
 	if err := testfile.Write(filepath.Join(bin, "docker"), []byte(docker), 0o755); err != nil {
 		return "", err
 	}
@@ -232,9 +232,9 @@ func TestEndToEnd(t *testing.T) {
 	dot := filepath.Join(root, ".devopsy")
 	write(t, filepath.Join(dot, "compose.yaml"), "services:\n  a:\n    image: busybox\n", 0o644)
 	write(t, filepath.Join(dot, ".env"), "FOO=from_env\n", 0o644)
-	// Calls compose's `show` through devopsy, which the guard allows.
-	write(t, filepath.Join(dot, "commands", "show"),
-		"#!/bin/sh\necho \"cmd=$DEVOPSY_COMMAND_NAME args=$#:$*\"\ndevopsy show\n", 0o755)
+	// Calls compose's `top` through devopsy, which the guard allows.
+	write(t, filepath.Join(dot, "commands", "top"),
+		"#!/bin/sh\necho \"cmd=$DEVOPSY_COMMAND_NAME args=$#:$*\"\ndevopsy top\n", 0o755)
 	// No shebang: run with sh.
 	write(t, filepath.Join(dot, "commands", "bare"), "echo bare ran\n", 0o755)
 	sub := filepath.Join(root, "sub", "dir")
@@ -248,9 +248,9 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("passthrough (%d):\n%s", code, out)
 	}
 
-	out, code = runDevopsy(t, sub, []string{"FOO=caller"}, "show", "a b", "c")
-	if code != 0 || !strings.Contains(out, "cmd=show args=2:a b c") ||
-		!strings.Contains(out, "[show]") || !strings.Contains(out, "foo=caller") {
+	out, code = runDevopsy(t, sub, []string{"FOO=caller"}, "top", "a b", "c")
+	if code != 0 || !strings.Contains(out, "cmd=top args=2:a b c") ||
+		!strings.Contains(out, "[top]") || !strings.Contains(out, "foo=caller") {
 		t.Fatalf("custom command (%d):\n%s", code, out)
 	}
 
@@ -276,11 +276,11 @@ func TestEndToEnd(t *testing.T) {
 	}
 
 	// -v: what devopsy decided, before the notice; nested devopsy calls
-	// (the show command calls devopsy show) are verbose too.
+	// (the top command calls devopsy top) are verbose too.
 	for _, flag := range []string{"-v", "-vv"} {
-		out, code = runDevopsy(t, sub, nil, flag, "show")
+		out, code = runDevopsy(t, sub, nil, flag, "top")
 		if code != 0 || strings.Count(out, "devopsy: debug: project "+dot) != 2 ||
-			!strings.Contains(out, "devopsy: debug: running '"+dot+"/commands/show'") {
+			!strings.Contains(out, "devopsy: debug: running '"+dot+"/commands/top'") {
 			t.Fatalf("%s (%d):\n%s", flag, code, out)
 		}
 	}
@@ -295,7 +295,7 @@ func TestEndToEnd(t *testing.T) {
 
 	// Bare devopsy: help, anywhere, exit 0.
 	out, code = runDevopsy(t, sub, nil)
-	if code != 0 || !strings.Contains(out, "Project commands (") || !strings.Contains(out, "show") {
+	if code != 0 || !strings.Contains(out, "Project commands (") || !strings.Contains(out, "top") {
 		t.Fatalf("bare devopsy in a project (%d):\n%s", code, out)
 	}
 	// Compose's help for a command, as devopsy's.
@@ -2236,6 +2236,49 @@ func TestUsageErrors(t *testing.T) {
 	// -h after an address is --help, never a lone flag devopsy does not know.
 	if out, code := s.run(nil, "@prod", "-h"); code != 0 || !strings.Contains(out, "<flag> --help") {
 		t.Errorf("@prod -h (%d):\n%s", code, out)
+	}
+}
+
+// A local usage error is said before the env capability runs the project's code (computeEnv),
+// one that fails included: devopsy --nope, --env x, a word that is no command, --context-hash
+// a b; and --nope before the project is looked for, outside one too.
+func TestUsageBeforeEnvCapability(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	dot := filepath.Join(root, ".devopsy")
+	ran := filepath.Join(root, "ran")
+	write(t, filepath.Join(dot, "compose.yaml"), "services:\n  a:\n    image: busybox:1.37\n", 0o644)
+	write(t, filepath.Join(dot, "capabilities", "env", "compute"), "#!/bin/sh\ntouch "+ran+"\necho 'vault unreachable' >&2\nexit 1\n", 0o755)
+	for _, args := range [][]string{{"--nope"}, {"--env", "x"}, {"frobnicate"}, {"--context-hash", "a", "b"}} {
+		_ = os.Remove(ran)
+		out, code := runDevopsy(t, root, nil, args...)
+		if code != cli.UsageCode {
+			t.Errorf("%v: exit %d, want %d:\n%s", args, code, cli.UsageCode, out)
+		}
+		if _, err := os.Stat(ran); err == nil {
+			t.Errorf("%v: the env capability ran before the usage error", args)
+		}
+	}
+	if out, code := runDevopsy(t, t.TempDir(), nil, "--nope"); code != cli.UsageCode {
+		t.Errorf("--nope outside a project: exit %d, want %d:\n%s", code, cli.UsageCode, out)
+	}
+}
+
+// @<target> --env with a word it does not take is refused before any connection, by the
+// check the server's devopsy makes (cli.EnvWords), as every other flag's usage error is.
+func TestEnvUsageErrorBeforeConnecting(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	for _, args := range [][]string{{"@prod", "--env", "x"}, {"@prod", "--env", "--shw"}} {
+		os.Remove(s.sshLog)
+		out, code := s.run(nil, args...)
+		if code != cli.UsageCode || !strings.Contains(out, "devopsy: error: --env takes no "+args[2]+"\n") {
+			t.Errorf("%v (%d):\n%s", args, code, out)
+		}
+		if fileExists(s.sshLog) {
+			t.Errorf("%v opened a session before its usage error:\n%s", args, out)
+		}
 	}
 }
 

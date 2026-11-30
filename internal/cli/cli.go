@@ -1799,6 +1799,13 @@ func TraceEnv(cwd string, environ, names []string) (string, []EnvVar, *Secrets, 
 // Build decides what to run for args (without argv[0]), from cwd and the
 // caller's environment.
 func Build(cwd string, args []string, environ []string) (*Plan, error) {
+	// A lone flag devopsy does not know needs no project to be a typo; the hidden ones Build
+	// takes (devopsy calls them, the help shows none) are its own.
+	if len(args) == 0 || (args[0] != "--capability" && args[0] != "--missing-vars") {
+		if err := LoneUnknownFlag(args); err != nil {
+			return nil, err
+		}
+	}
 	p, err := loadProject(cwd, environ)
 	if err != nil {
 		return nil, err
@@ -1808,6 +1815,10 @@ func Build(cwd string, args []string, environ []string) (*Plan, error) {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
 		return nil, &Help{Text: Usage(projectDir), Code: 0}
 	}
+	// The command line's own mistakes before the env capability runs the project's code.
+	if err := p.typed(args, environ); err != nil {
+		return nil, err
+	}
 	if err := p.computeEnv(); err != nil {
 		return nil, err
 	}
@@ -1815,12 +1826,7 @@ func Build(cwd string, args []string, environ []string) (*Plan, error) {
 	switch args[0] {
 	case "--env":
 		secrets := p.newSecrets()
-		for _, a := range args[1:] {
-			if a != "--show" {
-				// On a server, its usage by the session's addresses.
-				h := remote.SessionFrom(func(k string) string { v, _ := NewEnv(environ).Lookup(k); return v }).In(remote.ReleaseNames(projectDir))
-				return nil, UsageError{Flag: "--env", Word: a, Address: h.Address, Server: h.Server}.Err()
-			}
+		if len(args) > 1 {
 			secrets = nil
 		}
 		var b strings.Builder
@@ -1831,9 +1837,6 @@ func Build(cwd string, args []string, environ []string) (*Plan, error) {
 		}
 		return nil, &Output{Text: b.String()}
 	case "--context-hash":
-		if len(args) > 2 {
-			return nil, UsageError{Flag: "--context-hash " + args[1], Word: args[2]}.Err()
-		}
 		service := ""
 		if len(args) == 2 {
 			service = args[1]
@@ -1862,10 +1865,9 @@ func Build(cwd string, args []string, environ []string) (*Plan, error) {
 
 	// A custom command can call `devopsy <same name>` to reach the compose
 	// command it wraps, without recursing into itself.
-	current, _ := env.Lookup("DEVOPSY_COMMAND_NAME")
-	custom := filepath.Join(projectDir, "commands", args[0])
+	custom := p.command(args[0])
 	secrets := p.newSecrets()
-	if current != args[0] && isExecutableFile(custom) {
+	if custom != "" {
 		where := Bare
 		switch {
 		case InRelease(projectDir):
@@ -1894,22 +1896,59 @@ func Build(cwd string, args []string, environ []string) (*Plan, error) {
 		}, nil
 	}
 
-	// A word is a project command, else a docker compose command, else a
-	// mistake: say so, rather than compose's usage. Flags first (compose's
-	// global ones, like --profile) go to compose unchecked, except a flag
-	// alone: compose's never stand alone, so it is devopsy's or a typo.
-	if !strings.HasPrefix(args[0], "-") && !isComposeCommand(args[0], env.Environ()) {
-		return nil, &ExitError{Code: UsageCode, Msg: unknownWord(args[0], projectDir)}
-	}
-	if err := LoneUnknownFlag(args); err != nil {
-		return nil, err
-	}
-
+	// A word is a project command, else a docker compose command (typed
+	// refused any other first, LoneUnknownFlag a lone flag of none's).
 	plan := p.compose(args)
 	p.starting(plan, args)
 	plan.running(secrets)
 	plan.Verbose = maskAll(secrets, verbose)
 	return plan, nil
+}
+
+// command is the project command word names, its path, "" for none: one a project command
+// running devopsy with its own name reaches compose's (DEVOPSY_COMMAND_NAME).
+func (p *loadedProject) command(word string) string {
+	current, _ := p.env.Lookup("DEVOPSY_COMMAND_NAME")
+	custom := filepath.Join(p.dir, "commands", word)
+	if current == word || !isExecutableFile(custom) {
+		return ""
+	}
+	return custom
+}
+
+// EnvWords is what is wrong with --env's words, nil when nothing is: it takes --show alone. The
+// one check, on a server's devopsy (typed) and on the operator's before connecting.
+func EnvWords(words []string) *UsageError {
+	for _, a := range words {
+		if a != "--show" {
+			return &UsageError{Flag: "--env", Word: a}
+		}
+	}
+	return nil
+}
+
+// typed is what is wrong with args as typed, nil when nothing is, said before the env
+// capability (computeEnv) runs the project's code: --env's and --context-hash's words, and
+// a word that is no project command and no compose command. Flags first (compose's global
+// ones, like --profile) go to compose unchecked.
+func (p *loadedProject) typed(args, environ []string) error {
+	switch args[0] {
+	case "--env":
+		if u := EnvWords(args[1:]); u != nil {
+			// On a server, its usage by the session's addresses.
+			h := remote.SessionFrom(func(k string) string { v, _ := NewEnv(environ).Lookup(k); return v }).In(remote.ReleaseNames(p.dir))
+			u.Address, u.Server = h.Address, h.Server
+			return u.Err()
+		}
+	case "--context-hash":
+		if len(args) > 2 {
+			return UsageError{Flag: "--context-hash " + args[1], Word: args[2]}.Err()
+		}
+	}
+	if !strings.HasPrefix(args[0], "-") && p.command(args[0]) == "" && !isComposeCommand(args[0], p.env.Environ()) {
+		return &ExitError{Code: UsageCode, Msg: unknownWord(args[0], p.dir)}
+	}
+	return nil
 }
 
 // running sets the plan's notice: the command line, with an argument of
