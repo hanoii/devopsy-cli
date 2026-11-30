@@ -4063,9 +4063,6 @@ func TestSyncInheritedLabel(t *testing.T) {
 		t.Fatalf("solo (%d):\n%s", code, out)
 	}
 	write(t, filepath.Join(s.root, "shop", "dev", "shared", ".env"), "FAKE_DB=mnt+own\n", 0o600)
-	// Nothing inherited that solo would drop: a --from that drops a key refuses
-	// (TestSyncFromASiblingKeepsWhatTheChildInherits).
-	write(t, childInherit, "", 0o600)
 	// Another sync's (its own id), never read here, and gone once this
 	// one finishes.
 	stale := filepath.Join(s.root, "shop", "dev", remote.SyncInheritPending("1.2"))
@@ -5619,14 +5616,19 @@ func TestSyncParentReleasedMeanwhile(t *testing.T) {
 	}
 }
 
-// A --sync --from a sibling refuses, before anything stops, when the sibling's release passes
-// on less than the child inherits now (its inherit:): the child would lose a value its parent
-// gives it (a database's password, which its data needs), and only its parent's sync brings it
-// back. A sibling that passes it on syncs.
+// A sync from another environment than the child's parent (--from a sibling) refuses, before
+// anything stops, when the source's release's inherit: leaves out a key the child inherits
+// now: the child would lose a value its parent gives it (a database's password, which its
+// data needs), and only its parent's sync brings it back. Its fixes: name it in the source's
+// inherit: and release it, or sync from the parent. --release-sync --from refuses the same
+// before its upload. Not refused: a key named in the source's inherit: (set there or not), a
+// key the child's own shared/.env sets (its value wins), and a --from naming the child's own
+// parent by its address, which is the parent's sync.
 func TestSyncFromASiblingKeepsWhatTheChildInherits(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
-	write(t, filepath.Join(s.dot, "config.yaml"), "project: shop\ndefaults:\n  mode: image\n  release: deploy\nenvironments:\n  prod: {inherit: [SHARED_KEY]}\n  dev: {parent: prod}\n  qa: {parent: prod}\n", 0o644)
+	config := "project: shop\ndefaults:\n  mode: image\n  release: deploy\nenvironments:\n  prod: {inherit: [SHARED_KEY]}\n  dev: {parent: prod%s}\n  qa: {parent: prod}\n  rc: {parent: prod}\n"
+	write(t, filepath.Join(s.dot, "config.yaml"), fmt.Sprintf(config, ""), 0o644)
 	s.releaseProd(nil)
 	write(t, filepath.Join(s.root, "shop", "prod", "shared", ".env"), "SHARED_KEY=from-prod\n", 0o644)
 	for _, env := range []string{"@dev", "@qa"} {
@@ -5635,11 +5637,49 @@ func TestSyncFromASiblingKeepsWhatTheChildInherits(t *testing.T) {
 		}
 	}
 	inherited := filepath.Join(s.root, "shop", "qa", "shared", remote.InheritFile)
-	s.logs()
-	out, code := s.run(nil, "@qa", "--sync", "--from", "@dev", "--yes")
-	docker, _ := s.logs()
-	if code == 0 || !strings.Contains(out, "devopsy: error: @qa inherits SHARED_KEY from its parent, which @dev's release does not pass on (its inherit:): a sync from it would drop it: nothing changed\n") ||
-		!strings.Contains(out, "$ devopsy @qa --sync\n") || strings.Contains(docker, " stop ") || !strings.Contains(readString(inherited), "SHARED_KEY='from-prod'") {
-		t.Errorf("a sync from a sibling that passes on nothing (%d), inherit.env %q:\n%s\ndocker:\n%s", code, readString(inherited), out, docker)
+	releases := func() int { e, _ := os.ReadDir(filepath.Join(s.root, "shop", "qa", "releases")); return len(e) }
+	refused := func(what string, args ...string) {
+		t.Helper()
+		before := releases()
+		s.logs()
+		out, code := s.run(nil, args...)
+		docker, _ := s.logs()
+		if code == 0 || strings.Count(out, "devopsy: error: ") != 1 || !strings.Contains(out, "devopsy: error: @qa would lose SHARED_KEY, which it inherits from its parent and @dev's release does not pass on (its inherit:): nothing changed\n") ||
+			!strings.Contains(out, "devopsy: | 1. name SHARED_KEY in dev's inherit: in config.yaml, release @dev, then sync again:\ndevopsy: |    $ devopsy @dev --release\ndevopsy: |    $ devopsy @qa "+args[1]+" --from @dev\n") ||
+			!strings.Contains(out, "devopsy: | 2. sync from its parent instead:\ndevopsy: |    $ devopsy @qa "+args[1]+"\n") ||
+			strings.Contains(docker, " stop ") || releases() != before || !strings.Contains(readString(inherited), "SHARED_KEY='from-prod'") {
+			t.Errorf("%s (%d), inherit.env %q, %d releases (%d before):\n%s\ndocker:\n%s", what, code, readString(inherited), releases(), before, out, docker)
+		}
+	}
+	refused("--sync from a sibling that passes on nothing", "@qa", "--sync", "--from", "@dev", "--yes")
+	refused("--release-sync from a sibling that passes on nothing", "@qa", "--release-sync", "--from", "@dev", "--yes")
+
+	// The parent named by its address: the parent's sync.
+	if out, code := s.run(nil, "@qa", "--sync", "--from", "@devopsy@one:prod", "--yes"); code != 0 || !strings.Contains(readString(inherited), "SHARED_KEY='from-prod'") {
+		t.Errorf("--sync --from the parent's address (%d):\n%s", code, out)
+	}
+	// Named in the sibling's inherit:, unset there: nothing blamed on its inherit:.
+	write(t, filepath.Join(s.dot, "config.yaml"), fmt.Sprintf(config, ", inherit: [SHARED_KEY]"), 0o644)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev with its inherit: (%d):\n%s", code, out)
+	}
+	if out, code := s.run(nil, "@qa", "--sync", "--from", "@dev", "--yes"); code != 0 {
+		t.Errorf("--sync --from a sibling naming the key (%d):\n%s", code, out)
+	}
+	// Set by the child's own shared/.env: its value wins, nothing lost.
+	write(t, filepath.Join(s.dot, "config.yaml"), fmt.Sprintf(config, ""), 0o644)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev without it (%d):\n%s", code, out)
+	}
+	write(t, inherited, "SHARED_KEY='from-prod'\n", 0o600)
+	write(t, filepath.Join(s.root, "shop", "qa", "shared", ".env"), "SHARED_KEY=qa-own\n", 0o600)
+	if out, code := s.run(nil, "@qa", "--release-sync", "--from", "@dev", "--yes"); code != 0 {
+		t.Errorf("--release-sync --from a sibling, the key qa's own (%d):\n%s", code, out)
+	}
+	// A first release from the sibling over a leftover inherit.env: refused before its upload.
+	write(t, filepath.Join(s.root, "shop", "rc", "shared", remote.InheritFile), "SHARED_KEY='from-prod'\n", 0o600)
+	out, code := s.run(nil, "@rc", "--release", "--from", "@dev")
+	if entries, _ := os.ReadDir(filepath.Join(s.root, "shop", "rc", "releases")); code == 0 || len(entries) != 0 || !strings.Contains(out, "@rc would lose SHARED_KEY") || !strings.Contains(out, "$ devopsy @rc --release --from @dev\n") {
+		t.Errorf("a first release from a sibling over a leftover inherit.env (%d), %d releases:\n%s", code, len(entries), out)
 	}
 }

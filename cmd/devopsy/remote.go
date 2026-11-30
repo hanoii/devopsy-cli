@@ -642,6 +642,15 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 					return failErr(fmt.Errorf("%w: nothing changed", err), report.Fix("release without the parent's data:", "devopsy @"+remote.HintAddress(t)+" --release-no-sync"))
 				}
 				job.first, job.from, job.fromAddr = first, from != "", from
+				// A sync from another environment than its parent keeps what the child
+				// inherits, a first release's over a leftover inherit.env included.
+				flag := "--release-sync"
+				if first {
+					flag = "--release"
+				}
+				if err := job.inheritLost(cur.Inherited, flag); err != nil {
+					return failErr(err)
+				}
 			}
 			// Replacing a live child's data asks, as --sync does; a first
 			// release has none to lose.

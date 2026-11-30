@@ -678,30 +678,49 @@ type SyncOptions struct {
 	// of a sync are of one kind, project users or deploy users, or the
 	// holder refuses before anything stops (KindsDiffer).
 	ParentProjectUser bool
-	// FromOther names the source of a --from sync, as typed: the holder refuses when its
-	// release passes on less than the child inherits (keptInherited).
-	FromOther string
+	// FromOther names the source of a --from sync other than the child's parent, as typed,
+	// and FromInherit the keys its release's inherit: names: the holder refuses when it
+	// passes on less than the child inherits (keptInherited). FromName is the source's
+	// environment's name, FromHint the source as a hint names it, FromAgain the sync again,
+	// and ParentSync the child's parent's sync, "" when its parent does not resolve.
+	FromOther, FromName, FromHint, FromAgain, ParentSync string
+	FromInherit                                          []string
 }
 
-// keptInherited refuses, in a --from sync's holder before anything stops, a source whose
-// release passes on less than the child at t inherits now: each key of its shared/inherit.env
-// the pending file (what the source's inherit: gave) lacks would be dropped, a value its own
-// parent gives it, which only that parent's sync brings back.
+// InheritLoss is the refusal of a sync into t from another environment than its parent,
+// from (as typed; fromHint as a hint names it, fromName its environment's name in
+// config.yaml), whose release's inherit: leaves out lost,
+// keys t inherits now that its own shared/.env does not set: the sync would drop them, a
+// value its parent gives it, which only that parent's sync brings back. Its fixes: name them
+// in the source's inherit:, release it, and sync again (again); or sync from the parent
+// (parent, offered when it resolves). lost may be a script's variable ("$ki_lost").
+func InheritLoss(t *Target, from, fromName, fromHint, lost, again, parent string) (string, []report.Remedy) {
+	fixes := []report.Remedy{report.Fix("name "+lost+" in "+fromName+"'s inherit: in config.yaml, release @"+from+", then sync again:", "devopsy @"+fromHint+" --release", again)}
+	if parent != "" {
+		fixes = append(fixes, report.Fix("sync from its parent instead:", parent))
+	}
+	return "@" + TypedAddress(t) + " would lose " + lost + ", which it inherits from its parent and @" + from + "'s release does not pass on (its inherit:): nothing changed", fixes
+}
+
+// InheritedKeys is shell printing, one a line, the keys of $base's shared/inherit.env that
+// its own shared/.env does not set (its own value wins there, so nothing of it is lost).
+const InheritedKeys = `{ sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' "$base/shared/` + InheritFile + `" 2>/dev/null | while read -r ik_k; do grep -q "^$ik_k=" "$base/shared/.env" 2>/dev/null || echo "$ik_k"; done; }`
+
+// keptInherited refuses, in a --from sync's holder before anything stops (under the lock, the
+// files as they are), a source whose release's inherit: leaves out a key the child inherits
+// now (InheritLoss).
 func (o *SyncOptions) keptInherited(t *Target) string {
 	if o == nil || o.FromOther == "" {
 		return ""
 	}
-	pending := `"$base"/` + Quote(SyncInheritPending(o.ID))
-	return `if [ -s "$base/shared/` + InheritFile + `" ] && [ -f ` + pending + ` ]; then
-  ki_lost=
-  for ki_k in $(sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' "$base/shared/` + InheritFile + `"); do
-    grep -q "^$ki_k=" ` + pending + ` || ki_lost="$ki_lost${ki_lost:+, }$ki_k"
-  done
-  if [ -n "$ki_lost" ]; then
-    case $ki_lost in *,*) ki_it=them ;; *) ki_it=it ;; esac
-    devopsy --say error "@` + TypedAddress(t) + ` inherits $ki_lost from its parent, which @` + o.FromOther + `'s release does not pass on (its inherit:): a sync from it would drop $ki_it: nothing changed" ` + sayRemedies(report.Fix("sync from its parent instead:", "devopsy @"+HintAddress(t)+" --sync")) + `
-    exit 1
-  fi
+	msg, fixes := InheritLoss(t, o.FromOther, o.FromName, o.FromHint, "$ki_lost", o.FromAgain, o.ParentSync)
+	return `ki_lost=
+for ki_k in $(` + InheritedKeys + `); do
+  case " ` + strings.Join(o.FromInherit, " ") + ` " in *" $ki_k "*) ;; *) ki_lost="$ki_lost${ki_lost:+, }$ki_k" ;; esac
+done
+if [ -n "$ki_lost" ]; then
+  devopsy --say error "` + msg + `" ` + sayRemedies(fixes...) + `
+  exit 1
 fi
 `
 }
@@ -1372,6 +1391,7 @@ func CurrentExistsScript(t *Target, extra []string) string {
 	}
 	return "set -eu\n" + needs + basePrelude(t) + `if [ -d "$base/current/.devopsy" ]; then echo current; else echo none; fi
 ` + IncompleteCheck + `
+printf 'inherited\t%s\n' "$(` + InheritedKeys + ` | tr '\n' ' ')"
 if ` + WipingCut + `; then echo wiping; fi
 if ` + ImportRunning + `; then echo importing; fi
 case "$server_features" in *" ` + DataCopyFeature + ` "*) echo ` + DataCopyFeature + ` ;; esac
@@ -1454,6 +1474,9 @@ type Current struct {
 	// what a refresh of the copy follows (refreshParentEnv), read here so
 	// a child's release needs no session of its own for it.
 	ParentEnv string
+	// Inherited are the keys of its shared/inherit.env its own shared/.env does not set
+	// (InheritedKeys): what a sync from another environment than its parent may drop.
+	Inherited []string
 	// ProjectUser: the session's user is a project user (KindsDiffer).
 	// HostKeys: its server's sshd host keys are readable, which a sync
 	// across servers sends the push (SyncOptions.Key).
@@ -1474,6 +1497,8 @@ func ParseCurrent(out string) Current {
 			c.Importing = true
 		case "wiping":
 			c.Wiping = true
+		case "inherited":
+			c.Inherited = strings.Fields(value)
 		case DataCopyFeature:
 			c.DataLabels = true
 		case "parentenv":

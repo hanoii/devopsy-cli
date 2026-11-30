@@ -25,9 +25,13 @@ never asks.
 `--from` copies from another environment of the project instead of the
 parent. It takes an address as you would type it after `devopsy`, with
 or without its `@`. The inherited variables then come from that
-environment's `inherit:`, and a sync that would drop one the child
-inherits now (a sibling that passes on nothing) refuses before anything
-stops: sync from the parent to keep it.
+environment's `inherit:`. A sync, `--release-sync` and a first release
+from an environment other than the parent refuse, before anything stops
+or is uploaded, when its `inherit:` leaves out a variable the child
+inherits now and does not set in its own `shared/.env` (a sibling that
+passes on nothing): name it in the source's `inherit:` and release the
+source, or sync from the parent. `--from` naming the parent itself is
+the parent's sync.
 
 A sync copies everything the labels say. Data that must never be copied
 is left out by label (`devopsy.data.exclude`, [Data
@@ -367,9 +371,9 @@ and a release. `--reset` asks for the environment's name, like `--sync`.
 
 ## Inherited variables
 
-`inherit: [KEY, ...]` on the parent (or under `defaults:`) names
-variables its children get, independently of what the labels say about
-the data. What counts is the parent's current release. An `inherit:` in
+`inherit: [KEY, ...]` on an environment (or under `defaults:`) names
+the variables any sync from it gives, a child's from its parent or a
+`--from`'s, independently of what the labels say about the data. What counts is the parent's current release. An `inherit:` in
 a checkout changes nothing until the parent is released with it, so no
 one syncing a child takes more of the parent's variables than the
 parent's release gives.
