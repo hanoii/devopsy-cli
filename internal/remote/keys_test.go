@@ -347,3 +347,22 @@ func TestAskedAsProjectUserNamesTheDeployUser(t *testing.T) {
 		t.Errorf("several lines, the owner's (%d): %q", code, out)
 	}
 }
+
+// A restricted key keeps its file's own options, written first, and restrict last: sshd takes a
+// later option over an earlier one (checked against OpenSSH's: restrict,pty gives a pty back,
+// pty,restrict does not), so a narrower command=, from= or expiry-time the file gives stays,
+// and what would give back what restrict takes (pty, port-forwarding, agent and X11
+// forwarding, user-rc) goes, as does a restrict of its own.
+func TestRestrictedOptions(t *testing.T) {
+	t.Parallel()
+	for opts, want := range map[string]string{
+		"": "restrict",
+		`command="echo hi, there",from="10.0.0.0/8",expiry-time="20300101"`:    `command="echo hi, there",from="10.0.0.0/8",expiry-time="20300101",restrict`,
+		`restrict,pty,Port-Forwarding,agent-forwarding,x11-forwarding,user-rc`: "restrict",
+		`no-pty,from="1.2.3.4",RESTRICT`:                                       `no-pty,from="1.2.3.4",restrict`,
+	} {
+		if got := RestrictedOptions(opts); got != want {
+			t.Errorf("%q: %q, want %q", opts, got, want)
+		}
+	}
+}

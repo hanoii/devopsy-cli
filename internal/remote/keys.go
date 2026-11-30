@@ -15,12 +15,54 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/setup"
 )
 
-// RestrictedKeyOptions is what a CI key gets in authorized_keys: no pty, no
-// forwarding, no ~/.ssh/rc; any command, a shell's without a pty included,
-// still runs as the deploy user. A sync across servers
+// RestrictedKeyOptions is what a CI key gets in authorized_keys, last of its options
+// (RestrictedOptions): no pty, no forwarding, no ~/.ssh/rc; any command its file's command=
+// allows, a shell's without a pty included, still runs as the deploy user. A sync across servers
 // needs none of it: the parent reaches the child with a key of the sync's
 // own (SyncKeyLine).
 const RestrictedKeyOptions = "restrict"
+
+// RestrictedOptions is a key's options restricted: the file's own, written first, then restrict
+// last, since sshd takes a later option over an earlier one (restrict,pty gives a pty back,
+// pty,restrict does not). What would give back what restrict takes goes (pty, port-forwarding,
+// agent and X11 forwarding, user-rc), and so does a restrict of the file's: a narrower
+// command=, from= or expiry-time stays.
+func RestrictedOptions(opts string) string {
+	var kept []string
+	for _, o := range splitOptions(opts) {
+		name, _, _ := strings.Cut(o, "=")
+		switch strings.ToLower(name) {
+		case "", RestrictedKeyOptions, "pty", "port-forwarding", "agent-forwarding", "x11-forwarding", "user-rc":
+			continue
+		}
+		kept = append(kept, o)
+	}
+	return strings.Join(append(kept, RestrictedKeyOptions), ",")
+}
+
+// splitOptions splits authorized_keys options at their commas, a quoted value's kept whole.
+func splitOptions(opts string) []string {
+	var out []string
+	var cur strings.Builder
+	quoted := false
+	for i := 0; i < len(opts); i++ {
+		switch c := opts[i]; {
+		case c == '\\' && quoted && i+1 < len(opts):
+			cur.WriteByte(c)
+			i++
+			cur.WriteByte(opts[i])
+		case c == '"':
+			quoted = !quoted
+			cur.WriteByte(c)
+		case c == ',' && !quoted:
+			out = append(out, cur.String())
+			cur.Reset()
+		default:
+			cur.WriteByte(c)
+		}
+	}
+	return append(out, cur.String())
+}
 
 // AuthorizedKey is one line of the deploy user's authorized_keys.
 type AuthorizedKey struct {

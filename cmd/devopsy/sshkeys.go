@@ -88,11 +88,11 @@ func (o keyEditor) list() ([]remote.AuthorizedKey, int, error) {
 	return remote.ParseAuthorizedKeys(buf.String()), 0, nil
 }
 
-// add authorizes k, restricted (RestrictedKeyOptions) or as it is, and says so: the command's
-// exit.
+// add authorizes k, restricted (remote.RestrictedOptions, its file's options kept) or as it is,
+// and says so: the command's exit.
 func (o keyEditor) add(k remote.AuthorizedKey, restricted bool) int {
 	if restricted {
-		k.Options = remote.RestrictedKeyOptions
+		k.Options = remote.RestrictedOptions(k.Options)
 	}
 	fp, err := k.Fingerprint()
 	if err != nil {
@@ -119,7 +119,7 @@ func (o keyEditor) add(k remote.AuthorizedKey, restricted bool) int {
 		what += " for " + o.t.Host + " in " + strings.TrimSpace(buf.String())
 	}
 	if restricted {
-		report.Info(what, "restricted: no pty and no forwarding, any command still running as the user it logs in as, the file's own options replaced")
+		report.Info(what, "restricted: no pty and no forwarding, its file's own options kept, any command they allow still running as the user it logs in as")
 	} else {
 		report.Info(what)
 	}

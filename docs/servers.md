@@ -842,10 +842,13 @@ too.
 
 - `--ssh-keys` lists the keys: fingerprint, type, comment, options.
 - `--ssh-keys add <file>` authorizes a public key. `add --restricted` is
-  for a machine's key: `restrict`, in place of any options the file
-  gives (no pty, no forwarding, no `~/.ssh/rc`). It still runs any
-  command as the deploy user, a shell without a pty included, so a
-  leaked CI key is the deploy user, Docker included.
+  for a machine's key: the file's own options (a `command=`, a `from=`,
+  an `expiry-time`) then `restrict` (no pty, no forwarding, no
+  `~/.ssh/rc`), last, since sshd takes a later option over an earlier
+  one; a `pty` or a forwarding the file gives back is left out. It still
+  runs any command its options allow as the deploy user, a shell
+  without a pty included, so a leaked CI key with no `command=` is the
+  deploy user, Docker included.
 - `--ssh-keys remove <fingerprint or comment>` removes one. It refuses
   the last, which would lock everyone out.
 - `--ssh-keys --for <project>`, with any of the above, edits a project
