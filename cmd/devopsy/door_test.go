@@ -2471,7 +2471,8 @@ esac
 func TestDoorEntryIsMadeWholeBeforeItsName(t *testing.T) {
 	bin := t.TempDir()
 	acl, cut := filepath.Join(bin, "acl.log"), filepath.Join(bin, "cut")
-	write(t, filepath.Join(bin, "setfacl"), "#!/bin/sh\nif [ ! -e '"+cut+"' ]; then : >'"+cut+"'; echo 'setfacl: refused' >&2; exit 1; fi\necho \"$*\" >>'"+acl+"'\n", 0o755)
+	// It fails once, for the entry's own call (under its temporary name), past the mnt's.
+	write(t, filepath.Join(bin, "setfacl"), "#!/bin/sh\nfor last; do :; done\ncase $last in */"+entryTempPrefix+"*) if [ ! -e '"+cut+"' ]; then : >'"+cut+"'; echo 'setfacl: refused' >&2; exit 1; fi ;; esac\necho \"$*\" >>'"+acl+"'\n", 0o755)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	side := &doorSide{policy: door.Policy{Project: "shop", User: "devopsy-shop", Space: t.TempDir()}}
 	name := "shop-prod"
@@ -2485,7 +2486,8 @@ func TestDoorEntryIsMadeWholeBeforeItsName(t *testing.T) {
 		m, _ := filepath.Glob(filepath.Join(mnt, entryTempPrefix+"*"))
 		return m
 	}
-	if err := side.bindEntries(file, name, same); err == nil || !strings.Contains(err.Error(), "setfacl: refused") || fileExists(entry) || len(temps()) != 0 {
+	if err := side.bindEntries(file, name, same); err == nil || !strings.Contains(err.Error(), "setfacl: refused") || !strings.Contains(err.Error(), "mnt/data") ||
+		strings.Contains(err.Error(), entryTempPrefix) || fileExists(entry) || len(temps()) != 0 {
 		t.Fatalf("a setfacl that failed: %v, the entry there %v, left %v", err, fileExists(entry), temps())
 	}
 	// A name a door gone left, beside: the next make removes it.
@@ -2553,5 +2555,56 @@ func TestDoorBuilderLockWithinTheJudgesBound(t *testing.T) {
 	}
 	if got := (&doorSide{bound: newSharedBound(2 * time.Second)}).builderTiming().lock; got > 2*time.Second {
 		t.Errorf("with 2s left of a shared bound: %s", got)
+	}
+}
+
+// An entry whose ACL could not be set is not placed at its name, a directory or a file, and
+// leaves no temporary name (makeEntry, each step checked in turn).
+//
+// Not parallel: it sets PATH.
+func TestDoorEntryWhoseACLFailedIsNotPlaced(t *testing.T) {
+	bin := t.TempDir()
+	write(t, filepath.Join(bin, "setfacl"), "#!/bin/sh\necho 'setfacl: refused' >&2\nexit 1\n", 0o755)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	space := t.TempDir()
+	side := &doorSide{policy: door.Policy{Project: "shop", User: "devopsy-shop", Space: space}}
+	for _, c := range []struct {
+		name string
+		file bool
+	}{{"data", false}, {"app.ini", true}} {
+		entry := filepath.Join(space, c.name)
+		err := side.makeEntry(entry, c.file)
+		left, _ := filepath.Glob(filepath.Join(space, entryTempPrefix+"*"))
+		if err == nil || !strings.Contains(err.Error(), "setfacl: refused") || fileExists(entry) || len(left) != 0 {
+			t.Errorf("%s (file %v) whose setfacl failed: error %v, placed at its name %v, left %v", c.name, c.file, err, fileExists(entry), left)
+		}
+	}
+}
+
+// The entries request makes no entry of a name that is no door.Word (bindEntries), one under
+// the prefix entries are made under (entryTempPrefix) included: no start binds such a name, and
+// the next make would take it for what a door gone left and remove it with what its user wrote.
+//
+// Not parallel: it sets PATH.
+func TestDoorEntriesMakeNoNameUnderTheTemporaryPrefix(t *testing.T) {
+	bin := t.TempDir()
+	write(t, filepath.Join(bin, "setfacl"), "#!/bin/sh\nexit 0\n", 0o755)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	side := &doorSide{policy: door.Policy{Project: "shop", User: "devopsy-shop", Space: t.TempDir()}}
+	name := "shop-prod"
+	mnt := side.policy.Mnt(name)
+	// pid 1 is never a door's: a name the sweep takes for a leftover.
+	planted := filepath.Join(mnt, entryTempPrefix+"1-planted")
+	binds := func(source string) map[string]any {
+		return map[string]any{"name": name, "services": map[string]any{"web": map[string]any{"volumes": []any{
+			map[string]any{"type": "bind", "source": source, "target": "/data"},
+		}}}}
+	}
+	same := func(p string) (string, error) { return p, nil }
+	if err := side.bindEntries(binds(planted), name, same); err != nil {
+		t.Fatal(err)
+	}
+	if fileExists(planted) {
+		t.Fatalf("the entries request made %s, a name under the prefix kept for entries being made", filepath.Base(planted))
 	}
 }

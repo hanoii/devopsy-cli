@@ -1456,13 +1456,19 @@ func (s *doorSide) closedDir(path, perms string) error {
 
 // acl gives this project user perms on path, and on what is made under it if inherit.
 func (s *doorSide) acl(path, perms string, inherit bool) error {
+	return s.aclAs(path, path, perms, inherit)
+}
+
+// aclAs is acl, its failure naming path as shown (an entry by its name in mnt, never the
+// temporary name it is made under).
+func (s *doorSide) aclAs(path, shown, perms string, inherit bool) error {
 	spec := "u:" + s.policy.User + ":" + perms
 	args := []string{"-m", spec, path}
 	if inherit {
 		args = []string{"-m", spec, "-d", "-m", spec, path}
 	}
 	if out, err := exec.Command("setfacl", args...).CombinedOutput(); err != nil {
-		return fmt.Errorf("could not give %s %s on %s (setfacl: %v): %s", s.policy.User, perms, path, err, strings.TrimSpace(string(out)))
+		return fmt.Errorf("could not give %s %s on %s (setfacl: %v): %s", s.policy.User, perms, shown, err, strings.ReplaceAll(strings.TrimSpace(string(out)), path, shown))
 	}
 	return nil
 }
@@ -1573,57 +1579,74 @@ func (s *doorSide) mark(dir, id string) int {
 // is left as it is: its owner may have set its mode since (a database's chmod of its data
 // directory), which the door's setfacl would then fail on.
 func (s *doorSide) makeEntry(path string, file bool) error {
-	dir := filepath.Dir(path)
+	dir, shown := filepath.Dir(path), "mnt/"+filepath.Base(path)
 	sweepEntryTemps(dir)
 	if file {
 		// `entries` made it a directory, as Docker would, not knowing: an empty one goes.
 		if fi, err := os.Lstat(path); err == nil && fi.IsDir() {
 			if err := os.Remove(path); err != nil {
-				return fmt.Errorf("mnt/%s is a directory, and not empty", filepath.Base(path))
+				return fmt.Errorf("%s is a directory, and not empty", shown)
 			}
 		}
-		if _, err := os.Lstat(path); err == nil {
-			return nil
-		}
-		f, err := os.CreateTemp(dir, entryTemp())
-		if err != nil {
-			return err
-		}
-		tmp := f.Name()
-		f.Close()
-		defer os.Remove(tmp)
-		if err := os.Chmod(tmp, 0o664); err != nil {
-			return err
-		}
-		if err := s.acl(tmp, "rw", false); err != nil {
-			return err
-		}
-		if err := os.Link(tmp, path); err != nil && !errors.Is(err, fs.ErrExist) {
-			return err
-		}
-		return nil
 	}
 	if _, err := os.Lstat(path); err == nil {
 		return nil
 	}
-	tmp, err := os.MkdirTemp(dir, entryTemp())
-	if err != nil {
+	tmp, perms, place := "", "rwX", renameNoReplace
+	if file {
+		f, err := os.CreateTemp(dir, entryTemp())
+		if err != nil {
+			return fmt.Errorf("%s: %w", shown, bareErr(err))
+		}
+		tmp, perms, place = f.Name(), "rw", os.Link
+		f.Close()
+	} else {
+		d, err := os.MkdirTemp(dir, entryTemp())
+		if err != nil {
+			return fmt.Errorf("%s: %w", shown, bareErr(err))
+		}
+		tmp = d
+	}
+	// A file is linked into place, its temporary name always going; a directory is renamed,
+	// its temporary name going on any failure.
+	placed := false
+	defer func() {
+		if file || !placed {
+			os.Remove(tmp)
+		}
+	}()
+	mode := os.FileMode(0o755)
+	if file {
+		mode = 0o664
+	}
+	if err := os.Chmod(tmp, mode); err != nil {
+		return fmt.Errorf("%s: %w", shown, bareErr(err))
+	}
+	if err := s.aclAs(tmp, shown, perms, !file); err != nil {
 		return err
 	}
-	if err := os.Chmod(tmp, 0o755); err == nil {
-		err = s.acl(tmp, "rwX", true)
-	}
-	if err == nil {
-		err = renameNoReplace(tmp, path)
-	}
-	if err != nil {
-		os.Remove(tmp)
+	if err := place(tmp, path); err != nil {
 		if errors.Is(err, fs.ErrExist) {
 			return nil
 		}
-		return err
+		return fmt.Errorf("%s: %w", shown, bareErr(err))
 	}
+	placed = true
 	return nil
+}
+
+// bareErr is err without the path an os.PathError or os.LinkError names: an entry's error names
+// the entry, never the temporary name it is made under.
+func bareErr(err error) error {
+	var pe *os.PathError
+	var le *os.LinkError
+	switch {
+	case errors.As(err, &pe):
+		return pe.Err
+	case errors.As(err, &le):
+		return le.Err
+	}
+	return err
 }
 
 // entryTempPrefix starts the name an entry is made under before it appears at its own
@@ -1635,15 +1658,20 @@ const entryTempPrefix = "..entry-"
 func entryTemp() string { return entryTempPrefix + strconv.Itoa(os.Getpid()) + "-*" }
 
 // sweepEntryTemps removes from dir, a mnt, each name an entry was being made under by a door
-// no longer running: what a door ended mid-make left, never an entry.
+// no longer running, what a door ended mid-make left and never an entry, as far as it can: one
+// a project user put a directory of its own in stays.
 func sweepEntryTemps(dir string) {
-	names, _ := filepath.Glob(filepath.Join(dir, entryTempPrefix+"*"))
+	names, _ := os.ReadDir(dir)
 	for _, n := range names {
-		pid, _, _ := strings.Cut(strings.TrimPrefix(filepath.Base(n), entryTempPrefix), "-")
+		rest, ok := strings.CutPrefix(n.Name(), entryTempPrefix)
+		if !ok {
+			continue
+		}
+		pid, _, _ := strings.Cut(rest, "-")
 		if p, err := strconv.Atoi(pid); err == nil && p > 0 && processAlive(p) {
 			continue
 		}
-		os.RemoveAll(n)
+		os.RemoveAll(filepath.Join(dir, n.Name()))
 	}
 }
 
@@ -1676,7 +1704,9 @@ func (s *doorSide) bindEntries(file map[string]any, name string, real func(strin
 				continue
 			}
 			end, err := real(src)
-			if err != nil || filepath.Dir(end) != mnt {
+			// Only an entry's name a start binds (door.Word): none under the names entries are
+			// made under (entryTempPrefix), which no start refuses less.
+			if err != nil || filepath.Dir(end) != mnt || !door.Word.MatchString(filepath.Base(end)) {
 				continue
 			}
 			if _, err := os.Lstat(end); err == nil {
