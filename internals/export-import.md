@@ -1,6 +1,6 @@
 # --export and --import
 
-Code: `cmd/devopsy/data.go`, `cmd/devopsy/writers.go`, `ExportScript`, `ImportScript`, `ResolvedCheckScript` and `ResolvedScript` in `internal/remote/sync.go`, the export's record in `internal/images/sync.go`, `ImportLanding` and `ResolvedLanding` in `internal/images/landing.go`.
+Code: `cmd/devopsy/data.go` (what an export and an import share), `export.go`, `import.go`, `spool.go`, `tarcheck.go` (the tar's checks), `extract.go`, `data_operator.go` (the operator's side), `cmd/devopsy/writers.go`, `ExportScript`, `ImportScript`, `ResolvedCheckScript` and `ResolvedScript` in `internal/remote/sync.go`, the export's record in `internal/images/sync.go`, `ImportLanding` and `ResolvedLanding` in `internal/images/landing.go`.
 
 ## The contract
 
