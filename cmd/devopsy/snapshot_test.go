@@ -1508,9 +1508,14 @@ func TestSnapshotImportStoresWhatWasChecked(t *testing.T) {
 	if code != 0 || im == nil {
 		t.Fatalf("the import (%d):\n%s", code, errs)
 	}
-	// The fake's snapshots hold plain tars.
+	// Stored compressed, as a take's: GNU tar lists it plain (the fakes' unzstd).
 	stored := filepath.Join(s.root, "shop", "prod", "snapshots", im[1], "data", "mnt.storage.tar.zst")
-	listed, err := exec.Command("tar", "-tf", stored).CombinedOutput()
+	plain, err := exec.Command(filepath.Join(filepath.Dir(s.root), "bin", "unzstd"), stored).Output()
+	if err != nil || bytes.Equal(plain, []byte(readString(stored))) {
+		t.Fatalf("the stored tar, not zstd (%v)", err)
+	}
+	write(t, stored+".plain", string(plain), 0o600)
+	listed, err := exec.Command("tar", "-tf", stored+".plain").CombinedOutput()
 	if err != nil {
 		t.Fatalf("GNU tar's listing: %v\n%s", err, listed)
 	}

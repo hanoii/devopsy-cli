@@ -2149,7 +2149,7 @@ func tarSizes(ctx context.Context, cwd, snap string, m *manifest, suffix string,
 		if restore {
 			es, err = tarEntriesIn(r)
 		} else {
-			es, copied, err = copyTar(r, filepath.Join(snap, remote.SnapshotData, t.file))
+			es, copied, err = copyTar(ctx, r, filepath.Join(snap, remote.SnapshotData, t.file))
 		}
 		_, _ = io.Copy(io.Discard, r)
 		// Docker's failure first: what the tar's check says then follows

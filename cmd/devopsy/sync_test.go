@@ -465,15 +465,15 @@ case "$*" in
   # A snapshot's: its mirror's old entries removed, its tars (plain, not
   # compressed) from the mirror to stdout, the data measured (du -sk:
   # FAKE_DU kilobytes each, 4 by default).
-  # A snapshot's tar, decompressed (the fake's are plain tars) into the
-  # FIFO of -v <dir>:/o.
+  # A snapshot's tar, decompressed (a fake take's is a plain tar, an
+  # import's copy zstd: unzstd) into the FIFO of -v <dir>:/o.
   "run --rm --name devopsy-snapshot-"*"-check "*)
     # FAKE_STALE_CHECK: a check's container a devopsy killed outright
     # left, blocked on opening its FIFO: Docker refuses the name until
     # that container is removed (rm -f), as for any name in use.
     [ -z "${FAKE_STALE_CHECK:-}" ] || grep -q " rm -f .*-check$" "$DOCKER_LOG" || { echo "docker: Error response from daemon: Conflict. The container name \"/$4\" is already in use by container \"stale\"." >&2; exit 125; }
     for a; do case $a in *:/s:ro) sd=${a%:/s:ro} ;; *:/o) o=${a%:/o} ;; esac; done
-    exec cat "$sd/$last" >"$o/tar" ;;
+    exec unzstd "$sd/$last" >"$o/tar" ;;
   # A restore's space: per path its filesystem (fakefs), the free
   # kilobytes there (FAKE_FREE_KB, plenty by default) and its own use
   # (FAKE_DU, 4 by default).
@@ -599,7 +599,7 @@ case "$*" in
     [ -z "${FAKE_KILL_IMPORT:-}" ] || { killParent; exit 137; }
     # One entry per container (--mount, its source the entry): emptied,
     # then the members named after it extracted from the tar mounted at
-    # /in (a snapshot's .tar.zst is a plain tar here), as the util image
+    # /in (a snapshot's .tar.zst decompressed first), as the util image
     # does; the uids its owners are mapped to after the entry, numbers
     # (- for none), which a fake cannot chown to.
     vol= in=
@@ -608,6 +608,8 @@ case "$*" in
     case "$3 $4" in "- -") ;; *[!0-9\ ]*|" "*|*" ") echo "no uids to map to: $3 $4" >&2; exit 1 ;; esac
     shift 4
     [ -n "$in" ] || { echo "the tar is no file mounted at /in" >&2; exit 1; }
+    # A snapshot's tar, plain (unzstd), as the image's zstd -dc gives it to tar.
+    case $in in *.zst) unzstd "$in" >"$DOCKER_LOG.unz.$$" && in="$DOCKER_LOG.unz.$$" ;; esac
     if [ -d "$src" ] && [ ! -L "$src" ]; then find "$src" -mindepth 1 -maxdepth 1 -exec rm -rf {} +; fi
     if [ -n "$vol" ]; then
       # A volume (its mount, by name): what the members under its key hold.
@@ -739,6 +741,9 @@ var syncBinOnce = sync.OnceValues(func() (string, error) {
 		// (one or two, from fakessh).
 		"id": "#!/bin/sh\nif [ \"$*\" = -nG ] && [ -n \"${FAKE_HOST:-}\" ] && [ \"$FAKE_HOST\" = \"${FAKE_PROJECT_HOST:-}\" ]; then echo 'devopsy devopsy-projects'; exit 0; fi\nexec /usr/bin/id \"$@\"\n",
 		"mv": "#!/bin/sh\nif [ \"$1\" = -Tf ]; then rm -f \"$3\"; exec /bin/mv \"$2\" \"$3\"; fi\nexec /bin/mv \"$@\"\n",
+		// unzstd prints a snapshot's tar file plain, what the util image's zstd -dc does (the
+		// test binary's unzstdHelper).
+		"unzstd": "#!/bin/sh\nDEVOPSY_TEST_UNZSTD=1 exec " + remote.Quote(os.Args[0]) + " \"$1\"\n",
 	} {
 		if err := testfile.Write(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
 			return "", err
@@ -762,7 +767,7 @@ func newSyncSetup(t *testing.T) *syncSetup {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"fakessh", "docker", "flock", "id", "mv"} {
+	for _, name := range []string{"fakessh", "docker", "flock", "id", "mv", "unzstd"} {
 		if err := os.Link(filepath.Join(shared, name), filepath.Join(bin, name)); err != nil {
 			t.Fatal(err)
 		}

@@ -500,7 +500,9 @@ refuses a tar that is:
 What it extracts is the tar as devopsy read and checked it: devopsy
 writes the tar again, member by member, beside the spool, and tar
 extracts that copy, so an import needs room for its tar twice while it
-is checked. A sparse file keeps its holes.
+is checked. A sparse file keeps its holes; finding them costs a read of
+its whole size as zeros in memory, about a second per 40 GB, and one
+larger than a petabyte is refused.
 
 On a target:
 
