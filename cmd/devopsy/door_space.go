@@ -115,7 +115,7 @@ func (s *doorSide) aclAs(path, shown, perms, others string, inherit bool) error 
 		args = []string{"-m", spec, "-d", "-m", spec, path}
 	}
 	if out, err := exec.Command("setfacl", args...).CombinedOutput(); err != nil {
-		return fmt.Errorf("could not give %s %s on %s (setfacl: %v): %s", s.policy.User, perms, shown, err, strings.ReplaceAll(strings.TrimSpace(string(out)), path, shown))
+		return fmt.Errorf("could not give %s %s on %s (setfacl: %w): %s", s.policy.User, perms, shown, err, strings.ReplaceAll(strings.TrimSpace(string(out)), path, shown))
 	}
 	return nil
 }

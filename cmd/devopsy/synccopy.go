@@ -357,7 +357,7 @@ func syncRsync(ctx context.Context, src dataSet, parent string, owners map[strin
 	out, err := startCmd.Output()
 	id := strings.TrimSpace(string(out))
 	if err != nil || id == "" {
-		return fmt.Errorf("starting the rsync daemon: %v", err)
+		return fmt.Errorf("starting the rsync daemon: %w", err)
 	}
 	// Removed whatever happens, an interrupt included (ctx is cancelled
 	// then: not this).

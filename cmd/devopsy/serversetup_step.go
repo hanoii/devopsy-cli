@@ -1837,7 +1837,7 @@ func applyFirewall(h setupHost, fw *setup.FirewallFact) error {
 	if fw.State == setup.FirewallRemove {
 		run := firewallRun(remote.FirewallRemove(), true)
 		run.Args = []string{h.root}
-		if err := run.run(io.Discard, func(err error) error { return fmt.Errorf("the firewall's run as root: %v", err) }); err != nil {
+		if err := run.run(io.Discard, func(err error) error { return fmt.Errorf("the firewall's run as root: %w", err) }); err != nil {
 			return err
 		}
 		report.Info("removed devopsy's firewall (firewall: metadata: allow): containers reach the cloud's metadata services")

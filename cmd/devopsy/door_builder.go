@@ -93,12 +93,12 @@ func (s *doorSide) ensureBuilder() ([]string, error) {
 		err := repairUnder(s.policy.Space, s.policy.Project, s.builderTiming(), func() (bool, error) {
 			_, ok, err := right()
 			if err != nil {
-				return false, fmt.Errorf("does not read: %v", err)
+				return false, fmt.Errorf("does not read: %w", err)
 			}
 			return ok, nil
 		}, func() error {
 			if err := dropBuilder(probe, s.policy.Space, s.policy.Project); err != nil {
-				return fmt.Errorf("is not as devopsy makes it, and could not be removed: %v", err)
+				return fmt.Errorf("is not as devopsy makes it, and could not be removed: %w", err)
 			}
 			return create()
 		})

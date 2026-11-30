@@ -168,7 +168,7 @@ func (t *tarWriter) writeSparse(h *tar.Header, size int64, r io.Reader) error {
 		return fmt.Errorf("%w: %s is a sparse file of %d bytes, more than the disk it lands on holds", errMember, h.Name, size)
 	}
 	if err := tar.NewWriter(io.Discard).WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: h.Name, Mode: h.Mode, Uid: h.Uid, Gid: h.Gid, ModTime: h.ModTime, Size: size, Format: tar.FormatPAX}); err != nil {
-		return fmt.Errorf("%w: %s: %v", errMember, h.Name, err)
+		return fmt.Errorf("%w: %s: %w", errMember, h.Name, err)
 	}
 	f, err := os.CreateTemp(t.tmpDir, t.tmpAs)
 	if err != nil {

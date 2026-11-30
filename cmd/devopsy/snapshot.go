@@ -769,7 +769,7 @@ func writeSnapshotDir(cwd string, p snapshotPaths, d *snapshotData, tmp, id, rel
 	// The release, its logs and its tools (images.ToolsFile) left out: a snapshot bookmarks
 	// its listing alone, and a tools file a tar carried would be anyone's word.
 	if out, err := exec.Command("cp", "-a", filepath.Join(rel, remote.CodeDir), filepath.Join(tmp, remote.CodeDir)).CombinedOutput(); err != nil {
-		return fmt.Errorf("copying the release's code: %v %s", err, out)
+		return fmt.Errorf("copying the release's code: %w %s", err, out)
 	}
 	files, _ := os.ReadDir(rel)
 	for _, f := range files {

@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -50,37 +52,168 @@ func TestNothingSaysAround(t *testing.T) {
 // An error is said whole (failErr, report.Fail, report.SayErr at any level, Logger.Words for a
 // detail): its details, its fixes, the failures it carries and the lines it was said in (Said)
 // travel with it, and a command's exit is its code; one built from another wraps it (%w,
-// Failure.Err, report.Wrapf). Its text alone (err.Error()) keeps only its first message, so no
-// say or fail helper takes it (report's, any Logger's at every level, SayCode, cmd/devopsy's
-// fail), no error is made of it (errors.New), and no Failure's message or detail holds it.
+// Failure.Err, report.Wrapf). Its text (err.Error(), or %v or %s of an error) keeps only its
+// first message, so no say or fail helper takes it (report's, any Logger's at every level,
+// SayCode, cmd/devopsy's fail), no error is made of it (errors.New, fmt.Errorf), and no
+// Failure's message or details hold it. Read on the syntax tree, so a statement over several
+// lines is one; an error is an .Error() call, or an argument named as one (err, rerr, x.Err).
 func TestErrorsSaidWhole(t *testing.T) {
 	t.Parallel()
-	said := regexp.MustCompile(`\.(Say|SayErr|SayAll|Sayf|SayCode|Info|Warn|Error|Fail|Debug|Trace|PassOn)\(.*\.Error\(\)`)
-	made := regexp.MustCompile(`errors\.New\(.*\.Error\(\)|\b(Msg|Details):.*\.Error\(\)`)
-	failed := regexp.MustCompile(`(^|[^\w.])fail\(.*\.Error\(\)`)
-	allowed := []struct{ file, line string }{
-		// A step's refusal says the command's message alone, on purpose: the fix it carries is
-		// the command to type instead, and a step is fixed in the config.
-		{"cmd/devopsy/remote.go", `return errors.New(step + ": " + err.Error())`},
+	sayers := map[string]bool{"Say": true, "SayErr": true, "SayAll": true, "Sayf": true, "SayCode": true, "Info": true, "Warn": true, "Error": true, "Fail": true, "Debug": true, "Trace": true, "PassOn": true}
+	errName := regexp.MustCompile(`^([a-z]*[eE]rr|err[A-Z]\w*)$`)
+	// allowed is each place an error's text stays on purpose, with its reason.
+	allowed := []struct{ file, text string }{
+		// A step's refusal says the command's message alone: the fix it carries is the command
+		// to type instead, and a step is fixed in the config.
+		{"cmd/devopsy/remote.go", `errors.New(step + ": " + err.Error())`},
+		// The door's refusals are words for a project user, "refused: " first (refusal): what
+		// failed under them is the deploy user's, never carried to the project user's side.
+		{"cmd/devopsy/", `fmt.Errorf("refused: `},
+		{"cmd/devopsy/door.go", `strings.TrimPrefix(r.Error(), "refused: ")`},
+		{"internal/door/", `fmt.Errorf("refused: `},
+	}
+	// textOf says whether e holds an error's text: an .Error() call, or, as the argument of a
+	// format whose verb for it is %v or %s, an error by its name.
+	isErrorCall := func(n ast.Node) bool {
+		c, ok := n.(*ast.CallExpr)
+		if !ok || len(c.Args) != 0 {
+			return false
+		}
+		sel, ok := c.Fun.(*ast.SelectorExpr)
+		return ok && sel.Sel.Name == "Error"
+	}
+	holdsErrorCall := func(n ast.Node) bool {
+		found := false
+		ast.Inspect(n, func(m ast.Node) bool {
+			if isErrorCall(m) {
+				found = true
+			}
+			return !found
+		})
+		return found
+	}
+	isErr := func(e ast.Expr) bool {
+		switch e := e.(type) {
+		case *ast.Ident:
+			return errName.MatchString(e.Name)
+		case *ast.SelectorExpr:
+			return e.Sel.Name == "err" || e.Sel.Name == "Err"
+		}
+		return false
+	}
+	verb := regexp.MustCompile(`%[-+# 0-9.*]*[a-zA-Z%]`)
+	// formatsErr: a fmt call whose format gives an error argument %v or %s.
+	formatsErr := func(c *ast.CallExpr) bool {
+		if len(c.Args) < 2 {
+			return false
+		}
+		lit, ok := c.Args[0].(*ast.BasicLit)
+		if !ok {
+			return false
+		}
+		f, err := strconv.Unquote(lit.Value)
+		if err != nil {
+			return false
+		}
+		var verbs []string
+		for _, v := range verb.FindAllString(f, -1) {
+			if v != "%%" {
+				verbs = append(verbs, v[len(v)-1:])
+			}
+		}
+		for i, a := range c.Args[1:] {
+			if i < len(verbs) && (verbs[i] == "v" || verbs[i] == "s") && isErr(a) {
+				return true
+			}
+		}
+		return false
+	}
+	fmtCall := func(n ast.Node, names ...string) (*ast.CallExpr, bool) {
+		c, ok := n.(*ast.CallExpr)
+		if !ok {
+			return nil, false
+		}
+		sel, ok := c.Fun.(*ast.SelectorExpr)
+		if !ok {
+			return nil, false
+		}
+		x, ok := sel.X.(*ast.Ident)
+		return c, ok && x.Name == "fmt" && slices.Contains(names, sel.Sel.Name)
+	}
+	// holdsText: n holds an error's text, an .Error() call or a fmt.Sprintf of one.
+	holdsText := func(n ast.Node) bool {
+		found := false
+		ast.Inspect(n, func(m ast.Node) bool {
+			if isErrorCall(m) {
+				found = true
+			} else if c, ok := fmtCall(m, "Sprintf"); ok && formatsErr(c) {
+				found = true
+			}
+			return !found
+		})
+		return found
 	}
 	for _, f := range sources.Go(t, false) {
-		if strings.HasPrefix(f.Path, "internal/report/") {
+		if strings.HasPrefix(f.Path, "internal/report/") || !strings.HasPrefix(f.Path, "cmd/") && !strings.HasPrefix(f.Path, "internal/") {
 			continue
 		}
-	lines:
-		for i, line := range strings.Split(string(f.Data), "\n") {
-			if strings.HasPrefix(strings.TrimSpace(line), "//") {
-				continue
-			}
+		fset := token.NewFileSet()
+		file, err := parser.ParseFile(fset, f.Path, f.Data, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		flag := func(n ast.Node) {
+			text := string(f.Data[fset.Position(n.Pos()).Offset:fset.Position(n.End()).Offset])
 			for _, a := range allowed {
-				if f.Path == a.file && strings.Contains(line, a.line) {
-					continue lines
+				if strings.HasPrefix(f.Path, a.file) && strings.Contains(text, a.text) {
+					return
 				}
 			}
-			if said.MatchString(line) || made.MatchString(line) || strings.HasPrefix(f.Path, "cmd/devopsy/") && failed.MatchString(line) {
-				t.Errorf("%s:%d says an error's text alone: %s", f.Path, i+1, strings.TrimSpace(line))
-			}
+			t.Errorf("%s:%d makes an error's text alone into words: %s", f.Path, fset.Position(n.Pos()).Line, strings.Join(strings.Fields(text), " "))
 		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.CallExpr:
+				switch fun := n.Fun.(type) {
+				case *ast.SelectorExpr:
+					if x, ok := fun.X.(*ast.Ident); ok && x.Name == "errors" && fun.Sel.Name == "New" && holdsText(n) {
+						flag(n)
+					} else if c, ok := fmtCall(n, "Errorf"); ok && (holdsErrorCall(c) || formatsErr(c)) {
+						flag(n)
+					} else if sayers[fun.Sel.Name] && len(n.Args) > 0 && holdsText(n) {
+						flag(n)
+					}
+				case *ast.Ident:
+					if fun.Name == "fail" && strings.HasPrefix(f.Path, "cmd/devopsy/") && holdsText(n) {
+						flag(n)
+					}
+				}
+			case *ast.CompositeLit:
+				typ := ""
+				switch t := n.Type.(type) {
+				case *ast.Ident:
+					typ = t.Name
+				case *ast.SelectorExpr:
+					typ = t.Sel.Name
+				}
+				if typ == "Failure" {
+					for _, e := range n.Elts {
+						if kv, ok := e.(*ast.KeyValueExpr); ok {
+							if k, ok := kv.Key.(*ast.Ident); ok && (k.Name == "Msg" || k.Name == "Details") && holdsText(kv.Value) {
+								flag(kv)
+							}
+						}
+					}
+				}
+			case *ast.AssignStmt:
+				for i, l := range n.Lhs {
+					if sel, ok := l.(*ast.SelectorExpr); ok && (sel.Sel.Name == "Msg" || sel.Sel.Name == "Details") && i < len(n.Rhs) && holdsText(n.Rhs[i]) {
+						flag(n)
+					}
+				}
+			}
+			return true
+		})
 	}
 }
 

@@ -729,7 +729,7 @@ func (s *doorSide) platform() (goos, arch, variant string, err error) {
 	read, err := s.daemonPlatform.get(func() (string, error) {
 		out, err := s.docker("version", "--format", "{{.Server.Os}} {{.Server.Arch}}").Output()
 		if err != nil {
-			return "", fmt.Errorf("the daemon's platform: %v", err)
+			return "", fmt.Errorf("the daemon's platform: %w", err)
 		}
 		return strings.TrimSpace(string(out)), nil
 	})

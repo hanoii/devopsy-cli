@@ -148,7 +148,11 @@ func (s *doorSide) claimLock() (func(), error) {
 func (s *doorSide) hold(pinned, m string) error {
 	h := images.ClaimHold(images.RepoOf(pinned), s.policy.Project, m)
 	if out, err := s.docker("tag", pinned, h).CombinedOutput(); err != nil {
-		return fmt.Errorf("could not hold it (%s): %s", h, cmp.Or(strings.TrimSpace(string(out)), err.Error()))
+		// Docker's own words, else its exit.
+		if said := strings.TrimSpace(string(out)); said != "" {
+			return fmt.Errorf("could not hold it (%s): %s", h, said)
+		}
+		return fmt.Errorf("could not hold it (%s): %w", h, err)
 	}
 	return nil
 }
@@ -498,7 +502,7 @@ func checkLayout(dir, m string) ([]string, string, error) {
 		content := ""
 		if unpack != notALayer {
 			if content, err = layerContent(r, unpack == compressedLayer); err != nil {
-				return nil, "", fmt.Errorf("the layer %s of the copy does not unpack: %v", digest, err)
+				return nil, "", fmt.Errorf("the layer %s of the copy does not unpack: %w", digest, err)
 			}
 		}
 		// What the decompressor left unread is the blob's too.

@@ -193,7 +193,7 @@ func composeServices(p *loadedProject) (services, labeled []string, users map[st
 		}
 		v, err := template.Substitute(v, p.env.Lookup)
 		if err != nil {
-			return "", false, fmt.Errorf("%s: service %s: %s: %v", s.file, s.name, key, err)
+			return "", false, fmt.Errorf("%s: service %s: %s: %w", s.file, s.name, key, err)
 		}
 		return v, true, nil
 	}

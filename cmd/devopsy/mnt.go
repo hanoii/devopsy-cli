@@ -290,8 +290,8 @@ func ownProjectVolumes(ctx context.Context, cwd string, c container) error {
 // ownVolume is ownVolumes' container for the volume v, as c.
 func ownVolume(ctx context.Context, c container, v cli.OwnedVolume) error {
 	if err := dockerRunFresh(ctx, c, "--network", "none", "-v", v.Name+":/vol/"+v.Key, remote.UtilImage, "sh", "-c", ownVolumeRoot, "sh", v.Key, v.Owner); err != nil {
-		return &report.Failure{Msg: fmt.Sprintf("giving the volume %s's root to %s (%s): %v", v.Key, v.Owner, cli.MntOwnerLabel, err),
-			Remedies: []report.Remedy{report.Fix("give the service a volume whose driver takes a chown (a share's may refuse one), or mount it without " + cli.MntOwnerLabel + " and have its own user there")}}
+		return report.Wrapf([]report.Remedy{report.Fix("give the service a volume whose driver takes a chown (a share's may refuse one), or mount it without " + cli.MntOwnerLabel + " and have its own user there")},
+			"giving the volume %s's root to %s (%s): %w", v.Key, v.Owner, cli.MntOwnerLabel, err)
 	}
 	return nil
 }

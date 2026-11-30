@@ -53,7 +53,7 @@ func ContextHash(p *loadedProject, service string) (string, error) {
 		return "", err
 	}
 	if err := interpolate(build, p.env); err != nil {
-		return "", fmt.Errorf("service %s: build: %v", service, err)
+		return "", fmt.Errorf("service %s: build: %w", service, err)
 	}
 	if _, ok := build["additional_contexts"]; ok {
 		return "", fmt.Errorf("service %s: build: additional_contexts is not supported: their files would not be in the hash", service)
@@ -77,7 +77,7 @@ func ContextHash(p *loadedProject, service string) (string, error) {
 	}
 	contextRel, err := repoPath(strings.TrimSpace(string(root)), contextPath)
 	if err != nil {
-		return "", fmt.Errorf("service %s: build context: %v", service, err)
+		return "", fmt.Errorf("service %s: build context: %w", service, err)
 	}
 	gitRoot := strings.TrimSpace(string(root))
 
@@ -104,7 +104,7 @@ func ContextHash(p *loadedProject, service string) (string, error) {
 		}
 		dockerfileRel, err := repoPath(gitRoot, dockerfile)
 		if err != nil {
-			return "", fmt.Errorf("service %s: dockerfile: %v", service, err)
+			return "", fmt.Errorf("service %s: dockerfile: %w", service, err)
 		}
 		blob, err := gitOutput(gitRoot, "rev-parse", "--verify", "--quiet", "HEAD:"+dockerfileRel)
 		if err != nil {
@@ -123,7 +123,7 @@ func ContextHash(p *loadedProject, service string) (string, error) {
 		digest := ref
 		if !strings.Contains(ref, "@") {
 			if digest, err = BaseDigest(ref); err != nil {
-				return "", fmt.Errorf("service %s: base image %s: %v", service, ref, err)
+				return "", fmt.Errorf("service %s: base image %s: %w", service, ref, err)
 			}
 		}
 		fmt.Fprintf(h, "base %s %s\n", ref, digest)
@@ -137,14 +137,14 @@ func ContextHash(p *loadedProject, service string) (string, error) {
 			continue
 		}
 		if patterns, err = ignorefile.ReadAll(bytes.NewReader(content)); err != nil {
-			return "", fmt.Errorf("%s: %v", f, err)
+			return "", fmt.Errorf("%s: %w", f, err)
 		}
 		fmt.Fprintf(h, "dockerignore %s\n", f)
 		break
 	}
 	pm, err := patternmatcher.New(patterns)
 	if err != nil {
-		return "", fmt.Errorf("dockerignore: %v", err)
+		return "", fmt.Errorf("dockerignore: %w", err)
 	}
 
 	lsArgs := []string{"ls-tree", "-r", "-z", "--full-tree", "HEAD"}
@@ -169,7 +169,7 @@ func ContextHash(p *loadedProject, service string) (string, error) {
 		}
 		excluded, err := pm.MatchesOrParentMatches(path)
 		if err != nil {
-			return "", fmt.Errorf("dockerignore: %v", err)
+			return "", fmt.Errorf("dockerignore: %w", err)
 		}
 		if excluded {
 			continue
@@ -311,7 +311,7 @@ func serviceBuild(composeFile, service string) (map[string]any, string, error) {
 		Services map[string]map[string]any `yaml:"services"`
 	}
 	if err := yaml.Unmarshal(data, &doc); err != nil {
-		return nil, "", fmt.Errorf("%s: %v", composeFile, err)
+		return nil, "", fmt.Errorf("%s: %w", composeFile, err)
 	}
 	if service == "" {
 		var built []string
@@ -342,7 +342,7 @@ func serviceBuild(composeFile, service string) (map[string]any, string, error) {
 			Services map[string]map[string]any `yaml:"services"`
 		}
 		if err := yaml.Unmarshal(data, &o); err != nil {
-			return nil, "", fmt.Errorf("%s: %v", override, err)
+			return nil, "", fmt.Errorf("%s: %w", override, err)
 		}
 		if _, ok := o.Services[service]["build"]; ok {
 			return nil, "", fmt.Errorf("%s: service %s: build: in an override is not supported", override, service)

@@ -182,7 +182,7 @@ var containerRows = []string{"ps", "-a", "--no-trunc", "--format",
 func containerLabels(c *exec.Cmd) (labels map[string]map[string]string, names map[string]string, err error) {
 	out, err := c.Output()
 	if err != nil {
-		return nil, nil, fmt.Errorf("cannot read what runs: %v", err)
+		return nil, nil, fmt.Errorf("cannot read what runs: %w", err)
 	}
 	labels, names = map[string]map[string]string{}, map[string]string{}
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {

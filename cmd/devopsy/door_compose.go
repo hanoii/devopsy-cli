@@ -586,7 +586,7 @@ func (s *doorSide) regrant(entries []string) error {
 	c := s.docker(args...)
 	c.Stderr = os.Stderr
 	if err := c.Run(); err != nil {
-		return fmt.Errorf("what %s may write in its entries could not be given back: %v", s.policy.User, err)
+		return fmt.Errorf("what %s may write in its entries could not be given back: %w", s.policy.User, err)
 	}
 	return nil
 }

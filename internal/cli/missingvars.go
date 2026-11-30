@@ -84,7 +84,7 @@ func MissingVars(p *loadedProject) (missing []string, said []string, err error) 
 	if _, stderr, err := composeOut(p, "config", "-q"); err == nil {
 		return nil, nil, nil
 	} else if stderr == "" {
-		return nil, nil, fmt.Errorf("docker compose config: %v", err)
+		return nil, nil, fmt.Errorf("docker compose config: %w", err)
 	} else {
 		// Masked whole before its lines: a secret of several lines (a key) matches no
 		// single one, and compose interpolates a :? message, its other errors quoting values.

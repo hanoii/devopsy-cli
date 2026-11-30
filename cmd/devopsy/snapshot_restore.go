@@ -94,7 +94,7 @@ func snapshotMakeRelease(cwd string, p snapshotPaths, snap, rel string) error {
 		return err
 	}
 	if out, err := exec.Command("cp", "-a", filepath.Join(snap, remote.CodeDir), filepath.Join(rel, remote.CodeDir)).CombinedOutput(); err != nil {
-		return fmt.Errorf("copying the snapshot's code: %v %s", err, out)
+		return fmt.Errorf("copying the snapshot's code: %w %s", err, out)
 	}
 	files, _ := os.ReadDir(snap)
 	for _, f := range files {
@@ -330,7 +330,7 @@ func tarSizes(ctx context.Context, cwd, snap string, m *manifest, suffix string,
 			}
 		}
 		if err != nil {
-			return nil, fmt.Errorf("snapshot %s's %s: %v: nothing %s", filepath.Base(snap), t.file, err, map[bool]string{true: "restored", false: "imported"}[restore])
+			return nil, fmt.Errorf("snapshot %s's %s: %w: nothing %s", filepath.Base(snap), t.file, err, map[bool]string{true: "restored", false: "imported"}[restore])
 		}
 		sizes[t] = es[0].size
 	}
@@ -512,7 +512,7 @@ func linkAtBind(e tarEntry, services []cli.SyncService) error {
 			}
 			hops := 0
 			if _, err := e.tar.walkMnt(e.name, rest, &hops); err != nil {
-				return fmt.Errorf("%w: %s bind-mounts mnt/%s, which the tar's links make a path that %v, which Docker would follow on the host", errOutside, s.Name, b, err)
+				return fmt.Errorf("%w: %s bind-mounts mnt/%s, which the tar's links make a path that %w, which Docker would follow on the host", errOutside, s.Name, b, err)
 			}
 		}
 	}
@@ -553,11 +553,11 @@ func snapshotImported(cwd string, p snapshotPaths, tmp string) error {
 		}
 		return nil
 	}); err != nil {
-		return fmt.Errorf("the snapshot holds what a snapshot never does (%v): nothing imported", err)
+		return fmt.Errorf("the snapshot holds what a snapshot never does (%w): nothing imported", err)
 	}
 	m, err := readManifest(dir)
 	if err != nil {
-		return fmt.Errorf("the snapshot has no manifest (%v): nothing imported", err)
+		return fmt.Errorf("the snapshot has no manifest (%w): nothing imported", err)
 	}
 	if m.format != remote.SnapshotFormat {
 		return fmt.Errorf("the snapshot is of a format this devopsy does not know (%s): upgrade the server's devopsy: nothing imported", cmp.Or(m.format, "none"))
@@ -977,10 +977,10 @@ func snapshotReceive(in io.Reader, dir string) error {
 	}
 	_ = w.Close()
 	if err := cmd.Wait(); err != nil {
-		return fmt.Errorf("stdin is not a complete snapshot: tar: %v: nothing imported", err)
+		return fmt.Errorf("stdin is not a complete snapshot: tar: %w: nothing imported", err)
 	}
 	if rerr != nil {
-		return fmt.Errorf("stdin is not a complete snapshot: %v: nothing imported", rerr)
+		return fmt.Errorf("stdin is not a complete snapshot: %w: nothing imported", rerr)
 	}
 	return nil
 }

@@ -28,14 +28,14 @@ const firewallReadWait = 5 * time.Second
 // error.
 func firewallJudged(ctx context.Context, run hostRun, door, build bool) (read string, wrong []string, err error) {
 	var out, said bytes.Buffer
-	failed := func(err error) error { return fmt.Errorf("the firewall's run as root: %v", err) }
+	failed := func(err error) error { return fmt.Errorf("the firewall's run as root: %w", err) }
 	if build {
 		err = run.run(&out, failed)
 	} else {
 		// What the run says is the read's failure's, never the command's words.
 		run.Stderr = &said
 		failed = func(err error) error {
-			return fmt.Errorf("the firewall's read as root: %v: %s", err, strings.TrimSpace(said.String()))
+			return fmt.Errorf("the firewall's read as root: %w: %s", err, strings.TrimSpace(said.String()))
 		}
 		err = run.runIfReady(ctx, &out, failed)
 	}

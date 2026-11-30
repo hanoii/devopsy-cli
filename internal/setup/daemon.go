@@ -102,10 +102,10 @@ func ParseDaemon(data []byte) (Daemon, error) {
 		return d, ErrNotObject
 	}
 	if _, err := Canonical(trimmed); err != nil {
-		return Daemon{}, fmt.Errorf("%w: %v", ErrNotObject, err)
+		return Daemon{}, fmt.Errorf("%w: %w", ErrNotObject, err)
 	}
 	if err := json.Unmarshal(trimmed, &d.keys); err != nil {
-		return Daemon{}, fmt.Errorf("%w: %v", ErrNotObject, err)
+		return Daemon{}, fmt.Errorf("%w: %w", ErrNotObject, err)
 	}
 	return d, nil
 }
@@ -146,7 +146,7 @@ func (d Daemon) Merge(put []Part) (out []byte, changed bool, err error) {
 	for _, p := range put {
 		var want map[string]json.RawMessage
 		if err := json.Unmarshal([]byte(p.Want), &want); err != nil {
-			return nil, false, fmt.Errorf("%s: %v", p.Name, err)
+			return nil, false, fmt.Errorf("%s: %w", p.Name, err)
 		}
 		for _, k := range p.Keys {
 			delete(merged, k)
@@ -237,7 +237,7 @@ func (d Daemon) Visible() (Visible, error) {
 			continue
 		}
 		if err := json.Unmarshal(raw, f.to); err != nil {
-			return Visible{}, fmt.Errorf("%s: %v", f.key, err)
+			return Visible{}, fmt.Errorf("%s: %w", f.key, err)
 		}
 	}
 	return v, nil
