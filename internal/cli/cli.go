@@ -207,9 +207,18 @@ func FindProjectDir(dir string) (string, error) {
 	for {
 		candidate := filepath.Join(dir, ProjectDirName)
 		if fi, err := os.Stat(candidate); err == nil && fi.IsDir() {
-			if st, ok := fi.Sys().(*syscall.Stat_t); ok {
-				if err := projectOwned(candidate, int(st.Uid), os.Geteuid(), os.Getenv("SUDO_UID"), os.Getenv(SafeProjectsEnv)); err != nil {
-					return "", err
+			// A link is judged by its own owner, then by its target's, as git does: a link
+			// another user made to a directory of root's anyone writes in (/tmp) would pass as
+			// root's.
+			owners := []os.FileInfo{fi}
+			if li, err := os.Lstat(candidate); err == nil && li.Mode()&os.ModeSymlink != 0 {
+				owners = []os.FileInfo{li, fi}
+			}
+			for _, o := range owners {
+				if st, ok := o.Sys().(*syscall.Stat_t); ok {
+					if err := projectOwned(candidate, int(st.Uid), os.Geteuid(), os.Getenv("SUDO_UID"), os.Getenv(SafeProjectsEnv)); err != nil {
+						return "", err
+					}
 				}
 			}
 			return candidate, nil
@@ -255,8 +264,9 @@ func projectOwned(dot string, owner, euid int, sudoUID, safe string) error {
 		}
 		return "uid " + strconv.Itoa(uid)
 	}
+	// Never "run it as its owner": the owner may be whoever planted it.
 	return &ExitError{Code: 1, Err: &report.Failure{Msg: fmt.Sprintf("refused: %s/ is %s's, not %s's: devopsy runs a project's .env and env capability as whoever runs it", dot, name(owner), name(euid)),
-		Remedies: []report.Remedy{report.Fix("run devopsy as " + name(owner) + ", who owns it"), report.Hint("or, a project you trust as its owner's, name it in "+SafeProjectsEnv+":", "export "+SafeProjectsEnv+"="+remote.QuoteWord(dir))}}}
+		Remedies: []report.Remedy{report.Fix("work outside " + dir + ", or move that .devopsy/ away if it is no project of yours"), report.Fix("a project you trust, name it in "+SafeProjectsEnv+":", "export "+SafeProjectsEnv+"="+remote.QuoteWord(dir))}}}
 }
 
 // Env is an ordered set of environment variables.
