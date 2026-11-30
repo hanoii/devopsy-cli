@@ -5825,3 +5825,32 @@ func TestSyncCheckRefusalSaysOneError(t *testing.T) {
 		}
 	}
 }
+
+// A sync whose parent's check refuses (the parent's server lacks what the push needs) ends on
+// the check's one error, its outcome after it as info.
+func TestSyncParentCheckRefusalSaysOneError(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	old := filepath.Join(filepath.Dir(s.root), "old")
+	write(t, filepath.Join(old, "devopsy"), "#!/bin/sh\nif [ \"$1\" = --release-settings ]; then "+binary+" --release-settings | sed 's/ "+remote.ContainerLabelsFeature+" / /'; exit; fi\nexec "+binary+" \"$@\"\n", 0o755)
+	var env []string
+	for _, kv := range s.env {
+		if v, ok := strings.CutPrefix(kv, "PATH="); ok {
+			kv = "PATH=" + old + ":" + v
+		}
+		env = append(env, kv)
+	}
+	cmd := exec.Command(binary, "@dev", "--sync", "--yes")
+	cmd.Dir = s.project
+	cmd.Env = env
+	cmd.Stdin = strings.NewReader("")
+	outb, _ := cmd.CombinedOutput()
+	out, code := string(outb), cmd.ProcessState.ExitCode()
+	if code == 0 || !strings.Contains(out, "lacks what this needs ("+remote.ContainerLabelsFeature+")") || strings.Count(out, "devopsy: error: ") != 1 || !strings.Contains(out, "devopsy: could not check the parent @devopsy@one:prod (") {
+		t.Errorf("a sync whose parent's check refuses (%d):\n%s", code, out)
+	}
+}

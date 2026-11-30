@@ -2044,9 +2044,9 @@ exit 0
 		t.Errorf("remove 7, cut off before (%v):\n%s", err, out)
 	}
 
-	// With Docker not answering, nothing is removed, the record included.
+	// With Docker not answering, nothing is removed, the record included, said in one error.
 	out, err = run(DestroyScript(target("a"), ""), "FAKE_DOCKER_DOWN=1")
-	if err == nil || !strings.Contains(out, "Docker is not answering") || !exists("app/a/prod/releases/2") || !exists(filepath.Join("app", ImagesLeftFile)) {
+	if err == nil || !strings.Contains(out, "devopsy: error: Docker is not answering\n") || strings.Count(out, "devopsy: error: ") != 1 || !exists("app/a/prod/releases/2") || !exists(filepath.Join("app", ImagesLeftFile)) {
 		t.Errorf("destroy with Docker down (%v):\n%s", err, out)
 	}
 	// A door that refuses (a project user's docker) is said as the door said it, not as Docker

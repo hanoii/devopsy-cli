@@ -294,7 +294,8 @@ func syncPreflight(c, p *remote.Target, projectName string, reset bool, from str
 		return nil, err
 	}
 	if code != 0 {
-		return nil, fmt.Errorf("could not check %s @%s (%d)", job.source(), targetRef(p), code)
+		// The check said why.
+		return nil, saidAbove{fmt.Sprintf("could not check %s @%s (%d)", job.source(), targetRef(p), code)}
 	}
 	if probe && sameMachine(c, job.id, remote.ParseSameMark(out.String())) {
 		job.sameHost = true

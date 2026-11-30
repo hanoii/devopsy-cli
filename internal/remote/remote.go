@@ -1349,7 +1349,7 @@ image_lock() {
     # A project user's docker is the door: its refusal, in devopsy's own lines, as it said it.
     case $il_said in
       "` + report.Prefix + `"*) il_busy="the door refused" ; printf '%s\n' "$il_said" >&2 ;;
-      *) [ "${3:-}" = now ] || devopsy --say warning "$il_busy" ;;
+      *) [ "${3:-}" = now ] || devopsy --say error "$il_busy" ;;
     esac
     exec 8>&-
     # No wait gave up: a failure, as imagesLock.take's.
@@ -1791,7 +1791,7 @@ func ReleasesRemoveScript(t *Target, projectName string, ids []string, goneOK bo
 fi
 ` + releaseLock(false, false) + releaseImages(projectName, t) + `prev=$(readlink "$base/current" 2>/dev/null || true)
 prev=${prev%/` + CodeDir + `}
-image_lock exclusive removing || { il_rc=$?; devopsy --say error "nothing removed"; exit "$il_rc"; }
+image_lock exclusive removing || { il_rc=$?; ` + saidOutcome("nothing removed") + `; exit "$il_rc"; }
 ` + lockedGate(true, "image_unlock; ") + `img recover "$base"
 # Every id checked first (gone, current: nothing removed), then each with
 # its images (images.RemoveReleases).
@@ -2309,7 +2309,7 @@ if [ -d "$base/.devopsy" ] && [ ! -d "$base/releases" ]; then
 fi
 ` + releaseLock(false, false) + `exec 5>"$base/` + SyncLockFile + `"
 ` + lockWait(5, false, "a sync or an export from ${env_on:-$base}") + `
-` + snapshotLock(false) + releaseImages(projectName, t) + `image_lock exclusive removing || { il_rc=$?; devopsy --say error "$base stays as it was"; exit "$il_rc"; }
+` + snapshotLock(false) + releaseImages(projectName, t) + `image_lock exclusive removing || { il_rc=$?; ` + saidOutcome("$base stays as it was") + `; exit "$il_rc"; }
 ` + lockedGate(true, "image_unlock; ") + `img recover "$base"
 dir=
 if [ -d "$base/current" ]; then

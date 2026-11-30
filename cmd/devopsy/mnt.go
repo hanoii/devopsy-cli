@@ -503,13 +503,23 @@ func valueMissing(args []string, i int) bool {
 	return i+1 >= len(args) || strings.HasPrefix(args[i+1], "-")
 }
 
+// saidAbove is an error whose cause a check said above as its own error (a server's script
+// that refused): said again, it is the outcome, info (failErr), so one refusal says one error.
+type saidAbove struct{ msg string }
+
+func (e saidAbove) Error() string { return e.msg }
+
 // failErr says err whole (report.Fail: its details, fixes and the
 // failures it carries, each data service without its version among them)
-// and is a command's exit: a cli.ExitError's code (cli.UsageCode for a
+// and is a command's exit (one said above, saidAbove, as info): a cli.ExitError's code (cli.UsageCode for a
 // usage error, remote.LockGaveUpExit for a wait its site marked: lockGaveUp),
 // 130 for an interrupt (errInterrupted), else 1. Never err.Error() alone, which keeps only the
 // first message.
 func failErr(err error, more ...report.Remedy) int {
+	if errors.As(err, new(saidAbove)) {
+		report.Say(report.InfoLevel, err.Error(), nil, more...)
+		return 1
+	}
 	report.Fail(err, more...)
 	var e *cli.ExitError
 	switch {
