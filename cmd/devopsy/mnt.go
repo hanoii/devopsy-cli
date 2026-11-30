@@ -612,7 +612,7 @@ func runCheckMounts(cwd string, args []string) int {
 		// release).
 		var f *report.Failure
 		if !errors.As(err, &f) {
-			err = &report.Failure{Msg: "the mounts check refuses the release, whose labels cannot be read: it does not go live", Details: []string{err.Error()}}
+			err = &report.Failure{Msg: "the mounts check refuses the release, whose labels cannot be read: it does not go live", Err: err}
 		}
 	case !restored:
 		err = cli.CheckMounts(services)

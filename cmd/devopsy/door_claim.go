@@ -346,7 +346,7 @@ func (g *claimCut) end() {
 func (s *doorSide) copyImage(run func(*exec.Cmd) error, pinned, dir, logins string) error {
 	b, err := s.builder()
 	if err != nil {
-		return errors.New(strings.TrimPrefix(err.Error(), "refused: "))
+		return unrefused(err)
 	}
 	var said bytes.Buffer
 	c := s.docker("buildx", "imagetools", "create", "--prefer-index=false", "--tag", "oci-layout://"+dir+":claim", pinned)

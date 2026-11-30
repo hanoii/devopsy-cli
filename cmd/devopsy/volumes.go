@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -30,7 +29,11 @@ func volumeExists(ctx context.Context, name string) (bool, error) {
 		if strings.Contains(strings.ToLower(stderr.String()), "no such volume") {
 			return false, nil
 		}
-		return false, errors.New("docker volume inspect " + name + ": " + cmp.Or(strings.TrimSpace(stderr.String()), err.Error()))
+		// Docker's own words, else its exit.
+		if said := strings.TrimSpace(stderr.String()); said != "" {
+			return false, errors.New("docker volume inspect " + name + ": " + said)
+		}
+		return false, fmt.Errorf("docker volume inspect %s: %w", name, err)
 	}
 	return true, nil
 }

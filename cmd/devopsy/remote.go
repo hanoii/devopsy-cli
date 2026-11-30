@@ -112,8 +112,8 @@ func runRemote(cwd string, args []string, verbose int) int {
 			// Both readings: the name is neither of the project's, and as a server it lacks
 			// the environment the flag needs.
 			err = &cli.ExitError{Code: cli.UsageCode, Err: &report.Failure{
-				Msg:     addr + " is no environment or alias of this project; as a server, " + args[1] + " needs an environment",
-				Details: []string{err.Error()}}}
+				Msg: addr + " is no environment or alias of this project; as a server, " + args[1] + " needs an environment",
+				Err: err}}
 		}
 		return failErr(err, server...)
 	}

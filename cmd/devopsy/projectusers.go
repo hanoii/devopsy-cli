@@ -797,7 +797,7 @@ func removeProjectUser(d *remote.Door, project, who, entry string, end func(who 
 		f := &report.Failure{Msg: who + "'s keys and processes are gone, and it still holds what is under its names, which its door: users: line in " + remote.UserConfigFile() + " is the one record of",
 			Details: held, Remedies: []report.Remedy{remote.DestroyAgain(report.Fix, sessionServer(), project, "remove them with it first, by its destroy, then drop the line:", "remove them with it first, by its destroy (--project-users remove with --destroy), then drop the line")}}
 		if err != nil {
-			f.Details = append(f.Details, "what it holds did not read: "+err.Error())
+			f.Err = fmt.Errorf("what it holds did not read: %w", err)
 		}
 		return failErr(f)
 	}
@@ -864,8 +864,8 @@ func endRemoval(d *remote.Door, project, who string, end func(who string) error)
 	// It ends before anything else may fail: what it left running must not outlive a removal
 	// that stopped halfway.
 	if err := endProjectUser(who, end); err != nil {
-		return &report.Failure{Msg: "removed " + who + "'s keys, but " + err.Error(),
-			Remedies: []report.Remedy{report.Fix("ask for the removal again once that is fixed: the end is marked, and the door answers " + who + " nothing meanwhile")}}
+		return report.Wrapf([]report.Remedy{report.Fix("ask for the removal again once that is fixed: the end is marked, and the door answers " + who + " nothing meanwhile")},
+			"removed %s's keys, but %w", who, err)
 	}
 	// What the door kept for it: its registry logins and the record of the images it claimed,
 	// under the record's lock (doorSide.whileAUser), so a door request past its sudo before

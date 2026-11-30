@@ -289,15 +289,27 @@ func joinWords(names []string, last string) string {
 // wrapping keeps the usual "context: message" shape; Fail prints the
 // rest under it. Also are failures of the same kind found with it (each
 // data service without a label), which Fail says after it, each with its
-// own message, in order.
+// own message, in order. Err is its cause, in its chain (Unwrap): said after its details in
+// its words (Logger.Words) unless Msg holds them already (Wrapf), so its said lines, its code
+// and its interrupt travel with it.
 type Failure struct {
 	Msg      string
 	Details  []string
 	Remedies []Remedy
 	Also     []*Failure
+	Err      error
 }
 
 func (e *Failure) Error() string { return e.Msg }
+
+func (e *Failure) Unwrap() error { return e.Err }
+
+// Wrapf is a Failure whose message format makes of args, as fmt.Errorf does, around the error
+// its %w names, its cause, with remedies: the words of a wrapper that needs its own fixes.
+func Wrapf(remedies []Remedy, format string, args ...any) *Failure {
+	e := fmt.Errorf(format, args...)
+	return &Failure{Msg: e.Error(), Err: errors.Unwrap(e), Remedies: remedies}
+}
 
 // Said is an error whose words devopsy said already as its own lines (Lines: a door's refusal,
 // through report on its side, a code for the admin among them), Err the error under it when

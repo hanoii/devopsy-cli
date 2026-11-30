@@ -620,7 +620,11 @@ func inspectAll(docker string, ids []string, args ...string) ([]byte, error) {
 	out, err := cmd.Output()
 	if err != nil && !onlyGone(stderr.String()) {
 		what := "docker " + strings.Join(args[:slices.Index(args, "inspect")+1], " ")
-		return out, errors.New(what + ": " + cmp.Or(strings.TrimSpace(stderr.String()), err.Error()))
+		// Docker's own words, else its exit.
+		if said := strings.TrimSpace(stderr.String()); said != "" {
+			return out, errors.New(what + ": " + said)
+		}
+		return out, fmt.Errorf("%s: %w", what, err)
 	}
 	return out, nil
 }

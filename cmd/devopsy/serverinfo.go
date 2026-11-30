@@ -1162,7 +1162,7 @@ func projectEntries(info remote.ServerInfo, host, ref string, now time.Time) (gr
 		}
 		o, err := uids.ParseOwner(c.Owner)
 		if err != nil {
-			topAdd(remote.StatusWarning, "uids", c.Owner+"'s uid claim is left: "+err.Error(), rm(report.Fix)...)
+			topAdd(remote.StatusWarning, "uids", c.Owner+"'s uid claim is left: "+report.OneLine(err), rm(report.Fix)...)
 			continue
 		}
 		uid := strconv.FormatUint(uint64(c.UID), 10)

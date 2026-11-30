@@ -68,7 +68,7 @@ func shell(p *loadedProject, args []string) (*Plan, error) {
 	}
 	services, labeled, users, err := composeServices(p)
 	if err != nil {
-		return nil, &ExitError{Code: 1, Msg: "--shell: " + err.Error()}
+		return nil, &ExitError{Code: 1, Err: fmt.Errorf("--shell: %w", err)}
 	}
 	if service == "" {
 		switch {

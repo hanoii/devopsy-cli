@@ -117,7 +117,9 @@ func doorServes() error {
 // sayDoorUnread says, to the deploy user, that the door's settings do not read (err, ServerDoor's),
 // by the code a project user is refused with (report.DoorConfigUnread), the error its detail.
 func sayDoorUnread(l *report.Logger, lv report.Level, err error) {
-	l.SayCode(lv, report.DoorConfigUnread, []string{err.Error()})
+	if l.Shows(lv) {
+		l.SayCode(lv, report.DoorConfigUnread, []string{l.Words(err)})
+	}
 }
 
 // doorNotHere is the door's exit when it has nothing to say of this user: 1, as sudo's own when

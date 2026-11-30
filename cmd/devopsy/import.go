@@ -227,7 +227,7 @@ func runImport(cwd string, args []string) int {
 		}
 	}
 	if ctx.Err() != nil {
-		return before(errors.New("interrupted"))
+		return before(errInterrupted)
 	}
 	if onTarget {
 		signal.Ignore(syscall.SIGPIPE, syscall.SIGHUP, syscall.SIGINT)
@@ -285,7 +285,7 @@ func importOnTarget(cwd, base, name string, services []cli.SyncService) (syncRec
 		// Holding the lock, no import runs: what a killed one left
 		// may still load.
 		if err := endLeftoverImport(cwd, base, services, name); err != nil {
-			return syncRecord{}, errors.New(err.Error() + ": nothing imported")
+			return syncRecord{}, fmt.Errorf("%w: nothing imported", err)
 		}
 	}
 	prior, _ := readSyncRecord(cwd)
@@ -315,7 +315,7 @@ func readSpool(ctx context.Context, in <-chan chunk, f *os.File, end string, qui
 		return nil, errors.New("interrupted while reading stdin: nothing imported")
 	}
 	if c.err != nil {
-		return nil, errors.New(c.err.Error() + ": nothing imported")
+		return nil, fmt.Errorf("%w: nothing imported", c.err)
 	}
 	if c.n == 0 {
 		return nil, errors.New("nothing on stdin: nothing imported")
@@ -339,11 +339,12 @@ func checkImportTar(ctx context.Context, s cli.SyncService, services []cli.SyncS
 	var err error
 	var failed copyFailure
 	if it.entries, err = canonSpool(ctx, spool); errors.Is(err, errOutside) || errors.Is(err, errMember) {
-		return it, errors.New("the tar has " + err.Error() + ": nothing imported")
+		return it, fmt.Errorf("the tar has %w: nothing imported", err)
 	} else if errors.As(err, &failed) || errors.Is(err, context.Canceled) {
-		return it, errors.New(err.Error() + ": nothing imported")
+		// Cancelled, an interrupt as every other: its words and its exit (130).
+		return it, fmt.Errorf("%w: nothing imported", interrupted(ctx, err))
 	} else if err != nil {
-		return it, errors.New("stdin is not a complete tar (" + err.Error() + "): nothing imported")
+		return it, fmt.Errorf("stdin is not a complete tar (%w): nothing imported", err)
 	}
 	// The image extracts the tar.
 	if err := ensureUtilImage(ctx); err != nil {
@@ -395,7 +396,7 @@ func importEntries(entries []tarEntry, s cli.SyncService, services []cli.SyncSer
 		// too, where no mounts check runs).
 		if entries[i].volume == nil {
 			if err := linkAtBind(t, services); err != nil {
-				return nil, errors.New("the tar has " + err.Error() + ": nothing imported")
+				return nil, fmt.Errorf("the tar has %w: nothing imported", err)
 			}
 		}
 	}
@@ -507,7 +508,7 @@ func (r importRun) complete(down func() error) int {
 		}
 	}
 	if err := restoreServices(r.cwd, r.services, restoreOpts{recreate: r.imgs != nil, written: []string{r.name}}); err != nil {
-		return failErr(&report.Failure{Msg: err.Error() + ": the import completed, and what it stopped did not all come back: the mark stays until it does", Remedies: []report.Remedy{offer(report.Fix, "start them:", sessionHint(r.cwd).On(cli.ImportFlag+" "+r.name+" --resolved"), "start them with "+cli.ImportFlag+"'s --resolved on this environment")}})
+		return failErr(report.Wrapf([]report.Remedy{offer(report.Fix, "start them:", sessionHint(r.cwd).On(cli.ImportFlag+" "+r.name+" --resolved"), "start them with "+cli.ImportFlag+"'s --resolved on this environment")}, "%w: the import completed, and what it stopped did not all come back: the mark stays until it does", err))
 	}
 	if r.imgs != nil {
 		// What runs on the data now, for whatever reads its history next

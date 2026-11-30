@@ -153,7 +153,7 @@ func loadProject(cwd string, environ []string) (*loadedProject, error) {
 	// directory containing .devopsy (compose would take .devopsy itself).
 	project, err := remote.LoadProject(projectDir)
 	if err != nil {
-		return nil, &ExitError{Code: 1, Msg: err.Error()}
+		return nil, &ExitError{Code: 1, Err: err}
 	}
 	var secrets []string
 	if project != nil {

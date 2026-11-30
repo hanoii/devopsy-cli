@@ -298,7 +298,7 @@ func missingVars(p *loadedProject) error {
 		return &ExitError{Code: 1, Err: &report.Failure{Msg: "compose cannot read the project's files:", Details: u.Said}}
 	}
 	if err != nil {
-		return &ExitError{Code: 1, Msg: "--missing-vars: " + err.Error()}
+		return &ExitError{Code: 1, Err: fmt.Errorf("--missing-vars: %w", err)}
 	}
 	if m == nil {
 		return &Output{}

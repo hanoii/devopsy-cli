@@ -1,6 +1,7 @@
 package report
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -96,12 +97,19 @@ func (l *Logger) PassOn(lines string) {
 // message, a code's first line would no longer be the first. The one place an error's said
 // lines become words (SayErr, Sayf and every detail made of an error).
 func (l *Logger) Words(err error) string {
-	msg := err.Error()
 	if s, ok := SaidIn(err); ok {
 		l.PassOn(s.Lines)
-		return strings.Replace(msg, s.Error(), asSaidAbove, 1)
 	}
-	return msg
+	return wordsOf(err)
+}
+
+// wordsOf is err's text with "as said above" in place of the lines a Said in its chain said,
+// passed on already.
+func wordsOf(err error) string {
+	if s, ok := SaidIn(err); ok {
+		return strings.Replace(err.Error(), s.Error(), asSaidAbove, 1)
+	}
+	return err.Error()
 }
 
 // asSaidAbove stands in a message for the lines an error carries said already (Words).
@@ -170,8 +178,14 @@ func (l *Logger) SayErr(lv Level, err error, more ...Remedy) {
 	if _, said := SaidIn(err); said && msg == asSaidAbove {
 		return
 	}
+	details := Details(err)
+	// A Failure's cause its message does not hold yet: its words after its details.
+	var f *Failure
+	if errors.As(err, &f) && f.Err != nil && !strings.Contains(f.Msg, f.Err.Error()) {
+		details = append(details[:len(details):len(details)], wordsOf(f.Err))
+	}
 	fixes := Remedies(err)
-	l.Say(lv, msg, Details(err), append(fixes[:len(fixes):len(fixes)], more...)...)
+	l.Say(lv, msg, details, append(fixes[:len(fixes):len(fixes)], more...)...)
 	for _, f := range Also(err) {
 		l.Say(lv, f.Msg, f.Details, f.Remedies...)
 	}

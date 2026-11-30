@@ -138,7 +138,7 @@ func pruneGone(p snapshotPaths, remove func(id, why string) bool) bool {
 func goneSnapshots(p snapshotPaths) ([]releaseSnapshot, error) {
 	marked, err := restoreMarked(p.base)
 	if err != nil {
-		return nil, &report.Failure{Msg: err.Error() + ": nothing pruned"}
+		return nil, report.Wrapf(nil, "%w: nothing pruned", err)
 	}
 	var gone []releaseSnapshot
 	for _, rs := range releaseSnapshots(p) {
@@ -150,7 +150,7 @@ func goneSnapshots(p snapshotPaths) ([]releaseSnapshot, error) {
 		case err == nil:
 			continue
 		case !errors.Is(err, os.ErrNotExist):
-			return gone, &report.Failure{Msg: "snapshot " + rs.id + " stays, and nothing more is pruned: whether its release " + rs.release + " is gone does not read", Details: []string{err.Error()}}
+			return gone, &report.Failure{Msg: "snapshot " + rs.id + " stays, and nothing more is pruned: whether its release " + rs.release + " is gone does not read", Err: err}
 		}
 		gone = append(gone, rs)
 	}

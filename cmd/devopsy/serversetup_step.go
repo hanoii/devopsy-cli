@@ -1318,7 +1318,7 @@ func applySetup(h setupHost, a setupApply) int {
 			// The marker is there already; the system's restart flag goes now, by a root run
 			// that needs Docker up, and only now: raised before the restart, a restart that
 			// came would leave a reboot asked for nothing.
-			said := &report.Failure{Msg: err.Error()}
+			said := report.Wrapf(nil, "%w", err)
 			var cause *report.Failure
 			if errors.As(err, &cause) {
 				said.Remedies = cause.Remedies
@@ -1336,7 +1336,7 @@ func applySetup(h setupHost, a setupApply) int {
 				// Docker down, no root run goes: the firewall waits for the next run, said.
 				dockerDown = true
 			default:
-				said.Details = []string{"nothing was flagged for a reboot: " + err.Error()}
+				said.Details = []string{"nothing was flagged for a reboot: " + report.Default().Words(err)}
 				report.Fail(said)
 			}
 		}

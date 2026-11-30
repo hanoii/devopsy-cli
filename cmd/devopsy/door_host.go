@@ -700,7 +700,7 @@ func (s *doorSide) platformManifest(g *claimCut, ref, logins string) (string, er
 func (s *doorSide) registryRead(g *claimCut, logins string) (func(ref string) ([]byte, error), error) {
 	b, err := s.builder()
 	if err != nil {
-		return nil, errors.New(strings.TrimPrefix(err.Error(), "refused: "))
+		return nil, unrefused(err)
 	}
 	return func(ref string) ([]byte, error) {
 		var said bytes.Buffer
@@ -808,3 +808,19 @@ func doorKnown() door.Known {
 		Clone:        door.CloneScriptForm,
 	}
 }
+
+// unrefused is err, the builder's, in words without its "refused: " (a step of another
+// request, never this one's refusal), its chain kept.
+func unrefused(err error) error {
+	return reworded{msg: strings.TrimPrefix(err.Error(), "refused: "), err: err}
+}
+
+// reworded is an error said in other words, its chain kept (Unwrap).
+type reworded struct {
+	msg string
+	err error
+}
+
+func (r reworded) Error() string { return r.msg }
+
+func (r reworded) Unwrap() error { return r.err }

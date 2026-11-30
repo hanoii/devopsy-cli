@@ -369,7 +369,7 @@ func Build(cwd string, args []string, environ []string) (*Plan, error) {
 		}
 		hash, err := ContextHash(p, service)
 		if err != nil {
-			return nil, &ExitError{Code: 1, Msg: "--context-hash: " + err.Error()}
+			return nil, &ExitError{Code: 1, Err: fmt.Errorf("--context-hash: %w", err)}
 		}
 		return nil, &Output{Text: hash + "\n"}
 	case "--capability":

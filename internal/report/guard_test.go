@@ -47,20 +47,37 @@ func TestNothingSaysAround(t *testing.T) {
 	}
 }
 
-// An error is said whole (failErr, report.Fail, report.SayErr at any level): its details, its
-// fixes, the failures it carries and the lines it was said in (Said) travel with it, and a
-// command's exit is its code. Its text alone (err.Error()) keeps only its first message, so no
-// say or fail helper takes it: report's and a Logger's, at every level, and cmd/devopsy's fail.
+// An error is said whole (failErr, report.Fail, report.SayErr at any level, Logger.Words for a
+// detail): its details, its fixes, the failures it carries and the lines it was said in (Said)
+// travel with it, and a command's exit is its code; one built from another wraps it (%w,
+// Failure.Err, report.Wrapf). Its text alone (err.Error()) keeps only its first message, so no
+// say or fail helper takes it (report's, any Logger's at every level, SayCode, cmd/devopsy's
+// fail), no error is made of it (errors.New), and no Failure's message or detail holds it.
 func TestErrorsSaidWhole(t *testing.T) {
 	t.Parallel()
-	said := regexp.MustCompile(`\b(report|log|logger|l)\.(Say|SayErr|Sayf|Info|Warn|Error|Fail|Debug|Trace|PassOn)\(.*\.Error\(\)`)
+	said := regexp.MustCompile(`\.(Say|SayErr|SayAll|Sayf|SayCode|Info|Warn|Error|Fail|Debug|Trace|PassOn)\(.*\.Error\(\)`)
+	made := regexp.MustCompile(`errors\.New\(.*\.Error\(\)|\b(Msg|Details):.*\.Error\(\)`)
 	failed := regexp.MustCompile(`(^|[^\w.])fail\(.*\.Error\(\)`)
+	allowed := []struct{ file, line string }{
+		// A step's refusal says the command's message alone, on purpose: the fix it carries is
+		// the command to type instead, and a step is fixed in the config.
+		{"cmd/devopsy/remote.go", `return errors.New(step + ": " + err.Error())`},
+	}
 	for _, f := range sources.Go(t, false) {
+		if strings.HasPrefix(f.Path, "internal/report/") {
+			continue
+		}
+	lines:
 		for i, line := range strings.Split(string(f.Data), "\n") {
 			if strings.HasPrefix(strings.TrimSpace(line), "//") {
 				continue
 			}
-			if said.MatchString(line) || strings.HasPrefix(f.Path, "cmd/devopsy/") && failed.MatchString(line) {
+			for _, a := range allowed {
+				if f.Path == a.file && strings.Contains(line, a.line) {
+					continue lines
+				}
+			}
+			if said.MatchString(line) || made.MatchString(line) || strings.HasPrefix(f.Path, "cmd/devopsy/") && failed.MatchString(line) {
 				t.Errorf("%s:%d says an error's text alone: %s", f.Path, i+1, strings.TrimSpace(line))
 			}
 		}
