@@ -1034,11 +1034,15 @@ func confirmSync(t, p *remote.Target, then, nothing string) error {
 // leave services stopped).
 var errOut = &quietWriter{w: os.Stderr}
 
-// childErr is errOut for what a child's server says to a sync's push on its parent's: each row
-// marked with the child (its address as the operator named it, its login dropped) and escaped,
-// as the operator's terminal then marks the parent's (report.Screen), so a row the child wrote
-// reads @<parent>: @<child>: and never as the parent's own.
+// childErr is errOut for what a child's server says to a sync's push on its parent's (both of a
+// session's streams, an --sync-exec's included): each row marked with the child (its address as
+// the operator named it, its login dropped) and escaped, as the operator's terminal then marks
+// the parent's (report.Screen), so a row the child wrote reads @<parent>: @<child>: and never as
+// the parent's own. On one server, errOut itself: the child's server is this one.
 var childErr = sync.OnceValue(func() io.Writer {
+	if os.Getenv(remote.SyncToEnv) == "" {
+		return errOut
+	}
 	name := os.Getenv(remote.SyncToTargetEnv)
 	name = name[strings.LastIndex(name, "@")+1:]
 	return report.NewScreen(cmp.Or(name, "child"), 0, false, nil).Writer(errOut)
@@ -1981,7 +1985,7 @@ func importStream(ctx context.Context, name string, last bool) error {
 	}
 	trace(append([]string{"devopsy"}, importArgs...))
 	cmd := exec.CommandContext(ctx, self, importArgs...)
-	cmd.Stdout, cmd.Stderr = errOut, errOut
+	cmd.Stdout, cmd.Stderr = childErr(), childErr()
 	// The import watches its stdin (SyncWatchEnv, passed on by
 	// --sync-exec): a pipe kept open until the import ends or the sync is
 	// cancelled, so an import on another server stops as soon as this
@@ -2045,7 +2049,7 @@ func exportInto(ctx context.Context, cwd, projectDir, name string, env []string,
 		return err
 	}
 	cat := remote.SSHCommandContext(ctx, sshArgs...)
-	cat.Stdin, cat.Stdout, cat.Stderr = r, errOut, childErr()
+	cat.Stdin, cat.Stdout, cat.Stderr = r, childErr(), childErr()
 	if err := cat.Start(); err != nil {
 		r.Close()
 		w.Close()
@@ -2249,7 +2253,7 @@ func childServices(ctx context.Context) ([]childService, string, []childService,
 	}
 	var out bytes.Buffer
 	cmd := exec.CommandContext(ctx, self, cli.SyncExecFlag, cli.SyncServicesFlag, "list")
-	cmd.Stdout, cmd.Stderr = &out, errOut
+	cmd.Stdout, cmd.Stderr = &out, childErr()
 	if err := cmd.Run(); err != nil {
 		return nil, "", nil, uids.Map{}, fmt.Errorf("listing the child's services: %w", err)
 	}
@@ -2311,7 +2315,7 @@ func childUtilImage(ctx context.Context) error {
 		return err
 	}
 	cmd := exec.CommandContext(ctx, self, cli.SyncExecFlag, remote.UtilImageFlag)
-	cmd.Stdout, cmd.Stderr = errOut, errOut
+	cmd.Stdout, cmd.Stderr = childErr(), childErr()
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("getting the child's server's %s ready: %w", remote.UtilImage, err)
 	}
@@ -2995,18 +2999,12 @@ func runSyncExec(args []string, color bool) int {
 	}
 	if to := os.Getenv(remote.SyncToEnv); to != "" {
 		remote.Verbose = cli.VerboseLevel(os.Getenv(cli.VerboseEnv)) > 0
-		// Its stdout the parent's script reads as it is; its stderr, the child's words, relayed
-		// marked and escaped (childErr).
-		cmd := remote.SSHCommand(childSSHArgs(to, syncRequest{Exec: args}, "ClearAllForwardings=yes")...)
-		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, childErr()
-		err := cmd.Run()
-		if ee, ok := err.(*exec.ExitError); ok {
-			return ee.ExitCode()
-		}
-		if err != nil {
-			return fail(err.Error())
-		}
-		return 0
+		// Its streams, the child's server's words, are its callers' to mark (childErr): ssh
+		// becomes this process, so a cancel's signal reaches it.
+		sshArgs := childSSHArgs(to, syncRequest{Exec: args}, "ClearAllForwardings=yes")
+		cmd := remote.SSHCommand(sshArgs...)
+		err := syscall.Exec(cmd.Path, cmd.Args, os.Environ())
+		return fail(err.Error())
 	}
 	self, err := os.Executable()
 	if err != nil {
@@ -3410,7 +3408,7 @@ func wipeChild(ctx context.Context) error {
 		self = "devopsy"
 	}
 	cmd := exec.CommandContext(ctx, self, cli.SyncExecFlag, cli.SyncServicesFlag, "wipe")
-	cmd.Stdout, cmd.Stderr = errOut, errOut
+	cmd.Stdout, cmd.Stderr = childErr(), childErr()
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("wiping the child: %w: it holds a partial copy now", err)
 	}
