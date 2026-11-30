@@ -488,7 +488,7 @@ func TestProjectUsersAddWarnsOfProcessesShown(t *testing.T) {
 // with no address known.
 func TestProjectUsersAddSaysTheWayToKeys(t *testing.T) {
 	t.Parallel()
-	way := "devopsy: | add its keys with --ssh-keys --for shop add and each public key's file"
+	way := "devopsy: | it has no key yet: add each public key's file with --ssh-keys --for shop add"
 	generate := "devopsy: | or make a pair for it, its public half added:\ndevopsy: | $ devopsy @devopsy@one: --ssh-keys-generate --for shop\n" +
 		"devopsy: | or a restricted one, for CI:\ndevopsy: | $ devopsy @devopsy@one: --ssh-keys-generate devopsy-shop-ci --for shop --restricted\n"
 	for _, c := range []struct {
@@ -496,11 +496,11 @@ func TestProjectUsersAddSaysTheWayToKeys(t *testing.T) {
 		had, keys bool
 		want      string
 	}{
-		{"devopsy@one:", false, false, "devopsy: project user devopsy-shop for shop, its entry in /e\n" + way + ", on @devopsy@one:\n" + generate},
+		{"devopsy@one:", false, false, "devopsy: project user devopsy-shop for shop, its entry in /e\n" + way + ", by this server's address\n" + generate},
 		{"", false, false, "devopsy: project user devopsy-shop for shop, its entry in /e\n" + way + "\n" +
 			"devopsy: | or make a pair for it, its public half added, with --ssh-keys-generate --for shop from the operator's machine, by this server's address\n" +
 			"devopsy: | or a restricted one, for CI, with --ssh-keys-generate devopsy-shop-ci --for shop --restricted, the same way\n"},
-		{"devopsy@one:", true, false, "devopsy: project user devopsy-shop for shop is there already, its entry in /e\n" + way + ", on @devopsy@one:\n" + generate},
+		{"devopsy@one:", true, false, "devopsy: project user devopsy-shop for shop is there already, its entry in /e\n" + way + ", by this server's address\n" + generate},
 		{"devopsy@one:", true, true, "devopsy: project user devopsy-shop for shop is there already, its entry in /e\n"},
 	} {
 		var out bytes.Buffer

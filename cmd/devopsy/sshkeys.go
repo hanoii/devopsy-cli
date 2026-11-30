@@ -56,12 +56,13 @@ func (o *keyEditor) takeFor(flag string, args []string, i *int) *cli.UsageError 
 	return nil
 }
 
-// whose names the keys in what devopsy says: the server's, or its project user's.
-func (o keyEditor) whose() string {
+// whose names whose keys these are in what devopsy says, and on, where: the server's, or its
+// project user's on it.
+func (o keyEditor) whose() (whose, on string) {
 	if o.user != "" {
-		return o.user + "'s on " + o.t.Host
+		return o.user, " on " + o.t.Host
 	}
-	return o.t.Host + "'s"
+	return o.t.Host, ""
 }
 
 // run runs script, and turns a --for asked as a project user into the hint: the script knows
@@ -152,7 +153,8 @@ func runSSHKeys(t *remote.Target, args []string, color bool) int {
 	if len(words) > 0 {
 		action, words = words[0], words[1:]
 	}
-	user, project, whose, list := ed.user, ed.project, ed.whose(), ed.list
+	user, project, list := ed.user, ed.project, ed.list
+	whose, on := ed.whose()
 
 	switch action {
 	case "list":
@@ -174,10 +176,10 @@ func runSSHKeys(t *remote.Target, args []string, color bool) int {
 			where = "the door's, for project " + project
 		}
 		if len(keys) == 0 {
-			say(strings.TrimSuffix(whose, "'s") + " has no authorized keys")
+			say(whose + " has no authorized keys" + on)
 			return 0
 		}
-		say(whose + " authorized keys (" + where + "):")
+		say(whose + "'s authorized keys" + on + " (" + where + "):")
 		// One row each: its fingerprint, type, comment and options, in
 		// columns, the comment and options quoted as they show (anyone with
 		// the key chose them).
@@ -265,7 +267,7 @@ func runSSHKeys(t *remote.Target, args []string, color bool) int {
 			if user != "" {
 				lists += " --for " + project
 			}
-			return failErr(&report.Failure{Msg: words[0] + " matches none of " + whose + " keys", Remedies: []report.Remedy{remote.SeeHint(targetRef(t), "them", lists)}})
+			return failErr(&report.Failure{Msg: words[0] + " matches none of " + whose + "'s keys" + on, Remedies: []report.Remedy{remote.SeeHint(targetRef(t), "them", lists)}})
 		case 1:
 		default:
 			return fail(words[0] + " matches several keys: give more of the fingerprint")
@@ -298,7 +300,7 @@ func runSSHKeys(t *remote.Target, args []string, color bool) int {
 		if k.Comment != "" {
 			what += " (" + k.Comment + ")"
 		}
-		say(what + " from " + whose + " " + strings.TrimSpace(buf.String()))
+		say(what + " from " + whose + "'s keys" + on + " (" + strings.TrimSpace(buf.String()) + ")")
 		return 0
 
 	}

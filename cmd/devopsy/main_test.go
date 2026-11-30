@@ -1882,7 +1882,7 @@ func TestRemoteSSHKeysForAProjectUser(t *testing.T) {
 	if !strings.Contains(readString(keys), "op@laptop") || fileExists(filepath.Join(tmp, ".ssh", "authorized_keys")) {
 		t.Errorf("the key went elsewhere than the door's keys: %q", readString(keys))
 	}
-	if out, code := run(false, "@devopsy@vm1:", "--ssh-keys", "--for", "shop"); code != 0 || !strings.Contains(out, "devopsy-shop's on devopsy@vm1 authorized keys (the door's, for project shop)") || !strings.Contains(out, "op@laptop") {
+	if out, code := run(false, "@devopsy@vm1:", "--ssh-keys", "--for", "shop"); code != 0 || !strings.Contains(out, "devopsy-shop's authorized keys on devopsy@vm1 (the door's, for project shop)") || !strings.Contains(out, "op@laptop") {
 		t.Errorf("list for a project user (%d):\n%s", code, out)
 	}
 	if out, code := run(false, "@devopsy@vm1:", "--ssh-keys", "--for", "blog"); code == 0 || !strings.Contains(out, "no project user devopsy-blog here") {

@@ -663,7 +663,7 @@ func sayAdded(l *report.Logger, who, project, entry, ref string, had, keys bool)
 	}
 	var remedies []report.Remedy
 	if !keys {
-		way := "add its keys with --ssh-keys --for " + project + " add and each public key's file"
+		way := "it has no key yet: add each public key's file with --ssh-keys --for " + project + " add"
 		pair, ci := "or make a pair for it, its public half added", "or a restricted one, for CI"
 		generate := "--ssh-keys-generate --for " + project
 		restricted := "--ssh-keys-generate " + who + "-ci --for " + project + " --restricted"
@@ -672,7 +672,7 @@ func sayAdded(l *report.Logger, who, project, entry, ref string, had, keys bool)
 				report.Hint(pair+", with "+generate+" "+vocab.Operator.From+", by this server's address"),
 				report.Hint(ci+", with "+restricted+", the same way"))
 		} else {
-			remedies = append(remedies, report.Hint(way+", on @"+ref),
+			remedies = append(remedies, report.Hint(way+", by this server's address"),
 				report.Hint(pair+":", "devopsy @"+ref+" "+generate),
 				report.Hint(ci+":", "devopsy @"+ref+" "+restricted))
 		}
