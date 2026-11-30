@@ -158,7 +158,7 @@ func TestCloneStreamExportToldWhatIsStopped(t *testing.T) {
 // A push cancelled during the reflink check (cloneCheck: a docker run,
 // then du over the data; Ctrl-C or the session gone kills its container)
 // finds reflinks false, and stops nothing: the parent's db stays up once
-// the push's context is done.
+// the push's context is done, and the push exits 130, as every interrupt does.
 func TestCloneCheckCancelStopsNothing(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
@@ -173,9 +173,10 @@ func TestCloneCheckCancelStopsNothing(t *testing.T) {
 	os.Remove(finished)
 
 	wait := filepath.Join(t.TempDir(), "check")
+	exits := filepath.Join(t.TempDir(), "exits")
 	cut := exec.Command(binary, "@dev", "--sync", "--yes")
 	cut.Dir, cut.Stdin = s.project, strings.NewReader("")
-	cut.Env = append(append([]string{}, s.env...), "FAKE_REFLINK=1", "FAKE_RUN_WAIT="+wait, "FAKE_RUN_WAIT_ON=-reflink ", "FAKE_SSH_DETACH=1")
+	cut.Env = append(append([]string{}, s.env...), "FAKE_REFLINK=1", "FAKE_RUN_WAIT="+wait, "FAKE_RUN_WAIT_ON=-reflink ", "FAKE_SSH_DETACH=1", "FAKE_SESSION_EXITS="+exits)
 	if err := cut.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -199,6 +200,42 @@ func TestCloneCheckCancelStopsNothing(t *testing.T) {
 			t.Errorf("prod's db stopped by a push cancelled during its reflink check, before anything changed:\n%s", docker)
 			break
 		}
+	}
+	for start := time.Now(); !strings.Contains(readString(exits), "push "); time.Sleep(50 * time.Millisecond) {
+		if time.Since(start) > startWait {
+			t.Fatalf("the push never ended:\n%s", readString(s.log))
+		}
+	}
+	if !strings.Contains(readString(exits), "push 130\n") {
+		t.Errorf("a push cancelled during its reflink check does not exit 130:\n%s", readString(exits))
+	}
+}
+
+// An export on a target cancelled during its reflink check (its session gone: the operator
+// killed) stops nothing, says "interrupted: nothing exported" and exits 130, as every
+// interrupt does.
+func TestCloneCheckCancelExportsNothing(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	s.logs()
+	wait := filepath.Join(t.TempDir(), "check")
+	exits := filepath.Join(t.TempDir(), "exits")
+	cut := exec.Command(binary, "@prod", "--export", "db")
+	cut.Dir, cut.Stdin, cut.Stdout = s.project, strings.NewReader(""), io.Discard
+	var said bytes.Buffer
+	cut.Stderr = &said
+	cut.Env = append(append([]string{}, s.env...), "FAKE_REFLINK=1", "FAKE_RUN_WAIT="+wait, "FAKE_RUN_WAIT_ON=-reflink ", "FAKE_SESSION_EXITS="+exits)
+	if err := cut.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waitFile(t, wait, "the export's reflink check", startWait, func() string { return readString(s.log) })
+	_ = cut.Process.Signal(syscall.SIGKILL)
+	_ = cut.Wait()
+	waitFile(t, exits, "the export's end", startWait, func() string { return readString(s.log) })
+	docker, _ := s.logs()
+	if got := strings.TrimSpace(readString(exits)); got != "130" || strings.Contains(docker, " stop db") {
+		t.Errorf("an export cancelled during its reflink check exits %q, not 130, or stopped db:\n%s", got, docker)
 	}
 }
 

@@ -168,8 +168,10 @@ func interruptible() (context.Context, func()) {
 	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGPIPE)
 	go func() {
 		select {
-		case <-sigs:
+		case sig := <-sigs:
 			cancel()
+			// At -v, when it is taken: a test waits for it there.
+			report.Debug("interrupted by " + sig.String())
 		case <-ctx.Done():
 		}
 	}()

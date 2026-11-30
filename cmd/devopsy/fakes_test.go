@@ -687,7 +687,8 @@ exec 3<&0
 # FAKE_BEFORE_PUSH: run before the push's session, as a release of the parent between the
 # sync's preflight and its push would.
 case "$s" in *--sync-push*) [ -z "${FAKE_BEFORE_PUSH:-}" ] || sh -c "$FAKE_BEFORE_PUSH" ;; esac
-case "$s" in *--sync-push*) if [ -n "${FAKE_SSH_DETACH:-}" ]; then sh -c "$s" <&3 & wait $!; exit $?; fi ;; esac
+# Its exit is recorded by its own subshell (FAKE_SESSION_EXITS): the ssh may be gone by then.
+case "$s" in *--sync-push*) if [ -n "${FAKE_SSH_DETACH:-}" ]; then { sh -c "$s" <&3; st=$?; [ -z "${FAKE_SESSION_EXITS:-}" ] || echo "push $st" >>"$FAKE_SESSION_EXITS"; exit "$st"; } & wait $!; exit $?; fi ;; esac
 # FAKE_SSH_LOST_PUSH: the push's connection lost once it ran (ssh's 255),
 # its copy complete.
 case "$s" in *--sync-push*) if [ -n "${FAKE_SSH_LOST_PUSH:-}" ]; then sh -c "$s" <&3; exit 255; fi ;; esac
@@ -725,5 +726,8 @@ case "$s" in *DEVOPSY_INTERNAL_WATCH=1*) if [ -n "${FAKE_SILENT:-}" ]; then
   mkfifo "$SSH_LOG.silent.$$" && exec 7<>"$SSH_LOG.silent.$$" && rm -f "$SSH_LOG.silent.$$"
   exec sh -c "$s" <&7
 fi ;; esac
-exec sh -c "$s"
+# FAKE_SESSION_EXITS: each session's exit there too, a line each, when it ends (its operator
+# gone by then, say), a detached push's after "push".
+[ -n "${FAKE_SESSION_EXITS:-}" ] || exec sh -c "$s"
+sh -c "$s"; st=$?; echo "$st" >>"$FAKE_SESSION_EXITS"; exit "$st"
 `

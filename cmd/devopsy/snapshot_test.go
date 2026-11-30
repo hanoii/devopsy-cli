@@ -1657,9 +1657,11 @@ func TestSnapshotRestoreInterruptDuringCheck(t *testing.T) {
 	// Each step that can be interrupted before its point of no return,
 	// signalled as the cancel signals it (the watcher's SIGTERM) while
 	// what it runs in Docker works: the session above is gone by then,
-	// so its words show in the step's own output. The take's checks and
-	// mirror pass, a release snapshot's check and the restore's tar check.
+	// so its words show in the step's own output. The take's checks, mirror pass and stopped
+	// pass, a release snapshot's check and the restore's tar check: each exits 130, as every
+	// interrupt does.
 	base := filepath.Join(s.root, "shop", "prod")
+	cur, _ := os.Readlink(filepath.Join(base, "current"))
 	for _, c := range []struct {
 		on, want string
 		args     []string
@@ -1669,6 +1671,7 @@ func TestSnapshotRestoreInterruptDuringCheck(t *testing.T) {
 		{"-mirror-", "interrupted", []string{"mirror"}, []string{remote.SnapshotMirrorEnv + "=1"}},
 		{"du -sk", "interrupted", []string{"release-check"}, nil},
 		{"-check ", "interrupted: nothing restored", []string{"check-tars", filepath.Join(base, "snapshots", m[1])}, nil},
+		{"-tar ", "interrupted: no snapshot taken, the services started again", []string{"stopped", "20261130000000", filepath.Join(base, filepath.Dir(cur))}, nil},
 	} {
 		waiting := filepath.Join(t.TempDir(), "waiting")
 		step := exec.Command(binary, append([]string{remote.SnapshotStepFlag}, c.args...)...)
@@ -1685,7 +1688,7 @@ func TestSnapshotRestoreInterruptDuringCheck(t *testing.T) {
 		waitFile(t, waiting, c.args[0]+"'s docker run", startWait, func() string { return readString(saidFile.Name()) })
 		_ = step.Process.Signal(syscall.SIGTERM)
 		_ = step.Wait()
-		if said := readString(saidFile.Name()); step.ProcessState.ExitCode() == 0 || !strings.Contains(said, c.want) || strings.Contains(said, "signal:") {
+		if said := readString(saidFile.Name()); step.ProcessState.ExitCode() != 130 || !strings.Contains(said, c.want) || strings.Contains(said, "signal:") {
 			t.Errorf("%s interrupted (%d):\n%s", c.args[0], step.ProcessState.ExitCode(), said)
 		}
 	}

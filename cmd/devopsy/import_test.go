@@ -523,7 +523,7 @@ func TestImportInterruptedReadingStdin(t *testing.T) {
 	timer := time.AfterFunc(10*time.Second, func() { _ = cmd.Process.Kill() })
 	defer timer.Stop()
 	_ = cmd.Wait()
-	if code := cmd.ProcessState.ExitCode(); code == 0 || !strings.Contains(errs.String(), "interrupted while reading stdin: nothing imported") || len(importSpools(s.dot)) != 0 {
+	if code := cmd.ProcessState.ExitCode(); code != 130 || !strings.Contains(errs.String(), "interrupted while reading stdin: nothing imported") || len(importSpools(s.dot)) != 0 {
 		t.Errorf("a Ctrl-C reading stdin (%d), spools %v:\n%s", code, importSpools(s.dot), errs.String())
 	}
 	if docker, _ := s.logs(); strings.Contains(docker, " stop ") {
@@ -2177,7 +2177,39 @@ func TestImportTarCheckCancelledIsAnInterrupt(t *testing.T) {
 	}
 }
 
-// An import interrupted before its first write (its signal come while it stops what the
+// startLogged is start with -v, its output into a file a test polls while it runs (waitText).
+func (s *importSetup) startLogged(extra []string, stdin []byte, args ...string) (*exec.Cmd, string) {
+	s.t.Helper()
+	log := filepath.Join(s.t.TempDir(), "out")
+	f, err := os.Create(log)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	s.t.Cleanup(func() { f.Close() })
+	cmd := exec.Command(binary, append([]string{"-v"}, args...)...)
+	cmd.Dir = s.project
+	cmd.Env = append(append(append([]string{}, s.env...), s.syncSetup.env...), extra...)
+	cmd.Stdin = bytes.NewReader(stdin)
+	cmd.Stdout, cmd.Stderr = f, f
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	cmd.WaitDelay = time.Second
+	if err := cmd.Start(); err != nil {
+		s.t.Fatal(err)
+	}
+	return cmd, log
+}
+
+// waitText waits until the file at path holds text, up to startWait.
+func waitText(t *testing.T, path, text, what string) {
+	t.Helper()
+	for start := time.Now(); !strings.Contains(readString(path), text); time.Sleep(50 * time.Millisecond) {
+		if time.Since(start) > startWait {
+			t.Fatalf("%s never happened:\n%s", what, readString(path))
+		}
+	}
+}
+
+// An import interrupted before its first write (its signal taken while it stops what the
 // import stops) imports nothing, starts them again, says "interrupted: nothing imported" and
 // exits 130, as every interrupt does. Without a target: on one, the session's answer comes
 // before (awaitByte).
@@ -2185,14 +2217,31 @@ func TestImportInterruptedBeforeItsFirstWrite(t *testing.T) {
 	t.Parallel()
 	s := newImportSetup(t)
 	stop := filepath.Join(s.tmp, "stop")
-	cmd, errs := s.start([]string{"FAKE_STOP_WAIT=" + stop, "FAKE_APP=mnt+import"}, tarOf(t, map[string]string{"storage/file.txt": "imported\n"}), "--import", "app", "--yes")
-	waitFile(t, stop, "the import's stop", startWait, errs.String)
+	cmd, log := s.startLogged([]string{"FAKE_STOP_WAIT=" + stop, "FAKE_APP=mnt+import"}, tarOf(t, map[string]string{"storage/file.txt": "imported\n"}), "--import", "app", "--yes")
+	waitFile(t, stop, "the import's stop", startWait, func() string { return readString(log) })
 	_ = cmd.Process.Signal(syscall.SIGINT)
-	// The signal's delivery is asynchronous, and nothing shows it but what follows the stop.
-	time.Sleep(300 * time.Millisecond)
+	waitText(t, log, "debug: interrupted by interrupt", "the interrupt taken")
 	write(t, stop+".go", "", 0o644)
-	_ = s.wait(cmd, errs, "an import interrupted before its first write")
-	if code := cmd.ProcessState.ExitCode(); code != 130 || !strings.Contains(errs.String(), "devopsy: error: interrupted: nothing imported\n") || fileExists(filepath.Join(s.dot, "mnt", "storage", "file.txt")) {
-		t.Errorf("an import interrupted before its first write (%d):\n%s", code, errs)
+	_ = cmd.Wait()
+	if code := cmd.ProcessState.ExitCode(); code != 130 || !strings.Contains(readString(log), "devopsy: error: interrupted: nothing imported\n") || fileExists(filepath.Join(s.dot, "mnt", "storage", "file.txt")) {
+		t.Errorf("an import interrupted before its first write (%d):\n%s", code, readString(log))
+	}
+}
+
+// An import interrupted in its write, without a target where a Ctrl-C still reaches it (on one,
+// SIGINT is ignored from the first write on, and a SIGTERM takes the same path), says
+// "interrupted" and exits 130 (importRun.failed), as every interrupt does.
+func TestImportInterruptedInItsWriteExits130(t *testing.T) {
+	t.Parallel()
+	s := newImportSetup(t)
+	wait := filepath.Join(s.tmp, "hook")
+	cmd, log := s.startLogged([]string{"FAKE_HOOK_WAIT=" + wait, "FAKE_DB=stream"}, []byte("rows\n"), "--import", "db", "--yes")
+	waitFile(t, wait, "the import's hook", startWait, func() string { return readString(log) })
+	_ = cmd.Process.Signal(syscall.SIGINT)
+	waitText(t, log, "debug: interrupted by interrupt", "the interrupt taken")
+	write(t, wait+".go", "", 0o644)
+	_ = cmd.Wait()
+	if code := cmd.ProcessState.ExitCode(); code != 130 || !strings.Contains(readString(log), "devopsy: error: import db: interrupted") {
+		t.Errorf("an import interrupted in its write (%d):\n%s", code, readString(log))
 	}
 }

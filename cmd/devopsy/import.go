@@ -569,8 +569,12 @@ func resolvedLanding(cwd, base, name string, services []cli.SyncService, since t
 // failed is a failure from the first write: whatever may still
 // write ends (endImport), and what was stopped stays down, the imported
 // service and what depends on it stopped too; on a target recorded and
-// marked, with the ways out.
+// marked, with the ways out. Its exit is 130 for an interrupt, as every interrupt's, else 1.
 func (r importRun) failed(cause error) int {
+	exit := 1
+	if errors.Is(cause, errInterrupted) {
+		exit = 130
+	}
 	report.Fail(fmt.Errorf("import %s: %w", r.name, cause))
 	more, err := endImport(r.cwd, r.name, r.services, r.onTarget, r.wasUp)
 	if err != nil {
@@ -597,10 +601,11 @@ func (r importRun) failed(cause error) int {
 		if len(down) > 0 {
 			fixes = append(fixes, report.Fix("start them on the data as it is:", "devopsy start "+strings.Join(down, " ")))
 		}
-		return failErr(&report.Failure{Msg: "the import of " + r.name + " did not complete: its data may be partial, and " + what, Remedies: fixes})
+		report.Fail(&report.Failure{Msg: "the import of " + r.name + " did not complete: its data may be partial, and " + what, Remedies: fixes})
+		return exit
 	}
 	report.Say(report.ErrorLevel, "the import of "+r.name+" did not complete: its data may be partial, and "+what+": nothing runs on it until an import of "+r.name+" completes", nil, seeHint(sessionHint(r.cwd), "the ways out", "--status"))
-	return 1
+	return exit
 }
 
 // clearImportMark removes the environment's mark at base while it is

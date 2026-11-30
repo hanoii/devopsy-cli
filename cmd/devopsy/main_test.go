@@ -20,6 +20,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/remote"
+	"github.com/hanoii/devopsy-cli/internal/sources"
 	"github.com/hanoii/devopsy-cli/internal/testfile"
 	"github.com/hanoii/devopsy-cli/internal/vocab"
 	"github.com/klauspost/compress/zstd"
@@ -2540,4 +2541,26 @@ func unzstdHelper(file string) int {
 		return 1
 	}
 	return 0
+}
+
+// Every interrupt a command exits on is errInterrupted in its error's chain, which failErr exits
+// 130 for: one built in words of its own ("interrupted: ...") would exit 1. The sites whose run
+// a test drives (an import's, an export's, a push's reflink check, a take's) check the exit
+// too; this keeps the others' words from coming back.
+func TestInterruptsWrapErrInterrupted(t *testing.T) {
+	t.Parallel()
+	own := regexp.MustCompile(`errors\.New\("interrupted|Errorf\("interrupted|\bfail\("[^"]*interrupted`)
+	for _, f := range sources.Go(t, false) {
+		if !strings.HasPrefix(f.Path, "cmd/devopsy/") {
+			continue
+		}
+		for i, line := range strings.Split(string(f.Data), "\n") {
+			if own.MatchString(line) && !strings.Contains(line, "var errInterrupted") {
+				t.Errorf("%s:%d: an interrupt in words of its own, not errInterrupted: %s", f.Path, i+1, strings.TrimSpace(line))
+			}
+		}
+	}
+	if code := failErr(fmt.Errorf("%w: nothing copied", errInterrupted)); code != 130 {
+		t.Errorf("an interrupt exits %d", code)
+	}
 }

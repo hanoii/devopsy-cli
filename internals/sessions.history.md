@@ -34,6 +34,7 @@ History, not rules: `internals/sessions.md` wins where they differ.
 - `script` in a session of its own (`setsid -w`): it reads the terminal's signals through a signalfd, ignored ones too, and exits 0 when signaled, which a restart's `get_images` took for a fetch.
 - One wording for a connection lost and a devopsy killed (decided 2026-10-27, over scripts that never exec): ssh exits 255 for both, so every message says both and only what holds for both; "once the server notices" was dropped because after a kill it is the next lock-taker that settles. drush on a PHP error exits 255, which is why scripts never exit 255 of their own.
 - A step interrupted by a cancel says so because what ran under its context (docker, zstd, rsync) said only "signal: killed", which read as a broken snapshot.
+- Every interrupt exits 130 (2026-11-30): the design review turned the failures said by their text into errors said whole, and with `failErr` an interrupt at those sites exited 130 where it had exited 1; its four review rounds found the scripts reading 130 as a kill and the interrupts said in words of their own still exiting 1 (an import's stdin read and write, an export's and a take's cancel, the push's). Decided with the maintainer: one exit for every interrupt, through `errInterrupted`, and the scripts' kill test leaves 130 out.
 
 ## From the switch on
 

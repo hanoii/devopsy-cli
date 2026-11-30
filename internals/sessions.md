@@ -46,6 +46,7 @@ How a release notices its operator gone, what a signal may stop, and how a relea
 
 ## Ctrl-C and signals
 
+- Every interrupt a devopsy exits on, Ctrl-C or a TERM, on the operator's machine or a server, exits 130: its error carries `errInterrupted` (`failErr`), never words of its own, and a script that reads its devopsy's exit takes 130 for an interrupt it said, never for a kill (`wasKilled`).
 - devopsy takes Ctrl-C itself (`session` in `runRemote`; ssh ignores it): the first closes the pipe, and before the switch the watcher cancels the release while devopsy waits, saying so after 5 seconds; after the switch devopsy says the release goes on, and a second Ctrl-C ends the session; the log is saved either way.
 - "After the switch" is `remote.Call`'s one flag (`Live`), set on `SwitchMarker` or on the disarm's byte answered, never the release log, which stops at its cap: from the byte the script goes on to its switch on its own, so a Ctrl-C or a session lost between the two says the release goes on, never that nothing went live.
 - During the upload (`signal.NotifyContext`) a Ctrl-C ends the progress line, and nothing changed.
