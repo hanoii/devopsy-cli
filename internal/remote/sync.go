@@ -1520,7 +1520,7 @@ var toolVars = func() map[string]bool {
 	for _, group := range [][]string{
 		// The shells: sh and bash, their startup and their options (SHELLOPTS=xtrace with a
 		// command in PS4 runs it at each line).
-		{"PATH", "HOME", "SHELL", "ENV", "IFS", "SHELLOPTS", "BASHOPTS", "PS4", "CDPATH", "GLOBIGNORE"},
+		{"PATH", "HOME", "SHELL", "ENV", "IFS", "SHELLOPTS", "BASHOPTS", "PS4", "CDPATH", "GLOBIGNORE", "ZDOTDIR"},
 		// glibc's unsecure list beside LD_*, what it ignores in a setuid program.
 		{"GCONV_PATH", "GETCONF_DIR", "GLIBC_TUNABLES", "HOSTALIASES", "LOCALDOMAIN", "LOCPATH", "MALLOC_ARENA_MAX", "MALLOC_ARENA_TEST",
 			"MALLOC_MMAP_MAX_", "MALLOC_MMAP_THRESHOLD_", "MALLOC_PERTURB_", "MALLOC_TOP_PAD_", "MALLOC_TRACE", "MALLOC_TRIM_THRESHOLD_",
@@ -1530,13 +1530,19 @@ var toolVars = func() map[string]bool {
 		{"GODEBUG", "GOTRACEBACK", "GOMAXPROCS", "GOMEMLIMIT", "GOGC",
 			"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR"},
 		// ssh and git as the steps and devopsy run them.
-		{"SSH_AUTH_SOCK", "SSH_ASKPASS", "SSH_ASKPASS_REQUIRE", "GIT_SSH", "GIT_SSH_COMMAND", "GIT_ASKPASS", "GIT_EXEC_PATH", "GIT_DIR", "GIT_WORK_TREE", "GIT_TEMPLATE_DIR"},
+		{"SSH_AUTH_SOCK", "SSH_ASKPASS", "SSH_ASKPASS_REQUIRE", "GIT_SSH", "GIT_SSH_COMMAND", "GIT_ASKPASS", "GIT_EXEC_PATH", "GIT_DIR", "GIT_WORK_TREE", "GIT_TEMPLATE_DIR",
+			"GIT_PROXY_COMMAND", "GIT_EXTERNAL_DIFF", "GIT_PAGER"},
+		// OpenSSL's config and modules (a provider loaded by curl and ssh), curl's and wget's
+		// startup files, gpg's home (its agent-program), D-Bus's address (unixexec:).
+		{"OPENSSL_CONF", "OPENSSL_MODULES", "CURL_HOME", "WGETRC", "GNUPGHOME", "DBUS_SESSION_BUS_ADDRESS"},
 		// Where tools find their config, a credential helper's among them (credential_process).
 		{"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE"},
 		// What tar, rsync and a pager run or read.
-		{"TAR_OPTIONS", "RSYNC_RSH", "LESSOPEN", "LESSCLOSE", "PAGER"},
+		{"TAR_OPTIONS", "RSYNC_RSH", "RSYNC_CONNECT_PROG", "LESSOPEN", "LESSCLOSE", "PAGER", "EDITOR", "MANPAGER", "SYSTEMD_PAGER"},
 		// An interpreter's hooks, for a step or a capability in one.
-		{"PYTHONPATH", "PYTHONSTARTUP", "PYTHONHOME", "PERL5OPT", "PERL5LIB", "PERLLIB", "NODE_OPTIONS", "NODE_PATH", "RUBYOPT", "RUBYLIB"},
+		{"PYTHONPATH", "PYTHONSTARTUP", "PYTHONHOME", "PYTHONUSERBASE", "PYTHONWARNINGS", "PERL5OPT", "PERL5LIB", "PERLLIB", "NODE_OPTIONS", "NODE_PATH",
+			"RUBYOPT", "RUBYLIB", "GEM_HOME", "BUNDLE_GEMFILE", "JAVA_TOOL_OPTIONS", "PHPRC", "PHP_INI_SCAN_DIR", "LUA_INIT", "DOTNET_STARTUP_HOOKS",
+			"MAKEFILES", "CLOUDSDK_PYTHON"},
 	} {
 		for _, n := range group {
 			m[n] = true

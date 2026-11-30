@@ -61,3 +61,24 @@ func TestToolVarNames(t *testing.T) {
 		t.Errorf("a bash script run with the variables ToolVar lets through ran another server's command")
 	}
 }
+
+// Names another server's .env could set that run code, or write a file, as this server's user
+// in the tools a step or a capability commonly runs (OPENSSL_CONF's provider, PYTHONUSERBASE's
+// .pth, GIT_EXTERNAL_DIFF, CURL_HOME's .curlrc; each tool's documented config or program) are
+// ToolVar's: a list of names known, kept growing until whose names cross servers is decided.
+func TestToolVarRunsNoCode(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{
+		// Run.
+		"OPENSSL_CONF", "PYTHONUSERBASE", "GIT_EXTERNAL_DIFF", "CURL_HOME",
+		// Documented by their tool: wget's and zsh's startup files, git's other programs, gpg's
+		// home (agent-program), D-Bus's address (unixexec:), php.ini's place, the JVM's and
+		// .NET's options, make's makefiles, bundler's Gemfile, Lua's init.
+		"WGETRC", "ZDOTDIR", "GIT_PAGER", "GIT_PROXY_COMMAND", "GNUPGHOME", "DBUS_SESSION_BUS_ADDRESS",
+		"PHPRC", "PHP_INI_SCAN_DIR", "JAVA_TOOL_OPTIONS", "DOTNET_STARTUP_HOOKS", "MAKEFILES", "BUNDLE_GEMFILE", "LUA_INIT",
+	} {
+		if !ToolVar(name) {
+			t.Errorf("%s comes from another server's .env into this one's steps", name)
+		}
+	}
+}
