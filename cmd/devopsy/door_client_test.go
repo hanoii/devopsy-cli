@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -58,6 +59,53 @@ func TestDoorAsksAreBounded(t *testing.T) {
 	}
 	if starts != 2 {
 		t.Errorf("the door started in %d places, want doorAnswered and doorHandOver", starts)
+	}
+}
+
+// An ask's door runs in the caller's process group (doorAnswered), so what ends the caller's
+// group (a Ctrl-C at its terminal, a session's watcher ending a cut release) reaches sudo and
+// the door, and a release cut while its judge waits on a vet leaves no door running on it
+// (--check-start, TestDoorCutReleaseEndsItsVet end to end).
+func TestDoorAskPassesTheCallersEndOn(t *testing.T) {
+	t.Parallel()
+	if syscall.Access(dockerSocket, 2) == nil {
+		t.Skip("this machine's Docker socket is writable: every user here reaches Docker")
+	}
+	dir := t.TempDir()
+	project := filepath.Join(dir, "project")
+	write(t, filepath.Join(project, ".devopsy", "compose.yaml"), "services: {}\n", 0o644)
+	bin, real := filepath.Join(dir, "bin"), filepath.Join(dir, "real")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(binary, filepath.Join(bin, "docker")); err != nil {
+		t.Fatal(err)
+	}
+	started, ended := filepath.Join(dir, "started"), filepath.Join(dir, "ended")
+	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\ntrap 'echo $$ >"+ended+"; exit 143' TERM\ntouch "+started+"\nsleep 60 &\nwait\n", 0o755)
+	write(t, filepath.Join(real, "docker"), "#!/bin/sh\necho '{\"name\":\"project\",\"services\":{}}'\n", 0o755)
+	c := exec.Command(binary, "--check-start")
+	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	c.Dir = project
+	c.Env = []string{"PATH=" + bin + ":" + real + ":/usr/bin:/bin", "HOME=" + dir, "DEVOPSY_HOME=" + t.TempDir()}
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Process.Kill() })
+	waitFile(t, started, "the door", startWait, func() string { return "" })
+	// As the watcher ends a cut release's script: its group.
+	if err := syscall.Kill(-c.Process.Pid, syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	err := c.Wait()
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) || ee.Sys().(syscall.WaitStatus).Signal() != syscall.SIGTERM {
+		t.Errorf("the caller did not end by its SIGTERM: %v", err)
+	}
+	for start := time.Now(); !fileExists(ended); time.Sleep(50 * time.Millisecond) {
+		if time.Since(start) > 5*time.Second {
+			t.Fatal("the door never got its group's SIGTERM")
+		}
 	}
 }
 

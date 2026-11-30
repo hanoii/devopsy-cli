@@ -48,12 +48,10 @@ func runCheckStart(cwd string, args []string) int {
 	if len(args) == 1 {
 		ask = append(ask, "images")
 	}
-	c, err := doorCommand(ask...)
-	if err != nil {
-		return failErr(err)
-	}
-	c.Stdout, c.Stderr = errOut, errOut
-	return judgeExit(c.Run())
+	// The judge answers by its exit alone, its lines on stderr, passed on as they come; it may
+	// wait on the vets, bounded on the door's side, within doorAskWait.
+	_, err = doorAnswered(true, maxPath, doorAskWait, ask...)
+	return judgeExit(err)
 }
 
 // judgeExit is --check-start's exit for how the door's judge ended (err, the run of its sudo):

@@ -107,6 +107,11 @@ func doorAnswered(say bool, max int, within time.Duration, args ...string) ([]by
 	if err != nil {
 		return nil, err
 	}
+	// In the caller's process group, never one of its own (ownGroup): the caller's ends (a
+	// Ctrl-C, a session's watcher ending a cut release's group) reach sudo as they reach the
+	// caller, and sudo passes them on to the door, which ends what it runs (a vet), as at the
+	// bound, where sudo alone is ended (killGroupAfter).
+	c.SysProcAttr = &syscall.SysProcAttr{}
 	var said bytes.Buffer
 	c.Stderr = &said
 	if say {
@@ -194,13 +199,15 @@ func ownGroup(c *exec.Cmd) {
 	}
 }
 
-// killGroupAfter ends the process group of c, started in its own (ownGroup), once within has
-// passed (never when within is 0), as stopGroup does; what it gives stops the clock.
+// killGroupAfter ends c once within has passed (never when within is 0), as stopGroup does:
+// its process group when it was started in one of its own (ownGroup, a session of its own), else
+// c alone (an ask of the door, sudo then ending the door); what it gives stops the clock.
 func killGroupAfter(c *exec.Cmd, within time.Duration) func() {
 	if within <= 0 {
 		return func() {}
 	}
-	t := time.AfterFunc(within, func() { stopGroup(c.Process.Pid) })
+	group := c.SysProcAttr != nil && (c.SysProcAttr.Setpgid || c.SysProcAttr.Setsid)
+	t := time.AfterFunc(within, func() { ending{group: group, grace: groupGrace}.end([]int{c.Process.Pid}) })
 	return func() { t.Stop() }
 }
 
