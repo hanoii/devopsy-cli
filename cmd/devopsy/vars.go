@@ -571,11 +571,9 @@ func valuesInArgs(t *remote.Target, flag string, args []string, show bool) []rep
 }
 
 // printServers prints text, the server's words (a value, a list), on stdout as a server's bytes
-// show (remote.Terminal): escaped at a terminal, as they came through a pipe.
+// show (remote.Show): marked and escaped at a terminal, as they came through a pipe.
 func printServers(t *remote.Target, text string) {
-	w, c := remote.Terminal(os.Stdout, t)
-	_, _ = io.WriteString(w, text)
-	if c != nil {
-		c.Flush()
-	}
+	shown := remote.Show(t)
+	_, _ = io.WriteString(shown.Out, text)
+	shown.Flush()
 }

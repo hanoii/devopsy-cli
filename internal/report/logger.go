@@ -129,7 +129,9 @@ func (l *Logger) write(lines []string) {
 		b.WriteString(line)
 		b.WriteByte('\n')
 	}
-	_, _ = io.WriteString(l.w, b.String())
+	// A server's part of the terminal ends first (operatorSpeaks): its colors, its hidden
+	// cursor and its moves up never reach this devopsy's line.
+	_, _ = io.WriteString(l.w, operatorSpeaks(l.w)+b.String())
 }
 
 // Info says what devopsy does, or did.
@@ -181,7 +183,7 @@ func (l *Logger) Prompt(question string) {
 	if l.color {
 		line = boldCyan + line + reset
 	}
-	_, _ = io.WriteString(l.w, line)
+	_, _ = io.WriteString(l.w, operatorSpeaks(l.w)+line)
 }
 
 // EndPrompt ends a prompt's line when the answer was read without echo

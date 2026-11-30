@@ -479,6 +479,20 @@ const ColorEnv = "DEVOPSY_INTERNAL_COLOR"
 // size, so BuildKit draws its live progress (with_tty, basePrelude).
 var TTY string
 
+// ttyFor is tty ("<columns> <rows>") narrowed by a mark's width, the columns a server's rows
+// have beside it on the operator's terminal (report.Screen), "" below minTTYColumns: there a
+// progress display would move the cursor through rows the mark cut, so the server's runs plain.
+func ttyFor(tty string, mark int) string {
+	var cols, rows int
+	if _, err := fmt.Sscanf(tty, "%d %d", &cols, &rows); err != nil || cols-mark < minTTYColumns {
+		return ""
+	}
+	return fmt.Sprintf("%d %d", cols-mark, rows)
+}
+
+// minTTYColumns is the fewest columns a server's pseudo-terminal gets.
+const minTTYColumns = 40
+
 // TTYEnv carries TTY to the server.
 const TTYEnv = "DEVOPSY_INTERNAL_TTY"
 
@@ -711,30 +725,77 @@ fi
 `
 }
 
-// Terminal is how f, the operator's stdout or stderr, shows a stream from t's server: at a
-// terminal through report.Session, escaped, its devopsy's lines marked with the server's host
-// (never a user or port), colored with Color; through a pipe as it came (a dump's bytes), only
-// painted with Color forced (report.Painted). c is the writer to Flush, nil for f itself.
-func Terminal(f *os.File, t *Target) (w io.Writer, c *report.ColorWriter) {
-	return terminal(f, Color, term.IsTerminal(int(f.Fd())), t)
+// Shown is how the operator's stdout and stderr show the streams of a session with a server
+// (Show): Out and Err to write them to, Flush once the session ends.
+type Shown struct {
+	Out, Err io.Writer
+	screen   *report.Screen
+	painted  []*report.ColorWriter
 }
 
-func terminal(f *os.File, color, isTerm bool, t *Target) (w io.Writer, c *report.ColorWriter) {
-	switch {
-	case !isTerm && !color:
-		return f, nil
-	case !isTerm:
-		c = report.Painted(f)
-		return c, c
-	}
-	host := "server"
-	if t != nil {
-		if dest, _, ok := ParseServer(t.Host); ok {
-			host = dest[strings.LastIndex(dest, "@")+1:]
+// Show is how a session with t's server shows on the operator's stdout and stderr: at a terminal
+// through one report.Screen for both, every row marked with the server (MarkName), escaped,
+// colored with Color; through a pipe as it came (a dump's bytes), painted alone with Color
+// forced (report.Painted).
+func Show(t *Target) *Shown { return show(t, os.Stdout, os.Stderr, isTerminal, Color) }
+
+// MarkPad is the width every Screen's mark takes at least: a sync's two servers' marks alike.
+var MarkPad int
+
+func isTerminal(f *os.File) bool { return term.IsTerminal(int(f.Fd())) }
+
+func show(t *Target, out, err *os.File, terminal func(*os.File) bool, color bool) *Shown {
+	s := &Shown{}
+	pick := func(f *os.File) io.Writer {
+		switch {
+		case terminal(f):
+			if s.screen == nil {
+				s.screen = report.NewScreen(MarkName(t), MarkPad, color, func() int { return termWidth(f) })
+			}
+			return s.screen.Writer(f)
+		case color:
+			c := report.Painted(f)
+			s.painted = append(s.painted, c)
+			return c
 		}
+		return f
 	}
-	c = report.Session(f, color, host)
-	return c, c
+	s.Out, s.Err = pick(out), pick(err)
+	return s
+}
+
+// Flush writes what the writers hold, and ends the server's part of the terminal.
+func (s *Shown) Flush() {
+	for _, c := range s.painted {
+		c.Flush()
+	}
+	if s.screen != nil {
+		s.screen.Flush()
+	}
+}
+
+// termWidth is f's columns, 0 when unknown.
+func termWidth(f *os.File) int {
+	w, _, err := term.GetSize(int(f.Fd()))
+	if err != nil {
+		return 0
+	}
+	return w
+}
+
+// MarkName is the name a session's rows are marked with: the alias as typed, else the server's
+// host alone, as ServerRef names it, with no login, port or colon.
+func MarkName(t *Target) string {
+	if t == nil {
+		return "server"
+	}
+	if t.Alias != "" {
+		return t.Alias
+	}
+	if dest, _, ok := ParseServer(t.Host); ok {
+		return dest[strings.LastIndex(dest, "@")+1:]
+	}
+	return "server"
 }
 
 // UpgradeHint is the command that upgrades t's server's devopsy.
@@ -1920,8 +1981,8 @@ func SSHStreams(ctx context.Context, t *Target, extra []string, script string, s
 	if Color {
 		script = ColorEnv + "=1; export " + ColorEnv + "\n" + script
 	}
-	if TTY != "" {
-		script = TTYEnv + "=" + Quote(TTY) + "; export " + TTYEnv + "\n" + script
+	if tty := ttyFor(TTY, max(MarkPad, report.MarkWidth(MarkName(t)))); tty != "" {
+		script = TTYEnv + "=" + Quote(tty) + "; export " + TTYEnv + "\n" + script
 	}
 	if os.Getenv(FeatureCheckEnv) == "warn" {
 		// Exported: the server's own devopsy calls check the same way.
@@ -1954,28 +2015,26 @@ func SSHStreams(ctx context.Context, t *Target, extra []string, script string, s
 	if stdin == nil {
 		cmd.Stdin = os.Stdin
 	}
-	// The terminal gets the session's lines as Terminal writes them; a caller's own writer
-	// (parsed output) and the log get them as they are.
-	var colored []*report.ColorWriter
-	term := func(f *os.File) io.Writer {
-		// Never a tty session: the user types there, and a held prompt
-		// (no newline yet) would lag; the server's tty colors it anyway.
-		if tty {
-			return f
-		}
-		w, c := Terminal(f, t)
-		if c != nil {
-			colored = append(colored, c)
-		}
-		return w
+	// The terminal gets the session's lines as Show writes them; a caller's own writer
+	// (parsed output) and the log get them as they are. Never a tty session: the user types
+	// there, its terminal is the command's own, and the server's tty colors it anyway.
+	var shown *Shown
+	if !tty && (stdout == nil || stderr == nil) {
+		shown = Show(t)
 	}
 	cmd.Stdout = stdout
 	if stdout == nil {
-		cmd.Stdout = term(os.Stdout)
+		cmd.Stdout = os.Stdout
+		if shown != nil {
+			cmd.Stdout = shown.Out
+		}
 	}
 	cmd.Stderr = stderr
 	if stderr == nil {
-		cmd.Stderr = term(os.Stderr)
+		cmd.Stderr = os.Stderr
+		if shown != nil {
+			cmd.Stderr = shown.Err
+		}
 	}
 	// A logged session (an activation, a sync's holder) may print
 	// SwitchMarker: it never shows, and the log stops at it with
@@ -2050,8 +2109,8 @@ func SSHStreams(ctx context.Context, t *Target, extra []string, script string, s
 	for _, f := range flush {
 		f.Flush()
 	}
-	for _, c := range colored {
-		c.Flush()
+	if shown != nil {
+		shown.Flush()
 	}
 	if ee, ok := err.(*exec.ExitError); ok {
 		// ssh killed by a signal devopsy did not send (its context's): the

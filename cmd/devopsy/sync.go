@@ -402,23 +402,17 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog,
 	// The marker is taken out of stderr (holders print on one stream)
 	// before the lines are colored for the terminal: the holder's
 	// streams are read here, not in SSHContext.
-	var colored []*report.ColorWriter
-	out, o := remote.Terminal(os.Stdout, job.child)
-	errOut, e := remote.Terminal(os.Stderr, job.child)
-	for _, c := range []*report.ColorWriter{o, e} {
-		if c != nil {
-			colored = append(colored, c)
-		}
-	}
+	// The child's and the parent's sessions mark their rows alike wide.
+	remote.MarkPad = max(report.MarkWidth(remote.MarkName(job.child)), report.MarkWidth(remote.MarkName(job.parent)))
+	shown := remote.Show(job.child)
+	out, errOut := shown.Out, shown.Err
 	// The marker comes on stderr: holders print on one stream.
 	marker := make(chan string, 1)
 	lm := &remote.LineMarker{Prefix: remote.SyncMarker, Found: func(rest string) { marker <- rest }}
 	mwErr := lm.Writer(errOut)
 	flush := func() {
 		mwErr.Flush()
-		for _, c := range colored {
-			c.Flush()
-		}
+		shown.Flush()
 	}
 	type result struct {
 		code int
@@ -1039,6 +1033,16 @@ func confirmSync(t, p *remote.Target, then, nothing string) error {
 // broken pipe when the session that called devopsy is gone (they would
 // leave services stopped).
 var errOut = &quietWriter{w: os.Stderr}
+
+// childErr is errOut for what a child's server says to a sync's push on its parent's: each row
+// marked with the child (its address as the operator named it, its login dropped) and escaped,
+// as the operator's terminal then marks the parent's (report.Screen), so a row the child wrote
+// reads @<parent>: @<child>: and never as the parent's own.
+var childErr = sync.OnceValue(func() io.Writer {
+	name := os.Getenv(remote.SyncToTargetEnv)
+	name = name[strings.LastIndex(name, "@")+1:]
+	return report.NewScreen(cmp.Or(name, "child"), 0, false, nil).Writer(errOut)
+})
 
 // quietWriter never fails, and also appends to a file once the session
 // is gone (keep): what restores the parent's services then has a reader.
@@ -2041,7 +2045,7 @@ func exportInto(ctx context.Context, cwd, projectDir, name string, env []string,
 		return err
 	}
 	cat := remote.SSHCommandContext(ctx, sshArgs...)
-	cat.Stdin, cat.Stdout, cat.Stderr = r, errOut, errOut
+	cat.Stdin, cat.Stdout, cat.Stderr = r, errOut, childErr()
 	if err := cat.Start(); err != nil {
 		r.Close()
 		w.Close()
@@ -2870,7 +2874,7 @@ func receiveSession(ctx context.Context, to, id string, it syncReceive) error {
 		fromSSH.Close()
 		return err
 	}
-	ssh.Stdin, ssh.Stdout, ssh.Stderr = toSSH, fromSSH, errOut
+	ssh.Stdin, ssh.Stdout, ssh.Stderr = toSSH, fromSSH, childErr()
 	serve.Stdin, serve.Stdout, serve.Stderr = toDaemon, fromDaemon, errOut
 	startErr := ssh.Start()
 	if startErr == nil {
@@ -2991,10 +2995,18 @@ func runSyncExec(args []string, color bool) int {
 	}
 	if to := os.Getenv(remote.SyncToEnv); to != "" {
 		remote.Verbose = cli.VerboseLevel(os.Getenv(cli.VerboseEnv)) > 0
-		sshArgs := childSSHArgs(to, syncRequest{Exec: args}, "ClearAllForwardings=yes")
-		cmd := remote.SSHCommand(sshArgs...)
-		err := syscall.Exec(cmd.Path, cmd.Args, os.Environ())
-		return fail(err.Error())
+		// Its stdout the parent's script reads as it is; its stderr, the child's words, relayed
+		// marked and escaped (childErr).
+		cmd := remote.SSHCommand(childSSHArgs(to, syncRequest{Exec: args}, "ClearAllForwardings=yes")...)
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, childErr()
+		err := cmd.Run()
+		if ee, ok := err.(*exec.ExitError); ok {
+			return ee.ExitCode()
+		}
+		if err != nil {
+			return fail(err.Error())
+		}
+		return 0
 	}
 	self, err := os.Executable()
 	if err != nil {

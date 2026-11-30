@@ -2127,7 +2127,8 @@ func runRemoteImport(t *remote.Target, projectName string, args []string, color 
 			_, _ = io.WriteString(w, end)
 		}
 	}()
-	errW, colored := remote.Terminal(os.Stderr, t)
+	shown := remote.Show(t)
+	errW := shown.Err
 	lm := &remote.LineMarker{Prefix: remote.ImportMarker, Found: func(string) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -2180,9 +2181,7 @@ wait:
 		}
 	}
 	mw.Flush()
-	if colored != nil {
-		colored.Flush()
-	}
+	shown.Flush()
 	r.Close()
 	mu.Lock()
 	closeIn()

@@ -724,7 +724,8 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	}()
 	// What the server says (a refusal, an error) starts on a line of
 	// its own, and no redraw follows it.
-	errOut, colored := remote.Terminal(os.Stderr, t)
+	shown := remote.Show(t)
+	errOut := shown.Err
 	// Interrupted, the session ends: what the upload left (its .tmp)
 	// goes with the next release.
 	upCtx, upStop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -748,9 +749,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	pr.Close()
 	upInterrupted := upCtx.Err() != nil
 	upStop()
-	if colored != nil {
-		colored.Flush()
-	}
+	shown.Flush()
 	progress.clear()
 	if upInterrupted {
 		log.Error("interrupted during the upload: nothing changed on @" + targetRef(t))

@@ -207,13 +207,18 @@ worth knowing.
 Questions start with `devopsy:` too, and are asked only at a terminal.
 Without one, a command that would ask fails and says to add `--yes`.
 
-At a terminal, what a server sends (a session's lines, `--log`) shows
-with every control character escaped (`\x1b`) but for colors, a
-cursor's moves and a line's erasing, which a progress display uses, and
-each line its devopsy says starts with the server's host,
-`vm1: devopsy: ...`, so it is never taken for one of yours. A command
-to copy from such a line is as trusted as that server. Through a pipe
-the bytes go as they came, colored only when color is forced.
+At a terminal, in a session devopsy drives (a release, a sync,
+`--log`, a target's compose command without `-t`), every row a server
+writes starts with its mark, `@vm1: ` (the alias you typed, else the
+server's host), so a row with no mark is your own devopsy's. A command to
+copy from a marked row is as trusted as everything that prints on that
+server. Control characters show escaped (`\x1b`), but for colors, a
+cursor's moves within the server's own rows and a line's erasing, which
+a progress display uses, and a row too wide is broken and marked again.
+It does not cover a command's own terminal (`-t`: `logs -f`, `exec`, a
+shell), pipes and files, which get the bytes as they came (colored only
+when color is forced), CI logs, or rows a terminal wraps again after its
+window is narrowed.
 
 ## Exit codes
 
