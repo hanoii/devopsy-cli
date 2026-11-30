@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -1271,12 +1272,16 @@ func atTerminalRun(t *testing.T, s *syncSetup, answers string, args ...string) (
 	for _, a := range args {
 		words = append(words, remote.Quote(a))
 	}
-	cmd := exec.Command(path, "-qec", strings.Join(words, " "), "/dev/null")
+	// A terminal wide enough that no server's row is broken at its edge (report.Stream): the
+	// tests read whole lines.
+	cmd := exec.Command(path, "-qec", "stty cols 500 2>/dev/null; "+strings.Join(words, " "), "/dev/null")
 	cmd.Dir = s.project
 	cmd.Env = append(append([]string{}, s.env...), "NO_COLOR=1")
 	cmd.Stdin = strings.NewReader(answers)
 	out, _ := cmd.CombinedOutput()
-	return strings.ReplaceAll(string(out), "\r\n", "\n"), cmd.ProcessState.ExitCode()
+	// A row's end as the terminal got it: a stream ends a server's row with \r\n, which the
+	// pty's own newline makes \r\r\n.
+	return regexp.MustCompile(`\r+\n`).ReplaceAllString(string(out), "\n"), cmd.ProcessState.ExitCode()
 }
 
 // At a terminal, --server-setup asks where releases live before it shows anything, the home
