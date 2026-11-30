@@ -5799,3 +5799,29 @@ func TestInheritLossBeforeLocalSteps(t *testing.T) {
 		t.Errorf("--release-sync --from a sibling that names nothing (%d), the before step ran: %v:\n%s", code, err == nil, out)
 	}
 }
+
+// A --sync or a --reset refused by the holder's img sync-check (a child's data service below
+// its parent's data's version) ends on one error, the check's, which says nothing changed.
+func TestSyncCheckRefusalSaysOneError(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	write(t, s.log+".shop-prod", "FAKE_DB_VERSION=12\n", 0o644)
+	s.releaseProd(nil)
+	// db ran at 12 on prod's data (img ran, which the fakes' containers do
+	// not make).
+	write(t, filepath.Join(s.root, "shop", "prod", images.HistoryFile), "1\tdb\tran\tshop-prod-db\tsha256:b\t\t12\t\n", 0o644)
+	write(t, s.log+".shop-dev", "FAKE_DB_VERSION=11\n", 0o644)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev's release (%d):\n%s", code, out)
+	}
+	s.logs()
+	for _, flag := range []string{"--sync", "--reset"} {
+		out, code := s.run(nil, "@dev", flag, "--yes")
+		if code == 0 || !strings.Contains(out, "devopsy.data.version=11 is lower than the parent's data's version, 12") {
+			t.Fatalf("%s below the parent's data's version (%d):\n%s", flag, code, out)
+		}
+		if n := strings.Count(out, "devopsy: error: "); n != 1 {
+			t.Errorf("%s refused by img sync-check says %d errors, want 1:\n%s", flag, n, out)
+		}
+	}
+}

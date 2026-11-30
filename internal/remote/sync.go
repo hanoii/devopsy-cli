@@ -1194,7 +1194,8 @@ if [ -n "${` + images.SyncImagesEnv + `:-}" ]` + o.resetOr() + `; then
   sc=0
   (export ` + InheritPendingEnv + `="$base"/` + Quote(SyncInheritPending(o.ID)) + `; ` + o.resetExport() + `img sync-check ` + o.againArg() + `"$rel") || sc=$?
   image_unlock
-  [ "$sc" = 0 ] || { devopsy --say error "nothing changed"; exit "$sc"; }
+  # Its every refusal says "nothing changed" itself (CheckLanding).
+  [ "$sc" = 0 ] || exit "$sc"
 fi
 # Armed only while it waits for the lock and its check, when
 # nothing changed yet: a session gone then ends it; from here on it
