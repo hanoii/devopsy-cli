@@ -2260,8 +2260,19 @@ func instanceOf(rest string) (instance, env string) {
 	return "", rest
 }
 
-// oneLine is text, an error's lines joined (errors.Join), on one line.
-func oneLine(text string) string { return strings.ReplaceAll(strings.TrimSpace(text), "\n", "; ") }
+// oneLine is text, another machine's words or an error's lines (errors.Join), on one line within
+// this devopsy's own message, its rows joined with "; " whatever ends them (a newline, a carriage
+// return): a row of its own would read as a line of this devopsy's. What is left is escaped
+// where it is said (report.Copyable).
+func oneLine(text string) string {
+	var rows []string
+	for _, row := range strings.FieldsFunc(text, func(r rune) bool { return r == '\n' || r == '\r' }) {
+		if row = strings.TrimSpace(row); row != "" {
+			rows = append(rows, row)
+		}
+	}
+	return strings.Join(rows, "; ")
+}
 
 // clockOffset says d, the server's clock less the local one, as
 // --server-info shows it: about 0.8 s behind local.

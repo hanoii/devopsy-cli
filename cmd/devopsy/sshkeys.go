@@ -114,9 +114,9 @@ func (o keyEditor) add(k remote.AuthorizedKey, restricted bool) int {
 		what += " (" + k.Comment + ")"
 	}
 	if o.user != "" {
-		what += " for " + o.user + " on " + o.t.Host + " in " + strings.TrimSpace(buf.String())
+		what += " for " + o.user + " on " + o.t.Host + " in " + oneLine(buf.String())
 	} else {
-		what += " for " + o.t.Host + " in " + strings.TrimSpace(buf.String())
+		what += " for " + o.t.Host + " in " + oneLine(buf.String())
 	}
 	if restricted {
 		report.Info(what, "restricted: no pty and no forwarding, its file's own options kept, any command they allow still running as the user it logs in as")
@@ -300,7 +300,7 @@ func runSSHKeys(t *remote.Target, args []string, color bool) int {
 		if k.Comment != "" {
 			what += " (" + k.Comment + ")"
 		}
-		say(what + " from " + whose + "'s keys" + on + " (" + strings.TrimSpace(buf.String()) + ")")
+		say(what + " from " + whose + "'s keys" + on + " (" + oneLine(buf.String()) + ")")
 		return 0
 
 	}
