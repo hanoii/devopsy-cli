@@ -486,9 +486,7 @@ func takeProjectID(record, passwd, group string) (int, error) {
 		return 0, err
 	}
 	defer pathlock.Release(lock)
-	if err := (boundedWait{what: "another --project-users add", bound: time.Minute}).wait(context.Background(), report.Default(), func() (bool, error) {
-		return tryFlock(lock, syscall.LOCK_EX)
-	}); err != nil {
+	if err := (boundedWait{what: "another --project-users add", bound: time.Minute}).flock(report.Default(), lock, syscall.LOCK_EX); err != nil {
 		return 0, err
 	}
 	highest := door.ProjectIDMin - 1
@@ -647,7 +645,7 @@ func removeKept(space, project string) error {
 		return err
 	}
 	defer pathlock.Release(lock)
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+	if err := recordLock(report.Default(), record, lock); err != nil {
 		return err
 	}
 	if err := os.RemoveAll(door.LoginsDirOf(space, project)); err != nil {

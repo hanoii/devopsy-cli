@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -23,7 +22,7 @@ import (
 // (remote.DoorSyncKeysFile).
 func runSyncKey(args []string) int {
 	if behindDoor() {
-		if _, err := doorAsk(true, append([]string{"sync-key"}, args...)...); err != nil {
+		if _, err := doorAnswered(true, maxPath, doorAskWait, append([]string{"sync-key"}, args...)...); err != nil {
 			if !doorRefusedIt(err) {
 				return fail("the door: " + err.Error())
 			}
@@ -169,9 +168,7 @@ func keysLockFile(file string) string {
 // waitKeysLock takes lock, file's, exclusive: a minute, as the --ssh-keys scripts wait for
 // the same lock.
 func waitKeysLock(file string, lock *os.File) error {
-	return (boundedWait{what: "another edit of " + file, bound: time.Minute}).wait(context.Background(), report.Default(), func() (bool, error) {
-		return tryFlock(lock, syscall.LOCK_EX)
-	})
+	return (boundedWait{what: "another edit of " + file, bound: time.Minute}).flock(report.Default(), lock, syscall.LOCK_EX)
 }
 
 // dropKeysLock removes the lock beside file, holding it, none when it is gone: a destroy's

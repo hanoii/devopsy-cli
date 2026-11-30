@@ -161,7 +161,7 @@ func snapshotCloneData(ctx context.Context, cwd string, p snapshotPaths, d *snap
 	err := os.WriteFile(filepath.Join(dir, remote.SnapshotComplete), []byte(id+"\n"), 0o600)
 	// A project user's clone is the deploy user's: the door marks it.
 	if errors.Is(err, fs.ErrPermission) {
-		_, err = doorAsk(true, "mark", dir, id)
+		_, err = doorAnswered(true, maxPath, doorAskWait, "mark", dir, id)
 	}
 	return err
 }

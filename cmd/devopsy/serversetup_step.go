@@ -1402,7 +1402,7 @@ func applyLock(record string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := (boundedWait{what: "another setup of this server"}).wait(context.Background(), report.Default(), func() (bool, error) { return tryFlock(lock, syscall.LOCK_EX) }); err != nil {
+	if err := (boundedWait{what: "another setup of this server"}).flock(report.Default(), lock, syscall.LOCK_EX); err != nil {
 		lock.Close()
 		return nil, err
 	}

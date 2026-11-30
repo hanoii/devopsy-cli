@@ -91,17 +91,32 @@ func doorRead(who string, args ...string) *exec.Cmd {
 	return c
 }
 
-// doorAnswered asks the door args through doorAnswer, at most max bytes and nothing after
-// within, the door's own lines passed on to stderr as it said them when say is set.
+// doorAskWait bounds a project user's wait for the door's answer to an ask: the door's own
+// waits for a lock end within waitBound, and a minute more covers sudo, its checks and what
+// it does once it holds the lock.
+const doorAskWait = waitBound + time.Minute
+
+// doorAnswered asks the door args, the one way every ask of it goes (a hand-over,
+// doorHandOver, becomes the command it runs instead): through doorAnswer, at most max bytes
+// and nothing after within, the door's own lines passed on to stderr as it said them when say
+// is set. A question whose failure has a plain way on is asked quietly (say unset), its
+// failure being every server with no door: what a door asked so said of its refusal is kept
+// in the error (doorSaid), for the caller that says it to pass on as it is (sayDoorRefusal).
 func doorAnswered(say bool, max int, within time.Duration, args ...string) ([]byte, error) {
 	c, err := doorCommand(args...)
 	if err != nil {
 		return nil, err
 	}
+	var said bytes.Buffer
+	c.Stderr = &said
 	if say {
 		c.Stderr = errOut
 	}
-	return doorAnswer(c, max, within)
+	out, err := doorAnswer(c, max, within)
+	if doorRefusedIt(err) && !say {
+		err = &doorSaid{lines: said.String(), err: err}
+	}
+	return out, err
 }
 
 // doorAnswer runs c, a read as a project user (doorRead), for what it prints: at most max bytes,
@@ -342,7 +357,7 @@ loop:
 		// What a release is about to bind: steps write in an entry before anything
 		// starts, and only the door may make one. What Docker would make at `up`, sooner.
 		if f, err := render(); err == nil {
-			_, _ = doorAsk(false, "entries", f)
+			_, _ = doorAnswered(false, maxPath, doorAskWait, "entries", f)
 			os.Remove(f)
 		}
 		return doorExec(real, append([]string{"compose"}, args...))
@@ -388,8 +403,8 @@ func runMntReady(args []string) int {
 		return 0
 	}
 	if !reachesDocker() {
-		out, err := doorAsk(false, "mnt", args[0])
-		if err == nil && out != "" {
+		answer, err := doorAnswered(false, maxPath, doorAskWait, "mnt", args[0])
+		if out := strings.TrimSpace(string(answer)); err == nil && out != "" {
 			if err := os.Symlink(out, mnt); err != nil {
 				report.Error(err.Error())
 				return 1
@@ -415,7 +430,8 @@ func runMntReady(args []string) int {
 // container's clone is out of reach: this user would otherwise own what holds it.
 func cloneDirReady(into string) error {
 	if !reachesDocker() {
-		if out, err := doorAsk(false, "clone", into); err == nil {
+		if answer, err := doorAnswered(false, maxPath, doorAskWait, "clone", into); err == nil {
+			out := strings.TrimSpace(string(answer))
 			if out == "" {
 				return nil
 			}
@@ -437,7 +453,7 @@ func doorEntry(mnt, e string, file bool) error {
 	if file {
 		kind = "file"
 	}
-	_, err := doorAsk(true, "entry", mnt, e, kind)
+	_, err := doorAnswered(true, maxPath, doorAskWait, "entry", mnt, e, kind)
 	return err
 }
 
@@ -446,27 +462,6 @@ func doorEntry(mnt, e string, file bool) error {
 func doorRefusedIt(err error) bool {
 	var ee *exec.ExitError
 	return errors.As(err, &ee) && ee.ExitCode() == 2
-}
-
-// doorAsk asks the door something it answers on stdout. A question whose failure
-// has a plain way on says nothing of it: it is every server with no door. What a door
-// asked quietly said of its refusal is kept in the error (doorSaid), for the caller that
-// says it to pass on as it is (sayDoorRefusal).
-func doorAsk(say bool, args ...string) (string, error) {
-	c, err := doorCommand(args...)
-	if err != nil {
-		return "", err
-	}
-	var said bytes.Buffer
-	c.Stderr = &said
-	if say {
-		c.Stderr = errOut
-	}
-	out, err := c.Output()
-	if doorRefusedIt(err) && !say {
-		err = &doorSaid{lines: said.String(), err: err}
-	}
-	return strings.TrimSpace(string(out)), err
 }
 
 // doorSaid is a refusal of a door asked quietly: its lines as the door said them, through

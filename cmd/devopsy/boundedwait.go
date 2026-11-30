@@ -70,6 +70,11 @@ func (w boundedWait) wait(ctx context.Context, log *report.Logger, try func() (b
 	}
 }
 
+// flock takes f's lock (how, syscall.LOCK_EX or LOCK_SH) as w waits, said through log.
+func (w boundedWait) flock(log *report.Logger, f *os.File, how int) error {
+	return w.wait(context.Background(), log, func() (bool, error) { return tryFlock(f, how) })
+}
+
 // tryFlock takes f's lock (how, syscall.LOCK_EX or LOCK_SH) if it is free now: false, with no
 // error, when another holds it.
 func tryFlock(f *os.File, how int) (bool, error) { return pathlock.TryFlock(f, how) }
