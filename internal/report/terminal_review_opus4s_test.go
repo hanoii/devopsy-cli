@@ -69,3 +69,19 @@ func TestRelayMarkNeverInTheChildsColors(t *testing.T) {
 		}
 	}
 }
+
+// Review round 4 (opus4s), bug: a bidi control passes Copyable. A server's bytes on a Stream
+// show a bidi embedding, override or isolate escaped (bidi), but a name another user chose
+// said inside this devopsy's own line (Copyable: a key's comment in --ssh-keys, a project
+// user's directory in --server-info) passes one as it is, which reorders the rest of the
+// operator's row: the escaping is written twice (escapeIn, Stream.render) and only one of them
+// knows bidi.
+func TestCopyableEscapesBidiAsAStreamDoes(t *testing.T) {
+	t.Parallel()
+	for _, r := range []rune{0x202a, 0x202e, 0x2066, 0x2069} {
+		name := "key" + string(r) + "comment"
+		if got := Copyable(name); strings.ContainsRune(got, r) {
+			t.Errorf("Copyable(%q) = %q: the bidi control passes, which a stream escapes", name, got)
+		}
+	}
+}
