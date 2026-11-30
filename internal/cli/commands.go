@@ -60,15 +60,15 @@ func parseCompletion(out []byte) ([]string, error) {
 	return names, nil
 }
 
-// isComposeCommand reports whether word is a docker compose command. When
-// compose cannot be asked, it says yes: devopsy then passes the word on, as
-// it always did.
-func isComposeCommand(word string, environ []string) bool {
+// isComposeCommand reports whether word is a docker compose command, with compose's
+// commands as it read them (for unknownWord's nearest, so Docker is asked once). When
+// compose cannot be asked, it says yes: devopsy then passes the word on, as it always did.
+func isComposeCommand(word string, environ []string) (bool, []string) {
 	if word == "help" {
-		return true
+		return true, nil
 	}
 	names, ok := composeCommands(word, environ)
-	return !ok || slices.Contains(names, word)
+	return !ok || slices.Contains(names, word), names
 }
 
 // composeCommands are compose's commands, from the cache when it holds word, else asked
@@ -93,14 +93,13 @@ func composeCommands(word string, environ []string) (names []string, ok bool) {
 }
 
 // unknownWord explains a word that is neither a project command nor a
-// docker compose command, with the nearest of them (Nearest).
-func unknownWord(word, projectDir string, environ []string) string {
+// docker compose command (compose's, isComposeCommand's), with the nearest of them (Nearest).
+func unknownWord(word, projectDir string, compose []string) string {
 	cmds := CustomCommands(projectDir)
 	msg := fmt.Sprintf("%s: not a project command or a docker compose command", word)
 	if len(cmds) > 0 {
 		msg = fmt.Sprintf("%s: not a project command (%s) or a docker compose command", word, strings.Join(cmds, ", "))
 	}
-	compose, _ := composeCommands(word, environ)
 	if n := Nearest(word, append(cmds, compose...)); n != "" {
 		msg += fmt.Sprintf(" (did you mean %s?)", n)
 	}
@@ -111,8 +110,12 @@ func unknownWord(word, projectDir string, environ []string) string {
 // nor a docker compose command, "" when it is one (or compose cannot be asked): a release
 // checks it before its upload, where the server would find it only past the switch.
 func StepWordError(projectDir, word string, environ []string) string {
-	if slices.Contains(CustomCommands(projectDir), word) || isComposeCommand(word, environ) {
+	if slices.Contains(CustomCommands(projectDir), word) {
 		return ""
 	}
-	return unknownWord(word, projectDir, environ)
+	is, compose := isComposeCommand(word, environ)
+	if is {
+		return ""
+	}
+	return unknownWord(word, projectDir, compose)
 }

@@ -87,7 +87,8 @@ func TestUnknownWord(t *testing.T) {
 }
 
 // The cache answers known words without asking compose, and is refreshed
-// when a word is missing, as after a compose upgrade.
+// when a word is missing, as after a compose upgrade; an unknown word asks
+// compose once, its nearest command named from that answer.
 //
 // Not parallel: it sets ComposeCommandsCache and ComposeCommands.
 func TestComposeCommandsCache(t *testing.T) {
@@ -98,22 +99,30 @@ func TestComposeCommandsCache(t *testing.T) {
 	asked := 0
 	list := []string{"up", "ps"}
 	ComposeCommands = func([]string) ([]string, error) { asked++; return list, nil }
+	is := func(word string) bool {
+		ok, _ := isComposeCommand(word, nil)
+		return ok
+	}
 
-	if !isComposeCommand("up", nil) || asked != 1 {
+	if !is("up") || asked != 1 {
 		t.Fatalf("first use asks compose: asked %d", asked)
 	}
-	if !isComposeCommand("ps", nil) || asked != 1 {
+	if !is("ps") || asked != 1 {
 		t.Fatalf("cached: asked %d", asked)
 	}
 	list = []string{"up", "ps", "watch"}
-	if !isComposeCommand("watch", nil) || asked != 2 {
+	if !is("watch") || asked != 2 {
 		t.Fatalf("new command after an upgrade: asked %d", asked)
 	}
 	if data, _ := os.ReadFile(cache); !strings.Contains(string(data), "watch") {
 		t.Fatalf("cache not refreshed: %q", data)
 	}
-	if isComposeCommand("nope", nil) {
+	if is("nope") {
 		t.Fatal("unknown word")
+	}
+	asked = 0
+	if msg := StepWordError(t.TempDir(), "wach", nil); !strings.Contains(msg, "did you mean watch?") || asked != 1 {
+		t.Errorf("an unknown word asked compose %d times: %q", asked, msg)
 	}
 }
 

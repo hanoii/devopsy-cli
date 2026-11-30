@@ -1967,8 +1967,8 @@ func (p *loadedProject) typed(args, environ []string) (CommandRun, error) {
 		}
 		return run, err
 	}
-	if !isComposeCommand(args[0], p.env.Environ()) {
-		return CommandRun{}, &ExitError{Code: UsageCode, Msg: unknownWord(args[0], p.dir, p.env.Environ())}
+	if is, compose := isComposeCommand(args[0], p.env.Environ()); !is {
+		return CommandRun{}, &ExitError{Code: UsageCode, Msg: unknownWord(args[0], p.dir, compose)}
 	}
 	return CommandRun{}, nil
 }
