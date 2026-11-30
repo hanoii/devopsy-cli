@@ -228,4 +228,8 @@ built ones from the snapshot's code.
 ## Removing them
 
 `--snapshots remove <id>` removes one, with the images only it holds.
+An id may be given by its start when only one snapshot starts so, and
+only where devopsy asks first, showing the whole id: with `--yes` (a
+restore's too) the id is whole, so a slip (`2026`, the start of every
+id) removes nothing.
 `--destroy` removes them all, and its prompt says how many.

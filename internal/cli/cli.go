@@ -926,8 +926,9 @@ Lists the environment's snapshots, newest first: id, kind, the release
 it was taken in, when, and its size; IN PROGRESS for one being taken
 now, INCOMPLETE for one cut off (the next snapshot finishes it when its
 data was complete, else removes it). An id can be its start, when only
-one snapshot starts so. --borders draws the list in a box, --no-borders
-without one, whatever borders: in the user config says.
+one snapshot starts so and devopsy asks first: with --yes it is whole.
+--borders draws the list in a box, --no-borders without one, whatever
+borders: in the user config says.
 
 restore brings a snapshot back whole: its data, its code and the images
 that ran on them, as a new release (a --rollback after it goes back to

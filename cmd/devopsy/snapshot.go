@@ -1668,7 +1668,7 @@ func runSnapshots(t *remote.Target, projectName string, args []string, color boo
 			report.Error("--snapshots export writes the snapshot to stdout: redirect it (> snapshot.tar) or pipe it (| aws s3 cp - s3://...)")
 			return 1
 		}
-		id, code := resolveSnapshot(t, projectName, words[1], "nothing exported")
+		id, code := resolveSnapshot(t, projectName, words[1], "nothing exported", false, args)
 		if code != 0 {
 			return code
 		}
@@ -1732,7 +1732,7 @@ func runSnapshots(t *remote.Target, projectName string, args []string, color boo
 	}
 	if len(words) == 0 {
 		if len(snaps) == 0 {
-			fmt.Println("no snapshots on " + t.Address + " (devopsy @" + targetRef(t) + " --snapshot takes one)")
+			fmt.Println("no snapshots on @" + targetRef(t) + " (devopsy @" + targetRef(t) + " --snapshot takes one)")
 			return 0
 		}
 		boxed, err := borders.on(os.Stdout)
@@ -1770,24 +1770,12 @@ func runSnapshots(t *remote.Target, projectName string, args []string, color boo
 		}
 	}
 	for _, w := range words[1:] {
-		var match []string
-		for _, id := range ids {
-			if id == w {
-				match = []string{id}
-				break
-			}
-			if strings.HasPrefix(id, w) {
-				match = append(match, id)
-			}
+		id, err := pickSnapshot(t, ids, w, "nothing removed", yes, args)
+		if err != nil {
+			return failErr(err)
 		}
-		switch {
-		case len(match) == 0:
-			return failErr(&report.Failure{Msg: fmt.Sprintf("%s has no snapshot %s: nothing removed", t.Address, w), Details: []string{"its snapshots: " + cmp.Or(strings.Join(ids, " "), "none")}})
-		case len(match) > 1:
-			return failErr(&report.Failure{Msg: fmt.Sprintf("%s starts several snapshots (%s): nothing removed", w, strings.Join(match, " "))})
-		}
-		if !slices.Contains(picked, match[0]) {
-			picked = append(picked, match[0])
+		if !slices.Contains(picked, id) {
+			picked = append(picked, id)
 		}
 	}
 	if !yes {
@@ -1797,12 +1785,21 @@ func runSnapshots(t *remote.Target, projectName string, args []string, color boo
 				Remedies: []report.Remedy{report.Fix("add --yes:", "devopsy @"+targetRef(t)+" --snapshots "+strings.Join(args, " ")+" --yes")},
 			})
 		}
-		what := "this snapshot"
-		if len(picked) > 1 {
-			what = fmt.Sprintf("these %d snapshots", len(picked))
+		// Each named whole, with its kind and time: a start of an id picked it.
+		var named []string
+		for _, id := range picked {
+			for _, sn := range snaps {
+				if sn.id == id {
+					named = append(named, id+" ("+sn.kind+", taken "+sn.taken+")")
+				}
+			}
 		}
-		report.Info(fmt.Sprintf("this removes %s from %s:%s (%s), and the images no release or other snapshot holds", what, t.Host, t.Path, strings.Join(picked, ", ")))
-		if !report.Default().Confirm(stdinReader, "remove "+what+"?") {
+		what, it := "snapshot "+named[0], "it"
+		if len(named) > 1 {
+			what, it = "snapshots "+report.JoinAnd(named), "them"
+		}
+		report.Info(fmt.Sprintf("this removes %s from @%s (%s:%s), with the images no release or other snapshot holds", what, targetRef(t), t.Host, t.Path))
+		if !report.Default().Confirm(stdinReader, "remove "+it+"?") {
 			report.Error("nothing removed")
 			return 1
 		}
@@ -2905,13 +2902,9 @@ func restoreWords(t *remote.Target, noCode bool) liveWords {
 // the session's is.
 var restoringAs = regexp.MustCompile(regexp.QuoteMeta(report.Prefix) + `restoring snapshot [0-9]{14} as release ([0-9]{14})`)
 
-// runRestore implements devopsy @<target> --snapshots restore <id>
-// [--no-code] [--with-env] [--yes]: the snapshot's id resolved (a unique
-// prefix), the environment's full name asked for, then the restore's one
-// session, an activation's (liveSession), its log the new release's.
-// resolveSnapshot is the complete snapshot word names on t: its id, else
-// the one id it starts; else a failure saying nothing, and its code.
-func resolveSnapshot(t *remote.Target, projectName, word, nothing string) (string, int) {
+// resolveSnapshot is the complete snapshot word names on t (pickSnapshot, whole and args as
+// it takes them); else a failure said, and its code.
+func resolveSnapshot(t *remote.Target, projectName, word, nothing string, whole bool, args []string) (string, int) {
 	var out bytes.Buffer
 	code, err := remote.SSH(t, remote.SnapshotsScript(t, projectName), bytes.NewReader(nil), &out, false)
 	if err != nil || code != 0 {
@@ -2920,16 +2913,29 @@ func resolveSnapshot(t *remote.Target, projectName, word, nothing string) (strin
 		}
 		return "", max(code, 1)
 	}
-	var ids, match []string
+	var ids []string
 	for _, line := range strings.Split(out.String(), "\n") {
 		if f := strings.Split(line, "\t"); len(f) >= 6 && f[5] == "" {
 			ids = append(ids, f[0])
 		}
 	}
+	id, err := pickSnapshot(t, ids, word, nothing, whole, args)
+	if err != nil {
+		report.Fail(err)
+		return "", 1
+	}
+	return id, 0
+}
+
+// pickSnapshot is the snapshot of ids word names: its id, else the one it is the start of.
+// whole (--yes, where nothing asks first and shows the id) takes the id whole only: a start
+// (2026, every id's) would act on a snapshot no one saw named; its fix is the command typed,
+// args after --snapshots, with the whole id. nothing is what does not happen.
+func pickSnapshot(t *remote.Target, ids []string, word, nothing string, whole bool, args []string) (string, error) {
+	var match []string
 	for _, id := range ids {
 		if id == word {
-			match = []string{id}
-			break
+			return id, nil
 		}
 		if strings.HasPrefix(id, word) {
 			match = append(match, id)
@@ -2937,15 +2943,24 @@ func resolveSnapshot(t *remote.Target, projectName, word, nothing string) (strin
 	}
 	switch {
 	case len(match) == 0:
-		report.Fail(&report.Failure{Msg: fmt.Sprintf("%s has no snapshot %s: %s", t.Address, word, nothing), Details: []string{"its snapshots: " + cmp.Or(strings.Join(ids, " "), "none")}})
-		return "", 1
+		return "", &report.Failure{Msg: fmt.Sprintf("@%s has no snapshot %s: %s", targetRef(t), word, nothing), Details: []string{"its snapshots: " + cmp.Or(strings.Join(ids, " "), "none")}}
 	case len(match) > 1:
-		report.Fail(&report.Failure{Msg: fmt.Sprintf("%s starts several snapshots (%s): %s", word, strings.Join(match, " "), nothing)})
-		return "", 1
+		return "", &report.Failure{Msg: fmt.Sprintf("%s starts several snapshots (%s): %s", word, strings.Join(match, " "), nothing)}
+	case whole:
+		again := slices.Clone(args)
+		if i := slices.Index(again, word); i >= 0 {
+			again[i] = match[0]
+		}
+		return "", &report.Failure{Msg: fmt.Sprintf("%s is only the start of snapshot %s's id, and --yes takes a whole one: %s", word, match[0], nothing),
+			Remedies: []report.Remedy{report.Fix("name it whole:", "devopsy @"+targetRef(t)+" --snapshots "+strings.Join(again, " "))}}
 	}
-	return match[0], 0
+	return match[0], nil
 }
 
+// runRestore implements devopsy @<target> --snapshots restore <id>
+// [--no-code] [--with-env] [--yes]: the snapshot's id resolved (a unique
+// prefix, asked about), the environment's full name asked for, then the restore's one
+// session, an activation's (liveSession), its log the new release's.
 func runRestore(t *remote.Target, projectName string, args []string) int {
 	var words, accept []string
 	yes, noCode, withEnv := false, false, false
@@ -2977,7 +2992,7 @@ func runRestore(t *remote.Target, projectName string, args []string) int {
 		// history: nothing is checked, so nothing to accept.
 		return usage(t, cli.UsageError{Flag: "--snapshots restore", Word: "--accept-image", Details: []string{"--accept-image is for --no-code: a full restore brings the snapshot's code and images back with its data, and checks nothing"}})
 	}
-	id, code := resolveSnapshot(t, projectName, words[1], "nothing restored")
+	id, code := resolveSnapshot(t, projectName, words[1], "nothing restored", yes, args)
 	if code != 0 {
 		return code
 	}

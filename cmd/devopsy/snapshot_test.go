@@ -263,7 +263,7 @@ func TestSnapshotRestore(t *testing.T) {
 	write(t, filepath.Join(base, "shared", ".env"), "DB_PASSWORD=new\n", 0o600)
 	s.logs()
 
-	out, code = s.run(nil, "@prod", "--snapshots", "restore", id[:12], "--yes")
+	out, code = s.run(nil, "@prod", "--snapshots", "restore", id, "--yes")
 	docker, _ := s.logs()
 	r := restoringAs.FindStringSubmatch(out)
 	if code != 0 || r == nil || !strings.Contains(out, "deploy in shop-prod") {
@@ -4354,5 +4354,39 @@ func TestSnapshotKeepOfAKindOff(t *testing.T) {
 	}
 	if out, code := s.run(nil, "--debug", "environments", "prod"); code != 0 || !regexp.MustCompile(`\n +snapshots +manual on, keep 3; release off \(keep 2\); mirror off\n`).MatchString(out) {
 		t.Errorf("--debug environments prod (%d):\n%s", code, out)
+	}
+}
+
+// A snapshot named by the start of its id is one only when devopsy asks first, showing the
+// whole id: with --yes, where nothing is asked, a start (2026, every id's) removes nothing
+// and restores nothing, its fix the same command with the whole id; the whole id goes through.
+func TestSnapshotIDWholeWithYes(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	out, code := s.run(nil, "@prod", "--snapshot")
+	m := snapshotID.FindStringSubmatch(out)
+	if code != 0 || m == nil {
+		t.Fatalf("take (%d):\n%s", code, out)
+	}
+	id := m[1]
+	for _, c := range []struct {
+		args    []string
+		nothing string
+	}{
+		{[]string{"--snapshots", "remove", "2", "--yes"}, "nothing removed"},
+		{[]string{"--snapshots", "restore", "2", "--yes"}, "nothing restored"},
+	} {
+		out, code := s.run(nil, append([]string{"@prod"}, c.args...)...)
+		whole := strings.Replace(strings.Join(c.args, " "), " 2 ", " "+id+" ", 1)
+		if code == 0 || !strings.Contains(out, "devopsy: error: 2 is only the start of snapshot "+id+"'s id, and --yes takes a whole one: "+c.nothing+"\n") || !strings.Contains(out, "$ devopsy @prod "+whole+"\n") {
+			t.Errorf("%v (%d):\n%s", c.args, code, out)
+		}
+	}
+	if !fileExists(filepath.Join(s.root, "shop", "prod", "snapshots", id)) {
+		t.Fatalf("snapshot %s removed by the start of its id", id)
+	}
+	if out, code := s.run(nil, "@prod", "--snapshots", "remove", id, "--yes"); code != 0 || fileExists(filepath.Join(s.root, "shop", "prod", "snapshots", id)) {
+		t.Errorf("remove by the whole id (%d):\n%s", code, out)
 	}
 }
