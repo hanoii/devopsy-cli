@@ -308,7 +308,13 @@ devopsy: | report W0001 to the server's admin
 ```
 
 The release goes on, and the project user's `--server-info` says the
-same line in its report. The door answers only that, from the deploy
+same line in its report. While no load of the door's firewall is marked
+in `/run` (its last load failed, at boot too, or the mark says the
+containers' alone), the door refuses every request but that question,
+with the same line as an error: nothing a project user asks runs behind
+no firewall. A flush of the chains by root leaves the mark, so the door
+goes on then, and logins stay open either way: `--server-info` and the
+release's own question read the chains themselves. The door answers only that, from the deploy
 user's own read of the chains as root. That `--server-info` shows no
 setup of the server's, its admin's to judge, and skips Docker's own
 facts (`docker info`, its compose and buildx versions), which the door

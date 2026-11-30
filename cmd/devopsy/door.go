@@ -1163,6 +1163,13 @@ func runDoor(args []string) int {
 		doorRecord(err.Error())
 		return refusal
 	}
+	// The firewall request answers whatever the load left, for a release to pass W0001 on.
+	if len(args) != 1 || args[0] != "firewall" {
+		if err := refuseUnloaded(report.Default(), remote.FirewallMark); err != nil {
+			doorRecord(err.Error())
+			return 2
+		}
+	}
 	// A project user with no key left logs in no more, and what it left running gets nothing
 	// from the door either (KeysRemoveScript ends it).
 	keysAt, _ := os.Stat(remote.DoorKeysFile(doorWho))
@@ -1394,6 +1401,23 @@ func refuseUnguarded(l *report.Logger, space string) error {
 		l.SayForAdmin(report.ErrorLevel, report.SpaceUnguarded)
 	}
 	return err
+}
+
+// refuseUnloaded refuses a door while the project users' firewall is not loaded, by the mark its
+// last load that went in left (mark, remote.FirewallMark): missing (a load that failed, at boot
+// too) or another kind's. The project user is told W0001 for the admin, no way out of its own.
+// A flush by root leaves the mark, and logins stay open: --server-info and a release's check
+// read the chains themselves.
+func refuseUnloaded(l *report.Logger, mark string) error {
+	data, err := os.ReadFile(mark)
+	if err == nil && strings.TrimSpace(string(data)) == remote.FirewallDoor {
+		return nil
+	}
+	l.SayForAdmin(report.ErrorLevel, report.FirewallNotLoaded)
+	if err != nil {
+		return fmt.Errorf("refused: no firewall loaded (%v)", err)
+	}
+	return fmt.Errorf("refused: the firewall loaded is %q, not the door's", strings.TrimSpace(string(data)))
 }
 
 // spaceGuarded refuses a door whose space is not on a mount with nosuid and nodev: there a

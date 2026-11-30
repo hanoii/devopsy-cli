@@ -1213,6 +1213,31 @@ func TestDoorRefusesASpaceWithSetuid(t *testing.T) {
 	}
 }
 
+// The door does nothing while the project users' firewall is not loaded, by its last load's
+// mark: none (a load that failed, at boot too) or another kind's (the containers' alone). The
+// project user is told W0001 for the admin and no way out.
+func TestDoorRefusesAnUnloadedFirewall(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	mark := filepath.Join(dir, "loaded")
+	refused := func() (string, error) {
+		var b strings.Builder
+		err := refuseUnloaded(report.New(&b, false, 0), mark)
+		return b.String(), err
+	}
+	if said, err := refused(); err == nil || said != "devopsy: error: W0001: the server's firewall is not loaded as devopsy loads it\ndevopsy: | report W0001 to the server's admin\n" {
+		t.Errorf("no mark (%v):\n%s", err, said)
+	}
+	write(t, mark, remote.FirewallContainers+"\n", 0o644)
+	if _, err := refused(); err == nil {
+		t.Error("the containers' firewall alone")
+	}
+	write(t, mark, remote.FirewallDoor+"\n", 0o644)
+	if said, err := refused(); err != nil || said != "" {
+		t.Errorf("the door's (%v):\n%s", err, said)
+	}
+}
+
 // sshd lets a project user in by what --authorized-keys prints: only lines that are keys, none
 // for a user with no keys, and nothing at all for a name that is no project user's.
 func TestAuthorizedKeysPrintsOnlyKeys(t *testing.T) {
