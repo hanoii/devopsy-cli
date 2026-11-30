@@ -372,7 +372,7 @@ func TestParentEnvAcrossServersE2E(t *testing.T) {
 	if out, code := op(t, dir, "devopsy @prod --release"); code != 0 {
 		t.Fatalf("prod (%d):\n%s", code, out)
 	}
-	if out, code := op(t, dir, noAgent+" devopsy @dev --release"); code != 0 || !strings.Contains(out, "copied 3 variables of @server:prod's instance and project .env into @server2:2222:dev's shared/parent.env") {
+	if out, code := op(t, dir, noAgent+" devopsy @dev --release"); code != 0 || !strings.Contains(out, "copied 3 variables of @server:prod's instance and project .env into @dev's shared/parent.env") {
 		t.Fatalf("dev's first release (%d):\n%s", code, out)
 	}
 	copied, _ := srv2(t, "cat parentenv/dev/shared/parent.env")
