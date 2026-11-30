@@ -1840,8 +1840,8 @@ func TestTarCopyRefusesANameWithANUL(t *testing.T) {
 // A sparse file that is nearly all hole costs the copy what its data costs, not its size: a
 // take's tar holds 64 GiB of hole in a few blocks, which archive/tar reads back as zeros, and
 // the copy finds the holes a megabyte at a time, never a block at a time; a size no disk holds
-// (8 EiB, which would never end) is refused. The bound is this test's own, generous for a
-// 2 kB tar.
+// (8 EiB, which would never end), or the disk it lands on, is refused. The bound is this test's
+// own, generous for a 2 kB tar.
 func TestTarCopyReadsHolesFast(t *testing.T) {
 	t.Parallel()
 	const ustar = "ustar\x0000"
@@ -1859,8 +1859,11 @@ func TestTarCopyReadsHolesFast(t *testing.T) {
 		}, nil)), 0o600)
 		return spool
 	}
+	// 64 GiB, or half what the disk holds when it holds less: a size above it is refused.
+	free := (&tarWriter{tmpDir: t.TempDir()}).free()
+	size := strconv.FormatInt(min(64<<30, free/2), 10)
 	done := make(chan error, 1)
-	go func() { _, err := canonSpool(context.Background(), hole("68719476736")); done <- err }()
+	go func() { _, err := canonSpool(context.Background(), hole(size)); done <- err }()
 	select {
 	case err := <-done:
 		if err != nil {
@@ -1871,6 +1874,11 @@ func TestTarCopyReadsHolesFast(t *testing.T) {
 	}
 	if _, err := canonSpool(context.Background(), hole("9223372036854775807")); !errors.Is(err, errMember) {
 		t.Errorf("a sparse file of 8 EiB: %v", err)
+	}
+	if free < 1<<60 {
+		if _, err := canonSpool(context.Background(), hole(strconv.FormatInt(2*free, 10))); !errors.Is(err, errMember) {
+			t.Errorf("a sparse file larger than the disk: %v", err)
+		}
 	}
 	// An interrupt ends it.
 	ctx, cancel := context.WithCancel(context.Background())

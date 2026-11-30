@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/klauspost/compress/zstd"
+	"golang.org/x/sys/unix"
 )
 
 // A tar from elsewhere (an import's, an imported snapshot's data) is read once, by
@@ -128,6 +130,17 @@ func sparse(h *tar.Header) bool {
 	return false
 }
 
+// free is the bytes free where the copy is written (tmpDir), which bounds a sparse member's real
+// size beside maxSparseSize: its holes are read back as zeros, a cost of its size, and one
+// larger than the disk holds lands on no disk here. All of int64 when it cannot be read.
+func (t *tarWriter) free() int64 {
+	var st unix.Statfs_t
+	if unix.Statfs(t.tmpDir, &st) != nil {
+		return math.MaxInt64
+	}
+	return int64(st.Bavail) * int64(st.Bsize)
+}
+
 // span is a stretch of a sparse file's data; what lies between spans is holes.
 type span struct{ off, n int64 }
 
@@ -151,8 +164,8 @@ const sparseChunk = 1 << 20
 // header is one archive/tar's writer takes (a name with no NUL, a file's with no trailing
 // slash): what that writer refuses, GNU tar reads otherwise than archive/tar did.
 func (t *tarWriter) writeSparse(h *tar.Header, size int64, r io.Reader) error {
-	if size > maxSparseSize {
-		return fmt.Errorf("%w: %s is a sparse file of %d bytes, more than any disk holds", errMember, h.Name, size)
+	if size > maxSparseSize || size > t.free() {
+		return fmt.Errorf("%w: %s is a sparse file of %d bytes, more than the disk it lands on holds", errMember, h.Name, size)
 	}
 	if err := tar.NewWriter(io.Discard).WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: h.Name, Mode: h.Mode, Uid: h.Uid, Gid: h.Gid, ModTime: h.ModTime, Size: size, Format: tar.FormatPAX}); err != nil {
 		return fmt.Errorf("%w: %s: %v", errMember, h.Name, err)
