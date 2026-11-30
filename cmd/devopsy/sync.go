@@ -3292,7 +3292,7 @@ func wipeData(p place) error {
 		return err
 	}
 	if err := land(set, p.base, remote.ReleaseFile(p.projectDir, ""), set.ResetLanding()); err != nil {
-		return pastChange(fmt.Errorf("the data is wiped, but %w", err))
+		return fmt.Errorf("the data is wiped, but %w", err)
 	}
 	// Its owned entries back, as a release left them: finish go creates
 	// the services with data, and a stream's import brings its service

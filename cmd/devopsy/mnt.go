@@ -506,9 +506,8 @@ func valueMissing(args []string, i int) bool {
 // failErr says err whole (report.Fail: its details, fixes and the
 // failures it carries, each data service without its version among them)
 // and is a command's exit: a cli.ExitError's code (cli.UsageCode for a
-// usage error, 1 past a change: pastChange), 130 for an interrupt
-// (errInterrupted), remote.LockGaveUpExit for a wait that gave up
-// (waitEnded), else 1. Never err.Error() alone, which keeps only the
+// usage error, remote.LockGaveUpExit for a wait its site marked: lockGaveUp),
+// 130 for an interrupt (errInterrupted), else 1. Never err.Error() alone, which keeps only the
 // first message.
 func failErr(err error, more ...report.Remedy) int {
 	report.Fail(err, more...)
@@ -518,16 +517,20 @@ func failErr(err error, more ...report.Remedy) int {
 		return e.Code
 	case errors.Is(err, errInterrupted):
 		return 130
-	case errors.As(err, new(waitEnded)):
-		return remote.LockGaveUpExit
 	}
 	return 1
 }
 
-// pastChange is err once something changed: failErr's exit 1, whatever it carries, a wait
-// that gave up included, which exits remote.LockGaveUpExit only before any change (nothing
-// changed: run it again).
-func pastChange(err error) error { return &cli.ExitError{Code: 1, Err: err} }
+// lockGaveUp marks err, a command's first act's, as remote.LockGaveUpExit when it is a lock wait
+// that gave up (waitEnded): nothing changed, run it again. Only a site whose wait comes before
+// anything it changes marks its error, saying why in a comment; failErr infers it from no
+// chain, so a wait reached after a change exits 1.
+func lockGaveUp(err error) error {
+	if errors.As(err, new(waitEnded)) {
+		return &cli.ExitError{Code: remote.LockGaveUpExit, Err: err}
+	}
+	return err
+}
 
 // mntOwnersRestored is --mnt-owners' word for a restored release
 // (runMntOwners).

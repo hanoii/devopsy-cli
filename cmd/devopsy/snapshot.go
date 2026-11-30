@@ -2318,6 +2318,18 @@ func snapshotImported(cwd string, p snapshotPaths, tmp string) error {
 		}
 	}
 	id := remote.NextReleaseID(time.Now(), ids)
+	// The server's images and their set before anything lands: a wait for the lock that gives
+	// up, or a set that does not read, leaves nothing imported, so the give-up is the
+	// command's first act's (lockGaveUp).
+	unlock, err := imagesShared(context.Background())
+	if err != nil {
+		return lockGaveUp(err)
+	}
+	defer unlock()
+	set, err := serverImages(cwd, composeName(cwd), io.Discard)
+	if err != nil {
+		return err
+	}
 	// Imported, it is a snapshot someone chose to bring, as a take is: a
 	// release snapshot's release is not here, and pruning would take it for
 	// one whose release went.
@@ -2334,17 +2346,7 @@ func snapshotImported(cwd string, p snapshotPaths, tmp string) error {
 	// (FilterImported), it tags nothing, and its images come back at its
 	// restore, pulled by digest in each service's own repository or built
 	// from its code.
-	unlock, err := imagesShared(context.Background())
-	if err != nil {
-		return err
-	}
-	set, err := serverImages(cwd, composeName(cwd), io.Discard)
-	if err != nil {
-		unlock()
-		return err
-	}
 	_ = set.BookmarkFrom(filepath.Join(p.snaps, id), filepath.Join(p.snaps, id))
-	unlock()
 	report.Say(report.InfoLevel, "imported snapshot "+old+" as "+id+" (taken "+m.taken+" in release "+m.release+")", nil, offer(report.Hint, "to restore it:", sessionHint(cwd).Releasing("--snapshots restore "+id), "to restore it, --snapshots restore on this environment"))
 	return nil
 }

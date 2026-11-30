@@ -123,7 +123,7 @@ devopsy-cli is `devopsy`, a Go CLI in front of Docker Compose for projects with 
 - `error` means the command fails; anything that goes on is a `warning`.
 - devopsy's own failure exits 1 where it happens, in Go or a script.
 - A code read only between devopsy's own pieces is a named constant on both sides, undocumented (for example `remote.ImagesRebuildExit`, `remote.RootPutRefused`).
-- A code of devopsy's own that reaches the operator is one `docs/local.md` names, for its one case (for example 75 only for a wait that gave up before anything changed, `pastChange` past one).
+- A code of devopsy's own that reaches the operator is one `docs/local.md` names, for its one case (for example 75 only for a wait its site marks as coming before anything changed, `lockGaveUp`).
 - The caller writes the words (lowercase after the prefix, names keeping their case, no final period, one message with its details rather than sentences in a row) and `report` everything else, never rewriting them.
 - Go text says the machine devopsy runs from against a server, the operator, by a form of `vocab.Operator` spliced where it is written (for example `"run it " + vocab.Operator.From + ", by this server's address:"`), never by its words, and a doc writes the form out; neither says a retired word (for example "locally", "your machine"), which `TestVocabulary` fails: a term reworded is one edit in `internal/vocab`, and the test finds what the rename missed.
 - A message is found from its output by its words apart from a term's, or by the term's words, which lead to its form in `internal/vocab` and from there to every message that uses it.

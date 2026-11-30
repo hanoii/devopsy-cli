@@ -1276,8 +1276,9 @@ func leftPath(t *Target) string {
 //     server's image lock (ImagesLock) on fd 8, always taken after the
 //     release lock (fd 9). With now it never waits; otherwise up to 10
 //     minutes, naming the holders (image_holders). Returns LockGaveUpExit when it
-//     could not take it, $il_busy saying why: removals also need Docker
-//     to answer, or every image would look gone. A flock ends with its
+//     could not take it in time (now: at once), 130 when a signal ended its wait,
+//     and 1 when Docker does not answer a removal's take (removals need it, or
+//     every image would look gone), $il_busy saying why. A flock ends with its
 //     processes, so a holder that dies frees it; a fetch's children keep
 //     it until they end, as they keep the release lock.
 func releaseImages(projectName string, t *Target) string {
@@ -1323,9 +1324,10 @@ image_lock() {
     flock -w 600 $il_opt 8 || il_s=$?
     if [ "$il_s" -ne 0 ]; then
       il_busy="the server's images are still held by $(image_holders)"
-      # Above 128, a signal ended the wait (Ctrl-C), not the 10 minutes.
-      [ "$il_s" -gt 128 ] || devopsy --say error "$il_busy after 10 minutes"
       exec 8>&-
+      # Above 128, a signal ended the wait (Ctrl-C), not the 10 minutes: an interrupt.
+      [ "$il_s" -le 128 ] || return 130
+      devopsy --say error "$il_busy after 10 minutes"
       return ` + strconv.Itoa(LockGaveUpExit) + `
     fi
     ` + sayTook("il_t", `"done waiting for the server's images"`) + `  fi
@@ -1333,7 +1335,8 @@ image_lock() {
     il_busy="Docker is not answering"
     [ "${3:-}" = now ] || devopsy --say warning "$il_busy"
     exec 8>&-
-    return ` + strconv.Itoa(LockGaveUpExit) + `
+    # No wait gave up: a failure, as imagesLock.take's.
+    return 1
   fi
   # Only for messages: a full disk must not fail the lock.
   mkdir -p "$images_dir/` + ImagesHolders + `" 2>/dev/null || true
@@ -1746,7 +1749,7 @@ func ReleasesRemoveScript(t *Target, projectName string, ids []string, goneOK bo
 fi
 ` + releaseLock(false, false) + releaseImages(projectName, t) + `prev=$(readlink "$base/current" 2>/dev/null || true)
 prev=${prev%/` + CodeDir + `}
-image_lock exclusive removing || { devopsy --say error "nothing removed"; exit ` + strconv.Itoa(LockGaveUpExit) + `; }
+image_lock exclusive removing || { il_rc=$?; devopsy --say error "nothing removed"; exit "$il_rc"; }
 ` + lockedGate(true, "image_unlock; ") + `img recover "$base"
 # Every id checked first (gone, current: nothing removed), then each with
 # its images (images.RemoveReleases).
@@ -2244,7 +2247,7 @@ if [ -d "$base/.devopsy" ] && [ ! -d "$base/releases" ]; then
 fi
 ` + releaseLock(false, false) + `exec 5>"$base/` + SyncLockFile + `"
 ` + lockWait(5, false, "a sync or an export from $base") + `
-` + snapshotLock(false) + releaseImages(projectName, t) + `image_lock exclusive removing || { devopsy --say error "$base stays as it was"; exit ` + strconv.Itoa(LockGaveUpExit) + `; }
+` + snapshotLock(false) + releaseImages(projectName, t) + `image_lock exclusive removing || { il_rc=$?; devopsy --say error "$base stays as it was"; exit "$il_rc"; }
 ` + lockedGate(true, "image_unlock; ") + `img recover "$base"
 dir=
 if [ -d "$base/current" ]; then

@@ -1497,9 +1497,11 @@ func importLandingCheck(ctx context.Context, cwd, base, rel, name, spool string)
 		return nil, "", err
 	}
 	imgs.Marked = readMark(base) != nil
+	// Before anything of the import changes (its caller's first act): the lock's give-up is
+	// nothing changed (lockGaveUp).
 	unlock, err := imagesShared(ctx)
 	if err != nil {
-		return nil, "", err
+		return nil, "", lockGaveUp(err)
 	}
 	err = imgs.CheckLanding(rel, imgs.ImportLanding(record, name))
 	unlock()
@@ -1584,7 +1586,7 @@ func (r importRun) complete(down func() error) int {
 			if _, stopErr := endImport(r.cwd, r.name, r.services, true, r.wasUp); stopErr != nil {
 				report.Error(stopErr.Error())
 			}
-			return failErr(pastChange(fmt.Errorf("the import of %s completed, but %w: what it stopped stays down, and the mark until an import of %s completes", r.name, err, r.name)),
+			return failErr(fmt.Errorf("the import of %s completed, but %w: what it stopped stays down, and the mark until an import of %s completes", r.name, err, r.name),
 				offer(report.Fix, "once that is fixed (the registry, Docker), accept the data and start them:", sessionHint(r.cwd).On(cli.ImportFlag+" "+r.name+" --resolved"),
 					"once that is fixed (the registry, Docker), accept the data and start them with "+cli.ImportFlag+"'s --resolved on this environment"))
 		}
@@ -1767,7 +1769,7 @@ func runResolved(cwd, name string) int {
 	// (review round 4: it warned, then started the held image on the
 	// imported data).
 	if err := resolvedLanding(cwd, base, name, services, since); err != nil {
-		return failErr(pastChange(fmt.Errorf("%s's imported data did not land, as %w: the mark stays, and what the import kept down stays down", name, err)),
+		return failErr(fmt.Errorf("%s's imported data did not land, as %w: the mark stays, and what the import kept down stays down", name, err),
 			offer(report.Fix, "once that is fixed (the registry, Docker), run it again:", rerun, "once that is fixed (the registry, Docker), run it again"))
 	}
 	// Made again where devopsy's compose file gives a service another
