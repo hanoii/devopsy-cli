@@ -102,6 +102,8 @@ func TestDoorPrefixesRead(t *testing.T) {
 		"vets:\n  - {command: /bin/true}\n":             "vets: a vet with no prefix",
 		"vets:\n  - {prefix: traefik., command: /a}\n  - {prefix: Traefik.http., command: /b}\n": "vets: traefik. overlaps the vet prefix Traefik.http.",
 		"vets:\n  - {prefix: devopsy.x., command: /a}\n":                                         "vets: devopsy.x. overlaps devopsy.",
+		"vets:\n  - {prefix: org., command: /a}\n":                                               "vets: org. overlaps org.opencontainers., image metadata",
+		"vets:\n  - {prefix: maintainer, command: /a}\n":                                         "vets: maintainer overlaps maintainer, image metadata",
 		"labels: org.opencontainers.\n":                                                          "cannot unmarshal",
 	} {
 		_, err := decode(conf)

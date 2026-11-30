@@ -693,7 +693,8 @@ func doorJoinScript(argv []string) []string {
 // name for it (images.DoorBuild, as the render gives it, whatever image: says), and an
 // image still missing refuses, since compose would pull or build one past the check. An
 // image's own labels land on its containers past the file's check, so they pass only under a
-// prefix the admin lets through (door: labels:), or compose's own, which it sets again on a
+// prefix the admin lets through (door: labels:), as image metadata, which a base gives every
+// image built on it and no build can unset, or as compose's own, which it sets again on a
 // container: one under no prefix the server checks is the admin's to let through, said with
 // its code (door.UncheckedLabel), and devopsy's own or one under a vet's prefix, in any case,
 // is refused for the project alone, as no vet reads an image's labels.
@@ -707,6 +708,7 @@ case "$*" in
   *" devopsy.internal/shop-prod/plain") echo '{"Id":"sha256:p","Config":{"Labels":{"a":"b","com.docker.compose.project":"shop-prod"}}}' ;;
   *" devopsy.internal/shop-prod/routed") echo '{"Id":"sha256:r","Config":{"Labels":{"Vetted.Enable":"true"}}}' ;;
   *" devopsy.internal/shop-prod/unlisted") echo '{"Id":"sha256:u","Config":{"Labels":{"a":"b","ofelia.job-exec.x.command":"id"}}}' ;;
+  *" devopsy.internal/shop-prod/described") echo '{"Id":"sha256:d","Config":{"Labels":{"org.opencontainers.image.title":"x","org.label-schema.name":"y","maintainer":"z"}}}' ;;
   *) exit 1 ;;
 esac
 `), 0o755); err != nil {
@@ -750,6 +752,9 @@ esac
 	}
 	if err := side.checkImageLabels(file("unlisted"), "", nil); err == nil || !unchecked(err) || !slices.Equal(report.Details(err)[1:2], []string{"label: ofelia.job-exec.x.command"}) {
 		t.Errorf("a build labelled under no prefix let through: %v %v", err, report.Details(err))
+	}
+	if err := side.checkImageLabels(file("described"), "", nil); err != nil {
+		t.Errorf("a build carrying image metadata alone: %v", err)
 	}
 	if err := side.checkImageLabels(file("routed"), "", nil); err == nil || !unchecked(err) {
 		t.Errorf("with no vet, a build labelled under no prefix: %v", err)

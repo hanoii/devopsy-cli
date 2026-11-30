@@ -365,13 +365,15 @@ user, the reason and the request.
   the ones devopsy sets on what it runs, and a role (`devopsy.role`)
   only one given to the project.
 - A service that starts (`up`, `create`, `run`) holds labels under
-  `devopsy.`, under a vet's prefix, or under a prefix the server's admin
+  `devopsy.`, under a vet's prefix, under a prefix the server's admin
   lets through (`door: labels:`, [Shared networks, roles and
-  vets](#shared-networks-roles-and-vets)), and no other: devopsy cannot
-  tell which labels a tool on the server acts on (Traefik routes by
-  them). An image's own labels land on its containers past the file's
-  check, so they pass only under a `door: labels:` prefix (compose's
-  own aside). Any other label refuses the start with
+  vets](#shared-networks-roles-and-vets)), or of image metadata
+  (`org.opencontainers.*`, `org.label-schema.*` and `maintainer`), and
+  no other: devopsy cannot tell which other labels a tool on the server
+  acts on (Traefik routes by them). An image's own labels land on its
+  containers past the file's check, so they pass only as image metadata
+  or under a `door: labels:` prefix (compose's own aside). Any other
+  label refuses the start with
   [`W0013`](codes.md#w0013), for the project user to pass on to the
   admin; other commands (`logs`, `ps`, `down`) still run.
 - The file's `name:` is one of the project's compose names, and no
@@ -720,18 +722,22 @@ label is refused.
 
 A label under no vet's prefix is refused at a start, unless `labels`
 lists its prefix: a label no program on the server acts on, which needs
-no vet. Images often carry metadata labels (Ubuntu's base and many
-others carry `org.opencontainers.image.*`), and those pass only when
-listed:
+no vet, such as an image vendor's own (`com.nvidia.` for example):
 
 ```yaml
 door:
-  labels: [org.opencontainers.]
+  labels: [com.nvidia.]
 ```
 
-A prefix there matches in any case, is not empty, and does not overlap a
-vet's prefix, `devopsy.` or `com.docker.compose.`: devopsy refuses such
-a config.
+Image metadata needs no listing: `org.opencontainers.*`,
+`org.label-schema.*` and `maintainer` pass on a service and on an image,
+since a base image gives them to every image built on it and a build
+cannot remove an inherited label.
+
+A prefix there, or a vet's, matches in any case and is not empty. A vet's
+does not overlap another vet's, a `labels` prefix or image metadata, and
+neither overlaps `devopsy.` or `com.docker.compose.`: devopsy refuses
+such a config.
 
 When a file that starts containers (`up`, `create`, `run`) has labels
 under a vet's prefix, the door runs its program with the file as the

@@ -101,11 +101,12 @@ words and why.
 ## W0013
 
 At a start, the door takes a project user's label only under `devopsy.`,
-under a vet's prefix (`door: vets:`), or under a prefix `door: labels:`
-lists, and an image's own labels only under `door: labels:` ([Project
+under a vet's prefix (`door: vets:`), under a prefix `door: labels:`
+lists, or of image metadata (`org.opencontainers.*`,
+`org.label-schema.*`, `maintainer`), and an image's own labels only as
+image metadata or under `door: labels:` ([Project
 users](project-users.md#what-a-compose-file-may-hold)). Any other label
 refuses the start, the label named on the line above the code, since a
 tool on the server could act on it: Traefik routes by its labels, and
 others run commands by theirs. A server with project users sets a vet
-for Traefik's `traefik.` and lists the metadata its images carry, such
-as `org.opencontainers.`.
+for Traefik's `traefik.`.

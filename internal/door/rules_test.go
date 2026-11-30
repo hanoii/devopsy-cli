@@ -199,21 +199,23 @@ func TestCheckFileLabelsInListForm(t *testing.T) {
 
 // At a start a service's label passes under devopsy's own prefix (in its case: the door's
 // rules read those exactly), a vet's or one the admin lets through (door: labels:), in any
-// case, and any other is refused as an UncheckedLabel, which the door says with the admin's
-// code: devopsy knows no tool that reads labels, so none is harmless by default. A verb that
+// case, or as image metadata (org.opencontainers., org.label-schema., the key maintainer), and
+// any other is refused as an UncheckedLabel, which the door says with the admin's code:
+// devopsy knows no tool that reads labels, so no other is harmless by default. A verb that
 // starts nothing takes it, so what runs can still be read and taken down.
 func TestCheckFileLabelsUnderNoPrefix(t *testing.T) {
 	t.Parallel()
 	file := func(key string) map[string]any {
 		return parse(t, `{"name":"shop-prod","services":{"web":`+safe(`,"labels":{"`+key+`":"x"}`)+`}}`)
 	}
-	for _, key := range []string{"traefik.enable", "Traefik.Enable", "vetted.x", "com.example.a", "COM.Example.a", "devopsy.data"} {
+	for _, key := range []string{"traefik.enable", "Traefik.Enable", "vetted.x", "com.example.a", "COM.Example.a", "devopsy.data",
+		"org.opencontainers.image.title", "org.label-schema.name", "maintainer"} {
 		if errs := CheckFile(file(key), testPolicy, "up", &fakePaths{}); len(errs) != 0 {
 			t.Errorf("%s refused: %v", key, errs)
 		}
 	}
 	for _, verb := range []string{"up", "create", "run"} {
-		for _, key := range []string{"ofelia.job-exec.x.command", "Devopsy.data", "com.examplex", "traefik"} {
+		for _, key := range []string{"ofelia.job-exec.x.command", "Devopsy.data", "com.examplex", "traefik", "maintainers", "org.opencontainersx"} {
 			errs := CheckFile(file(key), testPolicy, verb, &fakePaths{})
 			var u *UncheckedLabel
 			if len(errs) != 1 || !errors.As(errs[0], &u) || u.Service != "web" || !slices.Equal(u.Keys, []string{key}) {

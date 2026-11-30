@@ -2047,8 +2047,7 @@ func (s *doorSide) checkImageLabels(file map[string]any, config string, may map[
 		details := []string{"image: " + image}
 		var unchecked error
 		for _, k := range slices.Sorted(maps.Keys(labels)) {
-			// Compose stamps its own on what it builds, and sets them again on a container.
-			if strings.HasPrefix(k, "com.docker.compose.") || s.policy.LetThrough(k) {
+			if s.policy.LabelPasses(k, true) {
 				continue
 			}
 			details = append(details, "label: "+k)

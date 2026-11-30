@@ -106,6 +106,12 @@ func checkDoorPrefixes(vets []DoorVet, labels []string) error {
 	overlaps := func(a, b string) bool { return door.UnderPrefix(a, b) || door.UnderPrefix(b, a) }
 	own := []string{"devopsy.", "com.docker.compose."}
 	for i, v := range vets {
+		// An image's metadata passes on an image, where a vet's prefix is refused.
+		for _, m := range door.Metadata() {
+			if v.Prefix != "" && overlaps(v.Prefix, m) {
+				return fmt.Errorf("vets: %s overlaps %s, image metadata the door lets through", v.Prefix, m)
+			}
+		}
 		if v.Prefix == "" {
 			return errors.New("vets: a vet with no prefix, which would judge every label")
 		}

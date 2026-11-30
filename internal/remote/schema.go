@@ -185,8 +185,8 @@ door:
     - prefix: proxy.
       command: /usr/local/bin/vet-labels
   # Labels under these prefixes need no vet: at a start any other label
-  # under no vet's prefix is refused.
-  labels: [org.opencontainers.]
+  # under no vet's prefix is refused, but image metadata.
+  labels: [com.example.]
   users:
     devopsy-shop:
       project: shop

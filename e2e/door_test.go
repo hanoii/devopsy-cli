@@ -1161,7 +1161,7 @@ func TestDoorLabelsFromAnImageAndTheVet(t *testing.T) {
 		t.Errorf("not logged: %s", out)
 	}
 	// A label under no vet's prefix nor one let through, in the file or the image, is refused
-	// with the admin's code; under door: labels: both start.
+	// with the admin's code; under door: labels:, or image metadata, both start.
 	unvetted := doorProject(t, "doorunvet", `services:
   web:
 `+doorService+`    labels: {unvetted.x: "1"}
@@ -1178,19 +1178,19 @@ func TestDoorLabelsFromAnImageAndTheVet(t *testing.T) {
     labels: {listed.x: "1"}
     command: sleep 100000
 `, map[string]string{
-		".devopsy/own/Dockerfile": "FROM busybox:1.37\nLABEL listed.y=1 org.opencontainers.image.title=web\n",
+		".devopsy/own/Dockerfile": "FROM busybox:1.37\nLABEL listed.y=1 org.opencontainers.image.title=web vendor.x=1\n",
 		".devopsy/config.yaml":    "project: doorlisted\ndefaults:\n  release: deploy\n  rollback: deploy\nenvironments:\n  prod: {}\n",
 	})
 	commitAll(t, listed)
-	if out, code := op(t, listed, "devopsy @prod --release"); code == 0 || !strings.Contains(out, "label: org.opencontainers.image.title") || !strings.Contains(out, "W0013") || strings.Contains(out, "label: listed.y") {
+	if out, code := op(t, listed, "devopsy @prod --release"); code == 0 || !strings.Contains(out, "label: vendor.x") || !strings.Contains(out, "W0013") || strings.Contains(out, "label: listed.y") || strings.Contains(out, "label: org.opencontainers") {
 		t.Errorf("an image's label under no prefix (%d):\n%s", code, out)
 	}
-	if out, code := op(t, listed, "printf 'FROM busybox:1.37\\nLABEL listed.y=1\\n' >.devopsy/own/Dockerfile"); code != 0 {
+	if out, code := op(t, listed, "printf 'FROM busybox:1.37\\nLABEL listed.y=1 org.opencontainers.image.title=web\\n' >.devopsy/own/Dockerfile"); code != 0 {
 		t.Fatalf("the Dockerfile (%d): %s", code, out)
 	}
 	commitAll(t, listed)
 	if out, code := op(t, listed, "devopsy @prod --release"); code != 0 {
-		t.Errorf("labels let through, the file's and the image's (%d):\n%s", code, out)
+		t.Errorf("labels let through and image metadata, the file's and the image's (%d):\n%s", code, out)
 	}
 }
 

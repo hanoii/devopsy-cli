@@ -271,9 +271,10 @@ what `config.yaml` sets.
   last, listed and asked by the project's name first (`--yes` asks
   nothing). A project user's start takes a label only under
   `devopsy.`, a vet's prefix (`door: vets:`, Traefik's `lib/vet` for
-  `traefik.`) or a prefix `door: labels:` lists (an image's own labels
-  only there, `org.opencontainers.` for most images), else it is refused
-  with `W0013`, the admin's to fix.
+  `traefik.`), a prefix `door: labels:` lists or image metadata
+  (`org.opencontainers.*`, `org.label-schema.*`, `maintainer`; an
+  image's own labels only the last two), else it is refused with `W0013`,
+  the admin's to fix.
 - Domains and certificates belong to the server's Traefik:
   `devopsy @<server's traefik> domains <compose project>` reports DNS,
   certificates and what to do next, and prints the `devopsy --probe`
