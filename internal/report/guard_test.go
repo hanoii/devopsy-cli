@@ -54,8 +54,8 @@ func TestNothingSaysAround(t *testing.T) {
 // travel with it, and a command's exit is its code; one built from another wraps it (%w,
 // Failure.Err, report.Wrapf). Its text (err.Error(), or %v or %s of an error) keeps only its
 // first message, so no say or fail helper takes it (report's, any Logger's at every level,
-// SayCode, cmd/devopsy's fail), no error is made of it (errors.New, fmt.Errorf), and no
-// Failure's message or details hold it. Read on the syntax tree, so a statement over several
+// SayCode, cmd/devopsy's fail), no error is made of it (errors.New, fmt.Errorf, report.Errorf
+// and Wrapf), and no Failure's or cli.ExitError's message or details hold it. Read on the syntax tree, so a statement over several
 // lines is one; an error is an .Error() call, or an argument named as one (err, rerr, x.Err).
 func TestErrorsSaidWhole(t *testing.T) {
 	t.Parallel()
@@ -66,11 +66,9 @@ func TestErrorsSaidWhole(t *testing.T) {
 		// A step's refusal says the command's message alone: the fix it carries is the command
 		// to type instead, and a step is fixed in the config.
 		{"cmd/devopsy/remote.go", `errors.New(step + ": " + err.Error())`},
-		// The door's refusals are words for a project user, "refused: " first (refusal): what
-		// failed under them is the deploy user's, never carried to the project user's side.
-		{"cmd/devopsy/", `fmt.Errorf("refused: `},
+		// Several refusals of a compose file are one refusal's details, each in its own words
+		// without its "refused: " (refusals): they are words, never failures under it.
 		{"cmd/devopsy/door.go", `strings.TrimPrefix(r.Error(), "refused: ")`},
-		{"internal/door/", `fmt.Errorf("refused: `},
 	}
 	// textOf says whether e holds an error's text: an .Error() call, or, as the argument of a
 	// format whose verb for it is %v or %s, an error by its name.
@@ -102,12 +100,12 @@ func TestErrorsSaidWhole(t *testing.T) {
 		return false
 	}
 	verb := regexp.MustCompile(`%[-+# 0-9.*]*[a-zA-Z%]`)
-	// formatsErr: a fmt call whose format gives an error argument %v or %s.
-	formatsErr := func(c *ast.CallExpr) bool {
-		if len(c.Args) < 2 {
+	// formatsErr: a call whose format, its argument at, gives an error argument %v or %s.
+	formatsErrAt := func(c *ast.CallExpr, at int) bool {
+		if len(c.Args) < at+2 {
 			return false
 		}
-		lit, ok := c.Args[0].(*ast.BasicLit)
+		lit, ok := c.Args[at].(*ast.BasicLit)
 		if !ok {
 			return false
 		}
@@ -121,13 +119,14 @@ func TestErrorsSaidWhole(t *testing.T) {
 				verbs = append(verbs, v[len(v)-1:])
 			}
 		}
-		for i, a := range c.Args[1:] {
+		for i, a := range c.Args[at+1:] {
 			if i < len(verbs) && (verbs[i] == "v" || verbs[i] == "s") && isErr(a) {
 				return true
 			}
 		}
 		return false
 	}
+	formatsErr := func(c *ast.CallExpr) bool { return formatsErrAt(c, 0) }
 	fmtCall := func(n ast.Node, names ...string) (*ast.CallExpr, bool) {
 		c, ok := n.(*ast.CallExpr)
 		if !ok {
@@ -180,6 +179,8 @@ func TestErrorsSaidWhole(t *testing.T) {
 						flag(n)
 					} else if c, ok := fmtCall(n, "Errorf"); ok && (holdsErrorCall(c) || formatsErr(c)) {
 						flag(n)
+					} else if x, ok := fun.X.(*ast.Ident); ok && x.Name == "report" && (fun.Sel.Name == "Errorf" || fun.Sel.Name == "Wrapf") && (holdsErrorCall(n) || formatsErrAt(n, 1)) {
+						flag(n)
 					} else if sayers[fun.Sel.Name] && len(n.Args) > 0 && holdsText(n) {
 						flag(n)
 					}
@@ -196,7 +197,7 @@ func TestErrorsSaidWhole(t *testing.T) {
 				case *ast.SelectorExpr:
 					typ = t.Sel.Name
 				}
-				if typ == "Failure" {
+				if typ == "Failure" || typ == "ExitError" {
 					for _, e := range n.Elts {
 						if kv, ok := e.(*ast.KeyValueExpr); ok {
 							if k, ok := kv.Key.(*ast.Ident); ok && (k.Name == "Msg" || k.Name == "Details") && holdsText(kv.Value) {

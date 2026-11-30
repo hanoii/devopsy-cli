@@ -156,7 +156,7 @@ func (s *doorSide) vetVerdict(v remote.DoorVet, run vetRun) int {
 	switch {
 	case run.startErr != nil:
 		log.SayForAdmin(report.ErrorLevel, report.VetFailed)
-		doorRecord(fmt.Sprintf("refused: the vet %s did not start: %v", v.Command, run.startErr))
+		doorRecord("refused: the vet " + v.Command + " did not start: " + report.OneLine(run.startErr))
 	case run.killed && run.short:
 		// The request's time ran out, spent mostly on the waits before the vet: its own two
 		// minutes never came, so no W0012, and the next try waits less.

@@ -545,7 +545,7 @@ func firewallMarked(mark string) error {
 	data, err := os.ReadFile(mark)
 	switch {
 	case err != nil:
-		return fmt.Errorf("refused: no firewall loaded (%v)", err)
+		return fmt.Errorf("refused: no firewall loaded (%w)", err)
 	case strings.TrimSpace(string(data)) != remote.FirewallDoor:
 		return fmt.Errorf("refused: the firewall loaded is %q, not the door's", strings.TrimSpace(string(data)))
 	}

@@ -59,7 +59,7 @@ func (s *doorSide) ensureBuilder() ([]string, error) {
 	// Its network, made again when a prune took it, and its container on it (builderBootable).
 	network_ := func() error {
 		if err := builderBootable(probe, s.policy.Space, s.policy.Project, s.builderTiming()); err != nil {
-			return fmt.Errorf("refused: %s's builder cannot boot: %v", s.policy.Project, err)
+			return fmt.Errorf("refused: %s's builder cannot boot: %w", s.policy.Project, err)
 		}
 		return nil
 	}
@@ -73,13 +73,13 @@ func (s *doorSide) ensureBuilder() ([]string, error) {
 			return ok
 		})
 		if err != nil {
-			return fmt.Errorf("could not be made: %v", dockerFailed("docker buildx create", err))
+			return fmt.Errorf("could not be made: %w", dockerFailed("docker buildx create", err))
 		}
 		return nil
 	}
 	there, ok, err := right()
 	if err != nil {
-		return nil, fmt.Errorf("refused: %s's builder does not read: %v", s.policy.Project, err)
+		return nil, fmt.Errorf("refused: %s's builder does not read: %w", s.policy.Project, err)
 	}
 	switch {
 	case ok:
@@ -104,14 +104,14 @@ func (s *doorSide) ensureBuilder() ([]string, error) {
 		})
 		var waited waitEnded
 		if errors.As(err, &waited) {
-			return nil, fmt.Errorf("refused: %s's builder is not as devopsy makes it, and stays: %v", s.policy.Project, err)
+			return nil, fmt.Errorf("refused: %s's builder is not as devopsy makes it, and stays: %w", s.policy.Project, err)
 		}
 		if err != nil {
-			return nil, fmt.Errorf("refused: %s's builder %v", s.policy.Project, err)
+			return nil, fmt.Errorf("refused: %s's builder %w", s.policy.Project, err)
 		}
 	default:
 		if err := create(); err != nil {
-			return nil, fmt.Errorf("refused: %s's builder %v", s.policy.Project, err)
+			return nil, fmt.Errorf("refused: %s's builder %w", s.policy.Project, err)
 		}
 	}
 	return b, network_()

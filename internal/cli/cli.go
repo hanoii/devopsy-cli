@@ -273,7 +273,7 @@ func TopLevelName(composeFile string) (string, error) {
 		Name string `yaml:"name"`
 	}
 	if err := yaml.Unmarshal(data, &doc); err != nil {
-		return "", &ExitError{Code: 1, Msg: fmt.Sprintf("%s: %v", composeFile, err)}
+		return "", &ExitError{Code: 1, Err: fmt.Errorf("%s: %w", composeFile, err)}
 	}
 	return doc.Name, nil
 }

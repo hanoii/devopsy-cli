@@ -111,7 +111,7 @@ func (s *doorSide) claim(ref, config string) (string, images.Image, error) {
 	}
 	img, err := s.inspectImage(pinned)
 	if err != nil {
-		return "", images.Image{}, fmt.Errorf("refused: %s: %v", ref, err)
+		return "", images.Image{}, fmt.Errorf("refused: %s: %w", ref, err)
 	}
 	// On the containerd store an image's id is its manifest's digest: any other is not what
 	// the door loaded.

@@ -170,7 +170,7 @@ func loadProject(cwd string, environ []string) (*loadedProject, error) {
 				return nil, err
 			}
 			if name, err = template.Substitute(raw, env.Lookup); err != nil {
-				return nil, &ExitError{Code: 1, Msg: fmt.Sprintf("%s: name: %v", composeFile, err)}
+				return nil, &ExitError{Code: 1, Err: fmt.Errorf("%s: name: %w", composeFile, err)}
 			}
 			if name == "" {
 				name = filepath.Base(filepath.Dir(projectDir))

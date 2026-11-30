@@ -156,7 +156,7 @@ func loadDotenv(env *Env, file string, elsewhere bool) error {
 	}
 	vars, err := dotenv.ReadFile(file, env.Lookup)
 	if err != nil {
-		return &ExitError{Code: 1, Msg: fmt.Sprintf("%s: %v", file, err)}
+		return &ExitError{Code: 1, Err: fmt.Errorf("%s: %w", file, err)}
 	}
 	if elsewhere {
 		maps.DeleteFunc(vars, func(k, _ string) bool { return remote.ToolVar(k) })

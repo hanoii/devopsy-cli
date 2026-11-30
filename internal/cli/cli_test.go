@@ -590,7 +590,7 @@ func TestEnvCapability(t *testing.T) {
 		t.Fatal(err)
 	}
 	var e *ExitError
-	if _, err := build(root, []string{"ps"}, nil); !errors.As(err, &e) || !strings.Contains(e.Msg, compute) || !strings.Contains(e.Msg, "broken") {
+	if _, err := build(root, []string{"ps"}, nil); !errors.As(err, &e) || !strings.Contains(e.Error(), compute) || !strings.Contains(e.Error(), "broken") {
 		t.Errorf("failure: %v", err)
 	}
 }

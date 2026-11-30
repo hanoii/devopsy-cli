@@ -116,7 +116,7 @@ func (s *doorSide) activeServices(file map[string]any, profiles, dir string) ([]
 	out, err := c.Output()
 	if err != nil {
 		os.Stderr.Write(said.Bytes())
-		return nil, fmt.Errorf("refused: compose could not read the file: %v", err)
+		return nil, fmt.Errorf("refused: compose could not read the file: %w", err)
 	}
 	var read struct {
 		Services map[string]any `json:"services"`
