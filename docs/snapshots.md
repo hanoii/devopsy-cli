@@ -211,7 +211,9 @@ the snapshot being exported in place, with a message.
 environment, on this server or another, under a new id. It is checked
 whole first: its tars as a restore checks them, nothing but files and
 directories outside its code, and its list of images cut down to the
-current release's services, each under that service's repository. To
+current release's services, each under that service's repository. Each
+data tar is stored as devopsy read and checked it, written again, holes
+included, so a restore extracts only what was checked. To
 move an environment to a new server, release the project there first,
 then import the snapshot and restore it (`--with-env` brings its
 secrets).

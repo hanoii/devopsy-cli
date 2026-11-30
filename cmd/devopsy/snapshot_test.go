@@ -1461,6 +1461,64 @@ func TestSnapshotImportDotForms(t *testing.T) {
 	}
 }
 
+// An imported snapshot's data tar is stored as devopsy read and checked it: a tar GNU tar reads
+// otherwise than archive/tar (a GNU.sparse.size record alone, members hidden in a file's bytes:
+// a block device, a setuid root file, a link at a bind source) lands as its checked members
+// alone, which is what a restore extracts. GNU tar where there is one (Linux's checks).
+func TestSnapshotImportStoresWhatWasChecked(t *testing.T) {
+	t.Parallel()
+	if out, err := exec.Command("tar", "--version").Output(); err != nil || !strings.Contains(string(out), "GNU tar") {
+		t.Skip("no GNU tar")
+	}
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	out, code := s.run(nil, "@prod", "--snapshot")
+	m := snapshotID.FindStringSubmatch(out)
+	if code != 0 || m == nil {
+		t.Fatalf("take (%d):\n%s", code, out)
+	}
+	exported, errs, code := s.runIO(nil, nil, "@prod", "--snapshots", "export", m[1])
+	if code != 0 {
+		t.Fatalf("export (%d):\n%s", code, errs)
+	}
+	inner := differingTars()["a GNU.sparse.size alone"]
+	var crafted bytes.Buffer
+	tw := tar.NewWriter(&crafted)
+	for tr := tar.NewReader(bytes.NewReader(exported)); ; {
+		h, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, _ := io.ReadAll(tr)
+		if h.Name == m[1]+"/data/mnt.storage.tar.zst" {
+			data = inner
+			h.Size = int64(len(data))
+		}
+		if err := tw.WriteHeader(h); err != nil {
+			t.Fatal(err)
+		}
+		_, _ = tw.Write(data)
+	}
+	_ = tw.Close()
+	_, errs, code = s.runIO(nil, crafted.Bytes(), "@prod", "--snapshots", "import")
+	im := regexp.MustCompile(`imported snapshot ` + m[1] + ` as ([0-9]{14})`).FindStringSubmatch(errs)
+	if code != 0 || im == nil {
+		t.Fatalf("the import (%d):\n%s", code, errs)
+	}
+	// The fake's snapshots hold plain tars.
+	stored := filepath.Join(s.root, "shop", "prod", "snapshots", im[1], "data", "mnt.storage.tar.zst")
+	listed, err := exec.Command("tar", "-tf", stored).CombinedOutput()
+	if err != nil {
+		t.Fatalf("GNU tar's listing: %v\n%s", err, listed)
+	}
+	if got := strings.Fields(string(listed)); !slices.Equal(got, []string{"storage/", "storage/blob", "storage/after"}) {
+		t.Errorf("the stored tar holds, to GNU tar, %v", got)
+	}
+}
+
 // A restore's release takes only its target lines and record from the
 // snapshot: a mark the snapshot's release had, or one an imported
 // snapshot carries, is never the new release's.

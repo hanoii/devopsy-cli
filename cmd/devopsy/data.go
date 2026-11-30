@@ -717,7 +717,12 @@ func tarEntries(spool string) ([]tarEntry, error) {
 // data, an app's absolute links included (review: a snapshot's made
 // every restore refuse, and an export's its import); what a bind source
 // makes of them is linkAtBind's.
-func tarEntriesIn(f io.Reader) ([]tarEntry, error) {
+func tarEntriesIn(f io.Reader) ([]tarEntry, error) { return readTar(f, nil) }
+
+// readTar is tarEntriesIn, and with out set, writes every member it accepts to out again, as
+// it checked it (tarWriter): what GNU tar extracts is then what was checked, the caller keeping
+// the copy only when the whole passed.
+func readTar(f io.Reader, out *tarWriter) ([]tarEntry, error) {
 	// archive/tar ends at its end-of-archive blocks and at a plain end
 	// of file alike; only the first leaves a read that returned data
 	// last.
@@ -752,6 +757,11 @@ func tarEntriesIn(f io.Reader) ([]tarEntry, error) {
 			for k := range h.PAXRecords {
 				if k != images.ExportKey && k != "comment" {
 					return nil, fmt.Errorf("%w: a pax global header with %s (tar applies it to every member)", errMember, k)
+				}
+			}
+			if out != nil {
+				if err := out.global(h); err != nil {
+					return nil, err
 				}
 			}
 			first = false
@@ -792,9 +802,19 @@ func tarEntriesIn(f io.Reader) ([]tarEntry, error) {
 		if e.file && dirs[top] {
 			return nil, fmt.Errorf("%w: mnt/%s is a file and a directory in the tar", errMember, top)
 		}
+		if out != nil {
+			if err := out.member(h, tr); err != nil {
+				return nil, err
+			}
+		}
 	}
 	if err := links.check(); err != nil {
 		return nil, err
+	}
+	if out != nil {
+		if err := out.close(); err != nil {
+			return nil, err
+		}
 	}
 	var entries []tarEntry
 	for _, e := range seen {
@@ -1446,7 +1466,7 @@ type importTar struct {
 func checkImportTar(ctx context.Context, s cli.SyncService, services []cli.SyncService, projectDir, spool string) (importTar, error) {
 	var it importTar
 	var err error
-	if it.entries, err = tarEntries(spool); errors.Is(err, errOutside) || errors.Is(err, errMember) {
+	if it.entries, err = canonSpool(spool); errors.Is(err, errOutside) || errors.Is(err, errMember) {
 		return it, errors.New("the tar has " + err.Error() + ": nothing imported")
 	} else if err != nil {
 		return it, errors.New("stdin is not a complete tar (" + err.Error() + "): nothing imported")

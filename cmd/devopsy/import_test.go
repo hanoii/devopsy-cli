@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -1608,6 +1609,197 @@ func TestTarGlobalHeaders(t *testing.T) {
 			t.Errorf("%s: not refused (%v): %v", c.name, err, es)
 		}
 	}
+}
+
+// An import's tar is checked and extracted as one reading: archive/tar checks it and writes
+// it again (canonSpool), and GNU tar, which extracts, reads only that copy. Each tar here is one
+// the two read differently (a GNU.sparse.size record alone, a long name beside a pax path,
+// GNU.sparse.name on a plain member, a GNU header's prefix): the raw spool, a control, lists to
+// GNU tar what archive/tar never saw (a block device, a setuid root file, a link at a bind
+// source); the copy lists exactly what was checked. GNU tar where there is one (Linux's checks).
+func TestImportExtractsWhatWasChecked(t *testing.T) {
+	t.Parallel()
+	gnu := exec.Command("tar", "--version")
+	if out, err := gnu.Output(); err != nil || !strings.Contains(string(out), "GNU tar") {
+		t.Skip("no GNU tar")
+	}
+	list := func(spool string) []string {
+		t.Helper()
+		out, err := exec.Command("tar", "-tf", spool).CombinedOutput()
+		if err != nil {
+			t.Fatalf("GNU tar's listing: %v\n%s", err, out)
+		}
+		return strings.Fields(string(out))
+	}
+	for name, data := range differingTars() {
+		spool := filepath.Join(t.TempDir(), "spool")
+		write(t, spool, string(data), 0o600)
+		raw := list(spool)
+		es, err := canonSpool(spool)
+		if err != nil {
+			// Refused whole: nothing is extracted.
+			continue
+		}
+		var checked []string
+		r, err := os.Open(spool)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tr := tar.NewReader(r)
+		for {
+			h, err := tr.Next()
+			if err != nil {
+				break
+			}
+			if h.Typeflag != tar.TypeXGlobalHeader {
+				checked = append(checked, h.Name)
+			}
+		}
+		r.Close()
+		got := list(spool)
+		if !slices.Equal(got, checked) {
+			t.Errorf("%s: GNU tar reads %v of the copy, the checks %v", name, got, checked)
+		}
+		if slices.Equal(raw, checked) {
+			t.Errorf("%s: the control, the raw tar, lists to GNU tar what the checks saw: %v", name, raw)
+		}
+		for _, e := range es {
+			if slices.Contains(e.links, "storage/public") || slices.ContainsFunc(got, func(n string) bool { return n == "storage/sda" || n == "storage/suid" }) {
+				t.Errorf("%s: the copy holds what the checks never saw: %v", name, got)
+			}
+		}
+	}
+}
+
+// A copy keeps a sparse file's holes, as a snapshot's take made them (tar --sparse), its data
+// and its size: GNU tar extracts it as the file it was, holes included where the filesystem
+// has them. GNU tar where there is one.
+func TestTarCopyKeepsHoles(t *testing.T) {
+	t.Parallel()
+	gnu := exec.Command("tar", "--version")
+	if out, err := gnu.Output(); err != nil || !strings.Contains(string(out), "GNU tar") {
+		t.Skip("no GNU tar")
+	}
+	dir := t.TempDir()
+	src, dst := filepath.Join(dir, "src"), filepath.Join(dir, "dst")
+	for _, d := range []string{filepath.Join(src, "storage"), dst} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f, err := os.Create(filepath.Join(src, "storage", "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const size = 8 << 20
+	for _, at := range []int64{4096, 3 << 20} {
+		if _, err := f.WriteAt([]byte("data at "+strconv.FormatInt(at, 10)), at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.Truncate(size); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	write(t, filepath.Join(src, "storage", "plain"), "plain\n", 0o640)
+	for name, format := range map[string]string{"gnu": "gnu", "posix": "posix"} {
+		spool := filepath.Join(dir, name+".tar")
+		if out, err := exec.Command("tar", "-C", src, "--format="+format, "--sparse", "-cf", spool, "storage").CombinedOutput(); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		if _, err := canonSpool(spool); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		out := filepath.Join(dst, name)
+		if err := os.Mkdir(out, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := exec.Command("tar", "-C", out, "-xf", spool).CombinedOutput(); err != nil {
+			t.Fatalf("%s: GNU tar's extraction of the copy: %v\n%s", name, err, out)
+		}
+		for _, file := range []string{"db", "plain"} {
+			want, got := readString(filepath.Join(src, "storage", file)), readString(filepath.Join(out, "storage", file))
+			if got != want {
+				t.Errorf("%s: %s differs (%d bytes, want %d)", name, file, len(got), len(want))
+			}
+		}
+		var st syscall.Stat_t
+		if err := syscall.Stat(filepath.Join(out, "storage", "db"), &st); err != nil {
+			t.Fatal(err)
+		}
+		if st.Blocks*512 >= size/2 {
+			t.Errorf("%s: the sparse file came back with %d bytes on disk, its holes filled", name, st.Blocks*512)
+		}
+		if fi, err := os.Stat(filepath.Join(out, "storage", "plain")); err != nil || fi.Mode().Perm() != 0o640 {
+			t.Errorf("%s: a file's mode: %v (%v)", name, fi.Mode(), err)
+		}
+	}
+}
+
+// differingTars are tars archive/tar and GNU tar read differently, from blocks written by hand
+// (rawHeader), since archive/tar's writer never makes them: each hides from archive/tar, or
+// names otherwise, a link at storage/public, a bind source, and the first also a block device
+// (8,0, the server's first disk) and a setuid root file.
+func differingTars() map[string][]byte {
+	const ustar, gnu = "ustar\x0000", "ustar  \x00"
+	padded := func(b []byte) []byte { return append(b, make([]byte, (512-len(b)%512)%512)...) }
+	pax := func(records ...string) []byte {
+		var body string
+		for i := 0; i < len(records); i += 2 {
+			body += paxRecord(records[i], records[i+1])
+		}
+		return append(rawHeader("PaxHeaders/x", 'x', len(body), "", 0o644, ustar, "", -1), padded([]byte(body))...)
+	}
+	long := func(name string) []byte {
+		b := []byte(name + "\x00")
+		return append(rawHeader("././@LongLink", 'L', len(b), "", 0o644, gnu, "", -1), padded(b)...)
+	}
+	dir := func(name string) []byte { return rawHeader(name, '5', 0, "", 0o755, ustar, "", -1) }
+	link := func(name, target string) []byte { return rawHeader(name, '2', 0, target, 0o777, ustar, "", -1) }
+	file := func(name, content string) []byte {
+		return append(rawHeader(name, '0', len(content), "", 0o644, ustar, "", -1), padded([]byte(content))...)
+	}
+	end := make([]byte, 1024)
+	inner := bytes.Join([][]byte{
+		rawHeader("storage/sda", '4', 0, "", 0o666, ustar, "", 8),
+		append(rawHeader("storage/suid", '0', 3, "", 0o4755, ustar, "", -1), padded([]byte("hi\n"))...),
+		link("storage/public", "/"),
+	}, nil)
+	return map[string][]byte{
+		"a GNU.sparse.size alone": bytes.Join([][]byte{dir("storage/"), pax("GNU.sparse.size", "0"),
+			rawHeader("storage/blob", '0', len(inner), "", 0o644, ustar, "", -1), inner, file("storage/after", "x\n"), end}, nil),
+		"a long name and a pax path": bytes.Join([][]byte{dir("storage/"), long("storage/zzz"), pax("path", "storage/public"), link("storage/ignored", "/"), end}, nil),
+		"GNU.sparse.name, no sparse": bytes.Join([][]byte{dir("storage/"), pax("GNU.sparse.name", "storage/public"), link("storage/zzz", "/"), end}, nil),
+		"a GNU header's prefix": bytes.Join([][]byte{dir("storage/"), dir("storage/aa/"), dir("storage/aa/storage/"),
+			rawHeader("storage/public", '2', 0, "/", 0o777, gnu, "storage/aa", -1), end}, nil),
+	}
+}
+
+// rawHeader is a tar header block of these fields as written (magic, ustar's or GNU's; a prefix;
+// a device's major, -1 for none).
+func rawHeader(name string, typeflag byte, size int, linkname string, mode int, magic, prefix string, devmajor int) []byte {
+	h := make([]byte, 512)
+	copy(h[0:100], name)
+	copy(h[100:108], fmt.Sprintf("%07o\x00", mode))
+	copy(h[108:116], "0000000\x00")
+	copy(h[116:124], "0000000\x00")
+	copy(h[124:136], fmt.Sprintf("%011o\x00", size))
+	copy(h[136:148], "00000000000\x00")
+	copy(h[148:156], "        ")
+	h[156] = typeflag
+	copy(h[157:257], linkname)
+	copy(h[257:265], magic)
+	if devmajor >= 0 {
+		copy(h[329:337], fmt.Sprintf("%07o\x00", devmajor))
+		copy(h[337:345], "0000000\x00")
+	}
+	copy(h[345:500], prefix)
+	sum := 0
+	for _, b := range h {
+		sum += int(b)
+	}
+	copy(h[148:156], fmt.Sprintf("%06o\x00 ", sum))
+	return h
 }
 
 // An --import whose connection is lost before the server started

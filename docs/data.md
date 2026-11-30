@@ -497,6 +497,11 @@ refuses a tar that is:
 - carrying a device node or a FIFO anywhere: as root, tar would make
   them on the server. `--export` leaves them out.
 
+What it extracts is the tar as devopsy read and checked it: devopsy
+writes the tar again, member by member, beside the spool, and tar
+extracts that copy, so an import needs room for its tar twice while it
+is checked. A sparse file keeps its holes.
+
 On a target:
 
 - `--export` holds the release lock shared and the environment's sync
