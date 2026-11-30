@@ -219,6 +219,7 @@ docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:stable -s sh install.
 ## Releasing devopsy
 
 - Tag `vX.Y.Z` on `main` and push the tag: the release workflow (`release.yml`) tests, and GoReleaser (`.goreleaser.yaml`) publishes the binaries and `checksums.txt`.
+- A security fix on the operator's side raises `matchFloor` (`cmd/devopsy/update.go`) to the release that carries it: `--match-server-version` would otherwise go back to one without it when a server answers so.
 - `scripts/devopsy` runs devopsy built from the checkout, uncommitted changes included, for trying a change by hand.
 
 ## Areas

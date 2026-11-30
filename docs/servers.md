@@ -801,9 +801,11 @@ devopsy @vm1 --match-server-version
 ```
 
 It refuses a server whose devopsy is a development build, which no
-release matches, and warns when the server's is older, naming both: the
-server's answer chooses the release, so a server you trust less than
-the job's secrets can send it back to one from before a fix.
+release matches, and one older than 0.83.0, the oldest release it goes
+back to, offering the server's `--upgrade` instead: the server's answer
+chooses the release, and an older one would lack fixes on the
+operator's side. Above that it warns of a server older than itself,
+naming both.
 
 ## Keys only
 
