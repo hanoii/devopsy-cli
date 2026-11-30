@@ -146,14 +146,14 @@ func TestBuildComposePassthrough(t *testing.T) {
 	if dir, _ := envValue(t, plan.Env, "DEVOPSY_PROJECT_DIR"); dir != filepath.Join(root, ProjectDirName) {
 		t.Fatalf("DEVOPSY_PROJECT_DIR %q", dir)
 	}
-	// remote.ColorEnv: a terminal at the other end of the pipe (a session from a
-	// terminal), so Compose colors its output; FORCE_COLOR too, unless 0,
-	// and NO_COLOR wins.
+	// FORCE_COLOR colors Compose's output, unless 0, and NO_COLOR wins; a session's
+	// remote.ColorEnv never does: the operator's side paints its lines, and a build with
+	// --ansi always and no terminal fails on compose 5.0 to 5.5.
 	for _, c := range []struct {
 		env     []string
 		colored bool
 	}{
-		{[]string{remote.ColorEnv + "=1"}, true},
+		{[]string{remote.ColorEnv + "=1"}, false},
 		{[]string{"FORCE_COLOR=1"}, true},
 		{[]string{"FORCE_COLOR=0"}, false},
 		{[]string{"FORCE_COLOR=false"}, false},

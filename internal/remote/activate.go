@@ -129,15 +129,14 @@ func (a *activation) undoLocked() string {
 `
 }
 
-// step runs one of the phases' steps, on a pseudo-terminal when the operator
-// has one (with_tty), as the fetch and the run step: activations are never -t.
+// step runs one of the phases' steps.
 func (a *activation) step(phase, dir string, args []string, onFail string) string {
-	return runningLine(args, phase) + inTTY(dir, devopsyCall(a.project, args, false), onFail)
+	return runningLine(args, phase) + inDir(dir, devopsyCall(a.project, args, false), onFail)
 }
 
-// inTTY runs cmd in dir through with_tty, onFail when it fails.
-func inTTY(dir, cmd, onFail string) string {
-	return fmt.Sprintf("(cd %s && with_tty %s) || %s\n", dir, Quote(cmd), onFail)
+// inDir runs cmd in dir, onFail when it fails.
+func inDir(dir, cmd, onFail string) string {
+	return fmt.Sprintf("(cd %s && %s) || %s\n", dir, cmd, onFail)
 }
 
 // snapStep is a --snapshot-step in the current release, args as they are.
@@ -290,14 +289,12 @@ func (a *activation) beforeSteps() string {
 	// A rollback's steps are the restored release's, read from its own
 	// config on the server (ReleaseStepsFlag): the checkout's may have
 	// changed since. Its before steps run in the current release, as a
-	// release's do. On a pseudo-terminal like a release's (with_tty,
-	// which may run them in script's own shell: the release's code
-	// exported for that).
+	// release's do, the release's code exported for them.
 	// A restore's are the restored release's rollback:, else its
 	// release:, as a restart's are.
 	if a.rollback {
 		s += `rb_code="$rel/` + CodeDir + `"; export rb_code
-` + inTTY(`"$base/current"`, a.steps("before")+` "$rb_code"`, "not_live $? "+Quote("its remote before step")) + `unset rb_code
+` + inDir(`"$base/current"`, a.steps("before")+` "$rb_code"`, "not_live $? "+Quote("its remote before step")) + `unset rb_code
 `
 	} else if len(a.p.Before) > 0 {
 		s += "if [ -n \"$prev\" ]; then\n"
@@ -369,7 +366,7 @@ func (a *activation) checks() string {
 		s += fmt.Sprintf(PrepareScript, devopsyCall(a.project, []string{"--prepare-release"}, false))
 	}
 	if a.rollback {
-		s += inTTY(`"$code"`, a.steps("prepare"), "not_live $? "+Quote("its prepare step"))
+		s += inDir(`"$code"`, a.steps("prepare"), "not_live $? "+Quote("its prepare step"))
 	}
 	for _, args := range a.p.Prepare {
 		s += a.step("prepare", `"$code"`, args, "not_live $? "+Quote("its prepare step 'devopsy "+strings.Join(args, " ")+"'"))
@@ -505,12 +502,10 @@ func (a *activation) fetch() string {
   # end: a trapped one still kills the foreground child (rm, ln, mv in
   # make_current), which set -e turns into the script's end, halfway
   # through the switch, and one stopping the run step left its
-  # grandchildren (script's session) running into the restart.
-  # Ignored, children inherit that; script, which reads its signals
-  # even ignored, gets its own session (tty_detach, with_tty).
+  # grandchildren running into the restart. Ignored, children inherit
+  # that.
   if [ "$fr" -eq 0 ]; then
     trap '' INT TERM HUP
-    tty_detach=1
   fi
   if [ "$fr" -ne 0 ]; then
     trap '' INT TERM HUP PIPE
@@ -690,7 +685,7 @@ func (a *activation) restartPrevious() string {
 		"what the failed release started still runs, from its code, until a release goes live", "", false)
 	s += `    devopsy --say info "restarting ${prev#releases/} with its own run step"
     restart_failed=
-    ` + inTTY(`"$base/current"`, devopsyCall(a.project, []string{"--release-steps", "restart", "run"}, false), `{ devopsy --say warning "restarting ${prev#releases/} failed too ($?): its services may be down" `+sayRemedies(SeeHint(HintAddress(a.t), "what runs", "--status"))+`; restart_failed=1; }`) + `    img ran "$base" "$base/$prev" || true
+    ` + inDir(`"$base/current"`, devopsyCall(a.project, []string{"--release-steps", "restart", "run"}, false), `{ devopsy --say warning "restarting ${prev#releases/} failed too ($?): its services may be down" `+sayRemedies(SeeHint(HintAddress(a.t), "what runs", "--status"))+`; restart_failed=1; }`) + `    img ran "$base" "$base/$prev" || true
 `
 	if a.releaseSnap() {
 		s += `    [ -z "${rs_id:-}" ] || ` + a.snapStep("release-record", Quote("done"), `"$rel"`) + ` || true
@@ -784,11 +779,11 @@ fi
 	}
 	if a.rollback {
 		s += `if [ "$status" = 0 ]; then
-  ` + inTTY(`"$base/current"`, a.steps("run"), "status=$?") + `fi
+  ` + inDir(`"$base/current"`, a.steps("run"), "status=$?") + `fi
 `
 	} else {
 		s += `if [ "$status" = 0 ]; then
-` + runningLine(a.p.Run, "run") + `  ` + timerStart("run_t") + `  ` + inTTY(`"$base/current"`, devopsyCall(a.project, a.p.Run, false), "status=$?") + `  [ "$status" != 0 ] || ` + sayTook("run_t", Quote("'devopsy "+strings.Join(a.p.Run, " ")+"' done")) + `fi
+` + runningLine(a.p.Run, "run") + `  ` + timerStart("run_t") + `  ` + inDir(`"$base/current"`, devopsyCall(a.project, a.p.Run, false), "status=$?") + `  [ "$status" != 0 ] || ` + sayTook("run_t", Quote("'devopsy "+strings.Join(a.p.Run, " ")+"' done")) + `fi
 `
 	}
 	// What ran on the data, failed or not, before a restart replaces it:
@@ -926,7 +921,7 @@ func (a *activation) afterSteps() string {
 	s := ""
 	afterFail := `{ s=$?; devopsy --say error "an after step failed ($s): it stays live"; exit "$s"; }`
 	if a.rollback {
-		s += inTTY(`"$base/current"`, a.steps("after"), afterFail)
+		s += inDir(`"$base/current"`, a.steps("after"), afterFail)
 	}
 	for _, args := range a.p.After {
 		s += a.step("after", `"$base/current"`, args, afterFail)

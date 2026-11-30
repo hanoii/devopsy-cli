@@ -8,9 +8,8 @@ import (
 )
 
 // Remote steps' arguments with quotes and $ reach the command as
-// written, on the server's pseudo-terminal (with_tty, the operator at a
-// terminal: before and prepare before the fetch, after under setsid)
-// and without one; on a terminal they get one, a rollback's too.
+// written, the operator at a terminal or not, a rollback's too; a step
+// never gets a terminal of its own.
 func TestStepArguments(t *testing.T) {
 	step := `a'b $HOME x"y`
 	dir := project(t, "stepargs", map[string]string{
@@ -46,7 +45,7 @@ func TestStepArguments(t *testing.T) {
 		for _, phase := range []string{"before", "prepare", "after", "rbefore", "rprepare", "rafter"} {
 			got, _ := srv(t, "cat args-"+phase)
 			args, tty, _ := strings.Cut(got, "\n")
-			if args != want || (strings.TrimSpace(tty) == "tty") != terminal {
+			if args != want || strings.TrimSpace(tty) == "tty" {
 				t.Errorf("%s, terminal %v: %q, want %s", phase, terminal, got, want)
 			}
 		}

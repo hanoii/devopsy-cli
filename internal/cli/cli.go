@@ -2121,6 +2121,11 @@ func ColorForced(lookup func(string) (string, bool)) bool {
 	if v, _ := lookup(remote.ColorEnv); v != "" {
 		return true
 	}
+	return forceColor(lookup)
+}
+
+// forceColor says FORCE_COLOR asks for colors (ColorForced).
+func forceColor(lookup func(string) (string, bool)) bool {
 	v, _ := lookup("FORCE_COLOR")
 	return v != "" && v != "0" && !strings.EqualFold(v, "false")
 }
@@ -2130,7 +2135,10 @@ func ColorForced(lookup func(string) (string, bool)) bool {
 // every command and ComposeConfig run on the same files.
 func (p *loadedProject) compose(args []string) *Plan {
 	composeArgs := []string{"docker", "compose"}
-	if noColor, _ := p.env.Lookup("NO_COLOR"); noColor == "" && ColorForced(p.env.Lookup) {
+	// Compose colors its output itself only for a person's FORCE_COLOR, never for a session's
+	// (remote.ColorEnv): there the operator's side paints its lines (report.Paint), and compose
+	// 5.0 to 5.5 fails a build with --ansi always and no terminal.
+	if noColor, _ := p.env.Lookup("NO_COLOR"); noColor == "" && forceColor(p.env.Lookup) {
 		composeArgs = append(composeArgs, "--ansi", "always")
 	}
 	// Compose reads .env beside the compose file on its own, for what the

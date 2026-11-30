@@ -308,13 +308,11 @@ color on a terminal, unless `NO_COLOR=1`. `FORCE_COLOR=1` forces color
 through a pipe or in CI (`0` and `false` do not), and `NO_COLOR` wins
 over it.
 
-Releases and syncs run their SSH sessions without a terminal, so devopsy
-gives their steps, builds and run step a terminal on the server (`script`,
-from util-linux), sized like yours: a build's live progress shows as it
-would at your terminal. With `NO_COLOR` set there, the server's side
-gets it too, so that terminal shows nothing in color either. Logs are
-saved without the colors, and a progress display only as its final
-state.
+Releases and syncs run their SSH sessions without a terminal, their
+steps, builds and run step too: a build's progress shows plain, line by
+line, colored on your side by how each line starts, and image pulls are
+quiet. With `NO_COLOR` set, the server's side gets it too. Logs are
+saved without the colors.
 
 Variables named `DEVOPSY_INTERNAL_*` pass these settings from one devopsy
 to another. Never set or read them, since any release may change them.

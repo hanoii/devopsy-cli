@@ -473,29 +473,6 @@ var Color bool
 // sets is FORCE_COLOR (cli.ColorForced).
 const ColorEnv = "DEVOPSY_INTERNAL_COLOR"
 
-// TTY is the operator's terminal size, "<cols> <rows>", when stderr is one
-// (whatever the colors), exported into every session as TTYEnv: a session
-// without a tty (a sync's) runs the run step on a pseudo-terminal of that
-// size, so BuildKit draws its live progress (with_tty, basePrelude).
-var TTY string
-
-// ttyFor is tty ("<columns> <rows>") narrowed by a mark's width, the columns a server's rows
-// have beside it on the operator's terminal (report.Screen), "" below minTTYColumns: there a
-// progress display would move the cursor through rows the mark cut, so the server's runs plain.
-func ttyFor(tty string, mark int) string {
-	var cols, rows int
-	if _, err := fmt.Sscanf(tty, "%d %d", &cols, &rows); err != nil || cols-mark < minTTYColumns {
-		return ""
-	}
-	return fmt.Sprintf("%d %d", cols-mark, rows)
-}
-
-// minTTYColumns is the fewest columns a server's pseudo-terminal gets.
-const minTTYColumns = 40
-
-// TTYEnv carries TTY to the server.
-const TTYEnv = "DEVOPSY_INTERNAL_TTY"
-
 // Trace, when set, says each SSH command at debug level (-v), and the
 // script it runs at trace level (-vv), with the project's secrets masked.
 var Trace *report.Logger
@@ -594,29 +571,6 @@ done
 // session (SSHStreams).
 const FeatureCheckEnv = "DEVOPSY_FEATURE_CHECK"
 
-// withTTY defines with_tty, which runs its command on a pseudo-terminal
-// of the operator's size (TTY) under script, plainly without one.
-//
-// script's stdin is a fifo nobody writes ($base/.devopsy-tty.<pid>,
-// unlinked once open, a stray swept by prelude), never /dev/null: at its
-// stdin's end script types an EOF into the terminal, and the first
-// command to make that terminal raw (sudo's use_pty for a project user,
-// compose run or exec) reads it as a NUL and echoes ^@ into the output.
-// The command's stdin stays the terminal: compose exec refuses to attach
-// a tty from any other.
-const withTTY = `with_tty() {
-  # Past a fetch, script only in a session of its own (tty_detach): it
-  # reads the terminal's signals even ignored. Without setsid, plainly.
-  if [ -n "${` + TTYEnv + `:-}" ] && [ ! -t 1 ] && command -v script >/dev/null 2>&1 && { [ -z "${tty_detach:-}" ] || command -v setsid >/dev/null 2>&1; }; then
-    tty_in="$base/.devopsy-tty.$$"
-    rm -f "$tty_in" && mkfifo "$tty_in" || return
-    { rm -f "$tty_in"; ${tty_detach:+setsid -w} script -qec "stty cols ${` + TTYEnv + `%% *} rows ${` + TTYEnv + `#* } 2>/dev/null; $1" /dev/null; } <>"$tty_in"
-  else
-    eval "$1"
-  fi
-}
-`
-
 // basePrelude sets $root, $keep and $max_keep from the server's devopsy
 // (--release-settings: its user-level config's releases:), $base to the
 // target's directory (its path under $root), and $snaps to where its
@@ -636,7 +590,7 @@ export ` + images.SnapshotsEnv + `="$snaps" ` + images.BaseEnv + `="$base"
 	// and 9) and hold them while it asks GitHub. The checks of the
 	// server's devopsy say so with a plain echo: it may lack --say.
 	return `export DEVOPSY_NO_UPDATE_CHECK=1
-` + serverCheck(upgradeRef(t), t) + withTTY + `root=$(printf '%s\n' "$settings" | sed -n 's/^root=//p')
+` + serverCheck(upgradeRef(t), t) + `root=$(printf '%s\n' "$settings" | sed -n 's/^root=//p')
 images_dir=$(printf '%s\n' "$settings" | sed -n 's/^images=//p')
 keep=$(printf '%s\n' "$settings" | sed -n 's/^keep=//p')
 max_keep=$(printf '%s\n' "$settings" | sed -n 's/^max_keep=//p')
@@ -865,11 +819,11 @@ fi
 devopsy ` + MntReadyFlag + ` "$base"
 # An upload cut off leaves its .tmp, none running while the lock is held,
 # and so does an edit of the variables (sharedTemporaries).
-# A watcher's file, and with_tty's fifo, go with their script: a sync's
-# holder arms its own before it waits for this lock.
+# A watcher's file goes with its script: a sync's holder arms its own
+# before it waits for this lock.
 rm -rf "$base"/releases/*.tmp
 for st in ` + strings.Join(sharedTemporaries, " ") + `; do rm -f "$base/shared/$st"; done
-for ws_f in "$base"/.devopsy-watch.* "$base"/.devopsy-tty.*; do
+for ws_f in "$base"/.devopsy-watch.*; do
   ws_p=${ws_f##*/.devopsy-}
   ws_p=${ws_p#*.}
   [ ! -e "$ws_f" ] || kill -0 "${ws_p%%.*}" 2>/dev/null || rm -f "$ws_f"
@@ -1468,8 +1422,9 @@ image_unlock() {
 // services without a build and builds the others, refreshing their base
 // images; image pulls every service with an image, buildable ones
 // included, so a tag missing from the registry fails there. Through
-// `devopsy --`, past project commands named pull or build, on a
-// pseudo-terminal (with_tty) for BuildKit's live progress.
+// `devopsy --`, past project commands named pull or build. Pulls are
+// --quiet: without a terminal compose writes a line for each layer's
+// every message.
 //
 // Either way every profile's services without a build are pulled too
 // (ProfilePull): a tool run now and then (`--profile tools run --rm jq`)
@@ -1485,7 +1440,7 @@ image_unlock() {
 func fetchImages(projectName string) string {
 	pull := devopsyCall(projectName, append([]string{"--"}, ProfilePull...), false)
 	build := pull + " && " + devopsyCall(projectName, []string{"--", "build", "--pull"}, false)
-	image := devopsyCall(projectName, []string{"--", "pull"}, false) +
+	image := devopsyCall(projectName, []string{"--", "pull", "--quiet"}, false) +
 		" && " + devopsyCall(projectName, append([]string{"--"}, ProfilePull...), false)
 	// Never with devopsy's own compose file: a rollback's or a restart's
 	// fetch is of the project's images, never of the holds the release's
@@ -1513,14 +1468,14 @@ func fetchImages(projectName string) string {
   fi
   # Compose's failure says only compose's lines: fi_failed tells the caller to say the
   # error (not on a signal, which says its own).
-  (cd "$1/` + CodeDir + `" && export "$fi_env=1" && with_tty "$fi_cmd") || { fi_s=$?; [ -n "${fetch_sig:-}" ] || fi_failed=1; return "$fi_s"; }
+  (cd "$1/` + CodeDir + `" && export "$fi_env=1" && eval "$fi_cmd") || { fi_s=$?; [ -n "${fetch_sig:-}" ] || fi_failed=1; return "$fi_s"; }
   ` + sayTook("fi_t", `"images fetched"`) + `}
 `
 }
 
 // ProfilePull is compose's arguments to pull every service without a
 // build, every profile's included (fetchImages).
-var ProfilePull = []string{"--profile", "*", "pull", "--ignore-buildable"}
+var ProfilePull = []string{"--profile", "*", "pull", "--quiet", "--ignore-buildable"}
 
 // NotLive is not_live <code> [<what failed>|said|told], for a new release that does not go
 // live: marked failed, so rollbacks skip it and keep never counts it. Its error is the
@@ -1976,12 +1931,9 @@ func SSHStreams(ctx context.Context, t *Target, extra []string, script string, s
 	// The script's needs, read from the script alone: the lines added below are values, the
 	// operator's command among them, never a script's own words.
 	needs := needsLine(script, alsoNeeds(ctx)...)
-	script = sessionExports(t, TTY != "" && !Color) + script
+	script = sessionExports(t, os.Getenv("NO_COLOR") != "") + script
 	if Color {
 		script = ColorEnv + "=1; export " + ColorEnv + "\n" + script
-	}
-	if tty := ttyFor(TTY, max(MarkPad, report.MarkWidth(MarkName(t)))); tty != "" {
-		script = TTYEnv + "=" + Quote(tty) + "; export " + TTYEnv + "\n" + script
 	}
 	if os.Getenv(FeatureCheckEnv) == "warn" {
 		// Exported: the server's own devopsy calls check the same way.

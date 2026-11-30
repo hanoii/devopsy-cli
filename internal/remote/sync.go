@@ -1240,7 +1240,7 @@ status=0
 		s += `out="$base/releases/$id/` + ServerLogFile + `"
 trap '' PIPE
 ` + followOutput
-		s += "rs=0\nwith_tty " + Quote(devopsyCall(projectName, []string{"--release-steps", "release", "run"}, false)) + " || rs=$?\n"
+		s += "rs=0\n" + devopsyCall(projectName, []string{"--release-steps", "release", "run"}, false) + " || rs=$?\n"
 		// What ran on the data, as after a release's run step; and an
 		// activation cut off past its switch has had its run step now,
 		// the one it skipped (clearCut).

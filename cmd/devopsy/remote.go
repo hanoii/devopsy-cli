@@ -47,14 +47,6 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 		projectEnv = env.Lookup
 	}
 	remote.Color = color
-	if term.IsTerminal(int(os.Stderr.Fd())) {
-		// A terminal of unknown size (one script gave us) is still one.
-		w, h, err := term.GetSize(int(os.Stderr.Fd()))
-		if err != nil || w <= 0 || h <= 0 {
-			w, h = 80, 24
-		}
-		remote.TTY = fmt.Sprintf("%d %d", w, h)
-	}
 	if verbose > 0 {
 		// Each SSH session (-vv: and its script), with the project's secrets
 		// masked. devopsy on the server is verbose too.

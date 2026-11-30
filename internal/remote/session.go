@@ -252,8 +252,8 @@ func TypedAddress(t *Target) string {
 // quoted word of the script, whatever it holds.
 func sessionExports(t *Target, noColor bool) string {
 	s := ""
-	// A pseudo-terminal on the server while the operator's colors are off: its devopsy and
-	// compose would color what reaches the operator plain.
+	// The operator's NO_COLOR: a -t session's terminal on the server, where its devopsy and
+	// compose color, would color what the operator asked plain.
 	if noColor {
 		s += "NO_COLOR=1; export NO_COLOR\n"
 	}

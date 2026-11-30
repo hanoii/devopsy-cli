@@ -205,7 +205,7 @@ const SyncSessionFeature = "sync-session"
 const DataCopyFeature = "data-copy"
 
 // flagUse finds a devopsy flag a script calls, quoted or not (inside
-// with_tty's quotes too).
+// a quoted command too, the fetch's).
 var flagUse = regexp.MustCompile(`devopsy[ '\\]{1,8}--([a-z][a-z-]*)`)
 
 // FeaturesList is the features this devopsy has, space-separated, for

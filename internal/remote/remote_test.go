@@ -369,8 +369,8 @@ func TestDataCopyFeature(t *testing.T) {
 			t.Errorf("%s needs %s: %v", name, DataCopyFeature, got)
 		}
 	}
-	// A project's remote step calling --export, rendered inside with_tty's
-	// quotes, reads labels too; settle alone does not.
+	// A project's remote step calling --export reads labels too; settle
+	// alone does not.
 	steps := ActivateScript(&Target{Name: "prod", Host: "h", Path: "app/prod"}, "20261005120000", false, "app", Phases{Before: [][]string{{"--export", "db"}}, Run: []string{"deploy"}}, nil)
 	if !slices.Contains(Needs(steps), DataCopyFeature) {
 		t.Errorf("a step calling --export: %v", Needs(steps))
@@ -481,7 +481,7 @@ func TestDataChecksFirst(t *testing.T) {
 		t.Errorf("a release still saves its names")
 	}
 	rollback := ActivateScript(tg, "", true, "app", Phases{Run: []string{"deploy"}}, nil)
-	order(rollback, `id=$(img rollback-target "$base") || exit 1`, `'\''rollback'\'' '\''before'\''`, `'\''rollback'\'' '\''prepare'\''`, `img restore "$1" "$base/$rb_from"`)
+	order(rollback, `id=$(img rollback-target "$base") || exit 1`, `'rollback' 'before'`, `'rollback' 'prepare'`, `img restore "$1" "$base/$rb_from"`)
 	order(release, `img restore --restart "$1" "$2"`, `img restore --restart --fetched "$1" "$2"`, `img restore --restart --as-built "$1" "$2"`)
 	full := RestoreScript(tg, "app", &RestoreOptions{Snapshot: "20261025120000"})
 	order(full, `img restore --restore "$1" "$base/$rb_from"`, `img restore --restore --fetched "$1"`)
@@ -707,12 +707,12 @@ func TestFeaturesCoverScripts(t *testing.T) {
 			t.Errorf("a release step's own flag read as a need: --%s", f)
 		}
 	}
-	// Quoted, inside with_tty's quotes too; once each; the data labels'
-	// feature by what reads them, quoted or not.
-	if got := Needs("devopsy --say x; with_tty 'COMPOSE_PROJECT_NAME=a devopsy '\\''--release-steps'\\'' run'; devopsy --say y; devopsy '--images' x"); !slices.Equal(got, []string{"images", RecordModeFeature, "release-steps", "say"}) {
+	// Quoted, inside a quoted command too (the fetch's); once each; the data
+	// labels' feature by what reads them, quoted or not.
+	if got := Needs("devopsy --say x; fi_cmd='COMPOSE_PROJECT_NAME=a devopsy '\\''--release-steps'\\'' run'; devopsy --say y; devopsy '--images' x"); !slices.Equal(got, []string{"images", RecordModeFeature, "release-steps", "say"}) {
 		t.Errorf("needs: %v", got)
 	}
-	if got := Needs("with_tty 'devopsy '\\''--export'\\'' db'; devopsy '--sync-services' 'list'"); !slices.Equal(got, []string{DataCopyFeature, DataVersionFeature, "export", ExportImagesFeature, MntOwnerFeature, RecordModeFeature, "sync-services"}) {
+	if got := Needs("fi_cmd='devopsy '\\''--export'\\'' db'; devopsy '--sync-services' 'list'"); !slices.Equal(got, []string{DataCopyFeature, DataVersionFeature, "export", ExportImagesFeature, MntOwnerFeature, RecordModeFeature, "sync-services"}) {
 		t.Errorf("needs, quoted: %v", got)
 	}
 }
@@ -1015,7 +1015,7 @@ exit 0
 	// inherited variables and its copy of the parent's server's levels
 	// are read, when they exist), to the run step; the record of what
 	// ran on the data after it (img ran) reads the listing, not compose.
-	if got := calls(root); got != "--missing-vars from= to="+file+"\n--check-names "+base+" from= to="+file+"\n--check-mounts from= to="+file+"\n--check-start from= to="+file+"\n-- config --format json from= to="+file+"\n-- --profile * config --format json from= to="+file+"\n-- --profile * pull --ignore-buildable from= to="+file+"\n-- config --format json from= to="+file+"\n-- --profile * config --format json from= to="+file+"\n--check-start images from= to="+file+"\n--mnt-owners from= to="+file+"\n--sync-services prepare first from=vm1:prod to=vm2:dev"+file+"\n--sync-services finish go from=vm1:prod to=vm2:dev"+file+"\ndeploy from= to=\n" {
+	if got := calls(root); got != "--missing-vars from= to="+file+"\n--check-names "+base+" from= to="+file+"\n--check-mounts from= to="+file+"\n--check-start from= to="+file+"\n-- config --format json from= to="+file+"\n-- --profile * config --format json from= to="+file+"\n-- --profile * pull --quiet --ignore-buildable from= to="+file+"\n-- config --format json from= to="+file+"\n-- --profile * config --format json from= to="+file+"\n--check-start images from= to="+file+"\n--mnt-owners from= to="+file+"\n--sync-services prepare first from=vm1:prod to=vm2:dev"+file+"\n--sync-services finish go from=vm1:prod to=vm2:dev"+file+"\ndeploy from= to=\n" {
 		t.Errorf("go calls:\n%s", got)
 	}
 
@@ -1552,8 +1552,8 @@ echo "$at: $*" >> "$FAKE_ROOT/calls"
 mkdir -p "$FAKE_ROOT/images"
 case "$*" in
   "-- config --format json"|"-- --profile * config --format json") printf '%s' '` + cfgJSON("app-prod-app", "mariadb:11", "x@sha256:abc") + `' ;;
-  "-- --profile * pull --ignore-buildable" | "-- pull")
-    [ "$*" = "-- pull" ] || [ -z "${FAIL_PROFILE_PULL:-}" ] || exit 1
+  "-- --profile * pull --quiet --ignore-buildable" | "-- pull --quiet")
+    [ "$*" = "-- pull --quiet" ] || [ -z "${FAIL_PROFILE_PULL:-}" ] || exit 1
     echo "$id${PULLED:-}" > "$FAKE_ROOT/images/mariadb:11"; echo x > "$FAKE_ROOT/images/x@sha256:abc" ;;
   "-- build --pull")
     if [ -n "${FAIL_BUILD:-}" ]; then
@@ -1611,7 +1611,7 @@ exit 0
 	if out, err := release("1"); err != nil || current() != "releases/1/code" {
 		t.Fatalf("build (%v):\n%s", err, out)
 	}
-	if got, want := calls(root), "1: --missing-vars\n1: --check-names "+base+"\n1: --check-mounts\n1: --check-start\n1: -- config --format json\n1: -- --profile * config --format json\n1: -- --profile * pull --ignore-buildable\n1: -- build --pull\n1: -- config --format json\n1: -- --profile * config --format json\n1: --check-start images\ncurrent: --mnt-owners\ncurrent: deploy\n"; got != want {
+	if got, want := calls(root), "1: --missing-vars\n1: --check-names "+base+"\n1: --check-mounts\n1: --check-start\n1: -- config --format json\n1: -- --profile * config --format json\n1: -- --profile * pull --quiet --ignore-buildable\n1: -- build --pull\n1: -- config --format json\n1: -- --profile * config --format json\n1: --check-start images\ncurrent: --mnt-owners\ncurrent: deploy\n"; got != want {
 		t.Errorf("build calls:\n%s\nwant:\n%s", got, want)
 	}
 	if image(root, "app-prod-app:devopsy-app-prod-1") != "1" || image(root, "mariadb:devopsy-app-prod-1") != "1" {
@@ -1643,7 +1643,7 @@ exit 0
 	if out, err := release("3", "FAIL_RUN=4"); err == nil || current() != "releases/1/code" || !strings.Contains(out, "images of 1 restored") {
 		t.Fatalf("failed run (%v), current %q:\n%s", err, current(), out)
 	}
-	if got, want := calls(root), "3: --missing-vars\n3: --check-names "+base+"\n3: --check-mounts\n3: --check-start\n3: -- config --format json\n3: -- --profile * config --format json\n3: -- --profile * pull --ignore-buildable\n3: -- build --pull\n3: -- config --format json\n3: -- --profile * config --format json\n3: --check-start images\ncurrent: --mnt-owners\ncurrent: deploy\ncurrent: -- --profile * ps -a --format {{.Name}} {{.Service}} {{.State}} {{.ExitCode}} {{.Health}}\n1: -- config --format json\n1: -- --profile * config --format json\ncurrent: --check-start\ncurrent: --check-start images\ncurrent: --mnt-owners restored\ncurrent: --check-mounts restored restart\ncurrent: --release-steps restart run\n"; got != want {
+	if got, want := calls(root), "3: --missing-vars\n3: --check-names "+base+"\n3: --check-mounts\n3: --check-start\n3: -- config --format json\n3: -- --profile * config --format json\n3: -- --profile * pull --quiet --ignore-buildable\n3: -- build --pull\n3: -- config --format json\n3: -- --profile * config --format json\n3: --check-start images\ncurrent: --mnt-owners\ncurrent: deploy\ncurrent: -- --profile * ps -a --format {{.Name}} {{.Service}} {{.State}} {{.ExitCode}} {{.Health}}\n1: -- config --format json\n1: -- --profile * config --format json\ncurrent: --check-start\ncurrent: --check-start images\ncurrent: --mnt-owners restored\ncurrent: --check-mounts restored restart\ncurrent: --release-steps restart run\n"; got != want {
 		t.Errorf("failed run calls:\n%s\nwant:\n%s", got, want)
 	}
 	rel1 := filepath.Join(base, "releases", "1")
@@ -1761,7 +1761,7 @@ exit 0
 	// Never got the lock to fetch: nothing to undo, so no second wait.
 	r, out, err = first("FAKE_LOCKED=all")
 	var exit *exec.ExitError
-	if !errors.As(err, &exit) || exit.ExitCode() != 75 || strings.Count(out, "waiting for the server's images") != 1 || strings.Contains(out, "-- pull") {
+	if !errors.As(err, &exit) || exit.ExitCode() != 75 || strings.Count(out, "waiting for the server's images") != 1 || strings.Contains(out, "-- pull --quiet") {
 		t.Errorf("release with the image lock taken (%v):\n%s", err, out)
 	}
 	if _, statErr := os.Stat(filepath.Join(r, build.Path, "releases", "1", FetchingFile)); statErr == nil {
@@ -1786,7 +1786,7 @@ exit 0
 		t.Fatalf("image (%v):\n%s", err, out)
 	}
 	// Every profile's services without a build pulled too, never listed.
-	if got, want := calls(root), "1: --missing-vars\n1: --check-names "+filepath.Join(root, image2.Path)+"\n1: --check-mounts\n1: --check-start\n1: -- config --format json\n1: -- pull\n1: -- --profile * pull --ignore-buildable\n1: -- config --format json\n1: -- --profile * config --format json\n1: --check-start images\ncurrent: --mnt-owners\ncurrent: deploy\n"; got != want {
+	if got, want := calls(root), "1: --missing-vars\n1: --check-names "+filepath.Join(root, image2.Path)+"\n1: --check-mounts\n1: --check-start\n1: -- config --format json\n1: -- pull --quiet\n1: -- --profile * pull --quiet --ignore-buildable\n1: -- config --format json\n1: -- --profile * config --format json\n1: --check-start images\ncurrent: --mnt-owners\ncurrent: deploy\n"; got != want {
 		t.Errorf("image calls:\n%s\nwant:\n%s", got, want)
 	}
 	// A profile's image that fails to pull fails the release before it
@@ -1817,7 +1817,7 @@ mkdir -p "$FAKE_ROOT/images"
 case "$*" in
   "--stdin-guard") exec cat ;;
   "-- config --format json"|"-- --profile * config --format json") printf '{"name":"app","services":{"app":{"image":"registry/app:%s"},"db":{"image":"mariadb:11"}}}' "$TAG" ;;
-  "-- pull") echo "$IMG" >"$FAKE_ROOT/images/registry_app:$TAG"; echo "$IMG" >"$FAKE_ROOT/images/mariadb:11" ;;
+  "-- pull --quiet") echo "$IMG" >"$FAKE_ROOT/images/registry_app:$TAG"; echo "$IMG" >"$FAKE_ROOT/images/mariadb:11" ;;
 esac
 exit 0
 `)
@@ -2087,7 +2087,7 @@ if [ "$1" = --release-settings ]; then printf 'root=%s\nimages=%s\nkeep=5\nmax_k
 mkdir -p "$FAKE_ROOT/images"
 case "$*" in
   "-- config --format json"|"-- --profile * config --format json") printf '{"name":"app-prod","services":{"db":{"image":"%s","labels":{"devopsy.data":"true","devopsy.data.version":"%s"}}}}' "$DB" "${DB#*:}" ;;
-  "-- --profile * pull --ignore-buildable") echo "$IMG" >"$FAKE_ROOT/images/$DB" ;;
+  "-- --profile * pull --quiet --ignore-buildable") echo "$IMG" >"$FAKE_ROOT/images/$DB" ;;
 esac
 exit 0
 `)
@@ -2165,7 +2165,7 @@ if [ "$1" = --release-settings ]; then printf 'root=%s\nimages=%s\nkeep=5\nmax_k
 mkdir -p "$FAKE_ROOT/images"
 case "$*" in
   "-- config --format json"|"-- --profile * config --format json") printf '{"name":"app-dev","services":{"db":{"image":"mariadb:11.8","labels":{"devopsy.data":"true","devopsy.data.version":"any"}}}}' ;;
-  "-- --profile * pull --ignore-buildable") echo P1 >"$FAKE_ROOT/images/mariadb:11.8" ;;
+  "-- --profile * pull --quiet --ignore-buildable") echo P1 >"$FAKE_ROOT/images/mariadb:11.8" ;;
   deploy) echo "deploy from=${DEVOPSY_SYNC_FROM_TARGET:-} images=${`+images.SyncImagesEnv+`:-} reset=${`+SyncResetEnv+`:-}" >>"$FAKE_ROOT/calls" ;;
 esac
 exit 0
@@ -2206,7 +2206,7 @@ if [ "$1" = --release-settings ]; then printf 'root=%s\nimages=%s\nkeep=5\nmax_k
 mkdir -p "$FAKE_ROOT/images"
 case "$*" in
   "-- config --format json"|"-- --profile * config --format json") printf '%s' '`+cfgJSON("postgres:15", "postgres:16", "x@sha256:abc")+`' ;;
-  "-- pull") echo "A$IMG" >"$FAKE_ROOT/images/postgres:15"; echo "B$IMG" >"$FAKE_ROOT/images/postgres:16"; echo "D$IMG" >"$FAKE_ROOT/images/x@sha256:abc" ;;
+  "-- pull --quiet") echo "A$IMG" >"$FAKE_ROOT/images/postgres:15"; echo "B$IMG" >"$FAKE_ROOT/images/postgres:16"; echo "D$IMG" >"$FAKE_ROOT/images/x@sha256:abc" ;;
 esac
 exit 0
 `)
@@ -2259,7 +2259,7 @@ id=$(pwd -P); id=${id%/code}; id=${id##*/}
 mkdir -p "$FAKE_ROOT/images"
 case "$*" in
   "-- config --format json"|"-- --profile * config --format json") printf '%s' '`+cfgJSON("app-prod-app", "mariadb:11")+`' ;;
-  "-- --profile * pull --ignore-buildable") echo "$id" >"$FAKE_ROOT/images/mariadb:11" ;;
+  "-- --profile * pull --quiet --ignore-buildable") echo "$id" >"$FAKE_ROOT/images/mariadb:11" ;;
   "-- build --pull")
     if [ -n "${FAKE_HANG:-}" ]; then touch "$FAKE_ROOT/building"; sleep 30; exit 1; fi
     if [ -n "${FAKE_DROP:-}" ]; then
@@ -3418,7 +3418,7 @@ case "$*" in
     # Release 1's database at 11.8, the others' at 12.1.
     v=12.1; [ "$id" != 1 ] || v=11.8
     printf '{"name":"app-prod","services":{"app":{"build":{"context":"."}},"db":{"image":"mariadb:11.8","labels":{"devopsy.data":"true","devopsy.data.version":"%s"}}}}' "$v" ;;
-  "-- --profile * pull --ignore-buildable")
+  "-- --profile * pull --quiet --ignore-buildable")
     # devopsy merges the release's own compose file, unless told not to.
     if [ -z "${DEVOPSY_INTERNAL_NO_RELEASE_COMPOSE:-}" ] && [ -z "${DEVOPSY_INTERNAL_FETCH_COMPOSE:-}" ] && [ -n "${GONE:-}" ] && grep -q "image: \"mariadb@$GONE\"" ../devopsy-compose.yaml 2>/dev/null; then
       echo "pulling mariadb@$GONE: manifest unknown" >&2
@@ -3618,7 +3618,7 @@ case "$*" in
   "-- config --format json"|"-- --profile * config --format json")
     if [ -n "${FAKE_SLOW_LIST:-}" ] && [ "$id" = 2 ] && [ ! -e "$FAKE_ROOT/listing" ]; then : >"$FAKE_ROOT/listing"; sleep 2; fi
     printf '%s' '`+cfgJSON("app-prod-app", "mariadb:11")+`' ;;
-  "-- --profile * pull --ignore-buildable") echo "$id" >>"$FAKE_ROOT/fetched"; echo "$id" >"$FAKE_ROOT/images/mariadb:11" ;;
+  "-- --profile * pull --quiet --ignore-buildable") echo "$id" >>"$FAKE_ROOT/fetched"; echo "$id" >"$FAKE_ROOT/images/mariadb:11" ;;
   "-- build --pull") echo "$id" >>"$FAKE_ROOT/fetched"; `+fakeFetchTag+`echo "$id" >"$FAKE_ROOT/images/${t:-app-prod-app}" ;;
 esac
 exit 0
@@ -3767,7 +3767,7 @@ echo "$id: $*" >> "$FAKE_ROOT/calls"
 mkdir -p "$FAKE_ROOT/images"
 case "$*" in
   "-- config --format json"|"-- --profile * config --format json") printf '{"name":"app-prod","services":{"app":{"build":{"context":"."},"image":"registry/app:prod"}}}' ;;
-  "-- pull") echo "pulled-$id" >"$FAKE_ROOT/images/registry_app:prod" ;;
+  "-- pull --quiet") echo "pulled-$id" >"$FAKE_ROOT/images/registry_app:prod" ;;
   "-- build --pull") `+fakeFetchTag+`echo "built-$id" >"$FAKE_ROOT/images/${t:-registry_app:prod}" ;;
 esac
 exit 0
@@ -3852,7 +3852,7 @@ exit 0
 	if out, err := run(root, image, "", true); err != nil || !strings.Contains(out, "building it again") {
 		t.Fatalf("rollback to a build-mode release whose image is gone, from an image-mode checkout (%v):\n%s", err, out)
 	}
-	if got := calls(root); !strings.Contains(got, "1: -- build --pull\n") || strings.Contains(got, "1: -- pull\n") {
+	if got := calls(root); !strings.Contains(got, "1: -- build --pull\n") || strings.Contains(got, "1: -- pull --quiet\n") {
 		t.Errorf("the gone image's fetch, want build mode's:\n%s", got)
 	}
 	if got := releaseRuns(root, filepath.Join(root, "app", "prod", "releases", "1"), "app", "registry/app:prod"); got != "built-1" {
@@ -3974,28 +3974,8 @@ func TestShellHostChecksTheDeployUserButRoots(t *testing.T) {
 	}
 }
 
-// with_tty types nothing into its terminal: script's stdin never ends, so
-// script never types an EOF there, which the first command to make the
-// terminal raw (sudo's use_pty for a project user, compose run or exec)
-// would read as a NUL and echo as ^@. The command's stdin stays the
-// terminal (compose exec attaches a tty from no other), and the fifo is
-// gone once script has it. The read's bound only says nothing came.
-func TestWithTTYTypesNothing(t *testing.T) {
-	t.Parallel()
-	if out, err := exec.Command("script", "--version").Output(); err != nil || !strings.Contains(string(out), "util-linux") {
-		t.Skip("needs util-linux's script")
-	}
-	base := t.TempDir()
-	cmd := exec.Command("sh", "-c", withTTY+`with_tty '[ -t 0 ] && echo stdin a terminal; ls -A "$base"; timeout --foreground 0.5 cat >/dev/null; echo "read $?"'`)
-	cmd.Env = []string{"PATH=/usr/bin:/bin", "base=" + base, TTYEnv + "=80 24"}
-	out, err := cmd.CombinedOutput()
-	if got := strings.ReplaceAll(string(out), "\r", ""); err != nil || got != "stdin a terminal\nread 124\n" {
-		t.Errorf("with_tty's command (%v), want its stdin a terminal nothing was typed into, no fifo left:\n%q", err, got)
-	}
-}
-
-// prelude removes what a script cut off left in $base, its watcher's file
-// and with_tty's fifo, once that script is gone, and keeps a live one's.
+// prelude removes what a script cut off left in $base, its watcher's file,
+// once that script is gone, and keeps a live one's.
 func TestPreludeSweepsGoneScriptsFiles(t *testing.T) {
 	t.Parallel()
 	bin := t.TempDir()
@@ -4016,8 +3996,8 @@ exit 0
 		t.Fatal(err)
 	}
 	dead, live := strconv.Itoa(gone.Process.Pid), strconv.Itoa(os.Getpid())
-	left := []string{".devopsy-watch." + dead + ".off", ".devopsy-tty." + dead}
-	kept := []string{".devopsy-watch." + live, ".devopsy-tty." + live}
+	left := []string{".devopsy-watch." + dead + ".off"}
+	kept := []string{".devopsy-watch." + live}
 	for _, f := range append(slices.Clone(left), kept...) {
 		write(t, filepath.Join(base, f), "")
 	}
@@ -4111,7 +4091,7 @@ id=$(pwd -P); id=${id%/code}; id=${id##*/}
 mkdir -p "$FAKE_ROOT/images"
 case "$*" in
   "-- config --format json"|"-- --profile * config --format json") printf '%s' '` + cfgJSON("app-prod-app", "mariadb:11", "x@sha256:abc") + `' ;;
-  "-- --profile * pull --ignore-buildable" | "-- pull")
+  "-- --profile * pull --quiet --ignore-buildable" | "-- pull --quiet")
     echo "$id" > "$FAKE_ROOT/images/mariadb:11"; echo x > "$FAKE_ROOT/images/x@sha256:abc" ;;
   "-- build --pull")
     ` + fakeFetchTag + `echo "$id" >"$FAKE_ROOT/images/${t:-app-prod-app}" ;;
