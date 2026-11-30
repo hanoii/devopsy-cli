@@ -178,8 +178,12 @@ its images](images.md#data-and-its-images); `--accept-image <service>`
 runs it anyway). Restore the snapshot whole in that case.
 
 `shared/.env` comes back only with `--with-env`; without it, devopsy
-names the keys that differ. The prompt asks for the environment's full
-name (`--yes` in CI).
+names the keys that differ, since data made under the snapshot's values
+(a database's password, from another server) may not work with these.
+Before the prompt, which asks for the environment's full name (`--yes`
+in CI), devopsy says that difference and whether the data may not fit,
+read against the current release, while `--with-env` can still be
+added. With `--yes` both come before anything stops.
 
 A restore completes once its run step has gone through. A restore cut
 after its first write keeps down what it stopped. When its run step

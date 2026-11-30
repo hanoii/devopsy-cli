@@ -71,7 +71,8 @@
 - The mark and the record of what it stopped go, the record whole, only once the run step went through (`restored`): cleared by the data step, a shell killed before the run step would leave the set down unmarked.
 - A run step that fails takes down what it started (`firstDown`) before current goes back, and the restart skips the marked environment (`RestoreFixes`, naming `--no-code`): the failed step's services must not run on the restored data.
 - A full restore never marks the release it leaves as rolled back: a rollback after it goes back there.
-- `--with-env` brings `shared/.env` and `inherit.env` back; without it the keys that differ are said.
+- `--with-env` brings `shared/.env` and `inherit.env` back; without it the keys that differ are said (`envDiffers`), before anything stops.
+- At a terminal (no `--yes`), a look before the question (`RestoreLookScript`, `--snapshot-step restore-look`) says the difference and the space against the current release's labels, changing and refusing nothing, and the restore then says neither again (`RestoreLookedEnv`): the restored code is not made before the question, and the tars are read twice, accepted.
 
 ## `--no-code`
 

@@ -4072,6 +4072,37 @@ func TestRestoreQuestionOffersSnapshotAsAHint(t *testing.T) {
 	}
 }
 
+// What decides whether a restore will work is said before its question, while --with-env
+// can still be added: the snapshot's shared/.env differing (a snapshot from another server,
+// whose data takes another password), and the data not fitting. Its hint is the same restore
+// with --with-env. With --yes it is said before anything stops, and once.
+func TestRestoreSaysItsRisksBeforeItsQuestion(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	base := filepath.Join(s.root, "shop", "prod")
+	write(t, filepath.Join(base, "shared", ".env"), "DB_PASSWORD=old\n", 0o600)
+	out, code := s.run(nil, "@prod", "--snapshot")
+	m := snapshotID.FindStringSubmatch(out)
+	if code != 0 || m == nil {
+		t.Fatalf("take (%d):\n%s", code, out)
+	}
+	write(t, filepath.Join(base, "shared", ".env"), "DB_PASSWORD=new\n", 0o600)
+	const differs = "devopsy: warning: the snapshot's shared/.env differs from the environment's in DB_PASSWORD: kept as it is\n"
+	out, code = s.run(nil, "@prod", "--snapshots", "restore", m[1])
+	if i := strings.Index(out, differs); code == 0 || i < 0 || i > strings.Index(out, "nothing restored: no terminal to confirm it on") || !strings.Contains(out, "$ devopsy @prod --snapshots restore "+m[1]+" --with-env\n") {
+		t.Errorf("the question, without the difference before it (%d):\n%s", code, out)
+	}
+	// Asked with --with-env, nothing differs that stays.
+	if out, _ := s.run(nil, "@prod", "--snapshots", "restore", m[1], "--with-env"); strings.Contains(out, "differs") {
+		t.Errorf("the question with --with-env names a difference:\n%s", out)
+	}
+	out, code = s.run(nil, "@prod", "--snapshots", "restore", m[1], "--yes")
+	if i := strings.Index(out, differs); code != 0 || i < 0 || i > strings.Index(out, "restoring mnt/") || strings.Count(out, differs) != 1 {
+		t.Errorf("--yes, the difference not said once before the data goes (%d):\n%s", code, out)
+	}
+}
+
 // A full restore makes a volume it restores that Docker lacks, one with options among them,
 // with the restored release's compose, before anything stops: the release it replaces may
 // lack the volume's service, or give it other options (the restored code added it, its volume

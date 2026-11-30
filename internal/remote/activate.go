@@ -42,6 +42,9 @@ type RestoreOptions struct {
 const (
 	RestoreEnvEnv = "DEVOPSY_INTERNAL_RESTORE_ENV"
 	RestoreByEnv  = "DEVOPSY_INTERNAL_RESTORE_BY"
+	// RestoreLookedEnv says the look before a restore's question (RestoreLookScript) said
+	// what it says, which the restore then leaves unsaid.
+	RestoreLookedEnv = "DEVOPSY_INTERNAL_RESTORE_LOOKED"
 )
 
 // RestoreScript restores t's snapshot r.Snapshot whole: a new release,

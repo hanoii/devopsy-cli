@@ -327,6 +327,15 @@ func runSnapshotStep(cwd string, args []string) int {
 			return failErr(err)
 		}
 		return 0
+	case "restore-look":
+		look := map[string]bool{}
+		for _, a := range args[min(len(args), 2):] {
+			look[a] = true
+		}
+		if len(args) < 2 || len(look) != len(args)-2 || len(look) > 0 && !look["with-env"] && !look["no-code"] || len(look) == 2 && !(look["with-env"] && look["no-code"]) {
+			return usage(nil, cli.WordsError(remote.SnapshotStepFlag, args, "restore-look", "<snapshot>", "[with-env]", "[no-code]"))
+		}
+		return restoreLook(cwd, p, args[1], look["with-env"], look["no-code"])
 	case "check-tars":
 		if len(args) != 2 {
 			return usage(nil, cli.WordsError(remote.SnapshotStepFlag, args, "check-tars", "<snapshot>"))
@@ -2090,11 +2099,32 @@ func snapshotCheckTars(cwd string, p snapshotPaths, snap string, restore bool) (
 			return err
 		}
 	}
+	sizes, err := tarSizes(ctx, cwd, snap, m, "-check", services)
+	if err != nil {
+		return err
+	}
+	// An import checks the tars alone: its images come at its restore,
+	// pulled as its own listing names them (cut to the current release's
+	// services and repositories at the import), and its space too, which
+	// the look before a restore's question said already.
+	if !restore || os.Getenv(remote.RestoreLookedEnv) != "" {
+		return nil
+	}
+	// Its images are a release's: a full restore's fetch pulls its pulled
+	// names as they are now and builds what is gone.
+	restoreSpace(ctx, cwd, filepath.Base(snap), projectDir, services, sizes)
+	return nil
+}
+
+// tarSizes reads each of snap's tars whole (in a container named for it with suffix), checks
+// that it carries its own entry or volume alone, of the kind m says, and, given services, that
+// no member is a link at their binds; and returns the size of each one's files.
+func tarSizes(ctx context.Context, cwd, snap string, m *manifest, suffix string, services []cli.SyncService) (map[snapshotTarFile]int64, error) {
 	sizes := map[snapshotTarFile]int64{}
 	for _, t := range snapshotTars(m) {
-		r, wait, err := unzstd(ctx, snap, t.file, snapshotContainer(cwd, "-"+filepath.Base(snap)+"-check"))
+		r, wait, err := unzstd(ctx, snap, t.file, snapshotContainer(cwd, "-"+filepath.Base(snap)+suffix))
 		if err != nil {
-			return err
+			return nil, err
 		}
 		es, err := tarEntriesIn(r)
 		_, _ = io.Copy(io.Discard, r)
@@ -2113,24 +2143,63 @@ func snapshotCheckTars(cwd string, p snapshotPaths, snap string, restore bool) (
 			// A take names members plainly; the extraction matches by that
 			// name alone (GNU tar takes ./storage/x only by ./storage).
 			err = errors.New("it names " + t.name + "'s members otherwise than " + t.name + "/...")
-		case t.volume == "":
+		case t.volume == "" && services != nil:
 			err = linkAtBind(es[0], services)
 		}
 		if err != nil {
-			return fmt.Errorf("snapshot %s's %s: %v: nothing restored", filepath.Base(snap), t.file, err)
+			return nil, fmt.Errorf("snapshot %s's %s: %v: nothing restored", filepath.Base(snap), t.file, err)
 		}
 		sizes[t] = es[0].size
 	}
-	// An import checks the tars alone: its images come at its restore,
-	// pulled as its own listing names them (cut to the current release's
-	// services and repositories at the import), and its space too.
-	if !restore {
-		return nil
+	return sizes, nil
+}
+
+// envDiffers warns when snap's shared/.env differs from the environment's, which a restore
+// without --with-env keeps: data made under the snapshot's values (a database's password)
+// may not work with these. Its hint is the same restore with --with-env.
+func envDiffers(cwd string, p snapshotPaths, snap string, noCode bool) {
+	keys, differs := envKeysDiffer(filepath.Join(snap, remote.SnapshotData, "shared.env"), filepath.Join(p.base, "shared", ".env"))
+	if !differs {
+		return
 	}
-	// Its images are a release's: a full restore's fetch pulls its pulled
-	// names as they are now and builds what is gone.
+	in := " in " + strings.Join(keys, ", ")
+	if len(keys) == 0 {
+		in = ""
+	}
+	// The same restore again, its env too (review: a --no-code
+	// restore's hint was a full one when copied).
+	again := "--snapshots restore " + filepath.Base(snap) + " --with-env"
+	if noCode {
+		again = "--snapshots restore " + filepath.Base(snap) + " --no-code --with-env"
+	}
+	report.Say(report.WarnLevel, "the snapshot's shared/.env differs from the environment's"+in+": kept as it is", []string{"data made under the snapshot's values (a database's password) may not work with these"},
+		offer(report.Hint, "--with-env brings it back too:", sessionHint(cwd).Releasing(again), "--with-env brings it back too, on this environment's restore"))
+}
+
+// restoreLook says, before a restore's question, what decides whether it will work: snap's
+// shared/.env differing (unless withEnv), and its data not fitting, measured against the code
+// at cwd (the current release's: the restored one is not made yet). It changes nothing and
+// fails on nothing: the restore checks everything again.
+func restoreLook(cwd string, p snapshotPaths, snap string, withEnv, noCode bool) int {
+	if !withEnv {
+		envDiffers(cwd, p, snap, noCode)
+	}
+	ctx, stop := interruptible()
+	defer stop()
+	m, err := readManifest(snap)
+	if err != nil || m.format != remote.SnapshotFormat || ensureUtilImage(ctx) != nil {
+		return 0
+	}
+	projectDir, services, err := cli.SyncServices(cwd, os.Environ())
+	if err != nil {
+		return 0
+	}
+	sizes, err := tarSizes(ctx, cwd, snap, m, "-look", nil)
+	if err != nil {
+		return 0
+	}
 	restoreSpace(ctx, cwd, filepath.Base(snap), projectDir, services, sizes)
-	return nil
+	return 0
 }
 
 // restoreSpace warns, before anything stops, when what a restore of the
@@ -2445,6 +2514,10 @@ func snapshotRestoreData(cwd string, p snapshotPaths, snap, rel string, noCode b
 	if err != nil {
 		return fail(err.Error())
 	}
+	// Before anything stops, unless the look before the question said it.
+	if os.Getenv(remote.RestoreEnvEnv) == "" && os.Getenv(remote.RestoreLookedEnv) == "" {
+		envDiffers(cwd, p, snap, noCode)
+	}
 	// What its snapshot of the data it replaces left stopped (release
 	// snapshots on, its pre-restore pass in this same session, named by
 	// remote.RestoreSnapshotEnv) stays down for its data step, never
@@ -2636,19 +2709,6 @@ func snapshotRestoreData(cwd string, p snapshotPaths, snap, rel string, noCode b
 				report.Info("shared/" + to + " restored from the snapshot")
 			}
 		}
-	} else if keys, differs := envKeysDiffer(filepath.Join(snap, remote.SnapshotData, "shared.env"), filepath.Join(p.base, "shared", ".env")); differs {
-		in := " in " + strings.Join(keys, ", ")
-		if len(keys) == 0 {
-			in = ""
-		}
-		// The same restore again, its env too (review: a --no-code
-		// restore's hint was a full one when copied).
-		again := "--snapshots restore " + id + " --with-env"
-		if noCode {
-			again = "--snapshots restore " + id + " --no-code --with-env"
-		}
-		report.Say(report.WarnLevel, "the snapshot's shared/.env differs from the environment's"+in+": kept as it is", nil,
-			offer(report.Hint, "--with-env brings it back too:", sessionHint(cwd).Releasing(again), "--with-env brings it back too, on this environment's restore"))
 	}
 	// It lands under the variables it leaves (its labels read with the
 	// snapshot's, --with-env, moved in place above): its history comes back
@@ -2921,6 +2981,7 @@ func runRestore(t *remote.Target, projectName string, args []string) int {
 	if code != 0 {
 		return code
 	}
+	looked := ""
 	what := "snapshot " + id + "'s data, code and the images that ran on them"
 	if noCode {
 		what = "snapshot " + id + "'s data and the images that ran on it, under its current release"
@@ -2929,6 +2990,11 @@ func runRestore(t *remote.Target, projectName string, args []string) int {
 		what += ", and its shared/.env"
 	}
 	if !yes {
+		// What decides whether it will work, said while --with-env can still be added; the
+		// restore then says it no more.
+		if code, err := remote.SSH(t, remote.RestoreLookScript(t, projectName, id, withEnv, noCode), bytes.NewReader(nil), io.Discard, false); err == nil && code == 0 {
+			looked = remote.RestoreLookedEnv + "=1; export " + remote.RestoreLookedEnv + "\n"
+		}
 		how := ", as a new release"
 		if noCode {
 			how = ""
@@ -2942,7 +3008,7 @@ func runRestore(t *remote.Target, projectName string, args []string) int {
 	log.Info(fmt.Sprintf("restoring @%s (%s:%s) from snapshot %s", targetRef(t), t.Host, t.Path, id))
 	opts := &remote.RestoreOptions{Snapshot: id, WithEnv: withEnv, By: remote.Whoami()}
 	if noCode {
-		code = liveSession(t, imagesAccept(accept)+remote.RestoreDataScript(t, projectName, opts), rlog, log, restoreWords(t, true))
+		code = liveSession(t, looked+imagesAccept(accept)+remote.RestoreDataScript(t, projectName, opts), rlog, log, restoreWords(t, true))
 		rlog.Line(report.Line(report.InfoLevel, fmt.Sprintf("restore exited %d", code)))
 		text := rlog.Text()
 		if m := restoringUnder.FindSubmatch(text); m != nil {
@@ -2952,7 +3018,7 @@ func runRestore(t *remote.Target, projectName string, args []string) int {
 		}
 		return code
 	}
-	code = liveSession(t, remote.RestoreScript(t, projectName, opts), rlog, log, restoreWords(t, false))
+	code = liveSession(t, looked+remote.RestoreScript(t, projectName, opts), rlog, log, restoreWords(t, false))
 	rlog.Line(report.Line(report.InfoLevel, fmt.Sprintf("restore exited %d", code)))
 	text := rlog.Text()
 	if m := restoringAs.FindSubmatch(text); m != nil {

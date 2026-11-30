@@ -204,6 +204,17 @@ cd "$base/current" 2>/dev/null || cd "$base"
 ` + devopsyCall(projectName, []string{SnapshotStepFlag, "list"}, true) + "\n"
 }
 
+// RestoreLookScript runs, before a restore's question, the look at what decides whether
+// restoring snapshot id will work (--snapshot-step restore-look), in t's current release:
+// nothing for an environment with none or a snapshot not there, which the restore refuses.
+func RestoreLookScript(t *Target, projectName, id string, withEnv, noCode bool) string {
+	args := []string{SnapshotStepFlag, "restore-look"}
+	return "set -eu\n" + basePrelude(t) + `snap="$snaps"/` + Quote(id) + `
+[ -d "$snap" ] || exit 0
+cd "$base/current" 2>/dev/null || exit 0
+` + devopsyCall(projectName, args, true) + ` "$snap"` + map[bool]string{true: " with-env"}[withEnv] + map[bool]string{true: " no-code"}[noCode] + "\n"
+}
+
 // SnapshotsRemoveScript removes t's snapshots ids, under the snapshot
 // lock (waited for, as is the server's image lock): each with its
 // bookmarks, the images only it held freed as a release's removal does.
