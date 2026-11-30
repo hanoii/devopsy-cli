@@ -20,6 +20,7 @@ import (
 
 	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/remote"
+	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/setup"
 	"github.com/hanoii/devopsy-cli/internal/testfile"
 )
@@ -428,6 +429,38 @@ func TestDeployUserIsTheRecordsElseTheBinarysOwner(t *testing.T) {
 		got, err := deployUserOf(h, binary)
 		if got != c.want || (err != nil) != (c.want == "") {
 			t.Errorf("%s: deploy user %q (%v), want %q", c.name, got, err, c.want)
+		}
+	}
+}
+
+// The door runs only as the deploy user its client asks sudo for (deployUserOf): with a binary
+// root owns (one copied in as root) and a record naming the deploy user, the door runs with both
+// its uids the recorded user's, and refuses its binary's owner and a caller holding only one of
+// them, offering the request again as the recorded user.
+func TestDoorRunsAsTheRecordedDeployUser(t *testing.T) {
+	t.Parallel()
+	// A binary root owns: one of the system's.
+	binary := "/bin/sh"
+	if _, uid, ok := binaryOwnerOf(binary); !ok || uid != 0 {
+		t.Skipf("%s is not root's here", binary)
+	}
+	root := t.TempDir()
+	write(t, filepath.Join(root, "etc/passwd"), "root:x:0:0::/root:/bin/sh\n"+
+		"app:x:61000:61000::/home/app:/bin/sh\nops:x:61001:61001::/home/ops:/bin/sh\n", 0o644)
+	write(t, filepath.Join(root, setup.DeployUserFile), "app\n", 0o644)
+	h := setupHost{root: root}
+	if err := doorAsOwner(h, binary, 61000, 61000, []string{"uids"}); err != nil {
+		t.Errorf("the recorded deploy user refused: %v", err)
+	}
+	for _, ids := range [][2]int{{0, 0}, {61001, 61001}, {61001, 61000}, {61000, 61001}} {
+		err := doorAsOwner(h, binary, ids[0], ids[1], []string{"uids"})
+		var f *report.Failure
+		if !errors.As(err, &f) {
+			t.Errorf("uid %d, euid %d: %v, want a refusal", ids[0], ids[1], err)
+			continue
+		}
+		if len(f.Remedies) != 1 || len(f.Remedies[0].Cmds) != 1 || !strings.HasPrefix(f.Remedies[0].Cmds[0], "sudo -u app -g "+remote.DoorRunGroup+" ") {
+			t.Errorf("uid %d, euid %d: the request offered again: %+v", ids[0], ids[1], f.Remedies)
 		}
 	}
 }

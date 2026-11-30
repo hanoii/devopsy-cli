@@ -56,30 +56,30 @@ func doorEnvironment() (home string, asked remote.Session, err error) {
 	return u.HomeDir, asked, nil
 }
 
-// doorAsOwner refuses a door whose real or effective uid is not the uid that owns its binary,
-// self: the deploy user (deployUser), whose config and space the door obeys. sudo's rule runs
-// it as that user (-u), and a sudo that reads the rule's group as enough alone (sudo-rs, for
+// doorAsOwner refuses a door whose real (uid) or effective (euid) uid is not the deploy user's
+// on h, the one the door's client asks sudo for (deployUserOf: the server's record, else who
+// owns self, the binary), whose config and space the door obeys. sudo's rule runs it as that user
+// (-u), and a sudo that reads the rule's group as enough alone (sudo-rs, for
 // `sudo -g devopsy-door`) runs it as its caller, under the door's group, on a config and a
 // HOME of the caller's.
 // The refusal offers the request asked again as the rule says, args its words.
-func doorAsOwner(self string, args []string) error {
-	_, owner, ok := binaryOwnerOf(self)
-	if !ok {
-		return errors.New("refused: the door runs as its binary's owner, which is not known (" + self + ")")
+func doorAsOwner(h setupHost, self string, uid, euid int, args []string) error {
+	name, err := deployUserOf(h, self)
+	if err != nil {
+		return fmt.Errorf("refused: the door runs as the deploy user, which is not known: %w", err)
 	}
-	uid, euid := os.Getuid(), os.Geteuid()
-	if uid == owner && euid == owner {
+	deploy := lookupLogin(h, name, 0)
+	if deploy == nil {
+		return fmt.Errorf("refused: the door runs as the deploy user, %s, whom this server does not know", name)
+	}
+	if want := strconv.Itoa(uid); deploy.Uid == want && strconv.Itoa(euid) == want {
 		return nil
 	}
-	name := strconv.Itoa(owner)
-	if u, err := user.LookupId(name); err == nil {
-		name = u.Username
-	}
-	words := []string{"sudo", "-u", name, "-g", remote.DoorRunGroup, remote.QuoteWord(self), doorFlag}
+	words := []string{"sudo", "-u", deploy.Username, "-g", remote.DoorRunGroup, remote.QuoteWord(self), doorFlag}
 	for _, a := range args {
 		words = append(words, remote.QuoteWord(a))
 	}
-	return &report.Failure{Msg: fmt.Sprintf("refused: the door runs as %s, who owns %s, never as uid %d", name, self, uid),
+	return &report.Failure{Msg: fmt.Sprintf("refused: the door runs as %s, the deploy user, never as uid %d", deploy.Username, uid),
 		Remedies: []report.Remedy{report.Fix("ask it as its sudo rule says:", strings.Join(words, " "))}}
 }
 
@@ -1110,7 +1110,7 @@ func doorKnown() door.Known {
 func runDoor(args []string) int {
 	// Before anything of the environment or a config is read: which user's config this is, is
 	// whose process this is.
-	if err := doorAsOwner(selfPath(), args); err != nil {
+	if err := doorAsOwner(deployUserHost(), selfPath(), os.Getuid(), os.Geteuid(), args); err != nil {
 		report.Fail(err)
 		return 2
 	}
