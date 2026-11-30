@@ -511,7 +511,7 @@ func (g *gcScope) find() gcPlan {
 		}
 		var f *report.Failure
 		if errors.As(err, &f) {
-			p.Unread = append(p.Unread, "the release snapshots of "+filepath.ToSlash(rel)+": "+f.Msg)
+			p.Unread = append(p.Unread, "the release snapshots of "+filepath.ToSlash(rel)+": "+report.OneLine(f))
 		}
 	}
 	for _, pd := range g.projects {

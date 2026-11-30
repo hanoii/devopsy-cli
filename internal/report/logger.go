@@ -1,7 +1,6 @@
 package report
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -103,6 +102,32 @@ func (l *Logger) Words(err error) string {
 	return wordsOf(err)
 }
 
+// failuresIn are the Failures in err's chain, the outer first, through every error it wraps.
+func failuresIn(err error) []*Failure {
+	var out []*Failure
+	var walk func(error)
+	walk = func(e error) {
+		for e != nil {
+			if f, ok := e.(*Failure); ok {
+				out = append(out, f)
+			}
+			switch u := e.(type) {
+			case interface{ Unwrap() []error }:
+				for _, x := range u.Unwrap() {
+					walk(x)
+				}
+				return
+			case interface{ Unwrap() error }:
+				e = u.Unwrap()
+			default:
+				return
+			}
+		}
+	}
+	walk(err)
+	return out
+}
+
 // wordsOf is err's text with "as said above" in place of the lines a Said in its chain said,
 // passed on already.
 func wordsOf(err error) string {
@@ -176,19 +201,30 @@ func (l *Logger) SayErr(lv Level, err error, more ...Remedy) {
 		return
 	}
 	msg := l.Words(err)
-	details := Details(err)
-	// A Failure's cause its message does not hold: its words after its details.
-	var f *Failure
-	if errors.As(err, &f) && f.Cause() != nil {
-		details = append(details[:len(details):len(details)], wordsOf(f.Cause()))
+	// Every Failure in the chain says its details and fixes, the outer first (a Wrapf of one keeps
+	// the inner one's), and the first cause a message does not hold is said as a detail, its text
+	// taken out of the message.
+	var details []string
+	var fixes []Remedy
+	var also []*Failure
+	caused := false
+	for _, f := range failuresIn(err) {
+		details = append(details, f.Details...)
+		fixes = append(fixes, f.Remedies...)
+		also = append(also, f.Also...)
+		if c := f.Cause(); c != nil && !caused {
+			msg = strings.Replace(msg, wordsOf(f), f.Msg, 1)
+			details = append(details, wordsOf(c))
+			caused = true
+		}
 	}
-	fixes := append(Remedies(err)[:len(Remedies(err)):len(Remedies(err))], more...)
+	fixes = append(fixes, more...)
 	// Said lines alone, with nothing else to say under them, are said once they are passed on.
-	if _, said := SaidIn(err); said && msg == asSaidAbove && len(details) == 0 && len(fixes) == 0 && len(Also(err)) == 0 {
+	if _, said := SaidIn(err); said && msg == asSaidAbove && len(details) == 0 && len(fixes) == 0 && len(also) == 0 {
 		return
 	}
 	l.Say(lv, msg, details, fixes...)
-	for _, f := range Also(err) {
+	for _, f := range also {
 		l.Say(lv, f.Msg, f.Details, f.Remedies...)
 	}
 }

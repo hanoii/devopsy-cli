@@ -1318,12 +1318,8 @@ func applySetup(h setupHost, a setupApply) int {
 			// The marker is there already; the system's restart flag goes now, by a root run
 			// that needs Docker up, and only now: raised before the restart, a restart that
 			// came would leave a reboot asked for nothing.
-			said := report.Wrapf(nil, "%w", err)
-			var cause *report.Failure
-			if errors.As(err, &cause) {
-				said.Remedies = cause.Remedies
-			}
-			said.Remedies = append(said.Remedies, report.Hint("what Docker said, as root:", "journalctl -u docker.service"))
+			// The cause's own fixes are said with it (report.SayErr), this hint after them.
+			said := report.Wrapf([]report.Remedy{report.Hint("what Docker said, as root:", "journalctl -u docker.service")}, "%w", err)
 			var marked bytes.Buffer
 			failures++
 			switch err := rootSetupRun(h, f.Root, nil, "", "", "", false, false, "mark", before, "", rd.flags, &marked); {

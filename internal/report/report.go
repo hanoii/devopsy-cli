@@ -302,7 +302,14 @@ type Failure struct {
 	worded bool
 }
 
-func (e *Failure) Error() string { return e.Msg }
+// Error is its message, then its cause's text when the message does not hold it (Cause): any
+// text of a Failure keeps why.
+func (e *Failure) Error() string {
+	if c := e.Cause(); c != nil {
+		return e.Msg + ": " + c.Error()
+	}
+	return e.Msg
+}
 
 func (e *Failure) Unwrap() error { return e.Err }
 
@@ -315,11 +322,12 @@ func (e *Failure) Cause() error {
 	return e.Err
 }
 
-// Wrapf is a Failure whose message format makes of args, as fmt.Errorf does, around the error
-// its %w names, its cause, with remedies: the words of a wrapper that needs its own fixes.
+// Wrapf is a Failure whose message format makes of args, as fmt.Errorf does, around the errors
+// its %w name, its causes, with remedies: the words of a wrapper that needs its own fixes. Its
+// Err is fmt.Errorf's error itself, so every %w stays in its chain.
 func Wrapf(remedies []Remedy, format string, args ...any) *Failure {
 	e := fmt.Errorf(format, args...)
-	return &Failure{Msg: e.Error(), Err: errors.Unwrap(e), Remedies: remedies, worded: true}
+	return &Failure{Msg: e.Error(), Err: e, Remedies: remedies, worded: true}
 }
 
 // Said is an error whose words devopsy said already as its own lines (Lines: a door's refusal,
