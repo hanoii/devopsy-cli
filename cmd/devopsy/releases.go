@@ -27,7 +27,7 @@ import (
 // and every word is resolved before anything is asked or removed: one that
 // names nothing, or the current release, refuses them all. Asks [y/N] at a
 // terminal unless --yes; without one, --yes is required.
-func runReleases(t *remote.Target, projectName string, args []string, color bool) int {
+func runReleases(t *remote.Target, projectName string, args []string) int {
 	yes := false
 	var borders bordersArg
 	var words []string

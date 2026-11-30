@@ -1638,7 +1638,7 @@ func startStops(cwd string, names []string) error {
 
 // runSnapshots implements devopsy @<target> --snapshots [remove
 // <id>... [--yes]]: the snapshots there, or some removed.
-func runSnapshots(t *remote.Target, projectName string, args []string, color bool) int {
+func runSnapshots(t *remote.Target, projectName string, args []string) int {
 	yes := false
 	var borders bordersArg
 	var words []string
@@ -1836,7 +1836,7 @@ var takingSnapshot = regexp.MustCompile(regexp.QuoteMeta(report.Prefix) + `takin
 // runSnapshot implements devopsy @<target> --snapshot: the take's one
 // session (remote.SnapshotScript), watched as an activation is
 // (liveSession), its log appended to the current release's.
-func runSnapshot(t *remote.Target, projectName string, args []string, color bool) int {
+func runSnapshot(t *remote.Target, projectName string, args []string) int {
 	if len(args) > 0 {
 		var hint []report.Remedy
 		// A word of --snapshots' (restore, remove, export, import): said in words, since its

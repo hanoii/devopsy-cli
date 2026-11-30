@@ -157,19 +157,19 @@ func run() int {
 			}
 			return 0
 		case "--upgrade":
-			return runUpgrade(args[1:], color)
+			return runUpgrade(args[1:])
 		case upgradeCheck:
 			return runUpgradeCheck()
 		case builderIdleFlag:
 			return runBuilderIdle(args[1:])
 		case "--completion":
-			return runCompletion(args[1:], color)
+			return runCompletion(args[1:])
 		case "--ai-skill":
-			return runAISkill(args[1:], color)
+			return runAISkill(args[1:])
 		case "--probe":
-			return runProbe(args[1:], color)
+			return runProbe(args[1:])
 		case "--ssh-keys-generate":
-			return runSSHKeysGenerate(nil, args[1:], color)
+			return runSSHKeysGenerate(nil, args[1:])
 		case howto.Flag:
 			return runHowto(args[1:], os.Stdout)
 		case "--release-settings":
@@ -201,7 +201,7 @@ func run() int {
 		case "--server-info":
 			return runServerInfo(nil, args[1:])
 		case imagesFlag:
-			return runImages(args[1:], color)
+			return runImages(args[1:])
 		case remote.WatchSessionFlag:
 			return runWatchSession(args[1:])
 		case remote.StdinGuardFlag:
@@ -244,16 +244,16 @@ func run() int {
 		return failErr(err)
 	}
 	if args[0] == "--debug" {
-		return runDebug(cwd, args[1:], color)
+		return runDebug(cwd, args[1:])
 	}
 	if args[0] == "--environments" {
-		return runEnvironments(cwd, args[1:], color)
+		return runEnvironments(cwd, args[1:])
 	}
 	if args[0] == "--init" {
-		return runInit(cwd, args[1:], color)
+		return runInit(cwd, args[1:])
 	}
 	if args[0] == cli.PrepareReleaseFlag {
-		return runPrepareRelease(cwd, args[1:], color)
+		return runPrepareRelease(cwd, args[1:])
 	}
 	if args[0] == cli.CheckNamesFlag {
 		if len(args) != 2 {
@@ -281,15 +281,15 @@ func run() int {
 	case cli.MntOwnersFlag:
 		return runMntOwners(cwd, args[1:])
 	case cli.SyncPushFlag:
-		return runSyncPush(cwd, args[1:], color)
+		return runSyncPush(cwd, args[1:])
 	case cli.SyncExecFlag:
-		return runSyncExec(args[1:], color)
+		return runSyncExec(args[1:])
 	case cli.SyncServicesFlag:
-		return runSyncServices(cwd, args[1:], color)
+		return runSyncServices(cwd, args[1:])
 	case cli.DestroyDataFlag:
-		return runDestroyData(cwd, args[1:], color)
+		return runDestroyData(cwd, args[1:])
 	case cli.ReleaseStepsFlag:
-		return runReleaseSteps(cwd, args[1:], color)
+		return runReleaseSteps(cwd, args[1:])
 	case cli.ReleaseInheritFlag:
 		return runReleaseInherit(cwd, args[1:])
 	case remote.SnapshotStepFlag:
@@ -297,25 +297,25 @@ func run() int {
 	case remote.StatusFactsFlag:
 		return runStatusFacts(cwd, args[1:])
 	}
-	updateNotice(color)
+	updateNotice()
 	if strings.HasPrefix(args[0], "@") {
-		return runRemote(cwd, args, color, verboseLevel)
+		return runRemote(cwd, args, verboseLevel)
 	}
 
 	if args[0] == "--status" {
-		return runStatus(cwd, args[1:], color)
+		return runStatus(cwd, args[1:])
 	}
 	switch args[0] {
 	case "--release":
-		return runLocalRelease(cwd, args[1:], color)
+		return runLocalRelease(cwd, args[1:])
 	case "--destroy":
-		return runLocalDestroy(cwd, args[1:], color)
+		return runLocalDestroy(cwd, args[1:])
 	case "--reload":
-		return runLocalReload(cwd, args[1:], color)
+		return runLocalReload(cwd, args[1:])
 	case cli.ExportFlag:
-		return runExport(cwd, args[1:], color)
+		return runExport(cwd, args[1:])
 	case cli.ImportFlag:
-		return runImport(cwd, args[1:], color)
+		return runImport(cwd, args[1:])
 	}
 
 	// devopsy's flags for servers, used without a target. One that needs only a server

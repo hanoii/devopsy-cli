@@ -23,7 +23,7 @@ import (
 // --missing-vars, the images as build mode would get them on a server
 // (a local image-mode project has no image of its own in a registry), then
 // run. Nothing to switch or go back to: a failure stops there.
-func runLocalRelease(cwd string, args []string, color bool) int {
+func runLocalRelease(cwd string, args []string) int {
 	if len(args) > 0 {
 		return usage(nil, cli.UsageError{Flag: "--release " + vocab.NoTarget, Word: args[0], Remedies: []report.Remedy{report.Fix("", "devopsy --release"), report.Fix("a target's, its address before --release")}})
 	}
@@ -109,7 +109,7 @@ func runInPlace(root, phase string, a []string) int {
 // there is one, then what runDestroyData takes down. Nothing else: on a
 // server devopsy then removes the environment's directory, which without
 // a target is the checkout.
-func runLocalDestroy(cwd string, args []string, color bool) int {
+func runLocalDestroy(cwd string, args []string) int {
 	yes := false
 	for _, a := range args {
 		switch a {
@@ -151,7 +151,7 @@ func runLocalDestroy(cwd string, args []string, color bool) int {
 			return failErr(err)
 		}
 	}
-	return destroyData(root, step, color)
+	return destroyData(root, step)
 }
 
 // destroyStep is what --destroy runs first in projectDir: in a release
@@ -177,7 +177,7 @@ func destroyStep(projectDir string) ([]string, error) {
 
 // runDestroyData is the hidden DestroyDataFlag, run by DestroyScript in a
 // server's release: destroyData with the release's own destroy step.
-func runDestroyData(cwd string, args []string, color bool) int {
+func runDestroyData(cwd string, args []string) int {
 	if len(args) > 0 {
 		return usage(nil, cli.UsageError{Flag: cli.DestroyDataFlag, Word: args[0], Usage: cli.DestroyDataFlag})
 	}
@@ -190,7 +190,7 @@ func runDestroyData(cwd string, args []string, color bool) int {
 		report.Fail(fmt.Errorf("the release's destroy step: %w", err))
 		return 1
 	}
-	return destroyData(filepath.Dir(projectDir), step, color)
+	return destroyData(filepath.Dir(projectDir), step)
 }
 
 // runReleaseInherit is the hidden ReleaseInheritFlag, run by
@@ -234,7 +234,7 @@ func reloadArgs(step string) []string {
 // restored release's rollback:, a restart's the previous release's
 // rollback: run step, else its release: one, a sync's its release:
 // one. Before and after are the remote ones. The first failure ends it, with its code.
-func runReleaseSteps(cwd string, args []string, color bool) int {
+func runReleaseSteps(cwd string, args []string) int {
 	const stepsUsage = cli.ReleaseStepsFlag + " rollback|restart|release|reload before|prepare|run|after [<release>]"
 	switch {
 	case len(args) < 2:
@@ -307,7 +307,7 @@ func runReleaseSteps(cwd string, args []string, color bool) int {
 // the volumes and the images built without an image: name (--rmi local),
 // every profile's; then mnt emptied as root in UtilImage, since container
 // users own its files. A failed step changes nothing.
-func destroyData(cwd string, step []string, color bool) int {
+func destroyData(cwd string, step []string) int {
 	projectDir, err := cli.FindProjectDir(cwd)
 	if err != nil {
 		return failErr(err)

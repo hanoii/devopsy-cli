@@ -16,7 +16,7 @@ import (
 // runEnvironments implements `devopsy --environments`: the project's
 // environments on every server its variables name (remote.Servers), as
 // addresses. On one server: devopsy @<server> --environments.
-func runEnvironments(cwd string, args []string, color bool) int {
+func runEnvironments(cwd string, args []string) int {
 	if len(args) > 0 {
 		return usage(nil, cli.UsageError{Flag: "--environments", Word: args[0]})
 	}
@@ -44,12 +44,12 @@ func runEnvironments(cwd string, args []string, color bool) int {
 	if len(servers) == 0 {
 		return failErr(&report.Failure{Msg: "--environments: no server", Remedies: []report.Remedy{report.Fix("name it before --environments " + report.Example("@vm1:")), report.Fix("set " + remote.ServerVar + ", DEVOPSY_SERVER_<ENVIRONMENT> for one environment, or DEVOPSY_SERVER_<INSTANCE>__<ENVIRONMENT> for one instance's")}})
 	}
-	return listEnvironments(project, servers, color)
+	return listEnvironments(project, servers)
 }
 
 // listEnvironments prints project's environments on each server, as
 // addresses.
-func listEnvironments(project *remote.Project, servers []string, color bool) int {
+func listEnvironments(project *remote.Project, servers []string) int {
 	code := 0
 	for _, server := range servers {
 		if err := cmp.Or(remote.ServerError(server), remote.PortError(server)); err != nil {

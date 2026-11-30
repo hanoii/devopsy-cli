@@ -30,7 +30,7 @@ import (
 // from lookup (the caller's environment, plus the project's .env for project
 // targets), a prompt (hidden unless --show), or stdin. --show can go anywhere
 // after --vars, as --help can (cli.HelpAsked): names never start with "-".
-func runVars(t *remote.Target, flag string, args []string, lookup func(string) (string, bool), color bool) int {
+func runVars(t *remote.Target, flag string, args []string, lookup func(string) (string, bool)) int {
 	show := false
 	var words []string
 	for _, a := range args {
@@ -188,14 +188,14 @@ func runVars(t *remote.Target, flag string, args []string, lookup func(string) (
 			}
 			lines.WriteString(cli.DotenvLine(k, v) + "\n")
 		}
-		return editVars(t, level, remote.VarsSetScript(t, level, args), lines.String(), "set", args, empty, color)
+		return editVars(t, level, remote.VarsSetScript(t, level, args), lines.String(), "set", args, empty)
 
 	case "unset":
 		if len(args) == 0 {
 			return usage(t, cli.UsageError{Flag: flag + " unset", Needs: "KEY..."})
 		}
 		args = unique(args)
-		return editVars(t, level, remote.VarsUnsetScript(t, level, args), strings.Join(args, "\n")+"\n", "unset", args, nil, color)
+		return editVars(t, level, remote.VarsUnsetScript(t, level, args), strings.Join(args, "\n")+"\n", "unset", args, nil)
 	}
 	return usage(t, cli.UsageError{Flag: flag, Word: action})
 }
@@ -243,7 +243,7 @@ func varValue(k string, only, show bool, lookup func(string) (string, bool)) (st
 
 // editVars runs a --vars edit of keys and says what it did and what applies it; empty are
 // the keys a set gives an empty value.
-func editVars(t *remote.Target, level *remote.Level, script, stdin, verb string, keys, empty []string, color bool) int {
+func editVars(t *remote.Target, level *remote.Level, script, stdin, verb string, keys, empty []string) int {
 	var out bytes.Buffer
 	// Gated: the values go once the server holds the release lock.
 	code, err := remote.SSHContext(remote.WithGate(context.Background()), t, nil, script, strings.NewReader(remote.GatedInput(stdin)), &out, false, nil)

@@ -33,7 +33,7 @@ import (
 var releaseFlags = []string{"--release", "--release-sync", "--release-no-sync", "--rollback"}
 
 // runRemote handles `devopsy @target ...`.
-func runRemote(cwd string, args []string, color bool, verbose int) int {
+func runRemote(cwd string, args []string, verbose int) int {
 	// Outside a project only aliases exist.
 	projectDir, _ := cli.FindProjectDir(cwd)
 	// The project's .env can name the server and instance (DEVOPSY_SERVER,
@@ -46,7 +46,7 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 		}
 		projectEnv = env.Lookup
 	}
-	remote.Color = color
+	remote.Color = report.Default().Color()
 	remote.ColorForced = os.Getenv("NO_COLOR") == "" && cli.ColorForced(os.LookupEnv)
 	if verbose > 0 {
 		// Each SSH session (-vv: and its script), with the project's secrets
@@ -188,7 +188,7 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 	}
 
 	if release {
-		return runRemoteRelease(cwd, t, projectName, projectDir, projectEnv, args, color)
+		return runRemoteRelease(cwd, t, projectName, projectDir, projectEnv, args)
 	}
 
 	switch args[0] {
@@ -225,7 +225,7 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 		if t.Project == nil {
 			return fail("--environments lists a project's environments: run it in its checkout, or through an alias")
 		}
-		return listEnvironments(t.Project, []string{t.Host}, color)
+		return listEnvironments(t.Project, []string{t.Host})
 
 	case "--upgrade":
 		switch {
@@ -237,7 +237,7 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 		return ssh(remote.UpgradeScript(args[1:]), nil, tty)
 
 	case "--match-server-version":
-		return runMatchServerVersion(t, args[1:], color)
+		return runMatchServerVersion(t, args[1:])
 
 	case "--ssh-config":
 		if len(args) > 1 {
@@ -255,40 +255,40 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 		if !t.User && projectEnv != nil {
 			lookup = projectEnv
 		}
-		return runVars(t, args[0], args[1:], lookup, color)
+		return runVars(t, args[0], args[1:], lookup)
 
 	case "--releases":
-		return runReleases(t, projectName, args[1:], color)
+		return runReleases(t, projectName, args[1:])
 
 	case "--destroy":
-		return runDestroy(t, projectName, args[1:], color)
+		return runDestroy(t, projectName, args[1:])
 
 	case "--snapshot":
-		return runSnapshot(t, projectName, args[1:], color)
+		return runSnapshot(t, projectName, args[1:])
 
 	case "--snapshots":
-		return runSnapshots(t, projectName, args[1:], color)
+		return runSnapshots(t, projectName, args[1:])
 
 	case "--reload":
 		return runReload(t, projectDir, projectEnv, projectName, args[1:])
 
 	case "--sync", "--reset":
-		return runSync(t, projectDir, projectEnv, projectName, args[0] == "--reset", args[1:], color)
+		return runSync(t, projectDir, projectEnv, projectName, args[0] == "--reset", args[1:])
 
 	case "--inherit":
-		return runInherit(t, projectDir, projectEnv, projectName, args[1:], color)
+		return runInherit(t, projectDir, projectEnv, projectName, args[1:])
 
 	case cli.ExportFlag:
-		return runRemoteExport(t, projectName, args[1:], color)
+		return runRemoteExport(t, projectName, args[1:])
 
 	case cli.ImportFlag:
-		return runRemoteImport(t, projectName, args[1:], color)
+		return runRemoteImport(t, projectName, args[1:])
 
 	case "--ssh-keys":
-		return runSSHKeys(t, args[1:], color)
+		return runSSHKeys(t, args[1:])
 
 	case "--ssh-keys-generate":
-		return runSSHKeysGenerate(t, args[1:], color)
+		return runSSHKeysGenerate(t, args[1:])
 
 	case "--project-users":
 		return runProjectUsers(t, args[1:])
@@ -306,7 +306,7 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 		return runReboot(t, args[1:])
 
 	case "--status":
-		return runRemoteStatus(t, args[1:], color)
+		return runRemoteStatus(t, args[1:])
 
 	case "--log":
 		if len(args) > 2 || (len(args) == 2 && strings.HasPrefix(args[1], "-")) {
@@ -357,7 +357,7 @@ func typedTarget(load func(string, string, func(string) (string, bool)) (*remote
 
 // runRemoteRelease is @<target> --release, --release-sync, --release-no-sync
 // and --rollback.
-func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir string, projectEnv func(string) (string, bool), args []string, color bool) int {
+func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir string, projectEnv func(string) (string, bool), args []string) int {
 	// --release-sync and --release-no-sync are releases that sync
 	// whatever the child's state, or never; what is recorded, run and
 	// said is a release.
@@ -630,7 +630,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 				if fromT != nil {
 					p = fromT
 				} else if t.ParentErr != nil {
-					return failParent(t, color, args[0])
+					return failParent(t, args[0])
 				}
 				if job, err = syncPreflight(t, p, projectName, false, from, &cur); err != nil {
 					return failErr(fmt.Errorf("%w: nothing changed", err), report.Fix("release without the parent's data:", "devopsy @"+remote.HintAddress(t)+" --release-no-sync"))
@@ -671,7 +671,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	// copy of the parent's server's levels. A child's release that
 	// does not sync copies those again, from where its last sync did.
 	if job != nil {
-		if err := inheritVars(context.Background(), job, rlog, color, !job.first, true); err != nil {
+		if err := inheritVars(context.Background(), job, rlog, !job.first, true); err != nil {
 			return stop(fmt.Errorf("inherit: %w: nothing released", err))
 		}
 	} else if t.Parent != "" {
@@ -707,7 +707,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	if term.IsTerminal(int(os.Stderr.Fd())) {
 		progressOut = os.Stderr
 	}
-	progress := newUploadProgress(progressOut, color, size)
+	progress := newUploadProgress(progressOut, size)
 	pr, pw := io.Pipe()
 	go func() {
 		pw.CloseWithError(remote.Pack(pw, projectRoot, files, map[string][]byte{
@@ -774,7 +774,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 			flag = "--release"
 		}
 		script := imagesAccept(accept) + remote.ActivateScript(t, id, false, projectName, phases, job.sameServer(&remote.SyncOptions{From: job.parent.Address, Inherit: !job.first && len(job.inherit) > 0, ID: job.id, Images: job.images, NoInherit: len(job.inherit) == 0, Again: job.again(flag), FromOther: job.inheritFrom()}))
-		if code := runSyncSession(job, script, true, rlog, color); code != 0 {
+		if code := runSyncSession(job, script, true, rlog); code != 0 {
 			return save(id, code)
 		}
 	}
@@ -789,7 +789,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 // failParent reports a child whose parent could not be resolved
 // (ParentErr), with the way around it: a release without the parent's
 // data, then a sync from an address.
-func failParent(t *remote.Target, color bool, flag string) int {
+func failParent(t *remote.Target, flag string) int {
 	return failErr(t.ParentErr,
 		report.Fix("name "+t.Parent+"'s address for this release:", "devopsy @"+remote.HintAddress(t)+" "+flag+" --from "+parentGuess(t)),
 		report.Fix("release without "+t.Parent+"'s data for now, and sync it whenever you are ready:", "devopsy @"+remote.HintAddress(t)+" --release-no-sync", "devopsy @"+remote.HintAddress(t)+" --sync --from "+parentGuess(t)))
@@ -1065,7 +1065,7 @@ func parentEnv(t *remote.Target) [][2]string {
 // the target's name unless --yes. Then the project's and instance's .env
 // with their directories, when no environment is left in them: removed
 // with --purge, asked at a terminal, else a warning saying how.
-func runDestroy(t *remote.Target, projectName string, args []string, color bool) int {
+func runDestroy(t *remote.Target, projectName string, args []string) int {
 	yes, purge := false, false
 	for _, a := range args {
 		switch a {
@@ -1118,13 +1118,13 @@ func runDestroy(t *remote.Target, projectName string, args []string, color bool)
 	if code != 0 {
 		return code
 	}
-	return purgeLeftovers(t, purge, terminal, color)
+	return purgeLeftovers(t, purge, terminal)
 }
 
 // purgeLeftovers deals with the project's and instance's .env and their
 // directories once --destroy left no environment in them: removed with
 // --purge or a yes at the terminal, else a warning saying how.
-func purgeLeftovers(t *remote.Target, purge, terminal bool, color bool) int {
+func purgeLeftovers(t *remote.Target, purge, terminal bool) int {
 	var out bytes.Buffer
 	if code, err := remote.SSH(t, remote.LeftoverScript(t, false), bytes.NewReader(nil), &out, false); err != nil || code != 0 {
 		return 0 // the environment is gone: what is left only waits

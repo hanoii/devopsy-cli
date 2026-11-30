@@ -181,7 +181,7 @@ func projectUnder(root, base string) (string, error) {
 	return strings.SplitN(filepath.ToSlash(rel), "/", 2)[0], nil
 }
 
-func runImages(args []string, color bool) int {
+func runImages(args []string) int {
 	// Short steps that change what releases run, under the image lock:
 	// they finish whatever happens to the session. Go would die of a
 	// SIGPIPE writing to a gone one, and of a SIGTERM, even ignored by

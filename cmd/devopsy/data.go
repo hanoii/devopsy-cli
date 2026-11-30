@@ -279,7 +279,7 @@ func dockerRunIO(ctx context.Context, c container, stdin io.Reader, stdout io.Wr
 
 // runExport implements devopsy --export <service>: its data on stdout,
 // everything said on stderr.
-func runExport(cwd string, args []string, color bool) int {
+func runExport(cwd string, args []string) int {
 	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
 		return usage(nil, cli.WordsError(cli.ExportFlag, args, "<service>"))
 	}
@@ -1173,7 +1173,7 @@ func readyEntry(mnt string, e tarEntry) error {
 // what depends on it stopped too, until a complete import of that
 // service or --resolved. Without a target there is no mark: the error says
 // what stays down.
-func runImport(cwd string, args []string, color bool) int {
+func runImport(cwd string, args []string) int {
 	name, _, resolved, accept, u := importArgs(args)
 	if u != nil {
 		return usage(nil, *u)
@@ -2041,7 +2041,7 @@ func importArgs(args []string) (name string, yes, resolved bool, accept []string
 // runRemoteExport implements devopsy @<target> --export <service>: one
 // session running devopsy --export in the current release, its stdout
 // through as it is (never colored).
-func runRemoteExport(t *remote.Target, projectName string, args []string, color bool) int {
+func runRemoteExport(t *remote.Target, projectName string, args []string) int {
 	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
 		return usage(t, cli.WordsError(cli.ExportFlag, args, "<service>"))
 	}
@@ -2074,7 +2074,7 @@ func runRemoteExport(t *remote.Target, projectName string, args []string, color 
 // for a byte (remote.ImportMarker), which devopsy sends unless
 // interrupted: a Ctrl-C before it imports nothing, and after it the
 // import goes on on the server, said; a second ends the session.
-func runRemoteImport(t *remote.Target, projectName string, args []string, color bool) int {
+func runRemoteImport(t *remote.Target, projectName string, args []string) int {
 	name, yes, resolved, accept, u := importArgs(args)
 	if u != nil {
 		return usage(t, *u)

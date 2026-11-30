@@ -385,7 +385,7 @@ func sameHost(a, b string) bool {
 // with a sync when release) on the child's server; once it prints the
 // marker, the push session on the parent's, then go or abort to the
 // holder. The holder's exit code is the result.
-func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog, color bool) int {
+func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog) int {
 	log := report.Default().Tee(rlog.Line)
 	partial := func() {
 		log.Say(report.WarnLevel, "@"+targetRef(job.child)+" may hold a partial copy now", nil, report.Hint("this shows whether it does:", "devopsy @"+targetRef(job.child)+" --status"), report.Fix("", "devopsy @"+remote.HintAddress(job.child)+" --sync"))
@@ -503,7 +503,7 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog,
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		pushed := make(chan int, 1)
-		go func() { pushed <- runPush(ctx, job, base, hostKeys, rlog, color) }()
+		go func() { pushed <- runPush(ctx, job, base, hostKeys, rlog) }()
 		var code int
 		interrupted := false
 		select {
@@ -645,7 +645,7 @@ const staysDown = "what it stopped may stay down until the next release, sync, i
 // child's host keys as the holder sent them (hostKeys): the parent's
 // server reaches the child's with that key alone, never the operator's
 // agent.
-func runPush(ctx context.Context, job *syncJob, base, hostKeys string, rlog *releaseLog, color bool) int {
+func runPush(ctx context.Context, job *syncJob, base, hostKeys string, rlog *releaseLog) int {
 	p := job.parent
 	env := map[string]string{
 		remote.SyncToEnv:         job.to,
@@ -665,7 +665,7 @@ func runPush(ctx context.Context, job *syncJob, base, hostKeys string, rlog *rel
 	if job.reset {
 		env[remote.SyncResetEnv] = "1"
 	}
-	if color {
+	if remote.Color {
 		env[remote.ColorEnv] = "1"
 	}
 	where := "same server"
@@ -728,7 +728,7 @@ func runPush(ctx context.Context, job *syncJob, base, hostKeys string, rlog *rel
 // source), also the child's copy of the parent's instance and project
 // levels (writeParentEnv), when the parent is on another server. Values travel over SSH's stdin, and only names
 // are printed.
-func inheritVars(ctx context.Context, job *syncJob, rlog *releaseLog, color bool, pending, copy bool) error {
+func inheritVars(ctx context.Context, job *syncJob, rlog *releaseLog, pending, copy bool) error {
 	c, p := job.child, job.parent
 	// On one server the child copies its parent's parent.env itself
 	// (SyncOptions.SameServerFrom).
@@ -816,7 +816,7 @@ func inheritVars(ctx context.Context, job *syncJob, rlog *releaseLog, color bool
 
 // runInherit implements devopsy @<child> --inherit: the parent's inherited
 // variables into the child, nothing copied, no run step.
-func runInherit(t *remote.Target, projectDir string, projectEnv func(string) (string, bool), projectName string, args []string, color bool) int {
+func runInherit(t *remote.Target, projectDir string, projectEnv func(string) (string, bool), projectName string, args []string) int {
 	if len(args) > 0 {
 		return usage(t, cli.UsageError{Flag: "--inherit", Word: args[0]})
 	}
@@ -865,7 +865,7 @@ func runInherit(t *remote.Target, projectDir string, projectEnv func(string) (st
 		report.Warn(fmt.Sprintf("@%s inherits nothing: no inherit: on %s in @%s's current release, so its shared/%s is empty now", targetRef(t), p.Name, targetRef(p), remote.InheritFile))
 		return 0
 	}
-	if err := inheritVars(context.Background(), job, rlog, color, false, false); err != nil {
+	if err := inheritVars(context.Background(), job, rlog, false, false); err != nil {
 		return failErr(fmt.Errorf("inherit: %w", err))
 	}
 	// What applies them, as --vars set says it.
@@ -943,7 +943,7 @@ func (w *syncWords) loadFrom(t *remote.Target, projectDir string, projectEnv fun
 // runSync implements devopsy @<child> --sync [--from @<address>] [--yes]
 // [-- args...]: the parent's data into the child's current release, then
 // its run step.
-func runSync(t *remote.Target, projectDir string, projectEnv func(string) (string, bool), projectName string, reset bool, args []string, color bool) int {
+func runSync(t *remote.Target, projectDir string, projectEnv func(string) (string, bool), projectName string, reset bool, args []string) int {
 	flag := "--sync"
 	if reset {
 		flag = "--reset"
@@ -998,14 +998,14 @@ func runSync(t *remote.Target, projectDir string, projectEnv func(string) (strin
 	log.Info(fmt.Sprintf("%s @%s into @%s (%s:%s)", verb, targetRef(p), targetRef(t), t.Host, t.Path))
 	// The parent's variables first, into the child's pending file: the
 	// holder reads its labels from them; on go they move into place.
-	if err := inheritVars(context.Background(), job, rlog, color, true, true); err != nil {
+	if err := inheritVars(context.Background(), job, rlog, true, true); err != nil {
 		log.Fail(fmt.Errorf("inherit: %w: nothing synced", err))
 		return 1
 	}
 	o := job.sameServer(&remote.SyncOptions{From: p.Address, Inherit: len(job.inherit) > 0, ID: job.id, Images: job.images, Reset: reset, NoInherit: len(job.inherit) == 0, Again: job.again(flag), FromOther: job.inheritFrom()})
 	// --accept-image lets the child's images through the check against the
 	// parent's data (img sync-check), as it does a release's.
-	code := runSyncSession(job, imagesAccept(accept)+remote.HolderScript(t, projectName, o, len(remote.StepArgs(t.Release.Run)) > 0), false, rlog, color)
+	code := runSyncSession(job, imagesAccept(accept)+remote.HolderScript(t, projectName, o, len(remote.StepArgs(t.Release.Run)) > 0), false, rlog)
 
 	// The log goes with the release syncd into, after its own.
 	rlog.Line(report.Line(report.InfoLevel, fmt.Sprintf("sync exited %d", code)))
@@ -1322,7 +1322,7 @@ func syncEnv(flag string) (toDir, toProject string, err error) {
 // services bind-mount rsynced, each custom service exported into a spool
 // in the child's directory and imported there, the stopped services
 // started again, and finish parent go|abort.
-func runSyncPush(cwd string, args []string, color bool) int {
+func runSyncPush(cwd string, args []string) int {
 	if _, _, err := syncEnv(cli.SyncPushFlag); err != nil {
 		return failErr(err)
 	}
@@ -3018,7 +3018,7 @@ func childAddress(typed, hint, name string) map[string]string {
 // through: the push's look at the child's services, and its imports.
 // Across servers over SSH, a request with the sync's key; on the same one with a
 // clean environment.
-func runSyncExec(args []string, color bool) int {
+func runSyncExec(args []string) int {
 	toDir, toProject, err := syncEnv(cli.SyncExecFlag)
 	if err != nil {
 		return failErr(err)
@@ -3074,7 +3074,7 @@ func runSyncExec(args []string, color bool) int {
 //   - list: name, label (<method>+<stop word>), state and entries of mnt,
 //     one service per line, then the service of an import's mark
 //     (listMark).
-func runSyncServices(cwd string, args []string, color bool) int {
+func runSyncServices(cwd string, args []string) int {
 	switch {
 	case len(args) == 1 && (args[0] == "prepare" || args[0] == "list" || args[0] == "settle" || args[0] == "wipe"):
 	case len(args) == 2 && args[0] == "prepare" && args[1] == "first":

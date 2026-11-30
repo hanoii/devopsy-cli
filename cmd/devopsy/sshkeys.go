@@ -129,7 +129,7 @@ func (o keyEditor) add(k remote.AuthorizedKey, restricted bool) int {
 // runSSHKeys implements devopsy @<target> --ssh-keys [--for <project>] [list | add <file>
 // [--restricted] | remove <key>]: the keys of keyEditor. Public keys only ever travel;
 // runSSHKeysGenerate makes a pair on the operator's machine.
-func runSSHKeys(t *remote.Target, args []string, color bool) int {
+func runSSHKeys(t *remote.Target, args []string) int {
 	say := func(msg string, details ...string) { report.Info(msg, details...) }
 	restricted := false
 	ed := newKeyEditor(t, "--ssh-keys", args)
@@ -317,7 +317,7 @@ func runSSHKeys(t *remote.Target, args []string, color bool) int {
 // sent, and the hints name --ssh-keys add; with one (t) its public half is added as --ssh-keys
 // add does, to the deploy user's keys or with --for a project user's, and a pair whose add
 // fails is removed: its name is free for the next try.
-func runSSHKeysGenerate(t *remote.Target, args []string, color bool) int {
+func runSSHKeysGenerate(t *remote.Target, args []string) int {
 	name, out, restricted := "", "", false
 	var keys keyEditor
 	if t != nil {

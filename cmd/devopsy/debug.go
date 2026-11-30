@@ -26,7 +26,7 @@ var debugTopics = []string{"environments", "env", "capabilities", "labels", "imp
 // runDebug implements `devopsy --debug [environments [name] [--yaml] |
 // env [--show] [VAR...] | capabilities | labels | imports]`: what devopsy sees and computes, to explain its
 // behavior. On a server (`devopsy @<target> --debug`), the server's view.
-func runDebug(cwd string, args []string, color bool) int {
+func runDebug(cwd string, args []string) int {
 	if u := debugArgs(args); u != nil {
 		return usage(nil, *u)
 	}
@@ -47,15 +47,15 @@ func runDebug(cwd string, args []string, color bool) int {
 				name = a
 			}
 		}
-		return debugTargets(st, projectDir, name, asYAML, color)
+		return debugTargets(st, projectDir, name, asYAML)
 	case "env":
-		return debugEnv(st, cwd, args[1:], color)
+		return debugEnv(st, cwd, args[1:])
 	case "capabilities":
 		debugCapabilities(st, projectDir)
 	case "labels":
-		return debugLabels(st, projectDir, color)
+		return debugLabels(st, projectDir)
 	case "imports":
-		return debugImports(st, color)
+		return debugImports(st)
 	case "schema":
 		if slices.Contains(args[1:], "--user") {
 			fmt.Print(remote.UserSchema)
@@ -245,7 +245,7 @@ func toYAMLSteps(s *remote.Steps) *yamlSteps {
 
 // debugTargets shows targets as devopsy computes them: with where each value
 // came from, or as plain YAML (--yaml).
-func debugTargets(st style, projectDir, name string, asYAML, color bool) int {
+func debugTargets(st style, projectDir, name string, asYAML bool) int {
 	var projectEnv func(string) (string, bool)
 	if projectDir != "" {
 		env := cli.NewEnv(os.Environ())
@@ -391,7 +391,7 @@ func steps(s *remote.Steps) string {
 
 // debugEnv traces the project's variables: each with the place that sets it
 // and the ones it overrides, by precedence.
-func debugEnv(st style, cwd string, args []string, color bool) int {
+func debugEnv(st style, cwd string, args []string) int {
 	show := false
 	var names []string
 	for _, a := range args {
@@ -517,7 +517,7 @@ func wrap(text string, width int, indent string) string {
 	return strings.Join(layout.Wrap(strings.Join(strings.Fields(text), " "), width), "\n"+indent)
 }
 
-func debugLabels(st style, projectDir string, color bool) int {
+func debugLabels(st style, projectDir string) int {
 	if projectDir == "" {
 		report.Error("--debug labels: not in a devopsy project")
 		return 1
@@ -623,7 +623,7 @@ func debugHost(st style, projectDir string) {
 // debugImports shows every import of the compose projects running on this
 // host against what their current release has: a release keeps what it
 // imported, so a changed export needs the importing projects released again.
-func debugImports(st style, color bool) int {
+func debugImports(st style) int {
 	host, err := cli.Running()
 	if err != nil {
 		return failErr(err)

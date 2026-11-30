@@ -24,7 +24,7 @@ import (
 )
 
 // runUpgrade handles `devopsy --upgrade [tag]`.
-func runUpgrade(args []string, color bool) int {
+func runUpgrade(args []string) int {
 	if len(args) > 1 {
 		return usage(nil, cli.UsageError{Flag: "--upgrade " + args[0], Word: args[1]})
 	}
@@ -105,7 +105,7 @@ func developmentBuild() string {
 // runMatchServerVersion implements devopsy @<server> --match-server-version: the server's
 // devopsy --version in one session, then --upgrade to that release, older or newer, or
 // nothing when it is this one's.
-func runMatchServerVersion(t *remote.Target, args []string, color bool) int {
+func runMatchServerVersion(t *remote.Target, args []string) int {
 	if len(args) > 0 {
 		return usage(t, cli.UsageError{Flag: "--match-server-version", Word: args[0]})
 	}
@@ -134,7 +134,7 @@ func runMatchServerVersion(t *remote.Target, args []string, color bool) int {
 	if says := downgradeSays(version, v); says != "" {
 		report.Warn(says)
 	}
-	return runUpgrade([]string{"v" + v}, color)
+	return runUpgrade([]string{"v" + v})
 }
 
 // belowFloor refuses a match to v, the server's release, below matchFloor, nil for none.
@@ -223,7 +223,7 @@ func runUpgradeCheck() int {
 // command on. Never in CI, nested devopsy calls (project commands
 // calling devopsy) or development builds, and DEVOPSY_NO_UPDATE_CHECK=1 turns
 // it off.
-func updateNotice(color bool) {
+func updateNotice() {
 	if !update.IsRelease(version) || !term.IsTerminal(int(os.Stderr.Fd())) ||
 		os.Getenv("CI") != "" || os.Getenv("DEVOPSY_NO_UPDATE_CHECK") != "" ||
 		os.Getenv("DEVOPSY_COMMAND_NAME") != "" {

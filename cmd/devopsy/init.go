@@ -16,7 +16,7 @@ import (
 // in the project devopsy finds from the current directory, else in a new
 // .devopsy/ there. An
 // existing config is never touched: --debug schema documents every key.
-func runInit(cwd string, args []string, color bool) int {
+func runInit(cwd string, args []string) int {
 	if len(args) > 1 {
 		return usage(nil, cli.UsageError{Flag: "--init " + args[0], Word: args[1]})
 	}

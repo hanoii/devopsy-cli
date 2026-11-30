@@ -81,7 +81,7 @@ func reloadStep(projectDir string) (string, error) {
 // required variables checked, then defaults:' reload step, else
 // remote.ReloadDefault. No imports nor owners: a local release has none
 // to read again, and every local start gives the owners (Plan.Starts).
-func runLocalReload(cwd string, args []string, color bool) int {
+func runLocalReload(cwd string, args []string) int {
 	if len(args) > 0 {
 		return usage(nil, cli.UsageError{Flag: "--reload " + vocab.NoTarget, Word: args[0], Remedies: []report.Remedy{report.Fix("", "devopsy --reload"), report.Fix("a target's, its address before --reload")}})
 	}
