@@ -1409,6 +1409,11 @@ func TestInstancesEndToEnd(t *testing.T) {
 	if out, code := run(nil, "@devopsy@server", "--vars-instance"); code == 0 || !strings.Contains(out, "for a server, --vars-instance needs one of its environments after a colon (@devopsy@server:prod, say)\n") || !strings.Contains(out, "$ devopsy @devopsy@server: --server-info\n") {
 		t.Fatalf("@server --vars-instance (%d):\n%s", code, out)
 	}
+	// A bare name that reaches no host (a typo of an environment's) gets no --server-info to
+	// run on it.
+	if out, code := run(nil, "@prd", "--vars-instance"); code == 0 || !strings.Contains(out, "for a server, --vars-instance needs one of its environments after a colon (@prd:prod, say)\n") || strings.Contains(out, "--server-info") {
+		t.Fatalf("@prd --vars-instance (%d):\n%s", code, out)
+	}
 	// A server with a port, its : left out, reads as an environment: the
 	// error says how to name the server.
 	if out, code := run(nil, "@devopsy@server:5369", "--vars-instance"); code == 0 || !strings.Contains(out, "for a server with a port, --vars-instance needs one of its environments after a colon (@devopsy@server:5369:prod, say)\n") || !strings.Contains(out, "$ devopsy @devopsy@server:5369: --server-info\n") {

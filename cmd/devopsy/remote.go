@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -92,7 +93,12 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 		// project only an alias names an environment: no server's is offered.
 		if st, serr := remote.ServerTarget(projectDir, addr, projectEnv); projectDir != "" && serr == nil && st.Name == "" {
 			bareServer = true
-			server = append(server, report.Fix("for a server, "+args[1]+" needs one of its environments after a colon "+report.Example("@"+st.Host+":prod")), report.Hint("the server's environments, under projects:", "devopsy @"+st.Host+": --server-info"))
+			server = append(server, report.Fix("for a server, "+args[1]+" needs one of its environments after a colon "+report.Example("@"+st.Host+":prod")))
+			// Its environments' list only for a name that reaches a server: a typo of an
+			// environment's (@prd) would send it to a host that is none.
+			if serverResolves(st.Host) {
+				server = append(server, report.Hint("the server's environments, under projects:", "devopsy @"+st.Host+": --server-info"))
+			}
 		} else if st, serr := remote.ServerTarget(projectDir, addr+":", projectEnv); strings.Contains(addr, ":") && serr == nil && st.Name == "" && (projectDir != "" || serverOnly) {
 			if serverOnly {
 				server = append(server, report.Fix("for a server with a port:", "devopsy @"+st.Host+": "+args[1]))
@@ -1360,4 +1366,20 @@ func keepWord(keep int) string {
 		return "all"
 	}
 	return strconv.Itoa(keep)
+}
+
+// serverResolves says whether a server named alone reaches a host: a login, a domain, an
+// address or a port in it, a host ssh's config names (ssh -G gives another hostname), else
+// one the resolver finds within a moment. Read on this machine: it never connects.
+func serverResolves(server string) bool {
+	if strings.ContainsAny(server, "@.:[") {
+		return true
+	}
+	if eff, err := remote.SSHEffective(server); err == nil && eff["hostname"] != "" && eff["hostname"] != server {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	addrs, err := net.DefaultResolver.LookupHost(ctx, server)
+	return err == nil && len(addrs) > 0
 }
