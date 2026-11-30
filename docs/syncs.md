@@ -31,8 +31,8 @@ or is uploaded, when the source would not pass on a variable the child
 inherits now and does not set in its own `shared/.env`: one its
 `inherit:` leaves out (name it there and release the source), or names
 with no value there (a sibling released with `--release-no-sync`: set
-it there); syncing from the parent keeps it either way. `--from` naming
-the parent itself, its server and path, is the parent's sync.
+it there), or sync from the parent instead. `--from` naming the parent
+itself, its server and path, is the parent's sync.
 
 A sync copies everything the labels say. Data that must never be copied
 is left out by label (`devopsy.data.exclude`, [Data

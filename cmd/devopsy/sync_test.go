@@ -5649,10 +5649,10 @@ func TestSyncFromASiblingKeepsWhatTheChildInherits(t *testing.T) {
 		s.logs()
 		out, code := s.run(nil, args...)
 		docker, _ := s.logs()
-		if code == 0 || strings.Count(out, "devopsy: error: ") != 1 || !strings.Contains(out, "devopsy: error: @qa would lose SHARED_KEY, which it inherits from its parent and @dev does not pass on: nothing changed\ndevopsy: | SHARED_KEY: "+detail+"\n") ||
+		if code == 0 || strings.Count(out, "devopsy: error: ") != 1 || !strings.Contains(out, "devopsy: error: @qa would lose SHARED_KEY, which it inherits now and @dev does not pass on: nothing changed\ndevopsy: | SHARED_KEY: "+detail+"\n") ||
 			!strings.Contains(out, fix+"\ndevopsy: |    $ devopsy @qa "+args[1]+" --from @dev\n") ||
 			!strings.Contains(out, "devopsy: | 2. sync from its parent instead:\ndevopsy: |    $ devopsy @qa "+args[1]+"\n") ||
-			strings.Contains(docker, " stop ") || releases() != before || !strings.Contains(readString(inherited), "SHARED_KEY='from-prod'") {
+			strings.Contains(docker, " stop ") || releases() != before || !strings.Contains(readString(inherited), "SHARED_KEY='from-prod'") || strings.Contains(out, "syncing ") {
 			t.Errorf("%s (%d), inherit.env %q, %d releases (%d before):\n%s\ndocker:\n%s", what, code, readString(inherited), releases(), before, out, docker)
 		}
 	}
@@ -5692,8 +5692,10 @@ func TestSyncFromASiblingKeepsWhatTheChildInherits(t *testing.T) {
 	}
 }
 
-// A --from is the parent's sync only when it names the parent's own server and path, as the
-// parent resolves: the parent's name on another server or instance is another environment.
+// A --from is the parent's sync only when it names the parent's own server (ssh -G's reading,
+// or the machine the preflight's probe found) and path, as the parent resolves, else, the
+// parent unresolved for want of a server, its environment at the child's instance: the
+// parent's name on another server or instance is another environment.
 func TestSyncFromOtherThanTheParent(t *testing.T) {
 	t.Parallel()
 	parent := &remote.Target{Name: "prod", Host: "devopsy@one", Path: "shop/prod"}
@@ -5705,9 +5707,91 @@ func TestSyncFromOtherThanTheParent(t *testing.T) {
 		{&remote.Target{Name: "prod", Host: "devopsy@one", Path: "shop/prod"}, false},
 		{&remote.Target{Name: "prod", Host: "devopsy@one", Path: "shop/us/prod"}, true},
 		{&remote.Target{Name: "qa", Host: "devopsy@one", Path: "shop/qa"}, true},
+		{&remote.Target{Name: "prod", Host: "devopsy@two", Path: "shop/prod"}, true},
 	} {
 		if got := (&syncJob{child: child, parent: c.from, from: true}).fromOther(); got != c.other {
 			t.Errorf("--from %s:%s: other %v, want %v", c.from.Host, c.from.Path, got, c.other)
 		}
+	}
+	// One machine by two names, as the preflight's probe found the source beside the child.
+	local := &remote.Target{Name: "dev", Parent: "prod", Host: "devopsy@localhost", ParentTarget: &remote.Target{Name: "prod", Host: "devopsy@localhost", Path: "shop/prod"}}
+	if (&syncJob{child: local, parent: &remote.Target{Name: "prod", Host: "devopsy@127.0.0.1", Path: "shop/prod"}, from: true, sameHost: true}).fromOther() {
+		t.Error("the parent by another name of its machine taken for another environment")
+	}
+	// The parent unresolved for want of a server: its environment at the child's instance.
+	loose := &remote.Target{Name: "dev", Parent: "prod", Instance: "eu", ParentErr: errors.New("no server")}
+	for from, other := range map[*remote.Target]bool{
+		{Name: "prod", Instance: "eu", Host: "devopsy@one"}: false,
+		{Name: "prod", Instance: "us", Host: "devopsy@one"}: true,
+		{Name: "qa", Instance: "eu", Host: "devopsy@one"}:   true,
+	} {
+		if got := (&syncJob{child: loose, parent: from, from: true}).fromOther(); got != other {
+			t.Errorf("an unresolved parent, --from %s/%s: other %v, want %v", from.Instance, from.Name, got, other)
+		}
+	}
+}
+
+// A child whose parent has no server in the project's variables syncs by the parent's address,
+// as its own refusal offers: that is the parent's sync (its environment at the child's
+// instance), never refused for what the parent's inherit: dropped; the key goes, as with a
+// parent that resolves.
+func TestSyncFromTheParentByAddressDropsAKey(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	// No server in the project's variables: every environment is named by its address.
+	write(t, filepath.Join(s.dot, ".env"), "", 0o644)
+	config := "project: shop\ndefaults:\n  mode: image\n  release: deploy\nenvironments:\n  prod: {%s}\n  qa: {parent: prod}\n"
+	write(t, filepath.Join(s.dot, "config.yaml"), strings.Replace(config, "%s", "inherit: [SHARED_KEY]", 1), 0o644)
+	if out, code := s.run(nil, "@devopsy@one:prod", "--release"); code != 0 {
+		t.Fatalf("prod (%d):\n%s", code, out)
+	}
+	write(t, filepath.Join(s.root, "shop", "prod", "shared", ".env"), "SHARED_KEY=from-prod\n", 0o644)
+	// The first release, as its refusal without --from offers it.
+	out, code := s.run(nil, "@devopsy@one:qa", "--release")
+	if code == 0 || !strings.Contains(out, "$ devopsy @devopsy@one:qa --release --from @devopsy@one:prod\n") {
+		t.Fatalf("a first release with no parent's server does not offer the parent's address (%d):\n%s", code, out)
+	}
+	if out, code := s.run(nil, "@devopsy@one:qa", "--release", "--from", "@devopsy@one:prod"); code != 0 {
+		t.Fatalf("qa's first release from its parent's address (%d):\n%s", code, out)
+	}
+	inherited := filepath.Join(s.root, "shop", "qa", "shared", remote.InheritFile)
+	if got := readString(inherited); !strings.Contains(got, "SHARED_KEY='from-prod'") {
+		t.Fatalf("qa's inherit.env after its first release: %q", got)
+	}
+	// The parent stops passing the key on, and is released.
+	write(t, filepath.Join(s.dot, "config.yaml"), strings.Replace(config, "%s", "", 1), 0o644)
+	if out, code := s.run(nil, "@devopsy@one:prod", "--release"); code != 0 {
+		t.Fatalf("prod without its inherit: (%d):\n%s", code, out)
+	}
+	// The parent's sync, by its address: the key goes, as with a parent that resolves.
+	out, code = s.run(nil, "@devopsy@one:qa", "--sync", "--from", "@devopsy@one:prod", "--yes")
+	if _, err := os.Stat(inherited); code != 0 || strings.Contains(readString(inherited), "SHARED_KEY") {
+		t.Errorf("the parent's sync by its address (%d), inherit.env %q (%v):\n%s", code, readString(inherited), err, out)
+	}
+}
+
+// A release that syncs from a sibling and would drop what the child inherits refuses before
+// its local before steps (a build, an image pushed) run, and before anything is said of it.
+func TestInheritLossBeforeLocalSteps(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	mark := filepath.Join(s.project, "before-ran")
+	write(t, filepath.Join(s.dot, "commands", "mark"), "#!/bin/sh\n## Run: local\n: >"+mark+"\n", 0o755)
+	write(t, filepath.Join(s.dot, "config.yaml"), "project: shop\ndefaults:\n  mode: image\n  release: deploy\nenvironments:\n  prod: {inherit: [SHARED_KEY]}\n  dev: {parent: prod}\n  qa: {parent: prod, release: {before: [local: mark], run: deploy}}\n", 0o644)
+	s.releaseProd(nil)
+	write(t, filepath.Join(s.root, "shop", "prod", "shared", ".env"), "SHARED_KEY=from-prod\n", 0o644)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	if out, code := s.run(nil, "@qa", "--release"); code != 0 {
+		t.Fatalf("qa (%d):\n%s", code, out)
+	}
+	if err := os.Remove(mark); err != nil {
+		t.Fatal(err)
+	}
+	out, code := s.run(nil, "@qa", "--release-sync", "--from", "@dev", "--yes")
+	_, err := os.Stat(mark)
+	if code == 0 || !strings.Contains(out, "@qa would lose SHARED_KEY") || err == nil {
+		t.Errorf("--release-sync --from a sibling that names nothing (%d), the before step ran: %v:\n%s", code, err == nil, out)
 	}
 }

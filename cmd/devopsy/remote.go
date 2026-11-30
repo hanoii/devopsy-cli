@@ -648,6 +648,9 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 				if first {
 					job.flag = "--release"
 				}
+				if err := job.checkInherited(early); err != nil {
+					return failErr(err)
+				}
 			}
 			// Replacing a live child's data asks, as --sync does; a first
 			// release has none to lose.
@@ -785,7 +788,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 		if job.first {
 			flag = "--release"
 		}
-		script := imagesAccept(accept) + remote.ActivateScript(t, id, false, projectName, phases, job.sameServer(&remote.SyncOptions{From: job.parent.Address, Inherit: !job.first && len(job.inherit) > 0, ID: job.id, Images: job.images, NoInherit: len(job.inherit) == 0, Again: job.again(flag)}))
+		script := imagesAccept(accept) + remote.ActivateScript(t, id, false, projectName, phases, job.sameServer(&remote.SyncOptions{From: job.parent.Address, Inherit: !job.first && len(job.inherit) > 0, ID: job.id, Images: job.images, NoInherit: len(job.inherit) == 0, Again: job.again(flag), FromOther: job.inheritFrom()}))
 		if code := runSyncSession(job, script, true, rlog, color); code != 0 {
 			return save(id, code)
 		}

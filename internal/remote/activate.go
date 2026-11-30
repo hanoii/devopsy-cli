@@ -363,7 +363,7 @@ func (a *activation) checks() string {
 		// the checks before the switch (prepare, --missing-vars, the
 		// images) see what the release will run with, as a first
 		// release's do in inherit.env. Read only where they exist.
-		s += a.sync.sameServerCopy() + "export " + InheritPendingEnv + "=\"$base\"/" + Quote(SyncInheritPending(a.sync.ID)) + "\n"
+		s += a.sync.sameServerCopy() + a.sync.FromOther.keptInherited(a.t, `"$base"/`+Quote(SyncInheritPending(a.sync.ID)), "not_live 1 "+NotLiveSaid) + "export " + InheritPendingEnv + "=\"$base\"/" + Quote(SyncInheritPending(a.sync.ID)) + "\n"
 	}
 	if !a.rollback {
 		s += fmt.Sprintf(PrepareScript, devopsyCall(a.project, []string{"--prepare-release"}, false))

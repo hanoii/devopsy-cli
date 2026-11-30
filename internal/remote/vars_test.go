@@ -453,3 +453,54 @@ func TestInheritedKeysReadsEnvAsTheLoaderDoes(t *testing.T) {
 		t.Errorf("the keys qa inherits and does not set itself: %q (%v), want OTHER alone", got, err)
 	}
 }
+
+// A sync that would drop keys of both kinds (one the source's inherit: does not name, one it
+// names with no value there) offers the source's way out as one fix, every step in it, beside
+// the parent's sync: fixes are alternatives, and either step alone ends on the same refusal.
+func TestInheritLossOffersTheSourceAsOneWayOut(t *testing.T) {
+	t.Parallel()
+	w := InheritFrom{From: "dev", Name: "dev", Hint: "dev", Again: "devopsy @qa --sync --from @dev", Parent: "devopsy @qa --sync"}
+	f := w.InheritLoss(&Target{Name: "qa", Address: "qa"}, []string{"DB_PASSWORD"}, []string{"API_KEY"})
+	if len(f.Remedies) != 2 || !slices.Equal(f.Remedies[0].Cmds, []string{"devopsy @dev --vars set API_KEY", "devopsy @dev --release", "devopsy @qa --sync --from @dev"}) ||
+		f.Remedies[0].Text != "name DB_PASSWORD in dev's inherit: in config.yaml, set API_KEY on @dev, release @dev, then sync again:" || f.Remedies[1].Cmds[0] != "devopsy @qa --sync" {
+		t.Errorf("%+v", f.Remedies)
+	}
+	// One unset alone needs no release: the source's values are read as they are.
+	if f := w.InheritLoss(&Target{Name: "qa", Address: "qa"}, nil, []string{"API_KEY"}); slices.Contains(f.Remedies[0].Cmds, "devopsy @dev --release") {
+		t.Errorf("a key set needs no release: %+v", f.Remedies)
+	}
+}
+
+// Under the child's lock, a sync from another environment than its parent refuses when its
+// pending file lacks a key the child inherits and does not set itself (keptInherited), the
+// operator's check passed or not; it reads only the child's files.
+func TestKeptInheritedUnderTheLock(t *testing.T) {
+	t.Parallel()
+	bin := t.TempDir()
+	write(t, filepath.Join(bin, "devopsy"), "#!/bin/sh\necho \"said: $*\"\n")
+	if err := os.Chmod(filepath.Join(bin, "devopsy"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	w := &InheritFrom{From: "dev", Name: "dev", Hint: "dev", Again: "devopsy @qa --sync --from @dev", Parent: "devopsy @qa --sync"}
+	run := func(pending, own string) (string, error) {
+		base := filepath.Join(t.TempDir(), "app", "qa")
+		write(t, filepath.Join(base, "shared", InheritFile), "SHARED_KEY='from-prod'\n")
+		write(t, filepath.Join(base, "shared", ".env"), own)
+		write(t, filepath.Join(base, "pending"), pending)
+		cmd := exec.Command("sh", "-c", "set -eu\nbase="+Quote(base)+"\n"+w.keptInherited(&Target{Name: "qa", Path: "app/qa"}, `"$base/pending"`, "exit 1")+"echo went on\n")
+		cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	if out, err := run("", ""); err == nil || !strings.Contains(out, "@qa would lose SHARED_KEY, which it inherits now and @dev does not pass on") || strings.Contains(out, "went on") {
+		t.Errorf("a pending file without the key (%v):\n%s", err, out)
+	}
+	for _, c := range [][2]string{{"SHARED_KEY='from-dev'\n", ""}, {"", "export SHARED_KEY=own\n"}} {
+		if out, err := run(c[0], c[1]); err != nil || !strings.Contains(out, "went on") {
+			t.Errorf("pending %q, own %q (%v):\n%s", c[0], c[1], err, out)
+		}
+	}
+	if (*InheritFrom)(nil).keptInherited(&Target{}, "x", "exit 1") != "" {
+		t.Error("a sync from the parent checks")
+	}
+}

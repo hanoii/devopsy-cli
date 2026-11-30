@@ -679,30 +679,77 @@ type SyncOptions struct {
 	// of a sync are of one kind, project users or deploy users, or the
 	// holder refuses before anything stops (KindsDiffer).
 	ParentProjectUser bool
+	// FromOther is a sync from another environment than the child's parent: the holder and a
+	// release's sync part refuse one that would drop a key the child inherits
+	// (keptInherited). nil for the parent's.
+	FromOther *InheritFrom
 }
 
-// InheritLoss is the refusal of a sync into t from another environment than its parent,
-// from (as typed; fromHint as a hint names it, fromName its environment's name in
-// config.yaml), that would give t less than it inherits now: unnamed, keys the source's
-// inherit: does not name, and unset, keys it names with no value there. Each is a value t's
-// parent gives it, which only that parent's sync brings back. Its fixes: name them in the
-// source's inherit: and release it, or set them there, then sync again (again); or sync from
-// the parent (parent, offered when it resolves).
-func InheritLoss(t *Target, from, fromName, fromHint string, unnamed, unset []string, again, parent string) *report.Failure {
-	lost := append(slices.Clone(unnamed), unset...)
-	f := &report.Failure{Msg: "@" + TypedAddress(t) + " would lose " + report.JoinAnd(lost) + ", which it inherits from its parent and @" + from + " does not pass on: nothing changed"}
+// InheritFrom is what a sync from another environment than the child's parent says when it
+// would give the child less than it inherits now: the source as typed (From), as config.yaml
+// names its environment (Name) and as a hint names it (Hint), the sync again (Again), and the
+// child's parent's sync (Parent), "" when the parent does not resolve.
+type InheritFrom struct{ From, Name, Hint, Again, Parent string }
+
+// lossMsg is InheritLoss's message, lost the keys (a script's variable in the holder's).
+func (w InheritFrom) lossMsg(t *Target, lost string) string {
+	return "@" + TypedAddress(t) + " would lose " + lost + ", which it inherits now and @" + w.From + " does not pass on: nothing changed"
+}
+
+// InheritLoss is the refusal of a sync into t from another environment than its parent that
+// would give t less than it inherits now: unnamed, keys the source's inherit: does not name,
+// and unset, keys it names with no value there. Each is a value t inherits, which a sync
+// from the source drops. Its fixes, alternatives: the source's, every step in one (name
+// what is not named, set what has no value, release it if its inherit: changed), then sync
+// again; and the parent's sync, when the parent resolves.
+func (w InheritFrom) InheritLoss(t *Target, unnamed, unset []string) *report.Failure {
+	f := &report.Failure{Msg: w.lossMsg(t, report.JoinAnd(append(slices.Clone(unnamed), unset...)))}
+	var steps, cmds []string
 	if len(unnamed) > 0 {
-		f.Details = append(f.Details, report.JoinAnd(unnamed)+": not in "+fromName+"'s inherit:")
-		f.Remedies = append(f.Remedies, report.Fix("name "+report.JoinAnd(unnamed)+" in "+fromName+"'s inherit: in config.yaml, release @"+from+", then sync again:", "devopsy @"+fromHint+" --release", again))
+		f.Details = append(f.Details, report.JoinAnd(unnamed)+": not in "+w.Name+"'s inherit:")
+		steps = append(steps, "name "+report.JoinAnd(unnamed)+" in "+w.Name+"'s inherit: in config.yaml")
 	}
 	if len(unset) > 0 {
-		f.Details = append(f.Details, report.JoinAnd(unset)+": in "+fromName+"'s inherit:, with no value there")
-		f.Remedies = append(f.Remedies, report.Fix("set "+report.JoinAnd(unset)+" on @"+from+", then sync again:", "devopsy @"+fromHint+" --vars set "+strings.Join(unset, " "), again))
+		f.Details = append(f.Details, report.JoinAnd(unset)+": in "+w.Name+"'s inherit:, with no value there")
+		steps = append(steps, "set "+report.JoinAnd(unset)+" on @"+w.From)
+		cmds = append(cmds, "devopsy @"+w.Hint+" --vars set "+strings.Join(unset, " "))
 	}
-	if parent != "" {
-		f.Remedies = append(f.Remedies, report.Fix("sync from its parent instead:", parent))
+	if len(unnamed) > 0 {
+		steps = append(steps, "release @"+w.From)
+		cmds = append(cmds, "devopsy @"+w.Hint+" --release")
+	}
+	f.Remedies = append(f.Remedies, report.Fix(strings.Join(steps, ", ")+", then sync again:", append(cmds, w.Again)...))
+	if w.Parent != "" {
+		f.Remedies = append(f.Remedies, report.Fix("sync from its parent instead:", w.Parent))
 	}
 	return f
+}
+
+// keptInherited is shell refusing, under the child's lock with what the sync gives in its
+// pending file (pending), a sync that would drop a key the child inherits now
+// (InheritedKeys): the operator's check (InheritLoss) said it before anything began, this
+// one holds whatever changed since, reading only the child's files. refuse ends the script.
+// Nothing without w (a sync from the parent).
+func (w *InheritFrom) keptInherited(t *Target, pending, refuse string) string {
+	if w == nil {
+		return ""
+	}
+	fix := report.Fix("name or set $ki_lost on @"+w.From+" ("+w.Name+"'s inherit: in config.yaml), release it, then sync again:", "devopsy @"+w.Hint+" --release", w.Again)
+	fixes := []report.Remedy{fix}
+	if w.Parent != "" {
+		fixes = append(fixes, report.Fix("sync from its parent instead:", w.Parent))
+	}
+	return `if [ -f ` + pending + ` ]; then
+` + envSets + `  ki_lost=
+  for ki_k in $(` + InheritedKeys + `); do
+    env_sets "$ki_k" ` + pending + ` || ki_lost="$ki_lost${ki_lost:+, }$ki_k"
+  done
+  if [ -n "$ki_lost" ]; then
+    devopsy --say error "` + w.lossMsg(t, "$ki_lost") + `" ` + sayRemedies(fixes...) + `
+    ` + refuse + `
+  fi
+fi
+`
 }
 
 // envSets is shell succeeding when the file $2 sets the key $1 as the loader reads it
@@ -1138,7 +1185,7 @@ fi
 ` + o.wipingGuard(t, "exit 1") + `
 id=$(readlink "$base/current"); id=${id#releases/}; id=${id%/` + CodeDir + `}
 rel="$base/releases/$id"
-` + o.sameServerCopy() + recoverFetch + startChecks(projectName, run, InheritPendingEnv+`="$base"/`+Quote(SyncInheritPending(o.ID))+" ", nothingSaid("nothing changed"), append([]string{"--sync"}, o.againFlags()...)...) + o.imagesExport() + `# Before anything stops, still armed: the child's data services'
+` + o.sameServerCopy() + o.FromOther.keptInherited(t, `"$base"/`+Quote(SyncInheritPending(o.ID)), "exit 1") + recoverFetch + startChecks(projectName, run, InheritPendingEnv+`="$base"/`+Quote(SyncInheritPending(o.ID))+" ", nothingSaid("nothing changed"), append([]string{"--sync"}, o.againFlags()...)...) + o.imagesExport() + `# Before anything stops, still armed: the child's data services'
 # versions and tags must allow the parent's data (img sync-check), as
 # their labels read with the pending inherited variables: an abort or a
 # session gone meanwhile ends this, nothing stopped.
