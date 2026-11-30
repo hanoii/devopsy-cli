@@ -574,9 +574,13 @@ func valuesInArgs(t *remote.Target, flag string, args []string, show bool) []rep
 // show (remote.Show): marked and escaped at a terminal, as they came through a pipe.
 func printServers(t *remote.Target, text string) {
 	shown := remote.Show(t)
-	// In parts, as a session's reads come: a whole log is one string.
+	// In parts, as a session's reads come (a whole log is one string), each cut at its last
+	// newline: a stream starts a part's first row anew, so a line cut would show as two rows.
 	for len(text) > 0 {
 		n := min(len(text), 32<<10)
+		if i := strings.LastIndexByte(text[:n], '\n'); i >= 0 && n < len(text) {
+			n = i + 1
+		}
 		_, _ = io.WriteString(shown.Out, text[:n])
 		text = text[n:]
 	}

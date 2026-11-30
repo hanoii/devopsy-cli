@@ -1,6 +1,8 @@
 package main
 
 import (
+	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -221,5 +223,42 @@ func TestServerLogSaysItsEnd(t *testing.T) {
 	log := readString(filepath.Join(s.root, "shop", "prod", "releases", id, remote.ServerLogFile))
 	if !regexp.MustCompile(`\ndevopsy: the server's part ended at [0-9-]{10} [0-9:]{8} UTC, exit 0\n$`).MatchString(log) || strings.Contains(out, "the server's part ended") {
 		t.Errorf("the server's log, not ending on its end or said in the session:\n%s\nsession:\n%s", log, out)
+	}
+}
+
+// --log at a terminal shows each line of a long log on a row of its own: printServers hands the
+// stream its parts cut at their last newline, since a stream starts a part's first row anew.
+func TestLogAtATerminalKeepsEachLineOnARow(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	id := strings.TrimPrefix(s.current("prod"), "releases/")
+	log := filepath.Join(s.root, "shop", "prod", "releases", id, remote.LogFile)
+	var lines strings.Builder
+	for i := range 2000 {
+		fmt.Fprintf(&lines, "2026-10-17 10:00:00 line %d of the build, with words enough to fill a row END\n", i)
+	}
+	f, err := os.OpenFile(log, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(lines.String()); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	out, code := atTerminalRun(t, s, "", "@prod", "--log")
+	out = regexp.MustCompile(`\x1b\[[0-9;?]*[a-zA-Z]|\r`).ReplaceAllString(out, "")
+	whole, broken := 0, []string{}
+	for _, row := range strings.Split(out, "\n") {
+		switch {
+		case !strings.Contains(row, "of the build") && !strings.Contains(row, "END"):
+		case regexp.MustCompile(`^@one: .*line [0-9]+ of the build, with words enough to fill a row END$`).MatchString(row):
+			whole++
+		default:
+			broken = append(broken, row)
+		}
+	}
+	if code != 0 || whole != 2000 || len(broken) > 0 {
+		t.Errorf("--log at a terminal (%d): %d of 2000 lines whole, %d rows of a line broken, the first: %q", code, whole, len(broken), broken[:min(len(broken), 4)])
 	}
 }
