@@ -103,12 +103,14 @@ func inheritVars(ctx context.Context, job *syncJob, rlog *releaseLog, pending bo
 	// the keys its release takes. Written even empty: what the child inherited before goes, and
 	// the write says what the child takes.
 	var lines strings.Builder
+	set := map[string]bool{}
 	for _, k := range job.inherit {
 		if v, ok := nearestValue(read.levels, k); ok {
 			if err := inheritable(k, v); err != nil {
 				return fmt.Errorf("@%s: %w", targetRef(p), err)
 			}
 			lines.WriteString(cli.DotenvLine(k, v) + "\n")
+			set[k] = true
 		}
 	}
 	var takes []string
@@ -131,7 +133,7 @@ func inheritVars(ctx context.Context, job *syncJob, rlog *releaseLog, pending bo
 	job.take(takes)
 	var keys, unset []string
 	for _, k := range job.inherit {
-		if _, ok := nearestValue(read.levels, k); ok {
+		if set[k] {
 			keys = append(keys, k)
 		} else {
 			unset = append(unset, k)
@@ -165,26 +167,20 @@ func runInherit(t *remote.Target, projectName string, args []string) int {
 	}
 	p := t.ParentTarget
 	job := &syncJob{child: t, parent: p, projectName: projectName, parentName: p.ComposeName()}
-	for _, x := range []*remote.Target{p, t} {
-		var out bytes.Buffer
-		script := remote.CurrentExistsScript(x, nil)
-		if x == p {
-			script = remote.ParentInheritScript(p)
-		}
-		code, err := remote.Call{Target: x, Script: script, Stdin: bytes.NewReader(nil), Stdout: &out}.Run(context.Background())
-		if err != nil {
-			return failErr(err)
-		}
-		if code != 0 {
-			return fail(fmt.Sprintf("could not check @%s (%d)", targetRef(x), code))
-		}
-		if !remote.ParseCurrent(out.String()).Current {
-			return fail(fmt.Sprintf("@%s (%s:%s) has no current release: release it first", targetRef(x), x.Host, x.Path))
-		}
-		if x == p {
-			job.inherit = remote.ParseInherit(out.String())
-		}
+	// The parent's names; the child's current release is the write's to check, which reads
+	// what it takes there.
+	var out bytes.Buffer
+	code, err := remote.Call{Target: p, Script: remote.ParentInheritScript(p), Stdin: bytes.NewReader(nil), Stdout: &out}.Run(context.Background())
+	if err != nil {
+		return failErr(err)
 	}
+	if code != 0 {
+		return fail(fmt.Sprintf("could not check @%s (%d)", targetRef(p), code))
+	}
+	if !remote.ParseCurrent(out.String()).Current {
+		return fail(fmt.Sprintf("@%s (%s:%s) has no current release: release it first", targetRef(p), p.Host, p.Path))
+	}
+	job.inherit = remote.ParseInherit(out.String())
 	rlog := newReleaseLog("inherit", t)
 	if err := inheritVars(context.Background(), job, rlog, false, "inherited"); err != nil {
 		return failInherit(err, "")
@@ -195,9 +191,9 @@ func runInherit(t *remote.Target, projectName string, args []string) int {
 		return 0
 	}
 	// What applies them, as --vars set says it.
-	var out bytes.Buffer
-	if code, err := (remote.Call{Target: t, Script: remote.VarsHintScript(t), Stdin: bytes.NewReader(nil), Stdout: &out}).Run(context.Background()); err == nil && code == 0 {
-		_, applied := remote.ParseVarsApplied(out.String())
+	var hint bytes.Buffer
+	if code, err := (remote.Call{Target: t, Script: remote.VarsHintScript(t), Stdin: bytes.NewReader(nil), Stdout: &hint}).Run(context.Background()); err == nil && code == 0 {
+		_, applied := remote.ParseVarsApplied(hint.String())
 		sayApplied(t, nil, "inherited into "+varsScope(t, nil), cli.Edit{File: ".env"}, applied)
 	}
 	return 0

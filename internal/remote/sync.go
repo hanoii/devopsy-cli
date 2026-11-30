@@ -6,6 +6,7 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -1487,12 +1488,12 @@ var toolVars = func() map[string]bool {
 }()
 
 // ParseInherit is the keys in ParentCheckScript's or
-// ParentInheritScript's output.
+// ParentInheritScript's output, each once.
 func ParseInherit(out string) []string {
 	var keys []string
 	for _, line := range strings.Split(out, "\n") {
 		// A name alone: the source's server answers, and its keys reach the child's scripts.
-		if k, ok := strings.CutPrefix(strings.TrimRight(line, "\r"), "inherit\t"); ok && VarNameRe.MatchString(k) {
+		if k, ok := strings.CutPrefix(strings.TrimRight(line, "\r"), "inherit\t"); ok && VarNameRe.MatchString(k) && !slices.Contains(keys, k) {
 			keys = append(keys, k)
 		}
 	}

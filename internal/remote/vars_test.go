@@ -402,7 +402,7 @@ func TestVarsReadLevelListsEachEnv(t *testing.T) {
 // only names are taken, never a line a child's script would read as shell.
 func TestParseInheritTakesNamesAlone(t *testing.T) {
 	t.Parallel()
-	if got := ParseInherit("current\ninherit\tDB_PASSWORD\ninherit\t$(touch /tmp/x)\ninherit\tA B\ninherit\tAPP_KEY\r\n"); !slices.Equal(got, []string{"DB_PASSWORD", "APP_KEY"}) {
+	if got := ParseInherit("current\ninherit\tDB_PASSWORD\ninherit\t$(touch /tmp/x)\ninherit\tA B\ninherit\tAPP_KEY\r\ninherit\tDB_PASSWORD\n"); !slices.Equal(got, []string{"DB_PASSWORD", "APP_KEY"}) {
 		t.Errorf("ParseInherit: %q", got)
 	}
 }
