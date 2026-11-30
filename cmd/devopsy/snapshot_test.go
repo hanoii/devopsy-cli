@@ -4538,7 +4538,7 @@ func TestRestoreFailedStepSaysAnError(t *testing.T) {
 
 // A session handed the operator's terminal itself as its stdout (--snapshots remove, as
 // --server-setup's and --project-users setup's applies are) shows the server's rows marked and
-// escaped, as one given nothing does (remote.SSHStreams): an OSC 52 clipboard write never
+// escaped, as one given nothing does (remote.Call.Run): an OSC 52 clipboard write never
 // reaches the terminal, and a row never reads as this devopsy's own.
 func TestSnapshotsRemoveMarksItsSession(t *testing.T) {
 	t.Parallel()

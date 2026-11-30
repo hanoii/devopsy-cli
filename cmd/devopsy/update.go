@@ -113,7 +113,7 @@ func runMatchServerVersion(t *remote.Target, args []string) int {
 		return fail(developmentBuild())
 	}
 	var out bytes.Buffer
-	code, err := remote.SSH(t, remote.VersionScript(), bytes.NewReader(nil), &out, false)
+	code, err := remote.Call{Target: t, Script: remote.VersionScript(), Stdin: bytes.NewReader(nil), Stdout: &out}.Run(context.Background())
 	if err != nil {
 		return failErr(err)
 	}

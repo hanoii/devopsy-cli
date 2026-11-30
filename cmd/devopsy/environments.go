@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -59,7 +60,7 @@ func listEnvironments(project *remote.Project, servers []string) int {
 		}
 		var out bytes.Buffer
 		t := &remote.Target{Host: server, Project: project}
-		c, err := remote.SSH(t, remote.EnvironmentsScript(t), bytes.NewReader(nil), &out, false)
+		c, err := remote.Call{Target: t, Script: remote.EnvironmentsScript(t), Stdin: bytes.NewReader(nil), Stdout: &out}.Run(context.Background())
 		if err != nil {
 			report.Fail(err)
 			code = 1

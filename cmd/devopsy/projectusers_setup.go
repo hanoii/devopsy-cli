@@ -42,9 +42,8 @@ func runProjectUsersSetup(t *remote.Target, args []string) int {
 	}
 	// An older server refuses in this first session, before anything: it carries the apply's
 	// needs too.
-	ctx := remote.WithAlsoNeeds(context.Background(), remote.ProjectUsersScript(t, apply))
 	var out bytes.Buffer
-	code, err := remote.SSHContext(ctx, t, nil, remote.ProjectUsersScript(t, step), bytes.NewReader(nil), &out, false, nil)
+	code, err := remote.Call{Target: t, Script: remote.ProjectUsersScript(t, step), Stdin: bytes.NewReader(nil), Stdout: &out, AlsoNeeds: remote.NeedsOf(remote.ProjectUsersScript(t, apply))}.Run(context.Background())
 	if err != nil {
 		return failErr(err)
 	}
@@ -90,7 +89,7 @@ func runProjectUsersSetup(t *remote.Target, args []string) int {
 	}
 	// The refusals said here, by their identities: the apply says only one new since.
 	apply = append(apply[:2], append([]string{"--said=" + strings.Join(said, ",")}, apply[2:]...)...)
-	code, err = remote.SSH(t, remote.ProjectUsersScript(t, apply), bytes.NewReader(nil), os.Stdout, false)
+	code, err = remote.Call{Target: t, Script: remote.ProjectUsersScript(t, apply), Stdin: bytes.NewReader(nil), Stdout: os.Stdout}.Run(context.Background())
 	if err != nil {
 		return failErr(err)
 	}

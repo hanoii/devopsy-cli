@@ -31,11 +31,11 @@ type parentVars struct {
 // readParent reads p's parentVars in one session, its trace only when
 // trace (a child inheriting keys: it runs p's devopsy, env capability
 // included, and needs its current release).
-func readParent(ctx context.Context, p *remote.Target, trace bool) (parentVars, error) {
+func readParent(ctx context.Context, p *remote.Target, trace bool, alsoNeeds []string) (parentVars, error) {
 	var out bytes.Buffer
 	// A parent out of reach fails in seconds (SSHOptions' connect
 	// timeout), never holding up what refreshes from it.
-	code, err := remote.SSHContext(ctx, p, nil, remote.ParentReadScript(p, trace), bytes.NewReader(nil), &out, false, nil)
+	code, err := remote.Call{Target: p, Script: remote.ParentReadScript(p, trace), Stdin: bytes.NewReader(nil), Stdout: &out, AlsoNeeds: alsoNeeds}.Run(ctx)
 	if err != nil {
 		return parentVars{}, err
 	}
@@ -210,7 +210,7 @@ func writeParentEnv(ctx context.Context, c, src *remote.Target, ref string, read
 		return err
 	}
 	var res bytes.Buffer
-	code, err := remote.SSHContext(remote.WithGate(ctx), c, nil, remote.ParentEnvWriteScript(c, pendingID), strings.NewReader(remote.GatedInput(content)), &res, false, nil)
+	code, err := remote.Call{Target: c, Script: remote.ParentEnvWriteScript(c, pendingID), Stdin: strings.NewReader(remote.GatedInput(content)), Stdout: &res, Gate: true}.Run(ctx)
 	if err != nil {
 		return err
 	}
@@ -274,7 +274,7 @@ func refreshParentEnv(ctx context.Context, c *remote.Target, projectDir string, 
 		line = *header
 	} else {
 		var out bytes.Buffer
-		code, err := remote.SSHContext(ctx, c, nil, remote.ParentEnvReadScript(c), bytes.NewReader(nil), &out, false, nil)
+		code, err := remote.Call{Target: c, Script: remote.ParentEnvReadScript(c), Stdin: bytes.NewReader(nil), Stdout: &out}.Run(ctx)
 		if err != nil || code != 0 {
 			log.Warn(fmt.Sprintf("could not read @%s's shared/%s: its copy of its parent's variables stays as it was", targetRef(c), remote.ParentEnvFile))
 			return
@@ -303,13 +303,13 @@ func refreshParentEnv(ctx context.Context, c *remote.Target, projectDir string, 
 		ref = src.Address
 	}
 	if sameHost(c.Host, src.Host) {
-		code, err := remote.SSHContext(ctx, c, nil, remote.ParentEnvCopyScript(c, src.Path, remote.ParentEnvHeader(ref, from), from), bytes.NewReader(nil), io.Discard, false, nil)
+		code, err := remote.Call{Target: c, Script: remote.ParentEnvCopyScript(c, src.Path, remote.ParentEnvHeader(ref, from), from), Stdin: bytes.NewReader(nil), Stdout: io.Discard}.Run(ctx)
 		if err != nil || code != 0 {
 			log.Warn(fmt.Sprintf("could not copy @%s's shared/%s into @%s's (%v, %d): the copy stays as it was", targetRef(src), remote.ParentEnvFile, targetRef(c), err, code))
 		}
 		return
 	}
-	read, err := readParent(ctx, src, false)
+	read, err := readParent(ctx, src, false, nil)
 	if err != nil {
 		log.Warn(fmt.Sprintf("could not read @%s's variables (%v): @%s's copy of them stays as it was", targetRef(src), err, targetRef(c)))
 		return

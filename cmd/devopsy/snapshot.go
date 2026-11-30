@@ -1644,7 +1644,7 @@ func runSnapshots(t *remote.Target, projectName string, args []string) int {
 		if code != 0 {
 			return code
 		}
-		code, err := remote.SSHWith(t, nil, remote.SnapshotExportScript(t, id), bytes.NewReader(nil), os.Stdout, false, nil)
+		code, err := remote.Call{Target: t, Script: remote.SnapshotExportScript(t, id), Stdin: bytes.NewReader(nil), Stdout: os.Stdout}.Run(context.Background())
 		if err != nil {
 			return failErr(err)
 		}
@@ -1661,7 +1661,7 @@ func runSnapshots(t *remote.Target, projectName string, args []string) int {
 			report.Error("--snapshots import reads a snapshot from stdin: < snapshot.tar, or a pipe (aws s3 cp s3://... - |)")
 			return 1
 		}
-		code, err := remote.SSHContext(remote.WithGate(context.Background()), t, nil, remote.SnapshotImportScript(t, projectName), os.Stdin, nil, false, nil)
+		code, err := remote.Call{Target: t, Script: remote.SnapshotImportScript(t, projectName), Stdin: os.Stdin, Gate: true}.Run(context.Background())
 		if err != nil {
 			return failErr(err)
 		}
@@ -1675,7 +1675,7 @@ func runSnapshots(t *remote.Target, projectName string, args []string) int {
 		return usage(t, cli.WordsError("--snapshots", words, "remove", "<id>..."))
 	}
 	var out bytes.Buffer
-	code, err := remote.SSH(t, remote.SnapshotsScript(t, projectName), bytes.NewReader(nil), &out, false)
+	code, err := remote.Call{Target: t, Script: remote.SnapshotsScript(t, projectName), Stdin: bytes.NewReader(nil), Stdout: &out}.Run(context.Background())
 	if err != nil {
 		return failErr(err)
 	}
@@ -1781,7 +1781,7 @@ func runSnapshots(t *remote.Target, projectName string, args []string) int {
 			return 1
 		}
 	}
-	code, err = remote.SSH(t, remote.SnapshotsRemoveScript(t, projectName, picked), bytes.NewReader(nil), os.Stdout, false)
+	code, err = remote.Call{Target: t, Script: remote.SnapshotsRemoveScript(t, projectName, picked), Stdin: bytes.NewReader(nil), Stdout: os.Stdout}.Run(context.Background())
 	if err != nil {
 		return failErr(err)
 	}
@@ -2900,7 +2900,7 @@ var restoringAs = regexp.MustCompile(regexp.QuoteMeta(report.Prefix) + `restorin
 // it takes them); else a failure said, and its code.
 func resolveSnapshot(t *remote.Target, projectName, word, nothing string, whole bool, args []string) (string, int) {
 	var out bytes.Buffer
-	code, err := remote.SSH(t, remote.SnapshotsScript(t, projectName), bytes.NewReader(nil), &out, false)
+	code, err := remote.Call{Target: t, Script: remote.SnapshotsScript(t, projectName), Stdin: bytes.NewReader(nil), Stdout: &out}.Run(context.Background())
 	if err != nil || code != 0 {
 		if err != nil {
 			report.Fail(err)
@@ -3005,12 +3005,12 @@ func runRestore(t *remote.Target, projectName string, args []string) int {
 		// the question refuses, and nothing is looked at.
 		if atTerminal() {
 			report.Info("looking at snapshot " + id + " before asking")
-			if code, err := remote.SSH(t, remote.RestoreLookScript(t, projectName, id, withEnv, noCode, false), bytes.NewReader(nil), io.Discard, false); err == nil && code == 0 {
+			if code, err := (remote.Call{Target: t, Script: remote.RestoreLookScript(t, projectName, id, withEnv, noCode, false), Stdin: bytes.NewReader(nil), Stdout: io.Discard}).Run(context.Background()); err == nil && code == 0 {
 				looked = remote.RestoreLookedEnv + "=1; export " + remote.RestoreLookedEnv + "\n"
 			}
 		} else if !withEnv {
 			// The question refuses: what --with-env would change is said first, the tars unread.
-			_, _ = remote.SSH(t, remote.RestoreLookScript(t, projectName, id, withEnv, noCode, true), bytes.NewReader(nil), io.Discard, false)
+			_, _ = remote.Call{Target: t, Script: remote.RestoreLookScript(t, projectName, id, withEnv, noCode, true), Stdin: bytes.NewReader(nil), Stdout: io.Discard}.Run(context.Background())
 		}
 		how := ", as a new release"
 		if noCode {
@@ -3052,7 +3052,7 @@ func restoreOutcome(t *remote.Target, id string, code int, erred bool, log *repo
 		return
 	}
 	var out bytes.Buffer
-	if c, err := remote.SSH(t, remote.CurrentExistsScript(t, nil), bytes.NewReader(nil), &out, false); err != nil || c != 0 {
+	if c, err := (remote.Call{Target: t, Script: remote.CurrentExistsScript(t, nil), Stdin: bytes.NewReader(nil), Stdout: &out}).Run(context.Background()); err != nil || c != 0 {
 		return
 	}
 	if mark := remote.ParseCurrent(out.String()).Mark; mark != nil && mark.IsRestore() && mark.From == id {

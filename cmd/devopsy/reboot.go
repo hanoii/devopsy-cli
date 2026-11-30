@@ -70,7 +70,7 @@ func runReboot(t *remote.Target, args []string) int {
 	}
 	if !yes {
 		var out bytes.Buffer
-		code, err := remote.SSH(t, remote.RebootScript(t, "look"), bytes.NewReader(nil), &out, false)
+		code, err := remote.Call{Target: t, Script: remote.RebootScript(t, "look"), Stdin: bytes.NewReader(nil), Stdout: &out}.Run(context.Background())
 		if err != nil {
 			return failErr(err)
 		}
@@ -90,7 +90,7 @@ func runReboot(t *remote.Target, args []string) int {
 		}
 	}
 	var out bytes.Buffer
-	code, err := remote.SSH(t, remote.RebootScript(t, "act"), bytes.NewReader(nil), &out, false)
+	code, err := remote.Call{Target: t, Script: remote.RebootScript(t, "act"), Stdin: bytes.NewReader(nil), Stdout: &out}.Run(context.Background())
 	if code == remote.AskedAsProjectUser {
 		return refused(out.String())
 	}
@@ -178,7 +178,7 @@ func bootTry(t *remote.Target) func(context.Context) (string, bool) {
 		ctx, cancel := context.WithTimeout(ctx, rebootTryBound)
 		defer cancel()
 		var out bytes.Buffer
-		code, err := remote.SSHStreams(ctx, t, rebootTryOptions, remote.BootIDScript, bytes.NewReader(nil), &out, io.Discard, false, nil)
+		code, err := remote.Call{Target: t, Script: remote.BootIDScript, Stdin: bytes.NewReader(nil), Stdout: &out, Stderr: io.Discard, Options: rebootTryOptions}.Run(ctx)
 		id := strings.TrimSpace(out.String())
 		if err != nil || code != 0 || id == "" || strings.ContainsAny(id, " \n") {
 			return "", false

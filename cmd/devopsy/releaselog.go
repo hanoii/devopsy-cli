@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"regexp"
@@ -127,7 +128,7 @@ func (l *releaseLog) save(t *remote.Target, what string, code int, id string, in
 	if after {
 		text = append([]byte("\n"), text...)
 	}
-	c, err := remote.SSHWith(t, nil, remote.LogSaveScript(t, id, after), bytes.NewReader(text), io.Discard, false, nil)
+	c, err := remote.Call{Target: t, Script: remote.LogSaveScript(t, id, after), Stdin: bytes.NewReader(text), Stdout: io.Discard}.Run(context.Background())
 	if err != nil || c != 0 {
 		why := fmt.Sprint(c)
 		if err != nil {

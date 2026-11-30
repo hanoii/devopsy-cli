@@ -40,7 +40,7 @@ func runProjectUsers(t *remote.Target, args []string) int {
 	if len(args) > 2 {
 		return runDestroyProjectUser(t, args, len(args) == 4)
 	}
-	code, err := projectUsersSession(context.Background(), t, args, args)
+	code, err := projectUsersSession(t, args, args, nil)
 	if err != nil {
 		return failErr(err)
 	}
@@ -50,9 +50,9 @@ func runProjectUsers(t *remote.Target, args []string) int {
 // projectUsersSession runs --project-users' step with words on t and prints what it printed,
 // unless it was asked as a project user, which it refuses (exit 1), naming the deploy user's
 // address with typed, the words as the operator typed them.
-func projectUsersSession(ctx context.Context, t *remote.Target, words, typed []string) (int, error) {
+func projectUsersSession(t *remote.Target, words, typed, alsoNeeds []string) (int, error) {
 	var out bytes.Buffer
-	code, err := remote.SSHContext(ctx, t, nil, remote.ProjectUsersScript(t, words), bytes.NewReader(nil), &out, false, nil)
+	code, err := remote.Call{Target: t, Script: remote.ProjectUsersScript(t, words), Stdin: bytes.NewReader(nil), Stdout: &out, AlsoNeeds: alsoNeeds}.Run(context.Background())
 	if err != nil {
 		return code, err
 	}
@@ -73,8 +73,7 @@ func runDestroyProjectUser(t *remote.Target, typed []string, yes bool) int {
 	act := remote.ProjectUsersScript(t, words)
 	if !yes {
 		// An older server refuses in this first session, before anything.
-		ctx := remote.WithAlsoNeeds(context.Background(), act)
-		code, err := projectUsersSession(ctx, t, append(slices.Clone(words), "--list"), typed)
+		code, err := projectUsersSession(t, append(slices.Clone(words), "--list"), typed, remote.NeedsOf(act))
 		if err != nil {
 			return failErr(err)
 		}
@@ -86,7 +85,7 @@ func runDestroyProjectUser(t *remote.Target, typed []string, yes bool) int {
 			return failErr(err)
 		}
 	}
-	code, err := projectUsersSession(context.Background(), t, words, typed)
+	code, err := projectUsersSession(t, words, typed, nil)
 	if err != nil {
 		return failErr(err)
 	}

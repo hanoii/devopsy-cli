@@ -1302,7 +1302,7 @@ func runServerInfo(t *remote.Target, args []string) int {
 	// The facts' first byte is when the server's clock is compared: the
 	// session's end comes after.
 	out := &firstWrite{}
-	code, err := remote.SSH(t, remote.ServerInfoScript(t), bytes.NewReader(nil), out, false)
+	code, err := remote.Call{Target: t, Script: remote.ServerInfoScript(t), Stdin: bytes.NewReader(nil), Stdout: out}.Run(context.Background())
 	if err != nil {
 		return failErr(err)
 	}

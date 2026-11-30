@@ -180,7 +180,7 @@ func runRemote(cwd string, args []string, verbose int) int {
 
 	tty := term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
 	ssh := func(script string, stdin io.Reader, tty bool) int {
-		code, err := remote.SSH(t, script, stdin, nil, tty)
+		code, err := remote.Call{Target: t, Script: script, Stdin: stdin, TTY: tty}.Run(context.Background())
 		if err != nil {
 			return failErr(err)
 		}
@@ -207,7 +207,7 @@ func runRemote(cwd string, args []string, verbose int) int {
 		if root {
 			// -l comes before the destination, so it wins over its user@
 			// and ~/.ssh/config's User.
-			code, err := remote.SSHWith(t, []string{"-l", "root"}, remote.RootUserShellScript(), nil, nil, tty, nil)
+			code, err := remote.Call{Target: t, Script: remote.RootUserShellScript(), TTY: tty, Options: []string{"-l", "root"}}.Run(context.Background())
 			if err != nil {
 				return failErr(err)
 			}
@@ -317,7 +317,7 @@ func runRemote(cwd string, args []string, verbose int) int {
 			prefix = args[1]
 		}
 		var out bytes.Buffer
-		code, err := remote.SSH(t, remote.LogReadScript(t, prefix), bytes.NewReader(nil), &out, false)
+		code, err := remote.Call{Target: t, Script: remote.LogReadScript(t, prefix), Stdin: bytes.NewReader(nil), Stdout: &out}.Run(context.Background())
 		if err != nil {
 			return failErr(err)
 		}
@@ -504,10 +504,10 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	// The activation's own: a sync's are checked where it is decided
 	// (the child's current), and a release that does not sync runs on a
 	// server lacking them.
-	early := remote.WithAlsoNeeds(context.Background(), remote.ActivateScript(t, "0", false, projectName, phases, nil))
+	early := remote.NeedsOf(remote.ActivateScript(t, "0", false, projectName, phases, nil))
 	// A project whose compose files read a uid needs a server that gives them.
 	if readsUIDs {
-		early = remote.WithAlsoNeeded(early, remote.UIDsFeature)
+		early = append(early, remote.UIDsFeature)
 	}
 
 	// A role taken by another compose project on the server fails before
@@ -517,7 +517,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 		return failErr(err)
 	} else if role != "" {
 		var out bytes.Buffer
-		if code, err := remote.SSHContext(early, t, nil, remote.RoleHoldersScript(t, role), bytes.NewReader(nil), &out, false, nil); err != nil {
+		if code, err := (remote.Call{Target: t, Script: remote.RoleHoldersScript(t, role), Stdin: bytes.NewReader(nil), Stdout: &out, AlsoNeeds: early}).Run(context.Background()); err != nil {
 			return failErr(err)
 		} else if code != 0 {
 			return code
@@ -532,7 +532,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	// A new instance is a new site: confirm it, unless --yes.
 	if t.Instance != "" && !yes {
 		var out bytes.Buffer
-		code, err := remote.SSHContext(early, t, nil, remote.InstanceExistsScript(t), bytes.NewReader(nil), &out, false, nil)
+		code, err := remote.Call{Target: t, Script: remote.InstanceExistsScript(t), Stdin: bytes.NewReader(nil), Stdout: &out, AlsoNeeds: early}.Run(context.Background())
 		if err != nil {
 			return failErr(err)
 		}
@@ -563,7 +563,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	var parentEnv *string
 	if t.Parent != "" {
 		var out bytes.Buffer
-		code, err := remote.SSHContext(early, t, nil, remote.CurrentExistsScript(t, nil), bytes.NewReader(nil), &out, false, nil)
+		code, err := remote.Call{Target: t, Script: remote.CurrentExistsScript(t, nil), Stdin: bytes.NewReader(nil), Stdout: &out, AlsoNeeds: early}.Run(context.Background())
 		if err != nil {
 			return failErr(err)
 		}
@@ -717,12 +717,13 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	if job != nil {
 		syncOpts = &remote.SyncOptions{}
 	}
-	upSession := remote.WithAlsoNeeds(remote.WithGate(remote.WithoutInterrupt(upCtx)), remote.ActivateScript(t, "0", false, projectName, phases, syncOpts))
+	upNeeds := remote.NeedsOf(remote.ActivateScript(t, "0", false, projectName, phases, syncOpts))
 	if readsUIDs {
-		upSession = remote.WithAlsoNeeded(upSession, remote.UIDsFeature)
+		upNeeds = append(upNeeds, remote.UIDsFeature)
 	}
 	// Its stderr alone is logged: its stdout is the server's answer, a result.
-	code, err := remote.SSHStreams(upSession, t, nil, remote.HeartbeatLine()+remote.UploadScript(t, job != nil), pr, &idOut, io.MultiWriter(progress.before(errOut), rlog), false, nil)
+	code, err := remote.Call{Target: t, Script: remote.HeartbeatLine() + remote.UploadScript(t, job != nil), Stdin: pr, Stdout: &idOut, Stderr: io.MultiWriter(progress.before(errOut), rlog),
+		AlsoNeeds: upNeeds, Gate: true, NoInterrupt: true}.Run(upCtx)
 	id := strings.TrimSpace(idOut.String())
 	pr.Close()
 	upInterrupted := upCtx.Err() != nil
@@ -1070,7 +1071,7 @@ func runDestroy(t *remote.Target, projectName string, args []string) int {
 		// count that fails stops it, as --gc's listing does, saying its own words.
 		snaps := ""
 		var out bytes.Buffer
-		code, err := remote.SSHContext(remote.WithAlsoNeeds(context.Background(), remote.DestroyScript(t, projectName)), t, nil, remote.SnapshotsScript(t, projectName), bytes.NewReader(nil), &out, false, nil)
+		code, err := remote.Call{Target: t, Script: remote.SnapshotsScript(t, projectName), Stdin: bytes.NewReader(nil), Stdout: &out, AlsoNeeds: remote.NeedsOf(remote.DestroyScript(t, projectName))}.Run(context.Background())
 		if err != nil {
 			return failErr(err)
 		}
@@ -1093,7 +1094,7 @@ func runDestroy(t *remote.Target, projectName string, args []string) int {
 			return failErr(err)
 		}
 	}
-	code, err := remote.SSHContext(remote.WithGate(context.Background()), t, nil, remote.DestroyScript(t, projectName), strings.NewReader(remote.AckInput), nil, false, nil)
+	code, err := remote.Call{Target: t, Script: remote.DestroyScript(t, projectName), Stdin: strings.NewReader(remote.AckInput), Gate: true}.Run(context.Background())
 	if err != nil {
 		return failErr(err)
 	}
@@ -1111,7 +1112,7 @@ func runDestroy(t *remote.Target, projectName string, args []string) int {
 // --purge or a yes at the terminal, else a warning saying how.
 func purgeLeftovers(t *remote.Target, purge, terminal bool) int {
 	var out bytes.Buffer
-	if code, err := remote.SSH(t, remote.LeftoverScript(t, false), bytes.NewReader(nil), &out, false); err != nil || code != 0 {
+	if code, err := (remote.Call{Target: t, Script: remote.LeftoverScript(t, false), Stdin: bytes.NewReader(nil), Stdout: &out}).Run(context.Background()); err != nil || code != 0 {
 		return 0 // the environment is gone: what is left only waits
 	}
 	// Each level left with what it holds: its .env, else only the record of the images its
@@ -1144,7 +1145,7 @@ func purgeLeftovers(t *remote.Target, purge, terminal bool) int {
 			[]string{"no environment is left there: its .env stays, with what --vars-project or --vars-instance set, for the next environment released there"}, purgeHint)
 		return 0
 	}
-	code, err := remote.SSH(t, remote.LeftoverScript(t, true), bytes.NewReader(nil), nil, false)
+	code, err := remote.Call{Target: t, Script: remote.LeftoverScript(t, true), Stdin: bytes.NewReader(nil)}.Run(context.Background())
 	if err != nil {
 		return failErr(err)
 	}
@@ -1271,12 +1272,9 @@ func liveSession(t *remote.Target, script string, rlog *releaseLog, log *report.
 	// said nothing went live).
 	var past atomic.Bool
 	live := past.Load
-	sctx := remote.WithBeat(remote.WithLive(remote.WithoutInterrupt(ctx), &past), w)
-	if words.erred != nil {
-		sctx = remote.WithErrorSeen(sctx, words.erred)
-	}
 	go func() {
-		code, err := remote.SSHContext(sctx, t, nil, remote.WatchEnv+"=1\n"+remote.HeartbeatLine()+script, r, nil, false, rlog)
+		code, err := remote.Call{Target: t, Script: remote.WatchEnv + "=1\n" + remote.HeartbeatLine() + script, Stdin: r, Log: rlog,
+			Beat: w, Live: &past, ErrorSeen: words.erred, NoInterrupt: true}.Run(ctx)
 		done <- result{code, err}
 	}()
 	var res result

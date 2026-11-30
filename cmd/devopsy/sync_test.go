@@ -5016,7 +5016,7 @@ func TestOlderServerActivationRefusesBeforeUpload(t *testing.T) {
 	}
 }
 
-// An upload checks its activation's needs (remote.WithAlsoNeeds), so a
+// An upload checks its activation's needs (remote.Call's AlsoNeeds), so a
 // server lacking one refuses before anything changes: before the upload,
 // but only then, after everything else a release does first. A child's
 // first release to a server lacking release-snapshots (where every

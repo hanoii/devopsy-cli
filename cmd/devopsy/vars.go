@@ -92,7 +92,7 @@ func runVars(t *remote.Target, flag string, args []string, lookup func(string) (
 			return usage(t, cli.UsageError{Flag: flag + " " + action, Word: args[0]})
 		}
 		var out bytes.Buffer
-		code, err := remote.SSH(t, remote.VarsReadScript(t, level), bytes.NewReader(nil), &out, false)
+		code, err := remote.Call{Target: t, Script: remote.VarsReadScript(t, level), Stdin: bytes.NewReader(nil), Stdout: &out}.Run(context.Background())
 		if err != nil {
 			return failErr(err)
 		}
@@ -246,7 +246,7 @@ func varValue(k string, only, show bool, lookup func(string) (string, bool)) (st
 func editVars(t *remote.Target, level *remote.Level, script, stdin, verb string, keys, empty []string) int {
 	var out bytes.Buffer
 	// Gated: the values go once the server holds the release lock.
-	code, err := remote.SSHContext(remote.WithGate(context.Background()), t, nil, script, strings.NewReader(remote.GatedInput(stdin)), &out, false, nil)
+	code, err := remote.Call{Target: t, Script: script, Stdin: strings.NewReader(remote.GatedInput(stdin)), Stdout: &out, Gate: true}.Run(context.Background())
 	if err != nil {
 		return failErr(err)
 	}

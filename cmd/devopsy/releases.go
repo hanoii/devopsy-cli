@@ -56,7 +56,7 @@ func runReleases(t *remote.Target, projectName string, args []string) int {
 	}
 
 	var out bytes.Buffer
-	code, err := remote.SSH(t, remote.ReleasesScript(t), bytes.NewReader(nil), &out, false)
+	code, err := remote.Call{Target: t, Script: remote.ReleasesScript(t), Stdin: bytes.NewReader(nil), Stdout: &out}.Run(context.Background())
 	if err != nil {
 		return failErr(err)
 	}
@@ -114,7 +114,7 @@ func runReleases(t *remote.Target, projectName string, args []string) int {
 	for i, r := range chosen {
 		ids[i] = r.ID
 	}
-	code, err = remote.SSHContext(remote.WithGate(context.Background()), t, nil, remote.ReleasesRemoveScript(t, projectName, ids, slices.Contains(words[1:], "failed")), strings.NewReader(remote.AckInput), nil, false, nil)
+	code, err = remote.Call{Target: t, Script: remote.ReleasesRemoveScript(t, projectName, ids, slices.Contains(words[1:], "failed")), Stdin: strings.NewReader(remote.AckInput), Gate: true}.Run(context.Background())
 	if err != nil {
 		return failErr(err)
 	}

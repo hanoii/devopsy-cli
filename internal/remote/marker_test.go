@@ -134,14 +134,14 @@ func TestSSHSwitchMarker(t *testing.T) {
 	// One stream, as activations print: on two, the order is a race.
 	script := "exec 1>&2; echo before; echo " + SwitchMarker + " t1; echo after"
 	var out, log bytes.Buffer
-	if _, err := SSHStreams(context.Background(), tg, nil, script, strings.NewReader(""), &out, &out, false, nil); err != nil {
+	if _, err := (Call{Target: tg, Script: script, Stdin: strings.NewReader(""), Stdout: &out, Stderr: &out}).Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), SwitchMarker) {
 		t.Errorf("unlogged session filtered: %q", out.String())
 	}
 	out.Reset()
-	if _, err := SSHStreams(context.Background(), tg, nil, script, strings.NewReader(""), &out, &out, false, &log); err != nil {
+	if _, err := (Call{Target: tg, Script: script, Stdin: strings.NewReader(""), Stdout: &out, Stderr: &out, Log: &log}).Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(out.String(), SwitchMarker) || !strings.Contains(out.String(), "after") {
@@ -164,7 +164,7 @@ func TestSSHKilled(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("DEVOPSY_SSH_COMMAND", filepath.Join(bin, "fakessh")+" -o X=1")
-	code, err := SSHStreams(context.Background(), &Target{Host: "h"}, nil, "true", strings.NewReader(""), io.Discard, io.Discard, false, nil)
+	code, err := Call{Target: &Target{Host: "h"}, Script: "true", Stdin: strings.NewReader(""), Stdout: io.Discard, Stderr: io.Discard}.Run(context.Background())
 	if err != nil || code != 255 {
 		t.Errorf("ssh killed: %d %v", code, err)
 	}

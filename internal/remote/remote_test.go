@@ -309,7 +309,7 @@ func TestScriptsVerboseCalls(t *testing.T) {
 
 // TestRoleHoldersChecksServer keeps the role check, the first session of
 // a release with a role, a session like the others: what the release
-// needs is checked there (WithAlsoNeeds), so a server whose devopsy
+// needs is checked there (Call.AlsoNeeds), so a server whose devopsy
 // lacks it refuses before Docker is asked anything.
 func TestRoleHoldersChecksServer(t *testing.T) {
 	t.Parallel()

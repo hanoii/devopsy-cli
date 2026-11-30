@@ -1,7 +1,6 @@
 package remote
 
 import (
-	"context"
 	"regexp"
 	"slices"
 	"strings"
@@ -256,7 +255,7 @@ func Needs(script string) []string {
 }
 
 // needsEnv names, for basePrelude's check, what the script needs: set by
-// SSHStreams in front of every script it sends.
+// Call.Run in front of every script it sends.
 const needsEnv = "devopsy_needs"
 
 // needsLine is the line WithNeeds puts in front of script.
@@ -270,28 +269,12 @@ func needsLine(script string, also ...string) string {
 	return needsEnv + "=" + Quote(strings.Join(needs, " ")) + "\n"
 }
 
-type alsoNeedsKey struct{}
-
-// WithAlsoNeeds has SSHStreams check, in this session, what the scripts
-// of later sessions need too: an upload checks its activation's, so a
-// server lacking one refuses before the release is uploaded (review: it
-// refused only at the activation, a pending release and an instance's
-// directory left).
-func WithAlsoNeeds(ctx context.Context, scripts ...string) context.Context {
+// NeedsOf are what scripts need (Needs), for a session that checks what later sessions'
+// scripts need too (Call.AlsoNeeds).
+func NeedsOf(scripts ...string) []string {
 	var needs []string
 	for _, s := range scripts {
 		needs = append(needs, Needs(s)...)
 	}
-	return context.WithValue(ctx, alsoNeedsKey{}, needs)
-}
-
-// WithAlsoNeeded adds features by name to what SSHStreams checks in this
-// session (WithAlsoNeeds), for what a release's project needs (projectFeatures).
-func WithAlsoNeeded(ctx context.Context, names ...string) context.Context {
-	return context.WithValue(ctx, alsoNeedsKey{}, append(slices.Clone(alsoNeeds(ctx)), names...))
-}
-
-func alsoNeeds(ctx context.Context) []string {
-	needs, _ := ctx.Value(alsoNeedsKey{}).([]string)
 	return needs
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -96,7 +97,7 @@ func runRemoteStatus(t *remote.Target, args []string) int {
 		return code
 	}
 	var out bytes.Buffer
-	code, err := remote.SSH(t, remote.StatusScript(t), bytes.NewReader(nil), &out, false)
+	code, err := remote.Call{Target: t, Script: remote.StatusScript(t), Stdin: bytes.NewReader(nil), Stdout: &out}.Run(context.Background())
 	if err != nil {
 		return failErr(err)
 	}

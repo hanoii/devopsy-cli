@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -68,7 +69,7 @@ func (o keyEditor) whose() (whose, on string) {
 // run runs script, and turns a --for asked as a project user into the hint: the script knows
 // the deploy user's name, and the host is the one typed.
 func (o keyEditor) run(script string, in io.Reader, out *bytes.Buffer) (int, error) {
-	code, err := remote.SSH(o.t, script, in, out, false)
+	code, err := remote.Call{Target: o.t, Script: script, Stdin: in, Stdout: out}.Run(context.Background())
 	if err == nil && o.user != "" && code == remote.AskedAsProjectUser {
 		refuseProjectUser(o.t, out.String(), "a project user's keys are its deploy user's to edit", o.command)
 		return 0, errSaid

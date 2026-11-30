@@ -199,11 +199,11 @@ func nearestValue(levels map[string]map[string]string, k string) (string, bool) 
 // another environment than the child's parent that would drop a key the child inherits: its
 // source's values read (a session of its own, kept on the job for inheritVars), a key the
 // source's inherit: does not name or has no value for.
-func (job *syncJob) checkInherited(ctx context.Context) error {
+func (job *syncJob) checkInherited(alsoNeeds []string) error {
 	if job.inheritFrom() == nil || len(job.inherited) == 0 {
 		return nil
 	}
-	read, err := readParent(ctx, job.parent, true)
+	read, err := readParent(context.Background(), job.parent, true, alsoNeeds)
 	if err != nil {
 		return err
 	}
@@ -289,7 +289,7 @@ func syncPreflight(c, p *remote.Target, projectName string, reset bool, from str
 	if probe {
 		check += remote.SameMachineMark(job.id)
 	}
-	code, err := remote.SSH(p, check, bytes.NewReader(nil), &out, false)
+	code, err := remote.Call{Target: p, Script: check, Stdin: bytes.NewReader(nil), Stdout: &out}.Run(context.Background())
 	if err != nil {
 		return nil, err
 	}
@@ -344,7 +344,7 @@ func sameMachine(c *remote.Target, id, mark string) bool {
 		return false
 	}
 	var out bytes.Buffer
-	if code, err := remote.SSH(c, remote.SameMachineProbe(id), bytes.NewReader(nil), &out, false); err != nil || code != 0 {
+	if code, err := (remote.Call{Target: c, Script: remote.SameMachineProbe(id), Stdin: bytes.NewReader(nil), Stdout: &out}).Run(context.Background()); err != nil || code != 0 {
 		return false
 	}
 	return strings.TrimSpace(out.String()) == mark
@@ -428,7 +428,7 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog)
 	holderCtx, endHolder := context.WithCancel(context.Background())
 	defer endHolder()
 	go func() {
-		code, err := remote.SSHStreams(remote.WithBeat(remote.WithoutInterrupt(holderCtx), w), job.child, nil, remote.HeartbeatLine()+script, r, out, mwErr, false, rlog)
+		code, err := remote.Call{Target: job.child, Script: remote.HeartbeatLine() + script, Stdin: r, Stdout: out, Stderr: mwErr, Log: rlog, Beat: w, NoInterrupt: true}.Run(holderCtx)
 		done <- result{code, err}
 	}()
 	// Interrupted before the marker, devopsy answers abort at once and
@@ -703,8 +703,8 @@ func runPush(ctx context.Context, job *syncJob, base, hostKeys string, rlog *rel
 	}
 	defer heartbeat(w)()
 	// The push relays the child's rows (childErr): its stream keeps their marks.
-	pushCtx := remote.WithRelay(remote.WithoutInterrupt(ctx), remote.RelayName(job.child.Address))
-	code, err := remote.SSHContext(pushCtx, p, nil, remote.PushScript(p, job.parentName, env), r, nil, false, rlog)
+	code, err := remote.Call{Target: p, Script: remote.PushScript(p, job.parentName, env), Stdin: r, Log: rlog,
+		Relay: remote.RelayName(job.child.Address), NoInterrupt: true}.Run(ctx)
 	if err != nil {
 		log.Fail(err)
 		return 1
@@ -743,7 +743,7 @@ func inheritVars(ctx context.Context, job *syncJob, rlog *releaseLog, pending, c
 		read = *job.read
 	} else {
 		var err error
-		if read, err = readParent(ctx, p, len(job.inherit) > 0); err != nil {
+		if read, err = readParent(ctx, p, len(job.inherit) > 0, nil); err != nil {
 			return err
 		}
 	}
@@ -786,7 +786,7 @@ func inheritVars(ctx context.Context, job *syncJob, rlog *releaseLog, pending, c
 	}
 	var res bytes.Buffer
 	// Gated: the variables go once the child holds its release lock.
-	code, err := remote.SSHContext(remote.WithGate(ctx), c, nil, remote.ParentVarsWriteScript(c, keys, pendingID, job.id, true, copy), strings.NewReader(remote.GatedInput(lines.String())), &res, false, nil)
+	code, err := remote.Call{Target: c, Script: remote.ParentVarsWriteScript(c, keys, pendingID, job.id, true, copy), Stdin: strings.NewReader(remote.GatedInput(lines.String())), Stdout: &res, Gate: true}.Run(ctx)
 	if err != nil {
 		return err
 	}
@@ -835,7 +835,7 @@ func runInherit(t *remote.Target, projectDir string, projectEnv func(string) (st
 		if x == p {
 			script = remote.ParentInheritScript(p)
 		}
-		code, err := remote.SSH(x, script, bytes.NewReader(nil), &out, false)
+		code, err := remote.Call{Target: x, Script: script, Stdin: bytes.NewReader(nil), Stdout: &out}.Run(context.Background())
 		if err != nil {
 			return failErr(err)
 		}
@@ -858,7 +858,7 @@ func runInherit(t *remote.Target, projectDir string, projectEnv func(string) (st
 	if len(job.inherit) == 0 {
 		// Nothing inherited now: what was goes, as a sync naming keys
 		// replaces the file.
-		code, err := remote.SSHContext(remote.WithGate(context.Background()), t, nil, remote.InheritWriteScript(t, nil, ""), strings.NewReader(remote.GatedInput("")), io.Discard, false, nil)
+		code, err := remote.Call{Target: t, Script: remote.InheritWriteScript(t, nil, ""), Stdin: strings.NewReader(remote.GatedInput("")), Stdout: io.Discard, Gate: true}.Run(context.Background())
 		if err != nil || code != 0 {
 			return failErr(fmt.Errorf("could not empty @%s's shared/%s (%w, %d)", targetRef(t), remote.InheritFile, err, code))
 		}
@@ -870,7 +870,7 @@ func runInherit(t *remote.Target, projectDir string, projectEnv func(string) (st
 	}
 	// What applies them, as --vars set says it.
 	var out bytes.Buffer
-	if code, err := remote.SSH(t, remote.VarsHintScript(t), bytes.NewReader(nil), &out, false); err == nil && code == 0 {
+	if code, err := (remote.Call{Target: t, Script: remote.VarsHintScript(t), Stdin: bytes.NewReader(nil), Stdout: &out}).Run(context.Background()); err == nil && code == 0 {
 		_, applied := remote.ParseVarsApplied(out.String())
 		sayApplied(t, nil, "inherited into "+varsScope(t, nil), cli.Edit{File: ".env"}, applied)
 	}
@@ -971,11 +971,11 @@ func runSync(t *remote.Target, projectDir string, projectEnv func(string) (strin
 	if job.fromOther() {
 		// What the child inherits now, which a sync from another environment may drop.
 		var out bytes.Buffer
-		if code, err := remote.SSH(t, remote.CurrentExistsScript(t, nil), bytes.NewReader(nil), &out, false); err != nil || code != 0 {
+		if code, err := (remote.Call{Target: t, Script: remote.CurrentExistsScript(t, nil), Stdin: bytes.NewReader(nil), Stdout: &out}).Run(context.Background()); err != nil || code != 0 {
 			return failErr(cmp.Or(err, fmt.Errorf("could not check @%s (%d)", targetRef(t), code)))
 		}
 		job.inherited = remote.ParseCurrent(out.String()).Inherited
-		if err := job.checkInherited(context.Background()); err != nil {
+		if err := job.checkInherited(nil); err != nil {
 			return failErr(err)
 		}
 	}

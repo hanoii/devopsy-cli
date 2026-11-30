@@ -169,7 +169,7 @@
 
 ## Sessions
 
-- `--server-setup` is two sessions as the deploy user, three with a volume chosen: `facts` (`facts --root` with `--root`), read-only, no lock, no util image but for a read as root of what the login cannot see of another deploy user, carrying the apply's needs (`WithAlsoNeeds`) so an older server refuses before anything, and `facts --root` again for a volume chosen; then `apply`, under the apply lock (`setup.LockFile`, `boundedWait`), whenever there is something to put, an answer to record, a restart, or no record yet.
+- `--server-setup` is two sessions as the deploy user, three with a volume chosen: `facts` (`facts --root` with `--root`), read-only, no lock, no util image but for a read as root of what the login cannot see of another deploy user, carrying the apply's needs (`remote.Call`'s `AlsoNeeds`) so an older server refuses before anything, and `facts --root` again for a volume chosen; then `apply`, under the apply lock (`setup.LockFile`, `boundedWait`), whenever there is something to put, an answer to record, a restart, or no record yet.
 - A project user is refused through `askedAsProjectUser`, the same exit as `--ssh-keys --for`, and `refuseProjectUser` names the deploy user's address.
 - Declining saves nothing; `--yes` goes through the same two sessions, and without a terminal a question fails offering the run's own command with `--yes` (`terminalAsker`, `--root` kept in it), but where releases live, which keeps the home.
 - `apply --upgrade` asks nothing and restarts nothing: a changed part is left and said, a missing release root said and never made, every failure a warning, exit 0.

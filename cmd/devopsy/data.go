@@ -2041,7 +2041,7 @@ func runRemoteExport(t *remote.Target, projectName string, args []string) int {
 	defer r.Close()
 	defer w.Close()
 	defer heartbeat(w)()
-	code, err := remote.SSHWith(t, nil, "export "+remote.SyncWatchEnv+"=1\n"+remote.HeartbeatLine()+remote.ExportScript(t, projectName, args[0]), r, os.Stdout, false, nil)
+	code, err := remote.Call{Target: t, Script: "export " + remote.SyncWatchEnv + "=1\n" + remote.HeartbeatLine() + remote.ExportScript(t, projectName, args[0]), Stdin: r, Stdout: os.Stdout}.Run(context.Background())
 	if err != nil {
 		return failErr(err)
 	}
@@ -2136,7 +2136,7 @@ func runRemoteImport(t *remote.Target, projectName string, args []string) int {
 		// Gated: the data goes once the script holds the release lock,
 		// so a session cut while it waits leaves an empty stdin there,
 		// and nothing stops.
-		code, err := remote.SSHStreams(remote.WithGate(remote.WithoutInterrupt(ctx)), t, nil, remote.HeartbeatLine()+remote.ImportScript(t, projectName, name, end, strings.Join(accept, " ")), r, nil, mw, false, nil)
+		code, err := remote.Call{Target: t, Script: remote.HeartbeatLine() + remote.ImportScript(t, projectName, name, end, strings.Join(accept, " ")), Stdin: r, Stderr: mw, Gate: true, NoInterrupt: true}.Run(ctx)
 		done <- result{code, err}
 	}()
 	var res result
@@ -2200,7 +2200,7 @@ wait:
 // a session under the release lock checks again and starts them.
 func runRemoteResolved(t *remote.Target, projectName, name string, yes bool) int {
 	var out bytes.Buffer
-	code, err := remote.SSH(t, remote.ResolvedCheckScript(t), bytes.NewReader(nil), &out, false)
+	code, err := remote.Call{Target: t, Script: remote.ResolvedCheckScript(t), Stdin: bytes.NewReader(nil), Stdout: &out}.Run(context.Background())
 	if err != nil {
 		return failErr(err)
 	}
@@ -2258,7 +2258,7 @@ func runRemoteResolved(t *remote.Target, projectName, name string, yes bool) int
 			return failErr(err)
 		}
 	}
-	code, err = remote.SSH(t, remote.ResolvedScript(t, projectName, name), bytes.NewReader(nil), nil, false)
+	code, err = remote.Call{Target: t, Script: remote.ResolvedScript(t, projectName, name), Stdin: bytes.NewReader(nil)}.Run(context.Background())
 	if err != nil {
 		return failErr(err)
 	}

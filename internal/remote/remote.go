@@ -571,7 +571,7 @@ done
 // FeatureCheckEnv set to warn turns the refusal of a server's devopsy
 // lacking what a script needs into a warning, the command going on at the
 // operator's risk (a local build ahead of the servers): passed to every
-// session (SSHStreams).
+// session (Call.Run).
 const FeatureCheckEnv = "DEVOPSY_FEATURE_CHECK"
 
 // basePrelude sets $root, $keep and $max_keep from the server's devopsy
@@ -810,14 +810,6 @@ func termWidth(f *os.File) int {
 		return 0
 	}
 	return w
-}
-
-type relayKey struct{}
-
-// WithRelay is ctx for a session whose server passes on another's rows through a relay of name
-// (a sync's push, its child's: RelayName): the operator's stream keeps their marks.
-func WithRelay(ctx context.Context, name string) context.Context {
-	return context.WithValue(ctx, relayKey{}, name)
 }
 
 // RelayName is the name a sync's push relays its child's rows under (report.NewRelay), from the
@@ -1968,12 +1960,53 @@ exit "$rr"
 `
 }
 
-// SSH runs a script on the target's host with `sh -c`. DEVOPSY_SSH_COMMAND
-// replaces "ssh", like GIT_SSH_COMMAND (for example
-// "ssh -i key -o UserKnownHostsFile=known_hosts" in CI). It returns the
-// remote exit code.
-func SSH(t *Target, script string, stdin io.Reader, stdout io.Writer, tty bool) (int, error) {
-	return SSHLog(t, script, stdin, stdout, tty, nil)
+// Call is one session with a server: Script run with sh -c on Target's host, its streams, and
+// how devopsy takes part in it, every option a field. DEVOPSY_SSH_COMMAND replaces "ssh", like
+// GIT_SSH_COMMAND (for example "ssh -i key -o UserKnownHostsFile=known_hosts" in CI). Run runs
+// it and returns the script's exit code.
+type Call struct {
+	Target *Target
+	Script string
+	// Stdin is the script's stdin, the operator's when nil.
+	Stdin io.Reader
+	// Stdout and Stderr are where the session's streams go, the terminal's when nil (Show).
+	Stdout, Stderr io.Writer
+	// TTY asks for a terminal (ssh -t), else none (-T).
+	TTY bool
+	// Log gets both streams too (an activation's, a sync holder's): it stops at SwitchMarker
+	// with LogAnchor, where --log puts the server's own log (followOutput).
+	Log io.Writer
+	// Options are ssh's options before SSHOptions, so they win (--shell-host --root's -l root).
+	Options []string
+	// AlsoNeeds are features this session checks besides its script's (Needs): what later
+	// sessions' scripts need (NeedsOf), so a server lacking one refuses before anything changes
+	// (an upload checks its activation's: it once refused only at the activation, a pending
+	// release and an instance's directory left), and a project's by name (projectFeatures).
+	AlsoNeeds []string
+	// Gate sends Stdin only once the script prints LockedMarker (lockedGate), holding the
+	// release lock: what is sent while it waits would otherwise reach a script whose operator
+	// left meanwhile.
+	Gate bool
+	// Live is set once the session is past its point of no return: devopsy answered its
+	// BeatMarker (an activation's or a --no-code restore's disarm, past which the script goes
+	// on on its own, before its switch), or, logged, it printed SwitchMarker (its release went
+	// live, whatever the release log's cap kept).
+	Live *atomic.Bool
+	// ErrorSeen is set once an error of devopsy's on the session's stderr reached the operator,
+	// past the switch's marker too.
+	ErrorSeen *atomic.Bool
+	// Beat is the pipe devopsy keeps open with a heartbeat as the session's stdin: a
+	// BeatMarker line the script prints is answered with a byte on it at once.
+	Beat io.Writer
+	// Relay names the server whose rows the session's server passes on (a sync's push, its
+	// child's: RelayName): the operator's stream keeps their marks.
+	Relay string
+	// NoInterrupt is for a session devopsy ends itself on Ctrl-C (a sync's holder and push,
+	// which must end in order: the push, then abort to the holder): its ssh ignores SIGINT,
+	// which a terminal sends to the whole foreground group. Not a release's: Ctrl-C there ends
+	// the session, which cancels the release before its switch. Never a new process group
+	// instead: ssh asking at the terminal (a host key, a passphrase) would stop on SIGTTIN.
+	NoInterrupt bool
 }
 
 // SSHAllowPasswordEnv, set to anything but 0 or false, lets a session ask
@@ -2018,34 +2051,18 @@ func connectOptions() []string {
 	return []string{"-o", "ConnectTimeout=30", "-o", "ServerAliveInterval=" + strconv.Itoa(3*int(HeartbeatEvery().Seconds())), "-o", "ServerAliveCountMax=3"}
 }
 
-// SSHLog is SSH, also copying the session's output, both streams, to log.
-func SSHLog(t *Target, script string, stdin io.Reader, stdout io.Writer, tty bool, log io.Writer) (int, error) {
-	return SSHWith(t, nil, script, stdin, stdout, tty, log)
-}
-
-// SSHWith is SSHLog with extra ssh options before SSHOptions, so they win
-// (--shell-host --root's -l root).
-func SSHWith(t *Target, extra []string, script string, stdin io.Reader, stdout io.Writer, tty bool, log io.Writer) (int, error) {
-	return SSHContext(context.Background(), t, extra, script, stdin, stdout, tty, log)
-}
-
-// SSHContext is SSHWith ended when ctx is done: ssh gets
-// SIGTERM, which closes the session, and SIGKILL after SSHKillDelay. Its
-// output is cut then too, should something it started still hold it.
-func SSHContext(ctx context.Context, t *Target, extra []string, script string, stdin io.Reader, stdout io.Writer, tty bool, log io.Writer) (int, error) {
-	return SSHStreams(ctx, t, extra, script, stdin, stdout, nil, tty, log)
-}
-
-// SSHStreams is SSHContext with the session's stderr to stderr too, when
-// not nil, instead of the terminal's.
-func SSHStreams(ctx context.Context, t *Target, extra []string, script string, stdin io.Reader, stdout, stderr io.Writer, tty bool, log io.Writer) (int, error) {
+// Run runs the session, ended when ctx is done: ssh gets SIGTERM, which closes the session, and
+// SIGKILL after SSHKillDelay; its output is cut then too, should something it started still
+// hold it.
+func (c Call) Run(ctx context.Context) (int, error) {
+	t, script, stdin, stdout, stderr, tty, log, extra := c.Target, c.Script, c.Stdin, c.Stdout, c.Stderr, c.TTY, c.Log, c.Options
 	ttyFlag := "-T"
 	if tty {
 		ttyFlag = "-t"
 	}
 	// The script's needs, read from the script alone: the lines added below are values, the
 	// operator's command among them, never a script's own words.
-	needs := needsLine(script, alsoNeeds(ctx)...)
+	needs := needsLine(script, c.AlsoNeeds...)
 	script = sessionExports(t, os.Getenv("NO_COLOR") != "") + script
 	if Color {
 		script = ColorEnv + "=1; export " + ColorEnv + "\n" + script
@@ -2069,7 +2086,7 @@ func SSHStreams(ctx context.Context, t *Target, extra []string, script string, s
 	if ctx.Done() != nil {
 		cmd = SSHCommandContext(ctx, args...)
 	}
-	if ctx.Value(noInterruptKey{}) != nil {
+	if c.NoInterrupt {
 		// ssh keeps an inherited SIG_IGN for SIGINT: a terminal's Ctrl-C
 		// reaches devopsy alone, which ends the session in its order.
 		if sh, err := exec.LookPath("sh"); err == nil {
@@ -2084,9 +2101,8 @@ func SSHStreams(ctx context.Context, t *Target, extra []string, script string, s
 	// The terminal gets the session's lines as Show writes them; a caller's own writer
 	// (parsed output) and the log get them as they are. Never a tty session: the user types
 	// there, its terminal is the command's own, and the server's tty colors it anyway.
-	relay, _ := ctx.Value(relayKey{}).(string)
 	var shown *Shown
-	cmd.Stdout, cmd.Stderr, shown = sessionWriters(t, stdout, stderr, tty, isTerminal, Color, report.TTY(), relay)
+	cmd.Stdout, cmd.Stderr, shown = sessionWriters(t, stdout, stderr, tty, isTerminal, Color, report.TTY(), c.Relay)
 	// A logged session (an activation, a sync's holder) may print
 	// SwitchMarker: it never shows, and the log stops at it with
 	// LogAnchor, where --log puts the server's own log (followOutput).
@@ -2097,8 +2113,8 @@ func SSHStreams(ctx context.Context, t *Target, extra []string, script string, s
 		shown := &LineMarker{Prefix: SwitchMarker}
 		logged := &LineMarker{Prefix: SwitchMarker, Cut: true, Found: func(tag string) {
 			_, _ = log.Write([]byte(LogAnchor + tag + "\n"))
-			if f, ok := ctx.Value(liveKey{}).(*atomic.Bool); ok {
-				f.Store(true)
+			if c.Live != nil {
+				c.Live.Store(true)
 			}
 		}}
 		flush = []*MarkerWriter{shown.Writer(cmd.Stdout), shown.Writer(cmd.Stderr), logged.Writer(log), logged.Writer(log)}
@@ -2106,29 +2122,29 @@ func SSHStreams(ctx context.Context, t *Target, extra []string, script string, s
 		cmd.Stderr = io.MultiWriter(flush[1], flush[3])
 	}
 	// An error said on the session's stderr, past the marker too: the caller knows it
-	// reached the operator (WithErrorSeen).
-	if seen, ok := ctx.Value(errorSeenKey{}).(*atomic.Bool); ok {
-		cmd.Stderr = &errorWatch{w: cmd.Stderr, seen: seen}
+	// reached the operator (ErrorSeen).
+	if c.ErrorSeen != nil {
+		cmd.Stderr = &errorWatch{w: cmd.Stderr, seen: c.ErrorSeen}
 	}
-	// A session whose script asks for a byte (BeatMarker, WithBeat) gets
+	// A session whose script asks for a byte (BeatMarker, Beat) gets
 	// one at once on its stdin: the server's watcher disarms on it, so a
 	// live session goes on in a round trip. Taken out of both the
 	// terminal's and the log's lines.
-	if w, ok := ctx.Value(beatKey{}).(io.Writer); ok {
+	if c.Beat != nil {
 		lm := &LineMarker{Prefix: BeatMarker, Found: func(string) {
-			_, _ = w.Write([]byte{0})
-			if f, ok := ctx.Value(liveKey{}).(*atomic.Bool); ok {
-				f.Store(true)
+			_, _ = c.Beat.Write([]byte{0})
+			if c.Live != nil {
+				c.Live.Store(true)
 			}
 		}}
 		mw := lm.Writer(cmd.Stderr)
 		flush = append([]*MarkerWriter{mw}, flush...)
 		cmd.Stderr = mw
 	}
-	// A gated session (WithGate) sends stdin only once the script holds
+	// A gated session (Gate) sends stdin only once the script holds
 	// the release lock: what is sent while it waits would otherwise
 	// reach a script whose operator left meanwhile.
-	if ctx.Value(gateKey{}) != nil {
+	if c.Gate {
 		open := make(chan struct{})
 		var once sync.Once
 		lm := &LineMarker{Prefix: LockedMarker, Found: func(string) { once.Do(func() { close(open) }) }}
@@ -2177,17 +2193,7 @@ func SSHStreams(ctx context.Context, t *Target, extra []string, script string, s
 	return 0, nil
 }
 
-type noInterruptKey struct{}
-
-type gateKey struct{}
-
-// WithGate is ctx for a session whose script prints LockedMarker
-// (lockedGate) once it holds the release lock: stdin is sent only then.
-func WithGate(ctx context.Context) context.Context {
-	return context.WithValue(ctx, gateKey{}, true)
-}
-
-// LockedMarker is the line a gated script (WithGate) prints on stderr
+// LockedMarker is the line a gated script (Call.Gate) prints on stderr
 // once it holds the release lock. Why: a session cut while its script
 // waits for the lock (Ctrl-C, a drop) left its data in the server's pipe,
 // and the script went on with it once the lock came (a release uploaded
@@ -2245,34 +2251,6 @@ const gatedRead = `gated_read() {
 }
 `
 
-type liveKey struct{}
-
-type beatKey struct{}
-
-// WithLive is ctx for a session that sets live once it is past its point
-// of no return: devopsy answered its BeatMarker (an activation's or a
-// --no-code restore's disarm, past which the script goes on on its own,
-// before its switch), or, logged, it printed SwitchMarker (its release
-// went live, whatever the release log's cap kept).
-func WithLive(ctx context.Context, live *atomic.Bool) context.Context {
-	return context.WithValue(ctx, liveKey{}, live)
-}
-
-type errorSeenKey struct{}
-
-// WithErrorSeen makes a session set seen once an error of devopsy's on its stderr reached
-// the operator, past the switch's marker too.
-func WithErrorSeen(ctx context.Context, seen *atomic.Bool) context.Context {
-	return context.WithValue(ctx, errorSeenKey{}, seen)
-}
-
-// WithBeat is ctx for a session whose stdin devopsy writes through w, the
-// pipe it keeps open with a heartbeat: a BeatMarker line the script
-// prints is answered with a byte on w at once.
-func WithBeat(ctx context.Context, w io.Writer) context.Context {
-	return context.WithValue(ctx, beatKey{}, w)
-}
-
 // BeatMarker is the line a script prints on stderr when its watcher waits
 // for the session's next byte before it disarms (<armed>.next, waitBeat):
 // past a sync holder's lock wait, right before an activation's switch,
@@ -2307,17 +2285,6 @@ elif ! mv "$ws_armed" "$ws_armed.off" 2>/dev/null; then
   ` + gone + `
 fi
 `
-}
-
-// WithoutInterrupt is ctx for a session devopsy ends itself on Ctrl-C (a
-// sync's holder and push, which must end in order: the push, then abort
-// to the holder): its ssh ignores SIGINT, which a terminal sends to the
-// whole foreground group. Not a release's: Ctrl-C there ends the session,
-// which cancels the release before its switch. Never a new process group
-// instead: ssh asking at the terminal (a host key, a passphrase) would
-// stop on SIGTTIN.
-func WithoutInterrupt(ctx context.Context) context.Context {
-	return context.WithValue(ctx, noInterruptKey{}, true)
 }
 
 // SSHOptionsEnv holds the operator's --ssh-option values, one key=value a

@@ -57,9 +57,8 @@ func runGC(t *remote.Target, args []string) int {
 	}
 	// An older server refuses in this first session, before anything: it carries the
 	// removal's needs too.
-	ctx := remote.WithAlsoNeeds(context.Background(), remove)
 	var out bytes.Buffer
-	code, err := remote.SSHContext(ctx, t, nil, remote.GCScript(t, "list"), bytes.NewReader(nil), &out, false, nil)
+	code, err := remote.Call{Target: t, Script: remote.GCScript(t, "list"), Stdin: bytes.NewReader(nil), Stdout: &out, AlsoNeeds: remote.NeedsOf(remove)}.Run(context.Background())
 	if err != nil {
 		return failErr(err)
 	}
@@ -104,7 +103,7 @@ func runGC(t *remote.Target, args []string) int {
 // remove.
 func gcRemove(t *remote.Target, script string, listing []byte) int {
 	var out bytes.Buffer
-	code, err := remote.SSH(t, script, bytes.NewReader(listing), &out, false)
+	code, err := remote.Call{Target: t, Script: script, Stdin: bytes.NewReader(listing), Stdout: &out}.Run(context.Background())
 	if err != nil {
 		return failErr(err)
 	}
