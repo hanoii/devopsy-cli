@@ -119,7 +119,7 @@ func (o keyEditor) add(k remote.AuthorizedKey, restricted bool) int {
 		what += " for " + o.t.Host + " in " + strings.TrimSpace(buf.String())
 	}
 	if restricted {
-		report.Info(what, "restricted: commands only, no shell, no pty, no forwarding")
+		report.Info(what, "restricted: no pty and no forwarding, any command still running as the user it logs in as, the file's own options replaced")
 	} else {
 		report.Info(what)
 	}
@@ -401,7 +401,7 @@ func runSSHKeysGenerate(t *remote.Target, args []string, color bool) int {
 	fp, _ := k.Fingerprint()
 	if t == nil {
 		report.Say(report.InfoLevel, "made "+fp+" ("+name+"): private key "+out+", public key "+out+".pub", nil,
-			report.Hint("authorize it on a server, --restricted for CI (commands only, no shell):", "devopsy @<target> --ssh-keys add "+out+".pub --restricted"),
+			report.Hint("authorize it on a server, --restricted for CI (no pty, no forwarding):", "devopsy @<target> --ssh-keys add "+out+".pub --restricted"),
 			report.Hint("then store the private key in CI as a protected file variable and use it in the job:", "devopsy --ssh-option IdentityFile=\"$DEVOPSY_SSH_KEY\" @<target> --release"))
 		return 0
 	}

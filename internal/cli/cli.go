@@ -1437,9 +1437,10 @@ root. Any target on the server does too; the keys are the server's.
 
   --ssh-keys                list them: fingerprint, type, comment, options
   --ssh-keys add <file>     authorize the public key in <file> (- for stdin)
-    --restricted            for a machine's key, like CI's: restrict
-                            (commands only, no shell, no pty, no
-                            forwarding). A person's key is added plain.
+    --restricted            for a machine's key, like CI's: restrict (no
+                            pty, no forwarding; any command still runs as
+                            the deploy user), in place of the file's
+                            options. A person's key is added plain.
   --ssh-keys remove <key>   remove the key with that fingerprint (a prefix
                             will do) or that exact comment. The last key is
                             never removed: it would lock everyone out.

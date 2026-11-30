@@ -15,8 +15,9 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/setup"
 )
 
-// RestrictedKeyOptions is what a CI key gets in authorized_keys: no shell,
-// no pty, no forwarding, nothing but commands. A sync across servers
+// RestrictedKeyOptions is what a CI key gets in authorized_keys: no pty, no
+// forwarding, no ~/.ssh/rc; any command, a shell's without a pty included,
+// still runs as the deploy user. A sync across servers
 // needs none of it: the parent reaches the child with a key of the sync's
 // own (SyncKeyLine).
 const RestrictedKeyOptions = "restrict"
