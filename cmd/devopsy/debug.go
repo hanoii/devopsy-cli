@@ -648,7 +648,7 @@ func debugImports(st style, color bool) int {
 		state := ""
 		switch {
 		case s.Stale():
-			state = st.warn("STALE: release " + s.Project + " again")
+			state = st.warn("STALE: reload " + s.Project)
 			stale++
 		case s.Set:
 			state = fmt.Sprintf("set by the target: %q", s.Release)
@@ -672,7 +672,7 @@ func debugImports(st style, color bool) int {
 		fmt.Print(g.String())
 	}
 	if stale > 0 {
-		fmt.Printf("\n%d stale: each release keeps what it imported, so release those projects again.\n", stale)
+		fmt.Printf("\n%d stale: each release keeps what it imported until a reload or a release, so reload those projects.\n", stale)
 	}
 	return 0
 }

@@ -352,6 +352,15 @@ func (r *statusReport) addHeader(h envState, t *remote.Target) {
 	r.Entries = append(r.Entries, h.entries(envAt{hint: remote.HintAddress(t), ref: targetRef(t), parent: t.Parent})...)
 }
 
+// releaseHint is the release of an environment not released yet, at, as a hint: none
+// without its address (--server-info's rows, which name it otherwise).
+func releaseHint(at envAt) []report.Remedy {
+	if at.hint == "" {
+		return nil
+	}
+	return []report.Remedy{report.Hint("to release it:", "devopsy @"+at.hint+" --release")}
+}
+
 // envAt is how an environment's entries name it in their fixes: hint as
 // a release's hint does (remote.HintAddress), ref as typed (targetRef);
 // and parent is its parent, "" for none.
@@ -374,9 +383,9 @@ func (h envState) entries(at envAt) []remote.StatusEntry {
 	case h.plain:
 		info("release", "none: a plain devopsy directory")
 	case h.none && h.failed != "":
-		warn("release", "none: "+h.failed+" failed", remote.LogHint(at.ref))
+		warn("release", "nothing live: "+h.failed+" failed", remote.LogHint(at.ref))
 	case h.none:
-		info("release", "none: not released yet")
+		es = append(es, remote.StatusEntry{Level: remote.StatusInfo, Key: "release", Lines: []string{"none: not released yet"}, Remedies: releaseHint(at)})
 	}
 	if h.id != "" {
 		line := h.id
@@ -398,8 +407,11 @@ func (h envState) entries(at envAt) []remote.StatusEntry {
 				line += "  by " + h.record.By
 			}
 		}
-		if h.kept != "" {
-			line += "  (" + h.kept + " kept)"
+		// The releases kept but the current one: what --rollback can go back to.
+		if n, err := strconv.Atoi(h.kept); err == nil && n > 1 {
+			line += fmt.Sprintf("  (%d earlier kept for --rollback)", n-1)
+		} else if err == nil {
+			line += "  (none earlier kept for --rollback)"
 		}
 		info("release", line)
 	}

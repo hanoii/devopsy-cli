@@ -436,7 +436,7 @@ func TestServerInfoReport(t *testing.T) {
 		}, "", "role proxy is held by traefik-prod and other-prod|"},
 		{"first release failed", func(i *remote.ServerInfo) {
 			i.Environments = append(i.Environments, remote.Environment{Path: "shop/dev", Status: "none\t20261027110000\n"})
-		}, "", "none: 20261027110000 failed|$ devopsy @vm1:dev --status"},
+		}, "", "nothing live: 20261027110000 failed|$ devopsy @vm1:dev --status"},
 		{"cut", func(i *remote.ServerInfo) {
 			i.Environments[1].Status += "cut\t20261027115000\trelease\t20261026000000\n"
 		}, "", "the release of 20261027115000 was cut off past its switch: its run step may not have run|devopsy @vm1:prod --status"},
@@ -982,7 +982,7 @@ exec "$(dirname "$DOCKER_LOG")/bin/docker" "$@"
 		"  disks       /  ",
 		"  roles       traefik-prod: proxy, exports: BASE_DOMAIN=vm1.example.com\n",
 		"  shop        project uid ",
-		"\n  ├─ dev      not released yet\n  │           warning: none: 19990101000000 failed\n  │           | in shop's checkout:\n  │           | $ devopsy @devopsy@one:dev --status\n",
+		"\n  ├─ dev      not released yet\n  │           warning: nothing live: 19990101000000 failed\n  │           | in shop's checkout:\n  │           | $ devopsy @devopsy@one:dev --status\n",
 		// An instance's environments under its name, a level down.
 		"\n  ├─ eu\n  │  └─ prod  not released yet\n",
 		"\n  └─ prod     released just now by ",
@@ -1069,7 +1069,7 @@ exec "$(dirname "$DOCKER_LOG")/bin/docker" "$@"
 		"this machine (",
 		"  releases    " + s.root,
 		"  roles       traefik-prod: proxy, exports: BASE_DOMAIN=vm1.example.com\n",
-		"\n  ├─ dev      not released yet\n  │           warning: none: 19990101000000 failed\n",
+		"\n  ├─ dev      not released yet\n  │           warning: nothing live: 19990101000000 failed\n",
 		"$ cd " + filepath.Join(s.root, "shop", "dev", "current") + " && devopsy --status",
 	} {
 		if !strings.Contains(out, want) {

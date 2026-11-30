@@ -916,7 +916,7 @@ func failureReport(projectName string) string {
     done <<FR_EOF
 $fr_ps
 FR_EOF
-    [ $# = 0 ] || devopsy --say info "the containers as $failed left them, failing:" "$@" || true
+    [ $# = 0 ] || devopsy --say info "the containers when $failed failed:" "$@" || true
     for fr_c in $fr_badc; do
       fr_h=$(docker inspect -f ` + health + ` "$fr_c" 2>/dev/null) || fr_h=
       [ -z "$fr_h" ] || devopsy --say info "the last health checks of $fr_c:" "$fr_h" || true
