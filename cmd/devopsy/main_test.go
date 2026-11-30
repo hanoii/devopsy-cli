@@ -2113,7 +2113,7 @@ func TestUsageErrors(t *testing.T) {
 		{[]string{"--destroy", "--force"}, "devopsy: error: --destroy takes no --force\ndevopsy: | usage: devopsy --destroy [--yes]\n", false},
 		{[]string{"@prod", "--release", "deploy"}, "devopsy: error: --release takes no deploy\n", false},
 		{[]string{"@dev", "--rollback", "--from", "@prod"}, "devopsy: error: --rollback takes no --from\n", false},
-		{[]string{"@prod", "--release", "--from"}, "devopsy: error: --release --from needs @<address>\n", false},
+		{[]string{"@prod", "--release", "--from"}, "devopsy: error: --release --from needs @<target>\n", false},
 		{[]string{"@prod", "--release-sync", "--accept-image"}, "devopsy: error: --release-sync --accept-image needs <service>[,<service>...]\ndevopsy: | usage: devopsy @devopsy@one:prod --release-sync ", false},
 		{[]string{"@prod", "--releases", "drop", "x"}, "devopsy: error: --releases takes no drop\n", false},
 		{[]string{"@prod", "--releases", "remove"}, "devopsy: error: --releases remove needs <id|failed>...\ndevopsy: | usage: devopsy @devopsy@one:prod --releases remove <id|failed>... [--yes]\n", false},
@@ -2132,7 +2132,7 @@ func TestUsageErrors(t *testing.T) {
 		{[]string{"@prod", "--log", "a", "b"}, "devopsy: error: --log takes no b\n", false},
 		{[]string{"@prod", "--destroy", "--force"}, "devopsy: error: --destroy takes no --force\ndevopsy: | usage: devopsy @devopsy@one:prod --destroy [--yes] [--purge]\n", false},
 		{[]string{"@prod", "--sync", "--bogus"}, "devopsy: error: --sync takes no --bogus\ndevopsy: | usage: devopsy @devopsy@one:prod --sync ", false},
-		{[]string{"@dev", "--reset", "--from"}, "devopsy: error: --reset --from needs @<address>\n", false},
+		{[]string{"@dev", "--reset", "--from"}, "devopsy: error: --reset --from needs @<target>\n", false},
 		{[]string{"@dev", "--inherit", "x"}, "devopsy: error: --inherit takes no x\n", false},
 		{[]string{"@prod", "--export"}, "devopsy: error: --export needs <service>\ndevopsy: | usage: devopsy @devopsy@one:prod --export <service>\n", false},
 		{[]string{"@prod", "--export", "a", "b"}, "devopsy: error: --export takes no b\n", false},
@@ -2213,12 +2213,12 @@ func TestUsageErrors(t *testing.T) {
 		{[]string{srv, "--releases"}, "devopsy: error: --releases needs an environment\n", true},
 		// A bare name that is neither the project's, which as a server lacks its environment:
 		// both readings said.
-		{[]string{"@devopsy@one", "--snapshot"}, "devopsy: error: @devopsy@one: not an address", true},
+		{[]string{"@devopsy@one", "--snapshot"}, "devopsy: error: devopsy@one is no environment or alias of this project; as a server, --snapshot needs an environment\n", true},
 		{[]string{"@prd", "--releases"}, "devopsy: error: prd is no environment or alias of this project; as a server, --releases needs an environment\n", true},
 		// An address that is none by its grammar.
 		{[]string{"@", "--releases"}, "devopsy: error: @: not an address", true},
 		{[]string{"@a/b/c", "--releases"}, "devopsy: error: @a/b/c: instance \"a/b\"", true},
-		{[]string{"@Prod", "--releases"}, "devopsy: error: @Prod: environment \"Prod\": names are lowercase", true},
+		{[]string{"@Prod", "--releases"}, "devopsy: error: Prod is no environment or alias of this project; as a server, --releases needs an environment\ndevopsy: | @Prod: environment \"Prod\": names are lowercase\n", true},
 		{[]string{"@:prod", "--releases"}, "devopsy: error: @:prod: the server before : is empty", true},
 		{[]string{"needy"}, "devopsy: error: needy needs a target", true},
 		{[]string{"aimed"}, "devopsy: error: aimed runs only on a target", true},
@@ -2327,6 +2327,58 @@ func TestCommandScopeBeforeEnvCapability(t *testing.T) {
 		}
 		if _, err := os.Stat(ran); err == nil {
 			t.Errorf("%v: the env capability ran before the usage error", args)
+		}
+	}
+}
+
+// A bare name that reads as a server where an environment is needed says both readings whatever
+// the project's reading failed on: an environment it lacks, or a name none by its grammar (a
+// server with its user, deploy@vm1, or in capitals).
+func TestBareServerSaysBothReadings(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	for _, addr := range []string{"@deploy@vm1", "@VM1"} {
+		out, code := s.run(nil, addr, "--releases")
+		name := strings.TrimPrefix(addr, "@")
+		want := "devopsy: error: " + name + " is no environment or alias of this project; as a server, --releases needs an environment\n"
+		if code != cli.UsageCode || !strings.HasPrefix(out, want) {
+			t.Errorf("%s --releases (%d), want it to start %q:\n%s", addr, code, want, out)
+		}
+	}
+}
+
+// Outside a project a bare name not an alias exits 1 (no alias), and no fix offers it as a
+// server with an environment: there no address but an alias names an environment.
+func TestOutsideProjectOffersNoServerFix(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	out, code := runDevopsy(t, dir, nil, "@prd", "--releases")
+	if code != 1 || !strings.Contains(out, "no alias") {
+		t.Fatalf("@prd --releases outside a project (%d):\n%s", code, out)
+	}
+	if strings.Contains(out, "$ devopsy @prd:<environment> --releases") {
+		after, code := runDevopsy(t, dir, nil, "@prd:prod", "--releases")
+		t.Errorf("outside a project the fix offers @prd:<environment>, which fails there too (%d):\n%s\nthe fix followed:\n%s", code, out, after)
+	}
+}
+
+// --debug environments <address> loads the address typed as the first argument's and --from's
+// (typedTarget): one none by its grammar exits 2, one naming nothing configured 1.
+func TestDebugEnvironmentsAddressTyped(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	for _, c := range []struct {
+		args []string
+		want int
+	}{
+		{[]string{"--debug", "environments", "@a/b/c"}, cli.UsageCode},
+		{[]string{"--debug", "environments", "@"}, cli.UsageCode},
+		{[]string{"--debug", "environments", "--yaml", "@a/b/c"}, cli.UsageCode},
+		{[]string{"--debug", "environments", "nosuch"}, 1},
+		{[]string{"--debug", "environments", "--yaml", "nosuch"}, 1},
+	} {
+		if out, code := s.run(nil, c.args...); code != c.want {
+			t.Errorf("%v: exit %d, want %d:\n%s", c.args, code, c.want, out)
 		}
 	}
 }

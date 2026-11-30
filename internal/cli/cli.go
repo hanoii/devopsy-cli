@@ -1824,7 +1824,8 @@ func Build(cwd string, args []string, environ []string) (*Plan, error) {
 		return nil, &Help{Text: Usage(projectDir), Code: 0}
 	}
 	// The command line's own mistakes before the env capability runs the project's code.
-	if err := p.typed(args, environ); err != nil {
+	run, err := p.typed(args, environ)
+	if err != nil {
 		return nil, err
 	}
 	if err := p.computeEnv(); err != nil {
@@ -1877,14 +1878,6 @@ func Build(cwd string, args []string, environ []string) (*Plan, error) {
 	secrets := p.newSecrets()
 	if custom != "" {
 		where := p.where()
-		run, err := CheckCommand(projectDir, args[0], where)
-		var typed *ExitError
-		switch {
-		case errors.As(err, &typed):
-			return nil, err
-		case err != nil:
-			return nil, &ExitError{Code: 1, Err: err}
-		}
 		if where == Addressed && run.Needs != "" {
 			env.Set(CommandTargetEnv, p.address)
 		}
@@ -1930,39 +1923,44 @@ func EnvWords(words []string) *UsageError {
 }
 
 // typed is what is wrong with args as typed, nil when nothing is, said before the env
-// capability (computeEnv) runs the project's code: --env's and --context-hash's words, and
-// a word that is no project command and no compose command. Flags first (compose's global
-// ones, like --profile) go to compose unchecked.
-func (p *loadedProject) typed(args, environ []string) error {
+// capability (computeEnv) runs the project's code: --env's, --context-hash's and
+// --capability's words, where a project command runs, and a word that is no project command
+// and no compose command; with a project command's lines when args name one. Flags first
+// (compose's global ones, like --profile) go to compose unchecked.
+func (p *loadedProject) typed(args, environ []string) (CommandRun, error) {
 	switch args[0] {
 	case "--env":
 		if u := EnvWords(args[1:]); u != nil {
 			// On a server, its usage by the session's addresses.
 			h := remote.SessionFrom(func(k string) string { v, _ := NewEnv(environ).Lookup(k); return v }).In(remote.ReleaseNames(p.dir))
 			u.Address, u.Server = h.Address, h.Server
-			return u.Err()
+			return CommandRun{}, u.Err()
 		}
 	case "--context-hash":
 		if len(args) > 2 {
-			return UsageError{Flag: "--context-hash " + args[1], Word: args[2]}.Err()
+			return CommandRun{}, UsageError{Flag: "--context-hash " + args[1], Word: args[2]}.Err()
 		}
 	case "--capability":
 		if len(args) < 3 {
-			return WordsError("--capability", args[1:], "<name>", "<action>", "[args...]").Err()
+			return CommandRun{}, WordsError("--capability", args[1:], "<name>", "<action>", "[args...]").Err()
 		}
 	}
 	if strings.HasPrefix(args[0], "-") {
-		return nil
+		return CommandRun{}, nil
 	}
 	if p.command(args[0]) != "" {
-		// Where a project command runs, from its lines (## Run:, ## Needs:).
-		_, err := CheckCommand(p.dir, args[0], p.where())
-		return err
+		// Where a project command runs, from its lines (## Run:, ## Needs:): a usage error
+		// as typed, a lines' error the project's (1). Build runs what this read.
+		run, err := CheckCommand(p.dir, args[0], p.where())
+		if err != nil && !errors.As(err, new(*ExitError)) {
+			err = &ExitError{Code: 1, Err: err}
+		}
+		return run, err
 	}
 	if !isComposeCommand(args[0], p.env.Environ()) {
-		return &ExitError{Code: UsageCode, Msg: unknownWord(args[0], p.dir)}
+		return CommandRun{}, &ExitError{Code: UsageCode, Msg: unknownWord(args[0], p.dir)}
 	}
-	return nil
+	return CommandRun{}, nil
 }
 
 // where is where a project command of p runs: in a release on a server, addressed from the

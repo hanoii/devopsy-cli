@@ -4284,7 +4284,9 @@ func TestSnapshotImportWaitsForImagesBeforeItChanges(t *testing.T) {
 	for start := time.Now(); !strings.Contains(readString(errFile), "waiting for the server's images"); time.Sleep(50 * time.Millisecond) {
 		if time.Since(start) > startWait {
 			_ = cmd.Process.Kill()
-			t.Fatalf("the import never waited for the image lock:\n%s", readString(errFile))
+			<-done
+			t.Errorf("the import never waited for the image lock:\n%s", readString(errFile))
+			return
 		}
 	}
 	if ids := inPlace(); len(ids) > 0 {
@@ -4298,6 +4300,7 @@ func TestSnapshotImportWaitsForImagesBeforeItChanges(t *testing.T) {
 		}
 	case <-time.After(startWait):
 		_ = cmd.Process.Kill()
-		t.Fatalf("the import never went on once the lock was free:\n%s", readString(errFile))
+		<-done
+		t.Errorf("the import never went on once the lock was free:\n%s", readString(errFile))
 	}
 }

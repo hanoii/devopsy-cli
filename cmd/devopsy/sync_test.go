@@ -5413,3 +5413,27 @@ func TestFromAddressGrammarIsUsage(t *testing.T) {
 		}
 	}
 }
+
+// A word a flag does not take, or a value one lacks, is a usage error wherever it stands among
+// the words: --from's address is loaded once they are all read (syncWords.loadFrom), so one
+// naming nothing configured never ends the command before a word after it.
+func TestWordsAfterFromAreStillUsage(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	for _, args := range [][]string{
+		{"@dev", "--sync", "--bogus", "--from", "@nosuch"},
+		{"@dev", "--sync", "--from", "@nosuch", "--bogus"},
+		{"@dev", "--reset", "--from", "@nosuch", "--bogus"},
+		{"@dev", "--release-sync", "--from", "@nosuch", "--bogus"},
+		{"@dev", "--release", "--from", "@nosuch", "--accept-image"},
+	} {
+		os.Remove(s.sshLog)
+		out, code := s.run(nil, args...)
+		if code != cli.UsageCode {
+			t.Errorf("%v: exit %d, want %d:\n%s", args, code, cli.UsageCode, out)
+		}
+		if fileExists(s.sshLog) {
+			t.Errorf("%v opened a session before its usage error", args)
+		}
+	}
+}

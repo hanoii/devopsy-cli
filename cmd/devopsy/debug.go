@@ -253,9 +253,14 @@ func debugTargets(st style, projectDir, name string, asYAML, color bool) int {
 			projectEnv = env.Lookup
 		}
 	}
-	// Every environment and alias, or one: a name, or any address.
+	// Every environment and alias, or one: a name, or any address. One typed is loaded as the
+	// first argument's (typedTarget), failing with its code (2 none by its grammar, 1 naming
+	// nothing configured); the listing of all keeps its errors inline.
 	var names []string
 	if name != "" {
+		if _, err := typedTarget(remote.DescribeTarget, projectDir, name, projectEnv); err != nil {
+			return failErr(err)
+		}
 		names = []string{strings.TrimPrefix(name, "@")}
 	}
 	for _, t := range remote.Targets(projectDir) {

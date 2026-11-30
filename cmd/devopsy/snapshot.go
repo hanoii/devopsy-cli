@@ -2323,12 +2323,12 @@ func snapshotImported(cwd string, p snapshotPaths, tmp string) error {
 	// command's first act's (lockGaveUp).
 	unlock, err := imagesShared(context.Background())
 	if err != nil {
-		return lockGaveUp(err)
+		return lockGaveUp(fmt.Errorf("%w: nothing imported", err))
 	}
 	defer unlock()
 	set, err := serverImages(cwd, composeName(cwd), io.Discard)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: nothing imported", err)
 	}
 	// Imported, it is a snapshot someone chose to bring, as a take is: a
 	// release snapshot's release is not here, and pruning would take it for

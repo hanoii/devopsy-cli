@@ -1799,7 +1799,11 @@ func loadTarget(projectDir, addr string, projectEnv func(string) (string, bool),
 				names = append(names, n)
 			}
 			sort.Strings(names)
-			return nil, fmt.Errorf("@%s: not in a devopsy project, and no alias %q in %s (aliases: %s)", addr, addr, UserConfigFile(), strings.Join(names, ", "))
+			aliases := ""
+			if len(names) > 0 {
+				aliases = " (aliases: " + strings.Join(names, ", ") + ")"
+			}
+			return nil, fmt.Errorf("@%s: not in a devopsy project, and no alias %q in %s%s", addr, addr, UserConfigFile(), aliases)
 		}
 		return nil, fmt.Errorf("set project: (its name on servers) in %s", filepath.Join(projectDir, ConfigFile))
 	}

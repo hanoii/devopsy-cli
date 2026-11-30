@@ -745,6 +745,69 @@ func runInherit(t *remote.Target, projectDir string, projectEnv func(string) (st
 	return 0
 }
 
+// syncWords are the words a release, a rollback, a sync or a reset take after their flag.
+type syncWords struct {
+	yes    bool
+	accept []string
+	// fromGiven says --from was typed, from its address without the @, fromT it loaded
+	// (loadFrom).
+	fromGiven bool
+	from      string
+	fromT     *remote.Target
+}
+
+// readSyncWords reads args, flag's words: --yes, --accept-image <service>,..., and --from
+// <address> where withFrom. Any other is refused by other when it is given (the word and the one
+// after it), else as a word flag does not take. code is its exit when it refused one, else -1.
+func readSyncWords(t *remote.Target, flag string, args []string, withFrom bool, other func(a, next string) cli.UsageError) (w syncWords, code int) {
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		// A rollback never asks: --yes is accepted, for scripts that pass it to every command.
+		case a == "--yes" || a == "-y":
+			w.yes = true
+		case a == "--accept-image":
+			// The services whose image the checks let through against their data's history.
+			if valueMissing(args, i) {
+				return w, usage(t, cli.UsageError{Flag: flag + " --accept-image", Needs: serviceList})
+			}
+			w.accept = acceptImage(w.accept, args[i+1])
+			i++
+		case withFrom && a == "--from":
+			// Where a sync copies from, instead of the parent: an address, its @ optional.
+			if valueMissing(args, i) {
+				return w, usage(t, cli.UsageError{Flag: flag + " --from", Needs: "@<target>"})
+			}
+			w.fromGiven, w.from = true, strings.TrimPrefix(args[i+1], "@")
+			i++
+		default:
+			u := cli.UsageError{Flag: flag, Word: a}
+			if other != nil {
+				next := ""
+				if i+1 < len(args) {
+					next = args[i+1]
+				}
+				u = other(a, next)
+			}
+			return w, usage(t, u)
+		}
+	}
+	return w, -1
+}
+
+// loadFrom loads --from's address once all the words are read, so a word after it is still a
+// usage error: one none by its grammar, an empty one included, is a usage error (typedTarget),
+// one naming nothing configured a failure. Its exit when it failed, else -1.
+func (w *syncWords) loadFrom(t *remote.Target, projectDir string, projectEnv func(string) (string, bool)) int {
+	if !w.fromGiven {
+		return -1
+	}
+	var err error
+	if w.fromT, err = typedTarget(remote.LoadTarget, projectDir, w.from, projectEnv); err != nil {
+		return failErr(fmt.Errorf("--from: %w", err))
+	}
+	return -1
+}
+
 // runSync implements devopsy @<child> --sync [--from @<address>] [--yes]
 // [-- args...]: the parent's data into the child's current release, then
 // its run step.
@@ -753,34 +816,14 @@ func runSync(t *remote.Target, projectDir string, projectEnv func(string) (strin
 	if reset {
 		flag = "--reset"
 	}
-	yes, from := false, ""
-	var fromT *remote.Target
-	var accept []string
-	for i := 0; i < len(args); i++ {
-		switch a := args[i]; a {
-		case "--yes", "-y":
-			yes = true
-		case "--from":
-			if valueMissing(args, i) {
-				return usage(t, cli.UsageError{Flag: flag + " --from", Needs: "@<address>"})
-			}
-			// An address that is none (an empty one included) is a usage error (typedTarget).
-			var err error
-			if fromT, err = typedTarget(remote.LoadTarget, projectDir, args[i+1], projectEnv); err != nil {
-				return failErr(fmt.Errorf("--from: %w", err))
-			}
-			from = strings.TrimPrefix(args[i+1], "@")
-			i++
-		case "--accept-image":
-			if valueMissing(args, i) {
-				return usage(t, cli.UsageError{Flag: flag + " --accept-image", Needs: serviceList})
-			}
-			accept = acceptImage(accept, args[i+1])
-			i++
-		default:
-			return usage(t, cli.UsageError{Flag: flag, Word: a})
-		}
+	w, done := readSyncWords(t, flag, args, true, nil)
+	if done >= 0 {
+		return done
 	}
+	if done := w.loadFrom(t, projectDir, projectEnv); done >= 0 {
+		return done
+	}
+	yes, from, fromT, accept := w.yes, w.from, w.fromT, w.accept
 	p := t.ParentTarget
 	if fromT == nil && t.ParentErr != nil {
 		return failErr(t.ParentErr, report.Fix("sync from an address instead:", "devopsy @"+targetRef(t)+" "+flag+" --from "+parentGuess(t)))

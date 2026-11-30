@@ -1067,10 +1067,8 @@ func applySetup(h setupHost, a setupApply) int {
 	if err != nil {
 		// Another setup holding the lock past its bound: the apply's first act, nothing applied,
 		// run it again (lockGaveUp).
-		if !a.upgrade {
-			if marked := lockGaveUp(err); marked != err {
-				return failErr(marked)
-			}
+		if !a.upgrade && errors.As(err, new(waitEnded)) {
+			return failErr(lockGaveUp(err))
 		}
 		return failed(err.Error())
 	}

@@ -82,13 +82,16 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 	}
 	t, err := typedTarget(load, projectDir, args[0], projectEnv)
 	var server []report.Remedy
+	bareServer := false
 	if err != nil && !help && len(args) > 1 {
 		// Maybe a server named alone, for a command that needs an
 		// environment: the error stays, a typo in a name being as likely.
-		// Or a server with a port, its : left out (@vm1:5369).
-		if st, serr := remote.ServerTarget(projectDir, addr, projectEnv); serr == nil && st.Name == "" {
+		// Or a server with a port, its : left out (@vm1:5369). Outside a
+		// project only an alias names an environment: no server's is offered.
+		if st, serr := remote.ServerTarget(projectDir, addr, projectEnv); projectDir != "" && serr == nil && st.Name == "" {
+			bareServer = true
 			server = append(server, report.Fix("for a server, "+args[1]+" needs an environment:", "devopsy @"+st.Host+":<environment> "+args[1]))
-		} else if st, serr := remote.ServerTarget(projectDir, addr+":", projectEnv); strings.Contains(addr, ":") && serr == nil && st.Name == "" {
+		} else if st, serr := remote.ServerTarget(projectDir, addr+":", projectEnv); strings.Contains(addr, ":") && serr == nil && st.Name == "" && (projectDir != "" || serverOnly) {
 			if serverOnly {
 				server = append(server, report.Fix("for a server with a port:", "devopsy @"+st.Host+": "+args[1]))
 			} else {
@@ -104,7 +107,7 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 		// A server named alone where an environment is needed (an address missing, as
 		// @<server>: is): what failed decides, never whether the address reads as a server (a
 		// project with no project: stays config). One none by its grammar is typedTarget's.
-		if len(server) > 0 && errors.As(err, new(*remote.NoEnvironmentError)) {
+		if bareServer && (errors.As(err, new(*remote.NoEnvironmentError)) || errors.As(err, new(*remote.AddressError))) {
 			// Both readings: the name is neither of the project's, and as a server it lacks
 			// the environment the flag needs.
 			err = &cli.ExitError{Code: cli.UsageCode, Err: &report.Failure{
@@ -362,48 +365,25 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	if rollback {
 		kind = "rollback"
 	}
-	yes, from := false, ""
-	var fromT *remote.Target
-	var accept []string
-	for i := 1; i < len(args); i++ {
-		switch a := args[i]; {
-		// A rollback never asks: --yes is accepted, for scripts that
-		// pass it to every command.
-		case a == "--yes" || a == "-y":
-			yes = true
-		case a == "--accept-image":
-			// The services whose image the release's or the rollback's
-			// checks let through against their data's history when they
-			// refuse it.
-			if valueMissing(args, i) {
-				return usage(t, cli.UsageError{Flag: args[0] + " --accept-image", Needs: serviceList})
-			}
-			accept = acceptImage(accept, args[i+1])
-			i++
-		case noSync && a == "--from":
+	// A rollback takes no --from, and --release-no-sync refuses one: it never syncs.
+	w, done := readSyncWords(t, args[0], args[1:], !rollback && !noSync, func(a, next string) cli.UsageError {
+		if noSync && a == "--from" {
 			u := cli.UsageError{Flag: args[0], Word: a, Details: []string{"--release-no-sync never syncs"}}
-			if !valueMissing(args, i) {
-				u.Remedies = []report.Remedy{report.Fix("sync from it:", "devopsy @"+remote.HintAddress(t)+" --release-sync --from @"+strings.TrimPrefix(args[i+1], "@"))}
+			if next != "" && !strings.HasPrefix(next, "-") {
+				u.Remedies = []report.Remedy{report.Fix("sync from it:", "devopsy @"+remote.HintAddress(t)+" --release-sync --from @"+strings.TrimPrefix(next, "@"))}
 			}
-			return usage(t, u)
-		case !rollback && a == "--from":
-			// Where a syncing release copies from, instead of the
-			// parent: an address, its @ optional.
-			if valueMissing(args, i) {
-				return usage(t, cli.UsageError{Flag: args[0] + " --from", Needs: "@<address>"})
-			}
-			// Resolved with the other words, before any session: an address that is none (an
-			// empty one included) is a usage error there.
-			var err error
-			if fromT, err = typedTarget(remote.LoadTarget, projectDir, args[i+1], projectEnv); err != nil {
-				return failErr(fmt.Errorf("--from: %w", err))
-			}
-			from = strings.TrimPrefix(args[i+1], "@")
-			i++
-		default:
-			return usage(t, cli.UsageError{Flag: args[0], Word: a, Details: []string{fmt.Sprintf("what it runs is the environment's %s: steps in %s", kind, t.File)}})
+			return u
 		}
+		return cli.UsageError{Flag: args[0], Word: a, Details: []string{fmt.Sprintf("what it runs is the environment's %s: steps in %s", kind, t.File)}}
+	})
+	if done >= 0 {
+		return done
 	}
+	// Resolved with the other words, before any session.
+	if done := w.loadFrom(t, projectDir, projectEnv); done >= 0 {
+		return done
+	}
+	yes, from, fromT, accept := w.yes, w.from, w.fromT, w.accept
 	if (syncFlag || from != "") && t.Parent == "" {
 		flag := args[0]
 		if from != "" {
