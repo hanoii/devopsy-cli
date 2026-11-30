@@ -67,30 +67,52 @@ func isComposeCommand(word string, environ []string) bool {
 	if word == "help" {
 		return true
 	}
+	names, ok := composeCommands(word, environ)
+	return !ok || slices.Contains(names, word)
+}
+
+// composeCommands are compose's commands, from the cache when it holds word, else asked
+// (and cached); ok is false when compose cannot be asked.
+func composeCommands(word string, environ []string) (names []string, ok bool) {
 	cache := ComposeCommandsCache()
 	if cache != "" {
 		if data, err := os.ReadFile(cache); err == nil && slices.Contains(strings.Fields(string(data)), word) {
-			return true
+			return strings.Fields(string(data)), true
 		}
 	}
 	names, err := ComposeCommands(environ)
 	if err != nil {
-		return true
+		return nil, false
 	}
 	if cache != "" {
 		if os.MkdirAll(filepath.Dir(cache), 0o755) == nil {
 			_ = os.WriteFile(cache, []byte(strings.Join(names, "\n")+"\n"), 0o644)
 		}
 	}
-	return slices.Contains(names, word)
+	return names, true
 }
 
 // unknownWord explains a word that is neither a project command nor a
-// docker compose command.
-func unknownWord(word, projectDir string) string {
+// docker compose command, with the nearest of them (Nearest).
+func unknownWord(word, projectDir string, environ []string) string {
+	cmds := CustomCommands(projectDir)
 	msg := fmt.Sprintf("%s: not a project command or a docker compose command", word)
-	if cmds := CustomCommands(projectDir); len(cmds) > 0 {
+	if len(cmds) > 0 {
 		msg = fmt.Sprintf("%s: not a project command (%s) or a docker compose command", word, strings.Join(cmds, ", "))
 	}
+	compose, _ := composeCommands(word, environ)
+	if n := Nearest(word, append(cmds, compose...)); n != "" {
+		msg += fmt.Sprintf(" (did you mean %s?)", n)
+	}
 	return msg
+}
+
+// StepWordError is why a step's word (a release's, a reload's) is neither a project command
+// nor a docker compose command, "" when it is one (or compose cannot be asked): a release
+// checks it before its upload, where the server would find it only past the switch.
+func StepWordError(projectDir, word string, environ []string) string {
+	if slices.Contains(CustomCommands(projectDir), word) || isComposeCommand(word, environ) {
+		return ""
+	}
+	return unknownWord(word, projectDir, environ)
 }

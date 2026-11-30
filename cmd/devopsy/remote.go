@@ -406,11 +406,11 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	// A release carries its reload: and destroy: steps too, which run
 	// on the server: a command that only runs on the operator's
 	// machine fails them only once they run, past a reload's checks.
-	scoped := []*remote.Steps{steps}
+	scoped := []stepSet{{key: kind, steps: steps, remote: !rollback}}
 	if !rollback {
-		scoped = append(scoped, &remote.Steps{Run: t.Reload}, &remote.Steps{Run: t.Destroy})
+		scoped = append(scoped, stepSet{key: "reload", steps: &remote.Steps{Run: t.Reload}, remote: true}, stepSet{key: "destroy", steps: &remote.Steps{Run: t.Destroy}, remote: true})
 	}
-	if err := checkStepScopes(projectDir, scoped...); err != nil {
+	if err := checkStepScopes(t, projectDir, scoped...); err != nil {
 		return failErr(err)
 	}
 	phases := remote.RemotePhases(steps)
@@ -839,14 +839,37 @@ func stepScopeErr(step string, err error) error {
 	return errors.New(step + ": " + err.Error())
 }
 
-// checkStepScopes refuses steps naming a project command where its ## Run:
-// and ## Needs: say it does not run, before anything changes: local steps run on the
-// operator's machine, the others on the server.
-func checkStepScopes(projectDir string, steps ...*remote.Steps) error {
+// stepSet is steps of t's config under its key (release, rollback, reload, destroy), and
+// whether its remote ones run from the checkout (a rollback's run on the server from the
+// restored release's).
+type stepSet struct {
+	key    string
+	steps  *remote.Steps
+	remote bool
+}
+
+// checkStepScopes refuses, before anything changes, steps naming a project command where
+// its ## Run: and ## Needs: say it does not run (local steps run on the operator's machine,
+// the others on the server), and a step of the checkout's release whose word is neither a
+// project command nor a compose command, which the server would find only past the switch
+// (cli.StepWordError), naming where the step is.
+func checkStepScopes(t *remote.Target, projectDir string, sets ...stepSet) error {
 	cmds := cli.CustomCommands(projectDir)
-	check := func(step string, onTarget bool) error {
+	// words: whether the step's word is checked, a remote before step's running in the
+	// current release, with its commands.
+	check := func(set stepSet, what, step string, onTarget, words bool) error {
 		args := stepCommand(remote.StepArgs(step))
-		if len(args) == 0 || !slices.Contains(cmds, args[0]) {
+		if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+			return nil
+		}
+		if !slices.Contains(cmds, args[0]) {
+			if why := cli.StepWordError(projectDir, args[0], os.Environ()); why != "" && words {
+				where := t.Name + "'s " + set.key + ":"
+				if from := t.From[set.key]; from != "" {
+					where += ", from " + from
+				}
+				return &report.Failure{Msg: what + " " + why, Details: []string{where}}
+			}
 			return nil
 		}
 		// A local step has its target: a command that needs one gets it.
@@ -866,17 +889,28 @@ func checkStepScopes(projectDir string, steps ...*remote.Steps) error {
 		}
 		return nil
 	}
-	for _, s := range steps {
+	for _, set := range sets {
+		s := set.steps
 		if s == nil {
 			continue
 		}
 		var all []error
-		for _, st := range append(append([]remote.Step{}, s.Before...), s.After...) {
-			all = append(all, check(st.Cmd, st.Remote))
+		for i, st := range append(append([]remote.Step{}, s.Before...), s.After...) {
+			what := "a remote step"
+			if !st.Remote {
+				what = "a local step"
+			}
+			before := i < len(s.Before)
+			all = append(all, check(set, what, st.Cmd, st.Remote, !st.Remote || set.remote && !before))
 		}
-		for _, c := range append(append([]string{}, s.Prepare...), s.Run) {
-			all = append(all, check(c, true))
+		for _, c := range s.Prepare {
+			all = append(all, check(set, "a prepare step", c, true, set.remote))
 		}
+		run := "the run step"
+		if set.key == "reload" || set.key == "destroy" {
+			run = "the " + set.key + " step"
+		}
+		all = append(all, check(set, run, s.Run, true, set.remote))
 		if err := errors.Join(all...); err != nil {
 			return err
 		}

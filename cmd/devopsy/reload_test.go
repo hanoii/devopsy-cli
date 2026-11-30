@@ -293,6 +293,32 @@ func TestReloadStepScope(t *testing.T) {
 	}
 }
 
+// A release refuses, before its upload, a step whose word is neither a project command nor a
+// compose command (a typo in its run step), naming the nearest and where the step is: past
+// the upload, it would switch current, fail, and restart the previous release.
+func TestReleaseStepWordTypo(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	config := readString(filepath.Join(s.dot, "config.yaml"))
+	for step, want := range map[string][]string{
+		"  release: depoly\n":                         {"error: the run step depoly: not a project command (deploy, show, slow) or a docker compose command (did you mean deploy?)\n", "| prod's release:, from defaults in " + filepath.Join(s.dot, "config.yaml") + "\n"},
+		"  release: {prepare: [upp], run: deploy}\n": {"error: a prepare step upp: not a project command (deploy, show, slow) or a docker compose command (did you mean up?)\n", "| prod's release:, from defaults in "},
+		"  release: deploy\n  reload: nosuch\n":     {"error: the reload step nosuch: not a project command (deploy, show, slow) or a docker compose command\n", "| prod's reload:, from defaults in "},
+	} {
+		write(t, filepath.Join(s.dot, "config.yaml"), strings.Replace(config, "  release: deploy\n", step, 1), 0o644)
+		out, code := s.run(nil, "@prod", "--release")
+		_, ssh := s.logs()
+		if code != 1 || !strings.Contains(out, want[0]) || !strings.Contains(out, want[1]) || ssh != "" {
+			t.Errorf("a release with %q (%d), want %q and no connection:\n%s\nssh:\n%s", step, code, want, out, ssh)
+		}
+	}
+	// A compose command passes, as a project command does.
+	write(t, filepath.Join(s.dot, "config.yaml"), strings.Replace(config, "  release: deploy\n", "  release: {prepare: [pull], run: deploy}\n", 1), 0o644)
+	if out, code := s.run(nil, "@prod", "--release"); code != 0 {
+		t.Errorf("a release with a compose command as a step (%d):\n%s", code, out)
+	}
+}
+
 // A release cut off past its switch (its run step may not have run) is
 // no release to reload: an up alone would start its code without it. The
 // reload refuses, in --status' words (Activating.Cut), naming what

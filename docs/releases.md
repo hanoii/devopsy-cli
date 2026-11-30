@@ -49,6 +49,12 @@ come from the release they act on, from the `config.yaml` stored with
 it on the server. A rollback's local `before` and `after` steps are your
 checkout's.
 
+Before anything changes, a release refuses a step whose command is
+neither one of the checkout's project commands nor a compose command (a
+typo in `run:`, say), its own and its `reload:` and `destroy:` steps
+included, a remote `before` step aside (it runs the current release's
+commands).
+
 The remote steps share one SSH session under the release lock, which is
 why the local `before` steps run first and the local `after` steps last.
 Remote `before` steps run in the current release, with its commands. A

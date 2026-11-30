@@ -62,6 +62,12 @@ func TestUnknownWord(t *testing.T) {
 	if !errors.As(err, &e) || e.Code != UsageCode || e.Msg != "relase: not a project command (deploy) or a docker compose command" {
 		t.Fatalf("typo: %v", err)
 	}
+	// A word a couple of letters off a project command's, or compose's, names it.
+	for word, near := range map[string]string{"depoly": "deploy", "lgos": "logs"} {
+		if _, err := build(root, []string{word}, nil); !errors.As(err, &e) || !strings.HasSuffix(e.Msg, " (did you mean "+near+"?)") {
+			t.Errorf("%s: %v, want %s named", word, err, near)
+		}
+	}
 
 	// --: straight to compose, even a word compose lacks or a project
 	// command's name.

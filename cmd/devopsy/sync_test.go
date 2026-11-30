@@ -248,6 +248,8 @@ case "$*" in
     echo "github.com/docker/buildx v${FAKE_BUILDX_VERSION:-0.38.2} e25e2b7a4b6a" ;;
   # FAKE_RUNNING: the ids of the containers running.
   "ps -q") for c in ${FAKE_RUNNING:-}; do echo "$c"; done ;;
+  # compose's commands, as its completion lists them (cli.ComposeCommands).
+  "__complete compose ") for c in build config cp create down exec kill logs ls pause ps pull restart rm run start stop top unpause up wait; do printf '%s\tx\n' "$c"; done; echo :4 ;;
   *" config --format json")
     # FAIL_CONFIG: this project's compose config fails.
     [ "${FAIL_CONFIG:-}" != "${COMPOSE_PROJECT_NAME:-}" ] || { echo "no such file: compose.yaml" >&2; exit 1; }
