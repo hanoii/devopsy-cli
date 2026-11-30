@@ -147,6 +147,22 @@ func TestMatchServerVersion(t *testing.T) {
 	}
 }
 
+// A match to an older release than this devopsy's says so, both versions named: the server's
+// answer chooses the release, and a hostile one would pick one from before a fix.
+func TestMatchServerVersionSaysADowngrade(t *testing.T) {
+	t.Parallel()
+	for local, v := range map[string]string{"0.60.0": "0.59.9", "1.2.0": "0.99.0"} {
+		if got := downgradeSays(local, v); !strings.Contains(got, v) || !strings.Contains(got, local) {
+			t.Errorf("%s to %s: %q", local, v, got)
+		}
+	}
+	for local, v := range map[string]string{"0.59.9": "0.60.0", "0.60.0": "0.60.0"} {
+		if got := downgradeSays(local, v); got != "" {
+			t.Errorf("%s to %s: %q", local, v, got)
+		}
+	}
+}
+
 // The server's devopsy --version names its release on its first line, and anything else names
 // none: no download is tried.
 func TestServerRelease(t *testing.T) {

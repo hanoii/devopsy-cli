@@ -20,6 +20,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/setup"
 	"github.com/hanoii/devopsy-cli/internal/update"
+	"github.com/hanoii/devopsy-cli/internal/vocab"
 )
 
 // runUpgrade handles `devopsy --upgrade [tag]`.
@@ -127,7 +128,20 @@ func runMatchServerVersion(t *remote.Target, args []string, color bool) int {
 		report.Info("devopsy " + version + " is the server's already")
 		return 0
 	}
+	if says := downgradeSays(version, v); says != "" {
+		report.Warn(says)
+	}
 	return runUpgrade([]string{"v" + v}, color)
+}
+
+// downgradeSays is the warning of a match to a server's older release, v, local this devopsy's,
+// "" for none: the server's word chooses the release, and an older one may lack a fix of this
+// one's.
+func downgradeSays(local, v string) string {
+	if !update.Newer(local, v) {
+		return ""
+	}
+	return "the server's devopsy " + v + " is older than " + vocab.Operator.Poss + " " + local + ": going back to it, which may lack fixes " + local + " has"
 }
 
 // serverRelease is the release a server's devopsy --version names on its first line
