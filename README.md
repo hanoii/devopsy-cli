@@ -83,7 +83,7 @@ For that, it decides some things for you:
 - Releases are pushed over SSH, never pulled. The server needs no access to the
   repository, and no deploy keys, tokens or webhooks. On the operator's
   machine devopsy needs `ssh`. On the server it needs `devopsy` and what Debian has:
-  `tar`, GNU coreutils and util-linux (`flock`, `setsid`, `script`).
+  `tar`, GNU coreutils and util-linux (`flock`, `setsid`).
 - A release is a complete directory, run through a `current` symlink, and
   `shared/` keeps data and secrets across releases. A release never
   changes a live tree in place ([On the

@@ -423,7 +423,7 @@ func TestServerInfoReport(t *testing.T) {
 			i.SnapshotRoot = "/backups"
 			i.Disks[0].Paths = append(i.Disks[0].Paths, "snapshots=/backups")
 		}, "", "W0007: the snapshot root is on the release root's filesystem\n/backups: a volume meant for it is not mounted|mount the backup volume on /backups"},
-		{"missing tool", func(i *remote.ServerInfo) { i.Missing = []string{"script"} }, "", "W0008: the server lacks a tool devopsy uses\nthe server has no script: builds and pulls show no live progress|install what is missing with the system's packages; this prints the steps:\n$ devopsy --server-setup-howto tools"},
+		{"missing tool", func(i *remote.ServerInfo) { i.Missing = []string{"setsid"} }, "", "W0008: the server lacks a tool devopsy uses\nthe server has no setsid: a release snapshot's archive is not detached from the release's script|install what is missing with the system's packages; this prints the steps:\n$ devopsy --server-setup-howto tools"},
 		// The door's tools, which only --project-users add refuses without, on a server with
 		// project users.
 		{"missing setfacl", func(i *remote.ServerInfo) {
@@ -698,7 +698,7 @@ func TestServerInfoReport(t *testing.T) {
 			i.SnapshotRoot = "/backups"
 			i.Disks[0].Paths = append(i.Disks[0].Paths, "snapshots=/backups")
 		}, "", report.SnapshotOnData},
-		{"missing tool", func(i *remote.ServerInfo) { i.Missing = []string{"script"} }, "", report.ToolMissing},
+		{"missing tool", func(i *remote.ServerInfo) { i.Missing = []string{"setsid"} }, "", report.ToolMissing},
 		{"missing door tool", func(i *remote.ServerInfo) { i.Missing = []string{"setfacl"} }, "", report.ToolMissing},
 	} {
 		info := healthy()

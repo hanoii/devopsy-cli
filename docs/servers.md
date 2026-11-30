@@ -129,7 +129,7 @@ the docker group can do as much already. It needs systemd, and checks
 first, refusing with what is missing, that the server has `tar` and
 `flock` and Docker answering with its compose and buildx plugins as the
 host's `docker.service`, at its floor ([Docker](#docker)), and warns of
-the other tools a server needs when missing (`setsid`, `script`, `mkfifo`, a `tail` that answers
+the other tools a server needs when missing (`setsid`, `mkfifo`, a `tail` that answers
 `--version`, and on a server with project users `sudo`, `visudo` and
 `setfacl`). It installs none of them: they are the admin's
 ([`--server-setup-howto`](#--server-setup-howto)). The release root

@@ -2943,11 +2943,10 @@ exec /usr/bin/tail "$@"
 		t.Errorf("release 2's output file: %q", o)
 	}
 
-	// Release 3 gets Ctrl-C mid-run: SIGINT to the session's group, the
-	// run step under script (a terminal's size set), which would read it
-	// even ignored and end its child, exiting 0.
+	// Release 3 gets Ctrl-C mid-run: SIGINT to the session's group, which
+	// past the switch the run step ignores, going on to its end.
 	var buf bytes.Buffer
-	interrupted := command("3", "FAKE_WAIT=1", "DEVOPSY_INTERNAL_TTY=80 24")
+	interrupted := command("3", "FAKE_WAIT=1")
 	interrupted.Stdout, interrupted.Stderr = &buf, &buf
 	interrupted.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	os.Remove(filepath.Join(root, "calls"))

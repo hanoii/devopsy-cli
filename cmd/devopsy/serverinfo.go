@@ -55,8 +55,7 @@ const (
 var serverTools = []serverTool{
 	{name: "tar", without: "no release can be uploaded", required: true},
 	{name: "flock", without: "nothing that changes an environment runs", required: true},
-	{name: "setsid", without: "the run step runs plainly, and a fetch's live progress shows only before it"},
-	{name: "script", without: "builds and pulls show no live progress"},
+	{name: "setsid", without: "a release snapshot's archive is not detached from the release's script"},
 	{name: "mkfifo", without: "no sync runs"},
 	{name: "tail", without: "only the traps protect a release after its switch (a tail that answers --version)"},
 	{name: "sudo", without: "no project user can be added, nor reach Docker through the door", door: true},
