@@ -580,7 +580,7 @@ if [ "$rd_status" != 0 ]; then
   # its bookmarks, which the restore's fetch never moved.
 ` + a.undoLocked() + `` + killedSays(a.t, a.project, "rd_status", "nothing restored") + `  # Past its first write the mark says what is left, which devopsy says from where it runs (restoreOutcome).
   rd_said=` + NotLiveSaid + `
-  [ "$(cut -f3 "$base/` + SyncIncompleteFile + `" 2>/dev/null)" != ` + IncompleteRestore + ` ] || rd_said=` + NotLiveTold + `
+  ! read_mark || [ "$mk_kind" != ` + IncompleteRestore + ` ] || rd_said=` + NotLiveTold + `
   not_live 1 "$rd_said"
 fi
 ` + sayTook("restore_t", `"snapshot `+inDQ(a.restore.Snapshot)+`'s data restored"`)
@@ -645,15 +645,16 @@ func (a *activation) restartPrevious() string {
 	// stays the registry's.
 	// Not on a partial copy (a sync's that went wrong): the previous
 	// release's code would run on it.
-	s := `    if [ -e "$base/` + SyncIncompleteFile + `" ]; then
-      if [ "$(cut -f3 "$base/` + SyncIncompleteFile + `" 2>/dev/null)" = ` + IncompleteImport + ` ]; then
-        rs_service=$(cut -f2 "$base/` + SyncIncompleteFile + `" 2>/dev/null) || true
-        devopsy --say warning "not restarting ${prev#releases/}: the import of $rs_service did not complete, and nothing runs on its data until one does" ` + importFixes(a.t, "rs_service") + `
-      elif [ "$(cut -f3 "$base/` + SyncIncompleteFile + `" 2>/dev/null)" = ` + IncompleteRestore + ` ]; then
-        rs_snapshot=$(cut -f2 "$base/` + SyncIncompleteFile + `" 2>/dev/null) || true
-        devopsy --say warning "not restarting ${prev#releases/}: the restore of snapshot $rs_snapshot did not complete, and nothing runs on its data until one does" ` + restoreFixes(a.t, "rs_snapshot") + `
+	says := func(kind string) string {
+		return "not restarting ${prev#releases/}: " + MarkSays(kind, "$mk_from", "", "the data", "", IncompleteWhy)
+	}
+	s := `    if read_mark; then
+      if [ "$mk_kind" = ` + IncompleteImport + ` ]; then
+        devopsy --say warning "` + says(IncompleteImport) + `" ` + importFixes(a.t, "mk_from") + `
+      elif [ "$mk_kind" = ` + IncompleteRestore + ` ]; then
+        devopsy --say warning "` + says(IncompleteRestore) + `" ` + restoreFixes(a.t, "mk_from") + `
       else
-        devopsy --say warning "not restarting ${prev#releases/}: the data is from a sync that did not complete, and nothing runs on it until one does: ` + IncompleteWhy + `" ` + syncFixes(a.t) + `
+        devopsy --say warning "` + says(IncompleteCopy) + `" ` + syncFixes(a.t) + `
       fi
       failed_end "${prev#releases/} is current again, not restarted"
       rm -f "$base/` + ActivatingFile + `"; exit "$status"

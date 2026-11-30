@@ -584,7 +584,7 @@ func basePrelude(t *Target) string {
 	if t.Path != "" {
 		envExport = `# The images' rules count a snapshot's bookmarks as the environment's own.
 export ` + images.SnapshotsEnv + `="$snaps" ` + images.BaseEnv + `="$base"
-` + envOn
+` + envOn + readMark
 	}
 	// The detached update check would inherit the scripts' locks (fds 8
 	// and 9) and hold them while it asks GitHub. The checks of the

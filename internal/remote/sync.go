@@ -345,18 +345,17 @@ func restoreFixes(t *Target, snapshot string) string {
 // says (--say's words, sayRemedies). what is what does not
 // happen ("nothing released"). Without a mark, nothing.
 func markRefusal(t *Target, what, syncFix, refuse string) string {
-	mark := `"$base/` + SyncIncompleteFile + `"`
-	return `if [ -e ` + mark + ` ]; then
-  if [ "$(cut -f3 ` + mark + ` 2>/dev/null)" = ` + IncompleteImport + ` ]; then
-    mr_service=$(cut -f2 ` + mark + ` 2>/dev/null) || true
-    devopsy --say error "the import of $mr_service into @` + TypedAddress(t) + ` did not complete, and nothing runs on its data until one does: ` + what + `" ` + importFixes(t, "mr_service") + `
-  elif [ "$(cut -f3 ` + mark + ` 2>/dev/null)" = ` + IncompleteRestore + ` ]; then
-    mr_snapshot=$(cut -f2 ` + mark + ` 2>/dev/null) || true
-    devopsy --say error "the restore of snapshot $mr_snapshot into @` + TypedAddress(t) + ` did not complete, and nothing runs on its data until one does: ` + what + `" ` + restoreFixes(t, "mr_snapshot") + `
+	at := "@" + TypedAddress(t)
+	says := func(kind string) string { return MarkSays(kind, "$mk_from", at, at+"'s data", what, IncompleteWhy) }
+	return `if read_mark; then
+  if [ "$mk_kind" = ` + IncompleteImport + ` ]; then
+    devopsy --say error "` + says(IncompleteImport) + `" ` + importFixes(t, "mk_from") + `
+  elif [ "$mk_kind" = ` + IncompleteRestore + ` ]; then
+    devopsy --say error "` + says(IncompleteRestore) + `" ` + restoreFixes(t, "mk_from") + `
   elif [ -e "$base/` + SyncWipingFile + `" ]; then
     devopsy --say error "` + WipingSays(TypedAddress(t)) + `: ` + what + `" ` + sayRemedies(ResetFix(HintAddress(t))) + `
   else
-    devopsy --say error "@` + TypedAddress(t) + `'s data is from a sync that did not complete, and nothing runs on it until one does: ` + what + `: ` + IncompleteWhy + `" ` + syncFix + `
+    devopsy --say error "` + says(IncompleteCopy) + `" ` + syncFix + `
   fi
   ` + refuse + `
 fi
@@ -403,9 +402,50 @@ func killedLine(status, when, left, finish string) string {
 	return s + " || true\n"
 }
 
-// IncompleteWhy is shell printing the mark's why and since ($base set),
-// for a message.
-const IncompleteWhy = `$(cut -f4 "$base/` + SyncIncompleteFile + `" 2>/dev/null) (since $(cut -f1 "$base/` + SyncIncompleteFile + `" 2>/dev/null) UTC)`
+// readMark is shell, in basePrelude, defining read_mark: the environment's mark ($base set,
+// SyncIncompleteFile, IncompleteLine) read once into mk_since, mk_from, mk_kind (its code) and
+// mk_why, each "" for a field the line lacks; it fails without a mark. Every script reads the
+// mark through it, never a cut of its own.
+const readMark = `read_mark() {
+  mk_since= mk_from= mk_kind= mk_why=
+  [ -e "$base/` + SyncIncompleteFile + `" ] || return 1
+  mk_l=$(head -n 1 "$base/` + SyncIncompleteFile + `" 2>/dev/null) || mk_l=
+  mk_next; mk_since=$mk_f; mk_next; mk_from=$mk_f; mk_next; mk_kind=$mk_f; mk_next; mk_why=$mk_f
+}
+mk_next() { case $mk_l in *"	"*) mk_f=${mk_l%%	*}; mk_l=${mk_l#*	} ;; *) mk_f=$mk_l; mk_l= ;; esac; }
+`
+
+// IncompleteWhy is shell printing the mark's why and since, read_mark run, for a message.
+const IncompleteWhy = `$mk_why (since $mk_since UTC)`
+
+// MarkSays is what a refusal on an environment's mark says, by its kind (IncompleteImport,
+// IncompleteRestore, else a sync's) and what it names (from: the service, the snapshot): its
+// import or restore into into ("@vm1:prod", "" to name none), or a sync's in data's words
+// ("@vm1:prod's data"), with nothing running on it until one completes, then what (what does
+// not happen, "" for nothing) and, a sync's, why. In a script, from and why are shell
+// ("$mk_from", IncompleteWhy); devopsy on the operator's machine says the same of the mark it
+// read (remote.ParseMark).
+func MarkSays(kind, from, into, data, what, why string) string {
+	if into != "" {
+		into = " into " + into
+	}
+	var s string
+	switch kind {
+	case IncompleteImport:
+		s = "the import of " + from + into + " did not complete, and nothing runs on its data until one does"
+	case IncompleteRestore:
+		s = "the restore of snapshot " + from + into + " did not complete, and nothing runs on its data until one does"
+	default:
+		s = data + " is from a sync that did not complete, and nothing runs on it until one does"
+	}
+	if what != "" {
+		s += ": " + what
+	}
+	if kind != IncompleteImport && kind != IncompleteRestore && why != "" {
+		s += ": " + why
+	}
+	return s
+}
 
 // SyncCopied starts the line a sync's log gets, followed by the
 // parent's address, once the copy went through, whatever the run step
@@ -1092,24 +1132,25 @@ if [ "$status" = 0 ]; then
     *.partial)
       # Marked before the files go: a kill in between leaves one or
       # the other. A mark keeps the first one's time.
-      sync_since=$(cut -f1 ` + incomplete + ` 2>/dev/null) || true
+      read_mark || true
+      sync_since=$mk_since
       [ -n "$sync_since" ] || sync_since=$(date -u '+%Y-%m-%d %H:%M:%S')
       sync_from=$(head -n 1 ` + taken + ` 2>/dev/null | cut -d' ' -f1) || true
-      if [ -e ` + taken + ` ] && [ "$(cut -f3 ` + incomplete + ` 2>/dev/null)" = ` + IncompleteRestore + ` ]; then
+      if [ -e ` + taken + ` ] && [ "$mk_kind" = ` + IncompleteRestore + ` ]; then
         # Over a restore's mark the mark stays the restore's: a sync's
         # would let a later sync clear it without copying every service
         # of the snapshot.
-        devopsy --say error "the copy did not complete what the restore of snapshot $(cut -f2 ` + incomplete + ` 2>/dev/null) left: what it stopped stays down until a sync from a parent that copies every service of it, or a restore, completes, and ` + failed + `" || true
+        devopsy --say error "the copy did not complete what the restore of snapshot $mk_from left: what it stopped stays down until a sync from a parent that copies every service of it, or a restore, completes, and ` + failed + `" || true
       elif [ -e ` + taken + ` ] && [ -e "$base/` + SyncWipingFile + `" ]; then
         devopsy --say error "the reset was cut while it wiped the data: its containers may be gone and its data partly emptied, only a reset completes it, and ` + failed + `" ` + sayRemedies(ResetFix("${"+SyncToHintEnv+":-$"+SyncToTargetEnv+"}")) + ` || true
         printf '%s\t%s\t` + IncompleteCopy + `\t%s\n' "$sync_since" "${sync_from:-$` + SyncFromTargetEnv + `}" "the reset from ${sync_from:-$` + SyncFromTargetEnv + `} was cut in its wipe" >` + incomplete + ` || true
       elif [ -e ` + taken + ` ]; then
         devopsy --say error "the copy was cut: the services it stopped stay down until a sync completes, and ` + failed + `" || true
         printf '%s\t%s\t` + IncompleteCopy + `\t%s\n' "$sync_since" "${sync_from:-$` + SyncFromTargetEnv + `}" "the copy from ${sync_from:-$` + SyncFromTargetEnv + `} was cut: the data is partly the parent's, partly what it was" >` + incomplete + ` || true
-      elif [ "$(cut -f3 ` + incomplete + ` 2>/dev/null)" = ` + IncompleteImport + ` ]; then
-        devopsy --say error "nothing was copied, and the data is still from an import of $(cut -f2 ` + incomplete + ` 2>/dev/null) that did not complete: what it stopped stays down until a sync writes that service, and ` + failed + `" || true
-      elif [ "$(cut -f3 ` + incomplete + ` 2>/dev/null)" = ` + IncompleteRestore + ` ]; then
-        devopsy --say error "nothing was copied, and the data is still from a restore of snapshot $(cut -f2 ` + incomplete + ` 2>/dev/null) that did not complete: what it stopped stays down until a sync writes every service of it, and ` + failed + `" || true
+      elif [ "$mk_kind" = ` + IncompleteImport + ` ]; then
+        devopsy --say error "nothing was copied, and the data is still from an import of $mk_from that did not complete: what it stopped stays down until a sync writes that service, and ` + failed + `" || true
+      elif [ "$mk_kind" = ` + IncompleteRestore + ` ]; then
+        devopsy --say error "nothing was copied, and the data is still from a restore of snapshot $mk_from that did not complete: what it stopped stays down until a sync writes every service of it, and ` + failed + `" || true
       else
         devopsy --say error "nothing was copied, and the data is still an earlier sync's that did not complete: the services stay down until a sync writes it, and ` + failed + `" ` + sayRemedies(report.Fix("if the parent no longer has that data, start the child over from it:", "devopsy @${"+SyncToHintEnv+":-$"+SyncToTargetEnv+"} --reset")) + ` || true
       fi
@@ -1347,17 +1388,15 @@ func ImportScript(t *Target, projectName, service, end, accept string) string {
 ` + releaseLock(false, false) + lockedGate(false, "") + `cd "$base/current"
 : >"$base/` + SyncImportingFile + `"
 trap 'rm -f "$base/` + SyncImportingFile + `"' EXIT
-` + settleLeftover(projectName) + `if [ -e "$base/` + SyncIncompleteFile + `" ]; then
-  im_code=$(cut -f3 "$base/` + SyncIncompleteFile + `" 2>/dev/null) || true
-  im_service=$(cut -f2 "$base/` + SyncIncompleteFile + `" 2>/dev/null) || true
-  if [ "$im_code" = ` + IncompleteRestore + ` ]; then
-    devopsy --say error "the restore of snapshot $im_service into @` + TypedAddress(t) + ` did not complete, and only a restore completes it: nothing imported" ` + restoreFixes(t, "im_service") + `
+` + settleLeftover(projectName) + `if read_mark; then
+  if [ "$mk_kind" = ` + IncompleteRestore + ` ]; then
+    devopsy --say error "the restore of snapshot $mk_from into @` + TypedAddress(t) + ` did not complete, and only a restore completes it: nothing imported" ` + restoreFixes(t, "mk_from") + `
     exit 1
-  elif [ "$im_code" != ` + IncompleteImport + ` ]; then
+  elif [ "$mk_kind" != ` + IncompleteImport + ` ]; then
     devopsy --say error "@` + TypedAddress(t) + `'s data is from a sync that did not complete, and only a sync completes it: nothing imported: ` + IncompleteWhy + `" ` + syncFixes(t) + `
     exit 1
-  elif [ "$im_service" != ` + Quote(service) + ` ]; then
-    devopsy --say error "the import of $im_service into @` + TypedAddress(t) + ` did not complete, and only $im_service can be imported until one does: nothing imported" ` + importFixes(t, "im_service") + `
+  elif [ "$mk_from" != ` + Quote(service) + ` ]; then
+    devopsy --say error "the import of $mk_from into @` + TypedAddress(t) + ` did not complete, and only $mk_from can be imported until one does: nothing imported" ` + importFixes(t, "mk_from") + `
     exit 1
   fi
 fi
@@ -1369,7 +1408,7 @@ export ` + ImportEndEnv + "=" + Quote(end) + "\n" + acceptLine + devopsyCall(pro
   rm -f "$base/` + StreamSpoolPrefix + `"` + Quote(service) + `.*
   # Past its mark nothing else stops what runs on the data: a release is
   # refused before anything would, so only the next import of the service.
-  if [ "$im_status" -gt 128 ] && [ "$(cut -f3 "$base/` + SyncIncompleteFile + `" 2>/dev/null)" = ` + IncompleteImport + ` ]; then
+  if [ "$im_status" -gt 128 ] && read_mark && [ "$mk_kind" = ` + IncompleteImport + ` ]; then
     ` + devopsyCall(projectName, []string{"--sync-services", "end-import", service}, false) + ` || devopsy --say warning "ending the import failed ($?): what ran on its data may still run"
   fi
 ` + killedSays(t, projectName, "im_status", "nothing imported") + `  exit "$im_status"
