@@ -18,6 +18,7 @@ import (
 
 	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/remote"
+	"github.com/hanoii/devopsy-cli/internal/setup"
 	"github.com/hanoii/devopsy-cli/internal/testfile"
 )
 
@@ -398,24 +399,34 @@ func TestHostIDs(t *testing.T) {
 	}
 }
 
-// The deploy user is who owns the binary, the door's only way to find it: a project user's
-// config or environment says nothing of it.
-func TestDeployUserIsTheBinarysOwner(t *testing.T) {
+// The deploy user a project user's door asks through sudo is the one the server's record names,
+// as every script takes it, whoever owns the binary (root, for one installed as root, which
+// sudo's rules never name: "a password is required"); the binary's owner only on a server with
+// no record; and a record that does not read is an error, never a guess.
+func TestDeployUserIsTheRecordsElseTheBinarysOwner(t *testing.T) {
 	t.Parallel()
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	fi, err := os.Stat(self)
-	if err != nil {
-		t.Fatal(err)
-	}
-	u, err := deployUser()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if st, ok := fi.Sys().(*syscall.Stat_t); ok && u.Uid != strconv.Itoa(int(st.Uid)) {
-		t.Errorf("deploy user %s, the binary's owner %d", u.Uid, st.Uid)
+	root := t.TempDir()
+	binary := filepath.Join(root, "usr/local/lib/devopsy/devopsy")
+	write(t, binary, "", 0o755)
+	me := strconv.Itoa(os.Getuid())
+	write(t, filepath.Join(root, "etc/passwd"), "owner:x:"+me+":"+me+"::/home/owner:/bin/sh\n"+
+		"app:x:61000:61000::/home/app:/bin/sh\n", 0o644)
+	h := setupHost{root: root}
+	record := filepath.Join(root, setup.DeployUserFile)
+	for _, c := range []struct{ name, record, want string }{
+		{"no record", "", "owner"},
+		{"a record", "app\n", "app"},
+		{"a record naming no user", "ops\n", ""},
+		{"a record of two", "app\nowner\n", ""},
+	} {
+		os.Remove(record)
+		if c.record != "" {
+			write(t, record, c.record, 0o644)
+		}
+		got, err := deployUserOf(h, binary)
+		if got != c.want || (err != nil) != (c.want == "") {
+			t.Errorf("%s: deploy user %q (%v), want %q", c.name, got, err, c.want)
+		}
 	}
 }
 

@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
-	"os/user"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -78,7 +77,7 @@ func doorCommand(args ...string) (*exec.Cmd, error) {
 	if err != nil {
 		return nil, fmt.Errorf("a project user's docker goes through sudo: %w", err)
 	}
-	return exec.Command(sudo, sudoArgs(deploy.Username, doorFlag, args...)...), nil
+	return exec.Command(sudo, sudoArgs(deploy, doorFlag, args...)...), nil
 }
 
 // doorRead is a read as the project user who (--door-read), the one way any caller starts
@@ -227,13 +226,28 @@ func realDocker() string {
 	return "/usr/bin/docker"
 }
 
-// deployUser is who owns this binary: devopsy upgrades itself as its deploy user.
-func deployUser() (*user.User, error) {
-	self, uid, ok := binaryOwnerOf(selfPath())
-	if !ok {
-		return nil, errors.New("this binary's owner is not known (" + self + ")")
+// deployUser is whom a project user's door asks through sudo: the server's deploy user, by its
+// record (setup.DeployUserFile) as every script takes it (deployUserNameShell), else, on a
+// server with none, who owns this binary, which devopsy-server installs as the deploy user's.
+// The record first, as the binary can be another's (one copied in as root), whom sudo's rules
+// never name.
+func deployUser() (string, error) { return deployUserOf(deployUserHost(), selfPath()) }
+
+// deployUserOf is deployUser on h, binary the devopsy it runs: an error for a record that does
+// not read (its words), never a guess.
+func deployUserOf(h setupHost, binary string) (string, error) {
+	if name, _, err := deployUserRecord(h); err != nil || name != "" {
+		return name, err
 	}
-	return user.LookupId(strconv.Itoa(uid))
+	_, uid, ok := binaryOwnerOf(binary)
+	if !ok {
+		return "", errors.New("this binary's owner is not known (" + binary + ")")
+	}
+	u := lookupLogin(h, strconv.Itoa(uid), 2)
+	if u == nil {
+		return "", fmt.Errorf("this binary's owner, uid %d, has no name", uid)
+	}
+	return u.Username, nil
 }
 
 // runDocker is `docker` for whoever finds devopsy under that name.
