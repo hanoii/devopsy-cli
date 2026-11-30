@@ -486,12 +486,29 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog,
 		}
 	case found := <-marker:
 		marked = true
+		// The id is the operator's own (job.id): a holder naming another is no session of
+		// this sync's, and the push runs on the parent's server with job.id alone, the
+		// marker giving only what the child's server knows (its base and host keys).
 		base, rest, _ := strings.Cut(found, "\t")
 		id, hostKeys, _ := strings.Cut(rest, "\t")
+		if id != job.id {
+			log.Error("the session on @" + job.child.Address + " named another sync than this one, " + strconv.Quote(id) + ": nothing copied, aborting the sync")
+			stopBeat()
+			_, _ = w.WriteString("abort\n")
+			w.Close()
+			select {
+			case <-done:
+			case <-sigs:
+				endHolder()
+				<-done
+			}
+			flush()
+			return 1
+		}
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		pushed := make(chan int, 1)
-		go func() { pushed <- runPush(ctx, job, base, id, hostKeys, rlog, color) }()
+		go func() { pushed <- runPush(ctx, job, base, hostKeys, rlog, color) }()
 		var code int
 		interrupted := false
 		select {
@@ -633,13 +650,13 @@ const staysDown = "what it stopped may stay down until the next release, sync, i
 // child's host keys as the holder sent them (hostKeys): the parent's
 // server reaches the child's with that key alone, never the operator's
 // agent.
-func runPush(ctx context.Context, job *syncJob, base, id, hostKeys string, rlog *releaseLog, color bool) int {
+func runPush(ctx context.Context, job *syncJob, base, hostKeys string, rlog *releaseLog, color bool) int {
 	p := job.parent
 	env := map[string]string{
 		remote.SyncToEnv:         job.to,
 		remote.SyncSSHPortEnv:    job.port,
 		remote.SyncToBaseEnv:     base,
-		remote.SyncIDEnv:         id,
+		remote.SyncIDEnv:         job.id,
 		remote.SyncToDirEnv:      base + "/current/.devopsy",
 		remote.SyncToProjectEnv:  job.projectName,
 		remote.SyncToTargetEnv:   job.child.Address,

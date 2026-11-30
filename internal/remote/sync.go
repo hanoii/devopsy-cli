@@ -885,9 +885,14 @@ const hostKeys = `cat "${` + HostKeysDirEnv + `:-/etc/ssh}"/ssh_host_*_key.pub 2
 // (/dev/shm): memory, so on that machine alone, never in a home another server shares.
 const SameMachineDirEnv = "DEVOPSY_INTERNAL_SAME_MACHINE"
 
-// sameMachineDir is sync id's marker directory, as a script names it.
-func sameMachineDir(id string) string {
-	return `"${` + SameMachineDirEnv + `:-/dev/shm}"/devopsy-same.` + id
+// sameMachineDir is sync id's marker directory, as a script names it, or the script's refusal
+// of an id that is no sync's (SyncIDPattern), ok false: the id names a directory the script
+// removes, and a script for one server may hold an id another server sent.
+func sameMachineDir(id string) (dir string, ok bool) {
+	if !SyncIDPattern.MatchString(id) {
+		return "devopsy --say error " + Quote("refused: "+id+" is no sync's id") + "\nexit 1\n", false
+	}
+	return `"${` + SameMachineDirEnv + `:-/dev/shm}"/devopsy-same.` + id, true
 }
 
 // SameMachineMark is what a sync's parent session adds when the two addresses do not resolve
@@ -896,7 +901,10 @@ func sameMachineDir(id string) string {
 // someone else's, so no marker, and no machine is taken for the parent's. Its own markers
 // older than an hour go: a sync that failed before its push left them.
 func SameMachineMark(id string) string {
-	d := sameMachineDir(id)
+	d, ok := sameMachineDir(id)
+	if !ok {
+		return d
+	}
 	return `find "${` + SameMachineDirEnv + `:-/dev/shm}" -maxdepth 1 -name 'devopsy-same.*' -user "$(id -u)" -mmin +60 -exec rm -rf {} + 2>/dev/null || :
 if mkdir -m 700 ` + d + ` 2>/dev/null; then
   sm=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
@@ -908,7 +916,10 @@ fi
 // SameMachineProbe is the session to the child's address that prints sync id's marker and
 // removes it: the same content means the same machine.
 func SameMachineProbe(id string) string {
-	d := sameMachineDir(id)
+	d, ok := sameMachineDir(id)
+	if !ok {
+		return d
+	}
 	return "cat " + d + "/m 2>/dev/null || :\nrm -rf " + d + "\n"
 }
 
@@ -921,7 +932,13 @@ func syncToOwn(path string) string {
 }
 
 // SameMachineClear removes sync id's marker, the push's way on the parent's server.
-func SameMachineClear(id string) string { return "rm -rf " + sameMachineDir(id) + "\n" }
+func SameMachineClear(id string) string {
+	d, ok := sameMachineDir(id)
+	if !ok {
+		return d
+	}
+	return "rm -rf " + d + "\n"
+}
 
 // ParseSameMark is the marker's content in a parent's check, "" with none.
 func ParseSameMark(out string) string {

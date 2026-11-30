@@ -367,7 +367,7 @@ exit "$rs"
 // bucket; review: takes and releases with release snapshots waited 10
 // minutes for one, then failed).
 func SnapshotExportScript(t *Target, id string) string {
-	return "set -eu\n" + basePrelude(t) + snapshotLock(true) + `[ -f "$snaps"/` + Quote(id) + `/` + SnapshotManifest + ` ] || { devopsy --say error "$base has no snapshot ` + id + `"; exit 1; }
+	return "set -eu\n" + basePrelude(t) + snapshotLock(true) + `[ -f "$snaps"/` + Quote(id) + `/` + SnapshotManifest + ` ] || { devopsy --say error "$base has no snapshot "` + Quote(id) + `; exit 1; }
 exec 4<"$snaps"/` + Quote(id) + `
 flock -s 4
 exec 6>&-

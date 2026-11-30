@@ -2868,6 +2868,48 @@ func TestReleaseCurrentDirectory(t *testing.T) {
 	}
 }
 
+// A child's server that answers the holder's session with a marker of its own is never taken at
+// its word for the sync's id, which the operator made: a marker naming another id ends the sync
+// before any push, so nothing of the child's reaches a script on the parent's server (the push's
+// same-machine marker named the id bare there: a child's server, or a project user's login on
+// it, ran commands on the parent's as its login).
+func TestSyncRefusesAMarkerOfAnotherID(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	env := []string{"DEVOPSY_SERVER_PROD=devopsy@one"}
+	if out, code := s.run(env, "@devopsy@two:dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev release (%d):\n%s", code, out)
+	}
+	s.logs()
+	bin := filepath.Join(filepath.Dir(s.root), "bin")
+	proof := filepath.Join(filepath.Dir(s.root), "ran-on-parent")
+	// The real fake under another name, and a hostile sshd on two in front of it: the holder's
+	// session there prints a marker of its own and waits for the operator's answer.
+	replaceFake(t, filepath.Join(bin, "fakessh.real"), syncFakeSSH)
+	s.fake("fakessh", `#!/bin/sh
+for a; do last=$a; done
+case " $* " in *" devopsy@two "*) case "$last" in *"ready for sync in"*)
+  printf 'devopsy: ready for sync in %s\t%s\t%s\n' /nowhere '1.abcdef; echo "on $FAKE_HOST" > `+proof+`; exit 0 #' 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEuaxIKUCdcH/5b0njntAmDSby4e2SdCbfB+x/kDNl8g,' >&2
+  read -r reply; echo "$reply" >`+proof+`.reply; exit 1 ;; esac ;; esac
+exec "$(dirname "$0")/fakessh.real" "$@"
+`)
+	scripts := filepath.Join(t.TempDir(), "scripts")
+	out, code := s.run(append(env, "FAKE_SSH_SCRIPTS="+scripts), "@devopsy@two:dev", "--sync", "--yes")
+	if code == 0 {
+		t.Errorf("a marker of another id synced:\n%s", out)
+	}
+	if got, err := os.ReadFile(proof); err == nil {
+		t.Errorf("the child's words ran on the parent's server: %s", got)
+	}
+	if strings.Contains(readString(scripts), "--sync-push") {
+		t.Errorf("a push ran on the parent's server for a marker of another id:\n%s", out)
+	}
+	if got := strings.TrimSpace(readString(proof + ".reply")); got != "abort" {
+		t.Errorf("the holder was answered %q, not abort", got)
+	}
+}
+
 // A sync whose push's connection is lost (ssh's 255) after a copy that
 // completed: what the copy wrote decides, so the child goes on, and the
 // operator is told that, never that the sync aborts. Found by hand
