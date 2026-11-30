@@ -53,7 +53,8 @@ func (w boundedWait) wait(ctx context.Context, log *report.Logger, try func() (b
 	for {
 		select {
 		case <-ctx.Done():
-			return w.ended(bound)
+			// Its context's cancel (a signal, the session gone): an interrupt, never the bound.
+			return errInterrupted
 		case <-tick.C:
 		}
 		ok, err := try()

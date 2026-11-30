@@ -5356,3 +5356,31 @@ func TestCopiesServiceVolumeNotCopied(t *testing.T) {
 		}
 	}
 }
+
+// A sync whose copy completed and whose landing then finds the server's images held has
+// changed the child (its data the parent's, its mark written, its services down): it exits 1,
+// a failure past a change, never remote.LockGaveUpExit, which says nothing changed.
+func TestSyncLandingHeldIsNoLockGiveUp(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev's release (%d):\n%s", code, out)
+	}
+	dev := filepath.Join(s.root, "shop", "dev")
+	// The server's images held from the copy's first write on: the shared take of the image
+	// lock (fd 8) fails once the holder took the sync's record, at once, with no wait.
+	shared := filepath.Join(filepath.Dir(s.root), "bin")
+	bin := filepath.Join(t.TempDir(), "bin")
+	write(t, filepath.Join(bin, "flock"), "#!/bin/sh\ncase \"$*\" in *\"-s 8\") [ ! -e "+remote.Quote(filepath.Join(dev, remote.SyncTakenFile))+" ] || exit 1 ;; esac\nexec "+filepath.Join(shared, "flock")+" \"$@\"\n", 0o755)
+	out, code := s.run([]string{"PATH=" + bin + ":" + shared + ":/usr/bin:/bin"}, "@dev", "--sync", "--yes")
+	if !strings.Contains(out, "the copy is complete, but the server's images stayed held") {
+		t.Fatalf("the sync's landing was not held (%d):\n%s", code, out)
+	}
+	if _, _, mc, _ := remote.ParseIncomplete(readString(filepath.Join(dev, remote.SyncIncompleteFile))); mc != remote.IncompleteFinish {
+		t.Fatalf("the mark: %q", readString(filepath.Join(dev, remote.SyncIncompleteFile)))
+	}
+	if code == remote.LockGaveUpExit {
+		t.Errorf("a sync that copied the data and marked the child exits %d, the code the docs give for nothing changed:\n%s", code, out)
+	}
+}

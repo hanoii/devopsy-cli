@@ -69,7 +69,7 @@ func TestBoundedWait(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
 			return ctx
-		}, "x did not end in 10 minutes", `^devopsy: waiting for x, up to 10 minutes\n$`},
+		}, "interrupted", `^devopsy: waiting for x, up to 10 minutes\n$`},
 		{"an error trying", boundedWait{what: "x"}, func() (bool, error) { return false, errors.New("bad lock") }, nil, "bad lock", `^$`},
 	} {
 		var out bytes.Buffer
@@ -162,15 +162,19 @@ func TestImagesLock(t *testing.T) {
 	unlock()
 }
 
-// A command's exit from its error (failErr): a wait that gave up exits remote.LockGaveUpExit,
-// the scripts' lockWait's, so a script or a caller runs it again either side; a usage error
+// A command's exit from its error (failErr): a wait that gave up before any change exits
+// remote.LockGaveUpExit, the scripts' lockWait's, so a script or a caller runs it again either
+// side; one past a change (pastChange: an import's landing after its data is in, a wipe's)
+// exits 1, since running it again is no longer what fixes it; an interrupt 130; a usage error
 // cli.UsageCode; anything else 1.
 func TestFailErrExits(t *testing.T) {
 	t.Parallel()
 	gaveUp := fmt.Errorf("the claims: %w", waitEnded("another claim did not end in 10 minutes"))
 	for err, want := range map[error]int{
 		gaveUp: remote.LockGaveUpExit,
-		cli.UsageError{Flag: "--x", Word: "y"}.Err(): cli.UsageCode,
+		pastChange(fmt.Errorf("the import of db completed, but %w", waitEnded("the server's images still held after 10 minutes"))): 1,
+		fmt.Errorf("%w: nothing imported", errInterrupted):                                                                         130,
+		cli.UsageError{Flag: "--x", Word: "y"}.Err():                                                                               cli.UsageCode,
 		errors.New("no"): 1,
 	} {
 		if got := failErr(err); got != want {

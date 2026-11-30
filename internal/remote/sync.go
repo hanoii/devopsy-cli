@@ -7,7 +7,6 @@ import (
 	"path"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -971,7 +970,9 @@ if [ "$status" = 0 ]; then
         sd_why=$(img sync-done "$base" "$rel") || status=$?
         image_unlock
       else
-        status=` + strconv.Itoa(LockGaveUpExit) + `
+        # Past the copy: a failure as any other there, never a lock's give-up, which says
+        # nothing changed.
+        status=1
         sd_why="the server's images stayed held"
       fi
       if [ "$status" != 0 ]; then

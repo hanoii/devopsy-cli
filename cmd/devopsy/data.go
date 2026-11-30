@@ -1242,7 +1242,7 @@ func runImport(cwd string, args []string, color bool) int {
 		if errors.Is(err, images.ErrRefused) {
 			return 1
 		} else if err != nil {
-			return fail(err.Error() + ": nothing imported")
+			return failErr(fmt.Errorf("%w: nothing imported", interrupted(ctx, err)))
 		}
 	}
 
@@ -1584,7 +1584,7 @@ func (r importRun) complete(down func() error) int {
 			if _, stopErr := endImport(r.cwd, r.name, r.services, true, r.wasUp); stopErr != nil {
 				report.Error(stopErr.Error())
 			}
-			return failErr(fmt.Errorf("the import of %s completed, but %w: what it stopped stays down, and the mark until an import of %s completes", r.name, err, r.name),
+			return failErr(pastChange(fmt.Errorf("the import of %s completed, but %w: what it stopped stays down, and the mark until an import of %s completes", r.name, err, r.name)),
 				offer(report.Fix, "once that is fixed (the registry, Docker), accept the data and start them:", sessionHint(r.cwd).On(cli.ImportFlag+" "+r.name+" --resolved"),
 					"once that is fixed (the registry, Docker), accept the data and start them with "+cli.ImportFlag+"'s --resolved on this environment"))
 		}
@@ -1767,7 +1767,7 @@ func runResolved(cwd, name string) int {
 	// (review round 4: it warned, then started the held image on the
 	// imported data).
 	if err := resolvedLanding(cwd, base, name, services, since); err != nil {
-		return failErr(fmt.Errorf("%s's imported data did not land, as %w: the mark stays, and what the import kept down stays down", name, err),
+		return failErr(pastChange(fmt.Errorf("%s's imported data did not land, as %w: the mark stays, and what the import kept down stays down", name, err)),
 			offer(report.Fix, "once that is fixed (the registry, Docker), run it again:", rerun, "once that is fixed (the registry, Docker), run it again"))
 	}
 	// Made again where devopsy's compose file gives a service another
