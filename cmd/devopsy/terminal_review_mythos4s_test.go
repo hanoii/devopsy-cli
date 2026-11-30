@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/hanoii/devopsy-cli/internal/remote"
+	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
 // Bug (review round 4, mythos4s): --log at a terminal breaks a line in two rows every 32 KiB.
@@ -76,5 +77,21 @@ func TestRestoreLookReadsTheTarsAtATerminal(t *testing.T) {
 	}
 	if n := strings.Count(out, "the snapshot's shared/.env differs from the environment's in DB_PASSWORD"); n != 1 {
 		t.Errorf("a look that completed spares the restore saying the difference again: said %d times:\n%s", n, out)
+	}
+}
+
+// Bug (review round 4, mythos4s): the rebase onto main left this branch's own messages out of
+// main's rule that a message naming the environment typed names it as typed (targetRef): the
+// warning of the names a copy left out says "@devopsy@vm2:dev" for an environment typed @dev,
+// beside saidCopied, which says "@dev" of the same copy (the refusal of a holder naming another
+// sync, in runSyncSession, names job.child.Address the same way).
+func TestToolVarsLeftNamesTheChildAsTyped(t *testing.T) {
+	t.Parallel()
+	c := &remote.Target{Name: "dev", Typed: "dev", Address: "devopsy@vm2:dev", Host: "devopsy@vm2"}
+	src := &remote.Target{Name: "prod", Address: "devopsy@vm1:prod", Host: "devopsy@vm1"}
+	var out strings.Builder
+	toolVarsLeft(c, src, []string{"DOCKER_HOST"}, report.New(&out, false, 0))
+	if !strings.Contains(out.String(), "not copied into @dev\n") || strings.Contains(out.String(), "@devopsy@vm2:dev") {
+		t.Errorf("the child typed @dev, named otherwise:\n%s", out.String())
 	}
 }
