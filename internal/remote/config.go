@@ -1780,10 +1780,17 @@ func loadTarget(projectDir, addr string, projectEnv func(string) (string, bool),
 	}
 	if !envName.MatchString(a.env) {
 		err := fmt.Errorf("@%s: environment %q: lowercase letters, digits and - between them", addr, a.env)
-		if alias == nil {
+		switch {
+		case alias != nil:
+			return nil, err
+		case !bare:
+			// With a server or an instance it can only be an environment's: none by its grammar.
 			return nil, &AddressError{err}
+		case project != nil && project.Name != "":
+			// A bare name could be an alias's: one that names nothing configured.
+			return nil, &NoEnvironmentError{err}
 		}
-		return nil, err
+		// Bare, with no project: the next says it is no alias either.
 	}
 	if project == nil || project.Name == "" {
 		if projectDir == "" && alias == nil {

@@ -2211,7 +2211,10 @@ func TestUsageErrors(t *testing.T) {
 		{[]string{"@prod", "--frobnicate"}, "devopsy: error: --frobnicate is not a devopsy flag\n", true},
 		{[]string{"--sync"}, "devopsy: error: --sync needs a target\n", true},
 		{[]string{srv, "--releases"}, "devopsy: error: --releases needs an environment\n", true},
-		{[]string{"@devopsy@one", "--snapshot"}, "devopsy: error: ", true},
+		// A bare name that is neither the project's, which as a server lacks its environment:
+		// both readings said.
+		{[]string{"@devopsy@one", "--snapshot"}, "devopsy: error: @devopsy@one: not an address", true},
+		{[]string{"@prd", "--releases"}, "devopsy: error: prd is no environment or alias of this project; as a server, --releases needs an environment\n", true},
 		// An address that is none by its grammar.
 		{[]string{"@", "--releases"}, "devopsy: error: @: not an address", true},
 		{[]string{"@a/b/c", "--releases"}, "devopsy: error: @a/b/c: instance \"a/b\"", true},
@@ -2242,6 +2245,13 @@ func TestUsageErrors(t *testing.T) {
 	// or a project with no project: (exit 1), whether or not the address reads as a server.
 	if out, code := s.run(nil, "@devopsy@one:nosuch", "--releases"); code != 1 || !strings.Contains(out, "no environment \"nosuch\"") {
 		t.Errorf("@devopsy@one:nosuch (%d):\n%s", code, out)
+	}
+	// Outside a project, a bare name is an alias's, and one not configured is config, whatever
+	// characters an alias's name may hold.
+	for _, addr := range []string{"@shop.prd", "@shopprd"} {
+		if out, code := runDevopsy(t, t.TempDir(), nil, addr, "--releases"); code != 1 || !strings.Contains(out, "no alias") {
+			t.Errorf("%s outside a project (%d):\n%s", addr, code, out)
+		}
 	}
 	bare := t.TempDir()
 	write(t, filepath.Join(bare, ".devopsy", "compose.yaml"), "services: {}\n", 0o644)

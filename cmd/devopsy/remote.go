@@ -105,7 +105,11 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 		// @<server>: is): what failed decides, never whether the address reads as a server (a
 		// project with no project: stays config). One none by its grammar is typedTarget's.
 		if len(server) > 0 && errors.As(err, new(*remote.NoEnvironmentError)) {
-			err = &cli.ExitError{Code: cli.UsageCode, Err: err}
+			// Both readings: the name is neither of the project's, and as a server it lacks
+			// the environment the flag needs.
+			err = &cli.ExitError{Code: cli.UsageCode, Err: &report.Failure{
+				Msg:     addr + " is no environment or alias of this project; as a server, " + args[1] + " needs an environment",
+				Details: []string{err.Error()}}}
 		}
 		return failErr(err, server...)
 	}

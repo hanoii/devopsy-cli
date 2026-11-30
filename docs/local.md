@@ -201,7 +201,7 @@ Without one, a command that would ask fails and says to add `--yes`.
 |------|-------|
 | 0 | done |
 | 1 | the command failed (`error:` says why) |
-| 2 | a usage error: a word a flag does not take or lacks, a flag or a word devopsy does not know, an address missing; nothing ran |
+| 2 | a usage error: a word a flag does not take or lacks, a flag or a word devopsy does not know, an address that is no address, a server where an environment is needed, an address missing; nothing ran |
 | 3 | a report found something that needs attention: `--status`, `--server-info`, and `--gc` with something left to remove |
 | 75 | a wait for a lock or another process gave up; nothing changed, run it again |
 | 130 | interrupted (Ctrl-C) |
