@@ -818,3 +818,37 @@ func TestLevelFixOffersEachCommandOnce(t *testing.T) {
 		t.Errorf("the fix repeats a command:\n%s", got)
 	}
 }
+
+// A refusal of the checks before a start (startChecks: a sync's holder, a reload, a --no-code
+// restore) ends on one error, the check's own, its outcome after it as info (saidOutcome), as
+// not_live's "said" does before a release's switch.
+func TestStartCheckRefusalsSayOneError(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	write(t, filepath.Join(s.dot, "config.yaml"), strings.Replace(readString(filepath.Join(s.dot, "config.yaml")), "  prod: {}\n", "  prod: {inherit: [FAKE_DB_IMAGE]}\n", 1), 0o644)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release"); code != 0 {
+		t.Fatalf("dev's release (%d):\n%s", code, out)
+	}
+	shared := filepath.Join(s.root, "shop", "prod", "shared", ".env")
+	write(t, shared, "FAKE_DB_IMAGE=mariadb:12\n", 0o600)
+	one := func(what, outcome string, args ...string) {
+		t.Helper()
+		out, code := s.run(nil, args...)
+		if code == 0 || !strings.Contains(out, "db's image is mariadb:12 now") || !strings.Contains(out, outcome) {
+			t.Fatalf("%s was not refused by its images' check (%d):\n%s", what, code, out)
+		}
+		if n := strings.Count(out, "devopsy: error: "); n != 1 {
+			t.Errorf("%s refused by a check that said its own error ends on %d errors:\n%s", what, n, out)
+		}
+	}
+	one("a sync", "nothing changed", "@dev", "--sync", "--yes")
+	one("a reload", "nothing reloaded", "@prod", "--reload")
+	out, code := s.run(nil, "@prod", "--snapshot")
+	m := snapshotID.FindStringSubmatch(out)
+	if code != 0 || m == nil {
+		t.Fatalf("take (%d):\n%s", code, out)
+	}
+	write(t, shared, "", 0o600)
+	one("a --no-code restore", "nothing restored", "@prod", "--snapshots", "restore", m[1], "--no-code", "--with-env", "--yes")
+}

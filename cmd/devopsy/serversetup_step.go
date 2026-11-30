@@ -1070,6 +1070,16 @@ func applySetup(h setupHost, a setupApply) int {
 		fail(msg, details...)
 		return end()
 	}
+	// outcome ends an apply that refusals stopped, saying what it left: info after the
+	// refusals' errors, which said why; under --upgrade, whose refusals are warnings, a warning
+	// naming --server-setup, as fail says it.
+	outcome := func(msg string) int {
+		if a.upgrade {
+			return failed(msg)
+		}
+		report.Info(msg)
+		return end()
+	}
 	record := setup.RecordPath(remote.UserConfigFile())
 	lock, err := applyLock(record)
 	if err != nil {
@@ -1125,7 +1135,7 @@ func applySetup(h setupHost, a setupApply) int {
 				fail(err.Error())
 			}
 		}
-		return failed(cmp.Or(refusedLine(f), nothingChanged))
+		return outcome(cmp.Or(refusedLine(f), nothingChanged))
 	}
 	// The chains read as root (an apply may build the util image), so a wipe reads to load
 	// again.
@@ -1406,7 +1416,12 @@ func applySetup(h setupHost, a setupApply) int {
 		dropInWaits(rd.space != "")
 	}
 	if line := refusedLine(f); line != "" {
-		report.Say(sayLevel(a.upgrade), line, nil)
+		// After the refusals' errors, the outcome; under --upgrade a warning, as they are.
+		if a.upgrade {
+			report.Warn(line)
+		} else {
+			report.Info(line)
+		}
 	}
 	return end()
 }

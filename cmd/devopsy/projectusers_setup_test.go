@@ -161,7 +161,7 @@ func TestProjectUsersSetupRefusesWithoutWhatAddNeeds(t *testing.T) {
 	}
 	out, code := s.run([]string{"PATH=" + pathWithout(t, bin, "sudo")}, "@devopsy@one:", "--project-users", "setup", space, "--yes")
 	if code != 1 || !strings.Contains(out, "devopsy: error: tools: no sudo in PATH, which project users need\ndevopsy: | to fix it:\ndevopsy: | install sudo and acl with the system's packages; this prints the steps:\ndevopsy: | $ "+howto.Command(howto.ProjectUsers)+"\n") ||
-		!strings.Contains(out, "devopsy: error: devopsy left the project users' directory, Docker's wait at boot for that directory, process hiding and door: space: in the config as they are\n") || !unchanged() {
+		!strings.Contains(out, "devopsy: devopsy left the project users' directory, Docker's wait at boot for that directory, process hiding and door: space: in the config as they are\n") || !unchanged() {
 		t.Errorf("no sudo (%d):\n%s", code, out)
 	}
 	out, code = s.run([]string{"FAKE_BUILDX_VERSION=0.29.1"}, "@devopsy@one:", "--project-users", "setup", space, "--yes")
@@ -284,7 +284,7 @@ func TestProjectUsersSetupRefusesTheSpace(t *testing.T) {
 			out, code := s.run(nil, "@devopsy@one:", "--project-users", "setup", space, "--yes")
 			want := r.Replace(c.want)
 			if code != 1 || !strings.Contains(out, want) || c.not != "" && strings.Contains(out, c.not) || fileExists(filepath.Join(host, setup.SpaceUnit(space))) || readString(configFile(s)) != config ||
-				!strings.Contains(out, "devopsy: error: devopsy left the project users' directory") || !strings.Contains(out, "Docker's wait at boot for that directory") ||
+				!strings.Contains(out, "devopsy: devopsy left the project users' directory") || !strings.Contains(out, "Docker's wait at boot for that directory") ||
 				!fileExists(filepath.Join(host, setup.ProcUnit)) {
 				t.Errorf("(%d), want %q:\n%s", code, want, out)
 			}

@@ -65,7 +65,8 @@ func runProjectUsersSetup(t *remote.Target, args []string) int {
 	refused := len(f.Refused()) > 0
 	if !f.Applies() {
 		if refused {
-			report.Error(cmp.Or(refusedWords(f.Stopped()), nothingChanged))
+			// The refusals said their errors: this is the outcome.
+			report.Info(cmp.Or(refusedWords(f.Stopped()), nothingChanged))
 			return 1
 		}
 		report.Info("nothing to change: " + t.Host + " is ready for project users")
@@ -632,7 +633,7 @@ func applyDoorSetup(h setupHost, dir string, said []string, ref string) int {
 		return 0
 	}
 	if f.NoneGoes() {
-		report.Error(cmp.Or(refusedWords(f.Stopped()), nothingChanged))
+		report.Info(cmp.Or(refusedWords(f.Stopped()), nothingChanged))
 		return 1
 	}
 	does := func(s setup.Step) bool { return f.Goes(s) && f.Changes(s) }
@@ -740,10 +741,10 @@ func applyDoorSetup(h setupHost, dir string, said []string, ref string) int {
 			"a session open now, a shared SSH connection's included, sees only its own processes until it is opened again")
 	}
 	// An apply that fails ends on an error, as its exit goes (end), what it left waiting said
-	// with it.
+	// with it; one refusals stopped on the outcome, after their errors.
 	switch line := refusedWords(f.Stopped()); {
 	case line != "":
-		report.Error(line, waits...)
+		report.Info(line, waits...)
 	case end() != 0:
 		report.Error("this server is not ready for project users", waits...)
 	}

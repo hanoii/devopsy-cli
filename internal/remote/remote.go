@@ -1435,11 +1435,11 @@ var ProfilePull = []string{"--profile", "*", "pull", "--ignore-buildable"}
 // side says the outcome (a restore's data step past its first write: restoreOutcome),
 // nothing. A first one leaves its environment's directory too: --destroy, or --releases
 // remove failed, takes it away. $rel and $id are set.
-const NotLive = `not_live() {
+var NotLive = `not_live() {
   ! command -v not_live_hook >/dev/null 2>&1 || not_live_hook
   touch "$rel/` + FailedFile + `"
   case ${2:-} in
-    ` + NotLiveSaid + `) devopsy --say info "release $id not made current: nothing live changed, and the release stays on the server, marked failed" ;;
+    ` + NotLiveSaid + `) ` + saidOutcome("release $id not made current: nothing live changed, and the release stays on the server, marked failed") + ` ;;
     ` + NotLiveTold + `) ;;
     '') devopsy --say error "release $id not made current ($1)" "nothing live changed: the release stays on the server, marked failed" ;;
     *) devopsy --say error "release $id not made current: $2 failed ($1)" "nothing live changed: the release stays on the server, marked failed" ;;
@@ -1459,9 +1459,9 @@ const (
 // restore stays as it was. Its error is the default, naming what failed when given (the
 // restored release's steps, --release-steps, say none when one fails); "said" when what
 // failed said its own, the outcome then info; "told", nothing.
-const RollbackNotLive = `not_live() {
+var RollbackNotLive = `not_live() {
   case ${2:-} in
-    ` + NotLiveSaid + `) devopsy --say info "nothing changed: current is still ${prev#releases/}" ;;
+    ` + NotLiveSaid + `) ` + saidOutcome("nothing changed: current is still ${prev#releases/}") + ` ;;
     ` + NotLiveTold + `) ;;
     '') devopsy --say error "nothing changed: current is still ${prev#releases/}" ;;
     *) devopsy --say error "nothing changed: current is still ${prev#releases/}" "$2 failed ($1)" ;;
