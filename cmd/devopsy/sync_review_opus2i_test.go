@@ -57,3 +57,23 @@ func TestSyncInterruptWhileItsInheritWriteWaits(t *testing.T) {
 		t.Errorf("Ctrl-C while the sync waits for dev's lock (exit %d, -1 is killed by the signal):\n%s", code, errs.String())
 	}
 }
+
+// Review round 2 (opus2i), a bug: --sync into a child never released fails before anything is
+// made on its server, as the holder's check of its current release did. The inherited
+// variables' write, now on every sync and before the holder, takes the child's release lock
+// with create (InheritWriteScript's releaseLock(false, true)) before it checks the current
+// release, so it leaves the child's directory with its .lock behind, and says the failure
+// twice (the server's "has no current release", then "could not write ... inherited
+// variables (1)").
+func TestSyncIntoAChildNeverReleasedMakesNothing(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	out, code := s.run(nil, "@dev", "--sync", "--yes")
+	if code == 0 {
+		t.Fatalf("--sync into dev, never released (%d):\n%s", code, out)
+	}
+	if _, err := os.Stat(filepath.Join(s.root, "shop", "dev")); err == nil {
+		t.Errorf("--sync into dev, never released, made its directory on the server:\n%s", out)
+	}
+}
