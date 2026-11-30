@@ -338,8 +338,9 @@ func tarSizes(ctx context.Context, cwd, snap string, m *manifest, suffix string,
 }
 
 // envDiffers warns when snap's shared/.env differs from the environment's, or its
-// shared/inherit.env in a key the current release takes from its parent (the loader reads no
-// other), which a restore without --with-env keeps: data made under the snapshot's values (a
+// shared/inherit.env in a key the release the restore runs takes from its parent (the loader
+// reads no other: a full restore's, the snapshot's code; a --no-code one's, the current
+// release), which a restore without --with-env keeps: data made under the snapshot's values (a
 // database's password, inherited or its own) may not work with these. Its hint is the same
 // restore with --with-env.
 func envDiffers(cwd string, p snapshotPaths, snap string, noCode bool) {
@@ -347,7 +348,11 @@ func envDiffers(cwd string, p snapshotPaths, snap string, noCode bool) {
 	for from, to := range map[string]string{"shared.env": ".env", "inherit.env": remote.InheritFile} {
 		ks, differs := envKeysDiffer(filepath.Join(snap, remote.SnapshotData, from), filepath.Join(p.base, "shared", to))
 		if differs && to == remote.InheritFile {
-			takes, _ := remote.ReleaseInherits(filepath.Join(p.base, "current", cli.ProjectDirName))
+			runs := filepath.Join(p.base, "current", cli.ProjectDirName)
+			if !noCode {
+				runs = filepath.Join(snap, remote.CodeDir, cli.ProjectDirName)
+			}
+			takes, _ := remote.ReleaseInherits(runs)
 			ks = slices.DeleteFunc(ks, func(k string) bool { return !slices.Contains(takes, k) })
 			differs = len(ks) > 0
 		}
