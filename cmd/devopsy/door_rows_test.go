@@ -719,10 +719,14 @@ func TestDoorSpaceIsClosedToOthers(t *testing.T) {
 	}
 	got := strings.Split(strings.TrimSpace(readString(acl)), "\n")
 	// An entry's ACL is set under the name it is made under, before its own (makeEntry).
-	entryACL := "-m u:devopsy-shop:rwX -d -m u:devopsy-shop:rwX " + mnt + "/"
+	dirACL := "-m u:devopsy-shop:rwX,g::-,o::rX -d -m u:devopsy-shop:rwX,g::-,o::rX " + mnt + "/"
+	fileACL := "-m u:devopsy-shop:rw,g::-,o::r " + mnt + "/"
 	for i, l := range got {
-		if strings.HasPrefix(l, entryACL+entryTempPrefix) {
-			got[i] = entryACL + "data"
+		switch {
+		case strings.HasPrefix(l, dirACL+entryTempPrefix):
+			got[i] = dirACL + "data"
+		case strings.HasPrefix(l, fileACL+entryTempPrefix):
+			got[i] = fileACL + "app.ini"
 		}
 	}
 	want := []string{

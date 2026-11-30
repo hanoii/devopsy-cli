@@ -2576,7 +2576,7 @@ func TestDoorEntryIsMadeWholeBeforeItsName(t *testing.T) {
 	if fi, err := os.Stat(entry); err != nil || !fi.IsDir() || fileExists(gone) || len(temps()) != 0 {
 		t.Fatalf("the next start: the entry %v %v, left %v", fi, err, temps())
 	}
-	if log := readString(acl); !strings.Contains(log, "-d -m u:devopsy-shop:rwX "+filepath.Join(mnt, entryTempPrefix)) {
+	if log := readString(acl); !strings.Contains(log, "-d -m u:devopsy-shop:rwX,g::-,o::rX "+filepath.Join(mnt, entryTempPrefix)) {
 		t.Errorf("the ACL set before the entry's name: %q", log)
 	}
 	// Found, its mode its owner's: left as it is.
@@ -2595,7 +2595,7 @@ func TestDoorEntryIsMadeWholeBeforeItsName(t *testing.T) {
 	if err := side.makeEntry(conf, true); err != nil {
 		t.Fatal(err)
 	}
-	if fi, err := os.Lstat(conf); err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm() != 0o664 || len(temps()) != 0 {
+	if fi, err := os.Lstat(conf); err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm() != 0o600 || len(temps()) != 0 {
 		t.Errorf("a file entry: %v %v, left %v", fi, err, temps())
 	}
 	if err := side.makeEntry(conf, true); err != nil {
