@@ -24,7 +24,10 @@ never asks.
 
 `--from` copies from another environment of the project instead of the
 parent. It takes an address as you would type it after `devopsy`, with
-or without its `@`.
+or without its `@`. The inherited variables then come from that
+environment's `inherit:`, and a sync that would drop one the child
+inherits now (a sibling that passes on nothing) refuses before anything
+stops: sync from the parent to keep it.
 
 A sync copies everything the labels say. Data that must never be copied
 is left out by label (`devopsy.data.exclude`, [Data

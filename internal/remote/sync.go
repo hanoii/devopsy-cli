@@ -673,6 +673,32 @@ type SyncOptions struct {
 	// of a sync are of one kind, project users or deploy users, or the
 	// holder refuses before anything stops (KindsDiffer).
 	ParentProjectUser bool
+	// FromOther names the source of a --from sync, as typed: the holder refuses when its
+	// release passes on less than the child inherits (keptInherited).
+	FromOther string
+}
+
+// keptInherited refuses, in a --from sync's holder before anything stops, a source whose
+// release passes on less than the child at t inherits now: each key of its shared/inherit.env
+// the pending file (what the source's inherit: gave) lacks would be dropped, a value its own
+// parent gives it, which only that parent's sync brings back.
+func (o *SyncOptions) keptInherited(t *Target) string {
+	if o == nil || o.FromOther == "" {
+		return ""
+	}
+	pending := `"$base"/` + Quote(SyncInheritPending(o.ID))
+	return `if [ -s "$base/shared/` + InheritFile + `" ] && [ -f ` + pending + ` ]; then
+  ki_lost=
+  for ki_k in $(sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' "$base/shared/` + InheritFile + `"); do
+    grep -q "^$ki_k=" ` + pending + ` || ki_lost="$ki_lost${ki_lost:+, }$ki_k"
+  done
+  if [ -n "$ki_lost" ]; then
+    case $ki_lost in *,*) ki_it=them ;; *) ki_it=it ;; esac
+    devopsy --say error "@` + TypedAddress(t) + ` inherits $ki_lost from its parent, which @` + o.FromOther + `'s release does not pass on (its inherit:): a sync from it would drop $ki_it: nothing changed" ` + sayRemedies(report.Fix("sync from its parent instead:", "devopsy @"+HintAddress(t)+" --sync")) + `
+    exit 1
+  fi
+fi
+`
 }
 
 // sameServerCopy is the child's side of what a sync carries of its
@@ -1098,7 +1124,7 @@ fi
 ` + o.wipingGuard(t) + `
 id=$(readlink "$base/current"); id=${id#releases/}; id=${id%/` + CodeDir + `}
 rel="$base/releases/$id"
-` + o.sameServerCopy() + recoverFetch + startChecks(projectName, run, InheritPendingEnv+`="$base"/`+Quote(SyncInheritPending(o.ID))+" ", nothingSaid("nothing changed"), append([]string{"--sync"}, o.againFlags()...)...) + o.imagesExport() + `# Before anything stops, still armed: the child's data services'
+` + o.sameServerCopy() + o.keptInherited(t) + recoverFetch + startChecks(projectName, run, InheritPendingEnv+`="$base"/`+Quote(SyncInheritPending(o.ID))+" ", nothingSaid("nothing changed"), append([]string{"--sync"}, o.againFlags()...)...) + o.imagesExport() + `# Before anything stops, still armed: the child's data services'
 # versions and tags must allow the parent's data (img sync-check), as
 # their labels read with the pending inherited variables: an abort or a
 # session gone meanwhile ends this, nothing stopped.

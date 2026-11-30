@@ -4061,6 +4061,9 @@ func TestSyncInheritedLabel(t *testing.T) {
 		t.Fatalf("solo (%d):\n%s", code, out)
 	}
 	write(t, filepath.Join(s.root, "shop", "dev", "shared", ".env"), "FAKE_DB=mnt+own\n", 0o600)
+	// Nothing inherited that solo would drop: a --from that drops a key refuses
+	// (TestSyncFromASiblingKeepsWhatTheChildInherits).
+	write(t, childInherit, "", 0o600)
 	// Another sync's (its own id), never read here, and gone once this
 	// one finishes.
 	stale := filepath.Join(s.root, "shop", "dev", remote.SyncInheritPending("1.2"))
@@ -5603,5 +5606,30 @@ func TestSyncParentReleasedMeanwhile(t *testing.T) {
 	if code != 1 || strings.Count(out, "devopsy: error: ") != 1 || !strings.Contains(out, "devopsy: error: @devopsy@one:prod's data changed while this sync waited (a release of it, a restore or an import): nothing copied\n") ||
 		!strings.Contains(out, "devopsy: | sync again:\ndevopsy: | $ devopsy @dev --sync --yes\n") || fileExists(filepath.Join(s.root, "shop", "dev", remote.SyncIncompleteFile)) {
 		t.Errorf("a sync whose parent was released meanwhile (%d):\n%s", code, out)
+	}
+}
+
+// A --sync --from a sibling refuses, before anything stops, when the sibling's release passes
+// on less than the child inherits now (its inherit:): the child would lose a value its parent
+// gives it (a database's password, which its data needs), and only its parent's sync brings it
+// back. A sibling that passes it on syncs.
+func TestSyncFromASiblingKeepsWhatTheChildInherits(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	write(t, filepath.Join(s.dot, "config.yaml"), "project: shop\ndefaults:\n  mode: image\n  release: deploy\nenvironments:\n  prod: {inherit: [SHARED_KEY]}\n  dev: {parent: prod}\n  qa: {parent: prod}\n", 0o644)
+	s.releaseProd(nil)
+	write(t, filepath.Join(s.root, "shop", "prod", "shared", ".env"), "SHARED_KEY=from-prod\n", 0o644)
+	for _, env := range []string{"@dev", "@qa"} {
+		if out, code := s.run(nil, env, "--release"); code != 0 {
+			t.Fatalf("%s (%d):\n%s", env, code, out)
+		}
+	}
+	inherited := filepath.Join(s.root, "shop", "qa", "shared", remote.InheritFile)
+	s.logs()
+	out, code := s.run(nil, "@qa", "--sync", "--from", "@dev", "--yes")
+	docker, _ := s.logs()
+	if code == 0 || !strings.Contains(out, "devopsy: error: @qa inherits SHARED_KEY from its parent, which @dev's release does not pass on (its inherit:): a sync from it would drop it: nothing changed\n") ||
+		!strings.Contains(out, "$ devopsy @qa --sync\n") || strings.Contains(docker, " stop ") || !strings.Contains(readString(inherited), "SHARED_KEY='from-prod'") {
+		t.Errorf("a sync from a sibling that passes on nothing (%d), inherit.env %q:\n%s\ndocker:\n%s", code, readString(inherited), out, docker)
 	}
 }
