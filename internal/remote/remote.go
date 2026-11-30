@@ -428,6 +428,10 @@ func Quote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
+// inDQ is s spliced into double-quoted shell text as a value: the quotes closed, s through
+// Quote, the quotes opened again, so nothing of s expands.
+func inDQ(s string) string { return `"` + Quote(s) + `"` }
+
 // QuoteWord is s as one word of a command offered to copy: as it is when no shell reads
 // anything in it, else quoted (Quote).
 func QuoteWord(s string) string {

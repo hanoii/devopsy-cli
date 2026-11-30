@@ -31,6 +31,8 @@ func TestScriptsHoldIDsQuoted(t *testing.T) {
 		"InheritWriteScript":   InheritWriteScript(tg, nil, hostile),
 		"ParentEnvWriteScript": ParentEnvWriteScript(tg, hostile),
 		"ActivateScript":       ActivateScript(tg, "20261005120000", false, "shop", Phases{Run: []string{"deploy"}}, &SyncOptions{From: "vm2:prod", ID: hostile}),
+		"RestoreScript":        RestoreScript(tg, "shop", &RestoreOptions{Snapshot: hostile}),
+		"RestoreDataScript":    RestoreDataScript(tg, "shop", &RestoreOptions{Snapshot: hostile}),
 	} {
 		if i := strings.Index(script, "abc'def"); i >= 0 {
 			t.Errorf("%s holds the id other than through Quote: %s", name, script[max(0, i-80):i+20])
