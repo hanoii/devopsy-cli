@@ -3569,7 +3569,9 @@ func TestExportImport(t *testing.T) {
 	if _, errs, code := s.runIO(env, []byte("rows\n"), "@prod", "--import", "db"); code == 0 || !strings.Contains(errs, "devopsy: error: nothing imported: no terminal to confirm it on\ndevopsy: | this replaces db's data on @prod (devopsy@one:shop/prod)") || !strings.Contains(errs, "add --yes to go on without asking") || readString(imported) != "" {
 		t.Errorf("@prod --import without --yes (%d):\n%s", code, errs)
 	}
-	if _, errs, code := s.runIO(env, []byte("rows\n"), "@prod", "--import", "db", "--yes"); code != 0 || readString(imported) != "import db into shop-prod\nrows\n" {
+	// The receive is said, then its size, with its time: a long one is silence otherwise.
+	if _, errs, code := s.runIO(env, []byte("rows\n"), "@prod", "--import", "db", "--yes"); code != 0 || readString(imported) != "import db into shop-prod\nrows\n" ||
+		!strings.Contains(errs, "devopsy: receiving db's data (nothing stops until it is all here)\n") || !regexp.MustCompile(`\ndevopsy: received 5 B \(\S+\)\n`).MatchString(errs) {
 		t.Fatalf("@prod --import (%d): %q\n%s", code, readString(imported), errs)
 	}
 	if docker, _ := s.logs(); !strings.Contains(docker, "flock -n 9\n") || strings.Contains(docker, "flock -n -s 9") {

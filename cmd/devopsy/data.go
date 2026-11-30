@@ -1219,9 +1219,14 @@ func runImport(cwd string, args []string, color bool) int {
 		quiet = dataQuiet()
 	}
 	in := newChunks(os.Stdin)
+	// Said first: a long receive is silence otherwise, read as a hang.
+	receiving := report.Default().Start("receiving " + name + "'s data (nothing stops until it is all here)")
 	rest, err := readSpool(ctx, in, f, end, quiet)
 	if err != nil {
 		return fail(err.Error())
+	}
+	if fi, err := os.Stat(spool); err == nil {
+		receiving.Stop("received " + humanBytes(fi.Size()))
 	}
 
 	var it importTar
