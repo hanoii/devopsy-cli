@@ -321,7 +321,7 @@ loop:
 				global = append(global, a)
 			default:
 				report.Error("docker compose " + a + ": not taken for a project user, whose door runs the command without it")
-				return 2
+				return 1
 			}
 			i++
 		default:
@@ -366,7 +366,7 @@ loop:
 	f, err := render()
 	if err != nil {
 		report.Error("the compose file does not render: " + err.Error())
-		return 2
+		return 1
 	}
 	code := doorHandOver(append([]string{"compose", dockerConfig(), f, strings.Join(profiles, ","), dir}, rest...))
 	// Here only when sudo did not run: the door takes the file once it does.

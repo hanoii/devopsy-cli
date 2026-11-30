@@ -77,11 +77,35 @@ const doorNotHere = 3
 // what a leaked key tried is worth having, and a real release asks for nothing refused.
 var doorLog string
 
-func doorRefused(err error) int {
+// doorAskRefused is the door's exit when it refuses an ask (doorAnswered), which the devopsy asking
+// tells from sudo's own failure, 1 (doorRefusedIt). A request handed over (handedOver) is
+// refused with 1, a failure as any command's, since its exit is the project user's command's.
+const doorAskRefused = 2
+
+// handedOver says whether the request args is one a project user's devopsy hands over to the
+// door, sudo run in its place (doorHandOver): its exit is the project user's command's.
+func handedOver(args []string) bool {
+	return len(args) > 0 && slices.Contains([]string{"compose", "down", "request"}, args[0])
+}
+
+// doorRefusal is the door's exit for a refusal: 1 for a request handed over, doorAskRefused
+// for an ask.
+func doorRefusal(handedOver bool) int {
+	if handedOver {
+		return 1
+	}
+	return doorAskRefused
+}
+
+// doorRefused says and records the door's refusal err, and is its exit, code.
+func doorRefused(code int, err error) int {
 	report.Fail(err)
 	doorRecord(err.Error())
-	return 2
+	return code
 }
+
+// refused is s's doorRefused, with its request's code (doorRefusal).
+func (s *doorSide) refused(err error) int { return doorRefused(doorRefusal(s.handedOver), err) }
 
 func doorRecord(what string) {
 	if doorLog == "" {
@@ -192,7 +216,10 @@ func doorReadRun(c *exec.Cmd, output bool) int {
 
 // doorSide is the deploy user's side of one request.
 type doorSide struct {
-	policy door.Policy
+	// handedOver says its request is one handed over (handedOver), whose refusal exits 1
+	// (doorRefusal): answer sets it.
+	handedOver bool
+	policy     door.Policy
 	// claims are the project's uid claims (projectClaims), read once per request, again under
 	// a start's locks: what its containers may run as (uidsOf) and its data's owners may be
 	// (Policy.ProjectUIDs). uidRoot is the release root they are under.
@@ -958,14 +985,15 @@ func runDoor(args []string) int {
 	// A caller's umask comes through sudo, and the door's modes are its own.
 	syscall.Umask(0o022)
 	holdStops()
+	refusal := doorRefusal(handedOver(args))
 	if err := doorLimits(); err != nil {
 		report.Error(err.Error())
-		return 2
+		return refusal
 	}
 	doorWho = os.Getenv("SUDO_USER")
 	home, asked, err := doorEnvironment()
 	if err != nil {
-		return doorRefused(err)
+		return doorRefused(refusal, err)
 	}
 	// The caller's directory is its own, and none of the deploy user's business.
 	_ = os.Chdir(home)
@@ -988,33 +1016,33 @@ func runDoor(args []string) int {
 	}
 	policy, err := doorPolicy(doorWho, settings)
 	if err != nil {
-		return doorRefused(err)
+		return doorRefused(refusal, err)
 	}
 	if err := doorGroupHeld(); err != nil {
-		return doorRefused(err)
+		return doorRefused(refusal, err)
 	}
 	// From here every refusal is recorded, the space's own included.
 	doorLog = filepath.Join(policy.Space, "refused.log")
 	if err := refuseUnguarded(report.Default(), policy.Space); err != nil {
 		doorRecord(err.Error())
-		return 2
+		return refusal
 	}
 	// A project user with no key left logs in no more, and what it left running gets nothing
 	// from the door either (KeysRemoveScript ends it).
 	keysAt, _ := os.Stat(remote.DoorKeysFile(doorWho))
 	releases, err := remote.ReleaseSettings()
 	if err != nil {
-		return doorRefused(err)
+		return doorRefused(refusal, err)
 	}
 	claims, err := projectClaims(claimsStore(releases.Root), policy.Project)
 	if err != nil {
-		return doorRefused(fmt.Errorf("refused: the project's uid claims: %w", err))
+		return doorRefused(refusal, fmt.Errorf("refused: the project's uid claims: %w", err))
 	}
 	policy.ProjectUIDs = claimedUIDs(claims)
-	side := &doorSide{policy: policy, claims: claims, uidRoot: releases.Root, imagesRoot: releases.Root, real: realDocker(), env: os.Environ(), vets: settings.Vets, keysAt: keysAt, keysFile: remote.DoorKeysFile(doorWho), asked: asked}
+	side := &doorSide{handedOver: handedOver(args), policy: policy, claims: claims, uidRoot: releases.Root, imagesRoot: releases.Root, real: realDocker(), env: os.Environ(), vets: settings.Vets, keysAt: keysAt, keysFile: remote.DoorKeysFile(doorWho), asked: asked}
 	// With no key left, or an end pending: what a removed key left running gets nothing.
 	if err := side.stillAsked(); err != nil {
-		return doorRefused(fmt.Errorf("refused: %w", err))
+		return side.refused(fmt.Errorf("refused: %w", err))
 	}
 	return side.answer(args, rendered, renderErr)
 }
@@ -1022,13 +1050,14 @@ func runDoor(args []string) int {
 // answer is the door's answer to a request, args its words (none of them trusted), rendered
 // the file a compose request handed over: each request by its shape, anything else refused.
 func (s *doorSide) answer(args []string, rendered map[string]any, renderErr error) int {
+	s.handedOver = handedOver(args)
 	if len(args) == 0 {
-		return doorRefused(errors.New("refused: no request"))
+		return s.refused(errors.New("refused: no request"))
 	}
 	switch args[0] {
 	case "entries":
 		if renderErr != nil {
-			return doorRefused(renderErr)
+			return s.refused(renderErr)
 		}
 		return s.entries(rendered)
 	case "mnt":
@@ -1049,10 +1078,10 @@ func (s *doorSide) answer(args []string, rendered map[string]any, renderErr erro
 		}
 	case "compose":
 		if len(args) < 5 {
-			return doorRefused(errors.New("refused: no compose command"))
+			return s.refused(errors.New("refused: no compose command"))
 		}
 		if renderErr != nil {
-			return doorRefused(renderErr)
+			return s.refused(renderErr)
 		}
 		return s.compose(args[1], rendered, args[3], args[4], args[5:])
 	case "down":
@@ -1082,7 +1111,7 @@ func (s *doorSide) answer(args []string, rendered map[string]any, renderErr erro
 			return s.uidClaims(os.Stdout)
 		}
 	}
-	return doorRefused(errors.New("refused: not a request: " + strings.Join(args[:min(1, len(args))], " ")))
+	return s.refused(errors.New("refused: not a request: " + strings.Join(args[:min(1, len(args))], " ")))
 }
 
 // firewall answers whether the server's firewall is loaded as devopsy loads it, for a project
@@ -1103,13 +1132,13 @@ func (s *doorSide) firewall() int {
 // caller, so it does nothing the caller cannot already.
 func (s *doorSide) syncKey(args []string) int {
 	if len(args) == 6 && args[0] == "add" && !s.policy.InTree(args[2]) {
-		return doorRefused(fmt.Errorf("refused: a sync key for %s, outside %s's tree", args[2], s.policy.User))
+		return s.refused(fmt.Errorf("refused: a sync key for %s, outside %s's tree", args[2], s.policy.User))
 	}
 	// A user's end drops its sync keys and makes its keys file anew under this lock
 	// (endProjectUser): a request begun before it, past its sudo, which no end reaches, finds
 	// that file changed and adds none.
 	if err := editSyncKeys(remote.DoorSyncKeysFile(s.policy.User), selfPath(), args, time.Now(), s.stillAsked); err != nil {
-		return doorRefused(fmt.Errorf("refused: %w", err))
+		return s.refused(fmt.Errorf("refused: %w", err))
 	}
 	return 0
 }
@@ -1347,15 +1376,15 @@ func (s *doorSide) acl(path, perms string, inherit bool) error {
 func (s *doorSide) mnt(base string) int {
 	real, err := s.Real(base)
 	if err != nil {
-		return doorRefused(err)
+		return s.refused(err)
 	}
 	name, err := s.policy.NameOf(real)
 	if err != nil {
-		return doorRefused(err)
+		return s.refused(err)
 	}
 	dir := s.policy.Mnt(name)
 	if err := s.closedDir(dir, "rX"); err != nil {
-		return doorRefused(err)
+		return s.refused(err)
 	}
 	fmt.Println(dir)
 	return 0
@@ -1365,13 +1394,13 @@ func (s *doorSide) mnt(base string) int {
 func (s *doorSide) entry(mnt, e string, file bool) int {
 	real, err := s.Real(mnt)
 	if err != nil {
-		return doorRefused(err)
+		return s.refused(err)
 	}
 	if !s.policy.OwnName(filepath.Base(real)) || real != s.policy.Mnt(filepath.Base(real)) || !door.Word.MatchString(e) {
-		return doorRefused(fmt.Errorf("refused: not an entry of this project's: %s/%s", mnt, e))
+		return s.refused(fmt.Errorf("refused: not an entry of this project's: %s/%s", mnt, e))
 	}
 	if err := s.makeEntry(filepath.Join(real, e), file); err != nil {
-		return doorRefused(err)
+		return s.refused(err)
 	}
 	return 0
 }
@@ -1382,31 +1411,31 @@ func (s *doorSide) entry(mnt, e string, file bool) int {
 func (s *doorSide) clone(path string) int {
 	real, err := s.Real(path)
 	if err != nil {
-		return doorRefused(err)
+		return s.refused(err)
 	}
 	root := s.policy.Clones()
 	if err := s.closedDir(root, "rX"); err != nil {
-		return doorRefused(err)
+		return s.refused(err)
 	}
 	if err := s.acl(root, "rX", true); err != nil {
-		return doorRefused(err)
+		return s.refused(err)
 	}
 	if rest, ok := strings.CutPrefix(real, root+"/"); ok {
 		if !door.CloneDir(rest) {
-			return doorRefused(errors.New("refused: not a clone's name: " + path))
+			return s.refused(errors.New("refused: not a clone's name: " + path))
 		}
 		if err := os.MkdirAll(real, 0o750); err != nil {
-			return doorRefused(err)
+			return s.refused(err)
 		}
 		return 0
 	}
 	if !s.policy.InTree(real) {
-		return doorRefused(errors.New("refused: not this project's: " + path))
+		return s.refused(errors.New("refused: not this project's: " + path))
 	}
 	sum := sha256.Sum256([]byte(real))
 	dir := filepath.Join(root, hex.EncodeToString(sum[:])[:24])
 	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return doorRefused(err)
+		return s.refused(err)
 	}
 	fmt.Println(dir)
 	return 0
@@ -1416,24 +1445,24 @@ func (s *doorSide) clone(path string) int {
 func (s *doorSide) mark(dir, id string) int {
 	real, err := s.Real(dir)
 	if err != nil {
-		return doorRefused(err)
+		return s.refused(err)
 	}
 	if rest, ok := strings.CutPrefix(real, s.policy.Clones()+"/"); !ok || !door.CloneDir(rest) || !door.Word.MatchString(id) {
-		return doorRefused(errors.New("refused: not a clone of this project's: " + dir))
+		return s.refused(errors.New("refused: not a clone of this project's: " + dir))
 	}
 	// Under a directory a root container filled, whose owner may be anyone's: a file of
 	// the deploy user's, for a project user to read through the door's default ACL.
 	marker := filepath.Join(real, remote.SnapshotComplete)
 	if err := os.Remove(marker); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return doorRefused(err)
+		return s.refused(err)
 	}
 	f, err := os.OpenFile(marker, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o640)
 	if err != nil {
-		return doorRefused(err)
+		return s.refused(err)
 	}
 	defer f.Close()
 	if _, err := f.WriteString(id + "\n"); err != nil {
-		return doorRefused(err)
+		return s.refused(err)
 	}
 	return 0
 }
@@ -1475,7 +1504,7 @@ func (s *doorSide) entries(file map[string]any) int {
 		return 0
 	}
 	if err := s.bindEntries(file, name, s.Real); err != nil {
-		return doorRefused(err)
+		return s.refused(err)
 	}
 	return 0
 }
@@ -1520,7 +1549,7 @@ func (s *doorSide) compose(config string, file map[string]any, profiles, dir str
 	s.sweepWork()
 	real, err := s.Real(dir)
 	if err != nil || (real != s.policy.Tree && !s.policy.InTree(real)) {
-		return doorRefused(errors.New("refused: not this project's directory: " + dir))
+		return s.refused(errors.New("refused: not this project's directory: " + dir))
 	}
 	// What its containers may run as: the claims of the environment the request's directory
 	// is of, never one the file's name picks, read again under its start locks when it starts
@@ -1530,16 +1559,16 @@ func (s *doorSide) compose(config string, file map[string]any, profiles, dir str
 	var locks []*uids.Lock
 	if door.StartsContainers(argv[0]) {
 		if owners, locks, err = s.startLocks(real, name); err != nil {
-			return doorRefused(fmt.Errorf("refused: the start locks of %s: %w", real, err))
+			return s.refused(fmt.Errorf("refused: the start locks of %s: %w", real, err))
 		}
 	}
 	s.policy.UIDs = uidsOfOwners(s.claims, owners)
 	s.policy.ImageMode = sync.OnceValue(func() bool { return s.imageMode(real) })
 	if err := s.policy.CheckVerb(argv); err != nil {
-		return doorRefused(err)
+		return s.refused(err)
 	}
 	if err := s.foreign(); err != nil {
-		return doorRefused(err)
+		return s.refused(err)
 	}
 	refused := door.CheckFile(file, s.policy, argv[0], s)
 	if len(refused) > 0 {
@@ -1547,7 +1576,7 @@ func (s *doorSide) compose(config string, file map[string]any, profiles, dir str
 		for _, r := range refused {
 			words = append(words, strings.TrimPrefix(r.Error(), "refused: "))
 		}
-		return doorRefused(errors.New("refused: " + strings.Join(words, ", ")))
+		return s.refused(errors.New("refused: " + strings.Join(words, ", ")))
 	}
 	if argv[0] == "pull" {
 		return s.pull(config, file, profiles, dir, argv)
@@ -1559,10 +1588,10 @@ func (s *doorSide) compose(config string, file map[string]any, profiles, dir str
 	if starts {
 		may, err := s.mayStart(file, profiles, dir, argv)
 		if err != nil {
-			return doorRefused(err)
+			return s.refused(err)
 		}
 		if err := s.checkImageLabels(file, config, may); err != nil {
-			return doorRefused(err)
+			return s.refused(err)
 		}
 		// What starts is the image claimed: one gone in the moment since fails the start, never
 		// pulled by Docker's daemon, which contacts no registry a project names.
@@ -1575,7 +1604,7 @@ func (s *doorSide) compose(config string, file map[string]any, profiles, dir str
 	}
 	checked, err := json.Marshal(file)
 	if err != nil {
-		return doorRefused(err)
+		return s.refused(err)
 	}
 	if starts {
 		for _, v := range s.vets {
@@ -1588,7 +1617,7 @@ func (s *doorSide) compose(config string, file map[string]any, profiles, dir str
 			c.Env = append(slices.Clone(s.env), "DEVOPSY_DOOR_PROJECT="+s.policy.Project, "DEVOPSY_DOOR_JOINABLE="+strings.Join(s.policy.Joinable, ","))
 			if err := c.Run(); err != nil {
 				doorRecord("refused by the vet: " + strings.TrimSpace(said.String()))
-				return 2
+				return doorRefusal(s.handedOver)
 			}
 		}
 	}
@@ -1596,7 +1625,7 @@ func (s *doorSide) compose(config string, file map[string]any, profiles, dir str
 		// The checked file's sources are real paths already.
 		same := func(p string) (string, error) { return p, nil }
 		if err := s.bindEntries(file, name, same); err != nil {
-			return doorRefused(err)
+			return s.refused(err)
 		}
 	}
 	if argv[0] == "up" {
@@ -1608,7 +1637,7 @@ func (s *doorSide) compose(config string, file map[string]any, profiles, dir str
 	}
 	env, err := s.composeEnv(config, argv[0] == "build")
 	if err != nil {
-		return doorRefused(err)
+		return s.refused(err)
 	}
 	// A build holds its builder's lock shared, kept across the exec as the start locks are,
 	// so its stopper stops the builder once the build and every child of it are gone.
@@ -1616,42 +1645,42 @@ func (s *doorSide) compose(config string, file map[string]any, profiles, dir str
 	if argv[0] == "build" {
 		b, err := s.builder()
 		if err != nil {
-			return doorRefused(err)
+			return s.refused(err)
 		}
 		env = append(slices.Clone(env), b...)
 		// Read under the build's own environment: Docker finds compose in
 		// $DOCKER_CONFIG/cli-plugins first, so another DOCKER_CONFIG may be another compose.
 		if door.HasContexts(file) {
 			if err := s.composeKnowsServiceContexts(env); err != nil {
-				return doorRefused(err)
+				return s.refused(err)
 			}
 		}
 		// Ahead of the file's descriptor, which the stopper would otherwise inherit.
 		if built, err = useBuilder(s.policy.Space, s.policy.Project, devopsyPath(), s.env, s.timing.orServer()); err != nil {
-			return doorRefused(fmt.Errorf("refused: %w", err))
+			return s.refused(fmt.Errorf("refused: %w", err))
 		}
 	}
 	fd, err := unlinkedFile(checked)
 	if err != nil {
-		return doorRefused(err)
+		return s.refused(err)
 	}
 	cmd := slices.Concat([]string{"docker", "compose", "-p", name, "--project-directory", dir, "--env-file", "/dev/null", "-f", fmt.Sprintf("/dev/fd/%d", fd)}, profileArgs(profiles))
 	if err := s.stillAsked(); err != nil {
-		return doorRefused(fmt.Errorf("refused: %w", err))
+		return s.refused(fmt.Errorf("refused: %w", err))
 	}
 	if err := keepAcrossExec(locks); err != nil {
-		return doorRefused(err)
+		return s.refused(err)
 	}
 	if built != nil {
 		if err := built.KeepAcrossExec(); err != nil {
-			return doorRefused(err)
+			return s.refused(err)
 		}
 	}
 	err = execDecided(s.real, append(cmd, argv...), env)
 	// The locks' descriptors stay open up to the exec (main's KeepAlive says why).
 	runtime.KeepAlive(locks)
 	runtime.KeepAlive(built)
-	return doorRefused(err)
+	return s.refused(err)
 }
 
 // doorStops are the terminal's stop signals, which the door takes until it execs.
@@ -1708,10 +1737,10 @@ func (s *doorSide) composeKnowsServiceContexts(env []string) error {
 func (s *doorSide) downProject(name string, flags []string) int {
 	argv, env, err := s.checkedDown(name, flags)
 	if err != nil {
-		return doorRefused(err)
+		return s.refused(err)
 	}
 	err = execDecided(s.real, argv, env)
-	return doorRefused(err)
+	return s.refused(err)
 }
 
 // checkedDown is a down of this project's compose name by that name alone, checked in
@@ -2166,7 +2195,7 @@ func (s *doorSide) request(config string, argv []string) int {
 		for _, d := range s.made {
 			s.removeWork(d)
 		}
-		return doorRefused(err)
+		return s.refused(err)
 	}
 	if err != nil {
 		return refused(err)

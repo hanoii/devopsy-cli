@@ -2768,12 +2768,20 @@ func containersChain() string {
 	return b.String()
 }
 
-// The door refuses "firewall" and "uid-claims" with any argument: the requests have none.
+// The door refuses "firewall" and "uid-claims" with any argument: the requests have none. An
+// ask's refusal exits 2, which the devopsy asking tells from sudo's 1 (doorRefusedIt); a request
+// handed over (compose, down, a docker command) exits 1, a failure as any command's, since its
+// exit is the project user's command's.
 func TestDoorRefusesArgumentsToRequestsWithNone(t *testing.T) {
 	t.Parallel()
 	for _, request := range []string{"firewall", "uid-claims"} {
-		if code := (&doorSide{}).answer([]string{request, "x"}, nil, nil); code != 2 {
+		if code := (&doorSide{}).answer([]string{request, "x"}, nil, nil); code != doorAskRefused {
 			t.Errorf("%s x: %d", request, code)
+		}
+	}
+	for _, request := range []string{"compose", "down", "request"} {
+		if code := (&doorSide{}).answer([]string{request}, nil, nil); code != 1 {
+			t.Errorf("%s: %d", request, code)
 		}
 	}
 }

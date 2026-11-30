@@ -292,7 +292,7 @@ func TestDoorClaimCutBySignalLeavesNoWork(t *testing.T) {
 // for all. A claim that fails (a tag its registry does not have) says so and ends the pull
 // with 1, unlogged, the claims after it not made, or with --ignore-pull-failures each failure
 // said and 0. A refusal (an image no pull may write, a service the file does not have) comes
-// before any claim, exit 2, logged. In a helper process (doorComposeHelper), with the fake
+// before any claim, exit 1 too, logged. In a helper process (doorComposeHelper), with the fake
 // docker.
 func TestDoorPullIsTheDoorsClaims(t *testing.T) {
 	t.Parallel()
@@ -359,7 +359,7 @@ func TestDoorPullIsTheDoorsClaims(t *testing.T) {
 	// --ignore-pull-failures too.
 	restore := spoilCopy(t, dir, images.RepoOf(other)+"@"+digestOf([]byte(plainManifest("other"))), `{"name":"other"}`)
 	os.Remove(filepath.Join(dir, "space", "images", "devopsy-shop"))
-	if out, code := pull(file, "debug", "pull --ignore-buildable --ignore-pull-failures"); code != 2 || readString(log) == "" {
+	if out, code := pull(file, "debug", "pull --ignore-buildable --ignore-pull-failures"); code != 1 || readString(log) == "" {
 		t.Errorf("a copy not its hash under the pull (exit %d, logged %q):\n%s", code, readString(log), out)
 	}
 	restore()
@@ -367,7 +367,7 @@ func TestDoorPullIsTheDoorsClaims(t *testing.T) {
 		"an unknown service": {file, "pull web nosuch"},
 		"another's hold":     {`{"name":"shop-prod","services":{"web":` + svc(private, "") + `,"held":` + svc("busybox:devopsy-blog-prod-20240101000000", "") + `}}`, "pull"},
 	} {
-		if out, code := pull(c.file, "", c.verb); code != 2 || strings.Contains(readString(calls), "imagetools") || readString(log) == "" {
+		if out, code := pull(c.file, "", c.verb); code != 1 || strings.Contains(readString(calls), "imagetools") || readString(log) == "" {
 			t.Errorf("%s (exit %d, logged %q):\n%s\n%s", name, code, readString(log), out, readString(calls))
 		}
 	}
