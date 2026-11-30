@@ -2207,16 +2207,16 @@ func runRemoteResolved(t *remote.Target, projectName, name string, yes bool) int
 	}
 	switch {
 	case importing:
-		return failErr(&report.Failure{Msg: "an import into @" + t.Address + " still runs: nothing resolved", Remedies: []report.Remedy{remote.SeeHint(targetRef(t), "it", "--status")}})
+		return failErr(&report.Failure{Msg: "an import into @" + targetRef(t) + " still runs: nothing resolved", Remedies: []report.Remedy{remote.SeeHint(targetRef(t), "it", "--status")}})
 	case mark == nil:
-		return fail("no import of " + name + " to resolve on @" + t.Address + ": its data has no mark")
+		return fail("no import of " + name + " to resolve on @" + targetRef(t) + ": its data has no mark")
 	case mark.IsRestore():
 		fixes := remote.RestoreFixes(remote.HintAddress(t), mark.From, t.Parent != "")
 		return failErr(&report.Failure{Msg: "the restore of snapshot " + mark.From + " into @" + targetRef(t) + " did not complete: --resolved is for imports: nothing resolved", Remedies: fixes})
 	case !mark.IsImport() || settle:
 		return failErr(&report.Failure{Msg: "@" + targetRef(t) + "'s data is from a sync that did not complete, and only a sync completes it: nothing resolved", Remedies: []report.Remedy{report.Fix("sync it:", "devopsy @"+remote.HintAddress(t)+" --sync"), remote.ResetFix(remote.HintAddress(t))}})
 	case mark.From != name:
-		return failErr(&report.Failure{Msg: "the import that did not complete on @" + t.Address + " is " + mark.From + "'s, not " + name + "'s: nothing resolved", Remedies: []report.Remedy{report.Fix("resolve that one:", "devopsy @"+targetRef(t)+" "+cli.ImportFlag+" "+mark.From+" --resolved")}})
+		return failErr(&report.Failure{Msg: "the import that did not complete on @" + targetRef(t) + " is " + mark.From + "'s, not " + name + "'s: nothing resolved", Remedies: []report.Remedy{report.Fix("resolve that one:", "devopsy @"+targetRef(t)+" "+cli.ImportFlag+" "+mark.From+" --resolved")}})
 	}
 	if !yes {
 		// What the record holds is what starts: the imported service only
@@ -2254,7 +2254,7 @@ func runRemoteResolved(t *remote.Target, projectName, name string, yes bool) int
 // Without a terminal it fails: --yes is the way there.
 func confirmImport(t *remote.Target, name string) error {
 	where := t.Host + ":" + t.Path
-	return typeToGoOn(fmt.Sprintf("this replaces %s's data on @%s (%s) with what stdin carries", name, t.Address, where), nil,
+	return typeToGoOn(fmt.Sprintf("this replaces %s's data on @%s (%s) with what stdin carries", name, targetRef(t), where), nil,
 		envWord(t), "nothing imported", true)
 }
 

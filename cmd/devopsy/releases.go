@@ -177,13 +177,13 @@ func chooseReleases(t *remote.Target, releases []remote.Release, words []string)
 				m = append(m, r.ID)
 			}
 			return nil, &report.Failure{
-				Msg:      fmt.Sprintf("%s names several releases of %s: nothing removed", w, t.Address),
+				Msg:      fmt.Sprintf("%s names several releases of @%s: nothing removed", w, targetRef(t)),
 				Details:  []string{"it starts " + strings.Join(m, " and ")},
 				Remedies: []report.Remedy{report.Fix("give more of the id")},
 			}
 		case match[0].Current:
 			return nil, &report.Failure{
-				Msg:     fmt.Sprintf("release %s is the current one of %s: nothing removed", match[0].ID, t.Address),
+				Msg:     fmt.Sprintf("release %s is the current one of @%s: nothing removed", match[0].ID, targetRef(t)),
 				Details: []string{"the release running there stays"},
 				Remedies: []report.Remedy{
 					report.Fix("release again, then remove it:", "devopsy @"+remote.HintAddress(t)+" --release"),

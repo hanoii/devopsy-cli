@@ -788,7 +788,7 @@ func TestImportResolved(t *testing.T) {
 		t.Fatalf("a complete import (%d):\n%s", code, out)
 	}
 	kept("a complete custom import")
-	if _, out, code := s.runIO(nil, nil, "@prod", "--import", "db", "--resolved", "--yes"); code == 0 || !strings.Contains(out, "no import of db to resolve on @devopsy@one:prod") {
+	if _, out, code := s.runIO(nil, nil, "@prod", "--import", "db", "--resolved", "--yes"); code == 0 || !strings.Contains(out, "no import of db to resolve on @prod") {
 		t.Errorf("without a mark (%d):\n%s", code, out)
 	}
 	if _, out, code := s.runIO(nil, nil, "--import", "db", "--resolved"); code != cli.UsageCode || !strings.Contains(out, "--resolved works on a target only") {
