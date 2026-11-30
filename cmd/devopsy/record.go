@@ -311,7 +311,7 @@ func settleStops(cwd, base string) error {
 			report.Info("starting what an operation cut off left stopped: " + strings.Join(start, " "))
 		}
 		if err := startStops(cwd, start); err != nil {
-			report.Warn(err.Error(), "they stay down, recorded, for the next release, sync, import or snapshot here to start")
+			report.Warn(report.Default().Words(err), "they stay down, recorded, for the next release, sync, import or snapshot here to start")
 		} else {
 			rec.stops, rec.own, rec.ownID = nil, nil, ""
 		}
@@ -335,7 +335,7 @@ func ranOnData(cwd, base string) {
 	}
 	set, err := serverImages(cwd, composeName(cwd), errOut)
 	if err != nil {
-		report.Warn("not recording what runs on the data: " + err.Error())
+		report.SayErr(report.WarnLevel, fmt.Errorf("not recording what runs on the data: %w", err))
 		return
 	}
 	_ = set.RanCut(base, rel)

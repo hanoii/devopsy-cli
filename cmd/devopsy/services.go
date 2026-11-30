@@ -584,7 +584,7 @@ func startLeftDown(cwd string, names []string) (down []string) {
 	}
 	_, services, err := cli.SyncServices(cwd, os.Environ())
 	if err != nil {
-		report.Warn("reading the release's services: "+err.Error(), report.Messages(err)[1:]...)
+		report.SayErr(report.WarnLevel, fmt.Errorf("reading the release's services: %w", err))
 		return names
 	}
 	var have []string
@@ -597,7 +597,7 @@ func startLeftDown(cwd string, names []string) (down []string) {
 	// run the old image on that data (review).
 	s, err := planStarts(cwd, intersect(names, have), startOpts{exited: true, absent: true, recreate: true})
 	if err != nil {
-		report.Warn(err.Error())
+		report.SayErr(report.WarnLevel, err)
 		return names
 	}
 	if len(s.names) == 0 {
@@ -606,18 +606,18 @@ func startLeftDown(cwd string, names []string) (down []string) {
 	report.Warn("the run step left " + strings.Join(s.names, ", ") + " stopped, which devopsy stopped before it: starting them")
 	fix := offer(report.Fix, "", sessionHint(cwd).On("up -d"), "start them with an up on this environment")
 	if err := s.remake(cwd); err != nil {
-		report.Say(report.WarnLevel, err.Error()+": "+strings.Join(s.again, ", ")+" stay stopped", nil, fix)
+		report.SayErr(report.WarnLevel, fmt.Errorf("%w: %s stay stopped", err, strings.Join(s.again, ", ")), fix)
 		down = s.again
 	}
 	if len(s.start) == 0 {
 		return down
 	}
 	if err := s.started(cwd); err != nil {
-		report.Say(report.WarnLevel, err.Error()+": they stay stopped", nil, fix)
+		report.SayErr(report.WarnLevel, fmt.Errorf("%w: they stay stopped", err), fix)
 		return append(down, s.start...)
 	}
 	if err := waitHealthy(cwd, s.start); err != nil {
-		report.Warn(err.Error())
+		report.SayErr(report.WarnLevel, err)
 	}
 	return down
 }

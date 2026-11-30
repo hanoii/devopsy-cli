@@ -589,7 +589,7 @@ func runSyncServices(cwd string, args []string) int {
 			return failErr(err)
 		}
 		// What is down then is what the record says.
-		report.Warn("settling with the record alone: "+err.Error(), report.Messages(err)[1:]...)
+		report.SayErr(report.WarnLevel, fmt.Errorf("settling with the record alone: %w", err))
 		if projectDir, err = cli.FindProjectDir(cwd); err != nil {
 			return failErr(err)
 		}
@@ -906,7 +906,7 @@ func childFinish(p place, services []cli.SyncService, set []cli.Stopped, env []s
 		}
 		line := time.Now().UTC().Format("2006-01-02 15:04:05") + "\t" + os.Getenv(remote.SyncFromTargetEnv) + "\t" + where + "\n"
 		if err := os.WriteFile(filepath.Join(p.base, remote.SyncedFile), []byte(line), 0o644); err != nil {
-			report.Warn("could not record the sync for --status: " + err.Error())
+			report.SayErr(report.WarnLevel, fmt.Errorf("could not record the sync for --status: %w", err))
 		}
 	}
 	return code

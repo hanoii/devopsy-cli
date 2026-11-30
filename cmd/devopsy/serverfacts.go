@@ -642,7 +642,7 @@ func dockerFailed(what string, err error) error {
 	if errors.As(err, &ee) && len(bytes.TrimSpace(ee.Stderr)) > 0 {
 		return errors.New(what + ": " + string(bytes.TrimSpace(ee.Stderr)))
 	}
-	return errors.New(what + ": " + err.Error())
+	return fmt.Errorf("%s: %w", what, err)
 }
 
 // parseHostContainers reads lines of "<state> <exit code> <health or ->

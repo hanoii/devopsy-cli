@@ -165,7 +165,7 @@ func warnReleaseFirewall(h setupHost, ref string) {
 	right, err := releaseFirewall(h, "docker", allow, door, firewallReadWait)
 	switch {
 	case err != nil:
-		report.Debug("the firewall not checked: " + err.Error())
+		report.SayErr(report.DebugLevel, fmt.Errorf("the firewall not checked: %w", err))
 	case !right:
 		report.Default().SayCode(report.WarnLevel, report.FirewallNotLoaded, nil, setupFix(ref, "", "run --server-setup for this server, as its deploy user"))
 	}
@@ -213,7 +213,7 @@ func warnDoorFirewallTo(l *report.Logger, ask func() (string, error)) bool {
 	answer, err := ask()
 	switch {
 	case err != nil:
-		l.Debug("the firewall not asked: " + err.Error())
+		l.SayErr(report.DebugLevel, fmt.Errorf("the firewall not asked: %w", err))
 	case answer == firewallUnloaded:
 		l.SayForAdmin(report.ErrorLevel, report.FirewallNotLoaded)
 		return false

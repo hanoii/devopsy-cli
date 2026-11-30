@@ -253,7 +253,7 @@ func runRebootStep(args []string) int {
 	if !look {
 		// Readied before any lock: a build holds none.
 		if err := ensureUtilImageSaying(context.Background(), "building "+remote.UtilImage+", which the reboot runs as root through", "docker"); err != nil {
-			report.Say(report.ErrorLevel, err.Error()+": nothing rebooted", nil, asRoot)
+			report.SayErr(report.ErrorLevel, fmt.Errorf("%w: nothing rebooted", err), asRoot)
 			return 1
 		}
 	}
@@ -295,7 +295,9 @@ func runRebootStep(args []string) int {
 	if err := run.runReady(context.Background(), os.Stderr, func(err error) error { return err }); err != nil && !shuttingDown() {
 		// A block taken since the check is logind's refusal, said by who holds it.
 		if again, _ := logindInhibitors(); !blocked(again) {
-			report.Say(report.ErrorLevel, "the reboot was not asked: "+cmp.Or(oneLine(said.String()), oneLine(err.Error())), nil, asRoot)
+			// What the reboot said, else its exit.
+			why := cmp.Or(oneLine(said.String()), oneLine(err.Error()))
+			report.Say(report.ErrorLevel, "the reboot was not asked: "+why, nil, asRoot)
 		}
 		fmt.Println(remote.RebootFailed)
 		return 1

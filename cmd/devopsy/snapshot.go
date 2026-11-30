@@ -368,7 +368,7 @@ func runSnapshotStep(cwd string, args []string) int {
 		ctx, stop := interruptible()
 		defer stop()
 		if err := snapshotLeftovers(cwd, p); err != nil {
-			report.Warn("a leftover snapshot: " + err.Error())
+			report.SayErr(report.WarnLevel, fmt.Errorf("a leftover snapshot: %w", err))
 		}
 		if readMark(p.base) != nil {
 			report.Info("no release snapshot: the environment is marked, and a snapshot of its data would restore as complete")
@@ -955,7 +955,7 @@ func snapshotTar(cwd string, p snapshotPaths, id string) error {
 	}
 	if cloned {
 		if err := snapshotRemoveClone(ctx, cwd, p, id); err != nil {
-			report.Warn("removing snapshot " + id + "'s clone: " + err.Error())
+			report.SayErr(report.WarnLevel, fmt.Errorf("removing snapshot %s's clone: %w", id, err))
 		}
 	}
 	snapshotTaken(id)

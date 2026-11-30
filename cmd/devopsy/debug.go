@@ -302,7 +302,7 @@ func debugTargets(st style, projectDir, name string, asYAML bool) int {
 		for _, n := range names {
 			t, err := remote.DescribeTarget(projectDir, n, projectEnv)
 			if err != nil {
-				report.Warn(fmt.Sprintf("%s: %v", n, err))
+				report.SayErr(report.WarnLevel, fmt.Errorf("%s: %w", n, err))
 				continue
 			}
 			var value yaml.Node

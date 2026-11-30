@@ -184,7 +184,7 @@ func runSyncPush(cwd string, args []string) int {
 			from = src.in(clone)
 			defer func() {
 				if err := removeClone(context.Background(), cloneContainer(project, id).with("-unclone"), base, filepath.Base(clone)); err != nil {
-					report.Warn("removing the sync's clone: " + err.Error())
+					report.SayErr(report.WarnLevel, fmt.Errorf("removing the sync's clone: %w", err))
 				}
 			}()
 		}
@@ -485,7 +485,7 @@ func syncClone(ctx context.Context, env, base, id string, src dataSet) (string, 
 			report.Default().Sayf(report.WarnLevel, "%v: copying from the stopped data instead", err)
 		}
 		if rerr := removeClone(context.Background(), cloneContainer(env, id).with("-unclone"), base, filepath.Base(dir)); rerr != nil {
-			report.Warn("removing the sync's clone: " + rerr.Error())
+			report.SayErr(report.WarnLevel, fmt.Errorf("removing the sync's clone: %w", rerr))
 		}
 		return "", false
 	}

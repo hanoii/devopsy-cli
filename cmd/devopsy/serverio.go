@@ -33,7 +33,7 @@ func exitCode(err error) int {
 	case errors.As(err, &ee):
 		return ee.ExitCode()
 	}
-	report.Info(err.Error())
+	report.SayErr(report.InfoLevel, err)
 	return 1
 }
 

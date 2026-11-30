@@ -190,7 +190,7 @@ func (s *doorSide) ownerAt(base string) (uids.Owner, error) {
 	}
 	o, err := uids.EnvOwner(s.policy.Project, instance, parts[len(parts)-1])
 	if err != nil {
-		return uids.Owner{}, errors.New("refused: " + err.Error())
+		return uids.Owner{}, fmt.Errorf("refused: %w", err)
 	}
 	return o, nil
 }
@@ -418,7 +418,7 @@ func (s *doorSide) free(base string) int {
 	// Its mnt, which the --destroy emptied and left, goes once empty: rmdir fails on anything
 	// in it (a start's since the free, under a claim of its own), which then stays.
 	if err := syscall.Rmdir(s.policy.Mnt(name)); err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENOTEMPTY) && !errors.Is(err, syscall.EEXIST) {
-		report.Warn("the emptied " + s.policy.Mnt(name) + " stays: " + err.Error())
+		report.SayErr(report.WarnLevel, fmt.Errorf("the emptied %s stays: %w", s.policy.Mnt(name), err))
 	}
 	return 0
 }

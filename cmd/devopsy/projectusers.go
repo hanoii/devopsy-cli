@@ -204,7 +204,7 @@ func listProjectUsers(d *remote.Door) int {
 		}
 		fmt.Print(g.String())
 		for _, err := range unread {
-			report.Say(report.WarnLevel, err.Error(), []string{"the door refuses every project user's request while it does not read"},
+			report.Say(report.WarnLevel, report.Default().Words(err), []string{"the door refuses every project user's request while it does not read"},
 				report.Fix("remove that file, then add the user again, which gives it a new id"))
 		}
 		for _, k := range keylessUsers(d) {
@@ -418,7 +418,7 @@ func addProjectUser(d *remote.Door, project, who, entry, ref string) int {
 		return 1
 	}
 	if err := spaceGuarded(d.Space); err != nil {
-		report.Fail(&report.Failure{Msg: report.SpaceUnguarded.Msg(), Details: []string{err.Error() + ": no project user made"}}, projectUsersSetup(report.Fix, ref, howto.ProjectUsers)...)
+		report.Fail(&report.Failure{Msg: report.SpaceUnguarded.Msg(), Details: []string{report.Default().Words(err) + ": no project user made"}}, projectUsersSetup(report.Fix, ref, howto.ProjectUsers)...)
 		return 1
 	}
 	if err := staticSelf(); err != nil {
@@ -507,7 +507,7 @@ func addProjectUser(d *remote.Door, project, who, entry, ref string) int {
 	}
 	var out bytes.Buffer
 	if err := addUserRun(me.Username, devopsyPath(), who, tree, root, id).run(&out, func(err error) error {
-		return errors.New("making " + who + " failed: " + err.Error())
+		return fmt.Errorf("making %s failed: %w", who, err)
 	}); err != nil {
 		return failErr(err)
 	}

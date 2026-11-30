@@ -195,13 +195,13 @@ func runImport(cwd string, args []string) int {
 		return code
 	}
 	// Up to the first write, a failure brings them back.
-	before := func(msg string) int {
-		code := fail(msg + ": nothing imported")
+	before := func(err error) int {
+		code := failErr(fmt.Errorf("%w: nothing imported", err))
 		bringBack()
 		return code
 	}
 	if err != nil {
-		return before(err.Error())
+		return before(err)
 	}
 	// A stream not stopped is up for its import, never its dependencies
 	// (one the set stopped, or a failed import left down), and down again
@@ -212,7 +212,7 @@ func runImport(cwd string, args []string) int {
 	if s.Copy == cli.CopyCustom && !slices.Contains(cli.StoppedNames(set), name) {
 		var was string
 		if down, was, err = upFor(ctx, cwd, name, false, true); err != nil {
-			return before(err.Error())
+			return before(err)
 		}
 		wasUp = was == "running"
 	}
@@ -223,18 +223,18 @@ func runImport(cwd string, args []string) int {
 		// A marker for the operator's devopsy, never a message.
 		_, _ = io.WriteString(errOut, remote.ImportMarker+"\n")
 		if !awaitByte(ctx, in, rest, quiet) {
-			return before("the session ended before the import started")
+			return before(errors.New("the session ended before the import started"))
 		}
 	}
 	if ctx.Err() != nil {
-		return before("interrupted")
+		return before(errors.New("interrupted"))
 	}
 	if onTarget {
 		signal.Ignore(syscall.SIGPIPE, syscall.SIGHUP, syscall.SIGINT)
 		errOut.keep(base)
 		report.Info("from here the import of " + name + " goes on whatever happens to the session (its output also goes to " + filepath.Join(base, syncLog) + ")")
 		if err := markIncomplete(base, name, remote.IncompleteImport, "it failed or was cut after its first write: its data may be partial", false); err != nil {
-			return before(err.Error())
+			return before(err)
 		}
 	}
 	run := importRun{cwd: cwd, base: base, projectDir: projectDir, name: name, spool: spool, rel: rel, record: record,
@@ -353,7 +353,7 @@ func checkImportTar(ctx context.Context, s cli.SyncService, services []cli.SyncS
 		return it, err
 	}
 	if it.mnt, err = dataMnt(projectDir); err != nil {
-		return it, errors.New("the project's mnt: " + err.Error())
+		return it, fmt.Errorf("the project's mnt: %w", err)
 	}
 	if e := symlinkEntry(it.mnt, it.names); e != "" {
 		return it, errors.New("mnt/" + e + " is a symlink: the import would not reach what it points to: make it a directory, mounting that there, to import into it: nothing imported")

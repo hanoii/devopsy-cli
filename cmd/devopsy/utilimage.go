@@ -55,7 +55,7 @@ func ensureUtilImageSaying(ctx context.Context, building, docker string) error {
 		if ctx.Err() != nil {
 			return interrupted(ctx, err)
 		}
-		report.Warn("updating "+remote.UtilImage+" failed: going on with the one there", err.Error())
+		report.Warn("updating "+remote.UtilImage+" failed: going on with the one there", report.Default().Words(err))
 		return nil
 	}
 	now, err := exec.CommandContext(ctx, docker, "image", "inspect", "-f", "{{.Id}}", remote.UtilImage).Output()

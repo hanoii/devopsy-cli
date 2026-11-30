@@ -517,7 +517,7 @@ func (e saidAbove) Error() string { return e.msg }
 // first message.
 func failErr(err error, more ...report.Remedy) int {
 	if errors.As(err, new(saidAbove)) {
-		report.Say(report.InfoLevel, err.Error(), nil, more...)
+		report.SayErr(report.InfoLevel, err, more...)
 		return 1
 	}
 	report.Fail(err, more...)

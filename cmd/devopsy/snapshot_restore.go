@@ -849,8 +849,8 @@ func snapshotRestoreData(cwd string, p snapshotPaths, snap, rel string, noCode b
 	}
 	// From the mark on, the restore rule: whatever fails keeps the set
 	// down under the mark, its ways out a restore again or another.
-	stayDown := func(msg string) int {
-		return failErr(&report.Failure{Msg: msg + ": the services stay down", Remedies: restoreRemedies(cwd, id)})
+	stayDown := func(err error) int {
+		return failErr(fmt.Errorf("%w: the services stay down", err), restoreRemedies(cwd, id)...)
 	}
 	// Its release snapshot's stopped set is the restore's once its mark is
 	// there: a mark that cannot be written leaves the snapshot's lines, which
@@ -864,7 +864,7 @@ func snapshotRestoreData(cwd string, p snapshotPaths, snap, rel string, noCode b
 		}
 		rec.snaps, rec.snapID = nil, ""
 		if err := rec.write(cwd); err != nil {
-			return stayDown(err.Error())
+			return stayDown(err)
 		}
 	}
 	cname := importContainer(cwd)
@@ -876,27 +876,27 @@ func snapshotRestoreData(cwd string, p snapshotPaths, snap, rel string, noCode b
 		}
 		report.Info("restoring " + map[bool]string{true: "the volume ", false: "mnt/"}[t.volume != ""] + t.name)
 		if err := extractEntry(ctx, restoredCode, mnt, filepath.Join(snap, remote.SnapshotData, t.file), e, cname.with(fmt.Sprintf("-extract-%d", i)), composeName(cwd), restored, idmap); err != nil {
-			return stayDown(err.Error())
+			return stayDown(err)
 		}
 	}
 	// What it extracted goes to its owner, as an import's does: the tar
 	// carries the owners of when it was taken, or of another server.
 	if err := ownMnt(ctx, mnt, ownedEntries(owners, m.entries), cname.with("-owners")); err != nil {
-		return stayDown(err.Error())
+		return stayDown(err)
 	}
 	// By the restored code's labels, as its entries' owners: the release replaced may own what
 	// the snapshot's does not.
 	if err := ownProjectVolumes(ctx, restoredCode, cname.with("-owners")); err != nil {
-		return stayDown(err.Error())
+		return stayDown(err)
 	}
 	if os.Getenv(remote.RestoreEnvEnv) != "" {
 		for from, to := range map[string]string{"shared.env": ".env", "inherit.env": remote.InheritFile} {
 			if src := filepath.Join(snap, remote.SnapshotData, from); fileExists(src) {
 				if err := copyFile(src, filepath.Join(p.base, "shared", to+".restoring")); err != nil {
-					return stayDown(err.Error())
+					return stayDown(err)
 				}
 				if err := os.Rename(filepath.Join(p.base, "shared", to+".restoring"), filepath.Join(p.base, "shared", to)); err != nil {
-					return stayDown(err.Error())
+					return stayDown(err)
 				}
 				report.Info("shared/" + to + " restored from the snapshot")
 			}
@@ -910,10 +910,10 @@ func snapshotRestoreData(cwd string, p snapshotPaths, snap, rel string, noCode b
 	// a --no-code restore's) forces a service its check refused.
 	imgs, err := copyImages(cwd)
 	if err != nil {
-		return stayDown(err.Error())
+		return stayDown(err)
 	}
 	if err := land(imgs, p.base, rel, snapshotLanding(imgs, snap)); err != nil {
-		return stayDown("the snapshot's data is in, but " + err.Error())
+		return stayDown(fmt.Errorf("the snapshot's data is in, but %w", err))
 	}
 	// The mark and the record stay until the run step has started the set
 	// (restored): a shell killed before it leaves the set down, marked. The

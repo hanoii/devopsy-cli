@@ -815,13 +815,13 @@ func (g *gcScope) stopAfterUse(project string, env []string, t builderTiming) {
 	}
 	if taken {
 		if err := stopBuilder(g.docker, env, project, t.stop); err != nil {
-			report.Warn(project+"'s builder stays up, its stopper to stop it", err.Error())
+			report.Warn(project+"'s builder stays up, its stopper to stop it", report.Default().Words(err))
 		}
 		return
 	}
 	w, err := builderLockWait(path, project+"'s builder being made or stopped", syscall.LOCK_SH, t.lock, 0, nil)
 	if err != nil {
-		report.Warn(project+"'s builder may still be stopping as the next one boots", err.Error())
+		report.Warn(project+"'s builder may still be stopping as the next one boots", report.Default().Words(err))
 		return
 	}
 	if w != nil {
@@ -1027,7 +1027,7 @@ func removeStill[T gcRemovable](docker, what string, listed []T, list func() ([]
 	}
 	now, err := list()
 	if err != nil {
-		report.Warn(what + " stay: " + err.Error())
+		report.SayErr(report.WarnLevel, fmt.Errorf("%s stay: %w", what, err))
 		return nil, false
 	}
 	ok = true
@@ -1036,7 +1036,9 @@ func removeStill[T gcRemovable](docker, what string, listed []T, list func() ([]
 			continue
 		}
 		if out, err := exec.Command(docker, "image", "rm", x.ref()).CombinedOutput(); err != nil {
-			report.Warn(x.name()+" stays", oneLine(cmp.Or(string(out), err.Error())))
+			// Docker's own words, else its exit.
+			why := oneLine(cmp.Or(string(out), err.Error()))
+			report.Warn(x.name()+" stays", why)
 			ok = false
 			continue
 		}
@@ -1130,7 +1132,9 @@ func (g *gcScope) remove(p gcPlan) int {
 		}
 		log.Info("removing one-off " + now[0].words(g.now))
 		if out, err := exec.Command(g.docker, "rm", c.ID).CombinedOutput(); err != nil {
-			log.Warn(now[0].Name+" stays", oneLine(cmp.Or(string(out), err.Error())))
+			// Docker's own words, else its exit.
+			why := oneLine(cmp.Or(string(out), err.Error()))
+			log.Warn(now[0].Name+" stays", why)
 			left = true
 		}
 	}
@@ -1180,7 +1184,7 @@ func (g *gcScope) remove(p gcPlan) int {
 			})
 		}
 		if err != nil {
-			log.Warn("the build cache of "+b.who()+" stays", err.Error())
+			log.Warn("the build cache of "+b.who()+" stays", log.Words(err))
 			left = true
 		}
 	}
@@ -1193,7 +1197,7 @@ func (g *gcScope) remove(p gcPlan) int {
 				log.Info("removed the record of " + st.Project + "'s starts, no project user's any more")
 			}
 			if err != nil {
-				log.Warn("the record of "+st.Project+"'s starts stays", err.Error())
+				log.Warn("the record of "+st.Project+"'s starts stays", log.Words(err))
 				left = true
 			}
 			continue
@@ -1203,7 +1207,7 @@ func (g *gcScope) remove(p gcPlan) int {
 			log.Info("removed " + plural(n, "lock file") + " of " + st.Project + "'s starts that ended")
 		}
 		if err != nil {
-			log.Warn("the lock files of "+st.Project+"'s starts that ended stay", err.Error())
+			log.Warn("the lock files of "+st.Project+"'s starts that ended stay", log.Words(err))
 			left = true
 		}
 	}
@@ -1245,7 +1249,7 @@ func (g *gcScope) remove(p gcPlan) int {
 	default:
 		unlock, err := imagesLock{root: g.root, how: syscall.LOCK_EX, docker: g.docker, who: "--gc", doing: "removing"}.take(context.Background(), log)
 		if err != nil {
-			log.Warn(err.Error() + ": the images stay, for the next --gc")
+			log.SayErr(report.WarnLevel, fmt.Errorf("%w: the images stay, for the next --gc", err))
 			return gcLeftWarned
 		}
 		listed := func(r images.Retried) bool {

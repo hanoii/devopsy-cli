@@ -41,7 +41,7 @@ func runCheckStart(cwd string, args []string) int {
 	}
 	f, err := a.render(realDocker(), plan.Env)
 	if err != nil {
-		return failErr(errors.New("the compose file does not render: " + err.Error()))
+		return failErr(fmt.Errorf("the compose file does not render: %w", err))
 	}
 	defer os.Remove(f)
 	ask := a.door("judge", f)

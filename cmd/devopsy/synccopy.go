@@ -81,7 +81,7 @@ func shareable(src dataSet, childMnt string, shares map[string]bool) map[string]
 			continue
 		}
 		if err := makeEntry(childMnt, e); err != nil {
-			report.Info("mnt/" + e + ": " + err.Error() + ": rsynced, not shared (" + cli.DataCopyReflinkLabel + ")")
+			report.SayErr(report.InfoLevel, fmt.Errorf("mnt/%s: %w: rsynced, not shared (%s)", e, err, cli.DataCopyReflinkLabel))
 			continue
 		}
 		ok[e] = true

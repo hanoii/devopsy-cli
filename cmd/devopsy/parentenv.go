@@ -289,7 +289,7 @@ func refreshParentEnv(ctx context.Context, c *remote.Target, projectDir string, 
 	ref, from := remote.ParseParentEnvRef(line)
 	if from {
 		if src, err = remote.LoadTarget(projectDir, ref, projectEnv); err != nil {
-			log.Warn(fmt.Sprintf("@%s's shared/%s names %s, which does not resolve (%v): the copy stays as it was", targetRef(c), remote.ParentEnvFile, ref, err))
+			log.SayErr(report.WarnLevel, fmt.Errorf("@%s's shared/%s names %s, which does not resolve (%w): the copy stays as it was", targetRef(c), remote.ParentEnvFile, ref, err))
 			return
 		}
 		// Recorded, not typed here: named as it resolves now.
@@ -304,18 +304,20 @@ func refreshParentEnv(ctx context.Context, c *remote.Target, projectDir string, 
 	}
 	if sameHost(c.Host, src.Host) {
 		code, err := remote.Call{Target: c, Script: remote.ParentEnvCopyScript(c, src.Path, remote.ParentEnvHeader(ref, from), from), Stdin: bytes.NewReader(nil), Stdout: io.Discard}.Run(ctx)
-		if err != nil || code != 0 {
-			log.Warn(fmt.Sprintf("could not copy @%s's shared/%s into @%s's (%v, %d): the copy stays as it was", targetRef(src), remote.ParentEnvFile, targetRef(c), err, code))
+		if err != nil {
+			log.SayErr(report.WarnLevel, fmt.Errorf("could not copy @%s's shared/%s into @%s's (%w): the copy stays as it was", targetRef(src), remote.ParentEnvFile, targetRef(c), err))
+		} else if code != 0 {
+			log.Warn(fmt.Sprintf("could not copy @%s's shared/%s into @%s's (%d): the copy stays as it was", targetRef(src), remote.ParentEnvFile, targetRef(c), code))
 		}
 		return
 	}
 	read, err := readParent(ctx, src, false, nil)
 	if err != nil {
-		log.Warn(fmt.Sprintf("could not read @%s's variables (%v): @%s's copy of them stays as it was", targetRef(src), err, targetRef(c)))
+		log.SayErr(report.WarnLevel, fmt.Errorf("could not read @%s's variables (%w): @%s's copy of them stays as it was", targetRef(src), err, targetRef(c)))
 		return
 	}
 	if err := writeParentEnv(ctx, c, src, ref, read, from, "", log); err != nil {
-		log.Warn(err.Error() + ": the copy stays as it was")
+		log.SayErr(report.WarnLevel, fmt.Errorf("%w: the copy stays as it was", err))
 	}
 }
 

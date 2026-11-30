@@ -107,7 +107,7 @@ func (s *doorSide) request(config string, argv []string) int {
 	}
 	// A copy cut halfway narrowed what it wrote too.
 	if err := s.regrant(regrant); err != nil {
-		report.Warn(err.Error())
+		report.SayErr(report.WarnLevel, err)
 		if code == 0 {
 			code = 1
 		}

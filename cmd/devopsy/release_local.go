@@ -357,16 +357,16 @@ func destroyData(cwd string, step []string) int {
 		h := sessionHint(root)
 		again = cmp.Or(h.Command, h.Releasing("--destroy"))
 	}
-	half := func(msg string) int {
-		report.Say(report.ErrorLevel, msg+": the destroy stopped halfway, its containers and volumes perhaps gone", nil, offer(report.Fix, "", again, "run --destroy on this environment again"))
+	half := func(err error) int {
+		report.Fail(fmt.Errorf("%w: the destroy stopped halfway, its containers and volumes perhaps gone", err), offer(report.Fix, "", again, "run --destroy on this environment again"))
 		return 1
 	}
 	if err := composeDownProject(ctx, root, errOut, false, "--volumes", "--remove-orphans", "--rmi", "local"); err != nil {
-		return half("docker compose down: " + err.Error())
+		return half(fmt.Errorf("docker compose down: %w", err))
 	}
 	destroy := newContainer("destroy", composeName(root), strconv.Itoa(os.Getpid()), remote.TaskDestroy)
 	if err := emptyMnt(ctx, projectDir, destroy); err != nil {
-		return half(err.Error())
+		return half(err)
 	}
 	// The history of the images that ran on the data goes with it: a
 	// --destroy whose image removal fails keeps the directory, and the

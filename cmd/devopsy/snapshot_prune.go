@@ -40,7 +40,7 @@ func pruneSnapshots(p snapshotPaths, remove func(id, why string) bool) {
 	}
 	marked, err := restoreMarked(p.base)
 	if err != nil {
-		report.Warn(err.Error() + ": nothing pruned")
+		report.SayErr(report.WarnLevel, fmt.Errorf("%w: nothing pruned", err))
 		return
 	}
 	ids := manualSnapshots(p)
@@ -107,7 +107,7 @@ func (r *snapshotRemoval) remove(id, why string) bool {
 	report.Info("removing snapshot " + which + " (" + why + ")")
 	if err := removeSnapshotDir(r.cwd, r.name, r.p, filepath.Join(r.p.snaps, id), r.wait); err != nil {
 		r.ended = r.ended || errors.As(err, new(waitEnded))
-		report.Warn(err.Error())
+		report.SayErr(report.WarnLevel, err)
 		return false
 	}
 	return true
@@ -202,7 +202,7 @@ func snapshotLeftovers(cwd string, p snapshotPaths) error {
 	for _, d := range imports {
 		report.Info("removing " + filepath.Base(d) + ", a snapshot import cut off before it was complete")
 		if err := os.RemoveAll(d); err != nil {
-			report.Warn(err.Error())
+			report.SayErr(report.WarnLevel, err)
 		}
 	}
 	tmps, _ := filepath.Glob(filepath.Join(p.snaps, "*.tmp"))
@@ -231,7 +231,7 @@ func snapshotLeftovers(cwd string, p snapshotPaths) error {
 		}
 		report.Info("removing snapshot " + id + ", cut off before it was complete")
 		if err := removeSnapshotDir(cwd, "", p, tmp, 0); err != nil {
-			report.Warn(err.Error())
+			report.SayErr(report.WarnLevel, err)
 		}
 	}
 	// A FIFO's directory a devopsy killed outright left (unzstd): only
@@ -256,7 +256,7 @@ func snapshotLeftovers(cwd string, p snapshotPaths) error {
 		}
 		if c.IsDir() && !fileExists(filepath.Join(p.snaps, c.Name()+".tmp")) {
 			if err := snapshotRemoveClone(context.Background(), cwd, p, c.Name()); err != nil {
-				report.Warn("removing a leftover clone: " + err.Error())
+				report.SayErr(report.WarnLevel, fmt.Errorf("removing a leftover clone: %w", err))
 			}
 		}
 	}

@@ -47,13 +47,13 @@ func TestNothingSaysAround(t *testing.T) {
 	}
 }
 
-// An error is said whole (failErr, report.Fail, report.SayErr): its details, its fixes, the
-// failures it carries and the lines it was said in (Said) travel with it, and a command's exit
-// is its code. Its text alone (err.Error()) keeps only its first message, so neither
-// cmd/devopsy's fail nor report.Error takes it.
+// An error is said whole (failErr, report.Fail, report.SayErr at any level): its details, its
+// fixes, the failures it carries and the lines it was said in (Said) travel with it, and a
+// command's exit is its code. Its text alone (err.Error()) keeps only its first message, so no
+// say or fail helper takes it: report's and a Logger's, at every level, and cmd/devopsy's fail.
 func TestErrorsSaidWhole(t *testing.T) {
 	t.Parallel()
-	said := regexp.MustCompile(`\breport\.Error\(.*\.Error\(\)`)
+	said := regexp.MustCompile(`\b(report|log|logger|l)\.(Say|SayErr|Sayf|Info|Warn|Error|Fail|Debug|Trace|PassOn)\(.*\.Error\(\)`)
 	failed := regexp.MustCompile(`(^|[^\w.])fail\(.*\.Error\(\)`)
 	for _, f := range sources.Go(t, false) {
 		for i, line := range strings.Split(string(f.Data), "\n") {

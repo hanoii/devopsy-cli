@@ -193,7 +193,7 @@ func applyAfterUpgrade(log *report.Logger, exe string, applies bool) int {
 		return 0
 	}
 	err := syscall.Exec(exe, []string{exe, remote.ServerSetupFlag, "apply", "--upgrade"}, os.Environ())
-	log.Say(report.WarnLevel, "the server's setup was not applied: "+err.Error(), nil, report.Fix("run --server-setup for this server"))
+	log.SayErr(report.WarnLevel, fmt.Errorf("the server's setup was not applied: %w", err), report.Fix("run --server-setup for this server"))
 	return 0
 }
 

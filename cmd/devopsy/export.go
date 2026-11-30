@@ -159,7 +159,7 @@ func runExport(cwd string, args []string) int {
 		if clone, ok := syncClone(ctx, composeName(cwd), filepath.Dir(cwd), id, d); ok {
 			defer func() {
 				if err := removeClone(context.Background(), cloneContainer(composeName(cwd), id).with("-unclone"), filepath.Dir(cwd), filepath.Base(clone)); err != nil {
-					report.Warn("removing the export's clone: " + err.Error())
+					report.SayErr(report.WarnLevel, fmt.Errorf("removing the export's clone: %w", err))
 				}
 			}()
 			c := d.in(clone)
@@ -236,7 +236,7 @@ func exportRecord(cwd, projectDir, name string) string {
 	}
 	set, err := serverImages(cwd, composeName(cwd), errOut)
 	if err != nil {
-		report.Warn("not recording the images that ran on " + name + "'s data: " + err.Error())
+		report.SayErr(report.WarnLevel, fmt.Errorf("not recording the images that ran on %s's data: %w", name, err))
 		return ""
 	}
 	return set.ExportData(filepath.Dir(cwd), remote.ReleaseFile(filepath.Join(cwd, cli.ProjectDirName), ""), name)
