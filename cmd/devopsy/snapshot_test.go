@@ -1547,7 +1547,7 @@ func TestSnapshotRestoreInterruptDuringData(t *testing.T) {
 	}
 	// Interrupted in its data step, which comes before its switch: it
 	// goes on writing the data, never "past its switch" (review round 9).
-	if strings.Contains(said, "cancelling the") || !strings.Contains(said, "interrupted: the restore goes on on @devopsy@one:prod, writing the data") {
+	if strings.Contains(said, "cancelling the") || !strings.Contains(said, "interrupted while it writes the data: the restore on @prod goes on by itself") {
 		t.Errorf("a Ctrl-C past the restore's point of no return, in its data step, said it was cancelling it, or not that the restore goes on writing the data (it went live, exit %d):\n%s", cmd.ProcessState.ExitCode(), out)
 	}
 }

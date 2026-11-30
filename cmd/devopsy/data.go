@@ -2156,7 +2156,7 @@ wait:
 	}
 	switch {
 	case wasStarted && ctx.Err() != nil:
-		report.Say(report.WarnLevel, "the session is ended: the import of "+name+" goes on on @"+t.Address, nil, remote.SeeHint(targetRef(t), "how it ends", "--status"))
+		report.Say(report.WarnLevel, "the session is ended: the import of "+name+" on @"+targetRef(t)+" goes on by itself", nil, remote.SeeHint(targetRef(t), "how it ends", "--status"))
 		return 130
 	case wasStarted && res.code == sshLost:
 		report.Say(report.ErrorLevel, lostSays(t, "during the import", "the import was under way there"), nil, remote.SeeHint(targetRef(t), "how it ends", "--status"))

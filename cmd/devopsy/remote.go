@@ -1187,9 +1187,9 @@ func (s utterance) say(log *report.Logger, lv report.Level) {
 // empty), and what shows how it ends; a second Ctrl-C ends the session,
 // never what goes on.
 func goesOnSays(t *remote.Target, what, past string, shows report.Remedy) utterance {
-	s := "interrupted: the " + what + " goes on on @" + targetRef(t)
+	s := "interrupted: the " + what + " on @" + targetRef(t) + " goes on by itself"
 	if past != "" {
-		s += ", " + past
+		s = "interrupted " + past + ": the " + what + " on @" + targetRef(t) + " goes on by itself"
 	}
 	return utterance{msg: s, details: []string{"Ctrl-C again ends the session, not the " + what}, remedies: []report.Remedy{shows}}
 }
@@ -1203,7 +1203,7 @@ const leavesNow = "Ctrl-C again leaves now"
 func releaseWords(t *remote.Target, kind string) liveWords {
 	logs := remote.SeeHint(targetRef(t), "how it ends", "--log")
 	return liveWords{
-		goesOn:     goesOnSays(t, kind, "at or past its switch", logs),
+		goesOn:     goesOnSays(t, kind, "past the switch", logs),
 		cancelling: says("interrupted: cancelling the " + kind + " on @" + targetRef(t)),
 		slow:       utterance{msg: "the server is cancelling it, first waiting for the release lock if another release holds it", details: []string{leavesNow}},
 		// Killed there, it never ends: --status names it (cut).

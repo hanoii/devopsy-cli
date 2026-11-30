@@ -557,7 +557,7 @@ func TestImportSession(t *testing.T) {
 	_ = cmd.Process.Signal(syscall.SIGINT)
 	time.Sleep(300 * time.Millisecond)
 	write(t, wait+".go", "", 0o644)
-	if err := s.wait(cmd, errs, "a Ctrl-C during the load"); err != nil || !strings.Contains(errs.String(), "interrupted: the import of db goes on on @prod") || !strings.Contains(errs.String(), "Ctrl-C again ends the session, not the import of db") || readString(s.imported) != "import db into shop-prod\nrows\n" || s.mark() != nil {
+	if err := s.wait(cmd, errs, "a Ctrl-C during the load"); err != nil || !strings.Contains(errs.String(), "interrupted: the import of db on @prod goes on by itself") || !strings.Contains(errs.String(), "Ctrl-C again ends the session, not the import of db") || readString(s.imported) != "import db into shop-prod\nrows\n" || s.mark() != nil {
 		t.Errorf("a Ctrl-C during the load (%v), mark %+v:\n%s", err, s.mark(), errs)
 	}
 	if strings.Contains(errs.String(), remote.ImportMarker) {
@@ -571,14 +571,14 @@ func TestImportSession(t *testing.T) {
 	cmd, errs = s.start([]string{"FAKE_HOOK_WAIT=" + wait}, []byte("rows\n"), "@prod", "--import", "db", "--yes")
 	waitFile(t, wait, "the import's hook", startWait, errs.String)
 	_ = cmd.Process.Signal(syscall.SIGINT)
-	for deadline := time.Now().Add(startWait); !strings.Contains(errs.String(), "goes on on"); time.Sleep(50 * time.Millisecond) {
+	for deadline := time.Now().Add(startWait); !strings.Contains(errs.String(), "goes on by itself"); time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("the first Ctrl-C said nothing:\n%s", errs)
 		}
 	}
 	_ = cmd.Process.Signal(syscall.SIGINT)
 	_ = s.wait(cmd, errs, "a second Ctrl-C during the load")
-	if !strings.Contains(errs.String(), "the session is ended: the import of db goes on on @devopsy@one:prod") {
+	if !strings.Contains(errs.String(), "the session is ended: the import of db on @prod goes on by itself") {
 		t.Errorf("a second Ctrl-C during the load:\n%s", errs)
 	}
 	write(t, wait+".go", "", 0o644)

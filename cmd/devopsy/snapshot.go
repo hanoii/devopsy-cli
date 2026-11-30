@@ -2832,7 +2832,7 @@ var restoringUnder = regexp.MustCompile(regexp.QuoteMeta(report.Prefix) + `resto
 func restoreWords(t *remote.Target, noCode bool) liveWords {
 	w := releaseWords(t, "restore")
 	logs := remote.SeeHint(targetRef(t), "how it ends", "--log")
-	w.goesOn = goesOnSays(t, "restore", "writing the data", logs)
+	w.goesOn = goesOnSays(t, "restore", "while it writes the data", logs)
 	w.lostAfter.msg = lostSays(t, "past its point of no return", "the restore was writing the data there, or about to")
 	w.hadGone = says("it was writing the data already, and went on", logs)
 	if noCode {
