@@ -72,10 +72,13 @@ func TestDoorUserIsNamedForItsProject(t *testing.T) {
 	}
 }
 
-// door: labels: lists the prefixes of labels the admin lets through with no vet, each a
-// prefix that reads one way only: none empty, none that covers or is covered by a vet's
-// prefix, devopsy's or compose's, in any case, as the door matches them.
-func TestDoorLabelsRead(t *testing.T) {
+// door: labels: lists the prefixes of labels the admin lets through with no vet, and door:
+// vets: the prefixes its programs judge, each a prefix that reads one way only
+// (checkDoorPrefixes): none empty or missing, which would cover every label (a vet with none
+// turned the door's default for labels under no prefix off), none of a vet's covering or
+// covered by another vet's or a labels: prefix, and none covering or covered by devopsy's or
+// compose's, in any case, as the door matches them.
+func TestDoorPrefixesRead(t *testing.T) {
 	t.Parallel()
 	decode := func(conf string) (*Door, error) {
 		var n yaml.Node
@@ -92,10 +95,14 @@ func TestDoorLabelsRead(t *testing.T) {
 		"labels: ['']\n": "labels: an empty prefix",
 		"labels: [Traefik.http.]\nvets:\n  - {prefix: traefik., command: /bin/true}\n": "labels: Traefik.http. overlaps the vet prefix traefik.",
 		"labels: [tr]\nvets:\n  - {prefix: traefik., command: /bin/true}\n":            "labels: tr overlaps the vet prefix traefik.",
-		"labels: [devopsy.x]\n":         "labels: devopsy.x overlaps devopsy.",
-		"labels: [com.docker.]\n":       "labels: com.docker. overlaps com.docker.compose.",
-		"labels: [a., a.b.]\n":          "",
-		"labels: org.opencontainers.\n": "cannot unmarshal",
+		"labels: [devopsy.x]\n":                         "labels: devopsy.x overlaps devopsy.",
+		"labels: [com.docker.]\n":                       "labels: com.docker. overlaps com.docker.compose.",
+		"labels: [a., a.b.]\n":                          "",
+		"vets:\n  - {prefix: '', command: /bin/true}\n": "vets: a vet with no prefix",
+		"vets:\n  - {command: /bin/true}\n":             "vets: a vet with no prefix",
+		"vets:\n  - {prefix: traefik., command: /a}\n  - {prefix: Traefik.http., command: /b}\n": "vets: traefik. overlaps the vet prefix Traefik.http.",
+		"vets:\n  - {prefix: devopsy.x., command: /a}\n":                                         "vets: devopsy.x. overlaps devopsy.",
+		"labels: org.opencontainers.\n":                                                          "cannot unmarshal",
 	} {
 		_, err := decode(conf)
 		if want == "" {

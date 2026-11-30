@@ -81,7 +81,7 @@ func decodeDoor(node yaml.Node) (*Door, error) {
 			return nil, fmt.Errorf("unknown key %q (space, vets, labels, users)", k)
 		}
 	}
-	if err := checkDoorLabels(keys.Labels, keys.Vets); err != nil {
+	if err := checkDoorPrefixes(keys.Vets, keys.Labels); err != nil {
 		return nil, err
 	}
 	d := &Door{Space: keys.Space, Vets: keys.Vets, Labels: keys.Labels, Users: map[string]DoorUser{}}
@@ -95,24 +95,43 @@ func decodeDoor(node yaml.Node) (*Door, error) {
 	return d, nil
 }
 
-// checkDoorLabels refuses a prefix of door: labels: that reads two ways: an empty one, which
-// lets every label through, and one that covers or is covered by a vet's prefix, devopsy's own
-// or compose's, as the door matches them (door.UnderPrefix), since a label under both would be
-// judged by a vet and let through, or let through past the door's own rules.
-func checkDoorLabels(labels []string, vets []DoorVet) error {
+// checkDoorPrefixes refuses a prefix of door: vets: or door: labels: that reads two ways: an
+// empty or a missing one, which covers every label (a vet's would judge them all and the
+// door's default refuse none), and one that covers or is covered by another vet's, devopsy's
+// own or compose's, or, for a vet's, a door: labels: prefix, as the door matches them
+// (door.UnderPrefix): a label under both would be judged by two vets, by a vet and let
+// through, or let through past the door's own rules. Prefixes of door: labels: may overlap,
+// all letting labels through alike.
+func checkDoorPrefixes(vets []DoorVet, labels []string) error {
+	overlaps := func(a, b string) bool { return door.UnderPrefix(a, b) || door.UnderPrefix(b, a) }
+	own := []string{"devopsy.", "com.docker.compose."}
+	for i, v := range vets {
+		if v.Prefix == "" {
+			return errors.New("vets: a vet with no prefix, which would judge every label")
+		}
+		for _, w := range vets[i+1:] {
+			if overlaps(v.Prefix, w.Prefix) {
+				return fmt.Errorf("vets: %s overlaps the vet prefix %s", v.Prefix, w.Prefix)
+			}
+		}
+		for _, o := range own {
+			if overlaps(v.Prefix, o) {
+				return fmt.Errorf("vets: %s overlaps %s, whose labels the door's own rules judge", v.Prefix, o)
+			}
+		}
+	}
 	for _, l := range labels {
 		if l == "" {
 			return errors.New("labels: an empty prefix, which would let every label through")
 		}
-		overlaps := func(p string) bool { return door.UnderPrefix(l, p) || door.UnderPrefix(p, l) }
 		for _, v := range vets {
-			if overlaps(v.Prefix) {
+			if overlaps(l, v.Prefix) {
 				return fmt.Errorf("labels: %s overlaps the vet prefix %s", l, v.Prefix)
 			}
 		}
-		for _, own := range []string{"devopsy.", "com.docker.compose."} {
-			if overlaps(own) {
-				return fmt.Errorf("labels: %s overlaps %s, whose labels the door's own rules judge", l, own)
+		for _, o := range own {
+			if overlaps(l, o) {
+				return fmt.Errorf("labels: %s overlaps %s, whose labels the door's own rules judge", l, o)
 			}
 		}
 	}
