@@ -664,8 +664,6 @@ func fileSays(f string) string {
 		return "the project's .env"
 	case remote.InheritFile:
 		return "what the environment inherits from its parent"
-	case remote.ParentEnvFile:
-		return "its copy of the parent's server's .env"
 	case remote.TargetEnvFile:
 		return "the release's " + remote.TargetEnvFile
 	}

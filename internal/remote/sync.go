@@ -610,17 +610,6 @@ func SyncInheritPending(id string) string {
 	return SyncInheritPrefix + id + ".env"
 }
 
-// ParentPendingOf is the pending copy of a parent's server's levels
-// beside a pending inherit file (SyncInheritPending, or what
-// InheritPendingEnv names): read in place of shared/parent.env while it
-// exists, moved over it on go (removing it when empty: nothing to copy
-// any more), removed otherwise, with the inherit file it goes with. Its
-// name starts like it (SyncInheritPrefix), so the same leftovers' sweep
-// takes it.
-func ParentPendingOf(inheritPending string) string {
-	return strings.TrimSuffix(inheritPending, ".env") + "." + ParentEnvFile
-}
-
 // SyncInheritPrefix starts every sync's SyncInheritPending.
 const SyncInheritPrefix = ".devopsy-sync.inherit."
 
@@ -674,7 +663,7 @@ const (
 	// SyncFromTargetEnv is the parent's address.
 	SyncFromTargetEnv = "DEVOPSY_SYNC_FROM_TARGET"
 	// SyncSameServerEnv is set on the child's side when the parent is on
-	// its server (SyncOptions.SameServerFrom), for SyncedFile.
+	// its server (SyncOptions.SameServer), for SyncedFile.
 	SyncSameServerEnv = "DEVOPSY_INTERNAL_SYNC_SAME_SERVER"
 	// DataVolumesEnv and DataCustomEnv name a side's services copied as
 	// devopsy.data.copy=volumes and custom (depends_on order), and
@@ -711,20 +700,9 @@ type SyncOptions struct {
 	// --reset, with its --from), which a refusal of the child's images
 	// against the parent's data names with --accept-image (img's --again).
 	Again string
-	// SameServerFrom is the parent's directory under the release root
-	// when it is on the child's server, whose instance and project .env
-	// are the child's already: the child copies the parent's own
-	// ParentEnvFile (what it reads from its own parent's server, down a
-	// chain), or none, into the pending copy, under its lock, before its
-	// checks (sameServerCopy).
-	SameServerFrom string
-	// SameServerHeader is the child's copy's first line then
-	// (ParentEnvHeader: its parent, or a --from), and SameServerKeep
-	// keeps it alone when the parent has no copy (a --from's, followed
-	// later).
-	SameServerHeader string
-	SameServerKeep   bool
-	// NoInherit: the parent's inherit: names nothing, so the child's
+	// SameServer: the parent is on the child's server (SyncSameServerEnv).
+	SameServer bool
+	// NoInherit: the child inherits nothing from this sync, so its
 	// inherit.env empties on go, as a sync writing keys replaces it.
 	NoInherit bool
 	// Key is the sync key's public blob, across servers (NewSyncKey): the
@@ -829,18 +807,16 @@ const InheritedKeys = `{ sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' "$base/s
 
 // sameServerCopy is the child's side of what a sync carries of its
 // parent's variables, right after its lock: an empty pending inherit
-// file when the parent inherits nothing, and, from a parent on the same
-// server, its ParentEnvFile into the pending copy (empty when it has
-// none: the child's goes on go).
+// file when the child inherits nothing, and, from a parent on the same
+// server, SyncSameServerEnv.
 func (o *SyncOptions) sameServerCopy() string {
 	s := ""
 	if o.NoInherit {
 		s += `(umask 077; : > "$base"/` + Quote(SyncInheritPending(o.ID)) + `)
 `
 	}
-	if o.SameServerFrom != "" {
+	if o.SameServer {
 		s += "export " + SyncSameServerEnv + "=1\n"
-		s += sameServerParentEnv(o.SameServerFrom, o.SameServerHeader, o.SameServerKeep, `"$base"/`+Quote(ParentPendingOf(SyncInheritPending(o.ID))))
 	}
 	return s
 }
@@ -1030,20 +1006,13 @@ func KindsFix() report.Remedy {
 func syncFinish(projectName string) string {
 	pending := `"$` + InheritPendingEnv + `"`
 	shared := `"$base/shared/` + InheritFile + `"`
-	parentPending := `"${` + InheritPendingEnv + `%.env}.` + ParentEnvFile + `"`
-	parentShared := `"$base/shared/` + ParentEnvFile + `"`
 	return `sync_finish() {
   if [ "$1" = go ]; then
     if [ -f ` + pending + ` ]; then
       mv -Tf ` + pending + ` ` + shared + ` || return 1
     fi
-    if [ -s ` + parentPending + ` ]; then
-      mv -Tf ` + parentPending + ` ` + parentShared + ` || return 1
-    elif [ -f ` + parentPending + ` ]; then
-      rm -f ` + parentPending + ` ` + parentShared + `
-    fi
   else
-    rm -f ` + pending + ` ` + parentPending + `
+    rm -f ` + pending + `
   fi
   ` + devopsyCall(projectName, []string{"--sync-services", "finish"}, false) + ` "$1"
 }
@@ -1488,10 +1457,8 @@ const SyncStateFile = ".devopsy-sync.services"
 // (SyncIncompleteFile; "incomplete" alone for a sync's files no holder
 // settled), "importing" while an import runs, DataCopyFeature when the
 // server's devopsy has it (a release that does not sync refuses before
-// uploading, and one that syncs on a server without it), and
-// "parentenv", a tab and its copy's header, when the environment has a
-// copy of its parent's server's levels (ParentEnvFile). extra are needs to check besides
-// the script's own (the push's, for a parent).
+// uploading, and one that syncs on a server without it). extra are needs
+// to check besides the script's own (the push's, for a parent).
 func CurrentExistsScript(t *Target, extra []string) string {
 	needs := ""
 	if len(extra) > 0 {
@@ -1505,7 +1472,6 @@ if ` + ImportRunning + `; then echo importing; fi
 case "$server_features" in *" ` + DataCopyFeature + ` "*) echo ` + DataCopyFeature + ` ;; esac
 if id -nG | tr ' ' '\n' | grep -qx ` + DoorGroup + `; then echo projectuser; fi
 [ -z "$(` + hostKeys + `)" ] || echo hostkeys
-[ ! -f "$base/shared/` + ParentEnvFile + `" ] || printf 'parentenv\t%s\n' "$(head -n 1 "$base/shared/` + ParentEnvFile + `")"
 `
 }
 
@@ -1638,10 +1604,6 @@ type Current struct {
 	// Wiping: a reset was cut in its wipe (SyncWipingFile).
 	Wiping bool
 	Mark   *Incomplete
-	// ParentEnv is the first line of its ParentEnvFile, "" without one:
-	// what a refresh of the copy follows (refreshParentEnv), read here so
-	// a child's release needs no session of its own for it.
-	ParentEnv string
 	// Inherited are the keys of its shared/inherit.env its own shared/.env does not set
 	// (InheritedKeys): what a sync from another environment than its parent may drop.
 	Inherited []string
@@ -1669,8 +1631,6 @@ func ParseCurrent(out string) Current {
 			c.Inherited = strings.Fields(value)
 		case DataCopyFeature:
 			c.DataLabels = true
-		case "parentenv":
-			c.ParentEnv = value
 		case "projectuser":
 			c.ProjectUser = true
 		case "hostkeys":

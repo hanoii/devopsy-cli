@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -34,18 +33,13 @@ func reloadWords(t *remote.Target) liveWords {
 // runReload implements devopsy @<target> --reload: ReloadScript's one
 // session, an activation's (liveSession), its log appended to the current
 // release's.
-func runReload(t *remote.Target, projectDir string, projectEnv func(string) (string, bool), projectName string, args []string) int {
+func runReload(t *remote.Target, projectName string, args []string) int {
 	if len(args) > 0 {
 		return usage(t, cli.UsageError{Flag: "--reload", Word: args[0]})
 	}
 	rlog := newReleaseLog("reload", t)
 	log := report.Default().Tee(rlog.Line)
 	log.Info(fmt.Sprintf("reloading @%s (%s:%s)", targetRef(t), t.Host, t.Path))
-	// A child's copy of its parent's server's levels, again: what the
-	// reload reads with the rest.
-	if t.Parent != "" {
-		refreshParentEnv(context.Background(), t, projectDir, projectEnv, nil, log)
-	}
 	code := liveSession(t, remote.ReloadScript(t, projectName), rlog, log, reloadWords(t))
 	rlog.save(t, "reload", code, "", reloadingIn, true)
 	return code

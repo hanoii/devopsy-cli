@@ -319,11 +319,9 @@ for f in "$base"/shared/* "$base"/shared/.[!.]*; do
   ln -s "` + toBase + `shared/${f##*/}" "$code/.devopsy/${f##*/}"
 done
 `
-	// inherit.env (a child's, from its parent's inherit:) and parent.env
-	// (its copy of its parent's server's levels) likewise: --inherit, a
-	// reload and a release write them into a running release.
+	// inherit.env (a child's, from its parent's inherit:) likewise: --inherit
+	// and a sync write it into a running release.
 	s += `ln -sfn "` + toBase + `shared/` + InheritFile + `" "$code/.devopsy/` + InheritFile + `"
-ln -sfn "` + toBase + `shared/` + ParentEnvFile + `" "$code/.devopsy/` + ParentEnvFile + `"
 `
 	// The project's and the instance's .env, shared by their environments:
 	// linked even when missing, so one created later applies too. Each
@@ -760,7 +758,7 @@ func (a *activation) runStretch() string {
 ` + syncBlock(a.project, "the release does not go live", true) + `cd "$base"
 [ "$status" = 0 ] || failed="the sync"
 else
-  [ -z "${` + InheritPendingEnv + `:-}" ] || rm -f "$` + InheritPendingEnv + `" "${` + InheritPendingEnv + `%.env}.` + ParentEnvFile + `"
+  [ -z "${` + InheritPendingEnv + `:-}" ] || rm -f "$` + InheritPendingEnv + `"
 fi
 `
 	}

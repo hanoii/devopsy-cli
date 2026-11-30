@@ -1,7 +1,6 @@
 package main
 
 import (
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -142,10 +141,6 @@ func TestVarsSources(t *testing.T) {
 	}
 	if got := readString(filepath.Join(s.root, "shop", "qa", "shared", "inherit.env")); got != "GREETING='hello-prod'\n" {
 		t.Errorf("qa inherited %q", got)
-	}
-	// On one server, nothing is copied: the levels are the same files.
-	if _, err := os.Stat(filepath.Join(s.root, "shop", "qa", "shared", "parent.env")); err == nil {
-		t.Error("a parent.env on the parent's own server")
 	}
 
 	// Before a first release, its files: the project's here.

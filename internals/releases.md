@@ -53,7 +53,7 @@ A release uploads the project as a new directory, then one activation session sw
 1. The release lock (Locks), the watcher (internals/sessions.md), `img recover` of a release left fetching.
 2. A rollback's target is the newest live release older than current (`img rollback-target`); `partialGuard` refuses a rollback, and a release that does not sync, on a partial copy (internals/syncs.md).
 3. The pending lock (fd 7), then remote before steps in `current`.
-4. Links into the release (`shared/*`, `inherit.env`, `parent.env`, `project.env`, `instance.env`), made even when the target is missing, so one created later applies, and relative like `current`: an absolute link breaks every release when the release root moves.
+4. Links into the release (`shared/*`, `inherit.env`, `project.env`, `instance.env`), made even when the target is missing, so one created later applies, and relative like `current`: an absolute link breaks every release when the release root moves.
 5. Releases only: `--prepare-release` when the compose files use role or import labels (`PrepareScript`, internals/roles.md).
 6. `prepare` steps, then `--missing-vars` (`cli.MissingVars`: the files as the server's compose reads them, `config -q`, and when they do not read, the required variables `config --variables` lists that are unset or empty, with compose's words), then, releases only, `--check-names` and `--check-mounts` (below), a rollback's and a restore's `--check-mounts restored` and the restore's `check-tars`, then `--check-start` (below).
 7. The images (`fetch_release`, internals/images.md), ending in `--check-start images` (below); `ServerLogFile` is created here: a full disk fails the release before it goes live.
@@ -89,14 +89,14 @@ A release uploads the project as a new directory, then one activation session sw
 - Failed and rolled-back releases go once older than the oldest kept; one that fails before going live stays, a first one included, until `--destroy` or `--releases remove failed`.
 - A pending release shows IN PROGRESS only while its activation holds fd 7 on `PendingFile` (`--releases` checks with `flock -n -s`, never waiting), else INCOMPLETE, which `remove failed` takes only when older than current: a newer one may be between its upload and its activation.
 - `devopsy-target.env` is written into each release (the environment's `env`, `COMPOSE_PROJECT_NAME` overriding compose's `name:`, `DEVOPSY_PROJECT`, `DEVOPSY_INSTANCE`, `DEVOPSY_ENVIRONMENT`, `DEVOPSY_TARGET`, `DEVOPSY_RELEASE_COMMIT`, a child's `DEVOPSY_PARENT` and `DEVOPSY_PARENT_TARGET`): it applies however devopsy runs on the server, and a rollback restores it.
-- Precedence on the server: the caller, `shared/.env`, `inherit.env`, `instance.env`, `project.env`, `parent.env`, `devopsy-target.env`.
+- Precedence on the server: the caller, `shared/.env`, `inherit.env`, `instance.env`, `project.env`, `devopsy-target.env`.
 - A target's `COMPOSE_PROJECT_NAME` is always its compose name (`projectName` in `runRemote`); what else goes from the operator is only what `--vars set KEY` reads on purpose, display settings (`DEVOPSY_INTERNAL_*`, `DEVOPSY_VERBOSE`) and who released (`USER`, CI's actor) in the record.
 
 ## Variables on the server
 
 - Values reach the server's files over SSH's stdin, never as arguments: `--vars`, `--vars-instance` and `--vars-project` edit one file each, in place, an environment's under its release lock, since a deploy's steps write secrets into them too, an instance's or a project's under that level's own lock.
 - On the server, what the operator sends stays in a shell variable until it reaches its file (`gated_read`), never a spool beside it: `activation.links` links every file in `shared/`, and a cut session would leave one.
-- devopsy's own temporaries in `shared/` (`sharedTemporaries`: `.env.tmp`, `inherit.env.tmp`, `parent.env.tmp`) are removed by a release's prelude and never linked; any other `.tmp` there is the project's, kept and linked.
+- devopsy's own temporaries in `shared/` (`sharedTemporaries`: `.env.tmp`, `inherit.env.tmp`) are removed by a release's prelude and never linked; any other `.tmp` there is the project's, kept and linked.
 - A key's lines are all of its value, quoted over several lines, and `KEY: value`, which compose's parser reads as `KEY=value`.
 - The edited file goes into place in one rename beside what a link points to, keeping the file's mode, whoever owned the file: a command reading a file while it is written gets it empty or cut.
 - Inherited values are written under `umask 077`.

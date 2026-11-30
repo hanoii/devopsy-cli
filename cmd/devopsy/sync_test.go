@@ -1365,8 +1365,7 @@ func TestSyncInherit(t *testing.T) {
 		t.Errorf("not inherited before the holder:\n%s", out)
 	}
 	// One write takes the child's lock before the holder does: the
-	// inherited variables and, from another server, the copy of its
-	// instance and project levels (shared/parent.env), together.
+	// inherited variables.
 	if docker, _ := s.logs(); strings.Count(docker, "flock -n 9\n") != 2 {
 		t.Errorf("the child's lock during a re-sync:\n%s", docker)
 	}

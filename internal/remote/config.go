@@ -1954,8 +1954,8 @@ func resolveTarget(project *Project, envs map[string]*Target, a address, addr st
 	}
 	// Strict only: help resolves leniently, and never refuses for ssh's
 	// settings. A parent's refusal goes into its child's ParentErr, so
-	// whatever reaches the parent (a sync, --inherit, the parent.env
-	// refresh) is refused, and nothing else is.
+	// whatever reaches the parent (a sync, --inherit) is refused, and
+	// nothing else is.
 	if strict {
 		if err := PortError(t.Host); err != nil {
 			return nil, err

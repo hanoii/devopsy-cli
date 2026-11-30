@@ -237,8 +237,7 @@ func allScripts() map[string]string {
 		"vars":            VarsReadScript(&Target{Path: "app/a/prod", Levels: []Level{{Name: "project", Dir: "app"}, {Name: "instance", Dir: "app/a"}}}, nil),
 		"vars set":        VarsSetScript(tg, nil, []string{"A", "B"}),
 		"vars unset":      VarsUnsetScript(tg, &Level{Name: "project", Dir: "app"}, []string{"A"}),
-		"parent read":     ParentReadScript(&Target{Path: "app/a/prod", Levels: []Level{{Name: "project", Dir: "app"}, {Name: "instance", Dir: "app/a"}}}, true),
-		"parent copy":     ParentEnvCopyScript(tg, "app/a/prod", ParentEnvHeader("vm1:a/prod", true), true),
+		"parent read":     ParentReadScript(&Target{Path: "app/a/prod", Levels: []Level{{Name: "project", Dir: "app"}, {Name: "instance", Dir: "app/a"}}}),
 		"inherit write":   InheritWriteScript(tg, []string{"A", "B"}, ""),
 		"inherit pending": InheritWriteScript(tg, []string{"A", "B"}, "1.2"),
 		"keys read":       KeysReadScript("", ""),
@@ -2742,7 +2741,7 @@ func TestScriptsLockAndLinks(t *testing.T) {
 		t.Errorf("hint without the alias:\n%s", s)
 	}
 	// A release is pending until its switch, and cut uploads go.
-	if s := UploadScript(tg, false); !strings.Contains(s, `: >"$rel.tmp/`+PendingFile+`"`) || !strings.Contains(s, `rm -rf "$base"/releases/*.tmp`) || !strings.Contains(s, `for st in .env.tmp inherit.env.tmp parent.env.tmp; do rm -f "$base/shared/$st"; done`) {
+	if s := UploadScript(tg, false); !strings.Contains(s, `: >"$rel.tmp/`+PendingFile+`"`) || !strings.Contains(s, `rm -rf "$base"/releases/*.tmp`) || !strings.Contains(s, `for st in .env.tmp inherit.env.tmp; do rm -f "$base/shared/$st"; done`) {
 		t.Errorf("upload without its pending marker or the stale uploads' cleanup:\n%s", s)
 	}
 	act := ActivateScript(tg, "1", false, "app-prod", Phases{Run: []string{"deploy"}}, &SyncOptions{From: "devopsy@one:prod"})

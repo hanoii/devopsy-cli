@@ -47,9 +47,7 @@ type syncJob struct {
 	id string
 	// reset wipes the child at the copy's first write (--reset).
 	reset bool
-	// from: the parent is a --from's address, fromAddr as typed, which
-	// the child's copy of its server's levels names as such
-	// (remote.ParentEnvHeader), resolved anew by later refreshes.
+	// from: the parent is a --from's address, fromAddr as typed.
 	from     bool
 	fromAddr string
 	// inherited are the keys the child inherits now that its own shared/.env does not set
@@ -77,15 +75,12 @@ type syncJob struct {
 	parentProjectUser bool
 }
 
-// sameServer sets what a child's side copies of a parent on its own
-// server (remote.SyncOptions.SameServerFrom): its directory, the child's
-// copy's header naming the sync's source, kept alone for a --from; across
+// sameServer sets what a child's side needs of where its parent is: on
+// its own server, that it is (remote.SyncOptions.SameServer); across
 // servers the sync key's public half; and the parent's kind either way.
 func (job *syncJob) sameServer(o *remote.SyncOptions) *remote.SyncOptions {
 	if job.sameHost {
-		o.SameServerFrom = job.parent.Path
-		o.SameServerHeader = remote.ParentEnvHeader(job.sourceRef(), job.from)
-		o.SameServerKeep = job.from
+		o.SameServer = true
 	} else {
 		o.Key = job.pub
 	}
@@ -177,7 +172,7 @@ func (job *syncJob) inheritLost() error {
 // nearestValue is key k's value in a source's levels (readParent's), nearest first, as the
 // child's inherit.env takes it.
 func nearestValue(levels map[string]map[string]string, k string) (string, bool) {
-	for _, l := range []string{"shared", "inherit", "instance", "project", "parent"} {
+	for _, l := range []string{"shared", "inherit", "instance", "project"} {
 		if v, ok := levels[l][k]; ok {
 			return v, true
 		}
@@ -193,21 +188,12 @@ func (job *syncJob) checkInherited() error {
 	if job.inheritFrom() == nil || len(job.inherited) == 0 {
 		return nil
 	}
-	read, err := readParent(context.Background(), job.parent, true)
+	read, err := readParent(context.Background(), job.parent)
 	if err != nil {
 		return err
 	}
 	job.read = &read
 	return job.inheritLost()
-}
-
-// sourceRef is what the child's copy names as its source: a --from's
-// address as typed, else the parent's.
-func (job *syncJob) sourceRef() string {
-	if job.from {
-		return job.fromAddr
-	}
-	return job.parent.Address
 }
 
 // staleInherit is the age past which another sync's pending inherited
@@ -823,7 +809,7 @@ func runSync(t *remote.Target, projectDir string, projectEnv func(string) (strin
 	log.Info(fmt.Sprintf("%s @%s into @%s (%s:%s)", verb, targetRef(p), targetRef(t), t.Host, t.Path))
 	// The parent's variables first, into the child's pending file: the
 	// holder reads its labels from them; on go they move into place.
-	if err := inheritVars(context.Background(), job, rlog, true, true); err != nil {
+	if err := inheritVars(context.Background(), job, rlog, true); err != nil {
 		log.Fail(fmt.Errorf("inherit: %w: nothing synced", err))
 		return 1
 	}

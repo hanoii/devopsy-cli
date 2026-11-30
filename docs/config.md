@@ -153,9 +153,7 @@ first:
 2. a child's `shared/inherit.env`, what its parent's `inherit:` gave it;
 3. the instance's `.env` (`<project>/<instance>/.env`);
 4. the project's `.env` (`<project>/.env`);
-5. a child's `shared/parent.env`, its copy of its parent's server's
-   instance and project `.env`, when the parent is on another server;
-6. the release's `devopsy-target.env`, written from the config, with
+5. the release's `devopsy-target.env`, written from the config, with
    `COMPOSE_PROJECT_NAME`, `DEVOPSY_PROJECT`, `DEVOPSY_INSTANCE`,
    `DEVOPSY_ENVIRONMENT`, `DEVOPSY_TARGET` and `DEVOPSY_RELEASE_COMMIT`
    (and a child's `DEVOPSY_PARENT` and `DEVOPSY_PARENT_TARGET`).

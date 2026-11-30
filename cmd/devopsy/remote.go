@@ -270,13 +270,13 @@ func runRemote(cwd string, args []string, verbose int) int {
 		return runSnapshots(t, projectName, args[1:])
 
 	case "--reload":
-		return runReload(t, projectDir, projectEnv, projectName, args[1:])
+		return runReload(t, projectName, args[1:])
 
 	case "--sync", "--reset":
 		return runSync(t, projectDir, projectEnv, projectName, args[0] == "--reset", args[1:])
 
 	case "--inherit":
-		return runInherit(t, projectDir, projectEnv, projectName, args[1:])
+		return runInherit(t, projectName, args[1:])
 
 	case cli.ExportFlag:
 		return runRemoteExport(t, projectName, args[1:])
@@ -558,9 +558,6 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	// checked before anything changes, so a release never goes live on
 	// empty data after a late failure.
 	var job *syncJob
-	// The first line of the child's copy of its parent's server's
-	// levels, read in this check, for its refresh below.
-	var parentEnv *string
 	if t.Parent != "" {
 		var out bytes.Buffer
 		code, err := remote.Call{Target: t, Script: remote.CurrentExistsScript(t, nil), Stdin: bytes.NewReader(nil), Stdout: &out, AlsoNeeds: early}.Run(context.Background())
@@ -571,7 +568,6 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 			return code
 		}
 		cur := remote.ParseCurrent(out.String())
-		parentEnv = &cur.ParentEnv
 		current := cur.Current
 		first := !current
 		syncs := !noSync && (syncFlag || first)
@@ -652,15 +648,11 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	// What a sync inherits, after the local before steps and before
 	// the upload: a first release's into shared/inherit.env, so the
 	// variables check finds it; a later one's into the pending file
-	// the sync reads, moved into place once the copy is in; and its
-	// copy of the parent's server's levels. A child's release that
-	// does not sync copies those again, from where its last sync did.
+	// the sync reads, moved into place once the copy is in.
 	if job != nil {
-		if err := inheritVars(context.Background(), job, rlog, !job.first, true); err != nil {
+		if err := inheritVars(context.Background(), job, rlog, !job.first); err != nil {
 			return stop(fmt.Errorf("inherit: %w: nothing released", err))
 		}
-	} else if t.Parent != "" {
-		refreshParentEnv(context.Background(), t, projectDir, projectEnv, parentEnv, log)
 	}
 	src := record.Mode
 	if record.Commit != "" {
