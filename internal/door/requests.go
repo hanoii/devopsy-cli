@@ -325,7 +325,7 @@ func Decide(argv []string, p Policy, d Daemon, h Host, known Known) (*Action, er
 }
 
 func noDocker(argv []string) error {
-	return refuse("a project user has no docker: docker %s: an admin may grant more", strings.Join(argv, " "))
+	return refuse("docker %s: a project user's docker takes docker compose, for its own project, and only what devopsy itself calls of the rest", strings.Join(argv, " "))
 }
 
 func decidePS(args []string, p Policy, d Daemon) (*Action, error) {

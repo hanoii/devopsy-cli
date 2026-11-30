@@ -595,8 +595,13 @@ project, devopsy refuses before the upload. A sync goes between
 two project users or two deploy users, never one of each, so a child on
 another server needs its project user there too ([Syncs](syncs.md#how-the-data-travels)).
 
-On the server, the project user's `docker compose` and `docker` work
-for what is its own: its containers, images, volumes and networks.
+On the server, the project user's `docker compose` works for what is
+its own: its containers, images, volumes and networks, from a release's
+`code/` (where its compose file is) or through `devopsy @<target>` from a
+checkout. Its plain `docker` takes only the calls devopsy itself makes,
+each on the project's own: `docker images`, `docker exec` or `docker
+logs` are refused, where `docker compose images`, `exec` and `logs` work
+on its own services.
 
 In a release, devopsy sets `DEVOPSY_PROJECT_ID` to the project's id
 ([Setting up a server](#setting-up-a-server)), over any value of the
