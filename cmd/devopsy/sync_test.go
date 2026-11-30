@@ -5595,6 +5595,7 @@ func TestSyncCloneSaysTheDoorsLines(t *testing.T) {
 // A parent released while a sync waited for it (its data's history moved between the sync's
 // preflight and its push) refuses the push before anything is written, and the sync ends on
 // that one error, with the sync again as its fix: nothing copied, the child back as it was.
+// The push script's own refusals alike.
 func TestSyncParentReleasedMeanwhile(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
@@ -5608,6 +5609,13 @@ func TestSyncParentReleasedMeanwhile(t *testing.T) {
 	if code != 1 || strings.Count(out, "devopsy: error: ") != 1 || !strings.Contains(out, "devopsy: error: @devopsy@one:prod's data changed while this sync waited (a release of it, a restore or an import): nothing copied\n") ||
 		!strings.Contains(out, "devopsy: | sync again:\ndevopsy: | $ devopsy @dev --sync --yes\n") || fileExists(filepath.Join(s.root, "shop", "dev", remote.SyncIncompleteFile)) {
 		t.Errorf("a sync whose parent was released meanwhile (%d):\n%s", code, out)
+	}
+	// The push's own refusals before anything is written (here a mark the parent got
+	// meanwhile) end it on their one error too.
+	mark := "printf '%s\\t%s\\tcopy\\t%s\\n' '2026-10-25 00:00:00' x 'the copy was cut' > " + filepath.Join(s.root, "shop", "prod", remote.SyncIncompleteFile)
+	out, code = s.run([]string{"FAKE_BEFORE_PUSH=" + mark}, "@dev", "--sync", "--yes")
+	if code != 1 || strings.Count(out, "devopsy: error: ") != 1 || !strings.Contains(out, "nothing synced from it") || fileExists(filepath.Join(s.root, "shop", "dev", remote.SyncIncompleteFile)) {
+		t.Errorf("a sync whose parent was marked meanwhile (%d):\n%s", code, out)
 	}
 }
 

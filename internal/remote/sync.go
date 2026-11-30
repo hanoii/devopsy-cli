@@ -1211,10 +1211,12 @@ func PushScript(p *Target, projectName string, env map[string]string) string {
 	if to, ok := env[SyncToPathEnv]; ok {
 		own = syncToOwn(to)
 	}
-	return "set -eu\n" + basePrelude(p) + clear + `[ -d "$base/current/.devopsy" ] || { devopsy --say error "the parent $base has no current release"; exit 1; }
-` + syncSourceLock() + markRefusal(p, "nothing synced from it", syncFixes(p), "exit 1") + `if [ -e "$base/` + SyncStartedFile + `" ] || [ -e "$base/` + SyncTakenFile + `" ]; then
+	// Its refusals before anything is written say why and exit PushRefusedExit, as pushChecks'.
+	refused := fmt.Sprint("exit ", PushRefusedExit)
+	return "set -eu\n" + basePrelude(p) + clear + `[ -d "$base/current/.devopsy" ] || { devopsy --say error "the parent $base has no current release"; ` + refused + `; }
+` + syncSourceLock() + markRefusal(p, "nothing synced from it", syncFixes(p), refused) + `if [ -e "$base/` + SyncStartedFile + `" ] || [ -e "$base/` + SyncTakenFile + `" ]; then
   devopsy --say error "the parent $base holds data from a sync that did not complete" ` + sayRemedies(report.Fix("sync it first:", "devopsy @"+HintAddress(p)+" --sync")) + `
-  exit 1
+  ` + refused + `
 fi
 cd "$base/current"
 export` + exports + "\n" + own + devopsyCall(projectName, push, true) + "\n"
