@@ -1,0 +1,210 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/hanoii/devopsy-cli/internal/remote"
+	"github.com/hanoii/devopsy-cli/internal/testfile"
+	"github.com/hanoii/devopsy-cli/internal/uids"
+)
+
+// syncSetup is a project with prod and its child dev on a fake server
+// (this machine, root under tmp), and a run function.
+type syncSetup struct {
+	t                *testing.T
+	root, project    string
+	dot, sshLog, log string
+	env              []string
+}
+
+// syncBinOnce is the sync setup's fakes (ssh, docker, flock, id, mv),
+// written once and hard-linked into each setup's bin: macOS checks every
+// new executable on its first run, a link to one it ran is none, and
+// every setup's were new. As fakeBin, read-only, so a test writing into
+// one in place, which would change every setup's, fails at once.
+var syncBinOnce = sync.OnceValues(func() (string, error) {
+	bin, err := os.MkdirTemp(filepath.Dir(binary), "syncbin")
+	if err != nil {
+		return "", err
+	}
+	for name, script := range map[string]string{
+		"fakessh": syncFakeSSH,
+		"docker":  syncFakeDocker,
+		// flock logs, and locks nothing unless FAKE_REAL_FLOCK names the
+		// real one (Linux: a test of what a held lock shows).
+		"flock": "#!/bin/sh\necho \"flock $*\" >> \"$DOCKER_LOG\"\n[ -z \"${FAKE_REAL_FLOCK:-}\" ] || exec \"$FAKE_REAL_FLOCK\" \"$@\"\nexit 0\n",
+		// id says the session's user is a project user on FAKE_PROJECT_HOST
+		// (one or two, from fakessh).
+		"id": "#!/bin/sh\nif [ \"$*\" = -nG ] && [ -n \"${FAKE_HOST:-}\" ] && [ \"$FAKE_HOST\" = \"${FAKE_PROJECT_HOST:-}\" ]; then echo 'devopsy devopsy-projects'; exit 0; fi\nexec /usr/bin/id \"$@\"\n",
+		"mv": "#!/bin/sh\nif [ \"$1\" = -Tf ]; then rm -f \"$3\"; exec /bin/mv \"$2\" \"$3\"; fi\nexec /bin/mv \"$@\"\n",
+		// unzstd prints a snapshot's tar file plain, what the util image's zstd -dc does (the
+		// test binary's unzstdHelper).
+		"unzstd": "#!/bin/sh\nDEVOPSY_TEST_UNZSTD=1 exec " + remote.Quote(os.Args[0]) + " \"$1\"\n",
+	} {
+		if err := testfile.Write(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
+			return "", err
+		}
+	}
+	return bin, readOnly(bin)
+})
+
+func newSyncSetup(t *testing.T) *syncSetup {
+	tmp, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The shared fakes, linked (syncBinOnce): a test replaces one by
+	// removing its link first.
+	bin := filepath.Join(tmp, "bin")
+	if err := os.Mkdir(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	shared, err := syncBinOnce()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"fakessh", "docker", "flock", "id", "mv", "unzstd"} {
+		if err := os.Link(filepath.Join(shared, name), filepath.Join(bin, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(binary, filepath.Join(bin, "devopsy")); err != nil {
+		t.Fatal(err)
+	}
+	// The server's sshd host keys, which a holder sends the push.
+	write(t, filepath.Join(tmp, "hostkeys", "ssh_host_ed25519_key.pub"), "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEuaxIKUCdcH/5b0njntAmDSby4e2SdCbfB+x/kDNl8g root@two\n", 0o644)
+	s := &syncSetup{t: t, root: filepath.Join(tmp, "srv"), project: filepath.Join(tmp, "app"), sshLog: filepath.Join(tmp, "ssh.log"), log: filepath.Join(tmp, "docker.log")}
+	// Last among its cleanups but the directory's, so whatever a test does,
+	// no detached tar writes under it as it goes.
+	t.Cleanup(s.waitReleaseTars)
+	home := filepath.Join(tmp, "home")
+	write(t, filepath.Join(home, "config.yaml"), "releases:\n  root: "+s.root+"\n", 0o644)
+	// The release root is there, as --server-setup leaves it: an upload refuses one missing.
+	if err := os.Mkdir(s.root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s.dot = filepath.Join(s.project, ".devopsy")
+	write(t, filepath.Join(s.dot, "compose.yaml"), "services:\n  app:\n    image: x\n  db:\n    image: y\n", 0o644)
+	write(t, filepath.Join(s.dot, "config.yaml"), "project: shop\ndefaults:\n  mode: image\n  release: deploy\nenvironments:\n  prod: {}\n  dev: {parent: prod}\n  solo: {}\n  nosnap: {snapshots: {manual: false}}\n  snap1: {snapshots: {manual: {keep: 1}}}\n  slow: {release: {prepare: [slow], run: deploy}}\n  bare: {parent: prod, release: {before: [local: deploy]}}\n", 0o644)
+	write(t, filepath.Join(s.dot, ".env"), "DEVOPSY_SERVER=devopsy@one\n", 0o644)
+	write(t, filepath.Join(s.dot, "commands", "deploy"), "#!/bin/sh\necho \"deploy in $COMPOSE_PROJECT_NAME parent=${DEVOPSY_PARENT:-} ${DEVOPSY_PARENT_TARGET:-}\"\n"+
+		// FAKE_FAIL_ONCE: the run step fails once (the file made), so a
+		// FAKE_KILL_RUN beside it kills the restart that follows.
+		"if [ -n \"${FAKE_FAIL_ONCE:-}\" ] && [ ! -e \"$FAKE_FAIL_ONCE\" ]; then : >\"$FAKE_FAIL_ONCE\"; exit 3; fi\n"+
+		// FAKE_KILL_RUN: the activation's shell killed outright (SIGKILL,
+		// the OOM killer) during its run step, once (the file made), on
+		// Linux (/proc): the topmost ancestor running the script itself
+		// (its first line its needs; its subshells have the same command
+		// line, and above it is ssh's sh -c of it, a connection).
+		"if [ -n \"${FAKE_KILL_RUN:-}\" ] && [ ! -e \"$FAKE_KILL_RUN\" ]; then : >\"$FAKE_KILL_RUN\"; p=$PPID; k=; while [ \"$p\" -gt 1 ]; do [ \"$(tr '\\0' '\\n' </proc/$p/cmdline | sed -n 3p | cut -c1-14)\" != devopsy_needs= ] || k=$p; p=$(cut -d' ' -f4 /proc/$p/stat); done; [ -z \"$k\" ] || kill -KILL $k; exit 0; fi\n"+
+		"if [ -n \"${FAKE_SLOW_RUN:-}\" ]; then touch \"$FAKE_SLOW_RUN\"; sleep 3; echo \"deployed slowly\"; fi\n[ -z \"${FAKE_FAIL_DEPLOY:-}\" ] || exit 3\n", 0o755)
+	write(t, filepath.Join(s.dot, "commands", "slow"), "#!/bin/sh\n## Description: a slow prepare step\nif [ -n \"${FAKE_SLOW_PREPARE:-}\" ]; then touch \"$FAKE_SLOW_PREPARE\"; exec sleep 20; fi\n", 0o755)
+	write(t, filepath.Join(s.dot, "commands", "show"), "#!/bin/sh\necho \"show project=$COMPOSE_PROJECT_NAME pw=${DB_PASSWORD:-}\"\ncat\n", 0o755)
+	s.env = []string{"DEVOPSY_SSH_COMMAND=" + filepath.Join(bin, "fakessh"), "PATH=" + bin + ":/usr/bin:/bin", "HOME=" + tmp, "DEVOPSY_HOME=" + home,
+		"SSH_LOG=" + s.sshLog, "DOCKER_LOG=" + s.log, remote.HostKeysDirEnv + "=" + filepath.Join(tmp, "hostkeys"),
+		// The disk the tests run on may be nearly full: --status judges
+		// none, else it would exit 3 there.
+		diskWarnEnv + "=off"}
+	return s
+}
+
+// mapOf is the rsync map (uids.Map.RsyncArgs) shop's environment env takes copied data
+// with on a server: its plain uids, which a test's claims give it.
+func mapOf(env string) string { return strings.Join(uidsOf(env).RsyncArgs(), " ") }
+
+// uidsOf is the uid map of shop's environment env on a server, its plain uids.
+func uidsOf(env string) uids.Map {
+	o, _ := uids.EnvOwner("shop", "", env)
+	return uids.Map{Env: o.Plain(), Project: o.ProjectOf().Plain()}
+}
+
+// localMap is the uids an import into shop's local project maps an entry's owners to, as
+// an extraction's arguments: its plain hashes, none on macOS (extractEntry).
+var localMap = func() string {
+	if runtime.GOOS == "darwin" {
+		return "- -"
+	}
+	return fmt.Sprintf("%d %d", uids.HashIn(uids.EnvDomain, "env:shop"), uids.HashIn(uids.ProjectDomain, "project:shop"))
+}()
+
+// fake replaces the setup's fake name with script (replaceFake).
+func (s *syncSetup) fake(name, script string) {
+	s.t.Helper()
+	replaceFake(s.t, filepath.Join(filepath.Dir(s.root), "bin", name), script)
+}
+
+// replaceFake writes the fake at path anew: what was there goes first, a
+// sync setup's link to its shared one (syncBinOnce) included, which a
+// write in place would change for every setup.
+func replaceFake(t *testing.T, path, script string) {
+	t.Helper()
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	write(t, path, script, 0o755)
+}
+
+func (s *syncSetup) run(extra []string, args ...string) (string, int) {
+	s.t.Helper()
+	cmd := exec.Command(binary, args...)
+	cmd.Dir = s.project
+	cmd.Env = append(append([]string{}, s.env...), extra...)
+	cmd.Stdin = strings.NewReader("")
+	out, _ := cmd.CombinedOutput()
+	return string(out), cmd.ProcessState.ExitCode()
+}
+
+// logs returns and empties the docker and ssh logs.
+func (s *syncSetup) logs() (docker, ssh string) {
+	d, _ := os.ReadFile(s.log)
+	h, _ := os.ReadFile(s.sshLog)
+	os.Remove(s.log)
+	os.Remove(s.sshLog)
+	return string(d), string(h)
+}
+
+// labels sets FAKE_APP and FAKE_DB (vars, lines of sh) for both sides,
+// through the fake docker's files: the child's devopsy on the same server
+// gets a clean environment. Empty removes them.
+func (s *syncSetup) labels(vars string) {
+	s.t.Helper()
+	for _, p := range []string{"shop-dev", "shop-prod"} {
+		if vars == "" {
+			os.Remove(s.log + "." + p)
+			continue
+		}
+		write(s.t, s.log+"."+p, vars+"\n", 0o644)
+	}
+}
+
+// current is the release env's current points at: releases/<id>.
+func (s *syncSetup) current(env string) string {
+	l, _ := os.Readlink(filepath.Join(s.root, "shop", env, "current"))
+	return strings.TrimSuffix(l, "/"+remote.CodeDir)
+}
+
+func (s *syncSetup) mnt(env string) string {
+	return filepath.Join(s.root, "shop", env, "shared", "mnt")
+}
+
+func (s *syncSetup) releaseProd(extra []string, args ...string) {
+	s.t.Helper()
+	if out, code := s.run(extra, append([]string{"@prod", "--release"}, args...)...); code != 0 {
+		s.t.Fatalf("prod release (%d):\n%s", code, out)
+	}
+	write(s.t, filepath.Join(s.mnt("prod"), "storage", "file.txt"), "from prod\n", 0o644)
+	write(s.t, filepath.Join(s.mnt("prod"), "db", "ibdata"), "rows\n", 0o644)
+	s.logs()
+}
+
+func readString(path string) string {
+	data, _ := os.ReadFile(path)
+	return string(data)
+}

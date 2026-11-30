@@ -50,7 +50,7 @@ func reportArgs(t *remote.Target, flag string, args []string, w io.Writer) (mode
 	boxed, err := bordersArg{given}.on(w)
 	switch {
 	case err != nil:
-		return textReport, fail(err.Error())
+		return textReport, failErr(err)
 	case boxed:
 		return boxedReport, -1
 	}

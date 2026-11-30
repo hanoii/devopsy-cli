@@ -289,15 +289,46 @@ func joinWords(names []string, last string) string {
 // wrapping keeps the usual "context: message" shape; Fail prints the
 // rest under it. Also are failures of the same kind found with it (each
 // data service without a label), which Fail says after it, each with its
-// own message, in order.
+// own message, in order. Err is its cause, in its chain (Unwrap): said after its details in
+// its words (Logger.Words) unless Msg holds them already (Wrapf), so its said lines, its code
+// and its interrupt travel with it.
 type Failure struct {
 	Msg      string
 	Details  []string
 	Remedies []Remedy
 	Also     []*Failure
+	Err      error
+	// worded: Msg holds Err's words (Wrapf), said no more.
+	worded bool
 }
 
-func (e *Failure) Error() string { return e.Msg }
+// Error is its message, then its cause's text when the message does not hold it (Cause): any
+// text of a Failure keeps why.
+func (e *Failure) Error() string {
+	if c := e.Cause(); c != nil {
+		return e.Msg + ": " + c.Error()
+	}
+	return e.Msg
+}
+
+func (e *Failure) Unwrap() error { return e.Err }
+
+// Cause is the cause e says after its details, nil when its message holds it (Wrapf) or it
+// has none.
+func (e *Failure) Cause() error {
+	if e.worded {
+		return nil
+	}
+	return e.Err
+}
+
+// Wrapf is a Failure whose message format makes of args, as fmt.Errorf does, around the errors
+// its %w name, its causes, with remedies: the words of a wrapper that needs its own fixes. Its
+// Err is fmt.Errorf's error itself, so every %w stays in its chain.
+func Wrapf(remedies []Remedy, format string, args ...any) *Failure {
+	e := fmt.Errorf(format, args...)
+	return &Failure{Msg: e.Error(), Err: e, Remedies: remedies, worded: true}
+}
 
 // Said is an error whose words devopsy said already as its own lines (Lines: a door's refusal,
 // through report on its side, a code for the admin among them), Err the error under it when
@@ -308,7 +339,13 @@ type Said struct {
 	Err   error
 }
 
-func (e *Said) Error() string { return strings.TrimSpace(e.Lines) }
+// Error is the lines said, else, with none, the error under them.
+func (e *Said) Error() string {
+	if l := strings.TrimSpace(e.Lines); l != "" || e.Err == nil {
+		return l
+	}
+	return e.Err.Error()
+}
 
 func (e *Said) Unwrap() error { return e.Err }
 
@@ -326,10 +363,14 @@ func OneLine(err error) string {
 	return strings.Join(strings.Fields(err.Error()), " ")
 }
 
-// SaidIn is the Said in err's chain, if there is one.
+// SaidIn is the Said in err's chain, if there is one with lines: one with none (a door that
+// exited with nothing on its stderr) said nothing, and is its error under them.
 func SaidIn(err error) (*Said, bool) {
 	var s *Said
-	return s, errors.As(err, &s)
+	if errors.As(err, &s) && strings.TrimSpace(s.Lines) != "" {
+		return s, true
+	}
+	return nil, false
 }
 
 // Errorf is a Failure with a formatted message and details.
@@ -354,16 +395,6 @@ func Also(err error) []*Failure {
 		return e.Also
 	}
 	return nil
-}
-
-// Messages are err's message and each of its Also's (Failure.Also), for
-// a warning that names them all on its detail lines.
-func Messages(err error) []string {
-	ms := []string{err.Error()}
-	for _, f := range Also(err) {
-		ms = append(ms, f.Msg)
-	}
-	return ms
 }
 
 // Remedies are err's, when a Failure is in its chain.

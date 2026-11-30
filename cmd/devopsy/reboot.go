@@ -70,7 +70,7 @@ func runReboot(t *remote.Target, args []string) int {
 	}
 	if !yes {
 		var out bytes.Buffer
-		code, err := remote.SSH(t, remote.RebootScript(t, "look"), bytes.NewReader(nil), &out, false)
+		code, err := remote.Call{Target: t, Script: remote.RebootScript(t, "look"), Stdin: bytes.NewReader(nil), Stdout: &out}.Run(context.Background())
 		if err != nil {
 			return failErr(err)
 		}
@@ -82,7 +82,7 @@ func runReboot(t *remote.Target, args []string) int {
 		}
 		var look rebootLook
 		if err := json.Unmarshal(out.Bytes(), &look); err != nil {
-			return fail("the server's devopsy answered what this one cannot read: " + err.Error())
+			return failErr(fmt.Errorf("the server's devopsy answered what this one cannot read: %w", err))
 		}
 		what, details := rebootWhat(t, look)
 		if err := typeToGoOn(what, details, typed{"this server's hostname", look.Hostname}, "nothing rebooted", false, yesFix(commandWith(nil), false)); err != nil {
@@ -90,7 +90,7 @@ func runReboot(t *remote.Target, args []string) int {
 		}
 	}
 	var out bytes.Buffer
-	code, err := remote.SSH(t, remote.RebootScript(t, "act"), bytes.NewReader(nil), &out, false)
+	code, err := remote.Call{Target: t, Script: remote.RebootScript(t, "act"), Stdin: bytes.NewReader(nil), Stdout: &out}.Run(context.Background())
 	if code == remote.AskedAsProjectUser {
 		return refused(out.String())
 	}
@@ -178,7 +178,7 @@ func bootTry(t *remote.Target) func(context.Context) (string, bool) {
 		ctx, cancel := context.WithTimeout(ctx, rebootTryBound)
 		defer cancel()
 		var out bytes.Buffer
-		code, err := remote.SSHStreams(ctx, t, rebootTryOptions, remote.BootIDScript, bytes.NewReader(nil), &out, io.Discard, false, nil)
+		code, err := remote.Call{Target: t, Script: remote.BootIDScript, Stdin: bytes.NewReader(nil), Stdout: &out, Stderr: io.Discard, Options: rebootTryOptions}.Run(ctx)
 		id := strings.TrimSpace(out.String())
 		if err != nil || code != 0 || id == "" || strings.ContainsAny(id, " \n") {
 			return "", false
@@ -253,13 +253,13 @@ func runRebootStep(args []string) int {
 	if !look {
 		// Readied before any lock: a build holds none.
 		if err := ensureUtilImageSaying(context.Background(), "building "+remote.UtilImage+", which the reboot runs as root through", "docker"); err != nil {
-			report.Say(report.ErrorLevel, err.Error()+": nothing rebooted", nil, asRoot)
+			report.SayErr(report.ErrorLevel, fmt.Errorf("%w: nothing rebooted", err), asRoot)
 			return 1
 		}
 	}
 	hold, busy, err := holdServer(r.Root, holdHow{Setup: true, Look: look})
 	if err != nil {
-		return fail(err.Error() + ": nothing rebooted")
+		return failErr(fmt.Errorf("%w: nothing rebooted", err))
 	}
 	if busy != "" {
 		report.Say(report.ErrorLevel, busy+": nothing rebooted", nil, report.Fix("run --reboot again once it ends"))
@@ -295,7 +295,9 @@ func runRebootStep(args []string) int {
 	if err := run.runReady(context.Background(), os.Stderr, func(err error) error { return err }); err != nil && !shuttingDown() {
 		// A block taken since the check is logind's refusal, said by who holds it.
 		if again, _ := logindInhibitors(); !blocked(again) {
-			report.Say(report.ErrorLevel, "the reboot was not asked: "+cmp.Or(oneLine(said.String()), oneLine(err.Error())), nil, asRoot)
+			// What the reboot said, else its exit.
+			why := cmp.Or(oneLine(said.String()), oneLine(err.Error()))
+			report.Say(report.ErrorLevel, "the reboot was not asked: "+why, nil, asRoot)
 		}
 		fmt.Println(remote.RebootFailed)
 		return 1

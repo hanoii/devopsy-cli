@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"os/signal"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -68,7 +70,7 @@ func runSyncChild(args []string) int {
 	}
 	id, base, to, reset := args[0], args[1], args[2], len(args) == 4
 	if err := remote.CheckSyncChild(id, base, to); err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	from, ok := syncOpen(base, id)
 	if !ok {
@@ -78,7 +80,7 @@ func runSyncChild(args []string) int {
 	dec := json.NewDecoder(strings.NewReader(os.Getenv("SSH_ORIGINAL_COMMAND")))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil {
-		return fail("not a sync's request: " + err.Error())
+		return failErr(fmt.Errorf("not a sync's request: %w", err))
 	}
 	toDir := path.Join(base, "current", ".devopsy")
 	// The child's own release says its compose project, never the
@@ -117,13 +119,13 @@ func runSyncChild(args []string) int {
 	}
 	script, err := syncChildScript(req, id, base, toDir, toProject, env, reset)
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	sh, err := exec.LookPath("sh")
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
-	return fail(syscall.Exec(sh, []string{"sh", "-c", script}, os.Environ()).Error())
+	return failErr(syscall.Exec(sh, []string{"sh", "-c", script}, os.Environ()))
 }
 
 // syncChildScript is the script for req, built from the child's facts.
@@ -243,15 +245,15 @@ func receiveOne(r *syncReceive, id, base, toDir, toProject string, env map[strin
 	signal.Ignore(syscall.SIGHUP, syscall.SIGPIPE)
 	mnt, err := filepath.EvalSymlinks(path.Join(toDir, "mnt"))
 	if err != nil {
-		return fail("the child's mnt: " + err.Error())
+		return failErr(fmt.Errorf("the child's mnt: %w", err))
 	}
 	child, m, err := childListAt(toDir, toProject, env)
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	plan, err := planReceive(r, child, m, mnt, toProject, reset)
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	if err := ensureUtilImage(context.Background()); err != nil {
 		return failErr(err)
@@ -273,7 +275,7 @@ func receiveOne(r *syncReceive, id, base, toDir, toProject string, env map[strin
 	}
 	if plan.entry != "" {
 		if err := readyEntry(mnt, tarEntry{name: plan.entry, file: plan.file}); err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 	}
 	report.Info("rsync " + plan.what)
@@ -318,7 +320,7 @@ func receiveOne(r *syncReceive, id, base, toDir, toProject string, env map[strin
 			err = cerr
 		}
 		if err != nil {
-			return fail("recording the copy done: " + err.Error())
+			return failErr(fmt.Errorf("recording the copy done: %w", err))
 		}
 	}
 	return 0
@@ -375,4 +377,730 @@ func syncOpen(base, id string) (from string, ok bool) {
 		return from, true
 	}
 	return gateOf(filepath.Join(base, remote.SyncStartedFile), id)
+}
+
+// receiveSession is one receive on the child at to, the session's stdout into the daemon's
+// stdin and the daemon's stdout into the session's stdin, through pipes: nothing of devopsy's
+// writes to either, and either end's exit ends the other's input.
+func receiveSession(ctx context.Context, to, id string, it syncReceive) error {
+	ssh := remote.SSHCommandContext(ctx, childSSHArgs(to, syncRequest{Receive: &it}, "ClearAllForwardings=yes")...)
+	serve := daemonServe(ctx, id)
+	toDaemon, fromSSH, err := os.Pipe()
+	if err != nil {
+		return err
+	}
+	toSSH, fromDaemon, err := os.Pipe()
+	if err != nil {
+		toDaemon.Close()
+		fromSSH.Close()
+		return err
+	}
+	ssh.Stdin, ssh.Stdout, ssh.Stderr = toSSH, fromSSH, childErr()
+	serve.Stdin, serve.Stdout, serve.Stderr = toDaemon, fromDaemon, errOut
+	startErr := ssh.Start()
+	if startErr == nil {
+		if startErr = serve.Start(); startErr != nil {
+			_ = ssh.Process.Kill()
+			_ = ssh.Wait()
+		}
+	}
+	for _, f := range []*os.File{toDaemon, fromSSH, toSSH, fromDaemon} {
+		f.Close()
+	}
+	if startErr != nil {
+		return startErr
+	}
+	err = ssh.Wait()
+	if serr := serve.Wait(); err == nil && serr != nil && ctx.Err() == nil {
+		err = fmt.Errorf("the rsync daemon: %w", serr)
+	}
+	if err == nil {
+		return nil
+	}
+	if ctx.Err() != nil {
+		// The child's side says which entry when rsync fails; cut by the session's end,
+		// it says nothing.
+		report.Info("the copy into " + to + " was cut: an entry " + remote.HalfCopiedNotice)
+		return interrupted(ctx, err)
+	}
+	return fmt.Errorf("copying into %s: %w", to, err)
+}
+
+// daemonServe is a sync's daemon serving one connection on the command's stdin and stdout.
+func daemonServe(ctx context.Context, id string) *exec.Cmd {
+	return exec.CommandContext(ctx, "docker", append([]string{"exec", "-i", id}, door.DaemonServe...)...)
+}
+
+// daemonListing asks a sync's daemon for its modules, which proves its settings there. Its
+// request sits in a pipe filled before it starts: written by devopsy after, to a docker exec
+// that ended first, it would raise SIGPIPE, which the push takes for its session's end.
+func daemonListing(ctx context.Context, id string) (*exec.Cmd, error) {
+	in, err := filledPipe("@RSYNCD: 31.0\n\n")
+	if err != nil {
+		return nil, err
+	}
+	c := daemonServe(ctx, id)
+	c.Stdin = in
+	return c, nil
+}
+
+// cleanEnvKeys are what the child's devopsy gets of the parent's
+// environment on the same server: the machine's, the sync's addresses
+// and arguments, SyncWatchEnv (for the child's import) and the operator's
+// command, passed on, never the project's. The
+// caller's environment wins over a project's .env, so the parent's
+// secrets and compose project must not reach the child's commands.
+var cleanEnvKeys = regexp.MustCompile(`^(PATH|HOME|USER|LOGNAME|LANG|LC_[A-Z]+|TERM|TZ|DOCKER_[A-Z_]+|DEVOPSY_VERBOSE|DEVOPSY_HOME|XDG_CONFIG_HOME|` + remote.CommandEnv + `|` + remote.SyncFromTargetEnv + `|` + remote.SyncToTargetEnv + `|` + remote.SyncToTypedEnv + `|` + remote.SyncToHintEnv + `|` + remote.SyncWatchEnv + `|` + remote.HeartbeatEnv + `|` + remote.SyncIDEnv + `|` + remote.SyncResetEnv + `)=`)
+
+// childInheritEnv is the child's pending inherited variables' file
+// (remote.InheritPendingEnv), from the child's directory the push knows:
+// what the holder sets for everything it runs on the child, set for
+// --sync-exec too, never for the parent's own reads.
+func childInheritEnv() (key, value string) {
+	base := os.Getenv(remote.SyncToBaseEnv)
+	if base == "" {
+		return "", ""
+	}
+	return remote.InheritPendingEnv, remote.SyncInheritPath(base, os.Getenv(remote.SyncIDEnv))
+}
+
+func cleanEnv(projectName string) []string {
+	var env []string
+	for _, kv := range os.Environ() {
+		if cleanEnvKeys.MatchString(kv) {
+			env = append(env, kv)
+		}
+	}
+	if k, v := childInheritEnv(); k != "" {
+		env = append(env, k+"="+v)
+	}
+	for k, v := range childAddress(childTyped(), childHint(), projectName) {
+		env = append(env, k+"="+v)
+	}
+	return append(env, "COMPOSE_PROJECT_NAME="+projectName)
+}
+
+// childTyped and childHint are a sync's child, in a sync's own processes, as typed and as a
+// hint names it (remote.SyncToTypedEnv, SyncToHintEnv), else as the sync names it
+// (SyncToTargetEnv: across servers, the key's), "" outside a sync.
+func childTyped() string {
+	return cmp.Or(os.Getenv(remote.SyncToTypedEnv), os.Getenv(remote.SyncToTargetEnv))
+}
+
+func childHint() string {
+	return cmp.Or(os.Getenv(remote.SyncToHintEnv), os.Getenv(remote.SyncToTargetEnv))
+}
+
+// childAddress is the child's address for its devopsy's hints (remote.AddressEnv,
+// HintAddressEnv), the ones the push has for it, typed and hint: the session the push runs in
+// is the parent's, and its address would name the parent. name is the child's compose name.
+func childAddress(typed, hint, name string) map[string]string {
+	if !remote.IsAddress(typed) || !remote.IsAddress(hint) {
+		return nil
+	}
+	return map[string]string{remote.AddressEnv: typed, remote.HintAddressEnv: hint, remote.EnvironmentEnv: name}
+}
+
+// runSyncExec implements the hidden --sync-exec <args>...: devopsy args
+// in the child's current release, as its project, stdin, stdout and stderr
+// through: the push's look at the child's services, and its imports.
+// Across servers over SSH, a request with the sync's key; on the same one with a
+// clean environment.
+func runSyncExec(args []string) int {
+	toDir, toProject, err := syncEnv(cli.SyncExecFlag)
+	if err != nil {
+		return failErr(err)
+	}
+	if len(args) == 0 {
+		return usage(nil, cli.WordsError(cli.SyncExecFlag, args, "<devopsy arguments>..."))
+	}
+	if to := os.Getenv(remote.SyncToEnv); to != "" {
+		remote.Verbose = cli.VerboseLevel(os.Getenv(cli.VerboseEnv)) > 0
+		// Its streams, the child's server's words, are its callers' to mark (childErr): ssh
+		// becomes this process, so a cancel's signal reaches it.
+		sshArgs := childSSHArgs(to, syncRequest{Exec: args}, "ClearAllForwardings=yes")
+		cmd := remote.SSHCommand(sshArgs...)
+		err := syscall.Exec(cmd.Path, cmd.Args, os.Environ())
+		return failErr(err)
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return failErr(err)
+	}
+	if err := os.Chdir(path.Dir(toDir)); err != nil {
+		return failErr(err)
+	}
+	env := cleanEnv(toProject)
+	// The working directory as the shell names it, current and not the
+	// release it points to: compose's bind paths go through current.
+	env = append(env, "PWD="+path.Dir(toDir))
+	trace(append([]string{"devopsy"}, args...))
+	err = syscall.Exec(self, append([]string{"devopsy"}, args...), env)
+	return failErr(err)
+}
+
+// runSyncServices implements the hidden --sync-services, in the child's
+// current release (its holder, and the push through --sync-exec):
+//   - prepare: settles an earlier sync's files, ends what an import a
+//     killed devopsy left may still write (its mark), checks a stream
+//     service has the import to receive it, runs the data capability's
+//     prepare child, then stops the child side's set (cli.DataStops);
+//   - finish go|abort|partial: what the copy did to the data (the
+//     holder decides from remote.SyncStartedFile and SyncDoneFile): go,
+//     complete, and abort, nothing written, start what the record holds
+//     again and wait until it is healthy; partial, written in part,
+//     leaves it down and marks the environment (remote.SyncIncompleteFile),
+//     as abort does on one marked already; then finish child with the word;
+//   - settle: a sync's files no holder decided on (it was killed): the
+//     environment marked, finish child partial. Labels it cannot read
+//     only warn: every activation runs it;
+//   - import <service> [last]: the stream's spool into the service (the
+//     capability's import), the spool removed whatever happens; with
+//     last, the copy's last write, remote.SyncDoneFile once it went;
+//   - end-import <service>: what an import of it killed outright left, ended
+//     by its script, which lives on (importOnTarget);
+//   - list: name, label (<method>+<stop word>), state and entries of mnt,
+//     one service per line, then the service of an import's mark
+//     (listMark).
+func runSyncServices(cwd string, args []string) int {
+	switch {
+	case len(args) == 1 && (args[0] == "prepare" || args[0] == "list" || args[0] == "settle" || args[0] == "wipe"):
+	case len(args) == 2 && args[0] == "prepare" && args[1] == "first":
+	case len(args) == 2 && args[0] == "finish" && slices.Contains([]string{"go", "abort", "partial"}, args[1]):
+	case len(args) == 2 && args[0] == "import":
+	case len(args) == 3 && args[0] == "import" && args[2] == "last":
+	case len(args) == 2 && args[0] == "end-import":
+	default:
+		// Each step's words, after it.
+		steps := map[string][]string{"prepare": {"[first]"}, "finish": {"go|abort|partial"}, "settle": nil, "import": {"<service>", "[last]"}, "end-import": {"<service>"}, "list": nil, "wipe": nil}
+		u := cli.UsageError{Flag: cli.SyncServicesFlag, Needs: "a step"}
+		if len(args) > 0 {
+			u.Word = args[0]
+			if words, ok := steps[args[0]]; ok {
+				u = cli.WordsError(cli.SyncServicesFlag, args, append(args[:1:1], words...)...)
+			}
+		}
+		u.Usage = cli.SyncServicesFlag + " prepare [first] | finish go|abort|partial | settle | import <service> [last] | end-import <service> | list | wipe"
+		return usage(nil, u)
+	}
+	projectDir, services, err := cli.SyncServices(cwd, os.Environ())
+	if err != nil {
+		if args[0] != "settle" {
+			return failErr(err)
+		}
+		// What is down then is what the record says.
+		report.SayAll(report.WarnLevel, "", fmt.Errorf("settling with the record alone: %w", err))
+		if projectDir, err = cli.FindProjectDir(cwd); err != nil {
+			return failErr(err)
+		}
+		services = nil
+	}
+	base := filepath.Dir(cwd)
+	p := place{cwd: cwd, projectDir: projectDir, base: base}
+	set := cli.DataStops(services, cli.SyncChild, "")
+	// The hooks' DEVOPSY_DATA_STOP: the labels' set, but what the record
+	// says is down at finish child partial and settle (recordHookEnv).
+	env := dataHookEnv(services, cli.StoppedNames(set))
+	switch args[0] {
+	case "list":
+		return childList(p, services)
+	case "import":
+		return syncImport(p, args[1], len(args) == 3, services, set, env)
+	case "wipe":
+		signal.Ignore(syscall.SIGPIPE, syscall.SIGHUP)
+		if err := wipeData(p); err != nil {
+			return failErr(err)
+		}
+		return 0
+	case "end-import":
+		signal.Ignore(syscall.SIGPIPE, syscall.SIGHUP, syscall.SIGINT)
+		if _, err := importOnTarget(cwd, base, args[1], services); err != nil {
+			return failErr(err)
+		}
+		return 0
+	}
+	// A session gone is no reason to die halfway: the holder restores
+	// what this stopped.
+	signal.Ignore(syscall.SIGPIPE, syscall.SIGHUP)
+	switch args[0] {
+	case "settle":
+		return childSettle(p, services)
+	case "prepare":
+		return childPrepare(p, services, set, env, len(args) == 2)
+	}
+	return childFinish(p, services, set, env, args[1])
+}
+
+// place is where a sync's child-side word runs: its directory in the
+// release (cwd), its project and the environment's directory, which stay
+// the same for the whole command.
+type place struct{ cwd, projectDir, base string }
+
+// recordHookEnv is the hooks' environment with what the record says is down.
+func recordHookEnv(cwd string, services []cli.SyncService) []string {
+	rec, _ := readSyncRecord(cwd)
+	return dataHookEnv(services, rec.stops)
+}
+
+// childList prints the child's services for the parent's push, and its mark.
+func childList(p place, services []cli.SyncService) int {
+	states, err := serviceStates(p.cwd)
+	if err != nil {
+		return failErr(err)
+	}
+	// Two owners on one entry would leave the parent to pick one.
+	if _, err := cli.MntOwners(services); err != nil {
+		return failErr(err)
+	}
+	m, err := ownMap(p.cwd)
+	if err != nil {
+		return failErr(fmt.Errorf("the child's own uids: %w", err))
+	}
+	mnt, _ := filepath.EvalSymlinks(filepath.Join(p.projectDir, "mnt"))
+	fmt.Printf("%s\t%d\t%d\n", listUIDs, m.Env, m.Project)
+	for _, s := range services {
+		reflink := ""
+		if s.Reflink {
+			reflink = listReflink
+		}
+		kinds := ""
+		if mnt != "" {
+			kinds = listKinds(mnt, s)
+		}
+		fmt.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", s.Name, syncListLabel(s), cmp.Or(states[s.Name], "none"), strings.Join(s.Dirs, " "), listOwners(s), strings.Join(cli.VolumeKeys(s.Volumes), " "), reflink, kinds)
+	}
+	if m := readMark(p.base); m.IsImport() {
+		fmt.Printf("%s\t%s\n", listMark, m.From)
+	} else if m.IsRestore() {
+		// The services the snapshot holds data of, each line one: all
+		// of it a sync must copy to clear the mark.
+		mf, err := readManifest(filepath.Join(snapshotPathsOf(p.cwd).snaps, m.From))
+		if err != nil {
+			return failErr(fmt.Errorf("the snapshot a restore's mark names (%s): %w", m.From, err))
+		}
+		for _, ms := range mf.services {
+			fmt.Printf("%s\t%s\t%s\t%s\n", listRestore, ms.name, strings.Join(ms.entries, " "), strings.Join(ms.volumes, " "))
+		}
+	}
+	return 0
+}
+
+// childSettle marks an environment whose sync's files no holder decided
+// on: its data may be anything from untouched to complete, never
+// finished by finish child go.
+func childSettle(p place, services []cli.SyncService) int {
+	// What a take killed outright left stopped starts again first,
+	// unless the environment is marked.
+	if err := settleStops(p.cwd, p.base); err != nil {
+		return failErr(err)
+	}
+	// A gate left is a dead holder's (settle runs under the lock, before a
+	// holder opens its own): gone, nothing claims it, and its sync's key
+	// does nothing any more (--sync-child).
+	gates, _ := filepath.Glob(filepath.Join(p.base, remote.SyncOpenPrefix+"*"))
+	for _, g := range gates {
+		_ = os.Remove(g)
+	}
+	started, taken := filepath.Join(p.base, remote.SyncStartedFile), filepath.Join(p.base, remote.SyncTakenFile)
+	if !fileExists(started) && !fileExists(taken) {
+		return 0
+	}
+	report.Info("an earlier sync into " + p.base + " left its files (its holder was killed before it was done): its data counts as a partial copy")
+	code := 0
+	// Taken first, as a holder deciding would: nothing appends any
+	// more, and what its record names is ended before anything else.
+	if fileExists(started) {
+		_ = os.Rename(started, taken)
+	}
+	if err := endWriters(p.cwd, p.base, services); err != nil {
+		code = failErr(err)
+	}
+	// A holder killed after marking it said why already; an import's
+	// mark is replaced: the data is partly a sync's now.
+	if err := markIncomplete(p.base, "", remote.IncompleteSettled, "a sync's holder ended before it decided: the data may be anything from untouched to complete", true); err != nil {
+		code = failErr(err)
+	}
+	_ = os.Remove(taken)
+	syncLeftovers(p.base)
+	if err := runDataHook(context.Background(), p.cwd, p.projectDir, recordHookEnv(p.cwd, services), nil, nil, nil, "finish", "child", "partial"); err != nil {
+		code = failErr(fmt.Errorf("the data capability's finish child partial: %w", err))
+	}
+	return code
+}
+
+// childPrepare readies the child for a copy, settling first; first says the
+// release has nothing current. Whatever fails, finish abort restores only
+// what it stopped.
+func childPrepare(p place, services []cli.SyncService, set []cli.Stopped, env []string, first bool) int {
+	if code := childSettle(p, services); code != 0 {
+		return code
+	}
+	// The child refuses before anything stops anywhere: its holder
+	// runs this before the parent's push starts.
+	// The record first: whatever fails from here, finish abort then
+	// restores only what this sync stopped. A child without any
+	// container is on its first release, said in the record now:
+	// imports create containers before finish looks.
+	states, err := serviceStates(p.cwd)
+	if err != nil {
+		return failErr(err)
+	}
+	// A release with nothing current says so: a first one that
+	// failed may have left containers (an import's).
+	if err := startSyncState(p.cwd, len(states) == 0 || first); err != nil {
+		return failErr(err)
+	}
+	// An import a killed devopsy left may still load: ended, and what
+	// it stops recorded, before anything streams into it; a restore's
+	// extracting containers likewise.
+	if err := endMarkedWriters(p.cwd, p.base, services); err != nil {
+		return failErr(err)
+	}
+	if streams, _ := cli.SyncCustomServices(services); len(streams) > 0 && !isExecutable(dataHookFile(p.projectDir, "import")) {
+		return fail(fmt.Sprintf("%s labeled %s=%s: the child's release needs an executable .devopsy/capabilities/%s/import", strings.Join(streams, ", "), cli.DataCopyLabel, cli.CopyCustom, cli.DataCapability))
+	}
+	if err := runDataHook(context.Background(), p.cwd, p.projectDir, env, nil, nil, nil, "prepare", "child"); err != nil {
+		return failErr(fmt.Errorf("the data capability's prepare child: %w", err))
+	}
+	// What depends on the child's data services and runs on during
+	// the copy, unlabeled: named (the parent's labels say what is
+	// copied, unknown here).
+	var data []string
+	for _, s := range services {
+		if s.Copies() {
+			data = append(data, s.Name)
+		}
+	}
+	dependentNotices(p.cwd, services, data, set)
+	// A link in the child's data making a bind source lead out of its
+	// entry would have finish go refuse the copy, the parent stopped
+	// for nothing: refused before anything stops (review), but under
+	// --reset, whose wipe removes it. Which entries the copy replaces
+	// is the parent's to say: one there is refused too, said.
+	if os.Getenv(remote.SyncResetEnv) == "" {
+		if err := cli.CheckLeavingBinds(services, nil, "the sync: nothing stopped, nothing copied", offer(report.Fix, "start it over from its parent (all its data goes, its shared/.env stays):", remote.Session{Address: childHint()}.On("--reset"), "start it over from its parent with --reset on the child (all its data goes, its shared/.env stays)")); err != nil {
+			return failErr(err)
+		}
+	}
+	// The volumes a copy writes into, made when missing (a first
+	// release, a volume added since) as compose would: the parent's
+	// rsync never makes one.
+	if err := ensureVolumes(context.Background(), p.cwd, composeName(p.cwd), copiedVolumes(services), services); err != nil {
+		return failErr(err)
+	}
+	if _, err := stopServices(p.cwd, set); err != nil {
+		return failErr(err)
+	}
+	return 0
+}
+
+// childFinish ends the child's side of a sync on the holder's word (go, abort
+// or partial).
+func childFinish(p place, services []cli.SyncService, set []cli.Stopped, env []string, word string) int {
+	code := 0
+	incomplete := filepath.Join(p.base, remote.SyncIncompleteFile)
+	if word == "abort" && fileExists(incomplete) {
+		// Nothing written this time, but the data is an earlier sync's
+		// partial copy still, or an import's.
+		word = "partial"
+	}
+	hookEnv := env
+	if word == "go" {
+		// The copy may have brought a symbolic link that makes a bind
+		// source lead out of its entry (the parent's data, a restored
+		// snapshot's there): Docker would mount that of the host at the
+		// services' start, so nothing starts, the copy kept as one whose
+		// finish refused it (review: the data outlives the checks of
+		// the release it was checked in).
+		if _, now, err := cli.SyncServices(p.cwd, os.Environ()); err == nil {
+			if lerr := cli.CheckLeavingBinds(now, nil, "the copy: nothing started"); lerr != nil {
+				var bad []string
+				for _, s := range now {
+					bad = append(bad, s.LeavingBinds...)
+				}
+				code = fail("the copy brings a symbolic link out of its entry where a service bind-mounts: " + strings.Join(bad, ", ") + ": nothing started")
+				why := "the copy completed, but brought a symbolic link out of its entry where a service bind-mounts (" + strings.Join(bad, ", ") + "), which Docker would mount from the host: nothing runs on the data until a sync without it completes"
+				if err := markIncomplete(p.base, "", remote.IncompleteFinish, why, false); err != nil {
+					failErr(err)
+				}
+				word, hookEnv = "partial", recordHookEnv(p.cwd, services)
+			}
+		}
+	}
+	switch word {
+	case "go":
+		// The copy carried the parent's owners, its volumes' roots included: theirs back,
+		// before anything starts on them (a reset's too, after its copy). When that fails the
+		// data stays marked and its services down, as a copy that did not complete leaves them.
+		if err := ownProjectVolumes(context.Background(), p.cwd, newContainer("sync", composeName(p.cwd), "finish-owners", remote.SyncTask("finish"))); err != nil {
+			code = failErr(err)
+			if merr := markIncomplete(p.base, "", remote.IncompleteFinish, "the copy completed, but its volumes' roots could not be given to their owners: "+err.Error(), false); merr != nil {
+				failErr(merr)
+			}
+			break
+		}
+		// Complete: whatever an earlier sync or import left is replaced.
+		_ = os.Remove(incomplete)
+		var written []string
+		for _, s := range services {
+			if s.Copy == cli.CopyVolumes {
+				written = append(written, s.Name)
+			}
+		}
+		if err := restoreServices(p.cwd, services, restoreOpts{create: true, recreate: true, fallback: cli.StoppedNames(set), written: written}); err != nil {
+			code = failErr(err)
+		}
+	case "abort":
+		// A first release's services are not created on empty data: it
+		// does not go live.
+		if err := restoreServices(p.cwd, services, restoreOpts{fallback: cli.StoppedNames(set)}); err != nil {
+			code = failErr(err)
+		}
+	case "partial":
+		// Whatever may still write into the data ends first.
+		if err := endWriters(p.cwd, p.base, services); err != nil {
+			code = failErr(err)
+		}
+		// The holder marked it already, saying why, when the copy wrote;
+		// when it wrote nothing the mark stays as it was, an import's too,
+		// and what this sync stopped comes back: only what was down
+		// before stays down.
+		if readMark(p.base) == nil {
+			if err := markIncomplete(p.base, "", remote.IncompleteCopy, "the copy did not complete", false); err != nil {
+				code = failErr(err)
+			}
+		}
+		if !fileExists(filepath.Join(p.base, remote.SyncTakenFile)) {
+			if err := restoreOwnStops(p.cwd); err != nil {
+				code = failErr(err)
+			}
+		}
+		// A reset cut in its wipe took every container: nothing stays down that it stopped.
+		if rec, _ := readSyncRecord(p.cwd); len(rec.stops) > 0 && !fileExists(filepath.Join(p.base, remote.SyncWipingFile)) {
+			verb := " stays down"
+			if len(rec.stops) > 1 {
+				verb = " stay down"
+			}
+			report.Info(report.JoinAnd(rec.stops) + verb + ": the data is partial until a sync completes")
+			restartAlwaysNotice(services, rec.stops)
+		}
+		hookEnv = recordHookEnv(p.cwd, services)
+	}
+	// Whatever the word: this sync's imports took their spools.
+	syncLeftovers(p.base)
+	if err := runDataHook(context.Background(), p.cwd, p.projectDir, hookEnv, nil, nil, nil, "finish", "child", word); err != nil {
+		code = failErr(fmt.Errorf("the data capability's finish child %s: %w", word, err))
+		// A sync completes with its finish: until one does, nothing runs
+		// on what it left (the hook says what stays up).
+		if word == "go" {
+			why := "the copy completed, but the project's data capability refused it: finish child go failed (" + err.Error() + "); a sync completes only once its finish accepts the copy, and nothing runs on the data until one does"
+			if err := markIncomplete(p.base, "", remote.IncompleteFinish, why, false); err != nil {
+				failErr(err)
+			}
+		}
+	} else if word == "go" {
+		// What --status says is the last sync (remote.SyncedFile).
+		where := "other"
+		if os.Getenv(remote.SyncSameServerEnv) != "" {
+			where = "same"
+		}
+		line := time.Now().UTC().Format("2006-01-02 15:04:05") + "\t" + os.Getenv(remote.SyncFromTargetEnv) + "\t" + where + "\n"
+		if err := os.WriteFile(filepath.Join(p.base, remote.SyncedFile), []byte(line), 0o644); err != nil {
+			report.SayErr(report.WarnLevel, fmt.Errorf("could not record the sync for --status: %w", err))
+		}
+	}
+	return code
+}
+
+func fileExists(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
+}
+
+// wipeChild runs the child's --sync-services wipe on this server
+// (--sync-exec), right after a reset's first claim.
+func wipeChild(ctx context.Context) error {
+	self, err := os.Executable()
+	if err != nil {
+		self = "devopsy"
+	}
+	cmd := exec.CommandContext(ctx, self, cli.SyncExecFlag, cli.SyncServicesFlag, "wipe")
+	cmd.Stdout, cmd.Stderr = childErr(), childErr()
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("wiping the child: %w: it holds a partial copy now", err)
+	}
+	return nil
+}
+
+// syncImport is --sync-services import <name>: the spool the parent's
+// export wrote (complete: the push only calls this after the export
+// exited 0) into the child's service, through the data capability's
+// import. The service is brought up unless the child's side stops it
+// (set). The spool goes whatever happens, an interrupt included.
+func syncImport(p place, name string, last bool, services []cli.SyncService, set []cli.Stopped, env []string) (code int) {
+	spool := remote.StreamSpool(p.base, name, os.Getenv(remote.SyncIDEnv))
+	defer os.Remove(spool)
+	ctx, stop := interruptible()
+	defer stop()
+	if os.Getenv(remote.SyncWatchEnv) != "" {
+		ctx = watchSession(ctx)
+	}
+	s, ok := cli.SyncFind(services, name)
+	if !ok || s.Copy != cli.CopyCustom {
+		return fail(fmt.Sprintf("the child's %s is not labeled %s=%s: the parent's export of it has nowhere to go", name, cli.DataCopyLabel, cli.CopyCustom))
+	}
+	f, err := os.Open(spool)
+	if err != nil {
+		return failErr(fmt.Errorf("the spool for %s: %w", name, err))
+	}
+	defer f.Close()
+	// A reset's first write wipes the child before anything is brought up
+	// for this import.
+	if os.Getenv(remote.SyncResetEnv) != "" {
+		first, err := claimWrite(p.base)
+		if err != nil {
+			return failErr(err)
+		}
+		if first {
+			// Recorded first, so a holder deciding meanwhile ends this
+			// devopsy, which wipes.
+			if err := recordWrite(p.base, remote.WriterLine(name, os.Getpid(), "none")); err != nil {
+				return failErr(err)
+			}
+			if err := wipeData(p); err != nil {
+				return failErr(err)
+			}
+		}
+	}
+	// What the service was before the sync brought it up: running, it is
+	// recorded as the sync's to start again if a cut ends this import.
+	was := ""
+	if !slices.Contains(cli.StoppedNames(set), name) {
+		// A first release (the record says so) keeps it up, for the
+		// finish hook and the run step, unless it is in a profile that is
+		// not up; otherwise one down before the sync goes down again.
+		// A first release creates what the service needs, but what the
+		// sync stopped (a retried one finds containers) stays down.
+		rec, _ := readSyncRecord(p.cwd)
+		down, state, err := upFor(ctx, p.cwd, name, rec.first && s.Active(composeProfiles(p.cwd)), !rec.first || len(rec.stops) > 0)
+		if err != nil {
+			code := failErr(err)
+			if err := down(); err != nil {
+				failErr(err)
+			}
+			return code
+		}
+		was = state
+		defer func() {
+			if err := down(); err != nil {
+				code = failErr(err)
+			}
+		}()
+	}
+	// The service's data changes from here: claimed, and recorded, so a
+	// holder that decides while this runs ends it (endWriters).
+	if _, err := claimWrite(p.base); err != nil {
+		return failErr(err)
+	}
+	if err := recordWrite(p.base, remote.WriterLine(name, os.Getpid(), was)); err != nil {
+		return failErr(err)
+	}
+	if err := runDataHook(ctx, p.cwd, p.projectDir, env, f, nil, nil, "import", name); err != nil {
+		code = failErr(fmt.Errorf("the data capability's import %s: %w", name, err))
+	} else if last {
+		if err := recordWrite(p.base, remote.DoneLine(os.Getenv(remote.SyncIDEnv))); err != nil {
+			code = failErr(err)
+		}
+	}
+	return code
+}
+
+// wipeData takes the child at cwd (base its directory) down for a
+// reset, right after the reset's first claim: what an import a killed
+// devopsy left may still extract, every container of every profile and
+// the named volumes, an older release's too, every entry of mnt emptied as root, every data
+// service's history started over (images.Set.ResetLanding, its holds
+// derived again); its shared/.env and
+// its release, images included, stay. The record then says first
+// release, nothing stopped: finish go creates the services with data
+// and the child side's set, and the run step the rest.
+func wipeData(p place) error {
+	// The address as typed, the session's on this release, else the sync's.
+	who := p.base
+	if to := childTyped(); to != "" {
+		who = "@" + to
+	}
+	report.Info("resetting " + who + ": every container and volume goes and mnt is emptied; its shared/.env stays")
+	// From here to its end a cut leaves what only a reset completes.
+	wiping := filepath.Join(p.base, remote.SyncWipingFile)
+	if err := os.WriteFile(wiping, nil, 0o600); err != nil {
+		return err
+	}
+	if err := removeLeft(composeName(p.cwd), remote.TaskImport); err != nil {
+		return err
+	}
+	if err := composeDownProject(context.Background(), p.cwd, errOut, true, "--volumes", "--remove-orphans"); err != nil {
+		return fmt.Errorf("docker compose down: %w", err)
+	}
+	// The sync's task, so a holder deciding meanwhile removes it
+	// (endWriters): no write outlives its sync.
+	id := os.Getenv(remote.SyncIDEnv)
+	wipe := newContainer("sync", composeName(p.cwd), id+"-wipe", remote.SyncTask(id))
+	if err := emptyMnt(context.Background(), p.projectDir, wipe); err != nil {
+		return err
+	}
+	// The data is gone: every data service's history starts over, the
+	// ones the copy writes nothing for included (the holder's sync-done
+	// takes the copied ones over once the copy is complete). Under the
+	// holder's release lock.
+	set, err := copyImages(p.cwd)
+	if err != nil {
+		return err
+	}
+	if err := land(set, p.base, remote.ReleaseFile(p.projectDir, ""), set.ResetLanding()); err != nil {
+		return fmt.Errorf("the data is wiped, but %w", err)
+	}
+	// Its owned entries back, as a release left them: finish go creates
+	// the services with data, and a stream's import brings its service
+	// up, on entries Docker would otherwise make root's. Its volumes
+	// too, for the rsync to write into.
+	owned, err := projectOwners(p.cwd)
+	c := newContainer("sync", composeName(p.cwd), id+"-owners", remote.SyncTask(id))
+	if err == nil {
+		err = ownMnt(context.Background(), owned.mnt, owned.entries, c)
+	}
+	if err == nil {
+		err = ensureVolumes(context.Background(), p.cwd, composeName(p.cwd), copiedVolumes(owned.services), owned.services)
+	}
+	if err == nil {
+		err = ownVolumes(context.Background(), p.cwd, composeName(p.cwd), owned.volumes, owned.services, c)
+	}
+	if err != nil {
+		return err
+	}
+	rec, _ := readSyncRecord(p.cwd)
+	rec.first, rec.stops, rec.own, rec.snaps = true, nil, nil, nil
+	if err := rec.write(p.cwd); err != nil {
+		return err
+	}
+	return os.Remove(wiping)
+}
+
+// syncLeftovers removes what earlier syncs left in base, as a finish or
+// a settle of a killed holder does (both under the release lock): every
+// stream's spool, dump-sized (another sync's push starts only once its
+// holder holds the lock, so none is being written), and the pending
+// inherited variables older than any wait for the lock (one may be
+// fresh: written before its holder waits).
+func syncLeftovers(base string) {
+	spools, _ := filepath.Glob(filepath.Join(base, remote.StreamSpoolPrefix+"*"))
+	for _, f := range spools {
+		_ = os.Remove(f)
+	}
+	pendings, _ := filepath.Glob(filepath.Join(base, remote.SyncInheritPrefix+"*"))
+	for _, f := range pendings {
+		if fi, err := os.Stat(f); err == nil && time.Since(fi.ModTime()) > staleInherit {
+			_ = os.Remove(f)
+		}
+	}
 }

@@ -182,8 +182,8 @@ type Target struct {
 	// From says where each value came from, for --debug: "server",
 	// "instance", "path", and each value a config sets (origins): "mode",
 	// "release", "rollback", "destroy", "reload", "keep", "parent",
-	// "inherit", "snapshots.manual.enabled", "snapshots.manual.keep" (and release's),
-	// "env.KEY". A file, "defaults in" or "releases: in" a file, a
+	// "inherit", "snapshots.<kind>.enabled", "snapshots.<kind>.keep" (manual,
+	// release: KeepsOff reads them by a key it builds), "env.KEY". A file, "defaults in" or "releases: in" a file, a
 	// variable or the address.
 	From map[string]string `yaml:"-"`
 }
@@ -1405,16 +1405,6 @@ func patternName(pattern string) string {
 		}
 	}
 	return strings.Join(parts, "-")
-}
-
-// PatternVar is the server variable of an environment pattern, by its
-// patternName (pr-*: DEVOPSY_SERVER_PR, pr-big-*: DEVOPSY_SERVER_PR_BIG);
-// "" for "*" alone.
-func PatternVar(pattern string) string {
-	if name := patternName(pattern); name != "" {
-		return EnvironmentVar(name)
-	}
-	return ""
 }
 
 // InstanceServerVar is the variable naming the server of an instance's

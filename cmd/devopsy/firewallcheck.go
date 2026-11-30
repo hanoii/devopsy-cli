@@ -28,14 +28,14 @@ const firewallReadWait = 5 * time.Second
 // error.
 func firewallJudged(ctx context.Context, run hostRun, door, build bool) (read string, wrong []string, err error) {
 	var out, said bytes.Buffer
-	failed := func(err error) error { return fmt.Errorf("the firewall's run as root: %v", err) }
+	failed := func(err error) error { return fmt.Errorf("the firewall's run as root: %w", err) }
 	if build {
 		err = run.run(&out, failed)
 	} else {
 		// What the run says is the read's failure's, never the command's words.
 		run.Stderr = &said
 		failed = func(err error) error {
-			return fmt.Errorf("the firewall's read as root: %v: %s", err, strings.TrimSpace(said.String()))
+			return fmt.Errorf("the firewall's read as root: %w: %s", err, strings.TrimSpace(said.String()))
 		}
 		err = run.runIfReady(ctx, &out, failed)
 	}
@@ -165,7 +165,7 @@ func warnReleaseFirewall(h setupHost, ref string) {
 	right, err := releaseFirewall(h, "docker", allow, door, firewallReadWait)
 	switch {
 	case err != nil:
-		report.Debug("the firewall not checked: " + err.Error())
+		report.SayErr(report.DebugLevel, fmt.Errorf("the firewall not checked: %w", err))
 	case !right:
 		report.Default().SayCode(report.WarnLevel, report.FirewallNotLoaded, nil, setupFix(ref, "", "run --server-setup for this server, as its deploy user"))
 	}
@@ -213,7 +213,7 @@ func warnDoorFirewallTo(l *report.Logger, ask func() (string, error)) bool {
 	answer, err := ask()
 	switch {
 	case err != nil:
-		l.Debug("the firewall not asked: " + err.Error())
+		l.SayErr(report.DebugLevel, fmt.Errorf("the firewall not asked: %w", err))
 	case answer == firewallUnloaded:
 		l.SayForAdmin(report.ErrorLevel, report.FirewallNotLoaded)
 		return false

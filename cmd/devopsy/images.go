@@ -7,14 +7,17 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/images"
+	"github.com/hanoii/devopsy-cli/internal/pathlock"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
@@ -181,7 +184,7 @@ func projectUnder(root, base string) (string, error) {
 	return strings.SplitN(filepath.ToSlash(rel), "/", 2)[0], nil
 }
 
-func runImages(args []string, color bool) int {
+func runImages(args []string) int {
 	// Short steps that change what releases run, under the image lock:
 	// they finish whatever happens to the session. Go would die of a
 	// SIGPIPE writing to a gone one, and of a SIGTERM, even ignored by
@@ -244,12 +247,12 @@ func runImages(args []string, color bool) int {
 	}
 	cwd, err := os.Getwd()
 	if err != nil {
-		report.Error(err.Error())
+		report.Fail(err)
 		return 1
 	}
 	s, err := serverImages(cwd, name, os.Stderr)
 	if err != nil {
-		report.Error(err.Error())
+		report.Fail(err)
 		return 1
 	}
 	s.Address, s.Accept, s.AsBuilt, s.Restart, s.NoCheck, s.Again = address, accept, asBuilt, restart, fullRestore, again
@@ -263,7 +266,7 @@ func runImages(args []string, color bool) int {
 	if v := os.Getenv(images.SyncImagesEnv); v != "" {
 		data, err := images.DecodeData(v)
 		if err != nil {
-			report.Error("the parent's images (" + images.SyncImagesEnv + "): " + err.Error())
+			report.Fail(fmt.Errorf("the parent's images (%s): %w", images.SyncImagesEnv, err))
 			return 1
 		}
 		s.SyncData = data
@@ -321,7 +324,7 @@ func runImages(args []string, color bool) int {
 		// Labels that cannot be read refuse the sync, before its copy: a
 		// missing window would land as data of no version.
 		if _, err := s.ListAll(rest[1]); err != nil {
-			report.Error("could not read the labels of " + filepath.Base(rest[1]) + ": " + err.Error())
+			report.Fail(fmt.Errorf("could not read the labels of %s: %w", filepath.Base(rest[1]), err))
 			return 1
 		}
 		fmt.Print(s.ParentData(rest[0], rest[1]))
@@ -360,7 +363,7 @@ func runImages(args []string, color bool) int {
 		}
 		builds, err := s.WriteFetch(rest[0])
 		if err != nil {
-			report.Error("could not write the fetch's compose file: " + err.Error())
+			report.Fail(fmt.Errorf("could not write the fetch's compose file: %w", err))
 			return 1
 		}
 		// The script builds only what there is to build (fetchImages).
@@ -444,4 +447,103 @@ func imagesUsage(words []string, names ...string) int {
 	}
 	u.Usage = imagesWords
 	return usage(nil, u)
+}
+
+// imagesShared takes the server's image lock shared (imagesLock),
+// as a sync's img sync-check and sync-done do, for an import's check and
+// take-over of the export's history of its data, and a restore's pulls
+// and bookmarks: a removal elsewhere, which takes it exclusively, then
+// never runs between them. Waits up to 10 minutes, saying so (boundedWait).
+func imagesShared(ctx context.Context) (unlock func(), err error) {
+	root, err := imagesDir()
+	if err != nil {
+		return nil, err
+	}
+	return imagesLock{root: root, how: syscall.LOCK_SH}.take(ctx, report.Default())
+}
+
+// imagesLock is a take of the server's image lock in root (remote.ImagesLock), shared or
+// exclusive (how, syscall.LOCK_SH or LOCK_EX), as the scripts' image_lock takes it: waited for
+// up to bound (waitBound when zero) and said (boundedWait), or never waited for (now:
+// errImagesBusy when held); its holder written as who doing what when who is set
+// (imagesLockAt), which a waiter's message reads. Exclusive, it holds only while Docker answers
+// (docker, "docker" when empty, its version): a removal goes by Docker's answers, and with none
+// every image would look gone.
+type imagesLock struct {
+	root       string
+	how        int
+	bound      time.Duration
+	now        bool
+	who, doing string
+	docker     string
+}
+
+// errImagesBusy is a take that never waits (imagesLock.now) finding the lock held.
+var errImagesBusy = errors.New("the server's images are in use")
+
+// take takes l, saying its wait through log.
+func (l imagesLock) take(ctx context.Context, log *report.Logger) (unlock func(), err error) {
+	try := func() (bool, error) {
+		u, ok, err := imagesLockAt(l.root, l.how, l.who, l.doing)
+		unlock = u
+		return ok, err
+	}
+	// A shared take waits only for a removal, the one exclusive holder.
+	held := "a removal"
+	if l.how == syscall.LOCK_EX {
+		held = "a release, a claim or a removal"
+	}
+	if l.now {
+		ok, err := try()
+		switch {
+		case err != nil:
+			return nil, err
+		case !ok:
+			return nil, errImagesBusy
+		}
+	} else if err := (boundedWait{what: "the server's images", held: held, bound: l.bound}).wait(ctx, log, try); err != nil {
+		return nil, err
+	}
+	if l.how == syscall.LOCK_EX && exec.CommandContext(ctx, cmp.Or(l.docker, "docker"), "version").Run() != nil {
+		unlock()
+		return nil, errors.New("Docker is not answering")
+	}
+	return unlock, nil
+}
+
+// imagesLockAt takes the server's image lock in root (remote.ImagesLock) shared or
+// exclusively (how) when it is free at once: ok false when busy. While it holds the
+// lock, a holder named who writes remote.ImagesHolders/<pid> as the scripts' image_lock does
+// (remote.HolderLine), which a waiter's message reads: for messages only, so a write that
+// fails fails nothing.
+func imagesLockAt(root string, how int, who, doing string) (unlock func(), ok bool, err error) {
+	// This user's alone, one made open before closed: flock takes any descriptor, a read-only
+	// one too, and another user's exclusive holder would hold every removal on the server. A
+	// chmod that fails goes on, as the scripts' image_lock does, the lock being open already.
+	f, err := os.OpenFile(filepath.Join(root, remote.ImagesLock), os.O_WRONLY|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, false, fmt.Errorf("the server's image lock: %w", err)
+	}
+	_ = f.Chmod(0o600)
+	if ok, err := tryFlock(f, how); !ok {
+		f.Close()
+		if err != nil {
+			return nil, false, fmt.Errorf("the server's image lock: %w", err)
+		}
+		return nil, false, nil
+	}
+	holder := ""
+	if who != "" {
+		holder = filepath.Join(root, remote.ImagesHolders, strconv.Itoa(os.Getpid()))
+		if os.MkdirAll(filepath.Dir(holder), 0o700) == nil {
+			_ = os.Chmod(filepath.Dir(holder), 0o700)
+			_ = os.WriteFile(holder, []byte(remote.HolderLine(time.Now(), who, doing)), 0o600)
+		}
+	}
+	return func() {
+		if holder != "" {
+			os.Remove(holder)
+		}
+		pathlock.Release(f)
+	}, true, nil
 }

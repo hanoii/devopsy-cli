@@ -91,19 +91,61 @@ func (l *Logger) PassOn(lines string) {
 }
 
 // Words is err as a message says it: its text, or, for an error carrying devopsy's own lines
-// (Said), those lines passed on first as they were said (PassOn) and the words "as said above":
-// folded into a message, a code's first line would no longer be the first.
+// (Said), those lines passed on first as they were said (PassOn) and its text with "as said
+// above" in their place, so a wrapper's own words ("docker inspect: ...") stay: folded into a
+// message, a code's first line would no longer be the first. The one place an error's said
+// lines become words (SayErr, Sayf and every detail made of an error).
 func (l *Logger) Words(err error) string {
 	if s, ok := SaidIn(err); ok {
 		l.PassOn(s.Lines)
-		return "as said above"
+	}
+	return wordsOf(err)
+}
+
+// failuresIn are the Failures in err's chain, the outer first, through every error it wraps.
+func failuresIn(err error) []*Failure {
+	var out []*Failure
+	var walk func(error)
+	walk = func(e error) {
+		for e != nil {
+			if f, ok := e.(*Failure); ok {
+				out = append(out, f)
+			}
+			switch u := e.(type) {
+			case interface{ Unwrap() []error }:
+				for _, x := range u.Unwrap() {
+					walk(x)
+				}
+				return
+			case interface{ Unwrap() error }:
+				e = u.Unwrap()
+			default:
+				return
+			}
+		}
+	}
+	walk(err)
+	return out
+}
+
+// wordsOf is err's text with "as said above" in place of the lines a Said in its chain said,
+// passed on already.
+func wordsOf(err error) string {
+	if s, ok := SaidIn(err); ok {
+		return strings.Replace(err.Error(), s.Error(), asSaidAbove, 1)
 	}
 	return err.Error()
 }
 
+// asSaidAbove stands in a message for the lines an error carries said already (Words).
+const asSaidAbove = "as said above"
+
 // Sayf says, at lv, the message format makes of args, as fmt.Sprintf does, each error among
-// them in its words (Words).
+// them in its words (Words); nothing, said lines included, at a level l does not show.
 func (l *Logger) Sayf(lv Level, format string, args ...any) {
+	if !l.Shows(lv) {
+		return
+	}
 	args = slices.Clone(args)
 	for i, a := range args {
 		if err, ok := a.(error); ok {
@@ -145,16 +187,63 @@ func (l *Logger) Error(msg string, details ...string) { l.Say(ErrorLevel, msg, d
 
 // Fail says why the command fails, from err: its message, then the
 // details and fixes a Failure in its chain carries, then more fixes.
-func (l *Logger) Fail(err error, more ...Remedy) {
-	if s, ok := SaidIn(err); ok {
-		l.PassOn(s.Lines)
+func (l *Logger) Fail(err error, more ...Remedy) { l.SayErr(ErrorLevel, err, more...) }
+
+// SayErr says err whole at lv, as Fail does at ErrorLevel: its message, the details and fixes
+// a Failure in its chain carries, then more fixes, then each failure it carries after its own
+// (Failure.Also). Lines it carries as said (Said) are passed on first as they were said, and
+// its message then says "as said above" in their place (Words), so a wrapper's own words
+// ("...: nothing imported") stay; one that is those lines alone, with no detail, fix or
+// failure of its own to say under "as said above", says nothing more. Nothing at a level l
+// does not show, said lines included.
+func (l *Logger) SayErr(lv Level, err error, more ...Remedy) {
+	if !l.Shows(lv) {
 		return
 	}
-	fixes := Remedies(err)
-	l.Say(ErrorLevel, err.Error(), Details(err), append(fixes[:len(fixes):len(fixes)], more...)...)
-	for _, f := range Also(err) {
-		l.Say(ErrorLevel, f.Msg, f.Details, f.Remedies...)
+	msg := l.Words(err)
+	// Every Failure in the chain says its details and fixes, the outer first (a Wrapf of one keeps
+	// the inner one's), and the first cause a message does not hold is said as a detail, its text
+	// taken out of the message.
+	var details []string
+	var fixes []Remedy
+	var also []*Failure
+	caused := false
+	for _, f := range failuresIn(err) {
+		details = append(details, f.Details...)
+		fixes = append(fixes, f.Remedies...)
+		also = append(also, f.Also...)
+		if c := f.Cause(); c != nil && !caused {
+			msg = strings.Replace(msg, wordsOf(f), f.Msg, 1)
+			details = append(details, wordsOf(c))
+			caused = true
+		}
 	}
+	fixes = append(fixes, more...)
+	// Said lines alone, with nothing else to say under them, are said once they are passed on.
+	if _, said := SaidIn(err); said && msg == asSaidAbove && len(details) == 0 && len(fixes) == 0 && len(also) == 0 {
+		return
+	}
+	l.Say(lv, msg, details, fixes...)
+	for _, f := range also {
+		l.Say(lv, f.Msg, f.Details, f.Remedies...)
+	}
+}
+
+// SayAll says err at lv as one message with each failure it carries after its own
+// (Failure.Also) on a detail line under it, its own in its words (Words): several failures
+// said together. With about, about is the message, and err's own words its first detail.
+func (l *Logger) SayAll(lv Level, about string, err error) {
+	if !l.Shows(lv) {
+		return
+	}
+	lines := []string{l.Words(err)}
+	for _, f := range Also(err) {
+		lines = append(lines, f.Msg)
+	}
+	if about == "" {
+		about, lines = lines[0], lines[1:]
+	}
+	l.Say(lv, about, lines)
 }
 
 // Debug says what devopsy runs, shown with -v.
@@ -241,8 +330,11 @@ func Error(msg string, details ...string) { std.Error(msg, details...) }
 // Fail says why the command fails, from err, through Default.
 func Fail(err error, more ...Remedy) { std.Fail(err, more...) }
 
+// SayErr says err whole at lv, through Default.
+func SayErr(lv Level, err error, more ...Remedy) { std.SayErr(lv, err, more...) }
+
+// SayAll says err and the failures it carries as one message, through Default.
+func SayAll(lv Level, about string, err error) { std.SayAll(lv, about, err) }
+
 // Debug says what devopsy runs (-v), through Default.
 func Debug(msg string, details ...string) { std.Debug(msg, details...) }
-
-// Trace says the scripts devopsy runs (-vv), through Default.
-func Trace(msg string, details ...string) { std.Trace(msg, details...) }

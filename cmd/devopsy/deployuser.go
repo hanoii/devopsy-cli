@@ -168,7 +168,7 @@ func checkDeployUser(h setupHost, me login, projectUser func() bool, s remote.Se
 		if c := s.OnServer("--shell-host --root"); c != "" {
 			fix = report.Fix("open root's shell and "+deployRecordWrite+":", c)
 		}
-		return &report.Failure{Msg: report.DeployUserUnread.Msg(), Details: []string{err.Error()}, Remedies: []report.Remedy{fix}}
+		return &report.Failure{Msg: report.DeployUserUnread.Msg(), Err: err, Remedies: []report.Remedy{fix}}
 	case deploy == "" || deploy == me.name:
 		return nil
 	}
@@ -503,7 +503,7 @@ func unseenRefusal(unseen []string, me login, err error) setup.Refusal {
 		whose, it = "their homes", "them"
 	}
 	r := setup.Refusal{Item: setup.RefusalDeployUser,
-		Message: "devopsy cannot tell whether " + report.JoinOr(unseen) + " is already this server's deploy user: " + whose + " cannot be read as " + me.words() + ", nor as root (" + err.Error() + ")",
+		Message: "devopsy cannot tell whether " + report.JoinOr(unseen) + " is already this server's deploy user: " + whose + " cannot be read as " + me.words() + ", nor as root (" + report.OneLine(err) + ")",
 		Fix:     "run --server-setup again once root can read " + it + ", or run it as the user who should be the deploy user"}
 	if errors.Is(err, errNoUtilImage) {
 		r.Fix = "run --server-setup, which builds devopsy's util image and reads those homes as root"

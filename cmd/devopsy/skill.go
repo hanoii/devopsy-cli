@@ -14,7 +14,7 @@ import (
 // devopsy printed, or installed into the project (`install`) or the home
 // directory (`install --global`); `--stub` is the short form that sends
 // the agent to this command.
-func runAISkill(args []string, color bool) int {
+func runAISkill(args []string) int {
 	var stub, install, global bool
 	for _, a := range args {
 		switch a {

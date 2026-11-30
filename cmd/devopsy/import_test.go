@@ -370,7 +370,7 @@ func TestImportLandingAndEndFail(t *testing.T) {
 	// over, the hold not derived, which the failure says and --resolved
 	// derives (review: --resolved found the history taken over and
 	// derived nothing, the held image starting on the imported data).
-	gone := []string{"FAKE_APP_VERSION=11.8", "FAKE_IMAGES=sha256:own=shop-prod-app@sha256:own sha256:twelve=shop-prod-app@sha256:twelve", "FAIL_PULL=1"}
+	gone := []string{"FAKE_APP_VERSION=11.8", "FAKE_IMAGES=sha256:own=shop-prod-app@sha256:own sha256:twelve=shop-prod-app@sha256:twelve", "FAIL_PULL=1", "FAKE_GONE=shop-prod-app"}
 	flag := filepath.Join(t.TempDir(), "written")
 	s.logs()
 	_, errs, code = s.runIO(append(gone, "FAKE_EXTRACT_BREAK="+flag, "FAIL_STOP_IF="+flag), out, "@prod", "--import", "app", "--yes")
@@ -523,7 +523,7 @@ func TestImportInterruptedReadingStdin(t *testing.T) {
 	timer := time.AfterFunc(10*time.Second, func() { _ = cmd.Process.Kill() })
 	defer timer.Stop()
 	_ = cmd.Wait()
-	if code := cmd.ProcessState.ExitCode(); code == 0 || !strings.Contains(errs.String(), "interrupted while reading stdin: nothing imported") || len(importSpools(s.dot)) != 0 {
+	if code := cmd.ProcessState.ExitCode(); code != 130 || !strings.Contains(errs.String(), "interrupted while reading stdin: nothing imported") || len(importSpools(s.dot)) != 0 {
 		t.Errorf("a Ctrl-C reading stdin (%d), spools %v:\n%s", code, importSpools(s.dot), errs.String())
 	}
 	if docker, _ := s.logs(); strings.Contains(docker, " stop ") {
@@ -1407,7 +1407,7 @@ func TestImportExportImages(t *testing.T) {
 	// A lower version here: refused before anything stops.
 	write(t, list, "mariadb:11.4\tsha256:four\tapp\tpulled\tmariadb@sha256:four\t\t\t11.4\t11.4\n", 0o644)
 	write(t, filepath.Join(s.mnt("prod"), "storage", "file.txt"), "prod's own\n", 0o644)
-	env = []string{"FAKE_APP_IMAGE=mariadb:11.4", "FAKE_APP_VERSION=11.4", "FAKE_IMAGES=sha256:own=mariadb@sha256:own"}
+	env = []string{"FAKE_APP_IMAGE=mariadb:11.4", "FAKE_APP_VERSION=11.4", "FAKE_IMAGES=sha256:own=mariadb@sha256:own sha256:four=mariadb@sha256:four"}
 	s.logs()
 	_, errs, code = s.runIO(env, out, "@prod", "--import", "app", "--yes")
 	docker, _ := s.logs()
@@ -1458,7 +1458,7 @@ func TestImportDropsHold(t *testing.T) {
 	// over, the hold not derived, which the failure says and --resolved
 	// derives (review: --resolved found the history taken over and
 	// derived nothing, the held image starting on the imported data).
-	gone := []string{"FAKE_APP_VERSION=11.8", "FAKE_IMAGES=sha256:own=shop-prod-app@sha256:own sha256:twelve=shop-prod-app@sha256:twelve", "FAIL_PULL=1"}
+	gone := []string{"FAKE_APP_VERSION=11.8", "FAKE_IMAGES=sha256:own=shop-prod-app@sha256:own sha256:twelve=shop-prod-app@sha256:twelve", "FAIL_PULL=1", "FAKE_GONE=shop-prod-app"}
 	s.logs()
 	_, errs, code = s.runIO(gone, out, "@prod", "--import", "app", "--yes")
 	// What ran through the import (devopsy.data.stop never) is stopped and
@@ -2019,7 +2019,7 @@ func TestSyncHoldsNotDerived(t *testing.T) {
 	setApp(releaseFile(t, current, images.ListFile), "shop-dev-app\tsha256:twelve\tapp\tpulled\tshop-dev-app@sha256:twelve\t\t\t12.1\tlatest\tshop-dev-app\tsha256:own\t\tshop-dev-app@sha256:own\t11.8\tlatest\n")
 	write(t, releaseFile(t, current, images.ComposeFile), "services:\n  \"app\":\n    image: \"shop-dev-app@sha256:twelve\"\n    labels:\n      \"devopsy.digest\": \"shop-dev-app@sha256:twelve\"\n      \"devopsy.held\": \"2\"\n", 0o644)
 	write(t, filepath.Join(dev, images.HistoryFile), "1\tapp\tran\tshop-dev-app\tsha256:own\tshop-dev-app@sha256:own\t11.8\tlatest\n2\tapp\tran\tshop-dev-app\tsha256:twelve\tshop-dev-app@sha256:twelve\t12.1\tlatest\n", 0o644)
-	gone := []string{"FAKE_APP_VERSION=11.8", "FAKE_IMAGES=sha256:own=shop-dev-app@sha256:own sha256:twelve=shop-dev-app@sha256:twelve", "FAIL_PULL=1"}
+	gone := []string{"FAKE_APP_VERSION=11.8", "FAKE_IMAGES=sha256:own=shop-dev-app@sha256:own sha256:twelve=shop-dev-app@sha256:twelve", "FAIL_PULL=1", "FAKE_GONE=shop-dev-app"}
 	out, code := s.run(gone, "@dev", "--sync", "--yes")
 	if code == 0 || !strings.Contains(out, "the copy is complete, but what runs on it could not be derived from its history") || strings.Contains(out, "its history could not be written") {
 		t.Fatalf("a sync with its holds not derived (%d):\n%s", code, out)
@@ -2116,5 +2116,132 @@ func TestReleaseDuringARunningResetIsNotCalledCut(t *testing.T) {
 	out, _ := s.run([]string{"PATH=" + bin + ":" + filepath.Join(filepath.Dir(s.root), "bin") + ":/usr/bin:/bin"}, "@dev", "--release-no-sync")
 	if strings.Contains(out, "when it was cut") || strings.Contains(out, "--reset") {
 		t.Errorf("a release while a reset wipes, its lock held, is told the reset was cut:\n%s", out)
+	}
+}
+
+// An import on a target interrupted while it updates the util image for its tar's check (the
+// image over a week old) says "interrupted" and exits 130, devopsy's own exit for an
+// interrupt, which ImportScript never takes for its devopsy killed (wasKilled): nothing says it
+// was killed. The signal is the watcher's (a session gone), sent to the server's devopsy alone,
+// as the script's trap does.
+func TestImportInterruptedIsNotCalledKilled(t *testing.T) {
+	t.Parallel()
+	s := newImportSetup(t)
+	// The fake's build holds until <wait>.go, having said who runs it.
+	hold := `  "build "*)
+    if [ -n "${FAKE_BUILD_WAIT:-}" ]; then echo "$PPID" >"$FAKE_BUILD_WAIT.pid"; mv "$FAKE_BUILD_WAIT.pid" "$FAKE_BUILD_WAIT"; n=0; while [ ! -e "$FAKE_BUILD_WAIT.go" ] && [ $n -lt 200 ]; do sleep 0.1; n=$((n + 1)); done; fi
+`
+	if !strings.Contains(syncFakeDocker, "  \"build \"*)\n") {
+		t.Fatal("the fake docker has no build case to hold")
+	}
+	s.fake("docker", strings.Replace(syncFakeDocker, "  \"build \"*)\n", hold, 1))
+	wait := filepath.Join(s.tmp, "build")
+	cmd, errs := s.start([]string{"FAKE_UTIL_CREATED=2020-01-01T00:00:00Z", "FAKE_BUILD_WAIT=" + wait},
+		tarOf(t, map[string]string{"storage/file.txt": "imported\n"}), "@prod", "--import", "app", "--yes")
+	waitFile(t, wait, "the util image's update", startWait, errs.String)
+	pid, err := strconv.Atoi(strings.TrimSpace(readString(wait)))
+	if err != nil {
+		t.Fatalf("the build's parent: %v", err)
+	}
+	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
+		t.Fatalf("the server's devopsy (%d): %v", pid, err)
+	}
+	_ = s.wait(cmd, errs, "an import interrupted in its util image's update")
+	out := errs.String()
+	if !strings.Contains(out, "devopsy: error: interrupted") || cmd.ProcessState.ExitCode() != 130 {
+		t.Fatalf("the import was not interrupted where this test means it, or did not exit 130 (%d):\n%s", cmd.ProcessState.ExitCode(), out)
+	}
+	if strings.Contains(out, "was killed") {
+		t.Errorf("an import that ended on its own, saying it was interrupted, is said to have been killed (%d):\n%s", cmd.ProcessState.ExitCode(), out)
+	}
+	if s.mark() != nil || fileExists(s.imported) {
+		t.Errorf("the interrupted import left a mark %+v or imported", s.mark())
+	}
+}
+
+// An import's tar check cancelled (the session gone while the server's devopsy reads the spool)
+// is an interrupt as every other: errInterrupted in its error's chain, which failErr exits 130
+// for, in the words "interrupted: nothing imported".
+func TestImportTarCheckCancelledIsAnInterrupt(t *testing.T) {
+	t.Parallel()
+	spool := filepath.Join(t.TempDir(), "spool")
+	write(t, spool, string(tarOf(t, map[string]string{"storage/file.txt": "imported\n"})), 0o600)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := checkImportTar(ctx, cli.SyncService{Name: "app"}, nil, t.TempDir(), spool)
+	if !errors.Is(err, errInterrupted) {
+		t.Fatalf("a cancelled tar check is no interrupt: %v", err)
+	}
+	if got, want := err.Error(), "interrupted: nothing imported"; got != want {
+		t.Errorf("a cancelled tar check says %q, want %q", got, want)
+	}
+}
+
+// startLogged is start with -v, its output into a file a test polls while it runs (waitText).
+func (s *importSetup) startLogged(extra []string, stdin []byte, args ...string) (*exec.Cmd, string) {
+	s.t.Helper()
+	log := filepath.Join(s.t.TempDir(), "out")
+	f, err := os.Create(log)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	s.t.Cleanup(func() { f.Close() })
+	cmd := exec.Command(binary, append([]string{"-v"}, args...)...)
+	cmd.Dir = s.project
+	cmd.Env = append(append(append([]string{}, s.env...), s.syncSetup.env...), extra...)
+	cmd.Stdin = bytes.NewReader(stdin)
+	cmd.Stdout, cmd.Stderr = f, f
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	cmd.WaitDelay = time.Second
+	if err := cmd.Start(); err != nil {
+		s.t.Fatal(err)
+	}
+	return cmd, log
+}
+
+// waitText waits until the file at path holds text, up to startWait.
+func waitText(t *testing.T, path, text, what string) {
+	t.Helper()
+	for start := time.Now(); !strings.Contains(readString(path), text); time.Sleep(50 * time.Millisecond) {
+		if time.Since(start) > startWait {
+			t.Fatalf("%s never happened:\n%s", what, readString(path))
+		}
+	}
+}
+
+// An import interrupted before its first write (its signal taken while it stops what the
+// import stops) imports nothing, starts them again, says "interrupted: nothing imported" and
+// exits 130, as every interrupt does. Without a target: on one, the session's answer comes
+// before (awaitByte).
+func TestImportInterruptedBeforeItsFirstWrite(t *testing.T) {
+	t.Parallel()
+	s := newImportSetup(t)
+	stop := filepath.Join(s.tmp, "stop")
+	cmd, log := s.startLogged([]string{"FAKE_STOP_WAIT=" + stop, "FAKE_APP=mnt+import"}, tarOf(t, map[string]string{"storage/file.txt": "imported\n"}), "--import", "app", "--yes")
+	waitFile(t, stop, "the import's stop", startWait, func() string { return readString(log) })
+	_ = cmd.Process.Signal(syscall.SIGINT)
+	waitText(t, log, "debug: interrupted by interrupt", "the interrupt taken")
+	write(t, stop+".go", "", 0o644)
+	_ = cmd.Wait()
+	if code := cmd.ProcessState.ExitCode(); code != 130 || !strings.Contains(readString(log), "devopsy: error: interrupted: nothing imported\n") || fileExists(filepath.Join(s.dot, "mnt", "storage", "file.txt")) {
+		t.Errorf("an import interrupted before its first write (%d):\n%s", code, readString(log))
+	}
+}
+
+// An import interrupted in its write, without a target where a Ctrl-C still reaches it (on one,
+// SIGINT is ignored from the first write on, and a SIGTERM takes the same path), says
+// "interrupted" and exits 130 (importRun.failed), as every interrupt does.
+func TestImportInterruptedInItsWriteExits130(t *testing.T) {
+	t.Parallel()
+	s := newImportSetup(t)
+	wait := filepath.Join(s.tmp, "hook")
+	cmd, log := s.startLogged([]string{"FAKE_HOOK_WAIT=" + wait, "FAKE_DB=stream"}, []byte("rows\n"), "--import", "db", "--yes")
+	waitFile(t, wait, "the import's hook", startWait, func() string { return readString(log) })
+	_ = cmd.Process.Signal(syscall.SIGINT)
+	waitText(t, log, "debug: interrupted by interrupt", "the interrupt taken")
+	write(t, wait+".go", "", 0o644)
+	_ = cmd.Wait()
+	if code := cmd.ProcessState.ExitCode(); code != 130 || !strings.Contains(readString(log), "devopsy: error: import db: interrupted") {
+		t.Errorf("an import interrupted in its write (%d):\n%s", code, readString(log))
 	}
 }

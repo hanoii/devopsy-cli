@@ -468,17 +468,16 @@ func TestUsage(t *testing.T) {
 func TestBuildWordsAreNotBuiltins(t *testing.T) {
 	t.Parallel()
 	root := project(t, "app", map[string]string{"compose.yaml": minimalCompose})
+	// No word at all is a usage error: main answers it with its help first.
+	var e *ExitError
+	if _, err := build(root, nil, nil); !errors.As(err, &e) || e.Code != UsageCode {
+		t.Errorf("no word: %v", err)
+	}
 	// version and help are compose commands now; built-ins are flags.
 	for _, word := range []string{"version", "help"} {
 		plan, err := build(root, []string{word}, nil)
 		if err != nil || plan.Path != "docker" || plan.Args[len(plan.Args)-1] != word {
 			t.Errorf("%s: %+v %v", word, plan, err)
-		}
-	}
-	for _, flag := range []string{"--help", "-h"} {
-		var h *Help
-		if _, err := build(root, []string{flag}, nil); !errors.As(err, &h) || h.Code != 0 {
-			t.Errorf("%s: %v", flag, err)
 		}
 	}
 	for _, env := range []string{"--env"} {
@@ -591,14 +590,8 @@ func TestEnvCapability(t *testing.T) {
 		t.Fatal(err)
 	}
 	var e *ExitError
-	if _, err := build(root, []string{"ps"}, nil); !errors.As(err, &e) || !strings.Contains(e.Msg, compute) || !strings.Contains(e.Msg, "broken") {
+	if _, err := build(root, []string{"ps"}, nil); !errors.As(err, &e) || !strings.Contains(e.Error(), compute) || !strings.Contains(e.Error(), "broken") {
 		t.Errorf("failure: %v", err)
-	}
-	// Help needs no environment.
-	if _, err := build(root, nil, nil); err == nil {
-		t.Error("no help")
-	} else if _, ok := err.(*Help); !ok {
-		t.Errorf("help: %v", err)
 	}
 }
 

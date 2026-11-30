@@ -289,7 +289,7 @@ func dockerRm(names []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	if out, err := exec.CommandContext(ctx, "docker", append([]string{"rm", "-f"}, names...)...).CombinedOutput(); err != nil {
-		return fmt.Errorf("docker rm -f %s: %v: %s", strings.Join(names, " "), err, strings.TrimSpace(string(out)))
+		return fmt.Errorf("docker rm -f %s: %w: %s", strings.Join(names, " "), err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }

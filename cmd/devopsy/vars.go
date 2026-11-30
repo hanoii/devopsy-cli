@@ -30,7 +30,7 @@ import (
 // from lookup (the caller's environment, plus the project's .env for project
 // targets), a prompt (hidden unless --show), or stdin. --show can go anywhere
 // after --vars, as --help can (cli.HelpAsked): names never start with "-".
-func runVars(t *remote.Target, flag string, args []string, lookup func(string) (string, bool), color bool) int {
+func runVars(t *remote.Target, flag string, args []string, lookup func(string) (string, bool)) int {
 	show := false
 	var words []string
 	for _, a := range args {
@@ -76,7 +76,7 @@ func runVars(t *remote.Target, flag string, args []string, lookup func(string) (
 			return usage(t, u)
 		}
 		if err := uids.Reserved(k); err != nil && action == "set" {
-			return fail(err.Error())
+			return failErr(err)
 		}
 	}
 
@@ -92,21 +92,21 @@ func runVars(t *remote.Target, flag string, args []string, lookup func(string) (
 			return usage(t, cli.UsageError{Flag: flag + " " + action, Word: args[0]})
 		}
 		var out bytes.Buffer
-		code, err := remote.SSH(t, remote.VarsReadScript(t, level), bytes.NewReader(nil), &out, false)
+		code, err := remote.Call{Target: t, Script: remote.VarsReadScript(t, level), Stdin: bytes.NewReader(nil), Stdout: &out}.Run(context.Background())
 		if err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 		if code != 0 {
 			return code
 		}
 		read, err := remote.ReadVarsOutput(out.String())
 		if err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 		file := read.File
 		vars, err := dotenv.UnmarshalWithLookup(read.Content, func(string) (string, bool) { return "", false })
 		if err != nil {
-			return fail(fmt.Sprintf("%s:%s: %v", t.Host, file, err))
+			return failErr(fmt.Errorf("%s:%s: %w", t.Host, file, err))
 		}
 		// The environment's trace, when its current release (or plain
 		// directory) gave one: what get gives, and what the list counts.
@@ -181,21 +181,21 @@ func runVars(t *remote.Target, flag string, args []string, lookup func(string) (
 		for _, k := range args {
 			v, err := varValue(k, len(args) == 1, show, lookup)
 			if err != nil {
-				return fail(err.Error())
+				return failErr(err)
 			}
 			if v == "" {
 				empty = append(empty, k)
 			}
 			lines.WriteString(cli.DotenvLine(k, v) + "\n")
 		}
-		return editVars(t, level, remote.VarsSetScript(t, level, args), lines.String(), "set", args, empty, color)
+		return editVars(t, level, remote.VarsSetScript(t, level, args), lines.String(), "set", args, empty)
 
 	case "unset":
 		if len(args) == 0 {
 			return usage(t, cli.UsageError{Flag: flag + " unset", Needs: "KEY..."})
 		}
 		args = unique(args)
-		return editVars(t, level, remote.VarsUnsetScript(t, level, args), strings.Join(args, "\n")+"\n", "unset", args, nil, color)
+		return editVars(t, level, remote.VarsUnsetScript(t, level, args), strings.Join(args, "\n")+"\n", "unset", args, nil)
 	}
 	return usage(t, cli.UsageError{Flag: flag, Word: action})
 }
@@ -243,10 +243,10 @@ func varValue(k string, only, show bool, lookup func(string) (string, bool)) (st
 
 // editVars runs a --vars edit of keys and says what it did and what applies it; empty are
 // the keys a set gives an empty value.
-func editVars(t *remote.Target, level *remote.Level, script, stdin, verb string, keys, empty []string, color bool) int {
+func editVars(t *remote.Target, level *remote.Level, script, stdin, verb string, keys, empty []string) int {
 	var out bytes.Buffer
 	// Gated: the values go once the server holds the release lock.
-	code, err := remote.SSHContext(remote.WithGate(context.Background()), t, nil, script, strings.NewReader(remote.GatedInput(stdin)), &out, false, nil)
+	code, err := remote.Call{Target: t, Script: script, Stdin: strings.NewReader(remote.GatedInput(stdin)), Stdout: &out, Gate: true}.Run(context.Background())
 	if err != nil {
 		return failErr(err)
 	}

@@ -290,8 +290,8 @@ func ownProjectVolumes(ctx context.Context, cwd string, c container) error {
 // ownVolume is ownVolumes' container for the volume v, as c.
 func ownVolume(ctx context.Context, c container, v cli.OwnedVolume) error {
 	if err := dockerRunFresh(ctx, c, "--network", "none", "-v", v.Name+":/vol/"+v.Key, remote.UtilImage, "sh", "-c", ownVolumeRoot, "sh", v.Key, v.Owner); err != nil {
-		return &report.Failure{Msg: fmt.Sprintf("giving the volume %s's root to %s (%s): %v", v.Key, v.Owner, cli.MntOwnerLabel, err),
-			Remedies: []report.Remedy{report.Fix("give the service a volume whose driver takes a chown (a share's may refuse one), or mount it without " + cli.MntOwnerLabel + " and have its own user there")}}
+		return report.Wrapf([]report.Remedy{report.Fix("give the service a volume whose driver takes a chown (a share's may refuse one), or mount it without " + cli.MntOwnerLabel + " and have its own user there")},
+			"giving the volume %s's root to %s (%s): %w", v.Key, v.Owner, cli.MntOwnerLabel, err)
 	}
 	return nil
 }
@@ -317,7 +317,7 @@ func runMntOwners(cwd string, args []string) int {
 	signal.Ignore(syscall.SIGPIPE, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
 	owned, err := projectOwners(cwd)
 	if err != nil && restored {
-		report.Warn("the entries of mnt and the named volumes keep their owners: the restored release's labels cannot be read", report.Messages(err)...)
+		report.SayAll(report.WarnLevel, "the entries of mnt and the named volumes keep their owners: the restored release's labels cannot be read", err)
 		return 0
 	}
 	// Under the release lock no other owners' step of this environment
@@ -463,7 +463,7 @@ func checkStartBinds(cwd string) error {
 		return nil
 	}
 	if err != nil {
-		report.Warn("the release's labels cannot be read: its bind sources are not checked before the start", report.Messages(err)...)
+		report.SayAll(report.WarnLevel, "the release's labels cannot be read: its bind sources are not checked before the start", err)
 		return nil
 	}
 	bad, fixes := cli.LeavingLines(services, nil)
@@ -517,7 +517,7 @@ func (e saidAbove) Error() string { return e.msg }
 // first message.
 func failErr(err error, more ...report.Remedy) int {
 	if errors.As(err, new(saidAbove)) {
-		report.Say(report.InfoLevel, err.Error(), nil, more...)
+		report.SayErr(report.InfoLevel, err, more...)
 		return 1
 	}
 	report.Fail(err, more...)
@@ -601,7 +601,7 @@ func runCheckMounts(cwd string, args []string) int {
 	}
 	switch {
 	case restored && err != nil:
-		report.Warn("the restored release's labels cannot be read: the entries of mnt and the named volumes will keep their owners", report.Messages(err)...)
+		report.SayAll(report.WarnLevel, "the restored release's labels cannot be read: the entries of mnt and the named volumes will keep their owners", err)
 		return 0
 	case errors.Is(err, cli.ErrComposeConfig):
 		return 0
@@ -612,7 +612,7 @@ func runCheckMounts(cwd string, args []string) int {
 		// release).
 		var f *report.Failure
 		if !errors.As(err, &f) {
-			err = &report.Failure{Msg: "the mounts check refuses the release, whose labels cannot be read: it does not go live", Details: []string{err.Error()}}
+			err = &report.Failure{Msg: "the mounts check refuses the release, whose labels cannot be read: it does not go live", Err: err}
 		}
 	case !restored:
 		err = cli.CheckMounts(services)
@@ -701,7 +701,7 @@ func ownedLinks(mnt string, owned map[string]string) []string {
 func localMnt(cwd string) error {
 	projectDir, services, err := cli.SyncServices(cwd, os.Environ())
 	if err != nil {
-		report.Warn("the entries of mnt and the named volumes are left as they are: the labels cannot be read", report.Messages(err)...)
+		report.SayAll(report.WarnLevel, "the entries of mnt and the named volumes are left as they are: the labels cannot be read", err)
 		return nil
 	}
 	owned := projectOwned{services: services}
@@ -713,7 +713,7 @@ func localMnt(cwd string) error {
 		owned.mnt, err = dataMnt(projectDir)
 	}
 	if err != nil {
-		report.Warn("the entries of mnt are left as they are: the labels cannot be read", report.Messages(err)...)
+		report.SayAll(report.WarnLevel, "the entries of mnt are left as they are: the labels cannot be read", err)
 		owned.entries = nil
 	}
 	wrong := map[string]string{}

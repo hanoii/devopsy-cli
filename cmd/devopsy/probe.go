@@ -19,7 +19,7 @@ import (
 // runProbe implements `devopsy --probe [--ip <server ip>] <host>...`: DNS,
 // the certificate and HTTPS of each host, checked from the operator's machine.
 // Exits 1 when any host has a problem, so it works as a smoke test.
-func runProbe(args []string, color bool) int {
+func runProbe(args []string) int {
 	ip := ""
 	var hosts []string
 	for i := 0; i < len(args); i++ {
@@ -65,7 +65,7 @@ func runProbe(args []string, color bool) int {
 
 // runPrepareRelease implements the hidden --prepare-release, run by the
 // release script on the server (cli.PrepareRelease).
-func runPrepareRelease(cwd string, args []string, color bool) int {
+func runPrepareRelease(cwd string, args []string) int {
 	reload := len(args) == 1 && args[0] == "reload"
 	if len(args) > 0 && !reload {
 		return usage(nil, cli.WordsError(cli.PrepareReleaseFlag, args, "[reload]"))

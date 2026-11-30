@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -26,8 +28,7 @@ func TestNothingSaysAround(t *testing.T) {
 	said := regexp.MustCompile(`(^|[^\\a-z])["` + "`" + `]devopsy: |\\"devopsy: |Fprint(f|ln)?\((os\.Stderr|errOut)\b|["` + "`" + `']\$ |\\"\$ |\bW[0-9]{4}\b|W%0?4d|to the server's admin`)
 	allowed := []struct{ file, line string }{
 		// Usage, devopsy's help: printed as it is.
-		{"internal/cli/cli.go", "`devopsy: docker compose for projects"},
-		{"cmd/devopsy/main.go", "fmt.Fprint(os.Stderr, styleFor(os.Stderr).help(help.Text))"},
+		{"internal/cli/help.go", "`devopsy: docker compose for projects"},
 	}
 	for _, f := range sources.Go(t, false) {
 		if strings.HasPrefix(f.Path, "internal/report/") {
@@ -45,6 +46,175 @@ func TestNothingSaysAround(t *testing.T) {
 			}
 			t.Errorf("%s:%d says something around report: %s", f.Path, i+1, strings.TrimSpace(line))
 		}
+	}
+}
+
+// An error is said whole (failErr, report.Fail, report.SayErr at any level, Logger.Words for a
+// detail): its details, its fixes, the failures it carries and the lines it was said in (Said)
+// travel with it, and a command's exit is its code; one built from another wraps it (%w,
+// Failure.Err, report.Wrapf). Its text (err.Error(), or %v or %s of an error) keeps only its
+// first message, so no say or fail helper takes it (report's, any Logger's at every level,
+// SayCode, cmd/devopsy's fail), no error is made of it (errors.New, fmt.Errorf, report.Errorf
+// and Wrapf), and no Failure's or cli.ExitError's message or details hold it. Read on the syntax tree, so a statement over several
+// lines is one; an error is an .Error() call, or an argument named as one (err, rerr, x.Err).
+func TestErrorsSaidWhole(t *testing.T) {
+	t.Parallel()
+	sayers := map[string]bool{"Say": true, "SayErr": true, "SayAll": true, "Sayf": true, "SayCode": true, "Info": true, "Warn": true, "Error": true, "Fail": true, "Debug": true, "Trace": true, "PassOn": true}
+	errName := regexp.MustCompile(`^([a-z]*[eE]rr|err[A-Z]\w*)$`)
+	// allowed is each place an error's text stays on purpose, with its reason.
+	allowed := []struct{ file, text string }{
+		// A step's refusal says the command's message alone: the fix it carries is the command
+		// to type instead, and a step is fixed in the config.
+		{"cmd/devopsy/remote.go", `errors.New(step + ": " + err.Error())`},
+		// Several refusals of a compose file are one refusal's details, each in its own words
+		// without its "refused: " (refusals): they are words, never failures under it.
+		{"cmd/devopsy/door.go", `strings.TrimPrefix(r.Error(), "refused: ")`},
+	}
+	// textOf says whether e holds an error's text: an .Error() call, or, as the argument of a
+	// format whose verb for it is %v or %s, an error by its name.
+	isErrorCall := func(n ast.Node) bool {
+		c, ok := n.(*ast.CallExpr)
+		if !ok || len(c.Args) != 0 {
+			return false
+		}
+		sel, ok := c.Fun.(*ast.SelectorExpr)
+		return ok && sel.Sel.Name == "Error"
+	}
+	holdsErrorCall := func(n ast.Node) bool {
+		found := false
+		ast.Inspect(n, func(m ast.Node) bool {
+			if isErrorCall(m) {
+				found = true
+			}
+			return !found
+		})
+		return found
+	}
+	isErr := func(e ast.Expr) bool {
+		switch e := e.(type) {
+		case *ast.Ident:
+			return errName.MatchString(e.Name)
+		case *ast.SelectorExpr:
+			return e.Sel.Name == "err" || e.Sel.Name == "Err"
+		}
+		return false
+	}
+	verb := regexp.MustCompile(`%[-+# 0-9.*]*[a-zA-Z%]`)
+	// formatsErr: a call whose format, its argument at, gives an error argument %v or %s.
+	formatsErrAt := func(c *ast.CallExpr, at int) bool {
+		if len(c.Args) < at+2 {
+			return false
+		}
+		lit, ok := c.Args[at].(*ast.BasicLit)
+		if !ok {
+			return false
+		}
+		f, err := strconv.Unquote(lit.Value)
+		if err != nil {
+			return false
+		}
+		var verbs []string
+		for _, v := range verb.FindAllString(f, -1) {
+			if v != "%%" {
+				verbs = append(verbs, v[len(v)-1:])
+			}
+		}
+		for i, a := range c.Args[at+1:] {
+			if i < len(verbs) && (verbs[i] == "v" || verbs[i] == "s") && isErr(a) {
+				return true
+			}
+		}
+		return false
+	}
+	formatsErr := func(c *ast.CallExpr) bool { return formatsErrAt(c, 0) }
+	fmtCall := func(n ast.Node, names ...string) (*ast.CallExpr, bool) {
+		c, ok := n.(*ast.CallExpr)
+		if !ok {
+			return nil, false
+		}
+		sel, ok := c.Fun.(*ast.SelectorExpr)
+		if !ok {
+			return nil, false
+		}
+		x, ok := sel.X.(*ast.Ident)
+		return c, ok && x.Name == "fmt" && slices.Contains(names, sel.Sel.Name)
+	}
+	// holdsText: n holds an error's text, an .Error() call or a fmt.Sprintf of one.
+	holdsText := func(n ast.Node) bool {
+		found := false
+		ast.Inspect(n, func(m ast.Node) bool {
+			if isErrorCall(m) {
+				found = true
+			} else if c, ok := fmtCall(m, "Sprintf"); ok && formatsErr(c) {
+				found = true
+			}
+			return !found
+		})
+		return found
+	}
+	for _, f := range sources.Go(t, false) {
+		if strings.HasPrefix(f.Path, "internal/report/") || !strings.HasPrefix(f.Path, "cmd/") && !strings.HasPrefix(f.Path, "internal/") {
+			continue
+		}
+		fset := token.NewFileSet()
+		file, err := parser.ParseFile(fset, f.Path, f.Data, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		flag := func(n ast.Node) {
+			text := string(f.Data[fset.Position(n.Pos()).Offset:fset.Position(n.End()).Offset])
+			for _, a := range allowed {
+				if strings.HasPrefix(f.Path, a.file) && strings.Contains(text, a.text) {
+					return
+				}
+			}
+			t.Errorf("%s:%d makes an error's text alone into words: %s", f.Path, fset.Position(n.Pos()).Line, strings.Join(strings.Fields(text), " "))
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.CallExpr:
+				switch fun := n.Fun.(type) {
+				case *ast.SelectorExpr:
+					if x, ok := fun.X.(*ast.Ident); ok && x.Name == "errors" && fun.Sel.Name == "New" && holdsText(n) {
+						flag(n)
+					} else if c, ok := fmtCall(n, "Errorf"); ok && (holdsErrorCall(c) || formatsErr(c)) {
+						flag(n)
+					} else if x, ok := fun.X.(*ast.Ident); ok && x.Name == "report" && (fun.Sel.Name == "Errorf" || fun.Sel.Name == "Wrapf") && (holdsErrorCall(n) || formatsErrAt(n, 1)) {
+						flag(n)
+					} else if sayers[fun.Sel.Name] && len(n.Args) > 0 && holdsText(n) {
+						flag(n)
+					}
+				case *ast.Ident:
+					if fun.Name == "fail" && strings.HasPrefix(f.Path, "cmd/devopsy/") && holdsText(n) {
+						flag(n)
+					}
+				}
+			case *ast.CompositeLit:
+				typ := ""
+				switch t := n.Type.(type) {
+				case *ast.Ident:
+					typ = t.Name
+				case *ast.SelectorExpr:
+					typ = t.Sel.Name
+				}
+				if typ == "Failure" || typ == "ExitError" {
+					for _, e := range n.Elts {
+						if kv, ok := e.(*ast.KeyValueExpr); ok {
+							if k, ok := kv.Key.(*ast.Ident); ok && (k.Name == "Msg" || k.Name == "Details") && holdsText(kv.Value) {
+								flag(kv)
+							}
+						}
+					}
+				}
+			case *ast.AssignStmt:
+				for i, l := range n.Lhs {
+					if sel, ok := l.(*ast.SelectorExpr); ok && (sel.Sel.Name == "Msg" || sel.Sel.Name == "Details") && i < len(n.Rhs) && holdsText(n.Rhs[i]) {
+						flag(n)
+					}
+				}
+			}
+			return true
+		})
 	}
 }
 

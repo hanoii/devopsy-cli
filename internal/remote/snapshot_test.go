@@ -303,7 +303,7 @@ func TestSyncDecisionRestoreMark(t *testing.T) {
 	if i < 0 || j < 0 {
 		t.Fatalf("no *.partial) branch in syncBlock:\n%s", block)
 	}
-	script := "base=" + Quote(base) + "\nsync_id=7.1; reply=go\n" + syncDecision(`"$base/`+SyncTakenFile+`"`, `"$base/`+SyncIncompleteFile+`"`) + "case \"$reply.$sync_word\" in\n" + block[i:i+j] + ";;\nesac\n"
+	script := "base=" + Quote(base) + "\n" + readMark + "sync_id=7.1; reply=go\n" + syncDecision(`"$base/`+SyncTakenFile+`"`, `"$base/`+SyncIncompleteFile+`"`) + "case \"$reply.$sync_word\" in\n" + block[i:i+j] + ";;\nesac\n"
 	cmd := exec.Command("sh", "-c", script)
 	cmd.Env = []string{fakeDevopsy(t), SyncFromTargetEnv + "=vm1:prod"}
 	out, err := cmd.CombinedOutput()

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -36,18 +37,18 @@ const statusShowFormat = `<level>\t<key>\t<value>[\t<fix>]`
 // (docker compose ps, every one, state and health, and the services with
 // none), then the project's own entries (capabilities/status/show). In a
 // release on a server, its images and the server's disks too.
-func runStatus(cwd string, args []string, color bool) int {
+func runStatus(cwd string, args []string) int {
 	mode, code := reportArgs(nil, "--status", args, os.Stdout)
 	if code >= 0 {
 		return code
 	}
 	projectDir, err := cli.FindProjectDir(cwd)
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	facts, err := statusFacts(cwd, projectDir, cli.InRelease(projectDir))
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	var r statusReport
 	r.addFacts(facts, "")
@@ -72,10 +73,10 @@ func runStatusFacts(cwd string, args []string) int {
 	default:
 		projectDir, err := cli.FindProjectDir(cwd)
 		if err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 		if facts, err = statusFacts(cwd, projectDir, true); err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 	}
 	out, err := json.Marshal(facts)
@@ -90,15 +91,15 @@ func runStatusFacts(cwd string, args []string) int {
 // the server (its record, how many are kept, the last sync, what is cut
 // or running), then the facts of its current release there, formatted
 // here.
-func runRemoteStatus(t *remote.Target, args []string, color bool) int {
+func runRemoteStatus(t *remote.Target, args []string) int {
 	mode, code := reportArgs(t, "--status", args, os.Stdout)
 	if code >= 0 {
 		return code
 	}
 	var out bytes.Buffer
-	code, err := remote.SSH(t, remote.StatusScript(t), bytes.NewReader(nil), &out, false)
+	code, err := remote.Call{Target: t, Script: remote.StatusScript(t), Stdin: bytes.NewReader(nil), Stdout: &out}.Run(context.Background())
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	if code != 0 {
 		return code
@@ -335,11 +336,6 @@ type statusRelease struct {
 	ID string `json:"id"`
 	*remote.Record
 	Kept int `json:"kept"`
-}
-
-// add appends an entry of one line.
-func (r *statusReport) add(level, key, line string) {
-	r.Entries = append(r.Entries, remote.StatusEntry{Level: level, Key: key, Lines: []string{line}})
 }
 
 // addHeader adds the environment's state on the server (remote.EnvStatus,

@@ -19,7 +19,7 @@ func TestHumanBytes(t *testing.T) {
 func TestUploadProgress(t *testing.T) {
 	t.Parallel()
 	var out bytes.Buffer
-	p := newUploadProgress(&out, false, 2000)
+	p := newUploadProgress(&out, 2000)
 	p.add(1000)
 	if got := out.String(); !strings.Contains(got, "\r\033[Kdevopsy: uploading 1.0 kB of 2.0 kB (50%)") {
 		t.Fatalf("progress line: %q", got)
@@ -40,7 +40,7 @@ func TestUploadProgress(t *testing.T) {
 	}
 
 	// Not a terminal: nothing drawn, the summary only.
-	q := newUploadProgress(nil, false, 10)
+	q := newUploadProgress(nil, 10)
 	q.add(10)
 	if done := q.done("1"); !strings.HasPrefix(done, "uploaded 1: 10 B in ") {
 		t.Fatalf("summary: %q", done)
@@ -52,7 +52,7 @@ func TestUploadProgress(t *testing.T) {
 func TestUploadProgressBefore(t *testing.T) {
 	t.Parallel()
 	var term, said bytes.Buffer
-	p := newUploadProgress(&term, false, 100)
+	p := newUploadProgress(&term, 100)
 	p.add(10)
 	_, _ = p.before(&said).Write([]byte("devopsy: upgrade it\n"))
 	p.drawn = time.Time{}

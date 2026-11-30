@@ -9,7 +9,7 @@ import (
 	"github.com/compose-spec/compose-go/v2/dotenv"
 )
 
-// What every session carries for the hints a devopsy on the server says (SSHStreams):
+// What every session carries for the hints a devopsy on the server says (Call.Run):
 // devopsy talking to devopsy, internal, and only ever a hint's command, never a decision.
 const (
 	// CommandEnv is the operator's command as typed (Command), the same through every session

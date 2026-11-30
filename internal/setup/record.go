@@ -149,7 +149,7 @@ func ReadRecord(path string) (r Record, exists bool, err error) {
 	}
 	r, err = ParseRecord(data)
 	if err != nil {
-		return Record{}, true, fmt.Errorf("%s: %v", path, err)
+		return Record{}, true, fmt.Errorf("%s: %w", path, err)
 	}
 	return r, true, nil
 }

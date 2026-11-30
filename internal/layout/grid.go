@@ -534,7 +534,7 @@ func (g *Grid) render(room int) []string {
 			// row's indent and guides.
 			n := 0
 			for _, l := range lines {
-				n = max(n, Width(strings.TrimLeft(Strip(l), " ")))
+				n = max(n, Width(strings.TrimLeft(strip(l), " ")))
 			}
 			if n > 0 {
 				under = strings.Repeat(" ", indentOf(r, 0)) + strings.Repeat("-", n)

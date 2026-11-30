@@ -35,7 +35,7 @@ func readParent(ctx context.Context, p *remote.Target, trace bool) (parentVars, 
 	var out bytes.Buffer
 	// A parent out of reach fails in seconds (SSHOptions' connect
 	// timeout), never holding up what refreshes from it.
-	code, err := remote.SSHContext(ctx, p, nil, remote.ParentReadScript(p, trace), bytes.NewReader(nil), &out, false, nil)
+	code, err := remote.Call{Target: p, Script: remote.ParentReadScript(p, trace), Stdin: bytes.NewReader(nil), Stdout: &out}.Run(ctx)
 	if err != nil {
 		return parentVars{}, err
 	}
@@ -210,7 +210,7 @@ func writeParentEnv(ctx context.Context, c, src *remote.Target, ref string, read
 		return err
 	}
 	var res bytes.Buffer
-	code, err := remote.SSHContext(remote.WithGate(ctx), c, nil, remote.ParentEnvWriteScript(c, pendingID), strings.NewReader(remote.GatedInput(content)), &res, false, nil)
+	code, err := remote.Call{Target: c, Script: remote.ParentEnvWriteScript(c, pendingID), Stdin: strings.NewReader(remote.GatedInput(content)), Stdout: &res, Gate: true}.Run(ctx)
 	if err != nil {
 		return err
 	}
@@ -274,7 +274,7 @@ func refreshParentEnv(ctx context.Context, c *remote.Target, projectDir string, 
 		line = *header
 	} else {
 		var out bytes.Buffer
-		code, err := remote.SSHContext(ctx, c, nil, remote.ParentEnvReadScript(c), bytes.NewReader(nil), &out, false, nil)
+		code, err := remote.Call{Target: c, Script: remote.ParentEnvReadScript(c), Stdin: bytes.NewReader(nil), Stdout: &out}.Run(ctx)
 		if err != nil || code != 0 {
 			log.Warn(fmt.Sprintf("could not read @%s's shared/%s: its copy of its parent's variables stays as it was", targetRef(c), remote.ParentEnvFile))
 			return
@@ -289,7 +289,7 @@ func refreshParentEnv(ctx context.Context, c *remote.Target, projectDir string, 
 	ref, from := remote.ParseParentEnvRef(line)
 	if from {
 		if src, err = remote.LoadTarget(projectDir, ref, projectEnv); err != nil {
-			log.Warn(fmt.Sprintf("@%s's shared/%s names %s, which does not resolve (%v): the copy stays as it was", targetRef(c), remote.ParentEnvFile, ref, err))
+			log.SayErr(report.WarnLevel, fmt.Errorf("@%s's shared/%s names %s, which does not resolve (%w): the copy stays as it was", targetRef(c), remote.ParentEnvFile, ref, err))
 			return
 		}
 		// Recorded, not typed here: named as it resolves now.
@@ -303,18 +303,188 @@ func refreshParentEnv(ctx context.Context, c *remote.Target, projectDir string, 
 		ref = src.Address
 	}
 	if sameHost(c.Host, src.Host) {
-		code, err := remote.SSHContext(ctx, c, nil, remote.ParentEnvCopyScript(c, src.Path, remote.ParentEnvHeader(ref, from), from), bytes.NewReader(nil), io.Discard, false, nil)
-		if err != nil || code != 0 {
-			log.Warn(fmt.Sprintf("could not copy @%s's shared/%s into @%s's (%v, %d): the copy stays as it was", targetRef(src), remote.ParentEnvFile, targetRef(c), err, code))
+		code, err := remote.Call{Target: c, Script: remote.ParentEnvCopyScript(c, src.Path, remote.ParentEnvHeader(ref, from), from), Stdin: bytes.NewReader(nil), Stdout: io.Discard}.Run(ctx)
+		if err != nil {
+			log.SayErr(report.WarnLevel, fmt.Errorf("could not copy @%s's shared/%s into @%s's (%w): the copy stays as it was", targetRef(src), remote.ParentEnvFile, targetRef(c), err))
+		} else if code != 0 {
+			log.Warn(fmt.Sprintf("could not copy @%s's shared/%s into @%s's (%d): the copy stays as it was", targetRef(src), remote.ParentEnvFile, targetRef(c), code))
 		}
 		return
 	}
 	read, err := readParent(ctx, src, false)
 	if err != nil {
-		log.Warn(fmt.Sprintf("could not read @%s's variables (%v): @%s's copy of them stays as it was", targetRef(src), err, targetRef(c)))
+		log.SayErr(report.WarnLevel, fmt.Errorf("could not read @%s's variables (%w): @%s's copy of them stays as it was", targetRef(src), err, targetRef(c)))
 		return
 	}
 	if err := writeParentEnv(ctx, c, src, ref, read, from, "", log); err != nil {
-		log.Warn(err.Error() + ": the copy stays as it was")
+		log.SayErr(report.WarnLevel, fmt.Errorf("%w: the copy stays as it was", err))
 	}
+}
+
+// inheritVars writes what a child gets from its parent's server, from
+// one read of its files (parentLevels): the keys the parent's current
+// release's inherit: names (job.inherit, never the checkout's: a checkout
+// could otherwise take any of the parent's variables into a child), each
+// from the nearest of its shared/.env, its inherit.env (what it inherited
+// itself, down a chain), its instance's and project's .env and its
+// parent.env, as the child's shared/inherit.env: the whole file, so a
+// resync replaces it. With pending (a re-sync), into the child's
+// remote.SyncInheritPending instead, before the holder prepares: the sync
+// reads its labels and everything else from it, and moves it into place
+// on go, so a failed copy changes nothing. The child's own shared/.env
+// wins over it, and a key set there too is named. A key the parent does
+// not set is reported, never written. With copy (a sync's: from its own
+// source), also the child's copy of the parent's instance and project
+// levels (writeParentEnv), when the parent is on another server. Values travel over SSH's stdin, and only names
+// are printed.
+func inheritVars(ctx context.Context, job *syncJob, rlog *releaseLog, pending, copy bool) error {
+	c, p := job.child, job.parent
+	// On one server the child copies its parent's parent.env itself
+	// (SyncOptions.SameServerFrom).
+	copy = copy && !job.sameHost
+	if len(job.inherit) == 0 && !copy {
+		return nil
+	}
+	log := report.Default().Tee(rlog.Line)
+	var read parentVars
+	if job.read != nil {
+		// The check's read (checkInherited), one session for both.
+		read = *job.read
+	} else {
+		var err error
+		if read, err = readParent(ctx, p, len(job.inherit) > 0); err != nil {
+			return err
+		}
+	}
+	files := read.levels
+	// The inherited variables pending on a re-sync (a first release's are
+	// kept whatever happens: the next release is a first one again); the
+	// copy pending on every sync, so one that aborts leaves the child's
+	// copy, and the source it names, as they were.
+	pendingID := ""
+	if pending {
+		pendingID = job.id
+	}
+	if len(job.inherit) == 0 {
+		if copy {
+			return writeParentEnv(ctx, c, p, job.sourceRef(), read, job.from, job.id, log)
+		}
+		return nil
+	}
+
+	// Nearest first, as the parent's devopsy read them (its values).
+	var lines strings.Builder
+	var keys, missing []string
+	for _, k := range job.inherit {
+		if v, ok := nearestValue(files, k); ok {
+			lines.WriteString(cli.DotenvLine(k, v) + "\n")
+			keys = append(keys, k)
+		} else {
+			missing = append(missing, k)
+		}
+	}
+	// With the copy, both in one session.
+	var copied, left []string
+	if copy {
+		var content string
+		var err error
+		if content, copied, left, err = copyContent(job.sourceRef(), read, job.from); err != nil {
+			return err
+		}
+		lines.WriteString(remote.ParentVarsSeparator + "\n" + content)
+	}
+	var res bytes.Buffer
+	// Gated: the variables go once the child holds its release lock.
+	code, err := remote.Call{Target: c, Script: remote.ParentVarsWriteScript(c, keys, pendingID, job.id, true, copy), Stdin: strings.NewReader(remote.GatedInput(lines.String())), Stdout: &res, Gate: true}.Run(ctx)
+	if err != nil {
+		return err
+	}
+	if code != 0 {
+		return fmt.Errorf("could not write @%s's inherited variables (%d)", targetRef(c), code)
+	}
+	shadowed, before := remote.ParseParentVarsWritten(res.String())
+	if copy {
+		saidCopied(c, p, copied, before, log)
+		toolVarsLeft(c, p, left, log)
+	}
+	switch {
+	case len(keys) > 0 && pending:
+		log.Info(fmt.Sprintf("inherited %s from @%s for @%s's sync (its shared/%s once the copy is in)", strings.Join(keys, ", "), targetRef(p), targetRef(c), remote.InheritFile))
+	case len(keys) > 0:
+		log.Info(fmt.Sprintf("inherited %s from @%s into @%s's shared/%s", strings.Join(keys, ", "), targetRef(p), targetRef(c), remote.InheritFile))
+	}
+	if len(shadowed) > 0 {
+		log.Say(report.WarnLevel, fmt.Sprintf("@%s's own shared .env also sets %s, which wins there", targetRef(c), strings.Join(shadowed, ", ")), nil, report.Hint("to inherit it:", "devopsy @"+targetRef(c)+" --vars unset "+strings.Join(shadowed, " ")))
+	}
+	if len(missing) > 0 {
+		// Info: a parent leaves a key of its inherit: unset on purpose (a login open on prod).
+		log.Info(fmt.Sprintf("not inherited, @%s sets none of them: %s (its current release's inherit:)", targetRef(p), strings.Join(missing, ", ")))
+	}
+	return nil
+}
+
+// runInherit implements devopsy @<child> --inherit: the parent's inherited
+// variables into the child, nothing copied, no run step.
+func runInherit(t *remote.Target, projectDir string, projectEnv func(string) (string, bool), projectName string, args []string) int {
+	if len(args) > 0 {
+		return usage(t, cli.UsageError{Flag: "--inherit", Word: args[0]})
+	}
+	if t.Parent == "" {
+		return fail(fmt.Sprintf("@%s is not a child: no parent: in its config", targetRef(t)))
+	}
+	if t.ParentErr != nil {
+		return failErr(t.ParentErr)
+	}
+	p := t.ParentTarget
+	job := &syncJob{child: t, parent: p, projectName: projectName, parentName: p.ComposeName()}
+	var parentEnv string
+	for _, x := range []*remote.Target{p, t} {
+		var out bytes.Buffer
+		script := remote.CurrentExistsScript(x, nil)
+		if x == p {
+			script = remote.ParentInheritScript(p)
+		}
+		code, err := remote.Call{Target: x, Script: script, Stdin: bytes.NewReader(nil), Stdout: &out}.Run(context.Background())
+		if err != nil {
+			return failErr(err)
+		}
+		if code != 0 {
+			return fail(fmt.Sprintf("could not check @%s (%d)", targetRef(x), code))
+		}
+		if !remote.ParseCurrent(out.String()).Current {
+			return fail(fmt.Sprintf("@%s (%s:%s) has no current release: release it first", targetRef(x), x.Host, x.Path))
+		}
+		if x == p {
+			job.inherit = remote.ParseInherit(out.String())
+		} else {
+			parentEnv = remote.ParseCurrent(out.String()).ParentEnv
+		}
+	}
+	rlog := newReleaseLog("inherit", t)
+	// The copy of the parent's server's levels, from where the last sync
+	// copied it, whatever inherit: says.
+	refreshParentEnv(context.Background(), t, projectDir, projectEnv, &parentEnv, report.Default().Tee(rlog.Line))
+	if len(job.inherit) == 0 {
+		// Nothing inherited now: what was goes, as a sync naming keys
+		// replaces the file.
+		code, err := remote.Call{Target: t, Script: remote.InheritWriteScript(t, nil, ""), Stdin: strings.NewReader(remote.GatedInput("")), Stdout: io.Discard, Gate: true}.Run(context.Background())
+		if err != nil {
+			return failErr(fmt.Errorf("could not empty @%s's shared/%s: %w", targetRef(t), remote.InheritFile, err))
+		}
+		if code != 0 {
+			return fail(fmt.Sprintf("could not empty @%s's shared/%s (%d)", targetRef(t), remote.InheritFile, code))
+		}
+		report.Warn(fmt.Sprintf("@%s inherits nothing: no inherit: on %s in @%s's current release, so its shared/%s is empty now", targetRef(t), p.Name, targetRef(p), remote.InheritFile))
+		return 0
+	}
+	if err := inheritVars(context.Background(), job, rlog, false, false); err != nil {
+		return failErr(fmt.Errorf("inherit: %w", err))
+	}
+	// What applies them, as --vars set says it.
+	var out bytes.Buffer
+	if code, err := (remote.Call{Target: t, Script: remote.VarsHintScript(t), Stdin: bytes.NewReader(nil), Stdout: &out}).Run(context.Background()); err == nil && code == 0 {
+		_, applied := remote.ParseVarsApplied(out.String())
+		sayApplied(t, nil, "inherited into "+varsScope(t, nil), cli.Edit{File: ".env"}, applied)
+	}
+	return 0
 }

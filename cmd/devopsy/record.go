@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
@@ -211,19 +212,14 @@ func restoreOwnStops(cwd string) error {
 		return nil
 	}
 	own := rec.own
-	if len(own) > 0 {
-		exited, err := servicesIn(cwd, "exited")
-		if err != nil {
+	s, err := planStarts(cwd, own, startOpts{exited: true})
+	if err != nil {
+		return err
+	}
+	if len(s.start) > 0 {
+		report.Info("starting " + strings.Join(s.start, ", ") + ": nothing was written into their data")
+		if err := s.startWaiting(cwd); err != nil {
 			return err
-		}
-		if start := intersect(own, exited); len(start) > 0 {
-			report.Info("starting " + strings.Join(start, ", ") + ": nothing was written into their data")
-			if err := compose(cwd, errOut, append([]string{"start"}, start...)...); err != nil {
-				return fmt.Errorf("docker compose start: %w", err)
-			}
-			if err := waitHealthy(cwd, start); err != nil {
-				return err
-			}
 		}
 	}
 	rec.stops = slices.DeleteFunc(rec.stops, func(name string) bool { return slices.Contains(own, name) })
@@ -261,4 +257,117 @@ func (rec syncRecord) write(cwd string) error {
 		return fmt.Errorf("recording the services to restore: %w", err)
 	}
 	return nil
+}
+
+// settleStops starts what an operation killed outright left stopped,
+// unless the environment is marked (a mark keeps its set down): a take's
+// snapshot lines, and the stop lines a push, an import before its mark
+// or a release past its switch left (a release snapshot's, which
+// release-record live made stop lines). Every caller holds the release
+// lock (a push and an export shared, with the sync lock) and runs it
+// before it stops anything, so such a line is a leftover by
+// construction, but for a killed sync holder's (its files are there:
+// they become its mark) and the release's own stop lines inside its
+// activation or a data hook (remote.HeldStopsEnv: the sync of a release that syncs
+// settles past its switch). A start of stop lines that fails only warns
+// and keeps them (a start gate refusing a link would fail every release
+// that could remove it); a take's lines fail it as before.
+func settleStops(cwd, base string) error {
+	rec, ok := readSyncRecord(cwd)
+	// A sync's claimed or taken record means its holder was killed while
+	// the copy wrote: its stop lines keep the services off a copy that may
+	// be half the parent's, and the settle after this marks it (review
+	// round 6: started here first, the database ran on it before the mark).
+	syncing := fileExists(filepath.Join(base, remote.SyncStartedFile)) || fileExists(filepath.Join(base, remote.SyncTakenFile))
+	stops := len(rec.stops) > 0 && len(rec.writers) == 0 && !syncing && os.Getenv(remote.HeldStopsEnv) == ""
+	if !ok || (len(rec.snaps) == 0 && !stops) {
+		return nil
+	}
+	if readMark(base) != nil {
+		return nil
+	}
+	// Only what the current release has: compose start refuses a service
+	// it lacks (a release that dropped one, killed outright before its
+	// release-record live, left it in the lines), as restoreServices does.
+	_, services, err := cli.SyncServices(cwd, os.Environ())
+	if err != nil {
+		return err
+	}
+	var names []string
+	for _, s := range services {
+		names = append(names, s.Name)
+	}
+	if start := intersect(rec.snaps, names); len(start) > 0 {
+		report.Info("starting what snapshot " + rec.snapID + ", cut off, left stopped: " + strings.Join(start, " "))
+		if err := startStops(cwd, start); err != nil {
+			return err
+		}
+	}
+	rec, _ = readSyncRecord(cwd)
+	rec.snaps, rec.snapID = nil, ""
+	if stops {
+		start := intersect(rec.stops, names)
+		if len(start) > 0 {
+			report.Info("starting what an operation cut off left stopped: " + strings.Join(start, " "))
+		}
+		if err := startStops(cwd, start); err != nil {
+			report.Warn(report.Default().Words(err), "they stay down, recorded, for the next release, sync, import or snapshot here to start")
+		} else {
+			rec.stops, rec.own, rec.ownID = nil, nil, ""
+		}
+	}
+	ranOnData(cwd, base)
+	if !rec.first && len(rec.stops) == 0 && len(rec.own) == 0 && len(rec.writers) == 0 {
+		return removeIfThere(filepath.Join(filepath.Dir(cwd), syncState))
+	}
+	return rec.write(cwd)
+}
+
+// ranOnData records in the data's history what the current release's
+// data services run now, as img ran after a run step does: a settle that
+// made one again on the image the release holds it on ran that image on
+// the data (a release killed past its switch: OrbStack cuts, round 8),
+// and a rollback would hold the data on the older one.
+func ranOnData(cwd, base string) {
+	rel := remote.ReleaseFile(filepath.Join(cwd, cli.ProjectDirName), "")
+	if rel == "" {
+		return
+	}
+	set, err := serverImages(cwd, composeName(cwd), errOut)
+	if err != nil {
+		report.SayErr(report.WarnLevel, fmt.Errorf("not recording what runs on the data: %w", err))
+		return
+	}
+	_ = set.RanCut(base, rel)
+}
+
+// releaseRecord turns a release snapshot's lines in the record into the
+// release's own stop lines once it is current (live), so a settle past
+// the switch (a release that syncs runs one) never starts them; once the
+// run step ended (done) those stop lines go.
+func releaseRecord(cwd, how, next string) error {
+	rec, ok := readSyncRecord(cwd)
+	if !ok {
+		return nil
+	}
+	switch how {
+	case "live":
+		for _, name := range rec.snaps {
+			if !slices.Contains(rec.stops, name) {
+				rec.stops = append(rec.stops, name)
+			}
+		}
+		rec.snaps, rec.snapID = nil, ""
+	case "done":
+		data, _ := os.ReadFile(filepath.Join(next, releaseStoppedFile))
+		names := strings.Fields(string(data))
+		// What it could not start stays in the record, for whatever takes
+		// the lock next: nothing else would start it.
+		down := startLeftDown(cwd, intersect(names, rec.stops))
+		rec.stops = slices.DeleteFunc(rec.stops, func(s string) bool { return slices.Contains(names, s) && !slices.Contains(down, s) })
+	}
+	if !rec.first && len(rec.stops) == 0 && len(rec.own) == 0 && len(rec.snaps) == 0 && len(rec.writers) == 0 {
+		return removeIfThere(filepath.Join(filepath.Dir(cwd), syncState))
+	}
+	return rec.write(cwd)
 }

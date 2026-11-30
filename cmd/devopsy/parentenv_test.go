@@ -392,3 +392,61 @@ func TestToolVarsLeftNamesTheChildAsTyped(t *testing.T) {
 		t.Errorf("the child typed @dev, named otherwise:\n%s", out.String())
 	}
 }
+
+// The copy holds every key compose's parser reads in the parent's files,
+// named as compose names them ([A-Za-z0-9_.-], a digit first too), and
+// nothing else: a quoted value of several lines under such a key is that
+// key's, never lines of its own.
+func TestCopyTextComposeKeys(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ name, project string }{
+		{"a key with a dash or a dot", "APP-NAME=shop\napp.region=eu\n"},
+		{"a key starting with a digit", "1ST=one\n"},
+		{"a value of several lines under a dotted key", "app.cert=\"-----BEGIN\nREGION=inside\n-----END\"\n"},
+	} {
+		want, err := dotenv.UnmarshalWithLookup(c.project, nil)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		text, _, _, err := copyText(map[string]string{"project": c.project})
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		got, err := dotenv.UnmarshalWithLookup(text, nil)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if !maps.Equal(got, want) {
+			t.Errorf("%s: the copy reads as %q, the file as %q:\n%s", c.name, got, want, text)
+		}
+	}
+}
+
+// --inherit into a child whose parent inherits nothing empties the child's shared/inherit.env;
+// a write that fails on the server (its exit, no ssh error) says the exit code, never an error
+// it does not have. Skipped as root, which writes into a read-only directory; the checks run
+// as a plain user.
+func TestInheritNothingFailureSaysItsExit(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root writes into a read-only directory")
+	}
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release"); code != 0 {
+		t.Fatalf("dev's release (%d):\n%s", code, out)
+	}
+	s.logs()
+	shared := filepath.Join(s.root, "shop", "dev", "shared")
+	if err := os.Chmod(shared, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(shared, 0o755) })
+	out, code := s.run(nil, "@dev", "--inherit")
+	if code == 0 {
+		t.Fatalf("--inherit went through with the child's shared/ read-only:\n%s", out)
+	}
+	if !strings.Contains(out, "devopsy: error: could not empty @dev's shared/inherit.env (") || strings.Contains(out, "%!") {
+		t.Errorf("the failure says no exit code, or a formatting error of Go's (a nil error wrapped with %%w):\n%s", out)
+	}
+}

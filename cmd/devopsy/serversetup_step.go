@@ -1035,22 +1035,22 @@ func startFailed(result string) error {
 // restart's wait, the checks again, then what it did and what waits. In upgrade mode a
 // failure is a warning, a changed part is left unasked, and nothing restarts.
 func applySetup(h setupHost, a setupApply) int {
-	// fail says what failed, a warning under --upgrade, whose every word is one; end is the
+	// fail says err whole (report.SayErr), a warning under --upgrade, whose every word is one; end is the
 	// apply's exit once it went as far as it could, 1 for a refusal or a failure, 0 under
 	// --upgrade; failed both, for what ends the apply.
 	refused, failures := false, 0
 	var f setup.Facts
-	fail := func(msg string, details ...string) {
+	fail := func(err error) {
 		failures++
 		if a.upgrade {
 			var fixes []report.Remedy
 			if setupOffered(f) {
 				fixes = append(fixes, report.Fix("run --server-setup for this server"))
 			}
-			report.Say(report.WarnLevel, msg, details, fixes...)
+			report.SayErr(report.WarnLevel, err, fixes...)
 			return
 		}
-		report.Error(msg, details...)
+		report.Fail(err)
 	}
 	// newRecord is the record this apply made first, said last, once the setup went through
 	// (Docker's restart included): after a failure, a line saying the server is set up would
@@ -1066,8 +1066,8 @@ func applySetup(h setupHost, a setupApply) int {
 		}
 		return code
 	}
-	failed := func(msg string, details ...string) int {
-		fail(msg, details...)
+	failed := func(err error) int {
+		fail(err)
 		return end()
 	}
 	// outcome ends an apply that refusals stopped, saying what it left: info after the
@@ -1075,7 +1075,7 @@ func applySetup(h setupHost, a setupApply) int {
 	// naming --server-setup, as fail says it.
 	outcome := func(msg string) int {
 		if a.upgrade {
-			return failed(msg)
+			return failed(errors.New(msg))
 		}
 		report.Info(msg)
 		return end()
@@ -1088,7 +1088,7 @@ func applySetup(h setupHost, a setupApply) int {
 		if !a.upgrade && errors.As(err, new(waitEnded)) {
 			return failErr(lockGaveUp(err))
 		}
-		return failed(err.Error())
+		return failed(err)
 	}
 	defer lock.Close()
 
@@ -1113,7 +1113,7 @@ func applySetup(h setupHost, a setupApply) int {
 	ha.rootRead = rootReadOther(h, false)
 	rd, err := readSetupAt(ha, readHostDocker(h), proposed)
 	if err != nil {
-		return failed(err.Error())
+		return failed(err)
 	}
 	f = rd.facts
 	// A refusal stops only the steps that need what it refuses (setup.Facts.Goes), each said
@@ -1132,7 +1132,7 @@ func applySetup(h setupHost, a setupApply) int {
 			r := rd.record
 			r.Floor = floorNote(rd.floorMet)
 			if err := setup.WriteRecord(record, r); err != nil {
-				fail(err.Error())
+				fail(err)
 			}
 		}
 		return outcome(cmp.Or(refusedLine(f), nothingChanged))
@@ -1186,7 +1186,7 @@ func applySetup(h setupHost, a setupApply) int {
 		out, changed, err := rd.daemon.Merge(put)
 		switch {
 		case err != nil:
-			fail(err.Error())
+			fail(err)
 			put, putNames, next, recorded = nil, nil, rd.record, false
 		case changed:
 			daemonText = out
@@ -1229,7 +1229,7 @@ func applySetup(h setupHost, a setupApply) int {
 		// The apply holds the setup lock already (applyLock).
 		hold, busy, err := holdServer(f.Root, holdHow{})
 		if err != nil {
-			return failed(err.Error() + ": nothing changed")
+			return failed(fmt.Errorf("%w: nothing changed", err))
 		}
 		if busy != "" {
 			report.Fail(errors.New(busy+": Docker is not restarted under it, and nothing changed"),
@@ -1275,7 +1275,7 @@ func applySetup(h setupHost, a setupApply) int {
 			failures++
 			sayRefusalsOf([]setup.Refusal{*r}, nil, "", sayLevel(a.upgrade), nil, false)
 		} else if runErr != nil {
-			fail(err.Error())
+			fail(runErr)
 		}
 		if !did(remote.SetupPut + " " + setup.DaemonFile) {
 			if len(a.answers) > 0 {
@@ -1305,7 +1305,7 @@ func applySetup(h setupHost, a setupApply) int {
 	// devopsy could not read, which it says to remove.
 	if (recorded || (!rd.exists && !a.upgrade)) && !slices.Contains(f.Refused(), setup.RefusalRecord) && !slices.Contains(f.Refused(), setup.RefusalDeployUser) {
 		if err := setup.WriteRecord(record, next); err != nil {
-			fail(err.Error())
+			fail(err)
 		} else if !rd.exists {
 			newRecord = record
 		}
@@ -1318,12 +1318,8 @@ func applySetup(h setupHost, a setupApply) int {
 			// The marker is there already; the system's restart flag goes now, by a root run
 			// that needs Docker up, and only now: raised before the restart, a restart that
 			// came would leave a reboot asked for nothing.
-			said := &report.Failure{Msg: err.Error()}
-			var cause *report.Failure
-			if errors.As(err, &cause) {
-				said.Remedies = cause.Remedies
-			}
-			said.Remedies = append(said.Remedies, report.Hint("what Docker said, as root:", "journalctl -u docker.service"))
+			// The cause's own fixes are said with it (report.SayErr), this hint after them.
+			said := report.Wrapf([]report.Remedy{report.Hint("what Docker said, as root:", "journalctl -u docker.service")}, "%w", err)
 			var marked bytes.Buffer
 			failures++
 			switch err := rootSetupRun(h, f.Root, nil, "", "", "", false, false, "mark", before, "", rd.flags, &marked); {
@@ -1336,7 +1332,7 @@ func applySetup(h setupHost, a setupApply) int {
 				// Docker down, no root run goes: the firewall waits for the next run, said.
 				dockerDown = true
 			default:
-				said.Details = []string{"nothing was flagged for a reboot: " + err.Error()}
+				said.Details = []string{"nothing was flagged for a reboot: " + report.Default().Words(err)}
 				report.Fail(said)
 			}
 		}
@@ -1347,11 +1343,11 @@ func applySetup(h setupHost, a setupApply) int {
 	fwRan := false
 	if fw := f.Firewall; fw != nil && fw.State.Changes() && f.Goes(setup.StepFirewall) {
 		if dockerDown {
-			fail("not applied: " + setup.FirewallItemName + ", Docker not answering since its restart")
+			fail(errors.New("not applied: " + setup.FirewallItemName + ", Docker not answering since its restart"))
 		} else if a.upgrade && !fw.State.Upgrade() {
 			report.Warn("--upgrade leaves the metadata firewall to --server-setup: " + firewallLine(fw))
 		} else if err := applyFirewall(h, fw); err != nil {
-			fail(err.Error(), report.Details(err)...)
+			fail(err)
 		} else {
 			fwRan = true
 		}
@@ -1360,7 +1356,7 @@ func applySetup(h setupHost, a setupApply) int {
 	// The checks again: what was applied must read in sync now, a refused step's left aside.
 	again, err := readSetup(h, readHostDocker(h))
 	if err != nil {
-		fail(err.Error())
+		fail(err)
 		return end()
 	}
 	var left []string
@@ -1390,7 +1386,7 @@ func applySetup(h setupHost, a setupApply) int {
 		left = append(left, why)
 	}
 	if len(left) > 0 {
-		fail("what was applied did not hold", left...)
+		fail(&report.Failure{Msg: "what was applied did not hold", Details: left})
 	}
 	// An apply with no failure notes the devopsy that made it, which --upgrade applies once:
 	// one a refusal stopped a change of is applied again. Every apply notes whether this
@@ -1404,7 +1400,7 @@ func applySetup(h setupHost, a setupApply) int {
 		r.Floor = floorNote(again.floorMet)
 		if r.Version != again.record.Version || r.Floor != again.record.Floor {
 			if err := setup.WriteRecord(record, r); err != nil {
-				fail(err.Error())
+				fail(err)
 			}
 		}
 	}
@@ -1837,7 +1833,7 @@ func applyFirewall(h setupHost, fw *setup.FirewallFact) error {
 	if fw.State == setup.FirewallRemove {
 		run := firewallRun(remote.FirewallRemove(), true)
 		run.Args = []string{h.root}
-		if err := run.run(io.Discard, func(err error) error { return fmt.Errorf("the firewall's run as root: %v", err) }); err != nil {
+		if err := run.run(io.Discard, func(err error) error { return fmt.Errorf("the firewall's run as root: %w", err) }); err != nil {
 			return err
 		}
 		report.Info("removed devopsy's firewall (firewall: metadata: allow): containers reach the cloud's metadata services")

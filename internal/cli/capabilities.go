@@ -152,15 +152,15 @@ func (p *loadedProject) computeEnv() error {
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		msg := fmt.Sprintf("%s: %v", file, err)
+		// What it said on its stderr, under its failure.
 		if s := strings.TrimSpace(stderr.String()); s != "" {
-			msg += "\n" + s
+			return &ExitError{Code: 1, Err: fmt.Errorf("%s: %w\n%s", file, err, s)}
 		}
-		return &ExitError{Code: 1, Msg: msg}
+		return &ExitError{Code: 1, Err: fmt.Errorf("%s: %w", file, err)}
 	}
 	vars, err := dotenv.UnmarshalBytesWithLookup(out, p.env.Lookup)
 	if err != nil {
-		return &ExitError{Code: 1, Msg: fmt.Sprintf("%s: its output: %v", file, err)}
+		return &ExitError{Code: 1, Err: fmt.Errorf("%s: its output: %w", file, err)}
 	}
 	// Read as the output was parsed, before its own variables were set (a value reading
 	// one the output prints later would parse otherwise), and masked with its secrets too.

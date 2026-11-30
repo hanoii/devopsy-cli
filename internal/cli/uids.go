@@ -72,7 +72,7 @@ func (p *loadedProject) setUIDs(cwd string, project *remote.Project) error {
 	if InRelease(p.dir) {
 		root, envOwner, err := releaseOwners(p.dir)
 		if err != nil {
-			return &ExitError{Code: 1, Msg: "the uids of this release: " + err.Error()}
+			return &ExitError{Code: 1, Err: fmt.Errorf("the uids of this release: %w", err)}
 		}
 		// One claims directory per server: a project directory linked to another disk resolves
 		// under that disk, so the configured release root wins when the release, as it was
@@ -89,7 +89,7 @@ func (p *loadedProject) setUIDs(cwd string, project *remote.Project) error {
 		}
 		envUID, projectUID, id, err := claim(root, envOwner)
 		if err != nil {
-			return &ExitError{Code: 1, Msg: "the uids of " + envOwner.String() + ": " + err.Error()}
+			return &ExitError{Code: 1, Err: fmt.Errorf("the uids of %s: %w", envOwner.String(), err)}
 		}
 		p.uidRoot, p.uidOwner = root, envOwner
 		from := "its claim under " + filepath.Join(root, UIDsDir)

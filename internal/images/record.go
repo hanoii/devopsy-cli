@@ -31,7 +31,11 @@ func (s *Set) sayAll(lv report.Level, msg string, details []string, fixes ...rep
 func (s *Set) sayListing(what, rel string, err error) {
 	var f *report.Failure
 	if errors.As(err, &f) {
-		s.sayAll(report.ErrorLevel, f.Msg, f.Details, f.Remedies...)
+		details := f.Details
+		if c := f.Cause(); c != nil {
+			details = append(details[:len(details):len(details)], s.words(c))
+		}
+		s.sayAll(report.ErrorLevel, f.Msg, details, f.Remedies...)
 		return
 	}
 	s.say(report.ErrorLevel, "could not list the %s of %s: %v", what, filepath.Base(rel), err)

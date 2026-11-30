@@ -107,7 +107,7 @@ const (
 // release's, else the server's disks alone.
 func StatusScript(t *Target) string {
 	facts := devopsyCall("", []string{StatusFactsFlag}, true)
-	return "set -eu\n" + basePrelude(t) + `if [ -d "$base/.devopsy" ] && [ ! -d "$base/releases" ]; then
+	return "set -eu\n" + basePrelude(t) + `if ` + plainDir + `; then
   echo plain
   echo ---
   cd "$base" && ` + facts + `
@@ -135,7 +135,7 @@ fi
 var EnvStatus = fmt.Sprintf(`cur=$(readlink "$base/current" 2>/dev/null || true)
 if [ -z "$cur" ] || [ ! -d "$base/$cur/.devopsy" ]; then
   # The newest release when it failed: a first one that did not go live.
-  r=$(ls -1 "$base/releases" 2>/dev/null | grep -v '\.tmp$' | sort | tail -n 1) || true
+  r=$(`+newestRelease+`) || true
   if [ -n "$r" ] && [ -e "$base/releases/$r/`+FailedFile+`" ]; then
     printf 'none\t%%s\n' "$r"
   else

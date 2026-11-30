@@ -309,7 +309,7 @@ func TestScriptsVerboseCalls(t *testing.T) {
 
 // TestRoleHoldersChecksServer keeps the role check, the first session of
 // a release with a role, a session like the others: what the release
-// needs is checked there (WithAlsoNeeds), so a server whose devopsy
+// needs is checked there (Call.AlsoNeeds), so a server whose devopsy
 // lacks it refuses before Docker is asked anything.
 func TestRoleHoldersChecksServer(t *testing.T) {
 	t.Parallel()
@@ -4129,4 +4129,10 @@ exit 0
 	if file != 1 || imgs != file {
 		t.Errorf("the judge refusing for now: of the file the release exits %d, of the images %d (CheckStartAgain is %d), want both 1:\n%s", file, imgs, CheckStartAgain, out)
 	}
+}
+
+// WithNeeds is script with its needs (Needs) in front, for the prelude's
+// check, and also's (the needs of scripts a later session will send).
+func WithNeeds(script string, also ...string) string {
+	return needsLine(script, also...) + script
 }

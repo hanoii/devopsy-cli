@@ -196,9 +196,9 @@ prev=${prev%/` + CodeDir + `}; rb_from=$prev
 	// release it left. A rollback finishes it (below); a release or a
 	// restore leaves it as it is, marking that release rolled back as
 	// the rollback would have.
-	s += `cut_line=$(cat "$base/` + ActivatingFile + `" 2>/dev/null || true)
-cut_from=$(printf '%s' "$cut_line" | cut -f3)
-if [ "$(printf '%s' "$cut_line" | cut -f2)" != rollback ] || [ "releases/$(printf '%s' "$cut_line" | cut -f1)" != "$prev" ] || [ ! -d "$base/releases/${cut_from:-.}" ]; then cut_from=; fi
+	s += `read_activating || true
+cut_from=$act_from
+if [ "$act_kind" != rollback ] || [ "releases/$act_id" != "$prev" ] || [ ! -d "$base/releases/${cut_from:-.}" ]; then cut_from=; fi
 `
 	if a.newRelease() {
 		s += `if [ -n "$cut_from" ] && [ ! -e "$base/releases/$cut_from/` + RolledBackFile + `" ]; then
@@ -222,9 +222,7 @@ func (a *activation) pick() string {
 		s += `snap="$snaps"/` + Quote(a.restore.Snapshot) + `
 [ -f "$snap/` + SnapshotManifest + `" ] || { devopsy --say error "$base has no snapshot ` + inDQ(a.restore.Snapshot) + `"; exit 1; }
 [ -L "$base/current" ] || { devopsy --say error "$base has no current release: release it first, then restore"; exit 1; }
-` + settleSync(a.project) + `exec 5>"$base/` + SyncLockFile + `"
-` + lockWait(5, false, "a sync or an export from ${env_on:-$base}") + `
-` + snapshotLock(false) + `[ -f "$snap/` + SnapshotManifest + `" ] || { devopsy --say error "$base has no snapshot ` + inDQ(a.restore.Snapshot) + `"; exit 1; }
+` + settleSync(a.project) + syncLock("", "") + snapshotLock(false) + `[ -f "$snap/` + SnapshotManifest + `" ] || { devopsy --say error "$base has no snapshot ` + inDQ(a.restore.Snapshot) + `"; exit 1; }
 export ` + RestoreByEnv + `=` + Quote(a.restore.By) + map[bool]string{true: " " + RestoreEnvEnv + "=1"}[a.restore.WithEnv] + `
 id=$(devopsy ` + ReleaseIDFlag + ` "$base/releases")
 devopsy --say info "restoring snapshot ` + inDQ(a.restore.Snapshot) + ` as release $id"
@@ -580,7 +578,7 @@ if [ "$rd_status" != 0 ]; then
   # its bookmarks, which the restore's fetch never moved.
 ` + a.undoLocked() + `` + killedSays(a.t, a.project, "rd_status", "nothing restored") + `  # Past its first write the mark says what is left, which devopsy says from where it runs (restoreOutcome).
   rd_said=` + NotLiveSaid + `
-  [ "$(cut -f3 "$base/` + SyncIncompleteFile + `" 2>/dev/null)" != ` + IncompleteRestore + ` ] || rd_said=` + NotLiveTold + `
+  ! read_mark || [ "$mk_kind" != ` + IncompleteRestore + ` ] || rd_said=` + NotLiveTold + `
   not_live 1 "$rd_said"
 fi
 ` + sayTook("restore_t", `"snapshot `+inDQ(a.restore.Snapshot)+`'s data restored"`)
@@ -645,15 +643,16 @@ func (a *activation) restartPrevious() string {
 	// stays the registry's.
 	// Not on a partial copy (a sync's that went wrong): the previous
 	// release's code would run on it.
-	s := `    if [ -e "$base/` + SyncIncompleteFile + `" ]; then
-      if [ "$(cut -f3 "$base/` + SyncIncompleteFile + `" 2>/dev/null)" = ` + IncompleteImport + ` ]; then
-        rs_service=$(cut -f2 "$base/` + SyncIncompleteFile + `" 2>/dev/null) || true
-        devopsy --say warning "not restarting ${prev#releases/}: the import of $rs_service did not complete, and nothing runs on its data until one does" ` + importFixes(a.t, "rs_service") + `
-      elif [ "$(cut -f3 "$base/` + SyncIncompleteFile + `" 2>/dev/null)" = ` + IncompleteRestore + ` ]; then
-        rs_snapshot=$(cut -f2 "$base/` + SyncIncompleteFile + `" 2>/dev/null) || true
-        devopsy --say warning "not restarting ${prev#releases/}: the restore of snapshot $rs_snapshot did not complete, and nothing runs on its data until one does" ` + restoreFixes(a.t, "rs_snapshot") + `
+	says := func(kind string) string {
+		return "not restarting ${prev#releases/}: " + MarkSays(kind, "$mk_from", "", "the data", "", IncompleteWhy)
+	}
+	s := `    if read_mark; then
+      if [ "$mk_kind" = ` + IncompleteImport + ` ]; then
+        devopsy --say warning "` + says(IncompleteImport) + `" ` + importFixes(a.t, "mk_from") + `
+      elif [ "$mk_kind" = ` + IncompleteRestore + ` ]; then
+        devopsy --say warning "` + says(IncompleteRestore) + `" ` + restoreFixes(a.t, "mk_from") + `
       else
-        devopsy --say warning "not restarting ${prev#releases/}: the data is from a sync that did not complete, and nothing runs on it until one does: ` + IncompleteWhy + `" ` + syncFixes(a.t) + `
+        devopsy --say warning "` + says(IncompleteCopy) + `" ` + syncFixes(a.t) + `
       fi
       failed_end "${prev#releases/} is current again, not restarted"
       rm -f "$base/` + ActivatingFile + `"; exit "$status"
@@ -949,3 +948,454 @@ func checkStartCall(projectName string, images bool) string {
 // run in time, a wait for a lock that ran out), which the same release may pass later: the
 // restart after a failed release then says to try again, never to fix something first.
 const CheckStartAgain = 3
+
+// NotLive is not_live <code> [<what failed>|said|told], for a new release that does not go
+// live: marked failed, so rollbacks skip it and keep never counts it. Its error is the
+// default, naming what failed when given (a step, which says nothing of devopsy's when it
+// fails), so a caller that passes nothing fails loud; "said" when the caller's command said
+// its own error above, the outcome then an info line; "told" when devopsy on the operator's
+// side says the outcome (a restore's data step past its first write: restoreOutcome),
+// nothing. A first one leaves its environment's directory too: --destroy, or --releases
+// remove failed, takes it away. $rel and $id are set.
+var NotLive = `not_live() {
+  ! command -v not_live_hook >/dev/null 2>&1 || not_live_hook
+  touch "$rel/` + FailedFile + `"
+  case ${2:-} in
+    ` + NotLiveSaid + `) ` + saidOutcome("release $id not made current: nothing live changed, and the release stays on the server, marked failed") + ` ;;
+    ` + NotLiveTold + `) ;;
+    '') devopsy --say error "release $id not made current ($1)" "nothing live changed: the release stays on the server, marked failed" ;;
+    *) devopsy --say error "release $id not made current: $2 failed ($1)" "nothing live changed: the release stays on the server, marked failed" ;;
+  esac
+  exit "$1"
+}
+`
+
+// NotLiveSaid is not_live's second argument when what failed said its own error, and
+// NotLiveTold when devopsy on the operator's side says the outcome.
+const (
+	NotLiveSaid = "said"
+	NotLiveTold = "told"
+)
+
+// RollbackNotLive is not_live for a rollback, in NotLive's modes: the release it would
+// restore stays as it was. Its error is the default, naming what failed when given (the
+// restored release's steps, --release-steps, say none when one fails); "said" when what
+// failed said its own, the outcome then info; "told", nothing.
+var RollbackNotLive = `not_live() {
+  case ${2:-} in
+    ` + NotLiveSaid + `) ` + saidOutcome("nothing changed: current is still ${prev#releases/}") + ` ;;
+    ` + NotLiveTold + `) ;;
+    '') devopsy --say error "nothing changed: current is still ${prev#releases/}" ;;
+    *) devopsy --say error "nothing changed: current is still ${prev#releases/}" "$2 failed ($1)" ;;
+  esac
+  exit "$1"
+}
+`
+
+// Phases are the remote parts of a release's or rollback's steps, as
+// devopsy arguments.
+type Phases struct {
+	// Before runs in the current release, before anything changes.
+	Before [][]string
+	// Prepare runs in the new (or restored) release before it goes live.
+	Prepare [][]string
+	// Run runs once it is current. When it fails, current goes back to
+	// the previous release, restarted with its own steps (ReleaseStepsFlag).
+	Run []string
+	// After runs in the current release once it is live.
+	After [][]string
+}
+
+// RemotePhases are the remote phases of steps.
+func RemotePhases(steps *Steps) Phases {
+	p := Phases{Run: StepArgs(steps.Run)}
+	for _, c := range Commands(steps.Before, true) {
+		p.Before = append(p.Before, StepArgs(c))
+	}
+	for _, c := range steps.Prepare {
+		p.Prepare = append(p.Prepare, StepArgs(c))
+	}
+	for _, c := range Commands(steps.After, true) {
+		p.After = append(p.After, StepArgs(c))
+	}
+	return p
+}
+
+// failureReport says, after a failed run or sync, what the release's
+// containers were left as, before anything replaces them: the restart of
+// the previous release recreates every container whose image or config
+// differs, and a failed first release takes them all down (firstDown),
+// so their state, health checks and logs would go with them, and --log
+// would only say that something failed. It goes where the script's
+// output goes, the server's log from the switch on: one detail line per
+// container, then, for each one but those running without a failing
+// health check (none, or healthy) and those exited or created with 0 (a
+// one-shot init's, one never started), its last health checks (Docker
+// keeps five) and its last 100 log lines. A restarting container shows
+// its last exit code, 0 too when what it runs exits cleanly: still a
+// failure. A function, so set -- only changes its own arguments.
+func failureReport(projectName string) string {
+	ps := devopsyCall(projectName, []string{"--", "--profile", "*", "ps", "-a", "--format", "{{.Name}} {{.Service}} {{.State}} {{.ExitCode}} {{.Health}}"}, false)
+	logs := devopsyCall(projectName, []string{"--", "--profile", "*", "logs", "--no-color", "--tail", "100"}, false)
+	health := Quote(`{{if .State.Health}}{{range .State.Health.Log}}{{.End.Format "15:04:05"}} exit {{.ExitCode}}: {{json .Output}}{{println}}{{end}}{{end}}`)
+	return `  failure_report() {
+    fr_ps=$(cd "$base/current" && ` + ps + `) || fr_ps=
+    fr_bad= fr_badc=
+    set --
+    while read -r fr_name fr_svc fr_state fr_code fr_health; do
+      [ -n "$fr_svc" ] || continue
+      if [ "$fr_state" = running ]; then
+        set -- "$@" "$fr_svc: running${fr_health:+, $fr_health}"
+        case $fr_health in ''|healthy) continue ;; esac
+      else
+        set -- "$@" "$fr_svc: $fr_state ($fr_code)"
+        case $fr_state:$fr_code in exited:0|created:0) continue ;; esac
+      fi
+      fr_bad="$fr_bad $fr_svc" fr_badc="$fr_badc $fr_name"
+    done <<FR_EOF
+$fr_ps
+FR_EOF
+    [ $# = 0 ] || devopsy --say info "the containers when $failed failed:" "$@" || true
+    for fr_c in $fr_badc; do
+      fr_h=$(docker inspect -f ` + health + ` "$fr_c" 2>/dev/null) || fr_h=
+      [ -z "$fr_h" ] || devopsy --say info "the last health checks of $fr_c:" "$fr_h" || true
+    done
+    [ -z "$fr_bad" ] || { devopsy --say info "the last logs of$fr_bad:" || true; (cd "$base/current" && ` + logs + ` $fr_bad) || true; }
+  }
+  failure_report
+`
+}
+
+// firstDown takes down what a failed first release started (its run step,
+// a sync's import), where a later release's restart of the previous one
+// would replace it: with nothing current, nothing else would. What they
+// were left as went first, into the server's log (failureReport), since
+// the down takes it with the containers; volumes and mnt stay, like the
+// release's directory. Never a stop: a stopped container with restart:
+// always starts again with Docker, and its bind mounts through current,
+// gone, would come back as root's directories (prelude refuses a current
+// that is one).
+func firstDown(projectName string) string {
+	return `    (cd "$base/current" && ` + devopsyCall(projectName, []string{"--", "--profile", "*", "down", "--remove-orphans"}, false) + `) || devopsy --say warning "taking down what the release started failed ($?): it may still run"
+`
+}
+
+// followOutput runs where a script must go on whatever happens to its
+// session: right after a release's switch, from where it goes live, or
+// fails and brings the previous release back (after the sync, in a
+// release that syncs: the sync has its own way through a drop, and its
+// copy's lines come through the push), and before a sync's run step. A session
+// gone without a signal (CI's -T) kills whatever writes to it next: the
+// shell, compose, the switch back halfway. So the output goes to a file
+// ($out: ServerLogFile, appended after a LogSection line; the operator's
+// devopsy stops logging at SwitchMarker, which is written even with the
+// session gone: PIPE is ignored by then), both streams in their order,
+// and a tail copies it to the session's stderr: only the tail dies with
+// it. A tag (time and pid) on the LogSection line and the marker ties
+// this part to the session log's anchor. No tail once a sync found
+// devopsy gone (sync_gone: stderr is .devopsy-sync.log by then). The
+// tail ends once it has copied everything the script wrote: it watches a
+// sleeper (--pid), never the shell, which only its parent may reap (a
+// zombie is alive to --pid, as to kill -0). The EXIT trap, which keeps
+// the exit status, ends and reaps the sleeper and waits for the tail (on
+// a -t session the pty hangs up as soon as the shell exits, which cut the
+// last lines); a helper that finds the shell gone without its trap
+// (killed) ends the sleeper, whoever reaps it then. Each waits for the
+// tail at most fo_wait tenths of a second, then kills it: a session that
+// stalls must not keep the shell, and its locks, waiting. The tail and
+// the helper are killed with SIGKILL: they start while the script ignores
+// INT, TERM and HUP (from the fetch to the run step), which they inherit.
+// None of the three holds the locks (5, 6, 8, 9: a lock the script drops
+// before its run step must go then) nor the sync's answer. Without GNU's
+// tail (macOS, in tests), as before.
+const followOutput = `if tail --version >/dev/null 2>&1; then
+  (umask 077; : >>"$out")
+  fo_tag="${fo_tag:-$(date -u '+%Y%m%d%H%M%S').$$}"
+  echo "` + LogSection + `$(date -u '+%Y-%m-%d %H:%M:%S') $fo_tag" >>"$out" || true
+  if [ -z "${sync_gone:-}" ]; then
+    fo_off=$(wc -c <"$out")
+    fo_wait=50
+    # fo_live: $1 runs and is no zombie.
+    fo_live() { fo_st=$(sed -n 's/^State:[[:space:]]*//p' /proc/$1/status 2>/dev/null) && [ -n "$fo_st" ] && [ "${fo_st%% *}" != Z ]; }
+    # fo_drain: the tail's end once its sleeper is gone, waited for at most fo_wait tenths.
+    fo_drain() { fo_n=0; while fo_live $fo_tp && [ $fo_n -lt $fo_wait ]; do sleep 0.1; fo_n=$((fo_n + 1)); done; kill -9 $fo_tp 2>/dev/null || true; }
+    sleep infinity </dev/null >/dev/null 2>&1 3<&- 5>&- 6>&- 8>&- 9>&- &
+    fo_sl=$!
+    tail -c +$((fo_off + 1)) -s 0.2 --pid=$fo_sl -f "$out" </dev/null 3<&- 5>&- 6>&- 8>&- 9>&- >&2 &
+    fo_tp=$!
+    ( while fo_live $$; do sleep 1; done
+      kill -9 $fo_sl; fo_drain ) </dev/null >/dev/null 2>&1 3<&- 5>&- 6>&- 8>&- 9>&- &
+    fo_hp=$!
+    echo "` + SwitchMarker + ` $fo_tag" >&2 || true
+    # fo_end: the part's end, once the tail relayed the rest: in the server's log alone.
+    fo_end() { devopsy --say info "the server's part ended at $(date -u '+%Y-%m-%d %H:%M:%S') UTC, exit $1" || true; }
+    trap 'fo_s=$?; kill -9 $fo_hp 2>/dev/null || true; kill -9 $fo_sl 2>/dev/null || true; wait $fo_sl 2>/dev/null || true; fo_drain; wait $fo_tp 2>/dev/null || true; fo_end $fo_s; [ "$fo_s" != 255 ] || fo_s=254; exit $fo_s' EXIT
+  fi
+  exec >>"$out" 2>&1
+fi
+`
+
+// ImagesAcceptEnv names, space-separated, the services whose image an
+// activation, a sync's holder, an import or a --no-code restore lets
+// through the checks against their data's history when they refuse it
+// (img check, record, restore, sync-check, sync-done; --check-images
+// --restore and the restore's data step): the operator's --accept-image.
+const ImagesAcceptEnv = "DEVOPSY_INTERNAL_IMAGES_ACCEPT"
+
+// WatchEnv tells an activation that its stdin stays open for as long as
+// the operator's devopsy runs (a pipe it keeps), so EOF there means the
+// session is gone: activations are always -T, whose drop sends no
+// signal.
+const WatchEnv = "DEVOPSY_INTERNAL_WATCH"
+
+// WatchSessionFlag is the hidden devopsy flag that watches a session's
+// stdin on the server (watchSession).
+const WatchSessionFlag = "--watch-session"
+
+// watchSession starts devopsy --watch-session in the background on the
+// session's stdin (only fd 4 reaches it: a background job's stdin is
+// /dev/null), and gives every command after it /dev/null as stdin, so
+// none can eat or wait on what comes in. With answer (a sync), what
+// comes in reaches the script's fd 3 through a fifo: devopsy's go or
+// abort, EOF when the session is gone. Armed, the session's end before
+// the switch sends SIGTERM to the script's group (the shell leads one
+// under sshd; else the shell alone): before the fetch the script just
+// ends (its release is pending since the upload), during it fetch_sig's
+// trap undoes the fetch, at once rather than at the next write, a build
+// later. Taking $ws_armed (the watcher takes it before it signals),
+// right before the switch, disarms it: from there on a release finishes
+// whatever happens to its session (followOutput). A plain release is
+// armed when its stdin is the operator's pipe (WatchEnv: always, from
+// devopsy; until October 2026 a -t session was armed on its terminal,
+// whose hangup reached the shell alone, which ran its trap only once the
+// build ended); with answer (a release that syncs, a sync's holder)
+// always, its stdin the answer's pipe. A holder disarms once it holds
+// the release lock and the parent's image (waitBeat): past that a
+// SIGTERM would stop it halfway through restoring.
+func watchSession(answer bool) string {
+	args := `"$$"`
+	s := `ws_armed="$base/.devopsy-watch.$$"
+rm -f "$ws_armed" "$ws_armed.off" "$ws_armed.fired"
+`
+	if answer {
+		// Both ends open before the watcher starts, the read end on fd 3,
+		// the write end (5, read-write: it never waits) handed to the
+		// watcher and closed here: the watcher is the only writer, so its
+		// end is EOF, and no open ever waits for the other side.
+		s += `ws_fifo="$base/.devopsy-sync.answer.$$"
+rm -f "$ws_fifo"
+mkfifo "$ws_fifo"
+exec 5<>"$ws_fifo" 3<"$ws_fifo"
+rm -f "$ws_fifo"
+`
+		args += ` --answer-fd 5`
+	}
+	// With devopsy's heartbeat, a silence is the session gone: a
+	// holder's waits longer than the push it answers for.
+	beats := QuietBeats
+	if answer {
+		beats = HolderQuietBeats
+	}
+	args += ` ${` + HeartbeatEnv + `:+--heartbeat $((` + HeartbeatEnv + ` * ` + strconv.Itoa(beats) + `))}`
+	start := `exec 4<&0 </dev/null
+devopsy ` + WatchSessionFlag + ` ` + args + ` --armed "$ws_armed" <&4 4<&- 3<&- 8>&- 9>&- >/dev/null 2>&1 &
+watch_pid=$!
+exec 4<&-
+`
+	if answer {
+		start += "exec 5>&-\n"
+	}
+	if answer {
+		return s + `: >"$ws_armed"
+` + start
+	}
+	return s + `if [ -n "${` + WatchEnv + `:-}" ]; then
+  : >"$ws_armed"
+` + start + `fi
+`
+}
+
+// partialGuard refuses a release or rollback (then runs refuse) on a
+// partial copy from a sync, which nothing runs on: only a sync completes
+// it; or on an import that did not complete, with its own ways out. A
+// holder that never decided (killed) left its files, settled first.
+func partialGuard(t *Target, projectName, refuse string) string {
+	return `if [ -n "$prev" ]; then
+` + settleSync(projectName) + `fi
+` + markRefusal(t, "nothing changed", syncFixes(t, releaseSyncFix(t)), refuse)
+}
+
+// recoverFetch finishes what a release's fetch killed outright left (img
+// recover: the release marked failed, what it got bookmarked), under the
+// release lock, before anything runs current's images: every script that
+// runs or restores them. releaseImages defines img and image_lock.
+const recoverFetch = `if ls "$base"/releases/*/` + FetchingFile + ` >/dev/null 2>&1 && image_lock shared restoring; then
+  img recover "$base"
+  image_unlock
+fi
+`
+
+// releaseSnapshotSetup is a release's part before its fetch when its
+// environment takes release snapshots and something is current: the
+// effective keep checked (one would remove the snapshot with its own
+// release), the sync and snapshot locks, the check (3: skipped, said),
+// the snapshot's id, the server log made (a full disk fails here), and
+// not_live's hook, which starts what a stopped pass left stopped.
+func releaseSnapshotSetup(t *Target, projectName string, restore bool) string {
+	// A restore holds the sync and snapshot locks already, to its end.
+	notLive := "not_live " + strconv.Itoa(LockGaveUpExit) + " " + NotLiveSaid
+	locks := indent(syncLock("", notLive)+snapshotLockOr(false, notLive), "  ")
+	unlock := "    exec 6>&- 5>&-\n"
+	if restore {
+		locks, unlock = "", "    :\n"
+	}
+	return `rs_id=
+if [ -n "$prev" ]; then
+  # A release that syncs runs no partialGuard: a killed holder's files are
+  # settled (into a mark) before the check reads it.
+` + settleSync(projectName) + `  export ` + snapshotEnv(t, t.SnapshotsManual.Keep) + `
+  rs_k=` + strconv.Itoa(t.Keep) + `
+  [ "$rs_k" -gt 0 ] || rs_k=$keep
+  [ "$rs_k" -le "$max_keep" ] || rs_k=$max_keep
+  if [ "$rs_k" -le 1 ]; then
+    devopsy --say error "this server keeps 1 release (releases: keep), and a release snapshot goes with the release it belongs to: keep 2 or more, or turn release snapshots off"
+    not_live 1 ` + NotLiveSaid + `
+  fi
+` + locks + `  (umask 077; mkdir -p "$snaps")
+` + indent(releaseCheck(`(cd "$base/current" && `+devopsyCall(projectName, []string{SnapshotStepFlag, "release-check"}, false)+`)`, "not_live 1 "+NotLiveSaid), "  ") + `  if [ -n "$rs_id" ]; then
+    # A take from here to its detached tar's end, which keeps fd 6: the
+    # holding file says so to --snapshots and --status.
+    : >"$base/` + SnapshotHoldingFile + `"
+    (umask 077; : >>"$rel/` + ServerLogFile + `") || not_live 1 "the server log's creation"
+    not_live_hook() {
+` + indent(settleTaken(projectName), "      ") + `    }
+  else
+` + unlock + `  fi
+fi
+`
+}
+
+// releaseTarDetached is shell starting a release snapshot's tars ($rs_id's, --snapshot-step
+// release-tar) detached from the session, in its own session where setsid exists, its output
+// appended to log (a shell word): it holds none of the script's descriptors but the snapshot
+// lock's (6), so neither a session's end nor its locks wait for it.
+func releaseTarDetached(projectName, log string) string {
+	return `rs_tar="cd \"\$base/current\" && echo \"` + LogSection + `\$(date -u '+%Y-%m-%d %H:%M:%S') snapshot.\$rs_id\" && COMPOSE_PROJECT_NAME=` + Quote(projectName) + ` exec nice devopsy ` + quoteAll([]string{SnapshotStepFlag, "release-tar"}) + ` \"\$rs_id\" $$"
+if command -v setsid >/dev/null 2>&1; then
+  base="$base" rs_id="$rs_id" setsid sh -c "$rs_tar" </dev/null >>` + log + ` 2>&1 3<&- 5>&- 7<&- 8>&- 9>&- &
+else
+  base="$base" rs_id="$rs_id" sh -c "$rs_tar" </dev/null >>` + log + ` 2>&1 3<&- 5>&- 7<&- 8>&- 9>&- &
+fi
+`
+}
+
+// releaseCheck is shell running check (--snapshot-step release-check, as its script runs a
+// step) into $rs_id: the next snapshot's id when the release takes one, "" when it takes none
+// (SnapshotSkippedExit), refuse run on any other failure.
+func releaseCheck(check, refuse string) string {
+	return `rs=0
+` + check + ` || rs=$?
+case $rs in
+  0) rs_id=$(devopsy ` + ReleaseIDFlag + ` "$snaps") ;;
+  ` + strconv.Itoa(SnapshotSkippedExit) + `) ;;
+  *) ` + refuse + ` ;;
+esac
+`
+}
+
+// releaseSnapshotFirstPass starts a release snapshot's first pass (the
+// mirror's, when it keeps one) beside the fetch.
+func releaseSnapshotFirstPass(projectName string) string {
+	return `  rs_pid=
+  if [ -n "${rs_id:-}" ]; then
+    (cd "$base/current" && ` + devopsyCall(projectName, []string{SnapshotStepFlag, "mirror"}, true) + `) &
+    rs_pid=$!
+  fi
+`
+}
+
+// releaseSnapshotStopped, after a release's fetch went through and
+// before its disarm (a session gone or a signal still cancels it, the
+// services started again through not_live's hook): the first pass waited
+// for, the stopped pass, which leaves the services stopped, and the tars
+// from the mirror started detached, holding the snapshot lock alone and
+// nothing of the session's (its output to the release's server log),
+// then the locks this script held for it given up.
+func releaseSnapshotStopped(projectName string, restore bool) string {
+	unlock := "    exec 6>&- 5>&-\n"
+	if restore {
+		// A restore keeps them to its data step.
+		unlock = ""
+	}
+	return `  if [ -n "${rs_pid:-}" ]; then
+    rs_fp=0
+    wait "$rs_pid" || rs_fp=$?
+    [ "$fr" -ne 0 ] || fr=$rs_fp
+  fi
+  if [ -n "${rs_id:-}" ]; then
+    if [ "$fr" -eq 0 ] && [ -z "$fetch_sig" ]; then
+      (cd "$base/current" && ` + devopsyCall(projectName, []string{SnapshotStepFlag, "release-stopped"}, false) + ` "$rs_id" "$base/$prev" "$1") || fr=$?
+      if [ "$fr" -eq 0 ]; then
+` + indent(releaseTarDetached(projectName, `"$1/`+ServerLogFile+`"`), "        ") + `      fi
+    fi
+` + unlock + `  fi
+`
+}
+
+// settleTaken starts again what a take's stopped pass left stopped (the record's stop and
+// snapshot lines) as settleSync does, for a script whose take that is (not_live's hook, a
+// --no-code restore's rd_unsnap): a sync's files are none of its business.
+func settleTaken(projectName string) string {
+	return `if grep -q -e '^snapshot ' -e '^stop ' "$base/` + SyncStateFile + `" 2>/dev/null; then
+  (cd "$base/current" && ` + devopsyCall(projectName, []string{"--sync-services", "settle"}, false) + `) || true
+fi
+`
+}
+
+// indent is s with each line that is not empty after pad.
+func indent(s, pad string) string {
+	lines := strings.Split(s, "\n")
+	for i, l := range lines {
+		if l != "" {
+			lines[i] = pad + l
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+// settleSync settles what a sync's holder or a take killed outright left
+// (--sync-services settle: a sync's files become its mark, a take's
+// stopped services start), under the release lock, in the current
+// release, before anything reads the mark.
+func settleSync(projectName string) string {
+	return `if ` + settleNeeded + `; then
+  (cd "$base/current" && ` + devopsyCall(projectName, []string{"--sync-services", "settle"}, false) + `) || true
+fi
+`
+}
+
+// NoExit255 keeps a script's own exit status off 255, ssh's for a
+// connection that failed or was lost (sshLost on the operator's side): a
+// step that exits 255 (drush on a PHP error) ends the script with 254.
+// followOutput's EXIT trap, which replaces this one, does the same.
+const NoExit255 = "trap 'ec=$?; [ \"$ec\" != 255 ] || exit 254' EXIT\n"
+
+// LogSection starts each activation's part of ServerLogFile, before its
+// time (UTC, logTime's layout), where --log puts it among the session's
+// lines.
+const LogSection = "devopsy-log-section "
+
+// SwitchMarker is the line followOutput prints on the session before its
+// output goes to ServerLogFile: the operator's devopsy takes it out
+// (LineMarker) and records nothing of the session after it, which the
+// server's log has.
+const SwitchMarker = "devopsy-internal-switch"
+
+// LogAnchor is the session's log's line where it stops at SwitchMarker,
+// followed by the marker's tag: --log puts the server's part with that
+// tag (its LogSection line's) after it, so neither two machines' clocks
+// nor a part whose session log was never saved decide where one goes.
+const LogAnchor = report.Prefix + "from here, the server's own log (" + ServerLogFile + "):"
+
+// LogServerPart separates LogReadScript's two logs.
+const LogServerPart = "devopsy-internal-server-log"

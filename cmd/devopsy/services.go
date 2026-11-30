@@ -195,6 +195,116 @@ func intersect(a, b []string) []string {
 	return out
 }
 
+// startOpts are planStarts' choices.
+type startOpts struct {
+	// exited brings back only those of names whose container is exited: one running, paused
+	// or restarting is left as it is.
+	exited bool
+	// absent brings back, with exited, one with no container too, made anew: a failure past a
+	// switch took it down, and devopsy stopping it says it ran.
+	absent bool
+	// recreate makes anew one whose container another image than the current release gives it
+	// made (images.Recreate, another activation's, a hold): compose start would run the old
+	// image on its data.
+	recreate bool
+	// written are services a copy wrote: with recreate, one running is made anew too when its
+	// image changed, never left running on under the data the copy landed.
+	written []string
+}
+
+// starts are what devopsy brings back of what it stopped (planStarts): names, in their order,
+// of which again are made anew (remake) and start started (started, startWaiting), and again
+// the written services recreate makes anew though they run.
+type starts struct{ names, again, start []string }
+
+// planStarts is what of names, services devopsy stopped, comes back and how (startOpts): one
+// place for every caller (a sync's, an import's, a restore's, a snapshot's, a settle's), each
+// keeping its own words.
+func planStarts(cwd string, names []string, o startOpts) (starts, error) {
+	var s starts
+	written := o.recreate && len(o.written) > 0
+	if len(names) == 0 && !written {
+		return s, nil
+	}
+	var states map[string]string
+	if o.exited || written {
+		var err error
+		if states, err = serviceStates(cwd); err != nil {
+			return s, err
+		}
+	}
+	var gone []string
+	for _, n := range names {
+		if o.exited {
+			switch state, there := states[n]; {
+			case !there && o.absent:
+				gone = append(gone, n)
+			case state != "exited":
+				continue
+			}
+		}
+		s.names = append(s.names, n)
+	}
+	// Nothing comes back: no image to compare.
+	if len(s.names) == 0 && !written {
+		return s, nil
+	}
+	var changed []string
+	if o.recreate {
+		changed = images.Recreate(images.CLI{}, composeName(cwd), remote.ReleaseFile(filepath.Join(cwd, cli.ProjectDirName), ""))
+	}
+	s.again = intersect(s.names, changed)
+	for _, n := range gone {
+		if !slices.Contains(s.again, n) {
+			s.again = append(s.again, n)
+		}
+	}
+	if written {
+		for _, n := range intersect(o.written, changed) {
+			if states[n] == "running" && !slices.Contains(s.again, n) {
+				s.again = append(s.again, n)
+			}
+		}
+	}
+	for _, n := range s.names {
+		if !slices.Contains(s.again, n) {
+			s.start = append(s.start, n)
+		}
+	}
+	return s, nil
+}
+
+// remake makes s.again anew, each on the image its release gives it now, in one up -d
+// --no-deps --wait, which waits until they run: none of their dependencies with them.
+func (s starts) remake(cwd string) error {
+	if len(s.again) == 0 {
+		return nil
+	}
+	if err := compose(cwd, errOut, append([]string{"up", "-d", "--no-deps", "--wait"}, s.again...)...); err != nil {
+		return fmt.Errorf("docker compose up: %w", err)
+	}
+	return nil
+}
+
+// started starts s.start in one compose start.
+func (s starts) started(cwd string) error {
+	if len(s.start) == 0 {
+		return nil
+	}
+	if err := compose(cwd, errOut, append([]string{"start"}, s.start...)...); err != nil {
+		return fmt.Errorf("docker compose start: %w", err)
+	}
+	return nil
+}
+
+// startWaiting is started, then a wait until they run and are healthy (waitHealthy).
+func (s starts) startWaiting(cwd string) error {
+	if err := s.started(cwd); err != nil || len(s.start) == 0 {
+		return err
+	}
+	return waitHealthy(cwd, s.start)
+}
+
 // stopServices stops what of a sync's side's set runs (cli.DataStops),
 // in one docker compose stop, so Compose orders them by depends_on
 // (dependents first), saying what and why, and records them first
@@ -313,14 +423,6 @@ func restoreServices(cwd string, services []cli.SyncService, o restoreOpts) erro
 		}
 		stop = intersect(rec.stops, names)
 	}
-	var start []string
-	if len(stop) > 0 {
-		exited, err := servicesIn(cwd, "exited")
-		if err != nil {
-			errs = append(errs, err)
-		}
-		start = intersect(stop, exited)
-	}
 	// On a complete copy (recreate: a sync's finish go, a complete
 	// import), a service whose image devopsy's compose file changed since
 	// its container was made (another activation's container, a hold) is
@@ -332,40 +434,19 @@ func restoreServices(cwd string, services []cli.SyncService, o restoreOpts) erro
 	// Never otherwise: an abort in a release that syncs restores the
 	// child's own data, which the release's images, not live, must not
 	// touch (the release goes back).
-	var again []string
-	if o.recreate {
-		changed := images.Recreate(images.CLI{}, composeName(cwd), remote.ReleaseFile(filepath.Join(cwd, cli.ProjectDirName), ""))
-		again = intersect(start, changed)
-		if through := intersect(o.written, changed); len(through) > 0 {
-			running, err := servicesIn(cwd, "running")
-			if err != nil {
-				errs = append(errs, err)
-			}
-			for _, s := range intersect(through, running) {
-				if !slices.Contains(again, s) {
-					again = append(again, s)
-				}
-			}
+	s, err := planStarts(cwd, stop, startOpts{exited: true, recreate: o.recreate, written: o.written})
+	if err != nil {
+		errs = append(errs, err)
+	}
+	if len(s.again) > 0 {
+		report.Info("recreating " + strings.Join(s.again, " ") + " on the image its release gives it now")
+		if err := s.remake(cwd); err != nil {
+			errs = append(errs, err)
 		}
 	}
-	if len(again) > 0 {
-		report.Info("recreating " + strings.Join(again, " ") + " on the image its release gives it now")
-		if err := compose(cwd, errOut, append([]string{"up", "-d", "--no-deps", "--wait"}, again...)...); err != nil {
-			errs = append(errs, fmt.Errorf("docker compose up: %w", err))
-		}
-		var rest []string
-		for _, s := range start {
-			if !slices.Contains(again, s) {
-				rest = append(rest, s)
-			}
-		}
-		start = rest
-	}
-	if len(start) > 0 {
-		report.Info("starting " + strings.Join(start, ", "))
-		if err := compose(cwd, errOut, append([]string{"start"}, start...)...); err != nil {
-			errs = append(errs, fmt.Errorf("docker compose start: %w", err))
-		} else if err := waitHealthy(cwd, start); err != nil {
+	if len(s.start) > 0 {
+		report.Info("starting " + strings.Join(s.start, ", "))
+		if err := s.startWaiting(cwd); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -477,4 +558,70 @@ func waitHealthy(cwd string, services []string) error {
 // it under its service, but it is not the service's container.
 func (e psEntry) oneOff() bool {
 	return strings.Contains(","+e.Labels+",", ",com.docker.compose.oneoff=True,")
+}
+
+// startStops starts names and waits until they are healthy. One whose container another image
+// than the current release gives it runs (a release cut between its switch and its run step:
+// its stopped set is the release before's containers) is made again (planStarts): compose start
+// would run the old code under the new current (review round 6, a reboot mid-release).
+func startStops(cwd string, names []string) error {
+	s, err := planStarts(cwd, names, startOpts{recreate: true})
+	if err != nil {
+		return err
+	}
+	if err := s.remake(cwd); err != nil {
+		return err
+	}
+	return s.startWaiting(cwd)
+}
+
+// startLeftDown starts what of names (services a release snapshot or a
+// restore stopped, so running before) the run step left down, as
+// far as the current release has them: a project's run step need not
+// up every service, and nothing else would start them (review). Said,
+// and a start that fails only warns: the release is live. It returns what it
+// could not start, which the caller keeps in the record for the next
+// lock-taker.
+func startLeftDown(cwd string, names []string) (down []string) {
+	if len(names) == 0 {
+		return nil
+	}
+	_, services, err := cli.SyncServices(cwd, os.Environ())
+	if err != nil {
+		report.SayAll(report.WarnLevel, "", fmt.Errorf("reading the release's services: %w", err))
+		return names
+	}
+	var have []string
+	for _, s := range services {
+		have = append(have, s.Name)
+	}
+	// Exited, or with no container: a restore's failure past its switch took them down, and
+	// devopsy stopping them says they ran. One whose container another image than the release
+	// now gives it made (another activation's) is made again (planStarts): compose start would
+	// run the old image on that data (review).
+	s, err := planStarts(cwd, intersect(names, have), startOpts{exited: true, absent: true, recreate: true})
+	if err != nil {
+		report.SayErr(report.WarnLevel, err)
+		return names
+	}
+	if len(s.names) == 0 {
+		return nil
+	}
+	report.Warn("the run step left " + strings.Join(s.names, ", ") + " stopped, which devopsy stopped before it: starting them")
+	fix := offer(report.Fix, "", sessionHint(cwd).On("up -d"), "start them with an up on this environment")
+	if err := s.remake(cwd); err != nil {
+		report.SayErr(report.WarnLevel, fmt.Errorf("%w: %s stay stopped", err, strings.Join(s.again, ", ")), fix)
+		down = s.again
+	}
+	if len(s.start) == 0 {
+		return down
+	}
+	if err := s.started(cwd); err != nil {
+		report.SayErr(report.WarnLevel, fmt.Errorf("%w: they stay stopped", err), fix)
+		return append(down, s.start...)
+	}
+	if err := waitHealthy(cwd, s.start); err != nil {
+		report.SayErr(report.WarnLevel, err)
+	}
+	return down
 }

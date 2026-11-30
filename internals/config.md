@@ -1,6 +1,6 @@
 # Config and targets
 
-Code: `internal/remote/config.go` (the files, targets, aliases, patterns), `internal/remote/schema.go`, `internal/cli/cli.go` (project discovery, `.env`, commands), `internal/cli/envtrace.go`, `cmd/devopsy/init.go`, `cmd/devopsy/environments.go`.
+Code: `internal/remote/config.go` (the files, targets, aliases, patterns), `internal/remote/schema.go`, `internal/cli/cli.go` (project discovery, commands), `project.go` (a project loaded), `env.go` (`.env` and the variables' levels), `internal/cli/envtrace.go`, `cmd/devopsy/init.go`, `cmd/devopsy/environments.go`.
 
 ## Files
 

@@ -27,7 +27,7 @@ import (
 // and every word is resolved before anything is asked or removed: one that
 // names nothing, or the current release, refuses them all. Asks [y/N] at a
 // terminal unless --yes; without one, --yes is required.
-func runReleases(t *remote.Target, projectName string, args []string, color bool) int {
+func runReleases(t *remote.Target, projectName string, args []string) int {
 	yes := false
 	var borders bordersArg
 	var words []string
@@ -56,7 +56,7 @@ func runReleases(t *remote.Target, projectName string, args []string, color bool
 	}
 
 	var out bytes.Buffer
-	code, err := remote.SSH(t, remote.ReleasesScript(t), bytes.NewReader(nil), &out, false)
+	code, err := remote.Call{Target: t, Script: remote.ReleasesScript(t), Stdin: bytes.NewReader(nil), Stdout: &out}.Run(context.Background())
 	if err != nil {
 		return failErr(err)
 	}
@@ -66,7 +66,7 @@ func runReleases(t *remote.Target, projectName string, args []string, color bool
 	if len(words) == 0 {
 		boxed, err := borders.on(os.Stdout)
 		if err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 		fmt.Print(remote.FormatReleases(out.String(), boxed, terminalWidth(os.Stdout)))
 		return 0
@@ -114,7 +114,7 @@ func runReleases(t *remote.Target, projectName string, args []string, color bool
 	for i, r := range chosen {
 		ids[i] = r.ID
 	}
-	code, err = remote.SSHContext(remote.WithGate(context.Background()), t, nil, remote.ReleasesRemoveScript(t, projectName, ids, slices.Contains(words[1:], "failed")), strings.NewReader(remote.AckInput), nil, false, nil)
+	code, err = remote.Call{Target: t, Script: remote.ReleasesRemoveScript(t, projectName, ids, slices.Contains(words[1:], "failed")), Stdin: strings.NewReader(remote.AckInput), Gate: true}.Run(context.Background())
 	if err != nil {
 		return failErr(err)
 	}

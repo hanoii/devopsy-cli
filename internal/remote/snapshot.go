@@ -1,6 +1,7 @@
 package remote
 
 import (
+	"cmp"
 	"strconv"
 	"strings"
 
@@ -63,12 +64,28 @@ const (
 // snapshotLock takes the snapshot lock (fd 6) for anything but a take,
 // and removes a take's holding file a take killed outright left, so
 // --status never says a snapshot is taken while another holds it.
-func snapshotLock(stdin bool) string {
+func snapshotLock(stdin bool) string { return snapshotLockOr(stdin, "") }
+
+// snapshotLockOr is snapshotLock running timeout when the wait ends ("" for lockWait's exit).
+func snapshotLockOr(shared bool, timeout string) string {
 	return `exec 6>"$base/` + SnapshotLockFile + `"
-` + lockWait(6, stdin, "a snapshot of ${env_on:-$base}") + `
+` + lockWaitOr(6, shared, "a snapshot of ${env_on:-$base}", cmp.Or(timeout, lockGaveUpExit)) + `
 rm -f "$base/` + SnapshotHoldingFile + `"
 `
 }
+
+// syncLock takes the environment's sync lock (fd 5, SyncLockFile), exclusive, as lockWaitOr
+// waits for what (its holders: "a sync or an export from ${env_on:-$base}" for the syncs into
+// and from it), running timeout when the wait ends ("" for lockWait's exit). The locks go in
+// one order everywhere: the release lock, then this, then the snapshot lock (snapshotLock),
+// then the images' (image_lock).
+func syncLock(what, timeout string) string {
+	return `exec 5>"$base/` + SyncLockFile + `"
+` + lockWaitOr(5, false, cmp.Or(what, syncLockHolders), cmp.Or(timeout, lockGaveUpExit)) + "\n"
+}
+
+// syncLockHolders is what syncLock waits for by default.
+const syncLockHolders = "a sync or an export from ${env_on:-$base}"
 
 // SnapshotScript takes a manual snapshot of t's current release, keeping
 // keep of them (at most the server's snapshot max_keep). One session:
@@ -126,13 +143,12 @@ cd "$base/current"
 `
 	refuse := markRefusal(t, "no snapshot taken", `"a snapshot of it would restore as complete" `+syncFixes(t), "exit 1")
 	s += refuse + snapLock + step("leftovers") + "\n" + step("check") + "\n" + step("mirror") + "\nexec 6>&-\n"
-	s += releaseLock(false, false) + `exec 5>"$base/` + SyncLockFile + `"
-` + lockWait(5, false, "a sync or an export from ${env_on:-$base}") + "\n" + settleSync(projectName) + snapLock + refuse
+	s += releaseLock(false, false) + syncLock("", "") + settleSync(projectName) + snapLock + refuse
 	s += `cur=$(readlink "$base/current"); cur=${cur%/` + CodeDir + `}
 id=$(devopsy ` + ReleaseIDFlag + ` "$snaps")
 devopsy --say info "taking snapshot $id of ${cur#releases/}"
 ` + timerStart(SnapshotSinceEnv) + `export ` + SnapshotSinceEnv + `
-` + strings.Replace(step("stopped", `"$id"`, `"$base/$cur"`), `[ "$sb" = 0 ] || exit "$sb"`, `if [ "$sb" -gt 128 ]; then
+` + strings.Replace(step("stopped", `"$id"`, `"$base/$cur"`), `[ "$sb" = 0 ] || exit "$sb"`, `if `+wasKilled("sb")+`; then
   # Killed outright (SIGKILL, the OOM killer): what it stopped starts
   # again now, under the locks it held, rather than at the next settle.
   set +e
@@ -257,9 +273,7 @@ export ` + RestoreByEnv + `=` + Quote(r.By)
 		s += " " + RestoreEnvEnv + "=1"
 	}
 	s += `
-` + watchSession(false) + `exec 5>"$base/` + SyncLockFile + `"
-` + lockWait(5, false, "a sync or an export from ${env_on:-$base}") + `
-` + settleSync(projectName) + snapshotLock(false) + `cur=$(readlink "$base/current"); cur=${cur%/` + CodeDir + `}
+` + watchSession(false) + syncLock("", "") + settleSync(projectName) + snapshotLock(false) + `cur=$(readlink "$base/current"); cur=${cur%/` + CodeDir + `}
 ` + releaseImages(projectName, t) + recoverFetch + `devopsy --say info "restoring snapshot ` + inDQ(r.Snapshot) + `'s data under ${cur#releases/}"
 ` + timerStart("restore_t") + step("check-fit", `"$snap"`) + ` || exit 1
 ` + step("check-tars", `"$snap"`) + ` || exit 1
@@ -288,18 +302,8 @@ export ` + RestoreByEnv + `=` + Quote(r.By)
 	if t.SnapshotsRelease.Enabled {
 		s += `export ` + snapshotEnv(t, t.SnapshotsManual.Keep) + `
 rs_id=
-rs=0
-` + step("release-check") + ` || rs=$?
-case $rs in
-  0) rs_id=$(devopsy ` + ReleaseIDFlag + ` "$snaps") ;;
-  ` + strconv.Itoa(SnapshotSkippedExit) + `) ;;
-  *) exit 1 ;;
-esac
-rd_unsnap() {
-  if grep -q -e '^snapshot ' -e '^stop ' "$base/` + SyncStateFile + `" 2>/dev/null; then
-    (cd "$base/current" && ` + devopsyCall(projectName, []string{"--sync-services", "settle"}, false) + `) || true
-  fi
-}
+` + releaseCheck(step("release-check"), "exit 1") + `rd_unsnap() {
+` + indent(settleTaken(projectName), "  ") + `}
 if [ -n "$rs_id" ]; then
   # A take from here to its detached tar's end (fd 6): the holding file
   # says so to --snapshots and --status, as a release's does.
@@ -313,13 +317,7 @@ if [ -n "$rs_id" ]; then
   [ -z "$rd_sig" ] || { devopsy --say error "interrupted: nothing restored" || true; exit 130; }
   ` + step("release-stopped", `"$rs_id"`, `"$base/$cur"`, `"$base/$cur"`) + ` || { rd_unsnap; exit 1; }
   [ -z "$rd_sig" ] || { rd_unsnap; devopsy --say error "interrupted: nothing restored, the services started again" || true; exit 130; }
-  rs_tar="cd \"\$base/current\" && echo \"` + LogSection + `\$(date -u '+%Y-%m-%d %H:%M:%S') snapshot.\$rs_id\" && COMPOSE_PROJECT_NAME=` + Quote(projectName) + ` exec nice devopsy ` + quoteAll([]string{SnapshotStepFlag, "release-tar"}) + ` \"\$rs_id\" $$"
-  if command -v setsid >/dev/null 2>&1; then
-    base="$base" rs_id="$rs_id" setsid sh -c "$rs_tar" </dev/null >>"$base/$cur/` + ServerLogFile + `" 2>&1 3<&- 5>&- 7<&- 8>&- 9>&- &
-  else
-    base="$base" rs_id="$rs_id" sh -c "$rs_tar" </dev/null >>"$base/$cur/` + ServerLogFile + `" 2>&1 3<&- 5>&- 7<&- 8>&- 9>&- &
-  fi
-fi
+` + indent(releaseTarDetached(projectName, `"$base/$cur/`+ServerLogFile+`"`), "  ") + `fi
 `
 		unsnap = "rd_unsnap; "
 	}

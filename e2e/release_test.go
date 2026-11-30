@@ -61,3 +61,30 @@ func TestReleaseIncludedVariables(t *testing.T) {
 		t.Fatalf("the release once it is set (%d):\n%s", code, out)
 	}
 }
+
+// A .env another user owns goes into place in one rename too, with its mode (once, a cat wrote
+// over it in place, so a reader could find it empty or cut). Only root gives a file away, as
+// the server's container can; its mode lets others read it, the deploy user among them.
+func TestVarsRenamesForeignFile(t *testing.T) {
+	dir := project(t, "varsforeign", map[string]string{
+		".devopsy/config.yaml":  "project: varsforeign\nenvironments:\n  prod:\n    mode: image\n",
+		".devopsy/compose.yaml": "services:\n  app:\n    image: busybox:1.37\n",
+	})
+	if out, code := op(t, dir, "A=old devopsy @server:prod --vars set A"); code != 0 {
+		t.Fatalf("--vars set (%d):\n%s", code, out)
+	}
+	file := "/home/devopsy/varsforeign/prod/shared/.env"
+	before, code := asRoot(t, server, "chown 61234:61234 "+file+" && chmod 604 "+file+" && stat -c %i "+file)
+	if code != 0 {
+		t.Fatalf("the file given away (%d): %s", code, before)
+	}
+	if out, code := op(t, dir, "A=new devopsy @server:prod --vars set A"); code != 0 {
+		t.Fatalf("--vars set over another user's file (%d):\n%s", code, out)
+	}
+	after, _ := asRoot(t, server, "stat -c '%i %a' "+file+" && cat "+file)
+	inode, rest, _ := strings.Cut(after, " ")
+	if inode == strings.TrimSpace(before) || !strings.HasPrefix(rest, "604\n") || !strings.Contains(rest, "A='new'") {
+		t.Errorf("not renamed into place with its mode (inode before %s): %s", strings.TrimSpace(before), after)
+	}
+}
+

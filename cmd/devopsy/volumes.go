@@ -1,9 +1,9 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"os/exec"
 	"slices"
 	"sort"
@@ -29,7 +29,11 @@ func volumeExists(ctx context.Context, name string) (bool, error) {
 		if strings.Contains(strings.ToLower(stderr.String()), "no such volume") {
 			return false, nil
 		}
-		return false, errors.New("docker volume inspect " + name + ": " + cmp.Or(strings.TrimSpace(stderr.String()), err.Error()))
+		// Docker's own words, else its exit.
+		if said := strings.TrimSpace(stderr.String()); said != "" {
+			return false, errors.New("docker volume inspect " + name + ": " + said)
+		}
+		return false, fmt.Errorf("docker volume inspect %s: %w", name, err)
 	}
 	return true, nil
 }
@@ -80,7 +84,7 @@ func ensureVolumes(ctx context.Context, cwd, project string, vols []cli.Volume, 
 				}
 			}
 			if err := composeContext(ctx, cwd, errOut, append([]string{"create", "--no-build", "--no-recreate"}, mounts...)...); err != nil {
-				return errors.New("making the volume " + v.Name + ": " + err.Error())
+				return fmt.Errorf("making the volume %s: %w", v.Name, err)
 			}
 			if ok, err := volumeExists(ctx, v.Name); err != nil || !ok {
 				return errors.New("making the volume " + v.Name + ": compose made no such volume")
@@ -95,7 +99,7 @@ func ensureVolumes(ctx context.Context, cwd, project string, vols []cli.Volume, 
 			args = append(args, "--label", k+"="+v.Labels[k])
 		}
 		if _, err := dockerOut(ctx, append(args, v.Name)...); err != nil {
-			return errors.New("making the volume " + v.Name + ": " + err.Error())
+			return fmt.Errorf("making the volume %s: %w", v.Name, err)
 		}
 	}
 	return nil

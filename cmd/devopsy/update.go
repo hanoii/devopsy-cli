@@ -24,7 +24,7 @@ import (
 )
 
 // runUpgrade handles `devopsy --upgrade [tag]`.
-func runUpgrade(args []string, color bool) int {
+func runUpgrade(args []string) int {
 	if len(args) > 1 {
 		return usage(nil, cli.UsageError{Flag: "--upgrade " + args[0], Word: args[1]})
 	}
@@ -49,7 +49,7 @@ func runUpgrade(args []string, color bool) int {
 		exe, err = filepath.EvalSymlinks(exe)
 	}
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
@@ -62,7 +62,7 @@ func runUpgrade(args []string, color bool) int {
 		}
 	} else {
 		if tag, err = update.Latest(ctx, update.Repo); err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 		update.Remember(update.CacheFile(), tag)
 		if !update.Newer(tag, version) {
@@ -75,7 +75,7 @@ func runUpgrade(args []string, color bool) int {
 	if errors.Is(err, fs.ErrPermission) {
 		return failErr(&report.Failure{Msg: "cannot write to " + filepath.Dir(exe), Remedies: []report.Remedy{report.Fix("", "sudo devopsy --upgrade")}})
 	} else if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	report.Info(fmt.Sprintf("downloading devopsy %s", tag))
 	bin, err := update.Download(ctx, update.Repo, tag)
@@ -86,7 +86,7 @@ func runUpgrade(args []string, color bool) int {
 		os.Remove(tmp.Name())
 	}
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	if v := strings.TrimPrefix(tag, "v"); v == version {
 		report.Info(fmt.Sprintf("devopsy %s reinstalled (%s)", v, exe))
@@ -105,7 +105,7 @@ func developmentBuild() string {
 // runMatchServerVersion implements devopsy @<server> --match-server-version: the server's
 // devopsy --version in one session, then --upgrade to that release, older or newer, or
 // nothing when it is this one's.
-func runMatchServerVersion(t *remote.Target, args []string, color bool) int {
+func runMatchServerVersion(t *remote.Target, args []string) int {
 	if len(args) > 0 {
 		return usage(t, cli.UsageError{Flag: "--match-server-version", Word: args[0]})
 	}
@@ -113,7 +113,7 @@ func runMatchServerVersion(t *remote.Target, args []string, color bool) int {
 		return fail(developmentBuild())
 	}
 	var out bytes.Buffer
-	code, err := remote.SSH(t, remote.VersionScript(), bytes.NewReader(nil), &out, false)
+	code, err := remote.Call{Target: t, Script: remote.VersionScript(), Stdin: bytes.NewReader(nil), Stdout: &out}.Run(context.Background())
 	if err != nil {
 		return failErr(err)
 	}
@@ -122,7 +122,7 @@ func runMatchServerVersion(t *remote.Target, args []string, color bool) int {
 	}
 	v, err := serverRelease(out.String())
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	if v == version {
 		report.Info("devopsy " + version + " is the server's already")
@@ -134,7 +134,7 @@ func runMatchServerVersion(t *remote.Target, args []string, color bool) int {
 	if says := downgradeSays(version, v); says != "" {
 		report.Warn(says)
 	}
-	return runUpgrade([]string{"v" + v}, color)
+	return runUpgrade([]string{"v" + v})
 }
 
 // belowFloor refuses a match to v, the server's release, below matchFloor, nil for none.
@@ -193,7 +193,7 @@ func applyAfterUpgrade(log *report.Logger, exe string, applies bool) int {
 		return 0
 	}
 	err := syscall.Exec(exe, []string{exe, remote.ServerSetupFlag, "apply", "--upgrade"}, os.Environ())
-	log.Say(report.WarnLevel, "the server's setup was not applied: "+err.Error(), nil, report.Fix("run --server-setup for this server"))
+	log.SayErr(report.WarnLevel, fmt.Errorf("the server's setup was not applied: %w", err), report.Fix("run --server-setup for this server"))
 	return 0
 }
 
@@ -223,7 +223,7 @@ func runUpgradeCheck() int {
 // command on. Never in CI, nested devopsy calls (project commands
 // calling devopsy) or development builds, and DEVOPSY_NO_UPDATE_CHECK=1 turns
 // it off.
-func updateNotice(color bool) {
+func updateNotice() {
 	if !update.IsRelease(version) || !term.IsTerminal(int(os.Stderr.Fd())) ||
 		os.Getenv("CI") != "" || os.Getenv("DEVOPSY_NO_UPDATE_CHECK") != "" ||
 		os.Getenv("DEVOPSY_COMMAND_NAME") != "" {

@@ -111,7 +111,7 @@ func (s *doorSide) claim(ref, config string) (string, images.Image, error) {
 	}
 	img, err := s.inspectImage(pinned)
 	if err != nil {
-		return "", images.Image{}, fmt.Errorf("refused: %s: %v", ref, err)
+		return "", images.Image{}, fmt.Errorf("refused: %s: %w", ref, err)
 	}
 	// On the containerd store an image's id is its manifest's digest: any other is not what
 	// the door loaded.
@@ -148,7 +148,11 @@ func (s *doorSide) claimLock() (func(), error) {
 func (s *doorSide) hold(pinned, m string) error {
 	h := images.ClaimHold(images.RepoOf(pinned), s.policy.Project, m)
 	if out, err := s.docker("tag", pinned, h).CombinedOutput(); err != nil {
-		return fmt.Errorf("could not hold it (%s): %s", h, cmp.Or(strings.TrimSpace(string(out)), err.Error()))
+		// Docker's own words, else its exit.
+		if said := strings.TrimSpace(string(out)); said != "" {
+			return fmt.Errorf("could not hold it (%s): %s", h, said)
+		}
+		return fmt.Errorf("could not hold it (%s): %w", h, err)
 	}
 	return nil
 }
@@ -346,7 +350,7 @@ func (g *claimCut) end() {
 func (s *doorSide) copyImage(run func(*exec.Cmd) error, pinned, dir, logins string) error {
 	b, err := s.builder()
 	if err != nil {
-		return errors.New(strings.TrimPrefix(err.Error(), "refused: "))
+		return unrefused(err)
 	}
 	var said bytes.Buffer
 	c := s.docker("buildx", "imagetools", "create", "--prefer-index=false", "--tag", "oci-layout://"+dir+":claim", pinned)
@@ -498,7 +502,7 @@ func checkLayout(dir, m string) ([]string, string, error) {
 		content := ""
 		if unpack != notALayer {
 			if content, err = layerContent(r, unpack == compressedLayer); err != nil {
-				return nil, "", fmt.Errorf("the layer %s of the copy does not unpack: %v", digest, err)
+				return nil, "", fmt.Errorf("the layer %s of the copy does not unpack: %w", digest, err)
 			}
 		}
 		// What the decompressor left unread is the blob's too.

@@ -44,11 +44,11 @@ func runServerSetup(t *remote.Target, args []string) int {
 	}
 	// An older server refuses in this first session, before anything: it carries the apply's
 	// needs too.
-	ctx := remote.WithAlsoNeeds(context.Background(), remote.ServerSetupScript(t, []string{"apply"}))
-	facts := func(ctx context.Context, args ...string) (setup.Facts, int) {
+	applyNeeds := remote.NeedsOf(remote.ServerSetupScript(t, []string{"apply"}))
+	facts := func(alsoNeeds []string, args ...string) (setup.Facts, int) {
 		var f setup.Facts
 		var out bytes.Buffer
-		code, err := remote.SSHContext(ctx, t, nil, remote.ServerSetupScript(t, append([]string{"facts"}, args...)), bytes.NewReader(nil), &out, false, nil)
+		code, err := remote.Call{Target: t, Script: remote.ServerSetupScript(t, append([]string{"facts"}, args...)), Stdin: bytes.NewReader(nil), Stdout: &out, AlsoNeeds: alsoNeeds}.Run(context.Background())
 		if err != nil {
 			return f, failErr(err)
 		}
@@ -60,7 +60,7 @@ func runServerSetup(t *remote.Target, args []string) int {
 			return f, code
 		}
 		if err := json.Unmarshal(out.Bytes(), &f); err != nil {
-			return f, fail("the server's setup facts: " + err.Error())
+			return f, failErr(fmt.Errorf("the server's setup facts: %w", err))
 		}
 		return f, 0
 	}
@@ -68,7 +68,7 @@ func runServerSetup(t *remote.Target, args []string) int {
 	if root != "" {
 		rootArgs = []string{"--root", root}
 	}
-	f, code := facts(ctx, rootArgs...)
+	f, code := facts(applyNeeds, rootArgs...)
 	if code != 0 {
 		return code
 	}
@@ -88,7 +88,7 @@ func runServerSetup(t *remote.Target, args []string) int {
 			return failErr(err)
 		}
 		if chosen != f.Root {
-			if f, code = facts(context.Background(), "--root", chosen); code != 0 {
+			if f, code = facts(nil, "--root", chosen); code != 0 {
 				return code
 			}
 		}
@@ -127,7 +127,7 @@ func runServerSetup(t *remote.Target, args []string) int {
 		return 0
 	}
 	// The refusals said here, by their identities: the apply says only one new since.
-	code, err = remote.SSH(t, remote.ServerSetupScript(t, append([]string{"apply", "--said=" + strings.Join(said, ",")}, applyArgs...)), bytes.NewReader(nil), os.Stdout, false)
+	code, err = remote.Call{Target: t, Script: remote.ServerSetupScript(t, append([]string{"apply", "--said=" + strings.Join(said, ",")}, applyArgs...)), Stdin: bytes.NewReader(nil), Stdout: os.Stdout}.Run(context.Background())
 	if err != nil {
 		return failErr(err)
 	}

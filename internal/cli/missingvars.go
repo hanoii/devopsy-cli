@@ -65,7 +65,7 @@ func ComposeVariables(projectDir string) ([]string, error) {
 		if model, again = composeModel(projectDir, func(o *loader.Options) { o.SkipInclude, o.SkipExtends = true, true }); again != nil {
 			return nil, again
 		}
-		report.Warn("devopsy cannot follow what the compose files include or extend, and checks their own variables only", err.Error())
+		report.Warn("devopsy cannot follow what the compose files include or extend, and checks their own variables only", report.Default().Words(err))
 	}
 	var names []string
 	for name := range template.ExtractVariables(model, template.DefaultPattern) {
@@ -84,7 +84,7 @@ func MissingVars(p *loadedProject) (missing []string, said []string, err error) 
 	if _, stderr, err := composeOut(p, "config", "-q"); err == nil {
 		return nil, nil, nil
 	} else if stderr == "" {
-		return nil, nil, fmt.Errorf("docker compose config: %v", err)
+		return nil, nil, fmt.Errorf("docker compose config: %w", err)
 	} else {
 		// Masked whole before its lines: a secret of several lines (a key) matches no
 		// single one, and compose interpolates a :? message, its other errors quoting values.
@@ -124,10 +124,6 @@ func MissingVars(p *loadedProject) (missing []string, said []string, err error) 
 	}
 	return missing, said, nil
 }
-
-// VarsSet is the --vars set of keys, each by its name: a fix that works
-// when copied, asking each value.
-func VarsSet(keys []string) string { return VarsEdit("--vars", "set", keys) }
 
 // VarsEdit is flag's (--vars, --vars-instance, --vars-project) verb of keys, by their names.
 func VarsEdit(flag, verb string, keys []string) string {
@@ -302,7 +298,7 @@ func missingVars(p *loadedProject) error {
 		return &ExitError{Code: 1, Err: &report.Failure{Msg: "compose cannot read the project's files:", Details: u.Said}}
 	}
 	if err != nil {
-		return &ExitError{Code: 1, Msg: "--missing-vars: " + err.Error()}
+		return &ExitError{Code: 1, Err: fmt.Errorf("--missing-vars: %w", err)}
 	}
 	if m == nil {
 		return &Output{}

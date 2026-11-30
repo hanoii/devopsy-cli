@@ -1,7 +1,6 @@
 package remote
 
 import (
-	"context"
 	"slices"
 	"strings"
 	"testing"
@@ -15,11 +14,11 @@ func TestProjectFeatures(t *testing.T) {
 	if !slices.Contains(strings.Fields(FeaturesList()), UIDsFeature) {
 		t.Errorf("%s is not reported: %s", UIDsFeature, FeaturesList())
 	}
-	ctx := WithAlsoNeeded(WithAlsoNeeds(context.Background(), "devopsy --say info x"), UIDsFeature)
-	if got := alsoNeeds(ctx); !slices.Contains(got, "say") || !slices.Contains(got, UIDsFeature) {
-		t.Errorf("needs %v", got)
+	also := append(NeedsOf("devopsy --say info x"), UIDsFeature)
+	if !slices.Contains(also, "say") || !slices.Contains(also, UIDsFeature) {
+		t.Errorf("needs %v", also)
 	}
-	if got := needsLine("true\n", alsoNeeds(ctx)...); !strings.Contains(got, UIDsFeature) {
+	if got := needsLine("true\n", also...); !strings.Contains(got, UIDsFeature) {
 		t.Errorf("the prelude's line %q lacks %s", got, UIDsFeature)
 	}
 }

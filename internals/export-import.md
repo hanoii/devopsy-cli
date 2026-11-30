@@ -1,6 +1,6 @@
 # --export and --import
 
-Code: `cmd/devopsy/data.go`, `cmd/devopsy/writers.go`, `ExportScript`, `ImportScript`, `ResolvedCheckScript` and `ResolvedScript` in `internal/remote/sync.go`, the export's record in `internal/images/sync.go`, `ImportLanding` and `ResolvedLanding` in `internal/images/landing.go`.
+Code: `cmd/devopsy/data.go` (what an export and an import share), `export.go`, `import.go`, `spool.go`, `tarcheck.go` (the tar's checks), `extract.go`, `data_operator.go` (the operator's side), `cmd/devopsy/writers.go`, `ExportScript`, `ImportScript`, `ResolvedCheckScript` and `ResolvedScript` in `internal/remote/sync.go`, the export's record in `internal/images/sync.go`, `ImportLanding` and `ResolvedLanding` in `internal/images/landing.go`.
 
 ## The contract
 
@@ -16,7 +16,7 @@ Code: `cmd/devopsy/data.go`, `cmd/devopsy/writers.go`, `ExportScript`, `ImportSc
 
 ## The tar's checks
 
-- A `volumes` import, and a snapshot's restore through the same code (internals/snapshots.md), check the whole tar before anything changes (`tarEntries`, read with `archive/tar`): a truncated tar fails, and so does one without its end-of-archive blocks, since `tar -t` takes a tar cut at a member boundary for complete.
+- A `volumes` import, and a snapshot's restore through the same code (internals/snapshots.md), check the whole tar before anything changes (`tarEntriesIn`, read with `archive/tar`): a truncated tar fails, and so does one without its end-of-archive blocks, since `tar -t` takes a tar cut at a member boundary for complete.
 - A tar from elsewhere is read once, by `archive/tar`, which checks it and writes it again as checked (`readTar`, `tarWriter`, each member's name, type, link, mode, owners, time and data, a sparse file in GNU's pax format 1.0 with its holes, an export's record the one global header), and GNU tar extracts only that copy, an import's spool replaced by it (`canonSpool`), an imported snapshot's data tars by theirs, zstd (`copyTar`): two parsers read some tars differently, and every member only GNU tar saw would land. A take's tars, GNU tar's own of this server's files, are checked alone.
 - A top-level name the service neither mounts from `mnt` nor has as a named volume (by key, `tarEntry.volume`; a volume carried as a file refused), an entry its label excludes, `./`, `mnt` itself, and a member reaching out of its entry (`tarMember`, which refuses a `..` or absolute path, a hard link out of its entry, and a top-level entry that is no directory or file) are refused: GNU tar extracts those into another entry or, for `../x` into `.`, the container's root.
 - Nothing is written through a link (`tarLinks.check`, once the whole tar is read): a member below a link of the tar or sharing a link's name, and a hard link to a link or below one, are refused; then every name is where it lands.
@@ -56,7 +56,7 @@ Code: `cmd/devopsy/data.go`, `cmd/devopsy/writers.go`, `ExportScript`, `ImportSc
 - A sync's mark replaces an import's, never the reverse (`markIncomplete`: `keep` keeps a sync's only, the holder's `copy` line writes over it, `finish partial` keeps any mark when nothing was written), and from then on only a sync clears it.
 - A sync clears an import's mark only by copying that service (`copiesService`: a `custom` one, or every entry the child's service mounts, from the child's list, copied and present on the parent), refusing before it stops anything otherwise; a sync whose parent writes nothing stays partial.
 - A failed data write under a mark goes through one function per side of the mark, never its own words at each site (for example `before` and `importRun.failed`, `before` and `stayDown`): a site on its own forgets the ways out.
-- Every reader of a mark branches on its code (`markRefusal`, `partialGuard`, the restart skip, `PushScript`, `syncBlock`, `--status`, `--export`'s warning, `syncPreflight`, the operator's release check, `UploadScript`) and says "the import of <service> did not complete" with its ways out (`remote.ImportFixes`), `--sync` among them only on a child.
+- Every reader of a mark branches on its code (`markRefusal`, `partialGuard`, the restart skip, `PushScript`, `syncBlock`, `--status`, `--export`'s warning, `syncPreflight`, the operator's release check, `UploadScript`) and says "the import of <service> did not complete" with its ways out (`remote.ImportFixes`), `--sync` among them only on a child; a refusal that nothing runs on the data until one completes is worded by `remote.MarkSays`, in a script and on the operator's machine alike.
 - "Importing" is `SyncImportingFile` with the lock held (`ImportRunning`), never `LockBusy` alone, which any holder of the lock would make read as an import; a script holding the lock knows no import runs, so `releaseLock` removes a holding file a shell killed outright left, an import's and a sync holder's alike.
 - A release of a marked environment refuses before its upload and without a new session: `UploadScript` checks the mark under the lock before `LockedMarker`, refusing only what `partialGuard` would (a release that syncs goes on); a child's `CurrentExistsScript` prints the mark's line (`remote.ParseCurrent`), "incomplete" alone for a killed holder's files.
 
@@ -64,7 +64,7 @@ Code: `cmd/devopsy/data.go`, `cmd/devopsy/writers.go`, `ExportScript`, `ImportSc
 
 - `--import <service> --resolved` (`runResolved`, `runRemoteResolved`) is the way out when the dump itself cannot complete, on a target only: without a target nothing tells a failed import's stops from deliberate ones.
 - A read-only session (`ResolvedCheckScript`, never waiting on the lock) refuses with no mark, another service's, a sync's, a killed holder's sync files (which make it a sync's) or an import running; the prompt names what starts (the record's `stop` lines, the imported service only when it ran before) and asks for the full name.
-- A second session under the lock settles a killed holder's sync (`settleLeftover`, as `ImportScript` does), checks again, ends a leftover writer, gives a `volumes` service's owned entries to their owners (`resolvedOwners`, its containers an import's owners'), starts the record and only then removes the mark and the record.
+- A second session under the lock settles a killed holder's sync (`settleSync`, as `ImportScript` does), checks again, ends a leftover writer, gives a `volumes` service's owned entries to their owners (`resolvedOwners`, its containers an import's owners'), starts the record and only then removes the mark and the record.
 - On the server it is `devopsy --import <service> --resolved --yes` (`ResolvedScript`), so the `data-copy` feature gates it.
 
 ## The images in an export

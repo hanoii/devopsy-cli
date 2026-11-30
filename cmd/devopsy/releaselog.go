@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"fmt"
+	"io"
 	"regexp"
 	"strconv"
 	"strings"
@@ -21,7 +23,7 @@ const maxReleaseLog = 8 << 20
 // releaseLog records a release or rollback as it runs: devopsy's own
 // messages, the local steps' command lines and results, and the server
 // session's output, each line with the time it started. It is saved on the
-// server at the end (logs/), for devopsy @<target> --log. Local steps' own
+// server at the end (save, beside the release it is of), for devopsy @<target> --log. Local steps' own
 // output stays on the screen: piping it would take their terminal away
 // (docker's progress, colors).
 type releaseLog struct {
@@ -106,6 +108,34 @@ func (l *releaseLog) flush(now time.Time) {
 // Line records one line of devopsy's own.
 func (l *releaseLog) Line(s string) {
 	_, _ = l.Write([]byte(s + "\n"))
+}
+
+// save ends the log with what's exit, code, and saves it on t's server beside release id
+// (LogSaveScript), after that release's own log when after: a session that ran in a release (a
+// reload, a snapshot, a sync, a restore, a rollback) appends its log to it, its id what in
+// finds in the session's words (its first group), nothing saved when they name none. A save
+// that fails warns, what naming the log.
+func (l *releaseLog) save(t *remote.Target, what string, code int, id string, in *regexp.Regexp, after bool) {
+	l.Line(report.Line(report.InfoLevel, fmt.Sprintf("%s exited %d", what, code)))
+	text := l.Text()
+	if in != nil {
+		m := in.FindSubmatch(text)
+		if m == nil {
+			return
+		}
+		id = string(m[1])
+	}
+	if after {
+		text = append([]byte("\n"), text...)
+	}
+	c, err := remote.Call{Target: t, Script: remote.LogSaveScript(t, id, after), Stdin: bytes.NewReader(text), Stdout: io.Discard}.Run(context.Background())
+	if err != nil || c != 0 {
+		why := fmt.Sprint(c)
+		if err != nil {
+			why = err.Error()
+		}
+		report.Warn(fmt.Sprintf("could not save the %s log on the server (%s)", what, why))
+	}
 }
 
 // rollingBackTo is the line a rollback's script prints once it has picked

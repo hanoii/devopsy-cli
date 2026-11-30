@@ -13,7 +13,7 @@ import (
 )
 
 // runCompletion prints the completion script for a shell.
-func runCompletion(args []string, color bool) int {
+func runCompletion(args []string) int {
 	if len(args) != 1 || complete.Script(args[0]) == "" {
 		return usage(nil, cli.WordsError("--completion", args, strings.Join(complete.Shells, "|")))
 	}

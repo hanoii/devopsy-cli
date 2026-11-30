@@ -270,7 +270,7 @@ func runDocker(args []string) int {
 
 func doorExec(path string, args []string) int {
 	err := syscall.Exec(path, append([]string{"docker"}, args...), os.Environ())
-	report.Error("running " + path + ": " + err.Error())
+	report.Fail(fmt.Errorf("running %s: %w", path, err))
 	return 1
 }
 
@@ -279,11 +279,11 @@ func doorExec(path string, args []string) int {
 func doorHandOver(args []string) int {
 	c, err := doorCommand(args...)
 	if err != nil {
-		report.Error(err.Error())
+		report.Fail(err)
 		return 1
 	}
 	err = syscall.Exec(c.Path, append([]string{"sudo"}, c.Args[1:]...), os.Environ())
-	report.Error("running sudo: " + err.Error())
+	report.Fail(fmt.Errorf("running sudo: %w", err))
 	return 1
 }
 
@@ -419,7 +419,7 @@ func dockerCompose(real string, args []string) int {
 	}
 	a, help, err := readComposeAsk(args, os.Environ(), dir)
 	if err != nil {
-		report.Error(err.Error())
+		report.Fail(err)
 		return 1
 	}
 	// No daemon behind these: compose's own help, and its version.
@@ -443,7 +443,7 @@ func dockerCompose(real string, args []string) int {
 	}
 	f, err := a.render(real, os.Environ())
 	if err != nil {
-		report.Error("the compose file does not render: " + err.Error())
+		report.Fail(fmt.Errorf("the compose file does not render: %w", err))
 		return 1
 	}
 	code := doorHandOver(append(a.door("compose", f), a.rest...))
@@ -484,7 +484,7 @@ func runMntReady(args []string) int {
 		answer, err := doorAnswered(false, maxPath, doorAskWait, "mnt", args[0])
 		if out := strings.TrimSpace(string(answer)); err == nil && out != "" {
 			if err := os.Symlink(out, mnt); err != nil {
-				report.Error(err.Error())
+				report.Fail(err)
 				return 1
 			}
 			return 0
@@ -496,7 +496,7 @@ func runMntReady(args []string) int {
 		}
 	}
 	if err := os.MkdirAll(mnt, 0o755); err != nil {
-		report.Error(err.Error())
+		report.Fail(err)
 		return 1
 	}
 	return 0

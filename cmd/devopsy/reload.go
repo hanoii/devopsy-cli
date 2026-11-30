@@ -1,10 +1,8 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"fmt"
-	"io"
 	"path/filepath"
 	"regexp"
 
@@ -49,13 +47,7 @@ func runReload(t *remote.Target, projectDir string, projectEnv func(string) (str
 		refreshParentEnv(context.Background(), t, projectDir, projectEnv, nil, log)
 	}
 	code := liveSession(t, remote.ReloadScript(t, projectName), rlog, log, reloadWords(t))
-	rlog.Line(report.Line(report.InfoLevel, fmt.Sprintf("reload exited %d", code)))
-	text := rlog.Text()
-	if m := reloadingIn.FindSubmatch(text); m != nil {
-		if c, err := remote.SSHWith(t, nil, remote.LogSaveScript(t, string(m[1]), true), bytes.NewReader(append([]byte("\n"), text...)), io.Discard, false, nil); err != nil || c != 0 {
-			report.Warn("could not save the reload's log on the server")
-		}
-	}
+	rlog.save(t, "reload", code, "", reloadingIn, true)
 	return code
 }
 
@@ -81,7 +73,7 @@ func reloadStep(projectDir string) (string, error) {
 // required variables checked, then defaults:' reload step, else
 // remote.ReloadDefault. No imports nor owners: a local release has none
 // to read again, and every local start gives the owners (Plan.Starts).
-func runLocalReload(cwd string, args []string, color bool) int {
+func runLocalReload(cwd string, args []string) int {
 	if len(args) > 0 {
 		return usage(nil, cli.UsageError{Flag: "--reload " + vocab.NoTarget, Word: args[0], Remedies: []report.Remedy{report.Fix("", "devopsy --reload"), report.Fix("a target's, its address before --reload")}})
 	}

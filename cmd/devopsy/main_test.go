@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -19,6 +20,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/remote"
+	"github.com/hanoii/devopsy-cli/internal/sources"
 	"github.com/hanoii/devopsy-cli/internal/testfile"
 	"github.com/hanoii/devopsy-cli/internal/vocab"
 	"github.com/klauspost/compress/zstd"
@@ -90,8 +92,12 @@ func TestMain(m *testing.M) {
 		holdStops()
 		panic(execDecided("/bin/sh", []string{"sh", "-c", "grep '^SigIgn:' /proc/self/status"}, os.Environ()))
 	}
-	dir, err := os.MkdirTemp("", "devopsy-test")
-	if err != nil {
+	dir := filepath.Dir(unhandledPath)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		panic(err)
+	}
+	// A run before with this pid left its refusals: this run's alone count.
+	if err := os.Remove(unhandledPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 		panic(err)
 	}
 	binary = filepath.Join(dir, "devopsy")
@@ -110,6 +116,12 @@ func TestMain(m *testing.M) {
 		fmt.Fprintf(os.Stderr, "the tests left the environment changed:\nbefore: %q\nafter: %q\n", environ, now)
 		code = 1
 	}
+	// A call a fake docker refused fails a test only through devopsy's exit or words, which
+	// may take the refusal for an answer: every one recorded fails the run.
+	if calls, err := os.ReadFile(unhandledPath); err == nil && len(calls) > 0 {
+		fmt.Fprintf(os.Stderr, "a fake docker refused calls it does not know (name them in the fake):\n%s", calls)
+		code = 1
+	}
 	for _, once := range []func() (string, error){fakeBinOnce, syncBinOnce} {
 		if bin, err := once(); err == nil {
 			_ = os.Chmod(bin, 0o755) // read-only, so RemoveAll could not empty it
@@ -118,6 +130,13 @@ func TestMain(m *testing.M) {
 	os.RemoveAll(dir)
 	os.Exit(code)
 }
+
+// unhandledPath is where the fake dockers record each call they do not know (exit 64), beside
+// the test binary, which TestMain makes there; unhandledCalls is it as a shell word.
+var (
+	unhandledPath  = filepath.Join(os.TempDir(), fmt.Sprintf("devopsy-test-%d", os.Getpid()), "fake-docker-unhandled")
+	unhandledCalls = "'" + unhandledPath + "'"
+)
 
 // fakeBin is a directory with a fake docker and this devopsy, written
 // once (fakeBinOnce), since macOS takes seconds, under the parallel
@@ -170,7 +189,7 @@ var fakeBinOnce = sync.OnceValues(func() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	docker := "#!/bin/sh\n" + fakeRequired + "case \"$*\" in *' ps --help') echo 'Usage:  docker compose ps [OPTIONS] [SERVICE...]'; exit 0 ;; *' config --format json') echo '{\"services\":{\"x\":{\"image\":\"x\"}}}'; exit 0 ;; 'image inspect --format '*|'image inspect -f '*) echo 'No such image' >&2; exit 1 ;;\n  *' ps -a --format {{.Name}} '*) [ -z \"${FAKE_PS:-}\" ] || { printf \"$FAKE_PS\"; exit 0; } ;;\n  version) [ -z \"${FAKE_DOCKER_DOWN:-}\" ] || exit 1 ;;\n  # The floor (dockerFloors), as a release's --server-ready reads it.\n  'info --format {{json .}}') echo '{\"DriverStatus\":[[\"driver-type\",\"io.containerd.snapshotter.v1\"]]}'; exit 0 ;;\n  'compose version --short') echo 5.5.0; exit 0 ;;\n  # compose's commands, as its completion lists them (cli.ComposeCommands).\n  '__complete compose ') for c in attach build commit config cp create down events exec export images kill logs ls pause port ps publish pull push restart rm run scale start stats stop top unpause up version volumes wait watch; do printf '%s\\tx\\n' \"$c\"; done; echo :4; exit 0 ;;\n  'buildx version') echo 'github.com/docker/buildx v0.38.2 e25e2b7a4b6a'; exit 0 ;;\n  'inspect -f '*) [ -z \"${FAKE_HEALTH:-}\" ] || { echo \"$FAKE_HEALTH $4\"; exit 0; } ;; esac\nfor a in \"$@\"; do printf '[%s]' \"$a\"; done\necho\necho \"project=${COMPOSE_PROJECT_NAME:-unset} foo=${FOO:-unset}\"\n"
+	docker := "#!/bin/sh\n[ -z \"${DOCKER_LOG:-}\" ] || echo \"$*\" >>\"$DOCKER_LOG\"\n" + fakeRequired + "case \"$*\" in *' ps --help') echo 'Usage:  docker compose ps [OPTIONS] [SERVICE...]'; exit 0 ;; *' config --format json') echo '{\"services\":{\"x\":{\"image\":\"x\"}}}'; exit 0 ;; 'image inspect --format '*|'image inspect -f '*) echo 'No such image' >&2; exit 1 ;;\n  *' ps -a --format {{.Name}} '*) [ -z \"${FAKE_PS:-}\" ] || { printf \"$FAKE_PS\"; exit 0; } ;;\n  version) [ -z \"${FAKE_DOCKER_DOWN:-}\" ] || exit 1; exit 0 ;;\n  # The floor (dockerFloors), as a release's --server-ready reads it.\n  'info --format {{json .}}') echo '{\"DriverStatus\":[[\"driver-type\",\"io.containerd.snapshotter.v1\"]]}'; exit 0 ;;\n  'compose version --short') echo 5.5.0; exit 0 ;;\n  # compose's commands, as its completion lists them (cli.ComposeCommands).\n  '__complete compose ') for c in attach build commit config cp create down events exec export images kill logs ls pause port ps publish pull push restart rm run scale start stats stop top unpause up version volumes wait watch; do printf '%s\\tx\\n' \"$c\"; done; echo :4; exit 0 ;;\n  'buildx version') echo 'github.com/docker/buildx v0.38.2 e25e2b7a4b6a'; exit 0 ;;\n  'inspect -f '*) [ -z \"${FAKE_HEALTH:-}\" ] || echo \"$FAKE_HEALTH $4\"; exit 0 ;;\n  # What devopsy asks that answers nothing here: no container, image, volume or network listed, a\n  # removal, a pull, a build or a run done.\n  'volume ls '*|'network ls '*|'image ls '*|'version --format '*|'ps -q '*|'ps -aq '*|'ps -a --no-trunc '*|'ps -a --filter '*|'rm -f '*|'pull -q '*|'inspect '*|'image prune -f'|'build -q -t '*) exit 0 ;;\n  # devopsy's own containers, compose's commands and a docker command handed on print their\n  # arguments below, which the tests read.\n  'run --rm --name devopsy-'*|'compose '*|'ps -a') ;;\n  # Anything else is a call nobody faked, or a mistyped one: it fails the test.\n  *) echo \"fake docker: unhandled: $*\" >&2; echo \"$*\" >>" + unhandledCalls + "; exit 64 ;;\nesac\nfor a in \"$@\"; do printf '[%s]' \"$a\"; done\necho\necho \"project=${COMPOSE_PROJECT_NAME:-unset} foo=${FOO:-unset}\"\n"
 	if err := testfile.Write(filepath.Join(bin, "docker"), []byte(docker), 0o755); err != nil {
 		return "", err
 	}
@@ -1504,9 +1523,7 @@ func TestInstancesEndToEnd(t *testing.T) {
 	if !strings.Contains(string(data), "COMPOSE_PROJECT_NAME='shop-b-prod'") || !strings.Contains(string(data), "DEVOPSY_TARGET='devopsy@server:b/prod'") {
 		t.Errorf("target.env:\n%s", data)
 	}
-	// Known now: no question. In a new second: release ids are seconds,
-	// and a taken one is refused.
-	time.Sleep(time.Until(time.Now().Truncate(time.Second).Add(time.Second)))
+	// Known now: no question.
 	if out, code := run(nil, "@b/prod", "--release"); code != 0 {
 		t.Fatalf("second release (%d):\n%s", code, out)
 	}
@@ -2007,15 +2024,16 @@ func TestLocalDestroy(t *testing.T) {
 		t.Errorf("--destroy without --yes or a terminal (%d):\n%s", code, out)
 	}
 	write(t, filepath.Join(dir, "mnt", "db", "data"), "x", 0o644)
-	out, code = runDevopsy(t, tmp, nil, "--destroy", "--yes")
+	dockerLog := filepath.Join(t.TempDir(), "docker.log")
+	out, code = runDevopsy(t, tmp, []string{"DOCKER_LOG=" + dockerLog}, "--destroy", "--yes")
 	if code != 0 || !strings.Contains(out, "DESTROYED in "+tmp) || !strings.Contains(out, "[find][/mnt][-mindepth][1][-delete]") {
 		t.Errorf("--destroy --yes (%d):\n%s", code, out)
 	}
-	// Its container labeled as devopsy's, and none removed by their
-	// labels: without a target nothing holds a lock, so another terminal's
-	// may run.
-	if !strings.Contains(out, "[--label][devopsy.env=app][--label][devopsy.task=destroy]") || strings.Contains(out, "[--filter]") {
-		t.Errorf("--destroy --yes, devopsy's containers:\n%s", out)
+	// Its container labeled as devopsy's, and none listed to be removed by their labels: without
+	// a target nothing holds a lock, so another terminal's may run.
+	calls := readString(dockerLog)
+	if !strings.Contains(out, "[--label][devopsy.env=app][--label][devopsy.task=destroy]") || !strings.Contains(calls, "run --rm --name devopsy-destroy-app-") || strings.Contains(calls, "--filter") {
+		t.Errorf("--destroy --yes, devopsy's containers:\n%s\ndocker's calls:\n%s", out, calls)
 	}
 	write(t, filepath.Join(dir, "commands", "destroy"), "#!/bin/sh\n## Description: d\nexit 3\n", 0o755)
 	out, code = runDevopsy(t, tmp, nil, "--destroy", "--yes")
@@ -2065,9 +2083,6 @@ func TestReleasesRemove(t *testing.T) {
 		return ids
 	}
 	for i, extra := range [][]string{nil, {"FAIL_REMOTE=1"}, nil, {"FAIL_REMOTE=1"}, nil} {
-		if i > 0 {
-			time.Sleep(1100 * time.Millisecond) // release ids are per second
-		}
 		if out, code := run(extra, "@prod", "--release"); (code == 0) != (extra == nil) {
 			t.Fatalf("release %d (%d):\n%s", i+1, code, out)
 		}
@@ -2323,7 +2338,8 @@ func TestUsageErrors(t *testing.T) {
 
 // A local usage error is said before the env capability runs the project's code (computeEnv),
 // one that fails included: devopsy --nope, --env x, a word that is no command, --context-hash
-// a b; and --nope before the project is looked for, outside one too.
+// a b; and --nope before the project is looked for, outside one too. Help, bare or --help,
+// needs no environment: printed, the capability never run.
 func TestUsageBeforeEnvCapability(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -2343,6 +2359,16 @@ func TestUsageBeforeEnvCapability(t *testing.T) {
 	}
 	if out, code := runDevopsy(t, t.TempDir(), nil, "--nope"); code != cli.UsageCode {
 		t.Errorf("--nope outside a project: exit %d, want %d:\n%s", code, cli.UsageCode, out)
+	}
+	for _, args := range [][]string{nil, {"--help"}, {"-h"}} {
+		_ = os.Remove(ran)
+		out, code := runDevopsy(t, root, nil, args...)
+		if code != 0 || !strings.Contains(out, "devopsy: docker compose for projects") {
+			t.Errorf("%v: exit %d:\n%s", args, code, out)
+		}
+		if _, err := os.Stat(ran); err == nil {
+			t.Errorf("%v: the env capability ran for help", args)
+		}
 	}
 }
 
@@ -2515,4 +2541,26 @@ func unzstdHelper(file string) int {
 		return 1
 	}
 	return 0
+}
+
+// Every interrupt a command exits on is errInterrupted in its error's chain, which failErr exits
+// 130 for: one built in words of its own ("interrupted: ...") would exit 1. The sites whose run
+// a test drives (an import's, an export's, a push's reflink check, a take's) check the exit
+// too; this keeps the others' words from coming back.
+func TestInterruptsWrapErrInterrupted(t *testing.T) {
+	t.Parallel()
+	own := regexp.MustCompile(`errors\.New\("interrupted|Errorf\("interrupted|\bfail\("[^"]*interrupted`)
+	for _, f := range sources.Go(t, false) {
+		if !strings.HasPrefix(f.Path, "cmd/devopsy/") {
+			continue
+		}
+		for i, line := range strings.Split(string(f.Data), "\n") {
+			if own.MatchString(line) && !strings.Contains(line, "var errInterrupted") {
+				t.Errorf("%s:%d: an interrupt in words of its own, not errInterrupted: %s", f.Path, i+1, strings.TrimSpace(line))
+			}
+		}
+	}
+	if code := failErr(fmt.Errorf("%w: nothing copied", errInterrupted)); code != 130 {
+		t.Errorf("an interrupt exits %d", code)
+	}
 }

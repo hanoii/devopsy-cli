@@ -333,7 +333,7 @@ var ComposeConfig = func(cwd string, environ []string) ([]byte, error) {
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v %s", ErrComposeConfig, err, strings.TrimSpace(stderr.String()))
+		return nil, fmt.Errorf("%w: %w %s", ErrComposeConfig, err, strings.TrimSpace(stderr.String()))
 	}
 	return out, nil
 }

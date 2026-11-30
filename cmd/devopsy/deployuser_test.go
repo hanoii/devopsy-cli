@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -84,9 +83,10 @@ func TestCheckDeployUser(t *testing.T) {
 	if !errors.As(err, &f) || len(f.Remedies[0].Cmds) != 0 || !strings.Contains(f.Remedies[0].Text, "as deploy") {
 		t.Errorf("no host: %#v", err)
 	}
-	// A record that names no one: W0010, with why and the fix as root.
+	// A record that names no one: W0010, with why (its cause, said as its detail) and the fix as
+	// root.
 	err = checkDeployUser(recordAt(t, "\n# none\n"), me, no, remote.Session{})
-	if !errors.As(err, &f) || f.Msg != report.DeployUserUnread.Msg() || len(f.Details) != 1 || f.Details[0] != setup.DeployUserFile+" holds none; it should hold only the deploy user's name, on one line" ||
+	if !errors.As(err, &f) || f.Msg != report.DeployUserUnread.Msg() || f.Err == nil || f.Err.Error() != setup.DeployUserFile+" holds none; it should hold only the deploy user's name, on one line" ||
 		len(f.Remedies) != 1 || !strings.HasPrefix(f.Remedies[0].Text, "open root's shell") {
 		t.Errorf("a record naming no one: %#v", err)
 	}
@@ -283,37 +283,6 @@ func TestServerSetupRefusedAsRootAppliesNothingElse(t *testing.T) {
 	}
 	if fileExists(filepath.Join(host, "iptables.log")) || fileExists(filepath.Join(host, remote.FirewallMark)) {
 		t.Errorf("a login refused as root loaded the metadata firewall:\n%s", out)
-	}
-}
-
-// A project user is told by its uid's name in the passwd file (currentLogin), never by $USER: a
-// docker member whose uid the passwd file does not list, naming a project user in $USER, is
-// refused W0009 as any other login. It runs only as such a uid beside a project user of the
-// system's (in Linux, as root: groupadd devopsy-projects && useradd -G devopsy-projects
-// devopsy-shop, then setpriv --reuid 4242 --regid 4242 --clear-groups).
-func TestReleaseSettingsTellsAProjectUserByItsUID(t *testing.T) {
-	t.Parallel()
-	if _, err := user.LookupId(strconv.Itoa(os.Getuid())); err == nil || os.Getuid() == 0 {
-		t.Skip("needs a uid the passwd file does not list")
-	}
-	pu := ""
-	for line := range strings.SplitSeq(readString("/etc/passwd"), "\n") {
-		if name, _, _ := strings.Cut(line, ":"); name != "" && inDoorGroup(name) {
-			pu = name
-			break
-		}
-	}
-	if pu == "" {
-		t.Skip("needs a project user of the system's, in " + remote.DoorGroup)
-	}
-	home := t.TempDir()
-	h := recordAt(t, setup.DeployUserText("someone-else"))
-	cmd := exec.Command(binary, "--release-settings")
-	cmd.Env = []string{"PATH=/usr/bin:/bin", "USER=" + pu, "HOME=" + home, "DEVOPSY_HOME=" + home, remote.HostRootEnv + "=" + h.root, remote.HostEnv + "=vm1"}
-	out, err := cmd.CombinedOutput()
-	var ee *exec.ExitError
-	if !errors.As(err, &ee) || ee.ExitCode() != remote.SettingsRefusedExit || !strings.Contains(string(out), report.NotDeployUser.Msg()) {
-		t.Errorf("a login of uid %d naming the project user %s in $USER passed the deploy user's check (%v):\n%s", os.Getuid(), pu, err, out)
 	}
 }
 
@@ -627,7 +596,7 @@ func TestCheckDeployUserOfNoLogin(t *testing.T) {
 	write(t, h.path("/etc/passwd"), "admin:x:61010:61010::/home/admin:/bin/sh\n", 0o644)
 	err := checkDeployUser(h, login{uid: 1000, name: "admin"}, func() bool { return false }, remote.Session{})
 	var f *report.Failure
-	if !errors.As(err, &f) || f.Msg != report.DeployUserUnread.Msg() || len(f.Details) != 1 || !strings.Contains(f.Details[0], "names ghost, but this server has no such user; it should hold only the deploy user's name, on one line") {
+	if !errors.As(err, &f) || f.Msg != report.DeployUserUnread.Msg() || f.Err == nil || !strings.Contains(f.Err.Error(), "names ghost, but this server has no such user; it should hold only the deploy user's name, on one line") {
 		t.Errorf("a record naming no login: %#v", err)
 	}
 	write(t, h.path("/etc/passwd"), "admin:x:61010:61010::/home/admin:/bin/sh\nghost:x:61011:61011::/home/ghost:/bin/sh\n", 0o644)

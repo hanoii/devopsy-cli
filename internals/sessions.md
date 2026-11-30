@@ -1,6 +1,6 @@
 # Sessions, drops and signals
 
-How a release notices its operator gone, what a signal may stop, and how a release goes on past its switch whatever happens to its session. Code: `cmd/devopsy/watch.go`, `cmd/devopsy/heartbeat.go`, `internal/remote/heartbeat.go`, and `watchSession` and `followOutput` in `internal/remote/remote.go`, and the signal traps there and in `internal/remote/activate.go`.
+How a release notices its operator gone, what a signal may stop, and how a release goes on past its switch whatever happens to its session. Code: `cmd/devopsy/watch.go`, `cmd/devopsy/heartbeat.go`, `internal/remote/heartbeat.go`, and `watchSession` and `followOutput` in `internal/remote/activate.go`, `Call` in `internal/remote/ssh.go`, and the signal traps in `internal/remote/activate.go`.
 
 ## The session
 
@@ -29,7 +29,7 @@ How a release notices its operator gone, what a signal may stop, and how a relea
 - The watcher (`runWatchSession`, the hidden `--watch-session`; `watchSession` on the script side) reads the session's stdin in the background and, when it ends, takes the armed file (renamed to `.fired`) and sends SIGTERM to the script's group, or to the script alone when neither it nor its login shell leads one, so a fetch is undone through `fetch_sig` at once rather than at its next write.
 - Armed for releases and rollbacks (`WatchEnv`), for a release that syncs always (its stdin is the answer's pipe), and for a sync's holder only while it waits for the release lock: past it a SIGTERM would stop it halfway through restoring.
 - The script disarms the watcher by taking the file first (`mv` to `.off`) in `fetch_release`, under the image lock, before its last `fetch_sig` check: one rename decides between the watcher and the switch, so a SIGTERM never lands past a switch.
-- With a heartbeat the disarm takes the file to `.next`, prints `BeatMarker` and goes on only once the watcher sees the session's next byte (`waitBeat`), which devopsy sends at once on the marker (`WithBeat`); the holder past its lock wait does the same: the watcher counts its quiet time from past the lock, so a session that died silently during the lock wait or before a quick fetch would see its release go live.
+- With a heartbeat the disarm takes the file to `.next`, prints `BeatMarker` and goes on only once the watcher sees the session's next byte (`waitBeat`), which devopsy sends at once on the marker (`remote.Call`'s `Beat`); the holder past its lock wait does the same: the watcher counts its quiet time from past the lock, so a session that died silently during the lock wait or before a quick fetch would see its release go live.
 - Only a zero byte before any answer disarms: an answer that early is an abort, with the session's end right behind it.
 - `prelude` removes a watcher's file only once its script is gone (`kill -0` on the pid in its name): a holder arms its own before it waits for the lock.
 - `waitBeat` gives up two beats past the longest quiet time, takes the file itself and goes the way of a session gone: a watcher killed outright never answers and must not hold a script.
@@ -46,8 +46,9 @@ How a release notices its operator gone, what a signal may stop, and how a relea
 
 ## Ctrl-C and signals
 
+- Every interrupt a devopsy exits on, Ctrl-C or a TERM, on the operator's machine or a server, exits 130: its error carries `errInterrupted` (`failErr`), never words of its own, and a script that reads its devopsy's exit takes 130 for an interrupt it said, never for a kill (`wasKilled`).
 - devopsy takes Ctrl-C itself (`session` in `runRemote`; ssh ignores it): the first closes the pipe, and before the switch the watcher cancels the release while devopsy waits, saying so after 5 seconds; after the switch devopsy says the release goes on, and a second Ctrl-C ends the session; the log is saved either way.
-- "After the switch" is `SSHStreams`' one flag (`WithLive`), set on `SwitchMarker` or on the disarm's byte answered, never the release log, which stops at its cap: from the byte the script goes on to its switch on its own, so a Ctrl-C or a session lost between the two says the release goes on, never that nothing went live.
+- "After the switch" is `remote.Call`'s one flag (`Live`), set on `SwitchMarker` or on the disarm's byte answered, never the release log, which stops at its cap: from the byte the script goes on to its switch on its own, so a Ctrl-C or a session lost between the two says the release goes on, never that nothing went live.
 - During the upload (`signal.NotifyContext`) a Ctrl-C ends the progress line, and nothing changed.
 - A signal during the fetch only sets `fetch_sig` (INT, TERM, HUP); the fetch's child gets it too and fails, and the same path undoes it under the image lock with signals ignored from there on, exit 130, so a second Ctrl-C cannot stop the undo.
 - PIPE is ignored from the fetch on: dash writes "Terminated" to the dead session.
@@ -63,7 +64,7 @@ How a release notices its operator gone, what a signal may stop, and how a relea
 - ssh exits 255 for a connection that failed or was lost and for a script killed outright (SIGKILL, the OOM killer), so every message on `sshLost` says both in one wording (`lostSays`), only what holds for both, with what shows it; a script that runs devopsy as its child sees the kill and says it itself in the same words (`killedLine`, `killedSays`).
 - A step a cancel interrupts on the server says so (`interrupted`), since what ran under its context (docker, zstd, rsync) is killed with it and says only "signal: killed".
 - The operator's words name what runs (`releaseWords`: release, rollback, restore; `goesOnSays` past the point of no return).
-- An ssh killed by a signal devopsy did not send reads as 255 too (`SSHStreams`), and `DEVOPSY_SSH_COMMAND` runs through `exec`, so signals reach the command, never only a shell around it.
+- An ssh killed by a signal devopsy did not send reads as 255 too (`remote.Call.Run`), and `DEVOPSY_SSH_COMMAND` runs through `exec`, so signals reach the command, never only a shell around it.
 
 ## From the switch on
 

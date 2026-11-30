@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -68,7 +69,7 @@ func (o keyEditor) whose() (whose, on string) {
 // run runs script, and turns a --for asked as a project user into the hint: the script knows
 // the deploy user's name, and the host is the one typed.
 func (o keyEditor) run(script string, in io.Reader, out *bytes.Buffer) (int, error) {
-	code, err := remote.SSH(o.t, script, in, out, false)
+	code, err := remote.Call{Target: o.t, Script: script, Stdin: in, Stdout: out}.Run(context.Background())
 	if err == nil && o.user != "" && code == remote.AskedAsProjectUser {
 		refuseProjectUser(o.t, out.String(), "a project user's keys are its deploy user's to edit", o.command)
 		return 0, errSaid
@@ -96,7 +97,7 @@ func (o keyEditor) add(k remote.AuthorizedKey, restricted bool) int {
 	}
 	fp, err := k.Fingerprint()
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	var buf bytes.Buffer
 	code, err := o.run(remote.KeysAddScript(o.user, targetRef(o.t)), strings.NewReader(k.Line()+"\n"), &buf)
@@ -104,7 +105,7 @@ func (o keyEditor) add(k remote.AuthorizedKey, restricted bool) int {
 		return 1
 	}
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	if code != 0 {
 		return code
@@ -129,7 +130,7 @@ func (o keyEditor) add(k remote.AuthorizedKey, restricted bool) int {
 // runSSHKeys implements devopsy @<target> --ssh-keys [--for <project>] [list | add <file>
 // [--restricted] | remove <key>]: the keys of keyEditor. Public keys only ever travel;
 // runSSHKeysGenerate makes a pair on the operator's machine.
-func runSSHKeys(t *remote.Target, args []string, color bool) int {
+func runSSHKeys(t *remote.Target, args []string) int {
 	say := func(msg string, details ...string) { report.Info(msg, details...) }
 	restricted := false
 	ed := newKeyEditor(t, "--ssh-keys", args)
@@ -166,7 +167,7 @@ func runSSHKeys(t *remote.Target, args []string, color bool) int {
 			return 1
 		}
 		if err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 		if code != 0 {
 			return code
@@ -207,7 +208,7 @@ func runSSHKeys(t *remote.Target, args []string, color bool) int {
 			content, err = os.ReadFile(words[0])
 		}
 		if err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 		if strings.Contains(string(content), "PRIVATE KEY") {
 			return fail(words[0] + " is a private key: add the public one (" + words[0] + ".pub)")
@@ -216,7 +217,7 @@ func runSSHKeys(t *remote.Target, args []string, color bool) int {
 		for _, line := range strings.Split(string(content), "\n") {
 			k, err := remote.ParseAuthorizedKey(line)
 			if err != nil {
-				return fail(err.Error())
+				return failErr(err)
 			}
 			if k != nil {
 				if key != nil {
@@ -243,7 +244,7 @@ func runSSHKeys(t *remote.Target, args []string, color bool) int {
 			return 1
 		}
 		if err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 		if code != 0 {
 			return code
@@ -291,7 +292,7 @@ func runSSHKeys(t *remote.Target, args []string, color bool) int {
 			return 1
 		}
 		if err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 		if code != 0 {
 			return code
@@ -317,7 +318,7 @@ func runSSHKeys(t *remote.Target, args []string, color bool) int {
 // sent, and the hints name --ssh-keys add; with one (t) its public half is added as --ssh-keys
 // add does, to the deploy user's keys or with --for a project user's, and a pair whose add
 // fails is removed: its name is free for the next try.
-func runSSHKeysGenerate(t *remote.Target, args []string, color bool) int {
+func runSSHKeysGenerate(t *remote.Target, args []string) int {
 	name, out, restricted := "", "", false
 	var keys keyEditor
 	if t != nil {
@@ -359,7 +360,7 @@ func runSSHKeysGenerate(t *remote.Target, args []string, color bool) int {
 	if out == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 		out = filepath.Join(home, ".ssh", name)
 	}
@@ -383,20 +384,20 @@ func runSSHKeysGenerate(t *remote.Target, args []string, color bool) int {
 		return failErr(f)
 	}
 	if err := os.MkdirAll(filepath.Dir(out), 0o700); err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	cmd := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", name, "-f", out)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, os.Stderr, os.Stderr
 	if err := cmd.Run(); err != nil {
-		return fail("ssh-keygen: " + err.Error())
+		return failErr(fmt.Errorf("ssh-keygen: %w", err))
 	}
 	pub, err := os.ReadFile(out + ".pub")
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	k, err := remote.ParseAuthorizedKey(string(pub))
 	if err != nil || k == nil {
-		return fail(out + ".pub: " + errors.New("not a public key").Error())
+		return fail(out + ".pub: not a public key")
 	}
 	fp, _ := k.Fingerprint()
 	if t == nil {

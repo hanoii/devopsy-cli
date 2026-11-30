@@ -40,9 +40,9 @@ func runProjectUsers(t *remote.Target, args []string) int {
 	if len(args) > 2 {
 		return runDestroyProjectUser(t, args, len(args) == 4)
 	}
-	code, err := projectUsersSession(context.Background(), t, args, args)
+	code, err := projectUsersSession(t, args, args, nil)
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	return code
 }
@@ -50,9 +50,9 @@ func runProjectUsers(t *remote.Target, args []string) int {
 // projectUsersSession runs --project-users' step with words on t and prints what it printed,
 // unless it was asked as a project user, which it refuses (exit 1), naming the deploy user's
 // address with typed, the words as the operator typed them.
-func projectUsersSession(ctx context.Context, t *remote.Target, words, typed []string) (int, error) {
+func projectUsersSession(t *remote.Target, words, typed, alsoNeeds []string) (int, error) {
 	var out bytes.Buffer
-	code, err := remote.SSHContext(ctx, t, nil, remote.ProjectUsersScript(t, words), bytes.NewReader(nil), &out, false, nil)
+	code, err := remote.Call{Target: t, Script: remote.ProjectUsersScript(t, words), Stdin: bytes.NewReader(nil), Stdout: &out, AlsoNeeds: alsoNeeds}.Run(context.Background())
 	if err != nil {
 		return code, err
 	}
@@ -73,8 +73,7 @@ func runDestroyProjectUser(t *remote.Target, typed []string, yes bool) int {
 	act := remote.ProjectUsersScript(t, words)
 	if !yes {
 		// An older server refuses in this first session, before anything.
-		ctx := remote.WithAlsoNeeds(context.Background(), act)
-		code, err := projectUsersSession(ctx, t, append(slices.Clone(words), "--list"), typed)
+		code, err := projectUsersSession(t, append(slices.Clone(words), "--list"), typed, remote.NeedsOf(act))
 		if err != nil {
 			return failErr(err)
 		}
@@ -86,7 +85,7 @@ func runDestroyProjectUser(t *remote.Target, typed []string, yes bool) int {
 			return failErr(err)
 		}
 	}
-	code, err := projectUsersSession(context.Background(), t, words, typed)
+	code, err := projectUsersSession(t, words, typed, nil)
 	if err != nil {
 		return failErr(err)
 	}
@@ -205,7 +204,7 @@ func listProjectUsers(d *remote.Door) int {
 		}
 		fmt.Print(g.String())
 		for _, err := range unread {
-			report.Say(report.WarnLevel, err.Error(), []string{"the door refuses every project user's request while it does not read"},
+			report.Say(report.WarnLevel, report.Default().Words(err), []string{"the door refuses every project user's request while it does not read"},
 				report.Fix("remove that file, then add the user again, which gives it a new id"))
 		}
 		for _, k := range keylessUsers(d) {
@@ -419,7 +418,7 @@ func addProjectUser(d *remote.Door, project, who, entry, ref string) int {
 		return 1
 	}
 	if err := spaceGuarded(d.Space); err != nil {
-		report.Fail(&report.Failure{Msg: report.SpaceUnguarded.Msg(), Details: []string{err.Error() + ": no project user made"}}, projectUsersSetup(report.Fix, ref, howto.ProjectUsers)...)
+		report.Fail(&report.Failure{Msg: report.SpaceUnguarded.Msg(), Details: []string{report.Default().Words(err) + ": no project user made"}}, projectUsersSetup(report.Fix, ref, howto.ProjectUsers)...)
 		return 1
 	}
 	if err := staticSelf(); err != nil {
@@ -508,9 +507,9 @@ func addProjectUser(d *remote.Door, project, who, entry, ref string) int {
 	}
 	var out bytes.Buffer
 	if err := addUserRun(me.Username, devopsyPath(), who, tree, root, id).run(&out, func(err error) error {
-		return errors.New("making " + who + " failed: " + err.Error())
+		return fmt.Errorf("making %s failed: %w", who, err)
 	}); err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	if _, ok := d.Users[who]; !ok {
 		body := "project: " + project + "\n"
@@ -798,7 +797,7 @@ func removeProjectUser(d *remote.Door, project, who, entry string, end func(who 
 		f := &report.Failure{Msg: who + "'s keys and processes are gone, and it still holds what is under its names, which its door: users: line in " + remote.UserConfigFile() + " is the one record of",
 			Details: held, Remedies: []report.Remedy{remote.DestroyAgain(report.Fix, sessionServer(), project, "remove them with it first, by its destroy, then drop the line:", "remove them with it first, by its destroy (--project-users remove with --destroy), then drop the line")}}
 		if err != nil {
-			f.Details = append(f.Details, "what it holds did not read: "+err.Error())
+			f.Err = fmt.Errorf("what it holds did not read: %w", err)
 		}
 		return failErr(f)
 	}
@@ -865,8 +864,8 @@ func endRemoval(d *remote.Door, project, who string, end func(who string) error)
 	// It ends before anything else may fail: what it left running must not outlive a removal
 	// that stopped halfway.
 	if err := endProjectUser(who, end); err != nil {
-		return &report.Failure{Msg: "removed " + who + "'s keys, but " + err.Error(),
-			Remedies: []report.Remedy{report.Fix("ask for the removal again once that is fixed: the end is marked, and the door answers " + who + " nothing meanwhile")}}
+		return report.Wrapf([]report.Remedy{report.Fix("ask for the removal again once that is fixed: the end is marked, and the door answers " + who + " nothing meanwhile")},
+			"removed %s's keys, but %w", who, err)
 	}
 	// What the door kept for it: its registry logins and the record of the images it claimed,
 	// under the record's lock (doorSide.whileAUser), so a door request past its sudo before

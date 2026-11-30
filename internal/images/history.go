@@ -63,18 +63,6 @@ func (r ran) same(o ran) bool {
 	return r.ID == o.ID && r.Version == o.Version && r.Tag == o.Tag
 }
 
-// shown is the line's version and tag, for messages.
-func (r ran) shown() string {
-	v := r.Version
-	if v == "" {
-		v = "no version"
-	}
-	if r.Tag != "" {
-		v += " (" + short(r.Tag) + ")"
-	}
-	return v
-}
-
 type history []ran
 
 func historyPath(base string) string { return filepath.Join(base, HistoryFile) }
@@ -381,15 +369,6 @@ func writeForced(rel string, lines []string) error {
 }
 
 func sortedKeysOf(m map[string]string) []string {
-	ks := make([]string, 0, len(m))
-	for k := range m {
-		ks = append(ks, k)
-	}
-	sortStrings(ks)
-	return ks
-}
-
-func sortedKeys(m map[string]bool) []string {
 	ks := make([]string, 0, len(m))
 	for k := range m {
 		ks = append(ks, k)

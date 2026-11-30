@@ -336,18 +336,15 @@ type entry struct {
 func (e entry) held() bool { return e.OwnRef != "" }
 
 func (s *Set) say(lv report.Level, format string, args ...any) {
-	// A debug line only at -v, as the process's own lines.
-	if !report.Default().Shows(lv) {
-		return
-	}
 	// A session gone takes these lines with it: never a reason to stop. An error docker gave
 	// in devopsy's own lines (a project user's, the door's refusal) is passed on as said
 	// (report.Logger.Sayf).
 	s.log().Sayf(lv, format, args...)
 }
 
-// log is the Logger the set says through: its Out, unpainted, every level shown.
-func (s *Set) log() *report.Logger { return report.New(s.Out, false, 2) }
+// log is the Logger the set says through: its Out, unpainted, at the process's verbosity (a
+// debug line only at -v, as the process's own lines).
+func (s *Set) log() *report.Logger { return report.New(s.Out, false, report.Default().Verbose()) }
 
 // words is err as a line of the set says it, passing devopsy's own lines on first
 // (report.Logger.Words).
@@ -1041,7 +1038,6 @@ const (
 )
 
 func (s *Set) snapshots() string { return cmp.Or(s.Snapshots, os.Getenv(SnapshotsEnv)) }
-func (s *Set) base() string      { return cmp.Or(s.Base, os.Getenv(BaseEnv)) }
 
 // idOf is the id rel's bookmarks carry: a release's id, s<id> for a
 // snapshot's directory (the two kinds' ids may be equal).

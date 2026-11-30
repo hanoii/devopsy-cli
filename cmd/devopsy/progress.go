@@ -29,8 +29,8 @@ type uploadProgress struct {
 
 const progressEvery = 100 * time.Millisecond
 
-func newUploadProgress(w io.Writer, color bool, total int64) *uploadProgress {
-	return &uploadProgress{w: w, color: color, total: total, start: time.Now()}
+func newUploadProgress(w io.Writer, total int64) *uploadProgress {
+	return &uploadProgress{w: w, color: report.Default().Color(), total: total, start: time.Now()}
 }
 
 // add counts n bytes, from Pack's goroutine.
