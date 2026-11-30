@@ -106,11 +106,13 @@ func traceLevels(trace string) (map[string]map[string]string, error) {
 // it; never interpolated: the child reads them as it would read those
 // files on its own server, ${...} against its own variables (nothing of
 // the parent's shared/.env leaves through a reference: decided with the
-// user, 2026-10-28). Comments and blank lines are left out. And the
-// keys, sorted.
-func copyText(raw map[string]string) (string, []string, error) {
-	var text strings.Builder
-	seen := map[string]bool{}
+// user, 2026-10-28). Comments and blank lines are left out, and so is a
+// variable a tool reads from its own environment (remote.ToolVar), which
+// the child's loader would leave out anyway. And the keys copied, and
+// those left out, sorted.
+func copyText(raw map[string]string) (text string, keys, left []string, err error) {
+	var b strings.Builder
+	seen, tools := map[string]bool{}, map[string]bool{}
 	for _, l := range []string{"instance", "project", "parent"} {
 		// A key a nearer file defines goes; within one file every line
 		// stays, in order, so a key defined twice reads as compose reads
@@ -120,16 +122,30 @@ func copyText(raw map[string]string) (string, []string, error) {
 			if nearer[c.key] {
 				continue
 			}
+			if remote.ToolVar(c.key) {
+				tools[c.key] = true
+				continue
+			}
 			seen[c.key] = true
-			text.WriteString(c.text)
+			b.WriteString(c.text)
 		}
 	}
+	text = b.String()
 	// What the child's loader will parse: refused here rather than there,
 	// whatever its ${...} need (they resolve on the child).
-	if _, err := dotenv.UnmarshalWithLookup(text.String(), func(string) (string, bool) { return "x", true }); err != nil {
-		return "", nil, fmt.Errorf("the parent's instance and project .env do not parse: %w", err)
+	if _, err := dotenv.UnmarshalWithLookup(text, func(string) (string, bool) { return "x", true }); err != nil {
+		return "", nil, nil, fmt.Errorf("the parent's instance and project .env do not parse: %w", err)
 	}
-	return text.String(), slices.Sorted(maps.Keys(seen)), nil
+	return text, slices.Sorted(maps.Keys(seen)), slices.Sorted(maps.Keys(tools)), nil
+}
+
+// toolVarsLeft says what a copy of src's server's instance and project .env into c left out:
+// names a tool reads from its own environment (remote.ToolVar).
+func toolVarsLeft(c, src *remote.Target, names []string, log *report.Logger) {
+	if len(names) > 0 {
+		log.Warn(fmt.Sprintf("@%s's instance and project .env set %s, which tools on the host read themselves, never taken from another server: not copied into @%s", targetRef(src), report.JoinAnd(names), targetRef(c)),
+			"set it on @"+targetRef(c)+"'s own server, if it needs it")
+	}
 }
 
 // envChunk is one key's lines of a .env, as written.
@@ -189,7 +205,7 @@ func closesQuote(s string, q byte) bool {
 // a value that must stay on the parent's server belongs in its
 // environment's shared/.env, which only inherit: copies, key by key.
 func writeParentEnv(ctx context.Context, c, src *remote.Target, ref string, read parentVars, from bool, pendingID string, log *report.Logger) error {
-	content, keys, err := copyContent(ref, read, from)
+	content, keys, left, err := copyContent(ref, read, from)
 	if err != nil {
 		return err
 	}
@@ -203,17 +219,18 @@ func writeParentEnv(ctx context.Context, c, src *remote.Target, ref string, read
 	}
 	_, before := remote.ParseParentVarsWritten(res.String())
 	saidCopied(c, src, keys, before, log)
+	toolVarsLeft(c, src, left, log)
 	return nil
 }
 
 // copyContent is c's remote.ParentEnvFile from read: its header naming
 // ref, then copyText; and its keys.
-func copyContent(ref string, read parentVars, from bool) (string, []string, error) {
-	text, keys, err := copyText(read.raw)
+func copyContent(ref string, read parentVars, from bool) (content string, keys, left []string, err error) {
+	text, keys, left, err := copyText(read.raw)
 	if err != nil {
-		return "", nil, err
+		return "", nil, nil, err
 	}
-	return remote.ParentEnvHeader(ref, from) + "\n" + text, keys, nil
+	return remote.ParentEnvHeader(ref, from) + "\n" + text, keys, left, nil
 }
 
 // saidCopied says what a copy wrote: how many keys, and the secrets

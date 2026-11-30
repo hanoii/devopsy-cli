@@ -129,7 +129,7 @@ the docker group can do as much already. It needs systemd, and checks
 first, refusing with what is missing, that the server has `tar` and
 `flock` and Docker answering with its compose and buildx plugins as the
 host's `docker.service`, at its floor ([Docker](#docker)), and warns of
-the other tools a server needs when missing (`setsid`, `script`, `mkfifo`, a `tail` that answers
+the other tools a server needs when missing (`setsid`, `mkfifo`, a `tail` that answers
 `--version`, and on a server with project users `sudo`, `visudo` and
 `setfacl`). It installs none of them: they are the admin's
 ([`--server-setup-howto`](#--server-setup-howto)). The release root
@@ -801,7 +801,11 @@ devopsy @vm1 --match-server-version
 ```
 
 It refuses a server whose devopsy is a development build, which no
-release matches.
+release matches, and one older than 0.83.0, the oldest release it goes
+back to, offering the server's `--upgrade` instead: the server's answer
+chooses the release, and an older one would lack fixes on the
+operator's side. Above that it warns of a server older than itself,
+naming both.
 
 ## Keys only
 
@@ -840,8 +844,13 @@ too.
 
 - `--ssh-keys` lists the keys: fingerprint, type, comment, options.
 - `--ssh-keys add <file>` authorizes a public key. `add --restricted` is
-  for a machine's key: `restrict` (commands only, no shell, no pty, no
-  forwarding).
+  for a machine's key: the file's own options (a `command=`, a `from=`,
+  an `expiry-time`) then `restrict` (no pty, no forwarding, no
+  `~/.ssh/rc`), last, since sshd takes a later option over an earlier
+  one; a `pty` or a forwarding the file gives back is left out. It still
+  runs any command its options allow as the deploy user, a shell
+  without a pty included, so a leaked CI key with no `command=` is the
+  deploy user, Docker included.
 - `--ssh-keys remove <fingerprint or comment>` removes one. It refuses
   the last, which would lock everyone out.
 - `--ssh-keys --for <project>`, with any of the above, edits a project

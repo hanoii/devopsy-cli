@@ -1751,7 +1751,9 @@ func runServerReady(args []string) int {
 		return 1
 	}
 	if projectUser {
-		warnDoorFirewall(askDoorFirewall)
+		if !warnDoorFirewall(askDoorFirewall) {
+			return 1
+		}
 	} else {
 		warnReleaseFirewall(setupHost{root: os.Getenv(remote.HostRootEnv)}, args[0])
 	}

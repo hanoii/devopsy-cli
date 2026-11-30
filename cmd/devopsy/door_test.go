@@ -1213,6 +1213,31 @@ func TestDoorRefusesASpaceWithSetuid(t *testing.T) {
 	}
 }
 
+// The door does nothing while the project users' firewall is not loaded, by its last load's
+// mark: none (a load that failed, at boot too) or another kind's (the containers' alone). The
+// project user is told W0001 for the admin and no way out.
+func TestDoorRefusesAnUnloadedFirewall(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	mark := filepath.Join(dir, "loaded")
+	refused := func() (string, error) {
+		var b strings.Builder
+		err := refuseUnloaded(report.New(&b, false, 0), mark)
+		return b.String(), err
+	}
+	if said, err := refused(); err == nil || said != "devopsy: error: W0001: the server's firewall is not loaded as devopsy loads it\ndevopsy: | report W0001 to the server's admin\n" {
+		t.Errorf("no mark (%v):\n%s", err, said)
+	}
+	write(t, mark, remote.FirewallContainers+"\n", 0o644)
+	if _, err := refused(); err == nil {
+		t.Error("the containers' firewall alone")
+	}
+	write(t, mark, remote.FirewallDoor+"\n", 0o644)
+	if said, err := refused(); err != nil || said != "" {
+		t.Errorf("the door's (%v):\n%s", err, said)
+	}
+}
+
 // sshd lets a project user in by what --authorized-keys prints: only lines that are keys, none
 // for a user with no keys, and nothing at all for a name that is no project user's.
 func TestAuthorizedKeysPrintsOnlyKeys(t *testing.T) {
@@ -1801,7 +1826,7 @@ func TestDoorComposeHandsThePinnedFile(t *testing.T) {
 	if out, _ := c.CombinedOutput(); !strings.Contains(string(out), "ARGS: compose -p shop-prod down -v\nCONFIG: "+empty+"\nDIR: /\n") {
 		t.Errorf("a down by name: compose's DOCKER_CONFIG is not %s, or it runs elsewhere than /, where no compose file is anyone's:\n%s", empty, out)
 	}
-	if fi, err := os.Stat(empty); err != nil || fi.Mode().Perm() != 0o555 {
+	if fi, err := os.Stat(empty); err != nil || fi.Mode().Perm() != 0o500 {
 		t.Errorf("the empty config: %v %v", fi, err)
 	} else if entries, _ := os.ReadDir(empty); len(entries) > 0 {
 		t.Errorf("the empty config holds %v", entries)
@@ -2551,7 +2576,7 @@ func TestDoorEntryIsMadeWholeBeforeItsName(t *testing.T) {
 	if fi, err := os.Stat(entry); err != nil || !fi.IsDir() || fileExists(gone) || len(temps()) != 0 {
 		t.Fatalf("the next start: the entry %v %v, left %v", fi, err, temps())
 	}
-	if log := readString(acl); !strings.Contains(log, "-d -m u:devopsy-shop:rwX "+filepath.Join(mnt, entryTempPrefix)) {
+	if log := readString(acl); !strings.Contains(log, "-d -m u:devopsy-shop:rwX,g::-,o::rX "+filepath.Join(mnt, entryTempPrefix)) {
 		t.Errorf("the ACL set before the entry's name: %q", log)
 	}
 	// Found, its mode its owner's: left as it is.
@@ -2570,7 +2595,7 @@ func TestDoorEntryIsMadeWholeBeforeItsName(t *testing.T) {
 	if err := side.makeEntry(conf, true); err != nil {
 		t.Fatal(err)
 	}
-	if fi, err := os.Lstat(conf); err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm() != 0o664 || len(temps()) != 0 {
+	if fi, err := os.Lstat(conf); err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm() != 0o600 || len(temps()) != 0 {
 		t.Errorf("a file entry: %v %v, left %v", fi, err, temps())
 	}
 	if err := side.makeEntry(conf, true); err != nil {

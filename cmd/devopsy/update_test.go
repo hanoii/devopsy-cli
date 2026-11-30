@@ -5,12 +5,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/setup"
+	"github.com/hanoii/devopsy-cli/internal/update"
 )
 
 func TestUpgradeCommand(t *testing.T) {
@@ -144,6 +146,54 @@ func TestMatchServerVersion(t *testing.T) {
 	asRelease(t, s)
 	if out, code := match(rel); code != 0 || out != "devopsy: devopsy "+releaseVersion+" is the server's already\n" {
 		t.Errorf("the server's version already (%d):\n%s", code, out)
+	}
+}
+
+// A match to an older release than this devopsy's says so, both versions named: the server's
+// answer chooses the release, and a hostile one would pick one from before a fix.
+func TestMatchServerVersionSaysADowngrade(t *testing.T) {
+	t.Parallel()
+	for local, v := range map[string]string{"0.60.0": "0.59.9", "1.2.0": "0.99.0"} {
+		if got := downgradeSays(local, v); !strings.Contains(got, v) || !strings.Contains(got, local) {
+			t.Errorf("%s to %s: %q", local, v, got)
+		}
+	}
+	for local, v := range map[string]string{"0.59.9": "0.60.0", "0.60.0": "0.60.0"} {
+		if got := downgradeSays(local, v); got != "" {
+			t.Errorf("%s to %s: %q", local, v, got)
+		}
+	}
+}
+
+// --match-server-version refuses a server's release below its floor, offering the server's
+// --upgrade, and the floor is a release this build can be: at or below the next minor after
+// the newest tag, the release this branch will be at most (no tags to read, nothing to check),
+// so a floor set too high never refuses every server.
+func TestMatchFloorIsReleased(t *testing.T) {
+	t.Parallel()
+	tg := &remote.Target{Host: "vm1"}
+	if f := belowFloor(tg, "0.82.9"); f == nil || !strings.Contains(strings.Join(f.Remedies[0].Cmds, " "), "--upgrade") {
+		t.Errorf("a server below the floor: %v", f)
+	}
+	if f := belowFloor(tg, matchFloor); f != nil {
+		t.Errorf("a server at the floor: %v", f)
+	}
+	if !update.IsRelease(matchFloor) {
+		t.Fatalf("the floor %q is no release", matchFloor)
+	}
+	out, err := exec.Command("git", "describe", "--tags", "--abbrev=0", "--match", "v*").Output()
+	if err != nil {
+		t.Skip("no tag to read")
+	}
+	tag := strings.TrimPrefix(strings.TrimSpace(string(out)), "v")
+	parts := strings.Split(tag, ".")
+	if len(parts) != 3 {
+		t.Fatalf("the newest tag %q", tag)
+	}
+	minor, _ := strconv.Atoi(parts[1])
+	next := parts[0] + "." + strconv.Itoa(minor+1) + ".0"
+	if update.Newer(matchFloor, next) {
+		t.Errorf("the floor %s is above %s, the next release after %s", matchFloor, next, tag)
 	}
 }
 

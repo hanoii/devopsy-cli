@@ -251,7 +251,7 @@ func RestoreDataScript(t *Target, projectName string, r *RestoreOptions) string 
 	s := prelude(t, false) + "exec 1>&2\n" + NoExit255
 	s += `[ -L "$base/current" ] || { devopsy --say error "$base has no current release: release it first, then restore"; exit 1; }
 snap="$snaps"/` + Quote(r.Snapshot) + `
-[ -f "$snap/` + SnapshotManifest + `" ] || { devopsy --say error "$base has no snapshot ` + r.Snapshot + `"; exit 1; }
+[ -f "$snap/` + SnapshotManifest + `" ] || { devopsy --say error "$base has no snapshot ` + inDQ(r.Snapshot) + `"; exit 1; }
 export ` + RestoreByEnv + `=` + Quote(r.By)
 	if r.WithEnv {
 		s += " " + RestoreEnvEnv + "=1"
@@ -260,7 +260,7 @@ export ` + RestoreByEnv + `=` + Quote(r.By)
 ` + watchSession(false) + `exec 5>"$base/` + SyncLockFile + `"
 ` + lockWait(5, false, "a sync or an export from ${env_on:-$base}") + `
 ` + settleSync(projectName) + snapshotLock(false) + `cur=$(readlink "$base/current"); cur=${cur%/` + CodeDir + `}
-` + releaseImages(projectName, t) + recoverFetch + `devopsy --say info "restoring snapshot ` + r.Snapshot + `'s data under ${cur#releases/}"
+` + releaseImages(projectName, t) + recoverFetch + `devopsy --say info "restoring snapshot ` + inDQ(r.Snapshot) + `'s data under ${cur#releases/}"
 ` + timerStart("restore_t") + step("check-fit", `"$snap"`) + ` || exit 1
 ` + step("check-tars", `"$snap"`) + ` || exit 1
 `
@@ -335,9 +335,9 @@ out="$base/$cur/` + ServerLogFile + `"
   set +e
 ` + killedSays(t, projectName, "rd_status", "nothing restored") + `  ` + unsnap + `exit 1
 }
-` + sayTook("restore_t", `"snapshot `+r.Snapshot+`'s data restored"`) + `exec 6>&- 5>&-
+` + sayTook("restore_t", `"snapshot `+inDQ(r.Snapshot)+`'s data restored"`) + `exec 6>&- 5>&-
 rs=0
-(cd "$base/current" && with_tty ` + Quote(devopsyCall(projectName, []string{"--release-steps", "release", "run"}, false)) + `) || rs=$?
+(cd "$base/current" && ` + devopsyCall(projectName, []string{"--release-steps", "release", "run"}, false) + `) || rs=$?
 if [ "$rs" = 0 ]; then
   ` + step("restored", `"$snap"`) + ` || rs=1
   # Once restored started the set on the images it holds: a data service
@@ -367,7 +367,7 @@ exit "$rs"
 // bucket; review: takes and releases with release snapshots waited 10
 // minutes for one, then failed).
 func SnapshotExportScript(t *Target, id string) string {
-	return "set -eu\n" + basePrelude(t) + snapshotLock(true) + `[ -f "$snaps"/` + Quote(id) + `/` + SnapshotManifest + ` ] || { devopsy --say error "$base has no snapshot ` + id + `"; exit 1; }
+	return "set -eu\n" + basePrelude(t) + snapshotLock(true) + `[ -f "$snaps"/` + Quote(id) + `/` + SnapshotManifest + ` ] || { devopsy --say error "$base has no snapshot ` + inDQ(id) + `"; exit 1; }
 exec 4<"$snaps"/` + Quote(id) + `
 flock -s 4
 exec 6>&-

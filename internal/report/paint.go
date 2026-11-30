@@ -6,10 +6,11 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"unicode/utf8"
 )
 
 // The palette, one place for devopsy's own lines and the session lines
-// Colorize sees.
+// Session sees.
 const (
 	reset    = "\033[0m"
 	red      = "\033[0;31m"
@@ -93,13 +94,13 @@ func Command(cmd string) string {
 	return bold + cmd + reset
 }
 
-// Colorize paints a session's lines for a terminal as they arrive
-// (Paint): the lines devopsy on a server says, and Compose's around
-// them. Partial lines (progress with carriage returns, a prompt) go
-// through untouched; Flush writes what is left of a last line.
-func Colorize(w io.Writer) *ColorWriter { return &ColorWriter{w: w} }
+// Painted is the writer for another machine's lines through a pipe with color forced: painted
+// alone (Paint), every byte as it came, a dump's included. Partial lines (progress with carriage
+// returns, a prompt) go through as they come, but one Paint may color whole; Flush writes what
+// is left of a last line. A terminal gets a Stream instead (Terminal).
+func Painted(w io.Writer) *ColorWriter { return &ColorWriter{w: w} }
 
-// ColorWriter is Colorize's writer.
+// ColorWriter is Painted's writer.
 type ColorWriter struct {
 	w    io.Writer
 	mu   sync.Mutex
@@ -123,9 +124,7 @@ func (c *ColorWriter) Write(p []byte) (int, error) {
 			return n, err
 		}
 	}
-	// A partial line that is not the start of something painted goes
-	// through now: progress output, prompts.
-	if len(c.line) > 0 && !bytes.HasPrefix(c.line, []byte(Prefix)) && !bytes.HasPrefix(c.line, []byte(" ")) && len(c.line) > len(Prefix) {
+	if len(c.line) > 0 && !paintable(c.line) {
 		if _, err := c.w.Write(c.line); err != nil {
 			return n, err
 		}
@@ -136,11 +135,11 @@ func (c *ColorWriter) Write(p []byte) (int, error) {
 
 func (c *ColorWriter) emit(line []byte, newline bool) error {
 	text := bytes.TrimRight(line, "\r")
-	out := append([]byte(Paint(string(text))), line[len(text):]...)
+	out := Paint(string(text)) + string(line[len(text):])
 	if newline {
-		out = append(out, '\n')
+		out += "\n"
 	}
-	_, err := c.w.Write(out)
+	_, err := io.WriteString(c.w, out)
 	return err
 }
 
@@ -152,4 +151,35 @@ func (c *ColorWriter) Flush() {
 		_ = c.emit(c.line, false)
 		c.line = nil
 	}
+}
+
+// cutTail is how many bytes at b's end a write cut: an escape sequence not ended yet, or a
+// character's first bytes.
+func cutTail(b []byte) int {
+	if i := bytes.LastIndexByte(b, 0x1b); i >= 0 && len(b)-i <= 32 {
+		rest := b[i:]
+		ended := len(rest) >= 2 && rest[1] != '['
+		if !ended {
+			for _, x := range rest[min(2, len(rest)):] {
+				if x >= 0x40 && x <= 0x7e {
+					ended = true
+					break
+				}
+			}
+		}
+		if !ended {
+			return len(rest)
+		}
+	}
+	for n := 1; n <= 3 && n <= len(b); n++ {
+		if x := b[len(b)-n]; x >= 0xc0 {
+			if !utf8.FullRune(b[len(b)-n:]) {
+				return n
+			}
+			break
+		} else if x < 0x80 {
+			break
+		}
+	}
+	return 0
 }

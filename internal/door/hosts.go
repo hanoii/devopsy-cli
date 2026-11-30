@@ -11,11 +11,11 @@ import (
 // Metadata4 and Metadata6 are the cloud metadata services' addresses, which hand out an
 // instance's credentials: in IPv4 link-local (AWS's IMDS, DigitalOcean's, Tencent's,
 // Scaleway's, ECS's), then Alibaba's and Azure's WireServer; in IPv6, AWS's, Google's,
-// OpenStack's and Oracle's. The project users' firewall closes them (internal/remote), and no
+// OpenStack's, Oracle's and Scaleway's. The project users' firewall closes them (internal/remote), and no
 // registry is at one.
 var (
 	Metadata4 = []string{"169.254.0.0/16", "100.100.100.200/32", "168.63.129.16/32"}
-	Metadata6 = []string{"fd00:ec2::254/128", "fd20:ce::254/128", "fe80::a9fe:a9fe/128", "fd00:c1::a9fe:a9fe/128"}
+	Metadata6 = []string{"fd00:ec2::254/128", "fd20:ce::254/128", "fe80::a9fe:a9fe/128", "fd00:c1::a9fe:a9fe/128", "fd00:42::42/128"}
 )
 
 // registryHost is the host a ref pulls from, as Docker reads it: the first part when it holds a

@@ -3,7 +3,9 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"os/exec"
 	"os/user"
 	"path/filepath"
 	"regexp"
@@ -18,6 +20,7 @@ import (
 
 	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/remote"
+	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/setup"
 	"github.com/hanoii/devopsy-cli/internal/testfile"
 )
@@ -430,6 +433,38 @@ func TestDeployUserIsTheRecordsElseTheBinarysOwner(t *testing.T) {
 	}
 }
 
+// The door runs only as the deploy user its client asks sudo for (deployUserOf): with a binary
+// root owns (one copied in as root) and a record naming the deploy user, the door runs with both
+// its uids the recorded user's, and refuses its binary's owner and a caller holding only one of
+// them, offering the request again as the recorded user.
+func TestDoorRunsAsTheRecordedDeployUser(t *testing.T) {
+	t.Parallel()
+	// A binary root owns: one of the system's.
+	binary := "/bin/sh"
+	if _, uid, ok := binaryOwnerOf(binary); !ok || uid != 0 {
+		t.Skipf("%s is not root's here", binary)
+	}
+	root := t.TempDir()
+	write(t, filepath.Join(root, "etc/passwd"), "root:x:0:0::/root:/bin/sh\n"+
+		"app:x:61000:61000::/home/app:/bin/sh\nops:x:61001:61001::/home/ops:/bin/sh\n", 0o644)
+	write(t, filepath.Join(root, setup.DeployUserFile), "app\n", 0o644)
+	h := setupHost{root: root}
+	if err := doorAsOwner(h, binary, 61000, 61000, []string{"uids"}); err != nil {
+		t.Errorf("the recorded deploy user refused: %v", err)
+	}
+	for _, ids := range [][2]int{{0, 0}, {61001, 61001}, {61001, 61000}, {61000, 61001}} {
+		err := doorAsOwner(h, binary, ids[0], ids[1], []string{"uids"})
+		var f *report.Failure
+		if !errors.As(err, &f) {
+			t.Errorf("uid %d, euid %d: %v, want a refusal", ids[0], ids[1], err)
+			continue
+		}
+		if len(f.Remedies) != 1 || len(f.Remedies[0].Cmds) != 1 || !strings.HasPrefix(f.Remedies[0].Cmds[0], "sudo -u app -g "+remote.DoorRunGroup+" ") {
+			t.Errorf("uid %d, euid %d: the request offered again: %+v", ids[0], ids[1], f.Remedies)
+		}
+	}
+}
+
 // The door's questions, on what each says of a path a project user chose: what comes back
 // is believed only where every part is the deploy user's.
 //
@@ -596,7 +631,10 @@ func TestDoorLoginsAreTheirAuthsAlone(t *testing.T) {
 // gives the files inside: a mnt and the clones reached by this project user through an ACL
 // that lets it read and enter, never write, an entry written inside by it, and the sealed
 // copies and its work by nobody else at all. A mnt's name comes from where the environment
-// is in the user's tree.
+// is in the user's tree. The door's group, which owns all it makes (doorDir), is given
+// nothing anywhere, and others only a way through the directories every project user goes
+// through: a walk of the space fails on any other bit, the ACLs (a fake's here) giving what
+// a container reads.
 //
 // Not parallel: it sets PATH (doorFakes).
 func TestDoorSpaceIsClosedToOthers(t *testing.T) {
@@ -606,62 +644,193 @@ func TestDoorSpaceIsClosedToOthers(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(tree, "prod", "conf"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	side := &doorSide{policy: door.Policy{Project: "shop", User: "devopsy-shop", Space: space, Tree: tree}}
-	closed := func(what, path string) {
-		t.Helper()
-		if fi, err := os.Stat(path); err != nil || fi.Mode().Perm()&0o007 != 0 {
-			t.Errorf("%s is open to others: %v (%v)", what, fi.Mode(), err)
-		}
+	if err := testfile.Write(filepath.Join(tree, "prod", "conf", "app.ini"), []byte("a=b\n"), 0o664); err != nil {
+		t.Fatal(err)
 	}
+	side := &doorSide{policy: door.Policy{Project: "shop", User: "devopsy-shop", Space: space, Tree: tree}}
 	mnt := side.policy.Mnt("shop-prod")
 	if code := side.mnt(filepath.Join(tree, "prod")); code != 0 {
 		t.Fatalf("mnt: exit %d", code)
 	}
-	closed("a mnt", mnt)
 	if code := side.mnt(filepath.Join(tree, "eu", "prod")); code != 0 {
 		t.Fatalf("an instance's mnt: exit %d", code)
 	}
-	closed("an instance's mnt", side.policy.Mnt("shop-eu-prod"))
 	if code := side.entry(mnt, "data", false); code != 0 {
 		t.Fatalf("entry: exit %d", code)
+	}
+	if code := side.entry(mnt, "app.ini", true); code != 0 {
+		t.Fatalf("a file's entry: exit %d", code)
 	}
 	if code := side.clone(filepath.Join(tree, "prod", "snapshots", ".clone")); code != 0 {
 		t.Fatalf("clone: exit %d", code)
 	}
-	closed("the clones", side.policy.Clones())
+	clones, _ := os.ReadDir(side.policy.Clones())
+	if len(clones) != 1 {
+		t.Fatalf("the clones: %v", clones)
+	}
+	clone := filepath.Join(side.policy.Clones(), clones[0].Name())
+	if code := side.mark(clone, "1"); code != 0 {
+		t.Fatalf("mark: exit %d", code)
+	}
 	sealed, err := side.Seal(filepath.Join(tree, "prod", "conf"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	closed("the sealed copies", side.policy.Sealed())
 	work, err := side.WorkDir()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fi, err := os.Stat(work); err != nil || fi.Mode().Perm() != 0o700 {
-		t.Errorf("a work directory: %v (%v)", fi.Mode(), err)
+	if _, err := side.emptyConfig(); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeAuths(door.LoginsDirOf(space, "shop"), nil); err != nil {
+		t.Fatal(err)
+	}
+	through := regexp.MustCompile(`^(mnt|clones|work)$`)
+	read := regexp.MustCompile(`^sealed/shop/[^/]+/x(/|$)`)
+	walked := 0
+	err = filepath.WalkDir(space, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || p == space {
+			return err
+		}
+		fi, err := d.Info()
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(space, p)
+		mode := fi.Mode().Perm()
+		walked++
+		switch {
+		case mode&0o070 != 0:
+			t.Errorf("%s gives the door's group %v", rel, mode)
+		case mode&0o007 == 0:
+		case through.MatchString(rel) && mode&0o007 == 0o001:
+		case read.MatchString(rel) && mode&0o002 == 0:
+		default:
+			t.Errorf("%s gives others %v", rel, mode)
+		}
+		return nil
+	})
+	if err != nil || walked < 15 {
+		t.Fatalf("the walk of the space: %d paths (%v)", walked, err)
+	}
+	if fi, err := os.Stat(filepath.Join(sealed, "app.ini")); err != nil || fi.Mode().Perm() != 0o604 {
+		t.Errorf("a sealed copy's file, which a container reads as others: %v (%v)", fi.Mode(), err)
 	}
 	got := strings.Split(strings.TrimSpace(readString(acl)), "\n")
 	// An entry's ACL is set under the name it is made under, before its own (makeEntry).
-	entryACL := "-m u:devopsy-shop:rwX -d -m u:devopsy-shop:rwX " + mnt + "/"
+	dirACL := "-m u:devopsy-shop:rwX,g::-,o::rX -d -m u:devopsy-shop:rwX,g::-,o::rX " + mnt + "/"
+	fileACL := "-m u:devopsy-shop:rw,g::-,o::r " + mnt + "/"
 	for i, l := range got {
-		if strings.HasPrefix(l, entryACL+entryTempPrefix) {
-			got[i] = entryACL + "data"
+		switch {
+		case strings.HasPrefix(l, dirACL+entryTempPrefix):
+			got[i] = dirACL + "data"
+		case strings.HasPrefix(l, fileACL+entryTempPrefix):
+			got[i] = fileACL + "app.ini"
 		}
 	}
 	want := []string{
-		"-m u:devopsy-shop:rX " + mnt,
-		"-m u:devopsy-shop:rX " + side.policy.Mnt("shop-eu-prod"),
-		"-m u:devopsy-shop:rwX -d -m u:devopsy-shop:rwX " + mnt + "/data",
-		"-m u:devopsy-shop:rX " + side.policy.Clones(),
-		"-m u:devopsy-shop:rX -d -m u:devopsy-shop:rX " + side.policy.Clones(),
-		"-m u:devopsy-shop:rX " + work,
+		"-m u:devopsy-shop:rX,g::-,o::- " + mnt,
+		"-m u:devopsy-shop:rX,g::-,o::- " + side.policy.Mnt("shop-eu-prod"),
+		"-m u:devopsy-shop:rwX,g::-,o::rX -d -m u:devopsy-shop:rwX,g::-,o::rX " + mnt + "/data",
+		"-m u:devopsy-shop:rw,g::-,o::r " + mnt + "/app.ini",
+		"-m u:devopsy-shop:rX,g::-,o::- " + side.policy.Clones(),
+		"-m u:devopsy-shop:rX,g::-,o::- -d -m u:devopsy-shop:rX,g::-,o::- " + side.policy.Clones(),
+		"-m u:devopsy-shop:rX,g::-,o::- " + clone,
+		"-m u:devopsy-shop:r,g::-,o::- " + filepath.Join(clone, remote.SnapshotComplete),
+		"-m u:devopsy-shop:rX,g::-,o::- " + work,
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("what the project user was given:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 	if strings.Contains(readString(acl), filepath.Dir(sealed)) || strings.Contains(readString(acl), side.policy.Sealed()) {
 		t.Errorf("the project user was given the sealed copies:\n%s", readString(acl))
+	}
+}
+
+// A sealed copy keeps what others may read of the release, never their write nor anything for
+// the door's group: a file of the release made 0666, or a directory 0777, lands in
+// <space>/sealed readable by others alone. GNU tar, as the door runs it.
+//
+// Not parallel: it sets PATH (doorFakes).
+func TestDoorSealedCopyGivesOthersNoWrite(t *testing.T) {
+	if out, err := exec.Command("tar", "--version").Output(); err != nil || !strings.Contains(string(out), "GNU tar") {
+		t.Skip("no GNU tar")
+	}
+	doorFakes(t)
+	root := t.TempDir()
+	tree := filepath.Join(root, "tree")
+	conf := filepath.Join(tree, "prod", "conf")
+	if err := os.MkdirAll(filepath.Join(conf, "open"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := testfile.Write(filepath.Join(conf, "app.ini"), []byte("a=b\n"), 0o666); err != nil {
+		t.Fatal(err)
+	}
+	for p, m := range map[string]fs.FileMode{filepath.Join(conf, "app.ini"): 0o666, filepath.Join(conf, "open"): 0o777} {
+		if err := os.Chmod(p, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	side := &doorSide{policy: door.Policy{Project: "shop", User: "devopsy-shop", Space: filepath.Join(root, "space"), Tree: tree}}
+	sealed, err := side.Seal(conf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = filepath.WalkDir(sealed, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if fi, err := d.Info(); err == nil && fi.Mode().Perm()&0o022 != 0 {
+			rel, _ := filepath.Rel(sealed, p)
+			t.Errorf("the sealed copy's %q is %v: writable by others or the door's group", rel, fi.Mode().Perm())
+		}
+		return nil
+	})
+}
+
+// A space an older door made, with its group's bits (0755, 0750, a sealed copy's 0664), loses
+// them at the next request that reaches each part: the shared directories, the sealed copies'
+// and each copy's files, never by a step of an upgrade. A directory with an ACL is its maker's
+// to set (acl's g::-), never chmod's, which would set its mask.
+//
+// Not parallel: it sets PATH (doorFakes).
+func TestDoorTightensWhatAnOlderDoorMade(t *testing.T) {
+	doorFakes(t)
+	root := t.TempDir()
+	space, tree := filepath.Join(root, "space"), filepath.Join(root, "tree")
+	if err := os.MkdirAll(filepath.Join(tree, "prod", "conf"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	side := &doorSide{policy: door.Policy{Project: "shop", User: "devopsy-shop", Space: space, Tree: tree}, real: "docker", env: os.Environ()}
+	old := filepath.Join(side.policy.Sealed(), "0123456789abcdef01234567")
+	for dir, mode := range map[string]fs.FileMode{filepath.Join(space, "mnt"): 0o755, filepath.Join(space, "sealed"): 0o755, side.policy.Sealed(): 0o750, old: 0o755, filepath.Join(old, "x"): 0o775} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		defer os.Chmod(dir, 0o700)
+		if err := os.Chmod(dir, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := testfile.Write(filepath.Join(old, "x", "app.ini"), []byte("a=b\n"), 0o664); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(old, "x", "app.ini"), 0o664); err != nil {
+		t.Fatal(err)
+	}
+	if code := side.mnt(filepath.Join(tree, "prod")); code != 0 {
+		t.Fatalf("mnt: exit %d", code)
+	}
+	if _, err := side.Seal(filepath.Join(tree, "prod", "conf")); err != nil {
+		t.Fatal(err)
+	}
+	side.pruneSealed()
+	for _, p := range []string{filepath.Join(space, "mnt"), filepath.Join(space, "sealed"), side.policy.Sealed(), old, filepath.Join(old, "x"), filepath.Join(old, "x", "app.ini")} {
+		if fi, err := os.Stat(p); err != nil || fi.Mode().Perm()&0o072 != 0 {
+			rel, _ := filepath.Rel(space, p)
+			t.Errorf("%s stays %v (%v)", rel, fi.Mode().Perm(), err)
+		}
 	}
 }
 
@@ -718,5 +887,84 @@ func TestDoorRemovalThatFailsFails(t *testing.T) {
 	side := &doorSide{policy: door.Policy{Project: "shop", User: "devopsy-shop", Tree: tree, Space: t.TempDir()}}
 	if code := side.request("", []string{"run", "-v", tree + "/snapshots:/s", remote.UtilImage, "rm", "-rf", "/s/.clone"}); code == 0 {
 		t.Error("a removal that failed passes for one")
+	}
+}
+
+// What an older door made of an environment's mnt (0750 with group::r-x, <space>/mnt 0755) is
+// closed at its next release: every request that binds it (entries, a start's compose) closes
+// mnt and its parent, the environment's shared/mnt there already and its entry too.
+//
+// Not parallel: it sets PATH (doorFakes).
+func TestDoorClosesAnEnvironmentsMntAlreadyThere(t *testing.T) {
+	doorFakes(t)
+	root := t.TempDir()
+	side := &doorSide{policy: door.Policy{Project: "shop", User: "devopsy-shop", Space: filepath.Join(root, "space"), Tree: filepath.Join(root, "tree")}}
+	mnt := side.policy.Mnt("shop-prod")
+	entry := filepath.Join(mnt, "data")
+	if err := os.MkdirAll(entry, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// As an older door left them.
+	for dir, mode := range map[string]os.FileMode{filepath.Dir(mnt): 0o755, mnt: 0o750} {
+		defer os.Chmod(dir, 0o700)
+		if err := os.Chmod(dir, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// What a release asks of the door for its binds, the environment's shared/mnt linked
+	// already and its entry there.
+	if code := side.entries(map[string]any{
+		"name": "shop-prod",
+		"services": map[string]any{"store": map[string]any{"volumes": []any{
+			map[string]any{"type": "bind", "source": entry, "target": "/data"},
+		}}},
+	}); code != 0 {
+		t.Fatalf("entries: exit %d", code)
+	}
+	for _, dir := range []string{filepath.Dir(mnt), mnt} {
+		if fi, err := os.Stat(dir); err != nil || fi.Mode().Perm()&0o072 != 0 {
+			rel, _ := filepath.Rel(side.policy.Space, dir)
+			t.Errorf("%s stays %v (%v)", rel, fi.Mode().Perm(), err)
+		}
+	}
+}
+
+// An existing environment's entries the deploy user owns get the ACL the door makes of one, its
+// group nothing (a directory's default too), at each request that binds them.
+//
+// Not parallel: it sets PATH (doorFakes).
+func TestDoorClosesAnExistingMntsEntries(t *testing.T) {
+	acl, _ := doorFakes(t)
+	space := t.TempDir()
+	side := &doorSide{policy: door.Policy{Project: "shop", User: "devopsy-shop", Space: space}}
+	mnt := side.policy.Mnt("shop-prod")
+	entry := filepath.Join(mnt, "data")
+	if err := os.MkdirAll(entry, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for dir, mode := range map[string]fs.FileMode{filepath.Join(space, "mnt"): 0o755, mnt: 0o750, entry: 0o775} {
+		if err := os.Chmod(dir, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	file := map[string]any{"name": "shop-prod", "services": map[string]any{"web": map[string]any{"volumes": []any{
+		map[string]any{"type": "bind", "source": entry, "target": "/data"}}}}}
+	if code := side.entries(file); code != 0 {
+		t.Fatalf("entries: exit %d", code)
+	}
+	calls, _ := os.ReadFile(acl)
+	for _, p := range []string{filepath.Join(space, "mnt"), mnt, entry} {
+		fi, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		closed := fi.Mode().Perm()&0o070 == 0
+		for _, line := range strings.Split(string(calls), "\n") {
+			closed = closed || strings.Contains(line, "g::-") && strings.HasSuffix(line, " "+p)
+		}
+		if !closed {
+			rel, _ := filepath.Rel(space, p)
+			t.Errorf("%s stays open to the door's group: %v, setfacl calls:\n%s", rel, fi.Mode().Perm(), calls)
+		}
 	}
 }

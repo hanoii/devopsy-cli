@@ -17,8 +17,8 @@ A release uploads the project as a new directory, then one activation session sw
 - Only the plain activation's needs are checked so: a sync's are checked where it is decided, and a release that does not sync runs on a server lacking them.
 - A release that opens no session before its upload runs its local before steps first; accepted.
 - `DEVOPSY_FEATURE_CHECK=warn` (`FeatureCheckEnv`, exported into every session so a push passes it on) turns the refusal into a warning, for a local build ahead of the servers.
-- A server needs `devopsy`, `tar`, `flock`, `setsid`, `script` (util-linux), a `tail` that answers `--version` (GNU's or uutils') and `mkfifo`; the operator only `ssh`.
-- Without `script` there is no live build progress, without `setsid` the run step runs plainly, and without a `tail` that answers `--version` only the traps protect a release after its switch (internals/sessions.md).
+- A server needs `devopsy`, `tar`, `flock`, `setsid` (util-linux), a `tail` that answers `--version` (GNU's or uutils') and `mkfifo`; the operator only `ssh`.
+- Without `setsid` a release snapshot's archive is not detached from the release's script (internals/snapshots.md), and without a `tail` that answers `--version` only the traps protect a release after its switch (internals/sessions.md).
 
 ## Steps
 

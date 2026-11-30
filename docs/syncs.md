@@ -445,6 +445,22 @@ devopsy names any secret (`secrets:`) that is new in the copy. A value
 that must stay on its server belongs in its environment's `shared/.env`,
 which only `inherit:` copies, key by key.
 
+A variable known to change how a tool on the host runs never comes from
+another server: Docker's, compose's, buildx's and devopsy's own (any
+`DOCKER_`, `COMPOSE_`, `BUILDX_`, `BUILDKIT_` or `DEVOPSY_` name), the
+dynamic loader's and glibc's (`LD_*`, `GCONV_PATH`, `GLIBC_TUNABLES`
+and the like), the shells' (`PATH`, `HOME`, `ENV`, `IFS`, `BASH_*`,
+`SHELLOPTS`, `PS4` and the like), Go's (`GODEBUG`, the proxies,
+`SSL_CERT_FILE`), ssh's and git's, OpenTelemetry's (`OTEL_*`), tar's,
+rsync's, a pager's, an interpreter's hooks (`PYTHONPATH`,
+`NODE_OPTIONS`, `PERL5OPT`, `RUBYOPT`), and where tools find their
+config (`XDG_CONFIG_HOME`, `AWS_CONFIG_FILE`). The copy leaves such a
+name out and says so, `inherit:` refuses one, and a child's server loads
+none from `shared/parent.env` or `shared/inherit.env`. Set it on the
+child's own server if it needs one. It is a list of names known, not a
+boundary: the project's own commands on the host read the variables
+they inherit, which is what inheriting is for.
+
 On the parent's own server, its instance and project files are already
 the child's, so the child gets only the parent's `parent.env`, down a
 chain.

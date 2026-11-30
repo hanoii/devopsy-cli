@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -192,6 +194,23 @@ func TestImagesLock(t *testing.T) {
 	}
 	if ok, _ := tryFlock(held, syscall.LOCK_SH); ok {
 		t.Error("an exclusive take let a shared one in")
+	}
+	unlock()
+	// The lock and its holders are this user's alone, one made open before closed by a take:
+	// flock takes any descriptor, a read-only one too, so another user able to open the lock
+	// (a project user, where the release root is one it enters) would hold every removal.
+	unlock, _, err = imagesLockAt(root, syscall.LOCK_SH, "shop", "fetching")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]fs.FileMode{
+		filepath.Join(root, remote.ImagesLock):                               0o600,
+		filepath.Join(root, remote.ImagesHolders):                            0o700,
+		filepath.Join(root, remote.ImagesHolders, strconv.Itoa(os.Getpid())): 0o600,
+	} {
+		if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != want {
+			t.Errorf("%s: %v (%v), want %v", filepath.Base(path), fi.Mode(), err, want)
+		}
 	}
 	unlock()
 }

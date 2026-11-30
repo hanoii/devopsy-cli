@@ -11,7 +11,7 @@
 //
 // Info has no tag; details and fixes follow on "| " lines, commands to
 // copy after "$ ". Each line says what it is by itself, so coloring
-// (Paint, Colorize), logs and grep never need the line before. Callers
+// (Paint, Session), logs and grep never need the line before. Callers
 // give the words (lowercase, no final period); this package adds
 // everything else: the prefix, the tag, the bars, the numbering, the
 // color and the verbosity filter. Results (help, lists, --env, data) go
@@ -375,24 +375,72 @@ func Remedies(err error) []Remedy {
 	return nil
 }
 
-// escapeControls is s with each control character but a tab (C0, DEL, C1), and each byte
-// that is no UTF-8 (an 8-bit terminal reads 0x9b as a control sequence), as \x<hex>.
-func escapeControls(s string) string {
-	if !strings.ContainsFunc(s, isControl) && utf8.ValidString(s) {
+// escapeControls is s with each control character but a tab (C0, DEL, C1), each byte that is
+// no UTF-8 (an 8-bit terminal reads 0x9b as a control sequence) and each bidi control (which
+// reorders the rest of the row) escaped (escapeRune). Every byte of a valid character goes
+// through: a pipe or a file takes them as they are; a terminal outside a UTF-8 locale gets them
+// escaped where devopsy writes to it (speak, Stream).
+func escapeControls(s string) string { return escapeIn(s, true) }
+
+// escapeIn is s escaped as escapeRune escapes each of its characters for a terminal that reads
+// UTF-8 (utf8Term) or not.
+func escapeIn(s string, utf8Term bool) string {
+	clean := true
+	for i := 0; i < len(s) && clean; {
+		r, n := utf8.DecodeRuneInString(s[i:])
+		clean = escapeRune(r, s[i:i+n], utf8Term) == ""
+		i += n
+	}
+	if clean {
 		return s
 	}
 	var b strings.Builder
 	for i := 0; i < len(s); {
 		r, n := utf8.DecodeRuneInString(s[i:])
-		switch {
-		case r == utf8.RuneError && n == 1:
-			fmt.Fprintf(&b, `\x%02x`, s[i])
-		case isControl(r):
-			fmt.Fprintf(&b, `\x%02x`, r)
-		default:
+		if e := escapeRune(r, s[i:i+n], utf8Term); e != "" {
+			b.WriteString(e)
+		} else {
 			b.WriteString(s[i : i+n])
 		}
 		i += n
+	}
+	return b.String()
+}
+
+// escapeRune is the one escape of a character, r with its bytes c, for a terminal that reads
+// UTF-8 (utf8Term) or not, "" when it shows as it is: a byte that is no UTF-8, and outside UTF-8
+// each byte of any character from 0x80 up, as \x<hex>; a control character but a tab as
+// \x<hex>; a bidi control as \u<hex>. Copyable and a server's bytes on a Stream both escape
+// by it.
+func escapeRune(r rune, c string, utf8Term bool) string {
+	switch {
+	case r == utf8.RuneError && len(c) == 1, r >= 0x80 && !utf8Term:
+		var b strings.Builder
+		for k := 0; k < len(c); k++ {
+			fmt.Fprintf(&b, `\x%02x`, c[k])
+		}
+		return b.String()
+	case isControl(r):
+		return fmt.Sprintf(`\x%02x`, r)
+	case bidi(r):
+		return fmt.Sprintf(`\u%04x`, r)
+	}
+	return ""
+}
+
+// escapeHigh is text, devopsy's own (its controls and colors its own), with each byte of a
+// character from 0x80 up escaped: for a terminal outside a UTF-8 locale (speak).
+func escapeHigh(text string) string {
+	if !strings.ContainsFunc(text, func(r rune) bool { return r >= 0x80 }) {
+		return text
+	}
+	var b strings.Builder
+	for i := 0; i < len(text); i++ {
+		if text[i] >= 0x80 {
+			fmt.Fprintf(&b, `\x%02x`, text[i])
+		} else {
+			b.WriteByte(text[i])
+		}
 	}
 	return b.String()
 }

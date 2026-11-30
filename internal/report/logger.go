@@ -129,7 +129,9 @@ func (l *Logger) write(lines []string) {
 		b.WriteString(line)
 		b.WriteByte('\n')
 	}
-	_, _ = io.WriteString(l.w, b.String())
+	// On a terminal, a server's unended row ends first (speak): this devopsy's line starts a
+	// row of its own.
+	speak(l.w, b.String())
 }
 
 // Info says what devopsy does, or did.
@@ -181,17 +183,19 @@ func (l *Logger) Prompt(question string) {
 	if l.color {
 		line = boldCyan + line + reset
 	}
-	_, _ = io.WriteString(l.w, line)
+	speak(l.w, line)
 }
 
 // EndPrompt ends a prompt's line when the answer was read without echo
 // (a hidden one), so what follows starts on a line of its own.
-func (l *Logger) EndPrompt() { _, _ = io.WriteString(l.w, "\n") }
+func (l *Logger) EndPrompt() { speak(l.w, "\n") }
 
 // Ask prompts question and reads one line from in, trimmed.
 func (l *Logger) Ask(in LineReader, question string) string {
 	l.Prompt(question)
 	line, _ := in.ReadString('\n')
+	// The terminal's echo of the Enter ended the prompt's row.
+	answered(l.w)
 	return strings.TrimSpace(line)
 }
 

@@ -2114,7 +2114,7 @@ func snapshotCheckTars(cwd string, p snapshotPaths, snap string, restore bool) (
 			return err
 		}
 	}
-	sizes, err := tarSizes(ctx, cwd, snap, m, "-check", services)
+	sizes, err := tarSizes(ctx, cwd, snap, m, "-check", services, restore)
 	if err != nil {
 		return err
 	}
@@ -2133,15 +2133,24 @@ func snapshotCheckTars(cwd string, p snapshotPaths, snap string, restore bool) (
 
 // tarSizes reads each of snap's tars whole (in a container named for it with suffix), checks
 // that it carries its own entry or volume alone, of the kind m says, and, given services, that
-// no member is a link at their binds; and returns the size of each one's files.
-func tarSizes(ctx context.Context, cwd, snap string, m *manifest, suffix string, services []cli.SyncService) (map[snapshotTarFile]int64, error) {
+// no member is a link at their binds; and returns the size of each one's files. For an import
+// (restore false), each tar is written again as checked.
+func tarSizes(ctx context.Context, cwd, snap string, m *manifest, suffix string, services []cli.SyncService, restore bool) (map[snapshotTarFile]int64, error) {
 	sizes := map[snapshotTarFile]int64{}
 	for _, t := range snapshotTars(m) {
 		r, wait, err := unzstd(ctx, snap, t.file, snapshotContainer(cwd, "-"+filepath.Base(snap)+suffix))
 		if err != nil {
 			return nil, err
 		}
-		es, err := tarEntriesIn(r)
+		// An import's tars came from elsewhere: each is written again as checked (copyTar),
+		// which is what a restore extracts; a take's, made here by GNU tar, are checked alone.
+		var es []tarEntry
+		var copied func(bool) error
+		if restore {
+			es, err = tarEntriesIn(r)
+		} else {
+			es, copied, err = copyTar(ctx, r, filepath.Join(snap, remote.SnapshotData, t.file))
+		}
 		_, _ = io.Copy(io.Discard, r)
 		// Docker's failure first: what the tar's check says then follows
 		// from it (a container that never wrote reads as a cut tar).
@@ -2161,8 +2170,13 @@ func tarSizes(ctx context.Context, cwd, snap string, m *manifest, suffix string,
 		case t.volume == "" && services != nil:
 			err = linkAtBind(es[0], services)
 		}
+		if copied != nil {
+			if cerr := copied(err == nil); err == nil {
+				err = cerr
+			}
+		}
 		if err != nil {
-			return nil, fmt.Errorf("snapshot %s's %s: %v: nothing restored", filepath.Base(snap), t.file, err)
+			return nil, fmt.Errorf("snapshot %s's %s: %v: nothing %s", filepath.Base(snap), t.file, err, map[bool]string{true: "restored", false: "imported"}[restore])
 		}
 		sizes[t] = es[0].size
 	}
@@ -2211,7 +2225,7 @@ func restoreLook(cwd string, p snapshotPaths, snap string, withEnv, noCode bool)
 	if err != nil {
 		return 1
 	}
-	sizes, err := tarSizes(ctx, cwd, snap, m, "-look", nil)
+	sizes, err := tarSizes(ctx, cwd, snap, m, "-look", nil, true)
 	if err != nil || !restoreSpace(ctx, cwd, filepath.Base(snap), projectDir, services, sizes) {
 		return 1
 	}

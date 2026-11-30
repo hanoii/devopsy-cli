@@ -586,10 +586,14 @@ func (l imagesLock) take(ctx context.Context, log *report.Logger) (unlock func()
 // (remote.HolderLine), which a waiter's message reads: for messages only, so a write that
 // fails fails nothing.
 func imagesLockAt(root string, how int, who, doing string) (unlock func(), ok bool, err error) {
-	f, err := os.OpenFile(filepath.Join(root, remote.ImagesLock), os.O_WRONLY|os.O_CREATE, 0o644)
+	// This user's alone, one made open before closed: flock takes any descriptor, a read-only
+	// one too, and another user's exclusive holder would hold every removal on the server. A
+	// chmod that fails goes on, as the scripts' image_lock does, the lock being open already.
+	f, err := os.OpenFile(filepath.Join(root, remote.ImagesLock), os.O_WRONLY|os.O_CREATE, 0o600)
 	if err != nil {
 		return nil, false, fmt.Errorf("the server's image lock: %w", err)
 	}
+	_ = f.Chmod(0o600)
 	if ok, err := tryFlock(f, how); !ok {
 		f.Close()
 		if err != nil {
@@ -600,8 +604,9 @@ func imagesLockAt(root string, how int, who, doing string) (unlock func(), ok bo
 	holder := ""
 	if who != "" {
 		holder = filepath.Join(root, remote.ImagesHolders, strconv.Itoa(os.Getpid()))
-		if os.MkdirAll(filepath.Dir(holder), 0o755) == nil {
-			_ = os.WriteFile(holder, []byte(remote.HolderLine(time.Now(), who, doing)), 0o644)
+		if os.MkdirAll(filepath.Dir(holder), 0o700) == nil {
+			_ = os.Chmod(filepath.Dir(holder), 0o700)
+			_ = os.WriteFile(holder, []byte(remote.HolderLine(time.Now(), who, doing)), 0o600)
 		}
 	}
 	return func() {
@@ -709,7 +714,12 @@ func tarEntries(spool string) ([]tarEntry, error) {
 // data, an app's absolute links included (review: a snapshot's made
 // every restore refuse, and an export's its import); what a bind source
 // makes of them is linkAtBind's.
-func tarEntriesIn(f io.Reader) ([]tarEntry, error) {
+func tarEntriesIn(f io.Reader) ([]tarEntry, error) { return readTar(context.Background(), f, nil) }
+
+// readTar is tarEntriesIn, and with out set, writes every member it accepts to out again, as
+// it checked it (tarWriter): what GNU tar extracts is then what was checked, the caller keeping
+// the copy only when the whole passed. It ends when ctx does (an interrupt).
+func readTar(ctx context.Context, f io.Reader, out *tarWriter) ([]tarEntry, error) {
 	// archive/tar ends at its end-of-archive blocks and at a plain end
 	// of file alike; only the first leaves a read that returned data
 	// last.
@@ -720,6 +730,9 @@ func tarEntriesIn(f io.Reader) ([]tarEntry, error) {
 	var links tarLinks
 	first := true
 	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		h, err := tr.Next()
 		if err == io.EOF {
 			if r.atEOF {
@@ -744,6 +757,11 @@ func tarEntriesIn(f io.Reader) ([]tarEntry, error) {
 			for k := range h.PAXRecords {
 				if k != images.ExportKey && k != "comment" {
 					return nil, fmt.Errorf("%w: a pax global header with %s (tar applies it to every member)", errMember, k)
+				}
+			}
+			if out != nil {
+				if err := out.global(h); err != nil {
+					return nil, err
 				}
 			}
 			first = false
@@ -784,9 +802,19 @@ func tarEntriesIn(f io.Reader) ([]tarEntry, error) {
 		if e.file && dirs[top] {
 			return nil, fmt.Errorf("%w: mnt/%s is a file and a directory in the tar", errMember, top)
 		}
+		if out != nil {
+			if err := out.member(h, tr); err != nil {
+				return nil, err
+			}
+		}
 	}
 	if err := links.check(); err != nil {
 		return nil, err
+	}
+	if out != nil {
+		if err := out.close(); err != nil {
+			return nil, err
+		}
 	}
 	var entries []tarEntry
 	for _, e := range seen {
@@ -971,6 +999,10 @@ func tarMember(h *tar.Header, p string) (top string, err error) {
 			kind = fmt.Sprintf("of type %q", h.Typeflag)
 		}
 		return "", fmt.Errorf("%w: %s is %s, which a tar of data never needs", errMember, h.Name, kind)
+	}
+	// GNU tar reads a name to its NUL, as C does, where archive/tar reads it whole.
+	if strings.ContainsRune(h.Name, 0) || strings.ContainsRune(h.Linkname, 0) {
+		return "", fmt.Errorf("%w: %q holds a NUL, where tar reads a name's end", errMember, h.Name)
 	}
 	if path.IsAbs(p) || slices.Contains(strings.Split(p, "/"), "..") {
 		return outside()
@@ -1438,8 +1470,11 @@ type importTar struct {
 func checkImportTar(ctx context.Context, s cli.SyncService, services []cli.SyncService, projectDir, spool string) (importTar, error) {
 	var it importTar
 	var err error
-	if it.entries, err = tarEntries(spool); errors.Is(err, errOutside) || errors.Is(err, errMember) {
+	var failed copyFailure
+	if it.entries, err = canonSpool(ctx, spool); errors.Is(err, errOutside) || errors.Is(err, errMember) {
 		return it, errors.New("the tar has " + err.Error() + ": nothing imported")
+	} else if errors.As(err, &failed) || errors.Is(err, context.Canceled) {
+		return it, errors.New(err.Error() + ": nothing imported")
 	} else if err != nil {
 		return it, errors.New("stdin is not a complete tar (" + err.Error() + "): nothing imported")
 	}
@@ -2092,12 +2127,8 @@ func runRemoteImport(t *remote.Target, projectName string, args []string, color 
 			_, _ = io.WriteString(w, end)
 		}
 	}()
-	var errW io.Writer = os.Stderr
-	var colored *report.ColorWriter
-	if remote.Color {
-		colored = report.Colorize(os.Stderr)
-		errW = colored
-	}
+	shown := remote.Show(t)
+	errW := shown.Err
 	lm := &remote.LineMarker{Prefix: remote.ImportMarker, Found: func(string) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -2150,9 +2181,7 @@ wait:
 		}
 	}
 	mw.Flush()
-	if colored != nil {
-		colored.Flush()
-	}
+	shown.Flush()
 	r.Close()
 	mu.Lock()
 	closeIn()

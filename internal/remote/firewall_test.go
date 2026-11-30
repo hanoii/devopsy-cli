@@ -142,7 +142,7 @@ func TestFirewallWrong(t *testing.T) {
 // resolver is its metadata server, AWS's 169.254.169.253), and the answers to a connection
 // another made (a sync's forward is the project user's sshd). The metadata services are all
 // of link-local, never another server's, and the clouds' others: Alibaba's, Azure's
-// WireServer, OpenStack's and Oracle's in IPv6.
+// WireServer, OpenStack's, Oracle's and Scaleway's in IPv6.
 func TestDoorRules(t *testing.T) {
 	t.Parallel()
 	in := func(rules []string, want ...string) {
@@ -166,7 +166,7 @@ func TestDoorRules(t *testing.T) {
 	in(v6, "-m conntrack --ctstate RELATED,ESTABLISHED -j RETURN", "-o lo -p udp -m conntrack --ctorigdstport 53 -j RETURN",
 		"-d fd00:ec2::254/128 -p udp -m conntrack --ctorigdstport 53 -j RETURN", "-d fe80::a9fe:a9fe/128 -p tcp -m conntrack --ctorigdstport 53 -j RETURN",
 		"-o lo -j REJECT --reject-with icmp6-port-unreachable", "-o br-+ -j REJECT --reject-with icmp6-port-unreachable",
-		"-d fd00:ec2::254/128 -j REJECT --reject-with icmp6-port-unreachable", "-d fd20:ce::254/128 -j REJECT --reject-with icmp6-port-unreachable", "-d fe80::a9fe:a9fe/128 -j REJECT --reject-with icmp6-port-unreachable", "-d fd00:c1::a9fe:a9fe/128 -j REJECT --reject-with icmp6-port-unreachable")
+		"-d fd00:ec2::254/128 -j REJECT --reject-with icmp6-port-unreachable", "-d fd20:ce::254/128 -j REJECT --reject-with icmp6-port-unreachable", "-d fe80::a9fe:a9fe/128 -j REJECT --reject-with icmp6-port-unreachable", "-d fd00:c1::a9fe:a9fe/128 -j REJECT --reject-with icmp6-port-unreachable", "-d fd00:42::42/128 -j REJECT --reject-with icmp6-port-unreachable")
 	// Docker's daemon: the host's loopback and the metadata services, DNS aside; never the
 	// host's other addresses (a registry on this server, by its name or Docker's bridge).
 	in(firewallRules(firewallFamilies[0], DoorDaemonChain), "-m conntrack --ctstate RELATED,ESTABLISHED -j RETURN",

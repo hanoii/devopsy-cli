@@ -230,7 +230,8 @@ what `config.yaml` sets.
   its parent's `inherit:` names, and, from a parent on another server,
   a copy of that server's instance and project variables
   (`shared/parent.env`): `--vars-project` and `--vars-instance` are
-  per server.
+  per server. Neither carries a name a host tool reads (`DOCKER_*`,
+  `COMPOSE_*`, `PATH`, `LD_*`, the proxies), which `inherit:` refuses.
   `devopsy @prod --export <service> | devopsy @staging --import <service>`
   moves one service's data; the same into a local project with
   `devopsy --import`.

@@ -1,6 +1,6 @@
 # Images
 
-`internal/images/` holds the rules, behind the `Docker` interface, run on the server as the hidden `--images` (`cmd/devopsy/images.go`, `img` in the scripts); the scripts keep only what needs the shell, the locks and fetching at a terminal (`releaseImages`, `fetch_images`, `with_tty` in `internal/remote/remote.go`).
+`internal/images/` holds the rules, behind the `Docker` interface, run on the server as the hidden `--images` (`cmd/devopsy/images.go`, `img` in the scripts); the scripts keep only what needs the shell, the locks and the fetch (`releaseImages`, `fetch_images` in `internal/remote/remote.go`).
 
 ## Fetching
 

@@ -60,7 +60,7 @@ func projectUsersSession(ctx context.Context, t *remote.Target, words, typed []s
 		refuseProjectUser(t, out.String(), "project users are the server's deploy user's", strings.Join(append([]string{"--project-users"}, typed...), " "))
 		return 1, nil
 	}
-	os.Stdout.Write(out.Bytes())
+	printServers(t, out.String())
 	return code, nil
 }
 

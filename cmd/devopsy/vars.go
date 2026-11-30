@@ -122,7 +122,7 @@ func runVars(t *remote.Target, flag string, args []string, lookup func(string) (
 				if !ok {
 					return fail(fmt.Sprintf("%s is not set in %s:%s", args[0], t.Host, file))
 				}
-				fmt.Println(v)
+				printServers(t, v+"\n")
 				return 0
 			}
 			v, where, ok := varsGet(args[0], vars, read, trace)
@@ -130,7 +130,7 @@ func runVars(t *remote.Target, flag string, args []string, lookup func(string) (
 				return fail(fmt.Sprintf("%s is not set in @%s", args[0], targetRef(t)))
 			}
 			report.Info(fmt.Sprintf("%s: the value %s", args[0], levelSays(where, ownFile(file), traceParent(trace))))
-			fmt.Println(v)
+			printServers(t, v+"\n")
 			return 0
 		}
 		names := make([]string, 0, len(vars))
@@ -143,9 +143,11 @@ func runVars(t *remote.Target, flag string, args []string, lookup func(string) (
 			secrets, note = nil, ""
 		}
 		report.Info(fmt.Sprintf("%s:%s%s", t.Host, file, note))
+		var list strings.Builder
 		for _, k := range names {
-			fmt.Println(cli.DotenvLine(k, secrets.Value(k, vars[k])))
+			list.WriteString(cli.DotenvLine(k, secrets.Value(k, vars[k])) + "\n")
 		}
+		printServers(t, list.String())
 		if trace != nil {
 			n := 0
 			for _, v := range trace.Vars {
@@ -566,4 +568,21 @@ func valuesInArgs(t *remote.Target, flag string, args []string, show bool) []rep
 		set = " set --show "
 	}
 	return []report.Remedy{report.Fix(text, "devopsy @"+targetRef(t)+" "+flag+set+strings.Join(keys, " "))}
+}
+
+// printServers prints text, the server's words (a value, a list), on stdout as a server's bytes
+// show (remote.Show): marked and escaped at a terminal, as they came through a pipe.
+func printServers(t *remote.Target, text string) {
+	shown := remote.Show(t)
+	// In parts, as a session's reads come (a whole log is one string), each cut at its last
+	// newline: a stream starts a part's first row anew, so a line cut would show as two rows.
+	for len(text) > 0 {
+		n := min(len(text), 32<<10)
+		if i := strings.LastIndexByte(text[:n], '\n'); i >= 0 && n < len(text) {
+			n = i + 1
+		}
+		_, _ = io.WriteString(shown.Out, text[:n])
+		text = text[n:]
+	}
+	shown.Flush()
 }

@@ -39,6 +39,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/layout"
 	"github.com/hanoii/devopsy-cli/internal/report"
+	"golang.org/x/term"
 )
 
 // A release's directory, releases/<id>, holds the project as uploaded in
@@ -427,6 +428,10 @@ func Quote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
+// inDQ is s spliced into double-quoted shell text as a value: the quotes closed, s through
+// Quote, the quotes opened again, so nothing of s expands.
+func inDQ(s string) string { return `"` + Quote(s) + `"` }
+
 // QuoteWord is s as one word of a command offered to copy: as it is when no shell reads
 // anything in it, else quoted (Quote).
 func QuoteWord(s string) string {
@@ -455,7 +460,7 @@ func quoteAll(args []string) string {
 var Verbose bool
 
 // Color says the operator's terminal takes colors: sessions' lines are
-// colored on the operator's machine as they arrive (report.Colorize),
+// colored on the operator's machine as they arrive (Terminal),
 // and ColorEnv is exported into every session for what the server can
 // color itself.
 var Color bool
@@ -467,15 +472,6 @@ var Color bool
 // every session when it colors on the operator's machine; what a person
 // sets is FORCE_COLOR (cli.ColorForced).
 const ColorEnv = "DEVOPSY_INTERNAL_COLOR"
-
-// TTY is the operator's terminal size, "<cols> <rows>", when stderr is one
-// (whatever the colors), exported into every session as TTYEnv: a session
-// without a tty (a sync's) runs the run step on a pseudo-terminal of that
-// size, so BuildKit draws its live progress (with_tty, basePrelude).
-var TTY string
-
-// TTYEnv carries TTY to the server.
-const TTYEnv = "DEVOPSY_INTERNAL_TTY"
 
 // Trace, when set, says each SSH command at debug level (-v), and the
 // script it runs at trace level (-vv), with the project's secrets masked.
@@ -575,29 +571,6 @@ done
 // session (SSHStreams).
 const FeatureCheckEnv = "DEVOPSY_FEATURE_CHECK"
 
-// withTTY defines with_tty, which runs its command on a pseudo-terminal
-// of the operator's size (TTY) under script, plainly without one.
-//
-// script's stdin is a fifo nobody writes ($base/.devopsy-tty.<pid>,
-// unlinked once open, a stray swept by prelude), never /dev/null: at its
-// stdin's end script types an EOF into the terminal, and the first
-// command to make that terminal raw (sudo's use_pty for a project user,
-// compose run or exec) reads it as a NUL and echoes ^@ into the output.
-// The command's stdin stays the terminal: compose exec refuses to attach
-// a tty from any other.
-const withTTY = `with_tty() {
-  # Past a fetch, script only in a session of its own (tty_detach): it
-  # reads the terminal's signals even ignored. Without setsid, plainly.
-  if [ -n "${` + TTYEnv + `:-}" ] && [ ! -t 1 ] && command -v script >/dev/null 2>&1 && { [ -z "${tty_detach:-}" ] || command -v setsid >/dev/null 2>&1; }; then
-    tty_in="$base/.devopsy-tty.$$"
-    rm -f "$tty_in" && mkfifo "$tty_in" || return
-    { rm -f "$tty_in"; ${tty_detach:+setsid -w} script -qec "stty cols ${` + TTYEnv + `%% *} rows ${` + TTYEnv + `#* } 2>/dev/null; $1" /dev/null; } <>"$tty_in"
-  else
-    eval "$1"
-  fi
-}
-`
-
 // basePrelude sets $root, $keep and $max_keep from the server's devopsy
 // (--release-settings: its user-level config's releases:), $base to the
 // target's directory (its path under $root), and $snaps to where its
@@ -617,7 +590,7 @@ export ` + images.SnapshotsEnv + `="$snaps" ` + images.BaseEnv + `="$base"
 	// and 9) and hold them while it asks GitHub. The checks of the
 	// server's devopsy say so with a plain echo: it may lack --say.
 	return `export DEVOPSY_NO_UPDATE_CHECK=1
-` + serverCheck(upgradeRef(t), t) + withTTY + `root=$(printf '%s\n' "$settings" | sed -n 's/^root=//p')
+` + serverCheck(upgradeRef(t), t) + `root=$(printf '%s\n' "$settings" | sed -n 's/^root=//p')
 images_dir=$(printf '%s\n' "$settings" | sed -n 's/^images=//p')
 keep=$(printf '%s\n' "$settings" | sed -n 's/^keep=//p')
 max_keep=$(printf '%s\n' "$settings" | sed -n 's/^max_keep=//p')
@@ -706,6 +679,163 @@ fi
 `
 }
 
+// Shown is how the operator's stdout and stderr show the streams of a session with a server
+// (Show): Out and Err to write them to, Flush once the session ends.
+type Shown struct {
+	Out, Err io.Writer
+	streams  []*report.Stream
+	painted  []*report.ColorWriter
+}
+
+// Show is how a session with t's server shows on the operator's stdout and stderr: at a terminal
+// as a stream each of the one report.Terminal, every row marked with the server (MarkName, apart
+// from a sync's other server's, MarkApart), escaped, colored with Color; through a pipe as it
+// came (a dump's bytes), painted alone with Color forced (report.Painted).
+func Show(t *Target) *Shown {
+	return show(t, os.Stdout, os.Stderr, isTerminal, Color, ColorForced, report.TTY(), "")
+}
+
+// ColorForced says colors are forced where there is no terminal (cli.ColorForced, no
+// NO_COLOR): only then is a server's stream into a pipe or a file painted (report.Painted).
+var ColorForced bool
+
+// MarkPad is the width every stream's mark takes at least: a sync's two servers' marks alike.
+var MarkPad int
+
+var (
+	markMu    sync.Mutex
+	markNames = map[*Target]string{}
+)
+
+// MarkApart marks the rows of a sync's two servers, a and b, apart where their names would mark
+// them alike (report.MarkNamesApart, two hosts of one domain), and alike wide (MarkPad).
+func MarkApart(a, b *Target) {
+	na, nb := report.MarkNamesApart(MarkName(a), MarkName(b))
+	markMu.Lock()
+	markNames[a], markNames[b] = na, nb
+	markMu.Unlock()
+	MarkPad = max(report.MarkWidth(na), report.MarkWidth(nb))
+}
+
+// markOf is the name t's rows are marked with: MarkApart's, else MarkName.
+func markOf(t *Target) string {
+	markMu.Lock()
+	defer markMu.Unlock()
+	if n, ok := markNames[t]; ok {
+		return n
+	}
+	return MarkName(t)
+}
+
+func isTerminal(f *os.File) bool { return term.IsTerminal(int(f.Fd())) }
+
+// show is Show on out and err, either nil for none, the stream at a terminal keeping the marks of
+// the rows a relay of that name passes on (report.Stream.Relays), none for "".
+func show(t *Target, out, err *os.File, terminal func(*os.File) bool, color, forced bool, tt *report.Terminal, relay string) *Shown {
+	s := &Shown{}
+	pick := func(f *os.File) io.Writer {
+		switch {
+		case f == nil:
+			return nil
+		case terminal(f):
+			st := tt.Stream(f, markOf(t), MarkPad, color, func() int { return termWidth(f) })
+			if relay != "" {
+				st.Relays(relay)
+			}
+			s.streams = append(s.streams, st)
+			return st
+		case forced:
+			// A dump into a file, typed at a terminal, lands as it was.
+			c := report.Painted(f)
+			s.painted = append(s.painted, c)
+			return c
+		}
+		return f
+	}
+	s.Out, s.Err = pick(out), pick(err)
+	return s
+}
+
+// sessionWriters are what a session's stdout and stderr write to: a caller's writer as it is
+// (parsed output, a file, a pipe), but the operator's own stream (nil) and any file that is a
+// terminal through show, so no session that is not -t writes to the operator's terminal unmarked.
+// A -t session's terminal is its command's own: nil there is the operator's stream as it is.
+func sessionWriters(t *Target, stdout, stderr io.Writer, tty bool, terminal func(*os.File) bool, color bool, tt *report.Terminal, relay string) (out, errw io.Writer, shown *Shown) {
+	out, errw = stdout, stderr
+	if tty {
+		return cmp.Or[io.Writer](out, os.Stdout), cmp.Or[io.Writer](errw, os.Stderr), nil
+	}
+	shownFile := func(w io.Writer, std *os.File) *os.File {
+		if w == nil {
+			return std
+		}
+		if f, ok := w.(*os.File); ok && terminal(f) {
+			return f
+		}
+		return nil
+	}
+	outF, errF := shownFile(stdout, os.Stdout), shownFile(stderr, os.Stderr)
+	if outF == nil && errF == nil {
+		return out, errw, nil
+	}
+	shown = show(t, outF, errF, terminal, color, ColorForced, tt, relay)
+	if outF != nil {
+		out = shown.Out
+	}
+	if errF != nil {
+		errw = shown.Err
+	}
+	return out, errw, shown
+}
+
+// Flush writes what the writers hold, and ends the server's rows.
+func (s *Shown) Flush() {
+	for _, c := range s.painted {
+		c.Flush()
+	}
+	for _, st := range s.streams {
+		st.Flush()
+	}
+}
+
+// termWidth is f's columns, 0 when unknown.
+func termWidth(f *os.File) int {
+	w, _, err := term.GetSize(int(f.Fd()))
+	if err != nil {
+		return 0
+	}
+	return w
+}
+
+type relayKey struct{}
+
+// WithRelay is ctx for a session whose server passes on another's rows through a relay of name
+// (a sync's push, its child's: RelayName): the operator's stream keeps their marks.
+func WithRelay(ctx context.Context, name string) context.Context {
+	return context.WithValue(ctx, relayKey{}, name)
+}
+
+// RelayName is the name a sync's push relays its child's rows under (report.NewRelay), from the
+// child's address as the operator named it: its login dropped.
+func RelayName(address string) string {
+	return cmp.Or(address[strings.LastIndex(address, "@")+1:], "child")
+}
+
+// MarkName is the name a session's rows are marked with: the alias as typed, else the server's
+// host alone, as ServerRef names it, with no login, port or colon.
+func MarkName(t *Target) string {
+	if t == nil {
+		return "server"
+	}
+	if t.Alias != "" {
+		return t.Alias
+	}
+	if dest, _, ok := ParseServer(t.Host); ok {
+		return dest[strings.LastIndex(dest, "@")+1:]
+	}
+	return "server"
+}
+
 // UpgradeHint is the command that upgrades t's server's devopsy.
 func UpgradeHint(t *Target) string { return "devopsy @" + upgradeRef(t) + " --upgrade" }
 
@@ -774,11 +904,11 @@ fi
 devopsy ` + MntReadyFlag + ` "$base"
 # An upload cut off leaves its .tmp, none running while the lock is held,
 # and so does an edit of the variables (sharedTemporaries).
-# A watcher's file, and with_tty's fifo, go with their script: a sync's
-# holder arms its own before it waits for this lock.
+# A watcher's file goes with its script: a sync's holder arms its own
+# before it waits for this lock.
 rm -rf "$base"/releases/*.tmp
 for st in ` + strings.Join(sharedTemporaries, " ") + `; do rm -f "$base/shared/$st"; done
-for ws_f in "$base"/.devopsy-watch.* "$base"/.devopsy-tty.*; do
+for ws_f in "$base"/.devopsy-watch.*; do
   ws_p=${ws_f##*/.devopsy-}
   ws_p=${ws_p#*.}
   [ ! -e "$ws_f" ] || kill -0 "${ws_p%%.*}" 2>/dev/null || rm -f "$ws_f"
@@ -1325,6 +1455,10 @@ image_holders() {
 image_lock() {
   il_opt=
   [ "$1" = shared ] && il_opt=-s
+  # This user's alone, one made open before closed: flock takes a read-only descriptor, and
+  # another user's exclusive holder would hold every removal on the server. A chmod that
+  # fails goes on, as imagesLockAt does: the open is what holds the lock.
+  (umask 077 && : >>"$images_dir/` + ImagesLock + `" && chmod 600 "$images_dir/` + ImagesLock + `") 2>/dev/null || :
   exec 8>"$images_dir/` + ImagesLock + `"
   if ! ` + lockNow(8, "$il_opt ") + `; then
     if [ "${3:-}" = now ]; then
@@ -1356,8 +1490,8 @@ image_lock() {
     return 1
   fi
   # Only for messages: a full disk must not fail the lock.
-  mkdir -p "$images_dir/` + ImagesHolders + `" 2>/dev/null || true
-  printf '%s %s %s\n' "$(date +%s)" ` + Quote(strings.ReplaceAll(holder, " ", "_")) + ` "$2" 2>/dev/null >"$images_dir/` + ImagesHolders + `/$$" || true
+  mkdir -p -m 700 "$images_dir/` + ImagesHolders + `" 2>/dev/null && chmod 700 "$images_dir/` + ImagesHolders + `" 2>/dev/null || true
+  (umask 077 && printf '%s %s %s\n' "$(date +%s)" ` + Quote(strings.ReplaceAll(holder, " ", "_")) + ` "$2" >"$images_dir/` + ImagesHolders + `/$$") 2>/dev/null || true
 }
 image_unlock() {
   rm -f "$images_dir/` + ImagesHolders + `/$$" 2>/dev/null || true
@@ -1373,8 +1507,9 @@ image_unlock() {
 // services without a build and builds the others, refreshing their base
 // images; image pulls every service with an image, buildable ones
 // included, so a tag missing from the registry fails there. Through
-// `devopsy --`, past project commands named pull or build, on a
-// pseudo-terminal (with_tty) for BuildKit's live progress.
+// `devopsy --`, past project commands named pull or build. Pulls are
+// --quiet: without a terminal compose writes a line for each layer's
+// every message.
 //
 // Either way every profile's services without a build are pulled too
 // (ProfilePull): a tool run now and then (`--profile tools run --rm jq`)
@@ -1390,7 +1525,7 @@ image_unlock() {
 func fetchImages(projectName string) string {
 	pull := devopsyCall(projectName, append([]string{"--"}, ProfilePull...), false)
 	build := pull + " && " + devopsyCall(projectName, []string{"--", "build", "--pull"}, false)
-	image := devopsyCall(projectName, []string{"--", "pull"}, false) +
+	image := devopsyCall(projectName, []string{"--", "pull", "--quiet"}, false) +
 		" && " + devopsyCall(projectName, append([]string{"--"}, ProfilePull...), false)
 	// Never with devopsy's own compose file: a rollback's or a restart's
 	// fetch is of the project's images, never of the holds the release's
@@ -1418,14 +1553,14 @@ func fetchImages(projectName string) string {
   fi
   # Compose's failure says only compose's lines: fi_failed tells the caller to say the
   # error (not on a signal, which says its own).
-  (cd "$1/` + CodeDir + `" && export "$fi_env=1" && with_tty "$fi_cmd") || { fi_s=$?; [ -n "${fetch_sig:-}" ] || fi_failed=1; return "$fi_s"; }
+  (cd "$1/` + CodeDir + `" && export "$fi_env=1" && eval "$fi_cmd") || { fi_s=$?; [ -n "${fetch_sig:-}" ] || fi_failed=1; return "$fi_s"; }
   ` + sayTook("fi_t", `"images fetched"`) + `}
 `
 }
 
 // ProfilePull is compose's arguments to pull every service without a
 // build, every profile's included (fetchImages).
-var ProfilePull = []string{"--profile", "*", "pull", "--ignore-buildable"}
+var ProfilePull = []string{"--profile", "*", "pull", "--quiet", "--ignore-buildable"}
 
 // NotLive is not_live <code> [<what failed>|said|told], for a new release that does not go
 // live: marked failed, so rollbacks skip it and keep never counts it. Its error is the
@@ -1881,12 +2016,9 @@ func SSHStreams(ctx context.Context, t *Target, extra []string, script string, s
 	// The script's needs, read from the script alone: the lines added below are values, the
 	// operator's command among them, never a script's own words.
 	needs := needsLine(script, alsoNeeds(ctx)...)
-	script = sessionExports(t, TTY != "" && !Color) + script
+	script = sessionExports(t, os.Getenv("NO_COLOR") != "") + script
 	if Color {
 		script = ColorEnv + "=1; export " + ColorEnv + "\n" + script
-	}
-	if TTY != "" {
-		script = TTYEnv + "=" + Quote(TTY) + "; export " + TTYEnv + "\n" + script
 	}
 	if os.Getenv(FeatureCheckEnv) == "warn" {
 		// Exported: the server's own devopsy calls check the same way.
@@ -1919,27 +2051,12 @@ func SSHStreams(ctx context.Context, t *Target, extra []string, script string, s
 	if stdin == nil {
 		cmd.Stdin = os.Stdin
 	}
-	// The terminal gets the session's lines colored (Color); a caller's
-	// own writer (parsed output) and the log get them as they are.
-	var colored []*report.ColorWriter
-	term := func(f *os.File) io.Writer {
-		// Never a tty session: the user types there, and a held prompt
-		// (no newline yet) would lag; the server's tty colors it anyway.
-		if !Color || tty {
-			return f
-		}
-		c := report.Colorize(f)
-		colored = append(colored, c)
-		return c
-	}
-	cmd.Stdout = stdout
-	if stdout == nil {
-		cmd.Stdout = term(os.Stdout)
-	}
-	cmd.Stderr = stderr
-	if stderr == nil {
-		cmd.Stderr = term(os.Stderr)
-	}
+	// The terminal gets the session's lines as Show writes them; a caller's own writer
+	// (parsed output) and the log get them as they are. Never a tty session: the user types
+	// there, its terminal is the command's own, and the server's tty colors it anyway.
+	relay, _ := ctx.Value(relayKey{}).(string)
+	var shown *Shown
+	cmd.Stdout, cmd.Stderr, shown = sessionWriters(t, stdout, stderr, tty, isTerminal, Color, report.TTY(), relay)
 	// A logged session (an activation, a sync's holder) may print
 	// SwitchMarker: it never shows, and the log stops at it with
 	// LogAnchor, where --log puts the server's own log (followOutput).
@@ -2013,8 +2130,8 @@ func SSHStreams(ctx context.Context, t *Target, extra []string, script string, s
 	for _, f := range flush {
 		f.Flush()
 	}
-	for _, c := range colored {
-		c.Flush()
+	if shown != nil {
+		shown.Flush()
 	}
 	if ee, ok := err.(*exec.ExitError); ok {
 		// ssh killed by a signal devopsy did not send (its context's): the

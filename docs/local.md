@@ -1,7 +1,14 @@
 # Working without a target
 
 A project is a `.devopsy/` directory beside its code. Every devopsy
-command finds it from the directory you run it in:
+command finds it from the directory you run it in, or the nearest parent
+that has one, and runs it only when it is yours or root's (root runs
+one of the user that called `sudo` too): a `.devopsy/` another user put
+in a parent directory refuses, naming its owner, rather than running
+its `.env` as you. `DEVOPSY_SAFE_PROJECTS`, read from your environment
+only (never a `.env`), names projects to run whoever owns them, their
+directories `:`-separated, each with what is below it, for example
+a container's root over a CI checkout.
 
 ```
 my-project/.devopsy/
@@ -91,6 +98,11 @@ over it, as in compose. It adds, for the compose files and commands:
   which run no uid above 65535;
 - whatever the project's [env capability](capabilities.md#env) computes,
   which is how projects derive values like their hosts.
+
+A checkout is trusted as a Makefile is: its `.env` and its env
+capability take effect in every command but the bare help and shell
+completion, which run nothing of it. Completion asks compose with
+your environment and devopsy's own values alone, never the `.env`'s.
 
 To run plain compose with the same values, write them to a file (compose
 reads `--env-file` more than once, so a pipe does not work):
@@ -195,6 +207,31 @@ worth knowing.
 Questions start with `devopsy:` too, and are asked only at a terminal.
 Without one, a command that would ask fails and says to add `--yes`.
 
+At a terminal, in a session devopsy drives (a release, a sync, a
+rollback, `--log`, `--snapshots`, `--server-setup` and the other flags
+that run on a server), every row a server writes starts with its mark,
+`@vm1: ` (the alias you typed, else the server's host), so a row with no
+mark is your own devopsy's. A command to copy from a marked row is as
+trusted as everything that prints on that server. The server's colors
+show only with yours on, and end with each of its rows; every other
+control character shows escaped (`\x1b`), and so does every byte from
+0x80 up when your locale is not UTF-8. Nothing a server writes moves the
+cursor: a progress line redrawn on its row stays on it, a row too wide
+is broken and marked again, and a row the server finishes only after a
+pause, or after your own devopsy spoke, goes on as a new marked row. In
+a sync, the child's rows read `@vm1: @vm2:dev: ` on every row: the
+parent's server, then the child's address, its login dropped.
+
+The marks do not cover a project or compose command typed at a target
+from a terminal (`ps`, `logs`, `config` and `exec` alike), which runs
+with `-t` on the terminal as its own, pipes and files, which get the
+bytes as they came (colored only when color is forced), CI logs, rows a
+terminal wraps again after its window is narrowed, or a row the
+terminal's echo of your Enter splits while the server is writing it.
+A devopsy killed or stopped (Ctrl-Z) while it writes a server's rows can
+leave the terminal without line wrapping; `printf '\033[?7h'` turns it
+back on.
+
 ## Exit codes
 
 | Code | Means |
@@ -276,17 +313,16 @@ devopsy sends.
 ## Colors
 
 Help, `--debug`, devopsy's messages and the lines a server sends are in
-color on a terminal, unless `NO_COLOR=1`. `FORCE_COLOR=1` forces color
-through a pipe or in CI (`0` and `false` do not), and `NO_COLOR` wins
-over it.
+color on a terminal, unless `NO_COLOR=1`. `FORCE_COLOR=1` forces
+devopsy's colors through a pipe or in CI (`0` and `false` do not), and
+`NO_COLOR` wins over it. Compose colors its own output only at a
+terminal: devopsy never forces it.
 
-Releases and syncs run their SSH sessions without a terminal, so devopsy
-gives their steps, builds and run step a terminal on the server (`script`,
-from util-linux), sized like yours: a build's live progress shows as it
-would at your terminal. With `NO_COLOR` set there, the server's side
-gets it too, so that terminal shows nothing in color either. Logs are
-saved without the colors, and a progress display only as its final
-state.
+Releases and syncs run their SSH sessions without a terminal, their
+steps, builds and run step too: a build's progress shows plain, line by
+line, colored on your side by how each line starts, and image pulls are
+quiet. With `NO_COLOR` set, the server's side gets it too. Logs are
+saved without the colors.
 
 Variables named `DEVOPSY_INTERNAL_*` pass these settings from one devopsy
 to another. Never set or read them, since any release may change them.

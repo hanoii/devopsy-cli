@@ -1,7 +1,10 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,6 +21,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/testfile"
 	"github.com/hanoii/devopsy-cli/internal/vocab"
+	"github.com/klauspost/compress/zstd"
 )
 
 // End-to-end: build the binary and run it against a fake docker that prints
@@ -42,6 +46,11 @@ func TestMain(m *testing.M) {
 	}
 	if spec := os.Getenv("DEVOPSY_TEST_LOCKED_DOCKER"); spec != "" {
 		lockedDockerHelper(spec) // TestComposeRunHoldsStartLocks
+	}
+	// The sync fakes' unzstd: a zstd file decompressed to stdout, any other as it is (a fake's
+	// take is a plain tar, an import's copy zstd, copyTar).
+	if os.Getenv("DEVOPSY_TEST_UNZSTD") != "" && len(os.Args) == 2 {
+		os.Exit(unzstdHelper(os.Args[1]))
 	}
 	if dir := os.Getenv("DEVOPSY_TEST_DOOR_COMPOSE"); dir != "" {
 		doorComposeHelper(dir) // TestDoorComposeHandsThePinnedFile
@@ -1952,7 +1961,7 @@ func TestLocalRelease(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("--release (%d):\n%s", code, out)
 	}
-	order := []string{"SECRETS in " + tmp, "[compose]", "[--profile][*][pull][--ignore-buildable]", "[build][--pull]", "DEPLOY"}
+	order := []string{"SECRETS in " + tmp, "[compose]", "[--profile][*][pull][--quiet][--ignore-buildable]", "[build][--pull]", "DEPLOY"}
 	at := 0
 	for _, want := range order {
 		i := strings.Index(out[at:], want)
@@ -2483,4 +2492,27 @@ func TestVarsSetPromptSaysHidden(t *testing.T) {
 	if out, code := atTerminalRun(t, s, "info\n", "@prod", "--vars", "set", "--show", "LOG_LEVEL"); !strings.Contains(out, "devopsy: value of LOG_LEVEL: ") || strings.Contains(out, "hidden") {
 		t.Errorf("a shown value's prompt (%d):\n%s", code, out)
 	}
+}
+
+// unzstdHelper writes file to stdout, decompressed when it is zstd: the sync fakes' unzstd.
+func unzstdHelper(file string) int {
+	f, err := os.Open(file)
+	if err != nil {
+		return 1
+	}
+	defer f.Close()
+	r := bufio.NewReader(f)
+	var in io.Reader = r
+	if magic, _ := r.Peek(4); bytes.Equal(magic, []byte{0x28, 0xb5, 0x2f, 0xfd}) {
+		d, err := zstd.NewReader(r)
+		if err != nil {
+			return 1
+		}
+		defer d.Close()
+		in = d
+	}
+	if _, err := io.Copy(os.Stdout, in); err != nil {
+		return 1
+	}
+	return 0
 }

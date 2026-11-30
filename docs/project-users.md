@@ -237,7 +237,7 @@ DNS resolver.
 
 The metadata addresses are IPv4's link-local (`169.254.0.0/16`),
 Alibaba's and Azure's addresses outside it, and the IPv6 addresses of
-AWS, Google, OpenStack and Oracle. Containers on Docker's bridges
+AWS, Google, OpenStack, Oracle and Scaleway. Containers on Docker's bridges
 (`docker0`, `br-*`), the deploy user's included, cannot reach them
 either, on this server as on any that `--server-setup` set up
 ([Servers](servers.md#--server-setup)): an app that takes the
@@ -257,7 +257,9 @@ loopback and the metadata services too, DNS aside, by its cgroup
 ([Registries](#registries)). The door's own registry clients (a
 build's, the read and the copy of an image) are held too, and kept off
 Docker's bridges as well: the door runs under a group of its own,
-`devopsy-door`, which no user is in, and refuses to run under any other.
+`devopsy-door`, which no user is in, and refuses to run under any other,
+or as any user but the deploy user, who owns devopsy's binary. Nothing
+the door makes gives that group anything.
 Docker's daemon still reaches the bridges, where its proxy connects to
 containers, which is why it never fetches a project's images.
 
@@ -306,7 +308,14 @@ devopsy: | report W0001 to the server's admin
 ```
 
 The release goes on, and the project user's `--server-info` says the
-same line in its report. The door answers only that, from the deploy
+same line in its report. While no load of the door's firewall is marked
+in `/run` (its last load failed, at boot too, or the mark says the
+containers' alone), the door refuses every request but that question,
+and a project user's release stops there, before its upload, with the
+same line as an error: nothing a project user asks runs behind no
+firewall. A flush of the chains by root leaves the mark, so the door
+goes on then, and logins stay open either way: `--server-info` and the
+release's own question read the chains themselves. The door answers only that, from the deploy
 user's own read of the chains as root. That `--server-info` shows no
 setup of the server's, its admin's to judge, and skips Docker's own
 facts (`docker info`, its compose and buildx versions), which the door

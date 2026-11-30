@@ -124,7 +124,9 @@ func TestSnapshotTakeRestore(t *testing.T) {
 
 // A snapshot exported from one server and imported on another, where
 // the environment was just released: restored there with its
-// shared/.env, its data in its volume and its entry.
+// shared/.env, its data in its volume and its entry. The import writes
+// each data tar again as it checked it, compressed, a sparse file's holes
+// kept: they come back as holes.
 func TestSnapshotMoveServers(t *testing.T) {
 	secondServer(t)
 	// With a mirror: two passes, the tars made from it after.
@@ -132,7 +134,7 @@ func TestSnapshotMoveServers(t *testing.T) {
 	if out, code := op(t, dir, "devopsy @server:prod --release"); code != 0 {
 		t.Fatalf("prod (%d):\n%s", code, out)
 	}
-	if out, code := srv(t, "echo SECRET=s3cret >>snapmove/prod/shared/.env && docker run --rm -v snapmove-prod_dbdata:/d -v \"$PWD/snapmove/prod/shared/mnt/files:/f\" busybox:1.37 sh -c 'echo rows >/d/table && echo pic >/f/a.jpg'"); code != 0 {
+	if out, code := srv(t, "echo SECRET=s3cret >>snapmove/prod/shared/.env && docker run --rm -v snapmove-prod_dbdata:/d -v \"$PWD/snapmove/prod/shared/mnt/files:/f\" busybox:1.37 sh -c 'echo rows >/d/table && echo pic >/f/a.jpg && truncate -s 64M /d/sparse && echo end >>/d/sparse'"); code != 0 {
 		t.Fatalf("writing the data: %s", out)
 	}
 	out, code := op(t, dir, "devopsy @server:prod --snapshot")
@@ -163,6 +165,10 @@ func TestSnapshotMoveServers(t *testing.T) {
 	}
 	if state := srv2State(t, "snapmove", "prod", "db"); state != "running" {
 		t.Errorf("db on server2: %s", state)
+	}
+	du, _ := srv2(t, "docker run --rm -v snapmove-prod_dbdata:/d busybox:1.37 sh -c 'du -k /d/sparse; tail -c 4 /d/sparse; wc -c </d/sparse'")
+	if f := strings.Fields(du); len(f) != 4 || len(f[0]) > 3 || f[2] != "end" || f[3] != "67108868" {
+		t.Errorf("the sparse file after the imported snapshot's restore (its size, its end, its kB on disk): %s", du)
 	}
 }
 

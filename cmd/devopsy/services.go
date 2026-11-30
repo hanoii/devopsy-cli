@@ -111,11 +111,7 @@ func composeDownProject(ctx context.Context, cwd string, stdout io.Writer, detac
 	if name == "" {
 		return errors.New("no compose project name")
 	}
-	argv := []string{"docker", "compose"}
-	if slices.Contains(plan.Args, "--ansi") {
-		argv = append(argv, "--ansi", "always")
-	}
-	argv = append(append(argv, "-p", name, "down"), args...)
+	argv := append([]string{"docker", "compose", "-p", name, "down"}, args...)
 	return runCompose(ctx, argv, plan.Env, "/", stdout, detach)
 }
 

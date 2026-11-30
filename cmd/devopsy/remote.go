@@ -47,14 +47,7 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 		projectEnv = env.Lookup
 	}
 	remote.Color = color
-	if term.IsTerminal(int(os.Stderr.Fd())) {
-		// A terminal of unknown size (one script gave us) is still one.
-		w, h, err := term.GetSize(int(os.Stderr.Fd()))
-		if err != nil || w <= 0 || h <= 0 {
-			w, h = 80, 24
-		}
-		remote.TTY = fmt.Sprintf("%d %d", w, h)
-	}
+	remote.ColorForced = os.Getenv("NO_COLOR") == "" && cli.ColorForced(os.LookupEnv)
 	if verbose > 0 {
 		// Each SSH session (-vv: and its script), with the project's secrets
 		// masked. devopsy on the server is verbose too.
@@ -328,7 +321,8 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 		if err != nil {
 			return fail(err.Error())
 		}
-		_, _ = os.Stdout.Write(joinLogs(out.Bytes()))
+		// Both logs are the server's to write, the session's too: shown as a session's lines are.
+		printServers(t, string(joinLogs(out.Bytes())))
 		return code
 
 	default:
@@ -723,12 +717,8 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	}()
 	// What the server says (a refusal, an error) starts on a line of
 	// its own, and no redraw follows it.
-	var errOut io.Writer = os.Stderr
-	var colored *report.ColorWriter
-	if remote.Color {
-		colored = report.Colorize(os.Stderr)
-		errOut = colored
-	}
+	shown := remote.Show(t)
+	errOut := shown.Err
 	// Interrupted, the session ends: what the upload left (its .tmp)
 	// goes with the next release.
 	upCtx, upStop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -752,9 +742,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	pr.Close()
 	upInterrupted := upCtx.Err() != nil
 	upStop()
-	if colored != nil {
-		colored.Flush()
-	}
+	shown.Flush()
 	progress.clear()
 	if upInterrupted {
 		log.Error("interrupted during the upload: nothing changed on @" + targetRef(t))

@@ -885,9 +885,14 @@ const hostKeys = `cat "${` + HostKeysDirEnv + `:-/etc/ssh}"/ssh_host_*_key.pub 2
 // (/dev/shm): memory, so on that machine alone, never in a home another server shares.
 const SameMachineDirEnv = "DEVOPSY_INTERNAL_SAME_MACHINE"
 
-// sameMachineDir is sync id's marker directory, as a script names it.
-func sameMachineDir(id string) string {
-	return `"${` + SameMachineDirEnv + `:-/dev/shm}"/devopsy-same.` + id
+// sameMachineDir is sync id's marker directory, as a script names it, or the script's refusal
+// of an id that is no sync's (SyncIDPattern), ok false: the id names a directory the script
+// removes, and a script for one server may hold an id another server sent.
+func sameMachineDir(id string) (dir string, ok bool) {
+	if !SyncIDPattern.MatchString(id) {
+		return "devopsy --say error " + Quote("refused: "+id+" is no sync's id") + "\nexit 1\n", false
+	}
+	return `"${` + SameMachineDirEnv + `:-/dev/shm}"/devopsy-same.` + id, true
 }
 
 // SameMachineMark is what a sync's parent session adds when the two addresses do not resolve
@@ -896,7 +901,10 @@ func sameMachineDir(id string) string {
 // someone else's, so no marker, and no machine is taken for the parent's. Its own markers
 // older than an hour go: a sync that failed before its push left them.
 func SameMachineMark(id string) string {
-	d := sameMachineDir(id)
+	d, ok := sameMachineDir(id)
+	if !ok {
+		return d
+	}
 	return `find "${` + SameMachineDirEnv + `:-/dev/shm}" -maxdepth 1 -name 'devopsy-same.*' -user "$(id -u)" -mmin +60 -exec rm -rf {} + 2>/dev/null || :
 if mkdir -m 700 ` + d + ` 2>/dev/null; then
   sm=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
@@ -908,7 +916,10 @@ fi
 // SameMachineProbe is the session to the child's address that prints sync id's marker and
 // removes it: the same content means the same machine.
 func SameMachineProbe(id string) string {
-	d := sameMachineDir(id)
+	d, ok := sameMachineDir(id)
+	if !ok {
+		return d
+	}
 	return "cat " + d + "/m 2>/dev/null || :\nrm -rf " + d + "\n"
 }
 
@@ -921,7 +932,13 @@ func syncToOwn(path string) string {
 }
 
 // SameMachineClear removes sync id's marker, the push's way on the parent's server.
-func SameMachineClear(id string) string { return "rm -rf " + sameMachineDir(id) + "\n" }
+func SameMachineClear(id string) string {
+	d, ok := sameMachineDir(id)
+	if !ok {
+		return d
+	}
+	return "rm -rf " + d + "\n"
+}
 
 // ParseSameMark is the marker's content in a parent's check, "" with none.
 func ParseSameMark(out string) string {
@@ -1223,7 +1240,7 @@ status=0
 		s += `out="$base/releases/$id/` + ServerLogFile + `"
 trap '' PIPE
 ` + followOutput
-		s += "rs=0\nwith_tty " + Quote(devopsyCall(projectName, []string{"--release-steps", "release", "run"}, false)) + " || rs=$?\n"
+		s += "rs=0\n" + devopsyCall(projectName, []string{"--release-steps", "release", "run"}, false) + " || rs=$?\n"
 		// What ran on the data, as after a release's run step; and an
 		// activation cut off past its switch has had its run step now,
 		// the one it skipped (clearCut).
@@ -1474,6 +1491,65 @@ const inheritKeys = `if [ -d "$base/current/.devopsy" ]; then
   for k in $pc_keys; do printf 'inherit\t%s\n' "$k"; done
 fi
 `
+
+// ToolVar says whether name is one a tool on the host reads from its own environment, known to
+// change how it runs: what another server writes for this one (a child's copy of its parent's
+// .env, its inherited variables) never sets one, since it reaches the process environment
+// devopsy gives docker, compose and the host's steps, and DOCKER_CONFIG or DOCKER_HOST there
+// runs what that server names as this one's user. A list of names known, never a boundary:
+// what the project's own commands read of those variables is the feature. Exact names where
+// projects use a prefix themselves (an app's AWS_ACCESS_KEY_ID, GIT_REPO).
+func ToolVar(name string) bool {
+	for _, p := range toolVarPrefixes {
+		if strings.HasPrefix(name, p) {
+			return true
+		}
+	}
+	return toolVars[name]
+}
+
+// toolVarPrefixes are whole families a tool owns: Docker's CLI, compose, buildx and BuildKit,
+// devopsy's own, the dynamic loader (LD_PRELOAD, LD_LIBRARY_PATH), bash (BASH_ENV,
+// BASH_FUNC_*), OpenTelemetry's exporters, which compose and buildx read, and git's config
+// pairs (GIT_CONFIG_COUNT, GIT_CONFIG_KEY_<n>).
+var toolVarPrefixes = []string{"DOCKER_", "COMPOSE_", "BUILDX_", "BUILDKIT_", "DEVOPSY_", "LD_", "BASH_", "OTEL_", "GIT_CONFIG"}
+
+// toolVars are single names, by who reads them.
+var toolVars = func() map[string]bool {
+	m := map[string]bool{}
+	for _, group := range [][]string{
+		// The shells: sh and bash, their startup and their options (SHELLOPTS=xtrace with a
+		// command in PS4 runs it at each line).
+		{"PATH", "HOME", "SHELL", "ENV", "IFS", "SHELLOPTS", "BASHOPTS", "PS4", "CDPATH", "GLOBIGNORE", "ZDOTDIR"},
+		// glibc's unsecure list beside LD_*, what it ignores in a setuid program.
+		{"GCONV_PATH", "GETCONF_DIR", "GLIBC_TUNABLES", "HOSTALIASES", "LOCALDOMAIN", "LOCPATH", "MALLOC_ARENA_MAX", "MALLOC_ARENA_TEST",
+			"MALLOC_MMAP_MAX_", "MALLOC_MMAP_THRESHOLD_", "MALLOC_PERTURB_", "MALLOC_TOP_PAD_", "MALLOC_TRACE", "MALLOC_TRIM_THRESHOLD_",
+			"NIS_PATH", "NLSPATH", "RESOLV_HOST_CONF", "RES_OPTIONS", "TMPDIR", "TZDIR"},
+		// Go's runtime, net/http and crypto/x509, in docker's CLI, compose, buildx and devopsy:
+		// the proxy a registry's traffic goes through and the authorities it trusts.
+		{"GODEBUG", "GOTRACEBACK", "GOMAXPROCS", "GOMEMLIMIT", "GOGC",
+			"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR"},
+		// ssh and git as the steps and devopsy run them.
+		{"SSH_AUTH_SOCK", "SSH_ASKPASS", "SSH_ASKPASS_REQUIRE", "GIT_SSH", "GIT_SSH_COMMAND", "GIT_ASKPASS", "GIT_EXEC_PATH", "GIT_DIR", "GIT_WORK_TREE", "GIT_TEMPLATE_DIR",
+			"GIT_PROXY_COMMAND", "GIT_EXTERNAL_DIFF", "GIT_PAGER"},
+		// OpenSSL's config and modules (a provider loaded by curl and ssh), curl's and wget's
+		// startup files, gpg's home (its agent-program), D-Bus's address (unixexec:).
+		{"OPENSSL_CONF", "OPENSSL_MODULES", "CURL_HOME", "WGETRC", "GNUPGHOME", "DBUS_SESSION_BUS_ADDRESS"},
+		// Where tools find their config, a credential helper's among them (credential_process).
+		{"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE"},
+		// What tar, rsync and a pager run or read.
+		{"TAR_OPTIONS", "RSYNC_RSH", "RSYNC_CONNECT_PROG", "LESSOPEN", "LESSCLOSE", "PAGER", "EDITOR", "MANPAGER", "SYSTEMD_PAGER"},
+		// An interpreter's hooks, for a step or a capability in one.
+		{"PYTHONPATH", "PYTHONSTARTUP", "PYTHONHOME", "PYTHONUSERBASE", "PYTHONWARNINGS", "PERL5OPT", "PERL5LIB", "PERLLIB", "NODE_OPTIONS", "NODE_PATH",
+			"RUBYOPT", "RUBYLIB", "GEM_HOME", "BUNDLE_GEMFILE", "JAVA_TOOL_OPTIONS", "PHPRC", "PHP_INI_SCAN_DIR", "LUA_INIT", "DOTNET_STARTUP_HOOKS",
+			"MAKEFILES", "CLOUDSDK_PYTHON"},
+	} {
+		for _, n := range group {
+			m[n] = true
+		}
+	}
+	return m
+}()
 
 // ParseInherit is the keys in ParentCheckScript's or
 // ParentInheritScript's output.

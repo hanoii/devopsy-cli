@@ -123,9 +123,9 @@ func TestSessionExportsTheServer(t *testing.T) {
 	}
 }
 
-// A session given a pseudo-terminal on the server while the operator's colors are off
-// (NO_COLOR at a terminal) carries NO_COLOR: the server's devopsy and compose see a terminal
-// there, and would color what the operator asked plain. Otherwise it carries none.
+// A session of an operator with NO_COLOR set carries it: on a -t session's terminal the
+// server's devopsy and compose would color what the operator asked plain. Otherwise it carries
+// none.
 func TestSessionExportsNoColor(t *testing.T) {
 	t.Parallel()
 	target := &Target{Host: "devopsy@vm1", Name: "prod", Path: "shop/prod"}

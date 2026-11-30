@@ -171,23 +171,21 @@ func TestPaint(t *testing.T) {
 	}
 }
 
-func TestColorize(t *testing.T) {
+// Through a pipe with color forced, a server's lines are painted alone (Painted): every byte as
+// it came, a partial line through as it comes unless it may be painted whole.
+func TestPainted(t *testing.T) {
 	t.Parallel()
 	var buf bytes.Buffer
-	c := Colorize(&buf)
-	for _, chunk := range []string{"devopsy: stopping app\n Container x Stopping \n Container x ", "Started \ndevopsy: error: the copy failed (1)\nplain line\n#12 CACHED\n\x1b[32mkept\x1b[0m\ndeploy: https://x\nERROR: boom\nprogress 10%\r", "progress 100%\n", "tail"} {
-		if _, err := c.Write([]byte(chunk)); err != nil {
-			t.Fatal(err)
-		}
+	c := Painted(&buf)
+	for _, chunk := range []string{"devopsy: stopping app\n Container x Stopping \n Container x ", "Started \ndevopsy: error: the copy failed (1)\nplain line\n\x1b]52;c;eA==\x07\nprogress 10%\r", "progress 100%\n", "tail"} {
+		_, _ = c.Write([]byte(chunk))
 	}
 	c.Flush()
 	want := "\x1b[0;36mdevopsy: stopping app\x1b[0m\n" +
 		"\x1b[2m Container x Stopping \x1b[0m\n" +
 		"\x1b[0;32m Container x Started \x1b[0m\n" +
 		"\x1b[0;31mdevopsy: error: the copy failed (1)\x1b[0m\n" +
-		"plain line\n#12 CACHED\n\x1b[32mkept\x1b[0m\ndeploy: https://x\n" +
-		"ERROR: boom\n" +
-		"progress 10%\rprogress 100%\ntail"
+		"plain line\n\x1b]52;c;eA==\x07\nprogress 10%\rprogress 100%\ntail"
 	if got := buf.String(); got != want {
 		t.Errorf("got\n%q\nwant\n%q", got, want)
 	}

@@ -8,19 +8,23 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/compose-spec/compose-go/v2/dotenv"
 	"github.com/compose-spec/compose-go/v2/template"
 	"github.com/hanoii/devopsy-cli/internal/howto"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/remote"
+	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/skill"
 	"github.com/hanoii/devopsy-cli/internal/uids"
 	"go.yaml.in/yaml/v3"
@@ -197,19 +201,73 @@ type Help struct {
 
 func (h *Help) Error() string { return h.Text }
 
-// FindProjectDir walks up from dir until it finds a .devopsy directory.
+// FindProjectDir walks up from dir until it finds a .devopsy directory, refusing one that is not
+// the running user's to run (projectOwned): finding a project is never trusting it.
 func FindProjectDir(dir string) (string, error) {
 	for {
 		candidate := filepath.Join(dir, ProjectDirName)
 		if fi, err := os.Stat(candidate); err == nil && fi.IsDir() {
+			// A link is judged by its own owner, then by its target's, as git does: a link
+			// another user made to a directory of root's anyone writes in (/tmp) would pass as
+			// root's.
+			owners := []os.FileInfo{fi}
+			if li, err := os.Lstat(candidate); err == nil && li.Mode()&os.ModeSymlink != 0 {
+				owners = []os.FileInfo{li, fi}
+			}
+			for _, o := range owners {
+				if st, ok := o.Sys().(*syscall.Stat_t); ok {
+					if err := projectOwned(candidate, int(st.Uid), os.Geteuid(), os.Getenv("SUDO_UID"), os.Getenv(SafeProjectsEnv)); err != nil {
+						return "", err
+					}
+				}
+			}
 			return candidate, nil
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return "", &ExitError{Code: 1, Msg: ProjectDirName + "/ not found in this directory or any parent."}
+			return "", errNoProject
 		}
 		dir = parent
 	}
+}
+
+// errNoProject is FindProjectDir's error when no .devopsy/ is found, told apart from a refusal
+// by itself (ProjectRefused), never by its code, which is any failure's.
+var errNoProject = &ExitError{Code: 1, Msg: ProjectDirName + "/ not found in this directory or any parent."}
+
+// ProjectRefused says whether err, FindProjectDir's, is a project found and refused
+// (projectOwned), not one missing.
+func ProjectRefused(err error) bool { return err != nil && !errors.Is(err, errNoProject) }
+
+// SafeProjectsEnv names, read only from devopsy's own environment (never a .env), the projects
+// (their directories, the one .devopsy/ is in, :-separated, each with what is below it) run
+// whoever owns them: a container's root over a checkout of the runner's user, in CI.
+const SafeProjectsEnv = "DEVOPSY_SAFE_PROJECTS"
+
+// projectOwned refuses the project at dot (its .devopsy/, of owner) for the user euid, as git
+// refuses a repository of another's: a .devopsy/ in a parent directory (a shared /tmp, an
+// unpacked archive) runs its .env and its env capability as whoever runs devopsy below it.
+// The user's own and root's pass, root's in one of sudo's caller (sudoUID: sudo devopsy up in
+// one's checkout) too, and any project safe names (SafeProjectsEnv).
+func projectOwned(dot string, owner, euid int, sudoUID, safe string) error {
+	if owner == euid || owner == 0 || euid == 0 && sudoUID == strconv.Itoa(owner) {
+		return nil
+	}
+	dir := filepath.Dir(dot)
+	for _, p := range filepath.SplitList(safe) {
+		if p = filepath.Clean(p); p != "." && (dir == p || strings.HasPrefix(dir, strings.TrimSuffix(p, "/")+"/")) {
+			return nil
+		}
+	}
+	name := func(uid int) string {
+		if u, err := user.LookupId(strconv.Itoa(uid)); err == nil {
+			return u.Username
+		}
+		return "uid " + strconv.Itoa(uid)
+	}
+	// Never "run it as its owner": the owner may be whoever planted it.
+	return &ExitError{Code: 1, Err: &report.Failure{Msg: fmt.Sprintf("refused: %s/ is %s's, not %s's: devopsy runs a project's .env and env capability as whoever runs it", dot, name(owner), name(euid)),
+		Remedies: []report.Remedy{report.Fix("work outside " + dir + ", or move that .devopsy/ away if it is no project of yours"), report.Fix("a project you trust, name it in "+SafeProjectsEnv+":", "export "+SafeProjectsEnv+"="+remote.QuoteWord(dir))}}}
 }
 
 // Env is an ordered set of environment variables.
@@ -319,6 +377,17 @@ func (e *Env) Marked() []string {
 }
 
 // Environ returns KEY=value entries.
+// unfiled is Environ without what a dotenv file set and the caller did not.
+func (e *Env) unfiled() []string {
+	out := make([]string, 0, len(e.keys))
+	for _, k := range e.keys {
+		if _, caller := e.caller[k]; caller || e.origin[k] == "" {
+			out = append(out, k+"="+e.values[k])
+		}
+	}
+	return out
+}
+
 func (e *Env) Environ() []string {
 	out := make([]string, 0, len(e.keys))
 	for _, k := range e.keys {
@@ -330,13 +399,20 @@ func (e *Env) Environ() []string {
 // LoadDotenv adds the variables of file that are not already set, so the
 // caller's environment wins, as in compose. Values are parsed and
 // interpolated by compose's own parser.
-func LoadDotenv(env *Env, file string) error {
+func LoadDotenv(env *Env, file string) error { return loadDotenv(env, file, false) }
+
+// loadDotenv is LoadDotenv, leaving out what a tool reads (remote.ToolVar) when elsewhere: a
+// file another server wrote (envFiles).
+func loadDotenv(env *Env, file string, elsewhere bool) error {
 	if _, err := os.Stat(file); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	vars, err := dotenv.ReadFile(file, env.Lookup)
 	if err != nil {
 		return &ExitError{Code: 1, Msg: fmt.Sprintf("%s: %v", file, err)}
+	}
+	if elsewhere {
+		maps.DeleteFunc(vars, func(k, _ string) bool { return remote.ToolVar(k) })
 	}
 	return setDotenv(env, file, vars)
 }
@@ -1418,9 +1494,10 @@ root. Any target on the server does too; the keys are the server's.
 
   --ssh-keys                list them: fingerprint, type, comment, options
   --ssh-keys add <file>     authorize the public key in <file> (- for stdin)
-    --restricted            for a machine's key, like CI's: restrict
-                            (commands only, no shell, no pty, no
-                            forwarding). A person's key is added plain.
+    --restricted            for a machine's key, like CI's: restrict (no
+                            pty, no forwarding) after the file's own
+                            options; any command they allow still runs as
+                            the deploy user. A person's key is added plain.
   --ssh-keys remove <key>   remove the key with that fingerprint (a prefix
                             will do) or that exact comment. The last key is
                             never removed: it would lock everyone out.
@@ -1657,22 +1734,27 @@ func (p *loadedProject) newSecrets() *Secrets { return NewSecrets(p.env, p.secre
 //   - per-target settings, written into each release by `devopsy @target --release` from
 //     config.yaml, below .env so a server can override them; during a reload's checks,
 //     its imports read again (TargetPendingEnv, PrepareRelease's reload).
+//
+// The two another server writes (elsewhere: inherit.env and parent.env, their pending forms
+// too) set no variable a tool reads from its own environment (remote.ToolVar), whoever wrote
+// the file: a parent's DOCKER_CONFIG would run a plugin from its data as this server's user.
 var envFiles = []struct {
-	name    string
-	path    func(projectDir string) string
-	pending func(env *Env) string
+	name      string
+	path      func(projectDir string) string
+	pending   func(env *Env) string
+	elsewhere bool
 }{
-	{".env", inProject(".env"), lookupOf(remote.DotenvPendingEnv)},
-	{remote.InheritFile, inProject(remote.InheritFile), lookupOf(remote.InheritPendingEnv)},
-	{"instance.env", inProject("instance.env"), nil},
-	{"project.env", inProject("project.env"), nil},
+	{".env", inProject(".env"), lookupOf(remote.DotenvPendingEnv), false},
+	{remote.InheritFile, inProject(remote.InheritFile), lookupOf(remote.InheritPendingEnv), true},
+	{"instance.env", inProject("instance.env"), nil, false},
+	{"project.env", inProject("project.env"), nil, false},
 	{remote.ParentEnvFile, inProject(remote.ParentEnvFile), func(env *Env) string {
 		if p, _ := env.Lookup(remote.InheritPendingEnv); p != "" {
 			return remote.ParentPendingOf(p)
 		}
 		return ""
-	}},
-	{remote.TargetEnvFile, func(dir string) string { return remote.ReleaseFile(dir, remote.TargetEnvFile) }, lookupOf(remote.TargetPendingEnv)},
+	}, true},
+	{remote.TargetEnvFile, func(dir string) string { return remote.ReleaseFile(dir, remote.TargetEnvFile) }, lookupOf(remote.TargetPendingEnv), false},
 }
 
 // envFileRank is where the envFiles file of that name stands, 0 the nearest, and one
@@ -1734,7 +1816,7 @@ func loadProject(cwd string, environ []string) (*loadedProject, error) {
 				}
 			}
 		}
-		if err := LoadDotenv(env, file); err != nil {
+		if err := loadDotenv(env, file, f.elsewhere); err != nil {
 			return nil, err
 		}
 		fileNames[file] = f.name
@@ -2048,9 +2130,9 @@ func ColorForced(lookup func(string) (string, bool)) bool {
 // every command and ComposeConfig run on the same files.
 func (p *loadedProject) compose(args []string) *Plan {
 	composeArgs := []string{"docker", "compose"}
-	if noColor, _ := p.env.Lookup("NO_COLOR"); noColor == "" && ColorForced(p.env.Lookup) {
-		composeArgs = append(composeArgs, "--ansi", "always")
-	}
+	// Compose colors its output only at a terminal, as it decides, never forced (--ansi always):
+	// compose 5.0 to 5.5 fails a build with it and no terminal, and a session's lines are painted
+	// on the operator's side (report.Paint).
 	// Compose reads .env beside the compose file on its own, for what the
 	// environment leaves unset: a stand-in for it must be compose's too.
 	if p.envFile != "" {
@@ -2091,15 +2173,19 @@ func (p *loadedProject) releaseCompose() string {
 	return f
 }
 
-// Compose plans `docker compose` args with the project's files and
-// environment, never a project command, and prints nothing: for shell
-// completion.
+// Compose plans `docker compose` args with the project's files, never a project command, and
+// prints nothing: for shell completion, which runs nothing of the checkout's. Its environment
+// is the caller's and what devopsy computes (unfiled), never what the project's files set:
+// the docker CLI runs every plugin of a DOCKER_CONFIG a .env names, a checkout's directory.
+// Compose reads .env itself beside the compose file, for interpolation alone.
 func Compose(cwd string, args []string, environ []string) (*Plan, error) {
 	p, err := loadProject(cwd, environ)
 	if err != nil {
 		return nil, err
 	}
-	return p.compose(args), nil
+	plan := p.compose(args)
+	plan.Env = p.env.unfiled()
+	return plan, nil
 }
 
 func maskAll(s *Secrets, lines []string) []string {

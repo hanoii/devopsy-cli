@@ -2,11 +2,14 @@ package cli
 
 import (
 	"errors"
+	"fmt"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/compose-spec/compose-go/v2/dotenv"
@@ -143,27 +146,19 @@ func TestBuildComposePassthrough(t *testing.T) {
 	if dir, _ := envValue(t, plan.Env, "DEVOPSY_PROJECT_DIR"); dir != filepath.Join(root, ProjectDirName) {
 		t.Fatalf("DEVOPSY_PROJECT_DIR %q", dir)
 	}
-	// remote.ColorEnv: a terminal at the other end of the pipe (a session from a
-	// terminal), so Compose colors its output; FORCE_COLOR too, unless 0,
-	// and NO_COLOR wins.
+	// Compose's colors are never forced, by a session's remote.ColorEnv nor a person's
+	// FORCE_COLOR: a build with --ansi always and no terminal fails on compose 5.0 to 5.5.
 	for _, c := range []struct {
-		env     []string
-		colored bool
+		env []string
 	}{
-		{[]string{remote.ColorEnv + "=1"}, true},
-		{[]string{"FORCE_COLOR=1"}, true},
-		{[]string{"FORCE_COLOR=0"}, false},
-		{[]string{"FORCE_COLOR=false"}, false},
-		{[]string{"FORCE_COLOR=1", "NO_COLOR=1"}, false},
+		{[]string{remote.ColorEnv + "=1"}},
+		{[]string{"FORCE_COLOR=1"}},
 	} {
 		plan, err = build(root, []string{"ps"}, c.env)
 		if err != nil {
 			t.Fatal(err)
 		}
 		want := []string{"docker", "compose", "-f", compose, "ps"}
-		if c.colored {
-			want = []string{"docker", "compose", "--ansi", "always", "-f", compose, "ps"}
-		}
 		if !slices.Equal(plan.Args, want) {
 			t.Fatalf("%q: args\n got %q\nwant %q", c.env, plan.Args, want)
 		}
@@ -702,6 +697,35 @@ func TestBuildLevelsPrecedence(t *testing.T) {
 	}
 }
 
+// What another server wrote for this one (a child's inherit.env and its copy of its parent's
+// server's .env, parent.env) sets no variable a tool reads from its own environment
+// (remote.ToolVar): devopsy gives the files' variables to docker and the steps as their
+// environment, and a parent's DOCKER_CONFIG ran a plugin from the synced data as the child's
+// deploy user. The child's own files set them as ever.
+func TestBuildTakesNoToolVarFromAnotherServer(t *testing.T) {
+	t.Parallel()
+	root := project(t, "shop", map[string]string{
+		"compose.yaml": minimalCompose,
+		"instance.env": "DOCKER_HOST=unix:///own.sock\n",
+		"inherit.env":  "KEPT=inherit\nDOCKER_CONFIG=/data/cfg\nLD_PRELOAD=/data/x.so\n",
+		"parent.env":   "# devopsy: copied from vm1:prod's instance and project .env\nALSO=parent\nCOMPOSE_FILE=/data/c.yaml\nDEVOPSY_INTERNAL_HOST_ROOT=/\nBASH_ENV=/data/rc\n",
+	})
+	plan, err := build(root, []string{"ps"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k, want := range map[string]string{"KEPT": "inherit", "ALSO": "parent", "DOCKER_HOST": "unix:///own.sock"} {
+		if got, _ := envValue(t, plan.Env, k); got != want {
+			t.Errorf("%s = %q, want %q", k, got, want)
+		}
+	}
+	for _, k := range []string{"DOCKER_CONFIG", "LD_PRELOAD", "COMPOSE_FILE", "DEVOPSY_INTERNAL_HOST_ROOT", "BASH_ENV"} {
+		if got, ok := envValue(t, plan.Env, k); ok {
+			t.Errorf("%s = %q, from another server", k, got)
+		}
+	}
+}
+
 func TestBuildCapability(t *testing.T) {
 	t.Parallel()
 	root := project(t, "traefik", map[string]string{
@@ -867,5 +891,118 @@ func TestReleaseComposeFile(t *testing.T) {
 	}
 	if got := strings.Join(files(images.NoReleaseComposeEnv+"=1"), " "); got != "compose.yaml compose.override.yaml" {
 		t.Errorf("files for a listing beside a fetch file left: %s", got)
+	}
+}
+
+// A .devopsy/ is run only by its owner or root (root in a checkout of sudo's caller too), or
+// where devopsy's own environment names it safe, the project's directory or one above it: a
+// .devopsy/ another user planted in a parent directory (a shared /tmp, an unpacked archive)
+// would run its .env and env capability as whoever runs devopsy below it, and it refuses with
+// its owner named, never passed over for one further up.
+func TestProjectOwned(t *testing.T) {
+	t.Parallel()
+	const dot = "/srv/work/app/.devopsy"
+	for _, c := range []struct {
+		name          string
+		owner, euid   int
+		sudoUID, safe string
+		ok            bool
+	}{
+		{"its owner", 1001, 1001, "", "", true},
+		{"root's", 0, 1001, "", "", true},
+		{"another's", 61001, 1001, "", "", false},
+		{"root in sudo's caller's", 1001, 0, "1001", "", true},
+		{"root in another's", 61001, 0, "1001", "", false},
+		{"named safe", 61001, 1001, "", "/elsewhere:/srv/work/app", true},
+		{"below one named safe", 61001, 1001, "", "/srv/work/", true},
+		{"a name that only starts like it", 61001, 1001, "", "/srv/wo", false},
+		{"safe elsewhere", 61001, 1001, "", "/srv/other", false},
+	} {
+		err := projectOwned(dot, c.owner, c.euid, c.sudoUID, c.safe)
+		if (err == nil) != c.ok {
+			t.Errorf("%s: %v", c.name, err)
+		}
+		var e *ExitError
+		if err != nil && (!errors.As(err, &e) || e.Code != 1 || !strings.Contains(err.Error(), dot)) {
+			t.Errorf("%s: the refusal %v", c.name, err)
+		}
+	}
+	// Its own project, found up the tree, as ever.
+	root := project(t, "shop", map[string]string{"compose.yaml": minimalCompose})
+	sub := filepath.Join(root, "web")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if dir, err := FindProjectDir(sub); err != nil || dir != filepath.Join(root, ProjectDirName) {
+		t.Errorf("its own project: %q %v", dir, err)
+	}
+	// None found is no refusal: a command that needs no project goes on.
+	if _, err := FindProjectDir(t.TempDir()); err == nil || ProjectRefused(err) {
+		t.Errorf("no project: %v, refused %v", err, ProjectRefused(err))
+	}
+}
+
+// A .devopsy that is a link is judged by the link's own owner, then by its target's, as git
+// does: a link another user makes where both write (a shared directory with no sticky bit; any
+// directory on macOS, which has no protected_symlinks) to a directory of root's that anyone
+// writes in (/tmp) would pass as root's, and that user's .env and env capability there run as
+// whoever runs devopsy below it.
+//
+// Only root can make a link of another user's, and the search runs as a third: as root on
+// Linux in Docker (go test -run TestProjectLinkOfAnothersRefused ./internal/cli).
+func TestProjectLinkOfAnothersRefused(t *testing.T) {
+	t.Parallel()
+	if dir := os.Getenv("DEVOPSY_TEST_FIND"); dir != "" {
+		// The search itself, as the user the test below runs it as.
+		found, err := FindProjectDir(dir)
+		fmt.Printf("found=%q refused=%v\n", found, ProjectRefused(err))
+		return
+	}
+	if os.Geteuid() != 0 {
+		t.Skip("needs root to make a link of another user's")
+	}
+	const mallory, victim = 61001, 61002
+	shared, err := os.MkdirTemp("", "shared")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(shared)
+	// A directory of root's that anyone writes in, as /tmp is.
+	open := filepath.Join(shared, "tmp")
+	work := filepath.Join(shared, "work")
+	for dir, mode := range map[string]os.FileMode{shared: 0o755, open: 0o1777, work: 0o755} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(dir, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(shared, ProjectDirName)
+	if err := os.Symlink(open, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Lchown(link, mallory, mallory); err != nil {
+		t.Fatal(err)
+	}
+	// The test binary where the victim can run it.
+	self, err := os.ReadFile(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(shared, "cli.test")
+	if err := testfile.Write(bin, self, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(bin, "-test.run=^TestProjectLinkOfAnothersRefused$", "-test.v")
+	cmd.Dir = work
+	cmd.Env = []string{"DEVOPSY_TEST_FIND=" + work, "PATH=" + os.Getenv("PATH"), "HOME=" + work, "TMPDIR=" + open}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: victim, Gid: victim}}
+	out, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "found=") {
+		t.Fatalf("the search as the victim: %v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "refused=true") {
+		t.Errorf("a .devopsy that is another user's link to root's directory is taken for root's:\n%s", out)
 	}
 }

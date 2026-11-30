@@ -22,7 +22,7 @@ func TestCopyTextComposeKeys(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
-		text, _, err := copyText(map[string]string{"project": c.project})
+		text, _, _, err := copyText(map[string]string{"project": c.project})
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}

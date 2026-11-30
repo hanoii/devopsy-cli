@@ -3,7 +3,9 @@ package main
 import (
 	"archive/tar"
 	"bytes"
+	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -1608,6 +1610,368 @@ func TestTarGlobalHeaders(t *testing.T) {
 			t.Errorf("%s: not refused (%v): %v", c.name, err, es)
 		}
 	}
+}
+
+// An import's tar is checked and extracted as one reading: archive/tar checks it and writes
+// it again (canonSpool), and GNU tar, which extracts, reads only that copy. Each tar here is one
+// the two read differently (a GNU.sparse.size record alone, a long name beside a pax path,
+// GNU.sparse.name on a plain member, a GNU header's prefix): the raw spool, a control, lists to
+// GNU tar what archive/tar never saw (a block device, a setuid root file, a link at a bind
+// source); the copy lists exactly what was checked. GNU tar where there is one (Linux's checks).
+func TestImportExtractsWhatWasChecked(t *testing.T) {
+	t.Parallel()
+	gnu := exec.Command("tar", "--version")
+	if out, err := gnu.Output(); err != nil || !strings.Contains(string(out), "GNU tar") {
+		t.Skip("no GNU tar")
+	}
+	list := func(spool string) []string {
+		t.Helper()
+		out, err := exec.Command("tar", "-tf", spool).CombinedOutput()
+		if err != nil {
+			t.Fatalf("GNU tar's listing: %v\n%s", err, out)
+		}
+		return strings.Fields(string(out))
+	}
+	for name, data := range differingTars() {
+		spool := filepath.Join(t.TempDir(), "spool")
+		write(t, spool, string(data), 0o600)
+		raw := list(spool)
+		// Each goes through, as the checks read it: what GNU tar alone saw is not in the copy.
+		es, err := canonSpool(context.Background(), spool)
+		if err != nil {
+			t.Errorf("%s: refused: %v", name, err)
+			continue
+		}
+		var checked []string
+		r, err := os.Open(spool)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tr := tar.NewReader(r)
+		for {
+			h, err := tr.Next()
+			if err != nil {
+				break
+			}
+			if h.Typeflag != tar.TypeXGlobalHeader {
+				checked = append(checked, h.Name)
+			}
+		}
+		r.Close()
+		got := list(spool)
+		if !slices.Equal(got, checked) {
+			t.Errorf("%s: GNU tar reads %v of the copy, the checks %v", name, got, checked)
+		}
+		if slices.Equal(raw, checked) {
+			t.Errorf("%s: the control, the raw tar, lists to GNU tar what the checks saw: %v", name, raw)
+		}
+		for _, e := range es {
+			if slices.Contains(e.links, "storage/public") || slices.ContainsFunc(got, func(n string) bool { return n == "storage/sda" || n == "storage/suid" }) {
+				t.Errorf("%s: the copy holds what the checks never saw: %v", name, got)
+			}
+		}
+	}
+}
+
+// A copy keeps a sparse file's holes, as a snapshot's take made them (tar --sparse), its data
+// and its size: GNU tar extracts it as the file it was, holes included where the filesystem
+// has them. GNU tar where there is one.
+func TestTarCopyKeepsHoles(t *testing.T) {
+	t.Parallel()
+	gnu := exec.Command("tar", "--version")
+	if out, err := gnu.Output(); err != nil || !strings.Contains(string(out), "GNU tar") {
+		t.Skip("no GNU tar")
+	}
+	dir := t.TempDir()
+	src, dst := filepath.Join(dir, "src"), filepath.Join(dir, "dst")
+	for _, d := range []string{filepath.Join(src, "storage"), dst} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f, err := os.Create(filepath.Join(src, "storage", "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const size = 8 << 20
+	for _, at := range []int64{4096, 3 << 20} {
+		if _, err := f.WriteAt([]byte("data at "+strconv.FormatInt(at, 10)), at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.Truncate(size); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	write(t, filepath.Join(src, "storage", "plain"), "plain\n", 0o640)
+	for name, format := range map[string]string{"gnu": "gnu", "posix": "posix"} {
+		spool := filepath.Join(dir, name+".tar")
+		if out, err := exec.Command("tar", "-C", src, "--format="+format, "--sparse", "-cf", spool, "storage").CombinedOutput(); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		if _, err := canonSpool(context.Background(), spool); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		out := filepath.Join(dst, name)
+		if err := os.Mkdir(out, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := exec.Command("tar", "-C", out, "-xf", spool).CombinedOutput(); err != nil {
+			t.Fatalf("%s: GNU tar's extraction of the copy: %v\n%s", name, err, out)
+		}
+		for _, file := range []string{"db", "plain"} {
+			want, got := readString(filepath.Join(src, "storage", file)), readString(filepath.Join(out, "storage", file))
+			if got != want {
+				t.Errorf("%s: %s differs (%d bytes, want %d)", name, file, len(got), len(want))
+			}
+		}
+		var st syscall.Stat_t
+		if err := syscall.Stat(filepath.Join(out, "storage", "db"), &st); err != nil {
+			t.Fatal(err)
+		}
+		if st.Blocks*512 >= size/2 {
+			t.Errorf("%s: the sparse file came back with %d bytes on disk, its holes filled", name, st.Blocks*512)
+		}
+		if fi, err := os.Stat(filepath.Join(out, "storage", "plain")); err != nil || fi.Mode().Perm() != 0o640 {
+			t.Errorf("%s: a file's mode: %v (%v)", name, fi.Mode(), err)
+		}
+	}
+}
+
+// tarCopy runs canonSpool over data and returns the copy's members as archive/tar reads
+// them, and as GNU tar lists them where there is one (nil otherwise); refused says the whole
+// tar was refused, which extracts nothing.
+func tarCopy(t *testing.T, data []byte) (checked []*tar.Header, gnu []string, refused bool) {
+	t.Helper()
+	spool := filepath.Join(t.TempDir(), "spool")
+	write(t, spool, string(data), 0o600)
+	if _, err := canonSpool(context.Background(), spool); err != nil {
+		return nil, nil, true
+	}
+	b, err := os.ReadFile(spool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for tr := tar.NewReader(bytes.NewReader(b)); ; {
+		h, err := tr.Next()
+		if err != nil {
+			break
+		}
+		if h.Typeflag != tar.TypeXGlobalHeader {
+			checked = append(checked, h)
+		}
+	}
+	if out, err := exec.Command("tar", "--version").Output(); err == nil && strings.Contains(string(out), "GNU tar") {
+		out, err := exec.Command("tar", "-tf", spool).CombinedOutput()
+		if err != nil {
+			t.Fatalf("GNU tar's listing of the copy: %v\n%s", err, out)
+		}
+		gnu = strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
+	}
+	return checked, gnu, false
+}
+
+// A regular file whose name ends with a slash is refused whole, by archive/tar's writer,
+// which the copy leans on: archive/tar reads it as a file (only the old type '\0' becomes a
+// directory there), and GNU tar 1.35 takes a regular member with a trailing slash for a
+// directory (BSD's convention, extract.c) and does not skip its data, so it reads the file's
+// bytes as headers: members the checks never saw (a block device, a link at a bind source).
+// A copy that wrote the name as it came (a writer of devopsy's own, as the sparse one is)
+// would bring the smuggling back.
+func TestTarCopyRefusesAFileNamedAsADirectory(t *testing.T) {
+	t.Parallel()
+	const ustar = "ustar\x0000"
+	inner := bytes.Join([][]byte{
+		rawHeader("storage/sda", '4', 0, "", 0o666, ustar, "", 8),
+		rawHeader("storage/public", '2', 0, "/", 0o777, ustar, "", -1),
+	}, nil)
+	data := bytes.Join([][]byte{
+		rawHeader("storage/", '5', 0, "", 0o755, ustar, "", -1),
+		rawHeader("storage/d/", '0', len(inner), "", 0o644, ustar, "", -1), inner,
+		rawHeader("storage/after", '0', 0, "", 0o644, ustar, "", -1),
+		make([]byte, 1024),
+	}, nil)
+	checked, gnu, refused := tarCopy(t, data)
+	if refused {
+		return
+	}
+	var names []string
+	for _, h := range checked {
+		names = append(names, h.Name)
+		if h.Typeflag != tar.TypeDir && strings.HasSuffix(h.Name, "/") {
+			t.Errorf("the copy holds %q as a file (type %q): GNU tar makes a directory of it and reads its %d bytes as headers", h.Name, h.Typeflag, h.Size)
+		}
+	}
+	if gnu != nil && !slices.Equal(gnu, names) {
+		t.Errorf("GNU tar reads %q of the copy, the checks %q", gnu, names)
+	}
+}
+
+// A name or a link's target holding a NUL is refused, for every member: archive/tar refuses one
+// in a pax path but takes one in GNU.sparse.name, a sparse file's name, and GNU tar reads a name
+// as a C string, to the NUL, so the file would land under another name than the one checked
+// (storage/public, where the checks saw "storage/public\x00x": a file a label excludes, or one
+// written through a link of that name). And the hand-written sparse member refuses whatever
+// archive/tar's writer refuses of its header, a NUL and a file's trailing slash among them.
+func TestTarCopyRefusesANameWithANUL(t *testing.T) {
+	t.Parallel()
+	const ustar = "ustar\x0000"
+	padded := func(b []byte) []byte { return append(b, make([]byte, (512-len(b)%512)%512)...) }
+	records := paxRecord("GNU.sparse.major", "1") + paxRecord("GNU.sparse.minor", "0") +
+		paxRecord("GNU.sparse.name", "storage/public\x00x") + paxRecord("GNU.sparse.realsize", "5")
+	stored := append(padded([]byte("1\n0\n5\n")), "hello"...)
+	data := bytes.Join([][]byte{
+		rawHeader("storage/", '5', 0, "", 0o755, ustar, "", -1),
+		rawHeader("PaxHeaders/x", 'x', len(records), "", 0o644, ustar, "", -1), padded([]byte(records)),
+		rawHeader("GNUSparseFile.0/x", '0', len(stored), "", 0o644, ustar, "", -1), padded(stored),
+		make([]byte, 1024),
+	}, nil)
+	if checked, _, refused := tarCopy(t, data); !refused {
+		t.Errorf("a sparse name with a NUL copied as %v", checked)
+	}
+	for _, name := range []string{"storage/public\x00x", "storage/d/"} {
+		w := newTarWriter(context.Background(), io.Discard, t.TempDir(), "sparse.")
+		if err := w.writeSparse(&tar.Header{Name: name, Mode: 0o644}, 5, strings.NewReader("hello")); !errors.Is(err, errMember) {
+			t.Errorf("the sparse member %q written by hand (%v)", name, err)
+		}
+	}
+}
+
+// A sparse file that is nearly all hole costs the copy what its data costs, not its size: a
+// take's tar holds 64 GiB of hole in a few blocks, which archive/tar reads back as zeros, and
+// the copy finds the holes a megabyte at a time, never a block at a time; a size no disk holds
+// (8 EiB, which would never end), or the disk it lands on, is refused. The bound is this test's
+// own, generous for a 2 kB tar.
+func TestTarCopyReadsHolesFast(t *testing.T) {
+	t.Parallel()
+	const ustar = "ustar\x0000"
+	padded := func(b []byte) []byte { return append(b, make([]byte, (512-len(b)%512)%512)...) }
+	hole := func(size string) string {
+		records := paxRecord("GNU.sparse.major", "1") + paxRecord("GNU.sparse.minor", "0") +
+			paxRecord("GNU.sparse.name", "storage/disk.img") + paxRecord("GNU.sparse.realsize", size)
+		stored := padded([]byte("1\n" + size + "\n0\n"))
+		spool := filepath.Join(t.TempDir(), "spool")
+		write(t, spool, string(bytes.Join([][]byte{
+			rawHeader("storage/", '5', 0, "", 0o755, ustar, "", -1),
+			rawHeader("PaxHeaders/x", 'x', len(records), "", 0o644, ustar, "", -1), padded([]byte(records)),
+			rawHeader("GNUSparseFile.0/disk.img", '0', len(stored), "", 0o644, ustar, "", -1), stored,
+			make([]byte, 1024),
+		}, nil)), 0o600)
+		return spool
+	}
+	// 64 GiB, or half what the disk holds when it holds less: a size above it is refused.
+	free := (&tarWriter{tmpDir: t.TempDir()}).free()
+	size := strconv.FormatInt(min(64<<30, free/2), 10)
+	done := make(chan error, 1)
+	go func() { _, err := canonSpool(context.Background(), hole(size)); done <- err }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("the copy: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Errorf("the copy of a 2 kB tar holding one 64 GiB hole still runs after 10 s")
+	}
+	if _, err := canonSpool(context.Background(), hole("9223372036854775807")); !errors.Is(err, errMember) {
+		t.Errorf("a sparse file of 8 EiB: %v", err)
+	}
+	if free < 1<<60 {
+		if _, err := canonSpool(context.Background(), hole(strconv.FormatInt(2*free, 10))); !errors.Is(err, errMember) {
+			t.Errorf("a sparse file larger than the disk: %v", err)
+		}
+	}
+	// An interrupt ends it.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := canonSpool(ctx, hole("68719476736")); !errors.Is(err, context.Canceled) {
+		t.Errorf("an interrupted copy: %v", err)
+	}
+}
+
+// What fails in writing the tar's copy (its file, a disk full) is said as the copy's, never as
+// a tar cut short: the import's checks read it apart (checkImportTar), and stdin was whole.
+func TestTarCopyFailureIsTheCopys(t *testing.T) {
+	t.Parallel()
+	if os.Getuid() == 0 {
+		t.Skip("root writes in a directory it closed")
+	}
+	dir := t.TempDir()
+	spool := filepath.Join(dir, "spool")
+	write(t, spool, string(tarOf(t, map[string]string{"storage/f": "x\n"})), 0o600)
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(dir, 0o700)
+	var failed copyFailure
+	if _, err := canonSpool(context.Background(), spool); !errors.As(err, &failed) {
+		t.Errorf("a copy that cannot be written: %v", err)
+	}
+}
+
+// differingTars are tars archive/tar and GNU tar read differently, from blocks written by hand
+// (rawHeader), since archive/tar's writer never makes them: each hides from archive/tar, or
+// names otherwise, a link at storage/public, a bind source, and the first also a block device
+// (8,0, the server's first disk) and a setuid root file.
+func differingTars() map[string][]byte {
+	const ustar, gnu = "ustar\x0000", "ustar  \x00"
+	padded := func(b []byte) []byte { return append(b, make([]byte, (512-len(b)%512)%512)...) }
+	pax := func(records ...string) []byte {
+		var body string
+		for i := 0; i < len(records); i += 2 {
+			body += paxRecord(records[i], records[i+1])
+		}
+		return append(rawHeader("PaxHeaders/x", 'x', len(body), "", 0o644, ustar, "", -1), padded([]byte(body))...)
+	}
+	long := func(name string) []byte {
+		b := []byte(name + "\x00")
+		return append(rawHeader("././@LongLink", 'L', len(b), "", 0o644, gnu, "", -1), padded(b)...)
+	}
+	dir := func(name string) []byte { return rawHeader(name, '5', 0, "", 0o755, ustar, "", -1) }
+	link := func(name, target string) []byte { return rawHeader(name, '2', 0, target, 0o777, ustar, "", -1) }
+	file := func(name, content string) []byte {
+		return append(rawHeader(name, '0', len(content), "", 0o644, ustar, "", -1), padded([]byte(content))...)
+	}
+	end := make([]byte, 1024)
+	inner := bytes.Join([][]byte{
+		rawHeader("storage/sda", '4', 0, "", 0o666, ustar, "", 8),
+		append(rawHeader("storage/suid", '0', 3, "", 0o4755, ustar, "", -1), padded([]byte("hi\n"))...),
+		link("storage/public", "/"),
+	}, nil)
+	return map[string][]byte{
+		"a GNU.sparse.size alone": bytes.Join([][]byte{dir("storage/"), pax("GNU.sparse.size", "0"),
+			rawHeader("storage/blob", '0', len(inner), "", 0o644, ustar, "", -1), inner, file("storage/after", "x\n"), end}, nil),
+		"a long name and a pax path": bytes.Join([][]byte{dir("storage/"), long("storage/zzz"), pax("path", "storage/public"), link("storage/ignored", "/"), end}, nil),
+		"GNU.sparse.name, no sparse": bytes.Join([][]byte{dir("storage/"), pax("GNU.sparse.name", "storage/public"), link("storage/zzz", "/"), end}, nil),
+		"a GNU header's prefix": bytes.Join([][]byte{dir("storage/"), dir("storage/aa/"), dir("storage/aa/storage/"),
+			rawHeader("storage/public", '2', 0, "/", 0o777, gnu, "storage/aa", -1), end}, nil),
+	}
+}
+
+// rawHeader is a tar header block of these fields as written (magic, ustar's or GNU's; a prefix;
+// a device's major, -1 for none).
+func rawHeader(name string, typeflag byte, size int, linkname string, mode int, magic, prefix string, devmajor int) []byte {
+	h := make([]byte, 512)
+	copy(h[0:100], name)
+	copy(h[100:108], fmt.Sprintf("%07o\x00", mode))
+	copy(h[108:116], "0000000\x00")
+	copy(h[116:124], "0000000\x00")
+	copy(h[124:136], fmt.Sprintf("%011o\x00", size))
+	copy(h[136:148], "00000000000\x00")
+	copy(h[148:156], "        ")
+	h[156] = typeflag
+	copy(h[157:257], linkname)
+	copy(h[257:265], magic)
+	if devmajor >= 0 {
+		copy(h[329:337], fmt.Sprintf("%07o\x00", devmajor))
+		copy(h[337:345], "0000000\x00")
+	}
+	copy(h[345:500], prefix)
+	sum := 0
+	for _, b := range h {
+		sum += int(b)
+	}
+	copy(h[148:156], fmt.Sprintf("%06o\x00 ", sum))
+	return h
 }
 
 // An --import whose connection is lost before the server started

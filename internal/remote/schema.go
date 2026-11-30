@@ -118,7 +118,8 @@ environments:
     # server (shared/.env, the instance's, the project's) and written as
     # the child's shared/inherit.env, below its own shared/.env, on a
     # child's first release, every --sync and --inherit. Variable names,
-    # never DEVOPSY_* or COMPOSE_PROJECT_NAME.
+    # never one a tool on the host reads itself (DOCKER_*,
+    # COMPOSE_*, DEVOPSY_*, PATH and others: docs/syncs.md).
     inherit: [SYNC_DATABASE, SITE_BASIC_AUTH]
   staging:
     # A child of prod (an environment of this project, not a pattern): its

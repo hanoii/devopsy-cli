@@ -402,22 +402,17 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog,
 	// The marker is taken out of stderr (holders print on one stream)
 	// before the lines are colored for the terminal: the holder's
 	// streams are read here, not in SSHContext.
-	var out, errOut io.Writer = os.Stdout, os.Stderr
-	var colored []*report.ColorWriter
-	if color {
-		o, e := report.Colorize(os.Stdout), report.Colorize(os.Stderr)
-		colored = append(colored, o, e)
-		out, errOut = o, e
-	}
+	// The child's and the parent's sessions mark their rows alike wide.
+	remote.MarkApart(job.child, job.parent)
+	shown := remote.Show(job.child)
+	out, errOut := shown.Out, shown.Err
 	// The marker comes on stderr: holders print on one stream.
 	marker := make(chan string, 1)
 	lm := &remote.LineMarker{Prefix: remote.SyncMarker, Found: func(rest string) { marker <- rest }}
 	mwErr := lm.Writer(errOut)
 	flush := func() {
 		mwErr.Flush()
-		for _, c := range colored {
-			c.Flush()
-		}
+		shown.Flush()
 	}
 	type result struct {
 		code int
@@ -486,12 +481,29 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog,
 		}
 	case found := <-marker:
 		marked = true
+		// The id is the operator's own (job.id): a holder naming another is no session of
+		// this sync's, and the push runs on the parent's server with job.id alone, the
+		// marker giving only what the child's server knows (its base and host keys).
 		base, rest, _ := strings.Cut(found, "\t")
 		id, hostKeys, _ := strings.Cut(rest, "\t")
+		if id != job.id {
+			log.Error("the session on @" + targetRef(job.child) + " named another sync than this one, " + strconv.Quote(id) + ": nothing copied, aborting the sync")
+			stopBeat()
+			_, _ = w.WriteString("abort\n")
+			w.Close()
+			select {
+			case <-done:
+			case <-sigs:
+				endHolder()
+				<-done
+			}
+			flush()
+			return 1
+		}
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		pushed := make(chan int, 1)
-		go func() { pushed <- runPush(ctx, job, base, id, hostKeys, rlog, color) }()
+		go func() { pushed <- runPush(ctx, job, base, hostKeys, rlog, color) }()
 		var code int
 		interrupted := false
 		select {
@@ -633,13 +645,13 @@ const staysDown = "what it stopped may stay down until the next release, sync, i
 // child's host keys as the holder sent them (hostKeys): the parent's
 // server reaches the child's with that key alone, never the operator's
 // agent.
-func runPush(ctx context.Context, job *syncJob, base, id, hostKeys string, rlog *releaseLog, color bool) int {
+func runPush(ctx context.Context, job *syncJob, base, hostKeys string, rlog *releaseLog, color bool) int {
 	p := job.parent
 	env := map[string]string{
 		remote.SyncToEnv:         job.to,
 		remote.SyncSSHPortEnv:    job.port,
 		remote.SyncToBaseEnv:     base,
-		remote.SyncIDEnv:         id,
+		remote.SyncIDEnv:         job.id,
 		remote.SyncToDirEnv:      base + "/current/.devopsy",
 		remote.SyncToProjectEnv:  job.projectName,
 		remote.SyncToTargetEnv:   job.child.Address,
@@ -690,7 +702,9 @@ func runPush(ctx context.Context, job *syncJob, base, id, hostKeys string, rlog 
 		}
 	}
 	defer heartbeat(w)()
-	code, err := remote.SSHContext(remote.WithoutInterrupt(ctx), p, nil, remote.PushScript(p, job.parentName, env), r, nil, false, rlog)
+	// The push relays the child's rows (childErr): its stream keeps their marks.
+	pushCtx := remote.WithRelay(remote.WithoutInterrupt(ctx), remote.RelayName(job.child.Address))
+	code, err := remote.SSHContext(pushCtx, p, nil, remote.PushScript(p, job.parentName, env), r, nil, false, rlog)
 	if err != nil {
 		log.Fail(err)
 		return 1
@@ -761,11 +775,11 @@ func inheritVars(ctx context.Context, job *syncJob, rlog *releaseLog, color bool
 		}
 	}
 	// With the copy, both in one session.
-	var copied []string
+	var copied, left []string
 	if copy {
 		var content string
 		var err error
-		if content, copied, err = copyContent(job.sourceRef(), read, job.from); err != nil {
+		if content, copied, left, err = copyContent(job.sourceRef(), read, job.from); err != nil {
 			return err
 		}
 		lines.WriteString(remote.ParentVarsSeparator + "\n" + content)
@@ -782,6 +796,7 @@ func inheritVars(ctx context.Context, job *syncJob, rlog *releaseLog, color bool
 	shadowed, before := remote.ParseParentVarsWritten(res.String())
 	if copy {
 		saidCopied(c, p, copied, before, log)
+		toolVarsLeft(c, p, left, log)
 	}
 	switch {
 	case len(keys) > 0 && pending:
@@ -1021,15 +1036,50 @@ func confirmSync(t, p *remote.Target, then, nothing string) error {
 // leave services stopped).
 var errOut = &quietWriter{w: os.Stderr}
 
+// childErr is errOut for what a child's server says to a sync's push on its parent's (both of a
+// session's streams, an --sync-exec's included): each row marked with the child (its address as
+// the operator named it, remote.RelayName) by a relay that errOut's own lines go through too
+// (report.Relay), so a row the child left unended is ended before the parent's next line; the
+// operator's terminal then marks the parent's and escapes both (report.Stream), so a row the
+// child wrote reads @<parent>: @<child>: and never as the parent's own. On one server, errOut
+// itself: the child's server is this one.
+var childErr = sync.OnceValue(func() io.Writer {
+	if os.Getenv(remote.SyncToEnv) == "" {
+		return errOut
+	}
+	r := report.NewRelay(rawQuiet{errOut}, remote.RelayName(os.Getenv(remote.SyncToTargetEnv)))
+	errOut.mu.Lock()
+	errOut.relay = r
+	errOut.mu.Unlock()
+	return r
+})
+
 // quietWriter never fails, and also appends to a file once the session
 // is gone (keep): what restores the parent's services then has a reader.
+// With a relay (childErr), its writes are the relaying server's own.
 type quietWriter struct {
-	w    io.Writer
-	mu   sync.Mutex
-	file *os.File
+	w     io.Writer
+	mu    sync.Mutex
+	file  *os.File
+	relay *report.Relay
 }
 
+// Unwrap is the writer q writes to: a logger on q speaks on the terminal that is (report).
+func (q *quietWriter) Unwrap() io.Writer { return q.w }
+
 func (q *quietWriter) Write(p []byte) (int, error) {
+	q.mu.Lock()
+	r := q.relay
+	q.mu.Unlock()
+	if r != nil {
+		_, _ = r.Own().Write(p)
+		return len(p), nil
+	}
+	return q.raw(p)
+}
+
+// raw is Write past the relay.
+func (q *quietWriter) raw(p []byte) (int, error) {
 	_, _ = q.w.Write(p)
 	q.mu.Lock()
 	if q.file != nil {
@@ -1038,6 +1088,11 @@ func (q *quietWriter) Write(p []byte) (int, error) {
 	q.mu.Unlock()
 	return len(p), nil
 }
+
+// rawQuiet is a quietWriter's writer past its relay, the relay's own.
+type rawQuiet struct{ q *quietWriter }
+
+func (r rawQuiet) Write(p []byte) (int, error) { return r.q.raw(p) }
 
 // keep sends what follows to $base/.devopsy-sync.log too, like the
 // holder does on the child when nobody reads the session any more: the
@@ -1958,7 +2013,7 @@ func importStream(ctx context.Context, name string, last bool) error {
 	}
 	trace(append([]string{"devopsy"}, importArgs...))
 	cmd := exec.CommandContext(ctx, self, importArgs...)
-	cmd.Stdout, cmd.Stderr = errOut, errOut
+	cmd.Stdout, cmd.Stderr = childErr(), childErr()
 	// The import watches its stdin (SyncWatchEnv, passed on by
 	// --sync-exec): a pipe kept open until the import ends or the sync is
 	// cancelled, so an import on another server stops as soon as this
@@ -2022,7 +2077,7 @@ func exportInto(ctx context.Context, cwd, projectDir, name string, env []string,
 		return err
 	}
 	cat := remote.SSHCommandContext(ctx, sshArgs...)
-	cat.Stdin, cat.Stdout, cat.Stderr = r, errOut, errOut
+	cat.Stdin, cat.Stdout, cat.Stderr = r, childErr(), childErr()
 	if err := cat.Start(); err != nil {
 		r.Close()
 		w.Close()
@@ -2226,7 +2281,7 @@ func childServices(ctx context.Context) ([]childService, string, []childService,
 	}
 	var out bytes.Buffer
 	cmd := exec.CommandContext(ctx, self, cli.SyncExecFlag, cli.SyncServicesFlag, "list")
-	cmd.Stdout, cmd.Stderr = &out, errOut
+	cmd.Stdout, cmd.Stderr = &out, childErr()
 	if err := cmd.Run(); err != nil {
 		return nil, "", nil, uids.Map{}, fmt.Errorf("listing the child's services: %w", err)
 	}
@@ -2288,7 +2343,7 @@ func childUtilImage(ctx context.Context) error {
 		return err
 	}
 	cmd := exec.CommandContext(ctx, self, cli.SyncExecFlag, remote.UtilImageFlag)
-	cmd.Stdout, cmd.Stderr = errOut, errOut
+	cmd.Stdout, cmd.Stderr = childErr(), childErr()
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("getting the child's server's %s ready: %w", remote.UtilImage, err)
 	}
@@ -2851,7 +2906,7 @@ func receiveSession(ctx context.Context, to, id string, it syncReceive) error {
 		fromSSH.Close()
 		return err
 	}
-	ssh.Stdin, ssh.Stdout, ssh.Stderr = toSSH, fromSSH, errOut
+	ssh.Stdin, ssh.Stdout, ssh.Stderr = toSSH, fromSSH, childErr()
 	serve.Stdin, serve.Stdout, serve.Stderr = toDaemon, fromDaemon, errOut
 	startErr := ssh.Start()
 	if startErr == nil {
@@ -2972,6 +3027,8 @@ func runSyncExec(args []string, color bool) int {
 	}
 	if to := os.Getenv(remote.SyncToEnv); to != "" {
 		remote.Verbose = cli.VerboseLevel(os.Getenv(cli.VerboseEnv)) > 0
+		// Its streams, the child's server's words, are its callers' to mark (childErr): ssh
+		// becomes this process, so a cancel's signal reaches it.
 		sshArgs := childSSHArgs(to, syncRequest{Exec: args}, "ClearAllForwardings=yes")
 		cmd := remote.SSHCommand(sshArgs...)
 		err := syscall.Exec(cmd.Path, cmd.Args, os.Environ())
@@ -3379,7 +3436,7 @@ func wipeChild(ctx context.Context) error {
 		self = "devopsy"
 	}
 	cmd := exec.CommandContext(ctx, self, cli.SyncExecFlag, cli.SyncServicesFlag, "wipe")
-	cmd.Stdout, cmd.Stderr = errOut, errOut
+	cmd.Stdout, cmd.Stderr = childErr(), childErr()
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("wiping the child: %w: it holds a partial copy now", err)
 	}

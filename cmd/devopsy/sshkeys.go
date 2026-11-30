@@ -88,11 +88,11 @@ func (o keyEditor) list() ([]remote.AuthorizedKey, int, error) {
 	return remote.ParseAuthorizedKeys(buf.String()), 0, nil
 }
 
-// add authorizes k, restricted (RestrictedKeyOptions) or as it is, and says so: the command's
-// exit.
+// add authorizes k, restricted (remote.RestrictedOptions, its file's options kept) or as it is,
+// and says so: the command's exit.
 func (o keyEditor) add(k remote.AuthorizedKey, restricted bool) int {
 	if restricted {
-		k.Options = remote.RestrictedKeyOptions
+		k.Options = remote.RestrictedOptions(k.Options)
 	}
 	fp, err := k.Fingerprint()
 	if err != nil {
@@ -114,12 +114,12 @@ func (o keyEditor) add(k remote.AuthorizedKey, restricted bool) int {
 		what += " (" + k.Comment + ")"
 	}
 	if o.user != "" {
-		what += " for " + o.user + " on " + o.t.Host + " in " + strings.TrimSpace(buf.String())
+		what += " for " + o.user + " on " + o.t.Host + " in " + oneLine(buf.String())
 	} else {
-		what += " for " + o.t.Host + " in " + strings.TrimSpace(buf.String())
+		what += " for " + o.t.Host + " in " + oneLine(buf.String())
 	}
 	if restricted {
-		report.Info(what, "restricted: commands only, no shell, no pty, no forwarding")
+		report.Info(what, "restricted: no pty and no forwarding, its file's own options kept, any command they allow still running as the user it logs in as")
 	} else {
 		report.Info(what)
 	}
@@ -300,7 +300,7 @@ func runSSHKeys(t *remote.Target, args []string, color bool) int {
 		if k.Comment != "" {
 			what += " (" + k.Comment + ")"
 		}
-		say(what + " from " + whose + "'s keys" + on + " (" + strings.TrimSpace(buf.String()) + ")")
+		say(what + " from " + whose + "'s keys" + on + " (" + oneLine(buf.String()) + ")")
 		return 0
 
 	}
@@ -401,7 +401,7 @@ func runSSHKeysGenerate(t *remote.Target, args []string, color bool) int {
 	fp, _ := k.Fingerprint()
 	if t == nil {
 		report.Say(report.InfoLevel, "made "+fp+" ("+name+"): private key "+out+", public key "+out+".pub", nil,
-			report.Hint("authorize it on a server, --restricted for CI (commands only, no shell):", "devopsy @<target> --ssh-keys add "+out+".pub --restricted"),
+			report.Hint("authorize it on a server, --restricted for CI (no pty, no forwarding):", "devopsy @<target> --ssh-keys add "+out+".pub --restricted"),
 			report.Hint("then store the private key in CI as a protected file variable and use it in the job:", "devopsy --ssh-option IdentityFile=\"$DEVOPSY_SSH_KEY\" @<target> --release"))
 		return 0
 	}

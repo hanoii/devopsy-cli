@@ -55,8 +55,7 @@ const (
 var serverTools = []serverTool{
 	{name: "tar", without: "no release can be uploaded", required: true},
 	{name: "flock", without: "nothing that changes an environment runs", required: true},
-	{name: "setsid", without: "the run step runs plainly, and a fetch's live progress shows only before it"},
-	{name: "script", without: "builds and pulls show no live progress"},
+	{name: "setsid", without: "a release snapshot's archive is not detached from the release's script"},
 	{name: "mkfifo", without: "no sync runs"},
 	{name: "tail", without: "only the traps protect a release after its switch (a tail that answers --version)"},
 	{name: "sudo", without: "no project user can be added, nor reach Docker through the door", door: true},
@@ -2260,8 +2259,19 @@ func instanceOf(rest string) (instance, env string) {
 	return "", rest
 }
 
-// oneLine is text, an error's lines joined (errors.Join), on one line.
-func oneLine(text string) string { return strings.ReplaceAll(strings.TrimSpace(text), "\n", "; ") }
+// oneLine is text, another machine's words or an error's lines (errors.Join), on one line within
+// this devopsy's own message, its rows joined with "; " whatever ends them (a newline, a carriage
+// return): a row of its own would read as a line of this devopsy's. What is left is escaped
+// where it is said (report.Copyable).
+func oneLine(text string) string {
+	var rows []string
+	for _, row := range strings.FieldsFunc(text, func(r rune) bool { return r == '\n' || r == '\r' }) {
+		if row = strings.TrimSpace(row); row != "" {
+			rows = append(rows, row)
+		}
+	}
+	return strings.Join(rows, "; ")
+}
 
 // clockOffset says d, the server's clock less the local one, as
 // --server-info shows it: about 0.8 s behind local.

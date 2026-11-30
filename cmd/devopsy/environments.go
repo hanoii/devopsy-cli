@@ -73,9 +73,11 @@ func listEnvironments(project *remote.Project, servers []string, color bool) int
 			report.Info(fmt.Sprintf("no environments of %s on %s", project.Name, server))
 			continue
 		}
+		var list strings.Builder
 		for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
-			fmt.Printf("%s:%s\n", server, line)
+			list.WriteString(server + ":" + line + "\n")
 		}
+		printServers(t, list.String())
 	}
 	return code
 }

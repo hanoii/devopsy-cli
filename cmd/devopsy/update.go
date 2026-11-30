@@ -20,6 +20,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/setup"
 	"github.com/hanoii/devopsy-cli/internal/update"
+	"github.com/hanoii/devopsy-cli/internal/vocab"
 )
 
 // runUpgrade handles `devopsy --upgrade [tag]`.
@@ -127,7 +128,38 @@ func runMatchServerVersion(t *remote.Target, args []string, color bool) int {
 		report.Info("devopsy " + version + " is the server's already")
 		return 0
 	}
+	if f := belowFloor(t, v); f != nil {
+		return failErr(f)
+	}
+	if says := downgradeSays(version, v); says != "" {
+		report.Warn(says)
+	}
 	return runUpgrade([]string{"v" + v}, color)
+}
+
+// belowFloor refuses a match to v, the server's release, below matchFloor, nil for none.
+func belowFloor(t *remote.Target, v string) *report.Failure {
+	if !update.Newer(matchFloor, v) {
+		return nil
+	}
+	return &report.Failure{Msg: "the server's devopsy " + v + " is older than " + matchFloor + ", the oldest release this devopsy goes back to: nothing downloaded",
+		Remedies: []report.Remedy{report.Fix("upgrade the server's devopsy:", remote.UpgradeHint(t))}}
+}
+
+// matchFloor is the oldest release --match-server-version goes back to, whatever the server
+// answers: one from before a fix on the operator's side (a sync's marker taken at the child's
+// word, fixed in 0.83.0) would run against the server that chose it. A security fix on the
+// operator's side raises it (AGENTS.md, Releasing devopsy).
+const matchFloor = "0.83.0"
+
+// downgradeSays is the warning of a match to a server's older release, v, local this devopsy's,
+// "" for none: the server's word chooses the release, and an older one may lack a fix of this
+// one's.
+func downgradeSays(local, v string) string {
+	if !update.Newer(local, v) {
+		return ""
+	}
+	return "the server's devopsy " + v + " is older than " + vocab.Operator.Poss + " " + local + ": going back to it, which may lack fixes " + local + " has"
 }
 
 // serverRelease is the release a server's devopsy --version names on its first line

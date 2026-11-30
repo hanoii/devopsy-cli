@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/compose-spec/compose-go/v2/dotenv"
+	"github.com/hanoii/devopsy-cli/internal/remote"
+	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
 // A child on another server gets its parent's server's instance and
@@ -15,6 +17,8 @@ import (
 // written by a sync from its source, a secret new in it named; refreshed
 // by a release that does not sync and a reload, from the address it
 // names (a sync --from included), never from what parent: resolves to.
+// A variable a tool reads from its own environment (remote.ToolVar) is
+// left out, and said: the child would run what the parent's names.
 func TestParentEnvAcrossServers(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
@@ -26,13 +30,14 @@ func TestParentEnvAcrossServers(t *testing.T) {
 	}
 	// Both fake servers share one release root: the project's .env is
 	// the parent's server's here.
-	write(t, filepath.Join(s.root, "shop", ".env"), "PROJ=one\nDB_PASSWORD=pw\n", 0o600)
+	write(t, filepath.Join(s.root, "shop", ".env"), "PROJ=one\nDOCKER_CONFIG=/srv/data/cfg\nDB_PASSWORD=pw\nLD_PRELOAD=/srv/x.so\n", 0o600)
 	agent := []string{"DEVOPSY_SERVER_PROD=devopsy@one", "SSH_AUTH_SOCK=/tmp/agent.sock"}
 	copied := filepath.Join(s.root, "shop", "dev", "shared", "parent.env")
 
 	out, code := s.run(agent, "@devopsy@two:dev", "--release")
 	if code != 0 || !strings.Contains(out, "copied 2 variables of @devopsy@one:prod's instance and project .env into @devopsy@two:dev's shared/parent.env") ||
-		!strings.Contains(out, "warning: @devopsy@two:dev's shared/parent.env now holds DB_PASSWORD (in secrets:), copied from @devopsy@one:prod's server") {
+		!strings.Contains(out, "warning: @devopsy@two:dev's shared/parent.env now holds DB_PASSWORD (in secrets:), copied from @devopsy@one:prod's server") ||
+		!strings.Contains(out, "DOCKER_CONFIG and LD_PRELOAD") {
 		t.Fatalf("first release (%d):\n%s", code, out)
 	}
 	// As written: the child reads them as it would those files.
@@ -311,7 +316,7 @@ func TestParentEnvFromResolvedAnew(t *testing.T) {
 // several lines whole, whatever it holds; references never resolved.
 func TestCopyText(t *testing.T) {
 	t.Parallel()
-	text, keys, err := copyText(map[string]string{
+	text, keys, _, err := copyText(map[string]string{
 		"instance": "# the instance's\nREGION=eu\nDSN=mysql://app:${DB_PASSWORD}@db/${REGION}\n",
 		"project":  "export REGION=us\nCERT=\"-----BEGIN\nREGION=inside\n-----END\"\nNOTE: a 'quoted' word\n\nSINGLE='it\\'s\nsplit'\n",
 		"parent":   "# devopsy: copied from vm1:prod's instance and project .env\nREGION=asia\nFROM_PROD=yes\n",
@@ -326,7 +331,7 @@ func TestCopyText(t *testing.T) {
 	if strings.Join(keys, " ") != "CERT DSN FROM_PROD NOTE REGION SINGLE" {
 		t.Errorf("keys: %v", keys)
 	}
-	if _, _, err := copyText(map[string]string{"project": "BROKEN=\"never closed\n"}); err == nil {
+	if _, _, _, err := copyText(map[string]string{"project": "BROKEN=\"never closed\n"}); err == nil {
 		t.Error("a copy that does not parse passed")
 	}
 }
@@ -363,7 +368,7 @@ func TestCopyTextReadsAsTheFiles(t *testing.T) {
 		{"a key defined twice in one file", "", "A=1\nB=${A}\nA=2\n"},
 		{"a reference to a key the instance's .env shadows", "A=2\n", "A=1\nC=${A}\n"},
 	} {
-		text, _, err := copyText(map[string]string{"instance": c.instance, "project": c.project})
+		text, _, _, err := copyText(map[string]string{"instance": c.instance, "project": c.project})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -372,5 +377,18 @@ func TestCopyTextReadsAsTheFiles(t *testing.T) {
 		if !maps.Equal(got, want) {
 			t.Errorf("%s: the copy reads as %v, the files as %v:\n%s", c.name, got, want, text)
 		}
+	}
+}
+
+// The warning of the names a copy left out names the environments as typed (targetRef), as
+// saidCopied does of the same copy.
+func TestToolVarsLeftNamesTheChildAsTyped(t *testing.T) {
+	t.Parallel()
+	c := &remote.Target{Name: "dev", Typed: "dev", Address: "devopsy@vm2:dev", Host: "devopsy@vm2"}
+	src := &remote.Target{Name: "prod", Address: "devopsy@vm1:prod", Host: "devopsy@vm1"}
+	var out strings.Builder
+	toolVarsLeft(c, src, []string{"DOCKER_HOST"}, report.New(&out, false, 0))
+	if !strings.Contains(out.String(), "not copied into @dev\n") || strings.Contains(out.String(), "@devopsy@vm2:dev") {
+		t.Errorf("the child typed @dev, named otherwise:\n%s", out.String())
 	}
 }

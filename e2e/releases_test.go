@@ -105,9 +105,9 @@ devopsy @server:prod --release`); code != 0 {
 	}
 }
 
-// A release from a terminal: the server's lines colored, and a build's
-// live progress drawn through the pipe (with_tty), though activations
-// are never -t.
+// A release from a terminal: the server's lines colored and marked, and a
+// build's progress plain, no cursor move reaching the terminal: steps run
+// with no terminal on the server, and the operator's writer only appends.
 func TestTerminalRelease(t *testing.T) {
 	dir := project(t, "tty", map[string]string{
 		".devopsy/config.yaml":     "project: tty\nenvironments:\n  prod:\n    release: deploy\n    rollback: deploy\n",
@@ -125,9 +125,14 @@ func TestTerminalRelease(t *testing.T) {
 	if !strings.Contains(out, "\x1b[") {
 		t.Errorf("no colors:\n%s", out)
 	}
-	// BuildKit's, as devopsy-server installs it, redrawn (cursor up).
-	if strings.Contains(out, "classic builder") || !strings.Contains(out, "\x1b[1A") {
-		t.Errorf("no live build progress:\n%s", out)
+	// BuildKit's, as devopsy-server installs it, line by line.
+	if strings.Contains(out, "classic builder") || strings.Contains(out, "\x1b[1A") || !strings.Contains(out, "RUN echo built") {
+		t.Errorf("no plain build progress, or a cursor move:\n%s", out)
+	}
+	for _, row := range strings.Split(out, "\n") {
+		if strings.Contains(row, "RUN echo built") && !strings.Contains(row, "@server:") {
+			t.Errorf("a build's row with no mark: %q", row)
+		}
 	}
 	if log, _ := op(t, dir, "devopsy @server:prod --log"); strings.Contains(log, "\x1b[") {
 		t.Errorf("terminal codes in --log:\n%s", log)

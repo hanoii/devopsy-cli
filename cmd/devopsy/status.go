@@ -109,7 +109,7 @@ func runRemoteStatus(t *remote.Target, args []string, color bool) int {
 		err = json.Unmarshal([]byte(rest), &facts)
 	}
 	if !ok || err != nil {
-		return fail("the server's devopsy answered what this one cannot read: " + strings.TrimSpace(out.String()))
+		return fail("the server's devopsy answered what this one cannot read: " + oneLine(out.String()))
 	}
 	r := statusReport{Target: targetRef(t), Server: t.Host + ":" + t.Path}
 	h := parseStatus(header)
