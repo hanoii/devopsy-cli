@@ -761,11 +761,11 @@ none run on a first release.
 The release links the server's shared/ (.env, mnt/...) and writes
 devopsy-target.env from the target's env in config.yaml, plus
 DEVOPSY_RELEASE_COMMIT, the commit released, for image tags. It lands in
-<project>[/<instance>]/<environment> under the server's release root (its
-user-level config's releases: root, else the deploy user's home). It keeps the target's or project's releases: keep,
-else the server's, at most the server's max_keep (all default 5),
-counting only releases that went live: failed ones newer than the oldest
-kept stay, with their logs.
+<project>[/<instance>]/<environment> under the server's release root
+(its user-level config's releases: root, else the deploy user's home).
+It keeps the target's or project's releases: keep, else the server's, at
+most the server's max_keep (all default 5), counting only releases that
+went live: failed ones newer than the oldest kept stay, with their logs.
 
 Before anything runs, every variable the compose files use or the target's
 env sets that is named like a secret (PASSWORD, TOKEN, KEY...) must be in
@@ -864,28 +864,30 @@ once compose's required variables are set.
        devopsy @<target> --releases remove <id|failed>... [--yes]
 
 Lists the releases on the target, newest first: id, who made it, mode,
-branch and commit (+dirty when made with uncommitted changes), FAILED for
-releases that never went live or whose run step failed, ROLLED BACK for
-one a rollback left (never kept nor rolled back to again), IN PROGRESS
-for one being released now, INCOMPLETE for one cut off before it went
-live, SYNCING for the current one while a sync into it runs, and CUT for
-the current one cut off past its switch, its run step perhaps never run
-(--status says what finishes it). * marks the current one. Under each, the images it runs: what a rollback to it
-restores, and what removing it may free. Then the images the project's
-removals left, because a container (even a stopped one) uses them: each
-pruning on the server retries them. --borders draws the list in a box,
---no-borders without one, whatever borders: in the user config says.
+branch and commit (+dirty when made with uncommitted changes), FAILED
+for releases that never went live or whose run step failed, ROLLED BACK
+for one a rollback left (never kept nor rolled back to again), IN
+PROGRESS for one being released now, INCOMPLETE for one cut off before
+it went live, SYNCING for the current one while a sync into it runs, and
+CUT for the current one cut off past its switch, its run step perhaps
+never run (--status says what finishes it). * marks the current one.
+Under each, the images it runs: what a rollback to it restores, and what
+removing it may free. Then the images the project's removals left,
+because a container (even a stopped one) uses them: each pruning on the
+server retries them. --borders draws the list in a box, --no-borders
+without one, whatever borders: in the user config says.
 
 remove takes releases away, each with its images, as pruning does: its
 tags, and the images no other release on the server still tags (any
 environment or project), then docker image prune -f. An id can be its
 start, when only one release starts so; failed is every failed, rolled
 back or incomplete release (one newer than the current release only by
-its id: it may be about to go live), and can go with ids. The current release is refused, and so
-is an id that names none or several: nothing is removed then. Rollbacks
-cannot go back to a removed release; data in shared/ is never touched.
-Asks first at a terminal; --yes for scripts and CI. It waits for the
-release lock, and up to 10 minutes for releases using the server's images.
+its id: it may be about to go live), and can go with ids. The current
+release is refused, and so is an id that names none or several: nothing
+is removed then. Rollbacks cannot go back to a removed release; data in
+shared/ is never touched. Asks first at a terminal; --yes for scripts
+and CI. It waits for the release lock, and up to 10 minutes for releases
+using the server's images.
 `,
 	"--snapshot": `Usage: devopsy @<target> --snapshot
 
@@ -1030,14 +1032,15 @@ Removes the environment from the server, under the release lock, in its
 current release: the environment's destroy step if it has one (destroy:
 in config.yaml, optional: one devopsy command, while everything runs),
 then docker compose down with volumes and the images built without an
-image: name, then shared/mnt emptied as root in devopsy.internal/util; then each
-release's images, as pruning removes them, then its directory (releases, shared/ with its data
-and .env). A failure before the removal removes nothing. Asks for the
-target's name, unless --yes (CI, like when a pull request
-closes: devopsy @pr-123 --destroy --yes). The project's and the instance's
-.env stay: other environments share them. When none is left in their
-directory, --purge removes them with it; at a terminal devopsy asks, and
-otherwise warns how. --purge works after the environment is gone too.
+image: name, then shared/mnt emptied as root in devopsy.internal/util;
+then each release's images, as pruning removes them, then its directory
+(releases, shared/ with its data and .env). A failure before the removal
+removes nothing. Asks for the target's name, unless --yes (CI, like when
+a pull request closes: devopsy @pr-123 --destroy --yes). The project's
+and the instance's .env stay: other environments share them. When none
+is left in their directory, --purge removes them with it; at a terminal
+devopsy asks, and otherwise warns how. --purge works after the
+environment is gone too.
 
 Without a target, --destroy does the same in place, with the destroy
 step under defaults:, asking for the project's name unless --yes:
@@ -1316,9 +1319,9 @@ until they are recreated, as by the next release; how to recreate them
 without one depends on the project.
 
 Examples:
-  devopsy @prod --vars set REGISTRY_USER REGISTRY_PASSWORD   # copy from local .env
+  devopsy @prod --vars set REGISTRY_USER REGISTRY_PASSWORD  # from .env
   printf '%s' "$TOKEN" | devopsy @prod --vars set CF_DNS_API_TOKEN
-  devopsy @prod --vars set --show LOG_LEVEL                  # visible prompt
+  devopsy @prod --vars set --show LOG_LEVEL                 # visible prompt
   devopsy @vm1-traefik --vars
   devopsy @b/prod --vars-instance set SITE_ID                # the instance's
   devopsy @vm1 --vars-project set SHARED_KEY                 # the project's
@@ -1427,13 +1430,14 @@ root. Any target on the server does too; the keys are the server's.
                             devopsy for. Its last key may go: that is how
                             its logins stop.
 
---ssh-keys-generate, without a target, makes a local ed25519 pair with ssh-keygen,
-~/.ssh/<name> and .pub (default devopsy-ci; --out another file), the
-comment the name. Nothing is sent anywhere: add the .pub to each server.
-With a server it then adds the .pub there, as --ssh-keys add does, with
---for and --restricted as add takes them; with --for the name defaults
-to the project user's (devopsy-<project>). A pair whose add fails is
-removed. The private key never leaves the machine it was made on.
+--ssh-keys-generate, without a target, makes a local ed25519 pair with
+ssh-keygen, ~/.ssh/<name> and .pub (default devopsy-ci; --out another
+file), the comment the name. Nothing is sent anywhere: add the .pub to
+each server. With a server it then adds the .pub there, as --ssh-keys
+add does, with --for and --restricted as add takes them; with --for the
+name defaults to the project user's (devopsy-<project>). A pair whose
+add fails is removed. The private key never leaves the machine it was
+made on.
 
 For CI: generate one, add the .pub with --restricted, store the private key as
 a protected file variable, and in the job run devopsy --ssh-option

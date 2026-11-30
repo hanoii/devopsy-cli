@@ -137,12 +137,21 @@ func TestHelpAsked(t *testing.T) {
 }
 
 // Every flag of Flags has help, whose Usage lines are its usage in a usage error: but -v and
-// --help, which main takes before any flag's help (devopsy -v --help is devopsy's help).
+// --help, which main takes before any flag's help (devopsy -v --help is devopsy's help). Each
+// help's lines but its synopsis fit 80 columns, as the bare help's do (TestUsage).
 func TestEveryFlagHasHelp(t *testing.T) {
 	t.Parallel()
 	for _, f := range flagsWhere(func(Scope) bool { return true }) {
 		if _, ok := RemoteCommandHelp[f.Name]; !ok && f.Name != "-v" && f.Name != "--help" {
 			t.Errorf("%s has no help", f.Name)
+		}
+	}
+	for name, help := range RemoteCommandHelp {
+		for _, l := range strings.Split(help, "\n") {
+			// A synopsis is one line, as a usage error says it.
+			if len(l) > 80 && !strings.HasPrefix(l, "Usage: ") && !strings.HasPrefix(l, "       devopsy ") {
+				t.Errorf("%s's help, over 80 columns: %q", name, l)
+			}
 		}
 	}
 }
