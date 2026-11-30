@@ -1238,8 +1238,34 @@ func TestProjectNameClash(t *testing.T) {
 		"shop": false, "shopadmin": false, "admin-shop": false, "blog": true, "shop-admin": true, "traefik-x": true, "blog-admin": false, "blog-admin-eu": true, "devopsy": true, "devopsy-util": true,
 		"projects": true, "door": true,
 	} {
-		if why := projectNameClash(project, others); (why != "") != clash {
-			t.Errorf("%s: %q", project, why)
+		if f := projectNameClash(project, others, "/srv"); (f != nil) != clash {
+			t.Errorf("%s: %+v", project, f)
+		}
+	}
+	// Each refusal says which rule, and its fix is that rule's: a reserved name is renamed, a
+	// clash names the other project, with an example of the name both have, and the leftover
+	// of a project gone only beside a clash.
+	for project, want := range map[string][]string{
+		"door":       {"door is one of devopsy's own names: its user, devopsy-door, would be one of devopsy's groups", "give the project another name"},
+		"devopsy-x":  {"devopsy-x is under devopsy's own names", "give the project another name"},
+		"shop-admin": {"shop-admin would share compose names with shop: shop-admin-prod would also be shop's environment admin-prod", "a name that does not start with shop-", "if shop is gone from this server, its directory in /srv still holds its name"},
+		"blog":       {"blog would share compose names with blog-admin: blog-admin-prod would also be blog's environment admin-prod", "a name that no other project's starts with followed by a dash"},
+	} {
+		f := projectNameClash(project, others, "/srv")
+		if f == nil {
+			t.Fatalf("%s let through", project)
+		}
+		text := f.Msg
+		for _, r := range f.Remedies {
+			text += "\n" + r.Text
+		}
+		for _, w := range want {
+			if !strings.Contains(text, w) {
+				t.Errorf("%s: no %q in:\n%s", project, w, text)
+			}
+		}
+		if (project == "door" || project == "devopsy-x") && strings.Contains(text, "gone") {
+			t.Errorf("%s: a leftover's fix for a reserved name:\n%s", project, text)
 		}
 	}
 }

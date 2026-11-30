@@ -251,26 +251,39 @@ func destroysPending() map[string]string {
 	return out
 }
 
-// projectNameClash is why project may not be added beside the others: compose names are
-// flat, so project a's environment b-c and project a-b's environment c are one name, and
-// whichever came first would hold the other's networks, volumes and containers.
-func projectNameClash(project string, others []string) string {
+// projectNameClash is the refusal of project beside the others (root the release root), with
+// its rule's fix, nil when it may be added: a name of devopsy's own, or compose names shared
+// (they are flat, so project a's environment b-c and project a-b's environment c are one
+// name, and whichever came first would hold the other's networks, volumes and containers).
+func projectNameClash(project string, others []string, root string) *report.Failure {
+	rename := report.Fix("give the project another name (project: in its .devopsy/config.yaml)")
 	// devopsy's own names are under it: the util image's old names (devopsy-util),
 	// the project users, their group, the builders.
 	if project == "devopsy" || door.Extends(project, "devopsy") {
-		return project + " is under devopsy's own names"
+		return &report.Failure{Msg: project + " is under devopsy's own names: no project user made", Remedies: []report.Remedy{rename}}
 	}
 	// useradd gives a user a group of its own name, which would be one of devopsy's: the
 	// project users' (sshd's Match, the firewall) or the door's (what the door runs under).
 	if u := door.UserOf(project); u == remote.DoorGroup || u == remote.DoorRunGroup {
-		return "its user, " + u + ", would bear the name of a group of devopsy's"
+		return &report.Failure{Msg: project + " is one of devopsy's own names: its user, " + u + ", would be one of devopsy's groups: no project user made", Remedies: []report.Remedy{rename}}
 	}
 	for _, o := range others {
-		if why := namesClash(project, o); why != "" {
-			return why
+		if namesClash(project, o) == "" {
+			continue
 		}
+		// The longer name is the shorter's followed by a dash and more: its environment prod is
+		// one of the shorter's.
+		long, short := project, o
+		fix := report.Fix("give the project a name that does not start with " + o + "- (project: in its .devopsy/config.yaml)")
+		if door.Extends(o, project) {
+			long, short = o, project
+			fix = report.Fix("give the project a name that no other project's starts with followed by a dash (project: in its .devopsy/config.yaml)")
+		}
+		env := strings.TrimPrefix(long, short+"-") + "-prod"
+		return &report.Failure{Msg: project + " would share compose names with " + o + ": " + long + "-prod would also be " + short + "'s environment " + env + ": no project user made",
+			Remedies: []report.Remedy{fix, report.Fix("if " + o + " is gone from this server, its directory in " + root + " still holds its name: its last environment's --destroy --purge removes it")}}
 	}
-	return ""
+	return nil
 }
 
 // namesClash is why projects a and b share compose names, "" when they do not: one's name is
@@ -409,9 +422,8 @@ func addProjectUser(d *remote.Door, project, who, entry, ref string) int {
 		report.Fail(fmt.Errorf("%w: no project user made", err))
 		return 1
 	}
-	if why := projectNameClash(project, projects); why != "" {
-		report.Fail(errors.New("a project "+project+" here would share compose names: "+why),
-			report.Fix("a project gone from the release root ("+r.Root+") holds its name while its directory stays, its .env kept by --destroy: removed with its last environment's --destroy --purge"))
+	if f := projectNameClash(project, projects, r.Root); f != nil {
+		report.Fail(f)
 		return 1
 	}
 	// What runs under the project's names stays out of the door's reach (foreignUnder), so a
