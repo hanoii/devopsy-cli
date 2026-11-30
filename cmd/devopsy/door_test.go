@@ -2534,11 +2534,11 @@ func TestDoorWithNoSettingsSaysWhy(t *testing.T) {
 	t.Parallel()
 	var said bytes.Buffer
 	l := report.New(&said, false, 0)
-	if code := refuseSettings(l, "devopsy-shop", fmt.Errorf("%w: no door: in its config", remote.ErrNotADoorUser)); code != doorNotHere || said.String() != "devopsy: error: refused: devopsy-shop is not a project user here\n" {
+	if code := refuseSettings(l, "devopsy-shop", doorAskRefused, fmt.Errorf("%w: no door: in its config", remote.ErrNotADoorUser)); code != doorNotHere || said.String() != "devopsy: error: refused: devopsy-shop is not a project user here\n" {
 		t.Errorf("a user missing: exit %d, said:\n%s", code, said.String())
 	}
 	said.Reset()
-	if code := refuseSettings(l, "devopsy-shop", errors.New("/home/devopsy/.config/devopsy/config.yaml: door: labels: devopsy.x overlaps devopsy.")); code != 2 ||
+	if code := refuseSettings(l, "devopsy-shop", doorAskRefused, errors.New("/home/devopsy/.config/devopsy/config.yaml: door: labels: devopsy.x overlaps devopsy.")); code != doorAskRefused ||
 		said.String() != "devopsy: error: "+report.DoorConfigUnread.Msg()+"\ndevopsy: | "+report.DoorConfigUnread.ForAdmin()+"\n" {
 		t.Errorf("a config that does not read: exit %d, said:\n%s", code, said.String())
 	}

@@ -98,10 +98,16 @@ func TestDoorPrefixesRead(t *testing.T) {
 	t.Parallel()
 	decode := func(conf string) (*Door, error) {
 		var n yaml.Node
+		if !strings.Contains(conf, "space:") {
+			conf = "space: /space\n" + conf
+		}
 		if err := yaml.Unmarshal([]byte(conf), &n); err != nil {
 			t.Fatal(err)
 		}
 		return decodeDoor(*n.Content[0])
+	}
+	if _, err := decode("space: ''\nvets: []\n"); err == nil || !strings.Contains(err.Error(), "no space") {
+		t.Errorf("a door with no space: %v", err)
 	}
 	d, err := decode("labels: [org.opencontainers., maintainer]\nvets:\n  - {prefix: traefik., command: /bin/true}\n")
 	if err != nil || !slices.Equal(d.Labels, []string{"org.opencontainers.", "maintainer"}) {
@@ -118,6 +124,8 @@ func TestDoorPrefixesRead(t *testing.T) {
 		"vets:\n  - {command: /bin/true}\n":             "vets: a vet with no prefix",
 		"vets:\n  - {prefix: traefik., command: /a}\n  - {prefix: Traefik.http., command: /b}\n": "vets: traefik. overlaps the vet prefix Traefik.http.",
 		"vets:\n  - {prefix: devopsy.x., command: /a}\n":                                         "vets: devopsy.x. overlaps devopsy.",
+		"vets:\n  - {prefix: a., command: /a}\n  - {prefix: '', command: /b}\n":                  "vets: a vet with no prefix",
+		"vets:\n  - {prefix: a.}\n":                                                              "vets: the vet of a. has no command",
 		"vets:\n  - {prefix: org., command: /a}\n":                                               "vets: org. overlaps org.opencontainers., image metadata",
 		"vets:\n  - {prefix: maintainer, command: /a}\n":                                         "vets: maintainer overlaps maintainer, image metadata",
 		"labels: org.opencontainers.\n":                                                          "cannot unmarshal",

@@ -81,6 +81,11 @@ func decodeDoor(node yaml.Node) (*Door, error) {
 			return nil, fmt.Errorf("unknown key %q (space, vets, labels, users)", k)
 		}
 	}
+	// The space is where the door keeps everything of its users': a door without one answers
+	// no request, so its config does not read.
+	if keys.Space == "" {
+		return nil, errors.New("no space: the project users' directory, which --project-users setup writes")
+	}
 	if err := checkDoorPrefixes(keys.Vets, keys.Labels); err != nil {
 		return nil, err
 	}
@@ -105,15 +110,26 @@ func decodeDoor(node yaml.Node) (*Door, error) {
 func checkDoorPrefixes(vets []DoorVet, labels []string) error {
 	overlaps := func(a, b string) bool { return door.UnderPrefix(a, b) || door.UnderPrefix(b, a) }
 	own := []string{"devopsy.", "com.docker.compose."}
+	// Each one's own first, so an empty one is said as empty, never as overlapping.
+	for _, v := range vets {
+		if v.Prefix == "" {
+			return errors.New("vets: a vet with no prefix, which would judge every label")
+		}
+		if v.Command == "" {
+			return fmt.Errorf("vets: the vet of %s has no command", v.Prefix)
+		}
+	}
+	for _, l := range labels {
+		if l == "" {
+			return errors.New("labels: an empty prefix, which would let every label through")
+		}
+	}
 	for i, v := range vets {
 		// An image's metadata passes on an image, where a vet's prefix is refused.
 		for _, m := range door.Metadata() {
-			if v.Prefix != "" && overlaps(v.Prefix, m) {
+			if overlaps(v.Prefix, m) {
 				return fmt.Errorf("vets: %s overlaps %s, image metadata the door lets through", v.Prefix, m)
 			}
-		}
-		if v.Prefix == "" {
-			return errors.New("vets: a vet with no prefix, which would judge every label")
 		}
 		for _, w := range vets[i+1:] {
 			if overlaps(v.Prefix, w.Prefix) {
@@ -127,9 +143,6 @@ func checkDoorPrefixes(vets []DoorVet, labels []string) error {
 		}
 	}
 	for _, l := range labels {
-		if l == "" {
-			return errors.New("labels: an empty prefix, which would let every label through")
-		}
 		for _, v := range vets {
 			if overlaps(l, v.Prefix) {
 				return fmt.Errorf("labels: %s overlaps the vet prefix %s", l, v.Prefix)

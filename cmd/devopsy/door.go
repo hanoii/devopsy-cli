@@ -70,22 +70,29 @@ func doorGroupHeld() error {
 	return nil
 }
 
+// sayDoorUnread says, to the deploy user, that the door's settings do not read (err, ServerDoor's),
+// by the code a project user is refused with (report.DoorConfigUnread), the error its detail.
+func sayDoorUnread(l *report.Logger, lv report.Level, err error) {
+	l.SayCode(lv, report.DoorConfigUnread, []string{err.Error()})
+}
+
 // doorNotHere is the door's exit when it has nothing to say of this user: 1, as sudo's own when
 // it has no rule for a user, which an ask takes for a server with no door (doorRefusedIt).
 const doorNotHere = 1
 
-// refuseSettings says, through l, why the door has no settings for who (err, DoorSettingsOf's):
-// a user its door does not have is not the door saying no, doorNotHere, which a question whose
-// failure has a plain way on takes as such (doorRefusedIt); a config that does not read is the
-// admin's, said by its code (report.DoorConfigUnread) and nothing of the config, its path and
-// its words the deploy user's, who reads them in its own --project-users or --server-info.
-func refuseSettings(l *report.Logger, who string, err error) int {
+// refuseSettings says, through l, why the door has no settings for who (err, from reading them
+// before any request: DoorSettingsOf, doorPolicy, the release settings): a user its door does not
+// have is not the door saying no, doorNotHere, which a question whose failure has a plain way
+// on takes as such (doorRefusedIt); any other is the admin's, said by its code
+// (report.DoorConfigUnread) and nothing of the config, its path and its words the deploy
+// user's, who reads them in its own --project-users or --server-info (sayDoorUnread).
+func refuseSettings(l *report.Logger, who string, code int, err error) int {
 	if errors.Is(err, remote.ErrNotADoorUser) {
 		l.Error(fmt.Sprintf("refused: %s is not a project user here", who))
 		return doorNotHere
 	}
 	l.SayForAdmin(report.ErrorLevel, report.DoorConfigUnread)
-	return 2
+	return code
 }
 
 // doorForNow is a judge's exit for a refusal of the moment, which the same request may pass
@@ -1048,11 +1055,11 @@ func runDoor(args []string) int {
 	}
 	settings, err := remote.DoorSettingsOf(doorWho)
 	if err != nil {
-		return refuseSettings(report.Default(), doorWho, err)
+		return refuseSettings(report.Default(), doorWho, refusal, err)
 	}
 	policy, err := doorPolicy(doorWho, settings)
 	if err != nil {
-		return doorRefused(refusal, err)
+		return refuseSettings(report.Default(), doorWho, refusal, err)
 	}
 	if err := doorGroupHeld(); err != nil {
 		return doorRefused(refusal, err)
@@ -1068,7 +1075,7 @@ func runDoor(args []string) int {
 	keysAt, _ := os.Stat(remote.DoorKeysFile(doorWho))
 	releases, err := remote.ReleaseSettings()
 	if err != nil {
-		return doorRefused(refusal, err)
+		return refuseSettings(report.Default(), doorWho, refusal, err)
 	}
 	claims, err := projectClaims(claimsStore(releases.Root), policy.Project)
 	if err != nil {

@@ -510,6 +510,11 @@ func TestServerInfoReport(t *testing.T) {
 		{"containers unread", func(i *remote.ServerInfo) {
 			i.Containers, i.ContainersUnread = nil, "docker ps: Cannot connect to the Docker daemon"
 		}, "", "the roles are unknown: the containers could not be listed: docker ps: Cannot connect to the Docker daemon|"},
+		// The door's settings that do not read, said to the admin by the code a project user is
+		// refused with, the error its detail.
+		{"door unread", func(i *remote.ServerInfo) {
+			i.DoorUnread = "door/users/devopsy-shop.yaml: unknown key \"shell\""
+		}, "", "W0014: the server's settings for project users do not read\ndoor/users/devopsy-shop.yaml: unknown key \"shell\"|"},
 		{"environments unread", func(i *remote.ServerInfo) {
 			i.EnvironmentsUnread = "open /home/devopsy/blog: permission denied"
 		}, "", "not every environment could be read: open /home/devopsy/blog: permission denied|"},

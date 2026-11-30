@@ -689,6 +689,13 @@ esac
 			"devopsy: | $ devopsy @devopsy@vm1: --project-users remove mail --destroy\n") {
 		t.Errorf("list in a session (%d):\n%s", code, out)
 	}
+	// A user's entry that does not read is the door's settings not reading, said by the code
+	// a project user is refused with, the error its detail.
+	write(t, filepath.Join(home, "door", "users", "devopsy-x.yaml"), "project: x\nshell: /bin/sh\n", 0o644)
+	out, code = runDevopsy(t, t.TempDir(), []string{"DEVOPSY_HOME=" + home, "PATH=" + bin + ":" + fakeBin(t) + ":/usr/bin:/bin"}, "--project-users-step", "list")
+	if code == 0 || !strings.Contains(out, "devopsy: error: "+report.DoorConfigUnread.Msg()+"\ndevopsy: | ") || !strings.Contains(out, `unknown key "shell"`) {
+		t.Errorf("list with an entry that does not read (%d):\n%s", code, out)
+	}
 }
 
 // A project user's id is given once: the next past both the record's highest and the highest

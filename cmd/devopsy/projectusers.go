@@ -146,7 +146,8 @@ func runProjectUsersStep(args []string) int {
 	}
 	d, err := remote.ServerDoor()
 	if err != nil {
-		return failErr(err)
+		sayDoorUnread(report.Default(), report.ErrorLevel, err)
+		return 1
 	}
 	if len(args) == 0 || args[0] == "list" {
 		return listProjectUsers(d)
