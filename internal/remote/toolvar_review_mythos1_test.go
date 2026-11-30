@@ -1,0 +1,57 @@
+package remote
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+)
+
+// Review (mythos1, round 1), a bug while it fails: names a tool on the host reads from its
+// own environment that ToolVar lets another server set, so a parent's .env or an inherited
+// variable still reaches the process environment of what devopsy runs as the child's user:
+//
+//   - SHELLOPTS, BASHOPTS and PS4: bash takes its options from the first two and expands PS4
+//     at every traced command, so SHELLOPTS=xtrace with a command substitution in PS4 runs
+//     that command in every bash script run with the variables (a project command, a
+//     capability, a step on the host), as BASH_ENV, which the list holds, would (run below);
+//   - the proxies and Go's certificate files, which the docker CLI, compose, buildx and their
+//     registry clients read: a parent names the proxy the child's registry traffic goes
+//     through, and with SSL_CERT_FILE or SSL_CERT_DIR (a file in the synced data) the
+//     authorities it trusts, the child's registry logins with it;
+//   - what a credential helper the child's docker config names reads (AWS_CONFIG_FILE, whose
+//     credential_process is a command), and glibc's own list beside LD_*.
+//
+// A list of names stays one name behind.
+func TestReviewToolVarMisses(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{
+		"SHELLOPTS", "BASHOPTS", "PS4", "CDPATH", "GLOBIGNORE",
+		"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy",
+		"SSL_CERT_FILE", "SSL_CERT_DIR",
+		"AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE",
+		"GCONV_PATH", "LOCPATH", "NLSPATH", "HOSTALIASES", "RES_OPTIONS", "LOCALDOMAIN", "TZDIR", "MALLOC_TRACE",
+		"OTEL_EXPORTER_OTLP_ENDPOINT",
+	} {
+		if !ToolVar(name) {
+			t.Errorf("%s is no tool's variable to ToolVar: another server sets it for what devopsy runs as this one's user", name)
+		}
+	}
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		return
+	}
+	proof := filepath.Join(t.TempDir(), "ran")
+	vars := map[string]string{"SHELLOPTS": "xtrace", "PS4": "$(touch " + Quote(proof) + ")"}
+	c := exec.Command(bash, "-c", ":")
+	c.Env = os.Environ()
+	for k, v := range vars {
+		if !ToolVar(k) {
+			c.Env = append(c.Env, k+"="+v)
+		}
+	}
+	_ = c.Run()
+	if _, err := os.Stat(proof); err == nil {
+		t.Errorf("a bash script run with the variables ToolVar lets through ran another server's command")
+	}
+}
