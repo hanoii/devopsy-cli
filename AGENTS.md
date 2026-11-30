@@ -185,8 +185,8 @@ docker run --rm -v "$PWD:/src:ro" -w /src -e GOFLAGS=-buildvcs=false \
   chown runner /home/runner /home/runner/.cache && go mod download &&
   HOME=/home/runner setpriv --reuid runner --regid runner --init-groups sh -c "
   go vet ./... &&
-  go test -count=1 -parallel 16 ./cmd/devopsy ./internal/remote &&
-  go test -count=1 -race \$(go list ./... | grep -v -e /cmd/devopsy -e /internal/remote -e /e2e)"'
+  go test -count=1 -parallel 16 ./cmd/devopsy ./internal/remote ./internal/layout &&
+  go test -count=1 -race \$(go list ./... | grep -v -e /cmd/devopsy -e /internal/remote -e /internal/layout -e /e2e)"'
 docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:stable -s sh install.sh
 ```
 
@@ -205,7 +205,8 @@ docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:stable -s sh install.
 - A fake that parallel tests share takes a mutex (`baseMu`) or is written once per test binary and read-only (`fakeBin`, `varsBin`, `syncBinOnce`'s, hard-linked into each sync setup's bin); a test that changes a fake has its own in its `t.TempDir()`, replacing a linked one with `replaceFake`, never writing into it.
 - A fake a test holds (`FAKE_SLOW_TAR`, the `FAKE_*_WAIT`s) is let go (`<file>.go`) as soon as the test has what it held it for, never left to its own bound: what waits on it waits 20 seconds a call.
 - A wait for what the test then acts on (a hook started, a lock waited for) polls bounded by `startWait`, a minute; a wait for what the test checks (an import ended within 10 s of the signal) keeps its own bound, the behavior's, never `startWait` and never longer because a run was slow; one that fails under the parallel load goes serial (`// Not parallel: it checks <the latency>`).
-- The race detector runs in CI over the packages that test in process (all but `cmd/devopsy`, `internal/remote` and `e2e`), which run only under it, never also without it (keep it so), the same tests; under it the script tests of the other two fail on time, not on a race, so run it there only for a change to their in-process code and read only its race reports.
+- The race detector runs in CI over the packages that test in process (all but `cmd/devopsy`, `internal/remote`, `e2e` and those with no concurrency), which run only under it, never also without it (keep it so), the same tests; under it the script tests of `cmd/devopsy` and `internal/remote` fail on time, not on a race, so run it there only for a change to their in-process code and read only its race reports.
+- A package with no concurrency (for example `internal/layout`) runs without the race detector, in the first `go test` line, and keeps no go statement, channel or `sync` (`TestRaceFreePackagesHaveNoConcurrency`): there is nothing for it to find, and it slows such a package several times over.
 - To see where a package's time goes: `go test -count=1 -v ./cmd/devopsy | grep -- '^--- ' | sort -t'(' -k2 -rn | head -20`.
 
 ## Releasing devopsy

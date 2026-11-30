@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -156,6 +157,122 @@ func checkParallel(t *testing.T, fset *token.FileSet, file string, f *ast.File, 
 			})
 		}
 	}
+}
+
+// A package whose tests run without the race detector (AGENTS.md, Checks: the first go test
+// line of its command and of ci.yml, which list the same packages, each left out of the -race
+// line), other than the script packages, whose tests fail on time under it, has no concurrency
+// of its own, its tests included: no go statement, channel, select or sync import. Such a
+// package runs only without -race, so a race it started would go unseen.
+func TestRaceFreePackagesHaveNoConcurrency(t *testing.T) {
+	t.Parallel()
+	root := sources.Root(t)
+	scripts := map[string]bool{"cmd/devopsy": true, "internal/remote": true}
+	var plain []string
+	for _, file := range []string{".github/workflows/ci.yml", "AGENTS.md"} {
+		data, err := os.ReadFile(filepath.Join(root, file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		listed, raced, ok := raceSplit(string(data))
+		if !ok {
+			t.Fatalf("%s has no go test line with -parallel 16 and none with -race", file)
+		}
+		if plain == nil {
+			plain = listed
+		} else if strings.Join(listed, " ") != strings.Join(plain, " ") {
+			t.Errorf("%s runs %v without -race, ci.yml %v", file, listed, plain)
+		}
+		for _, p := range listed {
+			if !raced[p] {
+				t.Errorf("%s runs %s without -race and leaves it in the -race line too", file, p)
+			}
+		}
+	}
+	for _, dir := range plain {
+		if scripts[dir] {
+			continue
+		}
+		fset := token.NewFileSet()
+		pkgs, err := parser.ParseDir(fset, filepath.Join(root, dir), nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(pkgs) == 0 {
+			t.Errorf("%s, run without -race, holds no Go package", dir)
+		}
+		for _, pkg := range pkgs {
+			for _, f := range pkg.Files {
+				for _, n := range concurrency(f) {
+					t.Errorf("%s: %s, in a package run without -race", fset.Position(n.Pos()), concurrent(n))
+				}
+			}
+		}
+	}
+}
+
+// raceSplit reads a Checks command (ci.yml's steps, AGENTS.md's command): the packages its go
+// test line without -race names (./x as x), and those its -race line leaves out (grep -v -e /x).
+func raceSplit(text string) (plain []string, raced map[string]bool, ok bool) {
+	raced = map[string]bool{}
+	seenPlain, seenRace := false, false
+	for _, line := range strings.Split(text, "\n") {
+		switch {
+		case strings.Contains(line, "go test -count=1 -parallel 16 ") && !strings.Contains(line, "-race"):
+			seenPlain = true
+			for _, w := range strings.Fields(line) {
+				if strings.HasPrefix(w, "./") {
+					plain = append(plain, strings.TrimPrefix(w, "./"))
+				}
+			}
+		case strings.Contains(line, "go test -count=1 -race "):
+			seenRace = true
+			for _, m := range regexp.MustCompile(`-e /([a-z0-9/_-]+)`).FindAllStringSubmatch(line, -1) {
+				raced[m[1]] = true
+			}
+		}
+	}
+	return plain, raced, seenPlain && seenRace
+}
+
+// concurrency is every node of f that runs or syncs code at once: a go statement, a channel's
+// type, a send, a receive, a select, an import of sync or sync/atomic.
+func concurrency(f *ast.File) []ast.Node {
+	var found []ast.Node
+	for _, imp := range f.Imports {
+		if imp.Path.Value == `"sync"` || imp.Path.Value == `"sync/atomic"` {
+			found = append(found, imp)
+		}
+	}
+	ast.Inspect(f, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.GoStmt, *ast.ChanType, *ast.SendStmt, *ast.SelectStmt:
+			found = append(found, n)
+		case *ast.UnaryExpr:
+			if n.Op == token.ARROW {
+				found = append(found, n)
+			}
+		}
+		return true
+	})
+	return found
+}
+
+// concurrent names what concurrency found.
+func concurrent(n ast.Node) string {
+	switch n := n.(type) {
+	case *ast.GoStmt:
+		return "a go statement"
+	case *ast.ChanType:
+		return "a channel"
+	case *ast.SendStmt:
+		return "a send on a channel"
+	case *ast.SelectStmt:
+		return "a select"
+	case *ast.ImportSpec:
+		return "an import of " + n.Path.Value
+	}
+	return "a receive from a channel"
 }
 
 // commentText is a doc comment's lines as written, "// " included.
