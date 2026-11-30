@@ -64,7 +64,7 @@ Code: `cmd/devopsy/data.go`, `cmd/devopsy/writers.go`, `ExportScript`, `ImportSc
 
 - `--import <service> --resolved` (`runResolved`, `runRemoteResolved`) is the way out when the dump itself cannot complete, on a target only: without a target nothing tells a failed import's stops from deliberate ones.
 - A read-only session (`ResolvedCheckScript`, never waiting on the lock) refuses with no mark, another service's, a sync's, a killed holder's sync files (which make it a sync's) or an import running; the prompt names what starts (the record's `stop` lines, the imported service only when it ran before) and asks for the full name.
-- A second session under the lock settles a killed holder's sync (`settleLeftover`, as `ImportScript` does), checks again, ends a leftover writer, gives a `volumes` service's owned entries to their owners (`resolvedOwners`, its containers an import's owners'), starts the record and only then removes the mark and the record.
+- A second session under the lock settles a killed holder's sync (`settleSync`, as `ImportScript` does), checks again, ends a leftover writer, gives a `volumes` service's owned entries to their owners (`resolvedOwners`, its containers an import's owners'), starts the record and only then removes the mark and the record.
 - On the server it is `devopsy --import <service> --resolved --yes` (`ResolvedScript`), so the `data-copy` feature gates it.
 
 ## The images in an export

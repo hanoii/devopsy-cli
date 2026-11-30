@@ -108,8 +108,8 @@ const ActivatingFile = ".devopsy-activating"
 // A cut rollback stays, finished only by a --rollback. The data's restore
 // mark (SyncIncompleteFile) is another file, never touched here.
 func clearCut(id string) string {
-	return `if [ "$(cut -f1 "$base/` + ActivatingFile + `" 2>/dev/null)" = ` + id + ` ]; then
-  case "$(cut -f2 "$base/` + ActivatingFile + `")" in release|restore|restart) rm -f "$base/` + ActivatingFile + `" ;; esac
+	return `if read_activating && [ "$act_id" = ` + id + ` ]; then
+  case $act_kind in release|restore|restart) rm -f "$base/` + ActivatingFile + `" ;; esac
 fi
 `
 }
@@ -497,8 +497,11 @@ func devopsyCall(projectName string, args []string, exec bool) string {
 // lockWait takes the lock on fd (shared with -s): at once, or saying what
 // it waits for, up to 10 minutes, then giving up with LockGaveUpExit.
 func lockWait(fd int, shared bool, what string) string {
-	return lockWaitOr(fd, shared, what, "exit "+strconv.Itoa(LockGaveUpExit))
+	return lockWaitOr(fd, shared, what, lockGaveUpExit)
 }
+
+// lockGaveUpExit is lockWait's way out of a wait that ended.
+var lockGaveUpExit = "exit " + strconv.Itoa(LockGaveUpExit)
 
 // lockWaitOr is lockWait running timeout when the wait ends: an
 // activation's not_live, so a release that waited in vain is failed, not
@@ -590,15 +593,15 @@ export ` + images.SnapshotsEnv + `="$snaps" ` + images.BaseEnv + `="$base"
 	// and 9) and hold them while it asks GitHub. The checks of the
 	// server's devopsy say so with a plain echo: it may lack --say.
 	return `export DEVOPSY_NO_UPDATE_CHECK=1
-` + serverCheck(ServerRef(t), t) + `root=$(printf '%s\n' "$settings" | sed -n 's/^root=//p')
-images_dir=$(printf '%s\n' "$settings" | sed -n 's/^images=//p')
-keep=$(printf '%s\n' "$settings" | sed -n 's/^keep=//p')
-max_keep=$(printf '%s\n' "$settings" | sed -n 's/^max_keep=//p')
+` + serverCheck(ServerRef(t), t) + `root=$(setting root)
+images_dir=$(setting images)
+keep=$(setting keep)
+max_keep=$(setting max_keep)
 base="$root"/` + Quote(t.Path) + `
 # Where this environment's snapshots go: the server's snapshot root, by
 # the same path, else its own snapshots/.
-snap_root=$(printf '%s\n' "$settings" | sed -n 's/^snapshot_root=//p')
-snap_max_keep=$(printf '%s\n' "$settings" | sed -n 's/^snapshot_max_keep=//p')
+snap_root=$(setting snapshot_root)
+snap_max_keep=$(setting snapshot_max_keep)
 snaps="$base/snapshots"
 [ -z "$snap_root" ] || snaps="$snap_root"/` + Quote(t.Path) + `
 ` + envExport
@@ -652,8 +655,8 @@ const SettingsRefusedExit = 3
 // them all. It leaves its --release-settings in $settings, which given
 // t's project and compose name refuses one that is not the server user's
 // to act on, only for a script on an environment (t.Path): a server's
-// script acts on none, even by an environment's address. Its lines are a
-// plain echo: the server's devopsy may lack --say.
+// script acts on none, even by an environment's address, and defines setting, which prints
+// one of them by its key. Its lines are a plain echo: the server's devopsy may lack --say.
 func serverCheck(ref string, t *Target) string {
 	upgrade := report.Fix("upgrade it:", "devopsy @"+ref+" --upgrade")
 	risk := report.Fix("set " + FeatureCheckEnv + "=warn to go on at your own risk")
@@ -662,8 +665,10 @@ func serverCheck(ref string, t *Target) string {
 		env = " " + Quote(t.Project.Name) + " " + Quote(name)
 	}
 	return `settings=$(devopsy --release-settings` + env + `) || { [ $? = ` + strconv.Itoa(SettingsRefusedExit) + ` ] || ` + echoLine(report.ErrorLevel, "the server's devopsy cannot tell its release settings", upgrade) + `; exit 1; }
+# setting prints one of them, by its key.
+setting() { printf '%s\n' "$settings" | sed -n "s/^$1=//p"; }
 # What this script calls that the server's devopsy lacks (Needs).
-server_features=" $(printf '%s\n' "$settings" | sed -n 's/^features=//p') "
+server_features=" $(setting features) "
 missing=
 for f in ${` + needsEnv + `:-}; do
   case "$server_features" in *" $f "*) ;; *) missing="$missing${missing:+, }$f" ;; esac
@@ -888,7 +893,7 @@ func prelude(t *Target, create bool) string {
 
 // releasePrelude is prelude past basePrelude.
 func releasePrelude(t *Target, create bool) string {
-	return `if [ -d "$base/.devopsy" ] && [ ! -d "$base/releases" ]; then
+	return `if ` + plainDir + `; then
   devopsy --say error "$base is a plain devopsy directory, not managed with releases: release and rollback do not apply"
   exit 1
 fi
@@ -1234,12 +1239,8 @@ fi
 // not_live's hook, which starts what a stopped pass left stopped.
 func releaseSnapshotSetup(t *Target, projectName string, restore bool) string {
 	// A restore holds the sync and snapshot locks already, to its end.
-	locks := `  exec 5>"$base/` + SyncLockFile + `"
-` + lockWaitOr(5, false, "a sync or an export from ${env_on:-$base}", "not_live "+strconv.Itoa(LockGaveUpExit)+" "+NotLiveSaid) + `
-  exec 6>"$base/` + SnapshotLockFile + `"
-` + lockWaitOr(6, false, "a snapshot of ${env_on:-$base}", "not_live "+strconv.Itoa(LockGaveUpExit)+" "+NotLiveSaid) + `
-  rm -f "$base/` + SnapshotHoldingFile + `"
-`
+	notLive := "not_live " + strconv.Itoa(LockGaveUpExit) + " " + NotLiveSaid
+	locks := indent(syncLock("", notLive)+snapshotLockOr(false, notLive), "  ")
 	unlock := "    exec 6>&- 5>&-\n"
 	if restore {
 		locks, unlock = "", "    :\n"
@@ -1257,26 +1258,44 @@ if [ -n "$prev" ]; then
     not_live 1 ` + NotLiveSaid + `
   fi
 ` + locks + `  (umask 077; mkdir -p "$snaps")
-  rs=0
-  (cd "$base/current" && ` + devopsyCall(projectName, []string{SnapshotStepFlag, "release-check"}, false) + `) || rs=$?
-  case $rs in
-    0) rs_id=$(devopsy ` + ReleaseIDFlag + ` "$snaps") ;;
-    ` + strconv.Itoa(SnapshotSkippedExit) + `) ;;
-    *) not_live 1 ` + NotLiveSaid + ` ;;
-  esac
-  if [ -n "$rs_id" ]; then
+` + indent(releaseCheck(`(cd "$base/current" && `+devopsyCall(projectName, []string{SnapshotStepFlag, "release-check"}, false)+`)`, "not_live 1 "+NotLiveSaid), "  ") + `  if [ -n "$rs_id" ]; then
     # A take from here to its detached tar's end, which keeps fd 6: the
     # holding file says so to --snapshots and --status.
     : >"$base/` + SnapshotHoldingFile + `"
     (umask 077; : >>"$rel/` + ServerLogFile + `") || not_live 1 "the server log's creation"
     not_live_hook() {
-      if grep -q -e '^snapshot ' -e '^stop ' "$base/` + SyncStateFile + `" 2>/dev/null; then
-        (cd "$base/current" && ` + devopsyCall(projectName, []string{"--sync-services", "settle"}, false) + `) || true
-      fi
-    }
+` + indent(settleTaken(projectName), "      ") + `    }
   else
 ` + unlock + `  fi
 fi
+`
+}
+
+// releaseTarDetached is shell starting a release snapshot's tars ($rs_id's, --snapshot-step
+// release-tar) detached from the session, in its own session where setsid exists, its output
+// appended to log (a shell word): it holds none of the script's descriptors but the snapshot
+// lock's (6), so neither a session's end nor its locks wait for it.
+func releaseTarDetached(projectName, log string) string {
+	return `rs_tar="cd \"\$base/current\" && echo \"` + LogSection + `\$(date -u '+%Y-%m-%d %H:%M:%S') snapshot.\$rs_id\" && COMPOSE_PROJECT_NAME=` + Quote(projectName) + ` exec nice devopsy ` + quoteAll([]string{SnapshotStepFlag, "release-tar"}) + ` \"\$rs_id\" $$"
+if command -v setsid >/dev/null 2>&1; then
+  base="$base" rs_id="$rs_id" setsid sh -c "$rs_tar" </dev/null >>` + log + ` 2>&1 3<&- 5>&- 7<&- 8>&- 9>&- &
+else
+  base="$base" rs_id="$rs_id" sh -c "$rs_tar" </dev/null >>` + log + ` 2>&1 3<&- 5>&- 7<&- 8>&- 9>&- &
+fi
+`
+}
+
+// releaseCheck is shell running check (--snapshot-step release-check, as its script runs a
+// step) into $rs_id: the next snapshot's id when the release takes one, "" when it takes none
+// (SnapshotSkippedExit), refuse run on any other failure.
+func releaseCheck(check, refuse string) string {
+	return `rs=0
+` + check + ` || rs=$?
+case $rs in
+  0) rs_id=$(devopsy ` + ReleaseIDFlag + ` "$snaps") ;;
+  ` + strconv.Itoa(SnapshotSkippedExit) + `) ;;
+  *) ` + refuse + ` ;;
+esac
 `
 }
 
@@ -1313,16 +1332,31 @@ func releaseSnapshotStopped(projectName string, restore bool) string {
     if [ "$fr" -eq 0 ] && [ -z "$fetch_sig" ]; then
       (cd "$base/current" && ` + devopsyCall(projectName, []string{SnapshotStepFlag, "release-stopped"}, false) + ` "$rs_id" "$base/$prev" "$1") || fr=$?
       if [ "$fr" -eq 0 ]; then
-        rs_tar="cd \"\$base/current\" && echo \"` + LogSection + `\$(date -u '+%Y-%m-%d %H:%M:%S') snapshot.\$rs_id\" && COMPOSE_PROJECT_NAME=` + Quote(projectName) + ` exec nice devopsy ` + quoteAll([]string{SnapshotStepFlag, "release-tar"}) + ` \"\$rs_id\" $$"
-        if command -v setsid >/dev/null 2>&1; then
-          base="$base" rs_id="$rs_id" setsid sh -c "$rs_tar" </dev/null >>"$1/` + ServerLogFile + `" 2>&1 3<&- 5>&- 7<&- 8>&- 9>&- &
-        else
-          base="$base" rs_id="$rs_id" sh -c "$rs_tar" </dev/null >>"$1/` + ServerLogFile + `" 2>&1 3<&- 5>&- 7<&- 8>&- 9>&- &
-        fi
-      fi
+` + indent(releaseTarDetached(projectName, `"$1/`+ServerLogFile+`"`), "        ") + `      fi
     fi
 ` + unlock + `  fi
 `
+}
+
+// settleTaken starts again what a take's stopped pass left stopped (the record's stop and
+// snapshot lines) as settleSync does, for a script whose take that is (not_live's hook, a
+// --no-code restore's rd_unsnap): a sync's files are none of its business.
+func settleTaken(projectName string) string {
+	return `if grep -q -e '^snapshot ' -e '^stop ' "$base/` + SyncStateFile + `" 2>/dev/null; then
+  (cd "$base/current" && ` + devopsyCall(projectName, []string{"--sync-services", "settle"}, false) + `) || true
+fi
+`
+}
+
+// indent is s with each line that is not empty after pad.
+func indent(s, pad string) string {
+	lines := strings.Split(s, "\n")
+	for i, l := range lines {
+		if l != "" {
+			lines[i] = pad + l
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 // settleSync settles what a sync's holder or a take killed outright left
@@ -1673,7 +1707,7 @@ func VersionScript() string {
 // a short digest, space separated) and the record JSON, tab separated.
 // First, the project's ImagesLeftFile, each line after left.
 func ReleasesScript(t *Target) string {
-	return "set -eu\n" + basePrelude(t) + fmt.Sprintf(`if [ -d "$base/.devopsy" ] && [ ! -d "$base/releases" ]; then
+	return "set -eu\n" + basePrelude(t) + fmt.Sprintf(`if `+plainDir+`; then
   devopsy --say error "$base is a plain devopsy directory, without releases"
   exit 1
 fi
@@ -1686,8 +1720,8 @@ cur=$(readlink "$base/current" 2>/dev/null || true)
 syncing=; if `+SyncRunning+`; then syncing=1; fi
 # An activation cut off past its switch (ActivatingFile, nothing holding
 # the lock): the release it made current.
-cut_id=; if [ -e "$base/`+ActivatingFile+`" ] && ! `+LockBusy+`; then cut_id=$(cut -f1 "$base/`+ActivatingFile+`"); fi
-ls -1 "$base/releases" | grep -v '\.tmp$' | sort -r | while read -r r; do
+cut_id=; if read_activating && ! `+LockBusy+`; then cut_id=$act_id; fi
+`+releasesListed+` | while read -r r; do
   c=-; [ "releases/$r/`+CodeDir+`" = "$cur" ] && c=current
   # A pending release is under way while its activation holds its
   # marker's lock (asked without waiting), whatever else marks it (it
@@ -2360,15 +2394,15 @@ func LogReadScript(t *Target, prefix string) string {
 d=$(dirname "$f")
 # A newer release under way (its pending file's lock held, asked without waiting, as
 # --releases does) has no log before it ends: the one shown is an earlier release's.
-n=$(ls -1 "$base/releases" 2>/dev/null | grep -v '\.tmp$' | sort -r | head -n 1) || true
+n=$(` + newestRelease + `) || true
 p="$base/releases/$n/` + PendingFile + `"
 if [ -n "$n" ] && [ "$base/releases/$n" != "$d" ] && [ -e "$p" ] && ! { flock -n -s 7; } 2>/dev/null 7<"$p"; then
   devopsy --say info "release $n is under way: its log is saved once it ends, so this is an earlier release's"
 fi
 `
 	} else {
-		s += fmt.Sprintf(`r=$(ls -1 "$base/releases" 2>/dev/null | grep -v '\.tmp$' | grep -- "^"%s | sort -r | head -n 1) || true
-[ -n "$r" ] || { devopsy --say error "no release starting with "%s" in $base/releases" "its releases: $(ls -1 "$base/releases" 2>/dev/null | grep -v '\.tmp$' | sort -r | tr '\n' ' ' | sed 's/ $//')"; exit 1; }
+		s += fmt.Sprintf(`r=$(`+releasesListed+` | grep -- "^"%s | head -n 1) || true
+[ -n "$r" ] || { devopsy --say error "no release starting with "%s" in $base/releases" "its releases: $(`+releasesListed+` | tr '\n' ' ' | sed 's/ $//')"; exit 1; }
 d="$base/releases/$r"
 [ -f "$d/%s" ] || [ -f "$d/%s" ] || { devopsy --say error "release $r has no log"; exit 1; }
 `, Quote(prefix), Quote(prefix), LogFile, ServerLogFile)
@@ -2416,19 +2450,17 @@ if [ "$base" = "$root" ] || [ "$base" = / ]; then
   devopsy --say error "refusing to remove $base"
   exit 1
 fi
-if [ -d "$base/.devopsy" ] && [ ! -d "$base/releases" ]; then
+if ` + plainDir + `; then
   devopsy --say error "$base is a plain devopsy directory, not an environment with releases: remove it by hand"
   exit 1
 fi
-` + releaseLock(false, false) + `exec 5>"$base/` + SyncLockFile + `"
-` + lockWait(5, false, "a sync or an export from ${env_on:-$base}") + `
-` + snapshotLock(false) + releaseImages(projectName, t) + `image_lock exclusive removing || { il_rc=$?; ` + saidOutcome("$base stays as it was") + `; exit "$il_rc"; }
+` + releaseLock(false, false) + syncLock("", "") + snapshotLock(false) + releaseImages(projectName, t) + `image_lock exclusive removing || { il_rc=$?; ` + saidOutcome("$base stays as it was") + `; exit "$il_rc"; }
 ` + lockedGate(true, "image_unlock; ") + `img recover "$base"
 dir=
 if [ -d "$base/current" ]; then
   dir="$base/current"
 else
-  last=$(ls -1 "$base/releases" 2>/dev/null | grep -v '\.tmp$' | sort -r | head -n 1)
+  last=$(` + newestRelease + `)
   [ -z "$last" ] || dir="$base/releases/$last/` + CodeDir + `"
 fi
 if [ -n "$dir" ]; then

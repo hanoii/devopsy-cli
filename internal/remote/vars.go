@@ -23,7 +23,7 @@ file="$base/.env"
 plain=
 ` + eachEnv
 	}
-	return s + `if [ -d "$base/.devopsy" ] && [ ! -d "$base/releases" ]; then
+	return s + `if ` + plainDir + `; then
   file="$base/.devopsy/.env"
   plain=1
 else
@@ -476,7 +476,7 @@ func ParentVarsWriteScript(t *Target, keys []string, inheritPending, copyPending
 	if copyPending != "" {
 		copyTarget = `"$base"/` + Quote(ParentPendingOf(SyncInheritPending(copyPending)))
 	}
-	s := "set -eu\n" + basePrelude(t) + `if [ -d "$base/.devopsy" ] && [ ! -d "$base/releases" ]; then
+	s := "set -eu\n" + basePrelude(t) + `if ` + plainDir + `; then
   devopsy --say error "$base is a plain directory: nothing of a parent's goes into it"
   exit 1
 fi

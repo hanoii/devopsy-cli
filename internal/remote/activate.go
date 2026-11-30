@@ -196,9 +196,9 @@ prev=${prev%/` + CodeDir + `}; rb_from=$prev
 	// release it left. A rollback finishes it (below); a release or a
 	// restore leaves it as it is, marking that release rolled back as
 	// the rollback would have.
-	s += `cut_line=$(cat "$base/` + ActivatingFile + `" 2>/dev/null || true)
-cut_from=$(printf '%s' "$cut_line" | cut -f3)
-if [ "$(printf '%s' "$cut_line" | cut -f2)" != rollback ] || [ "releases/$(printf '%s' "$cut_line" | cut -f1)" != "$prev" ] || [ ! -d "$base/releases/${cut_from:-.}" ]; then cut_from=; fi
+	s += `read_activating || true
+cut_from=$act_from
+if [ "$act_kind" != rollback ] || [ "releases/$act_id" != "$prev" ] || [ ! -d "$base/releases/${cut_from:-.}" ]; then cut_from=; fi
 `
 	if a.newRelease() {
 		s += `if [ -n "$cut_from" ] && [ ! -e "$base/releases/$cut_from/` + RolledBackFile + `" ]; then
@@ -222,9 +222,7 @@ func (a *activation) pick() string {
 		s += `snap="$snaps"/` + Quote(a.restore.Snapshot) + `
 [ -f "$snap/` + SnapshotManifest + `" ] || { devopsy --say error "$base has no snapshot ` + inDQ(a.restore.Snapshot) + `"; exit 1; }
 [ -L "$base/current" ] || { devopsy --say error "$base has no current release: release it first, then restore"; exit 1; }
-` + settleSync(a.project) + `exec 5>"$base/` + SyncLockFile + `"
-` + lockWait(5, false, "a sync or an export from ${env_on:-$base}") + `
-` + snapshotLock(false) + `[ -f "$snap/` + SnapshotManifest + `" ] || { devopsy --say error "$base has no snapshot ` + inDQ(a.restore.Snapshot) + `"; exit 1; }
+` + settleSync(a.project) + syncLock("", "") + snapshotLock(false) + `[ -f "$snap/` + SnapshotManifest + `" ] || { devopsy --say error "$base has no snapshot ` + inDQ(a.restore.Snapshot) + `"; exit 1; }
 export ` + RestoreByEnv + `=` + Quote(a.restore.By) + map[bool]string{true: " " + RestoreEnvEnv + "=1"}[a.restore.WithEnv] + `
 id=$(devopsy ` + ReleaseIDFlag + ` "$base/releases")
 devopsy --say info "restoring snapshot ` + inDQ(a.restore.Snapshot) + ` as release $id"

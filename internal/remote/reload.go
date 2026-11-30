@@ -104,21 +104,17 @@ func saidOutcome(msg string) string {
 // may not have run, and an up alone would start its code without it. In
 // --status' words, with what finishes it (Activating.Cut, the one place
 // for both: each kind's case made from it, the mark's fields its shell
-// variables). A sync's partial copy never gets here: markRefusal first.
+// variables, read_activating's). A sync's partial copy never gets here: markRefusal first.
 func cutRefusal(t *Target) string {
 	a := HintAddress(t)
 	cases := ""
 	for _, kind := range []string{"rollback", "restart", "restore", "*"} {
-		what, fix := (&Activating{ID: "$rl_id", Kind: kind, From: "$rl_from", Snapshot: "$rl_snap"}).Cut(a, a, false)
+		what, fix := (&Activating{ID: "$act_id", Kind: kind, From: "$act_from", Snapshot: "$act_snap"}).Cut(a, a, false)
 		cases += "    " + kind + `) devopsy --say error "` + what + `: nothing reloaded" ` + sayRemedies(fix) + ` ;;
 `
 	}
-	return `if [ -f "$base/` + ActivatingFile + `" ]; then
-  rl_cut=$(cat "$base/` + ActivatingFile + `")
-  rl_id=$(printf '%s' "$rl_cut" | cut -f1)
-  rl_from=$(printf '%s' "$rl_cut" | cut -f3)
-  rl_snap=$(printf '%s' "$rl_cut" | cut -f4)
-  case $(printf '%s' "$rl_cut" | cut -f2) in
+	return `if read_activating; then
+  case $act_kind in
 ` + cases + `  esac
   exit 1
 fi

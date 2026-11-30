@@ -402,17 +402,25 @@ func killedLine(status, when, left, finish string) string {
 	return s + " || true\n"
 }
 
-// readMark is shell, in basePrelude, defining read_mark: the environment's mark ($base set,
-// SyncIncompleteFile, IncompleteLine) read once into mk_since, mk_from, mk_kind (its code) and
-// mk_why, each "" for a field the line lacks; it fails without a mark. Every script reads the
-// mark through it, never a cut of its own.
+// readMark is shell, in basePrelude, defining read_mark and read_activating, which read the
+// environment's files of one tab separated line once, each field "" when the line lacks it,
+// and fail without the file: read_mark the mark ($base set, SyncIncompleteFile,
+// IncompleteLine) into mk_since, mk_from, mk_kind (its code) and mk_why, read_activating an
+// activation's mark (ActivatingFile) into act_id, act_kind, act_from and act_snap. Every
+// script reads either through them, never a cut of its own.
 const readMark = `read_mark() {
   mk_since= mk_from= mk_kind= mk_why=
   [ -e "$base/` + SyncIncompleteFile + `" ] || return 1
-  mk_l=$(head -n 1 "$base/` + SyncIncompleteFile + `" 2>/dev/null) || mk_l=
-  mk_next; mk_since=$mk_f; mk_next; mk_from=$mk_f; mk_next; mk_kind=$mk_f; mk_next; mk_why=$mk_f
+  tab_l=$(head -n 1 "$base/` + SyncIncompleteFile + `" 2>/dev/null) || tab_l=
+  tab_next; mk_since=$tab_f; tab_next; mk_from=$tab_f; tab_next; mk_kind=$tab_f; tab_next; mk_why=$tab_f
 }
-mk_next() { case $mk_l in *"	"*) mk_f=${mk_l%%	*}; mk_l=${mk_l#*	} ;; *) mk_f=$mk_l; mk_l= ;; esac; }
+read_activating() {
+  act_id= act_kind= act_from= act_snap=
+  [ -f "$base/` + ActivatingFile + `" ] || return 1
+  tab_l=$(head -n 1 "$base/` + ActivatingFile + `" 2>/dev/null) || tab_l=
+  tab_next; act_id=$tab_f; tab_next; act_kind=$tab_f; tab_next; act_from=$tab_f; tab_next; act_snap=$tab_f
+}
+tab_next() { case $tab_l in *"	"*) tab_f=${tab_l%%	*}; tab_l=${tab_l#*	} ;; *) tab_f=$tab_l; tab_l= ;; esac; }
 `
 
 // IncompleteWhy is shell printing the mark's why and since, read_mark run, for a message.
@@ -1240,7 +1248,7 @@ var trimSyncLog = fmt.Sprintf(`{ [ ! -f "$base/.devopsy-sync.log" ] || [ "$(wc -
 // deployed decides, never the checkout). o says where from (From, the
 // parent's address).
 func HolderScript(t *Target, projectName string, o *SyncOptions, run bool) string {
-	s := "set -eu\n" + NoExit255 + basePrelude(t) + `if [ -d "$base/.devopsy" ] && [ ! -d "$base/releases" ]; then
+	s := "set -eu\n" + NoExit255 + basePrelude(t) + `if ` + plainDir + `; then
   devopsy --say error "$base is a plain devopsy directory, not managed with releases: nothing to sync into"
   exit 1
 fi
@@ -1296,8 +1304,7 @@ trap '' PIPE
 // environment's labels say, so two at once would restore them under the
 // other). On fd 5, as in every script holding it.
 func syncSourceLock() string {
-	return releaseLock(true, false) + `exec 5>"$base/` + SyncLockFile + `"
-` + lockWait(5, false, "another sync from ${env_on:-$base}") + "\n"
+	return releaseLock(true, false) + syncLock("another sync from ${env_on:-$base}", "")
 }
 
 // PushScript is the parent's side of a sync: under a shared hold of the
@@ -1388,7 +1395,7 @@ func ImportScript(t *Target, projectName, service, end, accept string) string {
 ` + releaseLock(false, false) + lockedGate(false, "") + `cd "$base/current"
 : >"$base/` + SyncImportingFile + `"
 trap 'rm -f "$base/` + SyncImportingFile + `"' EXIT
-` + settleLeftover(projectName) + `if read_mark; then
+` + settleSync(projectName) + `if read_mark; then
   if [ "$mk_kind" = ` + IncompleteRestore + ` ]; then
     devopsy --say error "the restore of snapshot $mk_from into @` + TypedAddress(t) + ` did not complete, and only a restore completes it: nothing imported" ` + restoreFixes(t, "mk_from") + `
     exit 1
@@ -1422,16 +1429,6 @@ export ` + ImportEndEnv + "=" + Quote(end) + "\n" + acceptLine + devopsyCall(pro
 // take's or an operation's recorded stops.
 var settleNeeded = `{ [ -e "$base/` + SyncStartedFile + `" ] || [ -e "$base/` + SyncTakenFile + `" ] || ls "$base"/` + SyncOpenPrefix + `* >/dev/null 2>&1 || grep -q -e '^snapshot ' -e '^stop ' "$base/` + SyncStateFile + `" 2>/dev/null; }`
 
-// settleLeftover settles a sync's holder killed outright: its record's
-// writers end first, and its data becomes a sync's mark (replacing an
-// import's), which the checks after it see. Under the release lock.
-func settleLeftover(projectName string) string {
-	return `if ` + settleNeeded + `; then
-  ` + devopsyCall(projectName, []string{"--sync-services", "settle"}, false) + ` || true
-fi
-`
-}
-
 // ResolvedCheckScript is --import <service> --resolved's first session,
 // read-only: "importing" while an import holds the lock, "settle" for
 // a sync's files no holder decided on (the next lock-taker makes them a
@@ -1456,7 +1453,7 @@ grep '^stop ' "$base/` + SyncStateFile + `" 2>/dev/null || true
 func ResolvedScript(t *Target, projectName, service string) string {
 	return "set -eu\n" + basePrelude(t) + `[ -d "$base/current/.devopsy" ] || { devopsy --say error "$base has no current release: nothing to resolve"; exit 1; }
 ` + releaseLock(false, false) + `cd "$base/current"
-` + settleLeftover(projectName) + `rv_status=0
+` + settleSync(projectName) + `rv_status=0
 ` + devopsyCall(projectName, []string{"--import", service, "--resolved", "--yes"}, false) + ` || rv_status=$?
 # Killed (SIGKILL, the OOM killer), it said nothing: the mark stays, what
 # it started perhaps running under it.
@@ -1696,6 +1693,18 @@ const SourceBusy = `{ [ -e "$base/` + SyncLockFile + `" ] && ! flock -n "$base/`
 // SnapshotRunning succeeds while a snapshot is taken (its holding file,
 // and its lock held), $base set.
 const SnapshotRunning = `{ [ -e "$base/` + SnapshotHoldingFile + `" ] && ! flock -n -s "$base/` + SnapshotLockFile + `" true; } 2>/dev/null`
+
+// plainDir is shell, true for a plain devopsy directory ($base set) where an environment with
+// releases would be: a checkout or a hand copy with a .devopsy/ and no releases/, which a script
+// on an environment refuses as one.
+const plainDir = `[ -d "$base/.devopsy" ] && [ ! -d "$base/releases" ]`
+
+// releasesListed is shell listing the environment's releases ($base set), newest first, a
+// directory being made (.tmp) left out; newestRelease is its first.
+const (
+	releasesListed = `ls -1 "$base/releases" 2>/dev/null | grep -v '\.tmp$' | sort -r`
+	newestRelease  = releasesListed + ` | head -n 1`
+)
 
 // LockBusy succeeds while something holds the environment's release
 // lock ($base set): a sync's files are its own then, not leftovers.
