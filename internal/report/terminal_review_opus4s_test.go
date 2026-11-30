@@ -6,9 +6,9 @@ import (
 	"testing"
 )
 
-// concealedAt says whether the terminal conceals what it is given at the end of out (SGR 8 set
+// opus4sConcealedAt says whether the terminal conceals what it is given at the end of out (SGR 8 set
 // and not ended since, by a reset or 28).
-func concealedAt(out string) bool {
+func opus4sConcealedAt(out string) bool {
 	on := false
 	for i := 0; i < len(out); i++ {
 		if out[i] != 0x1b {
@@ -61,7 +61,7 @@ func TestRelayMarkNeverInTheChildsColors(t *testing.T) {
 			if j < 0 {
 				break
 			}
-			if concealedAt(out[:i+j]) {
+			if opus4sConcealedAt(out[:i+j]) {
 				t.Errorf("%s: the relay's mark written concealed, the child's row reading as the parent's: %q", name, out)
 				break
 			}
