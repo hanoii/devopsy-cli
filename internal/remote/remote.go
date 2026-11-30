@@ -1442,14 +1442,10 @@ const NotLive = `not_live() {
 }
 `
 
-// RollbackNotLive is not_live <code> [<what failed>] for a rollback, as NotLive: the release
-// it would restore stays as it was.
+// RollbackNotLive is not_live for a rollback: the release it would restore stays as it was.
+// It is the error, the restored release's steps (--release-steps) saying none when one fails.
 const RollbackNotLive = `not_live() {
-  if [ -n "${2:-}" ]; then
-    devopsy --say error "nothing rolled back: $2 failed ($1)" "nothing changed: current is still ${prev#releases/}"
-  else
-    devopsy --say info "nothing changed: current is still ${prev#releases/}"
-  fi
+  devopsy --say error "nothing changed: current is still ${prev#releases/}"
   exit "$1"
 }
 `

@@ -297,7 +297,7 @@ func (a *activation) beforeSteps() string {
 	// release:, as a restart's are.
 	if a.rollback {
 		s += `rb_code="$rel/` + CodeDir + `"; export rb_code
-` + inTTY(`"$base/current"`, a.steps("before")+` "$rb_code"`, "not_live $? 'its remote before steps'") + `unset rb_code
+` + inTTY(`"$base/current"`, a.steps("before")+` "$rb_code"`, "not_live $?") + `unset rb_code
 `
 	} else if len(a.p.Before) > 0 {
 		s += "if [ -n \"$prev\" ]; then\n"
@@ -369,7 +369,7 @@ func (a *activation) checks() string {
 		s += fmt.Sprintf(PrepareScript, devopsyCall(a.project, []string{"--prepare-release"}, false))
 	}
 	if a.rollback {
-		s += inTTY(`"$code"`, a.steps("prepare"), "not_live $? 'its prepare steps'")
+		s += inTTY(`"$code"`, a.steps("prepare"), "not_live $?")
 	}
 	for _, args := range a.p.Prepare {
 		s += a.step("prepare", `"$code"`, args, "not_live $? "+Quote("its prepare step 'devopsy "+strings.Join(args, " ")+"'"))
