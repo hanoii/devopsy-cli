@@ -3,9 +3,11 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/hanoii/devopsy-cli/internal/door"
+	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
 // Review round 3 (mythos3t), a bug: the entries request (bindEntries on a file not yet checked,
@@ -51,5 +53,31 @@ func TestDoorEntriesMakeNoNameUnderTheTemporaryPrefix(t *testing.T) {
 	}
 	if !fileExists(kept) {
 		t.Errorf("the next make removed %s with what its user wrote in it", filepath.Base(planted))
+	}
+}
+
+// Review round 3 (mythos3t), a bug: a release root that does not read (a missing one, a disk not
+// mounted) refuses every project user's request by W0014 since the door's policy errors go
+// through refuseSettings (doorPolicy's serverProjects), and the deploy user's --project-users,
+// where docs/codes.md sends the admin told that code, lists the users and exits 0 with no word
+// of it: the door reads its settings, the release settings and the release root before a
+// request, and the admin's two sites (sayDoorUnread, ServerInfo.DoorUnread) only what
+// remote.ServerDoor reads. --server-info warns of the root with no code. On a server:
+//
+//	$ devopsy @prod ps                       (a project user's)
+//	devopsy: error: W0014: the server's settings for project users do not read
+//	devopsy: | report W0014 to the server's admin
+//	$ devopsy @devopsy@vm1: --project-users  (the admin's)
+//	devopsy-shop  project shop  user there  1 key  id c86f6e47ab30848d
+//
+// The same gap as a door: with no space: (TestProjectUsersListSaysADoorWithNoSpace), from the
+// same cause: one read of what the door reads before a request would serve all three.
+func TestProjectUsersListSaysAReleaseRootGone(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	write(t, filepath.Join(home, "config.yaml"), "releases:\n  root: "+filepath.Join(t.TempDir(), "gone")+"\ndoor:\n  space: "+t.TempDir()+"\n  users:\n    devopsy-shop: {project: shop}\n", 0o644)
+	out, code := runDevopsy(t, t.TempDir(), []string{"DEVOPSY_HOME=" + home}, "--project-users-step", "list")
+	if !strings.Contains(out, report.DoorConfigUnread.Msg()) {
+		t.Errorf("the list with a release root gone says nothing of %s, the code its project users are refused with (%d):\n%s", report.DoorConfigUnread.ID, code, out)
 	}
 }
