@@ -3181,8 +3181,13 @@ func childFinish(p place, services []cli.SyncService, set []cli.Stopped, env []s
 				code = fail(err.Error())
 			}
 		}
-		if rec, _ := readSyncRecord(p.cwd); len(rec.stops) > 0 {
-			report.Info(strings.Join(rec.stops, " ") + " stay down: the data is partial until a sync completes")
+		// A reset cut in its wipe took every container: nothing stays down that it stopped.
+		if rec, _ := readSyncRecord(p.cwd); len(rec.stops) > 0 && !fileExists(filepath.Join(p.base, remote.SyncWipingFile)) {
+			verb := " stays down"
+			if len(rec.stops) > 1 {
+				verb = " stay down"
+			}
+			report.Info(report.JoinAnd(rec.stops) + verb + ": the data is partial until a sync completes")
 			restartAlwaysNotice(services, rec.stops)
 		}
 		hookEnv = recordHookEnv(p.cwd, services)
@@ -3331,6 +3336,11 @@ func wipeData(p place) error {
 		who = "@" + to
 	}
 	report.Info("resetting " + who + ": every container and volume goes and mnt is emptied; its shared/.env stays")
+	// From here to its end a cut leaves what only a reset completes.
+	wiping := filepath.Join(p.base, remote.SyncWipingFile)
+	if err := os.WriteFile(wiping, nil, 0o600); err != nil {
+		return err
+	}
 	if err := removeLeft(composeName(p.cwd), remote.TaskImport); err != nil {
 		return err
 	}
@@ -3375,7 +3385,10 @@ func wipeData(p place) error {
 	}
 	rec, _ := readSyncRecord(p.cwd)
 	rec.first, rec.stops, rec.own, rec.snaps = true, nil, nil, nil
-	return rec.write(p.cwd)
+	if err := rec.write(p.cwd); err != nil {
+		return err
+	}
+	return os.Remove(wiping)
 }
 
 // syncLeftovers removes what earlier syncs left in base, as a finish or

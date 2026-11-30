@@ -70,6 +70,10 @@ const (
 	// from it too, until a sync (or for an import, a complete import of
 	// its service or --resolved) removes it.
 	SyncIncompleteFile = ".devopsy-sync.incomplete"
+	// SyncWipingFile marks a reset's wipe from its start to its end (wipeData): left, the
+	// reset was cut while it took the containers down and emptied mnt, before it gave the
+	// owners back, which only a reset completes.
+	SyncWipingFile = ".devopsy-sync.wiping"
 	// SyncImportingFile says an --import holds the environment's release
 	// lock (ImportScript writes it once it holds it, and removes it on
 	// its way out): with the lock held (ImportRunning), an import runs.
@@ -273,6 +277,33 @@ func ResetFix(ref string) report.Remedy {
 	return report.Fix("start it over from its parent (all its data goes, its shared/.env stays):", "devopsy @"+ref+" --reset")
 }
 
+// wipingGuard refuses a sync into t that is no reset over a reset cut in its wipe: only a
+// reset gives its entries and volumes back before anything starts on them.
+func (o *SyncOptions) wipingGuard(t *Target) string {
+	if o != nil && o.Reset {
+		return ""
+	}
+	return wipingRefusal(t, "nothing changed", "exit 1")
+}
+
+// WipingLeft is what a reset cut in its wipe left (SyncWipingFile), WipingSays the same of
+// the environment ref.
+const WipingLeft = "its containers are gone and its data partly emptied, and only a reset completes it"
+
+func WipingSays(ref string) string {
+	return "@" + ref + " was being reset when it was cut: " + WipingLeft
+}
+
+// wipingRefusal is shell refusing a reset cut in its wipe ($base set), saying what does not
+// happen (what), then running refuse; nothing when there is none.
+func wipingRefusal(t *Target, what, refuse string) string {
+	return `if [ -e "$base/` + SyncWipingFile + `" ]; then
+  devopsy --say error "` + WipingSays(TypedAddress(t)) + `: ` + what + `" ` + sayRemedies(ResetFix(HintAddress(t))) + `
+  ` + refuse + `
+fi
+`
+}
+
 // syncFixes are a sync mark's ways out: a sync, more, a reset.
 func syncFixes(t *Target, more ...report.Remedy) string {
 	fixes := append([]report.Remedy{report.Fix("sync it again:", "devopsy @"+HintAddress(t)+" --sync")}, more...)
@@ -311,6 +342,8 @@ func markRefusal(t *Target, what, syncFix, refuse string) string {
   elif [ "$(cut -f3 ` + mark + ` 2>/dev/null)" = ` + IncompleteRestore + ` ]; then
     mr_snapshot=$(cut -f2 ` + mark + ` 2>/dev/null) || true
     devopsy --say error "the restore of snapshot $mr_snapshot into @` + TypedAddress(t) + ` did not complete, and nothing runs on its data until one does: ` + what + `" ` + restoreFixes(t, "mr_snapshot") + `
+  elif [ -e "$base/` + SyncWipingFile + `" ]; then
+    devopsy --say error "` + WipingSays(TypedAddress(t)) + `: ` + what + `" ` + sayRemedies(ResetFix(HintAddress(t))) + `
   else
     devopsy --say error "@` + TypedAddress(t) + `'s data is from a sync that did not complete, and nothing runs on it until one does: ` + what + `: ` + IncompleteWhy + `" ` + syncFix + `
   fi
@@ -946,6 +979,9 @@ if [ "$status" = 0 ]; then
         # would let a later sync clear it without copying every service
         # of the snapshot.
         devopsy --say error "the copy did not complete what the restore of snapshot $(cut -f2 ` + incomplete + ` 2>/dev/null) left: what it stopped stays down until a sync from a parent that copies every service of it, or a restore, completes, and ` + failed + `" || true
+      elif [ -e ` + taken + ` ] && [ -e "$base/` + SyncWipingFile + `" ]; then
+        devopsy --say error "the reset was cut while it wiped the data: its containers are gone and its data partly emptied, only a reset completes it, and ` + failed + `" ` + sayRemedies(ResetFix("$"+SyncToTargetEnv)) + ` || true
+        printf '%s\t%s\t` + IncompleteCopy + `\t%s\n' "$sync_since" "${sync_from:-$` + SyncFromTargetEnv + `}" "the reset from ${sync_from:-$` + SyncFromTargetEnv + `} was cut in its wipe" >` + incomplete + ` || true
       elif [ -e ` + taken + ` ]; then
         devopsy --say error "the copy was cut: the services it stopped stay down until a sync completes, and ` + failed + `" || true
         printf '%s\t%s\t` + IncompleteCopy + `\t%s\n' "$sync_since" "${sync_from:-$` + SyncFromTargetEnv + `}" "the copy from ${sync_from:-$` + SyncFromTargetEnv + `} was cut: the data is partly the parent's, partly what it was" >` + incomplete + ` || true
@@ -1045,6 +1081,7 @@ fi
 ` + releaseImages(projectName, t) + watchSession(true) + releaseLock(false, false) + `exec 1>&2
 # A child's first release failing while this waited takes current away.
 [ -d "$base/current/.devopsy" ] || { devopsy --say error "$base has no current release any more: its release failed while this sync waited"; exit 1; }
+` + o.wipingGuard(t) + `
 id=$(readlink "$base/current"); id=${id#releases/}; id=${id%/` + CodeDir + `}
 rel="$base/releases/$id"
 ` + o.sameServerCopy() + recoverFetch + startChecks(projectName, run, InheritPendingEnv+`="$base"/`+Quote(SyncInheritPending(o.ID))+" ", nothingSaid("nothing changed"), append([]string{"--sync"}, o.againFlags()...)...) + o.imagesExport() + `# Before anything stops, still armed: the child's data services'
@@ -1288,6 +1325,7 @@ func CurrentExistsScript(t *Target, extra []string) string {
 	}
 	return "set -eu\n" + needs + basePrelude(t) + `if [ -d "$base/current/.devopsy" ]; then echo current; else echo none; fi
 ` + IncompleteCheck + `
+[ ! -e "$base/` + SyncWipingFile + `" ] || echo wiping
 if ` + ImportRunning + `; then echo importing; fi
 case "$server_features" in *" ` + DataCopyFeature + ` "*) echo ` + DataCopyFeature + ` ;; esac
 if id -nG | tr ' ' '\n' | grep -qx ` + DoorGroup + `; then echo projectuser; fi
@@ -1362,6 +1400,8 @@ func ClaimWriteScript(base, id string) string {
 // runs, DataLabels whether the server's devopsy has DataCopyFeature.
 type Current struct {
 	Current, Importing, DataLabels bool
+	// Wiping: a reset was cut in its wipe (SyncWipingFile).
+	Wiping bool
 	Mark                           *Incomplete
 	// ParentEnv is the first line of its ParentEnvFile, "" without one:
 	// what a refresh of the copy follows (refreshParentEnv), read here so
@@ -1385,6 +1425,8 @@ func ParseCurrent(out string) Current {
 			c.Mark = ParseMark(value)
 		case "importing":
 			c.Importing = true
+		case "wiping":
+			c.Wiping = true
 		case DataCopyFeature:
 			c.DataLabels = true
 		case "parentenv":

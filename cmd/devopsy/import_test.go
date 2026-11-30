@@ -1702,3 +1702,35 @@ func heldIn(c, ref string) bool {
 	}
 	return strings.Contains(c, images.HeldLabel)
 }
+
+// A reset cut during its wipe (its containers gone, mnt partly emptied, no owners given back)
+// is completed by a reset alone: a sync, a release or a reload refuses before anything stops,
+// --status says so, each naming the reset, and the reset that completes clears it. A sync
+// there started the database on an entry left root's, which never came up.
+func TestResetCutDuringItsWipe(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("release (%d):\n%s", code, out)
+	}
+	dev := filepath.Join(s.root, "shop", "dev")
+	// What a reset cut in its wipe leaves: its mark and its wipe's.
+	write(t, filepath.Join(dev, remote.SyncIncompleteFile), remote.IncompleteLine("2026-11-29 20:00:00", "devopsy@one:prod", remote.IncompleteCopy, "the copy was cut"), 0o644)
+	write(t, filepath.Join(dev, remote.SyncWipingFile), "", 0o644)
+	const says = "@dev was being reset when it was cut: its containers are gone and its data partly emptied, and only a reset completes it"
+	s.logs()
+	for _, args := range [][]string{{"--sync", "--yes"}, {"--release"}, {"--reload"}} {
+		out, code := s.run(nil, append([]string{"@dev"}, args...)...)
+		docker, _ := s.logs()
+		if code == 0 || !strings.Contains(out, "devopsy: error: "+says) || !strings.Contains(out, "$ devopsy @dev --reset\n") || strings.Contains(out, "sync it again") || strings.Contains(docker, " stop ") {
+			t.Errorf("%v on a reset cut in its wipe (%d):\n%s\ndocker:\n%s", args, code, out, docker)
+		}
+	}
+	if out, code := s.run(nil, "@dev", "--status"); code != statusWarned || !strings.Contains(out, "warning: a reset was cut while it wiped it: its containers are gone and its data partly emptied, and only a reset completes it\n") || !strings.Contains(out, "$ devopsy @dev --reset\n") || strings.Contains(out, "--sync\n") {
+		t.Errorf("--status of a reset cut in its wipe (%d):\n%s", code, out)
+	}
+	if out, code := s.run(nil, "@dev", "--reset", "--yes"); code != 0 || fileExists(filepath.Join(dev, remote.SyncWipingFile)) || fileExists(filepath.Join(dev, remote.SyncIncompleteFile)) {
+		t.Errorf("the reset that completes it (%d):\n%s", code, out)
+	}
+}

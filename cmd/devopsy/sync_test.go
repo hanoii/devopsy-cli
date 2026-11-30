@@ -1699,7 +1699,7 @@ func TestSyncAbort(t *testing.T) {
 	// come back.
 	out, code = s.run([]string{"FAIL_RSYNC=23"}, "@dev", "--sync", "--yes")
 	docker, _ = s.logs()
-	if code != 1 || !strings.Contains(out, "aborting the sync") || !strings.Contains(out, "the copy was cut") || !strings.Contains(out, "db app stay down") || strings.Contains(out, "deploy in shop-dev") {
+	if code != 1 || !strings.Contains(out, "aborting the sync") || !strings.Contains(out, "the copy was cut") || !strings.Contains(out, "db and app stay down") || strings.Contains(out, "deploy in shop-dev") {
 		t.Fatalf("abort (%d):\n%s", code, out)
 	}
 	rest = docker
@@ -1734,7 +1734,7 @@ func TestSyncAbort(t *testing.T) {
 	s.logs()
 
 	// An abort that writes nothing leaves it so.
-	if out, code := s.run([]string{"FAIL_STOP=shop-prod"}, "@dev", "--sync", "--yes"); code != 1 || !strings.Contains(out, "db app stay down") {
+	if out, code := s.run([]string{"FAIL_STOP=shop-prod"}, "@dev", "--sync", "--yes"); code != 1 || !strings.Contains(out, "db and app stay down") {
 		t.Errorf("an abort on a partial copy (%d):\n%s", code, out)
 	}
 	if docker, _ := s.logs(); strings.Contains(docker, "shop-dev compose -f "+filepath.Join(s.root, "shop", "dev", "current", ".devopsy", "compose.yaml")+" start") {
@@ -2604,7 +2604,7 @@ func TestSyncRestoresRecordedStops(t *testing.T) {
 	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
 		t.Fatalf("release (%d):\n%s", code, out)
 	}
-	if out, code := s.run([]string{"FAIL_RSYNC=23"}, "@dev", "--sync", "--yes"); code == 0 || !strings.Contains(out, "db app stay down") {
+	if out, code := s.run([]string{"FAIL_RSYNC=23"}, "@dev", "--sync", "--yes"); code == 0 || !strings.Contains(out, "db and app stay down") {
 		t.Fatalf("a cut copy (%d):\n%s", code, out)
 	}
 	s.labels("FAKE_DB=mnt")
@@ -3835,7 +3835,7 @@ func TestSyncImportUpKeepsStoppedDown(t *testing.T) {
 		write(t, s.log+".failimport.app", "", 0o644)
 		s.logs()
 		out, code := s.run(nil, args...)
-		if code == 0 || !strings.Contains(out, "db app stay down") || !fileExists(filepath.Join(s.root, "shop", "dev", remote.SyncIncompleteFile)) {
+		if code == 0 || !strings.Contains(out, "db and app stay down") || !fileExists(filepath.Join(s.root, "shop", "dev", remote.SyncIncompleteFile)) {
 			t.Fatalf("first release %v: app's import fails after db's (%d):\n%s", first, code, out)
 		}
 		if stopped := readString(s.log + ".stopped.shop-dev"); !slices.Contains(strings.Fields(stopped), "db") {

@@ -268,6 +268,9 @@ code="$rel/` + CodeDir + `"
 	if a.sync == nil && !a.rollback {
 		s += partialGuard(a.t, a.project, "not_live 1")
 	}
+	if a.sync != nil {
+		s += a.sync.wipingGuard(a.t)
+	}
 	if a.newRelease() {
 		// Held until the switch: --releases tells this release in
 		// progress from one cut off before (ReleasesScript), whatever

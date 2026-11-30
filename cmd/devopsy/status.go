@@ -441,6 +441,8 @@ func (h envState) entries(at envAt) []remote.StatusEntry {
 		warn("data", "restoring snapshot "+h.mark.From+": what it stopped stays down until it completes")
 	case h.mark.IsRestore():
 		warn("data", "the restore of snapshot "+h.mark.From+" did not complete: "+h.partial+": nothing runs on it until one does", remote.RestoreFixes(at.hint, h.mark.From, child)...)
+	case h.partial != "" && h.wiping:
+		warn("data", "a reset was cut while it wiped it: "+remote.WipingLeft, remote.ResetFix(at.hint))
 	case h.partial != "":
 		fixes := []report.Remedy{report.Fix("sync it again:", "devopsy @"+at.hint+" --sync"), remote.ResetFix(at.hint)}
 		if h.id == "" {
@@ -620,6 +622,7 @@ type envState struct {
 	cut                                      *remote.Activating
 	syncing, source, importing, snapshotting bool
 	busy                                     bool // its release lock held
+	wiping                                   bool // a reset cut in its wipe (remote.SyncWipingFile)
 	mark                                     *remote.Incomplete
 }
 
@@ -673,6 +676,8 @@ func parseStatus(header string) envState {
 			h.snapshotting = true
 		case "busy":
 			h.busy = true
+		case "wiping":
+			h.wiping = true
 		}
 	}
 	return h

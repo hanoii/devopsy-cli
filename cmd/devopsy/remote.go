@@ -592,6 +592,9 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 		// A partial copy from a sync is never run on: only a sync
 		// completes it (the activation checks again); a sync is one
 		// of the ways out of an import's too.
+		if cur.Wiping && (!syncs || cur.Mark != nil) {
+			return failErr(&report.Failure{Msg: remote.WipingSays(targetRef(t)) + ": nothing changed", Remedies: []report.Remedy{remote.ResetFix(remote.HintAddress(t))}})
+		}
 		if cur.Mark != nil && !syncs {
 			fixes := []report.Remedy{report.Fix("release and sync:", "devopsy @"+remote.HintAddress(t)+" --release-sync"), report.Fix("sync alone:", "devopsy @"+remote.HintAddress(t)+" --sync"), remote.ResetFix(remote.HintAddress(t))}
 			msg := fmt.Sprintf("@%s's data is from a sync that did not complete, and nothing runs on it until one does: nothing changed", targetRef(t))
