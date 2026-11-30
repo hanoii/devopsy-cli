@@ -749,7 +749,7 @@ func (s *doorSide) whileAUser(write func() error) error {
 	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 		return err
 	}
-	lock, err := recordLock(cmp.Or(s.log, report.Default()), file)
+	lock, err := recordLock(cmp.Or(s.log, report.Default()), file, s.bound)
 	if err != nil {
 		return err
 	}
@@ -761,11 +761,12 @@ func (s *doorSide) whileAUser(write func() error) error {
 }
 
 // recordLock takes the lock beside record, a project's record of claimed images
-// (door.ImagesFileOf), exclusive, its wait said and bounded (waitBound), again where the path
-// is when it was removed meanwhile (takeLock): the door writes what it keeps for its user under
-// it (whileAUser), and a removal takes it to remove that, the lock's file last (removeKept).
-func recordLock(log *report.Logger, record string) (*pathlock.Lock, error) {
-	return takeLock(record+".lock", syscall.LOCK_EX, boundedWait{what: "another edit of " + record}, log)
+// (door.ImagesFileOf), exclusive, its wait said and bounded (waitBound, or what is left of
+// bound, a judge's), again where the path is when it was removed meanwhile (takeLock): the door
+// writes what it keeps for its user under it (whileAUser), and a removal takes it to remove
+// that, the lock's file last (removeKept).
+func recordLock(log *report.Logger, record string, bound *sharedBound) (*pathlock.Lock, error) {
+	return takeLock(record+".lock", syscall.LOCK_EX, boundedWait{what: "another edit of " + record, bound: bound.within(waitBound)}, log)
 }
 
 // writeRecord writes file, a record of claimed images, as edit makes it, by rename, and nothing

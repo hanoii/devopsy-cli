@@ -1035,15 +1035,16 @@ func runDoor(args []string) int {
 	_ = os.Chdir(home)
 	// A rendered file holds the project's environment, so it goes first, whatever comes
 	// of the request: nothing of it stays behind a refusal.
+	bound := judgeBound(args)
 	var rendered map[string]any
 	var renderErr error
 	switch {
 	case len(args) >= 3 && args[0] == "compose":
-		rendered, renderErr = takeFile(doorWho, args[2])
+		rendered, renderErr = takeFile(doorWho, args[2], nil)
 	case len(args) == 2 && args[0] == "entries":
-		rendered, renderErr = takeFile(doorWho, args[1])
+		rendered, renderErr = takeFile(doorWho, args[1], nil)
 	case len(args) >= 3 && args[0] == "judge":
-		rendered, renderErr = takeFile(doorWho, args[2])
+		rendered, renderErr = takeFile(doorWho, args[2], bound)
 	}
 	settings, err := remote.DoorSettingsOf(doorWho)
 	if err != nil {
@@ -1074,7 +1075,7 @@ func runDoor(args []string) int {
 		return doorRefused(refusal, fmt.Errorf("refused: the project's uid claims: %w", err))
 	}
 	policy.ProjectUIDs = claimedUIDs(claims)
-	side := &doorSide{handedOver: handedOver(args), policy: policy, claims: claims, uidRoot: releases.Root, imagesRoot: releases.Root, real: realDocker(), env: os.Environ(), vets: settings.Vets, keysAt: keysAt, keysFile: remote.DoorKeysFile(doorWho), asked: asked}
+	side := &doorSide{handedOver: handedOver(args), policy: policy, claims: claims, uidRoot: releases.Root, imagesRoot: releases.Root, real: realDocker(), env: os.Environ(), vets: settings.Vets, keysAt: keysAt, keysFile: remote.DoorKeysFile(doorWho), asked: asked, bound: bound}
 	// With no key left, or an end pending: what a removed key left running gets nothing.
 	if err := side.stillAsked(); err != nil {
 		return side.refused(fmt.Errorf("refused: %w", err))
@@ -1092,11 +1093,6 @@ func runDoor(args []string) int {
 // judge's doorForNow, as the start locks' and the generation's are, and 2 at any other request,
 // as a compose request's is (startExit).
 func (s *doorSide) begin(users doorUsers, args []string) int {
-	// A judge is an ask, its caller waiting at most doorAskWait: every wait of its side, one
-	// after another, shares waitBound.
-	if len(args) > 0 && args[0] == "judge" {
-		s.bound = newSharedBound(waitBound)
-	}
 	users.bound = s.bound
 	var err error
 	if s.projectID, err = users.atStart(s.policy.Project); err != nil {
@@ -1109,6 +1105,24 @@ func (s *doorSide) begin(users doorUsers, args []string) int {
 	s.liveUsers = door.LiveUsersOf(users.dir)
 	s.gens = generations{doorDir: users.dir, bound: s.bound}
 	return 0
+}
+
+// builderTiming is the side's builder waits (builderTiming.orServer), the lock's bounded by
+// what is left of a judge's shared bound when that is less.
+func (s *doorSide) builderTiming() builderTiming {
+	t := s.timing.orServer()
+	t.lock = s.bound.within(t.lock)
+	return t
+}
+
+// judgeBound is the one bound a request's waits share, from its start, for a judge (args its
+// words): an ask, its caller waiting doorAskWait at most, so every wait of its side, one after
+// another, shares waitBound; nil for any other request, each wait its own bound.
+func judgeBound(args []string) *sharedBound {
+	if len(args) > 0 && args[0] == "judge" {
+		return newSharedBound(waitBound)
+	}
+	return nil
 }
 
 // answer is the door's answer to a request, args its words (none of them trusted), rendered
@@ -1366,8 +1380,8 @@ func hostIDs(deploy *user.User, users []string) []int {
 }
 
 // takeFile reads a rendered file by the caller's rights, and removes it.
-func takeFile(who, path string) (map[string]any, error) {
-	out, err := doorAnswer(doorRead(who, "take", path), maxRendered, doorReadWait)
+func takeFile(who, path string, bound *sharedBound) (map[string]any, error) {
+	out, err := doorAnswer(doorRead(who, "take", path), maxRendered, bound.within(doorReadWait))
 	if err != nil {
 		return nil, errors.New("refused: not a file this project's user can read")
 	}
@@ -1892,7 +1906,7 @@ func (s *doorSide) compose(config string, file map[string]any, profiles, dir str
 			}
 		}
 		// Ahead of the file's descriptor, which the stopper would otherwise inherit.
-		if built, err = useBuilder(s.policy.Space, s.policy.Project, devopsyPath(), s.env, s.timing.orServer()); err != nil {
+		if built, err = useBuilder(s.policy.Space, s.policy.Project, devopsyPath(), s.env, s.builderTiming()); err != nil {
 			return s.refused(fmt.Errorf("refused: %w", err))
 		}
 	}
@@ -2300,7 +2314,7 @@ func (s *doorSide) ensureBuilder() ([]string, error) {
 	}
 	// Its network, made again when a prune took it, and its container on it (builderBootable).
 	network_ := func() error {
-		if err := builderBootable(probe, s.policy.Space, s.policy.Project, s.timing.orServer()); err != nil {
+		if err := builderBootable(probe, s.policy.Space, s.policy.Project, s.builderTiming()); err != nil {
 			return fmt.Errorf("refused: %s's builder cannot boot: %v", s.policy.Project, err)
 		}
 		return nil
@@ -2332,7 +2346,7 @@ func (s *doorSide) ensureBuilder() ([]string, error) {
 		// (repairUnder), so that no build boots or runs on it meanwhile.
 		// Its refusal says which step stopped it: the wait (it stays as it is), a look (it does
 		// not read), the removal (it stays) or the make (it is gone).
-		err := repairUnder(s.policy.Space, s.policy.Project, s.timing.orServer(), func() (bool, error) {
+		err := repairUnder(s.policy.Space, s.policy.Project, s.builderTiming(), func() (bool, error) {
 			_, ok, err := right()
 			if err != nil {
 				return false, fmt.Errorf("does not read: %v", err)

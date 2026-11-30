@@ -176,7 +176,13 @@ func TestDoorVetEndsAtItsBound(t *testing.T) {
 		if code := side.vet(remote.DoorVet{Prefix: "vetted.", Command: vet}, nil); code != doorForNow || time.Since(start) > 10*time.Second {
 			t.Errorf("shared %v, a vet past its bound: exit %d after %s", shared, code, time.Since(start))
 		}
-		if want := "devopsy: waiting for this server's check of the project's vetted.* labels, up to 2 seconds\ndevopsy: error: " + report.VetTimedOut.Msg() + "\ndevopsy: | " + report.VetTimedOut.ForAdmin() + "\n"; said.String() != want {
+		want := "devopsy: waiting for this server's check of the project's vetted.* labels, up to 2 seconds\ndevopsy: error: " + report.VetTimedOut.Msg() + "\ndevopsy: | " + report.VetTimedOut.ForAdmin() + "\n"
+		// Cut by what was left of the request's time, not by its own: no W0012, which says the
+		// vet's two minutes.
+		if shared {
+			want = "devopsy: waiting for this server's check of the project's vetted.* labels, up to 2 seconds\ndevopsy: error: " + vetCutShort("vetted.", false) + "\n"
+		}
+		if said.String() != want {
 			t.Errorf("shared %v, said:\n%s\nwant:\n%s", shared, said.String(), want)
 		}
 		waitGone(t, child)
@@ -186,8 +192,10 @@ func TestDoorVetEndsAtItsBound(t *testing.T) {
 	}
 }
 
-// A judge's door side shares one bound across its waits (doorSide.begin), the start of any other
-// request none: a compose request's start is a hand-over, as long as the operator's command.
+// A judge's door side shares one bound across its waits from the request's start (judgeBound,
+// before its file is taken), passed to the live users' list and the generations (begin); any
+// other request none: a compose request's start is a hand-over, as long as the operator's
+// command.
 func TestDoorJudgeSharesOneBound(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -196,7 +204,7 @@ func TestDoorJudgeSharesOneBound(t *testing.T) {
 		request string
 		bound   bool
 	}{{"judge", true}, {"compose", false}, {"uids", false}} {
-		side := &doorSide{policy: door.Policy{Project: "shop"}, log: report.New(io.Discard, false, 0)}
+		side := &doorSide{policy: door.Policy{Project: "shop"}, log: report.New(io.Discard, false, 0), bound: judgeBound([]string{c.request})}
 		if code := side.begin(users, []string{c.request}); code != 0 {
 			t.Fatalf("%s: begin exit %d", c.request, code)
 		}

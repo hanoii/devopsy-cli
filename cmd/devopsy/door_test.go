@@ -2543,3 +2543,15 @@ func TestDoorWithNoSettingsSaysWhy(t *testing.T) {
 		t.Errorf("a config that does not read: exit %d, said:\n%s", code, said.String())
 	}
 }
+
+// A side's builder waits for the builder's lock (a build's use, a claim's repair) at most what is
+// left of a judge's shared bound, and with none their own minute (builderTiming).
+func TestDoorBuilderLockWithinTheJudgesBound(t *testing.T) {
+	t.Parallel()
+	if got := (&doorSide{}).builderTiming().lock; got != builderTimes.lock {
+		t.Errorf("with no shared bound: %s", got)
+	}
+	if got := (&doorSide{bound: newSharedBound(2 * time.Second)}).builderTiming().lock; got > 2*time.Second {
+		t.Errorf("with 2s left of a shared bound: %s", got)
+	}
+}

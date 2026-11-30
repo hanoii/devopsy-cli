@@ -192,7 +192,7 @@ func TestDoorTakesTheFileOnce(t *testing.T) {
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	file, err := takeFile("devopsy-shop", path)
+	file, err := takeFile("devopsy-shop", path, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,11 +210,11 @@ func TestDoorTakesTheFileOnce(t *testing.T) {
 		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := takeFile("devopsy-shop", path); err == nil {
+		if _, err := takeFile("devopsy-shop", path, nil); err == nil {
 			t.Errorf("%s is taken", name)
 		}
 	}
-	if _, err := takeFile("devopsy-shop", filepath.Join(dir, "gone")); err == nil {
+	if _, err := takeFile("devopsy-shop", filepath.Join(dir, "gone"), nil); err == nil {
 		t.Error("no file is taken")
 	}
 }

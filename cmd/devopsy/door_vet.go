@@ -53,8 +53,12 @@ type vetBump struct {
 // is what it said on stderr.
 type vetRun struct {
 	vetOut
-	status   int
-	killed   bool
+	status int
+	killed bool
+	// short says the run was bounded by what was left of a judge's shared bound, less than
+	// its own: a kill then is the request's time spent, not the vet's.
+	short    bool
+	bound    time.Duration
 	startErr error
 	said     string
 }
@@ -126,9 +130,10 @@ func (s *doorSide) runVet(v remote.DoorVet, checked []byte, rerun bool) vetRun {
 	c.WaitDelay = time.Second
 	g := s.claimCut()
 	defer g.end()
-	w := boundedWait{what: vetWhat(v.Prefix), bound: s.bound.within(cmp.Or(s.vetWait, vetWait)), quiet: vetQuiet}
+	own := cmp.Or(s.vetWait, vetWait)
+	w := boundedWait{what: vetWhat(v.Prefix), bound: s.bound.within(own), quiet: vetQuiet}
 	killed, err := g.runSaid(c, w, s.logger())
-	run := vetRun{status: -1, killed: killed, said: strings.TrimSpace(said.String())}
+	run := vetRun{status: -1, killed: killed, short: w.bound < own, bound: w.bound, said: strings.TrimSpace(said.String())}
 	run.vetOut = parseVetOut(out.Bytes(), out.over)
 	switch {
 	case killed:
@@ -152,6 +157,12 @@ func (s *doorSide) vetVerdict(v remote.DoorVet, run vetRun) int {
 	case run.startErr != nil:
 		log.SayForAdmin(report.ErrorLevel, report.VetFailed)
 		doorRecord(fmt.Sprintf("refused: the vet %s did not start: %v", v.Command, run.startErr))
+	case run.killed && run.short:
+		// The request's time ran out, spent mostly on the waits before the vet: its own two
+		// minutes never came, so no W0012, and the next try waits less.
+		line := vetCutShort(v.Prefix, s.judging)
+		log.Error(line)
+		doorRecord(fmt.Sprintf("%s: the vet %s had %s left: %s", line, v.Command, boundWords(run.bound), run.said))
 	case run.killed:
 		log.SayForAdmin(report.ErrorLevel, report.VetTimedOut)
 		doorRecord(fmt.Sprintf("refused: the vet %s did not end in %s: %s", v.Command, boundWords(cmp.Or(s.vetWait, vetWait)), run.said))
@@ -192,6 +203,12 @@ func vetRefusal(prefix string, problems int, judging bool) string {
 // own words above saying why.
 func vetForNow(prefix string, judging bool) string {
 	return "refused for now by " + vetWhat(prefix) + vetEnd(judging) + ": try again"
+}
+
+// vetCutShort is the door's line for a vet ended when a judge's time ran out, spent on what
+// it waited for before (doorSide.bound): of the moment, the next try having its whole time.
+func vetCutShort(prefix string, judging bool) string {
+	return "refused for now: " + vetWhat(prefix) + " had too little of this check's time left, spent waiting for other work on the server" + vetEnd(judging) + ": try again"
 }
 
 // vetEnd is how the door's line after a vet's refusal ends: nothing started, or at a judge
