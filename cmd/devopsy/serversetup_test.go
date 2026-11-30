@@ -3351,3 +3351,18 @@ func TestUpgradeRefusedAsAnotherDeployUserOffersNoSetup(t *testing.T) {
 		}
 	}
 }
+
+// A first --server-setup that fails (what was applied did not hold, exit 1) never says the
+// server is set up: that line is said last, and only when the setup went through.
+func TestServerSetupFailedNeverSaysSetUp(t *testing.T) {
+	t.Parallel()
+	s, _ := setupServer(t)
+	write(t, filepath.Join(filepath.Dir(s.root), "bin", "sysctl"), "#!/bin/sh\nexit 1\n", 0o755)
+	out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes")
+	if code != 1 || !strings.Contains(out, "error: what was applied did not hold") {
+		t.Fatalf("the apply did not fail as set up (%d):\n%s", code, out)
+	}
+	if strings.Contains(out, "this server is set up by devopsy now") {
+		t.Errorf("a failed setup (%d) says the server is set up:\n%s", code, out)
+	}
+}

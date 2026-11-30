@@ -1052,7 +1052,14 @@ func applySetup(h setupHost, a setupApply) int {
 		}
 		report.Error(msg, details...)
 	}
+	// newRecord is the record this apply made first, said last, once the setup went through
+	// (Docker's restart included): after a failure, a line saying the server is set up would
+	// be read last.
+	newRecord := ""
 	end := func() int {
+		if newRecord != "" && failures == 0 {
+			report.Info("this server is set up by devopsy now: its record is " + newRecord)
+		}
 		if (refused || failures > 0) && !a.upgrade {
 			return 1
 		}
@@ -1289,8 +1296,7 @@ func applySetup(h setupHost, a setupApply) int {
 		if err := setup.WriteRecord(record, next); err != nil {
 			fail(err.Error())
 		} else if !rd.exists {
-			// Said once the setup is done, Docker's restart included.
-			defer report.Info("this server is set up by devopsy now: its record is " + record)
+			newRecord = record
 		}
 	}
 	if queued {
