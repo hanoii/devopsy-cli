@@ -363,14 +363,13 @@ fi
 }
 
 // killedSays is shell after a devopsy on the server ended with the
-// status in $<status>: killed by a signal (above 128: SIGKILL, the OOM
-// killer), it said nothing of how it left the environment, so this
+// status in $<status>: killed by a signal (wasKilled), it said nothing of how it left the environment, so this
 // says: a mark (its first write done) with the ways out, else, with
 // nothing (non-empty), what it stopped started again in the current
 // release, whatever the script's directory (settleSync), and nothing
 // written. A failure of its own said so itself.
 func killedSays(t *Target, projectName, status, nothing string) string {
-	s := `if [ "$` + status + `" -gt 128 ]; then
+	s := `if ` + wasKilled(status) + `; then
 ` + markRefusal(t, killed(status), syncFixes(t), ":")
 	if nothing != "" {
 		s += `if [ ! -e "$base/` + SyncIncompleteFile + `" ]; then
@@ -378,6 +377,14 @@ func killedSays(t *Target, projectName, status, nothing string) string {
 `
 	}
 	return s + "fi\n"
+}
+
+// wasKilled is shell, true when $<status>, a devopsy's exit on the server, says a signal
+// ended it unawares (above 128: SIGKILL, the OOM killer), so it said nothing of how it left
+// the environment. 130 is no kill: devopsy's own exit for an interrupt it noticed (failErr),
+// whose outcome it said itself.
+func wasKilled(status string) string {
+	return `[ "$` + status + `" -gt 128 ] && [ "$` + status + `" -ne 130 ]`
 }
 
 // killed opens what every script says once the devopsy it ran was
@@ -1415,7 +1422,7 @@ export ` + ImportEndEnv + "=" + Quote(end) + "\n" + acceptLine + devopsyCall(pro
   rm -f "$base/` + StreamSpoolPrefix + `"` + Quote(service) + `.*
   # Past its mark nothing else stops what runs on the data: a release is
   # refused before anything would, so only the next import of the service.
-  if [ "$im_status" -gt 128 ] && read_mark && [ "$mk_kind" = ` + IncompleteImport + ` ]; then
+  if ` + wasKilled("im_status") + ` && read_mark && [ "$mk_kind" = ` + IncompleteImport + ` ]; then
     ` + devopsyCall(projectName, []string{"--sync-services", "end-import", service}, false) + ` || devopsy --say warning "ending the import failed ($?): what ran on its data may still run"
   fi
 ` + killedSays(t, projectName, "im_status", "nothing imported") + `  exit "$im_status"
@@ -1457,7 +1464,7 @@ func ResolvedScript(t *Target, projectName, service string) string {
 ` + devopsyCall(projectName, []string{"--import", service, "--resolved", "--yes"}, false) + ` || rv_status=$?
 # Killed (SIGKILL, the OOM killer), it said nothing: the mark stays, what
 # it started perhaps running under it.
-if [ "$rv_status" -gt 128 ]; then
+if ` + wasKilled("rv_status") + `; then
   ` + killedLine("rv_status", "", "the import of "+service+" is not resolved, its mark still there and what it started perhaps running", "devopsy @"+HintAddress(t)+" --import "+service+" --resolved") + `fi
 exit "$rv_status"
 `

@@ -148,7 +148,7 @@ cd "$base/current"
 id=$(devopsy ` + ReleaseIDFlag + ` "$snaps")
 devopsy --say info "taking snapshot $id of ${cur#releases/}"
 ` + timerStart(SnapshotSinceEnv) + `export ` + SnapshotSinceEnv + `
-` + strings.Replace(step("stopped", `"$id"`, `"$base/$cur"`), `[ "$sb" = 0 ] || exit "$sb"`, `if [ "$sb" -gt 128 ]; then
+` + strings.Replace(step("stopped", `"$id"`, `"$base/$cur"`), `[ "$sb" = 0 ] || exit "$sb"`, `if `+wasKilled("sb")+`; then
   # Killed outright (SIGKILL, the OOM killer): what it stopped starts
   # again now, under the locks it held, rather than at the next settle.
   set +e

@@ -58,7 +58,7 @@ if [ -n "$dir" ]; then
   (cd "$dir" && ` + devopsyCall(projectName, []string{"--destroy-data"}, false) + `) || {
     s=$?; image_unlock
     # Killed (SIGKILL, the OOM killer), it said nothing of where it was.
-    if [ "$s" -gt 128 ]; then
+    if ` + wasKilled("s") + `; then
       ` + killedLine("s", "", "$base is not removed, and the destroy may have stopped halfway, its containers and volumes perhaps gone", "devopsy @"+HintAddress(t)+" --destroy") + `    else
       devopsy --say error "$base is not removed" || true
     fi
