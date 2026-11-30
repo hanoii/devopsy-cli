@@ -88,31 +88,46 @@ func TestReleaseSettingsSaysWhatDoesNotRead(t *testing.T) {
 }
 
 // A project user's --release-settings refuses an environment of another project, naming its
-// own and the fixes, before the script uploads anything; its own project's goes on.
+// own, before the script uploads anything; its own project's goes on. Its fix is the address
+// as typed with the other project's user (the likely mistake is the address), never renaming
+// the checkout to the user's project, which would release this checkout over that project's
+// environments; in words when the address names no server.
 func TestReleaseSettingsOwnProjectOnly(t *testing.T) {
 	t.Parallel()
-	if err := ownProjectOnly("devopsy-shop", "shop"); err != nil {
+	typed := remote.Session{Command: "devopsy @devopsy-shop@vm1:prod --status", Host: "devopsy-shop@vm1"}
+	if err := ownProjectOnly("devopsy-shop", "shop", typed); err != nil {
 		t.Errorf("its own project refused: %v", err)
 	}
-	if err := ownProjectOnly("deploy", "shop"); err != nil {
+	if err := ownProjectOnly("deploy", "shop", typed); err != nil {
 		t.Errorf("a login named for no project refused: %v", err)
 	}
 	for _, other := range []string{"blog", "shop-eu"} {
-		err := ownProjectOnly("devopsy-shop", other)
-		if err == nil {
-			t.Fatalf("%s's environment let through", other)
-		}
-		f, ok := err.(*report.Failure)
-		if !ok {
-			t.Fatalf("not a failure with its fixes: %v", err)
-		}
-		lines := f.Msg
-		for _, r := range f.Remedies {
-			lines += "\n" + r.Text
-		}
-		for _, want := range []string{"devopsy-shop can only work with environments of project shop, not " + other + "'s", "project: shop", "devopsy-" + other} {
-			if !strings.Contains(lines, want) {
-				t.Errorf("no %q in:\n%s", want, lines)
+		for _, s := range []remote.Session{typed, {Command: "devopsy @prod --status", Host: "devopsy-shop@vm1"}} {
+			err := ownProjectOnly("devopsy-shop", other, s)
+			if err == nil {
+				t.Fatalf("%s's environment let through", other)
+			}
+			f, ok := err.(*report.Failure)
+			if !ok {
+				t.Fatalf("not a failure with its fixes: %v", err)
+			}
+			lines := f.Msg
+			for _, r := range f.Remedies {
+				lines += "\n" + r.Text + "\n" + strings.Join(r.Cmds, "\n")
+			}
+			want := []string{"devopsy-shop works only with project shop's environments, and this checkout's project is " + other, "--project-users add " + other}
+			if s == typed {
+				want = append(want, "devopsy @devopsy-"+other+"@vm1:prod --status")
+			} else {
+				want = append(want, "devopsy-"+other+", by its login in the address")
+			}
+			for _, w := range want {
+				if !strings.Contains(lines, w) {
+					t.Errorf("no %q in:\n%s", w, lines)
+				}
+			}
+			if strings.Contains(lines, "project: shop") {
+				t.Errorf("a fix renames the checkout to shop:\n%s", lines)
 			}
 		}
 	}

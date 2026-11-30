@@ -117,10 +117,16 @@ func TestDeployUserLeavesAProjectUsersNames(t *testing.T) {
 	write(t, filepath.Join(home, "door", "users", "devopsy-shop.yaml"), "project: shop\n", 0o644)
 	releases := func() int { e, _ := os.ReadDir(filepath.Join(s.root, "shop", "prod", "releases")); return len(e) }
 	before := releases()
-	for _, args := range [][]string{{"@prod", "--destroy", "--yes"}, {"@prod", "--release"}} {
+	// Its fix is the command typed, by that user's login, or in words when the address names no
+	// server; never a placeholder.
+	for _, args := range [][]string{{"@prod", "--destroy", "--yes"}, {"@prod", "--release"}, {"@devopsy@one:prod", "--release"}} {
 		out, code := s.run(nil, args...)
 		docker, _ := s.logs()
-		if code == 0 || !strings.Contains(out, "compose project shop-prod is under the names of project user devopsy-shop here") ||
+		fix := "address it as that user, devopsy-shop, by its login in the address"
+		if args[0] != "@prod" {
+			fix = "$ devopsy @devopsy-shop@one:prod --release\n"
+		}
+		if code == 0 || !strings.Contains(out, "compose project shop-prod is project user devopsy-shop's on this server") || !strings.Contains(out, fix) || strings.Contains(out, "<") ||
 			strings.Contains(out, "cannot tell its release settings") || docker != "" {
 			t.Errorf("%v (%d):\n%s\n%s", args, code, out, docker)
 		}

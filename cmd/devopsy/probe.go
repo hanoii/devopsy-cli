@@ -99,7 +99,7 @@ func runReleaseSettings(args []string) int {
 		return remote.SettingsRefusedExit
 	}
 	if len(args) == 2 && asProjectUser() {
-		if err := ownProjectOnly(currentLogin().name, args[0]); err != nil {
+		if err := ownProjectOnly(currentLogin().name, args[0], remote.SessionFrom(os.Getenv)); err != nil {
 			failErr(err)
 			return remote.SettingsRefusedExit
 		}
@@ -129,8 +129,8 @@ func runReleaseSettings(args []string) int {
 			return remote.SettingsRefusedExit
 		}
 		if who != "" {
-			failErr(&report.Failure{Msg: "compose project " + args[1] + " is under the names of project user " + who + " here: as the deploy user, devopsy would act on that user's containers and volumes",
-				Remedies: []report.Remedy{report.Fix("address it as that user, for example:", "DEVOPSY_SERVER="+who+"@<server> devopsy @<target> --release")}})
+			failErr(&report.Failure{Msg: "compose project " + args[1] + " is project user " + who + "'s on this server: as the deploy user, devopsy would act on that user's containers and volumes",
+				Remedies: []report.Remedy{offer(report.Fix, "address it as that user:", remote.SessionFrom(os.Getenv).CommandAs(who), "address it as that user, "+who+", by its login in the address")}})
 			return remote.SettingsRefusedExit
 		}
 	}
@@ -158,14 +158,16 @@ func saySettingsUnread(err error) {
 // ownProjectOnly refuses a project user (its login, me) an environment of a project other
 // than its own, by its name (door.ProjectOfUser), before the script uploads or changes
 // anything: the door would refuse it only once the release is uploaded into the user's home.
-func ownProjectOnly(me, project string) error {
+// Its fix is the command typed (s's) by the other project's user: the likely mistake is the
+// address (a server's variable copied), never the checkout's project, whose rename would
+// release this code over the user's own project's environments.
+func ownProjectOnly(me, project string, s remote.Session) error {
 	own := door.ProjectOfUser(me)
 	if own == "" || own == project {
 		return nil
 	}
-	return &report.Failure{Msg: me + " can only work with environments of project " + own + ", not " + project + "'s",
-		Remedies: []report.Remedy{
-			report.Fix("set project: " + own + " in .devopsy/config.yaml to release this checkout as " + own),
-			report.Fix("release it as " + project + "'s own project user, " + door.UserOf(project) + ", which this server's deploy user adds with --project-users"),
-		}}
+	user := door.UserOf(project)
+	adds := "if the server has one (its admin adds it with --project-users add " + project + ")"
+	return &report.Failure{Msg: me + " works only with project " + own + "'s environments, and this checkout's project is " + project,
+		Remedies: []report.Remedy{offer(report.Fix, "address it as "+project+"'s project user, "+adds+":", s.CommandAs(user), "address it as "+project+"'s project user, "+user+", by its login in the address, "+adds)}}
 }

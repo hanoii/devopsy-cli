@@ -336,7 +336,7 @@ func TestDoorProjectsLife(t *testing.T) {
 		".devopsy/config.yaml":  "project: doorstray\ndefaults:\n  mode: image\n  release: up -d --wait\nenvironments:\n  prod: {}\n",
 		".devopsy/compose.yaml": "services:\n  web:\n" + doorService + "    command: [sleep, infinity]\n",
 	})
-	if out, code := op(t, stray, "devopsy @prod --release"); code == 0 || !saysWords(out, "devopsy-doorlife can only work with environments of project doorlife, not doorstray's") {
+	if out, code := op(t, stray, "devopsy @prod --release"); code == 0 || !saysWords(out, "devopsy-doorlife works only with project doorlife's environments, and this checkout's project is doorstray") {
 		t.Errorf("another project's release as devopsy-doorlife (%d):\n%s", code, out)
 	}
 	if out, code := doorRoot(t, "ls -A /home/devopsy-doorlife"); code != 0 || strings.Contains(out, "doorstray") {
