@@ -1325,6 +1325,9 @@ image_holders() {
 image_lock() {
   il_opt=
   [ "$1" = shared ] && il_opt=-s
+  # This user's alone, one made open before closed: flock takes a read-only descriptor, and
+  # another user's exclusive holder would hold every removal on the server.
+  (umask 077 && : >>"$images_dir/` + ImagesLock + `" && chmod 600 "$images_dir/` + ImagesLock + `") 2>/dev/null || :
   exec 8>"$images_dir/` + ImagesLock + `"
   if ! ` + lockNow(8, "$il_opt ") + `; then
     if [ "${3:-}" = now ]; then
@@ -1356,8 +1359,8 @@ image_lock() {
     return 1
   fi
   # Only for messages: a full disk must not fail the lock.
-  mkdir -p "$images_dir/` + ImagesHolders + `" 2>/dev/null || true
-  printf '%s %s %s\n' "$(date +%s)" ` + Quote(strings.ReplaceAll(holder, " ", "_")) + ` "$2" 2>/dev/null >"$images_dir/` + ImagesHolders + `/$$" || true
+  mkdir -p -m 700 "$images_dir/` + ImagesHolders + `" 2>/dev/null && chmod 700 "$images_dir/` + ImagesHolders + `" 2>/dev/null || true
+  (umask 077 && printf '%s %s %s\n' "$(date +%s)" ` + Quote(strings.ReplaceAll(holder, " ", "_")) + ` "$2" >"$images_dir/` + ImagesHolders + `/$$") 2>/dev/null || true
 }
 image_unlock() {
   rm -f "$images_dir/` + ImagesHolders + `/$$" 2>/dev/null || true

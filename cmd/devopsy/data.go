@@ -586,8 +586,16 @@ func (l imagesLock) take(ctx context.Context, log *report.Logger) (unlock func()
 // (remote.HolderLine), which a waiter's message reads: for messages only, so a write that
 // fails fails nothing.
 func imagesLockAt(root string, how int, who, doing string) (unlock func(), ok bool, err error) {
-	f, err := os.OpenFile(filepath.Join(root, remote.ImagesLock), os.O_WRONLY|os.O_CREATE, 0o644)
+	// This user's alone, one made open before closed: flock takes any descriptor, a read-only
+	// one too, and another user's exclusive holder would hold every removal on the server.
+	f, err := os.OpenFile(filepath.Join(root, remote.ImagesLock), os.O_WRONLY|os.O_CREATE, 0o600)
+	if err == nil {
+		err = f.Chmod(0o600)
+	}
 	if err != nil {
+		if f != nil {
+			f.Close()
+		}
 		return nil, false, fmt.Errorf("the server's image lock: %w", err)
 	}
 	if ok, err := tryFlock(f, how); !ok {
@@ -600,8 +608,8 @@ func imagesLockAt(root string, how int, who, doing string) (unlock func(), ok bo
 	holder := ""
 	if who != "" {
 		holder = filepath.Join(root, remote.ImagesHolders, strconv.Itoa(os.Getpid()))
-		if os.MkdirAll(filepath.Dir(holder), 0o755) == nil {
-			_ = os.WriteFile(holder, []byte(remote.HolderLine(time.Now(), who, doing)), 0o644)
+		if os.MkdirAll(filepath.Dir(holder), 0o700) == nil && os.Chmod(filepath.Dir(holder), 0o700) == nil {
+			_ = os.WriteFile(holder, []byte(remote.HolderLine(time.Now(), who, doing)), 0o600)
 		}
 	}
 	return func() {

@@ -2670,6 +2670,20 @@ func TestImageLockAcrossUsers(t *testing.T) {
 	if out, err := c.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "took" || !fileExists(filepath.Join(home, ImagesLock)) {
 		t.Errorf("a project user's lock under a root it cannot write (%v):\n%s", err, out)
 	}
+	// The deploy user's lock is its own alone, one made open before closed by a take, and so
+	// are its holders: flock takes a read-only descriptor, and another user's exclusive holder
+	// would hold every removal on the server.
+	if out := remove(deploy, "app"); !strings.Contains(out, "took") {
+		t.Fatalf("the deploy user's removal, its images free:\n%s", out)
+	}
+	for path, want := range map[string]os.FileMode{
+		filepath.Join(deploy, ImagesLock):    0o600,
+		filepath.Join(deploy, ImagesHolders): 0o700,
+	} {
+		if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != want {
+			t.Errorf("%s: %v (%v), want %v", filepath.Base(path), fi.Mode(), err, want)
+		}
+	}
 
 	// A project user's fetch, in its own root.
 	for _, c := range []struct {
