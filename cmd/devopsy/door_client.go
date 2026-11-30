@@ -477,11 +477,11 @@ func doorEntry(mnt, e string, file bool) error {
 	return err
 }
 
-// doorRefusedIt says whether an ask got as far as the door, whose refusal is 2. sudo with
-// no rule for this user fails 1, which is every server with no door.
+// doorRefusedIt says whether an ask got as far as the door, whose refusal is doorAskRefused.
+// sudo with no rule for this user fails 1, which is every server with no door.
 func doorRefusedIt(err error) bool {
 	var ee *exec.ExitError
-	return errors.As(err, &ee) && ee.ExitCode() == 2
+	return errors.As(err, &ee) && ee.ExitCode() == doorAskRefused
 }
 
 // doorSaid is a refusal of a door asked quietly: its lines as the door said them, through

@@ -12,13 +12,11 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
-// checkImagesExit is --check-images' exit when something needs another
-// image than the release fetched: a release applies it.
-// checkImagesMissing is --hint's when compose requires a variable that
-// is not set: neither a reload nor a release goes until it is.
+// checkImagesExit and checkImagesMissing are --check-images' exits that --vars' check reads
+// (remote.CheckImagesReleaseExit, CheckImagesMissingExit).
 const (
-	checkImagesExit    = 3
-	checkImagesMissing = 4
+	checkImagesExit    = remote.CheckImagesReleaseExit
+	checkImagesMissing = remote.CheckImagesMissingExit
 )
 
 // runCheckImages is the hidden CheckImagesFlag [--hint], run

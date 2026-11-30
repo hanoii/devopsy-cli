@@ -648,6 +648,15 @@ const LockGaveUpExit = 75
 // snapshot (said), which its script goes on from: between devopsy's pieces only.
 const SnapshotSkippedExit = 3
 
+// CheckImagesReleaseExit is --check-images' exit when something needs another image than
+// the release fetched (a release applies it), and CheckImagesMissingExit --hint's when compose
+// requires a variable that is not set (neither a reload nor a release goes until it is): read
+// by --vars' check (Applied.Word), between devopsy's pieces only.
+const (
+	CheckImagesReleaseExit = 3
+	CheckImagesMissingExit = 4
+)
+
 // ImagesRebuildExit is --images restore's exit when an image the release builds is gone, which
 // its script fetches and restores again: between devopsy's pieces only, every failure of
 // devopsy's exiting 1.

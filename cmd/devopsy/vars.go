@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/compose-spec/compose-go/v2/dotenv"
@@ -423,7 +424,7 @@ type outcome struct {
 func outcomeOf(t *remote.Target, a remote.Applied, edit cli.Edit) outcome {
 	status := report.Hint("as --status shows:", "devopsy @"+targetRef(t)+" --status")
 	reload := report.Hint("to apply it now:", "devopsy @"+targetRef(t)+" --reload")
-	if edit.Known && edit.Unchanged && a.Word != "4" && a.Word != "busy" {
+	if edit.Known && edit.Unchanged && a.Word != strconv.Itoa(remote.CheckImagesMissingExit) && a.Word != "busy" {
 		return outcome{}
 	}
 	switch a.Word {
@@ -441,7 +442,7 @@ func outcomeOf(t *remote.Target, a remote.Applied, edit cli.Edit) outcome {
 		return outcome{details: []string{"its release was cut off past its switch: a reload applies it once that is finished"}, hints: []report.Remedy{status}}
 	case "0":
 		return outcome{details: []string{"running containers keep their old values until a reload recreates them"}, hints: []report.Remedy{reload}}
-	case "3":
+	case strconv.Itoa(remote.CheckImagesReleaseExit):
 		var what []string
 		for _, l := range a.Lines {
 			if v, ok := strings.CutPrefix(l, "image "); ok {
@@ -449,7 +450,7 @@ func outcomeOf(t *remote.Target, a remote.Applied, edit cli.Edit) outcome {
 			}
 		}
 		return outcome{details: append([]string{"it needs another image than the release runs, which only a release fetches:"}, what...), hints: []report.Remedy{report.Hint("to apply it:", "devopsy @"+remote.HintAddress(t)+" --release")}}
-	case "4":
+	case strconv.Itoa(remote.CheckImagesMissingExit):
 		if m := cli.ParseMissing(a.Lines); m != nil {
 			e := m.Explain(edit)
 			return outcome{details: e.Details, missing: &e}

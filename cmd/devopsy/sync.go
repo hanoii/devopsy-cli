@@ -2328,9 +2328,15 @@ func shareable(src dataSet, childMnt string, shares map[string]bool) map[string]
 	return ok
 }
 
+// shareSpecial and shareNoReflink are shareScript's exits, read by shareInto.
+const (
+	shareSpecial   = 3
+	shareNoReflink = 4
+)
+
 // shareScript is shareInto's, for $1 the parent's data and $2 the
-// child's. Before anything changes: exit 3 when $1 holds anything but
-// files, directories and links, and 4 when one of its files does not
+// child's. Before anything changes: exit shareSpecial when $1 holds anything but
+// files, directories and links, and shareNoReflink when one of its files does not
 // clone into $2 by reflinks (the filesystem has none, or they differ).
 // Then $2 emptied, never removed, and $1 cloned into it, twice when the
 // first fails (a file the live parent removed meanwhile fails cp, which
@@ -2338,10 +2344,10 @@ func shareable(src dataSet, childMnt string, shares map[string]bool) map[string]
 // and any special file made meanwhile removed. Last, the parent's owners
 // mapped to the child's own uids, $3 and $4 (uids.MapScript): a clone
 // keeps the owners it is cloned with.
-var shareScript = "set -e\n" + uids.MapScript + `[ -z "$(find "$1" \( ! -type f ! -type d ! -type l \) -print -quit)" ] || exit 3
+var shareScript = "set -e\n" + uids.MapScript + `[ -z "$(find "$1" \( ! -type f ! -type d ! -type l \) -print -quit)" ] || exit ` + strconv.Itoa(shareSpecial) + `
 f=$(find "$1" -type f -print -quit)
 if [ -n "$f" ]; then
-  cp --reflink=always "$f" "$2/.devopsy-reflink.$$" 2>/dev/null || { rm -f "$2/.devopsy-reflink.$$"; exit 4; }
+  cp --reflink=always "$f" "$2/.devopsy-reflink.$$" 2>/dev/null || { rm -f "$2/.devopsy-reflink.$$"; exit ` + strconv.Itoa(shareNoReflink) + `; }
   rm -f "$2/.devopsy-reflink.$$"
 fi
 find "$2" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
@@ -2379,9 +2385,9 @@ func shareInto(ctx context.Context, c container, src, dst, what string, m uids.M
 		report.Info(what + " shared with the parent by reflinks (" + cli.DataCopyReflinkLabel + ")")
 		return true, false
 	case ctx.Err() != nil:
-	case exitCode(err) == 4:
+	case exitCode(err) == shareNoReflink:
 		return false, true
-	case exitCode(err) == 3:
+	case exitCode(err) == shareSpecial:
 		report.Info(what + " holds device nodes, FIFOs or sockets, which no copy carries: rsynced, not shared (" + cli.DataCopyReflinkLabel + ")")
 	default:
 		report.Info(what + ": the clone into the child failed: rsynced (" + cli.DataCopyReflinkLabel + ")")
