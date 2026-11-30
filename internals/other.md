@@ -1,6 +1,6 @@
 # Other features
 
-Code: `cmd/devopsy/status.go`, `serverinfo.go` (and its `_linux.go`, `_darwin.go`), `gc.go`, `sshkeys.go`, `probe.go`, `update.go`, `skill.go`; `internal/complete/`, `internal/skill/`, `internal/probe/`, `internal/update/`, `internal/cli/contexthash.go`, `internal/cli/capabilities.go`, `internal/remote/keys.go`, `internal/remote/sshconfig.go`, `internal/remote/serverinfo.go`, `internal/remote/status.go`, `internal/remote/gc.go`.
+Code: `cmd/devopsy/status.go`, `serverinfo.go` (and its `_linux.go`, `_darwin.go`), `serverfacts.go`, `serverenvs.go`, `gc.go`, `sshkeys.go`, `probe.go`, `update.go`, `skill.go`; `internal/complete/`, `internal/skill/`, `internal/probe/`, `internal/update/`, `internal/cli/contexthash.go`, `internal/cli/capabilities.go`, `internal/remote/keys.go`, `internal/remote/sshconfig.go`, `internal/remote/serverinfo.go`, `internal/remote/status.go`, `internal/remote/gc.go`.
 
 ## --status
 
