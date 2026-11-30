@@ -913,7 +913,7 @@ func failureReport(projectName string) string {
     done <<FR_EOF
 $fr_ps
 FR_EOF
-    [ $# = 0 ] || devopsy --say info "the containers as the failed $failed left them:" "$@" || true
+    [ $# = 0 ] || devopsy --say info "the containers as $failed left them, failing:" "$@" || true
     for fr_c in $fr_badc; do
       fr_h=$(docker inspect -f ` + health + ` "$fr_c" 2>/dev/null) || fr_h=
       [ -z "$fr_h" ] || devopsy --say info "the last health checks of $fr_c:" "$fr_h" || true
@@ -1416,22 +1416,32 @@ func fetchImages(projectName string) string {
 // build, every profile's included (fetchImages).
 var ProfilePull = []string{"--profile", "*", "pull", "--ignore-buildable"}
 
-// NotLive is not_live, for a new release that does not go live: marked
-// failed, so rollbacks skip it and keep never counts it. A first one
+// NotLive is not_live <code> [<what failed>], for a new release that does not go live:
+// marked failed, so rollbacks skip it and keep never counts it. With what failed (a step,
+// which says nothing of devopsy's) it is the error; without, the error is what failed's own,
+// said above, and this the outcome. A first one
 // leaves its environment's directory too: --destroy, or --releases
 // remove failed, takes it away. $rel and $id are set.
 const NotLive = `not_live() {
   ! command -v not_live_hook >/dev/null 2>&1 || not_live_hook
   touch "$rel/` + FailedFile + `"
-  devopsy --say error "release $id not made current"
+  if [ -n "${2:-}" ]; then
+    devopsy --say error "release $id not made current: $2 failed ($1)" "nothing live changed: the release stays on the server, marked failed"
+  else
+    devopsy --say info "release $id not made current: nothing live changed, and the release stays on the server, marked failed"
+  fi
   exit "$1"
 }
 `
 
-// RollbackNotLive is not_live for a rollback: the release it would restore
-// stays as it was.
+// RollbackNotLive is not_live <code> [<what failed>] for a rollback, as NotLive: the release
+// it would restore stays as it was.
 const RollbackNotLive = `not_live() {
-  devopsy --say error "nothing changed: current is still ${prev#releases/}"
+  if [ -n "${2:-}" ]; then
+    devopsy --say error "nothing rolled back: $2 failed ($1)" "nothing changed: current is still ${prev#releases/}"
+  else
+    devopsy --say info "nothing changed: current is still ${prev#releases/}"
+  fi
   exit "$1"
 }
 `

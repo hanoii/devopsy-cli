@@ -1013,7 +1013,7 @@ exit 0
 
 	// abort, on a later release: back to the previous one, restarted.
 	_, errOut, err = run(root, "2", "abort\n")
-	if err == nil || current(root) != "releases/1/code" || !strings.Contains(errOut, "sync failed (1), current is back to 1") {
+	if err == nil || current(root) != "releases/1/code" || !strings.Contains(errOut, "the sync failed (1), current is back to 1") {
 		t.Fatalf("abort (%v), current %q:\n%s", err, current(root), errOut)
 	}
 	if _, err := os.Stat(filepath.Join(base, "releases", "2", FailedFile)); err != nil {

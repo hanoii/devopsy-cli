@@ -291,12 +291,12 @@ func (a *activation) beforeSteps() string {
 	// release:, as a restart's are.
 	if a.rollback {
 		s += `rb_code="$rel/` + CodeDir + `"; export rb_code
-` + inTTY(`"$base/current"`, a.steps("before")+` "$rb_code"`, "not_live $?") + `unset rb_code
+` + inTTY(`"$base/current"`, a.steps("before")+` "$rb_code"`, "not_live $? 'its remote before steps'") + `unset rb_code
 `
 	} else if len(a.p.Before) > 0 {
 		s += "if [ -n \"$prev\" ]; then\n"
 		for _, args := range a.p.Before {
-			s += a.step("before", `"$base/current"`, args, "not_live $?")
+			s += a.step("before", `"$base/current"`, args, "not_live $? "+Quote("its remote before step 'devopsy "+strings.Join(args, " ")+"'"))
 		}
 		s += "else\n  devopsy --say warning \"no current release: remote before steps skipped\"\nfi\n"
 	}
@@ -363,10 +363,10 @@ func (a *activation) checks() string {
 		s += fmt.Sprintf(PrepareScript, devopsyCall(a.project, []string{"--prepare-release"}, false))
 	}
 	if a.rollback {
-		s += inTTY(`"$code"`, a.steps("prepare"), "not_live $?")
+		s += inTTY(`"$code"`, a.steps("prepare"), "not_live $? 'its prepare steps'")
 	}
 	for _, args := range a.p.Prepare {
-		s += a.step("prepare", `"$code"`, args, "not_live $?")
+		s += a.step("prepare", `"$code"`, args, "not_live $? "+Quote("its prepare step 'devopsy "+strings.Join(args, " ")+"'"))
 	}
 	s += fmt.Sprintf("(cd \"$code\" && %s) || not_live $?\n", devopsyCall(a.project, []string{"--missing-vars"}, false))
 	if a.rollback {
@@ -613,8 +613,20 @@ exec 7<&-
 	return s
 }
 
+// what names the activation in its outcome: release <id>, the rollback to <id>, the
+// restore as <id>.
+func (a *activation) what() string {
+	switch {
+	case a.restore != nil:
+		return "the restore as release $id"
+	case a.rollback:
+		return "the rollback to $id"
+	}
+	return "release $id"
+}
+
 // restartPrevious brings the release before back after a failure, in the
-// failure's branch.
+// failure's branch, failed_end defined: each way it ends says the outcome through it.
 func (a *activation) restartPrevious() string {
 	// The previous release, back after a failed run, restarts with its own
 	// images and its own run step: its config's rollback:, else its
@@ -634,6 +646,7 @@ func (a *activation) restartPrevious() string {
       else
         devopsy --say warning "not restarting ${prev#releases/}: the data is from a sync that did not complete, and nothing runs on it until one does: ` + IncompleteWhy + `" ` + syncFixes(a.t) + `
       fi
+      failed_end "${prev#releases/} is current again, not restarted"
       rm -f "$base/` + ActivatingFile + `"; exit "$status"
     fi
     get_images "$base/$prev" "$rel" || {
@@ -661,7 +674,8 @@ func (a *activation) restartPrevious() string {
 	s += a.restartGate([]string{devopsyCall(a.project, []string{"--check-mounts", "restored", "restart"}, false)},
 		"what the failed release started still runs, from its code, until a release goes live", "", false)
 	s += `    devopsy --say info "restarting ${prev#releases/} with its own run step"
-    ` + inTTY(`"$base/current"`, devopsyCall(a.project, []string{"--release-steps", "restart", "run"}, false), `devopsy --say error "restarting ${prev#releases/} failed too ($?): its services may be down" `+sayRemedies(SeeHint(HintAddress(a.t), "what runs", "--status"), LogHint(HintAddress(a.t)))) + `    img ran "$base" "$base/$prev" || true
+    restart_failed=
+    ` + inTTY(`"$base/current"`, devopsyCall(a.project, []string{"--release-steps", "restart", "run"}, false), `{ devopsy --say warning "restarting ${prev#releases/} failed too ($?): its services may be down" `+sayRemedies(SeeHint(HintAddress(a.t), "what runs", "--status"))+`; restart_failed=1; }`) + `    img ran "$base" "$base/$prev" || true
 `
 	if a.releaseSnap() {
 		s += `    [ -z "${rs_id:-}" ] || ` + a.snapStep("release-record", Quote("done"), `"$rel"`) + ` || true
@@ -679,7 +693,8 @@ func (a *activation) restartPrevious() string {
 func (a *activation) restartGate(checks []string, why, detail string, forNow bool) string {
 	release := "devopsy @" + HintAddress(a.t) + " --release"
 	say := func(fix string) string {
-		line := `devopsy --say error "not restarting ${prev#releases/}: ` + why + `"`
+		// A warning: the outcome is failed_end's error, said last.
+		line := `devopsy --say warning "not restarting ${prev#releases/}: ` + why + `"`
 		if detail != "" {
 			line += ` "` + detail + `"`
 		}
@@ -700,7 +715,8 @@ func (a *activation) restartGate(checks []string, why, detail string, forNow boo
 		s += `      ` + say("once what the check says is fixed:") + `
 `
 	}
-	return s + `      rm -f "$base/` + ActivatingFile + `"; exit "$status"
+	return s + `      failed_end "${prev#releases/} is current again, not restarted"
+      rm -f "$base/` + ActivatingFile + `"; exit "$status"
     fi
 `
 }
@@ -723,12 +739,17 @@ func (a *activation) runStretch() string {
 	}
 	owners := `(cd "$base/current" && ` + devopsyCall(a.project, ownersArgs, false) + `) || { status=$?; failed="giving the entries of mnt and the named volumes to their owners"; }
 `
-	s += "status=0\nfailed=run\n"
+	// failed names what failed, in the failure's words ("<failed> failed (<status>)").
+	failed := "'devopsy " + strings.Join(a.p.Run, " ") + "'"
+	if a.rollback {
+		failed = "the run step"
+	}
+	s += "status=0\nfailed=" + Quote(failed) + "\n"
 	if a.sync != nil {
 		s += owners + `if [ "$status" = 0 ]; then
 ` + a.sync.exports(a.t) + `cd "$base/current"
 ` + syncBlock(a.project, "the release does not go live", true) + `cd "$base"
-[ "$status" = 0 ] || failed=sync
+[ "$status" = 0 ] || failed="the sync"
 else
   [ -z "${` + InheritPendingEnv + `:-}" ] || rm -f "$` + InheritPendingEnv + `" "${` + InheritPendingEnv + `%.env}.` + ParentEnvFile + `"
 fi
@@ -805,8 +826,17 @@ fi
     # Killed in the restart, the mark names the release restarted, current.
     printf '%s\trestart\t%s\t\n' "${prev#releases/}" "$id" >"$base/` + ActivatingFile + `" || true
     make_current "$prev"
-    devopsy --say error "$failed failed ($status), current is back to ${prev#releases/}"
-` + a.restartPrevious() + `  else
+    devopsy --say warning "$failed failed ($status), current is back to ${prev#releases/}"
+    # The outcome, said last: the restart's own lines end on a success of its run step.
+    failed_end() {
+      devopsy --say error "` + a.what() + ` did not stay live: $failed failed ($status)" "$1" ` + sayRemedies(report.Hint("see why:", "devopsy @"+HintAddress(a.t)+" --log $id")) + `
+    }
+` + a.restartPrevious() + `    if [ -n "$restart_failed" ]; then
+      failed_end "${prev#releases/} is current again, but its restart failed: its services may be down"
+    else
+      failed_end "${prev#releases/} is live again, restarted by its own run step"
+    fi
+  else
 ` + firstDown(a.project) + `    rm -f "$base/current"
     devopsy --say error "$failed failed ($status), no previous release to go back to"
   fi

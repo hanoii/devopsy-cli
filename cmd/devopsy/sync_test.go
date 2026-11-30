@@ -1098,7 +1098,7 @@ func TestReleaseFirstSync(t *testing.T) {
 	// A first release never asks, --sync or not.
 	out, code = s.run([]string{"FAIL_RSYNC=23"}, "@dev", "--release-sync")
 	docker, _ = s.logs()
-	if code == 0 || s.current("dev") != "" || !strings.Contains(out, "sync failed (1), no previous release to go back to") || strings.Contains(out, "deploy in shop-dev") {
+	if code == 0 || s.current("dev") != "" || !strings.Contains(out, "the sync failed (1), no previous release to go back to") || strings.Contains(out, "deploy in shop-dev") {
 		t.Fatalf("failed sync (%d), current %q:\n%s", code, s.current("dev"), out)
 	}
 	entries, _ := os.ReadDir(filepath.Join(s.root, "shop", "dev", "releases"))

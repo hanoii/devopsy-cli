@@ -115,7 +115,7 @@ func TestRollbackRunFails(t *testing.T) {
 		"current is now " + first,
 		"running 'devopsy deploy' (run)",
 		"failing",
-		"run failed (3), current is back to " + second,
+		"the run step failed (3), current is back to " + second,
 		"restarting " + second + " with its own run step",
 	} {
 		if !strings.Contains(out, line) {

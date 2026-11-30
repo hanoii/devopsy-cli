@@ -912,7 +912,7 @@ func TestReleaseSteps(t *testing.T) {
 	write(t, filepath.Join(dot, ".env"), "DEVOPSY_SERVER=devopsy@server\n", 0o644)
 	write(t, filepath.Join(dot, "commands", "check"), "#!/bin/sh\n## Run: local\necho \"check target=$DEVOPSY_TARGET env=$DEVOPSY_ENVIRONMENT instance=$DEVOPSY_INSTANCE command=$DEVOPSY_COMMAND_TARGET site=$SITE\"\nexit ${FAIL_BEFORE:-0}\n", 0o755)
 	write(t, filepath.Join(dot, "commands", "mark"), "#!/bin/sh\necho \"mark $*\"\n", 0o755)
-	write(t, filepath.Join(dot, "commands", "secrets"), "#!/bin/sh\ngrep -q '^SECRET=' \"$DEVOPSY_PROJECT_DIR/.env\" || echo SECRET=generated >> \"$DEVOPSY_PROJECT_DIR/.env\"\n", 0o755)
+	write(t, filepath.Join(dot, "commands", "secrets"), "#!/bin/sh\n[ -z \"${FAIL_SECRETS:-}\" ] || exit \"$FAIL_SECRETS\"\ngrep -q '^SECRET=' \"$DEVOPSY_PROJECT_DIR/.env\" || echo SECRET=generated >> \"$DEVOPSY_PROJECT_DIR/.env\"\n", 0o755)
 	write(t, filepath.Join(dot, "commands", "deploy"), "#!/bin/sh\n## Run: target\necho \"deploy $* in $(basename \"$(readlink \"$DEVOPSY_PROJECT_DIR/..\" 2>/dev/null || dirname \"$DEVOPSY_PROJECT_DIR\")\")\"\n[ \"$1\" = --back ] || exit ${FAIL_REMOTE:-0}\n", 0o755)
 	write(t, filepath.Join(dot, "commands", "done"), "#!/bin/sh\n## Run: local\n## Needs: target\necho \"after ran at=$DEVOPSY_COMMAND_TARGET target=$DEVOPSY_TARGET\"\n", 0o755)
 	env := []string{"DEVOPSY_SSH_COMMAND=" + filepath.Join(bin, "fakessh"), "PATH=" + bin + ":" + fakeBin(t) + ":/usr/bin:/bin", "HOME=" + tmp}
@@ -1003,6 +1003,18 @@ func TestReleaseSteps(t *testing.T) {
 	if !strings.Contains(out, "remote before steps skipped") {
 		t.Errorf("first release ran remote before steps:\n%s", out)
 	}
+	// One error, compose's, then the outcome: never a second error repeating it.
+	if strings.Count(out, "devopsy: error: ") != 1 || !regexp.MustCompile(`\ndevopsy: release \d+ not made current: nothing live changed, and the release stays on the server, marked failed\n$`).MatchString(out) {
+		t.Errorf("a release the variables check refused, not ending on its outcome alone:\n%s", out)
+	}
+	// A prepare step that fails, which says nothing of devopsy's: the error names it.
+	if out, code := run([]string{"FAIL_SECRETS=5"}, "@prod", "--release"); code != 5 || strings.Count(out, "devopsy: error: ") != 1 ||
+		!regexp.MustCompile(`\ndevopsy: error: release \d+ not made current: its prepare step 'devopsy secrets' failed \(5\)\ndevopsy: \| nothing live changed: the release stays on the server, marked failed\n$`).MatchString(out) {
+		t.Errorf("a failed prepare step (%d):\n%s", code, out)
+	} else {
+		// Out of the way of the releases counted below.
+		os.RemoveAll(filepath.Join(server, "releases", regexp.MustCompile(`release (\d+) not made current`).FindStringSubmatch(out)[1]))
+	}
 	if data, _ := os.ReadFile(filepath.Join(server, "shared", ".env")); !strings.Contains(string(data), "SECRET=generated") {
 		t.Fatalf("prepare did not run: %q", data)
 	}
@@ -1044,13 +1056,25 @@ func TestReleaseSteps(t *testing.T) {
 	if code != 4 || !strings.Contains(out, "mark before") || !strings.Contains(out, "current is back to") || !strings.Contains(out, "with its own run step") || strings.Contains(out, "deploy --back in") || strings.Count(out, "deploy --fast in") < 2 || strings.Contains(out, "after ran") || current() != first {
 		t.Fatalf("run failure (%d), current %s, want %s:\n%s", code, current(), first, out)
 	}
-	report := "devopsy: the containers as the failed run left them:\ndevopsy: | web: running, unhealthy\ndevopsy: | db: running, healthy\ndevopsy: | init: exited (0)\ndevopsy: | cron: exited (2)\ndevopsy: | worker: restarting (0)\n" +
+	report := "devopsy: the containers as 'devopsy deploy --fast' left them, failing:\ndevopsy: | web: running, unhealthy\ndevopsy: | db: running, healthy\ndevopsy: | init: exited (0)\ndevopsy: | cron: exited (2)\ndevopsy: | worker: restarting (0)\n" +
 		"devopsy: the last health checks of app-prod-web-1:\ndevopsy: | 18:15:01 exit 1: \"connection refused\\n\" app-prod-web-1\n" +
 		"devopsy: the last health checks of app-prod-cron-1:\ndevopsy: | 18:15:01 exit 1: \"connection refused\\n\" app-prod-cron-1\n" +
 		"devopsy: the last health checks of app-prod-worker-1:\ndevopsy: | 18:15:01 exit 1: \"connection refused\\n\" app-prod-worker-1\n" +
 		"devopsy: the last logs of web cron worker:\n[compose]"
 	if i := strings.Index(out, report); i < 0 || !strings.Contains(out[i:], "[--profile][*][logs][--no-color][--tail][100][web][cron][worker]\n") || i > strings.Index(out, "current is back to") {
 		t.Errorf("what the failed run left, before going back:\n%s", out)
+	}
+	// The outcome is said last, past the restart's own lines: an error naming what failed and
+	// what is current (its restart failed too here, FAIL_REMOTE failing every run step), the
+	// middle line a warning.
+	failedID := regexp.MustCompile(`current is now (\d+)`).FindStringSubmatch(out)
+	firstID := strings.TrimSuffix(strings.TrimPrefix(first, "releases/"), "/code")
+	end := ""
+	if failedID != nil {
+		end = "devopsy: error: release " + failedID[1] + " did not stay live: 'devopsy deploy --fast' failed (4)\ndevopsy: | " + firstID + " is current again, but its restart failed: its services may be down\ndevopsy: | see why:\ndevopsy: | $ devopsy @prod --log " + failedID[1] + "\n"
+	}
+	if failedID == nil || !strings.HasSuffix(out, end) || !strings.Contains(out, "devopsy: warning: 'devopsy deploy --fast' failed (4), current is back to "+firstID+"\n") {
+		t.Errorf("a failed run's end, want %q last:\n%s", end, out)
 	}
 	if out, code := run(nil, "@prod", "--log"); code != 0 || !strings.Contains(out, "devopsy: | cron: exited (2)") || !strings.Contains(out, "[logs][--no-color][--tail][100][web][cron][worker]") {
 		t.Errorf("--log of the failed run (%d):\n%s", code, out)
