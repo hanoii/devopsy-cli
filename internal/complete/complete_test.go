@@ -191,13 +191,18 @@ func TestComplete(t *testing.T) {
 		}
 	}
 
-	// The project's files and environment go to docker.
+	// The project's files go to docker, and of its environment only what devopsy computes:
+	// completion runs nothing of the checkout's, and the docker CLI runs every plugin of a
+	// DOCKER_CONFIG its .env names. Compose reads that .env itself, for interpolation.
 	r := Complete(root, []string{"logs", ""}, os.Environ())
 	if !slices.Contains(r.Delegate.Args, filepath.Join(root, ".devopsy", "compose.yaml")) {
 		t.Errorf("no compose file in %q", r.Delegate.Args)
 	}
-	if !slices.Contains(r.Delegate.Env, "TOKEN=x") {
-		t.Error("the project's .env is not in docker's environment")
+	if slices.Contains(r.Delegate.Env, "TOKEN=x") {
+		t.Error("the project's .env is in docker's environment: TOKEN=x")
+	}
+	if !slices.ContainsFunc(r.Delegate.Env, func(kv string) bool { return strings.HasPrefix(kv, "COMPOSE_PROJECT_NAME=") }) {
+		t.Error("no project name in docker's environment")
 	}
 
 	// Outside a project: user-level targets, and compose without files.

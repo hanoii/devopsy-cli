@@ -92,6 +92,11 @@ over it, as in compose. It adds, for the compose files and commands:
 - whatever the project's [env capability](capabilities.md#env) computes,
   which is how projects derive values like their hosts.
 
+A checkout is trusted as a Makefile is: its `.env` and its env
+capability take effect in every command but the bare help and shell
+completion, which run nothing of it. Completion asks compose with
+your environment and devopsy's own values alone, never the `.env`'s.
+
 To run plain compose with the same values, write them to a file (compose
 reads `--env-file` more than once, so a pipe does not work):
 

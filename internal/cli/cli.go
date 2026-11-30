@@ -320,6 +320,17 @@ func (e *Env) Marked() []string {
 }
 
 // Environ returns KEY=value entries.
+// unfiled is Environ without what a dotenv file set and the caller did not.
+func (e *Env) unfiled() []string {
+	out := make([]string, 0, len(e.keys))
+	for _, k := range e.keys {
+		if _, caller := e.caller[k]; caller || e.origin[k] == "" {
+			out = append(out, k+"="+e.values[k])
+		}
+	}
+	return out
+}
+
 func (e *Env) Environ() []string {
 	out := make([]string, 0, len(e.keys))
 	for _, k := range e.keys {
@@ -2104,15 +2115,19 @@ func (p *loadedProject) releaseCompose() string {
 	return f
 }
 
-// Compose plans `docker compose` args with the project's files and
-// environment, never a project command, and prints nothing: for shell
-// completion.
+// Compose plans `docker compose` args with the project's files, never a project command, and
+// prints nothing: for shell completion, which runs nothing of the checkout's. Its environment
+// is the caller's and what devopsy computes (unfiled), never what the project's files set:
+// the docker CLI runs every plugin of a DOCKER_CONFIG a .env names, a checkout's directory.
+// Compose reads .env itself beside the compose file, for interpolation alone.
 func Compose(cwd string, args []string, environ []string) (*Plan, error) {
 	p, err := loadProject(cwd, environ)
 	if err != nil {
 		return nil, err
 	}
-	return p.compose(args), nil
+	plan := p.compose(args)
+	plan.Env = p.env.unfiled()
+	return plan, nil
 }
 
 func maskAll(s *Secrets, lines []string) []string {
