@@ -470,7 +470,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 
 	if rollback {
 		if code := local("before", remote.Commands(steps.Before, false), ""); code != 0 {
-			return fail(fmt.Sprintf("a before step failed (%d): nothing changed on @%s", code, t.Name))
+			return fail(fmt.Sprintf("a before step failed (%d): nothing changed on @%s", code, targetRef(t)))
 		}
 		total := log.Start(fmt.Sprintf("rolling back @%s (%s:%s)", targetRef(t), t.Host, t.Path))
 		if code := session(imagesAccept(accept) + remote.ActivateScript(t, "", true, projectName, phases, nil)); code != 0 {

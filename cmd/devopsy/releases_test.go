@@ -59,3 +59,18 @@ func TestRollbackAfterARollback(t *testing.T) {
 		t.Errorf("a second rollback (%d):\n%s", code, out)
 	}
 }
+
+// A rollback whose local before step fails changes nothing, said of the environment by its
+// address as typed.
+func TestRollbackBeforeStepFailsByItsAddress(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	write(t, filepath.Join(s.dot, "config.yaml"), "project: shop\ndefaults:\n  mode: image\n  release: deploy\n  rollback: {before: [local: halt], run: deploy}\nenvironments:\n  prod: {}\n", 0o644)
+	write(t, filepath.Join(s.dot, "commands", "halt"), "#!/bin/sh\nexit 4\n", 0o755)
+	s.releaseProd(nil)
+	s.releaseProd(nil)
+	out, code := s.run(nil, "@devopsy@one:prod", "--rollback")
+	if code == 0 || !strings.Contains(out, "devopsy: error: a before step failed (4): nothing changed on @devopsy@one:prod\n") {
+		t.Errorf("a rollback's local before step failing (%d):\n%s", code, out)
+	}
+}
