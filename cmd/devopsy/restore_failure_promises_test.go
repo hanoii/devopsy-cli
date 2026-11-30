@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -26,7 +27,9 @@ func TestRestoreFailureKeepsItsPromises(t *testing.T) {
 	}
 	wayOut := regexp.MustCompile(`\$ devopsy @prod --snapshots restore ` + m[1] + `\n`)
 	started := regexp.MustCompile(`(?m) (start|up)( |$)`)
-	said := func(what string, env []string, args ...string) {
+	// outcome: whether the operator can read the mark after it (not with the server's
+	// settings broken).
+	said := func(what string, outcome bool, env []string, args ...string) {
 		t.Helper()
 		s.logs()
 		out, code := s.run(env, append([]string{"@prod", "--snapshots", "restore", m[1], "--yes"}, args...)...)
@@ -34,16 +37,22 @@ func TestRestoreFailureKeepsItsPromises(t *testing.T) {
 		if code == 0 || !wayOut.MatchString(out) {
 			t.Errorf("%s (%d): no way out with the real address:\n%s", what, code, out)
 		}
+		// It ends saying its outcome and where its ways out are, whatever of the server's
+		// lines reached (a disk filled midway takes them), its ways out said once.
+		errs := regexp.MustCompile(`(?m)^devopsy: error: .*$`).FindAllString(out, -1)
+		if outcome && (len(errs) == 0 || errs[len(errs)-1] != "devopsy: error: the restore of snapshot "+m[1]+" did not complete: what it stopped stays down, and @prod is marked until a restore completes" || !strings.HasSuffix(out, "$ devopsy @prod --status\n") || len(wayOut.FindAllString(out, -1)) != 1) {
+			t.Errorf("%s: not ending on the restore's outcome, its way out once:\n%s", what, out)
+		}
 		if started.MatchString(docker) {
 			t.Errorf("%s: the services said to stay down were started:\n%s", what, docker)
 		}
 	}
-	said("the --with-env copy", nil, "--with-env")
+	said("the --with-env copy", true, nil, "--with-env")
 	if err := os.Remove(restoring); err != nil {
 		t.Fatal(err)
 	}
-	said("the landing's settings", []string{"FAKE_EXTRACT_BREAK=" + filepath.Join(filepath.Dir(s.root), "home", "config.yaml")})
+	said("the landing's settings", false, []string{"FAKE_EXTRACT_BREAK=" + filepath.Join(filepath.Dir(s.root), "home", "config.yaml")})
 	home := filepath.Join(filepath.Dir(s.root), "home", "config.yaml")
 	write(t, home, "releases:\n  root: "+s.root+"\n", 0o644)
-	said("the owners", []string{"FAKE_APP_OWNER=10001:10001", "FAIL_OWNERS=3"})
+	said("the owners", true, []string{"FAKE_APP_OWNER=10001:10001", "FAIL_OWNERS=3"})
 }

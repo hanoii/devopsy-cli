@@ -1421,13 +1421,16 @@ var ProfilePull = []string{"--profile", "*", "pull", "--ignore-buildable"}
 // NotLive is not_live <code> [<what failed>], for a new release that does not go live:
 // marked failed, so rollbacks skip it and keep never counts it. With what failed (a step,
 // which says nothing of devopsy's) it is the error; without, the error is what failed's own,
-// said above, and this the outcome. A first one
+// said above, and this the outcome; with $not_live_said set (a restore's data step that
+// wrote, whose outcome the operator's devopsy says), nothing. A first one
 // leaves its environment's directory too: --destroy, or --releases
 // remove failed, takes it away. $rel and $id are set.
 const NotLive = `not_live() {
   ! command -v not_live_hook >/dev/null 2>&1 || not_live_hook
   touch "$rel/` + FailedFile + `"
-  if [ -n "${2:-}" ]; then
+  if [ -n "${not_live_said:-}" ]; then
+    :
+  elif [ -n "${2:-}" ]; then
     devopsy --say error "release $id not made current: $2 failed ($1)" "nothing live changed: the release stays on the server, marked failed"
   else
     devopsy --say info "release $id not made current: nothing live changed, and the release stays on the server, marked failed"

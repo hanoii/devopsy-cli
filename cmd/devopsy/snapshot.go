@@ -3009,6 +3009,7 @@ func runRestore(t *remote.Target, projectName string, args []string) int {
 	opts := &remote.RestoreOptions{Snapshot: id, WithEnv: withEnv, By: remote.Whoami()}
 	if noCode {
 		code = liveSession(t, looked+imagesAccept(accept)+remote.RestoreDataScript(t, projectName, opts), rlog, log, restoreWords(t, true))
+		restoreOutcome(t, id, code, log)
 		rlog.Line(report.Line(report.InfoLevel, fmt.Sprintf("restore exited %d", code)))
 		text := rlog.Text()
 		if m := restoringUnder.FindSubmatch(text); m != nil {
@@ -3019,6 +3020,7 @@ func runRestore(t *remote.Target, projectName string, args []string) int {
 		return code
 	}
 	code = liveSession(t, looked+remote.RestoreScript(t, projectName, opts), rlog, log, restoreWords(t, false))
+	restoreOutcome(t, id, code, log)
 	rlog.Line(report.Line(report.InfoLevel, fmt.Sprintf("restore exited %d", code)))
 	text := rlog.Text()
 	if m := restoringAs.FindSubmatch(text); m != nil {
@@ -3027,6 +3029,24 @@ func runRestore(t *remote.Target, projectName string, args []string) int {
 		}
 	}
 	return code
+}
+
+// restoreOutcome ends a failed restore of snapshot id on t (code its session's) saying what
+// it left when its mark is there, and where its ways out are: the server's own lines, its
+// ways out among them, may not have reached the operator (its output goes through a file on
+// the disk a restore may have filled), and its mark is what decides.
+func restoreOutcome(t *remote.Target, id string, code int, log *report.Logger) {
+	if code == 0 || code == 130 {
+		return
+	}
+	var out bytes.Buffer
+	if c, err := remote.SSH(t, remote.CurrentExistsScript(t, nil), bytes.NewReader(nil), &out, false); err != nil || c != 0 {
+		return
+	}
+	if mark := remote.ParseCurrent(out.String()).Mark; mark != nil && mark.IsRestore() && mark.From == id {
+		log.Say(report.ErrorLevel, "the restore of snapshot "+id+" did not complete: what it stopped stays down, and @"+targetRef(t)+" is marked until a restore completes", nil,
+			remote.SeeHint(targetRef(t), "what finishes it", "--status"))
+	}
 }
 
 // snap is a snapshot as --snapshots lists it.
