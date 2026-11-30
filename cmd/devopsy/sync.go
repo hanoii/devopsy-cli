@@ -1036,16 +1036,17 @@ var errOut = &quietWriter{w: os.Stderr}
 
 // childErr is errOut for what a child's server says to a sync's push on its parent's (both of a
 // session's streams, an --sync-exec's included): each row marked with the child (its address as
-// the operator named it, its login dropped) and escaped, as the operator's terminal then marks
-// the parent's (report.Screen), so a row the child wrote reads @<parent>: @<child>: and never as
-// the parent's own. On one server, errOut itself: the child's server is this one.
+// the operator named it, its login dropped, report.Relay), as the operator's terminal then marks
+// the parent's and escapes both (report.Stream), so a row the child wrote reads
+// @<parent>: @<child>: and never as the parent's own. On one server, errOut itself: the child's
+// server is this one.
 var childErr = sync.OnceValue(func() io.Writer {
 	if os.Getenv(remote.SyncToEnv) == "" {
 		return errOut
 	}
 	name := os.Getenv(remote.SyncToTargetEnv)
 	name = name[strings.LastIndex(name, "@")+1:]
-	return report.NewScreen(cmp.Or(name, "child"), 0, false, nil).Writer(errOut)
+	return report.Relay(errOut, cmp.Or(name, "child"))
 })
 
 // quietWriter never fails, and also appends to a file once the session
@@ -1055,6 +1056,9 @@ type quietWriter struct {
 	mu   sync.Mutex
 	file *os.File
 }
+
+// Unwrap is the writer q writes to: a logger on q speaks on the terminal that is (report).
+func (q *quietWriter) Unwrap() io.Writer { return q.w }
 
 func (q *quietWriter) Write(p []byte) (int, error) {
 	_, _ = q.w.Write(p)

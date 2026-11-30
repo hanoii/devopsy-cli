@@ -55,7 +55,7 @@ func (p *uploadProgress) add(n int64) {
 	if p.color {
 		line = report.Paint(line)
 	}
-	fmt.Fprint(p.w, "\r\033[K"+line)
+	report.Speak(p.w, "\r\033[K"+line)
 }
 
 // clear removes the progress line, so what follows starts on a clean one.
@@ -63,7 +63,7 @@ func (p *uploadProgress) clear() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.active {
-		fmt.Fprint(p.w, "\r\033[K")
+		report.Speak(p.w, "\r\033[K")
 		p.active = false
 	}
 	p.w = nil

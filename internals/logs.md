@@ -9,6 +9,6 @@ Two logs per release, never overlapping, neither rewritten, pruned with it. Code
 - Local steps' output is not piped into the log: it would lose its terminal.
 - The server's log (`ServerLogFile`) holds the raw lines from each switch on (internals/sessions.md), each part ending with its end's time and exit code (`fo_end`), written once the tail relayed the rest so the session never shows it.
 - The upload's stdout, the release's id, is its answer, never a line of the session's log.
-- Neither log carries devopsy's local coloring or marks: `report.Screen` writes only to terminal writers (`remote.Show`), `--log`'s output too.
+- Neither log carries devopsy's local coloring or marks: a `report.Stream` writes only to a terminal (`remote.Show`), `--log`'s output too.
 - `--log` joins the two by anchors, never by time (`LogReadScript`, `joinLogs`): each server part goes after the session's anchor with its tag, cleaned the same way and indented; two machines' clocks, and lines of the same second, give no order.
 - Parts no anchor claims (an operator gone before saving) follow at the end under their `LogSection` time, never under a later anchor; a part with no line shows no heading.

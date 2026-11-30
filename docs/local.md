@@ -212,9 +212,12 @@ At a terminal, in a session devopsy drives (a release, a sync,
 writes starts with its mark, `@vm1: ` (the alias you typed, else the
 server's host), so a row with no mark is your own devopsy's. A command to
 copy from a marked row is as trusted as everything that prints on that
-server. Control characters show escaped (`\x1b`), but for colors, a
-cursor's moves within the server's own rows and a line's erasing, which
-a progress display uses, and a row too wide is broken and marked again.
+server. Colors pass, and every other control character shows escaped
+(`\x1b`). Nothing a server writes moves the cursor: a progress line
+redrawn on its row stays on it, a row too wide is broken and marked
+again, and a row the server writes in two parts, or after your own
+devopsy spoke, goes on as a new marked row. In a sync, the child's rows
+read `@prod: @dev: `.
 It does not cover a command's own terminal (`-t`: `logs -f`, `exec`, a
 shell), pipes and files, which get the bytes as they came (colored only
 when color is forced), CI logs, or rows a terminal wraps again after its

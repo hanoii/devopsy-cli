@@ -5,12 +5,13 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
-// A session's streams reach the operator's terminal through one report.Screen for both, every row
+// A session's streams reach the operator's terminal as streams of one report.Terminal, every row
 // marked with the alias as typed, else the server's host alone (no login, no port), escaped; a
-// pipe gets its bytes as they came (a dump's), painted alone when color is forced. A pty's
-// columns leave the mark's width, and none is sent narrower than a progress display needs.
+// pipe gets its bytes as they came (a dump's), painted alone when color is forced.
 func TestShowMarksAServersRows(t *testing.T) {
 	t.Parallel()
 	line := "devopsy: x\x1b]52;c;eA==\x07\n"
@@ -29,7 +30,7 @@ func TestShowMarksAServersRows(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		shown := show(c.t, w, w, func(*os.File) bool { return c.isTerm }, c.color)
+		shown := show(c.t, w, w, func(*os.File) bool { return c.isTerm }, c.color, report.NewTerminal())
 		go func() {
 			_, _ = shown.Out.Write([]byte(line))
 			shown.Flush()
@@ -37,17 +38,9 @@ func TestShowMarksAServersRows(t *testing.T) {
 		}()
 		got, _ := io.ReadAll(r)
 		r.Close()
-		plain := strings.NewReplacer("\x1b[?7l", "", "\x1b[?7h", "", "\x1b[0m\x1b[?25h", "").Replace(string(got))
-		if c.isTerm {
-			plain = strings.Replace(plain, "\x1b[0m", "", 1)
-		}
+		plain := strings.NewReplacer("\x1b[?7l", "", "\x1b[?7h", "", "\r\x1b[0m", "", "\r\n", "\n").Replace(string(got))
 		if plain != c.want {
 			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
-		}
-	}
-	for tty, want := range map[string]string{"100 30": "94 30", "45 30": "", "x": ""} {
-		if got := ttyFor(tty, 6); got != want {
-			t.Errorf("%q: %q, want %q", tty, got, want)
 		}
 	}
 }

@@ -729,30 +729,29 @@ fi
 // (Show): Out and Err to write them to, Flush once the session ends.
 type Shown struct {
 	Out, Err io.Writer
-	screen   *report.Screen
+	streams  []*report.Stream
 	painted  []*report.ColorWriter
 }
 
 // Show is how a session with t's server shows on the operator's stdout and stderr: at a terminal
-// through one report.Screen for both, every row marked with the server (MarkName), escaped,
-// colored with Color; through a pipe as it came (a dump's bytes), painted alone with Color
-// forced (report.Painted).
-func Show(t *Target) *Shown { return show(t, os.Stdout, os.Stderr, isTerminal, Color) }
+// as a stream each of the one report.Terminal, every row marked with the server (MarkName),
+// escaped, colored with Color; through a pipe as it came (a dump's bytes), painted alone with
+// Color forced (report.Painted).
+func Show(t *Target) *Shown { return show(t, os.Stdout, os.Stderr, isTerminal, Color, report.TTY()) }
 
-// MarkPad is the width every Screen's mark takes at least: a sync's two servers' marks alike.
+// MarkPad is the width every stream's mark takes at least: a sync's two servers' marks alike.
 var MarkPad int
 
 func isTerminal(f *os.File) bool { return term.IsTerminal(int(f.Fd())) }
 
-func show(t *Target, out, err *os.File, terminal func(*os.File) bool, color bool) *Shown {
+func show(t *Target, out, err *os.File, terminal func(*os.File) bool, color bool, tt *report.Terminal) *Shown {
 	s := &Shown{}
 	pick := func(f *os.File) io.Writer {
 		switch {
 		case terminal(f):
-			if s.screen == nil {
-				s.screen = report.NewScreen(MarkName(t), MarkPad, color, func() int { return termWidth(f) })
-			}
-			return s.screen.Writer(f)
+			st := tt.Stream(f, MarkName(t), MarkPad, color, func() int { return termWidth(f) })
+			s.streams = append(s.streams, st)
+			return st
 		case color:
 			c := report.Painted(f)
 			s.painted = append(s.painted, c)
@@ -764,13 +763,13 @@ func show(t *Target, out, err *os.File, terminal func(*os.File) bool, color bool
 	return s
 }
 
-// Flush writes what the writers hold, and ends the server's part of the terminal.
+// Flush writes what the writers hold, and ends the server's rows.
 func (s *Shown) Flush() {
 	for _, c := range s.painted {
 		c.Flush()
 	}
-	if s.screen != nil {
-		s.screen.Flush()
+	for _, st := range s.streams {
+		st.Flush()
 	}
 }
 

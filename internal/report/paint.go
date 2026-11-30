@@ -97,7 +97,7 @@ func Command(cmd string) string {
 // Painted is the writer for another machine's lines through a pipe with color forced: painted
 // alone (Paint), every byte as it came, a dump's included. Partial lines (progress with carriage
 // returns, a prompt) go through as they come, but one Paint may color whole; Flush writes what
-// is left of a last line. A terminal gets a Screen instead.
+// is left of a last line. A terminal gets a Stream instead (Terminal).
 func Painted(w io.Writer) *ColorWriter { return &ColorWriter{w: w} }
 
 // ColorWriter is Painted's writer.
