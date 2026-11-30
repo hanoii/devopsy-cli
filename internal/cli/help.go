@@ -107,14 +107,15 @@ DEVOPSY_SERVER_<PARENT>, DEVOPSY_SERVER), never the child's server:
 without one the sync fails naming the variable, which a command line can
 set for one command (DEVOPSY_SERVER_PROD=vm1 devopsy @vm2:dev --sync). A
 sync copies from the parent alone.
+
 Before copying, the variables the parent's inherit: names are read from
 its server's .env files (shared/.env, its inherit.env, the instance's,
 then the project's, nearest first) and written as the child's
-shared/inherit.env, those the child's own release names in that inherit:
-alone; names are printed, never values. Nothing else of the
-parent's server's .env reaches the child. On a sync they go to a pending
-file the sync reads (labels from them follow the parent's at once) and
-replace shared/inherit.env once the copy is in.
+shared/inherit.env, those the child's own release names in that
+inherit: alone; names are printed, never values. Nothing else of the
+parent's server's .env reaches the child. On a sync they go to a
+pending file the sync reads (labels from them follow the parent's at
+once) and replace shared/inherit.env once the copy is in.
 
 The data capability (capabilities/data): prepare and finish on both
 sides, export on the parent's and import on the child's for the custom
@@ -235,10 +236,10 @@ its exit code, then import that.
 
 Writes the variables the parent's inherit: names, in the parent's current
 release and the child's, read from the parent's server, as the child's
-shared/inherit.env again: a resync of variables
-without a copy of data and without the run step. A sync does the same
-along with the data. The child's own shared/.env wins over the inherited
-file; its server's instance and project .env come below it.
+shared/inherit.env again: a resync of variables without a copy of data
+and without the run step. A sync does the same along with the data. The
+child's own shared/.env wins over the inherited file; its server's
+instance and project .env come below it.
 
   environments:
     prod:

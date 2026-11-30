@@ -443,9 +443,7 @@ inherited, since they belong to the target.
 Each server has its own instance and project `.env`, and a child on
 another server gets nothing of its parent's but what the parent's
 `inherit:` names. Name a variable there, key by key, or set it on the
-child's server. A `shared/parent.env` that an older devopsy copied onto
-a child is no longer read; once its keys are named in `inherit:` or set
-on the child's server, it can be removed.
+child's server.
 
 A variable known to change how a tool on the host runs never comes from
 another server: Docker's, compose's, buildx's and devopsy's own (any

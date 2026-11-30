@@ -4,7 +4,7 @@
 
 ## inherit.env
 
-- `inherit:` is the one way a value crosses from a parent's server to its child's, key by key; no file of the parent's is copied whole, and a `shared/parent.env` an older devopsy wrote is never read or removed: a parent's server could otherwise set any variable on the child.
+- `inherit:` is the one way a value crosses from a parent's server to its child's, key by key, and no file of the parent's is copied whole: a whole file would let the parent's server set any variable on the child.
 - A parent's `inherit:` keys become the child's `shared/inherit.env`, whole: `inheritVars` reads the parent's files in one session (`ParentReadScript`, `readParent`, through the parent's own `--env-trace` over its `shared/.env`, its own `inherit.env`, so a chain passes on what the middle inherited, and its instance's and project's `.env`), takes each key from the nearest level and writes them all under the child's lock (`InheritWriteScript`, the values on stdin), so a resync replaces the file; every release links it and the loader reads it below `.env`.
 - A notice names the keys the child's own `shared/.env` shadows, never their values.
 - `inheritVars`, where every inherited value enters, refuses one no process environment holds (a NUL, or over 128 KiB with its name, `inheritable`) by its key before anything is written: in the child it would fail every command run with its variables.
