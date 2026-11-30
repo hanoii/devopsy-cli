@@ -1900,6 +1900,11 @@ func (s *doorSide) entries(file map[string]any) int {
 // a directory, as Docker would make one, but this user's to write in.
 func (s *doorSide) bindEntries(file map[string]any, name string, real func(string) (string, error)) error {
 	mnt := s.policy.Mnt(name)
+	if _, err := os.Lstat(mnt); err == nil {
+		if err := s.closeMnt(mnt); err != nil {
+			return err
+		}
+	}
 	services, _ := file["services"].(map[string]any)
 	for _, sv := range services {
 		svc, _ := sv.(map[string]any)
@@ -1925,6 +1930,38 @@ func (s *doorSide) bindEntries(file map[string]any, name string, real func(strin
 			if err := s.makeEntry(end, false); err != nil {
 				return err
 			}
+		}
+	}
+	return nil
+}
+
+// closeMnt brings mnt, an environment's mnt there already, to what the door makes of one at each
+// request that binds it (entries, a start's compose): mnt and its parent as closedDir makes them,
+// each entry the deploy user owns with the ACL makeEntry gives one (its group nothing, a
+// directory's default ACL too), an entry its owner was given (chowned to a container's uid)
+// skipped, never failing the start. An older door's environment is then closed at its next
+// release, whatever it was made with.
+func (s *doorSide) closeMnt(mnt string) error {
+	if err := s.closedDir(mnt, "rX"); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(mnt)
+	if err != nil {
+		return nil
+	}
+	for _, e := range entries {
+		p := filepath.Join(mnt, e.Name())
+		fi, err := os.Lstat(p)
+		if err != nil {
+			continue
+		}
+		if st, ok := fi.Sys().(*syscall.Stat_t); !ok || fi.Mode()&os.ModeSymlink != 0 || int(st.Uid) != os.Getuid() {
+			continue
+		}
+		if fi.IsDir() {
+			_ = s.acl(p, "rwX", "rX", true)
+		} else if fi.Mode().IsRegular() {
+			_ = s.acl(p, "rw", "r", false)
 		}
 	}
 	return nil

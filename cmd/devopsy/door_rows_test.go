@@ -852,3 +852,82 @@ func TestDoorRemovalThatFailsFails(t *testing.T) {
 		t.Error("a removal that failed passes for one")
 	}
 }
+
+// What an older door made of an environment's mnt (0750 with group::r-x, <space>/mnt 0755) is
+// closed at its next release: every request that binds it (entries, a start's compose) closes
+// mnt and its parent, the environment's shared/mnt there already and its entry too.
+//
+// Not parallel: it sets PATH (doorFakes).
+func TestDoorClosesAnEnvironmentsMntAlreadyThere(t *testing.T) {
+	doorFakes(t)
+	root := t.TempDir()
+	side := &doorSide{policy: door.Policy{Project: "shop", User: "devopsy-shop", Space: filepath.Join(root, "space"), Tree: filepath.Join(root, "tree")}}
+	mnt := side.policy.Mnt("shop-prod")
+	entry := filepath.Join(mnt, "data")
+	if err := os.MkdirAll(entry, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// As an older door left them.
+	for dir, mode := range map[string]os.FileMode{filepath.Dir(mnt): 0o755, mnt: 0o750} {
+		defer os.Chmod(dir, 0o700)
+		if err := os.Chmod(dir, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// What a release asks of the door for its binds, the environment's shared/mnt linked
+	// already and its entry there.
+	if code := side.entries(map[string]any{
+		"name": "shop-prod",
+		"services": map[string]any{"store": map[string]any{"volumes": []any{
+			map[string]any{"type": "bind", "source": entry, "target": "/data"},
+		}}},
+	}); code != 0 {
+		t.Fatalf("entries: exit %d", code)
+	}
+	for _, dir := range []string{filepath.Dir(mnt), mnt} {
+		if fi, err := os.Stat(dir); err != nil || fi.Mode().Perm()&0o072 != 0 {
+			rel, _ := filepath.Rel(side.policy.Space, dir)
+			t.Errorf("%s stays %v (%v)", rel, fi.Mode().Perm(), err)
+		}
+	}
+}
+
+// An existing environment's entries the deploy user owns get the ACL the door makes of one, its
+// group nothing (a directory's default too), at each request that binds them.
+//
+// Not parallel: it sets PATH (doorFakes).
+func TestDoorClosesAnExistingMntsEntries(t *testing.T) {
+	acl, _ := doorFakes(t)
+	space := t.TempDir()
+	side := &doorSide{policy: door.Policy{Project: "shop", User: "devopsy-shop", Space: space}}
+	mnt := side.policy.Mnt("shop-prod")
+	entry := filepath.Join(mnt, "data")
+	if err := os.MkdirAll(entry, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for dir, mode := range map[string]fs.FileMode{filepath.Join(space, "mnt"): 0o755, mnt: 0o750, entry: 0o775} {
+		if err := os.Chmod(dir, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	file := map[string]any{"name": "shop-prod", "services": map[string]any{"web": map[string]any{"volumes": []any{
+		map[string]any{"type": "bind", "source": entry, "target": "/data"}}}}}
+	if code := side.entries(file); code != 0 {
+		t.Fatalf("entries: exit %d", code)
+	}
+	calls, _ := os.ReadFile(acl)
+	for _, p := range []string{filepath.Join(space, "mnt"), mnt, entry} {
+		fi, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		closed := fi.Mode().Perm()&0o070 == 0
+		for _, line := range strings.Split(string(calls), "\n") {
+			closed = closed || strings.Contains(line, "g::-") && strings.HasSuffix(line, " "+p)
+		}
+		if !closed {
+			rel, _ := filepath.Rel(space, p)
+			t.Errorf("%s stays open to the door's group: %v, setfacl calls:\n%s", rel, fi.Mode().Perm(), calls)
+		}
+	}
+}
