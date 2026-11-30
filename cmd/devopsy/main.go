@@ -237,6 +237,12 @@ func run() int {
 	if args[0] == complete.Flag {
 		return runComplete(cwd, args[1:])
 	}
+	// A .devopsy/ that is not this user's to run refuses every command past help and
+	// completion, which run nothing of it, here once: a command that looks for a project and
+	// finds none would otherwise go on as if there were none.
+	if _, err := cli.FindProjectDir(cwd); cli.ProjectRefused(err) {
+		return failErr(err)
+	}
 	if args[0] == "--debug" {
 		return runDebug(cwd, args[1:], color)
 	}

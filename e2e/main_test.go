@@ -814,6 +814,11 @@ func project(t *testing.T, name string, files map[string]string) string {
 	if out, err := docker("cp", local, operator+":"+dir); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
+	// The operator's own, as a checkout is its user's: docker cp keeps the host's owners, and
+	// devopsy runs no .devopsy/ of another (cli.FindProjectDir).
+	if out, err := docker("exec", operator, "chown", "-R", "0:0", dir); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
 	return dir
 }
 

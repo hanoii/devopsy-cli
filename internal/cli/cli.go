@@ -222,6 +222,13 @@ func FindProjectDir(dir string) (string, error) {
 	}
 }
 
+// ProjectRefused says whether err, FindProjectDir's, is a project found and refused
+// (projectOwned), not one missing.
+func ProjectRefused(err error) bool {
+	var e *ExitError
+	return errors.As(err, &e) && e.Code != 100
+}
+
 // SafeProjectsEnv names, read only from devopsy's own environment (never a .env), the projects
 // (their directories, the one .devopsy/ is in, :-separated, each with what is below it) run
 // whoever owns them: a container's root over a checkout of the runner's user, in CI.
