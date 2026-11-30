@@ -692,8 +692,12 @@ type Shown struct {
 // from a sync's other server's, MarkApart), escaped, colored with Color; through a pipe as it
 // came (a dump's bytes), painted alone with Color forced (report.Painted).
 func Show(t *Target) *Shown {
-	return show(t, os.Stdout, os.Stderr, isTerminal, Color, report.TTY(), "")
+	return show(t, os.Stdout, os.Stderr, isTerminal, Color, ColorForced, report.TTY(), "")
 }
+
+// ColorForced says colors are forced where there is no terminal (cli.ColorForced, no
+// NO_COLOR): only then is a server's stream into a pipe or a file painted (report.Painted).
+var ColorForced bool
 
 // MarkPad is the width every stream's mark takes at least: a sync's two servers' marks alike.
 var MarkPad int
@@ -727,7 +731,7 @@ func isTerminal(f *os.File) bool { return term.IsTerminal(int(f.Fd())) }
 
 // show is Show on out and err, either nil for none, the stream at a terminal keeping the marks of
 // the rows a relay of that name passes on (report.Stream.Relays), none for "".
-func show(t *Target, out, err *os.File, terminal func(*os.File) bool, color bool, tt *report.Terminal, relay string) *Shown {
+func show(t *Target, out, err *os.File, terminal func(*os.File) bool, color, forced bool, tt *report.Terminal, relay string) *Shown {
 	s := &Shown{}
 	pick := func(f *os.File) io.Writer {
 		switch {
@@ -740,7 +744,8 @@ func show(t *Target, out, err *os.File, terminal func(*os.File) bool, color bool
 			}
 			s.streams = append(s.streams, st)
 			return st
-		case color:
+		case forced:
+			// A dump into a file, typed at a terminal, lands as it was.
 			c := report.Painted(f)
 			s.painted = append(s.painted, c)
 			return c
@@ -773,7 +778,7 @@ func sessionWriters(t *Target, stdout, stderr io.Writer, tty bool, terminal func
 	if outF == nil && errF == nil {
 		return out, errw, nil
 	}
-	shown = show(t, outF, errF, terminal, color, tt, relay)
+	shown = show(t, outF, errF, terminal, color, ColorForced, tt, relay)
 	if outF != nil {
 		out = shown.Out
 	}

@@ -30,7 +30,7 @@ func TestShowMarksAServersRows(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		shown := show(c.t, w, w, func(*os.File) bool { return c.isTerm }, c.color, report.NewTerminal(), "")
+		shown := show(c.t, w, w, func(*os.File) bool { return c.isTerm }, c.color, c.color && !c.isTerm, report.NewTerminal(), "")
 		go func() {
 			_, _ = shown.Out.Write([]byte(line))
 			shown.Flush()
