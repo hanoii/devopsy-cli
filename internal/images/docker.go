@@ -254,15 +254,27 @@ func activeOf(all, plain []Service) ([]Service, error) {
 	return kept, nil
 }
 
+// listCompose reads the services of the release at rel through compose config (args), its
+// stderr held: on a failure compose's words go inside devopsy's error (a raw "error while
+// interpolating" line would stand apart from what it fails), devopsy's own lines as said;
+// else they pass on (compose's warnings).
 func listCompose(rel string, door bool, args ...string) ([]Service, error) {
-	var out bytes.Buffer
+	var out, errb bytes.Buffer
 	cmd := exec.Command("devopsy", args...)
 	cmd.Dir = filepath.Join(rel, codeDir)
 	cmd.Env = append(os.Environ(), NoReleaseComposeEnv+"=1")
-	cmd.Stdout, cmd.Stderr = &out, os.Stderr
+	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("compose config: %w", err)
+		msg := strings.TrimSpace(errb.String())
+		switch {
+		case msg == "":
+			return nil, fmt.Errorf("compose config: %w", err)
+		case saidByDevopsy(msg):
+			return nil, &report.Said{Lines: msg}
+		}
+		return nil, fmt.Errorf("compose config: %s", msg)
 	}
+	_, _ = os.Stderr.Write(errb.Bytes())
 	svcs, err := ParseComposeConfig(out.Bytes(), doorBuildsIn(rel, door))
 	for i := range svcs {
 		svcs[i].BuildKey = BuildKey(svcs[i].BuildSpec, cmd.Dir)

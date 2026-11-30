@@ -4727,6 +4727,7 @@ func TestSyncFinishRecreatesRunning(t *testing.T) {
 
 // Labels of the parent that cannot be read refuse a sync in its preflight,
 // before anything stops: no window would land as data of no version.
+// Compose's words go inside devopsy's error, never a raw line of their own.
 func TestSyncParentLabelsUnreadable(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
@@ -4738,7 +4739,8 @@ func TestSyncParentLabelsUnreadable(t *testing.T) {
 	write(t, s.log+".shop-prod", "FAIL_CONFIG=shop-prod\n", 0o644)
 	out, code := s.run(nil, "@dev", "--sync", "--yes")
 	docker, _ := s.logs()
-	if code == 0 || !strings.Contains(out, "could not read the labels of") || strings.Contains(docker, "shop-dev compose") && strings.Contains(docker, " stop ") {
+	if code == 0 || !strings.Contains(out, "could not read the labels of") || strings.Contains(docker, "shop-dev compose") && strings.Contains(docker, " stop ") ||
+		!strings.Contains(out, ": compose config: no such file: compose.yaml\n") || strings.Contains(out, "\nno such file") {
 		t.Errorf("a sync whose parent's labels cannot be read (%d):\n%s\n%s", code, out, docker)
 	}
 }
