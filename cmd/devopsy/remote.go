@@ -101,9 +101,10 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 		if printFlagHelp(args[1:], true) {
 			return 0
 		}
-		// A server named alone where an environment is needed: an address missing, as
-		// @<server>: is.
-		if len(server) > 0 {
+		// An address that is none by its grammar, or a server named alone where an environment
+		// is needed (an address missing, as @<server>: is): what failed decides, never whether
+		// the address reads as a server (a project with no project: stays config).
+		if errors.As(err, new(*remote.AddressError)) || len(server) > 0 && errors.As(err, new(*remote.NoEnvironmentError)) {
 			err = &cli.ExitError{Code: cli.UsageCode, Err: err}
 		}
 		return failErr(err, server...)

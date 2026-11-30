@@ -2212,6 +2212,11 @@ func TestUsageErrors(t *testing.T) {
 		{[]string{"--sync"}, "devopsy: error: --sync needs a target\n", true},
 		{[]string{srv, "--releases"}, "devopsy: error: --releases needs an environment\n", true},
 		{[]string{"@devopsy@one", "--snapshot"}, "devopsy: error: ", true},
+		// An address that is none by its grammar.
+		{[]string{"@", "--releases"}, "devopsy: error: @: not an address", true},
+		{[]string{"@a/b/c", "--releases"}, "devopsy: error: @a/b/c: instance \"a/b\"", true},
+		{[]string{"@Prod", "--releases"}, "devopsy: error: @Prod: environment \"Prod\": names are lowercase", true},
+		{[]string{"@:prod", "--releases"}, "devopsy: error: @:prod: the server before : is empty", true},
 		{[]string{"needy"}, "devopsy: error: needy needs a target", true},
 		{[]string{"aimed"}, "devopsy: error: aimed runs only on a target", true},
 		{[]string{"@prod", "here"}, "devopsy: error: here runs only " + vocab.Operator.On + " and takes no address", true},
@@ -2232,6 +2237,17 @@ func TestUsageErrors(t *testing.T) {
 		if out, code := s.run(session, strings.Fields(args)...); code != cli.UsageCode || !strings.Contains(out, want) {
 			t.Errorf("%s in a session (%d):\n%s", args, code, out)
 		}
+	}
+	// What is not configured is config, an address of a server's environment the project lacks
+	// or a project with no project: (exit 1), whether or not the address reads as a server.
+	if out, code := s.run(nil, "@devopsy@one:nosuch", "--releases"); code != 1 || !strings.Contains(out, "no environment \"nosuch\"") {
+		t.Errorf("@devopsy@one:nosuch (%d):\n%s", code, out)
+	}
+	bare := t.TempDir()
+	write(t, filepath.Join(bare, ".devopsy", "compose.yaml"), "services: {}\n", 0o644)
+	write(t, filepath.Join(bare, ".devopsy", "config.yaml"), "environments:\n  prod: {}\n", 0o644)
+	if out, code := runDevopsy(t, bare, nil, "@vm1", "--snapshot"); code != 1 || !strings.Contains(out, "set project:") {
+		t.Errorf("@vm1 --snapshot with no project: (%d):\n%s", code, out)
 	}
 	// -h after an address is --help, never a lone flag devopsy does not know.
 	if out, code := s.run(nil, "@prod", "-h"); code != 0 || !strings.Contains(out, "<flag> --help") {

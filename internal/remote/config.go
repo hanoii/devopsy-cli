@@ -1613,6 +1613,22 @@ func Patterns(projectDir string) []string {
 	return out
 }
 
+// AddressError is an address typed that is none by its grammar (@, @a/b/c, an instance or a
+// server of the wrong shape): the command line's mistake, a usage error. An alias or an
+// environment that is not configured, or an alias's to:, is none.
+type AddressError struct{ Err error }
+
+func (e *AddressError) Error() string { return e.Err.Error() }
+func (e *AddressError) Unwrap() error { return e.Err }
+
+// NoEnvironmentError is an address naming an environment the project does not have: config,
+// unless the name is a server's, typed alone where an environment is needed (an address
+// missing, as @<server>: is).
+type NoEnvironmentError struct{ Err error }
+
+func (e *NoEnvironmentError) Error() string { return e.Err.Error() }
+func (e *NoEnvironmentError) Unwrap() error { return e.Err }
+
 // Parts of an address: @[<server>:][<instance>/]<environment>.
 type address struct {
 	server, instance, env string
@@ -1675,10 +1691,10 @@ func ServerTarget(projectDir, addr string, projectEnv func(string) (string, bool
 	server := ""
 	if s, ok := strings.CutSuffix(addr, ":"); ok && !strings.Contains(s, "/") {
 		if s == "" {
-			return nil, fmt.Errorf("@%s: no server before the :", addr)
+			return nil, &AddressError{fmt.Errorf("@%s: no server before the :", addr)}
 		}
 		if err := ServerError(s); err != nil {
-			return nil, err
+			return nil, &AddressError{err}
 		}
 		server = s
 	} else if !strings.ContainsAny(addr, ":/") {
@@ -1718,7 +1734,7 @@ func loadTarget(projectDir, addr string, projectEnv func(string) (string, bool),
 	}
 	a, err := parseAddress(addr)
 	if err != nil {
-		return nil, err
+		return nil, &AddressError{err}
 	}
 
 	// A bare name: the project's environment of that exact name, else an
@@ -1763,7 +1779,11 @@ func loadTarget(projectDir, addr string, projectEnv func(string) (string, bool),
 		}
 	}
 	if !envName.MatchString(a.env) {
-		return nil, fmt.Errorf("@%s: environment %q: lowercase letters, digits and - between them", addr, a.env)
+		err := fmt.Errorf("@%s: environment %q: lowercase letters, digits and - between them", addr, a.env)
+		if alias == nil {
+			return nil, &AddressError{err}
+		}
+		return nil, err
 	}
 	if project == nil || project.Name == "" {
 		if projectDir == "" && alias == nil {
@@ -1826,9 +1846,9 @@ func resolveTarget(project *Project, envs map[string]*Target, a address, addr st
 			}
 			sort.Strings(names)
 			if len(names) == 0 {
-				return nil, fmt.Errorf("no environment %q in %s, which has no environments yet (add one under environments)", a.env, filepath.Join(project.Dir, ConfigFile))
+				return nil, &NoEnvironmentError{fmt.Errorf("no environment %q in %s, which has no environments yet (add one under environments)", a.env, filepath.Join(project.Dir, ConfigFile))}
 			}
-			return nil, fmt.Errorf("no environment %q in %s (environments: %s)", a.env, filepath.Join(project.Dir, ConfigFile), strings.Join(names, ", "))
+			return nil, &NoEnvironmentError{fmt.Errorf("no environment %q in %s (environments: %s)", a.env, filepath.Join(project.Dir, ConfigFile), strings.Join(names, ", "))}
 		}
 		t = *found
 		t.Pattern = pattern
@@ -1892,6 +1912,10 @@ func resolveTarget(project *Project, envs map[string]*Target, a address, addr st
 		}
 	}
 	if err := ServerError(t.Host); err != nil {
+		// The address's own server is the command line's; a variable's or an alias's is config.
+		if alias == nil && a.server != "" {
+			return nil, &AddressError{err}
+		}
 		return nil, err
 	}
 	// Strict only: help resolves leniently, and never refuses for ssh's
