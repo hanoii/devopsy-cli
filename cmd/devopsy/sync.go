@@ -167,9 +167,8 @@ func newSyncID() string {
 	return fmt.Sprintf("%d.%06x", time.Now().Unix(), rand.IntN(1<<24))
 }
 
-// syncPreflight checks a sync of p into c can start, before anything
-// changes: c is a child with a run step, p another environment of the same
-// project, released; across servers, a child the parent's server can
+// syncPreflight checks a sync of p, c's parent, into c can start, before
+// anything changes: c is a child with a run step, p released; across servers, a child the parent's server can
 // reach, and the sync's key pair; with the child's facts (a release's
 // check), both sides of one kind and the child's host keys there.
 func syncPreflight(c, p *remote.Target, projectName string, reset bool, child *remote.Current) (*syncJob, error) {
@@ -179,9 +178,6 @@ func syncPreflight(c, p *remote.Target, projectName string, reset bool, child *r
 	if p == nil {
 		return nil, fmt.Errorf("environment %s: its parent %s is not resolved", c.Name, c.Parent)
 	}
-	if p.Project == nil || c.Project == nil || p.Project.Name != c.Project.Name {
-		return nil, fmt.Errorf("@%s is not an environment of %s: a sync copies between environments of one project", targetRef(p), c.Project.Name)
-	}
 	if c.Release == nil || len(remote.StepArgs(c.Release.Run)) == 0 {
 		return nil, errors.New(missingSteps(c, "release"))
 	}
@@ -190,9 +186,6 @@ func syncPreflight(c, p *remote.Target, projectName string, reset bool, child *r
 	// Addresses that resolve apart may still be one machine: a marker the parent's check
 	// writes says so, once read back through the child's address (sameMachine).
 	probe := !job.sameHost && oneUser(c.Host, p.Host)
-	if p.Address == c.Address {
-		return nil, fmt.Errorf("@%s and its parent are the same environment (%s:%s)", targetRef(c), p.Host, p.Path)
-	}
 	if !job.sameHost {
 		user, hostname, port, err := remote.ChildAddress(c.Host)
 		if err != nil {
@@ -239,9 +232,6 @@ func syncPreflight(c, p *remote.Target, projectName string, reset bool, child *r
 	if probe && sameMachine(c, job.id, remote.ParseSameMark(out.String())) {
 		job.sameHost = true
 		job.to, job.port, job.key, job.pub = "", "", nil, ""
-	}
-	if job.sameHost && p.Path == c.Path {
-		return nil, fmt.Errorf("@%s and its parent are the same environment (%s:%s)", targetRef(c), p.Host, p.Path)
 	}
 	cur := remote.ParseCurrent(out.String())
 	job.images = remote.ParseParentData(out.String())
@@ -688,7 +678,7 @@ func readSyncWords(t *remote.Target, flag string, args []string, other func(a, n
 
 // runSync implements devopsy @<child> --sync [--yes] [-- args...]: the
 // parent's data into the child's current release, then its run step.
-func runSync(t *remote.Target, projectDir string, projectEnv func(string) (string, bool), projectName string, reset bool, args []string) int {
+func runSync(t *remote.Target, projectName string, reset bool, args []string) int {
 	flag := "--sync"
 	if reset {
 		flag = "--reset"

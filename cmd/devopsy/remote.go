@@ -273,7 +273,7 @@ func runRemote(cwd string, args []string, verbose int) int {
 		return runReload(t, projectName, args[1:])
 
 	case "--sync", "--reset":
-		return runSync(t, projectDir, projectEnv, projectName, args[0] == "--reset", args[1:])
+		return runSync(t, projectName, args[0] == "--reset", args[1:])
 
 	case "--inherit":
 		return runInherit(t, projectName, args[1:])
