@@ -42,7 +42,7 @@ func runEnvironments(cwd string, args []string, color bool) int {
 		return fail(err.Error())
 	}
 	if len(servers) == 0 {
-		return failErr(&report.Failure{Msg: "--environments: no server", Remedies: []report.Remedy{report.Fix("name it before --environments (@vm1:, say)"), report.Fix("set " + remote.ServerVar + ", DEVOPSY_SERVER_<ENVIRONMENT> for one environment, or DEVOPSY_SERVER_<INSTANCE>__<ENVIRONMENT> for one instance's")}})
+		return failErr(&report.Failure{Msg: "--environments: no server", Remedies: []report.Remedy{report.Fix("name it before --environments " + report.Example("@vm1:")), report.Fix("set " + remote.ServerVar + ", DEVOPSY_SERVER_<ENVIRONMENT> for one environment, or DEVOPSY_SERVER_<INSTANCE>__<ENVIRONMENT> for one instance's")}})
 	}
 	return listEnvironments(project, servers, color)
 }

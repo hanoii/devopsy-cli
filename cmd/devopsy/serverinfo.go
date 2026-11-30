@@ -1285,7 +1285,7 @@ func runServerInfo(t *remote.Target, args []string) int {
 		// half missing or another machine's (Docker's VM).
 		if runtime.GOOS != "linux" {
 			report.Default().Say(report.ErrorLevel, "--server-info without a server reads the Linux server it runs on, and this is "+runtime.GOOS, nil,
-				report.Fix("", "devopsy @<server> --server-info"))
+				report.Fix("name the server before it "+report.Example("@vm1:")))
 			return 1
 		}
 		info, err := serverFacts()

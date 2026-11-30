@@ -3234,7 +3234,7 @@ func TestImportMarkRefusals(t *testing.T) {
 	write(t, mark, importMark)
 	// Its ways out as a local error's: numbered, under "to fix it".
 	wantImport := []string{"the import of db into @vm1:prod did not complete",
-		"devopsy: | to fix it, do one of these:\ndevopsy: | 1. import it again, from a complete file:\ndevopsy: |    $ devopsy @vm1:prod --import db < <file>\ndevopsy: | 2. go on with the data as it is",
+		"devopsy: | to fix it, do one of these:\ndevopsy: | 1. import it again, a complete file on its stdin:\ndevopsy: |    $ devopsy @vm1:prod --import db\ndevopsy: | 2. go on with the data as it is",
 		"devopsy: |    $ devopsy @vm1:prod --import db --resolved"}
 	for name, script := range map[string]string{
 		"upload":   UploadScript(tg, false),
@@ -3836,12 +3836,20 @@ exit 0
 
 // An import mark's ways out name their commands as commands, never in
 // their texts, so each shows bold after "$ " to copy: fixing the data by
-// hand is a way of its own, its commands in order.
+// hand is a way of its own, its commands in order. None holds a
+// placeholder (< <file>), which a shell stops at when pasted: what goes on
+// stdin is said in the text.
 func TestImportFixesTextsNameNoCommand(t *testing.T) {
 	t.Parallel()
+	placeholder := regexp.MustCompile(`<[a-z][a-z-]*>`)
 	for _, r := range ImportFixes("prod", "db", true) {
 		if strings.Contains(r.Text, "devopsy @") {
 			t.Errorf("a fix's text names a command: %q", r.Text)
+		}
+		for _, c := range r.Cmds {
+			if placeholder.MatchString(c) {
+				t.Errorf("a fix offers a command with a placeholder, which fails when copied: %q", c)
+			}
 		}
 	}
 }

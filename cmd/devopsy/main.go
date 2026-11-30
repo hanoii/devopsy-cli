@@ -326,14 +326,14 @@ func run() int {
 				names = append(names, "@"+t.Name)
 			}
 		}
-		need, fix := "a target", report.Fix("name the target before it (@vm1:prod, say)")
+		need, fix := "a target", report.Fix("name the target before it "+report.Example("@vm1:prod"))
 		if len(names) > 0 {
 			fix = report.Fix("name one of this project's: " + strings.Join(names, ", "))
 		}
 		if slices.Contains(cli.ServerScope, args[0]) {
 			need = "a server"
 			if len(names) == 0 {
-				fix = report.Fix("name the server before it (@vm1:, say)")
+				fix = report.Fix("name the server before it " + report.Example("@vm1:"))
 			}
 			if server := sessionServer(); server != "" {
 				fix = report.Fix("run it "+vocab.Operator.From+", by this server's address:", "devopsy @"+server+" "+args[0])

@@ -1074,7 +1074,7 @@ exec "$(dirname "$DOCKER_LOG")/bin/docker" "$@"
 	// in process; refused elsewhere (macOS: CI runs both).
 	out, code = s.run([]string{"PATH=" + bin + ":" + filepath.Join(filepath.Dir(s.root), "bin") + ":/usr/bin:/bin"}, "--server-info")
 	if runtime.GOOS != "linux" {
-		if code != 1 || !strings.Contains(out, "reads the Linux server it runs on, and this is "+runtime.GOOS) || !strings.Contains(out, "$ devopsy @<server> --server-info") || strings.Contains(out, "this machine (") {
+		if code != 1 || !strings.Contains(out, "reads the Linux server it runs on, and this is "+runtime.GOOS) || !strings.Contains(out, "name the server before it (@vm1:, say)") || strings.Contains(out, "this machine (") {
 			t.Errorf("not on Linux: exit %d:\n%s", code, out)
 		}
 		return

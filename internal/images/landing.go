@@ -136,7 +136,7 @@ func (s *Set) ResetLanding() Landing {
 // as they were.
 func (s *Set) ImportLanding(data, service string) Landing {
 	l := Landing{windows: parseParentData(DataFor(data, service)), first: Imported, header: true, words: checkWords{
-		source: "the export's", what: "this environment would run the export's data on an image its version does not allow", nothing: "nothing imported", flag: "--import " + service, input: " < <export>",
+		source: "the export's", what: "this environment would run the export's data on an image its version does not allow", nothing: "nothing imported", flag: "--import " + service, stdin: ", the same export on its stdin",
 		builds: "an import builds nothing", rebuild: s.fix("release it first, which builds its images, then import again:", "--release"),
 		fetch: s.fix("release it first, which fetches them, then import again:", "--release")}}
 	if s.Marked {

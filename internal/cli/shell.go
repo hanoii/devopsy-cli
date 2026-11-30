@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"os/exec"
@@ -74,7 +75,7 @@ func shell(p *loadedProject, args []string) (*Plan, error) {
 		case len(labeled) == 1:
 			service = labeled[0]
 		case len(labeled) > 1:
-			return nil, &ExitError{Code: 1, Err: &report.Failure{Msg: fmt.Sprintf("--shell: several services are labeled %s=true (%s)", ShellLabel, strings.Join(labeled, ", ")), Remedies: []report.Remedy{report.Fix("label one"), report.Fix("name it:", "devopsy --shell <service>")}}}
+			return nil, &ExitError{Code: 1, Err: &report.Failure{Msg: fmt.Sprintf("--shell: several services are labeled %s=true (%s)", ShellLabel, strings.Join(labeled, ", ")), Remedies: []report.Remedy{report.Fix("label one"), report.Fix("name it after --shell " + report.Example("--shell "+labeled[0]))}}}
 		default:
 			running, err := RunningServices(p)
 			if err == nil && len(running) == 1 {
@@ -83,7 +84,7 @@ func shell(p *loadedProject, args []string) (*Plan, error) {
 				return nil, &ExitError{Code: 1, Err: &report.Failure{
 					Msg:      "--shell: which service?",
 					Details:  []string{"services: " + strings.Join(services, ", ")},
-					Remedies: []report.Remedy{report.Fix("name it:", "devopsy --shell <service>"), report.Fix("label it " + ShellLabel + "=true in compose.yaml")},
+					Remedies: []report.Remedy{report.Fix("name it after --shell " + report.Example("--shell "+cmp.Or(strings.Join(services[:min(len(services), 1)], ""), "app"))), report.Fix("label it " + ShellLabel + "=true in compose.yaml")},
 				}}
 			}
 		}

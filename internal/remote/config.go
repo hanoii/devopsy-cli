@@ -1933,7 +1933,7 @@ func resolveTarget(project *Project, envs map[string]*Target, a address, addr st
 	case instance != "" && !project.Instances:
 		return nil, fmt.Errorf("%s has no instances (instances: true in %s turns them on), but %s names %s", project.Name, ConfigFile, from, instance)
 	case strict && instance == "" && project.Instances:
-		return nil, &report.Failure{Msg: project.Name + " needs an instance", Remedies: []report.Remedy{report.Fix("name it in the address, before the environment and a slash (@eu/" + a.env + ", say)"), report.Fix("set " + InstanceVar)}}
+		return nil, &report.Failure{Msg: project.Name + " needs an instance", Remedies: []report.Remedy{report.Fix("name it in the address, before the environment and a slash " + report.Example("@eu/"+a.env)), report.Fix("set " + InstanceVar)}}
 	}
 	t.Instance = instance
 	if instance != "" {
@@ -2082,7 +2082,7 @@ func noServer(addr, instance, env string) error {
 		set = "set " + ServerVar + ", " + EnvironmentVar(env) + " for " + env + " at any instance, " + InstanceServerVar(instance, "") + " for " + instance + " at any environment, or " + InstanceServerVar(instance, env) + " for " + instance + "/" + env + " alone"
 	}
 	return &report.Failure{Msg: "no server for @" + addr, Remedies: []report.Remedy{
-		report.Fix("name its server in the address, before a colon (@vm1:" + addr + ", say)"),
+		report.Fix("name its server in the address, before a colon " + report.Example("@vm1:"+addr)),
 		report.Fix(set),
 	}}
 }

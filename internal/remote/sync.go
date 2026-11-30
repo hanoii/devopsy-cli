@@ -208,7 +208,7 @@ func (m *Incomplete) IsRestore() bool { return m != nil && m.Code == IncompleteR
 // report's fixes and --say's (sayRemedies) alike.
 func ImportFixes(ref, service string, child bool) []report.Remedy {
 	fixes := []report.Remedy{
-		report.Fix("import it again, from a complete file:", "devopsy @"+ref+" --import "+service+" < <file>"),
+		report.Fix("import it again, a complete file on its stdin:", "devopsy @"+ref+" --import "+service),
 	}
 	if child {
 		fixes = append(fixes, report.Fix("sync it from its parent:", "devopsy @"+ref+" --sync"), ResetFix(ref))

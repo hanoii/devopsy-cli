@@ -80,7 +80,7 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 		load = remote.DescribeTarget
 	case len(args) > 1 && strings.HasSuffix(addr, ":"):
 		return failErr(&cli.ExitError{Code: cli.UsageCode, Err: &report.Failure{Msg: args[1] + " needs an environment", Remedies: []report.Remedy{
-			report.Fix("name one of the server's after the colon (@" + addr + "prod, say)"), report.Hint("the server's environments, under projects:", "devopsy @"+addr+" --server-info")}}})
+			report.Fix("name one of the server's after the colon " + report.Example("@"+addr+"prod")), report.Hint("the server's environments, under projects:", "devopsy @"+addr+" --server-info")}}})
 	}
 	t, err := typedTarget(load, projectDir, args[0], projectEnv)
 	var server []report.Remedy
@@ -92,12 +92,12 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 		// project only an alias names an environment: no server's is offered.
 		if st, serr := remote.ServerTarget(projectDir, addr, projectEnv); projectDir != "" && serr == nil && st.Name == "" {
 			bareServer = true
-			server = append(server, report.Fix("for a server, "+args[1]+" needs one of its environments after a colon (@"+st.Host+":prod, say)"), report.Hint("the server's environments, under projects:", "devopsy @"+st.Host+": --server-info"))
+			server = append(server, report.Fix("for a server, "+args[1]+" needs one of its environments after a colon "+report.Example("@"+st.Host+":prod")), report.Hint("the server's environments, under projects:", "devopsy @"+st.Host+": --server-info"))
 		} else if st, serr := remote.ServerTarget(projectDir, addr+":", projectEnv); strings.Contains(addr, ":") && serr == nil && st.Name == "" && (projectDir != "" || serverOnly) {
 			if serverOnly {
 				server = append(server, report.Fix("for a server with a port:", "devopsy @"+st.Host+": "+args[1]))
 			} else {
-				server = append(server, report.Fix("for a server with a port, "+args[1]+" needs one of its environments after a colon (@"+st.Host+":prod, say)"), report.Hint("the server's environments, under projects:", "devopsy @"+st.Host+": --server-info"))
+				server = append(server, report.Fix("for a server with a port, "+args[1]+" needs one of its environments after a colon "+report.Example("@"+st.Host+":prod")), report.Hint("the server's environments, under projects:", "devopsy @"+st.Host+": --server-info"))
 			}
 		}
 	}

@@ -62,9 +62,9 @@ type checkWords struct {
 	// rollback adds a rollback's ways out: a release that fixes forward,
 	// the release snapshot from before the change.
 	rollback bool
-	// input follows the command run again: an import's data (" <
-	// <export>", as docs/images.md writes an import).
-	input string
+	// stdin follows the text of the command run again, saying what goes on its stdin (an
+	// import's data, ", the same export on its stdin"): no file's name is known to offer.
+	stdin string
 	// builds is what a copy's refusal says when an image its take-over
 	// needs is gone (copyNeeds: "a sync builds nothing"), rebuild what
 	// builds it.
@@ -115,7 +115,7 @@ func (s *Set) judge(js []judged, w checkWords, target string, quiet bool) ([]str
 		}
 		// What it accepted too: a line naming only the rest would be refused
 		// on these (review: copied lines took turns, none going through).
-		fixes = append(fixes, s.fix("knowing its data takes it, accept it, its data's history starting over from it:", again(flag, append(forced, refusedSvcs...))+w.input))
+		fixes = append(fixes, s.fix("knowing its data takes it, accept it, its data's history starting over from it"+w.stdin+":", again(flag, append(forced, refusedSvcs...))))
 		s.sayAll(report.ErrorLevel, w.what+": "+w.nothing, refused, fixes...)
 		return nil, ErrRefused
 	}

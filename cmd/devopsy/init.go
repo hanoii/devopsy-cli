@@ -62,7 +62,7 @@ environments:
 	if err := os.WriteFile(file, []byte(content), 0o644); err != nil {
 		return fail(err.Error())
 	}
-	then := "then release it with --release, its server before prod in the address (@vm1:prod, say)"
+	then := "then release it with --release, its server before prod in the address " + report.Example("@vm1:prod")
 	if _, err := os.Stat(filepath.Join(dot, "compose.yaml")); err != nil {
 		then = "add " + filepath.Join(dot, "compose.yaml") + ", " + then
 	}

@@ -163,7 +163,7 @@ func TestImportMarkOnTarget(t *testing.T) {
 	}
 
 	// Nothing runs on it, said with the import's ways out.
-	fixes := []string{"devopsy @prod --import db < <file>", "devopsy @prod --import db --resolved"}
+	fixes := []string{"import it again, a complete file on its stdin:\n", "devopsy @prod --import db\n", "devopsy @prod --import db --resolved"}
 	if out, code := s.run(nil, "@prod", "--status"); code != statusWarned || !strings.Contains(out, "the import of db did not complete") || strings.Contains(out, "--sync") {
 		t.Errorf("--status (%d):\n%s", code, out)
 	} else {
@@ -1409,7 +1409,7 @@ func TestImportExportImages(t *testing.T) {
 	s.logs()
 	_, errs, code = s.runIO(env, out, "@prod", "--import", "app", "--yes")
 	docker, _ := s.logs()
-	if code == 0 || !strings.Contains(errs, "app: devopsy.data.version=11.4 is lower than the export's data's version, 11.8") || !strings.Contains(errs, "--import app --accept-image app < <export>") || strings.Contains(docker, " stop ") || readString(filepath.Join(s.mnt("prod"), "storage", "file.txt")) != "prod's own\n" || readMark(base) != nil {
+	if code == 0 || !strings.Contains(errs, "app: devopsy.data.version=11.4 is lower than the export's data's version, 11.8") || !strings.Contains(errs, "accept it, its data's history starting over from it, the same export on its stdin:") || !strings.Contains(errs, "--import app --accept-image app\n") || strings.Contains(docker, " stop ") || readString(filepath.Join(s.mnt("prod"), "storage", "file.txt")) != "prod's own\n" || readMark(base) != nil {
 		t.Fatalf("a lower version (%d):\n%s\n%s", code, errs, docker)
 	}
 	if _, errs, code := s.runIO(env, out, "@prod", "--import", "app", "--accept-image", "app", "--yes"); code != 0 || !strings.Contains(errs, "accepted (--accept-image)") || readString(filepath.Join(s.mnt("prod"), "storage", "file.txt")) != "from prod\n" {

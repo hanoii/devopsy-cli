@@ -1161,7 +1161,7 @@ func runImport(cwd string, args []string, color bool) int {
 		return runResolved(cwd, name)
 	}
 	if term.IsTerminal(int(os.Stdin.Fd())) {
-		return failErr(stdinFailure(name, "devopsy "+cli.ImportFlag+" "+name))
+		return failErr(stdinFailure(name))
 	}
 	projectDir, services, err := cli.SyncServices(cwd, os.Environ())
 	if err != nil {
@@ -1688,7 +1688,7 @@ func (r importRun) failed(cause error) int {
 		what = strings.Join(down, ", ") + " stay down"
 	}
 	if !r.onTarget {
-		fixes := []report.Remedy{report.Fix("import it again, from a complete file:", "devopsy "+cli.ImportFlag+" "+r.name+" < <file>")}
+		fixes := []report.Remedy{report.Fix("import it again, a complete file on its stdin:", "devopsy "+cli.ImportFlag+" "+r.name)}
 		if len(down) > 0 {
 			fixes = append(fixes, report.Fix("start them on the data as it is:", "devopsy start "+strings.Join(down, " ")))
 		}
@@ -2046,7 +2046,7 @@ func runRemoteImport(t *remote.Target, projectName string, args []string, color 
 		return runRemoteResolved(t, projectName, name, yes)
 	}
 	if term.IsTerminal(int(os.Stdin.Fd())) {
-		return failErr(stdinFailure(name, "devopsy @"+targetRef(t)+" "+cli.ImportFlag+" "+name))
+		return failErr(stdinFailure(name))
 	}
 	if !yes {
 		if err := confirmImport(t, name); err != nil {
@@ -2263,12 +2263,11 @@ func confirmImport(t *remote.Target, name string) error {
 		envWord(t), "nothing imported", true, yesFix(remote.Command, true))
 }
 
-// stdinFailure is an import of name run at a terminal: it reads the data
-// from stdin, through import (its command), from an export or a file.
-func stdinFailure(name, imp string) error {
+// stdinFailure is an import of name run at a terminal: it reads the data from stdin, from an
+// export or a file, in words: no file's name is known to offer a command with.
+func stdinFailure(name string) error {
 	return &report.Failure{Msg: cli.ImportFlag + " reads " + name + "'s data from stdin", Remedies: []report.Remedy{
-		report.Fix("from an export:", "devopsy @<target> "+cli.ExportFlag+" "+name+" | "+imp),
-		report.Fix("from a file:", imp+" < <file>"),
+		report.Fix("pipe another environment's " + cli.ExportFlag + " " + name + " into it, or give it a file " + report.Example("< "+name+".tar")),
 	}}
 }
 
