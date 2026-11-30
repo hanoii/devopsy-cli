@@ -725,7 +725,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 		if job.first {
 			flag = "--release"
 		}
-		script := imagesAccept(accept) + remote.ActivateScript(t, id, false, projectName, phases, job.sameServer(&remote.SyncOptions{From: job.parent.Address, Inherit: !job.first && len(job.inherit) > 0, ID: job.id, Images: job.images, NoInherit: len(job.inherit) == 0, Again: flag}))
+		script := imagesAccept(accept) + remote.ActivateScript(t, id, false, projectName, phases, job.sameServer(&remote.SyncOptions{From: job.parent.Address, ID: job.id, Images: job.images, Again: flag}))
 		if code := runSyncSession(job, script, true, rlog); code != 0 {
 			return save(id, code)
 		}

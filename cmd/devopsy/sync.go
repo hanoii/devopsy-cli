@@ -95,16 +95,24 @@ func (job *syncJob) take(takes []string) {
 	job.inherit = kept
 }
 
-// sayTaken names what the child does not inherit for its release's choice: the keys the parent
-// passes on that the child's release does not take, and those it takes that the parent's
-// release does not pass on.
-func (job *syncJob) sayTaken(log *report.Logger) {
+// sayNotInherited names, in one message, the keys one side names that the child does not
+// inherit, by why: the parent passes them on and the child's release does not take them, the
+// child's release takes them and the parent's does not pass them on, or the parent sets none
+// (unset, which a parent may leave on purpose: a login open on prod). Info: each is a choice.
+func (job *syncJob) sayNotInherited(log *report.Logger, unset []string) {
 	c, p := job.child, job.parent
+	var why []string
 	if len(job.untaken) > 0 {
-		log.Info(fmt.Sprintf("not inherited, @%s's release does not take them: %s (%s's inherit: in its config)", targetRef(c), strings.Join(job.untaken, ", "), c.Parent))
+		why = append(why, fmt.Sprintf("%s: not taken by @%s's release (%s's inherit: in its config)", strings.Join(job.untaken, ", "), targetRef(c), c.Parent))
 	}
 	if len(job.unpassed) > 0 {
-		log.Info(fmt.Sprintf("not inherited, @%s's current release does not pass them on: %s (its inherit:)", targetRef(p), strings.Join(job.unpassed, ", ")))
+		why = append(why, fmt.Sprintf("%s: not passed on by @%s's current release (its inherit:)", strings.Join(job.unpassed, ", "), targetRef(p)))
+	}
+	if len(unset) > 0 {
+		why = append(why, fmt.Sprintf("%s: set nowhere on @%s", strings.Join(unset, ", "), targetRef(p)))
+	}
+	if len(why) > 0 {
+		log.Say(report.InfoLevel, "not inherited from @"+targetRef(p)+":", why)
 	}
 }
 
@@ -704,7 +712,7 @@ func runSync(t *remote.Target, projectDir string, projectEnv func(string) (strin
 		log.Fail(fmt.Errorf("inherit: %w: nothing synced", err))
 		return 1
 	}
-	o := job.sameServer(&remote.SyncOptions{From: p.Address, Inherit: len(job.inherit) > 0, ID: job.id, Images: job.images, Reset: reset, NoInherit: len(job.inherit) == 0, Again: flag})
+	o := job.sameServer(&remote.SyncOptions{From: p.Address, ID: job.id, Images: job.images, Reset: reset, Again: flag})
 	// --accept-image lets the child's images through the check against the
 	// parent's data (img sync-check), as it does a release's.
 	code := runSyncSession(job, imagesAccept(accept)+remote.HolderScript(t, projectName, o, len(remote.StepArgs(t.Release.Run)) > 0), false, rlog)

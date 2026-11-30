@@ -61,7 +61,7 @@ func TestInheritNothingFailureSaysItsExit(t *testing.T) {
 	if code == 0 {
 		t.Fatalf("--inherit went through with the child's shared/ read-only:\n%s", out)
 	}
-	if !strings.Contains(out, "devopsy: error: could not empty @dev's shared/inherit.env (") || strings.Contains(out, "%!") {
+	if !strings.Contains(out, "could not write @dev's inherited variables (") || strings.Contains(out, "%!") {
 		t.Errorf("the failure says no exit code, or a formatting error of Go's (a nil error wrapped with %%w):\n%s", out)
 	}
 }

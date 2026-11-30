@@ -162,11 +162,11 @@ func TestSyncSameHost(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "syncing into") || !strings.Contains(out, "deploy in shop-dev") || !strings.Contains(docker, "--numeric-ids --modify-window=-1 --sparse "+mapOf("dev")+" /src/storage/") {
 		t.Fatalf("--sync (%d):\n%s\n%s", code, out, docker)
 	}
-	// Four sessions, as before snapshots: the parent's check, the holder,
-	// the push and the log's save. A child no restore marked needs no
-	// look at its mark first.
-	if n := strings.Count(ssh, "\n"); n != 4 {
-		t.Errorf("--sync opened %d sessions, want 4:\n%s", n, ssh)
+	// Five sessions: the parent's check, the write of what the child inherits (whatever the
+	// parent passes on, which also reads what the child takes), the holder, the push and the
+	// log's save. A child no restore marked needs no look at its mark first.
+	if n := strings.Count(ssh, "\n"); n != 5 {
+		t.Errorf("--sync opened %d sessions, want 5:\n%s", n, ssh)
 	}
 	if got := readString(filepath.Join(s.mnt("dev"), "storage", "file.txt")); got != "newer\n" {
 		t.Errorf("not resynced: %q", got)
@@ -1251,7 +1251,7 @@ func TestSyncInherit(t *testing.T) {
 	}
 	for _, want := range []string{
 		"devopsy: inherited SHARED_KEY, INST_KEY, PROJ_KEY from @devopsy@one:a/prod into @a/dev's shared/inherit.env\n",
-		"devopsy: not inherited, @devopsy@one:a/prod sets none of them: MISSING_KEY",
+		"devopsy: not inherited from @devopsy@one:a/prod:\ndevopsy: | MISSING_KEY: set nowhere on @devopsy@one:a/prod\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q:\n%s", want, out)
@@ -1368,7 +1368,7 @@ func TestSyncInheritTakesWhatTheChildNames(t *testing.T) {
 	inherited := filepath.Join(s.root, "shop", "dev", "shared", "inherit.env")
 	for _, args := range [][]string{{"--release"}, {"--inherit"}, {"--sync", "--yes"}} {
 		out, code := s.run(nil, append([]string{"@dev"}, args...)...)
-		if code != 0 || readString(inherited) != "KEY='k'\n" || !strings.Contains(out, "devopsy: not inherited, @dev's release does not take them: EXTRA (prod's inherit: in its config)\n") {
+		if code != 0 || readString(inherited) != "KEY='k'\n" || !strings.Contains(out, "devopsy: | EXTRA: not taken by @dev's release (prod's inherit: in its config)\n") {
 			t.Fatalf("%s (%d): %q\n%s", strings.Join(args, " "), code, readString(inherited), out)
 		}
 	}
@@ -1409,6 +1409,30 @@ func TestInheritTakesReadFailureKeepsInheritEnv(t *testing.T) {
 		out, code := s.run(nil, append([]string{"@dev"}, args...)...)
 		if code == 0 || readString(inherited) != "KEY='k'\n" {
 			t.Errorf("%s when the child's server cannot read what its release takes (%d): inherit.env %q\n%s", strings.Join(args, " "), code, readString(inherited), out)
+		}
+	}
+}
+
+// A key the child's release takes and the parent's release does not pass on is named however
+// little the parent passes on, nothing included: a first release, --sync and --inherit learn
+// what the child takes from their write, which runs whatever the parent passes on.
+func TestSyncNamesWhatTheChildTakesFromAParentPassingNothing(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	config := filepath.Join(s.dot, "config.yaml")
+	named := "project: shop\ndefaults:\n  mode: image\n  release: deploy\nenvironments:\n  prod: {inherit: [KEY]}\n  dev: {parent: prod}\n"
+	// prod is released passing nothing on; dev's release then takes KEY from it.
+	write(t, config, strings.Replace(named, "{inherit: [KEY]}", "{}", 1), 0o644)
+	s.releaseProd(nil)
+	write(t, filepath.Join(s.root, "shop", "prod", "shared", ".env"), "KEY=k\n", 0o600)
+	write(t, config, named, 0o644)
+	for _, args := range [][]string{{"--release"}, {"--sync", "--yes"}, {"--inherit"}} {
+		out, code := s.run(nil, append([]string{"@dev"}, args...)...)
+		if code != 0 {
+			t.Fatalf("%s (%d):\n%s", strings.Join(args, " "), code, out)
+		}
+		if !strings.Contains(out, "devopsy: | KEY: not passed on by @devopsy@one:prod's current release (its inherit:)\n") {
+			t.Errorf("%s names no key dev's release takes and prod's does not pass on:\n%s", strings.Join(args, " "), out)
 		}
 	}
 }

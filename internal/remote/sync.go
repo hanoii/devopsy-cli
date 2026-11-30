@@ -682,9 +682,6 @@ const (
 type SyncOptions struct {
 	// From is the parent's address.
 	From string
-	// Inherit: the operator wrote this sync's inherited variables into
-	// its SyncInheritPending.
-	Inherit bool
 	// ID is the sync's, chosen by the operator's devopsy: its pending
 	// inherited variables are written before the holder runs.
 	ID string
@@ -701,9 +698,6 @@ type SyncOptions struct {
 	Again string
 	// SameServer: the parent is on the child's server (SyncSameServerEnv).
 	SameServer bool
-	// NoInherit: the child inherits nothing from this sync, so its
-	// inherit.env empties on go, as a sync writing keys replaces it.
-	NoInherit bool
 	// Key is the sync key's public blob, across servers (NewSyncKey): the
 	// holder authorizes it once prepared (--sync-key), for the push's
 	// sessions to the child, and removes it once it decided. It also
@@ -720,20 +714,13 @@ type SyncOptions struct {
 const envSets = `env_sets() { [ -f "$2" ] && grep -Eq "^[[:space:]]*(export[[:space:]]+)?$1[[:space:]]*[=:]" "$2"; }
 `
 
-// sameServerCopy is the child's side of what a sync carries of its
-// parent's variables, right after its lock: an empty pending inherit
-// file when the child inherits nothing, and, from a parent on the same
-// server, SyncSameServerEnv.
-func (o *SyncOptions) sameServerCopy() string {
-	s := ""
-	if o.NoInherit {
-		s += `(umask 077; : > "$base"/` + Quote(SyncInheritPending(o.ID)) + `)
-`
-	}
+// sameServerExport exports SyncSameServerEnv on the child's side when the parent is on its
+// server.
+func (o *SyncOptions) sameServerExport() string {
 	if o.SameServer {
-		s += "export " + SyncSameServerEnv + "=1\n"
+		return "export " + SyncSameServerEnv + "=1\n"
 	}
-	return s
+	return ""
 }
 
 // imagesExport exports the parent's data's windows for the child's img
@@ -1152,7 +1139,7 @@ fi
 ` + o.wipingGuard(t, "exit 1") + `
 id=$(readlink "$base/current"); id=${id#releases/}; id=${id%/` + CodeDir + `}
 rel="$base/releases/$id"
-` + o.sameServerCopy() + recoverFetch + startChecks(projectName, run, InheritPendingEnv+`="$base"/`+Quote(SyncInheritPending(o.ID))+" ", nothingSaid("nothing changed"), append([]string{"--sync"}, o.againFlags()...)...) + o.imagesExport() + `# Before anything stops, still armed: the child's data services'
+` + o.sameServerExport() + recoverFetch + startChecks(projectName, run, InheritPendingEnv+`="$base"/`+Quote(SyncInheritPending(o.ID))+" ", nothingSaid("nothing changed"), append([]string{"--sync"}, o.againFlags()...)...) + o.imagesExport() + `# Before anything stops, still armed: the child's data services'
 # versions and tags must allow the parent's data (img sync-check), as
 # their labels read with the pending inherited variables: an abort or a
 # session gone meanwhile ends this, nothing stopped.

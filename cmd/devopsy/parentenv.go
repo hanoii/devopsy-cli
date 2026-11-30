@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"io"
 	"strings"
 
 	"github.com/hanoii/devopsy-cli/internal/cli"
@@ -84,12 +83,13 @@ func traceLevels(trace string) (map[string]map[string]string, error) {
 func inheritVars(ctx context.Context, job *syncJob, rlog *releaseLog, pending bool) error {
 	c, p := job.child, job.parent
 	log := report.Default().Tee(rlog.Line)
-	if len(job.inherit) == 0 {
-		return nil
-	}
-	read, err := readParent(ctx, p)
-	if err != nil {
-		return err
+	// The parent's values, when it passes any on.
+	var read parentVars
+	if len(job.inherit) > 0 {
+		var err error
+		if read, err = readParent(ctx, p); err != nil {
+			return err
+		}
 	}
 	// The inherited variables pending on a re-sync (a first release's are
 	// kept whatever happens: the next release is a first one again).
@@ -99,7 +99,8 @@ func inheritVars(ctx context.Context, job *syncJob, rlog *releaseLog, pending bo
 	}
 
 	// Nearest first, as the parent's devopsy read them (its values); the child's server keeps
-	// the keys its release takes.
+	// the keys its release takes. Written even empty: what the child inherited before goes, and
+	// the write says what the child takes.
 	var lines strings.Builder
 	for _, k := range job.inherit {
 		if v, ok := nearestValue(read.levels, k); ok {
@@ -121,27 +122,24 @@ func inheritVars(ctx context.Context, job *syncJob, rlog *releaseLog, pending bo
 	}
 	takes, shadowed := remote.ParseInheritWritten(res.String())
 	job.take(takes)
-	job.sayTaken(log)
-	var keys, missing []string
+	var keys, unset []string
 	for _, k := range job.inherit {
 		if _, ok := nearestValue(read.levels, k); ok {
 			keys = append(keys, k)
 		} else {
-			missing = append(missing, k)
+			unset = append(unset, k)
 		}
 	}
+	job.inherit = keys
 	switch {
 	case len(keys) > 0 && pending:
 		log.Info(fmt.Sprintf("inherited %s from @%s for @%s's sync (its shared/%s once the copy is in)", strings.Join(keys, ", "), targetRef(p), targetRef(c), remote.InheritFile))
 	case len(keys) > 0:
 		log.Info(fmt.Sprintf("inherited %s from @%s into @%s's shared/%s", strings.Join(keys, ", "), targetRef(p), targetRef(c), remote.InheritFile))
 	}
+	job.sayNotInherited(log, unset)
 	if len(shadowed) > 0 {
 		log.Say(report.WarnLevel, fmt.Sprintf("@%s's own shared .env also sets %s, which wins there", targetRef(c), strings.Join(shadowed, ", ")), nil, report.Hint("to inherit it:", "devopsy @"+targetRef(c)+" --vars unset "+strings.Join(shadowed, " ")))
-	}
-	if len(missing) > 0 {
-		// Info: a parent leaves a key of its inherit: unset on purpose (a login open on prod).
-		log.Info(fmt.Sprintf("not inherited, @%s sets none of them: %s (its current release's inherit:)", targetRef(p), strings.Join(missing, ", ")))
 	}
 	return nil
 }
@@ -181,21 +179,13 @@ func runInherit(t *remote.Target, projectName string, args []string) int {
 		}
 	}
 	rlog := newReleaseLog("inherit", t)
-	if len(job.inherit) == 0 {
-		// Nothing inherited now: what was goes, as a sync naming keys
-		// replaces the file.
-		code, err := remote.Call{Target: t, Script: remote.InheritWriteScript(t, []string{}, ""), Stdin: strings.NewReader(remote.GatedInput("")), Stdout: io.Discard, Gate: true}.Run(context.Background())
-		if err != nil {
-			return failErr(fmt.Errorf("could not empty @%s's shared/%s: %w", targetRef(t), remote.InheritFile, err))
-		}
-		if code != 0 {
-			return fail(fmt.Sprintf("could not empty @%s's shared/%s (%d)", targetRef(t), remote.InheritFile, code))
-		}
-		report.Warn(fmt.Sprintf("@%s inherits nothing from @%s now, so its shared/%s is empty now", targetRef(t), targetRef(p), remote.InheritFile))
-		return 0
-	}
 	if err := inheritVars(context.Background(), job, rlog, false); err != nil {
 		return failErr(fmt.Errorf("inherit: %w", err))
+	}
+	if len(job.inherit) == 0 {
+		// Nothing inherited now: what was went, as a sync replaces the file.
+		report.Warn(fmt.Sprintf("@%s inherits nothing from @%s now, so its shared/%s is empty now", targetRef(t), targetRef(p), remote.InheritFile))
+		return 0
 	}
 	// What applies them, as --vars set says it.
 	var out bytes.Buffer
