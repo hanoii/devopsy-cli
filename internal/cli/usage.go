@@ -186,6 +186,13 @@ func WordsError(flag string, args []string, names ...string) UsageError {
 			return u
 		}
 		if strings.HasSuffix(n, "...") {
+			// It takes the rest: the first that is a flag, else, the caller having found
+			// one wrong, the last.
+			rest := args[i:]
+			u.Word = rest[len(rest)-1]
+			if j := slices.IndexFunc(rest, func(a string) bool { return strings.HasPrefix(a, "-") }); j >= 0 {
+				u.Word = rest[j]
+			}
 			return u
 		}
 		word := strings.Trim(n, "[]")

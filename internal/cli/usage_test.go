@@ -45,7 +45,7 @@ func TestFlagUsage(t *testing.T) {
 		if got := FlagUsage(c.flag, c.sub, c.address); !slices.Equal(got, c.want) {
 			t.Errorf("%s %s @%s:\n got %q\nwant %q", c.flag, c.sub, c.address, got, c.want)
 		}
-	}	// A flag that runs without an address has a usage without one, its help's or its row's.
+	} // A flag that runs without an address has a usage without one, its help's or its row's.
 	for _, f := range LocalFlags() {
 		for _, u := range FlagUsage(f.Name, "", "") {
 			if strings.Contains(u, "@<") {
@@ -97,6 +97,9 @@ func TestWordsError(t *testing.T) {
 		{[]string{"x", "y", "z"}, []string{"<s>", "<r>", "[no-code]"}, "--step takes no z"},
 		{[]string{"x", "y", "no-code", "w"}, []string{"<s>", "<r>", "[no-code]"}, "--step takes no w"},
 		{[]string{"remove"}, []string{"remove", "<id>..."}, "--step remove needs <id>..."},
+		// A flag where the rest is taken, else the last.
+		{[]string{"remove", "1", "-x"}, []string{"remove", "<id>..."}, "--step remove takes no -x"},
+		{[]string{"remove", "1", "2"}, []string{"remove", "<id>..."}, "--step remove takes no 2"},
 		// The words fit, and the caller found one wrong: the last.
 		{[]string{"act", "soon"}, []string{"act", "<seconds>"}, "--step act takes no soon"},
 	} {
