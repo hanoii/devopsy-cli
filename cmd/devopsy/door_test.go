@@ -2453,3 +2453,36 @@ esac
 		t.Errorf("a release in image mode refused a sharer of two builds (%v):\n%s", err, out)
 	}
 }
+
+// An entry the door finds already there gets the project user's ACL all the same (makeEntry,
+// entryACL): a door ended between making an entry and its setfacl (a cut release reaches the
+// door, an ask's sudo being in the caller's group) leaves an entry that every later request
+// finds, and the project user must still write in it.
+//
+// Not parallel: it sets PATH (doorFakes).
+func TestDoorEntryFoundGetsItsACL(t *testing.T) {
+	acl, _ := doorFakes(t)
+	space := t.TempDir()
+	side := &doorSide{policy: door.Policy{Project: "shop", User: "devopsy-shop", Space: space}}
+	for _, c := range []struct {
+		name string
+		file bool
+	}{{"dir", false}, {"file", true}} {
+		entry := filepath.Join(space, c.name)
+		// What a door ended between making the entry and its setfacl leaves.
+		if c.file {
+			if err := os.WriteFile(entry, nil, 0o664); err != nil {
+				t.Fatal(err)
+			}
+		} else if err := os.Mkdir(entry, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := side.makeEntry(entry, c.file); err != nil {
+			t.Fatal(err)
+		}
+		log, _ := os.ReadFile(acl)
+		if !strings.Contains(string(log), entry) {
+			t.Errorf("an entry (%s) left with no ACL by a cut door got none from the next request: setfacl ran for %q", c.name, log)
+		}
+	}
+}

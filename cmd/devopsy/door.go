@@ -1521,7 +1521,9 @@ func (s *doorSide) mark(dir, id string) int {
 	return 0
 }
 
-// makeEntry makes an entry the project user writes inside, and cannot replace.
+// makeEntry makes an entry the project user writes inside, and cannot replace, and gives the
+// user its ACL whether it made it now or found it (entryACL): a door ended between the two (a
+// cut release, an ask's bound) leaves an entry every later request finds, as closedDir does.
 func (s *doorSide) makeEntry(path string, file bool) error {
 	if file {
 		// `entries` made it a directory, as Docker would, not knowing: an empty one goes.
@@ -1531,22 +1533,36 @@ func (s *doorSide) makeEntry(path string, file bool) error {
 			}
 		}
 		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o664)
-		if errors.Is(err, fs.ErrExist) {
-			return nil
-		}
-		if err != nil {
+		if err != nil && !errors.Is(err, fs.ErrExist) {
 			return err
 		}
-		f.Close()
-		return s.acl(path, "rw", false)
-	}
-	if err := os.Mkdir(path, 0o755); err != nil {
-		if errors.Is(err, fs.ErrExist) {
-			return nil
+		if err == nil {
+			f.Close()
 		}
+		return s.entryACL(path, false)
+	}
+	if err := os.Mkdir(path, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}
-	return s.acl(path, "rwX", true)
+	return s.entryACL(path, true)
+}
+
+// entryACL gives the project user an entry at path, a directory with the ACL its contents
+// inherit or a regular file, as makeEntry makes it, and nothing of anything else there (a link,
+// which setfacl would follow, or the other kind): only the door writes in an entry's directory,
+// so what is there is what it made.
+func (s *doorSide) entryACL(path string, dir bool) error {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if dir && fi.IsDir() {
+		return s.acl(path, "rwX", true)
+	}
+	if !dir && fi.Mode().IsRegular() {
+		return s.acl(path, "rw", false)
+	}
+	return nil
 }
 
 // entries makes what a file not yet checked binds of its compose name's mnt, ahead of
