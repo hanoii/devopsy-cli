@@ -2075,7 +2075,8 @@ func doorHome(dir string) string {
 
 func doorComposeHelper(dir string) {
 	doorLog = os.Getenv("DEVOPSY_TEST_DOOR_LOG")
-	side := &doorSide{
+	// Its requests are the ones handed over, as answer marks them.
+	side := &doorSide{handedOver: true,
 		policy: door.Policy{Project: "shop", User: "devopsy-shop", Space: filepath.Join(dir, "space"), Tree: dir, ForbiddenIDs: []int{0}},
 		claims: testShopClaims, imagesRoot: dir,
 		real: filepath.Join(dir, "docker"), env: []string{"PATH=" + os.Getenv("PATH"), "FAKE_COMPOSE_VERSION=" + os.Getenv("FAKE_COMPOSE_VERSION"), "DEVOPSY_HOME=" + doorHome(dir)},

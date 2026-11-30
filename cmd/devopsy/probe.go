@@ -15,8 +15,6 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
-const probeUsage = "usage: devopsy --probe [--ip <server ip>] <host>..."
-
 // runProbe implements `devopsy --probe [--ip <server ip>] <host>...`: DNS,
 // the certificate and HTTPS of each host, checked from the operator's machine.
 // Exits 1 when any host has a problem, so it works as a smoke test.
@@ -25,33 +23,24 @@ func runProbe(args []string, color bool) int {
 	var hosts []string
 	for i := 0; i < len(args); i++ {
 		switch a := args[i]; {
-		case a == "--help" || a == "-h":
-			fmt.Println(probeUsage)
-			fmt.Print(`
-For each host, from where devopsy runs: DNS through 1.1.1.1, IPv4 and IPv6
-(and whether it points at --ip, either kind, or at a CDN proxy like
-Cloudflare: IPv4 ranges only), the certificate the
-server presents (at --ip, else where the host resolves; verified against
-the system's roots) and an HTTPS request as visitors make it. Exits 1 when
-a host has a problem. It knows no proxy: proxies' own commands print the
-line to run, like devopsy-template-traefik's domains.
-`)
-			return 0
-		case a == "--ip" && i+1 < len(args):
+		case a == "--ip" && valueMissing(args, i):
+			return usage(nil, cli.UsageError{Flag: "--probe --ip", Needs: "<server ip>"})
+		case a == "--ip":
 			ip = args[i+1]
 			i++
 		case strings.HasPrefix(a, "--ip="):
 			ip = strings.TrimPrefix(a, "--ip=")
 		case strings.HasPrefix(a, "-"):
-			report.Error(probeUsage)
-			return 1
+			return usage(nil, cli.UsageError{Flag: "--probe", Word: a})
 		default:
 			hosts = append(hosts, strings.ToLower(a))
 		}
 	}
-	if len(hosts) == 0 || (ip != "" && net.ParseIP(ip) == nil) {
-		report.Error(probeUsage)
-		return 1
+	switch {
+	case ip != "" && net.ParseIP(ip) == nil:
+		return usage(nil, cli.UsageError{Flag: "--probe --ip", Word: ip, Details: []string{"--ip takes the server's IP address"}})
+	case len(hosts) == 0:
+		return usage(nil, cli.UsageError{Flag: "--probe", Needs: "<host>..."})
 	}
 	if ip != "" {
 		ip = net.ParseIP(ip).String()
@@ -78,8 +67,7 @@ line to run, like devopsy-template-traefik's domains.
 func runPrepareRelease(cwd string, args []string, color bool) int {
 	reload := len(args) == 1 && args[0] == "reload"
 	if len(args) > 0 && !reload {
-		report.Error("usage: devopsy " + cli.PrepareReleaseFlag + " [reload]")
-		return 2
+		return usage(nil, cli.WordsError(cli.PrepareReleaseFlag, args, "[reload]"))
 	}
 	cli.Progress = func(s string) { report.Info(s) }
 	said, err := cli.PrepareRelease(cwd, os.Environ(), reload)
@@ -103,8 +91,7 @@ func runPrepareRelease(cwd string, args []string, color bool) int {
 // it refuses a login that is not the server's deploy user (checkDeployUser) the same way.
 func runReleaseSettings(args []string) int {
 	if len(args) != 0 && len(args) != 2 {
-		report.Error("usage: devopsy --release-settings [<project> <compose name>]")
-		return 2
+		return usage(nil, cli.WordsError("--release-settings", args, "<project>", "<compose name>"))
 	}
 	if err := checkDeployUser(deployUserHost(), loginOn(deployUserHost()), asProjectUser, remote.SessionFrom(os.Getenv)); err != nil {
 		failErr(err)

@@ -15,7 +15,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/hanoii/devopsy-cli/internal/door"
+	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
@@ -140,15 +140,35 @@ func doorAnswer(c *exec.Cmd, max int, within time.Duration) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
+// composeAsksHelp says whether compose's arguments (its own flags, then its verb and what
+// follows) ask for compose's help: -h or --help among the flags before the verb, else as
+// composeHelp reads the verb's. The one test of compose's help, for a project user's compose
+// (dockerCompose) and devopsy's own (run): a program's -h in a container is the program's.
+func composeAsksHelp(args []string) bool {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "-h" || a == "--help":
+			return true
+		case slices.Contains(cli.ComposeGlobalValueFlags, a) && i+1 < len(args):
+			i++
+		case !strings.HasPrefix(a, "-"):
+			return composeHelp(args[i:])
+		}
+	}
+	return false
+}
+
 // composeHelp says whether a compose command (its verb first) asks for compose's help: -h or
 // --help among compose's own flags, which for exec and run stop at the service, what follows
-// it being the service's command (`exec web df -h`, `run web drush --help`), as door.CheckVerb
+// it being the service's command (`exec web df -h`, `run web drush --help`), the flags that
+// take a value compose's own (cli.ComposeValueFlags), as door.CheckVerb
 // reads it.
 func composeHelp(rest []string) bool {
 	if len(rest) == 0 {
 		return false
 	}
-	verb, flags := rest[0], door.Verbs[rest[0]]
+	verb, flags := rest[0], cli.ComposeValueFlags[rest[0]]
 	for i := 1; i < len(rest); i++ {
 		a := rest[i]
 		switch {
@@ -158,7 +178,7 @@ func composeHelp(rest []string) bool {
 			if verb == "exec" || verb == "run" {
 				return false
 			}
-		case !strings.Contains(a, "=") && flags[a] == 1:
+		case !strings.Contains(a, "=") && slices.Contains(flags, a):
 			i++
 		}
 	}
@@ -272,13 +292,10 @@ func dockerConfig() string {
 	return filepath.Join(config, "config.json")
 }
 
-// composeGlobals are compose's own flags that take a value, and composeLone those that take
-// none and change only what renders. Any other global flag (for example --dry-run) is
+// composeLone are compose's global flags that take no value and change only what renders,
+// beside those that take one (cli.ComposeGlobalValueFlags). Any other global flag (for example --dry-run) is
 // refused: the door gets the verb and what follows it, so it would run the command without.
-var (
-	composeGlobals = []string{"-f", "--file", "--project-directory", "-p", "--project-name", "--env-file", "--ansi", "--progress", "--parallel"}
-	composeLone    = []string{"--compatibility", "--all-resources"}
-)
+var composeLone = []string{"--compatibility", "--all-resources"}
 
 // dockerCompose renders what a compose command is about, with this user's rights,
 // and asks the door to run the verb on that.
@@ -289,6 +306,10 @@ func dockerCompose(real string, args []string) int {
 		profiles = append(profiles, p)
 	}
 	dir, _ := os.Getwd()
+	// No daemon behind compose's own help.
+	if composeAsksHelp(args) {
+		return doorExec(real, append([]string{"compose"}, args...))
+	}
 	i := 0
 loop:
 	for i < len(args) {
@@ -297,21 +318,18 @@ loop:
 		case a == "--profile" && i+1 < len(args):
 			profiles = append(profiles, args[i+1])
 			i += 2
-		case slices.Contains(composeGlobals, a) && i+1 < len(args):
+		case slices.Contains(cli.ComposeGlobalValueFlags, a) && i+1 < len(args):
 			if a == "--project-directory" {
 				dir = args[i+1]
 			}
 			global = append(global, a, args[i+1])
 			i += 2
-		case a == "-h" || a == "--help":
-			// Compose's own help, which no daemon is behind.
-			return doorExec(real, append([]string{"compose"}, args...))
 		case strings.HasPrefix(a, "-"):
 			name, value, valued := strings.Cut(a, "=")
 			switch {
 			case valued && name == "--profile":
 				profiles = append(profiles, value)
-			case valued && slices.Contains(composeGlobals, name):
+			case valued && slices.Contains(cli.ComposeGlobalValueFlags, name):
 				if name == "--project-directory" {
 					dir = value
 				}
@@ -320,7 +338,7 @@ loop:
 				global = append(global, a)
 			default:
 				report.Error("docker compose " + a + ": not taken for a project user, whose door runs the command without it")
-				return 2
+				return 1
 			}
 			i++
 		default:
@@ -328,8 +346,8 @@ loop:
 		}
 	}
 	rest := args[i:]
-	// No daemon behind these.
-	if (len(rest) > 0 && rest[0] == "version") || composeHelp(rest) {
+	// No daemon behind it.
+	if len(rest) > 0 && rest[0] == "version" {
 		return doorExec(real, append([]string{"compose"}, args...))
 	}
 	// A whole project by its name (composeDownProject): no file to render.
@@ -365,7 +383,7 @@ loop:
 	f, err := render()
 	if err != nil {
 		report.Error("the compose file does not render: " + err.Error())
-		return 2
+		return 1
 	}
 	code := doorHandOver(append([]string{"compose", dockerConfig(), f, strings.Join(profiles, ","), dir}, rest...))
 	// Here only when sudo did not run: the door takes the file once it does.
@@ -395,8 +413,7 @@ func sweepRenders(dir string, now time.Time) {
 // where it writes inside an entry and never replaces one.
 func runMntReady(args []string) int {
 	if len(args) != 1 {
-		report.Error("usage: devopsy " + remote.MntReadyFlag + " <environment directory>")
-		return 2
+		return usage(nil, cli.WordsError(remote.MntReadyFlag, args, "<environment directory>"))
 	}
 	mnt := filepath.Join(args[0], "shared", "mnt")
 	if _, err := os.Lstat(mnt); err == nil {
@@ -457,11 +474,11 @@ func doorEntry(mnt, e string, file bool) error {
 	return err
 }
 
-// doorRefusedIt says whether an ask got as far as the door, whose refusal is 2. sudo with
-// no rule for this user fails 1, which is every server with no door.
+// doorRefusedIt says whether an ask got as far as the door, whose refusal is doorAskRefused.
+// sudo with no rule for this user fails 1, which is every server with no door.
 func doorRefusedIt(err error) bool {
 	var ee *exec.ExitError
-	return errors.As(err, &ee) && ee.ExitCode() == 2
+	return errors.As(err, &ee) && ee.ExitCode() == doorAskRefused
 }
 
 // doorSaid is a refusal of a door asked quietly: its lines as the door said them, through

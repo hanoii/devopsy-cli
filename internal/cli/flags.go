@@ -46,6 +46,9 @@ type Flag struct {
 	Args  string // what follows it, for help
 	Scope Scope
 	Desc  string
+	// Passes says its later words go on to another program (--shell's command), so a
+	// --help among them is that program's (HelpAsked).
+	Passes bool
 }
 
 // FlagGroup is a heading of devopsy's help and its flags, in order.
@@ -88,7 +91,7 @@ var Flags = []FlagGroup{
 	}},
 	{"Running", []Flag{
 		{Name: "--status", Args: "[--json | --[no-]borders]", Scope: LocalOrTarget, Desc: "containers, and the project's own status"},
-		{Name: "--shell", Args: "[service] [-- command...]", Scope: LocalOrTarget, Desc: "a shell, or the command, in a container"},
+		{Name: "--shell", Args: "[service] [-- command...]", Scope: LocalOrTarget, Desc: "a shell, or the command, in a container", Passes: true},
 		{Name: "--shell-host", Args: "[--root]", Scope: Server, Desc: "a shell on the server itself, or root's"},
 		{Name: "--environments", Scope: LocalOrServer, Desc: "the project's environments on its servers"},
 		{Name: "--debug", Args: "[topic]", Scope: LocalOrTarget, Desc: "what devopsy sees (--debug --help)"},
@@ -116,7 +119,7 @@ var Flags = []FlagGroup{
 		{Name: "--ai-skill", Args: "[--stub] [install [--global]]", Scope: Local, Desc: "the skill for agents: print it,\nor install it"},
 		{Name: "--version", Scope: Local, Desc: "versions of devopsy, docker, compose, buildx"},
 		{Name: "-v", Also: "-vv", Scope: Local, Desc: "first: what devopsy runs; -vv: scripts too"},
-		{Name: SSHOptionFlag, Args: "<key=value>", Scope: Local, Desc: "first, repeatable: an ssh -o for every\nsession this command opens"},
+		{Name: SSHOptionFlag, Args: "<key=value>", Scope: Local, Desc: "first, repeatable: an ssh -o for every\nsession this command opens", Passes: true},
 		{Name: "--help", Also: "-h", Scope: LocalOrTarget, Desc: "this help; after a flag, its own"},
 	}},
 }
@@ -165,13 +168,19 @@ var RemoteOnly = func() []string {
 // flag of devopsy's, cannot run: compose's flags never stand alone (a
 // flag followed by anything passes through to compose), so a lone flag
 // devopsy does not know is a typo. Empty otherwise. The nearest flag of
-// devopsy's is suggested (Nearest).
+// devopsy's is suggested (Nearest). A usage error: UsageCode.
 func LoneUnknownFlag(args []string) error {
 	if len(args) != 1 || !strings.HasPrefix(args[0], "-") || args[0] == "--" {
 		return nil
 	}
 	word := args[0]
-	all := names(flagsWhere(func(Scope) bool { return true }))
+	var all []string
+	for _, f := range flagsWhere(func(Scope) bool { return true }) {
+		all = append(all, f.Name)
+		if f.Also != "" {
+			all = append(all, f.Also)
+		}
+	}
 	if slices.Contains(all, word) {
 		return nil
 	}
@@ -180,7 +189,7 @@ func LoneUnknownFlag(args []string) error {
 	if nearest != "" {
 		why += fmt.Sprintf(" (did you mean %s?)", nearest)
 	}
-	return &report.Failure{Msg: why, Remedies: []report.Remedy{report.Hint("devopsy's flags:", "devopsy --help")}}
+	return &ExitError{Code: UsageCode, Err: &report.Failure{Msg: why, Remedies: []report.Remedy{report.Hint("devopsy's flags:", "devopsy --help")}}}
 }
 
 // Nearest is the name of names nearest word, for a "did you mean": one a couple of letters

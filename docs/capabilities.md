@@ -21,8 +21,9 @@ Each line is one fact, its fields separated by tabs:
 
 The level is `info`, `highlight` or `warning`. A highlight is shown in
 bold, for the one or two facts people look for (the site's URL, its
-login). A warning is shown in color and makes `--status` exit 3, as
-anything else that needs attention does. The fix, when there is one, is
+login). A warning is shown in color and makes `--status` exit 3
+([exit codes](local.md#exit-codes)), as anything else that needs
+attention does. The fix, when there is one, is
 a command to copy, shown under the fact after `$ `: a warning's under
 `to fix it:`, any other line's as a hint, a command worth knowing. With
 a target, a command that starts with `devopsy ` and names no address

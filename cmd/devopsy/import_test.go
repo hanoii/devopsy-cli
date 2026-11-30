@@ -756,7 +756,7 @@ func TestImportResolved(t *testing.T) {
 	if _, out, code := s.runIO(nil, nil, "@prod", "--import", "db", "--resolved", "--yes"); code == 0 || !strings.Contains(out, "no import of db to resolve on @devopsy@one:prod") {
 		t.Errorf("without a mark (%d):\n%s", code, out)
 	}
-	if _, out, code := s.runIO(nil, nil, "--import", "db", "--resolved"); code == 0 || !strings.Contains(out, "--resolved works on a target only") {
+	if _, out, code := s.runIO(nil, nil, "--import", "db", "--resolved"); code != cli.UsageCode || !strings.Contains(out, "--resolved works on a target only") {
 		t.Errorf("locally (%d):\n%s", code, out)
 	}
 	if _, out, code := s.runIO(append(s.env, "FAKE_FAIL_IMPORT=1"), []byte("rows\n"), "@prod", "--import", "db", "--yes"); code == 0 || !s.mark().IsImport() {

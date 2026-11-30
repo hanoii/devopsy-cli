@@ -15,6 +15,7 @@ import (
 
 	"golang.org/x/term"
 
+	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/setup"
@@ -24,7 +25,11 @@ import (
 // runUpgrade handles `devopsy --upgrade [tag]`.
 func runUpgrade(args []string, color bool) int {
 	if len(args) > 1 {
-		return fail("usage: devopsy --upgrade [vX.Y.Z]")
+		return usage(nil, cli.UsageError{Flag: "--upgrade " + args[0], Word: args[1]})
+	}
+	// The tag's shape is the command line's, checked first: whether a build may upgrade is not.
+	if len(args) == 1 && !update.IsTag(args[0]) {
+		return usage(nil, cli.UsageError{Flag: "--upgrade", Word: args[0], Details: []string{"it takes a release tag, like v0.9.0"}})
 	}
 	// Its session runs no prelude: on a server, a login the record does not name is refused here,
 	// before anything, as every other session's --release-settings refuses it. Only in a
@@ -51,9 +56,6 @@ func runUpgrade(args []string, color bool) int {
 	tag := ""
 	if len(args) == 1 {
 		tag = args[0]
-		if !update.IsTag(tag) {
-			return fail(fmt.Sprintf("%q is not a release tag, like v0.9.0", tag))
-		}
 		if !strings.HasPrefix(tag, "v") {
 			tag = "v" + tag
 		}
@@ -104,7 +106,7 @@ func developmentBuild() string {
 // nothing when it is this one's.
 func runMatchServerVersion(t *remote.Target, args []string, color bool) int {
 	if len(args) > 0 {
-		return fail("usage: devopsy @<server> --match-server-version")
+		return usage(t, cli.UsageError{Flag: "--match-server-version", Word: args[0]})
 	}
 	if !update.IsRelease(version) {
 		return fail(developmentBuild())

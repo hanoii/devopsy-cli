@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"io"
-	"os"
 	"strings"
 
 	"github.com/hanoii/devopsy-cli/internal/cli"
@@ -37,9 +36,6 @@ func followHint(what string, topic howto.Name) report.Remedy {
 // stepsWords ends the text of a remedy that offers a topic's steps.
 const stepsWords = "; this prints the steps:"
 
-// howtoUsage is the first line of --server-setup-howto's help.
-const howtoUsage = "Usage: devopsy " + howto.Flag + " [<topic>|" + howto.AllFlag + "]"
-
 // runHowto implements `devopsy --server-setup-howto [<topic>|--all]`: the topics, one topic's
 // steps, or every topic with a table of contents, on out, as Markdown that reads plainly. It needs no project, server or Docker, so it runs anywhere, a server
 // included, where a fix names it.
@@ -48,23 +44,21 @@ func runHowto(args []string, out io.Writer) int {
 	case len(args) == 0:
 		fmt.Fprint(out, howto.List())
 		return 0
-	case args[0] == "--help" || args[0] == "-h":
-		fmt.Fprint(out, styleFor(os.Stdout).help(howtoUsage+"\n\n"+howto.Help()))
-		return 0
 	case len(args) == 1 && args[0] == howto.AllFlag:
 		fmt.Fprint(out, howto.All())
 		return 0
 	case len(args) > 1 || strings.HasPrefix(args[0], "-"):
-		return failErr(&report.Failure{Msg: "usage: devopsy " + howto.Flag + " [<topic>|" + howto.AllFlag + "]",
+		return usage(nil, cli.UsageError{Flag: howto.Flag, Word: args[min(1, len(args)-1)],
 			Remedies: []report.Remedy{report.Hint("the topics:", "devopsy "+howto.Flag)}})
 	}
 	t, ok := howto.Find(args[0])
 	if !ok {
-		why := "no topic " + args[0]
+		// Its topics are the binary's own: one it has not is the command line's mistake.
+		u := cli.UsageError{Flag: howto.Flag, Word: args[0], Remedies: []report.Remedy{report.Hint("the topics:", "devopsy "+howto.Flag)}}
 		if n := cli.Nearest(args[0], howto.Names()); n != "" {
-			why += " (did you mean " + n + "?)"
+			u.Details = []string{"did you mean " + n + "?"}
 		}
-		return failErr(&report.Failure{Msg: why, Remedies: []report.Remedy{report.Hint("the topics:", "devopsy "+howto.Flag)}})
+		return usage(nil, u)
 	}
 	fmt.Fprint(out, t.Text())
 	return 0

@@ -161,7 +161,7 @@ func DoorPiecesStale(pieces []DoorPiece, read string) ([]string, error) {
 var doorTreeCheck = `if [ -n "$2" ] && { [ -e "$2" ] || [ -L "$2" ]; }; then
   if [ -L "$2" ] || [ -z "$(find "$2" -maxdepth 0 -user "$1" 2>/dev/null)" ]; then
     ` + echoLine(report.ErrorLevel, "$2 is there already, and not $1's: move it aside first, since a project user gets only a tree --project-users add made") + `
-    exit 3
+    exit 1
   fi
 fi
 `
@@ -172,7 +172,7 @@ fi
 // and put behind the firewall, its home handed to the door.
 var doorUserCheck = `if id -u "$1" >/dev/null 2>&1 && ! id -nG "$1" | tr ' ' '\n' | grep -qx ` + DoorGroup + `; then
   ` + echoLine(report.ErrorLevel, "a Unix user $1 is there already, and no project user: a project user is one --project-users add made") + `
-  exit 3
+  exit 1
 fi
 `
 
@@ -181,8 +181,8 @@ var hostGroup = "getent group " + DoorGroup + " >/dev/null || groupadd --system 
 	"getent group " + DoorRunGroup + " >/dev/null || groupadd --system " + DoorRunGroup + "\n"
 
 // hostPut is put <file> <mode> <check> <content>: content into file when it differs, checked
-// before it lands, succeeding only then (a check that refuses ends the run with 4, a write that
-// fails with 5); when the text is the same it fails, its mode set
+// before it lands, succeeding only then (a check that refuses ends the run with RootPutRefused,
+// a write that fails with RootPutUnwritten); when the text is the same it fails, its mode set
 // back first when only that differs and the file is no link, which no caller reads as a new
 // text (a reboot, a reload). A link with the same text stays as it is; with another, any mode
 // but keep: puts a file of devopsy's in its place. A mode keep:<mode> keeps the file as its
@@ -202,12 +202,12 @@ var hostPut = `put() {
   esac
   # Called in an if, set -e holds nothing here: each step's failure (a full disk, a
   # read-only file system) fails the run itself, never reads as the same text.
-  tmp=$(mktemp "$pf.XXXXXX") || { ` + echoLine(report.ErrorLevel, "$1 could not be written") + `; exit 5; }
+  tmp=$(mktemp "$pf.XXXXXX") || { ` + echoLine(report.ErrorLevel, "$1 could not be written") + `; exit ` + strconv.Itoa(RootPutUnwritten) + `; }
   case $2 in
     keep:*) if [ -e "$pf" ]; then cp -p "$pf" "$tmp"; else chmod "${2#keep:}" "$tmp"; fi ;;
     *) chmod "$2" "$tmp" ;;
-  esac || { rm -f "$tmp"; ` + echoLine(report.ErrorLevel, "$1 could not be written") + `; exit 5; }
-  printf '%s' "$4" >"$tmp" || { rm -f "$tmp"; ` + echoLine(report.ErrorLevel, "$1 could not be written") + `; exit 5; }
+  esac || { rm -f "$tmp"; ` + echoLine(report.ErrorLevel, "$1 could not be written") + `; exit ` + strconv.Itoa(RootPutUnwritten) + `; }
+  printf '%s' "$4" >"$tmp" || { rm -f "$tmp"; ` + echoLine(report.ErrorLevel, "$1 could not be written") + `; exit ` + strconv.Itoa(RootPutUnwritten) + `; }
   if cmp -s "$tmp" "$pf" 2>/dev/null; then
     rm -f "$tmp"
     # The same text in another mode (a loader that lost its exec bit) takes the mode back, the
@@ -220,9 +220,9 @@ var hostPut = `put() {
   # even with -q) would show raw among devopsy's lines.
   if ! pc=$(sh -c "$3" sh "$tmp" 2>&1); then
     [ -z "$pc" ] || printf '%s\n' "$pc" >&2
-    rm -f "$tmp"; ` + echoLine(report.ErrorLevel, "$1 did not pass its check") + `; exit 4
+    rm -f "$tmp"; ` + echoLine(report.ErrorLevel, "$1 did not pass its check") + `; exit ` + strconv.Itoa(RootPutRefused) + `
   fi
-  mv -f "$tmp" "$pf" || { rm -f "$tmp"; ` + echoLine(report.ErrorLevel, "$1 could not be written") + `; exit 5; }
+  mv -f "$tmp" "$pf" || { rm -f "$tmp"; ` + echoLine(report.ErrorLevel, "$1 could not be written") + `; exit ` + strconv.Itoa(RootPutUnwritten) + `; }
 }
 `
 
@@ -273,19 +273,19 @@ var hostRestartFlag = `restart_flag() {
 // The user stays with no keys: its entry is written only after this script.
 func doorSSHDTakes(deploy string) string {
 	return `[ -d /run/sshd ] || mkdir -p -m 755 /run/sshd
-eff=$(sshd -T -C "user=$user,host=devopsy,addr=127.0.0.1" 2>&1) || { ` + echoLine(report.ErrorLevel, "sshd -T for $user failed: $eff") + `; exit 4; }
+eff=$(sshd -T -C "user=$user,host=devopsy,addr=127.0.0.1" 2>&1) || { ` + echoLine(report.ErrorLevel, "sshd -T for $user failed: $eff") + `; exit 1; }
 if ! { printf '%s\n' "$eff" | grep -qx 'authorizedkeysfile none' &&
   printf '%s\n' "$eff" | grep -qxF 'authorizedkeyscommand ` + DoorKeysCommand + ` %u' &&
   printf '%s\n' "$eff" | grep -qxF 'authorizedkeyscommanduser '` + Quote(deploy) + `; }; then
   ` + echoLine(report.ErrorLevel, "sshd does not take "+DoorSSHDropIn+" for $user, which would log in by its own ~/.ssh/authorized_keys", report.Fix("include it in /etc/ssh/sshd_config, at its top, before any Match:", "Include /etc/ssh/sshd_config.d/*.conf")) + `
-  exit 4
+  exit 1
 fi
 # sshd takes each setting's first value: a Match ahead of devopsy's could leave the user's
 # ~/.ssh/rc running at a login, or forward it an agent.
 for want in 'permituserrc no' 'allowagentforwarding no' 'x11forwarding no' 'permittunnel no'; do
   printf '%s\n' "$eff" | grep -qx "$want" || {
     ` + echoLine(report.ErrorLevel, "sshd does not take "+DoorSSHDropIn+"'s $want for $user: another value comes first", report.Fix("drop that setting from the Match or the file sshd reads before it, for the "+DoorGroup+" group")) + `
-    exit 4
+    exit 1
   }
 done
 `
@@ -317,7 +317,7 @@ group=` + DoorGroup + `
 ` + hostGroup + `for u in root ` + Quote(deploy) + `; do
   if id -nG "$u" | tr ' ' '\n' | grep -qx "$group"; then
     ` + echoLine(report.ErrorLevel, "$u is in $group, and sshd would ignore its own keys for devopsy's", report.Fix("take it out first:", "gpasswd -d $u $group")) + `
-    exit 3
+    exit 1
   fi
 done
 (set -- "$user" "$tree"
@@ -326,7 +326,7 @@ done
 # Docker. A real docker there would put the project users on the socket.
 if [ ! -L ` + DoorDockerLink + ` ] && [ -e ` + DoorDockerLink + ` ]; then
   ` + echoLine(report.ErrorLevel, DoorDockerLink+" is a real docker: project users would reach the socket through it") + `
-  exit 3
+  exit 1
 fi
 piece_link ` + Quote(devopsy) + ` ` + DoorDockerLink + `
 mkdir -p ` + path.Dir(DoorKeysCommand) + ` ` + path.Dir(DoorSSHDropIn) + `
@@ -341,7 +341,7 @@ if piece ` + DoorSSHDropIn + ` 644 true ` + Quote(doorDropIn(deploy)) + `; then
   if ! sshd -t; then
     if [ -n "$old" ]; then printf '%s\n' "$old" >` + DoorSSHDropIn + `; else rm -f ` + DoorSSHDropIn + `; fi
     ` + echoLine(report.ErrorLevel, "sshd refused "+DoorSSHDropIn+": put back as it was") + `
-    exit 4
+    exit 1
   fi
   restart_flag ` + DoorRebootMarker + `
   echo ` + DoorRebootLine + `
@@ -354,7 +354,7 @@ if ! id -u "$user" >/dev/null 2>&1; then
   case $id in
     '' | *[!0-9]*)
       ` + echoLine(report.ErrorLevel, "no id given for $user, which a user made here takes") + `
-      exit 3 ;;
+      exit 1 ;;
   esac
   # A group of its name a cut add left (or an admin's userdel on a host that keeps a user's
   # group) is taken when it is that id's with no member (addProjectUser gives its gid then),
@@ -362,7 +362,7 @@ if ! id -u "$user" >/dev/null 2>&1; then
   if g=$(getent group "$user"); then
     if [ "$(printf '%s\n' "$g" | cut -d: -f3)" != "$id" ] || [ -n "$(printf '%s\n' "$g" | cut -d: -f4)" ]; then
       ` + echoLine(report.ErrorLevel, "a group $user is there already, and no project user's left: a project user's group is one --project-users add made") + `
-      exit 3
+      exit 1
     fi
   else
     groupadd -g "$id" "$user"
@@ -436,7 +436,7 @@ if [ -n "$uid" ] && [ -L "$unit" ] && [ "$(readlink "$unit")" = /dev/null ]; the
 if id -u "$user" >/dev/null 2>&1; then
   if ! id -nG "$user" | tr ' ' '\n' | grep -qx ` + DoorGroup + `; then
     ` + echoLine(report.ErrorLevel, "$user is no project user, not in "+DoorGroup+": left as it is") + `
-    exit 3
+    exit 1
   fi
   # userdel says things that are no failure (a mail spool not found): its words show only
   # when it fails, with its exit.
@@ -460,12 +460,12 @@ fi
 gone() {
   if [ -L "$1" ]; then
     ` + echoLine(report.ErrorLevel, "$1 is a link, left: a directory is what devopsy made there") + `
-    exit 3
+    exit 1
   fi
   [ ! -d "$1" ] || rm -rf -- "$1"
   if [ -e "$1" ]; then
     ` + echoLine(report.ErrorLevel, "$1 is there, and no directory: left") + `
-    exit 3
+    exit 1
   fi
 }
 [ -z "$tree" ] || gone "$tree"

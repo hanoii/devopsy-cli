@@ -207,7 +207,7 @@ ask devopsy at every Tab, so they follow the installed version.
 ## Documentation
 
 - [Working without a target](docs/local.md): commands, project commands, variables,
-  output, secrets and debugging.
+  output, exit codes, secrets and debugging.
 - [Config and targets](docs/config.md): `.devopsy/config.yaml`, addresses,
   instances, parents, variables on a server, release settings, aliases.
 - [Releases](docs/releases.md): steps, the checks before going live,

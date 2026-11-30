@@ -308,8 +308,8 @@ each_env vt_one
 // import or a restore that did not complete (a reload and a release refuse there), cut
 // when its release was cut off past its switch (the lock is held: no activation runs),
 // busy when something held its lock (an instance's or a project's edit never waits for
-// one), else its --check-images --hint exit (0: a reload applies the change, 3: only a
-// release, 4: compose requires a variable not set). Its check's lines follow, each after
+// one), else its --check-images --hint exit (0: a reload applies the change, CheckImagesReleaseExit: only a
+// release, CheckImagesMissingExit: compose requires a variable not set). Its check's lines follow, each after
 // VarsAppliedLine and the directory (ParseVarsApplied). The check reads the imports
 // again as a reload does (--prepare-release reload, its pending file removed after; with
 // a source down, the release's). Under the release lock, nothing changed by it.
@@ -337,7 +337,7 @@ va_apply() (
   base=$1
   if [ -n "${3:-}" ]; then
     # Removed meanwhile: no environment to check.
-    [ -e "$base/.lock" ] || exit 3
+    [ -e "$base/.lock" ] || exit 1
     exec 7<"$base/.lock"
     ` + lockNow(7, "") + ` 2>/dev/null || { printf '` + VarsApplied + `%s\tbusy\n' "$2"; exit 0; }
     ` + staleHolders + `  fi

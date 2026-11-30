@@ -21,6 +21,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/howto"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/remote"
+	"github.com/hanoii/devopsy-cli/internal/skill"
 	"github.com/hanoii/devopsy-cli/internal/uids"
 	"go.yaml.in/yaml/v3"
 
@@ -91,16 +92,16 @@ type Plan struct {
 // were stopped comes back root's).
 var startingCommands = []string{"up", "start", "restart", "run", "create", "watch", "scale"}
 
-// composeValueFlags are compose's global flags that take a value as the
-// next argument.
-var composeValueFlags = []string{"--ansi", "--env-file", "-f", "--file", "--parallel", "--profile", "--progress", "-p", "--project-name", "--project-directory"}
+// ComposeGlobalValueFlags are compose's global flags that take a value as the
+// next argument, the one table of them (a project user's compose reads it too).
+var ComposeGlobalValueFlags = []string{"--ansi", "--env-file", "-f", "--file", "--parallel", "--profile", "--progress", "-p", "--project-name", "--project-directory"}
 
 // composeCommand is the compose command in args (what follows docker
 // compose), past its global flags: "" without one.
 func composeCommand(args []string) string {
 	for i := 0; i < len(args); i++ {
 		switch a := args[i]; {
-		case slices.Contains(composeValueFlags, a):
+		case slices.Contains(ComposeGlobalValueFlags, a):
 			i++
 		case strings.HasPrefix(a, "-"):
 		default:
@@ -110,17 +111,25 @@ func composeCommand(args []string) string {
 	return ""
 }
 
-// commandValueFlags are the flags of compose's starting commands that
-// take a value as the next argument (compose 5.5's --help for each), so
-// dryRun never takes a value for a flag: run --name --dry-run names the
-// container --dry-run, and starts it.
-var commandValueFlags = map[string][]string{
+// ComposeValueFlags are the flags of compose's commands that take a value as the next
+// argument (compose 5.5's --help for each), the one table of them: dryRun never takes a value
+// for a flag (run --name --dry-run names the container --dry-run, and starts it), and a
+// project user's compose finds where exec's and run's service is (composeHelp: run -u root
+// --help is compose's help).
+var ComposeValueFlags = map[string][]string{
 	"up":      {"--attach", "--exit-code-from", "--no-attach", "--pull", "--scale", "-t", "--timeout", "--wait-timeout"},
 	"start":   {"--wait-timeout"},
 	"restart": {"-t", "--timeout"},
 	"create":  {"--pull", "--scale"},
 	"run": {"--cap-add", "--cap-drop", "--entrypoint", "-e", "--env", "--env-from-file", "-l", "--label", "--name",
 		"-p", "--publish", "--pull", "-u", "--user", "-v", "--volume", "-w", "--workdir"},
+	"exec":   {"-e", "--env", "--index", "-u", "--user", "-w", "--workdir"},
+	"down":   {"--rmi", "-t", "--timeout"},
+	"stop":   {"-t", "--timeout"},
+	"kill":   {"-s", "--signal"},
+	"logs":   {"-n", "--tail", "--since", "--until", "--index"},
+	"ps":     {"--filter", "--format", "--status"},
+	"images": {"--format"},
 }
 
 // dryRun reports whether args (compose's command line) ask for
@@ -130,7 +139,7 @@ var commandValueFlags = map[string][]string{
 // only before its service, past which everything is the container's
 // command (run --rm app composer update --dry-run starts app: checked
 // with Compose 5.5, review of 2026-10-23, round 4). Never a flag's value
-// (commandValueFlags, composeValueFlags, which compose takes after the
+// (ComposeValueFlags, ComposeGlobalValueFlags, which compose takes after the
 // command too). The last one says, as a bool flag parses its value
 // (--dry-run=0 starts); a value compose cannot parse fails the command,
 // which starts nothing.
@@ -145,7 +154,7 @@ func dryRun(args []string) bool {
 		case strings.HasPrefix(a, "--dry-run="):
 			v, err := strconv.ParseBool(strings.TrimPrefix(a, "--dry-run="))
 			dry = err != nil || v
-		case slices.Contains(composeValueFlags, a) || slices.Contains(commandValueFlags[command], a):
+		case slices.Contains(ComposeGlobalValueFlags, a) || slices.Contains(ComposeValueFlags[command], a):
 			i++
 		case strings.HasPrefix(a, "-"):
 		case command == "":
@@ -197,7 +206,7 @@ func FindProjectDir(dir string) (string, error) {
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return "", &ExitError{Code: 100, Msg: ProjectDirName + "/ not found in this directory or any parent."}
+			return "", &ExitError{Code: 1, Msg: ProjectDirName + "/ not found in this directory or any parent."}
 		}
 		dir = parent
 	}
@@ -449,8 +458,9 @@ func commandHeader(path, key string) string {
 	return ""
 }
 
-// RemoteCommandHelp is the detailed help of each `devopsy @<target>`
-// subcommand, shown by `devopsy @<target> <subcommand> --help`.
+// RemoteCommandHelp is the detailed help of each flag that has one, shown by
+// `devopsy [@<target>] <flag> [<words>] --help` (HelpAsked); its Usage lines
+// are the flag's usage in a usage error (FlagUsage).
 var RemoteCommandHelp = map[string]string{
 	"--sync": `Usage: devopsy @<target> --sync [--from @<target>] [--accept-image <service>,...] [--yes]
 
@@ -698,7 +708,7 @@ every key.
 `,
 	"--release": `Usage: devopsy @<target> --release [--from @<target>] [--accept-image <service>,...] [--yes]
        devopsy @<target> --release-sync [--from @<target>] [--accept-image <service>,...] [--yes]
-       devopsy @<target> --release-no-sync [--accept-image <service>,...]
+       devopsy @<target> --release-no-sync [--accept-image <service>,...] [--yes]
        devopsy --release
 
 Uploads the project to the target as a new release, makes it current and
@@ -952,6 +962,7 @@ ones as their names give them now and builds the built ones from the
 snapshot's code.
 `,
 	"--env": `Usage: devopsy @<target> --env [--show]
+       devopsy --env [--show]
 
 The variables devopsy loads and computes in the current release, as
 devopsy --env prints them there: shared/.env, a child's inherit.env, the
@@ -962,6 +973,7 @@ variables the release's config.yaml names in secrets: print as ***, unless
 --show.
 `,
 	"--debug": `Usage: devopsy @<target> --debug [env [--show] [VAR...] | capabilities | labels | imports]
+       devopsy --debug [topic]
 
 devopsy --debug, run in the current release on the server: without a topic,
 the server's devopsy and docker versions and the project; env, where each
@@ -996,6 +1008,7 @@ Local steps' own output is not in it: it stays on your screen, which
 keeps their terminal (docker's progress, colors).
 `,
 	"--shell": `Usage: devopsy @<target> --shell [service] [exec options...] [-- command...]
+       devopsy --shell [service] [exec options...] [-- command...]
 
 A shell in a container of the current release, as devopsy --shell runs it
 ` + vocab.NoTarget + `: the project's shell capability
@@ -1051,6 +1064,7 @@ DEVOPSY_SERVER_<INSTANCE>__<ENVIRONMENT> name (the caller's environment, then
 .devopsy/.env).
 `,
 	"--upgrade": `Usage: devopsy @<server> --upgrade [vX.Y.Z]
+       devopsy --upgrade [vX.Y.Z]
 
 Replaces the server's devopsy with the latest release, or vX.Y.Z, as the
 deploy user, who owns it. devopsy --upgrade does the same where it runs. On a
@@ -1429,6 +1443,73 @@ Examples:
   devopsy @devopsy@vm1: --ssh-keys --for shop add ~/.ssh/id_ed25519.pub
   devopsy @devopsy@vm1: --ssh-keys-generate --for shop --restricted
 `,
+	"--completion": `Usage: devopsy --completion <shell>
+
+Prints the completion script for bash, zsh or fish, to load from the
+shell's startup file:
+
+  source <(devopsy --completion bash)   # ~/.bashrc
+  source <(devopsy --completion zsh)    # ~/.zshrc, after compinit
+  devopsy --completion fish | source    # fish
+
+The script asks devopsy at every Tab, so it follows the installed version,
+and never connects to a server.
+`,
+	"--context-hash": `Usage: devopsy --context-hash [service]
+
+Prints a hash of what the service's image is built from at HEAD (the
+only service with a build: when none is named): the build context as
+git tracks it, minus what its dockerignore leaves out, the Dockerfile,
+the build: section and each base image by the digest its registry gives
+now. To reuse an image across commits that do not change it:
+
+  tag=ctx-$(devopsy --context-hash app)
+`,
+	"--version": `Usage: devopsy --version
+
+Prints the versions of devopsy, docker (and its daemon's, when it
+differs), docker compose and buildx.
+`,
+	SSHOptionFlag: `Usage: devopsy ` + SSHOptionFlag + ` <key=value> [` + SSHOptionFlag + ` <key=value>]... <command>
+
+Before everything else, as many as needed: an ssh -o for every session
+the command opens, after DEVOPSY_SSH_COMMAND's options and before
+devopsy's own. devopsy sets ClearAllForwardings=yes and ForwardAgent=no
+on every session; ForwardAgent=yes here asks for the agent by hand.
+
+  devopsy ` + SSHOptionFlag + ` ForwardAgent=yes @vm1 --shell-host
+`,
+	"--probe": `Usage: devopsy --probe [--ip <server ip>] <host>...
+
+For each host, from where devopsy runs: DNS through 1.1.1.1, IPv4 and IPv6
+(and whether it points at --ip, either kind, or at a CDN proxy like
+Cloudflare: IPv4 ranges only), the certificate the
+server presents (at --ip, else where the host resolves; verified against
+the system's roots) and an HTTPS request as visitors make it. Exits 1 when
+a host has a problem. It knows no proxy: proxies' own commands print the
+line to run, like devopsy-template-traefik's domains.
+`,
+	"--ai-skill": `Usage: devopsy --ai-skill [--stub] [install [--global]]
+
+Prints the skill that teaches an agent (Claude Code, Codex, Cursor) to
+work on a project that runs on devopsy: the layout of .devopsy/, the
+labels, config.yaml, releases and what devopsy refuses. It is part of
+this binary, so it matches this version.
+
+install writes it to ` + skill.Dir + `/SKILL.md in the project (the
+directory with .devopsy/, found from here as every command finds it;
+outside a project, the current directory), or under $HOME with
+--global, and links ` + skill.ClaudeDir + ` to it for Claude Code. Run
+it again after an upgrade: a copy devopsy wrote is replaced while it is
+as written; one you edited, or any other file there, is refused, so
+nothing of yours is overwritten (remove it to take this version).
+
+--stub is the short form: a file that tells the agent to run
+devopsy --ai-skill, for a project that would rather not carry the text
+(a template, say) and still get the reference that matches the devopsy
+installed.
+`,
+	howto.Flag: "Usage: devopsy " + howto.Flag + " [<topic>|" + howto.AllFlag + "]\n\n" + howto.Help(),
 }
 
 func init() {
@@ -1726,6 +1807,13 @@ func TraceEnv(cwd string, environ, names []string) (string, []EnvVar, *Secrets, 
 // Build decides what to run for args (without argv[0]), from cwd and the
 // caller's environment.
 func Build(cwd string, args []string, environ []string) (*Plan, error) {
+	// A lone flag devopsy does not know needs no project to be a typo; the hidden ones Build
+	// takes (devopsy calls them, the help shows none) are its own.
+	if len(args) == 0 || (args[0] != "--capability" && args[0] != "--missing-vars") {
+		if err := LoneUnknownFlag(args); err != nil {
+			return nil, err
+		}
+	}
 	p, err := loadProject(cwd, environ)
 	if err != nil {
 		return nil, err
@@ -1735,6 +1823,11 @@ func Build(cwd string, args []string, environ []string) (*Plan, error) {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
 		return nil, &Help{Text: Usage(projectDir), Code: 0}
 	}
+	// The command line's own mistakes before the env capability runs the project's code.
+	run, err := p.typed(args, environ)
+	if err != nil {
+		return nil, err
+	}
 	if err := p.computeEnv(); err != nil {
 		return nil, err
 	}
@@ -1742,10 +1835,7 @@ func Build(cwd string, args []string, environ []string) (*Plan, error) {
 	switch args[0] {
 	case "--env":
 		secrets := p.newSecrets()
-		for _, a := range args[1:] {
-			if a != "--show" {
-				return nil, &ExitError{Code: 1, Msg: "usage: devopsy --env [--show]"}
-			}
+		if len(args) > 1 {
 			secrets = nil
 		}
 		var b strings.Builder
@@ -1756,9 +1846,6 @@ func Build(cwd string, args []string, environ []string) (*Plan, error) {
 		}
 		return nil, &Output{Text: b.String()}
 	case "--context-hash":
-		if len(args) > 2 {
-			return nil, &ExitError{Code: 1, Msg: "usage: devopsy --context-hash [service]"}
-		}
 		service := ""
 		if len(args) == 2 {
 			service = args[1]
@@ -1787,21 +1874,10 @@ func Build(cwd string, args []string, environ []string) (*Plan, error) {
 
 	// A custom command can call `devopsy <same name>` to reach the compose
 	// command it wraps, without recursing into itself.
-	current, _ := env.Lookup("DEVOPSY_COMMAND_NAME")
-	custom := filepath.Join(projectDir, "commands", args[0])
+	custom := p.command(args[0])
 	secrets := p.newSecrets()
-	if current != args[0] && isExecutableFile(custom) {
-		where := Bare
-		switch {
-		case InRelease(projectDir):
-			where = OnServer
-		case p.addressed:
-			where = Addressed
-		}
-		run, err := CheckCommand(projectDir, args[0], where)
-		if err != nil {
-			return nil, &ExitError{Code: 1, Err: err}
-		}
+	if custom != "" {
+		where := p.where()
 		if where == Addressed && run.Needs != "" {
 			env.Set(CommandTargetEnv, p.address)
 		}
@@ -1815,22 +1891,88 @@ func Build(cwd string, args []string, environ []string) (*Plan, error) {
 		}, nil
 	}
 
-	// A word is a project command, else a docker compose command, else a
-	// mistake: say so, rather than compose's usage. Flags first (compose's
-	// global ones, like --profile) go to compose unchecked, except a flag
-	// alone: compose's never stand alone, so it is devopsy's or a typo.
-	if !strings.HasPrefix(args[0], "-") && !isComposeCommand(args[0], env.Environ()) {
-		return nil, &ExitError{Code: 1, Msg: unknownWord(args[0], projectDir)}
-	}
-	if err := LoneUnknownFlag(args); err != nil {
-		return nil, &ExitError{Code: 1, Err: err}
-	}
-
+	// A word is a project command, else a docker compose command (typed
+	// refused any other first, LoneUnknownFlag a lone flag of none's).
 	plan := p.compose(args)
 	p.starting(plan, args)
 	plan.running(secrets)
 	plan.Verbose = maskAll(secrets, verbose)
 	return plan, nil
+}
+
+// command is the project command word names, its path, "" for none: one a project command
+// running devopsy with its own name reaches compose's (DEVOPSY_COMMAND_NAME).
+func (p *loadedProject) command(word string) string {
+	current, _ := p.env.Lookup("DEVOPSY_COMMAND_NAME")
+	custom := filepath.Join(p.dir, "commands", word)
+	if current == word || !isExecutableFile(custom) {
+		return ""
+	}
+	return custom
+}
+
+// EnvWords is what is wrong with --env's words, nil when nothing is: it takes --show alone. The
+// one check, on a server's devopsy (typed) and on the operator's before connecting.
+func EnvWords(words []string) *UsageError {
+	for _, a := range words {
+		if a != "--show" {
+			return &UsageError{Flag: "--env", Word: a}
+		}
+	}
+	return nil
+}
+
+// typed is what is wrong with args as typed, nil when nothing is, said before the env
+// capability (computeEnv) runs the project's code: --env's, --context-hash's and
+// --capability's words, where a project command runs, and a word that is no project command
+// and no compose command; with a project command's lines when args name one. Flags first
+// (compose's global ones, like --profile) go to compose unchecked.
+func (p *loadedProject) typed(args, environ []string) (CommandRun, error) {
+	switch args[0] {
+	case "--env":
+		if u := EnvWords(args[1:]); u != nil {
+			// On a server, its usage by the session's addresses.
+			h := remote.SessionFrom(func(k string) string { v, _ := NewEnv(environ).Lookup(k); return v }).In(remote.ReleaseNames(p.dir))
+			u.Address, u.Server = h.Address, h.Server
+			return CommandRun{}, u.Err()
+		}
+	case "--context-hash":
+		if len(args) > 2 {
+			return CommandRun{}, UsageError{Flag: "--context-hash " + args[1], Word: args[2]}.Err()
+		}
+	case "--capability":
+		if len(args) < 3 {
+			return CommandRun{}, WordsError("--capability", args[1:], "<name>", "<action>", "[args...]").Err()
+		}
+	}
+	if strings.HasPrefix(args[0], "-") {
+		return CommandRun{}, nil
+	}
+	if p.command(args[0]) != "" {
+		// Where a project command runs, from its lines (## Run:, ## Needs:): a usage error
+		// as typed, a lines' error the project's (1). Build runs what this read.
+		run, err := CheckCommand(p.dir, args[0], p.where())
+		if err != nil && !errors.As(err, new(*ExitError)) {
+			err = &ExitError{Code: 1, Err: err}
+		}
+		return run, err
+	}
+	if !isComposeCommand(args[0], p.env.Environ()) {
+		return CommandRun{}, &ExitError{Code: UsageCode, Msg: unknownWord(args[0], p.dir)}
+	}
+	return CommandRun{}, nil
+}
+
+// where is where a project command of p runs: in a release on a server, addressed from the
+// operator's machine, or bare.
+func (p *loadedProject) where() Where {
+	switch {
+	case InRelease(p.dir):
+		return OnServer
+	case p.addressed:
+		return Addressed
+	}
+	return Bare
 }
 
 // running sets the plan's notice: the command line, with an argument of
@@ -1858,11 +2000,9 @@ var capabilityName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
 // capability plans `devopsy --capability <name> <action> [args...]`: the
 // executable capabilities/<name>/<action>, with the project's environment.
-// devopsy calls it, people never do: hidden from help and completion.
+// devopsy calls it, people never do: hidden from help and completion. Its words are
+// checked before (typed).
 func capability(p *loadedProject, args []string) (*Plan, error) {
-	if len(args) < 2 {
-		return nil, &ExitError{Code: 1, Msg: "usage: devopsy --capability <name> <action> [args...]"}
-	}
 	name, action := args[0], args[1]
 	if !capabilityName.MatchString(name) || !capabilityName.MatchString(action) {
 		return nil, &ExitError{Code: 1, Msg: fmt.Sprintf("--capability: not a capability and action: %q %q", name, action)}

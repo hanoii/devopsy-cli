@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/compose-spec/compose-go/v2/dotenv"
@@ -27,17 +28,13 @@ import (
 // .env on that server. Values
 // never travel in arguments: set sends them on SSH's stdin, and they come
 // from lookup (the caller's environment, plus the project's .env for project
-// targets), a prompt (hidden unless --show), or stdin. --help and --show can
-// go anywhere after --vars: names never start with "-".
+// targets), a prompt (hidden unless --show), or stdin. --show can go anywhere
+// after --vars, as --help can (cli.HelpAsked): names never start with "-".
 func runVars(t *remote.Target, flag string, args []string, lookup func(string) (string, bool), color bool) int {
-	usage := "usage: devopsy @" + targetRef(t) + " " + flag + " [--show | get KEY | set [--show] KEY... | unset KEY...]"
 	show := false
 	var words []string
 	for _, a := range args {
 		switch a {
-		case "--help", "-h":
-			fmt.Print(styleFor(os.Stdout).help(cli.RemoteCommandHelp[flag]))
-			return 0
 		case "--show":
 			show = true
 		default:
@@ -68,11 +65,11 @@ func runVars(t *remote.Target, flag string, args []string, lookup func(string) (
 		action, args = args[0], args[1:]
 	}
 	if show && action != "set" && action != "" && action != "list" {
-		return fail("--show applies to the list and to set")
+		return usage(t, cli.UsageError{Flag: flag + " " + action, Word: "--show", Details: []string{"--show applies to the list and to set"}})
 	}
 	for _, k := range args {
 		if !remote.VarNameRe.MatchString(k) {
-			return fail(fmt.Sprintf("%q is not a variable name (values never go in arguments: set reads them from your environment, a prompt or stdin)", k))
+			return usage(t, cli.UsageError{Flag: flag + " " + action, Word: k, Details: []string{"it takes variables' names: values never go in arguments, set reads them from your environment, a prompt or stdin"}})
 		}
 		if err := uids.Reserved(k); err != nil && action == "set" {
 			return fail(err.Error())
@@ -81,11 +78,14 @@ func runVars(t *remote.Target, flag string, args []string, lookup func(string) (
 
 	switch action {
 	case "", "list", "get":
-		if action == "get" && len(args) != 1 {
-			return fail(usage)
+		if action == "get" && len(args) == 0 {
+			return usage(t, cli.UsageError{Flag: flag + " get", Needs: "KEY"})
+		}
+		if action == "get" && len(args) > 1 {
+			return usage(t, cli.UsageError{Flag: flag + " get", Word: args[1]})
 		}
 		if action != "get" && len(args) > 0 {
-			return fail(usage)
+			return usage(t, cli.UsageError{Flag: flag + " " + action, Word: args[0]})
 		}
 		var out bytes.Buffer
 		code, err := remote.SSH(t, remote.VarsReadScript(t, level), bytes.NewReader(nil), &out, false)
@@ -162,7 +162,7 @@ func runVars(t *remote.Target, flag string, args []string, lookup func(string) (
 
 	case "set":
 		if len(args) == 0 {
-			return fail(usage)
+			return usage(t, cli.UsageError{Flag: flag + " set", Needs: "KEY..."})
 		}
 		args = unique(args)
 		if t.Project != nil && t.Project.Dir != "" {
@@ -186,12 +186,12 @@ func runVars(t *remote.Target, flag string, args []string, lookup func(string) (
 
 	case "unset":
 		if len(args) == 0 {
-			return fail(usage)
+			return usage(t, cli.UsageError{Flag: flag + " unset", Needs: "KEY..."})
 		}
 		args = unique(args)
 		return editVars(t, level, remote.VarsUnsetScript(t, level, args), strings.Join(args, "\n")+"\n", "unset", args, nil, color)
 	}
-	return fail(usage)
+	return usage(t, cli.UsageError{Flag: flag, Word: action})
 }
 
 // unique is keys each once, in order: a key typed twice is one edit, said once.
@@ -424,7 +424,7 @@ type outcome struct {
 func outcomeOf(t *remote.Target, a remote.Applied, edit cli.Edit) outcome {
 	status := report.Hint("as --status shows:", "devopsy @"+targetRef(t)+" --status")
 	reload := report.Hint("to apply it now:", "devopsy @"+targetRef(t)+" --reload")
-	if edit.Known && edit.Unchanged && a.Word != "4" && a.Word != "busy" {
+	if edit.Known && edit.Unchanged && a.Word != strconv.Itoa(remote.CheckImagesMissingExit) && a.Word != "busy" {
 		return outcome{}
 	}
 	switch a.Word {
@@ -442,7 +442,7 @@ func outcomeOf(t *remote.Target, a remote.Applied, edit cli.Edit) outcome {
 		return outcome{details: []string{"its release was cut off past its switch: a reload applies it once that is finished"}, hints: []report.Remedy{status}}
 	case "0":
 		return outcome{details: []string{"running containers keep their old values until a reload recreates them"}, hints: []report.Remedy{reload}}
-	case "3":
+	case strconv.Itoa(remote.CheckImagesReleaseExit):
 		var what []string
 		for _, l := range a.Lines {
 			if v, ok := strings.CutPrefix(l, "image "); ok {
@@ -450,7 +450,7 @@ func outcomeOf(t *remote.Target, a remote.Applied, edit cli.Edit) outcome {
 			}
 		}
 		return outcome{details: append([]string{"it needs another image than the release runs, which only a release fetches:"}, what...), hints: []report.Remedy{report.Hint("to apply it:", "devopsy @"+remote.HintAddress(t)+" --release")}}
-	case "4":
+	case strconv.Itoa(remote.CheckImagesMissingExit):
 		if m := cli.ParseMissing(a.Lines); m != nil {
 			e := m.Explain(edit)
 			return outcome{details: e.Details, missing: &e}

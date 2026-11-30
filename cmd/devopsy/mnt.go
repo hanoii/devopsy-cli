@@ -308,8 +308,7 @@ func ownVolume(ctx context.Context, c container, v cli.OwnedVolume) error {
 func runMntOwners(cwd string, args []string) int {
 	restored := len(args) == 1 && args[0] == mntOwnersRestored
 	if len(args) > 0 && !restored {
-		report.Error(cli.MntOwnersFlag + " takes nothing, or " + mntOwnersRestored)
-		return 2
+		return usage(nil, cli.WordsError(cli.MntOwnersFlag, args, "["+mntOwnersRestored+"]"))
 	}
 	// After the switch, nothing interrupts: needed whole, whatever
 	// happens to the session. Go would die of a SIGPIPE writing to a gone
@@ -482,25 +481,55 @@ func fail(msg string) int {
 	return 1
 }
 
-// takesNo fails a command given a word it does not take: the word named (what takes no
-// word), then usage when there is one and the remedies, exit code returned as the caller
-// had it. A usage alone leaves the reader to find which word was wrong.
-func takesNo(code int, what, word, usage string, remedies ...report.Remedy) int {
-	var details []string
-	if usage != "" {
-		details = []string{usage}
+// usage says u, a command line devopsy cannot run as typed, its usage naming t's address as
+// typed, else, on a server, the addresses its session gives (sessionHint), and is its exit,
+// cli.UsageCode.
+func usage(t *remote.Target, u cli.UsageError) int {
+	if t != nil {
+		u.Address, u.Server = targetRef(t), targetRef(t)
+	} else if cwd, err := os.Getwd(); err == nil {
+		h := sessionHint(cwd)
+		u.Address, u.Server = h.Address, h.Server
 	}
-	report.Say(report.ErrorLevel, what+" takes no "+word, details, remedies...)
-	return code
+	return failErr(u.Err())
+}
+
+// serviceList is what --accept-image takes, in a usage error that misses it.
+const serviceList = "<service>[,<service>...]"
+
+// valueMissing says whether args[i], an option that takes a value, has none after it: no word,
+// or a flag.
+func valueMissing(args []string, i int) bool {
+	return i+1 >= len(args) || strings.HasPrefix(args[i+1], "-")
 }
 
 // failErr says err whole (report.Fail: its details, fixes and the
 // failures it carries, each data service without its version among them)
-// and is a command's exit 1: never err.Error() alone, which keeps only
-// the first message.
+// and is a command's exit: a cli.ExitError's code (cli.UsageCode for a
+// usage error, remote.LockGaveUpExit for a wait its site marked: lockGaveUp),
+// 130 for an interrupt (errInterrupted), else 1. Never err.Error() alone, which keeps only the
+// first message.
 func failErr(err error, more ...report.Remedy) int {
 	report.Fail(err, more...)
+	var e *cli.ExitError
+	switch {
+	case errors.As(err, &e):
+		return e.Code
+	case errors.Is(err, errInterrupted):
+		return 130
+	}
 	return 1
+}
+
+// lockGaveUp marks err, a command's first act's, as remote.LockGaveUpExit when it is a lock wait
+// that gave up (waitEnded): nothing changed, run it again. Only a site whose wait comes before
+// anything it changes marks its error, saying why in a comment; failErr infers it from no
+// chain, so a wait reached after a change exits 1.
+func lockGaveUp(err error) error {
+	if errors.As(err, new(waitEnded)) {
+		return &cli.ExitError{Code: remote.LockGaveUpExit, Err: err}
+	}
+	return err
 }
 
 // mntOwnersRestored is --mnt-owners' word for a restored release
@@ -529,8 +558,7 @@ const mntOwnersRestored = "restored"
 func runCheckMounts(cwd string, args []string) int {
 	restored := len(args) > 0 && args[0] == mntOwnersRestored
 	if len(args) > 0 && !restored || len(args) > 2 {
-		report.Error(cli.CheckMountsFlag + " takes nothing, or " + mntOwnersRestored + " [<snapshot> | restart]")
-		return 2
+		return usage(nil, cli.WordsError(cli.CheckMountsFlag, args, "["+mntOwnersRestored+"]", "[<snapshot>|restart]"))
 	}
 	// A restore's: the entries its snapshot carries are replaced, so the
 	// links in them now are no matter (the snapshot's own are checked in

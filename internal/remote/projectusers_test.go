@@ -256,7 +256,7 @@ func TestHostPut(t *testing.T) {
 	}
 	holds("the same piece again", "rule one\n")
 	// A check's words show only when it refuses (sudo-rs's visudo says "parsed OK" even with -q).
-	if code, out := put("echo near line 1 >&2; false", "rule two, broken\n"); code != 4 || !strings.Contains(out, "did not pass its check") || !strings.Contains(out, "near line 1") {
+	if code, out := put("echo near line 1 >&2; false", "rule two, broken\n"); code != RootPutRefused || !strings.Contains(out, "did not pass its check") || !strings.Contains(out, "near line 1") {
 		t.Errorf("a piece its check refuses (%d): %s", code, out)
 	}
 	holds("a piece its check refuses", "rule one\n")
@@ -317,7 +317,7 @@ func TestHostPut(t *testing.T) {
 	if err := os.Remove(f); err != nil {
 		t.Fatal(err)
 	}
-	if code, _ := put("false", "broken\n"); code != 4 {
+	if code, _ := put("false", "broken\n"); code != RootPutRefused {
 		t.Errorf("a first piece its check refuses: exit %d", code)
 	}
 	holds("a first piece its check refuses", "")
@@ -331,7 +331,7 @@ func TestHostPut(t *testing.T) {
 	c = exec.Command("sh", "-c", "set -eu\n"+hostPut+`if put "$1" 640 true "$2"; then echo put; else echo same; fi`, "sh", f, "rule three\n")
 	c.Env = append(os.Environ(), "PATH="+bin+":/usr/bin:/bin")
 	moved, _ := c.CombinedOutput()
-	if code := c.ProcessState.ExitCode(); code != 5 || !strings.Contains(string(moved), "could not be written") || strings.Contains(string(moved), "same") {
+	if code := c.ProcessState.ExitCode(); code != RootPutUnwritten || !strings.Contains(string(moved), "could not be written") || strings.Contains(string(moved), "same") {
 		t.Errorf("a move that fails (%d): %s", code, moved)
 	}
 	holds("a move that failed", "")
@@ -557,7 +557,7 @@ func TestDoorHostScriptStopsAtAPieceNotWritten(t *testing.T) {
 		c := exec.Command("sh", "-c", "set -eu\n"+hostPut+doorPieceSh+piece+"\necho after", "sh", f)
 		c.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
 		out, _ := c.CombinedOutput()
-		if code := c.ProcessState.ExitCode(); code != 5 || !strings.Contains(string(out), "could not be written") || strings.Contains(string(out), "after") {
+		if code := c.ProcessState.ExitCode(); code != RootPutUnwritten || !strings.Contains(string(out), "could not be written") || strings.Contains(string(out), "after") {
 			t.Errorf("%s, not written (%d): %s", target, code, out)
 		}
 	}
@@ -629,7 +629,7 @@ func TestDoorUserDeleteScript(t *testing.T) {
 	if out, code, _ := run(DoorGroup, tree, home); code != 0 {
 		t.Errorf("run again (%d):\n%s", code, out)
 	}
-	if out, code, user := run("users", "", ""); code != 3 || user != "kept" || !strings.Contains(out, "is no project user") {
+	if out, code, user := run("users", "", ""); code != 1 || user != "kept" || !strings.Contains(out, "is no project user") {
 		t.Errorf("no project user (%d): %s:\n%s", code, user, out)
 	}
 	// The group of its name userdel left goes when it is the project user's (in the range, no
@@ -648,7 +648,7 @@ func TestDoorUserDeleteScript(t *testing.T) {
 	if err := os.Symlink(target, tree); err != nil {
 		t.Fatal(err)
 	}
-	if out, code, _ := run(DoorGroup, tree, ""); code != 3 || !strings.Contains(out, "is a link, left") || !fileThere(filepath.Join(target, "keep")) || !fileThere(tree) {
+	if out, code, _ := run(DoorGroup, tree, ""); code != 1 || !strings.Contains(out, "is a link, left") || !fileThere(filepath.Join(target, "keep")) || !fileThere(tree) {
 		t.Errorf("a tree that is a link (%d):\n%s", code, out)
 	}
 }
@@ -696,7 +696,7 @@ func TestDoorHostScriptGoesOnFromAGroupLeftWithNoUser(t *testing.T) {
 	}
 	// One of another id, or with a member, is no project user's left: refused, no user made.
 	for _, g := range []string{"devopsy-shop:x:50001:\n", "devopsy-shop:x:50002:alice\n"} {
-		if out, code, made := run(g); code != 3 || made || !strings.Contains(out, "no project user's left") {
+		if out, code, made := run(g); code != 1 || made || !strings.Contains(out, "no project user's left") {
 			t.Errorf("an add over %q (%d), its user made %v:\n%s", g, code, made, out)
 		}
 	}

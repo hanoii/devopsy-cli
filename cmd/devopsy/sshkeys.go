@@ -15,6 +15,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/layout"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
+	"github.com/hanoii/devopsy-cli/internal/vocab"
 )
 
 // errSaid is a failure already said, with its fix: nothing more to say.
@@ -39,15 +40,20 @@ func newKeyEditor(t *remote.Target, flag string, args []string) keyEditor {
 	return keyEditor{t: t, command: strings.Join(words, " ")}
 }
 
-// takeFor takes --for's project at args[*i+1], moving *i past it: false for none, a second
-// --for or a name devopsy refuses.
-func (o *keyEditor) takeFor(args []string, i *int) bool {
-	if *i+1 >= len(args) || o.user != "" || !remote.ValidName(args[*i+1]) {
-		return false
+// takeFor takes flag's --for, its project at args[*i+1], moving *i past it: a usage error for
+// none, a second --for or a name devopsy refuses.
+func (o *keyEditor) takeFor(flag string, args []string, i *int) *cli.UsageError {
+	switch {
+	case o.user != "":
+		return &cli.UsageError{Flag: flag + " --for " + o.project, Word: "--for"}
+	case *i+1 >= len(args):
+		return &cli.UsageError{Flag: flag + " --for", Needs: "<project>"}
+	case !remote.ValidName(args[*i+1]):
+		return &cli.UsageError{Flag: flag + " --for", Word: args[*i+1], Details: []string{projectNameRule}}
 	}
 	*i++
 	o.project, o.user = args[*i], door.UserOf(args[*i])
-	return true
+	return nil
 }
 
 // whose names the keys in what devopsy says: the server's, or its project user's.
@@ -124,24 +130,20 @@ func (o keyEditor) add(k remote.AuthorizedKey, restricted bool) int {
 // runSSHKeysGenerate makes a pair on the operator's machine.
 func runSSHKeys(t *remote.Target, args []string, color bool) int {
 	say := func(msg string, details ...string) { report.Info(msg, details...) }
-	usage := "usage: devopsy @" + targetRef(t) + " --ssh-keys [--for <project>] [list | add <public key file> [--restricted] | remove <fingerprint or comment>]\n   or: devopsy [@<server>] --ssh-keys-generate [<name>] [--out <file>] [--for <project>] [--restricted]"
 	restricted := false
 	ed := newKeyEditor(t, "--ssh-keys", args)
 	var words []string
 	for i := 0; i < len(args); i++ {
 		switch a := args[i]; a {
-		case "--help", "-h":
-			fmt.Print(styleFor(os.Stdout).help(cli.RemoteCommandHelp["--ssh-keys"]))
-			return 0
 		case "--restricted":
 			restricted = true
 		case "--for":
-			if !ed.takeFor(args, &i) {
-				return fail(usage)
+			if u := ed.takeFor("--ssh-keys", args, &i); u != nil {
+				return usage(t, *u)
 			}
 		default:
 			if strings.HasPrefix(a, "-") && a != "-" {
-				return fail(usage)
+				return usage(t, cli.UsageError{Flag: "--ssh-keys", Word: a})
 			}
 			words = append(words, a)
 		}
@@ -155,7 +157,7 @@ func runSSHKeys(t *remote.Target, args []string, color bool) int {
 	switch action {
 	case "list":
 		if len(words) > 0 || restricted {
-			return fail(usage)
+			return usage(t, cli.UsageError{Flag: "--ssh-keys list", Word: append(words, "--restricted")[0]})
 		}
 		keys, code, err := list()
 		if err == errSaid {
@@ -193,7 +195,7 @@ func runSSHKeys(t *remote.Target, args []string, color bool) int {
 
 	case "add":
 		if len(words) != 1 {
-			return fail(usage)
+			return usage(t, cli.WordsError("--ssh-keys", append([]string{action}, words...), "add", "<public key file>"))
 		}
 		var content []byte
 		var err error
@@ -228,7 +230,11 @@ func runSSHKeys(t *remote.Target, args []string, color bool) int {
 
 	case "remove":
 		if len(words) != 1 || restricted {
-			return fail(usage)
+			u := cli.WordsError("--ssh-keys", append([]string{action}, words...), "remove", "<fingerprint or comment>")
+			if len(words) == 1 {
+				u.Word = "--restricted"
+			}
+			return usage(t, u)
 		}
 		keys, code, err := list()
 		if err == errSaid {
@@ -244,7 +250,7 @@ func runSSHKeys(t *remote.Target, args []string, color bool) int {
 		// with no comment.
 		want := strings.TrimPrefix(words[0], "SHA256:")
 		if strings.TrimSpace(want) == "" {
-			return fail(usage)
+			return usage(t, cli.UsageError{Flag: "--ssh-keys remove", Needs: "<fingerprint or comment>"})
 		}
 		var matches []remote.AuthorizedKey
 		for _, k := range keys {
@@ -296,7 +302,11 @@ func runSSHKeys(t *remote.Target, args []string, color bool) int {
 		return 0
 
 	}
-	return fail(usage)
+	u := cli.UsageError{Flag: "--ssh-keys", Word: action}
+	if action == "generate" {
+		u.Remedies = []report.Remedy{report.Hint("--ssh-keys-generate makes a key")}
+	}
+	return usage(t, u)
 }
 
 // runSSHKeysGenerate implements devopsy [@<server>] --ssh-keys-generate [<name>] [--out
@@ -306,7 +316,6 @@ func runSSHKeys(t *remote.Target, args []string, color bool) int {
 // add does, to the deploy user's keys or with --for a project user's, and a pair whose add
 // fails is removed: its name is free for the next try.
 func runSSHKeysGenerate(t *remote.Target, args []string, color bool) int {
-	usage := "usage: devopsy [@<server>] --ssh-keys-generate [<name>] [--out <file>] [--for <project>] [--restricted]"
 	name, out, restricted := "", "", false
 	var keys keyEditor
 	if t != nil {
@@ -314,27 +323,27 @@ func runSSHKeysGenerate(t *remote.Target, args []string, color bool) int {
 	}
 	for i := 0; i < len(args); i++ {
 		switch a := args[i]; a {
-		case "--help", "-h":
-			fmt.Print(styleFor(os.Stdout).help(cli.RemoteCommandHelp["--ssh-keys-generate"]))
-			return 0
 		case "--out":
 			if i+1 >= len(args) {
-				return fail(a + " needs a value")
+				return usage(t, cli.UsageError{Flag: "--ssh-keys-generate --out", Needs: "<file>"})
 			}
 			i++
 			out = args[i]
 		case "--for", "--restricted":
 			if t == nil {
-				return fail(a + " adds the key to a server: its address first, before --ssh-keys-generate")
+				return usage(nil, cli.UsageError{Flag: "--ssh-keys-generate " + vocab.NoTarget, Word: a, Details: []string{a + " adds the key to a server: its address first, before --ssh-keys-generate"}})
 			}
 			if a == "--restricted" {
 				restricted = true
-			} else if !keys.takeFor(args, &i) {
-				return fail(usage)
+			} else if u := keys.takeFor("--ssh-keys-generate", args, &i); u != nil {
+				return usage(t, *u)
 			}
 		default:
-			if strings.HasPrefix(a, "-") || name != "" || !remote.ValidName(a) {
-				return fail(usage)
+			switch {
+			case strings.HasPrefix(a, "-") || name != "":
+				return usage(t, cli.UsageError{Flag: "--ssh-keys-generate", Word: a})
+			case !remote.ValidName(a):
+				return usage(t, cli.UsageError{Flag: "--ssh-keys-generate", Word: a, Details: []string{"a key's name: lowercase letters, digits and dashes"}})
 			}
 			name = a
 		}

@@ -31,21 +31,11 @@ import (
 // server's devopsy as the deploy user (ProjectUsersFlag), which does the work there; setup
 // has two (runProjectUsersSetup).
 func runProjectUsers(t *remote.Target, args []string) int {
-	usage := "usage: devopsy @" + targetRef(t) + " --project-users [list | add <project> | remove <project> [--destroy [--yes]] | setup [<directory>] [--yes]]"
-	// Help wherever it is among the words, each word's included: it only prints.
-	if slices.Contains(args, "--help") || slices.Contains(args, "-h") {
-		fmt.Print(styleFor(os.Stdout).help(cli.RemoteCommandHelp["--project-users"]))
-		return 0
-	}
 	if len(args) > 0 && args[0] == "setup" {
 		return runProjectUsersSetup(t, args[1:])
 	}
-	if code := projectUsersArgs(args, false); code != 0 {
-		// list and add take a set number of words: the first past them is the one refused.
-		if n := map[string]int{"list": 1, "add": 2}[args[0]]; n > 0 && len(args) > n && (n == 1 || remote.ValidName(args[1])) {
-			return takesNo(1, "--project-users "+args[0], args[n], usage)
-		}
-		return fail(usage)
+	if u := projectUsersArgs("--project-users", args, false); u != nil {
+		return usage(t, *u)
 	}
 	if len(args) > 2 {
 		return runDestroyProjectUser(t, args, len(args) == 4)
@@ -107,23 +97,41 @@ func runDestroyProjectUser(t *remote.Target, typed []string, yes bool) int {
 	return code
 }
 
-// projectUsersArgs says whether args are --project-users's but setup's: 0 when they are. Its destroy takes
-// --yes from the operator (step false), --list on the server (step), which only lists.
-func projectUsersArgs(args []string, step bool) int {
+// projectNameRule says what a project's name may hold (remote.ValidName), for a usage error
+// that refuses one.
+const projectNameRule = "a project's name: lowercase letters, digits and dashes"
+
+// projectUsersArgs is what is wrong with args, flag's words but setup's, nil when nothing is:
+// the first word it does not take, else what it misses. Its destroy takes --yes from the
+// operator (step false), --list on the server (step), which only lists.
+func projectUsersArgs(flag string, args []string, step bool) *cli.UsageError {
+	last := "--yes"
+	if step {
+		last = "--list"
+	}
+	// The words each subcommand takes, in order: a project's name where it says <project>.
+	takes := map[string][]string{"list": nil, "add": {"<project>"}, "remove": {"<project>", "--destroy", last}}
 	switch {
-	case len(args) == 0, len(args) == 1 && args[0] == "list":
-		return 0
-	case len(args) == 2 && (args[0] == "add" || args[0] == "remove") && remote.ValidName(args[1]):
-		return 0
-	case len(args) == 3 || len(args) == 4:
-		if args[0] != "remove" || !remote.ValidName(args[1]) || args[2] != "--destroy" {
-			return 2
-		}
-		if len(args) == 3 || (step && args[3] == "--list") || (!step && args[3] == "--yes") {
-			return 0
+	case len(args) == 0:
+		return nil
+	case takes[args[0]] == nil && args[0] != "list":
+		return &cli.UsageError{Flag: flag, Word: args[0]}
+	}
+	sub, want := flag+" "+args[0], takes[args[0]]
+	for i, a := range args[1:] {
+		switch {
+		case i >= len(want):
+			return &cli.UsageError{Flag: sub, Word: a}
+		case want[i] == "<project>" && !remote.ValidName(a):
+			return &cli.UsageError{Flag: sub, Word: a, Details: []string{projectNameRule}}
+		case want[i] != "<project>" && a != want[i]:
+			return &cli.UsageError{Flag: sub, Word: a}
 		}
 	}
-	return 2
+	if len(args) == 1 && len(want) > 0 {
+		return &cli.UsageError{Flag: sub, Needs: want[0]}
+	}
+	return nil
 }
 
 // runProjectUsersStep is ProjectUsersFlag, on the server as the deploy user, the server as
@@ -133,8 +141,9 @@ func runProjectUsersStep(args []string) int {
 	if len(args) > 0 && args[0] == "setup" {
 		return runProjectUsersSetupStep(args[1:], ref)
 	}
-	if projectUsersArgs(args, true) != 0 {
-		return fail("usage: devopsy " + remote.ProjectUsersFlag + " [list | add <project> | remove <project> [--destroy [--list]] | setup ...]")
+	if u := projectUsersArgs(remote.ProjectUsersFlag, args, true); u != nil {
+		u.Usage = remote.ProjectUsersFlag + " [list | add <project> | remove <project> [--destroy [--list]] | setup ...]"
+		return usage(nil, *u)
 	}
 	d, err := remote.ServerDoor()
 	if err != nil {
@@ -431,8 +440,7 @@ func addProjectUser(d *remote.Door, project, who, entry, ref string) int {
 			n, err = takeProjectID(projectIDsGiven(), h.path("/etc/passwd"), h.path("/etc/group"))
 		}
 		if err != nil {
-			report.Fail(fmt.Errorf("%w: no project user made", err))
-			return 1
+			return failErr(fmt.Errorf("%w: no project user made", err))
 		}
 		id = strconv.Itoa(n)
 	} else if err != nil {

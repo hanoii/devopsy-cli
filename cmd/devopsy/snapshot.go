@@ -232,11 +232,14 @@ func readSnapshotData(ctx context.Context, cwd string) (*snapshotData, error) {
 	return d, nil
 }
 
+// snapshotStepUsage is the hidden --snapshot-step's usage: every step it takes.
+const snapshotStepUsage = remote.SnapshotStepFlag + " leftovers|check|mirror|stopped|list|remove|make-release|imported|check-fit|check-tars|restore-data|receive|release-check|release-stopped|release-tar|release-record|restored|tar ..."
+
 // runSnapshotStep implements the hidden --snapshot-step <word>: leftovers,
 // check, mirror, stopped <id> <release>, tar <id>.
 func runSnapshotStep(cwd string, args []string) int {
 	if len(args) == 0 {
-		return fail("usage: devopsy " + remote.SnapshotStepFlag + " leftovers|check|mirror|stopped <id> <release>|tar <id>")
+		return usage(nil, cli.UsageError{Flag: remote.SnapshotStepFlag, Needs: "a step", Usage: snapshotStepUsage})
 	}
 	p := snapshotPathsOf(cwd)
 	switch args[0] {
@@ -278,7 +281,7 @@ func runSnapshotStep(cwd string, args []string) int {
 		return 0
 	case "stopped":
 		if len(args) != 3 {
-			return fail("usage: devopsy " + remote.SnapshotStepFlag + " stopped <id> <release>")
+			return usage(nil, cli.WordsError(remote.SnapshotStepFlag, args, "stopped", "<id>", "<release>"))
 		}
 		return snapshotStopped(cwd, p, args[1], args[2], "")
 	case "list":
@@ -286,7 +289,7 @@ func runSnapshotStep(cwd string, args []string) int {
 		return 0
 	case "remove":
 		if len(args) < 2 {
-			return fail("usage: devopsy " + remote.SnapshotStepFlag + " remove <id>...")
+			return usage(nil, cli.WordsError(remote.SnapshotStepFlag, args, "remove", "<id>..."))
 		}
 		code := 0
 		for _, id := range args[1:] {
@@ -302,23 +305,23 @@ func runSnapshotStep(cwd string, args []string) int {
 		return code
 	case "make-release":
 		if len(args) != 3 {
-			return fail("usage: devopsy " + remote.SnapshotStepFlag + " make-release <snapshot> <release>")
+			return usage(nil, cli.WordsError(remote.SnapshotStepFlag, args, "make-release", "<snapshot>", "<release>"))
 		}
 		if err := snapshotMakeRelease(cwd, p, args[1], args[2]); err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 		return 0
 	case "imported":
 		if len(args) != 2 {
-			return fail("usage: devopsy " + remote.SnapshotStepFlag + " imported <directory>")
+			return usage(nil, cli.WordsError(remote.SnapshotStepFlag, args, "imported", "<directory>"))
 		}
 		if err := snapshotImported(cwd, p, args[1]); err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 		return 0
 	case "check-fit":
 		if len(args) != 2 {
-			return fail("usage: devopsy " + remote.SnapshotStepFlag + " check-fit <snapshot>")
+			return usage(nil, cli.WordsError(remote.SnapshotStepFlag, args, "check-fit", "<snapshot>"))
 		}
 		if err := snapshotCheckFit(cwd, p, args[1]); err != nil {
 			return failErr(err)
@@ -326,7 +329,7 @@ func runSnapshotStep(cwd string, args []string) int {
 		return 0
 	case "check-tars":
 		if len(args) != 2 {
-			return fail("usage: devopsy " + remote.SnapshotStepFlag + " check-tars <snapshot>")
+			return usage(nil, cli.WordsError(remote.SnapshotStepFlag, args, "check-tars", "<snapshot>"))
 		}
 		if err := snapshotCheckTars(cwd, p, args[1], true); err != nil {
 			return failErr(err)
@@ -334,12 +337,12 @@ func runSnapshotStep(cwd string, args []string) int {
 		return 0
 	case "restore-data":
 		if len(args) != 3 && (len(args) != 4 || args[3] != "no-code") {
-			return fail("usage: devopsy " + remote.SnapshotStepFlag + " restore-data <snapshot> <release> [no-code]")
+			return usage(nil, cli.WordsError(remote.SnapshotStepFlag, args, "restore-data", "<snapshot>", "<release>", "[no-code]"))
 		}
 		return snapshotRestoreData(cwd, p, args[1], args[2], len(args) == 4)
 	case "receive":
 		if len(args) != 2 {
-			return fail("usage: devopsy " + remote.SnapshotStepFlag + " receive <directory>")
+			return usage(nil, cli.WordsError(remote.SnapshotStepFlag, args, "receive", "<directory>"))
 		}
 		if err := snapshotReceive(os.Stdin, args[1]); err != nil {
 			return fail(err.Error())
@@ -347,7 +350,7 @@ func runSnapshotStep(cwd string, args []string) int {
 		return 0
 	case "release-check":
 		// Before a release's fetch: whether it takes the snapshot of what
-		// it replaces (3: skipped, said), and whether it would fit. It
+		// it replaces (remote.SnapshotSkippedExit: skipped, said), and whether it would fit. It
 		// holds the snapshot lock: what a take or a detached tar killed
 		// outright left is settled first, as a manual take's leftovers.
 		ctx, stop := interruptible()
@@ -357,7 +360,7 @@ func runSnapshotStep(cwd string, args []string) int {
 		}
 		if readMark(p.base) != nil {
 			report.Info("no release snapshot: the environment is marked, and a snapshot of its data would restore as complete")
-			return 3
+			return remote.SnapshotSkippedExit
 		}
 		d, err := readSnapshotData(ctx, cwd)
 		if err != nil {
@@ -365,7 +368,7 @@ func runSnapshotStep(cwd string, args []string) int {
 		}
 		if len(d.data) == 0 {
 			report.Info("no release snapshot: no service has data (" + cli.DataLabel + "=true)")
-			return 3
+			return remote.SnapshotSkippedExit
 		}
 		if err := snapshotCheckCopy(ctx, cwd, p, d); err != nil {
 			return failErr(interrupted(ctx, err))
@@ -373,7 +376,7 @@ func runSnapshotStep(cwd string, args []string) int {
 		return 0
 	case "release-stopped":
 		if len(args) != 4 {
-			return fail("usage: devopsy " + remote.SnapshotStepFlag + " release-stopped <id> <release> <next release>")
+			return usage(nil, cli.WordsError(remote.SnapshotStepFlag, args, "release-stopped", "<id>", "<release>", "<next release>"))
 		}
 		return snapshotStopped(cwd, p, args[1], args[2], args[3])
 	case "release-tar":
@@ -382,7 +385,7 @@ func runSnapshotStep(cwd string, args []string) int {
 		// activation (pid) ended, the pruning, which needs the image lock
 		// it held.
 		if len(args) != 3 {
-			return fail("usage: devopsy " + remote.SnapshotStepFlag + " release-tar <id> <pid>")
+			return usage(nil, cli.WordsError(remote.SnapshotStepFlag, args, "release-tar", "<id>", "<pid>"))
 		}
 		signal.Ignore(syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGPIPE)
 		if err := snapshotTar(cwd, p, args[1]); err != nil {
@@ -402,7 +405,7 @@ func runSnapshotStep(cwd string, args []string) int {
 		// its run step ended (done), they go: the run step, or the restart
 		// of the release before, started them.
 		if len(args) != 3 || (args[1] != "live" && args[1] != "done") {
-			return fail("usage: devopsy " + remote.SnapshotStepFlag + " release-record live|done <next release>")
+			return usage(nil, cli.WordsError(remote.SnapshotStepFlag, args, "release-record", "live|done", "<next release>"))
 		}
 		if err := releaseRecord(cwd, args[1], args[2]); err != nil {
 			return fail(err.Error())
@@ -410,7 +413,7 @@ func runSnapshotStep(cwd string, args []string) int {
 		return 0
 	case "restored":
 		if len(args) != 2 {
-			return fail("usage: devopsy " + remote.SnapshotStepFlag + " restored <snapshot>")
+			return usage(nil, cli.WordsError(remote.SnapshotStepFlag, args, "restored", "<snapshot>"))
 		}
 		if err := snapshotRestored(cwd, p, args[1]); err != nil {
 			return fail(err.Error())
@@ -418,7 +421,7 @@ func runSnapshotStep(cwd string, args []string) int {
 		return 0
 	case "tar":
 		if len(args) != 2 {
-			return fail("usage: devopsy " + remote.SnapshotStepFlag + " tar <id>")
+			return usage(nil, cli.WordsError(remote.SnapshotStepFlag, args, "tar", "<id>"))
 		}
 		// Past the stopped pass nothing interrupts it: a signal, a session
 		// gone (its writes go to the server's log).
@@ -429,7 +432,7 @@ func runSnapshotStep(cwd string, args []string) int {
 		pruneSnapshots(p, snapshotRemover(cwd, p, 0))
 		return 0
 	}
-	return fail("unknown " + remote.SnapshotStepFlag + " word: " + args[0])
+	return usage(nil, cli.UsageError{Flag: remote.SnapshotStepFlag, Word: args[0], Usage: snapshotStepUsage})
 }
 
 // snapshotCheck refuses, before anything stops: nothing with data, a
@@ -1614,7 +1617,6 @@ func startStops(cwd string, names []string) error {
 // runSnapshots implements devopsy @<target> --snapshots [remove
 // <id>... [--yes]]: the snapshots there, or some removed.
 func runSnapshots(t *remote.Target, projectName string, args []string, color bool) int {
-	usage := "usage: devopsy @" + targetRef(t) + " --snapshots [--borders | --no-borders | remove <id>... [--yes] | restore <id> [--no-code [--accept-image <service>]] [--with-env] [--yes]]"
 	yes := false
 	var borders bordersArg
 	var words []string
@@ -1623,21 +1625,16 @@ func runSnapshots(t *remote.Target, projectName string, args []string, color boo
 		case "--accept-image":
 			// Its value is runRestore's.
 			i++
-		case "--help", "-h":
-			fmt.Print(styleFor(os.Stdout).help(cli.RemoteCommandHelp["--snapshots"]))
-			return 0
 		case "--yes", "-y":
 			yes = true
 		case "--borders", "--no-borders":
 			if !borders.take(a) {
-				report.Say(report.ErrorLevel, "--snapshots takes --borders or --no-borders, never both", []string{usage})
-				return 2
+				return usage(t, cli.UsageError{Flag: "--snapshots " + borders.given, Word: a})
 			}
 		case "--no-code", "--with-env":
 		default:
 			if strings.HasPrefix(a, "-") {
-				report.Error(usage)
-				return 2
+				return usage(t, cli.UsageError{Flag: "--snapshots", Word: a})
 			}
 			words = append(words, a)
 		}
@@ -1647,18 +1644,16 @@ func runSnapshots(t *remote.Target, projectName string, args []string, color boo
 	// error as without.
 	if borders.given != "" && len(words) > 0 {
 		if !slices.Contains([]string{"restore", "remove", "export", "import"}, words[0]) {
-			report.Error(usage)
-			return 2
+			return usage(t, cli.UsageError{Flag: "--snapshots", Word: words[0]})
 		}
-		return takesNo(2, "--snapshots "+words[0], borders.given, usage)
+		return usage(t, cli.UsageError{Flag: "--snapshots " + words[0], Word: borders.given})
 	}
 	if len(words) > 0 && words[0] == "restore" {
 		return runRestore(t, projectName, args)
 	}
 	if len(words) > 0 && words[0] == "export" {
 		if len(words) != 2 {
-			report.Error("usage: devopsy @" + targetRef(t) + " --snapshots export <id>")
-			return 2
+			return usage(t, cli.WordsError("--snapshots", words, "export", "<id>"))
 		}
 		if term.IsTerminal(int(os.Stdout.Fd())) {
 			report.Error("--snapshots export writes the snapshot to stdout: redirect it (> snapshot.tar) or pipe it (| aws s3 cp - s3://...)")
@@ -1679,8 +1674,7 @@ func runSnapshots(t *remote.Target, projectName string, args []string, color boo
 	}
 	if len(words) > 0 && words[0] == "import" {
 		if len(words) != 1 {
-			report.Error("usage: devopsy @" + targetRef(t) + " --snapshots import < <file>")
-			return 2
+			return usage(t, cli.WordsError("--snapshots", words, "import"))
 		}
 		if term.IsTerminal(int(os.Stdin.Fd())) {
 			report.Error("--snapshots import reads a snapshot from stdin: < snapshot.tar, or a pipe (aws s3 cp s3://... - |)")
@@ -1697,8 +1691,7 @@ func runSnapshots(t *remote.Target, projectName string, args []string, color boo
 		return code
 	}
 	if len(words) > 0 && (words[0] != "remove" || len(words) == 1) {
-		report.Error(usage)
-		return 2
+		return usage(t, cli.WordsError("--snapshots", words, "remove", "<id>..."))
 	}
 	var out bytes.Buffer
 	code, err := remote.SSH(t, remote.SnapshotsScript(t, projectName), bytes.NewReader(nil), &out, false)
@@ -1827,7 +1820,7 @@ func runSnapshot(t *remote.Target, projectName string, args []string, color bool
 		if slices.Contains([]string{"restore", "remove", "export", "import"}, args[0]) {
 			hint = append(hint, report.Hint("--snapshots "+args[0]+" does that, with the snapshot's id"))
 		}
-		return takesNo(2, "--snapshot", args[0], "usage: devopsy @"+targetRef(t)+" --snapshot", hint...)
+		return usage(t, cli.UsageError{Flag: "--snapshot", Word: args[0], Remedies: hint})
 	}
 	if !t.SnapshotsManual.Enabled {
 		report.Error("manual snapshots are off for " + t.Name + ": its config's snapshots: manual is false")
@@ -2325,6 +2318,18 @@ func snapshotImported(cwd string, p snapshotPaths, tmp string) error {
 		}
 	}
 	id := remote.NextReleaseID(time.Now(), ids)
+	// The server's images and their set before anything lands: a wait for the lock that gives
+	// up, or a set that does not read, leaves nothing imported, so the give-up is the
+	// command's first act's (lockGaveUp).
+	unlock, err := imagesShared(context.Background())
+	if err != nil {
+		return lockGaveUp(fmt.Errorf("%w: nothing imported", err))
+	}
+	defer unlock()
+	set, err := serverImages(cwd, composeName(cwd), io.Discard)
+	if err != nil {
+		return fmt.Errorf("%w: nothing imported", err)
+	}
 	// Imported, it is a snapshot someone chose to bring, as a take is: a
 	// release snapshot's release is not here, and pruning would take it for
 	// one whose release went.
@@ -2341,17 +2346,7 @@ func snapshotImported(cwd string, p snapshotPaths, tmp string) error {
 	// (FilterImported), it tags nothing, and its images come back at its
 	// restore, pulled by digest in each service's own repository or built
 	// from its code.
-	unlock, err := imagesShared(context.Background())
-	if err != nil {
-		return err
-	}
-	set, err := serverImages(cwd, composeName(cwd), io.Discard)
-	if err != nil {
-		unlock()
-		return err
-	}
 	_ = set.BookmarkFrom(filepath.Join(p.snaps, id), filepath.Join(p.snaps, id))
-	unlock()
 	report.Say(report.InfoLevel, "imported snapshot "+old+" as "+id+" (taken "+m.taken+" in release "+m.release+")", nil, offer(report.Hint, "to restore it:", sessionHint(cwd).Releasing("--snapshots restore "+id), "to restore it, --snapshots restore on this environment"))
 	return nil
 }
@@ -2892,7 +2887,6 @@ func resolveSnapshot(t *remote.Target, projectName, word, nothing string) (strin
 }
 
 func runRestore(t *remote.Target, projectName string, args []string) int {
-	usage := "usage: devopsy @" + targetRef(t) + " --snapshots restore <id> [--no-code [--accept-image <service>[,<service>...]]] [--with-env] [--yes]"
 	var words, accept []string
 	yes, noCode, withEnv := false, false, false
 	for i := 0; i < len(args); i++ {
@@ -2906,9 +2900,8 @@ func runRestore(t *remote.Target, projectName string, args []string) int {
 		case "--accept-image":
 			// The services whose image the restore's check lets through
 			// against the snapshot's data (remote.ImagesAcceptEnv).
-			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
-				report.Error(usage)
-				return 2
+			if valueMissing(args, i) {
+				return usage(t, cli.UsageError{Flag: "--snapshots restore --accept-image", Needs: serviceList})
 			}
 			i++
 			accept = acceptImage(accept, args[i])
@@ -2917,14 +2910,12 @@ func runRestore(t *remote.Target, projectName string, args []string) int {
 		}
 	}
 	if len(words) != 2 {
-		report.Error(usage)
-		return 2
+		return usage(t, cli.WordsError("--snapshots", words, "restore", "<id>"))
 	}
 	if len(accept) > 0 && !noCode {
 		// A full restore brings the data back with its code, images and
 		// history: nothing is checked, so nothing to accept.
-		report.Error("--accept-image is for --no-code: a full restore brings the snapshot's code and images back with its data, and checks nothing")
-		return 2
+		return usage(t, cli.UsageError{Flag: "--snapshots restore", Word: "--accept-image", Details: []string{"--accept-image is for --no-code: a full restore brings the snapshot's code and images back with its data, and checks nothing"}})
 	}
 	id, code := resolveSnapshot(t, projectName, words[1], "nothing restored")
 	if code != 0 {

@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -16,6 +17,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/hanoii/devopsy-cli/internal/cli"
+	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 )
 
@@ -259,9 +262,18 @@ func TestComposeHelpIsComposesOwn(t *testing.T) {
 	for args, want := range map[string]bool{
 		"up --help": true, "up -d web -h": true, "exec --help": true, "exec -T -h web sh": true,
 		"exec -T web df -h": false, "run --rm web drush --help": false, "exec -u 10001 web ls --help": false,
-		"exec -e A=-h web true": false, "logs -f": false, "": false,
+		"exec -e A=-h web true": false, "run -u root --help": true, "run -u root web ls --help": false, "logs -f": false, "": false,
 	} {
 		if got := composeHelp(strings.Fields(args)); got != want {
+			t.Errorf("%q: %v, want %v", args, got, want)
+		}
+	} // Compose's own flags before the verb, as devopsy's plans and a project user's compose
+	// give them (composeAsksHelp).
+	for args, want := range map[string]bool{
+		"-f a.yaml -p shop up --help": true, "--help": true, "-p shop -h": true, "--profile x exec web df -h": false,
+		"-f a.yaml -p shop exec -T web grep -h x": false, "--ansi never run --rm web echo --help": false, "-f a.yaml ps": false,
+	} {
+		if got := composeAsksHelp(strings.Fields(args)); got != want {
 			t.Errorf("%q: %v, want %v", args, got, want)
 		}
 	}
@@ -345,6 +357,20 @@ func TestDoorClientGivesComposesOwnHelp(t *testing.T) {
 	for _, flag := range []string{"--help", "-h"} {
 		if real, out := run("compose", flag); real != "compose "+flag {
 			t.Errorf("docker compose %s: the real docker was asked %q:\n%s", flag, real, out)
+		}
+	}
+}
+
+// The door's verbs (door.Verbs, what a project user may pass) say each flag's arity as compose's
+// own table does (cli.ComposeValueFlags), which composeHelp and dryRun read: a flag one takes
+// a value of and the other not would read a command's own words as compose's, or the reverse.
+func TestDoorVerbsArityIsCompose(t *testing.T) {
+	t.Parallel()
+	for verb, flags := range door.Verbs {
+		for flag, arity := range flags {
+			if got := slices.Contains(cli.ComposeValueFlags[verb], flag); got != (arity == 1) {
+				t.Errorf("%s %s: the door's arity %d, compose's table takes a value: %v", verb, flag, arity, got)
+			}
 		}
 	}
 }

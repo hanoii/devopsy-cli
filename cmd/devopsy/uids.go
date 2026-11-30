@@ -86,14 +86,14 @@ func parseUIDPair(s string) (uint32, uint32, error) {
 func (s *doorSide) uids(base string) int {
 	envOwner, err := s.ownerAt(base)
 	if err != nil {
-		return doorRefused(err)
+		return s.refused(err)
 	}
 	if s.uidRoot == "" {
-		return doorRefused(errors.New("refused: the server has no uid claims"))
+		return s.refused(errors.New("refused: the server has no uid claims"))
 	}
 	e, p, err := claimsStoreWithin(s.uidRoot, waitBound).LookupPair(envOwner)
 	if err != nil {
-		return doorRefused(fmt.Errorf("refused: the uids of %s: %w", envOwner, err))
+		return s.refused(fmt.Errorf("refused: the uids of %s: %w", envOwner, err))
 	}
 	fmt.Println(e, p)
 	return 0
@@ -278,8 +278,7 @@ func downArgs(name string) []string {
 // once the environment is gone, which frees its uid claim, the project user's through the door.
 func runFreeUIDs(args []string) int {
 	if len(args) != 1 {
-		report.Error("usage: devopsy " + remote.FreeUIDsFlag + " <environment directory>")
-		return 2
+		return usage(nil, cli.WordsError(remote.FreeUIDsFlag, args, "<environment directory>"))
 	}
 	if behindDoor() {
 		if _, err := doorAnswered(true, maxPath, doorAskWait, "free", args[0]); err != nil {
@@ -361,7 +360,7 @@ func ownerUnder(root, base string) (uids.Owner, error) {
 func (s *doorSide) free(base string) int {
 	env, err := s.ownerAt(base)
 	if err != nil {
-		return doorRefused(err)
+		return s.refused(err)
 	}
 	real, _ := s.Real(base)
 	gone := func() error {
@@ -371,14 +370,14 @@ func (s *doorSide) free(base string) int {
 		return nil
 	}
 	if err := gone(); err != nil {
-		return doorRefused(err)
+		return s.refused(err)
 	}
 	name := env.ComposeName()
 	if left, err := dataLeft(s.policy.Mnt(name)); err != nil || left {
-		return doorRefused(fmt.Errorf("refused: %s still has its data (%s): its --destroy removes it first", name, s.policy.Mnt(name)))
+		return s.refused(fmt.Errorf("refused: %s still has its data (%s): its --destroy removes it first", name, s.policy.Mnt(name)))
 	}
 	if s.uidRoot == "" {
-		return doorRefused(errors.New("refused: the server has no uid claims"))
+		return s.refused(errors.New("refused: the server has no uid claims"))
 	}
 	docker := func(args ...string) ([]byte, error) { return s.docker(args...).Output() }
 	down := downIfLeft(docker, func(name string) error {
@@ -391,7 +390,7 @@ func (s *doorSide) free(base string) int {
 		return c.Run()
 	})
 	if err := freeUIDs(claimsStoreWithin(s.uidRoot, waitBound), env, gone, down); err != nil {
-		return doorRefused(fmt.Errorf("refused: freeing the uid of %s: %w", name, err))
+		return s.refused(fmt.Errorf("refused: freeing the uid of %s: %w", name, err))
 	}
 	// Its mnt, which the --destroy emptied and left, goes once empty: rmdir fails on anything
 	// in it (a start's since the free, under a claim of its own), which then stays.

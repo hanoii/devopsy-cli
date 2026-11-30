@@ -31,21 +31,17 @@ const (
 // --no-borders, one of them, else as bordersDefault says), and code, the
 // exit code when that is all (its help, a usage error, a config that does
 // not parse), else -1.
-func reportArgs(flag string, args []string, usage string, w io.Writer) (mode reportMode, code int) {
+func reportArgs(t *remote.Target, flag string, args []string, w io.Writer) (mode reportMode, code int) {
 	given := ""
 	for _, a := range args {
 		switch a {
-		case "--help", "-h":
-			fmt.Print(styleFor(os.Stdout).help(cli.RemoteCommandHelp[flag]))
-			return textReport, 0
 		case "--json", "--borders", "--no-borders":
 			if given != "" && given != a {
-				report.Say(report.ErrorLevel, flag+" takes one of --json, --borders and --no-borders", []string{usage})
-				return textReport, 1
+				return textReport, usage(t, cli.UsageError{Flag: flag + " " + given, Word: a})
 			}
 			given = a
 		default:
-			return textReport, fail(usage)
+			return textReport, usage(t, cli.UsageError{Flag: flag, Word: a})
 		}
 	}
 	if given == "--json" {

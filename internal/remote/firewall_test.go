@@ -877,7 +877,7 @@ esac
 	cmd.Stderr = &stderr
 	_ = cmd.Run()
 	want := "devopsy: error: devopsy-firewall.service did not load devopsy's firewall: exit-code\ndevopsy: | what it said, as root:\ndevopsy: | $ journalctl -u devopsy-firewall.service\n"
-	if code := cmd.ProcessState.ExitCode(); code != 5 || !strings.Contains(stderr.String(), want) {
+	if code := cmd.ProcessState.ExitCode(); code != 1 || !strings.Contains(stderr.String(), want) {
 		t.Errorf("(%d): %s", code, stderr.String())
 	}
 }
@@ -904,7 +904,7 @@ func TestFirewallInstallStopsAtAPieceNotWritten(t *testing.T) {
 	cmd := exec.Command("sh", "-c", FirewallInstall(false), "sh", host)
 	cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", FirewallMarkEnv + "=" + filepath.Join(dir, "mark")}
 	out, _ := cmd.CombinedOutput()
-	if code := cmd.ProcessState.ExitCode(); code != 5 || !strings.Contains(string(out), host+FirewallScript+" could not be written") {
+	if code := cmd.ProcessState.ExitCode(); code != RootPutUnwritten || !strings.Contains(string(out), host+FirewallScript+" could not be written") {
 		t.Errorf("(%d): %s", code, out)
 	}
 	if fileThere(filepath.Join(dir, "systemctl")) || fileThere(filepath.Join(dir, "fw.iptables.chain")) || fileThere(host+FirewallScript) {

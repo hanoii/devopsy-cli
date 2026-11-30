@@ -64,7 +64,7 @@ type syncReceive struct {
 // key does nothing that user cannot do already.
 func runSyncChild(args []string) int {
 	if len(args) < 3 || len(args) > 4 || (len(args) == 4 && args[3] != "reset") {
-		return fail("usage: devopsy " + remote.SyncChildFlag + " <id> <base> <to> [reset]")
+		return usage(nil, cli.WordsError(remote.SyncChildFlag, args, "<id>", "<base>", "<to>", "[reset]"))
 	}
 	id, base, to, reset := args[0], args[1], args[2], len(args) == 4
 	if err := remote.CheckSyncChild(id, base, to); err != nil {

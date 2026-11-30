@@ -12,12 +12,12 @@ import (
 )
 
 // ErrGone is an image the project builds gone with its bookmark: the
-// release's images must be built again (img exits 1, and the script
-// fetches, then restores with fetched).
+// release's images must be built again (img exits remote.ImagesRebuildExit,
+// and the script fetches, then restores with fetched).
 var ErrGone = errors.New("an image the project builds is gone")
 
 // ErrRefused is a check refusing an activation, said already (img exits
-// 3).
+// 1, as any failure).
 var ErrRefused = errors.New("refused")
 
 // baseOf is a release's environment directory: base/releases/<id>.

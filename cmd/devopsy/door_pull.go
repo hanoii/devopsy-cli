@@ -25,11 +25,11 @@ import (
 func (s *doorSide) pull(config string, file map[string]any, profiles, dir string, argv []string) int {
 	active, err := s.activeServices(file, profiles, dir)
 	if err != nil {
-		return doorRefused(err)
+		return s.refused(err)
 	}
 	plan, err := door.PlanPull(file, active, argv, s.policy)
 	if err != nil {
-		return doorRefused(err)
+		return s.refused(err)
 	}
 	for _, image := range plan.Images {
 		// Compose's pull skips an image it has under pull_policy missing, asking no registry:
@@ -48,7 +48,7 @@ func (s *doorSide) pull(config string, file map[string]any, profiles, dir string
 		// What its registry served refused (a copy not its hash, a layer not its config's) is the
 		// door's refusal, logged, whatever the flags.
 		if failed := (registryFailure{}); err != nil && !errors.As(err, &failed) {
-			return doorRefused(err)
+			return s.refused(err)
 		}
 		if err != nil {
 			// A registry's failure, not the door's refusal: said as one, an error when it

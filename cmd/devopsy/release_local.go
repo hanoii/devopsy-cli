@@ -25,7 +25,7 @@ import (
 // run. Nothing to switch or go back to: a failure stops there.
 func runLocalRelease(cwd string, args []string, color bool) int {
 	if len(args) > 0 {
-		return takesNo(1, "--release "+vocab.NoTarget, args[0], "", report.Fix("", "devopsy --release"), report.Fix("a target's:", "devopsy @<target> --release"))
+		return usage(nil, cli.UsageError{Flag: "--release " + vocab.NoTarget, Word: args[0], Remedies: []report.Remedy{report.Fix("", "devopsy --release"), report.Fix("a target's:", "devopsy @<target> --release")}})
 	}
 	projectDir, err := cli.FindProjectDir(cwd)
 	if err != nil {
@@ -116,7 +116,7 @@ func runLocalDestroy(cwd string, args []string, color bool) int {
 		case "--yes", "-y":
 			yes = true
 		default:
-			return fail("usage: devopsy [@<target>] --destroy [--yes]")
+			return usage(nil, cli.UsageError{Flag: "--destroy", Word: a})
 		}
 	}
 	projectDir, err := cli.FindProjectDir(cwd)
@@ -179,8 +179,7 @@ func destroyStep(projectDir string) ([]string, error) {
 // server's release: destroyData with the release's own destroy step.
 func runDestroyData(cwd string, args []string, color bool) int {
 	if len(args) > 0 {
-		report.Error(cli.DestroyDataFlag + " takes nothing")
-		return 2
+		return usage(nil, cli.UsageError{Flag: cli.DestroyDataFlag, Word: args[0], Usage: cli.DestroyDataFlag})
 	}
 	projectDir, err := cli.FindProjectDir(cwd)
 	if err != nil {
@@ -200,8 +199,7 @@ func runDestroyData(cwd string, args []string, color bool) int {
 // line.
 func runReleaseInherit(cwd string, args []string) int {
 	if len(args) > 0 {
-		report.Error(cli.ReleaseInheritFlag + " takes nothing")
-		return 2
+		return usage(nil, cli.UsageError{Flag: cli.ReleaseInheritFlag, Word: args[0], Usage: cli.ReleaseInheritFlag})
 	}
 	projectDir, err := cli.FindProjectDir(cwd)
 	if err != nil {
@@ -237,8 +235,12 @@ func reloadArgs(step string) []string {
 // rollback: run step, else its release: one, a sync's its release:
 // one. Before and after are the remote ones. The first failure ends it, with its code.
 func runReleaseSteps(cwd string, args []string, color bool) int {
-	if len(args) < 2 || len(args) > 3 {
-		return fail("usage: " + cli.ReleaseStepsFlag + " rollback|restart|release|reload before|prepare|run|after [<release>]")
+	const stepsUsage = cli.ReleaseStepsFlag + " rollback|restart|release|reload before|prepare|run|after [<release>]"
+	switch {
+	case len(args) < 2:
+		return usage(nil, cli.UsageError{Flag: cli.ReleaseStepsFlag, Needs: "a kind and a phase", Usage: stepsUsage})
+	case len(args) > 3:
+		return usage(nil, cli.UsageError{Flag: cli.ReleaseStepsFlag + " " + strings.Join(args[:3], " "), Word: args[3], Usage: stepsUsage})
 	}
 	kind, phase := args[0], args[1]
 	projectDir, err := cli.FindProjectDir(cwd)
@@ -256,7 +258,7 @@ func runReleaseSteps(cwd string, args []string, color bool) int {
 	if kind == "reload" {
 		// One step, no phases: the release's reload:, else devopsy's own.
 		if phase != "run" {
-			return fail("usage: " + cli.ReleaseStepsFlag + " reload run")
+			return usage(nil, cli.UsageError{Flag: cli.ReleaseStepsFlag + " reload", Word: phase, Usage: cli.ReleaseStepsFlag + " reload run"})
 		}
 		return runInPlace(filepath.Dir(projectDir), "reload", reloadArgs(t.Reload))
 	}
@@ -272,7 +274,7 @@ func runReleaseSteps(cwd string, args []string, color bool) int {
 	case "release":
 		steps = t.Release
 	default:
-		return fail("usage: " + cli.ReleaseStepsFlag + " rollback|restart|release|reload ...")
+		return usage(nil, cli.UsageError{Flag: cli.ReleaseStepsFlag, Word: kind, Usage: stepsUsage})
 	}
 	if steps == nil || len(remote.StepArgs(steps.Run)) == 0 {
 		return fail(fmt.Sprintf("the release's config gives environment %s no %s run step", t.Name, kind))
@@ -288,7 +290,7 @@ func runReleaseSteps(cwd string, args []string, color bool) int {
 	case "after":
 		list = remote.Commands(steps.After, true)
 	default:
-		return fail("usage: " + cli.ReleaseStepsFlag + " rollback|restart|release before|prepare|run|after [<release>]")
+		return usage(nil, cli.UsageError{Flag: cli.ReleaseStepsFlag + " " + kind, Word: phase, Usage: stepsUsage})
 	}
 	root := filepath.Dir(projectDir)
 	for _, step := range list {

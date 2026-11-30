@@ -23,6 +23,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/howto"
 	"github.com/hanoii/devopsy-cli/internal/pathlock"
 	"github.com/hanoii/devopsy-cli/internal/remote"
@@ -148,7 +149,7 @@ func runServerSetupStep(args []string) int {
 		case len(args) == 3 && args[1] == "--root" && args[2] != "":
 			proposed = args[2]
 		case len(args) != 1:
-			return fail("usage: devopsy " + remote.ServerSetupFlag + " facts [--root <path>]")
+			return usage(nil, cli.WordsError(remote.ServerSetupFlag, args, "facts", "--root", "<path>"))
 		}
 		// A root the config does not name is judged only where rootTakes takes it; the one
 		// releases live in already reads as no root given.
@@ -180,13 +181,14 @@ func runServerSetupStep(args []string) int {
 		return 0
 	}
 	if len(args) > 0 && args[0] == "apply" {
-		a, err := parseApply(args[1:])
+		a, err := parseApply(remote.ServerSetupFlag+" apply", args[1:])
 		if err != nil {
 			return failErr(err)
 		}
 		return applySetup(h, a)
 	}
-	return fail("usage: devopsy " + remote.ServerSetupFlag + " facts [--root <path>] | apply [--root <path>] [--keep <part>=<sha256>]... [--replace <part>=<sha256>]... [--restart | --restart-idle] [--upgrade] [--said=<id>,...]")
+	return usage(nil, cli.UsageError{Flag: remote.ServerSetupFlag, Word: strings.Join(args[:min(1, len(args))], ""), Needs: "facts or apply",
+		Usage: remote.ServerSetupFlag + " facts [--root <path>] | apply [--root <path>] [--keep <part>=<sha256>]... [--replace <part>=<sha256>]... [--restart | --restart-idle] [--upgrade] [--said=<id>,...]"})
 }
 
 // setupApply is what an apply was asked: the answers by part, a restart now (idle: only
@@ -207,7 +209,12 @@ type setupApply struct {
 	root string
 }
 
-func parseApply(args []string) (setupApply, error) {
+// parseApply reads an apply's words, flag the flag and words before them, for its usage errors.
+func parseApply(flag string, args []string) (setupApply, error) {
+	bad := func(u cli.UsageError) error {
+		u.Usage = flag + " [--root <path>] [--keep <part>=<sha256>]... [--replace <part>=<sha256>]... [--restart | --restart-idle] [--upgrade] [--said=<id>,...]"
+		return u.Err()
+	}
 	a := setupApply{answers: map[string]setup.Answer{}}
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
@@ -220,18 +227,21 @@ func parseApply(args []string) (setupApply, error) {
 		case "--said":
 			a.said = []string{}
 		case "--root":
-			if i+1 >= len(args) || args[i+1] == "" || a.root != "" {
-				return a, errors.New("--root takes one path, once")
+			switch {
+			case a.root != "":
+				return a, bad(cli.UsageError{Flag: flag + " --root " + a.root, Word: "--root"})
+			case i+1 >= len(args) || args[i+1] == "":
+				return a, bad(cli.UsageError{Flag: flag + " --root", Needs: "<path>"})
 			}
 			a.root = args[i+1]
 			i++
 		case "--keep", "--replace":
 			if i+1 >= len(args) {
-				return a, errors.New(args[i] + " needs <part>=<sha256>")
+				return a, bad(cli.UsageError{Flag: flag + " " + args[i], Needs: "<part>=<sha256>"})
 			}
 			part, sum, ok := strings.Cut(args[i+1], "=")
 			if _, known := setup.PartNamed(part); !ok || !known || sum == "" {
-				return a, errors.New(args[i] + " takes a part of daemon.json devopsy wants and its value's sha256, not " + args[i+1])
+				return a, bad(cli.UsageError{Flag: flag + " " + args[i], Word: args[i+1], Details: []string{"it takes a part of daemon.json devopsy wants and its value's sha256"}})
 			}
 			a.answers[part] = setup.Answer{Replace: args[i] == "--replace", Digest: sum}
 			i++
@@ -240,7 +250,7 @@ func parseApply(args []string) (setupApply, error) {
 				a.said = []string{}
 				for id := range strings.SplitSeq(ids, ",") {
 					if _, err := hex.DecodeString(id); err != nil || id == "" && ids != "" {
-						return a, errors.New("--said takes refusals' IDs, not " + ids)
+						return a, bad(cli.UsageError{Flag: flag + " --said", Word: ids, Details: []string{"it takes refusals' IDs"}})
 					}
 					if id != "" {
 						a.said = append(a.said, id)
@@ -248,11 +258,11 @@ func parseApply(args []string) (setupApply, error) {
 				}
 				continue
 			}
-			return a, errors.New("apply takes no " + args[i])
+			return a, bad(cli.UsageError{Flag: flag, Word: args[i]})
 		}
 	}
 	if a.upgrade && (a.restart || len(a.answers) > 0 || a.root != "") {
-		return a, errors.New("apply --upgrade takes no answer, no root and no restart")
+		return a, bad(cli.UsageError{Flag: flag + " --upgrade", Word: "answer, no root and no restart"})
 	}
 	return a, nil
 }
@@ -1055,6 +1065,11 @@ func applySetup(h setupHost, a setupApply) int {
 	record := setup.RecordPath(remote.UserConfigFile())
 	lock, err := applyLock(record)
 	if err != nil {
+		// Another setup holding the lock past its bound: the apply's first act, nothing applied,
+		// run it again (lockGaveUp).
+		if !a.upgrade && errors.As(err, new(waitEnded)) {
+			return failErr(lockGaveUp(err))
+		}
 		return failed(err.Error())
 	}
 	defer pathlock.Release(lock)
@@ -1497,11 +1512,11 @@ func runToken() string {
 	return hex.EncodeToString(b)
 }
 
-// scriptExit says whether err is the setup's root script's own exit (a put refused, 4; one
-// not written, 5), which no restart cuts.
+// scriptExit says whether err is the setup's root script's own exit (a put refused, one not
+// written), which no restart cuts.
 func scriptExit(err error) bool {
 	var ee *exec.ExitError
-	return errors.As(err, &ee) && (ee.ExitCode() == 4 || ee.ExitCode() == 5)
+	return errors.As(err, &ee) && (ee.ExitCode() == remote.RootPutRefused || ee.ExitCode() == remote.RootPutUnwritten)
 }
 
 // setupRun is remote.SetupRootScript's root run with its arguments: the host's network and
@@ -1705,7 +1720,7 @@ func waitRestart(before string, h setupHost, outside []string) error {
 // which it asks the door (warnDoorFirewall).
 func runServerReady(args []string) int {
 	if len(args) != 1 {
-		return fail("usage: devopsy " + remote.ServerReadyFlag + " <server>")
+		return usage(nil, cli.WordsError(remote.ServerReadyFlag, args, "<server>"))
 	}
 	projectUser := asProjectUser()
 	r, err := remote.ReleaseSettings()

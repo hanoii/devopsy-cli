@@ -84,13 +84,18 @@ func run() int {
 	// --ssh-option through remote.SSHOptionsEnv, to nested calls only,
 	// since a server's sessions to another are its own.
 	var sshOptions []string
-	var badSSHOption string
+	var badSSHOption *cli.UsageError
 	for len(args) > 0 && (args[0] == "-v" || args[0] == "-vv" || args[0] == cli.SSHOptionFlag) {
+		if args[0] == cli.SSHOptionFlag && printFlagHelp(args, false) {
+			return 0
+		}
 		if args[0] == cli.SSHOptionFlag {
 			if len(args) < 2 || !cli.SSHOptionValue.MatchString(args[1]) {
-				badSSHOption = "(none)"
+				badSSHOption = &cli.UsageError{Flag: cli.SSHOptionFlag, Needs: "<key=value>",
+					Details:  []string{"it takes key=value, as ssh's -o does"},
+					Remedies: []report.Remedy{report.Fix("for example:", "devopsy "+cli.SSHOptionFlag+" ForwardAgent=yes @<server> --shell-host")}}
 				if len(args) > 1 {
-					badSSHOption = args[1]
+					badSSHOption.Word = args[1]
 				}
 				break
 			}
@@ -112,10 +117,8 @@ func run() int {
 	// broken pipe when the session that called a server's devopsy is
 	// gone.
 	report.SetDefault(report.New(errOut, color, verboseLevel))
-	if badSSHOption != "" {
-		report.Fail(&report.Failure{Msg: cli.SSHOptionFlag + " takes key=value, as ssh's -o does, not " + badSSHOption,
-			Remedies: []report.Remedy{report.Fix("for example:", "devopsy "+cli.SSHOptionFlag+" ForwardAgent=yes @<server> --shell-host")}})
-		return 2
+	if badSSHOption != nil {
+		return usage(nil, *badSSHOption)
 	}
 	if os.Getenv(hookStartEnv) != "" && !awaitHookStart() {
 		report.Error("the data capability's hook did not run: the devopsy that started it could not record it, or is gone")
@@ -127,9 +130,8 @@ func run() int {
 	// user).
 	if len(args) > 0 {
 		// A flag's help needs no target, project or server: before
-		// anything the flag checks. --debug's without a target is about
-		// this machine's config (runDebug).
-		if args[0] != "--debug" && printFlagHelp(args) {
+		// anything the flag checks.
+		if printFlagHelp(args, false) {
 			return 0
 		}
 		if err := deployUserStep(args[0], asProjectUserStep); err != nil {
@@ -137,6 +139,9 @@ func run() int {
 		}
 		switch args[0] {
 		case "--version":
+			if len(args) > 1 {
+				return usage(nil, cli.UsageError{Flag: "--version", Word: args[1]})
+			}
 			fmt.Printf("devopsy %s\n", version)
 			fmt.Println(dockerVersion())
 			if out, err := exec.Command("docker", "compose", "version", "--short").Output(); err == nil {
@@ -221,6 +226,9 @@ func run() int {
 
 	// Built-ins are flags, so they never clash with project commands or
 	// docker compose commands, which are words.
+	if len(args) > 1 && (args[0] == "--help" || args[0] == "-h") {
+		return usage(nil, cli.UsageError{Flag: args[0], Word: args[1], Usage: "--help"})
+	}
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
 		projectDir, _ := cli.FindProjectDir(cwd)
 		fmt.Print(styleFor(os.Stdout).help(cli.Usage(projectDir)))
@@ -243,8 +251,7 @@ func run() int {
 	}
 	if args[0] == cli.CheckNamesFlag {
 		if len(args) != 2 {
-			report.Error("usage: devopsy " + cli.CheckNamesFlag + " <environment directory>")
-			return 2
+			return usage(nil, cli.WordsError(cli.CheckNamesFlag, args[1:], "<environment directory>"))
 		}
 		err := cli.ProjectConflict(cwd, args[1], os.Environ())
 		if err == nil {
@@ -323,7 +330,7 @@ func run() int {
 				fix = report.Fix("run it "+vocab.Operator.From+", by this server's address:", "devopsy @"+server+" "+args[0])
 			}
 		}
-		return failErr(&report.Failure{Msg: args[0] + " needs " + need, Details: details, Remedies: []report.Remedy{fix}})
+		return failErr(&cli.ExitError{Code: cli.UsageCode, Err: &report.Failure{Msg: args[0] + " needs " + need, Details: details, Remedies: []report.Remedy{fix}}})
 	}
 
 	plan, err := cli.Build(cwd, args, os.Environ())
@@ -356,7 +363,7 @@ func run() int {
 	}
 	// Compose's own help, as devopsy's: "docker compose up" is "devopsy up"
 	// here, since the files are devopsy's to add. No notice: nothing runs.
-	if plan.Path == "docker" && len(plan.Args) > 1 && plan.Args[1] == "compose" && (slices.Contains(plan.Args, "--help") || slices.Contains(plan.Args, "-h")) {
+	if plan.Path == "docker" && len(plan.Args) > 1 && plan.Args[1] == "compose" && composeAsksHelp(plan.Args[2:]) {
 		cmd := exec.Command(path, plan.Args[1:]...)
 		cmd.Env = plan.Env
 		out, err := cmd.CombinedOutput()
@@ -443,16 +450,18 @@ func inDoorGroup(who string) bool {
 	return err == nil && slices.Contains(ids, g.Gid)
 }
 
-// printFlagHelp prints the help of the flag args start with when the word
-// after it asks for it (devopsy [@<target>] <flag> --help), and reports
-// whether it did.
-func printFlagHelp(args []string) bool {
-	if len(args) < 2 || (args[1] != "--help" && args[1] != "-h") {
+// printFlagHelp prints the help of the flag args start with when its words
+// ask for it (cli.HelpAsked: devopsy [@<target>] <flag> [<words>] --help),
+// addressed or not, and reports whether it did. --debug's without a target is
+// about this machine's config (cli.DebugHelp).
+func printFlagHelp(args []string, addressed bool) bool {
+	if !cli.HelpAsked(args) {
 		return false
 	}
-	h, ok := cli.RemoteCommandHelp[args[0]]
-	if ok {
-		fmt.Print(styleFor(os.Stdout).help(h))
+	h := cli.RemoteCommandHelp[args[0]]
+	if args[0] == "--debug" && !addressed {
+		h = cli.DebugHelp
 	}
-	return ok
+	fmt.Print(styleFor(os.Stdout).help(h))
+	return true
 }

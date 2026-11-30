@@ -1054,7 +1054,7 @@ func TestSyncSameHost(t *testing.T) {
 	}
 	s.logs()
 	// A rollback copies nothing: --from is refused (--yes is accepted).
-	if out, code := s.run(nil, "@dev", "--rollback", "--from", "@prod"); code == 0 || !strings.Contains(out, "--rollback takes no command") {
+	if out, code := s.run(nil, "@dev", "--rollback", "--from", "@prod"); code != 2 || !strings.Contains(out, "--rollback takes no --from") {
 		t.Errorf("--rollback --from (%d):\n%s", code, out)
 	}
 	if out, code := s.run(nil, "@dev", "--sync", "--help"); code != 0 || !strings.Contains(out, "Usage: devopsy @<target> --sync [--from @<target>] [--accept-image <service>,...] [--yes]") || !strings.Contains(out, "devopsy.data.copy=custom") {
@@ -1166,7 +1166,7 @@ func TestReleaseFrom(t *testing.T) {
 	if out, code := s.run(nil, "@devopsy@one:solo", "--release", "--from", "@devopsy@one:prod"); code == 0 || !strings.Contains(out, "--from: @devopsy@one:solo is not a child") {
 		t.Fatalf("--from without a parent (%d):\n%s", code, out)
 	}
-	if out, code := s.run(nil, "@devopsy@one:dev", "--release-no-sync", "--from", "@devopsy@one:prod"); code == 0 || !strings.Contains(out, "--from: --release-no-sync never syncs") || !strings.Contains(out, "$ devopsy @devopsy@one:dev --release-sync --from @devopsy@one:prod\n") {
+	if out, code := s.run(nil, "@devopsy@one:dev", "--release-no-sync", "--from", "@devopsy@one:prod"); code != cli.UsageCode || !strings.Contains(out, "--release-no-sync takes no --from\n") || !strings.Contains(out, "--release-no-sync never syncs") || !strings.Contains(out, "$ devopsy @devopsy@one:dev --release-sync --from @devopsy@one:prod\n") {
 		t.Fatalf("--release-no-sync --from (%d):\n%s", code, out)
 	}
 	// An address --from cannot take says why, its fix with it.
@@ -5231,7 +5231,7 @@ func TestRollbackRefusedBeforeSteps(t *testing.T) {
 	// not make).
 	write(t, filepath.Join(s.root, "shop", "prod", images.HistoryFile), "1\tdb\tran\tshop-prod-db\tsha256:a\t\t11\t\n2\tdb\tran\tshop-prod-db\tsha256:b\t\t12\t\n", 0o644)
 	out, code := s.run([]string{"FAKE_DB_VERSION=11"}, "@prod", "--rollback")
-	if code != 3 || s.current("prod") != second || fileExists(marker) || !strings.Contains(out, "the rollback to "+filepath.Base(first)) || !strings.Contains(out, "devopsy.data.version=11 is lower than its data's version, 12") {
+	if code != 1 || s.current("prod") != second || fileExists(marker) || !strings.Contains(out, "the rollback to "+filepath.Base(first)) || !strings.Contains(out, "devopsy.data.version=11 is lower than its data's version, 12") {
 		t.Errorf("a rollback below the data's version (%d), current %q (want %q), marker %v:\n%s", code, s.current("prod"), second, fileExists(marker), out)
 	}
 	// Accepted, it goes, its before step first.
@@ -5353,6 +5353,87 @@ func TestCopiesServiceVolumeNotCopied(t *testing.T) {
 		missing, ok := copiesService(t.Context(), dir, services, nil, "db", nil, []string{"dbdata"})
 		if ok || !slices.Equal(missing, []string{"the volume dbdata"}) {
 			t.Errorf("%s copied: the child's dbdata (%v), missing %q", name, ok, missing)
+		}
+	}
+}
+
+// A sync whose copy completed and whose landing then finds the server's images held has
+// changed the child (its data the parent's, its mark written, its services down): it exits 1,
+// a failure past a change, never remote.LockGaveUpExit, which says nothing changed.
+func TestSyncLandingHeldIsNoLockGiveUp(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev's release (%d):\n%s", code, out)
+	}
+	dev := filepath.Join(s.root, "shop", "dev")
+	// The server's images held from the copy's first write on: the shared take of the image
+	// lock (fd 8) fails once the holder took the sync's record, at once, with no wait.
+	shared := filepath.Join(filepath.Dir(s.root), "bin")
+	bin := filepath.Join(t.TempDir(), "bin")
+	write(t, filepath.Join(bin, "flock"), "#!/bin/sh\ncase \"$*\" in *\"-s 8\") [ ! -e "+remote.Quote(filepath.Join(dev, remote.SyncTakenFile))+" ] || exit 1 ;; esac\nexec "+filepath.Join(shared, "flock")+" \"$@\"\n", 0o755)
+	out, code := s.run([]string{"PATH=" + bin + ":" + shared + ":/usr/bin:/bin"}, "@dev", "--sync", "--yes")
+	if !strings.Contains(out, "the copy is complete, but the server's images stayed held") {
+		t.Fatalf("the sync's landing was not held (%d):\n%s", code, out)
+	}
+	if _, _, mc, _ := remote.ParseIncomplete(readString(filepath.Join(dev, remote.SyncIncompleteFile))); mc != remote.IncompleteFinish {
+		t.Fatalf("the mark: %q", readString(filepath.Join(dev, remote.SyncIncompleteFile)))
+	}
+	if code == remote.LockGaveUpExit {
+		t.Errorf("a sync that copied the data and marked the child exits %d, the code the docs give for nothing changed:\n%s", code, out)
+	}
+}
+
+// An address typed as --from's value follows the rule of one typed first (typedTarget): one that
+// is none by its grammar, an empty one included (a script's --from @$PARENT with the variable
+// unset), is a usage error before any session, for a sync, a reset and a release that syncs.
+func TestFromAddressGrammarIsUsage(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev's release (%d):\n%s", code, out)
+	}
+	for _, args := range [][]string{
+		{"@dev", "--sync", "--from", "PROD", "--yes"},
+		{"@dev", "--sync", "--from", "@a/b/c", "--yes"},
+		{"@dev", "--sync", "--from", "@", "--yes"},
+		{"@dev", "--reset", "--from", "@PROD", "--yes"},
+		{"@dev", "--release-sync", "--from", "PROD", "--yes"},
+		{"@dev", "--release-sync", "--from", "@", "--yes"},
+	} {
+		os.Remove(s.sshLog)
+		out, code := s.run(nil, args...)
+		if code != cli.UsageCode {
+			t.Errorf("%v: exit %d, want %d:\n%s", args, code, cli.UsageCode, out)
+		}
+		if fileExists(s.sshLog) {
+			t.Errorf("%v opened a session before its usage error", args)
+		}
+	}
+}
+
+// A word a flag does not take, or a value one lacks, is a usage error wherever it stands among
+// the words: --from's address is loaded once they are all read (syncWords.loadFrom), so one
+// naming nothing configured never ends the command before a word after it.
+func TestWordsAfterFromAreStillUsage(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	for _, args := range [][]string{
+		{"@dev", "--sync", "--bogus", "--from", "@nosuch"},
+		{"@dev", "--sync", "--from", "@nosuch", "--bogus"},
+		{"@dev", "--reset", "--from", "@nosuch", "--bogus"},
+		{"@dev", "--release-sync", "--from", "@nosuch", "--bogus"},
+		{"@dev", "--release", "--from", "@nosuch", "--accept-image"},
+	} {
+		os.Remove(s.sshLog)
+		out, code := s.run(nil, args...)
+		if code != cli.UsageCode {
+			t.Errorf("%v: exit %d, want %d:\n%s", args, code, cli.UsageCode, out)
+		}
+		if fileExists(s.sshLog) {
+			t.Errorf("%v opened a session before its usage error", args)
 		}
 	}
 }

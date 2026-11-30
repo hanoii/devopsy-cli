@@ -120,8 +120,8 @@ func TestFindProjectDirMissing(t *testing.T) {
 	t.Parallel()
 	_, err := FindProjectDir(t.TempDir())
 	var e *ExitError
-	if !errors.As(err, &e) || e.Code != 100 {
-		t.Fatalf("want ExitError 100, got %v", err)
+	if !errors.As(err, &e) || e.Code != 1 {
+		t.Fatalf("want ExitError 1, got %v", err)
 	}
 }
 
@@ -725,15 +725,15 @@ func TestBuildCapability(t *testing.T) {
 		t.Errorf("project env not loaded: %q", got)
 	}
 	for args, wantErr := range map[string]string{
-		"--capability":                 "usage",
-		"--capability domains":         "usage",
+		"--capability":                 "--capability needs <name> <action>",
+		"--capability domains":         "--capability needs <action>",
 		"--capability domains retry":   "does not provide the domains capability's retry action",
 		"--capability domains notexec": "does not provide",
 		"--capability ../x facts":      "not a capability",
 		"--capability domains ../x":    "not a capability",
 	} {
 		_, err := build(root, strings.Fields(args), nil)
-		if e, ok := err.(*ExitError); !ok || !strings.Contains(e.Msg, wantErr) {
+		if e, ok := err.(*ExitError); !ok || !strings.Contains(e.Error(), wantErr) {
 			t.Errorf("%s: %v, want %q", args, err, wantErr)
 		}
 	}

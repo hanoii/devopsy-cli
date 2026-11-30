@@ -23,6 +23,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
+	"github.com/hanoii/devopsy-cli/internal/update"
 )
 
 // releaseFlags are the flags that release to a target or roll it back
@@ -62,7 +63,7 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 	// @[<server>:][<instance>/]<environment>, or an alias. Help needs no
 	// server: it only explains.
 	addr := strings.TrimPrefix(args[0], "@")
-	help := len(args) == 1 || args[1] == "--help" || args[1] == "-h" || (len(args) > 2 && (args[2] == "--help" || args[2] == "-h"))
+	help := len(args) == 1 || args[1] == "--help" || args[1] == "-h" || cli.HelpAsked(args[1:])
 	// A lone flag devopsy does not know is a typo, whatever the address:
 	// compose's flags never stand alone. Before any connection.
 	if err := cli.LoneUnknownFlag(args[1:]); err != nil {
@@ -77,17 +78,20 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 	case help:
 		load = remote.DescribeTarget
 	case len(args) > 1 && strings.HasSuffix(addr, ":"):
-		return failErr(&report.Failure{Msg: args[1] + " needs an environment", Remedies: []report.Remedy{report.Fix("", "devopsy @"+addr+"<environment> "+args[1])}})
+		return failErr(&cli.ExitError{Code: cli.UsageCode, Err: &report.Failure{Msg: args[1] + " needs an environment", Remedies: []report.Remedy{report.Fix("", "devopsy @"+addr+"<environment> "+args[1])}}})
 	}
-	t, err := load(projectDir, addr, projectEnv)
+	t, err := typedTarget(load, projectDir, args[0], projectEnv)
 	var server []report.Remedy
+	bareServer := false
 	if err != nil && !help && len(args) > 1 {
 		// Maybe a server named alone, for a command that needs an
 		// environment: the error stays, a typo in a name being as likely.
-		// Or a server with a port, its : left out (@vm1:5369).
-		if st, serr := remote.ServerTarget(projectDir, addr, projectEnv); serr == nil && st.Name == "" {
+		// Or a server with a port, its : left out (@vm1:5369). Outside a
+		// project only an alias names an environment: no server's is offered.
+		if st, serr := remote.ServerTarget(projectDir, addr, projectEnv); projectDir != "" && serr == nil && st.Name == "" {
+			bareServer = true
 			server = append(server, report.Fix("for a server, "+args[1]+" needs an environment:", "devopsy @"+st.Host+":<environment> "+args[1]))
-		} else if st, serr := remote.ServerTarget(projectDir, addr+":", projectEnv); strings.Contains(addr, ":") && serr == nil && st.Name == "" {
+		} else if st, serr := remote.ServerTarget(projectDir, addr+":", projectEnv); strings.Contains(addr, ":") && serr == nil && st.Name == "" && (projectDir != "" || serverOnly) {
 			if serverOnly {
 				server = append(server, report.Fix("for a server with a port:", "devopsy @"+st.Host+": "+args[1]))
 			} else {
@@ -97,8 +101,18 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 	}
 	if err != nil {
 		// Help only explains: it never needs the target.
-		if printFlagHelp(args[1:]) {
+		if printFlagHelp(args[1:], true) {
 			return 0
+		}
+		// A server named alone where an environment is needed (an address missing, as
+		// @<server>: is): what failed decides, never whether the address reads as a server (a
+		// project with no project: stays config). One none by its grammar is typedTarget's.
+		if bareServer && (errors.As(err, new(*remote.NoEnvironmentError)) || errors.As(err, new(*remote.AddressError))) {
+			// Both readings: the name is neither of the project's, and as a server it lacks
+			// the environment the flag needs.
+			err = &cli.ExitError{Code: cli.UsageCode, Err: &report.Failure{
+				Msg:     addr + " is no environment or alias of this project; as a server, " + args[1] + " needs an environment",
+				Details: []string{err.Error()}}}
 		}
 		return failErr(err, server...)
 	}
@@ -110,20 +124,34 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 		}
 	}
 	args = args[1:]
+	if len(args) > 1 && (args[0] == "--help" || args[0] == "-h") {
+		return usage(nil, cli.UsageError{Flag: args[0], Word: args[1], Usage: "@" + addr + " --help"})
+	}
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
 		fmt.Print(styleFor(os.Stdout).help(cli.Usage(projectDir)))
 		return 0
 	}
 
 	// `devopsy @t --release --help` explains instead of releasing.
-	if printFlagHelp(args) {
+	if printFlagHelp(args, true) {
 		return 0
 	}
 
 	// environments and schema explain local config: on a server they would
 	// describe the release's copy and the server's own user config.
 	if args[0] == "--debug" && len(args) > 1 && (args[1] == "environments" || args[1] == "schema") {
-		return failErr(&report.Failure{Msg: "--debug " + args[1] + " is about this machine's config", Remedies: []report.Remedy{report.Fix("run it without a target:", "devopsy --debug "+strings.Join(args[1:], " "))}})
+		return usage(t, cli.UsageError{Flag: "--debug", Word: args[1], Details: []string{"--debug " + args[1] + " is about this machine's config"},
+			Remedies: []report.Remedy{report.Fix("run it without a target:", "devopsy --debug "+strings.Join(args[1:], " "))}})
+	}
+	if args[0] == "--debug" {
+		if u := debugArgs(args[1:]); u != nil {
+			return usage(t, *u)
+		}
+	}
+	if args[0] == "--env" {
+		if u := cli.EnvWords(args[1:]); u != nil {
+			return usage(t, *u)
+		}
 	}
 
 	// A user-level target belongs to no project, so nothing may be released
@@ -169,7 +197,11 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 		remote.Command = ""
 		root := len(args) == 2 && args[1] == "--root"
 		if len(args) > 1 && !root {
-			return failErr(&report.Failure{Msg: "--shell-host takes only --root", Remedies: []report.Remedy{report.Fix("for one command:", "devopsy @"+targetRef(t)+" <command>")}})
+			u := cli.UsageError{Flag: "--shell-host", Word: args[1], Remedies: []report.Remedy{report.Fix("for one command:", "devopsy @"+targetRef(t)+" <command>")}}
+			if args[1] == "--root" {
+				u.Flag, u.Word = "--shell-host --root", args[2]
+			}
+			return usage(t, u)
 		}
 		if root {
 			// -l comes before the destination, so it wins over its user@
@@ -187,7 +219,7 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 
 	case "--environments":
 		if len(args) > 1 {
-			return fail("usage: devopsy @<server> --environments")
+			return usage(t, cli.UsageError{Flag: "--environments", Word: args[1]})
 		}
 		if t.Project == nil {
 			return fail("--environments lists a project's environments: run it in its checkout, or through an alias")
@@ -195,8 +227,11 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 		return listEnvironments(t.Project, []string{t.Host}, color)
 
 	case "--upgrade":
-		if len(args) > 2 || (len(args) == 2 && strings.HasPrefix(args[1], "-")) {
-			return fail("usage: devopsy @<server> --upgrade [vX.Y.Z]")
+		switch {
+		case len(args) > 2:
+			return usage(t, cli.UsageError{Flag: "--upgrade " + args[1], Word: args[2]})
+		case len(args) == 2 && !update.IsTag(args[1]):
+			return usage(t, cli.UsageError{Flag: "--upgrade", Word: args[1], Details: []string{"it takes a release tag, like v0.9.0"}})
 		}
 		return ssh(remote.UpgradeScript(args[1:]), nil, tty)
 
@@ -205,7 +240,7 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 
 	case "--ssh-config":
 		if len(args) > 1 {
-			return fail("--ssh-config takes no arguments")
+			return usage(t, cli.UsageError{Flag: "--ssh-config", Word: args[1]})
 		}
 		// ssh -G only reads config; without it the block has no "Now" lines.
 		effective, _ := remote.SSHEffective(t.Host)
@@ -274,7 +309,7 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 
 	case "--log":
 		if len(args) > 2 || (len(args) == 2 && strings.HasPrefix(args[1], "-")) {
-			return fail("usage: devopsy @" + targetRef(t) + " --log [<release id>]")
+			return usage(t, cli.WordsError("--log", args[1:], "[<release id>]"))
 		}
 		prefix := ""
 		if len(args) == 2 {
@@ -306,6 +341,18 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 	}
 }
 
+// typedTarget loads an address as it was typed, its @ optional, by load (remote.LoadTarget,
+// ServerTarget, DescribeTarget): one that is none by its grammar (remote.AddressError, an empty
+// one among them) is the command line's mistake, a usage error, wherever it is typed (the first
+// argument, --from's value).
+func typedTarget(load func(string, string, func(string) (string, bool)) (*remote.Target, error), projectDir, typed string, projectEnv func(string) (string, bool)) (*remote.Target, error) {
+	t, err := load(projectDir, strings.TrimPrefix(typed, "@"), projectEnv)
+	if errors.As(err, new(*remote.AddressError)) {
+		err = &cli.ExitError{Code: cli.UsageCode, Err: err}
+	}
+	return t, err
+}
+
 // runRemoteRelease is @<target> --release, --release-sync, --release-no-sync
 // and --rollback.
 func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir string, projectEnv func(string) (string, bool), args []string, color bool) int {
@@ -318,38 +365,25 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	if rollback {
 		kind = "rollback"
 	}
-	yes, from := false, ""
-	var accept []string
-	for i := 1; i < len(args); i++ {
-		switch a := args[i]; {
-		// A rollback never asks: --yes is accepted, for scripts that
-		// pass it to every command.
-		case a == "--yes" || a == "-y":
-			yes = true
-		case a == "--accept-image":
-			// The services whose image the release's or the rollback's
-			// checks let through against their data's history when they
-			// refuse it.
-			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
-				return fail(fmt.Sprintf("usage: devopsy @%s %s --accept-image <service>[,<service>...]", remote.HintAddress(t), args[0]))
+	// A rollback takes no --from, and --release-no-sync refuses one: it never syncs.
+	w, done := readSyncWords(t, args[0], args[1:], !rollback && !noSync, func(a, next string) cli.UsageError {
+		if noSync && a == "--from" {
+			u := cli.UsageError{Flag: args[0], Word: a, Details: []string{"--release-no-sync never syncs"}}
+			if next != "" && !strings.HasPrefix(next, "-") {
+				u.Remedies = []report.Remedy{report.Fix("sync from it:", "devopsy @"+remote.HintAddress(t)+" --release-sync --from @"+strings.TrimPrefix(next, "@"))}
 			}
-			accept = acceptImage(accept, args[i+1])
-			i++
-		case !rollback && a == "--from":
-			// Where a syncing release copies from, instead of the
-			// parent: an address, its @ optional.
-			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
-				return fail(fmt.Sprintf("usage: devopsy @%s %s --from @<address> [--yes]", remote.HintAddress(t), args[0]))
-			}
-			from = strings.TrimPrefix(args[i+1], "@")
-			i++
-		default:
-			return fail(fmt.Sprintf("%s takes no command: what it runs is the environment's %s: steps in %s", args[0], kind, t.File))
+			return u
 		}
+		return cli.UsageError{Flag: args[0], Word: a, Details: []string{fmt.Sprintf("what it runs is the environment's %s: steps in %s", kind, t.File)}}
+	})
+	if done >= 0 {
+		return done
 	}
-	if noSync && from != "" {
-		return failErr(&report.Failure{Msg: "--from: --release-no-sync never syncs", Remedies: []report.Remedy{report.Fix("sync from it:", "devopsy @"+remote.HintAddress(t)+" --release-sync --from @"+from)}})
+	// Resolved with the other words, before any session.
+	if done := w.loadFrom(t, projectDir, projectEnv); done >= 0 {
+		return done
 	}
+	yes, from, fromT, accept := w.yes, w.from, w.fromT, w.accept
 	if (syncFlag || from != "") && t.Parent == "" {
 		flag := args[0]
 		if from != "" {
@@ -588,10 +622,8 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 			}
 			if syncFlag || first {
 				p := t.ParentTarget
-				if from != "" {
-					if p, err = remote.LoadTarget(projectDir, from, projectEnv); err != nil {
-						return failErr(fmt.Errorf("--from: %w", err))
-					}
+				if fromT != nil {
+					p = fromT
 				} else if t.ParentErr != nil {
 					return failParent(t, color, args[0])
 				}
@@ -993,8 +1025,7 @@ func runDestroy(t *remote.Target, projectName string, args []string, color bool)
 		case "--purge":
 			purge = true
 		default:
-			report.Error("usage: devopsy @" + targetRef(t) + " --destroy [--yes] [--purge]")
-			return 1
+			return usage(t, cli.UsageError{Flag: "--destroy", Word: a})
 		}
 	}
 	where := t.Host + ":" + t.Path

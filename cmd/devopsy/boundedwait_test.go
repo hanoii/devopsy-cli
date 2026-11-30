@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
@@ -68,7 +69,7 @@ func TestBoundedWait(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
 			return ctx
-		}, "x did not end in 10 minutes", `^devopsy: waiting for x, up to 10 minutes\n$`},
+		}, "interrupted", `^devopsy: waiting for x, up to 10 minutes\n$`},
 		{"an error trying", boundedWait{what: "x"}, func() (bool, error) { return false, errors.New("bad lock") }, nil, "bad lock", `^$`},
 	} {
 		var out bytes.Buffer
@@ -159,4 +160,45 @@ func TestImagesLock(t *testing.T) {
 		t.Error("an exclusive take let a shared one in")
 	}
 	unlock()
+}
+
+// A command's exit from its error (failErr): a lock wait that gave up exits
+// remote.LockGaveUpExit only where its site marked it (lockGaveUp, a wait before anything
+// changed), so a caller runs it again; unmarked, wherever it is in the chain, 1, since a wait
+// after a change is no "nothing changed"; an interrupt 130; a usage error cli.UsageCode;
+// anything else 1.
+func TestFailErrExits(t *testing.T) {
+	t.Parallel()
+	gaveUp := waitEnded("the server's images still held by a removal after 10 minutes")
+	for err, want := range map[error]int{
+		fmt.Errorf("%w: nothing imported", lockGaveUp(gaveUp)):   remote.LockGaveUpExit,
+		fmt.Errorf("the import of db completed, but %w", gaveUp): 1,
+		lockGaveUp(errors.New("Docker is not answering")):        1,
+		fmt.Errorf("%w: nothing imported", errInterrupted):       130,
+		cli.UsageError{Flag: "--x", Word: "y"}.Err():             cli.UsageCode,
+		errors.New("no"): 1,
+	} {
+		if got := failErr(err); got != want {
+			t.Errorf("%v: %d, want %d", err, got, want)
+		}
+	}
+}
+
+// The scripts' image_lock fails 1 when Docker does not answer a removal's take, as Go's take
+// of the same lock (imagesLock.take) does: no wait gave up, so --destroy exits 1, never
+// remote.LockGaveUpExit, which says a wait gave up with nothing changed.
+func TestDockerDownIsNoLockGiveUp(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	shared := filepath.Join(filepath.Dir(s.root), "bin")
+	bin := filepath.Join(t.TempDir(), "bin")
+	write(t, filepath.Join(bin, "docker"), "#!/bin/sh\n[ \"$1\" != version ] || exit 1\nexec "+filepath.Join(shared, "docker")+" \"$@\"\n", 0o755)
+	out, code := s.run([]string{"PATH=" + bin + ":" + shared + ":/usr/bin:/bin"}, "@prod", "--destroy", "--yes")
+	if !strings.Contains(out, "Docker is not answering") {
+		t.Fatalf("the destroy did not find Docker down (%d):\n%s", code, out)
+	}
+	if code == remote.LockGaveUpExit {
+		t.Errorf("Docker not answering exits %d, the code for a lock wait that gave up:\n%s", code, out)
+	}
 }

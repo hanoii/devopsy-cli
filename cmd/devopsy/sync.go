@@ -686,7 +686,7 @@ func inheritVars(ctx context.Context, job *syncJob, rlog *releaseLog, color bool
 // variables into the child, nothing copied, no run step.
 func runInherit(t *remote.Target, projectDir string, projectEnv func(string) (string, bool), projectName string, args []string, color bool) int {
 	if len(args) > 0 {
-		return fail("usage: devopsy @" + targetRef(t) + " --inherit")
+		return usage(t, cli.UsageError{Flag: "--inherit", Word: args[0]})
 	}
 	if t.Parent == "" {
 		return fail(fmt.Sprintf("@%s is not a child: no parent: in its config", t.Address))
@@ -745,6 +745,69 @@ func runInherit(t *remote.Target, projectDir string, projectEnv func(string) (st
 	return 0
 }
 
+// syncWords are the words a release, a rollback, a sync or a reset take after their flag.
+type syncWords struct {
+	yes    bool
+	accept []string
+	// fromGiven says --from was typed, from its address without the @, fromT it loaded
+	// (loadFrom).
+	fromGiven bool
+	from      string
+	fromT     *remote.Target
+}
+
+// readSyncWords reads args, flag's words: --yes, --accept-image <service>,..., and --from
+// <address> where withFrom. Any other is refused by other when it is given (the word and the one
+// after it), else as a word flag does not take. code is its exit when it refused one, else -1.
+func readSyncWords(t *remote.Target, flag string, args []string, withFrom bool, other func(a, next string) cli.UsageError) (w syncWords, code int) {
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		// A rollback never asks: --yes is accepted, for scripts that pass it to every command.
+		case a == "--yes" || a == "-y":
+			w.yes = true
+		case a == "--accept-image":
+			// The services whose image the checks let through against their data's history.
+			if valueMissing(args, i) {
+				return w, usage(t, cli.UsageError{Flag: flag + " --accept-image", Needs: serviceList})
+			}
+			w.accept = acceptImage(w.accept, args[i+1])
+			i++
+		case withFrom && a == "--from":
+			// Where a sync copies from, instead of the parent: an address, its @ optional.
+			if valueMissing(args, i) {
+				return w, usage(t, cli.UsageError{Flag: flag + " --from", Needs: "@<target>"})
+			}
+			w.fromGiven, w.from = true, strings.TrimPrefix(args[i+1], "@")
+			i++
+		default:
+			u := cli.UsageError{Flag: flag, Word: a}
+			if other != nil {
+				next := ""
+				if i+1 < len(args) {
+					next = args[i+1]
+				}
+				u = other(a, next)
+			}
+			return w, usage(t, u)
+		}
+	}
+	return w, -1
+}
+
+// loadFrom loads --from's address once all the words are read, so a word after it is still a
+// usage error: one none by its grammar, an empty one included, is a usage error (typedTarget),
+// one naming nothing configured a failure. Its exit when it failed, else -1.
+func (w *syncWords) loadFrom(t *remote.Target, projectDir string, projectEnv func(string) (string, bool)) int {
+	if !w.fromGiven {
+		return -1
+	}
+	var err error
+	if w.fromT, err = typedTarget(remote.LoadTarget, projectDir, w.from, projectEnv); err != nil {
+		return failErr(fmt.Errorf("--from: %w", err))
+	}
+	return -1
+}
+
 // runSync implements devopsy @<child> --sync [--from @<address>] [--yes]
 // [-- args...]: the parent's data into the child's current release, then
 // its run step.
@@ -753,38 +816,20 @@ func runSync(t *remote.Target, projectDir string, projectEnv func(string) (strin
 	if reset {
 		flag = "--reset"
 	}
-	usage := "usage: devopsy @" + targetRef(t) + " " + flag + " [--from @<address>] [--accept-image <service>[,<service>...]] [--yes]"
-	yes, from := false, ""
-	var accept []string
-	for i := 0; i < len(args); i++ {
-		switch a := args[i]; a {
-		case "--yes", "-y":
-			yes = true
-		case "--from":
-			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
-				return fail(usage)
-			}
-			from = strings.TrimPrefix(args[i+1], "@")
-			i++
-		case "--accept-image":
-			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
-				return fail(usage)
-			}
-			accept = acceptImage(accept, args[i+1])
-			i++
-		default:
-			return fail(usage)
-		}
+	w, done := readSyncWords(t, flag, args, true, nil)
+	if done >= 0 {
+		return done
 	}
+	if done := w.loadFrom(t, projectDir, projectEnv); done >= 0 {
+		return done
+	}
+	yes, from, fromT, accept := w.yes, w.from, w.fromT, w.accept
 	p := t.ParentTarget
-	if from == "" && t.ParentErr != nil {
+	if fromT == nil && t.ParentErr != nil {
 		return failErr(t.ParentErr, report.Fix("sync from an address instead:", "devopsy @"+targetRef(t)+" "+flag+" --from "+parentGuess(t)))
 	}
-	if from != "" {
-		var err error
-		if p, err = remote.LoadTarget(projectDir, from, projectEnv); err != nil {
-			return failErr(fmt.Errorf("--from: %w", err))
-		}
+	if fromT != nil {
+		p = fromT
 	}
 	job, err := syncPreflight(t, p, projectName, reset, nil)
 	if err != nil {
@@ -1108,7 +1153,7 @@ func runSyncPush(cwd string, args []string, color bool) int {
 		case "key":
 			keyed = true
 		default:
-			return fail("usage: devopsy " + cli.SyncPushFlag + " [reset] [key]")
+			return usage(nil, cli.UsageError{Flag: cli.SyncPushFlag, Word: a, Usage: cli.SyncPushFlag + " [reset] [key]"})
 		}
 	}
 	reset := os.Getenv(remote.SyncResetEnv) != ""
@@ -2329,9 +2374,15 @@ func shareable(src dataSet, childMnt string, shares map[string]bool) map[string]
 	return ok
 }
 
+// shareSpecial and shareNoReflink are shareScript's exits, read by shareInto.
+const (
+	shareSpecial   = 3
+	shareNoReflink = 4
+)
+
 // shareScript is shareInto's, for $1 the parent's data and $2 the
-// child's. Before anything changes: exit 3 when $1 holds anything but
-// files, directories and links, and 4 when one of its files does not
+// child's. Before anything changes: exit shareSpecial when $1 holds anything but
+// files, directories and links, and shareNoReflink when one of its files does not
 // clone into $2 by reflinks (the filesystem has none, or they differ).
 // Then $2 emptied, never removed, and $1 cloned into it, twice when the
 // first fails (a file the live parent removed meanwhile fails cp, which
@@ -2339,10 +2390,10 @@ func shareable(src dataSet, childMnt string, shares map[string]bool) map[string]
 // and any special file made meanwhile removed. Last, the parent's owners
 // mapped to the child's own uids, $3 and $4 (uids.MapScript): a clone
 // keeps the owners it is cloned with.
-var shareScript = "set -e\n" + uids.MapScript + `[ -z "$(find "$1" \( ! -type f ! -type d ! -type l \) -print -quit)" ] || exit 3
+var shareScript = "set -e\n" + uids.MapScript + `[ -z "$(find "$1" \( ! -type f ! -type d ! -type l \) -print -quit)" ] || exit ` + strconv.Itoa(shareSpecial) + `
 f=$(find "$1" -type f -print -quit)
 if [ -n "$f" ]; then
-  cp --reflink=always "$f" "$2/.devopsy-reflink.$$" 2>/dev/null || { rm -f "$2/.devopsy-reflink.$$"; exit 4; }
+  cp --reflink=always "$f" "$2/.devopsy-reflink.$$" 2>/dev/null || { rm -f "$2/.devopsy-reflink.$$"; exit ` + strconv.Itoa(shareNoReflink) + `; }
   rm -f "$2/.devopsy-reflink.$$"
 fi
 find "$2" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
@@ -2380,9 +2431,9 @@ func shareInto(ctx context.Context, c container, src, dst, what string, m uids.M
 		report.Info(what + " shared with the parent by reflinks (" + cli.DataCopyReflinkLabel + ")")
 		return true, false
 	case ctx.Err() != nil:
-	case exitCode(err) == 4:
+	case exitCode(err) == shareNoReflink:
 		return false, true
-	case exitCode(err) == 3:
+	case exitCode(err) == shareSpecial:
 		report.Info(what + " holds device nodes, FIFOs or sockets, which no copy carries: rsynced, not shared (" + cli.DataCopyReflinkLabel + ")")
 	default:
 		report.Info(what + ": the clone into the child failed: rsynced (" + cli.DataCopyReflinkLabel + ")")
@@ -2754,7 +2805,7 @@ func runSyncExec(args []string, color bool) int {
 		return fail(err.Error())
 	}
 	if len(args) == 0 {
-		return fail("usage: devopsy " + cli.SyncExecFlag + " <devopsy arguments>...")
+		return usage(nil, cli.WordsError(cli.SyncExecFlag, args, "<devopsy arguments>..."))
 	}
 	if to := os.Getenv(remote.SyncToEnv); to != "" {
 		remote.Verbose = cli.VerboseLevel(os.Getenv(cli.VerboseEnv)) > 0
@@ -2803,7 +2854,6 @@ func runSyncExec(args []string, color bool) int {
 //     one service per line, then the service of an import's mark
 //     (listMark).
 func runSyncServices(cwd string, args []string, color bool) int {
-	usage := "usage: devopsy " + cli.SyncServicesFlag + " prepare [first] | finish go|abort|partial | settle | import <service> [last] | end-import <service> | list | wipe"
 	switch {
 	case len(args) == 1 && (args[0] == "prepare" || args[0] == "list" || args[0] == "settle" || args[0] == "wipe"):
 	case len(args) == 2 && args[0] == "prepare" && args[1] == "first":
@@ -2812,7 +2862,17 @@ func runSyncServices(cwd string, args []string, color bool) int {
 	case len(args) == 3 && args[0] == "import" && args[2] == "last":
 	case len(args) == 2 && args[0] == "end-import":
 	default:
-		return fail(usage)
+		// Each step's words, after it.
+		steps := map[string][]string{"prepare": {"[first]"}, "finish": {"go|abort|partial"}, "settle": nil, "import": {"<service>", "[last]"}, "end-import": {"<service>"}, "list": nil, "wipe": nil}
+		u := cli.UsageError{Flag: cli.SyncServicesFlag, Needs: "a step"}
+		if len(args) > 0 {
+			u.Word = args[0]
+			if words, ok := steps[args[0]]; ok {
+				u = cli.WordsError(cli.SyncServicesFlag, args, append(args[:1:1], words...)...)
+			}
+		}
+		u.Usage = cli.SyncServicesFlag + " prepare [first] | finish go|abort|partial | settle | import <service> [last] | end-import <service> | list | wipe"
+		return usage(nil, u)
 	}
 	projectDir, services, err := cli.SyncServices(cwd, os.Environ())
 	if err != nil {

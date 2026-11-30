@@ -158,7 +158,7 @@ var fakeBinOnce = sync.OnceValues(func() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	docker := "#!/bin/sh\n" + fakeRequired + "case \"$*\" in *--help*) echo 'Usage:  docker compose ps [OPTIONS] [SERVICE...]'; exit 0 ;; *' config --format json') echo '{\"services\":{\"x\":{\"image\":\"x\"}}}'; exit 0 ;; 'image inspect --format '*|'image inspect -f '*) echo 'No such image' >&2; exit 1 ;;\n  *' ps -a --format {{.Name}} '*) [ -z \"${FAKE_PS:-}\" ] || { printf \"$FAKE_PS\"; exit 0; } ;;\n  version) [ -z \"${FAKE_DOCKER_DOWN:-}\" ] || exit 1 ;;\n  # The floor (dockerFloors), as a release's --server-ready reads it.\n  'info --format {{json .}}') echo '{\"DriverStatus\":[[\"driver-type\",\"io.containerd.snapshotter.v1\"]]}'; exit 0 ;;\n  'compose version --short') echo 5.5.0; exit 0 ;;\n  'buildx version') echo 'github.com/docker/buildx v0.38.2 e25e2b7a4b6a'; exit 0 ;;\n  'inspect -f '*) [ -z \"${FAKE_HEALTH:-}\" ] || { echo \"$FAKE_HEALTH $4\"; exit 0; } ;; esac\nfor a in \"$@\"; do printf '[%s]' \"$a\"; done\necho\necho \"project=${COMPOSE_PROJECT_NAME:-unset} foo=${FOO:-unset}\"\n"
+	docker := "#!/bin/sh\n" + fakeRequired + "case \"$*\" in *' ps --help') echo 'Usage:  docker compose ps [OPTIONS] [SERVICE...]'; exit 0 ;; *' config --format json') echo '{\"services\":{\"x\":{\"image\":\"x\"}}}'; exit 0 ;; 'image inspect --format '*|'image inspect -f '*) echo 'No such image' >&2; exit 1 ;;\n  *' ps -a --format {{.Name}} '*) [ -z \"${FAKE_PS:-}\" ] || { printf \"$FAKE_PS\"; exit 0; } ;;\n  version) [ -z \"${FAKE_DOCKER_DOWN:-}\" ] || exit 1 ;;\n  # The floor (dockerFloors), as a release's --server-ready reads it.\n  'info --format {{json .}}') echo '{\"DriverStatus\":[[\"driver-type\",\"io.containerd.snapshotter.v1\"]]}'; exit 0 ;;\n  'compose version --short') echo 5.5.0; exit 0 ;;\n  # compose's commands, as its completion lists them (cli.ComposeCommands).\n  '__complete compose ') for c in attach build commit config cp create down events exec export images kill logs ls pause port ps publish pull push restart rm run scale start stats stop top unpause up version volumes wait watch; do printf '%s\\tx\\n' \"$c\"; done; echo :4; exit 0 ;;\n  'buildx version') echo 'github.com/docker/buildx v0.38.2 e25e2b7a4b6a'; exit 0 ;;\n  'inspect -f '*) [ -z \"${FAKE_HEALTH:-}\" ] || { echo \"$FAKE_HEALTH $4\"; exit 0; } ;; esac\nfor a in \"$@\"; do printf '[%s]' \"$a\"; done\necho\necho \"project=${COMPOSE_PROJECT_NAME:-unset} foo=${FOO:-unset}\"\n"
 	if err := testfile.Write(filepath.Join(bin, "docker"), []byte(docker), 0o755); err != nil {
 		return "", err
 	}
@@ -232,9 +232,9 @@ func TestEndToEnd(t *testing.T) {
 	dot := filepath.Join(root, ".devopsy")
 	write(t, filepath.Join(dot, "compose.yaml"), "services:\n  a:\n    image: busybox\n", 0o644)
 	write(t, filepath.Join(dot, ".env"), "FOO=from_env\n", 0o644)
-	// Calls compose's `show` through devopsy, which the guard allows.
-	write(t, filepath.Join(dot, "commands", "show"),
-		"#!/bin/sh\necho \"cmd=$DEVOPSY_COMMAND_NAME args=$#:$*\"\ndevopsy show\n", 0o755)
+	// Calls compose's `top` through devopsy, which the guard allows.
+	write(t, filepath.Join(dot, "commands", "top"),
+		"#!/bin/sh\necho \"cmd=$DEVOPSY_COMMAND_NAME args=$#:$*\"\ndevopsy top\n", 0o755)
 	// No shebang: run with sh.
 	write(t, filepath.Join(dot, "commands", "bare"), "echo bare ran\n", 0o755)
 	sub := filepath.Join(root, "sub", "dir")
@@ -248,9 +248,9 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("passthrough (%d):\n%s", code, out)
 	}
 
-	out, code = runDevopsy(t, sub, []string{"FOO=caller"}, "show", "a b", "c")
-	if code != 0 || !strings.Contains(out, "cmd=show args=2:a b c") ||
-		!strings.Contains(out, "[show]") || !strings.Contains(out, "foo=caller") {
+	out, code = runDevopsy(t, sub, []string{"FOO=caller"}, "top", "a b", "c")
+	if code != 0 || !strings.Contains(out, "cmd=top args=2:a b c") ||
+		!strings.Contains(out, "[top]") || !strings.Contains(out, "foo=caller") {
 		t.Fatalf("custom command (%d):\n%s", code, out)
 	}
 
@@ -260,7 +260,7 @@ func TestEndToEnd(t *testing.T) {
 	}
 
 	out, code = runDevopsy(t, t.TempDir(), nil, "ps")
-	if code != 100 || !strings.Contains(out, ".devopsy/ not found") {
+	if code != 1 || !strings.Contains(out, ".devopsy/ not found") {
 		t.Fatalf("outside a project (%d):\n%s", code, out)
 	}
 
@@ -276,11 +276,11 @@ func TestEndToEnd(t *testing.T) {
 	}
 
 	// -v: what devopsy decided, before the notice; nested devopsy calls
-	// (the show command calls devopsy show) are verbose too.
+	// (the top command calls devopsy top) are verbose too.
 	for _, flag := range []string{"-v", "-vv"} {
-		out, code = runDevopsy(t, sub, nil, flag, "show")
+		out, code = runDevopsy(t, sub, nil, flag, "top")
 		if code != 0 || strings.Count(out, "devopsy: debug: project "+dot) != 2 ||
-			!strings.Contains(out, "devopsy: debug: running '"+dot+"/commands/show'") {
+			!strings.Contains(out, "devopsy: debug: running '"+dot+"/commands/top'") {
 			t.Fatalf("%s (%d):\n%s", flag, code, out)
 		}
 	}
@@ -295,7 +295,7 @@ func TestEndToEnd(t *testing.T) {
 
 	// Bare devopsy: help, anywhere, exit 0.
 	out, code = runDevopsy(t, sub, nil)
-	if code != 0 || !strings.Contains(out, "Project commands (") || !strings.Contains(out, "show") {
+	if code != 0 || !strings.Contains(out, "Project commands (") || !strings.Contains(out, "top") {
 		t.Fatalf("bare devopsy in a project (%d):\n%s", code, out)
 	}
 	// Compose's help for a command, as devopsy's.
@@ -305,6 +305,30 @@ func TestEndToEnd(t *testing.T) {
 	out, code = runDevopsy(t, t.TempDir(), nil)
 	if code != 0 || !strings.Contains(out, "Not in a devopsy project") {
 		t.Fatalf("bare devopsy outside (%d):\n%s", code, out)
+	}
+}
+
+// A -h or --help of the program in a container (past exec's or run's service, --shell's --)
+// is the program's, never compose's own help (composeAsksHelp): devopsy execs the command,
+// rather than run it with its output captured and "docker compose" in it rewritten.
+func TestProgramsHelpWordIsNotComposes(t *testing.T) {
+	t.Parallel()
+	tmp, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(tmp, ".devopsy", "compose.yaml"), "services:\n  a:\n    image: busybox\n", 0o644)
+	// The fake docker prints its arguments: the program's own are printed as typed only
+	// when devopsy execs it.
+	for _, args := range [][]string{
+		{"exec", "a", "grep", "-h", "docker compose", "notes"},
+		{"--shell", "a", "--", "grep", "-h", "docker compose", "notes"},
+		{"run", "--rm", "a", "echo", "docker compose", "--help"},
+	} {
+		out, code := runDevopsy(t, tmp, nil, args...)
+		if code != 0 || !strings.Contains(out, "[docker compose]") {
+			t.Errorf("%v (%d): the program's words were rewritten, so its output was captured:\n%s", args, code, out)
+		}
 	}
 }
 
@@ -337,6 +361,49 @@ func TestRemoteSubcommandHelp(t *testing.T) {
 				t.Errorf("%s %s without a target (%d):\n%s", flag, word, code, out)
 			}
 		}
+	}
+	// After the flag's later words too, all devopsy's own (cli.HelpAsked), up to a --; never
+	// after those a flag hands on (--shell's command, --ssh-option's command line).
+	passes := map[string]bool{}
+	for _, g := range cli.Flags {
+		for _, f := range g.Flags {
+			passes[f.Name] = passes[f.Name] || f.Passes
+		}
+	}
+	for flag, help := range cli.RemoteCommandHelp {
+		if flag == "--debug" {
+			help = cli.DebugHelp
+		}
+		args := []string{flag, "x", "--help"}
+		if passes[flag] {
+			if out, _ := runDevopsy(t, outside, nil, args...); out == help {
+				t.Errorf("%s x --help printed devopsy's help:\n%s", flag, out)
+			}
+			continue
+		}
+		if out, code := runDevopsy(t, outside, nil, args...); code != 0 || out != help {
+			t.Errorf("%s x --help without a target (%d):\n%s", flag, code, out)
+		}
+		if out, _ := runDevopsy(t, outside, nil, flag, "--", "--help"); out == help {
+			t.Errorf("%s -- --help printed devopsy's help:\n%s", flag, out)
+		}
+	}
+	for _, args := range [][]string{
+		{"@prod", "--vars", "set", "A", "--help"},
+		{"@prod", "--releases", "remove", "1", "-h"},
+		{"@prod", "--snapshots", "restore", "1", "--yes", "--help"},
+		{"@prod", "--status", "--json", "--help"},
+		{"@vm1:", "--ssh-keys", "--for", "shop", "add", "key.pub", "--help"},
+		{"@vm1:", "--server-setup", "--yes", "--help"},
+		{"@vm1:", "--server-info", "--json", "--help"},
+	} {
+		out, code := runDevopsy(t, filepath.Join(tmp, "app"), nil, args...)
+		if code != 0 || out != cli.RemoteCommandHelp[args[1]] {
+			t.Errorf("%v (%d):\n%s", args, code, out)
+		}
+	}
+	if out, _ := runDevopsy(t, filepath.Join(tmp, "app"), []string{"DEVOPSY_SERVER=nowhere.invalid", "DEVOPSY_SSH_COMMAND=false"}, "@prod", "--shell", "app", "--help"); out == cli.RemoteCommandHelp["--shell"] {
+		t.Errorf("@prod --shell app --help printed devopsy's help:\n%s", out)
 	}
 	if out, code := runDevopsy(t, outside, nil, "--init", "--help"); code != 0 || !strings.HasPrefix(out, "Usage: devopsy --init [project]\n") || fileExists(filepath.Join(outside, ".devopsy")) {
 		t.Errorf("--init --help (%d):\n%s", code, out)
@@ -519,7 +586,7 @@ func TestTargetHostFromDotenv(t *testing.T) {
 	// Only key=value, as ssh's -o takes it: never another argument of ssh's.
 	for _, bad := range [][]string{{"--ssh-option"}, {"--ssh-option", "-A"}, {"--ssh-option", "ForwardAgent"}, {"--ssh-option", "Forward Agent=yes"}} {
 		out, code := runDevopsy(t, project, nil, append(bad, "@prod", "ps")...)
-		if code == 0 || !strings.Contains(out, "--ssh-option takes key=value") {
+		if code != cli.UsageCode || !strings.Contains(out, "it takes key=value, as ssh's -o does") {
 			t.Errorf("%q (%d):\n%s", bad, code, out)
 		}
 	}
@@ -716,7 +783,7 @@ func TestRemoteVars(t *testing.T) {
 	}
 
 	// Values never go in arguments.
-	if out, code := run("", "@prod", "--vars", "set", "A=b"); code == 0 || !strings.Contains(out, "not a variable name") {
+	if out, code := run("", "@prod", "--vars", "set", "A=b"); code != 2 || !strings.Contains(out, "--vars set takes no A=b") || !strings.Contains(out, "values never go in arguments") {
 		t.Fatalf("value in argument (%d):\n%s", code, out)
 	}
 	// A uid is the server's to give: one set by hand could be another tenant's.
@@ -768,7 +835,7 @@ func TestCompletion(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "devopsy --complete") {
 		t.Fatalf("--completion fish (%d):\n%s", code, out)
 	}
-	if _, code = runDevopsy(t, root, nil, "--completion", "tcsh"); code != 1 {
+	if _, code = runDevopsy(t, root, nil, "--completion", "tcsh"); code != 2 {
 		t.Fatalf("--completion tcsh: %d", code)
 	}
 }
@@ -785,7 +852,7 @@ func TestAISkill(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "devopsy: stub") {
 		t.Fatalf("--ai-skill --stub (%d):\n%s", code, out)
 	}
-	if out, code = runDevopsy(t, t.TempDir(), nil, "--ai-skill", "print"); code != 1 || !strings.Contains(out, "usage:") {
+	if out, code = runDevopsy(t, t.TempDir(), nil, "--ai-skill", "print"); code != 2 || !strings.Contains(out, "--ai-skill takes no print") {
 		t.Fatalf("--ai-skill print (%d):\n%s", code, out)
 	}
 
@@ -859,7 +926,7 @@ func TestReleaseSteps(t *testing.T) {
 		return l
 	}
 
-	if out, code := run(nil, "@prod", "--release", "deploy"); code == 0 || !strings.Contains(out, "--release takes no command") {
+	if out, code := run(nil, "@prod", "--release", "deploy"); code != 2 || !strings.Contains(out, "--release takes no deploy") {
 		t.Fatalf("release with a command (%d):\n%s", code, out)
 	}
 
@@ -1328,7 +1395,7 @@ func TestInstancesEndToEnd(t *testing.T) {
 			t.Fatalf("DEVOPSY_SSH_ALLOW_PASSWORD=%q, the password refused: %v (%d):\n%s", allow, want, code, out)
 		}
 	}
-	if out, code := run(nil, "@devopsy@server", "--shell-host", "--rot"); code == 0 || !strings.Contains(out, "--shell-host takes only --root") {
+	if out, code := run(nil, "@devopsy@server", "--shell-host", "--rot"); code != 2 || !strings.Contains(out, "--shell-host takes no --rot") {
 		t.Fatalf("--shell-host --rot (%d):\n%s", code, out)
 	}
 	// A server whose devopsy is too old to list its features lacks them
@@ -1664,7 +1731,7 @@ func TestRemoteSSHKeys(t *testing.T) {
 	// and the removal that lists first.
 	for _, args := range [][]string{{"list"}, {"remove", "op@laptop"}} {
 		out, code := run("", append([]string{"@prod", "--ssh-keys", "--for", "nope"}, args...)...)
-		if code != 3 || !strings.Contains(out, "devopsy: error: no project user devopsy-nope here\n") || strings.Count(out, "error:") != 1 {
+		if code != 1 || !strings.Contains(out, "devopsy: error: no project user devopsy-nope here\n") || strings.Count(out, "error:") != 1 {
 			t.Errorf("%v for no project user (%d):\n%s", args, code, out)
 		}
 	}
@@ -1688,7 +1755,7 @@ func TestRemoteSSHKeys(t *testing.T) {
 	if out, code := run("", "@prod", "--ssh-keys", "add", pub); code != 0 || !strings.Contains(out, "devopsy: authorized SHA256:") || !strings.Contains(out, "(sample@test) for devopsy@server") || strings.Contains(out, "restricted:") {
 		t.Fatalf("add (%d):\n%s", code, out)
 	}
-	if out, code := run(key+"\n", "@prod", "--ssh-keys", "add", "-"); code != 3 || !strings.Contains(out, "authorized already") {
+	if out, code := run(key+"\n", "@prod", "--ssh-keys", "add", "-"); code != 1 || !strings.Contains(out, "authorized already") {
 		t.Errorf("add twice (%d):\n%s", code, out)
 	}
 	if out, code := run("", "@prod", "--ssh-keys", "add", priv); code == 0 || !strings.Contains(out, "private key") {
@@ -1965,7 +2032,7 @@ func TestReleasesRemove(t *testing.T) {
 	if out, code := run(nil, "@prod", "--releases", "remove", "1999", "--yes"); code == 0 || !strings.Contains(out, "devopsy@server:prod has no release 1999: nothing removed") {
 		t.Errorf("an unknown id (%d):\n%s", code, out)
 	}
-	if out, code := run(nil, "@prod", "--releases", "drop", first); code == 0 || !strings.Contains(out, "usage: devopsy @devopsy@server:prod --releases [--borders | --no-borders | remove <id|failed>... [--yes]]") {
+	if out, code := run(nil, "@prod", "--releases", "drop", first); code != 2 || !strings.Contains(out, "--releases takes no drop\ndevopsy: | usage: devopsy @devopsy@server:prod --releases [--borders | --no-borders]\n") {
 		t.Errorf("another word (%d):\n%s", code, out)
 	}
 	if got := releases(); len(got) != 5 {
@@ -2019,24 +2086,299 @@ func TestLocalRefusalsOfferTheirCommandsAsFixes(t *testing.T) {
 	}
 }
 
-// A command given a word it does not take names that word, its usage under it, before any
-// connection; --snapshot given one of --snapshots' words says which flag takes it. Without a
-// target, --release and --reload name it too.
-func TestTakesNoNamesTheWord(t *testing.T) {
+// A command line devopsy cannot run as typed is a usage error, before any connection: exit
+// 2, its first line naming the word refused (else what is missing), its usage under it but
+// where none fits (an address missing, a word or a lone flag devopsy does not know).
+// --snapshot given one of --snapshots' words says which flag takes it. Without a target,
+// --release and --reload name it too.
+func TestUsageErrors(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	srv := "@devopsy@one:"
+	// Project commands by where they run (cli.CommandRun.Check).
+	write(t, filepath.Join(s.dot, "commands", "needy"), "#!/bin/sh\n## Needs a target\n## Needs: target\necho ran\n", 0o755)
+	write(t, filepath.Join(s.dot, "commands", "aimed"), "#!/bin/sh\n## Runs on a target\n## Run: target\necho ran\n", 0o755)
+	write(t, filepath.Join(s.dot, "commands", "here"), "#!/bin/sh\n## Runs here\n## Run: local\necho ran\n", 0o755)
+	for _, c := range []struct {
+		args []string
+		// want is the start of what it says; noUsage, that no usage follows it.
+		want    string
+		noUsage bool
+	}{
+		{[]string{"@prod", "--reload", "--yes"}, "devopsy: error: --reload takes no --yes\ndevopsy: | usage: devopsy @devopsy@one:prod --reload\n", false},
+		{[]string{"@prod", "--snapshot", "restore", "20260101000000"}, "devopsy: error: --snapshot takes no restore\ndevopsy: | usage: devopsy @devopsy@one:prod --snapshot\ndevopsy: | --snapshots restore does that, with the snapshot's id\n", false},
+		{[]string{srv, "--project-users", "add", "shop", "--yes"}, "devopsy: error: --project-users add takes no --yes\ndevopsy: | usage: devopsy @devopsy@one: --project-users [list | add <project> |", false},
+		{[]string{"--reload", "x"}, "devopsy: error: --reload " + vocab.NoTarget + " takes no x\ndevopsy: | usage: devopsy --reload\n", false},
+		{[]string{"--release", "x"}, "devopsy: error: --release " + vocab.NoTarget + " takes no x\ndevopsy: | usage: devopsy --release\n", false},
+		{[]string{"--destroy", "--force"}, "devopsy: error: --destroy takes no --force\ndevopsy: | usage: devopsy --destroy [--yes]\n", false},
+		{[]string{"@prod", "--release", "deploy"}, "devopsy: error: --release takes no deploy\n", false},
+		{[]string{"@dev", "--rollback", "--from", "@prod"}, "devopsy: error: --rollback takes no --from\n", false},
+		{[]string{"@prod", "--release", "--from"}, "devopsy: error: --release --from needs @<target>\n", false},
+		{[]string{"@prod", "--release-sync", "--accept-image"}, "devopsy: error: --release-sync --accept-image needs <service>[,<service>...]\ndevopsy: | usage: devopsy @devopsy@one:prod --release-sync ", false},
+		{[]string{"@prod", "--releases", "drop", "x"}, "devopsy: error: --releases takes no drop\n", false},
+		{[]string{"@prod", "--releases", "remove"}, "devopsy: error: --releases remove needs <id|failed>...\ndevopsy: | usage: devopsy @devopsy@one:prod --releases remove <id|failed>... [--yes]\n", false},
+		{[]string{"@prod", "--releases", "--borders", "--no-borders"}, "devopsy: error: --releases --borders takes no --no-borders\n", false},
+		{[]string{"@prod", "--snapshots", "export"}, "devopsy: error: --snapshots export needs <id>\ndevopsy: | usage: devopsy @devopsy@one:prod --snapshots export <id> > <file>\n", false},
+		{[]string{"@prod", "--snapshots", "import", "x"}, "devopsy: error: --snapshots import takes no x\n", false},
+		{[]string{"@prod", "--snapshots", "restore"}, "devopsy: error: --snapshots restore needs <id>\n", false},
+		{[]string{"@prod", "--snapshots", "restore", "1", "--accept-image", "app"}, "devopsy: error: --snapshots restore takes no --accept-image\n", false},
+		{[]string{"@prod", "--snapshots", "--borders", "remove", "1"}, "devopsy: error: --snapshots remove takes no --borders\n", false},
+		{[]string{"@prod", "--vars", "get"}, "devopsy: error: --vars get needs KEY\n", false},
+		{[]string{"@prod", "--vars", "get", "A", "B"}, "devopsy: error: --vars get takes no B\n", false},
+		{[]string{"@prod", "--vars", "set"}, "devopsy: error: --vars set needs KEY...\n", false},
+		{[]string{"@prod", "--vars", "set", "A=b"}, "devopsy: error: --vars set takes no A=b\n", false},
+		{[]string{"@prod", "--vars", "frob"}, "devopsy: error: --vars takes no frob\n", false},
+		{[]string{"@prod", "--vars", "get", "--show", "A"}, "devopsy: error: --vars get takes no --show\n", false},
+		{[]string{"@prod", "--log", "a", "b"}, "devopsy: error: --log takes no b\n", false},
+		{[]string{"@prod", "--destroy", "--force"}, "devopsy: error: --destroy takes no --force\ndevopsy: | usage: devopsy @devopsy@one:prod --destroy [--yes] [--purge]\n", false},
+		{[]string{"@prod", "--sync", "--bogus"}, "devopsy: error: --sync takes no --bogus\ndevopsy: | usage: devopsy @devopsy@one:prod --sync ", false},
+		{[]string{"@dev", "--reset", "--from"}, "devopsy: error: --reset --from needs @<target>\n", false},
+		{[]string{"@dev", "--inherit", "x"}, "devopsy: error: --inherit takes no x\n", false},
+		{[]string{"@prod", "--export"}, "devopsy: error: --export needs <service>\ndevopsy: | usage: devopsy @devopsy@one:prod --export <service>\n", false},
+		{[]string{"@prod", "--export", "a", "b"}, "devopsy: error: --export takes no b\n", false},
+		{[]string{"--export", "-x"}, "devopsy: error: --export takes no -x\ndevopsy: | usage: devopsy --export <service>\n", false},
+		{[]string{"--import"}, "devopsy: error: --import needs <service>\n", false},
+		{[]string{"--import", "a", "--resolved", "--accept-image", "b"}, "devopsy: error: --import --resolved takes no --accept-image\n", false},
+		{[]string{"@prod", "--import", "a", "--accept-image"}, "devopsy: error: --import --accept-image needs <service>[,<service>...]\n", false},
+		{[]string{srv, "--ssh-keys", "bogus"}, "devopsy: error: --ssh-keys takes no bogus\n", false},
+		{[]string{srv, "--ssh-keys", "add"}, "devopsy: error: --ssh-keys add needs <public key file>\n", false},
+		{[]string{srv, "--ssh-keys", "--for"}, "devopsy: error: --ssh-keys --for needs <project>\n", false},
+		{[]string{srv, "--ssh-keys", "--for", "Shop!"}, "devopsy: error: --ssh-keys --for takes no Shop!\n", false},
+		{[]string{srv, "--ssh-keys", "list", "--restricted"}, "devopsy: error: --ssh-keys list takes no --restricted\n", false},
+		{[]string{"--ssh-keys-generate", "--for", "shop"}, "devopsy: error: --ssh-keys-generate " + vocab.NoTarget + " takes no --for\n", false},
+		{[]string{"--ssh-keys-generate", "--out"}, "devopsy: error: --ssh-keys-generate --out needs <file>\n", false},
+		{[]string{srv, "--project-users", "drop"}, "devopsy: error: --project-users takes no drop\n", false},
+		{[]string{srv, "--project-users", "setup", "door"}, "devopsy: error: --project-users setup takes no door\n", false},
+		{[]string{srv, "--server-info", "--yaml"}, "devopsy: error: --server-info takes no --yaml\ndevopsy: | usage: devopsy @devopsy@one: --server-info [--json | --borders | --no-borders]\n", false},
+		{[]string{"--server-info", "--json", "--borders"}, "devopsy: error: --server-info --json takes no --borders\ndevopsy: | usage: devopsy --server-info ", false},
+		{[]string{"@prod", "--status", "--yaml"}, "devopsy: error: --status takes no --yaml\n", false},
+		{[]string{"--status", "--yaml"}, "devopsy: error: --status takes no --yaml\ndevopsy: | usage: devopsy --status ", false},
+		{[]string{srv, "--server-setup", "--root"}, "devopsy: error: --server-setup --root needs <dir>\n", false},
+		{[]string{srv, "--server-setup", "--force"}, "devopsy: error: --server-setup takes no --force\n", false},
+		{[]string{srv, "--gc", "--all"}, "devopsy: error: --gc takes no --all\n", false},
+		{[]string{srv, "--reboot", "now"}, "devopsy: error: --reboot takes no now\n", false},
+		{[]string{srv, "--environments", "x"}, "devopsy: error: --environments takes no x\n", false},
+		{[]string{srv, "--upgrade", "v1", "v2"}, "devopsy: error: --upgrade v1 takes no v2\n", false},
+		{[]string{srv, "--upgrade", "notatag"}, "devopsy: error: --upgrade takes no notatag\n", false},
+		{[]string{"--upgrade", "--x"}, "devopsy: error: --upgrade takes no --x\ndevopsy: | usage: devopsy --upgrade [vX.Y.Z]\n", false},
+		{[]string{"--upgrade", "notatag"}, "devopsy: error: --upgrade takes no notatag\n", false},
+		{[]string{srv, "--match-server-version", "x"}, "devopsy: error: --match-server-version takes no x\n", false},
+		{[]string{srv, "--ssh-config", "x"}, "devopsy: error: --ssh-config takes no x\n", false},
+		{[]string{srv, "--shell-host", "--root", "x"}, "devopsy: error: --shell-host --root takes no x\n", false},
+		{[]string{"--upgrade", "v1", "v2"}, "devopsy: error: --upgrade v1 takes no v2\ndevopsy: | usage: devopsy --upgrade [vX.Y.Z]\n", false},
+		{[]string{"--init", "a", "b"}, "devopsy: error: --init a takes no b\ndevopsy: | usage: devopsy --init [project]\n", false},
+		{[]string{"--completion"}, "devopsy: error: --completion needs bash|fish|zsh\ndevopsy: | usage: devopsy --completion <shell>\n", false},
+		{[]string{"--completion", "tcsh"}, "devopsy: error: --completion takes no tcsh\n", false},
+		{[]string{"--ai-skill", "print"}, "devopsy: error: --ai-skill takes no print\n", false},
+		{[]string{"--ai-skill", "--global"}, "devopsy: error: --ai-skill takes no --global\n", false},
+		{[]string{"--probe"}, "devopsy: error: --probe needs <host>...\n", false},
+		{[]string{"--probe", "--ip", "nope", "example.com"}, "devopsy: error: --probe --ip takes no nope\n", false},
+		{[]string{"--server-setup-howto", "processes", "more"}, "devopsy: error: --server-setup-howto takes no more\n", false},
+		{[]string{"--environments", "x"}, "devopsy: error: --environments takes no x\ndevopsy: | usage: devopsy --environments\n", false},
+		{[]string{"--env", "x"}, "devopsy: error: --env takes no x\ndevopsy: | usage: devopsy --env [--show]\n", false},
+		{[]string{"--context-hash", "a", "b"}, "devopsy: error: --context-hash a takes no b\n", false},
+		{[]string{"--debug", "env", "--x"}, "devopsy: error: --debug env takes no --x\n", false},
+		{[]string{"--debug", "labels", "x"}, "devopsy: error: --debug labels takes no x\n", false},
+		{[]string{"--debug", "lables"}, "devopsy: error: --debug takes no lables\n", false},
+		{[]string{"--debug", "capabilities", "x"}, "devopsy: error: --debug capabilities takes no x\n", false},
+		{[]string{"--debug", "imports", "x"}, "devopsy: error: --debug imports takes no x\n", false},
+		{[]string{"--debug", "schema", "--user", "x"}, "devopsy: error: --debug schema takes no x\n", false},
+		{[]string{"--debug", "environments", "a", "b"}, "devopsy: error: --debug environments takes no b\n", false},
+		{[]string{"@prod", "--debug", "labels", "x"}, "devopsy: error: --debug labels takes no x\n", false},
+		{[]string{"@prod", "--debug", "environments"}, "devopsy: error: --debug takes no environments\n", false},
+		{[]string{"@dev", "--release-no-sync", "--from", "@prod"}, "devopsy: error: --release-no-sync takes no --from\n", false},
+		{[]string{"--import", "db", "--resolved"}, "devopsy: error: --import " + vocab.NoTarget + " takes no --resolved\n", false},
+		{[]string{"--import", "db", "--accept-image", "app"}, "devopsy: error: --import " + vocab.NoTarget + " takes no --accept-image\n", false},
+		{[]string{"--init", "--x"}, "devopsy: error: --init takes no --x\n", false},
+		{[]string{"--init", "Shop!"}, "devopsy: error: --init takes no Shop!\n", false},
+		{[]string{"--probe", "--ip"}, "devopsy: error: --probe --ip needs <server ip>\n", false},
+		{[]string{"--probe", "example.com", "--ip"}, "devopsy: error: --probe --ip needs <server ip>\n", false},
+		{[]string{"--ssh-option", "nokey"}, "devopsy: error: --ssh-option takes no nokey\n", false},
+		{[]string{"--ssh-option"}, "devopsy: error: --ssh-option needs <key=value>\n", false},
+		{[]string{"--version", "x"}, "devopsy: error: --version takes no x\ndevopsy: | usage: devopsy --version\n", false},
+		{[]string{"--help", "x"}, "devopsy: error: --help takes no x\ndevopsy: | usage: devopsy --help\n", false},
+		{[]string{"@prod", "--help", "x"}, "devopsy: error: --help takes no x\ndevopsy: | usage: devopsy @prod --help\n", false},
+		{[]string{"--context-hash", "a", "b"}, "devopsy: error: --context-hash a takes no b\ndevopsy: | usage: devopsy --context-hash [service]\n", false},
+		{[]string{remote.SyncKeyFlag, "add", "1", "/b"}, "devopsy: error: " + remote.SyncKeyFlag + " add needs <to> reset|- <blob>\n", false},
+		{[]string{remote.ServerSetupFlag, "apply", "--bogus"}, "devopsy: error: " + remote.ServerSetupFlag + " apply takes no --bogus\n", false},
+		{[]string{remote.RebootStepFlag, "look", "5"}, "devopsy: error: " + remote.RebootStepFlag + " look takes no 5\n", false},
+		// What devopsy runs on servers says it the same way, a usage of its own.
+		{[]string{"--say", "info"}, "devopsy: error: --say info needs <message>\ndevopsy: | usage: devopsy --say info|warning|error ", false},
+		{[]string{"--images", "check"}, "devopsy: error: --images needs --name <compose name>\n", false},
+		{[]string{"--release-id"}, "devopsy: error: --release-id needs <releases dir>\n", false},
+		// No usage fits these.
+		{[]string{"--frobnicate"}, "devopsy: error: --frobnicate is not a devopsy flag\n", true},
+		{[]string{"@prod", "--frobnicate"}, "devopsy: error: --frobnicate is not a devopsy flag\n", true},
+		{[]string{"--sync"}, "devopsy: error: --sync needs a target\n", true},
+		{[]string{srv, "--releases"}, "devopsy: error: --releases needs an environment\n", true},
+		// A bare name that is neither the project's, which as a server lacks its environment:
+		// both readings said.
+		{[]string{"@devopsy@one", "--snapshot"}, "devopsy: error: devopsy@one is no environment or alias of this project; as a server, --snapshot needs an environment\n", true},
+		{[]string{"@prd", "--releases"}, "devopsy: error: prd is no environment or alias of this project; as a server, --releases needs an environment\n", true},
+		// An address that is none by its grammar.
+		{[]string{"@", "--releases"}, "devopsy: error: @: not an address", true},
+		{[]string{"@a/b/c", "--releases"}, "devopsy: error: @a/b/c: instance \"a/b\"", true},
+		{[]string{"@Prod", "--releases"}, "devopsy: error: Prod is no environment or alias of this project; as a server, --releases needs an environment\ndevopsy: | @Prod: environment \"Prod\": names are lowercase\n", true},
+		{[]string{"@:prod", "--releases"}, "devopsy: error: @:prod: the server before : is empty", true},
+		{[]string{"needy"}, "devopsy: error: needy needs a target", true},
+		{[]string{"aimed"}, "devopsy: error: aimed runs only on a target", true},
+		{[]string{"@prod", "here"}, "devopsy: error: here runs only " + vocab.Operator.On + " and takes no address", true},
+	} {
+		os.Remove(s.sshLog)
+		out, code := s.run(nil, c.args...)
+		if code != cli.UsageCode || !strings.HasPrefix(out, c.want) || strings.Contains(out, "devopsy: | usage: ") == c.noUsage || fileExists(s.sshLog) {
+			t.Errorf("%v (%d):\n%s", c.args, code, out)
+		}
+	}
+	// In a session on a server, the usage names the session's addresses, typed there by none.
+	session := []string{remote.AddressEnv + "=vm1:prod", remote.HintAddressEnv + "=vm1:prod", remote.ServerEnv + "=vm1:"}
+	for args, want := range map[string]string{
+		"--env x":                "devopsy: | usage: devopsy @vm1:prod --env [--show]\n",
+		"--server-info --yaml":   "devopsy: | usage: devopsy @vm1: --server-info [--json | --borders | --no-borders]\n",
+		"--status --json --yaml": "devopsy: | usage: devopsy @vm1:prod --status [--json | --borders | --no-borders]\n",
+	} {
+		if out, code := s.run(session, strings.Fields(args)...); code != cli.UsageCode || !strings.Contains(out, want) {
+			t.Errorf("%s in a session (%d):\n%s", args, code, out)
+		}
+	}
+	// What is not configured is config, an address of a server's environment the project lacks
+	// or a project with no project: (exit 1), whether or not the address reads as a server.
+	if out, code := s.run(nil, "@devopsy@one:nosuch", "--releases"); code != 1 || !strings.Contains(out, "no environment \"nosuch\"") {
+		t.Errorf("@devopsy@one:nosuch (%d):\n%s", code, out)
+	}
+	// Outside a project, a bare name is an alias's, and one not configured is config, whatever
+	// characters an alias's name may hold.
+	for _, addr := range []string{"@shop.prd", "@shopprd"} {
+		if out, code := runDevopsy(t, t.TempDir(), nil, addr, "--releases"); code != 1 || !strings.Contains(out, "no alias") {
+			t.Errorf("%s outside a project (%d):\n%s", addr, code, out)
+		}
+	}
+	bare := t.TempDir()
+	write(t, filepath.Join(bare, ".devopsy", "compose.yaml"), "services: {}\n", 0o644)
+	write(t, filepath.Join(bare, ".devopsy", "config.yaml"), "environments:\n  prod: {}\n", 0o644)
+	if out, code := runDevopsy(t, bare, nil, "@vm1", "--snapshot"); code != 1 || !strings.Contains(out, "set project:") {
+		t.Errorf("@vm1 --snapshot with no project: (%d):\n%s", code, out)
+	}
+	// -h after an address is --help, never a lone flag devopsy does not know.
+	if out, code := s.run(nil, "@prod", "-h"); code != 0 || !strings.Contains(out, "<flag> --help") {
+		t.Errorf("@prod -h (%d):\n%s", code, out)
+	}
+}
+
+// A local usage error is said before the env capability runs the project's code (computeEnv),
+// one that fails included: devopsy --nope, --env x, a word that is no command, --context-hash
+// a b; and --nope before the project is looked for, outside one too.
+func TestUsageBeforeEnvCapability(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	dot := filepath.Join(root, ".devopsy")
+	ran := filepath.Join(root, "ran")
+	write(t, filepath.Join(dot, "compose.yaml"), "services:\n  a:\n    image: busybox:1.37\n", 0o644)
+	write(t, filepath.Join(dot, "capabilities", "env", "compute"), "#!/bin/sh\ntouch "+ran+"\necho 'vault unreachable' >&2\nexit 1\n", 0o755)
+	for _, args := range [][]string{{"--nope"}, {"--env", "x"}, {"frobnicate"}, {"--context-hash", "a", "b"}} {
+		_ = os.Remove(ran)
+		out, code := runDevopsy(t, root, nil, args...)
+		if code != cli.UsageCode {
+			t.Errorf("%v: exit %d, want %d:\n%s", args, code, cli.UsageCode, out)
+		}
+		if _, err := os.Stat(ran); err == nil {
+			t.Errorf("%v: the env capability ran before the usage error", args)
+		}
+	}
+	if out, code := runDevopsy(t, t.TempDir(), nil, "--nope"); code != cli.UsageCode {
+		t.Errorf("--nope outside a project: exit %d, want %d:\n%s", code, cli.UsageCode, out)
+	}
+}
+
+// @<target> --env with a word it does not take is refused before any connection, by the
+// check the server's devopsy makes (cli.EnvWords), as every other flag's usage error is.
+func TestEnvUsageErrorBeforeConnecting(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	for _, args := range [][]string{{"@prod", "--env", "x"}, {"@prod", "--env", "--shw"}} {
+		os.Remove(s.sshLog)
+		out, code := s.run(nil, args...)
+		if code != cli.UsageCode || !strings.Contains(out, "devopsy: error: --env takes no "+args[2]+"\n") {
+			t.Errorf("%v (%d):\n%s", args, code, out)
+		}
+		if fileExists(s.sshLog) {
+			t.Errorf("%v opened a session before its usage error:\n%s", args, out)
+		}
+	}
+}
+
+// A project command's scope (cli.CheckCommand: needy needs a target, aimed runs only on a
+// target) is a usage error said before the env capability runs the project's code (typed).
+func TestCommandScopeBeforeEnvCapability(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	dot := filepath.Join(root, ".devopsy")
+	ran := filepath.Join(root, "ran")
+	write(t, filepath.Join(dot, "compose.yaml"), "services:\n  a:\n    image: busybox:1.37\n", 0o644)
+	write(t, filepath.Join(dot, "capabilities", "env", "compute"), "#!/bin/sh\ntouch "+ran+"\necho 'vault unreachable' >&2\nexit 1\n", 0o755)
+	write(t, filepath.Join(dot, "commands", "needy"), "#!/bin/sh\n## Needs a target\n## Needs: target\necho ran\n", 0o755)
+	write(t, filepath.Join(dot, "commands", "aimed"), "#!/bin/sh\n## Runs on a target\n## Run: target\necho ran\n", 0o755)
+	for _, args := range [][]string{{"needy"}, {"aimed"}} {
+		_ = os.Remove(ran)
+		out, code := runDevopsy(t, root, nil, args...)
+		if code != cli.UsageCode {
+			t.Errorf("%v: exit %d, want %d:\n%s", args, code, cli.UsageCode, out)
+		}
+		if _, err := os.Stat(ran); err == nil {
+			t.Errorf("%v: the env capability ran before the usage error", args)
+		}
+	}
+}
+
+// A bare name that reads as a server where an environment is needed says both readings whatever
+// the project's reading failed on: an environment it lacks, or a name none by its grammar (a
+// server with its user, deploy@vm1, or in capitals).
+func TestBareServerSaysBothReadings(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	for _, addr := range []string{"@deploy@vm1", "@VM1"} {
+		out, code := s.run(nil, addr, "--releases")
+		name := strings.TrimPrefix(addr, "@")
+		want := "devopsy: error: " + name + " is no environment or alias of this project; as a server, --releases needs an environment\n"
+		if code != cli.UsageCode || !strings.HasPrefix(out, want) {
+			t.Errorf("%s --releases (%d), want it to start %q:\n%s", addr, code, want, out)
+		}
+	}
+}
+
+// Outside a project a bare name not an alias exits 1 (no alias), and no fix offers it as a
+// server with an environment: there no address but an alias names an environment.
+func TestOutsideProjectOffersNoServerFix(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	out, code := runDevopsy(t, dir, nil, "@prd", "--releases")
+	if code != 1 || !strings.Contains(out, "no alias") {
+		t.Fatalf("@prd --releases outside a project (%d):\n%s", code, out)
+	}
+	if strings.Contains(out, "$ devopsy @prd:<environment> --releases") {
+		after, code := runDevopsy(t, dir, nil, "@prd:prod", "--releases")
+		t.Errorf("outside a project the fix offers @prd:<environment>, which fails there too (%d):\n%s\nthe fix followed:\n%s", code, out, after)
+	}
+}
+
+// --debug environments <address> loads the address typed as the first argument's and --from's
+// (typedTarget): one none by its grammar exits 2, one naming nothing configured 1.
+func TestDebugEnvironmentsAddressTyped(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
 	for _, c := range []struct {
 		args []string
-		want string
+		want int
 	}{
-		{[]string{"@prod", "--reload", "--yes"}, "devopsy: error: --reload takes no --yes\ndevopsy: | usage: devopsy @devopsy@one:prod --reload\n"},
-		{[]string{"@prod", "--snapshot", "restore", "20260101000000"}, "devopsy: error: --snapshot takes no restore\ndevopsy: | usage: devopsy @devopsy@one:prod --snapshot\ndevopsy: | --snapshots restore does that, with the snapshot's id\n"},
-		{[]string{"@devopsy@one:", "--project-users", "add", "shop", "--yes"}, "devopsy: error: --project-users add takes no --yes\ndevopsy: | usage: devopsy @devopsy@one: --project-users [list | add <project> |"},
-		{[]string{"--reload", "x"}, "devopsy: error: --reload " + vocab.NoTarget + " takes no x\n"},
-		{[]string{"--release", "x"}, "devopsy: error: --release " + vocab.NoTarget + " takes no x\n"},
+		{[]string{"--debug", "environments", "@a/b/c"}, cli.UsageCode},
+		{[]string{"--debug", "environments", "@"}, cli.UsageCode},
+		{[]string{"--debug", "environments", "--yaml", "@a/b/c"}, cli.UsageCode},
+		{[]string{"--debug", "environments", "nosuch"}, 1},
+		{[]string{"--debug", "environments", "--yaml", "nosuch"}, 1},
 	} {
-		if out, code := s.run(nil, c.args...); code == 0 || !strings.Contains(out, c.want) {
-			t.Errorf("%v (%d):\n%s", c.args, code, out)
+		if out, code := s.run(nil, c.args...); code != c.want {
+			t.Errorf("%v: exit %d, want %d:\n%s", c.args, code, c.want, out)
 		}
 	}
 }

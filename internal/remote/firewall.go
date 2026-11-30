@@ -487,7 +487,7 @@ func FirewallInstall(withDoor bool) string {
   if ! SYSTEMD_IGNORE_CHROOT=1 systemctl start devopsy-firewall.service >/dev/null 2>&1; then
     result=$(SYSTEMD_IGNORE_CHROOT=1 systemctl show -p Result --value devopsy-firewall.service 2>/dev/null || :)
     ` + echoLine(report.ErrorLevel, "devopsy-firewall.service did not load devopsy's firewall: ${result:-its result unread}", unit) + `
-    exit 5
+    exit 1
   fi
 else
   "$host_root"` + FirewallScript + `

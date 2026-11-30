@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/pathlock"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
@@ -35,7 +36,7 @@ func runSyncKey(args []string) int {
 		return fail(err.Error())
 	}
 	if err := editSyncKeys(filepath.Join(home, ".ssh", "authorized_keys"), selfPath(), args, time.Now(), nil); err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	return 0
 }
@@ -60,7 +61,6 @@ func selfPath() string {
 // line stays as it is. still, if any, refuses an add under that lock: the door's, for a
 // request its user's keys changed under (doorSide.keysAt).
 func editSyncKeys(file, devopsy string, args []string, now time.Time, still func() error) error {
-	usage := errors.New("usage: devopsy " + remote.SyncKeyFlag + " add <id> <base> <to> <reset|-> <blob> | remove <id>")
 	switch {
 	case len(args) == 6 && args[0] == "add" && (args[4] == "reset" || args[4] == "-"):
 		line, err := remote.SyncKeyLine(devopsy, args[1], args[2], args[3], args[4] == "reset", args[5], now.Add(remote.SyncKeyLife))
@@ -99,7 +99,18 @@ func editSyncKeys(file, devopsy string, args []string, now time.Time, still func
 			return kept, nil
 		})
 	}
-	return usage
+	// The word at fault: past add's or remove's words, else among them (an id that is none).
+	u := cli.UsageError{Flag: remote.SyncKeyFlag, Needs: "add or remove"}
+	switch {
+	case len(args) > 0 && args[0] == "add":
+		u = cli.WordsError(remote.SyncKeyFlag, args, "add", "<id>", "<base>", "<to>", "reset|-", "<blob>")
+	case len(args) > 0 && args[0] == "remove":
+		u = cli.WordsError(remote.SyncKeyFlag, args, "remove", "<id>")
+	case len(args) > 0:
+		u.Word = args[0]
+	}
+	u.Usage = remote.SyncKeyFlag + " add <id> <base> <to> <reset|-> <blob> | remove <id>"
+	return u.Err()
 }
 
 // syncKeyOf says whether line is a sync's key, and which sync's, into which environment,
