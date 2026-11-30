@@ -418,6 +418,14 @@ func (a *activation) checkStart() string {
 	return "(cd \"$code\" && " + checkStartCall(a.project, false) + ") || not_live 1\n"
 }
 
+// checkStartImages is the server's judge of the images' own labels (--check-start images) in the
+// fetch's chain, run in the release ($1), its failure 1 whatever its exit: CheckStartAgain is
+// read by the restart's gate alone (restartGate), and passed on it would reach the operator as
+// a code of its own.
+func checkStartImages(project string) string {
+	return `{ (cd "$1/` + CodeDir + `" && ` + checkStartCall(project, true) + `) || false; }`
+}
+
 // fetch gets the release's images, the last stretch that a session gone
 // cancels, and the log's check after it.
 func (a *activation) fetch() string {
@@ -455,7 +463,7 @@ func (a *activation) fetch() string {
 	// images: a LABEL of an image the first judge never read), in the fetch's chain whole, so a
 	// refusal is the fetch's failure: undone under the image lock still held, a release
 	// snapshot's stopped pass skipped.
-	fetchStep += ` && [ -z "$fetch_sig" ] && (cd "$1/` + CodeDir + `" && ` + checkStartCall(a.project, true) + `)`
+	fetchStep += ` && [ -z "$fetch_sig" ] && ` + checkStartImages(a.project)
 	// A release with snapshots on, replacing a current one, takes the
 	// snapshot of what it replaces (part 4 of snapshots): its locks and
 	// check before the fetch, its first pass during it, its stopped pass
