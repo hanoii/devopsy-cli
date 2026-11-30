@@ -598,7 +598,7 @@ func readConfigFile(file string, user bool) (*configFile, error) {
 		case key == "door" && user:
 			d, err := decodeDoor(node)
 			if err != nil {
-				return nil, fmt.Errorf("%s: door: %w", file, err)
+				return nil, fmt.Errorf("%s: door: %w", file, &DoorUnread{Err: err})
 			}
 			f.door = d
 		case key == "firewall" && !user:

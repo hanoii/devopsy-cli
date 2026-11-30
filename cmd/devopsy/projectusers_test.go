@@ -240,9 +240,13 @@ func TestRemoveProjectUserEndsItsProcesses(t *testing.T) {
 //
 // Not parallel: it sets DEVOPSY_HOME (t.Setenv), where the user's keys are.
 func TestRemoveProjectUserDropsSyncKeysUnderTheirLock(t *testing.T) {
-	t.Setenv("DEVOPSY_HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("DEVOPSY_HOME", home)
 	who := "devopsy-shop"
 	entry := remote.DoorDir() + "/users/" + who + ".yaml"
+	// A server with an entry has a door: in its config, where the removal's rewrite of the live
+	// users' list reads the users.
+	write(t, filepath.Join(home, remote.ConfigFile), "door:\n  space: "+t.TempDir()+"\n", 0o600)
 	keys, syncKeys := remote.DoorKeysFile(who), remote.DoorSyncKeysFile(who)
 	write(t, entry, "project: shop\n", 0o600)
 	write(t, keys, "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEuaxIKUCdcH/5b0njntAmDSby4e2SdCbfB+x/kDNl8g op@laptop\n", 0o600)
@@ -638,12 +642,15 @@ func TestProjectUsersAddWithoutADoorNamesItsSteps(t *testing.T) {
 // container by its name, with its destroy offered
 // by the session's server, in words with none. One with a key, or holding nothing, is no such
 // line, nor one whose destroy did not complete: its own line says how to complete it, by the
-// same address, and no key takes it back while its mark holds it.
+// same address, and no key takes it back while its mark holds it. Each user's line ends with its
+// project id, or no id, and an id that does not read is said with its way out.
 func TestProjectUsersListSaysKeyless(t *testing.T) {
 	t.Parallel()
 	home, root := t.TempDir(), t.TempDir()
 	write(t, filepath.Join(home, "config.yaml"), "releases:\n  root: "+root+"\ndoor:\n  space: "+t.TempDir()+"\n  users:\n    devopsy-shop: {project: shop}\n    devopsy-blog: {project: blog}\n    devopsy-wiki: {project: wiki}\n    devopsy-news: {project: news}\n    devopsy-mail: {project: mail}\n", 0o644)
 	write(t, filepath.Join(home, "door", "keys", "devopsy-blog"), "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEuaxIKUCdcH/5b0njntAmDSby4e2SdCbfB+x/kDNl8g op@laptop\n", 0o600)
+	write(t, door.ProjectIDFileOf(filepath.Join(home, "door"), "blog"), "00000000000000bb\n", 0o600)
+	write(t, door.ProjectIDFileOf(filepath.Join(home, "door"), "wiki"), "not an id\n", 0o600)
 	// mail's destroy did not complete (remote.DoorDestroyingFile), its claim still there.
 	write(t, filepath.Join(home, "door", "keys", "devopsy-mail.destroying"), "mail\nhome /home/devopsy-mail\nuid 50000\n", 0o600)
 	for _, o := range []uids.Owner{{Project: "shop", Env: "prod"}, {Project: "blog", Env: "prod"}, {Project: "mail", Env: "prod"}} {
@@ -659,8 +666,10 @@ case "$1 $2" in
   'volume ls') echo '["news-prod_db","news-prod"]' ;;
 esac
 `, 0o755)
+	// wiki's id that does not read keeps the door from serving anyone: the list says W0014 first
+	// and fails, as every request of the server's project users is refused (doorServes).
 	out, code := runDevopsy(t, t.TempDir(), []string{"DEVOPSY_HOME=" + home, "PATH=" + bin + ":" + fakeBin(t) + ":/usr/bin:/bin"}, "--project-users-step", "list")
-	if code != 0 || !strings.Contains(out, "devopsy: devopsy-shop has no key and still holds:\n"+
+	if code != 1 || !strings.HasPrefix(out, "devopsy: error: "+report.DoorConfigUnread.Msg()+"\n") || !strings.Contains(out, "devopsy: devopsy-shop has no key and still holds:\n"+
 		"devopsy: | the uid claims env:shop:prod\n"+
 		"devopsy: | the containers shop-stage-web-1\n"+
 		"devopsy: | a --project-users remove of shop with --destroy removes it with what it holds\n"+
@@ -668,16 +677,26 @@ esac
 		!strings.Contains(out, "devopsy: devopsy-news has no key and still holds:\ndevopsy: | the volumes news-prod_db\n") ||
 		strings.Contains(out, "devopsy-blog has") || strings.Contains(out, "devopsy-wiki has") ||
 		!strings.Contains(out, "devopsy-mail: the destroy of mail's project user did not complete") || strings.Contains(out, "devopsy-mail has") ||
-		!strings.Contains(out, "devopsy-blog  project blog  no Unix user  1 key\n") || !strings.Contains(out, "devopsy-shop  project shop  no Unix user  0 keys\n") {
+		!strings.Contains(out, "devopsy-blog  project blog  no Unix user  1 key   id 00000000000000bb\n") || !strings.Contains(out, "devopsy-shop  project shop  no Unix user  0 keys  no id\n") ||
+		!strings.Contains(out, "devopsy-wiki  project wiki  no Unix user  0 keys  id unread\n") ||
+		!strings.Contains(out, "devopsy: warning: "+door.ProjectIDFileOf(filepath.Join(home, "door"), "wiki")+" holds no project id (16 lowercase hex digits)\n"+
+			"devopsy: | the door refuses every project user's request while it does not read\ndevopsy: | to fix it:\ndevopsy: | remove that file, then add the user again, which gives it a new id\n") {
 		t.Errorf("list (%d):\n%s", code, out)
 	}
 	out, code = runDevopsy(t, t.TempDir(), []string{"DEVOPSY_HOME=" + home, "PATH=" + bin + ":" + fakeBin(t) + ":/usr/bin:/bin", remote.ServerEnv + "=devopsy@vm1:"}, "--project-users-step", "list")
-	if code != 0 || !strings.Contains(out, "devopsy: | the containers shop-stage-web-1\n"+
+	if code != 1 || !strings.Contains(out, "devopsy: | the containers shop-stage-web-1\n"+
 		"devopsy: | remove it with what it holds:\n"+
 		"devopsy: | $ devopsy @devopsy@vm1: --project-users remove shop --destroy\n") ||
 		!strings.Contains(out, "devopsy: | run it again, which completes it:\n"+
 			"devopsy: | $ devopsy @devopsy@vm1: --project-users remove mail --destroy\n") {
 		t.Errorf("list in a session (%d):\n%s", code, out)
+	}
+	// A user's entry that does not read is the door's settings not reading, said by the code
+	// a project user is refused with, the error its detail.
+	write(t, filepath.Join(home, "door", "users", "devopsy-x.yaml"), "project: x\nshell: /bin/sh\n", 0o644)
+	out, code = runDevopsy(t, t.TempDir(), []string{"DEVOPSY_HOME=" + home, "PATH=" + bin + ":" + fakeBin(t) + ":/usr/bin:/bin"}, "--project-users-step", "list")
+	if code == 0 || !strings.Contains(out, "devopsy: error: "+report.DoorConfigUnread.Msg()+"\ndevopsy: | ") || !strings.Contains(out, `unknown key "shell"`) {
+		t.Errorf("list with an entry that does not read (%d):\n%s", code, out)
 	}
 }
 
@@ -748,6 +767,24 @@ func TestProjectUsersAskedAsAProjectUser(t *testing.T) {
 		want := strings.Join(append([]string{"@one: --project-users"}, words...), " ") + "\n"
 		if code != 1 || !strings.Contains(out, "project users are the server's deploy user's") || !strings.Contains(out, want) {
 			t.Errorf("%v (%d), want %q:\n%s", words, code, want, out)
+		}
+	}
+}
+
+// The admin's --project-users says, by the code its project users are refused with, whatever
+// keeps the door from serving them (doorServes): a door: with no space:, a release root that
+// does not read; the listing then fails on it, as their every request does.
+func TestProjectUsersListSaysTheDoorCannotServe(t *testing.T) {
+	t.Parallel()
+	for name, conf := range map[string]string{
+		"no space":            "releases:\n  root: " + t.TempDir() + "\ndoor:\n  users:\n    devopsy-shop: {project: shop}\n",
+		"a release root gone": "releases:\n  root: " + filepath.Join(t.TempDir(), "gone") + "\ndoor:\n  space: " + t.TempDir() + "\n  users:\n    devopsy-shop: {project: shop}\n",
+	} {
+		home := t.TempDir()
+		write(t, filepath.Join(home, "config.yaml"), conf, 0o644)
+		out, code := runDevopsy(t, t.TempDir(), []string{"DEVOPSY_HOME=" + home, "PATH=" + fakeBin(t) + ":/usr/bin:/bin"}, "--project-users-step", "list")
+		if code == 0 || !strings.Contains(out, "devopsy: error: "+report.DoorConfigUnread.Msg()+"\ndevopsy: | ") || !strings.Contains(out, "devopsy-shop  project shop") {
+			t.Errorf("%s: the list (%d):\n%s", name, code, out)
 		}
 	}
 }

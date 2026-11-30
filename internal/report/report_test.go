@@ -3,6 +3,7 @@ package report
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -210,5 +211,18 @@ func TestJoinNamesInASentence(t *testing.T) {
 		if got := JoinOr(c.names); got != c.or {
 			t.Errorf("JoinOr(%q) = %q, want %q", c.names, got, c.or)
 		}
+	}
+}
+
+// An error carrying devopsy's lines said elsewhere (Said: a door's refusal) is passed on as it
+// was said by Fail, its code's line first, never folded into a message of its own; wrapped, it
+// is found the same.
+func TestFailPassesSaidLinesOn(t *testing.T) {
+	t.Parallel()
+	lines := "devopsy: error: W0014: the server's settings for project users do not read\ndevopsy: | report W0014 to the server's admin\n"
+	var out bytes.Buffer
+	New(&out, false, 0).Fail(fmt.Errorf("the door: %w", &Said{Lines: lines, Err: errors.New("exit status 2")}))
+	if out.String() != lines {
+		t.Errorf("said:\n%s", out.String())
 	}
 }

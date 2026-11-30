@@ -306,7 +306,7 @@ func (s *Set) holdOn(o entry, h hold, src entry, from string, pulled *[]string) 
 			switch perr := s.Docker.Pull(d); {
 			case perr != nil && !s.AsBuilt:
 				s.sayAll(report.ErrorLevel, fmt.Sprintf("%s: %s, %s, is gone from this server and could not be pulled by its digest", svc, d, what),
-					[]string{perr.Error()}, report.Fix("the image its data ran must be there: never one its data does not allow"))
+					[]string{s.words(perr)}, report.Fix("the image its data ran must be there: never one its data does not allow"))
 				return entry{}, ch, ErrRefused
 			case perr != nil && h.line.Tag == "":
 				// A build: service's line, in image mode: the digest may be a

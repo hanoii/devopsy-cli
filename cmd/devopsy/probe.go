@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -103,15 +104,18 @@ func runReleaseSettings(args []string) int {
 			return remote.SettingsRefusedExit
 		}
 	}
+	// What does not read is said here, the script then stopping with no line of its own: its
+	// "upgrade it" is for a devopsy that could not tell why.
 	r, err := remote.ReleaseSettings()
 	if err != nil {
-		return failErr(err)
+		saySettingsUnread(err)
+		return remote.SettingsRefusedExit
 	}
 	if len(args) == 2 && !behindDoor() {
 		// A door that does not read stops the script: its names are then no one's to tell.
 		d, err := remote.ServerDoor()
 		if err != nil {
-			failErr(err)
+			saySettingsUnread(err)
 			return remote.SettingsRefusedExit
 		}
 		if who, why := doorProjectClash(d, args[0]); who != "" {
@@ -138,6 +142,17 @@ func runReleaseSettings(args []string) int {
 	fmt.Printf("root=%s\nimages=%s\nkeep=%d\nmax_keep=%d\nsnapshot_root=%s\nsnapshot_max_keep=%d\nsnapshot_mirror=%t\nfeatures=%s\n", r.Root, images, r.Keep, r.MaxKeep, r.Snapshots.Root, r.Snapshots.MaxKeep, !r.Snapshots.MirrorsOff(),
 		remote.FeaturesList())
 	return 0
+}
+
+// saySettingsUnread says why the deploy user's settings do not read: the door's own by the code
+// its project users are refused with (sayDoorUnread), the error its detail, any other as it is.
+func saySettingsUnread(err error) {
+	var du *remote.DoorUnread
+	if errors.As(err, &du) {
+		sayDoorUnread(report.Default(), report.ErrorLevel, err)
+		return
+	}
+	failErr(err)
 }
 
 // ownProjectOnly refuses a project user (its login, me) an environment of a project other

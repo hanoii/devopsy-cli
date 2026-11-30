@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -691,9 +692,13 @@ func doorJoinScript(argv []string) []string {
 
 // A start runs the image the door read: what a service builds is checked by the door's
 // name for it (images.DoorBuild, as the render gives it, whatever image: says), and an
-// image still missing refuses, since compose would pull or build one past the check. A label
-// under a vet's prefix refuses its image too, in any case, as what reads such labels takes
-// them: it would reach its containers past the vet, which judges the file's labels alone.
+// image still missing refuses, since compose would pull or build one past the check. An
+// image's own labels land on its containers past the file's check, so they pass only under a
+// prefix the admin lets through (door: labels:), as image metadata, which a base gives every
+// image built on it and no build can unset, or as compose's own, which it sets again on a
+// container: one under no prefix the server checks is the admin's to let through, said with
+// its code (door.UncheckedLabel), and devopsy's own or one under a vet's prefix, in any case,
+// is refused for the project alone, as no vet reads an image's labels.
 func TestDoorChecksWhatAServiceBuilds(t *testing.T) {
 	t.Parallel()
 	bin := t.TempDir()
@@ -701,14 +706,16 @@ func TestDoorChecksWhatAServiceBuilds(t *testing.T) {
 	if err := testfile.Write(docker, []byte(`#!/bin/sh
 case "$*" in
   *" devopsy.internal/shop-prod/labelled") echo '{"Id":"sha256:l","Config":{"Labels":{"devopsy.role":"proxy"}}}' ;;
-  *" devopsy.internal/shop-prod/plain") echo '{"Id":"sha256:p","Config":{"Labels":{"a":"b"}}}' ;;
+  *" devopsy.internal/shop-prod/plain") echo '{"Id":"sha256:p","Config":{"Labels":{"a":"b","com.docker.compose.project":"shop-prod"}}}' ;;
   *" devopsy.internal/shop-prod/routed") echo '{"Id":"sha256:r","Config":{"Labels":{"Vetted.Enable":"true"}}}' ;;
+  *" devopsy.internal/shop-prod/unlisted") echo '{"Id":"sha256:u","Config":{"Labels":{"a":"b","ofelia.job-exec.x.command":"id"}}}' ;;
+  *" devopsy.internal/shop-prod/described") echo '{"Id":"sha256:d","Config":{"Labels":{"org.opencontainers.image.title":"x","org.label-schema.name":"y","maintainer":"z"}}}' ;;
   *) exit 1 ;;
 esac
 `), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	side := &doorSide{policy: door.Policy{Project: "shop", UIDs: []uint32{10001}}, claims: testShopClaims, real: docker}
+	side := &doorSide{policy: door.Policy{Project: "shop", UIDs: []uint32{10001}, Labels: []string{"a"}}, claims: testShopClaims, real: docker}
 	file := func(svc string) map[string]any {
 		f := map[string]any{"name": "shop-prod", "services": map[string]any{svc: map[string]any{
 			"build": map[string]any{"context": "."}, "image": "mongo-express:1", "user": "10001:10001", "security_opt": []any{"no-new-privileges"}}}}
@@ -717,29 +724,70 @@ esac
 		}
 		return f
 	}
+	unchecked := func(err error) bool {
+		var u *door.UncheckedLabel
+		return errors.As(err, &u)
+	}
 	plain := file("plain")
 	if err := side.checkImageLabels(plain, "", nil); err != nil {
-		t.Errorf("the control: a plain build is refused: %v", err)
+		t.Errorf("the control: a build with labels let through and compose's is refused: %v", err)
 	}
 	// Compose gets it by the id checked.
 	if got := plain["services"].(map[string]any)["plain"].(map[string]any)["image"]; got != "sha256:p" {
 		t.Errorf("a build goes to compose as %v", got)
 	}
-	if err := side.checkImageLabels(file("labelled"), "", nil); err == nil || !strings.Contains(err.Error(), "devopsy.role") {
-		t.Errorf("a build labelled devopsy.role: %v", err)
+	// Said as where the label comes from and the way out, since the file has no such label.
+	var said bytes.Buffer
+	err := side.checkImageLabels(file("labelled"), "", nil)
+	report.New(&said, false, 0).Fail(err)
+	if want := "devopsy: error: service labelled: its image sets a label this server does not take\n" +
+		"devopsy: | image: devopsy.internal/shop-prod/labelled\n" +
+		"devopsy: | label: devopsy.role\n" +
+		"devopsy: | it comes from the image itself (a LABEL in its Dockerfile, or its base image's), not from the compose file\n" +
+		"devopsy: | to fix it:\n" +
+		"devopsy: | remove the LABEL and build the image again, or use an image without it\n"; said.String() != want || unchecked(err) {
+		t.Errorf("a build labelled devopsy.role (unchecked: %v), said:\n%s\nwant:\n%s", unchecked(err), said.String(), want)
 	}
 	if err := side.checkImageLabels(file("missing"), "", nil); err == nil || !strings.Contains(err.Error(), "not here") {
 		t.Errorf("a build not here yet, which compose would build at the start: %v", err)
 	}
-	if err := side.checkImageLabels(file("routed"), "", nil); err != nil {
-		t.Errorf("the control: with no vet, a label of no one's is refused: %v", err)
+	if err := side.checkImageLabels(file("unlisted"), "", nil); err == nil || !unchecked(err) || !slices.Equal(report.Details(err)[1:2], []string{"label: ofelia.job-exec.x.command"}) {
+		t.Errorf("a build labelled under no prefix let through: %v %v", err, report.Details(err))
 	}
-	side.vets = []remote.DoorVet{{Prefix: "vetted.", Command: "/bin/false"}}
-	if err := side.checkImageLabels(file("routed"), "", nil); err == nil || !strings.Contains(err.Error(), "Vetted.Enable") {
+	if err := side.checkImageLabels(file("described"), "", nil); err != nil {
+		t.Errorf("a build carrying image metadata alone: %v", err)
+	}
+	if err := side.checkImageLabels(file("routed"), "", nil); err == nil || !unchecked(err) {
+		t.Errorf("with no vet, a build labelled under no prefix: %v", err)
+	}
+	side.policy.Vets = []string{"vetted."}
+	if err := side.checkImageLabels(file("routed"), "", nil); err == nil || unchecked(err) || !slices.Contains(report.Details(err), "label: Vetted.Enable") {
 		t.Errorf("a build labelled under a vet's prefix, in another case: %v", err)
 	}
 	if err := side.checkImageLabels(file("plain"), "", nil); err != nil {
 		t.Errorf("the control: with a vet, a plain build is refused: %v", err)
+	}
+}
+
+// A refusal of a label under no prefix the server checks or lets through, in the file or its
+// image, ends with the admin's code for the project user to pass on (report.LabelUnchecked),
+// after the refusal it is of; another refusal says none, as only the project can fix it.
+func TestDoorSaysTheCodeOfALabelUnchecked(t *testing.T) {
+	t.Parallel()
+	var said bytes.Buffer
+	side := &doorSide{log: report.New(&said, false, 0)}
+	if code := side.refusedLabels(errors.New("refused: web: x"), &door.UncheckedLabel{Service: "web", Keys: []string{"x"}}); code != 2 {
+		t.Errorf("exit %d", code)
+	}
+	if want := "devopsy: error: refused: web: x\n" +
+		"devopsy: error: W0013: a project's label is under no prefix the server checks or lets through\n" +
+		"devopsy: | report W0013 to the server's admin\n"; said.String() != want {
+		t.Errorf("said:\n%s\nwant:\n%s", said.String(), want)
+	}
+	said.Reset()
+	side.refusedLabels(errors.New("refused: web: privileged"), errors.New("refused: web: privileged"))
+	if strings.Contains(said.String(), "W0013") {
+		t.Errorf("a refusal of no label:\n%s", said.String())
 	}
 }
 
@@ -1357,6 +1405,11 @@ case "$all" in
     echo "ARGS: $all"
     echo "CONFIG: $DOCKER_CONFIG"
     echo "DIR: $(pwd)"
+    # Whether a lock file is free to a try exclusive of its own: 0 free, 1 held.
+    if [ -n "${FAKE_PROBE:-}" ]; then
+      perl -e 'use Fcntl ":flock"; open(my $f, "<", $ARGV[0]) or exit 2; exit(flock($f, LOCK_EX|LOCK_NB) ? 0 : 1)' "$FAKE_PROBE"
+      echo "PROBE: $?"
+    fi
     # The file's descriptor was written and then handed over at its end: from its start.
     perl -e 'open(F, "<&=", $ARGV[0]) or die; seek(F, 0, 0); print while <F>;' "${f#/dev/fd/}" ;;
   'image inspect '*)
@@ -1509,6 +1562,13 @@ func TestDoorStartsItsOwnOrClaimedImages(t *testing.T) {
 	// Claimed already, its plain name still on another's image (sha256:p1, the store's): the
 	// start goes by the record, asking the registry nothing, not even the manifest's digest.
 	side.policy.Images, side.policy.Names = claimedImages(side.policy.ImagesFile())
+	// A vet and the door's generations (TestDoorStartHoldsItsGeneration), whose lock file the
+	// fake docker probes (FAKE_PROBE).
+	if vet := os.Getenv("DEVOPSY_TEST_DOOR_VET"); vet != "" {
+		side.vets = []remote.DoorVet{{Prefix: "vetted.", Command: vet}}
+	}
+	side.gens = generations{doorDir: os.Getenv("DEVOPSY_TEST_DOOR_GENERATIONS")}
+	side.env = append(side.env, "FAKE_PROBE="+os.Getenv("FAKE_PROBE"))
 	if got, err := start(private + ":1"); err != nil || strings.Contains(readString(calls), "imagetools") || got != pin {
 		t.Errorf("claimed already (%v), goes to compose as %q, asking its registry:\n%s", err, got, readString(calls))
 	}
@@ -1522,8 +1582,8 @@ func TestDoorStartsItsOwnOrClaimedImages(t *testing.T) {
 		t.Errorf("a copy not its hash recorded: %q", got)
 	}
 	restore()
-	if _, err := start(labelled + ":1"); err == nil || !strings.Contains(err.Error(), "devopsy.role") {
-		t.Errorf("a claimed image labelled devopsy.role: %v", err)
+	if _, err := start(labelled + ":1"); err == nil || !slices.Contains(report.Details(err), "label: devopsy.role") {
+		t.Errorf("a claimed image labelled devopsy.role: %v %q", err, report.Details(err))
 	}
 	for _, image := range []string{"registry.example.com/app:2", "sha256:0123", "blog-prod-web", "blog-prod-web:latest"} {
 		if _, err := start(image); err == nil || !strings.Contains(err.Error(), "its registry gives this project's logins no such image") {
@@ -2084,6 +2144,13 @@ func doorComposeHelper(dir string) {
 		asked: remote.SessionFrom(os.Getenv),
 	}
 	side.policy.Images, side.policy.Names = claimedImages(side.policy.ImagesFile())
+	// A vet and the door's generations (TestDoorStartHoldsItsGeneration), whose lock file the
+	// fake docker probes (FAKE_PROBE).
+	if vet := os.Getenv("DEVOPSY_TEST_DOOR_VET"); vet != "" {
+		side.vets = []remote.DoorVet{{Prefix: "vetted.", Command: vet}}
+	}
+	side.gens = generations{doorDir: os.Getenv("DEVOPSY_TEST_DOOR_GENERATIONS")}
+	side.env = append(side.env, "FAKE_PROBE="+os.Getenv("FAKE_PROBE"))
 	// A work directory the request made before (TestDoorClaimCutBySignalLeavesNoWork).
 	if os.Getenv("DEVOPSY_TEST_DOOR_WORK") != "" {
 		if _, err := side.workDir(""); err != nil {
@@ -2390,5 +2457,154 @@ esac
 	write(t, filepath.Join(rel, images.RecordFile), `{"mode":"image"}`, 0o644)
 	if out, err := run(); err != nil || !strings.Contains(out, "ARGS: compose ") {
 		t.Errorf("a release in image mode refused a sharer of two builds (%v):\n%s", err, out)
+	}
+}
+
+// An entry is made whole before it appears at its name (makeEntry): under a name no entry takes,
+// its ACL set there, then moved into place, so a door ended before the ACL (here a setfacl that
+// fails, as a cut would leave it) leaves no entry, and the next start makes it with its ACL; a
+// name a door gone left is removed by the next make; one already there is left as it is, its
+// mode its owner's (a database's chmod 700), with no setfacl the deploy user would fail on; a
+// file entry the same, by a link.
+//
+// Not parallel: it sets PATH.
+func TestDoorEntryIsMadeWholeBeforeItsName(t *testing.T) {
+	bin := t.TempDir()
+	acl, cut := filepath.Join(bin, "acl.log"), filepath.Join(bin, "cut")
+	// It fails once, for the entry's own call (under its temporary name), past the mnt's.
+	write(t, filepath.Join(bin, "setfacl"), "#!/bin/sh\nfor last; do :; done\ncase $last in */"+entryTempPrefix+"*) if [ ! -e '"+cut+"' ]; then : >'"+cut+"'; echo 'setfacl: refused' >&2; exit 1; fi ;; esac\necho \"$*\" >>'"+acl+"'\n", 0o755)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	side := &doorSide{policy: door.Policy{Project: "shop", User: "devopsy-shop", Space: t.TempDir()}}
+	name := "shop-prod"
+	mnt := side.policy.Mnt(name)
+	entry := filepath.Join(mnt, "data")
+	file := map[string]any{"name": name, "services": map[string]any{"web": map[string]any{"volumes": []any{
+		map[string]any{"type": "bind", "source": entry, "target": "/data"},
+	}}}}
+	same := func(p string) (string, error) { return p, nil }
+	temps := func() []string {
+		m, _ := filepath.Glob(filepath.Join(mnt, entryTempPrefix+"*"))
+		return m
+	}
+	if err := side.bindEntries(file, name, same); err == nil || !strings.Contains(err.Error(), "setfacl: refused") || !strings.Contains(err.Error(), "mnt/data") ||
+		strings.Contains(err.Error(), entryTempPrefix) || fileExists(entry) || len(temps()) != 0 {
+		t.Fatalf("a setfacl that failed: %v, the entry there %v, left %v", err, fileExists(entry), temps())
+	}
+	// A name a door gone left, beside: the next make removes it.
+	gone := filepath.Join(mnt, entryTempPrefix+"2147483646-x")
+	if err := os.Mkdir(gone, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := side.bindEntries(file, name, same); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Stat(entry); err != nil || !fi.IsDir() || fileExists(gone) || len(temps()) != 0 {
+		t.Fatalf("the next start: the entry %v %v, left %v", fi, err, temps())
+	}
+	if log := readString(acl); !strings.Contains(log, "-d -m u:devopsy-shop:rwX "+filepath.Join(mnt, entryTempPrefix)) {
+		t.Errorf("the ACL set before the entry's name: %q", log)
+	}
+	// Found, its mode its owner's: left as it is.
+	if err := os.Chmod(entry, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	before := readString(acl)
+	if err := side.makeEntry(entry, false); err != nil || readString(acl) != before {
+		t.Errorf("an entry found: %v, setfacl ran %q", err, strings.TrimPrefix(readString(acl), before))
+	}
+	if fi, _ := os.Stat(entry); fi.Mode().Perm() != 0o700 {
+		t.Errorf("an entry found has mode %v", fi.Mode().Perm())
+	}
+	// A file entry, linked into place.
+	conf := filepath.Join(mnt, "app.ini")
+	if err := side.makeEntry(conf, true); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(conf); err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm() != 0o664 || len(temps()) != 0 {
+		t.Errorf("a file entry: %v %v, left %v", fi, err, temps())
+	}
+	if err := side.makeEntry(conf, true); err != nil {
+		t.Errorf("a file entry found: %v", err)
+	}
+}
+
+// The door with no settings for its caller says why apart (refuseSettings): a user its door
+// does not have is the door having nothing to say (doorNotHere), and a config that does not
+// read is the admin's, said by its code (report.DoorConfigUnread) with nothing of the config,
+// whose path and words are the deploy user's.
+func TestDoorWithNoSettingsSaysWhy(t *testing.T) {
+	t.Parallel()
+	var said bytes.Buffer
+	l := report.New(&said, false, 0)
+	if code := refuseSettings(l, "devopsy-shop", doorAskRefused, fmt.Errorf("%w: no door: in its config", remote.ErrNotADoorUser)); code != doorNotHere || said.String() != "devopsy: error: refused: devopsy-shop is not a project user here\n" {
+		t.Errorf("a user missing: exit %d, said:\n%s", code, said.String())
+	}
+	said.Reset()
+	if code := refuseSettings(l, "devopsy-shop", doorAskRefused, errors.New("/home/devopsy/.config/devopsy/config.yaml: door: labels: devopsy.x overlaps devopsy.")); code != doorAskRefused ||
+		said.String() != "devopsy: error: "+report.DoorConfigUnread.Msg()+"\ndevopsy: | "+report.DoorConfigUnread.ForAdmin()+"\n" {
+		t.Errorf("a config that does not read: exit %d, said:\n%s", code, said.String())
+	}
+}
+
+// A side's builder waits for the builder's lock (a build's use, a claim's repair) at most what is
+// left of a judge's shared bound, and with none their own minute (builderTiming).
+func TestDoorBuilderLockWithinTheJudgesBound(t *testing.T) {
+	t.Parallel()
+	if got := (&doorSide{}).builderTiming().lock; got != builderTimes.lock {
+		t.Errorf("with no shared bound: %s", got)
+	}
+	if got := (&doorSide{bound: newSharedBound(2 * time.Second)}).builderTiming().lock; got > 2*time.Second {
+		t.Errorf("with 2s left of a shared bound: %s", got)
+	}
+}
+
+// An entry whose ACL could not be set is not placed at its name, a directory or a file, and
+// leaves no temporary name (makeEntry, each step checked in turn).
+//
+// Not parallel: it sets PATH.
+func TestDoorEntryWhoseACLFailedIsNotPlaced(t *testing.T) {
+	bin := t.TempDir()
+	write(t, filepath.Join(bin, "setfacl"), "#!/bin/sh\necho 'setfacl: refused' >&2\nexit 1\n", 0o755)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	space := t.TempDir()
+	side := &doorSide{policy: door.Policy{Project: "shop", User: "devopsy-shop", Space: space}}
+	for _, c := range []struct {
+		name string
+		file bool
+	}{{"data", false}, {"app.ini", true}} {
+		entry := filepath.Join(space, c.name)
+		err := side.makeEntry(entry, c.file)
+		left, _ := filepath.Glob(filepath.Join(space, entryTempPrefix+"*"))
+		if err == nil || !strings.Contains(err.Error(), "setfacl: refused") || fileExists(entry) || len(left) != 0 {
+			t.Errorf("%s (file %v) whose setfacl failed: error %v, placed at its name %v, left %v", c.name, c.file, err, fileExists(entry), left)
+		}
+	}
+}
+
+// The entries request makes no entry of a name that is no door.Word (bindEntries), one under
+// the prefix entries are made under (entryTempPrefix) included: no start binds such a name, and
+// the next make would take it for what a door gone left and remove it with what its user wrote.
+//
+// Not parallel: it sets PATH.
+func TestDoorEntriesMakeNoNameUnderTheTemporaryPrefix(t *testing.T) {
+	bin := t.TempDir()
+	write(t, filepath.Join(bin, "setfacl"), "#!/bin/sh\nexit 0\n", 0o755)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	side := &doorSide{policy: door.Policy{Project: "shop", User: "devopsy-shop", Space: t.TempDir()}}
+	name := "shop-prod"
+	mnt := side.policy.Mnt(name)
+	// pid 1 is never a door's: a name the sweep takes for a leftover.
+	planted := filepath.Join(mnt, entryTempPrefix+"1-planted")
+	binds := func(source string) map[string]any {
+		return map[string]any{"name": name, "services": map[string]any{"web": map[string]any{"volumes": []any{
+			map[string]any{"type": "bind", "source": source, "target": "/data"},
+		}}}}
+	}
+	same := func(p string) (string, error) { return p, nil }
+	if err := side.bindEntries(binds(planted), name, same); err != nil {
+		t.Fatal(err)
+	}
+	if fileExists(planted) {
+		t.Fatalf("the entries request made %s, a name under the prefix kept for entries being made", filepath.Base(planted))
 	}
 }

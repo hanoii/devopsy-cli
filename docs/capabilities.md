@@ -108,8 +108,11 @@ Which operation runs which action:
 `prepare` and `finish` run only when their file exists, in addition to
 devopsy's own handling of the labels. `export` and `import` are required
 on any side where a service is `custom`, and devopsy checks for them
-before anything stops. Hooks run in the foreground: anything a hook
-leaves running in the background ends when it returns.
+before anything stops. Hooks run in the foreground. Anything a hook
+leaves running in the background, in its process group, gets `SIGTERM`
+when the hook returns, and `SIGKILL` if it still runs 10 seconds later.
+A hook cut short (Ctrl-C, a session gone) gets `SIGTERM` the same way,
+and what is left of its process group `SIGKILL` 10 seconds after.
 
 ### `prepare parent|child`
 

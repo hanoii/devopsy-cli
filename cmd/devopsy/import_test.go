@@ -265,6 +265,41 @@ func TestImportBeforeFirstWrite(t *testing.T) {
 	}
 }
 
+// An import on a target asks the server's door's judge for what it would start again, before
+// its stdin is read (here a tar it would refuse): a refusal there imports nothing and stops
+// nothing.
+func TestImportJudgedBeforeStdin(t *testing.T) {
+	t.Parallel()
+	if syscall.Access(dockerSocket, 2) == nil {
+		t.Skip("this machine's Docker socket is writable: every user here reaches Docker")
+	}
+	s := newImportSetup(t)
+	write(t, s.log+".shop-prod", "FAKE_DB=mnt+own\n", 0o644)
+	// Behind the door: its docker is devopsy, and sudo the door, whose judge refuses.
+	door := filepath.Join(s.tmp, "door")
+	if err := os.MkdirAll(door, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(binary, filepath.Join(door, "docker")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(door, "sudo"), "#!/bin/sh\nfor a; do\n  [ \"$a\" != judge ] || { echo 'devopsy: error: refused by the judge' >&2; exit 2; }\n  [ \"$a\" != uids ] || { echo '2000000001 1900000001'; exit 0; }\ndone\nexit 0\n", 0o755)
+	prod := filepath.Join(s.base, "current")
+	server := exec.Command(binary, "--import", "db", "--yes")
+	server.Dir = prod
+	server.Env = append(append(append([]string{}, s.syncSetup.env...), s.env...), "PWD="+prod, "COMPOSE_PROJECT_NAME=shop-prod")
+	for i, kv := range server.Env {
+		if p, ok := strings.CutPrefix(kv, "PATH="); ok {
+			server.Env[i] = "PATH=" + door + ":" + p
+		}
+	}
+	server.Stdin = strings.NewReader("not a tar")
+	out, err := server.CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "devopsy: error: refused by the judge\ndevopsy: error: nothing imported\n") || strings.Contains(string(out), "not a complete tar") || len(s.stopped()) > 0 {
+		t.Errorf("refused by the judge (%v), stopped %v:\n%s", err, s.stopped(), out)
+	}
+}
+
 // An import failing whose end's own stop then fails partway (FAIL_STOP: its
 // services stopped all the same, as a stop cut off can be) still records
 // what it stopped: the retry that completes starts what the record holds,

@@ -295,6 +295,39 @@ type Failure struct {
 
 func (e *Failure) Error() string { return e.Msg }
 
+// Said is an error whose words devopsy said already as its own lines (Lines: a door's refusal,
+// through report on its side, a code for the admin among them), Err the error under it when
+// there is one: a caller passes the lines on as they were said (Logger.PassOn, Logger.Fail),
+// never folds them into a line of its own, so a code's first line stays the first.
+type Said struct {
+	Lines string
+	Err   error
+}
+
+func (e *Said) Error() string { return strings.TrimSpace(e.Lines) }
+
+func (e *Said) Unwrap() error { return e.Err }
+
+// OneLine is err's words on one line, for a record or a status line: a Said's first line
+// with no prefix (its code first, when it has one), any other error's text with its spaces
+// joined.
+func OneLine(err error) string {
+	if s, ok := SaidIn(err); ok {
+		first, _, _ := strings.Cut(strings.TrimSpace(s.Lines), "\n")
+		for _, lv := range []Level{ErrorLevel, WarnLevel, InfoLevel} {
+			first = strings.TrimPrefix(first, Head(lv))
+		}
+		return first
+	}
+	return strings.Join(strings.Fields(err.Error()), " ")
+}
+
+// SaidIn is the Said in err's chain, if there is one.
+func SaidIn(err error) (*Said, bool) {
+	var s *Said
+	return s, errors.As(err, &s)
+}
+
 // Errorf is a Failure with a formatted message and details.
 func Errorf(details []string, format string, args ...any) *Failure {
 	return &Failure{Msg: fmt.Sprintf(format, args...), Details: details}

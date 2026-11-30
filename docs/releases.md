@@ -174,6 +174,12 @@ project's to undo.
   entry through a link, the previous release stays down, with a message,
   and what the failed run step started keeps running until a release
   goes live.
+- For a project user, the server's check of the project's labels
+  ([Shared networks, roles and vets](project-users.md#shared-networks-roles-and-vets))
+  judges the previous release before it restarts. When it refuses, the
+  previous release stays down the same way, and the message says to
+  release again once what the check says is fixed, or to try again
+  when the check could not answer then.
 - A first release has nothing to go back to: it takes down what it
   started (`down`, volumes and `mnt` kept), and `--status` says the
   release failed.

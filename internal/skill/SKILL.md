@@ -269,7 +269,14 @@ what `config.yaml` sets.
   `--project-users remove <project>` drops its keys and keeps the rest;
   `--destroy` after it removes everything the user holds, its Unix user
   last, listed and asked by the project's name first (`--yes` asks
-  nothing).
+  nothing). A label of a project user's service passes at a start only
+  under `devopsy.`, under a vet's prefix (`door: vets:`, Traefik's
+  `lib/vet` for `traefik.`), under a prefix `door: labels:` lists, or
+  under `org.opencontainers.` or `org.label-schema.`, or as the key
+  `maintainer`. A label of its image's own passes only under a
+  `door: labels:` prefix, `org.opencontainers.` or `org.label-schema.`,
+  or as `maintainer`. Any other is refused with `W0013`, the admin's to
+  fix.
 - Domains and certificates belong to the server's Traefik:
   `devopsy @<server's traefik> domains <compose project>` reports DNS,
   certificates and what to do next, and prints the `devopsy --probe`

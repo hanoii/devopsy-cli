@@ -757,14 +757,16 @@ func destroyablePath(p, base string) bool {
 	return filepath.IsAbs(p) && filepath.Clean(p) == p && filepath.Base(p) == base && filepath.Dir(p) != "/"
 }
 
-// last removes the entry, then the keys' locks, then the mark: a cut between them leaves the
-// mark alone, which a run again settles (afterEntry). A user under door: users: keeps its mark until its admin drops
-// its line.
+// last removes the project's id and the entry, the live users' list rewritten without them,
+// then the keys' locks, then the mark: a cut between them leaves the mark alone, which a run
+// again settles (afterEntry). A user under door: users: loses its id alone, and keeps its mark
+// until its admin drops its line.
 func (x *userDestroy) last(*destroyMark) error {
-	if x.config {
-		return nil
+	var entry []string
+	if !x.config {
+		entry = []string{x.entry}
 	}
-	if err := os.Remove(x.entry); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := serverDoorUsers().drop(x.project, entry...); err != nil || x.config {
 		return err
 	}
 	if err := dropUserLocks(x.who, x.policy.Space); err != nil {
@@ -820,6 +822,11 @@ func (x *userDestroy) afterEntry() int {
 		report.Fail(errors.New(x.who+"'s destroy did not complete, and its entry or door: users: line is gone: left "+strings.Join(left, "; ")),
 			report.Fix("once what is left is known to be no longer "+x.project+"'s, remove "+x.mark+" by hand"))
 		return 1
+	}
+	// A cut in last's own may have left the live users' list unwritten, and an entry removed by
+	// hand its id.
+	if err := serverDoorUsers().drop(x.project); err != nil {
+		return failErr(err)
 	}
 	if err := dropUserLocks(x.who, x.policy.Space); err != nil {
 		return failErr(err)

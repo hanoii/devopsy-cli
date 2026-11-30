@@ -24,17 +24,22 @@ const waitEvery = 100 * time.Millisecond
 // did not end in <bound>" when the bound ends it.
 // held, for a what that is the thing locked rather than what holds it, names the holder in
 // the first line and makes the last "<what> still held by <held> after <bound>". A zero
-// bound is waitBound, a zero every waitEvery.
+// bound is waitBound, a zero every waitEvery. quiet, for a wait that most often ends soon (a
+// vet's run), is how long it goes on saying nothing, within its bound. done, for what can say
+// it ended (a process waited for), makes the wait try again the moment it is closed, never
+// later by every.
 type boundedWait struct {
-	what, held   string
-	bound, every time.Duration
+	what, held          string
+	bound, every, quiet time.Duration
+	done                <-chan struct{}
 }
 
 // wait goes through try, which says whether what is waited for is done (a lock taken): at
-// once, saying nothing, else
+// once (or within quiet), saying nothing, else
 // trying again every so often, saying so through log, until it gets it or the bound or
 // ctx ends the wait, as an error. An error of try's ends it as it is.
 func (w boundedWait) wait(ctx context.Context, log *report.Logger, try func() (bool, error)) error {
+	clock := log.Timer()
 	if ok, err := try(); err != nil || ok {
 		return err
 	}
@@ -46,27 +51,47 @@ func (w boundedWait) wait(ctx context.Context, log *report.Logger, try func() (b
 	if w.held != "" {
 		start += ", held by " + w.held
 	}
-	timer := log.Start(start + ", up to " + boundWords(bound))
-	deadline := time.Now().Add(bound)
+	now := time.Now()
+	said, deadline := false, now.Add(bound)
+	say := func() {
+		if !said {
+			log.Info(start + ", up to " + boundWords(bound))
+			said = true
+		}
+	}
+	if w.quiet <= 0 {
+		say()
+	}
+	speak := now.Add(w.quiet)
 	tick := time.NewTicker(cmp.Or(w.every, waitEvery))
 	defer tick.Stop()
+	done := w.done
 	for {
 		select {
 		case <-ctx.Done():
 			// Its context's cancel (a signal, the session gone): an interrupt, never the bound.
 			return errInterrupted
 		case <-tick.C:
+		case <-done:
+			// Once: a closed channel is ready for good.
+			done = nil
 		}
 		ok, err := try()
 		if err != nil {
 			return err
 		}
 		if ok {
-			timer.Stop("done waiting for " + w.what)
+			if said {
+				clock.Stop("done waiting for " + w.what)
+			}
 			return nil
 		}
 		if time.Now().After(deadline) {
+			say()
 			return w.ended(bound)
+		}
+		if time.Now().After(speak) {
+			say()
 		}
 	}
 }
@@ -80,23 +105,53 @@ func newSharedBound(total time.Duration) *sharedBound {
 	return &sharedBound{deadline: time.Now().Add(total)}
 }
 
-// wait is w's wait, bounded by what is left, rounded for its line to the second from a second
-// up (half a second past the bound at most, which doorAskWait's minute covers), else to the
-// millisecond, a millisecond at least, since a zero bound is waitBound.
+// wait is w's wait, bounded by what is left of b, or w's own bound when it is less (within).
 func (b *sharedBound) wait(w boundedWait, ctx context.Context, log *report.Logger, try func() (bool, error)) error {
+	w.bound = b.within(cmp.Or(w.bound, waitBound))
+	return w.wait(ctx, log, try)
+}
+
+// within is the bound of a wait or a run whose own is own (0 for none) under b: the lesser of
+// own and what is left of b, rounded for a wait's line to the second from a second up (half a
+// second past the bound at most, which doorAskWait's minute covers), else to the millisecond,
+// a millisecond at least, since a zero bound is a wait's waitBound and a run's none. A nil b
+// leaves own as it is, a request that shares no bound.
+func (b *sharedBound) within(own time.Duration) time.Duration {
+	if b == nil {
+		return own
+	}
 	left := time.Until(b.deadline)
 	if left >= time.Second {
 		left = left.Round(time.Second)
 	} else {
 		left = max(left.Round(time.Millisecond), time.Millisecond)
 	}
-	w.bound = left
-	return w.wait(ctx, log, try)
+	if own > 0 && own < left {
+		return own
+	}
+	return left
 }
 
 // flock takes f's lock (how, syscall.LOCK_EX or LOCK_SH) as w waits, said through log.
 func (w boundedWait) flock(log *report.Logger, f *os.File, how int) error {
 	return w.wait(context.Background(), log, func() (bool, error) { return tryFlock(f, how) })
+}
+
+// takeLock takes path's lock, how (syscall.LOCK_EX or LOCK_SH), through w, said on log: the file
+// made when it is not there, and taken again where the path is now when it was removed while
+// w waited (pathlock.Take).
+func takeLock(path string, how int, w boundedWait, log *report.Logger) (*pathlock.Lock, error) {
+	return pathlock.Take(path, w.what, how, w.waiter(log))
+}
+
+// waiter is w as pathlock's wait (pathlock.Take, uids.Store.Wait), said on log: its what, else
+// the one the lock names.
+func (w boundedWait) waiter(log *report.Logger) func(what string, try func() (bool, error)) error {
+	return func(what string, try func() (bool, error)) error {
+		w := w
+		w.what = cmp.Or(w.what, what)
+		return w.wait(context.Background(), log, try)
+	}
 }
 
 // tryFlock takes f's lock (how, syscall.LOCK_EX or LOCK_SH) if it is free now: false, with no

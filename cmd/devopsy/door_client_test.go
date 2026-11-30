@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -20,6 +21,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/remote"
+	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
 // Every ask of the door is bounded, its wait for the answer ended at its within (doorAnswered,
@@ -58,6 +60,53 @@ func TestDoorAsksAreBounded(t *testing.T) {
 	}
 	if starts != 2 {
 		t.Errorf("the door started in %d places, want doorAnswered and doorHandOver", starts)
+	}
+}
+
+// An ask's door runs in the caller's process group (doorAnswered), so what ends the caller's
+// group (a Ctrl-C at its terminal, a session's watcher ending a cut release) reaches sudo and
+// the door, and a release cut while its judge waits on a vet leaves no door running on it
+// (--check-start, TestDoorCutReleaseEndsItsVet end to end).
+func TestDoorAskPassesTheCallersEndOn(t *testing.T) {
+	t.Parallel()
+	if syscall.Access(dockerSocket, 2) == nil {
+		t.Skip("this machine's Docker socket is writable: every user here reaches Docker")
+	}
+	dir := t.TempDir()
+	project := filepath.Join(dir, "project")
+	write(t, filepath.Join(project, ".devopsy", "compose.yaml"), "services: {}\n", 0o644)
+	bin, real := filepath.Join(dir, "bin"), filepath.Join(dir, "real")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(binary, filepath.Join(bin, "docker")); err != nil {
+		t.Fatal(err)
+	}
+	started, ended := filepath.Join(dir, "started"), filepath.Join(dir, "ended")
+	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\ntrap 'echo $$ >"+ended+"; exit 143' TERM\ntouch "+started+"\nsleep 60 &\nwait\n", 0o755)
+	write(t, filepath.Join(real, "docker"), "#!/bin/sh\necho '{\"name\":\"project\",\"services\":{}}'\n", 0o755)
+	c := exec.Command(binary, "--check-start")
+	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	c.Dir = project
+	c.Env = []string{"PATH=" + bin + ":" + real + ":/usr/bin:/bin", "HOME=" + dir, "DEVOPSY_HOME=" + t.TempDir()}
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Process.Kill() })
+	waitFile(t, started, "the door", startWait, func() string { return "" })
+	// As the watcher ends a cut release's script: its group.
+	if err := syscall.Kill(-c.Process.Pid, syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	err := c.Wait()
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) || ee.Sys().(syscall.WaitStatus).Signal() != syscall.SIGTERM {
+		t.Errorf("the caller did not end by its SIGTERM: %v", err)
+	}
+	for start := time.Now(); !fileExists(ended); time.Sleep(50 * time.Millisecond) {
+		if time.Since(start) > 5*time.Second {
+			t.Fatal("the door never got its group's SIGTERM")
+		}
 	}
 }
 
@@ -372,5 +421,153 @@ func TestDoorVerbsArityIsCompose(t *testing.T) {
 				t.Errorf("%s %s: the door's arity %d, compose's table takes a value: %v", verb, flag, arity, got)
 			}
 		}
+	}
+}
+
+// A project user's release shows its project id as DEVOPSY_PROJECT_ID in --env, over a value
+// of its own, from the door's answer to "uids" (the id's file is the deploy user's), the one call
+// a load makes, and none while the door has none for it; an answer of another form fails the
+// load.
+func TestProjectUsersEnvHasItsProjectID(t *testing.T) {
+	t.Parallel()
+	if syscall.Access(dockerSocket, 2) == nil {
+		t.Skip("this user reaches Docker's socket: its docker is no door")
+	}
+	root := t.TempDir()
+	rel := filepath.Join(root, "shop", "prod", "releases", "1")
+	write(t, filepath.Join(rel, remote.CodeDir, ".devopsy", "compose.yaml"), "services:\n  web:\n    image: busybox:1.37\n", 0o644)
+	write(t, filepath.Join(rel, remote.CodeDir, ".devopsy", ".env"), "DEVOPSY_PROJECT_ID=0000000000000000\n", 0o644)
+	write(t, filepath.Join(rel, remote.TargetEnvFile), "COMPOSE_PROJECT_NAME='shop-prod'\nDEVOPSY_PROJECT='shop'\nDEVOPSY_ENVIRONMENT='prod'\n", 0o644)
+	bin, asked, answer := t.TempDir(), filepath.Join(t.TempDir(), "asked"), filepath.Join(t.TempDir(), "answer")
+	if err := os.Symlink(binary, filepath.Join(bin, "docker")); err != nil {
+		t.Fatal(err)
+	}
+	// The door, behind sudo: the uids and the id as the test sets them.
+	write(t, filepath.Join(bin, "sudo"), `#!/bin/sh
+while [ "$1" != `+doorFlag+` ]; do shift; done
+shift
+echo "$*" >>`+asked+`
+case $1 in
+  uids) cat `+answer+` ;;
+  *) exit 2 ;;
+esac
+`, 0o755)
+	env := func() (string, int) {
+		t.Helper()
+		_ = os.Remove(asked)
+		c := exec.Command(binary, "--env")
+		c.Dir = filepath.Join(rel, remote.CodeDir)
+		c.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "HOME=" + t.TempDir(), "DEVOPSY_HOME=" + t.TempDir()}
+		out, err := c.CombinedOutput()
+		code := 0
+		if ee, ok := err.(*exec.ExitError); ok {
+			code = ee.ExitCode()
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		return string(out), code
+	}
+	write(t, answer, "10001 10002 0123456789abcdef\n", 0o644)
+	if out, code := env(); code != 0 || !strings.Contains(out, "DEVOPSY_PROJECT_ID='0123456789abcdef'\n") || !strings.HasPrefix(readString(asked), "uids ") || strings.Count(readString(asked), "\n") != 1 {
+		t.Errorf("with an id (%d), the door asked %q:\n%s", code, readString(asked), out)
+	}
+	write(t, answer, "10001 10002\n", 0o644)
+	if out, code := env(); code != 0 || strings.Contains(out, "DEVOPSY_PROJECT_ID='0123") {
+		t.Errorf("with none (%d):\n%s", code, out)
+	}
+	write(t, answer, "10001 10002 notanid\n", 0o644)
+	if out, code := env(); code == 0 || !strings.Contains(out, "no project id") {
+		t.Errorf("with another answer (%d):\n%s", code, out)
+	}
+}
+
+// --check-start renders the project's up as `devopsy -- up` would, every profile's services in
+// it and the env capability's variables in its environment, and asks the door's judge on that file, in the project's directory, images after it when
+// asked, passing the door's lines on: its exit is 0 when the judge allows, CheckStartAgain for
+// a refusal of the moment, 1 for any other refusal, said by the door alone, and 1 with one error
+// of its own for a sudo that failed. The render is gone after. A user with Docker of its own,
+// behind no door, gets 0 with nothing said and nothing asked.
+func TestCheckStartAsksTheDoorsJudge(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	project := filepath.Join(dir, "project")
+	write(t, filepath.Join(project, ".devopsy", "compose.yaml"), "services: {}\n", 0o644)
+	write(t, filepath.Join(project, ".devopsy", "capabilities", "env", "compute"), "#!/bin/sh\necho SITE_RULE=computed\n", 0o755)
+	asked := filepath.Join(dir, "asked")
+	if out, code := runDevopsy(t, project, nil, "--check-start", "x"); code != cli.UsageCode || !strings.Contains(out, "--check-start takes no x") {
+		t.Errorf("a word it takes not (%d):\n%s", code, out)
+	}
+	if out, code := runDevopsy(t, project, nil, "--check-start"); code != 0 || out != "" || fileExists(asked) {
+		t.Errorf("a user with Docker of its own: exit %d, asked %v, said:\n%s", code, fileExists(asked), out)
+	}
+	if syscall.Access(dockerSocket, 2) == nil {
+		t.Skip("this machine's Docker socket is writable: every user here reaches Docker")
+	}
+	// Behind the door: its docker is devopsy, and sudo the door, which keeps what it was asked
+	// and the file it was handed, and exits as told.
+	bin, real := filepath.Join(dir, "bin"), filepath.Join(dir, "real")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(binary, filepath.Join(bin, "docker")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\nprintf '%s\\n' \"$@\" >"+asked+"\nwhile [ \"$1\" != judge ]; do shift; done\ncp \"$3\" "+dir+"/rendered\necho 'devopsy: error: the door says no' >&2\nexit $(cat "+dir+"/exit)\n", 0o755)
+	write(t, filepath.Join(real, "docker"), "#!/bin/sh\necho \"$*\" >"+dir+"/render\necho \"${SITE_RULE:-}\" >"+dir+"/site\necho '{\"name\":\"project\",\"services\":{}}'\n", 0o755)
+	env := []string{"PATH=" + bin + ":" + real + ":/usr/bin:/bin"}
+	for _, c := range []struct {
+		args       []string
+		door, code int
+		said       string
+	}{
+		{nil, 0, 0, "devopsy: error: the door says no\n"},
+		{[]string{"images"}, 0, 0, "devopsy: error: the door says no\n"},
+		{nil, doorForNow, remote.CheckStartAgain, "devopsy: error: the door says no\n"},
+		{nil, 2, 1, "devopsy: error: the door says no\n"},
+		{nil, 1, 1, "devopsy: error: the door says no\ndevopsy: error: this server's check of what would start did not run: exit status 1\n"},
+	} {
+		write(t, filepath.Join(dir, "exit"), strconv.Itoa(c.door)+"\n", 0o644)
+		out, code := runDevopsy(t, project, env, append([]string{"--check-start"}, c.args...)...)
+		words := strings.Split(strings.TrimSuffix(readString(asked), "\n"), "\n")
+		i := slices.Index(words, "--door")
+		// --door judge <config> <file> <profiles> <dir> [images]
+		if code != c.code || out != c.said || i < 0 || len(words) != i+6+len(c.args) || words[i+1] != "judge" || words[i+4] != "" ||
+			!strings.HasSuffix(words[i+5], "project") || !slices.Equal(words[i+6:], c.args) {
+			t.Errorf("%v, the door exiting %d: exit %d, asked %q, said:\n%s", c.args, c.door, code, readString(asked), out)
+			continue
+		}
+		if readString(filepath.Join(dir, "rendered")) != "{\"name\":\"project\",\"services\":{}}\n" || !strings.Contains(readString(filepath.Join(dir, "render")), "--profile * config --format json") {
+			t.Errorf("%v: the door was handed %q, rendered by %q", c.args, readString(filepath.Join(dir, "rendered")), readString(filepath.Join(dir, "render")))
+		}
+		// A start's labels come from what the env capability computes (a site's host rule).
+		if got := readString(filepath.Join(dir, "site")); got != "computed\n" {
+			t.Errorf("%v: rendered without the env capability's variables: %q", c.args, got)
+		}
+		if fileExists(words[i+3]) {
+			t.Errorf("%v: the render %s stays", c.args, words[i+3])
+		}
+	}
+}
+
+// A clone's directory the door refused (cloneDirReady) is that refusal, its lines as the door
+// said them, never a plain directory made in its place: one that answers nothing (no door here)
+// still is.
+//
+// Not parallel: it sets PATH.
+func TestCloneDirReadyPassesTheDoorsRefusalOn(t *testing.T) {
+	if syscall.Access(dockerSocket, 2) == nil {
+		t.Skip("this machine's Docker socket is writable: every user here reaches Docker")
+	}
+	bin, dir := t.TempDir(), t.TempDir()
+	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\nprintf 'devopsy: error: W0014: the server'\"'\"'s settings for project users do not read\\n' >&2\nexit 2\n", 0o755)
+	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	into := filepath.Join(dir, "clone")
+	err := cloneDirReady(into)
+	if said, ok := report.SaidIn(err); !ok || !strings.HasPrefix(said.Lines, "devopsy: error: W0014: ") || fileExists(into) {
+		t.Errorf("a door that refused: %v, the directory made %v", err, fileExists(into))
+	}
+	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\nexit 1\n", 0o755)
+	if err := cloneDirReady(into); err != nil || !fileExists(into) {
+		t.Errorf("no door to answer: %v, the directory made %v", err, fileExists(into))
 	}
 }

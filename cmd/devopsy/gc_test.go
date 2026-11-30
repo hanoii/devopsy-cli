@@ -13,6 +13,7 @@ import (
 
 	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/images"
+	"github.com/hanoii/devopsy-cli/internal/pathlock"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 )
 
@@ -100,10 +101,11 @@ func TestGCPlanEntries(t *testing.T) {
 		Left:      []gcLeft{{Retried: images.Retried{Ref: "shop-web:old", Release: "20261020120000", Name: "shop-prod"}, Last: true, Size: 100e6}, {Retried: images.Retried{Ref: "app:2", Release: "1", Name: "shop-stage"}}},
 		Util:      []gcTag{{Ref: "devopsy.internal/util:4", ID: "u4", Last: true, Size: 25e6}, {Ref: "devopsy.internal/util:3", ID: "u5"}},
 		Dangling:  gcDangling{Images: []gcImage{{"d1", 150e6}, {"d2", 150e6}, {"d3", 150e6}, {"d4", 150e6}}},
+		Starts:    []gcStarts{{Project: "shop", Files: 3}, {Project: "blog", Gone: true}},
 		Unread:    []string{"the environments of /home/devopsy/blog: permission denied"},
 	}
-	if p.count() != 12 {
-		t.Errorf("count %d, want 12", p.count())
+	if p.count() != 14 {
+		t.Errorf("count %d, want 14", p.count())
 	}
 	var lines []string
 	for _, e := range p.entries() {
@@ -121,6 +123,8 @@ func TestGCPlanEntries(t *testing.T) {
 		"images: devopsy.internal/util:4, an old util image, 25.0 MB",
 		"images: devopsy.internal/util:3, an old util image, a name only (the image has others)",
 		"images: 4 dangling images no container uses, 600.0 MB",
+		"door: shop: 3 lock files of its starts that ended",
+		"door: blog: the record of its starts, no project user's any more",
 		"not read: the environments of /home/devopsy/blog: permission denied: nothing of it removed",
 		"total: up to 2.2 GB",
 	}
@@ -595,5 +599,55 @@ esac
 	waitStoppersGone(t, space, "shop")
 	if _, err := os.Stat(running); err == nil {
 		t.Error("a --gc cut mid-boot left the builder running with no stopper")
+	}
+}
+
+// --gc lists a project's lock files below its counter, and its removal sweeps those no start
+// holds, keeping one a start holds and the counter's own. It lists the whole record of a
+// project no project user that exists is of (an entry or a door: users: line, a bump racing a
+// destroy's last step making it again), and removes it when that is still so then, decided
+// from the project users, never from the live users' list, which leaves out a user with no id:
+// a user made before ids keeps its record, a start's lock file in it held.
+func TestGCSweepsEndedStarts(t *testing.T) {
+	t.Parallel()
+	doorDir := filepath.Join(t.TempDir(), "door")
+	users := map[string]remote.DoorUser{"devopsy-shop": {Project: "shop"}, "devopsy-old": {Project: "old"}}
+	g := &gcScope{gens: generations{doorDir: doorDir, read: func() (*remote.Door, error) { return &remote.Door{Users: users}, nil }}}
+	write(t, door.LiveUsersOf(doorDir), "devopsy-shop shop 00000000000000aa\n", 0o600)
+	for _, project := range []string{"blog", "news", "old"} {
+		write(t, door.GenerationCounterOf(doorDir, project), "2\n", 0o600)
+		write(t, door.GenerationLockOf(doorDir, project, 1), "", 0o600)
+	}
+	write(t, door.GenerationCounterOf(doorDir, "shop"), "3\n", 0o600)
+	for _, n := range []uint64{0, 1, 2, 3} {
+		write(t, door.GenerationLockOf(doorDir, "shop", n), "", 0o600)
+	}
+	for _, held := range []string{door.GenerationLockOf(doorDir, "shop", 1), door.GenerationLockOf(doorDir, "old", 2)} {
+		l, err := pathlock.Take(held, "", syscall.LOCK_SH, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer l.Close()
+	}
+	if drained, err := g.gens.drained(); err != nil || drained["shop"] != 3 {
+		t.Errorf("listed %v (%v), want shop's 3 below its counter", drained, err)
+	}
+	if gone, err := g.gens.gone(); err != nil || !slices.Equal(gone, []string{"blog", "news"}) {
+		t.Errorf("listed %v gone (%v), want blog and news", gone, err)
+	}
+	// news is a project user's again by the removal: kept, as old, listed gone by a listing
+	// that read the live users' list.
+	users["devopsy-news"] = remote.DoorUser{Project: "news"}
+	if code := g.remove(gcPlan{Starts: []gcStarts{{Project: "shop", Files: 3}, {Project: "blog", Gone: true}, {Project: "news", Gone: true}, {Project: "old", Gone: true}}}); code != 0 {
+		t.Errorf("the removal: exit %d", code)
+	}
+	if fileExists(door.GenerationsOf(doorDir, "blog")) || !fileExists(door.GenerationCounterOf(doorDir, "news")) || !fileExists(door.GenerationLockOf(doorDir, "old", 2)) {
+		t.Errorf("blog's record there: %v, news' gone: %v, old's held lock file gone: %v", fileExists(door.GenerationsOf(doorDir, "blog")),
+			!fileExists(door.GenerationCounterOf(doorDir, "news")), !fileExists(door.GenerationLockOf(doorDir, "old", 2)))
+	}
+	for n, want := range map[uint64]bool{0: false, 1: true, 2: false, 3: true} {
+		if fileExists(door.GenerationLockOf(doorDir, "shop", n)) != want {
+			t.Errorf("lock file %d there: %v, want %v", n, !want, want)
+		}
 	}
 }

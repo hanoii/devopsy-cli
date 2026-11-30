@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/cli"
@@ -21,8 +20,8 @@ import (
 )
 
 // writersWait is how long endWriters waits for the imports it signalled
-// before killing them: runDataHook's own WaitDelay, and some.
-var writersWait = 15 * time.Second
+// before killing them: an import's devopsy's grace (importGrace).
+var writersWait = importGrace
 
 // endWriters ends whatever the sync's record (remote.SyncTakenFile, in
 // the child's directory base) names that may still write into the
@@ -71,12 +70,15 @@ func endWriters(cwd, base string, services []cli.SyncService) error {
 		stopping = cli.StoppedNames(cli.WithDependents(services, imported, "imported"))
 	}
 	var errs []error
+	imports := importsEnding(base)
+	var signalled []int
 	for _, pid := range pids {
 		if isSyncImport(pid, base) {
 			report.Info(fmt.Sprintf("ending the import that may still write (pid %d)", pid))
-			_ = syscall.Kill(pid, syscall.SIGTERM)
+			signalled = append(signalled, pid)
 		}
 	}
+	imports.term(signalled)
 	if len(first) == 2 {
 		if err := removeLeft(composeName(cwd), remote.SyncTask(first[1])); err != nil {
 			errs = append(errs, err)
@@ -124,7 +126,8 @@ func endWriters(cwd, base string, services []cli.SyncService) error {
 			}
 		}
 	}
-	waitImports(pids, base)
+	// Waited for from here: the stops above may take their time.
+	imports.rest(pids)
 	if len(errs) > 0 {
 		return fmt.Errorf("ending the sync's writers: %w", errors.Join(errs...))
 	}
@@ -184,24 +187,12 @@ func isSyncImport(pid int, base string) bool {
 	return dir == base || strings.HasPrefix(dir, base+string(filepath.Separator))
 }
 
-// waitImports waits for the imports into base to exit, and kills those
-// still running after writersWait.
-func waitImports(pids []int, base string) {
-	deadline := time.Now().Add(writersWait)
-	for {
-		alive := slices.DeleteFunc(slices.Clone(pids), func(pid int) bool { return !isSyncImport(pid, base) })
-		if len(alive) == 0 {
-			return
-		}
-		if time.Now().After(deadline) {
-			for _, pid := range alive {
-				report.Warn(fmt.Sprintf("the import (pid %d) did not end: killing it", pid))
-				_ = syscall.Kill(pid, syscall.SIGKILL)
-			}
-			return
-		}
-		time.Sleep(250 * time.Millisecond)
-	}
+// importsEnding is how endWriters ends the sync imports into base (isSyncImport), each a
+// process, killed after writersWait.
+func importsEnding(base string) ending {
+	return ending{grace: writersWait, alive: func(pid int) bool { return isSyncImport(pid, base) }, killed: func(pid int) {
+		report.Warn(fmt.Sprintf("the import (pid %d) did not end: killing it", pid))
+	}}
 }
 
 // container is one of devopsy's own containers (its util image's): its
@@ -402,25 +393,14 @@ func endLeftoverImport(cwd, base string, services []cli.SyncService, name string
 	for _, pgid := range rec.writers {
 		if isDataImport(pgid, compose) {
 			report.Info(fmt.Sprintf("ending the import of %s a devopsy killed outright left (process group %d)", name, pgid))
-			_ = syscall.Kill(-pgid, syscall.SIGTERM)
 			alive = append(alive, pgid)
 		}
 	}
-	deadline := time.Now().Add(writersWait)
-	for len(alive) > 0 {
-		alive = slices.DeleteFunc(alive, func(p int) bool { return !isDataImport(p, compose) })
-		if len(alive) == 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			for _, p := range alive {
-				report.Warn(fmt.Sprintf("the import (process group %d) did not end: killing it", p))
-				_ = syscall.Kill(-p, syscall.SIGKILL)
-			}
-			break
-		}
-		time.Sleep(250 * time.Millisecond)
-	}
+	leftover := ending{group: true, grace: writersWait, alive: func(p int) bool { return isDataImport(p, compose) }, killed: func(p int) {
+		report.Warn(fmt.Sprintf("the import (process group %d) did not end: killing it", p))
+	}}
+	leftover.term(alive)
+	leftover.rest(alive)
 	if len(rec.writers) > 0 {
 		if err := recordWriter(cwd, 0, false, false); err != nil {
 			return err

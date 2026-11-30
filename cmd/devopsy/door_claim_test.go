@@ -1019,3 +1019,39 @@ func TestDoorClaimHoldGoesWithTheBookmark(t *testing.T) {
 		t.Errorf("the pruning takes other than its own claim's hold:\n%s", calls)
 	}
 }
+
+// A judge's wait for its project's record of claimed images (recordLock, through whileAUser,
+// which a judge's claims take) ends at what is left of the judge's shared bound, as its other
+// waits do, so the door's side never waits on past its caller's doorAskWait.
+func TestDoorRecordLockWithinTheJudgesBound(t *testing.T) {
+	t.Parallel()
+	side := &doorSide{
+		policy: door.Policy{Project: "shop", User: "devopsy-shop", Space: t.TempDir()},
+		log:    report.New(io.Discard, false, 0),
+		bound:  newSharedBound(time.Second),
+	}
+	lockFile := side.policy.ImagesFile() + ".lock"
+	if err := os.MkdirAll(filepath.Dir(lockFile), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	held, err := os.OpenFile(lockFile, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	if err := syscall.Flock(int(held.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- side.lockedRecord(func(l []claimed) ([]claimed, error) { return l, nil }) }()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Error("the record's lock taken while held")
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("a judge's wait for the record's lock went on 5s past its shared bound of 1s")
+		_ = syscall.Flock(int(held.Fd()), syscall.LOCK_UN)
+		<-done
+	}
+}

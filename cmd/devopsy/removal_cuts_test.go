@@ -26,6 +26,7 @@ type removalCut struct {
 	t                                                                   *testing.T
 	home, space, bin, ended                                             string
 	entry, keys, syncKeys, logins, record, ending, removing, destroying string
+	id                                                                  string
 }
 
 const (
@@ -46,7 +47,7 @@ func newRemovalCut(t *testing.T) *removalCut {
 }
 
 // newRemovalCutIn is newRemovalCut with its config in home (DEVOPSY_HOME), unset: for a test
-// that runs devopsy's binary on it.
+// that runs devopsy's binary on it. Its user has its project id, in the live users' list.
 func newRemovalCutIn(t *testing.T, home string) *removalCut {
 	t.Helper()
 	c := &removalCut{t: t, home: home, space: t.TempDir(), bin: t.TempDir()}
@@ -60,6 +61,11 @@ func newRemovalCutIn(t *testing.T, home string) *removalCut {
 	c.ending, c.removing, c.destroying = c.keys+".ending", c.keys+".removing", c.keys+".destroying"
 	write(t, filepath.Join(home, remote.ConfigFile), "door:\n  space: "+c.space+"\n", 0o600)
 	write(t, c.entry, "project: shop\n", 0o600)
+	c.id = door.ProjectIDFileOf(doorDir, "shop")
+	write(t, c.id, "00000000000000aa\n", 0o600)
+	write(t, door.LiveUsersOf(doorDir), who+" shop 00000000000000aa\n", 0o600)
+	write(t, door.GenerationCounterOf(doorDir, "shop"), "2\n", 0o600)
+	write(t, door.GenerationLockOf(doorDir, "shop", 2), "", 0o600)
 	write(t, c.keys, cutRemoved+cutKept, 0o600)
 	write(t, c.syncKeys, `restrict,command="true" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEuaxIKUCdcH/5b0njntAmDSby4e2SdCbfB+x/kDNl8g devopsy-sync-1`+"\n", 0o600)
 	write(t, c.logins, "{}\n", 0o600)
@@ -129,12 +135,19 @@ func (c *removalCut) fakeEnd(who string) error {
 	return err
 }
 
-// removedLeft is what a removed user still has that it must not, and its entry if it lost it,
-// which a removal keeps: nil once its removal is done.
+// removedLeft is what a removed user still has that it must not, and its entry, its id and its
+// line in the live users' list if it lost them, which a removal keeps: nil once its removal is
+// done.
 func (c *removalCut) removedLeft() []string {
 	var left []string
 	if !fileExists(c.entry) {
 		left = append(left, "no entry, which holds its names")
+	}
+	if !fileExists(c.id) || !strings.Contains(readString(door.LiveUsersOf(filepath.Dir(filepath.Dir(c.id)))), "devopsy-shop shop 00000000000000aa\n") {
+		left = append(left, "no id in the live users' list, while its containers may still be there")
+	}
+	if readString(door.GenerationCounterOf(filepath.Dir(filepath.Dir(c.id)), "shop")) != "2\n" {
+		left = append(left, "no record of its starts, while its containers may still be there")
 	}
 	for name, f := range map[string]string{"its sync keys": c.syncKeys, "its logins": c.logins, "its record": c.record,
 		"its record's lock": c.record + ".lock", "its end's mark": c.ending, "its removal's mark": c.removing} {
@@ -367,7 +380,13 @@ func (c *removalCut) destroy(s *destroyServer, stopAfter int) int {
 // destroy is done.
 func (c *removalCut) destroyedLeft(s *destroyServer) []string {
 	var left []string
-	for name, f := range map[string]string{"its entry": c.entry, "its sync keys": c.syncKeys, "its logins": c.logins, "its record": c.record,
+	if strings.Contains(readString(door.LiveUsersOf(filepath.Dir(filepath.Dir(c.id)))), "devopsy-shop") {
+		left = append(left, "its line in the live users' list")
+	}
+	if fileExists(door.GenerationsOf(filepath.Dir(filepath.Dir(c.id)), "shop")) {
+		left = append(left, "the record of its starts")
+	}
+	for name, f := range map[string]string{"its entry": c.entry, "its id": c.id, "its sync keys": c.syncKeys, "its logins": c.logins, "its record": c.record,
 		"its end's mark": c.ending, "its removal's mark": c.removing, "its destroy's mark": c.destroying,
 		"its keys' lock": filepath.Join(filepath.Dir(c.keys), ".devopsy-shop.lock"), "its sync keys' lock": filepath.Join(filepath.Dir(c.syncKeys), ".devopsy-shop.lock"),
 		"its tree": s.tree, "its home": s.home, "its Unix user": filepath.Join(s.state, "users", "devopsy-shop"),

@@ -100,10 +100,11 @@ func TestDoorLogKeepsACallersWordsOnOneLine(t *testing.T) {
 	}
 }
 
-// A door's vet refuses by anything but 0, a missing program included; it reads what compose
+// A door's vet refuses by anything but 0, a missing program included (TestDoorVetVerdicts has
+// how each is said); it reads what compose
 // would run, its build block gone and its images pinned, with the project in
-// DEVOPSY_DOOR_PROJECT, and says in the log. Case does not
-// get a label past it.
+// DEVOPSY_DOOR_PROJECT, its id in DEVOPSY_DOOR_PROJECT_ID and the live users' list in
+// DEVOPSY_DOOR_USERS, and says in the log. Case does not get a label past it.
 //
 // Not parallel: it sets doorLog and doorWho, and PATH (doorFakes).
 func TestDoorVetSeesWhatComposeRuns(t *testing.T) {
@@ -125,7 +126,7 @@ func TestDoorVetSeesWhatComposeRuns(t *testing.T) {
 	b1 := fakeManifest(t, dir, plainManifest("busybox"), "busybox:1.37")
 	write(t, filepath.Join(dir, "store"), "devopsy.internal/shop-prod/web|sha256:b1||devopsy.internal/shop-prod/web|{}\n", 0o644)
 	vet := filepath.Join(dir, "vet")
-	if err := testfile.Write(vet, []byte("#!/bin/sh\ncat >"+seen+"\necho \"$DEVOPSY_DOOR_PROJECT\" >"+seen+".project\necho no >&2\nexit 2\n"), 0o755); err != nil {
+	if err := testfile.Write(vet, []byte("#!/bin/sh\ncat >"+seen+"\necho \"$DEVOPSY_DOOR_PROJECT $DEVOPSY_DOOR_PROJECT_ID $DEVOPSY_DOOR_USERS\" >"+seen+".project\necho no >&2\nexit 2\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	file := func(label string) map[string]any {
@@ -140,7 +141,8 @@ func TestDoorVetSeesWhatComposeRuns(t *testing.T) {
 	}
 	side := func(command string) *doorSide {
 		return &doorSide{policy: door.Policy{Project: "shop", User: "devopsy-shop", Space: filepath.Join(dir, "space"), Tree: tree}, claims: testShopClaims,
-			vets: []remote.DoorVet{{Prefix: "vetted.", Command: command}}, real: docker, imagesRoot: dir}
+			vets: []remote.DoorVet{{Prefix: "vetted.", Command: command}}, real: docker, imagesRoot: dir,
+			projectID: "0123456789abcdef", liveUsers: filepath.Join(dir, "live-users")}
 	}
 	for _, label := range []string{"vetted.x", "VETTED.X", "Vetted.Host"} {
 		if err := os.Remove(seen); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -159,12 +161,12 @@ func TestDoorVetSeesWhatComposeRuns(t *testing.T) {
 		if strings.Contains(string(got), "/etc") || strings.Contains(string(got), `"build"`) || !strings.Contains(string(got), `"web":{"image":"sha256:b1"`) || !strings.Contains(string(got), `"busybox:1.37@`+b1+`"`) || strings.Count(string(got), `"pull_policy":"never"`) != 2 {
 			t.Errorf("%s: the vet read what compose will not run: %s", label, got)
 		}
-		// Whose file it is, for a vet that judges by project.
-		if got := strings.TrimSpace(readString(seen + ".project")); got != "shop" {
-			t.Errorf("%s: the vet was told the project is %q", label, got)
+		// Whose file it is, for a vet that judges by project, and who else is live.
+		if got := strings.TrimSpace(readString(seen + ".project")); got != "shop 0123456789abcdef "+filepath.Join(dir, "live-users") {
+			t.Errorf("%s: the vet was told the project, its id and the live users are %q", label, got)
 		}
 	}
-	if got, _ := os.ReadFile(log); !strings.Contains(string(got), "refused by the vet: no") {
+	if got, _ := os.ReadFile(log); !strings.Contains(string(got), "refused: the vet "+vet+" exited 2: no") {
 		t.Errorf("not logged: %s", got)
 	}
 	if code := side(filepath.Join(dir, "missing")).compose("", file("vetted.x"), "", filepath.Join(tree, "prod"), []string{"up", "-d"}); code != 2 {
@@ -190,7 +192,7 @@ func TestDoorTakesTheFileOnce(t *testing.T) {
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	file, err := takeFile("devopsy-shop", path)
+	file, err := takeFile("devopsy-shop", path, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,11 +210,11 @@ func TestDoorTakesTheFileOnce(t *testing.T) {
 		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := takeFile("devopsy-shop", path); err == nil {
+		if _, err := takeFile("devopsy-shop", path, nil); err == nil {
 			t.Errorf("%s is taken", name)
 		}
 	}
-	if _, err := takeFile("devopsy-shop", filepath.Join(dir, "gone")); err == nil {
+	if _, err := takeFile("devopsy-shop", filepath.Join(dir, "gone"), nil); err == nil {
 		t.Error("no file is taken")
 	}
 }
@@ -629,6 +631,13 @@ func TestDoorSpaceIsClosedToOthers(t *testing.T) {
 		t.Errorf("a work directory: %v (%v)", fi.Mode(), err)
 	}
 	got := strings.Split(strings.TrimSpace(readString(acl)), "\n")
+	// An entry's ACL is set under the name it is made under, before its own (makeEntry).
+	entryACL := "-m u:devopsy-shop:rwX -d -m u:devopsy-shop:rwX " + mnt + "/"
+	for i, l := range got {
+		if strings.HasPrefix(l, entryACL+entryTempPrefix) {
+			got[i] = entryACL + "data"
+		}
+	}
 	want := []string{
 		"-m u:devopsy-shop:rX " + mnt,
 		"-m u:devopsy-shop:rX " + side.policy.Mnt("shop-eu-prod"),

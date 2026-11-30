@@ -192,9 +192,9 @@ func firewallAnswer(h setupHost, docker string, allow, door bool) string {
 	return firewallWrong
 }
 
-// doorFirewallWait bounds a project user's wait for the door's answer: sudo, the door's checks
-// and its read.
-const doorFirewallWait = firewallReadWait + 5*time.Second
+// doorFirewallWait bounds a project user's wait for the door's answer: sudo, the door's checks,
+// its start's rewrite of the live users' list and its read.
+const doorFirewallWait = firewallReadWait + liveUsersWait + 5*time.Second
 
 // warnDoorFirewall is a project user's release's word on the firewall (--server-ready): the
 // door's answer, W0001 for the admin when the firewall is not as devopsy loads it, a debug

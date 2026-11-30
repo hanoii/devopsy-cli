@@ -41,8 +41,33 @@ var NotDeployUser = Code{"W0009", "this login is not the server's deploy user"}
 // root writes it, and devopsy never guesses who it names.
 var DeployUserUnread = Code{"W0010", "the server's record of its deploy user cannot be read"}
 
+// VetFailed: the admin's program for a label prefix (door: vets:) did not judge a project's
+// file: it did not start, refused as the admin's (exit 2, its words above), exited with another
+// status than its own, or printed what no vet prints; VetTimedOut: it did not end within its
+// bound, and was killed. Either refuses the start.
+var (
+	VetFailed   = Code{"W0011", "the server's check of the project's labels failed"}
+	VetTimedOut = Code{"W0012", "the server's check of the project's labels did not end in time"}
+)
+
+// LabelUnchecked: a project's label, in its compose file or its image, is under no prefix the
+// server checks (door: vets:) or lets through (door: labels:), which refuses the start: a
+// tool reading labels could take it (a proxy routing by it), and only the admin can say
+// which are harmless.
+var LabelUnchecked = Code{"W0013", "a project's label is under no prefix the server checks or lets through"}
+
+// DoorConfigUnread: the deploy user's config of the door (config.yaml's door:, its users'
+// entries) does not read (a key it does not know, a prefix that overlaps another), so the door
+// answers no project user's request.
+var DoorConfigUnread = Code{"W0014", "the server's settings for project users do not read"}
+
+// DoorRecordsUnwritten: the door could not write what it keeps for its project users at a
+// request's start (the live users' list, a project's record of its starts), for another cause
+// than a wait or settings that do not read (a disk full, a mode changed), so it refuses.
+var DoorRecordsUnwritten = Code{"W0015", "the server could not update its records of project users"}
+
 // Codes is the registry, every code once, which docs/codes.md lists.
-var Codes = []Code{FirewallNotLoaded, SpaceUnguarded, OlderDevopsy, RebootNeeded, ClockUnsynced, KexecHandOver, SnapshotOnData, ToolMissing, NotDeployUser, DeployUserUnread}
+var Codes = []Code{FirewallNotLoaded, SpaceUnguarded, OlderDevopsy, RebootNeeded, ClockUnsynced, KexecHandOver, SnapshotOnData, ToolMissing, NotDeployUser, DeployUserUnread, VetFailed, VetTimedOut, LabelUnchecked, DoorConfigUnread, DoorRecordsUnwritten}
 
 // CodeOf is the registry's code by its ID.
 func CodeOf(id string) (Code, bool) {

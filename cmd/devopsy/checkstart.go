@@ -1,0 +1,71 @@
+package main
+
+import (
+	"errors"
+	"os"
+	"os/exec"
+
+	"github.com/hanoii/devopsy-cli/internal/cli"
+	"github.com/hanoii/devopsy-cli/internal/remote"
+	"github.com/hanoii/devopsy-cli/internal/report"
+)
+
+// runCheckStart implements the hidden CheckStartFlag [images], run in a release on a server
+// before what would start it changes anything (a release's switch, a stop): its up rendered as
+// `devopsy -- up` would render it (readComposeAsk, composeAsk.render), and judged by the door
+// as a start of it would be (the door's judge request), the door's lines passed on as they
+// come. Without images the door runs its vets on the file; with images it judges the images'
+// own labels of what the up would start, claiming them as a start does, after a fetch. For a
+// user with Docker of its own, behind no door, it says nothing and exits 0: its compose meets
+// no vet. Its exit is 0 when a start would pass, remote.CheckStartAgain for a refusal of the
+// moment, 1 for any other, a sudo or a door that failed with no refusal said by one error.
+func runCheckStart(cwd string, args []string) int {
+	if len(args) > 1 || len(args) == 1 && args[0] != "images" {
+		return usage(nil, cli.WordsError(remote.CheckStartFlag, args, "[images]"))
+	}
+	if !behindDoor() {
+		return 0
+	}
+	// Built as `devopsy -- up` is, the env capability's variables included: a start's labels
+	// come from them (a site's host rule), and a judge of another file would pass what the
+	// start then refuses past the switch.
+	plan, err := cli.Build(cwd, []string{"--", "up"}, os.Environ())
+	if err != nil {
+		return failErr(err)
+	}
+	// The plan is docker compose <globals...> up, as main would exec it.
+	a, _, err := readComposeAsk(plan.Args[2:], plan.Env, cwd)
+	if err != nil {
+		return failErr(err)
+	}
+	f, err := a.render(realDocker(), plan.Env)
+	if err != nil {
+		return failErr(errors.New("the compose file does not render: " + err.Error()))
+	}
+	defer os.Remove(f)
+	ask := a.door("judge", f)
+	if len(args) == 1 {
+		ask = append(ask, "images")
+	}
+	// The judge answers by its exit alone, its lines on stderr, passed on as they come; it may
+	// wait on the vets, bounded on the door's side, within doorAskWait.
+	_, err = doorAnswered(true, maxPath, doorAskWait, ask...)
+	return judgeExit(err)
+}
+
+// judgeExit is --check-start's exit for how the door's judge ended (err, the run of its sudo):
+// its refusals said already by the door, one of the moment told apart (doorForNow), and a sudo
+// or a door that ended otherwise said by one error.
+func judgeExit(err error) int {
+	var ee *exec.ExitError
+	switch {
+	case err == nil:
+		return 0
+	case errors.As(err, &ee) && ee.ExitCode() == doorForNow:
+		return remote.CheckStartAgain
+	case errors.As(err, &ee) && ee.ExitCode() == doorAskRefused:
+		return 1
+	}
+	report.Error("this server's check of what would start did not run: " + err.Error())
+	return 1
+}

@@ -135,7 +135,7 @@ func (s *Set) RemoveReleases(base string, ids []string, quiet, goneOK bool) erro
 		}
 		dir := filepath.Join(base, "releases", id)
 		if err := rm.Remove(dir); err != nil {
-			s.say(report.ErrorLevel, "the images of %s could not all be removed (%v): the release stays for the next removal", id, err)
+			s.SayRemoveFailed(id, err)
 			failed = append(failed, id)
 			continue
 		}
@@ -152,4 +152,10 @@ func (s *Set) RemoveReleases(base string, ids []string, quiet, goneOK bool) erro
 		return fmt.Errorf("releases %s stay", strings.Join(failed, " "))
 	}
 	return nil
+}
+
+// SayRemoveFailed says that release id's images could not all be removed (err), the one message
+// of every removal, the release kept for the next.
+func (s *Set) SayRemoveFailed(id string, err error) {
+	s.say(report.ErrorLevel, "the images of %s could not all be removed (%v): the release stays for the next removal", id, err)
 }

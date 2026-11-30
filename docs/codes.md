@@ -24,6 +24,11 @@ devopsy: | report W0001 to the server's admin
 | W0008 | the server lacks a tool devopsy uses | Install it with the system's packages; `--server-info` names it, with the topic whose steps install it. |
 | W0009 | this login is not the server's deploy user | Run the command again as the deploy user the error names; the error offers it with that address (for example `devopsy @devopsy@<server>: --upgrade`); `devopsy --server-setup-howto deploy-user` prints the steps to make another user the deploy user. |
 | W0010 | the server's record of its deploy user cannot be read | Open root's shell (`devopsy @<server>: --shell-host --root`) and write the deploy user's name in `/etc/devopsy/deploy-user`, on a line by itself (owner root, mode 644). |
+| W0011 | the server's check of the project's labels failed | Read the lines above it, the check's own; `<space>/refused.log` says what failed. Fix the program `door: vets:` names, or what it says it lacks. |
+| W0012 | the server's check of the project's labels did not end in time | Find what the program `door: vets:` names waits on (`<space>/refused.log` names it), and fix it: it runs for two minutes at most. |
+| W0013 | a project's label is under no prefix the server checks or lets through | Read the label in the line above it, or in `<space>/refused.log`. Give its prefix a vet (`door: vets:`), or, when nothing on the server acts on labels under it, list the prefix under `door: labels:`; else the project removes the label. |
+| W0014 | the server's settings for project users do not read | Run `devopsy @devopsy@<server>: --project-users`, which says what does not read: fix the deploy user's `~/.config/devopsy/config.yaml` (`door:`, `releases:`) or its `door/users/` entries, give `door:` its `space:` (`--project-users setup`), mount or make the release root again, or, for a project's id that does not read, remove that file and add the user again. |
+| W0015 | the server could not update its records of project users | Look in `<space>/refused.log` for what failed (a disk full, a file's owner or mode changed) under the deploy user's `~/.config/devopsy/door/`, and fix it there. |
 
 ## W0001
 
@@ -80,3 +85,60 @@ does not have. devopsy does not guess who
 it names, so it refuses every login but root and project users, the deploy
 user's and `--shell-host`'s too, until root corrects the file from root's own
 shell, `--shell-host --root`.
+
+## W0011 and W0012
+
+The door runs the programs `door: vets:` names on every file that
+starts containers and carries their labels ([Project
+users](project-users.md#shared-networks-roles-and-vets)). A project user
+sees `W0011` when one could not judge its file: it did not start (not
+there, not executable), it exited 2, refusing for a reason of the
+server's own after saying it, it exited with another status than 0, 1,
+2 or 3, or it printed on stdout a line that is no `bump`, `problems` or
+`again` line, more than 64 KiB, or a line cut short. It sees `W0012` when one
+did not end within two minutes and was killed, with all it started.
+Either refuses the start; `<space>/refused.log` keeps the program's
+words and why.
+
+## W0013
+
+At a start, the door takes a project user's label only under `devopsy.`,
+under a vet's prefix (`door: vets:`), under a prefix `door: labels:`
+lists, or of image metadata (`org.opencontainers.*`,
+`org.label-schema.*`, `maintainer`), and an image's own labels only as
+image metadata or under `door: labels:` ([Project
+users](project-users.md#what-a-compose-file-may-hold)). Any other label
+refuses the start, the label named on the line above the code, since a
+tool on the server could act on it: Traefik routes by its labels, and
+others run commands by theirs. A server with project users sets a vet
+for Traefik's `traefik.`.
+
+## W0014
+
+The door reads, at every request, what it needs of the server before it
+answers any project user, and answers none while one of these does not
+read:
+
+- its settings, `door:` in the deploy user's config (a key it does not
+  know, a prefix of `door: vets:` or `door: labels:` that overlaps
+  another, a vet with no prefix or no command) and each project user's
+  entry in `door/users/` (a key it does not know, a name not its
+  project's);
+- a `door:` with project users and no `space:`, which
+  `--project-users setup` writes;
+- the release settings, `releases:` in the same config;
+- the release root, which holds the server's projects (a disk not
+  mounted, a directory gone);
+- a project's id in `door/ids/`, which no longer holds one.
+
+A project user sees the code alone, the config being the deploy user's;
+the deploy user's own `--project-users`, whose listing then fails,
+`--server-info` and a release's first step say what does not read.
+
+## W0015
+
+The door writes, at a request's start, the list of the live project
+users and the record of each project's starts. When a write fails for
+another reason than a wait (a disk full, a file's owner or mode changed
+under `~/.config/devopsy/door/`), it refuses the request with `W0015`,
+the error in `<space>/refused.log`.

@@ -36,6 +36,8 @@ func reflinks(ctx context.Context, c container, into string, d dataSet) bool {
 		return false
 	}
 	if err := cloneDirReady(into); err != nil {
+		// A door's refusal is said as it was: reflinks then off as for any failure.
+		sayDoorRefusal(err)
 		return false
 	}
 	mounts, srcs := []string{"-v", d.mnt + ":/m/mnt:ro", "-v", into + ":/c"}, []string{}

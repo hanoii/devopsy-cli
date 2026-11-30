@@ -13,6 +13,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
 // CLI is Docker through its command line, as the server's PATH finds it.
@@ -30,9 +32,22 @@ func (CLI) run(args ...string) (string, error) {
 		if msg == "" {
 			msg = err.Error()
 		}
+		if saidByDevopsy(msg) {
+			return "", &report.Said{Lines: msg}
+		}
 		return "", errors.New(msg)
 	}
 	return out.String(), nil
+}
+
+// saidByDevopsy says whether every line of msg is one of devopsy's (report.Prefix).
+func saidByDevopsy(msg string) bool {
+	for _, l := range strings.Split(msg, "\n") {
+		if !strings.HasPrefix(l, report.Prefix) {
+			return false
+		}
+	}
+	return true
 }
 
 func (d CLI) ID(ref string) (string, error) {

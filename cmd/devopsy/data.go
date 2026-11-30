@@ -1190,6 +1190,12 @@ func runImport(cwd string, args []string, color bool) int {
 		if prior, err = importOnTarget(cwd, base, name, services); err != nil {
 			return fail(err.Error())
 		}
+		// What it starts again after its stop (a custom stream's up, a volumes import's up for a
+		// service whose held image changed) meets the server's door, which may refuse it: judged
+		// before stdin is read, nothing of the tar needed.
+		if runCheckStart(cwd, nil) != 0 {
+			return fail("nothing imported")
+		}
 	}
 	ctx, stop := interruptible()
 	defer stop()

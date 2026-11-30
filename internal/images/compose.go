@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
 // ComposeFile is devopsy's own compose file, in a release's directory
@@ -158,7 +160,7 @@ func StatusLines(d Docker, project, rel string) []StatusLine {
 	pins, labels, held := composeFacts(rel)
 	cs, err := d.Containers(project)
 	if err != nil {
-		return []StatusLine{{Text: "could not list the containers: " + err.Error(), Warn: true}}
+		return []StatusLine{{Text: "could not list the containers: " + report.OneLine(err), Warn: true}}
 	}
 	refs := map[string]string{}
 	for _, e := range readList(rel) {

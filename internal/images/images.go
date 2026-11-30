@@ -336,8 +336,25 @@ type entry struct {
 func (e entry) held() bool { return e.OwnRef != "" }
 
 func (s *Set) say(lv report.Level, format string, args ...any) {
-	// A session gone takes these lines with it: never a reason to stop.
-	_, _ = io.WriteString(s.Out, report.Line(lv, fmt.Sprintf(format, args...))+"\n")
+	// A session gone takes these lines with it: never a reason to stop. An error docker gave
+	// in devopsy's own lines (a project user's, the door's refusal) is passed on as said
+	// (report.Logger.Sayf).
+	s.log().Sayf(lv, format, args...)
+}
+
+// log is the Logger the set says through: its Out, unpainted, every level shown.
+func (s *Set) log() *report.Logger { return report.New(s.Out, false, 2) }
+
+// words is err as a line of the set says it, passing devopsy's own lines on first
+// (report.Logger.Words).
+func (s *Set) words(err error) string { return s.log().Words(err) }
+
+// wordsOr is words, or text for an error with no lines of devopsy's own.
+func (s *Set) wordsOr(err error, text string) string {
+	if _, ok := report.SaidIn(err); ok {
+		return s.words(err)
+	}
+	return text
 }
 
 // bookmarkPrefix is the start of a release's bookmarks, the release id
@@ -1431,9 +1448,9 @@ func readLeft(path string) []left {
 // leftAdd records a name Docker refused to remove, then says so: a
 // session gone must not cost the record.
 func (s *Set) leftAdd(ref, img, release string, err error) {
-	why := strings.Join(strings.Fields(err.Error()), " ")
+	why := report.OneLine(err)
 	s.record(ref, img, release, why)
-	s.say(report.WarnLevel, "%s stays: %s (recorded: --releases lists it, the next pruning retries)", ref, why)
+	s.say(report.WarnLevel, "%s stays: %s (recorded: --releases lists it, the next pruning retries)", ref, s.wordsOr(err, why))
 }
 
 // record appends a name to the project's record, once. One write with

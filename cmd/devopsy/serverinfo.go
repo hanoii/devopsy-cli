@@ -437,6 +437,11 @@ func serverFacts() (remote.ServerInfo, error) {
 			}
 		}
 		info.Door = doorFacts(read, !asProjectUser())
+		if !asProjectUser() {
+			if err := doorServes(); err != nil {
+				info.DoorUnread = err.Error()
+			}
+		}
 	})
 	info.Disks = diskFacts(info.Root, info.Docker.RootDir, containerdRoot(info.Docker), info.SnapshotRoot, true)
 	info.Missing = missingTools(anyTool)
@@ -1676,6 +1681,12 @@ func serverInfoReport(info remote.ServerInfo, host, ref, local string, now time.
 		warn(r.Message, fixWords(*r)...)
 	case r != nil:
 		note(r.Message, report.Hint(r.Fix))
+	}
+
+	// The door's settings that do not read: no project user's request is answered.
+	if info.DoorUnread != "" {
+		key = "door"
+		forAdmin(report.DoorConfigUnread, []string{info.DoorUnread})
 	}
 
 	// What a project user can only pass on: by its code, no remedy it could take.

@@ -138,14 +138,11 @@ func lockedKeys(file string, edit func([]string) ([]string, error)) error {
 	if err := os.Chmod(dir, 0o700); err != nil {
 		return err
 	}
-	lock, err := os.OpenFile(keysLockFile(file), os.O_CREATE|os.O_WRONLY, 0o600)
+	lock, err := takeKeysLock(file)
 	if err != nil {
 		return err
 	}
-	defer pathlock.Release(lock)
-	if err := waitKeysLock(file, lock); err != nil {
-		return err
-	}
+	defer lock.Close()
 	data, err := os.ReadFile(file)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
@@ -176,28 +173,25 @@ func keysLockFile(file string) string {
 	return filepath.Join(filepath.Dir(file), "."+filepath.Base(file)+".lock")
 }
 
-// waitKeysLock takes lock, file's, exclusive: a minute, as the --ssh-keys scripts wait for
-// the same lock.
-func waitKeysLock(file string, lock *os.File) error {
-	return (boundedWait{what: "another edit of " + file, bound: time.Minute}).flock(report.Default(), lock, syscall.LOCK_EX)
+// takeKeysLock takes the lock beside file (keysLockFile) exclusive: a minute, as the --ssh-keys
+// scripts wait for the same lock.
+func takeKeysLock(file string) (*pathlock.Lock, error) {
+	return takeLock(keysLockFile(file), syscall.LOCK_EX, boundedWait{what: "another edit of " + file, bound: time.Minute}, report.Default())
 }
 
 // dropKeysLock removes the lock beside file, holding it, none when it is gone: a destroy's
-// last stretch, once its user is gone. Whoever waits on it meanwhile takes it after, and one
-// that opens it anew makes another; either finds the destroy's mark, or no such user, and
-// changes nothing.
+// last stretch, once its user is gone. A Go waiter meanwhile takes it again where the path is
+// then, a file it makes anew, and the --ssh-keys scripts' keysLock keeps the removed one;
+// either finds the destroy's mark, or no such user, and changes nothing.
 func dropKeysLock(file string) error {
-	lock, err := os.OpenFile(keysLockFile(file), os.O_WRONLY, 0)
-	if errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Stat(keysLockFile(file)); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
+	lock, err := takeKeysLock(file)
 	if err != nil {
 		return err
 	}
-	defer pathlock.Release(lock)
-	if err := waitKeysLock(file, lock); err != nil {
-		return err
-	}
+	defer lock.Close()
 	if err := os.Remove(keysLockFile(file)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}

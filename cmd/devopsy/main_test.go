@@ -73,6 +73,9 @@ func TestMain(m *testing.M) {
 		g.end()
 		os.Exit(0)
 	}
+	if vet := os.Getenv("DEVOPSY_TEST_VET_CUT"); vet != "" {
+		vetCutHelper(vet) // TestDoorVetCutBySignal
+	}
 	if os.Getenv("DEVOPSY_TEST_EXEC_DECIDED") != "" {
 		// TestDoorGivesWhatItExecsItsStops: as runDoor, then the exec.
 		holdStops()

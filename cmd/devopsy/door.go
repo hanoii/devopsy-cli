@@ -70,9 +70,70 @@ func doorGroupHeld() error {
 	return nil
 }
 
+// doorServes says why the server's door can serve none of its users, nil when it can or it has
+// none: the one judgment of everything the door reads of the server before a request, not of
+// its caller (its settings and its users' entries, a space, the release settings, the release
+// root), for the door's refusal (refuseSettings) and the admin's --project-users and
+// --server-info alike (sayDoorUnread, ServerInfo.DoorUnread), which then say the same.
+func doorServes() error {
+	d, err := remote.ServerDoor()
+	if err != nil {
+		return err
+	}
+	if d == nil || len(d.Users) == 0 {
+		return nil
+	}
+	// Judged here, not with the config: the deploy user's own reads of it (its releases, the
+	// setup that names the space) go on without one, and only the door has nothing without.
+	if d.Space == "" {
+		return errors.New("door: no space:, the project users' directory, which --project-users setup writes")
+	}
+	// The ids the live users' list is written from at every request's start.
+	for _, u := range d.Users {
+		if _, _, err := readProjectID(door.ProjectIDFileOf(remote.DoorDir(), u.Project)); err != nil {
+			return err
+		}
+	}
+	r, err := remote.ReleaseSettings()
+	if err != nil {
+		return err
+	}
+	_, err = serverProjects(nil, r.Root)
+	return err
+}
+
+// sayDoorUnread says, to the deploy user, that the door's settings do not read (err, ServerDoor's),
+// by the code a project user is refused with (report.DoorConfigUnread), the error its detail.
+func sayDoorUnread(l *report.Logger, lv report.Level, err error) {
+	l.SayCode(lv, report.DoorConfigUnread, []string{err.Error()})
+}
+
 // doorNotHere is the door's exit when it has nothing to say of this user: 1, as sudo's own when
 // it has no rule for a user, which an ask takes for a server with no door (doorRefusedIt).
 const doorNotHere = 1
+
+// refuseSettings says, through l, why the door has no settings for who (err, from reading them
+// before any request: DoorSettingsOf, doorPolicy, the release settings): a user its door does not
+// have is not the door saying no, doorNotHere, which a question whose failure has a plain way
+// on takes as such (doorRefusedIt); any other is the admin's, said by its code
+// (report.DoorConfigUnread) and nothing of the config, its path and its words the deploy
+// user's, who reads them in its own --project-users or --server-info (sayDoorUnread). code is the
+// request's refusal (doorRefusal).
+func refuseSettings(l *report.Logger, who string, code int, err error) int {
+	if errors.Is(err, remote.ErrNotADoorUser) {
+		l.Error(fmt.Sprintf("refused: %s is not a project user here", who))
+		return doorNotHere
+	}
+	l.SayForAdmin(report.ErrorLevel, report.DoorConfigUnread)
+	return code
+}
+
+// doorForNow is a judge's exit for a refusal of the moment, which the same request may pass
+// later: a vet's refusal for now or its verdict of the admin's (vetVerdict: it did not start,
+// ended past its bound, failed) or a wait for a lock that ran out (the live users' list, the
+// start locks, the generations). A start, handed over, exits 1 for it as for any refusal
+// (doorSide.startExit).
+const doorForNow = 4
 
 // doorLog, once the server's space is known, keeps what was refused and who asked:
 // what a leaked key tried is worth having, and a real release asks for nothing refused.
@@ -99,8 +160,11 @@ func doorRefusal(handedOver bool) int {
 }
 
 // doorRefused says and records the door's refusal err, and is its exit, code.
-func doorRefused(code int, err error) int {
-	report.Fail(err)
+func doorRefused(code int, err error) int { return doorRefusedOn(report.Default(), code, err) }
+
+// doorRefusedOn is doorRefused, said through l.
+func doorRefusedOn(l *report.Logger, code int, err error) int {
+	l.Fail(err)
 	doorRecord(err.Error())
 	return code
 }
@@ -232,6 +296,11 @@ type doorSide struct {
 	real       string
 	env        []string
 	vets       []remote.DoorVet
+	// projectID is the caller's project id, "" while it has none, and liveUsers the live users'
+	// list (door.LiveUsersOf), both as the request's start left them (doorUsers.atStart); gens
+	// the generations of the door's projects' starts, which a start takes before its vets.
+	projectID, liveUsers string
+	gens                 generations
 	// made are this request's work directories, so that a refusal, or a claim cut by a
 	// signal (claimCut), leaves none behind; madeMu guards it for the latter's goroutine.
 	made   []string
@@ -257,8 +326,16 @@ type doorSide struct {
 	// asked is what the caller's session carries (doorEnvironment), for the commands its
 	// remedies offer alone: never in a refusal's log, never a decision.
 	asked remote.Session
-	// timing is the builders' waits (builderTiming), a test's own when set.
-	timing builderTiming
+	// timing is the builders' waits (builderTiming), a test's own when set, and vetWait a vet's
+	// bound (vetWait when 0).
+	timing  builderTiming
+	vetWait time.Duration
+	// bound is a judge's one bound for every wait of its side, one after another (begin), so
+	// the door never waits on past its caller's doorAskWait; nil, each wait its own bound.
+	bound *sharedBound
+	// judging is a judge's request (doorSide.judge): the door's own line after a vet's refusal
+	// says that nothing would start, never that nothing started. The vet is told nothing of it.
+	judging bool
 }
 
 // memo is a value a door process reads once, its answer (an error included) kept for the
@@ -291,15 +368,14 @@ func (s *doorSide) docker(args ...string) *exec.Cmd {
 	return c
 }
 
-// carriesLabel says whether any service has a label under prefix, in any case:
-// labels are read that way by what reads them.
+// carriesLabel says whether any service has a label under prefix (door.UnderPrefix).
 func carriesLabel(file map[string]any, prefix string) bool {
 	services, _ := file["services"].(map[string]any)
 	for _, sv := range services {
 		svc, _ := sv.(map[string]any)
 		labels, _ := svc["labels"].(map[string]any)
 		for k := range labels {
-			if strings.HasPrefix(strings.ToLower(k), strings.ToLower(prefix)) {
+			if door.UnderPrefix(k, prefix) {
 				return true
 			}
 		}
@@ -313,7 +389,7 @@ func carriesLabel(file map[string]any, prefix string) bool {
 // a link the user made, and every caller (an entry's parent, a bind, a build's context) would
 // believe it otherwise.
 func (s *doorSide) Real(path string) (string, error) {
-	out, err := doorAnswer(s.read("real", path), maxPath, doorReadWait)
+	out, err := doorAnswer(s.read("real", path), maxPath, s.bound.within(doorReadWait))
 	if err != nil {
 		return "", fmt.Errorf("cannot resolve %s", path)
 	}
@@ -1000,24 +1076,27 @@ func runDoor(args []string) int {
 	_ = os.Chdir(home)
 	// A rendered file holds the project's environment, so it goes first, whatever comes
 	// of the request: nothing of it stays behind a refusal.
+	bound := judgeBound(args)
 	var rendered map[string]any
 	var renderErr error
 	switch {
 	case len(args) >= 3 && args[0] == "compose":
-		rendered, renderErr = takeFile(doorWho, args[2])
+		rendered, renderErr = takeFile(doorWho, args[2], nil)
 	case len(args) == 2 && args[0] == "entries":
-		rendered, renderErr = takeFile(doorWho, args[1])
+		rendered, renderErr = takeFile(doorWho, args[1], nil)
+	case len(args) >= 3 && args[0] == "judge":
+		rendered, renderErr = takeFile(doorWho, args[2], bound)
 	}
 	settings, err := remote.DoorSettingsOf(doorWho)
+	if err == nil {
+		err = doorServes()
+	}
 	if err != nil {
-		// Not the door saying no: there is none for this user, which a question whose failure
-		// has a plain way on takes as such (doorRefusedIt).
-		report.Error(fmt.Sprintf("refused: %s is not a project user here: %v", doorWho, err))
-		return doorNotHere
+		return refuseSettings(report.Default(), doorWho, refusal, err)
 	}
 	policy, err := doorPolicy(doorWho, settings)
 	if err != nil {
-		return doorRefused(refusal, err)
+		return refuseSettings(report.Default(), doorWho, refusal, err)
 	}
 	if err := doorGroupHeld(); err != nil {
 		return doorRefused(refusal, err)
@@ -1033,19 +1112,83 @@ func runDoor(args []string) int {
 	keysAt, _ := os.Stat(remote.DoorKeysFile(doorWho))
 	releases, err := remote.ReleaseSettings()
 	if err != nil {
-		return doorRefused(refusal, err)
+		return refuseSettings(report.Default(), doorWho, refusal, err)
 	}
 	claims, err := projectClaims(claimsStore(releases.Root), policy.Project)
 	if err != nil {
 		return doorRefused(refusal, fmt.Errorf("refused: the project's uid claims: %w", err))
 	}
 	policy.ProjectUIDs = claimedUIDs(claims)
-	side := &doorSide{handedOver: handedOver(args), policy: policy, claims: claims, uidRoot: releases.Root, imagesRoot: releases.Root, real: realDocker(), env: os.Environ(), vets: settings.Vets, keysAt: keysAt, keysFile: remote.DoorKeysFile(doorWho), asked: asked}
+	side := &doorSide{handedOver: handedOver(args), policy: policy, claims: claims, uidRoot: releases.Root, imagesRoot: releases.Root, real: realDocker(), env: os.Environ(), vets: settings.Vets, keysAt: keysAt, keysFile: remote.DoorKeysFile(doorWho), asked: asked, bound: bound}
 	// With no key left, or an end pending: what a removed key left running gets nothing.
 	if err := side.stillAsked(); err != nil {
 		return side.refused(fmt.Errorf("refused: %w", err))
 	}
+	if code := side.begin(serverDoorUsers(), args); code != 0 {
+		return code
+	}
 	return side.answer(args, rendered, renderErr)
+}
+
+// begin is a request's start past its stillAsked, args its words: the live users' list
+// rewritten, the vets' to read, a user under door: users: given its id first when it has none
+// (doorUsers.atStart), and the user's id and generations taken from users. Its code is the
+// request's exit, 0 to go on, any failure said by startFailed: a wait for the list's lock that
+// ran out is of the moment, a judge's doorForNow, and any other request's refusal (doorRefusal).
+func (s *doorSide) begin(users doorUsers, args []string) int {
+	users.bound = s.bound
+	s.judging = len(args) > 0 && args[0] == "judge"
+	var err error
+	if s.projectID, err = users.atStart(s.policy.Project); err != nil {
+		return s.startFailed(err)
+	}
+	s.liveUsers = door.LiveUsersOf(users.dir)
+	s.gens = generations{doorDir: users.dir, bound: s.bound}
+	return 0
+}
+
+// builderTiming is the side's builder waits (builderTiming.orServer), the lock's bounded by
+// what is left of a judge's shared bound when that is less.
+func (s *doorSide) builderTiming() builderTiming {
+	t := s.timing.orServer()
+	t.lock = s.bound.within(t.lock)
+	return t
+}
+
+// startFailed refuses a request whose start failed on what the door keeps for its users (the
+// live users' list, a project's record of its starts: err), and is its exit: a wait that gave
+// up (waitEnded) in its own words, which name no path, for now, to try again; the door's
+// settings or its users' ids that do not read (remote.DoorUnread, what doorServes judges) by
+// W0014; anything else by W0015, for the admin. The whole error goes to the refusals' log alone: it names the deploy user's
+// paths.
+func (s *doorSide) startFailed(err error) int {
+	doorRecord(fmt.Sprintf("refused: %v", err))
+	l, code := s.logger(), doorRefusal(s.handedOver)
+	var ended waitEnded
+	if errors.As(err, &ended) {
+		l.Error("refused for now: " + string(ended) + ": try again")
+		if s.judging {
+			return doorForNow
+		}
+		return code
+	}
+	var unread *remote.DoorUnread
+	if errors.As(err, &unread) {
+		l.SayForAdmin(report.ErrorLevel, report.DoorConfigUnread)
+		return code
+	}
+	l.SayForAdmin(report.ErrorLevel, report.DoorRecordsUnwritten)
+	return code
+}
+
+// judgeBound is the one bound a request's waits share, from its start, for a judge (args its
+// words): an ask, its caller waiting doorAskWait at most, so every wait of its side, one after
+// another, shares waitBound; nil for any other request, each wait its own bound.
+func judgeBound(args []string) *sharedBound {
+	if len(args) > 0 && args[0] == "judge" {
+		return newSharedBound(waitBound)
+	}
+	return nil
 }
 
 // answer is the door's answer to a request, args its words (none of them trusted), rendered
@@ -1085,6 +1228,13 @@ func (s *doorSide) answer(args []string, rendered map[string]any, renderErr erro
 			return s.refused(renderErr)
 		}
 		return s.compose(args[1], rendered, args[3], args[4], args[5:])
+	case "judge":
+		if len(args) == 5 || len(args) == 6 && args[5] == "images" {
+			if renderErr != nil {
+				return s.refused(renderErr)
+			}
+			return s.judge(args[1], rendered, args[3], args[4], len(args) == 6)
+		}
 	case "down":
 		if len(args) >= 2 {
 			return s.downProject(args[1], args[2:])
@@ -1214,9 +1364,6 @@ func doorPolicy(who string, s remote.DoorUser) (door.Policy, error) {
 	if err != nil {
 		return door.Policy{}, err
 	}
-	if s.Space == "" {
-		return door.Policy{}, errors.New("refused: the server's door has no space")
-	}
 	tree := s.Tree
 	if tree == "" {
 		tree = filepath.Join(u.HomeDir, s.Project)
@@ -1238,7 +1385,7 @@ func doorPolicy(who string, s remote.DoorUser) (door.Policy, error) {
 	}
 	p := door.Policy{
 		Project: s.Project, User: who, UID: u.Uid, Space: s.Space, Tree: tree, Joinable: s.Joinable, Roles: s.Roles,
-		ForbiddenIDs: ids, Others: others,
+		ForbiddenIDs: ids, Others: others, Labels: s.Labels,
 	}
 	p.Images, p.Names = claimedImages(p.ImagesFile())
 	return p, nil
@@ -1296,8 +1443,8 @@ func hostIDs(deploy *user.User, users []string) []int {
 }
 
 // takeFile reads a rendered file by the caller's rights, and removes it.
-func takeFile(who, path string) (map[string]any, error) {
-	out, err := doorAnswer(doorRead(who, "take", path), maxRendered, doorReadWait)
+func takeFile(who, path string, bound *sharedBound) (map[string]any, error) {
+	out, err := doorAnswer(doorRead(who, "take", path), maxRendered, bound.within(doorReadWait))
 	if err != nil {
 		return nil, errors.New("refused: not a file this project's user can read")
 	}
@@ -1313,15 +1460,18 @@ func takeFile(who, path string) (map[string]any, error) {
 
 // capBuffer holds at most max bytes of what a read of a caller's file writes, and fails the
 // write past them, which fails the read: a file a project user names, however large, takes no
-// more of the host's memory than the door would ever use of it. Its buffer is a field, never
-// embedded: io.Copy would take the buffer's ReadFrom, past this Write.
+// more of the host's memory than the door would ever use of it, and over says a write went
+// past them. Its buffer is a field, never embedded: io.Copy would take the buffer's ReadFrom,
+// past this Write.
 type capBuffer struct {
-	buf bytes.Buffer
-	max int
+	buf  bytes.Buffer
+	max  int
+	over bool
 }
 
 func (b *capBuffer) Write(p []byte) (int, error) {
 	if b.buf.Len()+len(p) > b.max {
+		b.over = true
 		return 0, errors.New("past what the door reads of a file")
 	}
 	return b.buf.Write(p)
@@ -1362,12 +1512,21 @@ func (s *doorSide) closedDir(path, perms string) error {
 
 // acl gives this project user perms on path, and on what is made under it if inherit.
 func (s *doorSide) acl(path, perms string, inherit bool) error {
+	return s.aclAs(path, path, perms, inherit)
+}
+
+// aclAs is acl, its failure naming path as shown (an entry by its name in mnt, never the
+// temporary name it is made under).
+func (s *doorSide) aclAs(path, shown, perms string, inherit bool) error {
 	spec := "u:" + s.policy.User + ":" + perms
 	args := []string{"-m", spec, path}
 	if inherit {
 		args = []string{"-m", spec, "-d", "-m", spec, path}
 	}
-	return exec.Command("setfacl", args...).Run()
+	if out, err := exec.Command("setfacl", args...).CombinedOutput(); err != nil {
+		return fmt.Errorf("could not give %s %s on %s (setfacl: %v): %s", s.policy.User, perms, shown, err, strings.ReplaceAll(strings.TrimSpace(string(out)), path, shown))
+	}
+	return nil
 }
 
 // mnt makes an environment's mnt in the deploy user's space and says where. The
@@ -1468,32 +1627,108 @@ func (s *doorSide) mark(dir, id string) int {
 	return 0
 }
 
-// makeEntry makes an entry the project user writes inside, and cannot replace.
+// makeEntry makes an entry the project user writes inside, and cannot replace, made whole
+// before it appears at its name: under a name no entry takes (entryTemp) in the same mnt, given
+// the user's ACL there, then moved into place, a directory by a rename that replaces nothing
+// (renameNoReplace) and a file by a link, so a door ended at any point leaves no entry without
+// its ACL, only a name of its own the next make removes (sweepEntryTemps). One already there
+// is left as it is: its owner may have set its mode since (a database's chmod of its data
+// directory), which the door's setfacl would then fail on.
 func (s *doorSide) makeEntry(path string, file bool) error {
+	dir, shown := filepath.Dir(path), "mnt/"+filepath.Base(path)
+	sweepEntryTemps(dir)
 	if file {
 		// `entries` made it a directory, as Docker would, not knowing: an empty one goes.
 		if fi, err := os.Lstat(path); err == nil && fi.IsDir() {
 			if err := os.Remove(path); err != nil {
-				return fmt.Errorf("mnt/%s is a directory, and not empty", filepath.Base(path))
+				return fmt.Errorf("%s is a directory, and not empty", shown)
 			}
 		}
-		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o664)
-		if errors.Is(err, fs.ErrExist) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		f.Close()
-		return s.acl(path, "rw", false)
 	}
-	if err := os.Mkdir(path, 0o755); err != nil {
-		if errors.Is(err, fs.ErrExist) {
-			return nil
+	if _, err := os.Lstat(path); err == nil {
+		return nil
+	}
+	tmp, perms, place := "", "rwX", renameNoReplace
+	if file {
+		f, err := os.CreateTemp(dir, entryTemp())
+		if err != nil {
+			return fmt.Errorf("%s: %w", shown, bareErr(err))
 		}
+		tmp, perms, place = f.Name(), "rw", os.Link
+		f.Close()
+	} else {
+		d, err := os.MkdirTemp(dir, entryTemp())
+		if err != nil {
+			return fmt.Errorf("%s: %w", shown, bareErr(err))
+		}
+		tmp = d
+	}
+	// A file is linked into place, its temporary name always going; a directory is renamed,
+	// its temporary name going on any failure.
+	placed := false
+	defer func() {
+		if file || !placed {
+			os.Remove(tmp)
+		}
+	}()
+	mode := os.FileMode(0o755)
+	if file {
+		mode = 0o664
+	}
+	if err := os.Chmod(tmp, mode); err != nil {
+		return fmt.Errorf("%s: %w", shown, bareErr(err))
+	}
+	if err := s.aclAs(tmp, shown, perms, !file); err != nil {
 		return err
 	}
-	return s.acl(path, "rwX", true)
+	if err := place(tmp, path); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return nil
+		}
+		return fmt.Errorf("%s: %w", shown, bareErr(err))
+	}
+	placed = true
+	return nil
+}
+
+// bareErr is err without the path an os.PathError or os.LinkError names: an entry's error names
+// the entry, never the temporary name it is made under.
+func bareErr(err error) error {
+	var pe *os.PathError
+	var le *os.LinkError
+	switch {
+	case errors.As(err, &pe):
+		return pe.Err
+	case errors.As(err, &le):
+		return le.Err
+	}
+	return err
+}
+
+// entryTempPrefix starts the name an entry is made under before it appears at its own
+// (makeEntry): no door.Word, so no entry, bind or request ever names it.
+const entryTempPrefix = "..entry-"
+
+// entryTemp is os.CreateTemp's and os.MkdirTemp's pattern for this door's entry being made,
+// its pid in it, so the next make tells one whose door is gone (sweepEntryTemps).
+func entryTemp() string { return entryTempPrefix + strconv.Itoa(os.Getpid()) + "-*" }
+
+// sweepEntryTemps removes from dir, a mnt, each name an entry was being made under by a door
+// no longer running, what a door ended mid-make left and never an entry, as far as it can: one
+// a project user put a directory of its own in stays.
+func sweepEntryTemps(dir string) {
+	names, _ := os.ReadDir(dir)
+	for _, n := range names {
+		rest, ok := strings.CutPrefix(n.Name(), entryTempPrefix)
+		if !ok {
+			continue
+		}
+		pid, _, _ := strings.Cut(rest, "-")
+		if p, err := strconv.Atoi(pid); err == nil && p > 0 && processAlive(p) {
+			continue
+		}
+		os.RemoveAll(filepath.Join(dir, n.Name()))
+	}
 }
 
 // entries makes what a file not yet checked binds of its compose name's mnt, ahead of
@@ -1525,7 +1760,9 @@ func (s *doorSide) bindEntries(file map[string]any, name string, real func(strin
 				continue
 			}
 			end, err := real(src)
-			if err != nil || filepath.Dir(end) != mnt {
+			// Only an entry's name a start binds (door.Word): none under the names entries are
+			// made under (entryTempPrefix), which no start refuses less.
+			if err != nil || filepath.Dir(end) != mnt || !door.Word.MatchString(filepath.Base(end)) {
 				continue
 			}
 			if _, err := os.Lstat(end); err == nil {
@@ -1542,57 +1779,123 @@ func (s *doorSide) bindEntries(file map[string]any, name string, real func(strin
 	return nil
 }
 
-// compose checks a rendered file and a verb, and runs compose on the checked file:
-// an unlinked file, so nothing of a project's environment stays on disk, with no .env,
-// in the release it says it is from, since devopsy reads compose's working_dir.
-func (s *doorSide) compose(config string, file map[string]any, profiles, dir string, argv []string) int {
+// startAsk is what asks for a file's checks (startChecks): a compose request, its verb
+// checked and a start's images judged before its vets, or a judge, which starts nothing, of
+// the vets (judgeVets) or of the image labels (judgeImages).
+type startAsk int
+
+const (
+	askCompose startAsk = iota
+	judgeVets
+	judgeImages
+)
+
+// startChecked is what startChecks leaves for the request: the real path of compose's project
+// directory, the file's compose name, the start locks and the generation it holds (none for a
+// verb that starts nothing), the file as compose gets it (checked), and answered when the
+// request is answered already (a pull).
+type startChecked struct {
+	real, name string
+	locks      []*uids.Lock
+	gen        *pathlock.Lock
+	checked    []byte
+	answered   bool
+}
+
+// release lets go of the locks c holds, a judge's: a start hands them to compose instead.
+func (c startChecked) release() {
+	closeLocks(c.locks)
+	if c.gen != nil {
+		c.gen.Close()
+	}
+}
+
+// startChecks are the checks a compose request and a judge share, in a start's order: the
+// request's directory in the project's tree; for a verb that starts containers its start
+// locks, then its project's generation while the door has vets; the verb itself (a compose
+// request's alone); no container the door did not make (foreign); the file (door.CheckFile),
+// what it binds of the release sealed only for a compose request (a judge's Paths keeps the
+// real path, unsealed); the door's labels; at a start the images it runs, pinned into the file
+// (mayStart, checkImageLabels: a compose request's and judgeImages'), and pull_policy never on
+// every service; then the vets, on the file marshalled after all that (none for judgeImages).
+// A vet is given the same environment either way, so one policy judges both: what differs on
+// its stdin is the door's (a pin of image:, a sealed bind's source). A pull is answered here,
+// after the file's check. Its code is the request's exit, 0 to go on: doorForNow for a
+// refusal of the moment at a judge, the request's refusal (doorRefusal) for any other, both
+// said.
+func (s *doorSide) startChecks(config string, file map[string]any, profiles, dir string, argv []string, ask startAsk) (c startChecked, code int) {
 	// A claim's copy is a work directory too, which a door killed mid-start leaves.
 	s.sweepWork()
 	real, err := s.Real(dir)
 	if err != nil || (real != s.policy.Tree && !s.policy.InTree(real)) {
-		return s.refused(errors.New("refused: not this project's directory: " + dir))
+		return c, s.refused(errors.New("refused: not this project's directory: " + dir))
 	}
+	c.real = real
 	// What its containers may run as: the claims of the environment the request's directory
 	// is of, never one the file's name picks, read again under its start locks when it starts
 	// containers, which compose then holds.
-	name, _ := file["name"].(string)
-	owners := dirOwners(s.policy.Project, s.policy.Tree, real, name, s.claims)
-	var locks []*uids.Lock
-	if door.StartsContainers(argv[0]) {
-		if owners, locks, err = s.startLocks(real, name); err != nil {
-			return s.refused(fmt.Errorf("refused: the start locks of %s: %w", real, err))
+	c.name, _ = file["name"].(string)
+	owners := dirOwners(s.policy.Project, s.policy.Tree, real, c.name, s.claims)
+	starts := door.StartsContainers(argv[0])
+	if starts {
+		if owners, c.locks, err = s.startLocks(real, c.name); err != nil {
+			// A wait that gave up is for now (startFailed); any other failure the file's.
+			var ended waitEnded
+			if errors.As(err, &ended) {
+				return c, s.startFailed(err)
+			}
+			return c, s.refused(fmt.Errorf("refused: the start locks of %s: %w", real, err))
+		}
+		// The project's current generation, before its vets, kept to compose's end as the start
+		// locks are: a vet may wait for the starts of a generation to end.
+		if len(s.vets) > 0 {
+			if c.gen, err = s.gens.take(s.policy.Project); err != nil {
+				return c, s.startFailed(err)
+			}
 		}
 	}
 	s.policy.UIDs = uidsOfOwners(s.claims, owners)
 	s.policy.ImageMode = sync.OnceValue(func() bool { return s.imageMode(real) })
-	if err := s.policy.CheckVerb(argv); err != nil {
-		return s.refused(err)
+	if ask == askCompose {
+		if err := s.policy.CheckVerb(argv); err != nil {
+			return c, s.refused(err)
+		}
 	}
 	if err := s.foreign(); err != nil {
-		return s.refused(err)
+		return c, s.refused(err)
 	}
-	refused := door.CheckFile(file, s.policy, argv[0], s)
+	s.policy.Vets = nil
+	for _, v := range s.vets {
+		s.policy.Vets = append(s.policy.Vets, v.Prefix)
+	}
+	var paths door.Paths = s
+	if ask != askCompose {
+		paths = unsealed{s}
+	}
+	refused := door.CheckFile(file, s.policy, argv[0], paths)
 	if len(refused) > 0 {
 		var words []string
 		for _, r := range refused {
 			words = append(words, strings.TrimPrefix(r.Error(), "refused: "))
 		}
-		return s.refused(errors.New("refused: " + strings.Join(words, ", ")))
+		return c, s.refusedLabels(errors.New("refused: "+strings.Join(words, ", ")), refused...)
 	}
 	if argv[0] == "pull" {
-		return s.pull(config, file, profiles, dir, argv)
+		c.answered = true
+		return c, s.pull(config, file, profiles, dir, argv)
 	}
 	s.policy.Label(file)
-	starts := door.StartsContainers(argv[0])
 	// The image check pins what it checked into the file (startImage), so the file compose
 	// gets, and the vets judge, is marshalled after it.
 	if starts {
-		may, err := s.mayStart(file, profiles, dir, argv)
-		if err != nil {
-			return s.refused(err)
-		}
-		if err := s.checkImageLabels(file, config, may); err != nil {
-			return s.refused(err)
+		if ask != judgeVets {
+			may, err := s.mayStart(file, profiles, dir, argv)
+			if err != nil {
+				return c, s.refused(err)
+			}
+			if err := s.checkImageLabels(file, config, may); err != nil {
+				return c, s.refusedLabels(err, err)
+			}
 		}
 		// What starts is the image claimed: one gone in the moment since fails the start, never
 		// pulled by Docker's daemon, which contacts no registry a project names.
@@ -1603,25 +1906,68 @@ func (s *doorSide) compose(config string, file map[string]any, profiles, dir str
 			}
 		}
 	}
-	checked, err := json.Marshal(file)
-	if err != nil {
-		return s.refused(err)
+	if ask == judgeImages {
+		return c, 0
+	}
+	if c.checked, err = json.Marshal(file); err != nil {
+		return c, s.refused(err)
 	}
 	if starts {
 		for _, v := range s.vets {
 			if !carriesLabel(file, v.Prefix) {
 				continue
 			}
-			var said bytes.Buffer
-			c := exec.Command(v.Command)
-			c.Stdin, c.Stderr = bytes.NewReader(checked), io.MultiWriter(os.Stderr, &said)
-			c.Env = append(slices.Clone(s.env), "DEVOPSY_DOOR_PROJECT="+s.policy.Project, "DEVOPSY_DOOR_JOINABLE="+strings.Join(s.policy.Joinable, ","))
-			if err := c.Run(); err != nil {
-				doorRecord("refused by the vet: " + strings.TrimSpace(said.String()))
-				return doorRefusal(s.handedOver)
+			if code := s.vet(v, c.checked); code != 0 {
+				return c, code
 			}
 		}
 	}
+	return c, 0
+}
+
+// unsealed is the door's Paths for a judge, which seals nothing: a read-only bind of the
+// release keeps its real path, which is all a vet sees of it.
+type unsealed struct{ *doorSide }
+
+func (unsealed) Seal(path string) (string, error) { return path, nil }
+
+// startExit is a compose request's exit for what startChecks gave: a refusal of the moment
+// is a refusal like any other there.
+func (s *doorSide) startExit(code int) int {
+	if code == doorForNow {
+		return doorRefusal(s.handedOver)
+	}
+	return code
+}
+
+// judge is a start's checks with nothing started (startChecks): `up` naming no service, on a
+// file rendered as its `up` would be, in its project directory dir, with its profiles. Without
+// images it runs the vets, skipping the image labels, and with images it judges the image
+// labels of what the `up` would start (mayStart, checkImageLabels, claiming as a start does)
+// and runs no vet. It seals nothing, makes no entry, builds nothing and execs nothing, its
+// locks let go as it returns: its answer is its exit, 0 when a start would pass, doorForNow
+// for a refusal of the moment, else doorAskRefused.
+func (s *doorSide) judge(config string, file map[string]any, profiles, dir string, images bool) int {
+	s.judging = true
+	ask := judgeVets
+	if images {
+		ask = judgeImages
+	}
+	c, code := s.startChecks(config, file, profiles, dir, []string{"up"}, ask)
+	c.release()
+	return code
+}
+
+// compose checks a rendered file and a verb, and runs compose on the checked file:
+// an unlinked file, so nothing of a project's environment stays on disk, with no .env,
+// in the release it says it is from, since devopsy reads compose's working_dir.
+func (s *doorSide) compose(config string, file map[string]any, profiles, dir string, argv []string) int {
+	c, code := s.startChecks(config, file, profiles, dir, argv, askCompose)
+	if c.answered || code != 0 {
+		return s.startExit(code)
+	}
+	real, name, locks, gen, checked := c.real, c.name, c.locks, c.gen, c.checked
+	starts := door.StartsContainers(argv[0])
 	if starts {
 		// The checked file's sources are real paths already.
 		same := func(p string) (string, error) { return p, nil }
@@ -1657,7 +2003,7 @@ func (s *doorSide) compose(config string, file map[string]any, profiles, dir str
 			}
 		}
 		// Ahead of the file's descriptor, which the stopper would otherwise inherit.
-		if built, err = useBuilder(s.policy.Space, s.policy.Project, devopsyPath(), s.env, s.timing.orServer()); err != nil {
+		if built, err = useBuilder(s.policy.Space, s.policy.Project, devopsyPath(), s.env, s.builderTiming()); err != nil {
 			return s.refused(fmt.Errorf("refused: %w", err))
 		}
 	}
@@ -1672,15 +2018,18 @@ func (s *doorSide) compose(config string, file map[string]any, profiles, dir str
 	if err := keepAcrossExec(locks); err != nil {
 		return s.refused(err)
 	}
-	if built != nil {
-		if err := built.KeepAcrossExec(); err != nil {
-			return s.refused(err)
+	for _, l := range []*pathlock.Lock{built, gen} {
+		if l != nil {
+			if err := l.KeepAcrossExec(); err != nil {
+				return s.refused(err)
+			}
 		}
 	}
 	err = execDecided(s.real, append(cmd, argv...), env)
 	// The locks' descriptors stay open up to the exec (main's KeepAlive says why).
 	runtime.KeepAlive(locks)
 	runtime.KeepAlive(built)
+	runtime.KeepAlive(gen)
 	return s.refused(err)
 }
 
@@ -1829,7 +2178,7 @@ func (s *doorSide) imageMode(real string) bool {
 	if !ok {
 		return false
 	}
-	out, err := doorAnswer(s.read("cat", filepath.Join(rel, images.RecordFile)), maxRecord, doorReadWait)
+	out, err := doorAnswer(s.read("cat", filepath.Join(rel, images.RecordFile)), maxRecord, s.bound.within(doorReadWait))
 	return err == nil && images.ModeIn(out) == images.ModeImage
 }
 
@@ -1858,19 +2207,61 @@ func (s *doorSide) checkImageLabels(file map[string]any, config string, may map[
 		if run != image {
 			sv["image"] = run
 		}
-		for k := range labels {
-			low := strings.ToLower(k)
-			// Compose stamps its own on what it builds, and overrides them on a container.
-			reserved := strings.HasPrefix(low, "devopsy.")
-			for _, v := range s.vets {
-				reserved = reserved || strings.HasPrefix(low, strings.ToLower(v.Prefix))
+		details := []string{"image: " + image}
+		var unchecked error
+		for _, k := range slices.Sorted(maps.Keys(labels)) {
+			if s.policy.LabelPasses(k, true) {
+				continue
 			}
-			if reserved {
-				return fmt.Errorf("refused: %s: its image %s labels its containers %s", svc, image, k)
+			details = append(details, "label: "+k)
+			// devopsy's own and a vet's are never an image's, which no vet reads: only the
+			// others are the admin's to let through.
+			if unchecked == nil && !door.UnderPrefix(k, "devopsy.") && !s.policy.Vetted(k) {
+				unchecked = &door.UncheckedLabel{Service: svc, Keys: []string{k}}
 			}
+		}
+		if len(details) > 1 {
+			return imageLabelsRefused{&report.Failure{
+				Msg:      "service " + svc + ": its image sets a label this server does not take",
+				Details:  append(details, "it comes from the image itself (a LABEL in its Dockerfile, or its base image's), not from the compose file"),
+				Remedies: []report.Remedy{report.Fix("remove the LABEL and build the image again, or use an image without it")},
+			}, unchecked}
 		}
 	}
 	return nil
+}
+
+// imageLabelsRefused is checkImageLabels' refusal of an image's own labels, said as its Failure,
+// with the first label under no prefix the server checks or lets through, when one is
+// (door.UncheckedLabel), for refusedLabels.
+type imageLabelsRefused struct {
+	*report.Failure
+	unchecked error
+}
+
+func (r imageLabelsRefused) Unwrap() []error {
+	if r.unchecked == nil {
+		return []error{r.Failure}
+	}
+	return []error{r.Failure, r.unchecked}
+}
+
+// refusedLabels refuses with err through the side's logger (doorRefusedOn), then, when a
+// refusal among why is of a label under no prefix the server checks or lets through
+// (door.UncheckedLabel), says the admin's code for the project user to pass on
+// (report.LabelUnchecked): the project may remove the label, and only the admin can give its
+// prefix a vet (door: vets:) or let it through (door: labels:).
+func (s *doorSide) refusedLabels(err error, why ...error) int {
+	l := s.logger()
+	code := doorRefusedOn(l, doorRefusal(s.handedOver), err)
+	for _, e := range why {
+		var u *door.UncheckedLabel
+		if errors.As(e, &u) {
+			l.SayForAdmin(report.ErrorLevel, report.LabelUnchecked)
+			break
+		}
+	}
+	return code
 }
 
 // startImage is the image svc's start runs, as compose is to name it, and that image's
@@ -2020,7 +2411,7 @@ func (s *doorSide) ensureBuilder() ([]string, error) {
 	}
 	// Its network, made again when a prune took it, and its container on it (builderBootable).
 	network_ := func() error {
-		if err := builderBootable(probe, s.policy.Space, s.policy.Project, s.timing.orServer()); err != nil {
+		if err := builderBootable(probe, s.policy.Space, s.policy.Project, s.builderTiming()); err != nil {
 			return fmt.Errorf("refused: %s's builder cannot boot: %v", s.policy.Project, err)
 		}
 		return nil
@@ -2052,7 +2443,7 @@ func (s *doorSide) ensureBuilder() ([]string, error) {
 		// (repairUnder), so that no build boots or runs on it meanwhile.
 		// Its refusal says which step stopped it: the wait (it stays as it is), a look (it does
 		// not read), the removal (it stays) or the make (it is gone).
-		err := repairUnder(s.policy.Space, s.policy.Project, s.timing.orServer(), func() (bool, error) {
+		err := repairUnder(s.policy.Space, s.policy.Project, s.builderTiming(), func() (bool, error) {
 			_, ok, err := right()
 			if err != nil {
 				return false, fmt.Errorf("does not read: %v", err)
@@ -2110,7 +2501,7 @@ func (s *doorSide) logins(config string) (string, error) {
 
 // writeLogins writes the logins' directory (logins).
 func (s *doorSide) writeLogins(config string) (string, error) {
-	out, err := doorAnswer(s.read("cat", config), maxLogins, doorReadWait)
+	out, err := doorAnswer(s.read("cat", config), maxLogins, s.bound.within(doorReadWait))
 	auths := map[string]map[string]string{}
 	if err == nil {
 		var parsed struct {

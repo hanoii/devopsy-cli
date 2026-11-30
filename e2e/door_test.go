@@ -61,8 +61,23 @@ chown devopsy `+doorSpace+`
 chown devopsy /usr/local/bin/devopsy
 cat >/usr/local/bin/door-vet <<'V'
 #!/bin/sh
-# The admin's program: refuses a label naming what it was told to.
-if grep -q '"vetted.refuse"'; then echo "refused by the vet" >&2; exit 2; fi
+# The admin's program: refuses a label naming what it was told to, and for one asking it to
+# (vetted.slow) waits while `+doorVetHold+` is there, with a child and a temporary file of
+# its own, its pid and its child's in /tmp/door-vet-pids for the test.
+in=$(cat)
+case $in in *'"vetted.refuse"'*) echo "refused by the vet" >&2; exit 1 ;; esac
+case $in in *'"vetted.slow"'*)
+  # A child killed right after its fork may run on past its trap, holding the vet's stdout.
+  [ -e `+doorVetHold+` ] || exit 0
+  tmp=$(mktemp /tmp/door-vet-tmp.XXXXXX)
+  trap 'rm -f "$tmp"' EXIT
+  trap 'exit 143' TERM
+  sleep 600 & child=$!
+  echo "$$ $child" >/tmp/door-vet-pids
+  while [ -e `+doorVetHold+` ]; do sleep 0.2; done
+  kill "$child" ;;
+esac
+exit 0
 V
 chmod 755 /usr/local/bin/door-vet
 install -d -o devopsy -g devopsy /home/devopsy/.config /home/devopsy/.config/devopsy
@@ -70,6 +85,7 @@ cat >/home/devopsy/.config/devopsy/config.yaml <<'C'
 door:
   space: `+doorSpace+`
   vets: [{prefix: vetted., command: /usr/local/bin/door-vet}]
+  labels: [listed.]
 C
 chown devopsy /home/devopsy/.config/devopsy/config.yaml
 # Docker's daemon in a cgroup of its own, as systemd's docker.service has it on a server: the
@@ -89,6 +105,10 @@ su -s /bin/sh devopsy -c 'devopsy --util-image'
 	}
 	return name
 }
+
+// doorVetHold is the file the door server's vet waits on while it is there, for a label
+// vetted.slow: a test holding a vet makes it as root, and resetLane removes it.
+const doorVetHold = "/tmp/door-vet-hold"
 
 // doorBuildkitBase is the project builders' config as the door server's setup wrote it, the
 // lane's mirror in it: a test's registry adds itself to <space>/buildx/buildkitd.default.toml
@@ -1108,7 +1128,8 @@ DEVOPSY_UID=`+doorClaim(t, project, "prod")+` docker compose exec -T web sh -c '
 }
 
 // What an image gives its containers, past any check of a file's, and the admin's say over
-// labels: both only show on a real build and a real up.
+// labels (a vet, a prefix let through, any other refused with its code): all only show on a
+// real build and a real up.
 func TestDoorLabelsFromAnImageAndTheVet(t *testing.T) {
 	dir := doorProject(t, "doorlabel", `services:
   web:
@@ -1122,7 +1143,7 @@ func TestDoorLabelsFromAnImageAndTheVet(t *testing.T) {
 	})
 	commitAll(t, dir)
 	out, code := op(t, dir, "devopsy @prod --release")
-	if code == 0 || !strings.Contains(out, "refused") || !strings.Contains(out, "devopsy.role") {
+	if code == 0 || !strings.Contains(out, "its image sets a label this server does not take") || !strings.Contains(out, "label: devopsy.role") {
 		t.Errorf("an image's label claiming a role (%d):\n%s", code, out)
 	}
 	if out, _ := doorRoot(t, "docker ps -q --filter label=devopsy.role=claimed"); strings.TrimSpace(out) != "" {
@@ -1133,11 +1154,45 @@ func TestDoorLabelsFromAnImageAndTheVet(t *testing.T) {
 `+doorService+`    labels: {vetted.refuse: "1"}
     command: sleep 100000
 `, nil)
-	if out, code := op(t, vet, "devopsy @prod --release"); code == 0 || !strings.Contains(out, "refused by the vet") {
+	// The vet's refusal, the project's to fix, ends with the door's own line, before the switch.
+	if out, code := op(t, vet, "devopsy @prod --release"); code == 0 || !strings.Contains(out, "refused by the vet") ||
+		!strings.Contains(out, "refused by this server's check of the project's vetted.* labels, for what it says above, so nothing would start") {
 		t.Errorf("the vet (%d):\n%s", code, out)
 	}
 	if out, _ := doorRoot(t, "grep -c 'refused by the vet' "+doorSpace+"/refused.log"); strings.TrimSpace(out) == "0" {
 		t.Errorf("not logged: %s", out)
+	}
+	// A label under no vet's prefix nor one let through, in the file or the image, is refused
+	// with the admin's code; under door: labels:, or image metadata, both start.
+	unvetted := doorProject(t, "doorunvet", `services:
+  web:
+`+doorService+`    labels: {unvetted.x: "1"}
+    command: sleep 100000
+`, nil)
+	if out, code := op(t, unvetted, "devopsy @prod --release"); code == 0 || !strings.Contains(out, "the label unvetted.x is under no prefix this server checks or lets through") || !strings.Contains(out, "W0013") {
+		t.Errorf("a label under no prefix (%d):\n%s", code, out)
+	}
+	listed := doorProject(t, "doorlisted", `services:
+  web:
+    build: {context: ./own}
+    user: "${DEVOPSY_UID:?}:${DEVOPSY_UID:?}"
+    security_opt: [no-new-privileges]
+    labels: {listed.x: "1"}
+    command: sleep 100000
+`, map[string]string{
+		".devopsy/own/Dockerfile": "FROM busybox:1.37\nLABEL listed.y=1 org.opencontainers.image.title=web vendor.x=1\n",
+		".devopsy/config.yaml":    "project: doorlisted\ndefaults:\n  release: deploy\n  rollback: deploy\nenvironments:\n  prod: {}\n",
+	})
+	commitAll(t, listed)
+	if out, code := op(t, listed, "devopsy @prod --release"); code == 0 || !strings.Contains(out, "label: vendor.x") || !strings.Contains(out, "W0013") || strings.Contains(out, "label: listed.y") || strings.Contains(out, "label: org.opencontainers") {
+		t.Errorf("an image's label under no prefix (%d):\n%s", code, out)
+	}
+	if out, code := op(t, listed, "printf 'FROM busybox:1.37\\nLABEL listed.y=1 org.opencontainers.image.title=web\\n' >.devopsy/own/Dockerfile"); code != 0 {
+		t.Fatalf("the Dockerfile (%d): %s", code, out)
+	}
+	commitAll(t, listed)
+	if out, code := op(t, listed, "devopsy @prod --release"); code != 0 {
+		t.Errorf("labels let through and image metadata, the file's and the image's (%d):\n%s", code, out)
 	}
 }
 
@@ -2525,6 +2580,83 @@ func TestDoorReleaseCutOff(t *testing.T) {
 	}
 }
 
+// A project user's release cancelled while the admin's vet runs, by the operator's Ctrl-C and by
+// the operator killed (a dropped session): the vet and its child end, its EXIT trap removes its
+// temporary file, the release lock is free and nothing live changes, and the next release goes
+// on through the same vet, so no start lock or generation stayed held either.
+func TestDoorCutReleaseEndsItsVet(t *testing.T) {
+	dir := doorProject(t, "doorvetcut", `services:
+  web:
+`+doorService+`    labels: {vetted.slow: "1"}
+    command: [sleep, infinity]
+`, nil)
+	user := "devopsy-doorvetcut"
+	t.Cleanup(func() {
+		op(t, "/", "pkill -9 -f '^devopsy @prod'; pkill -9 -x ssh; pkill -x script; true")
+		doorRoot(t, "rm -f "+doorVetHold+" /tmp/door-vet-pids /tmp/door-vet-tmp.*; pkill -f '[d]oor-vet'; true")
+	})
+	as := func(script string) (string, int) {
+		t.Helper()
+		out, code := execIn(t, []string{"-u", user, "-w", "/home/" + user, doorServer(t)}, script)
+		return strings.TrimSpace(out), code
+	}
+	current := func() string {
+		t.Helper()
+		out, _ := as("readlink doorvetcut/prod/current")
+		return out
+	}
+	if out, code := op(t, dir, "devopsy @prod --release"); code != 0 {
+		t.Fatalf("a first release (%d):\n%s", code, out)
+	}
+	first := current()
+	// cut starts a release held in the vet and cuts it as how says, then checks what is left.
+	cut := func(how string, run, end func()) {
+		t.Helper()
+		doorRoot(t, "rm -f /tmp/door-vet-pids; touch "+doorVetHold)
+		op(t, dir, `printf '# %s\n' "$(date +%s%N)" >>.devopsy/compose.yaml`)
+		run()
+		eventually(t, time.Minute, how+": the vet running", func() bool {
+			_, code := doorRoot(t, "test -s /tmp/door-vet-pids")
+			return code == 0
+		})
+		end()
+		eventually(t, quiet(6, 20*time.Second), how+": the release lock freed", func() bool {
+			_, code := as("flock -n doorvetcut/prod/.lock true")
+			return code == 0
+		})
+		// Each pid gone, a zombie (the server's init here reaps none) or another program's by now.
+		eventually(t, 20*time.Second, how+": the vet and its child gone", func() bool {
+			out, _ := doorRoot(t, "for p in $(cat /tmp/door-vet-pids); do ps -o stat=,args= -p $p; done | grep -v '^Z'")
+			return !strings.Contains(out, "door-vet") && !strings.Contains(out, "sleep 600")
+		})
+		if out, _ := doorRoot(t, "ls /tmp/door-vet-tmp.* 2>/dev/null"); strings.TrimSpace(out) != "" {
+			t.Errorf("%s: the vet's temporary file stayed: %s", how, out)
+		}
+		if now := current(); now != first {
+			t.Errorf("%s: current changed before the switch: %s, was %s", how, now, first)
+		}
+	}
+	cut("Ctrl-C", func() { inTerminal(t, dir, "devopsy @prod --release", "/tmp/doorvetcut") }, func() {
+		if out, code := op(t, "/", `pid=$(pgrep -n -f '^devopsy @prod') && kill -INT -$(ps -o pgid= -p "$pid" | tr -d ' ')`); code != 0 {
+			t.Fatalf("Ctrl-C (%d): %s", code, out)
+		}
+		if got := terminalCode(t, "/tmp/doorvetcut"); got != "exit=130" {
+			out, _ := op(t, "/", "cat /tmp/doorvetcut")
+			t.Errorf("Ctrl-C: %s\n%s", got, out)
+		}
+	})
+	cut("the operator killed", func() { background(t, dir, fast()+" devopsy @prod --release", "/tmp/doorvetcut.log") }, func() {
+		op(t, "/", "pkill -9 -f '^devopsy @prod'; pkill -9 -x ssh; true")
+	})
+	doorRoot(t, "rm -f "+doorVetHold)
+	if out, code := op(t, dir, "devopsy @prod --release"); code != 0 {
+		t.Fatalf("the next release (%d):\n%s", code, out)
+	}
+	if current() == first {
+		t.Error("the next release did not switch")
+	}
+}
+
 // Reflinks through the door, a project's data and its clones on an XFS in the door's space
 // (a loop device, bound where the door puts this project's mnt and clones, with the space's
 // own options): a child's first release clones the parent's data, in a clone's directory the
@@ -2998,5 +3130,32 @@ chmod 755 ~/doorword/.devopsy/capabilities/env/compute`
 		if ran, _ := doorRoot(t, "test -e /tmp/doorword-ran && echo ran"); strings.TrimSpace(ran) == "ran" || code == 0 {
 			t.Errorf("sudo took %q to devopsy (%d), the project's program ran: %s", word, code, out)
 		}
+	}
+}
+
+// A project user's sync on the same server (the door's rsync form, the one request that names
+// an entry already there) goes through an owned entry whose owner set its own mode since, as a
+// database does its data directory's at each start: the door leaves an entry it finds as it is
+// (makeEntry), where a setfacl as the deploy user, neither its owner nor root, would fail and
+// cut the sync after its services stopped.
+func TestDoorSyncIntoAnEntryItsOwnerSetTheModeOf(t *testing.T) {
+	dir := doorProject(t, "doormode", `services:
+  web:
+`+doorService+`    command: [sleep, infinity]
+    volumes: [./mnt/data:/d]
+    labels: {devopsy.mnt.owner: user, devopsy.data: "true", devopsy.data.version: any}
+`, nil)
+	must := func(what, script string) {
+		t.Helper()
+		if out, code := op(t, dir, script); code != 0 {
+			t.Fatalf("%s (%d):\n%s", what, code, out)
+		}
+	}
+	must("a first release", "devopsy @prod --release")
+	must("a child's release, its first sync", "devopsy @dev --release")
+	// The entry's owner, its container's uid, sets its own directory's mode.
+	must("the owner's chmod of its entry", "devopsy @dev exec -T web chmod 700 /d")
+	if out, code := op(t, dir, "devopsy @dev --sync --yes"); code != 0 {
+		t.Errorf("a sync into an entry whose owner set its mode (%d):\n%s\nthe child's entries:\n%s", code, out, doorEntries(t, "doormode-dev"))
 	}
 }

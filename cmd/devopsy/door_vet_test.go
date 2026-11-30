@@ -1,0 +1,506 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/hanoii/devopsy-cli/internal/door"
+	"github.com/hanoii/devopsy-cli/internal/remote"
+	"github.com/hanoii/devopsy-cli/internal/report"
+	"github.com/hanoii/devopsy-cli/internal/uids"
+)
+
+// vetSide is a door side for running vets alone, saying what it says into said.
+func vetSide(t *testing.T, said *bytes.Buffer) *doorSide {
+	t.Helper()
+	return &doorSide{policy: door.Policy{Project: "shop", User: "devopsy-shop", Space: filepath.Join(t.TempDir(), "space")}, log: report.New(said, false, 0)}
+}
+
+// A vet's exit says its verdict: 0 allows; 1 is the project's refusal, exit 2, which the door
+// ends with a line of its own built from the vet's prefix, its count when the vet printed a
+// problems line, saying that nothing started, or at a judge that nothing would; 3 is a refusal
+// for now, exit doorForNow, the door's line saying to try again; 2, any other status and a vet
+// that does not start are the admin's, said by W0011 for the project user to pass on, exit
+// doorForNow, of the moment for the project. Its stdout holds only whole lines of its own
+// forms, at most one problems line, within what the door reads: anything else is a broken vet,
+// the admin's, never run again even when it asked to be.
+func TestDoorVetVerdicts(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	refusal := "devopsy: error: refused by this server's check of the project's vetted.* labels"
+	failed := "devopsy: error: " + report.VetFailed.Msg() + "\ndevopsy: | " + report.VetFailed.ForAdmin() + "\n"
+	forNow := "devopsy: error: refused for now by this server's check of the project's vetted.* labels"
+	for name, c := range map[string]struct {
+		script string // the vet's, after reading stdin; "" for none there
+		code   int
+		said   string // what the door says, whole
+	}{
+		"allows":                {"exit 0", 0, ""},
+		"allows, a count":       {"echo 'problems 0'; exit 0", 0, ""},
+		"the project's":         {"echo 'bad label' >&2; exit 1", 2, refusal + ", for what it says above, so nothing started\n"},
+		"the project's, counts": {"echo 'problems 2'; exit 1", 2, refusal + ": 2 problems, above, so nothing started\n"},
+		"the project's, one":    {"echo 'problems 1'; exit 1", 2, refusal + ": 1 problem, above, so nothing started\n"},
+		"for now":               {"echo 'blog still starts' >&2; exit 3", doorForNow, forNow + ", so nothing started: try again\n"},
+		"the admin's":           {"echo 'no jq' >&2; exit 2", doorForNow, failed},
+		"another status":        {"exit 4", doorForNow, failed},
+		"killed by a signal":    {"kill -9 $$", doorForNow, failed},
+		"not there":             {"", doorForNow, failed},
+		"another line":          {"echo hello; exit 0", doorForNow, failed},
+		"again, another line":   {"echo again; echo hello; exit 0", doorForNow, failed},
+		"a part of a line":      {"printf 'problems 2'; exit 1", doorForNow, failed},
+		"two counts":            {"echo 'problems 1'; echo 'problems 1'; exit 1", doorForNow, failed},
+		"a count of no form":    {"echo 'problems 02'; exit 1", doorForNow, failed},
+		"an empty line":         {"echo; exit 0", doorForNow, failed},
+		// A counter holds 18 digits (parseDecimal): a bump to past it would leave one no read
+		// takes back.
+		"a bump to the last number": {"echo 'bump shop 999999999999999998'; exit 0", 0, ""},
+		"a bump past the last":      {"echo 'bump shop 999999999999999999'; exit 0", doorForNow, failed},
+		// A megabyte, past what is read and past a full pipe's size after it, so a door that
+		// stopped reading at its limit would leave the vet blocked on its write until its bound.
+		"past what is read": {"head -c 1048576 /dev/zero | tr '\\0' x; echo; exit 0", doorForNow, failed},
+	} {
+		vet := filepath.Join(dir, strings.ReplaceAll(name, " ", "-"))
+		if c.script != "" {
+			write(t, vet, "#!/bin/sh\ncat >/dev/null\n"+c.script+"\n", 0o755)
+		}
+		var said bytes.Buffer
+		if code := vetSide(t, &said).vet(remote.DoorVet{Prefix: "vetted.", Command: vet}, []byte(`{"name":"shop-prod"}`)); code != c.code || said.String() != c.said {
+			t.Errorf("%s: exit %d, said:\n%s\nwant exit %d, said:\n%s", name, code, said.String(), c.code, c.said)
+		}
+	}
+	for _, c := range []struct {
+		script string
+		code   int
+		said   string
+	}{
+		{"echo 'problems 2'; exit 1", 2, refusal + ": 2 problems, above, so nothing would start\n"},
+		{"exit 3", doorForNow, forNow + ", so nothing would start: try again\n"},
+	} {
+		vet := filepath.Join(dir, "judged")
+		write(t, vet, "#!/bin/sh\ncat >/dev/null\n"+c.script+"\n", 0o755)
+		var said bytes.Buffer
+		side := vetSide(t, &said)
+		side.judging = true
+		if code := side.vet(remote.DoorVet{Prefix: "vetted.", Command: vet}, nil); code != c.code || said.String() != c.said {
+			t.Errorf("at a judge, %s: exit %d, said:\n%s", c.script, code, said.String())
+		}
+	}
+}
+
+// A vet's bump lines are honoured after each of its runs, whatever its exit: each live
+// project's counter made greater than the line's number, never lowered, so the same line twice
+// is one bump, and a line for a project no live user's skipped, its directory never made. A run
+// that printed again runs once more, after its bumps, under its own bound, and the rerun's
+// verdict stands, an again in it running nothing more, and the rerun alone is told it is one
+// (DEVOPSY_DOOR_RERUN=1, unset in the first run); a vet that did not print again runs once,
+// whatever it bumped and however it exited.
+func TestDoorVetBumpsThenRerunsWhenAsked(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	doorDir := filepath.Join(dir, "door")
+	write(t, door.LiveUsersOf(doorDir), "devopsy-shop shop 00000000000000aa\ndevopsy-blog blog 00000000000000bb\n", 0o600)
+	counter := door.GenerationCounterOf(doorDir, "blog")
+	// vet runs a vet whose first run runs first and every later one then, and gives the door's
+	// exit, a line for each run with its DEVOPSY_DOOR_RERUN ("unset" when it had none) and what
+	// the door said.
+	vet := func(t *testing.T, first, then string) (int, string, string) {
+		t.Helper()
+		d := t.TempDir()
+		runs, v := filepath.Join(d, "runs"), filepath.Join(d, "vet")
+		write(t, v, "#!/bin/sh\ncat >/dev/null\necho \"${DEVOPSY_DOOR_RERUN-unset}\" >>"+runs+"\nif [ \"$(grep -c . "+runs+")\" = 1 ]; then\n"+first+"\nelse\n"+then+"\nfi\n", 0o755)
+		var said bytes.Buffer
+		side := vetSide(t, &said)
+		side.gens = generations{doorDir: doorDir}
+		code := side.vet(remote.DoorVet{Prefix: "vetted.", Command: v}, nil)
+		return code, readString(runs), said.String()
+	}
+	refusal := "devopsy: error: refused by this server's check of the project's vetted.* labels"
+	seen := filepath.Join(dir, "seen")
+	if code, runs, said := vet(t, "echo 'bump blog 3'; echo 'bump gone 5'; echo again; exit 1", "cat "+counter+" >"+seen+"; echo 'problems 1'; exit 1"); code != 2 || runs != "unset\n1\n" ||
+		said != refusal+": 1 problem, above, so nothing started\n" || readString(counter) != "4\n" || readString(seen) != "4\n" {
+		t.Errorf("a rerun asked after a bump: exit %d, runs %q, counter %q, %q at the rerun, said:\n%s", code, runs, readString(counter), readString(seen), said)
+	}
+	if fileExists(door.GenerationsOf(doorDir, "gone")) {
+		t.Error("a bump made a directory for a project no live user's")
+	}
+	if code, runs, said := vet(t, "echo 'bump blog 1'; exit 1", "exit 0"); code != 2 || runs != "unset\n" || said != refusal+", for what it says above, so nothing started\n" || readString(counter) != "4\n" {
+		t.Errorf("a refusal after a bump below the counter, no rerun asked: exit %d, runs %q, counter %q, said:\n%s", code, runs, readString(counter), said)
+	}
+	if code, runs, said := vet(t, "echo 'bump blog 4'; echo 'bump blog 4'; echo again; exit 1", "echo 'bump blog 4'; echo again; exit 0"); code != 0 || runs != "unset\n1\n" || said != "" || readString(counter) != "5\n" {
+		t.Errorf("one bump asked twice a run, in two runs, the rerun asking again: exit %d, runs %q, counter %q, said:\n%s", code, runs, readString(counter), said)
+	}
+	if code, runs, _ := vet(t, "echo again; exit 0", "exit 1"); code != 2 || runs != "unset\n1\n" {
+		t.Errorf("an allow asking a rerun: exit %d, runs %q", code, runs)
+	}
+}
+
+// trappedVet is a vet's script that asks to be run again, makes a temporary file at tmp,
+// removed by its EXIT trap, then starts a child that outlives it unless killed, its pid written
+// to child once there.
+func trappedVet(tmp, child string) string {
+	return "#!/bin/sh\necho again\n: >" + tmp + "\ntrap 'rm -f " + tmp + "' EXIT\ntrap 'exit 143' TERM\nsleep 30 & echo $! >" + child + ".new\nmv " + child + ".new " + child + "\nwait\n"
+}
+
+// A vet runs bounded: past its bound, the door ends its process group, what it started
+// included, SIGTERM first so its traps clean up, and refuses the start as the admin's, by
+// W0012, the wait said, of the moment, never running it again though it asked: the bound is
+// the whole wait. Its bound is its own (vetWait) or, at a judge, what is left of the bound the
+// judge's waits share (doorSide.bound), when that is less: the door's side of an ask never
+// outlasts its caller's doorAskWait.
+func TestDoorVetEndsAtItsBound(t *testing.T) {
+	t.Parallel()
+	for _, shared := range []bool{false, true} {
+		dir := t.TempDir()
+		vet, child, tmp := filepath.Join(dir, "vet"), filepath.Join(dir, "child"), filepath.Join(dir, "tmp")
+		write(t, vet, trappedVet(tmp, child), 0o755)
+		var said bytes.Buffer
+		side := vetSide(t, &said)
+		// Long enough for the vet to start its child under the parallel tests' load.
+		if shared {
+			side.bound = newSharedBound(2 * time.Second)
+		} else {
+			side.vetWait = 2 * time.Second
+		}
+		start := time.Now()
+		if code := side.vet(remote.DoorVet{Prefix: "vetted.", Command: vet}, nil); code != doorForNow || time.Since(start) > 10*time.Second {
+			t.Errorf("shared %v, a vet past its bound: exit %d after %s", shared, code, time.Since(start))
+		}
+		want := "devopsy: waiting for this server's check of the project's vetted.* labels, up to 2 seconds\ndevopsy: error: " + report.VetTimedOut.Msg() + "\ndevopsy: | " + report.VetTimedOut.ForAdmin() + "\n"
+		// Cut by what was left of the request's time, not by its own: no W0012, which says the
+		// vet's two minutes.
+		if shared {
+			want = "devopsy: waiting for this server's check of the project's vetted.* labels, up to 2 seconds\ndevopsy: error: " + vetCutShort("vetted.", false) + "\n"
+		}
+		if said.String() != want {
+			t.Errorf("shared %v, said:\n%s\nwant:\n%s", shared, said.String(), want)
+		}
+		waitGone(t, child)
+		if fileExists(tmp) {
+			t.Errorf("shared %v: the vet's EXIT trap never ran", shared)
+		}
+	}
+}
+
+// A judge's door side shares one bound across its waits from the request's start (judgeBound,
+// before its file is taken), passed to the live users' list and the generations (begin); any
+// other request none: a compose request's start is a hand-over, as long as the operator's
+// command.
+func TestDoorJudgeSharesOneBound(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	users := doorUsers{dir: dir, read: func() (*remote.Door, error) { return &remote.Door{}, nil }, log: report.New(io.Discard, false, 0)}
+	for _, c := range []struct {
+		request string
+		bound   bool
+	}{{"judge", true}, {"compose", false}, {"uids", false}} {
+		side := &doorSide{policy: door.Policy{Project: "shop"}, log: report.New(io.Discard, false, 0), bound: judgeBound([]string{c.request})}
+		if code := side.begin(users, []string{c.request}); code != 0 {
+			t.Fatalf("%s: begin exit %d", c.request, code)
+		}
+		if (side.bound != nil) != c.bound || side.gens.bound != side.bound {
+			t.Errorf("%s: a shared bound %v, its generations' the same %v", c.request, side.bound != nil, side.gens.bound == side.bound)
+		}
+		if left := side.bound.within(0); c.bound && (left > waitBound || left < waitBound-time.Minute) {
+			t.Errorf("%s: %s left of the shared bound", c.request, left)
+		}
+	}
+}
+
+// waitGone fails unless the process whose pid is in file ends soon.
+func waitGone(t *testing.T, file string) {
+	t.Helper()
+	pid, _ := strconv.Atoi(strings.TrimSpace(readString(file)))
+	if pid <= 0 {
+		t.Fatalf("no pid in %s", file)
+	}
+	for deadline := time.Now().Add(10 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+			t.Errorf("the vet's child (%d) outlived it", pid)
+			return
+		}
+	}
+}
+
+// A vet's run ends with the vet, within its bound: a process it left behind in a session of its
+// own, outside the group the door ends, still holding the vet's stdout and stderr, keeps the
+// door neither past the vet's exit nor past the bound, and the vet's own exit is its verdict.
+func TestDoorVetEndsThoughAStrayHoldsItsOutput(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("setsid"); err != nil {
+		t.Skip("no setsid here")
+	}
+	dir := t.TempDir()
+	vet, stray := filepath.Join(dir, "vet"), filepath.Join(dir, "stray")
+	write(t, vet, "#!/bin/sh\ncat >/dev/null\nsetsid sleep 30 &\necho $! >"+stray+".new\nmv "+stray+".new "+stray+"\nexit 0\n", 0o755)
+	var said bytes.Buffer
+	side := vetSide(t, &said)
+	side.vetWait = 2 * time.Second
+	code := make(chan int, 1)
+	go func() { code <- side.vet(remote.DoorVet{Prefix: "vetted.", Command: vet}, nil) }()
+	end := func() {
+		if pid, _ := strconv.Atoi(strings.TrimSpace(readString(stray))); pid > 0 {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
+	}
+	select {
+	case got := <-code:
+		end()
+		if got != 0 {
+			t.Errorf("a vet that allowed, a stray of its own left behind: exit %d, said:\n%s", got, said.String())
+		}
+	case <-time.After(10 * time.Second):
+		end()
+		t.Errorf("the door still waits 10 seconds after its vet exited, past its bound of 2, for a stray holding the vet's output; exit %d once the stray was killed", <-code)
+	}
+}
+
+// A door interrupted while its vet runs (a release cancelled) ends the vet's process group,
+// SIGTERM first so its traps clean up, then SIGKILL for a vet that ignores it, and ends with the
+// signal's exit, within the two seconds sudo gives it before killing it (its terminate_command),
+// which would leave the vet's group running: a vet left running would go on writing on the
+// project's behalf. In a helper process (vetCutHelper), since the door then exits.
+func TestDoorVetCutBySignal(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for _, c := range []struct{ name, script string }{
+		{"trapped", trappedVet(filepath.Join(dir, "tmp"), filepath.Join(dir, "trapped.child"))},
+		{"stubborn", "#!/bin/sh\ntrap '' TERM\necho $$ >" + filepath.Join(dir, "stubborn.child") + ".new\nmv " + filepath.Join(dir, "stubborn.child") + ".new " + filepath.Join(dir, "stubborn.child") + "\nwhile :; do sleep 0.1; done\n"},
+	} {
+		vet, child := filepath.Join(dir, c.name), filepath.Join(dir, c.name+".child")
+		write(t, vet, c.script, 0o755)
+		door := exec.Command(os.Args[0], "-test.run", "^$")
+		door.Env = append(os.Environ(), "DEVOPSY_TEST_VET_CUT="+vet)
+		if err := door.Start(); err != nil {
+			t.Fatal(err)
+		}
+		for deadline := time.Now().Add(startWait); !fileExists(child); time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				_ = door.Process.Kill()
+				t.Fatalf("%s: the vet never started", c.name)
+			}
+		}
+		if err := door.Process.Signal(syscall.SIGTERM); err != nil {
+			t.Fatal(err)
+		}
+		signalled := time.Now()
+		var exit *exec.ExitError
+		if err := door.Wait(); !errors.As(err, &exit) || exit.ExitCode() != 128+int(syscall.SIGTERM) {
+			t.Errorf("%s: the door went on past the signal (%v)", c.name, err)
+		}
+		if took := time.Since(signalled); took >= 2*time.Second {
+			t.Errorf("%s: the door ended %s after the signal, past sudo's two seconds", c.name, took)
+		}
+		waitGone(t, child)
+	}
+	if fileExists(filepath.Join(dir, "tmp")) {
+		t.Error("the vet's EXIT trap never ran")
+	}
+}
+
+// vetCutHelper runs the vet at vet as the door does, for TestDoorVetCutBySignal to signal.
+func vetCutHelper(vet string) {
+	side := &doorSide{policy: door.Policy{Project: "shop", User: "devopsy-shop", Space: filepath.Join(filepath.Dir(vet), "space")}}
+	os.Exit(side.vet(remote.DoorVet{Prefix: "vetted.", Command: vet}, nil))
+}
+
+// A judge is a start's checks with nothing started: it holds the start locks and the
+// generation while its vet runs and lets them go as it returns, claims no image, seals no bind
+// (the vet reads the real path) and runs no exec, and its vet runs in the very environment a
+// start's does; with images it claims what an up would start and judges the images' own
+// labels, a vetted one refused, running no vet. A start then reaches the vet on the same labels,
+// its image pinned and its bind sealed. A vet's failure, the admin's, is doorForNow at a judge,
+// for the restart's words, and 2 at a start, as ever.
+//
+// Not parallel: it sets PATH (doorFakes) and doorLog.
+func TestDoorJudgeStartsNothing(t *testing.T) {
+	doorFakes(t)
+	dir := t.TempDir()
+	saved := doorLog
+	t.Cleanup(func() { doorLog = saved })
+	doorLog = filepath.Join(dir, "refused.log")
+	tree := filepath.Join(dir, "tree")
+	conf := filepath.Join(tree, "prod", "conf")
+	write(t, conf, "x\n", 0o644)
+	docker := doorImageFake(t, dir)
+	fakeManifest(t, dir, plainManifest("busybox"), "busybox:1.37")
+	write(t, filepath.Join(dir, "store"), "devopsy.internal/shop-prod/web|sha256:s1||devopsy.internal/shop-prod/web|{\"Vetted.Enable\":\"true\"}\n", 0o644)
+	root, doorDir := filepath.Join(dir, "root"), filepath.Join(dir, "door")
+	store := uids.StoreAt(root)
+	prod := uids.Owner{Project: "shop", Env: "prod"}
+	uid, _, err := store.LookupPair(prod)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claims, err := projectClaims(store, "shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	startLock := filepath.Join(root, uids.DirName, "locks", prod.String())
+	gen := door.GenerationLockOf(doorDir, "shop", 0)
+	// The vet keeps what it was given and whether the locks were held (1) or free (0), and
+	// refuses when told.
+	seen := filepath.Join(dir, "seen")
+	probe := `perl -e 'use Fcntl ":flock"; open(my $f, "<", $ARGV[0]) or exit 2; exit(flock($f, LOCK_EX|LOCK_NB) ? 0 : 1)'`
+	vet := filepath.Join(dir, "vet")
+	write(t, vet, "#!/bin/sh\ncat >"+seen+".in\nenv | grep -v '^_=' | sort >"+seen+".env\n"+probe+" "+startLock+"; s=$?\n"+probe+" "+gen+"; echo \"$s $?\" >"+seen+".locks\n[ ! -f "+dir+"/admin ] || exit 2\n[ ! -f "+dir+"/refuse ]\n", 0o755)
+	side := func() *doorSide {
+		return &doorSide{policy: door.Policy{Project: "shop", User: "devopsy-shop", Space: filepath.Join(dir, "space"), Tree: tree},
+			claims: claims, uidRoot: root, vets: []remote.DoorVet{{Prefix: "vetted.", Command: vet}}, real: docker, imagesRoot: dir,
+			env: []string{"PATH=" + os.Getenv("PATH")}, gens: generations{doorDir: doorDir}}
+	}
+	file := func(image string) map[string]any {
+		return map[string]any{"name": "shop-prod", "services": map[string]any{"web": map[string]any{
+			"image": image, "user": fmt.Sprintf("%d:%d", uid, uid), "security_opt": []any{"no-new-privileges"},
+			"labels":  map[string]any{"vetted.x": "1"},
+			"volumes": []any{map[string]any{"type": "bind", "source": conf, "target": "/conf", "read_only": true}},
+		}}}
+	}
+	type given struct {
+		Services map[string]struct {
+			Image      string
+			PullPolicy string `json:"pull_policy"`
+			Labels     map[string]string
+			Volumes    []struct{ Source string }
+		}
+	}
+	read := func() given {
+		t.Helper()
+		var g given
+		if err := json.Unmarshal([]byte(readString(seen+".in")), &g); err != nil {
+			t.Fatalf("the vet's stdin: %v", err)
+		}
+		return g
+	}
+	code := side().answer([]string{"judge", "", "file", "", filepath.Join(tree, "prod")}, file("busybox:1.37"), nil)
+	web := read().Services["web"]
+	if code != 0 || web.Image != "busybox:1.37" || web.PullPolicy != "never" || len(web.Volumes) != 1 || web.Volumes[0].Source != conf || web.Labels["vetted.x"] != "1" {
+		t.Errorf("the judge: exit %d, the vet read %+v", code, web)
+	}
+	if got := readString(seen + ".locks"); got != "1 1\n" {
+		t.Errorf("the start lock and the generation while the vet ran (1 held): %q", got)
+	}
+	if !probeFree(t, startLock) || !probeFree(t, gen) {
+		t.Error("the judge kept its locks after it returned")
+	}
+	if c := readString(filepath.Join(dir, "calls")); strings.Contains(c, "imagetools") || strings.Contains(c, "\nload") {
+		t.Errorf("the judge claimed an image:\n%s", c)
+	}
+	if fileExists(side().policy.Sealed()) {
+		t.Error("the judge sealed a bind")
+	}
+	judged := readString(seen + ".env")
+	if code := side().answer([]string{"judge", "", "file", "", filepath.Join(tree, "prod"), "vets"}, file("busybox:1.37"), nil); code != 2 {
+		t.Errorf("a judge of another word: exit %d", code)
+	}
+
+	// A label under no vet's prefix and none let through refuses before any vet runs, with the
+	// admin's code.
+	os.Remove(seen + ".in")
+	var said bytes.Buffer
+	unvetted := file("busybox:1.37")
+	unvetted["services"].(map[string]any)["web"].(map[string]any)["labels"].(map[string]any)["other.x"] = "1"
+	j := side()
+	j.log = report.New(&said, false, 0)
+	if code := j.answer([]string{"judge", "", "file", "", filepath.Join(tree, "prod")}, unvetted, nil); code != 2 || fileExists(seen+".in") ||
+		!strings.Contains(said.String(), "web: the label other.x is under no prefix this server checks or lets through\ndevopsy: error: W0013: ") {
+		t.Errorf("a judge of a label under no prefix: exit %d, a vet ran %v, said:\n%s", code, fileExists(seen+".in"), said.String())
+	}
+
+	// images: the claim an up makes, no vet.
+	os.Remove(seen + ".in")
+	if code := side().answer([]string{"judge", "", "file", "", filepath.Join(tree, "prod"), "images"}, file("busybox:1.37"), nil); code != 0 || fileExists(seen+".in") || !strings.Contains(readString(filepath.Join(dir, "calls")), "imagetools create ") {
+		t.Errorf("the judge of images: exit %d, a vet ran %v, calls:\n%s", code, fileExists(seen+".in"), readString(filepath.Join(dir, "calls")))
+	}
+	if code := side().answer([]string{"judge", "", "file", "", filepath.Join(tree, "prod"), "images"}, file("devopsy.internal/shop-prod/web"), nil); code != 2 {
+		t.Errorf("the judge of an image labelled under a vet's prefix: exit %d", code)
+	}
+
+	// The start, refused by its vet so that the door does not exec: the same environment.
+	write(t, filepath.Join(dir, "refuse"), "", 0o644)
+	if code := side().compose("", file("busybox:1.37"), "", filepath.Join(tree, "prod"), []string{"up", "-d"}); code != 2 {
+		t.Fatalf("the start: exit %d", code)
+	}
+	if got := readString(seen + ".env"); got != judged {
+		t.Errorf("a start's vet ran in\n%s\na judge's in\n%s", got, judged)
+	}
+	if web := read().Services["web"]; web.Image == "busybox:1.37" || web.Volumes[0].Source == conf || web.Labels["vetted.x"] != "1" {
+		t.Errorf("the start's vet read %+v", web)
+	}
+	// A vet's failure, the admin's, is of the moment at a judge, and a refusal like any other at
+	// a start.
+	write(t, filepath.Join(dir, "admin"), "", 0o644)
+	if code := side().answer([]string{"judge", "", "file", "", filepath.Join(tree, "prod")}, file("busybox:1.37"), nil); code != doorForNow {
+		t.Errorf("a judge whose vet failed: exit %d, want %d", code, doorForNow)
+	}
+	if code := side().compose("", file("busybox:1.37"), "", filepath.Join(tree, "prod"), []string{"up", "-d"}); code != 2 {
+		t.Errorf("a start whose vet failed: exit %d", code)
+	}
+	// Handed over, as a project user's compose is, its exit the command's: 1 for any refusal,
+	// one of the moment included.
+	handed := side()
+	handed.handedOver = true
+	if code := handed.compose("", file("busybox:1.37"), "", filepath.Join(tree, "prod"), []string{"up", "-d"}); code != 1 {
+		t.Errorf("a start handed over whose vet failed: exit %d, want 1", code)
+	}
+}
+
+// A request whose start fails on the live users' list says nothing of where the deploy user
+// keeps it: the door's settings that do not read by their code (W0014), any other failure in
+// words with no path, the path in the refusals' log alone.
+func TestDoorBeginSaysNoPath(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for _, c := range []struct {
+		err  error
+		want string
+	}{
+		{&remote.DoorUnread{Err: errors.New(dir + "/users/devopsy-shop.yaml: unknown key")}, report.DoorConfigUnread.Msg()},
+		{errors.New("open " + dir + "/live-users.tmp: permission denied"), report.DoorRecordsUnwritten.Msg()},
+	} {
+		var said bytes.Buffer
+		users := doorUsers{dir: dir, read: func() (*remote.Door, error) { return nil, c.err }, log: report.New(io.Discard, false, 0)}
+		side := &doorSide{policy: door.Policy{Project: "shop", User: "devopsy-shop"}, log: report.New(&said, false, 0)}
+		if code := side.begin(users, []string{"compose"}); code == 0 || !strings.Contains(said.String(), c.want) || strings.Contains(said.String(), dir) {
+			t.Errorf("%v: exit %d, said:\n%s", c.err, code, said.String())
+		}
+	}
+}
+
+// A request whose start gives up waiting for the lock of the live users' list says the wait's
+// own words, for now, and nothing of where the deploy user keeps the list (startFailed), its
+// whole error in the refusals' log alone, as the start's other failures (TestDoorBeginSaysNoPath).
+func TestDoorStartWaitSaysNoPath(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	quiet := report.New(io.Discard, false, 0)
+	// Another request's rewrite holds the list's lock past this one's wait.
+	held, err := takeLock(door.LiveUsersOf(dir)+".lock", syscall.LOCK_EX, boundedWait{what: "the test's hold"}, quiet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	for _, request := range []string{"compose", "judge"} {
+		var said bytes.Buffer
+		users := doorUsers{dir: dir, read: func() (*remote.Door, error) { return &remote.Door{}, nil }, log: quiet, wait: 50 * time.Millisecond}
+		side := &doorSide{policy: door.Policy{Project: "shop", User: "devopsy-shop"}, log: report.New(&said, false, 0)}
+		code := side.begin(users, []string{request})
+		if code == 0 || !strings.Contains(said.String(), "did not end in") || !strings.Contains(said.String(), "refused for now: ") || (request == "judge") != (code == doorForNow) {
+			t.Fatalf("%s: a start whose wait for the list's lock ran out: exit %d, said:\n%s", request, code, said.String())
+		}
+		if strings.Contains(said.String(), dir) {
+			t.Errorf("%s: the refusal names where the deploy user keeps the list (%s):\n%s", request, dir, said.String())
+		}
+	}
+}

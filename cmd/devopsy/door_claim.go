@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/images"
+	"github.com/hanoii/devopsy-cli/internal/pathlock"
 	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/klauspost/compress/zstd"
 )
@@ -137,7 +138,7 @@ func (s *doorSide) claimLock() (func(), error) {
 	if s.imagesRoot == "" {
 		return nil, errors.New("the server has no release root, where its image lock is")
 	}
-	return imagesLock{root: s.imagesRoot, how: syscall.LOCK_SH, who: s.policy.Project, doing: "claiming"}.take(context.Background(), cmp.Or(s.log, report.Default()))
+	return imagesLock{root: s.imagesRoot, how: syscall.LOCK_SH, bound: s.bound.within(waitBound), who: s.policy.Project, doing: "claiming"}.take(context.Background(), cmp.Or(s.log, report.Default()))
 }
 
 // hold tags the image a claim got (pinned, by its digest m) with the project's claim hold
@@ -226,13 +227,14 @@ func (s *doorSide) claimCut() *claimCut {
 	return g
 }
 
-// cutBy ends the door on sig: the child's group stopped, the request's work directories, the
-// claim's among them, removed, and the signal's own exit.
+// cutBy ends the door on sig: the child's group stopped (stopGroup, its traps run), the
+// request's work directories, the claim's among them, removed, and the signal's own exit.
 func (g *claimCut) cutBy(sig os.Signal) {
 	g.mu.Lock()
 	g.cut = true
 	if g.child != nil && g.child.Process != nil {
-		_ = syscall.Kill(-g.child.Process.Pid, syscall.SIGKILL)
+		// Its waiter, runWithin's or runSaid's, reaps it meanwhile.
+		stopGroup(g.child.Process.Pid)
 	}
 	g.s.madeMu.Lock()
 	for _, d := range g.s.made {
@@ -257,26 +259,64 @@ func (g *claimCut) workDir() (string, error) {
 // signal came.
 func (g *claimCut) run(c *exec.Cmd) error { return g.runWithin(c, 0) }
 
-// runWithin is run, its process group killed once within passed (none when 0).
+// runWithin is run, its process group killed once within passed (none when 0), or what is left
+// of the request's shared bound when that is less (a judge's claim, doorSide.bound).
 func (g *claimCut) runWithin(c *exec.Cmd, within time.Duration) error {
+	if err := g.start(c); err != nil {
+		return err
+	}
+	defer g.ended()
+	defer killGroupAfter(c, g.s.bound.within(within))()
+	return c.Wait()
+}
+
+// runSaid is run, waited for through w, said and bounded as every wait is, ending the moment
+// c exits (boundedWait.done), its process group ended once w's bound ends the wait
+// (stopGroup): killed says it was, err is the run's.
+func (g *claimCut) runSaid(c *exec.Cmd, w boundedWait, log *report.Logger) (killed bool, err error) {
+	if err := g.start(c); err != nil {
+		return false, err
+	}
+	defer g.ended()
+	done := make(chan struct{})
+	go func() { err = c.Wait(); close(done) }()
+	w.done = done
+	if w.wait(context.Background(), log, func() (bool, error) {
+		select {
+		case <-done:
+			return true, nil
+		default:
+			return false, nil
+		}
+	}) != nil {
+		stopGroup(c.Process.Pid)
+		<-done
+		return true, err
+	}
+	return false, err
+}
+
+// start starts c in a process group of its own, as the claim's one child, which a signal stops
+// whole, or not at all once a signal came.
+func (g *claimCut) start(c *exec.Cmd) error {
 	g.mu.Lock()
+	defer g.mu.Unlock()
 	if g.cut {
-		g.mu.Unlock()
 		return errors.New("cut by a signal")
 	}
 	ownGroup(c)
 	if err := c.Start(); err != nil {
-		g.mu.Unlock()
 		return err
 	}
 	g.child = c
-	g.mu.Unlock()
-	defer killGroupAfter(c, within)()
-	err := c.Wait()
+	return nil
+}
+
+// ended is the end of the claim's child: a signal then has none to stop.
+func (g *claimCut) ended() {
 	g.mu.Lock()
 	g.child = nil
 	g.mu.Unlock()
-	return err
 }
 
 // end stops the watch and removes the claim's work directories.
@@ -709,26 +749,24 @@ func (s *doorSide) whileAUser(write func() error) error {
 	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 		return err
 	}
-	lock, err := os.OpenFile(file+".lock", os.O_CREATE|os.O_WRONLY, 0o600)
+	lock, err := recordLock(cmp.Or(s.log, report.Default()), file, s.bound)
 	if err != nil {
 		return err
 	}
 	defer lock.Close()
-	if err := recordLock(cmp.Or(s.log, report.Default()), file, lock); err != nil {
-		return err
-	}
 	if err := s.stillAsked(); err != nil {
 		return fmt.Errorf("refused: %w", err)
 	}
 	return write()
 }
 
-// recordLock takes lock, the one beside record, a project's record of claimed images
-// (door.ImagesFileOf), exclusive, its wait said and bounded (waitBound): the door writes what
-// it keeps for its user under it (whileAUser), and a removal takes it to remove that
-// (removeKept).
-func recordLock(log *report.Logger, record string, lock *os.File) error {
-	return boundedWait{what: "another edit of " + record}.flock(log, lock, syscall.LOCK_EX)
+// recordLock takes the lock beside record, a project's record of claimed images
+// (door.ImagesFileOf), exclusive, its wait said and bounded (waitBound, or what is left of
+// bound, a judge's), again where the path is when it was removed meanwhile (takeLock): the door
+// writes what it keeps for its user under it (whileAUser), and a removal takes it to remove
+// that, the lock's file last (removeKept).
+func recordLock(log *report.Logger, record string, bound *sharedBound) (*pathlock.Lock, error) {
+	return takeLock(record+".lock", syscall.LOCK_EX, boundedWait{what: "another edit of " + record, bound: bound.within(waitBound)}, log)
 }
 
 // writeRecord writes file, a record of claimed images, as edit makes it, by rename, and nothing

@@ -29,6 +29,9 @@ type Door struct {
 	Space string `yaml:"space"`
 	// Vets ask programs of the admin's about what a compose file claims.
 	Vets []DoorVet `yaml:"vets"`
+	// Labels are the prefixes of labels the admin lets through with no vet: at a start the
+	// door refuses a label under no vet's prefix and none of these (door.UncheckedLabel).
+	Labels []string `yaml:"labels"`
 	// Users are the project users, by Unix name.
 	Users map[string]DoorUser `yaml:"users"`
 }
@@ -51,18 +54,20 @@ type DoorUser struct {
 	Joinable []string `yaml:"joinable"`
 	// Roles are the roles it was given.
 	Roles []string `yaml:"roles"`
-	// Space, Vets, Others and Users are the server's, filled in by DoorSettingsOf.
+	// Space, Vets, Labels, Others and Users are the server's, filled in by DoorSettingsOf.
 	Space  string    `yaml:"-"`
 	Vets   []DoorVet `yaml:"-"`
+	Labels []string  `yaml:"-"`
 	Others []string  `yaml:"-"`
 	Users  []string  `yaml:"-"`
 }
 
 func decodeDoor(node yaml.Node) (*Door, error) {
 	var keys struct {
-		Space string               `yaml:"space"`
-		Vets  []DoorVet            `yaml:"vets"`
-		Users map[string]yaml.Node `yaml:"users"`
+		Space  string               `yaml:"space"`
+		Vets   []DoorVet            `yaml:"vets"`
+		Labels []string             `yaml:"labels"`
+		Users  map[string]yaml.Node `yaml:"users"`
 	}
 	if err := node.Decode(&keys); err != nil {
 		return nil, err
@@ -72,11 +77,14 @@ func decodeDoor(node yaml.Node) (*Door, error) {
 		return nil, err
 	}
 	for k := range top {
-		if k != "space" && k != "users" && k != "vets" {
-			return nil, fmt.Errorf("unknown key %q (space, vets, users)", k)
+		if k != "space" && k != "users" && k != "vets" && k != "labels" {
+			return nil, fmt.Errorf("unknown key %q (space, vets, labels, users)", k)
 		}
 	}
-	d := &Door{Space: keys.Space, Vets: keys.Vets, Users: map[string]DoorUser{}}
+	if err := checkDoorPrefixes(keys.Vets, keys.Labels); err != nil {
+		return nil, err
+	}
+	d := &Door{Space: keys.Space, Vets: keys.Vets, Labels: keys.Labels, Users: map[string]DoorUser{}}
 	for name, n := range keys.Users {
 		u, err := decodeDoorUser(name, n)
 		if err != nil {
@@ -85,6 +93,63 @@ func decodeDoor(node yaml.Node) (*Door, error) {
 		d.Users[name] = u
 	}
 	return d, nil
+}
+
+// checkDoorPrefixes refuses a prefix of door: vets: or door: labels: that reads two ways: an
+// empty or a missing one, which covers every label (a vet's would judge them all and the
+// door's default refuse none), and one that covers or is covered by another vet's, devopsy's
+// own or compose's, or, for a vet's, a door: labels: prefix, as the door matches them
+// (door.UnderPrefix): a label under both would be judged by two vets, by a vet and let
+// through, or let through past the door's own rules. Prefixes of door: labels: may overlap,
+// all letting labels through alike.
+func checkDoorPrefixes(vets []DoorVet, labels []string) error {
+	overlaps := func(a, b string) bool { return door.UnderPrefix(a, b) || door.UnderPrefix(b, a) }
+	own := []string{"devopsy.", "com.docker.compose."}
+	// Each one's own first, so an empty one is said as empty, never as overlapping.
+	for _, v := range vets {
+		if v.Prefix == "" {
+			return errors.New("vets: a vet with no prefix, which would judge every label")
+		}
+		if v.Command == "" {
+			return fmt.Errorf("vets: the vet of %s has no command", v.Prefix)
+		}
+	}
+	for _, l := range labels {
+		if l == "" {
+			return errors.New("labels: an empty prefix, which would let every label through")
+		}
+	}
+	for i, v := range vets {
+		// An image's metadata passes on an image, where a vet's prefix is refused.
+		for _, m := range door.Metadata() {
+			if overlaps(v.Prefix, m) {
+				return fmt.Errorf("vets: %s overlaps %s, image metadata the door lets through", v.Prefix, m)
+			}
+		}
+		for _, w := range vets[i+1:] {
+			if overlaps(v.Prefix, w.Prefix) {
+				return fmt.Errorf("vets: %s overlaps the vet prefix %s", v.Prefix, w.Prefix)
+			}
+		}
+		for _, o := range own {
+			if overlaps(v.Prefix, o) {
+				return fmt.Errorf("vets: %s overlaps %s, whose labels the door's own rules judge", v.Prefix, o)
+			}
+		}
+	}
+	for _, l := range labels {
+		for _, v := range vets {
+			if overlaps(l, v.Prefix) {
+				return fmt.Errorf("labels: %s overlaps the vet prefix %s", l, v.Prefix)
+			}
+		}
+		for _, o := range own {
+			if overlaps(l, o) {
+				return fmt.Errorf("labels: %s overlaps %s, whose labels the door's own rules judge", l, o)
+			}
+		}
+	}
+	return nil
 }
 
 // decodeDoorUser reads one project user's entry, under door: users: or in a file of its own.
@@ -147,29 +212,42 @@ func ServerDoor() (*Door, error) {
 		name := strings.TrimSuffix(filepath.Base(e), ".yaml")
 		data, err := os.ReadFile(e)
 		if err != nil {
-			return nil, err
+			return nil, &DoorUnread{Err: err}
 		}
 		var n yaml.Node
 		if err := yaml.Unmarshal(data, &n); err != nil {
-			return nil, fmt.Errorf("%s: %w", e, err)
+			return nil, &DoorUnread{Err: fmt.Errorf("%s: %w", e, err)}
 		}
 		if len(n.Content) == 0 {
-			return nil, fmt.Errorf("%s: empty", e)
+			return nil, &DoorUnread{Err: fmt.Errorf("%s: empty", e)}
 		}
 		u, err := decodeDoorUser(name, *n.Content[0])
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", e, err)
+			return nil, &DoorUnread{Err: fmt.Errorf("%s: %w", e, err)}
 		}
 		if d == nil {
-			return nil, fmt.Errorf("%s: a project user, and no door: in %s", e, file)
+			return nil, &DoorUnread{Err: fmt.Errorf("%s: a project user, and no door: in %s", e, file)}
 		}
 		if _, ok := d.Users[name]; ok {
-			return nil, fmt.Errorf("%s: %s is under door: users: in %s too", e, name, file)
+			return nil, &DoorUnread{Err: fmt.Errorf("%s: %s is under door: users: in %s too", e, name, file)}
 		}
 		d.Users[name] = u
 	}
 	return d, nil
 }
+
+// DoorUnread is an error of the door's own settings (config.yaml's door:, a user's entry),
+// which the door refuses every project user for: a reader of the config tells it from the
+// config's other errors, to say it by the door's code.
+type DoorUnread struct{ Err error }
+
+func (e *DoorUnread) Error() string { return e.Err.Error() }
+func (e *DoorUnread) Unwrap() error { return e.Err }
+
+// ErrNotADoorUser is DoorSettingsOf's error for a user the server's door does not have, the
+// server having no door: or no such user under it; any other is a config that does not read,
+// the admin's.
+var ErrNotADoorUser = errors.New("not a project user of this server's door")
 
 // DoorSettingsOf reads what the deploy user's own config says of a project user.
 func DoorSettingsOf(who string) (DoorUser, error) {
@@ -178,13 +256,13 @@ func DoorSettingsOf(who string) (DoorUser, error) {
 		return DoorUser{}, err
 	}
 	if d == nil {
-		return DoorUser{}, errors.New("no door: in its config")
+		return DoorUser{}, fmt.Errorf("%w: no door: in its config", ErrNotADoorUser)
 	}
 	u, ok := d.Users[who]
 	if !ok {
-		return DoorUser{}, errors.New("not a project user of its door")
+		return DoorUser{}, ErrNotADoorUser
 	}
-	u.Space, u.Vets = d.Space, d.Vets
+	u.Space, u.Vets, u.Labels = d.Space, d.Vets, d.Labels
 	for name, other := range d.Users {
 		u.Users = append(u.Users, name)
 		if name != who && other.Project != u.Project {

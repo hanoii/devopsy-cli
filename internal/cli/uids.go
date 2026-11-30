@@ -25,9 +25,10 @@ const (
 const UIDsDir = uids.DirName
 
 // ClaimUIDs, when set (cmd/devopsy sets it), looks up the claims of a release's environment
-// and of its project: through the door for a project user, else in root's claims directory,
-// its waits announced and bounded. Unset, the claims directory is used with unbounded waits.
-var ClaimUIDs func(root string, env uids.Owner) (uint32, uint32, error)
+// and of its project, and the project's id: through the door for a project user, in one call,
+// else in root's claims directory, its waits announced and bounded, with no id. Unset, the
+// claims directory is used with unbounded waits.
+var ClaimUIDs func(root string, env uids.Owner) (envUID, projectUID uint32, projectID string, err error)
 
 // releaseOwners is the owner of the environment a release at projectDir is of, and the
 // release root it sits under, read from where the release is and checked against the
@@ -62,8 +63,9 @@ func releaseOwners(projectDir string) (root string, env uids.Owner, err error) {
 	return root, env, nil
 }
 
-// setUIDs sets the two uids. In a release, the server's claims give them, over every layer
-// and the caller's own value: a uid is devopsy's, never a variable's. Without a target
+// setUIDs sets the two uids, and in a project user's release its project id (ProjectIDEnv). In
+// a release, the server's claims give them, over every layer and the caller's own value: a uid
+// and an id are devopsy's, never a variable's. Without a target
 // they are the plain hashes, under the caller's and the .env's: on a developer's machine
 // an override (a bind mount the developer edits, rootless Docker) is theirs to make.
 func (p *loadedProject) setUIDs(cwd string, project *remote.Project) error {
@@ -80,11 +82,12 @@ func (p *loadedProject) setUIDs(cwd string, project *remote.Project) error {
 		}
 		claim := ClaimUIDs
 		if claim == nil {
-			claim = func(root string, env uids.Owner) (uint32, uint32, error) {
-				return uids.StoreAt(root).LookupPair(env)
+			claim = func(root string, env uids.Owner) (uint32, uint32, string, error) {
+				e, p, err := uids.StoreAt(root).LookupPair(env)
+				return e, p, "", err
 			}
 		}
-		envUID, projectUID, err := claim(root, envOwner)
+		envUID, projectUID, id, err := claim(root, envOwner)
 		if err != nil {
 			return &ExitError{Code: 1, Msg: "the uids of " + envOwner.String() + ": " + err.Error()}
 		}
@@ -92,6 +95,9 @@ func (p *loadedProject) setUIDs(cwd string, project *remote.Project) error {
 		from := "its claim under " + filepath.Join(root, UIDsDir)
 		p.forceVar(UIDEnv, strconv.FormatUint(uint64(envUID), 10), from)
 		p.forceVar(ProjectUIDEnv, strconv.FormatUint(uint64(projectUID), 10), from)
+		if id != "" {
+			p.forceVar(ProjectIDEnv, id, "the door's record of the project user")
+		}
 		return nil
 	}
 	name, _ := p.env.Lookup("COMPOSE_PROJECT_NAME")
@@ -103,6 +109,9 @@ func (p *loadedProject) setUIDs(cwd string, project *remote.Project) error {
 	p.defaultVar(ProjectUIDEnv, strconv.FormatUint(uint64(uids.HashIn(uids.ProjectDomain, "project:"+committed)), 10), from)
 	return nil
 }
+
+// ProjectIDEnv is a project user's project id in a release, as the server's door keeps it.
+const ProjectIDEnv = "DEVOPSY_PROJECT_ID"
 
 // forceVar sets k to v over every layer, the caller's included.
 func (p *loadedProject) forceVar(k, v, from string) {

@@ -1,8 +1,10 @@
 package report
 
 import (
+	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 )
 
@@ -78,7 +80,41 @@ func (l *Logger) Say(lv Level, msg string, details []string, remedies ...Remedy)
 	if !l.Shows(lv) {
 		return
 	}
-	lines := Lines(lv, msg, details, remedies)
+	l.write(Lines(lv, msg, details, remedies))
+}
+
+// PassOn writes lines, devopsy's own lines said elsewhere already (Said: a door's, through
+// report on its side), as they were said: masked, teed and painted as Say's, never reworded,
+// so a code's first line stays the first.
+func (l *Logger) PassOn(lines string) {
+	l.write(strings.Split(strings.TrimSuffix(lines, "\n"), "\n"))
+}
+
+// Words is err as a message says it: its text, or, for an error carrying devopsy's own lines
+// (Said), those lines passed on first as they were said (PassOn) and the words "as said above":
+// folded into a message, a code's first line would no longer be the first.
+func (l *Logger) Words(err error) string {
+	if s, ok := SaidIn(err); ok {
+		l.PassOn(s.Lines)
+		return "as said above"
+	}
+	return err.Error()
+}
+
+// Sayf says, at lv, the message format makes of args, as fmt.Sprintf does, each error among
+// them in its words (Words).
+func (l *Logger) Sayf(lv Level, format string, args ...any) {
+	args = slices.Clone(args)
+	for i, a := range args {
+		if err, ok := a.(error); ok {
+			args[i] = l.Words(err)
+		}
+	}
+	l.Say(lv, fmt.Sprintf(format, args...), nil)
+}
+
+// write writes lines in one write, each masked, teed and painted.
+func (l *Logger) write(lines []string) {
 	var b strings.Builder
 	for _, line := range lines {
 		if l.mask != nil {
@@ -108,6 +144,10 @@ func (l *Logger) Error(msg string, details ...string) { l.Say(ErrorLevel, msg, d
 // Fail says why the command fails, from err: its message, then the
 // details and fixes a Failure in its chain carries, then more fixes.
 func (l *Logger) Fail(err error, more ...Remedy) {
+	if s, ok := SaidIn(err); ok {
+		l.PassOn(s.Lines)
+		return
+	}
 	fixes := Remedies(err)
 	l.Say(ErrorLevel, err.Error(), Details(err), append(fixes[:len(fixes):len(fixes)], more...)...)
 	for _, f := range Also(err) {

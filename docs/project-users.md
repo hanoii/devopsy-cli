@@ -363,9 +363,19 @@ user, the reason and the request.
   another's names.
 - A service holds none of compose's labels (`com.docker.compose.*`) or
   the ones devopsy sets on what it runs, and a role (`devopsy.role`)
-  only one given to the project. An image whose own labels are under
-  `devopsy.` or a vet's prefix is refused: they land on its containers,
-  past the file's check.
+  only one given to the project.
+- A service that starts (`up`, `create`, `run`) holds labels under
+  `devopsy.`, under a vet's prefix, under a prefix the server's admin
+  lets through (`door: labels:`, [Shared networks, roles and
+  vets](#shared-networks-roles-and-vets)), or of image metadata
+  (`org.opencontainers.*`, `org.label-schema.*` and `maintainer`), and
+  no other: devopsy cannot tell which other labels a tool on the server
+  acts on (Traefik routes by them). An image's own labels land on its
+  containers past the file's check, so they pass only as image metadata
+  or under a `door: labels:` prefix (compose's own aside). Any other
+  label refuses the start with
+  [`W0013`](codes.md#w0013), for the project user to pass on to the
+  admin; other commands (`logs`, `ps`, `down`) still run.
 - The file's `name:` is one of the project's compose names, and no
   `include`, `extends`, `env_file` or `provider` reaches the door: the
   render already read them.
@@ -504,6 +514,18 @@ home, it also makes the project's tree under that root. The project
 user's entry goes in the deploy user's config directory ([Shared
 networks, roles and vets](#shared-networks-roles-and-vets)).
 
+`add` also gives the project an id, 16 lowercase hex digits drawn at
+random, in the deploy user's config directory
+(`~/.config/devopsy/door/ids/devopsy-shop`). The id is the Unix user's:
+an `add` that makes the user writes a new one, replacing any that a
+user of that name left, and an `add` of a user that is there keeps its
+id, or gives it one if it has none. A user under `door: users:` with no
+entry file gets its id at its first request through the door. An id
+file that holds no id of that form is an error, never replaced: every
+door request refuses, and so does an `add` of that user while it is
+there, until the file is removed, and an `add` then gives the user a
+new id. `remove` keeps the id, and `remove --destroy` removes it.
+
 The first `add` also puts on the server what the door needs, each piece
 checked before it lands: the `devopsy-projects` and `devopsy-door`
 groups, the door's sudo rules, a `docker` that is devopsy, sshd's part, which asks devopsy for a
@@ -540,7 +562,7 @@ user's projects there. `add` closes the deploy user's projects already
 in that root, and says which.
 
 `--project-users` lists the project users, whether each Unix user is
-there, and how many keys each has, and says each with no key whose
+there, how many keys each has and its id, and says each with no key whose
 project still holds anything its `remove --destroy` removes (uid claims,
 containers, volumes and networks under its names, its data, image names
 and directories in the door's space), as `--server-info` does, and each
@@ -575,6 +597,11 @@ another server needs its project user there too ([Syncs](syncs.md#how-the-data-t
 
 On the server, the project user's `docker compose` and `docker` work
 for what is its own: its containers, images, volumes and networks.
+
+In a release, devopsy sets `DEVOPSY_PROJECT_ID` to the project's id
+([Setting up a server](#setting-up-a-server)), over any value of the
+project's own, and `devopsy --env` shows it. While the project has no
+id, devopsy leaves the variable as the project sets it.
 
 An image with no registry host is a name on Docker Hub, so the door
 fetches it like any other at a start, even with `pull_policy: never`,
@@ -683,18 +710,137 @@ door:
   space: /var/lib/devopsy-door
   vets:
     - prefix: traefik.
-      command: /usr/local/bin/door-vet-traefik
+      command: /home/deploy/traefik/prod/current/.devopsy/lib/vet
 ```
+
+That one is the vet devopsy-template-traefik ships, in the Traefik
+release of a deploy user whose release root is its home
+([its docs](https://github.com/hanoii/devopsy-template-traefik/blob/main/docs/vet.md)).
+The command names the script in the current release, so a rollback of
+Traefik rolls its vet back. Without it, every project user's `traefik.*`
+label is refused.
+
+A label under no vet's prefix is refused at a start, unless `labels`
+lists its prefix: a label no program on the server acts on, which needs
+no vet, such as an image vendor's own (`com.nvidia.` for example):
+
+```yaml
+door:
+  labels: [com.nvidia.]
+```
+
+Image metadata needs no listing: `org.opencontainers.*`,
+`org.label-schema.*` and `maintainer` pass on a service and on an image,
+since a base image gives them to every image built on it and a build
+cannot remove an inherited label.
+
+A prefix there, or a vet's, matches in any case and is not empty. A vet's
+does not overlap another vet's, a `labels` prefix or image metadata, and
+neither overlaps `devopsy.` or `com.docker.compose.`: devopsy refuses
+such a config.
 
 When a file that starts containers (`up`, `create`, `run`) has labels
 under a vet's prefix, the door runs its program with the file as the
-door checked and rewrote it, as JSON, on stdin, `DEVOPSY_DOOR_PROJECT`
-set to the project, and `DEVOPSY_DOOR_JOINABLE` to its joinable
-networks, separated by commas. Exit 0 allows the file. Anything else
-refuses it, with what the program printed on stderr. The program runs
-under the door's group, so the firewall keeps it off the host's
-loopback and Docker's bridges: an API it asks (Traefik's, for example)
-is reached at another of the host's addresses.
+door checked and rewrote it, as JSON, on stdin, and these variables:
+
+- `DEVOPSY_DOOR_PROJECT`, the project;
+- `DEVOPSY_DOOR_JOINABLE`, its joinable networks, separated by commas;
+- `DEVOPSY_DOOR_PROJECT_ID`, the project's id, unset while it has none:
+  a value a vet may use to tie a record kept outside the server to this
+  project, which a project of the same name added later does not share;
+- `DEVOPSY_DOOR_USERS`, a file listing the live project users, a
+  `<user> <project> <id>` line each: every project user with an id and
+  an entry file or a `door: users:` line, one `remove` kept included,
+  until its `remove --destroy` ends. The door writes it anew at the
+  start of every request, as `add`, `remove` and `remove --destroy` do,
+  and replaces it whole.
+- `DEVOPSY_DOOR_GENERATIONS`, a directory of the door's, read only
+  (below);
+- `DEVOPSY_DOOR_RERUN`, `1` in the run the door makes again after one
+  that printed `again` (below), unset in the first run.
+
+The program also runs before anything starts, on what a start would
+run: before a release, a rollback or a restore goes live, before the
+restart of the release before a failed one, and before a reload, a
+sync or an import stops anything, so a refusal comes while nothing has
+changed. It runs there with the same variables, and nothing tells it
+apart from a start. Its stdin differs in what the door writes: there
+`image:` is as the project named it, where a start has it pinned, and
+a read-only bind of the release has its own path, where a start has
+the door's copy. The door then checks the images' own labels too, once
+a release has fetched them. A start runs the program again.
+
+What it says goes on stderr, which the project user sees. Its exit
+says the verdict:
+
+- 0 allows the file;
+- 1 refuses it for the project to fix, and the door ends what the
+  program said with a line of its own, `refused by this server's check
+  of the project's traefik.* labels: 2 problems, above, so nothing
+  started` (the count from its `problems` line, below, else `for what
+  it says above`), ending `so nothing would start` before anything
+  starts;
+- 2 refuses it for the server's admin to fix (a tool it lacks, a
+  setting it cannot read), after saying why, and the door adds
+  [`W0011`](codes.md#w0011-and-w0012) for the project user to pass on;
+- 3 refuses it for now, for a reason that may pass (another project's
+  starts still running, for example), after saying why, and the door
+  ends with `refused for now by this server's check of the project's
+  traefik.* labels, so nothing started: try again` (`so nothing would
+  start` before anything starts);
+- any other status refuses it with `W0011` too, as does a program
+  that does not start.
+
+Its stdout carries only these lines, whole, 64 KiB at most: `problems
+<n>`, at most once, the number of problems it said, `again` and `bump
+<project> <n>` (below). Anything else there refuses the file with
+`W0011`, so every tool the program runs prints elsewhere.
+
+It runs for two minutes at most: past them the door ends it with all
+it started and refuses the file with `W0012`, and after a few seconds
+it says that it waits for it. A start interrupted meanwhile (a release
+cancelled) ends it the same way. The end is a `SIGTERM` to the
+program's process group, so its traps can remove what it made, and a
+`SIGKILL` a second later to what is still running.
+
+A program that lets one project take over from another may need to
+know that the other's starts begun before a point have ended. The door
+counts each project's starts in generations, under
+`DEVOPSY_DOOR_GENERATIONS`:
+
+- `<project>/counter`, the project's current generation, a decimal
+  number; a missing file reads as 0;
+- `<project>/<n>`, a lock file that every start of the project begun
+  while the counter was `n` holds shared, from before the programs run
+  until compose ends;
+- `<project>/lock`, which the door holds while it reads or raises the
+  counter.
+
+The program only reads them: it probes a lock file with a try
+exclusive on a descriptor it opens itself (`flock -n -x 9` in a
+subshell with `9<file`, under `flock -w` of `<project>/lock` on a
+descriptor of its own too), a missing file free, and never creates one
+(`flock <file> <command>` would). To end a generation it prints `bump
+<project> <n>`, whatever its exit: the door then makes that project's
+counter greater than `n`, so its later starts take another file, for a
+project that is still a live project user, and skips the line
+otherwise. A run cut short (the request interrupted, a release
+cancelled) may lose its `bump` lines, so a program asks a bump again
+whenever it finds a counter not yet past what it needs. A program that prints `again` is run once more after the
+door has done its `bump` lines, whatever its exit, with
+`DEVOPSY_DOOR_RERUN` set, and the second run's verdict stands; an
+`again` in the second run is ignored, so a program that would ask once
+more says its refusal there instead. A program killed at its two
+minutes is not run again, nor one refused with `W0011` for what its
+stdout holds. Without `again`, it runs once. `--gc` removes the lock
+files below each counter that no start holds, and the directory of a
+project no project user has (an entry file or a `door: users:` line),
+and `remove --destroy` the project's directory.
+
+The program runs under the door's group, so
+the firewall keeps it off the host's loopback and Docker's bridges: an
+API it asks (Traefik's, for example) is reached at another of the
+host's addresses.
 
 ## Moving a project to its own user
 

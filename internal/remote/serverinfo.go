@@ -64,6 +64,9 @@ type ServerInfo struct {
 	ForAdmin []string `json:"for_admin,omitempty"`
 	// Door is the server's door, nil on a server with none (ServerDoor).
 	Door *DoorFacts `json:"door,omitempty"`
+	// DoorUnread is why the door's settings do not read (ServerDoor's error), the deploy user's
+	// alone, "" when they do.
+	DoorUnread string `json:"door_unread,omitempty"`
 	// HidePID is /proc's hidepid as the kernel prints it in /proc/mounts, "off" for none, ""
 	// when unknown (no /proc mount there, a project user's facts).
 	HidePID string `json:"hidepid,omitempty"`

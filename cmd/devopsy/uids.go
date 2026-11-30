@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/cli"
+	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/uids"
@@ -23,22 +24,22 @@ import (
 
 func init() { cli.ClaimUIDs = claimUIDs }
 
-// claimUIDs looks up a release's two uids: a project user asks the door, which holds the
-// claims; the deploy user looks them up in root's claims directory itself.
-func claimUIDs(root string, env uids.Owner) (uint32, uint32, error) {
+// claimUIDs looks up a release's two uids and its project id: a project user asks the door,
+// which holds the claims and the ids; the deploy user looks the uids up in root's claims
+// directory itself, and its project has no id.
+func claimUIDs(root string, env uids.Owner) (uint32, uint32, string, error) {
 	if behindDoor() {
 		return askDoorUIDs(filepath.Join(root, env.Project, env.Instance, env.Env))
 	}
-	return claimsStore(root).LookupPair(env)
+	e, p, err := claimsStore(root).LookupPair(env)
+	return e, p, "", err
 }
 
 // claimsStore is the claims directory under root, its waits announced and bounded and the
 // host's own ids never taken.
 func claimsStore(root string) uids.Store {
 	s := uids.StoreAt(root)
-	s.Wait = func(what string, try func() (bool, error)) error {
-		return boundedWait{what: what}.wait(context.Background(), report.Default(), try)
-	}
+	s.Wait = boundedWait{}.waiter(report.Default())
 	return s
 }
 
@@ -46,8 +47,16 @@ func claimsStore(root string) uids.Store {
 // start locks and the claims' lock, a lookup's two claims), share one bound of total
 // (sharedBound), so the door never waits on past its caller's doorAskWait.
 func claimsStoreWithin(root string, total time.Duration) uids.Store {
+	return claimsStoreUnder(root, newSharedBound(total))
+}
+
+// claimsStoreUnder is claimsStore with its waits under b, a bound the request's other waits
+// share (a judge's), claimsStore itself for none.
+func claimsStoreUnder(root string, b *sharedBound) uids.Store {
+	if b == nil {
+		return claimsStore(root)
+	}
 	s := uids.StoreAt(root)
-	b := newSharedBound(total)
 	s.Wait = func(what string, try func() (bool, error)) error {
 		return b.wait(boundedWait{what: what}, context.Background(), report.Default(), try)
 	}
@@ -55,34 +64,44 @@ func claimsStoreWithin(root string, total time.Duration) uids.Store {
 }
 
 // askDoorUIDs asks the door's "uids" request for the environment at base, through
-// doorAnswered, its cap and its deadline.
-func askDoorUIDs(base string) (uint32, uint32, error) {
+// doorAnswered, its cap and its deadline: one call for the uids and the project's id.
+func askDoorUIDs(base string) (uint32, uint32, string, error) {
 	out, err := doorAnswered(true, 64, doorAskWait, "uids", base)
 	if err != nil {
-		return 0, 0, fmt.Errorf("the door gave no uids: %w", err)
+		return 0, 0, "", fmt.Errorf("the door gave no uids: %w", err)
 	}
-	return parseUIDPair(string(out))
+	return parseUIDsAnswer(string(out))
 }
 
-func parseUIDPair(s string) (uint32, uint32, error) {
+// parseUIDsAnswer reads the door's answer to "uids": the environment's uid and its project's,
+// then the project's id when it has one (door.ValidProjectID), on one line.
+func parseUIDsAnswer(s string) (uint32, uint32, string, error) {
 	fields := strings.Fields(s)
-	if len(fields) != 2 {
-		return 0, 0, fmt.Errorf("%q is no pair of uids", strings.TrimSpace(s))
+	if len(fields) != 2 && len(fields) != 3 {
+		return 0, 0, "", fmt.Errorf("%q is no pair of uids", strings.TrimSpace(s))
 	}
 	var got [2]uint32
-	for i, f := range fields {
+	for i, f := range fields[:2] {
 		n, err := uids.ParseUID(f)
 		if err != nil {
-			return 0, 0, err
+			return 0, 0, "", err
 		}
 		got[i] = n
 	}
-	return got[0], got[1], nil
+	id := ""
+	if len(fields) == 3 {
+		if id = fields[2]; !door.ValidProjectID(id) {
+			return 0, 0, "", fmt.Errorf("the door's %q is no project id", id)
+		}
+	}
+	return got[0], got[1], id, nil
 }
 
 // uids answers "uids <environment directory>": the environment's uid and its project's, the
 // owners read from where the environment is in the caller's tree (never from the caller's
-// words or files), claimed in the deploy user's claims directory. Nothing else is said.
+// words or files), claimed in the deploy user's claims directory, then the project's id as the
+// request's start read it, while it has one (its file is the deploy user's). Nothing else is
+// said.
 func (s *doorSide) uids(base string) int {
 	envOwner, err := s.ownerAt(base)
 	if err != nil {
@@ -95,7 +114,11 @@ func (s *doorSide) uids(base string) int {
 	if err != nil {
 		return s.refused(fmt.Errorf("refused: the uids of %s: %w", envOwner, err))
 	}
-	fmt.Println(e, p)
+	if s.projectID != "" {
+		fmt.Println(e, p, s.projectID)
+	} else {
+		fmt.Println(e, p)
+	}
 	return 0
 }
 
@@ -442,7 +465,7 @@ func (s *doorSide) startLocks(real, name string) ([]uids.Owner, []*uids.Lock, er
 	if s.uidRoot == "" {
 		return owners, nil, nil
 	}
-	store := claimsStore(s.uidRoot)
+	store := claimsStoreUnder(s.uidRoot, s.bound)
 	for range 3 {
 		locks, err := store.LockShared(owners...)
 		if err != nil {
