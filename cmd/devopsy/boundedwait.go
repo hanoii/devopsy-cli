@@ -70,6 +70,29 @@ func (w boundedWait) wait(ctx context.Context, log *report.Logger, try func() (b
 	}
 }
 
+// sharedBound is one bound for waits made one after another (an ask's side in the door, all of
+// which its caller's doorAskWait bounds): each wait through it is bounded by what is left of
+// total since the sharedBound was made, so together they never outlast it.
+type sharedBound struct{ deadline time.Time }
+
+func newSharedBound(total time.Duration) *sharedBound {
+	return &sharedBound{deadline: time.Now().Add(total)}
+}
+
+// wait is w's wait, bounded by what is left, rounded for its line to the second from a second
+// up (half a second past the bound at most, which doorAskWait's minute covers), else to the
+// millisecond, a millisecond at least, since a zero bound is waitBound.
+func (b *sharedBound) wait(w boundedWait, ctx context.Context, log *report.Logger, try func() (bool, error)) error {
+	left := time.Until(b.deadline)
+	if left >= time.Second {
+		left = left.Round(time.Second)
+	} else {
+		left = max(left.Round(time.Millisecond), time.Millisecond)
+	}
+	w.bound = left
+	return w.wait(ctx, log, try)
+}
+
 // flock takes f's lock (how, syscall.LOCK_EX or LOCK_SH) as w waits, said through log.
 func (w boundedWait) flock(log *report.Logger, f *os.File, how int) error {
 	return w.wait(context.Background(), log, func() (bool, error) { return tryFlock(f, how) })

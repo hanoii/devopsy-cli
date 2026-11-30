@@ -17,6 +17,27 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
+// Waits one after another through a sharedBound share its bound: the second, once the first
+// waited most of it, is bounded by what is left, said so, and both end within the bound.
+func TestSharedBoundSharesItsBound(t *testing.T) {
+	t.Parallel()
+	b := newSharedBound(2 * time.Second)
+	var out bytes.Buffer
+	log := report.New(&out, false, 0)
+	start := time.Now()
+	freed := start.Add(1400 * time.Millisecond)
+	if err := b.wait(boundedWait{what: "the first lock"}, context.Background(), log, func() (bool, error) { return time.Now().After(freed), nil }); err != nil {
+		t.Fatalf("the first wait: %v\n%s", err, out.String())
+	}
+	err := b.wait(boundedWait{what: "the second lock"}, context.Background(), log, func() (bool, error) { return false, nil })
+	if took := time.Since(start); err == nil || took > 2700*time.Millisecond {
+		t.Errorf("two waits sharing 2 seconds took %s (%v)", took.Round(100*time.Millisecond), err)
+	}
+	if !regexp.MustCompile(`(?m)^devopsy: waiting for the second lock, up to [0-9]+ms$`).MatchString(out.String()) {
+		t.Errorf("the second wait does not say what is left of the bound:\n%s", out.String())
+	}
+}
+
 // A lock taken in Go is waited for as the scripts' lockWait waits: nothing said when it is
 // free at once, the wait said with its bound and its end with the time it took, a bound that
 // ends it an error saying so, and a cancelled one ending at once.
