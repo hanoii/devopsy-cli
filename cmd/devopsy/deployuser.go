@@ -91,7 +91,7 @@ func currentUser() (*user.User, error) {
 
 // lookupLogin is the user whose passwd field (0 its name, 2 its uid) is key: in h's passwd file
 // first, then, on the host itself (h's root ""), through getent, which asks the system's other
-// sources (NSS), or the system's own lookup where there is no getent; nil for none.
+// sources (NSS), or off Linux the system's own lookup where there is no getent; nil for none.
 func lookupLogin(h setupHost, key string, field int) *user.User {
 	find := func(lines string) *user.User {
 		for line := range strings.SplitSeq(lines, "\n") {
@@ -108,8 +108,9 @@ func lookupLogin(h setupHost, key string, field int) *user.User {
 		}
 	}
 	if h.root == "" {
-		if _, err := exec.LookPath("getent"); err != nil {
-			// No getent (macOS, where a devopsy runs as the door in tests): the system's own lookup.
+		if _, err := exec.LookPath("getent"); err != nil && runtime.GOOS != "linux" {
+			// No getent off Linux (macOS, where a devopsy runs as the door in tests): the
+			// system's own lookup. A Linux server's users are getent's.
 			lookup := user.Lookup
 			if field == 2 {
 				lookup = user.LookupId

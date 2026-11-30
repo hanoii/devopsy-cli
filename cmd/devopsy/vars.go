@@ -574,6 +574,11 @@ func valuesInArgs(t *remote.Target, flag string, args []string, show bool) []rep
 // show (remote.Show): marked and escaped at a terminal, as they came through a pipe.
 func printServers(t *remote.Target, text string) {
 	shown := remote.Show(t)
-	_, _ = io.WriteString(shown.Out, text)
+	// In parts, as a session's reads come: a whole log is one string.
+	for len(text) > 0 {
+		n := min(len(text), 32<<10)
+		_, _ = io.WriteString(shown.Out, text[:n])
+		text = text[n:]
+	}
 	shown.Flush()
 }
