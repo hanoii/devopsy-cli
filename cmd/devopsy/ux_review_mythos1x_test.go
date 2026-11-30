@@ -132,3 +132,20 @@ func TestReviewStatusOffersNoReloadOnMarkedData(t *testing.T) {
 		t.Errorf("a reload of a marked environment went through (%d):\n%s", code, out)
 	}
 }
+
+// BUG: --server-setup's "this server is set up by devopsy now" is deferred to the apply's
+// return, whatever it returns: an apply that fails (what was applied did not hold, exit 1)
+// now ends on that line, a success read last after the error, the shape this branch fixed for
+// a failed run step. Said last only when the setup went through.
+func TestReviewServerSetupFailedNeverEndsOnSetUp(t *testing.T) {
+	t.Parallel()
+	s, _ := setupServer(t)
+	write(t, filepath.Join(filepath.Dir(s.root), "bin", "sysctl"), "#!/bin/sh\nexit 1\n", 0o755)
+	out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes")
+	if code != 1 || !strings.Contains(out, "error: what was applied did not hold") {
+		t.Fatalf("the apply did not fail as set up (%d):\n%s", code, out)
+	}
+	if i, j := strings.Index(out, "this server is set up by devopsy now"), strings.Index(out, "error: what was applied did not hold"); i > j {
+		t.Errorf("a failed setup (%d) ends saying the server is set up, after its error:\n%s", code, out)
+	}
+}
