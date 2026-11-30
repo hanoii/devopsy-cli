@@ -33,20 +33,12 @@ func (CLI) run(args ...string) (string, error) {
 			msg = err.Error()
 		}
 		if saidByDevopsy(msg) {
-			return "", &Said{Lines: msg}
+			return "", &report.Said{Lines: msg}
 		}
 		return "", errors.New(msg)
 	}
 	return out.String(), nil
 }
-
-// Said is a failure of docker whose words are all devopsy's own lines (a project user's
-// docker being the door, its refusal said through report, a code's for the admin among them):
-// a caller passes them on as they were said, never folds them into a line of its own, so a
-// code's first line stays the first.
-type Said struct{ Lines string }
-
-func (e *Said) Error() string { return e.Lines }
 
 // saidByDevopsy says whether every line of msg is one of devopsy's (report.Prefix).
 func saidByDevopsy(msg string) bool {

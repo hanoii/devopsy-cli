@@ -1331,9 +1331,13 @@ image_lock() {
       return ` + strconv.Itoa(LockGaveUpExit) + `
     fi
     ` + sayTook("il_t", `"done waiting for the server's images"`) + `  fi
-  if [ "$1" = exclusive ] && ! docker version >/dev/null 2>&1; then
+  if [ "$1" = exclusive ] && ! il_said=$(docker version 2>&1 >/dev/null); then
     il_busy="Docker is not answering"
-    [ "${3:-}" = now ] || devopsy --say warning "$il_busy"
+    # A project user's docker is the door: its refusal, in devopsy's own lines, as it said it.
+    case $il_said in
+      "` + report.Prefix + `"*) il_busy="the door refused" ; [ "${3:-}" = now ] || printf '%s\n' "$il_said" >&2 ;;
+      *) [ "${3:-}" = now ] || devopsy --say warning "$il_busy" ;;
+    esac
     exec 8>&-
     # No wait gave up: a failure, as imagesLock.take's.
     return 1

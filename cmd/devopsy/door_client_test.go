@@ -21,6 +21,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/remote"
+	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
 // Every ask of the door is bounded, its wait for the answer ended at its within (doorAnswered,
@@ -542,5 +543,28 @@ func TestCheckStartAsksTheDoorsJudge(t *testing.T) {
 		if fileExists(words[i+3]) {
 			t.Errorf("%v: the render %s stays", c.args, words[i+3])
 		}
+	}
+}
+
+// A clone's directory the door refused (cloneDirReady) is that refusal, its lines as the door
+// said them, never a plain directory made in its place: one that answers nothing (no door here)
+// still is.
+//
+// Not parallel: it sets PATH.
+func TestCloneDirReadyPassesTheDoorsRefusalOn(t *testing.T) {
+	if syscall.Access(dockerSocket, 2) == nil {
+		t.Skip("this machine's Docker socket is writable: every user here reaches Docker")
+	}
+	bin, dir := t.TempDir(), t.TempDir()
+	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\nprintf 'devopsy: error: W0014: the server'\"'\"'s settings for project users do not read\\n' >&2\nexit 2\n", 0o755)
+	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	into := filepath.Join(dir, "clone")
+	err := cloneDirReady(into)
+	if said, ok := report.SaidIn(err); !ok || !strings.HasPrefix(said.Lines, "devopsy: error: W0014: ") || fileExists(into) {
+		t.Errorf("a door that refused: %v, the directory made %v", err, fileExists(into))
+	}
+	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\nexit 1\n", 0o755)
+	if err := cloneDirReady(into); err != nil || !fileExists(into) {
+		t.Errorf("no door to answer: %v, the directory made %v", err, fileExists(into))
 	}
 }

@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
 // fakeDocker is Docker's image store as the rules see it: names (tags
@@ -1512,15 +1514,16 @@ func TestRemoveByDigestKeepsAToolsName(t *testing.T) {
 	}
 }
 
-// A listing of the environment's containers refused in devopsy's own lines (a project user's
-// docker the door, its code for the admin) passes them on as they were said, never folded into
-// a warning of its own: a code's first line stays the first.
-func TestContainersPassTheDoorsLinesOn(t *testing.T) {
+// An error docker gave in devopsy's own lines (a project user's docker the door, its code for
+// the admin) is passed on as it was said, first, by every line the images say an error in
+// (Set.say), and named in that line as said above: folded in, a code's first line would no
+// longer be the first.
+func TestImagesPassTheDoorsLinesOn(t *testing.T) {
 	t.Parallel()
 	lines := "devopsy: error: W0014: the server's settings for project users do not read\ndevopsy: | report W0014 to the server's admin"
 	var out bytes.Buffer
-	s := &Set{Docker: &fakeDocker{containersErr: &Said{Lines: lines}}, Name: "shop-prod", Out: &out}
-	if cs := s.containers(); cs != nil || out.String() != lines+"\n" {
+	s := &Set{Docker: &fakeDocker{containersErr: &report.Said{Lines: lines}}, Name: "shop-prod", Out: &out}
+	if cs := s.containers(); cs != nil || out.String() != lines+"\ndevopsy: warning: could not list shop-prod's containers: as said above\n" {
 		t.Errorf("containers %v, said:\n%s", cs, out.String())
 	}
 }

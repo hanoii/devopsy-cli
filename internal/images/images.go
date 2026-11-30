@@ -336,6 +336,18 @@ type entry struct {
 func (e entry) held() bool { return e.OwnRef != "" }
 
 func (s *Set) say(lv report.Level, format string, args ...any) {
+	// An error docker gave in devopsy's own lines (a project user's, the door's refusal) is
+	// passed on as it was said, first, and named in this line as said above: folded in, a
+	// code's first line would no longer be the first.
+	args = slices.Clone(args)
+	for i, a := range args {
+		if err, ok := a.(error); ok {
+			if said, ok := report.SaidIn(err); ok {
+				_, _ = io.WriteString(s.Out, strings.TrimSuffix(said.Lines, "\n")+"\n")
+				args[i] = "as said above"
+			}
+		}
+	}
 	// A session gone takes these lines with it: never a reason to stop.
 	_, _ = io.WriteString(s.Out, report.Line(lv, fmt.Sprintf(format, args...))+"\n")
 }

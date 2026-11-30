@@ -78,7 +78,18 @@ func (l *Logger) Say(lv Level, msg string, details []string, remedies ...Remedy)
 	if !l.Shows(lv) {
 		return
 	}
-	lines := Lines(lv, msg, details, remedies)
+	l.write(Lines(lv, msg, details, remedies))
+}
+
+// PassOn writes lines, devopsy's own lines said elsewhere already (Said: a door's, through
+// report on its side), as they were said: masked, teed and painted as Say's, never reworded,
+// so a code's first line stays the first.
+func (l *Logger) PassOn(lines string) {
+	l.write(strings.Split(strings.TrimSuffix(lines, "\n"), "\n"))
+}
+
+// write writes lines in one write, each masked, teed and painted.
+func (l *Logger) write(lines []string) {
 	var b strings.Builder
 	for _, line := range lines {
 		if l.mask != nil {
@@ -108,6 +119,10 @@ func (l *Logger) Error(msg string, details ...string) { l.Say(ErrorLevel, msg, d
 // Fail says why the command fails, from err: its message, then the
 // details and fixes a Failure in its chain carries, then more fixes.
 func (l *Logger) Fail(err error, more ...Remedy) {
+	if s, ok := SaidIn(err); ok {
+		l.PassOn(s.Lines)
+		return
+	}
 	fixes := Remedies(err)
 	l.Say(ErrorLevel, err.Error(), Details(err), append(fixes[:len(fixes):len(fixes)], more...)...)
 	for _, f := range Also(err) {

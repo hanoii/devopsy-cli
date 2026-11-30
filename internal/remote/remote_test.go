@@ -1376,6 +1376,11 @@ if [ -n "${FAKE_DOCKER_DOWN:-}" ]; then
   echo "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?" >&2
   exit 1
 fi
+# A project user's docker the door, refusing in devopsy's own lines.
+if [ -n "${FAKE_DOOR_REFUSES:-}" ]; then
+  printf 'devopsy: error: W0014: the server'"'"'s settings for project users do not read\ndevopsy: | report W0014 to the server'"'"'s admin\n' >&2
+  exit 2
+fi
 [ "$1" = version ] && exit 0
 case "$1 $2" in
   "ps -a") sed 's/^/c /' "$FAKE_ROOT/users/${4#ancestor=}" 2>/dev/null; exit 0 ;;
@@ -2029,6 +2034,12 @@ exit 0
 	out, err = run(DestroyScript(target("a"), ""), "FAKE_DOCKER_DOWN=1")
 	if err == nil || !strings.Contains(out, "Docker is not answering") || !exists("app/a/prod/releases/2") || !exists(filepath.Join("app", ImagesLeftFile)) {
 		t.Errorf("destroy with Docker down (%v):\n%s", err, out)
+	}
+	// A door that refuses (a project user's docker) is said as the door said it, not as Docker
+	// not answering.
+	out, err = run(DestroyScript(target("a"), ""), "FAKE_DOOR_REFUSES=1")
+	if err == nil || !strings.Contains(out, "devopsy: error: W0014: the server's settings for project users do not read\ndevopsy: | report W0014") || strings.Contains(out, "Docker is not answering") || !exists("app/a/prod/releases/2") {
+		t.Errorf("destroy with the door refusing (%v):\n%s", err, out)
 	}
 
 	// Once its container is gone, the next removal removes what was left,
