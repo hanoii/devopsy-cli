@@ -301,9 +301,9 @@ func TestReleaseStepWordTypo(t *testing.T) {
 	s := newSyncSetup(t)
 	config := readString(filepath.Join(s.dot, "config.yaml"))
 	for step, want := range map[string][]string{
-		"  release: depoly\n":                         {"error: the run step depoly: not a project command (deploy, show, slow) or a docker compose command (did you mean deploy?)\n", "| prod's release:, from defaults in " + filepath.Join(s.dot, "config.yaml") + "\n"},
+		"  release: depoly\n":                        {"error: the run step depoly: not a project command (deploy, show, slow) or a docker compose command (did you mean deploy?)\n", "| prod's release:, from defaults in " + filepath.Join(s.dot, "config.yaml") + "\n"},
 		"  release: {prepare: [upp], run: deploy}\n": {"error: a prepare step upp: not a project command (deploy, show, slow) or a docker compose command (did you mean up?)\n", "| prod's release:, from defaults in "},
-		"  release: deploy\n  reload: nosuch\n":     {"error: the reload step nosuch: not a project command (deploy, show, slow) or a docker compose command\n", "| prod's reload:, from defaults in "},
+		"  release: deploy\n  reload: nosuch\n":      {"error: the reload step nosuch: not a project command (deploy, show, slow) or a docker compose command\n", "| prod's reload:, from defaults in "},
 	} {
 		write(t, filepath.Join(s.dot, "config.yaml"), strings.Replace(config, "  release: deploy\n", step, 1), 0o644)
 		out, code := s.run(nil, "@prod", "--release")

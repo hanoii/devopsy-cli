@@ -1442,7 +1442,7 @@ type Current struct {
 	Current, Importing, DataLabels bool
 	// Wiping: a reset was cut in its wipe (SyncWipingFile).
 	Wiping bool
-	Mark                           *Incomplete
+	Mark   *Incomplete
 	// ParentEnv is the first line of its ParentEnvFile, "" without one:
 	// what a refresh of the copy follows (refreshParentEnv), read here so
 	// a child's release needs no session of its own for it.
