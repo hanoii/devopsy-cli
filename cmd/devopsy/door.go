@@ -2812,6 +2812,11 @@ func foreignError(project string, ids []string, all map[string]map[string]string
 			names = append(names, name)
 		}
 	}
+	// Every project named goes down, one command each.
+	var downs []string
+	for _, n := range names {
+		downs = append(downs, "docker compose -p "+remote.QuoteWord(n)+" down")
+	}
 	return &report.Failure{Msg: fmt.Sprintf("refused: containers the door did not make are under %s's names: %s", project, strings.Join(names, ", ")),
-		Remedies: []report.Remedy{report.Fix("the deploy user takes them down on the server (in its --shell-host), which keeps their volumes:", "docker compose -p "+names[0]+" down")}}
+		Remedies: []report.Remedy{report.Fix("the deploy user takes them down on the server (in its --shell-host), which keeps their volumes:", downs...)}}
 }

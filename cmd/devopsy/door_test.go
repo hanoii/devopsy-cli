@@ -1250,20 +1250,20 @@ func TestProjectNameClash(t *testing.T) {
 		"shop": false, "shopadmin": false, "admin-shop": false, "blog": true, "shop-admin": true, "traefik-x": true, "blog-admin": false, "blog-admin-eu": true, "devopsy": true, "devopsy-util": true,
 		"projects": true, "door": true,
 	} {
-		if f := projectNameClash(project, others, "/srv"); (f != nil) != clash {
+		if f := projectNameClash(project, others, "/srv", func(string) bool { return false }); (f != nil) != clash {
 			t.Errorf("%s: %+v", project, f)
 		}
 	}
 	// Each refusal says which rule, and its fix is that rule's: a reserved name is renamed, a
 	// clash names the other project, with an example of the name both have, and the leftover
-	// of a project gone only beside a clash.
+	// of a project gone only beside a clash, and only when that project is not live.
 	for project, want := range map[string][]string{
 		"door":       {"door is one of devopsy's own names: its user, devopsy-door, would be one of devopsy's groups", "give the project another name"},
 		"devopsy-x":  {"devopsy-x is under devopsy's own names", "give the project another name"},
 		"shop-admin": {"shop-admin would share compose names with shop: shop-admin-prod would also be shop's environment admin-prod", "a name that does not start with shop-", "if shop is gone from this server, its directory in /srv still holds its name"},
 		"blog":       {"blog would share compose names with blog-admin: blog-admin-prod would also be blog's environment admin-prod", "a name that no other project's starts with followed by a dash"},
 	} {
-		f := projectNameClash(project, others, "/srv")
+		f := projectNameClash(project, others, "/srv", func(string) bool { return false })
 		if f == nil {
 			t.Fatalf("%s let through", project)
 		}
@@ -1279,6 +1279,9 @@ func TestProjectNameClash(t *testing.T) {
 		if (project == "door" || project == "devopsy-x") && strings.Contains(text, "gone") {
 			t.Errorf("%s: a leftover's fix for a reserved name:\n%s", project, text)
 		}
+	}
+	if f := projectNameClash("shop-admin", others, "/srv", func(p string) bool { return p == "shop" }); f == nil || len(f.Remedies) != 1 || strings.Contains(f.Remedies[0].Text, "gone") {
+		t.Errorf("a clash with a live project offers its leftover's fix: %+v", f)
 	}
 }
 
@@ -1309,7 +1312,8 @@ func TestDoorProjectClash(t *testing.T) {
 
 // No compose command runs while a container the door did not make for this user is under the
 // project's names, the deploy user's or another project user's: compose acts on whatever its
-// project's label finds, and such a container runs as root with any mount.
+// project's label finds, and such a container runs as root with any mount. Its fix takes down
+// every project it names.
 func TestDoorRefusesWhatItDidNotMake(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -1339,6 +1343,14 @@ func TestDoorRefusesWhatItDidNotMake(t *testing.T) {
 		case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)):
 			t.Errorf("%s: %v, want it named", c.name, err)
 		}
+	}
+	// Under two projects, its fix takes both down.
+	if err := testfile.Write(rows, []byte(mine+`["eee","shop-prod","","","eee-1"]`+"\n"+`["fff","shop-stage","","","fff-1"]`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var f *report.Failure
+	if err := side.foreign(); !errors.As(err, &f) || len(f.Remedies) != 1 || !slices.Equal(f.Remedies[0].Cmds, []string{"docker compose -p shop-prod down", "docker compose -p shop-stage down"}) {
+		t.Errorf("two projects under its names: %+v", err)
 	}
 	if err := (&doorSide{policy: side.policy, real: "/nonexistent"}).foreign(); err == nil {
 		t.Error("with no answer from Docker: not refused")

@@ -256,7 +256,7 @@ func destroysPending() map[string]string {
 // its rule's fix, nil when it may be added: a name of devopsy's own, or compose names shared
 // (they are flat, so project a's environment b-c and project a-b's environment c are one
 // name, and whichever came first would hold the other's networks, volumes and containers).
-func projectNameClash(project string, others []string, root string) *report.Failure {
+func projectNameClash(project string, others []string, root string, live func(string) bool) *report.Failure {
 	rename := report.Fix("give the project another name (project: in its .devopsy/config.yaml)")
 	// devopsy's own names are under it: the util image's old names (devopsy-util),
 	// the project users, their group, the builders.
@@ -281,8 +281,13 @@ func projectNameClash(project string, others []string, root string) *report.Fail
 			fix = report.Fix("give the project a name that no other project's starts with followed by a dash (project: in its .devopsy/config.yaml)")
 		}
 		env := strings.TrimPrefix(long, short+"-") + "-prod"
-		return &report.Failure{Msg: project + " would share compose names with " + o + ": " + long + "-prod would also be " + short + "'s environment " + env + ": no project user made",
-			Remedies: []report.Remedy{fix, report.Fix("if " + o + " is gone from this server, its directory in " + root + " still holds its name: its last environment's --destroy --purge removes it")}}
+		f := &report.Failure{Msg: project + " would share compose names with " + o + ": " + long + "-prod would also be " + short + "'s environment " + env + ": no project user made",
+			Remedies: []report.Remedy{fix}}
+		// A project nothing runs of may be one gone, its directory left.
+		if !live(o) {
+			f.Remedies = append(f.Remedies, report.Fix("if "+o+" is gone from this server, its directory in "+root+" still holds its name: its last environment's --destroy --purge removes it"))
+		}
+		return f
 	}
 	return nil
 }
@@ -333,6 +338,18 @@ func serverProjects(door []string, root string) ([]string, error) {
 		}
 	}
 	return ps, nil
+}
+
+// projectLive says whether a project of the server's is live: a project user's, or one with
+// an environment under root that has a current release.
+func projectLive(root string, door []string) func(string) bool {
+	return func(p string) bool {
+		if slices.Contains(door, p) {
+			return true
+		}
+		live, _ := envsUnder(root, p, func(dir string) bool { return fileExists(filepath.Join(dir, "current")) })
+		return len(live) > 0
+	}
 }
 
 // doorProjects are the door's users' projects, none without a door.
@@ -423,7 +440,7 @@ func addProjectUser(d *remote.Door, project, who, entry, ref string) int {
 		report.Fail(fmt.Errorf("%w: no project user made", err))
 		return 1
 	}
-	if f := projectNameClash(project, projects, r.Root); f != nil {
+	if f := projectNameClash(project, projects, r.Root, projectLive(r.Root, doorProjects(d))); f != nil {
 		report.Fail(f)
 		return 1
 	}
