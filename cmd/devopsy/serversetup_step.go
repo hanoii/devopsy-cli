@@ -181,7 +181,7 @@ func runServerSetupStep(args []string) int {
 		return 0
 	}
 	if len(args) > 0 && args[0] == "apply" {
-		a, err := parseApply(args[1:])
+		a, err := parseApply(remote.ServerSetupFlag+" apply", args[1:])
 		if err != nil {
 			return failErr(err)
 		}
@@ -209,7 +209,12 @@ type setupApply struct {
 	root string
 }
 
-func parseApply(args []string) (setupApply, error) {
+// parseApply reads an apply's words, flag the flag and words before them, for its usage errors.
+func parseApply(flag string, args []string) (setupApply, error) {
+	bad := func(u cli.UsageError) error {
+		u.Usage = flag + " [--root <path>] [--keep <part>=<sha256>]... [--replace <part>=<sha256>]... [--restart | --restart-idle] [--upgrade] [--said=<id>,...]"
+		return u.Err()
+	}
 	a := setupApply{answers: map[string]setup.Answer{}}
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
@@ -224,19 +229,19 @@ func parseApply(args []string) (setupApply, error) {
 		case "--root":
 			switch {
 			case a.root != "":
-				return a, cli.UsageError{Flag: "apply --root " + a.root, Word: "--root"}.Err()
+				return a, bad(cli.UsageError{Flag: flag + " --root " + a.root, Word: "--root"})
 			case i+1 >= len(args) || args[i+1] == "":
-				return a, cli.UsageError{Flag: "apply --root", Needs: "<path>"}.Err()
+				return a, bad(cli.UsageError{Flag: flag + " --root", Needs: "<path>"})
 			}
 			a.root = args[i+1]
 			i++
 		case "--keep", "--replace":
 			if i+1 >= len(args) {
-				return a, cli.UsageError{Flag: "apply " + args[i], Needs: "<part>=<sha256>"}.Err()
+				return a, bad(cli.UsageError{Flag: flag + " " + args[i], Needs: "<part>=<sha256>"})
 			}
 			part, sum, ok := strings.Cut(args[i+1], "=")
 			if _, known := setup.PartNamed(part); !ok || !known || sum == "" {
-				return a, cli.UsageError{Flag: "apply " + args[i], Word: args[i+1], Details: []string{"it takes a part of daemon.json devopsy wants and its value's sha256"}}.Err()
+				return a, bad(cli.UsageError{Flag: flag + " " + args[i], Word: args[i+1], Details: []string{"it takes a part of daemon.json devopsy wants and its value's sha256"}})
 			}
 			a.answers[part] = setup.Answer{Replace: args[i] == "--replace", Digest: sum}
 			i++
@@ -245,7 +250,7 @@ func parseApply(args []string) (setupApply, error) {
 				a.said = []string{}
 				for id := range strings.SplitSeq(ids, ",") {
 					if _, err := hex.DecodeString(id); err != nil || id == "" && ids != "" {
-						return a, cli.UsageError{Flag: "apply --said", Word: ids, Details: []string{"it takes refusals' IDs"}}.Err()
+						return a, bad(cli.UsageError{Flag: flag + " --said", Word: ids, Details: []string{"it takes refusals' IDs"}})
 					}
 					if id != "" {
 						a.said = append(a.said, id)
@@ -253,11 +258,11 @@ func parseApply(args []string) (setupApply, error) {
 				}
 				continue
 			}
-			return a, cli.UsageError{Flag: "apply", Word: args[i]}.Err()
+			return a, bad(cli.UsageError{Flag: flag, Word: args[i]})
 		}
 	}
 	if a.upgrade && (a.restart || len(a.answers) > 0 || a.root != "") {
-		return a, cli.UsageError{Flag: "apply --upgrade", Word: "answer, no root and no restart"}.Err()
+		return a, bad(cli.UsageError{Flag: flag + " --upgrade", Word: "answer, no root and no restart"})
 	}
 	return a, nil
 }

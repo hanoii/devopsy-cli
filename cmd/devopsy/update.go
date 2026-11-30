@@ -27,6 +27,10 @@ func runUpgrade(args []string, color bool) int {
 	if len(args) > 1 {
 		return usage(nil, cli.UsageError{Flag: "--upgrade " + args[0], Word: args[1]})
 	}
+	// The tag's shape is the command line's, checked first: whether a build may upgrade is not.
+	if len(args) == 1 && !update.IsTag(args[0]) {
+		return usage(nil, cli.UsageError{Flag: "--upgrade", Word: args[0], Details: []string{"it takes a release tag, like v0.9.0"}})
+	}
 	// Its session runs no prelude: on a server, a login the record does not name is refused here,
 	// before anything, as every other session's --release-settings refuses it. Only in a
 	// session (the server's address it carries): the operator's own --upgrade, with no target,
@@ -52,9 +56,6 @@ func runUpgrade(args []string, color bool) int {
 	tag := ""
 	if len(args) == 1 {
 		tag = args[0]
-		if !update.IsTag(tag) {
-			return fail(fmt.Sprintf("%q is not a release tag, like v0.9.0", tag))
-		}
 		if !strings.HasPrefix(tag, "v") {
 			tag = "v" + tag
 		}

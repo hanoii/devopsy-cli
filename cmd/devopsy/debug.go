@@ -27,6 +27,9 @@ var debugTopics = []string{"environments", "env", "capabilities", "labels", "imp
 // env [--show] [VAR...] | capabilities | labels | imports]`: what devopsy sees and computes, to explain its
 // behavior. On a server (`devopsy @<target> --debug`), the server's view.
 func runDebug(cwd string, args []string, color bool) int {
+	if u := debugArgs(args); u != nil {
+		return usage(nil, *u)
+	}
 	projectDir, _ := cli.FindProjectDir(cwd)
 	st := styleFor(os.Stdout)
 	topic := ""
@@ -59,11 +62,38 @@ func runDebug(cwd string, args []string, color bool) int {
 		} else {
 			fmt.Print(remote.ProjectSchema)
 		}
-	default:
-		report.Error(fmt.Sprintf("--debug: no topic %q: %s", topic, strings.Join(debugTopics, ", ")))
-		return 1
 	}
 	return 0
+}
+
+// debugArgs is what is wrong with --debug's words, nil when nothing is: a topic it does not
+// have, or a word its topic does not take (env's are debugEnv's), before anything runs, here
+// or on a server.
+func debugArgs(args []string) *cli.UsageError {
+	if len(args) == 0 {
+		return nil
+	}
+	topic, words := args[0], args[1:]
+	// The words each topic takes; a name where it says "".
+	takes := map[string][]string{"environments": {"", "--yaml"}, "capabilities": nil, "labels": nil, "imports": nil, "schema": {"--user"}}
+	if topic == "env" {
+		return nil
+	}
+	want, ok := takes[topic]
+	if !ok {
+		return &cli.UsageError{Flag: "--debug", Word: topic, Details: []string{"its topics: " + strings.Join(debugTopics, ", ")}}
+	}
+	for _, a := range words {
+		switch i := slices.Index(want, a); {
+		case i >= 0:
+			want = slices.Delete(slices.Clone(want), i, i+1)
+		case !strings.HasPrefix(a, "-") && slices.Contains(want, ""):
+			want = slices.DeleteFunc(slices.Clone(want), func(w string) bool { return w == "" })
+		default:
+			return &cli.UsageError{Flag: "--debug " + topic, Word: a}
+		}
+	}
+	return nil
 }
 
 func debugSummary(st style, projectDir string) {

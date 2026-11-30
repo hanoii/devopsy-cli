@@ -482,10 +482,14 @@ func fail(msg string) int {
 }
 
 // usage says u, a command line devopsy cannot run as typed, its usage naming t's address as
-// typed (nil for none), and is its exit, cli.UsageCode.
+// typed, else, on a server, the addresses its session gives (sessionHint), and is its exit,
+// cli.UsageCode.
 func usage(t *remote.Target, u cli.UsageError) int {
 	if t != nil {
-		u.Address = targetRef(t)
+		u.Address, u.Server = targetRef(t), targetRef(t)
+	} else if cwd, err := os.Getwd(); err == nil {
+		h := sessionHint(cwd)
+		u.Address, u.Server = h.Address, h.Server
 	}
 	return failErr(u.Err())
 }

@@ -23,6 +23,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
+	"github.com/hanoii/devopsy-cli/internal/update"
 )
 
 // releaseFlags are the flags that release to a target or roll it back
@@ -100,6 +101,11 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 		if printFlagHelp(args[1:], true) {
 			return 0
 		}
+		// A server named alone where an environment is needed: an address missing, as
+		// @<server>: is.
+		if len(server) > 0 {
+			err = &cli.ExitError{Code: cli.UsageCode, Err: err}
+		}
 		return failErr(err, server...)
 	}
 	// A target with an environment was checked as it loaded (LoadTarget);
@@ -123,7 +129,13 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 	// environments and schema explain local config: on a server they would
 	// describe the release's copy and the server's own user config.
 	if args[0] == "--debug" && len(args) > 1 && (args[1] == "environments" || args[1] == "schema") {
-		return failErr(&report.Failure{Msg: "--debug " + args[1] + " is about this machine's config", Remedies: []report.Remedy{report.Fix("run it without a target:", "devopsy --debug "+strings.Join(args[1:], " "))}})
+		return usage(t, cli.UsageError{Flag: "--debug", Word: args[1], Details: []string{"--debug " + args[1] + " is about this machine's config"},
+			Remedies: []report.Remedy{report.Fix("run it without a target:", "devopsy --debug "+strings.Join(args[1:], " "))}})
+	}
+	if args[0] == "--debug" {
+		if u := debugArgs(args[1:]); u != nil {
+			return usage(t, *u)
+		}
 	}
 
 	// A user-level target belongs to no project, so nothing may be released
@@ -199,8 +211,11 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 		return listEnvironments(t.Project, []string{t.Host}, color)
 
 	case "--upgrade":
-		if len(args) > 2 || (len(args) == 2 && strings.HasPrefix(args[1], "-")) {
-			return usage(t, cli.WordsError("--upgrade", args[1:], "[<version>]"))
+		switch {
+		case len(args) > 2:
+			return usage(t, cli.UsageError{Flag: "--upgrade " + args[1], Word: args[2]})
+		case len(args) == 2 && !update.IsTag(args[1]):
+			return usage(t, cli.UsageError{Flag: "--upgrade", Word: args[1], Details: []string{"it takes a release tag, like v0.9.0"}})
 		}
 		return ssh(remote.UpgradeScript(args[1:]), nil, tty)
 
@@ -339,6 +354,12 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 			}
 			accept = acceptImage(accept, args[i+1])
 			i++
+		case noSync && a == "--from":
+			u := cli.UsageError{Flag: args[0], Word: a, Details: []string{"--release-no-sync never syncs"}}
+			if !valueMissing(args, i) {
+				u.Remedies = []report.Remedy{report.Fix("sync from it:", "devopsy @"+remote.HintAddress(t)+" --release-sync --from @"+strings.TrimPrefix(args[i+1], "@"))}
+			}
+			return usage(t, u)
 		case !rollback && a == "--from":
 			// Where a syncing release copies from, instead of the
 			// parent: an address, its @ optional.
@@ -350,9 +371,6 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 		default:
 			return usage(t, cli.UsageError{Flag: args[0], Word: a, Details: []string{fmt.Sprintf("what it runs is the environment's %s: steps in %s", kind, t.File)}})
 		}
-	}
-	if noSync && from != "" {
-		return failErr(&report.Failure{Msg: "--from: --release-no-sync never syncs", Remedies: []report.Remedy{report.Fix("sync from it:", "devopsy @"+remote.HintAddress(t)+" --release-sync --from @"+from)}})
 	}
 	if (syncFlag || from != "") && t.Parent == "" {
 		flag := args[0]

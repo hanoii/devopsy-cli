@@ -221,7 +221,7 @@ func runRebootStep(args []string) int {
 	if len(args) == 2 {
 		n, err := strconv.Atoi(args[1])
 		if err != nil || n <= 0 || args[0] != "act" {
-			return usage(nil, cli.WordsError(remote.RebootStepFlag, args, "act", "<seconds>"))
+			return usage(nil, cli.UsageError{Flag: remote.RebootStepFlag + " " + args[0], Word: args[1], Usage: remote.RebootStepFlag + " look|act [<seconds>]"})
 		}
 		down = time.Duration(n) * time.Second
 	}

@@ -174,7 +174,13 @@ func LoneUnknownFlag(args []string) error {
 		return nil
 	}
 	word := args[0]
-	all := names(flagsWhere(func(Scope) bool { return true }))
+	var all []string
+	for _, f := range flagsWhere(func(Scope) bool { return true }) {
+		all = append(all, f.Name)
+		if f.Also != "" {
+			all = append(all, f.Also)
+		}
+	}
 	if slices.Contains(all, word) {
 		return nil
 	}

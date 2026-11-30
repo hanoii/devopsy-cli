@@ -1166,7 +1166,7 @@ func TestReleaseFrom(t *testing.T) {
 	if out, code := s.run(nil, "@devopsy@one:solo", "--release", "--from", "@devopsy@one:prod"); code == 0 || !strings.Contains(out, "--from: @devopsy@one:solo is not a child") {
 		t.Fatalf("--from without a parent (%d):\n%s", code, out)
 	}
-	if out, code := s.run(nil, "@devopsy@one:dev", "--release-no-sync", "--from", "@devopsy@one:prod"); code == 0 || !strings.Contains(out, "--from: --release-no-sync never syncs") || !strings.Contains(out, "$ devopsy @devopsy@one:dev --release-sync --from @devopsy@one:prod\n") {
+	if out, code := s.run(nil, "@devopsy@one:dev", "--release-no-sync", "--from", "@devopsy@one:prod"); code != cli.UsageCode || !strings.Contains(out, "--release-no-sync takes no --from\n") || !strings.Contains(out, "--release-no-sync never syncs") || !strings.Contains(out, "$ devopsy @devopsy@one:dev --release-sync --from @devopsy@one:prod\n") {
 		t.Fatalf("--release-no-sync --from (%d):\n%s", code, out)
 	}
 	// An address --from cannot take says why, its fix with it.

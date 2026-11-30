@@ -36,7 +36,7 @@ func runSyncKey(args []string) int {
 		return fail(err.Error())
 	}
 	if err := editSyncKeys(filepath.Join(home, ".ssh", "authorized_keys"), selfPath(), args, time.Now(), nil); err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	return 0
 }
@@ -99,10 +99,17 @@ func editSyncKeys(file, devopsy string, args []string, now time.Time, still func
 			return kept, nil
 		})
 	}
-	u := cli.UsageError{Flag: remote.SyncKeyFlag, Needs: "add or remove", Usage: remote.SyncKeyFlag + " add <id> <base> <to> <reset|-> <blob> | remove <id>"}
-	if len(args) > 0 {
-		u.Word = strings.Join(args, " ")
+	// The word at fault: past add's or remove's words, else among them (an id that is none).
+	u := cli.UsageError{Flag: remote.SyncKeyFlag, Needs: "add or remove"}
+	switch {
+	case len(args) > 0 && args[0] == "add":
+		u = cli.WordsError(remote.SyncKeyFlag, args, "add", "<id>", "<base>", "<to>", "reset|-", "<blob>")
+	case len(args) > 0 && args[0] == "remove":
+		u = cli.WordsError(remote.SyncKeyFlag, args, "remove", "<id>")
+	case len(args) > 0:
+		u.Word = args[0]
 	}
+	u.Usage = remote.SyncKeyFlag + " add <id> <base> <to> <reset|-> <blob> | remove <id>"
 	return u.Err()
 }
 

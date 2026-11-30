@@ -87,19 +87,21 @@ func (c CommandRun) Scope() Scope {
 	return LocalOrTarget
 }
 
-// Check refuses the command where its lines say it does not run.
+// Check refuses the command where its lines say it does not run: typed without the address
+// it needs, or with one it takes none of, a usage error (UsageCode).
 func (c CommandRun) Check(name, path string, where Where) error {
+	typed := func(f *report.Failure) error { return &ExitError{Code: UsageCode, Err: f} }
 	switch where {
 	case Bare:
 		switch {
 		case c.Needs != "":
-			return &report.Failure{Msg: fmt.Sprintf("%s needs a %s (## Needs: %s in %s)", name, c.Needs, c.Needs, path), Remedies: []report.Remedy{report.Fix("", "devopsy @<"+c.Needs+"> "+name)}}
+			return typed(&report.Failure{Msg: fmt.Sprintf("%s needs a %s (## Needs: %s in %s)", name, c.Needs, c.Needs, path), Remedies: []report.Remedy{report.Fix("", "devopsy @<"+c.Needs+"> "+name)}})
 		case c.Run == "target":
-			return &report.Failure{Msg: fmt.Sprintf("%s runs only on a target (## Run: target in %s)", name, path), Remedies: []report.Remedy{report.Fix("", "devopsy @<target> "+name)}}
+			return typed(&report.Failure{Msg: fmt.Sprintf("%s runs only on a target (## Run: target in %s)", name, path), Remedies: []report.Remedy{report.Fix("", "devopsy @<target> "+name)}})
 		}
 	case Addressed:
 		if c.Run == "local" && c.Needs == "" {
-			return fmt.Errorf("%s runs only %s and takes no address (## Run: local in %s): devopsy %s", name, vocab.Operator.On, path, name)
+			return typed(&report.Failure{Msg: fmt.Sprintf("%s runs only %s and takes no address (## Run: local in %s)", name, vocab.Operator.On, path), Remedies: []report.Remedy{report.Fix("", "devopsy "+name)}})
 		}
 	case OnServer:
 		if c.Run == "local" {

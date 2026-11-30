@@ -580,7 +580,7 @@ func TestTargetHostFromDotenv(t *testing.T) {
 	// Only key=value, as ssh's -o takes it: never another argument of ssh's.
 	for _, bad := range [][]string{{"--ssh-option"}, {"--ssh-option", "-A"}, {"--ssh-option", "ForwardAgent"}, {"--ssh-option", "Forward Agent=yes"}} {
 		out, code := runDevopsy(t, project, nil, append(bad, "@prod", "ps")...)
-		if code == 0 || !strings.Contains(out, "--ssh-option takes key=value") {
+		if code != cli.UsageCode || !strings.Contains(out, "it takes key=value, as ssh's -o does") {
 			t.Errorf("%q (%d):\n%s", bad, code, out)
 		}
 	}
@@ -2089,6 +2089,10 @@ func TestUsageErrors(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
 	srv := "@devopsy@one:"
+	// Project commands by where they run (cli.CommandRun.Check).
+	write(t, filepath.Join(s.dot, "commands", "needy"), "#!/bin/sh\n## Needs a target\n## Needs: target\necho ran\n", 0o755)
+	write(t, filepath.Join(s.dot, "commands", "aimed"), "#!/bin/sh\n## Runs on a target\n## Run: target\necho ran\n", 0o755)
+	write(t, filepath.Join(s.dot, "commands", "here"), "#!/bin/sh\n## Runs here\n## Run: local\necho ran\n", 0o755)
 	for _, c := range []struct {
 		args []string
 		// want is the start of what it says; noUsage, that no usage follows it.
@@ -2148,7 +2152,10 @@ func TestUsageErrors(t *testing.T) {
 		{[]string{srv, "--gc", "--all"}, "devopsy: error: --gc takes no --all\n", false},
 		{[]string{srv, "--reboot", "now"}, "devopsy: error: --reboot takes no now\n", false},
 		{[]string{srv, "--environments", "x"}, "devopsy: error: --environments takes no x\n", false},
-		{[]string{srv, "--upgrade", "v1", "v2"}, "devopsy: error: --upgrade takes no v2\n", false},
+		{[]string{srv, "--upgrade", "v1", "v2"}, "devopsy: error: --upgrade v1 takes no v2\n", false},
+		{[]string{srv, "--upgrade", "notatag"}, "devopsy: error: --upgrade takes no notatag\n", false},
+		{[]string{"--upgrade", "--x"}, "devopsy: error: --upgrade takes no --x\ndevopsy: | usage: devopsy --upgrade [vX.Y.Z]\n", false},
+		{[]string{"--upgrade", "notatag"}, "devopsy: error: --upgrade takes no notatag\n", false},
 		{[]string{srv, "--match-server-version", "x"}, "devopsy: error: --match-server-version takes no x\n", false},
 		{[]string{srv, "--ssh-config", "x"}, "devopsy: error: --ssh-config takes no x\n", false},
 		{[]string{srv, "--shell-host", "--root", "x"}, "devopsy: error: --shell-host --root takes no x\n", false},
@@ -2165,6 +2172,25 @@ func TestUsageErrors(t *testing.T) {
 		{[]string{"--env", "x"}, "devopsy: error: --env takes no x\ndevopsy: | usage: devopsy --env [--show]\n", false},
 		{[]string{"--context-hash", "a", "b"}, "devopsy: error: --context-hash a takes no b\n", false},
 		{[]string{"--debug", "env", "--x"}, "devopsy: error: --debug env takes no --x\n", false},
+		{[]string{"--debug", "labels", "x"}, "devopsy: error: --debug labels takes no x\n", false},
+		{[]string{"--debug", "capabilities", "x"}, "devopsy: error: --debug capabilities takes no x\n", false},
+		{[]string{"--debug", "imports", "x"}, "devopsy: error: --debug imports takes no x\n", false},
+		{[]string{"--debug", "schema", "--user", "x"}, "devopsy: error: --debug schema takes no x\n", false},
+		{[]string{"--debug", "environments", "a", "b"}, "devopsy: error: --debug environments takes no b\n", false},
+		{[]string{"@prod", "--debug", "labels", "x"}, "devopsy: error: --debug labels takes no x\n", false},
+		{[]string{"@prod", "--debug", "environments"}, "devopsy: error: --debug takes no environments\n", false},
+		{[]string{"@dev", "--release-no-sync", "--from", "@prod"}, "devopsy: error: --release-no-sync takes no --from\n", false},
+		{[]string{"--import", "db", "--resolved"}, "devopsy: error: --import " + vocab.NoTarget + " takes no --resolved\n", false},
+		{[]string{"--import", "db", "--accept-image", "app"}, "devopsy: error: --import " + vocab.NoTarget + " takes no --accept-image\n", false},
+		{[]string{"--init", "--x"}, "devopsy: error: --init takes no --x\n", false},
+		{[]string{"--init", "Shop!"}, "devopsy: error: --init takes no Shop!\n", false},
+		{[]string{"--probe", "--ip"}, "devopsy: error: --probe --ip needs <server ip>\n", false},
+		{[]string{"--probe", "example.com", "--ip"}, "devopsy: error: --probe --ip needs <server ip>\n", false},
+		{[]string{"--ssh-option", "nokey"}, "devopsy: error: --ssh-option takes no nokey\n", false},
+		{[]string{"--ssh-option"}, "devopsy: error: --ssh-option needs <key=value>\n", false},
+		{[]string{remote.SyncKeyFlag, "add", "1", "/b"}, "devopsy: error: " + remote.SyncKeyFlag + " add needs <to> reset|- <blob>\n", false},
+		{[]string{remote.ServerSetupFlag, "apply", "--bogus"}, "devopsy: error: " + remote.ServerSetupFlag + " apply takes no --bogus\n", false},
+		{[]string{remote.RebootStepFlag, "look", "5"}, "devopsy: error: " + remote.RebootStepFlag + " look takes no 5\n", false},
 		// What devopsy runs on servers says it the same way, a usage of its own.
 		{[]string{"--say", "info"}, "devopsy: error: --say info needs <message>\ndevopsy: | usage: devopsy --say info|warning|error ", false},
 		{[]string{"--images", "check"}, "devopsy: error: --images needs --name <compose name>\n", false},
@@ -2174,12 +2200,31 @@ func TestUsageErrors(t *testing.T) {
 		{[]string{"@prod", "--frobnicate"}, "devopsy: error: --frobnicate is not a devopsy flag\n", true},
 		{[]string{"--sync"}, "devopsy: error: --sync needs a target\n", true},
 		{[]string{srv, "--releases"}, "devopsy: error: --releases needs an environment\n", true},
+		{[]string{"@devopsy@one", "--snapshot"}, "devopsy: error: ", true},
+		{[]string{"needy"}, "devopsy: error: needy needs a target", true},
+		{[]string{"aimed"}, "devopsy: error: aimed runs only on a target", true},
+		{[]string{"@prod", "here"}, "devopsy: error: here runs only " + vocab.Operator.On + " and takes no address", true},
 	} {
 		os.Remove(s.sshLog)
 		out, code := s.run(nil, c.args...)
 		if code != cli.UsageCode || !strings.HasPrefix(out, c.want) || strings.Contains(out, "devopsy: | usage: ") == c.noUsage || fileExists(s.sshLog) {
 			t.Errorf("%v (%d):\n%s", c.args, code, out)
 		}
+	}
+	// In a session on a server, the usage names the session's addresses, typed there by none.
+	session := []string{remote.AddressEnv + "=vm1:prod", remote.HintAddressEnv + "=vm1:prod", remote.ServerEnv + "=vm1:"}
+	for args, want := range map[string]string{
+		"--env x":                "devopsy: | usage: devopsy @vm1:prod --env [--show]\n",
+		"--server-info --yaml":   "devopsy: | usage: devopsy @vm1: --server-info [--json | --borders | --no-borders]\n",
+		"--status --json --yaml": "devopsy: | usage: devopsy @vm1:prod --status [--json | --borders | --no-borders]\n",
+	} {
+		if out, code := s.run(session, strings.Fields(args)...); code != cli.UsageCode || !strings.Contains(out, want) {
+			t.Errorf("%s in a session (%d):\n%s", args, code, out)
+		}
+	}
+	// -h after an address is --help, never a lone flag devopsy does not know.
+	if out, code := s.run(nil, "@prod", "-h"); code != 0 || !strings.Contains(out, "<flag> --help") {
+		t.Errorf("@prod -h (%d):\n%s", code, out)
 	}
 }
 

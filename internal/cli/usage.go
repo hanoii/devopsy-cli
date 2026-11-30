@@ -21,8 +21,9 @@ type UsageError struct {
 	// Word is the word Flag does not take; with none, Needs is what it needs and was not
 	// given (<service>).
 	Word, Needs string
-	// Address is the address as typed, which the usage names: "" for none.
-	Address string
+	// Address is the address as typed, which the usage names, and Server the one its forms
+	// for a server name (@<server>): "" for none.
+	Address, Server string
 	// Usage is the usage of a flag that has none in its help or Flags (a hidden flag's):
 	// what follows devopsy.
 	Usage string
@@ -40,7 +41,7 @@ func (u UsageError) Err() error {
 	flag, sub, _ := strings.Cut(u.Flag, " ")
 	sub, _, _ = strings.Cut(sub, " ")
 	var details []string
-	for _, f := range FlagUsage(flag, sub, u.Address) {
+	for _, f := range FlagUsage(flag, sub, u.Address, u.Server) {
 		details = append(details, "usage: "+f)
 	}
 	if len(details) == 0 && u.Usage != "" {
@@ -104,11 +105,18 @@ func flagForms(flag string) []usageForm {
 // address, those that take one, it in their place; without one, those that need none; with
 // sub, a word that follows the flag, the forms it starts, when it starts any. A form whose
 // words are [...] takes those of the help's first form, as its help means.
-func FlagUsage(flag, sub, address string) []string {
+func FlagUsage(flag, sub, address, server string) []string {
 	all := flagForms(flag)
 	forms := keepForms(all, func(f usageForm) bool { return f.flag == flag })
+	// The address for a form's placeholder.
+	addressOf := func(f usageForm) string {
+		if strings.Contains(f.addr, "<server>") {
+			return server
+		}
+		return address
+	}
 	forms = keepForms(forms, func(f usageForm) bool {
-		if address != "" {
+		if addressOf(f) != "" {
 			return f.addr != ""
 		}
 		return f.addr == "" || strings.HasPrefix(f.addr, "[")
@@ -123,8 +131,8 @@ func FlagUsage(flag, sub, address string) []string {
 		}
 		line := "devopsy "
 		switch {
-		case address != "" && f.addr != "":
-			line += "@" + address + " "
+		case addressOf(f) != "" && f.addr != "":
+			line += "@" + addressOf(f) + " "
 		case f.addr != "" && !strings.HasPrefix(f.addr, "["):
 			line += f.addr + " "
 		}

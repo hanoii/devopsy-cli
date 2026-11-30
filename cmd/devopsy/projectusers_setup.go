@@ -256,7 +256,7 @@ func runProjectUsersSetupStep(args []string, ref string) int {
 	var said []string
 	rest := args[1:]
 	if args[0] == "apply" && len(rest) > 0 && strings.HasPrefix(rest[0], "--said") {
-		a, err := parseApply(rest[:1])
+		a, err := parseApply(remote.ProjectUsersFlag+" setup apply", rest[:1])
 		if err != nil {
 			return failErr(err)
 		}

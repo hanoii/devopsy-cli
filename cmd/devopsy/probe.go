@@ -23,7 +23,9 @@ func runProbe(args []string, color bool) int {
 	var hosts []string
 	for i := 0; i < len(args); i++ {
 		switch a := args[i]; {
-		case a == "--ip" && i+1 < len(args):
+		case a == "--ip" && valueMissing(args, i):
+			return usage(nil, cli.UsageError{Flag: "--probe --ip", Needs: "<server ip>"})
+		case a == "--ip":
 			ip = args[i+1]
 			i++
 		case strings.HasPrefix(a, "--ip="):

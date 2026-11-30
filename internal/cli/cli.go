@@ -700,7 +700,7 @@ every key.
 `,
 	"--release": `Usage: devopsy @<target> --release [--from @<target>] [--accept-image <service>,...] [--yes]
        devopsy @<target> --release-sync [--from @<target>] [--accept-image <service>,...] [--yes]
-       devopsy @<target> --release-no-sync [--accept-image <service>,...]
+       devopsy @<target> --release-no-sync [--accept-image <service>,...] [--yes]
        devopsy --release
 
 Uploads the project to the target as a new release, makes it current and
@@ -1781,7 +1781,9 @@ func Build(cwd string, args []string, environ []string) (*Plan, error) {
 		secrets := p.newSecrets()
 		for _, a := range args[1:] {
 			if a != "--show" {
-				return nil, UsageError{Flag: "--env", Word: a}.Err()
+				// On a server, its usage by the session's addresses.
+				h := remote.SessionFrom(func(k string) string { v, _ := NewEnv(environ).Lookup(k); return v }).In(remote.ReleaseNames(projectDir))
+				return nil, UsageError{Flag: "--env", Word: a, Address: h.Address, Server: h.Server}.Err()
 			}
 			secrets = nil
 		}
@@ -1836,7 +1838,11 @@ func Build(cwd string, args []string, environ []string) (*Plan, error) {
 			where = Addressed
 		}
 		run, err := CheckCommand(projectDir, args[0], where)
-		if err != nil {
+		var typed *ExitError
+		switch {
+		case errors.As(err, &typed):
+			return nil, err
+		case err != nil:
 			return nil, &ExitError{Code: 1, Err: err}
 		}
 		if where == Addressed && run.Needs != "" {

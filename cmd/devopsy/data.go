@@ -34,6 +34,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/uids"
+	"github.com/hanoii/devopsy-cli/internal/vocab"
 )
 
 // --export and --import: one service's data, the way its devopsy.data
@@ -1149,9 +1150,14 @@ func runImport(cwd string, args []string, color bool) int {
 	// remote.ImagesAcceptEnv; without a target nothing is held, so
 	// nothing to accept.
 	if len(accept) > 0 {
-		return fail(cli.ImportFlag + " --accept-image is for a target, whose data services are checked against their data's history: without one nothing is checked")
+		return usage(nil, cli.UsageError{Flag: cli.ImportFlag + " " + vocab.NoTarget, Word: "--accept-image", Details: []string{"--accept-image is for a target, whose data services are checked against their data's history: without one nothing is checked"}})
 	}
 	if resolved {
+		// On a server, in a release; without a target, no mark records what an import kept down.
+		if projectDir, err := cli.FindProjectDir(cwd); err == nil && !cli.InRelease(projectDir) {
+			return usage(nil, cli.UsageError{Flag: cli.ImportFlag + " " + vocab.NoTarget, Word: "--resolved", Details: []string{"--resolved works on a target only: without one nothing records what a failed import kept down"},
+				Remedies: []report.Remedy{report.Fix("start what it kept down (the import's error names it):", "devopsy start <service>...")}})
+		}
 		return runResolved(cwd, name)
 	}
 	if term.IsTerminal(int(os.Stdin.Fd())) {
@@ -1718,9 +1724,6 @@ func runResolved(cwd, name string) int {
 	projectDir, err := cli.FindProjectDir(cwd)
 	if err != nil {
 		return fail(err.Error())
-	}
-	if !cli.InRelease(projectDir) {
-		return failErr(&report.Failure{Msg: "--resolved works on a target only: without one nothing records what a failed import kept down", Remedies: []report.Remedy{report.Fix("start what it kept down (the import's error names it):", "devopsy start <service>...")}})
 	}
 	base := filepath.Dir(cwd)
 	m := readMark(base)
