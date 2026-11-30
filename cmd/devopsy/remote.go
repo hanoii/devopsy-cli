@@ -643,13 +643,10 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 				}
 				job.first, job.from, job.fromAddr = first, from != "", from
 				// A sync from another environment than its parent keeps what the child
-				// inherits, a first release's over a leftover inherit.env included.
-				flag := "--release-sync"
+				// inherits (inheritVars), a first release's over a leftover inherit.env included.
+				job.inherited, job.flag = cur.Inherited, "--release-sync"
 				if first {
-					flag = "--release"
-				}
-				if err := job.inheritLost(cur.Inherited, flag); err != nil {
-					return failErr(err)
+					job.flag = "--release"
 				}
 			}
 			// Replacing a live child's data asks, as --sync does; a first
@@ -678,6 +675,9 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	// does not sync copies those again, from where its last sync did.
 	if job != nil {
 		if err := inheritVars(context.Background(), job, rlog, color, !job.first, true); err != nil {
+			if le := (inheritLossError{}); errors.As(err, &le) {
+				return stop(le.f)
+			}
 			return stop(fmt.Errorf("inherit: %w: nothing released", err))
 		}
 	} else if t.Parent != "" {

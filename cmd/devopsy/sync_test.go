@@ -5619,13 +5619,15 @@ func TestSyncParentReleasedMeanwhile(t *testing.T) {
 }
 
 // A sync from another environment than the child's parent (--from a sibling) refuses, before
-// anything stops, when the source's release's inherit: leaves out a key the child inherits
-// now: the child would lose a value its parent gives it (a database's password, which its
-// data needs), and only its parent's sync brings it back. Its fixes: name it in the source's
-// inherit: and release it, or sync from the parent. --release-sync --from refuses the same
-// before its upload. Not refused: a key named in the source's inherit: (set there or not), a
-// key the child's own shared/.env sets (its value wins), and a --from naming the child's own
-// parent by its address, which is the parent's sync.
+// anything stops or is written, when it would give the child less than it inherits now: the
+// child would lose a value its parent gives it (a database's password, which its data needs),
+// and only its parent's sync brings it back. A key the source's inherit: does not name says to
+// name it there and release the source; one it names with no value there (a sibling released
+// with --release-no-sync) says to set it there; both offer the parent's sync. --release-sync
+// --from, and a first release from a sibling over a leftover inherit.env, refuse the same
+// before their upload. Not refused: a key the source passes on, a key the child's own
+// shared/.env sets (its value wins), and a --from naming the child's own parent by its address,
+// which is the parent's sync.
 func TestSyncFromASiblingKeepsWhatTheChildInherits(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
@@ -5633,55 +5635,79 @@ func TestSyncFromASiblingKeepsWhatTheChildInherits(t *testing.T) {
 	write(t, filepath.Join(s.dot, "config.yaml"), fmt.Sprintf(config, ""), 0o644)
 	s.releaseProd(nil)
 	write(t, filepath.Join(s.root, "shop", "prod", "shared", ".env"), "SHARED_KEY=from-prod\n", 0o644)
-	for _, env := range []string{"@dev", "@qa"} {
-		if out, code := s.run(nil, env, "--release"); code != 0 {
-			t.Fatalf("%s (%d):\n%s", env, code, out)
-		}
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	if out, code := s.run(nil, "@qa", "--release"); code != 0 {
+		t.Fatalf("qa (%d):\n%s", code, out)
 	}
 	inherited := filepath.Join(s.root, "shop", "qa", "shared", remote.InheritFile)
 	releases := func() int { e, _ := os.ReadDir(filepath.Join(s.root, "shop", "qa", "releases")); return len(e) }
-	refused := func(what string, args ...string) {
+	refused := func(what, detail, fix string, args ...string) {
 		t.Helper()
 		before := releases()
 		s.logs()
 		out, code := s.run(nil, args...)
 		docker, _ := s.logs()
-		if code == 0 || strings.Count(out, "devopsy: error: ") != 1 || !strings.Contains(out, "devopsy: error: @qa would lose SHARED_KEY, which it inherits from its parent and @dev's release does not pass on (its inherit:): nothing changed\n") ||
-			!strings.Contains(out, "devopsy: | 1. name SHARED_KEY in dev's inherit: in config.yaml, release @dev, then sync again:\ndevopsy: |    $ devopsy @dev --release\ndevopsy: |    $ devopsy @qa "+args[1]+" --from @dev\n") ||
+		if code == 0 || strings.Count(out, "devopsy: error: ") != 1 || !strings.Contains(out, "devopsy: error: @qa would lose SHARED_KEY, which it inherits from its parent and @dev does not pass on: nothing changed\ndevopsy: | SHARED_KEY: "+detail+"\n") ||
+			!strings.Contains(out, fix+"\ndevopsy: |    $ devopsy @qa "+args[1]+" --from @dev\n") ||
 			!strings.Contains(out, "devopsy: | 2. sync from its parent instead:\ndevopsy: |    $ devopsy @qa "+args[1]+"\n") ||
 			strings.Contains(docker, " stop ") || releases() != before || !strings.Contains(readString(inherited), "SHARED_KEY='from-prod'") {
 			t.Errorf("%s (%d), inherit.env %q, %d releases (%d before):\n%s\ndocker:\n%s", what, code, readString(inherited), releases(), before, out, docker)
 		}
 	}
-	refused("--sync from a sibling that passes on nothing", "@qa", "--sync", "--from", "@dev", "--yes")
-	refused("--release-sync from a sibling that passes on nothing", "@qa", "--release-sync", "--from", "@dev", "--yes")
-
-	// The parent named by its address: the parent's sync.
-	if out, code := s.run(nil, "@qa", "--sync", "--from", "@devopsy@one:prod", "--yes"); code != 0 || !strings.Contains(readString(inherited), "SHARED_KEY='from-prod'") {
-		t.Errorf("--sync --from the parent's address (%d):\n%s", code, out)
-	}
-	// Named in the sibling's inherit:, unset there: nothing blamed on its inherit:.
+	unnamed := "devopsy: | 1. name SHARED_KEY in dev's inherit: in config.yaml, release @dev, then sync again:\ndevopsy: |    $ devopsy @dev --release"
+	refused("--sync from a sibling that names nothing", "not in dev's inherit:", unnamed, "@qa", "--sync", "--from", "@dev", "--yes")
+	refused("--release-sync from a sibling that names nothing", "not in dev's inherit:", unnamed, "@qa", "--release-sync", "--from", "@dev", "--yes")
+	// Named in the sibling's inherit:, with no value there (it never synced).
 	write(t, filepath.Join(s.dot, "config.yaml"), fmt.Sprintf(config, ", inherit: [SHARED_KEY]"), 0o644)
 	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
 		t.Fatalf("dev with its inherit: (%d):\n%s", code, out)
 	}
-	if out, code := s.run(nil, "@qa", "--sync", "--from", "@dev", "--yes"); code != 0 {
-		t.Errorf("--sync --from a sibling naming the key (%d):\n%s", code, out)
+	refused("--sync from a sibling naming the key, unset there", "in dev's inherit:, with no value there",
+		"devopsy: | 1. set SHARED_KEY on @dev, then sync again:\ndevopsy: |    $ devopsy @dev --vars set SHARED_KEY", "@qa", "--sync", "--from", "@dev", "--yes")
+	// Set there: passed on, nothing lost.
+	write(t, filepath.Join(s.root, "shop", "dev", "shared", ".env"), "SHARED_KEY=from-dev\n", 0o644)
+	if out, code := s.run(nil, "@qa", "--sync", "--from", "@dev", "--yes"); code != 0 || !strings.Contains(readString(inherited), "SHARED_KEY='from-dev'") {
+		t.Errorf("--sync --from a sibling passing the key on (%d), inherit.env %q:\n%s", code, readString(inherited), out)
 	}
-	// Set by the child's own shared/.env: its value wins, nothing lost.
+	// The parent named by its address: the parent's sync.
+	if out, code := s.run(nil, "@qa", "--sync", "--from", "@devopsy@one:prod", "--yes"); code != 0 || !strings.Contains(readString(inherited), "SHARED_KEY='from-prod'") {
+		t.Errorf("--sync --from the parent's address (%d):\n%s", code, out)
+	}
+	// Set by the child's own shared/.env, as the loader reads it: its value wins, nothing lost.
 	write(t, filepath.Join(s.dot, "config.yaml"), fmt.Sprintf(config, ""), 0o644)
 	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
 		t.Fatalf("dev without it (%d):\n%s", code, out)
 	}
-	write(t, inherited, "SHARED_KEY='from-prod'\n", 0o600)
-	write(t, filepath.Join(s.root, "shop", "qa", "shared", ".env"), "SHARED_KEY=qa-own\n", 0o600)
+	write(t, filepath.Join(s.root, "shop", "qa", "shared", ".env"), "export SHARED_KEY=qa-own\n", 0o600)
 	if out, code := s.run(nil, "@qa", "--release-sync", "--from", "@dev", "--yes"); code != 0 {
 		t.Errorf("--release-sync --from a sibling, the key qa's own (%d):\n%s", code, out)
 	}
 	// A first release from the sibling over a leftover inherit.env: refused before its upload.
 	write(t, filepath.Join(s.root, "shop", "rc", "shared", remote.InheritFile), "SHARED_KEY='from-prod'\n", 0o600)
 	out, code := s.run(nil, "@rc", "--release", "--from", "@dev")
-	if entries, _ := os.ReadDir(filepath.Join(s.root, "shop", "rc", "releases")); code == 0 || len(entries) != 0 || !strings.Contains(out, "@rc would lose SHARED_KEY") || !strings.Contains(out, "$ devopsy @rc --release --from @dev\n") {
+	if entries, _ := os.ReadDir(filepath.Join(s.root, "shop", "rc", "releases")); code == 0 || len(entries) != 0 || !strings.Contains(out, "@rc would lose SHARED_KEY") || !strings.Contains(out, "$ devopsy @rc --release --from @dev\n") || readString(filepath.Join(s.root, "shop", "rc", "shared", remote.InheritFile)) != "SHARED_KEY='from-prod'\n" {
 		t.Errorf("a first release from a sibling over a leftover inherit.env (%d), %d releases:\n%s", code, len(entries), out)
+	}
+}
+
+// A --from is the parent's sync only when it names the parent's own server and path, as the
+// parent resolves: the parent's name on another server or instance is another environment.
+func TestSyncFromOtherThanTheParent(t *testing.T) {
+	t.Parallel()
+	parent := &remote.Target{Name: "prod", Host: "devopsy@one", Path: "shop/prod"}
+	child := &remote.Target{Name: "dev", Parent: "prod", ParentTarget: parent}
+	for _, c := range []struct {
+		from  *remote.Target
+		other bool
+	}{
+		{&remote.Target{Name: "prod", Host: "devopsy@one", Path: "shop/prod"}, false},
+		{&remote.Target{Name: "prod", Host: "devopsy@one", Path: "shop/us/prod"}, true},
+		{&remote.Target{Name: "qa", Host: "devopsy@one", Path: "shop/qa"}, true},
+	} {
+		if got := (&syncJob{child: child, parent: c.from, from: true}).fromOther(); got != c.other {
+			t.Errorf("--from %s:%s: other %v, want %v", c.from.Host, c.from.Path, got, c.other)
+		}
 	}
 }

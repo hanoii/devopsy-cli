@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -427,5 +428,28 @@ func TestVarsReadLevelListsEachEnv(t *testing.T) {
 		if strings.Contains(out, name) {
 			t.Errorf("the config of what is no environment read (%s):\n%s", name, out)
 		}
+	}
+}
+
+// The keys a sync's source says its release's inherit: names come from that source's server:
+// only names are taken, never a line a child's script would read as shell.
+func TestParseInheritTakesNamesAlone(t *testing.T) {
+	t.Parallel()
+	if got := ParseInherit("current\ninherit\tDB_PASSWORD\ninherit\t$(touch /tmp/x)\ninherit\tA B\ninherit\tAPP_KEY\r\n"); !slices.Equal(got, []string{"DB_PASSWORD", "APP_KEY"}) {
+		t.Errorf("ParseInherit: %q", got)
+	}
+}
+
+// What a child inherits and does not set itself (InheritedKeys, what a sync from another
+// environment may drop) reads its shared/.env as the loader does: export, spaces and KEY:
+// set a key too, as ParentVarsWriteScript's shadowed keys read it (envSets).
+func TestInheritedKeysReadsEnvAsTheLoaderDoes(t *testing.T) {
+	t.Parallel()
+	base := filepath.Join(t.TempDir(), "app", "qa")
+	write(t, filepath.Join(base, "shared", InheritFile), "SHARED_KEY='from-prod'\nOTHER='x'\nSPACED='y'\nCOLON='z'\n")
+	write(t, filepath.Join(base, "shared", ".env"), "export SHARED_KEY=qa-own\n  SPACED = 1\nCOLON: 2\n")
+	out, err := exec.Command("sh", "-c", "base="+Quote(base)+"\n"+envSets+InheritedKeys).CombinedOutput()
+	if got := strings.Fields(string(out)); err != nil || !slices.Equal(got, []string{"OTHER"}) {
+		t.Errorf("the keys qa inherits and does not set itself: %q (%v), want OTHER alone", got, err)
 	}
 }

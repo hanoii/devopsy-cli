@@ -62,6 +62,12 @@ type syncJob struct {
 	// (remote.ParentEnvHeader), resolved anew by later refreshes.
 	from     bool
 	fromAddr string
+	// inherited are the keys the child inherits now that its own shared/.env does not set
+	// (remote.Current.Inherited), read for a sync from another environment than its parent,
+	// and flag the command that syncs (--sync, --reset, --release-sync, --release): what
+	// inheritVars refuses to drop (inheritLost).
+	inherited []string
+	flag      string
 	// images are the parent's data's windows (images.Set.ParentData), read
 	// in the preflight: the child's side checks and takes them over, the
 	// push refuses when they changed since.
@@ -105,13 +111,22 @@ func (job *syncJob) again(flag string) string {
 }
 
 // fromOther says whether the sync is from another environment than the child's parent: a
-// --from naming the parent itself (by its address, on its server) is the parent's sync.
+// --from naming the parent itself (its server and path, as the parent resolves) is the
+// parent's sync; another server's or instance's environment of its name is not.
 func (job *syncJob) fromOther() bool {
-	return job.from && job.parent.Name != job.child.Parent
+	if !job.from {
+		return false
+	}
+	pt := job.child.ParentTarget
+	if job.child.ParentErr != nil || pt == nil {
+		return true
+	}
+	return !(job.parent.Path == pt.Path && sameHost(job.parent.Host, pt.Host))
 }
 
-// inheritFixes are InheritLoss's commands for the sync flag (--sync, --release-sync): the
-// same sync again, and the parent's, "" when the child's parent does not resolve.
+// inheritFixes are InheritLoss's commands for the sync flag (--sync, --release-sync,
+// --release): the same sync again, and the parent's, "" when the child's parent does not
+// resolve.
 func (job *syncJob) inheritFixes(flag string) (again, parent string) {
 	c := job.child
 	again = "devopsy @" + remote.HintAddress(c) + " " + flag + " --from @" + targetRef(job.parent)
@@ -121,37 +136,37 @@ func (job *syncJob) inheritFixes(flag string) (again, parent string) {
 	return again, parent
 }
 
-// keepInherited has the holder of a sync from another environment than the child's parent
-// refuse one whose release's inherit: leaves out a key the child inherits now
-// (remote.InheritLoss).
-func (job *syncJob) keepInherited(o *remote.SyncOptions, flag string) {
-	if !job.fromOther() {
-		return
-	}
-	o.FromOther, o.FromName, o.FromHint, o.FromInherit = targetRef(job.parent), job.parent.Name, remote.HintAddress(job.parent), job.inherit
-	o.FromAgain, o.ParentSync = job.inheritFixes(flag)
-}
-
-// inheritLost is the refusal of a release that syncs from another environment than the
-// child's parent whose release's inherit: leaves out a key of inherited (the child's check's,
-// remote.Current.Inherited), before the upload; nil when nothing is lost.
-func (job *syncJob) inheritLost(inherited []string, flag string) error {
+// inheritLost is the refusal of a sync from another environment than the child's parent
+// that gives less than the child inherits now (job.inherited, the child's check's,
+// remote.Current.Inherited): given the keys the source's values pass on, a key its inherit:
+// does not name, or names with no value there. nil when nothing is lost.
+func (job *syncJob) inheritLost(given []string) error {
 	if !job.fromOther() {
 		return nil
 	}
-	var lost []string
-	for _, k := range inherited {
-		if !slices.Contains(job.inherit, k) {
-			lost = append(lost, k)
+	var unnamed, unset []string
+	for _, k := range job.inherited {
+		switch {
+		case slices.Contains(given, k):
+		case slices.Contains(job.inherit, k):
+			unset = append(unset, k)
+		default:
+			unnamed = append(unnamed, k)
 		}
 	}
-	if len(lost) == 0 {
+	if len(unnamed)+len(unset) == 0 {
 		return nil
 	}
-	again, parent := job.inheritFixes(flag)
-	msg, fixes := remote.InheritLoss(job.child, targetRef(job.parent), job.parent.Name, remote.HintAddress(job.parent), strings.Join(lost, ", "), again, parent)
-	return &report.Failure{Msg: msg, Remedies: fixes}
+	again, parent := job.inheritFixes(job.flag)
+	return inheritLossError{remote.InheritLoss(job.child, targetRef(job.parent), job.parent.Name, remote.HintAddress(job.parent), unnamed, unset, again, parent)}
 }
+
+// inheritLossError is inheritLost's refusal, said as it is where inheritVars' other errors
+// are wrapped.
+type inheritLossError struct{ f *report.Failure }
+
+func (e inheritLossError) Error() string { return e.f.Error() }
+func (e inheritLossError) Unwrap() error { return e.f }
 
 // sourceRef is what the child's copy names as its source: a --from's
 // address as typed, else the parent's.
@@ -658,6 +673,12 @@ func inheritVars(ctx context.Context, job *syncJob, rlog *releaseLog, color bool
 	// On one server the child copies its parent's parent.env itself
 	// (SyncOptions.SameServerFrom).
 	copy = copy && !job.sameHost
+	if len(job.inherit) == 0 {
+		// Nothing given: whatever the child inherits is lost.
+		if err := job.inheritLost(nil); err != nil {
+			return err
+		}
+	}
 	if len(job.inherit) == 0 && !copy {
 		return nil
 	}
@@ -698,6 +719,10 @@ func inheritVars(ctx context.Context, job *syncJob, rlog *releaseLog, color bool
 		if !found {
 			missing = append(missing, k)
 		}
+	}
+	// Before anything is written: a first release's write replaces the child's inherit.env.
+	if err := job.inheritLost(keys); err != nil {
+		return err
 	}
 	// With the copy, both in one session.
 	var copied []string
@@ -890,7 +915,15 @@ func runSync(t *remote.Target, projectDir string, projectEnv func(string) (strin
 	if err != nil {
 		return failErr(err)
 	}
-	job.from, job.fromAddr = from != "", from
+	job.from, job.fromAddr, job.flag = from != "", from, flag
+	if job.fromOther() {
+		// What the child inherits now, which a sync from another environment may drop.
+		var out bytes.Buffer
+		if code, err := remote.SSH(t, remote.CurrentExistsScript(t, nil), bytes.NewReader(nil), &out, false); err != nil || code != 0 {
+			return failErr(cmp.Or(err, fmt.Errorf("could not check @%s (%d)", targetRef(t), code)))
+		}
+		job.inherited = remote.ParseCurrent(out.String()).Inherited
+	}
 	if !yes {
 		confirm := confirmSync(t, p, "reruns its release's run step there", "nothing synced")
 		if reset {
@@ -911,11 +944,14 @@ func runSync(t *remote.Target, projectDir string, projectEnv func(string) (strin
 	// The parent's variables first, into the child's pending file: the
 	// holder reads its labels from them; on go they move into place.
 	if err := inheritVars(context.Background(), job, rlog, color, true, true); err != nil {
-		log.Fail(fmt.Errorf("inherit: %w: nothing synced", err))
+		if le := (inheritLossError{}); errors.As(err, &le) {
+			log.Fail(le.f)
+		} else {
+			log.Fail(fmt.Errorf("inherit: %w: nothing synced", err))
+		}
 		return 1
 	}
 	o := job.sameServer(&remote.SyncOptions{From: p.Address, Inherit: len(job.inherit) > 0, ID: job.id, Images: job.images, Reset: reset, NoInherit: len(job.inherit) == 0, Again: job.again(flag)})
-	job.keepInherited(o, flag)
 	// --accept-image lets the child's images through the check against the
 	// parent's data (img sync-check), as it does a release's.
 	code := runSyncSession(job, imagesAccept(accept)+remote.HolderScript(t, projectName, o, len(remote.StepArgs(t.Release.Run)) > 0), false, rlog, color)
