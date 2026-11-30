@@ -379,8 +379,11 @@ case "$*" in
   "image inspect --format {{.Id}} "*)
     if id=$(image_id "$5"); then echo "$id"; exit 0; fi
     echo "Error: No such image: $5" >&2; exit 1 ;;
-  # A tag points its name at its source's image (an id, or a name's), remembered.
-  "tag "*) echo "$3=$(image_id "$2" || echo "$2")" >>"$DOCKER_LOG.built" ;;
+  # A tag points its name at its source's image (an id, or a name's), remembered; a source
+  # that is no image fails, as Docker's does.
+  "tag "*)
+    id=$(image_id "$2") || { echo "Error response from daemon: No such image: $2" >&2; exit 1; }
+    echo "$3=$id" >>"$DOCKER_LOG.built" ;;
   # A removal of a name: no image under it from then on.
   "image rm "*) for a in $(after rm "$@"); do echo "$a=-" >>"$DOCKER_LOG.built"; done ;;
   # FAKE_USERS: the compose projects whose containers use any image
@@ -620,7 +623,10 @@ case "$*" in
     for a; do
       [ "$fa" != -f ] || [ ! -f "$a" ] || sed -n 's/^[[:space:]]*image:[[:space:]]*"\{0,1\}\([^"[:space:]]*\)"\{0,1\}[[:space:]]*$/\1/p' "$a"
       fa=$a
-    done | { cat; echo "${FAKE_APP_IMAGE:-${COMPOSE_PROJECT_NAME:-}-app}"; echo "${FAKE_DB_IMAGE:-${COMPOSE_PROJECT_NAME:-}-db}"; [ -z "${FAKE_WORKER:-}" ] || echo "${COMPOSE_PROJECT_NAME:-}-worker"; } | while read -r n; do
+    done | { cat
+      # app builds with FAKE_APP_BUILD: --ignore-buildable pulls nothing of it.
+      case "$*:${FAKE_APP_BUILD:-}" in *--ignore-buildable*:?*) ;; *) echo "${FAKE_APP_IMAGE:-${COMPOSE_PROJECT_NAME:-}-app}" ;; esac
+      echo "${FAKE_DB_IMAGE:-${COMPOSE_PROJECT_NAME:-}-db}"; [ -z "${FAKE_WORKER:-}" ] || echo "${COMPOSE_PROJECT_NAME:-}-worker"; } | while read -r n; do
       case $n in ''|*'$'*) continue ;; esac
       echo "$n=sha256:pulled-$(printf '%s' "$n" | tr '/:@' '___')"
     done >>"$DOCKER_LOG.built" ;;

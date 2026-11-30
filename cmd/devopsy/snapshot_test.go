@@ -3587,11 +3587,12 @@ func TestRestoreDataVersion(t *testing.T) {
 		write(t, releaseFile(t, current, images.ListFile), "shop-prod-app\t\tapp\town\nmariadb:11.4\tsha256:four\tdb\tpulled\tmariadb@sha256:four\t\t\t11.4\t11.4\n", 0o644)
 		history := filepath.Join(base, images.HistoryFile)
 		write(t, history, "1\tdb\tran\tmariadb:11.8\tsha256:snap\tmariadb@sha256:snap\t11.8\t11.8\n2\tdb\tforced\tmariadb:11.4\tsha256:four\tmariadb@sha256:four\t11.4\t11.4\n", 0o644)
-		env := []string{"FAKE_DB_IMAGE=mariadb:11.4", "FAKE_DB_VERSION=11.4", "FAKE_IMAGES=sha256:four=mariadb@sha256:four sha256:snap=mariadb@sha256:snap"}
+		// Both images there, by their names too.
+		env := []string{"FAKE_DB_IMAGE=mariadb:11.4", "FAKE_DB_VERSION=11.4", "FAKE_IMAGES=sha256:four=mariadb@sha256:four sha256:snap=mariadb@sha256:snap", "FAKE_NAMES=mariadb:11.4=sha256:four mariadb:11.8=sha256:snap"}
 		restore := append([]string{"@prod", "--snapshots", "restore", m[1], "--yes"}, args...)
 		if len(args) == 0 {
 			// A full restore's labels are its snapshot's code's.
-			env = []string{"FAKE_DB_IMAGE=mariadb:11.8", "FAKE_DB_VERSION=11.8", env[2]}
+			env = []string{"FAKE_DB_IMAGE=mariadb:11.8", "FAKE_DB_VERSION=11.8", env[2], env[3]}
 		}
 		if len(args) > 0 {
 			// Refused with --with-env, its fix runs it again with it.

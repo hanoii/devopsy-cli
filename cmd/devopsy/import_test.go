@@ -1407,7 +1407,7 @@ func TestImportExportImages(t *testing.T) {
 	// A lower version here: refused before anything stops.
 	write(t, list, "mariadb:11.4\tsha256:four\tapp\tpulled\tmariadb@sha256:four\t\t\t11.4\t11.4\n", 0o644)
 	write(t, filepath.Join(s.mnt("prod"), "storage", "file.txt"), "prod's own\n", 0o644)
-	env = []string{"FAKE_APP_IMAGE=mariadb:11.4", "FAKE_APP_VERSION=11.4", "FAKE_IMAGES=sha256:own=mariadb@sha256:own"}
+	env = []string{"FAKE_APP_IMAGE=mariadb:11.4", "FAKE_APP_VERSION=11.4", "FAKE_IMAGES=sha256:own=mariadb@sha256:own sha256:four=mariadb@sha256:four"}
 	s.logs()
 	_, errs, code = s.runIO(env, out, "@prod", "--import", "app", "--yes")
 	docker, _ := s.logs()

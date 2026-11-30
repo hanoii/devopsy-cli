@@ -184,7 +184,8 @@ func TestImportLeavesOtherServicesContainers(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.logs()
-	_, errs, code := s.runIO(nil, tarOf(t, map[string]string{"db/file.txt": "imported\n"}), "@prod", "--import", "db", "--yes")
+	// Both images there: only the containers differ.
+	_, errs, code := s.runIO([]string{"FAKE_IMAGES=sha256:new=shop-prod-app@sha256:new sha256:db=shop-prod-db@sha256:db"}, tarOf(t, map[string]string{"db/file.txt": "imported\n"}), "@prod", "--import", "db", "--yes")
 	docker, _ := s.logs()
 	if code != 0 {
 		t.Fatalf("the import of db (%d):\n%s", code, errs)
