@@ -21,6 +21,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/layout"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
+	"github.com/hanoii/devopsy-cli/internal/uids"
 	"github.com/hanoii/devopsy-cli/internal/vocab"
 )
 
@@ -510,6 +511,18 @@ func addProjectUser(d *remote.Door, project, who, entry, ref string) int {
 		return failErr(err)
 	}
 	sayAdded(report.Default(), who, project, entry, ref, had, remote.KeysLeft(remote.DoorKeysFile(who)))
+	if _, ok := d.Users[who]; !ok {
+		// A first add: what the deploy user's releases of the project left is its now.
+		if claims, err := projectClaims(claimsStore(r.Root), project); err == nil {
+			// With the release root elsewhere than the deploy user's home, the project's
+			// directory there is the user's tree now.
+			dirs := filepath.Join(r.Root, project)
+			if tree != "" {
+				dirs = ""
+			}
+			sayTakenOver(report.Default(), who, project, dirs, claims)
+		}
+	}
 	updated, reboot := hostScriptSaid(out.String())
 	sayUpdated(report.Default(), updated)
 	if reboot {
@@ -518,6 +531,25 @@ func addProjectUser(d *remote.Door, project, who, entry, ref string) int {
 	}
 	warnProcesses(report.Default(), setupHost{root: os.Getenv(remote.HostRootEnv)}, ref, groupOf)
 	return 0
+}
+
+// sayTakenOver says the uid claims of project a first add of its user who takes over, which
+// the deploy user's releases of it left, nothing for none: they are by the project's name, so
+// the user's removal lists them as its own; dirs is where the deploy user's directories of the
+// project stay, "" when they are the user's tree now.
+func sayTakenOver(log *report.Logger, who, project, dirs string, claims []uids.Claim) {
+	if len(claims) == 0 {
+		return
+	}
+	var names []string
+	for _, c := range claims {
+		names = append(names, fmt.Sprintf("%s (%d)", c.Owner, c.UID))
+	}
+	var details []string
+	if dirs != "" {
+		details = []string{"their directories stay the deploy user's, in " + dirs + ", until --destroy of each environment, from its checkout, removes them"}
+	}
+	log.Say(report.InfoLevel, who+" takes over the uid claims the deploy user's releases of "+project+" left here: "+strings.Join(names, ", "), details)
 }
 
 // projectIDsGiven is the deploy user's record of the highest id --project-users add gave a

@@ -794,3 +794,22 @@ func TestProjectUsersListSaysTheDoorCannotServe(t *testing.T) {
 		}
 	}
 }
+
+// A project user added for a project the deploy user released here takes over the uid claims
+// those releases left, which its removal later lists as its own: add says so, naming them and
+// that the deploy user's directories stay; with none, nothing.
+func TestProjectUsersAddSaysWhatItTakesOver(t *testing.T) {
+	t.Parallel()
+	var out bytes.Buffer
+	sayTakenOver(report.New(&out, false, 0), "devopsy-shop", "shop", "/srv/shop", nil)
+	if out.Len() != 0 {
+		t.Errorf("no claims, said %q", out.String())
+	}
+	claims := []uids.Claim{{Owner: uids.Owner{Project: "shop", Env: "staging"}, UID: 2034896422}, {Owner: uids.Owner{Project: "shop"}, UID: 1901975403}}
+	sayTakenOver(report.New(&out, false, 0), "devopsy-shop", "shop", "/srv/shop", claims)
+	want := "devopsy: devopsy-shop takes over the uid claims the deploy user's releases of shop left here: env:shop:staging (2034896422), project:shop (1901975403)\n" +
+		"devopsy: | their directories stay the deploy user's, in /srv/shop, until --destroy of each environment, from its checkout, removes them\n"
+	if out.String() != want {
+		t.Errorf("said %q, want %q", out.String(), want)
+	}
+}

@@ -862,6 +862,8 @@ deploy user already runs moves this way:
 3. Move the deploy user's tree of the project aside: `add` refuses a
    tree that is there and not the project user's.
 4. `--project-users add shop`, its keys, and its address in the project.
+   The uid claims the deploy user's releases left become the project
+   user's, which `add` says (each environment keeps its uid).
 5. Release it as the project user, then import each service's data
    (`devopsy @prod --import <service> <prod-db.tar`).
 
