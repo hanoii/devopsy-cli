@@ -772,7 +772,7 @@ esac
 // A refusal of a label under no prefix the server checks or lets through, in the file or its
 // image, ends with the admin's code for the project user to pass on (report.LabelUnchecked),
 // after the refusal it is of; another refusal says none, as only the project can fix it.
-// Several refusals of one file are said once, "refused", each a detail of its own.
+// Several refusals of one file are said once, what is refused, each a detail of its own.
 func TestDoorSaysTheCodeOfALabelUnchecked(t *testing.T) {
 	t.Parallel()
 	var said bytes.Buffer
@@ -790,11 +790,11 @@ func TestDoorSaysTheCodeOfALabelUnchecked(t *testing.T) {
 	if strings.Contains(said.String(), "W0013") {
 		t.Errorf("a refusal of no label:\n%s", said.String())
 	}
-	// Several refusals of a file: "refused" once, each its own detail.
+	// Several refusals of a file: what is refused once, each its own detail.
 	said.Reset()
 	several := []error{errors.New("refused: web: privileged"), &door.UncheckedLabel{Service: "web", Keys: []string{"x"}}}
 	side.refusedLabels(refusals(several), several...)
-	if want := "devopsy: error: refused\n" +
+	if want := "devopsy: error: refused: the server refuses what the compose file asks\n" +
 		"devopsy: | web: privileged\n" +
 		"devopsy: | web: the label x is under no prefix this server checks or lets through\n" +
 		"devopsy: error: W0013: a project's label is under no prefix the server checks or lets through\n" +

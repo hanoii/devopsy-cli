@@ -1555,8 +1555,8 @@ func pushChecks(ctx context.Context, cwd, projectDir string, reset bool) (*pushI
 		}
 		if len(missing) > 0 {
 			report.Fail(&report.Failure{Msg: "a restore into the child did not complete, and the parent does not copy all of " + strings.Join(missing, ", ") + ": a sync completes it only by copying every service of the snapshot: nothing changed",
-				Remedies: []report.Remedy{report.Fix("restore it again on the child (its snapshots):", "devopsy @"+os.Getenv(remote.SyncToTargetEnv)+" --snapshots"),
-					report.Fix("start it over from the parent:", "devopsy @"+os.Getenv(remote.SyncToTargetEnv)+" --reset")}})
+				Remedies: []report.Remedy{report.Fix("restore it again on the child (its snapshots):", "devopsy @"+childHint()+" --snapshots"),
+					report.Fix("start it over from the parent:", "devopsy @"+childHint()+" --reset")}})
 			return nil, 1
 		}
 	}
@@ -1570,7 +1570,7 @@ func pushChecks(ctx context.Context, cwd, projectDir string, reset bool) (*pushI
 			}
 		}
 		if missing, ok := copiesService(ctx, projectDir, services, streams, mark, childDirs, childVols); !ok {
-			ref := os.Getenv(remote.SyncToTargetEnv)
+			ref := childHint()
 			fixes := remote.ImportFixes(ref, mark, true)
 			msg := "the import of " + mark + " into the child did not complete, and the parent does not copy " + mark + ": a sync completes it only by copying it: nothing changed"
 			if len(missing) > 0 {
@@ -2894,10 +2894,21 @@ func cleanEnv(projectName string) []string {
 	if k, v := childInheritEnv(); k != "" {
 		env = append(env, k+"="+v)
 	}
-	for k, v := range childAddress(cmp.Or(os.Getenv(remote.SyncToTypedEnv), os.Getenv(remote.SyncToTargetEnv)), cmp.Or(os.Getenv(remote.SyncToHintEnv), os.Getenv(remote.SyncToTargetEnv)), projectName) {
+	for k, v := range childAddress(childTyped(), childHint(), projectName) {
 		env = append(env, k+"="+v)
 	}
 	return append(env, "COMPOSE_PROJECT_NAME="+projectName)
+}
+
+// childTyped and childHint are a sync's child, in a sync's own processes, as typed and as a
+// hint names it (remote.SyncToTypedEnv, SyncToHintEnv), else as the sync names it
+// (SyncToTargetEnv: across servers, the key's), "" outside a sync.
+func childTyped() string {
+	return cmp.Or(os.Getenv(remote.SyncToTypedEnv), os.Getenv(remote.SyncToTargetEnv))
+}
+
+func childHint() string {
+	return cmp.Or(os.Getenv(remote.SyncToHintEnv), os.Getenv(remote.SyncToTargetEnv))
 }
 
 // childAddress is the child's address for its devopsy's hints (remote.AddressEnv,
@@ -3185,7 +3196,7 @@ func childPrepare(p place, services []cli.SyncService, set []cli.Stopped, env []
 	// --reset, whose wipe removes it. Which entries the copy replaces
 	// is the parent's to say: one there is refused too, said.
 	if os.Getenv(remote.SyncResetEnv) == "" {
-		if err := cli.CheckLeavingBinds(services, nil, "the sync: nothing stopped, nothing copied", offer(report.Fix, "start it over from its parent (all its data goes, its shared/.env stays):", remote.Session{Address: os.Getenv(remote.SyncToTargetEnv)}.On("--reset"), "start it over from its parent with --reset on the child (all its data goes, its shared/.env stays)")); err != nil {
+		if err := cli.CheckLeavingBinds(services, nil, "the sync: nothing stopped, nothing copied", offer(report.Fix, "start it over from its parent (all its data goes, its shared/.env stays):", remote.Session{Address: childHint()}.On("--reset"), "start it over from its parent with --reset on the child (all its data goes, its shared/.env stays)")); err != nil {
 			return failErr(err)
 		}
 	}
@@ -3434,7 +3445,7 @@ func syncImport(p place, name string, last bool, services []cli.SyncService, set
 func wipeData(p place) error {
 	// The address as typed, the session's on this release, else the sync's.
 	who := p.base
-	if to := cmp.Or(os.Getenv(remote.SyncToTypedEnv), os.Getenv(remote.SyncToTargetEnv)); to != "" {
+	if to := childTyped(); to != "" {
 		who = "@" + to
 	}
 	report.Info("resetting " + who + ": every container and volume goes and mnt is emptied; its shared/.env stays")

@@ -28,7 +28,7 @@ type loginArgs struct {
 // or in words with an example when no user was given.
 func (l loginArgs) stdinFix(text string) report.Remedy {
 	if l.user == "" {
-		return report.Fix(text + " --password-stdin, with the registry's user in --username " + report.Example("--username ana"))
+		return report.Fix(text + " with --password-stdin, and the registry's user in --username " + report.Example("--username ana"))
 	}
 	cmd := "docker login --username " + remote.QuoteWord(l.user) + " --password-stdin"
 	if l.registry != "" {

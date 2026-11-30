@@ -4890,7 +4890,7 @@ func TestSyncResetWipesLeavingBind(t *testing.T) {
 	if err := os.Symlink("/", filepath.Join(s.mnt("dev"), "cache", "public")); err != nil {
 		t.Fatal(err)
 	}
-	if out, code := s.run(nil, "@dev", "--sync", "--yes"); code == 0 || !strings.Contains(out, "to fix it, do one of these:") || !strings.Contains(out, "2. start it over from its parent") || !strings.Contains(out, "$ devopsy @devopsy@one:dev --reset") {
+	if out, code := s.run(nil, "@dev", "--sync", "--yes"); code == 0 || !strings.Contains(out, "to fix it, do one of these:") || !strings.Contains(out, "2. start it over from its parent") || !strings.Contains(out, "$ devopsy @dev --reset") {
 		t.Fatalf("a sync into a child with a link out of its entry at a bind source (%d):\n%s", code, out)
 	}
 	s.logs()

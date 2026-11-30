@@ -179,7 +179,7 @@ func refusals(refused []error) error {
 	if len(refused) == 1 {
 		return refused[0]
 	}
-	f := &report.Failure{Msg: "refused"}
+	f := &report.Failure{Msg: "refused: the server refuses what the compose file asks"}
 	for _, r := range refused {
 		f.Details = append(f.Details, strings.TrimPrefix(r.Error(), "refused: "))
 	}

@@ -1043,7 +1043,7 @@ func TestSyncRefusedOverImportMark(t *testing.T) {
 	// The case --reset is the way out of (a half-written entry the
 	// parent lacks): the refusal on the marked child says so, as every
 	// refusal on a marked child does (remote.ResetFix).
-	if !strings.Contains(out, "$ devopsy @devopsy@one:dev --reset") {
+	if !strings.Contains(out, "$ devopsy @dev --reset") {
 		t.Errorf("the refusal of a sync copying part of app does not offer --reset:\n%s", out)
 	}
 	write(t, filepath.Join(prodMnt, "cache", "c"), "prod\n", 0o644)

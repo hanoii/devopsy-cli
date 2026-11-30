@@ -541,13 +541,12 @@ func releaseLock(shared, create bool) string {
 	// always false): checked on the file just opened, compared after the
 	// wait only where it can, so the loop never spins. Then staleHolders.
 	// The environment named by the session's address, which the operator knows it by, else
-	// by its directory.
-	return `rl_on=$base; [ -z "${` + AddressEnv + `:-}" ] || rl_on="@$` + AddressEnv + `"
-while :; do
+	// by its directory (env_on).
+	return `while :; do
   ` + mk + `
   exec 9>"$base/.lock"
   if [ /dev/fd/9 -ef "$base/.lock" ]; then rl_check=1; else rl_check=; fi
-  ` + lockWait(9, shared, "the release running on $rl_on") + `
+  ` + lockWait(9, shared, "the release running on ${env_on:-$base}") + `
   if [ -z "$rl_check" ] || [ /dev/fd/9 -ef "$base/.lock" ]; then break; fi
 done
 ` + staleHolders
