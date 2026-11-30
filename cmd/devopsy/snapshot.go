@@ -487,7 +487,8 @@ func snapshotCheck(ctx context.Context, cwd string, p snapshotPaths, d *snapshot
 		need += max(data-mirrored, 0) * 11 / 10
 	}
 	if free := freeBytes(p.snaps); free < need {
-		return fmt.Errorf("not enough space for a snapshot at %s: %s needed (the data is %s), %s free: nothing stopped", p.snaps, size(need), size(data), size(free))
+		return &report.Failure{Msg: fmt.Sprintf("not enough space for a snapshot at %s: %s needed (the data is %s), %s free: nothing stopped", p.snaps, size(need), size(data), size(free)),
+			Remedies: []report.Remedy{report.Fix("make room there: remove snapshots it no longer needs (--snapshots lists them, --snapshots remove removes one), or move the server's snapshots: root to a larger disk")}}
 	}
 	return nil
 }
@@ -1756,6 +1757,9 @@ func runSnapshots(t *remote.Target, projectName string, args []string, color boo
 			fmt.Println("the last take cloned the data by reflinks: down for seconds")
 		case mirrored:
 			fmt.Println("a mirror of the data is kept beside them: a take is down only for what changed since its first pass")
+		case last == "":
+			// No take here said how it copied (none yet, or only imported ones).
+			fmt.Println("no take here yet: the next one says how it copies the data")
 		default:
 			fmt.Println("no mirror: a take is down while its tars are written (snapshots: {mirror: true} keeps one, reflinks need none)")
 		}

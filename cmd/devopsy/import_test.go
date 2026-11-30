@@ -224,7 +224,7 @@ func TestImportBeforeFirstWrite(t *testing.T) {
 	if _, out, code := s.runIO(s.env, []byte("not a tar"), "@prod", "--import", "db", "--yes"); code == 0 || !strings.Contains(out, "stdin is not a complete tar") {
 		t.Errorf("a bad tar (%d):\n%s", code, out)
 	}
-	if _, out, code := s.runIO(append(s.env, "FAIL_STOP=shop-prod"), tarOf(t, map[string]string{"db/x": "x"}), "@prod", "--import", "db", "--yes"); code == 0 || !strings.Contains(out, "devopsy: stopping db (own), app (depends on db)") || !strings.Contains(out, "devopsy: starting db app") {
+	if _, out, code := s.runIO(append(s.env, "FAIL_STOP=shop-prod"), tarOf(t, map[string]string{"db/x": "x"}), "@prod", "--import", "db", "--yes"); code == 0 || !strings.Contains(out, "devopsy: stopping db (own), app (depends on db)") || !strings.Contains(out, "devopsy: starting db, app") {
 		t.Errorf("a stop that fails (%d):\n%s", code, out)
 	}
 	if s.mark() != nil || fileExists(filepath.Join(s.base, syncState)) || len(s.stopped()) > 0 {
@@ -457,7 +457,7 @@ func TestImportEntries(t *testing.T) {
 		{name: "a volume", member: "dbdata/x", volume: "dbdata"},
 		{name: "a volume as a file", member: "dbdata", refused: "the tar carries dbdata as a file, and it is the volume dbdata here: nothing imported"},
 		{name: "excluded", member: "private/x", refused: "the tar carries private, which app's " + cli.DataExcludeLabel + " leaves out here: nothing imported"},
-		{name: "foreign", member: "other/x", refused: "the tar carries other, which app neither bind-mounts from mnt (storage) nor mounts as a volume (dbdata): nothing imported"},
+		{name: "foreign", member: "other/x", refused: "the tar carries other, which is not app's data (mnt/storage, the volume dbdata): nothing imported"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()

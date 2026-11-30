@@ -1266,7 +1266,7 @@ func TestSyncReflinkClone(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("a stopped stream (%d):\n%s", code, out)
 	}
-	inOrder("a stopped stream", out, "the data clones by reflinks", "exporting db", "starting db app", "rsync mnt/storage")
+	inOrder("a stopped stream", out, "the data clones by reflinks", "exporting db", "starting db, app", "rsync mnt/storage")
 	inOrder("a stopped stream", docker, "-clone ", "start db app", " -v "+clone, "/src/storage/")
 	s.labels("FAKE_APP=mnt+own\nFAKE_DB=stream")
 	out, code = s.run(reflink, "@dev", "--sync", "--yes")
@@ -1854,7 +1854,7 @@ func TestSyncImportFailsAfterParentStarts(t *testing.T) {
 		t.Fatalf("an import that fails (%d), marked %v:\n%s", code, fileExists(filepath.Join(s.root, "shop", "dev", remote.SyncIncompleteFile)), out)
 	}
 	rest := out
-	for _, want := range []string{"devopsy: exporting db", "devopsy: exporting app", "devopsy: starting db app", "import db into shop-dev", "import app: exit status 3"} {
+	for _, want := range []string{"devopsy: exporting db", "devopsy: exporting app", "devopsy: starting db, app", "import db into shop-dev", "import app: exit status 3"} {
 		i := strings.Index(rest, want)
 		if i < 0 {
 			t.Fatalf("missing %q in order:\n%s", want, out)
@@ -1930,7 +1930,7 @@ func TestSyncCapability(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("two streams (%d):\n%s", code, out)
 	}
-	inOrder("two streams", out, code, "prepare child in shop-dev volumes= custom=db app stop=db app", "devopsy: stopping db (own), app (depends on db)", "devopsy: copying", "devopsy: stopping db (own), app (depends on db)", "devopsy: exporting db", "devopsy: exporting app", "devopsy: starting db app", "import db into shop-dev", "import app into shop-dev", "devopsy: starting db app", "deploy in shop-dev")
+	inOrder("two streams", out, code, "prepare child in shop-dev volumes= custom=db app stop=db app", "devopsy: stopping db (own), app (depends on db)", "devopsy: copying", "devopsy: stopping db (own), app (depends on db)", "devopsy: exporting db", "devopsy: exporting app", "devopsy: starting db, app", "import db into shop-dev", "import app into shop-dev", "devopsy: starting db, app", "deploy in shop-dev")
 	if strings.Contains(docker, "up -d --wait") || strings.Contains(out, "rsync mnt/") {
 		t.Errorf("two streams docker:\n%s", docker)
 	}
@@ -2158,7 +2158,7 @@ func TestSyncInherit(t *testing.T) {
 	}
 	for _, want := range []string{
 		"devopsy: inherited SHARED_KEY, INST_KEY, PROJ_KEY from @devopsy@one:a/prod into @a/dev's shared/inherit.env\n",
-		"@devopsy@one:a/prod does not set MISSING_KEY",
+		"devopsy: not inherited, @devopsy@one:a/prod sets none of them: MISSING_KEY",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q:\n%s", want, out)
@@ -2473,7 +2473,7 @@ func TestSyncLabels(t *testing.T) {
 	out, code = s.run(nil, "@dev", "--sync", "--yes")
 	docker, _ = s.logs()
 	rest := out
-	for _, want := range []string{"devopsy: stopping db (own), app (depends on db)", "devopsy: copying", "devopsy: stopping db (own), app (depends on db)", "rsync mnt/db", "rsync mnt/storage", "devopsy: starting db app", "devopsy: starting db app", "deploy in shop-dev"} {
+	for _, want := range []string{"devopsy: stopping db (own), app (depends on db)", "devopsy: copying", "devopsy: stopping db (own), app (depends on db)", "rsync mnt/db", "rsync mnt/storage", "devopsy: starting db, app", "devopsy: starting db, app", "deploy in shop-dev"} {
 		i := strings.Index(rest, want)
 		if code != 0 || i < 0 {
 			t.Fatalf("missing %q in order (%d):\n%s", want, code, out)
@@ -2802,7 +2802,7 @@ func TestSyncInterruptCopy(t *testing.T) {
 	}
 	// The parent's end, within the restore's bound: the rsync container removed, and in its
 	// log, where its words go once its session is cut, the entry cut and what it did after.
-	cutWord := "devopsy: mnt/storage is half copied: a database copied raw cannot start on it until the next sync completes it"
+	cutWord := "devopsy: mnt/storage is half copied: what runs on it waits for a sync that completes it"
 	ended := func() bool {
 		log := readString(syncLogPath)
 		return strings.Contains(readString(s.log), "rm -f devopsy-sync-") && strings.Contains(log, cutWord) &&
@@ -3096,7 +3096,7 @@ func TestExportImport(t *testing.T) {
 	stopped := append(env, "FAKE_DB=stream+own")
 	out, errs, code := s.runIO(stopped, nil, "--export", "db")
 	docker, _ := s.logs()
-	if code != 0 || string(out) != "dump of db from shop custom=db stop=db app\n" || !strings.Contains(errs, "devopsy: stopping db (own), app (depends on db)") || !strings.Contains(errs, "devopsy: starting db app") {
+	if code != 0 || string(out) != "dump of db from shop custom=db stop=db app\n" || !strings.Contains(errs, "devopsy: stopping db (own), app (depends on db)") || !strings.Contains(errs, "devopsy: starting db, app") {
 		t.Fatalf("--export stream (%d): %q\n%s", code, out, errs)
 	}
 	if i, j := strings.Index(docker, " stop db app"), strings.Index(docker, " start db app"); i < 0 || j < i {
@@ -3287,7 +3287,7 @@ func TestExportImport(t *testing.T) {
 	if _, errs, code := s.runIO(nil, whole[:700], "--import", "app"); code == 0 || !strings.Contains(errs, "stdin is not a complete tar") || readString(filepath.Join(mnt, "storage", "new.txt")) != "new\n" {
 		t.Errorf("truncated tar (%d):\n%s", code, errs)
 	}
-	if _, errs, code := s.runIO(nil, tarOf(t, map[string]string{"db/x": "x"}), "--import", "app"); code == 0 || !strings.Contains(errs, "the tar carries db, which app neither bind-mounts from mnt (storage) nor mounts as a volume (none): nothing imported") {
+	if _, errs, code := s.runIO(nil, tarOf(t, map[string]string{"db/x": "x"}), "--import", "app"); code == 0 || !strings.Contains(errs, "the tar carries db, which is not app's data (mnt/storage): nothing imported") {
 		t.Errorf("foreign entry (%d):\n%s", code, errs)
 	}
 	if _, errs, code := s.runIO([]string{"FAKE_APP_EXCLUDE=storage"}, tarOf(t, map[string]string{"storage/x": "x"}), "--import", "app"); code == 0 || !strings.Contains(errs, "the tar carries storage, which app's "+cli.DataExcludeLabel+" leaves out here: nothing imported") {
@@ -3997,7 +3997,7 @@ func TestSyncFirstReleaseRetryCreates(t *testing.T) {
 		t.Errorf("the failed first release's containers stay:\n%s", docker)
 	}
 	entries, _ := os.ReadDir(filepath.Join(s.root, "shop", "dev", "releases"))
-	if out, code := s.run(nil, "@dev", "--status"); code != statusWarned || len(entries) != 1 || !strings.Contains(out, "release  warning: none: "+entries[0].Name()+" failed\n         | see why:\n         | $ devopsy @dev --log\n") {
+	if out, code := s.run(nil, "@dev", "--status"); code != statusWarned || len(entries) != 1 || !strings.Contains(out, "release  warning: nothing live: "+entries[0].Name()+" failed\n         | see why:\n         | $ devopsy @dev --log\n") {
 		t.Errorf("--status after a failed first release (%d):\n%s", code, out)
 	}
 	// The command it names copies as shown, a server in brackets quoted.

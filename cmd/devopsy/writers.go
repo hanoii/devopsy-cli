@@ -266,7 +266,7 @@ func removeContainers(filters ...string) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	report.Info("removing the containers " + strings.Join(ids, " ") + ": they may still write")
+	report.Info("removing devopsy's containers " + strings.Join(ids, ", ") + ", which may still write")
 	err = dockerRm(ids)
 	// Docker refuses a removal already under way (a cancelled push
 	// removing its own rsync container): gone within seconds all the

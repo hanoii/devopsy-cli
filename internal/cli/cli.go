@@ -930,23 +930,26 @@ one snapshot starts so and devopsy asks first: with --yes it is whole.
 --borders draws the list in a box, --no-borders without one, whatever
 borders: in the user config says.
 
-restore brings a snapshot back whole: its data, its code and the images
-that ran on them, as a new release (a --rollback after it goes back to
-the release before), every service with data and what depends on it
-stopped while the data is written, its data's history with it: nothing
-is checked. Its pulled images run as their names give them now, but a
-data service its data's version refuses them on, held on the snapshot's
-image. Its steps are the restored release's rollback:, else release:.
---no-code
-restores the data alone under the current release, rerunning its run
-step: refused when its labels no longer fit the snapshot's, or when a
-data service's devopsy.data.version is lower than the snapshot's data's
-(or another tag at it), which --accept-image <service> lets through,
-its history starting over. --with-env
-brings its shared/.env back too (without it, a difference is said).
-Asks for the environment's full name; --yes for scripts and CI. A
-restore that cannot finish keeps the services down, the environment
-marked, until a restore completes.
+restore brings a snapshot back whole, as a new release: its data, its
+code and the images that ran on them, with its data's history; a
+--rollback after it goes back to the release before. Every service with
+data, and what depends on it, is down while the data is written. Its
+pulled images run as their names give them now, but on a data service
+its data's version refuses them on, the snapshot's image. Its steps are
+the restored release's rollback:, else release:.
+
+--no-code restores the data alone under the current release and runs
+its run step again. It is refused when the labels no longer fit the
+snapshot, or when a service's devopsy.data.version is lower than its
+data's (or another tag at it): --accept-image <service> runs it anyway,
+its history starting over.
+
+--with-env brings the snapshot's shared/.env back too; without it, the
+keys that differ are named, before the question.
+
+It asks for the environment's full name (--yes for scripts and CI). A
+restore that cannot finish keeps the services down and the environment
+marked until a restore completes.
 
 remove takes snapshots away, each with the images only it holds, as a
 release's removal does; a word that names none or several refuses them

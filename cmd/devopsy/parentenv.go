@@ -220,7 +220,10 @@ func copyContent(ref string, read parentVars, from bool) (string, []string, erro
 // (config.yaml's secrets:) new in it, by name (before: the copy's keys
 // until then).
 func saidCopied(c, src *remote.Target, keys, before []string, log *report.Logger) {
-	log.Info(fmt.Sprintf("copied %d variables of @%s's instance and project .env into @%s's shared/%s", len(keys), targetRef(src), targetRef(c), remote.ParentEnvFile))
+	// None copied, none said: on every sync from a parent with no such .env.
+	if len(keys) > 0 {
+		log.Info(fmt.Sprintf("copied %s of @%s's instance and project .env into @%s's shared/%s", plural(len(keys), "variable"), targetRef(src), targetRef(c), remote.ParentEnvFile))
+	}
 	var names []string
 	if c.Project != nil {
 		names = c.Project.Secrets

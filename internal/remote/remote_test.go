@@ -720,7 +720,7 @@ func TestFormatReleases(t *testing.T) {
 	got := FormatReleases(out, false, 0)
 	for _, want := range []string{"* 20261005120000", "main@0123456789+dirty", "\n    registry/app:abc mariadb:11 (11.8.9)\n  20261004120000", "FAILED",
 		"Images the project's removals left (each pruning retries):\n  mariadb:11  app-prod, release 20261001000000, ", "\n    a container of app-prod uses its image\n",
-		"Names the project's removals kept for a release's tool (each pruning removes them once no tool runs by them):\n  jq:1.8  app-prod, release 20261001000000, "} {
+		"Images kept after their release went, for the tools still running on them (each pruning removes one once no tool runs on it):\n  jq:1.8  app-prod, release 20261001000000, "} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in:\n%s", want, got)
 		}

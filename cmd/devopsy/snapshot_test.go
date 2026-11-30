@@ -916,7 +916,8 @@ func TestSnapshotSpace(t *testing.T) {
 	// 2^40 kB a path: more than any test machine has.
 	out, code := s.run([]string{"FAKE_DU=1099511627776"}, "@prod", "--snapshot")
 	docker, _ := s.logs()
-	if code == 0 || !strings.Contains(out, "not enough space for a snapshot at") || !strings.Contains(out, "nothing stopped") || strings.Contains(docker, " stop ") {
+	if code == 0 || !strings.Contains(out, "not enough space for a snapshot at") || !strings.Contains(out, "nothing stopped") || strings.Contains(docker, " stop ") ||
+		!strings.Contains(out, "| make room there: remove snapshots it no longer needs") {
 		t.Errorf("too big (%d):\n%s\n%s", code, out, docker)
 	}
 	// By reflinks, the room the clone may need as the services write is
@@ -1967,7 +1968,7 @@ func TestReleaseSnapshot(t *testing.T) {
 				rest = rest[i+len(want):]
 			}
 		}
-		if i, j := strings.Index(out, "stopped pass"), strings.Index(out, "current is now"); strings.Contains(out, "starting db app") || j < 0 {
+		if i, j := strings.Index(out, "stopped pass"), strings.Index(out, "current is now"); strings.Contains(out, "starting db, app") || j < 0 {
 			t.Errorf("mirror %v: the services started again before the switch, or no switch (%d, %d):\n%s", mirror, i, j, out)
 		}
 		var rs []releaseSnapshot

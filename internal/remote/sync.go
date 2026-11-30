@@ -28,7 +28,7 @@ import (
 
 // HalfCopiedNotice follows "mnt/<entry>" when a copy was cut: what a
 // service that reads the entry raw is left with.
-const HalfCopiedNotice = "is half copied: a database copied raw cannot start on it until the next sync completes it"
+const HalfCopiedNotice = "is half copied: what runs on it waits for a sync that completes it"
 
 // What a sync writes into the child's directory ($base), so the child
 // knows what happened to its data whatever its answer says: the push's

@@ -1734,7 +1734,7 @@ func FormatReleases(out string, borders bool, wide int) string {
 		ls   []Left
 	}{
 		{"Images the project's removals left (each pruning retries):", left},
-		{"Names the project's removals kept for a release's tool (each pruning removes them once no tool runs by them):", kept},
+		{"Images kept after their release went, for the tools still running on them (each pruning removes one once no tool runs on it):", kept},
 	} {
 		if len(g.ls) == 0 {
 			continue

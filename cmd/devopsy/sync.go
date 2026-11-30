@@ -680,7 +680,8 @@ func inheritVars(ctx context.Context, job *syncJob, rlog *releaseLog, color bool
 		log.Say(report.WarnLevel, fmt.Sprintf("@%s's own shared .env also sets %s, which wins there", targetRef(c), strings.Join(shadowed, ", ")), nil, report.Hint("to inherit it:", "devopsy @"+targetRef(c)+" --vars unset "+strings.Join(shadowed, " ")))
 	}
 	if len(missing) > 0 {
-		log.Warn(fmt.Sprintf("@%s does not set %s (its current release's inherit:): not inherited", targetRef(p), strings.Join(missing, ", ")))
+		// Info: a parent leaves a key of its inherit: unset on purpose (a login open on prod).
+		log.Info(fmt.Sprintf("not inherited, @%s sets none of them: %s (its current release's inherit:)", targetRef(p), strings.Join(missing, ", ")))
 	}
 	return nil
 }

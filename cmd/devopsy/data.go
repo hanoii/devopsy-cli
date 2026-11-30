@@ -133,7 +133,7 @@ func stopSetFor(cwd string, set []cli.Stopped, record bool, snapshot string) (st
 	// reaching compose while the daemon carries it out): restored either
 	// way.
 	restore = func() error {
-		report.Info("starting " + strings.Join(stopped, " "))
+		report.Info("starting " + strings.Join(stopped, ", "))
 		if err := compose(cwd, errOut, append([]string{"start"}, stopped...)...); err != nil {
 			return fmt.Errorf("docker compose start: %w", err)
 		}
@@ -1476,7 +1476,7 @@ func importEntries(entries []tarEntry, s cli.SyncService, services []cli.SyncSer
 		case v >= 0:
 			entries[i].volume = &s.Volumes[v]
 		case !slices.Contains(s.Dirs, e):
-			return nil, fmt.Errorf("the tar carries %s, which %s neither bind-mounts from mnt (%s) nor mounts as a volume (%s): nothing imported", e, s.Name, cmp.Or(strings.Join(s.Dirs, ", "), "none"), cmp.Or(strings.Join(cli.VolumeKeys(s.Volumes), ", "), "none"))
+			return nil, fmt.Errorf("the tar carries %s, which is not %s's data (%s): nothing imported", e, s.Name, dataOf(s))
 		default:
 			names = append(names, e)
 		}
@@ -2265,4 +2265,17 @@ func stdinFailure(name, imp string) error {
 		report.Fix("from an export:", "devopsy @<target> "+cli.ExportFlag+" "+name+" | "+imp),
 		report.Fix("from a file:", imp+" < <file>"),
 	}}
+}
+
+// dataOf names a service's data as a tar of it carries it: its entries of mnt, then its
+// volumes, "none" without either.
+func dataOf(s cli.SyncService) string {
+	var parts []string
+	for _, d := range s.Dirs {
+		parts = append(parts, "mnt/"+d)
+	}
+	for _, v := range cli.VolumeKeys(s.Volumes) {
+		parts = append(parts, "the volume "+v)
+	}
+	return cmp.Or(strings.Join(parts, ", "), "none")
 }
