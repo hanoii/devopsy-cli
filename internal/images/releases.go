@@ -118,8 +118,8 @@ func RolledBackAbove(base string) string {
 // then its directory. Every id is checked first: one gone, or the
 // current one, refuses them all; with goneOK, one gone meanwhile (taken
 // by a pruning: --releases remove failed) is passed over. A release whose images Docker could not
-// finish removing stays, for the next removal; quiet leaves out the line
-// per release (pruning).
+// finish removing stays, for the next removal; quiet (pruning) says each release as pruned,
+// and the images it kept at debug alone.
 func (s *Set) RemoveReleases(base string, ids []string, quiet, goneOK bool) error {
 	rs := map[string]release{}
 	for _, r := range releases(base) {
@@ -141,6 +141,7 @@ func (s *Set) RemoveReleases(base string, ids []string, quiet, goneOK bool) erro
 	}
 	var failed []string
 	rm := s.Removal()
+	rm.quiet = quiet
 	defer rm.Done()
 	for _, id := range ids {
 		if _, ok := rs[id]; !ok {
@@ -158,7 +159,9 @@ func (s *Set) RemoveReleases(base string, ids []string, quiet, goneOK bool) erro
 			failed = append(failed, id)
 			continue
 		}
-		if !quiet {
+		if quiet {
+			s.say(report.InfoLevel, "pruned release %s", id)
+		} else {
 			s.say(report.InfoLevel, "removed release %s", id)
 		}
 	}

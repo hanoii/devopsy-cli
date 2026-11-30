@@ -1844,9 +1844,10 @@ exit 0
 		t.Fatalf("instances not bookmarked")
 	}
 
-	// a's next release prunes a's first: b's bookmark holds X.
-	if out := release("a", "2", "def", "Y"); !strings.Contains(out, "kept registry/app:abc, mariadb:11: other releases use them too") {
-		t.Errorf("pruning a release whose images others hold says nothing:\n%s", out)
+	// a's next release prunes a's first: b's bookmark holds X. The release pruned is said, a
+	// rollback fewer; the images others keep are no news, said at -v alone.
+	if out := release("a", "2", "def", "Y"); !strings.Contains(out, "devopsy: pruned release 1\n") || strings.Contains(out, "kept registry/app:abc") {
+		t.Errorf("pruning a release whose images others hold, said:\n%s", out)
 	}
 	if exists("app/a/prod/releases/1") || fakeImage(root, "registry/app:devopsy-app-a-prod-1") != "" {
 		t.Errorf("a's release 1 not pruned")
