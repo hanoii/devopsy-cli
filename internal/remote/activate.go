@@ -578,7 +578,7 @@ if [ "$rd_status" != 0 ]; then
   # The fetch settled first (img undo): what the settle below starts again,
   # or makes again (images.Recreate), runs the current release's images by
   # its bookmarks, which the restore's fetch never moved.
-` + a.undoLocked() + `` + killedSays(a.t, a.project, "rd_status", "nothing restored") + `  # Past its first write the mark says what is left, and the operator's devopsy says it.
+` + a.undoLocked() + `` + killedSays(a.t, a.project, "rd_status", "nothing restored") + `  # Past its first write the mark says what is left, which devopsy says from where it runs (restoreOutcome).
   [ "$(cut -f3 "$base/` + SyncIncompleteFile + `" 2>/dev/null)" != ` + IncompleteRestore + ` ] || not_live_said=1
   not_live 1
 fi
