@@ -438,7 +438,7 @@ func serverFacts() (remote.ServerInfo, error) {
 		}
 		info.Door = doorFacts(read, !asProjectUser())
 		if !asProjectUser() {
-			if _, err := remote.ServerDoor(); err != nil {
+			if err := doorServes(); err != nil {
 				info.DoorUnread = err.Error()
 			}
 		}

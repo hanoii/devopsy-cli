@@ -149,6 +149,16 @@ func runProjectUsersStep(args []string) int {
 		sayDoorUnread(report.Default(), report.ErrorLevel, err)
 		return 1
 	}
+	// What the door's refusal of every project user would be: said first, the listing failing on
+	// it, an add or a removal going on.
+	if err := doorServes(); err != nil {
+		if len(args) == 0 || args[0] == "list" {
+			sayDoorUnread(report.Default(), report.ErrorLevel, err)
+			listProjectUsers(d)
+			return 1
+		}
+		sayDoorUnread(report.Default(), report.WarnLevel, err)
+	}
 	if len(args) == 0 || args[0] == "list" {
 		return listProjectUsers(d)
 	}

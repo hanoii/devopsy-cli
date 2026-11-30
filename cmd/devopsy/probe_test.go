@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
@@ -57,6 +59,31 @@ func TestReleaseSettingsPrints(t *testing.T) {
 	}
 	if out := settings(link + ":/usr/bin:/bin"); !strings.Contains(out, "root="+root+"\n") || !strings.Contains(out, "\nimages="+home+"\n") {
 		t.Errorf("a project user's image lock not in its home:\n%s", out)
+	}
+}
+
+// A deploy user's config that does not read stops a session's --release-settings with its
+// words said and the exit that has the script add no line of its own (no "upgrade it": the
+// server's devopsy said why): its door's own settings by the code its project users are
+// refused with, the error its detail.
+func TestReleaseSettingsSaysWhatDoesNotRead(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	write(t, filepath.Join(home, "config.yaml"), "door:\n  space: /space\n  labels: ['']\n", 0o600)
+	cmd := exec.Command(binary, "--release-settings")
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + home, "DEVOPSY_HOME=" + home}
+	out, err := cmd.CombinedOutput()
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) || ee.ExitCode() != remote.SettingsRefusedExit ||
+		!strings.Contains(string(out), "devopsy: error: "+report.DoorConfigUnread.Msg()+"\ndevopsy: | ") || !strings.Contains(string(out), "an empty prefix") {
+		t.Errorf("a door: that does not read (%v):\n%s", err, out)
+	}
+	write(t, filepath.Join(home, "config.yaml"), "releases:\n  keep: many\n", 0o600)
+	cmd = exec.Command(binary, "--release-settings")
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + home, "DEVOPSY_HOME=" + home}
+	out, err = cmd.CombinedOutput()
+	if !errors.As(err, &ee) || ee.ExitCode() != remote.SettingsRefusedExit || strings.Contains(string(out), "W0014") || !strings.Contains(string(out), "devopsy: error: ") {
+		t.Errorf("a releases: that does not read (%v):\n%s", err, out)
 	}
 }
 

@@ -69,14 +69,11 @@ func TestServerDoorReadsUserEntries(t *testing.T) {
 	if _, err := DoorSettingsOf("devopsy-blog"); err == nil || errors.Is(err, ErrNotADoorUser) {
 		t.Errorf("a config.yaml that does not read: %v", err)
 	}
-	// A door: with no space: reads, for the deploy user's own reads of its config, and gives
-	// the door no settings: no request is answered without its space.
+	// A door: with no space: reads, for the deploy user's own reads of its config: only the
+	// door has nothing without one, which the door's readiness says (doorServes).
 	write(ConfigFile, "door:\n  users:\n    devopsy-shop: {project: shop}\n")
 	if _, err := ServerDoor(); err != nil {
 		t.Errorf("a door: with no space: does not read: %v", err)
-	}
-	if _, err := DoorSettingsOf("devopsy-shop"); err == nil || errors.Is(err, ErrNotADoorUser) || !strings.Contains(err.Error(), "no space:") {
-		t.Errorf("a door: with no space: %v", err)
 	}
 }
 

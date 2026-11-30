@@ -212,29 +212,37 @@ func ServerDoor() (*Door, error) {
 		name := strings.TrimSuffix(filepath.Base(e), ".yaml")
 		data, err := os.ReadFile(e)
 		if err != nil {
-			return nil, err
+			return nil, &DoorUnread{Err: err}
 		}
 		var n yaml.Node
 		if err := yaml.Unmarshal(data, &n); err != nil {
-			return nil, fmt.Errorf("%s: %w", e, err)
+			return nil, &DoorUnread{Err: fmt.Errorf("%s: %w", e, err)}
 		}
 		if len(n.Content) == 0 {
-			return nil, fmt.Errorf("%s: empty", e)
+			return nil, &DoorUnread{Err: fmt.Errorf("%s: empty", e)}
 		}
 		u, err := decodeDoorUser(name, *n.Content[0])
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", e, err)
+			return nil, &DoorUnread{Err: fmt.Errorf("%s: %w", e, err)}
 		}
 		if d == nil {
-			return nil, fmt.Errorf("%s: a project user, and no door: in %s", e, file)
+			return nil, &DoorUnread{Err: fmt.Errorf("%s: a project user, and no door: in %s", e, file)}
 		}
 		if _, ok := d.Users[name]; ok {
-			return nil, fmt.Errorf("%s: %s is under door: users: in %s too", e, name, file)
+			return nil, &DoorUnread{Err: fmt.Errorf("%s: %s is under door: users: in %s too", e, name, file)}
 		}
 		d.Users[name] = u
 	}
 	return d, nil
 }
+
+// DoorUnread is an error of the door's own settings (config.yaml's door:, a user's entry),
+// which the door refuses every project user for: a reader of the config tells it from the
+// config's other errors, to say it by the door's code.
+type DoorUnread struct{ Err error }
+
+func (e *DoorUnread) Error() string { return e.Err.Error() }
+func (e *DoorUnread) Unwrap() error { return e.Err }
 
 // ErrNotADoorUser is DoorSettingsOf's error for a user the server's door does not have, the
 // server having no door: or no such user under it; any other is a config that does not read,
@@ -253,11 +261,6 @@ func DoorSettingsOf(who string) (DoorUser, error) {
 	u, ok := d.Users[who]
 	if !ok {
 		return DoorUser{}, ErrNotADoorUser
-	}
-	// Read here, not with the config: a deploy user's own reads of it (its releases, the
-	// setup that names the space) go on without one, and only the door has nothing without.
-	if d.Space == "" {
-		return DoorUser{}, errors.New("door: no space:, the project users' directory, which --project-users setup writes")
 	}
 	u.Space, u.Vets, u.Labels = d.Space, d.Vets, d.Labels
 	for name, other := range d.Users {

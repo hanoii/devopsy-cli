@@ -70,6 +70,32 @@ func doorGroupHeld() error {
 	return nil
 }
 
+// doorServes says why the server's door can serve none of its users, nil when it can or it has
+// none: the one judgment of everything the door reads of the server before a request, not of
+// its caller (its settings and its users' entries, a space, the release settings, the release
+// root), for the door's refusal (refuseSettings) and the admin's --project-users and
+// --server-info alike (sayDoorUnread, ServerInfo.DoorUnread), which then say the same.
+func doorServes() error {
+	d, err := remote.ServerDoor()
+	if err != nil {
+		return err
+	}
+	if d == nil || len(d.Users) == 0 {
+		return nil
+	}
+	// Judged here, not with the config: the deploy user's own reads of it (its releases, the
+	// setup that names the space) go on without one, and only the door has nothing without.
+	if d.Space == "" {
+		return errors.New("door: no space:, the project users' directory, which --project-users setup writes")
+	}
+	r, err := remote.ReleaseSettings()
+	if err != nil {
+		return err
+	}
+	_, err = serverProjects(nil, r.Root)
+	return err
+}
+
 // sayDoorUnread says, to the deploy user, that the door's settings do not read (err, ServerDoor's),
 // by the code a project user is refused with (report.DoorConfigUnread), the error its detail.
 func sayDoorUnread(l *report.Logger, lv report.Level, err error) {
@@ -1054,6 +1080,9 @@ func runDoor(args []string) int {
 		rendered, renderErr = takeFile(doorWho, args[2], bound)
 	}
 	settings, err := remote.DoorSettingsOf(doorWho)
+	if err == nil {
+		err = doorServes()
+	}
 	if err != nil {
 		return refuseSettings(report.Default(), doorWho, refusal, err)
 	}
@@ -1304,9 +1333,6 @@ func doorPolicy(who string, s remote.DoorUser) (door.Policy, error) {
 	u, err := user.Lookup(who)
 	if err != nil {
 		return door.Policy{}, err
-	}
-	if s.Space == "" {
-		return door.Policy{}, errors.New("refused: the server's door has no space")
 	}
 	tree := s.Tree
 	if tree == "" {

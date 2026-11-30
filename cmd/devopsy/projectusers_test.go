@@ -768,3 +768,21 @@ func TestProjectUsersAskedAsAProjectUser(t *testing.T) {
 		}
 	}
 }
+
+// The admin's --project-users says, by the code its project users are refused with, whatever
+// keeps the door from serving them (doorServes): a door: with no space:, a release root that
+// does not read; the listing then fails on it, as their every request does.
+func TestProjectUsersListSaysTheDoorCannotServe(t *testing.T) {
+	t.Parallel()
+	for name, conf := range map[string]string{
+		"no space":            "releases:\n  root: " + t.TempDir() + "\ndoor:\n  users:\n    devopsy-shop: {project: shop}\n",
+		"a release root gone": "releases:\n  root: " + filepath.Join(t.TempDir(), "gone") + "\ndoor:\n  space: " + t.TempDir() + "\n  users:\n    devopsy-shop: {project: shop}\n",
+	} {
+		home := t.TempDir()
+		write(t, filepath.Join(home, "config.yaml"), conf, 0o644)
+		out, code := runDevopsy(t, t.TempDir(), []string{"DEVOPSY_HOME=" + home, "PATH=" + fakeBin(t) + ":/usr/bin:/bin"}, "--project-users-step", "list")
+		if code == 0 || !strings.Contains(out, "devopsy: error: "+report.DoorConfigUnread.Msg()+"\ndevopsy: | ") || !strings.Contains(out, "devopsy-shop  project shop") {
+			t.Errorf("%s: the list (%d):\n%s", name, code, out)
+		}
+	}
+}
