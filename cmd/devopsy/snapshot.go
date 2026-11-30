@@ -1769,6 +1769,7 @@ func runSnapshots(t *remote.Target, projectName string, args []string, color boo
 	// Every word resolved first: an exact id, else a unique prefix; one
 	// that names none or several refuses them all.
 	var ids, picked []string
+	whole := map[string]string{}
 	for _, s := range snaps {
 		if s.state == "" {
 			ids = append(ids, s.id)
@@ -1779,6 +1780,7 @@ func runSnapshots(t *remote.Target, projectName string, args []string, color boo
 		if err != nil {
 			return failErr(err)
 		}
+		whole[w] = id
 		if !slices.Contains(picked, id) {
 			picked = append(picked, id)
 		}
@@ -1787,7 +1789,7 @@ func runSnapshots(t *remote.Target, projectName string, args []string, color boo
 		if !term.IsTerminal(int(os.Stdin.Fd())) {
 			return failErr(&report.Failure{
 				Msg:      "--snapshots remove asks first, and there is no terminal to ask at",
-				Remedies: []report.Remedy{report.Fix("add --yes:", "devopsy @"+targetRef(t)+" --snapshots "+strings.Join(args, " ")+" --yes")},
+				Remedies: []report.Remedy{yesFix(cmp.Or(commandWith(whole), "devopsy @"+targetRef(t)+" --snapshots remove "+strings.Join(picked, " ")), false)},
 			})
 		}
 		// Each named whole, with its kind and time: a start of an id picked it.
@@ -3032,7 +3034,7 @@ func runRestore(t *remote.Target, projectName string, args []string) int {
 		if noCode {
 			how = ""
 		}
-		if err := typeToGoOn(fmt.Sprintf("this replaces @%s's data with %s%s (%s:%s): what it holds now goes", targetRef(t), what, how, t.Host, t.Path), nil, envWord(t), "nothing restored", false, report.Hint("a snapshot first keeps it:", "devopsy @"+targetRef(t)+" --snapshot")); err != nil {
+		if err := typeToGoOn(fmt.Sprintf("this replaces @%s's data with %s%s (%s:%s): what it holds now goes", targetRef(t), what, how, t.Host, t.Path), nil, envWord(t), "nothing restored", false, yesFix(commandWith(map[string]string{words[1]: id}), false), report.Hint("a snapshot first keeps it:", "devopsy @"+targetRef(t)+" --snapshot")); err != nil {
 			return failErr(err)
 		}
 	}

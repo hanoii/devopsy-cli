@@ -4373,9 +4373,11 @@ func TestSnapshotKeepOfAKindOff(t *testing.T) {
 	}
 }
 
-// A snapshot named by the start of its id is one only when devopsy asks first, showing the
-// whole id: with --yes, where nothing is asked, a start (2026, every id's) removes nothing
-// and restores nothing, its fix the same command with the whole id; the whole id goes through.
+// A snapshot or a release named by the start of its id is one only when devopsy asks first,
+// showing the whole id: with --yes, where nothing is asked, a start (2026, every id's) removes
+// nothing and restores nothing, its fix the same command with the whole id; the whole id goes
+// through. Without a terminal to ask at, the fix is the command with the whole id and --yes,
+// which works copied.
 func TestSnapshotIDWholeWithYes(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
@@ -4402,8 +4404,39 @@ func TestSnapshotIDWholeWithYes(t *testing.T) {
 	if !fileExists(filepath.Join(s.root, "shop", "prod", "snapshots", id)) {
 		t.Fatalf("snapshot %s removed by the start of its id", id)
 	}
-	if out, code := s.run(nil, "@prod", "--snapshots", "remove", id, "--yes"); code != 0 || fileExists(filepath.Join(s.root, "shop", "prod", "snapshots", id)) {
-		t.Errorf("remove by the whole id (%d):\n%s", code, out)
+	// Asked at a terminal, the question names it whole.
+	if out, code := atTerminalRun(t, s, "n\n", "@prod", "--snapshots", "remove", id[:4]); code == 0 || !strings.Contains(out, "this removes snapshot "+id+" (") || !fileExists(filepath.Join(s.root, "shop", "prod", "snapshots", id)) {
+		t.Errorf("remove by a start at a terminal, declined (%d):\n%s", code, out)
+	}
+	// Without a terminal: the fix, the whole id with --yes; restore's too.
+	out, code = s.run(nil, "@prod", "--snapshots", "restore", id[:4])
+	if code == 0 || !strings.Contains(out, "$ devopsy @prod --snapshots restore "+id+" --yes\n") {
+		t.Errorf("restore by a start without a terminal (%d):\n%s", code, out)
+	}
+	out, code = s.run(nil, "@prod", "--snapshots", "remove", id[:4])
+	fix := regexp.MustCompile(`(?m)^devopsy: \| \$ devopsy (@prod --snapshots remove \S+ --yes)$`).FindStringSubmatch(out)
+	if code == 0 || fix == nil || fix[1] != "@prod --snapshots remove "+id+" --yes" {
+		t.Fatalf("remove by a start without a terminal (%d):\n%s", code, out)
+	}
+	if out, code := s.run(nil, strings.Fields(fix[1])...); code != 0 || fileExists(filepath.Join(s.root, "shop", "prod", "snapshots", id)) {
+		t.Errorf("the fix offered, %q, copied (%d):\n%s", fix[1], code, out)
+	}
+
+	// --releases remove alike, of an older release (the current one's copy, failed).
+	rels := filepath.Join(s.root, "shop", "prod", "releases")
+	rel, start := "19990101000000", "1999"
+	if err := os.CopyFS(filepath.Join(rels, rel), os.DirFS(filepath.Join(rels, strings.TrimPrefix(s.current("prod"), "releases/")))); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(rels, rel, remote.FailedFile), "", 0o644)
+	if out, code := s.run(nil, "@prod", "--releases", "remove", start, "--yes"); code == 0 || !strings.Contains(out, "devopsy: error: "+start+" is only the start of release "+rel+"'s id, and --yes takes a whole one: nothing removed\n") || !strings.Contains(out, "$ devopsy @prod --releases remove "+rel+" --yes\n") {
+		t.Errorf("--releases remove by a start with --yes (%d):\n%s", code, out)
+	}
+	if out, code := s.run(nil, "@prod", "--releases", "remove", start); code == 0 || !strings.Contains(out, "$ devopsy @prod --releases remove "+rel+" --yes\n") {
+		t.Errorf("--releases remove by a start without a terminal (%d):\n%s", code, out)
+	}
+	if !fileExists(filepath.Join(s.root, "shop", "prod", "releases", rel)) {
+		t.Errorf("release %s removed by the start of its id", rel)
 	}
 }
 

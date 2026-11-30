@@ -419,7 +419,9 @@ write those names.
 ## Removing releases by hand
 
 `--releases remove <id>...` removes releases as pruning does, including
-their images. A release can be named by the start of its id. `failed`
+their images. A release can be named by the start of its id where
+devopsy asks first, showing the whole id: with `--yes` the id is whole,
+so a slip (`2026`, the start of every id) removes nothing. `failed`
 can be given beside ids, and stands for every release that never went
 live, whose run failed, or that a rollback left. A release cut off
 before its switch counts as failed only when it is older than the

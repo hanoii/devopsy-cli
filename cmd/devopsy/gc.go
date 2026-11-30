@@ -89,7 +89,7 @@ func runGC(t *remote.Target, args []string) int {
 		return gcLeftWarned
 	}
 	if !atTerminal() {
-		report.Fail(&report.Failure{Msg: "nothing removed: no terminal to confirm it on", Remedies: []report.Remedy{report.Fix("add --yes to go on without asking")}})
+		report.Fail(&report.Failure{Msg: "nothing removed: no terminal to confirm it on", Remedies: []report.Remedy{yesFix(remote.Command, false)}})
 		return 1
 	}
 	if !report.Default().Confirm(stdinReader, "remove these?") {

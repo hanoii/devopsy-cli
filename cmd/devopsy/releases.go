@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -72,7 +73,7 @@ func runReleases(t *remote.Target, projectName string, args []string, color bool
 	}
 
 	releases := remote.ParseReleases(out.String())
-	chosen, err := chooseReleases(t, releases, words[1:])
+	chosen, whole, err := chooseReleases(t, releases, words[1:], yes)
 	if err != nil {
 		return failErr(err)
 	}
@@ -89,7 +90,7 @@ func runReleases(t *remote.Target, projectName string, args []string, color bool
 		if !term.IsTerminal(int(os.Stdin.Fd())) {
 			return failErr(&report.Failure{
 				Msg:      "--releases remove asks first, and there is no terminal to ask at",
-				Remedies: []report.Remedy{report.Fix("add --yes:", "devopsy @"+targetRef(t)+" --releases "+strings.Join(args, " ")+" --yes")},
+				Remedies: []report.Remedy{yesFix(cmp.Or(commandWith(whole), "devopsy @"+targetRef(t)+" --releases "+strings.Join(args, " ")), false)},
 			})
 		}
 		lines := remote.ReleasesGrid(chosen, false, false).Lines()
@@ -132,9 +133,11 @@ func keptNewer(releases []remote.Release) []string {
 // chooseReleases resolves --releases remove's words against the listing,
 // newest first and each once: failed is every failed or rolled-back
 // release, anything
-// else an id or a unique prefix of one. The current release, or a word
-// naming none or several, is an error.
-func chooseReleases(t *remote.Target, releases []remote.Release, words []string) ([]remote.Release, error) {
+// else an id or a unique prefix of one, a whole id only with whole (--yes, where nothing
+// asks first and shows the id), as --snapshots remove's. The current release, or a word
+// naming none or several, is an error. whole maps each start to the id it picked.
+func chooseReleases(t *remote.Target, releases []remote.Release, words []string, yes bool) ([]remote.Release, map[string]string, error) {
+	whole := map[string]string{}
 	var ids []string
 	for _, r := range releases {
 		ids = append(ids, r.ID)
@@ -167,7 +170,7 @@ func chooseReleases(t *remote.Target, releases []remote.Release, words []string)
 		}
 		switch {
 		case len(match) == 0:
-			return nil, &report.Failure{
+			return nil, nil, &report.Failure{
 				Msg:     fmt.Sprintf("@%s has no release %s: nothing removed", targetRef(t), w),
 				Details: []string{"its releases: " + strings.Join(ids, " ")},
 			}
@@ -176,13 +179,13 @@ func chooseReleases(t *remote.Target, releases []remote.Release, words []string)
 			for _, r := range match {
 				m = append(m, r.ID)
 			}
-			return nil, &report.Failure{
+			return nil, nil, &report.Failure{
 				Msg:      fmt.Sprintf("%s names several releases of @%s: nothing removed", w, targetRef(t)),
 				Details:  []string{"it starts " + strings.Join(m, " and ")},
 				Remedies: []report.Remedy{report.Fix("give more of the id")},
 			}
 		case match[0].Current:
-			return nil, &report.Failure{
+			return nil, nil, &report.Failure{
 				Msg:     fmt.Sprintf("release %s is the current one of @%s: nothing removed", match[0].ID, targetRef(t)),
 				Details: []string{"the release running there stays"},
 				Remedies: []report.Remedy{
@@ -190,6 +193,14 @@ func chooseReleases(t *remote.Target, releases []remote.Release, words []string)
 					report.Fix("roll back, then remove it:", "devopsy @"+remote.HintAddress(t)+" --rollback"),
 				},
 			}
+		}
+		if match[0].ID != w {
+			if yes {
+				again := cmp.Or(commandWith(map[string]string{w: match[0].ID}), "devopsy @"+targetRef(t)+" --releases remove "+match[0].ID+" --yes")
+				return nil, nil, &report.Failure{Msg: fmt.Sprintf("%s is only the start of release %s's id, and --yes takes a whole one: nothing removed", w, match[0].ID),
+					Remedies: []report.Remedy{report.Fix("name it whole:", again)}}
+			}
+			whole[w] = match[0].ID
 		}
 		pick[match[0].ID] = true
 	}
@@ -199,7 +210,7 @@ func chooseReleases(t *remote.Target, releases []remote.Release, words []string)
 			chosen = append(chosen, r)
 		}
 	}
-	return chosen, nil
+	return chosen, whole, nil
 }
 
 // runReleaseID is the hidden --release-id <releases dir>, which the upload

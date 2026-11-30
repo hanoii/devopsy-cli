@@ -715,7 +715,7 @@ func TestProjectUsersDestroyAsksFirst(t *testing.T) {
 	out, code := runDevopsy(t, t.TempDir(), env, "@devopsy@server:", "--project-users", "remove", "shop", "--destroy")
 	for _, want := range []string{"uid claims\tenv:shop:prod (", "compose names\tshop-prod, shop-stage\n", "under them\t2 containers, 1 volume, 1 network\n",
 		"images\t3 names, ", "door's space\t" + filepath.Join(c.space, "sealed", "shop"), "tree\t" + s.tree + " (", "no destroy: step of shop's runs",
-		"devopsy: error: nothing removed: no terminal to confirm it on", "add --yes to go on without asking"} {
+		"devopsy: error: nothing removed: no terminal to confirm it on", "$ devopsy @devopsy@server: --project-users remove shop --destroy --yes"} {
 		// A key and its value in the report's columns, at any width.
 		parts := strings.Split(want, "\t")
 		for i := range parts {

@@ -2,7 +2,6 @@ package main
 
 import (
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -33,28 +32,6 @@ func TestReviewReleaseSyncFromASiblingKeepsWhatTheChildInherits(t *testing.T) {
 	out, code := s.run(nil, "@qa", "--release-sync", "--from", "@dev", "--yes")
 	if !strings.Contains(readString(inherited), "SHARED_KEY='from-prod'") {
 		t.Errorf("a release that syncs from a sibling passing on nothing (%d) dropped what qa inherits, inherit.env %q:\n%s", code, readString(inherited), out)
-	}
-}
-
-// BUG: --snapshots remove by the start of an id, without a terminal, offers as its fix the
-// command typed with --yes added, the start still in it: copied, it is refused (--yes takes a
-// whole id now). The fix must be a command that works, the whole id in it.
-func TestReviewSnapshotsRemoveFixWorksWhenCopied(t *testing.T) {
-	t.Parallel()
-	s := newSyncSetup(t)
-	s.releaseProd(nil)
-	out, code := s.run(nil, "@prod", "--snapshot")
-	m := snapshotID.FindStringSubmatch(out)
-	if code != 0 || m == nil {
-		t.Fatalf("take (%d):\n%s", code, out)
-	}
-	out, code = s.run(nil, "@prod", "--snapshots", "remove", m[1][:4])
-	fix := regexp.MustCompile(`(?m)^devopsy: \| \$ devopsy (@prod --snapshots remove \S+ --yes)$`).FindStringSubmatch(out)
-	if code == 0 || fix == nil {
-		t.Fatalf("no fix with --yes without a terminal (%d):\n%s", code, out)
-	}
-	if out, code := s.run(nil, strings.Fields(fix[1])...); code != 0 {
-		t.Errorf("the fix offered, %q, copied (%d):\n%s", fix[1], code, out)
 	}
 }
 

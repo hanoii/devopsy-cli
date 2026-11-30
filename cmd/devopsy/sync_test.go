@@ -1025,7 +1025,7 @@ func TestSyncSameHost(t *testing.T) {
 
 	// --sync asks; --yes; the log goes with the current release.
 	write(t, filepath.Join(s.mnt("prod"), "storage", "file.txt"), "newer\n", 0o644)
-	if out, code := s.run(nil, "@dev", "--sync"); code == 0 || !strings.Contains(out, "add --yes to go on without asking") {
+	if out, code := s.run(nil, "@dev", "--sync"); code == 0 || !strings.Contains(out, "devopsy: | add --yes:\ndevopsy: | $ devopsy @dev --sync --yes\n") {
 		t.Fatalf("--sync without a terminal (%d):\n%s", code, out)
 	}
 	s.logs()
@@ -1050,7 +1050,7 @@ func TestSyncSameHost(t *testing.T) {
 	// --release-sync syncs on any release, asking first on one that
 	// has data (--yes, or a terminal); --release-no-sync never.
 	before, _ := os.ReadDir(filepath.Join(s.root, "shop", "dev", "releases"))
-	if out, code := s.run(nil, "@dev", "--release-sync"); code == 0 || !strings.Contains(out, "add --yes to go on without asking") || !strings.Contains(out, "devopsy: error: nothing released") {
+	if out, code := s.run(nil, "@dev", "--release-sync"); code == 0 || !strings.Contains(out, "$ devopsy @dev --release-sync --yes\n") || !strings.Contains(out, "devopsy: error: nothing released") {
 		t.Fatalf("--release-sync without --yes (%d):\n%s", code, out)
 	}
 	if after, _ := os.ReadDir(filepath.Join(s.root, "shop", "dev", "releases")); len(after) != len(before) {
@@ -3566,7 +3566,7 @@ func TestExportImport(t *testing.T) {
 	// An import asks for the environment's name, on the terminal: without
 	// one, --yes.
 	os.Remove(imported)
-	if _, errs, code := s.runIO(env, []byte("rows\n"), "@prod", "--import", "db"); code == 0 || !strings.Contains(errs, "devopsy: error: nothing imported: no terminal to confirm it on\ndevopsy: | this replaces db's data on @prod (devopsy@one:shop/prod)") || !strings.Contains(errs, "add --yes to go on without asking") || readString(imported) != "" {
+	if _, errs, code := s.runIO(env, []byte("rows\n"), "@prod", "--import", "db"); code == 0 || !strings.Contains(errs, "devopsy: error: nothing imported: no terminal to confirm it on\ndevopsy: | this replaces db's data on @prod (devopsy@one:shop/prod)") || !strings.Contains(errs, "devopsy: | add --yes, the same data on stdin:\ndevopsy: | $ devopsy @prod --import db --yes\n") || readString(imported) != "" {
 		t.Errorf("@prod --import without --yes (%d):\n%s", code, errs)
 	}
 	// The receive is said, then its size, with its time: a long one is silence otherwise.

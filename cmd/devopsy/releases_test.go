@@ -22,7 +22,7 @@ func TestChooseFailed(t *testing.T) {
 		{ID: "2", RolledBack: true},
 		{ID: "1"},
 	}
-	got, err := chooseReleases(&remote.Target{Name: "prod"}, rs, []string{"failed"})
+	got, _, err := chooseReleases(&remote.Target{Name: "prod"}, rs, []string{"failed"}, true)
 	var ids []string
 	for _, r := range got {
 		ids = append(ids, r.ID)
@@ -31,7 +31,7 @@ func TestChooseFailed(t *testing.T) {
 	if err != nil || !slices.Equal(ids, []string{"2", "3", "4"}) {
 		t.Errorf("failed: %v (%v)", ids, err)
 	}
-	if got, err := chooseReleases(&remote.Target{Name: "prod"}, rs, []string{"6"}); err != nil || len(got) != 1 || got[0].ID != "6" {
+	if got, _, err := chooseReleases(&remote.Target{Name: "prod"}, rs, []string{"6"}, true); err != nil || len(got) != 1 || got[0].ID != "6" {
 		t.Errorf("by id: %v (%v)", got, err)
 	}
 	// What failed leaves is said: the incomplete ones newer than current.

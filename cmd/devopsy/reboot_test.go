@@ -177,7 +177,7 @@ func TestRebootLook(t *testing.T) {
 		!strings.Contains(said, "devopsy: | its projects: blog9, blog10 and shop\n"+
 			"devopsy: | project users' projects: app and site\n"+
 			"devopsy: | project users' releases are not waited for: one under way is cut by the reboot\n") ||
-		!strings.Contains(said, "add --yes to go on without asking") || s.rebooted() != "" {
+		!strings.Contains(said, "devopsy: | add --yes:\ndevopsy: | $ devopsy ") || !strings.Contains(said, " --reboot --yes\n") || s.rebooted() != "" {
 		t.Errorf("no terminal (%d):\n%s", code, said)
 	}
 	if err := os.RemoveAll(filepath.Join(s.config, "door")); err != nil {
