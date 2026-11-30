@@ -1645,14 +1645,27 @@ func hasACL(path string) bool {
 
 // closeCopy takes the door's group's bits and others' write from everything in dir, a sealed
 // copy an older door extracted under another umask, links aside: the copy's files are the
-// deploy user's, with no ACL.
+// deploy user's, with no ACL. Each is changed through a descriptor opened with no link followed
+// (fchmod), never by its path again after a look: a part swapped for a link between the two
+// would have the chmod land elsewhere.
 func closeCopy(dir string) {
 	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.Type()&fs.ModeSymlink != 0 {
 			return nil
 		}
-		if fi, err := d.Info(); err == nil && fi.Mode().Perm()&0o072 != 0 {
-			_ = os.Chmod(p, fi.Mode().Perm()&^0o072|fi.Mode()&(fs.ModeSetuid|fs.ModeSetgid|fs.ModeSticky))
+		fd, err := unix.Open(p, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+		if err != nil {
+			return nil
+		}
+		defer unix.Close(fd)
+		var st unix.Stat_t
+		if unix.Fstat(fd, &st) != nil {
+			return nil
+		}
+		if mode := uint32(st.Mode); mode&unix.S_IFMT == unix.S_IFREG || mode&unix.S_IFMT == unix.S_IFDIR {
+			if mode&0o072 != 0 {
+				_ = unix.Fchmod(fd, mode&0o7777&^0o072)
+			}
 		}
 		return nil
 	})
