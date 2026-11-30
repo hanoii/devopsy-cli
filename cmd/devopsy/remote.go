@@ -328,7 +328,12 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 		if err != nil {
 			return fail(err.Error())
 		}
-		_, _ = os.Stdout.Write(joinLogs(out.Bytes()))
+		// Both logs are the server's to write, the session's too: shown as a session's lines are.
+		w, c := remote.Terminal(os.Stdout, t)
+		_, _ = w.Write(joinLogs(out.Bytes()))
+		if c != nil {
+			c.Flush()
+		}
 		return code
 
 	default:
@@ -723,12 +728,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	}()
 	// What the server says (a refusal, an error) starts on a line of
 	// its own, and no redraw follows it.
-	var errOut io.Writer = os.Stderr
-	var colored *report.ColorWriter
-	if remote.Color {
-		colored = report.Colorize(os.Stderr)
-		errOut = colored
-	}
+	errOut, colored := remote.Terminal(os.Stderr, t)
 	// Interrupted, the session ends: what the upload left (its .tmp)
 	// goes with the next release.
 	upCtx, upStop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

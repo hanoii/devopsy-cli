@@ -39,6 +39,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/layout"
 	"github.com/hanoii/devopsy-cli/internal/report"
+	"golang.org/x/term"
 )
 
 // A release's directory, releases/<id>, holds the project as uploaded in
@@ -455,7 +456,7 @@ func quoteAll(args []string) string {
 var Verbose bool
 
 // Color says the operator's terminal takes colors: sessions' lines are
-// colored on the operator's machine as they arrive (report.Colorize),
+// colored on the operator's machine as they arrive (Terminal),
 // and ColorEnv is exported into every session for what the server can
 // color itself.
 var Color bool
@@ -704,6 +705,28 @@ if [ -n "$missing" ]; then
   fi
 fi
 `
+}
+
+// Terminal is how f, the operator's stdout or stderr, shows a stream from t's server: through
+// report.Session when f is a terminal or Color is set, escaped, its devopsy's lines marked with
+// the server's host (never a user or port) and colored with Color; else f as it is, a pipe
+// staying clean (an export's data). c is the writer to Flush, nil for f itself.
+func Terminal(f *os.File, t *Target) (w io.Writer, c *report.ColorWriter) {
+	return terminal(f, Color, t)
+}
+
+func terminal(f *os.File, color bool, t *Target) (w io.Writer, c *report.ColorWriter) {
+	if !color && !term.IsTerminal(int(f.Fd())) {
+		return f, nil
+	}
+	host := "server"
+	if t != nil {
+		if dest, _, ok := ParseServer(t.Host); ok {
+			host = dest[strings.LastIndex(dest, "@")+1:]
+		}
+	}
+	c = report.Session(f, color, host)
+	return c, c
 }
 
 // UpgradeHint is the command that upgrades t's server's devopsy.
@@ -1922,18 +1945,20 @@ func SSHStreams(ctx context.Context, t *Target, extra []string, script string, s
 	if stdin == nil {
 		cmd.Stdin = os.Stdin
 	}
-	// The terminal gets the session's lines colored (Color); a caller's
-	// own writer (parsed output) and the log get them as they are.
+	// The terminal gets the session's lines as Terminal writes them; a caller's own writer
+	// (parsed output) and the log get them as they are.
 	var colored []*report.ColorWriter
 	term := func(f *os.File) io.Writer {
 		// Never a tty session: the user types there, and a held prompt
 		// (no newline yet) would lag; the server's tty colors it anyway.
-		if !Color || tty {
+		if tty {
 			return f
 		}
-		c := report.Colorize(f)
-		colored = append(colored, c)
-		return c
+		w, c := Terminal(f, t)
+		if c != nil {
+			colored = append(colored, c)
+		}
+		return w
 	}
 	cmd.Stdout = stdout
 	if stdout == nil {

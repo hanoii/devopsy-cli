@@ -11,7 +11,7 @@
 //
 // Info has no tag; details and fixes follow on "| " lines, commands to
 // copy after "$ ". Each line says what it is by itself, so coloring
-// (Paint, Colorize), logs and grep never need the line before. Callers
+// (Paint, Session), logs and grep never need the line before. Callers
 // give the words (lowercase, no final period); this package adds
 // everything else: the prefix, the tag, the bars, the numbering, the
 // color and the verbosity filter. Results (help, lists, --env, data) go

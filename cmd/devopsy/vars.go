@@ -143,8 +143,13 @@ func runVars(t *remote.Target, flag string, args []string, lookup func(string) (
 			secrets, note = nil, ""
 		}
 		report.Info(fmt.Sprintf("%s:%s%s", t.Host, file, note))
+		// The server's values, shown as its bytes are at a terminal (remote.Terminal).
+		w, c := remote.Terminal(os.Stdout, t)
 		for _, k := range names {
-			fmt.Println(cli.DotenvLine(k, secrets.Value(k, vars[k])))
+			fmt.Fprintln(w, cli.DotenvLine(k, secrets.Value(k, vars[k])))
+		}
+		if c != nil {
+			c.Flush()
 		}
 		if trace != nil {
 			n := 0

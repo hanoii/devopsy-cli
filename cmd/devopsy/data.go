@@ -2120,12 +2120,7 @@ func runRemoteImport(t *remote.Target, projectName string, args []string, color 
 			_, _ = io.WriteString(w, end)
 		}
 	}()
-	var errW io.Writer = os.Stderr
-	var colored *report.ColorWriter
-	if remote.Color {
-		colored = report.Colorize(os.Stderr)
-		errW = colored
-	}
+	errW, colored := remote.Terminal(os.Stderr, t)
 	lm := &remote.LineMarker{Prefix: remote.ImportMarker, Found: func(string) {
 		mu.Lock()
 		defer mu.Unlock()

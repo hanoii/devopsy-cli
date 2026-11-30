@@ -402,12 +402,13 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog,
 	// The marker is taken out of stderr (holders print on one stream)
 	// before the lines are colored for the terminal: the holder's
 	// streams are read here, not in SSHContext.
-	var out, errOut io.Writer = os.Stdout, os.Stderr
 	var colored []*report.ColorWriter
-	if color {
-		o, e := report.Colorize(os.Stdout), report.Colorize(os.Stderr)
-		colored = append(colored, o, e)
-		out, errOut = o, e
+	out, o := remote.Terminal(os.Stdout, job.child)
+	errOut, e := remote.Terminal(os.Stderr, job.child)
+	for _, c := range []*report.ColorWriter{o, e} {
+		if c != nil {
+			colored = append(colored, c)
+		}
 	}
 	// The marker comes on stderr: holders print on one stream.
 	marker := make(chan string, 1)
