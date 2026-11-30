@@ -564,8 +564,9 @@ volumes the release root could be on, while `--server-setup` may still
 name another root, and the memory kdump keeps, with how to free it
 ([`kdump`](server-setup-howto.md#kdump)), since crash dumps are a choice.
 
-It exits 3 when it warned ([exit codes](local.md#exit-codes)), so CI can run it as a check: on a server never
-set up by `--server-setup`, it always does. `--json` prints the facts and
+It exits 3 when it warned ([exit codes](local.md#exit-codes)), so CI can
+run it as a check: on a server never set up by `--server-setup`, it
+always does. `--json` prints the facts and
 the same lines as JSON on stdout, each with its fixes and hints
 (`remedies`), for scripts and agents.
 
@@ -618,8 +619,9 @@ it removes nothing. `--dry-run` lists only and asks nothing.
 The ages are the deploy user's `gc:` in its `config.yaml`, with their
 defaults ([Release settings](config.md#release-settings)).
 
-It exits 3 when something is left to remove ([exit codes](local.md#exit-codes)): with `--dry-run`, anything
-it lists; otherwise what it skipped, could not remove or could not read.
+It exits 3 when something is left to remove
+([exit codes](local.md#exit-codes)): with `--dry-run`, anything it
+lists; otherwise what it skipped, could not remove or could not read.
 0 says nothing is, so a timer or a monitor can run it.
 
 ```sh

@@ -205,12 +205,13 @@ Without one, a command that would ask fails and says to add `--yes`.
 | 3 | a report found something that needs attention: `--status`, `--server-info`, and `--gc` with something left to remove |
 | 130 | interrupted (Ctrl-C) |
 
-Any other code is a command's that devopsy ran: compose or a project
-command in devopsy's place (`devopsy up` exits as `docker compose up`
-does, Ctrl-C included), a command on a server, a release's step that
-failed. 255 is ssh's: the connection failed or was lost. 126 and 127
-are the shells' codes for a command that could not run or was not
-found.
+These are devopsy's own. A command devopsy runs exits with its own code,
+whatever it is, 1, 2 and 3 included: compose or a project command run in
+devopsy's place (`devopsy up` exits as `docker compose up` does, Ctrl-C
+included), a command on a server, a release's step that failed. So a 2
+from `devopsy run app ...` may be the app's. 255 is ssh's: the
+connection failed or was lost. 126 and 127 are the shells' codes for a
+command that could not run or was not found.
 
 ## Secrets
 

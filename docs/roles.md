@@ -48,5 +48,6 @@ devopsy --probe [--ip <server ip>] <host>...
   a name (a proxied second-level subdomain, beyond its free
   certificate).
 
-It exits 1 on a problem ([exit codes](local.md#exit-codes)), so it can serve as a smoke test. A proxy's own
-commands print the line to run, like the Traefik template's `domains`.
+It exits 1 on a problem ([exit codes](local.md#exit-codes)), so it can
+serve as a smoke test. A proxy's own commands print the line to run,
+like the Traefik template's `domains`.
