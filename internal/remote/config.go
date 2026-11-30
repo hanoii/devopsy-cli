@@ -182,8 +182,8 @@ type Target struct {
 	// From says where each value came from, for --debug: "server",
 	// "instance", "path", and each value a config sets (origins): "mode",
 	// "release", "rollback", "destroy", "reload", "keep", "parent",
-	// "inherit", "snapshots.release.enabled", "snapshots.release.keep",
-	// "env.KEY". A file, "defaults in" or "releases: in" a file, a
+	// "inherit", "snapshots.<kind>.enabled", "snapshots.<kind>.keep" (manual,
+	// release: KeepsOff reads them by a key it builds), "env.KEY". A file, "defaults in" or "releases: in" a file, a
 	// variable or the address.
 	From map[string]string `yaml:"-"`
 }
@@ -873,6 +873,8 @@ func origins(t *Target, from string) map[string]string {
 	set("destroy", t.Destroy != "")
 	set("reload", t.Reload != "")
 	set("keep", t.Releases != nil && t.Releases.Keep > 0)
+	set("snapshots.manual.enabled", t.Snapshots != nil && t.Snapshots.Manual != nil && t.Snapshots.Manual.Enabled != nil)
+	set("snapshots.manual.keep", t.Snapshots != nil && t.Snapshots.Manual != nil && t.Snapshots.Manual.Keep > 0)
 	set("snapshots.release.enabled", t.Snapshots != nil && t.Snapshots.Release != nil && t.Snapshots.Release.Enabled != nil)
 	set("snapshots.release.keep", t.Snapshots != nil && t.Snapshots.Release != nil && t.Snapshots.Release.Keep != 0)
 	set("parent", t.Parent != "")
