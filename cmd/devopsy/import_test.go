@@ -267,7 +267,7 @@ func TestImportBeforeFirstWrite(t *testing.T) {
 
 // An import on a target asks the server's door's judge for what it would start again, before
 // its stdin is read (here a tar it would refuse): a refusal there imports nothing and stops
-// nothing.
+// nothing, and ends on one error, the judge's, its outcome after it as info.
 func TestImportJudgedBeforeStdin(t *testing.T) {
 	t.Parallel()
 	if syscall.Access(dockerSocket, 2) == nil {
@@ -295,7 +295,7 @@ func TestImportJudgedBeforeStdin(t *testing.T) {
 	}
 	server.Stdin = strings.NewReader("not a tar")
 	out, err := server.CombinedOutput()
-	if err == nil || !strings.Contains(string(out), "devopsy: error: refused by the judge\ndevopsy: error: nothing imported\n") || strings.Contains(string(out), "not a complete tar") || len(s.stopped()) > 0 {
+	if err == nil || !strings.Contains(string(out), "devopsy: error: refused by the judge\ndevopsy: nothing imported\n") || strings.Count(string(out), "devopsy: error: ") != 1 || strings.Contains(string(out), "not a complete tar") || len(s.stopped()) > 0 {
 		t.Errorf("refused by the judge (%v), stopped %v:\n%s", err, s.stopped(), out)
 	}
 }

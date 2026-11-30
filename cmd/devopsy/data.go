@@ -1194,7 +1194,9 @@ func runImport(cwd string, args []string, color bool) int {
 		// service whose held image changed) meets the server's door, which may refuse it: judged
 		// before stdin is read, nothing of the tar needed.
 		if runCheckStart(cwd, nil) != 0 {
-			return fail("nothing imported")
+			// The check said its error: this is the outcome.
+			report.Info("nothing imported")
+			return 1
 		}
 	}
 	ctx, stop := interruptible()
