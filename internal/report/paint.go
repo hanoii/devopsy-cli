@@ -108,10 +108,15 @@ func Session(w io.Writer, color bool, from string) *ColorWriter {
 	return &ColorWriter{w: w, color: color, from: from}
 }
 
-// ColorWriter is Session's writer.
+// Painted is the writer for another machine's lines through a pipe with color forced: painted
+// alone (Paint), every byte as it came, a dump's included.
+func Painted(w io.Writer) *ColorWriter { return &ColorWriter{w: w, color: true, raw: true} }
+
+// ColorWriter is Session's writer, and Painted's.
 type ColorWriter struct {
 	w     io.Writer
 	color bool
+	raw   bool
 	from  string
 	mu    sync.Mutex
 	line  []byte
@@ -137,7 +142,10 @@ func (c *ColorWriter) Write(p []byte) (int, error) {
 	// A partial line that is not the start of something painted or marked goes through now:
 	// progress output, prompts. Its end, when a write cut an escape or a character, waits.
 	if len(c.line) > 0 && !bytes.HasPrefix(c.line, []byte(Prefix)) && !bytes.HasPrefix(c.line, []byte(" ")) && len(c.line) > len(Prefix) {
-		whole := len(c.line) - cutTail(c.line)
+		whole := len(c.line)
+		if !c.raw {
+			whole -= cutTail(c.line)
+		}
 		if _, err := io.WriteString(c.w, c.safe(string(c.line[:whole]), true)); err != nil {
 			return n, err
 		}
@@ -186,6 +194,9 @@ func (c *ColorWriter) mark() string {
 // the cursor may be back at a line's start (after a carriage return or a cursor's move, at s's
 // start too with first), a line devopsy says marked (mark).
 func (c *ColorWriter) safe(s string, first bool) string {
+	if c.raw {
+		return s
+	}
 	var b strings.Builder
 	start := first
 	for i := 0; i < len(s); {

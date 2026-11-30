@@ -707,17 +707,21 @@ fi
 `
 }
 
-// Terminal is how f, the operator's stdout or stderr, shows a stream from t's server: through
-// report.Session when f is a terminal or Color is set, escaped, its devopsy's lines marked with
-// the server's host (never a user or port) and colored with Color; else f as it is, a pipe
-// staying clean (an export's data). c is the writer to Flush, nil for f itself.
+// Terminal is how f, the operator's stdout or stderr, shows a stream from t's server: at a
+// terminal through report.Session, escaped, its devopsy's lines marked with the server's host
+// (never a user or port), colored with Color; through a pipe as it came (a dump's bytes), only
+// painted with Color forced (report.Painted). c is the writer to Flush, nil for f itself.
 func Terminal(f *os.File, t *Target) (w io.Writer, c *report.ColorWriter) {
-	return terminal(f, Color, t)
+	return terminal(f, Color, term.IsTerminal(int(f.Fd())), t)
 }
 
-func terminal(f *os.File, color bool, t *Target) (w io.Writer, c *report.ColorWriter) {
-	if !color && !term.IsTerminal(int(f.Fd())) {
+func terminal(f *os.File, color, isTerm bool, t *Target) (w io.Writer, c *report.ColorWriter) {
+	switch {
+	case !isTerm && !color:
 		return f, nil
+	case !isTerm:
+		c = report.Painted(f)
+		return c, c
 	}
 	host := "server"
 	if t != nil {
