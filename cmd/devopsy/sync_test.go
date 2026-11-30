@@ -5172,3 +5172,26 @@ func TestSyncParentFinishGoFailsAfterRestore(t *testing.T) {
 		t.Errorf("the child did not go on with the complete copy:\n%s", out)
 	}
 }
+
+// A sync whose parent's labels do not read for a reason the parent's devopsy said in its own
+// lines (its env capability failing) says those lines, then what failed for them in the
+// caller's words ("could not read the labels of ..."), "as said above" in the lines' place
+// (report.Logger.SayErr).
+func TestSyncParentLabelsUnreadKeepTheCallersWords(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("release (%d):\n%s", code, out)
+	}
+	s.logs()
+	// The parent's env capability fails: devopsy's own error, in its own lines.
+	write(t, filepath.Join(s.root, "shop", "prod", "current", ".devopsy", "capabilities", "env", "compute"), "#!/bin/sh\necho 'no vault' >&2\nexit 1\n", 0o755)
+	out, code := s.run(nil, "@dev", "--sync", "--yes")
+	if code == 0 || !strings.Contains(out, "no vault") {
+		t.Fatalf("the sync was not refused for its parent's capability (%d):\n%s", code, out)
+	}
+	if !strings.Contains(out, "could not read the labels of") {
+		t.Errorf("the refusal says devopsy's lines and no more what failed for them (%d):\n%s", code, out)
+	}
+}

@@ -213,14 +213,21 @@ func TestJoinNamesInASentence(t *testing.T) {
 }
 
 // An error carrying devopsy's lines said elsewhere (Said: a door's refusal) is passed on as it
-// was said by Fail, its code's line first, never folded into a message of its own; wrapped, it
-// is found the same.
+// was said by Fail, its code's line first, never folded into a message of its own; wrapped, its
+// wrapper's own words follow with "as said above" in the lines' place, so what the caller says
+// failed, or what it left, is said too.
 func TestFailPassesSaidLinesOn(t *testing.T) {
 	t.Parallel()
 	lines := "devopsy: error: W0014: the server's settings for project users do not read\ndevopsy: | report W0014 to the server's admin\n"
+	said := &Said{Lines: lines, Err: errors.New("exit status 2")}
 	var out bytes.Buffer
-	New(&out, false, 0).Fail(fmt.Errorf("the door: %w", &Said{Lines: lines, Err: errors.New("exit status 2")}))
+	New(&out, false, 0).Fail(said)
 	if out.String() != lines {
-		t.Errorf("said:\n%s", out.String())
+		t.Errorf("said alone:\n%s", out.String())
+	}
+	out.Reset()
+	New(&out, false, 0).Fail(fmt.Errorf("the door: %w: nothing changed", said))
+	if want := lines + "devopsy: error: the door: as said above: nothing changed\n"; out.String() != want {
+		t.Errorf("said wrapped:\n%s\nwant:\n%s", out.String(), want)
 	}
 }

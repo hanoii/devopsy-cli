@@ -147,16 +147,23 @@ func (l *Logger) Error(msg string, details ...string) { l.Say(ErrorLevel, msg, d
 // details and fixes a Failure in its chain carries, then more fixes.
 func (l *Logger) Fail(err error, more ...Remedy) { l.SayErr(ErrorLevel, err, more...) }
 
-// SayErr says err whole at lv, as Fail does at ErrorLevel: lines it carries as said (Said)
-// passed on as they are, else its message, the details and fixes a Failure in its chain
-// carries, then more fixes, then each failure it carries after its own (Failure.Also).
+// SayErr says err whole at lv, as Fail does at ErrorLevel: its message, the details and fixes
+// a Failure in its chain carries, then more fixes, then each failure it carries after its own
+// (Failure.Also). Lines it carries as said (Said) are passed on first as they were said, and
+// its message then says "as said above" in their place (Words), so a wrapper's own words
+// ("...: nothing imported") stay; one that is those lines alone says nothing more.
 func (l *Logger) SayErr(lv Level, err error, more ...Remedy) {
+	msg := err.Error()
 	if s, ok := SaidIn(err); ok {
 		l.PassOn(s.Lines)
-		return
+		said := s.Error()
+		if msg == said {
+			return
+		}
+		msg = strings.Replace(msg, said, "as said above", 1)
 	}
 	fixes := Remedies(err)
-	l.Say(lv, err.Error(), Details(err), append(fixes[:len(fixes):len(fixes)], more...)...)
+	l.Say(lv, msg, Details(err), append(fixes[:len(fixes):len(fixes)], more...)...)
 	for _, f := range Also(err) {
 		l.Say(lv, f.Msg, f.Details, f.Remedies...)
 	}
