@@ -16,6 +16,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/howto"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
@@ -435,7 +436,7 @@ func otherWire(o otherUser) string {
 // line where there is none, nothing when login may be recorded.
 func runDeployUserOther(args []string) int {
 	if len(args) != 3 {
-		return fail("usage: devopsy " + remote.DeployUserOtherFlag + " <login> <uid> <root>")
+		return usage(nil, cli.WordsError(remote.DeployUserOtherFlag, args, "<login>", "<uid>", "<root>"))
 	}
 	uid, err := strconv.Atoi(args[1])
 	if err != nil {

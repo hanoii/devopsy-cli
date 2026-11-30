@@ -197,7 +197,7 @@ func FindProjectDir(dir string) (string, error) {
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return "", &ExitError{Code: 100, Msg: ProjectDirName + "/ not found in this directory or any parent."}
+			return "", &ExitError{Code: 1, Msg: ProjectDirName + "/ not found in this directory or any parent."}
 		}
 		dir = parent
 	}
@@ -952,6 +952,7 @@ ones as their names give them now and builds the built ones from the
 snapshot's code.
 `,
 	"--env": `Usage: devopsy @<target> --env [--show]
+       devopsy --env [--show]
 
 The variables devopsy loads and computes in the current release, as
 devopsy --env prints them there: shared/.env, a child's inherit.env, the
@@ -962,6 +963,7 @@ variables the release's config.yaml names in secrets: print as ***, unless
 --show.
 `,
 	"--debug": `Usage: devopsy @<target> --debug [env [--show] [VAR...] | capabilities | labels | imports]
+       devopsy --debug [topic]
 
 devopsy --debug, run in the current release on the server: without a topic,
 the server's devopsy and docker versions and the project; env, where each
@@ -1744,7 +1746,7 @@ func Build(cwd string, args []string, environ []string) (*Plan, error) {
 		secrets := p.newSecrets()
 		for _, a := range args[1:] {
 			if a != "--show" {
-				return nil, &ExitError{Code: 1, Msg: "usage: devopsy --env [--show]"}
+				return nil, UsageError{Flag: "--env", Word: a}.Err()
 			}
 			secrets = nil
 		}
@@ -1757,7 +1759,7 @@ func Build(cwd string, args []string, environ []string) (*Plan, error) {
 		return nil, &Output{Text: b.String()}
 	case "--context-hash":
 		if len(args) > 2 {
-			return nil, &ExitError{Code: 1, Msg: "usage: devopsy --context-hash [service]"}
+			return nil, UsageError{Flag: "--context-hash " + args[1], Word: args[2]}.Err()
 		}
 		service := ""
 		if len(args) == 2 {
@@ -1820,10 +1822,10 @@ func Build(cwd string, args []string, environ []string) (*Plan, error) {
 	// global ones, like --profile) go to compose unchecked, except a flag
 	// alone: compose's never stand alone, so it is devopsy's or a typo.
 	if !strings.HasPrefix(args[0], "-") && !isComposeCommand(args[0], env.Environ()) {
-		return nil, &ExitError{Code: 1, Msg: unknownWord(args[0], projectDir)}
+		return nil, &ExitError{Code: UsageCode, Msg: unknownWord(args[0], projectDir)}
 	}
 	if err := LoneUnknownFlag(args); err != nil {
-		return nil, &ExitError{Code: 1, Err: err}
+		return nil, err
 	}
 
 	plan := p.compose(args)
@@ -1861,7 +1863,7 @@ var capabilityName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 // devopsy calls it, people never do: hidden from help and completion.
 func capability(p *loadedProject, args []string) (*Plan, error) {
 	if len(args) < 2 {
-		return nil, &ExitError{Code: 1, Msg: "usage: devopsy --capability <name> <action> [args...]"}
+		return nil, WordsError("--capability", args, "<name>", "<action>", "[args...]").Err()
 	}
 	name, action := args[0], args[1]
 	if !capabilityName.MatchString(name) || !capabilityName.MatchString(action) {

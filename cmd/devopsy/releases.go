@@ -27,7 +27,6 @@ import (
 // names nothing, or the current release, refuses them all. Asks [y/N] at a
 // terminal unless --yes; without one, --yes is required.
 func runReleases(t *remote.Target, projectName string, args []string, color bool) int {
-	usage := "usage: devopsy @" + targetRef(t) + " --releases [--borders | --no-borders | remove <id|failed>... [--yes]]"
 	yes := false
 	var borders bordersArg
 	var words []string
@@ -40,23 +39,22 @@ func runReleases(t *remote.Target, projectName string, args []string, color bool
 			yes = true
 		case "--borders", "--no-borders":
 			if !borders.take(a) {
-				report.Say(report.ErrorLevel, "--releases takes --borders or --no-borders, never both", []string{usage})
-				return 1
+				return usage(t, cli.UsageError{Flag: "--releases " + borders.given, Word: a})
 			}
 		default:
 			if strings.HasPrefix(a, "-") {
-				report.Error(usage)
-				return 1
+				return usage(t, cli.UsageError{Flag: "--releases", Word: a})
 			}
 			words = append(words, a)
 		}
 	}
-	if len(words) > 0 && (words[0] != "remove" || len(words) == 1) {
-		report.Error(usage)
-		return 1
-	}
-	if borders.given != "" && len(words) > 0 {
-		return takesNo(1, "--releases remove", borders.given, usage)
+	switch {
+	case len(words) > 0 && words[0] != "remove":
+		return usage(t, cli.UsageError{Flag: "--releases", Word: words[0]})
+	case len(words) == 1:
+		return usage(t, cli.UsageError{Flag: "--releases remove", Needs: "<id|failed>..."})
+	case borders.given != "" && len(words) > 0:
+		return usage(t, cli.UsageError{Flag: "--releases remove", Word: borders.given})
 	}
 
 	var out bytes.Buffer
@@ -193,8 +191,7 @@ func chooseReleases(t *remote.Target, releases []remote.Release, words []string)
 // (remote.NextReleaseID), on stdout.
 func runReleaseID(args []string) int {
 	if len(args) != 1 {
-		report.Error("usage: devopsy " + remote.ReleaseIDFlag + " <releases dir>")
-		return 2
+		return usage(nil, cli.WordsError(remote.ReleaseIDFlag, args, "<releases dir>"))
 	}
 	entries, err := os.ReadDir(args[0])
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {

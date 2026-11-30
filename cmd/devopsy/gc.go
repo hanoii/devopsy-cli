@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/pathlock"
@@ -47,7 +48,7 @@ func runGC(t *remote.Target, args []string) int {
 		case "--yes", "-y":
 			yes = true
 		default:
-			return fail("usage: devopsy @" + targetRef(t) + " --gc [--dry-run] [--yes]")
+			return usage(t, cli.UsageError{Flag: "--gc", Word: a})
 		}
 	}
 	remove := remote.GCScript(t, "remove-listed")
@@ -347,7 +348,7 @@ type gcScope struct {
 // (list's output) listed.
 func runGCStep(args []string) int {
 	if len(args) != 1 || !slices.Contains([]string{"list", "remove", "remove-listed"}, args[0]) {
-		return fail("usage: devopsy " + remote.GCStepFlag + " list|remove|remove-listed")
+		return usage(nil, cli.WordsError(remote.GCStepFlag, args, "list|remove|remove-listed"))
 	}
 	var listing gcPlan
 	if args[0] == "remove-listed" {

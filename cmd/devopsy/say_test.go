@@ -43,7 +43,7 @@ func TestSay(t *testing.T) {
 		t.Errorf("a bare --fix (%d): %q", code, out)
 	}
 	for _, lv := range []string{"loud", "debug", "trace"} {
-		if out, code := runDevopsy(t, dir, nil, "--say", lv, "x"); code != 2 || !strings.Contains(out, "devopsy: error: usage: devopsy --say info|warning|error ") {
+		if out, code := runDevopsy(t, dir, nil, "--say", lv, "x"); code != 2 || !strings.HasPrefix(out, "devopsy: error: --say takes no "+lv+"\ndevopsy: | usage: devopsy --say info|warning|error ") {
 			t.Errorf("level %s (%d): %q", lv, code, out)
 		}
 	}

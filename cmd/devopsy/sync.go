@@ -686,7 +686,7 @@ func inheritVars(ctx context.Context, job *syncJob, rlog *releaseLog, color bool
 // variables into the child, nothing copied, no run step.
 func runInherit(t *remote.Target, projectDir string, projectEnv func(string) (string, bool), projectName string, args []string, color bool) int {
 	if len(args) > 0 {
-		return fail("usage: devopsy @" + targetRef(t) + " --inherit")
+		return usage(t, cli.UsageError{Flag: "--inherit", Word: args[0]})
 	}
 	if t.Parent == "" {
 		return fail(fmt.Sprintf("@%s is not a child: no parent: in its config", t.Address))
@@ -753,7 +753,6 @@ func runSync(t *remote.Target, projectDir string, projectEnv func(string) (strin
 	if reset {
 		flag = "--reset"
 	}
-	usage := "usage: devopsy @" + targetRef(t) + " " + flag + " [--from @<address>] [--accept-image <service>[,<service>...]] [--yes]"
 	yes, from := false, ""
 	var accept []string
 	for i := 0; i < len(args); i++ {
@@ -761,19 +760,19 @@ func runSync(t *remote.Target, projectDir string, projectEnv func(string) (strin
 		case "--yes", "-y":
 			yes = true
 		case "--from":
-			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
-				return fail(usage)
+			if valueMissing(args, i) {
+				return usage(t, cli.UsageError{Flag: flag + " --from", Needs: "@<address>"})
 			}
 			from = strings.TrimPrefix(args[i+1], "@")
 			i++
 		case "--accept-image":
-			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
-				return fail(usage)
+			if valueMissing(args, i) {
+				return usage(t, cli.UsageError{Flag: flag + " --accept-image", Needs: serviceList})
 			}
 			accept = acceptImage(accept, args[i+1])
 			i++
 		default:
-			return fail(usage)
+			return usage(t, cli.UsageError{Flag: flag, Word: a})
 		}
 	}
 	p := t.ParentTarget
@@ -1108,7 +1107,7 @@ func runSyncPush(cwd string, args []string, color bool) int {
 		case "key":
 			keyed = true
 		default:
-			return fail("usage: devopsy " + cli.SyncPushFlag + " [reset] [key]")
+			return usage(nil, cli.UsageError{Flag: cli.SyncPushFlag, Word: a, Usage: cli.SyncPushFlag + " [reset] [key]"})
 		}
 	}
 	reset := os.Getenv(remote.SyncResetEnv) != ""
@@ -2754,7 +2753,7 @@ func runSyncExec(args []string, color bool) int {
 		return fail(err.Error())
 	}
 	if len(args) == 0 {
-		return fail("usage: devopsy " + cli.SyncExecFlag + " <devopsy arguments>...")
+		return usage(nil, cli.WordsError(cli.SyncExecFlag, args, "<devopsy arguments>..."))
 	}
 	if to := os.Getenv(remote.SyncToEnv); to != "" {
 		remote.Verbose = cli.VerboseLevel(os.Getenv(cli.VerboseEnv)) > 0
@@ -2803,7 +2802,6 @@ func runSyncExec(args []string, color bool) int {
 //     one service per line, then the service of an import's mark
 //     (listMark).
 func runSyncServices(cwd string, args []string, color bool) int {
-	usage := "usage: devopsy " + cli.SyncServicesFlag + " prepare [first] | finish go|abort|partial | settle | import <service> [last] | end-import <service> | list | wipe"
 	switch {
 	case len(args) == 1 && (args[0] == "prepare" || args[0] == "list" || args[0] == "settle" || args[0] == "wipe"):
 	case len(args) == 2 && args[0] == "prepare" && args[1] == "first":
@@ -2812,7 +2810,17 @@ func runSyncServices(cwd string, args []string, color bool) int {
 	case len(args) == 3 && args[0] == "import" && args[2] == "last":
 	case len(args) == 2 && args[0] == "end-import":
 	default:
-		return fail(usage)
+		// Each step's words, after it.
+		steps := map[string][]string{"prepare": {"[first]"}, "finish": {"go|abort|partial"}, "settle": nil, "import": {"<service>", "[last]"}, "end-import": {"<service>"}, "list": nil, "wipe": nil}
+		u := cli.UsageError{Flag: cli.SyncServicesFlag, Needs: "a step"}
+		if len(args) > 0 {
+			u.Word = args[0]
+			if words, ok := steps[args[0]]; ok {
+				u = cli.WordsError(cli.SyncServicesFlag, args, append(args[:1:1], words...)...)
+			}
+		}
+		u.Usage = cli.SyncServicesFlag + " prepare [first] | finish go|abort|partial | settle | import <service> [last] | end-import <service> | list | wipe"
+		return usage(nil, u)
 	}
 	projectDir, services, err := cli.SyncServices(cwd, os.Environ())
 	if err != nil {

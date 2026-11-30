@@ -39,8 +39,10 @@ func runServerSetup(t *remote.Target, args []string) int {
 		case a == "--help" || a == "-h":
 			fmt.Print(styleFor(os.Stdout).help(cli.RemoteCommandHelp["--server-setup"]))
 			return 0
+		case a == "--root" && (i+1 == len(args) || args[i+1] == ""):
+			return usage(t, cli.UsageError{Flag: "--server-setup --root", Needs: "<dir>"})
 		default:
-			return fail("usage: devopsy @" + targetRef(t) + " --server-setup [--yes] [--root <dir>]")
+			return usage(t, cli.UsageError{Flag: "--server-setup", Word: a})
 		}
 	}
 	// An older server refuses in this first session, before anything: it carries the apply's

@@ -56,8 +56,7 @@ func runCheckImages(cwd string, args []string) int {
 			again = args[i+1]
 			i++
 		default:
-			report.Error("usage: devopsy " + cli.CheckImagesFlag + " [--hint] [--sync | --restore <snapshot>] [--again <args>]")
-			return 2
+			return usage(nil, cli.UsageError{Flag: cli.CheckImagesFlag, Word: a, Usage: cli.CheckImagesFlag + " [--hint] [--sync | --restore <snapshot>] [--again <args>]"})
 		}
 	}
 	projectDir, err := cli.FindProjectDir(cwd)

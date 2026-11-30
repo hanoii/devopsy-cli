@@ -260,7 +260,7 @@ func TestEndToEnd(t *testing.T) {
 	}
 
 	out, code = runDevopsy(t, t.TempDir(), nil, "ps")
-	if code != 100 || !strings.Contains(out, ".devopsy/ not found") {
+	if code != 1 || !strings.Contains(out, ".devopsy/ not found") {
 		t.Fatalf("outside a project (%d):\n%s", code, out)
 	}
 
@@ -716,7 +716,7 @@ func TestRemoteVars(t *testing.T) {
 	}
 
 	// Values never go in arguments.
-	if out, code := run("", "@prod", "--vars", "set", "A=b"); code == 0 || !strings.Contains(out, "not a variable name") {
+	if out, code := run("", "@prod", "--vars", "set", "A=b"); code != 2 || !strings.Contains(out, "--vars set takes no A=b") || !strings.Contains(out, "values never go in arguments") {
 		t.Fatalf("value in argument (%d):\n%s", code, out)
 	}
 	// A uid is the server's to give: one set by hand could be another tenant's.
@@ -768,7 +768,7 @@ func TestCompletion(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "devopsy --complete") {
 		t.Fatalf("--completion fish (%d):\n%s", code, out)
 	}
-	if _, code = runDevopsy(t, root, nil, "--completion", "tcsh"); code != 1 {
+	if _, code = runDevopsy(t, root, nil, "--completion", "tcsh"); code != 2 {
 		t.Fatalf("--completion tcsh: %d", code)
 	}
 }
@@ -785,7 +785,7 @@ func TestAISkill(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "devopsy: stub") {
 		t.Fatalf("--ai-skill --stub (%d):\n%s", code, out)
 	}
-	if out, code = runDevopsy(t, t.TempDir(), nil, "--ai-skill", "print"); code != 1 || !strings.Contains(out, "usage:") {
+	if out, code = runDevopsy(t, t.TempDir(), nil, "--ai-skill", "print"); code != 2 || !strings.Contains(out, "--ai-skill takes no print") {
 		t.Fatalf("--ai-skill print (%d):\n%s", code, out)
 	}
 
@@ -859,7 +859,7 @@ func TestReleaseSteps(t *testing.T) {
 		return l
 	}
 
-	if out, code := run(nil, "@prod", "--release", "deploy"); code == 0 || !strings.Contains(out, "--release takes no command") {
+	if out, code := run(nil, "@prod", "--release", "deploy"); code != 2 || !strings.Contains(out, "--release takes no deploy") {
 		t.Fatalf("release with a command (%d):\n%s", code, out)
 	}
 
@@ -1328,7 +1328,7 @@ func TestInstancesEndToEnd(t *testing.T) {
 			t.Fatalf("DEVOPSY_SSH_ALLOW_PASSWORD=%q, the password refused: %v (%d):\n%s", allow, want, code, out)
 		}
 	}
-	if out, code := run(nil, "@devopsy@server", "--shell-host", "--rot"); code == 0 || !strings.Contains(out, "--shell-host takes only --root") {
+	if out, code := run(nil, "@devopsy@server", "--shell-host", "--rot"); code != 2 || !strings.Contains(out, "--shell-host takes no --rot") {
 		t.Fatalf("--shell-host --rot (%d):\n%s", code, out)
 	}
 	// A server whose devopsy is too old to list its features lacks them
@@ -1965,7 +1965,7 @@ func TestReleasesRemove(t *testing.T) {
 	if out, code := run(nil, "@prod", "--releases", "remove", "1999", "--yes"); code == 0 || !strings.Contains(out, "devopsy@server:prod has no release 1999: nothing removed") {
 		t.Errorf("an unknown id (%d):\n%s", code, out)
 	}
-	if out, code := run(nil, "@prod", "--releases", "drop", first); code == 0 || !strings.Contains(out, "usage: devopsy @devopsy@server:prod --releases [--borders | --no-borders | remove <id|failed>... [--yes]]") {
+	if out, code := run(nil, "@prod", "--releases", "drop", first); code != 2 || !strings.Contains(out, "--releases takes no drop\ndevopsy: | usage: devopsy @devopsy@server:prod --releases [--borders | --no-borders]\n") {
 		t.Errorf("another word (%d):\n%s", code, out)
 	}
 	if got := releases(); len(got) != 5 {
@@ -2019,23 +2019,104 @@ func TestLocalRefusalsOfferTheirCommandsAsFixes(t *testing.T) {
 	}
 }
 
-// A command given a word it does not take names that word, its usage under it, before any
-// connection; --snapshot given one of --snapshots' words says which flag takes it. Without a
-// target, --release and --reload name it too.
-func TestTakesNoNamesTheWord(t *testing.T) {
+// A command line devopsy cannot run as typed is a usage error, before any connection: exit
+// 2, its first line naming the word refused (else what is missing), its usage under it but
+// where none fits (an address missing, a word or a lone flag devopsy does not know).
+// --snapshot given one of --snapshots' words says which flag takes it. Without a target,
+// --release and --reload name it too.
+func TestUsageErrors(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
+	srv := "@devopsy@one:"
 	for _, c := range []struct {
 		args []string
-		want string
+		// want is the start of what it says; noUsage, that no usage follows it.
+		want    string
+		noUsage bool
 	}{
-		{[]string{"@prod", "--reload", "--yes"}, "devopsy: error: --reload takes no --yes\ndevopsy: | usage: devopsy @devopsy@one:prod --reload\n"},
-		{[]string{"@prod", "--snapshot", "restore", "20260101000000"}, "devopsy: error: --snapshot takes no restore\ndevopsy: | usage: devopsy @devopsy@one:prod --snapshot\ndevopsy: | --snapshots restore does that, with the snapshot's id\n"},
-		{[]string{"@devopsy@one:", "--project-users", "add", "shop", "--yes"}, "devopsy: error: --project-users add takes no --yes\ndevopsy: | usage: devopsy @devopsy@one: --project-users [list | add <project> |"},
-		{[]string{"--reload", "x"}, "devopsy: error: --reload " + vocab.NoTarget + " takes no x\n"},
-		{[]string{"--release", "x"}, "devopsy: error: --release " + vocab.NoTarget + " takes no x\n"},
+		{[]string{"@prod", "--reload", "--yes"}, "devopsy: error: --reload takes no --yes\ndevopsy: | usage: devopsy @devopsy@one:prod --reload\n", false},
+		{[]string{"@prod", "--snapshot", "restore", "20260101000000"}, "devopsy: error: --snapshot takes no restore\ndevopsy: | usage: devopsy @devopsy@one:prod --snapshot\ndevopsy: | --snapshots restore does that, with the snapshot's id\n", false},
+		{[]string{srv, "--project-users", "add", "shop", "--yes"}, "devopsy: error: --project-users add takes no --yes\ndevopsy: | usage: devopsy @devopsy@one: --project-users [list | add <project> |", false},
+		{[]string{"--reload", "x"}, "devopsy: error: --reload " + vocab.NoTarget + " takes no x\ndevopsy: | usage: devopsy --reload\n", false},
+		{[]string{"--release", "x"}, "devopsy: error: --release " + vocab.NoTarget + " takes no x\ndevopsy: | usage: devopsy --release\n", false},
+		{[]string{"--destroy", "--force"}, "devopsy: error: --destroy takes no --force\ndevopsy: | usage: devopsy --destroy [--yes]\n", false},
+		{[]string{"@prod", "--release", "deploy"}, "devopsy: error: --release takes no deploy\n", false},
+		{[]string{"@dev", "--rollback", "--from", "@prod"}, "devopsy: error: --rollback takes no --from\n", false},
+		{[]string{"@prod", "--release", "--from"}, "devopsy: error: --release --from needs @<address>\n", false},
+		{[]string{"@prod", "--release-sync", "--accept-image"}, "devopsy: error: --release-sync --accept-image needs <service>[,<service>...]\ndevopsy: | usage: devopsy @devopsy@one:prod --release-sync ", false},
+		{[]string{"@prod", "--releases", "drop", "x"}, "devopsy: error: --releases takes no drop\n", false},
+		{[]string{"@prod", "--releases", "remove"}, "devopsy: error: --releases remove needs <id|failed>...\ndevopsy: | usage: devopsy @devopsy@one:prod --releases remove <id|failed>... [--yes]\n", false},
+		{[]string{"@prod", "--releases", "--borders", "--no-borders"}, "devopsy: error: --releases --borders takes no --no-borders\n", false},
+		{[]string{"@prod", "--snapshots", "export"}, "devopsy: error: --snapshots export needs <id>\ndevopsy: | usage: devopsy @devopsy@one:prod --snapshots export <id> > <file>\n", false},
+		{[]string{"@prod", "--snapshots", "import", "x"}, "devopsy: error: --snapshots import takes no x\n", false},
+		{[]string{"@prod", "--snapshots", "restore"}, "devopsy: error: --snapshots restore needs <id>\n", false},
+		{[]string{"@prod", "--snapshots", "restore", "1", "--accept-image", "app"}, "devopsy: error: --snapshots restore takes no --accept-image\n", false},
+		{[]string{"@prod", "--snapshots", "--borders", "remove", "1"}, "devopsy: error: --snapshots remove takes no --borders\n", false},
+		{[]string{"@prod", "--vars", "get"}, "devopsy: error: --vars get needs KEY\n", false},
+		{[]string{"@prod", "--vars", "get", "A", "B"}, "devopsy: error: --vars get takes no B\n", false},
+		{[]string{"@prod", "--vars", "set"}, "devopsy: error: --vars set needs KEY...\n", false},
+		{[]string{"@prod", "--vars", "set", "A=b"}, "devopsy: error: --vars set takes no A=b\n", false},
+		{[]string{"@prod", "--vars", "frob"}, "devopsy: error: --vars takes no frob\n", false},
+		{[]string{"@prod", "--vars", "get", "--show", "A"}, "devopsy: error: --vars get takes no --show\n", false},
+		{[]string{"@prod", "--log", "a", "b"}, "devopsy: error: --log takes no b\n", false},
+		{[]string{"@prod", "--destroy", "--force"}, "devopsy: error: --destroy takes no --force\ndevopsy: | usage: devopsy @devopsy@one:prod --destroy [--yes] [--purge]\n", false},
+		{[]string{"@prod", "--sync", "--bogus"}, "devopsy: error: --sync takes no --bogus\ndevopsy: | usage: devopsy @devopsy@one:prod --sync ", false},
+		{[]string{"@dev", "--reset", "--from"}, "devopsy: error: --reset --from needs @<address>\n", false},
+		{[]string{"@dev", "--inherit", "x"}, "devopsy: error: --inherit takes no x\n", false},
+		{[]string{"@prod", "--export"}, "devopsy: error: --export needs <service>\ndevopsy: | usage: devopsy @devopsy@one:prod --export <service>\n", false},
+		{[]string{"@prod", "--export", "a", "b"}, "devopsy: error: --export takes no b\n", false},
+		{[]string{"--export", "-x"}, "devopsy: error: --export takes no -x\ndevopsy: | usage: devopsy --export <service>\n", false},
+		{[]string{"--import"}, "devopsy: error: --import needs <service>\n", false},
+		{[]string{"--import", "a", "--resolved", "--accept-image", "b"}, "devopsy: error: --import --resolved takes no --accept-image\n", false},
+		{[]string{"@prod", "--import", "a", "--accept-image"}, "devopsy: error: --import --accept-image needs <service>[,<service>...]\n", false},
+		{[]string{srv, "--ssh-keys", "bogus"}, "devopsy: error: --ssh-keys takes no bogus\n", false},
+		{[]string{srv, "--ssh-keys", "add"}, "devopsy: error: --ssh-keys add needs <public key file>\n", false},
+		{[]string{srv, "--ssh-keys", "--for"}, "devopsy: error: --ssh-keys --for needs <project>\n", false},
+		{[]string{srv, "--ssh-keys", "--for", "Shop!"}, "devopsy: error: --ssh-keys --for takes no Shop!\n", false},
+		{[]string{srv, "--ssh-keys", "list", "--restricted"}, "devopsy: error: --ssh-keys list takes no --restricted\n", false},
+		{[]string{"--ssh-keys-generate", "--for", "shop"}, "devopsy: error: --ssh-keys-generate " + vocab.NoTarget + " takes no --for\n", false},
+		{[]string{"--ssh-keys-generate", "--out"}, "devopsy: error: --ssh-keys-generate --out needs <file>\n", false},
+		{[]string{srv, "--project-users", "drop"}, "devopsy: error: --project-users takes no drop\n", false},
+		{[]string{srv, "--project-users", "setup", "door"}, "devopsy: error: --project-users setup takes no door\n", false},
+		{[]string{srv, "--server-info", "--yaml"}, "devopsy: error: --server-info takes no --yaml\ndevopsy: | usage: devopsy @devopsy@one: --server-info [--json | --borders | --no-borders]\n", false},
+		{[]string{"--server-info", "--json", "--borders"}, "devopsy: error: --server-info --json takes no --borders\ndevopsy: | usage: devopsy --server-info ", false},
+		{[]string{"@prod", "--status", "--yaml"}, "devopsy: error: --status takes no --yaml\n", false},
+		{[]string{"--status", "--yaml"}, "devopsy: error: --status takes no --yaml\ndevopsy: | usage: devopsy --status ", false},
+		{[]string{srv, "--server-setup", "--root"}, "devopsy: error: --server-setup --root needs <dir>\n", false},
+		{[]string{srv, "--server-setup", "--force"}, "devopsy: error: --server-setup takes no --force\n", false},
+		{[]string{srv, "--gc", "--all"}, "devopsy: error: --gc takes no --all\n", false},
+		{[]string{srv, "--reboot", "now"}, "devopsy: error: --reboot takes no now\n", false},
+		{[]string{srv, "--environments", "x"}, "devopsy: error: --environments takes no x\n", false},
+		{[]string{srv, "--upgrade", "v1", "v2"}, "devopsy: error: --upgrade takes no v2\n", false},
+		{[]string{srv, "--match-server-version", "x"}, "devopsy: error: --match-server-version takes no x\n", false},
+		{[]string{srv, "--ssh-config", "x"}, "devopsy: error: --ssh-config takes no x\n", false},
+		{[]string{srv, "--shell-host", "--root", "x"}, "devopsy: error: --shell-host --root takes no x\n", false},
+		{[]string{"--upgrade", "v1", "v2"}, "devopsy: error: --upgrade v1 takes no v2\n", false},
+		{[]string{"--init", "a", "b"}, "devopsy: error: --init a takes no b\ndevopsy: | usage: devopsy --init [project]\n", false},
+		{[]string{"--completion"}, "devopsy: error: --completion needs bash|fish|zsh\ndevopsy: | usage: devopsy --completion <shell>\n", false},
+		{[]string{"--completion", "tcsh"}, "devopsy: error: --completion takes no tcsh\n", false},
+		{[]string{"--ai-skill", "print"}, "devopsy: error: --ai-skill takes no print\n", false},
+		{[]string{"--ai-skill", "--global"}, "devopsy: error: --ai-skill takes no --global\n", false},
+		{[]string{"--probe"}, "devopsy: error: --probe needs <host>...\n", false},
+		{[]string{"--probe", "--ip", "nope", "example.com"}, "devopsy: error: --probe --ip takes no nope\n", false},
+		{[]string{"--server-setup-howto", "processes", "more"}, "devopsy: error: --server-setup-howto takes no more\n", false},
+		{[]string{"--environments", "x"}, "devopsy: error: --environments takes no x\ndevopsy: | usage: devopsy --environments\n", false},
+		{[]string{"--env", "x"}, "devopsy: error: --env takes no x\ndevopsy: | usage: devopsy --env [--show]\n", false},
+		{[]string{"--context-hash", "a", "b"}, "devopsy: error: --context-hash a takes no b\n", false},
+		{[]string{"--debug", "env", "--x"}, "devopsy: error: --debug env takes no --x\n", false},
+		// What devopsy runs on servers says it the same way, a usage of its own.
+		{[]string{"--say", "info"}, "devopsy: error: --say info needs <message>\ndevopsy: | usage: devopsy --say info|warning|error ", false},
+		{[]string{"--images", "check"}, "devopsy: error: --images needs --name <compose name>\n", false},
+		{[]string{"--release-id"}, "devopsy: error: --release-id needs <releases dir>\n", false},
+		// No usage fits these.
+		{[]string{"--frobnicate"}, "devopsy: error: --frobnicate is not a devopsy flag\n", true},
+		{[]string{"@prod", "--frobnicate"}, "devopsy: error: --frobnicate is not a devopsy flag\n", true},
+		{[]string{"--sync"}, "devopsy: error: --sync needs a target\n", true},
+		{[]string{srv, "--releases"}, "devopsy: error: --releases needs an environment\n", true},
 	} {
-		if out, code := s.run(nil, c.args...); code == 0 || !strings.Contains(out, c.want) {
+		os.Remove(s.sshLog)
+		out, code := s.run(nil, c.args...)
+		if code != cli.UsageCode || !strings.HasPrefix(out, c.want) || strings.Contains(out, "devopsy: | usage: ") == c.noUsage || fileExists(s.sshLog) {
 			t.Errorf("%v (%d):\n%s", c.args, code, out)
 		}
 	}

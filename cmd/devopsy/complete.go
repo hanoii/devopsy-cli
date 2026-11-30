@@ -10,14 +10,12 @@ import (
 
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/complete"
-	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
 // runCompletion prints the completion script for a shell.
 func runCompletion(args []string, color bool) int {
 	if len(args) != 1 || complete.Script(args[0]) == "" {
-		report.Error("usage: devopsy --completion " + strings.Join(complete.Shells, "|"))
-		return 1
+		return usage(nil, cli.WordsError("--completion", args, strings.Join(complete.Shells, "|")))
 	}
 	fmt.Print(complete.Script(args[0]))
 	return 0

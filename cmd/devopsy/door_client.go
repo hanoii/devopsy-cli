@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
@@ -395,8 +396,7 @@ func sweepRenders(dir string, now time.Time) {
 // where it writes inside an entry and never replaces one.
 func runMntReady(args []string) int {
 	if len(args) != 1 {
-		report.Error("usage: devopsy " + remote.MntReadyFlag + " <environment directory>")
-		return 2
+		return usage(nil, cli.WordsError(remote.MntReadyFlag, args, "<environment directory>"))
 	}
 	mnt := filepath.Join(args[0], "shared", "mnt")
 	if _, err := os.Lstat(mnt); err == nil {

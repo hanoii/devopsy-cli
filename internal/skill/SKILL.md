@@ -322,6 +322,12 @@ what `config.yaml` sets.
 
 ## When something fails
 
+- devopsy exits 1 when a command failed, 2 on a usage error (a word a flag
+  does not take or lacks, named on the error's first line with the
+  flag's usage under it: nothing ran, so fix the command line and run it
+  again), 3 when `--status`, `--server-info` or `--gc` found something
+  that needs attention, 130 when interrupted; any other code is the
+  command's devopsy ran (compose, a project command, a step).
 - A failed or odd release starts with `devopsy @<target> --status`
   (exit 3 when something needs attention; `--json` gives its fields,
   `--borders` draws it in a box, and `borders: true` in the user config

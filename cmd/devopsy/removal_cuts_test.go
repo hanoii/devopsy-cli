@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"os"
 	"os/exec"
@@ -721,29 +722,36 @@ func TestProjectUsersDestroyAsksFirst(t *testing.T) {
 }
 
 // The operator's --project-users takes --destroy only after remove <project>, and --yes only
-// after it; the server's step takes --list there instead, which only lists.
+// after it; the server's step takes --list there instead, which only lists. What it refuses
+// names the word it does not take, else what it misses ("" where it takes them all).
 func TestProjectUsersArgs(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		args        []string
-		local, step bool
+		local, step string
 	}{
-		{[]string{}, true, true},
-		{[]string{"list"}, true, true},
-		{[]string{"add", "shop"}, true, true},
-		{[]string{"remove", "shop", "--destroy"}, true, true},
-		{[]string{"remove", "shop", "--destroy", "--yes"}, true, false},
-		{[]string{"remove", "shop", "--destroy", "--list"}, false, true},
-		{[]string{"add", "shop", "--destroy"}, false, false},
-		{[]string{"remove", "shop", "--yes"}, false, false},
-		{[]string{"remove", "Shop", "--destroy"}, false, false},
-		{[]string{"remove", "shop", "--destroy", "--yes", "--list"}, false, false},
+		{[]string{}, "", ""},
+		{[]string{"list"}, "", ""},
+		{[]string{"add", "shop"}, "", ""},
+		{[]string{"remove", "shop", "--destroy"}, "", ""},
+		{[]string{"remove", "shop", "--destroy", "--yes"}, "", "--yes"},
+		{[]string{"remove", "shop", "--destroy", "--list"}, "--list", ""},
+		{[]string{"add", "shop", "--destroy"}, "--destroy", "--destroy"},
+		{[]string{"remove", "shop", "--yes"}, "--yes", "--yes"},
+		{[]string{"remove", "Shop", "--destroy"}, "Shop", "Shop"},
+		{[]string{"remove", "shop", "--destroy", "--yes", "--list"}, "--list", "--yes"},
+		{[]string{"list", "shop"}, "shop", "shop"},
+		{[]string{"add"}, "needs <project>", "needs <project>"},
+		{[]string{"drop", "shop"}, "drop", "drop"},
 	} {
-		if got := projectUsersArgs(c.args, false) == 0; got != c.local {
-			t.Errorf("%v locally: %v", c.args, got)
-		}
-		if got := projectUsersArgs(c.args, true) == 0; got != c.step {
-			t.Errorf("%v on the server: %v", c.args, got)
+		for step, want := range map[bool]string{false: c.local, true: c.step} {
+			got := ""
+			if u := projectUsersArgs("--project-users", c.args, step); u != nil {
+				got = cmp.Or(u.Word, "needs "+u.Needs)
+			}
+			if got != want {
+				t.Errorf("%v (step %v): %q, want %q", c.args, step, got, want)
+			}
 		}
 	}
 }

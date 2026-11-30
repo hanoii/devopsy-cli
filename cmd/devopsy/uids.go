@@ -278,8 +278,7 @@ func downArgs(name string) []string {
 // once the environment is gone, which frees its uid claim, the project user's through the door.
 func runFreeUIDs(args []string) int {
 	if len(args) != 1 {
-		report.Error("usage: devopsy " + remote.FreeUIDsFlag + " <environment directory>")
-		return 2
+		return usage(nil, cli.WordsError(remote.FreeUIDsFlag, args, "<environment directory>"))
 	}
 	if behindDoor() {
 		if _, err := doorAnswered(true, maxPath, doorAskWait, "free", args[0]); err != nil {

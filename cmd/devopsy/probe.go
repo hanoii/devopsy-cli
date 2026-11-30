@@ -43,15 +43,16 @@ line to run, like devopsy-template-traefik's domains.
 		case strings.HasPrefix(a, "--ip="):
 			ip = strings.TrimPrefix(a, "--ip=")
 		case strings.HasPrefix(a, "-"):
-			report.Error(probeUsage)
-			return 1
+			return usage(nil, cli.UsageError{Flag: "--probe", Word: a})
 		default:
 			hosts = append(hosts, strings.ToLower(a))
 		}
 	}
-	if len(hosts) == 0 || (ip != "" && net.ParseIP(ip) == nil) {
-		report.Error(probeUsage)
-		return 1
+	switch {
+	case ip != "" && net.ParseIP(ip) == nil:
+		return usage(nil, cli.UsageError{Flag: "--probe --ip", Word: ip, Details: []string{"--ip takes the server's IP address"}})
+	case len(hosts) == 0:
+		return usage(nil, cli.UsageError{Flag: "--probe", Needs: "<host>..."})
 	}
 	if ip != "" {
 		ip = net.ParseIP(ip).String()
@@ -78,8 +79,7 @@ line to run, like devopsy-template-traefik's domains.
 func runPrepareRelease(cwd string, args []string, color bool) int {
 	reload := len(args) == 1 && args[0] == "reload"
 	if len(args) > 0 && !reload {
-		report.Error("usage: devopsy " + cli.PrepareReleaseFlag + " [reload]")
-		return 2
+		return usage(nil, cli.WordsError(cli.PrepareReleaseFlag, args, "[reload]"))
 	}
 	cli.Progress = func(s string) { report.Info(s) }
 	said, err := cli.PrepareRelease(cwd, os.Environ(), reload)
@@ -103,8 +103,7 @@ func runPrepareRelease(cwd string, args []string, color bool) int {
 // it refuses a login that is not the server's deploy user (checkDeployUser) the same way.
 func runReleaseSettings(args []string) int {
 	if len(args) != 0 && len(args) != 2 {
-		report.Error("usage: devopsy --release-settings [<project> <compose name>]")
-		return 2
+		return usage(nil, cli.WordsError("--release-settings", args, "<project>", "<compose name>"))
 	}
 	if err := checkDeployUser(deployUserHost(), loginOn(deployUserHost()), asProjectUser, remote.SessionFrom(os.Getenv)); err != nil {
 		failErr(err)

@@ -49,14 +49,12 @@ installed.
 		case "install":
 			install = true
 		default:
-			report.Error(skillUsage)
-			return 1
+			return usage(nil, cli.UsageError{Flag: "--ai-skill", Word: a})
 		}
 	}
 	if !install {
 		if global {
-			report.Error(skillUsage)
-			return 1
+			return usage(nil, cli.UsageError{Flag: "--ai-skill", Word: "--global", Details: []string{"--global is where install writes it"}})
 		}
 		fmt.Print(skill.Content(version, stub))
 		return 0

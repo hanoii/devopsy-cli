@@ -280,7 +280,7 @@ func dockerRunIO(ctx context.Context, c container, stdin io.Reader, stdout io.Wr
 // everything said on stderr.
 func runExport(cwd string, args []string, color bool) int {
 	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
-		return fail("usage: devopsy [@<target>] " + cli.ExportFlag + " <service>")
+		return usage(nil, cli.WordsError(cli.ExportFlag, args, "<service>"))
 	}
 	name := args[0]
 	if term.IsTerminal(int(os.Stdout.Fd())) {
@@ -1141,9 +1141,9 @@ func readyEntry(mnt string, e tarEntry) error {
 // service or --resolved. Without a target there is no mark: the error says
 // what stays down.
 func runImport(cwd string, args []string, color bool) int {
-	name, _, resolved, accept, err := importArgs(args)
-	if err != nil {
-		return fail(err.Error())
+	name, _, resolved, accept, u := importArgs(args)
+	if u != nil {
+		return usage(nil, *u)
 	}
 	// On a server the operator's --accept-image comes as
 	// remote.ImagesAcceptEnv; without a target nothing is held, so
@@ -1956,9 +1956,8 @@ func projectVar(cwd, key string) string {
 }
 
 // importArgs parses --import's arguments: <service> [--accept-image
-// <service>] [--yes] [--resolved].
-func importArgs(args []string) (name string, yes, resolved bool, accept []string, err error) {
-	usage := errors.New("usage: devopsy [@<target>] " + cli.ImportFlag + " <service> [--accept-image <service>] [--yes] [--resolved]")
+// <service>] [--yes] [--resolved], u what is wrong with them.
+func importArgs(args []string) (name string, yes, resolved bool, accept []string, u *cli.UsageError) {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
@@ -1966,17 +1965,22 @@ func importArgs(args []string) (name string, yes, resolved bool, accept []string
 			yes = true
 		case a == "--resolved":
 			resolved = true
-		case a == "--accept-image" && i+1 < len(args):
+		case a == "--accept-image" && valueMissing(args, i):
+			return "", false, false, nil, &cli.UsageError{Flag: cli.ImportFlag + " --accept-image", Needs: serviceList}
+		case a == "--accept-image":
 			i++
 			accept = acceptImage(accept, args[i])
 		case name == "" && !strings.HasPrefix(a, "-"):
 			name = a
 		default:
-			return "", false, false, nil, usage
+			return "", false, false, nil, &cli.UsageError{Flag: cli.ImportFlag, Word: a}
 		}
 	}
-	if name == "" || (resolved && len(accept) > 0) {
-		return "", false, false, nil, usage
+	switch {
+	case name == "":
+		return "", false, false, nil, &cli.UsageError{Flag: cli.ImportFlag, Needs: "<service>"}
+	case resolved && len(accept) > 0:
+		return "", false, false, nil, &cli.UsageError{Flag: cli.ImportFlag + " --resolved", Word: "--accept-image"}
 	}
 	return name, yes, resolved, accept, nil
 }
@@ -1986,7 +1990,7 @@ func importArgs(args []string) (name string, yes, resolved bool, accept []string
 // through as it is (never colored).
 func runRemoteExport(t *remote.Target, projectName string, args []string, color bool) int {
 	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
-		return fail("usage: devopsy @" + targetRef(t) + " " + cli.ExportFlag + " <service>")
+		return usage(t, cli.WordsError(cli.ExportFlag, args, "<service>"))
 	}
 	if term.IsTerminal(int(os.Stdout.Fd())) {
 		return fail(cli.ExportFlag + " writes " + args[0] + "'s data to stdout: redirect it (> " + args[0] + ".data) or pipe it (| devopsy " + cli.ImportFlag + " " + args[0] + ")")
@@ -2018,9 +2022,9 @@ func runRemoteExport(t *remote.Target, projectName string, args []string, color 
 // interrupted: a Ctrl-C before it imports nothing, and after it the
 // import goes on on the server, said; a second ends the session.
 func runRemoteImport(t *remote.Target, projectName string, args []string, color bool) int {
-	name, yes, resolved, accept, err := importArgs(args)
-	if err != nil {
-		return fail(strings.Replace(err.Error(), "[@<target>]", "@"+targetRef(t), 1))
+	name, yes, resolved, accept, u := importArgs(args)
+	if u != nil {
+		return usage(t, *u)
 	}
 	if resolved {
 		return runRemoteResolved(t, projectName, name, yes)

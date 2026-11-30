@@ -127,8 +127,8 @@ func TestProjectUsersSetupAsks(t *testing.T) {
 	t.Parallel()
 	s, host, space := doorSetupServer(t)
 	before := readString(configFile(s))
-	if out, code := s.run(nil, "@devopsy@one:", "--project-users", "setup", "door", "--yes"); code != 1 ||
-		out != "devopsy: error: usage: devopsy @devopsy@one: --project-users setup [<directory>] [--yes]\ndevopsy: | the directory must be an absolute path, not door\n" {
+	if out, code := s.run(nil, "@devopsy@one:", "--project-users", "setup", "door", "--yes"); code != 2 ||
+		!strings.HasPrefix(out, "devopsy: error: --project-users setup takes no door\ndevopsy: | usage: devopsy @devopsy@one: --project-users ") || !strings.HasSuffix(out, "\ndevopsy: | the directory must be an absolute path\n") {
 		t.Errorf("a relative directory (%d):\n%s", code, out)
 	}
 	out, code := s.run(nil, "@devopsy@one:", "--project-users", "setup", space)

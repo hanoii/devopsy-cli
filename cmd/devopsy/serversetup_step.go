@@ -23,6 +23,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/howto"
 	"github.com/hanoii/devopsy-cli/internal/pathlock"
 	"github.com/hanoii/devopsy-cli/internal/remote"
@@ -148,7 +149,7 @@ func runServerSetupStep(args []string) int {
 		case len(args) == 3 && args[1] == "--root" && args[2] != "":
 			proposed = args[2]
 		case len(args) != 1:
-			return fail("usage: devopsy " + remote.ServerSetupFlag + " facts [--root <path>]")
+			return usage(nil, cli.WordsError(remote.ServerSetupFlag, args, "facts", "--root", "<path>"))
 		}
 		// A root the config does not name is judged only where rootTakes takes it; the one
 		// releases live in already reads as no root given.
@@ -186,7 +187,8 @@ func runServerSetupStep(args []string) int {
 		}
 		return applySetup(h, a)
 	}
-	return fail("usage: devopsy " + remote.ServerSetupFlag + " facts [--root <path>] | apply [--root <path>] [--keep <part>=<sha256>]... [--replace <part>=<sha256>]... [--restart | --restart-idle] [--upgrade] [--said=<id>,...]")
+	return usage(nil, cli.UsageError{Flag: remote.ServerSetupFlag, Word: strings.Join(args[:min(1, len(args))], ""), Needs: "facts or apply",
+		Usage: remote.ServerSetupFlag + " facts [--root <path>] | apply [--root <path>] [--keep <part>=<sha256>]... [--replace <part>=<sha256>]... [--restart | --restart-idle] [--upgrade] [--said=<id>,...]"})
 }
 
 // setupApply is what an apply was asked: the answers by part, a restart now (idle: only
@@ -220,18 +222,21 @@ func parseApply(args []string) (setupApply, error) {
 		case "--said":
 			a.said = []string{}
 		case "--root":
-			if i+1 >= len(args) || args[i+1] == "" || a.root != "" {
-				return a, errors.New("--root takes one path, once")
+			switch {
+			case a.root != "":
+				return a, cli.UsageError{Flag: "apply --root " + a.root, Word: "--root"}.Err()
+			case i+1 >= len(args) || args[i+1] == "":
+				return a, cli.UsageError{Flag: "apply --root", Needs: "<path>"}.Err()
 			}
 			a.root = args[i+1]
 			i++
 		case "--keep", "--replace":
 			if i+1 >= len(args) {
-				return a, errors.New(args[i] + " needs <part>=<sha256>")
+				return a, cli.UsageError{Flag: "apply " + args[i], Needs: "<part>=<sha256>"}.Err()
 			}
 			part, sum, ok := strings.Cut(args[i+1], "=")
 			if _, known := setup.PartNamed(part); !ok || !known || sum == "" {
-				return a, errors.New(args[i] + " takes a part of daemon.json devopsy wants and its value's sha256, not " + args[i+1])
+				return a, cli.UsageError{Flag: "apply " + args[i], Word: args[i+1], Details: []string{"it takes a part of daemon.json devopsy wants and its value's sha256"}}.Err()
 			}
 			a.answers[part] = setup.Answer{Replace: args[i] == "--replace", Digest: sum}
 			i++
@@ -240,7 +245,7 @@ func parseApply(args []string) (setupApply, error) {
 				a.said = []string{}
 				for id := range strings.SplitSeq(ids, ",") {
 					if _, err := hex.DecodeString(id); err != nil || id == "" && ids != "" {
-						return a, errors.New("--said takes refusals' IDs, not " + ids)
+						return a, cli.UsageError{Flag: "apply --said", Word: ids, Details: []string{"it takes refusals' IDs"}}.Err()
 					}
 					if id != "" {
 						a.said = append(a.said, id)
@@ -248,11 +253,11 @@ func parseApply(args []string) (setupApply, error) {
 				}
 				continue
 			}
-			return a, errors.New("apply takes no " + args[i])
+			return a, cli.UsageError{Flag: "apply", Word: args[i]}.Err()
 		}
 	}
 	if a.upgrade && (a.restart || len(a.answers) > 0 || a.root != "") {
-		return a, errors.New("apply --upgrade takes no answer, no root and no restart")
+		return a, cli.UsageError{Flag: "apply --upgrade", Word: "answer, no root and no restart"}.Err()
 	}
 	return a, nil
 }
@@ -1705,7 +1710,7 @@ func waitRestart(before string, h setupHost, outside []string) error {
 // which it asks the door (warnDoorFirewall).
 func runServerReady(args []string) int {
 	if len(args) != 1 {
-		return fail("usage: devopsy " + remote.ServerReadyFlag + " <server>")
+		return usage(nil, cli.WordsError(remote.ServerReadyFlag, args, "<server>"))
 	}
 	projectUser := asProjectUser()
 	r, err := remote.ReleaseSettings()

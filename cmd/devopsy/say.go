@@ -7,6 +7,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
@@ -27,8 +28,14 @@ func runSay(args []string) int {
 		args = append(args[:1:1], args[3:]...)
 	}
 	if len(args) < 2 || !ok {
-		report.Error("usage: devopsy " + remote.SayFlag + " info|warning|error [" + remote.SaySinceFlag + " <epoch>] <message> [<detail>...] [" + remote.SayFixFlag + "|" + remote.SayHintFlag + " <text> [<command>...]]...")
-		return 2
+		u := cli.UsageError{Flag: remote.SayFlag, Needs: "info, warning or error", Usage: remote.SayFlag + " info|warning|error [" + remote.SaySinceFlag + " <epoch>] <message> [<detail>...] [" + remote.SayFixFlag + "|" + remote.SayHintFlag + " <text> [<command>...]]..."}
+		switch {
+		case len(args) > 0 && !ok:
+			u.Needs, u.Word = "", args[0]
+		case ok:
+			u.Flag, u.Needs = remote.SayFlag+" "+args[0], "<message>"
+		}
+		return usage(nil, u)
 	}
 	if timed {
 		args[1] = report.SinceEpoch(args[1], since)

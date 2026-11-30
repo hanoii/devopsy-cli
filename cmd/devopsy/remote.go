@@ -77,7 +77,7 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 	case help:
 		load = remote.DescribeTarget
 	case len(args) > 1 && strings.HasSuffix(addr, ":"):
-		return failErr(&report.Failure{Msg: args[1] + " needs an environment", Remedies: []report.Remedy{report.Fix("", "devopsy @"+addr+"<environment> "+args[1])}})
+		return failErr(&cli.ExitError{Code: cli.UsageCode, Err: &report.Failure{Msg: args[1] + " needs an environment", Remedies: []report.Remedy{report.Fix("", "devopsy @"+addr+"<environment> "+args[1])}}})
 	}
 	t, err := load(projectDir, addr, projectEnv)
 	var server []report.Remedy
@@ -169,7 +169,11 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 		remote.Command = ""
 		root := len(args) == 2 && args[1] == "--root"
 		if len(args) > 1 && !root {
-			return failErr(&report.Failure{Msg: "--shell-host takes only --root", Remedies: []report.Remedy{report.Fix("for one command:", "devopsy @"+targetRef(t)+" <command>")}})
+			u := cli.UsageError{Flag: "--shell-host", Word: args[1], Remedies: []report.Remedy{report.Fix("for one command:", "devopsy @"+targetRef(t)+" <command>")}}
+			if args[1] == "--root" {
+				u.Flag, u.Word = "--shell-host --root", args[2]
+			}
+			return usage(t, u)
 		}
 		if root {
 			// -l comes before the destination, so it wins over its user@
@@ -187,7 +191,7 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 
 	case "--environments":
 		if len(args) > 1 {
-			return fail("usage: devopsy @<server> --environments")
+			return usage(t, cli.UsageError{Flag: "--environments", Word: args[1]})
 		}
 		if t.Project == nil {
 			return fail("--environments lists a project's environments: run it in its checkout, or through an alias")
@@ -196,7 +200,7 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 
 	case "--upgrade":
 		if len(args) > 2 || (len(args) == 2 && strings.HasPrefix(args[1], "-")) {
-			return fail("usage: devopsy @<server> --upgrade [vX.Y.Z]")
+			return usage(t, cli.WordsError("--upgrade", args[1:], "[<version>]"))
 		}
 		return ssh(remote.UpgradeScript(args[1:]), nil, tty)
 
@@ -205,7 +209,7 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 
 	case "--ssh-config":
 		if len(args) > 1 {
-			return fail("--ssh-config takes no arguments")
+			return usage(t, cli.UsageError{Flag: "--ssh-config", Word: args[1]})
 		}
 		// ssh -G only reads config; without it the block has no "Now" lines.
 		effective, _ := remote.SSHEffective(t.Host)
@@ -274,7 +278,7 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 
 	case "--log":
 		if len(args) > 2 || (len(args) == 2 && strings.HasPrefix(args[1], "-")) {
-			return fail("usage: devopsy @" + targetRef(t) + " --log [<release id>]")
+			return usage(t, cli.WordsError("--log", args[1:], "[<release id>]"))
 		}
 		prefix := ""
 		if len(args) == 2 {
@@ -330,21 +334,21 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 			// The services whose image the release's or the rollback's
 			// checks let through against their data's history when they
 			// refuse it.
-			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
-				return fail(fmt.Sprintf("usage: devopsy @%s %s --accept-image <service>[,<service>...]", remote.HintAddress(t), args[0]))
+			if valueMissing(args, i) {
+				return usage(t, cli.UsageError{Flag: args[0] + " --accept-image", Needs: serviceList})
 			}
 			accept = acceptImage(accept, args[i+1])
 			i++
 		case !rollback && a == "--from":
 			// Where a syncing release copies from, instead of the
 			// parent: an address, its @ optional.
-			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
-				return fail(fmt.Sprintf("usage: devopsy @%s %s --from @<address> [--yes]", remote.HintAddress(t), args[0]))
+			if valueMissing(args, i) {
+				return usage(t, cli.UsageError{Flag: args[0] + " --from", Needs: "@<address>"})
 			}
 			from = strings.TrimPrefix(args[i+1], "@")
 			i++
 		default:
-			return fail(fmt.Sprintf("%s takes no command: what it runs is the environment's %s: steps in %s", args[0], kind, t.File))
+			return usage(t, cli.UsageError{Flag: args[0], Word: a, Details: []string{fmt.Sprintf("what it runs is the environment's %s: steps in %s", kind, t.File)}})
 		}
 	}
 	if noSync && from != "" {
@@ -993,8 +997,7 @@ func runDestroy(t *remote.Target, projectName string, args []string, color bool)
 		case "--purge":
 			purge = true
 		default:
-			report.Error("usage: devopsy @" + targetRef(t) + " --destroy [--yes] [--purge]")
-			return 1
+			return usage(t, cli.UsageError{Flag: "--destroy", Word: a})
 		}
 	}
 	where := t.Host + ":" + t.Path

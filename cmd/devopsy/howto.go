@@ -55,7 +55,7 @@ func runHowto(args []string, out io.Writer) int {
 		fmt.Fprint(out, howto.All())
 		return 0
 	case len(args) > 1 || strings.HasPrefix(args[0], "-"):
-		return failErr(&report.Failure{Msg: "usage: devopsy " + howto.Flag + " [<topic>|" + howto.AllFlag + "]",
+		return usage(nil, cli.UsageError{Flag: howto.Flag, Word: args[min(1, len(args)-1)],
 			Remedies: []report.Remedy{report.Hint("the topics:", "devopsy "+howto.Flag)}})
 	}
 	t, ok := howto.Find(args[0])

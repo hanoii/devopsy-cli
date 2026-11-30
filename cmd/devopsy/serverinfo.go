@@ -1271,7 +1271,7 @@ func envPathIn(project, path string) bool {
 // target, each with what needs attention in it, warned with its fix;
 // serverInfoWarned when anything was.
 func runServerInfo(t *remote.Target, args []string) int {
-	mode, code := reportArgs("--server-info", args, "usage: devopsy [@<server>] --server-info [--json | --borders | --no-borders]", os.Stdout)
+	mode, code := reportArgs(t, "--server-info", args, os.Stdout)
 	if code >= 0 {
 		return code
 	}

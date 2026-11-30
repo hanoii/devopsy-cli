@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/layout"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
@@ -349,13 +350,13 @@ func TestReportArgs(t *testing.T) {
 		{[]string{"--borders"}, boxedReport, -1},
 		{[]string{"--no-borders"}, textReport, -1},
 		{[]string{"--json", "--json"}, jsonReport, -1},
-		{[]string{"--json", "--borders"}, textReport, 1},
-		{[]string{"--borders", "--json"}, textReport, 1},
-		{[]string{"--json", "--no-borders"}, textReport, 1},
-		{[]string{"--borders", "--no-borders"}, textReport, 1},
-		{[]string{"--yaml"}, textReport, 1},
+		{[]string{"--json", "--borders"}, textReport, cli.UsageCode},
+		{[]string{"--borders", "--json"}, textReport, cli.UsageCode},
+		{[]string{"--json", "--no-borders"}, textReport, cli.UsageCode},
+		{[]string{"--borders", "--no-borders"}, textReport, cli.UsageCode},
+		{[]string{"--yaml"}, textReport, cli.UsageCode},
 	} {
-		if mode, code := reportArgs("--status", c.args, "usage: devopsy --status [--json | --borders | --no-borders]", &bytes.Buffer{}); mode != c.mode || code != c.code {
+		if mode, code := reportArgs(nil, "--status", c.args, &bytes.Buffer{}); mode != c.mode || code != c.code {
 			t.Errorf("%q: %d, %d, want %d, %d", c.args, mode, code, c.mode, c.code)
 		}
 	}

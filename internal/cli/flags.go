@@ -165,7 +165,7 @@ var RemoteOnly = func() []string {
 // flag of devopsy's, cannot run: compose's flags never stand alone (a
 // flag followed by anything passes through to compose), so a lone flag
 // devopsy does not know is a typo. Empty otherwise. The nearest flag of
-// devopsy's is suggested (Nearest).
+// devopsy's is suggested (Nearest). A usage error: UsageCode.
 func LoneUnknownFlag(args []string) error {
 	if len(args) != 1 || !strings.HasPrefix(args[0], "-") || args[0] == "--" {
 		return nil
@@ -180,7 +180,7 @@ func LoneUnknownFlag(args []string) error {
 	if nearest != "" {
 		why += fmt.Sprintf(" (did you mean %s?)", nearest)
 	}
-	return &report.Failure{Msg: why, Remedies: []report.Remedy{report.Hint("devopsy's flags:", "devopsy --help")}}
+	return &ExitError{Code: UsageCode, Err: &report.Failure{Msg: why, Remedies: []report.Remedy{report.Hint("devopsy's flags:", "devopsy --help")}}}
 }
 
 // Nearest is the name of names nearest word, for a "did you mean": one a couple of letters

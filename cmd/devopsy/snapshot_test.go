@@ -4185,7 +4185,7 @@ func TestBordersListsOnly(t *testing.T) {
 	}
 	for _, list := range []string{"--releases", "--snapshots"} {
 		out, code := s.run(nil, "@prod", list, "--borders", "--no-borders")
-		if code == 0 || !strings.Contains(out, list+" takes --borders or --no-borders, never both") {
+		if code != 2 || !strings.Contains(out, list+" --borders takes no --no-borders") {
 			t.Errorf("%s with both (%d):\n%s", list, code, out)
 		}
 	}

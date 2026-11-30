@@ -22,8 +22,7 @@ import (
 func runEnvTrace(cwd string, args []string) int {
 	for _, a := range args {
 		if !remote.VarNameRe.MatchString(a) {
-			report.Error("usage: devopsy " + cli.EnvTraceFlag + " [KEY...]")
-			return 2
+			return usage(nil, cli.UsageError{Flag: cli.EnvTraceFlag, Word: a, Usage: cli.EnvTraceFlag + " [KEY...]"})
 		}
 	}
 	out, err := cli.EnvTrace(cwd, os.Environ(), args)

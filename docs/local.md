@@ -195,6 +195,23 @@ worth knowing.
 Questions start with `devopsy:` too, and are asked only at a terminal.
 Without one, a command that would ask fails and says to add `--yes`.
 
+## Exit codes
+
+| Code | Means |
+|------|-------|
+| 0 | done |
+| 1 | the command failed (`error:` says why) |
+| 2 | a usage error: a word a flag does not take or lacks, a flag or a word devopsy does not know, an address missing; nothing ran |
+| 3 | a report found something that needs attention: `--status`, `--server-info`, and `--gc` with something left to remove |
+| 130 | interrupted (Ctrl-C) |
+
+Any other code is a command's that devopsy ran: compose or a project
+command in devopsy's place (`devopsy up` exits as `docker compose up`
+does, Ctrl-C included), a command on a server, a release's step that
+failed. 255 is ssh's: the connection failed or was lost. 126 and 127
+are the shells' codes for a command that could not run or was not
+found.
+
 ## Secrets
 
 Secrets are opt in. `secrets:` in `config.yaml` names the variables whose

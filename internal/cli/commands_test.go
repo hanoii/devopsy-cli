@@ -47,7 +47,8 @@ func TestUnknownWord(t *testing.T) {
 	if _, err := build(root, []string{"--profile", "x", "up"}, nil); err != nil {
 		t.Fatalf("compose flags first pass unchecked: %v", err)
 	}
-	if _, err := build(root, []string{"--profile"}, nil); err == nil || !strings.Contains(err.Error(), "--profile is not a devopsy flag") {
+	var lone *ExitError
+	if _, err := build(root, []string{"--profile"}, nil); !errors.As(err, &lone) || lone.Code != UsageCode || !strings.Contains(err.Error(), "--profile is not a devopsy flag") {
 		t.Fatalf("a lone unknown flag: %v", err)
 	}
 	if _, err := build(root, []string{"--"}, nil); err != nil {
@@ -58,7 +59,7 @@ func TestUnknownWord(t *testing.T) {
 	}
 	var e *ExitError
 	_, err := build(root, []string{"relase"}, nil)
-	if !errors.As(err, &e) || e.Msg != "relase: not a project command (deploy) or a docker compose command" {
+	if !errors.As(err, &e) || e.Code != UsageCode || e.Msg != "relase: not a project command (deploy) or a docker compose command" {
 		t.Fatalf("typo: %v", err)
 	}
 

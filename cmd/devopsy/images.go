@@ -204,7 +204,7 @@ func runImages(args []string, color bool) int {
 			fullRestore = true
 		case "--name", "--address", "--accept", "--again":
 			if i+1 == len(args) {
-				return imagesUsage(color)
+				return usage(nil, cli.UsageError{Flag: imagesFlag + " " + args[i], Needs: "a value", Usage: imagesWords})
 			}
 			switch args[i] {
 			case "--name":
@@ -235,8 +235,11 @@ func runImages(args []string, color bool) int {
 	}
 	// The name decides the bookmarks: one forgotten would make
 	// devopsy-<id> ones every environment shares.
-	if len(words) == 0 || !named {
-		return imagesUsage(color)
+	if !named {
+		return usage(nil, cli.UsageError{Flag: imagesFlag, Needs: "--name <compose name>", Usage: imagesWords})
+	}
+	if len(words) == 0 {
+		return usage(nil, cli.UsageError{Flag: imagesFlag, Needs: "an action", Usage: imagesWords})
 	}
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -275,12 +278,12 @@ func runImages(args []string, color bool) int {
 	case "mode":
 		// The release's own mode, for the script's fetch (fetchImages).
 		if len(rest) != 1 {
-			return imagesUsage(color)
+			return imagesUsage(words, "<release>")
 		}
 		fmt.Println(images.ModeOf(rest[0]))
 	case "check":
 		if len(rest) != 1 {
-			return imagesUsage(color)
+			return imagesUsage(words, "<release>")
 		}
 		if err := s.Check(rest[0]); errors.Is(err, images.ErrRefused) {
 			return 3
@@ -289,14 +292,14 @@ func runImages(args []string, color bool) int {
 		}
 	case "record":
 		if len(rest) < 1 || len(rest) > 2 {
-			return imagesUsage(color)
+			return imagesUsage(words, "<release>", "[<release it replaces>]")
 		}
 		if s.Record(rest[0], arg(1)) != nil {
 			return 1
 		}
 	case "restore":
 		if len(rest) != 2 {
-			return imagesUsage(color)
+			return imagesUsage(words, "<release>", "<release it replaces>")
 		}
 		if err := s.Restore(rest[0], rest[1], fetched); errors.Is(err, images.ErrGone) {
 			return 1
@@ -307,7 +310,7 @@ func runImages(args []string, color bool) int {
 		// The restart's last resort, without the image lock or Docker
 		// (images.Set.LastHold): exit 3 when a hold could not be written.
 		if len(rest) != 2 {
-			return imagesUsage(color)
+			return imagesUsage(words, "<release>", "<failed release>")
 		}
 		if err := s.LastHold(rest[0], rest[1]); errors.Is(err, images.ErrRefused) {
 			return 3
@@ -316,7 +319,7 @@ func runImages(args []string, color bool) int {
 		}
 	case "data":
 		if len(rest) != 2 {
-			return imagesUsage(color)
+			return imagesUsage(words, "<environment>", "<release>")
 		}
 		// Labels that cannot be read refuse the sync, before its copy: a
 		// missing window would land as data of no version.
@@ -327,7 +330,7 @@ func runImages(args []string, color bool) int {
 		fmt.Print(s.ParentData(rest[0], rest[1]))
 	case "sync-check":
 		if len(rest) != 1 {
-			return imagesUsage(color)
+			return imagesUsage(words, "<release>")
 		}
 		if err := s.CheckLanding(rest[0], s.SyncLanding(s.SyncData, "")); errors.Is(err, images.ErrRefused) {
 			return 3
@@ -336,7 +339,7 @@ func runImages(args []string, color bool) int {
 		}
 	case "sync-done":
 		if len(rest) != 2 {
-			return imagesUsage(color)
+			return imagesUsage(words, "<environment>", "<release>")
 		}
 		// What failed, on one line on stdout, for the holder's words and
 		// the mark's (images.Land).
@@ -347,7 +350,7 @@ func runImages(args []string, color bool) int {
 	case "ran":
 		// cut: on a release whose activation was cut off past its switch.
 		if len(rest) < 2 || len(rest) > 3 || (len(rest) == 3 && rest[2] != "cut") {
-			return imagesUsage(color)
+			return imagesUsage(words, "<environment>", "<release>", "[cut]")
 		}
 		ran := s.Ran
 		if len(rest) == 3 {
@@ -358,7 +361,7 @@ func runImages(args []string, color bool) int {
 		}
 	case "fetch-file":
 		if len(rest) != 1 {
-			return imagesUsage(color)
+			return imagesUsage(words, "<release>")
 		}
 		builds, err := s.WriteFetch(rest[0])
 		if err != nil {
@@ -371,12 +374,12 @@ func runImages(args []string, color bool) int {
 		}
 	case "undo":
 		if len(rest) != 1 {
-			return imagesUsage(color)
+			return imagesUsage(words, "<release>")
 		}
 		s.Undo(rest[0], rollback)
 	case "recover":
 		if len(rest) != 1 {
-			return imagesUsage(color)
+			return imagesUsage(words, "<environment>")
 		}
 		s.Recover(rest[0])
 	case "remove":
@@ -397,14 +400,14 @@ func runImages(args []string, color bool) int {
 	case "to-prune":
 		k, err := strconv.Atoi(arg(1))
 		if len(rest) != 2 || err != nil {
-			return imagesUsage(color)
+			return imagesUsage(words, "<environment>", "<keep>")
 		}
 		for _, id := range images.ToPrune(rest[0], k) {
 			fmt.Println(id)
 		}
 	case "rollback-target":
 		if len(rest) != 1 {
-			return imagesUsage(color)
+			return imagesUsage(words, "<environment>")
 		}
 		id := images.RollbackTarget(rest[0])
 		if id == "" {
@@ -416,18 +419,27 @@ func runImages(args []string, color bool) int {
 		fmt.Println(id)
 	case "remove-releases":
 		if len(rest) < 2 {
-			return imagesUsage(color)
+			return imagesUsage(words, "<environment>", "<id>...")
 		}
 		if err := s.RemoveReleases(rest[0], rest[1:], quiet, goneOK); err != nil {
 			return 1
 		}
 	default:
-		return imagesUsage(color)
+		return imagesUsage(words)
 	}
 	return 0
 }
 
-func imagesUsage(color bool) int {
-	report.Error("usage: devopsy " + imagesFlag + " --name <compose name> mode|check|fetch-file|record|restore|hold|ran|data|sync-check|sync-done|undo|recover|remove|prune|to-prune|rollback-target|remove-releases ...")
-	return 2
+// imagesWords is --images' usage: every action it takes.
+const imagesWords = imagesFlag + " --name <compose name> mode|check|fetch-file|record|restore|hold|ran|data|sync-check|sync-done|undo|recover|remove|prune|to-prune|rollback-target|remove-releases ..."
+
+// imagesUsage is the usage error of --images given words, its action and what follows it,
+// where the action takes the words names (wordsError), any action with none.
+func imagesUsage(words []string, names ...string) int {
+	u := cli.UsageError{Flag: imagesFlag, Word: words[0]}
+	if len(names) > 0 {
+		u = cli.WordsError(imagesFlag, words, append(words[:1:1], names...)...)
+	}
+	u.Usage = imagesWords
+	return usage(nil, u)
 }

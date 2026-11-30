@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
@@ -71,7 +72,7 @@ func runEndProjectUser(args []string) int { return endProjectUserWith(args, endU
 // endProjectUserWith is runEndProjectUser, its user's processes ended by end.
 func endProjectUserWith(args []string, end func(string) error) int {
 	if len(args) != 1 || !projectUserName(args[0]) {
-		return fail("usage: devopsy " + remote.EndProjectUserFlag + " <project user>")
+		return usage(nil, cli.WordsError(remote.EndProjectUserFlag, args, "<project user>"))
 	}
 	// A Unix user of that name that is no project user is someone's own account: nothing of
 	// its ends here.
@@ -190,11 +191,16 @@ func runEndUID(args []string) int {
 		return endUIDKill(args[1])
 	}
 	if len(args) != 2 {
-		return fail("usage: devopsy " + remote.EndUIDFlag + " <uid> <user>")
+		return usage(nil, cli.WordsError(remote.EndUIDFlag, args, "<uid>", "<user>"))
 	}
 	uid, err := strconv.Atoi(args[0])
 	if err != nil || uid <= 0 || uid == noProcessUID || !projectUserName(args[1]) {
-		return fail("usage: devopsy " + remote.EndUIDFlag + " <uid> <user>")
+		u := cli.WordsError(remote.EndUIDFlag, args, "<uid>", "<user>")
+		u.Word = args[1]
+		if err != nil || uid <= 0 || uid == noProcessUID {
+			u.Word = args[0]
+		}
+		return usage(nil, u)
 	}
 	if err := os.Remove(filepath.Join("/linger", args[1])); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return failErr(err)

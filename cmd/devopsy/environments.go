@@ -18,7 +18,7 @@ import (
 // addresses. On one server: devopsy @<server> --environments.
 func runEnvironments(cwd string, args []string, color bool) int {
 	if len(args) > 0 {
-		return fail("usage: devopsy --environments, or on one server: devopsy @<server> --environments")
+		return usage(nil, cli.UsageError{Flag: "--environments", Word: args[0]})
 	}
 	projectDir, _ := cli.FindProjectDir(cwd)
 	if projectDir == "" {

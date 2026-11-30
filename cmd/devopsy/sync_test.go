@@ -1054,7 +1054,7 @@ func TestSyncSameHost(t *testing.T) {
 	}
 	s.logs()
 	// A rollback copies nothing: --from is refused (--yes is accepted).
-	if out, code := s.run(nil, "@dev", "--rollback", "--from", "@prod"); code == 0 || !strings.Contains(out, "--rollback takes no command") {
+	if out, code := s.run(nil, "@dev", "--rollback", "--from", "@prod"); code != 2 || !strings.Contains(out, "--rollback takes no --from") {
 		t.Errorf("--rollback --from (%d):\n%s", code, out)
 	}
 	if out, code := s.run(nil, "@dev", "--sync", "--help"); code != 0 || !strings.Contains(out, "Usage: devopsy @<target> --sync [--from @<target>] [--accept-image <service>,...] [--yes]") || !strings.Contains(out, "devopsy.data.copy=custom") {

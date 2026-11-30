@@ -243,8 +243,7 @@ func run() int {
 	}
 	if args[0] == cli.CheckNamesFlag {
 		if len(args) != 2 {
-			report.Error("usage: devopsy " + cli.CheckNamesFlag + " <environment directory>")
-			return 2
+			return usage(nil, cli.WordsError(cli.CheckNamesFlag, args[1:], "<environment directory>"))
 		}
 		err := cli.ProjectConflict(cwd, args[1], os.Environ())
 		if err == nil {
@@ -323,7 +322,7 @@ func run() int {
 				fix = report.Fix("run it "+vocab.Operator.From+", by this server's address:", "devopsy @"+server+" "+args[0])
 			}
 		}
-		return failErr(&report.Failure{Msg: args[0] + " needs " + need, Details: details, Remedies: []report.Remedy{fix}})
+		return failErr(&cli.ExitError{Code: cli.UsageCode, Err: &report.Failure{Msg: args[0] + " needs " + need, Details: details, Remedies: []report.Remedy{fix}}})
 	}
 
 	plan, err := cli.Build(cwd, args, os.Environ())

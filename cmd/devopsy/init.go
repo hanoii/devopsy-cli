@@ -18,7 +18,7 @@ import (
 // existing config is never touched: --debug schema documents every key.
 func runInit(cwd string, args []string, color bool) int {
 	if len(args) > 1 {
-		return fail("usage: devopsy --init [project]")
+		return usage(nil, cli.UsageError{Flag: "--init " + args[0], Word: args[1]})
 	}
 	dot := filepath.Join(cwd, cli.ProjectDirName)
 	if found, err := cli.FindProjectDir(cwd); err == nil {

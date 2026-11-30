@@ -16,6 +16,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/howto"
 	"github.com/hanoii/devopsy-cli/internal/pathlock"
 	"github.com/hanoii/devopsy-cli/internal/remote"
@@ -30,17 +31,9 @@ import (
 // facts, which the server's devopsy judges; the operator shows what is missing and asks once;
 // the second applies under the server's apply lock and checks again.
 func runProjectUsersSetup(t *remote.Target, args []string) int {
-	dir, yes, ok := projectUsersSetupArgs(args)
-	if !ok {
-		usage := "usage: devopsy @" + targetRef(t) + " --project-users setup [<directory>] [--yes]"
-		// A directory named as a relative path: said so, since it is a directory the usage takes.
-		for _, a := range args {
-			if a != "" && !strings.HasPrefix(a, "/") && !strings.HasPrefix(a, "-") {
-				report.Error(usage, "the directory must be an absolute path, not "+a)
-				return 1
-			}
-		}
-		return fail(usage)
+	dir, yes, u := projectUsersSetupArgs(args)
+	if u != nil {
+		return usage(t, *u)
 	}
 	step := []string{"setup", "facts"}
 	apply := []string{"setup", "apply"}
@@ -106,18 +99,21 @@ func runProjectUsersSetup(t *remote.Target, args []string) int {
 
 // projectUsersSetupArgs reads --project-users setup's arguments: a directory, --yes, in any
 // order, each once.
-func projectUsersSetupArgs(args []string) (dir string, yes, ok bool) {
+func projectUsersSetupArgs(args []string) (dir string, yes bool, u *cli.UsageError) {
 	for _, a := range args {
 		switch {
 		case a == "--yes" && !yes:
 			yes = true
 		case strings.HasPrefix(a, "/") && dir == "":
 			dir = a
+		case a != "" && !strings.HasPrefix(a, "/") && !strings.HasPrefix(a, "-") && dir == "":
+			// A directory named as a relative path: said so, since a directory is a word it takes.
+			return "", false, &cli.UsageError{Flag: "--project-users setup", Word: a, Details: []string{"the directory must be an absolute path"}}
 		default:
-			return "", false, false
+			return "", false, &cli.UsageError{Flag: "--project-users setup", Word: a}
 		}
 	}
-	return dir, yes, true
+	return dir, yes, nil
 }
 
 // doorSetupNotes says, before the question, what the apply does beyond the differences: the
@@ -253,9 +249,9 @@ func doorItemLines(f setup.DoorFacts, s setup.Step, plan bool) []string {
 // it, "" without, for the command its last line offers.
 func runProjectUsersSetupStep(args []string, ref string) int {
 	h := setupHost{root: os.Getenv(remote.HostRootEnv)}
-	usage := "usage: devopsy " + remote.ProjectUsersFlag + " setup facts [<directory>] | setup apply [--said=<id>,...] [<directory>]"
+	stepUsage := remote.ProjectUsersFlag + " setup facts [<directory>] | setup apply [--said=<id>,...] [<directory>]"
 	if len(args) == 0 {
-		return fail(usage)
+		return usage(nil, cli.UsageError{Flag: remote.ProjectUsersFlag + " setup", Needs: "facts or apply", Usage: stepUsage})
 	}
 	var said []string
 	rest := args[1:]
@@ -267,7 +263,7 @@ func runProjectUsersSetupStep(args []string, ref string) int {
 		said, rest = a.said, rest[1:]
 	}
 	if len(rest) > 1 || len(rest) == 1 && !strings.HasPrefix(rest[0], "/") {
-		return fail(usage)
+		return usage(nil, cli.UsageError{Flag: remote.ProjectUsersFlag + " setup " + args[0], Word: rest[len(rest)-1], Usage: stepUsage})
 	}
 	dir := ""
 	if len(rest) == 1 {
@@ -288,7 +284,7 @@ func runProjectUsersSetupStep(args []string, ref string) int {
 	case "apply":
 		return applyDoorSetup(h, dir, said, ref)
 	}
-	return fail(usage)
+	return usage(nil, cli.UsageError{Flag: remote.ProjectUsersFlag + " setup", Word: args[0], Usage: stepUsage})
 }
 
 // doorSetupRead is what --project-users setup reads of a server: its facts and what an apply puts.

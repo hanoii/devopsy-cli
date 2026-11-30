@@ -47,7 +47,7 @@ func TestServerSetupHowto(t *testing.T) {
 	if code != 1 || out != "" || !strings.Contains(errs, "devopsy: error: no topic proceses (did you mean processes?)") || !strings.Contains(errs, "$ devopsy "+howto.Flag+"\n") {
 		t.Errorf("an unknown topic (%d):\n%s\n%s", code, out, errs)
 	}
-	if out, errs, code := run(string(howto.Processes), "more"); code != 1 || out != "" || !strings.Contains(errs, "usage: devopsy "+howto.Flag+" [<topic>|--all]") {
+	if out, errs, code := run(string(howto.Processes), "more"); code != 2 || out != "" || !strings.Contains(errs, howto.Flag+" takes no more\ndevopsy: | usage: devopsy "+howto.Flag+" [<topic>|--all]") {
 		t.Errorf("two topics (%d):\n%s\n%s", code, out, errs)
 	}
 }

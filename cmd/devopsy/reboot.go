@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
@@ -59,7 +60,7 @@ func runReboot(t *remote.Target, args []string) int {
 	yes := false
 	for _, a := range args {
 		if a != "--yes" && a != "-y" {
-			return fail("usage: devopsy @" + targetRef(t) + " --reboot [--yes]")
+			return usage(t, cli.UsageError{Flag: "--reboot", Word: a})
 		}
 		yes = true
 	}
@@ -213,15 +214,14 @@ func awaitBoot(ctx context.Context, log *report.Logger, end rebootEnd, bound, ev
 // reboot (rebootAsk), as root through the util image, holding the release and setup locks
 // until the shutdown ends it or seconds (rebootDownBound by default) did.
 func runRebootStep(args []string) int {
-	usage := "usage: devopsy " + remote.RebootStepFlag + " look|act [<seconds>]"
 	if len(args) == 0 || len(args) > 2 || !slices.Contains([]string{"look", "act"}, args[0]) {
-		return fail(usage)
+		return usage(nil, cli.WordsError(remote.RebootStepFlag, args, "look|act", "[<seconds>]"))
 	}
 	down := rebootDownBound
 	if len(args) == 2 {
 		n, err := strconv.Atoi(args[1])
 		if err != nil || n <= 0 || args[0] != "act" {
-			return fail(usage)
+			return usage(nil, cli.WordsError(remote.RebootStepFlag, args, "act", "<seconds>"))
 		}
 		down = time.Duration(n) * time.Second
 	}

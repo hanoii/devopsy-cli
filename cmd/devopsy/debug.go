@@ -365,8 +365,7 @@ func debugEnv(st style, cwd string, args []string, color bool) int {
 		case a == "--show":
 			show = true
 		case strings.HasPrefix(a, "-"):
-			report.Error("usage: devopsy --debug env [--show] [VAR...]")
-			return 1
+			return usage(nil, cli.UsageError{Flag: "--debug env", Word: a})
 		default:
 			names = append(names, a)
 		}
