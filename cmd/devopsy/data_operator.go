@@ -169,7 +169,7 @@ func runRemoteImport(t *remote.Target, projectName string, args []string) int {
 		// Gated: the data goes once the script holds the release lock,
 		// so a session cut while it waits leaves an empty stdin there,
 		// and nothing stops.
-		code, err := remote.Call{Target: t, Script: remote.HeartbeatLine() + remote.ImportScript(t, projectName, name, end, strings.Join(accept, " ")), Stdin: r, Stderr: mw, Gate: true, NoInterrupt: true}.Run(ctx)
+		code, err := remote.Call{Target: t, Script: remote.ImportScript(t, projectName, name, end, strings.Join(accept, " ")), Stdin: r, Stderr: mw, Gate: true, NoInterrupt: true}.Run(ctx)
 		done <- result{code, err}
 	}()
 	var res result

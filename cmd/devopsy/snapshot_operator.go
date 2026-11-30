@@ -301,7 +301,7 @@ func runSnapshots(t *remote.Target, projectName string, args []string) int {
 			report.Error("--snapshots import reads a snapshot from stdin: < snapshot.tar, or a pipe (aws s3 cp s3://... - |)")
 			return 1
 		}
-		code, err := remote.Call{Target: t, Script: remote.SnapshotImportScript(t, projectName), Stdin: os.Stdin, Gate: true}.Run(context.Background())
+		code, err := gatedSession(t, remote.SnapshotImportScript(t, projectName), os.Stdin, nil, "imported")
 		if err != nil {
 			return failErr(err)
 		}

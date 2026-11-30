@@ -81,7 +81,7 @@ func traceLevels(trace string) (map[string]map[string]string, error) {
 // key set there too is named. A key the parent does not set is reported,
 // never written. Values travel over SSH's stdin, and only names are
 // printed.
-func inheritVars(ctx context.Context, job *syncJob, rlog *releaseLog, pending bool) error {
+func inheritVars(ctx context.Context, job *syncJob, rlog *releaseLog, pending bool, nothing string) error {
 	c, p := job.child, job.parent
 	log := report.Default().Tee(rlog.Line)
 	// The parent's values, when it passes any on.
@@ -116,9 +116,8 @@ func inheritVars(ctx context.Context, job *syncJob, rlog *releaseLog, pending bo
 		takes = append([]string{}, job.takes...)
 	}
 	var res bytes.Buffer
-	// Gated: the variables go once the child holds its release lock, and a session gone silent
-	// meanwhile gives it back after the heartbeat's quiet time, as an upload does.
-	code, err := remote.Call{Target: c, Script: remote.HeartbeatLine() + remote.InheritWriteScript(c, takes, pendingID), Stdin: strings.NewReader(remote.GatedInput(lines.String())), Stdout: &res, Gate: true}.Run(ctx)
+	// Gated: the variables go once the child holds its release lock.
+	code, err := gatedSession(c, remote.InheritWriteScript(c, takes, pendingID), strings.NewReader(remote.GatedInput(lines.String())), &res, nothing)
 	switch {
 	case err != nil:
 		return err
@@ -187,8 +186,8 @@ func runInherit(t *remote.Target, projectName string, args []string) int {
 		}
 	}
 	rlog := newReleaseLog("inherit", t)
-	if err := inheritVars(context.Background(), job, rlog, false); err != nil {
-		return failErr(fmt.Errorf("inherit: %w", err))
+	if err := inheritVars(context.Background(), job, rlog, false, "inherited"); err != nil {
+		return failInherit(err, "")
 	}
 	if len(job.inherit) == 0 {
 		// Nothing inherited now: what was went, as a sync replaces the file.

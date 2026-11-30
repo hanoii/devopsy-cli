@@ -586,7 +586,6 @@ func runPush(ctx context.Context, job *syncJob, base, hostKeys string, rlog *rel
 		remote.SyncToHintEnv:     remote.HintAddress(job.child),
 		remote.SyncFromTargetEnv: p.Address,
 		remote.SyncWatchEnv:      "1",
-		remote.HeartbeatEnv:      fmt.Sprint(int(remote.HeartbeatEvery().Seconds())),
 		images.SyncImagesSumEnv:  images.Sum(job.images),
 	}
 	if job.reset {
@@ -630,7 +629,7 @@ func runPush(ctx context.Context, job *syncJob, base, hostKeys string, rlog *rel
 	}
 	defer heartbeat(w)()
 	// The push relays the child's rows (childErr): its stream keeps their marks.
-	code, err := remote.Call{Target: p, Script: remote.PushScript(p, job.parentName, env), Stdin: r, Log: rlog,
+	code, err := remote.Call{Target: p, Script: remote.HeartbeatLine() + remote.PushScript(p, job.parentName, env), Stdin: r, Log: rlog,
 		Relay: remote.RelayName(job.child.Address), NoInterrupt: true}.Run(ctx)
 	if err != nil {
 		log.Fail(err)
@@ -715,8 +714,8 @@ func runSync(t *remote.Target, projectName string, reset bool, args []string) in
 	log.Info(fmt.Sprintf("%s @%s into @%s (%s:%s)", verb, targetRef(p), targetRef(t), t.Host, t.Path))
 	// The parent's variables first, into the child's pending file: the
 	// holder reads its labels from them; on go they move into place.
-	if err := inheritVars(context.Background(), job, rlog, true); err != nil {
-		return failErr(fmt.Errorf("inherit: %w: nothing synced", err))
+	if err := inheritVars(context.Background(), job, rlog, true, "synced"); err != nil {
+		return failInherit(err, "nothing synced")
 	}
 	o := job.sameServer(&remote.SyncOptions{From: p.Address, ID: job.id, Images: job.images, Reset: reset, Again: flag})
 	// --accept-image lets the child's images through the check against the

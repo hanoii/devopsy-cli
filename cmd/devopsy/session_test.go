@@ -1,8 +1,10 @@
 package main
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 
@@ -203,5 +205,63 @@ func TestRunItAgainIsNeverACutCommand(t *testing.T) {
 	}
 	if cut := "devopsy: | $ devopsy @prod fix 'one\ndevopsy: | two'\n"; strings.Contains(out, cut) {
 		t.Errorf("the command to run again is cut over two lines:\n%s", out)
+	}
+}
+
+// Every gated session (its script prints remote.LockedMarker, then reads the operator's
+// answer through --stdin-guard) carries the heartbeat's line, so the guard counts in the
+// session's beat: one place makes it, where the gate is made (remote.Call with
+// Gate). At the real beat the bound is the same two minutes either way.
+func TestGatedSessionsCarryTheHeartbeatLine(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	s.releaseProd(nil)
+	ids, err := os.ReadDir(filepath.Join(s.root, "shop", "prod", "releases"))
+	if err != nil || len(ids) < 2 {
+		t.Fatalf("prod's releases: %v, %v", ids, err)
+	}
+	names := []string{}
+	for _, e := range ids {
+		names = append(names, e.Name())
+	}
+	sort.Strings(names)
+	tmp := filepath.Dir(s.root)
+	gated := 0
+	for _, c := range []struct {
+		what  string
+		env   []string
+		stdin []byte
+		args  []string
+	}{
+		{"a release's upload", nil, nil, []string{"@prod", "--release"}},
+		{"the write of what a child inherits", nil, nil, []string{"@dev", "--release"}},
+		{"--import", nil, tarOf(t, map[string]string{"storage/file.txt": "imported\n"}), []string{"@prod", "--import", "app", "--yes"}},
+		{"--vars set", []string{"SITE_NAME=shop"}, nil, []string{"@prod", "--vars", "set", "SITE_NAME"}},
+		{"--vars unset", nil, nil, []string{"@prod", "--vars", "unset", "SITE_NAME"}},
+		{"--releases remove", nil, nil, []string{"@prod", "--releases", "remove", names[0], "--yes"}},
+		{"--snapshots import", nil, []byte("not a tar"), []string{"@prod", "--snapshots", "import"}},
+		{"--destroy", nil, nil, []string{"@prod", "--destroy", "--yes"}},
+	} {
+		scripts := filepath.Join(tmp, "scripts."+strings.ReplaceAll(strings.Trim(c.what, "-"), " ", "-"))
+		_, errs, _ := s.runIO(append([]string{"FAKE_SSH_SCRIPTS=" + scripts}, c.env...), c.stdin, c.args...)
+		found := false
+		for _, sc := range sessionScripts(t, scripts) {
+			// The script prints the marker itself: a gated session's.
+			if !strings.Contains(sc, `"`+remote.LockedMarker+`" >&2`) {
+				continue
+			}
+			found = true
+			gated++
+			if !strings.Contains(sc, "export "+remote.HeartbeatEnv+"=") {
+				t.Errorf("%s: its gated session carries no heartbeat line, so its guard keeps two minutes whatever the beat", c.what)
+			}
+		}
+		if !found {
+			t.Errorf("%s opened no gated session:\n%s", c.what, errs)
+		}
+	}
+	if gated < 8 {
+		t.Errorf("%d gated sessions seen, want one a command at least", gated)
 	}
 }

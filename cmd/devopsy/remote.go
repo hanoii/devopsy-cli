@@ -624,8 +624,8 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	// variables check finds it; a later one's into the pending file
 	// the sync reads, moved into place once the copy is in.
 	if job != nil {
-		if err := inheritVars(context.Background(), job, rlog, !job.first); err != nil {
-			return failErr(fmt.Errorf("inherit: %w: nothing released", err))
+		if err := inheritVars(context.Background(), job, rlog, !job.first, "released"); err != nil {
+			return failInherit(err, "nothing released")
 		}
 	}
 	src := record.Mode
@@ -688,7 +688,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 		upNeeds = append(upNeeds, remote.UIDsFeature)
 	}
 	// Its stderr alone is logged: its stdout is the server's answer, a result.
-	code, err := remote.Call{Target: t, Script: remote.HeartbeatLine() + remote.UploadScript(t, job != nil), Stdin: pr, Stdout: &idOut, Stderr: io.MultiWriter(progress.before(errOut), rlog),
+	code, err := remote.Call{Target: t, Script: remote.UploadScript(t, job != nil), Stdin: pr, Stdout: &idOut, Stderr: io.MultiWriter(progress.before(errOut), rlog),
 		AlsoNeeds: upNeeds, Gate: true, NoInterrupt: true}.Run(upCtx)
 	id := strings.TrimSpace(idOut.String())
 	pr.Close()
@@ -1050,7 +1050,7 @@ func runDestroy(t *remote.Target, projectName string, args []string) int {
 			return failErr(err)
 		}
 	}
-	code, err := remote.Call{Target: t, Script: remote.DestroyScript(t, projectName), Stdin: strings.NewReader(remote.AckInput), Gate: true}.Run(context.Background())
+	code, err := gatedSession(t, remote.DestroyScript(t, projectName), strings.NewReader(remote.AckInput), nil, "removed")
 	if err != nil {
 		return failErr(err)
 	}

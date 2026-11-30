@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -181,6 +183,36 @@ func interruptible() (context.Context, func()) {
 // errInterrupted is the error of a step its signal ended (a cancel, the
 // watcher's SIGTERM, the session gone).
 var errInterrupted = errors.New("interrupted")
+
+// failInherit fails the command on inheritVars' err, then (when not empty) what did not happen:
+// an interrupt as gatedSession said it.
+func failInherit(err error, then string) int {
+	if errors.Is(err, errInterrupted) {
+		return failErr(err)
+	}
+	if then != "" {
+		return failErr(fmt.Errorf("inherit: %w: %s", err, then))
+	}
+	return failErr(fmt.Errorf("inherit: %w", err))
+}
+
+// gatedSession runs script on t as a gated session (remote.Call's Gate: its stdin goes once
+// the script holds its lock), its stdout to stdout. A Ctrl-C or SIGTERM ends it: before the script
+// held its lock, nothing changed, said "interrupted: nothing <nothing>"; after, errInterrupted
+// alone, its script cut wherever it was. Either is exit 130 (failErr).
+func gatedSession(t *remote.Target, script string, stdin io.Reader, stdout io.Writer, nothing string) (int, error) {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	var opened atomic.Bool
+	code, err := remote.Call{Target: t, Script: script, Stdin: stdin, Stdout: stdout, Gate: true, GateOpened: &opened}.Run(ctx)
+	if ctx.Err() != nil {
+		if opened.Load() {
+			return 130, errInterrupted
+		}
+		return 130, fmt.Errorf("%w: nothing %s", errInterrupted, nothing)
+	}
+	return code, err
+}
 
 // interrupted is err, or errInterrupted once ctx ended, whatever err
 // says then: what the step ran under ctx (docker, zstd, rsync) was
