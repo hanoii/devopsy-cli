@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -679,6 +680,12 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	}
 	total := log.Start(fmt.Sprintf("releasing to @%s (%s:%s): %d files, %s, %s",
 		targetRef(t), t.Host, t.Path, len(files), humanBytes(size), src))
+	for _, k := range t.KeepsOff() {
+		if k.Kind == "release" {
+			log.Say(report.WarnLevel, fmt.Sprintf("%s's snapshots: release: sets keep %s, and release snapshots are off there", t.Name, keepWord(k.Keep)),
+				[]string{fmt.Sprintf("to turn them on, in %s: snapshots: {release: {enabled: true, keep: %s}}", cmp.Or(t.From["snapshots.release.keep"], "its config"), keepWord(k.Keep))})
+		}
+	}
 	if t.Mode == remote.ModeImage && record.Dirty && remote.DirtyOutsideDevopsy(projectRoot) {
 		log.Warn(fmt.Sprintf("uncommitted changes outside .devopsy/ are not released in image mode: images come from the registry (DEVOPSY_RELEASE_COMMIT=%s)",
 			record.Commit[:min(10, len(record.Commit))]))
@@ -1321,4 +1328,12 @@ wait:
 		return stop(res.err)
 	}
 	return res.code
+}
+
+// keepWord is a snapshots' keep as config.yaml writes it: a number, or all.
+func keepWord(keep int) string {
+	if keep == remote.KeepAll {
+		return "all"
+	}
+	return strconv.Itoa(keep)
 }

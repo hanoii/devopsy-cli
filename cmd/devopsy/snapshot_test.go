@@ -4335,3 +4335,24 @@ func TestSnapshotImportWaitsForImagesBeforeItChanges(t *testing.T) {
 		t.Errorf("the import never went on once the lock was free:\n%s", readString(errFile))
 	}
 }
+
+// A keep an environment's own snapshots: sets for a kind that stays off (release: {keep: 2},
+// meaning "on, keep 2") is warned where it would have counted, with the form that turns it
+// on, and --debug environments shows each kind's setting; a defaults: keep is a count for the
+// environments that turn it on, never warned.
+func TestSnapshotKeepOfAKindOff(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	write(t, filepath.Join(s.dot, "config.yaml"), "project: shop\ndefaults:\n  mode: image\n  release: deploy\n  snapshots: {release: {keep: 3}}\nenvironments:\n  prod: {snapshots: {release: {keep: 2}}}\n  dev: {}\n", 0o644)
+	const warns = "devopsy: warning: prod's snapshots: release: sets keep 2, and release snapshots are off there\n"
+	out, code := s.run(nil, "@prod", "--release")
+	if code != 0 || !strings.Contains(out, warns) || !strings.Contains(out, "snapshots: {release: {enabled: true, keep: 2}}") {
+		t.Errorf("a release of prod (%d):\n%s", code, out)
+	}
+	if out, code := s.run(nil, "@dev", "--release"); code != 0 || strings.Contains(out, "warning: dev's snapshots") {
+		t.Errorf("a release of dev, whose keep is defaults' (%d):\n%s", code, out)
+	}
+	if out, code := s.run(nil, "--debug", "environments", "prod"); code != 0 || !regexp.MustCompile(`\n +snapshots +manual on, keep 3; release off \(keep 2\); mirror off\n`).MatchString(out) {
+		t.Errorf("--debug environments prod (%d):\n%s", code, out)
+	}
+}

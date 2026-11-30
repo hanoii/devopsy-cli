@@ -104,9 +104,10 @@ suits pull request environments, for example.
 
 ## Release snapshots
 
-With the environment's `snapshots: {release: true}`, every release that
-replaces a current one first takes a snapshot, right before its switch,
-of the data as the replaced release left it:
+With the environment's `snapshots: {release: true}` (or `{release:
+{enabled: true, keep: 2}}` with a count; `{keep: 2}` alone leaves them
+off), every release that replaces a current one first takes a snapshot,
+right before its switch, of the data as the replaced release left it:
 
 - what a take stops is stopped (with a mirror, its second pass copies only
   what changed while the release fetched its images);
