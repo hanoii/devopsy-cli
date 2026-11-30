@@ -1945,6 +1945,11 @@ func SSHStreams(ctx context.Context, t *Target, extra []string, script string, s
 		cmd.Stdout = io.MultiWriter(flush[0], flush[2])
 		cmd.Stderr = io.MultiWriter(flush[1], flush[3])
 	}
+	// An error said on the session's stderr, past the marker too: the caller knows it
+	// reached the operator (WithErrorSeen).
+	if seen, ok := ctx.Value(errorSeenKey{}).(*atomic.Bool); ok {
+		cmd.Stderr = &errorWatch{w: cmd.Stderr, seen: seen}
+	}
 	// A session whose script asks for a byte (BeatMarker, WithBeat) gets
 	// one at once on its stdin: the server's watcher disarms on it, so a
 	// live session goes on in a round trip. Taken out of both the
@@ -2091,6 +2096,14 @@ type beatKey struct{}
 // went live, whatever the release log's cap kept).
 func WithLive(ctx context.Context, live *atomic.Bool) context.Context {
 	return context.WithValue(ctx, liveKey{}, live)
+}
+
+type errorSeenKey struct{}
+
+// WithErrorSeen makes a session set seen once an error of devopsy's on its stderr reached
+// the operator, past the switch's marker too.
+func WithErrorSeen(ctx context.Context, seen *atomic.Bool) context.Context {
+	return context.WithValue(ctx, errorSeenKey{}, seen)
 }
 
 // WithBeat is ctx for a session whose stdin devopsy writes through w, the

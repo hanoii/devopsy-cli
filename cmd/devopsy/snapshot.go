@@ -21,6 +21,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -2180,7 +2181,9 @@ func envDiffers(cwd string, p snapshotPaths, snap string, noCode bool) {
 // restoreLook says, before a restore's question, what decides whether it will work: snap's
 // shared/.env differing (unless withEnv), and its data not fitting, measured against the code
 // at cwd (the current release's: the restored one is not made yet). It changes nothing and
-// fails on nothing: the restore checks everything again.
+// refuses nothing: the restore checks everything again. It exits 0 only when it looked at
+// everything, which spares the restore saying it again (RestoreLookedEnv), and 1, saying
+// nothing more, when it could not.
 func restoreLook(cwd string, p snapshotPaths, snap string, withEnv, noCode bool) int {
 	if !withEnv {
 		envDiffers(cwd, p, snap, noCode)
@@ -2189,17 +2192,16 @@ func restoreLook(cwd string, p snapshotPaths, snap string, withEnv, noCode bool)
 	defer stop()
 	m, err := readManifest(snap)
 	if err != nil || m.format != remote.SnapshotFormat || ensureUtilImage(ctx) != nil {
-		return 0
+		return 1
 	}
 	projectDir, services, err := cli.SyncServices(cwd, os.Environ())
 	if err != nil {
-		return 0
+		return 1
 	}
 	sizes, err := tarSizes(ctx, cwd, snap, m, "-look", nil)
-	if err != nil {
-		return 0
+	if err != nil || !restoreSpace(ctx, cwd, filepath.Base(snap), projectDir, services, sizes) {
+		return 1
 	}
-	restoreSpace(ctx, cwd, filepath.Base(snap), projectDir, services, sizes)
 	return 0
 }
 
@@ -2212,11 +2214,11 @@ func restoreLook(cwd string, p snapshotPaths, snap string, withEnv, noCode bool)
 // the services down and the environment marked. Measured as root in the
 // util image (volumes are root's), only volumes that exist mounted
 // (docker run would make a missing one); one it cannot measure says
-// nothing.
-func restoreSpace(ctx context.Context, cwd, id, projectDir string, services []cli.SyncService, sizes map[snapshotTarFile]int64) {
+// nothing, and false.
+func restoreSpace(ctx context.Context, cwd, id, projectDir string, services []cli.SyncService, sizes map[snapshotTarFile]int64) bool {
 	mnt, err := dataMnt(projectDir)
 	if err != nil {
-		return
+		return false
 	}
 	// Only what the restore writes: the entries and volumes the code's
 	// services with data have.
@@ -2242,7 +2244,14 @@ func restoreSpace(ctx context.Context, cwd, id, projectDir string, services []cl
 		p := "/m/" + t.name
 		if t.volume != "" {
 			name := names[t.name]
-			if ok, err := volumeExists(ctx, name); name == "" || err != nil || !ok {
+			if name == "" {
+				continue
+			}
+			ok, err := volumeExists(ctx, name)
+			if err != nil {
+				return false
+			}
+			if !ok {
 				continue
 			}
 			run = append(run, "-v", name+":/v/"+t.name+":ro")
@@ -2252,14 +2261,14 @@ func restoreSpace(ctx context.Context, cwd, id, projectDir string, services []cl
 		need[p] = n
 	}
 	if len(paths) == 0 {
-		return
+		return true
 	}
 	sort.Strings(paths)
 	args := append(append(append(append([]string{"run", "--rm"}, snapshotContainer(cwd, "-"+id+"-space").runArgs()...), "--network", "none"), run...), append([]string{remote.UtilImage, "sh", "-c", spaceProbeScript, "sh"}, paths...)...)
 	trace(append([]string{"docker"}, args...))
 	out, err := exec.CommandContext(ctx, "docker", args...).Output()
 	if err != nil {
-		return
+		return false
 	}
 	free := map[string]int64{}
 	have := map[string]int64{}
@@ -2267,12 +2276,12 @@ func restoreSpace(ctx context.Context, cwd, id, projectDir string, services []cl
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 		f := strings.Split(line, "\t")
 		if len(f) != 4 {
-			return
+			return false
 		}
 		avail, err1 := strconv.ParseInt(f[2], 10, 64)
 		used, err2 := strconv.ParseInt(f[3], 10, 64)
 		if err1 != nil || err2 != nil {
-			return
+			return false
 		}
 		free[f[1]] = avail * 1024
 		have[f[1]] += used * 1024
@@ -2283,6 +2292,7 @@ func restoreSpace(ctx context.Context, cwd, id, projectDir string, services []cl
 			report.Warn("snapshot "+id+"'s data may not fit on "+fs+": "+size(want[fs])+" to write, "+size(room)+" free with what it replaces (sparse files counted whole)", "a disk filled midway fails the restore after its first write: the services stay down and the environment marked until a restore completes")
 		}
 	}
+	return true
 }
 
 // restoredEntries are the entries of mnt a restore of m writes under
@@ -3010,9 +3020,13 @@ func runRestore(t *remote.Target, projectName string, args []string) int {
 	}
 	if !yes {
 		// What decides whether it will work, said while --with-env can still be added; the
-		// restore then says it no more.
-		if code, err := remote.SSH(t, remote.RestoreLookScript(t, projectName, id, withEnv, noCode), bytes.NewReader(nil), io.Discard, false); err == nil && code == 0 {
-			looked = remote.RestoreLookedEnv + "=1; export " + remote.RestoreLookedEnv + "\n"
+		// restore then says it no more, unless the look did not complete. Without a terminal
+		// the question refuses, and nothing is looked at.
+		if atTerminal() {
+			report.Info("looking at snapshot " + id + " before asking")
+			if code, err := remote.SSH(t, remote.RestoreLookScript(t, projectName, id, withEnv, noCode), bytes.NewReader(nil), io.Discard, false); err == nil && code == 0 {
+				looked = remote.RestoreLookedEnv + "=1; export " + remote.RestoreLookedEnv + "\n"
+			}
 		}
 		how := ", as a new release"
 		if noCode {
@@ -3026,9 +3040,13 @@ func runRestore(t *remote.Target, projectName string, args []string) int {
 	log := report.Default().Tee(rlog.Line)
 	log.Info(fmt.Sprintf("restoring @%s (%s:%s) from snapshot %s", targetRef(t), t.Host, t.Path, id))
 	opts := &remote.RestoreOptions{Snapshot: id, WithEnv: withEnv, By: remote.Whoami()}
+	// An error of the server's that reached the operator is the restore's one.
+	var erred atomic.Bool
 	if noCode {
-		code = liveSession(t, looked+imagesAccept(accept)+remote.RestoreDataScript(t, projectName, opts), rlog, log, restoreWords(t, true))
-		restoreOutcome(t, id, code, log)
+		words := restoreWords(t, true)
+		words.erred = &erred
+		code = liveSession(t, looked+imagesAccept(accept)+remote.RestoreDataScript(t, projectName, opts), rlog, log, words)
+		restoreOutcome(t, id, code, erred.Load(), log)
 		rlog.Line(report.Line(report.InfoLevel, fmt.Sprintf("restore exited %d", code)))
 		text := rlog.Text()
 		if m := restoringUnder.FindSubmatch(text); m != nil {
@@ -3038,8 +3056,10 @@ func runRestore(t *remote.Target, projectName string, args []string) int {
 		}
 		return code
 	}
-	code = liveSession(t, looked+remote.RestoreScript(t, projectName, opts), rlog, log, restoreWords(t, false))
-	restoreOutcome(t, id, code, log)
+	full := restoreWords(t, false)
+	full.erred = &erred
+	code = liveSession(t, looked+remote.RestoreScript(t, projectName, opts), rlog, log, full)
+	restoreOutcome(t, id, code, erred.Load(), log)
 	rlog.Line(report.Line(report.InfoLevel, fmt.Sprintf("restore exited %d", code)))
 	text := rlog.Text()
 	if m := restoringAs.FindSubmatch(text); m != nil {
@@ -3051,11 +3071,12 @@ func runRestore(t *remote.Target, projectName string, args []string) int {
 }
 
 // restoreOutcome ends a failed restore of snapshot id on t (code its session's) saying what
-// it left when its mark is there, and where its ways out are: the server's own lines, its
-// ways out among them, may not have reached the operator (its output goes through a file on
-// the disk a restore may have filled), and its mark is what decides.
-func restoreOutcome(t *remote.Target, id string, code int, log *report.Logger) {
-	if code == 0 || code == 130 {
+// it left when its mark is there and no error of the server's reached the operator (erred),
+// and where its ways out are: the server's own lines, its error and ways out among them, may
+// not have reached the operator (its output goes through a file on the disk a restore may
+// have filled), and its mark is what decides. One that did reach is the restore's one error.
+func restoreOutcome(t *remote.Target, id string, code int, erred bool, log *report.Logger) {
+	if code == 0 || code == 130 || erred {
 		return
 	}
 	var out bytes.Buffer

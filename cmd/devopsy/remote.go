@@ -1192,6 +1192,8 @@ type liveWords struct {
 	// lost, hadGone when it had passed that point already; cancelled, when set, once the
 	// cancel is done (a cancel whose server says its end itself has none).
 	goesOn, cancelling, slow, lostAfter, lostBefore, hadGone, cancelled utterance
+	// erred, when set, is set once an error of the server's reached the operator.
+	erred *atomic.Bool
 }
 
 // utterance is one line to say: its message, details and remedies.
@@ -1281,8 +1283,12 @@ func liveSession(t *remote.Target, script string, rlog *releaseLog, log *report.
 	// said nothing went live).
 	var past atomic.Bool
 	live := past.Load
+	sctx := remote.WithBeat(remote.WithLive(remote.WithoutInterrupt(ctx), &past), w)
+	if words.erred != nil {
+		sctx = remote.WithErrorSeen(sctx, words.erred)
+	}
 	go func() {
-		code, err := remote.SSHContext(remote.WithBeat(remote.WithLive(remote.WithoutInterrupt(ctx), &past), w), t, nil, remote.WatchEnv+"=1\n"+remote.HeartbeatLine()+script, r, nil, false, rlog)
+		code, err := remote.SSHContext(sctx, t, nil, remote.WatchEnv+"=1\n"+remote.HeartbeatLine()+script, r, nil, false, rlog)
 		done <- result{code, err}
 	}()
 	var res result
