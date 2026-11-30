@@ -2388,7 +2388,7 @@ func judgeDisk(disk remote.Disk, snapshotRoot, ref string) diskUse {
 		}
 	}
 	if has("snapshots") || (has("releases") && snapshotRoot == "") {
-		u.fixes = append(u.fixes, report.Fix("remove snapshots an environment no longer needs, in its project's checkout:", "devopsy @<target> --snapshots", "devopsy @<target> --snapshots remove <id>"))
+		u.fixes = append(u.fixes, report.Fix("remove snapshots an environment no longer needs, from its project's checkout: --snapshots lists them, --snapshots remove removes one"))
 	}
 	if len(u.fixes) == 0 {
 		if ref == "" {

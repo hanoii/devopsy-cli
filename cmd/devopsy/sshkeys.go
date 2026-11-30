@@ -399,8 +399,8 @@ func runSSHKeysGenerate(t *remote.Target, args []string, color bool) int {
 	fp, _ := k.Fingerprint()
 	if t == nil {
 		report.Say(report.InfoLevel, "made "+fp+" ("+name+"): private key "+out+", public key "+out+".pub", nil,
-			report.Hint("authorize it on a server, --restricted for CI (commands only, no shell):", "devopsy @<target> --ssh-keys add "+out+".pub --restricted"),
-			report.Hint("then store the private key in CI as a protected file variable and use it in the job:", "devopsy --ssh-option IdentityFile=\"$DEVOPSY_SSH_KEY\" @<target> --release"))
+			report.Hint("authorize it on a server with --ssh-keys add and "+out+".pub, --restricted for CI (commands only, no shell), by the server's address"),
+			report.Hint("then store the private key in CI as a protected file variable, and give it to devopsy there with --ssh-option IdentityFile=\"$DEVOPSY_SSH_KEY\""))
 		return 0
 	}
 	if code := keys.add(*k, restricted); code != 0 {

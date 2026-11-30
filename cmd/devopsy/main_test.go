@@ -429,7 +429,7 @@ func TestRemoteSubcommandHelp(t *testing.T) {
 		}
 	}
 	// An environment's command needs an environment.
-	if out, code := runDevopsy(t, filepath.Join(tmp, "app"), nil, "@vm1:", "--releases"); code == 0 || !strings.Contains(out, "--releases needs an environment\ndevopsy: | to fix it:\ndevopsy: | $ devopsy @vm1:<environment> --releases\n") {
+	if out, code := runDevopsy(t, filepath.Join(tmp, "app"), nil, "@vm1:", "--releases"); code == 0 || !strings.Contains(out, "--releases needs an environment\ndevopsy: | to fix it:\ndevopsy: | name one of the server's after the colon (@vm1:prod, say)\ndevopsy: | the server's environments, under projects:\ndevopsy: | $ devopsy @vm1: --server-info\n") {
 		t.Errorf("@vm1: --releases (%d):\n%s", code, out)
 	}
 	// A lone flag devopsy does not know is a typo, whatever the address
@@ -502,13 +502,13 @@ func TestUserTargets(t *testing.T) {
 
 	// devopsy's flags for servers, without a target, say so.
 	out, code = runDevopsy(t, filepath.Join(tmp, "app"), withHome, "--rollback")
-	if code == 0 || !strings.Contains(out, "devopsy: error: --rollback needs a target\ndevopsy: | targets: main, vm1-traefik\ndevopsy: | to fix it:\ndevopsy: | $ devopsy @<target> --rollback\n") {
+	if code == 0 || !strings.Contains(out, "devopsy: error: --rollback needs a target\ndevopsy: | to fix it:\ndevopsy: | name one of this project's: @main, @vm1-traefik\n") {
 		t.Errorf("--rollback without a target (%d):\n%s", code, out)
 	}
 	// One that needs only a server asks for a server; in a session on a server, by its
 	// address, to run from the operator's machine.
 	out, code = runDevopsy(t, filepath.Join(tmp, "app"), withHome, "--server-setup")
-	if code == 0 || !strings.Contains(out, "devopsy: error: --server-setup needs a server\ndevopsy: | targets: main, vm1-traefik\ndevopsy: | to fix it:\ndevopsy: | $ devopsy @<server> --server-setup\n") {
+	if code == 0 || !strings.Contains(out, "devopsy: error: --server-setup needs a server\ndevopsy: | to fix it:\ndevopsy: | name one of this project's: @main, @vm1-traefik\n") {
 		t.Errorf("--server-setup without a server (%d):\n%s", code, out)
 	}
 	out, code = runDevopsy(t, filepath.Join(tmp, "app"), append(withHome, remote.ServerEnv+"=devopsy@vm1:"), "--server-setup")
@@ -518,7 +518,7 @@ func TestUserTargets(t *testing.T) {
 	// --release without one runs in place, from defaults:, which this
 	// project has none of.
 	out, code = runDevopsy(t, filepath.Join(tmp, "app"), withHome, "--release")
-	if code == 0 || !strings.Contains(out, "devopsy: error: the project has no release steps under defaults:") || !strings.Contains(out, "devopsy @<target> --release") {
+	if code == 0 || !strings.Contains(out, "devopsy: error: the project has no release steps under defaults:") || !strings.Contains(out, "release to a target instead, its address before --release") {
 		t.Errorf("--release without a target (%d):\n%s", code, out)
 	}
 
@@ -1391,7 +1391,7 @@ func TestInstancesEndToEnd(t *testing.T) {
 		return string(out), cmd.ProcessState.ExitCode()
 	}
 
-	if out, code := run(nil, "@prod", "--release"); code == 0 || !strings.Contains(out, "shop needs an instance\ndevopsy: | to fix it, do one of these:\ndevopsy: | 1. name it in the address:\ndevopsy: |    $ devopsy @[<server>:]<instance>/prod\ndevopsy: | 2. set DEVOPSY_INSTANCE\n") {
+	if out, code := run(nil, "@prod", "--release"); code == 0 || !strings.Contains(out, "shop needs an instance\ndevopsy: | to fix it, do one of these:\ndevopsy: | 1. name it in the address, before the environment and a slash (@eu/prod, say)\ndevopsy: | 2. set DEVOPSY_INSTANCE\n") {
 		t.Fatalf("instance required (%d):\n%s", code, out)
 	}
 	// A shared value for the whole project on that server, before any release.
@@ -1402,12 +1402,12 @@ func TestInstancesEndToEnd(t *testing.T) {
 	if out, code := run([]string{"OTHER=1"}, "@devopsy@server", "--vars-project", "set", "OTHER"); code != 0 || !strings.Contains(out, "OTHER saved in project shop on devopsy@server\n") {
 		t.Fatalf("@server --vars-project (%d):\n%s", code, out)
 	}
-	if out, code := run(nil, "@devopsy@server", "--vars-instance"); code == 0 || !strings.Contains(out, "for a server, --vars-instance needs an environment:\n") || !strings.Contains(out, "$ devopsy @devopsy@server:<environment> --vars-instance\n") {
+	if out, code := run(nil, "@devopsy@server", "--vars-instance"); code == 0 || !strings.Contains(out, "for a server, --vars-instance needs one of its environments after a colon (@devopsy@server:prod, say)\n") || !strings.Contains(out, "$ devopsy @devopsy@server: --server-info\n") {
 		t.Fatalf("@server --vars-instance (%d):\n%s", code, out)
 	}
 	// A server with a port, its : left out, reads as an environment: the
 	// error says how to name the server.
-	if out, code := run(nil, "@devopsy@server:5369", "--vars-instance"); code == 0 || !strings.Contains(out, "for a server with a port, --vars-instance needs an environment:\n") || !strings.Contains(out, "$ devopsy @devopsy@server:5369:<environment> --vars-instance\n") {
+	if out, code := run(nil, "@devopsy@server:5369", "--vars-instance"); code == 0 || !strings.Contains(out, "for a server with a port, --vars-instance needs one of its environments after a colon (@devopsy@server:5369:prod, say)\n") || !strings.Contains(out, "$ devopsy @devopsy@server:5369: --server-info\n") {
 		t.Fatalf("@server:port --vars-instance (%d):\n%s", code, out)
 	}
 	if out, code := run(nil, "@devopsy@server:5369", "--ssh-keys"); code == 0 || !strings.Contains(out, "for a server with a port:\n") || !strings.Contains(out, "$ devopsy @devopsy@server:5369: --ssh-keys\n") {
@@ -2096,8 +2096,9 @@ func TestReleasesRemove(t *testing.T) {
 	}
 }
 
-// Refusals offer the command meant as a fix, never in their words:
-// --release and --reload given arguments, --environments with no server.
+// Refusals offer the command meant as a fix, never in their words, and one whose address is
+// unknown says it in words, never with a placeholder: --release and --reload given arguments,
+// --environments with no server.
 func TestLocalRefusalsOfferTheirCommandsAsFixes(t *testing.T) {
 	t.Parallel()
 	project := t.TempDir()
@@ -2109,9 +2110,9 @@ func TestLocalRefusalsOfferTheirCommandsAsFixes(t *testing.T) {
 		cmds  []string
 		words string
 	}{
-		{[]string{"--release", "x"}, []string{"$ devopsy --release", "$ devopsy @<target> --release"}, "takes no argument: devopsy --release ("},
-		{[]string{"--reload", "x"}, []string{"$ devopsy --reload", "$ devopsy @<target> --reload"}, "takes no argument: devopsy --reload ("},
-		{[]string{"--environments"}, []string{"$ devopsy @<server> --environments"}, "no server: devopsy @<server>"},
+		{[]string{"--release", "x"}, []string{"$ devopsy --release", "a target's, its address before --release"}, "takes no argument: devopsy --release ("},
+		{[]string{"--reload", "x"}, []string{"$ devopsy --reload", "a target's, its address before --reload"}, "takes no argument: devopsy --reload ("},
+		{[]string{"--environments"}, []string{"name it before --environments (@vm1:, say)"}, "<server>"},
 	} {
 		out, code := runDevopsy(t, project, nil, c.args...)
 		if code == 0 || strings.Contains(out, c.words) {

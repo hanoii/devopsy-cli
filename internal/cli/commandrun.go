@@ -95,9 +95,9 @@ func (c CommandRun) Check(name, path string, where Where) error {
 	case Bare:
 		switch {
 		case c.Needs != "":
-			return typed(&report.Failure{Msg: fmt.Sprintf("%s needs a %s (## Needs: %s in %s)", name, c.Needs, c.Needs, path), Remedies: []report.Remedy{report.Fix("", "devopsy @<"+c.Needs+"> "+name)}})
+			return typed(&report.Failure{Msg: fmt.Sprintf("%s needs a %s (## Needs: %s in %s)", name, c.Needs, c.Needs, path), Remedies: []report.Remedy{report.Fix("name a " + c.Needs + " before " + name + " (@vm1:" + map[string]string{"server": ""}[c.Needs] + map[bool]string{true: "prod"}[c.Needs != "server"] + ", say)")}})
 		case c.Run == "target":
-			return typed(&report.Failure{Msg: fmt.Sprintf("%s runs only on a target (## Run: target in %s)", name, path), Remedies: []report.Remedy{report.Fix("", "devopsy @<target> "+name)}})
+			return typed(&report.Failure{Msg: fmt.Sprintf("%s runs only on a target (## Run: target in %s)", name, path), Remedies: []report.Remedy{report.Fix("name a target before " + name + " (@vm1:prod, say)")}})
 		}
 	case Addressed:
 		if c.Run == "local" && c.Needs == "" {

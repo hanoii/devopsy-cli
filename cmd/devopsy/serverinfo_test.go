@@ -418,7 +418,7 @@ func TestServerInfoReport(t *testing.T) {
 		{"full snapshot disk", func(i *remote.ServerInfo) {
 			i.SnapshotRoot = "/backups"
 			i.Disks = append(i.Disks, remote.Disk{Paths: []string{"snapshots=/backups"}, Type: "ext4", Size: 100e9, Free: 1e9, Used: 99e9})
-		}, "", "/backups is 99% full|$ devopsy @<target> --snapshots remove <id>"},
+		}, "", "/backups is 99% full|--snapshots lists them, --snapshots remove removes one"},
 		{"snapshot root on the data", func(i *remote.ServerInfo) {
 			i.SnapshotRoot = "/backups"
 			i.Disks[0].Paths = append(i.Disks[0].Paths, "snapshots=/backups")

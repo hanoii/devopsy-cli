@@ -41,7 +41,7 @@ environments:
 		}
 	}
 	// No server: the address with one, a fix, never in the message.
-	if _, err := LoadTarget(dir, "prod", nil); err == nil || err.Error() != "no server for @prod" || len(report.Remedies(err)) == 0 || report.Remedies(err)[0].Cmds[0] != "devopsy @<server>:prod" {
+	if _, err := LoadTarget(dir, "prod", nil); err == nil || err.Error() != "no server for @prod" || len(report.Remedies(err)) == 0 || len(report.Remedies(err)[0].Cmds) != 0 || report.Remedies(err)[0].Text != "name its server in the address, before a colon (@vm1:prod, say)" {
 		t.Errorf("no server: %v %+v", err, report.Remedies(err))
 	}
 	if _, err := LoadTarget(t.TempDir(), "vm1:prod", nil); err == nil {

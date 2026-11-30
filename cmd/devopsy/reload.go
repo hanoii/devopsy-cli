@@ -83,7 +83,7 @@ func reloadStep(projectDir string) (string, error) {
 // to read again, and every local start gives the owners (Plan.Starts).
 func runLocalReload(cwd string, args []string, color bool) int {
 	if len(args) > 0 {
-		return usage(nil, cli.UsageError{Flag: "--reload " + vocab.NoTarget, Word: args[0], Remedies: []report.Remedy{report.Fix("", "devopsy --reload"), report.Fix("a target's:", "devopsy @<target> --reload")}})
+		return usage(nil, cli.UsageError{Flag: "--reload " + vocab.NoTarget, Word: args[0], Remedies: []report.Remedy{report.Fix("", "devopsy --reload"), report.Fix("a target's, its address before --reload")}})
 	}
 	projectDir, err := cli.FindProjectDir(cwd)
 	if err != nil {
