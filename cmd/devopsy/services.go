@@ -555,3 +555,69 @@ func waitHealthy(cwd string, services []string) error {
 func (e psEntry) oneOff() bool {
 	return strings.Contains(","+e.Labels+",", ",com.docker.compose.oneoff=True,")
 }
+
+// startStops starts names and waits until they are healthy. One whose container another image
+// than the current release gives it runs (a release cut between its switch and its run step:
+// its stopped set is the release before's containers) is made again (planStarts): compose start
+// would run the old code under the new current (review round 6, a reboot mid-release).
+func startStops(cwd string, names []string) error {
+	s, err := planStarts(cwd, names, startOpts{recreate: true})
+	if err != nil {
+		return err
+	}
+	if err := s.remake(cwd); err != nil {
+		return err
+	}
+	return s.startWaiting(cwd)
+}
+
+// startLeftDown starts what of names (services a release snapshot or a
+// restore stopped, so running before) the run step left down, as
+// far as the current release has them: a project's run step need not
+// up every service, and nothing else would start them (review). Said,
+// and a start that fails only warns: the release is live. It returns what it
+// could not start, which the caller keeps in the record for the next
+// lock-taker.
+func startLeftDown(cwd string, names []string) (down []string) {
+	if len(names) == 0 {
+		return nil
+	}
+	_, services, err := cli.SyncServices(cwd, os.Environ())
+	if err != nil {
+		report.Warn("reading the release's services: "+err.Error(), report.Messages(err)[1:]...)
+		return names
+	}
+	var have []string
+	for _, s := range services {
+		have = append(have, s.Name)
+	}
+	// Exited, or with no container: a restore's failure past its switch took them down, and
+	// devopsy stopping them says they ran. One whose container another image than the release
+	// now gives it made (another activation's) is made again (planStarts): compose start would
+	// run the old image on that data (review).
+	s, err := planStarts(cwd, intersect(names, have), startOpts{exited: true, absent: true, recreate: true})
+	if err != nil {
+		report.Warn(err.Error())
+		return names
+	}
+	if len(s.names) == 0 {
+		return nil
+	}
+	report.Warn("the run step left " + strings.Join(s.names, ", ") + " stopped, which devopsy stopped before it: starting them")
+	fix := offer(report.Fix, "", sessionHint(cwd).On("up -d"), "start them with an up on this environment")
+	if err := s.remake(cwd); err != nil {
+		report.Say(report.WarnLevel, err.Error()+": "+strings.Join(s.again, ", ")+" stay stopped", nil, fix)
+		down = s.again
+	}
+	if len(s.start) == 0 {
+		return down
+	}
+	if err := s.started(cwd); err != nil {
+		report.Say(report.WarnLevel, err.Error()+": they stay stopped", nil, fix)
+		return append(down, s.start...)
+	}
+	if err := waitHealthy(cwd, s.start); err != nil {
+		report.Warn(err.Error())
+	}
+	return down
+}

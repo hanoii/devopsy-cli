@@ -1,6 +1,6 @@
 # Snapshots
 
-`cmd/devopsy/snapshot.go` (the steps, run on the server as the hidden `--snapshot-step <word>`, and the operator's `--snapshot` and `--snapshots`), `internal/remote/snapshot.go` (the scripts), the restore inside `activateScript` (`RestoreScript`), and the reflink helpers of `cmd/devopsy/clone.go`, shared with syncs.
+`cmd/devopsy/snapshot.go` (a take's steps, run on the server as the hidden `--snapshot-step <word>`), `snapshot_restore.go` (a restore's), `snapshot_prune.go` (removals and pruning), `snapshot_operator.go` (the operator's `--snapshot`, `--snapshots` and `--restore`), `internal/remote/snapshot.go` (the scripts), the restore inside `activateScript` (`RestoreScript`), and the reflink helpers of `cmd/devopsy/clone.go`, shared with syncs.
 
 ## What a snapshot holds
 
