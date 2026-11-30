@@ -172,11 +172,15 @@ func TestServerSetupYes(t *testing.T) {
 	s, host := setupServer(t)
 	me := currentLogin().name
 	out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes")
-	for _, want := range []string{"release root", me + " is now this server's deploy user (" + setup.DeployUserFile + ")", "made the release root " + s.root, "put " + setup.DaemonFile + ": logs, live-restore, default-address-pools",
-		"put " + setup.SysctlFile, "raised net.core.rmem_max to 7500000", "put " + setup.MountsDropIn, "this server is set up by devopsy now"} {
+	for _, want := range []string{"release root", me + " is now this server's deploy user (" + setup.DeployUserFile + ")", "made the release root " + s.root, "wrote " + setup.DaemonFile + ": logs, live-restore, default-address-pools",
+		"wrote " + setup.SysctlFile, "raised net.core.rmem_max to 7500000", "wrote " + setup.MountsDropIn, "this server is set up by devopsy now"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q (%d):\n%s", want, code, out)
 		}
+	}
+	// Set up is said once the setup is done, Docker's restart included.
+	if strings.Index(out, "this server is set up by devopsy now") < strings.Index(out, "Docker restarted") {
+		t.Errorf("set up said before Docker's restart:\n%s", out)
 	}
 	if code != 0 {
 		t.Fatalf("exit %d", code)
@@ -553,7 +557,7 @@ func TestServerSetupApplyUpgrade(t *testing.T) {
 	s, host := setupServer(t)
 	write(t, filepath.Join(host, setup.DaemonFile), `{"live-restore": false}`, 0o644)
 	out, code := s.run(nil, remote.ServerSetupFlag, "apply", "--upgrade")
-	if code != 0 || !strings.Contains(out, "daemon.json's live-restore is someone else's value: left as it is") || !strings.Contains(out, "put "+setup.DaemonFile+": logs, default-address-pools") ||
+	if code != 0 || !strings.Contains(out, "daemon.json's live-restore is someone else's value: left as it is") || !strings.Contains(out, "wrote "+setup.DaemonFile+": logs, default-address-pools") ||
 		!strings.Contains(out, "is missing: --server-setup makes it the deploy user's") || fileExists(s.root) || markerID(host) != "inv1" || strings.Contains(readString(filepath.Join(host, "systemctl.log")), "restart") {
 		t.Errorf("(%d):\n%s", code, out)
 	}
@@ -1991,7 +1995,7 @@ func TestServerSetupCutBeforeTheRecord(t *testing.T) {
 		}
 	}
 	out, code := s.run(nil, remote.ServerSetupFlag, "apply")
-	if code != 0 || strings.Contains(out, "put "+setup.DaemonFile) || !strings.Contains(out, "this server is set up by devopsy now") {
+	if code != 0 || strings.Contains(out, "wrote "+setup.DaemonFile) || !strings.Contains(out, "this server is set up by devopsy now") {
 		t.Errorf("the next apply (%d):\n%s", code, out)
 	}
 	if rec := readRecordOf(t, s); rec["logs"] != (setup.Entry{Applied: setup.Parts[0].Want}) {
@@ -2031,7 +2035,7 @@ func TestServerSetupApplyFailsWhatDidNotHold(t *testing.T) {
 	out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes")
 	if code != 1 || !strings.Contains(out, "error: what was applied did not hold") ||
 		!strings.Contains(out, "net.core.rmem_max is 212992, below 7500000, until a reboot loads /etc/sysctl.d/90-devopsy-net.conf") ||
-		!strings.Contains(out, "put /etc/sysctl.d/90-devopsy-net.conf") {
+		!strings.Contains(out, "wrote /etc/sysctl.d/90-devopsy-net.conf") {
 		t.Errorf("(%d):\n%s", code, out)
 	}
 }
@@ -3000,7 +3004,7 @@ func TestServerSetupSecondRunAfterAPartialOne(t *testing.T) {
 	if err := os.Remove(daemon); err != nil {
 		t.Fatal(err)
 	}
-	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes"); code != 0 || !strings.Contains(out, "put "+setup.DaemonFile) {
+	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes"); code != 0 || !strings.Contains(out, "wrote "+setup.DaemonFile) {
 		t.Errorf("the second run (%d):\n%s", code, out)
 	}
 	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes"); code != 0 || !strings.Contains(out, "nothing to change") {

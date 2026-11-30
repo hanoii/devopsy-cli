@@ -1289,7 +1289,8 @@ func applySetup(h setupHost, a setupApply) int {
 		if err := setup.WriteRecord(record, next); err != nil {
 			fail(err.Error())
 		} else if !rd.exists {
-			report.Info("this server is set up by devopsy now: its record is " + record)
+			// Said once the setup is done, Docker's restart included.
+			defer report.Info("this server is set up by devopsy now: its record is " + record)
 		}
 	}
 	if queued {
@@ -1655,11 +1656,11 @@ func sayRootLines(out string, parts []string, root string) {
 		case remote.SetupPut:
 			switch {
 			case rest == setup.DaemonFile && len(parts) > 0:
-				report.Info("put " + rest + ": " + strings.Join(parts, ", "))
+				report.Info("wrote " + rest + ": " + strings.Join(parts, ", "))
 			case rest == setup.DeployUserFile:
 				report.Info(who + " is now this server's deploy user (" + rest + "): any other login is refused, except root and project users")
 			default:
-				report.Info("put " + rest)
+				report.Info("wrote " + rest)
 			}
 		case remote.SetupMade:
 			report.Info("made the release root " + rest)

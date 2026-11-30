@@ -772,7 +772,7 @@ func sayDoorSetupLines(out, who string, f setup.DoorFacts) {
 		word, rest, _ := strings.Cut(l, " ")
 		switch word {
 		case remote.SetupPut:
-			report.Info("put " + rest)
+			report.Info("wrote " + rest)
 		case remote.SetupMade:
 			report.Info("made the project users' directory " + rest)
 		case remote.SetupGave:

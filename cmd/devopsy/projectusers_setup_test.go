@@ -70,11 +70,11 @@ func TestProjectUsersSetupYes(t *testing.T) {
 		"devopsy: once hidden, each user sees only its own processes; the deploy user and members of devopsy-proc see all\n" +
 			"devopsy: | a tool running as another user that reads /proc (a monitoring agent) sees only its own processes until it is put in devopsy-proc\n",
 		"devopsy: made the project users' directory " + space + "\n",
-		"devopsy: put " + unit + "\n",
-		"devopsy: put " + setup.MountsDropIn + "\n",
+		"devopsy: wrote " + unit + "\n",
+		"devopsy: wrote " + setup.MountsDropIn + "\n",
 		"devopsy: made the group devopsy-proc\n",
 		"devopsy: added " + me.Username + " to devopsy-proc\n",
-		"devopsy: put " + setup.ProcUnit + "\n",
+		"devopsy: wrote " + setup.ProcUnit + "\n",
 		"devopsy: bind-mounted " + space + " on itself with nosuid and nodev\n",
 		"devopsy: hid each user's processes from the others; members of devopsy-proc see all\n",
 		"devopsy: added the project users' directory to " + configFile(s) + "\n",
@@ -214,7 +214,7 @@ func TestProjectUsersSetupLeavesWhatIsSetByHand(t *testing.T) {
 	if code != 0 || !strings.Contains(out, space+", where devopsy keeps project users' data, is on a mount with nosuid and nodev") ||
 		!strings.Contains(out, "Docker does not wait for the project users' directory at boot yet: devopsy adds it to "+setup.MountsDropIn+"\n") ||
 		!strings.Contains(out, "/proc hides each user's processes from the others (hidepid=invisible, gid=990), set up outside devopsy and left as it is") ||
-		!strings.Contains(out, "devopsy: put "+setup.MountsDropIn+"\n") || strings.Contains(out, "mounted") || strings.Contains(out, "hid each") {
+		!strings.Contains(out, "devopsy: wrote "+setup.MountsDropIn+"\n") || strings.Contains(out, "mounted") || strings.Contains(out, "hid each") {
 		t.Errorf("set by hand (%d):\n%s", code, out)
 	}
 	if fileExists(filepath.Join(host, setup.SpaceUnit(space))) || fileExists(filepath.Join(host, setup.ProcUnit)) || readString(configFile(s)) != config {
