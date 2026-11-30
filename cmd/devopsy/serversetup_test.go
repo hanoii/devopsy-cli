@@ -2528,13 +2528,16 @@ func TestDoorFirewallWarnsForTheAdmin(t *testing.T) {
 		"right":   {firewallRight, nil, ""},
 		"wrong":   {firewallWrong, nil, "devopsy: warning: W0001: the server's firewall is not loaded as devopsy loads it\ndevopsy: | report W0001 to the server's admin\n"},
 		"unknown": {firewallUnknown, nil, "devopsy: debug: the firewall not told: unknown\n"},
-		"refused": {"", errors.New("exit status 2"), "devopsy: debug: the firewall not asked: exit status 2\n"},
+		// No load of the door's went in: the door refuses every other request, so the release
+		// stops before its upload.
+		"unloaded": {firewallUnloaded, nil, "devopsy: error: W0001: the server's firewall is not loaded as devopsy loads it\ndevopsy: | report W0001 to the server's admin\n"},
+		"refused":  {"", errors.New("exit status 2"), "devopsy: debug: the firewall not asked: exit status 2\n"},
 	} {
 		var b strings.Builder
 		l := report.New(&b, false, 1)
-		warnDoorFirewallTo(l, func() (string, error) { return c.answer, c.err })
-		if b.String() != c.want {
-			t.Errorf("%s: %q, want %q", name, b.String(), c.want)
+		goesOn := warnDoorFirewallTo(l, func() (string, error) { return c.answer, c.err })
+		if b.String() != c.want || goesOn != (name != "unloaded") {
+			t.Errorf("%s (goes on %v): %q, want %q", name, goesOn, b.String(), c.want)
 		}
 	}
 }

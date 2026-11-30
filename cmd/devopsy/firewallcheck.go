@@ -177,6 +177,9 @@ const (
 	firewallRight   = "right"
 	firewallWrong   = "wrong"
 	firewallUnknown = "unknown"
+	// firewallUnloaded is the door's answer while no load of its firewall went in, when it
+	// refuses every other request (refuseUnloaded).
+	firewallUnloaded = "unloaded"
 )
 
 // firewallAnswer is the door's answer to "firewall", from releaseFirewall through docker, the
@@ -197,22 +200,29 @@ func firewallAnswer(h setupHost, docker string, allow, door bool) string {
 const doorFirewallWait = firewallReadWait + liveUsersWait + 5*time.Second
 
 // warnDoorFirewall is a project user's release's word on the firewall (--server-ready): the
-// door's answer, W0001 for the admin when the firewall is not as devopsy loads it, a debug
-// line when the door could not tell or refused (an older rule, a missing one), past
-// doorFirewallWait too.
-func warnDoorFirewall(ask func() (string, error)) { warnDoorFirewallTo(report.Default(), ask) }
+// door's answer, W0001 for the admin when the firewall is not as devopsy loads it, an error and
+// false when no load of it went in, which every door request would refuse, so the release stops
+// before its upload; a debug line when the door could not tell or refused (an older rule, a
+// missing one), past doorFirewallWait too.
+func warnDoorFirewall(ask func() (string, error)) bool {
+	return warnDoorFirewallTo(report.Default(), ask)
+}
 
 // warnDoorFirewallTo is warnDoorFirewall through l.
-func warnDoorFirewallTo(l *report.Logger, ask func() (string, error)) {
+func warnDoorFirewallTo(l *report.Logger, ask func() (string, error)) bool {
 	answer, err := ask()
 	switch {
 	case err != nil:
 		l.Debug("the firewall not asked: " + err.Error())
+	case answer == firewallUnloaded:
+		l.SayForAdmin(report.ErrorLevel, report.FirewallNotLoaded)
+		return false
 	case answer == firewallWrong:
 		l.SayForAdmin(report.WarnLevel, report.FirewallNotLoaded)
 	case answer != firewallRight:
 		l.Debug("the firewall not told: " + answer)
 	}
+	return true
 }
 
 // askDoorFirewall asks the door's "firewall" request through doorAnswered, its cap and its

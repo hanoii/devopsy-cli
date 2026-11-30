@@ -1334,6 +1334,11 @@ func (s *doorSide) answer(args []string, rendered map[string]any, renderErr erro
 // its environment, through the real client. It answers right, wrong or unknown, nothing more:
 // what is wrong is the admin's to read (--server-info).
 func (s *doorSide) firewall() int {
+	if firewallMarked(remote.FirewallMark) != nil {
+		// No load of the door's went in: every other request refuses (refuseUnloaded).
+		fmt.Println(firewallUnloaded)
+		return 0
+	}
 	allow, door := firewallAllowed()
 	fmt.Println(firewallAnswer(setupHost{}, s.real, allow, door))
 	return 0
@@ -1409,15 +1414,24 @@ func refuseUnguarded(l *report.Logger, space string) error {
 // A flush by root leaves the mark, and logins stay open: --server-info and a release's check
 // read the chains themselves.
 func refuseUnloaded(l *report.Logger, mark string) error {
-	data, err := os.ReadFile(mark)
-	if err == nil && strings.TrimSpace(string(data)) == remote.FirewallDoor {
-		return nil
-	}
-	l.SayForAdmin(report.ErrorLevel, report.FirewallNotLoaded)
+	err := firewallMarked(mark)
 	if err != nil {
-		return fmt.Errorf("refused: no firewall loaded (%v)", err)
+		l.SayForAdmin(report.ErrorLevel, report.FirewallNotLoaded)
 	}
-	return fmt.Errorf("refused: the firewall loaded is %q, not the door's", strings.TrimSpace(string(data)))
+	return err
+}
+
+// firewallMarked says why the project users' firewall is not loaded by mark, its last load's
+// (remote.FirewallMark): missing, or another kind's; nil when the door's.
+func firewallMarked(mark string) error {
+	data, err := os.ReadFile(mark)
+	switch {
+	case err != nil:
+		return fmt.Errorf("refused: no firewall loaded (%v)", err)
+	case strings.TrimSpace(string(data)) != remote.FirewallDoor:
+		return fmt.Errorf("refused: the firewall loaded is %q, not the door's", strings.TrimSpace(string(data)))
+	}
+	return nil
 }
 
 // spaceGuarded refuses a door whose space is not on a mount with nosuid and nodev: there a
