@@ -1000,6 +1000,7 @@ Local steps' own output is not in it: it stays on your screen, which
 keeps their terminal (docker's progress, colors).
 `,
 	"--shell": `Usage: devopsy @<target> --shell [service] [exec options...] [-- command...]
+       devopsy --shell [service] [exec options...] [-- command...]
 
 A shell in a container of the current release, as devopsy --shell runs it
 ` + vocab.NoTarget + `: the project's shell capability
@@ -1055,6 +1056,7 @@ DEVOPSY_SERVER_<INSTANCE>__<ENVIRONMENT> name (the caller's environment, then
 .devopsy/.env).
 `,
 	"--upgrade": `Usage: devopsy @<server> --upgrade [vX.Y.Z]
+       devopsy --upgrade [vX.Y.Z]
 
 Replaces the server's devopsy with the latest release, or vX.Y.Z, as the
 deploy user, who owns it. devopsy --upgrade does the same where it runs. On a

@@ -39,10 +39,18 @@ func TestFlagUsage(t *testing.T) {
 		{"--sync", "", "", []string{"devopsy @<target> --sync [--from @<target>] [--accept-image <service>,...] [--yes]"}},
 		// No help: its row.
 		{"--completion", "", "", []string{"devopsy --completion <shell>"}},
+		{"--upgrade", "", "", []string{"devopsy --upgrade [vX.Y.Z]"}},
 		{"--no-such-flag", "", "", nil},
 	} {
 		if got := FlagUsage(c.flag, c.sub, c.address); !slices.Equal(got, c.want) {
 			t.Errorf("%s %s @%s:\n got %q\nwant %q", c.flag, c.sub, c.address, got, c.want)
+		}
+	}	// A flag that runs without an address has a usage without one, its help's or its row's.
+	for _, f := range LocalFlags() {
+		for _, u := range FlagUsage(f.Name, "", "") {
+			if strings.Contains(u, "@<") {
+				t.Errorf("%s without an address: %s", f.Name, u)
+			}
 		}
 	}
 }

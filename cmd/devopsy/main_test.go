@@ -2128,7 +2128,7 @@ func TestUsageErrors(t *testing.T) {
 		{[]string{srv, "--match-server-version", "x"}, "devopsy: error: --match-server-version takes no x\n", false},
 		{[]string{srv, "--ssh-config", "x"}, "devopsy: error: --ssh-config takes no x\n", false},
 		{[]string{srv, "--shell-host", "--root", "x"}, "devopsy: error: --shell-host --root takes no x\n", false},
-		{[]string{"--upgrade", "v1", "v2"}, "devopsy: error: --upgrade v1 takes no v2\n", false},
+		{[]string{"--upgrade", "v1", "v2"}, "devopsy: error: --upgrade v1 takes no v2\ndevopsy: | usage: devopsy --upgrade [vX.Y.Z]\n", false},
 		{[]string{"--init", "a", "b"}, "devopsy: error: --init a takes no b\ndevopsy: | usage: devopsy --init [project]\n", false},
 		{[]string{"--completion"}, "devopsy: error: --completion needs bash|fish|zsh\ndevopsy: | usage: devopsy --completion <shell>\n", false},
 		{[]string{"--completion", "tcsh"}, "devopsy: error: --completion takes no tcsh\n", false},
