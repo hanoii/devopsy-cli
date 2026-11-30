@@ -307,12 +307,12 @@ func markRefusal(t *Target, what, syncFix, refuse string) string {
 	return `if [ -e ` + mark + ` ]; then
   if [ "$(cut -f3 ` + mark + ` 2>/dev/null)" = ` + IncompleteImport + ` ]; then
     mr_service=$(cut -f2 ` + mark + ` 2>/dev/null) || true
-    devopsy --say error "the import of $mr_service into @` + t.Address + ` did not complete, and nothing runs on its data until one does: ` + what + `" ` + importFixes(t, "mr_service") + `
+    devopsy --say error "the import of $mr_service into @` + TypedAddress(t) + ` did not complete, and nothing runs on its data until one does: ` + what + `" ` + importFixes(t, "mr_service") + `
   elif [ "$(cut -f3 ` + mark + ` 2>/dev/null)" = ` + IncompleteRestore + ` ]; then
     mr_snapshot=$(cut -f2 ` + mark + ` 2>/dev/null) || true
-    devopsy --say error "the restore of snapshot $mr_snapshot into @` + t.Address + ` did not complete, and nothing runs on its data until one does: ` + what + `" ` + restoreFixes(t, "mr_snapshot") + `
+    devopsy --say error "the restore of snapshot $mr_snapshot into @` + TypedAddress(t) + ` did not complete, and nothing runs on its data until one does: ` + what + `" ` + restoreFixes(t, "mr_snapshot") + `
   else
-    devopsy --say error "@` + t.Address + `'s data is from a sync that did not complete, and nothing runs on it until one does: ` + what + `: ` + IncompleteWhy + `" ` + syncFix + `
+    devopsy --say error "@` + TypedAddress(t) + `'s data is from a sync that did not complete, and nothing runs on it until one does: ` + what + `: ` + IncompleteWhy + `" ` + syncFix + `
   fi
   ` + refuse + `
 fi
@@ -1185,13 +1185,13 @@ trap 'rm -f "$base/` + SyncImportingFile + `"' EXIT
   im_code=$(cut -f3 "$base/` + SyncIncompleteFile + `" 2>/dev/null) || true
   im_service=$(cut -f2 "$base/` + SyncIncompleteFile + `" 2>/dev/null) || true
   if [ "$im_code" = ` + IncompleteRestore + ` ]; then
-    devopsy --say error "the restore of snapshot $im_service into @` + t.Address + ` did not complete, and only a restore completes it: nothing imported" ` + restoreFixes(t, "im_service") + `
+    devopsy --say error "the restore of snapshot $im_service into @` + TypedAddress(t) + ` did not complete, and only a restore completes it: nothing imported" ` + restoreFixes(t, "im_service") + `
     exit 1
   elif [ "$im_code" != ` + IncompleteImport + ` ]; then
-    devopsy --say error "@` + t.Address + `'s data is from a sync that did not complete, and only a sync completes it: nothing imported: ` + IncompleteWhy + `" ` + syncFixes(t) + `
+    devopsy --say error "@` + TypedAddress(t) + `'s data is from a sync that did not complete, and only a sync completes it: nothing imported: ` + IncompleteWhy + `" ` + syncFixes(t) + `
     exit 1
   elif [ "$im_service" != ` + Quote(service) + ` ]; then
-    devopsy --say error "the import of $im_service into @` + t.Address + ` did not complete, and only $im_service can be imported until one does: nothing imported" ` + importFixes(t, "im_service") + `
+    devopsy --say error "the import of $im_service into @` + TypedAddress(t) + ` did not complete, and only $im_service can be imported until one does: nothing imported" ` + importFixes(t, "im_service") + `
     exit 1
   fi
 fi

@@ -151,6 +151,9 @@ type Target struct {
 
 	// Address is the resolved target, <server>:[<instance>/]<environment>.
 	Address string `yaml:"-"`
+	// Typed is the address as typed (without its @), for hints (TypedAddress), "" for a
+	// target devopsy resolved itself (a parent).
+	Typed string `yaml:"-"`
 	// User and Source are set when the target came from an alias: it
 	// releases only from Source.
 	User   bool   `yaml:"-"`
@@ -1812,6 +1815,7 @@ func loadTarget(projectDir, addr string, projectEnv func(string) (string, bool),
 	if err != nil {
 		return nil, err
 	}
+	t.Typed = addr
 	// The parent, one level: at the child's instance, on the server its
 	// variables name. Its own parent is never resolved: a sync only needs the
 	// parent. Under DescribeTarget it may have no server, and stays nil

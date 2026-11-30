@@ -724,7 +724,7 @@ func TestRemoteVars(t *testing.T) {
 	}
 
 	// From the project's .env, then from stdin.
-	if out, code := run("", "@prod", "--vars", "set", "REG_USER", "REG_PASSWORD"); code != 0 || !strings.Contains(out, "devopsy: REG_USER, REG_PASSWORD saved on @devopsy@server:prod\n") || strings.Contains(out, server) {
+	if out, code := run("", "@prod", "--vars", "set", "REG_USER", "REG_PASSWORD"); code != 0 || !strings.Contains(out, "devopsy: REG_USER, REG_PASSWORD saved on @prod\n") || strings.Contains(out, server) {
 		t.Fatalf("set (%d):\n%s", code, out)
 	}
 	if out, code := run("from-stdin\n", "@prod", "--vars", "set", "TOKEN"); code != 0 {
@@ -756,7 +756,7 @@ func TestRemoteVars(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "\x1b[") {
 		t.Errorf("FORCE_COLOR: %v\n%q", err, out)
 	}
-	if out, code := run("", "@prod", "--vars", "unset", "TOKEN"); code != 0 || !strings.Contains(out, "devopsy: TOKEN removed from @devopsy@server:prod\n") {
+	if out, code := run("", "@prod", "--vars", "unset", "TOKEN"); code != 0 || !strings.Contains(out, "devopsy: TOKEN removed from @prod\n") {
 		t.Fatalf("unset (%d):\n%s", code, out)
 	}
 	if out, code := run("", "@prod", "--vars", "get", "TOKEN"); code == 0 || !strings.Contains(out, "TOKEN is not set") {
@@ -979,7 +979,7 @@ func TestReleaseSteps(t *testing.T) {
 	// A failing local before step stops before the server. Local steps get
 	// the target's env, never its address unless they need it: a set
 	// DEVOPSY_TARGET means a release on a server.
-	if out, code := run([]string{"FAIL_BEFORE=3"}, "@prod", "--release"); code == 0 || !strings.Contains(out, "check target= env= instance= command= site=one") || !strings.Contains(out, "nothing changed on devopsy@server:prod") {
+	if out, code := run([]string{"FAIL_BEFORE=3"}, "@prod", "--release"); code == 0 || !strings.Contains(out, "check target= env= instance= command= site=one") || !strings.Contains(out, "nothing changed on @prod") {
 		t.Fatalf("before failure (%d):\n%s", code, out)
 	}
 	if _, err := os.Stat(server); !os.IsNotExist(err) {
@@ -997,7 +997,7 @@ func TestReleaseSteps(t *testing.T) {
 
 	// prepare generates SECRET; NEEDED is missing: listed with compose's words, nothing live.
 	out, code := run(nil, "@prod", "--release")
-	if code == 0 || !strings.Contains(out, "error: compose needs NEEDED, which is not set\n") || !strings.Contains(out, "| compose says: required variable NEEDED is missing a value: set it per environment\n") || strings.Contains(out, "SECRET ") || !strings.Contains(out, "devopsy @devopsy@server:prod --vars set") || current() != "" || strings.Contains(out, "deploy --fast") {
+	if code == 0 || !strings.Contains(out, "error: compose needs NEEDED, which is not set\n") || !strings.Contains(out, "| compose says: required variable NEEDED is missing a value: set it per environment\n") || strings.Contains(out, "SECRET ") || !strings.Contains(out, "devopsy @prod --vars set") || current() != "" || strings.Contains(out, "deploy --fast") {
 		t.Fatalf("missing variable (%d), current %q:\n%s", code, current(), out)
 	}
 	if !strings.Contains(out, "remote before steps skipped") {
@@ -1310,6 +1310,7 @@ func TestReleaseBuildModeNeedsGit(t *testing.T) {
 	dot := filepath.Join(project, ".devopsy")
 	write(t, filepath.Join(dot, "compose.yaml"), "services:\n  web:\n    image: x\n    labels: [devopsy.role=proxy]\n", 0o644)
 	write(t, filepath.Join(dot, "config.yaml"), "project: app\nenvironments:\n prod:\n  release: deploy\n", 0o644)
+	write(t, filepath.Join(dot, "commands", "deploy"), "#!/bin/sh\n", 0o755)
 	bin := t.TempDir()
 	sshLog := filepath.Join(tmp, "ssh.log")
 	write(t, filepath.Join(bin, "fakessh"), "#!/bin/sh\necho \"$*\" >> "+sshLog+"\n", 0o755)
@@ -1447,7 +1448,7 @@ func TestInstancesEndToEnd(t *testing.T) {
 		t.Fatalf("new instance (%d):\n%s", code, out)
 	}
 	out, code := run(nil, "@b/prod", "--release", "--yes")
-	if code != 0 || !strings.Contains(out, "to devopsy@server:b/prod") || !strings.Contains(out, "deploy shared=yes project=shop instance=b env=prod") {
+	if code != 0 || !strings.Contains(out, "to @b/prod (devopsy@server:shop/b/prod)") || !strings.Contains(out, "deploy shared=yes project=shop instance=b env=prod") {
 		t.Fatalf("release (%d):\n%s", code, out)
 	}
 	data, _ := os.ReadFile(releaseFile(t, filepath.Join(root, "shop", "b", "prod", "current"), remote.TargetEnvFile))
@@ -1479,7 +1480,7 @@ func TestInstancesEndToEnd(t *testing.T) {
 		}
 		return string(out)
 	}
-	if out := stdin("inst\n", "@b/prod", "--vars-instance", "set", "SHARED"); !strings.Contains(out, "warning: SHARED in the instance's .env overrides, on @devopsy@server:b/prod, the value from the project's .env\ndevopsy: | to use that value again:\ndevopsy: | $ devopsy @devopsy@server:b/prod --vars-instance unset SHARED") || strings.Contains(out, "pr-12") {
+	if out := stdin("inst\n", "@b/prod", "--vars-instance", "set", "SHARED"); !strings.Contains(out, "warning: SHARED in the instance's .env overrides, on @devopsy@server:b/prod, the value from the project's .env\ndevopsy: | to use that value again:\ndevopsy: | $ devopsy @b/prod --vars-instance unset SHARED") || strings.Contains(out, "pr-12") {
 		t.Errorf("--vars-instance set over the project's:\n%s", out)
 	}
 	if out := stdin("again\n", "@b/prod", "--vars-project", "set", "SHARED"); !strings.Contains(out, "warning: SHARED in the project's .env has no effect on @devopsy@server:b/prod: the value from the instance's .env overrides it\n") || strings.Contains(warned(out), "devopsy: |") || strings.Contains(warned(out), "pr-12") || !strings.Contains(out, "devopsy: | b/prod and c/pr-12: running containers keep their old values until a reload recreates them\n") {
@@ -2035,7 +2036,7 @@ func TestReleasesRemove(t *testing.T) {
 	if out, code := run(nil, "@prod", "--releases", "remove", "1999", "--yes"); code == 0 || !strings.Contains(out, "devopsy@server:prod has no release 1999: nothing removed") {
 		t.Errorf("an unknown id (%d):\n%s", code, out)
 	}
-	if out, code := run(nil, "@prod", "--releases", "drop", first); code != 2 || !strings.Contains(out, "--releases takes no drop\ndevopsy: | usage: devopsy @devopsy@server:prod --releases [--borders | --no-borders]\n") {
+	if out, code := run(nil, "@prod", "--releases", "drop", first); code != 2 || !strings.Contains(out, "--releases takes no drop\ndevopsy: | usage: devopsy @prod --releases [--borders | --no-borders]\n") {
 		t.Errorf("another word (%d):\n%s", code, out)
 	}
 	if got := releases(); len(got) != 5 {
@@ -2108,8 +2109,8 @@ func TestUsageErrors(t *testing.T) {
 		want    string
 		noUsage bool
 	}{
-		{[]string{"@prod", "--reload", "--yes"}, "devopsy: error: --reload takes no --yes\ndevopsy: | usage: devopsy @devopsy@one:prod --reload\n", false},
-		{[]string{"@prod", "--snapshot", "restore", "20260101000000"}, "devopsy: error: --snapshot takes no restore\ndevopsy: | usage: devopsy @devopsy@one:prod --snapshot\ndevopsy: | --snapshots restore does that, with the snapshot's id\n", false},
+		{[]string{"@prod", "--reload", "--yes"}, "devopsy: error: --reload takes no --yes\ndevopsy: | usage: devopsy @prod --reload\n", false},
+		{[]string{"@prod", "--snapshot", "restore", "20260101000000"}, "devopsy: error: --snapshot takes no restore\ndevopsy: | usage: devopsy @prod --snapshot\ndevopsy: | --snapshots restore does that, with the snapshot's id\n", false},
 		{[]string{srv, "--project-users", "add", "shop", "--yes"}, "devopsy: error: --project-users add takes no --yes\ndevopsy: | usage: devopsy @devopsy@one: --project-users [list | add <project> |", false},
 		{[]string{"--reload", "x"}, "devopsy: error: --reload " + vocab.NoTarget + " takes no x\ndevopsy: | usage: devopsy --reload\n", false},
 		{[]string{"--release", "x"}, "devopsy: error: --release " + vocab.NoTarget + " takes no x\ndevopsy: | usage: devopsy --release\n", false},
@@ -2117,11 +2118,11 @@ func TestUsageErrors(t *testing.T) {
 		{[]string{"@prod", "--release", "deploy"}, "devopsy: error: --release takes no deploy\n", false},
 		{[]string{"@dev", "--rollback", "--from", "@prod"}, "devopsy: error: --rollback takes no --from\n", false},
 		{[]string{"@prod", "--release", "--from"}, "devopsy: error: --release --from needs @<target>\n", false},
-		{[]string{"@prod", "--release-sync", "--accept-image"}, "devopsy: error: --release-sync --accept-image needs <service>[,<service>...]\ndevopsy: | usage: devopsy @devopsy@one:prod --release-sync ", false},
+		{[]string{"@prod", "--release-sync", "--accept-image"}, "devopsy: error: --release-sync --accept-image needs <service>[,<service>...]\ndevopsy: | usage: devopsy @prod --release-sync ", false},
 		{[]string{"@prod", "--releases", "drop", "x"}, "devopsy: error: --releases takes no drop\n", false},
-		{[]string{"@prod", "--releases", "remove"}, "devopsy: error: --releases remove needs <id|failed>...\ndevopsy: | usage: devopsy @devopsy@one:prod --releases remove <id|failed>... [--yes]\n", false},
+		{[]string{"@prod", "--releases", "remove"}, "devopsy: error: --releases remove needs <id|failed>...\ndevopsy: | usage: devopsy @prod --releases remove <id|failed>... [--yes]\n", false},
 		{[]string{"@prod", "--releases", "--borders", "--no-borders"}, "devopsy: error: --releases --borders takes no --no-borders\n", false},
-		{[]string{"@prod", "--snapshots", "export"}, "devopsy: error: --snapshots export needs <id>\ndevopsy: | usage: devopsy @devopsy@one:prod --snapshots export <id> > <file>\n", false},
+		{[]string{"@prod", "--snapshots", "export"}, "devopsy: error: --snapshots export needs <id>\ndevopsy: | usage: devopsy @prod --snapshots export <id> > <file>\n", false},
 		{[]string{"@prod", "--snapshots", "import", "x"}, "devopsy: error: --snapshots import takes no x\n", false},
 		{[]string{"@prod", "--snapshots", "restore"}, "devopsy: error: --snapshots restore needs <id>\n", false},
 		{[]string{"@prod", "--snapshots", "restore", "1", "--accept-image", "app"}, "devopsy: error: --snapshots restore takes no --accept-image\n", false},
@@ -2133,11 +2134,11 @@ func TestUsageErrors(t *testing.T) {
 		{[]string{"@prod", "--vars", "frob"}, "devopsy: error: --vars takes no frob\n", false},
 		{[]string{"@prod", "--vars", "get", "--show", "A"}, "devopsy: error: --vars get takes no --show\n", false},
 		{[]string{"@prod", "--log", "a", "b"}, "devopsy: error: --log takes no b\n", false},
-		{[]string{"@prod", "--destroy", "--force"}, "devopsy: error: --destroy takes no --force\ndevopsy: | usage: devopsy @devopsy@one:prod --destroy [--yes] [--purge]\n", false},
-		{[]string{"@prod", "--sync", "--bogus"}, "devopsy: error: --sync takes no --bogus\ndevopsy: | usage: devopsy @devopsy@one:prod --sync ", false},
+		{[]string{"@prod", "--destroy", "--force"}, "devopsy: error: --destroy takes no --force\ndevopsy: | usage: devopsy @prod --destroy [--yes] [--purge]\n", false},
+		{[]string{"@prod", "--sync", "--bogus"}, "devopsy: error: --sync takes no --bogus\ndevopsy: | usage: devopsy @prod --sync ", false},
 		{[]string{"@dev", "--reset", "--from"}, "devopsy: error: --reset --from needs @<target>\n", false},
 		{[]string{"@dev", "--inherit", "x"}, "devopsy: error: --inherit takes no x\n", false},
-		{[]string{"@prod", "--export"}, "devopsy: error: --export needs <service>\ndevopsy: | usage: devopsy @devopsy@one:prod --export <service>\n", false},
+		{[]string{"@prod", "--export"}, "devopsy: error: --export needs <service>\ndevopsy: | usage: devopsy @prod --export <service>\n", false},
 		{[]string{"@prod", "--export", "a", "b"}, "devopsy: error: --export takes no b\n", false},
 		{[]string{"--export", "-x"}, "devopsy: error: --export takes no -x\ndevopsy: | usage: devopsy --export <service>\n", false},
 		{[]string{"--import"}, "devopsy: error: --import needs <service>\n", false},

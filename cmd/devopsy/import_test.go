@@ -163,7 +163,7 @@ func TestImportMarkOnTarget(t *testing.T) {
 	}
 
 	// Nothing runs on it, said with the import's ways out.
-	fixes := []string{"devopsy @devopsy@one:prod --import db < <file>", "devopsy @devopsy@one:prod --import db --resolved"}
+	fixes := []string{"devopsy @prod --import db < <file>", "devopsy @prod --import db --resolved"}
 	if out, code := s.run(nil, "@prod", "--status"); code != statusWarned || !strings.Contains(out, "the import of db did not complete") || strings.Contains(out, "--sync") {
 		t.Errorf("--status (%d):\n%s", code, out)
 	} else {
@@ -174,7 +174,7 @@ func TestImportMarkOnTarget(t *testing.T) {
 		}
 	}
 	releases, _ := os.ReadDir(filepath.Join(s.base, "releases"))
-	if out, code := s.run(nil, "@prod", "--release"); code == 0 || !strings.Contains(out, "the import of db into @devopsy@one:prod did not complete") || strings.Contains(out, "--sync") || !strings.Contains(out, fixes[1]) {
+	if out, code := s.run(nil, "@prod", "--release"); code == 0 || !strings.Contains(out, "the import of db into @prod did not complete") || strings.Contains(out, "--sync") || !strings.Contains(out, fixes[1]) {
 		t.Errorf("a release (%d):\n%s", code, out)
 	}
 	if after, _ := os.ReadDir(filepath.Join(s.base, "releases")); len(after) != len(releases) {
@@ -428,7 +428,7 @@ func TestImportSessionLostWhileRunning(t *testing.T) {
 	wait := filepath.Join(s.tmp, "hook")
 	cmd, errs := s.start([]string{"FAKE_HOOK_WAIT=" + wait, "FAKE_SSH_LOST_RUNNING=" + wait}, []byte("rows\n"), "@prod", "--import", "db", "--yes")
 	_ = s.wait(cmd, errs, "a session lost during the load")
-	if code := cmd.ProcessState.ExitCode(); code == 0 || !strings.Contains(errs.String(), "the import was under way there") || !strings.Contains(errs.String(), "see how it ends:\ndevopsy: | $ devopsy @devopsy@one:prod --status") {
+	if code := cmd.ProcessState.ExitCode(); code == 0 || !strings.Contains(errs.String(), "the import was under way there") || !strings.Contains(errs.String(), "see how it ends:\ndevopsy: | $ devopsy @prod --status") {
 		t.Errorf("a session lost during the load (%d):\n%s", code, errs)
 	}
 	write(t, wait+".go", "", 0o644)
@@ -544,7 +544,7 @@ func TestImportSession(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	write(t, stop+".go", "", 0o644)
 	_ = s.wait(cmd, errs, "a Ctrl-C before the first write")
-	if code := cmd.ProcessState.ExitCode(); code != 130 || !strings.Contains(errs.String(), "interrupted: nothing imported into @devopsy@one:prod") || fileExists(s.imported) || s.mark() != nil || slices.Contains(s.stopped(), "app") {
+	if code := cmd.ProcessState.ExitCode(); code != 130 || !strings.Contains(errs.String(), "interrupted: nothing imported into @prod") || fileExists(s.imported) || s.mark() != nil || slices.Contains(s.stopped(), "app") {
 		t.Errorf("a Ctrl-C before the first write (%d), stopped %v:\n%s", code, s.stopped(), errs)
 	}
 	os.Remove(stop)
@@ -557,7 +557,7 @@ func TestImportSession(t *testing.T) {
 	_ = cmd.Process.Signal(syscall.SIGINT)
 	time.Sleep(300 * time.Millisecond)
 	write(t, wait+".go", "", 0o644)
-	if err := s.wait(cmd, errs, "a Ctrl-C during the load"); err != nil || !strings.Contains(errs.String(), "interrupted: the import of db goes on on @devopsy@one:prod") || !strings.Contains(errs.String(), "Ctrl-C again ends the session, not the import of db") || readString(s.imported) != "import db into shop-prod\nrows\n" || s.mark() != nil {
+	if err := s.wait(cmd, errs, "a Ctrl-C during the load"); err != nil || !strings.Contains(errs.String(), "interrupted: the import of db goes on on @prod") || !strings.Contains(errs.String(), "Ctrl-C again ends the session, not the import of db") || readString(s.imported) != "import db into shop-prod\nrows\n" || s.mark() != nil {
 		t.Errorf("a Ctrl-C during the load (%v), mark %+v:\n%s", err, s.mark(), errs)
 	}
 	if strings.Contains(errs.String(), remote.ImportMarker) {
@@ -887,7 +887,7 @@ func TestImportCutWhileWaitingForLock(t *testing.T) {
 		}
 	}
 	_ = cmd.Process.Signal(syscall.SIGINT)
-	for start := time.Now(); !strings.Contains(errs.String(), "interrupted: nothing imported into @devopsy@one:prod"); time.Sleep(50 * time.Millisecond) {
+	for start := time.Now(); !strings.Contains(errs.String(), "interrupted: nothing imported into @prod"); time.Sleep(50 * time.Millisecond) {
 		if time.Since(start) > 10*time.Second {
 			t.Fatalf("the interrupt was not taken:\n%s", errs)
 		}
@@ -955,7 +955,7 @@ func TestSyncOverImportMark(t *testing.T) {
 		t.Fatalf("a failing import into dev (%d):\n%s", code, out)
 	}
 	// On a child, a sync is a way out too.
-	if out, _ := s.run(nil, "@dev", "--status"); !strings.Contains(out, "devopsy @devopsy@one:dev --sync") {
+	if out, _ := s.run(nil, "@dev", "--status"); !strings.Contains(out, "devopsy @dev --sync") {
 		t.Errorf("--status of an import-marked child:\n%s", out)
 	}
 	s.logs()
@@ -1259,7 +1259,7 @@ func TestSyncReset(t *testing.T) {
 	if out, code := s.run(nil, "@prod", "--reset", "--yes"); code == 0 || !strings.Contains(out, "is not a child") {
 		t.Errorf("a reset of an environment without a parent (%d):\n%s", code, out)
 	}
-	if out, code := s.run(nil, "@dev", "--reset"); code == 0 || !strings.Contains(out, "nothing reset") || !strings.Contains(out, "throws away all of @devopsy@one:dev's data") || !strings.Contains(out, "data no copy carries included") || !kept() {
+	if out, code := s.run(nil, "@dev", "--reset"); code == 0 || !strings.Contains(out, "nothing reset") || !strings.Contains(out, "throws away all of @dev's data") || !strings.Contains(out, "data no copy carries included") || !kept() {
 		t.Errorf("a reset without --yes away from a terminal (%d):\n%s", code, out)
 	}
 	// The child's db a stream the parent copies raw: refused by the push

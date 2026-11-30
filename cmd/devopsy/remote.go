@@ -389,7 +389,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 		if from != "" {
 			flag = "--from"
 		}
-		return fail(fmt.Sprintf("%s: @%s is not a child: environment %s has no parent: in %s", flag, t.Address, t.Name, cmp.Or(t.File, "the project's config")))
+		return fail(fmt.Sprintf("%s: @%s is not a child: environment %s has no parent: in %s", flag, targetRef(t), t.Name, cmp.Or(t.File, "the project's config")))
 	}
 	steps := t.Release
 	if rollback {
@@ -468,9 +468,9 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 
 	if rollback {
 		if code := local("before", remote.Commands(steps.Before, false), ""); code != 0 {
-			return fail(fmt.Sprintf("a before step failed (%d): nothing changed on %s", code, t.Name))
+			return fail(fmt.Sprintf("a before step failed (%d): nothing changed on @%s", code, t.Name))
 		}
-		total := log.Start(fmt.Sprintf("rolling back %s (%s:%s)", t.Address, t.Host, t.Path))
+		total := log.Start(fmt.Sprintf("rolling back @%s (%s:%s)", targetRef(t), t.Host, t.Path))
 		if code := session(imagesAccept(accept) + remote.ActivateScript(t, "", true, projectName, phases, nil)); code != 0 {
 			return save("", code)
 		}
@@ -478,7 +478,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 			log.Error(fmt.Sprintf("an after step failed (%d): the rollback stays", code))
 			return save("", 1)
 		}
-		total.Stop("rolled back " + t.Address)
+		total.Stop("rolled back @" + targetRef(t))
 		return save("", 0)
 	}
 
@@ -587,19 +587,19 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 		first := !current
 		syncs := !noSync && (syncFlag || first)
 		if cur.Importing {
-			return failErr(&report.Failure{Msg: "an import into @" + t.Address + " is running: release once it is done: nothing changed", Remedies: []report.Remedy{remote.SeeHint(targetRef(t), "it", "--status")}})
+			return failErr(&report.Failure{Msg: "an import into @" + targetRef(t) + " is running: release once it is done: nothing changed", Remedies: []report.Remedy{remote.SeeHint(targetRef(t), "it", "--status")}})
 		}
 		// A partial copy from a sync is never run on: only a sync
 		// completes it (the activation checks again); a sync is one
 		// of the ways out of an import's too.
 		if cur.Mark != nil && !syncs {
 			fixes := []report.Remedy{report.Fix("release and sync:", "devopsy @"+remote.HintAddress(t)+" --release-sync"), report.Fix("sync alone:", "devopsy @"+remote.HintAddress(t)+" --sync"), remote.ResetFix(remote.HintAddress(t))}
-			msg := fmt.Sprintf("@%s's data is from a sync that did not complete, and nothing runs on it until one does: nothing changed", t.Address)
+			msg := fmt.Sprintf("@%s's data is from a sync that did not complete, and nothing runs on it until one does: nothing changed", targetRef(t))
 			if cur.Mark.IsImport() {
-				msg = fmt.Sprintf("the import of %s into @%s did not complete, and nothing runs on its data until one does: nothing changed", cur.Mark.From, t.Address)
+				msg = fmt.Sprintf("the import of %s into @%s did not complete, and nothing runs on its data until one does: nothing changed", cur.Mark.From, targetRef(t))
 				fixes = remote.ImportFixes(remote.HintAddress(t), cur.Mark.From, true)
 			} else if cur.Mark.IsRestore() {
-				msg = fmt.Sprintf("the restore of snapshot %s into @%s did not complete, and nothing runs on its data until one does: nothing changed", cur.Mark.From, t.Address)
+				msg = fmt.Sprintf("the restore of snapshot %s into @%s did not complete, and nothing runs on its data until one does: nothing changed", cur.Mark.From, targetRef(t))
 				fixes = remote.RestoreFixes(remote.HintAddress(t), cur.Mark.From, t.Parent != "")
 			} else if !current {
 				fixes = []report.Remedy{report.Fix("release it: a first release syncs", "devopsy @"+remote.HintAddress(t)+" --release")}
@@ -618,7 +618,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 		}
 		if !noSync {
 			if from != "" && !syncFlag && !first {
-				return failErr(&report.Failure{Msg: fmt.Sprintf("--from: @%s has a release already, and --release only syncs a child's first one", t.Address), Remedies: []report.Remedy{report.Fix("sync on any release:", fmt.Sprintf("devopsy @%s --release-sync --from @%s", remote.HintAddress(t), from))}})
+				return failErr(&report.Failure{Msg: fmt.Sprintf("--from: @%s has a release already, and --release only syncs a child's first one", targetRef(t)), Remedies: []report.Remedy{report.Fix("sync on any release:", fmt.Sprintf("devopsy @%s --release-sync --from @%s", remote.HintAddress(t), from))}})
 			}
 			if syncFlag || first {
 				p := t.ParentTarget
@@ -648,7 +648,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 		commit = v
 	}
 	if code := local("before", remote.Commands(steps.Before, false), commit); code != 0 {
-		return fail(fmt.Sprintf("a before step failed (%d): nothing changed on %s", code, t.Address))
+		return fail(fmt.Sprintf("a before step failed (%d): nothing changed on @%s", code, targetRef(t)))
 	}
 	// What a sync inherits, after the local before steps and before
 	// the upload: a first release's into shared/inherit.env, so the
@@ -674,8 +674,8 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	if err != nil {
 		return stop(err)
 	}
-	total := log.Start(fmt.Sprintf("releasing to %s (%s:%s): %d files, %s, %s",
-		t.Address, t.Host, t.Path, len(files), humanBytes(size), src))
+	total := log.Start(fmt.Sprintf("releasing to @%s (%s:%s): %d files, %s, %s",
+		targetRef(t), t.Host, t.Path, len(files), humanBytes(size), src))
 	if t.Mode == remote.ModeImage && record.Dirty && remote.DirtyOutsideDevopsy(projectRoot) {
 		log.Warn(fmt.Sprintf("uncommitted changes outside .devopsy/ are not released in image mode: images come from the registry (DEVOPSY_RELEASE_COMMIT=%s)",
 			record.Commit[:min(10, len(record.Commit))]))
@@ -730,7 +730,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	}
 	progress.clear()
 	if upInterrupted {
-		log.Error("interrupted during the upload: nothing changed on @" + t.Address)
+		log.Error("interrupted during the upload: nothing changed on @" + targetRef(t))
 		return 130
 	}
 	if err == nil && code == 0 && !remote.ReleaseIDFormat.MatchString(id) {
@@ -753,7 +753,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 			return save(id, code)
 		}
 	} else {
-		log.Info(fmt.Sprintf("syncing @%s's data into it before its run step (--release-no-sync skips it)", job.parent.Address))
+		log.Info(fmt.Sprintf("syncing @%s's data into it before its run step (--release-no-sync skips it)", targetRef(job.parent)))
 		flag := "--release-sync"
 		if job.first {
 			flag = "--release"
@@ -1186,7 +1186,7 @@ func (s utterance) say(log *report.Logger, lv report.Level) {
 // empty), and what shows how it ends; a second Ctrl-C ends the session,
 // never what goes on.
 func goesOnSays(t *remote.Target, what, past string, shows report.Remedy) utterance {
-	s := "interrupted: the " + what + " goes on on @" + t.Address
+	s := "interrupted: the " + what + " goes on on @" + targetRef(t)
 	if past != "" {
 		s += ", " + past
 	}
@@ -1203,7 +1203,7 @@ func releaseWords(t *remote.Target, kind string) liveWords {
 	logs := remote.SeeHint(targetRef(t), "how it ends", "--log")
 	return liveWords{
 		goesOn:     goesOnSays(t, kind, "at or past its switch", logs),
-		cancelling: says("interrupted: cancelling the " + kind + " on @" + t.Address),
+		cancelling: says("interrupted: cancelling the " + kind + " on @" + targetRef(t)),
 		slow:       utterance{msg: "the server is cancelling it, first waiting for the release lock if another release holds it", details: []string{leavesNow}},
 		// Killed there, it never ends: --status names it (cut).
 		lostAfter:  says(lostSays(t, "at or after the switch", "the "+kind+" was at or past its switch there"), logs, remote.SeeHint(targetRef(t), "whether it was cut off", "--status")),

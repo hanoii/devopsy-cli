@@ -40,7 +40,7 @@ func readParent(ctx context.Context, p *remote.Target, trace bool) (parentVars, 
 		return parentVars{}, err
 	}
 	if code != 0 {
-		return parentVars{}, fmt.Errorf("could not read the variables of @%s (%d)", p.Address, code)
+		return parentVars{}, fmt.Errorf("could not read the variables of @%s (%d)", targetRef(p), code)
 	}
 	v := parentVars{raw: map[string]string{}}
 	section := ""
@@ -51,7 +51,7 @@ func readParent(ctx context.Context, p *remote.Target, trace bool) (parentVars, 
 		case "trace":
 			levels, err := traceLevels(content.String())
 			if err != nil {
-				return fmt.Errorf("the variables of @%s: %w", p.Address, err)
+				return fmt.Errorf("the variables of @%s: %w", targetRef(p), err)
 			}
 			v.levels = levels
 		default:
@@ -199,7 +199,7 @@ func writeParentEnv(ctx context.Context, c, src *remote.Target, ref string, read
 		return err
 	}
 	if code != 0 {
-		return fmt.Errorf("could not write @%s's shared/%s (%d)", c.Address, remote.ParentEnvFile, code)
+		return fmt.Errorf("could not write @%s's shared/%s (%d)", targetRef(c), remote.ParentEnvFile, code)
 	}
 	_, before := remote.ParseParentVarsWritten(res.String())
 	saidCopied(c, src, keys, before, log)
@@ -220,7 +220,7 @@ func copyContent(ref string, read parentVars, from bool) (string, []string, erro
 // (config.yaml's secrets:) new in it, by name (before: the copy's keys
 // until then).
 func saidCopied(c, src *remote.Target, keys, before []string, log *report.Logger) {
-	log.Info(fmt.Sprintf("copied %d variables of @%s's instance and project .env into @%s's shared/%s", len(keys), src.Address, c.Address, remote.ParentEnvFile))
+	log.Info(fmt.Sprintf("copied %d variables of @%s's instance and project .env into @%s's shared/%s", len(keys), targetRef(src), targetRef(c), remote.ParentEnvFile))
 	var names []string
 	if c.Project != nil {
 		names = c.Project.Secrets
@@ -233,7 +233,7 @@ func saidCopied(c, src *remote.Target, keys, before []string, log *report.Logger
 		}
 	}
 	if len(fresh) > 0 {
-		log.Warn(fmt.Sprintf("@%s's shared/%s now holds %s (in secrets:), copied from @%s's server", c.Address, remote.ParentEnvFile, report.JoinAnd(fresh), src.Address),
+		log.Warn(fmt.Sprintf("@%s's shared/%s now holds %s (in secrets:), copied from @%s's server", targetRef(c), remote.ParentEnvFile, report.JoinAnd(fresh), targetRef(src)),
 			"a value that must stay on that server belongs in its environment's shared/.env (--vars set), which only inherit: copies, key by key")
 	}
 }
@@ -256,7 +256,7 @@ func refreshParentEnv(ctx context.Context, c *remote.Target, projectDir string, 
 		var out bytes.Buffer
 		code, err := remote.SSHContext(ctx, c, nil, remote.ParentEnvReadScript(c), bytes.NewReader(nil), &out, false, nil)
 		if err != nil || code != 0 {
-			log.Warn(fmt.Sprintf("could not read @%s's shared/%s: its copy of its parent's variables stays as it was", c.Address, remote.ParentEnvFile))
+			log.Warn(fmt.Sprintf("could not read @%s's shared/%s: its copy of its parent's variables stays as it was", targetRef(c), remote.ParentEnvFile))
 			return
 		}
 		line = strings.TrimSpace(out.String())
@@ -269,9 +269,11 @@ func refreshParentEnv(ctx context.Context, c *remote.Target, projectDir string, 
 	ref, from := remote.ParseParentEnvRef(line)
 	if from {
 		if src, err = remote.LoadTarget(projectDir, ref, projectEnv); err != nil {
-			log.Warn(fmt.Sprintf("@%s's shared/%s names %s, which does not resolve (%v): the copy stays as it was", c.Address, remote.ParentEnvFile, ref, err))
+			log.Warn(fmt.Sprintf("@%s's shared/%s names %s, which does not resolve (%v): the copy stays as it was", targetRef(c), remote.ParentEnvFile, ref, err))
 			return
 		}
+		// Recorded, not typed here: named as it resolves now.
+		src.Typed = ""
 	}
 	if src == nil {
 		return
@@ -283,13 +285,13 @@ func refreshParentEnv(ctx context.Context, c *remote.Target, projectDir string, 
 	if sameHost(c.Host, src.Host) {
 		code, err := remote.SSHContext(ctx, c, nil, remote.ParentEnvCopyScript(c, src.Path, remote.ParentEnvHeader(ref, from), from), bytes.NewReader(nil), io.Discard, false, nil)
 		if err != nil || code != 0 {
-			log.Warn(fmt.Sprintf("could not copy @%s's shared/%s into @%s's (%v, %d): the copy stays as it was", src.Address, remote.ParentEnvFile, c.Address, err, code))
+			log.Warn(fmt.Sprintf("could not copy @%s's shared/%s into @%s's (%v, %d): the copy stays as it was", targetRef(src), remote.ParentEnvFile, targetRef(c), err, code))
 		}
 		return
 	}
 	read, err := readParent(ctx, src, false)
 	if err != nil {
-		log.Warn(fmt.Sprintf("could not read @%s's variables (%v): @%s's copy of them stays as it was", src.Address, err, c.Address))
+		log.Warn(fmt.Sprintf("could not read @%s's variables (%v): @%s's copy of them stays as it was", targetRef(src), err, targetRef(c)))
 		return
 	}
 	if err := writeParentEnv(ctx, c, src, ref, read, from, "", log); err != nil {

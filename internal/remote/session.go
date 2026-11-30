@@ -223,9 +223,9 @@ func CommandOf(args []string) string {
 	return strings.Join(words, " ")
 }
 
-// TypedAddress names t as the operator would type it, for a hint: the alias as typed, a
-// server named alone as <host>:, else the resolved address (an instance, a server from
-// variables), so the hint works when copied.
+// TypedAddress names t as the operator typed it, for a hint: the alias, a server named alone
+// as <host>:, else the address typed (Typed: @prod with its server from DEVOPSY_SERVER stays
+// @prod, which works where it was typed), else the resolved one.
 func TypedAddress(t *Target) string {
 	switch {
 	case t.Alias != "":
@@ -233,7 +233,7 @@ func TypedAddress(t *Target) string {
 	case t.Name == "":
 		return ServerRef(t)
 	}
-	return cmp.Or(t.Address, t.Name)
+	return cmp.Or(t.Typed, t.Address, t.Name)
 }
 
 // sessionExports is the head of a session's script on t: Command, t's address as typed for

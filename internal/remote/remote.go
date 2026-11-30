@@ -717,14 +717,18 @@ func upgradeRef(t *Target) string {
 
 // HintAddress is the address a hint to release, roll back, sync or
 // restore names, in a script or on the operator's machine: the alias as
-// typed when it has source: (it releases only from its checkout; one
-// without cannot release at all), else the resolved one (an instance, a
-// server from variables), so the hint works when copied.
+// typed when it has source: (it releases only from its checkout), the
+// resolved one for an alias without (it cannot release at all), else the
+// address as typed (TypedAddress), which works in the checkout it was
+// typed in.
 func HintAddress(t *Target) string {
-	if t.Alias != "" && t.Source != "" {
+	switch {
+	case t.Alias != "" && t.Source != "":
 		return t.Alias
+	case t.Alias != "":
+		return cmp.Or(t.Address, t.Name, t.Host)
 	}
-	return cmp.Or(t.Address, t.Name, t.Host)
+	return cmp.Or(t.Typed, t.Address, t.Name, t.Host)
 }
 
 // prelude adds, for release scripts, the checks, the release lock and
@@ -790,7 +794,7 @@ func UploadScript(t *Target, syncs bool) string {
 	guard := ""
 	if !syncs {
 		guard = `if [ -e "$base/` + SyncStartedFile + `" ] || [ -e "$base/` + SyncTakenFile + `" ]; then
-  devopsy --say error "@` + t.Address + `'s data is from a sync that did not complete, and nothing runs on it until one does: nothing released" ` + syncFixes(t) + `
+  devopsy --say error "@` + TypedAddress(t) + `'s data is from a sync that did not complete, and nothing runs on it until one does: nothing released" ` + syncFixes(t) + `
   exit 1
 fi
 ` + markRefusal(t, "nothing released", syncFixes(t, releaseSyncFix(t)), "exit 1")

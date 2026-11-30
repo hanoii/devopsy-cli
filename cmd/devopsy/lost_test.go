@@ -75,7 +75,7 @@ func TestLostSessionSays(t *testing.T) {
 		if code != 255 {
 			t.Fatalf("%v: the fake lost no session (%d):\n%s", c.args, code, errs)
 		}
-		if !strings.Contains(errs, "devopsy: error: the connection to @devopsy@one:") || !strings.Contains(errs, ", or its devopsy on the server was killed: ") || strings.Contains(errs, "notices") {
+		if !strings.Contains(errs, "devopsy: error: the connection to @") || !strings.Contains(errs, ", or its devopsy on the server was killed: ") || strings.Contains(errs, "notices") {
 			t.Errorf("%v: a session lost on the way (%d) does not say both a lost connection and a kill:\n%s", c.args, code, errs)
 		}
 	}
@@ -165,8 +165,8 @@ func TestLostResolvedSays(t *testing.T) {
 	}
 	// Its fix first, then the hint that shows whether the fix is still needed, worded to read
 	// after it.
-	if !strings.Contains(errs, "devopsy: error:") || !strings.Contains(errs, "devopsy: | to fix it:\ndevopsy: | $ devopsy @devopsy@one:prod --import db --resolved\n"+
-		"devopsy: | this shows whether its mark is still there:\ndevopsy: | $ devopsy @devopsy@one:prod --status\n") {
+	if !strings.Contains(errs, "devopsy: error:") || !strings.Contains(errs, "devopsy: | to fix it:\ndevopsy: | $ devopsy @prod --import db --resolved\n"+
+		"devopsy: | this shows whether its mark is still there:\ndevopsy: | $ devopsy @prod --status\n") {
 		t.Errorf("a --resolved whose session was lost (%d) said nothing of devopsy's:\n%s", code, errs)
 	}
 	// Its devopsy killed as it starts the record: the mark stays, said.
@@ -174,7 +174,7 @@ func TestLostResolvedSays(t *testing.T) {
 	if code == 0 || !s.mark().IsImport() {
 		t.Fatalf("the fake killed no --resolved (%d):\n%s", code, errs)
 	}
-	if !strings.Contains(errs, "was killed") || !strings.Contains(errs, "$ "+"devopsy @devopsy@one:prod --import db --resolved") {
+	if !strings.Contains(errs, "was killed") || !strings.Contains(errs, "$ "+"devopsy @prod --import db --resolved") {
 		t.Errorf("a --resolved whose devopsy was killed (%d) says neither so nor how to finish it:\n%s", code, errs)
 	}
 	if _, errs, code = s.runIO(nil, nil, "@prod", "--import", "db", "--resolved", "--yes"); code != 0 || s.mark() != nil {
@@ -200,7 +200,7 @@ func TestDestroyDataKilledSays(t *testing.T) {
 	if code == 0 || !strings.Contains(docker, " down --volumes") {
 		t.Fatalf("the fake killed no destroy after its down (%d):\n%s\n%s", code, errs, docker)
 	}
-	if !strings.Contains(errs, "halfway") || !strings.Contains(errs, report.Bar+"$ "+"devopsy @devopsy@one:prod --destroy") {
+	if !strings.Contains(errs, "halfway") || !strings.Contains(errs, report.Bar+"$ "+"devopsy @prod --destroy") {
 		t.Errorf("a destroy whose data step was killed past its down says neither that it stopped halfway nor how to finish it (%d):\n%s", code, errs)
 	}
 }
@@ -239,7 +239,7 @@ func TestActivationCutPastSwitch(t *testing.T) {
 	if s.current("solo") != "releases/"+ids[1] || !strings.HasPrefix(readString(mark), ids[1]+"\trollback\t"+ids[2]+"\t") {
 		t.Fatalf("a rollback killed past its switch: current %q, mark %q:\n%s", s.current("solo"), readString(mark), out)
 	}
-	if out, _ := s.run(nil, "@solo", "--status"); !strings.Contains(out, "the rollback to "+ids[1]+" was cut off past its switch: its run step may not have run\n            | to fix it:\n            | finish it:\n            | $ devopsy @devopsy@one:solo --rollback\n") {
+	if out, _ := s.run(nil, "@solo", "--status"); !strings.Contains(out, "the rollback to "+ids[1]+" was cut off past its switch: its run step may not have run\n            | to fix it:\n            | finish it:\n            | $ devopsy @solo --rollback\n") {
 		t.Errorf("--status after a cut rollback:\n%s", out)
 	}
 	if out, _ := s.run(nil, "@solo", "--releases"); !strings.Contains(out, ids[1]) || !strings.Contains(out, "  CUT") {
@@ -259,7 +259,7 @@ func TestActivationCutPastSwitch(t *testing.T) {
 	if cut == ids[1] || !strings.HasPrefix(readString(mark), cut+"\trelease\t"+ids[1]+"\t") {
 		t.Fatalf("a release killed past its switch: current %q, mark %q:\n%s", cut, readString(mark), out)
 	}
-	if out, _ := s.run(nil, "@solo", "--status"); !strings.Contains(out, "the release of "+cut+" was cut off past its switch: its run step may not have run\n            | to fix it:\n            | release it again:\n            | $ devopsy @devopsy@one:solo --release\n") {
+	if out, _ := s.run(nil, "@solo", "--status"); !strings.Contains(out, "the release of "+cut+" was cut off past its switch: its run step may not have run\n            | to fix it:\n            | release it again:\n            | $ devopsy @solo --release\n") {
 		t.Errorf("--status after a cut release:\n%s", out)
 	}
 	if out, code := s.run(nil, "@solo", "--release", "--yes"); code != 0 || fileExists(mark) {
@@ -288,7 +288,7 @@ func TestActivationCutPastSwitch(t *testing.T) {
 		t.Errorf("--status names the failed rollback to %s as cut off, finished by --rollback, while current is %s, whose restart was cut:\n%s", failed, cur, out)
 	}
 	// It names the restart that was cut instead, on current.
-	if out, _ := s.run(nil, "@solo", "--status"); !strings.Contains(out, "the restart of "+cur+" after "+failed+" failed was cut off: its run step may not have run\n            | to fix it:\n            | release it again:\n            | $ devopsy @devopsy@one:solo --release\n") {
+	if out, _ := s.run(nil, "@solo", "--status"); !strings.Contains(out, "the restart of "+cur+" after "+failed+" failed was cut off: its run step may not have run\n            | to fix it:\n            | release it again:\n            | $ devopsy @solo --release\n") {
 		t.Errorf("--status does not name the restart of %s that was cut:\n%s", cur, out)
 	}
 	if out, _ := s.run(nil, "@solo", "--releases"); !strings.Contains(out, "  CUT") {

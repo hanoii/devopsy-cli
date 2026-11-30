@@ -385,10 +385,10 @@ func TestRestoreMark(t *testing.T) {
 	write(t, filepath.Join(base, remote.SyncIncompleteFile), "2026-10-25 00:00:00\t"+m[1]+"\trestore\tit failed or was cut after its first write: its data may be partial\n", 0o644)
 	s.logs()
 	for args, want := range map[string]string{
-		"--release":                             "the restore of snapshot " + m[1] + " into @devopsy@one:prod did not complete",
-		"--import db --yes":                     "the restore of snapshot " + m[1] + " into @devopsy@one:prod did not complete, and only a restore completes it: nothing imported",
+		"--release":                             "the restore of snapshot " + m[1] + " into @prod did not complete",
+		"--import db --yes":                     "the restore of snapshot " + m[1] + " into @prod did not complete, and only a restore completes it: nothing imported",
 		"--import db --resolved --yes":          "--resolved is for imports",
-		"--snapshot":                            "the restore of snapshot " + m[1] + " into @devopsy@one:prod did not complete",
+		"--snapshot":                            "the restore of snapshot " + m[1] + " into @prod did not complete",
 		"--snapshots remove " + m[1] + " --yes": "the restore of snapshot " + m[1] + " did not complete: it stays",
 	} {
 		o, c := s.run(nil, append([]string{"@prod"}, strings.Fields(args)...)...)
@@ -1036,7 +1036,7 @@ func TestSnapshotRefusalOnSyncMarkSaysFix(t *testing.T) {
 	if code == 0 || !strings.Contains(out, "did not complete") {
 		t.Fatalf("a take on a marked child went through (%d):\n%s", code, out)
 	}
-	if !strings.Contains(out, "$ devopsy @devopsy@one:dev --sync") || !strings.Contains(out, "--reset") {
+	if !strings.Contains(out, "$ devopsy @dev --sync") || !strings.Contains(out, "--reset") {
 		t.Errorf("a take refused on a child's partial sync names no way out (--sync, --reset):\n%s", out)
 	}
 }
@@ -1585,7 +1585,7 @@ func TestSnapshotRestoreInterruptDuringCheck(t *testing.T) {
 	_ = cmd.Process.Signal(syscall.SIGTERM)
 	_ = cmd.Wait()
 	out = readString(outFile.Name())
-	if cmd.ProcessState.ExitCode() != 130 || s.current("prod") != before || !strings.Contains(out, "interrupted: cancelling the restore on @devopsy@one:prod") || strings.Contains(out, "the release") {
+	if cmd.ProcessState.ExitCode() != 130 || s.current("prod") != before || !strings.Contains(out, "interrupted: cancelling the restore on @prod") || strings.Contains(out, "the release") {
 		t.Errorf("a restore cancelled during its tar check (%d), current %q, was %q:\n%s", cmd.ProcessState.ExitCode(), s.current("prod"), before, out)
 	}
 
@@ -4067,7 +4067,7 @@ func TestRestoreQuestionOffersSnapshotAsAHint(t *testing.T) {
 	if code == 0 || !strings.Contains(out, "nothing restored: no terminal to confirm it on") {
 		t.Fatalf("restore without a terminal (%d):\n%s", code, out)
 	}
-	if strings.Contains(out, "--snapshot first keeps it") || !strings.Contains(out, "devopsy: | $ devopsy @devopsy@one:prod --snapshot\n") {
+	if strings.Contains(out, "--snapshot first keeps it") || !strings.Contains(out, "devopsy: | $ devopsy @prod --snapshot\n") {
 		t.Errorf("the question names --snapshot in its words, not as a hint:\n%s", out)
 	}
 }

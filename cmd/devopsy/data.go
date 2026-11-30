@@ -2131,7 +2131,7 @@ wait:
 			if first && started {
 				goesOnSays(t, "import of "+name, "", remote.SeeHint(targetRef(t), "how it ends", "--status")).say(report.Default(), report.WarnLevel)
 			} else if first {
-				report.Error("interrupted: nothing imported into @" + t.Address + ", and what was stopped there comes back")
+				report.Error("interrupted: nothing imported into @" + targetRef(t) + ", and what was stopped there comes back")
 				closeIn()
 				// What the pipe holds already never goes either: a script
 				// still waiting for the lock then reads an empty stdin.
@@ -2212,9 +2212,9 @@ func runRemoteResolved(t *remote.Target, projectName, name string, yes bool) int
 		return fail("no import of " + name + " to resolve on @" + t.Address + ": its data has no mark")
 	case mark.IsRestore():
 		fixes := remote.RestoreFixes(remote.HintAddress(t), mark.From, t.Parent != "")
-		return failErr(&report.Failure{Msg: "the restore of snapshot " + mark.From + " into @" + t.Address + " did not complete: --resolved is for imports: nothing resolved", Remedies: fixes})
+		return failErr(&report.Failure{Msg: "the restore of snapshot " + mark.From + " into @" + targetRef(t) + " did not complete: --resolved is for imports: nothing resolved", Remedies: fixes})
 	case !mark.IsImport() || settle:
-		return failErr(&report.Failure{Msg: "@" + t.Address + "'s data is from a sync that did not complete, and only a sync completes it: nothing resolved", Remedies: []report.Remedy{report.Fix("sync it:", "devopsy @"+remote.HintAddress(t)+" --sync"), remote.ResetFix(remote.HintAddress(t))}})
+		return failErr(&report.Failure{Msg: "@" + targetRef(t) + "'s data is from a sync that did not complete, and only a sync completes it: nothing resolved", Remedies: []report.Remedy{report.Fix("sync it:", "devopsy @"+remote.HintAddress(t)+" --sync"), remote.ResetFix(remote.HintAddress(t))}})
 	case mark.From != name:
 		return failErr(&report.Failure{Msg: "the import that did not complete on @" + t.Address + " is " + mark.From + "'s, not " + name + "'s: nothing resolved", Remedies: []report.Remedy{report.Fix("resolve that one:", "devopsy @"+targetRef(t)+" "+cli.ImportFlag+" "+mark.From+" --resolved")}})
 	}

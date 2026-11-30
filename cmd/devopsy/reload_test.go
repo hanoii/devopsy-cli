@@ -38,7 +38,7 @@ func TestReload(t *testing.T) {
 	if got := readString(filepath.Join(rel, remote.TargetEnvFile)); got != targetEnv || fileExists(filepath.Join(rel, remote.TargetReloadFile)) {
 		t.Errorf("devopsy-target.env after a reload with nothing to import:\n%s", got)
 	}
-	if log, _ := s.run(nil, "@prod", "--log"); !strings.Contains(log, "reloading devopsy@one:prod") || !strings.Contains(log, "running 'devopsy -- up -d --wait --no-build --pull never' (reload)") {
+	if log, _ := s.run(nil, "@prod", "--log"); !strings.Contains(log, "reloading @prod") || !strings.Contains(log, "running 'devopsy -- up -d --wait --no-build --pull never' (reload)") {
 		t.Errorf("--log:\n%s", log)
 	}
 	s.labels("")
@@ -68,11 +68,11 @@ func TestReload(t *testing.T) {
 		}
 	}
 	s.labels("FAKE_DB_IMAGE=mariadb:12")
-	refused("another image", "db's image is mariadb:12 now, the release fetched shop-prod-db", "$ devopsy @devopsy@one:prod --release")
+	refused("another image", "db's image is mariadb:12 now, the release fetched shop-prod-db", "$ devopsy @prod --release")
 	s.labels("")
 
 	write(t, filepath.Join(base, remote.SyncIncompleteFile), remote.IncompleteLine("2026-10-27 10:00:00", "db", remote.IncompleteImport, "cut"), 0o644)
-	refused("a marked environment", "the import of db into @devopsy@one:prod did not complete")
+	refused("a marked environment", "the import of db into @prod did not complete")
 	os.Remove(filepath.Join(base, remote.SyncIncompleteFile))
 
 	write(t, filepath.Join(base, s.current("prod"), remote.CodeDir, ".devopsy", "compose.yaml"), "services:\n  app:\n    image: x\n    environment: [\"KEY=${REQUIRED:?}\"]\n  db:\n    image: y\n", 0o644)
@@ -222,16 +222,16 @@ func TestVarsApply(t *testing.T) {
 		}
 		return out
 	}
-	if out := vars([]string{"SITE_NAME=shop"}, "@prod", "--vars", "set", "SITE_NAME"); !strings.Contains(out, "devopsy: SITE_NAME saved on @devopsy@one:prod\n") || !strings.Contains(out, "to apply it now:\ndevopsy: | $ devopsy @devopsy@one:prod --reload") || strings.Contains(out, s.root) {
+	if out := vars([]string{"SITE_NAME=shop"}, "@prod", "--vars", "set", "SITE_NAME"); !strings.Contains(out, "devopsy: SITE_NAME saved on @prod\n") || !strings.Contains(out, "to apply it now:\ndevopsy: | $ devopsy @prod --reload") || strings.Contains(out, s.root) {
 		t.Errorf("a plain value:\n%s", out)
 	}
 	// A value it already had: nothing changed, so nothing applies it (the head has no
 	// detail nor hint of its own).
-	head := "devopsy: SITE_NAME already had that value on @devopsy@one:prod, so nothing changed\n"
+	head := "devopsy: SITE_NAME already had that value on @prod, so nothing changed\n"
 	if out := vars([]string{"SITE_NAME=shop"}, "@prod", "--vars", "set", "SITE_NAME"); !strings.HasPrefix(out, head) || strings.HasPrefix(out[len(head):], "devopsy: | ") {
 		t.Errorf("a value it already had:\n%s", out)
 	}
-	if out := vars([]string{"FAKE_DB_IMAGE=mariadb:12"}, "@prod", "--vars", "set", "FAKE_DB_IMAGE"); !strings.Contains(out, "db's image is mariadb:12 now") || !strings.Contains(out, "$ devopsy @devopsy@one:prod --release") || strings.Contains(out, "--reload") {
+	if out := vars([]string{"FAKE_DB_IMAGE=mariadb:12"}, "@prod", "--vars", "set", "FAKE_DB_IMAGE"); !strings.Contains(out, "db's image is mariadb:12 now") || !strings.Contains(out, "$ devopsy @prod --release") || strings.Contains(out, "--reload") {
 		t.Errorf("an image's name:\n%s", out)
 	}
 	vars(nil, "@prod", "--vars", "unset", "FAKE_DB_IMAGE")
@@ -239,21 +239,21 @@ func TestVarsApply(t *testing.T) {
 	write(t, filepath.Join(code, "compose.yaml"), "services:\n  app:\n    image: x\n    environment: [\"KEY=${REQUIRED:?}\", \"AUTH=${AU:?set A, or run secrets}\"]\n  db:\n    image: y\n", 0o644)
 	write(t, filepath.Join(code, "capabilities", "env", "compute"), "#!/bin/sh\nif [ -n \"${A:-}\" ]; then echo \"AU=u-$A\"; else echo '# needs: AU A'; fi\n", 0o755)
 	vars([]string{"REQUIRED=1", "A=1"}, "@prod", "--vars", "set", "REQUIRED", "A")
-	if out := vars(nil, "@prod", "--vars", "unset", "REQUIRED"); !strings.Contains(out, "warning: REQUIRED removed from @devopsy@one:prod, so its next reload or release will fail\ndevopsy: | compose needs REQUIRED\n") || !strings.Contains(out, "set REQUIRED again:\ndevopsy: | $ devopsy @devopsy@one:prod --vars set REQUIRED\n") {
+	if out := vars(nil, "@prod", "--vars", "unset", "REQUIRED"); !strings.Contains(out, "warning: REQUIRED removed from @prod, so its next reload or release will fail\ndevopsy: | compose needs REQUIRED\n") || !strings.Contains(out, "set REQUIRED again:\ndevopsy: | $ devopsy @prod --vars set REQUIRED\n") {
 		t.Errorf("a required variable unset:\n%s", out)
 	}
 	vars([]string{"REQUIRED=1"}, "@prod", "--vars", "set", "REQUIRED")
 	out := vars(nil, "@prod", "--vars", "unset", "A")
-	if !strings.Contains(out, "warning: A removed from @devopsy@one:prod, so its next reload or release will fail\ndevopsy: | compose needs AU, which the project's env capability computes from A, not set\n") ||
+	if !strings.Contains(out, "warning: A removed from @prod, so its next reload or release will fail\ndevopsy: | compose needs AU, which the project's env capability computes from A, not set\n") ||
 		!strings.Contains(out, "required variable AU is missing a value: set A, or run secrets") ||
-		!strings.Contains(out, "set A again:\ndevopsy: | $ devopsy @devopsy@one:prod --vars set A\n") || strings.Contains(out, "--vars set AU") {
+		!strings.Contains(out, "set A again:\ndevopsy: | $ devopsy @prod --vars set A\n") || strings.Contains(out, "--vars set AU") {
 		t.Errorf("a key the env capability computed from unset:\n%s", out)
 	}
 	// The same unset again changed nothing, and says so: what fails failed before, and
 	// its fix still sets what the capability needs, never what it computes.
 	// A key typed twice is one.
-	if out := vars(nil, "@prod", "--vars", "unset", "A", "A"); !strings.Contains(out, "warning: A was not set on @devopsy@one:prod, so nothing changed, but its next reload or release will still fail, as before\ndevopsy: | compose needs AU, which the project's env capability computes from A, not set\n") ||
-		!strings.HasSuffix(out, "devopsy: | to fix it:\ndevopsy: | set A:\ndevopsy: | $ devopsy @devopsy@one:prod --vars set A\n") {
+	if out := vars(nil, "@prod", "--vars", "unset", "A", "A"); !strings.Contains(out, "warning: A was not set on @prod, so nothing changed, but its next reload or release will still fail, as before\ndevopsy: | compose needs AU, which the project's env capability computes from A, not set\n") ||
+		!strings.HasSuffix(out, "devopsy: | to fix it:\ndevopsy: | set A:\ndevopsy: | $ devopsy @prod --vars set A\n") {
 		t.Errorf("an unset of a key not set:\n%s", out)
 	}
 	vars([]string{"A=1"}, "@prod", "--vars", "set", "A")
@@ -274,7 +274,7 @@ func TestVarsApply(t *testing.T) {
 	out = vars(nil, "@prod", "--vars-project", "unset", "A")
 	if !strings.Contains(out, "warning: A removed from project shop on devopsy@one, so prod's next reload or release will fail\n") ||
 		!strings.Contains(out, "devopsy: | dev: running containers keep their old values until a reload recreates them\ndevopsy: | prod: compose needs AU, which the project's env capability computes from A, not set\n") ||
-		!strings.Contains(out, "set A again:\ndevopsy: | $ devopsy @devopsy@one:prod --vars-project set A\n") {
+		!strings.Contains(out, "set A again:\ndevopsy: | $ devopsy @prod --vars-project set A\n") {
 		t.Errorf("a project's key prod's capability computed from:\n%s", out)
 	}
 }
@@ -331,10 +331,10 @@ func TestReloadCut(t *testing.T) {
 	base := filepath.Join(s.root, "shop", "prod")
 	id := strings.TrimPrefix(s.current("prod"), "releases/")
 	for line, want := range map[string][]string{
-		id + "\trelease\t\t\n":               {"the release of " + id + " was cut off past its switch", "release it again:\ndevopsy: | $ devopsy @devopsy@one:prod --release\n"},
-		id + "\trollback\t\t\n":              {"the rollback to " + id + " was cut off past its switch", "finish it:\ndevopsy: | $ devopsy @devopsy@one:prod --rollback\n"},
-		id + "\trestart\t29990101000000\t\n": {"the restart of " + id + " after 29990101000000 failed was cut off", "release it again:\ndevopsy: | $ devopsy @devopsy@one:prod --release\n"},
-		id + "\trestore\t\t20261027000000\n": {"the restore of snapshot 20261027000000 as " + id + " was cut off past its switch", "run it again:\ndevopsy: | $ devopsy @devopsy@one:prod --snapshots restore 20261027000000\n"},
+		id + "\trelease\t\t\n":               {"the release of " + id + " was cut off past its switch", "release it again:\ndevopsy: | $ devopsy @prod --release\n"},
+		id + "\trollback\t\t\n":              {"the rollback to " + id + " was cut off past its switch", "finish it:\ndevopsy: | $ devopsy @prod --rollback\n"},
+		id + "\trestart\t29990101000000\t\n": {"the restart of " + id + " after 29990101000000 failed was cut off", "release it again:\ndevopsy: | $ devopsy @prod --release\n"},
+		id + "\trestore\t\t20261027000000\n": {"the restore of snapshot 20261027000000 as " + id + " was cut off past its switch", "run it again:\ndevopsy: | $ devopsy @prod --snapshots restore 20261027000000\n"},
 	} {
 		write(t, filepath.Join(base, remote.ActivatingFile), line, 0o644)
 		out, code := s.run(nil, "@prod", "--reload")
@@ -462,7 +462,7 @@ func TestVarsHintImportUnset(t *testing.T) {
 	if got := readString(filepath.Join(rel, "devopsy-target.env")); !strings.Contains(got, "BASE='vm1.example.com'") {
 		t.Errorf("the reload did not import BASE:\n%s\n%s", got, reload)
 	}
-	if !strings.Contains(out, "devopsy: | $ devopsy @devopsy@one:prod --reload\n") || strings.Contains(out, report.Head(report.WarnLevel)) {
+	if !strings.Contains(out, "devopsy: | $ devopsy @prod --reload\n") || strings.Contains(out, report.Head(report.WarnLevel)) {
 		t.Errorf("--vars unset does not offer the reload that imports BASE and goes through, or warns:\n%s", out)
 	}
 }
@@ -489,7 +489,7 @@ func TestSyncChecksImagesFix(t *testing.T) {
 	if code == 0 || !strings.Contains(out, "db's image is mariadb:12 now") {
 		t.Fatalf("the sync (%d):\n%s", code, out)
 	}
-	fix := "$ devopsy @devopsy@one:dev --release-sync"
+	fix := "$ devopsy @dev --release-sync"
 	if !strings.Contains(out, fix) {
 		t.Fatalf("the sync's fix is not %q:\n%s", fix, out)
 	}
@@ -534,7 +534,7 @@ func TestRestoreWithEnvRefusalFix(t *testing.T) {
 	if code == 0 || !strings.Contains(out, "db's image is mariadb:11 now") {
 		t.Fatalf("the restore (%d):\n%s", code, out)
 	}
-	fix := "$ devopsy @devopsy@one:prod --snapshots restore " + m[1] + " --with-env"
+	fix := "$ devopsy @prod --snapshots restore " + m[1] + " --with-env"
 	if !strings.Contains(out, fix+"\n") {
 		t.Fatalf("the restore names another fix than %q:\n%s", fix, out)
 	}
@@ -682,7 +682,7 @@ func TestVarsHintMarkedWayOut(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("--inherit (%d):\n%s", code, out)
 	}
-	if strings.Contains(out, "--reload") || !strings.Contains(out, "did not complete") || !strings.Contains(out, "devopsy: inherited into @devopsy@one:dev\n") {
+	if strings.Contains(out, "--reload") || !strings.Contains(out, "did not complete") || !strings.Contains(out, "devopsy: inherited into @dev\n") {
 		t.Errorf("--inherit into a marked child names --reload, which refuses there, or names no scope:\n%s", out)
 	}
 }

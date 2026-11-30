@@ -24,7 +24,7 @@ func TestRestoreFailureKeepsItsPromises(t *testing.T) {
 	if err := os.MkdirAll(restoring, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	wayOut := regexp.MustCompile(`\$ devopsy @devopsy@one:prod --snapshots restore ` + m[1] + `\n`)
+	wayOut := regexp.MustCompile(`\$ devopsy @prod --snapshots restore ` + m[1] + `\n`)
 	started := regexp.MustCompile(`(?m) (start|up)( |$)`)
 	said := func(what string, env []string, args ...string) {
 		t.Helper()

@@ -1828,7 +1828,7 @@ func runSnapshot(t *remote.Target, projectName string, args []string, color bool
 	}
 	rlog := newReleaseLog("snapshot", t)
 	log := report.Default().Tee(rlog.Line)
-	log.Info(fmt.Sprintf("taking a snapshot of %s (%s:%s)", t.Address, t.Host, t.Path))
+	log.Info(fmt.Sprintf("taking a snapshot of @%s (%s:%s)", targetRef(t), t.Host, t.Path))
 	code := liveSession(t, remote.SnapshotScript(t, projectName, t.SnapshotsManual.Keep), rlog, log, snapshotWords(t))
 	rlog.Line(report.Line(report.InfoLevel, fmt.Sprintf("snapshot exited %d", code)))
 	text := rlog.Text()
@@ -2939,7 +2939,7 @@ func runRestore(t *remote.Target, projectName string, args []string) int {
 	}
 	rlog := newReleaseLog("restore", t)
 	log := report.Default().Tee(rlog.Line)
-	log.Info(fmt.Sprintf("restoring %s (%s:%s) from snapshot %s", t.Address, t.Host, t.Path, id))
+	log.Info(fmt.Sprintf("restoring @%s (%s:%s) from snapshot %s", targetRef(t), t.Host, t.Path, id))
 	opts := &remote.RestoreOptions{Snapshot: id, WithEnv: withEnv, By: remote.Whoami()}
 	if noCode {
 		code = liveSession(t, imagesAccept(accept)+remote.RestoreDataScript(t, projectName, opts), rlog, log, restoreWords(t, true))

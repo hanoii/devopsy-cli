@@ -57,7 +57,7 @@ func TestSessionsCarryTheCommandAndTheirAddress(t *testing.T) {
 		// An argument of several lines: no command carried, which a hint would offer cut.
 		{[]string{"@box", "said", "x\ny"}, "command=unset|address=box|hint=devopsy@one:prod\n"},
 		{[]string{"@box", "said"}, "command=devopsy @box said|address=box|hint=devopsy@one:prod\n"},
-		{[]string{"outer"}, "command=devopsy @prod said inner|address=devopsy@one:prod|hint=devopsy@one:prod\n"},
+		{[]string{"outer"}, "command=devopsy @prod said inner|address=prod|hint=prod\n"},
 	} {
 		if out, code := s.run(nil, c.args...); code != 0 || !strings.Contains(out, c.want) {
 			t.Errorf("%q (%d), want %q:\n%s", c.args, code, c.want, out)
@@ -74,7 +74,7 @@ func TestSessionsCarryTheCommandAndTheirAddress(t *testing.T) {
 		if !strings.Contains(sc, remote.CommandEnv+"='devopsy @dev --release'; export "+remote.CommandEnv+"\n") {
 			t.Errorf("a session without the command:\n%s", sc)
 		}
-		want := "devopsy@one:dev"
+		want := "dev"
 		switch {
 		case strings.Contains(sc, "--sync-push"):
 			push++
