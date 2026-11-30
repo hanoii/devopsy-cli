@@ -312,9 +312,10 @@ devopsy sends.
 ## Colors
 
 Help, `--debug`, devopsy's messages and the lines a server sends are in
-color on a terminal, unless `NO_COLOR=1`. `FORCE_COLOR=1` forces color
-through a pipe or in CI (`0` and `false` do not), and `NO_COLOR` wins
-over it.
+color on a terminal, unless `NO_COLOR=1`. `FORCE_COLOR=1` forces
+devopsy's colors through a pipe or in CI (`0` and `false` do not), and
+`NO_COLOR` wins over it. Compose colors its own output only at a
+terminal: devopsy never forces it.
 
 Releases and syncs run their SSH sessions without a terminal, their
 steps, builds and run step too: a build's progress shows plain, line by

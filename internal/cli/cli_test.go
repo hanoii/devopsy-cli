@@ -146,27 +146,19 @@ func TestBuildComposePassthrough(t *testing.T) {
 	if dir, _ := envValue(t, plan.Env, "DEVOPSY_PROJECT_DIR"); dir != filepath.Join(root, ProjectDirName) {
 		t.Fatalf("DEVOPSY_PROJECT_DIR %q", dir)
 	}
-	// FORCE_COLOR colors Compose's output, unless 0, and NO_COLOR wins; a session's
-	// remote.ColorEnv never does: the operator's side paints its lines, and a build with
-	// --ansi always and no terminal fails on compose 5.0 to 5.5.
+	// Compose's colors are never forced, by a session's remote.ColorEnv nor a person's
+	// FORCE_COLOR: a build with --ansi always and no terminal fails on compose 5.0 to 5.5.
 	for _, c := range []struct {
-		env     []string
-		colored bool
+		env []string
 	}{
-		{[]string{remote.ColorEnv + "=1"}, false},
-		{[]string{"FORCE_COLOR=1"}, true},
-		{[]string{"FORCE_COLOR=0"}, false},
-		{[]string{"FORCE_COLOR=false"}, false},
-		{[]string{"FORCE_COLOR=1", "NO_COLOR=1"}, false},
+		{[]string{remote.ColorEnv + "=1"}},
+		{[]string{"FORCE_COLOR=1"}},
 	} {
 		plan, err = build(root, []string{"ps"}, c.env)
 		if err != nil {
 			t.Fatal(err)
 		}
 		want := []string{"docker", "compose", "-f", compose, "ps"}
-		if c.colored {
-			want = []string{"docker", "compose", "--ansi", "always", "-f", compose, "ps"}
-		}
 		if !slices.Equal(plan.Args, want) {
 			t.Fatalf("%q: args\n got %q\nwant %q", c.env, plan.Args, want)
 		}
