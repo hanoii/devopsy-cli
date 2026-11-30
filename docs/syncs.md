@@ -405,7 +405,9 @@ The values are read from the parent's files on its server, nearest
 first: its `shared/.env`, its `inherit.env` (what it inherited, which is
 how a chain passes values down), its instance `.env` and its project
 `.env`. They are written to the child's `shared/inherit.env`, replacing
-the whole file each time. This is the one way a value of the parent's
+the whole file each time. A value no process environment holds (over
+128 KiB, or with a NUL byte) is refused by its name before anything is
+written. This is the one way a value of the parent's
 reaches a child on another server.
 
 The child reads that file below its `shared/.env` and above its

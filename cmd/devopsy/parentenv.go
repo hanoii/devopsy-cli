@@ -104,6 +104,9 @@ func inheritVars(ctx context.Context, job *syncJob, rlog *releaseLog, pending bo
 	var lines strings.Builder
 	for _, k := range job.inherit {
 		if v, ok := nearestValue(read.levels, k); ok {
+			if err := inheritable(k, v); err != nil {
+				return fmt.Errorf("@%s: %w", targetRef(p), err)
+			}
 			lines.WriteString(cli.DotenvLine(k, v) + "\n")
 		}
 	}

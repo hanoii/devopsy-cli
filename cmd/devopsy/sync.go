@@ -129,6 +129,23 @@ func (job *syncJob) sameServer(o *remote.SyncOptions) *remote.SyncOptions {
 	return o
 }
 
+// maxEnvString is Linux's limit on one string of a process environment, KEY=value and its
+// NUL (MAX_ARG_STRLEN, 32 pages of 4 KiB).
+const maxEnvString = 128 * 1024
+
+// inheritable is why key k's value v cannot be inherited, nil when it can: a process
+// environment holds no NUL and no string over maxEnvString, so in the child the value would
+// fail every command that runs with its variables, the exec of docker first.
+func inheritable(k, v string) error {
+	switch {
+	case strings.IndexByte(v, 0) >= 0:
+		return fmt.Errorf("%s's value holds a NUL byte, which no process environment holds", k)
+	case len(k)+len(v)+2 > maxEnvString:
+		return fmt.Errorf("%s's value is over 128 KiB, more than a process environment holds in one variable", k)
+	}
+	return nil
+}
+
 // nearestValue is key k's value in a source's levels (readParent's), nearest first, as the
 // child's inherit.env takes it.
 func nearestValue(levels map[string]map[string]string, k string) (string, bool) {

@@ -1456,6 +1456,32 @@ func TestReleaseTakesByTheConfigItCarries(t *testing.T) {
 	}
 }
 
+// A value no process environment can hold (over 128 KiB with its name, or holding a NUL) is
+// refused by name before anything is written: in the child it would fail every command that
+// runs with its variables, the loader's exec of docker first.
+func TestInheritRefusesAValueNoEnvironmentHolds(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	write(t, filepath.Join(s.dot, "config.yaml"), "project: shop\ndefaults:\n  mode: image\n  release: deploy\nenvironments:\n  prod: {inherit: [KEY, BIG]}\n  dev: {parent: prod}\n", 0o644)
+	s.releaseProd(nil)
+	write(t, filepath.Join(s.root, "shop", "prod", "shared", ".env"), "KEY=k\n", 0o600)
+	inherited := filepath.Join(s.root, "shop", "dev", "shared", "inherit.env")
+	if out, code := s.run(nil, "@dev", "--release"); code != 0 || readString(inherited) != "KEY='k'\n" {
+		t.Fatalf("dev's first release (%d): %q\n%s", code, readString(inherited), out)
+	}
+	write(t, filepath.Join(s.root, "shop", "prod", "shared", ".env"), "KEY=other\nBIG="+strings.Repeat("x", 128*1024)+"\n", 0o600)
+	out, code := s.run(nil, "@dev", "--inherit")
+	if code == 0 || !strings.Contains(out, "BIG") || !strings.Contains(out, "128 KiB") || readString(inherited) != "KEY='k'\n" {
+		t.Errorf("--inherit of a value over 128 KiB (%d): %q\n%s", code, readString(inherited), out[:min(len(out), 2000)])
+	}
+	if err := inheritable("KEY", "a\x00b"); err == nil || !strings.Contains(err.Error(), "KEY") || !strings.Contains(err.Error(), "NUL") {
+		t.Errorf("a value with a NUL: %v", err)
+	}
+	if err := inheritable("KEY", strings.Repeat("x", 1000)); err != nil {
+		t.Errorf("a value of 1000 bytes: %v", err)
+	}
+}
+
 // --sync reruns the run step of what is deployed on the child: the
 // release's own config on the server decides, as for a rollback or a
 // restart, never the checkout, which may be another branch.
