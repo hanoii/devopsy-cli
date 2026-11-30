@@ -73,14 +73,11 @@ func listEnvironments(project *remote.Project, servers []string, color bool) int
 			report.Info(fmt.Sprintf("no environments of %s on %s", project.Name, server))
 			continue
 		}
-		// The server's words, shown as its bytes are at a terminal (remote.Terminal).
-		w, tc := remote.Terminal(os.Stdout, t)
+		var list strings.Builder
 		for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
-			fmt.Fprintf(w, "%s:%s\n", server, line)
+			list.WriteString(server + ":" + line + "\n")
 		}
-		if tc != nil {
-			tc.Flush()
-		}
+		printServers(t, list.String())
 	}
 	return code
 }

@@ -122,7 +122,7 @@ func runVars(t *remote.Target, flag string, args []string, lookup func(string) (
 				if !ok {
 					return fail(fmt.Sprintf("%s is not set in %s:%s", args[0], t.Host, file))
 				}
-				fmt.Println(v)
+				printServers(t, v+"\n")
 				return 0
 			}
 			v, where, ok := varsGet(args[0], vars, read, trace)
@@ -130,7 +130,7 @@ func runVars(t *remote.Target, flag string, args []string, lookup func(string) (
 				return fail(fmt.Sprintf("%s is not set in @%s", args[0], targetRef(t)))
 			}
 			report.Info(fmt.Sprintf("%s: the value %s", args[0], levelSays(where, ownFile(file), traceParent(trace))))
-			fmt.Println(v)
+			printServers(t, v+"\n")
 			return 0
 		}
 		names := make([]string, 0, len(vars))
@@ -143,14 +143,11 @@ func runVars(t *remote.Target, flag string, args []string, lookup func(string) (
 			secrets, note = nil, ""
 		}
 		report.Info(fmt.Sprintf("%s:%s%s", t.Host, file, note))
-		// The server's values, shown as its bytes are at a terminal (remote.Terminal).
-		w, c := remote.Terminal(os.Stdout, t)
+		var list strings.Builder
 		for _, k := range names {
-			fmt.Fprintln(w, cli.DotenvLine(k, secrets.Value(k, vars[k])))
+			list.WriteString(cli.DotenvLine(k, secrets.Value(k, vars[k])) + "\n")
 		}
-		if c != nil {
-			c.Flush()
-		}
+		printServers(t, list.String())
 		if trace != nil {
 			n := 0
 			for _, v := range trace.Vars {
@@ -571,4 +568,14 @@ func valuesInArgs(t *remote.Target, flag string, args []string, show bool) []rep
 		set = " set --show "
 	}
 	return []report.Remedy{report.Fix(text, "devopsy @"+targetRef(t)+" "+flag+set+strings.Join(keys, " "))}
+}
+
+// printServers prints text, the server's words (a value, a list), on stdout as a server's bytes
+// show (remote.Terminal): escaped at a terminal, as they came through a pipe.
+func printServers(t *remote.Target, text string) {
+	w, c := remote.Terminal(os.Stdout, t)
+	_, _ = io.WriteString(w, text)
+	if c != nil {
+		c.Flush()
+	}
 }

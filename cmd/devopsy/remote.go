@@ -329,11 +329,7 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 			return fail(err.Error())
 		}
 		// Both logs are the server's to write, the session's too: shown as a session's lines are.
-		w, c := remote.Terminal(os.Stdout, t)
-		_, _ = w.Write(joinLogs(out.Bytes()))
-		if c != nil {
-			c.Flush()
-		}
+		printServers(t, string(joinLogs(out.Bytes())))
 		return code
 
 	default:
