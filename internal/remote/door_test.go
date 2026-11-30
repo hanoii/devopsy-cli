@@ -33,12 +33,12 @@ func TestServerDoorReadsUserEntries(t *testing.T) {
 	if _, err := ServerDoor(); err == nil || !strings.Contains(err.Error(), "no door:") {
 		t.Errorf("an entry with no door: %v", err)
 	}
-	write(ConfigFile, "door:\n  space: /space\n  users:\n    devopsy-shop: {project: shop}\n")
+	write(ConfigFile, "door:\n  space: /space\n  labels: [org.opencontainers.]\n  users:\n    devopsy-shop: {project: shop}\n")
 	u, err := DoorSettingsOf("devopsy-blog")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if u.Project != "blog" || u.Space != "/space" || !slices.Equal(u.Joinable, []string{"tunnel"}) || !slices.Contains(u.Others, "shop") {
+	if u.Project != "blog" || u.Space != "/space" || !slices.Equal(u.Joinable, []string{"tunnel"}) || !slices.Contains(u.Others, "shop") || !slices.Equal(u.Labels, []string{"org.opencontainers."}) {
 		t.Errorf("the entry's user: %+v", u)
 	}
 	if u, err := DoorSettingsOf("devopsy-shop"); err != nil || !slices.Contains(u.Others, "blog") {
@@ -69,5 +69,43 @@ func TestDoorUserIsNamedForItsProject(t *testing.T) {
 	}
 	if _, err := decodeDoorUser("alice", *n.Content[0]); err == nil || !strings.Contains(err.Error(), "named for its project, devopsy-shop") {
 		t.Errorf("an entry named otherwise: %v", err)
+	}
+}
+
+// door: labels: lists the prefixes of labels the admin lets through with no vet, each a
+// prefix that reads one way only: none empty, none that covers or is covered by a vet's
+// prefix, devopsy's or compose's, in any case, as the door matches them.
+func TestDoorLabelsRead(t *testing.T) {
+	t.Parallel()
+	decode := func(conf string) (*Door, error) {
+		var n yaml.Node
+		if err := yaml.Unmarshal([]byte(conf), &n); err != nil {
+			t.Fatal(err)
+		}
+		return decodeDoor(*n.Content[0])
+	}
+	d, err := decode("labels: [org.opencontainers., maintainer]\nvets:\n  - {prefix: traefik., command: /bin/true}\n")
+	if err != nil || !slices.Equal(d.Labels, []string{"org.opencontainers.", "maintainer"}) {
+		t.Errorf("labels: %+v %v", d, err)
+	}
+	for conf, want := range map[string]string{
+		"labels: ['']\n": "labels: an empty prefix",
+		"labels: [Traefik.http.]\nvets:\n  - {prefix: traefik., command: /bin/true}\n": "labels: Traefik.http. overlaps the vet prefix traefik.",
+		"labels: [tr]\nvets:\n  - {prefix: traefik., command: /bin/true}\n":            "labels: tr overlaps the vet prefix traefik.",
+		"labels: [devopsy.x]\n":         "labels: devopsy.x overlaps devopsy.",
+		"labels: [com.docker.]\n":       "labels: com.docker. overlaps com.docker.compose.",
+		"labels: [a., a.b.]\n":          "",
+		"labels: org.opencontainers.\n": "cannot unmarshal",
+	} {
+		_, err := decode(conf)
+		if want == "" {
+			if err != nil {
+				t.Errorf("%q: %v", conf, err)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v, want %q", conf, err, want)
+		}
 	}
 }

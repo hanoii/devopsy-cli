@@ -691,9 +691,12 @@ func doorJoinScript(argv []string) []string {
 
 // A start runs the image the door read: what a service builds is checked by the door's
 // name for it (images.DoorBuild, as the render gives it, whatever image: says), and an
-// image still missing refuses, since compose would pull or build one past the check. A label
-// under a vet's prefix refuses its image too, in any case, as what reads such labels takes
-// them: it would reach its containers past the vet, which judges the file's labels alone.
+// image still missing refuses, since compose would pull or build one past the check. An
+// image's own labels land on its containers past the file's check, so they pass only under a
+// prefix the admin lets through (door: labels:), or compose's own, which it sets again on a
+// container: one under no prefix the server checks is the admin's to let through, said with
+// its code (door.UncheckedLabel), and devopsy's own or one under a vet's prefix, in any case,
+// is refused for the project alone, as no vet reads an image's labels.
 func TestDoorChecksWhatAServiceBuilds(t *testing.T) {
 	t.Parallel()
 	bin := t.TempDir()
@@ -701,14 +704,15 @@ func TestDoorChecksWhatAServiceBuilds(t *testing.T) {
 	if err := testfile.Write(docker, []byte(`#!/bin/sh
 case "$*" in
   *" devopsy.internal/shop-prod/labelled") echo '{"Id":"sha256:l","Config":{"Labels":{"devopsy.role":"proxy"}}}' ;;
-  *" devopsy.internal/shop-prod/plain") echo '{"Id":"sha256:p","Config":{"Labels":{"a":"b"}}}' ;;
+  *" devopsy.internal/shop-prod/plain") echo '{"Id":"sha256:p","Config":{"Labels":{"a":"b","com.docker.compose.project":"shop-prod"}}}' ;;
   *" devopsy.internal/shop-prod/routed") echo '{"Id":"sha256:r","Config":{"Labels":{"Vetted.Enable":"true"}}}' ;;
+  *" devopsy.internal/shop-prod/unlisted") echo '{"Id":"sha256:u","Config":{"Labels":{"a":"b","ofelia.job-exec.x.command":"id"}}}' ;;
   *) exit 1 ;;
 esac
 `), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	side := &doorSide{policy: door.Policy{Project: "shop", UIDs: []uint32{10001}}, claims: testShopClaims, real: docker}
+	side := &doorSide{policy: door.Policy{Project: "shop", UIDs: []uint32{10001}, Labels: []string{"a"}}, claims: testShopClaims, real: docker}
 	file := func(svc string) map[string]any {
 		f := map[string]any{"name": "shop-prod", "services": map[string]any{svc: map[string]any{
 			"build": map[string]any{"context": "."}, "image": "mongo-express:1", "user": "10001:10001", "security_opt": []any{"no-new-privileges"}}}}
@@ -717,9 +721,13 @@ esac
 		}
 		return f
 	}
+	unchecked := func(err error) bool {
+		var u *door.UncheckedLabel
+		return errors.As(err, &u)
+	}
 	plain := file("plain")
 	if err := side.checkImageLabels(plain, "", nil); err != nil {
-		t.Errorf("the control: a plain build is refused: %v", err)
+		t.Errorf("the control: a build with labels let through and compose's is refused: %v", err)
 	}
 	// Compose gets it by the id checked.
 	if got := plain["services"].(map[string]any)["plain"].(map[string]any)["image"]; got != "sha256:p" {
@@ -727,27 +735,53 @@ esac
 	}
 	// Said as where the label comes from and the way out, since the file has no such label.
 	var said bytes.Buffer
-	report.New(&said, false, 0).Fail(side.checkImageLabels(file("labelled"), "", nil))
+	err := side.checkImageLabels(file("labelled"), "", nil)
+	report.New(&said, false, 0).Fail(err)
 	if want := "devopsy: error: service labelled: its image sets a label this server does not take\n" +
 		"devopsy: | image: devopsy.internal/shop-prod/labelled\n" +
 		"devopsy: | label: devopsy.role\n" +
 		"devopsy: | it comes from the image itself (a LABEL in its Dockerfile, or its base image's), not from the compose file\n" +
 		"devopsy: | to fix it:\n" +
-		"devopsy: | remove the LABEL and build the image again, or use an image without it\n"; said.String() != want {
-		t.Errorf("a build labelled devopsy.role, said:\n%s\nwant:\n%s", said.String(), want)
+		"devopsy: | remove the LABEL and build the image again, or use an image without it\n"; said.String() != want || unchecked(err) {
+		t.Errorf("a build labelled devopsy.role (unchecked: %v), said:\n%s\nwant:\n%s", unchecked(err), said.String(), want)
 	}
 	if err := side.checkImageLabels(file("missing"), "", nil); err == nil || !strings.Contains(err.Error(), "not here") {
 		t.Errorf("a build not here yet, which compose would build at the start: %v", err)
 	}
-	if err := side.checkImageLabels(file("routed"), "", nil); err != nil {
-		t.Errorf("the control: with no vet, a label of no one's is refused: %v", err)
+	if err := side.checkImageLabels(file("unlisted"), "", nil); err == nil || !unchecked(err) || !slices.Equal(report.Details(err)[1:2], []string{"label: ofelia.job-exec.x.command"}) {
+		t.Errorf("a build labelled under no prefix let through: %v %v", err, report.Details(err))
 	}
-	side.vets = []remote.DoorVet{{Prefix: "vetted.", Command: "/bin/false"}}
-	if err := side.checkImageLabels(file("routed"), "", nil); err == nil || !slices.Contains(report.Details(err), "label: Vetted.Enable") {
+	if err := side.checkImageLabels(file("routed"), "", nil); err == nil || !unchecked(err) {
+		t.Errorf("with no vet, a build labelled under no prefix: %v", err)
+	}
+	side.policy.Vets = []string{"vetted."}
+	if err := side.checkImageLabels(file("routed"), "", nil); err == nil || unchecked(err) || !slices.Contains(report.Details(err), "label: Vetted.Enable") {
 		t.Errorf("a build labelled under a vet's prefix, in another case: %v", err)
 	}
 	if err := side.checkImageLabels(file("plain"), "", nil); err != nil {
 		t.Errorf("the control: with a vet, a plain build is refused: %v", err)
+	}
+}
+
+// A refusal of a label under no prefix the server checks or lets through, in the file or its
+// image, ends with the admin's code for the project user to pass on (report.LabelUnchecked),
+// after the refusal it is of; another refusal says none, as only the project can fix it.
+func TestDoorSaysTheCodeOfALabelUnchecked(t *testing.T) {
+	t.Parallel()
+	var said bytes.Buffer
+	side := &doorSide{log: report.New(&said, false, 0)}
+	if code := side.refusedLabels(errors.New("refused: web: x"), &door.UncheckedLabel{Service: "web", Keys: []string{"x"}}); code != 2 {
+		t.Errorf("exit %d", code)
+	}
+	if want := "devopsy: error: refused: web: x\n" +
+		"devopsy: error: W0013: a project's label is under no prefix the server checks or lets through\n" +
+		"devopsy: | report W0013 to the server's admin\n"; said.String() != want {
+		t.Errorf("said:\n%s\nwant:\n%s", said.String(), want)
+	}
+	said.Reset()
+	side.refusedLabels(errors.New("refused: web: privileged"), errors.New("refused: web: privileged"))
+	if strings.Contains(said.String(), "W0013") {
+		t.Errorf("a refusal of no label:\n%s", said.String())
 	}
 }
 

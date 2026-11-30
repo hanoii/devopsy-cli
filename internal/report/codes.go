@@ -50,8 +50,14 @@ var (
 	VetTimedOut = Code{"W0012", "the server's check of the project's labels did not end in time"}
 )
 
+// LabelUnchecked: a project's label, in its compose file or its image, is under no prefix the
+// server checks (door: vets:) or lets through (door: labels:), which refuses the start: a
+// tool reading labels could take it (a proxy routing by it), and only the admin can say
+// which are harmless.
+var LabelUnchecked = Code{"W0013", "a project's label is under no prefix the server checks or lets through"}
+
 // Codes is the registry, every code once, which docs/codes.md lists.
-var Codes = []Code{FirewallNotLoaded, SpaceUnguarded, OlderDevopsy, RebootNeeded, ClockUnsynced, KexecHandOver, SnapshotOnData, ToolMissing, NotDeployUser, DeployUserUnread, VetFailed, VetTimedOut}
+var Codes = []Code{FirewallNotLoaded, SpaceUnguarded, OlderDevopsy, RebootNeeded, ClockUnsynced, KexecHandOver, SnapshotOnData, ToolMissing, NotDeployUser, DeployUserUnread, VetFailed, VetTimedOut, LabelUnchecked}
 
 // CodeOf is the registry's code by its ID.
 func CodeOf(id string) (Code, bool) {

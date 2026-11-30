@@ -85,6 +85,7 @@ cat >/home/devopsy/.config/devopsy/config.yaml <<'C'
 door:
   space: `+doorSpace+`
   vets: [{prefix: vetted., command: /usr/local/bin/door-vet}]
+  labels: [listed.]
 C
 chown devopsy /home/devopsy/.config/devopsy/config.yaml
 # Docker's daemon in a cgroup of its own, as systemd's docker.service has it on a server: the
@@ -1127,7 +1128,8 @@ DEVOPSY_UID=`+doorClaim(t, project, "prod")+` docker compose exec -T web sh -c '
 }
 
 // What an image gives its containers, past any check of a file's, and the admin's say over
-// labels: both only show on a real build and a real up.
+// labels (a vet, a prefix let through, any other refused with its code): all only show on a
+// real build and a real up.
 func TestDoorLabelsFromAnImageAndTheVet(t *testing.T) {
 	dir := doorProject(t, "doorlabel", `services:
   web:
@@ -1157,6 +1159,38 @@ func TestDoorLabelsFromAnImageAndTheVet(t *testing.T) {
 	}
 	if out, _ := doorRoot(t, "grep -c 'refused by the vet' "+doorSpace+"/refused.log"); strings.TrimSpace(out) == "0" {
 		t.Errorf("not logged: %s", out)
+	}
+	// A label under no vet's prefix nor one let through, in the file or the image, is refused
+	// with the admin's code; under door: labels: both start.
+	unvetted := doorProject(t, "doorunvet", `services:
+  web:
+`+doorService+`    labels: {unvetted.x: "1"}
+    command: sleep 100000
+`, nil)
+	if out, code := op(t, unvetted, "devopsy @prod --release"); code == 0 || !strings.Contains(out, "the label unvetted.x is under no prefix this server checks or lets through") || !strings.Contains(out, "W0013") {
+		t.Errorf("a label under no prefix (%d):\n%s", code, out)
+	}
+	listed := doorProject(t, "doorlisted", `services:
+  web:
+    build: {context: ./own}
+    user: "${DEVOPSY_UID:?}:${DEVOPSY_UID:?}"
+    security_opt: [no-new-privileges]
+    labels: {listed.x: "1"}
+    command: sleep 100000
+`, map[string]string{
+		".devopsy/own/Dockerfile": "FROM busybox:1.37\nLABEL listed.y=1 org.opencontainers.image.title=web\n",
+		".devopsy/config.yaml":    "project: doorlisted\ndefaults:\n  release: deploy\n  rollback: deploy\nenvironments:\n  prod: {}\n",
+	})
+	commitAll(t, listed)
+	if out, code := op(t, listed, "devopsy @prod --release"); code == 0 || !strings.Contains(out, "label: org.opencontainers.image.title") || !strings.Contains(out, "W0013") || strings.Contains(out, "label: listed.y") {
+		t.Errorf("an image's label under no prefix (%d):\n%s", code, out)
+	}
+	if out, code := op(t, listed, "printf 'FROM busybox:1.37\\nLABEL listed.y=1\\n' >.devopsy/own/Dockerfile"); code != 0 {
+		t.Fatalf("the Dockerfile (%d): %s", code, out)
+	}
+	commitAll(t, listed)
+	if out, code := op(t, listed, "devopsy @prod --release"); code != 0 {
+		t.Errorf("labels let through, the file's and the image's (%d):\n%s", code, out)
 	}
 }
 

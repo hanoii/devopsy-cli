@@ -29,6 +29,9 @@ type Door struct {
 	Space string `yaml:"space"`
 	// Vets ask programs of the admin's about what a compose file claims.
 	Vets []DoorVet `yaml:"vets"`
+	// Labels are the prefixes of labels the admin lets through with no vet: at a start the
+	// door refuses a label under no vet's prefix and none of these (door.UncheckedLabel).
+	Labels []string `yaml:"labels"`
 	// Users are the project users, by Unix name.
 	Users map[string]DoorUser `yaml:"users"`
 }
@@ -51,18 +54,20 @@ type DoorUser struct {
 	Joinable []string `yaml:"joinable"`
 	// Roles are the roles it was given.
 	Roles []string `yaml:"roles"`
-	// Space, Vets, Others and Users are the server's, filled in by DoorSettingsOf.
+	// Space, Vets, Labels, Others and Users are the server's, filled in by DoorSettingsOf.
 	Space  string    `yaml:"-"`
 	Vets   []DoorVet `yaml:"-"`
+	Labels []string  `yaml:"-"`
 	Others []string  `yaml:"-"`
 	Users  []string  `yaml:"-"`
 }
 
 func decodeDoor(node yaml.Node) (*Door, error) {
 	var keys struct {
-		Space string               `yaml:"space"`
-		Vets  []DoorVet            `yaml:"vets"`
-		Users map[string]yaml.Node `yaml:"users"`
+		Space  string               `yaml:"space"`
+		Vets   []DoorVet            `yaml:"vets"`
+		Labels []string             `yaml:"labels"`
+		Users  map[string]yaml.Node `yaml:"users"`
 	}
 	if err := node.Decode(&keys); err != nil {
 		return nil, err
@@ -72,11 +77,14 @@ func decodeDoor(node yaml.Node) (*Door, error) {
 		return nil, err
 	}
 	for k := range top {
-		if k != "space" && k != "users" && k != "vets" {
-			return nil, fmt.Errorf("unknown key %q (space, vets, users)", k)
+		if k != "space" && k != "users" && k != "vets" && k != "labels" {
+			return nil, fmt.Errorf("unknown key %q (space, vets, labels, users)", k)
 		}
 	}
-	d := &Door{Space: keys.Space, Vets: keys.Vets, Users: map[string]DoorUser{}}
+	if err := checkDoorLabels(keys.Labels, keys.Vets); err != nil {
+		return nil, err
+	}
+	d := &Door{Space: keys.Space, Vets: keys.Vets, Labels: keys.Labels, Users: map[string]DoorUser{}}
 	for name, n := range keys.Users {
 		u, err := decodeDoorUser(name, n)
 		if err != nil {
@@ -85,6 +93,30 @@ func decodeDoor(node yaml.Node) (*Door, error) {
 		d.Users[name] = u
 	}
 	return d, nil
+}
+
+// checkDoorLabels refuses a prefix of door: labels: that reads two ways: an empty one, which
+// lets every label through, and one that covers or is covered by a vet's prefix, devopsy's own
+// or compose's, as the door matches them (door.UnderPrefix), since a label under both would be
+// judged by a vet and let through, or let through past the door's own rules.
+func checkDoorLabels(labels []string, vets []DoorVet) error {
+	for _, l := range labels {
+		if l == "" {
+			return errors.New("labels: an empty prefix, which would let every label through")
+		}
+		overlaps := func(p string) bool { return door.UnderPrefix(l, p) || door.UnderPrefix(p, l) }
+		for _, v := range vets {
+			if overlaps(v.Prefix) {
+				return fmt.Errorf("labels: %s overlaps the vet prefix %s", l, v.Prefix)
+			}
+		}
+		for _, own := range []string{"devopsy.", "com.docker.compose."} {
+			if overlaps(own) {
+				return fmt.Errorf("labels: %s overlaps %s, whose labels the door's own rules judge", l, own)
+			}
+		}
+	}
+	return nil
 }
 
 // decodeDoorUser reads one project user's entry, under door: users: or in a file of its own.
@@ -184,7 +216,7 @@ func DoorSettingsOf(who string) (DoorUser, error) {
 	if !ok {
 		return DoorUser{}, errors.New("not a project user of its door")
 	}
-	u.Space, u.Vets = d.Space, d.Vets
+	u.Space, u.Vets, u.Labels = d.Space, d.Vets, d.Labels
 	for name, other := range d.Users {
 		u.Users = append(u.Users, name)
 		if name != who && other.Project != u.Project {

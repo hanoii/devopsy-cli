@@ -361,6 +361,19 @@ func TestDoorJudgeStartsNothing(t *testing.T) {
 		t.Errorf("a judge of another word: exit %d", code)
 	}
 
+	// A label under no vet's prefix and none let through refuses before any vet runs, with the
+	// admin's code.
+	os.Remove(seen + ".in")
+	var said bytes.Buffer
+	unvetted := file("busybox:1.37")
+	unvetted["services"].(map[string]any)["web"].(map[string]any)["labels"].(map[string]any)["other.x"] = "1"
+	j := side()
+	j.log = report.New(&said, false, 0)
+	if code := j.answer([]string{"judge", "", "file", "", filepath.Join(tree, "prod")}, unvetted, nil); code != 2 || fileExists(seen+".in") ||
+		!strings.Contains(said.String(), "web: the label other.x is under no prefix this server checks or lets through\ndevopsy: error: W0013: ") {
+		t.Errorf("a judge of a label under no prefix: exit %d, a vet ran %v, said:\n%s", code, fileExists(seen+".in"), said.String())
+	}
+
 	// images: the claim an up makes, no vet.
 	os.Remove(seen + ".in")
 	if code := side().answer([]string{"judge", "", "file", "", filepath.Join(tree, "prod"), "images"}, file("busybox:1.37"), nil); code != 0 || fileExists(seen+".in") || !strings.Contains(readString(filepath.Join(dir, "calls")), "imagetools create ") {

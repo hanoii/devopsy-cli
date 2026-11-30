@@ -26,6 +26,7 @@ devopsy: | report W0001 to the server's admin
 | W0010 | the server's record of its deploy user cannot be read | Open root's shell (`devopsy @<server>: --shell-host --root`) and write the deploy user's name in `/etc/devopsy/deploy-user`, on a line by itself (owner root, mode 644). |
 | W0011 | the server's check of the project's labels failed | Read the lines above it, the check's own; `<space>/refused.log` says what failed. Fix the program `door: vets:` names, or what it says it lacks. |
 | W0012 | the server's check of the project's labels did not end in time | Find what the program `door: vets:` names waits on (`<space>/refused.log` names it), and fix it: it runs for two minutes at most. |
+| W0013 | a project's label is under no prefix the server checks or lets through | Read the label in the line above it, or in `<space>/refused.log`. Give its prefix a vet (`door: vets:`), or, when nothing on the server acts on labels under it, list the prefix under `door: labels:`; else the project removes the label. |
 
 ## W0001
 
@@ -96,3 +97,15 @@ server's own after saying it, it exited with another status than 0, 1,
 did not end within two minutes and was killed, with all it started.
 Either refuses the start; `<space>/refused.log` keeps the program's
 words and why.
+
+## W0013
+
+At a start, the door takes a project user's label only under `devopsy.`,
+under a vet's prefix (`door: vets:`), or under a prefix `door: labels:`
+lists, and an image's own labels only under `door: labels:` ([Project
+users](project-users.md#what-a-compose-file-may-hold)). Any other label
+refuses the start, the label named on the line above the code, since a
+tool on the server could act on it: Traefik routes by its labels, and
+others run commands by theirs. A server with project users sets a vet
+for Traefik's `traefik.` and lists the metadata its images carry, such
+as `org.opencontainers.`.

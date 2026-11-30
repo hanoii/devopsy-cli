@@ -310,25 +310,19 @@ func (s *doorSide) docker(args ...string) *exec.Cmd {
 	return c
 }
 
-// carriesLabel says whether any service has a label under prefix (underPrefix).
+// carriesLabel says whether any service has a label under prefix (door.UnderPrefix).
 func carriesLabel(file map[string]any, prefix string) bool {
 	services, _ := file["services"].(map[string]any)
 	for _, sv := range services {
 		svc, _ := sv.(map[string]any)
 		labels, _ := svc["labels"].(map[string]any)
 		for k := range labels {
-			if underPrefix(k, prefix) {
+			if door.UnderPrefix(k, prefix) {
 				return true
 			}
 		}
 	}
 	return false
-}
-
-// underPrefix says whether the label key is under prefix, in any case: labels are read that
-// way by what reads them, a vet's prefix (carriesLabel) and an image's own (checkImageLabels).
-func underPrefix(key, prefix string) bool {
-	return strings.HasPrefix(strings.ToLower(key), strings.ToLower(prefix))
 }
 
 // Real implements door.Paths: the project user's answer of where path ends, which is that
@@ -1294,7 +1288,7 @@ func doorPolicy(who string, s remote.DoorUser) (door.Policy, error) {
 	}
 	p := door.Policy{
 		Project: s.Project, User: who, UID: u.Uid, Space: s.Space, Tree: tree, Joinable: s.Joinable, Roles: s.Roles,
-		ForbiddenIDs: ids, Others: others,
+		ForbiddenIDs: ids, Others: others, Labels: s.Labels,
 	}
 	p.Images, p.Names = claimedImages(p.ImagesFile())
 	return p, nil
@@ -1682,6 +1676,10 @@ func (s *doorSide) startChecks(config string, file map[string]any, profiles, dir
 	if err := s.foreign(); err != nil {
 		return c, s.refused(err)
 	}
+	s.policy.Vets = nil
+	for _, v := range s.vets {
+		s.policy.Vets = append(s.policy.Vets, v.Prefix)
+	}
 	var paths door.Paths = s
 	if ask != askCompose {
 		paths = unsealed{s}
@@ -1692,7 +1690,7 @@ func (s *doorSide) startChecks(config string, file map[string]any, profiles, dir
 		for _, r := range refused {
 			words = append(words, strings.TrimPrefix(r.Error(), "refused: "))
 		}
-		return c, s.refused(errors.New("refused: " + strings.Join(words, ", ")))
+		return c, s.refusedLabels(errors.New("refused: "+strings.Join(words, ", ")), refused...)
 	}
 	if argv[0] == "pull" {
 		c.answered = true
@@ -1708,7 +1706,7 @@ func (s *doorSide) startChecks(config string, file map[string]any, profiles, dir
 				return c, s.refused(err)
 			}
 			if err := s.checkImageLabels(file, config, may); err != nil {
-				return c, s.refused(err)
+				return c, s.refusedLabels(err, err)
 			}
 		}
 		// What starts is the image claimed: one gone in the moment since fails the start, never
@@ -2021,18 +2019,62 @@ func (s *doorSide) checkImageLabels(file map[string]any, config string, may map[
 		if run != image {
 			sv["image"] = run
 		}
-		for k := range labels {
-			// Compose stamps its own on what it builds, and overrides them on a container.
-			if underPrefix(k, "devopsy.") || slices.ContainsFunc(s.vets, func(v remote.DoorVet) bool { return underPrefix(k, v.Prefix) }) {
-				return &report.Failure{
-					Msg:      "service " + svc + ": its image sets a label this server does not take",
-					Details:  []string{"image: " + image, "label: " + k, "it comes from the image itself (a LABEL in its Dockerfile, or its base image's), not from the compose file"},
-					Remedies: []report.Remedy{report.Fix("remove the LABEL and build the image again, or use an image without it")},
-				}
+		details := []string{"image: " + image}
+		var unchecked error
+		for _, k := range slices.Sorted(maps.Keys(labels)) {
+			// Compose stamps its own on what it builds, and sets them again on a container.
+			if strings.HasPrefix(k, "com.docker.compose.") || s.policy.LetThrough(k) {
+				continue
 			}
+			details = append(details, "label: "+k)
+			// devopsy's own and a vet's are never an image's, which no vet reads: only the
+			// others are the admin's to let through.
+			if unchecked == nil && !door.UnderPrefix(k, "devopsy.") && !s.policy.Vetted(k) {
+				unchecked = &door.UncheckedLabel{Service: svc, Keys: []string{k}}
+			}
+		}
+		if len(details) > 1 {
+			return imageLabelsRefused{&report.Failure{
+				Msg:      "service " + svc + ": its image sets a label this server does not take",
+				Details:  append(details, "it comes from the image itself (a LABEL in its Dockerfile, or its base image's), not from the compose file"),
+				Remedies: []report.Remedy{report.Fix("remove the LABEL and build the image again, or use an image without it")},
+			}, unchecked}
 		}
 	}
 	return nil
+}
+
+// imageLabelsRefused is checkImageLabels' refusal of an image's own labels, said as its Failure,
+// with the first label under no prefix the server checks or lets through, when one is
+// (door.UncheckedLabel), for refusedLabels.
+type imageLabelsRefused struct {
+	*report.Failure
+	unchecked error
+}
+
+func (r imageLabelsRefused) Unwrap() []error {
+	if r.unchecked == nil {
+		return []error{r.Failure}
+	}
+	return []error{r.Failure, r.unchecked}
+}
+
+// refusedLabels refuses with err through the side's logger (doorRefusedOn), then, when a
+// refusal among why is of a label under no prefix the server checks or lets through
+// (door.UncheckedLabel), says the admin's code for the project user to pass on
+// (report.LabelUnchecked): the project may remove the label, and only the admin can give its
+// prefix a vet (door: vets:) or let it through (door: labels:).
+func (s *doorSide) refusedLabels(err error, why ...error) int {
+	l := s.logger()
+	code := doorRefusedOn(l, doorRefusal(s.handedOver), err)
+	for _, e := range why {
+		var u *door.UncheckedLabel
+		if errors.As(e, &u) {
+			l.SayForAdmin(report.ErrorLevel, report.LabelUnchecked)
+			break
+		}
+	}
+	return code
 }
 
 // startImage is the image svc's start runs, as compose is to name it, and that image's

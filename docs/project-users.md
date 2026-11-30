@@ -363,9 +363,17 @@ user, the reason and the request.
   another's names.
 - A service holds none of compose's labels (`com.docker.compose.*`) or
   the ones devopsy sets on what it runs, and a role (`devopsy.role`)
-  only one given to the project. An image whose own labels are under
-  `devopsy.` or a vet's prefix is refused: they land on its containers,
-  past the file's check.
+  only one given to the project.
+- A service that starts (`up`, `create`, `run`) holds labels under
+  `devopsy.`, under a vet's prefix, or under a prefix the server's admin
+  lets through (`door: labels:`, [Shared networks, roles and
+  vets](#shared-networks-roles-and-vets)), and no other: devopsy cannot
+  tell which labels a tool on the server acts on (Traefik routes by
+  them). An image's own labels land on its containers past the file's
+  check, so they pass only under a `door: labels:` prefix (compose's
+  own aside). Any other label refuses the start with
+  [`W0013`](codes.md#w0013), for the project user to pass on to the
+  admin; other commands (`logs`, `ps`, `down`) still run.
 - The file's `name:` is one of the project's compose names, and no
   `include`, `extends`, `env_file` or `provider` reaches the door: the
   render already read them.
@@ -707,7 +715,23 @@ That one is the vet devopsy-template-traefik ships, in the Traefik
 release of a deploy user whose release root is its home
 ([its docs](https://github.com/hanoii/devopsy-template-traefik/blob/main/docs/vet.md)).
 The command names the script in the current release, so a rollback of
-Traefik rolls its vet back.
+Traefik rolls its vet back. Without it, every project user's `traefik.*`
+label is refused.
+
+A label under no vet's prefix is refused at a start, unless `labels`
+lists its prefix: a label no program on the server acts on, which needs
+no vet. Images often carry metadata labels (Ubuntu's base and many
+others carry `org.opencontainers.image.*`), and those pass only when
+listed:
+
+```yaml
+door:
+  labels: [org.opencontainers.]
+```
+
+A prefix there matches in any case, is not empty, and does not overlap a
+vet's prefix, `devopsy.` or `com.docker.compose.`: devopsy refuses such
+a config.
 
 When a file that starts containers (`up`, `create`, `run`) has labels
 under a vet's prefix, the door runs its program with the file as the
