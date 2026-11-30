@@ -5690,6 +5690,10 @@ func TestSyncFromASiblingKeepsWhatTheChildInherits(t *testing.T) {
 	if entries, _ := os.ReadDir(filepath.Join(s.root, "shop", "rc", "releases")); code == 0 || len(entries) != 0 || !strings.Contains(out, "@rc would lose SHARED_KEY") || !strings.Contains(out, "$ devopsy @rc --release --from @dev\n") || readString(filepath.Join(s.root, "shop", "rc", "shared", remote.InheritFile)) != "SHARED_KEY='from-prod'\n" {
 		t.Errorf("a first release from a sibling over a leftover inherit.env (%d), %d releases:\n%s", code, len(entries), out)
 	}
+	// What the preflight refuses of a sibling names it the source, never the parent.
+	if out, code := s.run(nil, "@qa", "--sync", "--from", "@rc", "--yes"); code == 0 || !strings.Contains(out, "the source @rc (devopsy@one:shop/rc) has no current release") {
+		t.Errorf("a sync from a sibling never released (%d):\n%s", code, out)
+	}
 }
 
 // A --from is the parent's sync only when it names the parent's own server (ssh -G's reading,

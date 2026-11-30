@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -256,8 +257,8 @@ func activeOf(all, plain []Service) ([]Service, error) {
 
 // listCompose reads the services of the release at rel through compose config (args), its
 // stderr held: on a failure compose's words go inside devopsy's error (a raw "error while
-// interpolating" line would stand apart from what it fails), devopsy's own lines as said;
-// else they pass on (compose's warnings).
+// interpolating" line would stand apart from what it fails), devopsy's own lines passed on as
+// they were said; on a success all of it passes on (compose's warnings).
 func listCompose(rel string, door bool, args ...string) ([]Service, error) {
 	var out, errb bytes.Buffer
 	cmd := exec.Command("devopsy", args...)
@@ -265,14 +266,7 @@ func listCompose(rel string, door bool, args ...string) ([]Service, error) {
 	cmd.Env = append(os.Environ(), NoReleaseComposeEnv+"=1")
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {
-		msg := strings.TrimSpace(errb.String())
-		switch {
-		case msg == "":
-			return nil, fmt.Errorf("compose config: %w", err)
-		case saidByDevopsy(msg):
-			return nil, &report.Said{Lines: msg}
-		}
-		return nil, fmt.Errorf("compose config: %s", msg)
+		return nil, composeFailed(errb.String(), err, os.Stderr)
 	}
 	_, _ = os.Stderr.Write(errb.Bytes())
 	svcs, err := ParseComposeConfig(out.Bytes(), doorBuildsIn(rel, door))
@@ -280,6 +274,31 @@ func listCompose(rel string, door bool, args ...string) ([]Service, error) {
 		svcs[i].BuildKey = BuildKey(svcs[i].BuildSpec, cmd.Dir)
 	}
 	return svcs, err
+}
+
+// composeFailed is a failed compose config's error, stderr what it said: devopsy's own lines
+// passed on to said as they were, compose's inside the error; err when it said nothing.
+func composeFailed(stderr string, err error, said io.Writer) error {
+	var own, compose []string
+	for _, l := range strings.Split(strings.TrimSpace(stderr), "\n") {
+		switch {
+		case l == "":
+		case saidByDevopsy(l):
+			own = append(own, l)
+		default:
+			compose = append(compose, l)
+		}
+	}
+	switch {
+	case len(compose) > 0:
+		if len(own) > 0 {
+			_, _ = io.WriteString(said, strings.Join(own, "\n")+"\n")
+		}
+		return fmt.Errorf("compose config: %s", strings.Join(compose, ": "))
+	case len(own) > 0:
+		return &report.Said{Lines: strings.Join(own, "\n")}
+	}
+	return fmt.Errorf("compose config: %w", err)
 }
 
 // ParseComposeConfig reads compose config --format json: each service's

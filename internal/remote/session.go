@@ -213,8 +213,6 @@ func IsAddress(s string) bool {
 	return true
 }
 
-// CommandOf is devopsy's arguments as one command to copy: devopsy, then each word as a
-// shell reads it back (QuoteWord), so the words come back as they were typed.
 // OwnCommand is this devopsy's own command, args as typed (CommandOf), never a session's
 // outer one: what a fix to run it again with another word offers; "" when it is no command a
 // line carries (carried).
@@ -225,6 +223,8 @@ func OwnCommand(args []string) string {
 	return ""
 }
 
+// CommandOf is devopsy's arguments as one command to copy: devopsy, then each word as a
+// shell reads it back (QuoteWord), so the words come back as they were typed.
 func CommandOf(args []string) string {
 	words := []string{"devopsy"}
 	for _, a := range args {

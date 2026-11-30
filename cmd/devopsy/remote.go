@@ -638,10 +638,10 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 				} else if t.ParentErr != nil {
 					return failParent(t, color, args[0])
 				}
-				if job, err = syncPreflight(t, p, projectName, false, &cur); err != nil {
+				if job, err = syncPreflight(t, p, projectName, false, from, &cur); err != nil {
 					return failErr(fmt.Errorf("%w: nothing changed", err), report.Fix("release without the parent's data:", "devopsy @"+remote.HintAddress(t)+" --release-no-sync"))
 				}
-				job.first, job.from, job.fromAddr = first, from != "", from
+				job.first = first
 				// A sync from another environment than its parent keeps what the child
 				// inherits (inheritVars), a first release's over a leftover inherit.env included.
 				job.inherited, job.flag = cur.Inherited, "--release-sync"

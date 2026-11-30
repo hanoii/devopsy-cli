@@ -130,6 +130,15 @@ func (job *syncJob) fromOther() bool {
 	return !sameHost(p.Host, pt.Host) && !(job.sameHost && sameHost(pt.Host, c.Host))
 }
 
+// source names the environment a sync copies from in what its preflight refuses: "the
+// parent", or "the source" for a --from another environment.
+func (job *syncJob) source() string {
+	if job.fromOther() {
+		return "the source"
+	}
+	return "the parent"
+}
+
 // inheritFrom is what the refusal of a sync from another environment than the child's
 // parent says (remote.InheritFrom), the sync flag's (--sync, --reset, --release-sync,
 // --release); nil for the parent's sync.
@@ -226,7 +235,7 @@ func newSyncID() string {
 // project, released; across servers, a child the parent's server can
 // reach, and the sync's key pair; with the child's facts (a release's
 // check), both sides of one kind and the child's host keys there.
-func syncPreflight(c, p *remote.Target, projectName string, reset bool, child *remote.Current) (*syncJob, error) {
+func syncPreflight(c, p *remote.Target, projectName string, reset bool, from string, child *remote.Current) (*syncJob, error) {
 	if c.Parent == "" {
 		return nil, fmt.Errorf("@%s is not a child: environment %s has no parent: in %s", targetRef(c), c.Name, cmp.Or(c.File, "the project's config"))
 	}
@@ -239,7 +248,7 @@ func syncPreflight(c, p *remote.Target, projectName string, reset bool, child *r
 	if c.Release == nil || len(remote.StepArgs(c.Release.Run)) == 0 {
 		return nil, errors.New(missingSteps(c, "release"))
 	}
-	job := &syncJob{child: c, parent: p, projectName: projectName, parentName: p.ComposeName(), id: newSyncID(), reset: reset}
+	job := &syncJob{child: c, parent: p, projectName: projectName, parentName: p.ComposeName(), id: newSyncID(), reset: reset, from: from != "", fromAddr: from}
 	job.sameHost = sameHost(c.Host, p.Host)
 	// Addresses that resolve apart may still be one machine: a marker the parent's check
 	// writes says so, once read back through the child's address (sameMachine).
@@ -285,7 +294,7 @@ func syncPreflight(c, p *remote.Target, projectName string, reset bool, child *r
 		return nil, err
 	}
 	if code != 0 {
-		return nil, fmt.Errorf("could not check the parent @%s (%d)", targetRef(p), code)
+		return nil, fmt.Errorf("could not check %s @%s (%d)", job.source(), targetRef(p), code)
 	}
 	if probe && sameMachine(c, job.id, remote.ParseSameMark(out.String())) {
 		job.sameHost = true
@@ -310,15 +319,15 @@ func syncPreflight(c, p *remote.Target, projectName string, reset bool, child *r
 	}
 	switch {
 	case !cur.Current:
-		return nil, &report.Failure{Msg: fmt.Sprintf("the parent @%s (%s:%s) has no current release", targetRef(p), p.Host, p.Path), Remedies: []report.Remedy{report.Fix("release it first:", "devopsy @"+remote.HintAddress(p)+" --release")}}
+		return nil, &report.Failure{Msg: fmt.Sprintf("%s @%s (%s:%s) has no current release", job.source(), targetRef(p), p.Host, p.Path), Remedies: []report.Remedy{report.Fix("release it first:", "devopsy @"+remote.HintAddress(p)+" --release")}}
 	case cur.Importing:
-		return nil, &report.Failure{Msg: fmt.Sprintf("an import into the parent @%s (%s:%s) is running: sync once it is done", targetRef(p), p.Host, p.Path), Remedies: []report.Remedy{remote.SeeHint(targetRef(p), "it", "--status")}}
+		return nil, &report.Failure{Msg: fmt.Sprintf("an import into %s @%s (%s:%s) is running: sync once it is done", job.source(), targetRef(p), p.Host, p.Path), Remedies: []report.Remedy{remote.SeeHint(targetRef(p), "it", "--status")}}
 	case cur.Mark.IsImport():
-		return nil, &report.Failure{Msg: fmt.Sprintf("the import of %s into the parent @%s (%s:%s) did not complete: complete it, then sync", cur.Mark.From, targetRef(p), p.Host, p.Path), Remedies: remote.ImportFixes(remote.HintAddress(p), cur.Mark.From, p.Parent != "")}
+		return nil, &report.Failure{Msg: fmt.Sprintf("the import of %s into %s @%s (%s:%s) did not complete: complete it, then sync", cur.Mark.From, job.source(), targetRef(p), p.Host, p.Path), Remedies: remote.ImportFixes(remote.HintAddress(p), cur.Mark.From, p.Parent != "")}
 	case cur.Mark.IsRestore():
-		return nil, &report.Failure{Msg: fmt.Sprintf("the restore of snapshot %s into the parent @%s (%s:%s) did not complete: complete it, then sync", cur.Mark.From, targetRef(p), p.Host, p.Path), Remedies: remote.RestoreFixes(remote.HintAddress(p), cur.Mark.From, p.Parent != "")}
+		return nil, &report.Failure{Msg: fmt.Sprintf("the restore of snapshot %s into %s @%s (%s:%s) did not complete: complete it, then sync", cur.Mark.From, job.source(), targetRef(p), p.Host, p.Path), Remedies: remote.RestoreFixes(remote.HintAddress(p), cur.Mark.From, p.Parent != "")}
 	case cur.Mark != nil:
-		return nil, &report.Failure{Msg: fmt.Sprintf("the parent @%s (%s:%s) holds data from a sync that did not complete", targetRef(p), p.Host, p.Path), Remedies: []report.Remedy{report.Fix("sync it first:", "devopsy @"+remote.HintAddress(p)+" --sync")}}
+		return nil, &report.Failure{Msg: fmt.Sprintf("%s @%s (%s:%s) holds data from a sync that did not complete", job.source(), targetRef(p), p.Host, p.Path), Remedies: []report.Remedy{report.Fix("sync it first:", "devopsy @"+remote.HintAddress(p)+" --sync")}}
 	}
 	return job, nil
 }
@@ -945,11 +954,11 @@ func runSync(t *remote.Target, projectDir string, projectEnv func(string) (strin
 	if fromT != nil {
 		p = fromT
 	}
-	job, err := syncPreflight(t, p, projectName, reset, nil)
+	job, err := syncPreflight(t, p, projectName, reset, from, nil)
 	if err != nil {
 		return failErr(err)
 	}
-	job.from, job.fromAddr, job.flag = from != "", from, flag
+	job.flag = flag
 	if job.fromOther() {
 		// What the child inherits now, which a sync from another environment may drop.
 		var out bytes.Buffer
