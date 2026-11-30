@@ -785,8 +785,10 @@ func TestRemoteVars(t *testing.T) {
 		t.Fatalf("unnamed secret (%d):\n%s", code, out)
 	}
 
-	// Values never go in arguments.
-	if out, code := run("", "@prod", "--vars", "set", "A=b"); code != 2 || !strings.Contains(out, "--vars set takes no A=b") || !strings.Contains(out, "values never go in arguments") {
+	// Values never go in arguments: KEY=value, the first form anyone types, gets the one that
+	// works, the value left to the prompt, each key named and the value of none.
+	if out, code := run("", "@prod", "--vars", "set", "A=b", "C=d"); code != 2 || !strings.Contains(out, "--vars set takes no A=b") || !strings.Contains(out, "values never go in arguments") ||
+		!strings.Contains(out, "devopsy: | to fix it:\ndevopsy: | give the values in the environment, or type them at the prompts:\ndevopsy: | $ devopsy @prod --vars set A C\n") || strings.Contains(out, "=d") {
 		t.Fatalf("value in argument (%d):\n%s", code, out)
 	}
 	// A uid is the server's to give: one set by hand could be another tenant's.

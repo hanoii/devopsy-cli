@@ -69,7 +69,11 @@ func runVars(t *remote.Target, flag string, args []string, lookup func(string) (
 	}
 	for _, k := range args {
 		if !remote.VarNameRe.MatchString(k) {
-			return usage(t, cli.UsageError{Flag: flag + " " + action, Word: k, Details: []string{"it takes variables' names: values never go in arguments, set reads them from your environment, a prompt or stdin"}})
+			u := cli.UsageError{Flag: flag + " " + action, Word: k, Details: []string{"it takes variables' names: values never go in arguments, set reads them from your environment, a prompt or stdin"}}
+			if action == "set" {
+				u.Remedies = valuesInArgs(t, flag, args)
+			}
+			return usage(t, u)
 		}
 		if err := uids.Reserved(k); err != nil && action == "set" {
 			return fail(err.Error())
@@ -534,4 +538,23 @@ func localSecrets(projectDir string) []string {
 		return nil
 	}
 	return p.Secrets
+}
+
+// valuesInArgs is the fix of a set given KEY=value (the first form anyone types): the same
+// set by the keys alone, their values left to the environment or the prompt, none of them
+// repeated; nil when a word is neither a name nor KEY=value.
+func valuesInArgs(t *remote.Target, flag string, args []string) []report.Remedy {
+	var keys []string
+	for _, a := range args {
+		k, _, _ := strings.Cut(a, "=")
+		if !remote.VarNameRe.MatchString(k) {
+			return nil
+		}
+		keys = append(keys, k)
+	}
+	text := "give the value in the environment, or type it at the prompt:"
+	if len(keys) > 1 {
+		text = "give the values in the environment, or type them at the prompts:"
+	}
+	return []report.Remedy{report.Fix(text, "devopsy @"+targetRef(t)+" "+flag+" set "+strings.Join(keys, " "))}
 }
