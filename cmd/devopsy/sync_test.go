@@ -5195,3 +5195,24 @@ func TestSyncParentLabelsUnreadKeepTheCallersWords(t *testing.T) {
 		t.Errorf("the refusal says devopsy's lines and no more what failed for them (%d):\n%s", code, out)
 	}
 }
+
+// A sync across servers whose rsync daemon's docker run -d exits 0 and names no container says
+// so in words of its own, never a nil error as its reason.
+func TestSyncDaemonWithNoIDSaysSo(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	shared, err := syncBinOnce()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The setup's docker, but for the daemon's start, which goes through and names no container.
+	s.fake("docker", "#!/bin/sh\ncase \"$1 $2 $3\" in \"run --rm -d\") echo \"$*\" >> \"$DOCKER_LOG\"; exit 0 ;; esac\nexec "+remote.Quote(filepath.Join(shared, "docker"))+" \"$@\"\n")
+	out, code := s.run([]string{"DEVOPSY_SERVER_PROD=devopsy@one"}, "@devopsy@two:dev", "--release")
+	if code == 0 || !strings.Contains(out, "starting the rsync daemon") {
+		t.Fatalf("the sync did not fail at its daemon's start, where this test means it (%d):\n%s", code, out)
+	}
+	if !strings.Contains(out, "starting the rsync daemon: docker named no container") || strings.Contains(out, "%!") || strings.Contains(out, "<nil>") {
+		t.Errorf("the failure says a nil error as its reason:\n%s", out)
+	}
+}

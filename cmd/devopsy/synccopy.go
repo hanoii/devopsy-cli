@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -356,8 +357,11 @@ func syncRsync(ctx context.Context, src dataSet, parent string, owners map[strin
 	startCmd.Stderr = errOut
 	out, err := startCmd.Output()
 	id := strings.TrimSpace(string(out))
-	if err != nil || id == "" {
+	if err != nil {
 		return fmt.Errorf("starting the rsync daemon: %w", err)
+	}
+	if id == "" {
+		return errors.New("starting the rsync daemon: docker named no container")
 	}
 	// Removed whatever happens, an interrupt included (ctx is cancelled
 	// then: not this).
