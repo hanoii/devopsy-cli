@@ -1065,6 +1065,10 @@ func applySetup(h setupHost, a setupApply) int {
 	record := setup.RecordPath(remote.UserConfigFile())
 	lock, err := applyLock(record)
 	if err != nil {
+		// Another setup holding the lock past its bound: nothing applied, run it again.
+		if errors.As(err, new(waitEnded)) && !a.upgrade {
+			return failErr(err)
+		}
 		return failed(err.Error())
 	}
 	defer pathlock.Release(lock)

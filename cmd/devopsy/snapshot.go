@@ -308,7 +308,7 @@ func runSnapshotStep(cwd string, args []string) int {
 			return usage(nil, cli.WordsError(remote.SnapshotStepFlag, args, "make-release", "<snapshot>", "<release>"))
 		}
 		if err := snapshotMakeRelease(cwd, p, args[1], args[2]); err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 		return 0
 	case "imported":
@@ -316,7 +316,7 @@ func runSnapshotStep(cwd string, args []string) int {
 			return usage(nil, cli.WordsError(remote.SnapshotStepFlag, args, "imported", "<directory>"))
 		}
 		if err := snapshotImported(cwd, p, args[1]); err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 		return 0
 	case "check-fit":

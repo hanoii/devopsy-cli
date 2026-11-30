@@ -440,8 +440,7 @@ func addProjectUser(d *remote.Door, project, who, entry, ref string) int {
 			n, err = takeProjectID(projectIDsGiven(), h.path("/etc/passwd"), h.path("/etc/group"))
 		}
 		if err != nil {
-			report.Fail(fmt.Errorf("%w: no project user made", err))
-			return 1
+			return failErr(fmt.Errorf("%w: no project user made", err))
 		}
 		id = strconv.Itoa(n)
 	} else if err != nil {
