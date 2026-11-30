@@ -2460,36 +2460,69 @@ esac
 	}
 }
 
-// An entry the door finds already there gets the project user's ACL all the same (makeEntry,
-// entryACL): a door ended between making an entry and its setfacl (a cut release reaches the
-// door, an ask's sudo being in the caller's group) leaves an entry that every later request
-// finds, and the project user must still write in it.
+// An entry is made whole before it appears at its name (makeEntry): under a name no entry takes,
+// its ACL set there, then moved into place, so a door ended before the ACL (here a setfacl that
+// fails, as a cut would leave it) leaves no entry, and the next start makes it with its ACL; a
+// name a door gone left is removed by the next make; one already there is left as it is, its
+// mode its owner's (a database's chmod 700), with no setfacl the deploy user would fail on; a
+// file entry the same, by a link.
 //
-// Not parallel: it sets PATH (doorFakes).
-func TestDoorEntryFoundGetsItsACL(t *testing.T) {
-	acl, _ := doorFakes(t)
-	space := t.TempDir()
-	side := &doorSide{policy: door.Policy{Project: "shop", User: "devopsy-shop", Space: space}}
-	for _, c := range []struct {
-		name string
-		file bool
-	}{{"dir", false}, {"file", true}} {
-		entry := filepath.Join(space, c.name)
-		// What a door ended between making the entry and its setfacl leaves.
-		if c.file {
-			if err := os.WriteFile(entry, nil, 0o664); err != nil {
-				t.Fatal(err)
-			}
-		} else if err := os.Mkdir(entry, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := side.makeEntry(entry, c.file); err != nil {
-			t.Fatal(err)
-		}
-		log, _ := os.ReadFile(acl)
-		if !strings.Contains(string(log), entry) {
-			t.Errorf("an entry (%s) left with no ACL by a cut door got none from the next request: setfacl ran for %q", c.name, log)
-		}
+// Not parallel: it sets PATH.
+func TestDoorEntryIsMadeWholeBeforeItsName(t *testing.T) {
+	bin := t.TempDir()
+	acl, cut := filepath.Join(bin, "acl.log"), filepath.Join(bin, "cut")
+	write(t, filepath.Join(bin, "setfacl"), "#!/bin/sh\nif [ ! -e '"+cut+"' ]; then : >'"+cut+"'; echo 'setfacl: refused' >&2; exit 1; fi\necho \"$*\" >>'"+acl+"'\n", 0o755)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	side := &doorSide{policy: door.Policy{Project: "shop", User: "devopsy-shop", Space: t.TempDir()}}
+	name := "shop-prod"
+	mnt := side.policy.Mnt(name)
+	entry := filepath.Join(mnt, "data")
+	file := map[string]any{"name": name, "services": map[string]any{"web": map[string]any{"volumes": []any{
+		map[string]any{"type": "bind", "source": entry, "target": "/data"},
+	}}}}
+	same := func(p string) (string, error) { return p, nil }
+	temps := func() []string {
+		m, _ := filepath.Glob(filepath.Join(mnt, entryTempPrefix+"*"))
+		return m
+	}
+	if err := side.bindEntries(file, name, same); err == nil || !strings.Contains(err.Error(), "setfacl: refused") || fileExists(entry) || len(temps()) != 0 {
+		t.Fatalf("a setfacl that failed: %v, the entry there %v, left %v", err, fileExists(entry), temps())
+	}
+	// A name a door gone left, beside: the next make removes it.
+	gone := filepath.Join(mnt, entryTempPrefix+"2147483646-x")
+	if err := os.Mkdir(gone, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := side.bindEntries(file, name, same); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Stat(entry); err != nil || !fi.IsDir() || fileExists(gone) || len(temps()) != 0 {
+		t.Fatalf("the next start: the entry %v %v, left %v", fi, err, temps())
+	}
+	if log := readString(acl); !strings.Contains(log, "-d -m u:devopsy-shop:rwX "+filepath.Join(mnt, entryTempPrefix)) {
+		t.Errorf("the ACL set before the entry's name: %q", log)
+	}
+	// Found, its mode its owner's: left as it is.
+	if err := os.Chmod(entry, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	before := readString(acl)
+	if err := side.makeEntry(entry, false); err != nil || readString(acl) != before {
+		t.Errorf("an entry found: %v, setfacl ran %q", err, strings.TrimPrefix(readString(acl), before))
+	}
+	if fi, _ := os.Stat(entry); fi.Mode().Perm() != 0o700 {
+		t.Errorf("an entry found has mode %v", fi.Mode().Perm())
+	}
+	// A file entry, linked into place.
+	conf := filepath.Join(mnt, "app.ini")
+	if err := side.makeEntry(conf, true); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(conf); err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm() != 0o664 || len(temps()) != 0 {
+		t.Errorf("a file entry: %v %v, left %v", fi, err, temps())
+	}
+	if err := side.makeEntry(conf, true); err != nil {
+		t.Errorf("a file entry found: %v", err)
 	}
 }
 

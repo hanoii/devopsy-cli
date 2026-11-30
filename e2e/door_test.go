@@ -3130,3 +3130,30 @@ chmod 755 ~/doorword/.devopsy/capabilities/env/compute`
 		}
 	}
 }
+
+// A project user's sync on the same server (the door's rsync form, the one request that names
+// an entry already there) goes through an owned entry whose owner set its own mode since, as a
+// database does its data directory's at each start: the door leaves an entry it finds as it is
+// (makeEntry), where a setfacl as the deploy user, neither its owner nor root, would fail and
+// cut the sync after its services stopped.
+func TestDoorSyncIntoAnEntryItsOwnerSetTheModeOf(t *testing.T) {
+	dir := doorProject(t, "doormode", `services:
+  web:
+`+doorService+`    command: [sleep, infinity]
+    volumes: [./mnt/data:/d]
+    labels: {devopsy.mnt.owner: user, devopsy.data: "true", devopsy.data.version: any}
+`, nil)
+	must := func(what, script string) {
+		t.Helper()
+		if out, code := op(t, dir, script); code != 0 {
+			t.Fatalf("%s (%d):\n%s", what, code, out)
+		}
+	}
+	must("a first release", "devopsy @prod --release")
+	must("a child's release, its first sync", "devopsy @dev --release")
+	// The entry's owner, its container's uid, sets its own directory's mode.
+	must("the owner's chmod of its entry", "devopsy @dev exec -T web chmod 700 /d")
+	if out, code := op(t, dir, "devopsy @dev --sync --yes"); code != 0 {
+		t.Errorf("a sync into an entry whose owner set its mode (%d):\n%s\nthe child's entries:\n%s", code, out, doorEntries(t, "doormode-dev"))
+	}
+}

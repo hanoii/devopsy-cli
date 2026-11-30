@@ -1440,7 +1440,10 @@ func (s *doorSide) acl(path, perms string, inherit bool) error {
 	if inherit {
 		args = []string{"-m", spec, "-d", "-m", spec, path}
 	}
-	return exec.Command("setfacl", args...).Run()
+	if out, err := exec.Command("setfacl", args...).CombinedOutput(); err != nil {
+		return fmt.Errorf("could not give %s %s on %s (setfacl: %v): %s", s.policy.User, perms, path, err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
 // mnt makes an environment's mnt in the deploy user's space and says where. The
@@ -1541,10 +1544,16 @@ func (s *doorSide) mark(dir, id string) int {
 	return 0
 }
 
-// makeEntry makes an entry the project user writes inside, and cannot replace, and gives the
-// user its ACL whether it made it now or found it (entryACL): a door ended between the two (a
-// cut release, an ask's bound) leaves an entry every later request finds, as closedDir does.
+// makeEntry makes an entry the project user writes inside, and cannot replace, made whole
+// before it appears at its name: under a name no entry takes (entryTemp) in the same mnt, given
+// the user's ACL there, then moved into place, a directory by a rename that replaces nothing
+// (renameNoReplace) and a file by a link, so a door ended at any point leaves no entry without
+// its ACL, only a name of its own the next make removes (sweepEntryTemps). One already there
+// is left as it is: its owner may have set its mode since (a database's chmod of its data
+// directory), which the door's setfacl would then fail on.
 func (s *doorSide) makeEntry(path string, file bool) error {
+	dir := filepath.Dir(path)
+	sweepEntryTemps(dir)
 	if file {
 		// `entries` made it a directory, as Docker would, not knowing: an empty one goes.
 		if fi, err := os.Lstat(path); err == nil && fi.IsDir() {
@@ -1552,37 +1561,69 @@ func (s *doorSide) makeEntry(path string, file bool) error {
 				return fmt.Errorf("mnt/%s is a directory, and not empty", filepath.Base(path))
 			}
 		}
-		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o664)
-		if err != nil && !errors.Is(err, fs.ErrExist) {
+		if _, err := os.Lstat(path); err == nil {
+			return nil
+		}
+		f, err := os.CreateTemp(dir, entryTemp())
+		if err != nil {
 			return err
 		}
-		if err == nil {
-			f.Close()
+		tmp := f.Name()
+		f.Close()
+		defer os.Remove(tmp)
+		if err := os.Chmod(tmp, 0o664); err != nil {
+			return err
 		}
-		return s.entryACL(path, false)
+		if err := s.acl(tmp, "rw", false); err != nil {
+			return err
+		}
+		if err := os.Link(tmp, path); err != nil && !errors.Is(err, fs.ErrExist) {
+			return err
+		}
+		return nil
 	}
-	if err := os.Mkdir(path, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
-		return err
+	if _, err := os.Lstat(path); err == nil {
+		return nil
 	}
-	return s.entryACL(path, true)
-}
-
-// entryACL gives the project user an entry at path, a directory with the ACL its contents
-// inherit or a regular file, as makeEntry makes it, and nothing of anything else there (a link,
-// which setfacl would follow, or the other kind): only the door writes in an entry's directory,
-// so what is there is what it made.
-func (s *doorSide) entryACL(path string, dir bool) error {
-	fi, err := os.Lstat(path)
+	tmp, err := os.MkdirTemp(dir, entryTemp())
 	if err != nil {
 		return err
 	}
-	if dir && fi.IsDir() {
-		return s.acl(path, "rwX", true)
+	if err := os.Chmod(tmp, 0o755); err == nil {
+		err = s.acl(tmp, "rwX", true)
 	}
-	if !dir && fi.Mode().IsRegular() {
-		return s.acl(path, "rw", false)
+	if err == nil {
+		err = renameNoReplace(tmp, path)
+	}
+	if err != nil {
+		os.Remove(tmp)
+		if errors.Is(err, fs.ErrExist) {
+			return nil
+		}
+		return err
 	}
 	return nil
+}
+
+// entryTempPrefix starts the name an entry is made under before it appears at its own
+// (makeEntry): no door.Word, so no entry, bind or request ever names it.
+const entryTempPrefix = "..entry-"
+
+// entryTemp is os.CreateTemp's and os.MkdirTemp's pattern for this door's entry being made,
+// its pid in it, so the next make tells one whose door is gone (sweepEntryTemps).
+func entryTemp() string { return entryTempPrefix + strconv.Itoa(os.Getpid()) + "-*" }
+
+// sweepEntryTemps removes from dir, a mnt, each name an entry was being made under by a door
+// no longer running: what a door ended mid-make left, never an entry.
+func sweepEntryTemps(dir string) {
+	names, _ := filepath.Glob(filepath.Join(dir, entryTempPrefix+"*"))
+	for _, n := range names {
+		pid, _, _ := strings.Cut(strings.TrimPrefix(filepath.Base(n), entryTempPrefix), "-")
+		if p, err := strconv.Atoi(pid); err == nil && p > 0 && processAlive(p) {
+			continue
+		}
+		os.RemoveAll(n)
+	}
 }
 
 // entries makes what a file not yet checked binds of its compose name's mnt, ahead of
