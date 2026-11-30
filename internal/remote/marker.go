@@ -5,6 +5,9 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"sync/atomic"
+
+	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
 // LineMarker passes a session's output through to its writers, but takes
@@ -128,4 +131,32 @@ func (mw *MarkerWriter) Flush() {
 		_, _ = mw.w.Write(mw.line)
 	}
 	mw.line = nil
+}
+
+// errorWatch passes a stream through as it comes, setting seen once one of its lines is an
+// error of devopsy's (its escapes aside): an error that reached the operator (WithErrorSeen).
+type errorWatch struct {
+	w    io.Writer
+	seen *atomic.Bool
+	line []byte
+}
+
+func (e *errorWatch) Write(p []byte) (int, error) {
+	head := report.Line(report.ErrorLevel, "")
+	for rest := p; len(rest) > 0 && !e.seen.Load(); {
+		i := bytes.IndexByte(rest, '\n')
+		if i < 0 {
+			// Only the line's start matters.
+			if len(e.line) < 64 {
+				e.line = append(e.line, rest...)
+			}
+			break
+		}
+		line := append(e.line, rest[:i]...)
+		e.line, rest = nil, rest[i+1:]
+		if bytes.HasPrefix(line[escapes(line):], []byte(head)) {
+			e.seen.Store(true)
+		}
+	}
+	return e.w.Write(p)
 }

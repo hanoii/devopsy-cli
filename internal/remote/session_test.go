@@ -113,13 +113,27 @@ func TestSessionAddressHoldsNoControlCharacter(t *testing.T) {
 // environment's; one on an environment carries both, as typed; each carries its SSH destination.
 func TestSessionExportsTheServer(t *testing.T) {
 	t.Parallel()
-	alone := sessionExports(&Target{Host: "devopsy@vm1"})
+	alone := sessionExports(&Target{Host: "devopsy@vm1"}, false)
 	if !strings.Contains(alone, ServerEnv+"='devopsy@vm1:'; export "+ServerEnv+"\n") || strings.Contains(alone, AddressEnv) || !strings.Contains(alone, HostEnv+"='devopsy@vm1'; export "+HostEnv+"\n") {
 		t.Errorf("a server named alone:\n%s", alone)
 	}
-	env := sessionExports(&Target{Host: "devopsy@vm1", Name: "prod", Alias: "box", Path: "shop/prod"})
+	env := sessionExports(&Target{Host: "devopsy@vm1", Name: "prod", Alias: "box", Path: "shop/prod"}, false)
 	if !strings.Contains(env, ServerEnv+"='box'; export "+ServerEnv+"\n") || !strings.Contains(env, AddressEnv+"='box'") {
 		t.Errorf("an environment:\n%s", env)
+	}
+}
+
+// A session given a pseudo-terminal on the server while the operator's colors are off
+// (NO_COLOR at a terminal) carries NO_COLOR: the server's devopsy and compose see a terminal
+// there, and would color what the operator asked plain. Otherwise it carries none.
+func TestSessionExportsNoColor(t *testing.T) {
+	t.Parallel()
+	target := &Target{Host: "devopsy@vm1", Name: "prod", Path: "shop/prod"}
+	if s := sessionExports(target, true); !strings.Contains(s, "NO_COLOR=1; export NO_COLOR\n") {
+		t.Errorf("colors off on a terminal:\n%s", s)
+	}
+	if s := sessionExports(target, false); strings.Contains(s, "NO_COLOR") {
+		t.Errorf("colors as they are:\n%s", s)
 	}
 }
 

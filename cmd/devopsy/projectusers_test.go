@@ -117,10 +117,16 @@ func TestDeployUserLeavesAProjectUsersNames(t *testing.T) {
 	write(t, filepath.Join(home, "door", "users", "devopsy-shop.yaml"), "project: shop\n", 0o644)
 	releases := func() int { e, _ := os.ReadDir(filepath.Join(s.root, "shop", "prod", "releases")); return len(e) }
 	before := releases()
-	for _, args := range [][]string{{"@prod", "--destroy", "--yes"}, {"@prod", "--release"}} {
+	// Its fix is the command typed, by that user's login, or in words when the address names no
+	// server; never a placeholder.
+	for _, args := range [][]string{{"@prod", "--destroy", "--yes"}, {"@prod", "--release"}, {"@devopsy@one:prod", "--release"}} {
 		out, code := s.run(nil, args...)
 		docker, _ := s.logs()
-		if code == 0 || !strings.Contains(out, "compose project shop-prod is under the names of project user devopsy-shop here") ||
+		fix := "address it as that user, devopsy-shop, by its login in the address"
+		if args[0] != "@prod" {
+			fix = "$ devopsy @devopsy-shop@one:prod --release\n"
+		}
+		if code == 0 || !strings.Contains(out, "compose project shop-prod is project user devopsy-shop's on this server") || !strings.Contains(out, fix) || strings.Contains(out, "<") ||
 			strings.Contains(out, "cannot tell its release settings") || docker != "" {
 			t.Errorf("%v (%d):\n%s\n%s", args, code, out, docker)
 		}
@@ -482,7 +488,7 @@ func TestProjectUsersAddWarnsOfProcessesShown(t *testing.T) {
 // with no address known.
 func TestProjectUsersAddSaysTheWayToKeys(t *testing.T) {
 	t.Parallel()
-	way := "devopsy: | add its keys with --ssh-keys --for shop add and each public key's file"
+	way := "devopsy: | it has no key yet: add each public key's file with --ssh-keys --for shop add"
 	generate := "devopsy: | or make a pair for it, its public half added:\ndevopsy: | $ devopsy @devopsy@one: --ssh-keys-generate --for shop\n" +
 		"devopsy: | or a restricted one, for CI:\ndevopsy: | $ devopsy @devopsy@one: --ssh-keys-generate devopsy-shop-ci --for shop --restricted\n"
 	for _, c := range []struct {
@@ -490,11 +496,11 @@ func TestProjectUsersAddSaysTheWayToKeys(t *testing.T) {
 		had, keys bool
 		want      string
 	}{
-		{"devopsy@one:", false, false, "devopsy: project user devopsy-shop for shop, its entry in /e\n" + way + ", on @devopsy@one:\n" + generate},
+		{"devopsy@one:", false, false, "devopsy: project user devopsy-shop for shop, its entry in /e\n" + way + ", by this server's address\n" + generate},
 		{"", false, false, "devopsy: project user devopsy-shop for shop, its entry in /e\n" + way + "\n" +
 			"devopsy: | or make a pair for it, its public half added, with --ssh-keys-generate --for shop from the operator's machine, by this server's address\n" +
 			"devopsy: | or a restricted one, for CI, with --ssh-keys-generate devopsy-shop-ci --for shop --restricted, the same way\n"},
-		{"devopsy@one:", true, false, "devopsy: project user devopsy-shop for shop is there already, its entry in /e\n" + way + ", on @devopsy@one:\n" + generate},
+		{"devopsy@one:", true, false, "devopsy: project user devopsy-shop for shop is there already, its entry in /e\n" + way + ", by this server's address\n" + generate},
 		{"devopsy@one:", true, true, "devopsy: project user devopsy-shop for shop is there already, its entry in /e\n"},
 	} {
 		var out bytes.Buffer
@@ -786,5 +792,24 @@ func TestProjectUsersListSaysTheDoorCannotServe(t *testing.T) {
 		if code == 0 || !strings.Contains(out, "devopsy: error: "+report.DoorConfigUnread.Msg()+"\ndevopsy: | ") || !strings.Contains(out, "devopsy-shop  project shop") {
 			t.Errorf("%s: the list (%d):\n%s", name, code, out)
 		}
+	}
+}
+
+// A project user added for a project the deploy user released here takes over the uid claims
+// those releases left, which its removal later lists as its own: add says so, naming them and
+// that the deploy user's directories stay; with none, nothing.
+func TestProjectUsersAddSaysWhatItTakesOver(t *testing.T) {
+	t.Parallel()
+	var out bytes.Buffer
+	sayTakenOver(report.New(&out, false, 0), "devopsy-shop", "shop", "/srv/shop", nil)
+	if out.Len() != 0 {
+		t.Errorf("no claims, said %q", out.String())
+	}
+	claims := []uids.Claim{{Owner: uids.Owner{Project: "shop", Env: "staging"}, UID: 2034896422}, {Owner: uids.Owner{Project: "shop"}, UID: 1901975403}}
+	sayTakenOver(report.New(&out, false, 0), "devopsy-shop", "shop", "/srv/shop", claims)
+	want := "devopsy: devopsy-shop takes over the uid claims the deploy user's releases of shop left here: env:shop:staging (2034896422), project:shop (1901975403)\n" +
+		"devopsy: | their directories stay the deploy user's, in /srv/shop, until --destroy of each environment, from its checkout, removes them\n"
+	if out.String() != want {
+		t.Errorf("said %q, want %q", out.String(), want)
 	}
 }

@@ -25,7 +25,7 @@ import (
 // run. Nothing to switch or go back to: a failure stops there.
 func runLocalRelease(cwd string, args []string, color bool) int {
 	if len(args) > 0 {
-		return usage(nil, cli.UsageError{Flag: "--release " + vocab.NoTarget, Word: args[0], Remedies: []report.Remedy{report.Fix("", "devopsy --release"), report.Fix("a target's:", "devopsy @<target> --release")}})
+		return usage(nil, cli.UsageError{Flag: "--release " + vocab.NoTarget, Word: args[0], Remedies: []report.Remedy{report.Fix("", "devopsy --release"), report.Fix("a target's, its address before --release")}})
 	}
 	projectDir, err := cli.FindProjectDir(cwd)
 	if err != nil {
@@ -40,7 +40,7 @@ func runLocalRelease(cwd string, args []string, color bool) int {
 			"without a target, --release runs the release steps under defaults: in .devopsy/config.yaml, in place",
 		}, "the project has no release steps under defaults:"),
 			report.Fix("add them to .devopsy/config.yaml, like:\ndefaults:\n  release: {prepare: secrets, run: deploy}"),
-			report.Fix("release to a target instead:", "devopsy @<target> --release"))
+			report.Fix("release to a target instead, its address before --release"))
 	}
 	steps := c.Defaults.Release
 	// Every step runs here: a command that only runs on a target says so
@@ -147,7 +147,7 @@ func runLocalDestroy(cwd string, args []string, color bool) int {
 			what = "runs 'devopsy " + strings.Join(step, " ") + "', then "
 		}
 		if err := typeToGoOn(fmt.Sprintf("this %stakes %s's containers, volumes and built images down and empties %s", what, name, filepath.Join(projectDir, "mnt")), nil,
-			projectWord(name), "nothing removed", false); err != nil {
+			projectWord(name), "nothing removed", false, yesFix(commandWith(nil), false)); err != nil {
 			return failErr(err)
 		}
 	}

@@ -1579,3 +1579,21 @@ func TestImagesNeverFoldTheDoorsLines(t *testing.T) {
 		}
 	}
 }
+
+// A failed compose config keeps compose's words inside devopsy's error, never a raw line apart
+// from what it fails; devopsy's own lines go on as they were said.
+func TestComposeFailedKeepsComposeInside(t *testing.T) {
+	t.Parallel()
+	var said bytes.Buffer
+	err := composeFailed("devopsy: warning: x is deprecated\nerror while interpolating services.db.image: required variable DB is missing a value\n", errors.New("exit status 1"), &said)
+	if err == nil || err.Error() != "compose config: error while interpolating services.db.image: required variable DB is missing a value" || said.String() != "devopsy: warning: x is deprecated\n" {
+		t.Errorf("%v, said %q", err, said.String())
+	}
+	var s *report.Said
+	if err := composeFailed("devopsy: error: compose needs DB, which is not set\n", errors.New("exit status 1"), &said); !errors.As(err, &s) {
+		t.Errorf("devopsy's own lines alone: %v", err)
+	}
+	if err := composeFailed("", errors.New("exit status 1"), &said); err == nil || err.Error() != "compose config: exit status 1" {
+		t.Errorf("nothing said: %v", err)
+	}
+}

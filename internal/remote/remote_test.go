@@ -635,6 +635,14 @@ func TestLockWaitSaysItsTime(t *testing.T) {
 	if out := run("false"); strings.Contains(out, "done waiting") || !strings.Contains(out, "x did not end in 10 minutes") {
 		t.Errorf("a wait that gave up said:\n%s", out)
 	}
+	// A wait on an environment's lock names it by the session's address, which the operator
+	// knows it by, else by its directory.
+	for address, want := range map[string]string{"prod": "waiting for a snapshot of @prod,", "": "waiting for a snapshot of /srv/shop/prod,"} {
+		script := "set -eu\ndevopsy() { echo \"$*\"; }\nflock() { [ \"$1\" != -n ]; }\nbase=/srv/shop/prod\n" + AddressEnv + "=" + Quote(address) + "\n" + envOn + lockWait(6, false, "a snapshot of ${env_on:-$base}")
+		if out, _ := exec.Command("sh", "-c", script).CombinedOutput(); !strings.Contains(string(out), want) {
+			t.Errorf("a wait, the session's address %q:\n%s", address, out)
+		}
+	}
 }
 
 // devopsy's containers found by their labels: only the push needs it,
@@ -720,7 +728,7 @@ func TestFormatReleases(t *testing.T) {
 	got := FormatReleases(out, false, 0)
 	for _, want := range []string{"* 20261005120000", "main@0123456789+dirty", "\n    registry/app:abc mariadb:11 (11.8.9)\n  20261004120000", "FAILED",
 		"Images the project's removals left (each pruning retries):\n  mariadb:11  app-prod, release 20261001000000, ", "\n    a container of app-prod uses its image\n",
-		"Names the project's removals kept for a release's tool (each pruning removes them once no tool runs by them):\n  jq:1.8  app-prod, release 20261001000000, "} {
+		"Images kept after their release went, for the tools still running on them (each pruning removes one once no tool runs on it):\n  jq:1.8  app-prod, release 20261001000000, "} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in:\n%s", want, got)
 		}
@@ -1013,7 +1021,7 @@ exit 0
 
 	// abort, on a later release: back to the previous one, restarted.
 	_, errOut, err = run(root, "2", "abort\n")
-	if err == nil || current(root) != "releases/1/code" || !strings.Contains(errOut, "sync failed (1), current is back to 1") {
+	if err == nil || current(root) != "releases/1/code" || !strings.Contains(errOut, "the sync failed (1), current is back to 1") {
 		t.Fatalf("abort (%v), current %q:\n%s", err, current(root), errOut)
 	}
 	if _, err := os.Stat(filepath.Join(base, "releases", "2", FailedFile)); err != nil {
@@ -1613,7 +1621,8 @@ exit 0
 	// A failed build: not live, no run step. The pull it made before
 	// failing stays: devopsy never moves a pulled name back, which another
 	// environment may run (release 1's data services are held by digest).
-	if out, err := release("2", "FAIL_BUILD=3"); err == nil || current() != "releases/1/code" || !strings.Contains(out, "release 2 not made current") {
+	// compose's lines are its only words, so devopsy's error names the fetch.
+	if out, err := release("2", "FAIL_BUILD=3"); err == nil || current() != "releases/1/code" || !strings.Contains(out, "devopsy: error: release 2 not made current: its images' fetch failed (") {
 		t.Fatalf("failed build (%v), current %q:\n%s", err, current(), out)
 	}
 	if got := calls(root); strings.Contains(got, "deploy") {
@@ -1649,6 +1658,10 @@ exit 0
 	}
 	if got := calls(root); strings.Contains(got, "current: deploy") || !strings.HasSuffix(got, "current: --mnt-owners restored\ncurrent: --check-mounts restored restart\ncurrent: --release-steps restart run\n") {
 		t.Errorf("failed owners calls:\n%s", got)
+	}
+	// The restart's own owners failing goes on, a warning: the one error is the outcome's.
+	if out, err := release("33", "FAIL_RUN=4", "FAIL_OWNERS=1"); err == nil || current() != "releases/1/code" || !strings.Contains(out, "warning: giving the entries of mnt and the named volumes to their owners failed (5): restarting 1 anyway") || strings.Count(out, "error: ") != 1 {
+		t.Errorf("the restart's owners failing (%v):\n%s", err, out)
 	}
 
 	// The restart's mounts check refusing (a link, or the util image with
@@ -1777,10 +1790,10 @@ exit 0
 		t.Errorf("image calls:\n%s\nwant:\n%s", got, want)
 	}
 	// A profile's image that fails to pull fails the release before it
-	// goes live, like any pull.
+	// goes live, like any pull, devopsy's error naming the fetch.
 	write(t, filepath.Join(root, image2.Path, "releases", "2", CodeDir, ".devopsy", "compose.yaml"), "services: {}\n")
 	writeRecord(t, filepath.Join(root, image2.Path), "2", ModeImage)
-	if out, err := run(root, script(image2, "2", false), "FAIL_PROFILE_PULL=1"); err == nil || !strings.Contains(out, "release 2 not made current") || strings.Contains(calls(root), "deploy") {
+	if out, err := run(root, script(image2, "2", false), "FAIL_PROFILE_PULL=1"); err == nil || !strings.Contains(out, "devopsy: error: release 2 not made current: its images' fetch failed (") || strings.Contains(calls(root), "deploy") {
 		t.Errorf("a profile's pull failing (%v):\n%s", err, out)
 	}
 	if l, _ := os.Readlink(filepath.Join(root, image2.Path, "current")); l != "releases/1/code" {
@@ -1844,9 +1857,10 @@ exit 0
 		t.Fatalf("instances not bookmarked")
 	}
 
-	// a's next release prunes a's first: b's bookmark holds X.
-	if out := release("a", "2", "def", "Y"); !strings.Contains(out, "kept registry/app:abc, mariadb:11: other releases use them too") {
-		t.Errorf("pruning a release whose images others hold says nothing:\n%s", out)
+	// a's next release prunes a's first: b's bookmark holds X. The release pruned is said, a
+	// rollback fewer; the images others keep are no news, said at -v alone.
+	if out := release("a", "2", "def", "Y"); !strings.Contains(out, "devopsy: pruned release 1\n") || strings.Contains(out, "kept registry/app:abc") {
+		t.Errorf("pruning a release whose images others hold, said:\n%s", out)
 	}
 	if exists("app/a/prod/releases/1") || fakeImage(root, "registry/app:devopsy-app-a-prod-1") != "" {
 		t.Errorf("a's release 1 not pruned")
@@ -1984,8 +1998,8 @@ exit 0
 	if rs := ParseReleases(out); len(rs) != 1 || rs[0].ID != "2" {
 		t.Errorf("releases parsed: %+v", rs)
 	}
-	// Each image with its version, else its short digest.
-	write(t, filepath.Join(root, "app/a/prod/releases/2", ImagesFile), "registry/app:abc\tI1\tapp\tpulled\tregistry/app@sha256:0123456789abcdef\t1.2\nmariadb:11\tI2\tdatabase\tpulled\tmariadb@sha256:0123456789abcdef\napp-a-prod-x\tI3\tx\town\n")
+	// Each image with its version, else its short digest, once however many services run it.
+	write(t, filepath.Join(root, "app/a/prod/releases/2", ImagesFile), "registry/app:abc\tI1\tapp\tpulled\tregistry/app@sha256:0123456789abcdef\t1.2\nmariadb:11\tI2\tdatabase\tpulled\tmariadb@sha256:0123456789abcdef\nmariadb:11\tI2\treplica\tpulled\tmariadb@sha256:0123456789abcdef\napp-a-prod-x\tI3\tx\town\n")
 	out, _ = run(ReleasesScript(target("a")))
 	if rs := ParseReleases(out); len(rs) != 1 || strings.Join(rs[0].Images, " ") != "registry/app:abc=1.2 mariadb:11=sha256:0123456789ab app-a-prod-x" {
 		t.Errorf("images with versions: %+v", rs)
@@ -2030,9 +2044,9 @@ exit 0
 		t.Errorf("remove 7, cut off before (%v):\n%s", err, out)
 	}
 
-	// With Docker not answering, nothing is removed, the record included.
+	// With Docker not answering, nothing is removed, the record included, said in one error.
 	out, err = run(DestroyScript(target("a"), ""), "FAKE_DOCKER_DOWN=1")
-	if err == nil || !strings.Contains(out, "Docker is not answering") || !exists("app/a/prod/releases/2") || !exists(filepath.Join("app", ImagesLeftFile)) {
+	if err == nil || !strings.Contains(out, "devopsy: error: Docker is not answering\n") || strings.Count(out, "devopsy: error: ") != 1 || !exists("app/a/prod/releases/2") || !exists(filepath.Join("app", ImagesLeftFile)) {
 		t.Errorf("destroy with Docker down (%v):\n%s", err, out)
 	}
 	// A door that refuses (a project user's docker) is said as the door said it, not as Docker
@@ -2101,7 +2115,7 @@ exit 0
 	write(t, filepath.Join(base, images.HistoryFile), "1\tdb\tran\tmariadb:11.8\tI1\tmariadb@I1\t11.8\t11.8\n")
 	out, err := release("2", "DB=mariadb:11.4", "IMG=I0")
 	var exit *exec.ExitError
-	if !errors.As(err, &exit) || exit.ExitCode() != 1 || current() != "releases/1/code" || !strings.Contains(out, "db: devopsy.data.version=11.4 is lower than its data's version, 11.8") || !strings.Contains(out, "release 2 not made current") || !strings.Contains(out, "devopsy @"+HintAddress(tg)+" --release --accept-image db") || strings.Contains(out, "pulling") {
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 || current() != "releases/1/code" || !strings.Contains(out, "db: devopsy.data.version=11.4 is lower than its data's version, 11.8") || !strings.Contains(out, "release 2 not made current") || !strings.Contains(out, "devopsy @"+HintAddress(tg)+" --release --accept-image db") || strings.Contains(out, "pulling") || strings.Count(out, "devopsy: error: ") != 1 {
 		t.Fatalf("refused release 2 (%v), current %q:\n%s", err, current(), out)
 	}
 	if fakeImage(root, "mariadb:11.4") != "" {
@@ -2341,7 +2355,7 @@ exit 0
 
 	// Release 4 gets SIGTERM while it builds, after pulling mariadb:11.
 	out4, code := interrupt(command("4", "FAKE_HANG=1"), func() {})
-	if code != 130 || !strings.Contains(out4, "the images' fetch was interrupted") || !strings.Contains(out4, "release 4 not made current") {
+	if code != 130 || !strings.Contains(out4, "the images' fetch was interrupted") || !strings.Contains(out4, "release 4 not made current") || strings.Count(out4, "devopsy: error: ") != 1 {
 		t.Fatalf("interrupted release 4 (exit %d):\n%s", code, out4)
 	}
 	if !exists("releases/4/"+FailedFile) || exists("releases/4/"+FetchingFile) {
@@ -2368,7 +2382,7 @@ exit 0
 			t.Errorf("the rollback marked release 1 as fetching")
 		}
 	})
-	if code != 130 || !strings.Contains(outR, "rolling back to 1") || !strings.Contains(outR, "the images' fetch was interrupted") || !strings.Contains(outR, "nothing changed: current is still 3") {
+	if code != 130 || !strings.Contains(outR, "rolling back to 1") || !strings.Contains(outR, "the images' fetch was interrupted") || !strings.Contains(outR, "nothing changed: current is still 3") || strings.Count(outR, "devopsy: error: ") != 1 {
 		t.Fatalf("interrupted rollback (exit %d):\n%s", code, outR)
 	}
 	if l, _ := os.Readlink(filepath.Join(base, "current")); l != "releases/3/code" {
@@ -2505,10 +2519,17 @@ func TestLeftoverImagesRecord(t *testing.T) {
 		}
 		return string(out)
 	}
-	if out := run(LeftoverScript(tg, false)); strings.TrimSpace(out) != filepath.Join(root, "app") {
+	if out := run(LeftoverScript(tg, false)); strings.TrimSpace(out) != filepath.Join(root, "app")+"\tenv" {
 		t.Errorf("leftovers: %q", out)
 	}
-	if out := run(LeftoverScript(tg, true)); !strings.Contains(out, "forgetting the images "+filepath.Join(root, "app")+"'s removals left: mariadb:devopsy-app-prod-1") || fileExists(filepath.Join(root, "app")) {
+	// Without a .env, only the record of the images its removals left: said so, so --destroy
+	// never warns of a .env that is not there.
+	os.Remove(filepath.Join(root, "app", ".env"))
+	if out := run(LeftoverScript(tg, false)); strings.TrimSpace(out) != filepath.Join(root, "app")+"\timages" {
+		t.Errorf("leftovers without a .env: %q", out)
+	}
+	write(t, filepath.Join(root, "app", ".env"), "")
+	if out := run(LeftoverScript(tg, true)); !strings.Contains(out, "devopsy: forgot the images "+filepath.Join(root, "app")+"'s removals left for a later pruning: mariadb:devopsy-app-prod-1\n") || fileExists(filepath.Join(root, "app")) {
 		t.Errorf("purge:\n%s", out)
 	}
 	// A level holding nothing to ask about (no .env, no record: its lock
@@ -3225,7 +3246,7 @@ func TestImportMarkRefusals(t *testing.T) {
 	write(t, mark, importMark)
 	// Its ways out as a local error's: numbered, under "to fix it".
 	wantImport := []string{"the import of db into @vm1:prod did not complete",
-		"devopsy: | to fix it, do one of these:\ndevopsy: | 1. import it again, from a complete file:\ndevopsy: |    $ devopsy @vm1:prod --import db < <file>\ndevopsy: | 2. go on with the data as it is",
+		"devopsy: | to fix it, do one of these:\ndevopsy: | 1. import it again, a complete file on its stdin:\ndevopsy: |    $ devopsy @vm1:prod --import db\ndevopsy: | 2. go on with the data as it is",
 		"devopsy: |    $ devopsy @vm1:prod --import db --resolved"}
 	for name, script := range map[string]string{
 		"upload":   UploadScript(tg, false),
@@ -3827,12 +3848,20 @@ exit 0
 
 // An import mark's ways out name their commands as commands, never in
 // their texts, so each shows bold after "$ " to copy: fixing the data by
-// hand is a way of its own, its commands in order.
+// hand is a way of its own, its commands in order. None holds a
+// placeholder (< <file>), which a shell stops at when pasted: what goes on
+// stdin is said in the text.
 func TestImportFixesTextsNameNoCommand(t *testing.T) {
 	t.Parallel()
+	placeholder := regexp.MustCompile(`<[a-z][a-z-]*>`)
 	for _, r := range ImportFixes("prod", "db", true) {
 		if strings.Contains(r.Text, "devopsy @") {
 			t.Errorf("a fix's text names a command: %q", r.Text)
+		}
+		for _, c := range r.Cmds {
+			if placeholder.MatchString(c) {
+				t.Errorf("a fix offers a command with a placeholder, which fails when copied: %q", c)
+			}
 		}
 	}
 }

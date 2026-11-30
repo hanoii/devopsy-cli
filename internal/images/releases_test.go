@@ -75,6 +75,13 @@ func TestRollbackTarget(t *testing.T) {
 	if got := RollbackTarget(layout(t, "1", "1", "2b")); got != "" {
 		t.Errorf("target %q, want none", got)
 	}
+	// What a rollback with nowhere to go names: the newest rolled-back release above current.
+	if got := RolledBackAbove(layout(t, "1", "1", "2b", "3b")); got != "3" {
+		t.Errorf("rolled back above %q, want 3", got)
+	}
+	if got := RolledBackAbove(layout(t, "2", "1", "2")); got != "" {
+		t.Errorf("rolled back above %q, want none", got)
+	}
 }
 
 // Every id is checked before anything goes; then each with its images.

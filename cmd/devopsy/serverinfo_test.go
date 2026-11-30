@@ -418,7 +418,7 @@ func TestServerInfoReport(t *testing.T) {
 		{"full snapshot disk", func(i *remote.ServerInfo) {
 			i.SnapshotRoot = "/backups"
 			i.Disks = append(i.Disks, remote.Disk{Paths: []string{"snapshots=/backups"}, Type: "ext4", Size: 100e9, Free: 1e9, Used: 99e9})
-		}, "", "/backups is 99% full|$ devopsy @<target> --snapshots remove <id>"},
+		}, "", "/backups is 99% full|--snapshots lists them, --snapshots remove removes one"},
 		{"snapshot root on the data", func(i *remote.ServerInfo) {
 			i.SnapshotRoot = "/backups"
 			i.Disks[0].Paths = append(i.Disks[0].Paths, "snapshots=/backups")
@@ -436,7 +436,7 @@ func TestServerInfoReport(t *testing.T) {
 		}, "", "role proxy is held by traefik-prod and other-prod|"},
 		{"first release failed", func(i *remote.ServerInfo) {
 			i.Environments = append(i.Environments, remote.Environment{Path: "shop/dev", Status: "none\t20261027110000\n"})
-		}, "", "none: 20261027110000 failed|$ devopsy @vm1:dev --status"},
+		}, "", "nothing live: 20261027110000 failed|$ devopsy @vm1:dev --status"},
 		{"cut", func(i *remote.ServerInfo) {
 			i.Environments[1].Status += "cut\t20261027115000\trelease\t20261026000000\n"
 		}, "", "the release of 20261027115000 was cut off past its switch: its run step may not have run|devopsy @vm1:prod --status"},
@@ -454,6 +454,28 @@ func TestServerInfoReport(t *testing.T) {
 		{"restarting", func(i *remote.ServerInfo) {
 			i.Containers = append(i.Containers, remote.HostContainer{Project: "shop-prod", Service: "db", State: "restarting"}, remote.HostContainer{Project: "shop-prod", Service: "worker", State: "running", Health: "unhealthy"})
 		}, "", "db restarting, worker unhealthy|"},
+		// A release with containers and none running (a stop, a crash) is down.
+		{"none running", func(i *remote.ServerInfo) {
+			for j := range i.Containers {
+				if i.Containers[j].Project == "shop-staging" {
+					i.Containers[j].State = "exited"
+				}
+			}
+		}, "", "none of 1 running|"},
+		// None running where a mark says why (a restore that did not complete keeps what it
+		// stopped down): the mark's warning alone, never a reload's that it refuses.
+		{"none running, marked", func(i *remote.ServerInfo) {
+			for j := range i.Containers {
+				if i.Containers[j].Project == "shop-staging" {
+					i.Containers[j].State = "exited"
+				}
+			}
+			for j := range i.Environments {
+				if i.Environments[j].Path == "shop/Staging" {
+					i.Environments[j].Status += "partial\t" + remote.IncompleteLine("2026-10-27 11:00:00", "20261020000000", remote.IncompleteRestore, "it failed")
+				}
+			}
+		}, "", "the restore of snapshot 20261020000000 did not complete|"},
 		{"paused", func(i *remote.ServerInfo) {
 			i.Containers = append(i.Containers, remote.HostContainer{Project: "shop-prod", Service: "web", State: "paused"})
 		}, "", "web paused|"},
@@ -974,7 +996,7 @@ exec "$(dirname "$DOCKER_LOG")/bin/docker" "$@"
 		"  disks       /  ",
 		"  roles       traefik-prod: proxy, exports: BASE_DOMAIN=vm1.example.com\n",
 		"  shop        project uid ",
-		"\n  ├─ dev      not released yet\n  │           warning: none: 19990101000000 failed\n  │           | in shop's checkout:\n  │           | $ devopsy @devopsy@one:dev --status\n",
+		"\n  ├─ dev      not released yet\n  │           warning: nothing live: 19990101000000 failed\n  │           | in shop's checkout:\n  │           | $ devopsy @devopsy@one:dev --status\n",
 		// An instance's environments under its name, a level down.
 		"\n  ├─ eu\n  │  └─ prod  not released yet\n",
 		"\n  └─ prod     released just now by ",
@@ -1052,7 +1074,7 @@ exec "$(dirname "$DOCKER_LOG")/bin/docker" "$@"
 	// in process; refused elsewhere (macOS: CI runs both).
 	out, code = s.run([]string{"PATH=" + bin + ":" + filepath.Join(filepath.Dir(s.root), "bin") + ":/usr/bin:/bin"}, "--server-info")
 	if runtime.GOOS != "linux" {
-		if code != 1 || !strings.Contains(out, "reads the Linux server it runs on, and this is "+runtime.GOOS) || !strings.Contains(out, "$ devopsy @<server> --server-info") || strings.Contains(out, "this machine (") {
+		if code != 1 || !strings.Contains(out, "reads the Linux server it runs on, and this is "+runtime.GOOS) || !strings.Contains(out, "name the server before it (@vm1:, say)") || strings.Contains(out, "this machine (") {
 			t.Errorf("not on Linux: exit %d:\n%s", code, out)
 		}
 		return
@@ -1061,7 +1083,7 @@ exec "$(dirname "$DOCKER_LOG")/bin/docker" "$@"
 		"this machine (",
 		"  releases    " + s.root,
 		"  roles       traefik-prod: proxy, exports: BASE_DOMAIN=vm1.example.com\n",
-		"\n  ├─ dev      not released yet\n  │           warning: none: 19990101000000 failed\n",
+		"\n  ├─ dev      not released yet\n  │           warning: nothing live: 19990101000000 failed\n",
 		"$ cd " + filepath.Join(s.root, "shop", "dev", "current") + " && devopsy --status",
 	} {
 		if !strings.Contains(out, want) {

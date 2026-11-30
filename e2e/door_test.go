@@ -336,7 +336,7 @@ func TestDoorProjectsLife(t *testing.T) {
 		".devopsy/config.yaml":  "project: doorstray\ndefaults:\n  mode: image\n  release: up -d --wait\nenvironments:\n  prod: {}\n",
 		".devopsy/compose.yaml": "services:\n  web:\n" + doorService + "    command: [sleep, infinity]\n",
 	})
-	if out, code := op(t, stray, "devopsy @prod --release"); code == 0 || !saysWords(out, "devopsy-doorlife can only work with environments of project doorlife, not doorstray's") {
+	if out, code := op(t, stray, "devopsy @prod --release"); code == 0 || !saysWords(out, "devopsy-doorlife works only with project doorlife's environments, and this checkout's project is doorstray") {
 		t.Errorf("another project's release as devopsy-doorlife (%d):\n%s", code, out)
 	}
 	if out, code := doorRoot(t, "ls -A /home/devopsy-doorlife"); code != 0 || strings.Contains(out, "doorstray") {
@@ -392,8 +392,9 @@ func TestDoorProjectsLife(t *testing.T) {
 	// --status lists a service with no container: compose config, as the
 	// project user, needs no door.
 	release("a service removed", "rm -fs web")
-	if out := release("--status", "--status"); !strings.Contains(out, "web") || !strings.Contains(out, "no container") {
-		t.Errorf("--status does not list web, removed:\n%s", out)
+	// Its one service gone, the release is down: --status warns (3).
+	if out, code := op(t, dir, "devopsy @prod --status"); code != 3 || !strings.Contains(out, "web") || !strings.Contains(out, "no container") || !strings.Contains(out, "none of 1 running") {
+		t.Errorf("--status does not list web, removed, or warn (%d):\n%s", code, out)
 	}
 	release("its service back", "up -d --wait web")
 	if out, code := op(t, dir, "NOTE=hello devopsy @prod --vars set NOTE"); code != 0 {
@@ -2129,7 +2130,7 @@ echo "entry $(ls /home/devopsy/.config/devopsy/door/users/ 2>/dev/null | grep -c
 		t.Fatalf("subordinate ids for %s (%d): %s", user, code, out)
 	}
 	if out, code := op(t, "/", "devopsy @devopsy@doorsrv2: --project-users add "+project+" 2>&1"); code != 0 ||
-		!strings.Contains(out, "project user "+user+" for "+project+" is there already") || !strings.Contains(out, "add its keys with --ssh-keys --for "+project) {
+		!strings.Contains(out, "project user "+user+" for "+project+" is there already") || !strings.Contains(out, "add each public key's file with --ssh-keys --for "+project) {
 		t.Fatalf("add again (%d): %s", code, out)
 	}
 	if out, _ := root(host); out != made+"entry 1\n" {
@@ -2407,7 +2408,7 @@ volumes:
 	// add refuses a name sharing compose names with a project there, and refuses while the
 	// deploy user is in the project users' group, which has sshd ignore its own keys: once sshd
 	// has the door that locks its logins out at once, so the add is asked on the server.
-	if out, code := op(t, "/", "devopsy @devopsy@doorsrv2: --project-users add doorpair-eu 2>&1"); code == 0 || !strings.Contains(out, "doorpair-eu extends doorpair's name") {
+	if out, code := op(t, "/", "devopsy @devopsy@doorsrv2: --project-users add doorpair-eu 2>&1"); code == 0 || !strings.Contains(out, "doorpair-eu would share compose names with doorpair") {
 		t.Errorf("a name extending another project's (%d): %s", code, out)
 	}
 	// The deploy user is the one the server's record names, as --server-setup writes it: in the
@@ -2452,7 +2453,7 @@ func TestDoorRefusesBeforeTheSwitch(t *testing.T) {
 	if code == 0 {
 		t.Fatalf("a service with no user released:\n%s", out)
 	}
-	if !strings.Contains(out, "refused") || !strings.Contains(out, "<uid>:<gid> in numbers") {
+	if !strings.Contains(out, "refused") || !strings.Contains(out, "no user:, where this environment's uid goes") {
 		t.Errorf("the refusal does not say what is wrong:\n%s", out)
 	}
 	t.Logf("the refusal:\n%s", out)
@@ -3104,7 +3105,7 @@ func TestDoorRestartOffersTheRelease(t *testing.T) {
 		t.Fatalf("a file changed in place (%d): %s", code, out)
 	}
 	out, code := op(t, dir, "devopsy @prod restart web 2>&1")
-	if want := "keeps the copy each was made with\ndevopsy: | web: ./.devopsy/conf\ndevopsy: | to fix it:\ndevopsy: | release again, with any change made in the checkout, which makes these containers again:\ndevopsy: | $ devopsy @devopsy-doorseal@doorsrv:prod --release\n"; code != 0 || !strings.Contains(out, want) {
+	if want := "keeps the copy each was made with\ndevopsy: | web: ./.devopsy/conf\ndevopsy: | to fix it:\ndevopsy: | release again, with any change made in the checkout, which makes these containers again:\ndevopsy: | $ devopsy @prod --release\n"; code != 0 || !strings.Contains(out, want) {
 		t.Errorf("a restart (%d), want:\n%s\ngot:\n%s", code, want, out)
 	}
 }

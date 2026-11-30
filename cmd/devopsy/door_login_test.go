@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/hanoii/devopsy-cli/internal/door"
+	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
 // A project user's docker login takes docker login's own words, and refuses a password on the
@@ -30,6 +32,18 @@ func TestParseLogin(t *testing.T) {
 	for _, in := range []string{"-p s3cret x", "--password s3cret", "--password=s3cret", "-ps3cret", "-u", "--config /tmp x", "a b"} {
 		if _, err := parseLogin(strings.Fields(in)); err == nil {
 			t.Errorf("%q: taken", in)
+		}
+	}
+	// A password on the command line: its fix is the login on stdin with the user and
+	// registry given, in words with an example when no user was, never a placeholder.
+	for in, want := range map[string]string{
+		"-u alice -p s3cret reg.example.com": "docker login --username alice --password-stdin reg.example.com",
+		"-p s3cret reg.example.com":          "",
+	} {
+		_, err := parseLogin(strings.Fields(in))
+		var f *report.Failure
+		if !errors.As(err, &f) || len(f.Remedies) != 1 || strings.Join(f.Remedies[0].Cmds, "") != want || strings.Contains(f.Remedies[0].Text, "<") {
+			t.Errorf("%q: %+v", in, err)
 		}
 	}
 }

@@ -183,6 +183,30 @@ func TestCheckFileRefuses(t *testing.T) {
 	}
 }
 
+// A refusal a project user reads says what the rule takes, never an example the next check
+// refuses: a user that is a name, none at all or the host's points to this environment's uid
+// as uid and gid; sysctls and group_add are named apart; a capability names the one allowed.
+func TestCheckFileRefusalsSayTheRule(t *testing.T) {
+	t.Parallel()
+	const uid = `this environment's uid goes, as uid and gid ("${DEVOPSY_UID:?}:${DEVOPSY_UID:?}", or DEVOPSY_PROJECT_UID)`
+	for name, c := range map[string]struct{ service, want string }{
+		"a name":       {`{"image":"busybox:1.37","user":"root","security_opt":["no-new-privileges"]}`, `web: user "root": a name, where this environment's uid goes in numbers, as uid and gid`},
+		"none":         {`{"image":"busybox:1.37","security_opt":["no-new-privileges"]}`, "web: no user:, where " + uid},
+		"the host's":   {`{"image":"busybox:1.37","user":"0:0","security_opt":["no-new-privileges"]}`, "web: user 0:0: an id of the host's, where " + uid},
+		"sysctls":      {safe(`,"sysctls":{"net.ipv4.ip_forward":"1"}`), "web: sysctls, which a project user's service may not set"},
+		"a key":        {safe(`,"privileged":true`), "web: privileged, a key a project user's service may not hold"},
+		"a capability": {safe(`,"cap_add":["SYS_ADMIN"]`), "web: cap_add SYS_ADMIN: NET_BIND_SERVICE is the one capability a project user's service may add"},
+	} {
+		errs := CheckFile(parse(t, `{"name":"shop-prod","services":{"web":`+c.service+`}}`), testPolicy, "up", &fakePaths{})
+		if !anyHolds(errs, c.want) {
+			t.Errorf("%s: want a refusal holding %q, got %v", name, c.want, errs)
+		}
+		if name == "sysctls" && anyHolds(errs, "group_add") {
+			t.Errorf("sysctls alone refused as group_add too: %v", errs)
+		}
+	}
+}
+
 // A service's labels in a list are checked as in a map: the file is the caller's, and
 // compose takes a list too (docker compose config turns it into these labels), where
 // checkLabels and carriesLabel would leave a role, devopsy's own labels and the vet's

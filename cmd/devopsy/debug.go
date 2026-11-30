@@ -350,6 +350,7 @@ func debugTargets(st style, projectDir, name string, asYAML, color bool) int {
 			row("parent", name+" "+cmp.Or(address, st.warn("no server yet")), t.From["parent"])
 		}
 		row("inherit", strings.Join(t.Inherit, ", "), t.From["inherit"])
+		row("snapshots", snapshotsLine(t), "")
 		keys := make([]string, 0, len(t.Env))
 		for k := range t.Env {
 			keys = append(keys, k)
@@ -647,7 +648,7 @@ func debugImports(st style, color bool) int {
 		state := ""
 		switch {
 		case s.Stale():
-			state = st.warn("STALE: release " + s.Project + " again")
+			state = st.warn("STALE: reload " + s.Project)
 			stale++
 		case s.Set:
 			state = fmt.Sprintf("set by the target: %q", s.Release)
@@ -671,7 +672,7 @@ func debugImports(st style, color bool) int {
 		fmt.Print(g.String())
 	}
 	if stale > 0 {
-		fmt.Printf("\n%d stale: each release keeps what it imported, so release those projects again.\n", stale)
+		fmt.Printf("\n%d stale: each release keeps what it imported until a reload or a release, so reload those projects.\n", stale)
 	}
 	return 0
 }
@@ -703,4 +704,24 @@ func orNone(list []string) string {
 		return "none"
 	}
 	return strings.Join(list, ", ")
+}
+
+// snapshotsLine is t's snapshot settings as they apply, each kind's keep shown when off too
+// (a keep set for a kind left off is a mistake to see): manual on, keep 3; release off
+// (keep 2); mirror off.
+func snapshotsLine(t *remote.Target) string {
+	kind := func(name string, s remote.SnapshotSetting) string {
+		if s.Enabled {
+			return name + " on, keep " + keepWord(s.Keep)
+		}
+		if s.Keep != 0 {
+			return name + " off (keep " + keepWord(s.Keep) + ")"
+		}
+		return name + " off"
+	}
+	mirror := "mirror off"
+	if t.SnapshotsMirror {
+		mirror = "mirror on"
+	}
+	return kind("manual", t.SnapshotsManual) + "; " + kind("release", t.SnapshotsRelease) + "; " + mirror
 }

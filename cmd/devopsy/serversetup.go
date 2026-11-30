@@ -119,7 +119,8 @@ func runServerSetup(t *remote.Target, args []string) int {
 	}
 	if !run {
 		if refused {
-			report.Error(cmp.Or(refusedLine(f), nothingChanged))
+			// The refusals said their errors: this is the outcome.
+			report.Info(cmp.Or(refusedLine(f), nothingChanged))
 			return 1
 		}
 		inSync()

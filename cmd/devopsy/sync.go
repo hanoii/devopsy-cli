@@ -62,6 +62,14 @@ type syncJob struct {
 	// (remote.ParentEnvHeader), resolved anew by later refreshes.
 	from     bool
 	fromAddr string
+	// inherited are the keys the child inherits now that its own shared/.env does not set
+	// (remote.Current.Inherited), read for a sync from another environment than its parent,
+	// and flag the command that syncs (--sync, --reset, --release-sync, --release): what
+	// inheritVars refuses to drop (inheritLost).
+	inherited []string
+	flag      string
+	// read is the source's values as checkInherited read them, which inheritVars takes.
+	read *parentVars
 	// images are the parent's data's windows (images.Set.ParentData), read
 	// in the preflight: the child's side checks and takes them over, the
 	// push refuses when they changed since.
@@ -104,6 +112,105 @@ func (job *syncJob) again(flag string) string {
 	return flag
 }
 
+// fromOther says whether the sync is from another environment than the child's parent. A
+// parent that resolves is told by its server (ssh -G's user, host and port, or the one
+// machine the preflight's probe found the source on, job.sameHost, beside the child's) and
+// its path; one that does not resolve for want of a server by its environment at the child's
+// instance, on whatever server the --from names.
+func (job *syncJob) fromOther() bool {
+	if !job.from {
+		return false
+	}
+	c, p := job.child, job.parent
+	pt := c.ParentTarget
+	if c.ParentErr != nil || pt == nil {
+		return p.Name != c.Parent || p.Instance != c.Instance
+	}
+	if p.Path != pt.Path {
+		return true
+	}
+	return !sameHost(p.Host, pt.Host) && !(job.sameHost && sameHost(pt.Host, c.Host))
+}
+
+// source names the environment a sync copies from in what its preflight refuses: "the
+// parent", or "the source" for a --from another environment.
+func (job *syncJob) source() string {
+	if job.fromOther() {
+		return "the source"
+	}
+	return "the parent"
+}
+
+// inheritFrom is what the refusal of a sync from another environment than the child's
+// parent says (remote.InheritFrom), the sync flag's (--sync, --reset, --release-sync,
+// --release); nil for the parent's sync.
+func (job *syncJob) inheritFrom() *remote.InheritFrom {
+	if !job.fromOther() {
+		return nil
+	}
+	c := job.child
+	w := &remote.InheritFrom{From: targetRef(job.parent), Name: job.parent.Name, Hint: remote.HintAddress(job.parent),
+		Again: "devopsy @" + remote.HintAddress(c) + " " + job.again(job.flag)}
+	if c.ParentErr == nil && c.ParentTarget != nil {
+		w.Parent = "devopsy @" + remote.HintAddress(c) + " " + job.flag
+	}
+	return w
+}
+
+// inheritLost is the refusal of a sync from another environment than the child's parent
+// that gives less than the child inherits now (job.inherited, the child's check's,
+// remote.Current.Inherited): a key the source's inherit: does not name, or one it has no
+// value for (once its values are read, job.read), a key both when it is both. nil when
+// nothing is lost.
+func (job *syncJob) inheritLost() error {
+	w := job.inheritFrom()
+	if w == nil {
+		return nil
+	}
+	var unnamed, unset []string
+	for _, k := range job.inherited {
+		if !slices.Contains(job.inherit, k) {
+			unnamed = append(unnamed, k)
+		}
+		if job.read != nil {
+			if _, ok := nearestValue(job.read.levels, k); !ok {
+				unset = append(unset, k)
+			}
+		}
+	}
+	if len(unnamed)+len(unset) == 0 {
+		return nil
+	}
+	return w.InheritLoss(job.child, unnamed, unset)
+}
+
+// nearestValue is key k's value in a source's levels (readParent's), nearest first, as the
+// child's inherit.env takes it.
+func nearestValue(levels map[string]map[string]string, k string) (string, bool) {
+	for _, l := range []string{"shared", "inherit", "instance", "project", "parent"} {
+		if v, ok := levels[l][k]; ok {
+			return v, true
+		}
+	}
+	return "", false
+}
+
+// checkInherited refuses, before the question and anything a release runs first, a sync from
+// another environment than the child's parent that would drop a key the child inherits: its
+// source's values read (a session of its own, kept on the job for inheritVars), a key the
+// source's inherit: does not name or has no value for.
+func (job *syncJob) checkInherited(ctx context.Context) error {
+	if job.inheritFrom() == nil || len(job.inherited) == 0 {
+		return nil
+	}
+	read, err := readParent(ctx, job.parent, true)
+	if err != nil {
+		return err
+	}
+	job.read = &read
+	return job.inheritLost()
+}
+
 // sourceRef is what the child's copy names as its source: a --from's
 // address as typed, else the parent's.
 func (job *syncJob) sourceRef() string {
@@ -128,26 +235,26 @@ func newSyncID() string {
 // project, released; across servers, a child the parent's server can
 // reach, and the sync's key pair; with the child's facts (a release's
 // check), both sides of one kind and the child's host keys there.
-func syncPreflight(c, p *remote.Target, projectName string, reset bool, child *remote.Current) (*syncJob, error) {
+func syncPreflight(c, p *remote.Target, projectName string, reset bool, from string, child *remote.Current) (*syncJob, error) {
 	if c.Parent == "" {
-		return nil, fmt.Errorf("@%s is not a child: environment %s has no parent: in %s", c.Address, c.Name, cmp.Or(c.File, "the project's config"))
+		return nil, fmt.Errorf("@%s is not a child: environment %s has no parent: in %s", targetRef(c), c.Name, cmp.Or(c.File, "the project's config"))
 	}
 	if p == nil {
 		return nil, fmt.Errorf("environment %s: its parent %s is not resolved", c.Name, c.Parent)
 	}
 	if p.Project == nil || c.Project == nil || p.Project.Name != c.Project.Name {
-		return nil, fmt.Errorf("@%s is not an environment of %s: a sync copies between environments of one project", p.Address, c.Project.Name)
+		return nil, fmt.Errorf("@%s is not an environment of %s: a sync copies between environments of one project", targetRef(p), c.Project.Name)
 	}
 	if c.Release == nil || len(remote.StepArgs(c.Release.Run)) == 0 {
 		return nil, errors.New(missingSteps(c, "release"))
 	}
-	job := &syncJob{child: c, parent: p, projectName: projectName, parentName: p.ComposeName(), id: newSyncID(), reset: reset}
+	job := &syncJob{child: c, parent: p, projectName: projectName, parentName: p.ComposeName(), id: newSyncID(), reset: reset, from: from != "", fromAddr: from}
 	job.sameHost = sameHost(c.Host, p.Host)
 	// Addresses that resolve apart may still be one machine: a marker the parent's check
 	// writes says so, once read back through the child's address (sameMachine).
 	probe := !job.sameHost && oneUser(c.Host, p.Host)
 	if p.Address == c.Address {
-		return nil, fmt.Errorf("@%s and its parent are the same environment (%s:%s)", c.Address, p.Host, p.Path)
+		return nil, fmt.Errorf("@%s and its parent are the same environment (%s:%s)", targetRef(c), p.Host, p.Path)
 	}
 	if !job.sameHost {
 		user, hostname, port, err := remote.ChildAddress(c.Host)
@@ -187,14 +294,17 @@ func syncPreflight(c, p *remote.Target, projectName string, reset bool, child *r
 		return nil, err
 	}
 	if code != 0 {
-		return nil, fmt.Errorf("could not check the parent @%s (%d)", p.Address, code)
+		// The check said why.
+		// Named by its address alone: whether it is the parent takes the probe, which reads the
+		// check's output.
+		return nil, saidAbove{fmt.Sprintf("could not check @%s (%d)", targetRef(p), code)}
 	}
 	if probe && sameMachine(c, job.id, remote.ParseSameMark(out.String())) {
 		job.sameHost = true
 		job.to, job.port, job.key, job.pub = "", "", nil, ""
 	}
 	if job.sameHost && p.Path == c.Path {
-		return nil, fmt.Errorf("@%s and its parent are the same environment (%s:%s)", c.Address, p.Host, p.Path)
+		return nil, fmt.Errorf("@%s and its parent are the same environment (%s:%s)", targetRef(c), p.Host, p.Path)
 	}
 	cur := remote.ParseCurrent(out.String())
 	job.images = remote.ParseParentData(out.String())
@@ -207,20 +317,20 @@ func syncPreflight(c, p *remote.Target, projectName string, reset bool, child *r
 			return nil, &report.Failure{Msg: remote.KindsDiffer(cur.ProjectUser), Remedies: []report.Remedy{remote.KindsFix()}}
 		}
 		if !job.sameHost && !child.HostKeys {
-			return nil, fmt.Errorf("@%s's server's sshd host keys are not in /etc/ssh: the parent's server could not check it is that one", c.Address)
+			return nil, fmt.Errorf("@%s's server's sshd host keys are not in /etc/ssh: the parent's server could not check it is that one", targetRef(c))
 		}
 	}
 	switch {
 	case !cur.Current:
-		return nil, &report.Failure{Msg: fmt.Sprintf("the parent @%s (%s:%s) has no current release", p.Address, p.Host, p.Path), Remedies: []report.Remedy{report.Fix("release it first:", "devopsy @"+remote.HintAddress(p)+" --release")}}
+		return nil, &report.Failure{Msg: fmt.Sprintf("%s @%s (%s:%s) has no current release", job.source(), targetRef(p), p.Host, p.Path), Remedies: []report.Remedy{report.Fix("release it first:", "devopsy @"+remote.HintAddress(p)+" --release")}}
 	case cur.Importing:
-		return nil, &report.Failure{Msg: fmt.Sprintf("an import into the parent @%s (%s:%s) is running: sync once it is done", p.Address, p.Host, p.Path), Remedies: []report.Remedy{remote.SeeHint(targetRef(p), "it", "--status")}}
+		return nil, &report.Failure{Msg: fmt.Sprintf("an import into %s @%s (%s:%s) is running: sync once it is done", job.source(), targetRef(p), p.Host, p.Path), Remedies: []report.Remedy{remote.SeeHint(targetRef(p), "it", "--status")}}
 	case cur.Mark.IsImport():
-		return nil, &report.Failure{Msg: fmt.Sprintf("the import of %s into the parent @%s (%s:%s) did not complete: complete it, then sync", cur.Mark.From, p.Address, p.Host, p.Path), Remedies: remote.ImportFixes(remote.HintAddress(p), cur.Mark.From, p.Parent != "")}
+		return nil, &report.Failure{Msg: fmt.Sprintf("the import of %s into %s @%s (%s:%s) did not complete: complete it, then sync", cur.Mark.From, job.source(), targetRef(p), p.Host, p.Path), Remedies: remote.ImportFixes(remote.HintAddress(p), cur.Mark.From, p.Parent != "")}
 	case cur.Mark.IsRestore():
-		return nil, &report.Failure{Msg: fmt.Sprintf("the restore of snapshot %s into the parent @%s (%s:%s) did not complete: complete it, then sync", cur.Mark.From, p.Address, p.Host, p.Path), Remedies: remote.RestoreFixes(remote.HintAddress(p), cur.Mark.From, p.Parent != "")}
+		return nil, &report.Failure{Msg: fmt.Sprintf("the restore of snapshot %s into %s @%s (%s:%s) did not complete: complete it, then sync", cur.Mark.From, job.source(), targetRef(p), p.Host, p.Path), Remedies: remote.RestoreFixes(remote.HintAddress(p), cur.Mark.From, p.Parent != "")}
 	case cur.Mark != nil:
-		return nil, &report.Failure{Msg: fmt.Sprintf("the parent @%s (%s:%s) holds data from a sync that did not complete", p.Address, p.Host, p.Path), Remedies: []report.Remedy{report.Fix("sync it first:", "devopsy @"+remote.HintAddress(p)+" --sync")}}
+		return nil, &report.Failure{Msg: fmt.Sprintf("%s @%s (%s:%s) holds data from a sync that did not complete", job.source(), targetRef(p), p.Host, p.Path), Remedies: []report.Remedy{report.Fix("sync it first:", "devopsy @"+remote.HintAddress(p)+" --sync")}}
 	}
 	return job, nil
 }
@@ -278,7 +388,7 @@ func sameHost(a, b string) bool {
 func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog, color bool) int {
 	log := report.Default().Tee(rlog.Line)
 	partial := func() {
-		log.Say(report.WarnLevel, "@"+job.child.Address+" may hold a partial copy now", nil, report.Hint("this shows whether it does:", "devopsy @"+targetRef(job.child)+" --status"), report.Fix("", "devopsy @"+remote.HintAddress(job.child)+" --sync"))
+		log.Say(report.WarnLevel, "@"+targetRef(job.child)+" may hold a partial copy now", nil, report.Hint("this shows whether it does:", "devopsy @"+targetRef(job.child)+" --status"), report.Fix("", "devopsy @"+remote.HintAddress(job.child)+" --sync"))
 	}
 	// An *os.File, so the holder's ssh reads it directly: devopsy writes go
 	// or abort, and nothing waits on a copy if the holder ends first.
@@ -350,9 +460,9 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog,
 	case res = <-done:
 	case <-sigs:
 		if release {
-			log.Error("interrupted: cancelling the release on @" + job.child.Address + ": it does not go live, and past its switch the previous release, if any, comes back")
+			log.Error("interrupted: cancelling the release on @" + targetRef(job.child) + ": it does not go live, and past its switch the previous release, if any, comes back")
 		} else {
-			log.Error("interrupted: aborting the sync into @" + job.child.Address + ", which comes back as it was")
+			log.Error("interrupted: aborting the sync into @" + targetRef(job.child) + ", which comes back as it was")
 		}
 		stopBeat()
 		_, _ = w.WriteString("abort\n")
@@ -388,7 +498,7 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog,
 		case code = <-pushed:
 		case <-sigs:
 			interrupted = true
-			log.Error("interrupted: stopping the copy from @" + job.parent.Address + ", then aborting the sync")
+			log.Error("interrupted: stopping the copy from @" + targetRef(job.parent) + ", then aborting the sync")
 			cancel()
 			<-pushed
 		case res = <-done:
@@ -400,7 +510,7 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog,
 			if res.err != nil {
 				why = res.err.Error()
 			}
-			log.Error("the session on @" + job.child.Address + " ended during the copy (" + why + "): stopping the copy from @" + job.parent.Address)
+			log.Error("the session on @" + targetRef(job.child) + " ended during the copy (" + why + "): stopping the copy from @" + targetRef(job.parent))
 			cancel()
 			<-pushed
 			flush()
@@ -418,10 +528,12 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog,
 			// The push's session is gone, not necessarily the push: what
 			// the copy wrote decides, never the answer.
 			answer = "abort\n"
-			log.Say(report.ErrorLevel, lostSays(job.parent, "during the copy", "what the copy wrote decides how the sync ends on @"+job.child.Address), nil, remote.SeeHint(targetRef(job.child), "how it ended", "--status"))
+			log.Say(report.ErrorLevel, lostSays(job.parent, "during the copy", "what the copy wrote decides how the sync ends on @"+targetRef(job.child)), nil, remote.SeeHint(targetRef(job.child), "how it ended", "--status"))
+		} else if code == remote.PushRefusedExit {
+			answer = remote.PushRefused + "\n"
 		} else if code != 0 {
 			answer = "abort\n"
-			log.Error(fmt.Sprintf("the copy from @%s failed (%d): aborting the sync", job.parent.Address, code))
+			log.Error(fmt.Sprintf("the copy from @%s failed (%d): aborting the sync", targetRef(job.parent), code))
 		}
 		stopBeat()
 		_, _ = w.WriteString(answer)
@@ -468,7 +580,7 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog,
 		return 1
 	}
 	if res.code == 0 && pushFailed != 0 {
-		log.Say(report.ErrorLevel, fmt.Sprintf("the copy into @%s had completed and it went on, but the push on @%s failed (%d): check its services", job.child.Address, job.parent.Address, pushFailed), nil, remote.SeeHint(targetRef(job.parent), "them", "--status"))
+		log.Say(report.ErrorLevel, fmt.Sprintf("the copy into @%s had completed and it went on, but the push on @%s failed (%d): check its services", targetRef(job.child), targetRef(job.parent), pushFailed), nil, remote.SeeHint(targetRef(job.parent), "them", "--status"))
 		return 1
 	}
 	if res.code == sshLost {
@@ -497,7 +609,7 @@ const sshLost = 255
 // left there, true of both, and the caller's details name what shows it. A server's command's
 // target has no environment's address, and is named as typed (targetRef).
 func lostSays(t *remote.Target, when, left string) string {
-	s := "the connection to @" + cmp.Or(t.Address, targetRef(t)) + " failed or was lost"
+	s := "the connection to @" + targetRef(t) + " failed or was lost"
 	if when != "" {
 		s += " " + when
 	}
@@ -531,6 +643,8 @@ func runPush(ctx context.Context, job *syncJob, base, id, hostKeys string, rlog 
 		remote.SyncToDirEnv:      base + "/current/.devopsy",
 		remote.SyncToProjectEnv:  job.projectName,
 		remote.SyncToTargetEnv:   job.child.Address,
+		remote.SyncToTypedEnv:    remote.TypedAddress(job.child),
+		remote.SyncToHintEnv:     remote.HintAddress(job.child),
 		remote.SyncFromTargetEnv: p.Address,
 		remote.SyncWatchEnv:      "1",
 		remote.HeartbeatEnv:      fmt.Sprint(int(remote.HeartbeatEvery().Seconds())),
@@ -551,7 +665,7 @@ func runPush(ctx context.Context, job *syncJob, base, id, hostKeys string, rlog 
 		where = "from " + p.Host + " to " + job.to
 	}
 	log := report.Default().Tee(rlog.Line)
-	log.Info(fmt.Sprintf("copying @%s (%s:%s) into @%s, %s", p.Address, p.Host, p.Path, job.child.Address, where))
+	log.Info(fmt.Sprintf("copying @%s (%s:%s) into @%s, %s", targetRef(p), p.Host, p.Path, targetRef(job.child), where))
 	// The session's stdin stays open until the push ends: the parent's
 	// server sees EOF when the session is gone (interrupted, connection
 	// lost) and stops copying at once, instead of at its next write.
@@ -609,9 +723,15 @@ func inheritVars(ctx context.Context, job *syncJob, rlog *releaseLog, color bool
 		return nil
 	}
 	log := report.Default().Tee(rlog.Line)
-	read, err := readParent(ctx, p, len(job.inherit) > 0)
-	if err != nil {
-		return err
+	var read parentVars
+	if job.read != nil {
+		// The check's read (checkInherited), one session for both.
+		read = *job.read
+	} else {
+		var err error
+		if read, err = readParent(ctx, p, len(job.inherit) > 0); err != nil {
+			return err
+		}
 	}
 	files := read.levels
 	// The inherited variables pending on a re-sync (a first release's are
@@ -633,16 +753,10 @@ func inheritVars(ctx context.Context, job *syncJob, rlog *releaseLog, color bool
 	var lines strings.Builder
 	var keys, missing []string
 	for _, k := range job.inherit {
-		found := false
-		for _, l := range []string{"shared", "inherit", "instance", "project", "parent"} {
-			if v, ok := files[l][k]; ok {
-				lines.WriteString(cli.DotenvLine(k, v) + "\n")
-				keys = append(keys, k)
-				found = true
-				break
-			}
-		}
-		if !found {
+		if v, ok := nearestValue(files, k); ok {
+			lines.WriteString(cli.DotenvLine(k, v) + "\n")
+			keys = append(keys, k)
+		} else {
 			missing = append(missing, k)
 		}
 	}
@@ -650,6 +764,7 @@ func inheritVars(ctx context.Context, job *syncJob, rlog *releaseLog, color bool
 	var copied []string
 	if copy {
 		var content string
+		var err error
 		if content, copied, err = copyContent(job.sourceRef(), read, job.from); err != nil {
 			return err
 		}
@@ -662,7 +777,7 @@ func inheritVars(ctx context.Context, job *syncJob, rlog *releaseLog, color bool
 		return err
 	}
 	if code != 0 {
-		return fmt.Errorf("could not write @%s's inherited variables (%d)", c.Address, code)
+		return fmt.Errorf("could not write @%s's inherited variables (%d)", targetRef(c), code)
 	}
 	shadowed, before := remote.ParseParentVarsWritten(res.String())
 	if copy {
@@ -670,15 +785,16 @@ func inheritVars(ctx context.Context, job *syncJob, rlog *releaseLog, color bool
 	}
 	switch {
 	case len(keys) > 0 && pending:
-		log.Info(fmt.Sprintf("inherited %s from @%s for @%s's sync (its shared/%s once the copy is in)", strings.Join(keys, ", "), p.Address, c.Address, remote.InheritFile))
+		log.Info(fmt.Sprintf("inherited %s from @%s for @%s's sync (its shared/%s once the copy is in)", strings.Join(keys, ", "), targetRef(p), targetRef(c), remote.InheritFile))
 	case len(keys) > 0:
-		log.Info(fmt.Sprintf("inherited %s from @%s into @%s's shared/%s", strings.Join(keys, ", "), p.Address, c.Address, remote.InheritFile))
+		log.Info(fmt.Sprintf("inherited %s from @%s into @%s's shared/%s", strings.Join(keys, ", "), targetRef(p), targetRef(c), remote.InheritFile))
 	}
 	if len(shadowed) > 0 {
-		log.Say(report.WarnLevel, fmt.Sprintf("@%s's own shared .env also sets %s, which wins there", c.Address, strings.Join(shadowed, ", ")), nil, report.Hint("to inherit it:", "devopsy @"+targetRef(c)+" --vars unset "+strings.Join(shadowed, " ")))
+		log.Say(report.WarnLevel, fmt.Sprintf("@%s's own shared .env also sets %s, which wins there", targetRef(c), strings.Join(shadowed, ", ")), nil, report.Hint("to inherit it:", "devopsy @"+targetRef(c)+" --vars unset "+strings.Join(shadowed, " ")))
 	}
 	if len(missing) > 0 {
-		log.Warn(fmt.Sprintf("@%s does not set %s (its current release's inherit:): not inherited", p.Address, strings.Join(missing, ", ")))
+		// Info: a parent leaves a key of its inherit: unset on purpose (a login open on prod).
+		log.Info(fmt.Sprintf("not inherited, @%s sets none of them: %s (its current release's inherit:)", targetRef(p), strings.Join(missing, ", ")))
 	}
 	return nil
 }
@@ -690,7 +806,7 @@ func runInherit(t *remote.Target, projectDir string, projectEnv func(string) (st
 		return usage(t, cli.UsageError{Flag: "--inherit", Word: args[0]})
 	}
 	if t.Parent == "" {
-		return fail(fmt.Sprintf("@%s is not a child: no parent: in its config", t.Address))
+		return fail(fmt.Sprintf("@%s is not a child: no parent: in its config", targetRef(t)))
 	}
 	if t.ParentErr != nil {
 		return failErr(t.ParentErr)
@@ -709,10 +825,10 @@ func runInherit(t *remote.Target, projectDir string, projectEnv func(string) (st
 			return fail(err.Error())
 		}
 		if code != 0 {
-			return fail(fmt.Sprintf("could not check @%s (%d)", x.Address, code))
+			return fail(fmt.Sprintf("could not check @%s (%d)", targetRef(x), code))
 		}
 		if !remote.ParseCurrent(out.String()).Current {
-			return fail(fmt.Sprintf("@%s (%s:%s) has no current release: release it first", x.Address, x.Host, x.Path))
+			return fail(fmt.Sprintf("@%s (%s:%s) has no current release: release it first", targetRef(x), x.Host, x.Path))
 		}
 		if x == p {
 			job.inherit = remote.ParseInherit(out.String())
@@ -729,9 +845,9 @@ func runInherit(t *remote.Target, projectDir string, projectEnv func(string) (st
 		// replaces the file.
 		code, err := remote.SSHContext(remote.WithGate(context.Background()), t, nil, remote.InheritWriteScript(t, nil, ""), strings.NewReader(remote.GatedInput("")), io.Discard, false, nil)
 		if err != nil || code != 0 {
-			return fail(fmt.Sprintf("could not empty @%s's shared/%s (%v, %d)", t.Address, remote.InheritFile, err, code))
+			return fail(fmt.Sprintf("could not empty @%s's shared/%s (%v, %d)", targetRef(t), remote.InheritFile, err, code))
 		}
-		report.Warn(fmt.Sprintf("@%s inherits nothing: no inherit: on %s in @%s's current release, so its shared/%s is empty now", t.Address, p.Name, p.Address, remote.InheritFile))
+		report.Warn(fmt.Sprintf("@%s inherits nothing: no inherit: on %s in @%s's current release, so its shared/%s is empty now", targetRef(t), p.Name, targetRef(p), remote.InheritFile))
 		return 0
 	}
 	if err := inheritVars(context.Background(), job, rlog, color, false, false); err != nil {
@@ -832,15 +948,26 @@ func runSync(t *remote.Target, projectDir string, projectEnv func(string) (strin
 	if fromT != nil {
 		p = fromT
 	}
-	job, err := syncPreflight(t, p, projectName, reset, nil)
+	job, err := syncPreflight(t, p, projectName, reset, from, nil)
 	if err != nil {
 		return failErr(err)
 	}
-	job.from, job.fromAddr = from != "", from
+	job.flag = flag
+	if job.fromOther() {
+		// What the child inherits now, which a sync from another environment may drop.
+		var out bytes.Buffer
+		if code, err := remote.SSH(t, remote.CurrentExistsScript(t, nil), bytes.NewReader(nil), &out, false); err != nil || code != 0 {
+			return failErr(cmp.Or(err, fmt.Errorf("could not check @%s (%d)", targetRef(t), code)))
+		}
+		job.inherited = remote.ParseCurrent(out.String()).Inherited
+		if err := job.checkInherited(context.Background()); err != nil {
+			return failErr(err)
+		}
+	}
 	if !yes {
 		confirm := confirmSync(t, p, "reruns its release's run step there", "nothing synced")
 		if reset {
-			confirm = typeToGoOn(fmt.Sprintf("this throws away all of @%s's data (%s:%s: every container and volume, all of shared/mnt, data no copy carries included; shared/.env stays) and copies @%s's (%s:%s) into it, then reruns its release's run step there", t.Address, t.Host, t.Path, p.Address, p.Host, p.Path), nil, envWord(t), "nothing reset", false)
+			confirm = typeToGoOn(fmt.Sprintf("this throws away all of @%s's data (%s:%s: every container and volume, all of shared/mnt, data no copy carries included; shared/.env stays) and copies @%s's (%s:%s) into it, then reruns its release's run step there", targetRef(t), t.Host, t.Path, targetRef(p), p.Host, p.Path), nil, envWord(t), "nothing reset", false, yesFix(commandWith(nil), false))
 		}
 		if err := confirm; err != nil {
 			return failErr(err)
@@ -853,14 +980,14 @@ func runSync(t *remote.Target, projectDir string, projectEnv func(string) (strin
 	if reset {
 		verb = "resetting from"
 	}
-	log.Info(fmt.Sprintf("%s @%s into @%s (%s:%s)", verb, p.Address, t.Address, t.Host, t.Path))
+	log.Info(fmt.Sprintf("%s @%s into @%s (%s:%s)", verb, targetRef(p), targetRef(t), t.Host, t.Path))
 	// The parent's variables first, into the child's pending file: the
 	// holder reads its labels from them; on go they move into place.
 	if err := inheritVars(context.Background(), job, rlog, color, true, true); err != nil {
 		log.Fail(fmt.Errorf("inherit: %w: nothing synced", err))
 		return 1
 	}
-	o := job.sameServer(&remote.SyncOptions{From: p.Address, Inherit: len(job.inherit) > 0, ID: job.id, Images: job.images, Reset: reset, NoInherit: len(job.inherit) == 0, Again: job.again(flag)})
+	o := job.sameServer(&remote.SyncOptions{From: p.Address, Inherit: len(job.inherit) > 0, ID: job.id, Images: job.images, Reset: reset, NoInherit: len(job.inherit) == 0, Again: job.again(flag), FromOther: job.inheritFrom()})
 	// --accept-image lets the child's images through the check against the
 	// parent's data (img sync-check), as it does a release's.
 	code := runSyncSession(job, imagesAccept(accept)+remote.HolderScript(t, projectName, o, len(remote.StepArgs(t.Release.Run)) > 0), false, rlog, color)
@@ -882,8 +1009,8 @@ func runSync(t *remote.Target, projectDir string, projectEnv func(string) (strin
 // terminal it fails: --yes is the way there.
 func confirmSync(t, p *remote.Target, then, nothing string) error {
 	where := t.Host + ":" + t.Path
-	return typeToGoOn(fmt.Sprintf("this replaces the data of @%s (%s, shared/mnt) with @%s's (%s:%s), then %s", t.Address, where, p.Address, p.Host, p.Path, then), nil,
-		envWord(t), nothing, false)
+	return typeToGoOn(fmt.Sprintf("this replaces the data of @%s (%s, shared/mnt) with @%s's (%s:%s), then %s", targetRef(t), where, targetRef(p), p.Host, p.Path, then), nil,
+		envWord(t), nothing, false, yesFix(commandWith(nil), false))
 }
 
 // Server side: the hidden flags a sync runs.
@@ -1185,6 +1312,10 @@ func runSyncPush(cwd string, args []string, color bool) int {
 
 	in, code := pushChecks(ctx, cwd, projectDir, reset)
 	if in == nil {
+		if code == 1 {
+			// Refused before writing anything, said: the sync's other ends say no more of it.
+			return remote.PushRefusedExit
+		}
 		return code
 	}
 	services, streams, dirs, vols, child, childUIDs := in.services, in.streams, in.dirs, in.vols, in.child, in.childUIDs
@@ -1416,7 +1547,13 @@ func pushChecks(ctx context.Context, cwd, projectDir string, reset bool) (*pushI
 			return nil, fail(err.Error())
 		}
 		if images.Sum(set.ParentData(filepath.Dir(cwd), rel)) != sum {
-			return nil, fail("this environment's data's history changed since the sync started (a release of it): nothing copied; sync again")
+			h := sessionHint(cwd)
+			who := "this environment"
+			if h.Address != "" {
+				who = "@" + h.Address
+			}
+			return nil, failErr(&report.Failure{Msg: who + "'s data changed while this sync waited (a release of it, a restore or an import): nothing copied",
+				Remedies: []report.Remedy{offer(report.Fix, "sync again:", h.Command, "sync again")}})
 		}
 	}
 	_, services, err := cli.SyncServices(cwd, os.Environ())
@@ -1454,8 +1591,8 @@ func pushChecks(ctx context.Context, cwd, projectDir string, reset bool) (*pushI
 		}
 		if len(missing) > 0 {
 			report.Fail(&report.Failure{Msg: "a restore into the child did not complete, and the parent does not copy all of " + strings.Join(missing, ", ") + ": a sync completes it only by copying every service of the snapshot: nothing changed",
-				Remedies: []report.Remedy{report.Fix("restore it again on the child (its snapshots):", "devopsy @"+os.Getenv(remote.SyncToTargetEnv)+" --snapshots"),
-					report.Fix("start it over from the parent:", "devopsy @"+os.Getenv(remote.SyncToTargetEnv)+" --reset")}})
+				Remedies: []report.Remedy{report.Fix("restore it again on the child (its snapshots):", "devopsy @"+childHint()+" --snapshots"),
+					report.Fix("start it over from the parent:", "devopsy @"+childHint()+" --reset")}})
 			return nil, 1
 		}
 	}
@@ -1469,7 +1606,7 @@ func pushChecks(ctx context.Context, cwd, projectDir string, reset bool) (*pushI
 			}
 		}
 		if missing, ok := copiesService(ctx, projectDir, services, streams, mark, childDirs, childVols); !ok {
-			ref := os.Getenv(remote.SyncToTargetEnv)
+			ref := childHint()
 			fixes := remote.ImportFixes(ref, mark, true)
 			msg := "the import of " + mark + " into the child did not complete, and the parent does not copy " + mark + ": a sync completes it only by copying it: nothing changed"
 			if len(missing) > 0 {
@@ -2769,7 +2906,7 @@ func daemonListing(ctx context.Context, id string) (*exec.Cmd, error) {
 // command, passed on, never the project's. The
 // caller's environment wins over a project's .env, so the parent's
 // secrets and compose project must not reach the child's commands.
-var cleanEnvKeys = regexp.MustCompile(`^(PATH|HOME|USER|LOGNAME|LANG|LC_[A-Z]+|TERM|TZ|DOCKER_[A-Z_]+|DEVOPSY_VERBOSE|DEVOPSY_HOME|XDG_CONFIG_HOME|` + remote.CommandEnv + `|` + remote.SyncFromTargetEnv + `|` + remote.SyncToTargetEnv + `|` + remote.SyncWatchEnv + `|` + remote.HeartbeatEnv + `|` + remote.SyncIDEnv + `|` + remote.SyncResetEnv + `)=`)
+var cleanEnvKeys = regexp.MustCompile(`^(PATH|HOME|USER|LOGNAME|LANG|LC_[A-Z]+|TERM|TZ|DOCKER_[A-Z_]+|DEVOPSY_VERBOSE|DEVOPSY_HOME|XDG_CONFIG_HOME|` + remote.CommandEnv + `|` + remote.SyncFromTargetEnv + `|` + remote.SyncToTargetEnv + `|` + remote.SyncToTypedEnv + `|` + remote.SyncToHintEnv + `|` + remote.SyncWatchEnv + `|` + remote.HeartbeatEnv + `|` + remote.SyncIDEnv + `|` + remote.SyncResetEnv + `)=`)
 
 // childInheritEnv is the child's pending inherited variables' file
 // (remote.InheritPendingEnv), from the child's directory the push knows:
@@ -2793,20 +2930,31 @@ func cleanEnv(projectName string) []string {
 	if k, v := childInheritEnv(); k != "" {
 		env = append(env, k+"="+v)
 	}
-	for k, v := range childAddress(os.Getenv(remote.SyncToTargetEnv), projectName) {
+	for k, v := range childAddress(childTyped(), childHint(), projectName) {
 		env = append(env, k+"="+v)
 	}
 	return append(env, "COMPOSE_PROJECT_NAME="+projectName)
 }
 
+// childTyped and childHint are a sync's child, in a sync's own processes, as typed and as a
+// hint names it (remote.SyncToTypedEnv, SyncToHintEnv), else as the sync names it
+// (SyncToTargetEnv: across servers, the key's), "" outside a sync.
+func childTyped() string {
+	return cmp.Or(os.Getenv(remote.SyncToTypedEnv), os.Getenv(remote.SyncToTargetEnv))
+}
+
+func childHint() string {
+	return cmp.Or(os.Getenv(remote.SyncToHintEnv), os.Getenv(remote.SyncToTargetEnv))
+}
+
 // childAddress is the child's address for its devopsy's hints (remote.AddressEnv,
-// HintAddressEnv), the one the push has for it, to: the session the push runs in is the
-// parent's, and its address would name the parent. name is the child's compose name.
-func childAddress(to, name string) map[string]string {
-	if !remote.IsAddress(to) {
+// HintAddressEnv), the ones the push has for it, typed and hint: the session the push runs in
+// is the parent's, and its address would name the parent. name is the child's compose name.
+func childAddress(typed, hint, name string) map[string]string {
+	if !remote.IsAddress(typed) || !remote.IsAddress(hint) {
 		return nil
 	}
-	return map[string]string{remote.AddressEnv: to, remote.HintAddressEnv: to, remote.EnvironmentEnv: name}
+	return map[string]string{remote.AddressEnv: typed, remote.HintAddressEnv: hint, remote.EnvironmentEnv: name}
 }
 
 // runSyncExec implements the hidden --sync-exec <args>...: devopsy args
@@ -3084,7 +3232,7 @@ func childPrepare(p place, services []cli.SyncService, set []cli.Stopped, env []
 	// --reset, whose wipe removes it. Which entries the copy replaces
 	// is the parent's to say: one there is refused too, said.
 	if os.Getenv(remote.SyncResetEnv) == "" {
-		if err := cli.CheckLeavingBinds(services, nil, "the sync: nothing stopped, nothing copied", offer(report.Fix, "start it over from its parent (all its data goes, its shared/.env stays):", remote.Session{Address: os.Getenv(remote.SyncToTargetEnv)}.On("--reset"), "start it over from its parent with --reset on the child (all its data goes, its shared/.env stays)")); err != nil {
+		if err := cli.CheckLeavingBinds(services, nil, "the sync: nothing stopped, nothing copied", offer(report.Fix, "start it over from its parent (all its data goes, its shared/.env stays):", remote.Session{Address: childHint()}.On("--reset"), "start it over from its parent with --reset on the child (all its data goes, its shared/.env stays)")); err != nil {
 			return failErr(err)
 		}
 	}
@@ -3181,8 +3329,13 @@ func childFinish(p place, services []cli.SyncService, set []cli.Stopped, env []s
 				code = fail(err.Error())
 			}
 		}
-		if rec, _ := readSyncRecord(p.cwd); len(rec.stops) > 0 {
-			report.Info(strings.Join(rec.stops, " ") + " stay down: the data is partial until a sync completes")
+		// A reset cut in its wipe took every container: nothing stays down that it stopped.
+		if rec, _ := readSyncRecord(p.cwd); len(rec.stops) > 0 && !fileExists(filepath.Join(p.base, remote.SyncWipingFile)) {
+			verb := " stays down"
+			if len(rec.stops) > 1 {
+				verb = " stay down"
+			}
+			report.Info(report.JoinAnd(rec.stops) + verb + ": the data is partial until a sync completes")
 			restartAlwaysNotice(services, rec.stops)
 		}
 		hookEnv = recordHookEnv(p.cwd, services)
@@ -3326,11 +3479,17 @@ func syncImport(p place, name string, last bool, services []cli.SyncService, set
 // release, nothing stopped: finish go creates the services with data
 // and the child side's set, and the run step the rest.
 func wipeData(p place) error {
+	// The address as typed, the session's on this release, else the sync's.
 	who := p.base
-	if to := os.Getenv(remote.SyncToTargetEnv); to != "" {
+	if to := childTyped(); to != "" {
 		who = "@" + to
 	}
 	report.Info("resetting " + who + ": every container and volume goes and mnt is emptied; its shared/.env stays")
+	// From here to its end a cut leaves what only a reset completes.
+	wiping := filepath.Join(p.base, remote.SyncWipingFile)
+	if err := os.WriteFile(wiping, nil, 0o600); err != nil {
+		return err
+	}
 	if err := removeLeft(composeName(p.cwd), remote.TaskImport); err != nil {
 		return err
 	}
@@ -3375,7 +3534,10 @@ func wipeData(p place) error {
 	}
 	rec, _ := readSyncRecord(p.cwd)
 	rec.first, rec.stops, rec.own, rec.snaps = true, nil, nil, nil
-	return rec.write(p.cwd)
+	if err := rec.write(p.cwd); err != nil {
+		return err
+	}
+	return os.Remove(wiping)
 }
 
 // syncLeftovers removes what earlier syncs left in base, as a finish or

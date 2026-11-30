@@ -6,6 +6,7 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -28,7 +29,7 @@ import (
 
 // HalfCopiedNotice follows "mnt/<entry>" when a copy was cut: what a
 // service that reads the entry raw is left with.
-const HalfCopiedNotice = "is half copied: a database copied raw cannot start on it until the next sync completes it"
+const HalfCopiedNotice = "is half copied: what runs on it waits for a sync that completes it"
 
 // What a sync writes into the child's directory ($base), so the child
 // knows what happened to its data whatever its answer says: the push's
@@ -70,6 +71,10 @@ const (
 	// from it too, until a sync (or for an import, a complete import of
 	// its service or --resolved) removes it.
 	SyncIncompleteFile = ".devopsy-sync.incomplete"
+	// SyncWipingFile marks a reset's wipe from its start to its end (wipeData): left, the
+	// reset was cut while it took the containers down and emptied mnt, before it gave the
+	// owners back, which only a reset completes.
+	SyncWipingFile = ".devopsy-sync.wiping"
 	// SyncImportingFile says an --import holds the environment's release
 	// lock (ImportScript writes it once it holds it, and removes it on
 	// its way out): with the lock held (ImportRunning), an import runs.
@@ -204,7 +209,7 @@ func (m *Incomplete) IsRestore() bool { return m != nil && m.Code == IncompleteR
 // report's fixes and --say's (sayRemedies) alike.
 func ImportFixes(ref, service string, child bool) []report.Remedy {
 	fixes := []report.Remedy{
-		report.Fix("import it again, from a complete file:", "devopsy @"+ref+" --import "+service+" < <file>"),
+		report.Fix("import it again, a complete file on its stdin:", "devopsy @"+ref+" --import "+service),
 	}
 	if child {
 		fixes = append(fixes, report.Fix("sync it from its parent:", "devopsy @"+ref+" --sync"), ResetFix(ref))
@@ -273,6 +278,43 @@ func ResetFix(ref string) report.Remedy {
 	return report.Fix("start it over from its parent (all its data goes, its shared/.env stays):", "devopsy @"+ref+" --reset")
 }
 
+// wipingGuard refuses a sync into t that is no reset over a reset cut in its wipe, refuse
+// what ends it: only a reset gives its entries and volumes back before anything starts on
+// them. Under the release lock, which the reset held: its file is a cut one's.
+func (o *SyncOptions) wipingGuard(t *Target, refuse string) string {
+	if o != nil && o.Reset {
+		return ""
+	}
+	return wipingRefusal(t, "nothing changed", refuse)
+}
+
+// PushRefusedExit is a push's exit when it refused before writing anything, having said
+// why (pushChecks): the operator's devopsy then says nothing more of it, and answers the
+// holder PushRefused, which says only what it restores. Between devopsy's pieces only.
+const PushRefusedExit = 79
+
+// PushRefused is the operator's answer to a holder whose push refused (PushRefusedExit): an
+// abort said already.
+const PushRefused = "refused"
+
+// WipingLeft is what a reset cut in its wipe left (SyncWipingFile), WipingSays the same of
+// the environment ref.
+const WipingLeft = "its containers may be gone and its data partly emptied, and only a reset completes it"
+
+func WipingSays(ref string) string {
+	return "@" + ref + " was being reset when it was cut: " + WipingLeft
+}
+
+// wipingRefusal is shell refusing a reset cut in its wipe ($base set), saying what does not
+// happen (what), then running refuse; nothing when there is none.
+func wipingRefusal(t *Target, what, refuse string) string {
+	return `if [ -e "$base/` + SyncWipingFile + `" ]; then
+  devopsy --say error "` + WipingSays(TypedAddress(t)) + `: ` + what + `" ` + sayRemedies(ResetFix(HintAddress(t))) + `
+  ` + refuse + `
+fi
+`
+}
+
 // syncFixes are a sync mark's ways out: a sync, more, a reset.
 func syncFixes(t *Target, more ...report.Remedy) string {
 	fixes := append([]report.Remedy{report.Fix("sync it again:", "devopsy @"+HintAddress(t)+" --sync")}, more...)
@@ -307,12 +349,14 @@ func markRefusal(t *Target, what, syncFix, refuse string) string {
 	return `if [ -e ` + mark + ` ]; then
   if [ "$(cut -f3 ` + mark + ` 2>/dev/null)" = ` + IncompleteImport + ` ]; then
     mr_service=$(cut -f2 ` + mark + ` 2>/dev/null) || true
-    devopsy --say error "the import of $mr_service into @` + t.Address + ` did not complete, and nothing runs on its data until one does: ` + what + `" ` + importFixes(t, "mr_service") + `
+    devopsy --say error "the import of $mr_service into @` + TypedAddress(t) + ` did not complete, and nothing runs on its data until one does: ` + what + `" ` + importFixes(t, "mr_service") + `
   elif [ "$(cut -f3 ` + mark + ` 2>/dev/null)" = ` + IncompleteRestore + ` ]; then
     mr_snapshot=$(cut -f2 ` + mark + ` 2>/dev/null) || true
-    devopsy --say error "the restore of snapshot $mr_snapshot into @` + t.Address + ` did not complete, and nothing runs on its data until one does: ` + what + `" ` + restoreFixes(t, "mr_snapshot") + `
+    devopsy --say error "the restore of snapshot $mr_snapshot into @` + TypedAddress(t) + ` did not complete, and nothing runs on its data until one does: ` + what + `" ` + restoreFixes(t, "mr_snapshot") + `
+  elif [ -e "$base/` + SyncWipingFile + `" ]; then
+    devopsy --say error "` + WipingSays(TypedAddress(t)) + `: ` + what + `" ` + sayRemedies(ResetFix(HintAddress(t))) + `
   else
-    devopsy --say error "@` + t.Address + `'s data is from a sync that did not complete, and nothing runs on it until one does: ` + what + `: ` + IncompleteWhy + `" ` + syncFix + `
+    devopsy --say error "@` + TypedAddress(t) + `'s data is from a sync that did not complete, and nothing runs on it until one does: ` + what + `: ` + IncompleteWhy + `" ` + syncFix + `
   fi
   ` + refuse + `
 fi
@@ -566,6 +610,10 @@ const (
 	// its address.
 	SyncToProjectEnv = "DEVOPSY_SYNC_TO_PROJECT"
 	SyncToTargetEnv  = "DEVOPSY_SYNC_TO_TARGET"
+	// SyncToTypedEnv and SyncToHintEnv are the child's address as typed (TypedAddress) and as a
+	// hint names it (HintAddress), for what the sync says of the child and offers on it.
+	SyncToTypedEnv = "DEVOPSY_INTERNAL_SYNC_TO_TYPED"
+	SyncToHintEnv  = "DEVOPSY_INTERNAL_SYNC_TO_HINT"
 	// SyncFromTargetEnv is the parent's address.
 	SyncFromTargetEnv = "DEVOPSY_SYNC_FROM_TARGET"
 	// SyncSameServerEnv is set on the child's side when the parent is on
@@ -631,7 +679,96 @@ type SyncOptions struct {
 	// of a sync are of one kind, project users or deploy users, or the
 	// holder refuses before anything stops (KindsDiffer).
 	ParentProjectUser bool
+	// FromOther is a sync from another environment than the child's parent: the holder and a
+	// release's sync part refuse one that would drop a key the child inherits
+	// (keptInherited). nil for the parent's.
+	FromOther *InheritFrom
 }
+
+// InheritFrom is what a sync from another environment than the child's parent says when it
+// would give the child less than it inherits now: the source as typed (From), as config.yaml
+// names its environment (Name) and as a hint names it (Hint), the sync again (Again), and the
+// child's parent's sync (Parent), "" when the parent does not resolve.
+type InheritFrom struct{ From, Name, Hint, Again, Parent string }
+
+// lossMsg is InheritLoss's message, lost the keys (a script's variable in the holder's).
+func (w InheritFrom) lossMsg(t *Target, lost string) string {
+	return "@" + TypedAddress(t) + " would lose " + lost + ", which it inherits now and @" + w.From + " does not pass on: nothing changed"
+}
+
+// InheritLoss is the refusal of a sync into t from another environment than its parent that
+// would give t less than it inherits now: unnamed, keys the source's inherit: does not name,
+// and unset, keys it has no value for, a key in both when it is both. Each is a value t
+// inherits, which a sync from the source drops. Its fixes, alternatives: the source's, every
+// step in one (name what is not named, set what has no value, release it if its inherit:
+// changed), then sync again; and the parent's sync, when the parent resolves.
+func (w InheritFrom) InheritLoss(t *Target, unnamed, unset []string) *report.Failure {
+	lost := slices.Clone(unnamed)
+	for _, k := range unset {
+		if !slices.Contains(lost, k) {
+			lost = append(lost, k)
+		}
+	}
+	f := &report.Failure{Msg: w.lossMsg(t, report.JoinAnd(lost))}
+	var steps, cmds []string
+	if len(unnamed) > 0 {
+		f.Details = append(f.Details, report.JoinAnd(unnamed)+": not in "+w.Name+"'s inherit:")
+		steps = append(steps, "name "+report.JoinAnd(unnamed)+" in "+w.Name+"'s inherit: in config.yaml")
+	}
+	if len(unset) > 0 {
+		f.Details = append(f.Details, report.JoinAnd(unset)+": no value on @"+w.From)
+		steps = append(steps, "set "+report.JoinAnd(unset)+" on @"+w.From)
+		cmds = append(cmds, "devopsy @"+w.Hint+" --vars set "+strings.Join(unset, " "))
+	}
+	if len(unnamed) > 0 {
+		steps = append(steps, "release @"+w.From)
+		cmds = append(cmds, "devopsy @"+w.Hint+" --release")
+	}
+	f.Remedies = append(f.Remedies, report.Fix(strings.Join(steps, ", ")+", then sync again:", append(cmds, w.Again)...))
+	if w.Parent != "" {
+		f.Remedies = append(f.Remedies, report.Fix("sync from its parent instead:", w.Parent))
+	}
+	return f
+}
+
+// keptInherited is shell refusing, under the child's lock with what the sync gives in its
+// pending file (pending), a sync that would drop a key the child inherits now
+// (InheritedKeys): the operator's check (InheritLoss) said it before anything began, this
+// one holds whatever changed since, reading only the child's files, in its words where it
+// can tell (which of a source's keys are named is not on the child). refuse ends the script.
+// Nothing without w (a sync from the parent).
+func (w *InheritFrom) keptInherited(t *Target, pending, refuse string) string {
+	if w == nil {
+		return ""
+	}
+	fixes := []report.Remedy{report.Fix("name $ki_lost in "+w.Name+"'s inherit: in config.yaml and set it on @"+w.From+" where it has no value, release @"+w.From+", then sync again:", "devopsy @"+w.Hint+" --release", w.Again)}
+	if w.Parent != "" {
+		fixes = append(fixes, report.Fix("sync from its parent instead:", w.Parent))
+	}
+	return `if [ -f ` + pending + ` ]; then
+` + envSets + `  ki_keys=
+  for ki_k in $(` + InheritedKeys + `); do
+    env_sets "$ki_k" ` + pending + ` || ki_keys="$ki_keys $ki_k"
+  done
+  if [ -n "$ki_keys" ]; then
+    # As report.JoinAnd joins them: A, B and C.
+    ki_lost=$(printf '%s\n' $ki_keys | awk '{ k[NR] = $0 } END { for (i = 1; i <= NR; i++) printf "%s%s", (i == 1 ? "" : (i == NR ? " and " : ", ")), k[i] }')
+    devopsy --say error "` + w.lossMsg(t, "$ki_lost") + `" "$ki_lost: not in what @` + w.From + ` passes on now" ` + sayRemedies(fixes...) + `
+    ` + refuse + `
+  fi
+fi
+`
+}
+
+// envSets is shell succeeding when the file $2 sets the key $1 as the loader reads it
+// (export, spaces, KEY: or KEY=).
+const envSets = `env_sets() { [ -f "$2" ] && grep -Eq "^[[:space:]]*(export[[:space:]]+)?$1[[:space:]]*[=:]" "$2"; }
+`
+
+// InheritedKeys is shell (envSets defined) printing, one a line, the keys of $base's
+// shared/inherit.env that its own shared/.env does not set (its own value wins there, so
+// nothing of it is lost).
+const InheritedKeys = `{ sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' "$base/shared/` + InheritFile + `" 2>/dev/null | while read -r ik_k; do env_sets "$ik_k" "$base/shared/.env" || echo "$ik_k"; done; }`
 
 // sameServerCopy is the child's side of what a sync carries of its
 // parent's variables, right after its lock: an empty pending inherit
@@ -696,7 +833,7 @@ func (o *SyncOptions) imagesExport() string {
 // exports sets the child side's sync variables, the sync's id and its
 // pending inherited variables' file among them; t is the child.
 func (o *SyncOptions) exports(t *Target) string {
-	s := fmt.Sprintf("export %s=%s %s=%s %s=%s\n", SyncFromTargetEnv, Quote(o.From), SyncToTargetEnv, Quote(t.Address), SyncIDEnv, Quote(o.ID))
+	s := fmt.Sprintf("export %s=%s %s=%s %s=%s %s=%s %s=%s\n", SyncFromTargetEnv, Quote(o.From), SyncToTargetEnv, Quote(t.Address), SyncToTypedEnv, Quote(TypedAddress(t)), SyncToHintEnv, Quote(HintAddress(t)), SyncIDEnv, Quote(o.ID))
 	s += "export " + InheritPendingEnv + "=\"$base\"/" + Quote(SyncInheritPending(o.ID)) + "\n"
 	if o.Reset {
 		s += "export " + SyncResetEnv + "=1\n"
@@ -946,6 +1083,9 @@ if [ "$status" = 0 ]; then
         # would let a later sync clear it without copying every service
         # of the snapshot.
         devopsy --say error "the copy did not complete what the restore of snapshot $(cut -f2 ` + incomplete + ` 2>/dev/null) left: what it stopped stays down until a sync from a parent that copies every service of it, or a restore, completes, and ` + failed + `" || true
+      elif [ -e ` + taken + ` ] && [ -e "$base/` + SyncWipingFile + `" ]; then
+        devopsy --say error "the reset was cut while it wiped the data: its containers may be gone and its data partly emptied, only a reset completes it, and ` + failed + `" ` + sayRemedies(ResetFix("${"+SyncToHintEnv+":-$"+SyncToTargetEnv+"}")) + ` || true
+        printf '%s\t%s\t` + IncompleteCopy + `\t%s\n' "$sync_since" "${sync_from:-$` + SyncFromTargetEnv + `}" "the reset from ${sync_from:-$` + SyncFromTargetEnv + `} was cut in its wipe" >` + incomplete + ` || true
       elif [ -e ` + taken + ` ]; then
         devopsy --say error "the copy was cut: the services it stopped stay down until a sync completes, and ` + failed + `" || true
         printf '%s\t%s\t` + IncompleteCopy + `\t%s\n' "$sync_since" "${sync_from:-$` + SyncFromTargetEnv + `}" "the copy from ${sync_from:-$` + SyncFromTargetEnv + `} was cut: the data is partly the parent's, partly what it was" >` + incomplete + ` || true
@@ -954,10 +1094,15 @@ if [ "$status" = 0 ]; then
       elif [ "$(cut -f3 ` + incomplete + ` 2>/dev/null)" = ` + IncompleteRestore + ` ]; then
         devopsy --say error "nothing was copied, and the data is still from a restore of snapshot $(cut -f2 ` + incomplete + ` 2>/dev/null) that did not complete: what it stopped stays down until a sync writes every service of it, and ` + failed + `" || true
       else
-        devopsy --say error "nothing was copied, and the data is still an earlier sync's that did not complete: the services stay down until a sync writes it, and ` + failed + `" ` + sayRemedies(report.Fix("if the parent no longer has that data, start the child over from it:", "devopsy @$"+SyncToTargetEnv+" --reset")) + ` || true
+        devopsy --say error "nothing was copied, and the data is still an earlier sync's that did not complete: the services stay down until a sync writes it, and ` + failed + `" ` + sayRemedies(report.Fix("if the parent no longer has that data, start the child over from it:", "devopsy @${"+SyncToHintEnv+":-$"+SyncToTargetEnv+"} --reset")) + ` || true
       fi
       ;;
-    *) devopsy --say error "the copy from the parent failed before writing anything: restoring what was stopped, and ` + failed + `" || true ;;
+    *)
+      if [ "$reply" = ` + PushRefused + ` ]; then
+        devopsy --say info "nothing was copied: what the sync stopped starts again, and ` + failed + `" || true
+      else
+        devopsy --say error "the copy from the parent failed before writing anything: restoring what was stopped, and ` + failed + `" || true
+      fi ;;
   esac
   # finish partial ends what the record names, then it goes.
   if [ "$sync_word" = go ]; then
@@ -999,7 +1144,7 @@ rm -f "$base/` + SyncHoldingFile + `"
 // syncRestorePipe ends syncPrepare's SIGPIPE exemption, before the run
 // step, which runs as release steps always do, and the sync's variables
 // (SyncOptions.exports): the run and after steps are no sync's.
-const syncRestorePipe = "trap - PIPE\nunset " + SyncFromTargetEnv + " " + SyncSameServerEnv + " " + SyncToTargetEnv + " " + InheritPendingEnv + " " + SyncIDEnv + " " + SyncResetEnv + " " + images.SyncImagesEnv + "\n"
+const syncRestorePipe = "trap - PIPE\nunset " + SyncFromTargetEnv + " " + SyncSameServerEnv + " " + SyncToTargetEnv + " " + SyncToTypedEnv + " " + SyncToHintEnv + " " + InheritPendingEnv + " " + SyncIDEnv + " " + SyncResetEnv + " " + images.SyncImagesEnv + "\n"
 
 // syncWait prints the marker and reads devopsy's answer into $reply.
 // Without one, devopsy is gone (interrupted, its connection lost): nobody
@@ -1045,9 +1190,10 @@ fi
 ` + releaseImages(projectName, t) + watchSession(true) + releaseLock(false, false) + `exec 1>&2
 # A child's first release failing while this waited takes current away.
 [ -d "$base/current/.devopsy" ] || { devopsy --say error "$base has no current release any more: its release failed while this sync waited"; exit 1; }
+` + o.wipingGuard(t, "exit 1") + `
 id=$(readlink "$base/current"); id=${id#releases/}; id=${id%/` + CodeDir + `}
 rel="$base/releases/$id"
-` + o.sameServerCopy() + recoverFetch + startChecks(projectName, run, InheritPendingEnv+`="$base"/`+Quote(SyncInheritPending(o.ID))+" ", nothingSaid("nothing changed"), append([]string{"--sync"}, o.againFlags()...)...) + o.imagesExport() + `# Before anything stops, still armed: the child's data services'
+` + o.sameServerCopy() + o.FromOther.keptInherited(t, `"$base"/`+Quote(SyncInheritPending(o.ID)), "exit 1") + recoverFetch + startChecks(projectName, run, InheritPendingEnv+`="$base"/`+Quote(SyncInheritPending(o.ID))+" ", nothingSaid("nothing changed"), append([]string{"--sync"}, o.againFlags()...)...) + o.imagesExport() + `# Before anything stops, still armed: the child's data services'
 # versions and tags must allow the parent's data (img sync-check), as
 # their labels read with the pending inherited variables: an abort or a
 # session gone meanwhile ends this, nothing stopped.
@@ -1056,7 +1202,8 @@ if [ -n "${` + images.SyncImagesEnv + `:-}" ]` + o.resetOr() + `; then
   sc=0
   (export ` + InheritPendingEnv + `="$base"/` + Quote(SyncInheritPending(o.ID)) + `; ` + o.resetExport() + `img sync-check ` + o.againArg() + `"$rel") || sc=$?
   image_unlock
-  [ "$sc" = 0 ] || { devopsy --say error "nothing changed"; exit "$sc"; }
+  # Its every refusal says "nothing changed" itself (CheckLanding).
+  [ "$sc" = 0 ] || exit "$sc"
 fi
 # Armed only while it waits for the lock and its check, when
 # nothing changed yet: a session gone then ends it; from here on it
@@ -1092,7 +1239,7 @@ trap '' PIPE
 // other). On fd 5, as in every script holding it.
 func syncSourceLock() string {
 	return releaseLock(true, false) + `exec 5>"$base/` + SyncLockFile + `"
-` + lockWait(5, false, "another sync from $base") + "\n"
+` + lockWait(5, false, "another sync from ${env_on:-$base}") + "\n"
 }
 
 // PushScript is the parent's side of a sync: under a shared hold of the
@@ -1129,10 +1276,12 @@ func PushScript(p *Target, projectName string, env map[string]string) string {
 	if to, ok := env[SyncToPathEnv]; ok {
 		own = syncToOwn(to)
 	}
-	return "set -eu\n" + basePrelude(p) + clear + `[ -d "$base/current/.devopsy" ] || { devopsy --say error "the parent $base has no current release"; exit 1; }
-` + syncSourceLock() + markRefusal(p, "nothing synced from it", syncFixes(p), "exit 1") + `if [ -e "$base/` + SyncStartedFile + `" ] || [ -e "$base/` + SyncTakenFile + `" ]; then
+	// Its refusals before anything is written say why and exit PushRefusedExit, as pushChecks'.
+	refused := fmt.Sprint("exit ", PushRefusedExit)
+	return "set -eu\n" + basePrelude(p) + clear + `[ -d "$base/current/.devopsy" ] || { devopsy --say error "the parent $base has no current release"; ` + refused + `; }
+` + syncSourceLock() + markRefusal(p, "nothing synced from it", syncFixes(p), refused) + `if [ -e "$base/` + SyncStartedFile + `" ] || [ -e "$base/` + SyncTakenFile + `" ]; then
   devopsy --say error "the parent $base holds data from a sync that did not complete" ` + sayRemedies(report.Fix("sync it first:", "devopsy @"+HintAddress(p)+" --sync")) + `
-  exit 1
+  ` + refused + `
 fi
 cd "$base/current"
 export` + exports + "\n" + own + devopsyCall(projectName, push, true) + "\n"
@@ -1185,13 +1334,13 @@ trap 'rm -f "$base/` + SyncImportingFile + `"' EXIT
   im_code=$(cut -f3 "$base/` + SyncIncompleteFile + `" 2>/dev/null) || true
   im_service=$(cut -f2 "$base/` + SyncIncompleteFile + `" 2>/dev/null) || true
   if [ "$im_code" = ` + IncompleteRestore + ` ]; then
-    devopsy --say error "the restore of snapshot $im_service into @` + t.Address + ` did not complete, and only a restore completes it: nothing imported" ` + restoreFixes(t, "im_service") + `
+    devopsy --say error "the restore of snapshot $im_service into @` + TypedAddress(t) + ` did not complete, and only a restore completes it: nothing imported" ` + restoreFixes(t, "im_service") + `
     exit 1
   elif [ "$im_code" != ` + IncompleteImport + ` ]; then
-    devopsy --say error "@` + t.Address + `'s data is from a sync that did not complete, and only a sync completes it: nothing imported: ` + IncompleteWhy + `" ` + syncFixes(t) + `
+    devopsy --say error "@` + TypedAddress(t) + `'s data is from a sync that did not complete, and only a sync completes it: nothing imported: ` + IncompleteWhy + `" ` + syncFixes(t) + `
     exit 1
   elif [ "$im_service" != ` + Quote(service) + ` ]; then
-    devopsy --say error "the import of $im_service into @` + t.Address + ` did not complete, and only $im_service can be imported until one does: nothing imported" ` + importFixes(t, "im_service") + `
+    devopsy --say error "the import of $im_service into @` + TypedAddress(t) + ` did not complete, and only $im_service can be imported until one does: nothing imported" ` + importFixes(t, "im_service") + `
     exit 1
   fi
 fi
@@ -1288,6 +1437,8 @@ func CurrentExistsScript(t *Target, extra []string) string {
 	}
 	return "set -eu\n" + needs + basePrelude(t) + `if [ -d "$base/current/.devopsy" ]; then echo current; else echo none; fi
 ` + IncompleteCheck + `
+` + envSets + `printf 'inherited\t%s\n' "$(` + InheritedKeys + ` | tr '\n' ' ')"
+if ` + WipingCut + `; then echo wiping; fi
 if ` + ImportRunning + `; then echo importing; fi
 case "$server_features" in *" ` + DataCopyFeature + ` "*) echo ` + DataCopyFeature + ` ;; esac
 if id -nG | tr ' ' '\n' | grep -qx ` + DoorGroup + `; then echo projectuser; fi
@@ -1329,7 +1480,8 @@ fi
 func ParseInherit(out string) []string {
 	var keys []string
 	for _, line := range strings.Split(out, "\n") {
-		if k, ok := strings.CutPrefix(strings.TrimRight(line, "\r"), "inherit\t"); ok {
+		// A name alone: the source's server answers, and its keys reach the child's scripts.
+		if k, ok := strings.CutPrefix(strings.TrimRight(line, "\r"), "inherit\t"); ok && VarNameRe.MatchString(k) {
 			keys = append(keys, k)
 		}
 	}
@@ -1362,11 +1514,16 @@ func ClaimWriteScript(base, id string) string {
 // runs, DataLabels whether the server's devopsy has DataCopyFeature.
 type Current struct {
 	Current, Importing, DataLabels bool
-	Mark                           *Incomplete
+	// Wiping: a reset was cut in its wipe (SyncWipingFile).
+	Wiping bool
+	Mark   *Incomplete
 	// ParentEnv is the first line of its ParentEnvFile, "" without one:
 	// what a refresh of the copy follows (refreshParentEnv), read here so
 	// a child's release needs no session of its own for it.
 	ParentEnv string
+	// Inherited are the keys of its shared/inherit.env its own shared/.env does not set
+	// (InheritedKeys): what a sync from another environment than its parent may drop.
+	Inherited []string
 	// ProjectUser: the session's user is a project user (KindsDiffer).
 	// HostKeys: its server's sshd host keys are readable, which a sync
 	// across servers sends the push (SyncOptions.Key).
@@ -1385,6 +1542,10 @@ func ParseCurrent(out string) Current {
 			c.Mark = ParseMark(value)
 		case "importing":
 			c.Importing = true
+		case "wiping":
+			c.Wiping = true
+		case "inherited":
+			c.Inherited = strings.Fields(value)
 		case DataCopyFeature:
 			c.DataLabels = true
 		case "parentenv":
@@ -1424,6 +1585,11 @@ const SnapshotRunning = `{ [ -e "$base/` + SnapshotHoldingFile + `" ] && ! flock
 // LockBusy succeeds while something holds the environment's release
 // lock ($base set): a sync's files are its own then, not leftovers.
 const LockBusy = `{ [ -e "$base/.lock" ] && ! flock -n -s "$base/.lock" true; } 2>/dev/null`
+
+// WipingCut succeeds when a reset was cut in its wipe ($base set): its file (SyncWipingFile)
+// with nothing holding the release lock, which a reset under way holds. Never in a script
+// holding the lock itself, which reads the file alone.
+const WipingCut = `{ [ -e "$base/` + SyncWipingFile + `" ] && ! ` + LockBusy + `; }`
 
 // RsyncVanished is rsync's exit code when files vanished between its scan
 // and their copy: what a live service does to its own temporary files.

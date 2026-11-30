@@ -42,6 +42,9 @@ type RestoreOptions struct {
 const (
 	RestoreEnvEnv = "DEVOPSY_INTERNAL_RESTORE_ENV"
 	RestoreByEnv  = "DEVOPSY_INTERNAL_RESTORE_BY"
+	// RestoreLookedEnv says the look before a restore's question (RestoreLookScript) said
+	// what it says, which the restore then leaves unsaid.
+	RestoreLookedEnv = "DEVOPSY_INTERNAL_RESTORE_LOOKED"
 )
 
 // RestoreScript restores t's snapshot r.Snapshot whole: a new release,
@@ -221,7 +224,7 @@ func (a *activation) pick() string {
 [ -f "$snap/` + SnapshotManifest + `" ] || { devopsy --say error "$base has no snapshot ` + a.restore.Snapshot + `"; exit 1; }
 [ -L "$base/current" ] || { devopsy --say error "$base has no current release: release it first, then restore"; exit 1; }
 ` + settleSync(a.project) + `exec 5>"$base/` + SyncLockFile + `"
-` + lockWait(5, false, "a sync or an export from $base") + `
+` + lockWait(5, false, "a sync or an export from ${env_on:-$base}") + `
 ` + snapshotLock(false) + `[ -f "$snap/` + SnapshotManifest + `" ] || { devopsy --say error "$base has no snapshot ` + a.restore.Snapshot + `"; exit 1; }
 export ` + RestoreByEnv + `=` + Quote(a.restore.By) + map[bool]string{true: " " + RestoreEnvEnv + "=1"}[a.restore.WithEnv] + `
 id=$(devopsy ` + ReleaseIDFlag + ` "$base/releases")
@@ -263,7 +266,10 @@ code="$rel/` + CodeDir + `"
 [ -d "$code" ] || { devopsy --say error "release $id is gone: removed while it waited for the release lock"; exit 1; }
 `
 	if a.sync == nil && !a.rollback {
-		s += partialGuard(a.t, a.project, "not_live 1")
+		s += partialGuard(a.t, a.project, "not_live 1 "+NotLiveSaid)
+	}
+	if a.sync != nil {
+		s += a.sync.wipingGuard(a.t, "not_live 1 "+NotLiveSaid)
 	}
 	if a.newRelease() {
 		// Held until the switch: --releases tells this release in
@@ -291,12 +297,12 @@ func (a *activation) beforeSteps() string {
 	// release:, as a restart's are.
 	if a.rollback {
 		s += `rb_code="$rel/` + CodeDir + `"; export rb_code
-` + inTTY(`"$base/current"`, a.steps("before")+` "$rb_code"`, "not_live $?") + `unset rb_code
+` + inTTY(`"$base/current"`, a.steps("before")+` "$rb_code"`, "not_live $? "+Quote("its remote before step")) + `unset rb_code
 `
 	} else if len(a.p.Before) > 0 {
 		s += "if [ -n \"$prev\" ]; then\n"
 		for _, args := range a.p.Before {
-			s += a.step("before", `"$base/current"`, args, "not_live $?")
+			s += a.step("before", `"$base/current"`, args, "not_live $? "+Quote("its remote before step 'devopsy "+strings.Join(args, " ")+"'"))
 		}
 		s += "else\n  devopsy --say warning \"no current release: remote before steps skipped\"\nfi\n"
 	}
@@ -357,18 +363,18 @@ func (a *activation) checks() string {
 		// the checks before the switch (prepare, --missing-vars, the
 		// images) see what the release will run with, as a first
 		// release's do in inherit.env. Read only where they exist.
-		s += a.sync.sameServerCopy() + "export " + InheritPendingEnv + "=\"$base\"/" + Quote(SyncInheritPending(a.sync.ID)) + "\n"
+		s += a.sync.sameServerCopy() + a.sync.FromOther.keptInherited(a.t, `"$base"/`+Quote(SyncInheritPending(a.sync.ID)), "not_live 1 "+NotLiveSaid) + "export " + InheritPendingEnv + "=\"$base\"/" + Quote(SyncInheritPending(a.sync.ID)) + "\n"
 	}
 	if !a.rollback {
 		s += fmt.Sprintf(PrepareScript, devopsyCall(a.project, []string{"--prepare-release"}, false))
 	}
 	if a.rollback {
-		s += inTTY(`"$code"`, a.steps("prepare"), "not_live $?")
+		s += inTTY(`"$code"`, a.steps("prepare"), "not_live $? "+Quote("its prepare step"))
 	}
 	for _, args := range a.p.Prepare {
-		s += a.step("prepare", `"$code"`, args, "not_live $?")
+		s += a.step("prepare", `"$code"`, args, "not_live $? "+Quote("its prepare step 'devopsy "+strings.Join(args, " ")+"'"))
 	}
-	s += fmt.Sprintf("(cd \"$code\" && %s) || not_live $?\n", devopsyCall(a.project, []string{"--missing-vars"}, false))
+	s += fmt.Sprintf("(cd \"$code\" && %s) || not_live $? "+NotLiveSaid+"\n", devopsyCall(a.project, []string{"--missing-vars"}, false))
 	if a.rollback {
 		// What the restored release's owners' step needs after the
 		// switch, and only that (its labels refuse nothing): the util
@@ -380,13 +386,13 @@ func (a *activation) checks() string {
 		if a.restore != nil {
 			snapArg = ` "$snap"`
 		}
-		s += "(cd \"$code\" && " + devopsyCall(a.project, []string{"--check-mounts", "restored"}, false) + snapArg + ") || not_live 1\n"
+		s += "(cd \"$code\" && " + devopsyCall(a.project, []string{"--check-mounts", "restored"}, false) + snapArg + ") || not_live 1 " + NotLiveSaid + "\n"
 	}
 	if a.restore != nil {
 		// The snapshot's tars read and checked whole, before anything
 		// stops (devopsy's own, still checked: they sit on disk), in the
 		// restored code, whose binds the restored data meets.
-		s += "(cd \"$code\" && " + devopsyCall(a.project, []string{SnapshotStepFlag, "check-tars"}, false) + " \"$snap\") || not_live 1\n"
+		s += "(cd \"$code\" && " + devopsyCall(a.project, []string{SnapshotStepFlag, "check-tars"}, false) + " \"$snap\") || not_live 1 " + NotLiveSaid + "\n"
 	}
 	if a.rollback {
 		s += a.checkStart()
@@ -399,13 +405,13 @@ func (a *activation) checks() string {
 		// the same name, or a network the project names that another
 		// project owns already: they would share it (cli.ProjectConflict,
 		// cli.NetworkConflicts).
-		s += "(cd \"$code\" && " + devopsyCall(a.project, []string{"--check-names"}, false) + " \"$base\") || not_live 1\n"
+		s += "(cd \"$code\" && " + devopsyCall(a.project, []string{"--check-names"}, false) + " \"$base\") || not_live 1 " + NotLiveSaid + "\n"
 		// Mounts whose data would not be what the labels say: a writable
 		// one in the release's tree, data or an owner with no entry, an
 		// entry with two owners, ./mnt whole writable, an owned path
 		// through a link (cli.CheckMounts); and the util image the owners'
 		// step needs after the switch.
-		s += "(cd \"$code\" && " + devopsyCall(a.project, []string{"--check-mounts"}, false) + ") || not_live 1\n"
+		s += "(cd \"$code\" && " + devopsyCall(a.project, []string{"--check-mounts"}, false) + ") || not_live 1 " + NotLiveSaid + "\n"
 		s += a.checkStart()
 	}
 	return s
@@ -415,7 +421,7 @@ func (a *activation) checks() string {
 // door's vets, nothing without a door), before its images: a refused release builds and pulls
 // nothing, and nothing live changes, the watcher still armed.
 func (a *activation) checkStart() string {
-	return "(cd \"$code\" && " + checkStartCall(a.project, false) + ") || not_live 1\n"
+	return "(cd \"$code\" && " + checkStartCall(a.project, false) + ") || not_live 1 " + NotLiveSaid + "\n"
 }
 
 // checkStartImages is the server's judge of the images' own labels (--check-start images) in the
@@ -521,7 +527,7 @@ func (a *activation) fetch() string {
   image_unlock
   return "$fr"
 }
-fetch_sig=
+fetch_sig= fi_failed=
 trap 'fetch_sig=1' INT TERM HUP
 trap '' PIPE
 `
@@ -540,13 +546,18 @@ fetch_release "$rel" || fr=$?
 # SIGPIPE, so nothing died sooner.
 [ "$fr" -ne 0 ] || devopsy --say info "the images of $id are ready" || not_live 1
 rm -f "$rel/` + FetchingFile + `"
-[ "$fr" -eq 0 ] || not_live "$fr"
+# Each failure of the fetch's chain said its own error (img check, the
+# images' judge, a lock given up, an interrupt) but compose's (fi_failed).
+if [ "$fr" -ne 0 ]; then
+  [ -z "${fi_failed:-}" ] || [ -n "$fetch_sig" ] || not_live "$fr" "its images' fetch"
+  not_live "$fr" ` + NotLiveSaid + `
+fi
 out="$rel/` + ServerLogFile + `"
 # Made before the switch: a full disk or a bad mode fails here, the
 # release not live, rather than at the log's first write after it.
 if ! (umask 077; : >>"$out"); then
   set +e
-` + a.undoLocked() + `  not_live 1
+` + a.undoLocked() + `  not_live 1 "the server log's creation"
 fi
 `
 	return s
@@ -572,7 +583,10 @@ if [ "$rd_status" != 0 ]; then
   # The fetch settled first (img undo): what the settle below starts again,
   # or makes again (images.Recreate), runs the current release's images by
   # its bookmarks, which the restore's fetch never moved.
-` + a.undoLocked() + `` + killedSays(a.t, a.project, "rd_status", "nothing restored") + `  not_live 1
+` + a.undoLocked() + `` + killedSays(a.t, a.project, "rd_status", "nothing restored") + `  # Past its first write the mark says what is left, which devopsy says from where it runs (restoreOutcome).
+  rd_said=` + NotLiveSaid + `
+  [ "$(cut -f3 "$base/` + SyncIncompleteFile + `" 2>/dev/null)" != ` + IncompleteRestore + ` ] || rd_said=` + NotLiveTold + `
+  not_live 1 "$rd_said"
 fi
 ` + sayTook("restore_t", `"snapshot `+a.restore.Snapshot+`'s data restored"`)
 	}
@@ -594,7 +608,7 @@ func (a *activation) goLive() string {
 	// The mark before the pending file goes: a shell killed between them
 	// leaves a release still INCOMPLETE, whose mark --status and
 	// --releases ignore (its id is not current).
-	s += `printf '%s\t%s\t%s\t%s\n' "$id" ` + activating + ` "${prev#releases/}" ` + Quote(snapField) + ` >"$base/` + ActivatingFile + `" || not_live 1
+	s += `printf '%s\t%s\t%s\t%s\n' "$id" ` + activating + ` "${prev#releases/}" ` + Quote(snapField) + ` >"$base/` + ActivatingFile + `" || not_live 1 "the activating mark's write"
 `
 	if a.newRelease() {
 		s += `rm -f "$rel/` + PendingFile + `"
@@ -613,8 +627,20 @@ exec 7<&-
 	return s
 }
 
+// what names the activation in its outcome: release <id>, the rollback to <id>, the
+// restore as <id>.
+func (a *activation) what() string {
+	switch {
+	case a.restore != nil:
+		return "the restore as release $id"
+	case a.rollback:
+		return "the rollback to $id"
+	}
+	return "release $id"
+}
+
 // restartPrevious brings the release before back after a failure, in the
-// failure's branch.
+// failure's branch, failed_end defined: each way it ends says the outcome through it.
 func (a *activation) restartPrevious() string {
 	// The previous release, back after a failed run, restarts with its own
 	// images and its own run step: its config's rollback:, else its
@@ -634,6 +660,7 @@ func (a *activation) restartPrevious() string {
       else
         devopsy --say warning "not restarting ${prev#releases/}: the data is from a sync that did not complete, and nothing runs on it until one does: ` + IncompleteWhy + `" ` + syncFixes(a.t) + `
       fi
+      failed_end "${prev#releases/} is current again, not restarted"
       rm -f "$base/` + ActivatingFile + `"; exit "$status"
     fi
     get_images "$base/$prev" "$rel" || {
@@ -652,8 +679,9 @@ func (a *activation) restartPrevious() string {
 	s += a.restartGate([]string{checkStartCall(a.project, false), checkStartCall(a.project, true)},
 		"this server's check refuses it too, for what it says above", "what the failed release left running still runs, as its run step left it, until a release goes live", true)
 	// Its entries of mnt to their owners, by its own labels: the new
-	// release's may have given them to others.
-	s += `    (cd "$base/current" && ` + devopsyCall(a.project, []string{"--mnt-owners", "restored"}, false) + `) || devopsy --say error "giving the entries of mnt and the named volumes to their owners failed ($?): restarting ${prev#releases/} anyway"
+	// release's may have given them to others. A warning: it goes on, and
+	// the outcome is failed_end's error.
+	s += `    (cd "$base/current" && ` + devopsyCall(a.project, []string{"--mnt-owners", "restored"}, false) + `) || devopsy --say warning "giving the entries of mnt and the named volumes to their owners failed ($?): restarting ${prev#releases/} anyway"
 `
 	// No bind source of it may lead out of its entry through a link in
 	// the data as the failed release left it (a sync's copy, a restore's):
@@ -661,7 +689,8 @@ func (a *activation) restartPrevious() string {
 	s += a.restartGate([]string{devopsyCall(a.project, []string{"--check-mounts", "restored", "restart"}, false)},
 		"what the failed release started still runs, from its code, until a release goes live", "", false)
 	s += `    devopsy --say info "restarting ${prev#releases/} with its own run step"
-    ` + inTTY(`"$base/current"`, devopsyCall(a.project, []string{"--release-steps", "restart", "run"}, false), `devopsy --say error "restarting ${prev#releases/} failed too ($?): its services may be down" `+sayRemedies(SeeHint(HintAddress(a.t), "what runs", "--status"), LogHint(HintAddress(a.t)))) + `    img ran "$base" "$base/$prev" || true
+    restart_failed=
+    ` + inTTY(`"$base/current"`, devopsyCall(a.project, []string{"--release-steps", "restart", "run"}, false), `{ devopsy --say warning "restarting ${prev#releases/} failed too ($?): its services may be down" `+sayRemedies(SeeHint(HintAddress(a.t), "what runs", "--status"))+`; restart_failed=1; }`) + `    img ran "$base" "$base/$prev" || true
 `
 	if a.releaseSnap() {
 		s += `    [ -z "${rs_id:-}" ] || ` + a.snapStep("release-record", Quote("done"), `"$rel"`) + ` || true
@@ -679,7 +708,8 @@ func (a *activation) restartPrevious() string {
 func (a *activation) restartGate(checks []string, why, detail string, forNow bool) string {
 	release := "devopsy @" + HintAddress(a.t) + " --release"
 	say := func(fix string) string {
-		line := `devopsy --say error "not restarting ${prev#releases/}: ` + why + `"`
+		// A warning: the outcome is failed_end's error, said last.
+		line := `devopsy --say warning "not restarting ${prev#releases/}: ` + why + `"`
 		if detail != "" {
 			line += ` "` + detail + `"`
 		}
@@ -700,7 +730,8 @@ func (a *activation) restartGate(checks []string, why, detail string, forNow boo
 		s += `      ` + say("once what the check says is fixed:") + `
 `
 	}
-	return s + `      rm -f "$base/` + ActivatingFile + `"; exit "$status"
+	return s + `      failed_end "${prev#releases/} is current again, not restarted"
+      rm -f "$base/` + ActivatingFile + `"; exit "$status"
     fi
 `
 }
@@ -723,12 +754,17 @@ func (a *activation) runStretch() string {
 	}
 	owners := `(cd "$base/current" && ` + devopsyCall(a.project, ownersArgs, false) + `) || { status=$?; failed="giving the entries of mnt and the named volumes to their owners"; }
 `
-	s += "status=0\nfailed=run\n"
+	// failed names what failed, in the failure's words ("<failed> failed (<status>)").
+	failed := "'devopsy " + strings.Join(a.p.Run, " ") + "'"
+	if a.rollback {
+		failed = "the run step"
+	}
+	s += "status=0\nfailed=" + Quote(failed) + "\n"
 	if a.sync != nil {
 		s += owners + `if [ "$status" = 0 ]; then
 ` + a.sync.exports(a.t) + `cd "$base/current"
 ` + syncBlock(a.project, "the release does not go live", true) + `cd "$base"
-[ "$status" = 0 ] || failed=sync
+[ "$status" = 0 ] || failed="the sync"
 else
   [ -z "${` + InheritPendingEnv + `:-}" ] || rm -f "$` + InheritPendingEnv + `" "${` + InheritPendingEnv + `%.env}.` + ParentEnvFile + `"
 fi
@@ -805,8 +841,17 @@ fi
     # Killed in the restart, the mark names the release restarted, current.
     printf '%s\trestart\t%s\t\n' "${prev#releases/}" "$id" >"$base/` + ActivatingFile + `" || true
     make_current "$prev"
-    devopsy --say error "$failed failed ($status), current is back to ${prev#releases/}"
-` + a.restartPrevious() + `  else
+    devopsy --say warning "$failed failed ($status), current is back to ${prev#releases/}"
+    # The outcome, said last: the restart's own lines end on a success of its run step.
+    failed_end() {
+      devopsy --say error "` + a.what() + ` did not stay live: $failed failed ($status)" "$1" ` + sayRemedies(report.Hint("see why:", "devopsy @"+HintAddress(a.t)+" --log $id")) + `
+    }
+` + a.restartPrevious() + `    if [ -n "$restart_failed" ]; then
+      failed_end "${prev#releases/} is current again, but its restart failed: its services may be down"
+    else
+      failed_end "${prev#releases/} is live again, restarted by its own run step"
+    fi
+  else
 ` + firstDown(a.project) + `    rm -f "$base/current"
     devopsy --say error "$failed failed ($status), no previous release to go back to"
   fi

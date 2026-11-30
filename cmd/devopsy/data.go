@@ -133,7 +133,7 @@ func stopSetFor(cwd string, set []cli.Stopped, record bool, snapshot string) (st
 	// reaching compose while the daemon carries it out): restored either
 	// way.
 	restore = func() error {
-		report.Info("starting " + strings.Join(stopped, " "))
+		report.Info("starting " + strings.Join(stopped, ", "))
 		if err := compose(cwd, errOut, append([]string{"start"}, stopped...)...); err != nil {
 			return fmt.Errorf("docker compose start: %w", err)
 		}
@@ -1161,7 +1161,7 @@ func runImport(cwd string, args []string, color bool) int {
 		return runResolved(cwd, name)
 	}
 	if term.IsTerminal(int(os.Stdin.Fd())) {
-		return failErr(stdinFailure(name, "devopsy "+cli.ImportFlag+" "+name))
+		return failErr(stdinFailure(name))
 	}
 	projectDir, services, err := cli.SyncServices(cwd, os.Environ())
 	if err != nil {
@@ -1194,7 +1194,9 @@ func runImport(cwd string, args []string, color bool) int {
 		// service whose held image changed) meets the server's door, which may refuse it: judged
 		// before stdin is read, nothing of the tar needed.
 		if runCheckStart(cwd, nil) != 0 {
-			return fail("nothing imported")
+			// The check said its error: this is the outcome.
+			report.Info("nothing imported")
+			return 1
 		}
 	}
 	ctx, stop := interruptible()
@@ -1219,9 +1221,14 @@ func runImport(cwd string, args []string, color bool) int {
 		quiet = dataQuiet()
 	}
 	in := newChunks(os.Stdin)
+	// Said first: a long receive is silence otherwise, read as a hang.
+	receiving := report.Default().Start("receiving " + name + "'s data (nothing stops until it is all here)")
 	rest, err := readSpool(ctx, in, f, end, quiet)
 	if err != nil {
 		return fail(err.Error())
+	}
+	if fi, err := os.Stat(spool); err == nil {
+		receiving.Stop("received " + humanBytes(fi.Size()))
 	}
 
 	var it importTar
@@ -1476,7 +1483,7 @@ func importEntries(entries []tarEntry, s cli.SyncService, services []cli.SyncSer
 		case v >= 0:
 			entries[i].volume = &s.Volumes[v]
 		case !slices.Contains(s.Dirs, e):
-			return nil, fmt.Errorf("the tar carries %s, which %s neither bind-mounts from mnt (%s) nor mounts as a volume (%s): nothing imported", e, s.Name, cmp.Or(strings.Join(s.Dirs, ", "), "none"), cmp.Or(strings.Join(cli.VolumeKeys(s.Volumes), ", "), "none"))
+			return nil, fmt.Errorf("the tar carries %s, which is not %s's data (%s): nothing imported", e, s.Name, dataOf(s))
 		default:
 			names = append(names, e)
 		}
@@ -1683,7 +1690,7 @@ func (r importRun) failed(cause error) int {
 		what = strings.Join(down, ", ") + " stay down"
 	}
 	if !r.onTarget {
-		fixes := []report.Remedy{report.Fix("import it again, from a complete file:", "devopsy "+cli.ImportFlag+" "+r.name+" < <file>")}
+		fixes := []report.Remedy{report.Fix("import it again, a complete file on its stdin:", "devopsy "+cli.ImportFlag+" "+r.name)}
 		if len(down) > 0 {
 			fixes = append(fixes, report.Fix("start them on the data as it is:", "devopsy start "+strings.Join(down, " ")))
 		}
@@ -2041,7 +2048,7 @@ func runRemoteImport(t *remote.Target, projectName string, args []string, color 
 		return runRemoteResolved(t, projectName, name, yes)
 	}
 	if term.IsTerminal(int(os.Stdin.Fd())) {
-		return failErr(stdinFailure(name, "devopsy @"+targetRef(t)+" "+cli.ImportFlag+" "+name))
+		return failErr(stdinFailure(name))
 	}
 	if !yes {
 		if err := confirmImport(t, name); err != nil {
@@ -2131,7 +2138,7 @@ wait:
 			if first && started {
 				goesOnSays(t, "import of "+name, "", remote.SeeHint(targetRef(t), "how it ends", "--status")).say(report.Default(), report.WarnLevel)
 			} else if first {
-				report.Error("interrupted: nothing imported into @" + t.Address + ", and what was stopped there comes back")
+				report.Error("interrupted: nothing imported into @" + targetRef(t) + ", and what was stopped there comes back")
 				closeIn()
 				// What the pipe holds already never goes either: a script
 				// still waiting for the lock then reads an empty stdin.
@@ -2156,7 +2163,7 @@ wait:
 	}
 	switch {
 	case wasStarted && ctx.Err() != nil:
-		report.Say(report.WarnLevel, "the session is ended: the import of "+name+" goes on on @"+t.Address, nil, remote.SeeHint(targetRef(t), "how it ends", "--status"))
+		report.Say(report.WarnLevel, "the session is ended: the import of "+name+" on @"+targetRef(t)+" goes on by itself", nil, remote.SeeHint(targetRef(t), "how it ends", "--status"))
 		return 130
 	case wasStarted && res.code == sshLost:
 		report.Say(report.ErrorLevel, lostSays(t, "during the import", "the import was under way there"), nil, remote.SeeHint(targetRef(t), "how it ends", "--status"))
@@ -2207,16 +2214,16 @@ func runRemoteResolved(t *remote.Target, projectName, name string, yes bool) int
 	}
 	switch {
 	case importing:
-		return failErr(&report.Failure{Msg: "an import into @" + t.Address + " still runs: nothing resolved", Remedies: []report.Remedy{remote.SeeHint(targetRef(t), "it", "--status")}})
+		return failErr(&report.Failure{Msg: "an import into @" + targetRef(t) + " still runs: nothing resolved", Remedies: []report.Remedy{remote.SeeHint(targetRef(t), "it", "--status")}})
 	case mark == nil:
-		return fail("no import of " + name + " to resolve on @" + t.Address + ": its data has no mark")
+		return fail("no import of " + name + " to resolve on @" + targetRef(t) + ": its data has no mark")
 	case mark.IsRestore():
 		fixes := remote.RestoreFixes(remote.HintAddress(t), mark.From, t.Parent != "")
-		return failErr(&report.Failure{Msg: "the restore of snapshot " + mark.From + " into @" + t.Address + " did not complete: --resolved is for imports: nothing resolved", Remedies: fixes})
+		return failErr(&report.Failure{Msg: "the restore of snapshot " + mark.From + " into @" + targetRef(t) + " did not complete: --resolved is for imports: nothing resolved", Remedies: fixes})
 	case !mark.IsImport() || settle:
-		return failErr(&report.Failure{Msg: "@" + t.Address + "'s data is from a sync that did not complete, and only a sync completes it: nothing resolved", Remedies: []report.Remedy{report.Fix("sync it:", "devopsy @"+remote.HintAddress(t)+" --sync"), remote.ResetFix(remote.HintAddress(t))}})
+		return failErr(&report.Failure{Msg: "@" + targetRef(t) + "'s data is from a sync that did not complete, and only a sync completes it: nothing resolved", Remedies: []report.Remedy{report.Fix("sync it:", "devopsy @"+remote.HintAddress(t)+" --sync"), remote.ResetFix(remote.HintAddress(t))}})
 	case mark.From != name:
-		return failErr(&report.Failure{Msg: "the import that did not complete on @" + t.Address + " is " + mark.From + "'s, not " + name + "'s: nothing resolved", Remedies: []report.Remedy{report.Fix("resolve that one:", "devopsy @"+targetRef(t)+" "+cli.ImportFlag+" "+mark.From+" --resolved")}})
+		return failErr(&report.Failure{Msg: "the import that did not complete on @" + targetRef(t) + " is " + mark.From + "'s, not " + name + "'s: nothing resolved", Remedies: []report.Remedy{report.Fix("resolve that one:", "devopsy @"+targetRef(t)+" "+cli.ImportFlag+" "+mark.From+" --resolved")}})
 	}
 	if !yes {
 		// What the record holds is what starts: the imported service only
@@ -2234,7 +2241,7 @@ func runRemoteResolved(t *remote.Target, projectName, name string, yes bool) int
 			left = report.JoinAnd(others) + " were left stopped"
 		}
 		what := fmt.Sprintf("the import of %s into %s did not complete; %s: this starts them on the data the import left", name, t.Path, left)
-		if err := typeToGoOn(what, nil, envWord(t), "nothing resolved", false); err != nil {
+		if err := typeToGoOn(what, nil, envWord(t), "nothing resolved", false, yesFix(commandWith(nil), false)); err != nil {
 			return failErr(err)
 		}
 	}
@@ -2254,15 +2261,27 @@ func runRemoteResolved(t *remote.Target, projectName, name string, yes bool) int
 // Without a terminal it fails: --yes is the way there.
 func confirmImport(t *remote.Target, name string) error {
 	where := t.Host + ":" + t.Path
-	return typeToGoOn(fmt.Sprintf("this replaces %s's data on @%s (%s) with what stdin carries", name, t.Address, where), nil,
-		envWord(t), "nothing imported", true)
+	return typeToGoOn(fmt.Sprintf("this replaces %s's data on @%s (%s) with what stdin carries", name, targetRef(t), where), nil,
+		envWord(t), "nothing imported", true, yesFix(commandWith(nil), true))
 }
 
-// stdinFailure is an import of name run at a terminal: it reads the data
-// from stdin, through import (its command), from an export or a file.
-func stdinFailure(name, imp string) error {
+// stdinFailure is an import of name run at a terminal: it reads the data from stdin, from an
+// export or a file, in words: no file's name is known to offer a command with.
+func stdinFailure(name string) error {
 	return &report.Failure{Msg: cli.ImportFlag + " reads " + name + "'s data from stdin", Remedies: []report.Remedy{
-		report.Fix("from an export:", "devopsy @<target> "+cli.ExportFlag+" "+name+" | "+imp),
-		report.Fix("from a file:", imp+" < <file>"),
+		report.Fix("pipe another environment's " + cli.ExportFlag + " " + name + " into it, or give it a file " + report.Example("< "+name+".tar")),
 	}}
+}
+
+// dataOf names a service's data as a tar of it carries it: its entries of mnt, then its
+// volumes, "none" without either.
+func dataOf(s cli.SyncService) string {
+	var parts []string
+	for _, d := range s.Dirs {
+		parts = append(parts, "mnt/"+d)
+	}
+	for _, v := range cli.VolumeKeys(s.Volumes) {
+		parts = append(parts, "the volume "+v)
+	}
+	return cmp.Or(strings.Join(parts, ", "), "none")
 }

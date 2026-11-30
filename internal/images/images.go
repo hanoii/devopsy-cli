@@ -336,6 +336,10 @@ type entry struct {
 func (e entry) held() bool { return e.OwnRef != "" }
 
 func (s *Set) say(lv report.Level, format string, args ...any) {
+	// A debug line only at -v, as the process's own lines.
+	if !report.Default().Shows(lv) {
+		return
+	}
 	// A session gone takes these lines with it: never a reason to stop. An error docker gave
 	// in devopsy's own lines (a project user's, the door's refusal) is passed on as said
 	// (report.Logger.Sayf).
@@ -1086,6 +1090,8 @@ type Removal struct {
 	s          *Set
 	ids        []string
 	stay, gone []string
+	// quiet: a pruning's, which says the images it kept at debug alone.
+	quiet bool
 }
 
 // Removal starts a removal of releases' images.
@@ -1120,7 +1126,11 @@ func (r *Removal) Done() {
 		if one {
 			why += " too"
 		}
-		r.s.say(report.InfoLevel, "kept %s: %s", strings.Join(stay, ", "), why)
+		level := report.InfoLevel
+		if r.quiet {
+			level = report.DebugLevel
+		}
+		r.s.say(level, "kept %s: %s", strings.Join(stay, ", "), why)
 	}
 	if len(r.gone) > 0 {
 		why := "no other release used " + pronoun(r.gone)

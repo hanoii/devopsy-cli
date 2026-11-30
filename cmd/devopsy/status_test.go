@@ -177,7 +177,7 @@ printf 'info\trunning\t%s\n' "$DEVOPSY_STATUS_RUNNING"
 	out, code := s.run(warn, "@prod", "--status")
 	if code != statusWarned || !strings.Contains(out, "\nrelease      "+id) || !regexp.MustCompile(`\ndisks        \S+ .* releases `).MatchString(out) ||
 		!strings.Contains(out, "\ncontainers   app ") || !strings.Contains(out, "\nurl          https://shop-prod.example\n") ||
-		!strings.Contains(out, "\nrunning      app db\n") || !strings.Contains(out, "\nmaintenance  warning: on\n             | to fix it:\n             | $ devopsy @devopsy@one:prod maintenance off\n") {
+		!strings.Contains(out, "\nrunning      app db\n") || !strings.Contains(out, "\nmaintenance  warning: on\n             | to fix it:\n             | $ devopsy @prod maintenance off\n") {
 		t.Errorf("--status with a warning on the server (%d):\n%s", code, out)
 	}
 	// Without a target the command stays as written, where it runs.
@@ -189,7 +189,7 @@ printf 'info\trunning\t%s\n' "$DEVOPSY_STATUS_RUNNING"
 	if err := json.Unmarshal(stdout, &r); err != nil {
 		t.Fatalf("--status --json (%d, %v):\n%s%s", code, err, stdout, stderr)
 	}
-	if code != statusWarned || !r.Attention || r.Target != "devopsy@one:prod" || r.Server != "devopsy@one:shop/prod" || r.Project != "shop-prod" ||
+	if code != statusWarned || !r.Attention || r.Target != "prod" || r.Server != "devopsy@one:shop/prod" || r.Project != "shop-prod" ||
 		r.Release == nil || r.Release.ID != id || r.Release.Kept != 1 || r.Release.Record == nil || r.Release.Mode != "image" || len(r.Disks) == 0 || len(r.Containers) != 2 {
 		t.Errorf("--status --json (%d): %+v\n%s", code, r, stderr)
 	}
@@ -202,7 +202,7 @@ printf 'info\trunning\t%s\n' "$DEVOPSY_STATUS_RUNNING"
 	for _, e := range r.Entries {
 		keys[e.Key] = e
 	}
-	if e := keys["maintenance"]; e.Level != remote.StatusWarning || len(e.Remedies) != 1 || strings.Join(e.Remedies[0].Cmds, " ") != "devopsy @devopsy@one:prod maintenance off" {
+	if e := keys["maintenance"]; e.Level != remote.StatusWarning || len(e.Remedies) != 1 || strings.Join(e.Remedies[0].Cmds, " ") != "devopsy @prod maintenance off" {
 		t.Errorf("the capability's warning in JSON: %+v", e)
 	}
 	if e, ok := keys["disks"]; !ok || e.Level != remote.StatusInfo {
@@ -213,6 +213,39 @@ printf 'info\trunning\t%s\n' "$DEVOPSY_STATUS_RUNNING"
 	}
 	if !bytes.HasPrefix(bytes.TrimSpace(stdout), []byte("{")) || !bytes.HasSuffix(bytes.TrimSpace(stdout), []byte("}")) {
 		t.Errorf("stdout around the JSON:\n%s", stdout)
+	}
+}
+
+// A live release none of whose services runs (a stop, a proxy down and every site with it)
+// needs attention: --status warns, exits 3 and offers the reload that starts them; a stop of
+// one service of two is no warning; and a mark that says why (a restore that did not
+// complete keeps what it stopped down) is the warning alone, never the reload, which refuses
+// there. --server-info's is TestServerInfoWarnings'.
+func TestStatusWarnsWhenNothingRuns(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@prod", "stop", "db"); code != 0 {
+		t.Fatalf("stop db (%d):\n%s", code, out)
+	}
+	if out, code := s.run(nil, "@prod", "--status"); code != 0 || strings.Contains(out, "running\n") && strings.Contains(out, "none of") {
+		t.Errorf("--status with one service of two stopped (%d):\n%s", code, out)
+	}
+	if out, code := s.run(nil, "@prod", "stop", "app", "db"); code != 0 {
+		t.Fatalf("stop (%d):\n%s", code, out)
+	}
+	out, code := s.run(nil, "@prod", "--status")
+	if code != statusWarned || !regexp.MustCompile(`\nservices +warning: none of 2 running\n +\| to fix it:\n +\| start them again:\n +\| \$ devopsy @prod --reload\n`).MatchString(out) {
+		t.Errorf("--status with every service stopped (%d):\n%s", code, out)
+	}
+	base := filepath.Join(s.root, "shop", "prod")
+	write(t, filepath.Join(base, remote.SyncIncompleteFile), "2026-10-25 00:00:00\t20261020000000\trestore\tit failed or was cut after its first write: its data may be partial\n", 0o644)
+	out, code = s.run(nil, "@prod", "--status")
+	if code != statusWarned || !strings.Contains(out, "the restore of snapshot 20261020000000 did not complete") || strings.Contains(out, "none of") || strings.Contains(out, "$ devopsy @prod --reload\n") {
+		t.Errorf("--status of a marked environment with every service stopped (%d):\n%s", code, out)
+	}
+	if out, code := s.run(nil, "@prod", "--reload"); code == 0 {
+		t.Errorf("a reload of a marked environment went through (%d):\n%s", code, out)
 	}
 }
 

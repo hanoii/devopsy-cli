@@ -454,7 +454,7 @@ func checkTopNetworks(file map[string]any, name string, p Policy, fail func(stri
 		}
 		if truthy(n["external"]) {
 			if !slices.Contains(p.Joinable, nm) {
-				fail("network %s: another's: %s", key, nm)
+				fail("network %s: %s is another's, which this project joins only when the server's admin lets it (joinable: in its project user's entry)", key, nm)
 			}
 			continue
 		}
@@ -527,7 +527,7 @@ func checkService(file map[string]any, name, svc string, s map[string]any, share
 	}
 	for _, k := range sortedKeys(s) {
 		if !slices.Contains(serviceKeys, k) && !strings.HasPrefix(k, "x-") {
-			fail("%s: %s", svc, k)
+			fail("%s: %s, a key a project user's service may not hold", svc, k)
 		}
 	}
 	// The name goes to Docker's commands as a word, so it is none of their flags.
@@ -560,8 +560,11 @@ func checkService(file map[string]any, name, svc string, s map[string]any, share
 			}
 		}
 	}
-	if len(mapOf(s["sysctls"])) > 0 || len(list(s["sysctls"])) > 0 || len(list(s["group_add"])) > 0 {
-		fail("%s: sysctls or group_add", svc)
+	if len(mapOf(s["sysctls"])) > 0 || len(list(s["sysctls"])) > 0 {
+		fail("%s: sysctls, which a project user's service may not set", svc)
+	}
+	if len(list(s["group_add"])) > 0 {
+		fail("%s: group_add, which a project user's service may not set", svc)
 	}
 	if l, ok := s["logging"].(map[string]any); ok {
 		if d, _ := l["driver"].(string); d != "" && d != "json-file" && d != "local" {
@@ -653,7 +656,9 @@ func checkLimits(svc string, s map[string]any, fail func(string, ...any)) {
 
 func checkIdentity(svc string, s map[string]any, p Policy, fail func(string, ...any)) {
 	user, _ := s["user"].(string)
-	if why := p.userRefused(user, p.UIDs); why != "" {
+	if user == "" {
+		fail(`%s: no user:, where this environment's uid goes, as uid and gid ("${DEVOPSY_UID:?}:${DEVOPSY_UID:?}", or DEVOPSY_PROJECT_UID)`, svc)
+	} else if why := p.userRefused(user, p.UIDs); why != "" {
 		fail("%s: user %s", svc, why)
 	}
 	// Without no-new-privileges a setuid image writes a root binary onto the host.
@@ -663,7 +668,7 @@ func checkIdentity(svc string, s map[string]any, p Policy, fail func(string, ...
 	}
 	for _, c := range list(s["cap_add"]) {
 		if c != "NET_BIND_SERVICE" {
-			fail("%s: cap_add %v", svc, c)
+			fail("%s: cap_add %v: NET_BIND_SERVICE is the one capability a project user's service may add", svc, c)
 		}
 	}
 }
@@ -692,7 +697,7 @@ const EndUID = 2147483646
 func (p Policy) userRefused(user string, allowed []uint32) string {
 	m := numericUser.FindStringSubmatch(user)
 	if m == nil {
-		return fmt.Sprintf(`%q: <uid>:<gid> in numbers, for example "10001:10001"`, user)
+		return fmt.Sprintf(`%q: a name, where this environment's uid goes in numbers, as uid and gid ("${DEVOPSY_UID:?}:${DEVOPSY_UID:?}", or DEVOPSY_PROJECT_UID)`, user)
 	}
 	for _, s := range m[1:] {
 		id, err := strconv.Atoi(s)
@@ -700,7 +705,7 @@ func (p Policy) userRefused(user string, allowed []uint32) string {
 		case err != nil || id > 2147483647:
 			return user + ": an id past what a uid can be"
 		case id == 0 || id == EndUID || slices.Contains(p.ForbiddenIDs, id):
-			return user + ": a host id"
+			return user + `: an id of the host's, where this environment's uid goes, as uid and gid ("${DEVOPSY_UID:?}:${DEVOPSY_UID:?}", or DEVOPSY_PROJECT_UID)`
 		case id >= ProjectIDMin && id <= ProjectIDMax:
 			return fmt.Sprintf("%s: in %d to %d, the project users' ids", user, ProjectIDMin, ProjectIDMax)
 		}

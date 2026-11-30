@@ -503,8 +503,8 @@ pv_out | awk -v s=` + Quote(ParentVarsSeparator) + ` -v a=` + inheritTarget + `.
 	if inherit {
 		s += `chmod 600 ` + inheritTarget + `.tmp
 mv -f ` + inheritTarget + `.tmp ` + inheritTarget + `
-[ ! -f "$base/shared/.env" ] || for k in ` + quoteAll(keys) + `; do
-  grep -Eq "^[[:space:]]*(export[[:space:]]+)?$k[[:space:]]*[=:]" "$base/shared/.env" && echo "$k" || true
+` + envSets + `for k in ` + quoteAll(keys) + `; do
+  ! env_sets "$k" "$base/shared/.env" || echo "$k"
 done
 `
 	}

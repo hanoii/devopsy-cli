@@ -31,7 +31,7 @@ const ReloadingSays = "reloading "
 // release did not change.
 func ReloadScript(t *Target, projectName string) string {
 	call := func(args ...string) string { return devopsyCall(projectName, args, false) }
-	refuse := `{ rm -f "$rl_pending"; devopsy --say error "nothing reloaded"; exit 1; }`
+	refuse := `{ rm -f "$rl_pending"; ` + saidOutcome("nothing reloaded") + `; exit 1; }`
 	noCurrent := sayRemedies(report.Fix("release it first:", "devopsy @"+HintAddress(t)+" --release"))
 	// Nothing current: said before the lock, which refuses a missing
 	// $base as one removed while it waited.
@@ -87,9 +87,16 @@ func startChecks(projectName string, run bool, env, refuse string, flags ...stri
 `
 }
 
-// nothingSaid is a refusal of startChecks that says nothing (what) changed, and exits 1.
+// nothingSaid is a refusal of startChecks that says nothing (what) changed, and exits 1: the
+// check said its own error (saidOutcome).
 func nothingSaid(what string) string {
-	return `{ devopsy --say error "` + what + `"; exit 1; }`
+	return `{ ` + saidOutcome(what) + `; exit 1; }`
+}
+
+// saidOutcome is shell saying msg, the outcome of what a check refused after the check said
+// its own error: info, so one refusal ends on one error (not_live's "said" too).
+func saidOutcome(msg string) string {
+	return `devopsy --say info "` + msg + `"`
 }
 
 // cutRefusal refuses a reload of an activation cut off past its switch

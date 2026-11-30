@@ -213,6 +213,16 @@ func IsAddress(s string) bool {
 	return true
 }
 
+// OwnCommand is this devopsy's own command, args as typed (CommandOf), never a session's
+// outer one: what a fix to run it again with another word offers; "" when it is no command a
+// line carries (carried).
+func OwnCommand(args []string) string {
+	if c := CommandOf(args); carried(c) {
+		return c
+	}
+	return ""
+}
+
 // CommandOf is devopsy's arguments as one command to copy: devopsy, then each word as a
 // shell reads it back (QuoteWord), so the words come back as they were typed.
 func CommandOf(args []string) string {
@@ -223,9 +233,9 @@ func CommandOf(args []string) string {
 	return strings.Join(words, " ")
 }
 
-// TypedAddress names t as the operator would type it, for a hint: the alias as typed, a
-// server named alone as <host>:, else the resolved address (an instance, a server from
-// variables), so the hint works when copied.
+// TypedAddress names t as the operator typed it, for a hint: the alias, a server named alone
+// as <host>:, else the address typed (Typed: @prod with its server from DEVOPSY_SERVER stays
+// @prod, which works where it was typed), else the resolved one.
 func TypedAddress(t *Target) string {
 	switch {
 	case t.Alias != "":
@@ -233,15 +243,20 @@ func TypedAddress(t *Target) string {
 	case t.Name == "":
 		return ServerRef(t)
 	}
-	return cmp.Or(t.Address, t.Name)
+	return cmp.Or(t.Typed, t.Address, t.Name)
 }
 
-// sessionExports is the head of a session's script on t: Command, t's address as typed for
-// a server's command, and as typed and as a release's hint names it with its compose name,
+// sessionExports is the head of a session's script on t: NO_COLOR with noColor, Command,
+// t's address as typed for a server's command, and as typed and as a release's hint names it with its compose name,
 // unless t is a server named alone, which has no environment to name. Each value is one
 // quoted word of the script, whatever it holds.
-func sessionExports(t *Target) string {
+func sessionExports(t *Target, noColor bool) string {
 	s := ""
+	// A pseudo-terminal on the server while the operator's colors are off: its devopsy and
+	// compose would color what reaches the operator plain.
+	if noColor {
+		s += "NO_COLOR=1; export NO_COLOR\n"
+	}
 	if carried(Command) {
 		s += CommandEnv + "=" + Quote(Command) + "; export " + CommandEnv + "\n"
 	}

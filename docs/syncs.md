@@ -24,7 +24,19 @@ never asks.
 
 `--from` copies from another environment of the project instead of the
 parent. It takes an address as you would type it after `devopsy`, with
-or without its `@`.
+or without its `@`. The inherited variables then come from that
+environment's `inherit:`. A sync, `--release-sync` and a first release
+from an environment other than the parent refuse, before anything stops
+or is uploaded, when the source would not pass on a variable the child
+inherits now and does not set in its own `shared/.env`: one its
+`inherit:` leaves out (name it there and release the source), or names
+with no value there (a sibling released with `--release-no-sync`: set
+it there), or sync from the parent instead. `--from` naming the parent
+itself, its server and path, is the parent's sync; so is the parent's
+environment at the child's instance when the parent has no server set
+(a child synced by its parent's address). The parent named by another
+address of its machine, where the child is elsewhere, counts as another
+environment: a refusal then offers the parent's sync, which works.
 
 A sync copies everything the labels say. Data that must never be copied
 is left out by label (`devopsy.data.exclude`, [Data
@@ -129,8 +141,11 @@ not up (`COMPOSE_PROFILES`) is not created, as the run step's `up` would
 leave it.
 
 A lock held by something else is announced ("waiting for the release
-running on ...") and then waited for up to 10 minutes, like every
-release lock.
+running on @prod") and then waited for up to 10 minutes, like every
+release lock. A parent whose data changed while the sync waited (a
+release of it, a restore or an import) is not copied: nothing is
+written, the child's services start again, and the sync says to run it
+again.
 
 ## When the parent's data clones by reflinks
 
@@ -351,6 +366,9 @@ Everything a sync checks runs first, and the child is wiped only at the
 copy's first write, so a parent that refuses or cannot be reached leaves
 the child as it was. A reset cut after that leaves the child down and
 marked, as after a sync cut mid-copy, until a sync or a reset completes.
+A reset cut during its wipe, before it gave the entries back to their
+owners, is completed by a reset alone: a sync, a release or a reload
+refuses there, and `--status` says so.
 
 A reset whose parent has no data to copy is refused. Only children can
 be reset: an environment without a parent starts over with `--destroy`
@@ -358,10 +376,12 @@ and a release. `--reset` asks for the environment's name, like `--sync`.
 
 ## Inherited variables
 
-`inherit: [KEY, ...]` on the parent (or under `defaults:`) names
-variables its children get, independently of what the labels say about
-the data. What counts is the parent's current release. An `inherit:` in
-a checkout changes nothing until the parent is released with it, so no
+`inherit: [KEY, ...]` on an environment (or under `defaults:`) names
+the variables any sync from it gives, a child's from its parent or a
+`--from`'s, independently of what the labels say about the data. What
+counts is the source's current release, and the values it has. An
+`inherit:` in a checkout changes nothing until the parent is released
+with it, so no
 one syncing a child takes more of the parent's variables than the
 parent's release gives.
 

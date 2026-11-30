@@ -95,9 +95,9 @@ func (c CommandRun) Check(name, path string, where Where) error {
 	case Bare:
 		switch {
 		case c.Needs != "":
-			return typed(&report.Failure{Msg: fmt.Sprintf("%s needs a %s (## Needs: %s in %s)", name, c.Needs, c.Needs, path), Remedies: []report.Remedy{report.Fix("", "devopsy @<"+c.Needs+"> "+name)}})
+			return typed(&report.Failure{Msg: fmt.Sprintf("%s needs a %s (## Needs: %s in %s)", name, c.Needs, c.Needs, path), Remedies: []report.Remedy{report.Fix("name a " + c.Needs + " before " + name + " " + report.Example(needsExample(c.Needs)))}})
 		case c.Run == "target":
-			return typed(&report.Failure{Msg: fmt.Sprintf("%s runs only on a target (## Run: target in %s)", name, path), Remedies: []report.Remedy{report.Fix("", "devopsy @<target> "+name)}})
+			return typed(&report.Failure{Msg: fmt.Sprintf("%s runs only on a target (## Run: target in %s)", name, path), Remedies: []report.Remedy{report.Fix("name a target before " + name + " " + report.Example("@vm1:prod"))}})
 		}
 	case Addressed:
 		if c.Run == "local" && c.Needs == "" {
@@ -149,4 +149,13 @@ func InRelease(projectDir string) bool {
 // command given address.
 func CommandTargetEnviron(environ []string, address string) []string {
 	return append(environ, commandTargetInternal+"="+address)
+}
+
+// needsExample is an address a command that needs one of the kind needs takes: a server's,
+// else an environment's.
+func needsExample(needs string) string {
+	if needs == "server" {
+		return "@vm1:"
+	}
+	return "@vm1:prod"
 }

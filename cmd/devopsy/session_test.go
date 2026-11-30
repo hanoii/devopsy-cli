@@ -57,7 +57,7 @@ func TestSessionsCarryTheCommandAndTheirAddress(t *testing.T) {
 		// An argument of several lines: no command carried, which a hint would offer cut.
 		{[]string{"@box", "said", "x\ny"}, "command=unset|address=box|hint=devopsy@one:prod\n"},
 		{[]string{"@box", "said"}, "command=devopsy @box said|address=box|hint=devopsy@one:prod\n"},
-		{[]string{"outer"}, "command=devopsy @prod said inner|address=devopsy@one:prod|hint=devopsy@one:prod\n"},
+		{[]string{"outer"}, "command=devopsy @prod said inner|address=prod|hint=prod\n"},
 	} {
 		if out, code := s.run(nil, c.args...); code != 0 || !strings.Contains(out, c.want) {
 			t.Errorf("%q (%d), want %q:\n%s", c.args, code, c.want, out)
@@ -74,7 +74,7 @@ func TestSessionsCarryTheCommandAndTheirAddress(t *testing.T) {
 		if !strings.Contains(sc, remote.CommandEnv+"='devopsy @dev --release'; export "+remote.CommandEnv+"\n") {
 			t.Errorf("a session without the command:\n%s", sc)
 		}
-		want := "devopsy@one:dev"
+		want := "dev"
 		switch {
 		case strings.Contains(sc, "--sync-push"):
 			push++
@@ -94,8 +94,9 @@ func TestSessionsCarryTheCommandAndTheirAddress(t *testing.T) {
 }
 
 // The push's sessions to the child (the same server's --sync-exec, another's sync key) run
-// the child's devopsy with the child's address for its hints, the one the push has for it,
-// never the push's own session's, which is the parent's; the operator's command goes on to
+// the child's devopsy with the child's address for its hints, the one the push has for it (as
+// typed on the same server, its key's on another), never the push's own session's, which is
+// the parent's; the operator's command goes on to
 // both, to another server's in the request, sshd's environment bringing none.
 func TestSyncHopsNameTheChild(t *testing.T) {
 	t.Parallel()
@@ -114,7 +115,7 @@ func TestSyncHopsNameTheChild(t *testing.T) {
 		args []string
 		want string
 	}{
-		{nil, []string{"@dev", "--sync", "--yes"}, "devopsy@one:dev|devopsy@one:dev|devopsy @dev --sync --yes\n"},
+		{nil, []string{"@dev", "--sync", "--yes"}, "dev|dev|devopsy @dev --sync --yes\n"},
 		{[]string{"DEVOPSY_SERVER_PROD=devopsy@one"}, []string{"@devopsy@two:dev", "--sync", "--yes"}, "devopsy@two:dev|devopsy@two:dev|devopsy @devopsy@two:dev --sync --yes\n"},
 	} {
 		write(t, said, "", 0o644)

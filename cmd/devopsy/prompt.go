@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"github.com/hanoii/devopsy-cli/internal/remote"
@@ -30,13 +31,45 @@ func envWord(t *remote.Target) typed { return typed{"this environment's path", t
 // projectWord is a project's word to type, its name.
 func projectWord(name string) typed { return typed{"the project's name", name} }
 
+// commandWith is this devopsy's own command (remote.OwnCommand: never a session's outer one,
+// a project command that runs it) with each word whole names replaced by its value (the start
+// of an id by the whole id it picked), "" when no command is known: a command offered again
+// works as it was picked.
+func commandWith(whole map[string]string) string {
+	own := remote.OwnCommand(os.Args[1:])
+	if own == "" {
+		return ""
+	}
+	words := strings.Split(own, " ")
+	// devopsy and its address are never one of them.
+	for i := 2; i < len(words); i++ {
+		if v, ok := whole[words[i]]; ok {
+			words[i] = remote.QuoteWord(v)
+		}
+	}
+	return strings.Join(words, " ")
+}
+
+// yesFix is the way past a question with no terminal to ask at: cmd (the command typed, with
+// whole words, commandWith) with --yes, stdin as it was when stdin carries what it reads; in
+// words when no command is known.
+func yesFix(cmd string, stdin bool) report.Remedy {
+	switch {
+	case cmd == "":
+		return report.Fix("add --yes to go on without asking")
+	case stdin:
+		return report.Fix("add --yes, the same data on stdin:", cmd+" --yes")
+	}
+	return report.Fix("add --yes:", cmd+" --yes")
+}
+
 // typeToGoOn says what (what follows, the risk) with its details and asks
 // to type the word to go on: nothing (what was not done, "nothing removed")
 // as the error when something else is typed. Without a terminal it fails,
-// with --yes as the fix. tty asks on the terminal itself, when stdin carries
+// with yes (yesFix) as the fix. tty asks on the terminal itself, when stdin carries
 // data.
-func typeToGoOn(what string, details []string, word typed, nothing string, tty bool, hints ...report.Remedy) error {
-	noTerminal := &report.Failure{Msg: nothing + ": no terminal to confirm it on", Details: append([]string{what}, details...), Remedies: append(hints, report.Fix("add --yes to go on without asking"))}
+func typeToGoOn(what string, details []string, word typed, nothing string, tty bool, yes report.Remedy, hints ...report.Remedy) error {
+	noTerminal := &report.Failure{Msg: nothing + ": no terminal to confirm it on", Details: append([]string{what}, details...), Remedies: append(hints, yes)}
 	in, log := report.LineReader(stdinReader), report.Default()
 	if tty {
 		f, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)

@@ -196,7 +196,7 @@ func TestSnapshotInterrupt(t *testing.T) {
 		_ = cmd.Process.Signal(syscall.SIGINT)
 		_ = cmd.Wait()
 		out := readString(outFile.Name())
-		if cmd.ProcessState.ExitCode() != 130 || time.Since(start) > 15*time.Second || !strings.Contains(out, "cancelling the snapshot") {
+		if cmd.ProcessState.ExitCode() != 130 || time.Since(start) > 15*time.Second || !strings.Contains(out, "devopsy: warning: interrupted: the server cancels the snapshot of @prod and starts its services again\n") {
 			t.Fatalf("%s: interrupt (%d, %s):\n%s", slow, cmd.ProcessState.ExitCode(), time.Since(start), out)
 		}
 		base := filepath.Join(s.root, "shop", "prod")
@@ -263,7 +263,7 @@ func TestSnapshotRestore(t *testing.T) {
 	write(t, filepath.Join(base, "shared", ".env"), "DB_PASSWORD=new\n", 0o600)
 	s.logs()
 
-	out, code = s.run(nil, "@prod", "--snapshots", "restore", id[:12], "--yes")
+	out, code = s.run(nil, "@prod", "--snapshots", "restore", id, "--yes")
 	docker, _ := s.logs()
 	r := restoringAs.FindStringSubmatch(out)
 	if code != 0 || r == nil || !strings.Contains(out, "deploy in shop-prod") {
@@ -385,10 +385,10 @@ func TestRestoreMark(t *testing.T) {
 	write(t, filepath.Join(base, remote.SyncIncompleteFile), "2026-10-25 00:00:00\t"+m[1]+"\trestore\tit failed or was cut after its first write: its data may be partial\n", 0o644)
 	s.logs()
 	for args, want := range map[string]string{
-		"--release":                             "the restore of snapshot " + m[1] + " into @devopsy@one:prod did not complete",
-		"--import db --yes":                     "the restore of snapshot " + m[1] + " into @devopsy@one:prod did not complete, and only a restore completes it: nothing imported",
+		"--release":                             "the restore of snapshot " + m[1] + " into @prod did not complete",
+		"--import db --yes":                     "the restore of snapshot " + m[1] + " into @prod did not complete, and only a restore completes it: nothing imported",
 		"--import db --resolved --yes":          "--resolved is for imports",
-		"--snapshot":                            "the restore of snapshot " + m[1] + " into @devopsy@one:prod did not complete",
+		"--snapshot":                            "the restore of snapshot " + m[1] + " into @prod did not complete",
 		"--snapshots remove " + m[1] + " --yes": "the restore of snapshot " + m[1] + " did not complete: it stays",
 	} {
 		o, c := s.run(nil, append([]string{"@prod"}, strings.Fields(args)...)...)
@@ -916,7 +916,8 @@ func TestSnapshotSpace(t *testing.T) {
 	// 2^40 kB a path: more than any test machine has.
 	out, code := s.run([]string{"FAKE_DU=1099511627776"}, "@prod", "--snapshot")
 	docker, _ := s.logs()
-	if code == 0 || !strings.Contains(out, "not enough space for a snapshot at") || !strings.Contains(out, "nothing stopped") || strings.Contains(docker, " stop ") {
+	if code == 0 || !strings.Contains(out, "not enough space for a snapshot at") || !strings.Contains(out, "nothing stopped") || strings.Contains(docker, " stop ") ||
+		!strings.Contains(out, "| make room there: remove snapshots it no longer needs") {
 		t.Errorf("too big (%d):\n%s\n%s", code, out, docker)
 	}
 	// By reflinks, the room the clone may need as the services write is
@@ -1036,7 +1037,7 @@ func TestSnapshotRefusalOnSyncMarkSaysFix(t *testing.T) {
 	if code == 0 || !strings.Contains(out, "did not complete") {
 		t.Fatalf("a take on a marked child went through (%d):\n%s", code, out)
 	}
-	if !strings.Contains(out, "$ devopsy @devopsy@one:dev --sync") || !strings.Contains(out, "--reset") {
+	if !strings.Contains(out, "$ devopsy @dev --sync") || !strings.Contains(out, "--reset") {
 		t.Errorf("a take refused on a child's partial sync names no way out (--sync, --reset):\n%s", out)
 	}
 }
@@ -1547,7 +1548,7 @@ func TestSnapshotRestoreInterruptDuringData(t *testing.T) {
 	}
 	// Interrupted in its data step, which comes before its switch: it
 	// goes on writing the data, never "past its switch" (review round 9).
-	if strings.Contains(said, "cancelling the") || !strings.Contains(said, "interrupted: the restore goes on on @devopsy@one:prod, writing the data") {
+	if strings.Contains(said, "cancelling the") || !strings.Contains(said, "interrupted while it writes the data: the restore on @prod goes on by itself") {
 		t.Errorf("a Ctrl-C past the restore's point of no return, in its data step, said it was cancelling it, or not that the restore goes on writing the data (it went live, exit %d):\n%s", cmd.ProcessState.ExitCode(), out)
 	}
 }
@@ -1585,7 +1586,7 @@ func TestSnapshotRestoreInterruptDuringCheck(t *testing.T) {
 	_ = cmd.Process.Signal(syscall.SIGTERM)
 	_ = cmd.Wait()
 	out = readString(outFile.Name())
-	if cmd.ProcessState.ExitCode() != 130 || s.current("prod") != before || !strings.Contains(out, "interrupted: cancelling the restore on @devopsy@one:prod") || strings.Contains(out, "the release") {
+	if cmd.ProcessState.ExitCode() != 130 || s.current("prod") != before || !strings.Contains(out, "interrupted: cancelling the restore on @prod") || strings.Contains(out, "the release") {
 		t.Errorf("a restore cancelled during its tar check (%d), current %q, was %q:\n%s", cmd.ProcessState.ExitCode(), s.current("prod"), before, out)
 	}
 
@@ -1967,7 +1968,7 @@ func TestReleaseSnapshot(t *testing.T) {
 				rest = rest[i+len(want):]
 			}
 		}
-		if i, j := strings.Index(out, "stopped pass"), strings.Index(out, "current is now"); strings.Contains(out, "starting db app") || j < 0 {
+		if i, j := strings.Index(out, "stopped pass"), strings.Index(out, "current is now"); strings.Contains(out, "starting db, app") || j < 0 {
 			t.Errorf("mirror %v: the services started again before the switch, or no switch (%d, %d):\n%s", mirror, i, j, out)
 		}
 		var rs []releaseSnapshot
@@ -2289,7 +2290,7 @@ func TestReleaseSnapshotSyncPartialKeepsStops(t *testing.T) {
 	out, code := s.run([]string{"FAIL_RSYNC=23"}, "@dev", "--release-sync", "--yes")
 	docker, _ := s.logs()
 	down := readString(s.log + ".stopped.shop-dev")
-	if code == 0 || !strings.Contains(docker, "shop-dev compose -f "+filepath.Join(dev, "current", ".devopsy", "compose.yaml")+" stop db app") || !strings.Contains(out, "db app stay down: the data is partial until a sync completes") || !fileExists(filepath.Join(dev, remote.SyncIncompleteFile)) || !strings.Contains(down, "db\n") || !strings.Contains(down, "app\n") {
+	if code == 0 || !strings.Contains(docker, "shop-dev compose -f "+filepath.Join(dev, "current", ".devopsy", "compose.yaml")+" stop db app") || !strings.Contains(out, "db and app stay down: the data is partial until a sync completes") || !fileExists(filepath.Join(dev, remote.SyncIncompleteFile)) || !strings.Contains(down, "db\n") || !strings.Contains(down, "app\n") {
 		t.Fatalf("a release that syncs, its copy cut after the release snapshot (%d), down: %q:\n%s\n%s", code, down, out, docker)
 	}
 	for _, line := range strings.Split(docker, "\n") {
@@ -4067,8 +4068,55 @@ func TestRestoreQuestionOffersSnapshotAsAHint(t *testing.T) {
 	if code == 0 || !strings.Contains(out, "nothing restored: no terminal to confirm it on") {
 		t.Fatalf("restore without a terminal (%d):\n%s", code, out)
 	}
-	if strings.Contains(out, "--snapshot first keeps it") || !strings.Contains(out, "devopsy: | $ devopsy @devopsy@one:prod --snapshot\n") {
+	if strings.Contains(out, "--snapshot first keeps it") || !strings.Contains(out, "devopsy: | $ devopsy @prod --snapshot\n") {
 		t.Errorf("the question names --snapshot in its words, not as a hint:\n%s", out)
+	}
+}
+
+// What decides whether a restore will work is said before its question, at a terminal, while
+// --with-env can still be added: the snapshot's shared/.env differing (a snapshot from another
+// server, whose data takes another password), and the data not fitting. The look is announced,
+// and its hint is the same restore with --with-env. Without a terminal no tar is read:
+// the question refuses, after the .env difference alone, which --with-env may still change.
+// With --yes it is said before anything stops, and once; and once when
+// the look could not complete (the snapshot lock held: it never waits), by the restore.
+func TestRestoreSaysItsRisksBeforeItsQuestion(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	base := filepath.Join(s.root, "shop", "prod")
+	write(t, filepath.Join(base, "shared", ".env"), "DB_PASSWORD=old\n", 0o600)
+	out, code := s.run(nil, "@prod", "--snapshot")
+	m := snapshotID.FindStringSubmatch(out)
+	if code != 0 || m == nil {
+		t.Fatalf("take (%d):\n%s", code, out)
+	}
+	write(t, filepath.Join(base, "shared", ".env"), "DB_PASSWORD=new\n", 0o600)
+	const differs = "devopsy: warning: the snapshot's shared/.env differs from the environment's in DB_PASSWORD: kept as it is\n"
+	out, code = s.run(nil, "@prod", "--snapshots", "restore", m[1])
+	if i := strings.Index(out, differs); code == 0 || i < 0 || i > strings.Index(out, "nothing restored: no terminal to confirm it on") || strings.Contains(out, "looking at") || !strings.Contains(out, "$ devopsy @prod --snapshots restore "+m[1]+" --with-env\n") {
+		t.Errorf("without a terminal, the difference not said before the refusal, or the tars read (%d):\n%s", code, out)
+	}
+	out, code = atTerminalRun(t, s, "nope\n", "@prod", "--snapshots", "restore", m[1])
+	if i := strings.Index(out, differs); code == 0 || i < 0 || i < strings.Index(out, "devopsy: looking at snapshot "+m[1]+" before asking\n") || i > strings.Index(out, "to go on, type") || !strings.Contains(out, "$ devopsy @prod --snapshots restore "+m[1]+" --with-env\n") {
+		t.Errorf("the question, without the difference announced before it (%d):\n%s", code, out)
+	}
+	// Asked with --with-env, nothing differs that stays.
+	if out, _ := atTerminalRun(t, s, "nope\n", "@prod", "--snapshots", "restore", m[1], "--with-env"); strings.Contains(out, "differs") {
+		t.Errorf("the question with --with-env names a difference:\n%s", out)
+	}
+	// The snapshot lock held when the look tries it: the restore, past the question, looks.
+	held := *s
+	bin := filepath.Join(t.TempDir(), "bin")
+	write(t, filepath.Join(bin, "flock"), "#!/bin/sh\n[ \"$*\" != '-n 6' ] || exit 1\nexec "+filepath.Join(filepath.Dir(s.root), "bin", "flock")+" \"$@\"\n", 0o755)
+	held.env = append(slices.Clone(s.env), "PATH="+bin+":"+filepath.Join(filepath.Dir(s.root), "bin")+":/usr/bin:/bin")
+	out, code = atTerminalRun(t, &held, "shop/prod\n", "@prod", "--snapshots", "restore", m[1])
+	if i := strings.Index(out, differs); code != 0 || i < strings.Index(out, "to go on, type") || i > strings.Index(out, "restoring mnt/") || strings.Count(out, differs) != 1 {
+		t.Errorf("a look that could not complete, the difference not said once by the restore (%d):\n%s", code, out)
+	}
+	out, code = s.run(nil, "@prod", "--snapshots", "restore", m[1], "--yes")
+	if i := strings.Index(out, differs); code != 0 || i < 0 || i > strings.Index(out, "restoring mnt/") || strings.Count(out, differs) != 1 {
+		t.Errorf("--yes, the difference not said once before the data goes (%d):\n%s", code, out)
 	}
 }
 
@@ -4302,5 +4350,117 @@ func TestSnapshotImportWaitsForImagesBeforeItChanges(t *testing.T) {
 		_ = cmd.Process.Kill()
 		<-done
 		t.Errorf("the import never went on once the lock was free:\n%s", readString(errFile))
+	}
+}
+
+// A keep an environment's own snapshots: sets for a kind that stays off (release: {keep: 2},
+// meaning "on, keep 2") is warned where it would have counted, with the form that turns it
+// on, and --debug environments shows each kind's setting; a defaults: keep is a count for the
+// environments that turn it on, never warned, nor is a keep beside the environment's own
+// enabled: false, which means it.
+func TestSnapshotKeepOfAKindOff(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	write(t, filepath.Join(s.dot, "config.yaml"), "project: shop\ndefaults:\n  mode: image\n  release: deploy\n  snapshots: {release: {keep: 3}}\nenvironments:\n  prod: {snapshots: {release: {keep: 2}}}\n  dev: {}\n  solo: {snapshots: {release: {enabled: false, keep: 2}}}\n", 0o644)
+	const warns = "devopsy: warning: prod's snapshots: release: sets keep 2, and release snapshots are off there\n"
+	out, code := s.run(nil, "@prod", "--release")
+	if code != 0 || !strings.Contains(out, warns) || !strings.Contains(out, "snapshots: {release: {enabled: true, keep: 2}}") {
+		t.Errorf("a release of prod (%d):\n%s", code, out)
+	}
+	if out, code := s.run(nil, "@dev", "--release"); code != 0 || strings.Contains(out, "warning: dev's snapshots") {
+		t.Errorf("a release of dev, whose keep is defaults' (%d):\n%s", code, out)
+	}
+	if out, code := s.run(nil, "@solo", "--release"); code != 0 || strings.Contains(out, "warning: solo's snapshots") {
+		t.Errorf("a release of solo, which turns them off itself (%d):\n%s", code, out)
+	}
+	if out, code := s.run(nil, "--debug", "environments", "prod"); code != 0 || !regexp.MustCompile(`\n +snapshots +manual on, keep 3; release off \(keep 2\); mirror off\n`).MatchString(out) {
+		t.Errorf("--debug environments prod (%d):\n%s", code, out)
+	}
+}
+
+// A snapshot or a release named by the start of its id is one only when devopsy asks first,
+// showing the whole id: with --yes, where nothing is asked, a start (2026, every id's) removes
+// nothing and restores nothing, its fix the same command with the whole id; the whole id goes
+// through. Without a terminal to ask at, the fix is the command with the whole id and --yes,
+// which works copied.
+func TestSnapshotIDWholeWithYes(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	out, code := s.run(nil, "@prod", "--snapshot")
+	m := snapshotID.FindStringSubmatch(out)
+	if code != 0 || m == nil {
+		t.Fatalf("take (%d):\n%s", code, out)
+	}
+	id := m[1]
+	for _, c := range []struct {
+		args    []string
+		nothing string
+	}{
+		{[]string{"--snapshots", "remove", "2", "--yes"}, "nothing removed"},
+		{[]string{"--snapshots", "restore", "2", "--yes"}, "nothing restored"},
+	} {
+		out, code := s.run(nil, append([]string{"@prod"}, c.args...)...)
+		whole := strings.Replace(strings.Join(c.args, " "), " 2 ", " "+id+" ", 1)
+		if code == 0 || !strings.Contains(out, "devopsy: error: 2 is only the start of snapshot "+id+"'s id, and --yes takes a whole one: "+c.nothing+"\n") || !strings.Contains(out, "$ devopsy @prod "+whole+"\n") {
+			t.Errorf("%v (%d):\n%s", c.args, code, out)
+		}
+	}
+	if !fileExists(filepath.Join(s.root, "shop", "prod", "snapshots", id)) {
+		t.Fatalf("snapshot %s removed by the start of its id", id)
+	}
+	// Asked at a terminal, the question names it whole.
+	if out, code := atTerminalRun(t, s, "n\n", "@prod", "--snapshots", "remove", id[:4]); code == 0 || !strings.Contains(out, "this removes snapshot "+id+" (") || !fileExists(filepath.Join(s.root, "shop", "prod", "snapshots", id)) {
+		t.Errorf("remove by a start at a terminal, declined (%d):\n%s", code, out)
+	}
+	// Without a terminal: the fix, the whole id with --yes; restore's too.
+	out, code = s.run(nil, "@prod", "--snapshots", "restore", id[:4])
+	if code == 0 || !strings.Contains(out, "$ devopsy @prod --snapshots restore "+id+" --yes\n") {
+		t.Errorf("restore by a start without a terminal (%d):\n%s", code, out)
+	}
+	out, code = s.run(nil, "@prod", "--snapshots", "remove", id[:4])
+	fix := regexp.MustCompile(`(?m)^devopsy: \| \$ devopsy (@prod --snapshots remove \S+ --yes)$`).FindStringSubmatch(out)
+	if code == 0 || fix == nil || fix[1] != "@prod --snapshots remove "+id+" --yes" {
+		t.Fatalf("remove by a start without a terminal (%d):\n%s", code, out)
+	}
+	if out, code := s.run(nil, strings.Fields(fix[1])...); code != 0 || fileExists(filepath.Join(s.root, "shop", "prod", "snapshots", id)) {
+		t.Errorf("the fix offered, %q, copied (%d):\n%s", fix[1], code, out)
+	}
+
+	// --releases remove alike, of an older release (the current one's copy, failed).
+	rels := filepath.Join(s.root, "shop", "prod", "releases")
+	rel, start := "19990101000000", "1999"
+	if err := os.CopyFS(filepath.Join(rels, rel), os.DirFS(filepath.Join(rels, strings.TrimPrefix(s.current("prod"), "releases/")))); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(rels, rel, remote.FailedFile), "", 0o644)
+	if out, code := s.run(nil, "@prod", "--releases", "remove", start, "--yes"); code == 0 || !strings.Contains(out, "devopsy: error: "+start+" is only the start of release "+rel+"'s id, and --yes takes a whole one: nothing removed\n") || !strings.Contains(out, "$ devopsy @prod --releases remove "+rel+" --yes\n") {
+		t.Errorf("--releases remove by a start with --yes (%d):\n%s", code, out)
+	}
+	if out, code := s.run(nil, "@prod", "--releases", "remove", start); code == 0 || !strings.Contains(out, "$ devopsy @prod --releases remove "+rel+" --yes\n") {
+		t.Errorf("--releases remove by a start without a terminal (%d):\n%s", code, out)
+	}
+	if !fileExists(filepath.Join(s.root, "shop", "prod", "releases", rel)) {
+		t.Errorf("release %s removed by the start of its id", rel)
+	}
+}
+
+// A restore whose restored release's step fails (here its prepare step, run through
+// --release-steps, which says nothing of devopsy's when a step fails) ends on devopsy's
+// error naming the step, as a release's does.
+func TestRestoreFailedStepSaysAnError(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	write(t, filepath.Join(s.dot, "config.yaml"), "project: shop\ndefaults:\n  mode: image\n  release: {prepare: [prep], run: deploy}\nenvironments:\n  prod: {}\n", 0o644)
+	write(t, filepath.Join(s.dot, "commands", "prep"), "#!/bin/sh\n[ -z \"${FAKE_FAIL_PREP:-}\" ] || { echo 'prep: failing on purpose'; exit 5; }\n", 0o755)
+	s.releaseProd(nil)
+	out, code := s.run(nil, "@prod", "--snapshot")
+	m := snapshotID.FindStringSubmatch(out)
+	if code != 0 || m == nil {
+		t.Fatalf("take (%d):\n%s", code, out)
+	}
+	out, code = s.run([]string{"FAKE_FAIL_PREP=1"}, "@prod", "--snapshots", "restore", m[1], "--yes")
+	if code != 5 || !strings.Contains(out, "prep: failing on purpose") || !regexp.MustCompile(`(?m)^devopsy: error: release \d+ not made current: its prepare step failed \(5\)$`).MatchString(out) {
+		t.Errorf("a restore whose prepare step failed (%d), without devopsy's error naming it:\n%s", code, out)
 	}
 }

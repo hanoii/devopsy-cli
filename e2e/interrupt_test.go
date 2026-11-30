@@ -51,7 +51,7 @@ func TestInterrupt(t *testing.T) {
 		out, _ := op(t, "/", "cat /tmp/after")
 		t.Errorf("after the switch: %s\n%s", got, out)
 	}
-	if out, _ := op(t, "/", "cat /tmp/after"); !strings.Contains(out, "the release goes on") {
+	if out, _ := op(t, "/", "cat /tmp/after"); !strings.Contains(out, "interrupted past the switch: the release on @server:prod goes on by itself") {
 		t.Errorf("not said:\n%s", out)
 	}
 	if now, _ := srv(t, "readlink ctrlc/prod/current"); now == first {

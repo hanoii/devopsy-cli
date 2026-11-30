@@ -100,7 +100,7 @@ func runSyncChild(args []string) int {
 	// The child's address for its devopsy's hints: the key's own, never the request's.
 	// sshd's clean environment brings neither it nor the operator's command, which the
 	// request carries, checked as a session's is and only ever a hint's command.
-	maps.Copy(env, childAddress(to, toProject))
+	maps.Copy(env, childAddress(to, to, toProject))
 	if c := remote.SessionFrom(func(k string) string {
 		if k == remote.CommandEnv {
 			return req.Command

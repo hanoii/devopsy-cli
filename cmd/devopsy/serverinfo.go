@@ -1285,7 +1285,7 @@ func runServerInfo(t *remote.Target, args []string) int {
 		// half missing or another machine's (Docker's VM).
 		if runtime.GOOS != "linux" {
 			report.Default().Say(report.ErrorLevel, "--server-info without a server reads the Linux server it runs on, and this is "+runtime.GOOS, nil,
-				report.Fix("", "devopsy @<server> --server-info"))
+				report.Fix("name the server before it "+report.Example("@vm1:")))
 			return 1
 		}
 		info, err := serverFacts()
@@ -2185,6 +2185,9 @@ func projectEntries(info remote.ServerInfo, host, ref string, now time.Time) (gr
 		if len(bad) > 0 {
 			problems = append(problems, []string{strings.Join(bad, ", ")})
 		}
+		if line := noneRunning(all, running); line != "" && h.id != "" && !h.stopSaid() {
+			problems = append(problems, []string{line})
+		}
 		// A warning per problem, its message and its details, each with the --status that
 		// shows them, said once after the last (sharedLater).
 		for _, lines := range problems {
@@ -2385,7 +2388,7 @@ func judgeDisk(disk remote.Disk, snapshotRoot, ref string) diskUse {
 		}
 	}
 	if has("snapshots") || (has("releases") && snapshotRoot == "") {
-		u.fixes = append(u.fixes, report.Fix("remove snapshots an environment no longer needs, in its project's checkout:", "devopsy @<target> --snapshots", "devopsy @<target> --snapshots remove <id>"))
+		u.fixes = append(u.fixes, report.Fix("remove snapshots an environment no longer needs, from its project's checkout: --snapshots lists them, --snapshots remove removes one"))
 	}
 	if len(u.fixes) == 0 {
 		if ref == "" {

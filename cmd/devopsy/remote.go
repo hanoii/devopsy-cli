@@ -7,12 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -78,7 +80,8 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 	case help:
 		load = remote.DescribeTarget
 	case len(args) > 1 && strings.HasSuffix(addr, ":"):
-		return failErr(&cli.ExitError{Code: cli.UsageCode, Err: &report.Failure{Msg: args[1] + " needs an environment", Remedies: []report.Remedy{report.Fix("", "devopsy @"+addr+"<environment> "+args[1])}}})
+		return failErr(&cli.ExitError{Code: cli.UsageCode, Err: &report.Failure{Msg: args[1] + " needs an environment", Remedies: []report.Remedy{
+			report.Fix("name one of the server's after the colon " + report.Example("@"+addr+"prod")), report.Hint("the server's environments, under projects:", "devopsy @"+addr+" --server-info")}}})
 	}
 	t, err := typedTarget(load, projectDir, args[0], projectEnv)
 	var server []report.Remedy
@@ -90,12 +93,17 @@ func runRemote(cwd string, args []string, color bool, verbose int) int {
 		// project only an alias names an environment: no server's is offered.
 		if st, serr := remote.ServerTarget(projectDir, addr, projectEnv); projectDir != "" && serr == nil && st.Name == "" {
 			bareServer = true
-			server = append(server, report.Fix("for a server, "+args[1]+" needs an environment:", "devopsy @"+st.Host+":<environment> "+args[1]))
+			server = append(server, report.Fix("for a server, "+args[1]+" needs one of its environments after a colon "+report.Example("@"+st.Host+":prod")))
+			// Its environments' list only for a name that reaches a server: a typo of an
+			// environment's (@prd) would send it to a host that is none.
+			if serverResolves(st.Host, remote.SSHEffective, net.DefaultResolver.LookupHost) {
+				server = append(server, report.Hint("the server's environments, under projects:", "devopsy @"+st.Host+": --server-info"))
+			}
 		} else if st, serr := remote.ServerTarget(projectDir, addr+":", projectEnv); strings.Contains(addr, ":") && serr == nil && st.Name == "" && (projectDir != "" || serverOnly) {
 			if serverOnly {
 				server = append(server, report.Fix("for a server with a port:", "devopsy @"+st.Host+": "+args[1]))
 			} else {
-				server = append(server, report.Fix("for a server with a port, "+args[1]+" needs an environment:", "devopsy @"+st.Host+":<environment> "+args[1]))
+				server = append(server, report.Fix("for a server with a port, "+args[1]+" needs one of its environments after a colon "+report.Example("@"+st.Host+":prod")), report.Hint("the server's environments, under projects:", "devopsy @"+st.Host+": --server-info"))
 			}
 		}
 	}
@@ -389,7 +397,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 		if from != "" {
 			flag = "--from"
 		}
-		return fail(fmt.Sprintf("%s: @%s is not a child: environment %s has no parent: in %s", flag, t.Address, t.Name, cmp.Or(t.File, "the project's config")))
+		return fail(fmt.Sprintf("%s: @%s is not a child: environment %s has no parent: in %s", flag, targetRef(t), t.Name, cmp.Or(t.File, "the project's config")))
 	}
 	steps := t.Release
 	if rollback {
@@ -406,11 +414,11 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	// A release carries its reload: and destroy: steps too, which run
 	// on the server: a command that only runs on the operator's
 	// machine fails them only once they run, past a reload's checks.
-	scoped := []*remote.Steps{steps}
+	scoped := []stepSet{{key: kind, steps: steps, remote: !rollback}}
 	if !rollback {
-		scoped = append(scoped, &remote.Steps{Run: t.Reload}, &remote.Steps{Run: t.Destroy})
+		scoped = append(scoped, stepSet{key: "reload", steps: &remote.Steps{Run: t.Reload}, remote: true}, stepSet{key: "destroy", steps: &remote.Steps{Run: t.Destroy}, remote: true})
 	}
-	if err := checkStepScopes(projectDir, scoped...); err != nil {
+	if err := checkStepScopes(t, projectDir, scoped...); err != nil {
 		return failErr(err)
 	}
 	phases := remote.RemotePhases(steps)
@@ -468,9 +476,9 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 
 	if rollback {
 		if code := local("before", remote.Commands(steps.Before, false), ""); code != 0 {
-			return fail(fmt.Sprintf("a before step failed (%d): nothing changed on %s", code, t.Name))
+			return fail(fmt.Sprintf("a before step failed (%d): nothing changed on @%s", code, targetRef(t)))
 		}
-		total := log.Start(fmt.Sprintf("rolling back %s (%s:%s)", t.Address, t.Host, t.Path))
+		total := log.Start(fmt.Sprintf("rolling back @%s (%s:%s)", targetRef(t), t.Host, t.Path))
 		if code := session(imagesAccept(accept) + remote.ActivateScript(t, "", true, projectName, phases, nil)); code != 0 {
 			return save("", code)
 		}
@@ -478,7 +486,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 			log.Error(fmt.Sprintf("an after step failed (%d): the rollback stays", code))
 			return save("", 1)
 		}
-		total.Stop("rolled back " + t.Address)
+		total.Stop("rolled back @" + targetRef(t))
 		return save("", 0)
 	}
 
@@ -587,19 +595,22 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 		first := !current
 		syncs := !noSync && (syncFlag || first)
 		if cur.Importing {
-			return failErr(&report.Failure{Msg: "an import into @" + t.Address + " is running: release once it is done: nothing changed", Remedies: []report.Remedy{remote.SeeHint(targetRef(t), "it", "--status")}})
+			return failErr(&report.Failure{Msg: "an import into @" + targetRef(t) + " is running: release once it is done: nothing changed", Remedies: []report.Remedy{remote.SeeHint(targetRef(t), "it", "--status")}})
 		}
 		// A partial copy from a sync is never run on: only a sync
 		// completes it (the activation checks again); a sync is one
 		// of the ways out of an import's too.
+		if cur.Wiping && (!syncs || cur.Mark != nil) {
+			return failErr(&report.Failure{Msg: remote.WipingSays(targetRef(t)) + ": nothing changed", Remedies: []report.Remedy{remote.ResetFix(remote.HintAddress(t))}})
+		}
 		if cur.Mark != nil && !syncs {
 			fixes := []report.Remedy{report.Fix("release and sync:", "devopsy @"+remote.HintAddress(t)+" --release-sync"), report.Fix("sync alone:", "devopsy @"+remote.HintAddress(t)+" --sync"), remote.ResetFix(remote.HintAddress(t))}
-			msg := fmt.Sprintf("@%s's data is from a sync that did not complete, and nothing runs on it until one does: nothing changed", t.Address)
+			msg := fmt.Sprintf("@%s's data is from a sync that did not complete, and nothing runs on it until one does: nothing changed", targetRef(t))
 			if cur.Mark.IsImport() {
-				msg = fmt.Sprintf("the import of %s into @%s did not complete, and nothing runs on its data until one does: nothing changed", cur.Mark.From, t.Address)
+				msg = fmt.Sprintf("the import of %s into @%s did not complete, and nothing runs on its data until one does: nothing changed", cur.Mark.From, targetRef(t))
 				fixes = remote.ImportFixes(remote.HintAddress(t), cur.Mark.From, true)
 			} else if cur.Mark.IsRestore() {
-				msg = fmt.Sprintf("the restore of snapshot %s into @%s did not complete, and nothing runs on its data until one does: nothing changed", cur.Mark.From, t.Address)
+				msg = fmt.Sprintf("the restore of snapshot %s into @%s did not complete, and nothing runs on its data until one does: nothing changed", cur.Mark.From, targetRef(t))
 				fixes = remote.RestoreFixes(remote.HintAddress(t), cur.Mark.From, t.Parent != "")
 			} else if !current {
 				fixes = []report.Remedy{report.Fix("release it: a first release syncs", "devopsy @"+remote.HintAddress(t)+" --release")}
@@ -618,7 +629,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 		}
 		if !noSync {
 			if from != "" && !syncFlag && !first {
-				return failErr(&report.Failure{Msg: fmt.Sprintf("--from: @%s has a release already, and --release only syncs a child's first one", t.Address), Remedies: []report.Remedy{report.Fix("sync on any release:", fmt.Sprintf("devopsy @%s --release-sync --from @%s", remote.HintAddress(t), from))}})
+				return failErr(&report.Failure{Msg: fmt.Sprintf("--from: @%s has a release already, and --release only syncs a child's first one", targetRef(t)), Remedies: []report.Remedy{report.Fix("sync on any release:", fmt.Sprintf("devopsy @%s --release-sync --from @%s", remote.HintAddress(t), from))}})
 			}
 			if syncFlag || first {
 				p := t.ParentTarget
@@ -627,10 +638,19 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 				} else if t.ParentErr != nil {
 					return failParent(t, color, args[0])
 				}
-				if job, err = syncPreflight(t, p, projectName, false, &cur); err != nil {
+				if job, err = syncPreflight(t, p, projectName, false, from, &cur); err != nil {
 					return failErr(fmt.Errorf("%w: nothing changed", err), report.Fix("release without the parent's data:", "devopsy @"+remote.HintAddress(t)+" --release-no-sync"))
 				}
-				job.first, job.from, job.fromAddr = first, from != "", from
+				job.first = first
+				// A sync from another environment than its parent keeps what the child
+				// inherits (inheritVars), a first release's over a leftover inherit.env included.
+				job.inherited, job.flag = cur.Inherited, "--release-sync"
+				if first {
+					job.flag = "--release"
+				}
+				if err := job.checkInherited(early); err != nil {
+					return failErr(err)
+				}
 			}
 			// Replacing a live child's data asks, as --sync does; a first
 			// release has none to lose.
@@ -648,7 +668,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 		commit = v
 	}
 	if code := local("before", remote.Commands(steps.Before, false), commit); code != 0 {
-		return fail(fmt.Sprintf("a before step failed (%d): nothing changed on %s", code, t.Address))
+		return fail(fmt.Sprintf("a before step failed (%d): nothing changed on @%s", code, targetRef(t)))
 	}
 	// What a sync inherits, after the local before steps and before
 	// the upload: a first release's into shared/inherit.env, so the
@@ -674,8 +694,14 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	if err != nil {
 		return stop(err)
 	}
-	total := log.Start(fmt.Sprintf("releasing to %s (%s:%s): %d files, %s, %s",
-		t.Address, t.Host, t.Path, len(files), humanBytes(size), src))
+	total := log.Start(fmt.Sprintf("releasing to @%s (%s:%s): %d files, %s, %s",
+		targetRef(t), t.Host, t.Path, len(files), humanBytes(size), src))
+	for _, k := range t.KeepsOff() {
+		if k.Kind == "release" {
+			log.Say(report.WarnLevel, fmt.Sprintf("%s's snapshots: release: sets keep %s, and release snapshots are off there", t.Name, keepWord(k.Keep)),
+				[]string{fmt.Sprintf("to turn them on, in %s: snapshots: {release: {enabled: true, keep: %s}}", cmp.Or(t.From["snapshots.release.keep"], "its config"), keepWord(k.Keep))})
+		}
+	}
 	if t.Mode == remote.ModeImage && record.Dirty && remote.DirtyOutsideDevopsy(projectRoot) {
 		log.Warn(fmt.Sprintf("uncommitted changes outside .devopsy/ are not released in image mode: images come from the registry (DEVOPSY_RELEASE_COMMIT=%s)",
 			record.Commit[:min(10, len(record.Commit))]))
@@ -720,7 +746,8 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	if readsUIDs {
 		upSession = remote.WithAlsoNeeded(upSession, remote.UIDsFeature)
 	}
-	code, err := remote.SSHStreams(upSession, t, nil, remote.HeartbeatLine()+remote.UploadScript(t, job != nil), pr, &idOut, progress.before(errOut), false, rlog)
+	// Its stderr alone is logged: its stdout is the server's answer, a result.
+	code, err := remote.SSHStreams(upSession, t, nil, remote.HeartbeatLine()+remote.UploadScript(t, job != nil), pr, &idOut, io.MultiWriter(progress.before(errOut), rlog), false, nil)
 	id := strings.TrimSpace(idOut.String())
 	pr.Close()
 	upInterrupted := upCtx.Err() != nil
@@ -730,7 +757,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	}
 	progress.clear()
 	if upInterrupted {
-		log.Error("interrupted during the upload: nothing changed on @" + t.Address)
+		log.Error("interrupted during the upload: nothing changed on @" + targetRef(t))
 		return 130
 	}
 	if err == nil && code == 0 && !remote.ReleaseIDFormat.MatchString(id) {
@@ -753,12 +780,12 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 			return save(id, code)
 		}
 	} else {
-		log.Info(fmt.Sprintf("syncing @%s's data into it before its run step (--release-no-sync skips it)", job.parent.Address))
+		log.Info(fmt.Sprintf("syncing @%s's data into it before its run step (--release-no-sync skips it)", targetRef(job.parent)))
 		flag := "--release-sync"
 		if job.first {
 			flag = "--release"
 		}
-		script := imagesAccept(accept) + remote.ActivateScript(t, id, false, projectName, phases, job.sameServer(&remote.SyncOptions{From: job.parent.Address, Inherit: !job.first && len(job.inherit) > 0, ID: job.id, Images: job.images, NoInherit: len(job.inherit) == 0, Again: job.again(flag)}))
+		script := imagesAccept(accept) + remote.ActivateScript(t, id, false, projectName, phases, job.sameServer(&remote.SyncOptions{From: job.parent.Address, Inherit: !job.first && len(job.inherit) > 0, ID: job.id, Images: job.images, NoInherit: len(job.inherit) == 0, Again: job.again(flag), FromOther: job.inheritFrom()}))
 		if code := runSyncSession(job, script, true, rlog, color); code != 0 {
 			return save(id, code)
 		}
@@ -839,14 +866,37 @@ func stepScopeErr(step string, err error) error {
 	return errors.New(step + ": " + err.Error())
 }
 
-// checkStepScopes refuses steps naming a project command where its ## Run:
-// and ## Needs: say it does not run, before anything changes: local steps run on the
-// operator's machine, the others on the server.
-func checkStepScopes(projectDir string, steps ...*remote.Steps) error {
+// stepSet is steps of t's config under its key (release, rollback, reload, destroy), and
+// whether its remote ones run from the checkout (a rollback's run on the server from the
+// restored release's).
+type stepSet struct {
+	key    string
+	steps  *remote.Steps
+	remote bool
+}
+
+// checkStepScopes refuses, before anything changes, steps naming a project command where
+// its ## Run: and ## Needs: say it does not run (local steps run on the operator's machine,
+// the others on the server), and a step of the checkout's release whose word is neither a
+// project command nor a compose command, which the server would find only past the switch
+// (cli.StepWordError), naming where the step is.
+func checkStepScopes(t *remote.Target, projectDir string, sets ...stepSet) error {
 	cmds := cli.CustomCommands(projectDir)
-	check := func(step string, onTarget bool) error {
+	// words: whether the step's word is checked, a remote before step's running in the
+	// current release, with its commands.
+	check := func(set stepSet, what, step string, onTarget, words bool) error {
 		args := stepCommand(remote.StepArgs(step))
-		if len(args) == 0 || !slices.Contains(cmds, args[0]) {
+		if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+			return nil
+		}
+		if !slices.Contains(cmds, args[0]) {
+			if why := cli.StepWordError(projectDir, args[0], os.Environ()); why != "" && words {
+				where := t.Name + "'s " + set.key + ":"
+				if from := t.From[set.key]; from != "" {
+					where += ", from " + from
+				}
+				return &report.Failure{Msg: what + " " + why, Details: []string{where}}
+			}
 			return nil
 		}
 		// A local step has its target: a command that needs one gets it.
@@ -866,17 +916,28 @@ func checkStepScopes(projectDir string, steps ...*remote.Steps) error {
 		}
 		return nil
 	}
-	for _, s := range steps {
+	for _, set := range sets {
+		s := set.steps
 		if s == nil {
 			continue
 		}
 		var all []error
-		for _, st := range append(append([]remote.Step{}, s.Before...), s.After...) {
-			all = append(all, check(st.Cmd, st.Remote))
+		for i, st := range append(append([]remote.Step{}, s.Before...), s.After...) {
+			what := "a remote step"
+			if !st.Remote {
+				what = "a local step"
+			}
+			before := i < len(s.Before)
+			all = append(all, check(set, what, st.Cmd, st.Remote, !st.Remote || set.remote && !before))
 		}
-		for _, c := range append(append([]string{}, s.Prepare...), s.Run) {
-			all = append(all, check(c, true))
+		for _, c := range s.Prepare {
+			all = append(all, check(set, "a prepare step", c, true, set.remote))
 		}
+		run := "the run step"
+		if set.key == "reload" || set.key == "destroy" {
+			run = "the " + set.key + " step"
+		}
+		all = append(all, check(set, run, s.Run, true, set.remote))
 		if err := errors.Join(all...); err != nil {
 			return err
 		}
@@ -1055,7 +1116,7 @@ func runDestroy(t *remote.Target, projectName string, args []string, color bool)
 			snaps = fmt.Sprintf(", and its %d snapshots", n)
 		}
 		if err := typeToGoOn(fmt.Sprintf("this runs the destroy step of %s's current release, if it has one, takes its containers, volumes and images down and removes %s: its releases and shared/ (data, .env)%s", t.Name, where, snaps), nil,
-			envWord(t), "nothing removed", false); err != nil {
+			envWord(t), "nothing removed", false, yesFix(commandWith(nil), false)); err != nil {
 			return failErr(err)
 		}
 	}
@@ -1080,8 +1141,26 @@ func purgeLeftovers(t *remote.Target, purge, terminal bool, color bool) int {
 	if code, err := remote.SSH(t, remote.LeftoverScript(t, false), bytes.NewReader(nil), &out, false); err != nil || code != 0 {
 		return 0 // the environment is gone: what is left only waits
 	}
-	dirs := strings.Fields(out.String())
+	// Each level left with what it holds: its .env, else only the record of the images its
+	// removals left (LeftoverScript).
+	var dirs, envs []string
+	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		dir, what, _ := strings.Cut(line, "\t")
+		if dir == "" {
+			continue
+		}
+		dirs = append(dirs, dir)
+		if what == "env" {
+			envs = append(envs, dir)
+		}
+	}
 	if len(dirs) == 0 {
+		return 0
+	}
+	purgeHint := report.Hint("to remove them:", "devopsy @"+targetRef(t)+" --destroy --yes --purge")
+	if len(envs) == 0 && !purge {
+		// Nothing of the user's: a later pruning retries the images, and --purge forgets them.
+		report.Say(report.InfoLevel, t.Host+" keeps "+strings.Join(dirs, " and ")+" for the images their removals left, which a later pruning retries", nil, purgeHint)
 		return 0
 	}
 	if !purge && terminal {
@@ -1089,8 +1168,7 @@ func purgeLeftovers(t *remote.Target, purge, terminal bool, color bool) int {
 	}
 	if !purge {
 		report.Say(report.WarnLevel, t.Host+" keeps "+strings.Join(dirs, " and "),
-			[]string{"no environment is left there: its .env stays, with what --vars-project or --vars-instance set, for the next environment released there"},
-			report.Hint("to remove them:", "devopsy @"+targetRef(t)+" --destroy --yes --purge"))
+			[]string{"no environment is left there: its .env stays, with what --vars-project or --vars-instance set, for the next environment released there"}, purgeHint)
 		return 0
 	}
 	code, err := remote.SSH(t, remote.LeftoverScript(t, true), bytes.NewReader(nil), nil, false)
@@ -1126,8 +1204,11 @@ type liveWords struct {
 	// goesOn is said once interrupted past the point of no return,
 	// cancelling when interrupted before it, slow when the server takes
 	// a while to cancel, lostAfter and lostBefore when the connection is
-	// lost, hadGone when it had passed that point already.
-	goesOn, cancelling, slow, lostAfter, lostBefore, hadGone utterance
+	// lost, hadGone when it had passed that point already; cancelled, when set, once the
+	// cancel is done (a cancel whose server says its end itself has none).
+	goesOn, cancelling, slow, lostAfter, lostBefore, hadGone, cancelled utterance
+	// erred, when set, is set once an error of the server's reached the operator.
+	erred *atomic.Bool
 }
 
 // utterance is one line to say: its message, details and remedies.
@@ -1152,9 +1233,9 @@ func (s utterance) say(log *report.Logger, lv report.Level) {
 // empty), and what shows how it ends; a second Ctrl-C ends the session,
 // never what goes on.
 func goesOnSays(t *remote.Target, what, past string, shows report.Remedy) utterance {
-	s := "interrupted: the " + what + " goes on on @" + t.Address
+	s := "interrupted: the " + what + " on @" + targetRef(t) + " goes on by itself"
 	if past != "" {
-		s += ", " + past
+		s = "interrupted " + past + ": the " + what + " on @" + targetRef(t) + " goes on by itself"
 	}
 	return utterance{msg: s, details: []string{"Ctrl-C again ends the session, not the " + what}, remedies: []report.Remedy{shows}}
 }
@@ -1168,8 +1249,9 @@ const leavesNow = "Ctrl-C again leaves now"
 func releaseWords(t *remote.Target, kind string) liveWords {
 	logs := remote.SeeHint(targetRef(t), "how it ends", "--log")
 	return liveWords{
-		goesOn:     goesOnSays(t, kind, "at or past its switch", logs),
-		cancelling: says("interrupted: cancelling the " + kind + " on @" + t.Address),
+		goesOn:     goesOnSays(t, kind, "past the switch", logs),
+		cancelling: says("interrupted: cancelling the " + kind + " on @" + targetRef(t)),
+		cancelled:  says("interrupted: the " + kind + " on @" + targetRef(t) + " is cancelled, and nothing live changed there"),
 		slow:       utterance{msg: "the server is cancelling it, first waiting for the release lock if another release holds it", details: []string{leavesNow}},
 		// Killed there, it never ends: --status names it (cut).
 		lostAfter:  says(lostSays(t, "at or after the switch", "the "+kind+" was at or past its switch there"), logs, remote.SeeHint(targetRef(t), "whether it was cut off", "--status")),
@@ -1216,8 +1298,12 @@ func liveSession(t *remote.Target, script string, rlog *releaseLog, log *report.
 	// said nothing went live).
 	var past atomic.Bool
 	live := past.Load
+	sctx := remote.WithBeat(remote.WithLive(remote.WithoutInterrupt(ctx), &past), w)
+	if words.erred != nil {
+		sctx = remote.WithErrorSeen(sctx, words.erred)
+	}
 	go func() {
-		code, err := remote.SSHContext(remote.WithBeat(remote.WithLive(remote.WithoutInterrupt(ctx), &past), w), t, nil, remote.WatchEnv+"=1\n"+remote.HeartbeatLine()+script, r, nil, false, rlog)
+		code, err := remote.SSHContext(sctx, t, nil, remote.WatchEnv+"=1\n"+remote.HeartbeatLine()+script, r, nil, false, rlog)
 		done <- result{code, err}
 	}()
 	var res result
@@ -1255,12 +1341,16 @@ wait:
 			if live() {
 				goesOn()
 			} else {
-				words.cancelling.say(log, report.ErrorLevel)
+				// Under way: the error is the end's.
+				words.cancelling.say(log, report.WarnLevel)
 				slow = time.After(5 * time.Second)
 			}
 		}
 	}
 	if interrupted && !live() {
+		if words.cancelled.msg != "" && res.code != 0 {
+			words.cancelled.say(log, report.ErrorLevel)
+		}
 		return 130
 	}
 	if res.err == nil && res.code == sshLost {
@@ -1277,4 +1367,31 @@ wait:
 		return stop(res.err)
 	}
 	return res.code
+}
+
+// keepWord is a snapshots' keep as config.yaml writes it: a number, or all.
+func keepWord(keep int) string {
+	if keep == remote.KeepAll {
+		return "all"
+	}
+	return strconv.Itoa(keep)
+}
+
+// serverResolves says whether a server named alone reaches a host: a login, a domain, an
+// address or a port in it, a host ssh's config names (ssh -G gives another hostname, which it
+// gives in lowercase), else one lookup finds within a moment. Read on this machine: it never
+// connects.
+// effective and lookup are ssh -G's reading (remote.SSHEffective) and the resolver's
+// (net.Resolver.LookupHost): the caller's, a test's own.
+func serverResolves(server string, effective func(string) (map[string]string, error), lookup func(context.Context, string) ([]string, error)) bool {
+	if strings.ContainsAny(server, "@.:[") {
+		return true
+	}
+	if eff, err := effective(server); err == nil && eff["hostname"] != "" && !strings.EqualFold(eff["hostname"], server) {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	addrs, err := lookup(ctx, server)
+	return err == nil && len(addrs) > 0
 }

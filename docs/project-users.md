@@ -595,8 +595,13 @@ project, devopsy refuses before the upload. A sync goes between
 two project users or two deploy users, never one of each, so a child on
 another server needs its project user there too ([Syncs](syncs.md#how-the-data-travels)).
 
-On the server, the project user's `docker compose` and `docker` work
-for what is its own: its containers, images, volumes and networks.
+On the server, the project user's `docker compose` works for what is
+its own: its containers, images, volumes and networks, from a release's
+`code/` (where its compose file is) or through `devopsy @<target>` from a
+checkout. Its plain `docker` takes only the calls devopsy itself makes,
+each on the project's own: `docker images`, `docker exec` or `docker
+logs` are refused, where `docker compose images`, `exec` and `logs` work
+on its own services.
 
 In a release, devopsy sets `DEVOPSY_PROJECT_ID` to the project's id
 ([Setting up a server](#setting-up-a-server)), over any value of the
@@ -857,6 +862,8 @@ deploy user already runs moves this way:
 3. Move the deploy user's tree of the project aside: `add` refuses a
    tree that is there and not the project user's.
 4. `--project-users add shop`, its keys, and its address in the project.
+   The uid claims the deploy user's releases left become the project
+   user's, which `add` says (each environment keeps its uid).
 5. Release it as the project user, then import each service's data
    (`devopsy @prod --import <service> <prod-db.tar`).
 

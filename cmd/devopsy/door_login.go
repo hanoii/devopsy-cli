@@ -13,6 +13,7 @@ import (
 
 	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/images"
+	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
@@ -23,10 +24,24 @@ type loginArgs struct {
 	stdin          bool
 }
 
+// stdinFix is the way to give l's password on stdin: the command with its user and registry,
+// or in words with an example when no user was given.
+func (l loginArgs) stdinFix(text string) report.Remedy {
+	if l.user == "" {
+		return report.Fix(text + " with --password-stdin, and the registry's user in --username " + report.Example("--username ana"))
+	}
+	cmd := "docker login --username " + remote.QuoteWord(l.user) + " --password-stdin"
+	if l.registry != "" {
+		cmd += " " + remote.QuoteWord(l.registry)
+	}
+	return report.Fix(text+":", cmd)
+}
+
 // parseLogin reads docker login's own words, refusing a password on the command line, which
 // every user of the server sees, and any flag it does not know.
 func parseLogin(args []string) (loginArgs, error) {
 	var l loginArgs
+	onLine := false
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
@@ -43,8 +58,11 @@ func parseLogin(args []string) (loginArgs, error) {
 		case a == "--password-stdin":
 			l.stdin = true
 		case a == "-p" || a == "--password" || strings.HasPrefix(a, "--password=") || (strings.HasPrefix(a, "-p") && !strings.HasPrefix(a, "--")):
-			return l, &report.Failure{Msg: "docker login: a password on the command line shows to every user of the server",
-				Remedies: []report.Remedy{report.Fix("give it on stdin instead:", "docker login --username <user> --password-stdin")}}
+			// Refused once every word is read: its fix names the user and registry given.
+			if a == "-p" || a == "--password" {
+				i++
+			}
+			onLine = true
 		case strings.HasPrefix(a, "-"):
 			return l, fmt.Errorf("docker login: %s, which a project user's login does not take", a)
 		case l.registry != "":
@@ -52,6 +70,10 @@ func parseLogin(args []string) (loginArgs, error) {
 		default:
 			l.registry = a
 		}
+	}
+	if onLine {
+		return l, &report.Failure{Msg: "docker login: a password on the command line shows to every user of the server",
+			Remedies: []report.Remedy{l.stdinFix("give it on stdin instead")}}
 	}
 	return l, nil
 }
@@ -79,7 +101,7 @@ func doorLogin(args []string) int {
 		return failErr(err)
 	}
 	key := loginKey(l.registry)
-	stdinFix := report.Fix("give the password on stdin:", "docker login --username <user> --password-stdin "+l.registry)
+	stdinFix := l.stdinFix("give the password on stdin")
 	if err := door.LoginRegistry(key); err != nil {
 		return fail("docker login: " + l.registry + ": " + err.Error())
 	}

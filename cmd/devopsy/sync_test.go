@@ -248,6 +248,8 @@ case "$*" in
     echo "github.com/docker/buildx v${FAKE_BUILDX_VERSION:-0.38.2} e25e2b7a4b6a" ;;
   # FAKE_RUNNING: the ids of the containers running.
   "ps -q") for c in ${FAKE_RUNNING:-}; do echo "$c"; done ;;
+  # compose's commands, as its completion lists them (cli.ComposeCommands).
+  "__complete compose ") for c in attach build commit config cp create down events exec export images kill logs ls pause port ps publish pull push restart rm run scale start stats stop top unpause up version volumes wait watch; do printf '%s\tx\n' "$c"; done; echo :4 ;;
   *" config --format json")
     # FAIL_CONFIG: this project's compose config fails.
     [ "${FAIL_CONFIG:-}" != "${COMPOSE_PROJECT_NAME:-}" ] || { echo "no such file: compose.yaml" >&2; exit 1; }
@@ -664,6 +666,9 @@ exec 3<&0
 # FAKE_CHILD_PATH: the parent's sessions to the child (ChildSSH) find its
 # devopsy there first.
 case "$opts" in *BatchMode=yes*) [ -z "${FAKE_CHILD_PATH:-}" ] || PATH="$FAKE_CHILD_PATH:$PATH" ;; esac
+# FAKE_BEFORE_PUSH: run before the push's session, as a release of the parent between the
+# sync's preflight and its push would.
+case "$s" in *--sync-push*) [ -z "${FAKE_BEFORE_PUSH:-}" ] || sh -c "$FAKE_BEFORE_PUSH" ;; esac
 case "$s" in *--sync-push*) if [ -n "${FAKE_SSH_DETACH:-}" ]; then sh -c "$s" <&3 & wait $!; exit $?; fi ;; esac
 # FAKE_SSH_LOST_PUSH: the push's connection lost once it ran (ssh's 255),
 # its copy complete.
@@ -1020,7 +1025,7 @@ func TestSyncSameHost(t *testing.T) {
 
 	// --sync asks; --yes; the log goes with the current release.
 	write(t, filepath.Join(s.mnt("prod"), "storage", "file.txt"), "newer\n", 0o644)
-	if out, code := s.run(nil, "@dev", "--sync"); code == 0 || !strings.Contains(out, "add --yes to go on without asking") {
+	if out, code := s.run(nil, "@dev", "--sync"); code == 0 || !strings.Contains(out, "devopsy: | add --yes:\ndevopsy: | $ devopsy @dev --sync --yes\n") {
 		t.Fatalf("--sync without a terminal (%d):\n%s", code, out)
 	}
 	s.logs()
@@ -1045,7 +1050,7 @@ func TestSyncSameHost(t *testing.T) {
 	// --release-sync syncs on any release, asking first on one that
 	// has data (--yes, or a terminal); --release-no-sync never.
 	before, _ := os.ReadDir(filepath.Join(s.root, "shop", "dev", "releases"))
-	if out, code := s.run(nil, "@dev", "--release-sync"); code == 0 || !strings.Contains(out, "add --yes to go on without asking") || !strings.Contains(out, "devopsy: error: nothing released") {
+	if out, code := s.run(nil, "@dev", "--release-sync"); code == 0 || !strings.Contains(out, "$ devopsy @dev --release-sync --yes\n") || !strings.Contains(out, "devopsy: error: nothing released") {
 		t.Fatalf("--release-sync without --yes (%d):\n%s", code, out)
 	}
 	if after, _ := os.ReadDir(filepath.Join(s.root, "shop", "dev", "releases")); len(after) != len(before) {
@@ -1096,7 +1101,7 @@ func TestReleaseFirstSync(t *testing.T) {
 	// A first release never asks, --sync or not.
 	out, code = s.run([]string{"FAIL_RSYNC=23"}, "@dev", "--release-sync")
 	docker, _ = s.logs()
-	if code == 0 || s.current("dev") != "" || !strings.Contains(out, "sync failed (1), no previous release to go back to") || strings.Contains(out, "deploy in shop-dev") {
+	if code == 0 || s.current("dev") != "" || !strings.Contains(out, "the sync failed (1), no previous release to go back to") || strings.Contains(out, "deploy in shop-dev") {
 		t.Fatalf("failed sync (%d), current %q:\n%s", code, s.current("dev"), out)
 	}
 	entries, _ := os.ReadDir(filepath.Join(s.root, "shop", "dev", "releases"))
@@ -1116,7 +1121,7 @@ func TestReleaseFirstSync(t *testing.T) {
 	if !fileExists(filepath.Join(s.root, "shop", "dev", remote.SyncIncompleteFile)) || !strings.Contains(out, "the copy was cut") {
 		t.Errorf("a cut copy not marked partial:\n%s", out)
 	}
-	if out, code := s.run(nil, "@dev", "--release-no-sync"); code == 0 || !strings.Contains(out, "did not complete") || !strings.Contains(out, "release it: a first release syncs\ndevopsy: | $ devopsy @devopsy@one:dev --release\n") || !strings.Contains(out, ": nothing changed\n") {
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code == 0 || !strings.Contains(out, "did not complete") || !strings.Contains(out, "release it: a first release syncs\ndevopsy: | $ devopsy @dev --release\n") || !strings.Contains(out, ": nothing changed\n") {
 		t.Fatalf("--release-no-sync on a partial copy (%d):\n%s", code, out)
 	}
 	if out, code := s.run(nil, "@dev", "--release"); code != 0 || !strings.Contains(out, "deploy in shop-dev") || s.current("dev") == "" || fileExists(filepath.Join(s.root, "shop", "dev", remote.SyncIncompleteFile)) {
@@ -1261,7 +1266,7 @@ func TestSyncReflinkClone(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("a stopped stream (%d):\n%s", code, out)
 	}
-	inOrder("a stopped stream", out, "the data clones by reflinks", "exporting db", "starting db app", "rsync mnt/storage")
+	inOrder("a stopped stream", out, "the data clones by reflinks", "exporting db", "starting db, app", "rsync mnt/storage")
 	inOrder("a stopped stream", docker, "-clone ", "start db app", " -v "+clone, "/src/storage/")
 	s.labels("FAKE_APP=mnt+own\nFAKE_DB=stream")
 	out, code = s.run(reflink, "@dev", "--sync", "--yes")
@@ -1697,7 +1702,7 @@ func TestSyncAbort(t *testing.T) {
 	// come back.
 	out, code = s.run([]string{"FAIL_RSYNC=23"}, "@dev", "--sync", "--yes")
 	docker, _ = s.logs()
-	if code != 1 || !strings.Contains(out, "aborting the sync") || !strings.Contains(out, "the copy was cut") || !strings.Contains(out, "db app stay down") || strings.Contains(out, "deploy in shop-dev") {
+	if code != 1 || !strings.Contains(out, "aborting the sync") || !strings.Contains(out, "the copy was cut") || !strings.Contains(out, "db and app stay down") || strings.Contains(out, "deploy in shop-dev") {
 		t.Fatalf("abort (%d):\n%s", code, out)
 	}
 	rest = docker
@@ -1732,7 +1737,7 @@ func TestSyncAbort(t *testing.T) {
 	s.logs()
 
 	// An abort that writes nothing leaves it so.
-	if out, code := s.run([]string{"FAIL_STOP=shop-prod"}, "@dev", "--sync", "--yes"); code != 1 || !strings.Contains(out, "db app stay down") {
+	if out, code := s.run([]string{"FAIL_STOP=shop-prod"}, "@dev", "--sync", "--yes"); code != 1 || !strings.Contains(out, "db and app stay down") {
 		t.Errorf("an abort on a partial copy (%d):\n%s", code, out)
 	}
 	if docker, _ := s.logs(); strings.Contains(docker, "shop-dev compose -f "+filepath.Join(s.root, "shop", "dev", "current", ".devopsy", "compose.yaml")+" start") {
@@ -1849,7 +1854,7 @@ func TestSyncImportFailsAfterParentStarts(t *testing.T) {
 		t.Fatalf("an import that fails (%d), marked %v:\n%s", code, fileExists(filepath.Join(s.root, "shop", "dev", remote.SyncIncompleteFile)), out)
 	}
 	rest := out
-	for _, want := range []string{"devopsy: exporting db", "devopsy: exporting app", "devopsy: starting db app", "import db into shop-dev", "import app: exit status 3"} {
+	for _, want := range []string{"devopsy: exporting db", "devopsy: exporting app", "devopsy: starting db, app", "import db into shop-dev", "import app: exit status 3"} {
 		i := strings.Index(rest, want)
 		if i < 0 {
 			t.Fatalf("missing %q in order:\n%s", want, out)
@@ -1925,7 +1930,7 @@ func TestSyncCapability(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("two streams (%d):\n%s", code, out)
 	}
-	inOrder("two streams", out, code, "prepare child in shop-dev volumes= custom=db app stop=db app", "devopsy: stopping db (own), app (depends on db)", "devopsy: copying", "devopsy: stopping db (own), app (depends on db)", "devopsy: exporting db", "devopsy: exporting app", "devopsy: starting db app", "import db into shop-dev", "import app into shop-dev", "devopsy: starting db app", "deploy in shop-dev")
+	inOrder("two streams", out, code, "prepare child in shop-dev volumes= custom=db app stop=db app", "devopsy: stopping db (own), app (depends on db)", "devopsy: copying", "devopsy: stopping db (own), app (depends on db)", "devopsy: exporting db", "devopsy: exporting app", "devopsy: starting db, app", "import db into shop-dev", "import app into shop-dev", "devopsy: starting db, app", "deploy in shop-dev")
 	if strings.Contains(docker, "up -d --wait") || strings.Contains(out, "rsync mnt/") {
 		t.Errorf("two streams docker:\n%s", docker)
 	}
@@ -2020,7 +2025,7 @@ func TestSyncCapability(t *testing.T) {
 	}
 	out, code = s.run(nil, "@dev", "--sync", "--yes")
 	docker, _ = s.logs()
-	if code == 0 || !strings.Contains(out, "db labeled devopsy.data.copy=custom: the parent's release needs an executable .devopsy/capabilities/data/export") || !strings.Contains(out, "aborting the sync") ||
+	if code == 0 || !strings.Contains(out, "db labeled devopsy.data.copy=custom: the parent's release needs an executable .devopsy/capabilities/data/export") ||
 		strings.Contains(docker, "shop-prod compose -f "+filepath.Join(s.root, "shop", "prod", "current", ".devopsy", "compose.yaml")+" stop") || strings.Contains(out, "prepare parent") {
 		t.Errorf("no export on the parent (%d):\n%s\n%s", code, out, docker)
 	}
@@ -2066,10 +2071,10 @@ func TestSyncGuards(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.logs()
-	if out, code := s.run(nil, "@solo", "--sync", "--yes"); code == 0 || !strings.Contains(out, "@devopsy@one:solo is not a child") {
+	if out, code := s.run(nil, "@solo", "--sync", "--yes"); code == 0 || !strings.Contains(out, "@solo is not a child") {
 		t.Errorf("not a child (%d):\n%s", code, out)
 	}
-	if out, code := s.run(nil, "@solo", "--release-sync"); code == 0 || !strings.Contains(out, "@devopsy@one:solo is not a child") {
+	if out, code := s.run(nil, "@solo", "--release-sync"); code == 0 || !strings.Contains(out, "@solo is not a child") {
 		t.Errorf("--release-sync, not a child (%d):\n%s", code, out)
 	}
 	if out, code := s.run(nil, "@dev", "--sync", "--yes"); code == 0 || !strings.Contains(out, "the parent @devopsy@one:prod (devopsy@one:shop/prod) has no current release") || !strings.Contains(out, "$ devopsy @devopsy@one:prod --release\n") {
@@ -2082,7 +2087,7 @@ func TestSyncGuards(t *testing.T) {
 		t.Errorf("the child was touched: %v", err)
 	}
 	s.releaseProd(nil)
-	if out, code := s.run(nil, "@dev", "--sync", "--yes"); code == 0 || !strings.Contains(out, "has no current release\ndevopsy: | to fix it, do one of these:\ndevopsy: | 1. release it, which syncs on its own:\ndevopsy: |    $ devopsy @devopsy@one:dev --release\ndevopsy: | 2. release it without the data, then sync it:\ndevopsy: |    $ devopsy @devopsy@one:dev --release-no-sync\ndevopsy: |    $ devopsy @devopsy@one:dev --sync\n") {
+	if out, code := s.run(nil, "@dev", "--sync", "--yes"); code == 0 || !strings.Contains(out, "has no current release\ndevopsy: | to fix it, do one of these:\ndevopsy: | 1. release it, which syncs on its own:\ndevopsy: |    $ devopsy @dev --release\ndevopsy: | 2. release it without the data, then sync it:\ndevopsy: |    $ devopsy @dev --release-no-sync\ndevopsy: |    $ devopsy @dev --sync\n") {
 		t.Errorf("child not released (%d):\n%s", code, out)
 	}
 	if out, code := s.run(nil, "@dev", "--sync", "--from", "dev", "--yes"); code == 0 || !strings.Contains(out, "and its parent are the same environment") {
@@ -2091,7 +2096,7 @@ func TestSyncGuards(t *testing.T) {
 	if out, code := s.run(nil, "@bare", "--sync", "--yes"); code == 0 || !strings.Contains(out, "environment bare has no release steps") {
 		t.Errorf("no run step (%d):\n%s", code, out)
 	}
-	if out, code := s.run(nil, "@dev", "--sync", "--bogus"); code == 0 || !strings.Contains(out, "usage: devopsy @devopsy@one:dev --sync") {
+	if out, code := s.run(nil, "@dev", "--sync", "--bogus"); code == 0 || !strings.Contains(out, "usage: devopsy @dev --sync") {
 		t.Errorf("usage (%d):\n%s", code, out)
 	}
 	// --from another environment of the project works as the source.
@@ -2152,8 +2157,8 @@ func TestSyncInherit(t *testing.T) {
 		t.Fatalf("first release (%d):\n%s", code, out)
 	}
 	for _, want := range []string{
-		"devopsy: inherited SHARED_KEY, INST_KEY, PROJ_KEY from @devopsy@one:a/prod into @devopsy@one:a/dev's shared/inherit.env\n",
-		"@devopsy@one:a/prod does not set MISSING_KEY",
+		"devopsy: inherited SHARED_KEY, INST_KEY, PROJ_KEY from @devopsy@one:a/prod into @a/dev's shared/inherit.env\n",
+		"devopsy: not inherited, @devopsy@one:a/prod sets none of them: MISSING_KEY",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q:\n%s", want, out)
@@ -2168,7 +2173,7 @@ func TestSyncInherit(t *testing.T) {
 	// The child's own shared/.env is untouched and wins; a key set there
 	// too is named.
 	write(t, childEnv, "OWN=1\nPROJ_KEY=child\n", 0o600)
-	if out, code := s.run(nil, "@a/dev", "--inherit"); code != 0 || !strings.Contains(out, "devopsy: warning: @devopsy@one:a/dev's own shared .env also sets PROJ_KEY, which wins there\ndevopsy: | to inherit it:\ndevopsy: | $ devopsy @devopsy@one:a/dev --vars unset PROJ_KEY\n") {
+	if out, code := s.run(nil, "@a/dev", "--inherit"); code != 0 || !strings.Contains(out, "devopsy: warning: @a/dev's own shared .env also sets PROJ_KEY, which wins there\ndevopsy: | to inherit it:\ndevopsy: | $ devopsy @a/dev --vars unset PROJ_KEY\n") {
 		t.Errorf("shadowed key (%d):\n%s", code, out)
 	}
 	if got := readString(childEnv); got != "OWN=1\nPROJ_KEY=child\n" {
@@ -2197,7 +2202,7 @@ func TestSyncInherit(t *testing.T) {
 	s.logs()
 	out, code = s.run(nil, "@a/dev", "--inherit")
 	docker, _ := s.logs()
-	if code != 0 || !strings.Contains(out, "devopsy: inherited SHARED_KEY, INST_KEY, PROJ_KEY from") || !strings.Contains(out, "to apply it now:\ndevopsy: | $ devopsy @devopsy@one:a/dev --reload\n") || strings.Contains(out, "deploy in") || strings.Contains(docker, "pause") || !strings.Contains(readString(childInherit), "SHARED_KEY='s2'") {
+	if code != 0 || !strings.Contains(out, "devopsy: inherited SHARED_KEY, INST_KEY, PROJ_KEY from") || !strings.Contains(out, "to apply it now:\ndevopsy: | $ devopsy @a/dev --reload\n") || strings.Contains(out, "deploy in") || strings.Contains(docker, "pause") || !strings.Contains(readString(childInherit), "SHARED_KEY='s2'") {
 		t.Fatalf("--inherit (%d): %q\n%s\n%s", code, readString(childInherit), out, docker)
 	}
 	if out, code := s.run(nil, "@a/prod", "--inherit"); code == 0 || !strings.Contains(out, "is not a child") {
@@ -2436,7 +2441,7 @@ func TestSyncInterruptPrepare(t *testing.T) {
 	_ = cmd.Wait()
 	out := readString(outFile.Name())
 	dev := filepath.Join(s.root, "shop", "dev")
-	if cmd.ProcessState.ExitCode() != 130 || !strings.Contains(out, "aborting the sync into @devopsy@one:dev") || !strings.Contains(out, "finished child abort") || strings.Contains(out, "copying @") || strings.Contains(out, "deploy in shop-dev") {
+	if cmd.ProcessState.ExitCode() != 130 || !strings.Contains(out, "aborting the sync into @dev") || !strings.Contains(out, "finished child abort") || strings.Contains(out, "copying @") || strings.Contains(out, "deploy in shop-dev") {
 		t.Fatalf("interrupt (%d):\n%s", cmd.ProcessState.ExitCode(), out)
 	}
 	if strings.Contains(readString(filepath.Join(dev, ".devopsy-sync.log")), "no answer") || fileExists(filepath.Join(dev, remote.SyncIncompleteFile)) {
@@ -2468,7 +2473,7 @@ func TestSyncLabels(t *testing.T) {
 	out, code = s.run(nil, "@dev", "--sync", "--yes")
 	docker, _ = s.logs()
 	rest := out
-	for _, want := range []string{"devopsy: stopping db (own), app (depends on db)", "devopsy: copying", "devopsy: stopping db (own), app (depends on db)", "rsync mnt/db", "rsync mnt/storage", "devopsy: starting db app", "devopsy: starting db app", "deploy in shop-dev"} {
+	for _, want := range []string{"devopsy: stopping db (own), app (depends on db)", "devopsy: copying", "devopsy: stopping db (own), app (depends on db)", "rsync mnt/db", "rsync mnt/storage", "devopsy: starting db, app", "devopsy: starting db, app", "deploy in shop-dev"} {
 		i := strings.Index(rest, want)
 		if code != 0 || i < 0 {
 			t.Fatalf("missing %q in order (%d):\n%s", want, code, out)
@@ -2602,7 +2607,7 @@ func TestSyncRestoresRecordedStops(t *testing.T) {
 	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
 		t.Fatalf("release (%d):\n%s", code, out)
 	}
-	if out, code := s.run([]string{"FAIL_RSYNC=23"}, "@dev", "--sync", "--yes"); code == 0 || !strings.Contains(out, "db app stay down") {
+	if out, code := s.run([]string{"FAIL_RSYNC=23"}, "@dev", "--sync", "--yes"); code == 0 || !strings.Contains(out, "db and app stay down") {
 		t.Fatalf("a cut copy (%d):\n%s", code, out)
 	}
 	s.labels("FAKE_DB=mnt")
@@ -2797,7 +2802,7 @@ func TestSyncInterruptCopy(t *testing.T) {
 	}
 	// The parent's end, within the restore's bound: the rsync container removed, and in its
 	// log, where its words go once its session is cut, the entry cut and what it did after.
-	cutWord := "devopsy: mnt/storage is half copied: a database copied raw cannot start on it until the next sync completes it"
+	cutWord := "devopsy: mnt/storage is half copied: what runs on it waits for a sync that completes it"
 	ended := func() bool {
 		log := readString(syncLogPath)
 		return strings.Contains(readString(s.log), "rm -f devopsy-sync-") && strings.Contains(log, cutWord) &&
@@ -2828,7 +2833,7 @@ func TestSyncHolderGone(t *testing.T) {
 	s.logs()
 	out, code := s.run([]string{"FAKE_SLOW_RSYNC=" + started, "FAKE_HOLDER_DIE=" + started}, "@dev", "--sync", "--yes")
 	docker, ssh := s.logs()
-	if code == 0 || !strings.Contains(out, "ended during the copy (255): stopping the copy from @devopsy@one:prod") || !strings.Contains(out, "may hold a partial copy now\ndevopsy: | to fix it:\ndevopsy: | $ devopsy @devopsy@one:dev --sync\ndevopsy: | this shows whether it does:\ndevopsy: | $ devopsy @devopsy@one:dev --status") || strings.Contains(out, "deploy in shop-dev") {
+	if code == 0 || !strings.Contains(out, "ended during the copy (255): stopping the copy from @devopsy@one:prod") || !strings.Contains(out, "may hold a partial copy now\ndevopsy: | to fix it:\ndevopsy: | $ devopsy @dev --sync\ndevopsy: | this shows whether it does:\ndevopsy: | $ devopsy @dev --status") || strings.Contains(out, "deploy in shop-dev") {
 		t.Fatalf("holder gone (%d):\n%s\n%s\n%s", code, out, ssh, docker)
 	}
 	// The push outlives devopsy's session: its restore may still be
@@ -2963,7 +2968,7 @@ printf 'info\trunning\t%s\n' "$DEVOPSY_STATUS_RUNNING"
 		len(r.Entries) != 2 || r.Entries[0].Key != "url" || strings.Join(r.Entries[0].Lines, " ") != "https://shop.example https://www.shop.example" {
 		t.Errorf("--status --json (%d, %v): %+v\n%s%s", code, err, r, stdout, stderr)
 	}
-	if out, code := s.run(nil, "@prod", "--status"); code != 0 || !strings.Contains(out, "@devopsy@one:prod (devopsy@one:shop/prod)") || !regexp.MustCompile(`\nrelease +none: not released yet\n`).MatchString(out) || !regexp.MustCompile(`\ndisks +\S+ .* releases `).MatchString(out) || strings.Contains(out, "containers") {
+	if out, code := s.run(nil, "@prod", "--status"); code != 0 || !strings.Contains(out, "@prod (devopsy@one:shop/prod)") || !regexp.MustCompile(`\nrelease +none: not released yet\n +\| to release it:\n +\| \$ devopsy @prod --release\n`).MatchString(out) || !regexp.MustCompile(`\ndisks +\S+ .* releases `).MatchString(out) || strings.Contains(out, "containers") {
 		t.Fatalf("unreleased status (%d):\n%s", code, out)
 	}
 	// A current that is a directory (a failed release's containers
@@ -2979,7 +2984,7 @@ printf 'info\trunning\t%s\n' "$DEVOPSY_STATUS_RUNNING"
 	s.releaseProd(nil)
 	write(t, filepath.Join(s.root, "shop", "prod", "releases", "19990101000000", remote.FailedFile), "", 0o644)
 	out, code = s.run(nil, "@prod", "--status")
-	if code != 0 || !strings.Contains(out, "release     "+s.current("prod")[len("releases/"):]) || !strings.Contains(out, "just now") || !strings.Contains(out, "(1 kept)") || !strings.Contains(out, "url         https://shop-prod.example\n") || !regexp.MustCompile(`\ndisks       \S+ .* releases `).MatchString(out) || strings.Contains(out, "parent") {
+	if code != 0 || !strings.Contains(out, "release     "+s.current("prod")[len("releases/"):]) || !strings.Contains(out, "just now") || !strings.Contains(out, "(none earlier kept for --rollback)") || !strings.Contains(out, "url         https://shop-prod.example\n") || !regexp.MustCompile(`\ndisks       \S+ .* releases `).MatchString(out) || strings.Contains(out, "parent") {
 		t.Fatalf("prod status (%d):\n%s", code, out)
 	}
 	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
@@ -3091,7 +3096,7 @@ func TestExportImport(t *testing.T) {
 	stopped := append(env, "FAKE_DB=stream+own")
 	out, errs, code := s.runIO(stopped, nil, "--export", "db")
 	docker, _ := s.logs()
-	if code != 0 || string(out) != "dump of db from shop custom=db stop=db app\n" || !strings.Contains(errs, "devopsy: stopping db (own), app (depends on db)") || !strings.Contains(errs, "devopsy: starting db app") {
+	if code != 0 || string(out) != "dump of db from shop custom=db stop=db app\n" || !strings.Contains(errs, "devopsy: stopping db (own), app (depends on db)") || !strings.Contains(errs, "devopsy: starting db, app") {
 		t.Fatalf("--export stream (%d): %q\n%s", code, out, errs)
 	}
 	if i, j := strings.Index(docker, " stop db app"), strings.Index(docker, " start db app"); i < 0 || j < i {
@@ -3282,7 +3287,7 @@ func TestExportImport(t *testing.T) {
 	if _, errs, code := s.runIO(nil, whole[:700], "--import", "app"); code == 0 || !strings.Contains(errs, "stdin is not a complete tar") || readString(filepath.Join(mnt, "storage", "new.txt")) != "new\n" {
 		t.Errorf("truncated tar (%d):\n%s", code, errs)
 	}
-	if _, errs, code := s.runIO(nil, tarOf(t, map[string]string{"db/x": "x"}), "--import", "app"); code == 0 || !strings.Contains(errs, "the tar carries db, which app neither bind-mounts from mnt (storage) nor mounts as a volume (none): nothing imported") {
+	if _, errs, code := s.runIO(nil, tarOf(t, map[string]string{"db/x": "x"}), "--import", "app"); code == 0 || !strings.Contains(errs, "the tar carries db, which is not app's data (mnt/storage): nothing imported") {
 		t.Errorf("foreign entry (%d):\n%s", code, errs)
 	}
 	if _, errs, code := s.runIO([]string{"FAKE_APP_EXCLUDE=storage"}, tarOf(t, map[string]string{"storage/x": "x"}), "--import", "app"); code == 0 || !strings.Contains(errs, "the tar carries storage, which app's "+cli.DataExcludeLabel+" leaves out here: nothing imported") {
@@ -3561,10 +3566,12 @@ func TestExportImport(t *testing.T) {
 	// An import asks for the environment's name, on the terminal: without
 	// one, --yes.
 	os.Remove(imported)
-	if _, errs, code := s.runIO(env, []byte("rows\n"), "@prod", "--import", "db"); code == 0 || !strings.Contains(errs, "devopsy: error: nothing imported: no terminal to confirm it on\ndevopsy: | this replaces db's data on @devopsy@one:prod (devopsy@one:shop/prod)") || !strings.Contains(errs, "add --yes to go on without asking") || readString(imported) != "" {
+	if _, errs, code := s.runIO(env, []byte("rows\n"), "@prod", "--import", "db"); code == 0 || !strings.Contains(errs, "devopsy: error: nothing imported: no terminal to confirm it on\ndevopsy: | this replaces db's data on @prod (devopsy@one:shop/prod)") || !strings.Contains(errs, "devopsy: | add --yes, the same data on stdin:\ndevopsy: | $ devopsy @prod --import db --yes\n") || readString(imported) != "" {
 		t.Errorf("@prod --import without --yes (%d):\n%s", code, errs)
 	}
-	if _, errs, code := s.runIO(env, []byte("rows\n"), "@prod", "--import", "db", "--yes"); code != 0 || readString(imported) != "import db into shop-prod\nrows\n" {
+	// The receive is said, then its size, with its time: a long one is silence otherwise.
+	if _, errs, code := s.runIO(env, []byte("rows\n"), "@prod", "--import", "db", "--yes"); code != 0 || readString(imported) != "import db into shop-prod\nrows\n" ||
+		!strings.Contains(errs, "devopsy: receiving db's data (nothing stops until it is all here)\n") || !regexp.MustCompile(`\ndevopsy: received 5 B \(\S+\)\n`).MatchString(errs) {
 		t.Fatalf("@prod --import (%d): %q\n%s", code, readString(imported), errs)
 	}
 	if docker, _ := s.logs(); !strings.Contains(docker, "flock -n 9\n") || strings.Contains(docker, "flock -n -s 9") {
@@ -3833,7 +3840,7 @@ func TestSyncImportUpKeepsStoppedDown(t *testing.T) {
 		write(t, s.log+".failimport.app", "", 0o644)
 		s.logs()
 		out, code := s.run(nil, args...)
-		if code == 0 || !strings.Contains(out, "db app stay down") || !fileExists(filepath.Join(s.root, "shop", "dev", remote.SyncIncompleteFile)) {
+		if code == 0 || !strings.Contains(out, "db and app stay down") || !fileExists(filepath.Join(s.root, "shop", "dev", remote.SyncIncompleteFile)) {
 			t.Fatalf("first release %v: app's import fails after db's (%d):\n%s", first, code, out)
 		}
 		if stopped := readString(s.log + ".stopped.shop-dev"); !slices.Contains(strings.Fields(stopped), "db") {
@@ -3992,7 +3999,7 @@ func TestSyncFirstReleaseRetryCreates(t *testing.T) {
 		t.Errorf("the failed first release's containers stay:\n%s", docker)
 	}
 	entries, _ := os.ReadDir(filepath.Join(s.root, "shop", "dev", "releases"))
-	if out, code := s.run(nil, "@dev", "--status"); code != statusWarned || len(entries) != 1 || !strings.Contains(out, "release  warning: none: "+entries[0].Name()+" failed\n         | see why:\n         | $ devopsy @devopsy@one:dev --log\n") {
+	if out, code := s.run(nil, "@dev", "--status"); code != statusWarned || len(entries) != 1 || !strings.Contains(out, "release  warning: nothing live: "+entries[0].Name()+" failed\n         | see why:\n         | $ devopsy @dev --log\n") {
 		t.Errorf("--status after a failed first release (%d):\n%s", code, out)
 	}
 	// The command it names copies as shown, a server in brackets quoted.
@@ -4149,7 +4156,7 @@ func TestReleaseInterrupt(t *testing.T) {
 		return readString(outFile.Name()), cmd.ProcessState.ExitCode(), time.Since(start)
 	}
 	out, code, took := interrupt("FAKE_SLOW_PREPARE", "@slow", "--release", "--yes")
-	if code != 130 || took > 15*time.Second || !strings.Contains(out, "interrupted: cancelling the release on @devopsy@one:slow") || s.current("slow") != "" {
+	if code != 130 || took > 15*time.Second || !strings.Contains(out, "devopsy: warning: interrupted: cancelling the release on @slow\n") || !strings.HasSuffix(out, "devopsy: error: interrupted: the release on @slow is cancelled, and nothing live changed there\n") || s.current("slow") != "" {
 		t.Errorf("before the switch (%d, %s), current %q:\n%s", code, took, s.current("slow"), out)
 	}
 	// The switch is known from the server's log marker, which needs GNU
@@ -4158,7 +4165,7 @@ func TestReleaseInterrupt(t *testing.T) {
 		return
 	}
 	out, code, _ = interrupt("FAKE_SLOW_RUN", "@slow", "--release", "--yes")
-	if code != 0 || !strings.Contains(out, "the release goes on on @devopsy@one:slow") || !strings.Contains(out, "Ctrl-C again ends the session, not the release") || !strings.Contains(out, "deployed slowly") || s.current("slow") == "" {
+	if code != 0 || !strings.Contains(out, "interrupted past the switch: the release on @slow goes on by itself") || !strings.Contains(out, "Ctrl-C again ends the session, not the release") || !strings.Contains(out, "deployed slowly") || s.current("slow") == "" {
 		t.Errorf("during the run step (%d), current %q:\n%s", code, s.current("slow"), out)
 	}
 }
@@ -4720,6 +4727,7 @@ func TestSyncFinishRecreatesRunning(t *testing.T) {
 
 // Labels of the parent that cannot be read refuse a sync in its preflight,
 // before anything stops: no window would land as data of no version.
+// Compose's words go inside devopsy's error, never a raw line of their own.
 func TestSyncParentLabelsUnreadable(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
@@ -4731,7 +4739,8 @@ func TestSyncParentLabelsUnreadable(t *testing.T) {
 	write(t, s.log+".shop-prod", "FAIL_CONFIG=shop-prod\n", 0o644)
 	out, code := s.run(nil, "@dev", "--sync", "--yes")
 	docker, _ := s.logs()
-	if code == 0 || !strings.Contains(out, "could not read the labels of") || strings.Contains(docker, "shop-dev compose") && strings.Contains(docker, " stop ") {
+	if code == 0 || !strings.Contains(out, "could not read the labels of") || strings.Contains(docker, "shop-dev compose") && strings.Contains(docker, " stop ") ||
+		!strings.Contains(out, ": compose config: no such file: compose.yaml\n") || strings.Contains(out, "\nno such file") {
 		t.Errorf("a sync whose parent's labels cannot be read (%d):\n%s\n%s", code, out, docker)
 	}
 }
@@ -4881,7 +4890,7 @@ func TestSyncResetWipesLeavingBind(t *testing.T) {
 	if err := os.Symlink("/", filepath.Join(s.mnt("dev"), "cache", "public")); err != nil {
 		t.Fatal(err)
 	}
-	if out, code := s.run(nil, "@dev", "--sync", "--yes"); code == 0 || !strings.Contains(out, "to fix it, do one of these:") || !strings.Contains(out, "2. start it over from its parent") || !strings.Contains(out, "$ devopsy @devopsy@one:dev --reset") {
+	if out, code := s.run(nil, "@dev", "--sync", "--yes"); code == 0 || !strings.Contains(out, "to fix it, do one of these:") || !strings.Contains(out, "2. start it over from its parent") || !strings.Contains(out, "$ devopsy @dev --reset") {
 		t.Fatalf("a sync into a child with a link out of its entry at a bind source (%d):\n%s", code, out)
 	}
 	s.logs()
@@ -5579,5 +5588,275 @@ func TestSyncCloneSaysTheDoorsLines(t *testing.T) {
 	}
 	if !strings.HasPrefix(said.String(), lines) {
 		t.Errorf("the door's refusal of the clone, said:\n%s", said.String())
+	}
+}
+
+// A parent released while a sync waited for it (its data's history moved between the sync's
+// preflight and its push) refuses the push before anything is written, and the sync ends on
+// that one error, with the sync again as its fix: nothing copied, the child back as it was.
+// The push script's own refusals alike.
+func TestSyncParentReleasedMeanwhile(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("release (%d):\n%s", code, out)
+	}
+	history := filepath.Join(s.root, "shop", "prod", images.HistoryFile)
+	moved := "printf '%s\\tdb\\tforced\\tx\\tsha256:other\\t\\t\\t\\n' 1 >> " + history
+	out, code := s.run([]string{"FAKE_BEFORE_PUSH=" + moved}, "@dev", "--sync", "--yes")
+	if code != 1 || strings.Count(out, "devopsy: error: ") != 1 || !strings.Contains(out, "devopsy: error: @devopsy@one:prod's data changed while this sync waited (a release of it, a restore or an import): nothing copied\n") ||
+		!strings.Contains(out, "devopsy: | sync again:\ndevopsy: | $ devopsy @dev --sync --yes\n") || fileExists(filepath.Join(s.root, "shop", "dev", remote.SyncIncompleteFile)) {
+		t.Errorf("a sync whose parent was released meanwhile (%d):\n%s", code, out)
+	}
+	// The push's own refusals before anything is written (here a mark the parent got
+	// meanwhile) end it on their one error too.
+	mark := "printf '%s\\t%s\\tcopy\\t%s\\n' '2026-10-25 00:00:00' x 'the copy was cut' > " + filepath.Join(s.root, "shop", "prod", remote.SyncIncompleteFile)
+	out, code = s.run([]string{"FAKE_BEFORE_PUSH=" + mark}, "@dev", "--sync", "--yes")
+	if code != 1 || strings.Count(out, "devopsy: error: ") != 1 || !strings.Contains(out, "nothing synced from it") || fileExists(filepath.Join(s.root, "shop", "dev", remote.SyncIncompleteFile)) {
+		t.Errorf("a sync whose parent was marked meanwhile (%d):\n%s", code, out)
+	}
+}
+
+// A sync from another environment than the child's parent (--from a sibling) refuses, before
+// anything stops or is written, when it would give the child less than it inherits now: the
+// child would lose a value its parent gives it (a database's password, which its data needs),
+// and only its parent's sync brings it back. A key the source's inherit: does not name says to
+// name it there and release the source; one it names with no value there (a sibling released
+// with --release-no-sync) says to set it there; both offer the parent's sync. --release-sync
+// --from, and a first release from a sibling over a leftover inherit.env, refuse the same
+// before their upload. Not refused: a key the source passes on, a key the child's own
+// shared/.env sets (its value wins), and a --from naming the child's own parent by its address,
+// which is the parent's sync.
+func TestSyncFromASiblingKeepsWhatTheChildInherits(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	config := "project: shop\ndefaults:\n  mode: image\n  release: deploy\nenvironments:\n  prod: {inherit: [SHARED_KEY]}\n  dev: {parent: prod%s}\n  qa: {parent: prod}\n  rc: {parent: prod}\n"
+	write(t, filepath.Join(s.dot, "config.yaml"), fmt.Sprintf(config, ""), 0o644)
+	s.releaseProd(nil)
+	write(t, filepath.Join(s.root, "shop", "prod", "shared", ".env"), "SHARED_KEY=from-prod\n", 0o644)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	if out, code := s.run(nil, "@qa", "--release"); code != 0 {
+		t.Fatalf("qa (%d):\n%s", code, out)
+	}
+	inherited := filepath.Join(s.root, "shop", "qa", "shared", remote.InheritFile)
+	releases := func() int { e, _ := os.ReadDir(filepath.Join(s.root, "shop", "qa", "releases")); return len(e) }
+	refused := func(what, detail, fix string, args ...string) {
+		t.Helper()
+		before := releases()
+		s.logs()
+		out, code := s.run(nil, args...)
+		docker, _ := s.logs()
+		if code == 0 || strings.Count(out, "devopsy: error: ") != 1 || !strings.Contains(out, "devopsy: error: @qa would lose SHARED_KEY, which it inherits now and @dev does not pass on: nothing changed\ndevopsy: | SHARED_KEY: "+detail+"\n") ||
+			!strings.Contains(out, fix+"\ndevopsy: |    $ devopsy @qa "+args[1]+" --from dev\n") ||
+			!strings.Contains(out, "devopsy: | 2. sync from its parent instead:\ndevopsy: |    $ devopsy @qa "+args[1]+"\n") ||
+			strings.Contains(docker, " stop ") || releases() != before || !strings.Contains(readString(inherited), "SHARED_KEY='from-prod'") || strings.Contains(out, "syncing ") {
+			t.Errorf("%s (%d), inherit.env %q, %d releases (%d before):\n%s\ndocker:\n%s", what, code, readString(inherited), releases(), before, out, docker)
+		}
+	}
+	// Neither named nor set on dev (it never synced): one way out with both steps.
+	both := "devopsy: | 1. name SHARED_KEY in dev's inherit: in config.yaml, set SHARED_KEY on @dev, release @dev, then sync again:\ndevopsy: |    $ devopsy @dev --vars set SHARED_KEY\ndevopsy: |    $ devopsy @dev --release"
+	refused("--sync from a sibling that names nothing", "not in dev's inherit:\ndevopsy: | SHARED_KEY: no value on @dev", both, "@qa", "--sync", "--from", "@dev", "--yes")
+	refused("--release-sync from a sibling that names nothing", "not in dev's inherit:\ndevopsy: | SHARED_KEY: no value on @dev", both, "@qa", "--release-sync", "--from", "@dev", "--yes")
+	// Set on dev but not named: naming it is the step.
+	write(t, filepath.Join(s.root, "shop", "dev", "shared", ".env"), "SHARED_KEY=on-dev\n", 0o644)
+	refused("--sync from a sibling holding the key, naming nothing", "not in dev's inherit:",
+		"devopsy: | 1. name SHARED_KEY in dev's inherit: in config.yaml, release @dev, then sync again:\ndevopsy: |    $ devopsy @dev --release", "@qa", "--sync", "--from", "@dev", "--yes")
+	write(t, filepath.Join(s.root, "shop", "dev", "shared", ".env"), "", 0o644)
+	// Named in the sibling's inherit:, with no value there (it never synced).
+	write(t, filepath.Join(s.dot, "config.yaml"), fmt.Sprintf(config, ", inherit: [SHARED_KEY]"), 0o644)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev with its inherit: (%d):\n%s", code, out)
+	}
+	refused("--sync from a sibling naming the key, unset there", "no value on @dev",
+		"devopsy: | 1. set SHARED_KEY on @dev, then sync again:\ndevopsy: |    $ devopsy @dev --vars set SHARED_KEY", "@qa", "--sync", "--from", "@dev", "--yes")
+	// Set there: passed on, nothing lost.
+	write(t, filepath.Join(s.root, "shop", "dev", "shared", ".env"), "SHARED_KEY=from-dev\n", 0o644)
+	if out, code := s.run(nil, "@qa", "--sync", "--from", "@dev", "--yes"); code != 0 || !strings.Contains(readString(inherited), "SHARED_KEY='from-dev'") {
+		t.Errorf("--sync --from a sibling passing the key on (%d), inherit.env %q:\n%s", code, readString(inherited), out)
+	}
+	// The parent named by its address: the parent's sync.
+	if out, code := s.run(nil, "@qa", "--sync", "--from", "@devopsy@one:prod", "--yes"); code != 0 || !strings.Contains(readString(inherited), "SHARED_KEY='from-prod'") {
+		t.Errorf("--sync --from the parent's address (%d):\n%s", code, out)
+	}
+	// Set by the child's own shared/.env, as the loader reads it: its value wins, nothing lost.
+	write(t, filepath.Join(s.dot, "config.yaml"), fmt.Sprintf(config, ""), 0o644)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev without it (%d):\n%s", code, out)
+	}
+	write(t, filepath.Join(s.root, "shop", "qa", "shared", ".env"), "export SHARED_KEY=qa-own\n", 0o600)
+	if out, code := s.run(nil, "@qa", "--release-sync", "--from", "@dev", "--yes"); code != 0 {
+		t.Errorf("--release-sync --from a sibling, the key qa's own (%d):\n%s", code, out)
+	}
+	// A first release from the sibling over a leftover inherit.env: refused before its upload.
+	write(t, filepath.Join(s.root, "shop", "rc", "shared", remote.InheritFile), "SHARED_KEY='from-prod'\n", 0o600)
+	out, code := s.run(nil, "@rc", "--release", "--from", "@dev")
+	if entries, _ := os.ReadDir(filepath.Join(s.root, "shop", "rc", "releases")); code == 0 || len(entries) != 0 || !strings.Contains(out, "@rc would lose SHARED_KEY") || !strings.Contains(out, "$ devopsy @rc --release --from dev\n") || readString(filepath.Join(s.root, "shop", "rc", "shared", remote.InheritFile)) != "SHARED_KEY='from-prod'\n" {
+		t.Errorf("a first release from a sibling over a leftover inherit.env (%d), %d releases:\n%s", code, len(entries), out)
+	}
+	// What the preflight refuses of a sibling names it the source, never the parent.
+	if out, code := s.run(nil, "@qa", "--sync", "--from", "@rc", "--yes"); code == 0 || !strings.Contains(out, "the source @rc (devopsy@one:shop/rc) has no current release") {
+		t.Errorf("a sync from a sibling never released (%d):\n%s", code, out)
+	}
+}
+
+// A --from is the parent's sync only when it names the parent's own server (ssh -G's reading,
+// or the machine the preflight's probe found) and path, as the parent resolves, else, the
+// parent unresolved for want of a server, its environment at the child's instance: the
+// parent's name on another server or instance is another environment.
+func TestSyncFromOtherThanTheParent(t *testing.T) {
+	t.Parallel()
+	parent := &remote.Target{Name: "prod", Host: "devopsy@one", Path: "shop/prod"}
+	child := &remote.Target{Name: "dev", Parent: "prod", ParentTarget: parent}
+	for _, c := range []struct {
+		from  *remote.Target
+		other bool
+	}{
+		{&remote.Target{Name: "prod", Host: "devopsy@one", Path: "shop/prod"}, false},
+		{&remote.Target{Name: "prod", Host: "devopsy@one", Path: "shop/us/prod"}, true},
+		{&remote.Target{Name: "qa", Host: "devopsy@one", Path: "shop/qa"}, true},
+		{&remote.Target{Name: "prod", Host: "devopsy@two", Path: "shop/prod"}, true},
+	} {
+		if got := (&syncJob{child: child, parent: c.from, from: true}).fromOther(); got != c.other {
+			t.Errorf("--from %s:%s: other %v, want %v", c.from.Host, c.from.Path, got, c.other)
+		}
+	}
+	// One machine by two names, as the preflight's probe found the source beside the child.
+	local := &remote.Target{Name: "dev", Parent: "prod", Host: "devopsy@localhost", ParentTarget: &remote.Target{Name: "prod", Host: "devopsy@localhost", Path: "shop/prod"}}
+	if (&syncJob{child: local, parent: &remote.Target{Name: "prod", Host: "devopsy@127.0.0.1", Path: "shop/prod"}, from: true, sameHost: true}).fromOther() {
+		t.Error("the parent by another name of its machine taken for another environment")
+	}
+	// The parent unresolved for want of a server: its environment at the child's instance.
+	loose := &remote.Target{Name: "dev", Parent: "prod", Instance: "eu", ParentErr: errors.New("no server")}
+	for from, other := range map[*remote.Target]bool{
+		{Name: "prod", Instance: "eu", Host: "devopsy@one"}: false,
+		{Name: "prod", Instance: "us", Host: "devopsy@one"}: true,
+		{Name: "qa", Instance: "eu", Host: "devopsy@one"}:   true,
+	} {
+		if got := (&syncJob{child: loose, parent: from, from: true}).fromOther(); got != other {
+			t.Errorf("an unresolved parent, --from %s/%s: other %v, want %v", from.Instance, from.Name, got, other)
+		}
+	}
+}
+
+// A child whose parent has no server in the project's variables syncs by the parent's address,
+// as its own refusal offers: that is the parent's sync (its environment at the child's
+// instance), never refused for what the parent's inherit: dropped; the key goes, as with a
+// parent that resolves.
+func TestSyncFromTheParentByAddressDropsAKey(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	// No server in the project's variables: every environment is named by its address.
+	write(t, filepath.Join(s.dot, ".env"), "", 0o644)
+	config := "project: shop\ndefaults:\n  mode: image\n  release: deploy\nenvironments:\n  prod: {%s}\n  qa: {parent: prod}\n"
+	write(t, filepath.Join(s.dot, "config.yaml"), strings.Replace(config, "%s", "inherit: [SHARED_KEY]", 1), 0o644)
+	if out, code := s.run(nil, "@devopsy@one:prod", "--release"); code != 0 {
+		t.Fatalf("prod (%d):\n%s", code, out)
+	}
+	write(t, filepath.Join(s.root, "shop", "prod", "shared", ".env"), "SHARED_KEY=from-prod\n", 0o644)
+	// The first release, as its refusal without --from offers it.
+	out, code := s.run(nil, "@devopsy@one:qa", "--release")
+	if code == 0 || !strings.Contains(out, "$ devopsy @devopsy@one:qa --release --from @devopsy@one:prod\n") {
+		t.Fatalf("a first release with no parent's server does not offer the parent's address (%d):\n%s", code, out)
+	}
+	if out, code := s.run(nil, "@devopsy@one:qa", "--release", "--from", "@devopsy@one:prod"); code != 0 {
+		t.Fatalf("qa's first release from its parent's address (%d):\n%s", code, out)
+	}
+	inherited := filepath.Join(s.root, "shop", "qa", "shared", remote.InheritFile)
+	if got := readString(inherited); !strings.Contains(got, "SHARED_KEY='from-prod'") {
+		t.Fatalf("qa's inherit.env after its first release: %q", got)
+	}
+	// The parent stops passing the key on, and is released.
+	write(t, filepath.Join(s.dot, "config.yaml"), strings.Replace(config, "%s", "", 1), 0o644)
+	if out, code := s.run(nil, "@devopsy@one:prod", "--release"); code != 0 {
+		t.Fatalf("prod without its inherit: (%d):\n%s", code, out)
+	}
+	// The parent's sync, by its address: the key goes, as with a parent that resolves.
+	out, code = s.run(nil, "@devopsy@one:qa", "--sync", "--from", "@devopsy@one:prod", "--yes")
+	if _, err := os.Stat(inherited); code != 0 || strings.Contains(readString(inherited), "SHARED_KEY") {
+		t.Errorf("the parent's sync by its address (%d), inherit.env %q (%v):\n%s", code, readString(inherited), err, out)
+	}
+}
+
+// A release that syncs from a sibling and would drop what the child inherits refuses before
+// its local before steps (a build, an image pushed) run, and before anything is said of it.
+func TestInheritLossBeforeLocalSteps(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	mark := filepath.Join(s.project, "before-ran")
+	write(t, filepath.Join(s.dot, "commands", "mark"), "#!/bin/sh\n## Run: local\n: >"+mark+"\n", 0o755)
+	write(t, filepath.Join(s.dot, "config.yaml"), "project: shop\ndefaults:\n  mode: image\n  release: deploy\nenvironments:\n  prod: {inherit: [SHARED_KEY]}\n  dev: {parent: prod}\n  qa: {parent: prod, release: {before: [local: mark], run: deploy}}\n", 0o644)
+	s.releaseProd(nil)
+	write(t, filepath.Join(s.root, "shop", "prod", "shared", ".env"), "SHARED_KEY=from-prod\n", 0o644)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	if out, code := s.run(nil, "@qa", "--release"); code != 0 {
+		t.Fatalf("qa (%d):\n%s", code, out)
+	}
+	if err := os.Remove(mark); err != nil {
+		t.Fatal(err)
+	}
+	out, code := s.run(nil, "@qa", "--release-sync", "--from", "@dev", "--yes")
+	_, err := os.Stat(mark)
+	if code == 0 || !strings.Contains(out, "@qa would lose SHARED_KEY") || err == nil {
+		t.Errorf("--release-sync --from a sibling that names nothing (%d), the before step ran: %v:\n%s", code, err == nil, out)
+	}
+}
+
+// A --sync or a --reset refused by the holder's img sync-check (a child's data service below
+// its parent's data's version) ends on one error, the check's, which says nothing changed.
+func TestSyncCheckRefusalSaysOneError(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	write(t, s.log+".shop-prod", "FAKE_DB_VERSION=12\n", 0o644)
+	s.releaseProd(nil)
+	// db ran at 12 on prod's data (img ran, which the fakes' containers do
+	// not make).
+	write(t, filepath.Join(s.root, "shop", "prod", images.HistoryFile), "1\tdb\tran\tshop-prod-db\tsha256:b\t\t12\t\n", 0o644)
+	write(t, s.log+".shop-dev", "FAKE_DB_VERSION=11\n", 0o644)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev's release (%d):\n%s", code, out)
+	}
+	s.logs()
+	for _, flag := range []string{"--sync", "--reset"} {
+		out, code := s.run(nil, "@dev", flag, "--yes")
+		if code == 0 || !strings.Contains(out, "devopsy.data.version=11 is lower than the parent's data's version, 12") {
+			t.Fatalf("%s below the parent's data's version (%d):\n%s", flag, code, out)
+		}
+		if n := strings.Count(out, "devopsy: error: "); n != 1 {
+			t.Errorf("%s refused by img sync-check says %d errors, want 1:\n%s", flag, n, out)
+		}
+	}
+}
+
+// A sync whose parent's check refuses (the parent's server lacks what the push needs) ends on
+// the check's one error, its outcome after it as info.
+func TestSyncParentCheckRefusalSaysOneError(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	old := filepath.Join(filepath.Dir(s.root), "old")
+	write(t, filepath.Join(old, "devopsy"), "#!/bin/sh\nif [ \"$1\" = --release-settings ]; then "+binary+" --release-settings | sed 's/ "+remote.ContainerLabelsFeature+" / /'; exit; fi\nexec "+binary+" \"$@\"\n", 0o755)
+	var env []string
+	for _, kv := range s.env {
+		if v, ok := strings.CutPrefix(kv, "PATH="); ok {
+			kv = "PATH=" + old + ":" + v
+		}
+		env = append(env, kv)
+	}
+	cmd := exec.Command(binary, "@dev", "--sync", "--yes")
+	cmd.Dir = s.project
+	cmd.Env = env
+	cmd.Stdin = strings.NewReader("")
+	outb, _ := cmd.CombinedOutput()
+	out, code := string(outb), cmd.ProcessState.ExitCode()
+	if code == 0 || !strings.Contains(out, "lacks what this needs ("+remote.ContainerLabelsFeature+")") || strings.Count(out, "devopsy: error: ") != 1 || !strings.Contains(out, "devopsy: could not check @devopsy@one:prod (") {
+		t.Errorf("a sync whose parent's check refuses (%d):\n%s", code, out)
 	}
 }

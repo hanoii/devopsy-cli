@@ -163,7 +163,7 @@ func TestImportMarkOnTarget(t *testing.T) {
 	}
 
 	// Nothing runs on it, said with the import's ways out.
-	fixes := []string{"devopsy @devopsy@one:prod --import db < <file>", "devopsy @devopsy@one:prod --import db --resolved"}
+	fixes := []string{"import it again, a complete file on its stdin:\n", "devopsy @prod --import db\n", "devopsy @prod --import db --resolved"}
 	if out, code := s.run(nil, "@prod", "--status"); code != statusWarned || !strings.Contains(out, "the import of db did not complete") || strings.Contains(out, "--sync") {
 		t.Errorf("--status (%d):\n%s", code, out)
 	} else {
@@ -174,7 +174,7 @@ func TestImportMarkOnTarget(t *testing.T) {
 		}
 	}
 	releases, _ := os.ReadDir(filepath.Join(s.base, "releases"))
-	if out, code := s.run(nil, "@prod", "--release"); code == 0 || !strings.Contains(out, "the import of db into @devopsy@one:prod did not complete") || strings.Contains(out, "--sync") || !strings.Contains(out, fixes[1]) {
+	if out, code := s.run(nil, "@prod", "--release"); code == 0 || !strings.Contains(out, "the import of db into @prod did not complete") || strings.Contains(out, "--sync") || !strings.Contains(out, fixes[1]) {
 		t.Errorf("a release (%d):\n%s", code, out)
 	}
 	if after, _ := os.ReadDir(filepath.Join(s.base, "releases")); len(after) != len(releases) {
@@ -224,7 +224,7 @@ func TestImportBeforeFirstWrite(t *testing.T) {
 	if _, out, code := s.runIO(s.env, []byte("not a tar"), "@prod", "--import", "db", "--yes"); code == 0 || !strings.Contains(out, "stdin is not a complete tar") {
 		t.Errorf("a bad tar (%d):\n%s", code, out)
 	}
-	if _, out, code := s.runIO(append(s.env, "FAIL_STOP=shop-prod"), tarOf(t, map[string]string{"db/x": "x"}), "@prod", "--import", "db", "--yes"); code == 0 || !strings.Contains(out, "devopsy: stopping db (own), app (depends on db)") || !strings.Contains(out, "devopsy: starting db app") {
+	if _, out, code := s.runIO(append(s.env, "FAIL_STOP=shop-prod"), tarOf(t, map[string]string{"db/x": "x"}), "@prod", "--import", "db", "--yes"); code == 0 || !strings.Contains(out, "devopsy: stopping db (own), app (depends on db)") || !strings.Contains(out, "devopsy: starting db, app") {
 		t.Errorf("a stop that fails (%d):\n%s", code, out)
 	}
 	if s.mark() != nil || fileExists(filepath.Join(s.base, syncState)) || len(s.stopped()) > 0 {
@@ -267,7 +267,7 @@ func TestImportBeforeFirstWrite(t *testing.T) {
 
 // An import on a target asks the server's door's judge for what it would start again, before
 // its stdin is read (here a tar it would refuse): a refusal there imports nothing and stops
-// nothing.
+// nothing, and ends on one error, the judge's, its outcome after it as info.
 func TestImportJudgedBeforeStdin(t *testing.T) {
 	t.Parallel()
 	if syscall.Access(dockerSocket, 2) == nil {
@@ -295,7 +295,7 @@ func TestImportJudgedBeforeStdin(t *testing.T) {
 	}
 	server.Stdin = strings.NewReader("not a tar")
 	out, err := server.CombinedOutput()
-	if err == nil || !strings.Contains(string(out), "devopsy: error: refused by the judge\ndevopsy: error: nothing imported\n") || strings.Contains(string(out), "not a complete tar") || len(s.stopped()) > 0 {
+	if err == nil || !strings.Contains(string(out), "devopsy: error: refused by the judge\ndevopsy: nothing imported\n") || strings.Count(string(out), "devopsy: error: ") != 1 || strings.Contains(string(out), "not a complete tar") || len(s.stopped()) > 0 {
 		t.Errorf("refused by the judge (%v), stopped %v:\n%s", err, s.stopped(), out)
 	}
 }
@@ -428,7 +428,7 @@ func TestImportSessionLostWhileRunning(t *testing.T) {
 	wait := filepath.Join(s.tmp, "hook")
 	cmd, errs := s.start([]string{"FAKE_HOOK_WAIT=" + wait, "FAKE_SSH_LOST_RUNNING=" + wait}, []byte("rows\n"), "@prod", "--import", "db", "--yes")
 	_ = s.wait(cmd, errs, "a session lost during the load")
-	if code := cmd.ProcessState.ExitCode(); code == 0 || !strings.Contains(errs.String(), "the import was under way there") || !strings.Contains(errs.String(), "see how it ends:\ndevopsy: | $ devopsy @devopsy@one:prod --status") {
+	if code := cmd.ProcessState.ExitCode(); code == 0 || !strings.Contains(errs.String(), "the import was under way there") || !strings.Contains(errs.String(), "see how it ends:\ndevopsy: | $ devopsy @prod --status") {
 		t.Errorf("a session lost during the load (%d):\n%s", code, errs)
 	}
 	write(t, wait+".go", "", 0o644)
@@ -457,7 +457,7 @@ func TestImportEntries(t *testing.T) {
 		{name: "a volume", member: "dbdata/x", volume: "dbdata"},
 		{name: "a volume as a file", member: "dbdata", refused: "the tar carries dbdata as a file, and it is the volume dbdata here: nothing imported"},
 		{name: "excluded", member: "private/x", refused: "the tar carries private, which app's " + cli.DataExcludeLabel + " leaves out here: nothing imported"},
-		{name: "foreign", member: "other/x", refused: "the tar carries other, which app neither bind-mounts from mnt (storage) nor mounts as a volume (dbdata): nothing imported"},
+		{name: "foreign", member: "other/x", refused: "the tar carries other, which is not app's data (mnt/storage, the volume dbdata): nothing imported"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -544,7 +544,7 @@ func TestImportSession(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	write(t, stop+".go", "", 0o644)
 	_ = s.wait(cmd, errs, "a Ctrl-C before the first write")
-	if code := cmd.ProcessState.ExitCode(); code != 130 || !strings.Contains(errs.String(), "interrupted: nothing imported into @devopsy@one:prod") || fileExists(s.imported) || s.mark() != nil || slices.Contains(s.stopped(), "app") {
+	if code := cmd.ProcessState.ExitCode(); code != 130 || !strings.Contains(errs.String(), "interrupted: nothing imported into @prod") || fileExists(s.imported) || s.mark() != nil || slices.Contains(s.stopped(), "app") {
 		t.Errorf("a Ctrl-C before the first write (%d), stopped %v:\n%s", code, s.stopped(), errs)
 	}
 	os.Remove(stop)
@@ -557,7 +557,7 @@ func TestImportSession(t *testing.T) {
 	_ = cmd.Process.Signal(syscall.SIGINT)
 	time.Sleep(300 * time.Millisecond)
 	write(t, wait+".go", "", 0o644)
-	if err := s.wait(cmd, errs, "a Ctrl-C during the load"); err != nil || !strings.Contains(errs.String(), "interrupted: the import of db goes on on @devopsy@one:prod") || !strings.Contains(errs.String(), "Ctrl-C again ends the session, not the import of db") || readString(s.imported) != "import db into shop-prod\nrows\n" || s.mark() != nil {
+	if err := s.wait(cmd, errs, "a Ctrl-C during the load"); err != nil || !strings.Contains(errs.String(), "interrupted: the import of db on @prod goes on by itself") || !strings.Contains(errs.String(), "Ctrl-C again ends the session, not the import of db") || readString(s.imported) != "import db into shop-prod\nrows\n" || s.mark() != nil {
 		t.Errorf("a Ctrl-C during the load (%v), mark %+v:\n%s", err, s.mark(), errs)
 	}
 	if strings.Contains(errs.String(), remote.ImportMarker) {
@@ -571,14 +571,14 @@ func TestImportSession(t *testing.T) {
 	cmd, errs = s.start([]string{"FAKE_HOOK_WAIT=" + wait}, []byte("rows\n"), "@prod", "--import", "db", "--yes")
 	waitFile(t, wait, "the import's hook", startWait, errs.String)
 	_ = cmd.Process.Signal(syscall.SIGINT)
-	for deadline := time.Now().Add(startWait); !strings.Contains(errs.String(), "goes on on"); time.Sleep(50 * time.Millisecond) {
+	for deadline := time.Now().Add(startWait); !strings.Contains(errs.String(), "goes on by itself"); time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("the first Ctrl-C said nothing:\n%s", errs)
 		}
 	}
 	_ = cmd.Process.Signal(syscall.SIGINT)
 	_ = s.wait(cmd, errs, "a second Ctrl-C during the load")
-	if !strings.Contains(errs.String(), "the session is ended: the import of db goes on on @devopsy@one:prod") {
+	if !strings.Contains(errs.String(), "the session is ended: the import of db on @prod goes on by itself") {
 		t.Errorf("a second Ctrl-C during the load:\n%s", errs)
 	}
 	write(t, wait+".go", "", 0o644)
@@ -788,7 +788,7 @@ func TestImportResolved(t *testing.T) {
 		t.Fatalf("a complete import (%d):\n%s", code, out)
 	}
 	kept("a complete custom import")
-	if _, out, code := s.runIO(nil, nil, "@prod", "--import", "db", "--resolved", "--yes"); code == 0 || !strings.Contains(out, "no import of db to resolve on @devopsy@one:prod") {
+	if _, out, code := s.runIO(nil, nil, "@prod", "--import", "db", "--resolved", "--yes"); code == 0 || !strings.Contains(out, "no import of db to resolve on @prod") {
 		t.Errorf("without a mark (%d):\n%s", code, out)
 	}
 	if _, out, code := s.runIO(nil, nil, "--import", "db", "--resolved"); code != cli.UsageCode || !strings.Contains(out, "--resolved works on a target only") {
@@ -887,7 +887,7 @@ func TestImportCutWhileWaitingForLock(t *testing.T) {
 		}
 	}
 	_ = cmd.Process.Signal(syscall.SIGINT)
-	for start := time.Now(); !strings.Contains(errs.String(), "interrupted: nothing imported into @devopsy@one:prod"); time.Sleep(50 * time.Millisecond) {
+	for start := time.Now(); !strings.Contains(errs.String(), "interrupted: nothing imported into @prod"); time.Sleep(50 * time.Millisecond) {
 		if time.Since(start) > 10*time.Second {
 			t.Fatalf("the interrupt was not taken:\n%s", errs)
 		}
@@ -955,7 +955,7 @@ func TestSyncOverImportMark(t *testing.T) {
 		t.Fatalf("a failing import into dev (%d):\n%s", code, out)
 	}
 	// On a child, a sync is a way out too.
-	if out, _ := s.run(nil, "@dev", "--status"); !strings.Contains(out, "devopsy @devopsy@one:dev --sync") {
+	if out, _ := s.run(nil, "@dev", "--status"); !strings.Contains(out, "devopsy @dev --sync") {
 		t.Errorf("--status of an import-marked child:\n%s", out)
 	}
 	s.logs()
@@ -1043,7 +1043,7 @@ func TestSyncRefusedOverImportMark(t *testing.T) {
 	// The case --reset is the way out of (a half-written entry the
 	// parent lacks): the refusal on the marked child says so, as every
 	// refusal on a marked child does (remote.ResetFix).
-	if !strings.Contains(out, "$ devopsy @devopsy@one:dev --reset") {
+	if !strings.Contains(out, "$ devopsy @dev --reset") {
 		t.Errorf("the refusal of a sync copying part of app does not offer --reset:\n%s", out)
 	}
 	write(t, filepath.Join(prodMnt, "cache", "c"), "prod\n", 0o644)
@@ -1259,7 +1259,7 @@ func TestSyncReset(t *testing.T) {
 	if out, code := s.run(nil, "@prod", "--reset", "--yes"); code == 0 || !strings.Contains(out, "is not a child") {
 		t.Errorf("a reset of an environment without a parent (%d):\n%s", code, out)
 	}
-	if out, code := s.run(nil, "@dev", "--reset"); code == 0 || !strings.Contains(out, "nothing reset") || !strings.Contains(out, "throws away all of @devopsy@one:dev's data") || !strings.Contains(out, "data no copy carries included") || !kept() {
+	if out, code := s.run(nil, "@dev", "--reset"); code == 0 || !strings.Contains(out, "nothing reset") || !strings.Contains(out, "throws away all of @dev's data") || !strings.Contains(out, "data no copy carries included") || !kept() {
 		t.Errorf("a reset without --yes away from a terminal (%d):\n%s", code, out)
 	}
 	// The child's db a stream the parent copies raw: refused by the push
@@ -1287,7 +1287,7 @@ func TestSyncReset(t *testing.T) {
 	s.logs()
 	out, code = s.run(nil, "@dev", "--reset", "--yes")
 	docker, _ = s.logs()
-	if code != 0 || readMark(dev) != nil || fileExists(filepath.Join(dev, syncState)) || !strings.Contains(docker, "shop-dev compose -p shop-dev down --volumes --remove-orphans\n") || !strings.Contains(docker, " up -d --wait app db\n") || !strings.Contains(out, "deploy in shop-dev") || !strings.Contains(out, "devopsy: resetting @devopsy@one:dev: every container and volume goes and mnt is emptied; its shared/.env stays\n") {
+	if code != 0 || readMark(dev) != nil || fileExists(filepath.Join(dev, syncState)) || !strings.Contains(docker, "shop-dev compose -p shop-dev down --volumes --remove-orphans\n") || !strings.Contains(docker, " up -d --wait app db\n") || !strings.Contains(out, "deploy in shop-dev") || !strings.Contains(out, "devopsy: resetting @dev: every container and volume goes and mnt is emptied; its shared/.env stays\n") {
 		t.Errorf("a reset (%d), mark %+v:\n%s\n%s", code, readMark(dev), out, docker)
 	}
 	if kept() || fileExists(filepath.Join(s.mnt("dev"), "storage", "old.txt")) || readString(filepath.Join(s.mnt("dev"), "storage", "file.txt")) != "from prod\n" || readString(filepath.Join(s.mnt("dev"), "db", "ibdata")) != "rows\n" {
@@ -1409,7 +1409,7 @@ func TestImportExportImages(t *testing.T) {
 	s.logs()
 	_, errs, code = s.runIO(env, out, "@prod", "--import", "app", "--yes")
 	docker, _ := s.logs()
-	if code == 0 || !strings.Contains(errs, "app: devopsy.data.version=11.4 is lower than the export's data's version, 11.8") || !strings.Contains(errs, "--import app --accept-image app < <export>") || strings.Contains(docker, " stop ") || readString(filepath.Join(s.mnt("prod"), "storage", "file.txt")) != "prod's own\n" || readMark(base) != nil {
+	if code == 0 || !strings.Contains(errs, "app: devopsy.data.version=11.4 is lower than the export's data's version, 11.8") || !strings.Contains(errs, "accept it, its data's history starting over from it, the same export on its stdin:") || !strings.Contains(errs, "--import app --accept-image app\n") || strings.Contains(docker, " stop ") || readString(filepath.Join(s.mnt("prod"), "storage", "file.txt")) != "prod's own\n" || readMark(base) != nil {
 		t.Fatalf("a lower version (%d):\n%s\n%s", code, errs, docker)
 	}
 	if _, errs, code := s.runIO(env, out, "@prod", "--import", "app", "--accept-image", "app", "--yes"); code != 0 || !strings.Contains(errs, "accepted (--accept-image)") || readString(filepath.Join(s.mnt("prod"), "storage", "file.txt")) != "from prod\n" {
@@ -1701,4 +1701,56 @@ func heldIn(c, ref string) bool {
 		}
 	}
 	return strings.Contains(c, images.HeldLabel)
+}
+
+// A reset cut during its wipe (its containers gone, mnt partly emptied, no owners given back)
+// is completed by a reset alone: a sync, a release or a reload refuses before anything stops,
+// --status says so, each naming the reset, and the reset that completes clears it. A sync
+// there started the database on an entry left root's, which never came up.
+func TestResetCutDuringItsWipe(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("release (%d):\n%s", code, out)
+	}
+	dev := filepath.Join(s.root, "shop", "dev")
+	// What a reset cut in its wipe leaves: its mark and its wipe's.
+	write(t, filepath.Join(dev, remote.SyncIncompleteFile), remote.IncompleteLine("2026-11-29 20:00:00", "devopsy@one:prod", remote.IncompleteCopy, "the copy was cut"), 0o644)
+	write(t, filepath.Join(dev, remote.SyncWipingFile), "", 0o644)
+	const says = "@dev was being reset when it was cut: its containers may be gone and its data partly emptied, and only a reset completes it"
+	s.logs()
+	for _, args := range [][]string{{"--sync", "--yes"}, {"--release"}, {"--reload"}} {
+		out, code := s.run(nil, append([]string{"@dev"}, args...)...)
+		docker, _ := s.logs()
+		if code == 0 || !strings.Contains(out, "devopsy: error: "+says) || !strings.Contains(out, "$ devopsy @dev --reset\n") || strings.Contains(out, "sync it again") || strings.Contains(docker, " stop ") {
+			t.Errorf("%v on a reset cut in its wipe (%d):\n%s\ndocker:\n%s", args, code, out, docker)
+		}
+	}
+	if out, code := s.run(nil, "@dev", "--status"); code != statusWarned || !strings.Contains(out, "warning: a reset was cut while it wiped it: its containers may be gone and its data partly emptied, and only a reset completes it\n") || !strings.Contains(out, "$ devopsy @dev --reset\n") || strings.Contains(out, "--sync\n") {
+		t.Errorf("--status of a reset cut in its wipe (%d):\n%s", code, out)
+	}
+	if out, code := s.run(nil, "@dev", "--reset", "--yes"); code != 0 || fileExists(filepath.Join(dev, remote.SyncWipingFile)) || fileExists(filepath.Join(dev, remote.SyncIncompleteFile)) {
+		t.Errorf("the reset that completes it (%d):\n%s", code, out)
+	}
+}
+
+// A release of a child while its --reset is in its wipe (the wipe's file there, the release
+// lock held by the reset) is not told the reset was cut: the file says so only once nothing
+// holds the lock (WipingCut), as the mark beside it does.
+func TestReleaseDuringARunningResetIsNotCalledCut(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("release (%d):\n%s", code, out)
+	}
+	// A reset in its wipe: its file, and the release lock held (its probes fail).
+	write(t, filepath.Join(s.root, "shop", "dev", remote.SyncWipingFile), "", 0o644)
+	bin := filepath.Join(t.TempDir(), "bin")
+	write(t, filepath.Join(bin, "flock"), "#!/bin/sh\ncase \"$*\" in \"-n -s \"*\"/.lock true\") exit 1 ;; esac\nexec "+filepath.Join(filepath.Dir(s.root), "bin", "flock")+" \"$@\"\n", 0o755)
+	out, _ := s.run([]string{"PATH=" + bin + ":" + filepath.Join(filepath.Dir(s.root), "bin") + ":/usr/bin:/bin"}, "@dev", "--release-no-sync")
+	if strings.Contains(out, "when it was cut") || strings.Contains(out, "--reset") {
+		t.Errorf("a release while a reset wipes, its lock held, is told the reset was cut:\n%s", out)
+	}
 }

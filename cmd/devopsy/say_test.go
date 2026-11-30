@@ -116,7 +116,7 @@ func TestLongStretchesSayTheirTime(t *testing.T) {
 	if out, code = s.run(nil, "@prod", "--rollback", "--yes"); code != 0 {
 		t.Fatalf("--rollback (%d):\n%s", code, out)
 	}
-	took(t, "a rollback", out, "'devopsy deploy' done", "rolled back devopsy@one:prod")
+	took(t, "a rollback", out, "'devopsy deploy' done", "rolled back @prod")
 
 	before := strings.TrimPrefix(s.current("prod"), "releases/")
 	out, code = s.run([]string{"FAKE_FAIL_ONCE=" + filepath.Join(s.root, "failed-once")}, "@prod", "--release")

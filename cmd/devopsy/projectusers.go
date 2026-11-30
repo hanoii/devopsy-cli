@@ -21,6 +21,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/layout"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
+	"github.com/hanoii/devopsy-cli/internal/uids"
 	"github.com/hanoii/devopsy-cli/internal/vocab"
 )
 
@@ -81,7 +82,7 @@ func runDestroyProjectUser(t *remote.Target, typed []string, yes bool) int {
 			return code
 		}
 		if err := typeToGoOn("this removes "+door.UserOf(project)+" with all it holds, as listed: its keys, its environments' containers, volumes and data, its images, its tree, its home and its Unix user, and runs no destroy: step of "+project+"'s", nil,
-			projectWord(project), "nothing removed", false); err != nil {
+			projectWord(project), "nothing removed", false, yesFix(commandWith(nil), false)); err != nil {
 			return failErr(err)
 		}
 	}
@@ -251,26 +252,44 @@ func destroysPending() map[string]string {
 	return out
 }
 
-// projectNameClash is why project may not be added beside the others: compose names are
-// flat, so project a's environment b-c and project a-b's environment c are one name, and
-// whichever came first would hold the other's networks, volumes and containers.
-func projectNameClash(project string, others []string) string {
+// projectNameClash is the refusal of project beside the others (root the release root), with
+// its rule's fix, nil when it may be added: a name of devopsy's own, or compose names shared
+// (they are flat, so project a's environment b-c and project a-b's environment c are one
+// name, and whichever came first would hold the other's networks, volumes and containers).
+func projectNameClash(project string, others []string, root string, live func(string) bool) *report.Failure {
+	rename := report.Fix("give the project another name (project: in its .devopsy/config.yaml)")
 	// devopsy's own names are under it: the util image's old names (devopsy-util),
 	// the project users, their group, the builders.
 	if project == "devopsy" || door.Extends(project, "devopsy") {
-		return project + " is under devopsy's own names"
+		return &report.Failure{Msg: project + " is under devopsy's own names: no project user made", Remedies: []report.Remedy{rename}}
 	}
 	// useradd gives a user a group of its own name, which would be one of devopsy's: the
 	// project users' (sshd's Match, the firewall) or the door's (what the door runs under).
 	if u := door.UserOf(project); u == remote.DoorGroup || u == remote.DoorRunGroup {
-		return "its user, " + u + ", would bear the name of a group of devopsy's"
+		return &report.Failure{Msg: project + " is one of devopsy's own names: its user, " + u + ", would be one of devopsy's groups: no project user made", Remedies: []report.Remedy{rename}}
 	}
 	for _, o := range others {
-		if why := namesClash(project, o); why != "" {
-			return why
+		if namesClash(project, o) == "" {
+			continue
 		}
+		// The longer name is the shorter's followed by a dash and more: its environment prod is
+		// one of the shorter's.
+		long, short := project, o
+		fix := report.Fix("give the project a name that does not start with " + o + "- (project: in its .devopsy/config.yaml)")
+		if door.Extends(o, project) {
+			long, short = o, project
+			fix = report.Fix("give the project a name that no other project's starts with followed by a dash (project: in its .devopsy/config.yaml)")
+		}
+		env := strings.TrimPrefix(long, short+"-") + "-prod"
+		f := &report.Failure{Msg: project + " would share compose names with " + o + ": " + long + "-prod would also be " + short + "'s environment " + env + ": no project user made",
+			Remedies: []report.Remedy{fix}}
+		// A project nothing runs of may be one gone, its directory left.
+		if !live(o) {
+			f.Remedies = append(f.Remedies, report.Fix("if "+o+" is gone from this server, its directory in "+root+" still holds its name: its last environment's --destroy --purge removes it"))
+		}
+		return f
 	}
-	return ""
+	return nil
 }
 
 // namesClash is why projects a and b share compose names, "" when they do not: one's name is
@@ -319,6 +338,18 @@ func serverProjects(door []string, root string) ([]string, error) {
 		}
 	}
 	return ps, nil
+}
+
+// projectLive says whether a project of the server's is live: a project user's, or one with
+// an environment under root that has a current release.
+func projectLive(root string, door []string) func(string) bool {
+	return func(p string) bool {
+		if slices.Contains(door, p) {
+			return true
+		}
+		live, _ := envsUnder(root, p, func(dir string) bool { return fileExists(filepath.Join(dir, "current")) })
+		return len(live) > 0
+	}
 }
 
 // doorProjects are the door's users' projects, none without a door.
@@ -409,9 +440,8 @@ func addProjectUser(d *remote.Door, project, who, entry, ref string) int {
 		report.Fail(fmt.Errorf("%w: no project user made", err))
 		return 1
 	}
-	if why := projectNameClash(project, projects); why != "" {
-		report.Fail(errors.New("a project "+project+" here would share compose names: "+why),
-			report.Fix("a project gone from the release root ("+r.Root+") holds its name while its directory stays, its .env kept by --destroy: removed with its last environment's --destroy --purge"))
+	if f := projectNameClash(project, projects, r.Root, projectLive(r.Root, doorProjects(d))); f != nil {
+		report.Fail(f)
 		return 1
 	}
 	// What runs under the project's names stays out of the door's reach (foreignUnder), so a
@@ -498,6 +528,18 @@ func addProjectUser(d *remote.Door, project, who, entry, ref string) int {
 		return failErr(err)
 	}
 	sayAdded(report.Default(), who, project, entry, ref, had, remote.KeysLeft(remote.DoorKeysFile(who)))
+	if _, ok := d.Users[who]; !ok {
+		// A first add: what the deploy user's releases of the project left is its now.
+		if claims, err := projectClaims(claimsStore(r.Root), project); err == nil {
+			// With the release root elsewhere than the deploy user's home, the project's
+			// directory there is the user's tree now.
+			dirs := filepath.Join(r.Root, project)
+			if tree != "" {
+				dirs = ""
+			}
+			sayTakenOver(report.Default(), who, project, dirs, claims)
+		}
+	}
 	updated, reboot := hostScriptSaid(out.String())
 	sayUpdated(report.Default(), updated)
 	if reboot {
@@ -506,6 +548,25 @@ func addProjectUser(d *remote.Door, project, who, entry, ref string) int {
 	}
 	warnProcesses(report.Default(), setupHost{root: os.Getenv(remote.HostRootEnv)}, ref, groupOf)
 	return 0
+}
+
+// sayTakenOver says the uid claims of project a first add of its user who takes over, which
+// the deploy user's releases of it left, nothing for none: they are by the project's name, so
+// the user's removal lists them as its own; dirs is where the deploy user's directories of the
+// project stay, "" when they are the user's tree now.
+func sayTakenOver(log *report.Logger, who, project, dirs string, claims []uids.Claim) {
+	if len(claims) == 0 {
+		return
+	}
+	var names []string
+	for _, c := range claims {
+		names = append(names, fmt.Sprintf("%s (%d)", c.Owner, c.UID))
+	}
+	var details []string
+	if dirs != "" {
+		details = []string{"their directories stay the deploy user's, in " + dirs + ", until --destroy of each environment, from its checkout, removes them"}
+	}
+	log.Say(report.InfoLevel, who+" takes over the uid claims the deploy user's releases of "+project+" left here: "+strings.Join(names, ", "), details)
 }
 
 // projectIDsGiven is the deploy user's record of the highest id --project-users add gave a
@@ -619,7 +680,7 @@ func sayAdded(l *report.Logger, who, project, entry, ref string, had, keys bool)
 	}
 	var remedies []report.Remedy
 	if !keys {
-		way := "add its keys with --ssh-keys --for " + project + " add and each public key's file"
+		way := "it has no key yet: add each public key's file with --ssh-keys --for " + project + " add"
 		pair, ci := "or make a pair for it, its public half added", "or a restricted one, for CI"
 		generate := "--ssh-keys-generate --for " + project
 		restricted := "--ssh-keys-generate " + who + "-ci --for " + project + " --restricted"
@@ -628,7 +689,7 @@ func sayAdded(l *report.Logger, who, project, entry, ref string, had, keys bool)
 				report.Hint(pair+", with "+generate+" "+vocab.Operator.From+", by this server's address"),
 				report.Hint(ci+", with "+restricted+", the same way"))
 		} else {
-			remedies = append(remedies, report.Hint(way+", on @"+ref),
+			remedies = append(remedies, report.Hint(way+", by this server's address"),
 				report.Hint(pair+":", "devopsy @"+ref+" "+generate),
 				report.Hint(ci+":", "devopsy @"+ref+" "+restricted))
 		}

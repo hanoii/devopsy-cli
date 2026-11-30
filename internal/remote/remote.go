@@ -540,11 +540,13 @@ func releaseLock(shared, create bool) string {
 	// /dev/fd names the open file on Linux, not on macOS (where -ef is
 	// always false): checked on the file just opened, compared after the
 	// wait only where it can, so the loop never spins. Then staleHolders.
+	// The environment named by the session's address, which the operator knows it by, else
+	// by its directory (env_on).
 	return `while :; do
   ` + mk + `
   exec 9>"$base/.lock"
   if [ /dev/fd/9 -ef "$base/.lock" ]; then rl_check=1; else rl_check=; fi
-  ` + lockWait(9, shared, "the release running on $base") + `
+  ` + lockWait(9, shared, "the release running on ${env_on:-$base}") + `
   if [ -z "$rl_check" ] || [ /dev/fd/9 -ef "$base/.lock" ]; then break; fi
 done
 ` + staleHolders
@@ -609,7 +611,7 @@ func basePrelude(t *Target) string {
 	if t.Path != "" {
 		envExport = `# The images' rules count a snapshot's bookmarks as the environment's own.
 export ` + images.SnapshotsEnv + `="$snaps" ` + images.BaseEnv + `="$base"
-`
+` + envOn
 	}
 	// The detached update check would inherit the scripts' locks (fds 8
 	// and 9) and hold them while it asks GitHub. The checks of the
@@ -628,6 +630,11 @@ snaps="$base/snapshots"
 [ -z "$snap_root" ] || snaps="$snap_root"/` + Quote(t.Path) + `
 ` + envExport
 }
+
+// envOn sets $env_on, the environment as what a script says names it: the session's address
+// (as typed, which the operator knows it by), else its directory.
+const envOn = `env_on=$base; [ -z "${` + AddressEnv + `:-}" ] || env_on="@$` + AddressEnv + `"
+`
 
 // serverPrelude is basePrelude for a script of the server's (--gc, --server-info,
 // --project-users, --server-setup), which acts on no environment: t's path left out, even
@@ -717,14 +724,18 @@ func upgradeRef(t *Target) string {
 
 // HintAddress is the address a hint to release, roll back, sync or
 // restore names, in a script or on the operator's machine: the alias as
-// typed when it has source: (it releases only from its checkout; one
-// without cannot release at all), else the resolved one (an instance, a
-// server from variables), so the hint works when copied.
+// typed when it has source: (it releases only from its checkout), the
+// resolved one for an alias without (it cannot release at all), else the
+// address as typed (TypedAddress), which works in the checkout it was
+// typed in.
 func HintAddress(t *Target) string {
-	if t.Alias != "" && t.Source != "" {
+	switch {
+	case t.Alias != "" && t.Source != "":
 		return t.Alias
+	case t.Alias != "":
+		return cmp.Or(t.Address, t.Name, t.Host)
 	}
-	return cmp.Or(t.Address, t.Name, t.Host)
+	return cmp.Or(t.Typed, t.Address, t.Name, t.Host)
 }
 
 // prelude adds, for release scripts, the checks, the release lock and
@@ -790,7 +801,7 @@ func UploadScript(t *Target, syncs bool) string {
 	guard := ""
 	if !syncs {
 		guard = `if [ -e "$base/` + SyncStartedFile + `" ] || [ -e "$base/` + SyncTakenFile + `" ]; then
-  devopsy --say error "@` + t.Address + `'s data is from a sync that did not complete, and nothing runs on it until one does: nothing released" ` + syncFixes(t) + `
+  devopsy --say error "@` + TypedAddress(t) + `'s data is from a sync that did not complete, and nothing runs on it until one does: nothing released" ` + syncFixes(t) + `
   exit 1
 fi
 ` + markRefusal(t, "nothing released", syncFixes(t, releaseSyncFix(t)), "exit 1")
@@ -909,7 +920,7 @@ func failureReport(projectName string) string {
     done <<FR_EOF
 $fr_ps
 FR_EOF
-    [ $# = 0 ] || devopsy --say info "the containers as the failed $failed left them:" "$@" || true
+    [ $# = 0 ] || devopsy --say info "the containers when $failed failed:" "$@" || true
     for fr_c in $fr_badc; do
       fr_h=$(docker inspect -f ` + health + ` "$fr_c" 2>/dev/null) || fr_h=
       [ -z "$fr_h" ] || devopsy --say info "the last health checks of $fr_c:" "$fr_h" || true
@@ -981,7 +992,9 @@ const followOutput = `if tail --version >/dev/null 2>&1; then
       kill -9 $fo_sl; fo_drain ) </dev/null >/dev/null 2>&1 3<&- 5>&- 6>&- 8>&- 9>&- &
     fo_hp=$!
     echo "` + SwitchMarker + ` $fo_tag" >&2 || true
-    trap 'fo_s=$?; kill -9 $fo_hp 2>/dev/null || true; kill -9 $fo_sl 2>/dev/null || true; wait $fo_sl 2>/dev/null || true; fo_drain; wait $fo_tp 2>/dev/null || true; [ "$fo_s" != 255 ] || fo_s=254; exit $fo_s' EXIT
+    # fo_end: the part's end, once the tail relayed the rest: in the server's log alone.
+    fo_end() { devopsy --say info "the server's part ended at $(date -u '+%Y-%m-%d %H:%M:%S') UTC, exit $1" || true; }
+    trap 'fo_s=$?; kill -9 $fo_hp 2>/dev/null || true; kill -9 $fo_sl 2>/dev/null || true; wait $fo_sl 2>/dev/null || true; fo_drain; wait $fo_tp 2>/dev/null || true; fo_end $fo_s; [ "$fo_s" != 255 ] || fo_s=254; exit $fo_s' EXIT
   fi
   exec >>"$out" 2>&1
 fi
@@ -1096,9 +1109,9 @@ fi
 func releaseSnapshotSetup(t *Target, projectName string, restore bool) string {
 	// A restore holds the sync and snapshot locks already, to its end.
 	locks := `  exec 5>"$base/` + SyncLockFile + `"
-` + lockWaitOr(5, false, "a sync or an export from $base", "not_live "+strconv.Itoa(LockGaveUpExit)) + `
+` + lockWaitOr(5, false, "a sync or an export from ${env_on:-$base}", "not_live "+strconv.Itoa(LockGaveUpExit)+" "+NotLiveSaid) + `
   exec 6>"$base/` + SnapshotLockFile + `"
-` + lockWaitOr(6, false, "a snapshot of $base", "not_live "+strconv.Itoa(LockGaveUpExit)) + `
+` + lockWaitOr(6, false, "a snapshot of ${env_on:-$base}", "not_live "+strconv.Itoa(LockGaveUpExit)+" "+NotLiveSaid) + `
   rm -f "$base/` + SnapshotHoldingFile + `"
 `
 	unlock := "    exec 6>&- 5>&-\n"
@@ -1115,7 +1128,7 @@ if [ -n "$prev" ]; then
   [ "$rs_k" -le "$max_keep" ] || rs_k=$max_keep
   if [ "$rs_k" -le 1 ]; then
     devopsy --say error "this server keeps 1 release (releases: keep), and a release snapshot goes with the release it belongs to: keep 2 or more, or turn release snapshots off"
-    not_live 1
+    not_live 1 ` + NotLiveSaid + `
   fi
 ` + locks + `  (umask 077; mkdir -p "$snaps")
   rs=0
@@ -1123,13 +1136,13 @@ if [ -n "$prev" ]; then
   case $rs in
     0) rs_id=$(devopsy ` + ReleaseIDFlag + ` "$snaps") ;;
     ` + strconv.Itoa(SnapshotSkippedExit) + `) ;;
-    *) not_live 1 ;;
+    *) not_live 1 ` + NotLiveSaid + ` ;;
   esac
   if [ -n "$rs_id" ]; then
     # A take from here to its detached tar's end, which keeps fd 6: the
     # holding file says so to --snapshots and --status.
     : >"$base/` + SnapshotHoldingFile + `"
-    (umask 077; : >>"$rel/` + ServerLogFile + `") || not_live 1
+    (umask 077; : >>"$rel/` + ServerLogFile + `") || not_live 1 "the server log's creation"
     not_live_hook() {
       if grep -q -e '^snapshot ' -e '^stop ' "$base/` + SyncStateFile + `" 2>/dev/null; then
         (cd "$base/current" && ` + devopsyCall(projectName, []string{"--sync-services", "settle"}, false) + `) || true
@@ -1336,7 +1349,7 @@ image_lock() {
     # A project user's docker is the door: its refusal, in devopsy's own lines, as it said it.
     case $il_said in
       "` + report.Prefix + `"*) il_busy="the door refused" ; printf '%s\n' "$il_said" >&2 ;;
-      *) [ "${3:-}" = now ] || devopsy --say warning "$il_busy" ;;
+      *) [ "${3:-}" = now ] || devopsy --say error "$il_busy" ;;
     esac
     exec 8>&-
     # No wait gave up: a failure, as imagesLock.take's.
@@ -1403,7 +1416,9 @@ func fetchImages(projectName string) string {
     fi
     fi_env=` + images.FetchComposeEnv + `
   fi
-  (cd "$1/` + CodeDir + `" && export "$fi_env=1" && with_tty "$fi_cmd") || return
+  # Compose's failure says only compose's lines: fi_failed tells the caller to say the
+  # error (not on a signal, which says its own).
+  (cd "$1/` + CodeDir + `" && export "$fi_env=1" && with_tty "$fi_cmd") || { fi_s=$?; [ -n "${fetch_sig:-}" ] || fi_failed=1; return "$fi_s"; }
   ` + sayTook("fi_t", `"images fetched"`) + `}
 `
 }
@@ -1412,22 +1427,45 @@ func fetchImages(projectName string) string {
 // build, every profile's included (fetchImages).
 var ProfilePull = []string{"--profile", "*", "pull", "--ignore-buildable"}
 
-// NotLive is not_live, for a new release that does not go live: marked
-// failed, so rollbacks skip it and keep never counts it. A first one
-// leaves its environment's directory too: --destroy, or --releases
+// NotLive is not_live <code> [<what failed>|said|told], for a new release that does not go
+// live: marked failed, so rollbacks skip it and keep never counts it. Its error is the
+// default, naming what failed when given (a step, which says nothing of devopsy's when it
+// fails), so a caller that passes nothing fails loud; "said" when the caller's command said
+// its own error above, the outcome then an info line; "told" when devopsy on the operator's
+// side says the outcome (a restore's data step past its first write: restoreOutcome),
+// nothing. A first one leaves its environment's directory too: --destroy, or --releases
 // remove failed, takes it away. $rel and $id are set.
-const NotLive = `not_live() {
+var NotLive = `not_live() {
   ! command -v not_live_hook >/dev/null 2>&1 || not_live_hook
   touch "$rel/` + FailedFile + `"
-  devopsy --say error "release $id not made current"
+  case ${2:-} in
+    ` + NotLiveSaid + `) ` + saidOutcome("release $id not made current: nothing live changed, and the release stays on the server, marked failed") + ` ;;
+    ` + NotLiveTold + `) ;;
+    '') devopsy --say error "release $id not made current ($1)" "nothing live changed: the release stays on the server, marked failed" ;;
+    *) devopsy --say error "release $id not made current: $2 failed ($1)" "nothing live changed: the release stays on the server, marked failed" ;;
+  esac
   exit "$1"
 }
 `
 
-// RollbackNotLive is not_live for a rollback: the release it would restore
-// stays as it was.
-const RollbackNotLive = `not_live() {
-  devopsy --say error "nothing changed: current is still ${prev#releases/}"
+// NotLiveSaid is not_live's second argument when what failed said its own error, and
+// NotLiveTold when devopsy on the operator's side says the outcome.
+const (
+	NotLiveSaid = "said"
+	NotLiveTold = "told"
+)
+
+// RollbackNotLive is not_live for a rollback, in NotLive's modes: the release it would
+// restore stays as it was. Its error is the default, naming what failed when given (the
+// restored release's steps, --release-steps, say none when one fails); "said" when what
+// failed said its own, the outcome then info; "told", nothing.
+var RollbackNotLive = `not_live() {
+  case ${2:-} in
+    ` + NotLiveSaid + `) ` + saidOutcome("nothing changed: current is still ${prev#releases/}") + ` ;;
+    ` + NotLiveTold + `) ;;
+    '') devopsy --say error "nothing changed: current is still ${prev#releases/}" ;;
+    *) devopsy --say error "nothing changed: current is still ${prev#releases/}" "$2 failed ($1)" ;;
+  esac
   exit "$1"
 }
 `
@@ -1439,7 +1477,7 @@ const RollbackNotLive = `not_live() {
 // keep what each release had. Only for projects with those labels (outside
 // comments).
 const PrepareScript = `if grep -qsE '^[^#]*devopsy\.(role|import\.)' "$code"/.devopsy/compose.yaml "$code"/.devopsy/compose.override.y*ml; then
-  (cd "$code" && %s) || not_live 1
+  (cd "$code" && %s) || not_live 1 ` + NotLiveSaid + `
 fi
 `
 
@@ -1541,7 +1579,7 @@ ls -1 "$base/releases" | grep -v '\.tmp$' | sort -r | while read -r r; do
   # Names, each with its version or short digest (name=version): the
   # ids stay on the server.
   i=
-  [ ! -f "$base/releases/$r/%s" ] || i=$(awk -F '\t' '$1 != "" { v = $6; if (v == "" && $5 != "") { v = $5; sub(/.*@/, "", v); v = substr(v, 1, 19) } printf "%%s%%s ", $1, (v == "" ? "" : "=" v) }' "$base/releases/$r/%s")
+  [ ! -f "$base/releases/$r/%s" ] || i=$(awk -F '\t' '$1 != "" { v = $6; if (v == "" && $5 != "") { v = $5; sub(/.*@/, "", v); v = substr(v, 1, 19) } n = $1 (v == "" ? "" : "=" v); if (!seen[n]++) printf "%%s ", n }' "$base/releases/$r/%s")
   printf '%%s\t%%s\t%%s\t%%s\t' "$r" "$c" "$f" "$i"
   [ ! -f "$base/releases/$r/%s" ] || tr -d '\n' < "$base/releases/$r/%s"
   echo
@@ -1712,7 +1750,7 @@ func FormatReleases(out string, borders bool, wide int) string {
 		ls   []Left
 	}{
 		{"Images the project's removals left (each pruning retries):", left},
-		{"Names the project's removals kept for a release's tool (each pruning removes them once no tool runs by them):", kept},
+		{"Images kept after their release went, for the tools still running on them (each pruning removes one once no tool runs on it):", kept},
 	} {
 		if len(g.ls) == 0 {
 			continue
@@ -1753,7 +1791,7 @@ func ReleasesRemoveScript(t *Target, projectName string, ids []string, goneOK bo
 fi
 ` + releaseLock(false, false) + releaseImages(projectName, t) + `prev=$(readlink "$base/current" 2>/dev/null || true)
 prev=${prev%/` + CodeDir + `}
-image_lock exclusive removing || { il_rc=$?; devopsy --say error "nothing removed"; exit "$il_rc"; }
+image_lock exclusive removing || { il_rc=$?; ` + saidOutcome("nothing removed") + `; exit "$il_rc"; }
 ` + lockedGate(true, "image_unlock; ") + `img recover "$base"
 # Every id checked first (gone, current: nothing removed), then each with
 # its images (images.RemoveReleases).
@@ -1843,7 +1881,7 @@ func SSHStreams(ctx context.Context, t *Target, extra []string, script string, s
 	// The script's needs, read from the script alone: the lines added below are values, the
 	// operator's command among them, never a script's own words.
 	needs := needsLine(script, alsoNeeds(ctx)...)
-	script = sessionExports(t) + script
+	script = sessionExports(t, TTY != "" && !Color) + script
 	if Color {
 		script = ColorEnv + "=1; export " + ColorEnv + "\n" + script
 	}
@@ -1919,6 +1957,11 @@ func SSHStreams(ctx context.Context, t *Target, extra []string, script string, s
 		flush = []*MarkerWriter{shown.Writer(cmd.Stdout), shown.Writer(cmd.Stderr), logged.Writer(log), logged.Writer(log)}
 		cmd.Stdout = io.MultiWriter(flush[0], flush[2])
 		cmd.Stderr = io.MultiWriter(flush[1], flush[3])
+	}
+	// An error said on the session's stderr, past the marker too: the caller knows it
+	// reached the operator (WithErrorSeen).
+	if seen, ok := ctx.Value(errorSeenKey{}).(*atomic.Bool); ok {
+		cmd.Stderr = &errorWatch{w: cmd.Stderr, seen: seen}
 	}
 	// A session whose script asks for a byte (BeatMarker, WithBeat) gets
 	// one at once on its stdin: the server's watcher disarms on it, so a
@@ -2068,6 +2111,14 @@ func WithLive(ctx context.Context, live *atomic.Bool) context.Context {
 	return context.WithValue(ctx, liveKey{}, live)
 }
 
+type errorSeenKey struct{}
+
+// WithErrorSeen makes a session set seen once an error of devopsy's on its stderr reached
+// the operator, past the switch's marker too.
+func WithErrorSeen(ctx context.Context, seen *atomic.Bool) context.Context {
+	return context.WithValue(ctx, errorSeenKey{}, seen)
+}
+
 // WithBeat is ctx for a session whose stdin devopsy writes through w, the
 // pipe it keeps open with a heartbeat: a BeatMarker line the script
 // prints is answered with a byte on w at once.
@@ -2194,10 +2245,17 @@ func LogReadScript(t *Target, prefix string) string {
 		s += `f=$(ls -1t "$base"/releases/*/` + LogFile + ` "$base"/releases/*/` + ServerLogFile + ` 2>/dev/null | head -n 1) || true
 [ -n "$f" ] || { devopsy --say error "no release logs in $base/releases yet"; exit 1; }
 d=$(dirname "$f")
+# A newer release under way (its pending file's lock held, asked without waiting, as
+# --releases does) has no log before it ends: the one shown is an earlier release's.
+n=$(ls -1 "$base/releases" 2>/dev/null | grep -v '\.tmp$' | sort -r | head -n 1) || true
+p="$base/releases/$n/` + PendingFile + `"
+if [ -n "$n" ] && [ "$base/releases/$n" != "$d" ] && [ -e "$p" ] && ! { flock -n -s 7; } 2>/dev/null 7<"$p"; then
+  devopsy --say info "release $n is under way: its log is saved once it ends, so this is an earlier release's"
+fi
 `
 	} else {
 		s += fmt.Sprintf(`r=$(ls -1 "$base/releases" 2>/dev/null | grep -v '\.tmp$' | grep -- "^"%s | sort -r | head -n 1) || true
-[ -n "$r" ] || { devopsy --say error "no release starting with "%s" in $base/releases"; exit 1; }
+[ -n "$r" ] || { devopsy --say error "no release starting with "%s" in $base/releases" "its releases: $(ls -1 "$base/releases" 2>/dev/null | grep -v '\.tmp$' | sort -r | tr '\n' ' ' | sed 's/ $//')"; exit 1; }
 d="$base/releases/$r"
 [ -f "$d/%s" ] || [ -f "$d/%s" ] || { devopsy --say error "release $r has no log"; exit 1; }
 `, Quote(prefix), Quote(prefix), LogFile, ServerLogFile)
@@ -2250,8 +2308,8 @@ if [ -d "$base/.devopsy" ] && [ ! -d "$base/releases" ]; then
   exit 1
 fi
 ` + releaseLock(false, false) + `exec 5>"$base/` + SyncLockFile + `"
-` + lockWait(5, false, "a sync or an export from $base") + `
-` + snapshotLock(false) + releaseImages(projectName, t) + `image_lock exclusive removing || { il_rc=$?; devopsy --say error "$base stays as it was"; exit "$il_rc"; }
+` + lockWait(5, false, "a sync or an export from ${env_on:-$base}") + `
+` + snapshotLock(false) + releaseImages(projectName, t) + `image_lock exclusive removing || { il_rc=$?; ` + saidOutcome("$base stays as it was") + `; exit "$il_rc"; }
 ` + lockedGate(true, "image_unlock; ") + `img recover "$base"
 dir=
 if [ -d "$base/current" ]; then
@@ -2338,17 +2396,18 @@ func RoleHoldersScript(t *Target, role string) string {
 // LeftoverScript lists, deepest first, the directories of t's levels (its
 // instance's, then its project's) that hold nothing but their .env (and
 // the lock --vars-project and --vars-instance take) once no environment
-// is left in them: what --destroy leaves, since the .env is shared by
+// is left in them, each after a tab "env", or "images" for one holding only
+// the record of the images its removals left: what --destroy leaves, since the .env is shared by
 // every environment of that level; one with neither is removed. With remove, it removes them instead,
 // checking again under the same rules: --destroy --purge.
 func LeftoverScript(t *Target, remove bool) string {
 	// Listing, a level holding nothing to ask about (no .env, no record:
 	// a lock alone) goes without a word (review: --destroy warned that
 	// its .env stays, about none).
-	act := `if [ -e "$d/.env" ] || [ -s "$d/` + ImagesLeftFile + `" ]; then echo "$d"; else rm -f "$d/.lock" "$d/` + ImagesLeftFile + `" "$d/` + ImagesLeftFile + `.tmp" && rmdir "$d" 2>/dev/null || exit 0; fi`
+	act := `if [ -e "$d/.env" ]; then printf '%s\tenv\n' "$d"; elif [ -s "$d/` + ImagesLeftFile + `" ]; then printf '%s\timages\n' "$d"; else rm -f "$d/.lock" "$d/` + ImagesLeftFile + `" "$d/` + ImagesLeftFile + `.tmp" && rmdir "$d" 2>/dev/null || exit 0; fi`
 	if remove {
 		act = `if [ -s "$d/` + ImagesLeftFile + `" ]; then
-  devopsy --say warning "forgetting the images $d's removals left: $(cut -f 4 "$d/` + ImagesLeftFile + `" | tr '\n' ' ')"
+  devopsy --say info "forgot the images $d's removals left for a later pruning: $(cut -f 4 "$d/` + ImagesLeftFile + `" | paste -sd, - | sed 's/,/, /g')"
 fi
 rm -f "$d/.env" "$d/.lock" "$d/` + ImagesLeftFile + `" "$d/` + ImagesLeftFile + `.tmp"
 # A level in a directory this user cannot change stays: a project user's tree, which root made

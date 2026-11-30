@@ -24,7 +24,8 @@ func reloadWords(t *remote.Target) liveWords {
 	logs := remote.SeeHint(targetRef(t), "how it ends", "--log")
 	return liveWords{
 		goesOn:     goesOnSays(t, "reload", "past its checks", logs),
-		cancelling: says("interrupted: cancelling the reload on @" + t.Address),
+		cancelling: says("interrupted: cancelling the reload on @" + targetRef(t)),
+		cancelled:  says("interrupted: the reload on @" + targetRef(t) + " is cancelled: nothing reloaded"),
 		slow:       utterance{msg: "the server is cancelling it, first waiting for the release lock if another holds it", details: []string{leavesNow}},
 		lostAfter:  says(lostSays(t, "after the reload's checks", "the reload was under way there"), logs),
 		lostBefore: says(lostSays(t, "before the reload's checks passed", "nothing changed there"), remote.SeeHint(targetRef(t), "its state", "--status")),
@@ -41,7 +42,7 @@ func runReload(t *remote.Target, projectDir string, projectEnv func(string) (str
 	}
 	rlog := newReleaseLog("reload", t)
 	log := report.Default().Tee(rlog.Line)
-	log.Info(fmt.Sprintf("reloading %s (%s:%s)", t.Address, t.Host, t.Path))
+	log.Info(fmt.Sprintf("reloading @%s (%s:%s)", targetRef(t), t.Host, t.Path))
 	// A child's copy of its parent's server's levels, again: what the
 	// reload reads with the rest.
 	if t.Parent != "" {
@@ -82,7 +83,7 @@ func reloadStep(projectDir string) (string, error) {
 // to read again, and every local start gives the owners (Plan.Starts).
 func runLocalReload(cwd string, args []string, color bool) int {
 	if len(args) > 0 {
-		return usage(nil, cli.UsageError{Flag: "--reload " + vocab.NoTarget, Word: args[0], Remedies: []report.Remedy{report.Fix("", "devopsy --reload"), report.Fix("a target's:", "devopsy @<target> --reload")}})
+		return usage(nil, cli.UsageError{Flag: "--reload " + vocab.NoTarget, Word: args[0], Remedies: []report.Remedy{report.Fix("", "devopsy --reload"), report.Fix("a target's, its address before --reload")}})
 	}
 	projectDir, err := cli.FindProjectDir(cwd)
 	if err != nil {

@@ -94,7 +94,7 @@ func TestResolvedOwnBuildGone(t *testing.T) {
 	write(t, filepath.Join(s.base, remote.SyncIncompleteFile), "2026-11-03 10:00:00\tapp\t"+remote.IncompleteImport+"\tcut\n", 0o644)
 
 	_, out, code := s.runIO(nil, nil, "@prod", "--import", "app", "--resolved", "--yes")
-	if code != 0 || !strings.Contains(out, "own image of it, built by the project, is gone") || !strings.Contains(out, "$ devopsy @devopsy@one:prod --release\n") {
+	if code != 0 || !strings.Contains(out, "own image of it, built by the project, is gone") || !strings.Contains(out, "$ devopsy @prod --release\n") {
 		t.Fatalf("--resolved with its own build gone (%d):\n%s", code, out)
 	}
 	if readMark(s.base) != nil {
@@ -247,7 +247,7 @@ func TestResolvedFixReleases(t *testing.T) {
 	write(t, filepath.Join(s.base, remote.SyncIncompleteFile), "2026-11-03 10:00:00\tapp\t"+remote.IncompleteImport+"\tcut\n", 0o644)
 
 	_, out, code := s.runIO(nil, nil, "@prod", "--import", "app", "--resolved", "--yes")
-	if code != 0 || !strings.Contains(out, "its label raised to the data's version") || !strings.Contains(out, "$ devopsy @devopsy@one:prod --release --accept-image app\n") {
+	if code != 0 || !strings.Contains(out, "its label raised to the data's version") || !strings.Contains(out, "$ devopsy @prod --release --accept-image app\n") {
 		t.Fatalf("--resolved with its own build gone (%d):\n%s", code, out)
 	}
 	if out, code := s.run(nil, "@prod", "--release", "--accept-image", "app"); code != 0 {

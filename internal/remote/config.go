@@ -151,6 +151,9 @@ type Target struct {
 
 	// Address is the resolved target, <server>:[<instance>/]<environment>.
 	Address string `yaml:"-"`
+	// Typed is the address as typed (without its @), for hints (TypedAddress), "" for a
+	// target devopsy resolved itself (a parent).
+	Typed string `yaml:"-"`
 	// User and Source are set when the target came from an alias: it
 	// releases only from Source.
 	User   bool   `yaml:"-"`
@@ -179,10 +182,37 @@ type Target struct {
 	// From says where each value came from, for --debug: "server",
 	// "instance", "path", and each value a config sets (origins): "mode",
 	// "release", "rollback", "destroy", "reload", "keep", "parent",
-	// "inherit", "snapshots.manual.enabled", "snapshots.manual.keep",
+	// "inherit", "snapshots.manual.enabled", "snapshots.manual.keep" (and release's),
 	// "env.KEY". A file, "defaults in" or "releases: in" a file, a
 	// variable or the address.
 	From map[string]string `yaml:"-"`
+}
+
+// KeepOff is a snapshot kind whose keep the environment's own config sets while the kind is
+// off there (release: {keep: 2} meaning "on, keep 2"): its name and that keep.
+type KeepOff struct {
+	Kind string
+	Keep int
+}
+
+// KeepsOff are t's KeepOff, manual first: a keep from defaults: is a count for the
+// environments that turn the kind on, never one, and an environment that turns it off itself
+// (enabled: false beside its keep) means it.
+func (t *Target) KeepsOff() []KeepOff {
+	var off []KeepOff
+	own := func(key string) bool {
+		from := t.From["snapshots."+key]
+		return from != "" && !strings.HasPrefix(from, "defaults in ")
+	}
+	for _, k := range []struct {
+		name string
+		set  SnapshotSetting
+	}{{"manual", t.SnapshotsManual}, {"release", t.SnapshotsRelease}} {
+		if !k.set.Enabled && own(k.name+".keep") && !own(k.name+".enabled") {
+			off = append(off, KeepOff{k.name, k.set.Keep})
+		}
+	}
+	return off
 }
 
 // ReloadDefault is what --reload runs without a reload: step, as devopsy
@@ -845,6 +875,8 @@ func origins(t *Target, from string) map[string]string {
 	set("keep", t.Releases != nil && t.Releases.Keep > 0)
 	set("snapshots.manual.enabled", t.Snapshots != nil && t.Snapshots.Manual != nil && t.Snapshots.Manual.Enabled != nil)
 	set("snapshots.manual.keep", t.Snapshots != nil && t.Snapshots.Manual != nil && t.Snapshots.Manual.Keep > 0)
+	set("snapshots.release.enabled", t.Snapshots != nil && t.Snapshots.Release != nil && t.Snapshots.Release.Enabled != nil)
+	set("snapshots.release.keep", t.Snapshots != nil && t.Snapshots.Release != nil && t.Snapshots.Release.Keep != 0)
 	set("parent", t.Parent != "")
 	set("inherit", t.Inherit != nil)
 	for k := range t.Env {
@@ -1716,7 +1748,7 @@ func ServerTarget(projectDir, addr string, projectEnv func(string) (string, bool
 		return nil, err
 	}
 	if t.Host == "" {
-		return nil, noServer(addr, "devopsy @<server>", t.Instance, t.Name)
+		return nil, noServer(addr, t.Instance, t.Name)
 	}
 	return t, nil
 }
@@ -1812,6 +1844,7 @@ func loadTarget(projectDir, addr string, projectEnv func(string) (string, bool),
 	if err != nil {
 		return nil, err
 	}
+	t.Typed = addr
 	// The parent, one level: at the child's instance, on the server its
 	// variables name. Its own parent is never resolved: a sync only needs the
 	// parent. Under DescribeTarget it may have no server, and stays nil
@@ -1904,7 +1937,7 @@ func resolveTarget(project *Project, envs map[string]*Target, a address, addr st
 	case instance != "" && !project.Instances:
 		return nil, fmt.Errorf("%s has no instances (instances: true in %s turns them on), but %s names %s", project.Name, ConfigFile, from, instance)
 	case strict && instance == "" && project.Instances:
-		return nil, &report.Failure{Msg: project.Name + " needs an instance", Remedies: []report.Remedy{report.Fix("name it in the address:", "devopsy @[<server>:]<instance>/"+a.env), report.Fix("set " + InstanceVar)}}
+		return nil, &report.Failure{Msg: project.Name + " needs an instance", Remedies: []report.Remedy{report.Fix("name it in the address, before the environment and a slash " + report.Example("@eu/"+a.env)), report.Fix("set " + InstanceVar)}}
 	}
 	t.Instance = instance
 	if instance != "" {
@@ -1947,7 +1980,7 @@ func resolveTarget(project *Project, envs map[string]*Target, a address, addr st
 				Remedies: []report.Remedy{report.Fix("set " + a.env + "'s server in .devopsy/.env, as the templates do: " + EnvironmentVar(a.env) + "=<server> (or " + ServerVar + " for every environment)")},
 			}}
 		}
-		return nil, noServer(addr, "devopsy @<server>:"+addr, instance, a.env)
+		return nil, noServer(addr, instance, a.env)
 	}
 
 	dir := project.Name
@@ -2045,15 +2078,15 @@ func ReleaseEnvironment(projectDir string) (*Target, error) {
 }
 
 // noServer is the refusal of an address with no server, addr as typed:
-// the server in the address (cmd, how it starts), or the variable that
-// names it, for every environment, env's, or instance's env's.
-func noServer(addr, cmd, instance, env string) error {
+// the server in the address (said in words: its server is the one thing unknown), or the
+// variable that names it, for every environment, env's, or instance's env's.
+func noServer(addr, instance, env string) error {
 	set := "set " + ServerVar + ", or " + EnvironmentVar(env) + " for " + env + " alone"
 	if instance != "" {
 		set = "set " + ServerVar + ", " + EnvironmentVar(env) + " for " + env + " at any instance, " + InstanceServerVar(instance, "") + " for " + instance + " at any environment, or " + InstanceServerVar(instance, env) + " for " + instance + "/" + env + " alone"
 	}
 	return &report.Failure{Msg: "no server for @" + addr, Remedies: []report.Remedy{
-		report.Fix("name it in the address:", cmd),
+		report.Fix("name its server in the address, before a colon " + report.Example("@vm1:"+addr)),
 		report.Fix(set),
 	}}
 }

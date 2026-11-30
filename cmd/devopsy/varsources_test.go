@@ -59,17 +59,17 @@ func TestVarsSources(t *testing.T) {
 	if out, says := get("dev", "MODE"); out != "cfg\n" || !strings.Contains(says, "the value from the release's devopsy-target.env (config.yaml)") {
 		t.Errorf("get of config's env: %q\n%s", out, says)
 	}
-	if _, stderr, code := s.runIO(nil, nil, "@dev", "--vars", "get", "NOWHERE"); code == 0 || !strings.Contains(stderr, "NOWHERE is not set in @devopsy@one:dev") {
+	if _, stderr, code := s.runIO(nil, nil, "@dev", "--vars", "get", "NOWHERE"); code == 0 || !strings.Contains(stderr, "NOWHERE is not set in @dev") {
 		t.Errorf("get of nothing (%d):\n%s", code, stderr)
 	}
-	if out := set("", "@dev", "--vars"); !strings.Contains(out, "more variables reach @devopsy@one:dev from elsewhere") || !strings.Contains(out, "$ devopsy @devopsy@one:dev --env") {
+	if out := set("", "@dev", "--vars"); !strings.Contains(out, "more variables reach @dev from elsewhere") || !strings.Contains(out, "$ devopsy @dev --env") {
 		t.Errorf("the list:\n%s", out)
 	}
 
 	// The environment's own over the inherited: the info line, then the
 	// warning and its unset.
 	out := set("hello-dev\n", "@dev", "--vars", "set", "GREETING")
-	if !strings.Contains(out, "devopsy: GREETING saved on @devopsy@one:dev\n") || !strings.Contains(out, "devopsy: warning: GREETING overrides the value inherited from prod (shared/inherit.env)\ndevopsy: | to use that value again:\ndevopsy: | $ devopsy @devopsy@one:dev --vars unset GREETING") ||
+	if !strings.Contains(out, "devopsy: GREETING saved on @dev\n") || !strings.Contains(out, "devopsy: warning: GREETING overrides the value inherited from prod (shared/inherit.env)\ndevopsy: | to use that value again:\ndevopsy: | $ devopsy @dev --vars unset GREETING") ||
 		strings.Index(out, "devopsy: GREETING saved") > strings.Index(out, "warning:") {
 		t.Errorf("set over an inherited value:\n%s", out)
 	}
@@ -108,17 +108,17 @@ func TestVarsSources(t *testing.T) {
 	stop := "devopsy: | to stop inheriting it: drop GREETING from prod's inherit: in config.yaml and release prod, then:\ndevopsy: | $ devopsy @devopsy@one:dev --inherit\n"
 	out = set("hello-proj\n", "@prod", "--vars-project", "set", "GREETING")
 	if !strings.Contains(out, "warning: GREETING in the project's .env has no effect on @devopsy@one:dev: the value from shared/.env and the value inherited from prod (shared/inherit.env) override it\n"+stop) || strings.Count(warned(out), "devopsy: |") != 2 ||
-		!strings.Contains(out, "warning: GREETING in the project's .env has no effect on @devopsy@one:prod: the value from shared/.env overrides it") {
+		!strings.Contains(out, "warning: GREETING in the project's .env has no effect on @prod: the value from shared/.env overrides it") {
 		t.Errorf("a project's set hidden:\n%s", out)
 	}
 	// The project's over config's env:, on the one environment it has.
 	out = set("proj\n", "@prod", "--vars-project", "set", "MODE")
-	if !strings.Contains(out, "warning: MODE in the project's .env overrides, on @devopsy@one:dev, the value from the release's devopsy-target.env (config.yaml)\ndevopsy: | to use that value again:\ndevopsy: | $ devopsy @devopsy@one:prod --vars-project unset MODE") || strings.Contains(out, "no effect") {
+	if !strings.Contains(out, "warning: MODE in the project's .env overrides, on @devopsy@one:dev, the value from the release's devopsy-target.env (config.yaml)\ndevopsy: | to use that value again:\ndevopsy: | $ devopsy @prod --vars-project unset MODE") || strings.Contains(out, "no effect") {
 		t.Errorf("a project's set over config's env:\n%s", out)
 	}
 	// Over a value on several environments: each named.
 	out = set("x\n", "@prod", "--vars-project", "set", "DEVOPSY_ENVIRONMENT")
-	if !strings.Contains(out, "warning: DEVOPSY_ENVIRONMENT in the project's .env overrides another value on 2 environments\ndevopsy: | the values it overrides:\ndevopsy: | @devopsy@one:dev: the value from the release's devopsy-target.env (config.yaml)\ndevopsy: | @devopsy@one:prod: the value from the release's devopsy-target.env (config.yaml)\ndevopsy: | to use those values again:\ndevopsy: | $ devopsy @devopsy@one:prod --vars-project unset DEVOPSY_ENVIRONMENT") {
+	if !strings.Contains(out, "warning: DEVOPSY_ENVIRONMENT in the project's .env overrides another value on 2 environments\ndevopsy: | the values it overrides:\ndevopsy: | @devopsy@one:dev: the value from the release's devopsy-target.env (config.yaml)\ndevopsy: | @prod: the value from the release's devopsy-target.env (config.yaml)\ndevopsy: | to use those values again:\ndevopsy: | $ devopsy @prod --vars-project unset DEVOPSY_ENVIRONMENT") {
 		t.Errorf("a project's set over several environments' values:\n%s", out)
 	}
 	set("", "@prod", "--vars-project", "unset", "DEVOPSY_ENVIRONMENT")
@@ -131,7 +131,7 @@ func TestVarsSources(t *testing.T) {
 	// where its value goes.
 	out = set("hello-proj\n", "@prod", "--vars-project", "set", "GREETING")
 	if !strings.Contains(out, "warning: GREETING in the project's .env has no effect on @devopsy@one:dev: the value inherited from prod (shared/inherit.env) overrides it\ndevopsy: | to set it there instead, over the inherited value:\ndevopsy: | $ devopsy @devopsy@one:dev --vars set GREETING\n"+stop) ||
-		!strings.Contains(out, "warning: GREETING in the project's .env has no effect on @devopsy@one:prod: the value from shared/.env overrides it\n") || strings.Count(warned(out), "devopsy: |") != 4 {
+		!strings.Contains(out, "warning: GREETING in the project's .env has no effect on @prod: the value from shared/.env overrides it\n") || strings.Count(warned(out), "devopsy: |") != 4 {
 		t.Errorf("a project's set hidden by an inherited value:\n%s", out)
 	}
 

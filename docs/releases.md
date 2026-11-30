@@ -49,6 +49,12 @@ come from the release they act on, from the `config.yaml` stored with
 it on the server. A rollback's local `before` and `after` steps are your
 checkout's.
 
+Before anything changes, a release refuses a step whose command is
+neither one of the checkout's project commands nor a compose command (a
+typo in `run:`, say), its own and its `reload:` and `destroy:` steps
+included, a remote `before` step aside (it runs the current release's
+commands).
+
 The remote steps share one SSH session under the release lock, which is
 why the local `before` steps run first and the local `after` steps last.
 Remote `before` steps run in the current release, with its commands. A
@@ -225,7 +231,7 @@ Before the switch, a release depends on your session:
   itself being stopped that long. A release that syncs waits 90 seconds.
   Syncs and `--export` do the same; `--import` waits for 2 minutes of
   silence.
-- Ctrl-C cancels the release.
+- Ctrl-C cancels the release, which `--releases` then shows `INCOMPLETE`.
 
 From the switch on (step 6 above), the release finishes on its own, or
 fails and brings the previous release back, and `--log` shows how. A
@@ -264,12 +270,15 @@ are two logs:
   local steps run, the server's lines, the copy's. Each line starts with
   its time in UTC (`2026-10-09 15:24:32`).
 - `devopsy-log-server`: what the server printed from there on, written
-  on the server however your session ends.
+  on the server however your session ends, ending with the time its part
+  ended and its exit code. A release that never reached its switch has
+  none.
 
 `--log` shows the two joined, with progress displays reduced to their
 final state: the most recent release's, or one release's with `--log
-<id>`. The local steps' output stays on your screen only, so they keep
-their terminal.
+<id>`. While a release runs and has no log yet, `--log` shows the latest
+one saved and says so. The local steps' output stays on your screen
+only, so they keep their terminal.
 
 What is likely to take long says its time when it goes through, on a line
 of its own and in the log too: `images fetched (1m12s)`, `'devopsy deploy'
@@ -388,10 +397,31 @@ so it recreates every container once, runs whatever the image names
 point to, and builds what devopsy built, since devopsy's builds never
 write those names.
 
+## Release states
+
+`--releases` marks a release by its state:
+
+- `FAILED`: it never went live, or its run step failed; it never counts
+  toward `keep`, and `--releases remove failed` removes it.
+- `ROLLED BACK`: a rollback left it; it is never rolled back to again,
+  and `--releases remove failed` removes it.
+- `IN PROGRESS`: a release being made now, between its upload and its
+  switch.
+- `INCOMPLETE`: uploaded and never made current, nothing working on it:
+  cut off before its switch (a Ctrl-C, a dropped session). Older than
+  the current release, `--releases remove failed` removes it; newer, it
+  may still be a release on its way, so only its id does.
+- `SYNCING`: the current release, while a sync into it runs.
+- `CUT`: the current release, made so by an activation cut off past its
+  switch, its run step perhaps never run; `--status` says what finishes
+  it (Dropped connections, above).
+
 ## Removing releases by hand
 
 `--releases remove <id>...` removes releases as pruning does, including
-their images. A release can be named by the start of its id. `failed`
+their images. A release can be named by the start of its id where
+devopsy asks first, showing the whole id: with `--yes` the id is whole,
+so a slip (`2026`, the start of every id) removes nothing. `failed`
 can be given beside ids, and stands for every release that never went
 live, whose run failed, or that a rollback left. A release cut off
 before its switch counts as failed only when it is older than the

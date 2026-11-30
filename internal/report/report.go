@@ -93,6 +93,10 @@ func Head(l Level) string { return Prefix + l.Mark() }
 // mistake; Lines splits them.
 func Line(l Level, msg string) string { return Head(l) + msg }
 
+// Example is an example in a fix's words, where no value is known to offer a command with
+// ("(@vm1:prod, say)"): one form for every one.
+func Example(ex string) string { return "(" + ex + ", say)" }
+
 // Remedy is what a line offers to do: a fix, a way out of what is wrong
 // (Fix), or a hint, a command worth knowing (Hint); text says what it
 // does, the commands do it.

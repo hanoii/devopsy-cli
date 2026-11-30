@@ -183,6 +183,7 @@ if ` + SnapshotRunning + `; then
 elif ` + SourceBusy + `; then
   echo source
 fi
+if ` + WipingCut + `; then echo wiping; fi
 if [ -e "$base/` + SyncIncompleteFile + `" ]; then
   printf 'partial\t%%s\n' "$(cat "$base/` + SyncIncompleteFile + `" 2>/dev/null)"
 elif { [ -e "$base/` + SyncStartedFile + `" ] || [ -e "$base/` + SyncTakenFile + `" ]; } && ! ` + LockBusy + `; then

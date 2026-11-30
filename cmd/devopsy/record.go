@@ -217,7 +217,7 @@ func restoreOwnStops(cwd string) error {
 			return err
 		}
 		if start := intersect(own, exited); len(start) > 0 {
-			report.Info("starting " + strings.Join(start, " ") + ": nothing was written into their data")
+			report.Info("starting " + strings.Join(start, ", ") + ": nothing was written into their data")
 			if err := compose(cwd, errOut, append([]string{"start"}, start...)...); err != nil {
 				return fmt.Errorf("docker compose start: %w", err)
 			}

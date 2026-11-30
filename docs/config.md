@@ -45,8 +45,12 @@ How the keys combine:
 - Each environment takes `defaults:` and changes what it sets itself. In
   `env`, `""` sets an empty value and `~` removes a default; `inherit: ~`
   removes the list. `snapshots:` merges key by key: `true` and `false`
-  only turn a kind on or off, `{keep: <n>}` only changes the count, and
-  `~` goes back to the default.
+  only turn a kind on or off, `{keep: <n>}` only changes the count,
+  `{enabled: true, keep: <n>}` does both, and `~` goes back to the
+  default. A release warns when an environment's own `release: {keep:
+  <n>}` sets a count for release snapshots left off (not beside its own
+  `enabled: false`), and `devopsy --debug environments` shows each kind
+  as it applies.
 - An environment's name, like a project's and an instance's, is lowercase
   letters and digits with single `-` between them: a compose name
   lowercases it, so two names differing only in case would be one set of

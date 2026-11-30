@@ -51,6 +51,10 @@ func runStatus(cwd string, args []string, color bool) int {
 	}
 	var r statusReport
 	r.addFacts(facts, "")
+	// A release on a server is meant to run; a checkout's project may be down.
+	if cli.InRelease(projectDir) {
+		r.judgeRunning(cmp.Or(sessionHint(cwd).On("--reload"), "devopsy --reload"))
+	}
 	return r.print(os.Stdout, styleFor(os.Stdout), "", mode)
 }
 
@@ -108,8 +112,12 @@ func runRemoteStatus(t *remote.Target, args []string, color bool) int {
 		return fail("the server's devopsy answered what this one cannot read: " + strings.TrimSpace(out.String()))
 	}
 	r := statusReport{Target: targetRef(t), Server: t.Host + ":" + t.Path}
-	r.addHeader(parseStatus(header), t)
+	h := parseStatus(header)
+	r.addHeader(h, t)
 	r.addFacts(facts, remote.ServerRef(t))
+	if h.id != "" && !h.stopSaid() {
+		r.judgeRunning("devopsy @" + targetRef(t) + " --reload")
+	}
 	return r.print(os.Stdout, styleFor(os.Stdout), fmt.Sprintf("@%s (%s:%s)", targetRef(t), t.Host, t.Path), mode)
 }
 
@@ -344,6 +352,15 @@ func (r *statusReport) addHeader(h envState, t *remote.Target) {
 	r.Entries = append(r.Entries, h.entries(envAt{hint: remote.HintAddress(t), ref: targetRef(t), parent: t.Parent})...)
 }
 
+// releaseHint is the release of an environment not released yet, at, as a hint: none
+// without its address (--server-info's rows, which name it otherwise).
+func releaseHint(at envAt) []report.Remedy {
+	if at.hint == "" {
+		return nil
+	}
+	return []report.Remedy{report.Hint("to release it:", "devopsy @"+at.hint+" --release")}
+}
+
 // envAt is how an environment's entries name it in their fixes: hint as
 // a release's hint does (remote.HintAddress), ref as typed (targetRef);
 // and parent is its parent, "" for none.
@@ -366,9 +383,9 @@ func (h envState) entries(at envAt) []remote.StatusEntry {
 	case h.plain:
 		info("release", "none: a plain devopsy directory")
 	case h.none && h.failed != "":
-		warn("release", "none: "+h.failed+" failed", remote.LogHint(at.ref))
+		warn("release", "nothing live: "+h.failed+" failed", remote.LogHint(at.ref))
 	case h.none:
-		info("release", "none: not released yet")
+		es = append(es, remote.StatusEntry{Level: remote.StatusInfo, Key: "release", Lines: []string{"none: not released yet"}, Remedies: releaseHint(at)})
 	}
 	if h.id != "" {
 		line := h.id
@@ -390,8 +407,11 @@ func (h envState) entries(at envAt) []remote.StatusEntry {
 				line += "  by " + h.record.By
 			}
 		}
-		if h.kept != "" {
-			line += "  (" + h.kept + " kept)"
+		// The releases kept but the current one: what --rollback can go back to.
+		if n, err := strconv.Atoi(h.kept); err == nil && n > 1 {
+			line += fmt.Sprintf("  (%d earlier kept for --rollback)", n-1)
+		} else if err == nil {
+			line += "  (none earlier kept for --rollback)"
 		}
 		info("release", line)
 	}
@@ -433,6 +453,8 @@ func (h envState) entries(at envAt) []remote.StatusEntry {
 		warn("data", "restoring snapshot "+h.mark.From+": what it stopped stays down until it completes")
 	case h.mark.IsRestore():
 		warn("data", "the restore of snapshot "+h.mark.From+" did not complete: "+h.partial+": nothing runs on it until one does", remote.RestoreFixes(at.hint, h.mark.From, child)...)
+	case h.partial != "" && h.wiping:
+		warn("data", "a reset was cut while it wiped it: "+remote.WipingLeft, remote.ResetFix(at.hint))
 	case h.partial != "":
 		fixes := []report.Remedy{report.Fix("sync it again:", "devopsy @"+at.hint+" --sync"), remote.ResetFix(at.hint)}
 		if h.id == "" {
@@ -461,6 +483,38 @@ func (r *statusReport) addFacts(facts remote.StatusFacts, ref string) {
 		r.Containers = append(r.Containers, c)
 	}
 	r.Entries = append(r.Entries, facts.Entries...)
+}
+
+// judgeRunning warns, before the entries after the containers, when a live release has
+// services and none of them runs (a stop, a crash: every site behind a proxy down with it),
+// with reload, the command that starts them again.
+func (r *statusReport) judgeRunning(reload string) {
+	line := noneRunning(len(r.Containers), countRunning(r.Containers))
+	if line == "" {
+		return
+	}
+	e := remote.StatusEntry{Level: remote.StatusWarning, Key: "services", Lines: []string{line}, Remedies: []report.Remedy{report.Fix("start them again:", reload)}}
+	r.Entries = slices.Insert(r.Entries, r.head, e)
+}
+
+// countRunning is how many of cs run.
+func countRunning(cs []remote.StatusContainer) int {
+	n := 0
+	for _, c := range cs {
+		if c.State == "running" {
+			n++
+		}
+	}
+	return n
+}
+
+// noneRunning is the trouble of a live release with all services (or containers) of which
+// none runs, for --status and --server-info, else empty.
+func noneRunning(all, running int) string {
+	if all == 0 || running > 0 {
+		return ""
+	}
+	return fmt.Sprintf("none of %d running", all)
 }
 
 // containerLevel is a container's level: a warning when it needs
@@ -580,7 +634,15 @@ type envState struct {
 	cut                                      *remote.Activating
 	syncing, source, importing, snapshotting bool
 	busy                                     bool // its release lock held
+	wiping                                   bool // a reset cut in its wipe (remote.SyncWipingFile)
 	mark                                     *remote.Incomplete
+}
+
+// stopSaid says what the environment's state already says of services stopped: a mark, a
+// partial copy, a cut activation or reset, or an operation under way, whose own entry is
+// the one to read (a reload refuses a marked one, and starting them is what a mark forbids).
+func (h envState) stopSaid() bool {
+	return h.mark != nil || h.partial != "" || h.cut != nil || h.wiping || h.busy || h.syncing || h.source || h.importing || h.snapshotting
 }
 
 // parseStatus reads remote.EnvStatus's lines.
@@ -633,6 +695,8 @@ func parseStatus(header string) envState {
 			h.snapshotting = true
 		case "busy":
 			h.busy = true
+		case "wiping":
+			h.wiping = true
 		}
 	}
 	return h

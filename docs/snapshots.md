@@ -104,9 +104,10 @@ suits pull request environments, for example.
 
 ## Release snapshots
 
-With the environment's `snapshots: {release: true}`, every release that
-replaces a current one first takes a snapshot, right before its switch,
-of the data as the replaced release left it:
+With the environment's `snapshots: {release: true}` (or `{release:
+{enabled: true, keep: 2}}` with a count; `{keep: 2}` alone leaves them
+off), every release that replaces a current one first takes a snapshot,
+right before its switch, of the data as the replaced release left it:
 
 - what a take stops is stopped (with a mirror, its second pass copies only
   what changed while the release fetched its images);
@@ -178,8 +179,12 @@ its images](images.md#data-and-its-images); `--accept-image <service>`
 runs it anyway). Restore the snapshot whole in that case.
 
 `shared/.env` comes back only with `--with-env`; without it, devopsy
-names the keys that differ. The prompt asks for the environment's full
-name (`--yes` in CI).
+names the keys that differ, since data made under the snapshot's values
+(a database's password, from another server) may not work with these.
+Before the prompt, which asks for the environment's full name (`--yes`
+in CI), devopsy says that difference and whether the data may not fit,
+read against the current release, while `--with-env` can still be
+added. With `--yes` both come before anything stops.
 
 A restore completes once its run step has gone through. A restore cut
 after its first write keeps down what it stopped. When its run step
@@ -223,4 +228,8 @@ built ones from the snapshot's code.
 ## Removing them
 
 `--snapshots remove <id>` removes one, with the images only it holds.
+An id may be given by its start when only one snapshot starts so, and
+only where devopsy asks first, showing the whole id: with `--yes` (a
+restore's too) the id is whole, so a slip (`2026`, the start of every
+id) removes nothing.
 `--destroy` removes them all, and its prompt says how many.

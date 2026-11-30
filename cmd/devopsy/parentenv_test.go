@@ -301,7 +301,7 @@ func TestParentEnvFromResolvedAnew(t *testing.T) {
 		t.Fatalf("sync --from (%d):\n%s", code, out)
 	}
 	ci := []string{"DEVOPSY_SERVER_PROD=devopsy@uno", "DEVOPSY_SERVER_SOLO=devopsy@uno", "SSH_AUTH_SOCK=/tmp/agent.sock"}
-	if out, code := s.run(ci, "@devopsy@two:dev", "--release"); code != 0 || !strings.Contains(out, "copied 1 variables of @devopsy@uno:solo's") {
+	if out, code := s.run(ci, "@devopsy@two:dev", "--release"); code != 0 || !strings.Contains(out, "copied 1 variable of @devopsy@uno:solo's") {
 		t.Errorf("a release in CI after a sync --from @solo on a laptop (%d):\n%s\n%s", code, out, readString(filepath.Join(s.root, "shop", "dev", "shared", "parent.env")))
 	}
 }

@@ -50,7 +50,7 @@ func upFor(ctx context.Context, cwd, name string, keep, noDeps bool) (down func(
 	// Said first: compose's lines that follow would read as the step
 	// before's (a sync's export, on the parent).
 	if states[name] == "running" {
-		report.Info("waiting for " + name + ", running, to import into it")
+		report.Info("waiting for " + name + " to be up, to import into it")
 	} else {
 		report.Info("starting " + name + " to import into it")
 	}
@@ -366,7 +366,7 @@ func restoreServices(cwd string, services []cli.SyncService, o restoreOpts) erro
 		start = rest
 	}
 	if len(start) > 0 {
-		report.Info("starting " + strings.Join(start, " "))
+		report.Info("starting " + strings.Join(start, ", "))
 		if err := compose(cwd, errOut, append([]string{"start"}, start...)...); err != nil {
 			errs = append(errs, fmt.Errorf("docker compose start: %w", err))
 		} else if err := waitHealthy(cwd, start); err != nil {

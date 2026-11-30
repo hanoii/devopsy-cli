@@ -406,6 +406,12 @@ func runImages(args []string, color bool) int {
 		}
 		id := images.RollbackTarget(rest[0])
 		if id == "" {
+			// Just rolled back, the newer release is there: going forward is a release.
+			if above := images.RolledBackAbove(rest[0]); above != "" {
+				report.Say(report.ErrorLevel, "no release before the current one", []string{above + ", the newer one, was rolled back, and a rollback never goes to it again"},
+					offer(report.Hint, "to go forward, release again:", remote.SessionFrom(os.Getenv).Releasing("--release"), "to go forward, release again"))
+				return 1
+			}
 			report.Error("no release before the current one")
 			return 1
 		}

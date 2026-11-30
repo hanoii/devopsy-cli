@@ -65,7 +65,7 @@ const (
 // --status never says a snapshot is taken while another holds it.
 func snapshotLock(stdin bool) string {
 	return `exec 6>"$base/` + SnapshotLockFile + `"
-` + lockWait(6, stdin, "a snapshot of $base") + `
+` + lockWait(6, stdin, "a snapshot of ${env_on:-$base}") + `
 rm -f "$base/` + SnapshotHoldingFile + `"
 `
 }
@@ -112,7 +112,7 @@ trap - INT TERM HUP
 [ "$sb" = 0 ] || exit "$sb"`
 	}
 	snapLock := `exec 6>"$base/` + SnapshotLockFile + `"
-` + lockWait(6, false, "another snapshot of $base") + `
+` + lockWait(6, false, "another snapshot of ${env_on:-$base}") + `
 : >"$base/` + SnapshotHoldingFile + `"
 `
 	s := "set -eu\n" + basePrelude(t) + "exec 1>&2\n" + NoExit255
@@ -127,7 +127,7 @@ cd "$base/current"
 	refuse := markRefusal(t, "no snapshot taken", `"a snapshot of it would restore as complete" `+syncFixes(t), "exit 1")
 	s += refuse + snapLock + step("leftovers") + "\n" + step("check") + "\n" + step("mirror") + "\nexec 6>&-\n"
 	s += releaseLock(false, false) + `exec 5>"$base/` + SyncLockFile + `"
-` + lockWait(5, false, "a sync or an export from $base") + "\n" + settleSync(projectName) + snapLock + refuse
+` + lockWait(5, false, "a sync or an export from ${env_on:-$base}") + "\n" + settleSync(projectName) + snapLock + refuse
 	s += `cur=$(readlink "$base/current"); cur=${cur%/` + CodeDir + `}
 id=$(devopsy ` + ReleaseIDFlag + ` "$snaps")
 devopsy --say info "taking snapshot $id of ${cur#releases/}"
@@ -204,6 +204,27 @@ cd "$base/current" 2>/dev/null || cd "$base"
 ` + devopsyCall(projectName, []string{SnapshotStepFlag, "list"}, true) + "\n"
 }
 
+// RestoreLookScript runs, before a restore's question, the look at what decides whether
+// restoring snapshot id will work (--snapshot-step restore-look), in t's current release,
+// under the snapshot lock as every check of a snapshot's tars (their containers are named
+// for the snapshot), never waiting for it: nothing for an environment with none, a
+// snapshot not there (the restore refuses both) or a lock held (the restore looks itself).
+// It exits 0 only when the look completed. envOnly looks at the .env difference alone, which
+// reads no tar: no lock.
+func RestoreLookScript(t *Target, projectName, id string, withEnv, noCode, envOnly bool) string {
+	args := []string{SnapshotStepFlag, "restore-look"}
+	lock := `exec 6>"$base/` + SnapshotLockFile + `"
+` + lockNow(6, "") + ` || exit 1
+`
+	if envOnly {
+		lock = ""
+	}
+	return "set -eu\n" + basePrelude(t) + `snap="$snaps"/` + Quote(id) + `
+[ -d "$snap" ] || exit 1
+cd "$base/current" 2>/dev/null || exit 1
+` + lock + devopsyCall(projectName, args, true) + ` "$snap"` + map[bool]string{true: " with-env"}[withEnv] + map[bool]string{true: " no-code"}[noCode] + map[bool]string{true: " env"}[envOnly] + "\n"
+}
+
 // SnapshotsRemoveScript removes t's snapshots ids, under the snapshot
 // lock (waited for, as is the server's image lock): each with its
 // bookmarks, the images only it held freed as a release's removal does.
@@ -237,7 +258,7 @@ export ` + RestoreByEnv + `=` + Quote(r.By)
 	}
 	s += `
 ` + watchSession(false) + `exec 5>"$base/` + SyncLockFile + `"
-` + lockWait(5, false, "a sync or an export from $base") + `
+` + lockWait(5, false, "a sync or an export from ${env_on:-$base}") + `
 ` + settleSync(projectName) + snapshotLock(false) + `cur=$(readlink "$base/current"); cur=${cur%/` + CodeDir + `}
 ` + releaseImages(projectName, t) + recoverFetch + `devopsy --say info "restoring snapshot ` + r.Snapshot + `'s data under ${cur#releases/}"
 ` + timerStart("restore_t") + step("check-fit", `"$snap"`) + ` || exit 1

@@ -63,7 +63,7 @@ exit 0
 			cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_ROOT=" + root}
 			out, err := cmd.CombinedOutput()
 			calls := readFile(filepath.Join(root, "calls"))
-			if err == nil || !strings.Contains(string(out), "devopsy: error: "+c.says) || !strings.Contains(calls, "--check-start\n") {
+			if err == nil || !strings.Contains(string(out), "devopsy: "+c.says+"\n") || !strings.Contains(calls, "--check-start\n") {
 				t.Fatalf("exit %v, calls:\n%s\nsaid:\n%s", err, calls, out)
 			}
 			_, past, _ := strings.Cut(calls, "--check-start\n")

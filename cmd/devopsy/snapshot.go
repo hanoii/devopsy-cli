@@ -21,6 +21,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -327,6 +328,26 @@ func runSnapshotStep(cwd string, args []string) int {
 			return failErr(err)
 		}
 		return 0
+	case "restore-look":
+		look := map[string]bool{}
+		for _, a := range args[min(len(args), 2):] {
+			if a != "with-env" && a != "no-code" && a != "env" || look[a] {
+				look = nil
+				break
+			}
+			look[a] = true
+		}
+		if len(args) < 2 || look == nil {
+			return usage(nil, cli.WordsError(remote.SnapshotStepFlag, args, "restore-look", "<snapshot>", "[with-env]", "[no-code]", "[env]"))
+		}
+		if look["env"] {
+			// The difference alone, at no cost: before a refusal that --with-env may change.
+			if !look["with-env"] {
+				envDiffers(cwd, p, args[1], look["no-code"])
+			}
+			return 0
+		}
+		return restoreLook(cwd, p, args[1], look["with-env"], look["no-code"])
 	case "check-tars":
 		if len(args) != 2 {
 			return usage(nil, cli.WordsError(remote.SnapshotStepFlag, args, "check-tars", "<snapshot>"))
@@ -478,7 +499,8 @@ func snapshotCheck(ctx context.Context, cwd string, p snapshotPaths, d *snapshot
 		need += max(data-mirrored, 0) * 11 / 10
 	}
 	if free := freeBytes(p.snaps); free < need {
-		return fmt.Errorf("not enough space for a snapshot at %s: %s needed (the data is %s), %s free: nothing stopped", p.snaps, size(need), size(data), size(free))
+		return &report.Failure{Msg: fmt.Sprintf("not enough space for a snapshot at %s: %s needed (the data is %s), %s free: nothing stopped", p.snaps, size(need), size(data), size(free)),
+			Remedies: []report.Remedy{report.Fix("make room there: remove snapshots it no longer needs (--snapshots lists them, --snapshots remove removes one), or move the server's snapshots: root to a larger disk")}}
 	}
 	return nil
 }
@@ -1659,7 +1681,7 @@ func runSnapshots(t *remote.Target, projectName string, args []string, color boo
 			report.Error("--snapshots export writes the snapshot to stdout: redirect it (> snapshot.tar) or pipe it (| aws s3 cp - s3://...)")
 			return 1
 		}
-		id, code := resolveSnapshot(t, projectName, words[1], "nothing exported")
+		id, code := resolveSnapshot(t, projectName, words[1], "nothing exported", false, args)
 		if code != 0 {
 			return code
 		}
@@ -1723,7 +1745,7 @@ func runSnapshots(t *remote.Target, projectName string, args []string, color boo
 	}
 	if len(words) == 0 {
 		if len(snaps) == 0 {
-			fmt.Println("no snapshots on " + t.Address + " (devopsy @" + targetRef(t) + " --snapshot takes one)")
+			fmt.Println("no snapshots on @" + targetRef(t) + " (devopsy @" + targetRef(t) + " --snapshot takes one)")
 			return 0
 		}
 		boxed, err := borders.on(os.Stdout)
@@ -1747,6 +1769,9 @@ func runSnapshots(t *remote.Target, projectName string, args []string, color boo
 			fmt.Println("the last take cloned the data by reflinks: down for seconds")
 		case mirrored:
 			fmt.Println("a mirror of the data is kept beside them: a take is down only for what changed since its first pass")
+		case last == "":
+			// No take here said how it copied (none yet, or only imported ones).
+			fmt.Println("no take here yet: the next one says how it copies the data")
 		default:
 			fmt.Println("no mirror: a take is down while its tars are written (snapshots: {mirror: true} keeps one, reflinks need none)")
 		}
@@ -1755,45 +1780,44 @@ func runSnapshots(t *remote.Target, projectName string, args []string, color boo
 	// Every word resolved first: an exact id, else a unique prefix; one
 	// that names none or several refuses them all.
 	var ids, picked []string
+	whole := map[string]string{}
 	for _, s := range snaps {
 		if s.state == "" {
 			ids = append(ids, s.id)
 		}
 	}
 	for _, w := range words[1:] {
-		var match []string
-		for _, id := range ids {
-			if id == w {
-				match = []string{id}
-				break
-			}
-			if strings.HasPrefix(id, w) {
-				match = append(match, id)
-			}
+		id, err := pickSnapshot(t, ids, w, "nothing removed", yes, args)
+		if err != nil {
+			return failErr(err)
 		}
-		switch {
-		case len(match) == 0:
-			return failErr(&report.Failure{Msg: fmt.Sprintf("%s has no snapshot %s: nothing removed", t.Address, w), Details: []string{"its snapshots: " + cmp.Or(strings.Join(ids, " "), "none")}})
-		case len(match) > 1:
-			return failErr(&report.Failure{Msg: fmt.Sprintf("%s starts several snapshots (%s): nothing removed", w, strings.Join(match, " "))})
-		}
-		if !slices.Contains(picked, match[0]) {
-			picked = append(picked, match[0])
+		whole[w] = id
+		if !slices.Contains(picked, id) {
+			picked = append(picked, id)
 		}
 	}
 	if !yes {
 		if !term.IsTerminal(int(os.Stdin.Fd())) {
 			return failErr(&report.Failure{
 				Msg:      "--snapshots remove asks first, and there is no terminal to ask at",
-				Remedies: []report.Remedy{report.Fix("add --yes:", "devopsy @"+targetRef(t)+" --snapshots "+strings.Join(args, " ")+" --yes")},
+				Remedies: []report.Remedy{yesFix(cmp.Or(commandWith(whole), "devopsy @"+targetRef(t)+" --snapshots remove "+strings.Join(picked, " ")), false)},
 			})
 		}
-		what := "this snapshot"
-		if len(picked) > 1 {
-			what = fmt.Sprintf("these %d snapshots", len(picked))
+		// Each named whole, with its kind and time: a start of an id picked it.
+		var named []string
+		for _, id := range picked {
+			for _, sn := range snaps {
+				if sn.id == id {
+					named = append(named, id+" ("+sn.kind+", taken "+sn.taken+")")
+				}
+			}
 		}
-		report.Info(fmt.Sprintf("this removes %s from %s:%s (%s), and the images no release or other snapshot holds", what, t.Host, t.Path, strings.Join(picked, ", ")))
-		if !report.Default().Confirm(stdinReader, "remove "+what+"?") {
+		what, it := "snapshot "+named[0], "it"
+		if len(named) > 1 {
+			what, it = "snapshots "+report.JoinAnd(named), "them"
+		}
+		report.Info(fmt.Sprintf("this removes %s from @%s (%s:%s), with the images no release or other snapshot holds", what, targetRef(t), t.Host, t.Path))
+		if !report.Default().Confirm(stdinReader, "remove "+it+"?") {
 			report.Error("nothing removed")
 			return 1
 		}
@@ -1828,7 +1852,7 @@ func runSnapshot(t *remote.Target, projectName string, args []string, color bool
 	}
 	rlog := newReleaseLog("snapshot", t)
 	log := report.Default().Tee(rlog.Line)
-	log.Info(fmt.Sprintf("taking a snapshot of %s (%s:%s)", t.Address, t.Host, t.Path))
+	log.Info(fmt.Sprintf("taking a snapshot of @%s (%s:%s)", targetRef(t), t.Host, t.Path))
 	code := liveSession(t, remote.SnapshotScript(t, projectName, t.SnapshotsManual.Keep), rlog, log, snapshotWords(t))
 	rlog.Line(report.Line(report.InfoLevel, fmt.Sprintf("snapshot exited %d", code)))
 	text := rlog.Text()
@@ -1845,7 +1869,7 @@ func snapshotWords(t *remote.Target) liveWords {
 	logs := remote.SeeHint(targetRef(t), "how it ends", "--log")
 	return liveWords{
 		goesOn:     goesOnSays(t, "snapshot", "past its stopped pass", logs),
-		cancelling: says("interrupted: cancelling the snapshot on @" + t.Address + ", its services started again"),
+		cancelling: utterance{msg: "interrupted: the server cancels the snapshot of @" + targetRef(t) + " and starts its services again", details: []string{leavesNow}},
 		slow:       utterance{msg: "the server is cancelling it, first waiting for a lock if a release, a sync or another snapshot holds it", details: []string{leavesNow}},
 		lostAfter:  says(lostSays(t, "after the stopped pass", "the snapshot was past its stopped pass there"), logs),
 		lostBefore: says(lostSays(t, "before the stopped pass ended", "the snapshot may not be taken, and "+staysDown), remote.SeeHint(targetRef(t), "whether it was taken", "--snapshots")),
@@ -2090,11 +2114,32 @@ func snapshotCheckTars(cwd string, p snapshotPaths, snap string, restore bool) (
 			return err
 		}
 	}
+	sizes, err := tarSizes(ctx, cwd, snap, m, "-check", services)
+	if err != nil {
+		return err
+	}
+	// An import checks the tars alone: its images come at its restore,
+	// pulled as its own listing names them (cut to the current release's
+	// services and repositories at the import), and its space too, which
+	// the look before a restore's question said already.
+	if !restore || os.Getenv(remote.RestoreLookedEnv) != "" {
+		return nil
+	}
+	// Its images are a release's: a full restore's fetch pulls its pulled
+	// names as they are now and builds what is gone.
+	restoreSpace(ctx, cwd, filepath.Base(snap), projectDir, services, sizes)
+	return nil
+}
+
+// tarSizes reads each of snap's tars whole (in a container named for it with suffix), checks
+// that it carries its own entry or volume alone, of the kind m says, and, given services, that
+// no member is a link at their binds; and returns the size of each one's files.
+func tarSizes(ctx context.Context, cwd, snap string, m *manifest, suffix string, services []cli.SyncService) (map[snapshotTarFile]int64, error) {
 	sizes := map[snapshotTarFile]int64{}
 	for _, t := range snapshotTars(m) {
-		r, wait, err := unzstd(ctx, snap, t.file, snapshotContainer(cwd, "-"+filepath.Base(snap)+"-check"))
+		r, wait, err := unzstd(ctx, snap, t.file, snapshotContainer(cwd, "-"+filepath.Base(snap)+suffix))
 		if err != nil {
-			return err
+			return nil, err
 		}
 		es, err := tarEntriesIn(r)
 		_, _ = io.Copy(io.Discard, r)
@@ -2113,24 +2158,64 @@ func snapshotCheckTars(cwd string, p snapshotPaths, snap string, restore bool) (
 			// A take names members plainly; the extraction matches by that
 			// name alone (GNU tar takes ./storage/x only by ./storage).
 			err = errors.New("it names " + t.name + "'s members otherwise than " + t.name + "/...")
-		case t.volume == "":
+		case t.volume == "" && services != nil:
 			err = linkAtBind(es[0], services)
 		}
 		if err != nil {
-			return fmt.Errorf("snapshot %s's %s: %v: nothing restored", filepath.Base(snap), t.file, err)
+			return nil, fmt.Errorf("snapshot %s's %s: %v: nothing restored", filepath.Base(snap), t.file, err)
 		}
 		sizes[t] = es[0].size
 	}
-	// An import checks the tars alone: its images come at its restore,
-	// pulled as its own listing names them (cut to the current release's
-	// services and repositories at the import), and its space too.
-	if !restore {
-		return nil
+	return sizes, nil
+}
+
+// envDiffers warns when snap's shared/.env differs from the environment's, which a restore
+// without --with-env keeps: data made under the snapshot's values (a database's password)
+// may not work with these. Its hint is the same restore with --with-env.
+func envDiffers(cwd string, p snapshotPaths, snap string, noCode bool) {
+	keys, differs := envKeysDiffer(filepath.Join(snap, remote.SnapshotData, "shared.env"), filepath.Join(p.base, "shared", ".env"))
+	if !differs {
+		return
 	}
-	// Its images are a release's: a full restore's fetch pulls its pulled
-	// names as they are now and builds what is gone.
-	restoreSpace(ctx, cwd, filepath.Base(snap), projectDir, services, sizes)
-	return nil
+	in := " in " + strings.Join(keys, ", ")
+	if len(keys) == 0 {
+		in = ""
+	}
+	// The same restore again, its env too (review: a --no-code
+	// restore's hint was a full one when copied).
+	again := "--snapshots restore " + filepath.Base(snap) + " --with-env"
+	if noCode {
+		again = "--snapshots restore " + filepath.Base(snap) + " --no-code --with-env"
+	}
+	report.Say(report.WarnLevel, "the snapshot's shared/.env differs from the environment's"+in+": kept as it is", []string{"data made under the snapshot's values (a database's password) may not work with these"},
+		offer(report.Hint, "--with-env brings it back too:", sessionHint(cwd).Releasing(again), "--with-env brings it back too, on this environment's restore"))
+}
+
+// restoreLook says, before a restore's question, what decides whether it will work: snap's
+// shared/.env differing (unless withEnv), and its data not fitting, measured against the code
+// at cwd (the current release's: the restored one is not made yet). It changes nothing and
+// refuses nothing: the restore checks everything again. It exits 0 only when it looked at
+// everything, which spares the restore saying it again (RestoreLookedEnv), and 1, saying
+// nothing more, when it could not.
+func restoreLook(cwd string, p snapshotPaths, snap string, withEnv, noCode bool) int {
+	if !withEnv {
+		envDiffers(cwd, p, snap, noCode)
+	}
+	ctx, stop := interruptible()
+	defer stop()
+	m, err := readManifest(snap)
+	if err != nil || m.format != remote.SnapshotFormat || ensureUtilImage(ctx) != nil {
+		return 1
+	}
+	projectDir, services, err := cli.SyncServices(cwd, os.Environ())
+	if err != nil {
+		return 1
+	}
+	sizes, err := tarSizes(ctx, cwd, snap, m, "-look", nil)
+	if err != nil || !restoreSpace(ctx, cwd, filepath.Base(snap), projectDir, services, sizes) {
+		return 1
+	}
+	return 0
 }
 
 // restoreSpace warns, before anything stops, when what a restore of the
@@ -2142,11 +2227,11 @@ func snapshotCheckTars(cwd string, p snapshotPaths, snap string, restore bool) (
 // the services down and the environment marked. Measured as root in the
 // util image (volumes are root's), only volumes that exist mounted
 // (docker run would make a missing one); one it cannot measure says
-// nothing.
-func restoreSpace(ctx context.Context, cwd, id, projectDir string, services []cli.SyncService, sizes map[snapshotTarFile]int64) {
+// nothing, and false.
+func restoreSpace(ctx context.Context, cwd, id, projectDir string, services []cli.SyncService, sizes map[snapshotTarFile]int64) bool {
 	mnt, err := dataMnt(projectDir)
 	if err != nil {
-		return
+		return false
 	}
 	// Only what the restore writes: the entries and volumes the code's
 	// services with data have.
@@ -2172,7 +2257,14 @@ func restoreSpace(ctx context.Context, cwd, id, projectDir string, services []cl
 		p := "/m/" + t.name
 		if t.volume != "" {
 			name := names[t.name]
-			if ok, err := volumeExists(ctx, name); name == "" || err != nil || !ok {
+			if name == "" {
+				continue
+			}
+			ok, err := volumeExists(ctx, name)
+			if err != nil {
+				return false
+			}
+			if !ok {
 				continue
 			}
 			run = append(run, "-v", name+":/v/"+t.name+":ro")
@@ -2182,14 +2274,14 @@ func restoreSpace(ctx context.Context, cwd, id, projectDir string, services []cl
 		need[p] = n
 	}
 	if len(paths) == 0 {
-		return
+		return true
 	}
 	sort.Strings(paths)
 	args := append(append(append(append([]string{"run", "--rm"}, snapshotContainer(cwd, "-"+id+"-space").runArgs()...), "--network", "none"), run...), append([]string{remote.UtilImage, "sh", "-c", spaceProbeScript, "sh"}, paths...)...)
 	trace(append([]string{"docker"}, args...))
 	out, err := exec.CommandContext(ctx, "docker", args...).Output()
 	if err != nil {
-		return
+		return false
 	}
 	free := map[string]int64{}
 	have := map[string]int64{}
@@ -2197,12 +2289,12 @@ func restoreSpace(ctx context.Context, cwd, id, projectDir string, services []cl
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 		f := strings.Split(line, "\t")
 		if len(f) != 4 {
-			return
+			return false
 		}
 		avail, err1 := strconv.ParseInt(f[2], 10, 64)
 		used, err2 := strconv.ParseInt(f[3], 10, 64)
 		if err1 != nil || err2 != nil {
-			return
+			return false
 		}
 		free[f[1]] = avail * 1024
 		have[f[1]] += used * 1024
@@ -2213,6 +2305,7 @@ func restoreSpace(ctx context.Context, cwd, id, projectDir string, services []cl
 			report.Warn("snapshot "+id+"'s data may not fit on "+fs+": "+size(want[fs])+" to write, "+size(room)+" free with what it replaces (sparse files counted whole)", "a disk filled midway fails the restore after its first write: the services stay down and the environment marked until a restore completes")
 		}
 	}
+	return true
 }
 
 // restoredEntries are the entries of mnt a restore of m writes under
@@ -2445,6 +2538,10 @@ func snapshotRestoreData(cwd string, p snapshotPaths, snap, rel string, noCode b
 	if err != nil {
 		return fail(err.Error())
 	}
+	// Before anything stops, unless the look before the question said it.
+	if os.Getenv(remote.RestoreEnvEnv) == "" && os.Getenv(remote.RestoreLookedEnv) == "" {
+		envDiffers(cwd, p, snap, noCode)
+	}
 	// What its snapshot of the data it replaces left stopped (release
 	// snapshots on, its pre-restore pass in this same session, named by
 	// remote.RestoreSnapshotEnv) stays down for its data step, never
@@ -2636,19 +2733,6 @@ func snapshotRestoreData(cwd string, p snapshotPaths, snap, rel string, noCode b
 				report.Info("shared/" + to + " restored from the snapshot")
 			}
 		}
-	} else if keys, differs := envKeysDiffer(filepath.Join(snap, remote.SnapshotData, "shared.env"), filepath.Join(p.base, "shared", ".env")); differs {
-		in := " in " + strings.Join(keys, ", ")
-		if len(keys) == 0 {
-			in = ""
-		}
-		// The same restore again, its env too (review: a --no-code
-		// restore's hint was a full one when copied).
-		again := "--snapshots restore " + id + " --with-env"
-		if noCode {
-			again = "--snapshots restore " + id + " --no-code --with-env"
-		}
-		report.Say(report.WarnLevel, "the snapshot's shared/.env differs from the environment's"+in+": kept as it is", nil,
-			offer(report.Hint, "--with-env brings it back too:", sessionHint(cwd).Releasing(again), "--with-env brings it back too, on this environment's restore"))
 	}
 	// It lands under the variables it leaves (its labels read with the
 	// snapshot's, --with-env, moved in place above): its history comes back
@@ -2832,7 +2916,7 @@ var restoringUnder = regexp.MustCompile(regexp.QuoteMeta(report.Prefix) + `resto
 func restoreWords(t *remote.Target, noCode bool) liveWords {
 	w := releaseWords(t, "restore")
 	logs := remote.SeeHint(targetRef(t), "how it ends", "--log")
-	w.goesOn = goesOnSays(t, "restore", "writing the data", logs)
+	w.goesOn = goesOnSays(t, "restore", "while it writes the data", logs)
 	w.lostAfter.msg = lostSays(t, "past its point of no return", "the restore was writing the data there, or about to")
 	w.hadGone = says("it was writing the data already, and went on", logs)
 	if noCode {
@@ -2845,13 +2929,9 @@ func restoreWords(t *remote.Target, noCode bool) liveWords {
 // the session's is.
 var restoringAs = regexp.MustCompile(regexp.QuoteMeta(report.Prefix) + `restoring snapshot [0-9]{14} as release ([0-9]{14})`)
 
-// runRestore implements devopsy @<target> --snapshots restore <id>
-// [--no-code] [--with-env] [--yes]: the snapshot's id resolved (a unique
-// prefix), the environment's full name asked for, then the restore's one
-// session, an activation's (liveSession), its log the new release's.
-// resolveSnapshot is the complete snapshot word names on t: its id, else
-// the one id it starts; else a failure saying nothing, and its code.
-func resolveSnapshot(t *remote.Target, projectName, word, nothing string) (string, int) {
+// resolveSnapshot is the complete snapshot word names on t (pickSnapshot, whole and args as
+// it takes them); else a failure said, and its code.
+func resolveSnapshot(t *remote.Target, projectName, word, nothing string, whole bool, args []string) (string, int) {
 	var out bytes.Buffer
 	code, err := remote.SSH(t, remote.SnapshotsScript(t, projectName), bytes.NewReader(nil), &out, false)
 	if err != nil || code != 0 {
@@ -2860,16 +2940,29 @@ func resolveSnapshot(t *remote.Target, projectName, word, nothing string) (strin
 		}
 		return "", max(code, 1)
 	}
-	var ids, match []string
+	var ids []string
 	for _, line := range strings.Split(out.String(), "\n") {
 		if f := strings.Split(line, "\t"); len(f) >= 6 && f[5] == "" {
 			ids = append(ids, f[0])
 		}
 	}
+	id, err := pickSnapshot(t, ids, word, nothing, whole, args)
+	if err != nil {
+		report.Fail(err)
+		return "", 1
+	}
+	return id, 0
+}
+
+// pickSnapshot is the snapshot of ids word names: its id, else the one it is the start of.
+// whole (--yes, where nothing asks first and shows the id) takes the id whole only: a start
+// (2026, every id's) would act on a snapshot no one saw named; its fix is the command typed,
+// args after --snapshots, with the whole id. nothing is what does not happen.
+func pickSnapshot(t *remote.Target, ids []string, word, nothing string, whole bool, args []string) (string, error) {
+	var match []string
 	for _, id := range ids {
 		if id == word {
-			match = []string{id}
-			break
+			return id, nil
 		}
 		if strings.HasPrefix(id, word) {
 			match = append(match, id)
@@ -2877,15 +2970,25 @@ func resolveSnapshot(t *remote.Target, projectName, word, nothing string) (strin
 	}
 	switch {
 	case len(match) == 0:
-		report.Fail(&report.Failure{Msg: fmt.Sprintf("%s has no snapshot %s: %s", t.Address, word, nothing), Details: []string{"its snapshots: " + cmp.Or(strings.Join(ids, " "), "none")}})
-		return "", 1
+		return "", &report.Failure{Msg: fmt.Sprintf("@%s has no snapshot %s: %s", targetRef(t), word, nothing), Details: []string{"its snapshots: " + cmp.Or(strings.Join(ids, " "), "none")}}
 	case len(match) > 1:
-		report.Fail(&report.Failure{Msg: fmt.Sprintf("%s starts several snapshots (%s): %s", word, strings.Join(match, " "), nothing)})
-		return "", 1
+		return "", &report.Failure{Msg: fmt.Sprintf("%s starts several snapshots (%s): %s", word, strings.Join(match, " "), nothing)}
+	case whole:
+		again := slices.Clone(args)
+		if i := slices.Index(again, word); i >= 0 {
+			again[i] = match[0]
+		}
+		cmd := cmp.Or(commandWith(map[string]string{word: match[0]}), "devopsy @"+targetRef(t)+" --snapshots "+strings.Join(again, " "))
+		return "", &report.Failure{Msg: fmt.Sprintf("%s is only the start of snapshot %s's id, and --yes takes a whole one: %s", word, match[0], nothing),
+			Remedies: []report.Remedy{report.Fix("name it whole:", cmd)}}
 	}
-	return match[0], 0
+	return match[0], nil
 }
 
+// runRestore implements devopsy @<target> --snapshots restore <id>
+// [--no-code] [--with-env] [--yes]: the snapshot's id resolved (a unique
+// prefix, asked about), the environment's full name asked for, then the restore's one
+// session, an activation's (liveSession), its log the new release's.
 func runRestore(t *remote.Target, projectName string, args []string) int {
 	var words, accept []string
 	yes, noCode, withEnv := false, false, false
@@ -2917,10 +3020,11 @@ func runRestore(t *remote.Target, projectName string, args []string) int {
 		// history: nothing is checked, so nothing to accept.
 		return usage(t, cli.UsageError{Flag: "--snapshots restore", Word: "--accept-image", Details: []string{"--accept-image is for --no-code: a full restore brings the snapshot's code and images back with its data, and checks nothing"}})
 	}
-	id, code := resolveSnapshot(t, projectName, words[1], "nothing restored")
+	id, code := resolveSnapshot(t, projectName, words[1], "nothing restored", yes, args)
 	if code != 0 {
 		return code
 	}
+	looked := ""
 	what := "snapshot " + id + "'s data, code and the images that ran on them"
 	if noCode {
 		what = "snapshot " + id + "'s data and the images that ran on it, under its current release"
@@ -2929,20 +3033,37 @@ func runRestore(t *remote.Target, projectName string, args []string) int {
 		what += ", and its shared/.env"
 	}
 	if !yes {
+		// What decides whether it will work, said while --with-env can still be added; the
+		// restore then says it no more, unless the look did not complete. Without a terminal
+		// the question refuses, and nothing is looked at.
+		if atTerminal() {
+			report.Info("looking at snapshot " + id + " before asking")
+			if code, err := remote.SSH(t, remote.RestoreLookScript(t, projectName, id, withEnv, noCode, false), bytes.NewReader(nil), io.Discard, false); err == nil && code == 0 {
+				looked = remote.RestoreLookedEnv + "=1; export " + remote.RestoreLookedEnv + "\n"
+			}
+		} else if !withEnv {
+			// The question refuses: what --with-env would change is said first, the tars unread.
+			_, _ = remote.SSH(t, remote.RestoreLookScript(t, projectName, id, withEnv, noCode, true), bytes.NewReader(nil), io.Discard, false)
+		}
 		how := ", as a new release"
 		if noCode {
 			how = ""
 		}
-		if err := typeToGoOn(fmt.Sprintf("this replaces @%s's data with %s%s (%s:%s): what it holds now goes", t.Address, what, how, t.Host, t.Path), nil, envWord(t), "nothing restored", false, report.Hint("a snapshot first keeps it:", "devopsy @"+targetRef(t)+" --snapshot")); err != nil {
+		if err := typeToGoOn(fmt.Sprintf("this replaces @%s's data with %s%s (%s:%s): what it holds now goes", targetRef(t), what, how, t.Host, t.Path), nil, envWord(t), "nothing restored", false, yesFix(commandWith(map[string]string{words[1]: id}), false), report.Hint("a snapshot first keeps it:", "devopsy @"+targetRef(t)+" --snapshot")); err != nil {
 			return failErr(err)
 		}
 	}
 	rlog := newReleaseLog("restore", t)
 	log := report.Default().Tee(rlog.Line)
-	log.Info(fmt.Sprintf("restoring %s (%s:%s) from snapshot %s", t.Address, t.Host, t.Path, id))
+	log.Info(fmt.Sprintf("restoring @%s (%s:%s) from snapshot %s", targetRef(t), t.Host, t.Path, id))
 	opts := &remote.RestoreOptions{Snapshot: id, WithEnv: withEnv, By: remote.Whoami()}
+	// An error of the server's that reached the operator is the restore's one.
+	var erred atomic.Bool
 	if noCode {
-		code = liveSession(t, imagesAccept(accept)+remote.RestoreDataScript(t, projectName, opts), rlog, log, restoreWords(t, true))
+		words := restoreWords(t, true)
+		words.erred = &erred
+		code = liveSession(t, looked+imagesAccept(accept)+remote.RestoreDataScript(t, projectName, opts), rlog, log, words)
+		restoreOutcome(t, id, code, erred.Load(), log)
 		rlog.Line(report.Line(report.InfoLevel, fmt.Sprintf("restore exited %d", code)))
 		text := rlog.Text()
 		if m := restoringUnder.FindSubmatch(text); m != nil {
@@ -2952,7 +3073,10 @@ func runRestore(t *remote.Target, projectName string, args []string) int {
 		}
 		return code
 	}
-	code = liveSession(t, remote.RestoreScript(t, projectName, opts), rlog, log, restoreWords(t, false))
+	full := restoreWords(t, false)
+	full.erred = &erred
+	code = liveSession(t, looked+remote.RestoreScript(t, projectName, opts), rlog, log, full)
+	restoreOutcome(t, id, code, erred.Load(), log)
 	rlog.Line(report.Line(report.InfoLevel, fmt.Sprintf("restore exited %d", code)))
 	text := rlog.Text()
 	if m := restoringAs.FindSubmatch(text); m != nil {
@@ -2961,6 +3085,25 @@ func runRestore(t *remote.Target, projectName string, args []string) int {
 		}
 	}
 	return code
+}
+
+// restoreOutcome ends a failed restore of snapshot id on t (code its session's) saying what
+// it left when its mark is there and no error of the server's reached the operator (erred),
+// and where its ways out are: the server's own lines, its error and ways out among them, may
+// not have reached the operator (its output goes through a file on the disk a restore may
+// have filled), and its mark is what decides. One that did reach is the restore's one error.
+func restoreOutcome(t *remote.Target, id string, code int, erred bool, log *report.Logger) {
+	if code == 0 || code == 130 || erred {
+		return
+	}
+	var out bytes.Buffer
+	if c, err := remote.SSH(t, remote.CurrentExistsScript(t, nil), bytes.NewReader(nil), &out, false); err != nil || c != 0 {
+		return
+	}
+	if mark := remote.ParseCurrent(out.String()).Mark; mark != nil && mark.IsRestore() && mark.From == id {
+		log.Say(report.ErrorLevel, "the restore of snapshot "+id+" did not complete: what it stopped stays down, and @"+targetRef(t)+" is marked until a restore completes", nil,
+			remote.SeeHint(targetRef(t), "what finishes it", "--status"))
+	}
 }
 
 // snap is a snapshot as --snapshots lists it.

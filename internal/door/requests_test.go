@@ -231,6 +231,16 @@ func TestDecideRefuses(t *testing.T) {
 	}
 }
 
+// A docker command the door does not take for a project user says what it takes instead,
+// never that an admin may grant more, which nothing lets an admin do.
+func TestDecideRefusesSayingWhatItTakes(t *testing.T) {
+	t.Parallel()
+	_, err := decide(t, "exec", "mine", "sh")
+	if err == nil || !strings.Contains(err.Error(), "refused: docker exec mine sh: a project user's docker takes docker compose, for its own project, and only what devopsy itself calls of the rest") || strings.Contains(err.Error(), "grant") {
+		t.Errorf("exec in its own: %v", err)
+	}
+}
+
 // Filters widen each other, so a listing is cut by id whatever they say.
 func TestDecidePS(t *testing.T) {
 	t.Parallel()

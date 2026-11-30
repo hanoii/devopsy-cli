@@ -1052,14 +1052,32 @@ func applySetup(h setupHost, a setupApply) int {
 		}
 		report.Error(msg, details...)
 	}
+	// newRecord is the record this apply made first, said last, once the setup went through
+	// (Docker's restart included): after a failure, a line saying the server is set up would
+	// be read last.
+	newRecord := ""
 	end := func() int {
+		code := 0
 		if (refused || failures > 0) && !a.upgrade {
-			return 1
+			code = 1
 		}
-		return 0
+		if newRecord != "" && code == 0 && failures == 0 {
+			report.Info("this server is set up by devopsy now: its record is " + newRecord)
+		}
+		return code
 	}
 	failed := func(msg string, details ...string) int {
 		fail(msg, details...)
+		return end()
+	}
+	// outcome ends an apply that refusals stopped, saying what it left: info after the
+	// refusals' errors, which said why; under --upgrade, whose refusals are warnings, a warning
+	// naming --server-setup, as fail says it.
+	outcome := func(msg string) int {
+		if a.upgrade {
+			return failed(msg)
+		}
+		report.Info(msg)
 		return end()
 	}
 	record := setup.RecordPath(remote.UserConfigFile())
@@ -1117,7 +1135,7 @@ func applySetup(h setupHost, a setupApply) int {
 				fail(err.Error())
 			}
 		}
-		return failed(cmp.Or(refusedLine(f), nothingChanged))
+		return outcome(cmp.Or(refusedLine(f), nothingChanged))
 	}
 	// The chains read as root (an apply may build the util image), so a wipe reads to load
 	// again.
@@ -1289,7 +1307,7 @@ func applySetup(h setupHost, a setupApply) int {
 		if err := setup.WriteRecord(record, next); err != nil {
 			fail(err.Error())
 		} else if !rd.exists {
-			report.Info("this server is set up by devopsy now: its record is " + record)
+			newRecord = record
 		}
 	}
 	if queued {
@@ -1398,7 +1416,12 @@ func applySetup(h setupHost, a setupApply) int {
 		dropInWaits(rd.space != "")
 	}
 	if line := refusedLine(f); line != "" {
-		report.Say(sayLevel(a.upgrade), line, nil)
+		// After the refusals' errors, the outcome; under --upgrade a warning, as they are.
+		if a.upgrade {
+			report.Warn(line)
+		} else {
+			report.Info(line)
+		}
 	}
 	return end()
 }
@@ -1655,11 +1678,11 @@ func sayRootLines(out string, parts []string, root string) {
 		case remote.SetupPut:
 			switch {
 			case rest == setup.DaemonFile && len(parts) > 0:
-				report.Info("put " + rest + ": " + strings.Join(parts, ", "))
+				report.Info("wrote " + rest + ": " + strings.Join(parts, ", "))
 			case rest == setup.DeployUserFile:
 				report.Info(who + " is now this server's deploy user (" + rest + "): any other login is refused, except root and project users")
 			default:
-				report.Info("put " + rest)
+				report.Info("wrote " + rest)
 			}
 		case remote.SetupMade:
 			report.Info("made the release root " + rest)

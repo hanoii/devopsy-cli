@@ -125,9 +125,11 @@ func sayLevels(t *remote.Target, level *remote.Level, verb string, keys []string
 	if level != nil {
 		ours, flag, oursSays = level.Name, "--vars-"+level.Name, "the "+level.Name+"'s .env"
 	}
+	// The target itself by its address as typed; another environment under the level by its
+	// server and path, which no one typed.
 	addr := func(dir string) string {
 		switch {
-		case dir == "":
+		case dir == "" || level != nil && level.Dir+"/"+dir == t.Path:
 			return targetRef(t)
 		case level != nil && level.Name == "instance":
 			return t.Host + ":" + filepath.Base(level.Dir) + "/" + dir

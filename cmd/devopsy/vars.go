@@ -69,7 +69,11 @@ func runVars(t *remote.Target, flag string, args []string, lookup func(string) (
 	}
 	for _, k := range args {
 		if !remote.VarNameRe.MatchString(k) {
-			return usage(t, cli.UsageError{Flag: flag + " " + action, Word: k, Details: []string{"it takes variables' names: values never go in arguments, set reads them from your environment, a prompt or stdin"}})
+			u := cli.UsageError{Flag: flag + " " + action, Word: k, Details: []string{"it takes variables' names: values never go in arguments, set reads them from your environment, a prompt or stdin"}}
+			if action == "set" {
+				u.Remedies = valuesInArgs(t, flag, args, show)
+			}
+			return usage(t, u)
 		}
 		if err := uids.Reserved(k); err != nil && action == "set" {
 			return fail(err.Error())
@@ -211,7 +215,12 @@ func varValue(k string, only, show bool, lookup func(string) (string, bool)) (st
 		return v, nil
 	}
 	if atTerminal() {
-		report.Default().Prompt(k + ":")
+		// A hidden prompt says so: typing that shows nothing reads as a hang.
+		if show {
+			report.Default().Prompt("value of " + k + ":")
+		} else {
+			report.Default().Prompt("value of " + k + " (hidden):")
+		}
 		if show {
 			line, err := stdinReader.ReadString('\n')
 			if err == io.EOF && line != "" {
@@ -429,11 +438,11 @@ func outcomeOf(t *remote.Target, a remote.Applied, edit cli.Edit) outcome {
 	}
 	switch a.Word {
 	case "none":
-		return outcome{details: []string{"no environment there is released yet: each one's first release applies it"}}
+		return outcome{details: []string{"no environment there is live yet: each one's first release applies the change"}}
 	case "plain":
 		return outcome{details: []string{"running containers keep their old values until they are recreated"}}
 	case "first":
-		return outcome{details: []string{"nothing is released there yet: its first release applies it"}}
+		return outcome{details: []string{"nothing is live there yet: its first release applies the change"}}
 	case "busy":
 		return outcome{details: []string{"not checked, its lock is held now"}}
 	case "marked":
@@ -534,4 +543,27 @@ func localSecrets(projectDir string) []string {
 		return nil
 	}
 	return p.Secrets
+}
+
+// valuesInArgs is the fix of a set given KEY=value (the first form anyone types): the same
+// set by the keys alone, their values left to the environment or the prompt, none of them
+// repeated, --show kept when typed; nil when a word is neither a name nor KEY=value.
+func valuesInArgs(t *remote.Target, flag string, args []string, show bool) []report.Remedy {
+	var keys []string
+	for _, a := range args {
+		k, _, _ := strings.Cut(a, "=")
+		if !remote.VarNameRe.MatchString(k) {
+			return nil
+		}
+		keys = append(keys, k)
+	}
+	text := "give the value in the environment, or type it at the prompt:"
+	if len(keys) > 1 {
+		text = "give the values in the environment, or type them at the prompts:"
+	}
+	set := " set "
+	if show {
+		set = " set --show "
+	}
+	return []report.Remedy{report.Fix(text, "devopsy @"+targetRef(t)+" "+flag+set+strings.Join(keys, " "))}
 }

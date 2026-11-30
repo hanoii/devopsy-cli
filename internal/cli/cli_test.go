@@ -403,12 +403,12 @@ func TestBuildCommandRun(t *testing.T) {
 			t.Errorf("%s: %s reached the command", c.cmd, commandTargetInternal)
 		}
 	}
-	// A command typed without the address it needs is refused with the
-	// command to type instead.
+	// A command typed without the address it needs is refused with the way to type it, in
+	// words: the address is the one thing unknown, and a placeholder copied fails.
 	os.Remove(release)
-	for cmd, fix := range map[string]string{"push": "devopsy @<target> push", "deploy": "devopsy @<target> deploy", "tunnel": "devopsy @<server> tunnel"} {
+	for cmd, fix := range map[string]string{"push": "name a target before push (@vm1:prod, say)", "deploy": "name a target before deploy (@vm1:prod, say)", "tunnel": "name a server before tunnel (@vm1:, say)"} {
 		_, err := build(root, []string{cmd}, nil)
-		if r := report.Remedies(err); len(r) != 1 || !slices.Equal(r[0].Cmds, []string{fix}) {
+		if r := report.Remedies(err); len(r) != 1 || len(r[0].Cmds) != 0 || r[0].Text != fix {
 			t.Errorf("%s: %v, its fixes %+v, want %q", cmd, err, r, fix)
 		}
 	}
