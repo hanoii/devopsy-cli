@@ -1985,8 +1985,8 @@ exit 0
 	if rs := ParseReleases(out); len(rs) != 1 || rs[0].ID != "2" {
 		t.Errorf("releases parsed: %+v", rs)
 	}
-	// Each image with its version, else its short digest.
-	write(t, filepath.Join(root, "app/a/prod/releases/2", ImagesFile), "registry/app:abc\tI1\tapp\tpulled\tregistry/app@sha256:0123456789abcdef\t1.2\nmariadb:11\tI2\tdatabase\tpulled\tmariadb@sha256:0123456789abcdef\napp-a-prod-x\tI3\tx\town\n")
+	// Each image with its version, else its short digest, once however many services run it.
+	write(t, filepath.Join(root, "app/a/prod/releases/2", ImagesFile), "registry/app:abc\tI1\tapp\tpulled\tregistry/app@sha256:0123456789abcdef\t1.2\nmariadb:11\tI2\tdatabase\tpulled\tmariadb@sha256:0123456789abcdef\nmariadb:11\tI2\treplica\tpulled\tmariadb@sha256:0123456789abcdef\napp-a-prod-x\tI3\tx\town\n")
 	out, _ = run(ReleasesScript(target("a")))
 	if rs := ParseReleases(out); len(rs) != 1 || strings.Join(rs[0].Images, " ") != "registry/app:abc=1.2 mariadb:11=sha256:0123456789ab app-a-prod-x" {
 		t.Errorf("images with versions: %+v", rs)

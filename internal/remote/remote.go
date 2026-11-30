@@ -1559,7 +1559,7 @@ ls -1 "$base/releases" | grep -v '\.tmp$' | sort -r | while read -r r; do
   # Names, each with its version or short digest (name=version): the
   # ids stay on the server.
   i=
-  [ ! -f "$base/releases/$r/%s" ] || i=$(awk -F '\t' '$1 != "" { v = $6; if (v == "" && $5 != "") { v = $5; sub(/.*@/, "", v); v = substr(v, 1, 19) } printf "%%s%%s ", $1, (v == "" ? "" : "=" v) }' "$base/releases/$r/%s")
+  [ ! -f "$base/releases/$r/%s" ] || i=$(awk -F '\t' '$1 != "" { v = $6; if (v == "" && $5 != "") { v = $5; sub(/.*@/, "", v); v = substr(v, 1, 19) } n = $1 (v == "" ? "" : "=" v); if (!seen[n]++) printf "%%s ", n }' "$base/releases/$r/%s")
   printf '%%s\t%%s\t%%s\t%%s\t' "$r" "$c" "$f" "$i"
   [ ! -f "$base/releases/$r/%s" ] || tr -d '\n' < "$base/releases/$r/%s"
   echo
