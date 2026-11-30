@@ -107,3 +107,22 @@ func TestTerminalChildsColorsStayOnItsRows(t *testing.T) {
 		}
 	}
 }
+
+// Bug (review round 4, mythos4s): Copyable escapes every byte from 0x80 up in a locale that is
+// not UTF-8 wherever the line goes, a pipe and a file included, since it cannot tell a
+// terminal: a devopsy with no locale set (a CI job in a container, cron, a systemd unit) says
+// "CAF\xc3\x89" for a name, a path or a commit's subject in its own lines, where a server's
+// bytes through that same pipe pass as they came. Only a terminal reads 0x80 to 0x9f as
+// controls: the escape of a valid character belongs where the line is written to one (speak).
+//
+// Not parallel: it sets the locale's variables.
+func TestLoggerKeepsUTF8ThroughAPipeWithNoLocale(t *testing.T) {
+	for _, k := range []string{"LC_ALL", "LC_CTYPE", "LANG"} {
+		t.Setenv(k, "")
+	}
+	var buf strings.Builder
+	New(&buf, false, 0).Info("released café to the server")
+	if got := buf.String(); got != "devopsy: released café to the server\n" {
+		t.Errorf("through a pipe, with no locale: %q", got)
+	}
+}
