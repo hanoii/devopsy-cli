@@ -1,7 +1,14 @@
 # Working without a target
 
 A project is a `.devopsy/` directory beside its code. Every devopsy
-command finds it from the directory you run it in:
+command finds it from the directory you run it in, or the nearest parent
+that has one, and runs it only when it is yours or root's (root runs
+one of the user that called `sudo` too): a `.devopsy/` another user put
+in a parent directory refuses, naming its owner, rather than running
+its `.env` as you. `DEVOPSY_SAFE_PROJECTS`, read from your environment
+only (never a `.env`), names projects to run whoever owns them, their
+directories `:`-separated, each with what is below it, for example
+a container's root over a CI checkout.
 
 ```
 my-project/.devopsy/

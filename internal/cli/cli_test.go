@@ -898,3 +898,47 @@ func TestReleaseComposeFile(t *testing.T) {
 		t.Errorf("files for a listing beside a fetch file left: %s", got)
 	}
 }
+
+// A .devopsy/ is run only by its owner or root (root in a checkout of sudo's caller too), or
+// where devopsy's own environment names it safe, the project's directory or one above it: a
+// .devopsy/ another user planted in a parent directory (a shared /tmp, an unpacked archive)
+// would run its .env and env capability as whoever runs devopsy below it, and it refuses with
+// its owner named, never passed over for one further up.
+func TestProjectOwned(t *testing.T) {
+	t.Parallel()
+	const dot = "/srv/work/app/.devopsy"
+	for _, c := range []struct {
+		name          string
+		owner, euid   int
+		sudoUID, safe string
+		ok            bool
+	}{
+		{"its owner", 1001, 1001, "", "", true},
+		{"root's", 0, 1001, "", "", true},
+		{"another's", 61001, 1001, "", "", false},
+		{"root in sudo's caller's", 1001, 0, "1001", "", true},
+		{"root in another's", 61001, 0, "1001", "", false},
+		{"named safe", 61001, 1001, "", "/elsewhere:/srv/work/app", true},
+		{"below one named safe", 61001, 1001, "", "/srv/work/", true},
+		{"a name that only starts like it", 61001, 1001, "", "/srv/wo", false},
+		{"safe elsewhere", 61001, 1001, "", "/srv/other", false},
+	} {
+		err := projectOwned(dot, c.owner, c.euid, c.sudoUID, c.safe)
+		if (err == nil) != c.ok {
+			t.Errorf("%s: %v", c.name, err)
+		}
+		var e *ExitError
+		if err != nil && (!errors.As(err, &e) || e.Code != 1 || !strings.Contains(err.Error(), dot)) {
+			t.Errorf("%s: the refusal %v", c.name, err)
+		}
+	}
+	// Its own project, found up the tree, as ever.
+	root := project(t, "shop", map[string]string{"compose.yaml": minimalCompose})
+	sub := filepath.Join(root, "web")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if dir, err := FindProjectDir(sub); err != nil || dir != filepath.Join(root, ProjectDirName) {
+		t.Errorf("its own project: %q %v", dir, err)
+	}
+}

@@ -10,18 +10,21 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/compose-spec/compose-go/v2/dotenv"
 	"github.com/compose-spec/compose-go/v2/template"
 	"github.com/hanoii/devopsy-cli/internal/howto"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/remote"
+	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/skill"
 	"github.com/hanoii/devopsy-cli/internal/uids"
 	"go.yaml.in/yaml/v3"
@@ -198,11 +201,17 @@ type Help struct {
 
 func (h *Help) Error() string { return h.Text }
 
-// FindProjectDir walks up from dir until it finds a .devopsy directory.
+// FindProjectDir walks up from dir until it finds a .devopsy directory, refusing one that is not
+// the running user's to run (projectOwned): finding a project is never trusting it.
 func FindProjectDir(dir string) (string, error) {
 	for {
 		candidate := filepath.Join(dir, ProjectDirName)
 		if fi, err := os.Stat(candidate); err == nil && fi.IsDir() {
+			if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+				if err := projectOwned(candidate, int(st.Uid), os.Geteuid(), os.Getenv("SUDO_UID"), os.Getenv(SafeProjectsEnv)); err != nil {
+					return "", err
+				}
+			}
 			return candidate, nil
 		}
 		parent := filepath.Dir(dir)
@@ -211,6 +220,36 @@ func FindProjectDir(dir string) (string, error) {
 		}
 		dir = parent
 	}
+}
+
+// SafeProjectsEnv names, read only from devopsy's own environment (never a .env), the projects
+// (their directories, the one .devopsy/ is in, :-separated, each with what is below it) run
+// whoever owns them: a container's root over a checkout of the runner's user, in CI.
+const SafeProjectsEnv = "DEVOPSY_SAFE_PROJECTS"
+
+// projectOwned refuses the project at dot (its .devopsy/, of owner) for the user euid, as git
+// refuses a repository of another's: a .devopsy/ in a parent directory (a shared /tmp, an
+// unpacked archive) runs its .env and its env capability as whoever runs devopsy below it.
+// The user's own and root's pass, root's in one of sudo's caller (sudoUID: sudo devopsy up in
+// one's checkout) too, and any project safe names (SafeProjectsEnv).
+func projectOwned(dot string, owner, euid int, sudoUID, safe string) error {
+	if owner == euid || owner == 0 || euid == 0 && sudoUID == strconv.Itoa(owner) {
+		return nil
+	}
+	dir := filepath.Dir(dot)
+	for _, p := range filepath.SplitList(safe) {
+		if p = filepath.Clean(p); p != "." && (dir == p || strings.HasPrefix(dir, strings.TrimSuffix(p, "/")+"/")) {
+			return nil
+		}
+	}
+	name := func(uid int) string {
+		if u, err := user.LookupId(strconv.Itoa(uid)); err == nil {
+			return u.Username
+		}
+		return "uid " + strconv.Itoa(uid)
+	}
+	return &ExitError{Code: 1, Err: &report.Failure{Msg: fmt.Sprintf("refused: %s/ is %s's, not %s's: devopsy runs a project's .env and env capability as whoever runs it", dot, name(owner), name(euid)),
+		Remedies: []report.Remedy{report.Fix("run devopsy as " + name(owner) + ", who owns it"), report.Hint("or, a project you trust as its owner's, name it in "+SafeProjectsEnv+":", "export "+SafeProjectsEnv+"="+remote.QuoteWord(dir))}}}
 }
 
 // Env is an ordered set of environment variables.
