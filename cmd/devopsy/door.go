@@ -88,6 +88,12 @@ func doorServes() error {
 	if d.Space == "" {
 		return errors.New("door: no space:, the project users' directory, which --project-users setup writes")
 	}
+	// The ids the live users' list is written from at every request's start.
+	for _, u := range d.Users {
+		if _, _, err := readProjectID(door.ProjectIDFileOf(remote.DoorDir(), u.Project)); err != nil {
+			return err
+		}
+	}
 	r, err := remote.ReleaseSettings()
 	if err != nil {
 		return err
@@ -125,7 +131,8 @@ func refuseSettings(l *report.Logger, who string, code int, err error) int {
 // doorForNow is a judge's exit for a refusal of the moment, which the same request may pass
 // later: a vet's refusal for now or its verdict of the admin's (vetVerdict: it did not start,
 // ended past its bound, failed) or a wait for a lock that ran out (the live users' list, the
-// start locks, the generations). A start exits 2 for it all the same (startExit).
+// start locks, the generations). A start, handed over, exits 1 for it as for any refusal
+// (doorSide.startExit).
 const doorForNow = 4
 
 // doorLog, once the server's space is known, keeps what was refused and who asked:
@@ -1126,30 +1133,14 @@ func runDoor(args []string) int {
 // begin is a request's start past its stillAsked, args its words: the live users' list
 // rewritten, the vets' to read, a user under door: users: given its id first when it has none
 // (doorUsers.atStart), and the user's id and generations taken from users. Its code is the
-// request's exit, 0 to go on: a wait for the list's lock that ran out is of the moment, a
-// judge's doorForNow, as the start locks' and the generation's are, and 2 at any other request,
-// as a compose request's is (startExit).
+// request's exit, 0 to go on, any failure said by startFailed: a wait for the list's lock that
+// ran out is of the moment, a judge's doorForNow, and any other request's refusal (doorRefusal).
 func (s *doorSide) begin(users doorUsers, args []string) int {
 	users.bound = s.bound
+	s.judging = len(args) > 0 && args[0] == "judge"
 	var err error
 	if s.projectID, err = users.atStart(s.policy.Project); err != nil {
-		var unread *remote.DoorUnread
-		var ended waitEnded
-		switch {
-		case errors.As(err, &unread):
-			return refuseSettings(s.logger(), s.policy.User, doorRefusal(s.handedOver), err)
-		case errors.As(err, &ended):
-			// Its words name the list, never where the deploy user keeps it.
-			code := doorRefusedOn(s.logger(), doorRefusal(s.handedOver), fmt.Errorf("refused: %w", err))
-			if len(args) > 0 && args[0] == "judge" {
-				return doorForNow
-			}
-			return code
-		}
-		// What failed is the deploy user's files, its paths in the refusals' log alone.
-		doorRecord(fmt.Sprintf("refused: the live users' list: %v", err))
-		s.logger().Error("refused: the door could not update its list of the server's project users, which the server's admin finds in its refusals' log")
-		return doorRefusal(s.handedOver)
+		return s.startFailed(err)
 	}
 	s.liveUsers = door.LiveUsersOf(users.dir)
 	s.gens = generations{doorDir: users.dir, bound: s.bound}
@@ -1162,6 +1153,32 @@ func (s *doorSide) builderTiming() builderTiming {
 	t := s.timing.orServer()
 	t.lock = s.bound.within(t.lock)
 	return t
+}
+
+// startFailed refuses a request whose start failed on what the door keeps for its users (the
+// live users' list, a project's record of its starts: err), and is its exit: a wait that gave
+// up (waitEnded) in its own words, which name no path, for now, to try again; the door's
+// settings or its users' ids that do not read (remote.DoorUnread, what doorServes judges) by
+// W0014; anything else by W0015, for the admin. The whole error goes to the refusals' log alone: it names the deploy user's
+// paths.
+func (s *doorSide) startFailed(err error) int {
+	doorRecord(fmt.Sprintf("refused: %v", err))
+	l, code := s.logger(), doorRefusal(s.handedOver)
+	var ended waitEnded
+	if errors.As(err, &ended) {
+		l.Error("refused for now: " + string(ended) + ": try again")
+		if s.judging {
+			return doorForNow
+		}
+		return code
+	}
+	var unread *remote.DoorUnread
+	if errors.As(err, &unread) {
+		l.SayForAdmin(report.ErrorLevel, report.DoorConfigUnread)
+		return code
+	}
+	l.SayForAdmin(report.ErrorLevel, report.DoorRecordsUnwritten)
+	return code
 }
 
 // judgeBound is the one bound a request's waits share, from its start, for a judge (args its
@@ -1804,7 +1821,8 @@ func (c startChecked) release() {
 // A vet is given the same environment either way, so one policy judges both: what differs on
 // its stdin is the door's (a pin of image:, a sealed bind's source). A pull is answered here,
 // after the file's check. Its code is the request's exit, 0 to go on: doorForNow for a
-// refusal of the moment, 2 for any other, both said.
+// refusal of the moment at a judge, the request's refusal (doorRefusal) for any other, both
+// said.
 func (s *doorSide) startChecks(config string, file map[string]any, profiles, dir string, argv []string, ask startAsk) (c startChecked, code int) {
 	// A claim's copy is a work directory too, which a door killed mid-start leaves.
 	s.sweepWork()
@@ -1821,15 +1839,18 @@ func (s *doorSide) startChecks(config string, file map[string]any, profiles, dir
 	starts := door.StartsContainers(argv[0])
 	if starts {
 		if owners, c.locks, err = s.startLocks(real, c.name); err != nil {
-			s.refused(fmt.Errorf("refused: the start locks of %s: %w", real, err))
-			return c, doorForNow
+			// A wait that gave up is for now (startFailed); any other failure the file's.
+			var ended waitEnded
+			if errors.As(err, &ended) {
+				return c, s.startFailed(err)
+			}
+			return c, s.refused(fmt.Errorf("refused: the start locks of %s: %w", real, err))
 		}
 		// The project's current generation, before its vets, kept to compose's end as the start
 		// locks are: a vet may wait for the starts of a generation to end.
 		if len(s.vets) > 0 {
 			if c.gen, err = s.gens.take(s.policy.Project); err != nil {
-				s.refused(fmt.Errorf("refused: %w", err))
-				return c, doorForNow
+				return c, s.startFailed(err)
 			}
 		}
 	}
@@ -1925,7 +1946,7 @@ func (s *doorSide) startExit(code int) int {
 // labels of what the `up` would start (mayStart, checkImageLabels, claiming as a start does)
 // and runs no vet. It seals nothing, makes no entry, builds nothing and execs nothing, its
 // locks let go as it returns: its answer is its exit, 0 when a start would pass, doorForNow
-// for a refusal of the moment, else 2.
+// for a refusal of the moment, else doorAskRefused.
 func (s *doorSide) judge(config string, file map[string]any, profiles, dir string, images bool) int {
 	s.judging = true
 	ask := judgeVets
@@ -1934,12 +1955,6 @@ func (s *doorSide) judge(config string, file map[string]any, profiles, dir strin
 	}
 	c, code := s.startChecks(config, file, profiles, dir, []string{"up"}, ask)
 	c.release()
-	// A refusal with under a second of the judge's time left is that time spent, whatever step
-	// it stopped at: of the moment, never the file's.
-	if code == doorAskRefused && s.bound != nil && s.bound.within(0) < time.Second {
-		s.logger().Error("refused for now: this server's check of what would start ran out of its time, spent waiting for other work on the server: try again")
-		return doorForNow
-	}
 	return code
 }
 

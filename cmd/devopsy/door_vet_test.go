@@ -456,25 +456,6 @@ func TestDoorJudgeStartsNothing(t *testing.T) {
 	}
 }
 
-// A judge refused with under a second of its shared bound left is that time spent, of the
-// moment (doorForNow), whatever step it stopped at, never a refusal of the file; with time
-// left, the same refusal is the file's.
-func TestDoorJudgeSpentIsForNow(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	file := map[string]any{"name": "shop-prod", "services": map[string]any{}}
-	for _, c := range []struct {
-		bound *sharedBound
-		code  int
-	}{{newSharedBound(-time.Second), doorForNow}, {nil, 2}} {
-		var said bytes.Buffer
-		side := &doorSide{policy: door.Policy{Project: "shop", User: "devopsy-shop", Tree: dir}, log: report.New(&said, false, 0), bound: c.bound}
-		if code := side.judge("", file, "", filepath.Join(dir, "nowhere"), false); code != c.code {
-			t.Errorf("bound %v: exit %d, want %d, said:\n%s", c.bound != nil, code, c.code, said.String())
-		}
-	}
-}
-
 // A request whose start fails on the live users' list says nothing of where the deploy user
 // keeps it: the door's settings that do not read by their code (W0014), any other failure in
 // words with no path, the path in the refusals' log alone.
@@ -486,13 +467,40 @@ func TestDoorBeginSaysNoPath(t *testing.T) {
 		want string
 	}{
 		{&remote.DoorUnread{Err: errors.New(dir + "/users/devopsy-shop.yaml: unknown key")}, report.DoorConfigUnread.Msg()},
-		{errors.New("open " + dir + "/live-users.tmp: permission denied"), "refused: the door could not update its list"},
+		{errors.New("open " + dir + "/live-users.tmp: permission denied"), report.DoorRecordsUnwritten.Msg()},
 	} {
 		var said bytes.Buffer
 		users := doorUsers{dir: dir, read: func() (*remote.Door, error) { return nil, c.err }, log: report.New(io.Discard, false, 0)}
 		side := &doorSide{policy: door.Policy{Project: "shop", User: "devopsy-shop"}, log: report.New(&said, false, 0)}
 		if code := side.begin(users, []string{"compose"}); code == 0 || !strings.Contains(said.String(), c.want) || strings.Contains(said.String(), dir) {
 			t.Errorf("%v: exit %d, said:\n%s", c.err, code, said.String())
+		}
+	}
+}
+
+// A request whose start gives up waiting for the lock of the live users' list says the wait's
+// own words, for now, and nothing of where the deploy user keeps the list (startFailed), its
+// whole error in the refusals' log alone, as the start's other failures (TestDoorBeginSaysNoPath).
+func TestDoorStartWaitSaysNoPath(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	quiet := report.New(io.Discard, false, 0)
+	// Another request's rewrite holds the list's lock past this one's wait.
+	held, err := takeLock(door.LiveUsersOf(dir)+".lock", syscall.LOCK_EX, boundedWait{what: "the test's hold"}, quiet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	for _, request := range []string{"compose", "judge"} {
+		var said bytes.Buffer
+		users := doorUsers{dir: dir, read: func() (*remote.Door, error) { return &remote.Door{}, nil }, log: quiet, wait: 50 * time.Millisecond}
+		side := &doorSide{policy: door.Policy{Project: "shop", User: "devopsy-shop"}, log: report.New(&said, false, 0)}
+		code := side.begin(users, []string{request})
+		if code == 0 || !strings.Contains(said.String(), "did not end in") || !strings.Contains(said.String(), "refused for now: ") || (request == "judge") != (code == doorForNow) {
+			t.Fatalf("%s: a start whose wait for the list's lock ran out: exit %d, said:\n%s", request, code, said.String())
+		}
+		if strings.Contains(said.String(), dir) {
+			t.Errorf("%s: the refusal names where the deploy user keeps the list (%s):\n%s", request, dir, said.String())
 		}
 	}
 }

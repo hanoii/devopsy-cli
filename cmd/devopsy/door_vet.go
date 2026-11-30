@@ -94,8 +94,7 @@ func (s *doorSide) vet(v remote.DoorVet, checked []byte) int {
 		}
 		run := s.runVet(v, checked, rerun)
 		if err := s.gens.bump(run.bumps); err != nil {
-			doorRefusedOn(s.logger(), doorRefusal(s.handedOver), fmt.Errorf("refused: %w: try again", err))
-			return doorForNow
+			return s.startFailed(err)
 		}
 		if rerun || !run.again || run.broken != "" || run.killed {
 			return s.vetVerdict(v, run)
@@ -146,7 +145,8 @@ func (s *doorSide) runVet(v remote.DoorVet, checked []byte, rerun bool) vetRun {
 }
 
 // vetVerdict says what run gave and is the door's exit for it, 0 when it allows: a refusal of
-// the project's ends with the door's own line (vetRefusal), 2, one for now with the door's line
+// the project's ends with the door's own line (vetRefusal), the request's refusal (doorRefusal),
+// one for now with the door's line
 // saying to try again (vetForNow), doorForNow, and what is the admin's is said for the admin,
 // by its code (report.VetFailed, report.VetTimedOut), the vet's words above it, doorForNow: the
 // project has nothing to change for either. The refusals' log keeps the verdict and the vet's

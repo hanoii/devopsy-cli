@@ -666,8 +666,10 @@ case "$1 $2" in
   'volume ls') echo '["news-prod_db","news-prod"]' ;;
 esac
 `, 0o755)
+	// wiki's id that does not read keeps the door from serving anyone: the list says W0014 first
+	// and fails, as every request of the server's project users is refused (doorServes).
 	out, code := runDevopsy(t, t.TempDir(), []string{"DEVOPSY_HOME=" + home, "PATH=" + bin + ":" + fakeBin(t) + ":/usr/bin:/bin"}, "--project-users-step", "list")
-	if code != 0 || !strings.Contains(out, "devopsy: devopsy-shop has no key and still holds:\n"+
+	if code != 1 || !strings.HasPrefix(out, "devopsy: error: "+report.DoorConfigUnread.Msg()+"\n") || !strings.Contains(out, "devopsy: devopsy-shop has no key and still holds:\n"+
 		"devopsy: | the uid claims env:shop:prod\n"+
 		"devopsy: | the containers shop-stage-web-1\n"+
 		"devopsy: | a --project-users remove of shop with --destroy removes it with what it holds\n"+
@@ -682,7 +684,7 @@ esac
 		t.Errorf("list (%d):\n%s", code, out)
 	}
 	out, code = runDevopsy(t, t.TempDir(), []string{"DEVOPSY_HOME=" + home, "PATH=" + bin + ":" + fakeBin(t) + ":/usr/bin:/bin", remote.ServerEnv + "=devopsy@vm1:"}, "--project-users-step", "list")
-	if code != 0 || !strings.Contains(out, "devopsy: | the containers shop-stage-web-1\n"+
+	if code != 1 || !strings.Contains(out, "devopsy: | the containers shop-stage-web-1\n"+
 		"devopsy: | remove it with what it holds:\n"+
 		"devopsy: | $ devopsy @devopsy@vm1: --project-users remove shop --destroy\n") ||
 		!strings.Contains(out, "devopsy: | run it again, which completes it:\n"+

@@ -54,12 +54,14 @@ func readProjectID(file string) (id string, ok bool, err error) {
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", false, nil
 	}
+	// One that does not read is the door's settings not reading (remote.DoorUnread): every
+	// request of the server's project users is refused for it (doorServes).
 	if err != nil {
-		return "", false, err
+		return "", false, &remote.DoorUnread{Err: err}
 	}
 	id = strings.TrimSuffix(string(data), "\n")
 	if !door.ValidProjectID(id) {
-		return "", false, fmt.Errorf("%s holds no project id (%d lowercase hex digits)", file, door.ProjectIDLen)
+		return "", false, &remote.DoorUnread{Err: fmt.Errorf("%s holds no project id (%d lowercase hex digits)", file, door.ProjectIDLen)}
 	}
 	return id, true, nil
 }

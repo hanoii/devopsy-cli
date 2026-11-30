@@ -61,8 +61,13 @@ var LabelUnchecked = Code{"W0013", "a project's label is under no prefix the ser
 // answers no project user's request.
 var DoorConfigUnread = Code{"W0014", "the server's settings for project users do not read"}
 
+// DoorRecordsUnwritten: the door could not write what it keeps for its project users at a
+// request's start (the live users' list, a project's record of its starts), for another cause
+// than a wait or settings that do not read (a disk full, a mode changed), so it refuses.
+var DoorRecordsUnwritten = Code{"W0015", "the server could not update its records of project users"}
+
 // Codes is the registry, every code once, which docs/codes.md lists.
-var Codes = []Code{FirewallNotLoaded, SpaceUnguarded, OlderDevopsy, RebootNeeded, ClockUnsynced, KexecHandOver, SnapshotOnData, ToolMissing, NotDeployUser, DeployUserUnread, VetFailed, VetTimedOut, LabelUnchecked, DoorConfigUnread}
+var Codes = []Code{FirewallNotLoaded, SpaceUnguarded, OlderDevopsy, RebootNeeded, ClockUnsynced, KexecHandOver, SnapshotOnData, ToolMissing, NotDeployUser, DeployUserUnread, VetFailed, VetTimedOut, LabelUnchecked, DoorConfigUnread, DoorRecordsUnwritten}
 
 // CodeOf is the registry's code by its ID.
 func CodeOf(id string) (Code, bool) {
