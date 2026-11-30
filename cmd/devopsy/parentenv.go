@@ -115,8 +115,9 @@ func inheritVars(ctx context.Context, job *syncJob, rlog *releaseLog, pending bo
 		takes = append([]string{}, job.takes...)
 	}
 	var res bytes.Buffer
-	// Gated: the variables go once the child holds its release lock.
-	code, err := remote.Call{Target: c, Script: remote.InheritWriteScript(c, takes, pendingID), Stdin: strings.NewReader(remote.GatedInput(lines.String())), Stdout: &res, Gate: true}.Run(ctx)
+	// Gated: the variables go once the child holds its release lock, and a session gone silent
+	// meanwhile gives it back after the heartbeat's quiet time, as an upload does.
+	code, err := remote.Call{Target: c, Script: remote.HeartbeatLine() + remote.InheritWriteScript(c, takes, pendingID), Stdin: strings.NewReader(remote.GatedInput(lines.String())), Stdout: &res, Gate: true}.Run(ctx)
 	if err != nil {
 		return err
 	}

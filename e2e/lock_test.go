@@ -243,10 +243,11 @@ func TestRemovalsCutWhileWaitingForImages(t *testing.T) {
 	}
 }
 
-// --sync cut while its holder waits for the child's release lock (Ctrl-C
-// at a terminal, its connection dropped silently) changes nothing on the
-// child once the lock is free: its own services keep running, and
-// no sync hook runs there.
+// --sync cut while it waits for the child's release lock (Ctrl-C at a
+// terminal, its connection dropped silently) changes nothing on the child
+// once the lock is free: its own services keep running, and no sync hook
+// runs there. Its first wait is the write of what the child inherits,
+// which runs on every sync before the holder.
 //
 // Bug, the silent drop: the holder's watcher is never armed, and the
 // holder reads the session's end only after its prepare: once the lock
@@ -285,9 +286,9 @@ func TestSyncCutWhileWaiting(t *testing.T) {
 		if cut == "Ctrl-C" {
 			ctrlC(t)
 		} else {
-			// Only the holder's session: the release holding the lock
-			// keeps its own.
-			dropConnection(t, "[s]yncing into")
+			// Only the waiting session, the inherited variables' write: the
+			// release holding the lock keeps its own.
+			dropConnection(t, "[r]elease-inherit takes")
 		}
 		eventually(t, quiet(12, 30*time.Second), cut+": devopsy's end", func() bool {
 			_, code := op(t, "/", "pgrep -f '^devopsy @server'")
