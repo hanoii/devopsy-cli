@@ -196,15 +196,19 @@ type KeepOff struct {
 }
 
 // KeepsOff are t's KeepOff, manual first: a keep from defaults: is a count for the
-// environments that turn the kind on, never one.
+// environments that turn the kind on, never one, and an environment that turns it off itself
+// (enabled: false beside its keep) means it.
 func (t *Target) KeepsOff() []KeepOff {
 	var off []KeepOff
+	own := func(key string) bool {
+		from := t.From["snapshots."+key]
+		return from != "" && !strings.HasPrefix(from, "defaults in ")
+	}
 	for _, k := range []struct {
 		name string
 		set  SnapshotSetting
 	}{{"manual", t.SnapshotsManual}, {"release", t.SnapshotsRelease}} {
-		from := t.From["snapshots."+k.name+".keep"]
-		if !k.set.Enabled && from != "" && !strings.HasPrefix(from, "defaults in ") {
+		if !k.set.Enabled && own(k.name+".keep") && !own(k.name+".enabled") {
 			off = append(off, KeepOff{k.name, k.set.Keep})
 		}
 	}
