@@ -71,7 +71,7 @@ func runVars(t *remote.Target, flag string, args []string, lookup func(string) (
 		if !remote.VarNameRe.MatchString(k) {
 			u := cli.UsageError{Flag: flag + " " + action, Word: k, Details: []string{"it takes variables' names: values never go in arguments, set reads them from your environment, a prompt or stdin"}}
 			if action == "set" {
-				u.Remedies = valuesInArgs(t, flag, args)
+				u.Remedies = valuesInArgs(t, flag, args, show)
 			}
 			return usage(t, u)
 		}
@@ -433,11 +433,11 @@ func outcomeOf(t *remote.Target, a remote.Applied, edit cli.Edit) outcome {
 	}
 	switch a.Word {
 	case "none":
-		return outcome{details: []string{"no environment there is released yet: each one's first release applies it"}}
+		return outcome{details: []string{"no environment there is live yet: each one's first release applies the change"}}
 	case "plain":
 		return outcome{details: []string{"running containers keep their old values until they are recreated"}}
 	case "first":
-		return outcome{details: []string{"nothing is released there yet: its first release applies it"}}
+		return outcome{details: []string{"nothing is live there yet: its first release applies the change"}}
 	case "busy":
 		return outcome{details: []string{"not checked, its lock is held now"}}
 	case "marked":
@@ -542,8 +542,8 @@ func localSecrets(projectDir string) []string {
 
 // valuesInArgs is the fix of a set given KEY=value (the first form anyone types): the same
 // set by the keys alone, their values left to the environment or the prompt, none of them
-// repeated; nil when a word is neither a name nor KEY=value.
-func valuesInArgs(t *remote.Target, flag string, args []string) []report.Remedy {
+// repeated, --show kept when typed; nil when a word is neither a name nor KEY=value.
+func valuesInArgs(t *remote.Target, flag string, args []string, show bool) []report.Remedy {
 	var keys []string
 	for _, a := range args {
 		k, _, _ := strings.Cut(a, "=")
@@ -556,5 +556,9 @@ func valuesInArgs(t *remote.Target, flag string, args []string) []report.Remedy 
 	if len(keys) > 1 {
 		text = "give the values in the environment, or type them at the prompts:"
 	}
-	return []report.Remedy{report.Fix(text, "devopsy @"+targetRef(t)+" "+flag+" set "+strings.Join(keys, " "))}
+	set := " set "
+	if show {
+		set = " set --show "
+	}
+	return []report.Remedy{report.Fix(text, "devopsy @"+targetRef(t)+" "+flag+set+strings.Join(keys, " "))}
 }

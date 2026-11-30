@@ -791,6 +791,9 @@ func TestRemoteVars(t *testing.T) {
 		!strings.Contains(out, "devopsy: | to fix it:\ndevopsy: | give the values in the environment, or type them at the prompts:\ndevopsy: | $ devopsy @prod --vars set A C\n") || strings.Contains(out, "=d") {
 		t.Fatalf("value in argument (%d):\n%s", code, out)
 	}
+	if out, _ := run("", "@prod", "--vars", "set", "--show", "A=b"); !strings.Contains(out, "$ devopsy @prod --vars set --show A\n") {
+		t.Errorf("value in argument, --show typed:\n%s", out)
+	}
 	// A uid is the server's to give: one set by hand could be another tenant's.
 	if out, code := run("2000000001\n", "@prod", "--vars", "set", "DEVOPSY_UID"); code == 0 || !strings.Contains(out, "DEVOPSY_UID is devopsy's") {
 		t.Errorf("--vars set DEVOPSY_UID (%d):\n%s", code, out)
