@@ -246,7 +246,8 @@ func TestSnapshotRestoreSpaceWarns(t *testing.T) {
 // and the switch (the services stopped, then started by its run step),
 // its record naming the snapshot; the release it leaves stays live, a
 // rollback target. --with-env brings shared/.env and shared/inherit.env
-// back; without it a difference in either is said. The inherit.env it
+// back; without it a difference is said, of inherit.env in the keys the
+// release takes alone (prod, no child, takes none). The inherit.env it
 // brings back, which may come from another server's snapshot, sets only
 // what the release takes from a parent: here, as prod has none, nothing.
 func TestSnapshotRestore(t *testing.T) {
@@ -304,7 +305,7 @@ func TestSnapshotRestore(t *testing.T) {
 		}
 		rest = rest[i+len(want):]
 	}
-	if readString(filepath.Join(base, "shared", ".env")) != "DB_PASSWORD=new\n" || !strings.Contains(out, "devopsy: warning: the snapshot's shared/.env and shared/inherit.env differ from the environment's in DB_PASSWORD, INHERITED_PW: kept as they are\n") {
+	if readString(filepath.Join(base, "shared", ".env")) != "DB_PASSWORD=new\n" || !strings.Contains(out, "devopsy: warning: the snapshot's shared/.env differs from the environment's in DB_PASSWORD: kept as it is\n") {
 		t.Errorf("shared/.env without --with-env: %q\n%s", readString(filepath.Join(base, "shared", ".env")), out)
 	}
 	// The way to bring it back, a command that works as copied: devopsy
@@ -332,6 +333,30 @@ func TestSnapshotRestore(t *testing.T) {
 	}
 	if out, code := s.run(nil, "@prod", "--snapshots", "restore", "1999", "--yes"); code == 0 || !strings.Contains(out, "has no snapshot 1999: nothing restored") {
 		t.Errorf("a snapshot that is none (%d):\n%s", code, out)
+	}
+}
+
+// A child's restore without --with-env says the snapshot's inherit.env differs in a key its
+// release takes, before the question: data made under the snapshot's inherited password may
+// not work with the one it inherits now. A key it does not take is never named.
+func TestSnapshotRestoreSaysInheritedDiffers(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	write(t, filepath.Join(s.dot, "config.yaml"), "project: shop\ndefaults:\n  mode: image\n  release: deploy\nenvironments:\n  prod: {inherit: [PW]}\n  dev: {parent: prod}\n", 0o644)
+	s.releaseProd(nil)
+	write(t, filepath.Join(s.root, "shop", "prod", "shared", ".env"), "PW=old\n", 0o600)
+	if out, code := s.run(nil, "@dev", "--release"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	out, code := s.run(nil, "@dev", "--snapshot")
+	m := snapshotID.FindStringSubmatch(out)
+	if code != 0 || m == nil {
+		t.Fatalf("take (%d):\n%s", code, out)
+	}
+	write(t, filepath.Join(s.root, "shop", "dev", "shared", remote.InheritFile), "PW='new'\nEXTRA='x'\n", 0o600)
+	out, _ = s.run(nil, "@dev", "--snapshots", "restore", m[1])
+	if !strings.Contains(out, "devopsy: warning: the snapshot's shared/inherit.env differs from the environment's in PW: kept as it is\n") || strings.Contains(out, "EXTRA") {
+		t.Errorf("a restore whose inherited password differs:\n%s", out)
 	}
 }
 

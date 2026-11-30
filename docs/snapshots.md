@@ -179,7 +179,8 @@ its images](images.md#data-and-its-images); `--accept-image <service>`
 runs it anyway). Restore the snapshot whole in that case.
 
 `shared/.env` and a child's `shared/inherit.env` come back only with
-`--with-env`; without it, devopsy names the keys that differ in either,
+`--with-env`; without it, devopsy names the keys that differ (of
+`inherit.env`, those the release takes from its parent),
 since data made under the snapshot's values (a database's password,
 from another server) may not work with these. An `inherit.env` brought
 back sets only what the environment's release takes from its parent
