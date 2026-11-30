@@ -487,7 +487,7 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog,
 		base, rest, _ := strings.Cut(found, "\t")
 		id, hostKeys, _ := strings.Cut(rest, "\t")
 		if id != job.id {
-			log.Error("the session on @" + job.child.Address + " named another sync than this one, " + strconv.Quote(id) + ": nothing copied, aborting the sync")
+			log.Error("the session on @" + targetRef(job.child) + " named another sync than this one, " + strconv.Quote(id) + ": nothing copied, aborting the sync")
 			stopBeat()
 			_, _ = w.WriteString("abort\n")
 			w.Close()

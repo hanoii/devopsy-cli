@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/compose-spec/compose-go/v2/dotenv"
+	"github.com/hanoii/devopsy-cli/internal/remote"
+	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
 // A child on another server gets its parent's server's instance and
@@ -375,5 +377,18 @@ func TestCopyTextReadsAsTheFiles(t *testing.T) {
 		if !maps.Equal(got, want) {
 			t.Errorf("%s: the copy reads as %v, the files as %v:\n%s", c.name, got, want, text)
 		}
+	}
+}
+
+// The warning of the names a copy left out names the environments as typed (targetRef), as
+// saidCopied does of the same copy.
+func TestToolVarsLeftNamesTheChildAsTyped(t *testing.T) {
+	t.Parallel()
+	c := &remote.Target{Name: "dev", Typed: "dev", Address: "devopsy@vm2:dev", Host: "devopsy@vm2"}
+	src := &remote.Target{Name: "prod", Address: "devopsy@vm1:prod", Host: "devopsy@vm1"}
+	var out strings.Builder
+	toolVarsLeft(c, src, []string{"DOCKER_HOST"}, report.New(&out, false, 0))
+	if !strings.Contains(out.String(), "not copied into @dev\n") || strings.Contains(out.String(), "@devopsy@vm2:dev") {
+		t.Errorf("the child typed @dev, named otherwise:\n%s", out.String())
 	}
 }

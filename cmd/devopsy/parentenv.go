@@ -143,8 +143,8 @@ func copyText(raw map[string]string) (text string, keys, left []string, err erro
 // names a tool reads from its own environment (remote.ToolVar).
 func toolVarsLeft(c, src *remote.Target, names []string, log *report.Logger) {
 	if len(names) > 0 {
-		log.Warn(fmt.Sprintf("@%s's instance and project .env set %s, which tools on the host read themselves, never taken from another server: not copied into @%s", src.Address, report.JoinAnd(names), c.Address),
-			"set it on @"+c.Address+"'s own server, if it needs it")
+		log.Warn(fmt.Sprintf("@%s's instance and project .env set %s, which tools on the host read themselves, never taken from another server: not copied into @%s", targetRef(src), report.JoinAnd(names), targetRef(c)),
+			"set it on @"+targetRef(c)+"'s own server, if it needs it")
 	}
 }
 
