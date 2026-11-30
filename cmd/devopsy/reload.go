@@ -25,6 +25,7 @@ func reloadWords(t *remote.Target) liveWords {
 	return liveWords{
 		goesOn:     goesOnSays(t, "reload", "past its checks", logs),
 		cancelling: says("interrupted: cancelling the reload on @" + targetRef(t)),
+		cancelled:  says("interrupted: the reload on @" + targetRef(t) + " is cancelled: nothing reloaded"),
 		slow:       utterance{msg: "the server is cancelling it, first waiting for the release lock if another holds it", details: []string{leavesNow}},
 		lostAfter:  says(lostSays(t, "after the reload's checks", "the reload was under way there"), logs),
 		lostBefore: says(lostSays(t, "before the reload's checks passed", "nothing changed there"), remote.SeeHint(targetRef(t), "its state", "--status")),

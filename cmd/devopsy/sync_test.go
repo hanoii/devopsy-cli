@@ -4151,7 +4151,7 @@ func TestReleaseInterrupt(t *testing.T) {
 		return readString(outFile.Name()), cmd.ProcessState.ExitCode(), time.Since(start)
 	}
 	out, code, took := interrupt("FAKE_SLOW_PREPARE", "@slow", "--release", "--yes")
-	if code != 130 || took > 15*time.Second || !strings.Contains(out, "interrupted: cancelling the release on @slow") || s.current("slow") != "" {
+	if code != 130 || took > 15*time.Second || !strings.Contains(out, "devopsy: warning: interrupted: cancelling the release on @slow\n") || !strings.HasSuffix(out, "devopsy: error: interrupted: the release on @slow is cancelled, and nothing live changed there\n") || s.current("slow") != "" {
 		t.Errorf("before the switch (%d, %s), current %q:\n%s", code, took, s.current("slow"), out)
 	}
 	// The switch is known from the server's log marker, which needs GNU

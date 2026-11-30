@@ -1161,8 +1161,9 @@ type liveWords struct {
 	// goesOn is said once interrupted past the point of no return,
 	// cancelling when interrupted before it, slow when the server takes
 	// a while to cancel, lostAfter and lostBefore when the connection is
-	// lost, hadGone when it had passed that point already.
-	goesOn, cancelling, slow, lostAfter, lostBefore, hadGone utterance
+	// lost, hadGone when it had passed that point already; cancelled, when set, once the
+	// cancel is done (a cancel whose server says its end itself has none).
+	goesOn, cancelling, slow, lostAfter, lostBefore, hadGone, cancelled utterance
 }
 
 // utterance is one line to say: its message, details and remedies.
@@ -1205,6 +1206,7 @@ func releaseWords(t *remote.Target, kind string) liveWords {
 	return liveWords{
 		goesOn:     goesOnSays(t, kind, "past the switch", logs),
 		cancelling: says("interrupted: cancelling the " + kind + " on @" + targetRef(t)),
+		cancelled:  says("interrupted: the " + kind + " on @" + targetRef(t) + " is cancelled, and nothing live changed there"),
 		slow:       utterance{msg: "the server is cancelling it, first waiting for the release lock if another release holds it", details: []string{leavesNow}},
 		// Killed there, it never ends: --status names it (cut).
 		lostAfter:  says(lostSays(t, "at or after the switch", "the "+kind+" was at or past its switch there"), logs, remote.SeeHint(targetRef(t), "whether it was cut off", "--status")),
@@ -1290,12 +1292,16 @@ wait:
 			if live() {
 				goesOn()
 			} else {
-				words.cancelling.say(log, report.ErrorLevel)
+				// Under way: the error is the end's.
+				words.cancelling.say(log, report.WarnLevel)
 				slow = time.After(5 * time.Second)
 			}
 		}
 	}
 	if interrupted && !live() {
+		if words.cancelled.msg != "" && res.code != 0 {
+			words.cancelled.say(log, report.ErrorLevel)
+		}
 		return 130
 	}
 	if res.err == nil && res.code == sshLost {

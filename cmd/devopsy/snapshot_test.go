@@ -196,7 +196,7 @@ func TestSnapshotInterrupt(t *testing.T) {
 		_ = cmd.Process.Signal(syscall.SIGINT)
 		_ = cmd.Wait()
 		out := readString(outFile.Name())
-		if cmd.ProcessState.ExitCode() != 130 || time.Since(start) > 15*time.Second || !strings.Contains(out, "cancelling the snapshot") {
+		if cmd.ProcessState.ExitCode() != 130 || time.Since(start) > 15*time.Second || !strings.Contains(out, "devopsy: warning: interrupted: the server cancels the snapshot of @prod and starts its services again\n") {
 			t.Fatalf("%s: interrupt (%d, %s):\n%s", slow, cmd.ProcessState.ExitCode(), time.Since(start), out)
 		}
 		base := filepath.Join(s.root, "shop", "prod")
