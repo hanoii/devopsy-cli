@@ -1,6 +1,6 @@
 # Inherited variables
 
-`cmd/devopsy/sync.go` (`inheritVars`, `runInherit`), `cmd/devopsy/parentenv.go` (the parent's copy), `internal/remote/vars.go` (the read and write scripts); a child's variables from its parent, written by a sync (`internals/syncs.md`) and by `--inherit`.
+`cmd/devopsy/parentenv.go` (`inheritVars`, `runInherit`, the parent's copy), `internal/remote/vars.go` (the read and write scripts); a child's variables from its parent, written by a sync (`internals/syncs.md`) and by `--inherit`.
 
 ## inherit.env
 
