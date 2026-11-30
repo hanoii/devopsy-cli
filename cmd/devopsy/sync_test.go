@@ -1482,6 +1482,60 @@ func TestInheritRefusesAValueNoEnvironmentHolds(t *testing.T) {
 	}
 }
 
+// --sync into a child never released is refused before anything is made on its server, as one
+// error: the write of what it inherits, a sync's first session on the child, checks the
+// child's current release before it takes the lock, which never makes the directory.
+func TestSyncIntoAChildNeverReleasedLeavesNothing(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	out, code := s.run(nil, "@dev", "--sync", "--yes")
+	if code == 0 || !strings.Contains(out, "has no current release") {
+		t.Fatalf("--sync into a child never released (%d):\n%s", code, out)
+	}
+	if _, err := os.Stat(filepath.Join(s.root, "shop", "dev")); !os.IsNotExist(err) {
+		left, _ := filepath.Glob(filepath.Join(s.root, "shop", "dev", "*"))
+		t.Errorf("--sync into a child never released made its directory on the server (%v), holding %v:\n%s", err, left, out)
+	}
+	if n := strings.Count(out, "devopsy: error: "); n != 1 {
+		t.Errorf("--sync into a child never released says %d errors for one refusal:\n%s", n, out)
+	}
+}
+
+// A server whose release root is missing refuses a child's first release before anything is
+// made there, whether it syncs or not: the write of what the child inherits, which runs
+// before the upload and may make the environment's directory, starts with the upload's own
+// check of the server (--server-ready).
+func TestFirstReleaseThatSyncsRefusesAMissingReleaseRoot(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	tmp := filepath.Dir(s.root)
+	// The child's server, two, has its own config: a release root nobody made.
+	home2, root2 := filepath.Join(tmp, "home2"), filepath.Join(tmp, "srv2")
+	write(t, filepath.Join(home2, "config.yaml"), "releases:\n  root: "+root2+"\n", 0o644)
+	shared, err := syncBinOnce()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A session's destination is a word before its script, the last one.
+	s.fake("fakessh", "#!/bin/sh\nfor a; do [ -z \"${p+x}\" ] || [ \"$p\" != devopsy@two ] || export DEVOPSY_HOME="+remote.Quote(home2)+"; p=$a; done\n"+
+		"exec "+remote.Quote(filepath.Join(shared, "fakessh"))+" \"$@\"\n")
+	env := []string{"DEVOPSY_SERVER_PROD=devopsy@one"}
+	out, code := s.run(env, "@devopsy@two:dev", "--release-no-sync")
+	if _, err := os.Stat(root2); code == 0 || !strings.Contains(out, "is missing: nothing released") || !os.IsNotExist(err) {
+		t.Fatalf("a first release that does not sync, the release root missing (%d, the root: %v):\n%s", code, err, out)
+	}
+	out, code = s.run(env, "@devopsy@two:dev", "--release")
+	if code == 0 || !strings.Contains(out, "is missing: nothing released") {
+		t.Errorf("a first release that syncs, the release root missing, is not refused for it (%d):\n%s", code, out)
+	}
+	if _, err := os.Stat(root2); !os.IsNotExist(err) {
+		left, _ := filepath.Glob(filepath.Join(root2, "*", "*", "*"))
+		t.Errorf("a first release that syncs made the release root the server's setup never made (%v), holding %v", err, left)
+	}
+}
+
 // --sync reruns the run step of what is deployed on the child: the
 // release's own config on the server decides, as for a rollback or a
 // restart, never the checkout, which may be another branch.

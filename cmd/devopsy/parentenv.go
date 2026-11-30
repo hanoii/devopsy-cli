@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -118,11 +119,14 @@ func inheritVars(ctx context.Context, job *syncJob, rlog *releaseLog, pending bo
 	// Gated: the variables go once the child holds its release lock, and a session gone silent
 	// meanwhile gives it back after the heartbeat's quiet time, as an upload does.
 	code, err := remote.Call{Target: c, Script: remote.HeartbeatLine() + remote.InheritWriteScript(c, takes, pendingID), Stdin: strings.NewReader(remote.GatedInput(lines.String())), Stdout: &res, Gate: true}.Run(ctx)
-	if err != nil {
+	switch {
+	case err != nil:
 		return err
-	}
-	if code != 0 {
-		return fmt.Errorf("could not write @%s's inherited variables (%d)", targetRef(c), code)
+	case code == 255:
+		return errors.New(lostSays(c, "while it wrote what it inherits", "its inherited variables are its parent's or as they were"))
+	case code != 0:
+		// Its script said why.
+		return saidAbove{fmt.Sprintf("could not write @%s's inherited variables (%d)", targetRef(c), code)}
 	}
 	takes, shadowed := remote.ParseInheritWritten(res.String())
 	job.take(takes)

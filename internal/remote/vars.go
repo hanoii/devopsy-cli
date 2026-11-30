@@ -445,18 +445,26 @@ func InheritWriteScript(t *Target, takes []string, pendingID string) string {
 	if pendingID != "" {
 		target = `"$base"/` + Quote(SyncInheritPending(pendingID))
 	}
-	names := `iw_takes=` + Quote(strings.Join(takes, " ")) + "\n"
-	if takes == nil {
-		// Read before anything is written: a read that fails ends the script with the file as it
-		// was.
-		names = `[ -d "$base/current/.devopsy" ] || { ` + noCurrentSays(t) + `; exit 1; }
-` + releaseInherit("iw_takes", InheritTakesWord)
+	// A first release's write may make $base, after what every release needs of the server, as
+	// its upload does (serverReady); any other has it and never makes it.
+	first := takes != nil && pendingID == ""
+	ready, current, names := "", "", `iw_takes=`+Quote(strings.Join(takes, " "))+"\n"
+	if first {
+		ready = serverReady(t)
 	}
-	return "set -eu\n" + basePrelude(t) + `if ` + plainDir + `; then
+	if takes == nil {
+		// Checked before the lock, which then never makes $base, and again once it is held, as
+		// the holder does; read before anything is written, so a read that fails ends the script
+		// with the file as it was.
+		current = `[ -d "$base/current/.devopsy" ] || { ` + noCurrentSays(t) + `; exit 1; }
+`
+		names = current + releaseInherit("iw_takes", InheritTakesWord)
+	}
+	return "set -eu\n" + basePrelude(t) + ready + `if ` + plainDir + `; then
   devopsy --say error "$base is a plain directory: nothing of a parent's goes into it"
   exit 1
 fi
-` + gatedRead + releaseLock(false, true) + names + `mkdir -p "$base/shared"
+` + current + gatedRead + releaseLock(false, first) + names + `mkdir -p "$base/shared"
 # The parent's secrets: never readable by others, on their way either,
 # and in memory until they reach their file.
 umask 077

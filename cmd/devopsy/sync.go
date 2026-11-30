@@ -716,8 +716,7 @@ func runSync(t *remote.Target, projectName string, reset bool, args []string) in
 	// The parent's variables first, into the child's pending file: the
 	// holder reads its labels from them; on go they move into place.
 	if err := inheritVars(context.Background(), job, rlog, true); err != nil {
-		log.Fail(fmt.Errorf("inherit: %w: nothing synced", err))
-		return 1
+		return failErr(fmt.Errorf("inherit: %w: nothing synced", err))
 	}
 	o := job.sameServer(&remote.SyncOptions{From: p.Address, ID: job.id, Images: job.images, Reset: reset, Again: flag})
 	// --accept-image lets the child's images through the check against the

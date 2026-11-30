@@ -625,7 +625,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	// the sync reads, moved into place once the copy is in.
 	if job != nil {
 		if err := inheritVars(context.Background(), job, rlog, !job.first); err != nil {
-			return stop(fmt.Errorf("inherit: %w: nothing released", err))
+			return failErr(fmt.Errorf("inherit: %w: nothing released", err))
 		}
 	}
 	src := record.Mode
