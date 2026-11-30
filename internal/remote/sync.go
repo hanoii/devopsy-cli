@@ -286,6 +286,15 @@ func (o *SyncOptions) wipingGuard(t *Target) string {
 	return wipingRefusal(t, "nothing changed", "exit 1")
 }
 
+// PushRefusedExit is a push's exit when it refused before writing anything, having said
+// why (pushChecks): the operator's devopsy then says nothing more of it, and answers the
+// holder PushRefused, which says only what it restores. Between devopsy's pieces only.
+const PushRefusedExit = 79
+
+// PushRefused is the operator's answer to a holder whose push refused (PushRefusedExit): an
+// abort said already.
+const PushRefused = "refused"
+
 // WipingLeft is what a reset cut in its wipe left (SyncWipingFile), WipingSays the same of
 // the environment ref.
 const WipingLeft = "its containers are gone and its data partly emptied, and only a reset completes it"
@@ -993,7 +1002,12 @@ if [ "$status" = 0 ]; then
         devopsy --say error "nothing was copied, and the data is still an earlier sync's that did not complete: the services stay down until a sync writes it, and ` + failed + `" ` + sayRemedies(report.Fix("if the parent no longer has that data, start the child over from it:", "devopsy @$"+SyncToTargetEnv+" --reset")) + ` || true
       fi
       ;;
-    *) devopsy --say error "the copy from the parent failed before writing anything: restoring what was stopped, and ` + failed + `" || true ;;
+    *)
+      if [ "$reply" = ` + PushRefused + ` ]; then
+        devopsy --say info "nothing was copied: what the sync stopped starts again, and ` + failed + `" || true
+      else
+        devopsy --say error "the copy from the parent failed before writing anything: restoring what was stopped, and ` + failed + `" || true
+      fi ;;
   esac
   # finish partial ends what the record names, then it goes.
   if [ "$sync_word" = go ]; then

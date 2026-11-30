@@ -419,6 +419,8 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog,
 			// the copy wrote decides, never the answer.
 			answer = "abort\n"
 			log.Say(report.ErrorLevel, lostSays(job.parent, "during the copy", "what the copy wrote decides how the sync ends on @"+targetRef(job.child)), nil, remote.SeeHint(targetRef(job.child), "how it ended", "--status"))
+		} else if code == remote.PushRefusedExit {
+			answer = remote.PushRefused + "\n"
 		} else if code != 0 {
 			answer = "abort\n"
 			log.Error(fmt.Sprintf("the copy from @%s failed (%d): aborting the sync", targetRef(job.parent), code))
@@ -1185,6 +1187,10 @@ func runSyncPush(cwd string, args []string, color bool) int {
 
 	in, code := pushChecks(ctx, cwd, projectDir, reset)
 	if in == nil {
+		if code == 1 {
+			// Refused before writing anything, said: the sync's other ends say no more of it.
+			return remote.PushRefusedExit
+		}
 		return code
 	}
 	services, streams, dirs, vols, child, childUIDs := in.services, in.streams, in.dirs, in.vols, in.child, in.childUIDs
@@ -1416,7 +1422,13 @@ func pushChecks(ctx context.Context, cwd, projectDir string, reset bool) (*pushI
 			return nil, fail(err.Error())
 		}
 		if images.Sum(set.ParentData(filepath.Dir(cwd), rel)) != sum {
-			return nil, fail("this environment's data's history changed since the sync started (a release of it): nothing copied; sync again")
+			h := sessionHint(cwd)
+			who := "this environment"
+			if h.Address != "" {
+				who = "@" + h.Address
+			}
+			return nil, failErr(&report.Failure{Msg: who + "'s data changed while this sync waited (a release of it, a restore or an import): nothing copied",
+				Remedies: []report.Remedy{offer(report.Fix, "sync again:", h.Command, "sync again")}})
 		}
 	}
 	_, services, err := cli.SyncServices(cwd, os.Environ())

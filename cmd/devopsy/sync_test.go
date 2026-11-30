@@ -666,6 +666,9 @@ exec 3<&0
 # FAKE_CHILD_PATH: the parent's sessions to the child (ChildSSH) find its
 # devopsy there first.
 case "$opts" in *BatchMode=yes*) [ -z "${FAKE_CHILD_PATH:-}" ] || PATH="$FAKE_CHILD_PATH:$PATH" ;; esac
+# FAKE_BEFORE_PUSH: run before the push's session, as a release of the parent between the
+# sync's preflight and its push would.
+case "$s" in *--sync-push*) [ -z "${FAKE_BEFORE_PUSH:-}" ] || sh -c "$FAKE_BEFORE_PUSH" ;; esac
 case "$s" in *--sync-push*) if [ -n "${FAKE_SSH_DETACH:-}" ]; then sh -c "$s" <&3 & wait $!; exit $?; fi ;; esac
 # FAKE_SSH_LOST_PUSH: the push's connection lost once it ran (ssh's 255),
 # its copy complete.
@@ -2022,7 +2025,7 @@ func TestSyncCapability(t *testing.T) {
 	}
 	out, code = s.run(nil, "@dev", "--sync", "--yes")
 	docker, _ = s.logs()
-	if code == 0 || !strings.Contains(out, "db labeled devopsy.data.copy=custom: the parent's release needs an executable .devopsy/capabilities/data/export") || !strings.Contains(out, "aborting the sync") ||
+	if code == 0 || !strings.Contains(out, "db labeled devopsy.data.copy=custom: the parent's release needs an executable .devopsy/capabilities/data/export") ||
 		strings.Contains(docker, "shop-prod compose -f "+filepath.Join(s.root, "shop", "prod", "current", ".devopsy", "compose.yaml")+" stop") || strings.Contains(out, "prepare parent") {
 		t.Errorf("no export on the parent (%d):\n%s\n%s", code, out, docker)
 	}
@@ -5581,5 +5584,24 @@ func TestSyncCloneSaysTheDoorsLines(t *testing.T) {
 	}
 	if !strings.HasPrefix(said.String(), lines) {
 		t.Errorf("the door's refusal of the clone, said:\n%s", said.String())
+	}
+}
+
+// A parent released while a sync waited for it (its data's history moved between the sync's
+// preflight and its push) refuses the push before anything is written, and the sync ends on
+// that one error, with the sync again as its fix: nothing copied, the child back as it was.
+func TestSyncParentReleasedMeanwhile(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("release (%d):\n%s", code, out)
+	}
+	history := filepath.Join(s.root, "shop", "prod", images.HistoryFile)
+	moved := "printf '%s\\tdb\\tforced\\tx\\tsha256:other\\t\\t\\t\\n' 1 >> " + history
+	out, code := s.run([]string{"FAKE_BEFORE_PUSH=" + moved}, "@dev", "--sync", "--yes")
+	if code != 1 || strings.Count(out, "devopsy: error: ") != 1 || !strings.Contains(out, "devopsy: error: @devopsy@one:prod's data changed while this sync waited (a release of it, a restore or an import): nothing copied\n") ||
+		!strings.Contains(out, "devopsy: | sync again:\ndevopsy: | $ devopsy @dev --sync --yes\n") || fileExists(filepath.Join(s.root, "shop", "dev", remote.SyncIncompleteFile)) {
+		t.Errorf("a sync whose parent was released meanwhile (%d):\n%s", code, out)
 	}
 }

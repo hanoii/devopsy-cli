@@ -129,8 +129,11 @@ not up (`COMPOSE_PROFILES`) is not created, as the run step's `up` would
 leave it.
 
 A lock held by something else is announced ("waiting for the release
-running on ...") and then waited for up to 10 minutes, like every
-release lock.
+running on @prod") and then waited for up to 10 minutes, like every
+release lock. A parent whose data changed while the sync waited (a
+release of it, a restore or an import) is not copied: nothing is
+written, the child's services start again, and the sync says to run it
+again.
 
 ## When the parent's data clones by reflinks
 
