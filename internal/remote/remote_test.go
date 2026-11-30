@@ -1659,6 +1659,10 @@ exit 0
 	if got := calls(root); strings.Contains(got, "current: deploy") || !strings.HasSuffix(got, "current: --mnt-owners restored\ncurrent: --check-mounts restored restart\ncurrent: --release-steps restart run\n") {
 		t.Errorf("failed owners calls:\n%s", got)
 	}
+	// The restart's own owners failing goes on, a warning: the one error is the outcome's.
+	if out, err := release("33", "FAIL_RUN=4", "FAIL_OWNERS=1"); err == nil || current() != "releases/1/code" || !strings.Contains(out, "warning: giving the entries of mnt and the named volumes to their owners failed (5): restarting 1 anyway") || strings.Count(out, "error: ") != 1 {
+		t.Errorf("the restart's owners failing (%v):\n%s", err, out)
+	}
 
 	// The restart's mounts check refusing (a link, or the util image with
 	// Docker gone): the previous release stays down, the fix named for

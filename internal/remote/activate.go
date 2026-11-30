@@ -674,8 +674,9 @@ func (a *activation) restartPrevious() string {
 	s += a.restartGate([]string{checkStartCall(a.project, false), checkStartCall(a.project, true)},
 		"this server's check refuses it too, for what it says above", "what the failed release left running still runs, as its run step left it, until a release goes live", true)
 	// Its entries of mnt to their owners, by its own labels: the new
-	// release's may have given them to others.
-	s += `    (cd "$base/current" && ` + devopsyCall(a.project, []string{"--mnt-owners", "restored"}, false) + `) || devopsy --say error "giving the entries of mnt and the named volumes to their owners failed ($?): restarting ${prev#releases/} anyway"
+	// release's may have given them to others. A warning: it goes on, and
+	// the outcome is failed_end's error.
+	s += `    (cd "$base/current" && ` + devopsyCall(a.project, []string{"--mnt-owners", "restored"}, false) + `) || devopsy --say warning "giving the entries of mnt and the named volumes to their owners failed ($?): restarting ${prev#releases/} anyway"
 `
 	// No bind source of it may lead out of its entry through a link in
 	// the data as the failed release left it (a sync's copy, a restore's):
