@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -92,6 +93,10 @@ func TestMain(m *testing.M) {
 	}
 	dir := filepath.Dir(unhandledPath)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
+		panic(err)
+	}
+	// A run before with this pid left its refusals: this run's alone count.
+	if err := os.Remove(unhandledPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 		panic(err)
 	}
 	binary = filepath.Join(dir, "devopsy")

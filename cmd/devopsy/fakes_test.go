@@ -132,6 +132,20 @@ st() {
   else echo running
   fi
 }
+# image_id prints the id of the image name $1 points to, failing for none: FAKE_NAMES, else
+# the last a pull, a build, a tag or a removal remembered; an id an image has (FAKE_IMAGES, a
+# name's) is its own. FAKE_GONE: space separated names no image is under, whatever happened.
+image_id() {
+  case " ${FAKE_GONE:-} " in *" $1 "*) return 1 ;; esac
+  for n in ${FAKE_NAMES:-}; do [ "${n%%=*}" != "$1" ] || { echo "${n#*=}"; return 0; }; done
+  case $1 in sha256:*)
+    for i in ${FAKE_IMAGES:-} ${FAKE_NAMES:-}; do case $i in "$1="*|*"=$1") echo "$1"; return 0 ;; esac; done
+    ! grep -q "=$1\$" "$DOCKER_LOG.built" 2>/dev/null || { echo "$1"; return 0; } ;;
+  esac
+  ii=
+  [ ! -f "$DOCKER_LOG.built" ] || while IFS='=' read -r bn bi; do [ "$bn" != "$1" ] || ii=$bi; done <"$DOCKER_LOG.built"
+  [ -n "$ii" ] && [ "$ii" != - ] && echo "$ii"
+}
 # services after a compose command (stop, start, up -d --wait).
 after() { at=$1; shift; w=0; for a; do [ "$w" = 1 ] && echo "$a"; [ "$a" = "$at" ] && w=1; done; }
 # FAKE_APP_OWNER: app's devopsy.mnt.owner.
@@ -355,13 +369,20 @@ case "$*" in
     done
     echo "Error: No such image: $5" >&2; exit 1 ;;
   # FAIL_PULL: every pull fails, as with the registry out of reach.
-  "pull "*) [ -z "${FAIL_PULL:-}" ] || { echo "Error response from daemon: registry unreachable" >&2; exit 1; } ;;
+  # A pull is remembered as a build is ($DOCKER_LOG.built): the name an image from then on,
+  # its id sha256:pulled-<name>.
+  "pull "*) [ -z "${FAIL_PULL:-}" ] || { echo "Error response from daemon: registry unreachable" >&2; exit 1; }
+    echo "$last=sha256:pulled-$(printf '%s' "$last" | tr '/:@' '___')" >>"$DOCKER_LOG.built" ;;
   # FAKE_NAMES: space separated <name>=<id>, the image a name points to
-  # (images.CLI's ID); any other name is no image, as Docker answers it.
+  # (images.CLI's ID); else what a pull, a build or a tag made it ($DOCKER_LOG.built, its
+  # last line for the name, - once removed); any other name is no image, as Docker answers it.
   "image inspect --format {{.Id}} "*)
-    for n in ${FAKE_NAMES:-}; do [ "${n%%=*}" != "$5" ] || { echo "${n#*=}"; exit 0; }; done
-    [ ! -f "$DOCKER_LOG.built" ] || while IFS='=' read -r bn bi; do [ "$bn" != "$5" ] || { echo "$bi"; exit 0; }; done <"$DOCKER_LOG.built"
+    if id=$(image_id "$5"); then echo "$id"; exit 0; fi
     echo "Error: No such image: $5" >&2; exit 1 ;;
+  # A tag points its name at its source's image (an id, or a name's), remembered.
+  "tag "*) echo "$3=$(image_id "$2" || echo "$2")" >>"$DOCKER_LOG.built" ;;
+  # A removal of a name: no image under it from then on.
+  "image rm "*) for a in $(after rm "$@"); do echo "$a=-" >>"$DOCKER_LOG.built"; done ;;
   # FAKE_USERS: the compose projects whose containers use any image
   # (images.CLI's Users: a container's id, then its project), none by
   # default.
@@ -588,11 +609,23 @@ case "$*" in
   # What devopsy asks that answers nothing here: no such container, image, volume or network
   # listed, a removal, a tag or a prune done.
   version|"version --format "*|"ps -q --no-trunc"|"ps -aq --no-trunc"|"ps -a --no-trunc --format "*|"ps -a --filter label=com.docker.compose.project="*" --format "*) ;;
-  "rm -f "*|"tag "*|"image rm "*|"image prune -f"|"image ls "*|"image inspect --format {{range .RepoTags}}"*|"volume ls "*|"volume inspect "*|"network ls "*) ;;
+  "rm -f "*|"image prune -f"|"image ls "*|"image inspect --format {{range .RepoTags}}"*|"volume ls "*|"volume inspect "*|"network ls "*) ;;
   # compose's own commands, a project's through devopsy (pull, ps, run...) and a release's
   # pulls: logged, nothing more.
-  "compose "*" pull --quiet"|"compose "*" pull --quiet --ignore-buildable"|"compose "*" ps -a --format "*) ;;
-  "compose "*" ps"|"compose "*" pull"|"compose "*" start"|"compose "*" run "*|"compose "*" scale "*|"compose "*" watch") ;;
+  # compose's pulls: each image: of its files and of the config's services (FAKE_APP_IMAGE,
+  # FAKE_DB_IMAGE, else compose's name for one with none, <project>-<service>) remembered as a
+  # docker pull's.
+  "compose "*" pull --quiet"|"compose "*" pull --quiet --ignore-buildable"|"compose "*" pull")
+    fa=
+    for a; do
+      [ "$fa" != -f ] || [ ! -f "$a" ] || sed -n 's/^[[:space:]]*image:[[:space:]]*"\{0,1\}\([^"[:space:]]*\)"\{0,1\}[[:space:]]*$/\1/p' "$a"
+      fa=$a
+    done | { cat; echo "${FAKE_APP_IMAGE:-${COMPOSE_PROJECT_NAME:-}-app}"; echo "${FAKE_DB_IMAGE:-${COMPOSE_PROJECT_NAME:-}-db}"; [ -z "${FAKE_WORKER:-}" ] || echo "${COMPOSE_PROJECT_NAME:-}-worker"; } | while read -r n; do
+      case $n in ''|*'$'*) continue ;; esac
+      echo "$n=sha256:pulled-$(printf '%s' "$n" | tr '/:@' '___')"
+    done >>"$DOCKER_LOG.built" ;;
+  "compose "*" ps -a --format "*) ;;
+  "compose "*" ps"|"compose "*" start"|"compose "*" run "*|"compose "*" scale "*|"compose "*" watch") ;;
   # A build: a build-mode fetch's, devopsy's fetch file among its files (images.FetchFile),
   # builds each image: it names, its id sha256:built-<service> from then on.
   "compose "*" build "*)

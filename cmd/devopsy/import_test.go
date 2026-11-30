@@ -370,7 +370,7 @@ func TestImportLandingAndEndFail(t *testing.T) {
 	// over, the hold not derived, which the failure says and --resolved
 	// derives (review: --resolved found the history taken over and
 	// derived nothing, the held image starting on the imported data).
-	gone := []string{"FAKE_APP_VERSION=11.8", "FAKE_IMAGES=sha256:own=shop-prod-app@sha256:own sha256:twelve=shop-prod-app@sha256:twelve", "FAIL_PULL=1"}
+	gone := []string{"FAKE_APP_VERSION=11.8", "FAKE_IMAGES=sha256:own=shop-prod-app@sha256:own sha256:twelve=shop-prod-app@sha256:twelve", "FAIL_PULL=1", "FAKE_GONE=shop-prod-app"}
 	flag := filepath.Join(t.TempDir(), "written")
 	s.logs()
 	_, errs, code = s.runIO(append(gone, "FAKE_EXTRACT_BREAK="+flag, "FAIL_STOP_IF="+flag), out, "@prod", "--import", "app", "--yes")
@@ -1458,7 +1458,7 @@ func TestImportDropsHold(t *testing.T) {
 	// over, the hold not derived, which the failure says and --resolved
 	// derives (review: --resolved found the history taken over and
 	// derived nothing, the held image starting on the imported data).
-	gone := []string{"FAKE_APP_VERSION=11.8", "FAKE_IMAGES=sha256:own=shop-prod-app@sha256:own sha256:twelve=shop-prod-app@sha256:twelve", "FAIL_PULL=1"}
+	gone := []string{"FAKE_APP_VERSION=11.8", "FAKE_IMAGES=sha256:own=shop-prod-app@sha256:own sha256:twelve=shop-prod-app@sha256:twelve", "FAIL_PULL=1", "FAKE_GONE=shop-prod-app"}
 	s.logs()
 	_, errs, code = s.runIO(gone, out, "@prod", "--import", "app", "--yes")
 	// What ran through the import (devopsy.data.stop never) is stopped and
@@ -2019,7 +2019,7 @@ func TestSyncHoldsNotDerived(t *testing.T) {
 	setApp(releaseFile(t, current, images.ListFile), "shop-dev-app\tsha256:twelve\tapp\tpulled\tshop-dev-app@sha256:twelve\t\t\t12.1\tlatest\tshop-dev-app\tsha256:own\t\tshop-dev-app@sha256:own\t11.8\tlatest\n")
 	write(t, releaseFile(t, current, images.ComposeFile), "services:\n  \"app\":\n    image: \"shop-dev-app@sha256:twelve\"\n    labels:\n      \"devopsy.digest\": \"shop-dev-app@sha256:twelve\"\n      \"devopsy.held\": \"2\"\n", 0o644)
 	write(t, filepath.Join(dev, images.HistoryFile), "1\tapp\tran\tshop-dev-app\tsha256:own\tshop-dev-app@sha256:own\t11.8\tlatest\n2\tapp\tran\tshop-dev-app\tsha256:twelve\tshop-dev-app@sha256:twelve\t12.1\tlatest\n", 0o644)
-	gone := []string{"FAKE_APP_VERSION=11.8", "FAKE_IMAGES=sha256:own=shop-dev-app@sha256:own sha256:twelve=shop-dev-app@sha256:twelve", "FAIL_PULL=1"}
+	gone := []string{"FAKE_APP_VERSION=11.8", "FAKE_IMAGES=sha256:own=shop-dev-app@sha256:own sha256:twelve=shop-dev-app@sha256:twelve", "FAIL_PULL=1", "FAKE_GONE=shop-dev-app"}
 	out, code := s.run(gone, "@dev", "--sync", "--yes")
 	if code == 0 || !strings.Contains(out, "the copy is complete, but what runs on it could not be derived from its history") || strings.Contains(out, "its history could not be written") {
 		t.Fatalf("a sync with its holds not derived (%d):\n%s", code, out)
