@@ -3,9 +3,11 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/hanoii/devopsy-cli/internal/cli"
+	"github.com/hanoii/devopsy-cli/internal/remote"
 )
 
 // Review round 3 (opus3): the exit of an address the project lacks hangs on whether the
@@ -52,5 +54,25 @@ func TestReviewOpus3CommandScopeBeforeEnvCapability(t *testing.T) {
 		if _, err := os.Stat(ran); err == nil {
 			t.Errorf("%v: the env capability ran before the usage error", args)
 		}
+	}
+}
+
+// Review round 3 (opus3): the scripts' image_lock returns remote.LockGaveUpExit when Docker
+// does not answer an exclusive take, with no wait at all, so --destroy (and --releases remove)
+// exits 75, the code docs/local.md gives only to a wait that gave up, run it again. The Go
+// take of the same lock (imagesLock.take) fails 1 there: the two drift.
+func TestReviewOpus3DockerDownIsNoLockGiveUp(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	shared := filepath.Join(filepath.Dir(s.root), "bin")
+	bin := filepath.Join(t.TempDir(), "bin")
+	write(t, filepath.Join(bin, "docker"), "#!/bin/sh\n[ \"$1\" != version ] || exit 1\nexec "+filepath.Join(shared, "docker")+" \"$@\"\n", 0o755)
+	out, code := s.run([]string{"PATH=" + bin + ":" + shared + ":/usr/bin:/bin"}, "@prod", "--destroy", "--yes")
+	if !strings.Contains(out, "Docker is not answering") {
+		t.Fatalf("the destroy did not find Docker down (%d):\n%s", code, out)
+	}
+	if code == remote.LockGaveUpExit {
+		t.Errorf("Docker not answering exits %d, the code for a lock wait that gave up:\n%s", code, out)
 	}
 }
