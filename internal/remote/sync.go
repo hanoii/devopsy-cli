@@ -414,7 +414,9 @@ func killedLine(status, when, left, finish string) string {
 // and fail without the file: read_mark the mark ($base set, SyncIncompleteFile,
 // IncompleteLine) into mk_since, mk_from, mk_kind (its code) and mk_why, read_activating an
 // activation's mark (ActivatingFile) into act_id, act_kind, act_from and act_snap. Every
-// script reads either through them, never a cut of its own.
+// script reads either through them, never a cut of its own, but EnvStatus, which reads an
+// activation's mark with a cut since it also runs without the prelude (a server's scripts,
+// over each environment).
 const readMark = `read_mark() {
   mk_since= mk_from= mk_kind= mk_why=
   [ -e "$base/` + SyncIncompleteFile + `" ] || return 1

@@ -245,6 +245,10 @@ func planStarts(cwd string, names []string, o startOpts) (starts, error) {
 		}
 		s.names = append(s.names, n)
 	}
+	// Nothing comes back: no image to compare.
+	if len(s.names) == 0 && !written {
+		return s, nil
+	}
 	var changed []string
 	if o.recreate {
 		changed = images.Recreate(images.CLI{}, composeName(cwd), remote.ReleaseFile(filepath.Join(cwd, cli.ProjectDirName), ""))

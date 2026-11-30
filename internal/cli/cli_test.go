@@ -468,6 +468,11 @@ func TestUsage(t *testing.T) {
 func TestBuildWordsAreNotBuiltins(t *testing.T) {
 	t.Parallel()
 	root := project(t, "app", map[string]string{"compose.yaml": minimalCompose})
+	// No word at all is a usage error: main answers it with its help first.
+	var e *ExitError
+	if _, err := build(root, nil, nil); !errors.As(err, &e) || e.Code != UsageCode {
+		t.Errorf("no word: %v", err)
+	}
 	// version and help are compose commands now; built-ins are flags.
 	for _, word := range []string{"version", "help"} {
 		plan, err := build(root, []string{word}, nil)

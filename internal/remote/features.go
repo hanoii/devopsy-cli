@@ -140,7 +140,7 @@ const ProjectUserDestroyFeature = "project-user-destroy"
 
 // UIDsFeature is the server's devopsy giving every release's load its uids
 // (DEVOPSY_UID, DEVOPSY_PROJECT_UID) from its claims. No script calls it:
-// a release needs it when its compose files read either (WithAlsoNeeded),
+// a release needs it when its compose files read either (Call's AlsoNeeds),
 // since an older server leaves them unset and compose refuses after the
 // upload.
 const UIDsFeature = "uids"
@@ -258,7 +258,7 @@ func Needs(script string) []string {
 // Call.Run in front of every script it sends.
 const needsEnv = "devopsy_needs"
 
-// needsLine is the line WithNeeds puts in front of script.
+// needsLine is the line Call.Run puts in front of script, with also's needs.
 func needsLine(script string, also ...string) string {
 	needs := Needs(script)
 	for _, n := range also {

@@ -323,9 +323,14 @@ func commandHeader(path, key string) string {
 // Build decides what to run for args (without argv[0]), from cwd and the
 // caller's environment.
 func Build(cwd string, args []string, environ []string) (*Plan, error) {
+	// devopsy answers no word with its help before it builds anything (main): a caller with
+	// none is a usage error, never an index out of range.
+	if len(args) == 0 {
+		return nil, &ExitError{Code: UsageCode, Err: &report.Failure{Msg: "no command to run", Remedies: []report.Remedy{report.Hint("devopsy's commands:", "devopsy --help")}}}
+	}
 	// A lone flag devopsy does not know needs no project to be a typo; the hidden ones Build
 	// takes (devopsy calls them, the help shows none) are its own.
-	if len(args) == 0 || (args[0] != "--capability" && args[0] != "--missing-vars") {
+	if args[0] != "--capability" && args[0] != "--missing-vars" {
 		if err := LoneUnknownFlag(args); err != nil {
 			return nil, err
 		}

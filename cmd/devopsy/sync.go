@@ -189,11 +189,11 @@ func nearestValue(levels map[string]map[string]string, k string) (string, bool) 
 // another environment than the child's parent that would drop a key the child inherits: its
 // source's values read (a session of its own, kept on the job for inheritVars), a key the
 // source's inherit: does not name or has no value for.
-func (job *syncJob) checkInherited(alsoNeeds []string) error {
+func (job *syncJob) checkInherited() error {
 	if job.inheritFrom() == nil || len(job.inherited) == 0 {
 		return nil
 	}
-	read, err := readParent(context.Background(), job.parent, true, alsoNeeds)
+	read, err := readParent(context.Background(), job.parent, true)
 	if err != nil {
 		return err
 	}
@@ -391,7 +391,7 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog)
 	defer w.Close()
 	// The marker is taken out of stderr (holders print on one stream)
 	// before the lines are colored for the terminal: the holder's
-	// streams are read here, not in SSHContext.
+	// streams are read here, not in Call.Run.
 	// The child's and the parent's sessions mark their rows alike wide.
 	remote.MarkApart(job.child, job.parent)
 	shown := remote.Show(job.child)
@@ -800,7 +800,7 @@ func runSync(t *remote.Target, projectDir string, projectEnv func(string) (strin
 			return failErr(cmp.Or(err, fmt.Errorf("could not check @%s (%d)", targetRef(t), code)))
 		}
 		job.inherited = remote.ParseCurrent(out.String()).Inherited
-		if err := job.checkInherited(nil); err != nil {
+		if err := job.checkInherited(); err != nil {
 			return failErr(err)
 		}
 	}

@@ -627,7 +627,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 				if first {
 					job.flag = "--release"
 				}
-				if err := job.checkInherited(early); err != nil {
+				if err := job.checkInherited(); err != nil {
 					return failErr(err)
 				}
 			}

@@ -134,7 +134,7 @@ func (mw *MarkerWriter) Flush() {
 }
 
 // errorWatch passes a stream through as it comes, setting seen once one of its lines is an
-// error of devopsy's (its escapes aside): an error that reached the operator (WithErrorSeen).
+// error of devopsy's (its escapes aside): an error that reached the operator (Call's ErrorSeen).
 type errorWatch struct {
 	w    io.Writer
 	seen *atomic.Bool

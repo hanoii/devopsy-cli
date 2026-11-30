@@ -31,11 +31,11 @@ type parentVars struct {
 // readParent reads p's parentVars in one session, its trace only when
 // trace (a child inheriting keys: it runs p's devopsy, env capability
 // included, and needs its current release).
-func readParent(ctx context.Context, p *remote.Target, trace bool, alsoNeeds []string) (parentVars, error) {
+func readParent(ctx context.Context, p *remote.Target, trace bool) (parentVars, error) {
 	var out bytes.Buffer
 	// A parent out of reach fails in seconds (SSHOptions' connect
 	// timeout), never holding up what refreshes from it.
-	code, err := remote.Call{Target: p, Script: remote.ParentReadScript(p, trace), Stdin: bytes.NewReader(nil), Stdout: &out, AlsoNeeds: alsoNeeds}.Run(ctx)
+	code, err := remote.Call{Target: p, Script: remote.ParentReadScript(p, trace), Stdin: bytes.NewReader(nil), Stdout: &out}.Run(ctx)
 	if err != nil {
 		return parentVars{}, err
 	}
@@ -311,7 +311,7 @@ func refreshParentEnv(ctx context.Context, c *remote.Target, projectDir string, 
 		}
 		return
 	}
-	read, err := readParent(ctx, src, false, nil)
+	read, err := readParent(ctx, src, false)
 	if err != nil {
 		log.SayErr(report.WarnLevel, fmt.Errorf("could not read @%s's variables (%w): @%s's copy of them stays as it was", targetRef(src), err, targetRef(c)))
 		return
@@ -352,7 +352,7 @@ func inheritVars(ctx context.Context, job *syncJob, rlog *releaseLog, pending, c
 		read = *job.read
 	} else {
 		var err error
-		if read, err = readParent(ctx, p, len(job.inherit) > 0, nil); err != nil {
+		if read, err = readParent(ctx, p, len(job.inherit) > 0); err != nil {
 			return err
 		}
 	}

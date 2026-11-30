@@ -290,7 +290,7 @@ const ImagesRebuildExit = 4
 const SettingsRefusedExit = 3
 
 // serverCheck refuses a server's devopsy lacking a feature the script
-// needs ($devopsy_needs, WithNeeds), before anything else, naming @ref in
+// needs ($devopsy_needs, Call.Run's needsLine), before anything else, naming @ref in
 // the upgrade hint: one too old to list its features (features=) lacks
 // them all. It leaves its --release-settings in $settings, which given
 // t's project and compose name refuses one that is not the server user's
