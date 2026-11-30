@@ -25,7 +25,7 @@ never asks.
 `--from` copies from another environment of the project instead of the
 parent. It takes an address as you would type it after `devopsy`, with
 or without its `@`. The inherited variables then come from that
-environment's `inherit:`. A sync, `--release-sync` and a first release
+environment, which passes on what its own `inherit:` names. A sync, `--release-sync` and a first release
 from an environment other than the parent refuse, before anything stops
 or is uploaded, when the source would not pass on a variable the child
 inherits now and does not set in its own `shared/.env`: one its
@@ -384,6 +384,15 @@ counts is the source's current release, and the values it has. An
 with it, so no
 one syncing a child takes more of the parent's variables than the
 parent's release gives.
+
+The child decides too: it takes only the keys its own release's config
+names in its parent's `inherit:`, whatever the parent's server names. A
+key added to `inherit:` reaches a child once both are released with it,
+then synced or refreshed with `--inherit`. devopsy names, never
+writes, a key the parent passes on and the child's release does not
+take, and names a key the child's release takes and the parent's does
+not pass on. A key in the child's `shared/inherit.env` that its release
+does not take is not loaded.
 
 The values are read from the parent's files on its server, nearest
 first: its `shared/.env`, its `inherit.env` (what it inherited, which is

@@ -146,11 +146,11 @@ func (e *Env) Environ() []string {
 // LoadDotenv adds the variables of file that are not already set, so the
 // caller's environment wins, as in compose. Values are parsed and
 // interpolated by compose's own parser.
-func LoadDotenv(env *Env, file string) error { return loadDotenv(env, file, false) }
+func LoadDotenv(env *Env, file string) error { return loadDotenv(env, file, nil) }
 
-// loadDotenv is LoadDotenv, leaving out what a tool reads (remote.ToolVar) when elsewhere: a
-// file another server wrote (envFiles).
-func loadDotenv(env *Env, file string, elsewhere bool) error {
+// loadDotenv is LoadDotenv, with taken the keys only, when it is not nil: of a file another
+// server wrote (envFiles' elsewhere), the keys its release takes (takenFrom).
+func loadDotenv(env *Env, file string, taken []string) error {
 	if _, err := os.Stat(file); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -158,10 +158,25 @@ func loadDotenv(env *Env, file string, elsewhere bool) error {
 	if err != nil {
 		return &ExitError{Code: 1, Err: fmt.Errorf("%s: %w", file, err)}
 	}
-	if elsewhere {
-		maps.DeleteFunc(vars, func(k, _ string) bool { return remote.ToolVar(k) })
+	if taken != nil {
+		maps.DeleteFunc(vars, func(k, _ string) bool { return !slices.Contains(taken, k) })
 	}
 	return setDotenv(env, file, vars)
+}
+
+// takenFrom is what a file another server wrote sets in projectDir: the keys the release's own
+// config takes from its parent (remote.ReleaseInherits), none outside a release, so the other
+// server's choice of keys (a parent's DOCKER_CONFIG, which would run a plugin from its data as
+// this server's user) never counts. Read only when file exists, never empty.
+func takenFrom(projectDir, file string) ([]string, error) {
+	if _, err := os.Stat(file); err != nil || !InRelease(projectDir) {
+		return []string{}, nil
+	}
+	names, err := remote.ReleaseInherits(projectDir)
+	if err != nil {
+		return nil, &ExitError{Code: 1, Err: fmt.Errorf("the release's inherit: %w", err)}
+	}
+	return append([]string{}, names...), nil
 }
 
 // setDotenv sets what file defined, below what env has.

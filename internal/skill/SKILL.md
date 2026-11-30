@@ -227,8 +227,8 @@ what `config.yaml` sets.
 - A child (`parent:`, set on each child, never under `defaults:`, never
   itself) syncs its parent's data on its first release;
   `--sync` again; `--reset` wipes it and syncs anew. It gets the keys
-  its parent's `inherit:` names and nothing else of its parent's
-  variables: `--vars-project` and `--vars-instance` are per server.
+  its parent's `inherit:` names, in both sides' released configs, and
+  nothing else of its parent's variables: `--vars-project` and `--vars-instance` are per server.
   `inherit:` refuses a name a host tool reads (`DOCKER_*`,
   `COMPOSE_*`, `PATH`, `LD_*`, the proxies).
   `devopsy @prod --export <service> | devopsy @staging --import <service>`

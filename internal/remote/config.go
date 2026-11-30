@@ -2035,23 +2035,7 @@ func resolveTarget(project *Project, envs map[string]*Target, a address, addr st
 // run step and --destroy run its steps, never the checkout's, which may
 // have changed since or be another branch's.
 func ReleaseEnvironment(projectDir string) (*Target, error) {
-	file := ReleaseFile(projectDir, TargetEnvFile)
-	if file == "" {
-		return nil, fmt.Errorf("%s is not a release's", projectDir)
-	}
-	data, err := os.ReadFile(file)
-	if err != nil {
-		return nil, err
-	}
-	vars, err := dotenv.UnmarshalWithLookup(string(data), nil)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", file, err)
-	}
-	name := vars["DEVOPSY_ENVIRONMENT"]
-	if name == "" {
-		return nil, fmt.Errorf("%s names no environment (DEVOPSY_ENVIRONMENT)", file)
-	}
-	c, err := LoadConfig(projectDir)
+	c, name, err := releaseConfig(projectDir)
 	if err != nil {
 		return nil, err
 	}
@@ -2065,6 +2049,67 @@ func ReleaseEnvironment(projectDir string) (*Target, error) {
 	named := *t
 	named.Name = name
 	return &named, nil
+}
+
+// releaseConfig is a release's own config and the environment it was made for, the name in
+// its target.env.
+func releaseConfig(projectDir string) (*Config, string, error) {
+	file := ReleaseFile(projectDir, TargetEnvFile)
+	if file == "" {
+		return nil, "", fmt.Errorf("%s is not a release's", projectDir)
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return nil, "", err
+	}
+	vars, err := dotenv.UnmarshalWithLookup(string(data), nil)
+	if err != nil {
+		return nil, "", fmt.Errorf("%s: %w", file, err)
+	}
+	name := vars["DEVOPSY_ENVIRONMENT"]
+	if name == "" {
+		return nil, "", fmt.Errorf("%s names no environment (DEVOPSY_ENVIRONMENT)", file)
+	}
+	c, err := LoadConfig(projectDir)
+	if err != nil {
+		return nil, "", err
+	}
+	return c, name, nil
+}
+
+// Inherits is what environment name takes from its parent by c: the keys its parent's
+// inherit: names, none without a parent. A child loads and writes of what it inherits these
+// keys alone (cli's envFiles, cmd/devopsy's inheritVars): what another server sends (its
+// release's inherit:, the keys in a file it wrote) never chooses them.
+func (c *Config) Inherits(name string) ([]string, error) {
+	t, _, err := match(c.Environments, name)
+	if err != nil || t == nil || t.Parent == "" {
+		return nil, err
+	}
+	if p := c.Environments[t.Parent]; p != nil {
+		return p.Inherit, nil
+	}
+	return nil, nil
+}
+
+// Inherits is Config.Inherits by the project's config in projectDir (a checkout's: what a
+// release of it will take).
+func Inherits(projectDir, name string) ([]string, error) {
+	c, err := LoadConfig(projectDir)
+	if err != nil {
+		return nil, err
+	}
+	return c.Inherits(name)
+}
+
+// ReleaseInherits is Config.Inherits for the environment a release was made for, by its own
+// config.
+func ReleaseInherits(projectDir string) ([]string, error) {
+	c, name, err := releaseConfig(projectDir)
+	if err != nil {
+		return nil, err
+	}
+	return c.Inherits(name)
 }
 
 // noServer is the refusal of an address with no server, addr as typed:

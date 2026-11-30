@@ -245,14 +245,17 @@ func TestSnapshotRestoreSpaceWarns(t *testing.T) {
 // release, its tars checked, the data written back between the images
 // and the switch (the services stopped, then started by its run step),
 // its record naming the snapshot; the release it leaves stays live, a
-// rollback target. --with-env brings shared/.env back; without it a
-// difference is said.
+// rollback target. --with-env brings shared/.env and shared/inherit.env
+// back; without it a difference in either is said. The inherit.env it
+// brings back, which may come from another server's snapshot, sets only
+// what the release takes from a parent: here, as prod has none, nothing.
 func TestSnapshotRestore(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
 	s.releaseProd(nil)
 	base := filepath.Join(s.root, "shop", "prod")
 	write(t, filepath.Join(base, "shared", ".env"), "DB_PASSWORD=old\n", 0o600)
+	write(t, filepath.Join(base, "shared", remote.InheritFile), "INHERITED_PW='old'\n", 0o600)
 	out, code := s.run(nil, "@prod", "--snapshot")
 	m := snapshotID.FindStringSubmatch(out)
 	if code != 0 || m == nil {
@@ -262,6 +265,7 @@ func TestSnapshotRestore(t *testing.T) {
 	write(t, filepath.Join(s.mnt("prod"), "storage", "file.txt"), "changed\n", 0o644)
 	write(t, filepath.Join(s.mnt("prod"), "storage", "new.txt"), "new\n", 0o644)
 	write(t, filepath.Join(base, "shared", ".env"), "DB_PASSWORD=new\n", 0o600)
+	write(t, filepath.Join(base, "shared", remote.InheritFile), "INHERITED_PW='new'\n", 0o600)
 	s.logs()
 
 	out, code = s.run(nil, "@prod", "--snapshots", "restore", id, "--yes")
@@ -300,7 +304,7 @@ func TestSnapshotRestore(t *testing.T) {
 		}
 		rest = rest[i+len(want):]
 	}
-	if readString(filepath.Join(base, "shared", ".env")) != "DB_PASSWORD=new\n" || !strings.Contains(out, "differs from the environment's in DB_PASSWORD") {
+	if readString(filepath.Join(base, "shared", ".env")) != "DB_PASSWORD=new\n" || !strings.Contains(out, "devopsy: warning: the snapshot's shared/.env and shared/inherit.env differ from the environment's in DB_PASSWORD, INHERITED_PW: kept as they are\n") {
 		t.Errorf("shared/.env without --with-env: %q\n%s", readString(filepath.Join(base, "shared", ".env")), out)
 	}
 	// The way to bring it back, a command that works as copied: devopsy
@@ -311,8 +315,11 @@ func TestSnapshotRestore(t *testing.T) {
 	if fileExists(filepath.Join(base, remote.SyncIncompleteFile)) || strings.Contains(readString(filepath.Join(base, ".devopsy-sync.services")), "stop ") {
 		t.Errorf("a mark or stop lines left:\n%s", readString(filepath.Join(base, ".devopsy-sync.services")))
 	}
-	if out, code := s.run(nil, "@prod", "--snapshots", "restore", id, "--with-env", "--yes"); code != 0 || readString(filepath.Join(base, "shared", ".env")) != "DB_PASSWORD=old\n" {
+	if out, code := s.run(nil, "@prod", "--snapshots", "restore", id, "--with-env", "--yes"); code != 0 || readString(filepath.Join(base, "shared", ".env")) != "DB_PASSWORD=old\n" || readString(filepath.Join(base, "shared", remote.InheritFile)) != "INHERITED_PW='old'\n" {
 		t.Errorf("--with-env (%d): %q\n%s", code, readString(filepath.Join(base, "shared", ".env")), out)
+	}
+	if out, code := s.run(nil, "@prod", "--env"); code != 0 || !strings.Contains(out, "DB_PASSWORD=") || strings.Contains(out, "INHERITED_PW") {
+		t.Errorf("--env after --with-env (%d):\n%s", code, out)
 	}
 	// Its links to shared/ relative again once the snapshot's values are
 	// in place, as every release's are.

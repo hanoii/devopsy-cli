@@ -657,12 +657,13 @@ func TestBuildLevelsPrecedence(t *testing.T) {
 	t.Parallel()
 	root := project(t, "shop", map[string]string{
 		"compose.yaml": minimalCompose,
+		"config.yaml":  "project: shop\nenvironments:\n  prod: {inherit: [K1, K2]}\n  dev: {parent: prod}\n",
 		".env":         "K1=env\n",
 		"inherit.env":  "K1=inherit\nK2=inherit\n",
 		"instance.env": "K1=instance\nK2=instance\nK3=instance\n",
 		"project.env":  "K1=project\nK2=project\nK3=project\nK4=project\n",
 		"parent.env":   "# devopsy: copied from vm1:prod's instance and project .env\nK1=parent\nK5=parent\nK7=parent\n",
-		"target.env":   "K1=target\nK5=target\nK6=target\n",
+		"target.env":   "DEVOPSY_ENVIRONMENT=dev\nK1=target\nK5=target\nK6=target\n",
 	})
 	plan, err := build(root, []string{"ps"}, nil)
 	if err != nil {
@@ -695,18 +696,21 @@ func TestBuildLevelsPrecedence(t *testing.T) {
 	}
 }
 
-// What another server wrote for this one (a child's inherit.env) sets no variable a tool reads
-// from its own environment (remote.ToolVar): devopsy gives the files' variables to docker and
-// the steps as their environment, and a parent's DOCKER_CONFIG ran a plugin from the synced
-// data as the child's deploy user. The child's own files set them as ever.
-func TestBuildTakesNoToolVarFromAnotherServer(t *testing.T) {
+// A child's inherit.env, which another server wrote, sets only the keys its own release's
+// config takes from its parent (that parent's inherit:): the names the parent's server put
+// there besides, a DOCKER_CONFIG that ran a plugin from the synced data as the child's deploy
+// user among them, set nothing, and outside a release it sets nothing. The child's own files
+// set any name as ever.
+func TestBuildInheritsWhatItsReleaseTakes(t *testing.T) {
 	t.Parallel()
-	root := project(t, "shop", map[string]string{
+	files := map[string]string{
 		"compose.yaml": minimalCompose,
+		"config.yaml":  "project: shop\nenvironments:\n  prod: {inherit: [KEPT]}\n  dev: {parent: prod}\n",
 		"instance.env": "DOCKER_HOST=unix:///own.sock\n",
-		"inherit.env":  "KEPT=inherit\nDOCKER_CONFIG=/data/cfg\nLD_PRELOAD=/data/x.so\nCOMPOSE_FILE=/data/c.yaml\nDEVOPSY_INTERNAL_HOST_ROOT=/\nBASH_ENV=/data/rc\n",
-	})
-	plan, err := build(root, []string{"ps"}, nil)
+		"inherit.env":  "KEPT=inherit\nEXTRA=inherit\nDOCKER_CONFIG=/data/cfg\nLD_PRELOAD=/data/x.so\nBASH_ENV=/data/rc\n",
+		"target.env":   "DEVOPSY_ENVIRONMENT=dev\n",
+	}
+	plan, err := build(project(t, "shop", files), []string{"ps"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -715,10 +719,17 @@ func TestBuildTakesNoToolVarFromAnotherServer(t *testing.T) {
 			t.Errorf("%s = %q, want %q", k, got, want)
 		}
 	}
-	for _, k := range []string{"DOCKER_CONFIG", "LD_PRELOAD", "COMPOSE_FILE", "DEVOPSY_INTERNAL_HOST_ROOT", "BASH_ENV"} {
+	for _, k := range []string{"EXTRA", "DOCKER_CONFIG", "LD_PRELOAD", "BASH_ENV"} {
 		if got, ok := envValue(t, plan.Env, k); ok {
-			t.Errorf("%s = %q, from another server", k, got)
+			t.Errorf("%s = %q, a key the release does not take", k, got)
 		}
+	}
+	delete(files, "target.env")
+	if plan, err = build(project(t, "shop", files), []string{"ps"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := envValue(t, plan.Env, "KEPT"); ok {
+		t.Errorf("KEPT = %q outside a release", got)
 	}
 }
 

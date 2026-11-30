@@ -240,6 +240,7 @@ func allScripts() map[string]string {
 		"parent read":     ParentReadScript(&Target{Path: "app/a/prod", Levels: []Level{{Name: "project", Dir: "app"}, {Name: "instance", Dir: "app/a"}}}),
 		"inherit write":   InheritWriteScript(tg, []string{"A", "B"}, ""),
 		"inherit pending": InheritWriteScript(tg, []string{"A", "B"}, "1.2"),
+		"inherit current": InheritWriteScript(tg, nil, "1.2"),
 		"keys read":       KeysReadScript("", ""),
 		"status":          StatusScript(tg),
 		"server info":     ServerInfoScript(&Target{Host: "h"}),

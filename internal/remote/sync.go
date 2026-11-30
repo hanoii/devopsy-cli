@@ -1493,6 +1493,10 @@ func ParentInheritScript(t *Target) string {
 	return CurrentExistsScript(t, nil) + inheritKeys
 }
 
+// InheritTakesWord is --release-inherit's word for the keys a release takes from its parent
+// (ReleaseInherits), not those it passes on.
+const InheritTakesWord = "takes"
+
 // inheritKeys prints an inherit line for each key the inherit: of the
 // current release names (--release-inherit), if there is one: what is
 // deployed decides, never the operator's checkout, which could otherwise

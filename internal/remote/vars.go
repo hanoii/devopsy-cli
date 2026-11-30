@@ -432,34 +432,62 @@ func ParseVarsTraces(out string) map[string]string {
 // server's instance and project files.
 const InheritFile = "inherit.env"
 
-// InheritWriteScript writes the KEY=value lines on stdin (gated:
-// GatedInput, sent once the lock is held) as the target's InheritFile,
-// under its release lock, readable by the deploy user alone, and prints
-// the names among the keys given that the child's own shared/.env also
-// sets: those win over what was just written. With pendingID, a
-// re-sync's: into that sync's SyncInheritPending instead, which it reads
-// and moves into place on go.
-func InheritWriteScript(t *Target, keys []string, pendingID string) string {
+// InheritWriteScript writes of the KEY=value lines on stdin (gated: GatedInput, sent once the
+// lock is held), one a key, those the child takes from its parent as its target's InheritFile,
+// under its release lock, readable by the deploy user alone: takes, a release's (its
+// checkout's config, Inherits), else, nil, what its current release takes (--release-inherit
+// takes, the server's own devopsy, none without one). It prints a takes line for each key the
+// child takes, and a shadowed line for each written that the child's own shared/.env also
+// sets, which wins over it. With pendingID, a re-sync's: into that sync's SyncInheritPending
+// instead, which it reads and moves into place on go.
+func InheritWriteScript(t *Target, takes []string, pendingID string) string {
 	target := `"$base/shared/` + InheritFile + `"`
 	if pendingID != "" {
 		target = `"$base"/` + Quote(SyncInheritPending(pendingID))
+	}
+	names := `iw_takes=` + Quote(strings.Join(takes, " ")) + "\n"
+	if takes == nil {
+		names = `iw_takes=
+if [ -d "$base/current/.devopsy" ]; then
+  iw_takes=$(cd "$base/current" && devopsy --release-inherit ` + InheritTakesWord + ` | tr '\n' ' ')
+fi
+`
 	}
 	return "set -eu\n" + basePrelude(t) + `if ` + plainDir + `; then
   devopsy --say error "$base is a plain directory: nothing of a parent's goes into it"
   exit 1
 fi
-` + gatedRead + releaseLock(false, true) + `mkdir -p "$base/shared"
+` + gatedRead + releaseLock(false, true) + names + `mkdir -p "$base/shared"
 # The parent's secrets: never readable by others, on their way either,
 # and in memory until they reach their file.
 umask 077
 iw_in=$(gated_read)
-{ [ -z "$iw_in" ] || printf '%s\n' "$iw_in"; } > ` + target + `.tmp
+{ [ -z "$iw_in" ] || printf '%s\n' "$iw_in"; } | awk -v t=" $iw_takes " '{ k = substr($0, 1, index($0, "=") - 1) } k != "" && index(t, " " k " ") > 0' > ` + target + `.tmp
 chmod 600 ` + target + `.tmp
 mv -f ` + target + `.tmp ` + target + `
-` + envSets + `for k in ` + quoteAll(keys) + `; do
-  ! env_sets "$k" "$base/shared/.env" || echo "$k"
+` + envSets + `for k in $iw_takes; do
+  printf 'takes\t%s\n' "$k"
+  ! sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' ` + target + ` | grep -qx "$k" || ! env_sets "$k" "$base/shared/.env" || printf 'shadowed\t%s\n' "$k"
 done
 `
+}
+
+// ParseInheritWritten reads InheritWriteScript's output: the keys the child takes, and those
+// written that its own shared/.env shadows. A name alone: the child's server answers.
+func ParseInheritWritten(out string) (takes, shadowed []string) {
+	for _, line := range strings.Split(out, "\n") {
+		key, k, _ := strings.Cut(strings.TrimRight(line, "\r"), "\t")
+		if !VarNameRe.MatchString(k) {
+			continue
+		}
+		switch key {
+		case "takes":
+			takes = append(takes, k)
+		case "shadowed":
+			shadowed = append(shadowed, k)
+		}
+	}
+	return takes, shadowed
 }
 
 // ParentReadScript prints the variables of the parent's current release

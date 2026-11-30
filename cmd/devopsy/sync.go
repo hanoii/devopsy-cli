@@ -63,9 +63,19 @@ type syncJob struct {
 	// push refuses when they changed since.
 	images string
 	// inherit is the keys the inherit: of the parent's current release
-	// names (remote.ParseInherit), read in the preflight: inheritVars
-	// writes them, never what the checkout's names.
+	// names (remote.ParseInherit), read in the preflight, never what the
+	// checkout's names, then, once inheritVars wrote them, of those the
+	// keys the child takes (take).
 	inherit []string
+	// takes is what a release takes from its parent, by its checkout's config (remote.Inherits),
+	// when takesKnown; otherwise the child's server reads its current release's
+	// (remote.InheritWriteScript).
+	takes      []string
+	takesKnown bool
+	// untaken are the keys the parent passes on that the child's release does not take, and
+	// unpassed those it takes that the parent's release does not pass on (take): named, never
+	// written.
+	untaken, unpassed []string
 	// key and pub are the sync key's halves (remote.NewSyncKey), across
 	// servers: the holder authorizes pub, the push gets key on its stdin.
 	key []byte
@@ -73,6 +83,40 @@ type syncJob struct {
 	// parentProjectUser: the parent's user is a project user, which the
 	// child's must be too (remote.KindsDiffer).
 	parentProjectUser bool
+}
+
+// take keeps of what the parent passes on (job.inherit) only the keys the child's release
+// takes from its parent (takes, as the write reported them): the parent's server chooses none
+// of them.
+func (job *syncJob) take(takes []string) {
+	var kept []string
+	job.untaken, job.unpassed = nil, nil
+	for _, k := range job.inherit {
+		if slices.Contains(takes, k) {
+			kept = append(kept, k)
+		} else {
+			job.untaken = append(job.untaken, k)
+		}
+	}
+	for _, k := range takes {
+		if !slices.Contains(job.inherit, k) {
+			job.unpassed = append(job.unpassed, k)
+		}
+	}
+	job.inherit = kept
+}
+
+// sayTaken names what the child does not inherit for its release's choice: the keys the parent
+// passes on that the child's release does not take, and those it takes that the parent's
+// release does not pass on.
+func (job *syncJob) sayTaken(log *report.Logger) {
+	c, p := job.child, job.parent
+	if len(job.untaken) > 0 {
+		log.Info(fmt.Sprintf("not inherited, @%s's release does not take them: %s (%s's inherit: in its config)", targetRef(c), strings.Join(job.untaken, ", "), c.Parent))
+	}
+	if len(job.unpassed) > 0 {
+		log.Info(fmt.Sprintf("not inherited, @%s's current release does not pass them on: %s (its inherit:)", targetRef(p), strings.Join(job.unpassed, ", ")))
+	}
 }
 
 // sameServer sets what a child's side needs of where its parent is: on

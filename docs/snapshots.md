@@ -178,9 +178,12 @@ or when the data's versions do not allow the snapshot's data ([Data and
 its images](images.md#data-and-its-images); `--accept-image <service>`
 runs it anyway). Restore the snapshot whole in that case.
 
-`shared/.env` comes back only with `--with-env`; without it, devopsy
-names the keys that differ, since data made under the snapshot's values
-(a database's password, from another server) may not work with these.
+`shared/.env` and a child's `shared/inherit.env` come back only with
+`--with-env`; without it, devopsy names the keys that differ in either,
+since data made under the snapshot's values (a database's password,
+from another server) may not work with these. An `inherit.env` brought
+back sets only what the environment's release takes from its parent
+([Inherited variables](syncs.md#inherited-variables)).
 Before the prompt, which asks for the environment's full name (`--yes`
 in CI), devopsy says that difference and whether the data may not fit,
 read against the current release, while `--with-env` can still be

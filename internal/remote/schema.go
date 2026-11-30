@@ -117,8 +117,10 @@ environments:
     # Variables its children get: read from prod's .env files on its
     # server (shared/.env, the instance's, the project's) and written as
     # the child's shared/inherit.env, below its own shared/.env, on a
-    # child's first release, every --sync and --inherit. Variable names,
-    # never one a tool on the host reads itself (DOCKER_*,
+    # child's first release, every --sync and --inherit. Each side's
+    # release decides by its own config: prod passes on what its release
+    # names here, a child takes what its release names here. Variable
+    # names, never one a tool on the host reads itself (DOCKER_*,
     # COMPOSE_*, DEVOPSY_*, PATH and others: docs/syncs.md).
     inherit: [SYNC_DATABASE, SITE_BASIC_AUTH]
   staging:

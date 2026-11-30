@@ -620,6 +620,12 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 				// A sync from another environment than its parent keeps what the child
 				// inherits (inheritVars), a first release's over a leftover inherit.env included.
 				job.inherited, job.flag = cur.Inherited, "--release-sync"
+				// What this release takes from its parent, by the config it carries.
+				if job.takes, err = remote.Inherits(projectDir, t.Name); err != nil {
+					return failErr(err)
+				}
+				job.takesKnown = true
+				job.inherited = slices.DeleteFunc(job.inherited, func(k string) bool { return !slices.Contains(job.takes, k) })
 				if first {
 					job.flag = "--release"
 				}

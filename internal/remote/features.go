@@ -131,9 +131,15 @@ var namedFeatures = []struct {
 	// The image lock in the directory --release-settings names (images=): an older server
 	// names none, and the lock would be taken at the filesystem's root.
 	{ImagesDirFeature, regexp.MustCompile(`\$images_dir/`)},
+	// --release-inherit takes: an older server's devopsy would read the word as a usage
+	// error, and a child's check would fail on it.
+	{InheritTakesFeature, regexp.MustCompile(`devopsy[ '\\]{1,8}--release-inherit[ '\\]{1,8}takes\b`)},
 	// --project-users setup: an older server's step would read the word as a usage error.
 	{ProjectUsersSetupFeature, regexp.MustCompile(`devopsy[ '\\]{1,8}` + ProjectUsersFlag + `[ '\\]{1,8}setup\b`)},
 }
+
+// InheritTakesFeature is --release-inherit takes's named feature.
+const InheritTakesFeature = "inherit-takes"
 
 // ProjectUserDestroyFeature is --project-users remove <project> --destroy's named feature.
 const ProjectUserDestroyFeature = "project-user-destroy"

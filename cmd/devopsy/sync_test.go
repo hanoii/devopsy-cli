@@ -1386,6 +1386,45 @@ func TestSyncInherit(t *testing.T) {
 	}
 }
 
+// A child takes of what its parent passes on only the keys its own release's config takes
+// (its parent's inherit: there): a parent's server naming more (its release's inherit:, here
+// one released from another config) chooses none, and what the child's release does not take
+// is named, never written, by a first release, --inherit and --sync alike; one written into
+// its inherit.env anyway sets nothing. A key added to the child's config reaches it once the
+// child is released with it.
+func TestSyncInheritTakesWhatTheChildNames(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	config := filepath.Join(s.dot, "config.yaml")
+	both := "project: shop\ndefaults:\n  mode: image\n  release: deploy\nenvironments:\n  prod: {inherit: [KEY, EXTRA]}\n  dev: {parent: prod}\n"
+	write(t, config, both, 0o644)
+	s.releaseProd(nil)
+	write(t, filepath.Join(s.root, "shop", "prod", "shared", ".env"), "KEY=k\nEXTRA=x\n", 0o600)
+	write(t, config, strings.Replace(both, "[KEY, EXTRA]", "[KEY]", 1), 0o644)
+	inherited := filepath.Join(s.root, "shop", "dev", "shared", "inherit.env")
+	for _, args := range [][]string{{"--release"}, {"--inherit"}, {"--sync", "--yes"}} {
+		out, code := s.run(nil, append([]string{"@dev"}, args...)...)
+		if code != 0 || readString(inherited) != "KEY='k'\n" || !strings.Contains(out, "devopsy: not inherited, @dev's release does not take them: EXTRA (prod's inherit: in its config)\n") {
+			t.Fatalf("%s (%d): %q\n%s", strings.Join(args, " "), code, readString(inherited), out)
+		}
+	}
+	write(t, inherited, "KEY='k'\nEXTRA='x'\n", 0o600)
+	if out, code := s.run(nil, "@dev", "--env"); code != 0 || !strings.Contains(out, "KEY='k'") || strings.Contains(out, "EXTRA") {
+		t.Errorf("--env with a key the release does not take in inherit.env (%d):\n%s", code, out)
+	}
+	// Named in the child's config, it reaches the child once the child is released with it.
+	write(t, config, both, 0o644)
+	if out, code := s.run(nil, "@dev", "--inherit"); code != 0 || strings.Contains(readString(inherited), "EXTRA") {
+		t.Fatalf("--inherit before the child's release (%d): %q\n%s", code, readString(inherited), out)
+	}
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("--release-no-sync (%d):\n%s", code, out)
+	}
+	if out, code := s.run(nil, "@dev", "--inherit"); code != 0 || readString(inherited) != "KEY='k'\nEXTRA='x'\n" {
+		t.Errorf("--inherit after the child's release (%d): %q\n%s", code, readString(inherited), out)
+	}
+}
+
 // --sync reruns the run step of what is deployed on the child: the
 // release's own config on the server decides, as for a rollback or a
 // restart, never the checkout, which may be another branch.
