@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/cli"
-	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
@@ -162,13 +161,14 @@ func composeAsksHelp(args []string) bool {
 
 // composeHelp says whether a compose command (its verb first) asks for compose's help: -h or
 // --help among compose's own flags, which for exec and run stop at the service, what follows
-// it being the service's command (`exec web df -h`, `run web drush --help`), as door.CheckVerb
+// it being the service's command (`exec web df -h`, `run web drush --help`), the flags that
+// take a value compose's own (cli.ComposeValueFlags), as door.CheckVerb
 // reads it.
 func composeHelp(rest []string) bool {
 	if len(rest) == 0 {
 		return false
 	}
-	verb, flags := rest[0], door.Verbs[rest[0]]
+	verb, flags := rest[0], cli.ComposeValueFlags[rest[0]]
 	for i := 1; i < len(rest); i++ {
 		a := rest[i]
 		switch {
@@ -178,7 +178,7 @@ func composeHelp(rest []string) bool {
 			if verb == "exec" || verb == "run" {
 				return false
 			}
-		case !strings.Contains(a, "=") && flags[a] == 1:
+		case !strings.Contains(a, "=") && slices.Contains(flags, a):
 			i++
 		}
 	}

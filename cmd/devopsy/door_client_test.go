@@ -259,7 +259,7 @@ func TestComposeHelpIsComposesOwn(t *testing.T) {
 	for args, want := range map[string]bool{
 		"up --help": true, "up -d web -h": true, "exec --help": true, "exec -T -h web sh": true,
 		"exec -T web df -h": false, "run --rm web drush --help": false, "exec -u 10001 web ls --help": false,
-		"exec -e A=-h web true": false, "logs -f": false, "": false,
+		"exec -e A=-h web true": false, "run -u root --help": true, "run -u root web ls --help": false, "logs -f": false, "": false,
 	} {
 		if got := composeHelp(strings.Fields(args)); got != want {
 			t.Errorf("%q: %v, want %v", args, got, want)
