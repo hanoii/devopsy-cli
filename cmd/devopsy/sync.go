@@ -1008,14 +1008,7 @@ func runSync(t *remote.Target, projectDir string, projectEnv func(string) (strin
 	code := runSyncSession(job, imagesAccept(accept)+remote.HolderScript(t, projectName, o, len(remote.StepArgs(t.Release.Run)) > 0), false, rlog)
 
 	// The log goes with the release syncd into, after its own.
-	rlog.Line(report.Line(report.InfoLevel, fmt.Sprintf("sync exited %d", code)))
-	text := rlog.Text()
-	if m := remote.SyncingInto.FindSubmatch(text); m != nil {
-		text = append([]byte("\n"), text...)
-		if c, err := remote.SSHWith(t, nil, remote.LogSaveScript(t, string(m[1]), true), bytes.NewReader(text), io.Discard, false, nil); err != nil || c != 0 {
-			report.Warn(fmt.Sprintf("could not save the sync log on the server (%v, %d)", err, c))
-		}
-	}
+	rlog.save(t, "sync", code, "", remote.SyncingInto, true)
 	return code
 }
 

@@ -1813,13 +1813,7 @@ func runSnapshot(t *remote.Target, projectName string, args []string) int {
 	log := report.Default().Tee(rlog.Line)
 	log.Info(fmt.Sprintf("taking a snapshot of @%s (%s:%s)", targetRef(t), t.Host, t.Path))
 	code := liveSession(t, remote.SnapshotScript(t, projectName, t.SnapshotsManual.Keep), rlog, log, snapshotWords(t))
-	rlog.Line(report.Line(report.InfoLevel, fmt.Sprintf("snapshot exited %d", code)))
-	text := rlog.Text()
-	if m := takingSnapshot.FindSubmatch(text); m != nil {
-		if c, err := remote.SSHWith(t, nil, remote.LogSaveScript(t, string(m[1]), true), bytes.NewReader(append([]byte("\n"), text...)), io.Discard, false, nil); err != nil || c != 0 {
-			report.Warn("could not save the snapshot's log on the server")
-		}
-	}
+	rlog.save(t, "snapshot", code, "", takingSnapshot, true)
 	return code
 }
 
@@ -3037,26 +3031,14 @@ func runRestore(t *remote.Target, projectName string, args []string) int {
 		words.erred = &erred
 		code = liveSession(t, looked+imagesAccept(accept)+remote.RestoreDataScript(t, projectName, opts), rlog, log, words)
 		restoreOutcome(t, id, code, erred.Load(), log)
-		rlog.Line(report.Line(report.InfoLevel, fmt.Sprintf("restore exited %d", code)))
-		text := rlog.Text()
-		if m := restoringUnder.FindSubmatch(text); m != nil {
-			if c, err := remote.SSHWith(t, nil, remote.LogSaveScript(t, string(m[1]), true), bytes.NewReader(append([]byte("\n"), text...)), io.Discard, false, nil); err != nil || c != 0 {
-				report.Warn("could not save the restore's log on the server")
-			}
-		}
+		rlog.save(t, "restore", code, "", restoringUnder, true)
 		return code
 	}
 	full := restoreWords(t, false)
 	full.erred = &erred
 	code = liveSession(t, looked+remote.RestoreScript(t, projectName, opts), rlog, log, full)
 	restoreOutcome(t, id, code, erred.Load(), log)
-	rlog.Line(report.Line(report.InfoLevel, fmt.Sprintf("restore exited %d", code)))
-	text := rlog.Text()
-	if m := restoringAs.FindSubmatch(text); m != nil {
-		if c, err := remote.SSHWith(t, nil, remote.LogSaveScript(t, string(m[1]), false), bytes.NewReader(text), io.Discard, false, nil); err != nil || c != 0 {
-			report.Warn("could not save the restore's log on the server")
-		}
-	}
+	rlog.save(t, "restore", code, "", restoringAs, false)
 	return code
 }
 

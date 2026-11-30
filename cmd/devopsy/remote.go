@@ -436,23 +436,10 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	// directory on the server: a rollback's is appended to the log of
 	// the release it restores, which its script names.
 	save := func(id string, code int) int {
-		rlog.Line(report.Line(report.InfoLevel, fmt.Sprintf("%s exited %d", what, code)))
-		text := rlog.Text()
-		rollback := id == ""
-		if rollback {
-			m := rollingBackTo.FindSubmatch(text)
-			if m == nil {
-				return code
-			}
-			id = string(m[1])
-			text = append([]byte("\n"), text...)
-		}
-		if c, err := remote.SSHWith(t, nil, remote.LogSaveScript(t, id, rollback), bytes.NewReader(text), io.Discard, false, nil); err != nil || c != 0 {
-			why := fmt.Sprint(c)
-			if err != nil {
-				why = err.Error()
-			}
-			report.Warn(fmt.Sprintf("could not save the %s log on the server (%s)", what, why))
+		if id == "" {
+			rlog.save(t, what, code, "", rollingBackTo, true)
+		} else {
+			rlog.save(t, what, code, id, nil, false)
 		}
 		return code
 	}

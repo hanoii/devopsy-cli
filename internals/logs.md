@@ -2,7 +2,7 @@
 
 Two logs per release, never overlapping, neither rewritten, pruned with it. Code: `cmd/devopsy/releaselog.go`, `LogSaveScript` and `LogReadScript` in `internal/remote/remote.go`.
 
-- The session's log (`LogFile`, `devopsy-log-session`, `releaseLog`) holds devopsy's messages, local steps' command lines and exit codes, and the sessions' output up to `SwitchMarker`, each line after its UTC time, saved by `LogSaveScript` once the server was reached.
+- The session's log (`LogFile`, `devopsy-log-session`, `releaseLog`) holds devopsy's messages, local steps' command lines and exit codes, and the sessions' output up to `SwitchMarker`, each line after its UTC time, saved by `LogSaveScript` once the server was reached, through `releaseLog.save` alone (a session that ran in a release appends its log to that release's).
 - Lines are cleaned before they are logged (`cleanLines`): no terminal codes or empty lines, and only the last frame of a progress display, a `cursorUp` code superseding the lines before it.
 - The session's log keeps at most `maxReleaseLog` of its lines, those a redraw supersedes dropped as they arrive (`redraw`), and past it says it was truncated and keeps only devopsy's own lines: a progress display that moves the cursor up (a tool that draws one whatever it writes to) sends many frames for its last, and devopsy's lines carry the release's result and the anchors.
 - A rollback's log goes to the restored release's log (its "rolling back to <id>" line), a sync's to the current one's ("syncing into").
