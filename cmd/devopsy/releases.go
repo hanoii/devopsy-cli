@@ -91,13 +91,15 @@ func runReleases(t *remote.Target, projectName string, args []string, color bool
 	}
 	where := t.Host + ":" + t.Path
 	if !yes {
+		lines := remote.ReleasesGrid(chosen, false, false).Lines()
 		if !term.IsTerminal(int(os.Stdin.Fd())) {
+			// What --yes would remove, the question's listing: failed picks them.
 			return failErr(&report.Failure{
 				Msg:      "--releases remove asks first, and there is no terminal to ask at",
+				Details:  lines,
 				Remedies: []report.Remedy{yesFix(cmp.Or(commandWith(whole), "devopsy @"+targetRef(t)+" --releases "+strings.Join(args, " ")), false)},
 			})
 		}
-		lines := remote.ReleasesGrid(chosen, false, false).Lines()
 		what := "this release"
 		if len(chosen) > 1 {
 			what = fmt.Sprintf("these %d releases", len(chosen))

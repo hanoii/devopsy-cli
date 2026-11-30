@@ -85,7 +85,7 @@ func runReboot(t *remote.Target, args []string) int {
 			return fail("the server's devopsy answered what this one cannot read: " + err.Error())
 		}
 		what, details := rebootWhat(t, look)
-		if err := typeToGoOn(what, details, typed{"this server's hostname", look.Hostname}, "nothing rebooted", false, yesFix(remote.Command, false)); err != nil {
+		if err := typeToGoOn(what, details, typed{"this server's hostname", look.Hostname}, "nothing rebooted", false, yesFix(commandWith(nil), false)); err != nil {
 			return failErr(err)
 		}
 	}

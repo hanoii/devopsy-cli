@@ -31,14 +31,16 @@ func envWord(t *remote.Target) typed { return typed{"this environment's path", t
 // projectWord is a project's word to type, its name.
 func projectWord(name string) typed { return typed{"the project's name", name} }
 
-// commandWith is the operator's command (remote.Command) with each word whole names replaced
-// by its value (the start of an id by the whole id it picked), "" when no command is known: a
-// command offered again works as it was picked.
+// commandWith is this devopsy's own command (remote.OwnCommand: never a session's outer one,
+// a project command that runs it) with each word whole names replaced by its value (the start
+// of an id by the whole id it picked), "" when no command is known: a command offered again
+// works as it was picked.
 func commandWith(whole map[string]string) string {
-	if remote.Command == "" {
+	own := remote.OwnCommand(os.Args[1:])
+	if own == "" {
 		return ""
 	}
-	words := strings.Split(remote.Command, " ")
+	words := strings.Split(own, " ")
 	// devopsy and its address are never one of them.
 	for i := 2; i < len(words); i++ {
 		if v, ok := whole[words[i]]; ok {

@@ -331,10 +331,21 @@ func runSnapshotStep(cwd string, args []string) int {
 	case "restore-look":
 		look := map[string]bool{}
 		for _, a := range args[min(len(args), 2):] {
+			if a != "with-env" && a != "no-code" && a != "env" || look[a] {
+				look = nil
+				break
+			}
 			look[a] = true
 		}
-		if len(args) < 2 || len(look) != len(args)-2 || len(look) > 0 && !look["with-env"] && !look["no-code"] || len(look) == 2 && !(look["with-env"] && look["no-code"]) {
-			return usage(nil, cli.WordsError(remote.SnapshotStepFlag, args, "restore-look", "<snapshot>", "[with-env]", "[no-code]"))
+		if len(args) < 2 || look == nil {
+			return usage(nil, cli.WordsError(remote.SnapshotStepFlag, args, "restore-look", "<snapshot>", "[with-env]", "[no-code]", "[env]"))
+		}
+		if look["env"] {
+			// The difference alone, at no cost: before a refusal that --with-env may change.
+			if !look["with-env"] {
+				envDiffers(cwd, p, args[1], look["no-code"])
+			}
+			return 0
 		}
 		return restoreLook(cwd, p, args[1], look["with-env"], look["no-code"])
 	case "check-tars":
@@ -2967,8 +2978,9 @@ func pickSnapshot(t *remote.Target, ids []string, word, nothing string, whole bo
 		if i := slices.Index(again, word); i >= 0 {
 			again[i] = match[0]
 		}
+		cmd := cmp.Or(commandWith(map[string]string{word: match[0]}), "devopsy @"+targetRef(t)+" --snapshots "+strings.Join(again, " "))
 		return "", &report.Failure{Msg: fmt.Sprintf("%s is only the start of snapshot %s's id, and --yes takes a whole one: %s", word, match[0], nothing),
-			Remedies: []report.Remedy{report.Fix("name it whole:", "devopsy @"+targetRef(t)+" --snapshots "+strings.Join(again, " "))}}
+			Remedies: []report.Remedy{report.Fix("name it whole:", cmd)}}
 	}
 	return match[0], nil
 }
@@ -3026,9 +3038,12 @@ func runRestore(t *remote.Target, projectName string, args []string) int {
 		// the question refuses, and nothing is looked at.
 		if atTerminal() {
 			report.Info("looking at snapshot " + id + " before asking")
-			if code, err := remote.SSH(t, remote.RestoreLookScript(t, projectName, id, withEnv, noCode), bytes.NewReader(nil), io.Discard, false); err == nil && code == 0 {
+			if code, err := remote.SSH(t, remote.RestoreLookScript(t, projectName, id, withEnv, noCode, false), bytes.NewReader(nil), io.Discard, false); err == nil && code == 0 {
 				looked = remote.RestoreLookedEnv + "=1; export " + remote.RestoreLookedEnv + "\n"
 			}
+		} else if !withEnv {
+			// The question refuses: what --with-env would change is said first, the tars unread.
+			_, _ = remote.SSH(t, remote.RestoreLookScript(t, projectName, id, withEnv, noCode, true), bytes.NewReader(nil), io.Discard, false)
 		}
 		how := ", as a new release"
 		if noCode {

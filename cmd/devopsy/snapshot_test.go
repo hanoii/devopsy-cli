@@ -4076,8 +4076,9 @@ func TestRestoreQuestionOffersSnapshotAsAHint(t *testing.T) {
 // What decides whether a restore will work is said before its question, at a terminal, while
 // --with-env can still be added: the snapshot's shared/.env differing (a snapshot from another
 // server, whose data takes another password), and the data not fitting. The look is announced,
-// and its hint is the same restore with --with-env. Without a terminal nothing is looked at:
-// the question refuses. With --yes it is said before anything stops, and once; and once when
+// and its hint is the same restore with --with-env. Without a terminal no tar is read:
+// the question refuses, after the .env difference alone, which --with-env may still change.
+// With --yes it is said before anything stops, and once; and once when
 // the look could not complete (the snapshot lock held: it never waits), by the restore.
 func TestRestoreSaysItsRisksBeforeItsQuestion(t *testing.T) {
 	t.Parallel()
@@ -4093,8 +4094,8 @@ func TestRestoreSaysItsRisksBeforeItsQuestion(t *testing.T) {
 	write(t, filepath.Join(base, "shared", ".env"), "DB_PASSWORD=new\n", 0o600)
 	const differs = "devopsy: warning: the snapshot's shared/.env differs from the environment's in DB_PASSWORD: kept as it is\n"
 	out, code = s.run(nil, "@prod", "--snapshots", "restore", m[1])
-	if code == 0 || strings.Contains(out, differs) || strings.Contains(out, "looking at") || !strings.Contains(out, "nothing restored: no terminal to confirm it on") {
-		t.Errorf("without a terminal, a look before the question that refuses (%d):\n%s", code, out)
+	if i := strings.Index(out, differs); code == 0 || i < 0 || i > strings.Index(out, "nothing restored: no terminal to confirm it on") || strings.Contains(out, "looking at") || !strings.Contains(out, "$ devopsy @prod --snapshots restore "+m[1]+" --with-env\n") {
+		t.Errorf("without a terminal, the difference not said before the refusal, or the tars read (%d):\n%s", code, out)
 	}
 	out, code = atTerminalRun(t, s, "nope\n", "@prod", "--snapshots", "restore", m[1])
 	if i := strings.Index(out, differs); code == 0 || i < 0 || i < strings.Index(out, "devopsy: looking at snapshot "+m[1]+" before asking\n") || i > strings.Index(out, "to go on, type") || !strings.Contains(out, "$ devopsy @prod --snapshots restore "+m[1]+" --with-env\n") {

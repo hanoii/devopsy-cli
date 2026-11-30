@@ -2239,7 +2239,7 @@ func runRemoteResolved(t *remote.Target, projectName, name string, yes bool) int
 			left = report.JoinAnd(others) + " were left stopped"
 		}
 		what := fmt.Sprintf("the import of %s into %s did not complete; %s: this starts them on the data the import left", name, t.Path, left)
-		if err := typeToGoOn(what, nil, envWord(t), "nothing resolved", false, yesFix(remote.Command, false)); err != nil {
+		if err := typeToGoOn(what, nil, envWord(t), "nothing resolved", false, yesFix(commandWith(nil), false)); err != nil {
 			return failErr(err)
 		}
 	}
@@ -2260,7 +2260,7 @@ func runRemoteResolved(t *remote.Target, projectName, name string, yes bool) int
 func confirmImport(t *remote.Target, name string) error {
 	where := t.Host + ":" + t.Path
 	return typeToGoOn(fmt.Sprintf("this replaces %s's data on @%s (%s) with what stdin carries", name, targetRef(t), where), nil,
-		envWord(t), "nothing imported", true, yesFix(remote.Command, true))
+		envWord(t), "nothing imported", true, yesFix(commandWith(nil), true))
 }
 
 // stdinFailure is an import of name run at a terminal: it reads the data from stdin, from an

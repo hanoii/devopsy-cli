@@ -209,15 +209,20 @@ cd "$base/current" 2>/dev/null || cd "$base"
 // under the snapshot lock as every check of a snapshot's tars (their containers are named
 // for the snapshot), never waiting for it: nothing for an environment with none, a
 // snapshot not there (the restore refuses both) or a lock held (the restore looks itself).
-// It exits 0 only when the look completed.
-func RestoreLookScript(t *Target, projectName, id string, withEnv, noCode bool) string {
+// It exits 0 only when the look completed. envOnly looks at the .env difference alone, which
+// reads no tar: no lock.
+func RestoreLookScript(t *Target, projectName, id string, withEnv, noCode, envOnly bool) string {
 	args := []string{SnapshotStepFlag, "restore-look"}
+	lock := `exec 6>"$base/` + SnapshotLockFile + `"
+` + lockNow(6, "") + ` || exit 1
+`
+	if envOnly {
+		lock = ""
+	}
 	return "set -eu\n" + basePrelude(t) + `snap="$snaps"/` + Quote(id) + `
 [ -d "$snap" ] || exit 1
 cd "$base/current" 2>/dev/null || exit 1
-exec 6>"$base/` + SnapshotLockFile + `"
-` + lockNow(6, "") + ` || exit 1
-` + devopsyCall(projectName, args, true) + ` "$snap"` + map[bool]string{true: " with-env"}[withEnv] + map[bool]string{true: " no-code"}[noCode] + "\n"
+` + lock + devopsyCall(projectName, args, true) + ` "$snap"` + map[bool]string{true: " with-env"}[withEnv] + map[bool]string{true: " no-code"}[noCode] + map[bool]string{true: " env"}[envOnly] + "\n"
 }
 
 // SnapshotsRemoveScript removes t's snapshots ids, under the snapshot

@@ -1991,8 +1991,10 @@ func TestLocalDestroy(t *testing.T) {
 	}
 
 	write(t, filepath.Join(dir, "config.yaml"), "project: app\ndefaults: {destroy: destroy}\nenvironments: {prod: {}}\n", 0o644)
-	out, code = runDevopsy(t, tmp, nil, "--destroy")
-	if code == 0 || strings.Contains(out, "DESTROYED") || !strings.Contains(out, "devopsy: error: nothing removed: no terminal to confirm it on") || !strings.Contains(out, "devopsy: | add --yes:\ndevopsy: | $ devopsy --destroy --yes\n") {
+	// Its fix is the command that asked with --yes, never the session's outer one (a project
+	// command running it), which may take --yes for anything.
+	out, code = runDevopsy(t, tmp, []string{remote.CommandEnv + "=devopsy @prod cleanup"}, "--destroy")
+	if code == 0 || strings.Contains(out, "DESTROYED") || !strings.Contains(out, "devopsy: error: nothing removed: no terminal to confirm it on") || !strings.Contains(out, "devopsy: | add --yes:\ndevopsy: | $ devopsy --destroy --yes\n") || strings.Contains(out, "cleanup --yes") {
 		t.Errorf("--destroy without --yes or a terminal (%d):\n%s", code, out)
 	}
 	write(t, filepath.Join(dir, "mnt", "db", "data"), "x", 0o644)

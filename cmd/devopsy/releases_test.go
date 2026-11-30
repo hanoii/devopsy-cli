@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -80,5 +81,31 @@ func TestRollbackBeforeStepFailsByItsAddress(t *testing.T) {
 	out, code := s.run(nil, "@devopsy@one:prod", "--rollback")
 	if code == 0 || !strings.Contains(out, "devopsy: error: a before step failed (4): nothing changed on @devopsy@one:prod\n") {
 		t.Errorf("a rollback's local before step failing (%d):\n%s", code, out)
+	}
+}
+
+// --releases remove failed without a terminal lists in its refusal what failed picks (the
+// question's ReleasesGrid), beside its fix with --yes: the fix removes nothing unseen.
+func TestReleasesRemoveRefusalListsThem(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	rels := filepath.Join(s.root, "shop", "prod", "releases")
+	cur := strings.TrimPrefix(s.current("prod"), "releases/")
+	ids := []string{"19990101000000", "19990102000000"}
+	for _, id := range ids {
+		if err := os.CopyFS(filepath.Join(rels, id), os.DirFS(filepath.Join(rels, cur))); err != nil {
+			t.Fatal(err)
+		}
+		write(t, filepath.Join(rels, id, remote.FailedFile), "", 0o644)
+	}
+	out, code := s.run(nil, "@prod", "--releases", "remove", "failed")
+	if code == 0 || !strings.Contains(out, "$ devopsy @prod --releases remove failed --yes\n") {
+		t.Fatalf("no-terminal refusal (%d):\n%s", code, out)
+	}
+	for _, id := range ids {
+		if !strings.Contains(out, id) {
+			t.Errorf("the refusal offers --yes without naming release %s, which it removes:\n%s", id, out)
+		}
 	}
 }
