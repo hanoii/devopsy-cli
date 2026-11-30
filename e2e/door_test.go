@@ -392,8 +392,9 @@ func TestDoorProjectsLife(t *testing.T) {
 	// --status lists a service with no container: compose config, as the
 	// project user, needs no door.
 	release("a service removed", "rm -fs web")
-	if out := release("--status", "--status"); !strings.Contains(out, "web") || !strings.Contains(out, "no container") {
-		t.Errorf("--status does not list web, removed:\n%s", out)
+	// Its one service gone, the release is down: --status warns (3).
+	if out, code := op(t, dir, "devopsy @prod --status"); code != 3 || !strings.Contains(out, "web") || !strings.Contains(out, "no container") || !strings.Contains(out, "none of 1 running") {
+		t.Errorf("--status does not list web, removed, or warn (%d):\n%s", code, out)
 	}
 	release("its service back", "up -d --wait web")
 	if out, code := op(t, dir, "NOTE=hello devopsy @prod --vars set NOTE"); code != 0 {
