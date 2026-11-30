@@ -94,8 +94,9 @@ func TestSessionsCarryTheCommandAndTheirAddress(t *testing.T) {
 }
 
 // The push's sessions to the child (the same server's --sync-exec, another's sync key) run
-// the child's devopsy with the child's address for its hints, the one the push has for it,
-// never the push's own session's, which is the parent's; the operator's command goes on to
+// the child's devopsy with the child's address for its hints, the one the push has for it (as
+// typed on the same server, its key's on another), never the push's own session's, which is
+// the parent's; the operator's command goes on to
 // both, to another server's in the request, sshd's environment bringing none.
 func TestSyncHopsNameTheChild(t *testing.T) {
 	t.Parallel()
@@ -114,7 +115,7 @@ func TestSyncHopsNameTheChild(t *testing.T) {
 		args []string
 		want string
 	}{
-		{nil, []string{"@dev", "--sync", "--yes"}, "devopsy@one:dev|devopsy@one:dev|devopsy @dev --sync --yes\n"},
+		{nil, []string{"@dev", "--sync", "--yes"}, "dev|dev|devopsy @dev --sync --yes\n"},
 		{[]string{"DEVOPSY_SERVER_PROD=devopsy@one"}, []string{"@devopsy@two:dev", "--sync", "--yes"}, "devopsy@two:dev|devopsy@two:dev|devopsy @devopsy@two:dev --sync --yes\n"},
 	} {
 		write(t, said, "", 0o644)

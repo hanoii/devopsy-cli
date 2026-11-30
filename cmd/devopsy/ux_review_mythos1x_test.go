@@ -12,28 +12,6 @@ import (
 // Review of fix/ux, round 1 (mythos1x). Each test below fails on the branch as reviewed and
 // names the bug it proves; the builder moves them into the files of what they cover.
 
-// BUG: a release of a child while its --reset is in its wipe (the wipe's file there, the
-// release lock held by the reset) is refused as "was being reset when it was cut", with the
-// reset as its fix: nothing was cut, the reset runs. CurrentExistsScript says "wiping" for the
-// file alone, where the mark beside it (IncompleteCheck) is said only once nothing holds the
-// lock; before the wipe's file existed, such a release waited for the lock and went on.
-func TestReviewReleaseDuringARunningResetIsNotCalledCut(t *testing.T) {
-	t.Parallel()
-	s := newSyncSetup(t)
-	s.releaseProd(nil)
-	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
-		t.Fatalf("release (%d):\n%s", code, out)
-	}
-	// A reset in its wipe: its file, and the release lock held (its probes fail).
-	write(t, filepath.Join(s.root, "shop", "dev", remote.SyncWipingFile), "", 0o644)
-	bin := filepath.Join(t.TempDir(), "bin")
-	write(t, filepath.Join(bin, "flock"), "#!/bin/sh\ncase \"$*\" in \"-n -s \"*\"/.lock true\") exit 1 ;; esac\nexec "+filepath.Join(filepath.Dir(s.root), "bin", "flock")+" \"$@\"\n", 0o755)
-	out, _ := s.run([]string{"PATH=" + bin + ":" + filepath.Join(filepath.Dir(s.root), "bin") + ":/usr/bin:/bin"}, "@dev", "--release-no-sync")
-	if strings.Contains(out, "when it was cut") || strings.Contains(out, "--reset") {
-		t.Errorf("a release while a reset wipes, its lock held, is told the reset was cut:\n%s", out)
-	}
-}
-
 // BUG: the refusal of a --from that drops what the child inherits (keptInherited) is in a
 // --sync's holder only: --release-sync --from the same sibling goes through and empties the
 // child's shared/inherit.env, the loss the --sync refuses.

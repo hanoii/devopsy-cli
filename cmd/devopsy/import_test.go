@@ -1287,7 +1287,7 @@ func TestSyncReset(t *testing.T) {
 	s.logs()
 	out, code = s.run(nil, "@dev", "--reset", "--yes")
 	docker, _ = s.logs()
-	if code != 0 || readMark(dev) != nil || fileExists(filepath.Join(dev, syncState)) || !strings.Contains(docker, "shop-dev compose -p shop-dev down --volumes --remove-orphans\n") || !strings.Contains(docker, " up -d --wait app db\n") || !strings.Contains(out, "deploy in shop-dev") || !strings.Contains(out, "devopsy: resetting @devopsy@one:dev: every container and volume goes and mnt is emptied; its shared/.env stays\n") {
+	if code != 0 || readMark(dev) != nil || fileExists(filepath.Join(dev, syncState)) || !strings.Contains(docker, "shop-dev compose -p shop-dev down --volumes --remove-orphans\n") || !strings.Contains(docker, " up -d --wait app db\n") || !strings.Contains(out, "deploy in shop-dev") || !strings.Contains(out, "devopsy: resetting @dev: every container and volume goes and mnt is emptied; its shared/.env stays\n") {
 		t.Errorf("a reset (%d), mark %+v:\n%s\n%s", code, readMark(dev), out, docker)
 	}
 	if kept() || fileExists(filepath.Join(s.mnt("dev"), "storage", "old.txt")) || readString(filepath.Join(s.mnt("dev"), "storage", "file.txt")) != "from prod\n" || readString(filepath.Join(s.mnt("dev"), "db", "ibdata")) != "rows\n" {
@@ -1718,7 +1718,7 @@ func TestResetCutDuringItsWipe(t *testing.T) {
 	// What a reset cut in its wipe leaves: its mark and its wipe's.
 	write(t, filepath.Join(dev, remote.SyncIncompleteFile), remote.IncompleteLine("2026-11-29 20:00:00", "devopsy@one:prod", remote.IncompleteCopy, "the copy was cut"), 0o644)
 	write(t, filepath.Join(dev, remote.SyncWipingFile), "", 0o644)
-	const says = "@dev was being reset when it was cut: its containers are gone and its data partly emptied, and only a reset completes it"
+	const says = "@dev was being reset when it was cut: its containers may be gone and its data partly emptied, and only a reset completes it"
 	s.logs()
 	for _, args := range [][]string{{"--sync", "--yes"}, {"--release"}, {"--reload"}} {
 		out, code := s.run(nil, append([]string{"@dev"}, args...)...)
@@ -1727,10 +1727,30 @@ func TestResetCutDuringItsWipe(t *testing.T) {
 			t.Errorf("%v on a reset cut in its wipe (%d):\n%s\ndocker:\n%s", args, code, out, docker)
 		}
 	}
-	if out, code := s.run(nil, "@dev", "--status"); code != statusWarned || !strings.Contains(out, "warning: a reset was cut while it wiped it: its containers are gone and its data partly emptied, and only a reset completes it\n") || !strings.Contains(out, "$ devopsy @dev --reset\n") || strings.Contains(out, "--sync\n") {
+	if out, code := s.run(nil, "@dev", "--status"); code != statusWarned || !strings.Contains(out, "warning: a reset was cut while it wiped it: its containers may be gone and its data partly emptied, and only a reset completes it\n") || !strings.Contains(out, "$ devopsy @dev --reset\n") || strings.Contains(out, "--sync\n") {
 		t.Errorf("--status of a reset cut in its wipe (%d):\n%s", code, out)
 	}
 	if out, code := s.run(nil, "@dev", "--reset", "--yes"); code != 0 || fileExists(filepath.Join(dev, remote.SyncWipingFile)) || fileExists(filepath.Join(dev, remote.SyncIncompleteFile)) {
 		t.Errorf("the reset that completes it (%d):\n%s", code, out)
+	}
+}
+
+// A release of a child while its --reset is in its wipe (the wipe's file there, the release
+// lock held by the reset) is not told the reset was cut: the file says so only once nothing
+// holds the lock (WipingCut), as the mark beside it does.
+func TestReleaseDuringARunningResetIsNotCalledCut(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("release (%d):\n%s", code, out)
+	}
+	// A reset in its wipe: its file, and the release lock held (its probes fail).
+	write(t, filepath.Join(s.root, "shop", "dev", remote.SyncWipingFile), "", 0o644)
+	bin := filepath.Join(t.TempDir(), "bin")
+	write(t, filepath.Join(bin, "flock"), "#!/bin/sh\ncase \"$*\" in \"-n -s \"*\"/.lock true\") exit 1 ;; esac\nexec "+filepath.Join(filepath.Dir(s.root), "bin", "flock")+" \"$@\"\n", 0o755)
+	out, _ := s.run([]string{"PATH=" + bin + ":" + filepath.Join(filepath.Dir(s.root), "bin") + ":/usr/bin:/bin"}, "@dev", "--release-no-sync")
+	if strings.Contains(out, "when it was cut") || strings.Contains(out, "--reset") {
+		t.Errorf("a release while a reset wipes, its lock held, is told the reset was cut:\n%s", out)
 	}
 }

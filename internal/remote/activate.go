@@ -269,7 +269,7 @@ code="$rel/` + CodeDir + `"
 		s += partialGuard(a.t, a.project, "not_live 1 "+NotLiveSaid)
 	}
 	if a.sync != nil {
-		s += a.sync.wipingGuard(a.t)
+		s += a.sync.wipingGuard(a.t, "not_live 1 "+NotLiveSaid)
 	}
 	if a.newRelease() {
 		// Held until the switch: --releases tells this release in

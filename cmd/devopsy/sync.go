@@ -533,6 +533,8 @@ func runPush(ctx context.Context, job *syncJob, base, id, hostKeys string, rlog 
 		remote.SyncToDirEnv:      base + "/current/.devopsy",
 		remote.SyncToProjectEnv:  job.projectName,
 		remote.SyncToTargetEnv:   job.child.Address,
+		remote.SyncToTypedEnv:    remote.TypedAddress(job.child),
+		remote.SyncToHintEnv:     remote.HintAddress(job.child),
 		remote.SyncFromTargetEnv: p.Address,
 		remote.SyncWatchEnv:      "1",
 		remote.HeartbeatEnv:      fmt.Sprint(int(remote.HeartbeatEvery().Seconds())),
@@ -2785,7 +2787,7 @@ func daemonListing(ctx context.Context, id string) (*exec.Cmd, error) {
 // command, passed on, never the project's. The
 // caller's environment wins over a project's .env, so the parent's
 // secrets and compose project must not reach the child's commands.
-var cleanEnvKeys = regexp.MustCompile(`^(PATH|HOME|USER|LOGNAME|LANG|LC_[A-Z]+|TERM|TZ|DOCKER_[A-Z_]+|DEVOPSY_VERBOSE|DEVOPSY_HOME|XDG_CONFIG_HOME|` + remote.CommandEnv + `|` + remote.SyncFromTargetEnv + `|` + remote.SyncToTargetEnv + `|` + remote.SyncWatchEnv + `|` + remote.HeartbeatEnv + `|` + remote.SyncIDEnv + `|` + remote.SyncResetEnv + `)=`)
+var cleanEnvKeys = regexp.MustCompile(`^(PATH|HOME|USER|LOGNAME|LANG|LC_[A-Z]+|TERM|TZ|DOCKER_[A-Z_]+|DEVOPSY_VERBOSE|DEVOPSY_HOME|XDG_CONFIG_HOME|` + remote.CommandEnv + `|` + remote.SyncFromTargetEnv + `|` + remote.SyncToTargetEnv + `|` + remote.SyncToTypedEnv + `|` + remote.SyncToHintEnv + `|` + remote.SyncWatchEnv + `|` + remote.HeartbeatEnv + `|` + remote.SyncIDEnv + `|` + remote.SyncResetEnv + `)=`)
 
 // childInheritEnv is the child's pending inherited variables' file
 // (remote.InheritPendingEnv), from the child's directory the push knows:
@@ -2809,20 +2811,20 @@ func cleanEnv(projectName string) []string {
 	if k, v := childInheritEnv(); k != "" {
 		env = append(env, k+"="+v)
 	}
-	for k, v := range childAddress(os.Getenv(remote.SyncToTargetEnv), projectName) {
+	for k, v := range childAddress(cmp.Or(os.Getenv(remote.SyncToTypedEnv), os.Getenv(remote.SyncToTargetEnv)), cmp.Or(os.Getenv(remote.SyncToHintEnv), os.Getenv(remote.SyncToTargetEnv)), projectName) {
 		env = append(env, k+"="+v)
 	}
 	return append(env, "COMPOSE_PROJECT_NAME="+projectName)
 }
 
 // childAddress is the child's address for its devopsy's hints (remote.AddressEnv,
-// HintAddressEnv), the one the push has for it, to: the session the push runs in is the
-// parent's, and its address would name the parent. name is the child's compose name.
-func childAddress(to, name string) map[string]string {
-	if !remote.IsAddress(to) {
+// HintAddressEnv), the ones the push has for it, typed and hint: the session the push runs in
+// is the parent's, and its address would name the parent. name is the child's compose name.
+func childAddress(typed, hint, name string) map[string]string {
+	if !remote.IsAddress(typed) || !remote.IsAddress(hint) {
 		return nil
 	}
-	return map[string]string{remote.AddressEnv: to, remote.HintAddressEnv: to, remote.EnvironmentEnv: name}
+	return map[string]string{remote.AddressEnv: typed, remote.HintAddressEnv: hint, remote.EnvironmentEnv: name}
 }
 
 // runSyncExec implements the hidden --sync-exec <args>...: devopsy args
@@ -3347,8 +3349,9 @@ func syncImport(p place, name string, last bool, services []cli.SyncService, set
 // release, nothing stopped: finish go creates the services with data
 // and the child side's set, and the run step the rest.
 func wipeData(p place) error {
+	// The address as typed, the session's on this release, else the sync's.
 	who := p.base
-	if to := os.Getenv(remote.SyncToTargetEnv); to != "" {
+	if to := cmp.Or(os.Getenv(remote.SyncToTypedEnv), os.Getenv(remote.SyncToTargetEnv)); to != "" {
 		who = "@" + to
 	}
 	report.Info("resetting " + who + ": every container and volume goes and mnt is emptied; its shared/.env stays")
