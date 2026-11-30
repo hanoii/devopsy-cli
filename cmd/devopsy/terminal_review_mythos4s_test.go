@@ -3,8 +3,10 @@ package main
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -93,5 +95,34 @@ func TestToolVarsLeftNamesTheChildAsTyped(t *testing.T) {
 	toolVarsLeft(c, src, []string{"DOCKER_HOST"}, report.New(&out, false, 0))
 	if !strings.Contains(out.String(), "not copied into @dev\n") || strings.Contains(out.String(), "@devopsy@vm2:dev") {
 		t.Errorf("the child typed @dev, named otherwise:\n%s", out.String())
+	}
+}
+
+// Bug (review round 4, mythos4s): the rule this branch wrote, "a pipe gets a server's bytes as
+// they came, painted alone with color forced: a dump on a target's stdout lands as it was", is
+// not what show does: it paints a file whenever remote.Color is set, and that is stderr's
+// (styleFor(os.Stderr)), so a command typed at a terminal with its stdout into a file (devopsy
+// @prod exec -T db pg_dump ... > dump.sql) has each line of the dump that starts as a devopsy
+// or a compose line written with color sequences. main's Colorize did the same; the rule, the
+// doc ("colored only when color is forced") and Painted's comment say otherwise since this
+// branch. A stream that is no terminal is painted only when color is forced (cli.ColorForced).
+func TestADumpIntoAFileAtATerminalLandsAsItWas(t *testing.T) {
+	t.Parallel()
+	path, err := exec.LookPath("script")
+	if err != nil || runtime.GOOS != "linux" {
+		t.Skip("needs util-linux's script")
+	}
+	s := newSyncSetup(t)
+	const dump = "devopsy: error: a line of the dump\n Container shop-prod-db-1 Started\nplain\n"
+	write(t, filepath.Join(s.dot, "commands", "dump"), "#!/bin/sh\n## Description: a dump on stdout\nprintf '%s' "+remote.Quote(dump)+"\n", 0o755)
+	s.releaseProd(nil)
+	file := filepath.Join(t.TempDir(), "dump")
+	cmd := exec.Command(path, "-qec", remote.Quote(binary)+" @prod dump >"+remote.Quote(file), "/dev/null")
+	cmd.Dir = s.project
+	cmd.Env = append(append([]string{}, s.env...), "NO_COLOR=", "FORCE_COLOR=")
+	cmd.Stdin = strings.NewReader("")
+	out, _ := cmd.CombinedOutput()
+	if got := readString(file); got != dump {
+		t.Errorf("a dump into a file, typed at a terminal:\n%q\nwant:\n%q\nthe terminal: %q", got, dump, out)
 	}
 }
