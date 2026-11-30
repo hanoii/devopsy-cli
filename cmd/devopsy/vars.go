@@ -215,7 +215,12 @@ func varValue(k string, only, show bool, lookup func(string) (string, bool)) (st
 		return v, nil
 	}
 	if atTerminal() {
-		report.Default().Prompt(k + ":")
+		// A hidden prompt says so: typing that shows nothing reads as a hang.
+		if show {
+			report.Default().Prompt("value of " + k + ":")
+		} else {
+			report.Default().Prompt("value of " + k + " (hidden):")
+		}
 		if show {
 			line, err := stdinReader.ReadString('\n')
 			if err == io.EOF && line != "" {

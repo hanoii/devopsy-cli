@@ -2469,3 +2469,16 @@ func TestSSHKeysShownEscaped(t *testing.T) {
 		t.Errorf("a key's type not shown escaped:\n%q", out)
 	}
 }
+
+// --vars set's prompt at a terminal names the value it asks for, and says when what is typed
+// stays hidden, which otherwise reads as a hang.
+func TestVarsSetPromptSaysHidden(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	if out, code := atTerminalRun(t, s, "hello\n", "@prod", "--vars", "set", "GREETING"); !strings.Contains(out, "devopsy: value of GREETING (hidden): ") {
+		t.Errorf("a hidden value's prompt (%d):\n%s", code, out)
+	}
+	if out, code := atTerminalRun(t, s, "info\n", "@prod", "--vars", "set", "--show", "LOG_LEVEL"); !strings.Contains(out, "devopsy: value of LOG_LEVEL: ") || strings.Contains(out, "hidden") {
+		t.Errorf("a shown value's prompt (%d):\n%s", code, out)
+	}
+}
