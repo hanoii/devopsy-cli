@@ -81,11 +81,6 @@ func decodeDoor(node yaml.Node) (*Door, error) {
 			return nil, fmt.Errorf("unknown key %q (space, vets, labels, users)", k)
 		}
 	}
-	// The space is where the door keeps everything of its users': a door without one answers
-	// no request, so its config does not read.
-	if keys.Space == "" {
-		return nil, errors.New("no space: the project users' directory, which --project-users setup writes")
-	}
 	if err := checkDoorPrefixes(keys.Vets, keys.Labels); err != nil {
 		return nil, err
 	}
@@ -258,6 +253,11 @@ func DoorSettingsOf(who string) (DoorUser, error) {
 	u, ok := d.Users[who]
 	if !ok {
 		return DoorUser{}, ErrNotADoorUser
+	}
+	// Read here, not with the config: a deploy user's own reads of it (its releases, the
+	// setup that names the space) go on without one, and only the door has nothing without.
+	if d.Space == "" {
+		return DoorUser{}, errors.New("door: no space:, the project users' directory, which --project-users setup writes")
 	}
 	u.Space, u.Vets, u.Labels = d.Space, d.Vets, d.Labels
 	for name, other := range d.Users {

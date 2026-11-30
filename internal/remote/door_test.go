@@ -69,6 +69,15 @@ func TestServerDoorReadsUserEntries(t *testing.T) {
 	if _, err := DoorSettingsOf("devopsy-blog"); err == nil || errors.Is(err, ErrNotADoorUser) {
 		t.Errorf("a config.yaml that does not read: %v", err)
 	}
+	// A door: with no space: reads, for the deploy user's own reads of its config, and gives
+	// the door no settings: no request is answered without its space.
+	write(ConfigFile, "door:\n  users:\n    devopsy-shop: {project: shop}\n")
+	if _, err := ServerDoor(); err != nil {
+		t.Errorf("a door: with no space: does not read: %v", err)
+	}
+	if _, err := DoorSettingsOf("devopsy-shop"); err == nil || errors.Is(err, ErrNotADoorUser) || !strings.Contains(err.Error(), "no space:") {
+		t.Errorf("a door: with no space: %v", err)
+	}
 }
 
 // A project user's entry names it for its project (door.UserOf): every name of the user's (its
@@ -105,9 +114,6 @@ func TestDoorPrefixesRead(t *testing.T) {
 			t.Fatal(err)
 		}
 		return decodeDoor(*n.Content[0])
-	}
-	if _, err := decode("space: ''\nvets: []\n"); err == nil || !strings.Contains(err.Error(), "no space") {
-		t.Errorf("a door with no space: %v", err)
 	}
 	d, err := decode("labels: [org.opencontainers., maintainer]\nvets:\n  - {prefix: traefik., command: /bin/true}\n")
 	if err != nil || !slices.Equal(d.Labels, []string{"org.opencontainers.", "maintainer"}) {
