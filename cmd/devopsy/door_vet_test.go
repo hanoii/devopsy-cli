@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -150,26 +151,57 @@ func trappedVet(tmp, child string) string {
 // A vet runs bounded: past its bound, the door ends its process group, what it started
 // included, SIGTERM first so its traps clean up, and refuses the start as the admin's, by
 // W0012, the wait said, of the moment, never running it again though it asked: the bound is
-// the whole wait.
+// the whole wait. Its bound is its own (vetWait) or, at a judge, what is left of the bound the
+// judge's waits share (doorSide.bound), when that is less: the door's side of an ask never
+// outlasts its caller's doorAskWait.
 func TestDoorVetEndsAtItsBound(t *testing.T) {
 	t.Parallel()
+	for _, shared := range []bool{false, true} {
+		dir := t.TempDir()
+		vet, child, tmp := filepath.Join(dir, "vet"), filepath.Join(dir, "child"), filepath.Join(dir, "tmp")
+		write(t, vet, trappedVet(tmp, child), 0o755)
+		var said bytes.Buffer
+		side := vetSide(t, &said)
+		// Long enough for the vet to start its child under the parallel tests' load.
+		if shared {
+			side.bound = newSharedBound(2 * time.Second)
+		} else {
+			side.vetWait = 2 * time.Second
+		}
+		start := time.Now()
+		if code := side.vet(remote.DoorVet{Prefix: "vetted.", Command: vet}, nil); code != doorForNow || time.Since(start) > 10*time.Second {
+			t.Errorf("shared %v, a vet past its bound: exit %d after %s", shared, code, time.Since(start))
+		}
+		if want := "devopsy: waiting for this server's check of the project's vetted.* labels, up to 2 seconds\ndevopsy: error: " + report.VetTimedOut.Msg() + "\ndevopsy: | " + report.VetTimedOut.ForAdmin() + "\n"; said.String() != want {
+			t.Errorf("shared %v, said:\n%s\nwant:\n%s", shared, said.String(), want)
+		}
+		waitGone(t, child)
+		if fileExists(tmp) {
+			t.Errorf("shared %v: the vet's EXIT trap never ran", shared)
+		}
+	}
+}
+
+// A judge's door side shares one bound across its waits (doorSide.begin), the start of any other
+// request none: a compose request's start is a hand-over, as long as the operator's command.
+func TestDoorJudgeSharesOneBound(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
-	vet, child, tmp := filepath.Join(dir, "vet"), filepath.Join(dir, "child"), filepath.Join(dir, "tmp")
-	write(t, vet, trappedVet(tmp, child), 0o755)
-	var said bytes.Buffer
-	side := vetSide(t, &said)
-	// Long enough for the vet to start its child under the parallel tests' load.
-	side.vetWait = 2 * time.Second
-	start := time.Now()
-	if code := side.vet(remote.DoorVet{Prefix: "vetted.", Command: vet}, nil); code != doorForNow || time.Since(start) > 10*time.Second {
-		t.Errorf("a vet past its bound: exit %d after %s", code, time.Since(start))
-	}
-	if want := "devopsy: waiting for this server's check of the project's vetted.* labels, up to 2 seconds\ndevopsy: error: " + report.VetTimedOut.Msg() + "\ndevopsy: | " + report.VetTimedOut.ForAdmin() + "\n"; said.String() != want {
-		t.Errorf("said:\n%s\nwant:\n%s", said.String(), want)
-	}
-	waitGone(t, child)
-	if fileExists(tmp) {
-		t.Error("the vet's EXIT trap never ran")
+	users := doorUsers{dir: dir, read: func() (*remote.Door, error) { return &remote.Door{}, nil }, log: report.New(io.Discard, false, 0)}
+	for _, c := range []struct {
+		request string
+		bound   bool
+	}{{"judge", true}, {"compose", false}, {"uids", false}} {
+		side := &doorSide{policy: door.Policy{Project: "shop"}, log: report.New(io.Discard, false, 0)}
+		if code := side.begin(users, []string{c.request}); code != 0 {
+			t.Fatalf("%s: begin exit %d", c.request, code)
+		}
+		if (side.bound != nil) != c.bound || side.gens.bound != side.bound {
+			t.Errorf("%s: a shared bound %v, its generations' the same %v", c.request, side.bound != nil, side.gens.bound == side.bound)
+		}
+		if left := side.bound.within(0); c.bound && (left > waitBound || left < waitBound-time.Minute) {
+			t.Errorf("%s: %s left of the shared bound", c.request, left)
+		}
 	}
 }
 

@@ -37,6 +37,8 @@ type doorUsers struct {
 	read func() (*remote.Door, error)
 	log  *report.Logger
 	wait time.Duration
+	// bound is the request's shared bound (doorSide.bound), nil for none.
+	bound *sharedBound
 }
 
 // serverDoorUsers are the server's own.
@@ -168,7 +170,7 @@ func (u doorUsers) writeUnderLock(file string) error {
 	if err := os.MkdirAll(u.dir, 0o700); err != nil {
 		return err
 	}
-	lock, err := takeLock(file+".lock", syscall.LOCK_EX, boundedWait{what: "another rewrite of the live project users' list", bound: cmp.Or(u.wait, liveUsersWait)}, u.log)
+	lock, err := takeLock(file+".lock", syscall.LOCK_EX, boundedWait{what: "another rewrite of the live project users' list", bound: u.bound.within(cmp.Or(u.wait, liveUsersWait))}, u.log)
 	if err != nil {
 		return err
 	}

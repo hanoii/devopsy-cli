@@ -126,7 +126,7 @@ func (s *doorSide) runVet(v remote.DoorVet, checked []byte, rerun bool) vetRun {
 	c.WaitDelay = time.Second
 	g := s.claimCut()
 	defer g.end()
-	w := boundedWait{what: vetWhat(v.Prefix), bound: cmp.Or(s.vetWait, vetWait), quiet: vetQuiet}
+	w := boundedWait{what: vetWhat(v.Prefix), bound: s.bound.within(cmp.Or(s.vetWait, vetWait)), quiet: vetQuiet}
 	killed, err := g.runSaid(c, w, s.logger())
 	run := vetRun{status: -1, killed: killed, said: strings.TrimSpace(said.String())}
 	run.vetOut = parseVetOut(out.Bytes(), out.over)

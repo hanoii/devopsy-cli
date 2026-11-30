@@ -47,8 +47,16 @@ func claimsStore(root string) uids.Store {
 // start locks and the claims' lock, a lookup's two claims), share one bound of total
 // (sharedBound), so the door never waits on past its caller's doorAskWait.
 func claimsStoreWithin(root string, total time.Duration) uids.Store {
+	return claimsStoreUnder(root, newSharedBound(total))
+}
+
+// claimsStoreUnder is claimsStore with its waits under b, a bound the request's other waits
+// share (a judge's), claimsStore itself for none.
+func claimsStoreUnder(root string, b *sharedBound) uids.Store {
+	if b == nil {
+		return claimsStore(root)
+	}
 	s := uids.StoreAt(root)
-	b := newSharedBound(total)
 	s.Wait = func(what string, try func() (bool, error)) error {
 		return b.wait(boundedWait{what: what}, context.Background(), report.Default(), try)
 	}
@@ -457,7 +465,7 @@ func (s *doorSide) startLocks(real, name string) ([]uids.Owner, []*uids.Lock, er
 	if s.uidRoot == "" {
 		return owners, nil, nil
 	}
-	store := claimsStore(s.uidRoot)
+	store := claimsStoreUnder(s.uidRoot, s.bound)
 	for range 3 {
 		locks, err := store.LockShared(owners...)
 		if err != nil {

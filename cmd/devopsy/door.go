@@ -275,6 +275,9 @@ type doorSide struct {
 	// bound (vetWait when 0).
 	timing  builderTiming
 	vetWait time.Duration
+	// bound is a judge's one bound for every wait of its side, one after another (begin), so
+	// the door never waits on past its caller's doorAskWait; nil, each wait its own bound.
+	bound *sharedBound
 	// judging is a judge's request (doorSide.judge): the door's own line after a vet's refusal
 	// says that nothing would start, never that nothing started. The vet is told nothing of it.
 	judging bool
@@ -331,7 +334,7 @@ func carriesLabel(file map[string]any, prefix string) bool {
 // a link the user made, and every caller (an entry's parent, a bind, a build's context) would
 // believe it otherwise.
 func (s *doorSide) Real(path string) (string, error) {
-	out, err := doorAnswer(s.read("real", path), maxPath, doorReadWait)
+	out, err := doorAnswer(s.read("real", path), maxPath, s.bound.within(doorReadWait))
 	if err != nil {
 		return "", fmt.Errorf("cannot resolve %s", path)
 	}
@@ -1078,6 +1081,12 @@ func runDoor(args []string) int {
 // judge's doorForNow, as the start locks' and the generation's are, and 2 at any other request,
 // as a compose request's is (startExit).
 func (s *doorSide) begin(users doorUsers, args []string) int {
+	// A judge is an ask, its caller waiting at most doorAskWait: every wait of its side, one
+	// after another, shares waitBound.
+	if len(args) > 0 && args[0] == "judge" {
+		s.bound = newSharedBound(waitBound)
+	}
+	users.bound = s.bound
 	var err error
 	if s.projectID, err = users.atStart(s.policy.Project); err != nil {
 		code := doorRefusedOn(s.logger(), doorRefusal(s.handedOver), fmt.Errorf("refused: %w", err))
@@ -1087,7 +1096,7 @@ func (s *doorSide) begin(users doorUsers, args []string) int {
 		return code
 	}
 	s.liveUsers = door.LiveUsersOf(users.dir)
-	s.gens = generations{doorDir: users.dir}
+	s.gens = generations{doorDir: users.dir, bound: s.bound}
 	return 0
 }
 
@@ -2006,7 +2015,7 @@ func (s *doorSide) imageMode(real string) bool {
 	if !ok {
 		return false
 	}
-	out, err := doorAnswer(s.read("cat", filepath.Join(rel, images.RecordFile)), maxRecord, doorReadWait)
+	out, err := doorAnswer(s.read("cat", filepath.Join(rel, images.RecordFile)), maxRecord, s.bound.within(doorReadWait))
 	return err == nil && images.ModeIn(out) == images.ModeImage
 }
 
@@ -2330,7 +2339,7 @@ func (s *doorSide) logins(config string) (string, error) {
 
 // writeLogins writes the logins' directory (logins).
 func (s *doorSide) writeLogins(config string) (string, error) {
-	out, err := doorAnswer(s.read("cat", config), maxLogins, doorReadWait)
+	out, err := doorAnswer(s.read("cat", config), maxLogins, s.bound.within(doorReadWait))
 	auths := map[string]map[string]string{}
 	if err == nil {
 		var parsed struct {

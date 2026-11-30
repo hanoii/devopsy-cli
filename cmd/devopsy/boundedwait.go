@@ -105,18 +105,31 @@ func newSharedBound(total time.Duration) *sharedBound {
 	return &sharedBound{deadline: time.Now().Add(total)}
 }
 
-// wait is w's wait, bounded by what is left, rounded for its line to the second from a second
-// up (half a second past the bound at most, which doorAskWait's minute covers), else to the
-// millisecond, a millisecond at least, since a zero bound is waitBound.
+// wait is w's wait, bounded by what is left of b, or w's own bound when it is less (within).
 func (b *sharedBound) wait(w boundedWait, ctx context.Context, log *report.Logger, try func() (bool, error)) error {
+	w.bound = b.within(cmp.Or(w.bound, waitBound))
+	return w.wait(ctx, log, try)
+}
+
+// within is the bound of a wait or a run whose own is own (0 for none) under b: the lesser of
+// own and what is left of b, rounded for a wait's line to the second from a second up (half a
+// second past the bound at most, which doorAskWait's minute covers), else to the millisecond,
+// a millisecond at least, since a zero bound is a wait's waitBound and a run's none. A nil b
+// leaves own as it is, a request that shares no bound.
+func (b *sharedBound) within(own time.Duration) time.Duration {
+	if b == nil {
+		return own
+	}
 	left := time.Until(b.deadline)
 	if left >= time.Second {
 		left = left.Round(time.Second)
 	} else {
 		left = max(left.Round(time.Millisecond), time.Millisecond)
 	}
-	w.bound = left
-	return w.wait(ctx, log, try)
+	if own > 0 && own < left {
+		return own
+	}
+	return left
 }
 
 // flock takes f's lock (how, syscall.LOCK_EX or LOCK_SH) as w waits, said through log.

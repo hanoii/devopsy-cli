@@ -138,7 +138,7 @@ func (s *doorSide) claimLock() (func(), error) {
 	if s.imagesRoot == "" {
 		return nil, errors.New("the server has no release root, where its image lock is")
 	}
-	return imagesLock{root: s.imagesRoot, how: syscall.LOCK_SH, who: s.policy.Project, doing: "claiming"}.take(context.Background(), cmp.Or(s.log, report.Default()))
+	return imagesLock{root: s.imagesRoot, how: syscall.LOCK_SH, bound: s.bound.within(waitBound), who: s.policy.Project, doing: "claiming"}.take(context.Background(), cmp.Or(s.log, report.Default()))
 }
 
 // hold tags the image a claim got (pinned, by its digest m) with the project's claim hold
@@ -259,13 +259,14 @@ func (g *claimCut) workDir() (string, error) {
 // signal came.
 func (g *claimCut) run(c *exec.Cmd) error { return g.runWithin(c, 0) }
 
-// runWithin is run, its process group killed once within passed (none when 0).
+// runWithin is run, its process group killed once within passed (none when 0), or what is left
+// of the request's shared bound when that is less (a judge's claim, doorSide.bound).
 func (g *claimCut) runWithin(c *exec.Cmd, within time.Duration) error {
 	if err := g.start(c); err != nil {
 		return err
 	}
 	defer g.ended()
-	defer killGroupAfter(c, within)()
+	defer killGroupAfter(c, g.s.bound.within(within))()
 	return c.Wait()
 }
 

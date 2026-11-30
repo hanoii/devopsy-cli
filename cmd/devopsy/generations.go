@@ -35,7 +35,9 @@ type generations struct {
 	doorDir string
 	log     *report.Logger
 	wait    time.Duration
-	read    func() (*remote.Door, error)
+	// bound is the request's shared bound (doorSide.bound), nil for none.
+	bound *sharedBound
+	read  func() (*remote.Door, error)
 }
 
 // dir is where the projects' generations are, for the vets (DEVOPSY_DOOR_GENERATIONS).
@@ -47,7 +49,7 @@ func (g generations) mutex(project string) (*pathlock.Lock, error) {
 	if err := os.MkdirAll(door.GenerationsOf(g.doorDir, project), 0o700); err != nil {
 		return nil, err
 	}
-	w := boundedWait{what: "the record of " + project + "'s starts", held: "another request", bound: cmp.Or(g.wait, generationsWait)}
+	w := boundedWait{what: "the record of " + project + "'s starts", held: "another request", bound: g.bound.within(cmp.Or(g.wait, generationsWait))}
 	return takeLock(door.GenerationMutexOf(g.doorDir, project), syscall.LOCK_EX, w, cmp.Or(g.log, report.Default()))
 }
 
