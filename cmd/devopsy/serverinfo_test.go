@@ -462,6 +462,20 @@ func TestServerInfoReport(t *testing.T) {
 				}
 			}
 		}, "", "none of 1 running|"},
+		// None running where a mark says why (a restore that did not complete keeps what it
+		// stopped down): the mark's warning alone, never a reload's that it refuses.
+		{"none running, marked", func(i *remote.ServerInfo) {
+			for j := range i.Containers {
+				if i.Containers[j].Project == "shop-staging" {
+					i.Containers[j].State = "exited"
+				}
+			}
+			for j := range i.Environments {
+				if i.Environments[j].Path == "shop/Staging" {
+					i.Environments[j].Status += "partial\t" + remote.IncompleteLine("2026-10-27 11:00:00", "20261020000000", remote.IncompleteRestore, "it failed")
+				}
+			}
+		}, "", "the restore of snapshot 20261020000000 did not complete|"},
 		{"paused", func(i *remote.ServerInfo) {
 			i.Containers = append(i.Containers, remote.HostContainer{Project: "shop-prod", Service: "web", State: "paused"})
 		}, "", "web paused|"},

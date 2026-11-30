@@ -80,32 +80,6 @@ func TestReviewSnapshotsRemoveFixWorksWhenCopied(t *testing.T) {
 	}
 }
 
-// BUG: --status of an environment whose data is marked (a restore that did not complete: what
-// it stopped stays down, and nothing runs on it until one does) now also warns "none of 2
-// running" and offers the reload as the fix that starts them again, beside the mark's own
-// fixes: the reload refuses a marked environment, and starting them is what the mark forbids.
-func TestReviewStatusOffersNoReloadOnMarkedData(t *testing.T) {
-	t.Parallel()
-	s := newSyncSetup(t)
-	s.releaseProd(nil)
-	if out, code := s.run(nil, "@prod", "stop", "app", "db"); code != 0 {
-		t.Fatalf("stop (%d):\n%s", code, out)
-	}
-	base := filepath.Join(s.root, "shop", "prod")
-	write(t, filepath.Join(base, remote.SyncIncompleteFile), "2026-10-25 00:00:00\t20261020000000\trestore\tit failed or was cut after its first write: its data may be partial\n", 0o644)
-	out, code := s.run(nil, "@prod", "--status")
-	if code != statusWarned || !strings.Contains(out, "the restore of snapshot 20261020000000 did not complete") {
-		t.Fatalf("--status of a marked environment (%d):\n%s", code, out)
-	}
-	if strings.Contains(out, "$ devopsy @prod --reload\n") {
-		t.Errorf("--status of a marked environment offers the reload, which refuses there:\n%s", out)
-	}
-	// The fix it would offer does refuse.
-	if out, code := s.run(nil, "@prod", "--reload"); code == 0 {
-		t.Errorf("a reload of a marked environment went through (%d):\n%s", code, out)
-	}
-}
-
 // BUG: --server-setup's "this server is set up by devopsy now" is deferred to the apply's
 // return, whatever it returns: an apply that fails (what was applied did not hold, exit 1)
 // now ends on that line, a success read last after the error, the shape this branch fixed for

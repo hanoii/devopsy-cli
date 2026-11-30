@@ -2185,7 +2185,7 @@ func projectEntries(info remote.ServerInfo, host, ref string, now time.Time) (gr
 		if len(bad) > 0 {
 			problems = append(problems, []string{strings.Join(bad, ", ")})
 		}
-		if line := noneRunning(all, running); line != "" && h.id != "" {
+		if line := noneRunning(all, running); line != "" && h.id != "" && !h.stopSaid() {
 			problems = append(problems, []string{line})
 		}
 		// A warning per problem, its message and its details, each with the --status that

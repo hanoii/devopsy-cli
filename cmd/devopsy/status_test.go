@@ -218,7 +218,9 @@ printf 'info\trunning\t%s\n' "$DEVOPSY_STATUS_RUNNING"
 
 // A live release none of whose services runs (a stop, a proxy down and every site with it)
 // needs attention: --status warns, exits 3 and offers the reload that starts them; a stop of
-// one service of two is no warning. --server-info's is TestServerInfoWarnings'.
+// one service of two is no warning; and a mark that says why (a restore that did not
+// complete keeps what it stopped down) is the warning alone, never the reload, which refuses
+// there. --server-info's is TestServerInfoWarnings'.
 func TestStatusWarnsWhenNothingRuns(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
@@ -235,6 +237,15 @@ func TestStatusWarnsWhenNothingRuns(t *testing.T) {
 	out, code := s.run(nil, "@prod", "--status")
 	if code != statusWarned || !regexp.MustCompile(`\nservices +warning: none of 2 running\n +\| to fix it:\n +\| start them again:\n +\| \$ devopsy @prod --reload\n`).MatchString(out) {
 		t.Errorf("--status with every service stopped (%d):\n%s", code, out)
+	}
+	base := filepath.Join(s.root, "shop", "prod")
+	write(t, filepath.Join(base, remote.SyncIncompleteFile), "2026-10-25 00:00:00\t20261020000000\trestore\tit failed or was cut after its first write: its data may be partial\n", 0o644)
+	out, code = s.run(nil, "@prod", "--status")
+	if code != statusWarned || !strings.Contains(out, "the restore of snapshot 20261020000000 did not complete") || strings.Contains(out, "none of") || strings.Contains(out, "$ devopsy @prod --reload\n") {
+		t.Errorf("--status of a marked environment with every service stopped (%d):\n%s", code, out)
+	}
+	if out, code := s.run(nil, "@prod", "--reload"); code == 0 {
+		t.Errorf("a reload of a marked environment went through (%d):\n%s", code, out)
 	}
 }
 

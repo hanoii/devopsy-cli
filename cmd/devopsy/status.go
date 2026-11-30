@@ -115,7 +115,7 @@ func runRemoteStatus(t *remote.Target, args []string, color bool) int {
 	h := parseStatus(header)
 	r.addHeader(h, t)
 	r.addFacts(facts, remote.ServerRef(t))
-	if h.id != "" {
+	if h.id != "" && !h.stopSaid() {
 		r.judgeRunning("devopsy @" + targetRef(t) + " --reload")
 	}
 	return r.print(os.Stdout, styleFor(os.Stdout), fmt.Sprintf("@%s (%s:%s)", targetRef(t), t.Host, t.Path), mode)
@@ -636,6 +636,13 @@ type envState struct {
 	busy                                     bool // its release lock held
 	wiping                                   bool // a reset cut in its wipe (remote.SyncWipingFile)
 	mark                                     *remote.Incomplete
+}
+
+// stopSaid says what the environment's state already says of services stopped: a mark, a
+// partial copy, a cut activation or reset, or an operation under way, whose own entry is
+// the one to read (a reload refuses a marked one, and starting them is what a mark forbids).
+func (h envState) stopSaid() bool {
+	return h.mark != nil || h.partial != "" || h.cut != nil || h.wiping || h.busy || h.syncing || h.source || h.importing || h.snapshotting
 }
 
 // parseStatus reads remote.EnvStatus's lines.
