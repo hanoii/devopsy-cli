@@ -217,9 +217,10 @@ show only with yours on, and end with each of its rows; every other
 control character shows escaped (`\x1b`), and so does every byte from
 0x80 up when your locale is not UTF-8. Nothing a server writes moves the
 cursor: a progress line redrawn on its row stays on it, a row too wide
-is broken and marked again, and a row the server writes in two parts, or
-after your own devopsy spoke, goes on as a new marked row. In a sync,
-the child's rows read `@prod: @dev: ` on every row.
+is broken and marked again, and a row the server finishes only after a
+pause, or after your own devopsy spoke, goes on as a new marked row. In
+a sync, the child's rows read `@vm1: @vm2:dev: ` on every row: the
+parent's server, then the child's address, its login dropped.
 
 The marks do not cover a project or compose command typed at a target
 from a terminal (`ps`, `logs`, `config` and `exec` alike), which runs

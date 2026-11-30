@@ -14,6 +14,16 @@ How a release notices its operator gone, what a signal may stop, and how a relea
 - Every session, and the parent's to a child, bounds its connection in one place (`connectOptions`, in `SSHOptions` and `ChildSSH`) with `ConnectTimeout=30`, a `ServerAliveInterval` of 3 beats and `ServerAliveCountMax=3`: a session left unbounded waits on a dead host until TCP gives up.
 - A release is pending from its upload until right before `make_current`: one cut off anywhere before is never rolled back to nor kept, and `prelude` removes stale `releases/*.tmp` and `.devopsy-watch.*` under the lock.
 
+## The operator's terminal
+
+- A sync's two servers never share a mark (`remote.MarkApart`, `report.MarkNamesApart`): the mark is how the operator tells them apart.
+- One writer per terminal only appends to it (`report.Terminal`), under one lock, shared by every session's streams and the operator's lines, keeping no position but whose row is unended: the operator's line ends a server's row first, and a server's row continued after anyone else's turn, or in a later write, starts a new marked row.
+- A server's bytes at a terminal show escaped by the one escaper `report.Copyable` uses (`escapeRune`), and every byte from 0x80 up outside a UTF-8 locale, but for colors (an allow list, `report.sgrAllowed`, none with the operator's colors off, each row's author's own, ending with the row), and a carriage return, a move to the first column or a line's erasing starts the server's own row again, erased, with its next cell: any cursor move would act on rows another wrote.
+- A server's row too wide for the terminal is broken by its stream, autowrap off for each write: a row the terminal wrapped itself would start unmarked.
+- A sync's push relays its child's rows through one writer with its own lines (`report.Relay`, `childErr`), each side's unended row ended before the other writes, and the operator's stream of the push keeps the relay's mark, which it knows by the child's name (`remote.RelayName`, `Stream.Relays`), on every row such a row goes on to, cut to fit, never in a server's colors, a row taken for relayed only on the relay's whole mark: a child's words never read as the parent's.
+- A large write's unended tail, a line a read cut, waits for the next write or `heldTail` (`report.Stream`), and `--log` hands the stream parts cut at their last newline: a stream starts each write's first row anew, so a line cut would show as two rows.
+- A server's stream into a pipe or a file is painted only when color is forced (`remote.ColorForced`): a dump typed at a terminal into a file lands as it was.
+
 ## The watcher
 
 - The watcher (`runWatchSession`, the hidden `--watch-session`; `watchSession` on the script side) reads the session's stdin in the background and, when it ends, takes the armed file (renamed to `.fired`) and sends SIGTERM to the script's group, or to the script alone when neither it nor its login shell leads one, so a fetch is undone through `fetch_sig` at once rather than at its next write.

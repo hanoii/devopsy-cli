@@ -124,7 +124,7 @@ func (c *ColorWriter) Write(p []byte) (int, error) {
 			return n, err
 		}
 	}
-	if len(c.line) > 0 && !bytes.HasPrefix(c.line, []byte(Prefix)) && !bytes.HasPrefix(c.line, []byte(" ")) && len(c.line) > len(Prefix) {
+	if len(c.line) > 0 && !paintable(c.line) {
 		if _, err := c.w.Write(c.line); err != nil {
 			return n, err
 		}

@@ -2,13 +2,13 @@ package report
 
 import (
 	"bytes"
-	"fmt"
 	"io"
 	"os"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/hanoii/devopsy-cli/internal/layout"
@@ -107,6 +107,10 @@ func speak(w io.Writer, text string) {
 		pre += "\r\n"
 		t.open = nil
 	}
+	if !utf8Locale() {
+		// A terminal outside a UTF-8 locale reads a character's bytes from 0x80 as controls.
+		text = escapeHigh(text)
+	}
 	if text != "" {
 		// A row erased back to its start is no unended row: a server's mark may go there.
 		t.operator = !strings.HasSuffix(text, "\n") && !strings.HasSuffix(text, "\r") && !strings.HasSuffix(text, "\r\x1b[K")
@@ -198,11 +202,19 @@ type Stream struct {
 	col     int
 	head    []byte
 	restart bool
-	// sgr is the server's colors since its last reset, written again after each mark.
-	sgr string
+	// sgr is the colors the server set on its row since their last reset, written again after
+	// each mark the row goes on to; relaySgr the same for a relayed row, another server's: each
+	// author's rows keep their own, and both end with the row (a newline, a restart). owed says
+	// the row's colors are not written yet: its head may still be the relay's mark, which shows
+	// in no server's colors.
+	sgr, relaySgr string
+	owed          bool
 	// fresh: nothing of this write was shown yet, so its first cell never continues a row on
 	// trust (the terminal's echo of the operator's typing may have moved the cursor).
 	fresh bool
+	// held counts the unended tails of large writes held back (heldTail), so a pause's release
+	// shows only the one it was armed for.
+	held int
 }
 
 // Stream is the stream of the server named name writing to w, its rows marked "@<name>: "
@@ -276,13 +288,44 @@ func (s *Stream) Write(p []byte) (int, error) {
 		}
 	}
 	// A partial row goes now, but one with color that a Paint may color whole (devopsy's,
-	// compose's).
-	if len(s.line) > 0 && !(s.color && paintable(s.line)) {
+	// compose's), and the unended tail of a large write, which a read cut where a buffer ended:
+	// it waits for the next write, or a pause (heldTail), so a whole line never shows as two
+	// rows.
+	s.held++
+	switch {
+	case len(s.line) == 0, s.color && paintable(s.line):
+	case n >= largeWrite:
+		gen := s.held
+		time.AfterFunc(heldTail, func() { s.release(gen) })
+	default:
 		out.WriteString(s.render(string(s.line)))
 		s.line = nil
 	}
 	emit()
 	return n, err
+}
+
+const (
+	// largeWrite is the size from which a write's unended tail is taken for one a read cut.
+	largeWrite = 4096
+	// heldTail is the longest such a tail waits for the rest of its line.
+	heldTail = 200 * time.Millisecond
+)
+
+// release shows the tail a large write held (Write), unless a write came since.
+func (s *Stream) release(gen int) {
+	t := s.t
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if s.held != gen || len(s.line) == 0 {
+		return
+	}
+	s.fresh = true
+	out := s.render(string(s.line))
+	s.line = nil
+	if out != "" {
+		_, _ = io.WriteString(s.w, autowrapOff+out+autowrapOn)
+	}
 }
 
 // Flush writes what the stream holds and ends its row, its colors reset, and lets go of its
@@ -304,7 +347,8 @@ func (s *Stream) Flush() {
 		out += reset
 		t.colored = false
 	}
-	s.inRow, s.col, s.head, s.restart, s.sgr, s.relayed = false, 0, nil, false, "", false
+	s.inRow, s.col, s.head, s.restart, s.relayed = false, 0, nil, false, false
+	s.sgr, s.relaySgr, s.owed = "", "", false
 	if out != "" {
 		_, _ = io.WriteString(s.w, autowrapOff+out+autowrapOn)
 	}
@@ -358,18 +402,18 @@ func (s *Stream) render(text string) string {
 	}
 	var b strings.Builder
 	// newRow starts a row of the server's: whoever's row the cursor is in ended, the mark from
-	// the row's first column, the server's colors, and a relayed row continued, the relay's mark,
-	// cut to fit.
+	// the row's first column, and a row continued, a relayed one's relay mark cut to fit, then
+	// its author's colors; a new row's colors wait for its head (owe).
 	newRow := func(continued bool) {
 		if t.open != nil || t.operator {
 			b.WriteString(s.endRow())
 		}
 		t.open, t.operator = s, false
-		b.WriteString("\r" + s.mark + s.sgr)
-		t.colored = t.colored || s.sgr != ""
+		b.WriteString("\r" + s.mark)
 		s.col = 0
 		if !continued {
 			s.head, s.relayed = nil, false
+			s.owe(&b)
 			return
 		}
 		if s.relayed {
@@ -380,31 +424,38 @@ func (s *Stream) render(text string) string {
 			b.Write(m)
 			s.col = len(m)
 		}
+		s.colors(&b)
 	}
 	cell := func(c string, w int) {
 		switch {
 		case s.restart && t.open == s:
-			b.WriteString("\r" + s.mark + s.sgr + eraseRight)
-			t.colored = s.sgr != ""
+			b.WriteString("\r" + s.mark + eraseRight)
+			t.colored = false
 			s.col, s.head, s.relayed = 0, nil, false
+			s.owe(&b)
 		case s.restart, t.open != s, s.fresh:
 			// A row continued after another's turn, or in a later write, starts a new row.
 			newRow(s.inRow && !s.restart)
 		}
 		s.restart, s.fresh = false, false
-		if width > 0 && s.col > 0 && s.markW+s.col+w > width {
+		// A row is relayed on the relay's whole mark at its head; while its head is still that
+		// mark's start, nothing breaks it (autowrap off clips at the edge) and its colors wait.
+		inMark := false
+		if len(s.head) < len(s.relay) {
+			s.head = append(s.head, c...)
+			inMark = bytes.HasPrefix(s.relay, s.head)
+			s.relayed = len(s.head) >= len(s.relay) && bytes.HasPrefix(s.head, s.relay)
+		}
+		if width > 0 && s.col > 0 && s.markW+s.col+w > width && !inMark {
 			b.WriteString(s.endRow())
 			newRow(true)
+		}
+		if s.owed && !inMark {
+			s.colors(&b)
 		}
 		b.WriteString(c)
 		s.col += w
 		s.inRow = true
-		if len(s.head) < len(s.relay) {
-			// Relayed while what the row wrote is the relay's mark so far: a break inside the
-			// mark keeps it too.
-			s.head = append(s.head, c...)
-			s.relayed = bytes.HasPrefix(s.relay, s.head) || bytes.HasPrefix(s.head, s.relay)
-		}
 	}
 	cells := func(text string) {
 		for _, r := range text {
@@ -424,10 +475,11 @@ func (s *Stream) render(text string) string {
 				b.WriteString(s.endRow())
 			}
 			s.inRow, s.col, s.head, s.restart, s.relayed = false, 0, nil, false, false
+			s.sgr, s.relaySgr, s.owed = "", "", false
 			i++
 			continue
 		case c == '\r':
-			s.restart = s.inRow
+			s.restartRow()
 			i++
 			continue
 		case c == '\t':
@@ -452,21 +504,23 @@ func (s *Stream) render(text string) string {
 					break
 				}
 				seq := text[i : i+n]
+				state := s.author()
 				switch {
 				case params == "" || params == "0":
-					s.sgr = ""
-				case strings.HasPrefix(params, "0;") || len(s.sgr) >= 256:
-					s.sgr = seq
+					*state = ""
+				case strings.HasPrefix(params, "0;") || len(*state) >= 256:
+					*state = seq
 				default:
-					s.sgr += seq
+					*state += seq
 				}
-				// Written now on the server's own row, else after its next mark.
-				if t.open == s && !s.restart {
+				// Written now on the server's own row once its head is decided, else after its
+				// next mark.
+				if t.open == s && !s.restart && !s.owed {
 					b.WriteString(seq)
-					t.colored = s.sgr != ""
+					t.colored = *state != ""
 				}
 			case final == 'K' && (params == "1" || params == "2"), final == 'G' && (params == "" || params == "1"):
-				s.restart = s.inRow
+				s.restartRow()
 			case final == 'K' && (params == "" || params == "0"):
 			default:
 				cells(escapeIn(text[i:i+n], s.utf8))
@@ -475,21 +529,48 @@ func (s *Stream) render(text string) string {
 			continue
 		}
 		r, n := utf8.DecodeRuneInString(text[i:])
-		switch {
-		case r == utf8.RuneError && n == 1, r >= 0x80 && !s.utf8:
-			for k := range n {
-				cells(fmt.Sprintf(`\x%02x`, text[i+k]))
-			}
-		case isControl(r):
-			cells(fmt.Sprintf(`\x%02x`, r))
-		case bidi(r):
-			cells(fmt.Sprintf(`\u%04x`, r))
-		default:
+		if e := escapeRune(r, text[i:i+n], s.utf8); e != "" {
+			cells(e)
+		} else {
 			cell(text[i:i+n], uniseg.StringWidth(text[i:i+n]))
 		}
 		i += n
 	}
 	return b.String()
+}
+
+// restartRow says the server's row starts again, erased, at its next cell, its colors ended.
+func (s *Stream) restartRow() {
+	if s.inRow {
+		s.restart = true
+		s.sgr, s.relaySgr = "", ""
+	}
+}
+
+// author is the color state of the row's author: the relay's for a relayed row, else the server's.
+func (s *Stream) author() *string {
+	if s.relayed {
+		return &s.relaySgr
+	}
+	return &s.sgr
+}
+
+// owe leaves the row's colors for its first cell past the relay's mark, with a relay; without
+// one they go now.
+func (s *Stream) owe(b *strings.Builder) {
+	if s.relay == nil {
+		s.colors(b)
+		return
+	}
+	s.owed = true
+}
+
+// colors writes the colors of the row's author, with t's lock held.
+func (s *Stream) colors(b *strings.Builder) {
+	sgr := *s.author()
+	b.WriteString(sgr)
+	s.t.colored = s.t.colored || sgr != ""
+	s.owed = false
 }
 
 // sgrAllowed says whether a color sequence's parameters are colors and plain attributes alone:
