@@ -1,7 +1,9 @@
 package images
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -233,6 +235,11 @@ func (c Container) started() bool { return c.State != "" && c.State != "created"
 // one-offs): nil when Docker cannot tell.
 func (s *Set) containers() map[string]Container {
 	cs, err := s.Docker.Containers(s.Name)
+	var said *Said
+	if errors.As(err, &said) {
+		_, _ = io.WriteString(s.Out, said.Lines+"\n")
+		return nil
+	}
 	if err != nil {
 		s.say(report.WarnLevel, "could not list %s's containers: %v", s.Name, err)
 		return nil

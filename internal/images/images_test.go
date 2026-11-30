@@ -25,7 +25,9 @@ type fakeDocker struct {
 	images     map[string]bool
 	names      map[string]string
 	containers []container
-	fail       map[string]bool
+	// containersErr is what Containers fails with, when set.
+	containersErr error
+	fail          map[string]bool
 	// digests are each image's registry names (repo@<its id>, as on
 	// Docker's containerd store, where a pulled image's id is its
 	// index digest), created its build times, versions its labels.
@@ -283,6 +285,9 @@ func (d *fakeDocker) Pull(ref string) error {
 func (d *fakeDocker) Containers(project string) ([]Container, error) {
 	if err := d.failing("Containers"); err != nil {
 		return nil, err
+	}
+	if d.containersErr != nil {
+		return nil, d.containersErr
 	}
 	var cs []Container
 	for i, c := range d.containers {
@@ -1504,5 +1509,18 @@ func TestRemoveByDigestKeepsAToolsName(t *testing.T) {
 	}
 	if got := d.names[familiar(jq.Ref)]; got != "sha256:j1" {
 		t.Errorf("%s holds %q after a removal by digest, while %s's tool runs by it: %v\n%s", jq.Ref, got, rb, d.names, out.String())
+	}
+}
+
+// A listing of the environment's containers refused in devopsy's own lines (a project user's
+// docker the door, its code for the admin) passes them on as they were said, never folded into
+// a warning of its own: a code's first line stays the first.
+func TestContainersPassTheDoorsLinesOn(t *testing.T) {
+	t.Parallel()
+	lines := "devopsy: error: W0014: the server's settings for project users do not read\ndevopsy: | report W0014 to the server's admin"
+	var out bytes.Buffer
+	s := &Set{Docker: &fakeDocker{containersErr: &Said{Lines: lines}}, Name: "shop-prod", Out: &out}
+	if cs := s.containers(); cs != nil || out.String() != lines+"\n" {
+		t.Errorf("containers %v, said:\n%s", cs, out.String())
 	}
 }
