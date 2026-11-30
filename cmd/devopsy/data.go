@@ -134,10 +134,7 @@ func stopSetFor(cwd string, set []cli.Stopped, record bool, snapshot string) (st
 	// way.
 	restore = func() error {
 		report.Info("starting " + strings.Join(stopped, ", "))
-		if err := compose(cwd, errOut, append([]string{"start"}, stopped...)...); err != nil {
-			return fmt.Errorf("docker compose start: %w", err)
-		}
-		if err := waitHealthy(cwd, stopped); err != nil {
+		if err := (starts{start: stopped}).startWaiting(cwd); err != nil {
 			return err
 		}
 		if record {

@@ -1290,58 +1290,32 @@ func startLeftDown(cwd string, names []string) (down []string) {
 	for _, s := range services {
 		have = append(have, s.Name)
 	}
-	states, err := serviceStates(cwd)
+	// Exited, or with no container: a restore's failure past its switch took them down, and
+	// devopsy stopping them says they ran. One whose container another image than the release
+	// now gives it made (another activation's) is made again (planStarts): compose start would
+	// run the old image on that data (review).
+	s, err := planStarts(cwd, intersect(names, have), startOpts{exited: true, absent: true, recreate: true})
 	if err != nil {
 		report.Warn(err.Error())
 		return names
 	}
-	// Exited, or with no container: a restore's failure past its switch took
-	// them down, and devopsy stopping them says they ran.
-	var left, removed []string
-	for _, s := range intersect(names, have) {
-		switch state, there := states[s]; {
-		case !there:
-			removed = append(removed, s)
-			left = append(left, s)
-		case state == "exited":
-			left = append(left, s)
-		}
-	}
-	if len(left) == 0 {
+	if len(s.names) == 0 {
 		return nil
 	}
-	report.Warn("the run step left " + strings.Join(left, ", ") + " stopped, which devopsy stopped before it: starting them")
-	// One whose container another image than the release now gives it
-	// made (another activation's) is made again, as restoreServices does:
-	// compose start would run the old image on that data (review).
-	again := intersect(left, images.Recreate(images.CLI{}, composeName(cwd), remote.ReleaseFile(filepath.Join(cwd, cli.ProjectDirName), "")))
-	for _, s := range removed {
-		if !slices.Contains(again, s) {
-			again = append(again, s)
-		}
-	}
-	var start []string
-	for _, s := range left {
-		if !slices.Contains(again, s) {
-			start = append(start, s)
-		}
-	}
+	report.Warn("the run step left " + strings.Join(s.names, ", ") + " stopped, which devopsy stopped before it: starting them")
 	fix := offer(report.Fix, "", sessionHint(cwd).On("up -d"), "start them with an up on this environment")
-	if len(again) > 0 {
-		if err := compose(cwd, errOut, append([]string{"up", "-d", "--no-deps", "--wait"}, again...)...); err != nil {
-			report.Say(report.WarnLevel, "docker compose up: "+err.Error()+": "+strings.Join(again, ", ")+" stay stopped", nil, fix)
-			down = again
-		}
+	if err := s.remake(cwd); err != nil {
+		report.Say(report.WarnLevel, err.Error()+": "+strings.Join(s.again, ", ")+" stay stopped", nil, fix)
+		down = s.again
 	}
-	if len(start) == 0 {
+	if len(s.start) == 0 {
 		return down
 	}
-	if err := compose(cwd, errOut, append([]string{"start"}, start...)...); err != nil {
-		report.Say(report.WarnLevel, "docker compose start: "+err.Error()+": they stay stopped", nil, fix)
-		return append(down, start...)
+	if err := s.started(cwd); err != nil {
+		report.Say(report.WarnLevel, err.Error()+": they stay stopped", nil, fix)
+		return append(down, s.start...)
 	}
-	left = start
-	if err := waitHealthy(cwd, left); err != nil {
+	if err := waitHealthy(cwd, s.start); err != nil {
 		report.Warn(err.Error())
 	}
 	return down
@@ -1606,34 +1580,19 @@ func ranOnData(cwd, base string) {
 	_ = set.RanCut(base, rel)
 }
 
-// startStops starts names and waits until they are healthy. One whose
-// container another image than the current release gives it runs (a
-// release cut between its switch and its run step: its stopped set is
-// the release before's containers) is made again, as startLeftDown and
-// restoreServices do: compose start would run the old code under the
-// new current (review round 6, a reboot mid-release).
+// startStops starts names and waits until they are healthy. One whose container another image
+// than the current release gives it runs (a release cut between its switch and its run step:
+// its stopped set is the release before's containers) is made again (planStarts): compose start
+// would run the old code under the new current (review round 6, a reboot mid-release).
 func startStops(cwd string, names []string) error {
-	if len(names) == 0 {
-		return nil
+	s, err := planStarts(cwd, names, startOpts{recreate: true})
+	if err != nil {
+		return err
 	}
-	again := intersect(names, images.Recreate(images.CLI{}, composeName(cwd), remote.ReleaseFile(filepath.Join(cwd, cli.ProjectDirName), "")))
-	var start []string
-	for _, s := range names {
-		if !slices.Contains(again, s) {
-			start = append(start, s)
-		}
+	if err := s.remake(cwd); err != nil {
+		return err
 	}
-	if len(again) > 0 {
-		if err := compose(cwd, errOut, append([]string{"up", "-d", "--no-deps", "--wait"}, again...)...); err != nil {
-			return fmt.Errorf("docker compose up: %w", err)
-		}
-	}
-	if len(start) > 0 {
-		if err := compose(cwd, errOut, append([]string{"start"}, start...)...); err != nil {
-			return fmt.Errorf("docker compose start: %w", err)
-		}
-	}
-	return waitHealthy(cwd, names)
+	return s.startWaiting(cwd)
 }
 
 // runSnapshots implements devopsy @<target> --snapshots [remove

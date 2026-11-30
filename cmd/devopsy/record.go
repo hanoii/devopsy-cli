@@ -211,19 +211,14 @@ func restoreOwnStops(cwd string) error {
 		return nil
 	}
 	own := rec.own
-	if len(own) > 0 {
-		exited, err := servicesIn(cwd, "exited")
-		if err != nil {
+	s, err := planStarts(cwd, own, startOpts{exited: true})
+	if err != nil {
+		return err
+	}
+	if len(s.start) > 0 {
+		report.Info("starting " + strings.Join(s.start, ", ") + ": nothing was written into their data")
+		if err := s.startWaiting(cwd); err != nil {
 			return err
-		}
-		if start := intersect(own, exited); len(start) > 0 {
-			report.Info("starting " + strings.Join(start, ", ") + ": nothing was written into their data")
-			if err := compose(cwd, errOut, append([]string{"start"}, start...)...); err != nil {
-				return fmt.Errorf("docker compose start: %w", err)
-			}
-			if err := waitHealthy(cwd, start); err != nil {
-				return err
-			}
 		}
 	}
 	rec.stops = slices.DeleteFunc(rec.stops, func(name string) bool { return slices.Contains(own, name) })

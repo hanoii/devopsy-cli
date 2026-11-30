@@ -195,6 +195,112 @@ func intersect(a, b []string) []string {
 	return out
 }
 
+// startOpts are planStarts' choices.
+type startOpts struct {
+	// exited brings back only those of names whose container is exited: one running, paused
+	// or restarting is left as it is.
+	exited bool
+	// absent brings back, with exited, one with no container too, made anew: a failure past a
+	// switch took it down, and devopsy stopping it says it ran.
+	absent bool
+	// recreate makes anew one whose container another image than the current release gives it
+	// made (images.Recreate, another activation's, a hold): compose start would run the old
+	// image on its data.
+	recreate bool
+	// written are services a copy wrote: with recreate, one running is made anew too when its
+	// image changed, never left running on under the data the copy landed.
+	written []string
+}
+
+// starts are what devopsy brings back of what it stopped (planStarts): names, in their order,
+// of which again are made anew (remake) and start started (started, startWaiting), and again
+// the written services recreate makes anew though they run.
+type starts struct{ names, again, start []string }
+
+// planStarts is what of names, services devopsy stopped, comes back and how (startOpts): one
+// place for every caller (a sync's, an import's, a restore's, a snapshot's, a settle's), each
+// keeping its own words.
+func planStarts(cwd string, names []string, o startOpts) (starts, error) {
+	var s starts
+	written := o.recreate && len(o.written) > 0
+	if len(names) == 0 && !written {
+		return s, nil
+	}
+	var states map[string]string
+	if o.exited || written {
+		var err error
+		if states, err = serviceStates(cwd); err != nil {
+			return s, err
+		}
+	}
+	var gone []string
+	for _, n := range names {
+		if o.exited {
+			switch state, there := states[n]; {
+			case !there && o.absent:
+				gone = append(gone, n)
+			case state != "exited":
+				continue
+			}
+		}
+		s.names = append(s.names, n)
+	}
+	var changed []string
+	if o.recreate {
+		changed = images.Recreate(images.CLI{}, composeName(cwd), remote.ReleaseFile(filepath.Join(cwd, cli.ProjectDirName), ""))
+	}
+	s.again = intersect(s.names, changed)
+	for _, n := range gone {
+		if !slices.Contains(s.again, n) {
+			s.again = append(s.again, n)
+		}
+	}
+	if written {
+		for _, n := range intersect(o.written, changed) {
+			if states[n] == "running" && !slices.Contains(s.again, n) {
+				s.again = append(s.again, n)
+			}
+		}
+	}
+	for _, n := range s.names {
+		if !slices.Contains(s.again, n) {
+			s.start = append(s.start, n)
+		}
+	}
+	return s, nil
+}
+
+// remake makes s.again anew, each on the image its release gives it now, in one up -d
+// --no-deps --wait, which waits until they run: none of their dependencies with them.
+func (s starts) remake(cwd string) error {
+	if len(s.again) == 0 {
+		return nil
+	}
+	if err := compose(cwd, errOut, append([]string{"up", "-d", "--no-deps", "--wait"}, s.again...)...); err != nil {
+		return fmt.Errorf("docker compose up: %w", err)
+	}
+	return nil
+}
+
+// started starts s.start in one compose start.
+func (s starts) started(cwd string) error {
+	if len(s.start) == 0 {
+		return nil
+	}
+	if err := compose(cwd, errOut, append([]string{"start"}, s.start...)...); err != nil {
+		return fmt.Errorf("docker compose start: %w", err)
+	}
+	return nil
+}
+
+// startWaiting is started, then a wait until they run and are healthy (waitHealthy).
+func (s starts) startWaiting(cwd string) error {
+	if err := s.started(cwd); err != nil || len(s.start) == 0 {
+		return err
+	}
+	return waitHealthy(cwd, s.start)
+}
+
 // stopServices stops what of a sync's side's set runs (cli.DataStops),
 // in one docker compose stop, so Compose orders them by depends_on
 // (dependents first), saying what and why, and records them first
@@ -313,14 +419,6 @@ func restoreServices(cwd string, services []cli.SyncService, o restoreOpts) erro
 		}
 		stop = intersect(rec.stops, names)
 	}
-	var start []string
-	if len(stop) > 0 {
-		exited, err := servicesIn(cwd, "exited")
-		if err != nil {
-			errs = append(errs, err)
-		}
-		start = intersect(stop, exited)
-	}
 	// On a complete copy (recreate: a sync's finish go, a complete
 	// import), a service whose image devopsy's compose file changed since
 	// its container was made (another activation's container, a hold) is
@@ -332,40 +430,19 @@ func restoreServices(cwd string, services []cli.SyncService, o restoreOpts) erro
 	// Never otherwise: an abort in a release that syncs restores the
 	// child's own data, which the release's images, not live, must not
 	// touch (the release goes back).
-	var again []string
-	if o.recreate {
-		changed := images.Recreate(images.CLI{}, composeName(cwd), remote.ReleaseFile(filepath.Join(cwd, cli.ProjectDirName), ""))
-		again = intersect(start, changed)
-		if through := intersect(o.written, changed); len(through) > 0 {
-			running, err := servicesIn(cwd, "running")
-			if err != nil {
-				errs = append(errs, err)
-			}
-			for _, s := range intersect(through, running) {
-				if !slices.Contains(again, s) {
-					again = append(again, s)
-				}
-			}
+	s, err := planStarts(cwd, stop, startOpts{exited: true, recreate: o.recreate, written: o.written})
+	if err != nil {
+		errs = append(errs, err)
+	}
+	if len(s.again) > 0 {
+		report.Info("recreating " + strings.Join(s.again, " ") + " on the image its release gives it now")
+		if err := s.remake(cwd); err != nil {
+			errs = append(errs, err)
 		}
 	}
-	if len(again) > 0 {
-		report.Info("recreating " + strings.Join(again, " ") + " on the image its release gives it now")
-		if err := compose(cwd, errOut, append([]string{"up", "-d", "--no-deps", "--wait"}, again...)...); err != nil {
-			errs = append(errs, fmt.Errorf("docker compose up: %w", err))
-		}
-		var rest []string
-		for _, s := range start {
-			if !slices.Contains(again, s) {
-				rest = append(rest, s)
-			}
-		}
-		start = rest
-	}
-	if len(start) > 0 {
-		report.Info("starting " + strings.Join(start, ", "))
-		if err := compose(cwd, errOut, append([]string{"start"}, start...)...); err != nil {
-			errs = append(errs, fmt.Errorf("docker compose start: %w", err))
-		} else if err := waitHealthy(cwd, start); err != nil {
+	if len(s.start) > 0 {
+		report.Info("starting " + strings.Join(s.start, ", "))
+		if err := s.startWaiting(cwd); err != nil {
 			errs = append(errs, err)
 		}
 	}
