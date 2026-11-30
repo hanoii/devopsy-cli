@@ -1353,7 +1353,8 @@ image_lock() {
   il_opt=
   [ "$1" = shared ] && il_opt=-s
   # This user's alone, one made open before closed: flock takes a read-only descriptor, and
-  # another user's exclusive holder would hold every removal on the server.
+  # another user's exclusive holder would hold every removal on the server. A chmod that
+  # fails goes on, as imagesLockAt does: the open is what holds the lock.
   (umask 077 && : >>"$images_dir/` + ImagesLock + `" && chmod 600 "$images_dir/` + ImagesLock + `") 2>/dev/null || :
   exec 8>"$images_dir/` + ImagesLock + `"
   if ! ` + lockNow(8, "$il_opt ") + `; then
