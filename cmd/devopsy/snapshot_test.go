@@ -20,6 +20,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/layout"
 	"github.com/hanoii/devopsy-cli/internal/remote"
+	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
 // tarNames are the member names of the tar at path.
@@ -4636,5 +4637,30 @@ func TestRestoreFailureKeepsItsPromises(t *testing.T) {
 	errs := regexp.MustCompile(`(?m)^devopsy: error: .*$`).FindAllString(out, -1)
 	if code == 0 || len(errs) != 1 || errs[0] != "devopsy: error: the restore of snapshot "+m[1]+" did not complete: what it stopped stays down, and @prod is marked until a restore completes" || !strings.HasSuffix(out, "$ devopsy @prod --status\n") {
 		t.Errorf("the server's lines lost (%d), not ending on the restore's outcome:\n%s", code, out)
+	}
+}
+
+// A release snapshot whose release does not stat (not "not there") stops the pruning with a
+// warning that says why: the Lstat error, its cause (report.SayErr), under "whether its
+// release ... is gone does not read".
+//
+// Not parallel: it sets report's default logger.
+func TestPruneGoneSaysWhyAReleaseDoesNotRead(t *testing.T) {
+	old := report.Default()
+	defer report.SetDefault(old)
+	var said strings.Builder
+	report.SetDefault(report.New(&said, false, 0))
+	base := t.TempDir()
+	p := snapshotPaths{base: base, snaps: filepath.Join(base, "snapshots"), mirror: filepath.Join(base, "snapshots", remote.SnapshotMirror)}
+	write(t, filepath.Join(p.snaps, "20261025000001", remote.SnapshotManifest), "format\t1\nkind\trelease\nrelease\t20261024000001\n", 0o600)
+	// releases is a file: its entries' Lstat fails with ENOTDIR, which is not "not there".
+	if err := os.WriteFile(filepath.Join(base, "releases"), []byte("not a directory\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if pruneGone(p, func(id, why string) bool { return true }) {
+		t.Fatal("pruned with the releases not read")
+	}
+	if !strings.Contains(said.String(), "not a directory") {
+		t.Errorf("the warning says no reason:\n%s", said.String())
 	}
 }

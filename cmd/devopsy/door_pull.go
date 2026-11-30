@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"slices"
-	"strings"
 
 	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/images"
@@ -53,12 +52,11 @@ func (s *doorSide) pull(config string, file map[string]any, profiles, dir string
 		if err != nil {
 			// A registry's failure, not the door's refusal: said as one, an error when it
 			// ends the pull and a warning when the pull goes on past it.
-			said := strings.TrimPrefix(err.Error(), "refused: ")
 			level := report.WarnLevel
 			if !plan.IgnoreFailures {
 				level = report.ErrorLevel
 			}
-			report.Say(level, said, report.Details(err), report.Remedies(err)...)
+			report.SayErr(level, unrefused(err))
 			if !plan.IgnoreFailures {
 				return 1
 			}

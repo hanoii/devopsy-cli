@@ -168,24 +168,26 @@ func (l *Logger) Fail(err error, more ...Remedy) { l.SayErr(ErrorLevel, err, mor
 // a Failure in its chain carries, then more fixes, then each failure it carries after its own
 // (Failure.Also). Lines it carries as said (Said) are passed on first as they were said, and
 // its message then says "as said above" in their place (Words), so a wrapper's own words
-// ("...: nothing imported") stay; one that is those lines alone says nothing more. Nothing at
-// a level l does not show, said lines included.
+// ("...: nothing imported") stay; one that is those lines alone, with no detail, fix or
+// failure of its own to say under "as said above", says nothing more. Nothing at a level l
+// does not show, said lines included.
 func (l *Logger) SayErr(lv Level, err error, more ...Remedy) {
 	if !l.Shows(lv) {
 		return
 	}
 	msg := l.Words(err)
-	if _, said := SaidIn(err); said && msg == asSaidAbove {
+	details := Details(err)
+	// A Failure's cause its message does not hold: its words after its details.
+	var f *Failure
+	if errors.As(err, &f) && f.Cause() != nil {
+		details = append(details[:len(details):len(details)], wordsOf(f.Cause()))
+	}
+	fixes := append(Remedies(err)[:len(Remedies(err)):len(Remedies(err))], more...)
+	// Said lines alone, with nothing else to say under them, are said once they are passed on.
+	if _, said := SaidIn(err); said && msg == asSaidAbove && len(details) == 0 && len(fixes) == 0 && len(Also(err)) == 0 {
 		return
 	}
-	details := Details(err)
-	// A Failure's cause its message does not hold yet: its words after its details.
-	var f *Failure
-	if errors.As(err, &f) && f.Err != nil && !strings.Contains(f.Msg, f.Err.Error()) {
-		details = append(details[:len(details):len(details)], wordsOf(f.Err))
-	}
-	fixes := Remedies(err)
-	l.Say(lv, msg, details, append(fixes[:len(fixes):len(fixes)], more...)...)
+	l.Say(lv, msg, details, fixes...)
 	for _, f := range Also(err) {
 		l.Say(lv, f.Msg, f.Details, f.Remedies...)
 	}

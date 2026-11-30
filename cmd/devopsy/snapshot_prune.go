@@ -123,12 +123,11 @@ func pruneGone(p snapshotPaths, remove func(id, why string) bool) bool {
 			return false
 		}
 	}
-	var f *report.Failure
-	if errors.As(err, &f) {
-		report.Warn(f.Msg, f.Details...)
+	if err != nil {
+		report.SayErr(report.WarnLevel, err)
 		return false
 	}
-	return err == nil
+	return true
 }
 
 // goneSnapshots are p's release snapshots whose release is gone, oldest first, never the one a

@@ -180,8 +180,14 @@ func doorRefused(code int, err error) int { return doorRefusedOn(report.Default(
 func doorRefusedOn(l *report.Logger, code int, err error) int {
 	l.Fail(err)
 	what := err.Error()
-	if f, ok := err.(*report.Failure); ok && len(f.Details) > 0 {
-		what += ": " + strings.Join(f.Details, "; ")
+	if f, ok := err.(*report.Failure); ok {
+		details := f.Details
+		if c := f.Cause(); c != nil {
+			details = append(details[:len(details):len(details)], report.OneLine(c))
+		}
+		if len(details) > 0 {
+			what += ": " + strings.Join(details, "; ")
+		}
 	}
 	doorRecord(what)
 	return code
@@ -556,7 +562,7 @@ func firewallMarked(mark string) error {
 func spaceGuarded(space string) error {
 	nosuid, nodev, err := mountGuards(space)
 	if err != nil {
-		return fmt.Errorf("the project users' directory %s: %v", space, err)
+		return fmt.Errorf("the project users' directory %s: %w", space, err)
 	}
 	if !guards(nosuid, nodev) {
 		return fmt.Errorf("the project users' directory %s is not on a mount with nosuid and nodev", space)
