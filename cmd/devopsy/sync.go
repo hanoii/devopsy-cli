@@ -68,6 +68,8 @@ type syncJob struct {
 	// inheritVars refuses to drop (inheritLost).
 	inherited []string
 	flag      string
+	// read is the source's values as checkInherited read them, which inheritVars takes.
+	read *parentVars
 	// images are the parent's data's windows (images.Set.ParentData), read
 	// in the preflight: the child's side checks and takes them over, the
 	// push refuses when they changed since.
@@ -148,7 +150,7 @@ func (job *syncJob) inheritFrom() *remote.InheritFrom {
 	}
 	c := job.child
 	w := &remote.InheritFrom{From: targetRef(job.parent), Name: job.parent.Name, Hint: remote.HintAddress(job.parent),
-		Again: "devopsy @" + remote.HintAddress(c) + " " + job.flag + " --from @" + targetRef(job.parent)}
+		Again: "devopsy @" + remote.HintAddress(c) + " " + job.again(job.flag)}
 	if c.ParentErr == nil && c.ParentTarget != nil {
 		w.Parent = "devopsy @" + remote.HintAddress(c) + " " + job.flag
 	}
@@ -157,58 +159,56 @@ func (job *syncJob) inheritFrom() *remote.InheritFrom {
 
 // inheritLost is the refusal of a sync from another environment than the child's parent
 // that gives less than the child inherits now (job.inherited, the child's check's,
-// remote.Current.Inherited): a key the source's inherit: does not name, and, given the keys
-// its values pass on (given, nil before they are read), one it names with no value there.
-// nil when nothing is lost.
-func (job *syncJob) inheritLost(given []string, read bool) error {
+// remote.Current.Inherited): a key the source's inherit: does not name, or one it has no
+// value for (once its values are read, job.read), a key both when it is both. nil when
+// nothing is lost.
+func (job *syncJob) inheritLost() error {
 	w := job.inheritFrom()
 	if w == nil {
 		return nil
 	}
 	var unnamed, unset []string
 	for _, k := range job.inherited {
-		switch {
-		case !slices.Contains(job.inherit, k):
+		if !slices.Contains(job.inherit, k) {
 			unnamed = append(unnamed, k)
-		case read && !slices.Contains(given, k):
-			unset = append(unset, k)
+		}
+		if job.read != nil {
+			if _, ok := nearestValue(job.read.levels, k); !ok {
+				unset = append(unset, k)
+			}
 		}
 	}
 	if len(unnamed)+len(unset) == 0 {
 		return nil
 	}
-	return inheritLossError{w.InheritLoss(job.child, unnamed, unset)}
+	return w.InheritLoss(job.child, unnamed, unset)
 }
 
-// inheritLossError is inheritLost's refusal, said as it is where inheritVars' other errors
-// are wrapped.
-type inheritLossError struct{ f *report.Failure }
-
-func (e inheritLossError) Error() string { return e.f.Error() }
-func (e inheritLossError) Unwrap() error { return e.f }
+// nearestValue is key k's value in a source's levels (readParent's), nearest first, as the
+// child's inherit.env takes it.
+func nearestValue(levels map[string]map[string]string, k string) (string, bool) {
+	for _, l := range []string{"shared", "inherit", "instance", "project", "parent"} {
+		if v, ok := levels[l][k]; ok {
+			return v, true
+		}
+	}
+	return "", false
+}
 
 // checkInherited refuses, before the question and anything a release runs first, a sync from
-// another environment than the child's parent that would drop a key the child inherits: one
-// the source's inherit: does not name at once, then, reading the source's values (a session
-// of its own), one it names with no value there.
+// another environment than the child's parent that would drop a key the child inherits: its
+// source's values read (a session of its own, kept on the job for inheritVars), a key the
+// source's inherit: does not name or has no value for.
 func (job *syncJob) checkInherited(ctx context.Context) error {
-	if err := job.inheritLost(nil, false); err != nil || job.inheritFrom() == nil || len(job.inherited) == 0 || len(job.inherit) == 0 {
-		return err
+	if job.inheritFrom() == nil || len(job.inherited) == 0 {
+		return nil
 	}
 	read, err := readParent(ctx, job.parent, true)
 	if err != nil {
 		return err
 	}
-	var given []string
-	for _, k := range job.inherit {
-		for _, l := range []string{"shared", "inherit", "instance", "project", "parent"} {
-			if _, ok := read.levels[l][k]; ok {
-				given = append(given, k)
-				break
-			}
-		}
-	}
-	return job.inheritLost(given, true)
+	job.read = &read
+	return job.inheritLost()
 }
 
 // sourceRef is what the child's copy names as its source: a --from's
@@ -295,7 +295,9 @@ func syncPreflight(c, p *remote.Target, projectName string, reset bool, from str
 	}
 	if code != 0 {
 		// The check said why.
-		return nil, saidAbove{fmt.Sprintf("could not check %s @%s (%d)", job.source(), targetRef(p), code)}
+		// Named by its address alone: whether it is the parent takes the probe, which reads the
+		// check's output.
+		return nil, saidAbove{fmt.Sprintf("could not check @%s (%d)", targetRef(p), code)}
 	}
 	if probe && sameMachine(c, job.id, remote.ParseSameMark(out.String())) {
 		job.sameHost = true
@@ -717,19 +719,19 @@ func inheritVars(ctx context.Context, job *syncJob, rlog *releaseLog, color bool
 	// On one server the child copies its parent's parent.env itself
 	// (SyncOptions.SameServerFrom).
 	copy = copy && !job.sameHost
-	if len(job.inherit) == 0 {
-		// Nothing given: whatever the child inherits is lost.
-		if err := job.inheritLost(nil, true); err != nil {
-			return err
-		}
-	}
 	if len(job.inherit) == 0 && !copy {
 		return nil
 	}
 	log := report.Default().Tee(rlog.Line)
-	read, err := readParent(ctx, p, len(job.inherit) > 0)
-	if err != nil {
-		return err
+	var read parentVars
+	if job.read != nil {
+		// The check's read (checkInherited), one session for both.
+		read = *job.read
+	} else {
+		var err error
+		if read, err = readParent(ctx, p, len(job.inherit) > 0); err != nil {
+			return err
+		}
 	}
 	files := read.levels
 	// The inherited variables pending on a re-sync (a first release's are
@@ -751,27 +753,18 @@ func inheritVars(ctx context.Context, job *syncJob, rlog *releaseLog, color bool
 	var lines strings.Builder
 	var keys, missing []string
 	for _, k := range job.inherit {
-		found := false
-		for _, l := range []string{"shared", "inherit", "instance", "project", "parent"} {
-			if v, ok := files[l][k]; ok {
-				lines.WriteString(cli.DotenvLine(k, v) + "\n")
-				keys = append(keys, k)
-				found = true
-				break
-			}
-		}
-		if !found {
+		if v, ok := nearestValue(files, k); ok {
+			lines.WriteString(cli.DotenvLine(k, v) + "\n")
+			keys = append(keys, k)
+		} else {
 			missing = append(missing, k)
 		}
-	}
-	// Before anything is written: a first release's write replaces the child's inherit.env.
-	if err := job.inheritLost(keys, true); err != nil {
-		return err
 	}
 	// With the copy, both in one session.
 	var copied []string
 	if copy {
 		var content string
+		var err error
 		if content, copied, err = copyContent(job.sourceRef(), read, job.from); err != nil {
 			return err
 		}
@@ -991,11 +984,7 @@ func runSync(t *remote.Target, projectDir string, projectEnv func(string) (strin
 	// The parent's variables first, into the child's pending file: the
 	// holder reads its labels from them; on go they move into place.
 	if err := inheritVars(context.Background(), job, rlog, color, true, true); err != nil {
-		if le := (inheritLossError{}); errors.As(err, &le) {
-			log.Fail(le.f)
-		} else {
-			log.Fail(fmt.Errorf("inherit: %w: nothing synced", err))
-		}
+		log.Fail(fmt.Errorf("inherit: %w: nothing synced", err))
 		return 1
 	}
 	o := job.sameServer(&remote.SyncOptions{From: p.Address, Inherit: len(job.inherit) > 0, ID: job.id, Images: job.images, Reset: reset, NoInherit: len(job.inherit) == 0, Again: job.again(flag), FromOther: job.inheritFrom()})

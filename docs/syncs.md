@@ -32,7 +32,11 @@ inherits now and does not set in its own `shared/.env`: one its
 `inherit:` leaves out (name it there and release the source), or names
 with no value there (a sibling released with `--release-no-sync`: set
 it there), or sync from the parent instead. `--from` naming the parent
-itself, its server and path, is the parent's sync.
+itself, its server and path, is the parent's sync; so is the parent's
+environment at the child's instance when the parent has no server set
+(a child synced by its parent's address). The parent named by another
+address of its machine, where the child is elsewhere, counts as another
+environment: a refusal then offers the parent's sync, which works.
 
 A sync copies everything the labels say. Data that must never be copied
 is left out by label (`devopsy.data.exclude`, [Data

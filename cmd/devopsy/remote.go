@@ -678,9 +678,6 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	// does not sync copies those again, from where its last sync did.
 	if job != nil {
 		if err := inheritVars(context.Background(), job, rlog, color, !job.first, true); err != nil {
-			if le := (inheritLossError{}); errors.As(err, &le) {
-				return stop(le.f)
-			}
 			return stop(fmt.Errorf("inherit: %w: nothing released", err))
 		}
 	} else if t.Parent != "" {

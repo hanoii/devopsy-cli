@@ -698,19 +698,25 @@ func (w InheritFrom) lossMsg(t *Target, lost string) string {
 
 // InheritLoss is the refusal of a sync into t from another environment than its parent that
 // would give t less than it inherits now: unnamed, keys the source's inherit: does not name,
-// and unset, keys it names with no value there. Each is a value t inherits, which a sync
-// from the source drops. Its fixes, alternatives: the source's, every step in one (name
-// what is not named, set what has no value, release it if its inherit: changed), then sync
-// again; and the parent's sync, when the parent resolves.
+// and unset, keys it has no value for, a key in both when it is both. Each is a value t
+// inherits, which a sync from the source drops. Its fixes, alternatives: the source's, every
+// step in one (name what is not named, set what has no value, release it if its inherit:
+// changed), then sync again; and the parent's sync, when the parent resolves.
 func (w InheritFrom) InheritLoss(t *Target, unnamed, unset []string) *report.Failure {
-	f := &report.Failure{Msg: w.lossMsg(t, report.JoinAnd(append(slices.Clone(unnamed), unset...)))}
+	lost := slices.Clone(unnamed)
+	for _, k := range unset {
+		if !slices.Contains(lost, k) {
+			lost = append(lost, k)
+		}
+	}
+	f := &report.Failure{Msg: w.lossMsg(t, report.JoinAnd(lost))}
 	var steps, cmds []string
 	if len(unnamed) > 0 {
 		f.Details = append(f.Details, report.JoinAnd(unnamed)+": not in "+w.Name+"'s inherit:")
 		steps = append(steps, "name "+report.JoinAnd(unnamed)+" in "+w.Name+"'s inherit: in config.yaml")
 	}
 	if len(unset) > 0 {
-		f.Details = append(f.Details, report.JoinAnd(unset)+": in "+w.Name+"'s inherit:, with no value there")
+		f.Details = append(f.Details, report.JoinAnd(unset)+": no value on @"+w.From)
 		steps = append(steps, "set "+report.JoinAnd(unset)+" on @"+w.From)
 		cmds = append(cmds, "devopsy @"+w.Hint+" --vars set "+strings.Join(unset, " "))
 	}
@@ -728,24 +734,26 @@ func (w InheritFrom) InheritLoss(t *Target, unnamed, unset []string) *report.Fai
 // keptInherited is shell refusing, under the child's lock with what the sync gives in its
 // pending file (pending), a sync that would drop a key the child inherits now
 // (InheritedKeys): the operator's check (InheritLoss) said it before anything began, this
-// one holds whatever changed since, reading only the child's files. refuse ends the script.
+// one holds whatever changed since, reading only the child's files, in its words where it
+// can tell (which of a source's keys are named is not on the child). refuse ends the script.
 // Nothing without w (a sync from the parent).
 func (w *InheritFrom) keptInherited(t *Target, pending, refuse string) string {
 	if w == nil {
 		return ""
 	}
-	fix := report.Fix("name or set $ki_lost on @"+w.From+" ("+w.Name+"'s inherit: in config.yaml), release it, then sync again:", "devopsy @"+w.Hint+" --release", w.Again)
-	fixes := []report.Remedy{fix}
+	fixes := []report.Remedy{report.Fix("name $ki_lost in "+w.Name+"'s inherit: in config.yaml and set it on @"+w.From+" where it has no value, release @"+w.From+", then sync again:", "devopsy @"+w.Hint+" --release", w.Again)}
 	if w.Parent != "" {
 		fixes = append(fixes, report.Fix("sync from its parent instead:", w.Parent))
 	}
 	return `if [ -f ` + pending + ` ]; then
-` + envSets + `  ki_lost=
+` + envSets + `  ki_keys=
   for ki_k in $(` + InheritedKeys + `); do
-    env_sets "$ki_k" ` + pending + ` || ki_lost="$ki_lost${ki_lost:+, }$ki_k"
+    env_sets "$ki_k" ` + pending + ` || ki_keys="$ki_keys $ki_k"
   done
-  if [ -n "$ki_lost" ]; then
-    devopsy --say error "` + w.lossMsg(t, "$ki_lost") + `" ` + sayRemedies(fixes...) + `
+  if [ -n "$ki_keys" ]; then
+    # As report.JoinAnd joins them: A, B and C.
+    ki_lost=$(printf '%s\n' $ki_keys | awk '{ k[NR] = $0 } END { for (i = 1; i <= NR; i++) printf "%s%s", (i == 1 ? "" : (i == NR ? " and " : ", ")), k[i] }')
+    devopsy --say error "` + w.lossMsg(t, "$ki_lost") + `" "$ki_lost: not in what @` + w.From + ` passes on now" ` + sayRemedies(fixes...) + `
     ` + refuse + `
   fi
 fi

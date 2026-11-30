@@ -484,7 +484,7 @@ func TestKeptInheritedUnderTheLock(t *testing.T) {
 	w := &InheritFrom{From: "dev", Name: "dev", Hint: "dev", Again: "devopsy @qa --sync --from @dev", Parent: "devopsy @qa --sync"}
 	run := func(pending, own string) (string, error) {
 		base := filepath.Join(t.TempDir(), "app", "qa")
-		write(t, filepath.Join(base, "shared", InheritFile), "SHARED_KEY='from-prod'\n")
+		write(t, filepath.Join(base, "shared", InheritFile), "SHARED_KEY='from-prod'\nOTHER='x'\n")
 		write(t, filepath.Join(base, "shared", ".env"), own)
 		write(t, filepath.Join(base, "pending"), pending)
 		cmd := exec.Command("sh", "-c", "set -eu\nbase="+Quote(base)+"\n"+w.keptInherited(&Target{Name: "qa", Path: "app/qa"}, `"$base/pending"`, "exit 1")+"echo went on\n")
@@ -492,10 +492,10 @@ func TestKeptInheritedUnderTheLock(t *testing.T) {
 		out, err := cmd.CombinedOutput()
 		return string(out), err
 	}
-	if out, err := run("", ""); err == nil || !strings.Contains(out, "@qa would lose SHARED_KEY, which it inherits now and @dev does not pass on") || strings.Contains(out, "went on") {
-		t.Errorf("a pending file without the key (%v):\n%s", err, out)
+	if out, err := run("", ""); err == nil || !strings.Contains(out, "@qa would lose SHARED_KEY and OTHER, which it inherits now and @dev does not pass on") || !strings.Contains(out, "SHARED_KEY and OTHER: not in what @dev passes on now") || strings.Contains(out, "went on") {
+		t.Errorf("a pending file without the keys (%v):\n%s", err, out)
 	}
-	for _, c := range [][2]string{{"SHARED_KEY='from-dev'\n", ""}, {"", "export SHARED_KEY=own\n"}} {
+	for _, c := range [][2]string{{"SHARED_KEY='from-dev'\nOTHER='y'\n", ""}, {"OTHER='y'\n", "export SHARED_KEY=own\n"}} {
 		if out, err := run(c[0], c[1]); err != nil || !strings.Contains(out, "went on") {
 			t.Errorf("pending %q, own %q (%v):\n%s", c[0], c[1], err, out)
 		}
