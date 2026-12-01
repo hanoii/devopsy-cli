@@ -90,3 +90,32 @@ func TestReviewOpus4iLostBeforeTheGateSaysNothingChanged(t *testing.T) {
 		t.Errorf("--vars set to a host that refused the connection (%d), want 255 and nothing changed:\n%s", code, out)
 	}
 }
+
+// Review round 4 (opus4i). Bug: gatedSession tells its caller whether an error of the
+// server's reached the operator (said, for sessionFailed), and only the inherit write uses it:
+// --vars set, --vars unset, --destroy, --releases remove and --snapshots import drop it and
+// return the script's code alone, so a script failing in its shell (no word of devopsy's
+// there) ends the command with no error of devopsy's, sh's own line alone. Seen on a real
+// server for --vars set: "sh: 89: cannot create .../shared/.env.tmp: Permission denied", exit
+// 1, nothing else. Skipped as root, which writes into a read-only directory. Fails on this
+// branch.
+func TestReviewOpus4iVarsSetFailingInItsShellSaysAnError(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root writes into a read-only directory")
+	}
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	shared := filepath.Join(s.root, "shop", "prod", "shared")
+	if err := os.Chmod(shared, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(shared, 0o755) })
+	out, code := s.run([]string{"EXTRA=x"}, "@prod", "--vars", "set", "EXTRA")
+	if code == 0 {
+		t.Fatalf("--vars set went through with shared/ read-only:\n%s", out)
+	}
+	if !strings.Contains(out, "devopsy: error: ") {
+		t.Errorf("--vars set failing in its shell (%d) says no error of devopsy's:\n%s", code, out)
+	}
+}
