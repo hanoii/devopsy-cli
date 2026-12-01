@@ -427,6 +427,13 @@ address the server by its deploy user, `devopsy@vm1`.
    devopsy @devopsy@vm1: --ssh-keys-generate --for shop
    ```
 
+   devopsy logs in with the operator's own `ssh`, which offers that key
+   only when told to: an `IdentityFile ~/.ssh/devopsy-shop` line in the
+   operator's ssh config (`~/.ssh/config`), under a `Host` entry for the
+   server or a `Match user devopsy-shop` entry, or
+   `--ssh-option IdentityFile=~/.ssh/devopsy-shop` before each command
+   ([CI](servers.md#ci)).
+
 4. Reboot the server after the first `add` (`devopsy @<server>
    --reboot`). sshd takes devopsy's part of its configuration at the next
    boot, and until then no project user logs in; `--project-users` says
