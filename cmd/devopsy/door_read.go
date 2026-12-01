@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -9,6 +10,10 @@ import (
 )
 
 // The door's reads (--door-read): a project user's file the deploy user reads on its behalf.
+
+// doorReadNone is a read's exit when the file it reads is not there (cat, take): a reader that
+// takes no file for none tells it from a read that failed.
+const doorReadNone = 3
 
 // runDoorRead is what the door asks of a project's tree, run as that project's
 // user: it reads only what that user could already.
@@ -23,6 +28,9 @@ func runDoorRead(args []string) int {
 	switch args[0] {
 	case "take", "cat":
 		f, err := os.Open(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return doorReadNone
+		}
 		if err != nil {
 			return 1
 		}

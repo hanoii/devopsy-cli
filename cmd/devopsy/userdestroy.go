@@ -101,11 +101,13 @@ type userDestroy struct {
 	mark   string
 	// end ends the user's processes and builder (endUser), lookup looks a user up
 	// (user.Lookup), projectUser says whether a user is in the project users' group
-	// (inDoorGroup), host runs a script as root on the host (hostRun.run).
+	// (inDoorGroup), host runs a script as root on the host (hostRun.run), readAs is a read as a
+	// user (doorRead).
 	end         func(who string) error
 	lookup      func(who string) (*user.User, error)
 	projectUser func(who string) bool
 	host        func(r hostRun, stdout io.Writer) error
+	readAs      func(who string, args ...string) *exec.Cmd
 	// stopAfter cuts the run after that step, for TestRemovalCuts; 0 never.
 	stopAfter int
 }
@@ -124,7 +126,7 @@ func runUserDestroy(d *remote.Door, project, who, entry string, list bool) int {
 // root, with the host's own ways to end, look up and run as root.
 func newUserDestroy(d *remote.Door, project, who, entry, root string) *userDestroy {
 	return &userDestroy{d: d, project: project, who: who, entry: entry, root: root, store: claimsStore(root),
-		mark: remote.DoorDestroyingFile(who), end: endUser, lookup: user.Lookup, projectUser: inDoorGroup,
+		mark: remote.DoorDestroyingFile(who), end: endUser, lookup: user.Lookup, projectUser: inDoorGroup, readAs: doorRead,
 		host: func(h hostRun, stdout io.Writer) error {
 			return h.run(stdout, func(err error) error { return fmt.Errorf("the host step failed: %w", err) })
 		}}
@@ -182,7 +184,7 @@ func (x *userDestroy) run(list bool) int {
 			runAgain(report.Fix, "remove it there, then run it again, which removes its mark:", "remove it there, then run its destroy again, which removes its mark"))
 		return 1
 	}
-	report.Info("removed "+x.who+" with all it held: its environments, data, images, tree, home and Unix user", destroyLeaves...)
+	report.Info("removed " + x.who + " with all it held: its environments, data, images, tree, home and Unix user")
 	return 0
 }
 
@@ -191,11 +193,6 @@ func (x *userDestroy) run(list bool) int {
 // address to build it from.
 func runAgain(kind func(string, ...string) report.Remedy, text, words string) report.Remedy {
 	return offer(kind, text, remote.SessionFrom(os.Getenv).Command, words)
-}
-
-// destroyLeaves is what a destroy leaves of a project user's, said with what it removes.
-var destroyLeaves = []string{
-	"left: snapshots under a snapshots: root of the user's own outside its tree, which the deploy user holds no record of and never reads, and the user's lines in /etc/cron.deny and /etc/at.deny",
 }
 
 // ready refuses, before anything, a release root that reads as not there: the entry's tree
@@ -489,8 +486,47 @@ func (x *userDestroy) print(f destroyFound, m destroyMark) int {
 		line("Unix user", []string{x.who + " (uid " + uid + ")"})
 	}
 	newEntryTable(os.Stdout, style{}).print(es)
-	report.Info("no destroy: step of "+x.project+"'s runs, nor anything of its user's: what it holds is removed as it is", destroyLeaves...)
+	report.Info("no destroy: step of "+x.project+"'s runs, nor anything of its user's: what it holds is removed as it is", x.snapshotsLeft(home, tree)...)
 	return 0
+}
+
+// snapshotsLeft is what print says a destroy leaves: the project's snapshots, <root>/<project>,
+// where the user's own config sets a snapshots: root and that is a directory outside its home
+// and tree, which go with the user; a line saying they may be left when the config does not
+// read. Both are read as the user (readAs: the config's text, then the directory), only while
+// it is there to read as: the deploy user never opens a file of the user's, and the user writes
+// what the read answers, which decides nothing removed. The mark keeps none of it: a listing
+// once the host step began, the home gone, says nothing of them.
+func (x *userDestroy) snapshotsLeft(home, tree string) []string {
+	if home == "" {
+		return nil
+	}
+	if _, err := x.lookup(x.who); err != nil {
+		return nil
+	}
+	config := remote.UserConfigFileOf(home)
+	data, err := doorAnswer(x.readAs(x.who, "cat", config), maxUserConfig, doorTreeWait)
+	if ee := (*exec.ExitError)(nil); errors.As(err, &ee) && ee.ExitCode() == doorReadNone {
+		return nil
+	}
+	root := ""
+	if err == nil {
+		root, err = remote.SnapshotsRootIn(config, data, home)
+	}
+	if err != nil {
+		return []string{"left, perhaps: " + x.project + "'s snapshots: " + x.who + "'s own config, which says where they are, did not read"}
+	}
+	if root == "" {
+		return nil
+	}
+	dir := filepath.Join(root, x.project)
+	if within(dir, home) || (tree != "" && within(dir, tree)) {
+		return nil
+	}
+	if _, err := doorAnswer(x.readAs(x.who, "isdir", dir), maxPath, doorTreeWait); err != nil {
+		return nil
+	}
+	return []string{"left: " + x.project + "'s snapshots under " + dir + ", where " + x.who + "'s own config keeps them"}
 }
 
 // homeOf is the user's home and uid: the mark's, else the password database's.

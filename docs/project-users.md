@@ -950,10 +950,12 @@ again goes on from where it stopped: until it completes, the user takes
 no key, its keys cannot be listed or changed, and `--project-users add`
 refuses. `--project-users` and `--server-info` show a destroy left so.
 
-It leaves the snapshots under a `snapshots: root` of the user's own
-outside its tree, which the deploy user holds no record of, and the
-user's lines in `/etc/cron.deny` and `/etc/at.deny`. The uid it had is
-never given to another project user.
+It leaves the project's snapshots when the user's own config keeps them
+under a `snapshots: root` outside its home and tree: the listing says
+where, from that config read as the user. It also leaves the user's
+lines in `/etc/cron.deny` and `/etc/at.deny`, which an `add` of the same
+name writes again anyway. The uid it had is never given to another
+project user.
 
 Removing a project user without `--destroy` clears nothing a leaked key
 left in its home: delete and recreate the home too, or remove it with

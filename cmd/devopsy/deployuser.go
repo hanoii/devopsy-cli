@@ -250,7 +250,7 @@ func otherDeployUser(h setupHost, me login, root string) (o otherUser, unseen []
 			continue
 		}
 		home := users[i].home
-		config := filepath.Join(home, ".config", "devopsy", remote.ConfigFile)
+		config := remote.UserConfigFileOf(home)
 		if denied(h.path(home)) || denied(h.path(config)) {
 			unseen = append(unseen, m)
 			continue

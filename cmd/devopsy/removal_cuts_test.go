@@ -618,6 +618,69 @@ func TestUserDestroyRefusesWhatItsHostStepLeaves(t *testing.T) {
 	}
 }
 
+// A destroy's listing names the project's snapshots it leaves, <root>/<project>, only where the
+// user's own config sets a snapshots: root and that is a directory outside the user's home and
+// tree, which go with the user; a config that does not read says they may be left; a user gone
+// is read nothing of. Its reads are the door's own (--door-read), run by this test's binary as
+// the test's user.
+func TestUserDestroySaysSnapshotsLeft(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		// config is the user's config, "" for none, ROOT the snapshots' root, HOME its home,
+		// TREE its tree.
+		config string
+		// there is the directory made under ROOT, "" for none.
+		there string
+		gone  bool
+		says  string
+	}{
+		"a root outside its home and tree": {config: "snapshots:\n  root: ROOT\n", there: "shop/prod", says: "left: shop's snapshots under ROOT/shop, where devopsy-shop's own config keeps them"},
+		"a root in its home, by ~":         {config: "snapshots:\n  root: ~/snaps\n", there: "shop/prod"},
+		"a root in its tree":               {config: "snapshots:\n  root: TREE/snaps\n", there: "shop/prod"},
+		"no root":                          {config: "releases:\n  root: ROOT\n", there: "shop/prod"},
+		"no config":                        {there: "shop/prod"},
+		"nothing under the root":           {config: "snapshots:\n  root: ROOT\n", there: "blog/prod"},
+		"a config that does not read":      {config: "snapshots: [\n", says: "left, perhaps: shop's snapshots: devopsy-shop's own config, which says where they are, did not read"},
+		"a root not absolute":              {config: "snapshots:\n  root: snaps\n", says: "left, perhaps: shop's snapshots: devopsy-shop's own config, which says where they are, did not read"},
+		"the user gone":                    {config: "snapshots:\n  root: ROOT\n", there: "shop/prod", gone: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			home, root, tree := t.TempDir(), t.TempDir(), t.TempDir()
+			fill := strings.NewReplacer("ROOT", root, "HOME", home, "TREE", tree)
+			if c.config != "" {
+				write(t, remote.UserConfigFileOf(home), fill.Replace(c.config), 0o600)
+			}
+			if c.there != "" {
+				for _, r := range []string{root, filepath.Join(home, "snaps"), filepath.Join(tree, "snaps")} {
+					if err := os.MkdirAll(filepath.Join(r, c.there), 0o700); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			reads := 0
+			x := &userDestroy{project: "shop", who: "devopsy-shop",
+				lookup: func(who string) (*user.User, error) {
+					if c.gone {
+						return nil, user.UnknownUserError(who)
+					}
+					return &user.User{Username: who, Uid: "59999", Gid: "59999", HomeDir: home}, nil
+				},
+				readAs: func(_ string, args ...string) *exec.Cmd {
+					reads++
+					return exec.Command(binary, append([]string{doorReadFlag}, args...)...)
+				}}
+			got := strings.Join(x.snapshotsLeft(home, tree), "\n")
+			if want := fill.Replace(c.says); got != want {
+				t.Errorf("said %q, want %q", got, want)
+			}
+			if c.gone && reads > 0 {
+				t.Errorf("%d reads as a user gone", reads)
+			}
+		})
+	}
+}
+
 // A destroy stops where an image name only the project writes is still used by a container (an
 // untag, never -f), holding the user by its mark, and run again once it is not, finishes. A
 // user under door: users: is destroyed the same, its mark kept until its admin drops the line,
@@ -698,7 +761,7 @@ func TestRemovalOfAConfigUserNamesItsDestroyFirst(t *testing.T) {
 // --project-users remove <project> --destroy lists in a first session what it would remove, by
 // the deploy user's own records, with sizes, saying that no destroy: step runs, and asks by the
 // project's name, refusing with no terminal and removing nothing; --yes asks nothing and
-// removes it all in one session.
+// removes it all in one session, its outcome its last line.
 func TestProjectUsersDestroyAsksFirst(t *testing.T) {
 	t.Parallel()
 	c := newRemovalCutIn(t, t.TempDir())
@@ -728,7 +791,9 @@ func TestProjectUsersDestroyAsksFirst(t *testing.T) {
 	if code != 1 || !remote.KeysLeft(c.keys) || fileExists(c.destroying) {
 		t.Fatalf("asked with no terminal (%d), something removed: keys %v, its mark %v", code, remote.KeysLeft(c.keys), fileExists(c.destroying))
 	}
-	if out, code := runDevopsy(t, t.TempDir(), env, "@devopsy@server:", "--project-users", "remove", "shop", "--destroy", "--yes"); code != 0 || strings.Contains(out, "compose names ") {
+	// Its outcome ends the run, saying nothing it leaves: the listing alone says that.
+	if out, code := runDevopsy(t, t.TempDir(), env, "@devopsy@server:", "--project-users", "remove", "shop", "--destroy", "--yes"); code != 0 || strings.Contains(out, "compose names ") ||
+		!strings.HasSuffix(out, "devopsy: removed devopsy-shop with all it held: its environments, data, images, tree, home and Unix user\n") {
 		t.Fatalf("--yes (%d):\n%s", code, out)
 	}
 	// The binary looks no user up: the home its mark would name stays.
