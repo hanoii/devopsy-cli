@@ -577,6 +577,11 @@ func readConfigFile(file string, user bool) (*configFile, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseConfigFile(file, data, user)
+}
+
+// parseConfigFile is readConfigFile of data, file's text.
+func parseConfigFile(file string, data []byte, user bool) (*configFile, error) {
 	var top map[string]yaml.Node
 	if err := yaml.Unmarshal(data, &top); err != nil {
 		return nil, fmt.Errorf("%s: %w", file, err)
@@ -1274,7 +1279,7 @@ func ReleaseRootError(root string) error {
 	return nil
 }
 
-// homeRoot is a releases: root as written, a leading ~ the user's home, home.
+// homeRoot is a releases: or snapshots: root as written, a leading ~ the user's home, home.
 func homeRoot(root, home string) string {
 	if strings.HasPrefix(root, "~/") || root == "~" {
 		return filepath.Join(home, strings.TrimPrefix(root, "~"))
@@ -1290,6 +1295,30 @@ func ReleaseRootIn(file, home string) string {
 		return homeRoot(f.releases.Root, home)
 	}
 	return home
+}
+
+// SnapshotsRootIn is the snapshots: root another user's user-level config sets, data its text
+// read from file, its ~ that user's home, home; "" for none. A config that does not parse, or a
+// root that is not absolute, is an error.
+func SnapshotsRootIn(file string, data []byte, home string) (string, error) {
+	f, err := parseConfigFile(file, data, true)
+	if err != nil {
+		return "", err
+	}
+	if f.snapshots == nil || f.snapshots.Root == "" {
+		return "", nil
+	}
+	root := homeRoot(f.snapshots.Root, home)
+	if !filepath.IsAbs(root) {
+		return "", fmt.Errorf("%s: snapshots: root must be an absolute directory: %s", file, f.snapshots.Root)
+	}
+	return filepath.Clean(root), nil
+}
+
+// UserConfigFileOf is the user-level config of a user whose home is home, as its devopsy finds
+// it with neither DEVOPSY_HOME nor XDG_CONFIG_HOME set.
+func UserConfigFileOf(home string) string {
+	return userConfigFile(func(string) string { return "" }, home)
 }
 
 // ReleaseSettings are the user-level config's releases: with defaults: the

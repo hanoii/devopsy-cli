@@ -245,7 +245,8 @@ func doorTrees(root string) map[string]string {
 	return trees
 }
 
-// doorTreeWait is how long --server-info waits for a project user's read of its tree.
+// doorTreeWait is how long --server-info waits for a project user's read of its tree, and a
+// destroy's listing for each of its reads as the user.
 const doorTreeWait = 30 * time.Second
 
 // treeEnvironments are a project user's environments as that user reads them (--door-read

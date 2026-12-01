@@ -697,11 +697,11 @@ func (b *capBuffer) Bytes() []byte { return b.buf.Bytes() }
 // limit, which sshd's look at every project user's keys runs under.
 const doorReadWait = time.Minute
 
-// maxRendered, maxLogins, maxPath, maxEnvironments and maxRecord are what the deploy user
-// reads at most of a project user's answer: a rendered compose file, a project's docker
-// config, a path's resolution, its environments for --server-info and a release's record;
-// maxManifest of a registry's manifest or
-// index, which the door holds whole (a registry's own limit is 4 MiB).
+// maxRendered, maxLogins, maxPath, maxEnvironments, maxRecord and maxUserConfig are what the
+// deploy user reads at most of a project user's answer: a rendered compose file, a project's
+// docker config, a path's resolution, its environments for --server-info, a release's record
+// and its user-level config; maxManifest of a registry's manifest or index, which the door
+// holds whole (a registry's own limit is 4 MiB).
 const (
 	maxRendered     = 8 << 20
 	maxLogins       = 1 << 20
@@ -709,6 +709,7 @@ const (
 	maxEnvironments = 4 << 20
 	maxManifest     = 4 << 20
 	maxRecord       = 1 << 20
+	maxUserConfig   = 1 << 20
 )
 
 // logins leaves a project's registry logins alone in a directory of the door's, read once
