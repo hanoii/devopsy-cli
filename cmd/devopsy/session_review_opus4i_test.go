@@ -1,0 +1,75 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// Review round 4 (opus4i). Bug: past its gate, an interrupted gated session says
+// "interrupted" twice, as its message and again as a detail under it:
+//
+//	devopsy: error: interrupted
+//	devopsy: | the destroy may have stopped halfway there
+//	devopsy: | interrupted
+//
+// gatedSession's report.Failure carries errInterrupted as its Err, which SayErr says as the
+// cause after the details. Every gatedSession caller says it so past its gate (the inherit
+// write, --vars set and unset, --destroy, --releases remove, --snapshots import), seen on a
+// real server for each. Fails on this branch.
+func TestReviewOpus4iInterruptPastTheGateSaysInterruptedOnce(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	config := filepath.Join(s.dot, "config.yaml")
+	write(t, config, strings.Replace(readString(config), "  release: deploy\n", "  release: deploy\n  destroy: teardown\n", 1), 0o644)
+	tmp := t.TempDir()
+	in, hold := filepath.Join(tmp, "in"), filepath.Join(tmp, "hold")
+	write(t, hold, "", 0o644)
+	write(t, filepath.Join(s.dot, "commands", "teardown"), "#!/bin/sh\necho $$ > \"$FAKE_IN_TEARDOWN.tmp\" && mv \"$FAKE_IN_TEARDOWN.tmp\" \"$FAKE_IN_TEARDOWN\"\nwhile [ -e \"$FAKE_HOLD_TEARDOWN\" ]; do sleep 0.1; done\n", 0o755)
+	s.releaseProd(nil)
+	cmd := exec.Command(binary, "@prod", "--destroy", "--yes")
+	cmd.Dir = s.project
+	cmd.Env = append(append([]string{}, s.env...), "FAKE_IN_TEARDOWN="+in, "FAKE_HOLD_TEARDOWN="+hold)
+	cmd.Stdin = strings.NewReader("")
+	var errs bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &errs, &errs
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	cmd.WaitDelay = time.Second
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		pid, _ := strconv.Atoi(strings.TrimSpace(readString(in)))
+		os.Remove(hold)
+		for start := time.Now(); pid > 0 && syscall.Kill(pid, 0) == nil && time.Since(start) < startWait; time.Sleep(50 * time.Millisecond) {
+		}
+		time.Sleep(200 * time.Millisecond)
+	}()
+	for start := time.Now(); !fileExists(in); time.Sleep(50 * time.Millisecond) {
+		if time.Since(start) > startWait {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+			t.Fatalf("the destroy never reached its step")
+		}
+	}
+	_ = cmd.Process.Signal(syscall.SIGINT)
+	done := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+		_ = cmd.Process.Kill()
+		<-done
+		t.Fatalf("devopsy did not end on Ctrl-C past its gate")
+	}
+	out := errs.String()
+	if code := cmd.ProcessState.ExitCode(); code != 130 || strings.Count(out, "interrupted") != 1 {
+		t.Errorf("Ctrl-C in a destroy's step (exit %d), want 130 and \"interrupted\" said once:\n%s", code, out)
+	}
+}
