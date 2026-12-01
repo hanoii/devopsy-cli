@@ -209,18 +209,22 @@ Without one, a command that would ask fails and says to add `--yes`.
 
 At a terminal, in a session devopsy drives (a release, a sync, a
 rollback, `--log`, `--snapshots`, `--server-setup` and the other flags
-that run on a server), every row a server writes starts with its mark,
-`@vm1: ` (the alias you typed, else the server's host), so a row with no
-mark is your own devopsy's. A command to copy from a marked row is as
-trusted as everything that prints on that server. The server's colors
-show only with yours on, and end with each of its rows; every other
-control character shows escaped (`\x1b`), and so does every byte from
-0x80 up when your locale is not UTF-8. Nothing a server writes moves the
-cursor: a progress line redrawn on its row stays on it, a row too wide
-is broken and marked again, and a row the server finishes only after a
-pause, or after your own devopsy spoke, goes on as a new marked row. In
-a sync, the child's rows read `@vm1: @vm2:dev: ` on every row: the
-parent's server, then the child's address, its login dropped.
+that run on a server), every row that comes through a server's session
+starts with its mark, `@vm1: ` (the alias you typed, else the server's
+host), so a row with no mark is your own devopsy's. A mark says which
+session a row came through, not that the server's devopsy wrote it: your
+own `ssh`'s rows for that session are marked too
+(`Connection timed out`, `server vm1 not responding`). A command to copy
+from a marked row is as trusted as everything that prints on that
+server. The server's colors show only with yours on, and end with each
+of its rows; every other control character shows escaped (`\x1b`), and
+so does every byte from 0x80 up when your locale is not UTF-8. Nothing a
+server writes moves the cursor: a progress line redrawn on its row stays
+on it, a row too wide is broken and marked again, and a row the server
+finishes only after a pause, or after your own devopsy spoke, goes on as
+a new marked row. In a sync, the child's rows read `@vm1: @vm2:dev: ` on
+every row: the parent's server, then the child's address, its login
+dropped.
 
 The marks do not cover a project or compose command typed at a target
 from a terminal (`ps`, `logs`, `config` and `exec` alike), which runs
