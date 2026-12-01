@@ -272,9 +272,10 @@ func TestSyncCutWhileWaiting(t *testing.T) {
 			background(t, dir, "devopsy @dev --release-no-sync; echo exit=$?", "/tmp/syncwaitholder.log")
 			eventually(t, time.Minute, what+": dev's release in its run step", func() bool { return exists(t, "running-syncwait-dev") })
 		} else {
-			// The lock taken on the server as soon as the write made its pending file, so the
-			// write goes through and the holder waits.
-			if out, code := srv(t, "touch wait-held-syncwait && nohup sh -c "+quote("until ls syncwait/dev/.devopsy-sync.inherit.* >/dev/null 2>&1; do sleep 0.1; done; exec flock -x syncwait/dev/.lock sh -c 'while [ -e wait-held-syncwait ]; do sleep 0.2; done'")+" >/dev/null 2>&1 </dev/null &"); code != 0 {
+			// The lock taken on the server as soon as the write makes its pending file (its .tmp,
+			// while the write still holds the lock, so the taker's flock queues before the holder's
+			// session comes), so the write goes through and the holder waits.
+			if out, code := srv(t, "touch wait-held-syncwait && nohup sh -c "+quote("until ls syncwait/dev/.devopsy-sync.inherit.* >/dev/null 2>&1; do sleep 0.01; done; exec flock -x syncwait/dev/.lock sh -c 'while [ -e wait-held-syncwait ]; do sleep 0.2; done'")+" >/dev/null 2>&1 </dev/null &"); code != 0 {
 				t.Fatalf("%s: taking the lock (%d): %s", what, code, out)
 			}
 		}
