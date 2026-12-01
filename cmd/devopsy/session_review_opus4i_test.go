@@ -73,3 +73,20 @@ func TestReviewOpus4iInterruptPastTheGateSaysInterruptedOnce(t *testing.T) {
 		t.Errorf("Ctrl-C in a destroy's step (exit %d), want 130 and \"interrupted\" said once:\n%s", code, out)
 	}
 }
+
+// Review round 4 (opus4i). Bug: a gated session lost before its gate opened (ssh's 255, a
+// host that refused the connection included) says what it may have left past the gate, though
+// its gate never sent anything and so its script changed nothing: --vars set to a host that
+// refused the connection says "the values may be saved there or not" (seen on a real server;
+// main said ssh's line alone). gatedSession knows the gate never opened (GateOpened), as its
+// interrupt does. Fails on this branch.
+func TestReviewOpus4iLostBeforeTheGateSaysNothingChanged(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	refused := filepath.Join(t.TempDir(), "ssh")
+	write(t, refused, "#!/bin/sh\necho 'ssh: connect to host vm1 port 22: Connection refused' >&2\nexit 255\n", 0o755)
+	out, code := s.run([]string{"DEVOPSY_SSH_COMMAND=" + refused, "EXTRA=x"}, "@prod", "--vars", "set", "EXTRA")
+	if code != 255 || !strings.Contains(out, "nothing changed") {
+		t.Errorf("--vars set to a host that refused the connection (%d), want 255 and nothing changed:\n%s", code, out)
+	}
+}
