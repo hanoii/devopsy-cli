@@ -108,19 +108,38 @@ func writeProjectID(file string, renew bool) (string, error) {
 }
 
 // idOf is project's user's id, made when it has none, or always with renew (for a Unix user
-// --project-users add makes now), the live users' list rewritten right after one is made.
-func (u doorUsers) idOf(project string, renew bool) (string, error) {
+// --project-users add makes now), the live users' list rewritten right after one is made, and
+// whether this call made it (add says so of a user it had).
+func (u doorUsers) idOf(project string, renew bool) (id string, made bool, err error) {
 	file := door.ProjectIDFileOf(u.dir, project)
 	if !renew {
 		if id, ok, err := readProjectID(file); err != nil || ok {
-			return id, err
+			return id, false, err
 		}
 	}
-	id, err := writeProjectID(file, renew)
+	id, err = writeProjectID(file, renew)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
-	return id, u.rewrite()
+	return id, true, u.rewrite()
+}
+
+// idlessUsers are d's project users with an entry in the door's directory dir and no id (added
+// before devopsy gave ids), for --server-info, which an add again gives one: never one under
+// door: users: with no entry, which gets its id at its first request (atStart), nor one whose
+// id does not read, which the door's settings unread say.
+func idlessUsers(d *remote.Door, dir string) []remote.KeylessUser {
+	var out []remote.KeylessUser
+	for _, who := range slices.Sorted(maps.Keys(d.Users)) {
+		project := d.Users[who].Project
+		if !fileExists(door.EntryFileOf(dir, project)) {
+			continue
+		}
+		if _, ok, err := readProjectID(door.ProjectIDFileOf(dir, project)); err == nil && !ok {
+			out = append(out, remote.KeylessUser{User: who, Project: project})
+		}
+	}
+	return out
 }
 
 // atStart is a door request's start for project's user, past its stillAsked: a user under
@@ -133,7 +152,8 @@ func (u doorUsers) atStart(project string) (string, error) {
 		return "", err
 	}
 	if !ok && !fileExists(door.EntryFileOf(u.dir, project)) {
-		return u.idOf(project, false)
+		id, _, err := u.idOf(project, false)
+		return id, err
 	}
 	return id, u.rewrite()
 }

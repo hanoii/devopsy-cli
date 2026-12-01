@@ -526,14 +526,16 @@ networks, roles and vets](#shared-networks-roles-and-vets)).
 `add` also gives the project an id, 16 lowercase hex digits drawn at
 random, in the deploy user's config directory
 (`~/.config/devopsy/door/ids/devopsy-shop`). The id is the Unix user's:
-an `add` that makes the user writes a new one, replacing any that a
-user of that name left, and an `add` of a user that is there keeps its
-id, or gives it one if it has none. A user under `door: users:` with no
-entry file gets its id at its first request through the door. An id
-file that holds no id of that form is an error, never replaced: every
+an `add` that makes the user writes a new one, replacing any that a user
+of that name left, and an `add` of a user that is there keeps its id, or
+gives it one if it has none and says so. A user added before devopsy
+gave ids has none: `--server-info` warns of each project user with an
+entry file and no id, and offers that `add`. A user under `door: users:`
+with no entry file gets its id at its first request through the door. An
+id file that holds no id of that form is an error, never replaced: every
 door request refuses, and so does an `add` of that user while it is
-there, until the file is removed, and an `add` then gives the user a
-new id. `remove` keeps the id, and `remove --destroy` removes it.
+there, until the file is removed, and an `add` then gives the user a new
+id. `remove` keeps the id, and `remove --destroy` removes it.
 
 The first `add` also puts on the server what the door needs, each piece
 checked before it lands: the `devopsy-projects` and `devopsy-door`

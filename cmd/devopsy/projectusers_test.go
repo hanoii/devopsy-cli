@@ -494,17 +494,20 @@ func TestProjectUsersAddSaysTheWayToKeys(t *testing.T) {
 	for _, c := range []struct {
 		ref       string
 		had, keys bool
+		gave      string
 		want      string
 	}{
-		{"devopsy@one:", false, false, "devopsy: project user devopsy-shop for shop, its entry in /e\n" + way + ", by this server's address\n" + generate},
-		{"", false, false, "devopsy: project user devopsy-shop for shop, its entry in /e\n" + way + "\n" +
+		{"devopsy@one:", false, false, "", "devopsy: project user devopsy-shop for shop, its entry in /e\n" + way + ", by this server's address\n" + generate},
+		{"", false, false, "", "devopsy: project user devopsy-shop for shop, its entry in /e\n" + way + "\n" +
 			"devopsy: | or make a pair for it, its public half added, with --ssh-keys-generate --for shop from the operator's machine, by this server's address\n" +
 			"devopsy: | or a restricted one, for CI, with --ssh-keys-generate devopsy-shop-ci --for shop --restricted, the same way\n"},
-		{"devopsy@one:", true, false, "devopsy: project user devopsy-shop for shop is there already, its entry in /e\n" + way + ", by this server's address\n" + generate},
-		{"devopsy@one:", true, true, "devopsy: project user devopsy-shop for shop is there already, its entry in /e\n"},
+		{"devopsy@one:", true, false, "", "devopsy: project user devopsy-shop for shop is there already, its entry in /e\n" + way + ", by this server's address\n" + generate},
+		{"devopsy@one:", true, true, "", "devopsy: project user devopsy-shop for shop is there already, its entry in /e\n"},
+		// One there with no id (added before devopsy gave ids) is given one, and that is said.
+		{"devopsy@one:", true, true, "00000000000000aa", "devopsy: gave project user devopsy-shop for shop its id 00000000000000aa, its entry in /e\n"},
 	} {
 		var out bytes.Buffer
-		sayAdded(report.New(&out, false, 0), "devopsy-shop", "shop", "/e", c.ref, c.had, c.keys)
+		sayAdded(report.New(&out, false, 0), "devopsy-shop", "shop", "/e", c.ref, c.had, c.keys, c.gave)
 		if out.String() != c.want {
 			t.Errorf("%+v: said %q, want %q", c, out.String(), c.want)
 		}

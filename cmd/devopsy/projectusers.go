@@ -501,7 +501,8 @@ func addProjectUser(d *remote.Door, project, who, entry, ref string) int {
 	// makes now (given a uid above), whatever one of that name before left; else the one it has,
 	// one made if it has none.
 	users := serverDoorUsers()
-	if _, err := users.idOf(project, id != ""); err != nil {
+	pid, made, err := users.idOf(project, id != "")
+	if err != nil {
 		report.Fail(err, report.Fix("remove that file, then add the user again, which gives it a new id"))
 		return 1
 	}
@@ -526,7 +527,11 @@ func addProjectUser(d *remote.Door, project, who, entry, ref string) int {
 	if err := users.rewrite(); err != nil {
 		return failErr(err)
 	}
-	sayAdded(report.Default(), who, project, entry, ref, had, remote.KeysLeft(remote.DoorKeysFile(who)))
+	gave := ""
+	if had && made {
+		gave = pid
+	}
+	sayAdded(report.Default(), who, project, entry, ref, had, remote.KeysLeft(remote.DoorKeysFile(who)), gave)
 	if _, ok := d.Users[who]; !ok {
 		// A first add: what the deploy user's releases of the project left is its now.
 		if claims, err := projectClaims(claimsStore(r.Root), project); err == nil {
@@ -646,10 +651,6 @@ func leftGroupID(group, who string) (gid int, left bool, err error) {
 	return 0, false, nil
 }
 
-// sayAdded says on l that add made project's user who, its entry at entry, or that it was there
-// already (had: its entry and its Unix user), with the ways to its keys while it has none
-// (keys), on ref as typed when there is one: adding a key in words, its file being the
-// operator's to name, then a pair made for it (--ssh-keys-generate) and a restricted one for
 // hostScriptSaid is what DoorHostScript's stdout says: the door's pieces it wrote again, by
 // path, and whether sshd takes the door at the next reboot.
 func hostScriptSaid(out string) (updated []string, reboot bool) {
@@ -671,10 +672,18 @@ func sayUpdated(l *report.Logger, updated []string) {
 	}
 }
 
+// sayAdded says on l that add made project's user who, its entry at entry, or that it was there
+// already (had: its entry and its Unix user), or, gave not "", that it gave one there its id
+// gave (it had none, added before devopsy gave ids), with the ways to its keys while it has none
+// (keys), on ref as typed when there is one: adding a key in words, its file being the
+// operator's to name, then a pair made for it (--ssh-keys-generate) and a restricted one for
 // CI (<who>-ci) as commands, in words too with no address known.
-func sayAdded(l *report.Logger, who, project, entry, ref string, had, keys bool) {
+func sayAdded(l *report.Logger, who, project, entry, ref string, had, keys bool, gave string) {
 	msg := "project user " + who + " for " + project + ", its entry in " + entry
-	if had {
+	switch {
+	case had && gave != "":
+		msg = "gave project user " + who + " for " + project + " its id " + gave + ", its entry in " + entry
+	case had:
 		msg = "project user " + who + " for " + project + " is there already, its entry in " + entry
 	}
 	var remedies []report.Remedy
