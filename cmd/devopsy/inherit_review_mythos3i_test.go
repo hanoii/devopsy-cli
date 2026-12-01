@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/hanoii/devopsy-cli/internal/remote"
 )
 
 // Bug (review round 3, mythos3i): the write of what a child inherits takes every exit of its
@@ -38,5 +40,32 @@ func TestInheritWriteThatFailsWithoutWordsSaysAnError(t *testing.T) {
 	}
 	if !strings.Contains(out, "devopsy: error: ") {
 		t.Errorf("--inherit failed (%d) on a write its script said nothing of, and no line of devopsy's is an error:\n%s", code, out)
+	}
+}
+
+// Bug (review round 3, mythos3i): a sync, and a release that syncs, whose wait for the child's
+// release lock gave up with nothing changed exits 1, where main exits remote.LockGaveUpExit,
+// the code the docs give for "run it again" (docs/local.md). The write of what the child
+// inherits is now every sync's first wait for that lock, and it turns every exit of its
+// script, the wait's give-up included, into its own failure (saidAbove, 1); on main the first
+// wait was the holder's or the upload's, whose exit passes through. --inherit, whose only wait
+// it is, exits 1 on main too.
+func TestSyncWhoseLockWaitGaveUpExitsAsEveryWaitDoes(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release"); code != 0 {
+		t.Fatalf("dev's first release (%d):\n%s", code, out)
+	}
+	// The child's release lock never comes: flock on fd 9 fails at once, with a wait and without.
+	s.fake("flock", "#!/bin/sh\necho \"flock $*\" >> \"$DOCKER_LOG\"\ncase \"$*\" in '-n 9'|'-w 600 9') exit 1 ;; esac\nexit 0\n")
+	for _, args := range [][]string{{"--sync", "--yes"}, {"--release-sync", "--yes"}} {
+		out, code := s.run(nil, append([]string{"@dev"}, args...)...)
+		if !strings.Contains(out, "did not end in 10 minutes") {
+			t.Fatalf("%s: the wait for dev's lock did not give up (%d):\n%s", args[0], code, out)
+		}
+		if code != remote.LockGaveUpExit {
+			t.Errorf("%s, its wait for dev's lock given up and nothing changed: exit %d, want %d as main and the docs have it:\n%s", args[0], code, remote.LockGaveUpExit, out)
+		}
 	}
 }
