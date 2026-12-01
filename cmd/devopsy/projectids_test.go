@@ -25,26 +25,26 @@ func testDoorUsers(t *testing.T, users map[string]remote.DoorUser) doorUsers {
 }
 
 // A project user's id, as --project-users add takes it (doorUsers.idOf): one with none gets one,
-// random, of its form, and the live users' list lists it right after; asked again (an add again)
-// it keeps it; renewed, for a Unix user add makes now, it replaces any id there, a leftover of a
+// random, of its form, made as add then says, and the live users' list lists it right after;
+// asked again (an add again) it keeps it, none made; renewed, for a Unix user add makes now, it replaces any id there, a leftover of a
 // user of that name before; an id there that does not read is an error and stays as it is, never
 // replaced. A link finding an id there takes it, as a request that lost the race to make one.
 func TestProjectIDIsTheUnixUsers(t *testing.T) {
 	t.Parallel()
 	u := testDoorUsers(t, map[string]remote.DoorUser{"devopsy-shop": {Project: "shop"}})
 	file := door.ProjectIDFileOf(u.dir, "shop")
-	first, err := u.idOf("shop", false)
-	if err != nil || !door.ValidProjectID(first) || readString(file) != first+"\n" {
-		t.Fatalf("a first id %q (%v), its file %q", first, err, readString(file))
+	first, made, err := u.idOf("shop", false)
+	if err != nil || !made || !door.ValidProjectID(first) || readString(file) != first+"\n" {
+		t.Fatalf("a first id %q (made %v, %v), its file %q", first, made, err, readString(file))
 	}
 	if got := readString(door.LiveUsersOf(u.dir)); got != "devopsy-shop shop "+first+"\n" {
 		t.Errorf("the live users after a first id: %q", got)
 	}
-	if again, err := u.idOf("shop", false); err != nil || again != first {
-		t.Errorf("asked again: %q (%v), want %q kept", again, err, first)
+	if again, made, err := u.idOf("shop", false); err != nil || made || again != first {
+		t.Errorf("asked again: %q (made %v, %v), want %q kept", again, made, err, first)
 	}
-	renewed, err := u.idOf("shop", true)
-	if err != nil || !door.ValidProjectID(renewed) || renewed == first || readString(file) != renewed+"\n" {
+	renewed, made, err := u.idOf("shop", true)
+	if err != nil || !made || !door.ValidProjectID(renewed) || renewed == first || readString(file) != renewed+"\n" {
 		t.Errorf("renewed over %q: %q (%v), its file %q", first, renewed, err, readString(file))
 	}
 	if got := readString(door.LiveUsersOf(u.dir)); got != "devopsy-shop shop "+renewed+"\n" {
@@ -55,7 +55,7 @@ func TestProjectIDIsTheUnixUsers(t *testing.T) {
 	}
 	for _, bad := range []string{"", "0123456789ABCDEF\n", "0123456789abcde\n", "0123456789abcdef0\n"} {
 		write(t, file, bad, 0o600)
-		if got, err := u.idOf("shop", false); err == nil || !strings.Contains(err.Error(), file) || readString(file) != bad {
+		if got, _, err := u.idOf("shop", false); err == nil || !strings.Contains(err.Error(), file) || readString(file) != bad {
 			t.Errorf("an id of %q: %q (%v), its file now %q", bad, got, err, readString(file))
 		}
 	}
@@ -151,5 +151,26 @@ func TestDoorStartRewritesLiveUsers(t *testing.T) {
 	write(t, list, "", 0o600)
 	if got, err := u.atStart("blog"); err != nil || got != "" || fileExists(door.ProjectIDFileOf(u.dir, "blog")) || readString(list) != "devopsy-shop shop "+id+"\n" {
 		t.Errorf("an entry with no id: %q (%v), the list %q", got, err, readString(list))
+	}
+}
+
+// --server-info's project users with no id (idlessUsers): one with an entry and no id, which an
+// add before devopsy gave ids left and an add again gives one, never one under door: users: with
+// no entry, which gets its id at its first request, one with an id, or one whose id does not
+// read, which the door's settings unread say.
+func TestIdlessUsers(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	d := &remote.Door{Users: map[string]remote.DoorUser{
+		"devopsy-shop": {Project: "shop"}, "devopsy-blog": {Project: "blog"},
+		"devopsy-wiki": {Project: "wiki"}, "devopsy-news": {Project: "news"},
+	}}
+	for _, p := range []string{"shop", "blog", "news"} {
+		write(t, door.EntryFileOf(dir, p), "project: "+p+"\n", 0o600)
+	}
+	write(t, door.ProjectIDFileOf(dir, "blog"), "00000000000000bb\n", 0o600)
+	write(t, door.ProjectIDFileOf(dir, "news"), "not an id\n", 0o600)
+	if got := idlessUsers(d, dir); len(got) != 1 || got[0].User != "devopsy-shop" || got[0].Project != "shop" {
+		t.Errorf("with no id: %+v", got)
 	}
 }

@@ -356,6 +356,11 @@ func TestServerInfoReport(t *testing.T) {
 		{"door pieces unread", func(i *remote.ServerInfo) {
 			i.Door = &remote.DoorFacts{Space: "/space", Users: 1, StaleUnread: "devopsy.internal/util:5 is not here"}
 		}, "", "the door's pieces on the host were not checked: devopsy.internal/util:5 is not here|"},
+		// A project user with an entry and no id (added before devopsy gave ids): what goes
+		// without it, and the add that gives it one.
+		{"door user with no id", func(i *remote.ServerInfo) {
+			i.Door = &remote.DoorFacts{Space: "/space", Users: 1, NoID: []remote.KeylessUser{{User: "devopsy-shop", Project: "shop"}}}
+		}, "", "project user devopsy-shop for shop has no id: vets get none for shop, and its releases no DEVOPSY_PROJECT_ID|give it one by its add again:\n$ devopsy @vm1: --project-users add shop"},
 		{"door listeners", func(i *remote.ServerInfo) {
 			i.Door = &remote.DoorFacts{Space: "/space", Listeners: []string{"0.0.0.0:5432 (postgres)"}}
 		}, "", "every container reaches what the host listens on beyond loopback\n0.0.0.0:5432 (postgres)|make each listen on 127.0.0.1"},
