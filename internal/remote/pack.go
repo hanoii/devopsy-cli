@@ -29,7 +29,7 @@ func excluded(rel string) bool {
 	case rel == ".devopsy/.env",
 		rel == ".devopsy/"+LocalConfigFile,
 		rel == ".devopsy/project.env", rel == ".devopsy/instance.env",
-		rel == ".devopsy/"+InheritFile, rel == ".devopsy/"+ParentEnvFile,
+		rel == ".devopsy/"+InheritFile,
 		rel == ".devopsy/compose.override.yaml",
 		rel == ".devopsy/compose.override.yml",
 		rel == ".devopsy/mnt" || strings.HasPrefix(rel, ".devopsy/mnt/"),

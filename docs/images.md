@@ -160,7 +160,7 @@ The refusal names the versions or tags, and the ways past it:
 - raise the label, unless it is a rollback, whose code is the older
   release's;
 - add `--accept-image <service>` (comma separated, or repeated) to the
-  command you ran (`--release-sync`, `--reset`, keeping its `--from`).
+  command you ran (`--release-sync`, `--reset`).
   It runs the image anyway, and the history of that data starts over
   from it.
 

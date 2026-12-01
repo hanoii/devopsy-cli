@@ -245,14 +245,18 @@ func TestSnapshotRestoreSpaceWarns(t *testing.T) {
 // release, its tars checked, the data written back between the images
 // and the switch (the services stopped, then started by its run step),
 // its record naming the snapshot; the release it leaves stays live, a
-// rollback target. --with-env brings shared/.env back; without it a
-// difference is said.
+// rollback target. --with-env brings shared/.env and shared/inherit.env
+// back; without it a difference is said, of inherit.env in the keys the
+// release takes alone (prod, no child, takes none). The inherit.env it
+// brings back, which may come from another server's snapshot, sets only
+// what the release takes from a parent: here, as prod has none, nothing.
 func TestSnapshotRestore(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
 	s.releaseProd(nil)
 	base := filepath.Join(s.root, "shop", "prod")
 	write(t, filepath.Join(base, "shared", ".env"), "DB_PASSWORD=old\n", 0o600)
+	write(t, filepath.Join(base, "shared", remote.InheritFile), "INHERITED_PW='old'\n", 0o600)
 	out, code := s.run(nil, "@prod", "--snapshot")
 	m := snapshotID.FindStringSubmatch(out)
 	if code != 0 || m == nil {
@@ -262,6 +266,7 @@ func TestSnapshotRestore(t *testing.T) {
 	write(t, filepath.Join(s.mnt("prod"), "storage", "file.txt"), "changed\n", 0o644)
 	write(t, filepath.Join(s.mnt("prod"), "storage", "new.txt"), "new\n", 0o644)
 	write(t, filepath.Join(base, "shared", ".env"), "DB_PASSWORD=new\n", 0o600)
+	write(t, filepath.Join(base, "shared", remote.InheritFile), "INHERITED_PW='new'\n", 0o600)
 	s.logs()
 
 	out, code = s.run(nil, "@prod", "--snapshots", "restore", id, "--yes")
@@ -300,7 +305,7 @@ func TestSnapshotRestore(t *testing.T) {
 		}
 		rest = rest[i+len(want):]
 	}
-	if readString(filepath.Join(base, "shared", ".env")) != "DB_PASSWORD=new\n" || !strings.Contains(out, "differs from the environment's in DB_PASSWORD") {
+	if readString(filepath.Join(base, "shared", ".env")) != "DB_PASSWORD=new\n" || !strings.Contains(out, "devopsy: warning: the snapshot's shared/.env differs from the environment's in DB_PASSWORD: kept as it is\n") {
 		t.Errorf("shared/.env without --with-env: %q\n%s", readString(filepath.Join(base, "shared", ".env")), out)
 	}
 	// The way to bring it back, a command that works as copied: devopsy
@@ -311,8 +316,11 @@ func TestSnapshotRestore(t *testing.T) {
 	if fileExists(filepath.Join(base, remote.SyncIncompleteFile)) || strings.Contains(readString(filepath.Join(base, ".devopsy-sync.services")), "stop ") {
 		t.Errorf("a mark or stop lines left:\n%s", readString(filepath.Join(base, ".devopsy-sync.services")))
 	}
-	if out, code := s.run(nil, "@prod", "--snapshots", "restore", id, "--with-env", "--yes"); code != 0 || readString(filepath.Join(base, "shared", ".env")) != "DB_PASSWORD=old\n" {
+	if out, code := s.run(nil, "@prod", "--snapshots", "restore", id, "--with-env", "--yes"); code != 0 || readString(filepath.Join(base, "shared", ".env")) != "DB_PASSWORD=old\n" || readString(filepath.Join(base, "shared", remote.InheritFile)) != "INHERITED_PW='old'\n" {
 		t.Errorf("--with-env (%d): %q\n%s", code, readString(filepath.Join(base, "shared", ".env")), out)
+	}
+	if out, code := s.run(nil, "@prod", "--env"); code != 0 || !strings.Contains(out, "DB_PASSWORD=") || strings.Contains(out, "INHERITED_PW") {
+		t.Errorf("--env after --with-env (%d):\n%s", code, out)
 	}
 	// Its links to shared/ relative again once the snapshot's values are
 	// in place, as every release's are.
@@ -325,6 +333,30 @@ func TestSnapshotRestore(t *testing.T) {
 	}
 	if out, code := s.run(nil, "@prod", "--snapshots", "restore", "1999", "--yes"); code == 0 || !strings.Contains(out, "has no snapshot 1999: nothing restored") {
 		t.Errorf("a snapshot that is none (%d):\n%s", code, out)
+	}
+}
+
+// A child's restore without --with-env says the snapshot's inherit.env differs in a key its
+// release takes, before the question: data made under the snapshot's inherited password may
+// not work with the one it inherits now. A key it does not take is never named.
+func TestSnapshotRestoreSaysInheritedDiffers(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	write(t, filepath.Join(s.dot, "config.yaml"), "project: shop\ndefaults:\n  mode: image\n  release: deploy\nenvironments:\n  prod: {inherit: [PW]}\n  dev: {parent: prod}\n", 0o644)
+	s.releaseProd(nil)
+	write(t, filepath.Join(s.root, "shop", "prod", "shared", ".env"), "PW=old\n", 0o600)
+	if out, code := s.run(nil, "@dev", "--release"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	out, code := s.run(nil, "@dev", "--snapshot")
+	m := snapshotID.FindStringSubmatch(out)
+	if code != 0 || m == nil {
+		t.Fatalf("take (%d):\n%s", code, out)
+	}
+	write(t, filepath.Join(s.root, "shop", "dev", "shared", remote.InheritFile), "PW='new'\nEXTRA='x'\n", 0o600)
+	out, _ = s.run(nil, "@dev", "--snapshots", "restore", m[1])
+	if !strings.Contains(out, "devopsy: warning: the snapshot's shared/inherit.env differs from the environment's in PW: kept as it is\n") || strings.Contains(out, "EXTRA") {
+		t.Errorf("a restore whose inherited password differs:\n%s", out)
 	}
 }
 
@@ -4666,5 +4698,38 @@ func TestPruneGoneSaysWhyAReleaseDoesNotRead(t *testing.T) {
 	}
 	if !strings.Contains(said.String(), "not a directory") {
 		t.Errorf("the warning says no reason:\n%s", said.String())
+	}
+}
+
+// A full restore says the snapshot's inherit.env differs in a key the code it brings back takes
+// from its parent, though the current release takes none: the restored release reads the
+// environment's value over data made under the snapshot's.
+func TestFullRestoreSaysInheritedDiffersByTheCodeItBringsBack(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	config := filepath.Join(s.dot, "config.yaml")
+	takes := "project: shop\ndefaults:\n  mode: image\n  release: deploy\nenvironments:\n  prod: {inherit: [PW]}\n  dev: {parent: prod}\n"
+	write(t, config, takes, 0o644)
+	s.releaseProd(nil)
+	write(t, filepath.Join(s.root, "shop", "prod", "shared", ".env"), "PW=old\n", 0o600)
+	inherited := filepath.Join(s.root, "shop", "dev", "shared", remote.InheritFile)
+	if out, code := s.run(nil, "@dev", "--release"); code != 0 || readString(inherited) != "PW='old'\n" {
+		t.Fatalf("dev (%d): %q\n%s", code, readString(inherited), out)
+	}
+	out, code := s.run(nil, "@dev", "--snapshot")
+	m := snapshotID.FindStringSubmatch(out)
+	if code != 0 || m == nil {
+		t.Fatalf("take (%d):\n%s", code, out)
+	}
+	// dev's next release takes nothing from its parent; the snapshot's still takes PW.
+	write(t, config, strings.Replace(takes, "{inherit: [PW]}", "{}", 1), 0o644)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev's second release (%d):\n%s", code, out)
+	}
+	write(t, inherited, "PW='new'\n", 0o600)
+	// A full restore, refused at its question: the difference is said before it.
+	out, _ = s.run(nil, "@dev", "--snapshots", "restore", m[1])
+	if !strings.Contains(out, "the snapshot's shared/inherit.env differs from the environment's in PW") {
+		t.Errorf("a full restore whose code takes PW again, its value another now, says nothing of it:\n%s", out)
 	}
 }

@@ -319,11 +319,9 @@ for f in "$base"/shared/* "$base"/shared/.[!.]*; do
   ln -s "` + toBase + `shared/${f##*/}" "$code/.devopsy/${f##*/}"
 done
 `
-	// inherit.env (a child's, from its parent's inherit:) and parent.env
-	// (its copy of its parent's server's levels) likewise: --inherit, a
-	// reload and a release write them into a running release.
+	// inherit.env (a child's, from its parent's inherit:) likewise: --inherit
+	// and a sync write it into a running release.
 	s += `ln -sfn "` + toBase + `shared/` + InheritFile + `" "$code/.devopsy/` + InheritFile + `"
-ln -sfn "` + toBase + `shared/` + ParentEnvFile + `" "$code/.devopsy/` + ParentEnvFile + `"
 `
 	// The project's and the instance's .env, shared by their environments:
 	// linked even when missing, so one created later applies too. Each
@@ -358,7 +356,7 @@ func (a *activation) checks() string {
 		// the checks before the switch (prepare, --missing-vars, the
 		// images) see what the release will run with, as a first
 		// release's do in inherit.env. Read only where they exist.
-		s += a.sync.sameServerCopy() + a.sync.FromOther.keptInherited(a.t, `"$base"/`+Quote(SyncInheritPending(a.sync.ID)), "not_live 1 "+NotLiveSaid) + "export " + InheritPendingEnv + "=\"$base\"/" + Quote(SyncInheritPending(a.sync.ID)) + "\n"
+		s += a.sync.sameServerExport() + "export " + InheritPendingEnv + "=\"$base\"/" + Quote(SyncInheritPending(a.sync.ID)) + "\n"
 	}
 	if !a.rollback {
 		s += fmt.Sprintf(PrepareScript, devopsyCall(a.project, []string{"--prepare-release"}, false))
@@ -760,7 +758,7 @@ func (a *activation) runStretch() string {
 ` + syncBlock(a.project, "the release does not go live", true) + `cd "$base"
 [ "$status" = 0 ] || failed="the sync"
 else
-  [ -z "${` + InheritPendingEnv + `:-}" ] || rm -f "$` + InheritPendingEnv + `" "${` + InheritPendingEnv + `%.env}.` + ParentEnvFile + `"
+  [ -z "${` + InheritPendingEnv + `:-}" ] || rm -f "$` + InheritPendingEnv + `"
 fi
 `
 	}

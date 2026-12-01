@@ -45,8 +45,16 @@ type Call struct {
 	AlsoNeeds []string
 	// Gate sends Stdin only once the script prints LockedMarker (lockedGate), holding the
 	// release lock: what is sent while it waits would otherwise reach a script whose operator
-	// left meanwhile.
+	// left meanwhile. It carries the heartbeat's line (Heartbeat).
 	Gate bool
+	// Heartbeat sends the heartbeat's line in front of the script (HeartbeatLine), so the
+	// server's devopsy counts its quiet times in the session's beat (a test's shortened one):
+	// a gated session's --stdin-guard, a holder's, a push's, an activation's or an export's
+	// watcher. Gate implies it.
+	Heartbeat bool
+	// GateOpened is set once a gated script holds its lock (LockedMarker): what it does from
+	// then on may change something, and an interrupt before it changed nothing.
+	GateOpened *atomic.Bool
 	// Live is set once the session is past its point of no return: devopsy answered its
 	// BeatMarker (an activation's or a --no-code restore's disarm, past which the script goes
 	// on on its own, before its switch), or, logged, it printed SwitchMarker (its release went
@@ -123,6 +131,9 @@ func (c Call) Run(ctx context.Context) (int, error) {
 	// The script's needs, read from the script alone: the lines added below are values, the
 	// operator's command among them, never a script's own words.
 	needs := needsLine(script, c.AlsoNeeds...)
+	if c.Gate || c.Heartbeat {
+		script = HeartbeatLine() + script
+	}
 	script = sessionExports(t, os.Getenv("NO_COLOR") != "") + script
 	if Color {
 		script = ColorEnv + "=1; export " + ColorEnv + "\n" + script
@@ -207,7 +218,14 @@ func (c Call) Run(ctx context.Context) (int, error) {
 	if c.Gate {
 		open := make(chan struct{})
 		var once sync.Once
-		lm := &LineMarker{Prefix: LockedMarker, Found: func(string) { once.Do(func() { close(open) }) }}
+		lm := &LineMarker{Prefix: LockedMarker, Found: func(string) {
+			once.Do(func() {
+				if c.GateOpened != nil {
+					c.GateOpened.Store(true)
+				}
+				close(open)
+			})
+		}}
 		// Outermost, so flushed first.
 		mw := lm.Writer(cmd.Stderr)
 		flush = append([]*MarkerWriter{mw}, flush...)

@@ -51,16 +51,12 @@ func (p *loadedProject) newSecrets() *Secrets { return NewSecrets(p.env, p.secre
 //     come from them, when the sync wrote any);
 //   - the instance's and the project's .env, shared by their environments: links
 //     releases get;
-//   - a child's copy of its parent's server's instance and project .env
-//     (remote.ParentEnvFile), below what its own server says, during a re-sync its
-//     pending copy;
 //   - per-target settings, written into each release by `devopsy @target --release` from
 //     config.yaml, below .env so a server can override them; during a reload's checks,
 //     its imports read again (TargetPendingEnv, PrepareRelease's reload).
 //
-// The two another server writes (elsewhere: inherit.env and parent.env, their pending forms
-// too) set no variable a tool reads from its own environment (remote.ToolVar), whoever wrote
-// the file: a parent's DOCKER_CONFIG would run a plugin from its data as this server's user.
+// The one another server writes (elsewhere: inherit.env, its pending form too) sets only the
+// keys the release's own config takes from its parent (takenFrom), whoever wrote the file.
 var envFiles = []struct {
 	name      string
 	path      func(projectDir string) string
@@ -71,12 +67,6 @@ var envFiles = []struct {
 	{remote.InheritFile, inProject(remote.InheritFile), lookupOf(remote.InheritPendingEnv), true},
 	{"instance.env", inProject("instance.env"), nil, false},
 	{"project.env", inProject("project.env"), nil, false},
-	{remote.ParentEnvFile, inProject(remote.ParentEnvFile), func(env *Env) string {
-		if p, _ := env.Lookup(remote.InheritPendingEnv); p != "" {
-			return remote.ParentPendingOf(p)
-		}
-		return ""
-	}, true},
 	{remote.TargetEnvFile, func(dir string) string { return remote.ReleaseFile(dir, remote.TargetEnvFile) }, lookupOf(remote.TargetPendingEnv), false},
 }
 
@@ -139,7 +129,13 @@ func loadProject(cwd string, environ []string) (*loadedProject, error) {
 				}
 			}
 		}
-		if err := loadDotenv(env, file, f.elsewhere); err != nil {
+		var taken []string
+		if f.elsewhere {
+			if taken, err = takenFrom(projectDir, file); err != nil {
+				return nil, err
+			}
+		}
+		if err := loadDotenv(env, file, taken); err != nil {
 			return nil, err
 		}
 		fileNames[file] = f.name

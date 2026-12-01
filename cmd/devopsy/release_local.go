@@ -193,24 +193,37 @@ func runDestroyData(cwd string, args []string) int {
 	return destroyData(filepath.Dir(projectDir), step)
 }
 
-// runReleaseInherit is the hidden ReleaseInheritFlag, run by
-// ParentCheckScript in a parent's current release: the keys its own
-// config's inherit: names for the environment it was made for, one per
-// line.
+// runReleaseInherit is the hidden ReleaseInheritFlag [takes], run in a
+// server's current release: the keys its own config's inherit: names for
+// the environment it was made for (what it passes on, ParentCheckScript's),
+// or with takes the keys it takes from its parent (remote.ReleaseInherits,
+// InheritWriteScript's), one per line.
 func runReleaseInherit(cwd string, args []string) int {
+	takes := len(args) > 0 && args[0] == remote.InheritTakesWord
+	if takes {
+		args = args[1:]
+	}
 	if len(args) > 0 {
-		return usage(nil, cli.UsageError{Flag: cli.ReleaseInheritFlag, Word: args[0], Usage: cli.ReleaseInheritFlag})
+		return usage(nil, cli.UsageError{Flag: cli.ReleaseInheritFlag, Word: args[0], Usage: cli.ReleaseInheritFlag + " [" + remote.InheritTakesWord + "]"})
 	}
 	projectDir, err := cli.FindProjectDir(cwd)
 	if err != nil {
 		return failErr(err)
 	}
-	t, err := remote.ReleaseEnvironment(projectDir)
+	var keys []string
+	if takes {
+		keys, err = remote.ReleaseInherits(projectDir)
+	} else {
+		var t *remote.Target
+		if t, err = remote.ReleaseEnvironment(projectDir); err == nil {
+			keys = t.Inherit
+		}
+	}
 	if err != nil {
 		report.Fail(fmt.Errorf("the release's inherit: %w", err))
 		return 1
 	}
-	for _, k := range t.Inherit {
+	for _, k := range keys {
 		fmt.Println(k)
 	}
 	return 0

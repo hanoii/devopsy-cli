@@ -2544,6 +2544,16 @@ func TestDoorFirewallWarnsForTheAdmin(t *testing.T) {
 		if b.String() != c.want || goesOn != (name != "unloaded") {
 			t.Errorf("%s (goes on %v): %q, want %q", name, goesOn, b.String(), c.want)
 		}
+		// --server-ready's refuse word (a first release's write of what it inherits) refuses
+		// the same and says no warning, the upload's word.
+		b.Reset()
+		want := ""
+		if name == "unloaded" {
+			want = c.want
+		}
+		if goesOn := refuseDoorFirewall(l, c.answer, c.err); b.String() != want || goesOn != (name != "unloaded") {
+			t.Errorf("%s, refusals alone (goes on %v): %q, want %q", name, goesOn, b.String(), want)
+		}
 	}
 }
 
@@ -3407,5 +3417,26 @@ func TestDoorFirewallRefusedInTheDoorsLinesIsADebugLine(t *testing.T) {
 	}
 	if b.String() != "" {
 		t.Errorf("with no -v, a refused ask says:\n%s", b.String())
+	}
+}
+
+// A child's first release that syncs says the firewall's W0001 once, the upload's word
+// (warnReleaseFirewall): its write of what it inherits, which runs before the upload, runs
+// --server-ready's refusals alone (remote.ServerReadyRefuseWord).
+func TestFirstReleaseThatSyncsSaysTheFirewallOnce(t *testing.T) {
+	t.Parallel()
+	s, host := setupServer(t)
+	if err := os.MkdirAll(s.root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	firewallLoaded(t, host, false)
+	// Loaded, then wiped (TestServerReadyWarnsOfAWipedFirewall): every release says W0001.
+	if err := os.Remove(filepath.Join(host, "fw.iptables.jumps")); err != nil {
+		t.Fatal(err)
+	}
+	s.releaseProd(nil)
+	out, code := s.run(nil, "@dev", "--release")
+	if n := strings.Count(out, "W0001"); code != 0 || n != 1 {
+		t.Errorf("a child's first release that syncs (%d) said W0001 %d times, want once:\n%s", code, n, out)
 	}
 }

@@ -134,9 +134,9 @@ child's instance, on the server its own variables name
 `DEVOPSY_SERVER_<PARENT>`, `DEVOPSY_SERVER`), not the child's server.
 A guess could copy the wrong data, so a sync without one fails and says
 which variable to set. `@vm2:develop` with `DEVOPSY_SERVER_PROD=vm1` syncs
-from `vm1:prod`. Without the variable, an address does it for one
-command: `devopsy @vm2:develop --release --from @vm1:prod`, and likewise
-`--release-sync --from` and `--sync --from`.
+from `vm1:prod`. Set on the command line, the variable names it for one
+command: `DEVOPSY_SERVER_PROD=vm1 devopsy @vm2:develop --sync`. A sync
+copies from the parent alone.
 
 Parents can chain (`pr-*` from `staging` from `prod`), but cannot form a
 cycle. Two environments that were each other's parent could never be
@@ -150,12 +150,11 @@ An environment's variables on a server come from these files, the nearest
 first:
 
 1. the environment's `shared/.env`;
-2. a child's `shared/inherit.env`, what its parent's `inherit:` gave it;
+2. a child's `shared/inherit.env`, what its parent's `inherit:` gave it,
+   the keys its own release's config names there alone;
 3. the instance's `.env` (`<project>/<instance>/.env`);
 4. the project's `.env` (`<project>/.env`);
-5. a child's `shared/parent.env`, its copy of its parent's server's
-   instance and project `.env`, when the parent is on another server;
-6. the release's `devopsy-target.env`, written from the config, with
+5. the release's `devopsy-target.env`, written from the config, with
    `COMPOSE_PROJECT_NAME`, `DEVOPSY_PROJECT`, `DEVOPSY_INSTANCE`,
    `DEVOPSY_ENVIRONMENT`, `DEVOPSY_TARGET` and `DEVOPSY_RELEASE_COMMIT`
    (and a child's `DEVOPSY_PARENT` and `DEVOPSY_PARENT_TARGET`).

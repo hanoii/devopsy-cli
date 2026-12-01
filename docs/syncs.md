@@ -12,7 +12,6 @@ checkout.
 ```sh
 devopsy @develop --sync                         # asks for the environment's name
 devopsy @develop --sync --yes                   # CI
-devopsy @develop --sync --from @b/prod          # another environment of the project
 devopsy @develop --sync --yes --accept-image database  # below prod's version, on purpose
 ```
 
@@ -22,21 +21,11 @@ devopsy @develop --sync --yes --accept-image database  # below prod's version, o
 already released. `--yes` skips the prompt, and a first release's sync
 never asks.
 
-`--from` copies from another environment of the project instead of the
-parent. It takes an address as you would type it after `devopsy`, with
-or without its `@`. The inherited variables then come from that
-environment's `inherit:`. A sync, `--release-sync` and a first release
-from an environment other than the parent refuse, before anything stops
-or is uploaded, when the source would not pass on a variable the child
-inherits now and does not set in its own `shared/.env`: one its
-`inherit:` leaves out (name it there and release the source), or names
-with no value there (a sibling released with `--release-no-sync`: set
-it there), or sync from the parent instead. `--from` naming the parent
-itself, its server and path, is the parent's sync; so is the parent's
-environment at the child's instance when the parent has no server set
-(a child synced by its parent's address). The parent named by another
-address of its machine, where the child is elsewhere, counts as another
-environment: a refusal then offers the parent's sync, which works.
+A sync copies from the child's parent alone. A parent whose server no
+variable names is named for one command on the command line
+(`DEVOPSY_SERVER_PROD=vm1 devopsy @vm2:develop --sync`, [Parents](config.md#parents)).
+Data from any other environment moves by hand ([Another environment's
+data](#another-environments-data)).
 
 A sync copies everything the labels say. Data that must never be copied
 is left out by label (`devopsy.data.exclude`, [Data
@@ -374,22 +363,52 @@ A reset whose parent has no data to copy is refused. Only children can
 be reset: an environment without a parent starts over with `--destroy`
 and a release. `--reset` asks for the environment's name, like `--sync`.
 
+## Another environment's data
+
+A sync never copies from an environment other than the parent: the
+values that fit the copied data are the parent's, and its children
+inherit them. To give a child another environment's data, move it by
+hand:
+
+- a snapshot of that environment, exported and imported on the child's
+  server, then restored with `--no-code` (`--with-env` only if you want
+  its variables too) ([Export and import](snapshots.md#export-and-import));
+- or one service at a time, with `--export` and `--import`
+  ([`--export` and `--import`](data.md#--export-and---import)).
+
+This is data alone, and it may not work under the child's variables: a
+database's raw files carry their own users and passwords, which a dump
+does not. No `finish child` step runs, so nothing is sanitized. The next
+sync from the parent replaces it.
+
 ## Inherited variables
 
 `inherit: [KEY, ...]` on an environment (or under `defaults:`) names
-the variables any sync from it gives, a child's from its parent or a
-`--from`'s, independently of what the labels say about the data. What
-counts is the source's current release, and the values it has. An
+the variables its children get from it on a sync, independently of what
+the labels say about the data. What counts is the parent's current
+release, and the values it has. An
 `inherit:` in a checkout changes nothing until the parent is released
 with it, so no
 one syncing a child takes more of the parent's variables than the
 parent's release gives.
 
+The child decides too: it takes only the keys its own release's config
+names in its parent's `inherit:`, whatever the parent's server names. A
+key added to `inherit:` reaches a child once both are released with it,
+then synced or refreshed with `--inherit`. devopsy names, never
+writes, a key the parent passes on and the child's release does not
+take, and names a key the child's release takes and the parent's does
+not pass on. A key in the child's `shared/inherit.env` that its release
+does not take is not loaded.
+
 The values are read from the parent's files on its server, nearest
 first: its `shared/.env`, its `inherit.env` (what it inherited, which is
-how a chain passes values down), its instance `.env`, its project `.env`
-and its `parent.env`. They are written to the child's
-`shared/inherit.env`, replacing the whole file each time.
+how a chain passes values down), its instance `.env` and its project
+`.env`. They are written to the child's `shared/inherit.env`, replacing
+the whole file each time. A value no process environment holds (over
+128 KiB, or with a NUL byte) is refused by its name before anything is
+written. This is the one way a value of the parent's
+reaches a child on another server.
 
 The child reads that file below its `shared/.env` and above its
 server's instance and project files ([Variables on a
@@ -421,29 +440,10 @@ inherited, since they belong to the target.
 
 ## A parent on another server
 
-Each server has its own instance and project `.env`, so a child on
-another server would not see the parent's. It gets a copy of them
-instead, `shared/parent.env`:
-
-- with all their keys, each from the nearest file: the instance's over
-  the project's, and both over the parent's `parent.env` down a chain;
-- read below the instance and project files of the child's server, so
-  what the child's server says wins;
-- copied as written: a `${...}` in them resolves on the child, against
-  its variables, as it would if those files were on its server, so
-  nothing of the parent's `shared/.env` leaves through a reference.
-
-Its first line names where it came from. Every sync writes it from its
-source before the copy, in a pending file as for `inherit.env`, so a
-failed sync leaves it as it was. A child's release that does not sync, a
-`--reload` and an `--inherit` copy it again too, from the child's parent
-(on the server you name for the parent then) or from the address a
-`--from` gave. If the parent cannot be read then, devopsy warns and the
-copy stays.
-
-devopsy names any secret (`secrets:`) that is new in the copy. A value
-that must stay on its server belongs in its environment's `shared/.env`,
-which only `inherit:` copies, key by key.
+Each server has its own instance and project `.env`, and a child on
+another server gets nothing of its parent's but what the parent's
+`inherit:` names. Name a variable there, key by key, or set it on the
+child's server.
 
 A variable known to change how a tool on the host runs never comes from
 another server: Docker's, compose's, buildx's and devopsy's own (any
@@ -454,16 +454,11 @@ and the like), the shells' (`PATH`, `HOME`, `ENV`, `IFS`, `BASH_*`,
 `SSL_CERT_FILE`), ssh's and git's, OpenTelemetry's (`OTEL_*`), tar's,
 rsync's, a pager's, an interpreter's hooks (`PYTHONPATH`,
 `NODE_OPTIONS`, `PERL5OPT`, `RUBYOPT`), and where tools find their
-config (`XDG_CONFIG_HOME`, `AWS_CONFIG_FILE`). The copy leaves such a
-name out and says so, `inherit:` refuses one, and a child's server loads
-none from `shared/parent.env` or `shared/inherit.env`. Set it on the
-child's own server if it needs one. It is a list of names known, not a
-boundary: the project's own commands on the host read the variables
-they inherit, which is what inheriting is for.
-
-On the parent's own server, its instance and project files are already
-the child's, so the child gets only the parent's `parent.env`, down a
-chain.
+config (`XDG_CONFIG_HOME`, `AWS_CONFIG_FILE`). `inherit:` refuses such
+a name, and a child's server loads none from `shared/inherit.env`. Set
+it on the child's own server if it needs one. It is a list of names
+known, not a boundary: the project's own commands on the host read the
+variables they inherit, which is what inheriting is for.
 
 ## Previews
 
@@ -501,12 +496,8 @@ the previews off the base: its next sync from production copies into
 whatever a preview left there.
 
 Previews get production's data, personal data included, unless the
-base's `finish` step cleans it ([Order](#order)). They also
-get its instance and project `.env` through the base's `parent.env`
-([A parent on another server](#a-parent-on-another-server)), every key
-of them, on the preview server: set a key on that server and the
-previews use your value, but the copy still holds production's. So a
-secret only production may know goes in production's `shared/.env`,
-never in its instance or project `.env`. Nothing gets `shared/.env`
-but what a parent's `inherit:` names, and a preview only if the base's
-`inherit:` names it again.
+base's `finish` step cleans it ([Order](#order)). Of production's
+variables they get only what production's `inherit:` names and the
+base's `inherit:` names again ([A parent on another
+server](#a-parent-on-another-server)), so a secret only production may
+know stays out of both.

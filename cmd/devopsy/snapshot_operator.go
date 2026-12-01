@@ -301,13 +301,11 @@ func runSnapshots(t *remote.Target, projectName string, args []string) int {
 			report.Error("--snapshots import reads a snapshot from stdin: < snapshot.tar, or a pipe (aws s3 cp s3://... - |)")
 			return 1
 		}
-		code, err := remote.Call{Target: t, Script: remote.SnapshotImportScript(t, projectName), Stdin: os.Stdin, Gate: true}.Run(context.Background())
+		// The server keeps a snapshot only once it read the whole tar.
+		code, err := gatedSession(t, remote.SnapshotImportScript(t, projectName), os.Stdin, nil,
+			cutWords{failed: "could not import the snapshot into @" + targetRef(t), nothing: "nothing imported", left: "the snapshot is imported only if the server got all of it", remedies: []report.Remedy{remote.SeeHint(targetRef(t), "whether it did", "--snapshots")}})
 		if err != nil {
 			return failErr(err)
-		}
-		if code == sshLost {
-			// The server keeps a snapshot only once it read the whole tar.
-			report.Say(report.ErrorLevel, lostSays(t, "", "the snapshot is imported only if the server got all of it"), nil, remote.SeeHint(targetRef(t), "whether it did", "--snapshots"))
 		}
 		return code
 	}

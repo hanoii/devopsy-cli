@@ -518,6 +518,10 @@ func (e saidAbove) Error() string { return e.msg }
 func failErr(err error, more ...report.Remedy) int {
 	if errors.As(err, new(saidAbove)) {
 		report.SayErr(report.InfoLevel, err, more...)
+		// A code it carries stays (a wait that gave up: remote.LockGaveUpExit).
+		if e := (*cli.ExitError)(nil); errors.As(err, &e) {
+			return e.Code
+		}
 		return 1
 	}
 	report.Fail(err, more...)

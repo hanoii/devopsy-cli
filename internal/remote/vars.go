@@ -54,7 +54,7 @@ const eachEnv = `each_env() {
 // ReadVarsOutput): the file's content, if any, and the configs of the
 // releases that read it, for their secrets: (every environment's current
 // one under a project's or an instance's directory). An environment's
-// also gets its other files (inherit, instance, project, parent), for --vars get
+// also gets its other files (inherit, instance, project), for --vars get
 // before its first release, and the trace of every variable its current
 // release (or plain directory) gets, devopsy's own --env-trace: what
 // --vars get gives and the listing counts. A trace that fails is left
@@ -83,8 +83,6 @@ done
 		s += `if [ -z "$plain" ] && [ -f "$root"/` + Quote(l.Dir+"/.env") + ` ]; then emit ` + Quote(l.Name) + ` "$root"/` + Quote(l.Dir+"/.env") + `; fi
 `
 	}
-	s += `if [ -z "$plain" ] && [ -f "$base/shared/` + ParentEnvFile + `" ]; then emit parent "$base/shared/` + ParentEnvFile + `"; fi
-`
 	return s + varsTraceDir + `if [ -n "$tdir" ] && vt=$(cd "$tdir" && ` + devopsyCall(t.ComposeName(), []string{envTraceFlag}, false) + ` 2>/dev/null); then
   printf 'trace %s\n' "$(printf '%s' "$vt" | wc -c | tr -d ' ')"
   printf '%s' "$vt"
@@ -118,8 +116,7 @@ type VarsOutput struct {
 	// Configs are the contents of the configs found.
 	Configs []string
 	// Files are the environment's other variables files, by level
-	// (inherit, instance, project, nearest first as Levels, then parent,
-	// the copy of a parent's server's levels).
+	// (inherit, instance, project, nearest first as Levels).
 	Files map[string]string
 	// Trace is devopsy's --env-trace there, empty without one.
 	Trace string
@@ -252,10 +249,10 @@ func ParseVarsKeys(out string) map[string]string {
 }
 
 // sharedTemporaries are the files devopsy writes in shared/ on their way into place
-// (varsEdit's .env, the parent's InheritFile and ParentEnvFile): a cut session leaves
-// one, which a release's prelude removes and activation.links never links, shared/ being
-// the project's too, where any other .tmp is its own.
-var sharedTemporaries = []string{".env.tmp", InheritFile + ".tmp", ParentEnvFile + ".tmp"}
+// (varsEdit's .env, the parent's InheritFile): a cut session leaves one, which a release's
+// prelude removes and activation.links never links, shared/ being the project's too, where
+// any other .tmp is its own.
+var sharedTemporaries = []string{".env.tmp", InheritFile + ".tmp"}
 
 // VarsSetScript sets the KEY=value lines given on stdin, keys their
 // names.
@@ -435,230 +432,78 @@ func ParseVarsTraces(out string) map[string]string {
 // server's instance and project files.
 const InheritFile = "inherit.env"
 
-// InheritWriteScript writes the KEY=value lines on stdin (gated:
-// GatedInput, sent once the lock is held) as the target's
-// InheritFile, under its release lock, and prints the names among the
-// keys given that the child's own shared/.env also sets: those win over
-// what was just written. With pendingID, a re-sync's: into that sync's
-// SyncInheritPending instead, which it reads and moves into place on go.
-func InheritWriteScript(t *Target, keys []string, pendingID string) string {
-	return ParentVarsWriteScript(t, keys, pendingID, "", true, false)
-}
-
-// ParentVarsSeparator is the line between the sections of
-// ParentVarsWriteScript's stdin and of its output: no dotenv line starts
-// with "=". Accepted: a line inside a quoted value of the copy, which is
-// the parent's text as written, that is exactly this (or starts with
-// ParentReadSeparator) would cut its section.
-const ParentVarsSeparator = "=devopsy-parent-env="
-
-// ParentVarsWriteScript writes what a child gets from its parent's server
-// in one session, under its release lock (gated: GatedInput, sent once
-// the lock is held): with inherit, the lines on stdin before
-// ParentVarsSeparator as its InheritFile (ParentEnvFile's when copy, the
-// whole of stdin otherwise); with copy, the lines after it (all of them
-// without inherit) as its ParentEnvFile, removed when empty. With
-// inheritPending (a re-sync's id), the inherited variables into that
-// sync's SyncInheritPending instead; with copyPending (any sync's: a
-// first release's too), the copy into its ParentPendingOf, an empty one
-// kept (it removes the child's on go). Everything readable by the deploy user alone. It
-// prints, with inherit, the keys given that the child's own shared/.env
-// also sets (those win over what was just written), then, with copy,
-// ParentVarsSeparator and the keys the child's copy held before (for what
-// is new in it).
-func ParentVarsWriteScript(t *Target, keys []string, inheritPending, copyPending string, inherit, copy bool) string {
-	inheritFile := `"$base/shared/` + InheritFile + `"`
-	copyFile := `"$base/shared/` + ParentEnvFile + `"`
-	inheritTarget, copyTarget := inheritFile, copyFile
-	if inheritPending != "" {
-		inheritTarget = `"$base"/` + Quote(SyncInheritPending(inheritPending))
+// InheritWriteScript writes of the KEY=value lines on stdin (gated: GatedInput, sent once the
+// lock is held), one a key, those the child takes from its parent as its target's InheritFile,
+// under its release lock, readable by the deploy user alone: takes, a release's (its
+// checkout's config, Inherits), else, nil, what its current release takes (--release-inherit
+// takes, the server's own devopsy), refused without one or when that read fails. It prints a takes line for each key the
+// child takes, and a shadowed line for each written that the child's own shared/.env also
+// sets, which wins over it. With pendingID, a re-sync's: into that sync's SyncInheritPending
+// instead, which it reads and moves into place on go.
+func InheritWriteScript(t *Target, takes []string, pendingID string) string {
+	target := `"$base/shared/` + InheritFile + `"`
+	if pendingID != "" {
+		target = `"$base"/` + Quote(SyncInheritPending(pendingID))
 	}
-	if copyPending != "" {
-		copyTarget = `"$base"/` + Quote(ParentPendingOf(SyncInheritPending(copyPending)))
+	// A first release's write may make $base, after what every release needs of the server, as
+	// its upload does (serverReady); any other has it and never makes it.
+	first := takes != nil && pendingID == ""
+	ready, current, names := "", "", `iw_takes=`+Quote(strings.Join(takes, " "))+"\n"
+	if first {
+		ready = serverReady(t, ServerReadyRefuseWord)
 	}
-	s := "set -eu\n" + basePrelude(t) + `if ` + plainDir + `; then
+	if takes == nil {
+		// Checked before the lock, which then never makes $base, and again once it is held, as
+		// the holder does; read before anything is written, so a read that fails ends the script
+		// with the file as it was.
+		current = `[ -d "$base/current/.devopsy" ] || { ` + noCurrentSays(t) + `; exit 1; }
+`
+		names = current + releaseInherit("iw_takes", InheritTakesWord)
+	}
+	return "set -eu\n" + basePrelude(t) + ready + `if ` + plainDir + `; then
   devopsy --say error "$base is a plain directory: nothing of a parent's goes into it"
   exit 1
 fi
-` + gatedRead + releaseLock(false, true) + `mkdir -p "$base/shared"
+` + current + gatedRead + releaseLock(false, first) + names + `mkdir -p "$base/shared"
 # The parent's secrets: never readable by others, on their way either,
 # and in memory until they reach their file.
 umask 077
-pv_in=$(gated_read)
-pv_out() { [ -z "$pv_in" ] || printf '%s\n' "$pv_in"; }
-`
-	switch {
-	case inherit && copy:
-		s += `: > ` + inheritTarget + `.tmp
-: > ` + copyTarget + `.tmp
-pv_out | awk -v s=` + Quote(ParentVarsSeparator) + ` -v a=` + inheritTarget + `.tmp -v b=` + copyTarget + `.tmp '$0 == s { f = 1; next } { print > (f ? b : a) }'
-`
-	case inherit:
-		s += `pv_out > ` + inheritTarget + `.tmp
-`
-	default:
-		s += `pv_out > ` + copyTarget + `.tmp
-`
-	}
-	if inherit {
-		s += `chmod 600 ` + inheritTarget + `.tmp
-mv -f ` + inheritTarget + `.tmp ` + inheritTarget + `
-` + envSets + `for k in ` + quoteAll(keys) + `; do
-  ! env_sets "$k" "$base/shared/.env" || echo "$k"
+iw_in=$(gated_read)
+{ [ -z "$iw_in" ] || printf '%s\n' "$iw_in"; } | awk -v t=" $iw_takes " '{ k = substr($0, 1, index($0, "=") - 1) } k != "" && index(t, " " k " ") > 0' > ` + target + `.tmp
+chmod 600 ` + target + `.tmp
+mv -f ` + target + `.tmp ` + target + `
+` + envSets + `for k in $iw_takes; do
+  printf 'takes\t%s\n' "$k"
+  ! sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' ` + target + ` | grep -qx "$k" || ! env_sets "$k" "$base/shared/.env" || printf 'shadowed\t%s\n' "$k"
 done
 `
-	}
-	if copy {
-		s += `printf '%s\n' ` + Quote(ParentVarsSeparator) + `
-[ ! -f ` + copyFile + ` ] || sed -n 's/^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}\([A-Za-z_][A-Za-z0-9_]*\)[[:space:]]*[=:].*/\2/p' ` + copyFile + `
-if [ -s ` + copyTarget + `.tmp ] || [ ` + copyTarget + ` != ` + copyFile + ` ]; then
-  chmod 600 ` + copyTarget + `.tmp
-  mv -f ` + copyTarget + `.tmp ` + copyTarget + `
-else
-  rm -f ` + copyTarget + `.tmp ` + copyFile + `
-fi
-`
-	}
-	return s
 }
 
-// ParseParentVarsWritten reads ParentVarsWriteScript's output: the keys
-// the child's own shared/.env shadows, and those its copy held before.
-func ParseParentVarsWritten(out string) (shadowed, before []string) {
-	a, b, _ := strings.Cut(out, ParentVarsSeparator+"\n")
-	return strings.Fields(a), strings.Fields(b)
+// ParseInheritWritten reads InheritWriteScript's output: the keys the child takes, and those
+// written that its own shared/.env shadows. A name alone: the child's server answers.
+func ParseInheritWritten(out string) (takes, shadowed []string) {
+	for _, line := range strings.Split(out, "\n") {
+		key, k, _ := strings.Cut(strings.TrimRight(line, "\r"), "\t")
+		if !VarNameRe.MatchString(k) {
+			continue
+		}
+		switch key {
+		case "takes":
+			takes = append(takes, k)
+		case "shadowed":
+			shadowed = append(shadowed, k)
+		}
+	}
+	return takes, shadowed
 }
 
-// ParentReadSeparator starts the line before each section
-// ParentReadScript prints, followed by its name.
-const ParentReadSeparator = "=devopsy-vars= "
-
-// ParentReadScript prints what a child takes from its parent's server,
-// each section after a ParentReadSeparator line naming it: with trace,
-// "trace", the variables of the parent's current release as its own
-// devopsy loads them (--env-trace: what the keys its inherit: names are,
-// by level); then, as written, never interpolated, its instance's and
-// project's .env and its own parent.env (what it copied from its own
-// parent's server, down a chain), those it has: the child's copy
-// (ParentEnvFile), read on the child as the child would read those files
-// on its own server.
-func ParentReadScript(t *Target, trace bool) string {
+// ParentReadScript prints the variables of the parent's current release
+// as its own devopsy loads them (--env-trace: what the keys its inherit:
+// names are, by level), for what a child takes from its parent's server.
+func ParentReadScript(t *Target) string {
 	// Only a parent with a current release: one destroyed, or a name that
-	// reaches another server, fails the read, and the child's copy stays.
-	// A file it cannot read fails it too, never an empty section.
-	s := "set -eu\n" + basePrelude(t) + `show() {
-  printf '%s%s\n' ` + Quote(ParentReadSeparator) + ` "$1"
-  if [ -f "$2" ]; then
-    cat "$2" || exit 1
-    echo
-  fi
-}
-[ -d "$base/current/.devopsy" ] || { devopsy --say error "$base has no current release"; exit 1; }
+	// reaches another server, fails the read.
+	return "set -eu\n" + basePrelude(t) + `[ -d "$base/current/.devopsy" ] || { devopsy --say error "$base has no current release"; exit 1; }
+cd "$base/current" && ` + devopsyCall(t.ComposeName(), []string{envTraceFlag}, false) + `
 `
-	if trace {
-		s += `printf '%s%s\n' ` + Quote(ParentReadSeparator) + ` trace
-(cd "$base/current" && ` + devopsyCall(t.ComposeName(), []string{envTraceFlag}, false) + `)
-`
-	}
-	for i := len(t.Levels) - 1; i >= 0; i-- {
-		s += "show " + t.Levels[i].Name + ` "$root"/` + Quote(t.Levels[i].Dir+"/.env") + "\n"
-	}
-	return s + `show parent "$base/shared/` + ParentEnvFile + `"
-`
-}
-
-// ParentEnvFile is a child's copy of its parent's instance and project
-// variables, shared/parent.env, when its parent is on another server:
-// those levels are each server's own, so a child elsewhere would not see
-// them. Read below the child server's instance and project .env (what its
-// own server says wins), linked into each release like inherit.env, and
-// rewritten whole from the parent's server by every sync, release,
-// reload and --inherit of the child; its first line names where from
-// (ParentEnvHeader).
-const ParentEnvFile = "parent.env"
-
-// ParentEnvHeader is ParentEnvFile's first line: the address its
-// variables come from, which a release, a reload and --inherit copy from
-// again (a sync from its own source, and so names it anew). With from
-// (a sync --from), that very address; otherwise the child's parent,
-// resolved again each time, as the operator names its server then (a
-// laptop's alias is not CI's).
-func ParentEnvHeader(address string, from bool) string {
-	s := "# devopsy: copied from " + address + "'s instance and project .env"
-	if from {
-		s += " (--from)"
-	}
-	return s
-}
-
-var parentEnvRef = regexp.MustCompile(`^# devopsy: copied from (\S+)'s instance and project \.env( \(--from\))?`)
-
-// ParseParentEnvRef is the address ParentEnvHeader names and whether a
-// --from named it; "" without one.
-func ParseParentEnvRef(line string) (address string, from bool) {
-	if m := parentEnvRef.FindStringSubmatch(line); m != nil {
-		return m[1], m[2] != ""
-	}
-	return "", false
-}
-
-// ParentEnvPlain is what ParentEnvReadScript prints for a plain
-// directory, or an environment with no current release, which no
-// refresh writes into.
-const ParentEnvPlain = "plain"
-
-// ParentEnvReadScript prints the first line of t's ParentEnvFile, if it
-// has one, or ParentEnvPlain.
-func ParentEnvReadScript(t *Target) string {
-	return "set -eu\n" + basePrelude(t) + `if [ ! -d "$base/current/.devopsy" ]; then
-  echo ` + ParentEnvPlain + `
-elif [ -f "$base/shared/` + ParentEnvFile + `" ]; then
-  head -n 1 "$base/shared/` + ParentEnvFile + `"
-fi
-`
-}
-
-// ParentEnvCopyScript copies, on one server, the ParentEnvFile of the
-// environment at from (its directory under the release root) as t's,
-// under t's release lock: what that parent reads from its own parent's
-// server, down a chain, under t's own header (sameServerParentEnv).
-func ParentEnvCopyScript(t *Target, from, header string, keep bool) string {
-	file := `"$base/shared/` + ParentEnvFile + `"`
-	// Nothing in a plain directory or an environment never released: a
-	// release refuses the one, and a sync of the other copies anew.
-	return "set -eu\n" + basePrelude(t) + `[ -d "$base/releases" ] || exit 0
-` + releaseLock(false, true) + `mkdir -p "$base/shared"
-` + sameServerParentEnv(from, header, keep, file+".tmp") + `if [ -s ` + file + `.tmp ]; then
-  mv -f ` + file + `.tmp ` + file + `
-else
-  rm -f ` + file + `.tmp ` + file + `
-fi
-`
-}
-
-// sameServerParentEnv writes into target what a child on its parent's
-// server (from, the parent's directory) gets of its ParentEnvFile: the
-// parent's lines under the child's own header, which names the child's
-// source (never the parent's: a --from of the parent's is not the
-// child's); without any, the header alone when keep (a --from, which the
-// child's later copies follow), else nothing (an empty file: none).
-func sameServerParentEnv(from, header string, keep bool, target string) string {
-	src := `"$root"/` + Quote(from+"/shared/"+ParentEnvFile)
-	alone := `: > ` + target
-	if keep {
-		alone = `printf '%s\n' ` + Quote(header) + ` > ` + target
-	}
-	return `(umask 077
-if [ -f ` + src + ` ]; then
-  { printf '%s\n' ` + Quote(header) + `; sed '1{/^# devopsy: copied from /d;}' ` + src + `; } > ` + target + `
-else
-  ` + alone + `
-fi)
-`
-}
-
-// ParentEnvWriteScript writes the lines on stdin as t's ParentEnvFile
-// alone (ParentVarsWriteScript with copy).
-func ParentEnvWriteScript(t *Target, pendingID string) string {
-	return ParentVarsWriteScript(t, nil, "", pendingID, false, true)
 }

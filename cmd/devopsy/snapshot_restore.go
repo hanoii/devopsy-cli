@@ -337,17 +337,43 @@ func tarSizes(ctx context.Context, cwd, snap string, m *manifest, suffix string,
 	return sizes, nil
 }
 
-// envDiffers warns when snap's shared/.env differs from the environment's, which a restore
-// without --with-env keeps: data made under the snapshot's values (a database's password)
-// may not work with these. Its hint is the same restore with --with-env.
+// envDiffers warns when snap's shared/.env differs from the environment's, or its
+// shared/inherit.env in a key the release the restore runs takes from its parent (the loader
+// reads no other: a full restore's, the snapshot's code; a --no-code one's, the current
+// release), which a restore without --with-env keeps: data made under the snapshot's values (a
+// database's password, inherited or its own) may not work with these. Its hint is the same
+// restore with --with-env.
 func envDiffers(cwd string, p snapshotPaths, snap string, noCode bool) {
-	keys, differs := envKeysDiffer(filepath.Join(snap, remote.SnapshotData, "shared.env"), filepath.Join(p.base, "shared", ".env"))
-	if !differs {
+	var files, keys []string
+	for from, to := range map[string]string{"shared.env": ".env", "inherit.env": remote.InheritFile} {
+		ks, differs := envKeysDiffer(filepath.Join(snap, remote.SnapshotData, from), filepath.Join(p.base, "shared", to))
+		if differs && to == remote.InheritFile {
+			runs := filepath.Join(p.base, "current", cli.ProjectDirName)
+			if !noCode {
+				runs = filepath.Join(snap, remote.CodeDir, cli.ProjectDirName)
+			}
+			takes, _ := remote.ReleaseInherits(runs)
+			ks = slices.DeleteFunc(ks, func(k string) bool { return !slices.Contains(takes, k) })
+			differs = len(ks) > 0
+		}
+		if differs {
+			files = append(files, "shared/"+to)
+			keys = append(keys, ks...)
+		}
+	}
+	if len(files) == 0 {
 		return
 	}
+	sort.Strings(files)
+	slices.Sort(keys)
+	keys = slices.Compact(keys)
 	in := " in " + strings.Join(keys, ", ")
 	if len(keys) == 0 {
 		in = ""
+	}
+	what := "the snapshot's " + files[0] + " differs from the environment's" + in + ": kept as it is"
+	if len(files) > 1 {
+		what = "the snapshot's " + report.JoinAnd(files) + " differ from the environment's" + in + ": kept as they are"
 	}
 	// The same restore again, its env too (review: a --no-code
 	// restore's hint was a full one when copied).
@@ -355,7 +381,7 @@ func envDiffers(cwd string, p snapshotPaths, snap string, noCode bool) {
 	if noCode {
 		again = "--snapshots restore " + filepath.Base(snap) + " --no-code --with-env"
 	}
-	report.Say(report.WarnLevel, "the snapshot's shared/.env differs from the environment's"+in+": kept as it is", []string{"data made under the snapshot's values (a database's password) may not work with these"},
+	report.Say(report.WarnLevel, what, []string{"data made under the snapshot's values (a database's password) may not work with these"},
 		offer(report.Hint, "--with-env brings it back too:", sessionHint(cwd).Releasing(again), "--with-env brings it back too, on this environment's restore"))
 }
 

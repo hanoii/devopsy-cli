@@ -174,7 +174,9 @@ const DestroyDataFlag = "--destroy-data"
 const ReleaseStepsFlag = "--release-steps"
 
 // ReleaseInheritFlag prints the keys the inherit: of a server's release
-// names, hidden: run by ParentCheckScript in a parent's current release.
+// names, or with takes those it takes from its parent, hidden: run by
+// ParentCheckScript in a parent's current release and by InheritWriteScript
+// in a child's.
 const ReleaseInheritFlag = "--release-inherit"
 
 // --export and --import move one service's data, the way its

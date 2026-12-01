@@ -18,7 +18,7 @@ func getenv(m map[string]string) func(string) string {
 func TestOperatorCommandIsTheSessions(t *testing.T) {
 	t.Parallel()
 	args := []string{"@vm1:prod", "--sync-push"}
-	if got := OperatorCommand(getenv(map[string]string{CommandEnv: "devopsy @dev --sync --from @prod"}), args); got != "devopsy @dev --sync --from @prod" {
+	if got := OperatorCommand(getenv(map[string]string{CommandEnv: "devopsy @dev --sync --yes"}), args); got != "devopsy @dev --sync --yes" {
 		t.Errorf("in a session: %q", got)
 	}
 	if got := OperatorCommand(getenv(nil), args); got != "devopsy @vm1:prod --sync-push" {

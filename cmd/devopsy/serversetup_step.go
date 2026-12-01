@@ -1728,10 +1728,13 @@ func waitRestart(before string, h setupHost, outside []string) error {
 // the address named it), then the firewall, a warning only (warnReleaseFirewall), the one
 // word on the setup a release says, since nothing else shows a wipe. A project user checks
 // nothing (its tree is --project-users add's, and its Docker the door) but the firewall,
-// which it asks the door (warnDoorFirewall).
+// which it asks the door (warnDoorFirewall). With remote.ServerReadyRefuseWord, every
+// refusal and no warning (a project user's firewall not loaded, refuseDoorFirewall): the
+// upload after it says the firewall's word.
 func runServerReady(args []string) int {
-	if len(args) != 1 {
-		return usage(nil, cli.WordsError(remote.ServerReadyFlag, args, "<server>"))
+	refuseOnly := len(args) == 2 && args[1] == remote.ServerReadyRefuseWord
+	if len(args) != 1 && !refuseOnly {
+		return usage(nil, cli.WordsError(remote.ServerReadyFlag, args, "<server> ["+remote.ServerReadyRefuseWord+"]"))
 	}
 	projectUser := asProjectUser()
 	r, err := remote.ReleaseSettings()
@@ -1745,6 +1748,15 @@ func runServerReady(args []string) int {
 	}
 	if len(errs) > 0 {
 		return 1
+	}
+	if refuseOnly {
+		// Its refusals alone: the upload after it warns.
+		if projectUser {
+			if answer, err := askDoorFirewall(); !refuseDoorFirewall(report.Default(), answer, err) {
+				return 1
+			}
+		}
+		return 0
 	}
 	if projectUser {
 		if !warnDoorFirewall(askDoorFirewall) {

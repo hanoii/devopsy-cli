@@ -208,19 +208,31 @@ func warnDoorFirewall(ask func() (string, error)) bool {
 	return warnDoorFirewallTo(report.Default(), ask)
 }
 
-// warnDoorFirewallTo is warnDoorFirewall through l.
+// warnDoorFirewallTo is warnDoorFirewall through l: its refusal (refuseDoorFirewall), then
+// its warning.
 func warnDoorFirewallTo(l *report.Logger, ask func() (string, error)) bool {
 	answer, err := ask()
+	if !refuseDoorFirewall(l, answer, err) {
+		return false
+	}
 	switch {
 	case err != nil:
 		l.SayErr(report.DebugLevel, fmt.Errorf("the firewall not asked: %w", err))
-	case answer == firewallUnloaded:
-		l.SayForAdmin(report.ErrorLevel, report.FirewallNotLoaded)
-		return false
 	case answer == firewallWrong:
 		l.SayForAdmin(report.WarnLevel, report.FirewallNotLoaded)
-	case answer != firewallRight:
+	case answer != firewallRight && answer != firewallUnloaded:
 		l.Debug("the firewall not told: " + answer)
+	}
+	return true
+}
+
+// refuseDoorFirewall is the door's answer on its firewall (answer, err: ask's) refusing a
+// release, an error and false when no load of it went in, which every door request would
+// refuse; true, nothing said, otherwise (--server-ready's refuse word: the upload warns).
+func refuseDoorFirewall(l *report.Logger, answer string, err error) bool {
+	if err == nil && answer == firewallUnloaded {
+		l.SayForAdmin(report.ErrorLevel, report.FirewallNotLoaded)
+		return false
 	}
 	return true
 }

@@ -47,7 +47,7 @@ func varsGet(k string, own map[string]string, read remote.VarsOutput, trace *cli
 	if v, ok := own[k]; ok {
 		return v, cli.LevelEnv, true
 	}
-	for _, l := range []string{cli.LevelInherit, cli.LevelInstance, cli.LevelProject, cli.LevelParent} {
+	for _, l := range []string{cli.LevelInherit, cli.LevelInstance, cli.LevelProject} {
 		content, ok := read.Files[l]
 		if !ok {
 			continue
@@ -95,8 +95,6 @@ func levelSays(level, own, parent string) string {
 		return "from the instance's .env"
 	case cli.LevelProject:
 		return "from the project's .env"
-	case cli.LevelParent:
-		return "copied from its parent's server (shared/" + remote.ParentEnvFile + ")"
 	case cli.LevelTarget:
 		return "from the release's " + remote.TargetEnvFile + " (config.yaml)"
 	case cli.LevelImported:

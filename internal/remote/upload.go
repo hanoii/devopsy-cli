@@ -7,6 +7,13 @@ import (
 
 // A release's upload and its id.
 
+// serverReady is what every release needs of the server (ServerReadyFlag), its release root
+// among it, checked first in what may make $base (an upload, a first release's inherited
+// variables): a refusal leaves nothing.
+func serverReady(t *Target, words ...string) string {
+	return devopsyCall("", append([]string{ServerReadyFlag, ServerRef(t)}, words...), false) + "\n"
+}
+
 // UploadScript extracts a release from stdin, under the release lock,
 // and prints its id on stdout, its only output there: chosen by the
 // server's devopsy (ReleaseIDFlag), never the operator's clock.
@@ -25,10 +32,7 @@ func UploadScript(t *Target, syncs bool) string {
 fi
 ` + markRefusal(t, "nothing released", syncFixes(t, releaseSyncFix(t)), "exit 1")
 	}
-	// What every release needs of the server, before the lock is taken or $base made: a
-	// refusal leaves nothing.
-	ready := devopsyCall("", []string{ServerReadyFlag, ServerRef(t)}, false) + "\n"
-	return "set -eu\n" + basePrelude(t) + ready + releasePrelude(t, true) + guard + lockedGate(false, "") + `id=$(devopsy ` + ReleaseIDFlag + ` "$base/releases")
+	return "set -eu\n" + basePrelude(t) + serverReady(t) + releasePrelude(t, true) + guard + lockedGate(false, "") + `id=$(devopsy ` + ReleaseIDFlag + ` "$base/releases")
 rel="$base/releases/$id"
 [ ! -e "$rel" ] || { devopsy --say error "release $id exists already on $base"; exit 1; }
 rm -rf "$rel.tmp"

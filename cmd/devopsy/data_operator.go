@@ -74,7 +74,7 @@ func runRemoteExport(t *remote.Target, projectName string, args []string) int {
 	defer r.Close()
 	defer w.Close()
 	defer heartbeat(w)()
-	code, err := remote.Call{Target: t, Script: "export " + remote.SyncWatchEnv + "=1\n" + remote.HeartbeatLine() + remote.ExportScript(t, projectName, args[0]), Stdin: r, Stdout: os.Stdout}.Run(context.Background())
+	code, err := remote.Call{Target: t, Script: "export " + remote.SyncWatchEnv + "=1\n" + remote.ExportScript(t, projectName, args[0]), Heartbeat: true, Stdin: r, Stdout: os.Stdout}.Run(context.Background())
 	if err != nil {
 		return failErr(err)
 	}
@@ -169,7 +169,7 @@ func runRemoteImport(t *remote.Target, projectName string, args []string) int {
 		// Gated: the data goes once the script holds the release lock,
 		// so a session cut while it waits leaves an empty stdin there,
 		// and nothing stops.
-		code, err := remote.Call{Target: t, Script: remote.HeartbeatLine() + remote.ImportScript(t, projectName, name, end, strings.Join(accept, " ")), Stdin: r, Stderr: mw, Gate: true, NoInterrupt: true}.Run(ctx)
+		code, err := remote.Call{Target: t, Script: remote.ImportScript(t, projectName, name, end, strings.Join(accept, " ")), Stdin: r, Stderr: mw, Gate: true, NoInterrupt: true}.Run(ctx)
 		done <- result{code, err}
 	}()
 	var res result

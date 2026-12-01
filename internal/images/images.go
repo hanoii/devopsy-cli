@@ -242,7 +242,7 @@ type Set struct {
 	// holder: Check and SyncLanding read the child's data against it.
 	SyncData string
 	// Again is what the operator ran, which a refusal's --accept-image
-	// fix repeats (--release-sync, --reset, --sync --from <address>), in
+	// fix repeats (--release-sync, --reset), in
 	// place of the check's own (--release, --sync): img's --again.
 	Again string
 	// AsBuilt has Restore run own images by their bookmarks even when their

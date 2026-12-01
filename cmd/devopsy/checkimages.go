@@ -112,7 +112,7 @@ func runCheckImages(cwd string, args []string) int {
 		// A sync's variables are the parent's inherited ones too, which
 		// only a release that syncs takes before it fetches (a plain one
 		// keeps the child's inherit.env: the next sync refused again).
-		fix = offer(report.Fix, "release with the sync, which inherits the parent's variables, then builds or pulls it:", h.Releasing(images.ReleaseSync(again)),
+		fix = offer(report.Fix, "release with the sync, which inherits the parent's variables, then builds or pulls it:", h.Releasing("--release-sync"),
 			"release with the sync (--release-sync), which inherits the parent's variables, then builds or pulls it")
 	}
 	fixes := []report.Remedy{fix}

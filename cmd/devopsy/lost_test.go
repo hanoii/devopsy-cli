@@ -113,11 +113,12 @@ func TestDestroyDataFailedSays(t *testing.T) {
 func TestDestroyHalfwayFixCopies(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
-	s.releaseProd(nil)
 	for name, env := range map[string]string{
-		"its connection lost":            "FAKE_SSH_LOST=--destroy-data",
+		"its connection lost":            "FAKE_SSH_LOST_AFTER=--destroy-data",
 		"its data step failed past down": "FAIL_DESTROY=1",
 	} {
+		// Released again: a lost session's destroy ran whole.
+		s.releaseProd(nil)
 		_, errs, code := s.runIO([]string{env}, nil, "@prod", "--destroy", "--yes")
 		if code == 0 {
 			t.Fatalf("%s: the destroy went through:\n%s", name, errs)

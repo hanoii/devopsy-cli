@@ -445,7 +445,7 @@ func TestUsage(t *testing.T) {
 		"commands/push*":   "#!/bin/sh\n## Description: Push it\n## Run: local\n## Needs: server\n",
 	})
 	text := Usage(filepath.Join(root, ProjectDirName))
-	for _, want := range []string{"Where each runs:", "Project commands (", "  [@t] deploy", "Pull and roll out", "  [@t] plain\n", "       image\n", "    @t go\n", "    @s push (Run: local)            Push it", "anything else is an error", "Releases:", "    @t --release [--from @<target>] [--accept-image <svc>] [--yes]", "  [@t] --shell [service]", "    @s --shell-host", "       --ssh-keys-generate", "       --version", "Setup and tools:"} {
+	for _, want := range []string{"Where each runs:", "Project commands (", "  [@t] deploy", "Pull and roll out", "  [@t] plain\n", "       image\n", "    @t go\n", "    @s push (Run: local)            Push it", "anything else is an error", "Releases:", "    @t --release [--accept-image <svc>] [--yes]", "  [@t] --shell [service]", "    @s --shell-host", "       --ssh-keys-generate", "       --version", "Setup and tools:"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("missing %q in:\n%s", want, text)
 		}
@@ -648,29 +648,35 @@ func TestBuildTargetEnvPrecedence(t *testing.T) {
 }
 
 // A server's levels, nearest first: the environment's .env, a child's
-// inherit.env, the instance's and the project's .env, the child's copy
-// of its parent's server's (parent.env), then devopsy-target.env; each
-// named by its level in the trace --vars reads.
+// inherit.env, the instance's and the project's .env, then
+// devopsy-target.env; each named by its level in the trace --vars reads. A
+// parent.env an older devopsy wrote (its copy of its parent's server's
+// instance and project .env) sets nothing: inherit: alone carries a value
+// from another server.
 func TestBuildLevelsPrecedence(t *testing.T) {
 	t.Parallel()
 	root := project(t, "shop", map[string]string{
 		"compose.yaml": minimalCompose,
+		"config.yaml":  "project: shop\nenvironments:\n  prod: {inherit: [K1, K2]}\n  dev: {parent: prod}\n",
 		".env":         "K1=env\n",
 		"inherit.env":  "K1=inherit\nK2=inherit\n",
 		"instance.env": "K1=instance\nK2=instance\nK3=instance\n",
 		"project.env":  "K1=project\nK2=project\nK3=project\nK4=project\n",
-		"parent.env":   "# devopsy: copied from vm1:prod's instance and project .env\nK1=parent\nK2=parent\nK3=parent\nK4=parent\nK5=parent\n",
-		"target.env":   "K1=target\nK5=target\nK6=target\n",
+		"parent.env":   "# devopsy: copied from vm1:prod's instance and project .env\nK1=parent\nK5=parent\nK7=parent\n",
+		"target.env":   "DEVOPSY_ENVIRONMENT=dev\nK1=target\nK5=target\nK6=target\n",
 	})
 	plan, err := build(root, []string{"ps"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{"K1": "env", "K2": "inherit", "K3": "instance", "K4": "project", "K5": "parent", "K6": "target"}
+	want := map[string]string{"K1": "env", "K2": "inherit", "K3": "instance", "K4": "project", "K5": "target", "K6": "target"}
 	for k, v := range want {
 		if got, _ := envValue(t, plan.Env, k); got != v {
 			t.Errorf("%s = %q, want %q", k, got, v)
 		}
+	}
+	if got, ok := envValue(t, plan.Env, "K7"); ok {
+		t.Errorf("K7 = %q, from a parent.env", got)
 	}
 	out, err := EnvTrace(root, nil, []string{"K1", "K2", "K3", "K4", "K5", "K6"})
 	if err != nil {
@@ -685,37 +691,45 @@ func TestBuildLevelsPrecedence(t *testing.T) {
 			t.Errorf("%s traced as %+v, want level and value %s", k, defs, v)
 		}
 	}
-	if defs := tr.Lookup("K1"); len(defs) != 6 || defs[4].Level != LevelParent {
+	if defs := tr.Lookup("K1"); len(defs) != 5 || defs[4].Level != LevelTarget {
 		t.Errorf("K1's definitions: %+v", defs)
 	}
 }
 
-// What another server wrote for this one (a child's inherit.env and its copy of its parent's
-// server's .env, parent.env) sets no variable a tool reads from its own environment
-// (remote.ToolVar): devopsy gives the files' variables to docker and the steps as their
-// environment, and a parent's DOCKER_CONFIG ran a plugin from the synced data as the child's
-// deploy user. The child's own files set them as ever.
-func TestBuildTakesNoToolVarFromAnotherServer(t *testing.T) {
+// A child's inherit.env, which another server wrote, sets only the keys its own release's
+// config takes from its parent (that parent's inherit:): the names the parent's server put
+// there besides, a DOCKER_CONFIG that ran a plugin from the synced data as the child's deploy
+// user among them, set nothing, and outside a release it sets nothing. The child's own files
+// set any name as ever.
+func TestBuildInheritsWhatItsReleaseTakes(t *testing.T) {
 	t.Parallel()
-	root := project(t, "shop", map[string]string{
+	files := map[string]string{
 		"compose.yaml": minimalCompose,
+		"config.yaml":  "project: shop\nenvironments:\n  prod: {inherit: [KEPT]}\n  dev: {parent: prod}\n",
 		"instance.env": "DOCKER_HOST=unix:///own.sock\n",
-		"inherit.env":  "KEPT=inherit\nDOCKER_CONFIG=/data/cfg\nLD_PRELOAD=/data/x.so\n",
-		"parent.env":   "# devopsy: copied from vm1:prod's instance and project .env\nALSO=parent\nCOMPOSE_FILE=/data/c.yaml\nDEVOPSY_INTERNAL_HOST_ROOT=/\nBASH_ENV=/data/rc\n",
-	})
-	plan, err := build(root, []string{"ps"}, nil)
+		"inherit.env":  "KEPT=inherit\nEXTRA=inherit\nDOCKER_CONFIG=/data/cfg\nLD_PRELOAD=/data/x.so\nBASH_ENV=/data/rc\n",
+		"target.env":   "DEVOPSY_ENVIRONMENT=dev\n",
+	}
+	plan, err := build(project(t, "shop", files), []string{"ps"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for k, want := range map[string]string{"KEPT": "inherit", "ALSO": "parent", "DOCKER_HOST": "unix:///own.sock"} {
+	for k, want := range map[string]string{"KEPT": "inherit", "DOCKER_HOST": "unix:///own.sock"} {
 		if got, _ := envValue(t, plan.Env, k); got != want {
 			t.Errorf("%s = %q, want %q", k, got, want)
 		}
 	}
-	for _, k := range []string{"DOCKER_CONFIG", "LD_PRELOAD", "COMPOSE_FILE", "DEVOPSY_INTERNAL_HOST_ROOT", "BASH_ENV"} {
+	for _, k := range []string{"EXTRA", "DOCKER_CONFIG", "LD_PRELOAD", "BASH_ENV"} {
 		if got, ok := envValue(t, plan.Env, k); ok {
-			t.Errorf("%s = %q, from another server", k, got)
+			t.Errorf("%s = %q, a key the release does not take", k, got)
 		}
+	}
+	delete(files, "target.env")
+	if plan, err = build(project(t, "shop", files), []string{"ps"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := envValue(t, plan.Env, "KEPT"); ok {
+		t.Errorf("KEPT = %q outside a release", got)
 	}
 }
 

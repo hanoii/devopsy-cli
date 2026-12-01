@@ -16,7 +16,7 @@ import (
 // `devopsy [@<target>] <flag> [<words>] --help` (HelpAsked); its Usage lines
 // are the flag's usage in a usage error (FlagUsage).
 var RemoteCommandHelp = map[string]string{
-	"--sync": `Usage: devopsy @<target> --sync [--from @<target>] [--accept-image <service>,...] [--yes]
+	"--sync": `Usage: devopsy @<target> --sync [--accept-image <service>,...] [--yes]
 
 Replaces a child environment's data (shared/mnt, and what its services
 hold) with its parent's, then runs its release's run step. A child is an
@@ -37,8 +37,6 @@ machine: the parent's server copies into the child's.
                     on the copy anyway, its history starting over:
                     refused otherwise, every sync (a custom copy is
                     never checked)
-  --from @<target>  copy from another environment of the project instead
-                    (@vm1:prod, @a/prod...), with its inherit:
   --yes             do not ask for the environment's name (CI)
 
 Services opt in, with labels on compose services, read by each side from
@@ -106,18 +104,18 @@ reachable from the parent's as ssh -G resolves it ` + vocab.Operator.On + `
 The parent comes from the child's instance and the usual server variables
 (DEVOPSY_SERVER_<INSTANCE>__<PARENT>, DEVOPSY_SERVER_<INSTANCE>__,
 DEVOPSY_SERVER_<PARENT>, DEVOPSY_SERVER), never the child's server:
-without one the sync fails naming the variable, or --from names it.
+without one the sync fails naming the variable, which a command line can
+set for one command (DEVOPSY_SERVER_PROD=vm1 devopsy @vm2:dev --sync). A
+sync copies from the parent alone.
+
 Before copying, the variables the parent's inherit: names are read from
 its server's .env files (shared/.env, its inherit.env, the instance's,
-the project's, then its parent.env, nearest first) and written as the
-child's shared/inherit.env; names are printed, never values. A parent on
-another server: its instance's and project's .env, which are that
-server's, are copied whole, as written (a ${...} resolves on the
-child), as the child's shared/parent.env, naming the parent (the sync's
-source: --from too), which a release that does not sync, --reload and
---inherit copy from again. On a sync they go to pending files the sync
-reads (labels from them follow the parent's at once) and replace
-shared/inherit.env and shared/parent.env once the copy is in.
+then the project's, nearest first) and written as the child's
+shared/inherit.env, those the child's own release names in that
+inherit: alone; names are printed, never values. Nothing else of the
+parent's server's .env reaches the child. On a sync they go to a
+pending file the sync reads (labels from them follow the parent's at
+once) and replace shared/inherit.env once the copy is in.
 
 The data capability (capabilities/data): prepare and finish on both
 sides, export on the parent's and import on the child's for the custom
@@ -126,7 +124,7 @@ unless --yes. The log goes with the current release: devopsy @<target>
 --log. One service alone, from anywhere to anywhere: --export, --import.
 To start a child over instead: --reset.
 `,
-	"--reset": `Usage: devopsy @<target> --reset [--from @<target>] [--accept-image <service>,...] [--yes]
+	"--reset": `Usage: devopsy @<target> --reset [--accept-image <service>,...] [--yes]
 
 Starts a child environment over from its parent: a --sync that first
 throws away everything of the child's a sync leaves (every container,
@@ -137,7 +135,6 @@ images and its shared/.env (its secrets) stay. The way out of data
 nothing else fixes: a sync or an import that did not complete, a copy
 of what the parent no longer has.
 
-  --from @<target>  start over from another environment of the project
   --accept-image <service>,...  as for --sync
   --yes             do not ask for the environment's name (CI)
 
@@ -237,13 +234,12 @@ its exit code, then import that.
 `,
 	"--inherit": `Usage: devopsy @<target> --inherit
 
-Writes the variables the parent's inherit: names, read from the parent's
-server, as the child's shared/inherit.env again: a resync of variables
-without a copy of data and without the run step, and on another server
-its instance's and project's .env again as shared/parent.env (from what
-it names: the last sync's source). A sync does the same along with the
-data. The child's own shared/.env wins over the inherited file; its
-server's instance and project .env come below it, then parent.env.
+Writes the variables the parent's inherit: names, in the parent's current
+release and the child's, read from the parent's server, as the child's
+shared/inherit.env again: a resync of variables without a copy of data
+and without the run step. A sync does the same along with the data. The
+child's own shared/.env wins over the inherited file; its server's
+instance and project .env come below it.
 
   environments:
     prod:
@@ -260,8 +256,8 @@ prod, released and rolled back with up -d --wait --remove-orphans. An
 existing config.yaml is left as it is; devopsy --debug schema documents
 every key.
 `,
-	"--release": `Usage: devopsy @<target> --release [--from @<target>] [--accept-image <service>,...] [--yes]
-       devopsy @<target> --release-sync [--from @<target>] [--accept-image <service>,...] [--yes]
+	"--release": `Usage: devopsy @<target> --release [--accept-image <service>,...] [--yes]
+       devopsy @<target> --release-sync [--accept-image <service>,...] [--yes]
        devopsy @<target> --release-no-sync [--accept-image <service>,...] [--yes]
        devopsy --release
 
@@ -347,9 +343,6 @@ that data and no empty site is served; a failed copy does not go live.
 name when it already has a current release (--yes skips it): new code
 and fresh data with one run step. --release-no-sync never syncs, a
 child's first release included (devopsy @<target> --sync --help).
---from @<target> copies from another environment of the project instead
-of the parent, as --sync --from does: for a parent whose server only the
-address names. Only on a release that syncs.
 
 Without a target, --release runs in place, in the local project: the
 release steps under defaults: in config.yaml, prepare, the variables
@@ -835,13 +828,12 @@ release; config.yaml's env goes to devopsy-target.env instead.
                       alone does (@vm1)
 
 The instance's and the project's are that server's: another server has
-its own. A child whose parent is on another server gets a copy of the
-parent's (shared/parent.env), below its own server's: keep what must
-not leave a server in the environment's own .env.
+its own, and a child on another server gets none of its parent's, only
+what the parent's inherit: names.
 
 Nearest wins: the caller, the environment's, a child's inherit.env, the
-instance's, the project's, a child's parent.env, then devopsy-target.env
-and what the release imported, then the env capability.
+instance's, the project's, then devopsy-target.env and what the release
+imported, then the env capability.
 
   --vars [--show]     every variable of the file, secrets (config.yaml's
                       secrets:, the release's or your checkout's) as ***

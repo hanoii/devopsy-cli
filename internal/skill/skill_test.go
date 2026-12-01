@@ -70,7 +70,7 @@ func TestContentNamesWhatExists(t *testing.T) {
 	var known []string
 	for _, f := range append(cli.LocalFlags(), cli.RemoteFlags()...) {
 		known = append(known, f.Name)
-		// The flags a flag takes after it (--from, --yes, --accept-image).
+		// The flags a flag takes after it (--yes, --accept-image).
 		known = append(known, regexp.MustCompile(`--[a-z][a-z0-9-]*`).FindAllString(f.Args, -1)...)
 	}
 	// --ssh-keys add's own word, not in the table's Args.

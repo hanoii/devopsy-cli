@@ -402,72 +402,59 @@ func TestVarsReadLevelListsEachEnv(t *testing.T) {
 // only names are taken, never a line a child's script would read as shell.
 func TestParseInheritTakesNamesAlone(t *testing.T) {
 	t.Parallel()
-	if got := ParseInherit("current\ninherit\tDB_PASSWORD\ninherit\t$(touch /tmp/x)\ninherit\tA B\ninherit\tAPP_KEY\r\n"); !slices.Equal(got, []string{"DB_PASSWORD", "APP_KEY"}) {
+	if got := ParseInherit("current\ninherit\tDB_PASSWORD\ninherit\t$(touch /tmp/x)\ninherit\tA B\ninherit\tAPP_KEY\r\ninherit\tDB_PASSWORD\n"); !slices.Equal(got, []string{"DB_PASSWORD", "APP_KEY"}) {
 		t.Errorf("ParseInherit: %q", got)
 	}
 }
 
-// What a child inherits and does not set itself (InheritedKeys, what a sync from another
-// environment may drop) reads its shared/.env as the loader does: export, spaces and KEY:
-// set a key too, as ParentVarsWriteScript's shadowed keys read it (envSets).
-func TestInheritedKeysReadsEnvAsTheLoaderDoes(t *testing.T) {
+// The keys a child's own shared/.env shadows (InheritWriteScript's, by envSets) are read as
+// the loader reads the file: export, spaces and KEY: set a key too.
+func TestEnvSetsReadsEnvAsTheLoaderDoes(t *testing.T) {
 	t.Parallel()
-	base := filepath.Join(t.TempDir(), "app", "qa")
-	write(t, filepath.Join(base, "shared", InheritFile), "SHARED_KEY='from-prod'\nOTHER='x'\nSPACED='y'\nCOLON='z'\n")
-	write(t, filepath.Join(base, "shared", ".env"), "export SHARED_KEY=qa-own\n  SPACED = 1\nCOLON: 2\n")
-	out, err := exec.Command("sh", "-c", "base="+Quote(base)+"\n"+envSets+InheritedKeys).CombinedOutput()
-	if got := strings.Fields(string(out)); err != nil || !slices.Equal(got, []string{"OTHER"}) {
-		t.Errorf("the keys qa inherits and does not set itself: %q (%v), want OTHER alone", got, err)
+	env := filepath.Join(t.TempDir(), ".env")
+	write(t, env, "export SHARED_KEY=qa-own\n  SPACED = 1\nCOLON: 2\n")
+	out, err := exec.Command("sh", "-c", envSets+"for k in SHARED_KEY OTHER SPACED COLON; do ! env_sets \"$k\" "+Quote(env)+" || echo \"$k\"; done").CombinedOutput()
+	if got := strings.Fields(string(out)); err != nil || !slices.Equal(got, []string{"SHARED_KEY", "SPACED", "COLON"}) {
+		t.Errorf("the keys the file sets: %q (%v), want SHARED_KEY, SPACED and COLON", got, err)
 	}
 }
 
-// A sync that would drop keys of both kinds (one the source's inherit: does not name, one it
-// names with no value there) offers the source's way out as one fix, every step in it, beside
-// the parent's sync: fixes are alternatives, and either step alone ends on the same refusal.
-func TestInheritLossOffersTheSourceAsOneWayOut(t *testing.T) {
+// A read of what the child's current release takes that fails (its config no longer reads,
+// its devopsy killed) fails the write before the file changes, in place or pending: never
+// taken for a release that takes nothing, which would empty the child's inherited variables.
+func TestInheritWriteFailsWhenTakesCannotBeRead(t *testing.T) {
 	t.Parallel()
-	w := InheritFrom{From: "dev", Name: "dev", Hint: "dev", Again: "devopsy @qa --sync --from @dev", Parent: "devopsy @qa --sync"}
-	f := w.InheritLoss(&Target{Name: "qa", Address: "qa"}, []string{"DB_PASSWORD"}, []string{"API_KEY"})
-	if len(f.Remedies) != 2 || !slices.Equal(f.Remedies[0].Cmds, []string{"devopsy @dev --vars set API_KEY", "devopsy @dev --release", "devopsy @qa --sync --from @dev"}) ||
-		f.Remedies[0].Text != "name DB_PASSWORD in dev's inherit: in config.yaml, set API_KEY on @dev, release @dev, then sync again:" || f.Remedies[1].Cmds[0] != "devopsy @qa --sync" {
-		t.Errorf("%+v", f.Remedies)
-	}
-	// One unset alone needs no release: the source's values are read as they are.
-	if f := w.InheritLoss(&Target{Name: "qa", Address: "qa"}, nil, []string{"API_KEY"}); slices.Contains(f.Remedies[0].Cmds, "devopsy @dev --release") {
-		t.Errorf("a key set needs no release: %+v", f.Remedies)
-	}
-}
-
-// Under the child's lock, a sync from another environment than its parent refuses when its
-// pending file lacks a key the child inherits and does not set itself (keptInherited), the
-// operator's check passed or not; it reads only the child's files.
-func TestKeptInheritedUnderTheLock(t *testing.T) {
-	t.Parallel()
-	bin := t.TempDir()
-	write(t, filepath.Join(bin, "devopsy"), "#!/bin/sh\necho \"said: $*\"\n")
-	if err := os.Chmod(filepath.Join(bin, "devopsy"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	w := &InheritFrom{From: "dev", Name: "dev", Hint: "dev", Again: "devopsy @qa --sync --from @dev", Parent: "devopsy @qa --sync"}
-	run := func(pending, own string) (string, error) {
-		base := filepath.Join(t.TempDir(), "app", "qa")
-		write(t, filepath.Join(base, "shared", InheritFile), "SHARED_KEY='from-prod'\nOTHER='x'\n")
-		write(t, filepath.Join(base, "shared", ".env"), own)
-		write(t, filepath.Join(base, "pending"), pending)
-		cmd := exec.Command("sh", "-c", "set -eu\nbase="+Quote(base)+"\n"+w.keptInherited(&Target{Name: "qa", Path: "app/qa"}, `"$base/pending"`, "exit 1")+"echo went on\n")
-		cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
-		out, err := cmd.CombinedOutput()
-		return string(out), err
-	}
-	if out, err := run("", ""); err == nil || !strings.Contains(out, "@qa would lose SHARED_KEY and OTHER, which it inherits now and @dev does not pass on") || !strings.Contains(out, "SHARED_KEY and OTHER: not in what @dev passes on now") || strings.Contains(out, "went on") {
-		t.Errorf("a pending file without the keys (%v):\n%s", err, out)
-	}
-	for _, c := range [][2]string{{"SHARED_KEY='from-dev'\nOTHER='y'\n", ""}, {"OTHER='y'\n", "export SHARED_KEY=own\n"}} {
-		if out, err := run(c[0], c[1]); err != nil || !strings.Contains(out, "went on") {
-			t.Errorf("pending %q, own %q (%v):\n%s", c[0], c[1], err, out)
+	root, bin := t.TempDir(), t.TempDir()
+	tg := &Target{Name: "dev", Host: "h", Path: "app/dev"}
+	base := filepath.Join(root, "app", "dev")
+	for _, d := range []string{filepath.Join(base, "current", ".devopsy"), filepath.Join(base, "releases")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
 		}
 	}
-	if (*InheritFrom)(nil).keptInherited(&Target{}, "x", "exit 1") != "" {
-		t.Error("a sync from the parent checks")
+	for _, pending := range []string{"", "1.2"} {
+		file := filepath.Join(base, "shared", InheritFile)
+		if pending != "" {
+			file = filepath.Join(base, SyncInheritPending(pending))
+		}
+		write(t, file, "A='old'\n")
+		write(t, filepath.Join(bin, "flock"), "#!/bin/sh\nexit 0\n")
+		// The release's own devopsy fails to say what it takes, as on a config it cannot read.
+		write(t, filepath.Join(bin, "devopsy"), "#!/bin/sh\n[ \"$1\" != --stdin-guard ] || exec cat\nif [ \"$1\" = --release-inherit ]; then echo \"the release's inherit: unknown key\" >&2; exit 1; fi\nprintf 'root=%s\\nimages=%s\\nkeep=5\\nmax_keep=5\\n' \""+root+"\" \""+root+"\"\n")
+		for _, f := range []string{"flock", "devopsy"} {
+			if err := os.Chmod(filepath.Join(bin, f), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cmd := exec.Command("sh", "-c", InheritWriteScript(tg, nil, pending))
+		cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
+		cmd.Stdin = strings.NewReader(GatedInput("A='new'\n"))
+		out, err := cmd.CombinedOutput()
+		if err == nil {
+			t.Errorf("pending %q: the write exits 0 though the release could not say what it takes:\n%s", pending, out)
+		}
+		if got := readFile(file); got != "A='old'\n" {
+			t.Errorf("pending %q: the inherited variables after a read that failed: %q, want them as they were", pending, got)
+		}
 	}
 }

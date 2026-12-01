@@ -1,10 +1,16 @@
 package main
 
 import (
+	"bytes"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/remote"
 )
@@ -203,5 +209,162 @@ func TestRunItAgainIsNeverACutCommand(t *testing.T) {
 	}
 	if cut := "devopsy: | $ devopsy @prod fix 'one\ndevopsy: | two'\n"; strings.Contains(out, cut) {
 		t.Errorf("the command to run again is cut over two lines:\n%s", out)
+	}
+}
+
+// Every gated session (its script prints remote.LockedMarker, then reads the operator's
+// answer through --stdin-guard) carries the heartbeat's line, so the guard counts in the
+// session's beat: one place makes it, where the gate is made (remote.Call with
+// Gate). At the real beat the bound is the same two minutes either way.
+func TestGatedSessionsCarryTheHeartbeatLine(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	s.releaseProd(nil)
+	ids, err := os.ReadDir(filepath.Join(s.root, "shop", "prod", "releases"))
+	if err != nil || len(ids) < 2 {
+		t.Fatalf("prod's releases: %v, %v", ids, err)
+	}
+	names := []string{}
+	for _, e := range ids {
+		names = append(names, e.Name())
+	}
+	sort.Strings(names)
+	tmp := filepath.Dir(s.root)
+	gated := 0
+	for _, c := range []struct {
+		what  string
+		env   []string
+		stdin []byte
+		args  []string
+	}{
+		{"a release's upload", nil, nil, []string{"@prod", "--release"}},
+		{"the write of what a child inherits", nil, nil, []string{"@dev", "--release"}},
+		{"--import", nil, tarOf(t, map[string]string{"storage/file.txt": "imported\n"}), []string{"@prod", "--import", "app", "--yes"}},
+		{"--vars set", []string{"SITE_NAME=shop"}, nil, []string{"@prod", "--vars", "set", "SITE_NAME"}},
+		{"--vars unset", nil, nil, []string{"@prod", "--vars", "unset", "SITE_NAME"}},
+		{"--releases remove", nil, nil, []string{"@prod", "--releases", "remove", names[0], "--yes"}},
+		{"--snapshots import", nil, []byte("not a tar"), []string{"@prod", "--snapshots", "import"}},
+		{"--destroy", nil, nil, []string{"@prod", "--destroy", "--yes"}},
+	} {
+		scripts := filepath.Join(tmp, "scripts."+strings.ReplaceAll(strings.Trim(c.what, "-"), " ", "-"))
+		_, errs, _ := s.runIO(append([]string{"FAKE_SSH_SCRIPTS=" + scripts}, c.env...), c.stdin, c.args...)
+		found := false
+		for _, sc := range sessionScripts(t, scripts) {
+			// The script prints the marker itself: a gated session's.
+			if !strings.Contains(sc, `"`+remote.LockedMarker+`" >&2`) {
+				continue
+			}
+			found = true
+			gated++
+			if !strings.Contains(sc, "export "+remote.HeartbeatEnv+"=") {
+				t.Errorf("%s: its gated session carries no heartbeat line, so its guard keeps two minutes whatever the beat", c.what)
+			}
+		}
+		if !found {
+			t.Errorf("%s opened no gated session:\n%s", c.what, errs)
+		}
+	}
+	if gated < 8 {
+		t.Errorf("%d gated sessions seen, want one a command at least", gated)
+	}
+}
+
+// Past its gate (the script holds its locks and took the operator's go), an interrupt of a
+// gated session says "interrupted" with what its caller says it may have left, exit 130, never
+// that nothing was removed: a --destroy cut in its destroy step is under way on the server
+// (gatedSession, remote.Call's GateOpened).
+func TestDestroyInterruptedPastItsGateNeverSaysNothingRemoved(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	config := filepath.Join(s.dot, "config.yaml")
+	write(t, config, strings.Replace(readString(config), "  release: deploy\n", "  release: deploy\n  destroy: teardown\n", 1), 0o644)
+	// The destroy step says where it is (its pid), then waits while hold is there.
+	tmp := t.TempDir()
+	in, hold := filepath.Join(tmp, "in"), filepath.Join(tmp, "hold")
+	write(t, hold, "", 0o644)
+	write(t, filepath.Join(s.dot, "commands", "teardown"), "#!/bin/sh\necho $$ > \"$FAKE_IN_TEARDOWN.tmp\" && mv \"$FAKE_IN_TEARDOWN.tmp\" \"$FAKE_IN_TEARDOWN\"\nwhile [ -e \"$FAKE_HOLD_TEARDOWN\" ]; do sleep 0.1; done\n", 0o755)
+	s.releaseProd(nil)
+	cmd := exec.Command(binary, "@prod", "--destroy", "--yes")
+	cmd.Dir = s.project
+	cmd.Env = append(append([]string{}, s.env...), "FAKE_IN_TEARDOWN="+in, "FAKE_HOLD_TEARDOWN="+hold)
+	cmd.Stdin = strings.NewReader("")
+	var errs bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &errs, &errs
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	cmd.WaitDelay = time.Second
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	// Whatever the cut session left running ends with its step, before the test's directories go.
+	defer func() {
+		pid, _ := strconv.Atoi(strings.TrimSpace(readString(in)))
+		os.Remove(hold)
+		for start := time.Now(); pid > 0 && syscall.Kill(pid, 0) == nil && time.Since(start) < startWait; time.Sleep(50 * time.Millisecond) {
+		}
+		time.Sleep(200 * time.Millisecond)
+	}()
+	for start := time.Now(); !fileExists(in); time.Sleep(50 * time.Millisecond) {
+		if time.Since(start) > startWait {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+			t.Fatalf("the destroy never reached its step")
+		}
+	}
+	_ = cmd.Process.Signal(syscall.SIGINT)
+	done := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+		_ = cmd.Process.Kill()
+		<-done
+		t.Fatalf("devopsy did not end on Ctrl-C past its gate")
+	}
+	out := errs.String()
+	if code := cmd.ProcessState.ExitCode(); code != 130 || !strings.Contains(out, "devopsy: error: interrupted\ndevopsy: | the destroy may have stopped halfway there\n") ||
+		strings.Count(out, "interrupted") != 1 || !strings.Contains(out, "$ devopsy @prod --destroy\n") {
+		t.Errorf("Ctrl-C in a destroy's step (exit %d, -1 is killed by the signal), want 130, \"interrupted\" once, what it may have left and the destroy again:\n%s", code, out)
+	}
+	if strings.Contains(out, "nothing removed") {
+		t.Errorf("Ctrl-C in a destroy's step says nothing was removed, with the destroy under way:\n%s", out)
+	}
+}
+
+// A gated session lost before its gate opened (ssh's 255, a host that refused the connection)
+// says its caller's nothing, never what it may have left past the gate: its script got
+// nothing and changed nothing (gatedSession, remote.Call's GateOpened).
+func TestGatedSessionLostBeforeItsGateSaysNothingChanged(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	refused := filepath.Join(t.TempDir(), "ssh")
+	write(t, refused, "#!/bin/sh\necho 'ssh: connect to host vm1 port 22: Connection refused' >&2\nexit 255\n", 0o755)
+	out, code := s.run([]string{"DEVOPSY_SSH_COMMAND=" + refused, "EXTRA=x"}, "@prod", "--vars", "set", "EXTRA")
+	if code != 255 || !strings.Contains(out, "nothing changed") {
+		t.Errorf("--vars set to a host that refused the connection (%d), want 255 and nothing changed:\n%s", code, out)
+	}
+}
+
+// --vars set failing in its script's shell, with no word of devopsy's there (shared/ it cannot
+// write), says devopsy's error, its code kept: gatedSession says a failure itself
+// (sessionFailed) for every caller. Skipped as root, which writes into a read-only directory.
+func TestVarsSetFailingInItsShellSaysAnError(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root writes into a read-only directory")
+	}
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	shared := filepath.Join(s.root, "shop", "prod", "shared")
+	if err := os.Chmod(shared, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(shared, 0o755) })
+	out, code := s.run([]string{"EXTRA=x"}, "@prod", "--vars", "set", "EXTRA")
+	if code == 0 {
+		t.Fatalf("--vars set went through with shared/ read-only:\n%s", out)
+	}
+	if !strings.Contains(out, "devopsy: error: ") {
+		t.Errorf("--vars set failing in its shell (%d) says no error of devopsy's:\n%s", code, out)
 	}
 }

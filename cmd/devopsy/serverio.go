@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -10,9 +12,11 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
@@ -181,6 +185,82 @@ func interruptible() (context.Context, func()) {
 // errInterrupted is the error of a step its signal ended (a cancel, the
 // watcher's SIGTERM, the session gone).
 var errInterrupted = errors.New("interrupted")
+
+// cutWords are what a gated session's caller says of it: failed, what did not happen when
+// its script failed (for example "could not remove @vm1:prod"), said with the code; before its
+// script held its lock, cut there or the session lost, nothing (for example "nothing
+// removed"); past it, left, what it may have left, with remedies, the way on.
+type cutWords struct {
+	failed, nothing, left string
+	remedies              []report.Remedy
+}
+
+// gatedSession runs script on t as a gated session (remote.Call's Gate: its stdin goes once
+// the script holds its lock), its stdout to stdout, and devopsy, not ssh, takes Ctrl-C
+// (NoInterrupt). It says nothing itself and returns the error its caller fails on (failErr):
+//   - a Ctrl-C or SIGTERM, exit 130: before the script held its lock "interrupted:
+//     <cut.nothing>", past it "interrupted" with cut.left and its remedies;
+//   - a lost session (255): cut.nothing before the lock, cut.left and its remedies past it;
+//   - a script that failed, its code kept: cut.failed, said above when the server's error
+//     reached the operator (sessionFailed).
+func gatedSession(t *remote.Target, script string, stdin io.Reader, stdout io.Writer, cut cutWords) (int, error) {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	var opened, seen atomic.Bool
+	code, err := remote.Call{Target: t, Script: script, Stdin: stdin, Stdout: stdout, Gate: true, GateOpened: &opened, ErrorSeen: &seen, NoInterrupt: true}.Run(ctx)
+	switch {
+	case ctx.Err() != nil && !opened.Load():
+		return 130, fmt.Errorf("%w: %s", errInterrupted, cut.nothing)
+	case ctx.Err() != nil:
+		f := report.Wrapf(cut.remedies, "%w", errInterrupted)
+		f.Details = []string{cut.left}
+		return 130, f
+	case err != nil:
+		return code, err
+	case code == sshLost && !opened.Load():
+		return code, &cli.ExitError{Code: sshLost, Err: errors.New(lostSays(t, "", cut.nothing))}
+	case code == sshLost:
+		return code, &cli.ExitError{Code: sshLost, Err: &report.Failure{Msg: lostSays(t, "", cut.left), Remedies: cut.remedies}}
+	case code != 0:
+		return code, &cli.ExitError{Code: code, Err: sessionFailed(seen.Load(), fmt.Sprintf("%s (%d)", cut.failed, code))}
+	}
+	return 0, nil
+}
+
+// parentCheck runs a sync's or --inherit's check of the parent p (script), its stdout to out:
+// a refusal its script says, the check's own failure said once (sessionFailed).
+func parentCheck(p *remote.Target, script string, out io.Writer) error {
+	var seen atomic.Bool
+	code, err := remote.Call{Target: p, Script: script, Stdin: bytes.NewReader(nil), Stdout: out, ErrorSeen: &seen}.Run(context.Background())
+	if err != nil {
+		return err
+	}
+	if code != 0 {
+		return sessionFailed(seen.Load(), fmt.Sprintf("could not check @%s (%d)", targetRef(p), code))
+	}
+	return nil
+}
+
+// sessionFailed is the operator's word on a session that failed, msg: said above (saidAbove,
+// info) when an error of the server's reached the operator (remote.Call's ErrorSeen, said),
+// else its own error, which says the command fails.
+func sessionFailed(said bool, msg string) error {
+	if said {
+		return saidAbove{msg}
+	}
+	return errors.New(msg)
+}
+
+// failInherit fails the command on inheritVars' err, with what did not happen (cut.nothing),
+// the words the caller gave inheritVars; an interrupt and a lost session as gatedSession said
+// them.
+func failInherit(err error, cut cutWords) int {
+	var e *cli.ExitError
+	if errors.Is(err, errInterrupted) || errors.As(err, &e) && e.Code == sshLost {
+		return failErr(err)
+	}
+	return failErr(fmt.Errorf("inherit: %w: %s", err, cut.nothing))
+}
 
 // interrupted is err, or errInterrupted once ctx ended, whatever err
 // says then: what the step ran under ctx (docker, zstd, rsync) was

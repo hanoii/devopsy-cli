@@ -22,3 +22,17 @@ func TestProjectFeatures(t *testing.T) {
 		t.Errorf("the prelude's line %q lacks %s", got, UIDsFeature)
 	}
 }
+
+// A first release's write of what it inherits runs --server-ready's refusals alone (its refuse
+// word), a named feature an older server lacks; the upload's --server-ready, which says the
+// firewall's one word, takes no word and needs none.
+func TestServerReadyRefuseIsANamedFeature(t *testing.T) {
+	t.Parallel()
+	tg := &Target{Name: "dev", Host: "vm1", Path: "shop/dev"}
+	if needs := Needs(InheritWriteScript(tg, []string{"KEY"}, "")); !slices.Contains(needs, ServerReadyRefuseFeature) {
+		t.Errorf("a first release's write needs %v, not %s", needs, ServerReadyRefuseFeature)
+	}
+	if needs := Needs(UploadScript(tg, true)); slices.Contains(needs, ServerReadyRefuseFeature) {
+		t.Errorf("the upload needs %s: %v", ServerReadyRefuseFeature, needs)
+	}
+}

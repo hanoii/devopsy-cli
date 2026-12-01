@@ -330,16 +330,13 @@ func completeRemote(cwd, projectDir, name string, words []string, environ []stri
 	switch words[0] {
 	case "--release", "--release-sync":
 		// It takes no command: its steps are in config.yaml.
-		if len(words) > 2 && words[len(words)-2] == "--from" {
-			return fromAddresses(projectDir, cur, user)
-		}
 		if len(words) > 2 && words[len(words)-2] == "--accept-image" {
 			return shellServices(projectDir, cur)
 		}
 		given := words[1 : len(words)-1]
 		for i := 0; i < len(given); i++ {
 			switch given[i] {
-			case "--from", "--accept-image":
+			case "--accept-image":
 				i++ // its value
 			case "--yes", "-y":
 			default:
@@ -348,7 +345,6 @@ func completeRemote(cwd, projectDir, name string, words []string, environ []stri
 		}
 		var r Result
 		for _, c := range []Candidate{
-			{"--from", "sync from another environment than its parent", GroupDevopsy},
 			{"--accept-image", "run a database's image its data never ran, or moved past", GroupDevopsy},
 			{"--yes", "create a new instance, or replace a child's data, without asking", GroupDevopsy},
 			help,
@@ -439,16 +435,12 @@ func completeRemote(cwd, projectDir, name string, words []string, environ []stri
 		}
 		return Result{Directive: DirectiveNoFileComp}
 	case "--sync", "--reset":
-		if len(words) > 2 && words[len(words)-2] == "--from" {
-			return fromAddresses(projectDir, cur, user)
-		}
 		if len(words) > 2 && words[len(words)-2] == "--accept-image" {
 			return shellServices(projectDir, cur)
 		}
 		given := words[1 : len(words)-1]
 		var r Result
 		for _, c := range []Candidate{
-			{"--from", "copy from another environment than its parent", GroupDevopsy},
 			{"--accept-image", "run a database's own image on the copy, its history over", GroupDevopsy},
 			{"--yes", "do not ask for the environment's name", GroupDevopsy},
 			help,
@@ -639,17 +631,4 @@ func serversOnly(r Result) int {
 		return DirectiveNoSpace
 	}
 	return 0
-}
-
-// fromAddresses completes --from's address: as the first word's, aliases
-// aside, another environment of this project; none for a user-level
-// target, another project.
-func fromAddresses(projectDir, cur string, user bool) Result {
-	r := Result{Directive: DirectiveNoFileComp}
-	if !user {
-		r.Candidates = addresses(projectDir, cur, false)
-	}
-	r = filter(r, cur)
-	r.Directive |= serversOnly(r)
-	return r
 }

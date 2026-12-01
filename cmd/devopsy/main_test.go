@@ -1231,7 +1231,7 @@ func TestDebugTargets(t *testing.T) {
 	// --sync fails before any connection, with why and the two fixes.
 	out, code = runDevopsy(t, filepath.Join(tmp, "app"), env[:1], "@h:dev", "--sync", "--yes")
 	if code == 0 || !strings.Contains(out, "devopsy: error: dev's parent, prod, has no server\ndevopsy: | devopsy reads a parent's server from variables only:") ||
-		!strings.Contains(out, "devopsy: | to fix it, do one of these:\ndevopsy: | 1. set prod's server in .devopsy/.env, as the templates do: DEVOPSY_SERVER_PROD=<server> (or DEVOPSY_SERVER for every environment)\ndevopsy: | 2. sync from an address instead:\ndevopsy: |    $ devopsy @h:dev --sync --from @h:prod\n") {
+		!strings.Contains(out, "devopsy: | to fix it, do one of these:\ndevopsy: | 1. set prod's server in .devopsy/.env, as the templates do: DEVOPSY_SERVER_PROD=<server> (or DEVOPSY_SERVER for every environment)\ndevopsy: | 2. name it for one command, before it: DEVOPSY_SERVER_PROD=<server>\n") {
 		t.Errorf("--sync without a parent's server (%d):\n%s", code, out)
 	}
 	out, code = runDevopsy(t, filepath.Join(tmp, "app"), env, "--debug")
@@ -2184,7 +2184,7 @@ func TestUsageErrors(t *testing.T) {
 		{[]string{"--destroy", "--force"}, "devopsy: error: --destroy takes no --force\ndevopsy: | usage: devopsy --destroy [--yes]\n", false},
 		{[]string{"@prod", "--release", "deploy"}, "devopsy: error: --release takes no deploy\n", false},
 		{[]string{"@dev", "--rollback", "--from", "@prod"}, "devopsy: error: --rollback takes no --from\n", false},
-		{[]string{"@prod", "--release", "--from"}, "devopsy: error: --release --from needs @<target>\n", false},
+		{[]string{"@prod", "--release", "--from"}, "devopsy: error: --release takes no --from\n", false},
 		{[]string{"@prod", "--release-sync", "--accept-image"}, "devopsy: error: --release-sync --accept-image needs <service>[,<service>...]\ndevopsy: | usage: devopsy @prod --release-sync ", false},
 		{[]string{"@prod", "--releases", "drop", "x"}, "devopsy: error: --releases takes no drop\n", false},
 		{[]string{"@prod", "--releases", "remove"}, "devopsy: error: --releases remove needs <id|failed>...\ndevopsy: | usage: devopsy @prod --releases remove <id|failed>... [--yes]\n", false},
@@ -2203,7 +2203,7 @@ func TestUsageErrors(t *testing.T) {
 		{[]string{"@prod", "--log", "a", "b"}, "devopsy: error: --log takes no b\n", false},
 		{[]string{"@prod", "--destroy", "--force"}, "devopsy: error: --destroy takes no --force\ndevopsy: | usage: devopsy @prod --destroy [--yes] [--purge]\n", false},
 		{[]string{"@prod", "--sync", "--bogus"}, "devopsy: error: --sync takes no --bogus\ndevopsy: | usage: devopsy @prod --sync ", false},
-		{[]string{"@dev", "--reset", "--from"}, "devopsy: error: --reset --from needs @<target>\n", false},
+		{[]string{"@dev", "--reset", "--from"}, "devopsy: error: --reset takes no --from\n", false},
 		{[]string{"@dev", "--inherit", "x"}, "devopsy: error: --inherit takes no x\n", false},
 		{[]string{"@prod", "--export"}, "devopsy: error: --export needs <service>\ndevopsy: | usage: devopsy @prod --export <service>\n", false},
 		{[]string{"@prod", "--export", "a", "b"}, "devopsy: error: --export takes no b\n", false},
@@ -2444,7 +2444,7 @@ func TestOutsideProjectOffersNoServerFix(t *testing.T) {
 	}
 }
 
-// --debug environments <address> loads the address typed as the first argument's and --from's
+// --debug environments <address> loads the address typed as the first argument's
 // (typedTarget): one none by its grammar exits 2, one naming nothing configured 1.
 func TestDebugEnvironmentsAddressTyped(t *testing.T) {
 	t.Parallel()

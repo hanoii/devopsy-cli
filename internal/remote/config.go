@@ -1116,6 +1116,11 @@ type Config struct {
 // config.yaml and config.local.yaml (projectDir is its .devopsy/, "" outside
 // one).
 func LoadConfig(projectDir string) (*Config, error) {
+	return loadConfig(projectDir, ConfigFile, LocalConfigFile)
+}
+
+// loadConfig is LoadConfig reading the project's files named, in order.
+func loadConfig(projectDir string, names ...string) (*Config, error) {
 	c := &Config{Environments: map[string]*Target{}, Aliases: map[string]Alias{}}
 	if file := UserConfigFile(); file != "" {
 		f, err := readConfigFile(file, true)
@@ -1131,7 +1136,7 @@ func LoadConfig(projectDir string) (*Config, error) {
 		return c, nil
 	}
 	var defaults *Target
-	for _, name := range []string{ConfigFile, LocalConfigFile} {
+	for _, name := range names {
 		file := filepath.Join(projectDir, name)
 		f, err := readConfigFile(file, false)
 		if os.IsNotExist(err) {
@@ -1954,8 +1959,8 @@ func resolveTarget(project *Project, envs map[string]*Target, a address, addr st
 	}
 	// Strict only: help resolves leniently, and never refuses for ssh's
 	// settings. A parent's refusal goes into its child's ParentErr, so
-	// whatever reaches the parent (a sync, --inherit, the parent.env
-	// refresh) is refused, and nothing else is.
+	// whatever reaches the parent (a sync, --inherit) is refused, and
+	// nothing else is.
 	if strict {
 		if err := PortError(t.Host); err != nil {
 			return nil, err
@@ -1965,9 +1970,10 @@ func resolveTarget(project *Project, envs map[string]*Target, a address, addr st
 		if parent {
 			// Never the child's server: a guess could sync the wrong data.
 			return nil, noParentServer{&report.Failure{
-				Msg:      "has no server",
-				Details:  []string{"devopsy reads a parent's server from variables only: it never takes it from the child's address, since the parent can live on another server"},
-				Remedies: []report.Remedy{report.Fix("set " + a.env + "'s server in .devopsy/.env, as the templates do: " + EnvironmentVar(a.env) + "=<server> (or " + ServerVar + " for every environment)")},
+				Msg:     "has no server",
+				Details: []string{"devopsy reads a parent's server from variables only: it never takes it from the child's address, since the parent can live on another server"},
+				Remedies: []report.Remedy{report.Fix("set " + a.env + "'s server in .devopsy/.env, as the templates do: " + EnvironmentVar(a.env) + "=<server> (or " + ServerVar + " for every environment)"),
+					report.Fix("name it for one command, before it: " + EnvironmentVar(a.env) + "=<server>")},
 			}}
 		}
 		return nil, noServer(addr, instance, a.env)
@@ -2035,23 +2041,7 @@ func resolveTarget(project *Project, envs map[string]*Target, a address, addr st
 // run step and --destroy run its steps, never the checkout's, which may
 // have changed since or be another branch's.
 func ReleaseEnvironment(projectDir string) (*Target, error) {
-	file := ReleaseFile(projectDir, TargetEnvFile)
-	if file == "" {
-		return nil, fmt.Errorf("%s is not a release's", projectDir)
-	}
-	data, err := os.ReadFile(file)
-	if err != nil {
-		return nil, err
-	}
-	vars, err := dotenv.UnmarshalWithLookup(string(data), nil)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", file, err)
-	}
-	name := vars["DEVOPSY_ENVIRONMENT"]
-	if name == "" {
-		return nil, fmt.Errorf("%s names no environment (DEVOPSY_ENVIRONMENT)", file)
-	}
-	c, err := LoadConfig(projectDir)
+	c, name, err := releaseConfig(projectDir)
 	if err != nil {
 		return nil, err
 	}
@@ -2065,6 +2055,68 @@ func ReleaseEnvironment(projectDir string) (*Target, error) {
 	named := *t
 	named.Name = name
 	return &named, nil
+}
+
+// releaseConfig is a release's own config and the environment it was made for, the name in
+// its target.env.
+func releaseConfig(projectDir string) (*Config, string, error) {
+	file := ReleaseFile(projectDir, TargetEnvFile)
+	if file == "" {
+		return nil, "", fmt.Errorf("%s is not a release's", projectDir)
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return nil, "", err
+	}
+	vars, err := dotenv.UnmarshalWithLookup(string(data), nil)
+	if err != nil {
+		return nil, "", fmt.Errorf("%s: %w", file, err)
+	}
+	name := vars["DEVOPSY_ENVIRONMENT"]
+	if name == "" {
+		return nil, "", fmt.Errorf("%s names no environment (DEVOPSY_ENVIRONMENT)", file)
+	}
+	c, err := LoadConfig(projectDir)
+	if err != nil {
+		return nil, "", err
+	}
+	return c, name, nil
+}
+
+// Inherits is what environment name takes from its parent by c: the keys its parent's
+// inherit: names, none without a parent. A child loads and writes of what it inherits these
+// keys alone (cli's envFiles, cmd/devopsy's inheritVars): what another server sends (its
+// release's inherit:, the keys in a file it wrote) never chooses them.
+func (c *Config) Inherits(name string) ([]string, error) {
+	t, _, err := match(c.Environments, name)
+	if err != nil || t == nil || t.Parent == "" {
+		return nil, err
+	}
+	if p := c.Environments[t.Parent]; p != nil {
+		return p.Inherit, nil
+	}
+	return nil, nil
+}
+
+// Inherits is Config.Inherits by the config a release of the checkout in projectDir carries:
+// its config.yaml, never config.local.yaml, which stays on its machine, so the write takes what
+// the release's loader will.
+func Inherits(projectDir, name string) ([]string, error) {
+	c, err := loadConfig(projectDir, ConfigFile)
+	if err != nil {
+		return nil, err
+	}
+	return c.Inherits(name)
+}
+
+// ReleaseInherits is Config.Inherits for the environment a release was made for, by its own
+// config.
+func ReleaseInherits(projectDir string) ([]string, error) {
+	c, name, err := releaseConfig(projectDir)
+	if err != nil {
+		return nil, err
+	}
+	return c.Inherits(name)
 }
 
 // noServer is the refusal of an address with no server, addr as typed:
