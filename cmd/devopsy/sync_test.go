@@ -1546,10 +1546,11 @@ func TestSyncInterruptWhileItsInheritWriteWaits(t *testing.T) {
 	if out, code := s.run(nil, "@dev", "--release"); code != 0 {
 		t.Fatalf("dev's first release (%d):\n%s", code, out)
 	}
-	// The child's release lock held by another session until busy goes.
+	// The child's release lock held by another session until busy goes, and then not had: the
+	// cut write's script ends on its wait, writing nothing while the test's directories go.
 	busy := filepath.Join(t.TempDir(), "busy")
 	write(t, busy, "", 0o644)
-	s.fake("flock", "#!/bin/sh\necho \"flock $*\" >> \"$DOCKER_LOG\"\nif [ -e \"$FAKE_LOCK_BUSY\" ]; then\n  case \"$*\" in\n    '-n 9') exit 1 ;;\n    '-w 600 9') while [ -e \"$FAKE_LOCK_BUSY\" ]; do sleep 0.1; done ;;\n  esac\nfi\nexit 0\n")
+	s.fake("flock", "#!/bin/sh\necho \"flock $*\" >> \"$DOCKER_LOG\"\nif [ -e \"$FAKE_LOCK_BUSY\" ]; then\n  case \"$*\" in\n    '-n 9') exit 1 ;;\n    '-w 600 9') while [ -e \"$FAKE_LOCK_BUSY\" ]; do sleep 0.1; done; exit 1 ;;\n  esac\nfi\nexit 0\n")
 	cmd := exec.Command(binary, "@dev", "--sync", "--yes")
 	cmd.Dir = s.project
 	cmd.Env = append(append([]string{}, s.env...), "FAKE_LOCK_BUSY="+busy)
@@ -1573,7 +1574,7 @@ func TestSyncInterruptWhileItsInheritWriteWaits(t *testing.T) {
 	go func() { _ = cmd.Wait(); close(done) }()
 	select {
 	case <-done:
-	case <-time.After(10 * time.Second):
+	case <-time.After(startWait):
 		os.Remove(busy)
 		<-done
 	}
