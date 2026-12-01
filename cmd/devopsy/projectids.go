@@ -124,24 +124,6 @@ func (u doorUsers) idOf(project string, renew bool) (id string, made bool, err e
 	return id, true, u.rewrite()
 }
 
-// idlessUsers are d's project users with an entry in the door's directory dir and no id (added
-// before devopsy gave ids), for --server-info, which an add again gives one: never one under
-// door: users: with no entry, which gets its id at its first request (atStart), nor one whose
-// id does not read, which the door's settings unread say.
-func idlessUsers(d *remote.Door, dir string) []remote.KeylessUser {
-	var out []remote.KeylessUser
-	for _, who := range slices.Sorted(maps.Keys(d.Users)) {
-		project := d.Users[who].Project
-		if !fileExists(door.EntryFileOf(dir, project)) {
-			continue
-		}
-		if _, ok, err := readProjectID(door.ProjectIDFileOf(dir, project)); err == nil && !ok {
-			out = append(out, remote.KeylessUser{User: who, Project: project})
-		}
-	}
-	return out
-}
-
 // atStart is a door request's start for project's user, past its stillAsked: a user under
 // door: users: with no entry file and no id gets its id now, its first need, then the live
 // users' list is rewritten. It is the user's id, "" while it has none (an entry made before

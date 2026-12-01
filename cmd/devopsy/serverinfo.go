@@ -135,8 +135,8 @@ func toolFix(door bool) report.Remedy {
 
 // doorFacts are the server's door, nil with none: its space's mount, its users, whether sshd
 // waits for a reboot to take it, the host's listeners from read, the root read of the
-// firewall ("" when none was made), and, with pieces (the deploy user's), its users with no
-// id (idlessUsers) and which of its host pieces differ from this devopsy's (doorPiecesStale).
+// firewall ("" when none was made), and, with pieces, which of its host pieces differ from
+// this devopsy's (doorPiecesStale).
 func doorFacts(read string, pieces bool) *remote.DoorFacts {
 	d, err := remote.ServerDoor()
 	if err != nil || d == nil || d.Space == "" {
@@ -153,7 +153,6 @@ func doorFacts(read string, pieces bool) *remote.DoorFacts {
 		f.Listeners = remote.DoorListeners(read)
 	}
 	if pieces && len(d.Users) > 0 {
-		f.NoID = idlessUsers(d, remote.DoorDir())
 		f.Stale, f.StaleUnread = doorPiecesStale()
 		for _, u := range slices.Sorted(maps.Keys(d.Users)) {
 			f.AddProject = d.Users[u].Project
@@ -627,14 +626,6 @@ func serverInfoReport(info remote.ServerInfo, host, ref, local string, now time.
 		}
 		if len(dr.Stale) > 0 {
 			es = append(es, remote.StatusEntry{Level: remote.StatusWarning, Key: key, Lines: doorStaleLines(dr.Stale), Remedies: []report.Remedy{doorAddFix(ref, dr.AddProject)}})
-		}
-		for _, u := range dr.NoID {
-			cmd := ""
-			if ref != "" {
-				cmd = "devopsy @" + ref + " --project-users add " + u.Project
-			}
-			warn("project user "+u.User+" for "+u.Project+" has no id: vets get none for "+u.Project+", and its releases no DEVOPSY_PROJECT_ID",
-				offer(report.Fix, "give it one by its add again:", cmd, "give it one by its --project-users add "+u.Project+" again, by this server's address"))
 		}
 		if dr.StaleUnread != "" {
 			warn("the door's pieces on the host were not checked: " + dr.StaleUnread)

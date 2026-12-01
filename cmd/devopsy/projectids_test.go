@@ -153,24 +153,3 @@ func TestDoorStartRewritesLiveUsers(t *testing.T) {
 		t.Errorf("an entry with no id: %q (%v), the list %q", got, err, readString(list))
 	}
 }
-
-// --server-info's project users with no id (idlessUsers): one with an entry and no id, which an
-// add before devopsy gave ids left and an add again gives one, never one under door: users: with
-// no entry, which gets its id at its first request, one with an id, or one whose id does not
-// read, which the door's settings unread say.
-func TestIdlessUsers(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	d := &remote.Door{Users: map[string]remote.DoorUser{
-		"devopsy-shop": {Project: "shop"}, "devopsy-blog": {Project: "blog"},
-		"devopsy-wiki": {Project: "wiki"}, "devopsy-news": {Project: "news"},
-	}}
-	for _, p := range []string{"shop", "blog", "news"} {
-		write(t, door.EntryFileOf(dir, p), "project: "+p+"\n", 0o600)
-	}
-	write(t, door.ProjectIDFileOf(dir, "blog"), "00000000000000bb\n", 0o600)
-	write(t, door.ProjectIDFileOf(dir, "news"), "not an id\n", 0o600)
-	if got := idlessUsers(d, dir); len(got) != 1 || got[0].User != "devopsy-shop" || got[0].Project != "shop" {
-		t.Errorf("with no id: %+v", got)
-	}
-}

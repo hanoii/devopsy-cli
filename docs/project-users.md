@@ -535,9 +535,7 @@ random, in the deploy user's config directory
 (`~/.config/devopsy/door/ids/devopsy-shop`). The id is the Unix user's:
 an `add` that makes the user writes a new one, replacing any that a user
 of that name left, and an `add` of a user that is there keeps its id, or
-gives it one if it has none and says so. A user added before devopsy
-gave ids has none: `--server-info` warns of each project user with an
-entry file and no id, and offers that `add`. A user under `door: users:`
+gives it one if it has none and says so. A user under `door: users:`
 with no entry file gets its id at its first request through the door. An
 id file that holds no id of that form is an error, never replaced: every
 door request refuses, and so does an `add` of that user while it is

@@ -222,9 +222,6 @@ type DoorFacts struct {
 	// Destroying are the project users whose --project-users remove --destroy did not complete,
 	// each with its project, by the deploy user's marks.
 	Destroying []KeylessUser `json:"destroying,omitempty"`
-	// NoID are the project users with an entry and no id, each with its project, which an add
-	// again gives one.
-	NoID []KeylessUser `json:"no_id,omitempty"`
 }
 
 // Disk is one filesystem and the paths that matter on it.
