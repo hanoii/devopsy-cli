@@ -450,7 +450,7 @@ func InheritWriteScript(t *Target, takes []string, pendingID string) string {
 	first := takes != nil && pendingID == ""
 	ready, current, names := "", "", `iw_takes=`+Quote(strings.Join(takes, " "))+"\n"
 	if first {
-		ready = serverReady(t)
+		ready = serverReady(t, ServerReadyRefuseWord)
 	}
 	if takes == nil {
 		// Checked before the lock, which then never makes $base, and again once it is held, as

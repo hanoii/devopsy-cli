@@ -10,8 +10,8 @@ import (
 // serverReady is what every release needs of the server (ServerReadyFlag), its release root
 // among it, checked first in what may make $base (an upload, a first release's inherited
 // variables): a refusal leaves nothing.
-func serverReady(t *Target) string {
-	return devopsyCall("", []string{ServerReadyFlag, ServerRef(t)}, false) + "\n"
+func serverReady(t *Target, words ...string) string {
+	return devopsyCall("", append([]string{ServerReadyFlag, ServerRef(t)}, words...), false) + "\n"
 }
 
 // UploadScript extracts a release from stdin, under the release lock,
