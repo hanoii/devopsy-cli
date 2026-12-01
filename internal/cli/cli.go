@@ -225,7 +225,7 @@ func ProjectRefused(err error) bool { return err != nil && !errors.Is(err, errNo
 
 // SafeProjectsEnv names, read only from devopsy's own environment (never a .env), the projects
 // (their directories, the one .devopsy/ is in, :-separated, each with what is below it) run
-// whoever owns them: a container's root over a checkout of the runner's user, in CI.
+// whoever owns them: a checkout another user made, trusted.
 const SafeProjectsEnv = "DEVOPSY_SAFE_PROJECTS"
 
 // projectOwned refuses the project at dot (its .devopsy/, of owner) for the user euid, as git

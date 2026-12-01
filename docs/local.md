@@ -8,7 +8,7 @@ in a parent directory refuses, naming its owner, rather than running
 its `.env` as you. `DEVOPSY_SAFE_PROJECTS`, read from your environment
 only (never a `.env`), names projects to run whoever owns them, their
 directories `:`-separated, each with what is below it, for example
-a container's root over a CI checkout.
+a checkout another user made that you trust.
 
 ```
 my-project/.devopsy/
