@@ -27,8 +27,8 @@ const ServerSetupFlag = "--server-setup-step"
 // flock), checked by stats and path lookups alone.
 const ServerReadyFlag = "--server-ready"
 
-// ServerReadyRefuseWord, after ServerReadyFlag's server, runs its refusals alone, without the
-// firewall's warning, the upload's one word on the setup: a first release's inherited
+// ServerReadyRefuseWord, after ServerReadyFlag's server, runs every refusal of it and no
+// warning, the upload's one word on the setup (the firewall's): a first release's inherited
 // variables are written before its upload, which says it.
 const ServerReadyRefuseWord = "refuse"
 

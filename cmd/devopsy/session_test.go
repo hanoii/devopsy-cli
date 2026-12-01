@@ -322,10 +322,49 @@ func TestDestroyInterruptedPastItsGateNeverSaysNothingRemoved(t *testing.T) {
 		t.Fatalf("devopsy did not end on Ctrl-C past its gate")
 	}
 	out := errs.String()
-	if code := cmd.ProcessState.ExitCode(); code != 130 || !strings.Contains(out, "devopsy: error: interrupted\n") {
-		t.Errorf("Ctrl-C in a destroy's step (exit %d, -1 is killed by the signal), want 130 and \"interrupted\" alone:\n%s", code, out)
+	if code := cmd.ProcessState.ExitCode(); code != 130 || !strings.Contains(out, "devopsy: error: interrupted\ndevopsy: | the destroy may have stopped halfway there\n") ||
+		strings.Count(out, "interrupted") != 1 || !strings.Contains(out, "$ devopsy @prod --destroy\n") {
+		t.Errorf("Ctrl-C in a destroy's step (exit %d, -1 is killed by the signal), want 130, \"interrupted\" once, what it may have left and the destroy again:\n%s", code, out)
 	}
 	if strings.Contains(out, "nothing removed") {
 		t.Errorf("Ctrl-C in a destroy's step says nothing was removed, with the destroy under way:\n%s", out)
+	}
+}
+
+// A gated session lost before its gate opened (ssh's 255, a host that refused the connection)
+// says its caller's nothing, never what it may have left past the gate: its script got
+// nothing and changed nothing (gatedSession, remote.Call's GateOpened).
+func TestGatedSessionLostBeforeItsGateSaysNothingChanged(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	refused := filepath.Join(t.TempDir(), "ssh")
+	write(t, refused, "#!/bin/sh\necho 'ssh: connect to host vm1 port 22: Connection refused' >&2\nexit 255\n", 0o755)
+	out, code := s.run([]string{"DEVOPSY_SSH_COMMAND=" + refused, "EXTRA=x"}, "@prod", "--vars", "set", "EXTRA")
+	if code != 255 || !strings.Contains(out, "nothing changed") {
+		t.Errorf("--vars set to a host that refused the connection (%d), want 255 and nothing changed:\n%s", code, out)
+	}
+}
+
+// --vars set failing in its script's shell, with no word of devopsy's there (shared/ it cannot
+// write), says devopsy's error, its code kept: gatedSession says a failure itself
+// (sessionFailed) for every caller. Skipped as root, which writes into a read-only directory.
+func TestVarsSetFailingInItsShellSaysAnError(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root writes into a read-only directory")
+	}
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	shared := filepath.Join(s.root, "shop", "prod", "shared")
+	if err := os.Chmod(shared, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(shared, 0o755) })
+	out, code := s.run([]string{"EXTRA=x"}, "@prod", "--vars", "set", "EXTRA")
+	if code == 0 {
+		t.Fatalf("--vars set went through with shared/ read-only:\n%s", out)
+	}
+	if !strings.Contains(out, "devopsy: error: ") {
+		t.Errorf("--vars set failing in its shell (%d) says no error of devopsy's:\n%s", code, out)
 	}
 }

@@ -1574,7 +1574,7 @@ func TestSyncInterruptWhileItsInheritWriteWaits(t *testing.T) {
 	go func() { _ = cmd.Wait(); close(done) }()
 	select {
 	case <-done:
-	case <-time.After(startWait):
+	case <-time.After(10 * time.Second):
 		os.Remove(busy)
 		<-done
 	}
@@ -1602,7 +1602,7 @@ func TestSyncWhoseLockWaitGaveUpExitsAsEveryWaitDoes(t *testing.T) {
 			t.Fatalf("%s: the wait for dev's lock did not give up (%d):\n%s", args[0], code, out)
 		}
 		if code != remote.LockGaveUpExit {
-			t.Errorf("%s, its wait for dev's lock given up and nothing changed: exit %d, want %d as main and the docs have it:\n%s", args[0], code, remote.LockGaveUpExit, out)
+			t.Errorf("%s, its wait for dev's lock given up and nothing changed: exit %d, want %d, a wait that gave up with nothing changed:\n%s", args[0], code, remote.LockGaveUpExit, out)
 		}
 	}
 }

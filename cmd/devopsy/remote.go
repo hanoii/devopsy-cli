@@ -1051,13 +1051,9 @@ func runDestroy(t *remote.Target, projectName string, args []string) int {
 			return failErr(err)
 		}
 	}
-	code, _, err := gatedSession(t, remote.DestroyScript(t, projectName), strings.NewReader(remote.AckInput), nil,
-		cutWords{nothing: "nothing removed", left: "the destroy may have stopped halfway there", remedies: []report.Remedy{report.Fix("", "devopsy @"+targetRef(t)+" --destroy")}})
-	if err != nil {
+	if _, err := gatedSession(t, remote.DestroyScript(t, projectName), strings.NewReader(remote.AckInput), nil,
+		cutWords{failed: "could not destroy @" + targetRef(t), nothing: "nothing removed", left: "the destroy may have stopped halfway there", remedies: []report.Remedy{report.Fix("", "devopsy @"+targetRef(t)+" --destroy")}}); err != nil {
 		return failErr(err)
-	}
-	if code != 0 {
-		return code
 	}
 	return purgeLeftovers(t, purge, terminal)
 }

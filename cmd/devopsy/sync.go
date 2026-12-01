@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -220,15 +219,10 @@ func syncPreflight(c, p *remote.Target, projectName string, reset bool, child *r
 	if probe {
 		check += remote.SameMachineMark(job.id)
 	}
-	var seen atomic.Bool
-	code, err := remote.Call{Target: p, Script: check, Stdin: bytes.NewReader(nil), Stdout: &out, ErrorSeen: &seen}.Run(context.Background())
-	if err != nil {
+	// Named by its address alone: whether it is the parent takes the probe, which reads the
+	// check's output.
+	if err := parentCheck(p, check, &out); err != nil {
 		return nil, err
-	}
-	if code != 0 {
-		// Named by its address alone: whether it is the parent takes the probe, which reads the
-		// check's output.
-		return nil, sessionFailed(seen.Load(), fmt.Sprintf("could not check @%s (%d)", targetRef(p), code))
 	}
 	if probe && sameMachine(c, job.id, remote.ParseSameMark(out.String())) {
 		job.sameHost = true

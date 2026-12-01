@@ -120,16 +120,11 @@ func inheritVars(ctx context.Context, job *syncJob, rlog *releaseLog, pending bo
 	}
 	var res bytes.Buffer
 	// Gated: the variables go once the child holds its release lock.
-	code, said, err := gatedSession(c, remote.InheritWriteScript(c, takes, pendingID), strings.NewReader(remote.GatedInput(lines.String())), &res, cut)
-	switch {
-	case err != nil:
+	// Its code kept: a wait for the child's lock that gave up, the first wait of every sync,
+	// exits remote.LockGaveUpExit, nothing changed.
+	cut.failed = fmt.Sprintf("could not write @%s's inherited variables", targetRef(c))
+	if _, err := gatedSession(c, remote.InheritWriteScript(c, takes, pendingID), strings.NewReader(remote.GatedInput(lines.String())), &res, cut); err != nil {
 		return err
-	case code == remote.LockGaveUpExit:
-		// Its wait for the child's lock gave up, nothing changed: the first wait of every sync,
-		// whose exit says to run it again.
-		return &cli.ExitError{Code: code, Err: sessionFailed(said, fmt.Sprintf("could not write @%s's inherited variables (%d)", targetRef(c), code))}
-	case code != 0:
-		return sessionFailed(said, fmt.Sprintf("could not write @%s's inherited variables (%d)", targetRef(c), code))
 	}
 	takes, shadowed := remote.ParseInheritWritten(res.String())
 	job.take(takes)
@@ -172,12 +167,8 @@ func runInherit(t *remote.Target, projectName string, args []string) int {
 	// The parent's names; the child's current release is the write's to check, which reads
 	// what it takes there.
 	var out bytes.Buffer
-	code, err := remote.Call{Target: p, Script: remote.ParentInheritScript(p), Stdin: bytes.NewReader(nil), Stdout: &out}.Run(context.Background())
-	if err != nil {
+	if err := parentCheck(p, remote.ParentInheritScript(p), &out); err != nil {
 		return failErr(err)
-	}
-	if code != 0 {
-		return fail(fmt.Sprintf("could not check @%s (%d)", targetRef(p), code))
 	}
 	if !remote.ParseCurrent(out.String()).Current {
 		return fail(fmt.Sprintf("@%s (%s:%s) has no current release: release it first", targetRef(p), p.Host, p.Path))

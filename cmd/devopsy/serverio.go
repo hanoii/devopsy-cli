@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -185,37 +186,59 @@ func interruptible() (context.Context, func()) {
 // watcher's SIGTERM, the session gone).
 var errInterrupted = errors.New("interrupted")
 
-// cutWords are what a gated session's caller says of it cut: before its script held its lock,
-// nothing (for example "nothing removed"), after "interrupted: "; past it, or with the session
-// lost (ssh's 255), left, what it may have left, with remedies, the way on.
+// cutWords are what a gated session's caller says of it: failed, what did not happen when
+// its script failed (for example "could not remove @vm1:prod"), said with the code; before its
+// script held its lock, cut there or the session lost, nothing (for example "nothing
+// removed"); past it, left, what it may have left, with remedies, the way on.
 type cutWords struct {
-	nothing, left string
-	remedies      []report.Remedy
+	failed, nothing, left string
+	remedies              []report.Remedy
 }
 
 // gatedSession runs script on t as a gated session (remote.Call's Gate: its stdin goes once
 // the script holds its lock), its stdout to stdout, and devopsy, not ssh, takes Ctrl-C
-// (NoInterrupt). A Ctrl-C or SIGTERM ends it, exit 130: before the script held its lock,
-// nothing changed, said "interrupted: <cut.nothing>"; past it "interrupted", with cut.left and
-// its remedies. A lost session (255) is said with cut.left and its remedies too, exit 255.
-// Otherwise its code, and said, whether an error of the server's reached the operator
-// (sessionFailed).
-func gatedSession(t *remote.Target, script string, stdin io.Reader, stdout io.Writer, cut cutWords) (code int, said bool, err error) {
+// (NoInterrupt). It says nothing itself and returns the error its caller fails on (failErr):
+//   - a Ctrl-C or SIGTERM, exit 130: before the script held its lock "interrupted:
+//     <cut.nothing>", past it "interrupted" with cut.left and its remedies;
+//   - a lost session (255): cut.nothing before the lock, cut.left and its remedies past it;
+//   - a script that failed, its code kept: cut.failed, said above when the server's error
+//     reached the operator (sessionFailed).
+func gatedSession(t *remote.Target, script string, stdin io.Reader, stdout io.Writer, cut cutWords) (int, error) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	var opened, seen atomic.Bool
-	code, err = remote.Call{Target: t, Script: script, Stdin: stdin, Stdout: stdout, Gate: true, GateOpened: &opened, ErrorSeen: &seen, NoInterrupt: true}.Run(ctx)
+	code, err := remote.Call{Target: t, Script: script, Stdin: stdin, Stdout: stdout, Gate: true, GateOpened: &opened, ErrorSeen: &seen, NoInterrupt: true}.Run(ctx)
 	switch {
 	case ctx.Err() != nil && !opened.Load():
-		return 130, false, fmt.Errorf("%w: %s", errInterrupted, cut.nothing)
+		return 130, fmt.Errorf("%w: %s", errInterrupted, cut.nothing)
 	case ctx.Err() != nil:
-		return 130, false, &report.Failure{Msg: "interrupted", Details: []string{cut.left}, Remedies: cut.remedies, Err: errInterrupted}
+		f := report.Wrapf(cut.remedies, "%w", errInterrupted)
+		f.Details = []string{cut.left}
+		return 130, f
 	case err != nil:
-		return code, false, err
+		return code, err
+	case code == sshLost && !opened.Load():
+		return code, &cli.ExitError{Code: sshLost, Err: errors.New(lostSays(t, "", cut.nothing))}
 	case code == sshLost:
-		return code, false, &cli.ExitError{Code: sshLost, Err: &report.Failure{Msg: lostSays(t, "", cut.left), Remedies: cut.remedies}}
+		return code, &cli.ExitError{Code: sshLost, Err: &report.Failure{Msg: lostSays(t, "", cut.left), Remedies: cut.remedies}}
+	case code != 0:
+		return code, &cli.ExitError{Code: code, Err: sessionFailed(seen.Load(), fmt.Sprintf("%s (%d)", cut.failed, code))}
 	}
-	return code, seen.Load(), nil
+	return 0, nil
+}
+
+// parentCheck runs a sync's or --inherit's check of the parent p (script), its stdout to out:
+// a refusal its script says, the check's own failure said once (sessionFailed).
+func parentCheck(p *remote.Target, script string, out io.Writer) error {
+	var seen atomic.Bool
+	code, err := remote.Call{Target: p, Script: script, Stdin: bytes.NewReader(nil), Stdout: out, ErrorSeen: &seen}.Run(context.Background())
+	if err != nil {
+		return err
+	}
+	if code != 0 {
+		return sessionFailed(seen.Load(), fmt.Sprintf("could not check @%s (%d)", targetRef(p), code))
+	}
+	return nil
 }
 
 // sessionFailed is the operator's word on a session that failed, msg: said above (saidAbove,

@@ -2544,6 +2544,16 @@ func TestDoorFirewallWarnsForTheAdmin(t *testing.T) {
 		if b.String() != c.want || goesOn != (name != "unloaded") {
 			t.Errorf("%s (goes on %v): %q, want %q", name, goesOn, b.String(), c.want)
 		}
+		// --server-ready's refuse word (a first release's write of what it inherits) refuses
+		// the same and says no warning, the upload's word.
+		b.Reset()
+		want := ""
+		if name == "unloaded" {
+			want = c.want
+		}
+		if goesOn := refuseDoorFirewall(l, c.answer, c.err); b.String() != want || goesOn != (name != "unloaded") {
+			t.Errorf("%s, refusals alone (goes on %v): %q, want %q", name, goesOn, b.String(), want)
+		}
 	}
 }
 

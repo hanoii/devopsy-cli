@@ -302,8 +302,8 @@ func runSnapshots(t *remote.Target, projectName string, args []string) int {
 			return 1
 		}
 		// The server keeps a snapshot only once it read the whole tar.
-		code, _, err := gatedSession(t, remote.SnapshotImportScript(t, projectName), os.Stdin, nil,
-			cutWords{nothing: "nothing imported", left: "the snapshot is imported only if the server got all of it", remedies: []report.Remedy{remote.SeeHint(targetRef(t), "whether it did", "--snapshots")}})
+		code, err := gatedSession(t, remote.SnapshotImportScript(t, projectName), os.Stdin, nil,
+			cutWords{failed: "could not import the snapshot into @" + targetRef(t), nothing: "nothing imported", left: "the snapshot is imported only if the server got all of it", remedies: []report.Remedy{remote.SeeHint(targetRef(t), "whether it did", "--snapshots")}})
 		if err != nil {
 			return failErr(err)
 		}

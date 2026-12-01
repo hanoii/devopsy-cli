@@ -246,12 +246,9 @@ func varValue(k string, only, show bool, lookup func(string) (string, bool)) (st
 func editVars(t *remote.Target, level *remote.Level, script, stdin, verb string, keys, empty []string) int {
 	var out bytes.Buffer
 	// Gated: the values go once the server holds the release lock.
-	code, _, err := gatedSession(t, script, strings.NewReader(remote.GatedInput(stdin)), &out, cutWords{nothing: "nothing changed", left: "the values may be saved there or not"})
-	if err != nil {
+	if _, err := gatedSession(t, script, strings.NewReader(remote.GatedInput(stdin)), &out,
+		cutWords{failed: "could not " + verb + " " + strings.Join(keys, ", ") + " on @" + targetRef(t), nothing: "nothing changed", left: "the values may be saved there or not"}); err != nil {
 		return failErr(err)
-	}
-	if code != 0 {
-		return code
 	}
 	file, applied := remote.ParseVarsApplied(out.String())
 	report.Default().Debug("the file: " + t.Host + ":" + file)
