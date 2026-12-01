@@ -74,7 +74,7 @@ func runRemoteExport(t *remote.Target, projectName string, args []string) int {
 	defer r.Close()
 	defer w.Close()
 	defer heartbeat(w)()
-	code, err := remote.Call{Target: t, Script: "export " + remote.SyncWatchEnv + "=1\n" + remote.HeartbeatLine() + remote.ExportScript(t, projectName, args[0]), Stdin: r, Stdout: os.Stdout}.Run(context.Background())
+	code, err := remote.Call{Target: t, Script: "export " + remote.SyncWatchEnv + "=1\n" + remote.ExportScript(t, projectName, args[0]), Heartbeat: true, Stdin: r, Stdout: os.Stdout}.Run(context.Background())
 	if err != nil {
 		return failErr(err)
 	}

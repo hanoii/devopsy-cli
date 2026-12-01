@@ -3,9 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/remote"
@@ -26,12 +26,13 @@ func readParent(ctx context.Context, p *remote.Target) (parentVars, error) {
 	var out bytes.Buffer
 	// A parent out of reach fails in seconds (SSHOptions' connect
 	// timeout).
-	code, err := remote.Call{Target: p, Script: remote.ParentReadScript(p), Stdin: bytes.NewReader(nil), Stdout: &out}.Run(ctx)
+	var seen atomic.Bool
+	code, err := remote.Call{Target: p, Script: remote.ParentReadScript(p), Stdin: bytes.NewReader(nil), Stdout: &out, ErrorSeen: &seen}.Run(ctx)
 	if err != nil {
 		return parentVars{}, err
 	}
 	if code != 0 {
-		return parentVars{}, fmt.Errorf("could not read the variables of @%s (%d)", targetRef(p), code)
+		return parentVars{}, sessionFailed(seen.Load(), fmt.Sprintf("could not read the variables of @%s (%d)", targetRef(p), code))
 	}
 	levels, err := traceLevels(out.String())
 	if err != nil {
@@ -81,7 +82,7 @@ func traceLevels(trace string) (map[string]map[string]string, error) {
 // key set there too is named. A key the parent does not set is reported,
 // never written. Values travel over SSH's stdin, and only names are
 // printed.
-func inheritVars(ctx context.Context, job *syncJob, rlog *releaseLog, pending bool, nothing string) error {
+func inheritVars(ctx context.Context, job *syncJob, rlog *releaseLog, pending bool, cut cutWords) error {
 	c, p := job.child, job.parent
 	log := report.Default().Tee(rlog.Line)
 	// The parent's values, when it passes any on.
@@ -119,15 +120,16 @@ func inheritVars(ctx context.Context, job *syncJob, rlog *releaseLog, pending bo
 	}
 	var res bytes.Buffer
 	// Gated: the variables go once the child holds its release lock.
-	code, err := gatedSession(c, remote.InheritWriteScript(c, takes, pendingID), strings.NewReader(remote.GatedInput(lines.String())), &res, nothing)
+	code, said, err := gatedSession(c, remote.InheritWriteScript(c, takes, pendingID), strings.NewReader(remote.GatedInput(lines.String())), &res, cut)
 	switch {
 	case err != nil:
 		return err
-	case code == 255:
-		return errors.New(lostSays(c, "while it wrote what it inherits", "its inherited variables are its parent's or as they were"))
+	case code == remote.LockGaveUpExit:
+		// Its wait for the child's lock gave up, nothing changed: the first wait of every sync,
+		// whose exit says to run it again.
+		return &cli.ExitError{Code: code, Err: sessionFailed(said, fmt.Sprintf("could not write @%s's inherited variables (%d)", targetRef(c), code))}
 	case code != 0:
-		// Its script said why.
-		return saidAbove{fmt.Sprintf("could not write @%s's inherited variables (%d)", targetRef(c), code)}
+		return sessionFailed(said, fmt.Sprintf("could not write @%s's inherited variables (%d)", targetRef(c), code))
 	}
 	takes, shadowed := remote.ParseInheritWritten(res.String())
 	job.take(takes)
@@ -182,8 +184,9 @@ func runInherit(t *remote.Target, projectName string, args []string) int {
 	}
 	job.inherit = remote.ParseInherit(out.String())
 	rlog := newReleaseLog("inherit", t)
-	if err := inheritVars(context.Background(), job, rlog, false, "inherited"); err != nil {
-		return failInherit(err, "")
+	cut := cutWords{nothing: "nothing inherited", left: "its inherited variables are its parent's or as they were"}
+	if err := inheritVars(context.Background(), job, rlog, false, cut); err != nil {
+		return failInherit(err, cut)
 	}
 	if len(job.inherit) == 0 {
 		// Nothing inherited now: what was went, as a sync replaces the file.

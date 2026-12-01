@@ -45,9 +45,13 @@ type Call struct {
 	AlsoNeeds []string
 	// Gate sends Stdin only once the script prints LockedMarker (lockedGate), holding the
 	// release lock: what is sent while it waits would otherwise reach a script whose operator
-	// left meanwhile. It carries the heartbeat's line, so its script's --stdin-guard counts in
-	// the session's beat (a test's shortened one; at the real beat the same two minutes).
+	// left meanwhile. It carries the heartbeat's line (Heartbeat).
 	Gate bool
+	// Heartbeat sends the heartbeat's line in front of the script (HeartbeatLine), so the
+	// server's devopsy counts its quiet times in the session's beat (a test's shortened one):
+	// a gated session's --stdin-guard, a holder's, a push's, an activation's or an export's
+	// watcher. Gate implies it.
+	Heartbeat bool
 	// GateOpened is set once a gated script holds its lock (LockedMarker): what it does from
 	// then on may change something, and an interrupt before it changed nothing.
 	GateOpened *atomic.Bool
@@ -127,8 +131,7 @@ func (c Call) Run(ctx context.Context) (int, error) {
 	// The script's needs, read from the script alone: the lines added below are values, the
 	// operator's command among them, never a script's own words.
 	needs := needsLine(script, c.AlsoNeeds...)
-	if c.Gate {
-		// A gated session's stdin guard counts in the session's beat (a test's shortened one).
+	if c.Gate || c.Heartbeat {
 		script = HeartbeatLine() + script
 	}
 	script = sessionExports(t, os.Getenv("NO_COLOR") != "") + script

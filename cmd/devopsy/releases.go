@@ -114,7 +114,8 @@ func runReleases(t *remote.Target, projectName string, args []string) int {
 	for i, r := range chosen {
 		ids[i] = r.ID
 	}
-	code, err = gatedSession(t, remote.ReleasesRemoveScript(t, projectName, ids, slices.Contains(words[1:], "failed")), strings.NewReader(remote.AckInput), nil, "removed")
+	code, _, err = gatedSession(t, remote.ReleasesRemoveScript(t, projectName, ids, slices.Contains(words[1:], "failed")), strings.NewReader(remote.AckInput), nil,
+		cutWords{nothing: "nothing removed", left: "the removal may have stopped halfway, and the next one there takes it up", remedies: []report.Remedy{remote.SeeHint(targetRef(t), "what is left", "--releases")}})
 	if err != nil {
 		return failErr(err)
 	}

@@ -624,8 +624,9 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	// variables check finds it; a later one's into the pending file
 	// the sync reads, moved into place once the copy is in.
 	if job != nil {
-		if err := inheritVars(context.Background(), job, rlog, !job.first, "released"); err != nil {
-			return failInherit(err, "nothing released")
+		cut := cutWords{nothing: "nothing released", left: "nothing released"}
+		if err := inheritVars(context.Background(), job, rlog, !job.first, cut); err != nil {
+			return failInherit(err, cut)
 		}
 	}
 	src := record.Mode
@@ -1050,12 +1051,10 @@ func runDestroy(t *remote.Target, projectName string, args []string) int {
 			return failErr(err)
 		}
 	}
-	code, err := gatedSession(t, remote.DestroyScript(t, projectName), strings.NewReader(remote.AckInput), nil, "removed")
+	code, _, err := gatedSession(t, remote.DestroyScript(t, projectName), strings.NewReader(remote.AckInput), nil,
+		cutWords{nothing: "nothing removed", left: "the destroy may have stopped halfway there", remedies: []report.Remedy{report.Fix("", "devopsy @"+targetRef(t)+" --destroy")}})
 	if err != nil {
 		return failErr(err)
-	}
-	if code == sshLost {
-		lostRerun(t, "the destroy may have stopped halfway there", "--destroy")
 	}
 	if code != 0 {
 		return code
@@ -1229,7 +1228,7 @@ func liveSession(t *remote.Target, script string, rlog *releaseLog, log *report.
 	var past atomic.Bool
 	live := past.Load
 	go func() {
-		code, err := remote.Call{Target: t, Script: remote.WatchEnv + "=1\n" + remote.HeartbeatLine() + script, Stdin: r, Log: rlog,
+		code, err := remote.Call{Target: t, Script: remote.WatchEnv + "=1\n" + script, Heartbeat: true, Stdin: r, Log: rlog,
 			Beat: w, Live: &past, ErrorSeen: words.erred, NoInterrupt: true}.Run(ctx)
 		done <- result{code, err}
 	}()

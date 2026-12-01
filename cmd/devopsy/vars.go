@@ -246,7 +246,7 @@ func varValue(k string, only, show bool, lookup func(string) (string, bool)) (st
 func editVars(t *remote.Target, level *remote.Level, script, stdin, verb string, keys, empty []string) int {
 	var out bytes.Buffer
 	// Gated: the values go once the server holds the release lock.
-	code, err := gatedSession(t, script, strings.NewReader(remote.GatedInput(stdin)), &out, "changed")
+	code, _, err := gatedSession(t, script, strings.NewReader(remote.GatedInput(stdin)), &out, cutWords{nothing: "nothing changed", left: "the values may be saved there or not"})
 	if err != nil {
 		return failErr(err)
 	}

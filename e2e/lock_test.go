@@ -151,8 +151,8 @@ func TestRemovalsCutWhileWaiting(t *testing.T) {
 		background(t, dir, "DEVOPSY_SERVER=server devopsy @prod --release; echo exit=$?", "/tmp/cutholder.log")
 		eventually(t, time.Minute, command+": prepare waiting", func() bool { return exists(t, "preparing") })
 		// On a terminal of its own, as inTerminal, but out of a shell's
-		// background, which would start it with SIGINT ignored: these
-		// commands take no Ctrl-C of their own, the terminal's ends them.
+		// background, which would start it with SIGINT ignored: the
+		// terminal's Ctrl-C must reach devopsy, which ends the session.
 		if out, code := op(t, dir, "rm -f /tmp/cutwait && setsid -f script -qfec "+quote("devopsy @server:prod "+command)+" /tmp/cutwait >/dev/null 2>&1 </dev/null"); code != 0 {
 			t.Fatalf("starting %s (%d): %s", command, code, out)
 		}

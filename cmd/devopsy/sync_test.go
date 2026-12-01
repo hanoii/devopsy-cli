@@ -1582,6 +1582,30 @@ func TestSyncInterruptWhileItsInheritWriteWaits(t *testing.T) {
 	}
 }
 
+// A sync, and a release that syncs, whose wait for the child's release lock gave up with
+// nothing changed exits remote.LockGaveUpExit, the code the docs give for "run it again"
+// (docs/local.md): the write of what the child inherits, every sync's first wait for that
+// lock, keeps its script's code.
+func TestSyncWhoseLockWaitGaveUpExitsAsEveryWaitDoes(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release"); code != 0 {
+		t.Fatalf("dev's first release (%d):\n%s", code, out)
+	}
+	// The child's release lock never comes: flock on fd 9 fails at once, with a wait and without.
+	s.fake("flock", "#!/bin/sh\necho \"flock $*\" >> \"$DOCKER_LOG\"\ncase \"$*\" in '-n 9'|'-w 600 9') exit 1 ;; esac\nexit 0\n")
+	for _, args := range [][]string{{"--sync", "--yes"}, {"--release-sync", "--yes"}} {
+		out, code := s.run(nil, append([]string{"@dev"}, args...)...)
+		if !strings.Contains(out, "did not end in 10 minutes") {
+			t.Fatalf("%s: the wait for dev's lock did not give up (%d):\n%s", args[0], code, out)
+		}
+		if code != remote.LockGaveUpExit {
+			t.Errorf("%s, its wait for dev's lock given up and nothing changed: exit %d, want %d as main and the docs have it:\n%s", args[0], code, remote.LockGaveUpExit, out)
+		}
+	}
+}
+
 // --sync reruns the run step of what is deployed on the child: the
 // release's own config on the server decides, as for a rollback or a
 // restart, never the checkout, which may be another branch.

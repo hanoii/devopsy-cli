@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
@@ -184,34 +185,58 @@ func interruptible() (context.Context, func()) {
 // watcher's SIGTERM, the session gone).
 var errInterrupted = errors.New("interrupted")
 
-// failInherit fails the command on inheritVars' err, then (when not empty) what did not happen:
-// an interrupt as gatedSession said it.
-func failInherit(err error, then string) int {
-	if errors.Is(err, errInterrupted) {
-		return failErr(err)
-	}
-	if then != "" {
-		return failErr(fmt.Errorf("inherit: %w: %s", err, then))
-	}
-	return failErr(fmt.Errorf("inherit: %w", err))
+// cutWords are what a gated session's caller says of it cut: before its script held its lock,
+// nothing (for example "nothing removed"), after "interrupted: "; past it, or with the session
+// lost (ssh's 255), left, what it may have left, with remedies, the way on.
+type cutWords struct {
+	nothing, left string
+	remedies      []report.Remedy
 }
 
 // gatedSession runs script on t as a gated session (remote.Call's Gate: its stdin goes once
-// the script holds its lock), its stdout to stdout. A Ctrl-C or SIGTERM ends it: before the script
-// held its lock, nothing changed, said "interrupted: nothing <nothing>"; after, errInterrupted
-// alone, its script cut wherever it was. Either is exit 130 (failErr).
-func gatedSession(t *remote.Target, script string, stdin io.Reader, stdout io.Writer, nothing string) (int, error) {
+// the script holds its lock), its stdout to stdout, and devopsy, not ssh, takes Ctrl-C
+// (NoInterrupt). A Ctrl-C or SIGTERM ends it, exit 130: before the script held its lock,
+// nothing changed, said "interrupted: <cut.nothing>"; past it "interrupted", with cut.left and
+// its remedies. A lost session (255) is said with cut.left and its remedies too, exit 255.
+// Otherwise its code, and said, whether an error of the server's reached the operator
+// (sessionFailed).
+func gatedSession(t *remote.Target, script string, stdin io.Reader, stdout io.Writer, cut cutWords) (code int, said bool, err error) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	var opened atomic.Bool
-	code, err := remote.Call{Target: t, Script: script, Stdin: stdin, Stdout: stdout, Gate: true, GateOpened: &opened}.Run(ctx)
-	if ctx.Err() != nil {
-		if opened.Load() {
-			return 130, errInterrupted
-		}
-		return 130, fmt.Errorf("%w: nothing %s", errInterrupted, nothing)
+	var opened, seen atomic.Bool
+	code, err = remote.Call{Target: t, Script: script, Stdin: stdin, Stdout: stdout, Gate: true, GateOpened: &opened, ErrorSeen: &seen, NoInterrupt: true}.Run(ctx)
+	switch {
+	case ctx.Err() != nil && !opened.Load():
+		return 130, false, fmt.Errorf("%w: %s", errInterrupted, cut.nothing)
+	case ctx.Err() != nil:
+		return 130, false, &report.Failure{Msg: "interrupted", Details: []string{cut.left}, Remedies: cut.remedies, Err: errInterrupted}
+	case err != nil:
+		return code, false, err
+	case code == sshLost:
+		return code, false, &cli.ExitError{Code: sshLost, Err: &report.Failure{Msg: lostSays(t, "", cut.left), Remedies: cut.remedies}}
 	}
-	return code, err
+	return code, seen.Load(), nil
+}
+
+// sessionFailed is the operator's word on a session that failed, msg: said above (saidAbove,
+// info) when an error of the server's reached the operator (remote.Call's ErrorSeen, said),
+// else its own error, which says the command fails.
+func sessionFailed(said bool, msg string) error {
+	if said {
+		return saidAbove{msg}
+	}
+	return errors.New(msg)
+}
+
+// failInherit fails the command on inheritVars' err, with what did not happen (cut.nothing),
+// the words the caller gave inheritVars; an interrupt and a lost session as gatedSession said
+// them.
+func failInherit(err error, cut cutWords) int {
+	var e *cli.ExitError
+	if errors.Is(err, errInterrupted) || errors.As(err, &e) && e.Code == sshLost {
+		return failErr(err)
+	}
+	return failErr(fmt.Errorf("inherit: %w: %s", err, cut.nothing))
 }
 
 // interrupted is err, or errInterrupted once ctx ended, whatever err

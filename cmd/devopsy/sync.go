@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -219,15 +220,15 @@ func syncPreflight(c, p *remote.Target, projectName string, reset bool, child *r
 	if probe {
 		check += remote.SameMachineMark(job.id)
 	}
-	code, err := remote.Call{Target: p, Script: check, Stdin: bytes.NewReader(nil), Stdout: &out}.Run(context.Background())
+	var seen atomic.Bool
+	code, err := remote.Call{Target: p, Script: check, Stdin: bytes.NewReader(nil), Stdout: &out, ErrorSeen: &seen}.Run(context.Background())
 	if err != nil {
 		return nil, err
 	}
 	if code != 0 {
-		// The check said why.
 		// Named by its address alone: whether it is the parent takes the probe, which reads the
 		// check's output.
-		return nil, saidAbove{fmt.Sprintf("could not check @%s (%d)", targetRef(p), code)}
+		return nil, sessionFailed(seen.Load(), fmt.Sprintf("could not check @%s (%d)", targetRef(p), code))
 	}
 	if probe && sameMachine(c, job.id, remote.ParseSameMark(out.String())) {
 		job.sameHost = true
@@ -355,7 +356,7 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog)
 	holderCtx, endHolder := context.WithCancel(context.Background())
 	defer endHolder()
 	go func() {
-		code, err := remote.Call{Target: job.child, Script: remote.HeartbeatLine() + script, Stdin: r, Stdout: out, Stderr: mwErr, Log: rlog, Beat: w, NoInterrupt: true}.Run(holderCtx)
+		code, err := remote.Call{Target: job.child, Script: script, Heartbeat: true, Stdin: r, Stdout: out, Stderr: mwErr, Log: rlog, Beat: w, NoInterrupt: true}.Run(holderCtx)
 		done <- result{code, err}
 	}()
 	// Interrupted before the marker, devopsy answers abort at once and
@@ -629,7 +630,7 @@ func runPush(ctx context.Context, job *syncJob, base, hostKeys string, rlog *rel
 	}
 	defer heartbeat(w)()
 	// The push relays the child's rows (childErr): its stream keeps their marks.
-	code, err := remote.Call{Target: p, Script: remote.HeartbeatLine() + remote.PushScript(p, job.parentName, env), Stdin: r, Log: rlog,
+	code, err := remote.Call{Target: p, Script: remote.PushScript(p, job.parentName, env), Heartbeat: true, Stdin: r, Log: rlog,
 		Relay: remote.RelayName(job.child.Address), NoInterrupt: true}.Run(ctx)
 	if err != nil {
 		log.Fail(err)
@@ -714,8 +715,9 @@ func runSync(t *remote.Target, projectName string, reset bool, args []string) in
 	log.Info(fmt.Sprintf("%s @%s into @%s (%s:%s)", verb, targetRef(p), targetRef(t), t.Host, t.Path))
 	// The parent's variables first, into the child's pending file: the
 	// holder reads its labels from them; on go they move into place.
-	if err := inheritVars(context.Background(), job, rlog, true, "synced"); err != nil {
-		return failInherit(err, "nothing synced")
+	cut := cutWords{nothing: "nothing synced", left: "nothing synced"}
+	if err := inheritVars(context.Background(), job, rlog, true, cut); err != nil {
+		return failInherit(err, cut)
 	}
 	o := job.sameServer(&remote.SyncOptions{From: p.Address, ID: job.id, Images: job.images, Reset: reset, Again: flag})
 	// --accept-image lets the child's images through the check against the

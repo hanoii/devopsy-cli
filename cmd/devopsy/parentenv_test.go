@@ -38,8 +38,8 @@ func TestParentServerLevelsNotCopied(t *testing.T) {
 }
 
 // --inherit into a child whose parent inherits nothing empties the child's shared/inherit.env;
-// a write that fails on the server (its exit, no ssh error) says the exit code, never an error
-// it does not have. Skipped as root, which writes into a read-only directory; the checks run
+// a write that fails on the server in its shell (its exit, no ssh error, no word of devopsy's
+// there) is the operator's error, with the exit code, never one it does not have. Skipped as root, which writes into a read-only directory; the checks run
 // as a plain user.
 func TestInheritNothingFailureSaysItsExit(t *testing.T) {
 	t.Parallel()
@@ -61,7 +61,7 @@ func TestInheritNothingFailureSaysItsExit(t *testing.T) {
 	if code == 0 {
 		t.Fatalf("--inherit went through with the child's shared/ read-only:\n%s", out)
 	}
-	if !strings.Contains(out, "could not write @dev's inherited variables (") || strings.Contains(out, "%!") {
+	if !strings.Contains(out, "devopsy: error: inherit: could not write @dev's inherited variables (") || strings.Contains(out, "%!") {
 		t.Errorf("the failure says no exit code, or a formatting error of Go's (a nil error wrapped with %%w):\n%s", out)
 	}
 }
