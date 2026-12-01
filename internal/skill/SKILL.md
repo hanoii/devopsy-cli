@@ -343,8 +343,9 @@ what `config.yaml` sets.
   `--borders` draws it in a box, and `borders: true` in the user config
   only at a terminal, so piped output stays plain), then
   `devopsy @<target> --log` (the last release's; `--log <id>` another's).
-  `--releases` marks each release: FAILED (never went live, or its run
-  step failed), ROLLED BACK, INCOMPLETE (cut off before it went live),
+  `--releases` marks each release: FAILED (never went live, cut off
+  while getting its images included, or its run step failed), ROLLED
+  BACK, INCOMPLETE (cut off before it started getting its images),
   IN PROGRESS, SYNCING, CUT (current, cut off past its switch: its run
   step may not have run).
 - A mark `--status` shows (a release cut off past its switch, a sync, an

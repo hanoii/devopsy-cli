@@ -228,7 +228,11 @@ Before the switch, a release depends on your session:
   itself being stopped that long. A release that syncs waits 90 seconds.
   Syncs and `--export` do the same; `--import` waits for 2 minutes of
   silence.
-- Ctrl-C cancels the release, which `--releases` then shows `INCOMPLETE`.
+- Ctrl-C cancels the release.
+
+A release cancelled while it gets its images (step 5, a build or a pull)
+undoes what it fetched and is marked failed: `--releases` shows it
+`FAILED`. One cancelled before then is left as uploaded, `INCOMPLETE`.
 
 From the switch on (step 6 above), the release finishes on its own, or
 fails and brings the previous release back, and `--log` shows how. A
@@ -398,16 +402,18 @@ write those names.
 
 `--releases` marks a release by its state:
 
-- `FAILED`: it never went live, or its run step failed; it never counts
-  toward `keep`, and `--releases remove failed` removes it.
+- `FAILED`: it never went live (a failure, or a Ctrl-C or a dropped
+  session while it got its images), or its run step failed; it never
+  counts toward `keep`, and `--releases remove failed` removes it.
 - `ROLLED BACK`: a rollback left it; it is never rolled back to again,
   and `--releases remove failed` removes it.
 - `IN PROGRESS`: a release being made now, between its upload and its
   switch.
 - `INCOMPLETE`: uploaded and never made current, nothing working on it:
-  cut off before its switch (a Ctrl-C, a dropped session). Older than
-  the current release, `--releases remove failed` removes it; newer, it
-  may still be a release on its way, so only its id does.
+  cut off before it started getting its images (a Ctrl-C, a dropped
+  session). Older than the current release, `--releases remove failed`
+  removes it; newer, it may still be a release on its way, so only its
+  id does.
 - `SYNCING`: the current release, while a sync into it runs.
 - `CUT`: the current release, made so by an activation cut off past its
   switch, its run step perhaps never run; `--status` says what finishes
@@ -420,10 +426,10 @@ their images. A release can be named by the start of its id where
 devopsy asks first, showing the whole id: with `--yes` the id is whole,
 so a slip (`2026`, the start of every id) removes nothing. `failed`
 can be given beside ids, and stands for every release that never went
-live, whose run failed, or that a rollback left. A release cut off
-before its switch counts as failed only when it is older than the
-current one. A newer one may still be between its upload and its
-activation, so name it by id.
+live, whose run failed, or that a rollback left. An `INCOMPLETE`
+release counts as failed only when it is older than the current one.
+A newer one may still be between its upload and its activation, so name
+it by id.
 
 The current release is refused, and every id is checked before anything
 is removed. It asks first at a terminal, and takes `--yes` in scripts.
