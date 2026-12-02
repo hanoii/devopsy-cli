@@ -77,6 +77,16 @@ func requiredTool(t serverTool) bool { return t.required }
 func doorTool(t serverTool) bool     { return t.door }
 func activityTool(t serverTool) bool { return t.activity }
 
+// toolWithout is what goes without the tool name, as serverTools says.
+func toolWithout(name string) string {
+	for _, t := range serverTools {
+		if t.name == name {
+			return t.without
+		}
+	}
+	return ""
+}
+
 // missingTools are the tools of serverTools that which takes and that are not there, in
 // order: one not in PATH, nor in /usr/sbin or /sbin for an sbin one, and a tail that does not
 // answer --version, as the scripts tell (followOutput: GNU's, or uutils').

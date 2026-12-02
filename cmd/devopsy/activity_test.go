@@ -141,7 +141,8 @@ func TestServerSetupActivityRotationRefusedWithoutItsTools(t *testing.T) {
 	s, host := setupServer(t)
 	bin := filepath.Join(filepath.Dir(s.root), "bin")
 	out, code := s.run([]string{"PATH=" + pathWithout(t, bin, "chattr")}, "@devopsy@one:", "--server-setup", "--yes", "--root", s.root)
-	if code != 1 || strings.Count(out, "no chattr on this server") != 1 || strings.Contains(out, "the server has no chattr") ||
+	// Its words say what goes without it: the flag too, which nothing else says.
+	if code != 1 || strings.Count(out, "no chattr on this server: the activity log is neither append-only nor rotated") != 1 || strings.Contains(out, "the server has no chattr") ||
 		fileExists(filepath.Join(host, setup.LogrotateFile)) || !fileExists(filepath.Join(host, activity.Path)) || fileExists(filepath.Join(host, "append-only")) ||
 		strings.Contains(out, "did not hold") {
 		t.Errorf("(%d):\n%s", code, out)

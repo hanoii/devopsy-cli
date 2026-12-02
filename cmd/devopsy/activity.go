@@ -132,7 +132,7 @@ func activityRead(h setupHost, me login, r remote.Releases) (*setup.ActivityFact
 		a.DirWrong = !owned(fi, h.rootUID(), strconv.Itoa(os.Getgid()), os.ModeDir|setup.ActivityDirMode)
 	}
 	log := h.path(activity.Path)
-	chattr := !slices.Contains(missingTools(activityTool), "chattr")
+	chattr := chattrThere()
 	switch fi, err := os.Lstat(log); {
 	case err != nil:
 		a.FileMissing = true
@@ -141,7 +141,7 @@ func activityRead(h setupHost, me login, r remote.Releases) (*setup.ActivityFact
 	default:
 		a.FileWrong = !owned(fi, me.uid, gid, setup.ActivityFileMode)
 		// A log not the deploy user's may not open to it: its flag is set again once its owner
-		// is. Without chattr, the rotation's refusal says the log is not append-only.
+		// is. Without chattr, the rotation's refusal says the log is not append-only either.
 		if !a.FileWrong && chattr {
 			a.Flag = appendOnly(log)
 		}
@@ -155,12 +155,13 @@ func activityRead(h setupHost, me login, r remote.Releases) (*setup.ActivityFact
 	text := setup.LogrotateText(user, a.Group, r.Activity.MaxSize, r.Activity.MaxDays)
 	rotation := rotationRead{fileFact(h, setup.ItemRotation, setup.LogrotateFile, text), text}
 	if missing := missingTools(activityTool); len(missing) > 0 {
-		verb := "rotates"
+		// What goes without them: the first one's words, chattr's naming both.
+		them := "it is"
 		if len(missing) > 1 {
-			verb = "rotate"
+			them = "they are"
 		}
 		refusals = append(refusals, setup.Refusal{Item: setup.ItemRotation, Stops: setup.RefusalRotation,
-			Message: "no " + strings.Join(missing, " or ") + " on this server, which " + verb + " " + activity.Path + ": it grows until they are installed",
+			Message: "no " + strings.Join(missing, " or ") + " on this server: " + toolWithout(missing[0]) + ", and grows until " + them + " installed",
 			Fix:     toolsFixText, Howto: howto.Tools})
 	}
 	return a, rotation, refusals
@@ -177,7 +178,7 @@ func flagKept(h setupHost, dir string) bool {
 	if !kernelRoot(h) {
 		return false
 	}
-	if slices.Contains(missingTools(activityTool), "chattr") {
+	if !chattrThere() {
 		return true
 	}
 	var dev uint64
@@ -275,7 +276,7 @@ func activityActions(a *setup.ActivityFact) []string {
 	if a.FileMissing || a.FileWrong {
 		w = append(w, "log")
 	}
-	chattr := !slices.Contains(missingTools(activityTool), "chattr")
+	chattr := chattrThere()
 	if chattr && a.Flag != setup.FlagUnsupported && (a.Flag == setup.FlagUnset || a.FileMissing || a.FileWrong) {
 		w = append(w, "flag")
 	}
@@ -296,6 +297,10 @@ func activityPlan(f setup.Facts, rd setupRead) (actions []string, rotate string)
 	}
 	return actions, rotate
 }
+
+// chattrThere says whether the server has chattr, which sets the log's flag and which the
+// rotation needs.
+func chattrThere() bool { return !slices.Contains(missingTools(activityTool), "chattr") }
 
 // activityRun is remote.ActivityRootScript's root run: writing the host's files, with
 // CAP_LINUX_IMMUTABLE for the log's flag, no network and nothing else.
