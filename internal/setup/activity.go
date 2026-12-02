@@ -108,7 +108,7 @@ func (a ActivityFact) Differs() []string {
 // in group, its flag lifted before the rotation and set again after (each a no-op where the
 // server keeps none), and the rotated files given to root, so the deploy user can neither
 // append to nor remove them. Every directive that names, places, copies, mails or compresses
-// the rotated files is set here, so no logrotate.conf of the server's changes what the reader
+// the rotated files (extension, by one the log's name does not end with) is set here, so no logrotate.conf of the server's changes what the reader
 // finds (activity.ReadSince: path.N, path.N.gz).
 func LogrotateText(user, group string, maxSize int64, maxDays int) string {
 	var b strings.Builder
@@ -121,6 +121,9 @@ func LogrotateText(user, group string, maxSize int64, maxDays int) string {
 		"rotate " + strconv.Itoa(maxDays),
 		"start 1",
 		"nodateext",
+		// logrotate has no noextension: one the log's name does not end with undoes a global
+		// one (extension .log would name the rotated files activity.1.log).
+		"extension .devopsy",
 		"noolddir",
 		"nocopy",
 		"nocopytruncate",
