@@ -54,11 +54,6 @@ var safePath = `safe_path() {
 }
 `
 
-// DoorSetupSaid is ProjectUsersSetupScript's exit once a step failed, each failure said by the
-// run: no tool's own, since the run catches every tool's failure into its step's, so a tool's
-// exit never reaches the run's and passes for a failure the run worded.
-const DoorSetupSaid = 90
-
 // hostPutAs is hostPut under another name, for a script that wraps it.
 func hostPutAs(name string) string { return name + strings.TrimPrefix(hostPut, "put") }
 
@@ -89,7 +84,7 @@ var doorSetupPut = hostPutAs("put_exits") + `put() {
 // systemd's links made would show raw among devopsy's. It runs without set -e: every command
 // that fails is caught into its step's failure, said, the rest of that step left and the next
 // independent one going on (the processes beside a mount that failed), the run then exiting
-// DoorSetupSaid. Its arguments, in order: the host root,
+// RootSaid. Its arguments, in order: the host root,
 // the deploy user's uid:gid, the space, 1 to make or give it, 1 to set its mode, its unit's
 // path, the unit's text ("" to leave it), 1 to enable and start it, the drop-in's text ("" to
 // leave it), 1 for the processes, the deploy user, /proc's unit's text with setup.GIDMark for
@@ -204,5 +199,5 @@ if [ -n "$procs" ]; then
     proc_stop
   fi
 fi
-[ -z "$failed" ] || exit ` + strconv.Itoa(DoorSetupSaid) + `
+[ -z "$failed" ] || exit ` + strconv.Itoa(RootSaid) + `
 `

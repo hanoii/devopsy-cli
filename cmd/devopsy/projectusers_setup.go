@@ -671,7 +671,7 @@ func applyDoorSetup(h setupHost, dir string, said []string, ref string) int {
 		runErr = run.run(io.MultiWriter(&out, &lineWriter{line: func(l string) { sayDoorSetupLines(l, me.Username, f) }}), func(err error) error { return err })
 		var ee *exec.ExitError
 		switch {
-		case errors.As(runErr, &ee) && ee.ExitCode() == remote.DoorSetupSaid:
+		case errors.As(runErr, &ee) && ee.ExitCode() == remote.RootSaid:
 			// The run's own failure, each said by the run.
 			failures++
 		case runErr != nil:

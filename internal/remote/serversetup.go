@@ -11,14 +11,18 @@ import (
 )
 
 // RootPutRefused and RootPutUnwritten are a root script's exits when a put's check refused its
-// file, or the script refused what it would put, said, and when a write failed (hostPut);
-// RootSaid when it failed otherwise, said: read by the setup's devopsy (scriptExit), between
-// devopsy's pieces only.
+// file, or the script refused what it would put, said, and when a write failed (hostPut): read
+// by the setup's devopsy (scriptExit), between devopsy's pieces only.
 const (
 	RootPutRefused   = 4
 	RootPutUnwritten = 5
-	RootSaid         = 6
 )
+
+// RootSaid is a root run's exit once a step failed, each failure said by the run (the activity
+// log's, --project-users setup's): no tool's own, since such a run catches every tool's failure
+// into its step's, so a tool's exit never reaches the run's and passes for a failure the run
+// worded.
+const RootSaid = 90
 
 // ServerSetupFlag is the hidden flag behind --server-setup, run by its sessions on the server
 // as the deploy user: facts (read-only) and apply. A server without it refuses, naming the
@@ -205,14 +209,15 @@ esac
 
 // The lines ActivityRootScript prints on stdout, one per change.
 const (
-	ActivityMadeDir   = "made-dir"   // the log's directory made
-	ActivityOwnedDir  = "owned-dir"  // its owner, group and mode put back
-	ActivityMadeLog   = "made-log"   // the log made
-	ActivityOwnedLog  = "owned-log"  // its owner, group and mode put back
-	ActivityFlagged   = "flagged"    // the log made append-only
-	ActivityJoined    = "joined"     // the deploy user added to the adm group
-	ActivityPutRotate = "put-rotate" // the rotation's file put
-	ActivityFailed    = "failed"     // a step of the log failed, said: none of it is judged again
+	ActivityMadeDir      = "made-dir"      // the log's directory made
+	ActivityOwnedDir     = "owned-dir"     // its owner, group and mode put back
+	ActivityMadeLog      = "made-log"      // the log made
+	ActivityOwnedLog     = "owned-log"     // its owner, group and mode put back
+	ActivityFlagged      = "flagged"       // the log made append-only
+	ActivityJoined       = "joined"        // the deploy user added to the adm group
+	ActivityPutRotate    = "put-rotate"    // the rotation's file put
+	ActivityLogFailed    = "failed log"    // the log's step failed, said: none of it is judged again
+	ActivityRotateFailed = "failed rotate" // the rotation's put failed, said
 )
 
 // ActivityRootScript makes the activity log as root on the host, through the util image
@@ -237,7 +242,7 @@ host_root=$1 owner=$2 name=$3 group=$4 rotate=$5 actions=$6
 grp=${group:-${owner#*:}} ruid=0 failed=
 [ -z "$host_root" ] || ruid=$(id -u)
 has() { case " $actions " in *" $1 "*) return 0 ;; esac; return 1; }
-refuse() { ` + echoLine(report.ErrorLevel, "$1: devopsy did not touch the activity log") + `; echo ` + ActivityFailed + `; exit ` + strconv.Itoa(RootSaid) + `; }
+refuse() { ` + echoLine(report.ErrorLevel, "$1: devopsy changed nothing more of the activity log") + `; echo ` + ActivityLogFailed + `; exit ` + strconv.Itoa(RootSaid) + `; }
 space=$d
 safe_path || refuse "$d, or a directory above it, could be changed by another user"
 if [ -e "$d" ] || [ -L "$d" ]; then
@@ -272,20 +277,20 @@ fi
 if has flag; then
   if chattr +a "$f"; then echo ` + ActivityFlagged + `; else
     ` + echoLine(report.ErrorLevel, "devopsy could not make $f append-only") + `
-    failed=1
+    echo ` + ActivityLogFailed + `; failed=1
   fi
 fi
 if has join; then
   if usermod -aG ` + setup.AdmGroup + ` "$name"; then echo ` + ActivityJoined + `; else
     ` + echoLine(report.ErrorLevel, "devopsy could not add $name to the "+setup.AdmGroup+" group") + `
-    failed=1
+    echo ` + ActivityLogFailed + `; failed=1
   fi
 fi
 if [ -n "$rotate" ]; then
   mkdir -p "$host_root` + path.Dir(setup.LogrotateFile) + `"
   pe=0
   ( put "$host_root` + setup.LogrotateFile + `" 644 'logrotate -d "$1"' "$rotate" "$host_root` + setup.LogrotateTemp + `" ) || pe=$?
-  case $pe in 0) echo ` + ActivityPutRotate + ` ;; 1) ;; *) failed=1 ;; esac
+  case $pe in 0) echo ` + ActivityPutRotate + ` ;; 1) ;; *) echo ` + ActivityRotateFailed + `; failed=1 ;; esac
 fi
-[ -z "$failed" ] || { echo ` + ActivityFailed + `; exit ` + strconv.Itoa(RootSaid) + `; }
+[ -z "$failed" ] || exit ` + strconv.Itoa(RootSaid) + `
 `

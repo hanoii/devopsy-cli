@@ -322,12 +322,12 @@ func applyActivity(h setupHost, f setup.Facts, rd setupRead) (activityApplied, e
 	run := activityRun(h.root, owner, cmp.Or(me.name, strconv.Itoa(me.uid)), group, rotate, strings.Join(actions, " "))
 	err := run.run(&out, func(err error) error { return fmt.Errorf("the activity log's run as root: %w", err) })
 	a := activityApplied{
-		log: rootRunDid(len(actions) > 0, err, out.String(), remote.ActivityFailed, remote.ActivityMadeDir, remote.ActivityOwnedDir, remote.ActivityMadeLog,
+		log: rootRunDid(len(actions) > 0, err, out.String(), remote.ActivityLogFailed, remote.ActivityMadeDir, remote.ActivityOwnedDir, remote.ActivityMadeLog,
 			remote.ActivityOwnedLog, remote.ActivityFlagged, remote.ActivityJoined),
-		rotated: rootRunDid(rotate != "", err, out.String(), "", remote.ActivityPutRotate),
+		rotated: rootRunDid(rotate != "", err, out.String(), remote.ActivityRotateFailed, remote.ActivityPutRotate),
 	}
 	for _, l := range strings.Split(out.String(), "\n") {
-		if l == "" || l == remote.ActivityFailed {
+		if l == "" || l == remote.ActivityLogFailed || l == remote.ActivityRotateFailed {
 			continue
 		}
 		a.did = append(a.did, l)
