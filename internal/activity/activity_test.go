@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -238,5 +239,73 @@ func TestKindsDocumented(t *testing.T) {
 	}
 	for name := range listed {
 		t.Errorf("docs/activity.md lists %s, which the registry has not", name)
+	}
+}
+
+// A line longer than maxRead costs only itself: kept to its first maxRead bytes, the lines
+// before and after it read.
+func TestReadSinceReadsAroundALineTooLong(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "activity.log")
+	now := time.Now()
+	line := func(op string) string {
+		b, err := Encode(Line{Op: op, Kind: KindServerSetup, Phase: PhaseEnd, Result: ResultOK}, now, MaxLine)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	text := line("1.000000") + strings.Repeat("x", maxRead+1) + "\n" + line("2.000000")
+	if err := os.WriteFile(path, []byte(text), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	r, err := ReadSince(path, time.Time{})
+	if err != nil {
+		t.Fatalf("a log with one line too long does not read: %v", err)
+	}
+	var ops []string
+	for _, e := range r.Entries {
+		if e.Parsed {
+			ops = append(ops, e.Line.Op)
+		}
+	}
+	if strings.Join(ops, " ") != "1.000000 2.000000" || len(r.Entries) != 3 || len(r.Entries[1].Raw) != maxRead {
+		t.Errorf("read %q around the long line, want both of devopsy's lines and the long one cut to %d bytes", ops, maxRead)
+	}
+}
+
+// The writer never waits on what sits at the log's path: a pipe nobody reads takes no line,
+// counted, at once; the reader takes no pipe either.
+func TestAppendNeverWaitsOnAPipe(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	g := Log{Path: filepath.Join(dir, "activity.log"), Unwritten: filepath.Join(dir, "unwritten")}
+	if err := syscall.Mkfifo(g.Path, 0o640); err != nil {
+		t.Skipf("no pipe here: %v", err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		g.Append(Line{Kind: KindServerSetup, Phase: PhaseEnd, Result: ResultOK})
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Error("a line to a log that is a pipe nobody reads still waits after 5s")
+		// A reader lets the writer go, so the test leaves no goroutine in its open.
+		r, err := os.OpenFile(g.Path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		<-done
+		r.Close()
+		return
+	}
+	if n := UnwrittenCount(g.Unwritten); n != 1 {
+		t.Errorf("%d lines counted for a log that took none, want 1", n)
+	}
+	// The reader neither waits on it: no regular file, an error.
+	if _, err := ReadSince(g.Path, time.Time{}); err == nil {
+		t.Error("a log that is a pipe read as a log")
 	}
 }
