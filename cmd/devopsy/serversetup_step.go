@@ -424,18 +424,19 @@ func emptyDir(dir string) bool {
 
 // nameReleaseRoot names root as releases: root in the deploy user's config
 // (setup.SetReleaseRoot), as the operator chose it, where rootTakes takes it; the root releases
-// live in already, as an apply cut after its write leaves it, is left as it is.
-func nameReleaseRoot(h setupHost, root string) error {
+// live in already, as an apply cut after its write leaves it, is left as it is. named says
+// whether it wrote it.
+func nameReleaseRoot(h setupHost, root string) (named bool, err error) {
 	name, err := rootTakes(h, root)
 	if err != nil || !name {
-		return err
+		return false, err
 	}
 	file := remote.UserConfigFile()
 	if err := editConfig(file, func(have []byte) ([]byte, error) { return setup.SetReleaseRoot(have, root) }); err != nil {
-		return refusalFailure(*configRefusal(file, root, err))
+		return false, refusalFailure(*configRefusal(file, root, err))
 	}
 	report.Info("named " + root + " the release root in " + file + ": releases live there")
-	return nil
+	return true, nil
 }
 
 // rootNaming judges root, as the operator chose it, for nameReleaseRoot, changing nothing:
@@ -1345,8 +1346,10 @@ func applySetup(h setupHost, a setupApply) int {
 		raise, give = raise && did(remote.SetupRaised), give && did(remote.SetupMade+" "+f.Root, remote.SetupGave+" "+f.Root)
 	}
 	// The root chosen, named now that no refusal of the deploy user's stands (rootNaming).
+	named := false
 	if naming && !slices.Contains(f.Refused(), setup.RefusalDeployUser) {
-		if err := nameReleaseRoot(h, a.root); err != nil {
+		var err error
+		if named, err = nameReleaseRoot(h, a.root); err != nil {
 			report.Fail(err)
 			failures++
 		}
@@ -1427,7 +1430,7 @@ func applySetup(h setupHost, a setupApply) int {
 	}
 
 	// The checks again: what was applied must read in sync now, a refused step's left aside.
-	changed = setupChanged(putNames, sysctlText != "" || raise, dropinText != "", deployText != "", give, queued, act, fwRan)
+	changed = setupChanged(putNames, sysctlText != "" || raise, dropinText != "", deployText != "", give || named, queued, act, fwRan)
 	again, err := readSetup(h, readHostDocker(h))
 	if err != nil {
 		fail(err)

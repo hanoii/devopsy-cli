@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -385,5 +386,22 @@ case $1 in +a) echo "chattr: Operation not permitted while setting flags on $2" 
 	}
 	if ls := activityLines(t, host); len(ls) != 1 || ls[0].Result != activity.ResultFailed {
 		t.Errorf("its line: %+v", ls)
+	}
+}
+
+// An apply that only names the release root in the deploy user's config, the directory there
+// and set up already, names it among what it changed.
+func TestServerSetupLineNamesARootOnlyNamed(t *testing.T) {
+	t.Parallel()
+	s, host, vol, config := rootChoice(t)
+	before := readString(config)
+	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes", "--root", vol); code != 0 {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	write(t, config, before, 0o644)
+	out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes", "--root", vol)
+	ls := activityLines(t, host)
+	if code != 0 || len(ls) != 2 || !slices.Equal(ls[1].Changed, []string{string(setup.StepRoot)}) {
+		t.Errorf("(%d) its line %+v:\n%s", code, ls, out)
 	}
 }
