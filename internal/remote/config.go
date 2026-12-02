@@ -504,6 +504,16 @@ const (
 	DefaultActivityMaxDays = 366
 )
 
+// wholeDays is d in days, rounded up, never past what a duration holds: d + 24h - 1 would
+// overflow near its top.
+func wholeDays(d time.Duration) int {
+	days := d / (24 * time.Hour)
+	if d%(24*time.Hour) != 0 {
+		days++
+	}
+	return int(days)
+}
+
 // ParseSize reads a size: bytes, or a whole number with K, M or G (powers of 1024), more than
 // none.
 func ParseSize(s string) (int64, error) {
@@ -735,7 +745,7 @@ func parseConfigFile(file string, data []byte, user bool) (*configFile, error) {
 						return nil, fmt.Errorf("%s: activity: max_age: %w", file, err)
 					}
 					// Whole days, logrotate's unit, rounded up: a log kept at least as long.
-					a.MaxDays = int((d + 24*time.Hour - 1) / (24 * time.Hour))
+					a.MaxDays = wholeDays(d)
 				default:
 					return nil, fmt.Errorf("%s: activity: unknown key %q (max_size, max_age)", file, k)
 				}

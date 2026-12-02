@@ -677,6 +677,11 @@ func TestReleaseSettings(t *testing.T) {
 	if r, err := ReleaseSettings(); err != nil || r.Activity.MaxSize != 500<<10 || r.Activity.MaxDays != 2 {
 		t.Errorf("activity: %+v, %v", r.Activity, err)
 	}
+	// The longest age a duration holds rounds up without overflowing into a negative count.
+	write(t, filepath.Join(home, ConfigFile), "activity:\n  max_age: 106751d\n")
+	if r, err := ReleaseSettings(); err != nil || r.Activity.MaxDays != 106751 {
+		t.Errorf("activity: the longest age: %+v, %v", r.Activity, err)
+	}
 	for conf, want := range map[string]string{
 		"activity:\n  syslog: true\n":   `activity: unknown key "syslog" (max_size, max_age)`,
 		"activity:\n  max_size: 10MB\n": `activity: max_size: bytes, or a number with K, M or G (500K, 10M), not "10MB"`,
