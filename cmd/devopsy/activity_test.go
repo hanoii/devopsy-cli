@@ -365,3 +365,20 @@ func TestServerSetupRefusedEarlyWritesItsLine(t *testing.T) {
 		t.Errorf("(%d): %+v\n%s", code, ls, out)
 	}
 }
+
+// A chattr +a refused where the server keeps the flag is a failure, said once by the root run:
+// the check after it judges none of the log again, and the run's exit adds no second error.
+func TestServerSetupSaysAFlagNotSetOnce(t *testing.T) {
+	t.Parallel()
+	s, host := setupServer(t)
+	replaceFake(t, filepath.Join(filepath.Dir(s.root), "bin", "chattr"), `#!/bin/sh
+case $1 in +a) echo "chattr: Operation not permitted while setting flags on $2" >&2; exit 1 ;; esac
+`)
+	out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes", "--root", s.root)
+	if code != 1 || strings.Count(out, "devopsy: error: ") != 1 || !fileExists(filepath.Join(host, activity.Path)) || fileExists(filepath.Join(host, "append-only")) {
+		t.Errorf("(%d):\n%s", code, out)
+	}
+	if ls := activityLines(t, host); len(ls) != 1 || ls[0].Result != activity.ResultFailed {
+		t.Errorf("its line: %+v", ls)
+	}
+}

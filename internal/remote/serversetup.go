@@ -212,6 +212,7 @@ const (
 	ActivityFlagged   = "flagged"    // the log made append-only
 	ActivityJoined    = "joined"     // the deploy user added to the adm group
 	ActivityPutRotate = "put-rotate" // the rotation's file put
+	ActivityFailed    = "failed"     // a step of the log failed, said: none of it is judged again
 )
 
 // ActivityRootScript makes the activity log as root on the host, through the util image
@@ -236,7 +237,7 @@ host_root=$1 owner=$2 name=$3 group=$4 rotate=$5 actions=$6
 grp=${group:-${owner#*:}} ruid=0 failed=
 [ -z "$host_root" ] || ruid=$(id -u)
 has() { case " $actions " in *" $1 "*) return 0 ;; esac; return 1; }
-refuse() { ` + echoLine(report.ErrorLevel, "$1: devopsy did not touch the activity log") + `; exit ` + strconv.Itoa(RootSaid) + `; }
+refuse() { ` + echoLine(report.ErrorLevel, "$1: devopsy did not touch the activity log") + `; echo ` + ActivityFailed + `; exit ` + strconv.Itoa(RootSaid) + `; }
 space=$d
 safe_path || refuse "$d, or a directory above it, could be changed by another user"
 if [ -e "$d" ] || [ -L "$d" ]; then
@@ -284,5 +285,5 @@ if [ -n "$rotate" ]; then
   ( put "$host_root` + setup.LogrotateFile + `" 644 'logrotate -d "$1"' "$rotate" "$host_root` + setup.LogrotateTemp + `" ) || pe=$?
   case $pe in 0) echo ` + ActivityPutRotate + ` ;; 1) ;; *) failed=1 ;; esac
 fi
-[ -z "$failed" ] || exit ` + strconv.Itoa(RootSaid) + `
+[ -z "$failed" ] || { echo ` + ActivityFailed + `; exit ` + strconv.Itoa(RootSaid) + `; }
 `
