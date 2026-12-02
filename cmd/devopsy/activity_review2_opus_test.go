@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
+	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/setup"
 )
 
@@ -61,5 +62,54 @@ func TestServerSetupRefusesALogDirectoryOthersMayWrite(t *testing.T) {
 	out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes", "--root", s.root)
 	if code != 1 || modeOf(dir) != os.ModeDir|0o777 || fileExists(filepath.Join(host, activity.Path)) || fileExists(filepath.Join(host, setup.LogrotateFile)) {
 		t.Errorf("a log directory others may write, taken (%d), now %v:\n%s", code, modeOf(dir), out)
+	}
+}
+
+// Review round 2 (Opus), a nit: a restart that leaves Docker down names what was not applied,
+// the firewall and the activity log, but never the activity log's rotation, which is not
+// applied either: the guard asks the log's facts (ActivityFact.Changes, which counts W0016's
+// lines too, a change no root run makes) rather than what the log's run would do
+// (activityActions and the rotation's text, as applyActivity decides), so the rotation goes
+// unsaid and a count alone is said as a step not applied.
+func TestServerSetupNamesTheRotationNotAppliedWithDockerDown(t *testing.T) {
+	t.Parallel()
+	s, _ := setupServer(t)
+	out, code := s.run([]string{"FAKE_RESTART_DOWN=1", remote.RestartWaitEnv + "=1"}, "@devopsy@one:", "--server-setup", "--yes")
+	named := false
+	for _, l := range strings.Split(out, "\n") {
+		if strings.Contains(l, "not applied") && strings.Contains(l, setup.ItemRotation) {
+			named = true
+		}
+	}
+	if code != 1 || !named {
+		t.Errorf("the rotation not applied, unsaid (%d):\n%s", code, out)
+	}
+}
+
+// Review round 2 (Opus), a nit: the log's root run marks its exit failed (ActivityFailed, "a
+// step of the log failed, said: none of it is judged again") for the rotation's put too, so a
+// rotation its check refuses leaves the log unjudged after the apply: here a chattr +a that
+// exits 0 and sets nothing, which the check after the apply finds on its own, goes unsaid
+// beside the rotation's failure. The rotation's failure is no step of the log's.
+func TestServerSetupJudgesTheLogBesideARotationRefused(t *testing.T) {
+	t.Parallel()
+	s, host := setupServer(t)
+	replaceFake(t, filepath.Join(filepath.Dir(s.root), "bin", "chattr"), "#!/bin/sh\nexit 0\n")
+	out, code := s.run([]string{"FAKE_BAD_ROTATE=1"}, "@devopsy@one:", "--server-setup", "--yes", "--root", s.root)
+	if code != 1 || fileExists(filepath.Join(host, "append-only")) || !strings.Contains(out, "did not hold") {
+		t.Errorf("a flag that did not hold, unjudged beside the rotation's failure (%d):\n%s", code, out)
+	}
+}
+
+// Review round 2 (Opus), a nit: the apply's usage is written twice, in parseApply and in
+// runServerSetupStep's refusal of a word it does not know, and the branch added
+// --upgraded-from to the first only: the two drifted at their first change. One usage, used
+// by both, names every word the apply takes.
+func TestServerSetupStepUsageNamesEveryApplyWord(t *testing.T) {
+	t.Parallel()
+	s, _ := setupServer(t)
+	out, code := s.run(nil, remote.ServerSetupFlag, "bogus")
+	if code != 2 || !strings.Contains(out, "--upgraded-from") {
+		t.Errorf("(%d):\n%s", code, out)
 	}
 }
