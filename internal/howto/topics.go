@@ -370,7 +370,7 @@ var Topics = []Topic{
 				`  chmod 644 /etc/devopsy/deploy-user.new &&`,
 				`  mv /etc/devopsy/deploy-user.new /etc/devopsy/deploy-user`,
 			}},
-			{Text: "run --server-setup for this server as the new user. It finds the record naming it, and sets up the rest. Then start each environment you stopped earlier, with its deploy command or a release.", Operator: true},
+			{Text: "run --server-setup for this server as the new user. It finds the record naming it, and sets up the rest, the activity log given to the new user with it. Then start each environment you stopped earlier, with its deploy command or a release.", Operator: true},
 		},
 		Check: Step{Text: "the record names the new user, nothing devopsy made under the release root still belongs to the old user, and --server-info as the new user lists the server's environments, with no refusal of the login.", Cmds: []string{
 			`old=devopsy new=deploy`,

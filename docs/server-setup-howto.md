@@ -655,9 +655,9 @@ sets the values to change, if it has any (for example user=devopsy).
    ```
 
 9. From the operator's machine, run --server-setup for this server as the
-   new user. It finds the record naming it, and sets up the rest. Then start
-   each environment you stopped earlier, with its deploy command or a
-   release.
+   new user. It finds the record naming it, and sets up the rest, the
+   activity log given to the new user with it. Then start each environment
+   you stopped earlier, with its deploy command or a release.
 
 To check it: the record names the new user, nothing devopsy made under the
 release root still belongs to the old user, and --server-info as the new

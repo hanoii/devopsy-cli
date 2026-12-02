@@ -21,13 +21,8 @@ const (
 	Path = Dir + "/activity.log"
 )
 
-// Phases of a line.
-const (
-	PhaseStart = "start"
-	PhaseEnd   = "end"
-	PhaseNote  = "note"
-	PhaseExec  = "exec"
-)
+// PhaseEnd is the phase of a line written as an operation ends, the only one written.
+const PhaseEnd = "end"
 
 // Results of an end.
 const (

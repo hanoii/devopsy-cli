@@ -4,7 +4,7 @@
 
 ## Items
 
-- An item is a want, a check and, for what devopsy sets, an apply: the required ones (the release root, `tar` and `flock`, Docker) refuse what depends on them before anything changes, and the tunables (`daemon.json`'s parts, the socket buffers, the mounts drop-in, the metadata firewall) are applied.
+- An item is a want, a check and, for what devopsy sets, an apply: the required ones (the release root, `tar` and `flock`, Docker) refuse what depends on them before anything changes, and the tunables (`daemon.json`'s parts, the socket buffers, the mounts drop-in, the metadata firewall, the activity log and its rotation) are applied.
 - A refusal stops only the steps that need what it refuses (`setup.Facts.Goes`, a step naming its needs in `stepNeeds`, a refusal what it stops by `Refusal.Stops`), the others applied, and the run fails (a warning under `--upgrade`): a setup's items are independent settings.
 - A refusal is said once per run with its fix (`sayRefusals`): by the first session, whose apply takes the identities of those it said (`--said`, `setup.Refusal.ID`) and says every other one it finds; by an apply run alone (`--upgrade`), all of them.
 - Docker refused as not answering, not this host's, without systemd or its unit inactive stops every step; a Docker not answering or not this host's takes no chains' read or build of the util image either, its root container's host being another machine (`dockerHere`, `readsChains`), judged with or without systemd; its unit's `--config-file` stops `daemon.json`'s parts and a restart; its plugins and its floor stop nothing.
@@ -28,7 +28,7 @@
 - Every state comes from the server's devopsy, which applies it (`readSetup`, `setup.Facts`); the operator only words them and asks.
 - Every item is idempotent: a second run in a row changes nothing and restarts nothing.
 - After an apply every item's check runs again, and what was applied and does not read in sync is an error naming the item.
-- A file the setup writes whole sits at a path of its own and starts with `setup.Header` (`setup.DoorHeader` for `--project-users setup`'s own, the mounts drop-in both keep keeping `Header`), the firewall's aside; devopsy writes or removes no other file, the deploy user's `config.yaml` aside (`--server-setup`'s `releases: root`, `--project-users setup`'s `door:`), and none until its want is retired.
+- A file the setup writes whole sits at a path of its own and starts with `setup.Header` (`setup.DoorHeader` for `--project-users setup`'s own, the mounts drop-in both keep keeping `Header`), the firewall's aside; devopsy writes or removes no other file, the deploy user's `config.yaml` aside (`--server-setup`'s `releases: root`, `--project-users setup`'s `door:`) and the activity log's (its directory, the log, which it makes empty and never rewrites, and the deploy user's count of lines not written, internals/activity.md), and none until its want is retired.
 - The firewall's files, which `--project-users add` writes too, start with `firewallHeader` instead, which says neither command, checked by one test in Go and the removal's shell (`FirewallPiece`, `firewallPieceSh`).
 - The release root comes from `releases: root`, else the home, and `/` is refused by `remote.ReleaseSettings` in every command, in `remote.ReleaseRootError`'s words, which `--root` gets too.
 - `--server-setup` asks where releases live only at a terminal, without `--yes`, `--root` or `--upgrade`, and only while a volume is offered (`setup.Facts.AsksRoot`).
