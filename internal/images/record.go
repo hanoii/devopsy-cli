@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -300,10 +301,11 @@ func match(old []entry, e entry) (entry, bool) {
 	return entry{}, false
 }
 
-// moved says, one line per service, which images changed from the
-// release before: a pulled one by version when both have one, with its
-// short digests when the version is the same, else by short digest, an
-// own one rebuilt; and an image the project builds that
+// moved says which images changed from the release before, one line per
+// service, said once when services share it (an anchor in compose gives
+// several the same image): a pulled one by version when both have one,
+// with its short digests when the version is the same, else by short
+// digest, an own one rebuilt; and an image the project builds that
 // changed under the same name in image mode (mode: the new release's),
 // which no rollback takes back.
 func (s *Set) moved(old, es []entry, mode string) {
@@ -327,7 +329,9 @@ func (s *Set) moved(old, es []entry, mode string) {
 			// A new build of the same version: its digests say it.
 			change = shown(e) + " (" + shortDigest(o) + " -> " + shortDigest(e) + ")"
 		}
-		lines = append(lines, name+": "+change)
+		if line := name + ": " + change; !slices.Contains(lines, line) {
+			lines = append(lines, line)
+		}
 		if mode == ModeImage && s.builds(e) && familiar(o.Ref) == familiar(e.Ref) {
 			sameTag = append(sameTag, e.Service)
 		}

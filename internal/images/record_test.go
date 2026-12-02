@@ -283,8 +283,8 @@ func TestRecordListsEveryProfileOnce(t *testing.T) {
 }
 
 // A release says what moved since the one it replaces: a pulled image by
-// version, else by short digest, an own one rebuilt, nothing for what
-// stayed; an image the project builds that changed under the same name
+// version, else by short digest, once however many services run it, an
+// own one rebuilt, nothing for what stayed; an image the project builds that changed under the same name
 // in image mode is said to stay forward on a rollback.
 func TestRecordMoved(t *testing.T) {
 	t.Parallel()
@@ -295,7 +295,9 @@ func TestRecordMoved(t *testing.T) {
 	d.pull("mariadb:11.8", "sha256:m1")
 	d.versions["sha256:m1"] = "11.8.9"
 	d.pull("caddy:2-alpine", "sha256:c1aaaaaaaaaaaaaaaa")
-	r1 := e.release(appSvc, dbSvc("mariadb:11.8"), proxySvc)
+	// Two services on one image, as an anchor shared in compose gives.
+	proxy2 := Service{Name: "proxy2", Ref: proxySvc.Ref}
+	r1 := e.release(appSvc, dbSvc("mariadb:11.8"), proxySvc, proxy2)
 	if err := e.set.Record(e.rel(r1), ""); err != nil {
 		t.Fatal(err)
 	}
@@ -306,14 +308,14 @@ func TestRecordMoved(t *testing.T) {
 	d.pull("mariadb:11.8", "sha256:m2")
 	d.versions["sha256:m2"] = "11.8.10"
 	d.pull("caddy:2-alpine", "sha256:c2bbbbbbbbbbbbbbbb")
-	r2 := e.release(appSvc, dbSvc("mariadb:11.8"), proxySvc)
+	r2 := e.release(appSvc, dbSvc("mariadb:11.8"), proxySvc, proxy2)
 	out.Reset()
 	if err := e.set.Record(e.rel(r2), e.rel(r1)); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"images that changed:", "| app: rebuilt", "| mariadb:11.8: 11.8.9 -> 11.8.10", "| caddy:2-alpine: sha256:c1aaaaaaaaaa -> sha256:c2bbbbbbbbbb"} {
-		if !strings.Contains(out.String(), want) {
-			t.Errorf("missing %q:\n%s", want, out.String())
+		if n := strings.Count(out.String(), want); n != 1 {
+			t.Errorf("%q said %d times:\n%s", want, n, out.String())
 		}
 	}
 	r3 := e.release(appSvc, dbSvc("mariadb:11.8"), proxySvc)
