@@ -7,6 +7,7 @@ import (
 	"net"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/hanoii/devopsy-cli/internal/door"
@@ -459,15 +460,16 @@ func FirewallFiles(withDoor bool) map[string]FirewallFile {
 
 // FirewallInstall is what --server-setup and add do for the firewall as root, chrooted into
 // the host with its network, the host's files under its first argument ("" on the host
-// itself, a test's directory): the door's groups only withDoor, FirewallFiles when missing or
-// different, the unit's boot link, the retired units gone (firewallRetireSh), the firewall
-// loaded, then FirewallRead.
+// itself, a test's directory), its failures said at the level its second argument names
+// (failLine): the door's groups only withDoor, FirewallFiles when missing or different, the
+// unit's boot link, the retired units gone (firewallRetireSh), the firewall loaded, then
+// FirewallRead.
 //
 // The load is the unit's where systemd answers from the chroot (the run has the host's pids),
-// its result then the load's own. Where systemd does not answer (no systemd), the loader runs
-// here.
+// its result then the load's own, a failure said once and exiting RootSaid. Where systemd does
+// not answer (no systemd), the loader runs here.
 func FirewallInstall(withDoor bool) string {
-	s := "set -eu\numask 022\nhost_root=${1:-}\n"
+	s := "set -eu\numask 022\nhost_root=${1:-} fail_level=${2:-}\n"
 	if withDoor {
 		s += hostGroup
 	}
@@ -486,8 +488,8 @@ func FirewallInstall(withDoor bool) string {
 	return s + `if SYSTEMD_IGNORE_CHROOT=1 systemctl daemon-reload >/dev/null 2>&1; then
   if ! SYSTEMD_IGNORE_CHROOT=1 systemctl start devopsy-firewall.service >/dev/null 2>&1; then
     result=$(SYSTEMD_IGNORE_CHROOT=1 systemctl show -p Result --value devopsy-firewall.service 2>/dev/null || :)
-    ` + echoLine(report.ErrorLevel, "devopsy-firewall.service did not load devopsy's firewall: ${result:-its result unread}", unit) + `
-    exit 1
+    ` + failLine("devopsy-firewall.service did not load devopsy's firewall: ${result:-its result unread}", unit) + `
+    exit ` + strconv.Itoa(RootSaid) + `
   fi
 else
   "$host_root"` + FirewallScript + `

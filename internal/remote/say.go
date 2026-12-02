@@ -55,11 +55,6 @@ func sayTook(name, msg string) string {
 	return "devopsy " + SayFlag + " info " + SaySinceFlag + ` "${` + name + `:-}" ` + msg + " || true\n"
 }
 
-// echoLine is a script's command saying msg at level lv, with its
-// remedies, without the server's devopsy, for what runs before
-// basePrelude knows it works, or without it (the --ssh-keys scripts):
-// each line report lays out is shell text in double quotes, so its $f
-// expands.
 // failLine is a root script's command saying msg, with its remedies, as a failure of its run:
 // an error, or a warning where the script's $fail_level is warning (an --upgrade's apply,
 // whose failures are warnings and whose exit is 0). Its lines expand as echoLine's.
@@ -67,6 +62,11 @@ func failLine(msg string, remedies ...report.Remedy) string {
 	return `{ if [ "${fail_level:-}" = warning ]; then ` + echoLine(report.WarnLevel, msg, remedies...) + `; else ` + echoLine(report.ErrorLevel, msg, remedies...) + `; fi; }`
 }
 
+// echoLine is a script's command saying msg at level lv, with its
+// remedies, without the server's devopsy, for what runs before
+// basePrelude knows it works, or without it (the --ssh-keys scripts):
+// each line report lays out is shell text in double quotes, so its $f
+// expands.
 func echoLine(lv report.Level, msg string, remedies ...report.Remedy) string {
 	s := "printf '%s\\n'"
 	for _, l := range report.Lines(lv, msg, nil, remedies) {

@@ -1,6 +1,7 @@
 package remote
 
 import (
+	"cmp"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -852,8 +853,9 @@ func fileThere(p string) bool {
 	return err == nil
 }
 
-// The install loads by the unit, failing with words of its own when it does not: the unit's
-// result and where systemd logged why.
+// The install loads by the unit, failing with words of its own when it does not, at the level
+// its second argument names (an --upgrade's warning): the unit's result and where systemd
+// logged why, exiting RootSaid, so the apply says no second failure for its exit.
 func TestFirewallInstallByItsUnit(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -871,14 +873,16 @@ esac
 	if err := os.Chmod(filepath.Join(bin, "systemctl"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("sh", "-c", FirewallInstall(false), "sh", host)
-	cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", FirewallMarkEnv + "=" + filepath.Join(dir, "mark")}
-	var stderr strings.Builder
-	cmd.Stderr = &stderr
-	_ = cmd.Run()
-	want := "devopsy: error: devopsy-firewall.service did not load devopsy's firewall: exit-code\ndevopsy: | what it said, as root:\ndevopsy: | $ journalctl -u devopsy-firewall.service\n"
-	if code := cmd.ProcessState.ExitCode(); code != 1 || !strings.Contains(stderr.String(), want) {
-		t.Errorf("(%d): %s", code, stderr.String())
+	for _, level := range []string{"", "warning"} {
+		cmd := exec.Command("sh", "-c", FirewallInstall(false), "sh", host, level)
+		cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", FirewallMarkEnv + "=" + filepath.Join(dir, "mark")}
+		var stderr strings.Builder
+		cmd.Stderr = &stderr
+		_ = cmd.Run()
+		want := "devopsy: " + cmp.Or(level, "error") + ": devopsy-firewall.service did not load devopsy's firewall: exit-code\ndevopsy: | what it said, as root:\ndevopsy: | $ journalctl -u devopsy-firewall.service\n"
+		if code := cmd.ProcessState.ExitCode(); code != RootSaid || !strings.Contains(stderr.String(), want) {
+			t.Errorf("at %q (%d): %s", level, code, stderr.String())
+		}
 	}
 }
 

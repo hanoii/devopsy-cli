@@ -1440,8 +1440,8 @@ func applySetup(h setupHost, a setupApply) int {
 			fail(errors.New("not applied: " + setup.FirewallItemName + ", Docker not answering since its restart"))
 		} else if a.upgrade && !fw.State.Upgrade() {
 			report.Warn("--upgrade leaves the metadata firewall to --server-setup: " + firewallLine(fw))
-		} else if err := applyFirewall(h, fw); err != nil {
-			fail(err)
+		} else if err := applyFirewall(h, fw, failLevel(a.upgrade)); err != nil {
+			failRun(err)
 		} else {
 			fwRan = true
 		}
@@ -1957,9 +1957,9 @@ func releaseRootReady(root, nothing, ref string) error {
 }
 
 // applyFirewall loads the metadata firewall as devopsy loads it, or removes it (fw's state),
-// as root through the firewall's own run, then reads the chains back, as root, for what they
-// lack.
-func applyFirewall(h setupHost, fw *setup.FirewallFact) error {
+// as root through the firewall's own run, its failures said at level (failLevel), then reads
+// the chains back, as root, for what they lack.
+func applyFirewall(h setupHost, fw *setup.FirewallFact, level string) error {
 	if fw.State == setup.FirewallRemove {
 		run := firewallRun(remote.FirewallRemove(), true)
 		run.Args = []string{h.root}
@@ -1970,7 +1970,7 @@ func applyFirewall(h setupHost, fw *setup.FirewallFact) error {
 		return nil
 	}
 	run := firewallRun(remote.FirewallInstall(fw.Door), true)
-	run.Args = []string{h.root}
+	run.Args = []string{h.root, level}
 	_, wrong, err := firewallJudged(context.Background(), run, fw.Door, true)
 	if err != nil {
 		return err
