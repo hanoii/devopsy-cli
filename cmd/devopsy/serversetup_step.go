@@ -23,6 +23,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/howto"
 	"github.com/hanoii/devopsy-cli/internal/pathlock"
@@ -1083,12 +1084,18 @@ func applySetup(h setupHost, a setupApply) int {
 	// changed are what the apply changed, by name: the activity log's line, written last, after
 	// the log's own item.
 	var changed []string
+	// The lines the log did not take before this apply (W0016), which its own line ends once
+	// the log takes it.
+	lost := activity.UnwrittenCount(activityUnwrittenFile())
 	end := func() int {
 		code := 0
 		if (refused || failures > 0) && !a.upgrade {
 			code = 1
 		}
 		setupLine(a.from, refused, failures, changed)
+		if lost > 0 && activity.UnwrittenCount(activityUnwrittenFile()) == 0 {
+			report.Info(fmt.Sprintf("the activity log took this apply's line: it takes devopsy's lines again, %d of them lost before it", lost))
+		}
 		if newRecord != "" && code == 0 && failures == 0 {
 			report.Info("this server is set up by devopsy now: its record is " + newRecord)
 		}

@@ -205,6 +205,11 @@ func TestServerInfoSaysTheActivityLog(t *testing.T) {
 	if out, _ := s.run(nil, "@devopsy@one:", "--server-info"); strings.Contains(out, "W0016") {
 		t.Errorf("W0016 after its fix, on a log that takes lines:\n%s", out)
 	}
+	// A count alone: the fix writes its line and says the log takes lines again.
+	write(t, filepath.Join(filepath.Dir(s.root), "home", activityUnwritten), "xx", 0o600)
+	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes"); code != 0 || !strings.Contains(out, "it takes devopsy's lines again, 2 of them lost before it") {
+		t.Errorf("its fix of a count alone (%d):\n%s", code, out)
+	}
 }
 
 // --activity lists the server's lines, its JSON the lines as the log holds them; a server with
