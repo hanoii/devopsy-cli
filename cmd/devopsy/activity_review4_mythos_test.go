@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
+	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/setup"
 )
 
@@ -75,5 +76,34 @@ exit 0
 	}
 	if failed < given {
 		t.Errorf("the flag's failure said before the log it failed on was said given back, the run's reader held between the two:\n%s", out)
+	}
+}
+
+// Review round 4 (Mythos), bug: under --upgrade a root run's own failure names no way out.
+// Every failure --upgrade's apply words itself carries the fix "run --server-setup for this
+// server" (applySetup's say), which is how an operator who upgraded learns that the server's
+// setup is behind and what brings it up. Since round 3 a failure the root script said itself
+// (scriptExit: a put refused or not written, a step that failed) is only counted (failRun),
+// so nothing after the script's warning names --server-setup: the upgrade exits 0 on a
+// warning with no fix and no outcome, the one failure of an --upgrade that says so little.
+func TestUpgradeNamesServerSetupAfterARootRunsOwnFailure(t *testing.T) {
+	t.Parallel()
+	s, host := setupServer(t)
+	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes", "--root", s.root); code != 0 {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	// The log's flag lost, the one thing this --upgrade has to put back, and chattr refusing it.
+	if err := os.Remove(filepath.Join(host, "append-only")); err != nil {
+		t.Fatal(err)
+	}
+	s.fake("chattr", `#!/bin/sh
+case $1 in +a) echo "chattr: Operation not permitted while setting flags on $2" >&2; exit 1 ;; esac
+`)
+	out, code := s.run(nil, remote.ServerSetupFlag, "apply", "--upgrade")
+	if code != 0 || !strings.Contains(out, "devopsy: warning: devopsy could not make ") || !strings.Contains(out, "append-only") {
+		t.Fatalf("the flag's failure not said as a warning (%d):\n%s", code, out)
+	}
+	if !strings.Contains(out, "--server-setup") {
+		t.Errorf("a root run's own failure under --upgrade names no way out, where every failure its apply words itself says to run --server-setup:\n%s", out)
 	}
 }
