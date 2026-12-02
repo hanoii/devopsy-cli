@@ -225,7 +225,7 @@ const (
 // rotation's text ("" to leave it), and what to do of the log, as words: dir, log, flag, join.
 // It first judges again what the facts judged (activityRead), and touches nothing unless the
 // log's directory and everything above it are no other user's to change (safe_path), the
-// directory, if there, is root's, and the log, if there, is a file with no other name: past
+// directory, if there, is root's and no one else's to write, and the log, if there, is a file with no other name: past
 // that, no one but root can swap a part. A file with the flag has it lifted before its owner
 // is put back (no chown passes it) and set again. Each failure is said, and the script exits
 // RootSaid after the rest. Under a host root (the tests'), root is the user it runs as, as
@@ -242,6 +242,8 @@ space=$d
 safe_path || refuse "$d, or a directory above it, could be changed by another user"
 if [ -e "$d" ] || [ -L "$d" ]; then
   [ -d "$d" ] && [ ! -L "$d" ] && [ -n "$(find "$d" -maxdepth 0 -user "$ruid")" ] || refuse "$d is not root's directory"
+  set -- $(ls -ldn "$d")
+  case $1 in ?????w*|????????w*) refuse "$d is writable by others than root" ;; esac
 fi
 if [ -e "$f" ] || [ -L "$f" ]; then
   set -- $(ls -ldn "$f")

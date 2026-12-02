@@ -123,6 +123,10 @@ func activityRead(h setupHost, me login, r remote.Releases) (*setup.ActivityFact
 	case !ownerIs(fi, h.rootUID()):
 		// Only root's is taken: another's may hold names its owner put there.
 		refuse(activity.Dir + " is not root's directory")
+	case fi.Mode().Perm()&0o022 != 0:
+		// Nor one another user may write: it may hold names they put there, and they could
+		// swap the log while the root run acts on it.
+		refuse(activity.Dir + " is writable by others than root")
 	default:
 		a.DirWrong = !owned(fi, h.rootUID(), strconv.Itoa(os.Getgid()), os.ModeDir|setup.ActivityDirMode)
 	}

@@ -43,7 +43,7 @@ Its keys come in this order, each where it has a value:
 | `t` | the server's clock, UTC, to the millisecond |
 | `op` | the invocation's id, the same in every session one devopsy opens; a server's devopsy that opens a session of its own (a sync across servers) gives it its own |
 | `kind` | what it was, one of the kinds below |
-| `phase` | `start`, `end`, `note` or `exec` |
+| `phase` | `end`: the line is written as the operation ends |
 | `result` | on an end: `ok`, `failed` or `refused` (a check refused it before anything changed) |
 | `env` | the environment, as its directory under the release root: `<project>/[<instance>/]<environment>`; none for the server's own |
 | `v`, `was` | the server's devopsy, and the one before it on an upgrade |
@@ -86,9 +86,10 @@ of another version.
   script) from truncating or removing it; it is lifted during a rotation,
   so it is no guard against the deploy user's own code.
 - devopsy acts on the log as root only where no other user can change
-  its path: every directory above it root's and writable by no one else,
-  none of them a link, the directory root's, and the log a file with no
-  other name. Otherwise `--server-setup` refuses the log and its
+  its path: every directory above it root's or the deploy user's,
+  writable by no one else unless sticky, none of them a link; the
+  directory root's and writable by no one else; and the log a file with
+  no other name. Otherwise `--server-setup` refuses the log and its
   rotation, saying which part, and changes nothing of them.
 - The log is under `/var/lib`, not `/var/log`: `/var/log`'s owner and
   mode differ between systems (with rsyslog, Ubuntu makes it the
@@ -101,9 +102,10 @@ of another version.
   `activity.log.2.gz` and on. That file sets every option that names,
   places or compresses the rotated files, so the server's
   `/etc/logrotate.conf` changes none of them. The rotated files are
-  root's, in `adm`, mode 0640: the deploy user reads them, as a member of
-  `adm`, which `--server-setup` adds it to, and can neither append to nor
-  remove them.
+  root's, in the log's group, mode 0640: the deploy user reads them, as a
+  member of `adm`, which `--server-setup` adds it to, or of its own group
+  where the server has no `adm`, and can neither append to nor remove
+  them.
 - `adm` reads the system's logs; it gives no write and no sudo.
 - A server without `logrotate` or `chattr` (e2fsprogs) gets the log
   without its rotation, and `--server-setup` refuses the rotation with
