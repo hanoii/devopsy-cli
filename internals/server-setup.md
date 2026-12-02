@@ -174,7 +174,7 @@
 - Declining saves nothing; `--yes` goes through the same two sessions, and without a terminal a question fails offering the run's own command with `--yes` (`terminalAsker`, `--root` kept in it), but where releases live, which keeps the home.
 - `apply --upgrade` asks nothing and restarts nothing: a changed part is left and said, a missing release root said and never made, every failure a warning, exit 0.
 - A server is one whose `server.yaml` exists, from its first `--server-setup` on, with no other sign: only there does `--upgrade` apply (`serverApply`), and `--server-info` warns where it is missing.
-- `--upgrade` applies once per devopsy version (`upgradeApplies`), when the record's `devopsy:` line, written by an apply that ended with no failure and no change a refusal stopped, names another version or none; drift on a server applied already is `--server-setup`'s.
+- `--upgrade` applies once per devopsy version, the one now in place (`upgradeApply`), when the record's `devopsy:` line, written by an apply that ended with no failure and no change a refusal stopped, names another version or none; drift on a server applied already is `--server-setup`'s.
 - `--server-setup` and `--upgrade`'s apply are one path, the level of what they say and the exit the only differences.
 - `--server-info` shows the same facts and items as `--server-setup` (`setupItems`), never a second judgment.
 - A project user's `--server-info` gathers no setup facts, reads nothing of Docker and makes no root read (`asProjectUser`): the server's setup is its admin's, and the door would refuse Docker's reads and log each; it asks the door's `firewall` request instead and shows W0001 for the admin on wrong (`projectUserFacts`).
