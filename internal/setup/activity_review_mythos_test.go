@@ -72,3 +72,21 @@ func TestRotationGivesNoLinkedFileAway(t *testing.T) {
 		t.Errorf("a file a link in the log's directory names went from 0600 to %04o", got)
 	}
 }
+
+// Bug: the rotation's text leaves the rotated files' names to the server's
+// /etc/logrotate.conf, whose options every file under /etc/logrotate.d/ inherits. Under a
+// global dateext (an admin's choice on Debian and Ubuntu, the default elsewhere) logrotate
+// 3.22 names them activity.log-YYYYMMDD.gz: the reader opens only activity.log.N and
+// activity.log.N.gz, so --activity --since loses every rotated line without a word, and
+// lastaction's activity.log.* misses them too, so they stay the deploy user's to rewrite. A
+// global compresscmd with its compressext (zstd, xz) loses the same lines to the reader.
+//
+// What it keeps true: the text names its rotated files itself, as the reader and its own
+// lastaction look for them, whatever the server's logrotate.conf sets.
+func TestRotationNamesItsRotatedFilesItself(t *testing.T) {
+	t.Parallel()
+	text := LogrotateText("deploy", "adm", 10<<20, 366, true)
+	if !strings.Contains(text, "\tnodateext\n") {
+		t.Errorf("no nodateext: a global dateext names the rotated files activity.log-YYYYMMDD.gz, which neither --activity nor lastaction finds:\n%s", text)
+	}
+}
