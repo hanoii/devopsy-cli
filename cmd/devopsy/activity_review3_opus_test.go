@@ -42,3 +42,23 @@ func TestServerSetupFactsNeverWaitOnAPipeAtTheLogsDirectory(t *testing.T) {
 		t.Errorf("(%v):\n%s", err, out)
 	}
 }
+
+// Review round 3 (Opus), bug: under --upgrade, whose apply says every failure as a warning
+// and exits 0, the activity log's root run says its own failures as errors (refuse, chattr,
+// usermod, and hostPut's put of the rotation, each an echoLine at ErrorLevel): "error" then
+// stands beside an exit 0. Here chattr +a refused on a server that keeps the flag.
+func TestUpgradeSaysTheLogsFailureAsAWarning(t *testing.T) {
+	t.Parallel()
+	s, _ := setupServer(t)
+	write(t, filepath.Join(filepath.Dir(s.root), "home", "server.yaml"), "devopsy: 0.1.0\n", 0o600)
+	replaceFake(t, filepath.Join(filepath.Dir(s.root), "bin", "chattr"), `#!/bin/sh
+case $1 in +a) echo "chattr: Operation not permitted while setting flags on $2" >&2; exit 1 ;; esac
+`)
+	out, code := s.run(nil, remote.ServerSetupFlag, "apply", "--upgrade")
+	if code != 0 || !strings.Contains(out, "append-only") {
+		t.Fatalf("the flag's failure not said (%d):\n%s", code, out)
+	}
+	if strings.Contains(out, "devopsy: error: ") {
+		t.Errorf("an error said by an --upgrade that exits %d:\n%s", code, out)
+	}
+}
