@@ -4,9 +4,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/remote"
+	"github.com/hanoii/devopsy-cli/internal/setup"
 )
 
 // Review round 4 (Opus), bug: under --upgrade, whose apply says its failures as warnings and
@@ -31,5 +34,36 @@ func TestUpgradeSaysTheFirewallsFailureAsAWarning(t *testing.T) {
 	}
 	if strings.Contains(out, "devopsy: error: ") {
 		t.Errorf("an error said by an --upgrade that exits %d:\n%s", code, out)
+	}
+}
+
+// Review round 4 (Opus), bug: an apply run as W0016's fix whose own line the log does not take
+// either warns that W0016 stands with one fix, to free the disk that holds /var/lib/devopsy,
+// whatever kept the line out. Where the apply refused the log's path (here a pipe at the log),
+// that refusal, said above with its own fix, is why: the disk has nothing to do with it, and
+// the warning sends the admin to the wrong place. Docker down since the restart (the log's
+// step not applied) and a failure of the log's own step say the same.
+func TestServerSetupW0016FixFollowsWhatKeptTheLineOut(t *testing.T) {
+	t.Parallel()
+	s, host := setupServer(t)
+	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes", "--root", s.root); code != 0 {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	write(t, filepath.Join(filepath.Dir(s.root), "home", activityUnwritten), "xx", 0o600)
+	if err := os.Remove(filepath.Join(host, setup.SysctlFile)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(host, activity.Path)); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(host, activity.Path), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	out, _ := s.run(nil, "@devopsy@one:", "--server-setup", "--yes")
+	if !strings.Contains(out, "is no file of its own") || !strings.Contains(out, "this apply's line was not taken either") {
+		t.Fatalf("the control: the log's path refused, W0016 said again:\n%s", out)
+	}
+	if strings.Contains(out, "free the disk") {
+		t.Errorf("W0016's fix sends to the disk while the log's path was refused:\n%s", out)
 	}
 }
