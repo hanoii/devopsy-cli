@@ -2273,6 +2273,7 @@ func TestUsageErrors(t *testing.T) {
 		{[]string{remote.SyncKeyFlag, "add", "1", "/b"}, "devopsy: error: " + remote.SyncKeyFlag + " add needs <to> reset|- <blob>\n", false},
 		// Both of the step's usages name every word an apply takes (applyUsage).
 		{[]string{remote.ServerSetupFlag, "apply", "--bogus"}, "devopsy: error: " + remote.ServerSetupFlag + " apply takes no --bogus\ndevopsy: | usage: devopsy " + remote.ServerSetupFlag + " apply " + applyUsage + "\n", false},
+		{[]string{remote.ServerSetupFlag, "apply", "--upgraded-from=0.1.0"}, "devopsy: error: " + remote.ServerSetupFlag + " apply takes no --upgraded-from=0.1.0\ndevopsy: | usage: devopsy " + remote.ServerSetupFlag + " apply " + applyUsage + "\ndevopsy: | it goes with --upgrade only\n", false},
 		{[]string{remote.ServerSetupFlag, "bogus"}, "devopsy: error: " + remote.ServerSetupFlag + " takes no bogus\ndevopsy: | usage: devopsy " + remote.ServerSetupFlag + " facts [--root <path>] | apply " + applyUsage + "\n", false},
 		{[]string{remote.RebootStepFlag, "look", "5"}, "devopsy: error: " + remote.RebootStepFlag + " look takes no 5\n", false},
 		// What devopsy runs on servers says it the same way, a usage of its own.

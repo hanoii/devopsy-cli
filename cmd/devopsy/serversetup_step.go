@@ -286,6 +286,9 @@ func parseApply(flag string, args []string) (setupApply, error) {
 	if a.upgrade && (a.restart || len(a.answers) > 0 || a.root != "") {
 		return a, bad(cli.UsageError{Flag: flag + " --upgrade", Word: "answer, no root and no restart"})
 	}
+	if a.from != "" && !a.upgrade {
+		return a, bad(cli.UsageError{Flag: flag, Word: upgradedFrom + a.from, Details: []string{"it goes with --upgrade only"}})
+	}
 	return a, nil
 }
 
