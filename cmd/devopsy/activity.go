@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -310,9 +311,10 @@ type activityApplied struct {
 }
 
 // applyActivity makes the activity log as its facts say (rd's), by its own root run: the log
-// where its step goes, the rotation's text where it differs and its step goes. It says each
-// change, and returns what went and the run's error.
-func applyActivity(h setupHost, f setup.Facts, rd setupRead) (activityApplied, error) {
+// where its step goes, the rotation's text where it differs and its step goes, its failures
+// said at level (failLevel). It says each change as the run prints it, in order with the run's
+// own failures, and returns what went and the run's error.
+func applyActivity(h setupHost, f setup.Facts, rd setupRead, level string) (activityApplied, error) {
 	actions, rotate := activityPlan(f, rd)
 	if len(actions) == 0 && rotate == "" {
 		return activityApplied{}, nil
@@ -324,16 +326,10 @@ func applyActivity(h setupHost, f setup.Facts, rd setupRead) (activityApplied, e
 	}
 	owner := strconv.Itoa(os.Getuid()) + ":" + strconv.Itoa(os.Getgid())
 	var out bytes.Buffer
-	run := activityRun(h.root, owner, cmp.Or(me.name, strconv.Itoa(me.uid)), group, rotate, strings.Join(actions, " "))
-	err := run.run(&out, func(err error) error { return fmt.Errorf("the activity log's run as root: %w", err) })
-	a := activityApplied{
-		log: rootRunDid(len(actions) > 0, err, out.String(), remote.ActivityLogFailed, remote.ActivityMadeDir, remote.ActivityOwnedDir, remote.ActivityMadeLog,
-			remote.ActivityOwnedLog, remote.ActivityFlagged, remote.ActivityJoined),
-		rotated: rootRunDid(rotate != "", err, out.String(), remote.ActivityRotateFailed, remote.ActivityPutRotate),
-	}
-	for _, l := range strings.Split(out.String(), "\n") {
+	var a activityApplied
+	say := func(l string) {
 		if l == "" || l == remote.ActivityLogFailed || l == remote.ActivityRotateFailed {
-			continue
+			return
 		}
 		a.did = append(a.did, l)
 		switch l {
@@ -353,6 +349,11 @@ func applyActivity(h setupHost, f setup.Facts, rd setupRead) (activityApplied, e
 			report.Info("wrote " + setup.LogrotateFile + ": the system's logrotate rotates the activity log")
 		}
 	}
+	run := activityRun(h.root, owner, cmp.Or(me.name, strconv.Itoa(me.uid)), group, rotate, strings.Join(actions, " "), level)
+	err := run.run(io.MultiWriter(&out, &lineWriter{line: say}), func(err error) error { return fmt.Errorf("the activity log's run as root: %w", err) })
+	a.log = rootRunDid(len(actions) > 0, err, out.String(), remote.ActivityLogFailed, remote.ActivityMadeDir, remote.ActivityOwnedDir, remote.ActivityMadeLog,
+		remote.ActivityOwnedLog, remote.ActivityFlagged, remote.ActivityJoined)
+	a.rotated = rootRunDid(rotate != "", err, out.String(), remote.ActivityRotateFailed, remote.ActivityPutRotate)
 	return a, err
 }
 

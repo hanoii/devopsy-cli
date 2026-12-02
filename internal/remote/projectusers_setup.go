@@ -30,8 +30,10 @@ const (
 // root's or the deploy user's. Once it holds, only root and the deploy user can swap a part, so
 // the make, chown -h, chmod and mount that follow act on the space itself. A part not there yet
 // is made by root under the last one there. ls -ldn's fields are its type and mode, its links,
-// then its owner's number.
-var safePath = `safe_path() {
+// then its owner's number. others_write says whether such a mode lets its group or others
+// write.
+var safePath = `others_write() { case $1 in ?????w*|????????w*) return 0 ;; esac; return 1; }
+safe_path() {
   sp_uid=${owner%%:*} sp_cur=/ sp_rest=${space#/}
   while [ -n "$sp_rest" ]; do
     sp_next=${sp_cur%/}/${sp_rest%%/*}
@@ -40,13 +42,13 @@ var safePath = `safe_path() {
     [ $# -ge 3 ] || return 1
     case $1 in d*) ;; *) return 1 ;; esac
     [ "$3" = 0 ] || [ "$3" = "$sp_uid" ] || return 1
-    case $1 in ?????w*|????????w*)
+    if others_write "$1"; then
       case $1 in ?????????[tT]*) ;; *) return 1 ;; esac
       set -- $(ls -ldn "$sp_next" 2>/dev/null)
       [ $# -ge 3 ] || return 1
       case $1 in l*) return 1 ;; esac
-      [ "$3" = 0 ] || [ "$3" = "$sp_uid" ] || return 1 ;;
-    esac
+      [ "$3" = 0 ] || [ "$3" = "$sp_uid" ] || return 1
+    fi
     [ -e "$sp_next" ] || [ -L "$sp_next" ] || return 0
     sp_cur=$sp_next
   done

@@ -1306,7 +1306,7 @@ func applySetup(h setupHost, a setupApply) int {
 			after = "restart"
 		}
 		token := runToken()
-		err := rootSetupRun(h, f.Root, daemonText, sysctlText, dropinText, deployText, raise, give, after, before, token, rd.flags, &out)
+		err := rootSetupRun(h, f.Root, daemonText, sysctlText, dropinText, deployText, raise, give, after, before, token, rd.flags, failLevel(a.upgrade), rootLineSayer(putNames), &out)
 		// A restart asked may take the run's container down before its words reach here: the
 		// marker this run wrote for it, by its token (an older run's, pending, never), says it
 		// was asked, and the bounded wait tells whether it came. A run that ended on its own
@@ -1314,7 +1314,6 @@ func applySetup(h setupHost, a setupApply) int {
 		marker, _ := os.ReadFile(h.path(setup.RestartMarker))
 		asked := restart && !scriptExit(err) && (hasLine(out.String(), remote.SetupAsked) || before != "" && strings.TrimSpace(string(marker)) == before+" "+token)
 		queued = asked && !hasLine(out.String(), remote.SetupNoSystem)
-		sayRootLines(out.String(), putNames, f.Root)
 		// The run puts in order and stops at a failed put, daemon.json's last: what it said it did
 		// went in, and only that is judged again; what failed is said, and the next steps go on. A
 		// restart asked cut the run's words, never what it did.
@@ -1380,10 +1379,14 @@ func applySetup(h setupHost, a setupApply) int {
 			said := report.Wrapf([]report.Remedy{report.Hint("what Docker said, as root:", "journalctl -u docker.service")}, "%w", err)
 			var marked bytes.Buffer
 			failures++
-			switch err := rootSetupRun(h, f.Root, nil, "", "", "", false, false, "mark", before, "", rd.flags, &marked); {
+			// Its lines said after the failure they follow from.
+			switch err := rootSetupRun(h, f.Root, nil, "", "", "", false, false, "mark", before, "", rd.flags, failLevel(a.upgrade), nil, &marked); {
 			case err == nil:
 				report.Fail(said)
-				sayRootLines(marked.String(), putNames, f.Root)
+				say := rootLineSayer(putNames)
+				for _, l := range strings.Split(marked.String(), "\n") {
+					say(l)
+				}
 			case dockerInfo().Error != "":
 				said.Details = []string{"Docker does not answer, so nothing was flagged for a reboot: it takes daemon.json whenever it starts again"}
 				report.Fail(said)
@@ -1412,7 +1415,7 @@ func applySetup(h setupHost, a setupApply) int {
 			}
 		}
 	} else {
-		applied, err := applyActivity(h, f, rd)
+		applied, err := applyActivity(h, f, rd, failLevel(a.upgrade))
 		if err != nil {
 			failRun(err)
 		}
@@ -1586,9 +1589,10 @@ func fixWords(r setup.Refusal) []report.Remedy {
 	return rs
 }
 
-// rootSetupRun runs remote.SetupRootScript as root on the host (setupRun), its words into out,
-// the docker client's own dropped once the restart is queued.
-func rootSetupRun(h setupHost, root string, daemon []byte, sysctl, dropin, deployUser string, raise, give bool, after, invocation, token string, flags []string, out *bytes.Buffer) error {
+// rootSetupRun runs remote.SetupRootScript as root on the host (setupRun), its failures said at
+// level (failLevel), its words into out and, each as it comes, to line (nil for none), in order
+// with the run's own failures, the docker client's own dropped once the restart is queued.
+func rootSetupRun(h setupHost, root string, daemon []byte, sysctl, dropin, deployUser string, raise, give bool, after, invocation, token string, flags []string, level string, line func(string), out *bytes.Buffer) error {
 	q := &queuedLines{out: out}
 	flag := func(b bool) string {
 		if b {
@@ -1597,9 +1601,22 @@ func rootSetupRun(h setupHost, root string, daemon []byte, sysctl, dropin, deplo
 		return ""
 	}
 	owner := strconv.Itoa(os.Getuid()) + ":" + strconv.Itoa(os.Getgid())
-	run := setupRun(h.root, owner, flag(give), root, string(daemon), sysctl, dropin, flag(raise), after, invocation, strings.Join(flags, "\n"), token, deployUser, selfPath())
+	run := setupRun(h.root, owner, flag(give), root, string(daemon), sysctl, dropin, flag(raise), after, invocation, strings.Join(flags, "\n"), token, deployUser, selfPath(), level)
 	run.Stderr = quietQueued{q}
-	return run.run(q, func(err error) error { return fmt.Errorf("the setup's run as root: %w", err) })
+	var stdout io.Writer = q
+	if line != nil {
+		stdout = io.MultiWriter(q, &lineWriter{line: line})
+	}
+	return run.run(stdout, func(err error) error { return fmt.Errorf("the setup's run as root: %w", err) })
+}
+
+// failLevel is the level a root run says its failures at: warning under --upgrade, whose
+// failures are warnings and whose exit is 0, else error ("").
+func failLevel(upgrade bool) string {
+	if upgrade {
+		return "warning"
+	}
+	return ""
 }
 
 // runToken is a root run's own token, which a restart's marker carries after the id.
@@ -1748,13 +1765,14 @@ func soonerHint(ref string) report.Remedy {
 	return report.Hint("to restart Docker sooner:", "devopsy @"+ref+" --server-setup")
 }
 
-// sayRootLines says what the root run changed, line by line (remote.SetupRootScript's).
-func sayRootLines(out string, parts []string, root string) {
+// rootLineSayer says what the root run changed (remote.SetupRootScript's), one line of the run
+// at a time: parts are daemon.json's parts the run puts.
+func rootLineSayer(parts []string) func(string) {
 	who := "the deploy user"
 	if me := currentLogin(); me.name != "" {
 		who = me.name
 	}
-	for _, l := range strings.Split(out, "\n") {
+	return func(l string) {
 		word, rest, _ := strings.Cut(l, " ")
 		switch word {
 		case remote.SetupPut:

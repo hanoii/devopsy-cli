@@ -203,12 +203,12 @@ var hostPut = `put() {
   esac
   # Called in an if, set -e holds nothing here: each step's failure (a full disk, a
   # read-only file system) fails the run itself, never reads as the same text.
-  tmp=$(mktemp "${5:-$pf}.XXXXXX") || { ` + echoLine(report.ErrorLevel, "$1 could not be written") + `; exit ` + strconv.Itoa(RootPutUnwritten) + `; }
+  tmp=$(mktemp "${5:-$pf}.XXXXXX") || { ` + failLine("$1 could not be written") + `; exit ` + strconv.Itoa(RootPutUnwritten) + `; }
   case $2 in
     keep:*) if [ -e "$pf" ]; then cp -p "$pf" "$tmp"; else chmod "${2#keep:}" "$tmp"; fi ;;
     *) chmod "$2" "$tmp" ;;
-  esac || { rm -f "$tmp"; ` + echoLine(report.ErrorLevel, "$1 could not be written") + `; exit ` + strconv.Itoa(RootPutUnwritten) + `; }
-  printf '%s' "$4" >"$tmp" || { rm -f "$tmp"; ` + echoLine(report.ErrorLevel, "$1 could not be written") + `; exit ` + strconv.Itoa(RootPutUnwritten) + `; }
+  esac || { rm -f "$tmp"; ` + failLine("$1 could not be written") + `; exit ` + strconv.Itoa(RootPutUnwritten) + `; }
+  printf '%s' "$4" >"$tmp" || { rm -f "$tmp"; ` + failLine("$1 could not be written") + `; exit ` + strconv.Itoa(RootPutUnwritten) + `; }
   if cmp -s "$tmp" "$pf" 2>/dev/null; then
     rm -f "$tmp"
     # The same text in another mode (a loader that lost its exec bit) takes the mode back, the
@@ -221,9 +221,9 @@ var hostPut = `put() {
   # even with -q) would show raw among devopsy's lines.
   if ! pc=$(sh -c "$3" sh "$tmp" 2>&1); then
     [ -z "$pc" ] || printf '%s\n' "$pc" >&2
-    rm -f "$tmp"; ` + echoLine(report.ErrorLevel, "$1 did not pass its check") + `; exit ` + strconv.Itoa(RootPutRefused) + `
+    rm -f "$tmp"; ` + failLine("$1 did not pass its check") + `; exit ` + strconv.Itoa(RootPutRefused) + `
   fi
-  mv -f "$tmp" "$pf" || { rm -f "$tmp"; ` + echoLine(report.ErrorLevel, "$1 could not be written") + `; exit ` + strconv.Itoa(RootPutUnwritten) + `; }
+  mv -f "$tmp" "$pf" || { rm -f "$tmp"; ` + failLine("$1 could not be written") + `; exit ` + strconv.Itoa(RootPutUnwritten) + `; }
 }
 `
 
