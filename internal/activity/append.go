@@ -15,8 +15,7 @@ type Log struct {
 	Path, Unwritten string
 }
 
-// reopenWait is how long a write waits for the log to be there again in a directory that is
-// (logrotate's rename before its create).
+// reopenWait is how long a write waits out a rotation (rotating).
 const reopenWait = 100 * time.Millisecond
 
 // Append writes l as one line (Encode) to the log, and never fails, delays nor speaks in what
@@ -34,9 +33,8 @@ func (g Log) Append(l Line) {
 		g.unwritten()
 		return
 	}
-	// The log gone from a directory that is: logrotate's rename before its create, waited for.
 	f, err := openRegular(g.Path, os.O_WRONLY|os.O_APPEND)
-	for deadline := time.Now().Add(reopenWait); errors.Is(err, fs.ErrNotExist) && exists(filepath.Dir(g.Path)) && time.Now().Before(deadline); {
+	for deadline := time.Now().Add(reopenWait); g.rotating(err) && time.Now().Before(deadline); {
 		time.Sleep(10 * time.Millisecond)
 		f, err = openRegular(g.Path, os.O_WRONLY|os.O_APPEND)
 	}
@@ -58,6 +56,21 @@ func (g Log) Append(l Line) {
 	if g.Unwritten != "" {
 		_ = os.Remove(g.Unwritten)
 	}
+}
+
+// rotating says whether err, the log's open's, is one of the two states a rotation shows a
+// writer for a moment: the log gone from a directory that is (logrotate's rename before its
+// create), or a new log, empty, not yet the writer's to open (its create, which makes it
+// root's, before it gives it to its owner).
+func (g Log) rotating(err error) bool {
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return exists(filepath.Dir(g.Path))
+	case errors.Is(err, fs.ErrPermission):
+		fi, serr := os.Lstat(g.Path)
+		return serr == nil && fi.Mode().IsRegular() && fi.Size() == 0
+	}
+	return false
 }
 
 // exists says whether something is at path.

@@ -24,7 +24,7 @@ The server's activity log, `/var/lib/devopsy/activity.log`, and `--activity`. Co
 - The reader keeps a line's first 64 KiB and drops the rest (`readLine`): one line no writer of devopsy's wrote costs only itself.
 - The writer never fails, delays or speaks in what it records: a line not taken adds a byte to `activity-unwritten` beside `server.yaml`, removed by the next line taken, which the item warns of as `W0016` in `--server-info` and `--server-setup`.
 - The count makes the item's step go (`ActivityFact.Changes`), so `--server-setup`, `W0016`'s fix, applies and writes its line, which ends the count or adds to it: a count no line can end would warn of a log that takes lines.
-- A server with no setup record, the one sign of a server `--server-setup` set up, has no log (`activityLog`) and counts nothing; on any other, a line not taken is counted, at once with no directory, else after the file is tried again for 100 ms (logrotate's rename before its create).
+- A server with no setup record, the one sign of a server `--server-setup` set up, has no log (`activityLog`) and counts nothing; on any other, a line not taken is counted, at once with no directory, else after the file is tried again for 100 ms while a rotation may be under way (`Log.rotating`: the log gone, or a new one empty and not yet the writer's, logrotate's create making it root's before giving it to its owner).
 - The log's path is a constant (`activity.Path`), under `remote.HostRootEnv` in a development build only (`deployUserHost`): a release build reads no variable for where it writes.
 - A project user writes nothing (`activityLog`), and its `--activity` is refused, until the door writes and reads for it.
 
