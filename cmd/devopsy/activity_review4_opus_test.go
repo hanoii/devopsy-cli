@@ -67,3 +67,25 @@ func TestServerSetupW0016FixFollowsWhatKeptTheLineOut(t *testing.T) {
 		t.Errorf("W0016's fix sends to the disk while the log's path was refused:\n%s", out)
 	}
 }
+
+// Review round 4 (Opus), bug: the mark's run, made after Docker's restart was not confirmed,
+// is said after that failure only by its stdout lines (rootSetupRun with no line writer, its
+// lines said once report.Fail said the failure); its stderr goes to the terminal as the run
+// prints it (quietQueued, nothing queued), so what the mark's run says of its own failure (here
+// the shell's line on reboot-required.pkgs, a directory) shows before the failure it follows
+// from, against round 3's rule that such a run is said after it.
+func TestServerSetupMarkRunSaidAfterTheRestartFailed(t *testing.T) {
+	t.Parallel()
+	s, host := setupServer(t)
+	if err := os.MkdirAll(filepath.Join(host, remote.RebootRequired+".pkgs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out, code := s.run([]string{"FAKE_RESTART_STUCK=1", remote.RestartWaitEnv + "=1"}, "@devopsy@one:", "--server-setup", "--yes")
+	failed, mark := strings.Index(out, "Docker's restart did not end in a second"), strings.Index(out, remote.RebootRequired+".pkgs")
+	if code != 1 || failed < 0 || mark < 0 {
+		t.Fatalf("the control: the restart not confirmed, the mark's run failing on its own words (%d):\n%s", code, out)
+	}
+	if mark < failed {
+		t.Errorf("the mark's run said before the failure it follows from:\n%s", out)
+	}
+}
