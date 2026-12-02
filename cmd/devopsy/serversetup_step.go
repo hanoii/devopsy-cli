@@ -1096,6 +1096,10 @@ func applySetup(h setupHost, a setupApply) int {
 	// The lines the log did not take before this apply (W0016), which its own line ends once
 	// the log takes it.
 	lost := activity.UnwrittenCount(activityUnwrittenFile())
+	// act is what the activity log's run did; ranFailed counts the root runs' failures they
+	// said themselves (failRun).
+	var act activityApplied
+	ranFailed := 0
 	end := func() int {
 		code := 0
 		if (refused || failures > 0) && !a.upgrade {
@@ -1105,10 +1109,18 @@ func applySetup(h setupHost, a setupApply) int {
 		switch now := activity.UnwrittenCount(activityUnwrittenFile()); {
 		case lost > 0 && now == 0:
 			report.Info(fmt.Sprintf("the activity log took this apply's line: it takes devopsy's lines again, %d of them lost before it", lost))
+		case lost > 0 && activityLeft(f, act):
+			// The log's step did not go, said above with its own fix.
+			report.Say(report.WarnLevel, report.ActivityUnwritten.Msg(), []string{"this apply's line was not taken either: the activity log was not put back, as said above"})
 		case lost > 0:
-			// W0016's fix, and the log still takes no line.
+			// W0016's fix went, and the log still takes no line.
 			report.Say(report.WarnLevel, report.ActivityUnwritten.Msg(), []string{"this apply's line was not taken either"},
 				report.Fix("free the disk that holds "+activity.Dir+", then run --server-setup again"))
+		}
+		if a.upgrade && ranFailed > 0 {
+			// A root run said its own failures, without the fix every other failure of an
+			// --upgrade names.
+			say(errors.New("--upgrade applied the server's setup only in part, as said above"))
 		}
 		if newRecord != "" && code == 0 && failures == 0 {
 			report.Info("this server is set up by devopsy now: its record is " + newRecord)
@@ -1124,6 +1136,7 @@ func applySetup(h setupHost, a setupApply) int {
 	failRun := func(err error) {
 		if scriptExit(err) {
 			failures++
+			ranFailed++
 			return
 		}
 		fail(err)
@@ -1411,7 +1424,6 @@ func applySetup(h setupHost, a setupApply) int {
 
 	// The activity log, by its own root run, the one with CAP_LINUX_IMMUTABLE (its flag):
 	// --upgrade makes it too, since it changes nothing the server's apps reach.
-	var act activityApplied
 	if dockerDown {
 		// What the log's run would do, named step by step: a count of lines not written alone
 		// needs no run.

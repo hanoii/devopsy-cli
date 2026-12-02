@@ -297,6 +297,15 @@ func activityPlan(f setup.Facts, rd setupRead) (actions []string, rotate string)
 	return actions, rotate
 }
 
+// activityLeft says whether the log's step had something to put back and did not (a, what its
+// run did): refused, not applied, or failed, each said with its own fix.
+func activityLeft(f setup.Facts, a activityApplied) bool {
+	if f.Activity == nil {
+		return false
+	}
+	return !f.Goes(setup.StepActivity) || (len(activityActions(f.Activity)) > 0 && !a.log)
+}
+
 // chattrThere says whether the server has chattr, which sets the log's flag and which the
 // rotation needs.
 func chattrThere() bool { return !slices.Contains(missingTools(activityTool), "chattr") }
