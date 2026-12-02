@@ -20,7 +20,7 @@ The server's activity log, `/var/lib/devopsy/activity.log`, and `--activity`. Co
 
 - Only the server's devopsy writes a line, through `activity.Log.Append`, never a script's `echo`: one writer keeps the format, the caps and the escaping in one place.
 - `Append` opens the file `O_WRONLY|O_APPEND` without `O_CREAT` for each line and writes it in one `write`, then `fsync`: concurrent writers never interleave, and the directory is root's.
-- The writer and the reader open the log with `O_NONBLOCK` and take a regular file only (`openRegular`): a pipe at its path would hold them.
+- The writer and the reader open the log with `O_NONBLOCK` and `O_NOFOLLOW` and take a regular file only (`openRegular`): a pipe at its path would hold them, and a link would lead the lines into whatever file it names.
 - The reader keeps a line's first 64 KiB and drops the rest (`readLine`): one line no writer of devopsy's wrote costs only itself.
 - The writer never fails, delays or speaks in what it records: a line not taken adds a byte to `activity-unwritten` beside `server.yaml`, removed by the next line taken, which the item warns of as `W0016` in `--server-info` and `--server-setup`.
 - The count makes the item's step go (`ActivityFact.Changes`), so `--server-setup`, `W0016`'s fix, applies and writes its line, which ends the count or adds to it: a count no line can end would warn of a log that takes lines.
@@ -46,8 +46,9 @@ The server's activity log, `/var/lib/devopsy/activity.log`, and `--activity`. Co
 - The text lifts and sets the flag always, each a no-op where the server keeps none: it never follows a read of the flag, which the deploy user may not make.
 - `delaycompress` leaves the newest rotated file plain: a writer that opened the log just before its rename writes into it, never into a file already compressed.
 - `lastaction` gives root only the rotated files that are files, never what a link names.
-- A failure inside the log's step (its directory or the log not made or given back, the flag, `adm`) leaves the rest of that step and the rotation goes on; only a path refused before anything changes stops the run (`refuse`).
+- A failure inside the log's step (its directory or the log not made or given back, the flag, `adm`) leaves what of the log comes after it, and the join to `adm` and the rotation go on; only a path refused before anything changes stops the run (`refuse`).
 - Each failure of the root run is said once, by the run, at the apply's level (`failLine`, a warning under `--upgrade`), which marks it per step (`ActivityLogFailed`, `ActivityRotateFailed`) and exits `remote.RootSaid`, the one code of a root run's failure said, shared with `--project-users setup`'s run (`scriptExit`): no second error for its exit, and a step that failed is not judged again, the other one is.
+- An apply whose own line the log does not take either says `W0016` again, with the disk as its fix only where the log's step went or had nothing to do (`activityLeft`): a step refused, not applied or failed was said above with its own fix.
 - `rotate` counts days as `maxage` does, so `maxage` alone removes and no flood of lines evicts a file younger than `max_age` where logrotate runs daily, as the systems run it.
 - The settings are the deploy user's `activity:` (`max_size`, `max_age` rounded up to whole days), never a project's.
 - What the run did is judged again by `rootRunDid`, as every setup root run's is.

@@ -161,7 +161,8 @@ applies the rest, says what it did not apply and why, and exits 1:
   log made all the same;
 - the activity log's path another user could change (a directory
   above it others may write or a link, its directory not root's or
-  others' to write, the log a link or a file with other names
+  others' to write, the log no regular file (a link, a pipe) or a file
+  with other names
   ([Activity](activity.md#the-file))): the log and its rotation;
 - Docker without its compose or buildx plugin, below its floor, or a
   missing `tar`, which releases need: nothing of the setup, said all the

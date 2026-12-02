@@ -106,8 +106,8 @@ fi
 // changed), the InvocationID for the marker, the unit's dockerd flags, one a line, and the
 // run's own token, which a restart's marker carries after the id: the id is what pending
 // compares, the token which run asked the restart; then the deploy user's record's text ("" to
-// leave it), put first of all, and the server's devopsy that judges it (devopsy in PATH when
-// "").
+// leave it), put first of all, the server's devopsy that judges it (devopsy in PATH when
+// ""), and the level its failures are said at (failLine: warning under --upgrade, else error).
 var SetupRootScript = `set -eu
 umask 022
 host_root=$1 owner=$2 give=$3 root=$4 daemon=$5 sysctl=$6 dropin=$7 raise=$8 after=$9 id=${10}
@@ -234,7 +234,8 @@ const (
 // if there, is root's and no one else's to write, and the log, if there, is a file with no
 // other name: past that, no one but root can swap a part. A file with the flag has it lifted
 // before its owner is put back (no chown passes it) and set again. A failure in the log's step
-// is said and leaves the rest of that step, the rotation going on; the script then exits
+// is said and leaves what of the log comes after it, the deploy user's join to adm and the
+// rotation going on; the script then exits
 // RootSaid. Under a host root (the tests'), root is the user it runs as, as devopsy judges it.
 var ActivityRootScript = `set -u
 umask 022
@@ -245,7 +246,8 @@ grp=${group:-${owner#*:}} ruid=0 failed= logfailed=
 has() { case " $actions " in *" $1 "*) return 0 ;; esac; return 1; }
 # refuse is a path refused before anything changed: the run stops there.
 refuse() { ` + failLine("$1: devopsy did not touch the activity log") + `; echo ` + ActivityLogFailed + `; exit ` + strconv.Itoa(RootSaid) + `; }
-# logfail is a failure in the log's step, said: the rest of the step is left, the rotation goes.
+# logfail is a failure in the log's step, said: what of the log comes after it is left, the
+# join and the rotation go.
 logfail() { ` + failLine("$1") + `; [ -n "$logfailed" ] || echo ` + ActivityLogFailed + `; logfailed=1 failed=1; }
 space=$d
 safe_path || refuse "$d, or a directory above it, could be changed by another user"
