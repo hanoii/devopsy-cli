@@ -14,7 +14,7 @@ The server's activity log, `/var/lib/devopsy/activity.log`, and `--activity`. Co
 ## The op
 
 - A devopsy that resolves an address makes its own op (`remote.Op`, `NewOp`, the sync's id format) and exports it into every session it opens; a devopsy in a session writes the session's (`DEVOPSY_INTERNAL_OP`).
-- The session's op is dropped where `DEVOPSY_INTERNAL_COMMAND_TARGET` is set (`SessionFrom`): an outer command's id never reaches an inner one.
+- A `## Needs:` command's environment has no session's op, `by` or `run` (`cli.Build`): its devopsy calls are invocations of their own, and an outer command's id never reaches them.
 
 ## The writer
 

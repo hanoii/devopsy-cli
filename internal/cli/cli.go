@@ -397,6 +397,11 @@ func Build(cwd string, args []string, environ []string) (*Plan, error) {
 		where := p.where()
 		if where == Addressed && run.Needs != "" {
 			env.Set(CommandTargetEnv, p.address)
+			// A command of its own, whose devopsy calls are invocations of their own: no outer
+			// session's id or claims reach them (remote.SessionFrom).
+			env.Unset(remote.OpEnv)
+			env.Unset(remote.ByEnv)
+			env.Unset(remote.RunEnv)
 		}
 		env.Set("DEVOPSY_COMMAND_NAME", args[0])
 		cmdArgs := append([]string{custom}, args[1:]...)

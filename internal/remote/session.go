@@ -47,7 +47,7 @@ const (
 	// sets it), never a project's .env: what a server's lines name as run.
 	RunURLEnv = "DEVOPSY_RUN_URL"
 	// CommandTargetEnv carries a `## Needs:` command's address to the devopsy that runs it
-	// (internal/cli): where it is set, an outer command's id never reaches an inner one.
+	// (internal/cli), which gives the command no session's id or claims.
 	CommandTargetEnv = "DEVOPSY_INTERNAL_COMMAND_TARGET"
 )
 
@@ -166,7 +166,7 @@ func SessionFrom(getenv func(string) string) Session {
 			s.Host = h
 		}
 	}
-	if op := getenv(OpEnv); SyncIDPattern.MatchString(op) && getenv(CommandTargetEnv) == "" {
+	if op := getenv(OpEnv); SyncIDPattern.MatchString(op) {
 		s.Op = op
 		if b := getenv(ByEnv); claimedBy(b) {
 			s.By = b
