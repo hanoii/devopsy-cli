@@ -668,9 +668,8 @@ func applyDoorSetup(h setupHost, dir string, said []string, ref string) int {
 			dropin, flag(procs), me.Username, procText, polkit, remote.QuoteWord(filepath.Base(rd.unit)), rd.dropinBare)
 		// Each line said as the run prints it, in order with what the run says itself.
 		runErr = run.run(io.MultiWriter(&out, &lineWriter{line: func(l string) { sayDoorSetupLines(l, me.Username, f) }}), func(err error) error { return err })
-		var ee *exec.ExitError
 		switch {
-		case errors.As(runErr, &ee) && ee.ExitCode() == remote.RootSaid:
+		case scriptExit(runErr):
 			// The run's own failure, each said by the run.
 			failures++
 		case runErr != nil:
