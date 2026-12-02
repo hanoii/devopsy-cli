@@ -667,6 +667,32 @@ func TestReleaseSettings(t *testing.T) {
 	if _, err := readConfigFile(project, false); err == nil || !strings.Contains(err.Error(), "never to a project") {
 		t.Errorf("a project's gc: %v", err)
 	}
+	// activity: the log's retention, 10 MiB and 366 days by default, an age rounded up to
+	// whole days, never a project's.
+	write(t, filepath.Join(home, ConfigFile), "releases:\n  keep: 2\n")
+	if r, err := ReleaseSettings(); err != nil || r.Activity.MaxSize != 10<<20 || r.Activity.MaxDays != 366 {
+		t.Errorf("activity's defaults: %+v, %v", r.Activity, err)
+	}
+	write(t, filepath.Join(home, ConfigFile), "activity:\n  max_size: 500K\n  max_age: 36h\n")
+	if r, err := ReleaseSettings(); err != nil || r.Activity.MaxSize != 500<<10 || r.Activity.MaxDays != 2 {
+		t.Errorf("activity: %+v, %v", r.Activity, err)
+	}
+	for conf, want := range map[string]string{
+		"activity:\n  syslog: true\n":   `activity: unknown key "syslog" (max_size, max_age)`,
+		"activity:\n  max_size: 10MB\n": `activity: max_size: bytes, or a number with K, M or G (500K, 10M), not "10MB"`,
+		"activity:\n  max_size: 0\n":    `activity: max_size: bytes`,
+		"activity:\n  max_age: 1y\n":    `activity: max_age: a duration (6h, 90m) or days (7d), not "1y"`,
+		"activity:\n  max_age: [1d]\n":  `activity: max_age: one value`,
+	} {
+		write(t, filepath.Join(home, ConfigFile), conf)
+		if _, err := ReleaseSettings(); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v", conf, err)
+		}
+	}
+	write(t, project, "activity:\n  max_age: 1d\n")
+	if _, err := readConfigFile(project, false); err == nil || !strings.Contains(err.Error(), "never to a project") {
+		t.Errorf("a project's activity: %v", err)
+	}
 }
 
 // An age is a Go duration or a number of days.

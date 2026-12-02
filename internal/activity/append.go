@@ -1,0 +1,86 @@
+package activity
+
+import (
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"time"
+)
+
+// Log is where lines go: the log's path (Path on a server) and the file that counts the lines
+// it did not take (beside the deploy user's server.yaml), "" for none. A release build passes
+// Path, never a path from a variable.
+type Log struct {
+	Path, Unwritten string
+}
+
+// reopenWait is how long a write waits for the log to be there again in a directory that is
+// (logrotate's rename before its create).
+const reopenWait = 100 * time.Millisecond
+
+// Append writes l as one line (Encode) to the log, and never fails, delays nor speaks in what
+// it records: with no directory (a server never set up) it skips, counting nothing; a line
+// the log does not take adds a byte to the Unwritten file, and a line it takes removes it, so
+// the file means the log takes no lines now. Each line is one write of a file opened to append
+// and never made (the directory is root's), synced: lines of writers at once never interleave,
+// and the last ones before a crash are kept.
+func (g Log) Append(l Line) {
+	if g.Path == "" {
+		return
+	}
+	b, err := Encode(l, time.Now(), MaxLine)
+	if err != nil {
+		g.unwritten()
+		return
+	}
+	if _, err := os.Stat(filepath.Dir(g.Path)); errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	f, err := os.OpenFile(g.Path, os.O_WRONLY|os.O_APPEND, 0)
+	for deadline := time.Now().Add(reopenWait); errors.Is(err, fs.ErrNotExist) && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+		f, err = os.OpenFile(g.Path, os.O_WRONLY|os.O_APPEND, 0)
+	}
+	if err != nil {
+		g.unwritten()
+		return
+	}
+	_, err = f.Write(b)
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		g.unwritten()
+		return
+	}
+	if g.Unwritten != "" {
+		_ = os.Remove(g.Unwritten)
+	}
+}
+
+// unwritten counts a line the log did not take.
+func (g Log) unwritten() {
+	if g.Unwritten == "" {
+		return
+	}
+	f, err := os.OpenFile(g.Unwritten, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	if err != nil {
+		return
+	}
+	_, _ = f.Write([]byte{'x'})
+	_ = f.Close()
+}
+
+// UnwrittenCount is how many lines the log did not take since it last took one: the
+// Unwritten file's size, 0 without it.
+func UnwrittenCount(file string) int64 {
+	fi, err := os.Stat(file)
+	if err != nil {
+		return 0
+	}
+	return fi.Size()
+}

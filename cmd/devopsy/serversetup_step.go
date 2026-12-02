@@ -77,6 +77,8 @@ type setupRead struct {
 	// dropin is the mounts drop-in's text devopsy wants (mountsDropInWant), "" where refused,
 	// and space the door's space it names, "" for none (or none mounted).
 	dropin, space string
+	// rotation is the activity log's rotation's text devopsy wants (setup.LogrotateText).
+	rotation string
 }
 
 // mountsDropInWant is the mounts drop-in's text, from the release root and the door's space
@@ -354,6 +356,13 @@ func readSetupAt(h setupHost, hd hostDocker, proposed string) (setupRead, error)
 		f.Files = append(f.Files, mountsDropInFact(h, text))
 	}
 
+	act, rotation, refusal := activityRead(h, loginOn(h), r)
+	f.Activity, rd.rotation = act, rotation.text
+	f.Files = append(f.Files, rotation.FileFact)
+	if refusal != nil {
+		f.Refusals = append(f.Refusals, *refusal)
+	}
+
 	// Volumes only while devopsy may name another root, judged once for them all.
 	if rootFixed(r, d) == nil {
 		f.Candidates = rootCandidates(h, hd, f.Root)
@@ -362,7 +371,7 @@ func readSetupAt(h setupHost, hd hostDocker, proposed string) (setupRead, error)
 	// The door's tools only where the server has project users: without one they matter only
 	// to --project-users add, which refuses without them.
 	projectUsers := d != nil && len(d.Users) > 0
-	f.Missing = missingTools(func(t serverTool) bool { return !t.required && (!t.door || projectUsers) })
+	f.Missing = missingTools(func(t serverTool) bool { return !t.required && !t.activity && (!t.door || projectUsers) })
 	allow := r.Firewall.Metadata == remote.MetadataAllow
 	f.Firewall = firewallFact(h, allow, rd.door)
 	if f.Firewall.State == setup.FirewallRefused {
@@ -1056,11 +1065,16 @@ func applySetup(h setupHost, a setupApply) int {
 	// (Docker's restart included): after a failure, a line saying the server is set up would
 	// be read last.
 	newRecord := ""
+	// changed are what the apply changed, by name, and was the devopsy the record named before
+	// it: the activity log's line, written last, after the log's own item.
+	var changed []string
+	was := ""
 	end := func() int {
 		code := 0
 		if (refused || failures > 0) && !a.upgrade {
 			code = 1
 		}
+		setupLine(a.upgrade, refused, failures, changed, was)
 		if newRecord != "" && code == 0 && failures == 0 {
 			report.Info("this server is set up by devopsy now: its record is " + newRecord)
 		}
@@ -1116,6 +1130,7 @@ func applySetup(h setupHost, a setupApply) int {
 		return failed(err)
 	}
 	f = rd.facts
+	was = rd.record.Version
 	// A refusal stops only the steps that need what it refuses (setup.Facts.Goes), each said
 	// once per run with its fix (here, unless the first session said it), the others applied;
 	// the apply then fails, a warning under --upgrade.
@@ -1338,6 +1353,21 @@ func applySetup(h setupHost, a setupApply) int {
 		}
 	}
 
+	// The activity log, by its own root run, the one with CAP_LINUX_IMMUTABLE (its flag):
+	// --upgrade makes it too, since it changes nothing the server's apps reach.
+	var act activityApplied
+	if dockerDown {
+		if f.Activity != nil && f.Activity.Changes() && f.Goes(setup.StepActivity) {
+			fail(errors.New("not applied: the " + setup.ItemActivity + ", Docker not answering since its restart"))
+		}
+	} else {
+		applied, err := applyActivity(h, f, rd)
+		if err != nil {
+			fail(err)
+		}
+		act = applied
+	}
+
 	// The metadata firewall, by the firewall's own root run, as its state says; --upgrade
 	// only loads again the kind loaded (setup.FirewallState.Upgrade).
 	fwRan := false
@@ -1366,7 +1396,8 @@ func applySetup(h setupHost, a setupApply) int {
 		}
 	}
 	for _, x := range again.facts.Files {
-		if !x.InSync && (x.Item == setup.ItemBuffers && sysctlText != "" || x.Item == setup.ItemMounts && dropinText != "" || x.Item == setup.ItemDeployUser && deployText != "") {
+		if !x.InSync && (x.Item == setup.ItemBuffers && sysctlText != "" || x.Item == setup.ItemMounts && dropinText != "" || x.Item == setup.ItemDeployUser && deployText != "" ||
+			x.Item == setup.ItemRotation && act.rotated) {
 			left = append(left, x.Path+" still differs from what devopsy writes")
 		}
 	}
@@ -1375,6 +1406,10 @@ func applySetup(h setupHost, a setupApply) int {
 			left = append(left, fmt.Sprintf("%s is %d, below %d, until a reboot loads %s", b.Key, b.Live, setup.BufferSize, setup.SysctlFile))
 		}
 	}
+	if a := again.facts.Activity; act.log && a != nil {
+		left = append(left, a.Differs()...)
+	}
+	changed = setupChanged(putNames, sysctlText != "" || raise, dropinText != "", deployText != "", give, queued, act, fwRan)
 	if give && again.facts.RootAction != "" {
 		left = append(left, "the release root "+f.Root+" is still not the deploy user's")
 	}

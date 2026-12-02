@@ -66,8 +66,13 @@ var DoorConfigUnread = Code{"W0014", "the server's settings for project users do
 // than a wait or settings that do not read (a disk full, a mode changed), so it refuses.
 var DoorRecordsUnwritten = Code{"W0015", "the server could not update its records of project users"}
 
+// ActivityUnwritten: the server's activity log did not take devopsy's last lines (its file gone
+// from its directory, a disk full, an owner or a mode changed), counted beside the deploy
+// user's server.yaml until a line goes through.
+var ActivityUnwritten = Code{"W0016", "the server's activity log does not take devopsy's lines"}
+
 // Codes is the registry, every code once, which docs/codes.md lists.
-var Codes = []Code{FirewallNotLoaded, SpaceUnguarded, OlderDevopsy, RebootNeeded, ClockUnsynced, KexecHandOver, SnapshotOnData, ToolMissing, NotDeployUser, DeployUserUnread, VetFailed, VetTimedOut, LabelUnchecked, DoorConfigUnread, DoorRecordsUnwritten}
+var Codes = []Code{FirewallNotLoaded, SpaceUnguarded, OlderDevopsy, RebootNeeded, ClockUnsynced, KexecHandOver, SnapshotOnData, ToolMissing, NotDeployUser, DeployUserUnread, VetFailed, VetTimedOut, LabelUnchecked, DoorConfigUnread, DoorRecordsUnwritten, ActivityUnwritten}
 
 // CodeOf is the registry's code by its ID.
 func CodeOf(id string) (Code, bool) {

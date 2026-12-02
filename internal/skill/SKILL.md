@@ -298,6 +298,10 @@ what `config.yaml` sets.
   loads it, a project user's release with a line to pass to the admin. Once set up,
   `--upgrade` applies the setup once per devopsy version, asking nothing,
   and `--server-info` warns of what differs from devopsy's setup.
+- `devopsy @<server> --activity` lists what devopsy did on the server from
+  its activity log (so far `--server-setup`'s and `--upgrade`'s applies),
+  `--since 7d` further back, `--json` the lines as they are; an
+  environment's address lists its lines alone. A project user's is refused.
 - What a server keeps that nothing of devopsy removes (old exited one-off
   containers, unused build cache, release snapshots of releases gone,
   names a project's record left, old util images, dangling images) goes with

@@ -194,26 +194,28 @@ The tools devopsy uses
 A release needs tar and flock, and --server-setup and every release refuse a
 server without them. setsid, mkfifo and a tail that answers --version each
 serve a part of a release or a sync, which goes without them, and
---server-info and --server-setup warn of each one missing. What only project
-users need, sudo and acl, is in the project-users topic.
+--server-info and --server-setup warn of each one missing. chattr and
+logrotate keep the activity log append-only and rotate it: without them
+--server-setup refuses the log's rotation, and the log grows. What only
+project users need, sudo and acl, is in the project-users topic.
 
 Run each step as root on the server, Debian or Ubuntu with systemd. The
 deploy user is the Unix user devopsy logs in as, which must exist. A step's
 first line sets the values to change, if it has any (for example
 user=devopsy).
 
-1. Install their packages: tar, util-linux (flock, setsid) and coreutils
-   (mkfifo, tail).
+1. Install their packages: tar, util-linux (flock, setsid), coreutils
+   (mkfifo, tail), e2fsprogs (chattr) and logrotate.
 
    ```sh
    apt-get update
-   apt-get install -y tar util-linux coreutils
+   apt-get install -y tar util-linux coreutils e2fsprogs logrotate
    ```
 
 To check it: each tool is found, and tail answers --version.
 
 ```sh
-command -v tar flock setsid mkfifo tail
+command -v tar flock setsid mkfifo tail chattr logrotate
 tail --version | head -n 1
 ```
 

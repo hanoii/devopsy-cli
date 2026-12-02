@@ -115,7 +115,7 @@ func serverFacts() (remote.ServerInfo, error) {
 		}
 	})
 	info.Disks = diskFacts(info.Root, info.Docker.RootDir, containerdRoot(info.Docker), info.SnapshotRoot, true)
-	info.Missing = missingTools(anyTool)
+	info.Missing = missingTools(toolsSaid)
 	trees := doorTrees(info.Root)
 	// The containers beside the environments: neither reads the other.
 	var containersRead sync.WaitGroup

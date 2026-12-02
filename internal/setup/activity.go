@@ -1,0 +1,131 @@
+package setup
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/hanoii/devopsy-cli/internal/activity"
+)
+
+// The activity log's items: the log itself (its directory, the file, its flag, the deploy
+// user's group) and its rotation (LogrotateFile).
+const (
+	ItemActivity = "activity log"
+	ItemRotation = "activity log's rotation"
+)
+
+// RefusalRotation: no logrotate or chattr, which rotate the log; it stops the rotation alone,
+// the log made without them.
+const RefusalRotation = ItemRotation
+
+// LogrotateFile is the log's rotation, which the system's logrotate reads.
+const LogrotateFile = "/etc/logrotate.d/devopsy"
+
+// LogrotateTemp starts the rotation's temporary file while it is put, outside
+// /etc/logrotate.d/, where logrotate reads any name as a config.
+const LogrotateTemp = "/etc/.devopsy-logrotate"
+
+// AdmGroup is the group that reads the system's logs (Debian's, Ubuntu's): the log's, and the
+// deploy user's too, so it reads the rotated files, which are root's.
+const AdmGroup = "adm"
+
+// The log's modes: its directory root's, the deploy user's group's to enter and read; the log
+// the deploy user's, its group's to read.
+const (
+	ActivityDirMode  = 0o751
+	ActivityFileMode = 0o640
+)
+
+// What the log's append-only flag is (ActivityFact.Flag).
+const (
+	FlagSet         = "set"
+	FlagUnset       = "unset"
+	FlagUnsupported = "unsupported" // its filesystem keeps no such flag
+)
+
+// ActivityFact is the activity log as the deploy user judges it: each part of it that is not
+// as devopsy makes it, what reads it, and what it holds.
+type ActivityFact struct {
+	// DirMissing: no log directory; DirWrong: its owner, group or mode not devopsy's, or no
+	// directory.
+	DirMissing bool `json:"dir_missing,omitempty"`
+	DirWrong   bool `json:"dir_wrong,omitempty"`
+	// FileMissing: no log; FileWrong: its owner, group or mode not devopsy's, or no file.
+	FileMissing bool `json:"file_missing,omitempty"`
+	FileWrong   bool `json:"file_wrong,omitempty"`
+	// Flag is the log's append-only flag (FlagSet, FlagUnset, FlagUnsupported), "" for no log.
+	Flag string `json:"flag,omitempty"`
+	// Group is the log's group: AdmGroup, else the deploy user's own where the server has none.
+	Group string `json:"group"`
+	// Joins: the deploy user is to join AdmGroup, so it reads the rotated files.
+	Joins bool `json:"joins,omitempty"`
+	// Size is the log's size; Unwritten the lines it did not take since it last took one.
+	Size      int64 `json:"size,omitempty"`
+	Unwritten int64 `json:"unwritten,omitempty"`
+}
+
+// Changes says whether an apply changes something of the log.
+func (a ActivityFact) Changes() bool {
+	return a.DirMissing || a.DirWrong || a.FileMissing || a.FileWrong || a.Flag == FlagUnset || a.Joins
+}
+
+// Differs are what of the log is not as devopsy makes it, in words, none when in sync.
+func (a ActivityFact) Differs() []string {
+	var w []string
+	switch {
+	case a.DirMissing:
+		w = append(w, activity.Dir+" does not exist yet")
+	case a.DirWrong:
+		w = append(w, activity.Dir+" is not root's directory, its group the deploy user's, mode "+fmt.Sprintf("%o", ActivityDirMode))
+	}
+	switch {
+	case a.FileMissing:
+		w = append(w, activity.Path+" does not exist yet")
+	case a.FileWrong:
+		w = append(w, activity.Path+" is not the deploy user's file, group "+a.Group+", mode "+fmt.Sprintf("%04o", ActivityFileMode))
+	}
+	if a.Flag == FlagUnset {
+		w = append(w, activity.Path+" is not append-only")
+	}
+	if a.Joins {
+		w = append(w, "the deploy user is not in the "+AdmGroup+" group, which reads the log's rotated files")
+	}
+	return w
+}
+
+// LogrotateText is LogrotateFile's text: the log rotated monthly, or past maxSize bytes at its
+// daily run, each rotated file kept maxDays days (rotate counted in days too, so maxage alone
+// removes and a flood of lines evicts nothing younger), compressed; the new log made the deploy
+// user's (user) in group, its flag lifted before the rotation and set again after where the
+// filesystem keeps one (flag), and the rotated files given to root, so the deploy user can
+// neither append to nor remove them.
+func LogrotateText(user, group string, maxSize int64, maxDays int, flag bool) string {
+	var b strings.Builder
+	b.WriteString(Header + "\n")
+	b.WriteString(activity.Path + " {\n")
+	for _, l := range []string{
+		"monthly",
+		"maxsize " + strconv.FormatInt(maxSize, 10),
+		"maxage " + strconv.Itoa(maxDays),
+		"rotate " + strconv.Itoa(maxDays),
+		"missingok",
+		"notifempty",
+		"compress",
+		fmt.Sprintf("create %04o %s %s", ActivityFileMode, user, group),
+	} {
+		b.WriteString("\t" + l + "\n")
+	}
+	if flag {
+		b.WriteString("\tprerotate\n\t\tchattr -a " + activity.Path + " 2>/dev/null || :\n\tendscript\n")
+		b.WriteString("\tpostrotate\n\t\tchattr +a " + activity.Path + "\n\tendscript\n")
+	}
+	b.WriteString("\tlastaction\n")
+	b.WriteString("\t\tfor f in " + activity.Path + ".*; do\n")
+	b.WriteString("\t\t\t[ -e \"$f\" ] || continue\n")
+	b.WriteString(fmt.Sprintf("\t\t\tchown root:%s \"$f\" && chmod %04o \"$f\"\n", group, ActivityFileMode))
+	b.WriteString("\t\tdone\n")
+	b.WriteString("\tendscript\n")
+	b.WriteString("}\n")
+	return b.String()
+}

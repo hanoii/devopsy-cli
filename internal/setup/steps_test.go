@@ -8,11 +8,12 @@ import (
 // A refusal stops only the steps that need what it refuses: Docker every one (each is a root
 // run), daemon.json devopsy cannot judge or Docker does not read and a broken record its parts
 // and a restart, the release root its making and the mounts drop-in, a root no unit file
-// holds the drop-in alone, flock and the firewall's own the firewall; Docker's plugins and
-// tar, which releases need, none; the deploy user's record naming another user every one.
+// holds the drop-in alone, flock and the firewall's own the firewall, logrotate or chattr the
+// activity log's rotation alone, the log made without them; Docker's plugins and tar, which
+// releases need, none; the deploy user's record naming another user every one.
 func TestStepsBlockedByRefusals(t *testing.T) {
 	t.Parallel()
-	all := []Step{StepDeployUser, StepRoot, StepBuffers, StepMounts, StepParts, StepRestart, StepFirewall}
+	all := []Step{StepDeployUser, StepRoot, StepBuffers, StepMounts, StepParts, StepRestart, StepActivity, StepRotation, StepFirewall}
 	for _, c := range []struct {
 		name    string
 		f       Facts
@@ -30,6 +31,7 @@ func TestStepsBlockedByRefusals(t *testing.T) {
 		{"Docker's config file", Facts{Refusals: []Refusal{{Item: RefusalDocker, Stops: RefusalDaemon}}}, []Step{StepParts, StepRestart}},
 		{"a root no unit holds", Facts{Refusals: []Refusal{{Item: RefusalRoot, Stops: RefusalMountsPath}}}, []Step{StepMounts}},
 		{"the firewall's own", Facts{Refusals: []Refusal{{Item: FirewallItemName}}}, []Step{StepFirewall}},
+		{"the rotation's tools", Facts{Refusals: []Refusal{{Item: RefusalTools, Stops: RefusalRotation}}}, []Step{StepRotation}},
 	} {
 		var blocked []Step
 		for _, s := range Steps {

@@ -483,10 +483,45 @@ type Releases struct {
 	Keep    int `yaml:"keep"`
 	MaxKeep int `yaml:"max_keep"`
 	// Snapshots is the machine's snapshots: section, Firewall its firewall: section, GC its
-	// gc: section (ReleaseSettings fills them in).
+	// gc: section, Activity its activity: section (ReleaseSettings fills them in).
 	Snapshots ServerSnapshots `yaml:"-"`
 	Firewall  ServerFirewall  `yaml:"-"`
 	GC        ServerGC        `yaml:"-"`
+	Activity  ServerActivity  `yaml:"-"`
+}
+
+// ServerActivity is the user-level config's activity: section, on a server: the activity
+// log's retention, MaxSize the bytes past which it is rotated (at its daily run) and MaxAge
+// how long a rotated file is kept, in whole days, logrotate's unit.
+type ServerActivity struct {
+	MaxSize int64
+	MaxDays int
+}
+
+// The activity log's retention when the config sets none: 10 MiB, and a year and a day.
+const (
+	DefaultActivityMaxSize = 10 << 20
+	DefaultActivityMaxDays = 366
+)
+
+// ParseSize reads a size: bytes, or a whole number with K, M or G (powers of 1024), more than
+// none.
+func ParseSize(s string) (int64, error) {
+	n, mult := s, int64(1)
+	for _, u := range []struct {
+		suffix string
+		mult   int64
+	}{{"K", 1 << 10}, {"M", 1 << 20}, {"G", 1 << 30}} {
+		if v, ok := strings.CutSuffix(s, u.suffix); ok {
+			n, mult = v, u.mult
+			break
+		}
+	}
+	v, err := strconv.ParseInt(n, 10, 64)
+	if err != nil || v <= 0 || v > math.MaxInt64/mult {
+		return 0, fmt.Errorf("bytes, or a number with K, M or G (500K, 10M), not %q", s)
+	}
+	return v * mult, nil
 }
 
 // ServerGC is the user-level config's gc: section, on a server: the ages of what --gc
@@ -562,6 +597,7 @@ type configFile struct {
 	snapshots     *ServerSnapshots
 	firewall      *ServerFirewall
 	gc            *ServerGC
+	activity      *ServerActivity
 	door          *Door
 	defaults      *Target
 	defaultsNulls map[string]bool
@@ -677,6 +713,34 @@ func parseConfigFile(file string, data []byte, user bool) (*configFile, error) {
 				*to = d
 			}
 			f.gc = &gc
+		case key == "activity" && !user:
+			return nil, fmt.Errorf("%s: activity: belongs to each server's user-level config (~/.config/devopsy/config.yaml there), never to a project", file)
+		case key == "activity":
+			var a ServerActivity
+			for i := 0; i+1 < len(node.Content); i += 2 {
+				k, v := node.Content[i].Value, node.Content[i+1]
+				if v.Kind != yaml.ScalarNode {
+					return nil, fmt.Errorf("%s: activity: %s: one value", file, k)
+				}
+				switch k {
+				case "max_size":
+					n, err := ParseSize(v.Value)
+					if err != nil {
+						return nil, fmt.Errorf("%s: activity: max_size: %w", file, err)
+					}
+					a.MaxSize = n
+				case "max_age":
+					d, err := ParseAge(v.Value)
+					if err != nil {
+						return nil, fmt.Errorf("%s: activity: max_age: %w", file, err)
+					}
+					// Whole days, logrotate's unit, rounded up: a log kept at least as long.
+					a.MaxDays = int((d + 24*time.Hour - 1) / (24 * time.Hour))
+				default:
+					return nil, fmt.Errorf("%s: activity: unknown key %q (max_size, max_age)", file, k)
+				}
+			}
+			f.activity = &a
 		case key == "snapshots" && !user:
 			return nil, fmt.Errorf("%s: snapshots: goes under defaults: or an environment (snapshots: {manual: ...}); root and max_keep belong to each machine's user-level config", file)
 		case key == "snapshots":
@@ -1343,6 +1407,9 @@ func ReleaseSettings() (Releases, error) {
 		if f != nil && f.gc != nil {
 			r.GC = *f.gc
 		}
+		if f != nil && f.activity != nil {
+			r.Activity = *f.activity
+		}
 	}
 	r.Named = r.Root != ""
 	if r.Root == "" {
@@ -1377,6 +1444,8 @@ func ReleaseSettings() (Releases, error) {
 	}
 	r.GC.Containers = cmp.Or(r.GC.Containers, DefaultGCContainers)
 	r.GC.BuildCache = cmp.Or(r.GC.BuildCache, DefaultGCBuildCache)
+	r.Activity.MaxSize = cmp.Or(r.Activity.MaxSize, DefaultActivityMaxSize)
+	r.Activity.MaxDays = cmp.Or(r.Activity.MaxDays, DefaultActivityMaxDays)
 	if sr := r.Snapshots.Root; sr != "" {
 		if strings.HasPrefix(sr, "~/") || sr == "~" {
 			home, err := os.UserHomeDir()

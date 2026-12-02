@@ -11,6 +11,10 @@ import (
 // document (ServerInfo), which the operator's devopsy formats and judges.
 const ServerFactsFlag = "--server-facts"
 
+// ActivityReadFlag is the hidden flag behind --activity: run by its session on the server,
+// <age> after it, it prints the server's activity log since that age, its lines as they are.
+const ActivityReadFlag = "--activity-read"
+
 // ServerInfo is what a server's devopsy reports about its host, for
 // --server-info: facts only, the warnings are the operator's.
 type ServerInfo struct {
@@ -276,6 +280,12 @@ type Environment struct {
 // prelude's checks: a server without it refuses, naming the upgrade.
 func ServerInfoScript(t *Target) string {
 	return "set -eu\n" + serverPrelude(t) + devopsyCall("", []string{ServerFactsFlag}, true) + "\n"
+}
+
+// ActivityScript prints the server's activity log since age (--activity's, ParseAge's form),
+// its lines as they are, on stdout.
+func ActivityScript(t *Target, age string) string {
+	return "set -eu\n" + serverPrelude(t) + devopsyCall("", []string{ActivityReadFlag, age}, true) + "\n"
 }
 
 // UIDClaim is one entry of the uid claims: its owner (env:<project>[:<instance>]:<environment>,

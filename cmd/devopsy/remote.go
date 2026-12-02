@@ -296,6 +296,9 @@ func runRemote(cwd string, args []string, verbose int) int {
 	case "--server-info":
 		return runServerInfo(t, args[1:])
 
+	case "--activity":
+		return runActivity(t, args[1:])
+
 	case "--server-setup":
 		return runServerSetup(t, args[1:])
 

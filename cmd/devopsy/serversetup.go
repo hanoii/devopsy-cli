@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
@@ -410,6 +411,15 @@ func setupItems(f setup.Facts, show func(setup.State) setup.Show, fix, sooner *r
 		}
 		es = append(es, e)
 	}
+	if a := f.Activity; a != nil {
+		entry(remote.StatusWarning, setup.ItemActivity, a.Differs()...)
+		if a.Flag == setup.FlagUnsupported {
+			entry(remote.StatusInfo, setup.ItemActivity, activity.Path+" is not append-only: its filesystem keeps no such flag")
+		}
+		if a.Group != setup.AdmGroup {
+			entry(remote.StatusInfo, setup.ItemActivity, "this server has no "+setup.AdmGroup+" group: the log is read by the deploy user's own group")
+		}
+	}
 	// A refused allow leaves the door's firewall as it is: its chains, read, said as without it.
 	if fw := f.Firewall; fw != nil && (fw.State.Changes() || fw.State == setup.FirewallRefused && len(fw.Wrong) > 0) {
 		entry(remote.StatusWarning, firewallItem, firewallLines(fw)...)
@@ -574,5 +584,7 @@ var stepPhrase = map[string]string{
 	string(setup.StepDeployUser): "the " + setup.ItemDeployUser + "'s record",
 	string(setup.StepBuffers):    "the " + setup.ItemBuffers,
 	string(setup.StepMounts):     "the " + setup.ItemMounts,
+	string(setup.StepActivity):   "the " + setup.ItemActivity,
+	string(setup.StepRotation):   "the " + setup.ItemRotation,
 	string(setup.StepFirewall):   "the " + setup.FirewallItemName,
 }

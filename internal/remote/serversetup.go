@@ -5,6 +5,7 @@ import (
 	"path"
 	"strconv"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/setup"
 )
@@ -198,4 +199,73 @@ case $after in
   mark) mark ;;
   *) [ -z "$changed" ] || mark ;;
 esac
+`
+
+// The lines ActivityRootScript prints on stdout, one per change.
+const (
+	ActivityMadeDir   = "made-dir"   // the log's directory made
+	ActivityOwnedDir  = "owned-dir"  // its owner, group and mode put back
+	ActivityMadeLog   = "made-log"   // the log made
+	ActivityOwnedLog  = "owned-log"  // its owner, group and mode put back
+	ActivityFlagged   = "flagged"    // the log made append-only
+	ActivityNoFlag    = "noflag"     // its filesystem refused the flag: the log is without it
+	ActivityJoined    = "joined"     // the deploy user added to the adm group
+	ActivityPutRotate = "put-rotate" // the rotation's file put
+)
+
+// ActivityRootScript makes the activity log as root on the host, through the util image
+// chrooted into it (the system's files under $host_root), with CAP_LINUX_IMMUTABLE for its
+// flag and nothing else: the directory root's, the deploy user's group's to enter (0751); the
+// log the deploy user's in its group (adm, else the deploy user's own), 0640, append-only; the
+// deploy user in adm, so it reads the rotated files; the rotation's file put by logrotate's own
+// check, its temporary file outside /etc/logrotate.d/. Its arguments: the host root, the
+// deploy user's uid:gid and name, the log's group's gid ("" for the deploy user's), the
+// rotation's text ("" to leave it), and what to do of the log, as words: dir, log, flag, join.
+// A file with the flag has it lifted before its owner is put back (no chown passes it) and set
+// again. Under a host root (the tests'), root is the user it runs as, as devopsy judges it.
+var ActivityRootScript = `set -eu
+umask 022
+host_root=$1 owner=$2 name=$3 group=$4 rotate=$5 actions=$6
+` + hostPut + `d=$host_root` + activity.Dir + ` f=$host_root` + activity.Path + `
+grp=${group:-${owner#*:}} ruid=0
+[ -z "$host_root" ] || ruid=$(id -u)
+has() { case " $actions " in *" $1 "*) return 0 ;; esac; return 1; }
+if has dir; then
+  if [ ! -e "$d" ] && [ ! -L "$d" ]; then
+    mkdir -p "${d%/*}"
+    mkdir -m ` + fmt.Sprintf("%o", setup.ActivityDirMode) + ` "$d"
+    chown "$ruid:${owner#*:}" "$d"
+    echo ` + ActivityMadeDir + `
+  else
+    [ -d "$d" ] && [ ! -L "$d" ] || { ` + echoLine(report.ErrorLevel, activity.Dir+" is no directory: move it aside, then run --server-setup again") + `; exit 1; }
+    chown "$ruid:${owner#*:}" "$d"
+    chmod ` + fmt.Sprintf("%o", setup.ActivityDirMode) + ` "$d"
+    echo ` + ActivityOwnedDir + `
+  fi
+fi
+if has log; then
+  if [ ! -e "$f" ] && [ ! -L "$f" ]; then
+    install -m ` + fmt.Sprintf("%o", setup.ActivityFileMode) + ` -o "${owner%%:*}" -g "$grp" /dev/null "$f"
+    echo ` + ActivityMadeLog + `
+  else
+    [ -f "$f" ] && [ ! -L "$f" ] || { ` + echoLine(report.ErrorLevel, activity.Path+" is no file: move it aside, then run --server-setup again") + `; exit 1; }
+    chattr -a "$f" 2>/dev/null || :
+    chown "${owner%%:*}:$grp" "$f"
+    chmod ` + fmt.Sprintf("%o", setup.ActivityFileMode) + ` "$f"
+    echo ` + ActivityOwnedLog + `
+  fi
+fi
+if has flag; then
+  if chattr +a "$f" 2>/dev/null; then echo ` + ActivityFlagged + `; else echo ` + ActivityNoFlag + `; fi
+fi
+if has join; then
+  usermod -aG ` + setup.AdmGroup + ` "$name"
+  echo ` + ActivityJoined + `
+fi
+if [ -n "$rotate" ]; then
+  mkdir -p "$host_root` + path.Dir(setup.LogrotateFile) + `"
+  if put "$host_root` + setup.LogrotateFile + `" 644 'logrotate -d "$1"' "$rotate" "$host_root` + setup.LogrotateTemp + `"; then
+    echo ` + ActivityPutRotate + `
+  fi
+fi
 `

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"os/user"
@@ -132,11 +133,21 @@ esac
 `, 0o755)
 		write(t, filepath.Join(bin, c+"-restore"), "#!/bin/sh\ncat >\"$DEVOPSY_INTERNAL_HOST_ROOT/fw.$(basename \"$0\" -restore).chain\"\n", 0o755)
 	}
-	// The door's groups, in the host root's etc/group, by name or number; usermod -aG adds a
-	// member there.
+	// The activity log's tools (activityFakes), and the host's chown where the tests' PATH
+	// misses it (macOS keeps it in /usr/sbin).
+	for name, text := range activityFakes {
+		write(t, filepath.Join(bin, name), text, 0o755)
+	}
+	if !fileExists("/usr/bin/chown") && !fileExists("/bin/chown") {
+		if err := os.Symlink("/usr/sbin/chown", filepath.Join(bin, "chown")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The door's groups, in the host root's etc/group, by name or number, groupadd's in the
+	// range no login has; usermod -aG adds a member there.
 	write(t, filepath.Join(bin, "getent"), "#!/bin/sh\nawk -F: -v k=\"$2\" '$1 == k || $3 == k { print; f = 1 } END { exit !f }' \"$DEVOPSY_INTERNAL_HOST_ROOT/etc/group\" 2>/dev/null\n", 0o755)
 	write(t, filepath.Join(bin, "usermod"), "#!/bin/sh\nf=$DEVOPSY_INTERNAL_HOST_ROOT/etc/group\nawk -F: -v OFS=: -v g=\"$2\" -v u=\"$3\" '$1 == g { $4 = ($4 == \"\" ? u : $4 \",\" u) } { print }' \"$f\" >\"$f.new\" && mv \"$f.new\" \"$f\"\n", 0o755)
-	write(t, filepath.Join(bin, "groupadd"), "#!/bin/sh\nmkdir -p \"$DEVOPSY_INTERNAL_HOST_ROOT/etc\"\ntouch \"$DEVOPSY_INTERNAL_HOST_ROOT/etc/group\"\necho \"$2:x:$((1000 + $(wc -l <\"$DEVOPSY_INTERNAL_HOST_ROOT/etc/group\" 2>/dev/null || echo 0) + 1)):\" >>\"$DEVOPSY_INTERNAL_HOST_ROOT/etc/group\"\n", 0o755)
+	write(t, filepath.Join(bin, "groupadd"), "#!/bin/sh\nmkdir -p \"$DEVOPSY_INTERNAL_HOST_ROOT/etc\"\ntouch \"$DEVOPSY_INTERNAL_HOST_ROOT/etc/group\"\necho \"$2:x:$((61000 + $(wc -l <\"$DEVOPSY_INTERNAL_HOST_ROOT/etc/group\" 2>/dev/null || echo 0) + 1)):\" >>\"$DEVOPSY_INTERNAL_HOST_ROOT/etc/group\"\n", 0o755)
 	if err := testfile.Flock(bin); err != nil {
 		t.Fatal(err)
 	}
@@ -496,7 +507,26 @@ func TestServerSetupApplySaysWhatTheFirstSessionDidNot(t *testing.T) {
 
 // pathWithout is a PATH holding every command of bin and the test's PATH but tools, as links,
 // and every release tool of serverTools but tools, so that only tools are missing whatever the
-// host lacks (macOS has no setsid, and no tail answering --version without GNU's).
+// host lacks (macOS has no setsid, and no tail answering --version without GNU's), and the
+// activity log's (activityFakes).
+// activityFakes are the activity log's tools as the setup's tests run them: the log's
+// append-only flag kept in the host root's append-only file, which chattr +a makes and -a
+// removes and lsattr reads (FAKE_NOFLAG: a filesystem that keeps no such flag), each call to
+// chattr logged in chattr.log; logrotate passes its check, and fails it with FAKE_BAD_ROTATE.
+var activityFakes = map[string]string{
+	"chattr": `#!/bin/sh
+h=$DEVOPSY_INTERNAL_HOST_ROOT
+echo "chattr $*" >>"$h/chattr.log"
+[ -z "${FAKE_NOFLAG:-}" ] || { echo "chattr: Operation not supported while setting flags on $2" >&2; exit 1; }
+case $1 in +a) : >"$h/append-only" ;; -a) rm -f "$h/append-only" ;; esac
+`,
+	"lsattr": `#!/bin/sh
+[ -z "${FAKE_NOFLAG:-}" ] || { echo "lsattr: Inappropriate ioctl for device While reading flags on $2" >&2; exit 1; }
+if [ -e "$DEVOPSY_INTERNAL_HOST_ROOT/append-only" ]; then echo "-----a---------------- $2"; else echo "---------------------- $2"; fi
+`,
+	"logrotate": "#!/bin/sh\n[ -z \"${FAKE_BAD_ROTATE:-}\" ] || { echo \"error: $2: bad line\" >&2; exit 1; }\n",
+}
+
 func pathWithout(t *testing.T, bin string, tools ...string) string {
 	t.Helper()
 	path := t.TempDir()
@@ -514,6 +544,7 @@ func pathWithout(t *testing.T, bin string, tools ...string) string {
 		"setsid": "#!/bin/sh\n[ \"$1\" != -w ] || shift\nexec \"$@\"\n",
 		"tail":   "#!/bin/sh\n[ \"$1\" != --version ] || { echo 'tail (fake)'; exit 0; }\nexec /usr/bin/tail \"$@\"\n",
 	}
+	maps.Copy(stubs, activityFakes)
 	for _, st := range serverTools {
 		p := filepath.Join(path, st.name)
 		if st.door || slices.Contains(tools, st.name) || (fileExists(p) && (st.name != "tail" || exec.Command(p, "--version").Run() == nil)) {
@@ -2091,7 +2122,7 @@ func firewallLoaded(t *testing.T, host string, door bool) {
 	t.Helper()
 	defer func() {
 		if door {
-			write(t, filepath.Join(host, "etc", "group"), remote.DoorGroup+":x:1001:\n"+remote.DoorRunGroup+":x:1002:\n", 0o644)
+			write(t, filepath.Join(host, "etc", "group"), remote.DoorGroup+":x:61001:\n"+remote.DoorRunGroup+":x:61002:\n", 0o644)
 		}
 		load := exec.Command(filepath.Join(host, remote.FirewallScript))
 		load.Env = []string{"PATH=" + filepath.Join(filepath.Dir(host), "bin") + ":/usr/bin:/bin", remote.HostRootEnv + "=" + host, remote.FirewallMarkEnv + "=" + filepath.Join(host, remote.FirewallMark),
@@ -2915,7 +2946,7 @@ func TestServerSetupLoadsTheFirewallBesideARefusal(t *testing.T) {
 	}
 	write(t, filepath.Join(host, setup.DaemonFile), "[]\n", 0o644)
 	out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes")
-	if data, err := os.ReadFile(jumps); code != 1 || err != nil || !strings.Contains(string(data), remote.DoorChain) || !strings.Contains(out, "metadata firewall  warning: W0001: the server's firewall is not loaded as devopsy loads it") ||
+	if data, err := os.ReadFile(jumps); code != 1 || err != nil || !strings.Contains(string(data), remote.DoorChain) || !regexp.MustCompile(`metadata firewall +warning: W0001: the server's firewall is not loaded as devopsy loads it`).MatchString(out) ||
 		!strings.Contains(out, "devopsy leaves the file as it is") || !strings.Contains(out, "loaded devopsy's firewall") || readString(filepath.Join(host, setup.DaemonFile)) != "[]\n" {
 		t.Errorf("(%d):\n%s", code, out)
 	}

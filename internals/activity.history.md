@@ -1,0 +1,10 @@
+History, not rules: internals/activity.md wins where they differ.
+
+- The log is devopsy's own file in `/var/log/devopsy/`, over syslog or journald alone (shared with the whole system's retention, readable only by `adm` or `systemd-journal`, and no project user's view) and over the release root (it moves with the root and fills with its disk).
+- The flag was checked on throwaway machines (Debian 13, Ubuntu 26.04, logrotate 3.22.0, ext4, XFS, btrfs and overlayfs): the deploy user appends and cannot truncate, move, remove, `chmod` or lift it outside a rotation. During one, a process of the deploy user's holding an append descriptor truncated the file once `prerotate` lifted `+a`, so the flag is a guard against mistakes only, and no window is closed for it: a setup or rotation dying inside one would leave it closed.
+- A `chown` in `postrotate` did not hold, the `.gz` taking the old owner; `lastaction` gives the rotated files to root.
+- With `rotate` counted in months, files four days old went on a log past `maxsize` each day, since logrotate checks `maxage` only when it rotates, at most once a day: `rotate` counts days since.
+- The deploy user could not read the rotated files (`root:adm 0640`) on those machines, so `--activity --since` past the live file failed: it joins `adm`, which grants reading the system's logs and the journal and nothing writable, less than its Docker socket gives it; the rotated files in the deploy user's group were rejected, leaving `adm` only the live file.
+- Debian 13's cloud image ships e2fsprogs and no logrotate: devopsy-server's setup installs it, and a server set up another way gets the rotation's refusal with its fix, with no timer of devopsy's own.
+- The flag was first read with `FS_IOC_GETFLAGS` on the deploy user's descriptor; it became `lsattr`, e2fsprogs' reader beside `chattr`, since no test user can set `+a` and only a tool on PATH can be faked, as `iptables` is.
+- `--activity` first called the server's `--activity`, which refused off Linux and gave an older server no gate: it calls the hidden `--activity-read`, as `--server-info` calls `--server-facts`.

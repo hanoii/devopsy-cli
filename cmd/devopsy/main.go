@@ -187,6 +187,8 @@ func run() int {
 			return runFreeUIDs(args[1:])
 		case remote.ServerFactsFlag:
 			return runServerFacts()
+		case remote.ActivityReadFlag:
+			return runActivityRead(args[1:])
 		case remote.ProjectUsersFlag:
 			return runProjectUsersStep(args[1:])
 		case remote.ServerSetupFlag:
@@ -203,6 +205,8 @@ func run() int {
 			return runSyncChild(args[1:])
 		case "--server-info":
 			return runServerInfo(nil, args[1:])
+		case "--activity":
+			return runActivity(nil, args[1:])
 		case imagesFlag:
 			return runImages(args[1:])
 		case remote.WatchSessionFlag:

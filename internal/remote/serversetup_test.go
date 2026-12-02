@@ -281,3 +281,12 @@ func TestSetupRootScriptRefusedLeavesNoFile(t *testing.T) {
 		t.Errorf("a refused run left %v", left)
 	}
 }
+
+// The activity log's root run parses as sh; what it does runs through the setup's tests
+// (cmd/devopsy), against their fakes of chattr, lsattr, usermod and logrotate.
+func TestActivityRootScriptParses(t *testing.T) {
+	t.Parallel()
+	if out, err := exec.Command("sh", "-n", "-c", ActivityRootScript).CombinedOutput(); err != nil {
+		t.Fatalf("sh -n: %v\n%s", err, out)
+	}
+}

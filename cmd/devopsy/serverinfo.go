@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/howto"
@@ -56,20 +57,25 @@ var serverTools = []serverTool{
 	{name: "sudo", without: "no project user can be added, nor reach Docker through the door", door: true},
 	{name: "visudo", without: "no project user can be added: the door's sudo rules are checked with it", door: true, sbin: true},
 	{name: "setfacl", without: "no project user can be added, nor given its files", door: true},
+	{name: "chattr", without: "the activity log is neither append-only nor rotated", activity: true},
+	{name: "logrotate", without: "the activity log is not rotated", activity: true, sbin: true},
 }
 
 // serverTool is one of serverTools: its name, what goes without it, whether a release refuses
-// without it, whether project users need it, whether it lives in sbin.
+// without it, whether project users need it, whether the activity log's rotation needs it
+// (said as its refusal alone, never also as a tool missing), whether it lives in sbin.
 type serverTool struct {
-	name, without string
-	required      bool
-	door, sbin    bool
+	name, without        string
+	required             bool
+	door, activity, sbin bool
 }
 
-// Which tools a lookup takes (missingTools): all of them, the required ones, the door's.
-func anyTool(serverTool) bool        { return true }
+// Which tools a lookup takes (missingTools): all but the activity log's rotation's (said as
+// its refusal), the required ones, the door's, the rotation's.
+func toolsSaid(t serverTool) bool    { return !t.activity }
 func requiredTool(t serverTool) bool { return t.required }
 func doorTool(t serverTool) bool     { return t.door }
+func activityTool(t serverTool) bool { return t.activity }
 
 // missingTools are the tools of serverTools that which takes and that are not there, in
 // order: one not in PATH, nor in /usr/sbin or /sbin for an sbin one, and a tail that does not
@@ -1624,6 +1630,14 @@ func setupInfoEntries(f setup.Facts, d remote.DockerFacts, ref string) []remote.
 	if f.DaemonError != "" {
 		msg, fixes := daemonWords(f.DaemonError)
 		line(remote.StatusWarning, msg, fixes...)
+	}
+	if a := f.Activity; a != nil && !a.FileMissing {
+		line(remote.StatusInfo, "activity log "+activity.Path+", "+size(a.Size))
+		if a.Unwritten > 0 {
+			es = append(es, remote.StatusEntry{Level: remote.StatusWarning, Key: "setup", Lines: []string{report.ActivityUnwritten.Msg(),
+				fmt.Sprintf("%d of devopsy's lines were not taken since the last one it took, counted in %s", a.Unwritten, activityUnwrittenFile())},
+				Remedies: []report.Remedy{fix}})
+		}
 	}
 	sooner := soonerHint(ref)
 	es = append(es, setupItems(f, setup.ShowInfo, &fix, &sooner, "setup")...)
