@@ -162,15 +162,47 @@ func activityRead(h setupHost, me login, r remote.Releases) (*setup.ActivityFact
 	return a, rotation, refusals
 }
 
-// flagKept says whether the server keeps the log's append-only flag: its filesystem has one,
-// read on the log's directory, else the nearest one above it that is there (the directory is
-// readable to the deploy user where the log may not be), and devopsy's root is the kernel's
-// (the initial user namespace's, the only one CAP_LINUX_IMMUTABLE counts in).
+// flagKept says whether the server keeps the log's append-only flag: devopsy's root is the
+// kernel's (the initial user namespace's, the only one CAP_LINUX_IMMUTABLE counts in), and
+// the log's filesystem has the flag, read by lsattr on the nearest directory of that
+// filesystem the deploy user may read, from the log's directory up (it may be missing, or
+// closed to the deploy user, as after a change of deploy user). With no such directory, or no
+// chattr (the rotation's refusal says so), it is taken as kept: only a filesystem read to
+// have none is one without it.
 func flagKept(h setupHost, dir string) bool {
-	for !exists(dir) && dir != filepath.Dir(dir) {
+	if !kernelRoot(h) {
+		return false
+	}
+	if slices.Contains(missingTools(activityTool), "chattr") {
+		return true
+	}
+	var dev uint64
+	known := false
+	for {
+		if fi, err := os.Stat(dir); err == nil {
+			d := deviceOf(fi)
+			if known && d != dev {
+				return true
+			}
+			dev, known = d, true
+			if f, err := os.Open(dir); err == nil {
+				f.Close()
+				return appendOnly(dir) != setup.FlagUnsupported
+			}
+		}
+		if dir == filepath.Dir(dir) {
+			return true
+		}
 		dir = filepath.Dir(dir)
 	}
-	return kernelRoot(h) && appendOnly(dir) != setup.FlagUnsupported
+}
+
+// deviceOf is the filesystem fi is on, 0 where it does not read.
+func deviceOf(fi os.FileInfo) uint64 {
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+		return uint64(st.Dev) //nolint:unconvert // int32 on macOS
+	}
+	return 0
 }
 
 // kernelRoot says whether h's root is the kernel's: its user namespace the initial one, whose
