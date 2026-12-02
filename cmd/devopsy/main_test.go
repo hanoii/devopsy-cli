@@ -2271,7 +2271,9 @@ func TestUsageErrors(t *testing.T) {
 		{[]string{"@prod", "--help", "x"}, "devopsy: error: --help takes no x\ndevopsy: | usage: devopsy @prod --help\n", false},
 		{[]string{"--context-hash", "a", "b"}, "devopsy: error: --context-hash a takes no b\ndevopsy: | usage: devopsy --context-hash [service]\n", false},
 		{[]string{remote.SyncKeyFlag, "add", "1", "/b"}, "devopsy: error: " + remote.SyncKeyFlag + " add needs <to> reset|- <blob>\n", false},
-		{[]string{remote.ServerSetupFlag, "apply", "--bogus"}, "devopsy: error: " + remote.ServerSetupFlag + " apply takes no --bogus\n", false},
+		// Both of the step's usages name every word an apply takes (applyUsage).
+		{[]string{remote.ServerSetupFlag, "apply", "--bogus"}, "devopsy: error: " + remote.ServerSetupFlag + " apply takes no --bogus\ndevopsy: | usage: devopsy " + remote.ServerSetupFlag + " apply " + applyUsage + "\n", false},
+		{[]string{remote.ServerSetupFlag, "bogus"}, "devopsy: error: " + remote.ServerSetupFlag + " takes no bogus\ndevopsy: | usage: devopsy " + remote.ServerSetupFlag + " facts [--root <path>] | apply " + applyUsage + "\n", false},
 		{[]string{remote.RebootStepFlag, "look", "5"}, "devopsy: error: " + remote.RebootStepFlag + " look takes no 5\n", false},
 		// What devopsy runs on servers says it the same way, a usage of its own.
 		{[]string{"--say", "info"}, "devopsy: error: --say info needs <message>\ndevopsy: | usage: devopsy --say info|warning|error ", false},

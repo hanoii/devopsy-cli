@@ -299,7 +299,12 @@ func TestActivityRootScriptParses(t *testing.T) {
 // say why, and exit RootSaid.
 func TestActivityRootScriptJudgesThePathAgain(t *testing.T) {
 	t.Parallel()
-	host := t.TempDir()
+	// The path as it is, no link in it (macOS's /var), so only the directory others may write
+	// refuses it.
+	host, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	lib := filepath.Join(host, "var", "lib")
 	if err := os.MkdirAll(lib, 0o755); err != nil {
 		t.Fatal(err)
@@ -316,5 +321,57 @@ func TestActivityRootScriptJudgesThePathAgain(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(host, activity.Dir)); err == nil {
 		t.Error("the log's directory was made under a directory others may write")
+	}
+}
+
+// The run takes no log directory others may write, root's as it may be: they could have put
+// names there, and swap the log for a link while the run acts on it (here the fake chmod does,
+// as the run would close the directory). It refuses before touching anything.
+func TestActivityRootScriptRefusesADirectoryOthersWrite(t *testing.T) {
+	t.Parallel()
+	// The path as it is, no link in it (macOS's /var), so safe_path takes it.
+	tmp, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, bin := filepath.Join(tmp, "host"), filepath.Join(tmp, "bin")
+	dir, log, victim := filepath.Join(host, activity.Dir), filepath.Join(host, activity.Path), filepath.Join(tmp, "victim")
+	for _, d := range []string{dir, bin} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The log's directory root's (the test's user, under a host root) and others' to write.
+	if err := os.Chmod(dir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	for f, mode := range map[string]os.FileMode{log: 0o644, victim: 0o600} {
+		if err := os.WriteFile(f, []byte("x\n"), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	chmod, err := exec.LookPath("chmod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := testfile.Write(filepath.Join(bin, "chmod"), []byte(`#!/bin/sh
+for last; do :; done
+if [ "$last" = "`+dir+`" ]; then rm -f "`+log+`" && ln -s "`+victim+`" "`+log+`"; fi
+exec "`+chmod+`" "$@"
+`), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	owner := strconv.Itoa(os.Getuid()) + ":" + strconv.Itoa(os.Getgid())
+	c := exec.Command("sh", "-c", ActivityRootScript, "sh", host, owner, "deploy", "", "", "dir log")
+	// chown is in /usr/sbin on macOS.
+	c.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH")+":/usr/sbin:/sbin")
+	out, err := c.CombinedOutput()
+	fi, serr := os.Stat(victim)
+	if serr != nil {
+		t.Fatal(serr)
+	}
+	var ee *exec.ExitError
+	if got := fi.Mode().Perm(); got != 0o600 || !errors.As(err, &ee) || ee.ExitCode() != RootSaid {
+		t.Errorf("the file a name swapped in leads to went from 0600 to %04o (%v):\n%s", got, err, out)
 	}
 }

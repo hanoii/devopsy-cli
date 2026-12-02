@@ -309,3 +309,38 @@ func TestAppendNeverWaitsOnAPipe(t *testing.T) {
 		t.Error("a log that is a pipe read as a log")
 	}
 }
+
+// The writer waits out the other state a rotation shows it, a new log there, empty and not yet
+// its own (logrotate's create makes it root's, then gives it to its owner), within
+// reopenWait, as it does the log gone: the line lands, nothing counted.
+//
+// Not parallel: it checks a wait of 100 ms (reopenWait), the log made the writer's a tenth
+// into it.
+func TestAppendWaitsForALogNotYetTheWriters(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root opens a file whatever its mode")
+	}
+	dir := t.TempDir()
+	g := Log{Path: filepath.Join(dir, "activity.log"), Unwritten: filepath.Join(dir, "unwritten")}
+	// The new log as logrotate's create leaves it for a moment: there, and no one's to open.
+	if err := os.WriteFile(g.Path, nil, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(g.Path, 0); err != nil {
+		t.Fatal(err)
+	}
+	given := make(chan error, 1)
+	timer := time.AfterFunc(reopenWait/10, func() { given <- os.Chmod(g.Path, 0o640) })
+	defer timer.Stop()
+	g.Append(Line{Kind: KindServerSetup, Phase: PhaseEnd, Result: ResultOK})
+	if err := <-given; err != nil {
+		t.Fatal(err)
+	}
+	r, err := ReadSince(g.Path, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := UnwrittenCount(g.Unwritten); len(r.Entries) != 1 || n != 0 {
+		t.Errorf("a line written while the new log was not yet the writer's: %d in the log, %d counted as not taken", len(r.Entries), n)
+	}
+}

@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/howto"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
@@ -3085,13 +3086,19 @@ func TestServerSetupFirewallAfterARestartNotConfirmed(t *testing.T) {
 	}
 }
 
-// A restart that leaves Docker down names the firewall among what was not applied, and loads
-// nothing.
-func TestServerSetupFirewallNotAppliedWithDockerDown(t *testing.T) {
+// A restart that leaves Docker down names what its root runs would have done among what was
+// not applied, the firewall and each step of the activity log's run (the rotation too, as
+// activityPlan decides), and runs none of them.
+func TestServerSetupNotAppliedWithDockerDown(t *testing.T) {
 	t.Parallel()
 	s, host := setupServer(t)
 	out, code := s.run([]string{"FAKE_RESTART_DOWN=1", remote.RestartWaitEnv + "=1"}, "@devopsy@one:", "--server-setup", "--yes")
-	if code != 1 || !strings.Contains(out, "error: not applied: "+setup.FirewallItemName+", Docker not answering since its restart") || fileExists(filepath.Join(host, remote.FirewallScript)) {
+	for _, item := range []string{setup.FirewallItemName, "the " + setup.ItemActivity, "the " + setup.ItemRotation} {
+		if !strings.Contains(out, "error: not applied: "+item+", Docker not answering since its restart") {
+			t.Errorf("%s not named not applied", item)
+		}
+	}
+	if code != 1 || fileExists(filepath.Join(host, remote.FirewallScript)) || fileExists(filepath.Join(host, activity.Path)) || fileExists(filepath.Join(host, setup.LogrotateFile)) {
 		t.Errorf("(%d):\n%s", code, out)
 	}
 }

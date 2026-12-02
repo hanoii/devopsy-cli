@@ -331,6 +331,17 @@ func TestServerSetupRefusesALogPathOthersCanChange(t *testing.T) {
 				t.Fatal(err)
 			}
 		},
+		// Root's, but others may write it: names they put there (rotated files of forged lines)
+		// would stay, and a log swapped while the run acts on it would lead it elsewhere.
+		"its directory others may write": func(t *testing.T, host string) {
+			if err := os.MkdirAll(filepath.Join(host, activity.Dir), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(filepath.Join(host, activity.Dir), 0o777); err != nil {
+				t.Fatal(err)
+			}
+			write(t, filepath.Join(host, activity.Path+".1"), `{"t":"2026-12-01T00:00:00.000Z","kind":"server-setup","phase":"end","result":"ok","msg":"forged"}`+"\n", 0o644)
+		},
 		"the log a file with another name": func(t *testing.T, host string) {
 			if err := os.MkdirAll(filepath.Join(host, activity.Dir), 0o751); err != nil {
 				t.Fatal(err)
@@ -407,5 +418,44 @@ func TestServerSetupLineNamesARootOnlyNamed(t *testing.T) {
 	ls := activityLines(t, host)
 	if code != 0 || len(ls) != 2 || !slices.Equal(ls[1].Changed, []string{string(setup.StepRoot)}) {
 		t.Errorf("(%d) its line %+v:\n%s", code, ls, out)
+	}
+}
+
+// Whether the server keeps the flag is read where the deploy user can read: in a directory
+// closed to it (the steps of --server-setup-howto deploy-user leave the old user's group on
+// it, 0751), its filesystem is read above it, so the run that puts the log back sets the flag
+// too, and the check after it holds. Here the one user is root and the deploy user (a host
+// root), so the directory loses its owner's read bit, and the log its mode.
+func TestServerSetupFlagsALogInADirectoryItCannotRead(t *testing.T) {
+	t.Parallel()
+	s, host := setupServer(t)
+	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes", "--root", s.root); code != 0 {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	dir, log := filepath.Join(host, activity.Dir), filepath.Join(host, activity.Path)
+	if err := os.Chmod(log, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o311); err != nil {
+		t.Fatal(err)
+	}
+	// The test's directory is removed whatever the run left of this one.
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+	out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes")
+	if code != 0 || modeOf(dir) != os.ModeDir|0o751 || modeOf(log) != 0o640 || !fileExists(filepath.Join(host, "append-only")) {
+		t.Errorf("(%d), the directory %v, the log %v, chattr asked %q:\n%s", code, modeOf(dir), modeOf(log), readString(filepath.Join(host, "chattr.log")), out)
+	}
+}
+
+// Each step of the log's run marks its own failure: a rotation its check refuses leaves the
+// log judged after the apply, so a flag that did not hold (a chattr +a that sets nothing) is
+// said beside it.
+func TestServerSetupJudgesTheLogBesideARotationRefused(t *testing.T) {
+	t.Parallel()
+	s, host := setupServer(t)
+	replaceFake(t, filepath.Join(filepath.Dir(s.root), "bin", "chattr"), "#!/bin/sh\nexit 0\n")
+	out, code := s.run([]string{"FAKE_BAD_ROTATE=1"}, "@devopsy@one:", "--server-setup", "--yes", "--root", s.root)
+	if code != 1 || fileExists(filepath.Join(host, "append-only")) || !strings.Contains(out, "did not hold") {
+		t.Errorf("(%d):\n%s", code, out)
 	}
 }
