@@ -284,6 +284,18 @@ func activityActions(a *setup.ActivityFact) []string {
 	return w
 }
 
+// activityPlan is what the log's root run would do: the log's actions (activityActions) and the
+// rotation's text, "" to leave it, each only where its step goes.
+func activityPlan(f setup.Facts, rd setupRead) (actions []string, rotate string) {
+	if f.Activity != nil && f.Goes(setup.StepActivity) {
+		actions = activityActions(f.Activity)
+	}
+	if i := slices.IndexFunc(f.Files, func(x setup.FileFact) bool { return x.Item == setup.ItemRotation }); i >= 0 && !f.Files[i].InSync && f.Goes(setup.StepRotation) {
+		rotate = rd.rotation
+	}
+	return actions, rotate
+}
+
 // activityRun is remote.ActivityRootScript's root run: writing the host's files, with
 // CAP_LINUX_IMMUTABLE for the log's flag, no network and nothing else.
 func activityRun(args ...string) hostRun {
@@ -301,14 +313,7 @@ type activityApplied struct {
 // where its step goes, the rotation's text where it differs and its step goes. It says each
 // change, and returns what went and the run's error.
 func applyActivity(h setupHost, f setup.Facts, rd setupRead) (activityApplied, error) {
-	var actions []string
-	if f.Activity != nil && f.Goes(setup.StepActivity) {
-		actions = activityActions(f.Activity)
-	}
-	rotate := ""
-	if i := slices.IndexFunc(f.Files, func(x setup.FileFact) bool { return x.Item == setup.ItemRotation }); i >= 0 && !f.Files[i].InSync && f.Goes(setup.StepRotation) {
-		rotate = rd.rotation
-	}
+	actions, rotate := activityPlan(f, rd)
 	if len(actions) == 0 && rotate == "" {
 		return activityApplied{}, nil
 	}

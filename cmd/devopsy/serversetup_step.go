@@ -1382,8 +1382,16 @@ func applySetup(h setupHost, a setupApply) int {
 	// --upgrade makes it too, since it changes nothing the server's apps reach.
 	var act activityApplied
 	if dockerDown {
-		if f.Activity != nil && f.Activity.Changes() && f.Goes(setup.StepActivity) {
-			fail(errors.New("not applied: the " + setup.ItemActivity + ", Docker not answering since its restart"))
+		// What the log's run would do, named step by step: a count of lines not written alone
+		// needs no run.
+		actions, rotate := activityPlan(f, rd)
+		for _, s := range []struct {
+			item string
+			goes bool
+		}{{setup.ItemActivity, len(actions) > 0}, {setup.ItemRotation, rotate != ""}} {
+			if s.goes {
+				fail(errors.New("not applied: the " + s.item + ", Docker not answering since its restart"))
+			}
 		}
 	} else {
 		applied, err := applyActivity(h, f, rd)
