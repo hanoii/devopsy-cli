@@ -1633,11 +1633,6 @@ func setupInfoEntries(f setup.Facts, d remote.DockerFacts, ref string) []remote.
 	}
 	if a := f.Activity; a != nil && !a.FileMissing {
 		line(remote.StatusInfo, "activity log "+activity.Path+", "+size(a.Size))
-		if a.Unwritten > 0 {
-			es = append(es, remote.StatusEntry{Level: remote.StatusWarning, Key: "setup", Lines: []string{report.ActivityUnwritten.Msg(),
-				fmt.Sprintf("%d of devopsy's lines were not taken since the last one it took, counted in %s", a.Unwritten, activityUnwrittenFile())},
-				Remedies: []report.Remedy{fix}})
-		}
 	}
 	sooner := soonerHint(ref)
 	es = append(es, setupItems(f, setup.ShowInfo, &fix, &sooner, "setup")...)

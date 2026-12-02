@@ -67,7 +67,7 @@ func runUpgrade(args []string) int {
 		update.Remember(update.CacheFile(), tag)
 		if !update.Newer(tag, version) {
 			report.Info(fmt.Sprintf("devopsy %s is the latest release", version))
-			return serverApply(exe)
+			return serverApply(exe, version, "")
 		}
 	}
 
@@ -88,12 +88,13 @@ func runUpgrade(args []string) int {
 	if err != nil {
 		return failErr(err)
 	}
-	if v := strings.TrimPrefix(tag, "v"); v == version {
+	v := strings.TrimPrefix(tag, "v")
+	if v == version {
 		report.Info(fmt.Sprintf("devopsy %s reinstalled (%s)", v, exe))
 	} else {
 		report.Info(fmt.Sprintf("devopsy changed from %s to %s (%s)", version, v, exe))
 	}
-	return serverApply(exe)
+	return serverApply(exe, v, version)
 }
 
 // developmentBuild is why a development build replaces nothing: --upgrade and
@@ -176,34 +177,45 @@ func serverRelease(out string) (string, error) {
 	return v, nil
 }
 
-// serverApply ends an upgrade: on a server devopsy set up, once per version (upgradeApplies),
-// devopsy replaces
-// itself with exe, the binary now in place, applying the server's setup in upgrade mode
-// (remote.ServerSetupFlag apply --upgrade), which asks nothing, restarts nothing and exits 0
-// whatever fails; else it returns 0.
-func serverApply(exe string) int {
+// serverApply ends an upgrade: devopsy replaces itself with exe, the binary now in place (of
+// version now, from the one it replaced, "" for none), applying the server's setup in upgrade
+// mode as upgradeApply says, which asks nothing, restarts nothing and exits 0 whatever fails;
+// with no apply, it returns 0.
+func serverApply(exe, now, from string) int {
 	r, exists, _ := setup.ReadRecord(setup.RecordPath(remote.UserConfigFile()))
-	return applyAfterUpgrade(report.Default(), exe, upgradeApplies(version, r.Version, exists))
+	return applyAfterUpgrade(report.Default(), exe, upgradeApply(now, from, r.Version, exists))
 }
 
-// applyAfterUpgrade replaces devopsy with exe's apply in upgrade mode when applies, saying
+// applyAfterUpgrade replaces devopsy with exe and args (upgradeApply's), none when nil, saying
 // through log, as a warning, why it could not; it returns 0 either way: the upgrade is done.
-func applyAfterUpgrade(log *report.Logger, exe string, applies bool) int {
-	if !applies {
+func applyAfterUpgrade(log *report.Logger, exe string, args []string) int {
+	if args == nil {
 		return 0
 	}
-	err := syscall.Exec(exe, []string{exe, remote.ServerSetupFlag, "apply", "--upgrade"}, os.Environ())
+	err := syscall.Exec(exe, append([]string{exe}, args...), os.Environ())
 	log.SayErr(report.WarnLevel, fmt.Errorf("the server's setup was not applied: %w", err), report.Fix("run --server-setup for this server"))
 	return 0
 }
 
-// upgradeApplies says whether an upgrade applies the server's setup: a release build, on a
-// server whose record is there (a server is one --server-setup set up, with no other sign),
-// once per devopsy version (recorded, the record's, "" for none): an up-to-date server applied
-// already is left alone, and one whose last apply failed is taken again.
-func upgradeApplies(version, recorded string, exists bool) bool {
-	return update.IsRelease(version) && exists && recorded != version
+// upgradeApply is the apply an upgrade ends with, as exe's arguments, nil for none: a release
+// build's, on a server whose record is there (a server is one --server-setup set up, with no
+// other sign), once per devopsy version, now the one in place (the new one once replaced)
+// against recorded, the record's ("" for none): an up-to-date server applied already is left
+// alone, and one whose last apply failed is taken again. A devopsy that replaced another
+// (from) names it (--upgraded-from), for the apply's upgrade line.
+func upgradeApply(now, from, recorded string, exists bool) []string {
+	if !update.IsRelease(now) || !exists || recorded == now {
+		return nil
+	}
+	args := []string{remote.ServerSetupFlag, "apply", "--upgrade"}
+	if from != "" && from != now {
+		args = append(args, upgradedFrom+from)
+	}
+	return args
 }
+
+// upgradedFrom is the apply's word naming the devopsy an upgrade replaced, its value after it.
+const upgradedFrom = "--upgraded-from="
 
 // upgradeCheck is the hidden flag of the background check.
 const upgradeCheck = "--upgrade-check"

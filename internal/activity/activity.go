@@ -132,6 +132,8 @@ var Kinds = []Kind{
 			w = "devopsy upgraded from " + l.Was + " to " + l.V
 		}
 		switch {
+		case l.Result == ResultRefused:
+			return w + ", its setup refused before anything changed"
 		case l.Result != ResultOK && l.Result != "":
 			return w + ", its setup's apply failed"
 		case len(l.Changed) > 0:

@@ -209,12 +209,15 @@ type setupApply struct {
 	// root is the release root the operator chose (--root), which the apply names as
 	// releases: root in the deploy user's config first, "" for none.
 	root string
+	// from is the devopsy an upgrade replaced (--upgraded-from=<version>), "" for none: the
+	// apply's line is then the upgrade's.
+	from string
 }
 
 // parseApply reads an apply's words, flag the flag and words before them, for its usage errors.
 func parseApply(flag string, args []string) (setupApply, error) {
 	bad := func(u cli.UsageError) error {
-		u.Usage = flag + " [--root <path>] [--keep <part>=<sha256>]... [--replace <part>=<sha256>]... [--restart | --restart-idle] [--upgrade] [--said=<id>,...]"
+		u.Usage = flag + " [--root <path>] [--keep <part>=<sha256>]... [--replace <part>=<sha256>]... [--restart | --restart-idle] [--upgrade [--upgraded-from=<version>]] [--said=<id>,...]"
 		return u.Err()
 	}
 	a := setupApply{answers: map[string]setup.Answer{}}
@@ -248,6 +251,13 @@ func parseApply(flag string, args []string) (setupApply, error) {
 			a.answers[part] = setup.Answer{Replace: args[i] == "--replace", Digest: sum}
 			i++
 		default:
+			if v, ok := strings.CutPrefix(args[i], upgradedFrom); ok {
+				if v == "" {
+					return a, bad(cli.UsageError{Flag: flag + " " + strings.TrimSuffix(upgradedFrom, "="), Needs: "<version>"})
+				}
+				a.from = v
+				continue
+			}
 			if ids, ok := strings.CutPrefix(args[i], "--said="); ok {
 				a.said = []string{}
 				for id := range strings.SplitSeq(ids, ",") {
@@ -1042,13 +1052,13 @@ func startFailed(result string) error {
 // restart's wait, the checks again, then what it did and what waits. In upgrade mode a
 // failure is a warning, a changed part is left unasked, and nothing restarts.
 func applySetup(h setupHost, a setupApply) int {
-	// fail says err whole (report.SayErr), a warning under --upgrade, whose every word is one; end is the
-	// apply's exit once it went as far as it could, 1 for a refusal or a failure, 0 under
-	// --upgrade; failed both, for what ends the apply.
+	// say says err whole (report.SayErr), a warning under --upgrade, whose every word is one;
+	// fail says a failure; end is the apply's exit once it went as far as it could, 1 for a
+	// refusal or a failure, 0 under --upgrade, after the apply's line; failed both, for what
+	// ends the apply.
 	refused, failures := false, 0
 	var f setup.Facts
-	fail := func(err error) {
-		failures++
+	say := func(err error) {
 		if a.upgrade {
 			var fixes []report.Remedy
 			if setupOffered(f) {
@@ -1059,20 +1069,23 @@ func applySetup(h setupHost, a setupApply) int {
 		}
 		report.Fail(err)
 	}
+	fail := func(err error) {
+		failures++
+		say(err)
+	}
 	// newRecord is the record this apply made first, said last, once the setup went through
 	// (Docker's restart included): after a failure, a line saying the server is set up would
 	// be read last.
 	newRecord := ""
-	// changed are what the apply changed, by name, and was the devopsy the record named before
-	// it: the activity log's line, written last, after the log's own item.
+	// changed are what the apply changed, by name: the activity log's line, written last, after
+	// the log's own item.
 	var changed []string
-	was := ""
 	end := func() int {
 		code := 0
 		if (refused || failures > 0) && !a.upgrade {
 			code = 1
 		}
-		setupLine(a.upgrade, refused, failures, changed, was)
+		setupLine(a.from, refused, failures, changed)
 		if newRecord != "" && code == 0 && failures == 0 {
 			report.Info("this server is set up by devopsy now: its record is " + newRecord)
 		}
@@ -1093,10 +1106,11 @@ func applySetup(h setupHost, a setupApply) int {
 	}
 	// outcome ends an apply that refusals stopped, saying what it left: info after the
 	// refusals' errors, which said why; under --upgrade, whose refusals are warnings, a warning
-	// naming --server-setup, as fail says it.
+	// naming --server-setup, as fail says it, and a refusal still, never a failure.
 	outcome := func(msg string) int {
 		if a.upgrade {
-			return failed(errors.New(msg))
+			say(errors.New(msg))
+			return end()
 		}
 		report.Info(msg)
 		return end()
@@ -1107,7 +1121,10 @@ func applySetup(h setupHost, a setupApply) int {
 		// Another setup holding the lock past its bound: the apply's first act, nothing applied,
 		// run it again (lockGaveUp).
 		if !a.upgrade && errors.As(err, new(waitEnded)) {
-			return failErr(lockGaveUp(err))
+			code := failErr(lockGaveUp(err))
+			failures++
+			end()
+			return code
 		}
 		return failed(err)
 	}
@@ -1120,8 +1137,9 @@ func applySetup(h setupHost, a setupApply) int {
 	naming := false
 	if a.root != "" {
 		if naming, err = rootNaming(h, a.root); err != nil {
+			refused = true
 			report.Fail(err)
-			return 1
+			return end()
 		}
 	}
 	proposed := ""
@@ -1137,7 +1155,6 @@ func applySetup(h setupHost, a setupApply) int {
 		return failed(err)
 	}
 	f = rd.facts
-	was = rd.record.Version
 	// A refusal stops only the steps that need what it refuses (setup.Facts.Goes), each said
 	// once per run with its fix (here, unless the first session said it), the others applied;
 	// the apply then fails, a warning under --upgrade.
@@ -1254,9 +1271,10 @@ func applySetup(h setupHost, a setupApply) int {
 			return failed(fmt.Errorf("%w: nothing changed", err))
 		}
 		if busy != "" {
+			refused = true
 			report.Fail(errors.New(busy+": Docker is not restarted under it, and nothing changed"),
 				report.Fix("run --server-setup again once it ends"))
-			return 1
+			return end()
 		}
 		defer hold.release()
 	}
@@ -1391,6 +1409,7 @@ func applySetup(h setupHost, a setupApply) int {
 	}
 
 	// The checks again: what was applied must read in sync now, a refused step's left aside.
+	changed = setupChanged(putNames, sysctlText != "" || raise, dropinText != "", deployText != "", give, queued, act, fwRan)
 	again, err := readSetup(h, readHostDocker(h))
 	if err != nil {
 		fail(err)
@@ -1416,7 +1435,6 @@ func applySetup(h setupHost, a setupApply) int {
 	if a := again.facts.Activity; act.log && a != nil {
 		left = append(left, a.Differs()...)
 	}
-	changed = setupChanged(putNames, sysctlText != "" || raise, dropinText != "", deployText != "", give, queued, act, fwRan)
 	if give && again.facts.RootAction != "" {
 		left = append(left, "the release root "+f.Root+" is still not the deploy user's")
 	}

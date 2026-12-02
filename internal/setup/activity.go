@@ -65,14 +65,16 @@ type ActivityFact struct {
 	Group string `json:"group"`
 	// Joins: the deploy user is to join AdmGroup, so it reads the rotated files.
 	Joins bool `json:"joins,omitempty"`
-	// Size is the log's size; Unwritten the lines it did not take since it last took one.
+	// Size is the log's size; Unwritten the lines it did not take since it last took one, which
+	// an apply's own line shows taken again or counts once more (report.ActivityUnwritten).
 	Size      int64 `json:"size,omitempty"`
 	Unwritten int64 `json:"unwritten,omitempty"`
 }
 
-// Changes says whether an apply changes something of the log.
+// Changes says whether an apply changes something of the log, or writes the line that shows
+// it takes lines again (Unwritten).
 func (a ActivityFact) Changes() bool {
-	return a.DirMissing || a.DirWrong || a.FileMissing || a.FileWrong || a.Flag == FlagUnset || a.Joins
+	return a.DirMissing || a.DirWrong || a.FileMissing || a.FileWrong || a.Flag == FlagUnset || a.Joins || a.Unwritten > 0
 }
 
 // Differs are what of the log is not as devopsy makes it, in words, none when in sync.

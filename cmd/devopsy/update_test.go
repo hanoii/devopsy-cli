@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -79,25 +80,29 @@ func TestNoWorkingDirectory(t *testing.T) {
 	}
 }
 
-// An upgrade applies the server's setup once per devopsy version, from a release build, on a
-// server whose record is there: another version's record (or one with none) is applied, the
-// same version's left alone, and a laptop, a server never set up and a development build
-// apply nothing.
-func TestUpgradeApplies(t *testing.T) {
+// An upgrade applies the server's setup once per devopsy version, the one now in place, from
+// a release build, on a server whose record is there: another version's record (or one with
+// none) is applied, the same version's left alone, and a laptop, a server never set up and a
+// development build apply nothing. A devopsy just replaced is judged by its new version, so a
+// server whose record names the one it replaced applies, naming that one for its line.
+func TestUpgradeApply(t *testing.T) {
 	t.Parallel()
+	apply := []string{remote.ServerSetupFlag, "apply", "--upgrade"}
 	for _, c := range []struct {
-		version, recorded string
-		exists            bool
-		want              bool
+		now, from, recorded string
+		exists              bool
+		want                []string
 	}{
-		{"0.65.0", "0.64.0", true, true},
-		{"0.65.0", "", true, true},
-		{"0.65.0", "0.65.0", true, false},
-		{"0.65.0", "", false, false},
-		{"dev", "0.64.0", true, false},
+		{"0.65.0", "", "0.64.0", true, apply},
+		{"0.65.0", "", "", true, apply},
+		{"0.65.0", "", "0.65.0", true, nil},
+		{"0.65.0", "", "", false, nil},
+		{"dev", "", "0.64.0", true, nil},
+		{"0.65.0", "0.64.0", "0.64.0", true, append(slices.Clone(apply), "--upgraded-from=0.64.0")},
+		{"0.65.0", "0.65.0", "0.64.0", true, apply},
 	} {
-		if got := upgradeApplies(c.version, c.recorded, c.exists); got != c.want {
-			t.Errorf("%s, recorded %q, there %v: %v", c.version, c.recorded, c.exists, got)
+		if got := upgradeApply(c.now, c.from, c.recorded, c.exists); !slices.Equal(got, c.want) {
+			t.Errorf("%s from %q, recorded %q, there %v: %q", c.now, c.from, c.recorded, c.exists, got)
 		}
 	}
 }
@@ -107,12 +112,12 @@ func TestUpgradeApplies(t *testing.T) {
 func TestApplyAfterUpgradeFails(t *testing.T) {
 	t.Parallel()
 	var out bytes.Buffer
-	if code := applyAfterUpgrade(report.New(&out, false, 0), filepath.Join(t.TempDir(), "gone"), true); code != 0 ||
+	if code := applyAfterUpgrade(report.New(&out, false, 0), filepath.Join(t.TempDir(), "gone"), []string{remote.ServerSetupFlag, "apply", "--upgrade"}); code != 0 ||
 		!strings.Contains(out.String(), "devopsy: warning: the server's setup was not applied: ") || !strings.Contains(out.String(), "run --server-setup for this server") {
 		t.Errorf("(%d):\n%s", code, out.String())
 	}
 	out.Reset()
-	if code := applyAfterUpgrade(report.New(&out, false, 0), "/nonexistent", false); code != 0 || out.Len() != 0 {
+	if code := applyAfterUpgrade(report.New(&out, false, 0), "/nonexistent", nil); code != 0 || out.Len() != 0 {
 		t.Errorf("not set up (%d):\n%s", code, out.String())
 	}
 }

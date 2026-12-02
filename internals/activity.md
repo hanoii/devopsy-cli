@@ -22,7 +22,8 @@ The server's activity log, `/var/lib/devopsy/activity.log`, and `--activity`. Co
 - `Append` opens the file `O_WRONLY|O_APPEND` without `O_CREAT` for each line and writes it in one `write`, then `fsync`: concurrent writers never interleave, and the directory is root's.
 - The writer and the reader open the log with `O_NONBLOCK` and take a regular file only (`openRegular`): a pipe at its path would hold them.
 - The reader keeps a line's first 64 KiB and drops the rest (`readLine`): one line no writer of devopsy's wrote costs only itself.
-- The writer never fails, delays or speaks in what it records: a line not taken adds a byte to `activity-unwritten` beside `server.yaml`, removed by the next line taken, which `--server-info` warns of as `W0016`.
+- The writer never fails, delays or speaks in what it records: a line not taken adds a byte to `activity-unwritten` beside `server.yaml`, removed by the next line taken, which the item warns of as `W0016` in `--server-info` and `--server-setup`.
+- The count makes the item's step go (`ActivityFact.Changes`), so `--server-setup`, `W0016`'s fix, applies and writes its line, which ends the count or adds to it: a count no line can end would warn of a log that takes lines.
 - A server with no setup record, the one sign of a server `--server-setup` set up, has no log (`activityLog`) and counts nothing; on any other, a line not taken is counted, at once with no directory, else after the file is tried again for 100 ms (logrotate's rename before its create).
 - The log's path is a constant (`activity.Path`), under `remote.HostRootEnv` in a development build only (`deployUserHost`): a release build reads no variable for where it writes.
 - A project user writes nothing (`activityLog`), and its `--activity` is refused, until the door writes and reads for it.
@@ -52,7 +53,10 @@ The server's activity log, `/var/lib/devopsy/activity.log`, and `--activity`. Co
 
 ## The setup's lines
 
-- `--server-setup` and `--upgrade` write one line each at the end of their apply (`setupLine`), `upgrade` with the version the record named before it in `was`: their result `ok`, `refused` where a refusal stopped it and nothing changed, else `failed`.
+- Every apply writes one line at its end, whatever exit it takes (`setupLine`, from `applySetup`'s `end`): its result `ok`, `refused` where a refusal stopped it and nothing changed (under `--upgrade` too, whose refusals are warnings), else `failed`.
+- The line is `upgrade` only after an upgrade that replaced devopsy, which passes the version it replaced (`--upgraded-from`, `upgradeApply`) as `was`; an `--upgrade` that replaced none and applies again (the last apply failed) writes `server-setup`'s.
+- An upgrade's apply is judged by the version now in place, the new one once replaced: the record names the old one after a clean apply.
+- A `--server-setup` with nothing to change runs no apply and writes no line.
 
 ## Reading
 

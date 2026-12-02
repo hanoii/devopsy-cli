@@ -349,14 +349,14 @@ func setupChanged(parts []string, buffers, mounts, deployUser, root, restarted b
 	return w
 }
 
-// setupLine writes the activity log's line of an apply: --server-setup's, or under upgrade
-// --upgrade's, from the devopsy the record named before it (was) to this one. Its result: ok
-// with no refusal or failure, refused where a refusal stopped it and nothing changed, else
-// failed.
-func setupLine(upgrade, refused bool, failures int, changed []string, was string) {
+// setupLine writes the activity log's line of an apply: --server-setup's, or, after an
+// upgrade that replaced devopsy (from), the upgrade's, from that devopsy to this one; an
+// --upgrade that replaced none applies as --server-setup does. Its result: ok with no refusal
+// or failure, refused where a refusal stopped it and nothing changed, else failed.
+func setupLine(from string, refused bool, failures int, changed []string) {
 	l := activityLine(activity.KindServerSetup, activity.PhaseEnd)
-	if upgrade {
-		l.Kind, l.Was = activity.KindUpgrade, was
+	if from != "" {
+		l.Kind, l.Was = activity.KindUpgrade, from
 	}
 	l.V = version
 	switch {

@@ -6,7 +6,7 @@ environments it names. `--server-setup` makes it ([Servers](servers.md#--server-
 and `--upgrade` makes it on a server set up before it.
 
 What writes to it so far: `--server-setup` and `--upgrade`, a line each
-when their apply ends.
+when their apply ends, once the server was set up.
 
 ## Reading it
 
@@ -30,7 +30,7 @@ user's `--activity` is refused.
 ## A line
 
 ```json
-{"t":"2026-12-01T14:02:11.412Z","op":"1764597611.3fa2c1","kind":"upgrade","phase":"end","result":"ok","v":"v0.60.0","was":"v0.59.2","changed":["activity log","activity log's rotation"],"user":"devopsy","by":"ci@runner","from":"203.0.113.7:51544","run":"https://github.com/example/app/actions/runs/1","msg":"devopsy upgraded from v0.59.2 to v0.60.0, its setup applied: activity log, activity log's rotation","pid":48211,"boot":"5f1c2e9a-0d1e-4c4e-9a43-1b2c3d4e5f60"}
+{"t":"2026-12-01T14:02:11.412Z","op":"1764597611.3fa2c1","kind":"upgrade","phase":"end","result":"ok","v":"0.60.0","was":"0.59.2","changed":["activity log","activity log's rotation"],"user":"devopsy","by":"ci@runner","from":"203.0.113.7:51544","run":"https://github.com/example/app/actions/runs/1","msg":"devopsy upgraded from 0.59.2 to 0.60.0, its setup applied: activity log, activity log's rotation","pid":48211,"boot":"5f1c2e9a-0d1e-4c4e-9a43-1b2c3d4e5f60"}
 ```
 
 Its keys come in this order, each where it has a value:
@@ -38,12 +38,11 @@ Its keys come in this order, each where it has a value:
 | Key | What |
 |---|---|
 | `t` | the server's clock, UTC, to the millisecond |
-| `op` | the invocation's id, the same on every server and session one command opens |
+| `op` | the invocation's id, the same in every session one devopsy opens; a server's devopsy that opens a session of its own (a sync across servers) gives it its own |
 | `kind` | what it was, one of the kinds below |
 | `phase` | `start`, `end`, `note` or `exec` |
 | `result` | on an end: `ok`, `failed` or `refused` (a check refused it before anything changed) |
 | `env` | the environment, as its directory under the release root: `<project>/[<instance>/]<environment>`; none for the server's own |
-| `took` | on an end, how long it took, in milliseconds |
 | `v`, `was` | the server's devopsy, and the one before it on an upgrade |
 | `changed` | what it changed, by name, at most 20, the rest counted in `more` |
 | `user` | the login that ran it |
@@ -64,8 +63,8 @@ counted instead.
 
 | Kind | Written | Its words |
 |---|---|---|
-| `server-setup` | at the end of `--server-setup`'s apply | `the server's setup applied: <what changed>`, or that it changed nothing, was refused before anything changed, or failed and what it changed before |
-| `upgrade` | at the end of the apply `--upgrade` runs after replacing devopsy, on a server `--server-setup` set up | `devopsy upgraded from <was> to <v>`, with what its setup's apply changed, or that it failed |
+| `server-setup` | at the end of `--server-setup`'s apply, and of the apply `--upgrade` runs again on a server whose last apply failed, with no devopsy replaced | `the server's setup applied: <what changed>`, or that it changed nothing, was refused before anything changed, or failed and what it changed before |
+| `upgrade` | at the end of the apply `--upgrade` runs after replacing devopsy, on a server `--server-setup` set up | `devopsy upgraded from <was> to <v>`, with what its setup's apply changed, or that it was refused before anything changed, or failed |
 
 `changed` names the setup's items as `--server-setup` shows them (for
 example `socket buffers`, `daemon.json's logs`, `Docker's restart`).
@@ -108,8 +107,10 @@ of another version.
   its fix (`devopsy --server-setup-howto tools`): the log grows until
   they are installed.
 - A line the log does not take never fails what devopsy does: it is
-  counted, and `--server-info` warns with `W0016`
-  ([Codes](codes.md#w0016)) until a line goes through. On a server
+  counted, and `--server-info` and `--server-setup` warn with `W0016`
+  ([Codes](codes.md#w0016)) until a line goes through: `--server-setup`
+  then applies, if only to write its own line, which ends the warning
+  once the log takes it. On a server
   `--server-setup` never set up, nothing is written or counted.
 - Lines are removed by their age only; devopsy has no command that
   removes or edits them.

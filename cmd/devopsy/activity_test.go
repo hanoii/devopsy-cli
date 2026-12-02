@@ -147,24 +147,43 @@ func TestServerSetupActivityRotationRefusedWithoutItsTools(t *testing.T) {
 	}
 }
 
-// --upgrade's apply writes the upgrade's line, from the devopsy the record named to this one.
+// An upgrade that replaced devopsy writes the upgrade's line, from the devopsy it replaced to
+// this one; one that replaced none applies as --server-setup does, and its line says so. The
+// same refusal before anything changed (Docker not answering) is refused on both, as on
+// --server-setup's own.
 func TestUpgradeWritesItsLine(t *testing.T) {
 	t.Parallel()
 	s, host := setupServer(t)
-	write(t, filepath.Join(filepath.Dir(s.root), "home", setup.RecordFile), "devopsy: v0.1.0\n", 0o600)
-	out, code := s.run(nil, remote.ServerSetupFlag, "apply", "--upgrade")
+	write(t, filepath.Join(filepath.Dir(s.root), "home", setup.RecordFile), "devopsy: 0.1.0\n", 0o600)
+	out, code := s.run(nil, remote.ServerSetupFlag, "apply", "--upgrade", "--upgraded-from=0.1.0")
 	ls := activityLines(t, host)
-	if code != 0 || len(ls) != 1 || ls[0].Kind != activity.KindUpgrade || ls[0].Was != "v0.1.0" || ls[0].V != binaryVersion(t) ||
-		!strings.HasPrefix(ls[0].Msg, "devopsy upgraded from v0.1.0 to "+binaryVersion(t)) {
-		t.Errorf("(%d): %+v\n%s", code, ls, out)
+	if code != 0 || len(ls) != 1 || ls[0].Kind != activity.KindUpgrade || ls[0].Was != "0.1.0" || ls[0].V != binaryVersion(t) ||
+		!strings.HasPrefix(ls[0].Msg, "devopsy upgraded from 0.1.0 to "+binaryVersion(t)) {
+		t.Fatalf("(%d): %+v\n%s", code, ls, out)
+	}
+	write(t, filepath.Join(host, "docker-down"), "", 0o644)
+	for _, c := range []struct {
+		args []string
+		kind string
+	}{
+		{[]string{"apply", "--upgrade", "--upgraded-from=0.1.0"}, activity.KindUpgrade},
+		{[]string{"apply", "--upgrade"}, activity.KindServerSetup},
+		{[]string{"apply"}, activity.KindServerSetup},
+	} {
+		out, code := s.run(nil, append([]string{remote.ServerSetupFlag}, c.args...)...)
+		ls := activityLines(t, host)
+		if last := ls[len(ls)-1]; last.Kind != c.kind || last.Result != activity.ResultRefused {
+			t.Errorf("%v, Docker not answering (%d): %+v\n%s", c.args, code, last, out)
+		}
 	}
 }
 
-// --server-info shows the log's size, and W0016 while the log takes no lines, with the setup's
-// fix.
+// --server-info shows the log's size, and W0016 while lines are counted, with the setup's fix,
+// the log gone included (W0016's first cause); the fix puts the log back and writes its line,
+// which ends the warning.
 func TestServerInfoSaysTheActivityLog(t *testing.T) {
 	t.Parallel()
-	s, _ := setupServer(t)
+	s, host := setupServer(t)
 	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes", "--root", s.root); code != 0 {
 		t.Fatalf("(%d):\n%s", code, out)
 	}
@@ -173,6 +192,18 @@ func TestServerInfoSaysTheActivityLog(t *testing.T) {
 	if !strings.Contains(out, "activity log /var/lib/devopsy/activity.log, ") || !strings.Contains(out, "W0016: the server's activity log does not take devopsy's lines") ||
 		!strings.Contains(out, "3 of devopsy's lines were not taken") {
 		t.Errorf("%s", out)
+	}
+	if err := os.Remove(filepath.Join(host, activity.Path)); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := s.run(nil, "@devopsy@one:", "--server-info"); !strings.Contains(out, "W0016") {
+		t.Errorf("no W0016 with the log gone:\n%s", out)
+	}
+	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes"); code != 0 {
+		t.Fatalf("its fix (%d):\n%s", code, out)
+	}
+	if out, _ := s.run(nil, "@devopsy@one:", "--server-info"); strings.Contains(out, "W0016") {
+		t.Errorf("W0016 after its fix, on a log that takes lines:\n%s", out)
 	}
 }
 
@@ -311,5 +342,22 @@ func TestServerSetupRefusesALogPathOthersCanChange(t *testing.T) {
 				t.Errorf("(%d):\n%s", code, out)
 			}
 		})
+	}
+}
+
+// An apply that refuses before anything changes still writes its line, refused: here the
+// release root asked, which the deploy user's config cannot take.
+func TestServerSetupRefusedEarlyWritesItsLine(t *testing.T) {
+	t.Parallel()
+	s, host := setupServer(t)
+	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes", "--root", s.root); code != 0 {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	write(t, filepath.Join(filepath.Dir(s.root), "home", "config.yaml"), "releases: [\n", 0o600)
+	other := filepath.Join(filepath.Dir(s.root), "other")
+	out, code := s.run(nil, remote.ServerSetupFlag, "apply", "--root", other)
+	ls := activityLines(t, host)
+	if code != 1 || len(ls) != 2 || ls[1].Result != activity.ResultRefused {
+		t.Errorf("(%d): %+v\n%s", code, ls, out)
 	}
 }
