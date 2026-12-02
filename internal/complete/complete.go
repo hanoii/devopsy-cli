@@ -226,11 +226,11 @@ func dataFlags(projectDir string, words []string, cur string, onTarget bool) Res
 	return filter(r, cur)
 }
 
-// jsonCandidate is --status's and --server-info's --json, without a
-// target and with one.
 // helpCandidate is a flag's --help, after an address.
 var helpCandidate = Candidate{"--help", "what it runs, and how", GroupDevopsy}
 
+// jsonCandidate is the reports' --json (--status's, --server-info's,
+// --activity's), without a target and with one.
 var jsonCandidate = Candidate{"--json", "the same as JSON, for scripts and agents", GroupDevopsy}
 
 // bordersCandidate is the reports' and lists' --borders: --status's,

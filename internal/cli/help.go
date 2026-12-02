@@ -638,12 +638,11 @@ match.
 
 What devopsy did on the server, from its activity log
 (/var/lib/devopsy/activity.log, and its rotated files where <age>
-reaches them): a line when an operation starts and one when it ends, with
-its result, the environment, the login and what the session claims of
-who ran it. A day back by default; --since takes days (7d) or a duration
-(36h, 90m). With an environment's address, that environment's lines
-alone; without a server, the log of the Linux server it runs on (in
---shell-host).
+reaches them): a line when an operation ends, with its result, the
+environment, the login and what the session claims of who ran it. A day
+back by default; --since takes days (7d) or a duration (36h, 90m). With
+an environment's address, that environment's lines alone; without a
+server, the log of the Linux server it runs on (in --shell-host).
 
 --json prints the lines as the log holds them, one JSON object a line.
 The log is the deploy user's to read, its rotated files root's in the adm

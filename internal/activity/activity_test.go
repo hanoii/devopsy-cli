@@ -211,3 +211,32 @@ func TestReadSince(t *testing.T) {
 		t.Error("no log read as an empty one")
 	}
 }
+
+// docs/activity.md's table of kinds lists every kind of the registry, and no other: a kind
+// written and never documented, or documented and never written, is caught here.
+func TestKindsDocumented(t *testing.T) {
+	t.Parallel()
+	data, err := os.ReadFile("../../docs/activity.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, table, _ := strings.Cut(string(data), "\n## Kinds\n")
+	table, _, _ = strings.Cut(table, "\n## ")
+	listed := map[string]bool{}
+	for _, line := range strings.Split(table, "\n") {
+		if cells := strings.Split(line, "|"); len(cells) > 3 {
+			if name := strings.Trim(strings.TrimSpace(cells[1]), "`"); name != "Kind" && !strings.HasPrefix(name, "-") {
+				listed[name] = true
+			}
+		}
+	}
+	for _, k := range Kinds {
+		if !listed[k.Name] {
+			t.Errorf("docs/activity.md lists no %s", k.Name)
+		}
+		delete(listed, k.Name)
+	}
+	for name := range listed {
+		t.Errorf("docs/activity.md lists %s, which the registry has not", name)
+	}
+}
