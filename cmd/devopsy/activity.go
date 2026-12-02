@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"cmp"
 	"fmt"
-	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -332,11 +331,16 @@ func applyActivity(h setupHost, f setup.Facts, rd setupRead, level string) (acti
 	owner := strconv.Itoa(os.Getuid()) + ":" + strconv.Itoa(os.Getgid())
 	var out bytes.Buffer
 	var a activityApplied
-	say := func(l string) {
-		if l == "" || l == remote.ActivityLogFailed || l == remote.ActivityRotateFailed {
-			return
+	say := func(l string) bool {
+		switch l {
+		case remote.ActivityLogFailed, remote.ActivityRotateFailed:
+			// Said by the run.
+			return true
+		case remote.ActivityMadeDir, remote.ActivityOwnedDir, remote.ActivityMadeLog, remote.ActivityOwnedLog, remote.ActivityFlagged, remote.ActivityJoined, remote.ActivityPutRotate:
+			a.did = append(a.did, l)
+		default:
+			return false
 		}
-		a.did = append(a.did, l)
 		switch l {
 		case remote.ActivityMadeDir:
 			report.Info("made " + activity.Dir + ", where devopsy keeps this server's activity log")
@@ -353,9 +357,13 @@ func applyActivity(h setupHost, f setup.Facts, rd setupRead, level string) (acti
 		case remote.ActivityPutRotate:
 			report.Info("wrote " + setup.LogrotateFile + ": the system's logrotate rotates the activity log")
 		}
+		return true
 	}
 	run := activityRun(h.root, owner, cmp.Or(me.name, strconv.Itoa(me.uid)), group, rotate, strings.Join(actions, " "), level)
-	err := run.run(io.MultiWriter(&out, &lineWriter{line: say}), func(err error) error { return fmt.Errorf("the activity log's run as root: %w", err) })
+	w := runLines(&out, say, nil)
+	run.Stderr = w
+	err := run.run(w, func(err error) error { return fmt.Errorf("the activity log's run as root: %w", err) })
+	w.Flush()
 	a.log = rootRunDid(len(actions) > 0, err, out.String(), remote.ActivityLogFailed, remote.ActivityMadeDir, remote.ActivityOwnedDir, remote.ActivityMadeLog,
 		remote.ActivityOwnedLog, remote.ActivityFlagged, remote.ActivityJoined)
 	a.rotated = rootRunDid(rotate != "", err, out.String(), remote.ActivityRotateFailed, remote.ActivityPutRotate)
