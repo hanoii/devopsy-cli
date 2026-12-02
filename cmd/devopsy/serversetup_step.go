@@ -190,7 +190,7 @@ func runServerSetupStep(args []string) int {
 		return applySetup(h, a)
 	}
 	return usage(nil, cli.UsageError{Flag: remote.ServerSetupFlag, Word: strings.Join(args[:min(1, len(args))], ""), Needs: "facts or apply",
-		Usage: remote.ServerSetupFlag + " facts [--root <path>] | apply [--root <path>] [--keep <part>=<sha256>]... [--replace <part>=<sha256>]... [--restart | --restart-idle] [--upgrade] [--said=<id>,...]"})
+		Usage: remote.ServerSetupFlag + " facts [--root <path>] | apply " + applyUsage})
 }
 
 // setupApply is what an apply was asked: the answers by part, a restart now (idle: only
@@ -214,10 +214,13 @@ type setupApply struct {
 	from string
 }
 
+// applyUsage is the words an apply takes (parseApply), in every usage that names them.
+const applyUsage = "[--root <path>] [--keep <part>=<sha256>]... [--replace <part>=<sha256>]... [--restart | --restart-idle] [--upgrade [--upgraded-from=<version>]] [--said=<id>,...]"
+
 // parseApply reads an apply's words, flag the flag and words before them, for its usage errors.
 func parseApply(flag string, args []string) (setupApply, error) {
 	bad := func(u cli.UsageError) error {
-		u.Usage = flag + " [--root <path>] [--keep <part>=<sha256>]... [--replace <part>=<sha256>]... [--restart | --restart-idle] [--upgrade [--upgraded-from=<version>]] [--said=<id>,...]"
+		u.Usage = flag + " " + applyUsage
 		return u.Err()
 	}
 	a := setupApply{answers: map[string]setup.Answer{}}
