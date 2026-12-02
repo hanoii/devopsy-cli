@@ -18,7 +18,7 @@ const CommandTargetEnv = "DEVOPSY_COMMAND_TARGET"
 // commandTargetInternal carries that address from the devopsy that read
 // it to the one it execs on the operator's machine, which runs the
 // command.
-const commandTargetInternal = "DEVOPSY_INTERNAL_COMMAND_TARGET"
+const commandTargetInternal = remote.CommandTargetEnv
 
 // RunsLocallyNote follows, in help, a local command that takes an
 // address, whose scope then looks like a remote one's.
