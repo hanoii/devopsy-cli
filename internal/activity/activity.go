@@ -1,6 +1,5 @@
-// Package activity is a server's activity log: one line per operation's start and end, one
-// alone for what has no end devopsy sees, appended by the server's devopsy to one file per
-// server (Path), read by --activity. A line is JSON in a fixed key order (Line), built from an
+// Package activity is a server's activity log: one line as an operation ends, appended by the
+// server's devopsy to one file per server (Path), read by --activity. A line is JSON in a fixed key order (Line), built from an
 // operation's typed fields and its kind's words in the registry (Kinds), never from raw text.
 //
 // Rules: internals/activity.md.

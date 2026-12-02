@@ -274,8 +274,9 @@ activity:
 ```
 
 `activity:` is the rotation of the server's activity log
-([Activity](activity.md)), written by its next `--server-setup` or
-`--upgrade` into `/etc/logrotate.d/devopsy`: `max_size` in bytes or with
+([Activity](activity.md)), written by its next `--server-setup` (or by
+`--upgrade`, which applies the setup once per devopsy version) into
+`/etc/logrotate.d/devopsy`: `max_size` in bytes or with
 `K`, `M` or `G`, `max_age` a duration or a number of days, rounded up to
 whole days, logrotate's unit.
 

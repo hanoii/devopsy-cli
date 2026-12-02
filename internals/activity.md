@@ -46,8 +46,9 @@ The server's activity log, `/var/lib/devopsy/activity.log`, and `--activity`. Co
 - The text lifts and sets the flag always, each a no-op where the server keeps none: it never follows a read of the flag, which the deploy user may not make.
 - `delaycompress` leaves the newest rotated file plain: a writer that opened the log just before its rename writes into it, never into a file already compressed.
 - `lastaction` gives root only the rotated files that are files, never what a link names.
-- Each failure of the root run is said once, by the run, which marks it per step (`ActivityLogFailed`, `ActivityRotateFailed`) and exits `remote.RootSaid`, the one code of a root run's failure said, shared with `--project-users setup`'s run (`scriptExit`): no second error for its exit, and a step that failed is not judged again, the other one is.
-- `rotate` counts days as `maxage` does, so `maxage` alone removes and no flood of lines evicts a file younger than `max_age`.
+- A failure inside the log's step (its directory or the log not made or given back, the flag, `adm`) leaves the rest of that step and the rotation goes on; only a path refused before anything changes stops the run (`refuse`).
+- Each failure of the root run is said once, by the run, at the apply's level (`failLine`, a warning under `--upgrade`), which marks it per step (`ActivityLogFailed`, `ActivityRotateFailed`) and exits `remote.RootSaid`, the one code of a root run's failure said, shared with `--project-users setup`'s run (`scriptExit`): no second error for its exit, and a step that failed is not judged again, the other one is.
+- `rotate` counts days as `maxage` does, so `maxage` alone removes and no flood of lines evicts a file younger than `max_age` where logrotate runs daily, as the systems run it.
 - The settings are the deploy user's `activity:` (`max_size`, `max_age` rounded up to whole days), never a project's.
 - What the run did is judged again by `rootRunDid`, as every setup root run's is.
 
