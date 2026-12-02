@@ -49,7 +49,7 @@ func TestReadSinceReadsAroundALineTooLong(t *testing.T) {
 
 // Bug: the writer blocks for good on a log that is a pipe. Append opens the path to write
 // with no O_NONBLOCK, and opening a FIFO nobody reads waits for a reader, so whoever can put
-// one at the log's path (root, or whoever swaps /var/log/devopsy where /var/log is another
+// one at the log's path (root, or whoever swaps /var/lib/devopsy where /var/log is another
 // group's to write) hangs every command that writes a line, at its end.
 //
 // What it keeps true: the writer never delays what it records, whatever sits at the log's

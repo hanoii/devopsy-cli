@@ -11,11 +11,13 @@ import (
 )
 
 // RootPutRefused and RootPutUnwritten are a root script's exits when a put's check refused its
-// file, or the script refused what it would put, said, and when a write failed (hostPut):
-// read by the setup's devopsy (scriptExit), between devopsy's pieces only.
+// file, or the script refused what it would put, said, and when a write failed (hostPut);
+// RootSaid when it failed otherwise, said: read by the setup's devopsy (scriptExit), between
+// devopsy's pieces only.
 const (
 	RootPutRefused   = 4
 	RootPutUnwritten = 5
+	RootSaid         = 6
 )
 
 // ServerSetupFlag is the hidden flag behind --server-setup, run by its sessions on the server
@@ -208,7 +210,6 @@ const (
 	ActivityMadeLog   = "made-log"   // the log made
 	ActivityOwnedLog  = "owned-log"  // its owner, group and mode put back
 	ActivityFlagged   = "flagged"    // the log made append-only
-	ActivityNoFlag    = "noflag"     // its filesystem refused the flag: the log is without it
 	ActivityJoined    = "joined"     // the deploy user added to the adm group
 	ActivityPutRotate = "put-rotate" // the rotation's file put
 )
@@ -221,51 +222,67 @@ const (
 // check, its temporary file outside /etc/logrotate.d/. Its arguments: the host root, the
 // deploy user's uid:gid and name, the log's group's gid ("" for the deploy user's), the
 // rotation's text ("" to leave it), and what to do of the log, as words: dir, log, flag, join.
-// A file with the flag has it lifted before its owner is put back (no chown passes it) and set
-// again. Under a host root (the tests'), root is the user it runs as, as devopsy judges it.
-var ActivityRootScript = `set -eu
+// It first judges again what the facts judged (activityRead), and touches nothing unless the
+// log's directory and everything above it are no other user's to change (safe_path), the
+// directory, if there, is root's, and the log, if there, is a file with no other name: past
+// that, no one but root can swap a part. A file with the flag has it lifted before its owner
+// is put back (no chown passes it) and set again. Each failure is said, and the script exits
+// RootSaid after the rest. Under a host root (the tests'), root is the user it runs as, as
+// devopsy judges it.
+var ActivityRootScript = `set -u
 umask 022
 host_root=$1 owner=$2 name=$3 group=$4 rotate=$5 actions=$6
-` + hostPut + `d=$host_root` + activity.Dir + ` f=$host_root` + activity.Path + `
-grp=${group:-${owner#*:}} ruid=0
+` + hostPut + safePath + `d=$host_root` + activity.Dir + ` f=$host_root` + activity.Path + `
+grp=${group:-${owner#*:}} ruid=0 failed=
 [ -z "$host_root" ] || ruid=$(id -u)
 has() { case " $actions " in *" $1 "*) return 0 ;; esac; return 1; }
+refuse() { ` + echoLine(report.ErrorLevel, "$1: devopsy did not touch the activity log") + `; exit ` + strconv.Itoa(RootSaid) + `; }
+space=$d
+safe_path || refuse "$d, or a directory above it, could be changed by another user"
+if [ -e "$d" ] || [ -L "$d" ]; then
+  [ -d "$d" ] && [ ! -L "$d" ] && [ -n "$(find "$d" -maxdepth 0 -user "$ruid")" ] || refuse "$d is not root's directory"
+fi
+if [ -e "$f" ] || [ -L "$f" ]; then
+  set -- $(ls -ldn "$f")
+  [ -f "$f" ] && [ ! -L "$f" ] && [ "$2" = 1 ] || refuse "$f is no file of its own"
+fi
 if has dir; then
-  if [ ! -e "$d" ] && [ ! -L "$d" ]; then
+  if [ ! -e "$d" ]; then
     mkdir -p "${d%/*}"
-    mkdir -m ` + fmt.Sprintf("%o", setup.ActivityDirMode) + ` "$d"
-    chown "$ruid:${owner#*:}" "$d"
-    echo ` + ActivityMadeDir + `
+    mkdir -m ` + fmt.Sprintf("%o", setup.ActivityDirMode) + ` "$d" && chown "$ruid:${owner#*:}" "$d" && echo ` + ActivityMadeDir + ` ||
+      refuse "devopsy could not make $d"
   else
-    [ -d "$d" ] && [ ! -L "$d" ] || { ` + echoLine(report.ErrorLevel, activity.Dir+" is no directory: move it aside, then run --server-setup again") + `; exit 1; }
-    chown "$ruid:${owner#*:}" "$d"
-    chmod ` + fmt.Sprintf("%o", setup.ActivityDirMode) + ` "$d"
-    echo ` + ActivityOwnedDir + `
+    chown "$ruid:${owner#*:}" "$d" && chmod ` + fmt.Sprintf("%o", setup.ActivityDirMode) + ` "$d" && echo ` + ActivityOwnedDir + ` ||
+      refuse "devopsy could not give $d back to root"
   fi
 fi
 if has log; then
-  if [ ! -e "$f" ] && [ ! -L "$f" ]; then
-    install -m ` + fmt.Sprintf("%o", setup.ActivityFileMode) + ` -o "${owner%%:*}" -g "$grp" /dev/null "$f"
-    echo ` + ActivityMadeLog + `
+  if [ ! -e "$f" ]; then
+    install -m ` + fmt.Sprintf("%o", setup.ActivityFileMode) + ` -o "${owner%%:*}" -g "$grp" /dev/null "$f" && echo ` + ActivityMadeLog + ` ||
+      refuse "devopsy could not make $f"
   else
-    [ -f "$f" ] && [ ! -L "$f" ] || { ` + echoLine(report.ErrorLevel, activity.Path+" is no file: move it aside, then run --server-setup again") + `; exit 1; }
     chattr -a "$f" 2>/dev/null || :
-    chown "${owner%%:*}:$grp" "$f"
-    chmod ` + fmt.Sprintf("%o", setup.ActivityFileMode) + ` "$f"
-    echo ` + ActivityOwnedLog + `
+    chown "${owner%%:*}:$grp" "$f" && chmod ` + fmt.Sprintf("%o", setup.ActivityFileMode) + ` "$f" && echo ` + ActivityOwnedLog + ` ||
+      refuse "devopsy could not give $f back to the deploy user"
   fi
 fi
 if has flag; then
-  if chattr +a "$f" 2>/dev/null; then echo ` + ActivityFlagged + `; else echo ` + ActivityNoFlag + `; fi
+  if chattr +a "$f"; then echo ` + ActivityFlagged + `; else
+    ` + echoLine(report.ErrorLevel, "devopsy could not make $f append-only") + `
+    failed=1
+  fi
 fi
 if has join; then
-  usermod -aG ` + setup.AdmGroup + ` "$name"
-  echo ` + ActivityJoined + `
+  if usermod -aG ` + setup.AdmGroup + ` "$name"; then echo ` + ActivityJoined + `; else
+    ` + echoLine(report.ErrorLevel, "devopsy could not add $name to the "+setup.AdmGroup+" group") + `
+    failed=1
+  fi
 fi
 if [ -n "$rotate" ]; then
   mkdir -p "$host_root` + path.Dir(setup.LogrotateFile) + `"
-  if put "$host_root` + setup.LogrotateFile + `" 644 'logrotate -d "$1"' "$rotate" "$host_root` + setup.LogrotateTemp + `"; then
-    echo ` + ActivityPutRotate + `
-  fi
+  pe=0
+  ( put "$host_root` + setup.LogrotateFile + `" 644 'logrotate -d "$1"' "$rotate" "$host_root` + setup.LogrotateTemp + `" ) || pe=$?
+  case $pe in 0) echo ` + ActivityPutRotate + ` ;; 1) ;; *) failed=1 ;; esac
 fi
+[ -z "$failed" ] || exit ` + strconv.Itoa(RootSaid) + `
 `

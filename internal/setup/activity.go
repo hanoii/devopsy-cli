@@ -16,8 +16,13 @@ const (
 )
 
 // RefusalRotation: no logrotate or chattr, which rotate the log; it stops the rotation alone,
-// the log made without them.
-const RefusalRotation = ItemRotation
+// the log made without them. RefusalActivity: the log's path is no root run's to act on (a part
+// others may change, another user's directory, a log that is no file of its own); it stops the
+// log and its rotation.
+const (
+	RefusalRotation = ItemRotation
+	RefusalActivity = ItemActivity
+)
 
 // LogrotateFile is the log's rotation, which the system's logrotate reads.
 const LogrotateFile = "/etc/logrotate.d/devopsy"
@@ -41,7 +46,7 @@ const (
 const (
 	FlagSet         = "set"
 	FlagUnset       = "unset"
-	FlagUnsupported = "unsupported" // its filesystem keeps no such flag
+	FlagUnsupported = "unsupported" // the server keeps no such flag (activityRead)
 )
 
 // ActivityFact is the activity log as the deploy user judges it: each part of it that is not
@@ -75,13 +80,13 @@ func (a ActivityFact) Differs() []string {
 	var w []string
 	switch {
 	case a.DirMissing:
-		w = append(w, activity.Dir+" does not exist yet")
+		w = append(w, activity.Dir+" does not exist")
 	case a.DirWrong:
 		w = append(w, activity.Dir+" is not root's directory, its group the deploy user's, mode "+fmt.Sprintf("%o", ActivityDirMode))
 	}
 	switch {
 	case a.FileMissing:
-		w = append(w, activity.Path+" does not exist yet")
+		w = append(w, activity.Path+" does not exist")
 	case a.FileWrong:
 		w = append(w, activity.Path+" is not the deploy user's file, group "+a.Group+", mode "+fmt.Sprintf("%04o", ActivityFileMode))
 	}
@@ -96,11 +101,14 @@ func (a ActivityFact) Differs() []string {
 
 // LogrotateText is LogrotateFile's text: the log rotated monthly, or past maxSize bytes at its
 // daily run, each rotated file kept maxDays days (rotate counted in days too, so maxage alone
-// removes and a flood of lines evicts nothing younger), compressed; the new log made the deploy
-// user's (user) in group, its flag lifted before the rotation and set again after where the
-// filesystem keeps one (flag), and the rotated files given to root, so the deploy user can
-// neither append to nor remove them.
-func LogrotateText(user, group string, maxSize int64, maxDays int, flag bool) string {
+// removes and a flood of lines evicts nothing younger), compressed from the second, so a line
+// a writer had the log open for lands in the first; the new log made the deploy user's (user)
+// in group, its flag lifted before the rotation and set again after (each a no-op where the
+// server keeps none), and the rotated files given to root, so the deploy user can neither
+// append to nor remove them. Every directive that names, places, copies, mails or compresses
+// the rotated files is set here, so no logrotate.conf of the server's changes what the reader
+// finds (activity.ReadSince: path.N, path.N.gz).
+func LogrotateText(user, group string, maxSize int64, maxDays int) string {
 	var b strings.Builder
 	b.WriteString(Header + "\n")
 	b.WriteString(activity.Path + " {\n")
@@ -109,20 +117,29 @@ func LogrotateText(user, group string, maxSize int64, maxDays int, flag bool) st
 		"maxsize " + strconv.FormatInt(maxSize, 10),
 		"maxage " + strconv.Itoa(maxDays),
 		"rotate " + strconv.Itoa(maxDays),
+		"start 1",
+		"nodateext",
+		"noolddir",
+		"nocopy",
+		"nocopytruncate",
+		"nomail",
 		"missingok",
 		"notifempty",
 		"compress",
+		"delaycompress",
+		"compresscmd gzip",
+		"uncompresscmd gunzip",
+		"compressext .gz",
+		"compressoptions -6",
 		fmt.Sprintf("create %04o %s %s", ActivityFileMode, user, group),
 	} {
 		b.WriteString("\t" + l + "\n")
 	}
-	if flag {
-		b.WriteString("\tprerotate\n\t\tchattr -a " + activity.Path + " 2>/dev/null || :\n\tendscript\n")
-		b.WriteString("\tpostrotate\n\t\tchattr +a " + activity.Path + "\n\tendscript\n")
-	}
+	b.WriteString("\tprerotate\n\t\tchattr -a " + activity.Path + " 2>/dev/null || :\n\tendscript\n")
+	b.WriteString("\tpostrotate\n\t\tchattr +a " + activity.Path + " 2>/dev/null || :\n\tendscript\n")
 	b.WriteString("\tlastaction\n")
 	b.WriteString("\t\tfor f in " + activity.Path + ".*; do\n")
-	b.WriteString("\t\t\t[ -e \"$f\" ] || continue\n")
+	b.WriteString("\t\t\t[ -f \"$f\" ] && [ ! -L \"$f\" ] || continue\n")
 	b.WriteString(fmt.Sprintf("\t\t\tchown root:%s \"$f\" && chmod %04o \"$f\"\n", group, ActivityFileMode))
 	b.WriteString("\t\tdone\n")
 	b.WriteString("\tendscript\n")

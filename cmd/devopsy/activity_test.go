@@ -48,10 +48,10 @@ func TestServerSetupMakesTheActivityLog(t *testing.T) {
 	t.Parallel()
 	s, host := setupServer(t)
 	out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes", "--root", s.root)
-	want := setup.LogrotateText(currentLogin().name, strconv.Itoa(os.Getgid()), remote.DefaultActivityMaxSize, remote.DefaultActivityMaxDays, true)
+	want := setup.LogrotateText(currentLogin().name, strconv.Itoa(os.Getgid()), remote.DefaultActivityMaxSize, remote.DefaultActivityMaxDays)
 	if code != 0 || modeOf(filepath.Join(host, activity.Dir)) != os.ModeDir|0o751 || modeOf(filepath.Join(host, activity.Path)) != 0o640 ||
 		!fileExists(filepath.Join(host, "append-only")) || readString(filepath.Join(host, setup.LogrotateFile)) != want ||
-		!strings.Contains(out, "made /var/log/devopsy/activity.log append-only") {
+		!strings.Contains(out, "made /var/lib/devopsy/activity.log append-only") {
 		t.Fatalf("(%d):\n%s", code, out)
 	}
 	ls := activityLines(t, host)
@@ -62,7 +62,7 @@ func TestServerSetupMakesTheActivityLog(t *testing.T) {
 	chattr := readString(filepath.Join(host, "chattr.log"))
 	out, code = s.run(nil, "@devopsy@one:", "--server-setup", "--yes")
 	ls = activityLines(t, host)
-	if code != 0 || readString(filepath.Join(host, "chattr.log")) != chattr || strings.Contains(out, "warning: /var/log") || len(ls) != 1 {
+	if code != 0 || readString(filepath.Join(host, "chattr.log")) != chattr || strings.Contains(out, "warning: /var/lib") || len(ls) != 1 {
 		t.Errorf("a second run (%d): %+v\n%s", code, ls, out)
 	}
 }
@@ -97,15 +97,38 @@ func TestServerSetupActivityLogJoinsAdm(t *testing.T) {
 	}
 }
 
-// A filesystem that keeps no append-only flag gets the log without it, said as info, never a
-// failure, and a rotation that lifts and sets no flag.
+// A server that keeps no append-only flag gets the log without it, said as info and never a
+// failure, and chattr is never asked to set it: a filesystem with no such flag, and a server
+// whose root is no root to the kernel (itself a container's, its uid map another), whose
+// chattr +a the kernel refuses. A second run finds nothing to change.
 func TestServerSetupActivityLogWithoutTheFlag(t *testing.T) {
 	t.Parallel()
-	s, host := setupServer(t)
-	out, code := s.run([]string{"FAKE_NOFLAG=1"}, "@devopsy@one:", "--server-setup", "--yes", "--root", s.root)
-	if code != 0 || !strings.Contains(out, "devopsy: /var/log/devopsy/activity.log is not append-only: its filesystem keeps no such flag\n") ||
-		strings.Contains(readString(filepath.Join(host, setup.LogrotateFile)), "chattr") || !fileExists(filepath.Join(host, activity.Path)) {
-		t.Errorf("(%d):\n%s", code, out)
+	for name, c := range map[string]struct {
+		env  []string
+		host func(host string)
+	}{
+		"its filesystem keeps none": {env: []string{"FAKE_NOFLAG=1"}},
+		"its root is a user namespace's": {host: func(host string) {
+			if err := os.MkdirAll(filepath.Join(host, "proc", "self"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			write(t, filepath.Join(host, "proc", "self", "uid_map"), "         0     100000      65536\n", 0o644)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s, host := setupServer(t)
+			if c.host != nil {
+				c.host(host)
+			}
+			out, code := s.run(c.env, "@devopsy@one:", "--server-setup", "--yes", "--root", s.root)
+			if code != 0 || !fileExists(filepath.Join(host, activity.Path)) || strings.Contains(readString(filepath.Join(host, "chattr.log")), "+a") {
+				t.Errorf("(%d), chattr asked %q:\n%s", code, readString(filepath.Join(host, "chattr.log")), out)
+			}
+			if out, code := s.run(c.env, "@devopsy@one:", "--server-setup", "--yes"); code != 0 || !strings.Contains(out, "nothing to change") {
+				t.Errorf("a second run (%d):\n%s", code, out)
+			}
+		})
 	}
 }
 
@@ -147,7 +170,7 @@ func TestServerInfoSaysTheActivityLog(t *testing.T) {
 	}
 	write(t, filepath.Join(filepath.Dir(s.root), "home", activityUnwritten), "xxx", 0o600)
 	out, _ := s.run(nil, "@devopsy@one:", "--server-info")
-	if !strings.Contains(out, "activity log /var/log/devopsy/activity.log, ") || !strings.Contains(out, "W0016: the server's activity log does not take devopsy's lines") ||
+	if !strings.Contains(out, "activity log /var/lib/devopsy/activity.log, ") || !strings.Contains(out, "W0016: the server's activity log does not take devopsy's lines") ||
 		!strings.Contains(out, "3 of devopsy's lines were not taken") {
 		t.Errorf("%s", out)
 	}
@@ -198,9 +221,9 @@ not json` + "\x1b" + `
 func TestSSHFrom(t *testing.T) {
 	t.Parallel()
 	for conn, want := range map[string]string{
-		"203.0.113.7 51544 10.0.0.2 22": "203.0.113.7:51544",
+		"203.0.113.7 51544 10.0.0.2 22":    "203.0.113.7:51544",
 		"2001:db8::1 51544 2001:db8::2 22": "[2001:db8::1]:51544",
-		"": "", "x 1 y 22": "", "203.0.113.7 99999 10.0.0.2 22": "", "203.0.113.7 51544": "",
+		"":                                 "", "x 1 y 22": "", "203.0.113.7 99999 10.0.0.2 22": "", "203.0.113.7 51544": "",
 	} {
 		if got := sshFrom(conn); got != want {
 			t.Errorf("%q: %q, want %q", conn, got, want)
@@ -223,7 +246,8 @@ func TestServerSetupActivityRotationRefusedByItsCheck(t *testing.T) {
 }
 
 // A log whose mode someone changed is put back: its flag lifted first, then set again; its
-// lines stay.
+// lines stay. The deploy user may not read it (mode 0), so its flag reads nowhere, and the
+// rotation still lifts and sets it: what was applied holds.
 func TestServerSetupPutsTheActivityLogBack(t *testing.T) {
 	t.Parallel()
 	s, host := setupServer(t)
@@ -231,12 +255,61 @@ func TestServerSetupPutsTheActivityLogBack(t *testing.T) {
 		t.Fatalf("(%d):\n%s", code, out)
 	}
 	log := filepath.Join(host, activity.Path)
-	if err := os.Chmod(log, 0o600); err != nil {
+	if err := os.Chmod(log, 0); err != nil {
 		t.Fatal(err)
 	}
 	out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes")
-	if code != 0 || modeOf(log) != 0o640 || !strings.Contains(out, "gave /var/log/devopsy/activity.log back to the deploy user") ||
+	if code != 0 || modeOf(log) != 0o640 || !strings.Contains(readString(filepath.Join(host, setup.LogrotateFile)), "chattr -a") || !strings.Contains(out, "gave /var/lib/devopsy/activity.log back to the deploy user") ||
 		!strings.HasSuffix(readString(filepath.Join(host, "chattr.log")), "chattr -a "+log+"\nchattr +a "+log+"\n") || len(activityLines(t, host)) != 2 {
 		t.Errorf("(%d):\n%s", code, out)
+	}
+}
+
+// The log's path is refused before anything changes where a root run could be led elsewhere
+// through it: a directory above it others may write, its directory a link, the log a file with
+// another name. The log is neither made nor rotated, and the run fails as a refusal does.
+func TestServerSetupRefusesALogPathOthersCanChange(t *testing.T) {
+	t.Parallel()
+	for name, prepare := range map[string]func(t *testing.T, host string){
+		"a directory above it others may write": func(t *testing.T, host string) {
+			if err := os.MkdirAll(filepath.Join(host, "var", "lib"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(filepath.Join(host, "var", "lib"), 0o777); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"its directory a link": func(t *testing.T, host string) {
+			if err := os.MkdirAll(filepath.Join(host, "elsewhere"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(filepath.Join(host, "var", "lib"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(filepath.Join(host, "elsewhere"), filepath.Join(host, activity.Dir)); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"the log a file with another name": func(t *testing.T, host string) {
+			if err := os.MkdirAll(filepath.Join(host, activity.Dir), 0o751); err != nil {
+				t.Fatal(err)
+			}
+			write(t, filepath.Join(host, "elsewhere"), "", 0o640)
+			if err := os.Link(filepath.Join(host, "elsewhere"), filepath.Join(host, activity.Path)); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s, host := setupServer(t)
+			prepare(t, host)
+			had := fileExists(filepath.Join(host, activity.Path))
+			out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes", "--root", s.root)
+			if code != 1 || fileExists(filepath.Join(host, setup.LogrotateFile)) || fileExists(filepath.Join(host, activity.Path)) != had ||
+				fileExists(filepath.Join(host, "append-only")) {
+				t.Errorf("(%d):\n%s", code, out)
+			}
+		})
 	}
 }

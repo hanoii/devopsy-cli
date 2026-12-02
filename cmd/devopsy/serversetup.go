@@ -414,7 +414,7 @@ func setupItems(f setup.Facts, show func(setup.State) setup.Show, fix, sooner *r
 	if a := f.Activity; a != nil {
 		entry(remote.StatusWarning, setup.ItemActivity, a.Differs()...)
 		if a.Flag == setup.FlagUnsupported {
-			entry(remote.StatusInfo, setup.ItemActivity, activity.Path+" is not append-only: its filesystem keeps no such flag")
+			entry(remote.StatusInfo, setup.ItemActivity, activity.Path+" is not append-only: the server keeps no such flag (its filesystem has none, or its root is a user namespace's)")
 		}
 		if a.Group != setup.AdmGroup {
 			entry(remote.StatusInfo, setup.ItemActivity, "this server has no "+setup.AdmGroup+" group: the log is read by the deploy user's own group")

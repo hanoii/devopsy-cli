@@ -637,7 +637,7 @@ match.
 	"--activity": `Usage: devopsy [@<server>|@<target>] --activity [--since <age>] [--json | --borders | --no-borders]
 
 What devopsy did on the server, from its activity log
-(/var/log/devopsy/activity.log, and its rotated files where <age>
+(/var/lib/devopsy/activity.log, and its rotated files where <age>
 reaches them): a line when an operation starts and one when it ends, with
 its result, the environment, the login and what the session claims of
 who ran it. A day back by default; --since takes days (7d) or a duration

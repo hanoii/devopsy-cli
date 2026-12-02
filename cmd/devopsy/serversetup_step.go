@@ -356,12 +356,10 @@ func readSetupAt(h setupHost, hd hostDocker, proposed string) (setupRead, error)
 		f.Files = append(f.Files, mountsDropInFact(h, text))
 	}
 
-	act, rotation, refusal := activityRead(h, loginOn(h), r)
+	act, rotation, refusals := activityRead(h, loginOn(h), r)
 	f.Activity, rd.rotation = act, rotation.text
 	f.Files = append(f.Files, rotation.FileFact)
-	if refusal != nil {
-		f.Refusals = append(f.Refusals, *refusal)
-	}
+	f.Refusals = append(f.Refusals, refusals...)
 
 	// Volumes only while devopsy may name another root, judged once for them all.
 	if rootFixed(r, d) == nil {
@@ -1084,6 +1082,15 @@ func applySetup(h setupHost, a setupApply) int {
 		fail(err)
 		return end()
 	}
+	// failRun counts a root run's failure, saying it unless the script said it (scriptExit): one
+	// error per failure.
+	failRun := func(err error) {
+		if scriptExit(err) {
+			failures++
+			return
+		}
+		fail(err)
+	}
 	// outcome ends an apply that refusals stopped, saying what it left: info after the
 	// refusals' errors, which said why; under --upgrade, whose refusals are warnings, a warning
 	// naming --server-setup, as fail says it.
@@ -1290,7 +1297,7 @@ func applySetup(h setupHost, a setupApply) int {
 			failures++
 			sayRefusalsOf([]setup.Refusal{*r}, nil, "", sayLevel(a.upgrade), nil, false)
 		} else if runErr != nil {
-			fail(runErr)
+			failRun(runErr)
 		}
 		if !did(remote.SetupPut + " " + setup.DaemonFile) {
 			if len(a.answers) > 0 {
@@ -1363,7 +1370,7 @@ func applySetup(h setupHost, a setupApply) int {
 	} else {
 		applied, err := applyActivity(h, f, rd)
 		if err != nil {
-			fail(err)
+			failRun(err)
 		}
 		act = applied
 	}
@@ -1558,11 +1565,11 @@ func runToken() string {
 	return hex.EncodeToString(b)
 }
 
-// scriptExit says whether err is the setup's root script's own exit (a put refused, one not
-// written), which no restart cuts.
+// scriptExit says whether err is a root script's own exit (a put refused, one not written, a
+// failure said), which no restart cuts and whose words the script said.
 func scriptExit(err error) bool {
 	var ee *exec.ExitError
-	return errors.As(err, &ee) && (ee.ExitCode() == remote.RootPutRefused || ee.ExitCode() == remote.RootPutUnwritten)
+	return errors.As(err, &ee) && slices.Contains([]int{remote.RootPutRefused, remote.RootPutUnwritten, remote.RootSaid}, ee.ExitCode())
 }
 
 // setupRun is remote.SetupRootScript's root run with its arguments: the host's network and

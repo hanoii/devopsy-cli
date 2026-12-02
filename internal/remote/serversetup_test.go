@@ -1,12 +1,15 @@
 package remote
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/setup"
 	"github.com/hanoii/devopsy-cli/internal/testfile"
 )
@@ -288,5 +291,30 @@ func TestActivityRootScriptParses(t *testing.T) {
 	t.Parallel()
 	if out, err := exec.Command("sh", "-n", "-c", ActivityRootScript).CombinedOutput(); err != nil {
 		t.Fatalf("sh -n: %v\n%s", err, out)
+	}
+}
+
+// The activity log's root run judges the path again before it acts, what the facts judged
+// changed since: a directory above the log others may write since makes it touch nothing,
+// say why, and exit RootSaid.
+func TestActivityRootScriptJudgesThePathAgain(t *testing.T) {
+	t.Parallel()
+	host := t.TempDir()
+	lib := filepath.Join(host, "var", "lib")
+	if err := os.MkdirAll(lib, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(lib, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	owner := strconv.Itoa(os.Getuid()) + ":" + strconv.Itoa(os.Getgid())
+	c := exec.Command("sh", "-c", ActivityRootScript, "sh", host, owner, "deploy", "", "", "dir log")
+	out, err := c.CombinedOutput()
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) || ee.ExitCode() != RootSaid || !strings.Contains(string(out), "error: ") {
+		t.Errorf("exit %v:\n%s", err, out)
+	}
+	if _, err := os.Lstat(filepath.Join(host, activity.Dir)); err == nil {
+		t.Error("the log's directory was made under a directory others may write")
 	}
 }

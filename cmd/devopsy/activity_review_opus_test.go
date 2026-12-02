@@ -30,33 +30,6 @@ func TestReviewOpusServerInfoWarnsW0016WithTheLogGone(t *testing.T) {
 	}
 }
 
-// Review round 1 (Opus), bug: a log the deploy user cannot read (another owner's, or a mode
-// someone changed) is FileWrong, so activityRead leaves Flag unread on purpose, then reads it
-// on the log anyway for the rotation's text; lsattr cannot open it and the text is written
-// without the prerotate's chattr -a, while the same run makes the log append-only again.
-// logrotate then cannot rename the log until the next --server-setup, and this run fails its
-// own check ("what was applied did not hold"). The lsattr here opens the file as e2fsprogs'
-// does, so a file it may not read gives no flags.
-func TestReviewOpusServerSetupPutsBackALogItCannotRead(t *testing.T) {
-	t.Parallel()
-	s, host := setupServer(t)
-	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes", "--root", s.root); code != 0 {
-		t.Fatalf("(%d):\n%s", code, out)
-	}
-	replaceFake(t, filepath.Join(filepath.Dir(s.root), "bin", "lsattr"), "#!/bin/sh\n"+
-		"[ -r \"$2\" ] || { echo \"lsattr: Permission denied While reading flags on $2\" >&2; exit 1; }\n"+
-		strings.TrimPrefix(activityFakes["lsattr"], "#!/bin/sh\n"))
-	log := filepath.Join(host, activity.Path)
-	if err := os.Chmod(log, 0o200); err != nil {
-		t.Fatal(err)
-	}
-	out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes")
-	rotation := readString(filepath.Join(host, setup.LogrotateFile))
-	if code != 0 || strings.Contains(out, "did not hold") || !fileExists(filepath.Join(host, "append-only")) || !strings.Contains(rotation, "chattr -a") {
-		t.Errorf("(%d), the log append-only %v, its rotation:\n%s\n%s", code, fileExists(filepath.Join(host, "append-only")), rotation, out)
-	}
-}
-
 // Review round 1 (Opus), bug: the same refusal before anything changed (Docker not
 // answering, every step stopped) is `refused` on --server-setup's line and `failed` on
 // --upgrade's, since outcome counts it as a failure under --upgrade; docs/activity.md says

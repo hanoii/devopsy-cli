@@ -182,7 +182,7 @@ aliases:
 # compose goes through devopsy's checks. Never from a project.
 door:
   # The deploy user's directory for it, on a mount of its own with nosuid and nodev.
-  space: /var/lib/devopsy/door
+  space: /srv/devopsy-door
   # Asked about labels under prefix: its stdin the rendered file, exit 0 allows.
   vets:
     - prefix: proxy.
@@ -233,7 +233,7 @@ firewall:
   # firewall is loaded. Default: block.
   metadata: block
 
-# This server's activity log, /var/log/devopsy/activity.log, rotated by
+# This server's activity log, /var/lib/devopsy/activity.log, rotated by
 # the system's logrotate as devopsy @<server> --server-setup sets it.
 # Never from a project.
 activity:

@@ -17,7 +17,7 @@ import (
 // Dir is the log's directory, root's, which --server-setup makes; Path the log in it, the
 // deploy user's and append-only.
 const (
-	Dir  = "/var/log/devopsy"
+	Dir  = "/var/lib/devopsy"
 	Path = Dir + "/activity.log"
 )
 

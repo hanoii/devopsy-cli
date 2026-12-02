@@ -86,9 +86,10 @@ type rotationRead struct {
 }
 
 // activityRead is the activity log's part of the setup's facts, as the deploy user (me) judges
-// it: the log (setup.ActivityFact), its rotation's file against devopsy's text, and the
-// rotation's refusal where logrotate or chattr is missing.
-func activityRead(h setupHost, me login, r remote.Releases) (*setup.ActivityFact, rotationRead, *setup.Refusal) {
+// it: the log (setup.ActivityFact), its rotation's file against devopsy's text, and its
+// refusals: the log's path where a root run may not act on it (setup.RefusalActivity, which
+// the root run judges again), the rotation where logrotate or chattr is missing.
+func activityRead(h setupHost, me login, r remote.Releases) (*setup.ActivityFact, rotationRead, []setup.Refusal) {
 	a := &setup.ActivityFact{Group: setup.AdmGroup}
 	gid := ""
 	if _, admGID, member := groupOf(setup.AdmGroup, me.name); admGID != "" {
@@ -100,51 +101,90 @@ func activityRead(h setupHost, me login, r remote.Releases) (*setup.ActivityFact
 		a.Group = cmp.Or(a.Group, strconv.Itoa(os.Getgid()))
 		gid = cmp.Or(gid, strconv.Itoa(os.Getgid()))
 	}
+	var refusals []setup.Refusal
+	// refuse is the log's path refused, its first refusal alone: one is enough to stop it.
+	refuse := func(msg string) {
+		if len(refusals) == 0 {
+			refusals = append(refusals, setup.Refusal{Item: setup.ItemActivity, Stops: setup.RefusalActivity,
+				Message: msg + ": devopsy acts as root only on what no other user can change or name", Fix: "move it aside, then run --server-setup again"})
+		}
+	}
 	dir := h.path(activity.Dir)
+	if why := swappable(dir, me.uid); why != "" {
+		refusals = append(refusals, setup.Refusal{Item: setup.ItemActivity, Stops: setup.RefusalActivity,
+			Message: why + ", and devopsy acts as root only on a path no other user can change",
+			Fix:     "make every directory above " + activity.Dir + " root's and writable by no one else, none of them a link"})
+	}
 	switch fi, err := os.Lstat(dir); {
 	case err != nil:
 		a.DirMissing = true
+	case !fi.IsDir():
+		refuse(activity.Dir + " is no directory")
+	case !ownerIs(fi, h.rootUID()):
+		// Only root's is taken: another's may hold names its owner put there.
+		refuse(activity.Dir + " is not root's directory")
 	default:
 		a.DirWrong = !owned(fi, h.rootUID(), strconv.Itoa(os.Getgid()), os.ModeDir|setup.ActivityDirMode)
 	}
 	log := h.path(activity.Path)
+	chattr := !slices.Contains(missingTools(activityTool), "chattr")
 	switch fi, err := os.Lstat(log); {
 	case err != nil:
 		a.FileMissing = true
+	case !fi.Mode().IsRegular() || links(fi) > 1:
+		refuse(activity.Path + " is no file of its own (a link, a file with other names, or no file)")
 	default:
 		a.FileWrong = !owned(fi, me.uid, gid, setup.ActivityFileMode)
 		// A log not the deploy user's may not open to it: its flag is set again once its owner
 		// is. Without chattr, the rotation's refusal says the log is not append-only.
-		if !a.FileWrong && !slices.Contains(missingTools(activityTool), "chattr") {
+		if !a.FileWrong && chattr {
 			a.Flag = appendOnly(log)
 		}
 		a.Size = fi.Size()
 	}
-	a.Unwritten = activity.UnwrittenCount(activityUnwrittenFile())
-	// Whether the rotation lifts and sets the flag: as the log's filesystem keeps one, read on
-	// the log, else the nearest directory above it that is there.
-	flag := a.Flag
-	if flag == "" {
-		p := log
-		for !exists(p) && p != filepath.Dir(p) {
-			p = filepath.Dir(p)
-		}
-		flag = appendOnly(p)
+	if !flagKept(h, dir) {
+		a.Flag = setup.FlagUnsupported
 	}
+	a.Unwritten = activity.UnwrittenCount(activityUnwrittenFile())
 	user := cmp.Or(me.name, strconv.Itoa(me.uid))
-	text := setup.LogrotateText(user, a.Group, r.Activity.MaxSize, r.Activity.MaxDays, flag != setup.FlagUnsupported)
+	text := setup.LogrotateText(user, a.Group, r.Activity.MaxSize, r.Activity.MaxDays)
 	have, err := os.ReadFile(h.path(setup.LogrotateFile))
 	rotation := rotationRead{setup.FileFact{Item: setup.ItemRotation, Path: setup.LogrotateFile, InSync: string(have) == text, Missing: err != nil}, text}
-	var refusal *setup.Refusal
 	if missing := missingTools(activityTool); len(missing) > 0 {
-		refusal = &setup.Refusal{Item: setup.ItemRotation, Stops: setup.RefusalRotation,
-			Message: "no " + strings.Join(missing, " or ") + " on this server, which rotate " + activity.Path + " and keep it append-only: it grows until they are installed",
-			Fix:     toolsFixText, Howto: howto.Tools}
+		verb := "rotates"
+		if len(missing) > 1 {
+			verb = "rotate"
+		}
+		refusals = append(refusals, setup.Refusal{Item: setup.ItemRotation, Stops: setup.RefusalRotation,
+			Message: "no " + strings.Join(missing, " or ") + " on this server, which " + verb + " " + activity.Path + ": it grows until they are installed",
+			Fix:     toolsFixText, Howto: howto.Tools})
 	}
-	return a, rotation, refusal
+	return a, rotation, refusals
 }
 
-// appendOnly is the log's append-only flag as lsattr reads it (e2fsprogs, with chattr):
+// flagKept says whether the server keeps the log's append-only flag: its filesystem has one,
+// read on the log's directory, else the nearest one above it that is there (the directory is
+// readable to the deploy user where the log may not be), and devopsy's root is the kernel's
+// (the initial user namespace's, the only one CAP_LINUX_IMMUTABLE counts in).
+func flagKept(h setupHost, dir string) bool {
+	for !exists(dir) && dir != filepath.Dir(dir) {
+		dir = filepath.Dir(dir)
+	}
+	return kernelRoot(h) && appendOnly(dir) != setup.FlagUnsupported
+}
+
+// kernelRoot says whether h's root is the kernel's: its user namespace the initial one, whose
+// uid map is the whole range from 0 (a server that is itself a container's has another). A
+// map that does not read (no /proc) counts as the initial one.
+func kernelRoot(h setupHost) bool {
+	b, err := os.ReadFile(h.path("/proc/self/uid_map"))
+	if err != nil {
+		return true
+	}
+	return slices.Equal(strings.Fields(string(b)), []string{"0", "0", "4294967295"})
+}
+
+// appendOnly is a file's append-only flag as lsattr reads it (e2fsprogs, with chattr):
 // setup.FlagUnsupported where it reads none (its filesystem keeps no such flag, or no lsattr).
 func appendOnly(path string) string {
 	out, err := exec.Command("lsattr", "-d", path).Output()
@@ -156,6 +196,20 @@ func appendOnly(path string) string {
 		return setup.FlagSet
 	}
 	return setup.FlagUnset
+}
+
+// links is fi's count of names (hard links), 1 where it does not read.
+func links(fi os.FileInfo) uint64 {
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+		return uint64(st.Nlink)
+	}
+	return 1
+}
+
+// ownerIs says whether fi is uid's.
+func ownerIs(fi os.FileInfo, uid int) bool {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return ok && int(st.Uid) == uid
 }
 
 // rootUID is root's uid on h: 0, or under a host root (a development build's, the tests') the
@@ -175,7 +229,7 @@ func owned(fi os.FileInfo, uid int, gid string, mode os.FileMode) bool {
 
 // activityActions are what the log's root run does of it (remote.ActivityRootScript's words),
 // none where nothing differs: a log made or put back is made append-only too, unless chattr is
-// missing (the rotation's refusal says so) or its filesystem keeps no flag.
+// missing (the rotation's refusal says so) or the server keeps no flag (flagKept).
 func activityActions(a *setup.ActivityFact) []string {
 	var w []string
 	if a.DirMissing || a.DirWrong {
@@ -185,7 +239,7 @@ func activityActions(a *setup.ActivityFact) []string {
 		w = append(w, "log")
 	}
 	chattr := !slices.Contains(missingTools(activityTool), "chattr")
-	if chattr && (a.Flag == setup.FlagUnset || a.FileMissing || a.FileWrong) {
+	if chattr && a.Flag != setup.FlagUnsupported && (a.Flag == setup.FlagUnset || a.FileMissing || a.FileWrong) {
 		w = append(w, "flag")
 	}
 	if a.Joins {
@@ -233,7 +287,7 @@ func applyActivity(h setupHost, f setup.Facts, rd setupRead) (activityApplied, e
 	err := run.run(&out, func(err error) error { return fmt.Errorf("the activity log's run as root: %w", err) })
 	a := activityApplied{
 		log: rootRunDid(len(actions) > 0, err, out.String(), "", remote.ActivityMadeDir, remote.ActivityOwnedDir, remote.ActivityMadeLog,
-			remote.ActivityOwnedLog, remote.ActivityFlagged, remote.ActivityNoFlag, remote.ActivityJoined),
+			remote.ActivityOwnedLog, remote.ActivityFlagged, remote.ActivityJoined),
 		rotated: rootRunDid(rotate != "", err, out.String(), "", remote.ActivityPutRotate),
 	}
 	for _, l := range strings.Split(out.String(), "\n") {
@@ -252,8 +306,6 @@ func applyActivity(h setupHost, f setup.Facts, rd setupRead) (activityApplied, e
 			report.Info("gave " + activity.Path + " back to the deploy user")
 		case remote.ActivityFlagged:
 			report.Info("made " + activity.Path + " append-only")
-		case remote.ActivityNoFlag:
-			report.Info(activity.Path+" is not append-only: its filesystem keeps no such flag", "the log is written as it would be, without the guard against a mistaken truncation")
 		case remote.ActivityJoined:
 			report.Info("added " + cmp.Or(me.name, "the deploy user") + " to the " + setup.AdmGroup + " group, which reads the system's logs, the activity log's rotated files among them")
 		case remote.ActivityPutRotate:

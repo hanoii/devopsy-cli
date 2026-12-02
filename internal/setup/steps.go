@@ -62,7 +62,8 @@ var Steps = []Step{StepDeployUser, StepRoot, StepBuffers, StepMounts, StepParts,
 // firewall's loader takes its lock with flock, the one tool a step runs (the apply's own locks
 // are devopsy's), and its own refusal (allow where the door's is wanted) stops it alone.
 // Docker's plugins and tar stop no step: releases need them. The activity log's rotation needs
-// logrotate and chattr, its own refusal, which leaves the log made. The deploy user's record
+// logrotate and chattr, its own refusal, which leaves the log made; the log's path refused
+// stops both. The deploy user's record
 // naming another user stops every step, its own included: the setup is the deploy user's alone.
 var stepNeeds = map[Step][]string{
 	StepDeployUser: {RefusalDocker, RefusalDeployUser},
@@ -71,8 +72,8 @@ var stepNeeds = map[Step][]string{
 	StepMounts:     {RefusalDocker, RefusalDeployUser, RefusalRoot, RefusalMountsPath},
 	StepParts:      {RefusalDocker, RefusalDeployUser, RefusalDaemon, RefusalRecord},
 	StepRestart:    {RefusalDocker, RefusalDeployUser, RefusalDaemon, RefusalRecord},
-	StepActivity:   {RefusalDocker, RefusalDeployUser},
-	StepRotation:   {RefusalDocker, RefusalDeployUser, RefusalRotation},
+	StepActivity:   {RefusalDocker, RefusalDeployUser, RefusalActivity},
+	StepRotation:   {RefusalDocker, RefusalDeployUser, RefusalActivity, RefusalRotation},
 	StepFirewall:   {RefusalDocker, RefusalDeployUser, RefusalFlock, FirewallItemName},
 }
 

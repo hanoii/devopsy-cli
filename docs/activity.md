@@ -1,7 +1,7 @@
 # Activity
 
 Each server keeps an activity log of what devopsy did on it, one file for
-the whole server, `/var/log/devopsy/activity.log`, which outlives the
+the whole server, `/var/lib/devopsy/activity.log`, which outlives the
 environments it names. `--server-setup` makes it ([Servers](servers.md#--server-setup)),
 and `--upgrade` makes it on a server set up before it.
 
@@ -75,20 +75,33 @@ of another version.
 
 ## The file
 
-- `/var/log/devopsy/` is root's, in the deploy user's group, mode 0751;
+- `/var/lib/devopsy/` is root's, in the deploy user's group, mode 0751;
   the log is the deploy user's, in the `adm` group (the deploy user's own
   group where the server has none), mode 0640, and append-only
-  (`chattr +a`) where its filesystem keeps the flag. The flag keeps a
-  mistake (a `> activity.log`, an editor, a cleanup script) from
-  truncating or removing it; it is lifted during a rotation, so it is no
-  guard against the deploy user's own code.
+  (`chattr +a`) where the server keeps the flag: its filesystem has one,
+  and the server is no container whose root the kernel does not take for
+  one. The flag keeps a mistake (a `> activity.log`, an editor, a cleanup
+  script) from truncating or removing it; it is lifted during a rotation,
+  so it is no guard against the deploy user's own code.
+- devopsy acts on the log as root only where no other user can change
+  its path: every directory above it root's and writable by no one else,
+  none of them a link, the directory root's, and the log a file with no
+  other name. Otherwise `--server-setup` refuses the log and its
+  rotation, saying which part, and changes nothing of them.
+- The log is under `/var/lib`, not `/var/log`: `/var/log`'s owner and
+  mode differ between systems (with rsyslog, Ubuntu makes it the
+  `syslog` group's to write), and only a path no one else can change
+  keeps root's steps on the log.
 - The system's logrotate rotates it, by `/etc/logrotate.d/devopsy`:
   monthly, or at its daily run once it is past `max_size`, each rotated
-  file compressed and kept `max_age` (the deploy user's `activity:`
-  settings, [Release settings](config.md#release-settings)). The rotated
-  files are root's, in `adm`, mode 0640: the deploy user reads them, as a
-  member of `adm`, which `--server-setup` adds it to, and can neither
-  append to nor remove them.
+  file kept `max_age` (the deploy user's `activity:` settings,
+  [Release settings](config.md#release-settings)): `activity.log.1`, then
+  `activity.log.2.gz` and on. That file sets every option that names,
+  places or compresses the rotated files, so the server's
+  `/etc/logrotate.conf` changes none of them. The rotated files are
+  root's, in `adm`, mode 0640: the deploy user reads them, as a member of
+  `adm`, which `--server-setup` adds it to, and can neither append to nor
+  remove them.
 - `adm` reads the system's logs; it gives no write and no sudo.
 - A server without `logrotate` or `chattr` (e2fsprogs) gets the log
   without its rotation, and `--server-setup` refuses the rotation with
@@ -96,7 +109,7 @@ of another version.
   they are installed.
 - A line the log does not take never fails what devopsy does: it is
   counted, and `--server-info` warns with `W0016`
-  ([Codes](codes.md#w0016)) until a line goes through. Before
-  `--server-setup` made the log, nothing is written or counted.
+  ([Codes](codes.md#w0016)) until a line goes through. On a server
+  `--server-setup` never set up, nothing is written or counted.
 - Lines are removed by their age only; devopsy has no command that
   removes or edits them.

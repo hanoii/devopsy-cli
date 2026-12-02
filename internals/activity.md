@@ -1,6 +1,6 @@
 # Activity
 
-The server's activity log, `/var/log/devopsy/activity.log`, and `--activity`. Code: `internal/activity/` (the line, the kinds' registry, `Append`, the reader), `cmd/devopsy/activity.go` (what every line carries, the setup's item, `--server-setup`'s and `--upgrade`'s lines), `cmd/devopsy/activity_view.go` (`--activity`, `--activity-read`), `internal/setup/activity.go` (the item's facts and the rotation's text), `internal/remote/serversetup.go` (`ActivityRootScript`), `internal/remote/session.go` (the op, `by` and `run` through sessions). User docs: `docs/activity.md`, `docs/servers.md`, `docs/config.md`, `docs/codes.md` (`W0016`).
+The server's activity log, `/var/lib/devopsy/activity.log`, and `--activity`. Code: `internal/activity/` (the line, the kinds' registry, `Append`, the reader), `cmd/devopsy/activity.go` (what every line carries, the setup's item, `--server-setup`'s and `--upgrade`'s lines), `cmd/devopsy/activity_view.go` (`--activity`, `--activity-read`), `internal/setup/activity.go` (the item's facts and the rotation's text), `internal/remote/serversetup.go` (`ActivityRootScript`), `internal/remote/session.go` (the op, `by` and `run` through sessions). User docs: `docs/activity.md`, `docs/servers.md`, `docs/config.md`, `docs/codes.md` (`W0016`).
 
 ## Lines
 
@@ -20,21 +20,32 @@ The server's activity log, `/var/log/devopsy/activity.log`, and `--activity`. Co
 
 - Only the server's devopsy writes a line, through `activity.Log.Append`, never a script's `echo`: one writer keeps the format, the caps and the escaping in one place.
 - `Append` opens the file `O_WRONLY|O_APPEND` without `O_CREAT` for each line and writes it in one `write`, then `fsync`: concurrent writers never interleave, and the directory is root's.
+- The writer and the reader open the log with `O_NONBLOCK` and take a regular file only (`openRegular`): a pipe at its path would hold them.
+- The reader keeps a line's first 64 KiB and drops the rest (`readLine`): one line no writer of devopsy's wrote costs only itself.
 - The writer never fails, delays or speaks in what it records: a line not taken adds a byte to `activity-unwritten` beside `server.yaml`, removed by the next line taken, which `--server-info` warns of as `W0016`.
-- With no `/var/log/devopsy/` the writer skips and counts nothing (a server never set up), and the file missing in a directory that is there is tried again for 100 ms (logrotate's rename before its create).
+- A server with no setup record, the one sign of a server `--server-setup` set up, has no log (`activityLog`) and counts nothing; on any other, a line not taken is counted, at once with no directory, else after the file is tried again for 100 ms (logrotate's rename before its create).
 - The log's path is a constant (`activity.Path`), under `remote.HostRootEnv` in a development build only (`deployUserHost`): a release build reads no variable for where it writes.
 - A project user writes nothing (`activityLog`), and its `--activity` is refused, until the door writes and reads for it.
 
 ## The setup's item
 
 - The log is two steps of `--server-setup` and `--upgrade`'s apply, `StepActivity` and `StepRotation`, run after Docker's restart and before the firewall, by a root run of their own (`activityRun`), the only one with `CAP_LINUX_IMMUTABLE`: the flag needs it, and no other run gets it.
-- The directory is root's, in the deploy user's group, 0751; the log the deploy user's, in `adm` (the deploy user's own group where the server has none, said), 0640, append-only where its filesystem keeps the flag: logrotate refuses a directory a non-root user can write.
-- The flag guards against mistakes and tools, never against the deploy user's code (it is off during a rotation); a filesystem that keeps none gets the log without it, said as info, never a refusal.
-- The flag is read with `lsattr` (`appendOnly`), a log of another owner's read as no flag, and set again once its owner is put back.
+- The log is under `/var/lib`, never `/var/log`: `/var/log`'s owner and mode are the system's and differ (rsyslog makes it a group's to write), and devopsy depends on no system default it does not own.
+- The directory is root's, in the deploy user's group, 0751; the log the deploy user's, in `adm` (the deploy user's own group where the server has none, said), 0640, append-only where the server keeps the flag: logrotate refuses a directory a non-root user can write.
+- A path a root step could be led elsewhere through is refused before anything changes (`RefusalActivity`, stopping the log and its rotation): a directory above it others may write or a link (`swappable`), the directory no directory or not root's, the log no regular file or one with other names. The root run judges the same again (`safe_path` and its own tests) and touches nothing when it fails.
+- Only root's directory is taken: another's, the deploy user's included, may hold names its owner put there.
+- The flag guards against mistakes and tools, never against the deploy user's code (it is off during a rotation); a server that keeps none gets the log without it, said as info, never a refusal.
+- Whether the server keeps the flag (`flagKept`) is read with `lsattr` on the log's directory, else the nearest one above it, which the deploy user may read where the log may not be, and only where devopsy's root is the kernel's (`kernelRoot`, its uid map the whole range): a server that is itself a container's sets none. Elsewhere a `chattr +a` refused is a failure, said.
+- The log's own flag is read with `lsattr` (`appendOnly`) only when the log is the deploy user's, and set again once its owner is put back.
 - The deploy user joins `adm` (`usermod -aG`), so it reads the rotated files, which `lastaction` gives to root in `adm`, 0640: the deploy user can neither append to nor remove them.
 - Under a host root (the tests', a development build's), root's uid is the user devopsy runs as (`setupHost.rootUID`, the script's `ruid`): no one else can make an owner there.
 - Without `chattr` or `logrotate` the rotation alone is refused (`RefusalRotation`), its fix the tools topic, the log made all the same, and the two tools are said by that refusal only, never also as tools missing (`serverTool.activity`).
 - The rotation's file is devopsy's text (`setup.LogrotateText`), put by `hostPut` with `logrotate -d` as its check and its temporary file outside `/etc/logrotate.d/`, where logrotate reads any name: `-d` exits 0 on a syntax error, so the text's tests are the guard for its syntax.
+- The text sets every directive that names, places, copies, mails or compresses the rotated files (`nodateext`, `noolddir`, `start 1`, gzip and `.gz`), so the server's `logrotate.conf` changes nothing the reader finds (`path.N`, `path.N.gz`).
+- The text lifts and sets the flag always, each a no-op where the server keeps none: it never follows a read of the flag, which the deploy user may not make.
+- `delaycompress` leaves the newest rotated file plain: a writer that opened the log just before its rename writes into it, never into a file already compressed.
+- `lastaction` gives root only the rotated files that are files, never what a link names.
+- Each failure of the root run is said once, by the run, which exits `remote.RootSaid` (`scriptExit`): no second error for its exit, as for every setup root run.
 - `rotate` counts days as `maxage` does, so `maxage` alone removes and no flood of lines evicts a file younger than `max_age`.
 - The settings are the deploy user's `activity:` (`max_size`, `max_age` rounded up to whole days), never a project's.
 - What the run did is judged again by `rootRunDid`, as every setup root run's is.

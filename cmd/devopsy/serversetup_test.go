@@ -511,7 +511,8 @@ func TestServerSetupApplySaysWhatTheFirstSessionDidNot(t *testing.T) {
 // activity log's (activityFakes).
 // activityFakes are the activity log's tools as the setup's tests run them: the log's
 // append-only flag kept in the host root's append-only file, which chattr +a makes and -a
-// removes and lsattr reads (FAKE_NOFLAG: a filesystem that keeps no such flag), each call to
+// removes and lsattr reads, opening the file as e2fsprogs' does (FAKE_NOFLAG: a filesystem
+// that keeps no such flag), each call to
 // chattr logged in chattr.log; logrotate passes its check, and fails it with FAKE_BAD_ROTATE.
 var activityFakes = map[string]string{
 	"chattr": `#!/bin/sh
@@ -521,6 +522,7 @@ echo "chattr $*" >>"$h/chattr.log"
 case $1 in +a) : >"$h/append-only" ;; -a) rm -f "$h/append-only" ;; esac
 `,
 	"lsattr": `#!/bin/sh
+[ -r "$2" ] || { echo "lsattr: Permission denied While reading flags on $2" >&2; exit 1; }
 [ -z "${FAKE_NOFLAG:-}" ] || { echo "lsattr: Inappropriate ioctl for device While reading flags on $2" >&2; exit 1; }
 if [ -e "$DEVOPSY_INTERNAL_HOST_ROOT/append-only" ]; then echo "-----a---------------- $2"; else echo "---------------------- $2"; fi
 `,
@@ -1563,11 +1565,17 @@ func TestServerSetupNotesTheFloor(t *testing.T) {
 	if out, code := s.run([]string{"FAKE_COMPOSE_VERSION=2.32.4"}, "@devopsy@one:", "--server-setup", "--yes"); code != 1 || floor() != "" || !strings.Contains(out, "compose here is 2.32.4") {
 		t.Errorf("an apply below the floor (%d), noted %q:\n%s", code, floor(), out)
 	}
+	// A release build writes the host's own activity log, never the test's host's, so each
+	// apply's line is lost and counted, which makes the log's step go: the count goes before a
+	// run, the floor alone deciding what it applies.
+	unwritten := filepath.Join(filepath.Dir(s.root), "home", activityUnwritten)
+	os.Remove(unwritten)
 	s.logs()
 	out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes")
 	if _, sessions := s.logs(); code != 0 || floor() != version || !strings.HasSuffix(out, "\ndevopsy: nothing to change: devopsy@one is set up as devopsy wants it\n") || strings.Contains(out, "devopsy: put ") || strings.Count(sessions, "\n") != 2 {
 		t.Errorf("the floor met again, nothing else to change (%d), noted %q:\n%s", code, floor(), out)
 	}
+	os.Remove(unwritten)
 	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes"); code != 0 || !strings.Contains(out, "nothing to change") {
 		t.Errorf("a second run in sync (%d):\n%s", code, out)
 	}
@@ -1737,8 +1745,9 @@ func TestServerSetupAFailedRunIsNoRestartAsked(t *testing.T) {
 			write(t, filepath.Join(host, setup.DaemonFile), string(text), 0o644)
 			broken(t, host)
 			out, code := s.run([]string{remote.RestartWaitEnv + "=1"}, remote.ServerSetupFlag, "apply", "--replace", "default-address-pools="+setup.Digest(part.Want), "--restart")
-			if code != 1 || !strings.Contains(out, "the setup's run as root") {
-				t.Errorf("the run's failure unsaid (%d):\n%s", code, out)
+			// Said once, by the run itself: no second error for its exit.
+			if code != 1 || strings.Count(out, "devopsy: error: ") != 1 {
+				t.Errorf("the run's failure not said once (%d):\n%s", code, out)
 			}
 			if strings.Contains(out, "Docker's restart did not end") || strings.Contains(readString(filepath.Join(host, "systemctl.log")), "restart --no-block") {
 				t.Errorf("a restart never asked was waited for:\n%s", out)
