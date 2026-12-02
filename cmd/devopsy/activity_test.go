@@ -351,6 +351,10 @@ func TestServerSetupRefusesALogPathOthersCanChange(t *testing.T) {
 				fileExists(filepath.Join(host, "append-only")) {
 				t.Errorf("(%d):\n%s", code, out)
 			}
+			// --server-info shows no size of a log it refused.
+			if out, _ := s.run(nil, "@devopsy@one:", "--server-info"); strings.Contains(out, "activity log "+activity.Path+", ") {
+				t.Errorf("a refused log's size:\n%s", out)
+			}
 		})
 	}
 }

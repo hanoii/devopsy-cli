@@ -1639,7 +1639,8 @@ func setupInfoEntries(f setup.Facts, d remote.DockerFacts, ref string) []remote.
 		msg, fixes := daemonWords(f.DaemonError)
 		line(remote.StatusWarning, msg, fixes...)
 	}
-	if a := f.Activity; a != nil && !a.FileMissing {
+	// Its size, of a log there and taken: a refused one (a link, a pipe) has none to show.
+	if a := f.Activity; a != nil && !a.FileMissing && !slices.Contains(f.Refused(), setup.RefusalActivity) {
 		line(remote.StatusInfo, "activity log "+activity.Path+", "+size(a.Size))
 	}
 	sooner := soonerHint(ref)
