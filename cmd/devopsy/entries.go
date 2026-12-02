@@ -27,20 +27,32 @@ const (
 )
 
 // reportArgs reads the arguments of a report flag (--status,
-// --server-info) printing to w: how it prints (--json, --borders or
-// --no-borders, one of them, else as bordersDefault says), and code, the
-// exit code when that is all (its help, a usage error, a config that does
-// not parse), else -1.
-func reportArgs(t *remote.Target, flag string, args []string, w io.Writer) (mode reportMode, code int) {
+// --server-info, --activity) printing to w: how it prints (--json,
+// --borders or --no-borders, one of them, else as bordersDefault says),
+// and code, the exit code when that is all (its help, a usage error, a
+// config that does not parse), else -1. own reads a word of the flag's own
+// and the words after it (nil for none): how many it took, 0 for a word not
+// its own, and an exit code as reportArgs' (-1 to go on).
+func reportArgs(t *remote.Target, flag string, args []string, w io.Writer, own func(word string, rest []string) (int, int)) (mode reportMode, code int) {
 	given := ""
-	for _, a := range args {
-		switch a {
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; a {
 		case "--json", "--borders", "--no-borders":
 			if given != "" && given != a {
 				return textReport, usage(t, cli.UsageError{Flag: flag + " " + given, Word: a})
 			}
 			given = a
 		default:
+			if own != nil {
+				n, code := own(a, args[i+1:])
+				if code >= 0 {
+					return textReport, code
+				}
+				if n > 0 {
+					i += n - 1
+					continue
+				}
+			}
 			return textReport, usage(t, cli.UsageError{Flag: flag, Word: a})
 		}
 	}

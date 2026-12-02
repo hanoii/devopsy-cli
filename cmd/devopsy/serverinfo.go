@@ -360,22 +360,30 @@ func doorFirewall(script string, write bool) ([]string, error) {
 	return wrong, err
 }
 
+// refusedOffLinux refuses flag without a server (reading what, of the server it runs on) off
+// Linux, true when it did: servers are Linux, and elsewhere (the operator's Mac) what it reads
+// is half missing or another machine's (Docker's VM).
+func refusedOffLinux(flag, what string) bool {
+	if runtime.GOOS == "linux" {
+		return false
+	}
+	report.Default().Say(report.ErrorLevel, flag+" without a server reads "+what+", and this is "+runtime.GOOS, nil,
+		report.Fix("name the server before it "+report.Example("@vm1:")))
+	return true
+}
+
 // runServerInfo implements devopsy [@<server>] --server-info [--json |
 // --borders | --no-borders]:
 // the facts the server's devopsy reports, or this machine's without a
 // target, each with what needs attention in it, warned with its fix;
 // serverInfoWarned when anything was.
 func runServerInfo(t *remote.Target, args []string) int {
-	mode, code := reportArgs(t, "--server-info", args, os.Stdout)
+	mode, code := reportArgs(t, "--server-info", args, os.Stdout, nil)
 	if code >= 0 {
 		return code
 	}
 	if t == nil {
-		// Servers are Linux: elsewhere (the operator's Mac) the facts are
-		// half missing or another machine's (Docker's VM).
-		if runtime.GOOS != "linux" {
-			report.Default().Say(report.ErrorLevel, "--server-info without a server reads the Linux server it runs on, and this is "+runtime.GOOS, nil,
-				report.Fix("name the server before it "+report.Example("@vm1:")))
+		if refusedOffLinux("--server-info", "the Linux server it runs on") {
 			return 1
 		}
 		info, err := serverFacts()

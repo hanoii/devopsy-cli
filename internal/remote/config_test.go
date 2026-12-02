@@ -155,8 +155,14 @@ func TestInstancesSetting(t *testing.T) {
 	if tg, err := LoadTarget(dir, "vm1:site1/prod", nil); err != nil || tg.Path != "shop/site1/prod" || tg.ComposeName() != "shop-site1-prod" || len(tg.Levels) != 2 {
 		t.Fatalf("required, given: %+v %v", tg, err)
 	}
-	if tg, err := DescribeTarget(dir, "prod", nil); err != nil || tg.Path != "shop/<instance>/prod" {
+	// Leniently, the instance unknown in its path, which InstanceMissing refuses as the strict
+	// resolution does; a target with its instance passes.
+	tg, err := DescribeTarget(dir, "prod", nil)
+	if err != nil || tg.Path != "shop/<instance>/prod" || InstanceMissing(tg) == nil || !strings.Contains(InstanceMissing(tg).Error(), "shop needs an instance") {
 		t.Fatalf("describe: %+v %v", tg, err)
+	}
+	if tg, err := LoadTarget(dir, "vm1:site1/prod", nil); err != nil || InstanceMissing(tg) != nil {
+		t.Fatalf("an instance given, missing: %v", InstanceMissing(tg))
 	}
 	if tg, err := LoadTarget(dir, "vm1:prod", func(k string) (string, bool) { return "site2", k == "DEVOPSY_INSTANCE" }); err != nil || tg.Instance != "site2" {
 		t.Fatalf("required, from .env: %+v %v", tg, err)

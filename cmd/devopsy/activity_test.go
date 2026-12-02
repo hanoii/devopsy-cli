@@ -226,8 +226,12 @@ func TestActivityReadsTheServersLog(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "(server)") || !strings.Contains(out, "server-setup") || !strings.Contains(out, "the server's setup applied: ") {
 		t.Errorf("(%d):\n%s", code, out)
 	}
-	if out, code := s.run(nil, "@devopsy@one:", "--activity", "--since", "soon"); code != 2 || !strings.Contains(out, "--activity --since takes no soon") {
-		t.Errorf("a wrong age (%d):\n%s", code, out)
+	// Its words: an age it cannot read, an age missing, and --json beside --borders, each a
+	// usage error.
+	for _, args := range [][]string{{"--since", "soon"}, {"--since"}, {"--json", "--borders"}, {"--since", "1d", "--later"}} {
+		if out, code := s.run(nil, append([]string{"@devopsy@one:", "--activity"}, args...)...); code != 2 {
+			t.Errorf("%v (%d):\n%s", args, code, out)
+		}
 	}
 }
 

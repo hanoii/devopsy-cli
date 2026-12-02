@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"runtime"
 	"strings"
 	"time"
 
@@ -17,78 +16,58 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/setup"
+	"golang.org/x/term"
 )
 
 // defaultActivityAge is how far back --activity reads without --since.
 const defaultActivityAge = "1d"
 
-// activityArgs is --activity's arguments: since, the age as typed; json, the lines as they
-// are; borders as given.
-type activityArgs struct {
-	since   string
-	json    bool
-	borders bordersArg
-}
-
-// parseActivityArgs reads --activity's arguments, a usage error's exit when they do not read
-// (-1 else).
-func parseActivityArgs(t *remote.Target, args []string) (activityArgs, int) {
-	a := activityArgs{since: defaultActivityAge}
-	for i := 0; i < len(args); i++ {
-		switch w := args[i]; w {
-		case "--since":
-			if i+1 >= len(args) {
-				return a, usage(t, cli.UsageError{Flag: "--activity --since", Needs: "<age>"})
-			}
-			if _, err := remote.ParseAge(args[i+1]); err != nil {
-				return a, usage(t, cli.UsageError{Flag: "--activity --since", Word: args[i+1], Details: []string{"it takes " + err.Error()}})
-			}
-			a.since = args[i+1]
-			i++
-		case "--json":
-			if a.borders.given != "" {
-				return a, usage(t, cli.UsageError{Flag: "--activity " + a.borders.given, Word: w})
-			}
-			a.json = true
-		case "--borders", "--no-borders":
-			if a.json {
-				return a, usage(t, cli.UsageError{Flag: "--activity --json", Word: w})
-			}
-			if !a.borders.take(w) {
-				return a, usage(t, cli.UsageError{Flag: "--activity " + a.borders.given, Word: w})
-			}
-		default:
-			return a, usage(t, cli.UsageError{Flag: "--activity", Word: w})
+// parseActivityArgs reads --activity's arguments: the age (a day by default) and how it prints
+// (reportArgs), a usage error's exit when they do not read (-1 else).
+func parseActivityArgs(t *remote.Target, args []string) (since string, mode reportMode, code int) {
+	since = defaultActivityAge
+	mode, code = reportArgs(t, "--activity", args, os.Stdout, func(word string, rest []string) (int, int) {
+		if word != "--since" {
+			return 0, -1
 		}
-	}
-	return a, -1
+		if len(rest) == 0 {
+			return 0, usage(t, cli.UsageError{Flag: "--activity --since", Needs: "<age>"})
+		}
+		if _, err := remote.ParseAge(rest[0]); err != nil {
+			return 0, usage(t, cli.UsageError{Flag: "--activity --since", Word: rest[0], Details: []string{"it takes " + err.Error()}})
+		}
+		since = rest[0]
+		return 2, -1
+	})
+	return since, mode, code
 }
 
 // runActivity implements [@<server>|@<target>] --activity [--since <age>] [--json]: the
 // server's activity log since age (a day by default), its rotated files read where age
 // reaches them, by the server's --activity-read. With an environment's address, that
 // environment's lines; with none, the log of the server it runs on. --json prints the lines
-// as they are, on stdout.
+// as they are, on stdout, quoted at a terminal as every line devopsy prints (report.Copyable).
 func runActivity(t *remote.Target, args []string) int {
-	a, code := parseActivityArgs(t, args)
+	since, mode, code := parseActivityArgs(t, args)
 	if code >= 0 {
 		return code
 	}
 	var lines []activity.Entry
 	if t == nil {
-		if runtime.GOOS != "linux" {
-			report.Default().Say(report.ErrorLevel, "--activity without a server reads the log of the Linux server it runs on, and this is "+runtime.GOOS, nil,
-				report.Fix("name the server before it "+report.Example("@vm1:")))
+		if refusedOffLinux("--activity", "the log of the Linux server it runs on") {
 			return 1
 		}
-		r, code := readActivity(a.since)
+		r, code := readActivity(since)
 		if code >= 0 {
 			return code
 		}
 		lines = r
 	} else {
+		if err := remote.InstanceMissing(t); err != nil {
+			return failErr(err)
+		}
 		var out bytes.Buffer
-		code, err := remote.Call{Target: t, Script: remote.ActivityScript(t, a.since), Stdin: bytes.NewReader(nil), Stdout: &out}.Run(context.Background())
+		code, err := remote.Call{Target: t, Script: remote.ActivityScript(t, since), Stdin: bytes.NewReader(nil), Stdout: &out}.Run(context.Background())
 		if err != nil {
 			return failErr(err)
 		}
@@ -97,25 +76,26 @@ func runActivity(t *remote.Target, args []string) int {
 		}
 		lines = activityEntries(out.String())
 		// An environment's address: its lines alone, by its directory's form.
-		if t.Name != "" && !strings.Contains(t.Path, "<") {
+		if t.Name != "" {
 			lines = envLines(lines, t.Path)
 		}
 	}
-	if a.json {
+	if mode == jsonReport {
+		tty := term.IsTerminal(int(os.Stdout.Fd()))
 		for _, e := range lines {
-			fmt.Println(e.Raw)
+			if tty {
+				fmt.Println(report.Copyable(e.Raw))
+			} else {
+				fmt.Println(e.Raw)
+			}
 		}
 		return 0
 	}
 	if len(lines) == 0 {
-		report.Info("no activity in the log since " + a.since + " ago")
+		report.Info("no activity in the log since " + since + " ago")
 		return 0
 	}
-	boxed, err := a.borders.on(os.Stdout)
-	if err != nil {
-		return failErr(err)
-	}
-	g := activityGrid(lines, time.Local, boxed)
+	g := activityGrid(lines, time.Local, mode == boxedReport)
 	g.MaxWidth = terminalWidth(os.Stdout)
 	fmt.Print(g.String())
 	return 0

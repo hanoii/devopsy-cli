@@ -84,6 +84,26 @@ type Project struct {
 	Dir string
 }
 
+// instanceUnknown stands for the instance in the path of a target resolved leniently without
+// the one its project needs (InstanceMissing).
+const instanceUnknown = "<instance>"
+
+// needsInstance is the refusal of env's address in project, which has instances, naming none.
+func needsInstance(project, env string) error {
+	return &report.Failure{Msg: project + " needs an instance", Remedies: []report.Remedy{report.Fix("name it in the address, before the environment and a slash " + report.Example("@eu/"+env)), report.Fix("set " + InstanceVar)}}
+}
+
+// InstanceMissing is the refusal of t, an environment resolved leniently with no instance in
+// a project that needs one (its path holds instanceUnknown), nil for any other: what a flag
+// that takes a server's address too refuses once it acts on an environment's.
+func InstanceMissing(t *Target) error {
+	project, rest, _ := strings.Cut(t.Path, "/")
+	if t.Name == "" || !strings.HasPrefix(rest, instanceUnknown+"/") {
+		return nil
+	}
+	return needsInstance(project, t.Name)
+}
+
 // Target is an environment of a project as configured (environments: in
 // config.yaml), and, once resolved for a command, where it goes: server,
 // instance and paths. For an alias, User is set and Source is the alias's.
@@ -2040,7 +2060,7 @@ func resolveTarget(project *Project, envs map[string]*Target, a address, addr st
 	case instance != "" && !project.Instances:
 		return nil, fmt.Errorf("%s has no instances (instances: true in %s turns them on), but %s names %s", project.Name, ConfigFile, from, instance)
 	case strict && instance == "" && project.Instances:
-		return nil, &report.Failure{Msg: project.Name + " needs an instance", Remedies: []report.Remedy{report.Fix("name it in the address, before the environment and a slash " + report.Example("@eu/"+a.env)), report.Fix("set " + InstanceVar)}}
+		return nil, needsInstance(project.Name, a.env)
 	}
 	t.Instance = instance
 	if instance != "" {
@@ -2093,7 +2113,7 @@ func resolveTarget(project *Project, envs map[string]*Target, a address, addr st
 		dir += "/" + instance
 		t.Levels = append(t.Levels, Level{Name: "instance", Dir: dir, Link: "instance.env"})
 	} else if !strict && project.Instances {
-		dir += "/<instance>"
+		dir += "/" + instanceUnknown
 	}
 	t.Path = dir + "/" + a.env
 	t.From["path"] = "<project>[/<instance>]/<environment>, under the server's release root"

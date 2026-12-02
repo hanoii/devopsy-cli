@@ -21,7 +21,10 @@ devopsy @vm1: --activity --json        # the lines as the log holds them
 a day. The view lists a line a row, the oldest first: its time in the
 operator's zone, the environment (`(server)` for the server's own), the
 kind, its result, who ran it and what it did. `--json` prints the lines
-as they are, one JSON object a line, for agents and log shippers.
+as they are, one JSON object a line, for agents and log shippers; at a
+terminal, a control character in them shows escaped, as in everything
+devopsy prints. An environment of a project with instances needs its
+instance in the address.
 
 Without a server, `--activity` reads the log of the Linux server it runs
 on (in `--shell-host`). The log is the deploy user's to read; a project

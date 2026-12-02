@@ -38,7 +38,7 @@ const statusShowFormat = `<level>\t<key>\t<value>[\t<fix>]`
 // none), then the project's own entries (capabilities/status/show). In a
 // release on a server, its images and the server's disks too.
 func runStatus(cwd string, args []string) int {
-	mode, code := reportArgs(nil, "--status", args, os.Stdout)
+	mode, code := reportArgs(nil, "--status", args, os.Stdout, nil)
 	if code >= 0 {
 		return code
 	}
@@ -92,7 +92,7 @@ func runStatusFacts(cwd string, args []string) int {
 // or running), then the facts of its current release there, formatted
 // here.
 func runRemoteStatus(t *remote.Target, args []string) int {
-	mode, code := reportArgs(t, "--status", args, os.Stdout)
+	mode, code := reportArgs(t, "--status", args, os.Stdout, nil)
 	if code >= 0 {
 		return code
 	}
