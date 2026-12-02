@@ -23,9 +23,13 @@ import (
 // activityLog is the server's activity log as this devopsy writes it: the host's (activity.Path)
 // in a release build, under remote.HostRootEnv in a development one only (deployUserHost), the
 // lines it did not take counted beside the deploy user's server.yaml. None for a project user,
-// whose lines the door writes.
+// whose lines the door writes, and none on a server --server-setup never set up (no record,
+// the one sign of one), which has no log to miss.
 func activityLog() activity.Log {
 	if asProjectUser() {
+		return activity.Log{}
+	}
+	if _, err := os.Stat(setup.RecordPath(remote.UserConfigFile())); err != nil {
 		return activity.Log{}
 	}
 	return activity.Log{Path: deployUserHost().path(activity.Path), Unwritten: activityUnwrittenFile()}

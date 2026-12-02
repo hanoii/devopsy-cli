@@ -4,12 +4,14 @@ import (
 	"bufio"
 	"compress/gzip"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -28,7 +30,8 @@ type Read struct {
 	Unread  []string
 }
 
-// maxRead caps a line as read: longer is no line of devopsy's, kept to its first bytes.
+// maxRead caps a line as read: longer is no line of devopsy's, kept to its first bytes, the
+// rest dropped.
 const maxRead = 64 << 10
 
 // ReadSince reads the log at path and its rotated files (path.N, path.N.gz, the highest
@@ -82,9 +85,10 @@ func rotatedFiles(path string) ([]string, error) {
 	return out, nil
 }
 
-// readFile adds the lines of file since since, a .gz one decompressed.
+// readFile adds the lines of file since since, a .gz one decompressed. Only a regular file is
+// read, opened without waiting: a pipe at its path would hold the reader.
 func (r *Read) readFile(file string, since time.Time) error {
-	f, err := os.Open(file)
+	f, err := openRegular(file, os.O_RDONLY)
 	if err != nil {
 		return err
 	}
@@ -98,11 +102,16 @@ func (r *Read) readFile(file string, since time.Time) error {
 		defer z.Close()
 		in = z
 	}
-	sc := bufio.NewScanner(in)
-	sc.Buffer(make([]byte, 0, 64<<10), maxRead)
+	br := bufio.NewReader(in)
 	var entries []Entry
-	for sc.Scan() {
-		raw := sc.Text()
+	for {
+		raw, err := readLine(br)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
 		if strings.TrimSpace(raw) == "" {
 			continue
 		}
@@ -112,11 +121,40 @@ func (r *Read) readFile(file string, since time.Time) error {
 		}
 		entries = append(entries, e)
 	}
-	if err := sc.Err(); err != nil {
-		return err
-	}
 	r.Entries = append(r.Entries, entries...)
 	return nil
+}
+
+// readLine reads br's next line, its first maxRead bytes kept: io.EOF once there is none.
+func readLine(br *bufio.Reader) (string, error) {
+	var b []byte
+	for {
+		chunk, more, err := br.ReadLine()
+		if err != nil {
+			return "", err
+		}
+		b = append(b, chunk[:min(len(chunk), maxRead-len(b))]...)
+		if !more {
+			return string(b), nil
+		}
+	}
+}
+
+// errNotRegular is openRegular's for what is no regular file.
+var errNotRegular = errors.New("not a regular file")
+
+// openRegular opens path with flag, never waiting on what is at it (O_NONBLOCK: a pipe nobody
+// reads or writes), and only if it is a regular file.
+func openRegular(path string, flag int) (*os.File, error) {
+	f, err := os.OpenFile(path, flag|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		f.Close()
+		return nil, &os.PathError{Op: "open", Path: path, Err: errNotRegular}
+	}
+	return f, nil
 }
 
 // Parse is raw, one line of the log, as read.

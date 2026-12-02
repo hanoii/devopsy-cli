@@ -112,20 +112,24 @@ func TestAppendAtOnce(t *testing.T) {
 	}
 }
 
-// TestAppendUnwritten keeps the writer's two silences apart: no directory (a server never set
-// up) counts nothing; a log missing in its directory is counted, and the count goes once a
-// line goes through.
+// TestAppendUnwritten keeps what the writer counts: a log whose directory is gone, at once,
+// with no wait for logrotate's create; a log missing in its directory, after that wait; and
+// the count goes once a line goes through.
 func TestAppendUnwritten(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	line := Line{Kind: KindServerSetup, Phase: PhaseEnd, Result: ResultOK}
 	none := Log{Path: filepath.Join(dir, "none", "activity.log"), Unwritten: filepath.Join(dir, "unwritten")}
+	start := time.Now()
 	none.Append(line)
-	if UnwrittenCount(none.Unwritten) != 0 {
-		t.Error("a line with no log's directory was counted")
+	if UnwrittenCount(none.Unwritten) != 1 || time.Since(start) >= reopenWait {
+		t.Errorf("a line with no log's directory: %d counted in %v", UnwrittenCount(none.Unwritten), time.Since(start))
+	}
+	if err := os.Remove(none.Unwritten); err != nil {
+		t.Fatal(err)
 	}
 	g := Log{Path: filepath.Join(dir, "activity.log"), Unwritten: none.Unwritten}
-	start := time.Now()
+	start = time.Now()
 	g.Append(line)
 	g.Append(line)
 	if took := time.Since(start); took > 2*time.Second {

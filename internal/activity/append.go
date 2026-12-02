@@ -20,11 +20,11 @@ type Log struct {
 const reopenWait = 100 * time.Millisecond
 
 // Append writes l as one line (Encode) to the log, and never fails, delays nor speaks in what
-// it records: with no directory (a server never set up) it skips, counting nothing; a line
-// the log does not take adds a byte to the Unwritten file, and a line it takes removes it, so
-// the file means the log takes no lines now. Each line is one write of a file opened to append
-// and never made (the directory is root's), synced: lines of writers at once never interleave,
-// and the last ones before a crash are kept.
+// it records: a line the log does not take adds a byte to the Unwritten file, and a line it
+// takes removes it, so the file means the log takes no lines now. Each line is one write of a
+// regular file opened to append without waiting (openRegular) and never made (the directory
+// is root's), synced: lines of writers at once never interleave, and the last ones before a
+// crash are kept. A server never set up has no Log (Path "").
 func (g Log) Append(l Line) {
 	if g.Path == "" {
 		return
@@ -34,13 +34,11 @@ func (g Log) Append(l Line) {
 		g.unwritten()
 		return
 	}
-	if _, err := os.Stat(filepath.Dir(g.Path)); errors.Is(err, fs.ErrNotExist) {
-		return
-	}
-	f, err := os.OpenFile(g.Path, os.O_WRONLY|os.O_APPEND, 0)
-	for deadline := time.Now().Add(reopenWait); errors.Is(err, fs.ErrNotExist) && time.Now().Before(deadline); {
+	// The log gone from a directory that is: logrotate's rename before its create, waited for.
+	f, err := openRegular(g.Path, os.O_WRONLY|os.O_APPEND)
+	for deadline := time.Now().Add(reopenWait); errors.Is(err, fs.ErrNotExist) && exists(filepath.Dir(g.Path)) && time.Now().Before(deadline); {
 		time.Sleep(10 * time.Millisecond)
-		f, err = os.OpenFile(g.Path, os.O_WRONLY|os.O_APPEND, 0)
+		f, err = openRegular(g.Path, os.O_WRONLY|os.O_APPEND)
 	}
 	if err != nil {
 		g.unwritten()
@@ -60,6 +58,12 @@ func (g Log) Append(l Line) {
 	if g.Unwritten != "" {
 		_ = os.Remove(g.Unwritten)
 	}
+}
+
+// exists says whether something is at path.
+func exists(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
 }
 
 // unwritten counts a line the log did not take.
