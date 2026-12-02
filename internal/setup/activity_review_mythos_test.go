@@ -53,7 +53,8 @@ func TestRotationGivesNoLinkedFileAway(t *testing.T) {
 	if err := testfile.Write(filepath.Join(bin, "chown"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	c := exec.Command("sh", "-c", strings.ReplaceAll(script, activity.Path, log))
+	// The log's directory in the script, however it names the rotated files in it.
+	c := exec.Command("sh", "-c", strings.ReplaceAll(script, activity.Dir, filepath.Dir(log)))
 	c.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
 	if out, err := c.CombinedOutput(); err != nil {
 		t.Fatalf("the script: %v\n%s", err, out)

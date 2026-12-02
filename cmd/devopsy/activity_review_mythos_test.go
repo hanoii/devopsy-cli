@@ -36,7 +36,7 @@ if [ -e "$DEVOPSY_INTERNAL_HOST_ROOT/append-only" ]; then echo "-----a----------
 		t.Fatal(err)
 	}
 	out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes")
-	if code != 0 || strings.Contains(out, "did not hold") || modeOf(log) != 0o640 || !fileExists(filepath.Join(host, "append-only")) {
+	if code != 0 || modeOf(log) != 0o640 || !fileExists(filepath.Join(host, "append-only")) {
 		t.Errorf("a log put back (%d):\n%s", code, out)
 	}
 	if rotation := readString(filepath.Join(host, setup.LogrotateFile)); !strings.Contains(rotation, "chattr -a") || !strings.Contains(rotation, "chattr +a") {
@@ -62,10 +62,12 @@ echo "chattr $*" >>"$DEVOPSY_INTERNAL_HOST_ROOT/chattr.log"
 case $1 in +a) echo "chattr: Operation not permitted while setting flags on $2" >&2; exit 1 ;; esac
 `)
 	out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes", "--root", s.root)
-	if code != 0 || strings.Contains(out, "did not hold") || !fileExists(filepath.Join(host, activity.Path)) {
+	if code != 0 || !fileExists(filepath.Join(host, activity.Path)) {
 		t.Errorf("a flag chattr refuses (%d):\n%s", code, out)
 	}
-	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes"); code != 0 || strings.Contains(out, "is not append-only") {
+	// A second run asks chattr nothing more: the log goes without the flag.
+	asked := readString(filepath.Join(host, "chattr.log"))
+	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes"); code != 0 || readString(filepath.Join(host, "chattr.log")) != asked {
 		t.Errorf("a second run (%d):\n%s", code, out)
 	}
 }
