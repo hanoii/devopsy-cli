@@ -1,8 +1,11 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -474,5 +477,99 @@ func TestServerSetupJudgesTheLogBesideARotationRefused(t *testing.T) {
 	out, code := s.run([]string{"FAKE_BAD_ROTATE=1"}, "@devopsy@one:", "--server-setup", "--yes", "--root", s.root)
 	if code != 1 || fileExists(filepath.Join(host, "append-only")) || !strings.Contains(out, "did not hold") {
 		t.Errorf("(%d):\n%s", code, out)
+	}
+}
+
+// The setup's facts open nothing at the log's directory's path that is no directory: a pipe
+// there would hold them, so it is said as the path's refusal at once.
+func TestServerSetupFactsNeverWaitOnAPipeAtTheLogsDirectory(t *testing.T) {
+	t.Parallel()
+	s, host := setupServer(t)
+	dir := filepath.Join(host, activity.Dir)
+	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(dir, 0o644); err != nil {
+		t.Skipf("no pipe here: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c := exec.CommandContext(ctx, binary, remote.ServerSetupFlag, "facts")
+	c.Dir, c.Env, c.Stdin = s.project, s.env, strings.NewReader("")
+	out, err := c.CombinedOutput()
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		t.Fatalf("the setup's facts still wait after 5s on a pipe at %s:\n%s", activity.Dir, out)
+	}
+	if err != nil || !strings.Contains(string(out), activity.Dir+" is no directory") {
+		t.Errorf("(%v):\n%s", err, out)
+	}
+}
+
+// Under --upgrade, whose failures are warnings and whose exit is 0, the log's root run says its
+// own failures as warnings too (here chattr +a refused where the server keeps the flag).
+func TestUpgradeSaysTheLogsFailureAsAWarning(t *testing.T) {
+	t.Parallel()
+	s, _ := setupServer(t)
+	write(t, filepath.Join(filepath.Dir(s.root), "home", "server.yaml"), "devopsy: 0.1.0\n", 0o600)
+	replaceFake(t, filepath.Join(filepath.Dir(s.root), "bin", "chattr"), `#!/bin/sh
+case $1 in +a) echo "chattr: Operation not permitted while setting flags on $2" >&2; exit 1 ;; esac
+`)
+	out, code := s.run(nil, remote.ServerSetupFlag, "apply", "--upgrade")
+	if code != 0 || !strings.Contains(out, "append-only") {
+		t.Fatalf("the flag's failure not said (%d):\n%s", code, out)
+	}
+	if strings.Contains(out, "devopsy: error: ") {
+		t.Errorf("an error said by an --upgrade that exits %d:\n%s", code, out)
+	}
+}
+
+// The log's root run's changes are said as it prints them, in order with its failures: the log
+// made, then the flag it could not set.
+func TestServerSetupSaysTheLogsLinesInTheRunsOrder(t *testing.T) {
+	t.Parallel()
+	s, _ := setupServer(t)
+	replaceFake(t, filepath.Join(filepath.Dir(s.root), "bin", "chattr"), `#!/bin/sh
+case $1 in +a) exit 1 ;; esac
+`)
+	out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes", "--root", s.root)
+	made, failed := strings.Index(out, "made the activity log "+activity.Path), strings.Index(out, "error: devopsy could not make ")
+	if code != 1 || made < 0 || failed < 0 {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	if failed < made {
+		t.Errorf("the flag's failure said before the log it failed on was said made:\n%s", out)
+	}
+}
+
+// W0016 names the count beside the server's config, where it is, never a path of the
+// operator's: here the operator has a DEVOPSY_HOME of its own, as on any pair of machines.
+func TestW0016NamesTheServersCountFile(t *testing.T) {
+	t.Parallel()
+	s, _ := setupServer(t)
+	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes", "--root", s.root); code != 0 {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	tmp := filepath.Dir(s.root)
+	served, operator := filepath.Join(tmp, "home"), filepath.Join(tmp, "operator")
+	write(t, filepath.Join(served, activityUnwritten), "xxx", 0o600)
+	// The real fake under another name, and in front of it one that gives every session the
+	// server's config directory, as a login there has its own: the operator's is another.
+	bin := filepath.Join(tmp, "bin")
+	replaceFake(t, filepath.Join(bin, "fakessh.real"), syncFakeSSH)
+	s.fake("fakessh", "#!/bin/sh\n[ \"$1\" = -G ] || export DEVOPSY_HOME="+remote.Quote(served)+"\nexec \"$(dirname \"$0\")/fakessh.real\" \"$@\"\n")
+	env := []string{"DEVOPSY_HOME=" + operator}
+	// --server-setup with no --yes and no terminal shows the server's state, then fails to ask.
+	for _, args := range [][]string{{"--server-info"}, {"--server-setup"}} {
+		out, _ := s.run(env, append([]string{"@devopsy@one:"}, args...)...)
+		if !strings.Contains(out, "W0016") || !strings.Contains(out, "3 of devopsy's lines were not taken") {
+			t.Fatalf("%s: no W0016 of the server's count:\n%s", args[0], out)
+		}
+		// The path alone: --server-info's layout may put it on a row of its own.
+		if !strings.Contains(out, filepath.Join(served, activityUnwritten)) {
+			t.Errorf("%s: W0016 does not name the server's count, %s:\n%s", args[0], filepath.Join(served, activityUnwritten), out)
+		}
+		if strings.Contains(out, filepath.Join(operator, activityUnwritten)) {
+			t.Errorf("%s: W0016 names a file on the operator, %s, which holds no count:\n%s", args[0], filepath.Join(operator, activityUnwritten), out)
+		}
 	}
 }
