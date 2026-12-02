@@ -19,8 +19,9 @@ import (
 // devopsy through a pipe that a goroutine reads (lineWriter) while the failures go straight
 // to devopsy's stderr, the run's own: a failure said after a change shows before it whenever
 // that goroutine is not scheduled between the two writes.
-// TestServerSetupSaysTheLogsLinesInTheRunsOrder fails so on Linux under load (5 of 480 runs,
-// 24 at once, as the runner's user). Here the reader is held over that moment, which no
+// TestServerSetupSaysTheLogsLinesInTheRunsOrder fails so on Linux under load (as the runner's
+// user on 10 cores: 18 of 480 runs with 24 at once, 1 of 160 with 8 at once, none of 20
+// alone). Here the reader is held over that moment, which no
 // scheduler promises it is not: on a log to give back, chattr -a stops the devopsy that reads
 // the run, the run prints the log given back and says chattr +a's failure, and the rotation's
 // check lets the reader go. The log is said given back before the flag's failure only when
