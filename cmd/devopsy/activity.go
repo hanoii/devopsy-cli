@@ -182,7 +182,8 @@ func flagKept(h setupHost, dir string) bool {
 	var dev uint64
 	known := false
 	for {
-		if fi, err := os.Stat(dir); err == nil {
+		// Only a directory is opened: a pipe there would hold the open.
+		if fi, err := os.Stat(dir); err == nil && fi.IsDir() {
 			d := deviceOf(fi)
 			if known && d != dev {
 				return true
