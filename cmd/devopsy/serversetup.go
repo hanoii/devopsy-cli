@@ -417,7 +417,7 @@ func setupItems(f setup.Facts, show func(setup.State) setup.Show, fix, sooner *r
 		// The lines it did not take, whatever else it lacks: the code first, as it is.
 		if a.Unwritten > 0 {
 			e := remote.StatusEntry{Level: remote.StatusWarning, Key: cmp.Or(key, setup.ItemActivity), Lines: []string{report.ActivityUnwritten.Msg(),
-				fmt.Sprintf("%d of devopsy's lines were not taken since the last one it took, counted in %s", a.Unwritten, filepath.Join(filepath.Dir(f.ConfigFile), activityUnwritten))}}
+				fmt.Sprintf("lines of devopsy's not taken since the last one it took: %d, counted in %s", a.Unwritten, filepath.Join(filepath.Dir(f.ConfigFile), activityUnwritten))}}
 			if fix != nil {
 				e.Remedies = []report.Remedy{*fix}
 			}

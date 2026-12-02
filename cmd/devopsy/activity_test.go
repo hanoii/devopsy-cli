@@ -193,10 +193,10 @@ func TestServerInfoSaysTheActivityLog(t *testing.T) {
 	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes", "--root", s.root); code != 0 {
 		t.Fatalf("(%d):\n%s", code, out)
 	}
-	write(t, filepath.Join(filepath.Dir(s.root), "home", activityUnwritten), "xxx", 0o600)
+	write(t, filepath.Join(filepath.Dir(s.root), "home", activityUnwritten), "x", 0o600)
 	out, _ := s.run(nil, "@devopsy@one:", "--server-info")
 	if !strings.Contains(out, "activity log /var/lib/devopsy/activity.log, ") || !strings.Contains(out, "W0016: the server's activity log does not take devopsy's lines") ||
-		!strings.Contains(out, "3 of devopsy's lines were not taken") {
+		!strings.Contains(out, "lines of devopsy's not taken since the last one it took: 1,") {
 		t.Errorf("%s", out)
 	}
 	if err := os.Remove(filepath.Join(host, activity.Path)); err != nil {
@@ -600,7 +600,7 @@ func TestW0016NamesTheServersCountFile(t *testing.T) {
 	// --server-setup with no --yes and no terminal shows the server's state, then fails to ask.
 	for _, args := range [][]string{{"--server-info"}, {"--server-setup"}} {
 		out, _ := s.run(env, append([]string{"@devopsy@one:"}, args...)...)
-		if !strings.Contains(out, "W0016") || !strings.Contains(out, "3 of devopsy's lines were not taken") {
+		if !strings.Contains(out, "W0016") || !strings.Contains(out, "lines of devopsy's not taken since the last one it took: 3,") {
 			t.Fatalf("%s: no W0016 of the server's count:\n%s", args[0], out)
 		}
 		// The path alone: --server-info's layout may put it on a row of its own.
