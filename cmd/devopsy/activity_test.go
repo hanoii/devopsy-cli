@@ -523,21 +523,60 @@ case $1 in +a) echo "chattr: Operation not permitted while setting flags on $2" 
 	}
 }
 
-// The log's root run's changes are said as it prints them, in order with its failures: the log
-// made, then the flag it could not set.
+// The log's root run's changes are said as it prints them, in order with its failures, whatever
+// the scheduler does: here the devopsy that reads the run is stopped between the log given
+// back and the flag's failure (at chattr -a, let go at the rotation's check), and the log is
+// said given back first only because both travel one pipe (runLines).
 func TestServerSetupSaysTheLogsLinesInTheRunsOrder(t *testing.T) {
 	t.Parallel()
-	s, _ := setupServer(t)
-	replaceFake(t, filepath.Join(filepath.Dir(s.root), "bin", "chattr"), `#!/bin/sh
-case $1 in +a) exit 1 ;; esac
-`)
-	out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes", "--root", s.root)
-	made, failed := strings.Index(out, "made the activity log "+activity.Path), strings.Index(out, "error: devopsy could not make ")
-	if code != 1 || made < 0 || failed < 0 {
+	s, host := setupServer(t)
+	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes", "--root", s.root); code != 0 {
 		t.Fatalf("(%d):\n%s", code, out)
 	}
-	if failed < made {
-		t.Errorf("the flag's failure said before the log it failed on was said made:\n%s", out)
+	// A log to give back (its mode lost) and a rotation to write, whose check runs last.
+	if err := os.Chmod(filepath.Join(host, activity.Path), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(host, setup.LogrotateFile)); err != nil {
+		t.Fatal(err)
+	}
+	held := filepath.Join(host, "held")
+	// The run's shell is the fake docker's own process, its parent the devopsy that reads it.
+	s.fake("chattr", `#!/bin/sh
+h=$DEVOPSY_INTERNAL_HOST_ROOT
+case $1 in
+  -a) rm -f "$h/append-only"
+    p=$(ps -o ppid= -p "$PPID" | tr -d ' ')
+    echo "$p" >"$h/held"
+    kill -STOP "$p" ;;
+  +a) exit 1 ;;
+esac
+`)
+	s.fake("logrotate", `#!/bin/sh
+p=$(cat "$DEVOPSY_INTERNAL_HOST_ROOT/held" 2>/dev/null) && kill -CONT "$p"
+exit 0
+`)
+	// Whatever the run does, the reader goes on: no test waits on a stopped process.
+	let := func() {
+		if b, err := os.ReadFile(held); err == nil {
+			if pid, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil && pid > 1 {
+				_ = syscall.Kill(pid, syscall.SIGCONT)
+			}
+		}
+	}
+	guard := time.AfterFunc(startWait, let)
+	defer guard.Stop()
+	defer let()
+	out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes")
+	if !fileExists(held) {
+		t.Fatalf("chattr -a never ran, so nothing held the run's reader (%d):\n%s", code, out)
+	}
+	given, failed := strings.Index(out, "gave "+activity.Path+" back to the deploy user"), strings.Index(out, "error: devopsy could not make ")
+	if code != 1 || given < 0 || failed < 0 {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	if failed < given {
+		t.Errorf("the flag's failure said before the log it failed on was said given back, the run's reader held between the two:\n%s", out)
 	}
 }
 
@@ -571,5 +610,57 @@ func TestW0016NamesTheServersCountFile(t *testing.T) {
 		if strings.Contains(out, filepath.Join(operator, activityUnwritten)) {
 			t.Errorf("%s: W0016 names a file on the operator, %s, which holds no count:\n%s", args[0], filepath.Join(operator, activityUnwritten), out)
 		}
+	}
+}
+
+// Under --upgrade, a root run's own failure (here chattr +a refused) leaves the apply's end to
+// name --server-setup, the fix every other failure of an --upgrade names.
+func TestUpgradeNamesServerSetupAfterARootRunsOwnFailure(t *testing.T) {
+	t.Parallel()
+	s, host := setupServer(t)
+	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes", "--root", s.root); code != 0 {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	// The log's flag lost, the one thing this --upgrade has to put back, and chattr refusing it.
+	if err := os.Remove(filepath.Join(host, "append-only")); err != nil {
+		t.Fatal(err)
+	}
+	s.fake("chattr", `#!/bin/sh
+case $1 in +a) echo "chattr: Operation not permitted while setting flags on $2" >&2; exit 1 ;; esac
+`)
+	out, code := s.run(nil, remote.ServerSetupFlag, "apply", "--upgrade")
+	if code != 0 || !strings.Contains(out, "devopsy: warning: devopsy could not make ") || !strings.Contains(out, "append-only") {
+		t.Fatalf("the flag's failure not said as a warning (%d):\n%s", code, out)
+	}
+	if !strings.Contains(out, "--server-setup") {
+		t.Errorf("a root run's own failure under --upgrade names no way out, where every failure its apply words itself says to run --server-setup:\n%s", out)
+	}
+}
+
+// An apply whose own line the log does not take either says W0016 again, with the disk as its
+// fix only where the log's step went: here the log's path refused (a pipe at it), said above
+// with its own fix, so W0016 points back at it.
+func TestServerSetupW0016FixFollowsWhatKeptTheLineOut(t *testing.T) {
+	t.Parallel()
+	s, host := setupServer(t)
+	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes", "--root", s.root); code != 0 {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	write(t, filepath.Join(filepath.Dir(s.root), "home", activityUnwritten), "xx", 0o600)
+	if err := os.Remove(filepath.Join(host, setup.SysctlFile)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(host, activity.Path)); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(host, activity.Path), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	out, _ := s.run(nil, "@devopsy@one:", "--server-setup", "--yes")
+	if !strings.Contains(out, "is no file of its own") || !strings.Contains(out, "this apply's line was not taken either") {
+		t.Fatalf("the control: the log's path refused, W0016 said again:\n%s", out)
+	}
+	if strings.Contains(out, "free the disk") {
+		t.Errorf("W0016's fix sends to the disk while the log's path was refused:\n%s", out)
 	}
 }

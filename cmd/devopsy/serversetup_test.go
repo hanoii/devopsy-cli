@@ -1761,8 +1761,9 @@ func TestServerSetupAFailedRunIsNoRestartAsked(t *testing.T) {
 }
 
 // A restart not confirmed with Docker still answering raises the reboot flag by a root run;
-// that run failing is said as it is, never as a Docker that does not answer, and the
-// firewall's step still goes.
+// that run failing is said as it is, after the failure it follows from (its lines held, its
+// shell's words too), never as a Docker that does not answer, and the firewall's step still
+// goes.
 func TestServerSetupRestartNotConfirmedMarkFails(t *testing.T) {
 	t.Parallel()
 	s, host := setupServer(t)
@@ -1775,6 +1776,9 @@ func TestServerSetupRestartNotConfirmedMarkFails(t *testing.T) {
 	}
 	if strings.Contains(out, "Docker does not answer") || !fileExists(filepath.Join(host, remote.FirewallScript)) {
 		t.Errorf("a failed mark said as Docker down, or the firewall stopped by it:\n%s", out)
+	}
+	if mark := strings.Index(out, remote.RebootRequired+".pkgs"); mark < strings.Index(out, "Docker's restart did not end in a second") {
+		t.Errorf("the mark's run said before the failure it follows from:\n%s", out)
 	}
 }
 
@@ -2223,6 +2227,26 @@ exec "$(dirname "$0")/orig/$(basename "$0")" "$@"
 	}
 	if o := readString(filepath.Join(host, "overlap")); o != "" {
 		t.Errorf("the install loaded the firewall outside its unit:\n%s", o)
+	}
+}
+
+// Under --upgrade, which loads again the kind of firewall loaded, the firewall's run says its
+// failed load as a warning, at the apply's level, and once: never its exit after its words.
+func TestUpgradeSaysTheFirewallsFailureAsAWarning(t *testing.T) {
+	t.Parallel()
+	s, host := setupServer(t)
+	write(t, filepath.Join(filepath.Dir(s.root), "home", "server.yaml"), "devopsy: 0.1.0\n", 0o600)
+	firewallLoaded(t, host, false)
+	if err := os.Chmod(filepath.Join(host, remote.FirewallScript), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	replaceFake(t, filepath.Join(filepath.Dir(s.root), "bin", "iptables-restore"), "#!/bin/sh\nexit 1\n")
+	out, code := s.run(nil, remote.ServerSetupFlag, "apply", "--upgrade")
+	if code != 0 || !strings.Contains(out, "did not load devopsy's firewall") {
+		t.Fatalf("the firewall's failed load not said (%d):\n%s", code, out)
+	}
+	if strings.Contains(out, "devopsy: error: ") || strings.Contains(out, "exit status") {
+		t.Errorf("an error said by an --upgrade that exits %d, or the run's exit said after its own words:\n%s", code, out)
 	}
 }
 

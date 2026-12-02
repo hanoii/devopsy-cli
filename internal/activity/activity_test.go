@@ -344,3 +344,40 @@ func TestAppendWaitsForALogNotYetTheWriters(t *testing.T) {
 		t.Errorf("a line written while the new log was not yet the writer's: %d in the log, %d counted as not taken", len(r.Entries), n)
 	}
 }
+
+// The writer and the reader take no link at the log's path, which the setup refuses: a line
+// written through it would land in whatever file it names (here the deploy user's config),
+// counted as taken, and the reader would print that file as the log. The line is counted as not
+// taken, and the read fails.
+func TestAppendAndReadNeverFollowALink(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	victim := filepath.Join(dir, "config.yaml")
+	const before = "releases:\n  keep: 5\n"
+	if err := os.WriteFile(victim, []byte(before), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	logs := filepath.Join(dir, "devopsy")
+	if err := os.Mkdir(logs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	g := Log{Path: filepath.Join(logs, "activity.log"), Unwritten: filepath.Join(dir, "unwritten")}
+	if err := os.Symlink(victim, g.Path); err != nil {
+		t.Fatal(err)
+	}
+	g.Append(Line{Kind: KindServerSetup, Phase: PhaseEnd, Result: ResultOK})
+	got, err := os.ReadFile(victim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != before {
+		t.Errorf("a line was written through a link at the log's path, into the file it names:\n%s", got)
+	}
+	if n := UnwrittenCount(g.Unwritten); n != 1 {
+		t.Errorf("%d lines counted as not taken by a log that is a link, want 1", n)
+	}
+	// The reader takes no link either: no log of its own, an error.
+	if r, err := ReadSince(g.Path, time.Time{}); err == nil {
+		t.Errorf("a link at the log's path read as the log, %d lines of the file it names", len(r.Entries))
+	}
+}
