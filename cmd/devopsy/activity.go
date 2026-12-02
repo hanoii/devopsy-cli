@@ -152,8 +152,7 @@ func activityRead(h setupHost, me login, r remote.Releases) (*setup.ActivityFact
 	a.Unwritten = activity.UnwrittenCount(activityUnwrittenFile())
 	user := cmp.Or(me.name, strconv.Itoa(me.uid))
 	text := setup.LogrotateText(user, a.Group, r.Activity.MaxSize, r.Activity.MaxDays)
-	have, err := os.ReadFile(h.path(setup.LogrotateFile))
-	rotation := rotationRead{setup.FileFact{Item: setup.ItemRotation, Path: setup.LogrotateFile, InSync: string(have) == text, Missing: err != nil}, text}
+	rotation := rotationRead{fileFact(h, setup.ItemRotation, setup.LogrotateFile, text), text}
 	if missing := missingTools(activityTool); len(missing) > 0 {
 		verb := "rotates"
 		if len(missing) > 1 {
@@ -290,7 +289,7 @@ func activityPlan(f setup.Facts, rd setupRead) (actions []string, rotate string)
 	if f.Activity != nil && f.Goes(setup.StepActivity) {
 		actions = activityActions(f.Activity)
 	}
-	if i := slices.IndexFunc(f.Files, func(x setup.FileFact) bool { return x.Item == setup.ItemRotation }); i >= 0 && !f.Files[i].InSync && f.Goes(setup.StepRotation) {
+	if changes, _ := f.FileChanges(setup.ItemRotation); changes && f.Goes(setup.StepRotation) {
 		rotate = rd.rotation
 	}
 	return actions, rotate

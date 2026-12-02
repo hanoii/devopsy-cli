@@ -113,8 +113,14 @@ func mountsDropInWant(h setupHost, root, space string, mounting bool) (string, *
 
 // mountsDropInFact is the mounts drop-in against text, devopsy's want.
 func mountsDropInFact(h setupHost, text string) setup.FileFact {
-	have, err := os.ReadFile(h.path(setup.MountsDropIn))
-	return setup.FileFact{Item: setup.ItemMounts, Path: setup.MountsDropIn, InSync: string(have) == text, Missing: err != nil}
+	return fileFact(h, setup.ItemMounts, setup.MountsDropIn, text)
+}
+
+// fileFact is the file at path on h, of item, against text, devopsy's want for it: in sync
+// when it reads the same, missing when it does not read.
+func fileFact(h setupHost, item, path, text string) setup.FileFact {
+	have, err := os.ReadFile(h.path(path))
+	return setup.FileFact{Item: item, Path: path, InSync: err == nil && string(have) == text, Missing: err != nil}
 }
 
 // dropInWaits says what a mounts drop-in put changes (space: it names the door's space too),
@@ -346,8 +352,7 @@ func readSetupAt(h setupHost, hd hostDocker, proposed string) (setupRead, error)
 		}
 	}
 
-	have, readErr := os.ReadFile(h.path(setup.SysctlFile))
-	f.Files = append(f.Files, setup.FileFact{Item: setup.ItemBuffers, Path: setup.SysctlFile, InSync: string(have) == setup.SysctlText(), Missing: readErr != nil})
+	f.Files = append(f.Files, fileFact(h, setup.ItemBuffers, setup.SysctlFile, setup.SysctlText()))
 	for _, k := range setup.BufferKeys {
 		live, _ := os.ReadFile(h.path(setup.BufferPath(k)))
 		n, _ := strconv.ParseInt(strings.TrimSpace(string(live)), 10, 64)
@@ -1243,8 +1248,8 @@ func applySetup(h setupHost, a setupApply) int {
 		}
 	}
 	file := func(item string) bool {
-		i := slices.IndexFunc(f.Files, func(x setup.FileFact) bool { return x.Item == item })
-		return i >= 0 && !f.Files[i].InSync
+		changes, _ := f.FileChanges(item)
+		return changes
 	}
 	sysctlText, dropinText := "", ""
 	if file(setup.ItemBuffers) && f.Goes(setup.StepBuffers) {

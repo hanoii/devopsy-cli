@@ -531,8 +531,7 @@ func readProcesses(h setupHost, f *setup.DoorFacts) {
 		setup.FileFact{Item: setup.ItemProcesses, Path: setup.ProcUnit, InSync: p.Group != "" && string(unitText) == setup.ProcUnitText(p.Group), Missing: unitText == nil},
 		setup.FileFact{Item: setup.ItemProcesses, Path: setup.ProcUnitLink, Link: setup.ProcUnit, InSync: link == setup.ProcUnit})
 	if p.Polkit {
-		have, err := os.ReadFile(h.path(setup.PolkitDropIn))
-		f.Files = append(f.Files, setup.FileFact{Item: setup.ItemProcesses, Path: setup.PolkitDropIn, InSync: string(have) == setup.PolkitDropInText(), Missing: err != nil})
+		f.Files = append(f.Files, fileFact(h, setup.ItemProcesses, setup.PolkitDropIn, setup.PolkitDropInText()))
 	}
 }
 

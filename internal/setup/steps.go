@@ -144,18 +144,31 @@ func (f Facts) Changing() []Step {
 	return steps
 }
 
+// FileChanges is whether a file of item differs from devopsy's text, and known whether f holds
+// one of item's files at all.
+func (f Facts) FileChanges(item string) (changes, known bool) {
+	for _, x := range f.Files {
+		if x.Item == item {
+			known = true
+			changes = changes || !x.InSync
+		}
+	}
+	return changes, known
+}
+
 // change is whether step s has a change to make, and known whether f holds what decides it.
 func (f Facts) change(s Step) (changes, known bool) {
 	parts := slices.ContainsFunc(f.Parts, func(p PartFact) bool { return p.Puts })
 	switch s {
 	case StepDeployUser:
-		return slices.ContainsFunc(f.Files, func(x FileFact) bool { return x.Item == ItemDeployUser && !x.InSync }), slices.ContainsFunc(f.Files, func(x FileFact) bool { return x.Item == ItemDeployUser })
+		return f.FileChanges(ItemDeployUser)
 	case StepRoot:
 		return f.RootAction != "", f.RootAction != "" || !slices.Contains(f.Refused(), RefusalRoot)
 	case StepBuffers:
-		return slices.ContainsFunc(f.Files, func(x FileFact) bool { return x.Item == ItemBuffers && !x.InSync }) || slices.ContainsFunc(f.Buffers, func(b BufferFact) bool { return b.Low }), true
+		changes, _ := f.FileChanges(ItemBuffers)
+		return changes || slices.ContainsFunc(f.Buffers, func(b BufferFact) bool { return b.Low }), true
 	case StepMounts:
-		return slices.ContainsFunc(f.Files, func(x FileFact) bool { return x.Item == ItemMounts && !x.InSync }), slices.ContainsFunc(f.Files, func(x FileFact) bool { return x.Item == ItemMounts })
+		return f.FileChanges(ItemMounts)
 	case StepParts:
 		return parts, f.DaemonError == ""
 	case StepRestart:
@@ -164,7 +177,7 @@ func (f Facts) change(s Step) (changes, known bool) {
 	case StepActivity:
 		return f.Activity != nil && f.Activity.Changes(), true
 	case StepRotation:
-		return slices.ContainsFunc(f.Files, func(x FileFact) bool { return x.Item == ItemRotation && !x.InSync }), slices.ContainsFunc(f.Files, func(x FileFact) bool { return x.Item == ItemRotation })
+		return f.FileChanges(ItemRotation)
 	case StepFirewall:
 		return f.Firewall != nil && f.Firewall.State.Changes(), true
 	}
