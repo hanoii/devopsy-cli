@@ -144,9 +144,10 @@ func readLine(br *bufio.Reader) (string, error) {
 var errNotRegular = errors.New("not a regular file")
 
 // openRegular opens path with flag, never waiting on what is at it (O_NONBLOCK: a pipe nobody
-// reads or writes), and only if it is a regular file.
+// reads or writes), never through a link at it (O_NOFOLLOW: the setup refuses one, and lines
+// must not land in whatever file it names), and only if it is a regular file.
 func openRegular(path string, flag int) (*os.File, error) {
-	f, err := os.OpenFile(path, flag|syscall.O_NONBLOCK, 0)
+	f, err := os.OpenFile(path, flag|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return nil, err
 	}
