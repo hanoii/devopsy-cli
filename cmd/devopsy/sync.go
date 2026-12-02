@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/rand/v2"
 	"os"
 	"os/signal"
 	"slices"
@@ -161,11 +160,9 @@ func nearestValue(levels map[string]map[string]string, k string) (string, bool) 
 // variables are a leftover: longer than any wait for the release lock.
 const staleInherit = time.Hour
 
-// newSyncID is a sync's id: the time, then random hex, so two syncs never
-// share one, from one operator or two.
-func newSyncID() string {
-	return fmt.Sprintf("%d.%06x", time.Now().Unix(), rand.IntN(1<<24))
-}
+// newSyncID is a sync's id, an invocation id's form (remote.NewOp), so two syncs never share
+// one, from one operator or two.
+func newSyncID() string { return remote.NewOp() }
 
 // syncPreflight checks a sync of p, c's parent, into c can start, before
 // anything changes: c is a child with a run step, p released; across servers, a child the parent's server can

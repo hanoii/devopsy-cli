@@ -180,8 +180,9 @@ fi
 var hostGroup = "getent group " + DoorGroup + " >/dev/null || groupadd --system " + DoorGroup + "\n" +
 	"getent group " + DoorRunGroup + " >/dev/null || groupadd --system " + DoorRunGroup + "\n"
 
-// hostPut is put <file> <mode> <check> <content>: content into file when it differs, checked
-// before it lands, succeeding only then (a check that refuses ends the run with RootPutRefused,
+// hostPut is put <file> <mode> <check> <content> [<temp>]: content into file when it differs,
+// written first to a temporary file beside it, or starting with temp (on its filesystem, where
+// a file beside it would be read: /etc/logrotate.d/), checked before it lands, succeeding only then (a check that refuses ends the run with RootPutRefused,
 // a write that fails with RootPutUnwritten); when the text is the same it fails, its mode set
 // back first when only that differs and the file is no link, which no caller reads as a new
 // text (a reboot, a reload). A link with the same text stays as it is; with another, any mode
@@ -202,12 +203,12 @@ var hostPut = `put() {
   esac
   # Called in an if, set -e holds nothing here: each step's failure (a full disk, a
   # read-only file system) fails the run itself, never reads as the same text.
-  tmp=$(mktemp "$pf.XXXXXX") || { ` + echoLine(report.ErrorLevel, "$1 could not be written") + `; exit ` + strconv.Itoa(RootPutUnwritten) + `; }
+  tmp=$(mktemp "${5:-$pf}.XXXXXX") || { ` + failLine("$1 could not be written") + `; exit ` + strconv.Itoa(RootPutUnwritten) + `; }
   case $2 in
     keep:*) if [ -e "$pf" ]; then cp -p "$pf" "$tmp"; else chmod "${2#keep:}" "$tmp"; fi ;;
     *) chmod "$2" "$tmp" ;;
-  esac || { rm -f "$tmp"; ` + echoLine(report.ErrorLevel, "$1 could not be written") + `; exit ` + strconv.Itoa(RootPutUnwritten) + `; }
-  printf '%s' "$4" >"$tmp" || { rm -f "$tmp"; ` + echoLine(report.ErrorLevel, "$1 could not be written") + `; exit ` + strconv.Itoa(RootPutUnwritten) + `; }
+  esac || { rm -f "$tmp"; ` + failLine("$1 could not be written") + `; exit ` + strconv.Itoa(RootPutUnwritten) + `; }
+  printf '%s' "$4" >"$tmp" || { rm -f "$tmp"; ` + failLine("$1 could not be written") + `; exit ` + strconv.Itoa(RootPutUnwritten) + `; }
   if cmp -s "$tmp" "$pf" 2>/dev/null; then
     rm -f "$tmp"
     # The same text in another mode (a loader that lost its exec bit) takes the mode back, the
@@ -220,9 +221,9 @@ var hostPut = `put() {
   # even with -q) would show raw among devopsy's lines.
   if ! pc=$(sh -c "$3" sh "$tmp" 2>&1); then
     [ -z "$pc" ] || printf '%s\n' "$pc" >&2
-    rm -f "$tmp"; ` + echoLine(report.ErrorLevel, "$1 did not pass its check") + `; exit ` + strconv.Itoa(RootPutRefused) + `
+    rm -f "$tmp"; ` + failLine("$1 did not pass its check") + `; exit ` + strconv.Itoa(RootPutRefused) + `
   fi
-  mv -f "$tmp" "$pf" || { rm -f "$tmp"; ` + echoLine(report.ErrorLevel, "$1 could not be written") + `; exit ` + strconv.Itoa(RootPutUnwritten) + `; }
+  mv -f "$tmp" "$pf" || { rm -f "$tmp"; ` + failLine("$1 could not be written") + `; exit ` + strconv.Itoa(RootPutUnwritten) + `; }
 }
 `
 

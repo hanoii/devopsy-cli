@@ -174,6 +174,8 @@ func Complete(cwd string, words []string, environ []string) Result {
 			r.Candidates = []Candidate{jsonCandidate, bordersCandidate, noBordersCandidate}
 		}
 		return filter(r, cur)
+	case first == "--activity":
+		return activityWords(words, cur, false)
 	case first == "--export" || first == "--import":
 		return dataFlags(projectDir, words, cur, false)
 	case first == "--completion":
@@ -224,8 +226,11 @@ func dataFlags(projectDir string, words []string, cur string, onTarget bool) Res
 	return filter(r, cur)
 }
 
-// jsonCandidate is --status's and --server-info's --json, without a
-// target and with one.
+// helpCandidate is a flag's --help, after an address.
+var helpCandidate = Candidate{"--help", "what it runs, and how", GroupDevopsy}
+
+// jsonCandidate is the reports' --json (--status's, --server-info's,
+// --activity's), without a target and with one.
 var jsonCandidate = Candidate{"--json", "the same as JSON, for scripts and agents", GroupDevopsy}
 
 // bordersCandidate is the reports' and lists' --borders: --status's,
@@ -326,7 +331,7 @@ func completeRemote(cwd, projectDir, name string, words []string, environ []stri
 		r.Directive = DirectiveNoFileComp
 		return r
 	}
-	help := Candidate{"--help", "what it runs, and how", GroupDevopsy}
+	help := helpCandidate
 	switch words[0] {
 	case "--release", "--release-sync":
 		// It takes no command: its steps are in config.yaml.
@@ -364,6 +369,8 @@ func completeRemote(cwd, projectDir, name string, words []string, environ []stri
 			return flags([]Candidate{help})
 		}
 		return flags([]Candidate{jsonCandidate, bordersCandidate, noBordersCandidate, help})
+	case "--activity":
+		return activityWords(words, cur, true)
 	case "--server-setup":
 		// --root takes a directory on the server, which nothing here can list.
 		if i := slices.Index(words, "--root"); i == len(words)-2 {
@@ -631,4 +638,28 @@ func serversOnly(r Result) int {
 		return DirectiveNoSpace
 	}
 	return 0
+}
+
+// activityWords completes --activity's words (words from the flag on, cur the word typed):
+// nothing after --since, whose age nothing lists, else --since, then --json or one of the
+// borders' flags, each once, and --help first alone where help is offered.
+func activityWords(words []string, cur string, help bool) Result {
+	given := words[1 : len(words)-1]
+	r := Result{Directive: DirectiveNoFileComp}
+	if len(given) > 0 && given[len(given)-1] == "--since" {
+		return r
+	}
+	report := slices.ContainsFunc(given, func(w string) bool { return w == "--json" || w == "--borders" || w == "--no-borders" })
+	for _, c := range []Candidate{{"--since", "how far back to read: days (7d) or a duration (36h, 90m)", GroupDevopsy}, jsonCandidate, bordersCandidate, noBordersCandidate, helpCandidate} {
+		switch {
+		case slices.Contains(given, c.Value):
+		case c.Value == "--help" && (!help || len(given) > 0):
+		case report && c.Value != "--since" && c.Value != "--help":
+		default:
+			r.Candidates = append(r.Candidates, c)
+		}
+	}
+	r = filter(r, cur)
+	r.Directive = DirectiveNoFileComp
+	return r
 }

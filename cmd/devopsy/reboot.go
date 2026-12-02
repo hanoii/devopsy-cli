@@ -267,10 +267,7 @@ func runRebootStep(args []string) int {
 	}
 	defer hold.release()
 	hostname, _ := os.Hostname()
-	bootID := ""
-	if b, err := os.ReadFile(h.path("/proc/sys/kernel/random/boot_id")); err == nil {
-		bootID = strings.TrimSpace(string(b))
-	}
+	bootID := bootIDOf(h)
 	if bootID == "" || hostname == "" {
 		return fail("devopsy cannot read this server's hostname or boot id, which tell it came back: nothing rebooted")
 	}

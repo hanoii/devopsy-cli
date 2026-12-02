@@ -25,7 +25,7 @@ import (
 // \x2d kept when the command is copied into a shell; a command of the processes' step that fails
 // (groupadd, usermod, a put that cannot write) fails the processes alone, the space mounted and
 // named in the drop-in all the same, said in devopsy's words; and a run with a failure exits
-// DoorSetupSaid, which no tool's exit reaches.
+// RootSaid, which no tool's exit reaches.
 func TestProjectUsersSetupScript(t *testing.T) {
 	t.Parallel()
 	if out, err := exec.Command("sh", "-n", "-c", ProjectUsersSetupScript).CombinedOutput(); err != nil {
@@ -122,7 +122,7 @@ func TestProjectUsersSetupScript(t *testing.T) {
 	// systemd refusing the mount: the run fails, naming it, says no mount, and puts the drop-in
 	// without the space, which a mount that fails would keep Docker from starting at boot on.
 	out, code = run([]string{"FAKE_SYSTEMCTL_FAILS=1"}, host, me, space, "", "", unit, "", "1", dropin, "", "deploy", "", "", word, bare)
-	if code != DoorSetupSaid || !strings.Contains(out, "devopsy: error: systemd did not mount "+space+"\n") || strings.Contains(out, "mounted") ||
+	if code != RootSaid || !strings.Contains(out, "devopsy: error: systemd did not mount "+space+"\n") || strings.Contains(out, "mounted") ||
 		!strings.Contains(out, "put "+setup.MountsDropIn+"\n") || read(filepath.Join(host, setup.MountsDropIn)) != bare {
 		t.Errorf("a mount systemd refuses (%d):\n%s\nthe drop-in:\n%s", code, out, read(filepath.Join(host, setup.MountsDropIn)))
 	}
@@ -140,7 +140,7 @@ func TestProjectUsersSetupScript(t *testing.T) {
 	// systemd not reloading its units: none of devopsy's is started, said once, the drop-in put
 	// without the space.
 	out, code = run([]string{"FAKE_SYSTEMCTL_FAILS_ON=daemon-reload"}, filepath.Join(dir, "reload"), me, space, "", "", unit, setup.SpaceUnitText(space), "1", dropin, "1", "deploy", setup.ProcUnitText(setup.GIDMark), "", word, bare)
-	if code != DoorSetupSaid || strings.Count(out, "devopsy: error: ") != 1 || !strings.Contains(out, "devopsy: error: systemd could not reload its units, so devopsy started none of its own units\n") ||
+	if code != RootSaid || strings.Count(out, "devopsy: error: ") != 1 || !strings.Contains(out, "devopsy: error: systemd could not reload its units, so devopsy started none of its own units\n") ||
 		strings.Contains(out, "mounted") || strings.Contains(out, "hidden") || read(filepath.Join(dir, "reload", setup.MountsDropIn)) != bare {
 		t.Errorf("a reload systemd refuses (%d):\n%s", code, out)
 	}
@@ -179,7 +179,7 @@ func TestProjectUsersSetupScript(t *testing.T) {
 		}
 		u := setup.SpaceUnit(sp)
 		out, code := run(append(c.env, "HOST="+h), h, me, sp, "1", "", u, setup.SpaceUnitText(sp), "1", with, "1", "deploy", setup.ProcUnitText(setup.GIDMark), setup.PolkitDropInText(), QuoteWord(filepath.Base(u)), bare)
-		if code != DoorSetupSaid || !strings.Contains(out, "mounted "+sp+"\n") || read(filepath.Join(h, setup.MountsDropIn)) != with || !strings.Contains(out, c.want) || strings.Contains(out, "hidden\n") {
+		if code != RootSaid || !strings.Contains(out, "mounted "+sp+"\n") || read(filepath.Join(h, setup.MountsDropIn)) != with || !strings.Contains(out, c.want) || strings.Contains(out, "hidden\n") {
 			t.Errorf("%s fails before the mount (%d):\n%s\nthe drop-in:\n%s", name, code, out, read(filepath.Join(h, setup.MountsDropIn)))
 		}
 	}
@@ -259,7 +259,7 @@ func TestProjectUsersSetupScriptSafePath(t *testing.T) {
 				}
 				return
 			}
-			if _, err := os.Lstat(filepath.Join(real, "door")); code != DoorSetupSaid || !refused || strings.Contains(string(out), "made ") || string(dropin) != bare || err == nil {
+			if _, err := os.Lstat(filepath.Join(real, "door")); code != RootSaid || !refused || strings.Contains(string(out), "made ") || string(dropin) != bare || err == nil {
 				t.Errorf("(%d):\n%s\nthe drop-in:\n%s", code, out, dropin)
 			}
 		})

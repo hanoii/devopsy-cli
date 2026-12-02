@@ -5,17 +5,24 @@ import (
 	"path"
 	"strconv"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/setup"
 )
 
 // RootPutRefused and RootPutUnwritten are a root script's exits when a put's check refused its
-// file, or the script refused what it would put, said, and when a write failed (hostPut):
-// read by the setup's devopsy (scriptExit), between devopsy's pieces only.
+// file, or the script refused what it would put, said, and when a write failed (hostPut): read
+// by the setup's devopsy (scriptExit), between devopsy's pieces only.
 const (
 	RootPutRefused   = 4
 	RootPutUnwritten = 5
 )
+
+// RootSaid is a root run's exit once a step failed, each failure said by the run (the activity
+// log's, --project-users setup's): no tool's own, since such a run catches every tool's failure
+// into its step's, so a tool's exit never reaches the run's and passes for a failure the run
+// worded.
+const RootSaid = 90
 
 // ServerSetupFlag is the hidden flag behind --server-setup, run by its sessions on the server
 // as the deploy user: facts (read-only) and apply. A server without it refuses, naming the
@@ -99,12 +106,12 @@ fi
 // changed), the InvocationID for the marker, the unit's dockerd flags, one a line, and the
 // run's own token, which a restart's marker carries after the id: the id is what pending
 // compares, the token which run asked the restart; then the deploy user's record's text ("" to
-// leave it), put first of all, and the server's devopsy that judges it (devopsy in PATH when
-// "").
+// leave it), put first of all, the server's devopsy that judges it (devopsy in PATH when
+// ""), and the level its failures are said at (failLine: warning under --upgrade, else error).
 var SetupRootScript = `set -eu
 umask 022
 host_root=$1 owner=$2 give=$3 root=$4 daemon=$5 sysctl=$6 dropin=$7 raise=$8 after=$9 id=${10}
-dockerd_flags=${11:-} token=${12:-} deploy_user=${13:-} devopsy_bin=${14:-devopsy}
+dockerd_flags=${11:-} token=${12:-} deploy_user=${13:-} devopsy_bin=${14:-devopsy} fail_level=${15:-}
 export dockerd_flags
 ` + hostPut + hostRestartFlag + `# dockerd's own check of a daemon.json ($1) with the flags docker.service starts it with (one
 # a line), as Docker starts on it: saying only what it refuses.
@@ -176,7 +183,7 @@ case $after in
   restart)
     # A file Docker refuses would keep it down: never restarted on one, whoever wrote it.
     if [ -e "$host_root` + setup.DaemonFile + `" ] && ! sh -c "$validate" sh "$host_root` + setup.DaemonFile + `"; then
-      ` + echoLine(report.ErrorLevel, "dockerd refuses "+setup.DaemonFile+", so Docker would not start again: not restarted", report.Fix("correct the file, then run --server-setup again")) + `
+      ` + failLine("dockerd refuses "+setup.DaemonFile+", so Docker would not start again: not restarted", report.Fix("correct the file, then run --server-setup again")) + `
       exit ` + strconv.Itoa(RootPutRefused) + `
     fi
     # The marker first, with the InvocationID read before the run: a restart that comes ends
@@ -198,4 +205,93 @@ case $after in
   mark) mark ;;
   *) [ -z "$changed" ] || mark ;;
 esac
+`
+
+// The lines ActivityRootScript prints on stdout, one per change.
+const (
+	ActivityMadeDir      = "made-dir"      // the log's directory made
+	ActivityOwnedDir     = "owned-dir"     // its owner, group and mode put back
+	ActivityMadeLog      = "made-log"      // the log made
+	ActivityOwnedLog     = "owned-log"     // its owner, group and mode put back
+	ActivityFlagged      = "flagged"       // the log made append-only
+	ActivityJoined       = "joined"        // the deploy user added to the adm group
+	ActivityPutRotate    = "put-rotate"    // the rotation's file put
+	ActivityLogFailed    = "failed log"    // the log's step failed, said: none of it is judged again
+	ActivityRotateFailed = "failed rotate" // the rotation's put failed, said
+)
+
+// ActivityRootScript makes the activity log as root on the host, through the util image
+// chrooted into it (the system's files under $host_root), with CAP_LINUX_IMMUTABLE for its
+// flag and nothing else: the directory root's, the deploy user's group's to enter (0751); the
+// log the deploy user's in its group (adm, else the deploy user's own), 0640, append-only; the
+// deploy user in adm, so it reads the rotated files; the rotation's file put by logrotate's own
+// check, its temporary file outside /etc/logrotate.d/. Its arguments: the host root, the
+// deploy user's uid:gid and name, the log's group's gid ("" for the deploy user's), the
+// rotation's text ("" to leave it), what to do of the log, as words (dir, log, flag, join),
+// and the level its failures are said at (warning under --upgrade, else error). It first
+// judges again what the facts judged (activityRead), and touches nothing unless the log's
+// directory and everything above it are no other user's to change (safe_path), the directory,
+// if there, is root's and no one else's to write, and the log, if there, is a file with no
+// other name: past that, no one but root can swap a part. A file with the flag has it lifted
+// before its owner is put back (no chown passes it) and set again. A failure in the log's step
+// is said and leaves what of the log comes after it, the deploy user's join to adm and the
+// rotation going on; the script then exits
+// RootSaid. Under a host root (the tests'), root is the user it runs as, as devopsy judges it.
+var ActivityRootScript = `set -u
+umask 022
+host_root=$1 owner=$2 name=$3 group=$4 rotate=$5 actions=$6 fail_level=${7:-}
+` + hostPut + safePath + `d=$host_root` + activity.Dir + ` f=$host_root` + activity.Path + `
+grp=${group:-${owner#*:}} ruid=0 failed= logfailed=
+[ -z "$host_root" ] || ruid=$(id -u)
+has() { case " $actions " in *" $1 "*) return 0 ;; esac; return 1; }
+# refuse is a path refused before anything changed: the run stops there.
+refuse() { ` + failLine("$1: devopsy did not touch the activity log") + `; echo ` + ActivityLogFailed + `; exit ` + strconv.Itoa(RootSaid) + `; }
+# logfail is a failure in the log's step, said: what of the log comes after it is left, the
+# join and the rotation go.
+logfail() { ` + failLine("$1") + `; [ -n "$logfailed" ] || echo ` + ActivityLogFailed + `; logfailed=1 failed=1; }
+space=$d
+safe_path || refuse "$d, or a directory above it, could be changed by another user"
+if [ -e "$d" ] || [ -L "$d" ]; then
+  set -- $(ls -ldn "$d")
+  case $1 in d*) ;; *) refuse "$d is not root's directory" ;; esac
+  [ "$3" = "$ruid" ] || refuse "$d is not root's directory"
+  ! others_write "$1" || refuse "$d is writable by others than root"
+fi
+if [ -e "$f" ] || [ -L "$f" ]; then
+  set -- $(ls -ldn "$f")
+  [ -f "$f" ] && [ ! -L "$f" ] && [ "$2" = 1 ] || refuse "$f is no file of its own"
+fi
+if has dir; then
+  if [ ! -e "$d" ]; then
+    mkdir -p "${d%/*}" && mkdir -m ` + fmt.Sprintf("%o", setup.ActivityDirMode) + ` "$d" && chown "$ruid:${owner#*:}" "$d" && echo ` + ActivityMadeDir + ` ||
+      logfail "devopsy could not make $d"
+  else
+    chown "$ruid:${owner#*:}" "$d" && chmod ` + fmt.Sprintf("%o", setup.ActivityDirMode) + ` "$d" && echo ` + ActivityOwnedDir + ` ||
+      logfail "devopsy could not give $d back to root"
+  fi
+fi
+if has log && [ -z "$logfailed" ]; then
+  if [ ! -e "$f" ]; then
+    install -m ` + fmt.Sprintf("%o", setup.ActivityFileMode) + ` -o "${owner%%:*}" -g "$grp" /dev/null "$f" && echo ` + ActivityMadeLog + ` ||
+      logfail "devopsy could not make $f"
+  else
+    chattr -a "$f" 2>/dev/null || :
+    chown "${owner%%:*}:$grp" "$f" && chmod ` + fmt.Sprintf("%o", setup.ActivityFileMode) + ` "$f" && echo ` + ActivityOwnedLog + ` ||
+      logfail "devopsy could not give $f back to the deploy user"
+  fi
+fi
+if has flag && [ -z "$logfailed" ]; then
+  chattr +a "$f" && echo ` + ActivityFlagged + ` || logfail "devopsy could not make $f append-only"
+fi
+# The group reads the rotated files whatever became of the log.
+if has join; then
+  usermod -aG ` + setup.AdmGroup + ` "$name" && echo ` + ActivityJoined + ` || logfail "devopsy could not add $name to the ` + setup.AdmGroup + ` group"
+fi
+if [ -n "$rotate" ]; then
+  mkdir -p "$host_root` + path.Dir(setup.LogrotateFile) + `"
+  pe=0
+  ( put "$host_root` + setup.LogrotateFile + `" 644 'logrotate -d "$1"' "$rotate" "$host_root` + setup.LogrotateTemp + `" ) || pe=$?
+  case $pe in 0) echo ` + ActivityPutRotate + ` ;; 1) ;; *) echo ` + ActivityRotateFailed + `; failed=1 ;; esac
+fi
+[ -z "$failed" ] || exit ` + strconv.Itoa(RootSaid) + `
 `

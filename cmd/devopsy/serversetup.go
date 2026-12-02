@@ -8,10 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
@@ -410,6 +412,24 @@ func setupItems(f setup.Facts, show func(setup.State) setup.Show, fix, sooner *r
 		}
 		es = append(es, e)
 	}
+	if a := f.Activity; a != nil {
+		entry(remote.StatusWarning, setup.ItemActivity, a.Differs()...)
+		// The lines it did not take, whatever else it lacks: the code first, as it is.
+		if a.Unwritten > 0 {
+			e := remote.StatusEntry{Level: remote.StatusWarning, Key: cmp.Or(key, setup.ItemActivity), Lines: []string{report.ActivityUnwritten.Msg(),
+				fmt.Sprintf("lines of devopsy's not taken since the last one it took: %d, counted in %s", a.Unwritten, filepath.Join(filepath.Dir(f.ConfigFile), activityUnwritten))}}
+			if fix != nil {
+				e.Remedies = []report.Remedy{*fix}
+			}
+			es = append(es, e)
+		}
+		if a.Flag == setup.FlagUnsupported {
+			entry(remote.StatusInfo, setup.ItemActivity, activity.Path+" is not append-only: the server keeps no such flag (its filesystem has none, or its root is a user namespace's)")
+		}
+		if a.Group != setup.AdmGroup {
+			entry(remote.StatusInfo, setup.ItemActivity, "this server has no "+setup.AdmGroup+" group: the log is read by the deploy user's own group")
+		}
+	}
 	// A refused allow leaves the door's firewall as it is: its chains, read, said as without it.
 	if fw := f.Firewall; fw != nil && (fw.State.Changes() || fw.State == setup.FirewallRefused && len(fw.Wrong) > 0) {
 		entry(remote.StatusWarning, firewallItem, firewallLines(fw)...)
@@ -574,5 +594,7 @@ var stepPhrase = map[string]string{
 	string(setup.StepDeployUser): "the " + setup.ItemDeployUser + "'s record",
 	string(setup.StepBuffers):    "the " + setup.ItemBuffers,
 	string(setup.StepMounts):     "the " + setup.ItemMounts,
+	string(setup.StepActivity):   "the " + setup.ItemActivity,
+	string(setup.StepRotation):   "the " + setup.ItemRotation,
 	string(setup.StepFirewall):   "the " + setup.FirewallItemName,
 }

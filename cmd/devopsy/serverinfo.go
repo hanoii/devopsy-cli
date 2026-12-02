@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/howto"
@@ -56,20 +57,35 @@ var serverTools = []serverTool{
 	{name: "sudo", without: "no project user can be added, nor reach Docker through the door", door: true},
 	{name: "visudo", without: "no project user can be added: the door's sudo rules are checked with it", door: true, sbin: true},
 	{name: "setfacl", without: "no project user can be added, nor given its files", door: true},
+	{name: "chattr", without: "the activity log is neither append-only nor rotated", activity: true},
+	{name: "logrotate", without: "the activity log is not rotated", activity: true, sbin: true},
 }
 
 // serverTool is one of serverTools: its name, what goes without it, whether a release refuses
-// without it, whether project users need it, whether it lives in sbin.
+// without it, whether project users need it, whether the activity log's rotation needs it
+// (said as its refusal alone, never also as a tool missing), whether it lives in sbin.
 type serverTool struct {
-	name, without string
-	required      bool
-	door, sbin    bool
+	name, without        string
+	required             bool
+	door, activity, sbin bool
 }
 
-// Which tools a lookup takes (missingTools): all of them, the required ones, the door's.
-func anyTool(serverTool) bool        { return true }
+// Which tools a lookup takes (missingTools): all but the activity log's rotation's (said as
+// its refusal), the required ones, the door's, the rotation's.
+func toolsSaid(t serverTool) bool    { return !t.activity }
 func requiredTool(t serverTool) bool { return t.required }
 func doorTool(t serverTool) bool     { return t.door }
+func activityTool(t serverTool) bool { return t.activity }
+
+// toolWithout is what goes without the tool name, as serverTools says.
+func toolWithout(name string) string {
+	for _, t := range serverTools {
+		if t.name == name {
+			return t.without
+		}
+	}
+	return ""
+}
 
 // missingTools are the tools of serverTools that which takes and that are not there, in
 // order: one not in PATH, nor in /usr/sbin or /sbin for an sbin one, and a tail that does not
@@ -354,22 +370,30 @@ func doorFirewall(script string, write bool) ([]string, error) {
 	return wrong, err
 }
 
+// refusedOffLinux refuses flag without a server (reading what, of the server it runs on) off
+// Linux, true when it did: servers are Linux, and elsewhere (the operator's Mac) what it reads
+// is half missing or another machine's (Docker's VM).
+func refusedOffLinux(flag, what string) bool {
+	if runtime.GOOS == "linux" {
+		return false
+	}
+	report.Default().Say(report.ErrorLevel, flag+" without a server reads "+what+", and this is "+runtime.GOOS, nil,
+		report.Fix("name the server before it "+report.Example("@vm1:")))
+	return true
+}
+
 // runServerInfo implements devopsy [@<server>] --server-info [--json |
 // --borders | --no-borders]:
 // the facts the server's devopsy reports, or this machine's without a
 // target, each with what needs attention in it, warned with its fix;
 // serverInfoWarned when anything was.
 func runServerInfo(t *remote.Target, args []string) int {
-	mode, code := reportArgs(t, "--server-info", args, os.Stdout)
+	mode, code := reportArgs(t, "--server-info", args, os.Stdout, nil)
 	if code >= 0 {
 		return code
 	}
 	if t == nil {
-		// Servers are Linux: elsewhere (the operator's Mac) the facts are
-		// half missing or another machine's (Docker's VM).
-		if runtime.GOOS != "linux" {
-			report.Default().Say(report.ErrorLevel, "--server-info without a server reads the Linux server it runs on, and this is "+runtime.GOOS, nil,
-				report.Fix("name the server before it "+report.Example("@vm1:")))
+		if refusedOffLinux("--server-info", "the Linux server it runs on") {
 			return 1
 		}
 		info, err := serverFacts()
@@ -1624,6 +1648,10 @@ func setupInfoEntries(f setup.Facts, d remote.DockerFacts, ref string) []remote.
 	if f.DaemonError != "" {
 		msg, fixes := daemonWords(f.DaemonError)
 		line(remote.StatusWarning, msg, fixes...)
+	}
+	// Its size, of a log there and taken: a refused one (a link, a pipe) has none to show.
+	if a := f.Activity; a != nil && !a.FileMissing && !slices.Contains(f.Refused(), setup.RefusalActivity) {
+		line(remote.StatusInfo, "activity log "+activity.Path+", "+size(a.Size))
 	}
 	sooner := soonerHint(ref)
 	es = append(es, setupItems(f, setup.ShowInfo, &fix, &sooner, "setup")...)

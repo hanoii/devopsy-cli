@@ -29,6 +29,7 @@ devopsy: | report W0001 to the server's admin
 | W0013 | a project's label is under no prefix the server checks or lets through | Read the label in the line above it, or in `<space>/refused.log`. Give its prefix a vet (`door: vets:`), or, when nothing on the server acts on labels under it, list the prefix under `door: labels:`; else the project removes the label. |
 | W0014 | the server's settings for project users do not read | Run `devopsy @devopsy@<server>: --project-users`, which says what does not read: fix the deploy user's `~/.config/devopsy/config.yaml` (`door:`, `releases:`) or its `door/users/` entries, give `door:` its `space:` (`--project-users setup`), mount or make the release root again, or, for a project's id that does not read, remove that file and add the user again. |
 | W0015 | the server could not update its records of project users | Look in `<space>/refused.log` for what failed (a disk full, a file's owner or mode changed) under the deploy user's `~/.config/devopsy/door/`, and fix it there. |
+| W0016 | the server's activity log does not take devopsy's lines | Run `devopsy @<server> --server-setup`, which puts back the log's directory and file, their owners and modes (unless their path is refused, which it says), and writes its own line, which ends the warning once the log takes it; it warns again when the log does not take that line either: where the log was put back, free the disk that holds `/var/lib/devopsy`; else fix what kept it from being put back, said above it. |
 
 ## W0001
 
@@ -142,3 +143,13 @@ users and the record of each project's starts. When a write fails for
 another reason than a wait (a disk full, a file's owner or mode changed
 under `~/.config/devopsy/door/`), it refuses the request with `W0015`,
 the error in `<space>/refused.log`.
+
+## W0016
+
+devopsy appends a line to the server's activity log
+(`/var/lib/devopsy/activity.log`) for each operation, and never fails an
+operation for a line the log does not take. It counts those lines in
+`activity-unwritten` beside the deploy user's `server.yaml` instead, and
+removes the count once a line goes through: `--server-info` warns while
+the count is there. The log stops taking lines when its file is gone from
+its directory, its owner or mode changed, or the disk is full.

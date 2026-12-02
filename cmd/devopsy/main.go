@@ -77,6 +77,9 @@ func run() int {
 	// The command as typed, for the hints said in the sessions this devopsy opens: a session's
 	// own when this one runs in one, so it stays the operator's through every hop.
 	remote.Command = remote.OperatorCommand(os.Getenv, os.Args[1:])
+	// This invocation's id, which every session it opens carries: each devopsy that opens one
+	// makes its own, and only a server's side reads its session's (activityLog).
+	remote.Op = remote.NewOp()
 
 	// -v or -vv, and --ssh-option, go before everything else, in any
 	// order. -v is passed on through DEVOPSY_VERBOSE to nested devopsy
@@ -184,6 +187,8 @@ func run() int {
 			return runFreeUIDs(args[1:])
 		case remote.ServerFactsFlag:
 			return runServerFacts()
+		case remote.ActivityReadFlag:
+			return runActivityRead(args[1:])
 		case remote.ProjectUsersFlag:
 			return runProjectUsersStep(args[1:])
 		case remote.ServerSetupFlag:
@@ -200,6 +205,8 @@ func run() int {
 			return runSyncChild(args[1:])
 		case "--server-info":
 			return runServerInfo(nil, args[1:])
+		case "--activity":
+			return runActivity(nil, args[1:])
 		case imagesFlag:
 			return runImages(args[1:])
 		case remote.WatchSessionFlag:

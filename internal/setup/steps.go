@@ -46,11 +46,13 @@ const (
 	StepRestart    Step = "Docker's restart"
 	StepBuffers    Step = ItemBuffers
 	StepMounts     Step = ItemMounts
+	StepActivity   Step = ItemActivity
+	StepRotation   Step = ItemRotation
 	StepFirewall   Step = FirewallItemName
 )
 
 // Steps are an apply's steps, in the order it takes them.
-var Steps = []Step{StepDeployUser, StepRoot, StepBuffers, StepMounts, StepParts, StepRestart, StepFirewall}
+var Steps = []Step{StepDeployUser, StepRoot, StepBuffers, StepMounts, StepParts, StepRestart, StepActivity, StepRotation, StepFirewall}
 
 // stepNeeds is what each step needs, by what a refusal stops: every step is a root run, so
 // Docker refused (not answering, not this host's) stops them all; daemon.json devopsy cannot
@@ -59,8 +61,10 @@ var Steps = []Step{StepDeployUser, StepRoot, StepBuffers, StepMounts, StepParts,
 // mounts drop-in that names it, a root a unit file cannot hold the drop-in alone; the
 // firewall's loader takes its lock with flock, the one tool a step runs (the apply's own locks
 // are devopsy's), and its own refusal (allow where the door's is wanted) stops it alone.
-// Docker's plugins and tar stop no step: releases need them. The deploy user's record naming
-// another user stops every step, its own included: the setup is the deploy user's alone.
+// Docker's plugins and tar stop no step: releases need them. The activity log's rotation needs
+// logrotate and chattr, its own refusal, which leaves the log made; the log's path refused
+// stops both. The deploy user's record
+// naming another user stops every step, its own included: the setup is the deploy user's alone.
 var stepNeeds = map[Step][]string{
 	StepDeployUser: {RefusalDocker, RefusalDeployUser},
 	StepRoot:       {RefusalDocker, RefusalDeployUser, RefusalRoot},
@@ -68,6 +72,8 @@ var stepNeeds = map[Step][]string{
 	StepMounts:     {RefusalDocker, RefusalDeployUser, RefusalRoot, RefusalMountsPath},
 	StepParts:      {RefusalDocker, RefusalDeployUser, RefusalDaemon, RefusalRecord},
 	StepRestart:    {RefusalDocker, RefusalDeployUser, RefusalDaemon, RefusalRecord},
+	StepActivity:   {RefusalDocker, RefusalDeployUser, RefusalActivity},
+	StepRotation:   {RefusalDocker, RefusalDeployUser, RefusalActivity, RefusalRotation},
 	StepFirewall:   {RefusalDocker, RefusalDeployUser, RefusalFlock, FirewallItemName},
 }
 
@@ -138,23 +144,40 @@ func (f Facts) Changing() []Step {
 	return steps
 }
 
+// FileChanges is whether a file of item differs from devopsy's text, and known whether f holds
+// one of item's files at all.
+func (f Facts) FileChanges(item string) (changes, known bool) {
+	for _, x := range f.Files {
+		if x.Item == item {
+			known = true
+			changes = changes || !x.InSync
+		}
+	}
+	return changes, known
+}
+
 // change is whether step s has a change to make, and known whether f holds what decides it.
 func (f Facts) change(s Step) (changes, known bool) {
 	parts := slices.ContainsFunc(f.Parts, func(p PartFact) bool { return p.Puts })
 	switch s {
 	case StepDeployUser:
-		return slices.ContainsFunc(f.Files, func(x FileFact) bool { return x.Item == ItemDeployUser && !x.InSync }), slices.ContainsFunc(f.Files, func(x FileFact) bool { return x.Item == ItemDeployUser })
+		return f.FileChanges(ItemDeployUser)
 	case StepRoot:
 		return f.RootAction != "", f.RootAction != "" || !slices.Contains(f.Refused(), RefusalRoot)
 	case StepBuffers:
-		return slices.ContainsFunc(f.Files, func(x FileFact) bool { return x.Item == ItemBuffers && !x.InSync }) || slices.ContainsFunc(f.Buffers, func(b BufferFact) bool { return b.Low }), true
+		changes, _ := f.FileChanges(ItemBuffers)
+		return changes || slices.ContainsFunc(f.Buffers, func(b BufferFact) bool { return b.Low }), true
 	case StepMounts:
-		return slices.ContainsFunc(f.Files, func(x FileFact) bool { return x.Item == ItemMounts && !x.InSync }), slices.ContainsFunc(f.Files, func(x FileFact) bool { return x.Item == ItemMounts })
+		return f.FileChanges(ItemMounts)
 	case StepParts:
 		return parts, f.DaemonError == ""
 	case StepRestart:
 		// A restart for what Docker has yet to take, or for the parts to put.
 		return f.Pending || parts, f.DaemonError == ""
+	case StepActivity:
+		return f.Activity != nil && f.Activity.Changes(), true
+	case StepRotation:
+		return f.FileChanges(ItemRotation)
 	case StepFirewall:
 		return f.Firewall != nil && f.Firewall.State.Changes(), true
 	}

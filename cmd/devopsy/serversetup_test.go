@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"os/user"
@@ -18,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/howto"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
@@ -132,11 +134,21 @@ esac
 `, 0o755)
 		write(t, filepath.Join(bin, c+"-restore"), "#!/bin/sh\ncat >\"$DEVOPSY_INTERNAL_HOST_ROOT/fw.$(basename \"$0\" -restore).chain\"\n", 0o755)
 	}
-	// The door's groups, in the host root's etc/group, by name or number; usermod -aG adds a
-	// member there.
+	// The activity log's tools (activityFakes), and the host's chown where the tests' PATH
+	// misses it (macOS keeps it in /usr/sbin).
+	for name, text := range activityFakes {
+		write(t, filepath.Join(bin, name), text, 0o755)
+	}
+	if !fileExists("/usr/bin/chown") && !fileExists("/bin/chown") {
+		if err := os.Symlink("/usr/sbin/chown", filepath.Join(bin, "chown")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The door's groups, in the host root's etc/group, by name or number, groupadd's in the
+	// range no login has; usermod -aG adds a member there.
 	write(t, filepath.Join(bin, "getent"), "#!/bin/sh\nawk -F: -v k=\"$2\" '$1 == k || $3 == k { print; f = 1 } END { exit !f }' \"$DEVOPSY_INTERNAL_HOST_ROOT/etc/group\" 2>/dev/null\n", 0o755)
 	write(t, filepath.Join(bin, "usermod"), "#!/bin/sh\nf=$DEVOPSY_INTERNAL_HOST_ROOT/etc/group\nawk -F: -v OFS=: -v g=\"$2\" -v u=\"$3\" '$1 == g { $4 = ($4 == \"\" ? u : $4 \",\" u) } { print }' \"$f\" >\"$f.new\" && mv \"$f.new\" \"$f\"\n", 0o755)
-	write(t, filepath.Join(bin, "groupadd"), "#!/bin/sh\nmkdir -p \"$DEVOPSY_INTERNAL_HOST_ROOT/etc\"\ntouch \"$DEVOPSY_INTERNAL_HOST_ROOT/etc/group\"\necho \"$2:x:$((1000 + $(wc -l <\"$DEVOPSY_INTERNAL_HOST_ROOT/etc/group\" 2>/dev/null || echo 0) + 1)):\" >>\"$DEVOPSY_INTERNAL_HOST_ROOT/etc/group\"\n", 0o755)
+	write(t, filepath.Join(bin, "groupadd"), "#!/bin/sh\nmkdir -p \"$DEVOPSY_INTERNAL_HOST_ROOT/etc\"\ntouch \"$DEVOPSY_INTERNAL_HOST_ROOT/etc/group\"\necho \"$2:x:$((61000 + $(wc -l <\"$DEVOPSY_INTERNAL_HOST_ROOT/etc/group\" 2>/dev/null || echo 0) + 1)):\" >>\"$DEVOPSY_INTERNAL_HOST_ROOT/etc/group\"\n", 0o755)
 	if err := testfile.Flock(bin); err != nil {
 		t.Fatal(err)
 	}
@@ -496,7 +508,28 @@ func TestServerSetupApplySaysWhatTheFirstSessionDidNot(t *testing.T) {
 
 // pathWithout is a PATH holding every command of bin and the test's PATH but tools, as links,
 // and every release tool of serverTools but tools, so that only tools are missing whatever the
-// host lacks (macOS has no setsid, and no tail answering --version without GNU's).
+// host lacks (macOS has no setsid, and no tail answering --version without GNU's), and the
+// activity log's (activityFakes).
+// activityFakes are the activity log's tools as the setup's tests run them: the log's
+// append-only flag kept in the host root's append-only file, which chattr +a makes and -a
+// removes and lsattr reads, opening the file as e2fsprogs' does (FAKE_NOFLAG: a filesystem
+// that keeps no such flag), each call to
+// chattr logged in chattr.log; logrotate passes its check, and fails it with FAKE_BAD_ROTATE.
+var activityFakes = map[string]string{
+	"chattr": `#!/bin/sh
+h=$DEVOPSY_INTERNAL_HOST_ROOT
+echo "chattr $*" >>"$h/chattr.log"
+[ -z "${FAKE_NOFLAG:-}" ] || { echo "chattr: Operation not supported while setting flags on $2" >&2; exit 1; }
+case $1 in +a) : >"$h/append-only" ;; -a) rm -f "$h/append-only" ;; esac
+`,
+	"lsattr": `#!/bin/sh
+[ -r "$2" ] || { echo "lsattr: Permission denied While reading flags on $2" >&2; exit 1; }
+[ -z "${FAKE_NOFLAG:-}" ] || { echo "lsattr: Inappropriate ioctl for device While reading flags on $2" >&2; exit 1; }
+if [ -e "$DEVOPSY_INTERNAL_HOST_ROOT/append-only" ]; then echo "-----a---------------- $2"; else echo "---------------------- $2"; fi
+`,
+	"logrotate": "#!/bin/sh\n[ -z \"${FAKE_BAD_ROTATE:-}\" ] || { echo \"error: $2: bad line\" >&2; exit 1; }\n",
+}
+
 func pathWithout(t *testing.T, bin string, tools ...string) string {
 	t.Helper()
 	path := t.TempDir()
@@ -514,6 +547,7 @@ func pathWithout(t *testing.T, bin string, tools ...string) string {
 		"setsid": "#!/bin/sh\n[ \"$1\" != -w ] || shift\nexec \"$@\"\n",
 		"tail":   "#!/bin/sh\n[ \"$1\" != --version ] || { echo 'tail (fake)'; exit 0; }\nexec /usr/bin/tail \"$@\"\n",
 	}
+	maps.Copy(stubs, activityFakes)
 	for _, st := range serverTools {
 		p := filepath.Join(path, st.name)
 		if st.door || slices.Contains(tools, st.name) || (fileExists(p) && (st.name != "tail" || exec.Command(p, "--version").Run() == nil)) {
@@ -1532,11 +1566,17 @@ func TestServerSetupNotesTheFloor(t *testing.T) {
 	if out, code := s.run([]string{"FAKE_COMPOSE_VERSION=2.32.4"}, "@devopsy@one:", "--server-setup", "--yes"); code != 1 || floor() != "" || !strings.Contains(out, "compose here is 2.32.4") {
 		t.Errorf("an apply below the floor (%d), noted %q:\n%s", code, floor(), out)
 	}
+	// A release build writes the host's own activity log, never the test's host's, so each
+	// apply's line is lost and counted, which makes the log's step go: the count goes before a
+	// run, the floor alone deciding what it applies.
+	unwritten := filepath.Join(filepath.Dir(s.root), "home", activityUnwritten)
+	os.Remove(unwritten)
 	s.logs()
 	out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes")
 	if _, sessions := s.logs(); code != 0 || floor() != version || !strings.HasSuffix(out, "\ndevopsy: nothing to change: devopsy@one is set up as devopsy wants it\n") || strings.Contains(out, "devopsy: put ") || strings.Count(sessions, "\n") != 2 {
 		t.Errorf("the floor met again, nothing else to change (%d), noted %q:\n%s", code, floor(), out)
 	}
+	os.Remove(unwritten)
 	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes"); code != 0 || !strings.Contains(out, "nothing to change") {
 		t.Errorf("a second run in sync (%d):\n%s", code, out)
 	}
@@ -1706,8 +1746,9 @@ func TestServerSetupAFailedRunIsNoRestartAsked(t *testing.T) {
 			write(t, filepath.Join(host, setup.DaemonFile), string(text), 0o644)
 			broken(t, host)
 			out, code := s.run([]string{remote.RestartWaitEnv + "=1"}, remote.ServerSetupFlag, "apply", "--replace", "default-address-pools="+setup.Digest(part.Want), "--restart")
-			if code != 1 || !strings.Contains(out, "the setup's run as root") {
-				t.Errorf("the run's failure unsaid (%d):\n%s", code, out)
+			// Said once, by the run itself: no second error for its exit.
+			if code != 1 || strings.Count(out, "devopsy: error: ") != 1 {
+				t.Errorf("the run's failure not said once (%d):\n%s", code, out)
 			}
 			if strings.Contains(out, "Docker's restart did not end") || strings.Contains(readString(filepath.Join(host, "systemctl.log")), "restart --no-block") {
 				t.Errorf("a restart never asked was waited for:\n%s", out)
@@ -1720,8 +1761,9 @@ func TestServerSetupAFailedRunIsNoRestartAsked(t *testing.T) {
 }
 
 // A restart not confirmed with Docker still answering raises the reboot flag by a root run;
-// that run failing is said as it is, never as a Docker that does not answer, and the
-// firewall's step still goes.
+// that run failing is said as it is, after the failure it follows from (its lines held, its
+// shell's words too), never as a Docker that does not answer, and the firewall's step still
+// goes.
 func TestServerSetupRestartNotConfirmedMarkFails(t *testing.T) {
 	t.Parallel()
 	s, host := setupServer(t)
@@ -1734,6 +1776,9 @@ func TestServerSetupRestartNotConfirmedMarkFails(t *testing.T) {
 	}
 	if strings.Contains(out, "Docker does not answer") || !fileExists(filepath.Join(host, remote.FirewallScript)) {
 		t.Errorf("a failed mark said as Docker down, or the firewall stopped by it:\n%s", out)
+	}
+	if mark := strings.Index(out, remote.RebootRequired+".pkgs"); mark < strings.Index(out, "Docker's restart did not end in a second") {
+		t.Errorf("the mark's run said before the failure it follows from:\n%s", out)
 	}
 }
 
@@ -2091,7 +2136,7 @@ func firewallLoaded(t *testing.T, host string, door bool) {
 	t.Helper()
 	defer func() {
 		if door {
-			write(t, filepath.Join(host, "etc", "group"), remote.DoorGroup+":x:1001:\n"+remote.DoorRunGroup+":x:1002:\n", 0o644)
+			write(t, filepath.Join(host, "etc", "group"), remote.DoorGroup+":x:61001:\n"+remote.DoorRunGroup+":x:61002:\n", 0o644)
 		}
 		load := exec.Command(filepath.Join(host, remote.FirewallScript))
 		load.Env = []string{"PATH=" + filepath.Join(filepath.Dir(host), "bin") + ":/usr/bin:/bin", remote.HostRootEnv + "=" + host, remote.FirewallMarkEnv + "=" + filepath.Join(host, remote.FirewallMark),
@@ -2182,6 +2227,26 @@ exec "$(dirname "$0")/orig/$(basename "$0")" "$@"
 	}
 	if o := readString(filepath.Join(host, "overlap")); o != "" {
 		t.Errorf("the install loaded the firewall outside its unit:\n%s", o)
+	}
+}
+
+// Under --upgrade, which loads again the kind of firewall loaded, the firewall's run says its
+// failed load as a warning, at the apply's level, and once: never its exit after its words.
+func TestUpgradeSaysTheFirewallsFailureAsAWarning(t *testing.T) {
+	t.Parallel()
+	s, host := setupServer(t)
+	write(t, filepath.Join(filepath.Dir(s.root), "home", "server.yaml"), "devopsy: 0.1.0\n", 0o600)
+	firewallLoaded(t, host, false)
+	if err := os.Chmod(filepath.Join(host, remote.FirewallScript), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	replaceFake(t, filepath.Join(filepath.Dir(s.root), "bin", "iptables-restore"), "#!/bin/sh\nexit 1\n")
+	out, code := s.run(nil, remote.ServerSetupFlag, "apply", "--upgrade")
+	if code != 0 || !strings.Contains(out, "did not load devopsy's firewall") {
+		t.Fatalf("the firewall's failed load not said (%d):\n%s", code, out)
+	}
+	if strings.Contains(out, "devopsy: error: ") || strings.Contains(out, "exit status") {
+		t.Errorf("an error said by an --upgrade that exits %d, or the run's exit said after its own words:\n%s", code, out)
 	}
 }
 
@@ -2915,7 +2980,7 @@ func TestServerSetupLoadsTheFirewallBesideARefusal(t *testing.T) {
 	}
 	write(t, filepath.Join(host, setup.DaemonFile), "[]\n", 0o644)
 	out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes")
-	if data, err := os.ReadFile(jumps); code != 1 || err != nil || !strings.Contains(string(data), remote.DoorChain) || !strings.Contains(out, "metadata firewall  warning: W0001: the server's firewall is not loaded as devopsy loads it") ||
+	if data, err := os.ReadFile(jumps); code != 1 || err != nil || !strings.Contains(string(data), remote.DoorChain) || !regexp.MustCompile(`metadata firewall +warning: W0001: the server's firewall is not loaded as devopsy loads it`).MatchString(out) ||
 		!strings.Contains(out, "devopsy leaves the file as it is") || !strings.Contains(out, "loaded devopsy's firewall") || readString(filepath.Join(host, setup.DaemonFile)) != "[]\n" {
 		t.Errorf("(%d):\n%s", code, out)
 	}
@@ -3045,13 +3110,19 @@ func TestServerSetupFirewallAfterARestartNotConfirmed(t *testing.T) {
 	}
 }
 
-// A restart that leaves Docker down names the firewall among what was not applied, and loads
-// nothing.
-func TestServerSetupFirewallNotAppliedWithDockerDown(t *testing.T) {
+// A restart that leaves Docker down names what its root runs would have done among what was
+// not applied, the firewall and each step of the activity log's run (the rotation too, as
+// activityPlan decides), and runs none of them.
+func TestServerSetupNotAppliedWithDockerDown(t *testing.T) {
 	t.Parallel()
 	s, host := setupServer(t)
 	out, code := s.run([]string{"FAKE_RESTART_DOWN=1", remote.RestartWaitEnv + "=1"}, "@devopsy@one:", "--server-setup", "--yes")
-	if code != 1 || !strings.Contains(out, "error: not applied: "+setup.FirewallItemName+", Docker not answering since its restart") || fileExists(filepath.Join(host, remote.FirewallScript)) {
+	for _, item := range []string{setup.FirewallItemName, "the " + setup.ItemActivity, "the " + setup.ItemRotation} {
+		if !strings.Contains(out, "error: not applied: "+item+", Docker not answering since its restart") {
+			t.Errorf("%s not named not applied", item)
+		}
+	}
+	if code != 1 || fileExists(filepath.Join(host, remote.FirewallScript)) || fileExists(filepath.Join(host, activity.Path)) || fileExists(filepath.Join(host, setup.LogrotateFile)) {
 		t.Errorf("(%d):\n%s", code, out)
 	}
 }

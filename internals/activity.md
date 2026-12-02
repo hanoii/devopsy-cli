@@ -1,0 +1,67 @@
+# Activity
+
+The server's activity log, `/var/lib/devopsy/activity.log`, and `--activity`. Code: `internal/activity/` (the line, the kinds' registry, `Append`, the reader), `cmd/devopsy/activity.go` (what every line carries, the setup's item, `--server-setup`'s and `--upgrade`'s lines), `cmd/devopsy/activity_view.go` (`--activity`, `--activity-read`), `internal/setup/activity.go` (the item's facts and the rotation's text), `internal/remote/serversetup.go` (`ActivityRootScript`), `internal/remote/session.go` (the op, `by` and `run` through sessions). User docs: `docs/activity.md`, `docs/servers.md`, `docs/config.md`, `docs/codes.md` (`W0016`).
+
+## Lines
+
+- A line is JSON in `activity.Line`'s key order, the time first, built from typed fields, its `msg` from its kind's words in `activity.Kinds`, never raw text: a reader of a broken server greps it, and JSON escapes what a name could smuggle.
+- A kind is written only once it is in `activity.Kinds` and in `docs/activity.md`'s table (`Encode` refuses any other): a reader meeting an unknown kind, from another version's rotated file, shows its `msg`.
+- A line is at most 4 KiB (`activity.MaxLine`), its `msg` cut first and said so, then its `changed` list counted in `more`.
+- `env` is the environment's directory form, `<project>/[<instance>/]<environment>`, never its compose name (for example `shop-admin-prod` could be three environments), and none for the server's own lines.
+- `user` is the login, a fact; `by`, `from` and `run` are the session's claims (`remote.Claims`, `SSH_CONNECTION`), shown as claims and never trusted for a decision.
+- `run` is taken only from `DEVOPSY_RUN_URL` in the operator's process environment, `https` and at most 300 bytes, never from a project's `.env`: a URL built by devopsy would be one per CI vendor.
+
+## The op
+
+- A devopsy that resolves an address makes its own op (`remote.Op`, `NewOp`, the sync's id format) and exports it into every session it opens; a devopsy in a session writes the session's (`DEVOPSY_INTERNAL_OP`).
+- A `## Needs:` command's environment has no session's op, `by` or `run` (`cli.Build`): its devopsy calls are invocations of their own, and an outer command's id never reaches them.
+
+## The writer
+
+- Only the server's devopsy writes a line, through `activity.Log.Append`, never a script's `echo`: one writer keeps the format, the caps and the escaping in one place.
+- `Append` opens the file `O_WRONLY|O_APPEND` without `O_CREAT` for each line and writes it in one `write`, then `fsync`: concurrent writers never interleave, and the directory is root's.
+- The writer and the reader open the log with `O_NONBLOCK` and `O_NOFOLLOW` and take a regular file only (`openRegular`): a pipe at its path would hold them, and a link would lead the lines into whatever file it names.
+- The reader keeps a line's first 64 KiB and drops the rest (`readLine`): one line no writer of devopsy's wrote costs only itself.
+- The writer never fails, delays or speaks in what it records: a line not taken adds a byte to `activity-unwritten` beside `server.yaml`, removed by the next line taken, which the item warns of as `W0016` in `--server-info` and `--server-setup`.
+- The count makes the item's step go (`ActivityFact.Changes`), so `--server-setup`, `W0016`'s fix, applies and writes its line, which ends the count or adds to it: a count no line can end would warn of a log that takes lines.
+- A server with no setup record, the one sign of a server `--server-setup` set up, has no log (`activityLog`) and counts nothing; on any other, a line not taken is counted, at once with no directory, else after the file is tried again for 100 ms while a rotation may be under way (`Log.rotating`: the log gone, or a new one empty and not yet the writer's, logrotate's create making it root's before giving it to its owner).
+- The log's path is a constant (`activity.Path`), under `remote.HostRootEnv` in a development build only (`deployUserHost`): a release build reads no variable for where it writes.
+- A project user writes nothing (`activityLog`), and its `--activity` is refused, until the door writes and reads for it.
+
+## The setup's item
+
+- The log is two steps of `--server-setup` and `--upgrade`'s apply, `StepActivity` and `StepRotation`, run after Docker's restart and before the firewall, by a root run of their own (`activityRun`), the only one with `CAP_LINUX_IMMUTABLE`: the flag needs it, and no other run gets it.
+- The log is under `/var/lib`, never `/var/log`: `/var/log`'s owner and mode are the system's and differ (rsyslog makes it a group's to write), and devopsy depends on no system default it does not own.
+- The directory is root's, in the deploy user's group, 0751; the log the deploy user's, in `adm` (the deploy user's own group where the server has none, said), 0640, append-only where the server keeps the flag: logrotate refuses a directory a non-root user can write.
+- A path a root step could be led elsewhere through is refused before anything changes (`RefusalActivity`, stopping the log and its rotation): a directory above it others may write or a link (`swappable`), the directory no directory, not root's or others' to write, the log no regular file or one with other names. The root run judges the same again (`safe_path` and its own tests) and touches nothing when it fails.
+- Only root's directory no one else may write is taken: another's, the deploy user's included, or one others may write, may hold names they put there.
+- The flag guards against mistakes and tools, never against the deploy user's code (it is off during a rotation); a server that keeps none gets the log without it, said as info, never a refusal.
+- Whether the server keeps the flag (`flagKept`) is read with `lsattr` on the nearest directory of the log's filesystem the deploy user may read, from the log's directory up, and taken as kept with none or with no `chattr` (its refusal says so): only a filesystem read to have none is one without it. It holds only where devopsy's root is the kernel's (`kernelRoot`, its uid map the whole range): a server that is itself a container's sets none. Elsewhere a `chattr +a` refused is a failure, said.
+- The log's own flag is read with `lsattr` (`appendOnly`) only when the log is the deploy user's, and set again once its owner is put back.
+- The deploy user joins `adm` (`usermod -aG`), so it reads the rotated files, which `lastaction` gives to root in `adm`, 0640: the deploy user can neither append to nor remove them.
+- Under a host root (the tests', a development build's), root's uid is the user devopsy runs as (`setupHost.rootUID`, the script's `ruid`): no one else can make an owner there.
+- Without `chattr` or `logrotate` the rotation alone is refused (`RefusalRotation`), its fix the tools topic, the log made all the same, and the two tools are said by that refusal only, never also as tools missing (`serverTool.activity`).
+- The rotation's file is devopsy's text (`setup.LogrotateText`), put by `hostPut` with `logrotate -d` as its check and its temporary file outside `/etc/logrotate.d/`, where logrotate reads any name: `-d` exits 0 on a syntax error, so the text's tests are the guard for its syntax.
+- The text sets every directive that names, places, copies, mails or compresses the rotated files (`nodateext`, `noolddir`, `start 1`, gzip and `.gz`, and `extension` by one the log's name does not end with, since logrotate has no `noextension`), so the server's `logrotate.conf` changes nothing the reader finds (`path.N`, `path.N.gz`).
+- The text lifts and sets the flag always, each a no-op where the server keeps none: it never follows a read of the flag, which the deploy user may not make.
+- `delaycompress` leaves the newest rotated file plain: a writer that opened the log just before its rename writes into it, never into a file already compressed.
+- `lastaction` gives root only the rotated files that are files, never what a link names.
+- A failure inside the log's step (its directory or the log not made or given back, the flag, `adm`) leaves what of the log comes after it, and the join to `adm` and the rotation go on; only a path refused before anything changes stops the run (`refuse`).
+- Each failure of the root run is said once, by the run, at the apply's level (`failLine`, a warning under `--upgrade`), which marks it per step (`ActivityLogFailed`, `ActivityRotateFailed`) and exits `remote.RootSaid`, the one code of a root run's failure said, shared with `--project-users setup`'s run (`scriptExit`): no second error for its exit, and a step that failed is not judged again, the other one is.
+- An apply whose own line the log does not take either says `W0016` again, with the disk as its fix only where the log's step went or had nothing to do (`activityLeft`): a step refused, not applied or failed was said above with its own fix.
+- `rotate` counts days as `maxage` does, so `maxage` alone removes and no flood of lines evicts a file younger than `max_age` where logrotate runs daily, as the systems run it.
+- The settings are the deploy user's `activity:` (`max_size`, `max_age` rounded up to whole days), never a project's.
+- What the run did is judged again by `rootRunDid`, as every setup root run's is.
+
+## The setup's lines
+
+- Every apply writes one line at its end, whatever exit it takes (`setupLine`, from `applySetup`'s `end`): its result `ok`, `refused` where a refusal stopped it and nothing changed (under `--upgrade` too, whose refusals are warnings), else `failed`.
+- The line is `upgrade` only after an upgrade that replaced devopsy, which passes the version it replaced (`--upgraded-from`, `upgradeApply`) as `was`; an `--upgrade` that replaced none and applies again (the last apply failed) writes `server-setup`'s.
+- An upgrade's apply is judged by the version now in place, the new one once replaced: the record names the old one after a clean apply.
+- A `--server-setup` with nothing to change runs no apply and writes no line.
+
+## Reading
+
+- `--activity` reads through the server's hidden `--activity-read <age>` (a feature, so an older server refuses with the gate's words), which prints the lines as they are; the operator's devopsy filters an environment's and lays them out.
+- The reader reads the rotated files (`.N`, `.N.gz`, the oldest first) whose time reaches the age, and says those it cannot read, never failing on them; a missing live log is an error.
+- Every cell of the view goes through `report.Copyable`, its columns through `internal/layout`.

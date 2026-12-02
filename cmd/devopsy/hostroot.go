@@ -28,6 +28,8 @@ type hostRun struct {
 	// Ptrace adds CAP_SYS_PTRACE, which a host hiding other users' processes (/proc's hidepid)
 	// asks of a root without every capability of the process it looks at.
 	Ptrace bool
+	// Immutable adds CAP_LINUX_IMMUTABLE, for the activity log's append-only flag alone.
+	Immutable bool
 	// Unconfined runs without Docker's AppArmor profile, which a host whose dbus-daemon applies
 	// AppArmor's rules refuses the system bus: the reboot's call to logind alone.
 	Unconfined bool
@@ -61,6 +63,9 @@ func (r hostRun) dockerArgs() []string {
 	}
 	if r.Ptrace {
 		a = append(a, "--cap-add", "SYS_PTRACE")
+	}
+	if r.Immutable {
+		a = append(a, "--cap-add", "LINUX_IMMUTABLE")
 	}
 	if r.Unconfined {
 		a = append(a, "--security-opt", "apparmor=unconfined")

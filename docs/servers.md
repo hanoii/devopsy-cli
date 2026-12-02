@@ -157,6 +157,13 @@ applies the rest, says what it did not apply and why, and exits 1:
   drop-in alone;
 - a missing `flock`, which the firewall's loader takes its lock with:
   the metadata firewall;
+- a missing `logrotate` or `chattr`: the activity log's rotation, the
+  log made all the same;
+- the activity log's path another user could change (a directory
+  above it others may write or a link, its directory not root's or
+  others' to write, the log no regular file (a link, a pipe) or a file
+  with other names
+  ([Activity](activity.md#the-file))): the log and its rotation;
 - Docker without its compose or buildx plugin, below its floor, or a
   missing `tar`, which releases need: nothing of the setup, said all the
   same.
@@ -183,6 +190,7 @@ What it keeps as devopsy wants it:
 | `daemon.json`'s `default-address-pools` | `172.16.0.0/12` and `192.168.0.0/16`, size 24 |
 | Socket buffers | `/etc/sysctl.d/90-devopsy-net.conf`, `net.core.rmem_max` and `wmem_max` at 7500000; a live value lower is raised, a higher one never lowered by a run (it sets 7500000 at each boot: a higher value goes in a sysctl file sorting after it). A container gets what the host allows here, and QUIC asks for more than the kernel's default: a Cloudflare Tunnel's connector warns and runs on smaller buffers without it. It changes nothing on a server with no such service |
 | Mounts drop-in | `/etc/systemd/system/docker.service.d/devopsy-mounts.conf`, `RequiresMountsFor=` the release root, and the project users' directory where `door: space:` names one and it is mounted with `nosuid` and `nodev`, so Docker waits at boot for the volumes they are on; putting it asks for no restart |
+| Activity log | `/var/lib/devopsy/activity.log`, append-only, its directory root's, rotated by `/etc/logrotate.d/devopsy` as the deploy user's `activity:` says, the deploy user added to `adm` to read the rotated files ([Activity](activity.md#the-file)) |
 | Metadata firewall | packets from containers on Docker's bridges (`docker0`, `br-*`) to the cloud's metadata services (`169.254.0.0/16` and the providers' others) dropped, DNS there let through; with `door:` in the server's config, or the door's firewall loaded already, the door's chains too ([Project users](project-users.md#the-firewall)); by `/usr/local/libexec/devopsy-firewall`, loaded at boot (`devopsy-firewall.service`), by `--server-setup` and `--project-users add`, and with the door's at every start of Docker |
 
 What a server with project users needs beyond these is `--project-users
@@ -390,8 +398,9 @@ in `--shell-host`; anywhere else it refuses. It reports in four parts.
 
 - its version and the release settings;
 - its setup as `--server-setup` judges it: whether devopsy set it up,
-  where its record is, the values someone else set that were kept, and
-  whether `/proc` shows every user's processes.
+  where its record is, the values someone else set that were kept,
+  whether `/proc` shows every user's processes, and the activity log's
+  size, with `W0016` while it takes no lines ([Activity](activity.md)).
 
 `projects`, each project a tree under its name with the project user it
 is for, if any ([project users](project-users.md)), and its project uid;
@@ -790,6 +799,11 @@ across servers needs none: it uses a key made for it
 by hand; on `--shell` it reaches the server, not the container.
 
 A key for CI is set up with `--ssh-keys` (Keys on a server, below).
+
+`DEVOPSY_RUN_URL`, set in the job's environment to the run's `https://`
+URL, goes with every session into the server's
+[activity log](activity.md#a-line), so a line there leads to its run.
+Only an `https://` URL of at most 300 bytes is taken.
 
 `install.sh` installs the latest release, and a new devopsy may read a
 project differently than the one on the server. `--match-server-version`

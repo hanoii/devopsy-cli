@@ -2,9 +2,12 @@ package remote
 
 import (
 	"cmp"
+	"fmt"
+	"math/rand/v2"
 	"os"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/compose-spec/compose-go/v2/dotenv"
 )
@@ -31,6 +34,65 @@ const (
 	// and a port included): what a hint to log in as another user names (AsUser).
 	HostEnv = "DEVOPSY_INTERNAL_HOST"
 )
+
+// What every session carries for the server's activity log (internal/activity): the
+// invocation's id, and who claims to run it, never a decision.
+const (
+	// OpEnv is the invocation's id (Op), the same through every session of one operation.
+	OpEnv = "DEVOPSY_INTERNAL_OP"
+	// ByEnv is the operator (Whoami), RunEnv the CI run's URL (RunURLEnv).
+	ByEnv  = "DEVOPSY_INTERNAL_BY"
+	RunEnv = "DEVOPSY_INTERNAL_RUN"
+	// RunURLEnv is the CI run's URL in the operator's process environment (devopsy-action
+	// sets it), never a project's .env: what a server's lines name as run.
+	RunURLEnv = "DEVOPSY_RUN_URL"
+	// CommandTargetEnv carries a `## Needs:` command's address to the devopsy that runs it
+	// (internal/cli), which gives the command no session's id or claims.
+	CommandTargetEnv = "DEVOPSY_INTERNAL_COMMAND_TARGET"
+)
+
+// Op is this devopsy's invocation id (NewOp), set by main: what its sessions carry as OpEnv,
+// each devopsy that opens a session making its own.
+var Op string
+
+// NewOp is a new invocation id, a sync's id's form (SyncIDPattern): the time, then random hex,
+// so two never share one, from one operator or two.
+func NewOp() string {
+	return fmt.Sprintf("%d.%06x", time.Now().Unix(), rand.IntN(1<<24))
+}
+
+// byMax and runMax cap who runs an operation and its CI run's URL, as carried.
+const (
+	byMax  = 256
+	runMax = 300
+)
+
+// claimedBy says whether b is a who a session carries: within its cap, on one line.
+func claimedBy(b string) bool { return b != "" && len(b) <= byMax && !hasControl(b) }
+
+// claimedRun says whether u is a CI run's URL a session carries: https, within its cap, one
+// word.
+func claimedRun(u string) bool {
+	return strings.HasPrefix(u, "https://") && len(u) <= runMax && !hasControl(u) && !strings.ContainsAny(u, " \t")
+}
+
+// Claims are who runs this devopsy's operation and its CI run, as its sessions carry them: the
+// session's own where this devopsy runs in one, else the operator's (Whoami, RunURLEnv).
+func Claims(getenv func(string) string) (by, run string) {
+	s := SessionFrom(getenv)
+	by, run = s.By, s.Run
+	if by == "" && s.Op == "" {
+		if w := Whoami(); claimedBy(w) {
+			by = w
+		}
+	}
+	if run == "" && s.Op == "" {
+		if u := getenv(RunURLEnv); claimedRun(u) {
+			run = u
+		}
+	}
+	return by, run
+}
 
 // commandMax and addressMax cap what a session's values may hold, wherever they are read
 // (SessionFrom) or sent: a value is an argument of a hint, and the door's caller sets them.
@@ -76,6 +138,9 @@ type Session struct {
 	Name string
 	// Host is the server's SSH destination (HostEnv), a login and a port included.
 	Host string
+	// Op, By and Run are the invocation's id and what it claims of who runs it (OpEnv, ByEnv,
+	// RunEnv), for the activity log.
+	Op, By, Run string
 }
 
 // SessionFrom reads the session's values from getenv: the command only as Command writes
@@ -99,6 +164,15 @@ func SessionFrom(getenv func(string) string) Session {
 	if h := getenv(HostEnv); len(h) <= addressMax {
 		if _, _, ok := ParseServer(h); ok {
 			s.Host = h
+		}
+	}
+	if op := getenv(OpEnv); SyncIDPattern.MatchString(op) {
+		s.Op = op
+		if b := getenv(ByEnv); claimedBy(b) {
+			s.By = b
+		}
+		if u := getenv(RunEnv); claimedRun(u) {
+			s.Run = u
 		}
 	}
 	return s
@@ -266,6 +340,16 @@ func sessionExports(t *Target, noColor bool) string {
 	}
 	if len(t.Host) <= addressMax {
 		s += HostEnv + "=" + Quote(t.Host) + "; export " + HostEnv + "\n"
+	}
+	if SyncIDPattern.MatchString(Op) {
+		s += OpEnv + "=" + Op + "; export " + OpEnv + "\n"
+		by, run := Claims(os.Getenv)
+		if by != "" {
+			s += ByEnv + "=" + Quote(by) + "; export " + ByEnv + "\n"
+		}
+		if run != "" {
+			s += RunEnv + "=" + Quote(run) + "; export " + RunEnv + "\n"
+		}
 	}
 	if t.Name != "" {
 		if typed, hint := TypedAddress(t), HintAddress(t); len(typed) <= addressMax && len(hint) <= addressMax {

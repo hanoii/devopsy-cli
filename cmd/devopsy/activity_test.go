@@ -1,0 +1,666 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/hanoii/devopsy-cli/internal/activity"
+	"github.com/hanoii/devopsy-cli/internal/remote"
+	"github.com/hanoii/devopsy-cli/internal/setup"
+)
+
+// activityLines are the lines of the activity log under host, parsed.
+func activityLines(t *testing.T, host string) []activity.Line {
+	t.Helper()
+	var ls []activity.Line
+	for _, raw := range strings.Split(strings.TrimSpace(readString(filepath.Join(host, activity.Path))), "\n") {
+		if raw == "" {
+			continue
+		}
+		var l activity.Line
+		if err := json.Unmarshal([]byte(raw), &l); err != nil {
+			t.Fatalf("%q: %v", raw, err)
+		}
+		ls = append(ls, l)
+	}
+	return ls
+}
+
+// modeOf is path's mode, its type included; 0 where it is missing.
+func modeOf(path string) os.FileMode {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return 0
+	}
+	return fi.Mode() & (os.ModeType | os.ModePerm)
+}
+
+// --server-setup makes the activity log: its directory 0751, the log 0640 and append-only, the
+// rotation's file devopsy's text, in the deploy user's own group on a server with no adm; its
+// first line is the setup's own, naming what it changed. A second run changes nothing of it,
+// sets no flag again, and, with nothing to apply, writes no line.
+func TestServerSetupMakesTheActivityLog(t *testing.T) {
+	t.Parallel()
+	s, host := setupServer(t)
+	out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes", "--root", s.root)
+	want := setup.LogrotateText(currentLogin().name, strconv.Itoa(os.Getgid()), remote.DefaultActivityMaxSize, remote.DefaultActivityMaxDays)
+	if code != 0 || modeOf(filepath.Join(host, activity.Dir)) != os.ModeDir|0o751 || modeOf(filepath.Join(host, activity.Path)) != 0o640 ||
+		!fileExists(filepath.Join(host, "append-only")) || readString(filepath.Join(host, setup.LogrotateFile)) != want ||
+		!strings.Contains(out, "made /var/lib/devopsy/activity.log append-only") {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	ls := activityLines(t, host)
+	if len(ls) != 1 || ls[0].Kind != activity.KindServerSetup || ls[0].Result != activity.ResultOK || ls[0].V != binaryVersion(t) || ls[0].User != currentLogin().name ||
+		!strings.Contains(strings.Join(ls[0].Changed, ","), setup.ItemActivity+","+setup.ItemRotation) || !remote.SyncIDPattern.MatchString(ls[0].Op) {
+		t.Fatalf("its line: %+v", ls)
+	}
+	chattr := readString(filepath.Join(host, "chattr.log"))
+	out, code = s.run(nil, "@devopsy@one:", "--server-setup", "--yes")
+	ls = activityLines(t, host)
+	if code != 0 || readString(filepath.Join(host, "chattr.log")) != chattr || strings.Contains(out, "warning: /var/lib") || len(ls) != 1 {
+		t.Errorf("a second run (%d): %+v\n%s", code, ls, out)
+	}
+}
+
+// On a server with adm, the log is adm's and the deploy user joins it, once; the rotation's
+// file names adm. adm is a group of the test's user other than its own, which it may give a
+// file to.
+func TestServerSetupActivityLogJoinsAdm(t *testing.T) {
+	t.Parallel()
+	gid := ""
+	if groups, err := os.Getgroups(); err == nil {
+		for _, g := range groups {
+			if g != os.Getgid() {
+				gid = strconv.Itoa(g)
+				break
+			}
+		}
+	}
+	if gid == "" {
+		t.Skip("the test's user is in no group but its own, which a group other than its own needs")
+	}
+	s, host := setupServer(t)
+	me := currentLogin().name
+	write(t, filepath.Join(host, "etc", "group"), "adm:x:"+gid+":\n", 0o644)
+	out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes", "--root", s.root)
+	if code != 0 || readString(filepath.Join(host, "etc", "group")) != "adm:x:"+gid+":"+me+"\n" ||
+		!strings.Contains(out, "added "+me+" to the adm group") || !strings.Contains(readString(filepath.Join(host, setup.LogrotateFile)), "create 0640 "+me+" adm\n") {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes"); code != 0 || strings.Contains(out, "adm group") {
+		t.Errorf("a second run (%d):\n%s", code, out)
+	}
+}
+
+// A server that keeps no append-only flag gets the log without it, said as info and never a
+// failure, and chattr is never asked to set it: a filesystem with no such flag, and a server
+// whose root is no root to the kernel (itself a container's, its uid map another), whose
+// chattr +a the kernel refuses. A second run finds nothing to change.
+func TestServerSetupActivityLogWithoutTheFlag(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		env  []string
+		host func(host string)
+	}{
+		"its filesystem keeps none": {env: []string{"FAKE_NOFLAG=1"}},
+		"its root is a user namespace's": {host: func(host string) {
+			if err := os.MkdirAll(filepath.Join(host, "proc", "self"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			write(t, filepath.Join(host, "proc", "self", "uid_map"), "         0     100000      65536\n", 0o644)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s, host := setupServer(t)
+			if c.host != nil {
+				c.host(host)
+			}
+			out, code := s.run(c.env, "@devopsy@one:", "--server-setup", "--yes", "--root", s.root)
+			if code != 0 || !fileExists(filepath.Join(host, activity.Path)) || strings.Contains(readString(filepath.Join(host, "chattr.log")), "+a") {
+				t.Errorf("(%d), chattr asked %q:\n%s", code, readString(filepath.Join(host, "chattr.log")), out)
+			}
+			if out, code := s.run(c.env, "@devopsy@one:", "--server-setup", "--yes"); code != 0 || !strings.Contains(out, "nothing to change") {
+				t.Errorf("a second run (%d):\n%s", code, out)
+			}
+		})
+	}
+}
+
+// Without chattr, the rotation alone is refused with its fix, said once and never also as a
+// tool missing; the log is made all the same, without the flag, and the run fails as a refusal
+// does.
+func TestServerSetupActivityRotationRefusedWithoutItsTools(t *testing.T) {
+	t.Parallel()
+	s, host := setupServer(t)
+	bin := filepath.Join(filepath.Dir(s.root), "bin")
+	out, code := s.run([]string{"PATH=" + pathWithout(t, bin, "chattr")}, "@devopsy@one:", "--server-setup", "--yes", "--root", s.root)
+	// Its words say what goes without it: the flag too, which nothing else says.
+	if code != 1 || strings.Count(out, "no chattr on this server: the activity log is neither append-only nor rotated") != 1 || strings.Contains(out, "the server has no chattr") ||
+		fileExists(filepath.Join(host, setup.LogrotateFile)) || !fileExists(filepath.Join(host, activity.Path)) || fileExists(filepath.Join(host, "append-only")) ||
+		strings.Contains(out, "did not hold") {
+		t.Errorf("(%d):\n%s", code, out)
+	}
+}
+
+// An upgrade that replaced devopsy writes the upgrade's line, from the devopsy it replaced to
+// this one; one that replaced none applies as --server-setup does, and its line says so. The
+// same refusal before anything changed (Docker not answering) is refused on both, as on
+// --server-setup's own.
+func TestUpgradeWritesItsLine(t *testing.T) {
+	t.Parallel()
+	s, host := setupServer(t)
+	write(t, filepath.Join(filepath.Dir(s.root), "home", setup.RecordFile), "devopsy: 0.1.0\n", 0o600)
+	out, code := s.run(nil, remote.ServerSetupFlag, "apply", "--upgrade", "--upgraded-from=0.1.0")
+	ls := activityLines(t, host)
+	if code != 0 || len(ls) != 1 || ls[0].Kind != activity.KindUpgrade || ls[0].Was != "0.1.0" || ls[0].V != binaryVersion(t) ||
+		!strings.HasPrefix(ls[0].Msg, "devopsy upgraded from 0.1.0 to "+binaryVersion(t)) {
+		t.Fatalf("(%d): %+v\n%s", code, ls, out)
+	}
+	write(t, filepath.Join(host, "docker-down"), "", 0o644)
+	for _, c := range []struct {
+		args []string
+		kind string
+	}{
+		{[]string{"apply", "--upgrade", "--upgraded-from=0.1.0"}, activity.KindUpgrade},
+		{[]string{"apply", "--upgrade"}, activity.KindServerSetup},
+		{[]string{"apply"}, activity.KindServerSetup},
+	} {
+		out, code := s.run(nil, append([]string{remote.ServerSetupFlag}, c.args...)...)
+		ls := activityLines(t, host)
+		if last := ls[len(ls)-1]; last.Kind != c.kind || last.Result != activity.ResultRefused {
+			t.Errorf("%v, Docker not answering (%d): %+v\n%s", c.args, code, last, out)
+		}
+	}
+}
+
+// --server-info shows the log's size, and W0016 while lines are counted, with the setup's fix,
+// the log gone included (W0016's first cause); the fix puts the log back and writes its line,
+// which ends the warning.
+func TestServerInfoSaysTheActivityLog(t *testing.T) {
+	t.Parallel()
+	s, host := setupServer(t)
+	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes", "--root", s.root); code != 0 {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	write(t, filepath.Join(filepath.Dir(s.root), "home", activityUnwritten), "x", 0o600)
+	out, _ := s.run(nil, "@devopsy@one:", "--server-info")
+	if !strings.Contains(out, "activity log /var/lib/devopsy/activity.log, ") || !strings.Contains(out, "W0016: the server's activity log does not take devopsy's lines") ||
+		!strings.Contains(out, "lines of devopsy's not taken since the last one it took: 1,") {
+		t.Errorf("%s", out)
+	}
+	if err := os.Remove(filepath.Join(host, activity.Path)); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := s.run(nil, "@devopsy@one:", "--server-info"); !strings.Contains(out, "W0016") {
+		t.Errorf("no W0016 with the log gone:\n%s", out)
+	}
+	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes"); code != 0 {
+		t.Fatalf("its fix (%d):\n%s", code, out)
+	}
+	if out, _ := s.run(nil, "@devopsy@one:", "--server-info"); strings.Contains(out, "W0016") {
+		t.Errorf("W0016 after its fix, on a log that takes lines:\n%s", out)
+	}
+	// A count alone: the fix writes its line and says the log takes lines again.
+	write(t, filepath.Join(filepath.Dir(s.root), "home", activityUnwritten), "xx", 0o600)
+	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes"); code != 0 || !strings.Contains(out, "it takes devopsy's lines again, 2 of them lost before it") {
+		t.Errorf("its fix of a count alone (%d):\n%s", code, out)
+	}
+	// A log that takes no line still (here a pipe, which it refuses, with the sysctl file to
+	// put back so the apply runs): the fix says W0016 stands, its own line not taken either.
+	write(t, filepath.Join(filepath.Dir(s.root), "home", activityUnwritten), "xx", 0o600)
+	if err := os.Remove(filepath.Join(host, setup.SysctlFile)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(host, activity.Path)); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(host, activity.Path), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := s.run(nil, "@devopsy@one:", "--server-setup", "--yes"); !strings.Contains(out, "this apply's line was not taken either") {
+		t.Errorf("W0016 unsaid after a fix whose line was lost too:\n%s", out)
+	}
+}
+
+// --activity lists the server's lines, its JSON the lines as the log holds them; a server with
+// no log says so and fails.
+func TestActivityReadsTheServersLog(t *testing.T) {
+	t.Parallel()
+	s, host := setupServer(t)
+	if out, code := s.run(nil, "@devopsy@one:", "--activity"); code != 1 || !strings.Contains(out, "this server has no activity log") {
+		t.Fatalf("no log (%d):\n%s", code, out)
+	}
+	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes", "--root", s.root); code != 0 {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	out, code := s.run(nil, "@devopsy@one:", "--activity", "--json")
+	if code != 0 || strings.TrimSpace(out) != strings.TrimSpace(readString(filepath.Join(host, activity.Path))) {
+		t.Errorf("--json (%d):\n%s", code, out)
+	}
+	out, code = s.run(nil, "@devopsy@one:", "--activity", "--since", "2h")
+	if code != 0 || !strings.Contains(out, "(server)") || !strings.Contains(out, "server-setup") || !strings.Contains(out, "the server's setup applied: ") {
+		t.Errorf("(%d):\n%s", code, out)
+	}
+	// Its words: an age it cannot read, an age missing, and --json beside --borders, each a
+	// usage error.
+	for _, args := range [][]string{{"--since", "soon"}, {"--since"}, {"--json", "--borders"}, {"--since", "1d", "--later"}} {
+		if out, code := s.run(nil, append([]string{"@devopsy@one:", "--activity"}, args...)...); code != 2 {
+			t.Errorf("%v (%d):\n%s", args, code, out)
+		}
+	}
+}
+
+// An environment's address lists its lines alone; a line that does not parse shows as it is,
+// quoted; every cell goes through report.Copyable.
+func TestActivityViewLines(t *testing.T) {
+	t.Parallel()
+	es := activityEntries(`{"t":"2026-12-01T14:02:11.412Z","op":"1.aaaaaa","kind":"server-setup","phase":"end","result":"ok","user":"devopsy","msg":"the server's setup applied, nothing to change"}
+{"t":"2026-12-01T14:03:00.000Z","op":"2.bbbbbb","kind":"release","phase":"end","result":"failed","env":"shop/prod","by":"ci\u001b[31m","msg":"x"}
+not json` + "\x1b" + `
+`)
+	if got := envLines(es, "shop/prod"); len(got) != 1 || got[0].Line.Kind != "release" {
+		t.Errorf("an environment's lines: %+v", got)
+	}
+	g := activityGrid(es, time.UTC, false).String()
+	if !strings.Contains(g, "2026-12-01 14:02:11  (server)") || !strings.Contains(g, `ci\x1b[31m`) || !strings.Contains(g, `not json\x1b`) || strings.Contains(g, "\x1b") {
+		t.Errorf("%s", g)
+	}
+}
+
+// The client's address from SSH_CONNECTION, an IPv6 one in brackets; none from what is not one.
+func TestSSHFrom(t *testing.T) {
+	t.Parallel()
+	for conn, want := range map[string]string{
+		"203.0.113.7 51544 10.0.0.2 22":    "203.0.113.7:51544",
+		"2001:db8::1 51544 2001:db8::2 22": "[2001:db8::1]:51544",
+		"":                                 "", "x 1 y 22": "", "203.0.113.7 99999 10.0.0.2 22": "", "203.0.113.7 51544": "",
+	} {
+		if got := sshFrom(conn); got != want {
+			t.Errorf("%q: %q, want %q", conn, got, want)
+		}
+	}
+}
+
+// A rotation's file logrotate's check refuses is not put, and the run fails; the log is made
+// all the same.
+func TestServerSetupActivityRotationRefusedByItsCheck(t *testing.T) {
+	t.Parallel()
+	s, host := setupServer(t)
+	out, code := s.run([]string{"FAKE_BAD_ROTATE=1"}, "@devopsy@one:", "--server-setup", "--yes", "--root", s.root)
+	if code != 1 || fileExists(filepath.Join(host, setup.LogrotateFile)) || !fileExists(filepath.Join(host, activity.Path)) || strings.Contains(out, "did not hold") {
+		t.Errorf("(%d):\n%s", code, out)
+	}
+	if ls := activityLines(t, host); len(ls) != 1 || ls[0].Result != activity.ResultFailed {
+		t.Errorf("its line: %+v", ls)
+	}
+}
+
+// A log whose mode someone changed is put back: its flag lifted first, then set again; its
+// lines stay. The deploy user may not read it (mode 0), so its flag reads nowhere, and the
+// rotation still lifts and sets it: what was applied holds.
+func TestServerSetupPutsTheActivityLogBack(t *testing.T) {
+	t.Parallel()
+	s, host := setupServer(t)
+	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes", "--root", s.root); code != 0 {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	log := filepath.Join(host, activity.Path)
+	if err := os.Chmod(log, 0); err != nil {
+		t.Fatal(err)
+	}
+	out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes")
+	if code != 0 || modeOf(log) != 0o640 || !strings.Contains(readString(filepath.Join(host, setup.LogrotateFile)), "chattr -a") || !strings.Contains(out, "gave /var/lib/devopsy/activity.log back to the deploy user") ||
+		!strings.HasSuffix(readString(filepath.Join(host, "chattr.log")), "chattr -a "+log+"\nchattr +a "+log+"\n") || len(activityLines(t, host)) != 2 {
+		t.Errorf("(%d):\n%s", code, out)
+	}
+}
+
+// The log's path is refused before anything changes where a root run could be led elsewhere
+// through it: a directory above it others may write, its directory a link, the log a file with
+// another name. The log is neither made nor rotated, and the run fails as a refusal does.
+func TestServerSetupRefusesALogPathOthersCanChange(t *testing.T) {
+	t.Parallel()
+	for name, prepare := range map[string]func(t *testing.T, host string){
+		"a directory above it others may write": func(t *testing.T, host string) {
+			if err := os.MkdirAll(filepath.Join(host, "var", "lib"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(filepath.Join(host, "var", "lib"), 0o777); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"its directory a link": func(t *testing.T, host string) {
+			if err := os.MkdirAll(filepath.Join(host, "elsewhere"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(filepath.Join(host, "var", "lib"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(filepath.Join(host, "elsewhere"), filepath.Join(host, activity.Dir)); err != nil {
+				t.Fatal(err)
+			}
+		},
+		// Root's, but others may write it: names they put there (rotated files of forged lines)
+		// would stay, and a log swapped while the run acts on it would lead it elsewhere.
+		"its directory others may write": func(t *testing.T, host string) {
+			if err := os.MkdirAll(filepath.Join(host, activity.Dir), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(filepath.Join(host, activity.Dir), 0o777); err != nil {
+				t.Fatal(err)
+			}
+			write(t, filepath.Join(host, activity.Path+".1"), `{"t":"2026-12-01T00:00:00.000Z","kind":"server-setup","phase":"end","result":"ok","msg":"forged"}`+"\n", 0o644)
+		},
+		"the log a file with another name": func(t *testing.T, host string) {
+			if err := os.MkdirAll(filepath.Join(host, activity.Dir), 0o751); err != nil {
+				t.Fatal(err)
+			}
+			write(t, filepath.Join(host, "elsewhere"), "", 0o640)
+			if err := os.Link(filepath.Join(host, "elsewhere"), filepath.Join(host, activity.Path)); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s, host := setupServer(t)
+			prepare(t, host)
+			had := fileExists(filepath.Join(host, activity.Path))
+			out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes", "--root", s.root)
+			if code != 1 || fileExists(filepath.Join(host, setup.LogrotateFile)) || fileExists(filepath.Join(host, activity.Path)) != had ||
+				fileExists(filepath.Join(host, "append-only")) {
+				t.Errorf("(%d):\n%s", code, out)
+			}
+			// --server-info shows no size of a log it refused.
+			if out, _ := s.run(nil, "@devopsy@one:", "--server-info"); strings.Contains(out, "activity log "+activity.Path+", ") {
+				t.Errorf("a refused log's size:\n%s", out)
+			}
+		})
+	}
+}
+
+// An apply that refuses before anything changes still writes its line, refused: here the
+// release root asked, which the deploy user's config cannot take.
+func TestServerSetupRefusedEarlyWritesItsLine(t *testing.T) {
+	t.Parallel()
+	s, host := setupServer(t)
+	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes", "--root", s.root); code != 0 {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	write(t, filepath.Join(filepath.Dir(s.root), "home", "config.yaml"), "releases: [\n", 0o600)
+	other := filepath.Join(filepath.Dir(s.root), "other")
+	out, code := s.run(nil, remote.ServerSetupFlag, "apply", "--root", other)
+	ls := activityLines(t, host)
+	if code != 1 || len(ls) != 2 || ls[1].Result != activity.ResultRefused {
+		t.Errorf("(%d): %+v\n%s", code, ls, out)
+	}
+}
+
+// A chattr +a refused where the server keeps the flag is a failure, said once by the root run:
+// the check after it judges none of the log again, and the run's exit adds no second error.
+func TestServerSetupSaysAFlagNotSetOnce(t *testing.T) {
+	t.Parallel()
+	s, host := setupServer(t)
+	replaceFake(t, filepath.Join(filepath.Dir(s.root), "bin", "chattr"), `#!/bin/sh
+case $1 in +a) echo "chattr: Operation not permitted while setting flags on $2" >&2; exit 1 ;; esac
+`)
+	out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes", "--root", s.root)
+	if code != 1 || strings.Count(out, "devopsy: error: ") != 1 || !fileExists(filepath.Join(host, activity.Path)) || fileExists(filepath.Join(host, "append-only")) {
+		t.Errorf("(%d):\n%s", code, out)
+	}
+	if ls := activityLines(t, host); len(ls) != 1 || ls[0].Result != activity.ResultFailed {
+		t.Errorf("its line: %+v", ls)
+	}
+}
+
+// An apply that only names the release root in the deploy user's config, the directory there
+// and set up already, names it among what it changed.
+func TestServerSetupLineNamesARootOnlyNamed(t *testing.T) {
+	t.Parallel()
+	s, host, vol, config := rootChoice(t)
+	before := readString(config)
+	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes", "--root", vol); code != 0 {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	write(t, config, before, 0o644)
+	out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes", "--root", vol)
+	ls := activityLines(t, host)
+	if code != 0 || len(ls) != 2 || !slices.Equal(ls[1].Changed, []string{string(setup.StepRoot)}) {
+		t.Errorf("(%d) its line %+v:\n%s", code, ls, out)
+	}
+}
+
+// Whether the server keeps the flag is read where the deploy user can read: in a directory
+// closed to it (the steps of --server-setup-howto deploy-user leave the old user's group on
+// it, 0751), its filesystem is read above it, so the run that puts the log back sets the flag
+// too, and the check after it holds. Here the one user is root and the deploy user (a host
+// root), so the directory loses its owner's read bit, and the log its mode.
+func TestServerSetupFlagsALogInADirectoryItCannotRead(t *testing.T) {
+	t.Parallel()
+	s, host := setupServer(t)
+	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes", "--root", s.root); code != 0 {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	dir, log := filepath.Join(host, activity.Dir), filepath.Join(host, activity.Path)
+	if err := os.Chmod(log, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o311); err != nil {
+		t.Fatal(err)
+	}
+	// The test's directory is removed whatever the run left of this one.
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+	out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes")
+	if code != 0 || modeOf(dir) != os.ModeDir|0o751 || modeOf(log) != 0o640 || !fileExists(filepath.Join(host, "append-only")) {
+		t.Errorf("(%d), the directory %v, the log %v, chattr asked %q:\n%s", code, modeOf(dir), modeOf(log), readString(filepath.Join(host, "chattr.log")), out)
+	}
+}
+
+// Each step of the log's run marks its own failure: a rotation its check refuses leaves the
+// log judged after the apply, so a flag that did not hold (a chattr +a that sets nothing) is
+// said beside it.
+func TestServerSetupJudgesTheLogBesideARotationRefused(t *testing.T) {
+	t.Parallel()
+	s, host := setupServer(t)
+	replaceFake(t, filepath.Join(filepath.Dir(s.root), "bin", "chattr"), "#!/bin/sh\nexit 0\n")
+	out, code := s.run([]string{"FAKE_BAD_ROTATE=1"}, "@devopsy@one:", "--server-setup", "--yes", "--root", s.root)
+	if code != 1 || fileExists(filepath.Join(host, "append-only")) || !strings.Contains(out, "did not hold") {
+		t.Errorf("(%d):\n%s", code, out)
+	}
+}
+
+// The setup's facts open nothing at the log's directory's path that is no directory: a pipe
+// there would hold them, so it is said as the path's refusal at once.
+func TestServerSetupFactsNeverWaitOnAPipeAtTheLogsDirectory(t *testing.T) {
+	t.Parallel()
+	s, host := setupServer(t)
+	dir := filepath.Join(host, activity.Dir)
+	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(dir, 0o644); err != nil {
+		t.Skipf("no pipe here: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c := exec.CommandContext(ctx, binary, remote.ServerSetupFlag, "facts")
+	c.Dir, c.Env, c.Stdin = s.project, s.env, strings.NewReader("")
+	out, err := c.CombinedOutput()
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		t.Fatalf("the setup's facts still wait after 5s on a pipe at %s:\n%s", activity.Dir, out)
+	}
+	if err != nil || !strings.Contains(string(out), activity.Dir+" is no directory") {
+		t.Errorf("(%v):\n%s", err, out)
+	}
+}
+
+// Under --upgrade, whose failures are warnings and whose exit is 0, the log's root run says its
+// own failures as warnings too (here chattr +a refused where the server keeps the flag).
+func TestUpgradeSaysTheLogsFailureAsAWarning(t *testing.T) {
+	t.Parallel()
+	s, _ := setupServer(t)
+	write(t, filepath.Join(filepath.Dir(s.root), "home", "server.yaml"), "devopsy: 0.1.0\n", 0o600)
+	replaceFake(t, filepath.Join(filepath.Dir(s.root), "bin", "chattr"), `#!/bin/sh
+case $1 in +a) echo "chattr: Operation not permitted while setting flags on $2" >&2; exit 1 ;; esac
+`)
+	out, code := s.run(nil, remote.ServerSetupFlag, "apply", "--upgrade")
+	if code != 0 || !strings.Contains(out, "append-only") {
+		t.Fatalf("the flag's failure not said (%d):\n%s", code, out)
+	}
+	if strings.Contains(out, "devopsy: error: ") {
+		t.Errorf("an error said by an --upgrade that exits %d:\n%s", code, out)
+	}
+}
+
+// The log's root run's changes are said as it prints them, in order with its failures, whatever
+// the scheduler does: here the devopsy that reads the run is stopped between the log given
+// back and the flag's failure (at chattr -a, let go at the rotation's check), and the log is
+// said given back first only because both travel one pipe (runLines).
+func TestServerSetupSaysTheLogsLinesInTheRunsOrder(t *testing.T) {
+	t.Parallel()
+	s, host := setupServer(t)
+	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes", "--root", s.root); code != 0 {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	// A log to give back (its mode lost) and a rotation to write, whose check runs last.
+	if err := os.Chmod(filepath.Join(host, activity.Path), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(host, setup.LogrotateFile)); err != nil {
+		t.Fatal(err)
+	}
+	held := filepath.Join(host, "held")
+	// The run's shell is the fake docker's own process, its parent the devopsy that reads it.
+	s.fake("chattr", `#!/bin/sh
+h=$DEVOPSY_INTERNAL_HOST_ROOT
+case $1 in
+  -a) rm -f "$h/append-only"
+    p=$(ps -o ppid= -p "$PPID" | tr -d ' ')
+    echo "$p" >"$h/held"
+    kill -STOP "$p" ;;
+  +a) exit 1 ;;
+esac
+`)
+	s.fake("logrotate", `#!/bin/sh
+p=$(cat "$DEVOPSY_INTERNAL_HOST_ROOT/held" 2>/dev/null) && kill -CONT "$p"
+exit 0
+`)
+	// Whatever the run does, the reader goes on: no test waits on a stopped process.
+	let := func() {
+		if b, err := os.ReadFile(held); err == nil {
+			if pid, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil && pid > 1 {
+				_ = syscall.Kill(pid, syscall.SIGCONT)
+			}
+		}
+	}
+	guard := time.AfterFunc(startWait, let)
+	defer guard.Stop()
+	defer let()
+	out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes")
+	if !fileExists(held) {
+		t.Fatalf("chattr -a never ran, so nothing held the run's reader (%d):\n%s", code, out)
+	}
+	given, failed := strings.Index(out, "gave "+activity.Path+" back to the deploy user"), strings.Index(out, "error: devopsy could not make ")
+	if code != 1 || given < 0 || failed < 0 {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	if failed < given {
+		t.Errorf("the flag's failure said before the log it failed on was said given back, the run's reader held between the two:\n%s", out)
+	}
+}
+
+// W0016 names the count beside the server's config, where it is, never a path of the
+// operator's: here the operator has a DEVOPSY_HOME of its own, as on any pair of machines.
+func TestW0016NamesTheServersCountFile(t *testing.T) {
+	t.Parallel()
+	s, _ := setupServer(t)
+	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes", "--root", s.root); code != 0 {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	tmp := filepath.Dir(s.root)
+	served, operator := filepath.Join(tmp, "home"), filepath.Join(tmp, "operator")
+	write(t, filepath.Join(served, activityUnwritten), "xxx", 0o600)
+	// The real fake under another name, and in front of it one that gives every session the
+	// server's config directory, as a login there has its own: the operator's is another.
+	bin := filepath.Join(tmp, "bin")
+	replaceFake(t, filepath.Join(bin, "fakessh.real"), syncFakeSSH)
+	s.fake("fakessh", "#!/bin/sh\n[ \"$1\" = -G ] || export DEVOPSY_HOME="+remote.Quote(served)+"\nexec \"$(dirname \"$0\")/fakessh.real\" \"$@\"\n")
+	env := []string{"DEVOPSY_HOME=" + operator}
+	// --server-setup with no --yes and no terminal shows the server's state, then fails to ask.
+	for _, args := range [][]string{{"--server-info"}, {"--server-setup"}} {
+		out, _ := s.run(env, append([]string{"@devopsy@one:"}, args...)...)
+		if !strings.Contains(out, "W0016") || !strings.Contains(out, "lines of devopsy's not taken since the last one it took: 3,") {
+			t.Fatalf("%s: no W0016 of the server's count:\n%s", args[0], out)
+		}
+		// The path alone: --server-info's layout may put it on a row of its own.
+		if !strings.Contains(out, filepath.Join(served, activityUnwritten)) {
+			t.Errorf("%s: W0016 does not name the server's count, %s:\n%s", args[0], filepath.Join(served, activityUnwritten), out)
+		}
+		if strings.Contains(out, filepath.Join(operator, activityUnwritten)) {
+			t.Errorf("%s: W0016 names a file on the operator, %s, which holds no count:\n%s", args[0], filepath.Join(operator, activityUnwritten), out)
+		}
+	}
+}
+
+// Under --upgrade, a root run's own failure (here chattr +a refused) leaves the apply's end to
+// name --server-setup, the fix every other failure of an --upgrade names.
+func TestUpgradeNamesServerSetupAfterARootRunsOwnFailure(t *testing.T) {
+	t.Parallel()
+	s, host := setupServer(t)
+	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes", "--root", s.root); code != 0 {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	// The log's flag lost, the one thing this --upgrade has to put back, and chattr refusing it.
+	if err := os.Remove(filepath.Join(host, "append-only")); err != nil {
+		t.Fatal(err)
+	}
+	s.fake("chattr", `#!/bin/sh
+case $1 in +a) echo "chattr: Operation not permitted while setting flags on $2" >&2; exit 1 ;; esac
+`)
+	out, code := s.run(nil, remote.ServerSetupFlag, "apply", "--upgrade")
+	if code != 0 || !strings.Contains(out, "devopsy: warning: devopsy could not make ") || !strings.Contains(out, "append-only") {
+		t.Fatalf("the flag's failure not said as a warning (%d):\n%s", code, out)
+	}
+	if !strings.Contains(out, "--server-setup") {
+		t.Errorf("a root run's own failure under --upgrade names no way out, where every failure its apply words itself says to run --server-setup:\n%s", out)
+	}
+}
+
+// An apply whose own line the log does not take either says W0016 again, with the disk as its
+// fix only where the log's step went: here the log's path refused (a pipe at it), said above
+// with its own fix, so W0016 points back at it.
+func TestServerSetupW0016FixFollowsWhatKeptTheLineOut(t *testing.T) {
+	t.Parallel()
+	s, host := setupServer(t)
+	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes", "--root", s.root); code != 0 {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	write(t, filepath.Join(filepath.Dir(s.root), "home", activityUnwritten), "xx", 0o600)
+	if err := os.Remove(filepath.Join(host, setup.SysctlFile)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(host, activity.Path)); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(host, activity.Path), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	out, _ := s.run(nil, "@devopsy@one:", "--server-setup", "--yes")
+	if !strings.Contains(out, "is no file of its own") || !strings.Contains(out, "this apply's line was not taken either") {
+		t.Fatalf("the control: the log's path refused, W0016 said again:\n%s", out)
+	}
+	if strings.Contains(out, "free the disk") {
+		t.Errorf("W0016's fix sends to the disk while the log's path was refused:\n%s", out)
+	}
+}

@@ -60,6 +60,13 @@ func TestSessionFromTakesOnlyWhatParses(t *testing.T) {
 		// The server's SSH destination, which a hint to log in as another user names.
 		{map[string]string{HostEnv: "admin@vm1:2222"}, Session{Host: "admin@vm1:2222"}},
 		{map[string]string{HostEnv: "vm1;reboot"}, Session{}},
+		// The operation's id with what the session claims of who runs it, taken only beside an
+		// id that parses; a run's URL only as https, one word within its cap.
+		{map[string]string{OpEnv: "1764597611.3fa2c1", ByEnv: "ci@runner", RunEnv: "https://ci.example.com/runs/1"},
+			Session{Op: "1764597611.3fa2c1", By: "ci@runner", Run: "https://ci.example.com/runs/1"}},
+		{map[string]string{OpEnv: "1764597611", ByEnv: "ci@runner", RunEnv: "https://ci.example.com/runs/1"}, Session{}},
+		{map[string]string{OpEnv: "1764597611.3fa2c1", ByEnv: "ci\x1b[31m", RunEnv: "http://ci.example.com/runs/1"}, Session{Op: "1764597611.3fa2c1"}},
+		{map[string]string{OpEnv: "1764597611.3fa2c1", ByEnv: strings.Repeat("b", byMax+1), RunEnv: "https://ci.example.com/" + strings.Repeat("r", runMax)}, Session{Op: "1764597611.3fa2c1"}},
 	} {
 		if got := SessionFrom(getenv(c.env)); got != c.want {
 			t.Errorf("%v: %+v, want %+v", c.env, got, c.want)
@@ -177,5 +184,37 @@ func TestAsUser(t *testing.T) {
 		if _, _, ok := ParseServer(strings.TrimSuffix(AsUser(host, "deploy"), ":")); !ok {
 			t.Errorf("AsUser(%q) does not parse back", host)
 		}
+	}
+}
+
+// Who runs an operation is the session's claim where devopsy runs in one, never the server's
+// own environment's; outside one, the operator's, its run's URL from DEVOPSY_RUN_URL when it is
+// https.
+func TestClaims(t *testing.T) {
+	t.Parallel()
+	in := map[string]string{OpEnv: "1764597611.3fa2c1", ByEnv: "ci@runner", RunURLEnv: "https://ci.example.com/runs/2"}
+	if by, run := Claims(getenv(in)); by != "ci@runner" || run != "" {
+		t.Errorf("in a session: %q %q", by, run)
+	}
+	if _, run := Claims(getenv(map[string]string{RunURLEnv: "https://ci.example.com/runs/2"})); run != "https://ci.example.com/runs/2" {
+		t.Errorf("the operator's run: %q", run)
+	}
+	if _, run := Claims(getenv(map[string]string{RunURLEnv: "file:///etc/passwd"})); run != "" {
+		t.Errorf("a run's URL that is no https: %q", run)
+	}
+}
+
+// Every session carries the invocation's id, and what it claims of who runs it beside it.
+// Not parallel: it sets Op.
+func TestSessionExportsTheOp(t *testing.T) {
+	was := Op
+	t.Cleanup(func() { Op = was })
+	Op = "1764597611.3fa2c1"
+	if s := sessionExports(&Target{Host: "devopsy@vm1"}, false); !strings.Contains(s, OpEnv+"=1764597611.3fa2c1; export "+OpEnv+"\n") || !strings.Contains(s, ByEnv+"=") {
+		t.Errorf("an op:\n%s", s)
+	}
+	Op = ""
+	if s := sessionExports(&Target{Host: "devopsy@vm1"}, false); strings.Contains(s, OpEnv) || strings.Contains(s, ByEnv) {
+		t.Errorf("no op:\n%s", s)
 	}
 }

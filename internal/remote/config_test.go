@@ -155,8 +155,14 @@ func TestInstancesSetting(t *testing.T) {
 	if tg, err := LoadTarget(dir, "vm1:site1/prod", nil); err != nil || tg.Path != "shop/site1/prod" || tg.ComposeName() != "shop-site1-prod" || len(tg.Levels) != 2 {
 		t.Fatalf("required, given: %+v %v", tg, err)
 	}
-	if tg, err := DescribeTarget(dir, "prod", nil); err != nil || tg.Path != "shop/<instance>/prod" {
+	// Leniently, the instance unknown in its path, which InstanceMissing refuses as the strict
+	// resolution does; a target with its instance passes.
+	tg, err := DescribeTarget(dir, "prod", nil)
+	if err != nil || tg.Path != "shop/<instance>/prod" || InstanceMissing(tg) == nil || !strings.Contains(InstanceMissing(tg).Error(), "shop needs an instance") {
 		t.Fatalf("describe: %+v %v", tg, err)
+	}
+	if tg, err := LoadTarget(dir, "vm1:site1/prod", nil); err != nil || InstanceMissing(tg) != nil {
+		t.Fatalf("an instance given, missing: %v", InstanceMissing(tg))
 	}
 	if tg, err := LoadTarget(dir, "vm1:prod", func(k string) (string, bool) { return "site2", k == "DEVOPSY_INSTANCE" }); err != nil || tg.Instance != "site2" {
 		t.Fatalf("required, from .env: %+v %v", tg, err)
@@ -666,6 +672,37 @@ func TestReleaseSettings(t *testing.T) {
 	write(t, project, "gc:\n  containers: 1d\n")
 	if _, err := readConfigFile(project, false); err == nil || !strings.Contains(err.Error(), "never to a project") {
 		t.Errorf("a project's gc: %v", err)
+	}
+	// activity: the log's retention, 10 MiB and 366 days by default, an age rounded up to
+	// whole days, never a project's.
+	write(t, filepath.Join(home, ConfigFile), "releases:\n  keep: 2\n")
+	if r, err := ReleaseSettings(); err != nil || r.Activity.MaxSize != 10<<20 || r.Activity.MaxDays != 366 {
+		t.Errorf("activity's defaults: %+v, %v", r.Activity, err)
+	}
+	write(t, filepath.Join(home, ConfigFile), "activity:\n  max_size: 500K\n  max_age: 36h\n")
+	if r, err := ReleaseSettings(); err != nil || r.Activity.MaxSize != 500<<10 || r.Activity.MaxDays != 2 {
+		t.Errorf("activity: %+v, %v", r.Activity, err)
+	}
+	// The longest age a duration holds rounds up without overflowing into a negative count.
+	write(t, filepath.Join(home, ConfigFile), "activity:\n  max_age: 106751d\n")
+	if r, err := ReleaseSettings(); err != nil || r.Activity.MaxDays != 106751 {
+		t.Errorf("activity: the longest age: %+v, %v", r.Activity, err)
+	}
+	for conf, want := range map[string]string{
+		"activity:\n  syslog: true\n":   `activity: unknown key "syslog" (max_size, max_age)`,
+		"activity:\n  max_size: 10MB\n": `activity: max_size: bytes, or a number with K, M or G (500K, 10M), not "10MB"`,
+		"activity:\n  max_size: 0\n":    `activity: max_size: bytes`,
+		"activity:\n  max_age: 1y\n":    `activity: max_age: a duration (6h, 90m) or days (7d), not "1y"`,
+		"activity:\n  max_age: [1d]\n":  `activity: max_age: one value`,
+	} {
+		write(t, filepath.Join(home, ConfigFile), conf)
+		if _, err := ReleaseSettings(); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v", conf, err)
+		}
+	}
+	write(t, project, "activity:\n  max_age: 1d\n")
+	if _, err := readConfigFile(project, false); err == nil || !strings.Contains(err.Error(), "never to a project") {
+		t.Errorf("a project's activity: %v", err)
 	}
 }
 

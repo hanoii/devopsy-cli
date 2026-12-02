@@ -182,7 +182,7 @@ aliases:
 # compose goes through devopsy's checks. Never from a project.
 door:
   # The deploy user's directory for it, on a mount of its own with nosuid and nodev.
-  space: /var/lib/devopsy/door
+  space: /srv/devopsy-door
   # Asked about labels under prefix: its stdin the rendered file, exit 0 allows.
   vets:
     - prefix: proxy.
@@ -232,6 +232,17 @@ firewall:
   # --server-setup, and is refused where door: is set or the door's
   # firewall is loaded. Default: block.
   metadata: block
+
+# This server's activity log, /var/lib/devopsy/activity.log, rotated by
+# the system's logrotate as devopsy @<server> --server-setup sets it.
+# Never from a project.
+activity:
+  # The log is rotated past this size, at logrotate's daily run, and
+  # monthly anyway: bytes, or K, M or G. Default: 10M.
+  max_size: 10M
+  # Rotated files older than this go: a duration (36h) rounded up to
+  # whole days, or days (7d). Default: 366d.
+  max_age: 366d
 
 # The ages devopsy @<server> --gc goes by, each a duration (36h, 90m) or
 # days (7d). Never from a project.

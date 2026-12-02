@@ -268,7 +268,17 @@ firewall:
 gc:
   containers: 1d       # exited one-off containers older than this go (1d)
   build_cache: 30d     # build cache unused this long goes, on every builder (30d)
+activity:
+  max_size: 10M        # the activity log is rotated past this size, and monthly (10M)
+  max_age: 366d        # rotated files older than this go, in whole days (366d)
 ```
+
+`activity:` is the rotation of the server's activity log
+([Activity](activity.md)), written by its next `--server-setup` (or by
+`--upgrade`, which applies the setup once per devopsy version) into
+`/etc/logrotate.d/devopsy`: `max_size` in bytes or with
+`K`, `M` or `G`, `max_age` a duration or a number of days, rounded up to
+whole days, logrotate's unit.
 
 `gc:` is the ages `devopsy @<server> --gc` goes by: `containers` for
 the exited containers of `compose run` and the like, `build_cache` for

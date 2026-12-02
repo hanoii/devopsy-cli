@@ -115,7 +115,7 @@ func serverFacts() (remote.ServerInfo, error) {
 		}
 	})
 	info.Disks = diskFacts(info.Root, info.Docker.RootDir, containerdRoot(info.Docker), info.SnapshotRoot, true)
-	info.Missing = missingTools(anyTool)
+	info.Missing = missingTools(toolsSaid)
 	trees := doorTrees(info.Root)
 	// The containers beside the environments: neither reads the other.
 	var containersRead sync.WaitGroup
@@ -514,7 +514,7 @@ func diskFacts(root, docker, containerd, snapshots string, reflink bool) []remot
 			devs = append(devs, ^uint64(0))
 			return
 		}
-		dev := uint64(fi.Sys().(*syscall.Stat_t).Dev)
+		dev := deviceOf(fi)
 		if i := slices.Index(devs, dev); i >= 0 {
 			disks[i].Paths = append(disks[i].Paths, label)
 			return

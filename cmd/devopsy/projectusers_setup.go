@@ -531,8 +531,7 @@ func readProcesses(h setupHost, f *setup.DoorFacts) {
 		setup.FileFact{Item: setup.ItemProcesses, Path: setup.ProcUnit, InSync: p.Group != "" && string(unitText) == setup.ProcUnitText(p.Group), Missing: unitText == nil},
 		setup.FileFact{Item: setup.ItemProcesses, Path: setup.ProcUnitLink, Link: setup.ProcUnit, InSync: link == setup.ProcUnit})
 	if p.Polkit {
-		have, err := os.ReadFile(h.path(setup.PolkitDropIn))
-		f.Files = append(f.Files, setup.FileFact{Item: setup.ItemProcesses, Path: setup.PolkitDropIn, InSync: string(have) == setup.PolkitDropInText(), Missing: err != nil})
+		f.Files = append(f.Files, fileFact(h, setup.ItemProcesses, setup.PolkitDropIn, setup.PolkitDropInText()))
 	}
 }
 
@@ -668,10 +667,12 @@ func applyDoorSetup(h setupHost, dir string, said []string, ref string) int {
 		run := doorSetupRun(h.root, owner, f.Space, flag(space && f.SpaceAction != ""), flag(space && f.SpaceMode != ""), rd.unit, unitText, flag(mount),
 			dropin, flag(procs), me.Username, procText, polkit, remote.QuoteWord(filepath.Base(rd.unit)), rd.dropinBare)
 		// Each line said as the run prints it, in order with what the run says itself.
-		runErr = run.run(io.MultiWriter(&out, &lineWriter{line: func(l string) { sayDoorSetupLines(l, me.Username, f) }}), func(err error) error { return err })
-		var ee *exec.ExitError
+		w := runLines(&out, func(l string) bool { return doorSetupLine(l, me.Username, f) }, nil)
+		run.Stderr = w
+		runErr = run.run(w, func(err error) error { return err })
+		w.Flush()
 		switch {
-		case errors.As(runErr, &ee) && ee.ExitCode() == remote.DoorSetupSaid:
+		case scriptExit(runErr):
 			// The run's own failure, each said by the run.
 			failures++
 		case runErr != nil:
@@ -765,10 +766,11 @@ func appendDoorConfig(file, space string) error {
 	return editConfig(file, func(have []byte) ([]byte, error) { return setup.AppendDoorConfig(have, space) })
 }
 
-// sayDoorSetupLines says what the root run changed, line by line
-// (remote.ProjectUsersSetupScript's), who the deploy user, f the facts the run went by.
-func sayDoorSetupLines(out, who string, f setup.DoorFacts) {
-	for _, l := range strings.Split(out, "\n") {
+// doorSetupLine says what the root run changed (remote.ProjectUsersSetupScript's), one line
+// of it, who the deploy user, f the facts the run went by: false for a line not of the run's
+// words (runLines).
+func doorSetupLine(l, who string, f setup.DoorFacts) bool {
+	{
 		word, rest, _ := strings.Cut(l, " ")
 		switch word {
 		case remote.SetupPut:
@@ -795,14 +797,50 @@ func sayDoorSetupLines(out, who string, f setup.DoorFacts) {
 			report.Info("hid each user's processes from the others; members of " + setup.ProcGroup + " see all")
 		case remote.DoorSetupPolkit:
 			report.Info("restarted polkit so it sees every process")
+		case "failed":
+			// A step's failure, said by the run (DoorSetupSpaceFailed, DoorSetupProcsFailed).
+		default:
+			return false
 		}
 	}
+	return true
 }
 
 // lineWriter hands line each whole line written to it, without its newline, as it comes.
 type lineWriter struct {
 	line func(string)
 	buf  []byte
+}
+
+// Flush hands line what was written after the last newline, if anything: a run's last words
+// without one.
+func (w *lineWriter) Flush() {
+	if len(w.buf) > 0 {
+		w.line(string(w.buf))
+		w.buf = nil
+	}
+}
+
+// runLines is a root run's output, the same writer for its stdout and its stderr
+// (hostRun.Stderr), which exec then gives one pipe, so its lines come in the order the run
+// printed them: each line into out, then, with say, said as it comes (sayRunLine). With no
+// say they are held in out, said later, after what they follow from. Flush it after the run.
+func runLines(out io.Writer, say func(string) bool, quiet func() bool) *lineWriter {
+	return &lineWriter{line: func(l string) {
+		_, _ = io.WriteString(out, l+"\n")
+		if say != nil {
+			sayRunLine(l, say, quiet)
+		}
+	}}
+}
+
+// sayRunLine says l, a line of a root run: by say, which says the run's own words and is false
+// for any other line (a tool's words, a failure the run worded), which goes to stderr as it
+// is, unless quiet says to drop it now.
+func sayRunLine(l string, say func(string) bool, quiet func() bool) {
+	if !say(l) && (quiet == nil || !quiet()) {
+		_, _ = os.Stderr.Write([]byte(l + "\n"))
+	}
 }
 
 func (w *lineWriter) Write(p []byte) (int, error) {

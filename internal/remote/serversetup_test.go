@@ -1,12 +1,16 @@
 package remote
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/setup"
 	"github.com/hanoii/devopsy-cli/internal/testfile"
 )
@@ -279,5 +283,145 @@ func TestSetupRootScriptRefusedLeavesNoFile(t *testing.T) {
 	left, _ := filepath.Glob(filepath.Join(host, filepath.Dir(setup.DeployUserFile), "*"))
 	if len(left) != 0 {
 		t.Errorf("a refused run left %v", left)
+	}
+}
+
+// The activity log's root run parses as sh; what it does runs through the setup's tests
+// (cmd/devopsy), against their fakes of chattr, lsattr, usermod and logrotate.
+func TestActivityRootScriptParses(t *testing.T) {
+	t.Parallel()
+	if out, err := exec.Command("sh", "-n", "-c", ActivityRootScript).CombinedOutput(); err != nil {
+		t.Fatalf("sh -n: %v\n%s", err, out)
+	}
+}
+
+// The activity log's root run judges the path again before it acts, what the facts judged
+// changed since: a directory above the log others may write since makes it touch nothing,
+// say why, and exit RootSaid.
+func TestActivityRootScriptJudgesThePathAgain(t *testing.T) {
+	t.Parallel()
+	// The path as it is, no link in it (macOS's /var), so only the directory others may write
+	// refuses it.
+	host, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib := filepath.Join(host, "var", "lib")
+	if err := os.MkdirAll(lib, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(lib, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	owner := strconv.Itoa(os.Getuid()) + ":" + strconv.Itoa(os.Getgid())
+	c := exec.Command("sh", "-c", ActivityRootScript, "sh", host, owner, "deploy", "", "", "dir log")
+	out, err := c.CombinedOutput()
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) || ee.ExitCode() != RootSaid || !strings.Contains(string(out), "error: ") {
+		t.Errorf("exit %v:\n%s", err, out)
+	}
+	if _, err := os.Lstat(filepath.Join(host, activity.Dir)); err == nil {
+		t.Error("the log's directory was made under a directory others may write")
+	}
+}
+
+// The run takes no log directory others may write, root's as it may be: they could have put
+// names there, and swap the log for a link while the run acts on it (here the fake chmod does,
+// as the run would close the directory). It refuses before touching anything.
+func TestActivityRootScriptRefusesADirectoryOthersWrite(t *testing.T) {
+	t.Parallel()
+	// The path as it is, no link in it (macOS's /var), so safe_path takes it.
+	tmp, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, bin := filepath.Join(tmp, "host"), filepath.Join(tmp, "bin")
+	dir, log, victim := filepath.Join(host, activity.Dir), filepath.Join(host, activity.Path), filepath.Join(tmp, "victim")
+	for _, d := range []string{dir, bin} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The log's directory root's (the test's user, under a host root) and others' to write.
+	if err := os.Chmod(dir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	for f, mode := range map[string]os.FileMode{log: 0o644, victim: 0o600} {
+		if err := os.WriteFile(f, []byte("x\n"), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	chmod, err := exec.LookPath("chmod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := testfile.Write(filepath.Join(bin, "chmod"), []byte(`#!/bin/sh
+for last; do :; done
+if [ "$last" = "`+dir+`" ]; then rm -f "`+log+`" && ln -s "`+victim+`" "`+log+`"; fi
+exec "`+chmod+`" "$@"
+`), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	owner := strconv.Itoa(os.Getuid()) + ":" + strconv.Itoa(os.Getgid())
+	c := exec.Command("sh", "-c", ActivityRootScript, "sh", host, owner, "deploy", "", "", "dir log")
+	// chown is in /usr/sbin on macOS.
+	c.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH")+":/usr/sbin:/sbin")
+	out, err := c.CombinedOutput()
+	fi, serr := os.Stat(victim)
+	if serr != nil {
+		t.Fatal(serr)
+	}
+	var ee *exec.ExitError
+	if got := fi.Mode().Perm(); got != 0o600 || !errors.As(err, &ee) || ee.ExitCode() != RootSaid {
+		t.Errorf("the file a name swapped in leads to went from 0600 to %04o (%v):\n%s", got, err, out)
+	}
+}
+
+// A failure inside the log's step (here its directory not made, /var/lib taking no new name)
+// leaves the rest of that step, said, and the rotation, a step of its own, is still put; the
+// run exits RootSaid.
+func TestActivityRootScriptPutsTheRotationAfterTheLogFailed(t *testing.T) {
+	t.Parallel()
+	if os.Getuid() == 0 {
+		t.Skip("root makes a directory whatever its parent's mode")
+	}
+	// The path as it is, no link in it (macOS's /var), so safe_path takes it.
+	tmp, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, bin := filepath.Join(tmp, "host"), filepath.Join(tmp, "bin")
+	lib := filepath.Join(host, "var", "lib")
+	for _, d := range []string{lib, filepath.Join(host, "etc"), bin} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// /var/lib takes no new name (a read-only filesystem, a full disk): the log's directory is
+	// not made.
+	if err := os.Chmod(lib, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(lib, 0o755) })
+	if err := testfile.Write(filepath.Join(bin, "logrotate"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	owner := strconv.Itoa(os.Getuid()) + ":" + strconv.Itoa(os.Getgid())
+	rotate := setup.LogrotateText("deploy", "adm", 10<<20, 366)
+	c := exec.Command("sh", "-c", ActivityRootScript, "sh", host, owner, "deploy", "", rotate, "dir log")
+	c.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH")+":/usr/sbin:/sbin")
+	out, err := c.Output()
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) || ee.ExitCode() != RootSaid || !slices.Contains(strings.Split(string(out), "\n"), ActivityLogFailed) {
+		t.Fatalf("the log's step did not fail as the test means it to (%v):\n%s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(host, activity.Dir)); err == nil {
+		t.Fatal("the log's directory was made")
+	}
+	if !slices.Contains(strings.Split(string(out), "\n"), ActivityPutRotate) {
+		t.Errorf("the rotation, an independent step, was not put after the log's step failed:\n%s", out)
+	}
+	if b, err := os.ReadFile(filepath.Join(host, setup.LogrotateFile)); err != nil || string(b) != rotate {
+		t.Errorf("%s: %v", setup.LogrotateFile, err)
 	}
 }

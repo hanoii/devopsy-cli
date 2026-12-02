@@ -23,6 +23,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/howto"
 	"github.com/hanoii/devopsy-cli/internal/pathlock"
@@ -77,6 +78,8 @@ type setupRead struct {
 	// dropin is the mounts drop-in's text devopsy wants (mountsDropInWant), "" where refused,
 	// and space the door's space it names, "" for none (or none mounted).
 	dropin, space string
+	// rotation is the activity log's rotation's text devopsy wants (setup.LogrotateText).
+	rotation string
 }
 
 // mountsDropInWant is the mounts drop-in's text, from the release root and the door's space
@@ -110,8 +113,14 @@ func mountsDropInWant(h setupHost, root, space string, mounting bool) (string, *
 
 // mountsDropInFact is the mounts drop-in against text, devopsy's want.
 func mountsDropInFact(h setupHost, text string) setup.FileFact {
-	have, err := os.ReadFile(h.path(setup.MountsDropIn))
-	return setup.FileFact{Item: setup.ItemMounts, Path: setup.MountsDropIn, InSync: string(have) == text, Missing: err != nil}
+	return fileFact(h, setup.ItemMounts, setup.MountsDropIn, text)
+}
+
+// fileFact is the file at path on h, of item, against text, devopsy's want for it: in sync
+// when it reads the same, missing when it does not read.
+func fileFact(h setupHost, item, path, text string) setup.FileFact {
+	have, err := os.ReadFile(h.path(path))
+	return setup.FileFact{Item: item, Path: path, InSync: err == nil && string(have) == text, Missing: err != nil}
 }
 
 // dropInWaits says what a mounts drop-in put changes (space: it names the door's space too),
@@ -188,7 +197,7 @@ func runServerSetupStep(args []string) int {
 		return applySetup(h, a)
 	}
 	return usage(nil, cli.UsageError{Flag: remote.ServerSetupFlag, Word: strings.Join(args[:min(1, len(args))], ""), Needs: "facts or apply",
-		Usage: remote.ServerSetupFlag + " facts [--root <path>] | apply [--root <path>] [--keep <part>=<sha256>]... [--replace <part>=<sha256>]... [--restart | --restart-idle] [--upgrade] [--said=<id>,...]"})
+		Usage: remote.ServerSetupFlag + " facts [--root <path>] | apply " + applyUsage})
 }
 
 // setupApply is what an apply was asked: the answers by part, a restart now (idle: only
@@ -207,12 +216,18 @@ type setupApply struct {
 	// root is the release root the operator chose (--root), which the apply names as
 	// releases: root in the deploy user's config first, "" for none.
 	root string
+	// from is the devopsy an upgrade replaced (--upgraded-from=<version>), "" for none: the
+	// apply's line is then the upgrade's.
+	from string
 }
+
+// applyUsage is the words an apply takes (parseApply), in every usage that names them.
+const applyUsage = "[--root <path>] [--keep <part>=<sha256>]... [--replace <part>=<sha256>]... [--restart | --restart-idle] [--upgrade [--upgraded-from=<version>]] [--said=<id>,...]"
 
 // parseApply reads an apply's words, flag the flag and words before them, for its usage errors.
 func parseApply(flag string, args []string) (setupApply, error) {
 	bad := func(u cli.UsageError) error {
-		u.Usage = flag + " [--root <path>] [--keep <part>=<sha256>]... [--replace <part>=<sha256>]... [--restart | --restart-idle] [--upgrade] [--said=<id>,...]"
+		u.Usage = flag + " " + applyUsage
 		return u.Err()
 	}
 	a := setupApply{answers: map[string]setup.Answer{}}
@@ -246,6 +261,13 @@ func parseApply(flag string, args []string) (setupApply, error) {
 			a.answers[part] = setup.Answer{Replace: args[i] == "--replace", Digest: sum}
 			i++
 		default:
+			if v, ok := strings.CutPrefix(args[i], upgradedFrom); ok {
+				if v == "" {
+					return a, bad(cli.UsageError{Flag: flag + " " + strings.TrimSuffix(upgradedFrom, "="), Needs: "<version>"})
+				}
+				a.from = v
+				continue
+			}
 			if ids, ok := strings.CutPrefix(args[i], "--said="); ok {
 				a.said = []string{}
 				for id := range strings.SplitSeq(ids, ",") {
@@ -263,6 +285,9 @@ func parseApply(flag string, args []string) (setupApply, error) {
 	}
 	if a.upgrade && (a.restart || len(a.answers) > 0 || a.root != "") {
 		return a, bad(cli.UsageError{Flag: flag + " --upgrade", Word: "answer, no root and no restart"})
+	}
+	if a.from != "" && !a.upgrade {
+		return a, bad(cli.UsageError{Flag: flag, Word: upgradedFrom + a.from, Details: []string{"it goes with --upgrade only"}})
 	}
 	return a, nil
 }
@@ -330,8 +355,7 @@ func readSetupAt(h setupHost, hd hostDocker, proposed string) (setupRead, error)
 		}
 	}
 
-	have, readErr := os.ReadFile(h.path(setup.SysctlFile))
-	f.Files = append(f.Files, setup.FileFact{Item: setup.ItemBuffers, Path: setup.SysctlFile, InSync: string(have) == setup.SysctlText(), Missing: readErr != nil})
+	f.Files = append(f.Files, fileFact(h, setup.ItemBuffers, setup.SysctlFile, setup.SysctlText()))
 	for _, k := range setup.BufferKeys {
 		live, _ := os.ReadFile(h.path(setup.BufferPath(k)))
 		n, _ := strconv.ParseInt(strings.TrimSpace(string(live)), 10, 64)
@@ -354,6 +378,11 @@ func readSetupAt(h setupHost, hd hostDocker, proposed string) (setupRead, error)
 		f.Files = append(f.Files, mountsDropInFact(h, text))
 	}
 
+	act, rotation, refusals := activityRead(h, loginOn(h), r)
+	f.Activity, rd.rotation = act, rotation.text
+	f.Files = append(f.Files, rotation.FileFact)
+	f.Refusals = append(f.Refusals, refusals...)
+
 	// Volumes only while devopsy may name another root, judged once for them all.
 	if rootFixed(r, d) == nil {
 		f.Candidates = rootCandidates(h, hd, f.Root)
@@ -362,7 +391,7 @@ func readSetupAt(h setupHost, hd hostDocker, proposed string) (setupRead, error)
 	// The door's tools only where the server has project users: without one they matter only
 	// to --project-users add, which refuses without them.
 	projectUsers := d != nil && len(d.Users) > 0
-	f.Missing = missingTools(func(t serverTool) bool { return !t.required && (!t.door || projectUsers) })
+	f.Missing = missingTools(func(t serverTool) bool { return !t.required && !t.activity && (!t.door || projectUsers) })
 	allow := r.Firewall.Metadata == remote.MetadataAllow
 	f.Firewall = firewallFact(h, allow, rd.door)
 	if f.Firewall.State == setup.FirewallRefused {
@@ -403,18 +432,19 @@ func emptyDir(dir string) bool {
 
 // nameReleaseRoot names root as releases: root in the deploy user's config
 // (setup.SetReleaseRoot), as the operator chose it, where rootTakes takes it; the root releases
-// live in already, as an apply cut after its write leaves it, is left as it is.
-func nameReleaseRoot(h setupHost, root string) error {
+// live in already, as an apply cut after its write leaves it, is left as it is. named says
+// whether it wrote it.
+func nameReleaseRoot(h setupHost, root string) (named bool, err error) {
 	name, err := rootTakes(h, root)
 	if err != nil || !name {
-		return err
+		return false, err
 	}
 	file := remote.UserConfigFile()
 	if err := editConfig(file, func(have []byte) ([]byte, error) { return setup.SetReleaseRoot(have, root) }); err != nil {
-		return refusalFailure(*configRefusal(file, root, err))
+		return false, refusalFailure(*configRefusal(file, root, err))
 	}
 	report.Info("named " + root + " the release root in " + file + ": releases live there")
-	return nil
+	return true, nil
 }
 
 // rootNaming judges root, as the operator chose it, for nameReleaseRoot, changing nothing:
@@ -1035,13 +1065,13 @@ func startFailed(result string) error {
 // restart's wait, the checks again, then what it did and what waits. In upgrade mode a
 // failure is a warning, a changed part is left unasked, and nothing restarts.
 func applySetup(h setupHost, a setupApply) int {
-	// fail says err whole (report.SayErr), a warning under --upgrade, whose every word is one; end is the
-	// apply's exit once it went as far as it could, 1 for a refusal or a failure, 0 under
-	// --upgrade; failed both, for what ends the apply.
+	// say says err whole (report.SayErr), a warning under --upgrade, whose every word is one;
+	// fail says a failure; end is the apply's exit once it went as far as it could, 1 for a
+	// refusal or a failure, 0 under --upgrade, after the apply's line; failed both, for what
+	// ends the apply.
 	refused, failures := false, 0
 	var f setup.Facts
-	fail := func(err error) {
-		failures++
+	say := func(err error) {
 		if a.upgrade {
 			var fixes []report.Remedy
 			if setupOffered(f) {
@@ -1052,14 +1082,45 @@ func applySetup(h setupHost, a setupApply) int {
 		}
 		report.Fail(err)
 	}
+	fail := func(err error) {
+		failures++
+		say(err)
+	}
 	// newRecord is the record this apply made first, said last, once the setup went through
 	// (Docker's restart included): after a failure, a line saying the server is set up would
 	// be read last.
 	newRecord := ""
+	// changed are what the apply changed, by name: the activity log's line, written last, after
+	// the log's own item.
+	var changed []string
+	// The lines the log did not take before this apply (W0016), which its own line ends once
+	// the log takes it.
+	lost := activity.UnwrittenCount(activityUnwrittenFile())
+	// act is what the activity log's run did; ranFailed counts the root runs' failures they
+	// said themselves (failRun).
+	var act activityApplied
+	ranFailed := 0
 	end := func() int {
 		code := 0
 		if (refused || failures > 0) && !a.upgrade {
 			code = 1
+		}
+		setupLine(a.from, refused, failures, changed)
+		switch now := activity.UnwrittenCount(activityUnwrittenFile()); {
+		case lost > 0 && now == 0:
+			report.Info(fmt.Sprintf("the activity log took this apply's line: it takes devopsy's lines again, %d of them lost before it", lost))
+		case lost > 0 && activityLeft(f, act):
+			// The log's step did not go, said above with its own fix.
+			report.Say(report.WarnLevel, report.ActivityUnwritten.Msg(), []string{"this apply's line was not taken either: the activity log was not put back, as said above"})
+		case lost > 0:
+			// W0016's fix went, and the log still takes no line.
+			report.Say(report.WarnLevel, report.ActivityUnwritten.Msg(), []string{"this apply's line was not taken either"},
+				report.Fix("free the disk that holds "+activity.Dir+", then run --server-setup again"))
+		}
+		if a.upgrade && ranFailed > 0 {
+			// A root run said its own failures, without the fix every other failure of an
+			// --upgrade names.
+			say(errors.New("--upgrade applied the server's setup only in part, as said above"))
 		}
 		if newRecord != "" && code == 0 && failures == 0 {
 			report.Info("this server is set up by devopsy now: its record is " + newRecord)
@@ -1070,12 +1131,23 @@ func applySetup(h setupHost, a setupApply) int {
 		fail(err)
 		return end()
 	}
+	// failRun counts a root run's failure, saying it unless the script said it (scriptExit): one
+	// error per failure.
+	failRun := func(err error) {
+		if scriptExit(err) {
+			failures++
+			ranFailed++
+			return
+		}
+		fail(err)
+	}
 	// outcome ends an apply that refusals stopped, saying what it left: info after the
 	// refusals' errors, which said why; under --upgrade, whose refusals are warnings, a warning
-	// naming --server-setup, as fail says it.
+	// naming --server-setup, as fail says it, and a refusal still, never a failure.
 	outcome := func(msg string) int {
 		if a.upgrade {
-			return failed(errors.New(msg))
+			say(errors.New(msg))
+			return end()
 		}
 		report.Info(msg)
 		return end()
@@ -1086,7 +1158,10 @@ func applySetup(h setupHost, a setupApply) int {
 		// Another setup holding the lock past its bound: the apply's first act, nothing applied,
 		// run it again (lockGaveUp).
 		if !a.upgrade && errors.As(err, new(waitEnded)) {
-			return failErr(lockGaveUp(err))
+			code := failErr(lockGaveUp(err))
+			failures++
+			end()
+			return code
 		}
 		return failed(err)
 	}
@@ -1099,8 +1174,9 @@ func applySetup(h setupHost, a setupApply) int {
 	naming := false
 	if a.root != "" {
 		if naming, err = rootNaming(h, a.root); err != nil {
+			refused = true
 			report.Fail(err)
-			return 1
+			return end()
 		}
 	}
 	proposed := ""
@@ -1193,8 +1269,8 @@ func applySetup(h setupHost, a setupApply) int {
 		}
 	}
 	file := func(item string) bool {
-		i := slices.IndexFunc(f.Files, func(x setup.FileFact) bool { return x.Item == item })
-		return i >= 0 && !f.Files[i].InSync
+		changes, _ := f.FileChanges(item)
+		return changes
 	}
 	sysctlText, dropinText := "", ""
 	if file(setup.ItemBuffers) && f.Goes(setup.StepBuffers) {
@@ -1232,9 +1308,10 @@ func applySetup(h setupHost, a setupApply) int {
 			return failed(fmt.Errorf("%w: nothing changed", err))
 		}
 		if busy != "" {
+			refused = true
 			report.Fail(errors.New(busy+": Docker is not restarted under it, and nothing changed"),
 				report.Fix("run --server-setup again once it ends"))
-			return 1
+			return end()
 		}
 		defer hold.release()
 	}
@@ -1250,7 +1327,7 @@ func applySetup(h setupHost, a setupApply) int {
 			after = "restart"
 		}
 		token := runToken()
-		err := rootSetupRun(h, f.Root, daemonText, sysctlText, dropinText, deployText, raise, give, after, before, token, rd.flags, &out)
+		err := rootSetupRun(h, f.Root, daemonText, sysctlText, dropinText, deployText, raise, give, after, before, token, rd.flags, failLevel(a.upgrade), rootLineSayer(putNames), &out)
 		// A restart asked may take the run's container down before its words reach here: the
 		// marker this run wrote for it, by its token (an older run's, pending, never), says it
 		// was asked, and the bounded wait tells whether it came. A run that ended on its own
@@ -1258,7 +1335,6 @@ func applySetup(h setupHost, a setupApply) int {
 		marker, _ := os.ReadFile(h.path(setup.RestartMarker))
 		asked := restart && !scriptExit(err) && (hasLine(out.String(), remote.SetupAsked) || before != "" && strings.TrimSpace(string(marker)) == before+" "+token)
 		queued = asked && !hasLine(out.String(), remote.SetupNoSystem)
-		sayRootLines(out.String(), putNames, f.Root)
 		// The run puts in order and stops at a failed put, daemon.json's last: what it said it did
 		// went in, and only that is judged again; what failed is said, and the next steps go on. A
 		// restart asked cut the run's words, never what it did.
@@ -1275,7 +1351,7 @@ func applySetup(h setupHost, a setupApply) int {
 			failures++
 			sayRefusalsOf([]setup.Refusal{*r}, nil, "", sayLevel(a.upgrade), nil, false)
 		} else if runErr != nil {
-			fail(runErr)
+			failRun(runErr)
 		}
 		if !did(remote.SetupPut + " " + setup.DaemonFile) {
 			if len(a.answers) > 0 {
@@ -1295,8 +1371,10 @@ func applySetup(h setupHost, a setupApply) int {
 		raise, give = raise && did(remote.SetupRaised), give && did(remote.SetupMade+" "+f.Root, remote.SetupGave+" "+f.Root)
 	}
 	// The root chosen, named now that no refusal of the deploy user's stands (rootNaming).
+	named := false
 	if naming && !slices.Contains(f.Refused(), setup.RefusalDeployUser) {
-		if err := nameReleaseRoot(h, a.root); err != nil {
+		var err error
+		if named, err = nameReleaseRoot(h, a.root); err != nil {
 			report.Fail(err)
 			failures++
 		}
@@ -1322,10 +1400,10 @@ func applySetup(h setupHost, a setupApply) int {
 			said := report.Wrapf([]report.Remedy{report.Hint("what Docker said, as root:", "journalctl -u docker.service")}, "%w", err)
 			var marked bytes.Buffer
 			failures++
-			switch err := rootSetupRun(h, f.Root, nil, "", "", "", false, false, "mark", before, "", rd.flags, &marked); {
+			// Its lines said after the failure they follow from.
+			switch err := rootSetupRun(h, f.Root, nil, "", "", "", false, false, "mark", before, "", rd.flags, failLevel(a.upgrade), nil, &marked); {
 			case err == nil:
 				report.Fail(said)
-				sayRootLines(marked.String(), putNames, f.Root)
 			case dockerInfo().Error != "":
 				said.Details = []string{"Docker does not answer, so nothing was flagged for a reboot: it takes daemon.json whenever it starts again"}
 				report.Fail(said)
@@ -1335,7 +1413,35 @@ func applySetup(h setupHost, a setupApply) int {
 				said.Details = []string{"nothing was flagged for a reboot: " + report.Default().Words(err)}
 				report.Fail(said)
 			}
+			say := rootLineSayer(putNames)
+			for _, l := range strings.Split(strings.TrimSuffix(marked.String(), "\n"), "\n") {
+				if l != "" {
+					sayRunLine(l, say, nil)
+				}
+			}
 		}
+	}
+
+	// The activity log, by its own root run, the one with CAP_LINUX_IMMUTABLE (its flag):
+	// --upgrade makes it too, since it changes nothing the server's apps reach.
+	if dockerDown {
+		// What the log's run would do, named step by step: a count of lines not written alone
+		// needs no run.
+		actions, rotate := activityPlan(f, rd)
+		for _, s := range []struct {
+			item string
+			goes bool
+		}{{setup.ItemActivity, len(actions) > 0}, {setup.ItemRotation, rotate != ""}} {
+			if s.goes {
+				fail(errors.New("not applied: the " + s.item + ", Docker not answering since its restart"))
+			}
+		}
+	} else {
+		applied, err := applyActivity(h, f, rd, failLevel(a.upgrade))
+		if err != nil {
+			failRun(err)
+		}
+		act = applied
 	}
 
 	// The metadata firewall, by the firewall's own root run, as its state says; --upgrade
@@ -1346,14 +1452,15 @@ func applySetup(h setupHost, a setupApply) int {
 			fail(errors.New("not applied: " + setup.FirewallItemName + ", Docker not answering since its restart"))
 		} else if a.upgrade && !fw.State.Upgrade() {
 			report.Warn("--upgrade leaves the metadata firewall to --server-setup: " + firewallLine(fw))
-		} else if err := applyFirewall(h, fw); err != nil {
-			fail(err)
+		} else if err := applyFirewall(h, fw, failLevel(a.upgrade)); err != nil {
+			failRun(err)
 		} else {
 			fwRan = true
 		}
 	}
 
 	// The checks again: what was applied must read in sync now, a refused step's left aside.
+	changed = setupChanged(putNames, sysctlText != "" || raise, dropinText != "", deployText != "", give || named, queued, act, fwRan)
 	again, err := readSetup(h, readHostDocker(h))
 	if err != nil {
 		fail(err)
@@ -1366,7 +1473,8 @@ func applySetup(h setupHost, a setupApply) int {
 		}
 	}
 	for _, x := range again.facts.Files {
-		if !x.InSync && (x.Item == setup.ItemBuffers && sysctlText != "" || x.Item == setup.ItemMounts && dropinText != "" || x.Item == setup.ItemDeployUser && deployText != "") {
+		if !x.InSync && (x.Item == setup.ItemBuffers && sysctlText != "" || x.Item == setup.ItemMounts && dropinText != "" || x.Item == setup.ItemDeployUser && deployText != "" ||
+			x.Item == setup.ItemRotation && act.rotated) {
 			left = append(left, x.Path+" still differs from what devopsy writes")
 		}
 	}
@@ -1374,6 +1482,9 @@ func applySetup(h setupHost, a setupApply) int {
 		if b.Low && raise {
 			left = append(left, fmt.Sprintf("%s is %d, below %d, until a reboot loads %s", b.Key, b.Live, setup.BufferSize, setup.SysctlFile))
 		}
+	}
+	if a := again.facts.Activity; act.log && a != nil {
+		left = append(left, a.Differs()...)
 	}
 	if give && again.facts.RootAction != "" {
 		left = append(left, "the release root "+f.Root+" is still not the deploy user's")
@@ -1500,9 +1611,10 @@ func fixWords(r setup.Refusal) []report.Remedy {
 	return rs
 }
 
-// rootSetupRun runs remote.SetupRootScript as root on the host (setupRun), its words into out,
-// the docker client's own dropped once the restart is queued.
-func rootSetupRun(h setupHost, root string, daemon []byte, sysctl, dropin, deployUser string, raise, give bool, after, invocation, token string, flags []string, out *bytes.Buffer) error {
+// rootSetupRun runs remote.SetupRootScript as root on the host (setupRun), its failures said at
+// level (failLevel), its lines into out and said as they come by say (runLines; nil holds them
+// in out, said later), the docker client's own dropped once the restart is queued.
+func rootSetupRun(h setupHost, root string, daemon []byte, sysctl, dropin, deployUser string, raise, give bool, after, invocation, token string, flags []string, level string, say func(string) bool, out *bytes.Buffer) error {
 	q := &queuedLines{out: out}
 	flag := func(b bool) string {
 		if b {
@@ -1511,9 +1623,23 @@ func rootSetupRun(h setupHost, root string, daemon []byte, sysctl, dropin, deplo
 		return ""
 	}
 	owner := strconv.Itoa(os.Getuid()) + ":" + strconv.Itoa(os.Getgid())
-	run := setupRun(h.root, owner, flag(give), root, string(daemon), sysctl, dropin, flag(raise), after, invocation, strings.Join(flags, "\n"), token, deployUser, selfPath())
-	run.Stderr = quietQueued{q}
-	return run.run(q, func(err error) error { return fmt.Errorf("the setup's run as root: %w", err) })
+	run := setupRun(h.root, owner, flag(give), root, string(daemon), sysctl, dropin, flag(raise), after, invocation, strings.Join(flags, "\n"), token, deployUser, selfPath(), level)
+	// Once the restart is queued, the docker client's words on the cut are the restart's, no
+	// failure: dropped.
+	w := runLines(q, say, q.isQueued)
+	run.Stderr = w
+	err := run.run(w, func(err error) error { return fmt.Errorf("the setup's run as root: %w", err) })
+	w.Flush()
+	return err
+}
+
+// failLevel is the level a root run says its failures at: warning under --upgrade, whose
+// failures are warnings and whose exit is 0, else error ("").
+func failLevel(upgrade bool) string {
+	if upgrade {
+		return "warning"
+	}
+	return ""
 }
 
 // runToken is a root run's own token, which a restart's marker carries after the id.
@@ -1523,11 +1649,11 @@ func runToken() string {
 	return hex.EncodeToString(b)
 }
 
-// scriptExit says whether err is the setup's root script's own exit (a put refused, one not
-// written), which no restart cuts.
+// scriptExit says whether err is a root script's own exit (a put refused, one not written, a
+// failure said), which no restart cuts and whose words the script said.
 func scriptExit(err error) bool {
 	var ee *exec.ExitError
-	return errors.As(err, &ee) && (ee.ExitCode() == remote.RootPutRefused || ee.ExitCode() == remote.RootPutUnwritten)
+	return errors.As(err, &ee) && slices.Contains([]int{remote.RootPutRefused, remote.RootPutUnwritten, remote.RootSaid}, ee.ExitCode())
 }
 
 // setupRun is remote.SetupRootScript's root run with its arguments: the host's network and
@@ -1552,18 +1678,11 @@ func (q *queuedLines) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// quietQueued is the root run's stderr, devopsy's until the restart is queued, then dropped:
-// the restart cuts the docker client's connection to its container, which it says, and that
-// is the restart, not a failure.
-type quietQueued struct{ q *queuedLines }
-
-func (w quietQueued) Write(p []byte) (int, error) {
-	w.q.mu.Lock()
-	defer w.q.mu.Unlock()
-	if w.q.queued {
-		return len(p), nil
-	}
-	return os.Stderr.Write(p)
+// isQueued says whether the run said the restart is queued.
+func (q *queuedLines) isQueued() bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.queued
 }
 
 // rootRunDid says whether a root run did a step it was asked (asked): every one asked when the
@@ -1662,14 +1781,20 @@ func soonerHint(ref string) report.Remedy {
 	return report.Hint("to restart Docker sooner:", "devopsy @"+ref+" --server-setup")
 }
 
-// sayRootLines says what the root run changed, line by line (remote.SetupRootScript's).
-func sayRootLines(out string, parts []string, root string) {
+// rootLineSayer says what the root run changed (remote.SetupRootScript's), one line of the run
+// at a time, false for a line not of its words (runLines): parts are daemon.json's parts the
+// run puts.
+func rootLineSayer(parts []string) func(string) bool {
 	who := "the deploy user"
 	if me := currentLogin(); me.name != "" {
 		who = me.name
 	}
-	for _, l := range strings.Split(out, "\n") {
-		word, rest, _ := strings.Cut(l, " ")
+	return func(l string) bool {
+		// Its first word ends at a space, or a tab (other, unread).
+		word, rest := l, ""
+		if i := strings.IndexAny(l, " \t"); i >= 0 {
+			word, rest = l[:i], l[i+1:]
+		}
 		switch word {
 		case remote.SetupPut:
 			switch {
@@ -1694,7 +1819,12 @@ func sayRootLines(out string, parts []string, root string) {
 			report.Say(report.InfoLevel, "Docker "+state, []string{detail}, soonerHint(""))
 		case remote.SetupNoSystem:
 			report.Say(report.WarnLevel, "Docker was not restarted", nil, report.Fix("restart it, as root:", "systemctl restart docker"))
+		case remote.SetupAsked, remote.SetupOther, remote.SetupUnread:
+			// Read by the apply, said by none.
+		default:
+			return false
 		}
+		return true
 	}
 }
 
@@ -1839,9 +1969,9 @@ func releaseRootReady(root, nothing, ref string) error {
 }
 
 // applyFirewall loads the metadata firewall as devopsy loads it, or removes it (fw's state),
-// as root through the firewall's own run, then reads the chains back, as root, for what they
-// lack.
-func applyFirewall(h setupHost, fw *setup.FirewallFact) error {
+// as root through the firewall's own run, its failures said at level (failLevel), then reads
+// the chains back, as root, for what they lack.
+func applyFirewall(h setupHost, fw *setup.FirewallFact, level string) error {
 	if fw.State == setup.FirewallRemove {
 		run := firewallRun(remote.FirewallRemove(), true)
 		run.Args = []string{h.root}
@@ -1852,7 +1982,7 @@ func applyFirewall(h setupHost, fw *setup.FirewallFact) error {
 		return nil
 	}
 	run := firewallRun(remote.FirewallInstall(fw.Door), true)
-	run.Args = []string{h.root}
+	run.Args = []string{h.root, level}
 	_, wrong, err := firewallJudged(context.Background(), run, fw.Door, true)
 	if err != nil {
 		return err

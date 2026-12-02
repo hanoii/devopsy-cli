@@ -3,7 +3,6 @@ package cli
 import (
 	"errors"
 	"fmt"
-	"github.com/hanoii/devopsy-cli/internal/images"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +10,8 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/hanoii/devopsy-cli/internal/images"
 
 	"github.com/compose-spec/compose-go/v2/dotenv"
 
@@ -351,7 +352,11 @@ func TestBuildCommandRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	addressed := []string{commandTargetInternal + "=vm1:prod", CommandTargetEnv + "=stale"}
+	// An outer session's id and claims beside the address: the command is an invocation of its
+	// own, whose devopsy calls never read them.
+	outer := []string{remote.OpEnv, remote.ByEnv, remote.RunEnv}
+	addressed := []string{commandTargetInternal + "=vm1:prod", CommandTargetEnv + "=stale",
+		remote.OpEnv + "=1764597611.3fa2c1", remote.ByEnv + "=ci@runner", remote.RunEnv + "=https://ci.example.com/runs/1"}
 	for _, c := range []struct {
 		release bool
 		env     []string
@@ -396,6 +401,11 @@ func TestBuildCommandRun(t *testing.T) {
 		}
 		if _, ok := envValue(t, plan.Env, commandTargetInternal); ok {
 			t.Errorf("%s: %s reached the command", c.cmd, commandTargetInternal)
+		}
+		for _, k := range outer {
+			if _, ok := envValue(t, plan.Env, k); ok && c.target != "" {
+				t.Errorf("%s: the outer session's %s reached the command", c.cmd, k)
+			}
 		}
 	}
 	// A command typed without the address it needs is refused with the way to type it, in

@@ -84,6 +84,26 @@ type Project struct {
 	Dir string
 }
 
+// instanceUnknown stands for the instance in the path of a target resolved leniently without
+// the one its project needs (InstanceMissing).
+const instanceUnknown = "<instance>"
+
+// needsInstance is the refusal of env's address in project, which has instances, naming none.
+func needsInstance(project, env string) error {
+	return &report.Failure{Msg: project + " needs an instance", Remedies: []report.Remedy{report.Fix("name it in the address, before the environment and a slash " + report.Example("@eu/"+env)), report.Fix("set " + InstanceVar)}}
+}
+
+// InstanceMissing is the refusal of t, an environment resolved leniently with no instance in
+// a project that needs one (its path holds instanceUnknown), nil for any other: what a flag
+// that takes a server's address too refuses once it acts on an environment's.
+func InstanceMissing(t *Target) error {
+	project, rest, _ := strings.Cut(t.Path, "/")
+	if t.Name == "" || !strings.HasPrefix(rest, instanceUnknown+"/") {
+		return nil
+	}
+	return needsInstance(project, t.Name)
+}
+
 // Target is an environment of a project as configured (environments: in
 // config.yaml), and, once resolved for a command, where it goes: server,
 // instance and paths. For an alias, User is set and Source is the alias's.
@@ -483,10 +503,55 @@ type Releases struct {
 	Keep    int `yaml:"keep"`
 	MaxKeep int `yaml:"max_keep"`
 	// Snapshots is the machine's snapshots: section, Firewall its firewall: section, GC its
-	// gc: section (ReleaseSettings fills them in).
+	// gc: section, Activity its activity: section (ReleaseSettings fills them in).
 	Snapshots ServerSnapshots `yaml:"-"`
 	Firewall  ServerFirewall  `yaml:"-"`
 	GC        ServerGC        `yaml:"-"`
+	Activity  ServerActivity  `yaml:"-"`
+}
+
+// ServerActivity is the user-level config's activity: section, on a server: the activity
+// log's retention, MaxSize the bytes past which it is rotated (at its daily run) and MaxAge
+// how long a rotated file is kept, in whole days, logrotate's unit.
+type ServerActivity struct {
+	MaxSize int64
+	MaxDays int
+}
+
+// The activity log's retention when the config sets none: 10 MiB, and a year and a day.
+const (
+	DefaultActivityMaxSize = 10 << 20
+	DefaultActivityMaxDays = 366
+)
+
+// wholeDays is d in days, rounded up, never past what a duration holds: d + 24h - 1 would
+// overflow near its top.
+func wholeDays(d time.Duration) int {
+	days := d / (24 * time.Hour)
+	if d%(24*time.Hour) != 0 {
+		days++
+	}
+	return int(days)
+}
+
+// ParseSize reads a size: bytes, or a whole number with K, M or G (powers of 1024), more than
+// none.
+func ParseSize(s string) (int64, error) {
+	n, mult := s, int64(1)
+	for _, u := range []struct {
+		suffix string
+		mult   int64
+	}{{"K", 1 << 10}, {"M", 1 << 20}, {"G", 1 << 30}} {
+		if v, ok := strings.CutSuffix(s, u.suffix); ok {
+			n, mult = v, u.mult
+			break
+		}
+	}
+	v, err := strconv.ParseInt(n, 10, 64)
+	if err != nil || v <= 0 || v > math.MaxInt64/mult {
+		return 0, fmt.Errorf("bytes, or a number with K, M or G (500K, 10M), not %q", s)
+	}
+	return v * mult, nil
 }
 
 // ServerGC is the user-level config's gc: section, on a server: the ages of what --gc
@@ -562,6 +627,7 @@ type configFile struct {
 	snapshots     *ServerSnapshots
 	firewall      *ServerFirewall
 	gc            *ServerGC
+	activity      *ServerActivity
 	door          *Door
 	defaults      *Target
 	defaultsNulls map[string]bool
@@ -677,6 +743,34 @@ func parseConfigFile(file string, data []byte, user bool) (*configFile, error) {
 				*to = d
 			}
 			f.gc = &gc
+		case key == "activity" && !user:
+			return nil, fmt.Errorf("%s: activity: belongs to each server's user-level config (~/.config/devopsy/config.yaml there), never to a project", file)
+		case key == "activity":
+			var a ServerActivity
+			for i := 0; i+1 < len(node.Content); i += 2 {
+				k, v := node.Content[i].Value, node.Content[i+1]
+				if v.Kind != yaml.ScalarNode {
+					return nil, fmt.Errorf("%s: activity: %s: one value", file, k)
+				}
+				switch k {
+				case "max_size":
+					n, err := ParseSize(v.Value)
+					if err != nil {
+						return nil, fmt.Errorf("%s: activity: max_size: %w", file, err)
+					}
+					a.MaxSize = n
+				case "max_age":
+					d, err := ParseAge(v.Value)
+					if err != nil {
+						return nil, fmt.Errorf("%s: activity: max_age: %w", file, err)
+					}
+					// Whole days, logrotate's unit, rounded up: a log kept at least as long.
+					a.MaxDays = wholeDays(d)
+				default:
+					return nil, fmt.Errorf("%s: activity: unknown key %q (max_size, max_age)", file, k)
+				}
+			}
+			f.activity = &a
 		case key == "snapshots" && !user:
 			return nil, fmt.Errorf("%s: snapshots: goes under defaults: or an environment (snapshots: {manual: ...}); root and max_keep belong to each machine's user-level config", file)
 		case key == "snapshots":
@@ -1343,6 +1437,9 @@ func ReleaseSettings() (Releases, error) {
 		if f != nil && f.gc != nil {
 			r.GC = *f.gc
 		}
+		if f != nil && f.activity != nil {
+			r.Activity = *f.activity
+		}
 	}
 	r.Named = r.Root != ""
 	if r.Root == "" {
@@ -1377,6 +1474,8 @@ func ReleaseSettings() (Releases, error) {
 	}
 	r.GC.Containers = cmp.Or(r.GC.Containers, DefaultGCContainers)
 	r.GC.BuildCache = cmp.Or(r.GC.BuildCache, DefaultGCBuildCache)
+	r.Activity.MaxSize = cmp.Or(r.Activity.MaxSize, DefaultActivityMaxSize)
+	r.Activity.MaxDays = cmp.Or(r.Activity.MaxDays, DefaultActivityMaxDays)
 	if sr := r.Snapshots.Root; sr != "" {
 		if strings.HasPrefix(sr, "~/") || sr == "~" {
 			home, err := os.UserHomeDir()
@@ -1961,7 +2060,7 @@ func resolveTarget(project *Project, envs map[string]*Target, a address, addr st
 	case instance != "" && !project.Instances:
 		return nil, fmt.Errorf("%s has no instances (instances: true in %s turns them on), but %s names %s", project.Name, ConfigFile, from, instance)
 	case strict && instance == "" && project.Instances:
-		return nil, &report.Failure{Msg: project.Name + " needs an instance", Remedies: []report.Remedy{report.Fix("name it in the address, before the environment and a slash " + report.Example("@eu/"+a.env)), report.Fix("set " + InstanceVar)}}
+		return nil, needsInstance(project.Name, a.env)
 	}
 	t.Instance = instance
 	if instance != "" {
@@ -2014,7 +2113,7 @@ func resolveTarget(project *Project, envs map[string]*Target, a address, addr st
 		dir += "/" + instance
 		t.Levels = append(t.Levels, Level{Name: "instance", Dir: dir, Link: "instance.env"})
 	} else if !strict && project.Instances {
-		dir += "/<instance>"
+		dir += "/" + instanceUnknown
 	}
 	t.Path = dir + "/" + a.env
 	t.From["path"] = "<project>[/<instance>]/<environment>, under the server's release root"

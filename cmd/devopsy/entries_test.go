@@ -356,7 +356,7 @@ func TestReportArgs(t *testing.T) {
 		{[]string{"--borders", "--no-borders"}, textReport, cli.UsageCode},
 		{[]string{"--yaml"}, textReport, cli.UsageCode},
 	} {
-		if mode, code := reportArgs(nil, "--status", c.args, &bytes.Buffer{}); mode != c.mode || code != c.code {
+		if mode, code := reportArgs(nil, "--status", c.args, &bytes.Buffer{}, nil); mode != c.mode || code != c.code {
 			t.Errorf("%q: %d, %d, want %d, %d", c.args, mode, code, c.mode, c.code)
 		}
 	}

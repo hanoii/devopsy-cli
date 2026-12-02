@@ -222,6 +222,8 @@ ask devopsy at every Tab, so they follow the installed version.
   importing them, release snapshots.
 - [Servers](docs/servers.md): server commands, `--server-info`, CI, SSH
   and keys.
+- [Activity](docs/activity.md): each server's log of what devopsy did
+  there, and `--activity`.
 - [Server setup how-to](docs/server-setup-howto.md): the steps for what
   devopsy checks on a server and does not set up itself.
 - [Codes](docs/codes.md): the codes of messages for a server's admin.
