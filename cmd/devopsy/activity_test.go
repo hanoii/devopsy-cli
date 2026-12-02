@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -211,6 +212,21 @@ func TestServerInfoSaysTheActivityLog(t *testing.T) {
 	write(t, filepath.Join(filepath.Dir(s.root), "home", activityUnwritten), "xx", 0o600)
 	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes"); code != 0 || !strings.Contains(out, "it takes devopsy's lines again, 2 of them lost before it") {
 		t.Errorf("its fix of a count alone (%d):\n%s", code, out)
+	}
+	// A log that takes no line still (here a pipe, which it refuses, with the sysctl file to
+	// put back so the apply runs): the fix says W0016 stands, its own line not taken either.
+	write(t, filepath.Join(filepath.Dir(s.root), "home", activityUnwritten), "xx", 0o600)
+	if err := os.Remove(filepath.Join(host, setup.SysctlFile)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(host, activity.Path)); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(host, activity.Path), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := s.run(nil, "@devopsy@one:", "--server-setup", "--yes"); !strings.Contains(out, "this apply's line was not taken either") {
+		t.Errorf("W0016 unsaid after a fix whose line was lost too:\n%s", out)
 	}
 }
 

@@ -1102,8 +1102,13 @@ func applySetup(h setupHost, a setupApply) int {
 			code = 1
 		}
 		setupLine(a.from, refused, failures, changed)
-		if lost > 0 && activity.UnwrittenCount(activityUnwrittenFile()) == 0 {
+		switch now := activity.UnwrittenCount(activityUnwrittenFile()); {
+		case lost > 0 && now == 0:
 			report.Info(fmt.Sprintf("the activity log took this apply's line: it takes devopsy's lines again, %d of them lost before it", lost))
+		case lost > 0:
+			// W0016's fix, and the log still takes no line.
+			report.Say(report.WarnLevel, report.ActivityUnwritten.Msg(), []string{"this apply's line was not taken either"},
+				report.Fix("free the disk that holds "+activity.Dir+", then run --server-setup again"))
 		}
 		if newRecord != "" && code == 0 && failures == 0 {
 			report.Info("this server is set up by devopsy now: its record is " + newRecord)
