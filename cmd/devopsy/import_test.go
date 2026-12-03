@@ -458,6 +458,13 @@ func TestImportLostLongAfterAFirstCtrlCSaysLost(t *testing.T) {
 	if code := cmd.ProcessState.ExitCode(); code != sshLost || !strings.Contains(readString(log), "the import was under way there") {
 		t.Errorf("a session lost long after a first Ctrl-C (%d), want 255 and the loss said:\n%s", code, readString(log))
 	}
+	// The import completes on the server before the test's directories go.
+	write(t, hook+".go", "", 0o644)
+	for deadline := time.Now().Add(10 * time.Second); s.mark() != nil || fileExists(filepath.Join(s.base, remote.SyncImportingFile)); time.Sleep(100 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the import did not complete once its session was lost: mark %+v, record %q", s.mark(), s.record())
+		}
+	}
 }
 
 // What a tar carries against the service's labels: a name in mnt, a volume,
