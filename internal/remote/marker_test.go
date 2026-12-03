@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
 // recorded is a report.Sink keeping what it took as one string: plain bytes as they came, a
@@ -140,6 +142,36 @@ func TestSessionMarkersProvenOnly(t *testing.T) {
 	}
 	if want := "a\x1eb\x1fc\n\x1e:devopsy: x\x1f\n"; o.String() != want {
 		t.Errorf("a -t session: %q, want %q", o.String(), want)
+	}
+}
+
+// A runner's clock (Call.Silence) hears every byte the session's ssh writes, those the proof's
+// reader takes out included: a session whose only output for longer than the clock's first
+// silence is proven markers, which nothing past the reader sees, is never said silent.
+//
+// Not parallel: it sets DEVOPSY_SSH_COMMAND (t.Setenv).
+func TestSilenceHearsWhatTheReaderTakes(t *testing.T) {
+	bin := t.TempDir()
+	write(t, filepath.Join(bin, "fakessh"), "#!/bin/sh\nfor a; do s=$a; done\nexec sh -c \"$s\"\n")
+	if err := os.Chmod(filepath.Join(bin, "fakessh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DEVOPSY_SSH_COMMAND", filepath.Join(bin, "fakessh"))
+	var said, found atomic.Int32
+	clock := report.New(io.Discard, false, 0).Silence(2*time.Second, time.Minute, func([]string, time.Duration) string {
+		said.Add(1)
+		return "silent"
+	})
+	defer clock.Stop()
+	// A marker every half second for three seconds, four to a first silence.
+	script := `i=0; while [ $i -lt 6 ]; do printf '\036%s:%s\037%s\n' "$dv_proof" '` + SyncMarker + `/b' "$dv_proof" >&2; sleep 0.5; i=$((i + 1)); done`
+	var o bytes.Buffer
+	marks := map[string]func(string){SyncMarker: func(string) { found.Add(1) }}
+	if _, err := (Call{Target: &Target{Host: "h"}, Script: script, Stdin: strings.NewReader(""), Stdout: &o, Stderr: &o, Marks: marks, Silence: clock}).Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if said.Load() != 0 || found.Load() != 6 || o.Len() != 0 {
+		t.Errorf("said silent %d times, %d markers found, passed %q", said.Load(), found.Load(), o.String())
 	}
 }
 
