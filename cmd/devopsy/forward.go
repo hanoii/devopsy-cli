@@ -75,7 +75,7 @@ func runForward(t *remote.Target, projectName string, args []string) int {
 	}
 	defer ln.Close()
 	return forwardOver(t, ln, args[0], service, port, func(ctx context.Context, stdin *os.File, stdout *os.File) int {
-		code, err := remote.Call{Target: t, Script: remote.ForwardScript(t, projectName, service, port), Heartbeat: true, Stdin: stdin, Stdout: stdout}.Run(ctx)
+		code, err := remote.Call{Target: t, Script: remote.ForwardScript(t, projectName, service, port), Heartbeat: true, NoInterrupt: true, Stdin: stdin, Stdout: stdout}.Run(ctx)
 		if err != nil {
 			report.SayErr(report.ErrorLevel, err)
 			return 1
