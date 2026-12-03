@@ -5,7 +5,9 @@ import (
 	"context"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -80,5 +82,78 @@ func TestSSHSteeredInterruptJustBeforeA255HeldOutput(t *testing.T) {
 		Stdout: io.Discard, Stderr: io.Discard, Steered: true, Interrupted: interrupts}.Run(ctx)
 	if code != InterruptedExit || err != nil {
 		t.Errorf("a session that ended 255 right after its caller's interrupt, its output held: %d %v, want %d", code, err, InterruptedExit)
+	}
+}
+
+// Bug (review round 4): Run's restore after a cancel compares the terminal's mode with the one
+// saved at the session's start, and puts the saved one back on any change, whoever made it. A
+// devopsy run as a background job (a forward left running with &, a script's timeout(1)) whose
+// session is cancelled while the foreground program changed the mode (an editor, a pager, a
+// REPL) is stopped by SIGTTOU on that restore, devopsy and its cancel hanging until fg, and
+// would then put a stale mode under the foreground program; its own ssh, in the background,
+// could never have changed the mode (a prompt there stops on SIGTTIN).
+//
+// The helper (promptCancelHelper) runs in a process group of its own on script(1)'s terminal,
+// its ssh not touching the terminal; the foreground then turns off canonical mode, as such a
+// program does, and the helper alone gets SIGTERM, its session's cancel.
+func TestSSHCancelInTheBackgroundLeavesTheTerminalAlone(t *testing.T) {
+	t.Parallel()
+	scriptBin, err := exec.LookPath("script")
+	if err != nil {
+		t.Skip("no script(1) for a terminal")
+	}
+	if _, err := exec.LookPath("perl"); err != nil {
+		t.Skip("no perl for a process group")
+	}
+	dir := t.TempDir()
+	started := filepath.Join(dir, "started")
+	fake := filepath.Join(dir, "ssh")
+	write(t, fake, "#!/bin/sh\n: >"+Quote(started)+"\nexec sleep 3600\n")
+	if err := os.Chmod(fake, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	shell := `perl -e 'setpgrp(0, 0); exec @ARGV' "$PROMPT_HELPER" & pid=$!
+n=0; while [ ! -e "$STARTED" ] && [ $n -lt 600 ]; do sleep 0.05; n=$((n + 1)); done
+[ -e "$STARTED" ] && echo "session: running"
+stty -icanon
+kill -TERM $pid
+n=0; while :; do
+  st=$(ps -o stat= -p $pid)
+  case $st in ''|Z*) echo "helper: ended"; break ;; esac
+  if [ $n -ge 100 ]; then echo "helper: $st"; kill -KILL $pid; break; fi
+  sleep 0.05; n=$((n + 1))
+done
+stty -a | grep -q -- ' -icanon' && echo "mode: kept" || echo "mode: put back"
+stty icanon`
+	cmd := exec.Command(scriptBin, "-qec", shell, "/dev/null")
+	if runtime.GOOS == "darwin" {
+		cmd = exec.Command(scriptBin, "-q", "/dev/null", "sh", "-c", shell)
+	}
+	cmd.Env = append(os.Environ(), "PROMPT_HELPER="+os.Args[0], promptCancelEnv+"=h", "DEVOPSY_SSH_COMMAND="+fake, "STARTED="+started)
+	// A stdin that never ends: script would pass its end on to the terminal.
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	done := make(chan error, 1)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	go func() { done <- cmd.Wait() }()
+	select {
+	case <-done:
+	case <-time.After(time.Minute):
+		_ = cmd.Process.Kill()
+		<-done
+	}
+	got := strings.ReplaceAll(out.String(), "\r", "")
+	if !strings.Contains(got, "session: running") {
+		t.Fatalf("the helper's session never ran:\n%s", got)
+	}
+	if !strings.Contains(got, "helper: ended") || !strings.Contains(got, "mode: kept") {
+		t.Errorf("a background session's cancel, the foreground having changed the terminal's mode:\n%s", got)
 	}
 }
