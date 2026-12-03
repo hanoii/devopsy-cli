@@ -122,3 +122,19 @@ func TestReview1MythosAStepsExitIsNoLockWait(t *testing.T) {
 		}
 	}
 }
+
+// Review round 1 (Mythos), bug: --activity's own help was left as it was before --follow and
+// the operations: its usage line has no --follow (a usage error shows that line too, so
+// "--activity --since" alone is answered with a usage that omits a word it takes), and its
+// text says the log holds "a line when an operation ends" with nothing of --follow, while
+// cli.Flags' entry, docs/activity.md and the skill were changed.
+func TestReview1MythosActivityHelpNamesFollow(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if out, code := runDevopsy(t, dir, nil, "--activity", "--help"); code != 0 || !strings.Contains(out, "--follow") {
+		t.Errorf("--activity --help (%d) never names --follow:\n%s", code, out)
+	}
+	if out, code := runDevopsy(t, dir, nil, "--activity", "--since"); code != 2 || !strings.Contains(out, "[--follow]") {
+		t.Errorf("a usage error of --activity (%d), its usage without --follow:\n%s", code, out)
+	}
+}
