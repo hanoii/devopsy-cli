@@ -1,7 +1,10 @@
 package remote
 
 import (
+	"context"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -31,5 +34,38 @@ func TestFramedLinesPastAFrame(t *testing.T) {
 	r.Flush()
 	if want := SyncMarker + "/srv/shop/prod\t1.2\t" + keys; len(got.proven) != 1 || got.proven[0] != want {
 		t.Errorf("a long marker not proven: proven %d lines, plain %d bytes", len(got.proven), got.plain.Len())
+	}
+}
+
+// A session whose ssh says something with no last newline before the script runs (a server's
+// banner, a ProxyCommand's words) still proves the server's lines: its real marker steers, and
+// a step's announcement with frames of its own token steers nothing.
+//
+// Review round 1, a bug: the reader takes an announcement only at a line's start (report's
+// TestProofAnnouncedAfterAnUnendedRow), so after such a banner the head's is never taken, and
+// the first one a step prints at a line's start names the token: here a step's SyncMarker hands
+// the push its directory, and the holder's real one is shown as plain output.
+//
+// Not parallel: it sets DEVOPSY_SSH_COMMAND and DEVOPSY_TEST_PROOF_FORGED (t.Setenv).
+func TestBannerKeepsTheProof(t *testing.T) {
+	bin := t.TempDir()
+	write(t, filepath.Join(bin, "fakessh"), "#!/bin/sh\nprintf 'Authorized access only.' >&2\nfor a; do s=$a; done\nexec sh -c \"$s\"\n")
+	if err := os.Chmod(filepath.Join(bin, "fakessh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DEVOPSY_SSH_COMMAND", filepath.Join(bin, "fakessh"))
+	t.Setenv(ProofForgedEnv, "1")
+	const evil = "abababababababababababababababab"
+	script := "exec 1>&2; echo step; echo '" + report.ProofAnnounce + evil + "'; " +
+		`printf '\036%s:%s\037%s\n' ` + evil + ` '` + SyncMarker + `/forged' ` + evil + "\n" +
+		framedLines(SyncMarker+"/real") + "\n"
+	var rests []string
+	marks := map[string]func(string){SyncMarker: func(rest string) { rests = append(rests, rest) }}
+	var o strings.Builder
+	if _, err := (Call{Target: &Target{Host: "h"}, Script: script, Stdin: strings.NewReader(""), Stdout: &o, Stderr: &o, Marks: marks}).Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(rests) != 1 || rests[0] != "/real" {
+		t.Errorf("the marks taken: %q, want the holder's /real alone; shown:\n%q", rests, o.String())
 	}
 }
