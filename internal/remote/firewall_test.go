@@ -141,7 +141,7 @@ func TestFirewallWrong(t *testing.T) {
 // What the firewall keeps a project user's process and a container off, in both families,
 // and the ways out it leaves: a DNS resolver on loopback or at a metadata address (Google's
 // resolver is its metadata server, AWS's 169.254.169.253), and the answers to a connection
-// another made (a sync's forward is the project user's sshd). The metadata services are all
+// another made. The metadata services are all
 // of link-local, never another server's, and the clouds' others: Alibaba's, Azure's
 // WireServer, OpenStack's, Oracle's and Scaleway's in IPv6.
 func TestDoorRules(t *testing.T) {

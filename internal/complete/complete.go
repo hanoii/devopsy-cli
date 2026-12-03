@@ -401,7 +401,7 @@ func completeRemote(cwd, projectDir, name string, words []string, environ []stri
 		r := Result{Directive: DirectiveNoFileComp}
 		if strings.HasPrefix(cur, "-") {
 			r.Candidates = []Candidate{{"--for", "a project user's key", GroupDevopsy},
-				{"--restricted", "a machine's key: commands only, forwardings for syncs", GroupDevopsy},
+				{"--restricted", "a machine's key: commands only, no forwarding", GroupDevopsy},
 				{"--out", "where the private key goes", GroupDevopsy}, help}
 		}
 		return filter(r, cur)
@@ -413,7 +413,7 @@ func completeRemote(cwd, projectDir, name string, words []string, environ []stri
 		case words[1] == "add" && len(words) == 3 && !strings.HasPrefix(cur, "-"):
 			return Result{} // a file
 		case words[1] == "add" && strings.HasPrefix(cur, "-"):
-			return filter(Result{Candidates: []Candidate{{"--restricted", "a machine's key: commands only, forwardings for syncs", GroupDevopsy}, help}, Directive: DirectiveNoFileComp}, cur)
+			return filter(Result{Candidates: []Candidate{{"--restricted", "a machine's key: commands only, no forwarding", GroupDevopsy}, help}, Directive: DirectiveNoFileComp}, cur)
 		}
 		return Result{Directive: DirectiveNoFileComp}
 	case "--releases":

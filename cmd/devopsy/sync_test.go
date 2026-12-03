@@ -588,11 +588,6 @@ func TestSyncFileEntry(t *testing.T) {
 	}
 }
 
-// Across servers: no agent anywhere, the parent's server reaching the
-// child's with a key made for the sync, which the child's side authorized
-// for that sync's requests alone and removes once it decided; an rsync
-// daemon on the parent's, the child's server reaching it through a
-// reverse forward, and the daemon removed.
 // One server under two names (a DNS name for one environment, its address for the other)
 // is one server: a marker the parent's session wrote, with random content, read back through
 // the child's address, says so, and the copy stays on it, no key and no SSH between them. A
@@ -622,6 +617,11 @@ func TestSyncOneServerTwoNames(t *testing.T) {
 	}
 }
 
+// Across servers: no agent anywhere, the parent's server reaching the
+// child's with a key made for the sync, which the child's side authorized
+// for that sync's requests alone and removes once it decided; an rsync
+// daemon on the parent's with no network, its stream carried by the
+// receive's sessions, none forwarding anything, and the daemon removed.
 func TestSyncDifferentHosts(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)

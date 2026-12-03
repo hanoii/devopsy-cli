@@ -340,13 +340,19 @@ func TestHostPut(t *testing.T) {
 // add refuses a host whose sshd would not take its drop-in for the project user: a sshd_config
 // with no Include of sshd_config.d, or with it below a Match, parses (sshd -t) and leaves the
 // user on its own ~/.ssh/authorized_keys, where a leaked key adds a second one that outlives
-// its rotation and remove, and one whose login settings (no ~/.ssh/rc, no forwarding) another
-// value read first overrides. What sshd resolves for that user says (sshd -T).
+// its rotation and remove, and one whose login settings another value read first overrides.
+// What sshd resolves for that user says (sshd -T). Each login setting is a line of the drop-in
+// and checked alone, each forwarding's beside DisableForwarding: sshd before OpenSSH 10.0 still
+// forwarded X11 and an agent under DisableForwarding alone, and before 10.4 a tunnel, so a line
+// dropped as covered would give that forwarding back on such a server, drop-in and check both
+// silent.
 func TestDoorSSHDTakes(t *testing.T) {
 	t.Parallel()
+	login := []string{"permituserrc no", "disableforwarding yes", "allowagentforwarding no", "x11forwarding no",
+		"permittunnel no", "allowtcpforwarding no", "allowstreamlocalforwarding no"}
 	taken := "authorizedkeyscommand " + DoorKeysCommand + " %u\nauthorizedkeyscommanduser deploy\nauthorizedkeysfile none\n" +
-		"permituserrc no\nallowagentforwarding no\nx11forwarding no\npermittunnel no\n"
-	for name, c := range map[string]struct {
+		strings.Join(login, "\n") + "\n"
+	cases := map[string]struct {
 		effective string
 		ok        bool
 	}{
@@ -354,10 +360,20 @@ func TestDoorSSHDTakes(t *testing.T) {
 		"no include":       {"authorizedkeyscommand none\nauthorizedkeyscommanduser none\nauthorizedkeysfile .ssh/authorized_keys .ssh/authorized_keys2\n", false},
 		"another's user":   {strings.Replace(taken, "user deploy", "user nobody", 1), false},
 		"its own keys too": {strings.Replace(taken, "authorizedkeysfile none", "authorizedkeysfile none .ssh/authorized_keys", 1), false},
-		// A value sshd took first from elsewhere: the user's ~/.ssh/rc, an agent forwarded.
-		"its rc":   {strings.Replace(taken, "permituserrc no", "permituserrc yes", 1), false},
-		"an agent": {strings.Replace(taken, "allowagentforwarding no", "allowagentforwarding yes", 1), false},
-	} {
+	}
+	dropIn := strings.ToLower(doorDropIn("deploy"))
+	for _, l := range login {
+		if !strings.Contains(dropIn, "\t"+l+"\n") {
+			t.Errorf("the drop-in has no %q:\n%s", l, dropIn)
+		}
+		// Another value sshd took first from elsewhere: the user's ~/.ssh/rc, a forwarding.
+		other := strings.NewReplacer(" no", " yes", " yes", " no").Replace(l)
+		cases[other] = struct {
+			effective string
+			ok        bool
+		}{strings.Replace(taken, l+"\n", other+"\n", 1), false}
+	}
+	for name, c := range cases {
 		script := "sshd() { [ \"$1 $2\" = \"-T -C\" ] && [ \"$3\" = user=devopsy-shop,host=devopsy,addr=127.0.0.1 ] && printf '" + strings.ReplaceAll(c.effective, "%", "%%") + "'; }\nuser=devopsy-shop\n" + doorSSHDTakes("deploy")
 		out, err := exec.Command("sh", "-c", script).CombinedOutput()
 		if (err == nil) != c.ok {
