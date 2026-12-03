@@ -11,8 +11,7 @@ import (
 // acrossProject is syncProject with dev on the second server, on its
 // sshd's other port: the parent's server reaches the child's with the
 // sync's key, at the port the child's server names (port 22 closed
-// to it), the rsync through a reverse forward, the streams through
-// --sync-exec.
+// to it), the rsync and the streams through --sync-exec.
 func acrossProject(t *testing.T, name string) string {
 	secondServer(t)
 	dir := syncProject(t, name)

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -235,7 +236,46 @@ func doorUser(t *testing.T, project string) string { return doorUserOn(t, "doors
 // marker says it has not, and the marker goes as a boot would take it. A script that clears
 // the marker does it through this, or sshd keeps running without the drop-in for every later
 // test on the lane, its project users unable to log in.
-const doorReboot = `if [ -e ` + remote.DoorRebootMarker + ` ]; then kill -HUP "$(cat /run/sshd.pid)"; rm -f ` + remote.DoorRebootMarker + ` /run/reboot-required /run/reboot-required.pkgs; fi`
+const doorReboot = `if [ -e ` + remote.DoorRebootMarker + ` ]; then ` + doorSSHDReload + `; rm -f ` + remote.DoorRebootMarker + ` /run/reboot-required /run/reboot-required.pkgs; fi`
+
+// doorSSHDReload has a door server's sshd read its configuration again, as at a boot: it starts
+// again on the HUP, refusing logins for a moment.
+const doorSSHDReload = `kill -HUP "$(cat /run/sshd.pid)"`
+
+// doorFirstDropIn puts a drop-in sshd reads before devopsy's on a door server (alias), conf
+// its Match and settings, and returns its removal, which the test's cleanup runs too: sshd
+// takes each setting's first value, so it overrides devopsy's drop-in for whom it matches.
+// With reload, sshd takes it at once and again at its removal, which waits for logins;
+// without, only what sshd -T resolves sees it. resetLane removes what a test's death left.
+func doorFirstDropIn(t *testing.T, alias, name, conf string, reload bool) func() {
+	t.Helper()
+	server := doorServerAs(t, alias)
+	file := "/etc/ssh/sshd_config.d/00-" + name + ".conf"
+	sh := func(script string) (string, int) { return execIn(t, []string{"-w", "/", server}, script) }
+	then := ""
+	if reload {
+		then = " && " + doorSSHDReload
+	}
+	var once sync.Once
+	remove := func() {
+		once.Do(func() {
+			if out, code := sh("rm -f " + file + " && sshd -t" + then); code != 0 {
+				t.Errorf("removing %s (%d): %s", file, code, out)
+			}
+			if reload {
+				eventually(t, 10*time.Second, "sshd back without "+file, func() bool {
+					_, code := op(t, "/", "ssh -o BatchMode=yes devopsy@"+alias+" true")
+					return code == 0
+				})
+			}
+		})
+	}
+	t.Cleanup(remove)
+	if out, code := sh("printf '%s' " + remote.Quote(conf) + " >" + file + " && sshd -t" + then); code != 0 {
+		t.Fatalf("%s (%d): %s", file, code, out)
+	}
+	return remove
+}
 
 // doorUserOn makes a project's user on a door server the way an admin does, from the
 // operator: --project-users add, then the operator's key for it (--ssh-keys --for), then the
@@ -757,24 +797,35 @@ S`, `ssh -o BatchMode=yes -T ` + user + `@doorsrv 'exec "${SHELL:-/bin/sh}" -l' 
 	}
 }
 
-// sshd forwards a project user nothing (devopsy's drop-in): no agent, which a process a leaked
-// key left could use, and no port or socket either way, here to another server's sshd, an
-// address the firewall lets the user's processes reach. The control is the same forwards
-// working once a drop-in sshd reads first gives them back to that user.
+// sshd forwards a project user nothing (devopsy's drop-in): no agent, whose socket a process a
+// leaked key left could use, and no port or socket, here -W (the channel -L and -D open) to
+// another server's sshd, an address the firewall lets the user's processes reach, and -R of a
+// port and of a socket. The control is the same forwards working once a drop-in sshd reads
+// first gives them back to that user. The agent is told by its socket, never SSH_AUTH_SOCK,
+// which the user's login shell (devopsy's) passes on in no case.
 func TestDoorLoginForwardsNothing(t *testing.T) {
 	doorServerAs(t, "doorsrv2")
 	user := doorUser(t, "opfwd")
 	sock := "/tmp/opfwd.sock"
 	t.Cleanup(func() { doorRoot(t, "rm -f "+sock) })
-	out, code := op(t, "/", `eval "$(ssh-agent -s)" >/dev/null && ssh -A -o BatchMode=yes `+user+`@doorsrv 'echo "agent:${SSH_AUTH_SOCK:-none}"' 2>&1; kill "$SSH_AGENT_PID"`)
-	if code != 0 || !strings.Contains(out, "agent:none") {
-		t.Errorf("an operator's agent reached the project user's session (%d): %s", code, out)
-	}
-	// -W opens the channel -L and -D open, and prints the other sshd's banner when let; an -R
-	// sshd refuses fails the login under ExitOnForwardFailure.
+	// sshd puts an agent's socket under /tmp before OpenSSH 10.1, under ~/.ssh/agent after.
+	agent := `eval "$(ssh-agent -s)" >/dev/null && ssh -A -o BatchMode=yes ` + user + `@doorsrv 'find /tmp "$HOME/.ssh" -maxdepth 3 -type s -user "$(id -u)" 2>/dev/null | grep -c .' </dev/null; kill "$SSH_AGENT_PID"`
 	ssh := "ssh -o BatchMode=yes -o ExitOnForwardFailure=yes "
+	// -W prints the other sshd's banner when let; an -R sshd refuses fails the login under
+	// ExitOnForwardFailure.
 	direct := ssh + "-W doorsrv2:22 " + user + "@doorsrv </dev/null 2>/dev/null | head -c 4"
 	remotes := map[string]string{"a port": "-R 0:127.0.0.1:9", "a socket": "-R " + sock + ":127.0.0.1:9"}
+	sockets := func() (int, string) {
+		out, _ := op(t, "/", agent)
+		n, err := strconv.Atoi(strings.TrimSpace(out))
+		if err != nil {
+			return -1, out
+		}
+		return n, out
+	}
+	if n, out := sockets(); n != 0 {
+		t.Errorf("an operator's agent reached the project user's session: %s", out)
+	}
 	if out, _ := op(t, "/", direct); out == "SSH-" {
 		t.Errorf("a project user's -W reached another server's sshd")
 	}
@@ -783,25 +834,15 @@ func TestDoorLoginForwardsNothing(t *testing.T) {
 			t.Errorf("a project user's -R of %s went through: %s", what, out)
 		}
 	}
-	// The control: a Match of the user's own, read before devopsy's, sshd taking each first value,
-	// with no socket left where its -R binds.
 	doorRoot(t, "rm -f "+sock)
-	reload := `sshd -t && kill -HUP "$(cat /run/sshd.pid)"`
-	t.Cleanup(func() {
-		doorRoot(t, "rm -f /etc/ssh/sshd_config.d/00-opfwd.conf && "+reload)
-		eventually(t, 10*time.Second, "sshd back after the control", func() bool {
-			_, code := op(t, "/", "ssh -o BatchMode=yes "+user+"@doorsrv true")
-			return code == 0
-		})
-	})
-	if out, code := doorRoot(t, "printf 'Match User "+user+"\n\tDisableForwarding no\n\tAllowTcpForwarding yes\n\tAllowStreamLocalForwarding yes\n' >/etc/ssh/sshd_config.d/00-opfwd.conf && "+reload); code != 0 {
-		t.Fatalf("forwarding given back (%d): %s", code, out)
-	}
-	// sshd takes the drop-in as it starts again on its HUP, refusing logins meanwhile.
+	doorFirstDropIn(t, "doorsrv", "opfwd", "Match User "+user+"\n\tDisableForwarding no\n\tAllowAgentForwarding yes\n\tAllowTcpForwarding yes\n\tAllowStreamLocalForwarding yes\n", true)
 	eventually(t, 10*time.Second, "the control: -W with forwarding given back", func() bool {
 		out, _ := op(t, "/", direct)
 		return out == "SSH-"
 	})
+	if n, out := sockets(); n < 1 {
+		t.Errorf("the control: no agent socket with forwarding given back: %s", out)
+	}
 	for what, fwd := range remotes {
 		if out, code := op(t, "/", ssh+fwd+" "+user+"@doorsrv true 2>&1"); code != 0 {
 			t.Errorf("the control: -R of %s with forwarding given back (%d): %s", what, code, out)
@@ -2172,14 +2213,11 @@ sshd -t`); code != 0 {
 	root("cp /tmp/sshd_config.doorinc /etc/ssh/sshd_config")
 	// sshd takes each setting's first value: a drop-in read before devopsy's, with a Match of
 	// its own for the group, would leave the user's ~/.ssh/rc running at its logins.
-	t.Cleanup(func() { root("rm -f /etc/ssh/sshd_config.d/00-doorinc.conf") })
-	if out, code := root(`printf 'Match Group devopsy-projects\n\tPermitUserRC yes\n' >/etc/ssh/sshd_config.d/00-doorinc.conf && sshd -t`); code != 0 {
-		t.Fatalf("an earlier drop-in (%d): %s", code, out)
-	}
+	removeFirst := doorFirstDropIn(t, "doorsrv2", "doorinc", "Match Group devopsy-projects\n\tPermitUserRC yes\n", false)
 	if out, code := op(t, "/", "devopsy @devopsy@doorsrv2: --project-users add "+project+" 2>&1"); code == 0 || !strings.Contains(out, "permituserrc no for "+user) {
 		t.Errorf("add beside an earlier drop-in that runs ~/.ssh/rc (%d): %s", code, out)
 	}
-	root("rm -f /etc/ssh/sshd_config.d/00-doorinc.conf")
+	removeFirst()
 	if out, code := op(t, "/", "devopsy @devopsy@doorsrv2: --project-users add "+project+" 2>&1"); code != 0 || strings.Contains(out, "there already") {
 		t.Errorf("the control: add with the Include back (%d): %s", code, out)
 	}

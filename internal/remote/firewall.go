@@ -140,10 +140,9 @@ var bridges = []string{"docker0", "br-+"}
 // every project's containers are, nor a metadata service, which hands out the instance's
 // credentials. It goes by interface and by those addresses, never another range: a sync
 // reaches another server at any address. Two ways out: the answers to a connection another
-// made, and DNS, on loopback or
-// at a metadata address (Google's resolver is its metadata server, AWS's 169.254.169.253),
-// by the port first asked for, 53, since a NAT may have moved it (Docker's own resolver, at
-// 127.0.0.11).
+// made, and DNS, on loopback or at a metadata address (Google's resolver is its metadata
+// server, AWS's 169.254.169.253), by the port first asked for, 53, since a NAT may have moved
+// it (Docker's own resolver, at 127.0.0.11).
 //
 // A container reaches no metadata service either, through the host or past it, DNS there
 // aside: in raw, before connection tracking and any NAT, so by the port it asks.

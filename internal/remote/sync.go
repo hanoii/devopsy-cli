@@ -498,8 +498,7 @@ var SyncingInto = regexp.MustCompile(regexp.QuoteMeta(report.Prefix) + `syncing 
 // can type, the child's host key checked against what its holder sent
 // (under the sync's alias, whatever the port or address), and a child the
 // parent cannot reach failing in seconds, not after the TCP timeout, with
-// its services stopped meanwhile. Not SSHOptions: the receive keeps its
-// forwarding.
+// its services stopped meanwhile.
 func ChildSSH() []string {
 	opts := []string{"-o", "ForwardAgent=no", "-o", "BatchMode=yes"}
 	if key := os.Getenv(SyncKeyFileEnv); key != "" {
