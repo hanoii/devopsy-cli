@@ -186,7 +186,34 @@ func TestForwardEnds(t *testing.T) {
 			}
 			r := startForward(s, env, "0:app:"+strconv.Itoa(echoServer(t)))
 			if c.ready {
-				r.ready()
+				// Bug: a connection sending while the session ends makes the end an interrupt,
+				// on Linux. The operator's devopsy writes the connection's data into the
+				// session's stdin; once ssh is gone that write fails with EPIPE, and its
+				// SIGPIPE is one of the signals interruptible takes for a Ctrl-C, so the
+				// forward exits 130 with no word instead of saying why it ended.
+				conn, err := net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(r.ready()))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer conn.Close()
+				go func() { _, _ = io.Copy(io.Discard, conn) }()
+				sent := make(chan struct{})
+				go func() {
+					buf := make([]byte, 32<<10)
+					for first := true; ; first = false {
+						if _, err := conn.Write(buf); err != nil {
+							return
+						}
+						if first {
+							close(sent)
+						}
+					}
+				}()
+				select {
+				case <-sent:
+				case <-time.After(startWait):
+					t.Fatal("the connection sent nothing")
+				}
 				if err := os.WriteFile(kill, nil, 0o644); err != nil {
 					t.Fatal(err)
 				}
