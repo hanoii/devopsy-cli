@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -113,8 +114,10 @@ func forwardOver(t *remote.Target, ln net.Listener, word, service string, port i
 		ended <- code
 	}()
 	to := service + ":" + strconv.Itoa(port)
+	var ready atomic.Bool
 	op := forward.Operator{Listener: ln, Beat: time.Duration(forwardBeat()) * time.Second,
 		OnReady: func() {
+			ready.Store(true)
 			report.Info("forwarding " + ln.Addr().String() + " to " + to + " on @" + targetRef(t) + ": Ctrl-C ends it")
 		},
 		OnReset: func(_ uint32, reason byte) {
@@ -140,11 +143,25 @@ func forwardOver(t *remote.Target, ln net.Listener, word, service string, port i
 	if forward.IsProtocolError(runErr) {
 		cut()
 		<-ended
-		report.Say(report.ErrorLevel, "the forward ended on what came back from @"+targetRef(t)+": "+report.Default().Words(runErr), nil,
-			report.Hint("a process in "+service+"'s container can write into the relay's output: what runs there decides what this side reads"))
+		// Before the relay's ready frame, what came back is the session's own (a server's shell
+		// that prints at login); after it, the relay's output, which its target can write into.
+		hint := report.Hint("something on @" + targetRef(t) + " wrote into the session's output before the relay started (a shell startup file that prints)")
+		if ready.Load() {
+			hint = report.Hint("a process in " + service + "'s container can write into the relay's output: what runs there decides what this side reads")
+		}
+		report.Say(report.ErrorLevel, "the forward ended on what came back from @"+targetRef(t)+": "+report.Default().Words(runErr), nil, hint)
 		return 1
 	}
 	code := <-ended
+	if code == sshLost && interrupt.Err() == nil {
+		// A signal to the whole group (timeout(1), a job cancelled, a terminal closed) reaches
+		// the session's ssh too, whose end may be seen before devopsy's own signal: it gets a
+		// moment to arrive, so the end is said as the interrupt it is, never a connection lost.
+		select {
+		case <-interrupt.Done():
+		case <-time.After(signalGrace):
+		}
+	}
 	if interrupt.Err() != nil {
 		return 130
 	}
@@ -165,6 +182,10 @@ func forwardOver(t *remote.Target, ln net.Listener, word, service string, port i
 	}
 	return code
 }
+
+// signalGrace is how long a session's end waits for devopsy's own signal when both came of
+// one signal to the group: the delivery of two processes' signals, never a network's time.
+const signalGrace = 500 * time.Millisecond
 
 // runForwardServe is the hidden remote.ForwardServeFlag, in the target's current release as
 // the session's user: the service's container number 1, as compose exec picks, then the
@@ -242,7 +263,7 @@ func runForwardRelay(args []string) int {
 		return fail(door.RelayFlag + ": a port of 1 to 65535 and a beat of 1 to " + strconv.Itoa(door.RelayMaxBeat) + " seconds, not " + args[0] + " " + args[1])
 	}
 	// A write to a closed stdout is the session's end, said by its error, never a SIGPIPE.
-	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
+	signal.Ignore(syscall.SIGPIPE)
 	err := forward.Relay(os.Stdin, os.Stdout, port, time.Duration(beat)*time.Second, remote.QuietBeats)
 	if forward.IsProtocolError(err) {
 		return failErr(err)
