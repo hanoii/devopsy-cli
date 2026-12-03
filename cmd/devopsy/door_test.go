@@ -673,7 +673,7 @@ func TestDoorTakesWhatDevopsyRuns(t *testing.T) {
 	} else if run := strings.Join(a.Docker, " "); !strings.Contains(run, " --pull never ") {
 		t.Errorf("a forward's relay: the door's run may pull: %s", run)
 	}
-	// Its target's run and pid mode, read before the relay and while a shared one runs.
+	// Its target's run and pid mode, read once, before the relay.
 	if _, err := door.Decide(targetInspect(target), p, daemon, doorTestHost{}, doorKnown()); err != nil {
 		t.Errorf("a forward's target read: %v", err)
 	}

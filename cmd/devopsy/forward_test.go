@@ -297,8 +297,8 @@ func TestForwardEnds(t *testing.T) {
 			var target *exec.Cmd
 			reap := false
 			for i, e := range env {
-				if k, ok := strings.CutSuffix(e, "=kill"); ok {
-					env[i] = k + "=" + kill
+				if e == "FAKE_FORWARD_KILL=kill" {
+					env[i] = "FAKE_FORWARD_KILL=" + kill
 				}
 				if e == "FAKE_FORWARD_TARGET=sleep" || e == "FAKE_FORWARD_TARGET=reaped" {
 					reap = e == "FAKE_FORWARD_TARGET=reaped"
@@ -419,7 +419,8 @@ func TestForwardBeatBound(t *testing.T) {
 
 // A target's pid mode is shared only when Docker names one, the host's or another container's:
 // its own, as Docker says it ("" after the pid), gets no watch, so its relay's line stays the
-// one the door takes. An answer that names no running process is refused.
+// one the door takes. A target not running (pid 0) gets none either, its relay's run refused in
+// Docker's words; an answer that is no pid and mode is refused.
 func TestSharedPid(t *testing.T) {
 	t.Parallel()
 	for out, want := range map[string]struct {
@@ -430,8 +431,8 @@ func TestSharedPid(t *testing.T) {
 		"542 container:3dae15\n": {542, true, true},
 		"482 \n":                 {482, false, true},
 		"482 private\n":          {482, false, true},
-		"0 host\n":               {},
-		"0 \n":                   {},
+		"0 host\n":               {0, false, true},
+		"0 \n":                   {0, false, true},
 		"\n":                     {},
 		"x host\n":               {},
 		"407 host x\n":           {},

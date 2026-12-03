@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -193,7 +194,7 @@ const signalGrace = 500 * time.Millisecond
 // relay's. A project user's docker is the door, which writes the line again from its own
 // values. Nothing here writes stdout. A relay into a container whose pid namespace is not its
 // own (a pid: of the host's or another service's) is given its process to watch (door.Relay's
-// TargetPID): the kernel ends it with no other.
+// TargetPID), since the kernel ends no relay there when the target ends.
 func runForwardServe(cwd string, args []string) int {
 	if len(args) != 2 || !serviceName.MatchString(args[0]) {
 		return usage(nil, cli.WordsError(remote.ForwardServeFlag, args, "<service>", "<port>"))
@@ -219,7 +220,7 @@ func runForwardServe(cwd string, args []string) int {
 		"--filter", "label=com.docker.compose.project="+name, "--filter", "label=com.docker.compose.service="+service,
 		"--filter", "label=com.docker.compose.container-number=1", "--filter", "label=com.docker.compose.oneoff=False").Output()
 	if err != nil {
-		return failErr(errors.New("listing " + service + "'s containers: " + report.Default().Words(err)))
+		return failErr(dockerFailed("listing "+service+"'s containers", err))
 	}
 	ids := strings.Fields(string(out))
 	switch {
@@ -233,8 +234,6 @@ func runForwardServe(cwd string, args []string) int {
 	if err != nil {
 		return failErr(err)
 	}
-	// A target in a pid namespace not its own (a pid: of the host's or another service's) does
-	// not take the relay down when it ends: the relay is told its process to watch.
 	out, err = exec.Command("docker", targetInspect(ids[0])...).Output()
 	if err != nil {
 		return failErr(dockerFailed("reading "+service+"'s container", err))
@@ -243,7 +242,7 @@ func runForwardServe(cwd string, args []string) int {
 		return failErr(errors.New("reading " + service + "'s container: docker said " + strconv.Quote(strings.TrimSpace(string(out)))))
 	} else if shared {
 		if r.TargetPID, r.TargetStart, err = nsProcess(pid); err != nil {
-			return failErr(errors.New("reading " + service + "'s process: " + err.Error()))
+			return failErr(fmt.Errorf("reading %s's process: %w", service, err))
 		}
 	}
 	// devopsy replaces itself: a SIGKILL of docker is then the session's 137, never the
@@ -258,17 +257,19 @@ func targetInspect(id string) []string {
 }
 
 // sharedPid reads targetInspect's answer: the target's process on the host, and whether its pid
-// namespace is not its own ("" or "private" is its own).
+// namespace is not its own ("" or "private" is its own). A target not running (pid 0, stopped
+// or restarting since its listing) has nothing to watch: the relay's run refuses it in
+// Docker's words.
 func sharedPid(out string) (pid int, shared, ok bool) {
 	f := strings.Fields(out)
 	if len(f) == 0 || len(f) > 2 {
 		return 0, false, false
 	}
 	pid, err := strconv.Atoi(f[0])
-	if err != nil || pid < 1 {
+	if err != nil || pid < 0 {
 		return 0, false, false
 	}
-	return pid, len(f) == 2 && f[1] != "private", true
+	return pid, pid > 0 && len(f) == 2 && f[1] != "private", true
 }
 
 // nsProcess is the host's process pid as its innermost pid namespace numbers it (the last of
