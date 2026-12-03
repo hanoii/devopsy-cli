@@ -756,7 +756,11 @@ fi ;; esac
 # FAKE_SSH_MUX: this ssh a ControlMaster's mux client (sshd mux), which takes SIGHUP, SIGINT
 # and SIGTERM whatever it inherited and exits 255 on them, the session's command apart; but a
 # session of ControlPath=none, which connects on its own.
-case "$opts" in *ControlPath=none*) ;; *) [ -z "${FAKE_SSH_MUX:-}" ] || exec sshd mux sh -c "$s" ;; esac
+# ssh keeps an option's first value: a ControlPath given before the session's own (an operator's
+# --ssh-option or DEVOPSY_SSH_COMMAND) is the one it uses.
+cp=
+case "$opts" in *ControlPath=*) cp=${opts#*ControlPath=}; cp=${cp%% *} ;; esac
+[ "$cp" = none ] || [ -z "${FAKE_SSH_MUX:-}" ] || exec sshd mux sh -c "$s"
 # FAKE_SESSION_EXITS: each session's exit there too, a line each, when it ends (its operator
 # gone by then, say), a detached push's after "push".
 [ -n "${FAKE_SESSION_EXITS:-}" ] || exec sshd sh -c "$s"

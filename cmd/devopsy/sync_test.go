@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -3566,6 +3567,34 @@ func TestReleaseInterrupt(t *testing.T) {
 		if code != 0 || !strings.Contains(out, "interrupted past the switch: the release on @slow goes on by itself") || !strings.Contains(out, "Ctrl-C again ends the session, not the release") || !strings.Contains(out, "deployed slowly") || s.current("slow") == "" {
 			t.Errorf("%v during the run step, %s (%d), current %q:\n%s", c.sig, c.env, code, s.current("slow"), out)
 		}
+	}
+	// Review round 2, a bug: a steered session whose ssh does not keep the ignores (here the
+	// operator's own ControlPath, which comes before ControlPath=none, so ssh is a mux client;
+	// a Go program as DEVOPSY_SSH_COMMAND or a ProxyJump through a hop that shares connections
+	// alike) ends of the group's signal. Past the switch, InterruptGrace orders devopsy's own
+	// signal first, but liveSession still reads the 255 that follows its first interrupt as a
+	// connection lost after the switch: an error, exit 255, where the interrupt ended the
+	// session (130). runRemoteImport once started and a sync's run step read it the same way.
+	wrapper := filepath.Join(t.TempDir(), "ssh")
+	fake := remote.Quote(strings.TrimPrefix(s.env[0], "DEVOPSY_SSH_COMMAND="))
+	write(t, wrapper, "#!/bin/sh\n[ \"$1\" != -G ] || exec "+fake+" \"$@\"\nexec "+fake+" -o ControlPath="+remote.Quote(filepath.Join(t.TempDir(), "cm"))+" \"$@\"\n", 0o755)
+	out, code, _ := interrupt(syscall.SIGHUP, "FAKE_SSH_MUX=1 DEVOPSY_SSH_COMMAND="+wrapper+" FAKE_SLOW_RUN", "@slow", "--release", "--yes")
+	if code != 130 {
+		t.Errorf("SIGHUP during the run step, the operator's ControlPath first: %d, want 130, the interrupt's\n%s", code, out)
+	}
+	// The step goes on by itself there: it ends, its words in the release's log, before the
+	// test's directories go.
+	deployed := func() bool {
+		found := false
+		_ = filepath.WalkDir(filepath.Join(s.root, "shop", "slow"), func(p string, d fs.DirEntry, err error) error {
+			if err == nil && !d.IsDir() && strings.Contains(readString(p), "deployed slowly") {
+				found = true
+			}
+			return nil
+		})
+		return found
+	}
+	for start := time.Now(); !deployed() && time.Since(start) < startWait; time.Sleep(50 * time.Millisecond) {
 	}
 }
 
