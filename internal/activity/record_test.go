@@ -33,7 +33,7 @@ func TestOperationWords(t *testing.T) {
 		{Line{Kind: KindRelease, Phase: PhaseEnd, Result: ResultCut, Release: "r2", At: AtBefore}, "release r2 was cut off before its switch: nothing live changed"},
 		{Line{Kind: KindRelease, Phase: PhaseEnd, Result: ResultAfterFailed, Release: "r2", Step: "after", Exit: &one}, "release r2 went live, then its after step failed (exit 1)"},
 		{Line{Kind: KindRelease, Phase: PhaseEnd, Result: ResultBack, Release: "r2", Step: "run", Exit: &one, Prev: "r1"}, "release r2 did not stay live (its run step, exit 1): r1 is live again"},
-		{Line{Kind: KindRelease, Phase: PhaseEnd, Result: ResultBackDown, Release: "r2", Step: "run", Prev: "r1"}, "release r2 did not stay live (its run step): r1 is current again, not restarted"},
+		{Line{Kind: KindRelease, Phase: PhaseEnd, Result: ResultBackDown, Release: "r2", Step: "run", Prev: "r1"}, "release r2 did not stay live (its run step): r1 is current again, but its services may be down"},
 		{Line{Kind: KindRelease, Phase: PhaseEnd, Result: ResultDown, Release: "r1", Step: "run"}, "release r1 did not stay live (its run step): nothing is current"},
 		{Line{Kind: KindRollback, Phase: PhaseEnd, Result: ResultRefused}, "the rollback refused before anything changed"},
 		{Line{Kind: KindRollback, Phase: PhaseEnd, Result: ResultOK, Release: "r1"}, "the rollback to r1 went through"},

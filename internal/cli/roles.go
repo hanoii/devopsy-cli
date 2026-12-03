@@ -313,32 +313,36 @@ func sortedKeys(m map[string]bool) []string {
 // a value it imported counting as unset, written with its own lines into
 // TargetReloadFile, which the reload's checks read in its place and which
 // replaces it once they pass. It returns what to tell the person
-// releasing.
-func PrepareRelease(cwd string, environ []string, reload bool) ([]string, error) {
+// releasing, and the role the release takes, which nothing running held
+// (none for a reload).
+func PrepareRelease(cwd string, environ []string, reload bool) (said []string, taken string, err error) {
 	p, err := loadProject(cwd, environ)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	targetEnv := remote.ReleaseFile(p.dir, remote.TargetEnvFile)
 	if _, err := os.Stat(targetEnv); err != nil {
-		return nil, fmt.Errorf("%s only runs in a release (no %s)", PrepareReleaseFlag, targetEnv)
+		return nil, "", fmt.Errorf("%s only runs in a release (no %s)", PrepareReleaseFlag, targetEnv)
 	}
 	role, imports, err := ProjectRoles(p.dir)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	self, _ := p.env.Lookup("COMPOSE_PROJECT_NAME")
-	var said []string
 	host, err := Running()
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
 	if role != "" {
-		for _, c := range host.Holders(role) {
+		holders := host.Holders(role)
+		for _, c := range holders {
 			if c.Project != self {
-				return nil, fmt.Errorf("role %s is held by %s on this host: one compose project per role (%s=%s)", role, c.Name(), RoleLabel, role)
+				return nil, "", fmt.Errorf("role %s is held by %s on this host: one compose project per role (%s=%s)", role, c.Name(), RoleLabel, role)
 			}
+		}
+		if len(holders) == 0 && !reload {
+			taken = role
 		}
 	}
 
@@ -364,7 +368,7 @@ func PrepareRelease(cwd string, environ []string, reload bool) ([]string, error)
 		}
 		time.Sleep(2 * time.Second)
 		if host, err = Running(); err != nil {
-			return nil, err
+			return nil, "", err
 		}
 	}
 
@@ -376,17 +380,17 @@ func PrepareRelease(cwd string, environ []string, reload bool) ([]string, error)
 		}
 		e, err := host.Resolve(imp)
 		if err != nil {
-			return said, fmt.Errorf("%s: %w", imp, err)
+			return said, "", fmt.Errorf("%s: %w", imp, err)
 		}
 		if !e.Found {
 			if !imp.Optional {
-				return said, &report.Failure{Msg: fmt.Sprintf("%s: %s", imp, e.Why(imp)), Remedies: []report.Remedy{report.Fix(e.Fix(imp)), report.Fix(fmt.Sprintf("set %s for this target (empty for none)", imp.Var)), report.Fix(fmt.Sprintf("make the import optional for every target, a ? at the end of its label in compose.yaml:\n- %s?", imp))}}
+				return said, "", &report.Failure{Msg: fmt.Sprintf("%s: %s", imp, e.Why(imp)), Remedies: []report.Remedy{report.Fix(e.Fix(imp)), report.Fix(fmt.Sprintf("set %s for this target (empty for none)", imp.Var)), report.Fix(fmt.Sprintf("make the import optional for every target, a ? at the end of its label in compose.yaml:\n- %s?", imp))}}
 			}
 			said = append(said, fmt.Sprintf("%s: %s, not imported (optional)", imp.Var, e.Why(imp)))
 			continue
 		}
 		if err := checkValue(e.Value); err != nil {
-			return said, fmt.Errorf("%s: %w", imp, err)
+			return said, "", fmt.Errorf("%s: %w", imp, err)
 		}
 		lines = append(lines, DotenvLine(imp.Var, e.Value))
 		from := imp.Source
@@ -396,22 +400,22 @@ func PrepareRelease(cwd string, environ []string, reload bool) ([]string, error)
 		said = append(said, fmt.Sprintf("%s=%s, from %s", imp.Var, e.Value, from))
 	}
 	if reload {
-		return said, writeReloadTarget(targetEnv, lines)
+		return said, "", writeReloadTarget(targetEnv, lines)
 	}
 	if len(lines) > 0 {
 		f, err := os.OpenFile(targetEnv, os.O_APPEND|os.O_WRONLY, 0)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		_, err = f.WriteString(ImportedMarker + "\n" + strings.Join(lines, "\n") + "\n")
 		if cerr := f.Close(); err == nil {
 			err = cerr
 		}
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 	}
-	return said, nil
+	return said, taken, nil
 }
 
 // setByTarget says whether the environment sets v itself: a value it

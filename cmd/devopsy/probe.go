@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/probe"
@@ -71,12 +72,18 @@ func runPrepareRelease(cwd string, args []string) int {
 		return usage(nil, cli.WordsError(cli.PrepareReleaseFlag, args, "[reload]"))
 	}
 	cli.Progress = func(s string) { report.Info(s) }
-	said, err := cli.PrepareRelease(cwd, os.Environ(), reload)
+	said, taken, err := cli.PrepareRelease(cwd, os.Environ(), reload)
 	for _, s := range said {
 		report.Info(s)
 	}
 	if err != nil {
 		return failErr(err)
+	}
+	if taken != "" {
+		// A note in the release's operation: the role it takes, which nothing running held.
+		l := activityLine(activity.KindRole, activity.PhaseNote)
+		l.Role, l.Env = taken, scriptEnv()
+		activityLog().Append(l)
 	}
 	return 0
 }

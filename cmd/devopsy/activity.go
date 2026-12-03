@@ -15,6 +15,7 @@ import (
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/howto"
+	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/setup"
@@ -55,6 +56,22 @@ func activityLine(kind, phase string) activity.Line {
 	by, run := remote.Claims(os.Getenv)
 	return activity.Line{Op: op, Kind: kind, Phase: phase, User: currentLogin().name, By: by, Run: run,
 		From: sshFrom(os.Getenv("SSH_CONNECTION")), Pid: os.Getpid(), Boot: bootIDOf(deployUserHost())}
+}
+
+// scriptEnv is the environment a script on the server runs for, in its directory form (a
+// line's env): its $base (images.BaseEnv, which basePrelude exports) under the release root,
+// "" outside one.
+func scriptEnv() string {
+	base := os.Getenv(images.BaseEnv)
+	r, err := remote.ReleaseSettings()
+	if base == "" || err != nil {
+		return ""
+	}
+	rel, err := filepath.Rel(r.Root, base)
+	if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
+		return ""
+	}
+	return filepath.ToSlash(rel)
 }
 
 // sshFrom is the client's address and port in SSH_CONNECTION's value (client address, client

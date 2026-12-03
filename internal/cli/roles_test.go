@@ -94,7 +94,7 @@ func TestPrepareRelease(t *testing.T) {
 
 	fakeHost(t, proxy, container("shop-prod", "devopsy.role=other"))
 	root := release(map[string]string{"compose.yaml": compose})
-	said, err := PrepareRelease(root, nil, false)
+	said, _, err := PrepareRelease(root, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestPrepareRelease(t *testing.T) {
 	} {
 		root := release(files)
 		before := targetEnv(root)
-		if _, err := PrepareRelease(root, nil, false); err != nil {
+		if _, _, err := PrepareRelease(root, nil, false); err != nil {
 			t.Fatal(err)
 		}
 		if targetEnv(root) != before {
@@ -123,7 +123,7 @@ func TestPrepareRelease(t *testing.T) {
 	// An empty export is a value: no wildcard.
 	fakeHost(t, container("traefik", "devopsy.role=proxy", "devopsy.export.WILDCARD_DOMAIN="))
 	root = release(map[string]string{"compose.yaml": compose})
-	if _, err := PrepareRelease(root, nil, false); err != nil || !strings.HasSuffix(targetEnv(root), "DEVOPSY_WILDCARD_DOMAIN=''\n") {
+	if _, _, err := PrepareRelease(root, nil, false); err != nil || !strings.HasSuffix(targetEnv(root), "DEVOPSY_WILDCARD_DOMAIN=''\n") {
 		t.Fatalf("empty export: %v\n%s", err, targetEnv(root))
 	}
 
@@ -140,7 +140,7 @@ func TestPrepareRelease(t *testing.T) {
 		fakeHost(t, c.running...)
 		root := release(map[string]string{"compose.yaml": compose})
 		before := targetEnv(root)
-		_, err := PrepareRelease(root, nil, false)
+		_, _, err := PrepareRelease(root, nil, false)
 		if err == nil {
 			t.Errorf("%s: want an error", name)
 		} else if fixes := report.Remedies(err); c.fix != "" && (len(fixes) != 3 || fixes[0].Text != c.fix || fixes[1].Text != "set DEVOPSY_WILDCARD_DOMAIN for this target (empty for none)" || fixes[2].Text != "make the import optional for every target, a ? at the end of its label in compose.yaml:\n- devopsy.import.DEVOPSY_WILDCARD_DOMAIN=proxy/WILDCARD_DOMAIN?") {
@@ -156,25 +156,25 @@ func TestPrepareRelease(t *testing.T) {
 	proxyCompose := "services:\n  traefik:\n    image: x\n    labels: [devopsy.role=proxy]\n"
 	fakeHost(t, proxy)
 	root = project(t, "1", map[string]string{"compose.yaml": proxyCompose, "target.env": "COMPOSE_PROJECT_NAME='traefik'\n"})
-	if _, err := PrepareRelease(root, nil, false); err != nil {
+	if _, _, err := PrepareRelease(root, nil, false); err != nil {
 		t.Fatalf("re-release: %v", err)
 	}
 	root = project(t, "1", map[string]string{"compose.yaml": proxyCompose, "target.env": "COMPOSE_PROJECT_NAME='traefik-test'\n"})
-	if _, err := PrepareRelease(root, nil, false); err == nil || !strings.Contains(err.Error(), "role proxy is held by traefik") {
+	if _, _, err := PrepareRelease(root, nil, false); err == nil || !strings.Contains(err.Error(), "role proxy is held by traefik") {
 		t.Fatalf("taken role: %v", err)
 	}
 
 	// Not compose's: named as such.
 	fakeHost(t, container("", "devopsy.role=proxy"))
 	root = project(t, "1", map[string]string{"compose.yaml": proxyCompose, "target.env": "COMPOSE_PROJECT_NAME='traefik'\n"})
-	if _, err := PrepareRelease(root, nil, false); err == nil || !strings.Contains(err.Error(), "held by a container not started by compose (0123456789ab)") {
+	if _, _, err := PrepareRelease(root, nil, false); err == nil || !strings.Contains(err.Error(), "held by a container not started by compose (0123456789ab)") {
 		t.Fatalf("unmanaged holder: %v", err)
 	}
 
 	// A value that cannot be one line.
 	fakeHost(t, container("traefik", "devopsy.role=proxy", "devopsy.export.WILDCARD_DOMAIN=a\nb"))
 	root = release(map[string]string{"compose.yaml": compose})
-	if _, err := PrepareRelease(root, nil, false); err == nil || !strings.Contains(err.Error(), "control characters") {
+	if _, _, err := PrepareRelease(root, nil, false); err == nil || !strings.Contains(err.Error(), "control characters") {
 		t.Fatalf("control characters: %v", err)
 	}
 
@@ -192,19 +192,19 @@ func TestPrepareRelease(t *testing.T) {
 	var progress []string
 	Progress = func(s string) { progress = append(progress, s) }
 	defer func() { Progress = func(string) {} }()
-	if _, err := PrepareRelease(root, nil, false); err != nil || !strings.Contains(strings.Join(progress, "\n"), "waiting up to") {
+	if _, _, err := PrepareRelease(root, nil, false); err != nil || !strings.Contains(strings.Join(progress, "\n"), "waiting up to") {
 		t.Fatalf("waited: %v %q", err, progress)
 	}
 
 	// Only in a release.
-	if _, err := PrepareRelease(project(t, "local", map[string]string{"compose.yaml": compose}), nil, false); err == nil {
+	if _, _, err := PrepareRelease(project(t, "local", map[string]string{"compose.yaml": compose}), nil, false); err == nil {
 		t.Fatal("outside a release: want an error")
 	}
 
 	// A compose project as the source.
 	fakeHost(t, container("mailer", "devopsy.export.HOST=smtp.internal"))
 	root = release(map[string]string{"compose.yaml": "services:\n  app:\n    labels: [devopsy.import.MAIL=mailer/HOST]\n"})
-	if _, err := PrepareRelease(root, nil, false); err != nil || !strings.Contains(targetEnv(root), "MAIL='smtp.internal'") {
+	if _, _, err := PrepareRelease(root, nil, false); err != nil || !strings.Contains(targetEnv(root), "MAIL='smtp.internal'") {
 		t.Fatalf("project source: %v\n%s", err, targetEnv(root))
 	}
 }
@@ -232,7 +232,7 @@ func TestPrepareReleaseReload(t *testing.T) {
 	compose := "services:\n  app:\n    image: x\n    labels: [devopsy.import.WILDCARD=proxy/WILDCARD_DOMAIN]\n"
 	fakeHost(t, container("traefik", "devopsy.role=proxy", "devopsy.export.WILDCARD_DOMAIN=vm1.example.com"))
 	root := project(t, "1", map[string]string{"compose.yaml": compose, "target.env": "COMPOSE_PROJECT_NAME='shop-prod'\n"})
-	if _, err := PrepareRelease(root, nil, false); err != nil {
+	if _, _, err := PrepareRelease(root, nil, false); err != nil {
 		t.Fatal(err)
 	}
 	released, _ := os.ReadFile(releaseTargetEnv(root))
@@ -241,7 +241,7 @@ func TestPrepareReleaseReload(t *testing.T) {
 	own, _, _ := strings.Cut(string(released), ImportedMarker)
 
 	fakeHost(t, container("traefik", "devopsy.role=proxy", "devopsy.export.WILDCARD_DOMAIN=vm2.example.com"))
-	said, err := PrepareRelease(root, nil, true)
+	said, _, err := PrepareRelease(root, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,7 +265,7 @@ func TestPrepareReleaseReload(t *testing.T) {
 
 	// Set by the environment since: kept, nothing imported.
 	write(t, filepath.Join(root, ProjectDirName, ".env"), "WILDCARD=mine.example.com\n")
-	if _, err := PrepareRelease(root, nil, true); err != nil {
+	if _, _, err := PrepareRelease(root, nil, true); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := os.ReadFile(pending); string(got) != own {

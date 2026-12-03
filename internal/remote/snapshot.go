@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/images"
 )
 
@@ -265,9 +266,12 @@ func RestoreDataScript(t *Target, projectName string, r *RestoreOptions) string 
 		return "(cd \"$base/current\" && " + devopsyCall(projectName, []string{SnapshotStepFlag, word}, false) + " " + strings.Join(args, " ") + ")"
 	}
 	s := prelude(t, false) + "exec 1>&2\n" + NoExit255
-	s += `[ -L "$base/current" ] || { devopsy --say error "$base has no current release: release it first, then restore"; exit 1; }
+	s += activityHelpers(activity.KindRestoreData, t.Path) + `act_cur=$(readlink "$base/current" 2>/dev/null) || act_cur=
+act_cur=${act_cur%/` + CodeDir + `}
+act_start --snapshot ` + Quote(r.Snapshot) + ` ${act_cur:+--release "${act_cur#releases/}"}
+[ -L "$base/current" ] || { devopsy --say error "$base has no current release: release it first, then restore"; act_result refused; exit 1; }
 snap="$snaps"/` + Quote(r.Snapshot) + `
-[ -f "$snap/` + SnapshotManifest + `" ] || { devopsy --say error "$base has no snapshot ` + inDQ(r.Snapshot) + `"; exit 1; }
+[ -f "$snap/` + SnapshotManifest + `" ] || { devopsy --say error "$base has no snapshot ` + inDQ(r.Snapshot) + `"; act_result refused; exit 1; }
 export ` + RestoreByEnv + `=` + Quote(r.By)
 	if r.WithEnv {
 		s += " " + RestoreEnvEnv + "=1"
@@ -275,8 +279,8 @@ export ` + RestoreByEnv + `=` + Quote(r.By)
 	s += `
 ` + watchSession(false) + syncLock("", "") + settleSync(projectName) + snapshotLock(false) + `cur=$(readlink "$base/current"); cur=${cur%/` + CodeDir + `}
 ` + releaseImages(projectName, t) + recoverFetch + `devopsy --say info "restoring snapshot ` + inDQ(r.Snapshot) + `'s data under ${cur#releases/}"
-` + timerStart("restore_t") + step("check-fit", `"$snap"`) + ` || exit 1
-` + step("check-tars", `"$snap"`) + ` || exit 1
+` + timerStart("restore_t") + step("check-fit", `"$snap"`) + ` || { act_result refused; exit 1; }
+` + step("check-tars", `"$snap"`) + ` || { act_result refused; exit 1; }
 `
 	// Its run step starts the current release's images on the variables
 	// it leaves: with --with-env, the snapshot's. And the current
@@ -294,7 +298,7 @@ export ` + RestoreByEnv + `=` + Quote(r.By)
 		again += " --with-env"
 	}
 	s += `[ -z "${` + ImagesAcceptEnv + `:-}" ] || export ` + ImagesAcceptEnv + `
-` + startChecks(projectName, true, env, nothingSaid("nothing restored"), "--restore", r.Snapshot, "--again", again)
+` + startChecks(projectName, true, env, `{ act_result refused; `+saidOutcome("nothing restored")+`; exit 1; }`, "--restore", r.Snapshot, "--again", again)
 	// With release snapshots on, the data it replaces first, as a
 	// release's: what it stops stays down for the data step, and anything
 	// that ends this before it starts them again (rd_unsnap).
@@ -302,7 +306,7 @@ export ` + RestoreByEnv + `=` + Quote(r.By)
 	if t.SnapshotsRelease.Enabled {
 		s += `export ` + snapshotEnv(t, t.SnapshotsManual.Keep) + `
 rs_id=
-` + releaseCheck(step("release-check"), "exit 1") + `rd_unsnap() {
+` + releaseCheck(step("release-check"), actRefused("exit 1")) + `rd_unsnap() {
 ` + indent(settleTaken(projectName), "  ") + `}
 if [ -n "$rs_id" ]; then
   # A take from here to its detached tar's end (fd 6): the holding file
@@ -313,16 +317,16 @@ if [ -n "$rs_id" ]; then
   rd_sig=
   trap 'rd_sig=1' INT TERM HUP
   (umask 077; : >>"$base/$cur/` + ServerLogFile + `") || exit 1
-  ` + step("mirror") + ` || { rd_unsnap; exit 1; }
+  ` + step("mirror") + ` || { act_result failed snapshot; rd_unsnap; exit 1; }
   [ -z "$rd_sig" ] || { devopsy --say error "interrupted: nothing restored" || true; exit 130; }
-  ` + step("release-stopped", `"$rs_id"`, `"$base/$cur"`, `"$base/$cur"`) + ` || { rd_unsnap; exit 1; }
+  ` + step("release-stopped", `"$rs_id"`, `"$base/$cur"`, `"$base/$cur"`) + ` || { act_result failed snapshot; rd_unsnap; exit 1; }
   [ -z "$rd_sig" ] || { rd_unsnap; devopsy --say error "interrupted: nothing restored, the services started again" || true; exit 130; }
 ` + indent(releaseTarDetached(projectName, `"$base/$cur/`+ServerLogFile+`"`), "  ") + `fi
 `
 		unsnap = "rd_unsnap; "
 	}
 	s += `if [ -n "${watch_pid:-}" ]; then
-` + waitBeat(`{ `+unsnap+`devopsy --say error "the session ended: nothing restored"; exit 1; }`) + `fi
+` + waitBeat(`{ `+unsnap+`devopsy --say error "the session ended: nothing restored"; act_result cancelled; exit 1; }`) + `fi
 trap '' INT TERM HUP PIPE
 # From here it goes on whatever happens to the session: the output to the
 # current release's server log, which the session follows.
@@ -331,13 +335,14 @@ out="$base/$cur/` + ServerLogFile + `"
 ` + step("restore-data", `"$snap"`, `"$base/$cur"`, "no-code") + ` || {
   rd_status=$?
   set +e
+  act_result failed data
 ` + killedSays(t, projectName, "rd_status", "nothing restored") + `  ` + unsnap + `exit 1
 }
 ` + sayTook("restore_t", `"snapshot `+inDQ(r.Snapshot)+`'s data restored"`) + `exec 6>&- 5>&-
 rs=0
 (cd "$base/current" && ` + devopsyCall(projectName, []string{"--release-steps", "release", "run"}, false) + `) || rs=$?
 if [ "$rs" = 0 ]; then
-  ` + step("restored", `"$snap"`) + ` || rs=1
+  ` + step("restored", `"$snap"`) + ` || { rs=1; act_result after-failed restored; }
   # Once restored started the set on the images it holds: a data service
   # the run step left as it was still ran the replaced data (ActivateScript).
   [ "$rs" != 0 ] || img ran "$base" "$base/$cur" || true
@@ -346,6 +351,7 @@ if [ "$rs" = 0 ]; then
   if [ "$rs" = 0 ]; then
 ` + clearCut(`"${cur#releases/}"`) + `  fi
 else
+  act_result down run
 ` + firstDown(projectName) + `  rd_snapshot=` + Quote(r.Snapshot) + `
   devopsy --say error "the run step failed ($rs): what it started is down, the restore stays marked" ` + restoreFixes(t, "rd_snapshot") + ` || true
 fi

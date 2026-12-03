@@ -1,0 +1,97 @@
+package remote
+
+import (
+	"strconv"
+
+	"github.com/hanoii/devopsy-cli/internal/activity"
+)
+
+// activityHelpers is the shell an operation's script writes its activity lines with
+// (internals/activity.md), for kind on the environment env (its directory form), defined once
+// the script holds the environment's lock: never in basePrelude, or every script would need
+// --activity-write. Every call to the writer has fd 4 closed (the record's lock is the script's
+// alone), no stdin and no output: it says nothing, and a gone session's full buffers never hold
+// it. The functions:
+//
+//   - act_start [<writer's options>]: the record opened under its new name and locked on fd 4,
+//     then the start, which renames it; act_started set before the writer runs (a start written
+//     always has its end looked for). Where the writer writes nothing (ActivityOffExit), or the
+//     record cannot be made, the script goes on with no lines.
+//   - act_result <result> [<step>]: the end's result, set where the script decides it, before it
+//     exits; act_prev the release current again, for back and back-down.
+//   - act_release <id>: the release, once picked (a rollback's, a restore's), in the record.
+//   - act_leave: no end from the script (an activation left as one cut off past its switch): the
+//     next lock-taker's sweep writes its cut.
+//   - act_end <status>, on_exit's (NoExit255): the end, at most once (the writer takes the
+//     record), by act_result, else by state (actByState).
+//   - act_note <kind> [<writer's options>]: a note in this operation.
+//
+// act_ph is the phase the script is in, which a failure nothing named carries as its step.
+func activityHelpers(kind, env string) string {
+	return `act_rec="$base/` + activity.RecordPrefix + kind + `.$$"
+act_started= act_r= act_step= act_prev= act_ph= act_left=
+act_start() {
+  # Made first in a subshell, whose failure is quiet, then opened by a plain exec: an exec's
+  # own redirection of stderr would stay the shell's, and macOS's sh (bash 3.2) loops for good
+  # on an exec in a redirected group.
+  (: >>"$act_rec` + activity.NewSuffix + `") 2>/dev/null || return 0
+  exec 4>>"$act_rec` + activity.NewSuffix + `"
+  if ! flock -n 4; then
+    exec 4>&-
+    return 0
+  fi
+  act_started=1
+  act_s=0
+  devopsy ` + ActivityWriteFlag + ` start ` + kind + ` --record "$act_rec" --pid "$$" --env ` + Quote(env) + ` "$@" 4>&- </dev/null >/dev/null 2>&1 || act_s=$?
+  if [ "$act_s" != 0 ]; then
+    act_started=
+    rm -f "$act_rec` + activity.NewSuffix + `"
+    exec 4>&-
+  fi
+}
+act_result() { act_r=$1; act_step=${2:-}; }
+act_release() {
+  [ -z "$act_started" ] || devopsy ` + ActivityWriteFlag + ` set release "$1" --record "$act_rec" 4>&- </dev/null >/dev/null 2>&1 || true
+}
+act_leave() { act_left=1; }
+act_note() {
+  act_n=$1; shift
+  devopsy ` + ActivityWriteFlag + ` note "$act_n" --env ` + Quote(env) + ` --pid "$$" "$@" 4>&- </dev/null >/dev/null 2>&1 || true
+}
+act_end() {
+  [ -n "$act_started" ] && [ -z "$act_left" ] || return 0
+  # The watcher took the session for gone (its file fired, not by this script's own silence):
+  # its cancelled is the end, whatever this exit says (a write to the gone session failing).
+  [ -z "${ws_armed:-}" ] || [ ! -e "$ws_armed.fired" ] || [ -n "${ws_own:-}" ] || return 0
+  if [ -z "$act_r" ]; then
+` + actByState + `  fi
+  [ -n "$act_r" ] || return 0
+  act_x=
+  [ "$1" = 0 ] || [ "$act_r" = ok ] || act_x=$1
+  case $act_r in
+    failed|after-failed|back|back-down|down) act_step=${act_step:-$act_ph} ;;
+    *) act_step= ;;
+  esac
+  devopsy ` + ActivityWriteFlag + ` end --record "$act_rec" --result "$act_r" ${act_step:+--step "$act_step"} ${act_x:+--exit "$act_x"} ${act_prev:+--prev "$act_prev"} 4>&- </dev/null >/dev/null 2>&1 || true
+}
+`
+}
+
+// actByState is act_end's result where nothing set one: an exit 0 is ok; past an activation's
+// complete (act_ph done or after) ok, and in its pruning ok with a prune note (pruning failed
+// after the release went live); between its activating mark and its complete (live) none, the
+// activation left as one cut off, which --status says too; else 75 busy, 130 cancelled, any
+// other failed.
+var actByState = `    case $1:$act_ph in
+      0:*|*:done|*:after) act_r=ok ;;
+      *:prune) act_r=ok; act_note ` + activity.KindPrune + ` --release "${id:-}" --exit "$1" ;;
+      *:live) ;;
+      ` + strconv.Itoa(LockGaveUpExit) + `:*) act_r=busy ;;
+      130:*) act_r=cancelled ;;
+      *) act_r=failed ;;
+    esac
+`
+
+// actRefused is shell setting a refusal's result, for a refuse given to a check shared with
+// other scripts (markRefusal's), before what it ends with.
+func actRefused(then string) string { return "act_result refused; " + then }

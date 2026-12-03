@@ -32,7 +32,7 @@ const (
 // drop, an interrupt or a silence before anything live changed), busy (a lock waited for in
 // vain), cut (written by the sweep, for an operation that ended with no end of its own); past
 // a release's switch, after-failed (live, a step after it failed), back (the previous release
-// live again), back-down (current again, not restarted) and down (nothing current).
+// live again), back-down (current again, its restart failed or not run) and down (nothing current).
 const (
 	ResultOK          = "ok"
 	ResultFailed      = "failed"
@@ -320,7 +320,7 @@ func operationWords(l Line) string {
 	case ResultBack:
 		return s + " did not stay live" + exitWords(l) + ": " + l.Prev + " is live again"
 	case ResultBackDown:
-		return s + " did not stay live" + exitWords(l) + ": " + l.Prev + " is current again, not restarted"
+		return s + " did not stay live" + exitWords(l) + ": " + l.Prev + " is current again, but its services may be down"
 	case ResultDown:
 		return s + " did not stay live" + exitWords(l) + ": nothing is current"
 	}

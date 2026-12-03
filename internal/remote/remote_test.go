@@ -482,7 +482,7 @@ func TestDataChecksFirst(t *testing.T) {
 		t.Errorf("a release still saves its names")
 	}
 	rollback := ActivateScript(tg, "", true, "app", Phases{Run: []string{"deploy"}}, nil)
-	order(rollback, `id=$(img rollback-target "$base") || exit 1`, `'rollback' 'before'`, `'rollback' 'prepare'`, `img restore "$1" "$base/$rb_from"`)
+	order(rollback, `id=$(img rollback-target "$base") || {`, `'rollback' 'before'`, `'rollback' 'prepare'`, `img restore "$1" "$base/$rb_from"`)
 	order(release, `img restore --restart "$1" "$2"`, `img restore --restart --fetched "$1" "$2"`, `img restore --restart --as-built "$1" "$2"`)
 	full := RestoreScript(tg, "app", &RestoreOptions{Snapshot: "20261025120000"})
 	order(full, `img restore --restore "$1" "$base/$rb_from"`, `img restore --restore --fetched "$1"`)

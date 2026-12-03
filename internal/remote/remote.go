@@ -185,7 +185,7 @@ func HintAddress(t *Target) string {
 // keep what each release had. Only for projects with those labels (outside
 // comments).
 const PrepareScript = `if grep -qsE '^[^#]*devopsy\.(role|import\.)' "$code"/.devopsy/compose.yaml "$code"/.devopsy/compose.override.y*ml; then
-  (cd "$code" && %s) || not_live 1 ` + NotLiveSaid + `
+  (cd "$code" && %s) || not_live 1 ` + NotLiveRefused + `
 fi
 `
 

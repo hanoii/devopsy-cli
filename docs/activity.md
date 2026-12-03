@@ -83,7 +83,7 @@ An end's `result` is one of:
 | `cut` | it ended with no end of its own (killed outright, a reboot, Docker not answering past its switch): written by the next command that locks the environment, in the words `--status` says it in |
 | `after-failed` | it went live, then a step after the switch failed: it stays live |
 | `back` | its run step failed past the switch, and the release before is live again |
-| `back-down` | its run step failed past the switch, and the release before is current again, not restarted |
+| `back-down` | its run step failed past the switch, and the release before is current again, but its restart failed or could not run, so its services may be down |
 | `down` | a first release's run step failed: nothing is current |
 
 ## An operation's lines

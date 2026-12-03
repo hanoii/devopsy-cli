@@ -3,6 +3,8 @@ package remote
 import (
 	"regexp"
 	"time"
+
+	"github.com/hanoii/devopsy-cli/internal/activity"
 )
 
 // A release's upload and its id.
@@ -49,6 +51,8 @@ fi
 # (cut, interrupted, its session gone) is never rolled back to nor kept.
 : >"$rel.tmp/` + PendingFile + `"
 mv "$rel.tmp" "$rel"
+# The upload's note in the activity log: where the release came from (its record).
+devopsy ` + ActivityWriteFlag + ` note ` + activity.KindUpload + ` --env ` + Quote(t.Path) + ` --pid "$$" --release-dir "$rel" </dev/null >/dev/null 2>&1 || true
 echo "$id"
 `
 }
