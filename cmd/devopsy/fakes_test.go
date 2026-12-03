@@ -400,7 +400,8 @@ case "$*" in
   # its quiet time (its ready frame, then 0), FAKE_FORWARD_FORGE a relay whose
   # target writes into its output, and FAKE_FORWARD_KILL a file whose making kills the relay as
   # its target's end does (137). Its target's state: running since one time, another once the
-  # file FAKE_FORWARD_RESTART exists (a restart), its pid mode FAKE_FORWARD_PID (none unset).
+  # file FAKE_FORWARD_RESTART exists (a restart), not running once FAKE_FORWARD_STOP does, no
+  # container at all once FAKE_FORWARD_RM does, its pid mode FAKE_FORWARD_PID (none unset).
   "ps -q --no-trunc --filter label=com.docker.compose.project="*" --filter label=com.docker.compose.container-number=1 --filter label=com.docker.compose.oneoff=False")
     for c in ${FAKE_FORWARD_IDS:-}; do echo "$c"; done ;;
   "run --rm -i --pull never --network container:"*" /devopsy --forward-relay "*)
@@ -415,9 +416,11 @@ case "$*" in
     kill -KILL "$fr" 2>/dev/null
     exit 137 ;;
   "inspect --format {{.State.Running}} {{.State.StartedAt}} {{.HostConfig.PidMode}} "*)
-    at=2026-01-01T00:00:00Z
+    at=2026-01-01T00:00:00Z on=true
     [ -z "${FAKE_FORWARD_RESTART:-}" ] || [ ! -e "$FAKE_FORWARD_RESTART" ] || at=2026-01-01T00:00:09Z
-    echo "true $at ${FAKE_FORWARD_PID:-}" ;;
+    [ -z "${FAKE_FORWARD_STOP:-}" ] || [ ! -e "$FAKE_FORWARD_STOP" ] || on=false
+    [ -z "${FAKE_FORWARD_RM:-}" ] || [ ! -e "$FAKE_FORWARD_RM" ] || { echo "Error response from daemon: No such container" >&2; exit 1; }
+    echo "$on $at ${FAKE_FORWARD_PID:-}" ;;
   "ps -a -q --no-trunc --filter label=com.docker.compose.project="*)
     p=${6#label=com.docker.compose.project=}
     [ ! -f "$DOCKER_LOG.containers.$p" ] || while read -r cs cl; do echo "ctr:$p:$cs"; done <"$DOCKER_LOG.containers.$p" ;;

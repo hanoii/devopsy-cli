@@ -282,7 +282,14 @@ func TestForwardEnds(t *testing.T) {
 		// A target in the host's pid namespace, which outlives its restart: the relay is ended
 		// for it.
 		{"the target restarts, sharing the host's pids", []string{"FAKE_FORWARD_IDS=ctr1", "FAKE_FORWARD_PID=host", "FAKE_FORWARD_RESTART=kill"}, true, "the service's container stopped or restarted"},
+		// The same target stopped for good, or removed (a recreate, whose container is another):
+		// its relay is ended as for a restart. A beat of a second, the wait between two reads.
+		{"the target stops, sharing the host's pids", []string{"FAKE_FORWARD_IDS=ctr1", "FAKE_FORWARD_PID=host", "FAKE_FORWARD_STOP=kill", remote.HeartbeatEveryEnv + "=1"}, true, "the service's container stopped or restarted"},
+		{"the target is removed, sharing another's pids", []string{"FAKE_FORWARD_IDS=ctr1", "FAKE_FORWARD_PID=container:ctr2", "FAKE_FORWARD_RM=kill", remote.HeartbeatEveryEnv + "=1"}, true, "the service's container stopped or restarted"},
 		{"the relay's quiet time", []string{"FAKE_FORWARD_IDS=ctr1", "FAKE_FORWARD_QUIET=1"}, false, "heard nothing from here"},
+		// A watched relay's own end is the session's, as an exec'd one's: its quiet time's 0,
+		// never the 137 of a target's end.
+		{"the relay's quiet time, sharing the host's pids", []string{"FAKE_FORWARD_IDS=ctr1", "FAKE_FORWARD_PID=host", "FAKE_FORWARD_QUIET=1"}, false, "heard nothing from here"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
