@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -50,3 +51,34 @@ func TestSSHNoInterruptKeepsTheOutputOfAnEndOfItsOwn(t *testing.T) {
 	}
 }
 
+// Bug (review round 4): Interrupts.near measures InterruptGrace from Run's return, which comes
+// up to OutputWait (as long as InterruptGrace) after ssh's exit when something else holds the
+// session's output. A Steered session through an operator's own ControlPath (the docs' case
+// for the 130) is a mux client: the group's Ctrl-C ends it 255 a few milliseconds after
+// devopsy took the interrupt, its master holds its output until the server's command ends, so
+// Run returns OutputWait later, the interrupt is then past InterruptGrace, and the 255 reads as
+// a connection lost: a sync's holder or a watched activation interrupted says the connection
+// was lost.
+//
+// The session here takes its interrupt just before its 255, and leaves a process holding its
+// output, as a master does.
+//
+// Not parallel: it sets DEVOPSY_SSH_COMMAND (t.Setenv).
+func TestSSHSteeredInterruptJustBeforeA255HeldOutput(t *testing.T) {
+	sessionEndSSH(t)
+	holder := filepath.Join(t.TempDir(), "holder")
+	defer func() {
+		if pid, err := strconv.Atoi(strings.TrimSpace(readFile(holder))); err == nil {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
+	}()
+	interrupts := NewInterrupts()
+	interrupts.Took()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	code, err := Call{Target: &Target{Host: "h"}, Script: "sleep 3600 & echo $! >" + Quote(holder) + "; exit 255", Stdin: strings.NewReader(""),
+		Stdout: io.Discard, Stderr: io.Discard, Steered: true, Interrupted: interrupts}.Run(ctx)
+	if code != InterruptedExit || err != nil {
+		t.Errorf("a session that ended 255 right after its caller's interrupt, its output held: %d %v, want %d", code, err, InterruptedExit)
+	}
+}
