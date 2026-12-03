@@ -753,10 +753,6 @@ case "$s" in *DEVOPSY_INTERNAL_WATCH=1*) if [ -n "${FAKE_SILENT:-}" ]; then
   mkfifo "$SSH_LOG.silent.$$" && exec 7<>"$SSH_LOG.silent.$$" && rm -f "$SSH_LOG.silent.$$"
   exec sshd sh -c "$s" <&7
 fi ;; esac
-# FAKE_SSH_APART: the session's command in a process group of its own, this ssh waiting for
-# it, as a server's runs apart from the operator's group: a signal to that group reaches this
-# ssh alone.
-[ -z "${FAKE_SSH_APART:-}" ] || { sshd apart sh -c "$s"; exit $?; }
 # FAKE_SSH_MUX: this ssh a ControlMaster's mux client (sshd mux), which takes SIGHUP, SIGINT
 # and SIGTERM whatever it inherited and exits 255 on them, the session's command apart.
 [ -z "${FAKE_SSH_MUX:-}" ] || exec sshd mux sh -c "$s"

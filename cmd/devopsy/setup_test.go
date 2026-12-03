@@ -50,10 +50,10 @@ var syncBinOnce = sync.OnceValues(func() (string, error) {
 		// unzstd prints a snapshot's tar file plain, what the util image's zstd -dc does (the
 		// test binary's unzstdHelper).
 		"unzstd": "#!/bin/sh\nDEVOPSY_TEST_UNZSTD=1 exec " + remote.Quote(os.Args[0]) + " \"$1\"\n",
-		// sshd runs a session's command as a server does (the test binary's sshdHelper):
-		// sshd apart <command> in a process group of its own, sshd mux <command> apart behind
-		// an ssh that is a ControlMaster's mux client, else in the operator's.
-		"sshd": "#!/bin/sh\nmode=in; case \"$1\" in apart|mux) mode=$1; shift ;; esac\n" + sshdEnv + "=$mode exec " + remote.Quote(os.Args[0]) + " \"$@\"\n",
+		// sshd runs a session's command as a server does, behind the ssh that relays it (the
+		// test binary's sshdHelper); sshd mux <command> behind an ssh that is a ControlMaster's
+		// mux client.
+		"sshd": "#!/bin/sh\nmode=ssh; [ \"$1\" != mux ] || { mode=mux; shift; }\n" + sshdEnv + "=$mode exec " + remote.Quote(os.Args[0]) + " \"$@\"\n",
 	} {
 		if err := testfile.Write(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
 			return "", err

@@ -2575,58 +2575,52 @@ func TestInterruptsWrapErrInterrupted(t *testing.T) {
 // sshdEnv runs the test binary as the sync fakes' sshd (sshdHelper): its value is the mode.
 const sshdEnv = "DEVOPSY_TEST_SSHD"
 
-// sshdHelper runs args as a server's sshd runs a session's command: SIGTERM and SIGHUP at
-// their defaults, whatever the operator's ssh ignores (remote.Call's NoInterrupt), since the
-// server's processes never inherit it; with mode "apart", in a process group of its own too,
-// so a signal to the operator's group reaches its ssh alone, as on a real server. SIGINT
-// stays as it came: the fakes' session runs in the operator's group, and a terminal's Ctrl-C
-// never reaches a server's.
+// sshdHelper is the operator's ssh and the server's sshd at once. The server's part runs args
+// as sshd runs a session's command: in a process group of its own, its signals at their
+// defaults, over pipes of its own, never the operator's streams. The ssh's part relays them and
+// exits with the command's exit, 255 for one killed by a signal; on SIGINT, SIGTERM, SIGHUP or
+// SIGQUIT it exits 255 at once, as OpenSSH's client loop does, unless it started with that
+// signal ignored (remote.Call's NoInterrupt), which OpenSSH keeps. The command is then left to
+// its stdin's EOF and its output's broken pipe, as a server's is when its client goes.
 //
-// With mode "mux", the process is the operator's ssh as a ControlMaster's mux client (ssh -o
-// ControlMaster=auto with a master already up, what --ssh-config suggests): OpenSSH's
-// mux_client_request_session installs its own handler for SIGHUP, SIGINT and SIGTERM whatever
-// it inherited, and exits 255 on any of them (mux.c, control_client_sighandler); the command
-// runs apart, as on the server.
+// With mode "mux", the ssh is a ControlMaster's mux client (ssh -o ControlMaster=auto with a
+// master already up, what --ssh-config suggests): OpenSSH's mux_client_request_session
+// installs its own handler for SIGHUP, SIGINT and SIGTERM whatever it inherited, and exits 255
+// on any of them (mux.c, control_client_sighandler).
 func sshdHelper(mode string, args []string) {
-	if mode == "mux" {
-		sshMuxClient(args)
+	sigs := []os.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT}
+	takes := map[os.Signal]bool{}
+	for _, sig := range sigs {
+		takes[sig] = !signal.Ignored(sig) || mode == "mux" && sig != syscall.SIGQUIT
 	}
-	signal.Notify(make(chan os.Signal, 1), syscall.SIGTERM, syscall.SIGHUP)
-	if mode == "apart" {
-		if err := syscall.Setpgid(0, 0); err != nil {
-			panic(err)
-		}
-	}
-	path, err := exec.LookPath(args[0])
+	// All caught, so the command's are at their defaults: exec resets a caught signal, never
+	// an ignored one.
+	got := make(chan os.Signal, len(sigs))
+	signal.Notify(got, sigs...)
+	cmd := exec.Command(args[0], args[1:]...)
+	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, sshdEnv+"=") })
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// Writers, not the files: the command gets pipes of this process's, which close with it.
+	cmd.Stdout, cmd.Stderr = struct{ io.Writer }{os.Stdout}, struct{ io.Writer }{os.Stderr}
+	in, err := cmd.StdinPipe()
 	if err != nil {
 		panic(err)
 	}
-	env := slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, sshdEnv+"=") })
-	// exec resets a caught signal to its default: Notify caught both.
-	panic(syscall.Exec(path, args, env))
-}
-
-// sshMuxClient is sshdHelper's mux mode: args run in a process group of their own, their
-// signals at their defaults, this process exiting 255 on SIGHUP, SIGINT or SIGTERM, an ignored
-// one included, as an OpenSSH mux client does, else with their exit.
-func sshMuxClient(args []string) {
-	sigs := make(chan os.Signal, 1)
-	signal.Notify(sigs, syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM)
-	cmd := exec.Command(args[0], args[1:]...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, sshdEnv+"=") })
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
 		panic(err)
 	}
-	ended := make(chan struct{})
-	go func() { _ = cmd.Wait(); close(ended) }()
-	select {
-	case <-sigs:
-		// The master closes the session's channel: the server's command ends with it.
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+	// Never waited for: ssh ends with its command, whatever its stdin still holds.
+	go func() { _, _ = io.Copy(in, os.Stdin); _ = in.Close() }()
+	go func() {
+		for sig := range got {
+			if takes[sig] {
+				os.Exit(255)
+			}
+		}
+	}()
+	_ = cmd.Wait()
+	if st, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); ok && st.Signaled() {
 		os.Exit(255)
-	case <-ended:
-		os.Exit(cmd.ProcessState.ExitCode() & 0xff)
 	}
+	os.Exit(cmd.ProcessState.ExitCode())
 }

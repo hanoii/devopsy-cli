@@ -173,8 +173,8 @@ func TestSSHKilled(t *testing.T) {
 
 // A session devopsy ends itself (NoInterrupt) outlives a SIGINT, SIGTERM or SIGHUP to its ssh,
 // which a signal to the whole group sends it beside devopsy, through DEVOPSY_SSH_COMMAND too;
-// any other session's ssh ends on SIGTERM. Its context's cancel still ends it, past
-// SSHKillDelay by SIGKILL when nothing else does.
+// any other session's ssh ends on SIGTERM. Its context's cancel still ends it at once, never
+// after SSHKillDelay, and a session that exits 0 past its cancel returns its own 0, no error.
 //
 // Not parallel: it sets DEVOPSY_SSH_COMMAND (t.Setenv) and SSHKillDelay.
 func TestSSHNoInterrupt(t *testing.T) {
@@ -195,18 +195,36 @@ func TestSSHNoInterrupt(t *testing.T) {
 		}
 	}
 	old := SSHKillDelay
-	SSHKillDelay = 100 * time.Millisecond
+	SSHKillDelay = time.Hour
 	t.Cleanup(func() { SSHKillDelay = old })
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	start := time.Now()
-	// Cancelled once it runs: its first line.
-	_, _ = Call{Target: tg, Script: "echo running; exec sleep 3600", Stdin: strings.NewReader(""), Stdout: writerFunc(func(p []byte) (int, error) {
+	for script, want := range map[string]int{
+		"echo running; exec sleep 3600": -1,
+		// Its cancel taken as its end, in order.
+		"trap 'exit 0' QUIT; echo running; while :; do sleep 0.1; done": 0,
+	} {
+		ctx, cancel := context.WithCancel(context.Background())
+		type result struct {
+			code int
+			err  error
+		}
+		done := make(chan result, 1)
+		go func() {
+			// Cancelled once it runs: its first line.
+			code, err := Call{Target: tg, Script: script, Stdin: strings.NewReader(""), Stdout: writerFunc(func(p []byte) (int, error) {
+				cancel()
+				return len(p), nil
+			}), Stderr: io.Discard, NoInterrupt: true}.Run(ctx)
+			done <- result{code, err}
+		}()
+		select {
+		case r := <-done:
+			if r.code != want || r.err != nil {
+				t.Errorf("%q cancelled: %d %v, want %d and no error", script, r.code, r.err, want)
+			}
+		case <-time.After(time.Minute):
+			t.Errorf("%q: its cancel did not end it", script)
+		}
 		cancel()
-		return len(p), nil
-	}), Stderr: io.Discard, NoInterrupt: true}.Run(ctx)
-	if took := time.Since(start); took > time.Minute {
-		t.Errorf("a cancelled session that ignores SIGTERM ended after %s, its SSHKillDelay %s", took, SSHKillDelay)
 	}
 }
 

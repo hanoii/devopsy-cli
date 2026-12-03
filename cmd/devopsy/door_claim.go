@@ -220,7 +220,7 @@ type claimCut struct {
 // claimCut starts a claim's watch for the signals.
 func (s *doorSide) claimCut() *claimCut {
 	g := &claimCut{s: s, ch: make(chan os.Signal, 1), done: make(chan struct{})}
-	signal.Notify(g.ch, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	signal.Notify(g.ch, interruptSignals()...)
 	go func() {
 		select {
 		case sig := <-g.ch:

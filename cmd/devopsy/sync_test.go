@@ -3508,7 +3508,7 @@ func TestSyncRecordStaleFirst(t *testing.T) {
 }
 
 // Without a terminal devopsy takes Ctrl-C (here SIGTERM) and a closed terminal's SIGHUP itself
-// (sessionSignals): before the switch it ends the watched session, which cancels the release;
+// (interruptSignals): before the switch it ends the watched session, which cancels the release;
 // during the run step it says the step goes on, and the release finishes.
 func TestReleaseInterrupt(t *testing.T) {
 	t.Parallel()
@@ -3561,17 +3561,9 @@ func TestReleaseInterrupt(t *testing.T) {
 }
 
 // A second Ctrl-C in a sync's run step ends the session, as the first one's words say: the
-// holder's ssh is gone once devopsy exited, the step going on by itself on the server. The ssh
-// is one that keeps NoInterrupt's ignored SIGTERM, as OpenSSH does, its command apart
-// (FAKE_SSH_APART).
-//
-// Bug (review round 1 of fix/session-signals): runSyncSession returns on that second Ctrl-C
-// with the holder's context cancelled by its defer, and never waits for the session. The
-// cancel's SIGTERM ended ssh at once while ssh took it; ignored now (NoInterrupt's trap), only
-// the SIGKILL of SSHKillDelay ends it, which is exec.Cmd's own and goes with devopsy's exit:
-// the ssh stays, ignoring SIGINT, SIGTERM and SIGHUP, the session open on the server, until
-// the step's next line fails on its closed pipe or the step ends. The return after an
-// interrupted copy's second Ctrl-C leaves it the same way.
+// holder's ssh is gone once devopsy exited, the step going on by itself on the server. Its ssh
+// ignores the signals devopsy takes (NoInterrupt), as OpenSSH keeps them, so only devopsy's
+// own end of the session, waited for, ends it.
 func TestSyncSecondInterruptEndsItsSession(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
@@ -3587,7 +3579,7 @@ func TestSyncSecondInterruptEndsItsSession(t *testing.T) {
 	said := func() string { return readString(outFile.Name()) }
 	cmd := exec.Command(binary, "@dev", "--sync", "--yes")
 	cmd.Dir = s.project
-	cmd.Env = append(append([]string{}, s.env...), "FAKE_DEPLOY_WAIT="+hold, "FAKE_SSH_APART=1")
+	cmd.Env = append(append([]string{}, s.env...), "FAKE_DEPLOY_WAIT="+hold)
 	cmd.Stdin = strings.NewReader("")
 	cmd.Stdout, cmd.Stderr = outFile, outFile
 	if err := cmd.Start(); err != nil {

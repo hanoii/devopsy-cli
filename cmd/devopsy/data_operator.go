@@ -157,7 +157,7 @@ func runRemoteImport(t *remote.Target, projectName string, args []string) int {
 	ctx, kill := context.WithCancel(context.Background())
 	defer kill()
 	sigs := make(chan os.Signal, 2)
-	signal.Notify(sigs, sessionSignals()...)
+	signal.Notify(sigs, interruptSignals()...)
 	defer signal.Stop(sigs)
 	type result struct {
 		code int

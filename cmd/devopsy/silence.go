@@ -29,11 +29,11 @@ func newSilence() *report.Silence {
 	return report.Default().Silence(remote.SilenceBeats*beat, remote.SilenceMostBeats*beat, silenceSays)
 }
 
-// interrupts is a runner's session signals (sessionSignals), each stopping silence for good
+// interrupts is a runner's session signals (interruptSignals), each stopping silence for good
 // before it is passed on: the interrupt's own lines take over from there. Its func stops them.
 func interrupts(silence *report.Silence) (<-chan os.Signal, func()) {
 	in := make(chan os.Signal, 1)
-	signal.Notify(in, sessionSignals()...)
+	signal.Notify(in, interruptSignals()...)
 	done := make(chan struct{})
 	out := relayInterrupts(in, done, silence.Stop)
 	return out, func() {

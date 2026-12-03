@@ -487,6 +487,9 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog)
 					return 0
 				}
 			case <-sigs:
+				// Ended here, and waited for: devopsy's exit would leave its ssh behind.
+				endHolder()
+				<-done
 				flush()
 			}
 			return 130
@@ -501,6 +504,8 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog)
 			select {
 			case res = <-done:
 			case <-sigs:
+				endHolder()
+				<-done
 				flush()
 				return 130
 			}
@@ -623,9 +628,16 @@ func runPush(ctx context.Context, job *syncJob, base, hostKeys string, rlog *rel
 		}
 	}
 	defer heartbeat(w)()
+	// Cancelled, the push hears it at its stdin's EOF and ends in order, its words of the
+	// interrupt coming back through its ssh, which is ended only if the push has not ended
+	// within SSHKillDelay.
+	session, endSession := context.WithCancel(context.Background())
+	defer endSession()
+	grace := context.AfterFunc(ctx, func() { time.AfterFunc(remote.SSHKillDelay, endSession) })
+	defer grace()
 	// The push relays the child's rows (childErr): its stream keeps their marks.
 	code, err := remote.Call{Target: p, Script: remote.PushScript(p, job.parentName, env), Heartbeat: true, Stdin: r, Log: rlog,
-		Relay: remote.RelayName(job.child.Address), NoInterrupt: true, Silence: silence}.Run(ctx)
+		Relay: remote.RelayName(job.child.Address), NoInterrupt: true, Silence: silence}.Run(session)
 	if err != nil {
 		log.Fail(err)
 		return 1

@@ -205,17 +205,11 @@ func TestForwardKeepsAnIgnoredHangup(t *testing.T) {
 
 // A SIGINT (a terminal's Ctrl-C), a SIGTERM (timeout(1), a CI job cancelled, a unit stopped)
 // or a SIGHUP (the terminal closed) to the whole group reaches the session's ssh beside
-// devopsy, the server's side apart (FAKE_SSH_APART): the forward ends with 130, an interrupt,
-// never with 255 and a connection lost. Many forwards at once, so that a race between the
-// two ends would show in any run.
-//
-// The same through a ControlMaster's mux client (FAKE_SSH_MUX, the connection sharing
-// --ssh-config suggests), which takes the three signals whatever it inherited and exits 255
-// on them. Bug (review round 1 of fix/session-signals): NoInterrupt's trap is all that keeps
-// the session's 255 from racing devopsy's own signal, and a mux client (or a Go program as
-// DEVOPSY_SSH_COMMAND, for SIGTERM) undoes it; with the forward's wait for its signal gone,
-// some forwards exit 255, "connection lost", where main's forward.go exits 130 (shows on
-// Linux, as CI runs it, in every run; macOS's scheduling hides it).
+// devopsy: the forward ends with 130, an interrupt, saying no error, never with 255 and a
+// connection lost. Many forwards at once, so that a race between the two ends would show in
+// any run (on Linux, as CI runs it; macOS's scheduling hides it). The same through a
+// ControlMaster's mux client (FAKE_SSH_MUX, the connection sharing --ssh-config suggests),
+// which takes the three signals whatever it inherited.
 func TestForwardGroupSignals(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
@@ -225,7 +219,7 @@ func TestForwardGroupSignals(t *testing.T) {
 		fake string
 		sig  syscall.Signal
 	}{
-		{"FAKE_SSH_APART=1", syscall.SIGINT}, {"FAKE_SSH_APART=1", syscall.SIGTERM}, {"FAKE_SSH_APART=1", syscall.SIGHUP},
+		{"FAKE_SSH_PLAIN=1", syscall.SIGINT}, {"FAKE_SSH_PLAIN=1", syscall.SIGTERM}, {"FAKE_SSH_PLAIN=1", syscall.SIGHUP},
 		{"FAKE_SSH_MUX=1", syscall.SIGINT}, {"FAKE_SSH_MUX=1", syscall.SIGTERM}, {"FAKE_SSH_MUX=1", syscall.SIGHUP},
 	} {
 		sig := c.sig
@@ -250,13 +244,13 @@ func TestForwardGroupSignals(t *testing.T) {
 		wg.Wait()
 		other, said := 0, ""
 		for i, code := range codes {
-			if code != 130 {
+			if code != 130 || strings.Contains(runs[i].out.String(), "devopsy: error: ") {
 				other++
 				said = strconv.Itoa(code) + "\n" + runs[i].out.String()
 			}
 		}
 		if other != 0 {
-			t.Errorf("%s, %v to the group: %d of %d forwards did not exit 130, the last one %s", c.fake, sig, other, len(runs), said)
+			t.Errorf("%s, %v to the group: %d of %d forwards did not exit 130 saying no error, the last one %s", c.fake, sig, other, len(runs), said)
 		}
 	}
 }
@@ -469,27 +463,5 @@ func TestForwardRelayEndsOnAnotherStart(t *testing.T) {
 	ws, _ := cmd.ProcessState.Sys().(syscall.WaitStatus)
 	if !ws.Signaled() || ws.Signal() != syscall.SIGKILL {
 		t.Errorf("the relay ended with %v, not its own SIGKILL", err)
-	}
-}
-
-// A Ctrl-C ends a forward with 130 and no error said, through an ssh that keeps NoInterrupt's
-// ignored SIGTERM, as OpenSSH does, the relay apart (FAKE_SSH_APART): the relay ends at its
-// stdin's EOF, exit 0, and the session with it.
-//
-// Bug (review round 1 of fix/session-signals): exec.Cmd's Wait gives its context's error for
-// a command that exits 0 once its Cancel was sent, and remote.Call.Run returns it as the
-// session's own failure. The cancel's SIGTERM ended ssh before (255, no error); ignored now, a
-// session that ends in order at its stdin's EOF exits 0 past its cancel, and runForward says
-// "error: context canceled" at every Ctrl-C. An import whose second Ctrl-C lands as it ends,
-// and a push that completes as it is cancelled, read the same error (failErr, log.Fail).
-func TestForwardInterruptSaysNoError(t *testing.T) {
-	t.Parallel()
-	s := newSyncSetup(t)
-	s.releaseProd(nil)
-	r := startForward(s, []string{"FAKE_FORWARD_IDS=ctr1", "FAKE_SSH_APART=1"}, "0:app:"+strconv.Itoa(echoServer(t)))
-	r.ready()
-	_ = r.cmd.Process.Signal(syscall.SIGINT)
-	if code := r.wait(); code != 130 || strings.Contains(r.out.String(), "devopsy: error: ") {
-		t.Errorf("a Ctrl-C through an ssh that ignores its cancel's SIGTERM: exit %d, and an error said:\n%s", code, r.out.String())
 	}
 }
