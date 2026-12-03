@@ -346,6 +346,63 @@ func TestForwardEnds(t *testing.T) {
 	}
 }
 
+// A watched target's read that fails for another reason than the container being gone (its
+// daemon a moment out of reach, the door not starting) is no end of the target: the forward
+// goes on carrying. Bug: watchRelay takes any failed read for the target gone, so the forward
+// ends with 137, said as "the service's container stopped or restarted", while it runs on;
+// onlyGone (serverfacts.go) already tells the two apart.
+func TestForwardWatchOutlivesAFailedRead(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	flaky := filepath.Join(t.TempDir(), "flaky")
+	r := startForward(s, []string{"FAKE_FORWARD_IDS=ctr1", "FAKE_FORWARD_PID=host", "FAKE_FORWARD_FLAKY=" + flaky, remote.HeartbeatEveryEnv + "=1"}, "0:app:"+strconv.Itoa(echoServer(t)))
+	local := r.ready()
+	ended := make(chan int, 1)
+	go func() { ended <- r.wait() }()
+	reads := func() int {
+		b, _ := os.ReadFile(s.log)
+		return strings.Count(string(b), "inspect --format {{.State.Running}}")
+	}
+	// Polls until ok, failing at once when the forward ends meanwhile.
+	until := func(what string, ok func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(startWait); !ok(); time.Sleep(50 * time.Millisecond) {
+			select {
+			case code := <-ended:
+				t.Fatalf("the forward ended (%d) %s:\n%s", code, what, r.out.String())
+			default:
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: not within %v", what, startWait)
+			}
+		}
+	}
+	write(t, flaky, "", 0o644)
+	until("before its watch's read failed", func() bool { return fileExists(flaky + ".failed") })
+	if err := os.Remove(flaky); err != nil {
+		t.Fatal(err)
+	}
+	n := reads()
+	until("on its watch's failed read", func() bool { return reads() > n })
+	c, err := net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(local))
+	if err != nil {
+		t.Fatalf("after a failed read: %v\n%s", err, r.out.String())
+	}
+	defer c.Close()
+	if _, err := c.Write([]byte("still\n")); err != nil {
+		t.Fatal(err)
+	}
+	_ = c.SetReadDeadline(time.Now().Add(startWait))
+	if got, err := bufio.NewReader(c).ReadString('\n'); got != "still\n" {
+		t.Errorf("after a failed read, the forward carries %q, %v\n%s", got, err, r.out.String())
+	}
+	_ = r.cmd.Process.Signal(syscall.SIGINT)
+	if code := <-ended; code != 130 {
+		t.Errorf("a Ctrl-C: %d\n%s", code, r.out.String())
+	}
+}
+
 // A local port already taken refuses before any session.
 func TestForwardPortTaken(t *testing.T) {
 	t.Parallel()

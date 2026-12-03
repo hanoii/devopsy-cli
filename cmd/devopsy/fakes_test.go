@@ -402,6 +402,8 @@ case "$*" in
   # its target's end does (137). Its target's state: running since one time, another once the
   # file FAKE_FORWARD_RESTART exists (a restart), not running once FAKE_FORWARD_STOP does, no
   # container at all once FAKE_FORWARD_RM does, its pid mode FAKE_FORWARD_PID (none unset).
+  # FAKE_FORWARD_FLAKY a file whose being there fails the read as a daemon out of reach does,
+  # its container running all the same, each such failure marked by the file <it>.failed.
   "ps -q --no-trunc --filter label=com.docker.compose.project="*" --filter label=com.docker.compose.container-number=1 --filter label=com.docker.compose.oneoff=False")
     for c in ${FAKE_FORWARD_IDS:-}; do echo "$c"; done ;;
   "run --rm -i --pull never --network container:"*" /devopsy --forward-relay "*)
@@ -420,6 +422,7 @@ case "$*" in
     [ -z "${FAKE_FORWARD_RESTART:-}" ] || [ ! -e "$FAKE_FORWARD_RESTART" ] || at=2026-01-01T00:00:09Z
     [ -z "${FAKE_FORWARD_STOP:-}" ] || [ ! -e "$FAKE_FORWARD_STOP" ] || on=false
     [ -z "${FAKE_FORWARD_RM:-}" ] || [ ! -e "$FAKE_FORWARD_RM" ] || { echo "Error response from daemon: No such container" >&2; exit 1; }
+    [ -z "${FAKE_FORWARD_FLAKY:-}" ] || [ ! -e "$FAKE_FORWARD_FLAKY" ] || { : >"$FAKE_FORWARD_FLAKY.failed"; echo "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?" >&2; exit 1; }
     echo "$on $at ${FAKE_FORWARD_PID:-}" ;;
   "ps -a -q --no-trunc --filter label=com.docker.compose.project="*)
     p=${6#label=com.docker.compose.project=}
