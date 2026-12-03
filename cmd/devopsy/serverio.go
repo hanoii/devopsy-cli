@@ -196,6 +196,16 @@ func interruptibleBy(signals ...os.Signal) (context.Context, func()) {
 	return ctx, func() { signal.Stop(sigs); cancel() }
 }
 
+// sessionSignals are what the caller of a session devopsy ends itself takes (remote.Call's
+// NoInterrupt, whose ssh ignores them): SIGINT, SIGTERM and SIGHUP, but a hangup ignored when
+// devopsy started (nohup), which stays ignored (interruptibleBy).
+func sessionSignals() []os.Signal {
+	if hangupIgnored {
+		return []os.Signal{syscall.SIGINT, syscall.SIGTERM}
+	}
+	return []os.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP}
+}
+
 // hangupIgnored is whether devopsy started with SIGHUP ignored, read before any Notify.
 var hangupIgnored = signal.Ignored(syscall.SIGHUP)
 
@@ -221,7 +231,7 @@ type cutWords struct {
 //   - a script that failed, its code kept: cut.failed, said above when the server's error
 //     reached the operator (sessionFailed).
 func gatedSession(t *remote.Target, script string, stdin io.Reader, stdout io.Writer, cut cutWords) (int, error) {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), sessionSignals()...)
 	defer stop()
 	var opened, seen atomic.Bool
 	code, err := remote.Call{Target: t, Script: script, Stdin: stdin, Stdout: stdout, Gate: true, GateOpened: &opened, ErrorSeen: &seen, NoInterrupt: true}.Run(ctx)

@@ -50,6 +50,9 @@ var syncBinOnce = sync.OnceValues(func() (string, error) {
 		// unzstd prints a snapshot's tar file plain, what the util image's zstd -dc does (the
 		// test binary's unzstdHelper).
 		"unzstd": "#!/bin/sh\nDEVOPSY_TEST_UNZSTD=1 exec " + remote.Quote(os.Args[0]) + " \"$1\"\n",
+		// sshd runs a session's command as a server does (the test binary's sshdHelper):
+		// sshd apart <command> in a process group of its own, else in the operator's.
+		"sshd": "#!/bin/sh\nmode=in; [ \"$1\" != apart ] || { mode=apart; shift; }\n" + sshdEnv + "=$mode exec " + remote.Quote(os.Args[0]) + " \"$@\"\n",
 	} {
 		if err := testfile.Write(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
 			return "", err
@@ -73,7 +76,7 @@ func newSyncSetup(t *testing.T) *syncSetup {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"fakessh", "docker", "flock", "id", "mv", "unzstd"} {
+	for _, name := range []string{"fakessh", "docker", "flock", "id", "mv", "unzstd", "sshd"} {
 		if err := os.Link(filepath.Join(shared, name), filepath.Join(bin, name)); err != nil {
 			t.Fatal(err)
 		}

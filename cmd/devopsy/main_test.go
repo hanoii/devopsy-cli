@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -83,6 +84,9 @@ func TestMain(m *testing.M) {
 		g.ch <- syscall.SIGTERM
 		g.end()
 		os.Exit(0)
+	}
+	if mode, ok := os.LookupEnv(sshdEnv); ok && len(os.Args) > 1 {
+		sshdHelper(mode, os.Args[1:]) // the sync fakes' sshd
 	}
 	if vet := os.Getenv("DEVOPSY_TEST_VET_CUT"); vet != "" {
 		vetCutHelper(vet) // TestDoorVetCutBySignal
@@ -2566,4 +2570,29 @@ func TestInterruptsWrapErrInterrupted(t *testing.T) {
 	if code := failErr(fmt.Errorf("%w: nothing copied", errInterrupted)); code != 130 {
 		t.Errorf("an interrupt exits %d", code)
 	}
+}
+
+// sshdEnv runs the test binary as the sync fakes' sshd (sshdHelper): its value is the mode.
+const sshdEnv = "DEVOPSY_TEST_SSHD"
+
+// sshdHelper runs args as a server's sshd runs a session's command: SIGTERM and SIGHUP at
+// their defaults, whatever the operator's ssh ignores (remote.Call's NoInterrupt), since the
+// server's processes never inherit it; with mode "apart", in a process group of its own too,
+// so a signal to the operator's group reaches its ssh alone, as on a real server. SIGINT
+// stays as it came: the fakes' session runs in the operator's group, and a terminal's Ctrl-C
+// never reaches a server's.
+func sshdHelper(mode string, args []string) {
+	signal.Notify(make(chan os.Signal, 1), syscall.SIGTERM, syscall.SIGHUP)
+	if mode == "apart" {
+		if err := syscall.Setpgid(0, 0); err != nil {
+			panic(err)
+		}
+	}
+	path, err := exec.LookPath(args[0])
+	if err != nil {
+		panic(err)
+	}
+	env := slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, sshdEnv+"=") })
+	// exec resets a caught signal to its default: Notify caught both.
+	panic(syscall.Exec(path, args, env))
 }

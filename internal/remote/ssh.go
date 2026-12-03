@@ -69,11 +69,15 @@ type Call struct {
 	// Relay names the server whose rows the session's server passes on (a sync's push, its
 	// child's: RelayName): the operator's stream keeps their marks.
 	Relay string
-	// NoInterrupt is for a session devopsy ends itself on Ctrl-C (a sync's holder and push,
-	// which must end in order: the push, then abort to the holder): its ssh ignores SIGINT,
-	// which a terminal sends to the whole foreground group. Not a release's: Ctrl-C there ends
-	// the session, which cancels the release before its switch. Never a new process group
-	// instead: ssh asking at the terminal (a host key, a passphrase) would stop on SIGTTIN.
+	// NoInterrupt is for a session devopsy ends itself on SIGINT, SIGTERM and SIGHUP (a sync's
+	// holder and push, which must end in order: the push, then abort to the holder; a
+	// forward): its ssh ignores the three, which a terminal (Ctrl-C, a closed one), timeout(1)
+	// or a job's cancel send to the whole group, so the session never ends first and reads as
+	// a connection lost; its context's cancel ends it at its stdin's EOF or SIGKILL. Its
+	// caller takes the three
+	// (sessionSignals). Not a release's: Ctrl-C there ends the session, which cancels the
+	// release before its switch. Never a new process group instead: ssh asking at the terminal
+	// (a host key, a passphrase) would stop on SIGTTIN.
 	NoInterrupt bool
 	// Silence is the runner's clock (a release's, a sync's, for every session it opens): the
 	// session is open on it, under its address as typed, while ssh runs, and every byte ssh
@@ -124,8 +128,8 @@ func connectOptions() []string {
 }
 
 // Run runs the session, ended when ctx is done: ssh gets SIGTERM, which closes the session, and
-// SIGKILL after SSHKillDelay; its output is cut then too, should something it started still
-// hold it.
+// SIGKILL after SSHKillDelay (a NoInterrupt session's ssh ignores the SIGTERM); its output is
+// cut then too, should something it started still hold it.
 func (c Call) Run(ctx context.Context) (int, error) {
 	t, script, stdin, stdout, stderr, tty, log, extra := c.Target, c.Script, c.Stdin, c.Stdout, c.Stderr, c.TTY, c.Log, c.Options
 	ttyFlag := "-T"
@@ -162,10 +166,12 @@ func (c Call) Run(ctx context.Context) (int, error) {
 		cmd = SSHCommandContext(ctx, args...)
 	}
 	if c.NoInterrupt {
-		// ssh keeps an inherited SIG_IGN for SIGINT: a terminal's Ctrl-C
-		// reaches devopsy alone, which ends the session in its order.
+		// ssh keeps an inherited SIG_IGN for SIGINT, SIGTERM and SIGHUP: a signal to the
+		// group reaches devopsy alone, which ends the session in its order. Its cancel's
+		// SIGTERM is ignored too, so the session ends at its stdin's EOF, which its caller
+		// closes, or at the SIGKILL after SSHKillDelay.
 		if sh, err := exec.LookPath("sh"); err == nil {
-			cmd.Args = append([]string{"sh", "-c", `trap '' INT; exec "$@"`, "sh"}, cmd.Args...)
+			cmd.Args = append([]string{"sh", "-c", `trap '' INT TERM HUP; exec "$@"`, "sh"}, cmd.Args...)
 			cmd.Path = sh
 		}
 	}

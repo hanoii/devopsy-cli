@@ -151,24 +151,6 @@ func TestForwardCarries(t *testing.T) {
 		!strings.Contains(docker, "/devopsy --forward-relay "+strconv.Itoa(port)+" ") {
 		t.Errorf("the relay's run:\n%s", docker)
 	}
-	// A terminal's Ctrl-C reaches the session's ssh too: ssh ignores it (NoInterrupt), so the
-	// forward goes on carrying, and the Ctrl-C devopsy takes ends it with 130, never with the
-	// session's 255 when ssh would die first.
-	kids, _ := exec.Command("pgrep", "-P", strconv.Itoa(r.cmd.Process.Pid)).Output()
-	if len(strings.Fields(string(kids))) == 0 {
-		t.Fatalf("no session under the forward:\n%s", r.out.String())
-	}
-	for _, k := range strings.Fields(string(kids)) {
-		pid, _ := strconv.Atoi(k)
-		_ = syscall.Kill(pid, syscall.SIGINT)
-	}
-	if _, err := conns[0].Write([]byte("still\n")); err != nil {
-		t.Errorf("after a SIGINT to the session's ssh: %v", err)
-	}
-	_ = conns[0].SetReadDeadline(time.Now().Add(startWait))
-	if got, err := bufio.NewReader(conns[0]).ReadString('\n'); got != "still\n" {
-		t.Errorf("after a SIGINT to the session's ssh, the forward carries %q, %v\n%s", got, err, r.out.String())
-	}
 	_ = r.cmd.Process.Signal(syscall.SIGINT)
 	if code := r.wait(); code != 130 {
 		t.Errorf("a Ctrl-C: %d\n%s", code, r.out.String())
@@ -221,10 +203,11 @@ func TestForwardKeepsAnIgnoredHangup(t *testing.T) {
 	}
 }
 
-// A SIGTERM (timeout(1), a CI job cancelled, a unit stopped) or a SIGHUP (the terminal
-// closed) to the whole group ends the session's ssh beside devopsy: the forward ends with 130,
-// an interrupt (internals/sessions.md), never with 255 and a connection lost. Many forwards
-// at once, so that a race between the two ends would show in any run.
+// A SIGINT (a terminal's Ctrl-C), a SIGTERM (timeout(1), a CI job cancelled, a unit stopped)
+// or a SIGHUP (the terminal closed) to the whole group reaches the session's ssh beside
+// devopsy, the server's side apart (FAKE_SSH_APART): the forward ends with 130, an interrupt,
+// never with 255 and a connection lost. Many forwards at once, so that a race between the
+// two ends would show in any run.
 func TestForwardGroupSignals(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
@@ -233,7 +216,7 @@ func TestForwardGroupSignals(t *testing.T) {
 	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP} {
 		runs := make([]*forwardRun, 48)
 		for i := range runs {
-			runs[i] = startForward(s, []string{"FAKE_FORWARD_IDS=ctr1"}, "0:app:"+strconv.Itoa(port))
+			runs[i] = startForward(s, []string{"FAKE_FORWARD_IDS=ctr1", "FAKE_SSH_APART=1"}, "0:app:"+strconv.Itoa(port))
 		}
 		for _, r := range runs {
 			r.ready()

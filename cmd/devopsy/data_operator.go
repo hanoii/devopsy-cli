@@ -14,7 +14,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/remote"
@@ -158,7 +157,7 @@ func runRemoteImport(t *remote.Target, projectName string, args []string) int {
 	ctx, kill := context.WithCancel(context.Background())
 	defer kill()
 	sigs := make(chan os.Signal, 2)
-	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+	signal.Notify(sigs, sessionSignals()...)
 	defer signal.Stop(sigs)
 	type result struct {
 		code int

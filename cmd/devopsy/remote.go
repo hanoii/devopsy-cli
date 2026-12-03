@@ -680,7 +680,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	errOut := shown.Err
 	// Interrupted, the session ends: what the upload left (its .tmp)
 	// goes with the next release.
-	upCtx, upStop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	upCtx, upStop := signal.NotifyContext(context.Background(), sessionSignals()...)
 	// Gated: the project goes once the server holds the release lock.
 	// The server names the release (remote.UploadScript), on stdout.
 	var idOut bytes.Buffer

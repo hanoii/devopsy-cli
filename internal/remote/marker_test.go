@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestLineMarker checks what goes through from a session's streams:
@@ -169,3 +170,47 @@ func TestSSHKilled(t *testing.T) {
 		t.Errorf("ssh killed: %d %v", code, err)
 	}
 }
+
+// A session devopsy ends itself (NoInterrupt) outlives a SIGINT, SIGTERM or SIGHUP to its ssh,
+// which a signal to the whole group sends it beside devopsy, through DEVOPSY_SSH_COMMAND too;
+// any other session's ssh ends on SIGTERM. Its context's cancel still ends it, past
+// SSHKillDelay by SIGKILL when nothing else does.
+//
+// Not parallel: it sets DEVOPSY_SSH_COMMAND (t.Setenv) and SSHKillDelay.
+func TestSSHNoInterrupt(t *testing.T) {
+	bin := t.TempDir()
+	write(t, filepath.Join(bin, "fakessh"), "#!/bin/sh\nfor a; do s=$a; done\nexec sh -c \"$s\"\n")
+	if err := os.Chmod(filepath.Join(bin, "fakessh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DEVOPSY_SSH_COMMAND", filepath.Join(bin, "fakessh")+" -o X=1")
+	tg := &Target{Host: "h"}
+	signalled := "kill -INT $$; kill -TERM $$; kill -HUP $$; echo outlived"
+	for _, noInterrupt := range []bool{true, false} {
+		var out bytes.Buffer
+		code, err := Call{Target: tg, Script: signalled, Stdin: strings.NewReader(""), Stdout: &out, Stderr: io.Discard, NoInterrupt: noInterrupt}.Run(context.Background())
+		outlived := err == nil && code == 0 && strings.Contains(out.String(), "outlived")
+		if outlived != noInterrupt {
+			t.Errorf("NoInterrupt %v: the signals to its ssh, %d %v %q", noInterrupt, code, err, out.String())
+		}
+	}
+	old := SSHKillDelay
+	SSHKillDelay = 100 * time.Millisecond
+	t.Cleanup(func() { SSHKillDelay = old })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	start := time.Now()
+	// Cancelled once it runs: its first line.
+	_, _ = Call{Target: tg, Script: "echo running; exec sleep 3600", Stdin: strings.NewReader(""), Stdout: writerFunc(func(p []byte) (int, error) {
+		cancel()
+		return len(p), nil
+	}), Stderr: io.Discard, NoInterrupt: true}.Run(ctx)
+	if took := time.Since(start); took > time.Minute {
+		t.Errorf("a cancelled session that ignores SIGTERM ended after %s, its SSHKillDelay %s", took, SSHKillDelay)
+	}
+}
+
+// writerFunc is a func as an io.Writer.
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }

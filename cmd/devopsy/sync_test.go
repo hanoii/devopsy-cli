@@ -3507,13 +3507,13 @@ func TestSyncRecordStaleFirst(t *testing.T) {
 	}
 }
 
-// Without a terminal devopsy takes Ctrl-C (here SIGTERM) itself: before
-// the switch it ends the watched session, which cancels the release;
+// Without a terminal devopsy takes Ctrl-C (here SIGTERM) and a closed terminal's SIGHUP itself
+// (sessionSignals): before the switch it ends the watched session, which cancels the release;
 // during the run step it says the step goes on, and the release finishes.
 func TestReleaseInterrupt(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
-	interrupt := func(env string, args ...string) (string, int, time.Duration) {
+	interrupt := func(sig syscall.Signal, env string, args ...string) (string, int, time.Duration) {
 		t.Helper()
 		started := filepath.Join(t.TempDir(), "started")
 		outFile, err := os.CreateTemp(t.TempDir(), "out")
@@ -3539,20 +3539,22 @@ func TestReleaseInterrupt(t *testing.T) {
 			time.Sleep(50 * time.Millisecond)
 		}
 		start := time.Now()
-		_ = cmd.Process.Signal(syscall.SIGTERM)
+		_ = cmd.Process.Signal(sig)
 		_ = cmd.Wait()
 		return readString(outFile.Name()), cmd.ProcessState.ExitCode(), time.Since(start)
 	}
-	out, code, took := interrupt("FAKE_SLOW_PREPARE", "@slow", "--release", "--yes")
-	if code != 130 || took > 15*time.Second || !strings.Contains(out, "devopsy: warning: interrupted: cancelling the release on @slow\n") || !strings.HasSuffix(out, "devopsy: error: interrupted: the release on @slow is cancelled, and nothing live changed there\n") || s.current("slow") != "" {
-		t.Errorf("before the switch (%d, %s), current %q:\n%s", code, took, s.current("slow"), out)
+	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGHUP} {
+		out, code, took := interrupt(sig, "FAKE_SLOW_PREPARE", "@slow", "--release", "--yes")
+		if code != 130 || took > 15*time.Second || !strings.Contains(out, "devopsy: warning: interrupted: cancelling the release on @slow\n") || !strings.HasSuffix(out, "devopsy: error: interrupted: the release on @slow is cancelled, and nothing live changed there\n") || s.current("slow") != "" {
+			t.Errorf("%v before the switch (%d, %s), current %q:\n%s", sig, code, took, s.current("slow"), out)
+		}
 	}
 	// The switch is known from the server's log marker, which needs GNU
 	// tail, as on every server (macOS here has none).
 	if exec.Command("/bin/sh", "-c", "PATH=/usr/bin:/bin tail --version").Run() != nil {
 		return
 	}
-	out, code, _ = interrupt("FAKE_SLOW_RUN", "@slow", "--release", "--yes")
+	out, code, _ := interrupt(syscall.SIGTERM, "FAKE_SLOW_RUN", "@slow", "--release", "--yes")
 	if code != 0 || !strings.Contains(out, "interrupted past the switch: the release on @slow goes on by itself") || !strings.Contains(out, "Ctrl-C again ends the session, not the release") || !strings.Contains(out, "deployed slowly") || s.current("slow") == "" {
 		t.Errorf("during the run step (%d), current %q:\n%s", code, s.current("slow"), out)
 	}

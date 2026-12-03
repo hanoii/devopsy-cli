@@ -3,7 +3,6 @@ package main
 import (
 	"os"
 	"os/signal"
-	"syscall"
 	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/remote"
@@ -30,11 +29,11 @@ func newSilence() *report.Silence {
 	return report.Default().Silence(remote.SilenceBeats*beat, remote.SilenceMostBeats*beat, silenceSays)
 }
 
-// interrupts is a runner's Ctrl-C and TERM, each stopping silence for good before it is
-// passed on: the interrupt's own lines take over from there. Its func stops them.
+// interrupts is a runner's session signals (sessionSignals), each stopping silence for good
+// before it is passed on: the interrupt's own lines take over from there. Its func stops them.
 func interrupts(silence *report.Silence) (<-chan os.Signal, func()) {
 	in := make(chan os.Signal, 1)
-	signal.Notify(in, os.Interrupt, syscall.SIGTERM)
+	signal.Notify(in, sessionSignals()...)
 	done := make(chan struct{})
 	out := relayInterrupts(in, done, silence.Stop)
 	return out, func() {
