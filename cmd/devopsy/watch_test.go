@@ -192,17 +192,21 @@ func alive(pid int) bool {
 	return syscall.Kill(pid, 0) == nil
 }
 
-// A command name holding ") " never shifts the fields after it.
-func TestStatParent(t *testing.T) {
+// A command name holding ") " never shifts the fields after it: the parent, the group and the
+// start are read past the last one.
+func TestParseStat(t *testing.T) {
 	t.Parallel()
-	for stat, want := range map[string]int{
-		"4242 (sh) S 77 4242 4242 0 -1":       77,
-		"4242 (a) b) S 77 4242 4242 0 -1":     77,
-		"4242 (x) (y) ) R 1 4242 4242 0 -1\n": 1,
-		"garbage":                             0,
+	rest := " 4242 0 -1 4194560 100 0 0 0 1 2 0 0 20 0 1 0 98765 2048 3"
+	for line, want := range map[string]stat{
+		"4242 (sh) S 77 4242" + rest:         {ppid: 77, pgrp: "4242", start: "98765"},
+		"4242 (a) b) S 77 4242" + rest:       {ppid: 77, pgrp: "4242", start: "98765"},
+		"4242 (x) (y) ) Z 1 9" + rest + "\n": {ppid: 1, pgrp: "9", zombie: true, start: "98765"},
 	} {
-		if got := statParent(stat); got != want {
-			t.Errorf("%q: %d, want %d", stat, got, want)
+		if got, ok := parseStat(line); !ok || got != want {
+			t.Errorf("%q: %+v %v, want %+v", line, got, ok, want)
 		}
+	}
+	if _, ok := parseStat("garbage"); ok {
+		t.Error("garbage read as a stat line")
 	}
 }
