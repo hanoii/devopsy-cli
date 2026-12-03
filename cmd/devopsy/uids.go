@@ -207,6 +207,17 @@ func claimedUIDs(claims []uids.Claim) []uint32 {
 	return out
 }
 
+// envUID is the uid the environment of compose name name runs as, its own claim's among the
+// project's claims (DEVOPSY_UID): never its project's, which no container runs as alone.
+func envUID(claims []uids.Claim, name string) (uint32, bool) {
+	for _, c := range claims {
+		if c.Bad == "" && c.Owner.Env != "" && c.Owner.ComposeName() == name {
+			return c.UID, true
+		}
+	}
+	return 0, false
+}
+
 // dirOwners are the environments of project a request's directory real, in its tree tree,
 // is of, those claims holds whose compose name is name, the file's: <tree>/<environment>/...
 // or <tree>/<instance>/<environment>/..., read from the path, never what a file's name picks

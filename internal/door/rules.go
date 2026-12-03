@@ -57,6 +57,9 @@ type Policy struct {
 	// ProjectUIDs are every uid the project's claims hold, for an owner devopsy gives the
 	// project's data (the owners form, an rsync's --chown), which the project user asks for.
 	ProjectUIDs []uint32
+	// EnvUID is the uid an environment of the project's runs as, by its compose name, from
+	// its claim (DEVOPSY_UID): what a forward's relay runs as.
+	EnvUID func(composeName string) (uint32, bool)
 	// ImageMode says whether the request's release is in image mode, where a registry serves
 	// its builds: the listing names no sharer of one (sharers), and a build runs its image:,
 	// so neither does the render name them as built here; asked only of a file with a sharer
