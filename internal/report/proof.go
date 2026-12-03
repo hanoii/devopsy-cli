@@ -509,6 +509,13 @@ func end(b []byte, final bool) int {
 // last. A whole line leaves a pending one pending (another writer's line between two parts); a
 // first part ends one pending as plain output; a middle or last part with none pending of its kind
 // is plain output, never a line's start.
+//
+// Two writers each giving a line in parts at the same moment (parallel --snapshot-step calls each
+// saying a line past FrameRoom) mix them: the second's first part ends the first's pending as plain
+// output, and the first's later parts join the second's line. Accepted: every byte of such a line
+// is devopsy's own, a part that is no first still never starts a line, and telling the writers
+// apart would put an id in every part's kind, the script's frames included, for two long lines in
+// the same instant.
 func (r *ProofReader) proven(kind byte, text []byte) {
 	p, relayed := kindOf(kind)
 	if p == wholeLine {
