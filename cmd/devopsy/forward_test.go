@@ -174,6 +174,54 @@ func TestForwardCarries(t *testing.T) {
 	}
 }
 
+// A forward started with SIGHUP ignored (nohup devopsy @prod --forward ... &, left running
+// when its terminal closes) keeps carrying when that hangup comes: ssh keeps an inherited
+// SIG_IGN for HUP, and so must devopsy.
+// Bug: interruptibleBy calls signal.Notify for SIGHUP whatever was ignored at start, which
+// Go documents as undoing the ignore, so the HUP ends the forward with 130.
+func TestForwardKeepsAnIgnoredHangup(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	cmd := exec.Command("sh", "-c", `trap '' HUP; exec "$0" "$@"`, binary, "@prod", ForwardFlag, "0:app:"+strconv.Itoa(echoServer(t)))
+	cmd.Dir = s.project
+	cmd.Env = append(append([]string{}, s.env...), "FAKE_FORWARD_IDS=ctr1")
+	out := &lockedBuffer{}
+	cmd.Stdout, cmd.Stderr = out, out
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	r := &forwardRun{t: t, cmd: cmd, out: out}
+	t.Cleanup(func() {
+		if r.cmd.ProcessState == nil {
+			_ = r.cmd.Process.Kill()
+			_ = r.cmd.Wait()
+		}
+	})
+	c, err := net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(r.ready()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	rd := bufio.NewReader(c)
+	_ = syscall.Kill(cmd.Process.Pid, syscall.SIGHUP)
+	for i := range 20 {
+		line := "after the hangup " + strconv.Itoa(i) + "\n"
+		_ = c.SetDeadline(time.Now().Add(startWait))
+		if _, err := c.Write([]byte(line)); err != nil {
+			t.Fatalf("after an ignored SIGHUP: %v\n%s", err, out.String())
+		}
+		if got, err := rd.ReadString('\n'); got != line {
+			t.Fatalf("after an ignored SIGHUP, the forward carries %q, %v\n%s", got, err, out.String())
+		}
+	}
+	_ = cmd.Process.Signal(syscall.SIGINT)
+	if code := r.wait(); code != 130 {
+		t.Errorf("a Ctrl-C: %d\n%s", code, out.String())
+	}
+}
+
 // A forward ends with 1, and says why, when the service has no container running, when
 // docker refuses the relay (125, its own words), when the relay dies with its target (137),
 // when the relay ends on its quiet time (0), and when what comes back is no frame, a process
