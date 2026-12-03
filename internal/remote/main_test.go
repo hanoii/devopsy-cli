@@ -22,6 +22,9 @@ var realDevopsy string
 const startWait = time.Minute
 
 func TestMain(m *testing.M) {
+	if host := os.Getenv(promptCancelEnv); host != "" {
+		promptCancelHelper(host) // TestSSHCancelAtAPassphrasePromptRestoresTheTerminal
+	}
 	dir, err := os.MkdirTemp("", "devopsy-remote-test")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
