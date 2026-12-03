@@ -191,7 +191,9 @@ const signalGrace = 500 * time.Millisecond
 // the session's user: the service's container number 1, as compose exec picks, then the
 // relay's docker run in its place (door.Relay), stdio untouched, so the session's are the
 // relay's. A project user's docker is the door, which writes the line again from its own
-// values. Nothing here writes stdout.
+// values. Nothing here writes stdout. A container in a pid namespace not its own (a pid: of
+// the host's or another service's) outlives nothing with the relay, so its relay runs under
+// watchRelay instead.
 func runForwardServe(cwd string, args []string) int {
 	if len(args) != 2 || !serviceName.MatchString(args[0]) {
 		return usage(nil, cli.WordsError(remote.ForwardServeFlag, args, "<service>", "<port>"))
@@ -231,9 +233,98 @@ func runForwardServe(cwd string, args []string) int {
 	if err != nil {
 		return failErr(err)
 	}
+	run, err := targetRun(ids[0])
+	if err != nil {
+		return failErr(errors.New("reading " + service + "'s container: " + report.Default().Words(err)))
+	}
+	if run.pidMode != "" && run.pidMode != "private" {
+		return watchRelay(docker, r, run, time.Duration(r.Beat)*time.Second)
+	}
 	// devopsy replaces itself: a SIGKILL of docker is then the session's 137, never the
 	// shell's.
 	return failErr(syscall.Exec(docker, append([]string{"docker"}, r.Run()...), os.Environ()))
+}
+
+// targetState is a relay's target as docker inspect gives it: whether it runs, since when,
+// and its pid mode, "" (or "private") for a namespace of its own.
+type targetState struct {
+	id, running, startedAt, pidMode string
+}
+
+// targetFormat is what targetRun reads, the pid mode last since it may be empty.
+const targetFormat = "{{.State.Running}} {{.State.StartedAt}} {{.HostConfig.PidMode}}"
+
+// targetInspect is docker's arguments for targetRun: a project user's door takes them.
+func targetInspect(id string) []string { return []string{"inspect", "--format", targetFormat, id} }
+
+// targetRun reads the container id's run (targetFormat).
+func targetRun(id string) (targetState, error) {
+	out, err := exec.Command("docker", targetInspect(id)...).Output()
+	if err != nil {
+		return targetState{}, err
+	}
+	f := strings.Fields(string(out))
+	if len(f) < 2 || len(f) > 3 {
+		return targetState{}, errors.New("docker inspect said " + strconv.Quote(strings.TrimSpace(string(out))))
+	}
+	t := targetState{id: id, running: f[0], startedAt: f[1]}
+	if len(f) == 3 {
+		t.pidMode = f[2]
+	}
+	return t, nil
+}
+
+// watchRelay runs the relay's docker run as a child, stdio its own, and reads its target every
+// beat: once the target is gone, stopped or started again, the relay gets SIGTERM (docker
+// passes it on) and the session ends with 137, as a relay sharing its target's own pid
+// namespace ends. Else the session ends with the relay's exit.
+func watchRelay(docker string, r door.Relay, run targetState, beat time.Duration) int {
+	cmd := exec.Command(docker, r.Run()...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err := cmd.Start(); err != nil {
+		return failErr(err)
+	}
+	done := make(chan struct{})
+	var ended atomic.Bool
+	go func() {
+		t := time.NewTicker(beat)
+		defer t.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-t.C:
+			}
+			now, err := targetRun(run.id)
+			if err != nil || now.running != "true" || now.startedAt != run.startedAt {
+				ended.Store(true)
+				_ = cmd.Process.Signal(syscall.SIGTERM)
+				// A relay that outlives it is cut from its stdin: it ends at that EOF.
+				select {
+				case <-done:
+				case <-time.After(beat):
+					_ = cmd.Process.Kill()
+				}
+				return
+			}
+		}
+	}()
+	err := cmd.Wait()
+	close(done)
+	if ended.Load() {
+		return 137
+	}
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		if ws, ok := ee.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+			return 128 + int(ws.Signal())
+		}
+		return ee.ExitCode()
+	}
+	if err != nil {
+		return failErr(err)
+	}
+	return 0
 }
 
 // forwardBeat is a forward's beat in seconds, the operator's pings and the relay's count

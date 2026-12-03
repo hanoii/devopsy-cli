@@ -263,7 +263,8 @@ func TestForwardGroupSignals(t *testing.T) {
 }
 
 // A forward ends with 1, and says why, when the service has no container running, when
-// docker refuses the relay (125, its own words), when the relay dies with its target (137),
+// docker refuses the relay (125, its own words), when the relay dies with its target (137) or
+// is ended once a target outside a pid namespace of its own restarts,
 // when the relay ends on its quiet time (0), and when what comes back is no frame, a process
 // of the target's writing into the relay's output.
 func TestForwardEnds(t *testing.T) {
@@ -278,6 +279,9 @@ func TestForwardEnds(t *testing.T) {
 		{"docker refuses", []string{"FAKE_FORWARD_IDS=ctr1", "FAKE_FORWARD_GONE=1"}, false, "cannot join network namespace"},
 		{"a forged frame", []string{"FAKE_FORWARD_IDS=ctr1", "FAKE_FORWARD_FORGE=1"}, false, "forward protocol"},
 		{"the target stops", []string{"FAKE_FORWARD_IDS=ctr1", "FAKE_FORWARD_KILL=kill"}, true, "the service's container stopped or restarted"},
+		// A target in the host's pid namespace, which outlives its restart: the relay is ended
+		// for it.
+		{"the target restarts, sharing the host's pids", []string{"FAKE_FORWARD_IDS=ctr1", "FAKE_FORWARD_PID=host", "FAKE_FORWARD_RESTART=kill"}, true, "the service's container stopped or restarted"},
 		{"the relay's quiet time", []string{"FAKE_FORWARD_IDS=ctr1", "FAKE_FORWARD_QUIET=1"}, false, "heard nothing from here"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -287,8 +291,8 @@ func TestForwardEnds(t *testing.T) {
 			env := c.env
 			kill := filepath.Join(t.TempDir(), "kill")
 			for i, e := range env {
-				if e == "FAKE_FORWARD_KILL=kill" {
-					env[i] = "FAKE_FORWARD_KILL=" + kill
+				if k, ok := strings.CutSuffix(e, "=kill"); ok {
+					env[i] = k + "=" + kill
 				}
 			}
 			r := startForward(s, env, "0:app:"+strconv.Itoa(echoServer(t)))
