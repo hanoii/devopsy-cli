@@ -69,11 +69,40 @@ var childErr = sync.OnceValue(func() io.Writer {
 // quietWriter never fails, and also appends to a file once the session
 // is gone (keep): what restores the parent's services then has a reader.
 // With a relay (childErr), its writes are the relaying server's own.
+// With the session's token (proof), it proves devopsy's own lines
+// (report.Prover, Own): framed on the session, plain in the file.
 type quietWriter struct {
 	w     io.Writer
 	mu    sync.Mutex
 	file  *os.File
 	relay *report.Relay
+	proof string
+}
+
+// Own writes text, devopsy's own lines, framed with the session's token
+// (report.Frames) to the session alone, and as it is to the file: a frame
+// holds the token, which the file's other readers must never see. Without
+// a token it writes nothing, and the Logger writes text as before.
+func (q *quietWriter) Own(text string) bool {
+	q.mu.Lock()
+	token, r := q.proof, q.relay
+	q.mu.Unlock()
+	if token == "" {
+		return false
+	}
+	var session io.Writer = q.w
+	if r != nil {
+		session = r.OwnTo(q.w)
+	}
+	for _, f := range report.Frames(token, text, false) {
+		_, _ = session.Write(f)
+	}
+	q.mu.Lock()
+	if q.file != nil {
+		_, _ = q.file.Write([]byte(text))
+	}
+	q.mu.Unlock()
+	return true
 }
 
 // Unwrap is the writer q writes to: a logger on q speaks on the terminal that is (report).

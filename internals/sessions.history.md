@@ -18,6 +18,10 @@ History, not rules: `internals/sessions.md` wins where they differ.
 - No words on what a Ctrl-C would do: the runners say it at the interrupt, of the state at that instant, and a line saying a minute early that Ctrl-C cancels is wrong once the switch passes, invites interrupting a healthy wait, and means nothing in CI.
 - The line stays on during a lock wait and while ssh asks at a session's start (a passphrase, a key's touch): turning it off would need a marker pair from the server around every wait and an upgrade of every server, to save a few lines that are true; a line on a prompt's row is cosmetic, and counting from a session's first byte instead would lose real silences, a holder and a push saying nothing for a minute.
 
+## The proof
+
+- The proof (2026-12-03): a server's devopsy proves its own lines by a token its session's head makes, so a build, a step or a container printing `devopsy: | $ ...` or a marker's words is never drawn nor acted on as devopsy's (the plan decided with the maintainer, after the 2026-11-30 marks by position left it for the roadmap). While building, a line's parts got a first, a middle and a last kind instead of one kind for a part: with one, a line's last part read as a whole line once its first was lost to another writer between them. A relay's own frames go through `Relay.OwnTo` to the session alone, since the relay's writer also copies to `.devopsy-sync.log`.
+
 ## The watcher
 
 - Without a watcher (OrbStack's own SSH, which keeps stdin open and leads no process group) the fetch runs to its end; the watcher needs a real sshd, which is why the end-to-end tests run one.

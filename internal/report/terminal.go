@@ -725,9 +725,17 @@ func (r *Relay) Write(p []byte) (int, error) {
 
 // Own is the writer of the relaying server's own bytes onto w: a passed-on row left unended is
 // ended first.
-func (r *Relay) Own() io.Writer { return relayOwn{r} }
+func (r *Relay) Own() io.Writer { return relayOwn{r, r.w} }
 
-type relayOwn struct{ r *Relay }
+// OwnTo is Own onto to, a writer of the same stream as the relay's (the session alone, where the
+// relay's writer also copies to a file): the relaying server's proven lines, which no file but the
+// session's reader may get.
+func (r *Relay) OwnTo(to io.Writer) io.Writer { return relayOwn{r, to} }
+
+type relayOwn struct {
+	r  *Relay
+	to io.Writer
+}
 
 func (o relayOwn) Write(p []byte) (int, error) {
 	r := o.r
@@ -741,7 +749,7 @@ func (o relayOwn) Write(p []byte) (int, error) {
 		pre, r.start = "\n", true
 	}
 	r.open = p[len(p)-1] != '\n'
-	if _, err := io.WriteString(r.w, pre+string(p)); err != nil {
+	if _, err := io.WriteString(o.to, pre+string(p)); err != nil {
 		return 0, err
 	}
 	return len(p), nil

@@ -155,16 +155,25 @@ func (l *Logger) Sayf(lv Level, format string, args ...any) {
 	l.Say(lv, fmt.Sprintf(format, args...), nil)
 }
 
-// write writes lines in one write, each masked, teed and painted.
+// write writes lines in one write, each masked, teed and painted; to a writer that proves them (a
+// Prover with a session's token) framed and never painted, the operator painting a proven line
+// itself.
 func (l *Logger) write(lines []string) {
-	var b strings.Builder
-	for _, line := range lines {
+	said := make([]string, len(lines))
+	for i, line := range lines {
 		if l.mask != nil {
 			line = l.mask(line)
 		}
 		if l.tee != nil {
 			l.tee(line)
 		}
+		said[i] = line
+	}
+	if p, ok := l.w.(Prover); ok && p.Own(strings.Join(said, "\n")+"\n") {
+		return
+	}
+	var b strings.Builder
+	for _, line := range said {
 		if l.color {
 			line = Paint(line)
 		}

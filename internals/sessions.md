@@ -36,6 +36,14 @@ How a release notices its operator gone, what a signal may stop, how a release g
 - The first interrupt stops the clock for good before the runner says what it does (`interrupts`), and so does the runner's end.
 - Only the two runners pass a clock, never the upload, a `-t` session or a session whose stdout is a result: the upload is the operator sending, with a progress line of its own at a terminal.
 
+## The proof
+
+- A frame is a start (RS and the token), a kind, one line of text escaped first, and an end (US, the token, a newline) (`report.Frames`), one write of at most 4096 bytes (`report.maxFrame`), frames put together in a write while they fit, a longer line going as parts: a pipe keeps a write whole only up to `PIPE_BUF`, and bytes another writer put inside a frame would show as devopsy's.
+- A frame ends with the token as it starts with it, and one cut short is plain output: the next writer would otherwise finish a line devopsy began.
+- A line's first, middle and last parts have kinds of their own, and a middle or last part with no first pending is plain output: two writers at once, or one killed between its writes, would otherwise show a line's middle, which may be words devopsy quotes, as a line of its own.
+- The reader (`report.ProofReader`) shows no frame's start or end and no token, a cut frame's taken out with its ends, and holds what may still be a frame no longer than `heldTail`: a frame cut short never hides what follows.
+- A writer that proves (`report.Prover`, errOut) frames only devopsy's own lines, given whole by a Logger, never painted, and its copy in a file (`quietWriter.keep`) holds no frame: the file is other users' to read.
+
 ## The watcher
 
 - The watcher (`runWatchSession`, the hidden `--watch-session`; `watchSession` on the script side) reads the session's stdin in the background and, when it ends, takes the armed file (renamed to `.fired`) and sends SIGTERM to the script's group, or to the script alone when neither it nor its login shell leads one, so a fetch is undone through `fetch_sig` at once rather than at its next write.

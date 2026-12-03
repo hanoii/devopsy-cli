@@ -1,0 +1,537 @@
+package report
+
+import (
+	"bytes"
+	"io"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+)
+
+// The proof: how a server's devopsy tells the operator which lines on a session's stderr are its
+// own. A script's head makes a token on the server, 32 hex digits, and says it once (ProofAnnounce);
+// devopsy's own writers frame each of their lines with it (Frames), and a reader (ProofReader)
+// takes a frame for devopsy's only with that token at both its ends. A build, a step, compose or a
+// container prints whatever words it likes, but never the token, which only devopsy's own
+// processes hold: what they print is plain output however it starts.
+
+// ProofAnnounce starts the line a session's head says once on its stderr, its token after it: the
+// reader of that session takes the first one and shows it nowhere.
+const ProofAnnounce = "devopsy-internal-proof "
+
+const (
+	// frameStart and frameEnd open and close a frame, each followed by the token: RS and US,
+	// control characters no line of devopsy's holds (Frames escapes them).
+	frameStart = 0x1e
+	frameEnd   = 0x1f
+	// tokenLen is a token's length, in hex digits.
+	tokenLen = 32
+	// maxFrame is the most a frame takes, its ends and newline included: one write a pipe keeps
+	// whole (PIPE_BUF on Linux). A longer one is plain output (ProofReader).
+	maxFrame = 4096
+	// frameWrite is the most one write of frames takes (Frames): under maxFrame by a margin, so a
+	// relay's newline in front of it (Relay) keeps the write within a pipe's atomic size.
+	frameWrite = maxFrame - 64
+	// frameOver is what a frame adds to its text: its start, token and kind, its end, token and
+	// newline.
+	frameOver = 1 + tokenLen + 1 + 1 + tokenLen + 1
+	// maxPart is the most a line given in parts holds before the reader takes it for no line of
+	// devopsy's (a runaway): its parts so far are plain output.
+	maxPart = 1 << 20
+)
+
+// A frame's kind, after its start's token: a whole line, or a part of one too long for a frame,
+// its first, a middle one or its last; the same four for a line devopsy passes on from another
+// server's devopsy (a sync's child's, Sink.Relayed). A middle or last part is never a line's start
+// (ProofReader): with two writers at once, or one killed between its writes, a line's middle,
+// which may be words devopsy quotes, never shows as a line of devopsy's.
+var (
+	ownKinds     = kinds{line: ':', first: '+', middle: '-', last: '.'}
+	relayedKinds = kinds{line: '>', first: '[', middle: '=', last: ']'}
+)
+
+type kinds struct{ line, first, middle, last byte }
+
+// place is where a frame's text goes in its line.
+type place int
+
+const (
+	noKind place = iota
+	wholeLine
+	firstPart
+	middlePart
+	lastPart
+)
+
+// kindOf is kind k's place and whether it frames a relayed line; noKind for no kind.
+func kindOf(k byte) (place, bool) {
+	for _, ks := range []kinds{ownKinds, relayedKinds} {
+		relayed := ks == relayedKinds
+		switch k {
+		case ks.line:
+			return wholeLine, relayed
+		case ks.first:
+			return firstPart, relayed
+		case ks.middle:
+			return middlePart, relayed
+		case ks.last:
+			return lastPart, relayed
+		}
+	}
+	return noKind, false
+}
+
+// ValidToken says whether s is a token: 32 lowercase hex digits.
+func ValidToken(s string) bool {
+	if len(s) != tokenLen {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// Frames are text's lines (a newline ends each, the last one's optional) framed with token, as the
+// writes to make: each line escaped first (escapeControls: no frame's start, end or newline inside
+// it), a line too long for one frame cut into parts at a character's start, and frames put
+// together in one write while they fit in frameWrite, so a pipe never takes another writer's bytes
+// inside a frame. relayed frames lines devopsy passes on from another server's devopsy.
+func Frames(token, text string, relayed bool) [][]byte {
+	ks := ownKinds
+	if relayed {
+		ks = relayedKinds
+	}
+	room := frameWrite - frameOver
+	var out [][]byte
+	var cur []byte
+	add := func(kind byte, s string) {
+		f := make([]byte, 0, frameOver+len(s))
+		f = append(f, frameStart)
+		f = append(f, token...)
+		f = append(f, kind)
+		f = append(f, s...)
+		f = append(f, frameEnd)
+		f = append(f, token...)
+		f = append(f, '\n')
+		if len(cur)+len(f) > frameWrite {
+			out = append(out, cur)
+			cur = nil
+		}
+		cur = append(cur, f...)
+	}
+	for _, l := range strings.Split(strings.TrimSuffix(text, "\n"), "\n") {
+		l = escapeControls(l)
+		if len(l) <= room {
+			add(ks.line, l)
+			continue
+		}
+		for first := true; ; first = false {
+			if len(l) <= room {
+				add(ks.last, l)
+				break
+			}
+			cut := room
+			for cut > 0 && !utf8.RuneStart(l[cut]) {
+				cut--
+			}
+			kind := ks.middle
+			if first {
+				kind = ks.first
+			}
+			add(kind, l[:cut])
+			l = l[cut:]
+		}
+	}
+	if len(cur) > 0 {
+		out = append(out, cur)
+	}
+	return out
+}
+
+// A Prover is the writer of a session's stderr on a server (cmd/devopsy's errOut, --say's): the
+// bytes written to it pass as they are (a tool's output), and devopsy's own lines, given whole
+// (Own), go framed with the session's token (Frames). A Logger writing to one gives it its lines.
+type Prover interface {
+	io.Writer
+	// Own writes text, whole lines of devopsy's own, framed; false when the writer holds no token,
+	// and then it wrote nothing.
+	Own(text string) bool
+}
+
+// Proving is w as a Prover with token: "" proves nothing, and a Logger writes to w as to any
+// writer.
+func Proving(w io.Writer, token string) Prover { return proving{w, token} }
+
+type proving struct {
+	w     io.Writer
+	token string
+}
+
+func (p proving) Write(b []byte) (int, error) { return p.w.Write(b) }
+
+func (p proving) Own(text string) bool {
+	if p.token == "" {
+		return false
+	}
+	for _, f := range Frames(p.token, text, false) {
+		_, _ = p.w.Write(f)
+	}
+	return true
+}
+
+// A Sink takes what a ProofReader read apart: the bytes no proof covers (Write), and each line
+// devopsy proved, as its text with no newline: its own (Proven), or one it passed on from another
+// server's devopsy (Relayed, the relay's mark first).
+type Sink interface {
+	io.Writer
+	Proven(line string)
+	Relayed(line string)
+}
+
+// AsSink is w as a Sink: w itself when it is one, else a writer that gets a proven line as its text
+// and a newline, so a writer that knows nothing of proofs loses the mark and never sees a frame.
+func AsSink(w io.Writer) Sink {
+	if s, ok := w.(Sink); ok {
+		return s
+	}
+	return plainSink{w}
+}
+
+type plainSink struct{ io.Writer }
+
+func (p plainSink) Proven(line string)  { _, _ = io.WriteString(p.Writer, line+"\n") }
+func (p plainSink) Relayed(line string) { _, _ = io.WriteString(p.Writer, line+"\n") }
+
+// Sinks is one Sink giving each of ws all it takes, in order (io.MultiWriter's, with the proofs):
+// a session's stderr shown and logged.
+func Sinks(ws ...io.Writer) Sink {
+	s := make(sinks, len(ws))
+	for i, w := range ws {
+		s[i] = AsSink(w)
+	}
+	return s
+}
+
+type sinks []Sink
+
+func (s sinks) Write(p []byte) (int, error) {
+	for _, w := range s {
+		if _, err := w.Write(p); err != nil {
+			return 0, err
+		}
+	}
+	return len(p), nil
+}
+
+func (s sinks) Proven(line string) {
+	for _, w := range s {
+		w.Proven(line)
+	}
+}
+
+func (s sinks) Relayed(line string) {
+	for _, w := range s {
+		w.Relayed(line)
+	}
+}
+
+// A ProofReader reads a stream another devopsy writes (a session's stderr) apart into its sink:
+// the lines framed with the stream's token, each whole, as proven lines, and every other byte as
+// it came, with no frame's start or end and no token in it. The token is the first one the stream
+// announces at a line's start (ProofAnnounce), never shown, or one given (Token). A frame may start
+// anywhere in a line; one cut short (no end before a newline or another frame's start), too long,
+// or with another token is plain output with its start, end and token taken out, so the token shows
+// nowhere and a writer killed mid-frame leaves nothing the next writer could finish. What could
+// still be the start of a frame or of the announcement waits at most a pause (heldTail) for the
+// rest, so a frame cut short never hides what follows. Its writes may come from any goroutine.
+type ProofReader struct {
+	mu   sync.Mutex
+	sink Sink
+	// token is the stream's: until it is known, no line is proven.
+	token string
+	// lineStart: the last plain byte ended a line, or none came yet (the announcement goes there).
+	lineStart bool
+	// held is what may still be a frame's start or the announcement, waiting for more; gen counts
+	// writes, so a pause's release lets go only of what the write it was armed for held.
+	held []byte
+	gen  int
+	// part is a line whose parts came so far, of a relayed line with partRelayed; inPart says one
+	// is pending.
+	part        []byte
+	inPart      bool
+	partRelayed bool
+}
+
+// NewProofReader reads a stream into sink, taking its token from its announcement.
+func NewProofReader(sink Sink) *ProofReader {
+	return &ProofReader{sink: sink, lineStart: true}
+}
+
+// Token gives r the stream's token, for a stream that announces none (one whose token its reader
+// made): a token that is none leaves every line plain.
+func (r *ProofReader) Token(token string) *ProofReader {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if ValidToken(token) {
+		r.token = token
+	}
+	return r
+}
+
+func (r *ProofReader) Write(p []byte) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.gen++
+	data := p
+	if len(r.held) > 0 {
+		data = append(r.held, p...)
+		r.held = nil
+	}
+	r.read(data, false)
+	if len(r.held) > 0 {
+		gen := r.gen
+		time.AfterFunc(heldTail, func() { r.release(gen) })
+	}
+	return len(p), nil
+}
+
+// release lets go of what a write held, as plain output, unless a write came since.
+func (r *ProofReader) release(gen int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.gen != gen || len(r.held) == 0 {
+		return
+	}
+	held := r.held
+	r.held = nil
+	r.read(held, true)
+}
+
+// Flush lets go of what r holds, as plain output: a frame's start, the announcement's, a line whose
+// end never came.
+func (r *ProofReader) Flush() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.gen++
+	held := r.held
+	r.held = nil
+	r.read(held, true)
+	r.breakPart()
+}
+
+// read reads data; what may still be a frame or the announcement is held, unless final (a pause
+// passed, the stream ended), when it is plain output.
+func (r *ProofReader) read(data []byte, final bool) {
+	var plain []byte
+	put := func() {
+		if len(plain) > 0 {
+			_, _ = r.sink.Write(plain)
+			plain = nil
+		}
+	}
+	defer put()
+	for i := 0; i < len(data); {
+		c := data[i]
+		if r.token == "" && r.lineStart {
+			switch n, tok := announced(data[i:]); {
+			case n < 0 && !final:
+				put()
+				r.held = append([]byte(nil), data[i:]...)
+				return
+			case n > 0:
+				r.token = tok
+				i += n
+				continue
+			}
+		}
+		if r.token != "" && (c == frameStart || c == frameEnd) {
+			var n int
+			var f frame
+			if c == frameStart {
+				n, f = r.frame(data[i:], final)
+			} else {
+				n = r.end(data[i:], final)
+			}
+			switch {
+			case n < 0:
+				put()
+				r.held = append([]byte(nil), data[i:]...)
+				return
+			case f.whole:
+				put()
+				r.proven(f.kind, f.text)
+				r.lineStart = true
+			default:
+				plain = append(plain, f.text...)
+				if len(f.text) > 0 {
+					r.lineStart = false
+				}
+			}
+			i += n
+			continue
+		}
+		plain = append(plain, c)
+		r.lineStart = c == '\n'
+		i++
+	}
+}
+
+// announced reads the announcement at b's start: its length and token, 0 when b is none, -1 when b
+// may still become one.
+func announced(b []byte) (int, string) {
+	if len(b) < len(ProofAnnounce) {
+		if strings.HasPrefix(ProofAnnounce, string(b)) {
+			return -1, ""
+		}
+		return 0, ""
+	}
+	if !bytes.HasPrefix(b, []byte(ProofAnnounce)) {
+		return 0, ""
+	}
+	rest := b[len(ProofAnnounce):]
+	j := bytes.IndexByte(rest[:min(len(rest), tokenLen+2)], '\n')
+	if j < 0 {
+		if len(rest) < tokenLen+2 {
+			return -1, ""
+		}
+		return 0, ""
+	}
+	tok := strings.TrimSuffix(string(rest[:j]), "\r")
+	if !ValidToken(tok) {
+		return 0, ""
+	}
+	return len(ProofAnnounce) + j + 1, tok
+}
+
+// frame is what a frame's start read: whole, a frame's kind and text; else the plain output it
+// leaves, its start and token taken out.
+type frame struct {
+	whole bool
+	kind  byte
+	text  []byte
+}
+
+// tokenIn is how many bytes of b, from its start, are the token's first ones.
+func (r *ProofReader) tokenIn(b []byte) int {
+	k := 0
+	for k < len(b) && k < tokenLen && b[k] == r.token[k] {
+		k++
+	}
+	return k
+}
+
+// frame reads the frame starting at b[0] (frameStart): how many bytes it took, -1 to wait for
+// more (unless final). One cut short leaves its text as plain output and takes no further than
+// what broke it (a newline, another frame's start, a wrong byte), which is read again; one that
+// ends with the token but no newline after it, its end and token taken out too.
+func (r *ProofReader) frame(b []byte, final bool) (int, frame) {
+	k := r.tokenIn(b[1:])
+	if k < tokenLen {
+		if 1+k == len(b) && !final {
+			return -1, frame{}
+		}
+		// Another token, or none: its start and the token's bytes that matched go.
+		return 1 + k, frame{}
+	}
+	head := 1 + tokenLen
+	if head == len(b) {
+		if final {
+			return head, frame{}
+		}
+		return -1, frame{}
+	}
+	kind := b[head]
+	if p, _ := kindOf(kind); p == noKind {
+		return head, frame{}
+	}
+	start := head + 1
+	for e := start; ; e++ {
+		if e >= maxFrame {
+			return e, frame{text: b[start:e]}
+		}
+		if e == len(b) {
+			if final {
+				return e, frame{text: b[start:e]}
+			}
+			return -1, frame{}
+		}
+		switch b[e] {
+		case '\n', frameStart:
+			return e, frame{text: b[start:e]}
+		case frameEnd:
+			k := r.tokenIn(b[e+1:])
+			after := e + 1 + k
+			switch {
+			case k < tokenLen && after == len(b) && !final:
+				return -1, frame{}
+			case k < tokenLen:
+				return after, frame{text: b[start:e]}
+			case after == len(b) && !final:
+				return -1, frame{}
+			case after < len(b) && b[after] == '\n' && after < maxFrame:
+				return after + 1, frame{whole: true, kind: kind, text: b[start:e]}
+			}
+			return after, frame{text: b[start:e]}
+		}
+	}
+}
+
+// end reads a frame's end with no start (b[0] is frameEnd): it and the token's bytes that follow
+// go, -1 to wait for more (unless final).
+func (r *ProofReader) end(b []byte, final bool) int {
+	k := r.tokenIn(b[1:])
+	if k < tokenLen && 1+k == len(b) && !final {
+		return -1
+	}
+	return 1 + k
+}
+
+// proven takes a whole frame: a whole line, given to the sink, or a part of one, kept until its
+// last. A whole line leaves a pending one pending (another writer's line between two parts); a
+// first part ends one pending as plain output; a middle or last part with none pending of its kind
+// is plain output, never a line's start.
+func (r *ProofReader) proven(kind byte, text []byte) {
+	p, relayed := kindOf(kind)
+	if p == wholeLine {
+		r.give(string(text), relayed)
+		return
+	}
+	if p == firstPart {
+		r.breakPart()
+		r.part, r.inPart, r.partRelayed = append([]byte(nil), text...), true, relayed
+		return
+	}
+	if !r.inPart || r.partRelayed != relayed || len(r.part)+len(text) > maxPart {
+		r.breakPart()
+		_, _ = r.sink.Write(append(append([]byte(nil), text...), '\n'))
+		return
+	}
+	r.part = append(r.part, text...)
+	if p == lastPart {
+		line := string(r.part)
+		r.part, r.inPart = nil, false
+		r.give(line, relayed)
+	}
+}
+
+// give hands the sink a proven line, or a relayed one.
+func (r *ProofReader) give(line string, relayed bool) {
+	if relayed {
+		r.sink.Relayed(line)
+	} else {
+		r.sink.Proven(line)
+	}
+}
+
+// breakPart lets go of a line whose last part never came, as plain output.
+func (r *ProofReader) breakPart() {
+	if r.inPart {
+		_, _ = r.sink.Write(append(r.part, '\n'))
+		r.part, r.inPart = nil, false
+		r.lineStart = true
+	}
+}
