@@ -162,6 +162,14 @@ func TestPaint(t *testing.T) {
 		"ERROR: boom":                    "ERROR: boom",
 		" Container x Started ":          green + " Container x Started " + reset,
 		" Container x Stopping ":         dim + " Container x Stopping " + reset,
+		// A fetch's --quiet pull, at compose 5 and at the 2.33 floor
+		// (a service's name, no kind), and the floor's build.
+		" Image caddy:2-alpine Pulled ":  green + " Image caddy:2-alpine Pulled " + reset,
+		" Image caddy:2-alpine Pulling ": dim + " Image caddy:2-alpine Pulling " + reset,
+		" cache Pulled ":                 green + " cache Pulled " + reset,
+		" cache Pulling ":                dim + " cache Pulling " + reset,
+		" app  Built":                    green + " app  Built" + reset,
+		" the app has Started":           " the app has Started",
 		"devopsy-internal-switch 1":      "devopsy-internal-switch 1",
 		"":                               "",
 	} {

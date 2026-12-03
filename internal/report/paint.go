@@ -22,9 +22,12 @@ const (
 	boldCyan = "\033[1;36m"
 )
 
+// Compose's progress line: a resource and its state, the resource a kind
+// and its name, or at 2.33 a service's name alone (` cache Pulling`,
+// ` app  Built`).
 var (
-	composeDone = regexp.MustCompile(`^ (Container|Network|Image|Volume) .* (Started|Healthy|Created|Running|Built|Recreated|Unpaused|Resumed)\s*$`)
-	composeStep = regexp.MustCompile(`^ (Container|Network|Image|Volume) .* (Creating|Starting|Stopping|Stopped|Paused|Pausing|Removing|Removed|Waiting|Building|Recreate|Recreating|Exited|Killing|Killed)\s*$`)
+	composeDone = regexp.MustCompile(`^ ((Container|Network|Image|Volume) .*|[\w.-]+) +(Started|Healthy|Created|Running|Built|Pulled|Recreated|Unpaused|Resumed)\s*$`)
+	composeStep = regexp.MustCompile(`^ ((Container|Network|Image|Volume) .*|[\w.-]+) +(Creating|Starting|Stopping|Stopped|Paused|Pausing|Removing|Removed|Waiting|Building|Pulling|Recreate|Recreating|Exited|Killing|Killed)\s*$`)
 )
 
 // Paint colors one line for a terminal, by what it starts with, never by
