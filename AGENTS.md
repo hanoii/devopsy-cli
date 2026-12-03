@@ -222,12 +222,13 @@ docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:stable -s sh install.
 ## Releasing devopsy
 
 - Tag `vX.Y.Z` on `main` and push the tag: the release workflow (`release.yml`) tests, and GoReleaser (`.goreleaser.yaml`) publishes the binaries and `checksums.txt`.
+- A release with a breaking change or a step a server needs to upgrade (for example a package to install, `--project-users add` again) opens its GitHub release with a "Before you upgrade" section, each step in order, added with `gh release edit` once GoReleaser published it: the changelog lists only commit subjects, and a server upgraded without the step breaks.
 - A security fix on the operator's side raises `matchFloor` (`cmd/devopsy/update.go`) to the release that carries it: `--match-server-version` would otherwise go back to one without it when a server answers so.
 - `scripts/devopsy` runs devopsy built from the checkout, uncommitted changes included, for trying a change by hand.
 
 ## Areas
 
-Each area is read when its line says so; its history, `internals/<area>.history.md`, as Workflow's Docs says. The root's own sections have `internals/principles.history.md`, `internals/conventions.history.md` and `internals/checks.history.md`.
+Each area is read when its line says so; its history, `internals/<area>.history.md`, as Workflow's Docs says. The root's own sections have `internals/principles.history.md`, `internals/conventions.history.md`, `internals/checks.history.md` and `internals/releasing.history.md`.
 
 - `internals/config.md`: the config files and `defaults:`, `.env` loading and project commands, addresses, patterns, aliases, instances, `parent:`'s resolution, a server's release settings, secrets on a server (`internal/remote/config.go`, `schema.go`, `internal/cli/cli.go`, `project.go`, `env.go`, `commands.go`, `commandrun.go`, `envtrace.go`, `cmd/devopsy/init.go`, `environments.go`); its user docs `docs/config.md`, `docs/local.md`; read when a task touches a config key, an address, a project command's scope or how variables load.
 - `internals/releases.md`: the feature gate, release steps, the upload, the activation's order and failure paths, the release on disk and `devopsy-target.env`, `--vars` on a server, the release and image locks (`cmd/devopsy/remote.go`, `release_local.go`, `varsources.go`, `internal/remote/remote.go`, `shell.go`, `upload.go`, `pack.go`, `activate.go`, `features.go`, `vars.go`, `internal/cli/networks.go`, `missingvars.go`); its user docs `docs/releases.md`, `docs/servers.md`, `docs/config.md`; read when a task touches a release script, a step, an activation check, a lock, a named feature or `--vars`.
