@@ -69,19 +69,19 @@ func (m *mux) send(kind byte, id uint32, payload []byte) error {
 }
 
 // sendEnding is send, and with s, the frame ends s's sending (a close-write or a reset): s
-// leaves the count while the frame is written and before any frame after it, so the other
-// end, which counts it out when it reads that frame, never counts more than this one when it
-// reads a later open.
+// leaves the count under the write lock, before the frame is written (the other end may read
+// it before the write returns) and before any frame after it, so neither end counts more than
+// the other when it reads or writes a later open. A failed write ends the mux anyway.
 func (m *mux) sendEnding(s *stream, kind byte, id uint32, payload []byte) error {
 	m.wmu.Lock()
 	defer m.wmu.Unlock()
+	if s != nil {
+		s.crossed(true, kind == kindReset)
+	}
 	m.wbuf = appendFrame(m.wbuf[:0], kind, id, payload)
 	if _, err := m.w.Write(m.wbuf); err != nil {
 		m.end(ErrSessionGone)
 		return ErrSessionGone
-	}
-	if s != nil {
-		s.crossed(true, kind == kindReset)
 	}
 	return nil
 }
@@ -210,8 +210,15 @@ func (m *mux) handle(f frame) error {
 		// Counted out here, before the next frame is read: an open behind it on the pipe.
 		s.crossed(false, true)
 	case kindReset:
+		// Counted out here whatever this end does with the stream (its own reset may still wait
+		// for the write lock): the other end counted it out when it wrote this one. A stream this
+		// end had reset already is no news.
+		s.mu.Lock()
+		known := s.gone
+		s.mu.Unlock()
+		s.crossed(true, true)
 		s.reset(0, false)
-		if m.onReset != nil {
+		if !known && m.onReset != nil {
 			m.onReset(f.id, f.payload[0])
 		}
 	case kindWindow:
