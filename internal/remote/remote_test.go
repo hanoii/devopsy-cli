@@ -285,7 +285,8 @@ func allScripts() map[string]string {
 		"snapshots rm":    SnapshotsRemoveScript(tg, "app-prod", []string{"20261025120000"}),
 		"restore":         RestoreScript(tg, "app-prod", &RestoreOptions{Snapshot: "20261025120000", WithEnv: true, By: "me"}),
 		"restore data":    RestoreDataScript(tg, "app-prod", &RestoreOptions{Snapshot: "20261025120000"}),
-		"activity":        ActivityScript(tg, "7d"),
+		"activity":        ActivityScript(tg, "7d", false),
+		"activity follow": ActivityScript(tg, "7d", true),
 	}
 }
 

@@ -1,6 +1,6 @@
 # Activity
 
-The server's activity log, `/var/lib/devopsy/activity.log`, and `--activity`. Code: `internal/activity/` (the line, the kinds' registry, `Append`, the reader), `cmd/devopsy/activity.go` (what every line carries, the setup's item, `--server-setup`'s and `--upgrade`'s lines), `cmd/devopsy/activity_view.go` (`--activity`, `--activity-read`), `internal/setup/activity.go` (the item's facts and the rotation's text), `internal/remote/serversetup.go` (`ActivityRootScript`), `internal/remote/session.go` (the op, `by` and `run` through sessions). User docs: `docs/activity.md`, `docs/servers.md`, `docs/config.md`, `docs/codes.md` (`W0016`).
+The server's activity log, `/var/lib/devopsy/activity.log`, and `--activity`. Code: `internal/activity/` (the line, the kinds' registry, `Append`, the reader), `cmd/devopsy/activity.go` (what every line carries, the setup's item, `--server-setup`'s and `--upgrade`'s lines), `cmd/devopsy/activity_view.go` (`--activity`, `--activity-read`), `cmd/devopsy/activity_write.go` (`--activity-write`), `internal/activity/record.go` (an operation's record), `internal/remote/activityscript.go` (the scripts' helpers), `internal/setup/activity.go` (the item's facts and the rotation's text), `internal/remote/serversetup.go` (`ActivityRootScript`), `internal/remote/session.go` (the op, `by` and `run` through sessions). User docs: `docs/activity.md`, `docs/servers.md`, `docs/config.md`, `docs/codes.md` (`W0016`).
 
 ## Lines
 
@@ -60,8 +60,28 @@ The server's activity log, `/var/lib/devopsy/activity.log`, and `--activity`. Co
 - An upgrade's apply is judged by the version now in place, the new one once replaced: the record names the old one after a clean apply.
 - A `--server-setup` with nothing to change runs no apply and writes no line.
 
+## Operations
+
+- A release, a rollback, a restore of either kind and a reload write a `start` once they hold the environment's release lock and one `end`, through the hidden `--activity-write` and the shell helpers of `activityHelpers`, defined only in those scripts: every other script would need the writer as a feature.
+- `--activity-write` ignores INT, TERM, HUP and PIPE, prints nothing and exits 0 whatever the log did, but a `start` where no log is written (`ActivityOffExit`, the script then writing none): a group kill never cuts a line, and a script never fails for its log.
+- An operation's record, `.devopsy-activity.<kind>.<pid>` in its environment's directory, holds its start's fields and is locked on fd 4 for the script's life, made under its `.new` name, which the start renames once filled: a record without its lock is one whose operation ended.
+- Every call of the writer closes fd 4: the lock is the script's alone, and a writer outliving it would keep its operation running.
+- An end is written by whoever first renames the record to `.taken.<pid>` (`Log.End`), then the record removed: one rename wins, so an end is written at most once whoever races for it.
+- The script sets its result where it decides it (`act_result`, its step with it), and `on_exit` writes the end (`act_end`); with none set, the end comes from its exit and its phase (`actByState`), and an activation between its mark and its complete (`act_ph=live`) writes none, for the sweep's `cut`, as `--status` says.
+- A check's refusal, said by the check, sets `refused` before the script exits: `failed` is for a step that ran and failed, its step from `act_step` or the phase.
+- `--images check` and `restore` exit `ImagesRefusedExit` on a refusal, between devopsy's pieces only: an activation tells a refused image from a fetch that failed by it.
+- The watcher ends the record as `cancelled` once it took the armed file and before its kill (`--record`): from there the script can no longer disarm, and a script killed with it still has its end.
+- `act_end` writes nothing where the watcher's `.fired` is there and is not the script's own (`ws_own`, set by `waitBeat` taking it with no watcher): the watcher's `cancelled` wins over the script's failing write to the gone session.
+- Whatever takes the release lock exclusively first sweeps the records (`heldAlone`, in `releaseLock` and `va_apply`, behind a glob so no devopsy starts where none is): a record whose lock it gets is ended as `cut`, where `--status` finds it (`sweptAt`); a `.new` or `.taken.` name left by a process gone is removed with no line.
+- The sweep runs before `staleHolders`: its words come from the marks those remove.
+- An upload, a switch, a failed prune and a role taken with nothing holding it are notes in their operation's op; the role note comes from `--prepare-release` (`taken`), the only place that knows no holder was there.
+
 ## Reading
 
 - `--activity` reads through the server's hidden `--activity-read <age>` (a feature, so an older server refuses with the gate's words), which prints the lines as they are; the operator's devopsy filters an environment's and lays them out.
+- `--activity-read` prints, after the lines, one JSON line per open record of the deploy user's environments (`openRecords`, `activity.OpenLine`), its state `running` while its lock is held and `cut` once it is free: the view never judges an environment's state a second way.
+- The view pairs a start with its end by op, kind, environment and pid (`activityOps`), a start with neither an end nor an open record shown as `no end written`; notes go under their op's operation on their environment, an upload with none a row of its own.
+- `--follow` polls the live log each second in Go (`activity.Follow`), a new inode taken as a rotation once the old file is read to its end, and ends on the server with its session (`SyncWatchEnv`, `watchSession` on its stdin with the heartbeat): a silently dead session leaves no reader behind.
+- With `--follow`, `--activity-read` prints `--` once it printed what it read and the open records: the operator shows what came before it as one view, then a row a line.
 - The reader reads the rotated files (`.N`, `.N.gz`, the oldest first) whose time reaches the age, and says those it cannot read, never failing on them; a missing live log is an error.
 - Every cell of the view goes through `report.Copyable`, its columns through `internal/layout`.

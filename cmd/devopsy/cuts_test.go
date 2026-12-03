@@ -126,7 +126,9 @@ func TestLeftDownStartFailsStaysRecorded(t *testing.T) {
 // An activation cut at every docker call it makes, by that call failing or by
 // its script killed outright, keeps the promises a release makes whatever
 // happens: current is a whole release, and the next release settles what is
-// left and goes through with nothing left down, marked or cut. Hundreds of
+// left and goes through with nothing left down, marked or cut; the activity
+// log has one end for each operation it started, its own or the next
+// lock-taker's cut. Hundreds of
 // runs, so only when DEVOPSY_TEST_CUTS is set (e2e.yml).
 func TestActivationCuts(t *testing.T) {
 	t.Parallel()
@@ -168,18 +170,18 @@ func TestActivationCuts(t *testing.T) {
 			return []string{"--snapshots", "restore", m[1], "--yes"}
 		}},
 	}
-	setup := func(t *testing.T, config string) *syncSetup {
-		s := newSyncSetup(t)
+	setup := func(t *testing.T, config string) (*syncSetup, string) {
+		s, host := activitySetup(t)
 		if config != "" {
 			s.envConfig("prod", config)
 		}
 		s.releaseProd(nil)
 		s.releaseProd(nil)
-		return s
+		return s, host
 	}
 	for name, m := range modes {
 		// How many calls this mode makes.
-		s := setup(t, m.config)
+		s, _ := setup(t, m.config)
 		count := filepath.Join(t.TempDir(), "count")
 		if out, code := cutRun(s, []string{"FAKE_CUT_COUNT=" + count}, append([]string{"@" + m.env}, m.args(s)...)...); code != 0 {
 			t.Fatalf("%s (%d):\n%s", name, code, out)
@@ -191,12 +193,14 @@ func TestActivationCuts(t *testing.T) {
 			for at := 1; at <= calls; at++ {
 				t.Run(fmt.Sprintf("%s/%s/%d", name, h, at), func(t *testing.T) {
 					t.Parallel()
-					s := setup(t, m.config)
+					s, host := setup(t, m.config)
 					args := m.args(s)
+					from := len(activityLines(t, host))
 					base := filepath.Join(s.root, "shop", m.env)
 					was := s.current(m.env)
 					count := filepath.Join(t.TempDir(), "count")
 					out, code := cutRun(s, []string{"FAKE_CUT_COUNT=" + count, fmt.Sprintf("FAKE_CUT_AT=%d", at), "FAKE_CUT_HOW=" + h}, append([]string{"@" + m.env}, args...)...)
+					to := len(activityLines(t, host))
 					cutAt := readString(count)
 					if n := strings.Split(strings.TrimSpace(cutAt), "\n"); len(n) >= at {
 						cutAt = n[at-1]
@@ -269,6 +273,9 @@ func TestActivationCuts(t *testing.T) {
 					}
 					if fileExists(filepath.Join(base, s.current(m.env), remote.PendingFile)) {
 						t.Errorf("after the next release, current is pending:\n%s\n%s", next, said())
+					}
+					if bad := endedOnce(t, host, from, to); bad != "" {
+						t.Errorf("after the next release, the cut's activity: %s\n%s", bad, said())
 					}
 				})
 			}

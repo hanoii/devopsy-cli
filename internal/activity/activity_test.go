@@ -3,6 +3,7 @@ package activity
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -379,5 +380,87 @@ func TestAppendAndReadNeverFollowALink(t *testing.T) {
 	// The reader takes no link either: no log of its own, an error.
 	if r, err := ReadSince(g.Path, time.Time{}); err == nil {
 		t.Errorf("a link at the log's path read as the log, %d lines of the file it names", len(r.Entries))
+	}
+}
+
+// An open record as the reader prints it reads back as its start's fields and its state; any
+// other "open" is a line as it is.
+func TestOpenLineParses(t *testing.T) {
+	t.Parallel()
+	e := Parse(OpenLine(OpenCut, Line{Op: "1.a", Kind: KindRelease, Phase: PhaseStart, Env: "shop/prod", Pid: 7}))
+	if !e.Parsed || e.Open != OpenCut || e.Line.Kind != KindRelease || e.Line.Pid != 7 || e.Line.Env != "shop/prod" {
+		t.Errorf("%+v", e)
+	}
+	if e := Parse(`{"open":{"kind":"release"},"state":"gone"}`); e.Open != "" {
+		t.Errorf("a state no reader prints: %+v", e)
+	}
+	if e := Parse(`{"op":"1.a","kind":"release","phase":"start"}`); e.Open != "" || !e.Parsed || e.Line.Op != "1.a" {
+		t.Errorf("a line: %+v", e)
+	}
+}
+
+// Follow gives the lines written past where a read ended, a line still being written once
+// whole, and through a rotation the old file's last lines, then the new file's.
+func TestFollow(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "activity.log")
+	appendTo := func(p, s string) {
+		f, err := os.OpenFile(p, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o640)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.WriteString(s)
+		f.Close()
+	}
+	line := func(op string) string { return `{"op":"` + op + `","kind":"upload","phase":"note"}` + "\n" }
+	appendTo(path, line("0.old"))
+	r, err := ReadSince(path, time.Time{})
+	if err != nil || len(r.Entries) != 1 {
+		t.Fatalf("%v %+v", err, r)
+	}
+	var mu sync.Mutex
+	var got []string
+	seen := func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return strings.Join(got, " ")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- Follow(ctx, path, r.Live, 10*time.Millisecond, func(e Entry) {
+			mu.Lock()
+			got = append(got, e.Line.Op)
+			mu.Unlock()
+		})
+	}()
+	wait := func(want string) {
+		t.Helper()
+		for start := time.Now(); seen() != want && time.Since(start) < 10*time.Second; time.Sleep(10 * time.Millisecond) {
+		}
+		if seen() != want {
+			t.Fatalf("followed %q, want %q", seen(), want)
+		}
+	}
+	appendTo(path, line("1.a"))
+	wait("1.a")
+	half := line("2.b")
+	appendTo(path, half[:10])
+	time.Sleep(50 * time.Millisecond)
+	if seen() != "1.a" {
+		t.Fatalf("a line half written followed: %q", seen())
+	}
+	appendTo(path, half[10:]+line("3.c"))
+	wait("1.a 2.b 3.c")
+	// Rotated: its last line written after the move, then the new file's.
+	if err := os.Rename(path, path+".1"); err != nil {
+		t.Fatal(err)
+	}
+	appendTo(path+".1", line("4.d"))
+	appendTo(path, line("5.e"))
+	wait("1.a 2.b 3.c 4.d 5.e")
+	cancel()
+	if err := <-done; err != nil {
+		t.Error(err)
 	}
 }

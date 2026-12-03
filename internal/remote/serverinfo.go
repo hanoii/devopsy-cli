@@ -292,9 +292,17 @@ func ServerInfoScript(t *Target) string {
 }
 
 // ActivityScript prints the server's activity log since age (--activity's, ParseAge's form),
-// its lines as they are, on stdout.
-func ActivityScript(t *Target, age string) string {
-	return "set -eu\n" + serverPrelude(t) + devopsyCall("", []string{ActivityReadFlag, age}, true) + "\n"
+// its lines as they are, then its open operations', on stdout; with follow, every line written
+// after them, until the session ends: its stdin a pipe devopsy keeps open with a heartbeat
+// (SyncWatchEnv), so a session gone, even silently, ends it.
+func ActivityScript(t *Target, age string, follow bool) string {
+	args := []string{ActivityReadFlag, age}
+	env := ""
+	if follow {
+		args = append(args, "--follow")
+		env = "export " + SyncWatchEnv + "=1\n"
+	}
+	return "set -eu\n" + serverPrelude(t) + env + devopsyCall("", args, true) + "\n"
 }
 
 // UIDClaim is one entry of the uid claims: its owner (env:<project>[:<instance>]:<environment>,

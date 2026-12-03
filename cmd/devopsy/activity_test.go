@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
+	"github.com/hanoii/devopsy-cli/internal/layout"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/setup"
 )
@@ -275,6 +277,13 @@ not json` + "\x1b" + `
 	g := activityGrid(es, time.UTC, false).String()
 	if !strings.Contains(g, "2026-12-01 14:02:11  (server)") || !strings.Contains(g, `ci\x1b[31m`) || !strings.Contains(g, `not json\x1b`) || strings.Contains(g, "\x1b") {
 		t.Errorf("%s", g)
+	}
+	// A line --follow shows: under the header only where no view came before it.
+	if g := lineGrid(es[0], time.UTC, false, layout.NewWidths(), true).String(); !strings.HasPrefix(g, "TIME ") || !strings.Contains(g, "(server)") {
+		t.Errorf("a first line followed:\n%s", g)
+	}
+	if g := lineGrid(es[0], time.UTC, false, layout.NewWidths(), false).String(); strings.Contains(g, "TIME") || !strings.Contains(g, "(server)") {
+		t.Errorf("a line followed under a view:\n%s", g)
 	}
 }
 
@@ -662,5 +671,53 @@ func TestServerSetupW0016FixFollowsWhatKeptTheLineOut(t *testing.T) {
 	}
 	if strings.Contains(out, "free the disk") {
 		t.Errorf("W0016's fix sends to the disk while the log's path was refused:\n%s", out)
+	}
+}
+
+// An operation is one row: its start with its end, paired by op, kind, environment and pid, its
+// notes under it whatever their order (an upload's before its start); a start with no end is
+// running or cut by its open record, else "no end written"; an end whose start was not read,
+// and a note with no operation (an upload whose release stopped before its start), rows of
+// their own.
+func TestActivityViewPairs(t *testing.T) {
+	t.Parallel()
+	line := func(op, kind, phase, env string, pid int, more string) string {
+		return fmt.Sprintf(`{"t":"2026-12-01T14:00:00.000Z","op":%q,"kind":%q,"phase":%q,"env":%q,"pid":%d%s}`, op, kind, phase, env, pid, more)
+	}
+	open := func(state, l string) string { return `{"open":` + l + `,"state":"` + state + `"}` }
+	es := activityEntries(strings.Join([]string{
+		line("1.a", "upload", "note", "shop/prod", 10, `,"release":"r1"`),
+		line("1.a", "release", "start", "shop/prod", 11, `,"release":"r1"`),
+		line("2.b", "release", "start", "shop/dev", 20, `,"release":"r2"`),
+		line("1.a", "switch", "note", "shop/prod", 11, `,"release":"r1"`),
+		line("1.a", "release", "end", "shop/prod", 11, `,"result":"back","release":"r1","took":1500`),
+		line("3.c", "reload", "end", "shop/prod", 30, `,"result":"ok"`),
+		line("4.d", "upload", "note", "shop/prod", 40, `,"release":"r4"`),
+		line("5.e", "rollback", "start", "shop/prod", 50, ``),
+		line("6.f", "restore", "start", "shop/prod", 60, ``),
+		open("running", line("2.b", "release", "start", "shop/dev", 20, `,"release":"r2"`)),
+		open("cut", line("5.e", "rollback", "start", "shop/prod", 50, ``)),
+		open("running", line("7.g", "reload", "start", "shop/prod", 70, ``)),
+	}, "\n"))
+	var got []string
+	for _, op := range activityOps(es) {
+		c := op.cells(time.UTC)
+		row := c[1] + " " + c[2] + " " + c[3] + " " + c[4]
+		for _, n := range op.notes {
+			row += " +" + n.Line.Kind
+		}
+		got = append(got, strings.TrimSpace(row))
+	}
+	want := []string{
+		"shop/prod release back 1s +upload +switch",
+		"shop/dev release running",
+		"shop/prod reload ok",
+		"shop/prod upload note",
+		"shop/prod rollback cut",
+		"shop/prod restore " + noEnd,
+		"shop/prod reload running",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("rows:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }

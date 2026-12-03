@@ -17,17 +17,30 @@ switch, a role changing hands, a pruning that failed); and
 devopsy @vm1: --activity               # the last day
 devopsy @vm1: --activity --since 7d    # the last week, the rotated files included
 devopsy @prod --activity               # the lines of that environment alone
+devopsy @vm1: --activity --follow      # then each line as it is written, until Ctrl-C
 devopsy @vm1: --activity --json        # the lines as the log holds them
 ```
 
 `--since` takes days (`7d`) or a duration (`36h`, `90m`); the default is
-a day. The view lists a line a row, the oldest first: its time in the
-operator's zone, the environment (`(server)` for the server's own), the
-kind, its result, who ran it and what it did. `--json` prints the lines
-as they are, one JSON object a line, for agents and log shippers; at a
-terminal, a control character in them shows escaped, as in everything
-devopsy prints. An environment of a project with instances needs its
-instance in the address.
+a day. The view lists an operation a row, the oldest first: its time in
+the operator's zone, the environment (`(server)` for the server's own),
+the kind, its result, how long it took, who ran it and its words. Its
+notes (the upload, the switch, a role) follow it, indented. An
+operation with no end yet is `running` while it runs, or `cut` when it
+was killed and the next command to lock its environment has not ended
+it yet; one whose end was never written says `no end written`. An
+upload whose release stopped before its start, waiting for another
+release, is a row of its own. Under the view, the last release,
+rollback or restore that did not go live cleanly is named with the
+`--log` that shows why.
+
+`--follow` then shows each line as it is written, a row each, until
+interrupted; it ends on the server with its session. `--json` prints
+the lines as they are, one JSON object a line, for agents and log
+shippers, an operation still open as `{"open":<its start>,"state":"running"}`
+(or `"cut"`) after them; at a terminal, a control character in them
+shows escaped, as in everything devopsy prints. An environment of a
+project with instances needs its instance in the address.
 
 Without a server, `--activity` reads the log of the Linux server it runs
 on (in `--shell-host`). The log is the deploy user's to read; a project

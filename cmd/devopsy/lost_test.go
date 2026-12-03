@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -262,6 +263,10 @@ func TestActivationCutPastSwitch(t *testing.T) {
 	}
 	if c := lastCut(); c != "" {
 		t.Errorf("a cut rollback ended before a lock-taker swept it: %s", c)
+	}
+	// Until then, --activity lists it as cut, by its open record.
+	if out, code := s.run(nil, "@solo", "--activity"); code != 0 || !regexp.MustCompile(`\n\S+ \S+ +shop/solo +rollback +cut +`).MatchString(out) {
+		t.Errorf("--activity before the sweep (%d):\n%s", code, out)
 	}
 	out, code := s.run(nil, "@solo", "--rollback", "--yes")
 	if code != 0 || s.current("solo") != "releases/"+ids[1] || !strings.Contains(out, "finishing the rollback to "+ids[1]+" from "+ids[2]) || !fileExists(filepath.Join(base, "releases", ids[2], remote.RolledBackFile)) || fileExists(mark) {
