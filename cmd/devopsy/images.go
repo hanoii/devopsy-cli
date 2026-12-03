@@ -250,7 +250,7 @@ func runImages(args []string) int {
 		report.Fail(err)
 		return 1
 	}
-	s, err := serverImages(cwd, name, os.Stderr)
+	s, err := serverImages(cwd, name, errOut)
 	if err != nil {
 		report.Fail(err)
 		return 1

@@ -77,7 +77,7 @@ func runCheckImages(cwd string, args []string) int {
 			return checkImagesMissing
 		}
 	}
-	s, err := serverImages(cwd, composeName(cwd), os.Stderr)
+	s, err := serverImages(cwd, composeName(cwd), errOut)
 	if err != nil {
 		return failErr(err)
 	}
