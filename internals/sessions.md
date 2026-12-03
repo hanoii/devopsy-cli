@@ -54,12 +54,13 @@ How a release notices its operator gone, what a signal may stop, how a release g
 - Every session that sends a token needs `proven-lines` (`ProvenLinesFeature`, added by `Call.Run`): an older server's devopsy would leave the variable to what it runs.
 - The tests' fakes fail a run that hands the token on (`proofKept` in the fake dockers and the shared project commands) or shows a frame or an announcement past a session's reader (`proofLeaks`, set in the tests' builds; `ProofForgedEnv` for a test forging them): compose passes a variable a compose file names into a container.
 - A writer that proves (`report.Prover`, errOut) frames only devopsy's own lines, given whole by a Logger, never painted, and its copy in a file (`quietWriter.keep`) holds no frame: the file is other users' to read.
-- `Call.Run` reads a session's stderr through the reader, outermost, but a `-t` session's, and its writers take proven lines as sinks (`report.Sink`, the stream, `report.Painted`, the markers, a pair through `report.Sinks`), a writer that is no sink their text (`report.AsSink`).
+- `Call.Run` reads a session's stderr through the reader, but a `-t` session's, and its writers take proven lines as sinks (`report.Sink`, the stream, `report.Painted`, the markers, a pair through `report.Sinks`), a writer that is no sink their text (`report.AsSink`).
 - Both streams into one writer go through the reader together: exec gives them one pipe, and two would write to that writer at once and out of the order the script wrote them.
 - A proven line shows as rows of its own (`Stream.Proven`), the row open ended first, under `devopsy@<name>: ` in place of its own `devopsy: `, painted by the operator (`report.PaintOwn`) and escaped whole, and nothing continues its last row.
 - A proven line too wide goes on under `devopsy@<name>+ `, never its first mark: the words devopsy quotes could start that row.
 - A child's line the push's devopsy passed on proven shows under both marks (`Stream.Relayed`, `devopsy@vm1: devopsy@vm2:dev: `), its frame's text the relay's mark then the line, so a pipe gets it as before.
 - A detail or a remedy's text that starts as a command does is written with `\$ ` (`report.Rows`): only a remedy's commands are offered to copy, and a detail may quote a server's words.
+- A marker steers only as a line the session proved, wherever its frame starts (the gate's, the beat's, the switch's and a caller's own, `Call.Marks`), and `ErrorSeen` counts a proven error only (`marks`, `errorWatch`): the same words as plain output or relayed from another server pass on as they came, and nothing happens.
 
 ## The watcher
 
@@ -118,7 +119,7 @@ How a release notices its operator gone, what a signal may stop, how a release g
 ## From the switch on
 
 - Right after `make_current` (after the sync, in a release that syncs) `followOutput` sends the script's output, both streams, to `ServerLogFile` (the deploy user's alone, umask 077; each activation's part after a `LogSection` line with its time and a tag) and `tail -f` (GNU's or uutils', one that answers `--version`) copies it to the session: a session gone then kills only the tail, never the shell, compose mid-`up` or the switch back.
-- `SwitchMarker`, printed just before, tells the operator's devopsy to stop logging the session and log `LogAnchor` there (`LineMarker` with `Cut`, on logged sessions only; a shell's typing and an export's data pass through untouched).
+- `SwitchMarker`, printed just before, tells the operator's devopsy to stop logging the session and log `LogAnchor` there (`cutLog`, on logged sessions only; a session not logged passes the marker on as a line).
 - The tail ends once it has copied everything, watching with `tail --pid` a sleeper the shell ends and reaps, never the shell, which an unreaped zombie keeps alive to `--pid`; the EXIT trap, or a helper that finds the shell gone without it, ends the sleeper and waits for the tail at most five seconds: a fixed wait lost the last lines on a loaded server.
 - A release that syncs and a sync's holder follow from the run step: the sync has its own way through a drop (internals/syncs.md), and the copy's lines reach the session's log through the push.
 - Without a `tail` that answers `--version` (macOS's, in tests) only the traps apply (`TestAfterSwitchSurvives` skips).

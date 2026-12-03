@@ -2238,12 +2238,15 @@ func TestSyncRefusesAMarkerOfAnotherID(t *testing.T) {
 	bin := filepath.Join(filepath.Dir(s.root), "bin")
 	proof := filepath.Join(filepath.Dir(s.root), "ran-on-parent")
 	// The real fake under another name, and a hostile sshd on two in front of it: the holder's
-	// session there prints a marker of its own and waits for the operator's answer.
+	// session there prints a marker of its own, proven by a token of its own (a server's session
+	// is that server's to write), and waits for the operator's answer.
 	replaceFake(t, filepath.Join(bin, "fakessh.real"), syncFakeSSH)
 	s.fake("fakessh", `#!/bin/sh
 for a; do last=$a; done
 case " $* " in *" devopsy@two "*) case "$last" in *"ready for sync in"*)
-  printf 'devopsy: ready for sync in %s\t%s\t%s\n' /nowhere '1.abcdef; echo "on $FAKE_HOST" > `+proof+`; exit 0 #' 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEuaxIKUCdcH/5b0njntAmDSby4e2SdCbfB+x/kDNl8g,' >&2
+  tok=0123456789abcdef0123456789abcdef
+  printf '`+report.ProofAnnounce+`%s\n' $tok >&2
+  printf '\036%s:devopsy: ready for sync in %s\t%s\t%s\037%s\n' $tok /nowhere '1.abcdef; echo "on $FAKE_HOST" > `+proof+`; exit 0 #' 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEuaxIKUCdcH/5b0njntAmDSby4e2SdCbfB+x/kDNl8g,' $tok >&2
   read -r reply; echo "$reply" >`+proof+`.reply; exit 1 ;; esac ;; esac
 exec "$(dirname "$0")/fakessh.real" "$@"
 `)

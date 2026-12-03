@@ -144,15 +144,15 @@ func runRemoteImport(t *remote.Target, projectName string, args []string) int {
 	}()
 	shown := remote.Show(t)
 	errW := shown.Err
-	lm := &remote.LineMarker{Prefix: remote.ImportMarker, Found: func(string) {
+	// The first marker only: one byte starts the data.
+	marks := map[string]func(string){remote.ImportMarker: func(string) {
 		mu.Lock()
 		defer mu.Unlock()
-		if !closed {
+		if !closed && !started {
 			_, _ = w.Write([]byte{0})
 			started = true
 		}
 	}}
-	mw := lm.Writer(errW)
 	ctx, kill := context.WithCancel(context.Background())
 	defer kill()
 	sigs, taken, stopSigs := interrupts(nil)
@@ -166,7 +166,7 @@ func runRemoteImport(t *remote.Target, projectName string, args []string) int {
 		// Gated: the data goes once the script holds the release lock,
 		// so a session cut while it waits leaves an empty stdin there,
 		// and nothing stops.
-		code, err := remote.Call{Target: t, Script: remote.ImportScript(t, projectName, name, end, strings.Join(accept, " ")), Stdin: r, Stderr: mw, Gate: true,
+		code, err := remote.Call{Target: t, Script: remote.ImportScript(t, projectName, name, end, strings.Join(accept, " ")), Stdin: r, Stderr: errW, Marks: marks, Gate: true,
 			Steered: true, Interrupted: taken}.Run(ctx)
 		done <- result{code, err}
 	}()
@@ -195,7 +195,6 @@ wait:
 			mu.Unlock()
 		}
 	}
-	mw.Flush()
 	shown.Flush()
 	r.Close()
 	mu.Lock()

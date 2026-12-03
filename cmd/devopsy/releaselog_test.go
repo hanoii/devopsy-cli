@@ -13,16 +13,21 @@ import (
 )
 
 // The log keeps final states only: no terminal codes, spinner frames or
-// the empty lines compose's redraws leave, each line after its time.
+// the empty lines compose's redraws leave, each line after its time and
+// its kind: '=' for devopsy's own (the operator's, or one the session
+// proved, which ends a line left unended first), a space for any other,
+// one in devopsy's words included.
 func TestReleaseLogText(t *testing.T) {
 	t.Parallel()
 	l := &releaseLog{}
 	l.Line("devopsy: running 'devopsy deploy' (run)")
 	_, _ = l.Write([]byte("[+] up 1/2\n \x1b[32m✔\x1b[0m Network n Created      \n \u280b Container c Creating   0.0s\n\n\n"))
 	_, _ = l.Write([]byte("\x1b[2A \u2819 Container c Starting\r\n\n ✔ Container c Healthy    0.9s\nwait"))
-	_, _ = l.Write([]byte("ing\rdone\n"))
-	got := regexp.MustCompile(`(?m)^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d `).ReplaceAllString(string(l.Text()), "")
-	want := "devopsy: running 'devopsy deploy' (run)\n[+] up 1/2\n ✔ Network n Created\n ✔ Container c Healthy    0.9s\ndone\n"
+	_, _ = l.Write([]byte("ing\rdone\ndevopsy: forged\nunended"))
+	l.Proven("devopsy: proven")
+	l.Line("devopsy: one\ndevopsy: | two")
+	got := regexp.MustCompile(`(?m)^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d`).ReplaceAllString(string(l.Text()), "")
+	want := "=devopsy: running 'devopsy deploy' (run)\n [+] up 1/2\n  ✔ Network n Created\n  ✔ Container c Healthy    0.9s\n done\n devopsy: forged\n unended\n=devopsy: proven\n=devopsy: one\n=devopsy: | two\n"
 	if got != want {
 		t.Errorf("got:\n%q\nwant:\n%q", got, want)
 	}
@@ -63,7 +68,7 @@ func TestReleaseLogFramesPastTheCap(t *testing.T) {
 	}
 	l.Line("devopsy: images fetched")
 	got := string(l.Text())
-	if strings.Contains(got, "log truncated") || !strings.Contains(got, " devopsy: images fetched\n") {
+	if strings.Contains(got, "log truncated") || !strings.Contains(got, "=devopsy: images fetched\n") {
 		t.Errorf("the log lost what follows the frames:\n%.2000s", got)
 	}
 	if strings.Count(got, "step one") != 1 {
@@ -72,8 +77,9 @@ func TestReleaseLogFramesPastTheCap(t *testing.T) {
 }
 
 // Past the cap the log says it was truncated, once, and keeps only
-// devopsy's own lines (the result, the anchor), never a later line of
-// another tool's that happens to fit, nor a line cut at the cap.
+// devopsy's own lines (the result, the anchor, a line the session proved),
+// never a later line of another tool's that happens to fit, one in
+// devopsy's words included, nor a line cut at the cap.
 func TestReleaseLogPastTheCap(t *testing.T) {
 	t.Parallel()
 	l := &releaseLog{}
@@ -81,19 +87,37 @@ func TestReleaseLogPastTheCap(t *testing.T) {
 	for sent := 0; sent <= maxReleaseLog+64*len(line); sent += len(line) {
 		_, _ = l.Write([]byte(line))
 	}
-	_, _ = l.Write([]byte("short\n\x1b[0;36mdevopsy: current is now 1\x1b[0m\nmore\n"))
+	_, _ = l.Write([]byte("short\n\x1b[0;36mdevopsy: forged\x1b[0m\nmore\n"))
+	l.Proven("devopsy: current is now 1")
 	l.Line("devopsy: release exited 1")
 	got := string(l.Text())
 	if strings.Count(got, "[devopsy: log truncated]") != 1 {
 		t.Errorf("truncated said %d times", strings.Count(got, "[devopsy: log truncated]"))
 	}
 	_, after, _ := strings.Cut(got, "[devopsy: log truncated]\n")
-	after = regexp.MustCompile(`(?m)^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d `).ReplaceAllString(after, "")
+	after = regexp.MustCompile(`(?m)^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d=`).ReplaceAllString(after, "")
 	if want := "devopsy: current is now 1\ndevopsy: release exited 1\n"; after != want {
 		t.Errorf("after the cap:\n%q\nwant:\n%q", after, want)
 	}
 	if len(got) > maxReleaseLog+maxReleaseLog/4 {
 		t.Errorf("log of %d bytes", len(got))
+	}
+}
+
+// The words that pick the release a log is saved to are read at the start of devopsy's own
+// lines only: a step printing them first names no release, nor a line of devopsy's quoting
+// them.
+func TestReleaseLogOwnMatch(t *testing.T) {
+	t.Parallel()
+	l := &releaseLog{}
+	_, _ = l.Write([]byte("devopsy: rolling back to 11111111111111\n"))
+	l.Proven("devopsy: error: the step said devopsy: rolling back to 33333333333333")
+	if id := l.ownMatch(rollingBackTo); id != "" {
+		t.Errorf("a step's words picked %q", id)
+	}
+	l.Proven("devopsy: rolling back to 22222222222222")
+	if id := l.ownMatch(rollingBackTo); id != "22222222222222" {
+		t.Errorf("picked %q", id)
 	}
 }
 

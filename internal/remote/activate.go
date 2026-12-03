@@ -1494,10 +1494,10 @@ trap 'on_exit $?' EXIT
 // lines.
 const LogSection = "devopsy-log-section "
 
-// SwitchMarker is the line followOutput prints on the session before its
-// output goes to ServerLogFile: the operator's devopsy takes it out
-// (LineMarker) and records nothing of the session after it, which the
-// server's log has.
+// SwitchMarker is the line followOutput prints on the session, proven,
+// before its output goes to ServerLogFile: the operator's devopsy takes it
+// out (Call.Run's marks) and records nothing of the session after it,
+// which the server's log has.
 const SwitchMarker = "devopsy-internal-switch"
 
 // LogAnchor is the session's log's line where it stops at SwitchMarker,

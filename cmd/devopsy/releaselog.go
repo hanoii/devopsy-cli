@@ -17,7 +17,8 @@ import (
 
 // maxReleaseLog caps the lines a release log keeps, a progress
 // display's redrawn lines not counted: a runaway build log stays on the
-// screen, not on the server. Past it only devopsy's own lines are kept.
+// screen, not on the server. Past it only devopsy's own lines are kept
+// (logLine.own).
 const maxReleaseLog = 8 << 20
 
 // releaseLog records a release or rollback as it runs: devopsy's own
@@ -29,7 +30,7 @@ const maxReleaseLog = 8 << 20
 type releaseLog struct {
 	mu    sync.Mutex
 	lines []logLine
-	// cur is the line being written, started at start.
+	// cur is the line being written, started at start, another program's.
 	cur   bytes.Buffer
 	start time.Time
 	// size is what lines holds, in bytes; full is past maxReleaseLog.
@@ -37,9 +38,21 @@ type releaseLog struct {
 	full bool
 }
 
+// A logLine is a log's line, its time and its text, own when it is devopsy's: the operator's
+// own, or one the session proved (report.ProofReader). In the log's text an own line's time is
+// followed by '=', any other's by a space (logKind), so no server line can claim one.
 type logLine struct {
 	at   time.Time
 	text string
+	own  bool
+}
+
+// logKind is what follows a log line's time: '=' for a line of devopsy's, else a space.
+func logKind(own bool) string {
+	if own {
+		return "="
+	}
+	return " "
 }
 
 // logTime is a log line's time, in UTC (the header says so).
@@ -74,16 +87,16 @@ func (l *releaseLog) Write(p []byte) (int, error) {
 		if i < 0 {
 			break
 		}
-		l.flush(now)
+		l.flush(now, false)
 		p = p[i+1:]
 	}
 	return n, nil
 }
 
-// flush ends the current line: it drops the lines a progress display's
-// redraw supersedes, then keeps the line while the log is under the cap,
-// and past it only a line of devopsy's own.
-func (l *releaseLog) flush(now time.Time) {
+// flush ends the current line, own when it is devopsy's: it drops the lines a progress
+// display's redraw supersedes, then keeps the line while the log is under the cap, and past it
+// only a line of devopsy's own.
+func (l *releaseLog) flush(now time.Time, own bool) {
 	text := l.cur.String()
 	l.cur.Reset()
 	if !l.full {
@@ -94,21 +107,41 @@ func (l *releaseLog) flush(now time.Time) {
 		}
 		if l.size+len(text) <= maxReleaseLog {
 			l.size += len(text)
-			l.lines = append(l.lines, logLine{l.start, text})
+			l.lines = append(l.lines, logLine{l.start, text, own})
 			return
 		}
 		l.full = true
-		l.lines = append(l.lines, logLine{now, "[devopsy: log truncated]"})
+		l.lines = append(l.lines, logLine{now, "[devopsy: log truncated]", true})
 	}
-	if strings.HasPrefix(terminalCodes.ReplaceAllString(text, ""), report.Prefix) {
-		l.lines = append(l.lines, logLine{l.start, text})
+	if own {
+		l.lines = append(l.lines, logLine{l.start, text, own})
 	}
 }
 
 // Line records one line of devopsy's own.
 func (l *releaseLog) Line(s string) {
-	_, _ = l.Write([]byte(s + "\n"))
+	l.Proven(s)
 }
+
+// Proven records a line the session proved, as devopsy's own, after the line another program
+// left unended, which it ends first: a step's unended words would otherwise start it. Each line
+// of what the operator says goes as one.
+func (l *releaseLog) Proven(line string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := time.Now()
+	if l.cur.Len() > 0 {
+		l.flush(now, false)
+	}
+	for part := range strings.SplitSeq(line, "\n") {
+		l.start = now
+		l.cur.WriteString(part[:min(len(part), maxReleaseLog)])
+		l.flush(now, true)
+	}
+}
+
+// Relayed records a line a child's devopsy proved, passed on by the session's, as devopsy's.
+func (l *releaseLog) Relayed(line string) { l.Proven(line) }
 
 // save ends the log with what's exit, code, and saves it on t's server beside release id
 // (LogSaveScript), after that release's own log when after: a session that ran in a release (a
@@ -119,11 +152,9 @@ func (l *releaseLog) save(t *remote.Target, what string, code int, id string, in
 	l.Line(report.Line(report.InfoLevel, fmt.Sprintf("%s exited %d", what, code)))
 	text := l.Text()
 	if in != nil {
-		m := in.FindSubmatch(text)
-		if m == nil {
+		if id = l.ownMatch(in); id == "" {
 			return
 		}
-		id = string(m[1])
 	}
 	if after {
 		text = append([]byte("\n"), text...)
@@ -177,14 +208,28 @@ func (l *releaseLog) Text() []byte {
 	l.mu.Lock()
 	lines := l.lines
 	if l.cur.Len() > 0 {
-		lines = append(lines[:len(lines):len(lines)], logLine{l.start, l.cur.String()})
+		lines = append(lines[:len(lines):len(lines)], logLine{l.start, l.cur.String(), false})
 	}
 	l.mu.Unlock()
 	var b strings.Builder
 	for _, line := range cleanLines(lines) {
-		b.WriteString(line.at.UTC().Format(logTime) + " " + line.text + "\n")
+		b.WriteString(line.at.UTC().Format(logTime) + logKind(line.own) + line.text + "\n")
 	}
 	return []byte(b.String())
+}
+
+// ownMatch is in's first group in the first of devopsy's own lines it matches from the line's
+// start, "" for none: the words that pick the release a log is saved to are devopsy's, never a
+// step's, nor a step's quoted in a line of devopsy's.
+func (l *releaseLog) ownMatch(in *regexp.Regexp) string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, line := range l.lines {
+		if m := in.FindStringSubmatchIndex(line.text); line.own && m != nil && m[0] == 0 {
+			return line.text[m[2]:m[3]]
+		}
+	}
+	return ""
 }
 
 // cleanLines are lines as a file shows them: without terminal codes, with
@@ -201,7 +246,7 @@ func cleanLines(lines []logLine) []logLine {
 		if j := strings.LastIndex(text, "\r"); j >= 0 {
 			text = text[j+1:]
 		}
-		out = append(out, logLine{line.at, strings.TrimRight(text, " \t")})
+		out = append(out, logLine{line.at, strings.TrimRight(text, " \t"), line.own})
 	}
 	kept := out[:0]
 	for _, line := range out {
@@ -275,6 +320,10 @@ func joinLogs(out []byte) []byte {
 	for _, line := range strings.SplitAfter(session, "\n") {
 		if line == "" {
 			continue
+		}
+		// Every line shown after its time and a space, devopsy's as any other's (logKind).
+		if len(line) > len(logTime) && line[len(logTime)] == '=' {
+			line = line[:len(logTime)] + " " + line[len(logTime)+1:]
 		}
 		if len(line) > len(logTime) {
 			if tag, ok := strings.CutPrefix(strings.TrimRight(line[len(logTime)+1:], "\n"), remote.LogAnchor); ok {
