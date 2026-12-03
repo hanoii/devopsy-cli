@@ -110,9 +110,7 @@ func (m *mux) serve() error {
 	for {
 		f, err := readFrame(m.r, buf)
 		if err != nil {
-			if err == io.EOF || errors.Is(err, io.ErrUnexpectedEOF) {
-				return nil
-			}
+			// Anything but a protocol error is the session's end (EOF, a read failing).
 			if IsProtocolError(err) {
 				return err
 			}

@@ -55,23 +55,21 @@ func (r Relay) Run() []string {
 		"--name", r.Name, r.Image, RelayBinary, RelayFlag, strconv.Itoa(r.Port), strconv.Itoa(r.Beat)})
 }
 
-// RelayPort reads a port, 1 to 65535, written plainly (no sign, no leading zero).
-func RelayPort(word string) (int, bool) {
-	p, err := strconv.Atoi(word)
-	return p, err == nil && p >= 1 && p <= 65535 && strconv.Itoa(p) == word
-}
+// RelayPort reads a port, 1 to 65535, written plainly (plainInt).
+func RelayPort(word string) (int, bool) { return plainInt(word, 1, 65535) }
 
 // RelayArgs reads a relay's port and beat, each in its range: the relay refuses the same.
 func RelayArgs(port, beat string) (int, int, bool) {
-	p, ok := RelayPort(port)
-	if !ok {
-		return 0, 0, false
-	}
-	b, err := strconv.Atoi(beat)
-	if err != nil || b < 1 || b > RelayMaxBeat || strconv.Itoa(b) != beat {
-		return 0, 0, false
-	}
-	return p, b, true
+	p, okP := RelayPort(port)
+	b, okB := plainInt(beat, 1, RelayMaxBeat)
+	return p, b, okP && okB
+}
+
+// plainInt reads word as a number from lo to hi, written plainly (no sign, no leading zero),
+// as devopsy writes it: the door compares the line it rebuilds with the caller's word for word.
+func plainInt(word string, lo, hi int) (int, bool) {
+	n, err := strconv.Atoi(word)
+	return n, err == nil && n >= lo && n <= hi && strconv.Itoa(n) == word
 }
 
 // isRelay says whether a docker run asks for a relay: its command is the relay's.
