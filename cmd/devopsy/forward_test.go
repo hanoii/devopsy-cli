@@ -176,9 +176,7 @@ func TestForwardCarries(t *testing.T) {
 
 // A forward started with SIGHUP ignored (nohup devopsy @prod --forward ... &, left running
 // when its terminal closes) keeps carrying when that hangup comes: ssh keeps an inherited
-// SIG_IGN for HUP, and so must devopsy.
-// Bug: interruptibleBy calls signal.Notify for SIGHUP whatever was ignored at start, which
-// Go documents as undoing the ignore, so the HUP ends the forward with 130.
+// SIG_IGN for HUP, and so does devopsy (interruptibleBy leaves an ignored hangup alone).
 func TestForwardKeepsAnIgnoredHangup(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
@@ -222,14 +220,10 @@ func TestForwardKeepsAnIgnoredHangup(t *testing.T) {
 	}
 }
 
-// BUG (review round 4): a signal to the whole process group that is no Ctrl-C ends the
-// forward with 255 and "the connection ... was lost" some of the time, not with 130
-// (internals/sessions.md: every interrupt a devopsy exits on, Ctrl-C or a TERM, exits 130).
-// NoInterrupt keeps the session's ssh from a terminal's SIGINT alone: a SIGTERM to the group
-// (timeout(1), a CI job cancelled, a unit stopped) or a SIGHUP (the terminal closed) still
-// ends ssh beside devopsy, which then races its own signal against its session's end, as it
-// did for Ctrl-C. Many forwards at once so that the race shows in every run: 3 to 11 of 48
-// ended 255 for SIGTERM, 3 to 6 for SIGHUP, none for SIGINT.
+// A SIGTERM (timeout(1), a CI job cancelled, a unit stopped) or a SIGHUP (the terminal
+// closed) to the whole group ends the session's ssh beside devopsy: the forward ends with 130,
+// an interrupt (internals/sessions.md), never with 255 and a connection lost. Many forwards
+// at once, so that a race between the two ends would show in any run.
 func TestForwardGroupSignals(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
