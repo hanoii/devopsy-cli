@@ -234,6 +234,11 @@ what `config.yaml` sets.
   `devopsy @prod --export <service> | devopsy @staging --import <service>`
   moves one service's data; the same into a local project with
   `devopsy --import`.
+- `devopsy @<target> --forward [<local>:]<service>:<port>` puts a port of
+  the service's first container, even one bound to its own loopback, on
+  this machine's 127.0.0.1 until Ctrl-C (`devopsy @prod --forward
+  9000:traefik:8080`), restricted keys and project users included: use
+  it rather than `ssh -L`.
 - `--status`, `--shell [service] [-- cmd]`, `--vars [get|set|unset KEY]`
   (`get`: the value the environment gets and where it comes from; the
   list, `set` and `unset`: its `shared/.env`, warning of what a value

@@ -88,7 +88,8 @@ Code: `cmd/devopsy/mnt.go` (owners, the start gate), `cli.MntOwners` and `cli.Ch
   - `import`, an import's or a restore's extraction and its owners';
   - `sync-<id>` (`remote.SyncTask`), what writes sync `<id>`'s copy into the child: its rsync, clone and owners' containers on one server, the receive's across, a reset's wipe and its owners';
   - `source`, the parent's side of a push's or an export's copy (the reflink check, the clone, its removal, the rsync daemon);
-  - `snapshot`, `export` and `destroy`.
+  - `snapshot`, `export` and `destroy`;
+  - `forward` (`door.RelayTask`), a forward's relay, which nothing removes: `--rm`, it ends with its session's stdin or with its target.
 - What a killed devopsy left is found by these labels alone, never by a name, through one remover (`removeLeft(env, task)`, a `docker ps` filter on both): each guarantee is then a filter value, so a holder's can never match another sync's or the parent's clone, and an environment's never another environment's.
 - Who removes which:
   - the child's holder (`endWriters`) its own `sync-<id>`, never another sync's and never the parent's clone of that very sync (`source`, the parent's env);
