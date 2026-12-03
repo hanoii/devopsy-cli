@@ -63,7 +63,7 @@ How a release notices its operator gone, what a signal may stop, how a release g
 - A proven line shows as rows of its own (`Stream.Proven`), the row open ended first, under `devopsy@<name>: ` in place of its own `devopsy: `, painted by the operator (`report.PaintOwn`) and escaped whole, and nothing continues its last row.
 - A proven line too wide goes on under `devopsy@<name>+ `, never its first mark: the words devopsy quotes could start that row.
 - A child's line the push's devopsy passed on proven shows under both marks (`Stream.Relayed`, `devopsy@vm1: devopsy@vm2:dev: `), its frame's text the relay's mark then the line, so a pipe gets it as before.
-- A detail or a remedy's text that starts as a command does is written with `\$ ` (`report.Rows`): only a remedy's commands are offered to copy, and a detail may quote a server's words.
+- A detail or a remedy's text that starts as a command does, or behind blanks or format characters (for example a tab, U+00A0, U+200B), is written with `\$ ` (`report.Rows`, `notCmd`): only a remedy's commands are offered to copy, and a detail may quote a server's words.
 - A marker steers only as a line the session proved, wherever its frame starts (the gate's, the beat's, the switch's and a caller's own, `Call.Marks`), and `ErrorSeen` counts a proven error only (`marks`, `errorWatch`): the same words as plain output or relayed from another server pass on as they came, and nothing happens.
 
 ## The watcher

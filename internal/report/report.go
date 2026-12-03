@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"net/netip"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -219,17 +220,22 @@ func remedyLines(rs []Remedy) (out []string, hangs []int) {
 	return out, hangs
 }
 
-// notCmd is s with each of its lines that starts as a command offered does (SplitCmd) written
-// so it does not, its "$ " as "\$ ": a detail or a remedy's text holds words (a server's, a
-// tool's), and only a remedy's commands are offered to copy.
+// notCmd is s with each of its lines that starts as a command offered does (SplitCmd), or reads
+// so at a terminal behind a blank or a character that shows as nothing (a tab, a no-break space, a
+// zero-width space or another of Unicode's format characters), written so it does not, its "$ " as
+// "\$ ": a detail or a remedy's text holds words (a server's, a tool's), and only a remedy's
+// commands are offered to copy.
 func notCmd(s string) string {
 	if !strings.Contains(s, cmdMark) {
 		return s
 	}
 	lines := strings.Split(s, "\n")
 	for i, l := range lines {
-		if lead, cmd, ok := SplitCmd(l); ok {
-			lines[i] = lead + `\` + cmd
+		cmd := strings.TrimLeftFunc(l, func(r rune) bool {
+			return strings.ContainsRune(" 0123456789.", r) || unicode.IsSpace(r) || unicode.Is(unicode.Cf, r)
+		})
+		if strings.HasPrefix(cmd, cmdMark) {
+			lines[i] = l[:len(l)-len(cmd)] + `\` + cmd
 		}
 	}
 	return strings.Join(lines, "\n")
