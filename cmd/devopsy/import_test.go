@@ -430,6 +430,38 @@ func TestImportSessionLostWhileRunning(t *testing.T) {
 	}
 }
 
+// Bug (review round 3): once its caller took an interrupt, remote.Call.Run returns 130 for any
+// 255 its NoInterrupt session ends with, however long after, so a connection lost well after a
+// first Ctrl-C (devopsy told the import goes on and still shows it) ends devopsy at once,
+// saying nothing, exit 130: the operator never hears the session was lost. Only a 255 of the
+// interrupt's own signal (within InterruptGrace of it) is the interrupt's.
+func TestImportLostLongAfterAFirstCtrlCSaysLost(t *testing.T) {
+	t.Parallel()
+	s := newImportSetup(t)
+	hook := filepath.Join(s.tmp, "hook")
+	lost := filepath.Join(s.tmp, "lost")
+	cmd, log := s.startLogged([]string{"FAKE_HOOK_WAIT=" + hook, "FAKE_SSH_LOST_RUNNING=" + lost}, []byte("rows\n"), "@prod", "--import", "db", "--yes")
+	defer write(t, hook+".go", "", 0o644)
+	waitFile(t, hook, "the import's hook", startWait, func() string { return readString(log) })
+	_ = cmd.Process.Signal(syscall.SIGINT)
+	waitText(t, log, "goes on by itself", "the first Ctrl-C taken")
+	// The loss comes of nothing the operator did, well past the interrupt's own signal.
+	time.Sleep(4 * remote.InterruptGrace)
+	write(t, lost, "", 0o644)
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+		_ = cmd.Process.Kill()
+		<-done
+		t.Fatalf("the import's session never ended:\n%s", readString(log))
+	}
+	if code := cmd.ProcessState.ExitCode(); code != sshLost || !strings.Contains(readString(log), "the import was under way there") {
+		t.Errorf("a session lost long after a first Ctrl-C (%d), want 255 and the loss said:\n%s", code, readString(log))
+	}
+}
+
 // What a tar carries against the service's labels: a name in mnt, a volume,
 // or the refusal.
 func TestImportEntries(t *testing.T) {
