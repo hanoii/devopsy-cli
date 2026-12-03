@@ -32,30 +32,27 @@ func TestReview2DigitsAfterAnotherProgramsFrameByteShow(t *testing.T) {
 	for _, c := range []struct {
 		name   string
 		writes []string
+		want   string
 	}{
-		{"the next program's error after an unended start", []string{"step 1 \x1e", "error: disk full\n"}},
-		{"the next program's failure after an unended end", []string{"step 1 \x1f", "failed to solve: denied\n"}},
-		{"a line of digits after a record's separator", []string{"\x1e404\n", "\x1e20261203101500\n"}},
-		{"32 digits that are not the token", []string{"sum \x1e" + strings.Repeat("ab", 16) + " ok\n"}},
-		{"a session's last bytes", []string{"exit \x1f1"}},
+		// Digits that a byte other than a digit, a frame's start or end or a newline ends are
+		// words, and show as they came.
+		{"the next program's error after an unended start", []string{"step 1 \x1e", "error: disk full\n"}, "step 1 error: disk full\n"},
+		{"the next program's failure after an unended end", []string{"step 1 \x1f", "failed to solve: denied\n"}, "step 1 failed to solve: denied\n"},
+		// Digits a newline or the stream's end ends show masked, as a token cut in its digits.
+		{"a line of digits after a record's separator", []string{"\x1e404\n", "\x1e20261203101500\n"}, "???\n??????????????\n"},
+		{"a session's last bytes", []string{"exit \x1f1"}, "exit ?"},
+		// A token's length of digits that is not the token shows as it came.
+		{"32 digits that are not the token", []string{"sum \x1e" + strings.Repeat("ab", 16) + " ok\n"}, "sum " + strings.Repeat("ab", 16) + " ok\n"},
 	} {
 		rec := &recorder{}
 		r := NewProofReader(rec)
 		_, _ = r.Write([]byte(announce))
-		wrote := ""
 		for _, w := range c.writes {
 			_, _ = r.Write([]byte(w))
-			wrote += w
 		}
 		r.Flush()
-		want := strings.NewReplacer("\x1e", "", "\x1f", "").Replace(wrote)
-		got := rec.String()
-		same := len(got) == len(want)
-		for i := 0; same && i < len(want); i++ {
-			same = got[i] == want[i] || hexDigit(want[i]) && got[i] != '\n'
-		}
-		if !same {
-			t.Errorf("%s: wrote %q, the reader shows %q, want %q (a hex digit as it came or masked)", c.name, wrote, got, want)
+		if got := rec.String(); got != c.want {
+			t.Errorf("%s: wrote %q, the reader shows %q, want %q", c.name, strings.Join(c.writes, ""), got, c.want)
 		}
 	}
 }

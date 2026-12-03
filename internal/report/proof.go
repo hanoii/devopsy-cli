@@ -249,15 +249,17 @@ func (s sinks) Relayed(line string) {
 // first announcement gives (ProofAnnounce, a token and a newline, nothing else), wherever it starts
 // (after an ssh banner with no last newline, the row it ends), never shown, or one given (Token); a
 // later announcement is plain output. A frame may start
-// anywhere in a line; one cut short (no end before a newline or another frame's start), too long,
-// or with another token is plain output with its start, end and token taken out, so the token shows
-// nowhere and a writer killed mid-frame leaves nothing the next writer could finish. A frame's start
-// or end is read by its shape only until a whole token follows it (digitsIn): what shows of bytes
-// that hold no whole token, and how long they wait, is the same whatever the token, so a program
-// that sees what the operator's devopsy shows of its guesses learns nothing of the token's digits.
-// What could still be a frame waits for its rest however late it comes (ssh may deliver a frame in
-// two packets): a frame's start or end with fewer digits than a token shows nothing when let go,
-// so waiting hides nothing, and a pause letting it go would show the rest of a token cut in its
+// anywhere in a line; one cut short (no end before a newline or another frame's start) or too long
+// is plain output with its start, and its end and token, taken out, so the token shows nowhere and
+// a writer killed mid-frame leaves nothing the next writer could finish. A frame's start or end
+// with no whole token after it goes alone, and the hex digits after it show by their shape only
+// (stray): as they came when a byte that holds no frame ends them as words, or when they are a
+// token's length, each as "?" when a newline, a frame's start or end or the stream's end ends them,
+// a frame cut in its token by a short write. Nothing else is dropped, so a stray byte hides no word,
+// and what shows of bytes that hold no whole token, and how long they wait, is the same whatever the
+// token: a program that sees what the operator's devopsy shows of its guesses learns nothing of the
+// token's digits. What could still be a frame waits for its rest however late it comes (ssh may
+// deliver a frame in two packets): a pause letting it go would show the rest of a token cut in its
 // digits as plain output; a start with the whole token is devopsy's alone, and waits for its end,
 // a newline, maxFrame bytes or the stream's end. What could still be the first announcement waits
 // for its rest too: what comes before it is the server's or ssh's, and its rest is the head's next
@@ -358,7 +360,7 @@ func (r *ProofReader) read(data []byte, final bool) {
 			if c == frameStart {
 				n, f = r.frame(data[i:], final)
 			} else {
-				n = end(data[i:], final)
+				n, f = r.end(data[i:], final)
 			}
 			switch {
 			case n < 0:
@@ -422,7 +424,7 @@ type frame struct {
 }
 
 // digitsIn is how many of b's first bytes, up to a token's length, are hex digits: what follows a
-// frame's start or end goes, or waits, by its shape alone, whatever the token.
+// frame's start or end shows, or waits, by its shape alone, whatever the token.
 func digitsIn(b []byte) int {
 	k := 0
 	for k < len(b) && k < tokenLen && hexDigit(b[k]) {
@@ -439,18 +441,37 @@ func (r *ProofReader) isToken(b []byte) bool {
 	return subtle.ConstantTimeCompare(b, []byte(r.token)) == 1
 }
 
+// stray reads a frame's start or end that no whole token follows (b[0] is RS or US): how many
+// bytes it took, -1 to wait for more (unless final), and what shows of it, by shape alone. The
+// byte itself goes. Fewer digits than a token's, then a byte that is none of a digit, a frame's
+// start or end and a newline, show as they came: they are words ("\x1eerror" shows its "e"). Fewer
+// ended by a frame's start or end, a newline or the stream's end show each as "?": a frame cut
+// in its token by a short write, which shows none of the token's first digits that way. A
+// token's length of digits shows as it came. ok is false when the token follows b[0]: a frame's
+// start or end, for the caller.
+func (r *ProofReader) stray(b []byte, final bool) (n int, f frame, ok bool) {
+	k := digitsIn(b[1:])
+	switch {
+	case k == tokenLen && r.isToken(b[1:1+tokenLen]):
+		return 0, frame{}, false
+	case k == tokenLen:
+		return 1, frame{}, true
+	case 1+k == len(b) && !final:
+		return -1, frame{}, true
+	case 1+k < len(b) && b[1+k] != frameStart && b[1+k] != frameEnd && b[1+k] != '\n':
+		return 1, frame{}, true
+	}
+	return 1 + k, frame{text: bytes.Repeat([]byte{'?'}, k)}, true
+}
+
 // frame reads the frame starting at b[0] (frameStart): how many bytes it took, -1 to wait for
 // more (unless final). One cut short leaves its text as plain output and takes no further than
-// what broke it (a newline, another frame's start, a byte no token holds), which is read again;
-// one that ends with the token but no newline after it, its end and token taken out too.
+// what broke it (a newline, another frame's start, an end with no token), which is read again;
+// one that ends with the token but no newline after it, its end and token taken out too. With no
+// token after it, it is a stray start (stray).
 func (r *ProofReader) frame(b []byte, final bool) (int, frame) {
-	k := digitsIn(b[1:])
-	if k < tokenLen && 1+k == len(b) && !final {
-		return -1, frame{}
-	}
-	if k < tokenLen || !r.isToken(b[1:1+tokenLen]) {
-		// Another token, or none: its start and the digits after it go, whatever they are.
-		return 1 + k, frame{}
+	if n, f, ok := r.stray(b, final); ok {
+		return n, f
 	}
 	head := 1 + tokenLen
 	if head == len(b) {
@@ -484,7 +505,9 @@ func (r *ProofReader) frame(b []byte, final bool) (int, frame) {
 			case after == len(b) && !final && (k < tokenLen || r.isToken(b[e+1:after])):
 				return -1, frame{}
 			case k < tokenLen || !r.isToken(b[e+1:after]):
-				return after, frame{text: b[start:e]}
+				// An end with no token: the text so far is plain output, and the end is read
+				// again, a stray one.
+				return e, frame{text: b[start:e]}
 			case after < len(b) && b[after] == '\n' && after < maxFrame:
 				return after + 1, frame{whole: true, kind: kind, text: b[start:e]}
 			}
@@ -493,14 +516,13 @@ func (r *ProofReader) frame(b []byte, final bool) (int, frame) {
 	}
 }
 
-// end reads a frame's end with no start (b[0] is frameEnd): it and the digits that follow go,
-// whatever they are, -1 to wait for more (unless final).
-func end(b []byte, final bool) int {
-	k := digitsIn(b[1:])
-	if k < tokenLen && 1+k == len(b) && !final {
-		return -1
+// end reads a frame's end with no start (b[0] is frameEnd): it and the token after it go, the
+// token shown nowhere, or it is a stray end (stray). -1 waits for more (unless final).
+func (r *ProofReader) end(b []byte, final bool) (int, frame) {
+	if n, f, ok := r.stray(b, final); ok {
+		return n, f
 	}
-	return 1 + k
+	return 1 + tokenLen, frame{}
 }
 
 // proven takes a whole frame: a whole line, given to the sink, or a part of one, kept until its
