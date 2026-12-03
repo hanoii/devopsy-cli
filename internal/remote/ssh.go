@@ -76,26 +76,28 @@ type Call struct {
 	// ssh ignores them, which a terminal (Ctrl-C, a closed one), timeout(1) or a job's cancel
 	// send to the whole group, so the session never ends first and reads as a connection
 	// lost; its context's cancel is SIGKILL, which no state of ssh outlives or dumps a core
-	// on. Its caller takes InterruptSignals. Not a release's: Ctrl-C there ends the session, which cancels
-	// the release before its switch. Never a new process group instead: ssh asking at the
-	// terminal (a host key, a passphrase) would stop on SIGTTIN.
+	// on, the terminal's mode put back after it (ssh killed at a passphrase prompt leaves its
+	// echo off), and its output waited for OutputWait at most past ssh's end. Its caller takes
+	// InterruptSignals. Never a new process group instead: ssh asking at the terminal (a host
+	// key, a passphrase) would stop on SIGTTIN.
 	//
 	// Its ssh shares a connection already up but never starts one (ControlMaster=no): a master
 	// born of it would ignore the signals for its whole life. An ssh that does not keep the
 	// ignores (a ControlMaster's mux client, which takes them whatever it inherited; a Go
 	// program as DEVOPSY_SSH_COMMAND, for SIGTERM) ends of the caller's own signal, its 255
-	// seen first, so a session that ends 255 waits up to InterruptGrace for Interrupted, and
-	// returns 130, an interrupt's exit, once its caller took one: the session ended of it.
+	// seen first, so a session that ends 255 waits up to InterruptGrace for Interrupted. A 255
+	// within InterruptGrace of an interrupt its caller took is that interrupt's end, returned
+	// as InterruptedExit.
 	NoInterrupt bool
-	// Steered is for a NoInterrupt session that goes on past an interrupt, devopsy still
-	// steering it (a sync's holder and push, a watched activation, an import): it gets a
+	// Steered is for a session that goes on past an interrupt, devopsy still steering it, and
+	// makes it a NoInterrupt one (a sync's holder and push, a watched activation, an import): it gets a
 	// connection of its own (ControlPath=none), never a mux client's, so a signal to the
 	// group never ends it before devopsy does. A ProxyJump through a hop that shares
 	// connections still does: the hop's ssh -W is a mux client no option of devopsy's reaches.
 	Steered bool
-	// Interrupted is the caller's interrupt, closed once it took one: ctx's Done when nil (a
-	// caller whose context its signals cancel).
-	Interrupted <-chan struct{}
+	// Interrupted is the interrupts the caller took: ctx's Done when nil (a caller whose
+	// context its signals cancel, which kills the session).
+	Interrupted *Interrupts
 	// Silence is the runner's clock (a release's, a sync's, for every session it opens): the
 	// session is open on it, under its address as typed, while ssh runs, and every byte ssh
 	// hands devopsy on either stream is heard, a marker's included.
@@ -148,6 +150,7 @@ func connectOptions() []string {
 // SIGKILL after SSHKillDelay (a NoInterrupt session's SIGKILL at once); its output is cut then
 // too, should something it started still hold it.
 func (c Call) Run(ctx context.Context) (int, error) {
+	c.NoInterrupt = c.NoInterrupt || c.Steered
 	t, script, stdin, stdout, stderr, tty, log, extra := c.Target, c.Script, c.Stdin, c.Stdout, c.Stderr, c.TTY, c.Log, c.Options
 	ttyFlag := "-T"
 	if tty {
@@ -191,8 +194,25 @@ func (c Call) Run(ctx context.Context) (int, error) {
 			cmd.Args = append([]string{"sh", "-c", ignoreInterrupts + `exec "$@"`, "sh"}, cmd.Args...)
 			cmd.Path = sh
 		}
+		// What holds its output past ssh's end is another process's (a ControlMaster's, a
+		// proxy's), whose output devopsy no longer waits for.
+		cmd.WaitDelay = OutputWait
 		if ctx.Done() != nil {
-			cmd.Cancel = func() error { return cmd.Process.Kill() }
+			var killed atomic.Bool
+			cmd.Cancel = func() error {
+				killed.Store(true)
+				return cmd.Process.Kill()
+			}
+			if tty, err := os.Open("/dev/tty"); err == nil {
+				defer tty.Close()
+				if mode, err := report.SaveTerminalMode(int(tty.Fd())); err == nil {
+					defer func() {
+						if killed.Load() {
+							mode.Restore()
+						}
+					}()
+				}
+			}
 		}
 	}
 	cmd.Stdin = stdin
@@ -295,18 +315,58 @@ func (c Call) Run(ctx context.Context) (int, error) {
 		shown.Flush()
 	}
 	code, err := exitOf(ctx, cmd, err)
-	if c.NoInterrupt && code == 255 && err == nil {
-		interrupted := c.Interrupted
-		if interrupted == nil {
-			interrupted = ctx.Done()
-		}
-		select {
-		case <-interrupted:
-			code = InterruptedExit
-		case <-time.After(InterruptGrace):
-		}
+	if c.NoInterrupt && code == 255 && err == nil && c.Interrupted.near(ctx) {
+		code = InterruptedExit
 	}
 	return code, err
+}
+
+// Interrupts are the interrupts a caller took, for its sessions (Call's Interrupted).
+type Interrupts struct {
+	mu   sync.Mutex
+	last time.Time
+	next chan struct{}
+}
+
+// NewInterrupts is a caller's interrupts, none taken yet.
+func NewInterrupts() *Interrupts { return &Interrupts{next: make(chan struct{})} }
+
+// Took says the caller took an interrupt now.
+func (i *Interrupts) Took() {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.last = time.Now()
+	close(i.next)
+	i.next = make(chan struct{})
+}
+
+// Taken says whether the caller took one.
+func (i *Interrupts) Taken() bool {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return !i.last.IsZero()
+}
+
+// near says whether the caller takes an interrupt within InterruptGrace of now, either side:
+// a session's 255 of the caller's own signal comes milliseconds before or after it. nil is
+// ctx's Done.
+func (i *Interrupts) near(ctx context.Context) bool {
+	next := ctx.Done()
+	if i != nil {
+		i.mu.Lock()
+		last := i.last
+		next = i.next
+		i.mu.Unlock()
+		if !last.IsZero() && time.Since(last) <= InterruptGrace {
+			return true
+		}
+	}
+	select {
+	case <-next:
+		return true
+	case <-time.After(InterruptGrace):
+		return false
+	}
 }
 
 // InterruptedExit is the exit of a session its caller's interrupt ended (NoInterrupt), as
@@ -344,6 +404,9 @@ func (c Call) connection() []string {
 	}
 	return nil
 }
+
+// OutputWait is how long a NoInterrupt session's output may stay open past its ssh's end.
+var OutputWait = 250 * time.Millisecond
 
 // InterruptGrace is how long a NoInterrupt session that ends 255 waits for its caller's
 // interrupt: under load, a caller's own signal comes milliseconds after the 255 of an ssh that

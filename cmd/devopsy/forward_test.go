@@ -159,7 +159,7 @@ func TestForwardCarries(t *testing.T) {
 
 // A forward started with SIGHUP ignored (nohup devopsy @prod --forward ... &, left running
 // when its terminal closes) keeps carrying when that hangup comes: ssh keeps an inherited
-// SIG_IGN for HUP, and so does devopsy (interruptibleBy leaves an ignored hangup alone).
+// SIG_IGN for HUP, and so does devopsy (interruptibleSession leaves an ignored hangup alone).
 func TestForwardKeepsAnIgnoredHangup(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)

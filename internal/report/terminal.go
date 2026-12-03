@@ -745,3 +745,29 @@ func (o relayOwn) Write(p []byte) (int, error) {
 	}
 	return len(p), nil
 }
+
+// TerminalMode is a terminal's mode (its echo, its line editing) as it was when saved, for
+// whoever kills a process that changed it (a prompt with its echo off) to put it back: a
+// process killed outright puts back nothing.
+type TerminalMode struct {
+	fd    int
+	state *term.State
+}
+
+// SaveTerminalMode is fd's terminal's mode now, an error when fd is no terminal.
+func SaveTerminalMode(fd int) (*TerminalMode, error) {
+	state, err := term.GetState(fd)
+	if err != nil {
+		return nil, err
+	}
+	return &TerminalMode{fd, state}, nil
+}
+
+// Restore puts the saved mode back when it changed since: a terminal as it was is left alone,
+// which a background job would stop on (SIGTTOU).
+func (m *TerminalMode) Restore() {
+	if now, err := term.GetState(m.fd); err == nil && *now == *m.state {
+		return
+	}
+	_ = term.Restore(m.fd, m.state)
+}

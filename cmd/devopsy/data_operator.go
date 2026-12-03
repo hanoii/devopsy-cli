@@ -167,7 +167,7 @@ func runRemoteImport(t *remote.Target, projectName string, args []string) int {
 		// so a session cut while it waits leaves an empty stdin there,
 		// and nothing stops.
 		code, err := remote.Call{Target: t, Script: remote.ImportScript(t, projectName, name, end, strings.Join(accept, " ")), Stdin: r, Stderr: mw, Gate: true,
-			NoInterrupt: true, Steered: true, Interrupted: taken}.Run(ctx)
+			Steered: true, Interrupted: taken}.Run(ctx)
 		done <- result{code, err}
 	}()
 	var res result

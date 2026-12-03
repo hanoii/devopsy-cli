@@ -3662,6 +3662,56 @@ func TestSyncSecondInterruptEndsItsSession(t *testing.T) {
 			t.Fatalf("the session's ssh outlives devopsy after a second Ctrl-C (%v, the step still held: %v):\n%s", sessions, !fileExists(hold+".go"), said())
 		}
 	}
+	// During the copy, the second one ends the push's session at once, never after the
+	// remote.SSHKillDelay its first one gave the push to end in order: here the push outlives
+	// its grace, its export ignoring the end it is sent.
+	t.Run("copy", func(t *testing.T) {
+		s := newSyncSetup(t)
+		started := filepath.Join(t.TempDir(), "started")
+		write(t, filepath.Join(s.dot, "capabilities", "data", "export"), "#!/bin/sh\ntrap '' TERM\necho partial\ntouch \"$FAKE_STARTED\"\nexec sleep 20\n", 0o755)
+		write(t, filepath.Join(s.dot, "capabilities", "data", "import"), "#!/bin/sh\ncat >/dev/null\n", 0o755)
+		s.releaseProd(nil)
+		if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+			t.Fatalf("release (%d):\n%s", code, out)
+		}
+		s.labels("FAKE_DB=stream+own")
+		outFile, err := os.CreateTemp(t.TempDir(), "out")
+		if err != nil {
+			t.Fatal(err)
+		}
+		said := func() string { return readString(outFile.Name()) }
+		cmd := exec.Command(binary, "@dev", "--sync", "--yes")
+		cmd.Dir = s.project
+		cmd.Env = append(append([]string{}, s.env...), "FAKE_STARTED="+started)
+		cmd.Stdin = strings.NewReader("")
+		cmd.Stdout, cmd.Stderr = outFile, outFile
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if cmd.ProcessState == nil {
+				_ = cmd.Process.Kill()
+				_ = cmd.Wait()
+			}
+		}()
+		for start := time.Now(); !fileExists(started); time.Sleep(50 * time.Millisecond) {
+			if time.Since(start) > startWait {
+				t.Fatalf("the export never started:\n%s", said())
+			}
+		}
+		_ = cmd.Process.Signal(syscall.SIGINT)
+		for start := time.Now(); !strings.Contains(said(), "stopping the copy from"); time.Sleep(10 * time.Millisecond) {
+			if time.Since(start) > startWait {
+				t.Fatalf("the first Ctrl-C never stopped the copy:\n%s", said())
+			}
+		}
+		start := time.Now()
+		_ = cmd.Process.Signal(syscall.SIGINT)
+		_ = cmd.Wait()
+		if took := time.Since(start); cmd.ProcessState.ExitCode() != 130 || took >= remote.SSHKillDelay*3/4 {
+			t.Errorf("a second Ctrl-C during the copy: %d after %s\n%s", cmd.ProcessState.ExitCode(), took, said())
+		}
+	})
 }
 
 // A sync whose holder never decided (killed) leaves its files: whatever

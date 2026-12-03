@@ -7,8 +7,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -177,8 +179,9 @@ func TestSSHKilled(t *testing.T) {
 // which a signal to the whole group sends it beside devopsy, through DEVOPSY_SSH_COMMAND too;
 // any other session's ssh ends on SIGTERM. It shares a connection a ControlMaster has up but
 // never starts one, a Steered one never shares. One that ends 255 waits for its caller's
-// interrupt, up to InterruptGrace, and returns 130 once its caller took one. Its cancel ends
-// it at once by a signal no ssh catches (SIGQUIT, which OpenSSH's client loop handles, kills a
+// interrupt, up to InterruptGrace, and returns 130 when its caller took one within
+// InterruptGrace of the 255, never for one long before. Its cancel ends it at once, whatever
+// still holds its output, by a signal no ssh catches (SIGQUIT, which OpenSSH's client loop handles, kills a
 // connecting ssh or a mux client with a core dump), never after SSHKillDelay; a session that
 // exits 0 as its cancel lands returns its own 0, no error.
 //
@@ -222,11 +225,26 @@ func TestSSHNoInterrupt(t *testing.T) {
 	oldGrace := InterruptGrace
 	InterruptGrace = time.Hour
 	t.Cleanup(func() { InterruptGrace = oldGrace })
-	interrupted := make(chan struct{})
+	lost := func(i *Interrupts) (int, error) {
+		return Call{Target: tg, Script: "exit 255", Stdin: strings.NewReader(""), Stdout: io.Discard, Stderr: io.Discard, NoInterrupt: true, Interrupted: i}.Run(context.Background())
+	}
+	// The caller's interrupt after the 255, then before it.
+	interrupts := NewInterrupts()
 	var took atomic.Bool
-	time.AfterFunc(100*time.Millisecond, func() { took.Store(true); close(interrupted) })
-	if code, err := (Call{Target: tg, Script: "exit 255", Stdin: strings.NewReader(""), Stdout: io.Discard, Stderr: io.Discard, NoInterrupt: true, Interrupted: interrupted}).Run(context.Background()); code != InterruptedExit || err != nil || !took.Load() {
+	time.AfterFunc(100*time.Millisecond, func() { took.Store(true); interrupts.Took() })
+	if code, err := lost(interrupts); code != InterruptedExit || err != nil || !took.Load() {
 		t.Errorf("a session its caller's interrupt ended: %d %v, returned before that interrupt: %v", code, err, !took.Load())
+	}
+	if code, err := lost(interrupts); code != InterruptedExit || err != nil {
+		t.Errorf("a session ended right after its caller's interrupt: %d %v", code, err)
+	}
+	// One taken long before the 255 is not its end.
+	interrupts.mu.Lock()
+	interrupts.last = time.Now().Add(-2 * time.Hour)
+	interrupts.mu.Unlock()
+	InterruptGrace = 10 * time.Millisecond
+	if code, err := lost(interrupts); code != 255 || err != nil {
+		t.Errorf("a session lost long after its caller's interrupt: %d %v", code, err)
 	}
 	InterruptGrace = 10 * time.Millisecond
 	if code, err := (Call{Target: tg, Script: "exit 255", Stdin: strings.NewReader(""), Stdout: io.Discard, Stderr: io.Discard, NoInterrupt: true}).Run(context.Background()); code != 255 || err != nil {
@@ -235,9 +253,17 @@ func TestSSHNoInterrupt(t *testing.T) {
 	old := SSHKillDelay
 	SSHKillDelay = time.Hour
 	t.Cleanup(func() { SSHKillDelay = old })
-	caught := filepath.Join(bin, "caught")
+	caught, holder := filepath.Join(bin, "caught"), filepath.Join(bin, "holder")
+	defer func() {
+		if pid, err := strconv.Atoi(strings.TrimSpace(readFile(holder))); err == nil {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
+	}()
 	for _, script := range []string{
 		"echo running; exec sleep 3600",
+		// Its output held by another process past ssh's end, as a ControlMaster holds a mux
+		// client's until the session's command ends.
+		"sleep 3600 & echo $! >" + Quote(holder) + "; echo running; exec sleep 3600",
 		// An ssh that takes every signal it can, none of which may be the cancel.
 		"for s in INT TERM HUP QUIT USR1 USR2 ALRM; do trap \"echo $s >>" + Quote(caught) + "\" $s; done; echo running; while :; do sleep 0.1; done",
 	} {

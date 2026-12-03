@@ -91,7 +91,7 @@ func typeToGoOn(what string, details []string, word typed, nothing string, tty b
 // the terminal back as it was before it ends devopsy, which a dead process would leave silent.
 func readSecret(question string) (string, error) {
 	fd := int(os.Stdin.Fd())
-	state, err := term.GetState(fd)
+	mode, err := report.SaveTerminalMode(fd)
 	if err != nil {
 		return "", err
 	}
@@ -103,7 +103,7 @@ func readSecret(question string) (string, error) {
 	go func() {
 		select {
 		case <-sigs:
-			_ = term.Restore(fd, state)
+			mode.Restore()
 			report.Default().EndPrompt()
 			os.Exit(130)
 		case <-done:

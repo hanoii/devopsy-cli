@@ -42,14 +42,16 @@
 - From prepare until the services are restored the holder ignores SIGPIPE, and it restores before it reports.
 - An interrupt stops the push first, then lets the holder decide (`interruptSignals` in `runSyncSession`).
 - Before the marker devopsy writes `abort`, closes the holder's stdin and waits, saying so after 5 seconds, a second interrupt ending the session (`endHolder`): the watcher, armed during the lock wait or before a release's switch, ends the holder; past that the holder reads the abort after its prepare and restores in the session, so the operator sees how it ends.
-- After the marker the push's stdin closes, and its ssh is cancelled only if the push has not ended within `SSHKillDelay` (`runPush`), or at once on a second interrupt, so the push's words of the interrupt come back. devopsy waits for the push to end, then the holder gets `abort` and finishes as the files say, exit 130, or 0 when the copy had completed.
+- After the marker an interrupt closes the push's stdin and cancels its ssh only if the push has not ended within `SSHKillDelay` (`runPush`): the push's words of the interrupt come back through it.
+- Once the push ended, the holder gets `abort` and finishes as the files say, exit 130, or 0 when the copy had completed.
+- A second interrupt during the push's grace ends the push's session and the holder's at once (`endPush`, `endHolder`), exit 130.
 - After `go`, during the run step, the first Ctrl-C only says the step goes on and a second cuts the session.
 - A holder ending first (its connection dropped) has restored the child on its way out, so the push is cancelled the same way and the sync fails.
 - The push watches its session: its stdin is a pipe devopsy keeps open (`SyncWatchEnv`, `watchSession`), so `--sync-push` sees the session's end (EOF, or the heartbeat's silence) at once, not at its next write, which a silent copy may not make for minutes.
 - A session gone, SIGINT, SIGTERM, SIGHUP or SIGPIPE cancels the push: the same-server rsync container is removed (`dockerRun`; killing the docker client leaves the container copying), the `-R` session ends, a running export (its own process group, `runDataHook`) and import get SIGTERM, spools go, no export starts, and the parent's services are restored; from then on `errOut` also appends to the parent's `$base/.devopsy-sync.log` (`quietWriter.keep`).
 - What runs inside a container on its own (an import in `docker exec`) runs to its end.
 - A server's command writes to `errOut`, never an `*os.File`: a gone session cannot kill it with a broken pipe.
-- In the tests the fake ssh runs through dash on Linux, which never execs the last command of `sh -c`, so cancelling closes the pipe as sshd would, rather than signalling ssh.
+- In the tests the fake ssh runs the server's command in a session of its own (`sshdHelper`), as sshd does, so a kill of the fake's ssh leaves that command to the server's watcher.
 
 ## The child guard
 

@@ -351,7 +351,7 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog)
 	defer stopSigs()
 	go func() {
 		code, err := remote.Call{Target: job.child, Script: script, Heartbeat: true, Stdin: r, Stdout: out, Stderr: mwErr, Log: rlog, Beat: w,
-			NoInterrupt: true, Steered: true, Interrupted: taken, Silence: silence}.Run(holderCtx)
+			Steered: true, Interrupted: taken, Silence: silence}.Run(holderCtx)
 		done <- result{code, err}
 	}()
 	// Interrupted before the marker, devopsy answers abort at once and
@@ -426,7 +426,7 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog)
 		now, endPush := context.WithCancel(context.Background())
 		defer endPush()
 		pushed := make(chan int, 1)
-		go func() { pushed <- runPush(ctx, now, job, base, hostKeys, rlog, silence) }()
+		go func() { pushed <- runPush(ctx, now, taken, job, base, hostKeys, rlog, silence) }()
 		var code int
 		interrupted := false
 		select {
@@ -585,8 +585,8 @@ const staysDown = "what it stopped may stay down until the next release, sync, i
 // child's host keys as the holder sent them (hostKeys): the parent's
 // server reaches the child's with that key alone, never the operator's
 // agent. Its session is open on the sync's clock (silence) while it runs. ctx cancelled, it
-// ends in order; now cancelled, at once.
-func runPush(ctx, now context.Context, job *syncJob, base, hostKeys string, rlog *releaseLog, silence *report.Silence) int {
+// ends in order; now cancelled, at once; taken is the interrupts the sync took.
+func runPush(ctx, now context.Context, taken *remote.Interrupts, job *syncJob, base, hostKeys string, rlog *releaseLog, silence *report.Silence) int {
 	p := job.parent
 	env := map[string]string{
 		remote.SyncToEnv:         job.to,
@@ -651,7 +651,7 @@ func runPush(ctx, now context.Context, job *syncJob, base, hostKeys string, rlog
 	defer grace()
 	// The push relays the child's rows (childErr): its stream keeps their marks.
 	code, err := remote.Call{Target: p, Script: remote.PushScript(p, job.parentName, env), Heartbeat: true, Stdin: r, Log: rlog,
-		Relay: remote.RelayName(job.child.Address), NoInterrupt: true, Steered: true, Interrupted: ctx.Done(), Silence: silence}.Run(session)
+		Relay: remote.RelayName(job.child.Address), Steered: true, Interrupted: taken, Silence: silence}.Run(session)
 	if err != nil {
 		log.Fail(err)
 		return 1

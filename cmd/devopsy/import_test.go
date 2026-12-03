@@ -430,11 +430,9 @@ func TestImportSessionLostWhileRunning(t *testing.T) {
 	}
 }
 
-// Bug (review round 3): once its caller took an interrupt, remote.Call.Run returns 130 for any
-// 255 its NoInterrupt session ends with, however long after, so a connection lost well after a
-// first Ctrl-C (devopsy told the import goes on and still shows it) ends devopsy at once,
-// saying nothing, exit 130: the operator never hears the session was lost. Only a 255 of the
-// interrupt's own signal (within InterruptGrace of it) is the interrupt's.
+// An import's session lost well after a first Ctrl-C (devopsy told the import goes on and
+// still shows it) says the loss, exit 255: only a 255 within remote.InterruptGrace of an
+// interrupt is that interrupt's end.
 func TestImportLostLongAfterAFirstCtrlCSaysLost(t *testing.T) {
 	t.Parallel()
 	s := newImportSetup(t)

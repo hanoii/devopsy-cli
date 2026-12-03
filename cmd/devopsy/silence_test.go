@@ -96,13 +96,18 @@ func TestInterruptsStopTheClockFirst(t *testing.T) {
 	select {
 	case <-out:
 		t.Fatal("the interrupt was passed on before the clock stopped")
-	case <-taken:
-		t.Fatal("the interrupt read as taken before the clock stopped")
 	default:
+	}
+	if taken.Taken() {
+		t.Fatal("the interrupt read as taken before the clock stopped")
 	}
 	close(release)
 	if sig := <-out; sig != os.Interrupt {
 		t.Errorf("the interrupt passed on as %v", sig)
 	}
-	<-taken
+	for start := time.Now(); !taken.Taken(); time.Sleep(time.Millisecond) {
+		if time.Since(start) > time.Minute {
+			t.Fatal("the interrupt passed on never read as taken")
+		}
+	}
 }

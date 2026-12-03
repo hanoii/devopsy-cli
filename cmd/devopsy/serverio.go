@@ -170,9 +170,14 @@ func interruptible() (context.Context, func()) {
 	return interruptibleBy(append(interruptSignals(), syscall.SIGPIPE)...)
 }
 
-// interruptibleBy is interruptible on the signals given: a command that writes into a pipe to
-// a child of its own (--forward's session) leaves SIGPIPE out, since a write there failing is
-// that child's end, which the command tells by its exit.
+// interruptibleSession is interruptible without SIGPIPE, for a command whose session devopsy
+// ends itself (NoInterrupt: a gated session, the upload, --forward's): a write failing into
+// a pipe to its ssh is that ssh's end, which the command tells by its exit.
+func interruptibleSession() (context.Context, func()) {
+	return interruptibleBy(interruptSignals()...)
+}
+
+// interruptibleBy cancels its context on the signals given.
 func interruptibleBy(signals ...os.Signal) (context.Context, func()) {
 	ctx, cancel := context.WithCancel(context.Background())
 	sigs := make(chan os.Signal, 1)
@@ -225,7 +230,7 @@ type cutWords struct {
 //   - a script that failed, its code kept: cut.failed, said above when the server's error
 //     reached the operator (sessionFailed).
 func gatedSession(t *remote.Target, script string, stdin io.Reader, stdout io.Writer, cut cutWords) (int, error) {
-	ctx, stop := interruptibleBy(interruptSignals()...)
+	ctx, stop := interruptibleSession()
 	defer stop()
 	var opened, seen atomic.Bool
 	code, err := remote.Call{Target: t, Script: script, Stdin: stdin, Stdout: stdout, Gate: true, GateOpened: &opened, ErrorSeen: &seen, NoInterrupt: true}.Run(ctx)

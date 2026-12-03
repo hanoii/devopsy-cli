@@ -102,7 +102,7 @@ func forwardOver(t *remote.Target, ln net.Listener, word, service string, port i
 	defer fromR.Close()
 	// The session's own signals (interruptSignals), never SIGPIPE: a write into the session's
 	// stdin failing is the session's end, which its exit says.
-	interrupt, stop := interruptibleBy(interruptSignals()...)
+	interrupt, stop := interruptibleSession()
 	defer stop()
 	// The session ends at a Ctrl-C (interrupt) and at a frame that breaks the protocol (cut).
 	ctx, cut := context.WithCancel(interrupt)
