@@ -65,3 +65,42 @@ func TestReview2RefusalsSetTheirResultBeforeTheySay(t *testing.T) {
 		})
 	}
 }
+
+// Review round 2, bug: an operation's record is made with the session's umask (act_start's
+// `: >>`), 0644 under sshd's usual 022, while it holds what the log keeps to the deploy user
+// and adm (the log 0640, a project user's --activity refused): the session's claims (by, from,
+// run), its op and login, readable by any user who can reach the environment's directory. The
+// server's log of a release is made 077 for the same reason.
+func TestReview2RecordKeptFromOthers(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("flock"); err != nil {
+		t.Skip("no flock: the record's lock")
+	}
+	dir := t.TempDir()
+	base := filepath.Join(dir, "base")
+	if err := os.MkdirAll(filepath.Join(dir, "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(base, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// The writer's start as the real one ends it: the new name renamed to the record's.
+	fake := "#!/bin/sh\n[ \"$1 $2\" != \"" + ActivityWriteFlag + " start\" ] || mv \"$5" + activity.NewSuffix + "\" \"$5\"\nexit 0\n"
+	if err := testfile.Write(filepath.Join(dir, "bin", "devopsy"), []byte(fake), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	script := "umask 022\nset -eu\nbase=" + Quote(base) + "\n" + activityHelpers(activity.KindRelease, "shop/prod") + "act_start --release 1\n[ -n \"$act_started\" ] && echo \"$act_rec\"\n"
+	cmd := exec.Command("sh", "-c", script)
+	cmd.Env = append(os.Environ(), "PATH="+filepath.Join(dir, "bin")+":/usr/bin:/bin")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v:\n%s", err, out)
+	}
+	fi, err := os.Stat(strings.TrimSpace(string(out)))
+	if err != nil {
+		t.Fatalf("no record: %v\n%s", err, out)
+	}
+	if fi.Mode().Perm()&0o077 != 0 {
+		t.Errorf("the record is %v: others read the session's claims", fi.Mode().Perm())
+	}
+}
