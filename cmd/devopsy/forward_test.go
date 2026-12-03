@@ -150,13 +150,9 @@ func TestForwardCarries(t *testing.T) {
 		!strings.Contains(docker, "/devopsy --forward-relay "+strconv.Itoa(port)+" ") {
 		t.Errorf("the relay's run:\n%s", docker)
 	}
-	// BUG (review round 3): a terminal's Ctrl-C goes to the whole foreground group, the
-	// session's ssh included, which dies of it since the forward's session leaves ssh its
-	// SIGINT (no remote.Call NoInterrupt, sessions.md's "devopsy takes Ctrl-C itself; ssh
-	// ignores it"). devopsy then races its own signal against its session's end, and when
-	// the end wins it exits 255 saying the connection was lost (seen 4 times in 24 with the
-	// group signalled). Checked without the race: the session's ssh, signalled alone, goes
-	// on carrying, and the Ctrl-C devopsy takes ends the forward with 130.
+	// A terminal's Ctrl-C reaches the session's ssh too: ssh ignores it (NoInterrupt), so the
+	// forward goes on carrying, and the Ctrl-C devopsy takes ends it with 130, never with the
+	// session's 255 when ssh would die first.
 	kids, _ := exec.Command("pgrep", "-P", strconv.Itoa(r.cmd.Process.Pid)).Output()
 	if len(strings.Fields(string(kids))) == 0 {
 		t.Fatalf("no session under the forward:\n%s", r.out.String())
