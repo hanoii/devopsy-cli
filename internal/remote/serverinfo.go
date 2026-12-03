@@ -15,6 +15,15 @@ const ServerFactsFlag = "--server-facts"
 // <age> after it, it prints the server's activity log since that age, its lines as they are.
 const ActivityReadFlag = "--activity-read"
 
+// ActivityWriteFlag is the hidden flag a script writes the activity log through (start, set,
+// end, note, sweep), and ActivityOffExit its start's exit where it writes nothing (a project
+// user, a server never set up): the script then removes the record it opened. Between
+// devopsy's pieces only.
+const (
+	ActivityWriteFlag = "--activity-write"
+	ActivityOffExit   = 3
+)
+
 // ServerInfo is what a server's devopsy reports about its host, for
 // --server-info: facts only, the warnings are the operator's.
 type ServerInfo struct {
