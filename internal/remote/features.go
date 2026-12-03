@@ -158,8 +158,12 @@ const ProjectUserDestroyFeature = "project-user-destroy"
 const UIDsFeature = "uids"
 
 // projectFeatures are named features a release needs for what its project
-// reads, never found in a script's text.
-var projectFeatures = []string{UIDsFeature}
+// reads, never found in a script's text; sessionFeatures what every session
+// but a -t one needs (Call.Run).
+var (
+	projectFeatures = []string{UIDsFeature}
+	sessionFeatures = []string{ProvenLinesFeature}
+)
 
 // ImagesDirFeature is --release-settings naming where the user's image lock is (images=).
 const ImagesDirFeature = "images-dir"
@@ -222,7 +226,7 @@ var flagUse = regexp.MustCompile(`devopsy[ '\\]{1,8}--([a-z][a-z-]*)`)
 // FeaturesList is the features this devopsy has, space-separated, for
 // --release-settings.
 func FeaturesList() string {
-	names := append(append([]string{}, featureFlags...), projectFeatures...)
+	names := append(append(append([]string{}, featureFlags...), projectFeatures...), sessionFeatures...)
 	for _, f := range namedFeatures {
 		if !slices.Contains(names, f.Name) {
 			names = append(names, f.Name)

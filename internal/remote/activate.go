@@ -1194,7 +1194,7 @@ var followOutput = `if tail --version >/dev/null 2>&1; then
     ( while fo_live $$; do sleep 1; done
       kill -9 $fo_sl; fo_drain ) </dev/null >/dev/null 2>&1 ` + bgClosed() + ` &
     fo_hp=$!
-    echo "` + SwitchMarker + ` $fo_tag" >&2 || true
+    ` + framedLines(SwitchMarker+` $fo_tag`) + ` || true
     # fo_end: the part's end, once the tail relayed the rest: in the server's log alone.
     fo_end() { devopsy --say info "the server's part ended at $(date -u '+%Y-%m-%d %H:%M:%S') UTC, exit $1" || true; }
     # fo_exit: on_exit's part (NoExit255), the tail's end once it relayed the rest.
@@ -1275,8 +1275,12 @@ rm -f "$ws_fifo"
 	if answer {
 		keep = append(keep, 5)
 	}
+	// Exec'd from a subshell of its own, its redirections on that subshell: the watcher is the
+	// script's child, which it checks before it signals, and the head's devopsy function called
+	// in the background with redirections of its own would keep the session's stderr open,
+	// saved for after the call, as long as the watcher runs.
 	start := `exec 7<&0 </dev/null
-devopsy ` + WatchSessionFlag + ` ` + args + ` --armed "$ws_armed" <&7 ` + bgClosed(keep...) + ` >/dev/null 2>&1 &
+( ` + proofAssign + `exec devopsy ` + WatchSessionFlag + ` ` + args + ` --armed "$ws_armed" ) <&7 ` + bgClosed(keep...) + ` >/dev/null 2>&1 &
 watch_pid=$!
 exec 7<&-
 `
@@ -1360,7 +1364,7 @@ fi
 // appended to log (a shell word): it holds none of the script's descriptors but the snapshot
 // lock's (6), so neither a session's end nor its locks wait for it.
 func releaseTarDetached(projectName, log string) string {
-	return `rs_tar="cd \"\$base/current\" && echo \"` + LogSection + `\$(date -u '+%Y-%m-%d %H:%M:%S') snapshot.\$rs_id\" && COMPOSE_PROJECT_NAME=` + Quote(projectName) + ` exec nice devopsy ` + quoteAll([]string{SnapshotStepFlag, "release-tar"}) + ` \"\$rs_id\" $$"
+	return `rs_tar="cd \"\$base/current\" && echo \"` + LogSection + `\$(date -u '+%Y-%m-%d %H:%M:%S') snapshot.\$rs_id\" && ` + ProofEnv + `= COMPOSE_PROJECT_NAME=` + Quote(projectName) + ` exec nice devopsy ` + quoteAll([]string{SnapshotStepFlag, "release-tar"}) + ` \"\$rs_id\" $$"
 if command -v setsid >/dev/null 2>&1; then
   base="$base" rs_id="$rs_id" setsid sh -c "$rs_tar" </dev/null >>` + log + ` 2>&1 ` + bgClosed(6) + ` &
 else

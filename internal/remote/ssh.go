@@ -158,7 +158,12 @@ func (c Call) Run(ctx context.Context) (int, error) {
 	}
 	// The script's needs, read from the script alone: the lines added below are values, the
 	// operator's command among them, never a script's own words.
-	needs := needsLine(script, c.AlsoNeeds...)
+	also := c.AlsoNeeds
+	if !tty {
+		// The session sends its token: a server's devopsy that would not take it out lacks this.
+		also = append(also[:len(also):len(also)], ProvenLinesFeature)
+	}
+	needs := needsLine(script, also...)
 	if c.Gate || c.Heartbeat {
 		script = HeartbeatLine() + script
 	}
@@ -170,7 +175,7 @@ func (c Call) Run(ctx context.Context) (int, error) {
 		// Exported: the server's own devopsy calls check the same way.
 		script = "export " + FeatureCheckEnv + "=warn\n" + script
 	}
-	script = needs + script
+	script = needs + proofHead(tty) + script
 	// extra first: ssh keeps the first value, so a session's own option
 	// (--shell-host --root's -l root) wins over SSHOptions.
 	args := append(append(append(append(extra[:len(extra):len(extra)], c.connection()...), SSHOptions()...), ttyFlag), SSHArgs(t.Host)...)
@@ -307,7 +312,7 @@ func (c Call) Run(ctx context.Context) (int, error) {
 	var proof *report.ProofReader
 	if !tty {
 		same := sameWriter(cmd.Stdout, cmd.Stderr)
-		proof = report.NewProofReader(report.AsSink(cmd.Stderr))
+		proof = report.NewProofReader(leakSink(report.AsSink(cmd.Stderr)))
 		cmd.Stderr = proof
 		if same {
 			cmd.Stdout = proof
@@ -465,7 +470,7 @@ const LockedMarker = "devopsy-internal-locked"
 // without it runs undo (a lock to give back) and fails. A removal takes
 // it once it holds every lock it waits for, the image lock included.
 func lockedGate(ack bool, undo string) string {
-	s := `printf '%s\n' "` + LockedMarker + `" >&2
+	s := framedLines(LockedMarker) + `
 `
 	if ack {
 		s += `lg_ack=$(devopsy ` + StdinGuardFlag + `) && [ "$lg_ack" = go ] || { ` + undo + `devopsy --say error "the session ended while this waited for the locks: nothing changed"; exit 1; }
@@ -499,8 +504,8 @@ func GatedInput(data string) string {
 // assignment, whose status set -e sees), never in a file: one beside the
 // environment's files, left by a cut session, would be linked into every
 // later release (activation.links).
-const gatedRead = `gated_read() {
-  printf '%s\n' "` + LockedMarker + `" >&2
+var gatedRead = `gated_read() {
+  ` + framedLines(LockedMarker) + `
   gr_in=$(devopsy ` + StdinGuardFlag + `) || gr_in=
   if [ "$(printf '%s\n' "$gr_in" | tail -n 1)" != ` + InputEnd + ` ]; then
     devopsy --say error "the session ended while this waited for the release lock: nothing changed"
@@ -533,7 +538,7 @@ const BeatMarker = "devopsy-internal-beat"
 func waitBeat(gone string) string {
 	return `if [ -n "${` + HeartbeatEnv + `:-}" ]; then
   if mv "$ws_armed" "$ws_armed.next" 2>/dev/null; then
-    printf '%s\n' "` + BeatMarker + `" >&2
+    ` + framedLines(BeatMarker) + `
     ws_n=$(( ${` + HeartbeatEnv + `} * ` + strconv.Itoa(HolderQuietBeats+2) + ` * 5 ))
     while [ -e "$ws_armed.next" ] && [ "$ws_n" -gt 0 ]; do sleep 0.2; ws_n=$((ws_n - 1)); done
     ! mv "$ws_armed.next" "$ws_armed.fired" 2>/dev/null || ws_own=1

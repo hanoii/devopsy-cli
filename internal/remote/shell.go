@@ -119,20 +119,22 @@ const ColorEnv = "DEVOPSY_INTERNAL_COLOR"
 var Trace *report.Logger
 
 // devopsyCall is the remote devopsy invocation, with the project name fixed
-// when compose.yaml has none (the release directory would name it). With
-// exec, the shell is replaced by devopsy.
+// when compose.yaml has none (the release directory would name it), and the
+// session's token (proofAssign), by command or exec past the head's devopsy
+// function, so no assignment is one a shell may keep. With exec, the shell
+// is replaced by devopsy.
 func devopsyCall(projectName string, args []string, exec bool) string {
-	env := ""
+	env := proofAssign
 	if Verbose {
-		env = "DEVOPSY_VERBOSE=1 "
+		env += "DEVOPSY_VERBOSE=1 "
 	}
 	if projectName != "" {
 		env += "COMPOSE_PROJECT_NAME=" + Quote(projectName) + " "
 	}
 	if exec {
-		env += "exec "
+		return env + "exec devopsy " + quoteAll(args)
 	}
-	return env + "devopsy " + quoteAll(args)
+	return env + "command devopsy " + quoteAll(args)
 }
 
 // lockWait takes the lock on fd (shared with -s): at once, or saying what

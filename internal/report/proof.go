@@ -241,8 +241,9 @@ func (s sinks) Relayed(line string) {
 
 // A ProofReader reads a stream another devopsy writes (a session's stderr) apart into its sink:
 // the lines framed with the stream's token, each whole, as proven lines, and every other byte as
-// it came, with no frame's start or end and no token in it. The token is the first one the stream
-// announces at a line's start (ProofAnnounce), never shown, or one given (Token). A frame may start
+// it came, with no frame's start or end and no token in it. The token is the one the stream's
+// first announcement at a line's start gives (ProofAnnounce), never shown, none when that one
+// holds none, or one given (Token). A frame may start
 // anywhere in a line; one cut short (no end before a newline or another frame's start), too long,
 // or with another token is plain output with its start, end and token taken out, so the token shows
 // nowhere and a writer killed mid-frame leaves nothing the next writer could finish. What could
@@ -251,8 +252,10 @@ func (s sinks) Relayed(line string) {
 type ProofReader struct {
 	mu   sync.Mutex
 	sink Sink
-	// token is the stream's: until it is known, no line is proven.
+	// token is the stream's: until it is known, no line is proven; told says the stream
+	// announced its token already, or announced one that is none.
 	token string
+	told  bool
 	// lineStart: the last plain byte ended a line, or none came yet (the announcement goes there).
 	lineStart bool
 	// held is what may still be a frame's start or the announcement, waiting for more; gen counts
@@ -336,16 +339,20 @@ func (r *ProofReader) read(data []byte, final bool) {
 	defer put()
 	for i := 0; i < len(data); {
 		c := data[i]
-		if r.token == "" && r.lineStart {
-			switch n, tok := announced(data[i:]); {
+		if r.token == "" && !r.told && r.lineStart {
+			switch n, tok, told := announced(data[i:]); {
 			case n < 0 && !final:
 				put()
 				r.held = append([]byte(nil), data[i:]...)
 				return
-			case n > 0:
-				r.token = tok
-				i += n
-				continue
+			case told:
+				// The first announcement is the stream's, its token none when it holds none: a
+				// later one is a step's or a container's.
+				r.told, r.token = true, tok
+				if n > 0 {
+					i += n
+					continue
+				}
 			}
 		}
 		if r.token != "" && (c == frameStart || c == frameEnd) {
@@ -380,31 +387,32 @@ func (r *ProofReader) read(data []byte, final bool) {
 	}
 }
 
-// announced reads the announcement at b's start: its length and token, 0 when b is none, -1 when b
-// may still become one.
-func announced(b []byte) (int, string) {
+// announced reads the announcement at b's start: told when b starts with one, n its length to take
+// out (0 for none, -1 when b may still become one), tok its token, "" when it is none.
+func announced(b []byte) (n int, tok string, told bool) {
 	if len(b) < len(ProofAnnounce) {
 		if strings.HasPrefix(ProofAnnounce, string(b)) {
-			return -1, ""
+			return -1, "", false
 		}
-		return 0, ""
+		return 0, "", false
 	}
 	if !bytes.HasPrefix(b, []byte(ProofAnnounce)) {
-		return 0, ""
+		return 0, "", false
 	}
 	rest := b[len(ProofAnnounce):]
 	j := bytes.IndexByte(rest[:min(len(rest), tokenLen+2)], '\n')
 	if j < 0 {
 		if len(rest) < tokenLen+2 {
-			return -1, ""
+			return -1, "", false
 		}
-		return 0, ""
+		// Too long for one: the first announcement still, of no token, shown as it came.
+		return 0, "", true
 	}
-	tok := strings.TrimSuffix(string(rest[:j]), "\r")
+	tok = strings.TrimSuffix(string(rest[:j]), "\r")
 	if !ValidToken(tok) {
-		return 0, ""
+		tok = ""
 	}
-	return len(ProofAnnounce) + j + 1, tok
+	return len(ProofAnnounce) + j + 1, tok, true
 }
 
 // frame is what a frame's start read: whole, a frame's kind and text; else the plain output it

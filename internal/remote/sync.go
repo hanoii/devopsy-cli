@@ -1098,14 +1098,16 @@ const syncRestorePipe = "trap - PIPE\nunset " + SyncFromTargetEnv + " " + SyncSa
 // syncWait prints the marker and reads devopsy's answer into $reply.
 // Without one, devopsy is gone (interrupted, its connection lost): nobody
 // reads this session any more, and a write to it would kill what restores
-// the services, so the rest goes to a file in $base.
+// the services, so the rest goes to a file in $base, with no token.
 func syncWait() string {
-	return `  printf '%s%s\t%s\t%s\n' "` + SyncMarker + `" "$base" "$sync_id" "${sync_hostkeys:-}" || true
+	return `  ` + framedLines(SyncMarker+`$base	$sync_id	${sync_hostkeys:-}`) + ` || true
   reply=
   read -r reply <&3 || true
   if [ -z "$reply" ]; then
     sync_gone=1
     ` + trimSyncLog + `
+    # The file is other users' to read: no token goes there.
+    ` + proofVar + `=
     exec >>"$base/.devopsy-sync.log" 2>&1
     devopsy --say warning "$(date -u '+%Y-%m-%d %H:%M:%S'): no answer from devopsy"
   fi

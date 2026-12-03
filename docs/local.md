@@ -234,7 +234,22 @@ session a row came through, not that the server's devopsy wrote it: your
 own `ssh`'s rows for that session are marked too
 (`Connection timed out`, `server vm1 not responding`). A command to copy
 from a marked row is as trusted as everything that prints on that
-server. The server's colors show only with yours on, and end with each
+server.
+
+A line the server's devopsy says shows under a second mark instead,
+`devopsy@vm1: ` in place of its own `devopsy: `
+(`devopsy@vm1: error: the run step failed`), and a row of it too wide
+goes on under `devopsy@vm1+ `. The session proves it: every session but
+one running a command on your terminal makes a random token on the
+server, which only devopsy's own processes there are handed, and a line
+counts as devopsy's only when it carries that token. A build, a step or
+a container that prints
+devopsy's words shows under the first mark like the rest of the
+server's output, without devopsy's colors. The proof does not cover
+code that runs as the session's user on the server outside a container,
+which can read the token, nor a server someone else controls.
+
+The server's colors show only with yours on, and end with each
 of its rows; every other control character shows escaped (`\x1b`), and
 so does every byte from 0x80 up when your locale is not UTF-8. Nothing a
 server writes moves the cursor: a progress line redrawn on its row stays
@@ -247,9 +262,10 @@ dropped.
 The marks do not cover a project or compose command typed at a target
 from a terminal (`ps`, `logs`, `config` and `exec` alike), which runs
 with `-t` on the terminal as its own, pipes and files, which get the
-bytes as they came (colored only when color is forced), CI logs, rows a
-terminal wraps again after its window is narrowed, or a row the
-terminal's echo of your Enter splits while the server is writing it.
+bytes as they came with no second mark and no token (colored only when
+color is forced), CI logs, rows a terminal wraps again after its window
+is narrowed, or a row the terminal's echo of your Enter splits while the
+server is writing it.
 A devopsy killed or stopped (Ctrl-Z) while it writes a server's rows can
 leave the terminal without line wrapping; `printf '\033[?7h'` turns it
 back on.

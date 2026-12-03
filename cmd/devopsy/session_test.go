@@ -252,7 +252,7 @@ func TestGatedSessionsCarryTheHeartbeatLine(t *testing.T) {
 		found := false
 		for _, sc := range sessionScripts(t, scripts) {
 			// The script prints the marker itself: a gated session's.
-			if !strings.Contains(sc, `"`+remote.LockedMarker+`" >&2`) {
+			if !strings.Contains(sc, `"`+remote.LockedMarker+`"`) {
 				continue
 			}
 			found = true

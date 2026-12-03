@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 
+	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
@@ -122,5 +125,44 @@ func TestUploadProgressEndsBeforeAProvenLine(t *testing.T) {
 	}
 	if shown.String() != "[P:devopsy: error: no space left on the server]" || log.String() != "devopsy: error: no space left on the server\n" {
 		t.Errorf("shown %q, logged %q", shown.String(), log.String())
+	}
+}
+
+// The server's devopsy proves its lines in every session that carries a token: at a terminal
+// they show under the second mark (devopsy@one: ), a step's output under the first, and none of
+// its lines under the first only; a -t session (a project's command at a terminal) carries no
+// token, and its devopsy's lines show as they came. No token and no frame shows anywhere.
+func TestServerLinesArriveProven(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	write(t, filepath.Join(s.dot, "commands", "said"), "#!/bin/sh\n## Run: target\ndevopsy --say info 'said at a terminal'\n", 0o755)
+	s.releaseProd(nil)
+	exported := filepath.Join(filepath.Dir(s.root), "app.tar")
+	escapes := regexp.MustCompile(`\x1b\[[0-9;?]*[a-zA-Z]|\r`)
+	for _, c := range []struct {
+		what, io string
+		args     []string
+		want     []string
+	}{
+		{"a release", "", []string{"@prod", "--release"}, []string{"devopsy@one: current is now ", "@one: deploy in shop-prod "}},
+		{"a rollback", "", []string{"@prod", "--rollback", "--yes"}, []string{"devopsy@one: rolling back to ", "devopsy@one: error: the release's config gives environment prod no rollback run step"}},
+		{"a reload", "", []string{"@prod", "--reload"}, []string{"devopsy@one: reloading "}},
+		{"a snapshot", "", []string{"@prod", "--snapshot"}, []string{"devopsy@one: taking snapshot "}},
+		{"an export", ">" + remote.Quote(exported), []string{"@prod", "--export", "app"}, []string{"devopsy@one: exported app ("}},
+		{"an import", "<" + remote.Quote(exported), []string{"@prod", "--import", "app", "--yes"}, []string{"devopsy@one: imported app ("}},
+		{"a -t session", "", []string{"@prod", "said"}, []string{"devopsy: said at a terminal"}},
+	} {
+		out, _ := atTerminalRunIO(t, s, "", c.io, c.args...)
+		rows := strings.Split(escapes.ReplaceAllString(out, ""), "\n")
+		for _, w := range c.want {
+			if !slices.ContainsFunc(rows, func(r string) bool { return strings.HasPrefix(r, w) }) {
+				t.Errorf("%s: no row starts %q:\n%s", c.what, w, out)
+			}
+		}
+		if strings.Contains(out, report.ProofAnnounce) || strings.ContainsAny(out, "\x1e\x1f") ||
+			slices.ContainsFunc(rows, func(r string) bool { return strings.HasPrefix(r, "@one: "+report.Prefix) }) ||
+			c.what == "a -t session" && strings.Contains(out, "devopsy@one") {
+			t.Errorf("%s: a token, a frame, or a line of the server's devopsy unproven:\n%q", c.what, out)
+		}
 	}
 }

@@ -4193,20 +4193,22 @@ func TestRestoreSaysItsRisksBeforeItsQuestion(t *testing.T) {
 		t.Fatalf("take (%d):\n%s", code, out)
 	}
 	write(t, filepath.Join(base, "shared", ".env"), "DB_PASSWORD=new\n", 0o600)
+	// Said by the server's devopsy: at a terminal under its second mark.
 	const differs = "devopsy: warning: the snapshot's shared/.env differs from the environment's in DB_PASSWORD: kept as it is\n"
+	const differsShown = "devopsy@one: warning: the snapshot's shared/.env differs from the environment's in DB_PASSWORD: kept as it is\n"
 	out, code = s.run(nil, "@prod", "--snapshots", "restore", m[1])
 	if i := strings.Index(out, differs); code == 0 || i < 0 || i > strings.Index(out, "nothing restored: no terminal to confirm it on") || strings.Contains(out, "looking at") || !strings.Contains(out, "$ devopsy @prod --snapshots restore "+m[1]+" --with-env\n") {
 		t.Errorf("without a terminal, the difference not said before the refusal, or the tars read (%d):\n%s", code, out)
 	}
 	out, code = atTerminalRun(t, s, "nope\n", "@prod", "--snapshots", "restore", m[1])
-	if i := strings.Index(out, differs); code == 0 || i < 0 || i < strings.Index(out, "devopsy: looking at snapshot "+m[1]+" before asking\n") || i > strings.Index(out, "to go on, type") || !strings.Contains(out, "$ devopsy @prod --snapshots restore "+m[1]+" --with-env\n") {
+	if i := strings.Index(out, differsShown); code == 0 || i < 0 || i < strings.Index(out, "devopsy: looking at snapshot "+m[1]+" before asking\n") || i > strings.Index(out, "to go on, type") || !strings.Contains(out, "$ devopsy @prod --snapshots restore "+m[1]+" --with-env\n") {
 		t.Errorf("the question, without the difference announced before it (%d):\n%s", code, out)
 	}
 	// Answered, a restore and a --no-code one say it once, in the look before the question
 	// (RestoreLookedEnv), never again past it; the look reads the tars (no fake's mkdir).
 	for _, words := range [][]string{nil, {"--no-code"}} {
 		out, code = atTerminalRun(t, s, "shop/prod\n", append([]string{"@prod", "--snapshots", "restore", m[1]}, words...)...)
-		if i := strings.Index(out, differs); code != 0 || i < 0 || i > strings.Index(out, "to go on, type") || strings.Count(out, differs) != 1 || strings.Contains(out, "mkdir:") {
+		if i := strings.Index(out, differsShown); code != 0 || i < 0 || i > strings.Index(out, "to go on, type") || strings.Count(out, differsShown) != 1 || strings.Contains(out, "mkdir:") {
 			t.Errorf("%v: a look at a terminal, the difference not said once before the question (%d):\n%s", words, code, out)
 		}
 	}
@@ -4220,7 +4222,7 @@ func TestRestoreSaysItsRisksBeforeItsQuestion(t *testing.T) {
 	write(t, filepath.Join(bin, "flock"), "#!/bin/sh\n[ \"$*\" != '-n 6' ] || exit 1\nexec "+filepath.Join(filepath.Dir(s.root), "bin", "flock")+" \"$@\"\n", 0o755)
 	held.env = append(slices.Clone(s.env), "PATH="+bin+":"+filepath.Join(filepath.Dir(s.root), "bin")+":/usr/bin:/bin")
 	out, code = atTerminalRun(t, &held, "shop/prod\n", "@prod", "--snapshots", "restore", m[1])
-	if i := strings.Index(out, differs); code != 0 || i < strings.Index(out, "to go on, type") || i > strings.Index(out, "restoring mnt/") || strings.Count(out, differs) != 1 {
+	if i := strings.Index(out, differsShown); code != 0 || i < strings.Index(out, "to go on, type") || i > strings.Index(out, "restoring mnt/") || strings.Count(out, differsShown) != 1 {
 		t.Errorf("a look that could not complete, the difference not said once by the restore (%d):\n%s", code, out)
 	}
 	out, code = s.run(nil, "@prod", "--snapshots", "restore", m[1], "--yes")

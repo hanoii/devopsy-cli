@@ -35,6 +35,9 @@ func main() {
 }
 
 func run() int {
+	// The session's token, out of the environment before anything reads it or starts anything
+	// (remote.ProofEnv): this devopsy's own lines are proven with it, and nothing it runs gets it.
+	takeProof()
 	color := styleFor(os.Stderr).on
 	args := os.Args[1:]
 	// Before anything reads a project or the environment: every word here is a

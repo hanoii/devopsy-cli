@@ -291,21 +291,43 @@ func allScripts() map[string]string {
 	}
 }
 
-// TestScriptsVerboseCalls keeps every script's call of devopsy a command
+// TestScriptsDevopsyCalls keeps every script's call of devopsy a command
 // with -v too, when devopsyCall puts DEVOPSY_VERBOSE=1 before it: an
 // assignment after exec is the command's name, which sh does not find.
+// And each call gets the session's token for itself alone: none with an
+// assignment before the head's devopsy function, which a shell may keep
+// for the rest of the script, every exec of devopsy (nice's too, which
+// skip the function) handed it by devopsyCall, and no script exporting
+// it, which every tool it runs would get. No call of the function goes
+// to the background with redirections of its own: dash keeps the
+// session's stderr open in that job, saved for after the call.
 // Not parallel: it sets Verbose.
-func TestScriptsVerboseCalls(t *testing.T) {
+func TestScriptsDevopsyCalls(t *testing.T) {
 	saved := Verbose
 	t.Cleanup(func() { Verbose = saved })
 	Verbose = true
 	assignedExec := regexp.MustCompile(`\bexec +[A-Za-z_][A-Za-z0-9_]*=`)
+	assignedCall := regexp.MustCompile(`(^|[\s;&|({'"])[A-Za-z_][A-Za-z0-9_]*=[^\s;&|)]*[ \t]+devopsy\b`)
+	execed := regexp.MustCompile(`\b(exec|nice)[ \t]+devopsy\b`)
+	exported := regexp.MustCompile(`\bexport\b[^\n;]*\b(` + ProofEnv + `|` + proofVar + `)\b`)
+	background := regexp.MustCompile(`(^|[;&|{]\s*)devopsy .*[^&]&$`)
 	for name, s := range allScripts() {
-		if !strings.Contains(s, "DEVOPSY_VERBOSE=1 ") {
-			continue
-		}
-		if m := assignedExec.FindString(s); m != "" {
+		if m := assignedExec.FindString(s); strings.Contains(s, "DEVOPSY_VERBOSE=1 ") && m != "" {
 			t.Errorf("%s: %q runs a variable's assignment as its command", name, m)
+		}
+		for _, line := range strings.Split(s, "\n") {
+			if m := assignedCall.FindString(line); m != "" {
+				t.Errorf("%s: %q assigns before the devopsy function:\n%s", name, m, line)
+			}
+			if execed.MatchString(line) && !strings.Contains(line, ProofEnv+"=") {
+				t.Errorf("%s: an exec of devopsy not by devopsyCall:\n%s", name, line)
+			}
+			if exported.MatchString(line) {
+				t.Errorf("%s: exports the session's token:\n%s", name, line)
+			}
+			if background.MatchString(strings.TrimSpace(line)) {
+				t.Errorf("%s: the devopsy function called in the background, which holds the session's stderr while it runs:\n%s", name, line)
+			}
 		}
 	}
 }
@@ -514,7 +536,7 @@ func TestSyncKeyFeature(t *testing.T) {
 		t.Errorf("the keyed push's words:\n%s", s["push keyed"])
 	}
 	h := s["holder keyed"]
-	order := []string{"export " + SyncKeyEnv + "=", "export " + SyncParentKindEnv + "=yes", `if [ "$sync_me" != "$` + SyncParentKindEnv + `" ]; then`, "sync_hostkeys=$(", "'--sync-services' 'prepare'", "devopsy --sync-key add \"$sync_id\" \"$base\"", "ready for sync in", `"${sync_hostkeys:-}"`, `mv -f "$base/.devopsy-sync.started"`, `devopsy --sync-key remove "$sync_id"`}
+	order := []string{"export " + SyncKeyEnv + "=", "export " + SyncParentKindEnv + "=yes", `if [ "$sync_me" != "$` + SyncParentKindEnv + `" ]; then`, "sync_hostkeys=$(", "'--sync-services' 'prepare'", "devopsy --sync-key add \"$sync_id\" \"$base\"", "ready for sync in", `${sync_hostkeys:-}"`, `mv -f "$base/.devopsy-sync.started"`, `devopsy --sync-key remove "$sync_id"`}
 	at := 0
 	for _, w := range order {
 		i := strings.Index(h[at:], w)

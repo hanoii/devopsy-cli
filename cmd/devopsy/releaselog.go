@@ -219,6 +219,19 @@ func cleanLines(lines []logLine) []logLine {
 // anchor claims (an operator gone before saving its log) follow at the
 // end, under their own time. The two never overlap: the session's log
 // stops at the switch (remote.SwitchMarker).
+// framedLog is a line of the server's log the server's devopsy framed with its session's token
+// (report.Frames), its text the second group.
+var framedLog = regexp.MustCompile(`^\x1e[0-9a-f]{32}[:+\-.>\[=\]](.*)\x1f[0-9a-f]{32}$`)
+
+// unframed is a line of the server's log with no frame around it: --log shows no token, and
+// proves nothing of the server's log yet (each line shows as any other).
+func unframed(line string) string {
+	if m := framedLog.FindStringSubmatch(line); m != nil {
+		return m[1]
+	}
+	return line
+}
+
 func joinLogs(out []byte) []byte {
 	session, server, _ := strings.Cut(string(out), remote.LogServerPart+"\n")
 	type part struct {
@@ -245,7 +258,7 @@ func joinLogs(out []byte) []byte {
 				parts = append(parts, &part{})
 			}
 			p := parts[len(parts)-1]
-			p.lines = append(p.lines, logLine{text: line})
+			p.lines = append(p.lines, logLine{text: unframed(line)})
 		}
 	}
 	if len(parts) > 1 && parts[0].at == "" {

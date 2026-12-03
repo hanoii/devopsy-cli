@@ -99,8 +99,9 @@ func TestReleaseLogPastTheCap(t *testing.T) {
 
 // --log joins the session's log and the server's: each server part right
 // after the anchor with its tag (shown without it), cleaned and
-// indented, whatever the times say; a part no anchor claims (its
-// operator gone before saving) at the end, never under a later anchor.
+// indented, a line the server's devopsy framed shown without its frame,
+// whatever the times say; a part no anchor claims (its operator gone
+// before saving) at the end, never under a later anchor.
 func TestJoinLogs(t *testing.T) {
 	t.Parallel()
 	anchor := remote.LogAnchor
@@ -114,7 +115,7 @@ func TestJoinLogs(t *testing.T) {
 	// The server's clock behind the operator's: places nothing. b2's
 	// session log was never saved.
 	server := remote.LogSection + "2026-10-17 09:59:58 a1\n" +
-		"devopsy: current is now 1\n" +
+		"\x1e" + proofToken + ":devopsy: current is now 1\x1f" + proofToken + "\n" +
 		"\x1b[32mdeployed\x1b[0m\n" +
 		"\n" +
 		remote.LogSection + "2026-10-17 10:30:00 b2\n" +
@@ -205,8 +206,9 @@ func TestLogDuringARelease(t *testing.T) {
 }
 
 // The server's log ends saying when its part ended and how, written once the session's
-// relay of it is done: an operator gone past the switch never sees the release's end, and
-// --log is where it looks. Only where the follow runs (a tail that answers --version).
+// relay of it is done, as a line of the server's devopsy (a frame): an operator gone past the
+// switch never sees the release's end, and --log is where it looks. Only where the follow runs
+// (a tail that answers --version).
 func TestServerLogSaysItsEnd(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
@@ -221,7 +223,7 @@ func TestServerLogSaysItsEnd(t *testing.T) {
 	}
 	id := strings.TrimPrefix(s.current("prod"), "releases/")
 	log := readString(filepath.Join(s.root, "shop", "prod", "releases", id, remote.ServerLogFile))
-	if !regexp.MustCompile(`\ndevopsy: the server's part ended at [0-9-]{10} [0-9:]{8} UTC, exit 0\n$`).MatchString(log) || strings.Contains(out, "the server's part ended") {
+	if !regexp.MustCompile(`\n\x1e[0-9a-f]{32}:devopsy: the server's part ended at [0-9-]{10} [0-9:]{8} UTC, exit 0\x1f[0-9a-f]{32}\n$`).MatchString(log) || strings.Contains(out, "the server's part ended") {
 		t.Errorf("the server's log, not ending on its end or said in the session:\n%s\nsession:\n%s", log, out)
 	}
 }

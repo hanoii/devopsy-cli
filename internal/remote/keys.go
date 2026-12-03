@@ -159,11 +159,12 @@ const AskedAsProjectUser = 5
 
 // askedAsProjectUser exits AskedAsProjectUser, the deploy user's name on stdout (the one the
 // server's record names, else the owner of the devopsy it finds, "" when neither tells), when
-// the session's user is a project user: what follows is the deploy user's to do.
+// the session's user is a project user: what follows is the deploy user's to do. The binary is
+// found in a subshell past the session head's devopsy function, which command -v would name.
 var askedAsProjectUser = `if id -nG | tr ' ' '\n' | grep -qx ` + DoorGroup + `; then
   ` + deployUserNameShell + `du=$(deploy_user_name "${` + HostRootEnv + `:-}` + setup.DeployUserFile + `")
   case $du in *[[:space:]]*) du= ;; esac
-  [ -n "$du" ] || du=$(ls -ld "$(readlink -f "$(command -v devopsy)")" 2>/dev/null | awk '{ print $3 }' || :)
+  [ -n "$du" ] || du=$(ls -ld "$(readlink -f "$(unset -f devopsy; command -v devopsy)")" 2>/dev/null | awk '{ print $3 }' || :)
   printf '%s\n' "$du"
   exit ` + fmt.Sprint(AskedAsProjectUser) + `
 fi

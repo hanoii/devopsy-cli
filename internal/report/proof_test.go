@@ -87,7 +87,8 @@ func TestProofReader(t *testing.T) {
 		{"a second announcement", announce + ProofAnnounce + strings.Repeat("a", 32) + "\n" + framed(':', "devopsy: one"), ProofAnnounce + strings.Repeat("a", 32) + "\n[P:devopsy: one]"},
 		{"an announcement inside a line", "x" + announce + framed(':', "y"), "x" + announce + framed(':', "y")},
 		{"frames before any announcement", framed(':', "devopsy: x") + announce, framed(':', "devopsy: x")},
-		{"a token that is none", ProofAnnounce + "0123\n" + framed(':', "y"), ProofAnnounce + "0123\n" + framed(':', "y")},
+		{"a token that is none", ProofAnnounce + "0123\n" + framed(':', "y") + announce + framed(':', "z"), framed(':', "y") + announce + framed(':', "z")},
+		{"an announcement too long", ProofAnnounce + strings.Repeat("a", 40) + "\n" + announce + framed(':', "z"), ProofAnnounce + strings.Repeat("a", 40) + "\n" + announce + framed(':', "z")},
 	} {
 		read := func(chunks ...string) string {
 			rec := &recorder{}

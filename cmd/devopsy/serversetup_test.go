@@ -1298,6 +1298,13 @@ func TestServerSetupRootWithoutTerminalKeepsRootInItsFix(t *testing.T) {
 // where there is no such script (macOS's takes other flags).
 func atTerminalRun(t *testing.T, s *syncSetup, answers string, args ...string) (string, int) {
 	t.Helper()
+	return atTerminalRunIO(t, s, answers, "", args...)
+}
+
+// atTerminalRunIO is atTerminalRun with stdin or stdout redirected (io, shell words such as
+// <file or >file), stderr staying the terminal.
+func atTerminalRunIO(t *testing.T, s *syncSetup, answers, io string, args ...string) (string, int) {
+	t.Helper()
 	path, err := exec.LookPath("script")
 	if err != nil || runtime.GOOS != "linux" {
 		t.Skip("needs util-linux's script")
@@ -1305,6 +1312,9 @@ func atTerminalRun(t *testing.T, s *syncSetup, answers string, args ...string) (
 	words := []string{remote.Quote(binary)}
 	for _, a := range args {
 		words = append(words, remote.Quote(a))
+	}
+	if io != "" {
+		words = append(words, io)
 	}
 	// A terminal wide enough that no server's row is broken at its edge (report.Stream): the
 	// tests read whole lines.
@@ -1350,7 +1360,7 @@ func TestServerSetupAsksWhereReleasesLiveAtATerminal(t *testing.T) {
 	}
 
 	out, code = at("0\n2\ny\ny\n")
-	if code != 0 || !strings.Contains(out, "answer with a number from 1 to 2") || !strings.Contains(out, "devopsy: named "+vol+" the release root in "+config) ||
+	if code != 0 || !strings.Contains(out, "answer with a number from 1 to 2") || !strings.Contains(out, "devopsy@one: named "+vol+" the release root in "+config) ||
 		strings.Contains(out, "to keep releases on") || !fileExists(vol) {
 		t.Fatalf("a volume chosen (%d):\n%s", code, out)
 	}

@@ -220,8 +220,11 @@ func runImport(cwd string, args []string) int {
 	// answers the marker with a byte, so a session gone since the data
 	// came imports nothing; then nothing from the session interrupts.
 	if end != "" {
-		// A marker for the operator's devopsy, never a message.
-		_, _ = io.WriteString(errOut, remote.ImportMarker+"\n")
+		// A marker for the operator's devopsy, never a message: proven, as the session's own
+		// lines are.
+		if !errOut.Own(remote.ImportMarker + "\n") {
+			_, _ = io.WriteString(errOut, remote.ImportMarker+"\n")
+		}
 		if !awaitByte(ctx, in, rest, quiet) {
 			return before(errors.New("the session ended before the import started"))
 		}

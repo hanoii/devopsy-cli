@@ -9,6 +9,7 @@ History, not rules: `internals/releases.md` wins where they differ.
 - `mnt-owner` as a named feature: a release's owners and mounts check are flags of their own (`--mnt-owners`, `--check-mounts`), so an activation on an older server refuses by them; only the copies needed a name.
 - `release-snapshots` and the first session: the activation's needs were once checked only by the activation, so a refusal there left a pending release and an instance's directory behind, after the instance's prompt and a child's inherited variables were written. They are now checked in the first session to the server (`remote.WithAlsoNeeds`); a release that opens no session before its upload runs its local before steps first, accepted rather than a session of its own for it.
 - `data-images` is not in `childNeeds` because the parent's sessions to the child call none of the `img` words; the child's holder needs it itself.
+- `proven-lines` (2026-12-03) is in every session's needs but a `-t` one's, added by `Call.Run` (`sessionFeatures`), not found in a script's text: the token is sent by the head every such session gets, and a server's devopsy that would not take it out of its environment would hand it to compose and to what a project's command runs.
 
 ## Steps
 
