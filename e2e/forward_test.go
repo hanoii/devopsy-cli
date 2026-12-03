@@ -22,12 +22,18 @@ const forwardWeb = `    command: [sh, -c, "mkdir -p /tmp/w && echo hello-fwd >/t
 // its exit to log.code.
 func startForwardE2E(t *testing.T, dir, log string) {
 	t.Helper()
+	startForwardTo(t, dir, log, "web")
+}
+
+// startForwardTo is startForwardE2E for another service's port 8000.
+func startForwardTo(t *testing.T, dir, log, service string) {
+	t.Helper()
 	op(t, "/", "rm -f "+log+" "+log+".code")
-	background(t, dir, "export "+fast()+"; devopsy @prod --forward 9000:web:8000; echo exit=$? >"+log+".code", log)
+	background(t, dir, "export "+fast()+"; devopsy @prod --forward 9000:"+service+":8000; echo exit=$? >"+log+".code", log)
 	t.Cleanup(func() { op(t, "/", "pkill -KILL -f '^devopsy @prod --forward' || true") })
 	eventually(t, time.Minute, "the forward's listening line", func() bool {
 		out, _ := op(t, "/", "cat "+log)
-		return strings.Contains(out, "forwarding 127.0.0.1:9000 to web:8000")
+		return strings.Contains(out, "forwarding 127.0.0.1:9000 to "+service+":8000")
 	})
 }
 
@@ -83,12 +89,17 @@ func claimedUID(t *testing.T, as func(*testing.T, string) (string, int), project
 // A service's port that answers only on its container's loopback, forwarded to the
 // operator's 127.0.0.1: two connections at once, one past a stream's window; the relay runs
 // as the environment's uid; a Ctrl-C ends it with 130 and the relay with it; a restart of the
-// service's container ends it with 1, saying so.
+// service's container ends it with 1, saying so, and so does a restart of a service whose pid
+// namespace is the host's or another service's, which the kernel ends no relay for: the relay,
+// as the environment's uid, watches the target's process, another user's, by the pid its
+// namespace gives it.
 func TestForwardE2E(t *testing.T) {
 	dir := project(t, "fwd", map[string]string{
-		".devopsy/.env":            "DEVOPSY_SERVER=server\n",
-		".devopsy/config.yaml":     "project: fwd\ndefaults:\n  mode: image\n  release: deploy\nenvironments:\n  prod: {}\n",
-		".devopsy/compose.yaml":    "services:\n  web:\n    image: busybox:1.37\n" + forwardWeb,
+		".devopsy/.env":        "DEVOPSY_SERVER=server\n",
+		".devopsy/config.yaml": "project: fwd\ndefaults:\n  mode: image\n  release: deploy\nenvironments:\n  prod: {}\n",
+		".devopsy/compose.yaml": "services:\n  web:\n    image: busybox:1.37\n" + forwardWeb +
+			"  onhost:\n    image: busybox:1.37\n    pid: host\n" + forwardWeb +
+			"  shared:\n    image: busybox:1.37\n    pid: service:web\n" + forwardWeb,
 		".devopsy/commands/deploy": "#!/bin/sh\n## Description: starts the project\nexec devopsy up -d --wait\n",
 	})
 	if out, code := op(t, dir, "devopsy @prod --release"); code != 0 {
@@ -106,6 +117,21 @@ func TestForwardE2E(t *testing.T) {
 		t.Errorf("a Ctrl-C: %s\n%s", code, out)
 	}
 	eventually(t, 30*time.Second, "the relay's end after a Ctrl-C", func() bool { return forwardRelays(t, srv, "fwd-prod") == "" })
+
+	// Before web's restart, which ends shared with it: the kernel ends web's whole namespace.
+	for _, service := range []string{"onhost", "shared"} {
+		startForwardTo(t, dir, log, service)
+		if out, code := op(t, "/", "curl -s http://127.0.0.1:9000/"); code != 0 || !strings.Contains(out, "hello-fwd") {
+			t.Errorf("%s: a connection (%d): %s", service, code, out)
+		}
+		if out, code := srv(t, "docker restart -t 1 fwd-prod-"+service+"-1"); code != 0 {
+			t.Fatalf("%s: restart (%d): %s", service, code, out)
+		}
+		if code, out := forwardExit(t, log, time.Minute); code != "exit=1" || !strings.Contains(out, "stopped or restarted") {
+			t.Errorf("%s: a restart: %s\n%s", service, code, out)
+		}
+		eventually(t, 30*time.Second, service+": the relay's end after the restart", func() bool { return forwardRelays(t, srv, "fwd-prod") == "" })
+	}
 
 	startForwardE2E(t, dir, log)
 	if out, code := srv(t, "docker restart fwd-prod-web-1"); code != 0 {
