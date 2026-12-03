@@ -42,7 +42,7 @@
 - From prepare until the services are restored the holder ignores SIGPIPE, and it restores before it reports.
 - An interrupt stops the push first, then lets the holder decide (`interruptSignals` in `runSyncSession`).
 - Before the marker devopsy writes `abort`, closes the holder's stdin and waits, saying so after 5 seconds, a second interrupt ending the session (`endHolder`): the watcher, armed during the lock wait or before a release's switch, ends the holder; past that the holder reads the abort after its prepare and restores in the session, so the operator sees how it ends.
-- After the marker the push's stdin closes, its ssh cancelled only if it has not ended within `SSHKillDelay` (`runPush`), so its words of the interrupt come back, and is waited for, then the holder gets `abort` and finishes as the files say, exit 130, or 0 when the copy had completed.
+- After the marker the push's stdin closes, and its ssh is cancelled only if the push has not ended within `SSHKillDelay` (`runPush`), or at once on a second interrupt, so the push's words of the interrupt come back. devopsy waits for the push to end, then the holder gets `abort` and finishes as the files say, exit 130, or 0 when the copy had completed.
 - After `go`, during the run step, the first Ctrl-C only says the step goes on and a second cuts the session.
 - A holder ending first (its connection dropped) has restored the child on its way out, so the push is cancelled the same way and the sync fails.
 - The push watches its session: its stdin is a pipe devopsy keeps open (`SyncWatchEnv`, `watchSession`), so `--sync-push` sees the session's end (EOF, or the heartbeat's silence) at once, not at its next write, which a silent copy may not make for minutes.

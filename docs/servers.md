@@ -850,10 +850,13 @@ through a jump host or a VPN. `devopsy @<server> --ssh-config` prints a
 `Port`), then connection sharing (`ControlMaster`, `ControlPersist`) and
 keepalives, commented out. It does not connect.
 
-With sharing on, a release's activation, a sync and an import still open
-a connection of their own, so that an interrupt (Ctrl-C, a closed
-terminal) ends them in order rather than with the shared connection's
-client. The other sessions share it.
+With sharing on, a release's or a rollback's activation, a reload, a
+snapshot's take or restore, a sync and an import still open a connection
+of their own, so that an interrupt (Ctrl-C, a closed terminal) ends them
+in order rather than with the shared connection's client. The other
+sessions share it. Through a jump host whose own connections are shared
+(`ControlMaster` on the jump host's block or on `Host *`), an interrupt
+still ends them with that connection.
 
 ## Keys on a server
 

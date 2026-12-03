@@ -55,7 +55,7 @@ var syncBinOnce = sync.OnceValues(func() (string, error) {
 		// mux client. The signals it came with ignored, which a shell keeps and its children
 		// inherit, go with its mode: Go keeps no inherited SIGTERM's ignore.
 		"sshd": "#!/bin/sh\nmode=ssh; [ \"$1\" != mux ] || { mode=mux; shift; }\n" +
-			"for s in INT TERM HUP QUIT; do [ \"$({ sh -c \"kill -$s \\$\\$; echo y\"; } 2>/dev/null)\" != y ] || mode=\"$mode $s\"; done\n" +
+			"for s in INT TERM HUP; do [ \"$({ sh -c \"kill -$s \\$\\$; echo y\"; } 2>/dev/null)\" != y ] || mode=\"$mode $s\"; done\n" +
 			sshdEnv + "=$mode exec " + remote.Quote(os.Args[0]) + " \"$@\"\n",
 	} {
 		if err := testfile.Write(filepath.Join(bin, name), []byte(script), 0o755); err != nil {

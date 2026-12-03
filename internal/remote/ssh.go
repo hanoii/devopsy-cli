@@ -75,8 +75,8 @@ type Call struct {
 	// and push, which must end in order: the push, then abort to the holder; a forward): its
 	// ssh ignores them, which a terminal (Ctrl-C, a closed one), timeout(1) or a job's cancel
 	// send to the whole group, so the session never ends first and reads as a connection
-	// lost; its context's cancel is SIGQUIT, which ssh takes as it took SIGTERM. Its caller
-	// takes InterruptSignals. Not a release's: Ctrl-C there ends the session, which cancels
+	// lost; its context's cancel is SIGKILL, which no state of ssh outlives or dumps a core
+	// on. Its caller takes InterruptSignals. Not a release's: Ctrl-C there ends the session, which cancels
 	// the release before its switch. Never a new process group instead: ssh asking at the
 	// terminal (a host key, a passphrase) would stop on SIGTTIN.
 	//
@@ -84,12 +84,14 @@ type Call struct {
 	// born of it would ignore the signals for its whole life. An ssh that does not keep the
 	// ignores (a ControlMaster's mux client, which takes them whatever it inherited; a Go
 	// program as DEVOPSY_SSH_COMMAND, for SIGTERM) ends of the caller's own signal, its 255
-	// seen first, so a session that ends 255 waits up to InterruptGrace for Interrupted.
+	// seen first, so a session that ends 255 waits up to InterruptGrace for Interrupted, and
+	// returns 130, an interrupt's exit, once its caller took one: the session ended of it.
 	NoInterrupt bool
 	// Steered is for a NoInterrupt session that goes on past an interrupt, devopsy still
 	// steering it (a sync's holder and push, a watched activation, an import): it gets a
 	// connection of its own (ControlPath=none), never a mux client's, so a signal to the
-	// group never ends it before devopsy does.
+	// group never ends it before devopsy does. A ProxyJump through a hop that shares
+	// connections still does: the hop's ssh -W is a mux client no option of devopsy's reaches.
 	Steered bool
 	// Interrupted is the caller's interrupt, closed once it took one: ctx's Done when nil (a
 	// caller whose context its signals cancel).
@@ -143,8 +145,8 @@ func connectOptions() []string {
 }
 
 // Run runs the session, ended when ctx is done: ssh gets SIGTERM, which closes the session, and
-// SIGKILL after SSHKillDelay (a NoInterrupt session's SIGQUIT instead of the SIGTERM); its
-// output is cut then too, should something it started still hold it.
+// SIGKILL after SSHKillDelay (a NoInterrupt session's SIGKILL at once); its output is cut then
+// too, should something it started still hold it.
 func (c Call) Run(ctx context.Context) (int, error) {
 	t, script, stdin, stdout, stderr, tty, log, extra := c.Target, c.Script, c.Stdin, c.Stdout, c.Stderr, c.TTY, c.Log, c.Options
 	ttyFlag := "-T"
@@ -182,14 +184,15 @@ func (c Call) Run(ctx context.Context) (int, error) {
 	}
 	if c.NoInterrupt {
 		// ssh keeps an inherited SIG_IGN for InterruptSignals: a signal to the group reaches
-		// devopsy alone, which ends the session in its order. ssh takes SIGQUIT as SIGTERM,
-		// unless it came ignored, so the cancel ends it at once.
+		// devopsy alone, which ends the session in its order. The cancel is SIGKILL: SIGQUIT,
+		// which ssh's client loop takes as SIGTERM, kills a connecting ssh or a mux client
+		// with a core dump.
 		if sh, err := exec.LookPath("sh"); err == nil {
 			cmd.Args = append([]string{"sh", "-c", ignoreInterrupts + `exec "$@"`, "sh"}, cmd.Args...)
 			cmd.Path = sh
 		}
 		if ctx.Done() != nil {
-			cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGQUIT) }
+			cmd.Cancel = func() error { return cmd.Process.Kill() }
 		}
 	}
 	cmd.Stdin = stdin
@@ -299,11 +302,16 @@ func (c Call) Run(ctx context.Context) (int, error) {
 		}
 		select {
 		case <-interrupted:
+			code = InterruptedExit
 		case <-time.After(InterruptGrace):
 		}
 	}
 	return code, err
 }
+
+// InterruptedExit is the exit of a session its caller's interrupt ended (NoInterrupt), as
+// devopsy's own for an interrupt.
+const InterruptedExit = 130
 
 // exitOf is a session's exit code from cmd's run, its error err.
 func exitOf(ctx context.Context, cmd *exec.Cmd, err error) (int, error) {

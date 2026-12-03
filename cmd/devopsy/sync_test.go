@@ -3568,13 +3568,11 @@ func TestReleaseInterrupt(t *testing.T) {
 			t.Errorf("%v during the run step, %s (%d), current %q:\n%s", c.sig, c.env, code, s.current("slow"), out)
 		}
 	}
-	// Review round 2, a bug: a steered session whose ssh does not keep the ignores (here the
-	// operator's own ControlPath, which comes before ControlPath=none, so ssh is a mux client;
-	// a Go program as DEVOPSY_SSH_COMMAND or a ProxyJump through a hop that shares connections
-	// alike) ends of the group's signal. Past the switch, InterruptGrace orders devopsy's own
-	// signal first, but liveSession still reads the 255 that follows its first interrupt as a
-	// connection lost after the switch: an error, exit 255, where the interrupt ended the
-	// session (130). runRemoteImport once started and a sync's run step read it the same way.
+	// A steered session whose ssh does not keep the ignores (here the operator's own
+	// ControlPath, which comes before ControlPath=none, so ssh is a mux client; a Go program as
+	// DEVOPSY_SSH_COMMAND or a ProxyJump through a hop that shares connections alike) ends of
+	// the group's signal: past the switch, its 255 after the first interrupt is that
+	// interrupt's end, 130 and no error, never a connection lost.
 	wrapper := filepath.Join(t.TempDir(), "ssh")
 	fake := remote.Quote(strings.TrimPrefix(s.env[0], "DEVOPSY_SSH_COMMAND="))
 	write(t, wrapper, "#!/bin/sh\n[ \"$1\" != -G ] || exec "+fake+" \"$@\"\nexec "+fake+" -o ControlPath="+remote.Quote(filepath.Join(t.TempDir(), "cm"))+" \"$@\"\n", 0o755)

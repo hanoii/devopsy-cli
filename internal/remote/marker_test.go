@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -174,16 +175,20 @@ func TestSSHKilled(t *testing.T) {
 
 // A session devopsy ends itself (NoInterrupt) outlives a SIGINT, SIGTERM or SIGHUP to its ssh,
 // which a signal to the whole group sends it beside devopsy, through DEVOPSY_SSH_COMMAND too;
-// any other session's ssh ends on SIGTERM. Its context's cancel still ends it at once, never
-// after SSHKillDelay, and a session that exits 0 past its cancel returns its own 0, no error.
-// It shares a connection a ControlMaster has up but never starts one, a Steered one never
-// shares; one that ends 255 waits for its caller's interrupt, up to InterruptGrace.
+// any other session's ssh ends on SIGTERM. It shares a connection a ControlMaster has up but
+// never starts one, a Steered one never shares. One that ends 255 waits for its caller's
+// interrupt, up to InterruptGrace, and returns 130 once its caller took one. Its cancel ends
+// it at once by a signal no ssh catches (SIGQUIT, which OpenSSH's client loop handles, kills a
+// connecting ssh or a mux client with a core dump), never after SSHKillDelay; a session that
+// exits 0 as its cancel lands returns its own 0, no error.
 //
 // Not parallel: it sets DEVOPSY_SSH_COMMAND (t.Setenv), SSHKillDelay and InterruptGrace.
 func TestSSHNoInterrupt(t *testing.T) {
 	bin := t.TempDir()
 	argsFile := filepath.Join(bin, "args")
-	write(t, filepath.Join(bin, "fakessh"), "#!/bin/sh\necho \"$*\" >"+Quote(argsFile)+"\nfor a; do s=$a; done\nexec sh -c \"$s\"\n")
+	// One process, as an ssh is: the server's sh -c replaces the fake's, which dash, forking a
+	// -c's lone command, would leave holding the session's output past ssh's kill.
+	write(t, filepath.Join(bin, "fakessh"), "#!/bin/sh\necho \"$*\" >"+Quote(argsFile)+"\nfor a; do s=$a; done\nexec sh -c \"exec $s\"\n")
 	if err := os.Chmod(filepath.Join(bin, "fakessh"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -220,8 +225,8 @@ func TestSSHNoInterrupt(t *testing.T) {
 	interrupted := make(chan struct{})
 	var took atomic.Bool
 	time.AfterFunc(100*time.Millisecond, func() { took.Store(true); close(interrupted) })
-	if code, err := (Call{Target: tg, Script: "exit 255", Stdin: strings.NewReader(""), Stdout: io.Discard, Stderr: io.Discard, NoInterrupt: true, Interrupted: interrupted}).Run(context.Background()); code != 255 || err != nil || !took.Load() {
-		t.Errorf("a lost session: %d %v, returned before its caller's interrupt: %v", code, err, !took.Load())
+	if code, err := (Call{Target: tg, Script: "exit 255", Stdin: strings.NewReader(""), Stdout: io.Discard, Stderr: io.Discard, NoInterrupt: true, Interrupted: interrupted}).Run(context.Background()); code != InterruptedExit || err != nil || !took.Load() {
+		t.Errorf("a session its caller's interrupt ended: %d %v, returned before that interrupt: %v", code, err, !took.Load())
 	}
 	InterruptGrace = 10 * time.Millisecond
 	if code, err := (Call{Target: tg, Script: "exit 255", Stdin: strings.NewReader(""), Stdout: io.Discard, Stderr: io.Discard, NoInterrupt: true}).Run(context.Background()); code != 255 || err != nil {
@@ -230,10 +235,11 @@ func TestSSHNoInterrupt(t *testing.T) {
 	old := SSHKillDelay
 	SSHKillDelay = time.Hour
 	t.Cleanup(func() { SSHKillDelay = old })
-	for script, want := range map[string]int{
-		"echo running; exec sleep 3600": -1,
-		// Its cancel taken as its end, in order.
-		"trap 'exit 0' QUIT; echo running; while :; do sleep 0.1; done": 0,
+	caught := filepath.Join(bin, "caught")
+	for _, script := range []string{
+		"echo running; exec sleep 3600",
+		// An ssh that takes every signal it can, none of which may be the cancel.
+		"for s in INT TERM HUP QUIT USR1 USR2 ALRM; do trap \"echo $s >>" + Quote(caught) + "\" $s; done; echo running; while :; do sleep 0.1; done",
 	} {
 		ctx, cancel := context.WithCancel(context.Background())
 		type result struct {
@@ -251,13 +257,25 @@ func TestSSHNoInterrupt(t *testing.T) {
 		}()
 		select {
 		case r := <-done:
-			if r.code != want || r.err != nil {
-				t.Errorf("%q cancelled: %d %v, want %d and no error", script, r.code, r.err, want)
+			if r.code != -1 || r.err != nil {
+				t.Errorf("%q cancelled: %d %v, want a kill and no error", script, r.code, r.err)
 			}
 		case <-time.After(time.Minute):
 			t.Errorf("%q: its cancel did not end it", script)
 		}
 		cancel()
+	}
+	if got := readFile(caught); got != "" {
+		t.Errorf("the cancel was a signal ssh can take: %s", got)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cmd := exec.Command("true")
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	if code, err := exitOf(ctx, cmd, ctx.Err()); code != 0 || err != nil {
+		t.Errorf("a session that exited 0 as its cancel landed: %d %v", code, err)
 	}
 }
 
@@ -265,37 +283,3 @@ func TestSSHNoInterrupt(t *testing.T) {
 type writerFunc func([]byte) (int, error)
 
 func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
-
-// Review round 2, a bug: a NoInterrupt session's cancel is SIGQUIT, which OpenSSH takes as
-// SIGTERM only once its client loop runs. An ssh still connecting (a host that does not
-// answer, the usual reason for a Ctrl-C) and a ControlMaster's mux client (mux.c handles HUP,
-// INT and TERM only: a gated session, an upload or a forward with the sharing --ssh-config
-// suggests) have it at its default, a kill with a core dump: on OpenSSH 10.0p2 both ended
-// "killed by signal 3, core dumped", a core file left in the directory devopsy runs in where
-// cores are on, a crash report where a handler takes them. The fake stands for such an ssh
-// and records the signal its cancel sent.
-//
-// Not parallel: it sets DEVOPSY_SSH_COMMAND (t.Setenv).
-func TestSSHNoInterruptCancelDumpsNoCore(t *testing.T) {
-	bin := t.TempDir()
-	got := filepath.Join(bin, "got")
-	write(t, filepath.Join(bin, "fakessh"), "#!/bin/sh\nfor s in QUIT USR1 USR2 ALRM; do trap \"echo $s >"+Quote(got)+"; exit 255\" $s; done\n"+
-		"echo running\nwhile :; do sleep 0.1; done\n")
-	if err := os.Chmod(filepath.Join(bin, "fakessh"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("DEVOPSY_SSH_COMMAND", filepath.Join(bin, "fakessh"))
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	// Cancelled once it runs: its first line.
-	_, err := Call{Target: &Target{Host: "h"}, Script: "true", Stdin: strings.NewReader(""), Stdout: writerFunc(func(p []byte) (int, error) {
-		cancel()
-		return len(p), nil
-	}), Stderr: io.Discard, NoInterrupt: true}.Run(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if sig := strings.TrimSpace(readFile(got)); sig == "QUIT" {
-		t.Errorf("the cancel sent SIG%s, a core dump for an ssh with no handler for it (connecting, a mux client)", sig)
-	}
-}

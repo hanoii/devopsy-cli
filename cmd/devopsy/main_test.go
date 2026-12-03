@@ -2580,9 +2580,9 @@ const sshdEnv = "DEVOPSY_TEST_SSHD"
 // sshdHelper is the operator's ssh and the server's sshd at once. The server's part runs args
 // as sshd runs a session's command: in a session of its own, which it leads, its signals at
 // their defaults, over pipes of its own, never the operator's streams. The ssh's part relays
-// them and exits with the command's exit, 255 for one killed by a signal; on SIGINT, SIGTERM,
-// SIGHUP or SIGQUIT it exits 255 at once, as OpenSSH's client loop does, unless it started
-// with that signal ignored (remote.Call's NoInterrupt), which OpenSSH keeps: ignored names
+// them and exits with the command's exit, 255 for one killed by a signal; on SIGINT, SIGTERM
+// or SIGHUP it exits 255 at once, as OpenSSH's client loop does, unless it started with that
+// signal ignored (remote.Call's NoInterrupt), which OpenSSH keeps: ignored names
 // them, as the sshd script found them, since Go keeps an inherited SIGTERM's ignore from no
 // program. The command is then left to its stdin's EOF and its output's broken pipe, as a
 // server's is when its client goes.
@@ -2592,10 +2592,10 @@ const sshdEnv = "DEVOPSY_TEST_SSHD"
 // installs its own handler for SIGHUP, SIGINT and SIGTERM whatever it inherited, and exits 255
 // on any of them (mux.c, control_client_sighandler).
 func sshdHelper(mode, ignored string, args []string) {
-	sigs := map[string]os.Signal{"INT": syscall.SIGINT, "TERM": syscall.SIGTERM, "HUP": syscall.SIGHUP, "QUIT": syscall.SIGQUIT}
+	sigs := map[string]os.Signal{"INT": syscall.SIGINT, "TERM": syscall.SIGTERM, "HUP": syscall.SIGHUP}
 	takes := map[os.Signal]bool{}
 	for name, sig := range sigs {
-		takes[sig] = !slices.Contains(strings.Fields(ignored), name) || mode == "mux" && sig != syscall.SIGQUIT
+		takes[sig] = !slices.Contains(strings.Fields(ignored), name) || mode == "mux"
 	}
 	// All caught, so the command's are at their defaults: exec resets a caught signal, never
 	// an ignored one.

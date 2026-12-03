@@ -225,7 +225,7 @@ type cutWords struct {
 //   - a script that failed, its code kept: cut.failed, said above when the server's error
 //     reached the operator (sessionFailed).
 func gatedSession(t *remote.Target, script string, stdin io.Reader, stdout io.Writer, cut cutWords) (int, error) {
-	ctx, stop := signal.NotifyContext(context.Background(), interruptSignals()...)
+	ctx, stop := interruptibleBy(interruptSignals()...)
 	defer stop()
 	var opened, seen atomic.Bool
 	code, err := remote.Call{Target: t, Script: script, Stdin: stdin, Stdout: stdout, Gate: true, GateOpened: &opened, ErrorSeen: &seen, NoInterrupt: true}.Run(ctx)

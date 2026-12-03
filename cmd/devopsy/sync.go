@@ -423,8 +423,10 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog)
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
+		now, endPush := context.WithCancel(context.Background())
+		defer endPush()
 		pushed := make(chan int, 1)
-		go func() { pushed <- runPush(ctx, job, base, hostKeys, rlog, silence) }()
+		go func() { pushed <- runPush(ctx, now, job, base, hostKeys, rlog, silence) }()
 		var code int
 		interrupted := false
 		select {
@@ -433,7 +435,17 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog)
 			interrupted = true
 			log.Error("interrupted: stopping the copy from @" + targetRef(job.parent) + ", then aborting the sync")
 			cancel()
-			<-pushed
+			select {
+			case code = <-pushed:
+			case <-sigs:
+				// A second one ends the sessions at once, the push's in its grace.
+				endPush()
+				<-pushed
+				endHolder()
+				<-done
+				flush()
+				return 130
+			}
 		case res = <-done:
 			// The holder is gone (its server's connection dropped, its
 			// session killed): it decided on its way out (or whatever
@@ -572,8 +584,9 @@ const staysDown = "what it stopped may stay down until the next release, sync, i
 // carries the sync key's private half first, and its environment the
 // child's host keys as the holder sent them (hostKeys): the parent's
 // server reaches the child's with that key alone, never the operator's
-// agent. Its session is open on the sync's clock (silence) while it runs.
-func runPush(ctx context.Context, job *syncJob, base, hostKeys string, rlog *releaseLog, silence *report.Silence) int {
+// agent. Its session is open on the sync's clock (silence) while it runs. ctx cancelled, it
+// ends in order; now cancelled, at once.
+func runPush(ctx, now context.Context, job *syncJob, base, hostKeys string, rlog *releaseLog, silence *report.Silence) int {
 	p := job.parent
 	env := map[string]string{
 		remote.SyncToEnv:         job.to,
@@ -631,8 +644,8 @@ func runPush(ctx context.Context, job *syncJob, base, hostKeys string, rlog *rel
 	defer heartbeat(w)()
 	// Cancelled, the push hears it at its stdin's EOF and ends in order, its words of the
 	// interrupt coming back through its ssh, which is ended only if the push has not ended
-	// within SSHKillDelay.
-	session, endSession := context.WithCancel(context.Background())
+	// within SSHKillDelay, or at once when now is.
+	session, endSession := context.WithCancel(now)
 	defer endSession()
 	grace := context.AfterFunc(ctx, func() { time.AfterFunc(remote.SSHKillDelay, endSession) })
 	defer grace()
