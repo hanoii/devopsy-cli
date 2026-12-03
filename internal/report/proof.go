@@ -6,7 +6,6 @@ import (
 	"io"
 	"strings"
 	"sync"
-	"time"
 	"unicode/utf8"
 )
 
@@ -252,10 +251,13 @@ func (s sinks) Relayed(line string) {
 // or end is read by its shape only until a whole token follows it (digitsIn): what shows of bytes
 // that hold no whole token, and how long they wait, is the same whatever the token, so a program
 // that sees what the operator's devopsy shows of its guesses learns nothing of the token's digits.
-// What could still be the start of a frame waits at most a pause (heldTail) for the rest, so a frame
-// cut short never hides what follows; what could still be the first announcement waits for its
-// rest whatever the pause, since what comes before it is the server's or ssh's and its rest is
-// the head's very next write. Its writes may come from any goroutine.
+// What could still be a frame waits for its rest however late it comes (ssh may deliver a frame in
+// two packets): a frame's start or end with fewer digits than a token shows nothing when let go,
+// so waiting hides nothing, and a pause letting it go would show the rest of a token cut in its
+// digits as plain output; a start with the whole token is devopsy's alone, and waits for its end,
+// a newline, maxFrame bytes or the stream's end. What could still be the first announcement waits
+// for its rest too: what comes before it is the server's or ssh's, and its rest is the head's next
+// write. Its writes may come from any goroutine.
 type ProofReader struct {
 	mu   sync.Mutex
 	sink Sink
@@ -265,12 +267,8 @@ type ProofReader struct {
 	told  bool
 	// lineStart: the last plain byte ended a line, or none came yet.
 	lineStart bool
-	// held is what may still be a frame's start or the announcement, waiting for more, past a pause
-	// when kept; gen counts writes, so a pause's release lets go only of what the write it was armed
-	// for held.
+	// held is what may still be a frame or the announcement, waiting for more.
 	held []byte
-	kept bool
-	gen  int
 	// part is a line whose parts came so far, of a relayed line with partRelayed; inPart says one
 	// is pending.
 	part        []byte
@@ -297,30 +295,13 @@ func (r *ProofReader) Token(token string) *ProofReader {
 func (r *ProofReader) Write(p []byte) (int, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.gen++
 	data := p
 	if len(r.held) > 0 {
 		data = append(r.held, p...)
 		r.held = nil
 	}
 	r.read(data, false)
-	if len(r.held) > 0 && !r.kept {
-		gen := r.gen
-		time.AfterFunc(heldTail, func() { r.release(gen) })
-	}
 	return len(p), nil
-}
-
-// release lets go of what a write held, as plain output, unless a write came since.
-func (r *ProofReader) release(gen int) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.gen != gen || len(r.held) == 0 || r.kept {
-		return
-	}
-	held := r.held
-	r.held = nil
-	r.read(held, true)
 }
 
 // Flush lets go of what r holds, as plain output: a frame's start, the announcement's, a line whose
@@ -328,15 +309,14 @@ func (r *ProofReader) release(gen int) {
 func (r *ProofReader) Flush() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.gen++
 	held := r.held
 	r.held = nil
 	r.read(held, true)
 	r.breakPart()
 }
 
-// read reads data; what may still be a frame or the announcement is held, unless final (a pause
-// passed, the stream ended), when it is plain output.
+// read reads data; what may still be a frame or the announcement is held, unless final (the stream
+// ended), when it is plain output.
 func (r *ProofReader) read(data []byte, final bool) {
 	var plain []byte
 	put := func() {
@@ -346,16 +326,16 @@ func (r *ProofReader) read(data []byte, final bool) {
 		}
 	}
 	defer put()
-	hold := func(from int, kept bool) {
+	hold := func(from int) {
 		put()
-		r.held, r.kept = append([]byte(nil), data[from:]...), kept
+		r.held = append([]byte(nil), data[from:]...)
 	}
 	for i := 0; i < len(data); {
 		c := data[i]
 		if r.token == "" && !r.told {
 			switch n, tok, told := announced(data[i:]); {
 			case n < 0 && !final:
-				hold(i, true)
+				hold(i)
 				return
 			case told:
 				// The first announcement is the stream's, its token none when it holds none: a
@@ -382,7 +362,7 @@ func (r *ProofReader) read(data []byte, final bool) {
 			}
 			switch {
 			case n < 0:
-				hold(i, false)
+				hold(i)
 				return
 			case f.whole:
 				put()

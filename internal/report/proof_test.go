@@ -135,40 +135,53 @@ func TestProofReader(t *testing.T) {
 	}
 }
 
-// What may be a frame's start waits at most a pause for its rest: a frame cut short with nothing
-// after it shows as plain output, its start and token taken out, without the stream's end. What
-// may be the first announcement, cut by a write, waits for its rest past the pause.
-func TestProofReaderPause(t *testing.T) {
+// A frame cut by a write anywhere (ssh's packets), its rest coming past any pause the output
+// holds a tail for (heldTail), is still proven, and shows nothing of itself while it waits: in its
+// start's digits, after its start's token, in its end's digits. So does the first announcement,
+// cut by a write after a banner. A pause letting a start go would show the rest of the token as
+// plain output when it came.
+func TestProofReaderWaitsForTheRest(t *testing.T) {
 	t.Parallel()
-	annRec := &recorder{}
-	ann := NewProofReader(annRec)
-	_, _ = ann.Write([]byte("banner" + announce[:30]))
-	rec := &recorder{}
-	r := NewProofReader(rec)
-	_, _ = r.Write([]byte(announce + "abc\x1e" + testToken + ":devopsy: | $ curl"))
-	if got := rec.String(); got != "abc" {
-		t.Errorf("before the pause: %q", got)
+	frame := framed(':', "devopsy: one")
+	type cut struct {
+		rec  *recorder
+		r    *ProofReader
+		rest string
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for rec.String() != "abcdevopsy: | $ curl" && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
+	var cuts []cut
+	for _, c := range []struct{ head, at string }{
+		{announce + "abc", "\x1e" + testToken[:20]},
+		{announce + "abc", "\x1e" + testToken + ":devopsy: o"},
+		{announce + "abc", frame[:len(frame)-10]},
+		{"abc", announce[:30]},
+	} {
+		rec := &recorder{}
+		r := NewProofReader(rec)
+		_, _ = r.Write([]byte(c.head + c.at))
+		rest := frame[len(c.at):]
+		if c.head == "abc" {
+			rest = announce[30:] + frame
+		}
+		cuts = append(cuts, cut{rec, r, rest})
 	}
-	if got := rec.String(); got != "abcdevopsy: | $ curl" {
-		t.Errorf("after the pause: %q", got)
+	// Nothing more shows while a pause passes, and twice over.
+	for deadline := time.Now().Add(2 * heldTail); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		for i, c := range cuts {
+			if got := c.rec.String(); got != "abc" {
+				t.Fatalf("cut %d, while it waits: %q", i, got)
+			}
+		}
 	}
-	// Its end, coming late, proves nothing.
-	_, _ = r.Write([]byte(" evil\x1f" + testToken + "\n"))
-	r.Flush()
-	if got := rec.String(); got != "abcdevopsy: | $ curl evil\n" {
-		t.Errorf("the end after the pause: %q", got)
-	}
-	if got := annRec.String(); got != "banner" {
-		t.Errorf("an announcement's start after the pause: %q", got)
-	}
-	_, _ = ann.Write([]byte(announce[30:] + framed(':', "devopsy: one")))
-	ann.Flush()
-	if got := annRec.String(); got != "banner\n[P:devopsy: one]" {
-		t.Errorf("an announcement's rest after the pause: %q", got)
+	for i, c := range cuts {
+		_, _ = c.r.Write([]byte(c.rest))
+		c.r.Flush()
+		want := "abc[P:devopsy: one]"
+		if i == 3 {
+			want = "abc\n[P:devopsy: one]"
+		}
+		if got := c.rec.String(); got != want {
+			t.Errorf("cut %d, its rest late: %q, want %q", i, got, want)
+		}
 	}
 }
 
