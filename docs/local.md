@@ -167,8 +167,8 @@ this machine's 127.0.0.1 and carries each connection to 127.0.0.1:<port>
 inside the service's first container, the one `--shell` opens, over the
 target's SSH session (`devopsy @prod --forward 9000:traefik:8080`). The
 local port defaults to the service's; 0 takes any free one. It reaches
-what the container reaches on its own loopback, a port bound only there
-included.
+what the container reaches on 127.0.0.1, a port bound only there
+included; a service listening on `::1` alone is not reached.
 
 It needs no `ssh -L` and no tool in the service's image, so it works
 with a restricted key and for a project user: on the server, devopsy
