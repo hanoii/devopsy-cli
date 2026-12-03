@@ -1,0 +1,35 @@
+package remote
+
+import (
+	"os/exec"
+	"strings"
+	"testing"
+
+	"github.com/hanoii/devopsy-cli/internal/report"
+)
+
+// A line a script says through framedLines too long for one frame (a sync's marker with a
+// server's host keys, a message naming long paths) still reaches the operator proven, as a line
+// the server's devopsy says goes in parts (report.Frames): a marker in it still steers.
+//
+// Review round 1, a bug: framedLines writes each line as one frame whatever its length, and the
+// reader takes a frame past report.maxFrame for plain output, so such a line shows unproven and
+// a marker in it is lost (a holder's SyncMarker: the push never starts).
+func TestFramedLinesPastAFrame(t *testing.T) {
+	t.Parallel()
+	keys := strings.Repeat("ssh-rsa AAAAB3NzaC1yc2E,", 200)
+	cmd := exec.Command("sh", "-c", proofHead(false)+"base=/srv/shop/prod sync_id=1.2 sync_hostkeys="+Quote(keys)+"\n"+
+		framedLines(SyncMarker+`$base	$sync_id	${sync_hostkeys:-}`)+"\n")
+	var errs strings.Builder
+	cmd.Stderr = &errs
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("%v: %q", err, errs.String())
+	}
+	got := &proofSink{}
+	r := report.NewProofReader(got)
+	_, _ = r.Write([]byte(errs.String()))
+	r.Flush()
+	if want := SyncMarker + "/srv/shop/prod\t1.2\t" + keys; len(got.proven) != 1 || got.proven[0] != want {
+		t.Errorf("a long marker not proven: proven %d lines, plain %d bytes", len(got.proven), got.plain.Len())
+	}
+}
