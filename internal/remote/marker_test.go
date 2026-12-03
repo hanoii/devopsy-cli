@@ -151,7 +151,7 @@ func TestSessionMarkersProvenOnly(t *testing.T) {
 // reader takes out included: a session whose only output for longer than the clock's first
 // silence is proven markers, which nothing past the reader sees, is never said silent.
 //
-// Not parallel: it sets DEVOPSY_SSH_COMMAND (t.Setenv).
+// Not parallel: it sets DEVOPSY_SSH_COMMAND and HeartbeatEveryEnv (t.Setenv).
 func TestSilenceHearsWhatTheReaderTakes(t *testing.T) {
 	bin := t.TempDir()
 	write(t, filepath.Join(bin, "fakessh"), "#!/bin/sh\nfor a; do s=$a; done\nexec sh -c \"$s\"\n")
@@ -159,14 +159,18 @@ func TestSilenceHearsWhatTheReaderTakes(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("DEVOPSY_SSH_COMMAND", filepath.Join(bin, "fakessh"))
+	// A first silence of one beat, the shortest the heartbeat's variable gives.
+	t.Setenv(HeartbeatEveryEnv, "1")
+	beat := HeartbeatEvery()
 	var said, found atomic.Int32
-	clock := report.New(io.Discard, false, 0).Silence(2*time.Second, time.Minute, func([]string, time.Duration) string {
+	clock := report.New(io.Discard, false, 0).Silence(beat, time.Minute, func([]string, time.Duration) string {
 		said.Add(1)
 		return "silent"
 	})
 	defer clock.Stop()
-	// A marker every half second for three seconds, four to a first silence.
-	script := `i=0; while [ $i -lt 6 ]; do printf '\036%s:%s\037%s\n' "$dv_proof" '` + SyncMarker + `/b' "$dv_proof" >&2; sleep 0.5; i=$((i + 1)); done`
+	// A marker every quarter beat for a beat and a half, four to a first silence.
+	script := `i=0; while [ $i -lt 6 ]; do printf '\036%s:%s\037%s\n' "$dv_proof" '` + SyncMarker + `/b' "$dv_proof" >&2; sleep ` +
+		strconv.FormatFloat(beat.Seconds()/4, 'f', -1, 64) + `; i=$((i + 1)); done`
 	var so, o bytes.Buffer
 	marks := map[string]func(string){SyncMarker: func(string) { found.Add(1) }}
 	if _, err := (Call{Target: &Target{Host: "h"}, Script: script, Stdin: strings.NewReader(""), Stdout: &so, Stderr: &o, Marks: marks, Silence: clock}).Run(context.Background()); err != nil {
