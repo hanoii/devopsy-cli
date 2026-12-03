@@ -36,22 +36,44 @@ const (
 	DoorDockerLink  = "/usr/local/bin/docker"
 )
 
+// doorLogin are the drop-in's login settings, written by doorDropIn and checked by
+// doorSSHDTakes as sshd -T prints them: nothing of the home runs at a login (~/.ssh/rc), which
+// a leaked key would leave for the next login of a key kept, and nothing is forwarded, devopsy
+// forwarding nothing for a project user: a process a leaked key left could use an operator's
+// forwarded agent. DisableForwarding is not enough alone: sshd before OpenSSH 10.0 still
+// forwarded X11 and an agent with it, and before 10.4 a tunnel.
+var doorLogin = [][2]string{
+	{"PermitUserRC", "no"},
+	{"DisableForwarding", "yes"},
+	{"AllowAgentForwarding", "no"},
+	{"X11Forwarding", "no"},
+	{"PermitTunnel", "no"},
+	{"AllowTcpForwarding", "no"},
+	{"AllowStreamLocalForwarding", "no"},
+}
+
 // doorDropIn is sshd's part: a project user's keys are its deploy user's, asked of devopsy,
-// never its own ~/.ssh/authorized_keys, and nothing of its home runs at a login (~/.ssh/rc),
-// which a leaked key would leave for the next login of a key kept. No agent, X11 or tunnel is
-// forwarded to it: devopsy forwards none, and a process a leaked key left could use an
-// operator's forwarded agent. A Match ends with its included file.
+// never its own ~/.ssh/authorized_keys, then doorLogin. A Match ends with its included file.
 func doorDropIn(deploy string) string {
-	return "# Written by devopsy (devopsy @<server> --project-users add): a project user's keys are\n" +
+	s := "# Written by devopsy (devopsy @<server> --project-users add): a project user's keys are\n" +
 		"# its deploy user's, asked of devopsy, never its own ~/.ssh/authorized_keys.\n" +
 		"Match Group " + DoorGroup + "\n" +
 		"\tAuthorizedKeysFile none\n" +
 		"\tAuthorizedKeysCommand " + DoorKeysCommand + " %u\n" +
-		"\tAuthorizedKeysCommandUser " + deploy + "\n" +
-		"\tPermitUserRC no\n" +
-		"\tAllowAgentForwarding no\n" +
-		"\tX11Forwarding no\n" +
-		"\tPermitTunnel no\n"
+		"\tAuthorizedKeysCommandUser " + deploy + "\n"
+	for _, kv := range doorLogin {
+		s += "\t" + kv[0] + " " + kv[1] + "\n"
+	}
+	return s
+}
+
+// doorLoginTaken is doorLogin as sshd -T prints it, one quoted word each, for a shell's for.
+func doorLoginTaken() string {
+	w := make([]string, len(doorLogin))
+	for i, kv := range doorLogin {
+		w[i] = Quote(strings.ToLower(kv[0]) + " " + kv[1])
+	}
+	return strings.Join(w, " ")
 }
 
 // doorKept are the variables the door's sudo rule keeps: the session's address in its two
@@ -282,8 +304,8 @@ if ! { printf '%s\n' "$eff" | grep -qx 'authorizedkeysfile none' &&
   exit 1
 fi
 # sshd takes each setting's first value: a Match ahead of devopsy's could leave the user's
-# ~/.ssh/rc running at a login, or forward it an agent.
-for want in 'permituserrc no' 'allowagentforwarding no' 'x11forwarding no' 'permittunnel no'; do
+# ~/.ssh/rc running at a login, or forward it an agent or a port.
+for want in ` + doorLoginTaken() + `; do
   printf '%s\n' "$eff" | grep -qx "$want" || {
     ` + echoLine(report.ErrorLevel, "sshd does not take "+DoorSSHDropIn+"'s $want for $user: another value comes first", report.Fix("drop that setting from the Match or the file sshd reads before it, for the "+DoorGroup+" group")) + `
     exit 1

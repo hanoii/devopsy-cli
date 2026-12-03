@@ -709,9 +709,7 @@ DEVOPSY_UID=` + doorClaim(t, "doorcache", "prod") + ` COMPOSE_PROJECT_NAME=doorc
 // Nothing of a project user's home runs at its login: neither ~/.ssh/rc (sshd's PermitUserRC
 // no, in devopsy's drop-in) nor ~/.profile (its login shell, devopsy's, reads none). A leaked
 // key writes one, its removal leaves it, and the next login of a key kept or rotated in would
-// run it as that user, whatever it starts outliving the key. Nor does
-// an operator's forwarded agent reach the user's session, where a process a leaked key left
-// could use it.
+// run it as that user, whatever it starts outliving the key.
 func TestDoorLoginRunsNothingOfTheHome(t *testing.T) {
 	user := doorUser(t, "opusrc")
 	ran := "/tmp/opusrc-ran"
@@ -757,9 +755,57 @@ S`, `ssh -o BatchMode=yes -T ` + user + `@doorsrv 'exec "${SHELL:-/bin/sh}" -l' 
 			t.Errorf("a login shell ran the home's ~/.profile: %s", login)
 		}
 	}
+}
+
+// sshd forwards a project user nothing (devopsy's drop-in): no agent, which a process a leaked
+// key left could use, and no port or socket either way, here to another server's sshd, an
+// address the firewall lets the user's processes reach. The control is the same forwards
+// working once a drop-in sshd reads first gives them back to that user.
+func TestDoorLoginForwardsNothing(t *testing.T) {
+	doorServerAs(t, "doorsrv2")
+	user := doorUser(t, "opfwd")
+	sock := "/tmp/opfwd.sock"
+	t.Cleanup(func() { doorRoot(t, "rm -f "+sock) })
 	out, code := op(t, "/", `eval "$(ssh-agent -s)" >/dev/null && ssh -A -o BatchMode=yes `+user+`@doorsrv 'echo "agent:${SSH_AUTH_SOCK:-none}"' 2>&1; kill "$SSH_AGENT_PID"`)
 	if code != 0 || !strings.Contains(out, "agent:none") {
 		t.Errorf("an operator's agent reached the project user's session (%d): %s", code, out)
+	}
+	// -W opens the channel -L and -D open, and prints the other sshd's banner when let; an -R
+	// sshd refuses fails the login under ExitOnForwardFailure.
+	ssh := "ssh -o BatchMode=yes -o ExitOnForwardFailure=yes "
+	direct := ssh + "-W doorsrv2:22 " + user + "@doorsrv </dev/null 2>/dev/null | head -c 4"
+	remotes := map[string]string{"a port": "-R 0:127.0.0.1:9", "a socket": "-R " + sock + ":127.0.0.1:9"}
+	if out, _ := op(t, "/", direct); out == "SSH-" {
+		t.Errorf("a project user's -W reached another server's sshd")
+	}
+	for what, fwd := range remotes {
+		if out, code := op(t, "/", ssh+fwd+" "+user+"@doorsrv true 2>&1"); code == 0 {
+			t.Errorf("a project user's -R of %s went through: %s", what, out)
+		}
+	}
+	// The control: a Match of the user's own, read before devopsy's, sshd taking each first value,
+	// with no socket left where its -R binds.
+	doorRoot(t, "rm -f "+sock)
+	reload := `sshd -t && kill -HUP "$(cat /run/sshd.pid)"`
+	t.Cleanup(func() {
+		doorRoot(t, "rm -f /etc/ssh/sshd_config.d/00-opfwd.conf && "+reload)
+		eventually(t, 10*time.Second, "sshd back after the control", func() bool {
+			_, code := op(t, "/", "ssh -o BatchMode=yes "+user+"@doorsrv true")
+			return code == 0
+		})
+	})
+	if out, code := doorRoot(t, "printf 'Match User "+user+"\n\tDisableForwarding no\n\tAllowTcpForwarding yes\n\tAllowStreamLocalForwarding yes\n' >/etc/ssh/sshd_config.d/00-opfwd.conf && "+reload); code != 0 {
+		t.Fatalf("forwarding given back (%d): %s", code, out)
+	}
+	// sshd takes the drop-in as it starts again on its HUP, refusing logins meanwhile.
+	eventually(t, 10*time.Second, "the control: -W with forwarding given back", func() bool {
+		out, _ := op(t, "/", direct)
+		return out == "SSH-"
+	})
+	for what, fwd := range remotes {
+		if out, code := op(t, "/", ssh+fwd+" "+user+"@doorsrv true 2>&1"); code != 0 {
+			t.Errorf("the control: -R of %s with forwarding given back (%d): %s", what, code, out)
+		}
 	}
 }
 
@@ -1739,8 +1785,8 @@ exit 1`)
 // reaches them all and the resolver still answers. A door project's container reaches no
 // metadata service either. --server-info says when the host's rules are not devopsy's (an
 // ACCEPT ahead of the jump, the chain emptied) and add, or the boot's loader, loads them
-// again. A sync works under it, between servers (TestDoorSyncAcrossDoorServers, its forward
-// on the child the project user's sshd) and to its own server at another address.
+// again. A sync works under it, between servers (TestDoorSyncAcrossDoorServers) and to its
+// own server at another address.
 func TestDoorFirewall(t *testing.T) {
 	web := `    image: busybox:1.37
     user: "${DEVOPSY_UID:?}:${DEVOPSY_UID:?}"
