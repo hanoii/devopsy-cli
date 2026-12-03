@@ -2,6 +2,7 @@ package remote
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -955,18 +956,11 @@ const CheckStartAgain = 3
 // side says the outcome (a restore's data step past its first write: restoreOutcome),
 // nothing. A first one leaves its environment's directory too: --destroy, or --releases
 // remove failed, takes it away. $rel and $id are set.
-var NotLive = `not_live() {
-  ! command -v not_live_hook >/dev/null 2>&1 || not_live_hook
-  touch "$rel/` + FailedFile + `"
-  case ${2:-} in
-    ` + NotLiveSaid + `) ` + saidOutcome("release $id not made current: nothing live changed, and the release stays on the server, marked failed") + ` ;;
-    ` + NotLiveTold + `) ;;
-    '') devopsy --say error "release $id not made current ($1)" "nothing live changed: the release stays on the server, marked failed" ;;
-    *) devopsy --say error "release $id not made current: $2 failed ($1)" "nothing live changed: the release stays on the server, marked failed" ;;
-  esac
-  exit "$1"
-}
-`
+var NotLive = notLive(`  ! command -v not_live_hook >/dev/null 2>&1 || not_live_hook
+  touch "$rel/`+FailedFile+`"
+`, "release $id not made current: nothing live changed, and the release stays on the server, marked failed",
+	`"release $id not made current ($1)" "nothing live changed: the release stays on the server, marked failed"`,
+	`"release $id not made current: $2 failed ($1)" "nothing live changed: the release stays on the server, marked failed"`)
 
 // NotLiveSaid is not_live's second argument when what failed said its own error, and
 // NotLiveTold when devopsy on the operator's side says the outcome.
@@ -979,16 +973,26 @@ const (
 // restore stays as it was. Its error is the default, naming what failed when given (the
 // restored release's steps, --release-steps, say none when one fails); "said" when what
 // failed said its own, the outcome then info; "told", nothing.
-var RollbackNotLive = `not_live() {
-  case ${2:-} in
-    ` + NotLiveSaid + `) ` + saidOutcome("nothing changed: current is still ${prev#releases/}") + ` ;;
+var RollbackNotLive = notLive("", "nothing changed: current is still ${prev#releases/}",
+	`"nothing changed: current is still ${prev#releases/}"`,
+	`"nothing changed: current is still ${prev#releases/}" "$2 failed ($1)"`)
+
+// notLive is a not_live, its modes the same for every activation: first runs before any, then
+// each mode's words, outcome the info line after an error said above (said), err the error
+// alone (no second argument) and named the error naming what failed ($2), both --say's
+// arguments as shell words.
+func notLive(first, outcome, err, named string) string {
+	return `not_live() {
+` + first + `  case ${2:-} in
+    ` + NotLiveSaid + `) ` + saidOutcome(outcome) + ` ;;
     ` + NotLiveTold + `) ;;
-    '') devopsy --say error "nothing changed: current is still ${prev#releases/}" ;;
-    *) devopsy --say error "nothing changed: current is still ${prev#releases/}" "$2 failed ($1)" ;;
+    '') devopsy --say error ` + err + ` ;;
+    *) devopsy --say error ` + named + ` ;;
   esac
   exit "$1"
 }
 `
+}
 
 // Phases are the remote parts of a release's or rollback's steps, as
 // devopsy arguments.
@@ -1094,8 +1098,8 @@ func firstDown(projectName string) string {
 // devopsy gone (sync_gone: stderr is .devopsy-sync.log by then). The
 // tail ends once it has copied everything the script wrote: it watches a
 // sleeper (--pid), never the shell, which only its parent may reap (a
-// zombie is alive to --pid, as to kill -0). The EXIT trap, which keeps
-// the exit status, ends and reaps the sleeper and waits for the tail (on
+// zombie is alive to --pid, as to kill -0). The EXIT trap's part (fo_exit,
+// run by on_exit) ends and reaps the sleeper and waits for the tail (on
 // a -t session the pty hangs up as soon as the shell exits, which cut the
 // last lines); a helper that finds the shell gone without its trap
 // (killed) ends the sleeper, whoever reaps it then. Each waits for the
@@ -1106,7 +1110,7 @@ func firstDown(projectName string) string {
 // None of the three holds the locks (5, 6, 8, 9: a lock the script drops
 // before its run step must go then) nor the sync's answer. Without GNU's
 // tail (macOS, in tests), as before.
-const followOutput = `if tail --version >/dev/null 2>&1; then
+var followOutput = `if tail --version >/dev/null 2>&1; then
   (umask 077; : >>"$out")
   fo_tag="${fo_tag:-$(date -u '+%Y%m%d%H%M%S').$$}"
   echo "` + LogSection + `$(date -u '+%Y-%m-%d %H:%M:%S') $fo_tag" >>"$out" || true
@@ -1117,17 +1121,18 @@ const followOutput = `if tail --version >/dev/null 2>&1; then
     fo_live() { fo_st=$(sed -n 's/^State:[[:space:]]*//p' /proc/$1/status 2>/dev/null) && [ -n "$fo_st" ] && [ "${fo_st%% *}" != Z ]; }
     # fo_drain: the tail's end once its sleeper is gone, waited for at most fo_wait tenths.
     fo_drain() { fo_n=0; while fo_live $fo_tp && [ $fo_n -lt $fo_wait ]; do sleep 0.1; fo_n=$((fo_n + 1)); done; kill -9 $fo_tp 2>/dev/null || true; }
-    sleep infinity </dev/null >/dev/null 2>&1 3<&- 5>&- 6>&- 8>&- 9>&- &
+    sleep infinity </dev/null >/dev/null 2>&1 ` + bgClosed() + ` &
     fo_sl=$!
-    tail -c +$((fo_off + 1)) -s 0.2 --pid=$fo_sl -f "$out" </dev/null 3<&- 5>&- 6>&- 8>&- 9>&- >&2 &
+    tail -c +$((fo_off + 1)) -s 0.2 --pid=$fo_sl -f "$out" </dev/null ` + bgClosed() + ` >&2 &
     fo_tp=$!
     ( while fo_live $$; do sleep 1; done
-      kill -9 $fo_sl; fo_drain ) </dev/null >/dev/null 2>&1 3<&- 5>&- 6>&- 8>&- 9>&- &
+      kill -9 $fo_sl; fo_drain ) </dev/null >/dev/null 2>&1 ` + bgClosed() + ` &
     fo_hp=$!
     echo "` + SwitchMarker + ` $fo_tag" >&2 || true
     # fo_end: the part's end, once the tail relayed the rest: in the server's log alone.
     fo_end() { devopsy --say info "the server's part ended at $(date -u '+%Y-%m-%d %H:%M:%S') UTC, exit $1" || true; }
-    trap 'fo_s=$?; kill -9 $fo_hp 2>/dev/null || true; kill -9 $fo_sl 2>/dev/null || true; wait $fo_sl 2>/dev/null || true; fo_drain; wait $fo_tp 2>/dev/null || true; fo_end $fo_s; [ "$fo_s" != 255 ] || fo_s=254; exit $fo_s' EXIT
+    # fo_exit: on_exit's part (NoExit255), the tail's end once it relayed the rest.
+    fo_exit() { kill -9 $fo_hp 2>/dev/null || true; kill -9 $fo_sl 2>/dev/null || true; wait $fo_sl 2>/dev/null || true; fo_drain; wait $fo_tp 2>/dev/null || true; fo_end "$1"; }
   fi
   exec >>"$out" 2>&1
 fi
@@ -1151,7 +1156,7 @@ const WatchEnv = "DEVOPSY_INTERNAL_WATCH"
 const WatchSessionFlag = "--watch-session"
 
 // watchSession starts devopsy --watch-session in the background on the
-// session's stdin (only fd 4 reaches it: a background job's stdin is
+// session's stdin (only fd 7 reaches it: a background job's stdin is
 // /dev/null), and gives every command after it /dev/null as stdin, so
 // none can eat or wait on what comes in. With answer (a sync), what
 // comes in reaches the script's fd 3 through a fifo: devopsy's go or
@@ -1195,10 +1200,16 @@ rm -f "$ws_fifo"
 		beats = HolderQuietBeats
 	}
 	args += ` ${` + HeartbeatEnv + `:+--heartbeat $((` + HeartbeatEnv + ` * ` + strconv.Itoa(beats) + `))}`
-	start := `exec 4<&0 </dev/null
-devopsy ` + WatchSessionFlag + ` ` + args + ` --armed "$ws_armed" <&4 4<&- 3<&- 8>&- 9>&- >/dev/null 2>&1 &
+	// The session's stdin passes on fd 7, free here (the pending file's comes later), every
+	// other fd closed for the watcher but a sync's answer's write end (5).
+	keep := []int{}
+	if answer {
+		keep = append(keep, 5)
+	}
+	start := `exec 7<&0 </dev/null
+devopsy ` + WatchSessionFlag + ` ` + args + ` --armed "$ws_armed" <&7 ` + bgClosed(keep...) + ` >/dev/null 2>&1 &
 watch_pid=$!
-exec 4<&-
+exec 7<&-
 `
 	if answer {
 		start += "exec 5>&-\n"
@@ -1280,9 +1291,9 @@ fi
 func releaseTarDetached(projectName, log string) string {
 	return `rs_tar="cd \"\$base/current\" && echo \"` + LogSection + `\$(date -u '+%Y-%m-%d %H:%M:%S') snapshot.\$rs_id\" && COMPOSE_PROJECT_NAME=` + Quote(projectName) + ` exec nice devopsy ` + quoteAll([]string{SnapshotStepFlag, "release-tar"}) + ` \"\$rs_id\" $$"
 if command -v setsid >/dev/null 2>&1; then
-  base="$base" rs_id="$rs_id" setsid sh -c "$rs_tar" </dev/null >>` + log + ` 2>&1 3<&- 5>&- 7<&- 8>&- 9>&- &
+  base="$base" rs_id="$rs_id" setsid sh -c "$rs_tar" </dev/null >>` + log + ` 2>&1 ` + bgClosed(6) + ` &
 else
-  base="$base" rs_id="$rs_id" sh -c "$rs_tar" </dev/null >>` + log + ` 2>&1 3<&- 5>&- 7<&- 8>&- 9>&- &
+  base="$base" rs_id="$rs_id" sh -c "$rs_tar" </dev/null >>` + log + ` 2>&1 ` + bgClosed(6) + ` &
 fi
 `
 }
@@ -1372,11 +1383,36 @@ fi
 `
 }
 
-// NoExit255 keeps a script's own exit status off 255, ssh's for a
-// connection that failed or was lost (sshLost on the operator's side): a
-// step that exits 255 (drush on a PHP error) ends the script with 254.
-// followOutput's EXIT trap, which replaces this one, does the same.
-const NoExit255 = "trap 'ec=$?; [ \"$ec\" != 255 ] || exit 254' EXIT\n"
+// bgClosed is the redirections that close, for a job a script starts in the background,
+// every fd a script holds something on (3 to 9: the answer's fifo, the activity record's lock,
+// the sync, snapshot, pending, image and release locks) but keep: a job that outlives the
+// script would hold its locks, and what it holds open the script's answer. One list for every
+// such job, so a fd a script starts holding is closed for all of them.
+func bgClosed(keep ...int) string {
+	var r []string
+	for fd := 3; fd <= 9; fd++ {
+		if !slices.Contains(keep, fd) {
+			r = append(r, strconv.Itoa(fd)+">&-")
+		}
+	}
+	return strings.Join(r, " ")
+}
+
+// NoExit255 is the EXIT trap of every script that has one, on_exit, its parts each run where
+// the script defined it: the activity's end where the script wrote a start (act_end,
+// activityHelpers), the server's part's end once followOutput went (fo_exit), then the exit
+// status kept off 255, ssh's for a connection that failed or was lost (sshLost on the
+// operator's side): a step that exits 255 (drush on a PHP error) ends the script with 254.
+// The status is the script's through every part.
+const NoExit255 = `on_exit() {
+  oe_s=$1
+  ! command -v act_end >/dev/null 2>&1 || act_end "$oe_s"
+  ! command -v fo_exit >/dev/null 2>&1 || fo_exit "$oe_s"
+  [ "$oe_s" != 255 ] || oe_s=254
+  exit "$oe_s"
+}
+trap 'on_exit $?' EXIT
+`
 
 // LogSection starts each activation's part of ServerLogFile, before its
 // time (UTC, logTime's layout), where --log puts it among the session's
