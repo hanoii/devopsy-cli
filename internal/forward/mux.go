@@ -37,6 +37,10 @@ type mux struct {
 	mu      sync.Mutex
 	streams map[uint32]*stream
 	last    uint32 // the highest id opened, every id up to it opened once
+	// slots are the streams counted against MaxStreams: a stream leaves the count once its
+	// ends crossed (stream.crossed), the same moment on both sides of the pipe, never when
+	// its socket is done here, which the other end cannot see.
+	slots int
 
 	// dial is the relay's: a socket to the service's port, or the reason of a reset.
 	dial func() (halfCloser, byte)
@@ -61,12 +65,23 @@ func newMux(relay bool, r io.Reader, w io.Writer) *mux {
 
 // send writes one frame, whole: a failed write is the session gone, which ends the mux.
 func (m *mux) send(kind byte, id uint32, payload []byte) error {
+	return m.sendEnding(nil, kind, id, payload)
+}
+
+// sendEnding is send, and with s, the frame ends s's sending (a close-write or a reset): s
+// leaves the count while the frame is written and before any frame after it, so the other
+// end, which counts it out when it reads that frame, never counts more than this one when it
+// reads a later open.
+func (m *mux) sendEnding(s *stream, kind byte, id uint32, payload []byte) error {
 	m.wmu.Lock()
 	defer m.wmu.Unlock()
 	m.wbuf = appendFrame(m.wbuf[:0], kind, id, payload)
 	if _, err := m.w.Write(m.wbuf); err != nil {
 		m.end(ErrSessionGone)
 		return ErrSessionGone
+	}
+	if s != nil {
+		s.crossed(true, kind == kindReset)
 	}
 	return nil
 }
@@ -140,7 +155,7 @@ func (m *mux) handle(f frame) error {
 			m.mu.Unlock()
 			return protocolErr("stream %d opened again", f.id)
 		}
-		if len(m.streams) >= MaxStreams {
+		if m.slots >= MaxStreams {
 			m.mu.Unlock()
 			return protocolErr("more than %d streams", MaxStreams)
 		}
@@ -181,16 +196,19 @@ func (m *mux) handle(f frame) error {
 			return protocolErr("data on stream %d past its window", f.id)
 		}
 		s.recvCredit -= len(f.payload)
-		s.queue = append(s.queue, append([]byte(nil), f.payload...))
+		s.queue = append(s.queue, f.payload...)
 		s.cond.Broadcast()
 	case kindCloseWrite:
 		s.mu.Lock()
-		defer s.mu.Unlock()
 		if s.peerClosed {
+			s.mu.Unlock()
 			return protocolErr("a second close-write on stream %d", f.id)
 		}
 		s.peerClosed = true
 		s.cond.Broadcast()
+		s.mu.Unlock()
+		// Counted out here, before the next frame is read: an open behind it on the pipe.
+		s.crossed(false, true)
 	case kindReset:
 		s.reset(0, false)
 		if m.onReset != nil {
@@ -209,18 +227,19 @@ func (m *mux) handle(f frame) error {
 	return nil
 }
 
-// newStream registers stream id, m.mu held.
+// newStream registers stream id and counts it, m.mu held.
 func (m *mux) newStream(id uint32) *stream {
-	s := &stream{m: m, id: id, recvCredit: Window, sendCredit: Window}
+	s := &stream{m: m, id: id, recvCredit: Window, sendCredit: Window, counted: true}
 	s.cond = sync.NewCond(&s.mu)
 	m.streams[id] = s
+	m.slots++
 	return s
 }
 
 // open is the operator's: a new stream for a local connection, refused past MaxStreams.
 func (m *mux) open(conn halfCloser) error {
 	m.mu.Lock()
-	if len(m.streams) >= MaxStreams {
+	if m.slots >= MaxStreams {
 		m.mu.Unlock()
 		return errTooMany
 	}
@@ -237,10 +256,13 @@ func (m *mux) open(conn halfCloser) error {
 
 var errTooMany = errors.New("too many connections at once")
 
-func (m *mux) remove(id uint32) {
-	m.mu.Lock()
-	delete(m.streams, id)
-	m.mu.Unlock()
+// remove forgets s, and counts it out if its ends had not crossed (the mux's end, a reset
+// whose frame never went).
+func (s *stream) remove() {
+	s.crossed(true, true)
+	s.m.mu.Lock()
+	delete(s.m.streams, s.id)
+	s.m.mu.Unlock()
 }
 
 // stream is one TCP stream between its local socket and the frames: what the socket reads
@@ -253,13 +275,35 @@ type stream struct {
 	cond *sync.Cond
 	conn halfCloser // nil until the relay's dial answered
 
-	queue      [][]byte
+	// queue is what came in for the socket, in one buffer: never more than Window bytes,
+	// however small the frames.
+	queue      []byte
 	recvCredit int
 	sendCredit int
 	peerClosed bool // the other end's close-write came
 	readDone   bool // the socket's EOF, said with a close-write
 	writeDone  bool // the socket's write side closed after the other end's close-write
 	gone       bool // reset, or both directions done
+	// sentEnd and recvEnd are this end's close-write or reset sent and the other's read;
+	// counted, whether it still holds one of the mux's slots.
+	sentEnd, recvEnd, counted bool
+}
+
+// crossed records an end sent and an end read, and counts the stream out once both are.
+func (s *stream) crossed(sent, recv bool) {
+	s.mu.Lock()
+	s.sentEnd = s.sentEnd || sent
+	s.recvEnd = s.recvEnd || recv
+	free := s.counted && s.sentEnd && s.recvEnd
+	if free {
+		s.counted = false
+	}
+	s.mu.Unlock()
+	if free {
+		s.m.mu.Lock()
+		s.m.slots--
+		s.m.mu.Unlock()
+	}
 }
 
 func (s *stream) start(conn halfCloser) {
@@ -301,7 +345,7 @@ func (s *stream) pumpOut() {
 			}
 		}
 		if err == io.EOF {
-			if s.m.send(kindCloseWrite, s.id, nil) != nil {
+			if s.m.sendEnding(s, kindCloseWrite, s.id, nil) != nil {
 				return
 			}
 			s.mu.Lock()
@@ -338,9 +382,8 @@ func (s *stream) pumpIn() {
 			s.maybeDone()
 			return
 		}
-		b := s.queue[0]
-		s.queue[0] = nil
-		s.queue = s.queue[1:]
+		b := s.queue
+		s.queue = nil
 		s.mu.Unlock()
 		if _, err := s.conn.Write(b); err != nil {
 			s.reset(ResetOther, true)
@@ -373,7 +416,7 @@ func (s *stream) maybeDone() {
 	conn := s.conn
 	s.mu.Unlock()
 	conn.Close()
-	s.m.remove(s.id)
+	s.remove()
 }
 
 // reset ends the stream in both directions, its socket reset (no linger), and with send
@@ -395,8 +438,10 @@ func (s *stream) reset(reason byte, send bool) {
 		}
 		conn.Close()
 	}
-	s.m.remove(s.id)
+	// The reset goes before the stream leaves the count: the other end counts it out when it
+	// reads it.
 	if send {
-		_ = s.m.send(kindReset, s.id, []byte{reason})
+		_ = s.m.sendEnding(s, kindReset, s.id, []byte{reason})
 	}
+	s.remove()
 }

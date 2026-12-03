@@ -116,11 +116,24 @@ func (o Operator) Run(fromRelay io.Reader, toRelay io.Writer) error {
 		}
 	}()
 	go func() {
+		// An accept that fails for a while (out of file descriptors) is tried again, slower
+		// each time, as net/http does: the forward stays up and takes connections again.
+		var backoff time.Duration
 		for {
 			c, err := o.Listener.Accept()
 			if err != nil {
-				return
+				if errors.Is(err, net.ErrClosed) {
+					return
+				}
+				backoff = min(max(2*backoff, 5*time.Millisecond), time.Second)
+				select {
+				case <-m.done:
+					return
+				case <-time.After(backoff):
+				}
+				continue
 			}
+			backoff = 0
 			select {
 			case <-m.done:
 				c.Close()

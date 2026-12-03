@@ -30,6 +30,13 @@ func newPipes() *pipes {
 // listener's address and the ends' results.
 func forward(t *testing.T, port int, beat time.Duration, onReset func(uint32, byte)) (addr string, relayErr, opErr chan error, p *pipes) {
 	t.Helper()
+	return forwardOp(t, port, beat, Operator{OnReset: onReset})
+}
+
+// forwardOp is forward with the operator's callbacks op holds (its listener, beat and
+// OnReady the test's).
+func forwardOp(t *testing.T, port int, beat time.Duration, op Operator) (addr string, relayErr, opErr chan error, p *pipes) {
+	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -42,7 +49,8 @@ func forward(t *testing.T, port int, beat time.Duration, onReset func(uint32, by
 		p.fromRelayW.Close()
 	}()
 	go func() {
-		opErr <- Operator{Listener: ln, Beat: beat, OnReady: func() { close(ready) }, OnReset: onReset}.Run(p.fromRelayR, p.toRelayW)
+		op.Listener, op.Beat, op.OnReady = ln, beat, func() { close(ready) }
+		opErr <- op.Run(p.fromRelayR, p.toRelayW)
 		p.toRelayW.Close()
 	}()
 	t.Cleanup(func() {
@@ -434,14 +442,11 @@ func TestRelayRefusesBrokenFrames(t *testing.T) {
 	}
 }
 
-// Bug: the two ends count MaxStreams on maps that drift apart. The operator stops counting a
-// stream once its close-write is sent after the relay's (maybeDone), and opens the next on
-// the same pipe right behind it; the relay counts it until its pumpIn, another goroutine, has
-// taken that close-write and shut the service's side, which comes after serve already read the
-// open. An honest operator at MaxStreams whose client closes as another connects (a service
-// that answers and closes, under load) has the relay take the open for one past its cap and
-// end the whole forward as a protocol error. The operator's reset has the same race: it
-// removes the stream before it sends the reset, and the accept loop may open in between.
+// The relay counts a stream out of MaxStreams when it reads the frame that ends it, before the
+// next, as the operator counts it out when it writes that frame: an honest operator at the
+// cap whose client closes as another connects sends the open right behind the close-write, or
+// right behind a reset, and the relay takes it, never ending the forward as one stream past
+// its cap.
 func TestRelayCountsStreamsAsTheOperatorDoes(t *testing.T) {
 	t.Parallel()
 	// A service that answers nothing and closes at once: the relay's close-write comes first.
@@ -484,15 +489,74 @@ func TestRelayCountsStreamsAsTheOperatorDoes(t *testing.T) {
 			t.Fatal("no close-write from the relay")
 		}
 	}
-	// What the operator sends once its client of stream 1 closes and another connects: its
-	// close-write, after which stream 1 is done on its side, then the next open.
-	next := append(frameBytes(kindCloseWrite, 1, nil), frameBytes(kindOpen, MaxStreams+1, nil)...)
-	if _, err := inW.Write(next); err != nil {
-		t.Fatalf("the relay stopped reading: %v", err)
+	// What the operator sends once its client of a stream closes, or its socket fails, and
+	// another connects: the stream's close-write (the relay's crossed it) or its reset, then
+	// the next open. The new stream's close-write (its service closes at once) says the relay
+	// took the open.
+	for i, end := range [][]byte{frameBytes(kindCloseWrite, 1, nil), frameBytes(kindReset, 2, []byte{ResetOther})} {
+		id := uint32(MaxStreams + 1 + i)
+		if _, err := inW.Write(append(end, frameBytes(kindOpen, id, nil)...)); err != nil {
+			t.Fatalf("the relay stopped reading: %v", err)
+		}
+		select {
+		case got := <-closed:
+			if got != id {
+				t.Fatalf("a close-write of stream %d, not %d", got, id)
+			}
+		case err := <-done:
+			t.Fatalf("the relay ended on an honest operator's open %d: %v", id, err)
+		case <-time.After(10 * time.Second):
+			t.Fatalf("no close-write of stream %d", id)
+		}
+	}
+}
+
+// Past MaxStreams the operator refuses a connection here, said through OnRefused, and the
+// forward goes on: a stream that ends frees its place for the next.
+func TestForwardRefusesPastTheCap(t *testing.T) {
+	t.Parallel()
+	refused := make(chan struct{}, 1)
+	addr, _, opErr, _ := forwardOp(t, service(t, echo), time.Second, Operator{OnRefused: func() {
+		select {
+		case refused <- struct{}{}:
+		default:
+		}
+	}})
+	roundTrip := func(c *net.TCPConn) error {
+		if _, err := c.Write([]byte("x")); err != nil {
+			return err
+		}
+		_, err := io.ReadFull(c, make([]byte, 1))
+		return err
+	}
+	conns := make([]*net.TCPConn, MaxStreams)
+	for i := range conns {
+		conns[i] = dial(t, addr)
+		if err := roundTrip(conns[i]); err != nil {
+			t.Fatalf("connection %d: %v", i, err)
+		}
+	}
+	if err := roundTrip(dial(t, addr)); err == nil {
+		t.Error("a connection past the cap carried")
 	}
 	select {
-	case err := <-done:
-		t.Fatalf("the relay ended on an honest operator's open: %v", err)
-	case <-time.After(500 * time.Millisecond):
+	case <-refused:
+	case <-time.After(10 * time.Second):
+		t.Fatal("OnRefused not called")
+	}
+	_ = conns[0].CloseWrite()
+	if _, err := io.ReadAll(conns[0]); err != nil {
+		t.Fatal(err)
+	}
+	// Its place frees once both close-writes crossed, a moment after the client's EOF.
+	for deadline := time.Now().Add(10 * time.Second); roundTrip(dial(t, addr)) != nil; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("no place after a stream ended")
+		}
+	}
+	select {
+	case err := <-opErr:
+		t.Fatalf("the forward ended: %v", err)
+	default:
 	}
 }
