@@ -407,6 +407,58 @@ func TestOperatorRefusesForgedFrames(t *testing.T) {
 	}
 }
 
+// The operator sends nothing, pings included, before the relay's ready frame: what goes into
+// the session before the relay reads it would reach whatever reads the session's stdin first.
+// A connection waiting from the start, and pings due many times over, are its first frames
+// once the ready came.
+func TestOperatorSilentUntilReady(t *testing.T) {
+	t.Parallel()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	fromR, fromW := io.Pipe()
+	toR, toW := io.Pipe()
+	defer fromW.Close()
+	defer toR.Close()
+	go func() { _ = Operator{Listener: ln, Beat: time.Millisecond}.Run(fromR, toW) }()
+	conn, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	frames := make(chan frame, 8)
+	go func() {
+		r := bufio.NewReader(toR)
+		for {
+			f, err := readFrame(r, make([]byte, MaxPayload))
+			if err != nil {
+				return
+			}
+			frames <- f
+		}
+	}()
+	select {
+	case f := <-frames:
+		t.Fatalf("a frame of kind %d before the ready", f.kind)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if _, err := fromW.Write(frameBytes(kindReady, 0, nil)); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		select {
+		case f := <-frames:
+			if f.kind == kindOpen {
+				return
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("the waiting connection never opened after the ready")
+		}
+	}
+}
+
 // pastWindow is twice a stream's window, in data frames: past it even with the credit of the
 // one write its reader made before its window waited.
 func pastWindow(id uint32) []byte {
