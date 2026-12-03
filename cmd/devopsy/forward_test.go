@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -263,10 +264,10 @@ func TestForwardGroupSignals(t *testing.T) {
 }
 
 // A forward ends with 1, and says why, when the service has no container running, when
-// docker refuses the relay (125, its own words), when the relay dies with its target (137) or
-// is ended once a target outside a pid namespace of its own restarts,
-// when the relay ends on its quiet time (0), and when what comes back is no frame, a process
-// of the target's writing into the relay's output.
+// docker refuses the relay (125, its own words), when the relay dies with its target (137),
+// a target outside a pid namespace of its own included, when the relay ends on its quiet time
+// (0), and when what comes back is no frame, a process of the target's writing into the
+// relay's output.
 func TestForwardEnds(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -279,17 +280,12 @@ func TestForwardEnds(t *testing.T) {
 		{"docker refuses", []string{"FAKE_FORWARD_IDS=ctr1", "FAKE_FORWARD_GONE=1"}, false, "cannot join network namespace"},
 		{"a forged frame", []string{"FAKE_FORWARD_IDS=ctr1", "FAKE_FORWARD_FORGE=1"}, false, "forward protocol"},
 		{"the target stops", []string{"FAKE_FORWARD_IDS=ctr1", "FAKE_FORWARD_KILL=kill"}, true, "the service's container stopped or restarted"},
-		// A target in the host's pid namespace, which outlives its restart: the relay is ended
-		// for it.
-		{"the target restarts, sharing the host's pids", []string{"FAKE_FORWARD_IDS=ctr1", "FAKE_FORWARD_PID=host", "FAKE_FORWARD_RESTART=kill"}, true, "the service's container stopped or restarted"},
-		// The same target stopped for good, or removed (a recreate, whose container is another):
-		// its relay is ended as for a restart. A beat of a second, the wait between two reads.
-		{"the target stops, sharing the host's pids", []string{"FAKE_FORWARD_IDS=ctr1", "FAKE_FORWARD_PID=host", "FAKE_FORWARD_STOP=kill", remote.HeartbeatEveryEnv + "=1"}, true, "the service's container stopped or restarted"},
-		{"the target is removed, sharing another's pids", []string{"FAKE_FORWARD_IDS=ctr1", "FAKE_FORWARD_PID=container:ctr2", "FAKE_FORWARD_RM=kill", remote.HeartbeatEveryEnv + "=1"}, true, "the service's container stopped or restarted"},
+		// A target in the host's or another service's pid namespace, whose end does not take
+		// the relay down: the relay watches its process (Linux, /proc), here a sleep the test
+		// starts and ends.
+		{"the target stops, sharing the host's pids", []string{"FAKE_FORWARD_IDS=ctr1", "FAKE_FORWARD_PID=host", "FAKE_FORWARD_TARGET=sleep", remote.HeartbeatEveryEnv + "=1"}, true, "the service's container stopped or restarted"},
+		{"the target stops, sharing another's pids", []string{"FAKE_FORWARD_IDS=ctr1", "FAKE_FORWARD_PID=container:ctr2", "FAKE_FORWARD_TARGET=sleep", remote.HeartbeatEveryEnv + "=1"}, true, "the service's container stopped or restarted"},
 		{"the relay's quiet time", []string{"FAKE_FORWARD_IDS=ctr1", "FAKE_FORWARD_QUIET=1"}, false, "heard nothing from here"},
-		// A watched relay's own end is the session's, as an exec'd one's: its quiet time's 0,
-		// never the 137 of a target's end.
-		{"the relay's quiet time, sharing the host's pids", []string{"FAKE_FORWARD_IDS=ctr1", "FAKE_FORWARD_PID=host", "FAKE_FORWARD_QUIET=1"}, false, "heard nothing from here"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -297,9 +293,21 @@ func TestForwardEnds(t *testing.T) {
 			s.releaseProd(nil)
 			env := c.env
 			kill := filepath.Join(t.TempDir(), "kill")
+			var target *exec.Cmd
 			for i, e := range env {
 				if k, ok := strings.CutSuffix(e, "=kill"); ok {
 					env[i] = k + "=" + kill
+				}
+				if e == "FAKE_FORWARD_TARGET=sleep" {
+					if runtime.GOOS != "linux" {
+						t.Skip("a relay watches its target in /proc")
+					}
+					target = exec.Command("sleep", "3600")
+					if err := target.Start(); err != nil {
+						t.Fatal(err)
+					}
+					t.Cleanup(func() { _ = target.Process.Kill(); _ = target.Wait() })
+					env[i] = "FAKE_FORWARD_TARGET=" + strconv.Itoa(target.Process.Pid)
 				}
 			}
 			r := startForward(s, env, "0:app:"+strconv.Itoa(echoServer(t)))
@@ -333,6 +341,9 @@ func TestForwardEnds(t *testing.T) {
 				if err := os.WriteFile(kill, nil, 0o644); err != nil {
 					t.Fatal(err)
 				}
+				if target != nil {
+					_ = target.Process.Kill()
+				}
 			}
 			if code := r.wait(); code != 1 || !strings.Contains(r.out.String(), c.says) {
 				t.Errorf("exit %d:\n%s", code, r.out.String())
@@ -343,63 +354,6 @@ func TestForwardEnds(t *testing.T) {
 				t.Errorf("the fix is not the command as typed:\n%s", r.out.String())
 			}
 		})
-	}
-}
-
-// A watched target's read that fails for another reason than the container being gone (its
-// daemon a moment out of reach, the door not starting) is no end of the target: the forward
-// goes on carrying. Bug: watchRelay takes any failed read for the target gone, so the forward
-// ends with 137, said as "the service's container stopped or restarted", while it runs on;
-// onlyGone (serverfacts.go) already tells the two apart.
-func TestForwardWatchOutlivesAFailedRead(t *testing.T) {
-	t.Parallel()
-	s := newSyncSetup(t)
-	s.releaseProd(nil)
-	flaky := filepath.Join(t.TempDir(), "flaky")
-	r := startForward(s, []string{"FAKE_FORWARD_IDS=ctr1", "FAKE_FORWARD_PID=host", "FAKE_FORWARD_FLAKY=" + flaky, remote.HeartbeatEveryEnv + "=1"}, "0:app:"+strconv.Itoa(echoServer(t)))
-	local := r.ready()
-	ended := make(chan int, 1)
-	go func() { ended <- r.wait() }()
-	reads := func() int {
-		b, _ := os.ReadFile(s.log)
-		return strings.Count(string(b), "inspect --format {{.State.Running}}")
-	}
-	// Polls until ok, failing at once when the forward ends meanwhile.
-	until := func(what string, ok func() bool) {
-		t.Helper()
-		for deadline := time.Now().Add(startWait); !ok(); time.Sleep(50 * time.Millisecond) {
-			select {
-			case code := <-ended:
-				t.Fatalf("the forward ended (%d) %s:\n%s", code, what, r.out.String())
-			default:
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("%s: not within %v", what, startWait)
-			}
-		}
-	}
-	write(t, flaky, "", 0o644)
-	until("before its watch's read failed", func() bool { return fileExists(flaky + ".failed") })
-	if err := os.Remove(flaky); err != nil {
-		t.Fatal(err)
-	}
-	n := reads()
-	until("on its watch's failed read", func() bool { return reads() > n })
-	c, err := net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(local))
-	if err != nil {
-		t.Fatalf("after a failed read: %v\n%s", err, r.out.String())
-	}
-	defer c.Close()
-	if _, err := c.Write([]byte("still\n")); err != nil {
-		t.Fatal(err)
-	}
-	_ = c.SetReadDeadline(time.Now().Add(startWait))
-	if got, err := bufio.NewReader(c).ReadString('\n'); got != "still\n" {
-		t.Errorf("after a failed read, the forward carries %q, %v\n%s", got, err, r.out.String())
-	}
-	_ = r.cmd.Process.Signal(syscall.SIGINT)
-	if code := <-ended; code != 130 {
-		t.Errorf("a Ctrl-C: %d\n%s", code, r.out.String())
 	}
 }
 
