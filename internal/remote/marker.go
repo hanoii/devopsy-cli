@@ -102,6 +102,42 @@ func (mw *MarkerWriter) Write(p []byte) (int, error) {
 	return n, nil
 }
 
+// Proven takes a line the stream's devopsy proved (report.ProofReader): the marker when it starts
+// with Prefix, found as on a plain line, else passed on proven, after what the stream held of a
+// plain line.
+func (mw *MarkerWriter) Proven(line string) { mw.own(line, false) }
+
+// Relayed passes on a line another server's devopsy proved, which is never this stream's marker.
+func (mw *MarkerWriter) Relayed(line string) { mw.own(line, true) }
+
+func (mw *MarkerWriter) own(line string, relayed bool) {
+	m := mw.m
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.found && m.Cut {
+		mw.line = nil
+		return
+	}
+	if !m.found && !relayed {
+		if rest, ok := strings.CutPrefix(line, m.Prefix); ok {
+			m.found = true
+			if m.Found != nil {
+				m.Found(rest)
+			}
+			return
+		}
+	}
+	if len(mw.line) > 0 {
+		_, _ = mw.w.Write(mw.line)
+		mw.line = nil
+	}
+	if sink := report.AsSink(mw.w); relayed {
+		sink.Relayed(line)
+	} else {
+		sink.Proven(line)
+	}
+}
+
 // escapes is the length of the terminal escapes (CSI: ESC [, parameters,
 // a final byte) b starts with; one cut off at its end counts whole, so a
 // line holding only that much can still become the marker.
@@ -160,3 +196,14 @@ func (e *errorWatch) Write(p []byte) (int, error) {
 	}
 	return e.w.Write(p)
 }
+
+// Proven passes on a line the stream's devopsy proved, setting seen when it is an error.
+func (e *errorWatch) Proven(line string) {
+	if strings.HasPrefix(line, report.Line(report.ErrorLevel, "")) {
+		e.seen.Store(true)
+	}
+	report.AsSink(e.w).Proven(line)
+}
+
+// Relayed passes on a line another server's devopsy proved.
+func (e *errorWatch) Relayed(line string) { report.AsSink(e.w).Relayed(line) }

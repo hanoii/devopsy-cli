@@ -125,7 +125,11 @@ func TestLineMarkerHeld(t *testing.T) {
 
 // Only a logged session filters SwitchMarker (and logs LogAnchor where it
 // was): any other is a plain passthrough, a shell's typing and an
-// export's data untouched.
+// export's data untouched. A session's stderr is read by its proof: the
+// lines its devopsy framed go on as their text, shown and logged as
+// before, the marker among them still found and an error still seen,
+// with no frame or token anywhere; a session that frames nothing passes
+// every byte as it came, the frames' own bytes included.
 //
 // Not parallel: it sets DEVOPSY_SSH_COMMAND (t.Setenv).
 func TestSSHSwitchMarker(t *testing.T) {
@@ -154,6 +158,35 @@ func TestSSHSwitchMarker(t *testing.T) {
 	}
 	if l := log.String(); !strings.Contains(l, "before\n"+LogAnchor+" t1\n") || strings.Contains(l, "after") {
 		t.Errorf("logged session's log: %q", l)
+	}
+	const token = "f0123456789abcde0123456789abcde0"
+	frame := func(text string) string {
+		return `printf '\036%s:%s\037%s\n' ` + token + " '" + text + "' " + token + "; "
+	}
+	proven := "exec 1>&2; echo 'devopsy-internal-proof " + token + "'; echo before; " + frame("devopsy: proven") +
+		frame("devopsy: error: the step failed") + frame(SwitchMarker+" t1") + "echo after"
+	out.Reset()
+	log.Reset()
+	var live, seen atomic.Bool
+	if _, err := (Call{Target: tg, Script: proven, Stdin: strings.NewReader(""), Stdout: &out, Stderr: &out, Log: &log, Live: &live, ErrorSeen: &seen}).Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != "before\ndevopsy: proven\ndevopsy: error: the step failed\nafter\n" {
+		t.Errorf("proven session's output: %q", out.String())
+	}
+	if l := log.String(); l != "before\ndevopsy: proven\ndevopsy: error: the step failed\n"+LogAnchor+" t1\n" {
+		t.Errorf("proven session's log: %q", l)
+	}
+	if !live.Load() || !seen.Load() {
+		t.Errorf("proven session: live %v, error seen %v", live.Load(), seen.Load())
+	}
+	unproven := "printf 'a\\036b\\037c " + token + "\\n' >&2; " + frame("devopsy: x")
+	out.Reset()
+	if _, err := (Call{Target: tg, Script: unproven, Stdin: strings.NewReader(""), Stdout: &out, Stderr: &out}).Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if want := "a\x1eb\x1fc " + token + "\n\x1e" + token + ":devopsy: x\x1f" + token + "\n"; out.String() != want {
+		t.Errorf("a session that frames nothing: %q, want %q", out.String(), want)
 	}
 }
 

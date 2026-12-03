@@ -239,7 +239,7 @@ func (c Call) Run(ctx context.Context) (int, error) {
 		}}
 		flush = []*MarkerWriter{shown.Writer(cmd.Stdout), shown.Writer(cmd.Stderr), logged.Writer(log), logged.Writer(log)}
 		cmd.Stdout = io.MultiWriter(flush[0], flush[2])
-		cmd.Stderr = io.MultiWriter(flush[1], flush[3])
+		cmd.Stderr = report.Sinks(flush[1], flush[3])
 	}
 	// An error said on the session's stderr, past the marker too: the caller knows it
 	// reached the operator (ErrorSeen).
@@ -299,12 +299,33 @@ func (c Call) Run(ctx context.Context) (int, error) {
 			}
 		}()
 	}
-	// Outermost, so every byte is heard, a marker's too: a marker is the script's sign of
-	// life, a line right behind it.
+	// The session's stderr is read apart by the session's proof (report.ProofReader): what the
+	// server's devopsy proved goes on as its lines, every other byte as it came. Not a tty
+	// session's, whose terminal is its command's own. Both streams into one writer go through
+	// it together, as exec gives them one pipe: two would write to that writer at once, and out
+	// of the order the script wrote them.
+	var proof *report.ProofReader
+	if !tty {
+		same := sameWriter(cmd.Stdout, cmd.Stderr)
+		proof = report.NewProofReader(report.AsSink(cmd.Stderr))
+		cmd.Stderr = proof
+		if same {
+			cmd.Stdout = proof
+		}
+	}
+	// Outermost, around the proof's reader, so every byte is heard, proven or not, a marker's
+	// too: a marker is the script's sign of life, a line right behind it. One writer for both
+	// streams stays one, so exec still gives them one pipe.
 	if c.Silence != nil {
 		h := c.Silence.Open(TypedAddress(t))
 		defer h.Close()
-		cmd.Stdout, cmd.Stderr = h.Writer(cmd.Stdout), h.Writer(cmd.Stderr)
+		same := sameWriter(cmd.Stdout, cmd.Stderr)
+		cmd.Stderr = h.Writer(cmd.Stderr)
+		if same {
+			cmd.Stdout = cmd.Stderr
+		} else {
+			cmd.Stdout = h.Writer(cmd.Stdout)
+		}
 	}
 	var err error
 	ended := time.Now()
@@ -312,6 +333,9 @@ func (c Call) Run(ctx context.Context) (int, error) {
 		ended, err = runDrained(cmd)
 	} else {
 		err = cmd.Run()
+	}
+	if proof != nil {
+		proof.Flush()
 	}
 	for _, f := range flush {
 		f.Flush()

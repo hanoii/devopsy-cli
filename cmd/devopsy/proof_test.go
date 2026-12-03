@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/hanoii/devopsy-cli/internal/report"
@@ -98,5 +99,28 @@ func TestErrOutProvesItsOwnLines(t *testing.T) {
 	report.New(&quietWriter{w: &session}, false, 0).Info("plain")
 	if session.String() != "devopsy: plain\n" {
 		t.Errorf("no token: %q", session.String())
+	}
+}
+
+// The upload's stderr is shown and logged (report.Sinks): a line the server's devopsy proved ends
+// the progress line first, as any of the server's bytes do, and reaches the terminal proven, the
+// log as its text.
+func TestUploadProgressEndsBeforeAProvenLine(t *testing.T) {
+	t.Parallel()
+	var term, log bytes.Buffer
+	var gate atomic.Bool
+	gate.Store(true)
+	p := newUploadProgress(&term, 100, &gate)
+	p.add(50)
+	if !strings.Contains(term.String(), "uploading") {
+		t.Fatalf("no progress drawn: %q", term.String())
+	}
+	shown := &transcript{}
+	report.Sinks(p.before(shown), &log).Proven("devopsy: error: no space left on the server")
+	if !strings.HasSuffix(term.String(), "\r\x1b[K") {
+		t.Errorf("the progress line not ended: %q", term.String())
+	}
+	if shown.String() != "[P:devopsy: error: no space left on the server]" || log.String() != "devopsy: error: no space left on the server\n" {
+		t.Errorf("shown %q, logged %q", shown.String(), log.String())
 	}
 }

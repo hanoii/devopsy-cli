@@ -94,6 +94,21 @@ func (c clearingWriter) Write(b []byte) (int, error) {
 	return c.w.Write(b)
 }
 
+// Proven and Relayed take a line the server's devopsy proved (report.Sink) as Write does.
+func (c clearingWriter) Proven(line string) {
+	if c.p.gate.Load() {
+		c.p.clear()
+	}
+	report.AsSink(c.w).Proven(line)
+}
+
+func (c clearingWriter) Relayed(line string) {
+	if c.p.gate.Load() {
+		c.p.clear()
+	}
+	report.AsSink(c.w).Relayed(line)
+}
+
 // done is the upload's summary line.
 func (p *uploadProgress) done(id string) string {
 	p.clear()
