@@ -101,7 +101,9 @@ func (l *releaseLog) flush(now time.Time, own bool) {
 	l.cur.Reset()
 	if !l.full {
 		var dropped []logLine
-		l.lines, dropped, text = redraw(l.lines, text)
+		if !own {
+			l.lines, dropped, text = redraw(l.lines, text)
+		}
 		for _, d := range dropped {
 			l.size -= len(d.text)
 		}
@@ -185,16 +187,25 @@ var spinner = regexp.MustCompile(`^\s*[\x{2800}-\x{28FF}]`)
 // up n lines to redraw them: those n lines are superseded.
 var cursorUp = regexp.MustCompile(`\x1b\[([0-9]*)A`)
 
-// redraw applies a line's moves up (cursorUp) to the lines before it: it
-// returns them without the ones it supersedes, those it dropped, and the
-// line without the moves.
+// redraw applies another program's line's moves up (cursorUp) to the lines
+// before it: it returns them without the ones it supersedes, those it
+// dropped, and the line without the moves. A move reaches back only over
+// other programs' lines after devopsy's last one, and an own line's text
+// never goes through it: a step's cursor-up would otherwise drop devopsy's
+// lines from the log, the one naming the release it is saved beside
+// included.
 func redraw(before []logLine, text string) (kept, dropped []logLine, rest string) {
+	others := 0
+	for others < len(before) && !before[len(before)-1-others].own {
+		others++
+	}
 	for _, m := range cursorUp.FindAllStringSubmatch(text, -1) {
 		n := 1
 		if m[1] != "" {
 			n, _ = strconv.Atoi(m[1])
 		}
-		n = min(n, len(before))
+		n = min(n, others)
+		others -= n
 		dropped = append(dropped, before[len(before)-n:]...)
 		before = before[:len(before)-n]
 	}
@@ -240,8 +251,10 @@ func cleanLines(lines []logLine) []logLine {
 	// those n go, empty ones included (hence they are dropped only below).
 	var out []logLine
 	for _, line := range lines {
-		var text string
-		out, _, text = redraw(out, line.text)
+		text := line.text
+		if !line.own {
+			out, _, text = redraw(out, text)
+		}
 		text = strings.TrimRight(terminalCodes.ReplaceAllString(text, ""), "\r")
 		if j := strings.LastIndex(text, "\r"); j >= 0 {
 			text = text[j+1:]
