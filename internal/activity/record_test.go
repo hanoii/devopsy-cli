@@ -1,0 +1,201 @@
+package activity
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// TestOperationWords keeps each operation's words for its phase and result: its subject by
+// kind (an id it has not yet left out), and step, exit, the release current again and where a
+// cut one was, each where it has one.
+func TestOperationWords(t *testing.T) {
+	t.Parallel()
+	one := 1
+	for _, c := range []struct {
+		l    Line
+		want string
+	}{
+		{Line{Kind: KindRelease, Phase: PhaseStart, Release: "r2"}, "release r2 started"},
+		{Line{Kind: KindRelease, Phase: PhaseEnd, Result: ResultOK, Release: "r2"}, "release r2 went live"},
+		{Line{Kind: KindRelease, Phase: PhaseEnd, Result: ResultFailed, Release: "r2", Step: "prepare", Exit: &one}, "release r2 failed (its prepare step, exit 1)"},
+		{Line{Kind: KindRelease, Phase: PhaseEnd, Result: ResultRefused, Release: "r2"}, "release r2 refused before anything changed"},
+		{Line{Kind: KindRelease, Phase: PhaseEnd, Result: ResultCancelled, Release: "r2"}, "release r2 cancelled before anything live changed"},
+		{Line{Kind: KindRelease, Phase: PhaseEnd, Result: ResultBusy, Release: "r2"}, "release r2 gave up waiting for a lock, nothing changed"},
+		{Line{Kind: KindRelease, Phase: PhaseEnd, Result: ResultCut, Release: "r2", At: AtSwitch}, "release r2 was cut off past its switch: its run step may not have run"},
+		{Line{Kind: KindRelease, Phase: PhaseEnd, Result: ResultCut, Release: "r2", At: AtRestart, Prev: "r1"}, "the restart of r1 after r2 failed was cut off: its run step may not have run"},
+		{Line{Kind: KindRelease, Phase: PhaseEnd, Result: ResultCut, Release: "r2", At: AtBefore}, "release r2 was cut off before its switch: nothing live changed"},
+		{Line{Kind: KindRelease, Phase: PhaseEnd, Result: ResultAfterFailed, Release: "r2", Step: "after", Exit: &one}, "release r2 went live, then its after step failed (exit 1)"},
+		{Line{Kind: KindRelease, Phase: PhaseEnd, Result: ResultBack, Release: "r2", Step: "run", Exit: &one, Prev: "r1"}, "release r2 did not stay live (its run step, exit 1): r1 is live again"},
+		{Line{Kind: KindRelease, Phase: PhaseEnd, Result: ResultBackDown, Release: "r2", Step: "run", Prev: "r1"}, "release r2 did not stay live (its run step): r1 is current again, not restarted"},
+		{Line{Kind: KindRelease, Phase: PhaseEnd, Result: ResultDown, Release: "r1", Step: "run"}, "release r1 did not stay live (its run step): nothing is current"},
+		{Line{Kind: KindRollback, Phase: PhaseEnd, Result: ResultRefused}, "the rollback refused before anything changed"},
+		{Line{Kind: KindRollback, Phase: PhaseEnd, Result: ResultOK, Release: "r1"}, "the rollback to r1 went through"},
+		{Line{Kind: KindRestore, Phase: PhaseStart, Snapshot: "s1"}, "the restore of snapshot s1 started"},
+		{Line{Kind: KindRestore, Phase: PhaseEnd, Result: ResultOK, Snapshot: "s1", Release: "r3"}, "the restore of snapshot s1 as r3 went live"},
+		{Line{Kind: KindRestoreData, Phase: PhaseEnd, Result: ResultOK, Snapshot: "s1"}, "the restore of snapshot s1's data done"},
+		{Line{Kind: KindReload, Phase: PhaseEnd, Result: ResultCut, Release: "r2"}, "the reload of r2 was cut off"},
+		{Line{Kind: KindUpload, Phase: PhaseNote, Release: "r2", Mode: "build", Commit: "0123456789abcdef", Branch: "main", Dirty: true}, "release r2 uploaded (build mode), from main at 0123456789ab, with changes not committed"},
+		{Line{Kind: KindUpload, Phase: PhaseNote, Release: "r2"}, "release r2 uploaded, not from a git checkout"},
+		{Line{Kind: KindSwitch, Phase: PhaseNote, Release: "r2"}, "current is now r2"},
+		{Line{Kind: KindRole, Phase: PhaseNote, Role: "web", Env: "shop/prod", Prev: "shop/stage"}, "role web moved to shop/prod from shop/stage"},
+		{Line{Kind: KindRole, Phase: PhaseNote, Role: "web", Env: "shop/prod"}, "role web taken by shop/prod"},
+		{Line{Kind: KindPrune, Phase: PhaseNote, Release: "r2", Exit: &one}, "pruning after release r2 failed (exit 1): the release is live"},
+	} {
+		k, _ := KindOf(c.l.Kind)
+		if got := k.Words(c.l); got != c.want {
+			t.Errorf("%s %s %s: %q, want %q", c.l.Kind, c.l.Phase, c.l.Result, got, c.want)
+		}
+	}
+}
+
+// TestRecordNames keeps a record's name and the two around it read back to their parts, and
+// any other name in an environment's directory read as none.
+func TestRecordNames(t *testing.T) {
+	t.Parallel()
+	for name, want := range map[string]RecordFile{
+		RecordName(KindRestoreData, 41):                {Kind: KindRestoreData, Pid: 41},
+		RecordName(KindRelease, 41) + NewSuffix:        {Kind: KindRelease, Pid: 41, New: true},
+		RecordName(KindReload, 41) + TakenInfix + "77": {Kind: KindReload, Pid: 77, Taken: true},
+	} {
+		if got, ok := ParseRecordName(name); !ok || got != want {
+			t.Errorf("%s: %+v %v, want %+v", name, got, ok, want)
+		}
+	}
+	for _, name := range []string{".devopsy-activating", RecordPrefix + "nothing.41", RecordPrefix + "release", RecordPrefix + "release.x", RecordPrefix + "release.41" + TakenInfix, ".devopsy-watch.41"} {
+		if got, ok := ParseRecordName(name); ok {
+			t.Errorf("%s read as a record: %+v", name, got)
+		}
+	}
+}
+
+// startRecord is a record at dir as a start leaves it: its fields, then a set's line.
+func startRecord(t *testing.T, dir string, start time.Time) string {
+	t.Helper()
+	path := filepath.Join(dir, RecordName(KindRollback, 41))
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l := Line{T: Time(start), Op: "1.a", Kind: KindRollback, Phase: PhaseStart, Env: "shop/prod", V: "v1", User: "deploy", Pid: 41}
+	if err := WriteRecord(path, l); err != nil {
+		t.Fatal(err)
+	}
+	l.Release = "r1"
+	if err := WriteRecord(path, l); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// An end is written once, by whoever takes the record first, from the record's last line (a
+// set's), its took from the start; a record taken is not made again by a set that comes after,
+// and a record with no fields (an operation killed before its start filled it) ends with no line.
+func TestEndTakesTheRecordOnce(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	log := filepath.Join(dir, "activity.log")
+	if err := os.WriteFile(log, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	g := Log{Path: log}
+	start := time.Now().Add(-1500 * time.Millisecond).Truncate(time.Millisecond)
+	path := startRecord(t, dir, start)
+	now := time.Now()
+	if !g.End(path, now, func(l *Line) { l.Result = ResultOK }) {
+		t.Fatal("the record was not taken")
+	}
+	if g.End(path, now, func(l *Line) { l.Result = ResultCut }) {
+		t.Error("a record was taken twice")
+	}
+	if WriteRecord(path, Line{Kind: KindRollback}) == nil {
+		t.Error("a set made a taken record again")
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
+		t.Errorf("left %v beside the log", entries)
+	}
+	lines := strings.Split(strings.TrimSpace(readFile(t, log)), "\n")
+	var l Line
+	if len(lines) != 1 || json.Unmarshal([]byte(lines[0]), &l) != nil {
+		t.Fatalf("the log: %q", lines)
+	}
+	if l.Phase != PhaseEnd || l.Result != ResultOK || l.Release != "r1" || l.Op != "1.a" || l.Pid != 41 || l.V != "" ||
+		l.Took == nil || *l.Took != now.Sub(start).Milliseconds() || l.Msg != "the rollback to r1 went through" {
+		t.Errorf("the end: %s", lines[0])
+	}
+	empty := filepath.Join(dir, RecordName(KindRelease, 42))
+	if err := os.WriteFile(empty, []byte(`{"cut`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !g.End(empty, now, nil) || fileThere(empty) || strings.Count(readFile(t, log), "\n") != 1 {
+		t.Errorf("a record with no fields: %q", readFile(t, log))
+	}
+}
+
+// A record's name around it is a leftover only once what made it is gone: a start's new name
+// with its lock free and its maker gone, a taken one with its taker gone; a record itself never.
+func TestLeftover(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	gone := exec.Command("true")
+	if err := gone.Run(); err != nil {
+		t.Fatal(err)
+	}
+	dead, live := gone.Process.Pid, os.Getpid()
+	file := func(name string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	check := func(name string, want bool) {
+		t.Helper()
+		r, ok := ParseRecordName(name)
+		if !ok {
+			t.Fatalf("%s: no record's name", name)
+		}
+		if got := Leftover(filepath.Join(dir, name), r); got != want {
+			t.Errorf("%s: leftover %v, want %v", name, got, want)
+		}
+	}
+	file(RecordName(KindRelease, dead))
+	check(RecordName(KindRelease, dead), false)
+	file(RecordName(KindRelease, dead) + TakenInfix + strconv.Itoa(dead))
+	check(RecordName(KindRelease, dead)+TakenInfix+strconv.Itoa(dead), true)
+	file(RecordName(KindRelease, dead) + TakenInfix + strconv.Itoa(live))
+	check(RecordName(KindRelease, dead)+TakenInfix+strconv.Itoa(live), false)
+	file(RecordName(KindReload, dead) + NewSuffix)
+	check(RecordName(KindReload, dead)+NewSuffix, true)
+	file(RecordName(KindReload, live) + NewSuffix)
+	check(RecordName(KindReload, live)+NewSuffix, false)
+	held := file(RecordName(KindRestore, dead) + NewSuffix)
+	f, err := os.Open(held)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	check(RecordName(KindRestore, dead)+NewSuffix, false)
+}
+
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func fileThere(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
+}
