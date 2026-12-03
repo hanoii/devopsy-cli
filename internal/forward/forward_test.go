@@ -490,11 +490,12 @@ func TestOperatorSilentUntilReady(t *testing.T) {
 	}
 }
 
-// pastWindow is twice a stream's window, in data frames: past it even with the credit of the
-// one write its reader made before its window waited.
+// pastWindow is a frame more than twice a stream's window, in data frames: past it even with
+// the credit of the one write its reader made before its window frame waited, which may take
+// a whole window.
 func pastWindow(id uint32) []byte {
 	var b []byte
-	for left := 2 * Window; left > 0; left -= MaxPayload {
+	for left := 2*Window + MaxPayload; left > 0; left -= MaxPayload {
 		b = append(b, frameBytes(kindData, id, make([]byte, min(left, MaxPayload)))...)
 	}
 	return b
