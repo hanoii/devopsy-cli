@@ -45,6 +45,7 @@ A release uploads the project as a new directory, then one activation session sw
 - Files go with git's modes (`Pack`, 0755 with any executable bit, else 0644), never the checkout's, and directories get the server's umask from `tar`: a checkout's modes are whatever wrote it, and a 0600 file bind-mounted into a container running as another user fails it.
 - A release is a full tar stream, never rsync: macOS ships openrsync.
 - The progress line (`uploadProgress`, at a terminal only, never logged) counts the project's bytes as `Pack` reads them, against the total `remote.Size` gives: the gzip's size is unknown until the end.
+- The progress line draws only once the upload's gate opened (`GateOpened`), and only a line said after it ends the line for good: before it ssh may be prompting on the terminal, and ssh's own lines or a lock wait's come before the upload.
 
 ## Activation
 

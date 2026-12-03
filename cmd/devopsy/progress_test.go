@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -19,7 +20,7 @@ func TestHumanBytes(t *testing.T) {
 func TestUploadProgress(t *testing.T) {
 	t.Parallel()
 	var out bytes.Buffer
-	p := newUploadProgress(&out, 2000)
+	p := newUploadProgress(&out, 2000, opened())
 	p.add(1000)
 	if got := out.String(); !strings.Contains(got, "\r\033[Kdevopsy: uploading 1.0 kB of 2.0 kB (50%)") {
 		t.Fatalf("progress line: %q", got)
@@ -40,24 +41,46 @@ func TestUploadProgress(t *testing.T) {
 	}
 
 	// Not a terminal: nothing drawn, the summary only.
-	q := newUploadProgress(nil, 10)
+	q := newUploadProgress(nil, 10, opened())
 	q.add(10)
 	if done := q.done("1"); !strings.HasPrefix(done, "uploaded 1: 10 B in ") {
 		t.Fatalf("summary: %q", done)
 	}
 }
 
-// What the server says during the upload starts on its own line, and
-// the progress line is not drawn again after it.
+// opened is an upload session's gate once the server holds the release
+// lock.
+func opened() *atomic.Bool {
+	g := new(atomic.Bool)
+	g.Store(true)
+	return g
+}
+
+// Nothing is drawn before the server holds the release lock (ssh may be
+// prompting on the terminal), and what is said before it (ssh's
+// "Permanently added", a lock wait's lines) leaves the line to come;
+// what the server says during the upload starts on its own line, and
+// the line is not drawn again after it.
 func TestUploadProgressBefore(t *testing.T) {
 	t.Parallel()
 	var term, said bytes.Buffer
-	p := newUploadProgress(&term, 100)
+	gate := new(atomic.Bool)
+	p := newUploadProgress(&term, 100, gate)
 	p.add(10)
+	_, _ = p.before(&said).Write([]byte("Warning: Permanently added 'vm1' (ED25519) to the list of known hosts.\r\n"))
+	if term.Len() != 0 {
+		t.Fatalf("drawn before the gate opened: %q", term.String())
+	}
+	gate.Store(true)
+	p.drawn = time.Time{}
+	p.add(10)
+	if !strings.Contains(term.String(), "uploading 20 B of 100 B") {
+		t.Fatalf("not drawn once the gate opened, after a line said before it: %q", term.String())
+	}
 	_, _ = p.before(&said).Write([]byte("devopsy: upgrade it\n"))
 	p.drawn = time.Time{}
 	p.add(10)
-	if got := term.String(); !strings.HasSuffix(got, "\r\033[K") || strings.Count(got, "uploading") != 1 || said.String() != "devopsy: upgrade it\n" {
+	if got := term.String(); !strings.HasSuffix(got, "\r\033[K") || strings.Count(got, "uploading") != 1 || !strings.HasSuffix(said.String(), "devopsy: upgrade it\n") {
 		t.Errorf("terminal %q, said %q", got, said.String())
 	}
 }

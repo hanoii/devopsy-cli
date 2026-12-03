@@ -22,6 +22,7 @@ History, not rules: `internals/releases.md` wins where they differ.
 - The server names a release: the id's source was the operator's clock, which could order an older release after a newer one across laptops and CI, or give two releases one id in one second. Ids order pruning, rollbacks and `--releases`, so the server picks them (`remote.NextReleaseID`) and the record keeps the operator's time for display only.
 - Files go with git's modes (decided 2026-10-22): a checkout's modes are whatever wrote it, which git never shows; ddev's Mutagen wrote 0600 files to the host, and a 0600 Caddyfile bind-mounted into a container running as UID 10001 crash-looped it.
 - Full tar streams, no rsync, because macOS ships openrsync. The gzip's size is unknown until the end, so the progress line counts the project's bytes as `Pack` reads them, out of `remote.Size`.
+- The upload's progress line gated (2026-12-03): any line before the upload (ssh's `Permanently added`, a lock wait's) turned it off for the whole upload, and only gzip's header blocking `Pack` on the pipe kept it from drawing during an ssh prompt; found while weighing a live progress view, reproduced against a throwaway sshd.
 
 ## Activation
 

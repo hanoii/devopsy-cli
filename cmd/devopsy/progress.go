@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/report"
@@ -14,8 +15,13 @@ import (
 // the upload session takes as it sends them (through a pipe), out of
 // total. Never logged: the release log gets done's line.
 type uploadProgress struct {
-	w      io.Writer // nil: nothing drawn (not a terminal)
-	color  bool
+	w     io.Writer // nil: nothing drawn (not a terminal)
+	color bool
+	// gate is the upload session's GateOpened: the server holds the
+	// release lock and reads the project. Until then nothing is drawn,
+	// since ssh may be prompting on the terminal, and what is said
+	// before it (ssh's own lines, a lock wait) leaves the line to come.
+	gate   *atomic.Bool
 	total  int64
 	start  time.Time
 	mu     sync.Mutex
@@ -29,8 +35,8 @@ type uploadProgress struct {
 
 const progressEvery = 100 * time.Millisecond
 
-func newUploadProgress(w io.Writer, total int64) *uploadProgress {
-	return &uploadProgress{w: w, color: report.Default().Color(), total: total, start: time.Now()}
+func newUploadProgress(w io.Writer, total int64, gate *atomic.Bool) *uploadProgress {
+	return &uploadProgress{w: w, color: report.Default().Color(), total: total, start: time.Now(), gate: gate}
 }
 
 // add counts n bytes, from Pack's goroutine.
@@ -42,7 +48,7 @@ func (p *uploadProgress) add(n int64) {
 		p.first = time.Now()
 	}
 	p.last = time.Now()
-	if p.w == nil || time.Since(p.drawn) < progressEvery {
+	if p.w == nil || !p.gate.Load() || time.Since(p.drawn) < progressEvery {
 		return
 	}
 	p.drawn = time.Now()
@@ -70,7 +76,8 @@ func (p *uploadProgress) clear() {
 }
 
 // before is w, but the progress line goes for good before anything is
-// written to it.
+// written to it once the gate opened; what is written before leaves it
+// to come.
 func (p *uploadProgress) before(w io.Writer) io.Writer {
 	return clearingWriter{p, w}
 }
@@ -81,7 +88,9 @@ type clearingWriter struct {
 }
 
 func (c clearingWriter) Write(b []byte) (int, error) {
-	c.p.clear()
+	if c.p.gate.Load() {
+		c.p.clear()
+	}
 	return c.w.Write(b)
 }
 
