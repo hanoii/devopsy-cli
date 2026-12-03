@@ -282,8 +282,9 @@ func TestForwardEnds(t *testing.T) {
 		{"the target stops", []string{"FAKE_FORWARD_IDS=ctr1", "FAKE_FORWARD_KILL=kill"}, true, "the service's container stopped or restarted"},
 		// A target in the host's or another service's pid namespace, whose end does not take
 		// the relay down: the relay watches its process (Linux, /proc), here a sleep the test
-		// starts and ends.
-		{"the target stops, sharing the host's pids", []string{"FAKE_FORWARD_IDS=ctr1", "FAKE_FORWARD_PID=host", "FAKE_FORWARD_TARGET=sleep", remote.HeartbeatEveryEnv + "=1"}, true, "the service's container stopped or restarted"},
+		// starts and ends, reaped at once (its process gone, as containerd's shim reaps a
+		// container's init) or left a zombie.
+		{"the target stops, sharing the host's pids", []string{"FAKE_FORWARD_IDS=ctr1", "FAKE_FORWARD_PID=host", "FAKE_FORWARD_TARGET=reaped", remote.HeartbeatEveryEnv + "=1"}, true, "the service's container stopped or restarted"},
 		{"the target stops, sharing another's pids", []string{"FAKE_FORWARD_IDS=ctr1", "FAKE_FORWARD_PID=container:ctr2", "FAKE_FORWARD_TARGET=sleep", remote.HeartbeatEveryEnv + "=1"}, true, "the service's container stopped or restarted"},
 		{"the relay's quiet time", []string{"FAKE_FORWARD_IDS=ctr1", "FAKE_FORWARD_QUIET=1"}, false, "heard nothing from here"},
 	} {
@@ -294,11 +295,13 @@ func TestForwardEnds(t *testing.T) {
 			env := c.env
 			kill := filepath.Join(t.TempDir(), "kill")
 			var target *exec.Cmd
+			reap := false
 			for i, e := range env {
 				if k, ok := strings.CutSuffix(e, "=kill"); ok {
 					env[i] = k + "=" + kill
 				}
-				if e == "FAKE_FORWARD_TARGET=sleep" {
+				if e == "FAKE_FORWARD_TARGET=sleep" || e == "FAKE_FORWARD_TARGET=reaped" {
+					reap = e == "FAKE_FORWARD_TARGET=reaped"
 					if runtime.GOOS != "linux" {
 						t.Skip("a relay watches its target in /proc")
 					}
@@ -343,6 +346,9 @@ func TestForwardEnds(t *testing.T) {
 				}
 				if target != nil {
 					_ = target.Process.Kill()
+					if reap {
+						_ = target.Wait()
+					}
 				}
 			}
 			if code := r.wait(); code != 1 || !strings.Contains(r.out.String(), c.says) {
