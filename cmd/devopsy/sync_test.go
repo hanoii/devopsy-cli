@@ -3560,6 +3560,82 @@ func TestReleaseInterrupt(t *testing.T) {
 	}
 }
 
+// A second Ctrl-C in a sync's run step ends the session, as the first one's words say: the
+// holder's ssh is gone once devopsy exited, the step going on by itself on the server. The ssh
+// is one that keeps NoInterrupt's ignored SIGTERM, as OpenSSH does, its command apart
+// (FAKE_SSH_APART).
+//
+// Bug (review round 1 of fix/session-signals): runSyncSession returns on that second Ctrl-C
+// with the holder's context cancelled by its defer, and never waits for the session. The
+// cancel's SIGTERM ended ssh at once while ssh took it; ignored now (NoInterrupt's trap), only
+// the SIGKILL of SSHKillDelay ends it, which is exec.Cmd's own and goes with devopsy's exit:
+// the ssh stays, ignoring SIGINT, SIGTERM and SIGHUP, the session open on the server, until
+// the step's next line fails on its closed pipe or the step ends. The return after an
+// interrupted copy's second Ctrl-C leaves it the same way.
+func TestSyncSecondInterruptEndsItsSession(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release"); code != 0 {
+		t.Fatalf("dev's first release (%d):\n%s", code, out)
+	}
+	hold := filepath.Join(t.TempDir(), "hold")
+	outFile, err := os.CreateTemp(t.TempDir(), "out")
+	if err != nil {
+		t.Fatal(err)
+	}
+	said := func() string { return readString(outFile.Name()) }
+	cmd := exec.Command(binary, "@dev", "--sync", "--yes")
+	cmd.Dir = s.project
+	cmd.Env = append(append([]string{}, s.env...), "FAKE_DEPLOY_WAIT="+hold, "FAKE_SSH_APART=1")
+	cmd.Stdin = strings.NewReader("")
+	cmd.Stdout, cmd.Stderr = outFile, outFile
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	var sessions []int
+	// The step ends, and what the session left with it, before the test's directories go.
+	defer func() {
+		write(t, hold+".go", "", 0o644)
+		if cmd.ProcessState == nil {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+		for start := time.Now(); slices.ContainsFunc(sessions, alive) && time.Since(start) < startWait; time.Sleep(50 * time.Millisecond) {
+		}
+	}()
+	for start := time.Now(); !fileExists(hold); time.Sleep(50 * time.Millisecond) {
+		if time.Since(start) > startWait {
+			t.Fatalf("the sync never reached its run step:\n%s", said())
+		}
+	}
+	// The run step's session is the holder's: the one ssh devopsy still runs.
+	kids, _ := exec.Command("pgrep", "-P", strconv.Itoa(cmd.Process.Pid)).Output()
+	for _, k := range strings.Fields(string(kids)) {
+		pid, _ := strconv.Atoi(k)
+		sessions = append(sessions, pid)
+	}
+	if len(sessions) == 0 {
+		t.Fatalf("no session under the sync in its run step:\n%s", said())
+	}
+	_ = cmd.Process.Signal(syscall.SIGINT)
+	for start := time.Now(); !strings.Contains(said(), "Ctrl-C again ends the session, not the run step"); time.Sleep(50 * time.Millisecond) {
+		if time.Since(start) > startWait {
+			t.Fatalf("the first Ctrl-C never said the step goes on:\n%s", said())
+		}
+	}
+	_ = cmd.Process.Signal(syscall.SIGINT)
+	if _ = cmd.Wait(); cmd.ProcessState.ExitCode() != 130 {
+		t.Fatalf("a second Ctrl-C in the run step: %d\n%s", cmd.ProcessState.ExitCode(), said())
+	}
+	// The session ends with devopsy: within SSHKillDelay and a moment, the step held all along.
+	for start := time.Now(); slices.ContainsFunc(sessions, alive); time.Sleep(50 * time.Millisecond) {
+		if time.Since(start) > remote.SSHKillDelay+3*time.Second {
+			t.Fatalf("the session's ssh outlives devopsy after a second Ctrl-C (%v, the step still held: %v):\n%s", sessions, !fileExists(hold+".go"), said())
+		}
+	}
+}
+
 // A sync whose holder never decided (killed) leaves its files: whatever
 // takes the lock next counts the data as a partial copy, which only a
 // sync completes. A partial copy is never a parent.
