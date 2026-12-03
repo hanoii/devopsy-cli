@@ -36,6 +36,16 @@ const (
 	// pause, 2 minutes: it carries no heartbeat, and its writer may be
 	// slow to start (an export stopping services first).
 	DataQuietBeats = 24
+	// SilenceBeats is how long the operator's devopsy waits for a byte
+	// from a runner's sessions before it says nothing came (60 seconds):
+	// above the 9 beats ssh's keepalive takes to end a dead connection
+	// (connectOptions), so the line is said only of a connection still
+	// there.
+	SilenceBeats = 12
+	// SilenceMostBeats is the most between two such lines of one
+	// silence, 8 minutes: a CI that ends a job printing nothing for 10
+	// minutes would end a long copy's release.
+	SilenceMostBeats = 96
 )
 
 // HeartbeatEvery is the beat devopsy sends: 5 seconds, or

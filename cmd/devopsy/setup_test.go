@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"os/exec"
@@ -8,7 +9,9 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/testfile"
@@ -104,7 +107,9 @@ func newSyncSetup(t *testing.T) *syncSetup {
 		// (its first line its needs; its subshells have the same command
 		// line, and above it is ssh's sh -c of it, a connection).
 		"if [ -n \"${FAKE_KILL_RUN:-}\" ] && [ ! -e \"$FAKE_KILL_RUN\" ]; then : >\"$FAKE_KILL_RUN\"; p=$PPID; k=; while [ \"$p\" -gt 1 ]; do [ \"$(tr '\\0' '\\n' </proc/$p/cmdline | sed -n 3p | cut -c1-14)\" != devopsy_needs= ] || k=$p; p=$(cut -d' ' -f4 /proc/$p/stat); done; [ -z \"$k\" ] || kill -KILL $k; exit 0; fi\n"+
-		"if [ -n \"${FAKE_SLOW_RUN:-}\" ]; then touch \"$FAKE_SLOW_RUN\"; sleep 3; echo \"deployed slowly\"; fi\n[ -z \"${FAKE_FAIL_DEPLOY:-}\" ] || exit 3\n", 0o755)
+		"if [ -n \"${FAKE_SLOW_RUN:-}\" ]; then touch \"$FAKE_SLOW_RUN\"; sleep 3; echo \"deployed slowly\"; fi\n"+
+		// FAKE_DEPLOY_WAIT: the run step says nothing until $FAKE_DEPLOY_WAIT.go exists, 20 s at most.
+		"if [ -n \"${FAKE_DEPLOY_WAIT:-}\" ]; then : >\"$FAKE_DEPLOY_WAIT\"; n=0; while [ ! -e \"$FAKE_DEPLOY_WAIT.go\" ] && [ $n -lt 200 ]; do sleep 0.1; n=$((n + 1)); done; fi\n[ -z \"${FAKE_FAIL_DEPLOY:-}\" ] || exit 3\n", 0o755)
 	write(t, filepath.Join(s.dot, "commands", "slow"), "#!/bin/sh\n## Description: a slow prepare step\nif [ -n \"${FAKE_SLOW_PREPARE:-}\" ]; then touch \"$FAKE_SLOW_PREPARE\"; exec sleep 20; fi\n", 0o755)
 	write(t, filepath.Join(s.dot, "commands", "show"), "#!/bin/sh\necho \"show project=$COMPOSE_PROJECT_NAME pw=${DB_PASSWORD:-}\"\ncat\n", 0o755)
 	s.env = []string{"DEVOPSY_SSH_COMMAND=" + filepath.Join(bin, "fakessh"), "PATH=" + bin + ":/usr/bin:/bin", "HOME=" + tmp, "DEVOPSY_HOME=" + home,
@@ -149,6 +154,26 @@ func replaceFake(t *testing.T, path, script string) {
 		t.Fatal(err)
 	}
 	write(t, path, script, 0o755)
+}
+
+// start runs devopsy in the background with stdin, in its own session (no terminal), its
+// output into the buffer it returns, which a test reads while it runs.
+func (s *syncSetup) start(extra []string, stdin []byte, args ...string) (*exec.Cmd, *bytes.Buffer) {
+	s.t.Helper()
+	cmd := exec.Command(binary, args...)
+	cmd.Dir = s.project
+	cmd.Env = append(append([]string{}, s.env...), extra...)
+	cmd.Stdin = bytes.NewReader(stdin)
+	var errs bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &errs, &errs
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	// What devopsy started may outlive it (killed, its server side goes
+	// on) holding its output.
+	cmd.WaitDelay = time.Second
+	if err := cmd.Start(); err != nil {
+		s.t.Fatal(err)
+	}
+	return cmd, &errs
 }
 
 func (s *syncSetup) run(extra []string, args ...string) (string, int) {

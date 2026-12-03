@@ -230,6 +230,10 @@ Before the switch, a release depends on your session:
   silence.
 - Ctrl-C cancels the release.
 
+A session that is only silent stays: devopsy says `nothing came from
+@prod for 1m00s` after a minute without a byte, and a connection that
+died ends within about that long ([Output](local.md#output)).
+
 A release cancelled while it gets its images (step 5, a build or a pull)
 undoes what it fetched and is marked failed: `--releases` shows it
 `FAILED`. One cancelled before then is left as uploaded, `INCOMPLETE`.
@@ -267,7 +271,8 @@ rollback's and a sync's logs are added to the release they go to. There
 are two logs:
 
 - `devopsy-log-session`: what your session said and saw up to the
-  switch, or up to the run step after a sync: devopsy's messages, the
+  switch, or up to the run step after a sync: devopsy's messages, but
+  the line a silent session gets ([Output](local.md#output)), the
   local steps run, the server's lines, the copy's. Each line starts with
   its time in UTC (`2026-10-09 15:24:32`).
 - `devopsy-log-server`: what the server printed from there on, written

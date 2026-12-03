@@ -256,6 +256,18 @@ A devopsy killed or stopped (Ctrl-Z) while it writes a server's rows can
 leave the terminal without line wrapping; `printf '\033[?7h'` turns it
 back on.
 
+When nothing comes from a release's, a rollback's, a restore's, a
+reload's, a snapshot's or a sync's sessions for a minute (a step waiting
+on a health check, a long copy, a lock wait), your own devopsy says so on
+a row of its own, unmarked, naming each session open as typed:
+`devopsy: nothing came from @prod for 1m00s`, or in a sync
+`nothing came from @dev or @vm1:prod for 1m00s`. It comes again at 2, 4
+and 8 minutes of the same silence, then every 8 minutes, and the next
+byte from the server starts the count over. It shows at a terminal and
+in CI, never in `--log`. A connection that died ends on its own within
+about a minute, so the line means the session is still connected and the
+server has said nothing: it is no reason to interrupt.
+
 ## Exit codes
 
 | Code | Means |

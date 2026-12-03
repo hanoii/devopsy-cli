@@ -8,6 +8,16 @@ History, not rules: `internals/sessions.md` wins where they differ.
 - `KeepAlive` and `Bounded`: a log's save, `--export` and `--import` once waited minutes on a dead connection before ssh gave up.
 - On 2026-11-01 `KeepAlive` (the `ServerAlive*` options) and `Bounded` (`KeepAlive` plus `ConnectTimeout=30`), chosen per call site while the rest passed none, became `connectOptions` in `SSHOptions`, which every session gets, and `ChildSSH` took the same instead of its own `ConnectTimeout`: a session devopsy forgot to bound waited on a dead host for the TCP timeout. `DEVOPSY_SSH_COMMAND`'s options stay first, so they win.
 
+## A silent session
+
+- Built 2026-12-03. BuildKit's live progress, its running timer with it, went with the pseudo-terminal (2026-11-30), and a step that waited silently then showed nothing moving, at a terminal as in CI. Of a live progress view of devopsy's own, weighed and rejected, the maintainer kept this one line: it hides nothing, moves no cursor and changes no row already written. In 40 recorded releases and syncs the longest silence was 18.5 seconds, so it rarely prints.
+- The hook is `Call`'s, beside `Log` and `Beat`: the runners pass no writer of their own for a live session (`Call.Run` makes them, the push's too), so `Call.Run` wraps both streams in one place for every session.
+- The clock is a goroutine of its own rather than a case in the runners' selects: `liveSession` has a tick, but `runSyncSession` is several selects in a row, one per stage, and a case in each would have been one pattern written that many times.
+- One clock per runner, not per session: no command runs two runners at once, and in a sync the holder says nothing through the copy by design, so a clock of its own would have said so while the push's rows came.
+- 12 beats keeps the first line above the 9 beats the keepalive takes to end a dead connection, both counted in beats, so a test's shorter beat keeps the order. Plain doubling left gaps of 16 and 32 minutes, and some CI services end a job that printed nothing for 10 minutes, hence the most of 96 beats.
+- No words on what a Ctrl-C would do: the runners say it at the interrupt, of the state at that instant, and a line saying a minute early that Ctrl-C cancels is wrong once the switch passes, invites interrupting a healthy wait, and means nothing in CI.
+- The line stays on during a lock wait and while ssh asks at a session's start (a passphrase, a key's touch): turning it off would need a marker pair from the server around every wait and an upgrade of every server, to save a few lines that are true; a line on a prompt's row is cosmetic, and counting from a session's first byte instead would lose real silences, a holder and a push saying nothing for a minute.
+
 ## The watcher
 
 - Without a watcher (OrbStack's own SSH, which keeps stdin open and leads no process group) the fetch runs to its end; the watcher needs a real sshd, which is why the end-to-end tests run one.
