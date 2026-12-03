@@ -7,11 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/signal"
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/cli"
@@ -346,8 +344,11 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog)
 	// devopsy returns while it still runs (a second Ctrl-C).
 	holderCtx, endHolder := context.WithCancel(context.Background())
 	defer endHolder()
+	// One clock for the holder and the push: the holder says nothing through the copy.
+	silence := newSilence()
+	defer silence.Stop()
 	go func() {
-		code, err := remote.Call{Target: job.child, Script: script, Heartbeat: true, Stdin: r, Stdout: out, Stderr: mwErr, Log: rlog, Beat: w, NoInterrupt: true}.Run(holderCtx)
+		code, err := remote.Call{Target: job.child, Script: script, Heartbeat: true, Stdin: r, Stdout: out, Stderr: mwErr, Log: rlog, Beat: w, NoInterrupt: true, Silence: silence}.Run(holderCtx)
 		done <- result{code, err}
 	}()
 	// Interrupted before the marker, devopsy answers abort at once and
@@ -358,9 +359,8 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog)
 	// ends the session. After the marker, the push ends first, so
 	// nothing copies into the child once its services are back, then
 	// the holder gets abort.
-	sigs := make(chan os.Signal, 1)
-	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
-	defer signal.Stop(sigs)
+	sigs, stopSigs := interrupts(silence)
+	defer stopSigs()
 	// What a lost connection leaves depends on how far the holder got:
 	// before the marker nothing copied (a release that syncs may have
 	// switched, and goes back), after the answer the run step is the
@@ -406,6 +406,7 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog)
 		base, rest, _ := strings.Cut(found, "\t")
 		id, hostKeys, _ := strings.Cut(rest, "\t")
 		if id != job.id {
+			silence.Stop()
 			log.Error("the session on @" + targetRef(job.child) + " named another sync than this one, " + strconv.Quote(id) + ": nothing copied, aborting the sync")
 			stopBeat()
 			_, _ = w.WriteString("abort\n")
@@ -422,7 +423,7 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog)
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		pushed := make(chan int, 1)
-		go func() { pushed <- runPush(ctx, job, base, hostKeys, rlog) }()
+		go func() { pushed <- runPush(ctx, job, base, hostKeys, rlog, silence) }()
 		var code int
 		interrupted := false
 		select {
@@ -437,6 +438,7 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog)
 			// session killed): it decided on its way out (or whatever
 			// takes the child's lock next does), so nothing may copy
 			// into the child any more, and nobody is left to answer.
+			silence.Stop()
 			why := fmt.Sprint(res.code)
 			if res.err != nil {
 				why = res.err.Error()
@@ -504,6 +506,7 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog)
 			}
 		}
 	}
+	silence.Stop()
 	flush()
 	if res.err != nil {
 		log.Fail(res.err)
@@ -563,8 +566,8 @@ const staysDown = "what it stopped may stay down until the next release, sync, i
 // carries the sync key's private half first, and its environment the
 // child's host keys as the holder sent them (hostKeys): the parent's
 // server reaches the child's with that key alone, never the operator's
-// agent.
-func runPush(ctx context.Context, job *syncJob, base, hostKeys string, rlog *releaseLog) int {
+// agent. Its session is open on the sync's clock (silence) while it runs.
+func runPush(ctx context.Context, job *syncJob, base, hostKeys string, rlog *releaseLog, silence *report.Silence) int {
 	p := job.parent
 	env := map[string]string{
 		remote.SyncToEnv:         job.to,
@@ -622,7 +625,7 @@ func runPush(ctx context.Context, job *syncJob, base, hostKeys string, rlog *rel
 	defer heartbeat(w)()
 	// The push relays the child's rows (childErr): its stream keeps their marks.
 	code, err := remote.Call{Target: p, Script: remote.PushScript(p, job.parentName, env), Heartbeat: true, Stdin: r, Log: rlog,
-		Relay: remote.RelayName(job.child.Address), NoInterrupt: true}.Run(ctx)
+		Relay: remote.RelayName(job.child.Address), NoInterrupt: true, Silence: silence}.Run(ctx)
 	if err != nil {
 		log.Fail(err)
 		return 1

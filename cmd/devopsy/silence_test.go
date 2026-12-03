@@ -54,6 +54,31 @@ func TestReleaseSilenceSaid(t *testing.T) {
 	}
 }
 
+// A sync silent through its copy for SilenceBeats (one second a beat) says it once for both
+// sessions, the child's as typed, then the parent's as resolved, in the order they opened, and
+// goes on to its end.
+func TestSyncSilenceSaidOnce(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("release (%d):\n%s", code, out)
+	}
+	s.labels("FAKE_APP=mnt+own")
+	hold := filepath.Join(t.TempDir(), "hold")
+	cmd, out := s.start([]string{remote.HeartbeatEveryEnv + "=1", "FAKE_SLOW_RSYNC=" + hold}, nil, "@dev", "--sync", "--yes")
+	both := silenceLine("dev", "devopsy@one:prod")
+	waitSaid(t, out.String, both, "the silence of the copy")
+	write(t, hold+".go", "", 0o644)
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("the sync after its silence: %v\n%s", err, out)
+	}
+	head, _, _ := strings.Cut(silenceLine("x"), "@x")
+	if n := strings.Count(out.String(), head); n != 1 {
+		t.Errorf("the sync said its silence %d times:\n%s", n, out)
+	}
+}
+
 // A runner's interrupt stops its clock before the runner gets it: nothing is said of a
 // silence once the interrupt's own lines take over.
 func TestInterruptsStopTheClockFirst(t *testing.T) {

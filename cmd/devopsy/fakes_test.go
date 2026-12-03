@@ -554,7 +554,8 @@ case "$*" in
     mkdir -p "$sh_dst" && find "$sh_dst" -mindepth 1 -maxdepth 1 -exec rm -rf {} + && cp -Rp "$sh_src/." "$sh_dst/" ;;
   "run --rm --name devopsy-sync-"*|"run --rm --name devopsy-snapshot-"*)
     [ -z "${FAIL_RSYNC:-}" ] || exit "$FAIL_RSYNC"
-    if [ -n "${FAKE_SLOW_RSYNC:-}" ]; then touch "$FAKE_SLOW_RSYNC"; exec sleep 20; fi
+    # FAKE_SLOW_RSYNC: the copy says nothing until $FAKE_SLOW_RSYNC.go exists, 20 s at most.
+    if [ -n "${FAKE_SLOW_RSYNC:-}" ]; then touch "$FAKE_SLOW_RSYNC"; n=0; while [ ! -e "$FAKE_SLOW_RSYNC.go" ] && [ $n -lt 200 ]; do sleep 0.1; n=$((n + 1)); done; fi
     # FAKE_SLOW_STOPPED: a snapshot's stopped pass that takes 20 s.
     case "$*" in *-stopped-*) [ -z "${FAKE_SLOW_STOPPED:-}" ] || { touch "$FAKE_SLOW_STOPPED"; exec sleep 20; } ;; esac
     # $DOCKER_LOG.mirrorhook: what happens on the server while a take's
