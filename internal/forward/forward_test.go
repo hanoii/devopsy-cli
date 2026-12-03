@@ -631,3 +631,77 @@ func TestForwardRefusesPastTheCap(t *testing.T) {
 	default:
 	}
 }
+
+// BUG (review round 2): a reset the relay reads for a stream it is resetting itself (its
+// dial refused, its socket failed) counts nothing: reset returns at once on a stream gone,
+// and the stream leaves the relay's count only once its own reset is written, behind the
+// write lock, while the operator counted it out when it wrote its reset. Both ends resetting
+// one stream at once, the relay's stdout slow with other streams' data, an honest operator
+// at the cap opens the next stream and the relay ends the forward as one past its cap.
+// Reading a reset must count the stream out whatever this end is doing with it.
+func TestRelayCountsOutAStreamBothEndsReset(t *testing.T) {
+	t.Parallel()
+	inR, inW := io.Pipe()
+	defer inW.Close()
+	m := newMux(true, inR, io.Discard)
+	m.dial = func() (halfCloser, byte) { return nil, ResetRefused }
+	// Another stream's data frame in its write to a slow stdout: every reset waits behind it.
+	m.wmu.Lock()
+	held := true
+	defer func() {
+		if held {
+			m.wmu.Unlock()
+		}
+	}()
+	served := make(chan error, 1)
+	go func() { served <- m.serve() }()
+	var opens []byte
+	for id := uint32(1); id <= MaxStreams; id++ {
+		opens = append(opens, frameBytes(kindOpen, id, nil)...)
+	}
+	if _, err := inW.Write(opens); err != nil {
+		t.Fatal(err)
+	}
+	// The relay's dial of stream 1 refused: its reset waits for the write lock.
+	gone := func() bool {
+		m.mu.Lock()
+		s := m.streams[1]
+		m.mu.Unlock()
+		if s == nil {
+			return false
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.gone
+	}
+	for deadline := time.Now().Add(10 * time.Second); !gone(); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the relay's stream 1 never reset")
+		}
+	}
+	// The operator's client of stream 1 reset at the same moment: its reset, the stream
+	// counted out there, then the open of the next client's stream.
+	if _, err := inW.Write(append(frameBytes(kindReset, 1, []byte{ResetOther}), frameBytes(kindOpen, MaxStreams+1, nil)...)); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+		select {
+		case err := <-served:
+			t.Fatalf("the relay ended on an honest operator's open: %v", err)
+		default:
+		}
+		m.mu.Lock()
+		took := m.last == MaxStreams+1
+		m.mu.Unlock()
+		if took {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the relay never read the open")
+		}
+	}
+	held = false
+	m.wmu.Unlock()
+	inW.Close()
+	<-served
+}
