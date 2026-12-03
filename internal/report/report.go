@@ -152,10 +152,10 @@ func Rows(l Level, msg string, details []string, remedies []Remedy) []Row {
 		}
 	}
 	if rest != "" {
-		add(rest, 0)
+		add(notCmd(rest), 0)
 	}
 	for _, d := range details {
-		add(d, 0)
+		add(notCmd(d), 0)
 	}
 	lines, hangs := remedyLines(remedies)
 	for i, r := range lines {
@@ -186,7 +186,7 @@ func remedyLines(rs []Remedy) (out []string, hangs []int) {
 	case 1:
 		add(0, "to fix it:")
 		if fixes[0].Text != "" {
-			add(0, fixes[0].Text)
+			add(0, notCmd(fixes[0].Text))
 		}
 		for _, c := range fixes[0].Cmds {
 			add(0, cmdMark+c)
@@ -198,7 +198,7 @@ func remedyLines(rs []Remedy) (out []string, hangs []int) {
 			indent := strings.Repeat(" ", len(num))
 			cmds := f.Cmds
 			if f.Text != "" {
-				add(len(num), num+strings.ReplaceAll(strings.TrimRight(f.Text, "\n"), "\n", "\n"+indent))
+				add(len(num), num+strings.ReplaceAll(strings.TrimRight(notCmd(f.Text), "\n"), "\n", "\n"+indent))
 			} else if len(cmds) > 0 {
 				add(len(num), num+cmdMark+cmds[0])
 				cmds = cmds[1:]
@@ -210,13 +210,29 @@ func remedyLines(rs []Remedy) (out []string, hangs []int) {
 	}
 	for _, h := range hints {
 		if h.Text != "" {
-			add(0, h.Text)
+			add(0, notCmd(h.Text))
 		}
 		for _, c := range h.Cmds {
 			add(0, cmdMark+c)
 		}
 	}
 	return out, hangs
+}
+
+// notCmd is s with each of its lines that starts as a command offered does (SplitCmd) written
+// so it does not, its "$ " as "\$ ": a detail or a remedy's text holds words (a server's, a
+// tool's), and only a remedy's commands are offered to copy.
+func notCmd(s string) string {
+	if !strings.Contains(s, cmdMark) {
+		return s
+	}
+	lines := strings.Split(s, "\n")
+	for i, l := range lines {
+		if lead, cmd, ok := SplitCmd(l); ok {
+			lines[i] = lead + `\` + cmd
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 // Lines formats msg at level l: msg's first line after Head(l), then

@@ -30,27 +30,25 @@ var (
 	composeStep = regexp.MustCompile(`^ ((Container|Network|Image|Volume) .*|[\w.-]+) +(Creating|Starting|Stopping|Stopped|Paused|Pausing|Removing|Removed|Waiting|Building|Pulling|Recreate|Recreating|Exited|Killing|Killed)\s*$`)
 )
 
-// Paint colors one line for a terminal, by what it starts with, never by
-// its words: devopsy's error red, warning yellow, info cyan, debug and
-// trace dim, a Bar dim with its text plain and a command bold; Compose's
-// progress green when done and dim on the way (a resource line and its
-// state). Another tool's lines, an error among them, and anything else
-// stay as they are, as does a line that carries colors already.
-func Paint(line string) string {
+// PaintOwn colors one of devopsy's own lines for a terminal (the operator's, or one a server's
+// devopsy proved), by what it starts with, never by its words: an error red, a warning yellow,
+// info cyan, debug and trace dim, a Bar dim with its text plain and a command bold. Anything else
+// stays as it is, as does a line that carries colors already.
+func PaintOwn(line string) string {
+	if line == "" || strings.Contains(line, "\x1b[") {
+		return line
+	}
+	return paintRuns(ownRuns(line))
+}
+
+// PaintOther colors a line of a server's that no proof made devopsy's, as Compose's progress
+// alone: a resource's step green when done and dim on the way. Anything else, a line starting
+// as devopsy's among them, stays as it is: a build, a step or a container prints those words too.
+func PaintOther(line string) string {
 	if line == "" || strings.Contains(line, "\x1b[") {
 		return line
 	}
 	switch {
-	case strings.HasPrefix(line, Head(ErrorLevel)):
-		return Colored(ErrorLevel, line)
-	case strings.HasPrefix(line, Head(WarnLevel)):
-		return Colored(WarnLevel, line)
-	case strings.HasPrefix(line, Head(DebugLevel)), strings.HasPrefix(line, Head(TraceLevel)):
-		return Colored(DebugLevel, line)
-	case line == strings.TrimRight(Bar, " ") || strings.HasPrefix(line, Bar):
-		return paintBar(line[:min(len(line), len(Bar))], line[min(len(line), len(Bar)):])
-	case strings.HasPrefix(line, Prefix):
-		return Colored(InfoLevel, line)
 	case composeDone.MatchString(line):
 		return green + line + reset
 	case composeStep.MatchString(line):
@@ -59,7 +57,44 @@ func Paint(line string) string {
 	return line
 }
 
-// Colored is s in the color Paint gives a line of level l: an error's
+// A run is text in one style, "" for none.
+type run struct{ style, text string }
+
+// ownRuns is line in the runs PaintOwn colors it with.
+func ownRuns(line string) []run {
+	switch {
+	case strings.HasPrefix(line, Head(ErrorLevel)):
+		return []run{{red, line}}
+	case strings.HasPrefix(line, Head(WarnLevel)):
+		return []run{{yellow, line}}
+	case strings.HasPrefix(line, Head(DebugLevel)), strings.HasPrefix(line, Head(TraceLevel)):
+		return []run{{dim, line}}
+	case line == strings.TrimRight(Bar, " ") || strings.HasPrefix(line, Bar):
+		bar, text := line[:min(len(line), len(Bar))], line[min(len(line), len(Bar)):]
+		if lead, cmd, ok := SplitCmd(text); ok {
+			return []run{{dim, bar}, {"", lead}, {bold, cmd}}
+		}
+		return []run{{dim, bar}, {"", text}}
+	case strings.HasPrefix(line, Prefix):
+		return []run{{cyan, line}}
+	}
+	return []run{{"", line}}
+}
+
+// paintRuns is rs with each run's style, reset after it.
+func paintRuns(rs []run) string {
+	var b strings.Builder
+	for _, r := range rs {
+		if r.style != "" && r.text != "" {
+			b.WriteString(r.style + r.text + reset)
+		} else {
+			b.WriteString(r.text)
+		}
+	}
+	return b.String()
+}
+
+// Colored is s in the color PaintOwn gives a line of level l: an error's
 // red, a warning's yellow, info cyan, debug and trace dim. A report laid
 // out apart from Lines (a table of entries) colors its messages with it,
 // as devopsy's own lines show.
@@ -71,7 +106,7 @@ func Colored(l Level, s string) string {
 	return color + s + reset
 }
 
-// PaintBar is text after its bar (BarMark), as Paint colors a Bar line:
+// PaintBar is text after its bar (BarMark), as PaintOwn colors a Bar line:
 // the bar dim, its text plain, a command bold.
 func PaintBar(text string) string {
 	if text == "" {
@@ -88,8 +123,8 @@ func paintBar(bar, text string) string {
 	return dim + bar + reset + text
 }
 
-// Command is cmd, a command offered after "$ ", in the bold Paint gives
-// it.
+// Command is cmd, a command offered after "$ ", in the bold PaintOwn
+// gives it.
 func Command(cmd string) string {
 	if cmd == "" {
 		return cmd
@@ -97,10 +132,12 @@ func Command(cmd string) string {
 	return bold + cmd + reset
 }
 
-// Painted is the writer for another machine's lines through a pipe with color forced: painted
-// alone (Paint), every byte as it came, a dump's included. Partial lines (progress with carriage
-// returns, a prompt) go through as they come, but one Paint may color whole; Flush writes what
-// is left of a last line. A terminal gets a Stream instead (Terminal).
+// Painted is the writer and the sink (ProofReader) for another machine's lines through a pipe
+// with color forced: a line its devopsy proved painted as devopsy's (PaintOwn), every other
+// alone as Compose's progress (PaintOther), every byte as it came, a dump's included. Partial
+// lines (progress with carriage returns, a prompt) go through as they come, but one PaintOther
+// may color whole; Flush writes what is left of a last line. A terminal gets a Stream instead
+// (Terminal).
 func Painted(w io.Writer) *ColorWriter { return &ColorWriter{w: w} }
 
 // ColorWriter is Painted's writer.
@@ -138,12 +175,34 @@ func (c *ColorWriter) Write(p []byte) (int, error) {
 
 func (c *ColorWriter) emit(line []byte, newline bool) error {
 	text := bytes.TrimRight(line, "\r")
-	out := Paint(string(text)) + string(line[len(text):])
+	out := PaintOther(string(text)) + string(line[len(text):])
 	if newline {
 		out += "\n"
 	}
 	_, err := io.WriteString(c.w, out)
 	return err
+}
+
+// Proven writes a line the other machine's devopsy proved, painted as devopsy's, where its frame
+// was: after the bytes of a row it came inside.
+func (c *ColorWriter) Proven(line string) { c.own("", line) }
+
+// Relayed writes a line the other machine's devopsy passed on proven from another's (its text
+// the relay's mark, RelayMark, then the line), the line painted as devopsy's after the mark.
+func (c *ColorWriter) Relayed(line string) {
+	if mark, rest, ok := strings.Cut(line, " "); ok {
+		c.own(mark+" ", rest)
+		return
+	}
+	c.own("", line)
+}
+
+func (c *ColorWriter) own(mark, line string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	held := string(c.line)
+	c.line = nil
+	_, _ = io.WriteString(c.w, held+mark+PaintOwn(escapeControls(line))+"\n")
 }
 
 // Flush writes what is left of a last line without a newline.

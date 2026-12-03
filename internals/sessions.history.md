@@ -21,6 +21,7 @@ History, not rules: `internals/sessions.md` wins where they differ.
 ## The proof
 
 - The proof (2026-12-03): a server's devopsy proves its own lines by a token its session's head makes, so a build, a step or a container printing `devopsy: | $ ...` or a marker's words is never drawn nor acted on as devopsy's (the plan decided with the maintainer, after the 2026-11-30 marks by position left it for the roadmap). While building, a line's parts got a first, a middle and a last kind instead of one kind for a part: with one, a line's last part read as a whole line once its first was lost to another writer between them. A relay's own frames go through `Relay.OwnTo` to the session alone, since the relay's writer also copies to `.devopsy-sync.log`.
+- The terminal's two marks (2026-12-03): the second mark, `devopsy@prod: ` in place of the line's own `devopsy: `, and `devopsy@prod+ ` for a wide line's further rows, were the maintainer's decision on the plan's open question 1; a server's row that is not proven lost devopsy's colors in the same part, since only a proven line may look like devopsy's. A relayed proven row's further rows got both marks with `+` (`devopsy@vm1+ devopsy@vm2:dev+ `) while building. A detail starting with `$ ` is written `\$ ` so a server's words in a detail are never drawn as a command offered (the plan's open question 6).
 
 ## The watcher
 

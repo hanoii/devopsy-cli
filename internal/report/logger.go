@@ -175,7 +175,7 @@ func (l *Logger) write(lines []string) {
 	var b strings.Builder
 	for _, line := range said {
 		if l.color {
-			line = Paint(line)
+			line = PaintOwn(line)
 		}
 		b.WriteString(line)
 		b.WriteByte('\n')

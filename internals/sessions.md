@@ -43,6 +43,10 @@ How a release notices its operator gone, what a signal may stop, how a release g
 - A line's first, middle and last parts have kinds of their own, and a middle or last part with no first pending is plain output: two writers at once, or one killed between its writes, would otherwise show a line's middle, which may be words devopsy quotes, as a line of its own.
 - The reader (`report.ProofReader`) shows no frame's start or end and no token, a cut frame's taken out with its ends, and holds what may still be a frame no longer than `heldTail`: a frame cut short never hides what follows.
 - A writer that proves (`report.Prover`, errOut) frames only devopsy's own lines, given whole by a Logger, never painted, and its copy in a file (`quietWriter.keep`) holds no frame: the file is other users' to read.
+- A proven line shows as rows of its own (`Stream.Proven`), the row open ended first, under `devopsy@<name>: ` in place of its own `devopsy: `, painted by the operator (`report.PaintOwn`) and escaped whole, and nothing continues its last row.
+- A proven line too wide goes on under `devopsy@<name>+ `, never its first mark: the words devopsy quotes could start that row.
+- A child's line the push's devopsy passed on proven shows under both marks (`Stream.Relayed`, `devopsy@vm1: devopsy@vm2:dev: `), its frame's text the relay's mark then the line, so a pipe gets it as before.
+- A detail or a remedy's text that starts as a command does is written with `\$ ` (`report.Rows`): only a remedy's commands are offered to copy, and a detail may quote a server's words.
 
 ## The watcher
 

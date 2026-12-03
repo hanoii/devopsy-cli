@@ -59,7 +59,7 @@ func (p *uploadProgress) add(n int64) {
 	}
 	line := report.Line(report.InfoLevel, fmt.Sprintf("uploading %s of %s (%d%%), %s/s", humanBytes(p.n), humanBytes(p.total), pct, humanBytes(rate(p.n, time.Since(p.start)))))
 	if p.color {
-		line = report.Paint(line)
+		line = report.PaintOwn(line)
 	}
 	report.Speak(p.w, "\r\033[K"+line)
 }
