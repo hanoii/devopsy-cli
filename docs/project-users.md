@@ -214,7 +214,8 @@ at a login: sshd runs no `~/.ssh/rc`, its login shell is devopsy's,
 which reads no `~/.profile`, and it has no systemd user manager, which
 would start the units in its home. sshd forwards it nothing either, no
 agent, X11, tunnel, port or socket, so `--ssh-option ForwardAgent=yes`
-or an `ssh -L` does nothing there.
+or an `ssh -L` does nothing there; `--forward` reaches a service's port
+instead ([Forwards](local.md#forwards)).
 
 A leaked key could still change what the project user owns: its home
 and its tree, the steps of an older release among them, which a

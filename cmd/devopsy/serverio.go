@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -167,9 +168,22 @@ func trace(args []string) { report.Debug("running '" + strings.Join(args, " ") +
 // SIGPIPE (the session gone), so a sync stops copying and restores its
 // services instead of dying.
 func interruptible() (context.Context, func()) {
+	return interruptibleBy(syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGPIPE)
+}
+
+// interruptibleBy is interruptible on the signals given: a command that writes into a pipe to
+// a child of its own (--forward's session) leaves SIGPIPE out, since a write there failing is
+// that child's end, which the command tells by its exit.
+//
+// A hangup ignored when devopsy started (nohup) is left ignored: signal.Notify would undo it,
+// and the command was asked to outlive its terminal.
+func interruptibleBy(signals ...os.Signal) (context.Context, func()) {
+	if hangupIgnored {
+		signals = slices.DeleteFunc(slices.Clone(signals), func(s os.Signal) bool { return s == syscall.SIGHUP })
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	sigs := make(chan os.Signal, 1)
-	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGPIPE)
+	signal.Notify(sigs, signals...)
 	go func() {
 		select {
 		case sig := <-sigs:
@@ -181,6 +195,9 @@ func interruptible() (context.Context, func()) {
 	}()
 	return ctx, func() { signal.Stop(sigs); cancel() }
 }
+
+// hangupIgnored is whether devopsy started with SIGHUP ignored, read before any Notify.
+var hangupIgnored = signal.Ignored(syscall.SIGHUP)
 
 // errInterrupted is the error of a step its signal ended (a cancel, the
 // watcher's SIGTERM, the session gone).

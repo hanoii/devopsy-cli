@@ -281,6 +281,9 @@ func runRemote(cwd string, args []string, verbose int) int {
 	case cli.ExportFlag:
 		return runRemoteExport(t, projectName, args[1:])
 
+	case ForwardFlag:
+		return runForward(t, projectName, args[1:])
+
 	case cli.ImportFlag:
 		return runRemoteImport(t, projectName, args[1:])
 

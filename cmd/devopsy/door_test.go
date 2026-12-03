@@ -664,7 +664,31 @@ func TestDoorTakesWhatDevopsyRuns(t *testing.T) {
 			t.Errorf("%s: the door's run may pull: %s", name, run)
 		}
 	}
+	// A forward's relay, into a container the door made for this user, as its environment's uid.
+	const target = "4f1c9e0a7b2d4f1c9e0a7b2d4f1c9e0a7b2d4f1c9e0a7b2d4f1c9e0a7b2d4f1c"
+	p.EnvUID = func(name string) (uint32, bool) { return m.Env, name == "shop-prod" }
+	daemon := relayDaemon{id: target, labels: map[string]string{door.DoorLabel: p.User, "com.docker.compose.project": "shop-prod", "com.docker.compose.service": "web"}}
+	if a, err := door.Decide(forwardRelay(target, m.Env, "shop-prod", 8080).Run(), p, daemon, doorTestHost{}, doorKnown()); err != nil {
+		t.Errorf("a forward's relay: %v", err)
+	} else if run := strings.Join(a.Docker, " "); !strings.Contains(run, " --pull never ") {
+		t.Errorf("a forward's relay: the door's run may pull: %s", run)
+	}
 }
+
+// relayDaemon is one container, by its full id.
+type relayDaemon struct {
+	id     string
+	labels map[string]string
+}
+
+func (d relayDaemon) Inspect(target string) (string, map[string]string, error) {
+	if target != d.id {
+		return "", nil, errors.New("no such container")
+	}
+	return d.id, d.labels, nil
+}
+func (relayDaemon) Containers() ([]string, error)          { return nil, nil }
+func (relayDaemon) Image(string) (string, []string, error) { return "", nil, errors.New("none") }
 
 // doorJoinScript undoes the fake's one word per line for what follows `sh -c`: the word
 // after -c runs to the next word the scripts' arguments start with, which is `sh`.

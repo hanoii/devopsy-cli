@@ -806,6 +806,7 @@ func doorKnown() door.Known {
 		Restore:      restoreStreamScript,
 		RsyncCopy:    remote.RsyncCopy,
 		Clone:        door.CloneScriptForm,
+		Devopsy:      devopsyPath(),
 	}
 }
 

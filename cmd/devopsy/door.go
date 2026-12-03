@@ -300,6 +300,7 @@ func runDoor(args []string) int {
 		return doorRefused(refusal, fmt.Errorf("refused: the project's uid claims: %w", err))
 	}
 	policy.ProjectUIDs = claimedUIDs(claims)
+	policy.EnvUID = func(name string) (uint32, bool) { return envUID(claims, name) }
 	side := &doorSide{handedOver: handedOver(args), policy: policy, claims: claims, uidRoot: releases.Root, imagesRoot: releases.Root, real: realDocker(), env: os.Environ(), vets: settings.Vets, keysAt: keysAt, keysFile: remote.DoorKeysFile(doorWho), asked: asked, bound: bound}
 	// With no key left, or an end pending: what a removed key left running gets nothing.
 	if err := side.stillAsked(); err != nil {

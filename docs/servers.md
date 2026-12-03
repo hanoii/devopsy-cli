@@ -791,7 +791,8 @@ devopsy --ssh-option ForwardAgent=yes @vm1 --shell-host
 
 devopsy adds `-o ClearAllForwardings=yes` to every session. It needs none
 of the host's `LocalForward` lines, and each session would try to bind
-them again while another holds them. It adds `-o ForwardAgent=no` too,
+them again while another holds them; `--forward` puts a service's port
+on this machine ([Forwards](local.md#forwards)). It adds `-o ForwardAgent=no` too,
 whatever `~/.ssh/config` says: a session's user, a project user's above
 all, would otherwise reach every server your agent's keys open. A sync
 across servers needs none: it uses a key made for it

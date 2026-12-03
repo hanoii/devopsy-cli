@@ -111,7 +111,7 @@ func TestComplete(t *testing.T) {
 		{[]string{"@vm1:b/st"}, []string{"@vm1:b/staging"}, nil, DirectiveNoFileComp},
 		{[]string{"@b/"}, []string{"@b/prod", "@b/staging"}, nil, DirectiveNoFileComp},
 		{[]string{"@vm1:b/prod", "--sh"}, []string{"--shell", "--shell-host"}, nil, DirectiveNoFileComp},
-		{[]string{"@prod", "--"}, []string{"--release", "--release-sync", "--release-no-sync", "--rollback", "--reload", "--releases", "--log", "--destroy", "--sync", "--reset", "--inherit", "--export", "--import", "--snapshot", "--snapshots", "--env", "--vars", "--vars-instance", "--vars-project", "--status", "--shell", "--shell-host", "--environments", "--debug", "--project-users", "--ssh-keys", "--ssh-keys-generate", "--ssh-config", "--server-info", "--activity", "--server-setup", "--gc", "--reboot", "--upgrade", "--match-server-version", "--help"}, nil, DirectiveNoFileComp},
+		{[]string{"@prod", "--"}, []string{"--release", "--release-sync", "--release-no-sync", "--rollback", "--reload", "--releases", "--log", "--destroy", "--sync", "--reset", "--inherit", "--export", "--import", "--snapshot", "--snapshots", "--env", "--vars", "--vars-instance", "--vars-project", "--status", "--shell", "--forward", "--shell-host", "--environments", "--debug", "--project-users", "--ssh-keys", "--ssh-keys-generate", "--ssh-config", "--server-info", "--activity", "--server-setup", "--gc", "--reboot", "--upgrade", "--match-server-version", "--help"}, nil, DirectiveNoFileComp},
 		{[]string{"@prod", "--snapshots", ""}, []string{"restore", "remove", "export", "import", "--borders", "--no-borders", "--help"}, nil, DirectiveNoFileComp},
 		{[]string{"@prod", "--snapshots", "restore", "2026", "--"}, []string{"--no-code", "--with-env", "--yes", "--help"}, nil, DirectiveNoFileComp},
 		{[]string{"@prod", "--ssh-keys", ""}, []string{"list", "add", "remove"}, nil, DirectiveNoFileComp},
@@ -153,6 +153,8 @@ func TestComplete(t *testing.T) {
 		{[]string{"@prod", "--vars", ""}, []string{"get", "set", "unset"}, nil, DirectiveNoFileComp},
 		{[]string{"@prod", "--vars", "set", "TOKEN", ""}, []string{"USER_NAME"}, nil, DirectiveNoFileComp},
 		{[]string{"@prod", "--shell", ""}, []string{"web"}, nil, DirectiveNoFileComp},
+		{[]string{"@prod", "--forward", ""}, []string{"web:"}, nil, DirectiveNoFileComp | DirectiveNoSpace},
+		{[]string{"@prod", "--forward", "web:"}, nil, nil, DirectiveNoFileComp},
 		// --accept-image takes a service.
 		{[]string{"@prod", "--sync", "--accept-image", ""}, []string{"web"}, nil, DirectiveNoFileComp},
 		{[]string{"@prod", "--release", "--accept-image", "web", ""}, []string{"--yes"}, nil, DirectiveNoFileComp},

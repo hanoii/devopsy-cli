@@ -572,6 +572,18 @@ label. Options go to docker compose exec, like --user root. After --, a
 command runs instead of the shell, directly as docker compose exec runs it:
 devopsy @<target> --shell -- drush status.
 `,
+	"--forward": `Usage: devopsy @<target> --forward [<local port>:]<service>:<port>
+
+Forwards 127.0.0.1:<local port> on this machine to 127.0.0.1:<port> inside
+the service's first container (the one --shell opens), over the target's
+SSH session, until Ctrl-C: devopsy @<target> --forward 8080:traefik:8080.
+It reaches what the container itself reaches on 127.0.0.1, a port bound
+only there included (not one on ::1 alone), with no tool needed in the
+image and no ssh -L, so it works with restricted keys and for project
+users. The local port defaults to the service's; 0 takes any free one. Each
+connection is new on the server's side. It ends when the session is lost
+and when the service's container stops or restarts: run it again then.
+`,
 	"--destroy": `Usage: devopsy @<target> --destroy [--yes] [--purge]
        devopsy --destroy [--yes]
 

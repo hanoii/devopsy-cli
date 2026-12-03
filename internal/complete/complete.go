@@ -481,6 +481,17 @@ func completeRemote(cwd, projectDir, name string, words []string, environ []stri
 			return shellServices(projectDir, cur)
 		}
 		return none
+	case "--forward":
+		// The service, then its port, which is the user's to type: <service>:<port>.
+		if len(words) == 2 && !strings.Contains(cur, ":") {
+			r := shellServices(projectDir, cur)
+			for i := range r.Candidates {
+				r.Candidates[i].Value += ":"
+			}
+			r.Directive |= DirectiveNoSpace
+			return r
+		}
+		return none
 	case "--debug":
 		// The topics about the release and the host; environments and
 		// schema are about local config.

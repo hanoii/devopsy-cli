@@ -24,6 +24,8 @@ type Known struct {
 	RsyncCopy []string
 	// Clone says whether a script is a reflink clone's, which is computed.
 	Clone func(script string) bool
+	// Devopsy is devopsy's binary on the host, the one a forward's relay mounts.
+	Devopsy string
 }
 
 // CloneScriptForm says whether a script holds nothing but what a reflink clone
@@ -319,6 +321,9 @@ func Decide(argv []string, p Policy, d Daemon, h Host, known Known) (*Action, er
 	case "build":
 		return decideUtilBuild(args, known)
 	case "run":
+		if isRelay(args) {
+			return decideRelay(args, p, d, known)
+		}
 		return decideRun(args, p, h, known)
 	}
 	return nil, noDocker(argv)
