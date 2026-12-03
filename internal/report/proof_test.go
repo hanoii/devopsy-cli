@@ -187,7 +187,7 @@ func TestProofReaderWaitsForTheRest(t *testing.T) {
 
 // Frames: one line a frame, escaped so no frame's start, end or newline is inside it; a line too
 // long for one frame cut into a first, middle and last part at a character's start; frames put
-// together in a write while they fit, none past frameWrite.
+// together in a write while they fit, none past FrameWrite.
 func TestFrames(t *testing.T) {
 	t.Parallel()
 	got := Frames(testToken, "devopsy: one\ndevopsy: a\x1eb\x1fc\rd\n", false)
@@ -202,7 +202,7 @@ func TestFrames(t *testing.T) {
 	writes := Frames(testToken, long+"\nnext", false)
 	var all []byte
 	for _, w := range writes {
-		if len(w) > frameWrite {
+		if len(w) > FrameWrite {
 			t.Errorf("a write of %d bytes", len(w))
 		}
 		all = append(all, w...)

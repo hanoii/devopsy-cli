@@ -30,12 +30,16 @@ const (
 	// maxFrame is the most a frame takes, its ends and newline included: one write a pipe keeps
 	// whole (PIPE_BUF on Linux). A longer one is plain output (ProofReader).
 	maxFrame = 4096
-	// frameWrite is the most one write of frames takes (Frames): under maxFrame by a margin, so a
-	// relay's newline in front of it (Relay) keeps the write within a pipe's atomic size.
-	frameWrite = maxFrame - 64
-	// frameOver is what a frame adds to its text: its start, token and kind, its end, token and
+	// FrameWrite is the most one write of frames takes (Frames, a script's framed lines): under
+	// maxFrame by a margin, so a relay's newline in front of it (Relay) keeps the write within a
+	// pipe's atomic size.
+	FrameWrite = maxFrame - 64
+	// FrameOver is what a frame adds to its text: its start, token and kind, its end, token and
 	// newline.
-	frameOver = 1 + tokenLen + 1 + 1 + tokenLen + 1
+	FrameOver = 1 + tokenLen + 1 + 1 + tokenLen + 1
+	// FrameRoom is the most text a frame holds: a longer line goes as parts of at most that many
+	// bytes, cut at a character's start (Frames, and a script's framed lines alike).
+	FrameRoom = FrameWrite - FrameOver
 	// maxPart is the most a line given in parts holds before the reader takes it for no line of
 	// devopsy's (a runaway): its parts so far are plain output.
 	maxPart = 1 << 20
@@ -98,18 +102,18 @@ func ValidToken(s string) bool {
 // Frames are text's lines (a newline ends each, the last one's optional) framed with token, as the
 // writes to make: each line escaped first (escapeControls: no frame's start, end or newline inside
 // it), a line too long for one frame cut into parts at a character's start, and frames put
-// together in one write while they fit in frameWrite, so a pipe never takes another writer's bytes
+// together in one write while they fit in FrameWrite, so a pipe never takes another writer's bytes
 // inside a frame. relayed frames lines devopsy passes on from another server's devopsy.
 func Frames(token, text string, relayed bool) [][]byte {
 	ks := ownKinds
 	if relayed {
 		ks = relayedKinds
 	}
-	room := frameWrite - frameOver
+	room := FrameRoom
 	var out [][]byte
 	var cur []byte
 	add := func(kind byte, s string) {
-		f := make([]byte, 0, frameOver+len(s))
+		f := make([]byte, 0, FrameOver+len(s))
 		f = append(f, frameStart)
 		f = append(f, token...)
 		f = append(f, kind)
@@ -117,7 +121,7 @@ func Frames(token, text string, relayed bool) [][]byte {
 		f = append(f, frameEnd)
 		f = append(f, token...)
 		f = append(f, '\n')
-		if len(cur)+len(f) > frameWrite {
+		if len(cur)+len(f) > FrameWrite {
 			out = append(out, cur)
 			cur = nil
 		}

@@ -1,6 +1,7 @@
 package remote
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/hanoii/devopsy-cli/internal/report"
@@ -39,26 +40,69 @@ printf '` + report.ProofAnnounce + `%s\n' "$` + proofVar + `" >&2
 `
 	if tty {
 		token = proofVar + "=\n"
+	} else {
+		token += frameFunction
 	}
 	return token + `devopsy() { ` + ProofEnv + `=$` + proofVar + ` command devopsy "$@"; }
 `
 }
+
+// frameFunction is the head's dv_frames, framedLines' writer where the script holds a token: its
+// arguments, lines, framed as report.Frames frames them, the same kinds and the same parts cut at
+// the same bytes (report.FrameRoom), each write within report.FrameWrite. Lines that fit together
+// go in one printf; else each line goes alone, one too long for a frame cut into parts by awk
+// (bytes and a character's start, LC_ALL=C), each part its own printf, the token never in awk. A
+// line holding a newline goes as one frame, which the reader shows as plain output. Its counts
+// take a character for four bytes, as a shell in a UTF-8 locale counts characters.
+var frameFunction = `dv_frames() {
+  dv_n=0
+  for dv_l; do dv_n=$((dv_n + ${#dv_l} * 4 + ` + strconv.Itoa(report.FrameOver) + `)); done
+  if [ "$dv_n" -le ` + strconv.Itoa(report.FrameWrite) + ` ]; then
+    for dv_l; do set -- "$@" "$` + proofVar + `" "$dv_l" "$` + proofVar + `"; shift; done
+    printf '\036%s:%s\037%s\n' "$@"
+    return
+  fi
+  for dv_l; do
+    case $dv_l in
+    *'
+'*) dv_n=0 ;;
+    *) dv_n=$((${#dv_l} * 4)) ;;
+    esac
+    if [ "$dv_n" -le ` + strconv.Itoa(report.FrameRoom) + ` ]; then
+      printf '\036%s:%s\037%s\n' "$` + proofVar + `" "$dv_l" "$` + proofVar + `"
+    else
+      printf '%s\n' "$dv_l" | LC_ALL=C awk -v room=` + strconv.Itoa(report.FrameRoom) + ` '{
+        s = $0; k = ":"
+        if (length(s) > room) k = "+"
+        while (length(s) > room) {
+          c = room
+          while (c > 0 && substr(s, c + 1, 1) >= "\200" && substr(s, c + 1, 1) < "\300") c--
+          if (c == 0) c = room
+          print k substr(s, 1, c); s = substr(s, c + 1); k = "-"
+        }
+        if (k != ":") k = "."
+        print k s
+      }' | while IFS= read -r dv_l; do printf '\036%s%s\037%s\n' "$` + proofVar + `" "$dv_l" "$` + proofVar + `"; done
+    fi
+  done
+}
+`
 
 // proofAssign is the assignment that hands a devopsy call the session's token, none in a script
 // without the head (a root run's): put before command or exec, never before the head's function,
 // whose assignments a shell may keep.
 const proofAssign = ProofEnv + `=${` + proofVar + `:-} `
 
-// framedLines is a script's command saying lines as its own on stderr: each a frame of the
-// session's proof (report.Frames, a line's kind), all in one printf, or as they are where the
-// script holds no token (a -t session's, a root run's). Each line is shell text in double quotes,
-// so its $f expands; one that then holds a newline or a frame's start or end is plain output at
-// the operator, never a line of devopsy's.
+// framedLines is a script's command saying lines as its own on stderr: framed with the session's
+// proof by the head's dv_frames (frameFunction, as report.Frames frames them, a long line in
+// parts), or as they are where the script holds no token (a -t session's, a root run's), which
+// has no head's function either. Each line is shell text in double quotes, so its $f expands;
+// one that then holds a newline or a frame's start or end is plain output at the operator, never
+// a line of devopsy's.
 func framedLines(lines ...string) string {
-	var framed, plain strings.Builder
+	var args strings.Builder
 	for _, l := range lines {
-		framed.WriteString(` "$` + proofVar + `" "` + l + `" "$` + proofVar + `"`)
-		plain.WriteString(` "` + l + `"`)
+		args.WriteString(` "` + l + `"`)
 	}
-	return `{ if [ -n "${` + proofVar + `:-}" ]; then printf '\036%s:%s\037%s\n'` + framed.String() + `; else printf '%s\n'` + plain.String() + `; fi; } >&2`
+	return `{ if [ -n "${` + proofVar + `:-}" ]; then dv_frames` + args.String() + `; else printf '%s\n'` + args.String() + `; fi; } >&2`
 }

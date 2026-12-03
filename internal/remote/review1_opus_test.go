@@ -2,6 +2,7 @@ package remote
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -34,6 +35,38 @@ func TestFramedLinesPastAFrame(t *testing.T) {
 	r.Flush()
 	if want := SyncMarker + "/srv/shop/prod\t1.2\t" + keys; len(got.proven) != 1 || got.proven[0] != want {
 		t.Errorf("a long marker not proven: proven %d lines, plain %d bytes", len(got.proven), got.plain.Len())
+	}
+	// The frames a script writes are the bytes report.Frames makes of the same lines: the same
+	// kinds, the parts cut at the same bytes, a character's start (two and four bytes wide), short
+	// lines together and a long one among them.
+	long := "a" + strings.Repeat("é", 4500) + strings.Repeat("😀", 1000)
+	for _, lines := range [][]string{
+		{"devopsy: one", "devopsy: | two"},
+		{"a" + strings.Repeat("é", 2500)},
+		{long},
+		{"devopsy: short", long, "devopsy: after"},
+	} {
+		script := proofHead(false)
+		var refs []string
+		for i, l := range lines {
+			script += fmt.Sprintf("l%d='%s'\n", i, l)
+			refs = append(refs, fmt.Sprintf("$l%d", i))
+		}
+		cmd := exec.Command("sh", "-c", script+framedLines(refs...)+"\n")
+		var errs strings.Builder
+		cmd.Stderr = &errs
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("%v: %q", err, errs.String())
+		}
+		head, framed, _ := strings.Cut(errs.String(), "\n")
+		token := strings.TrimPrefix(head, report.ProofAnnounce)
+		var want strings.Builder
+		for _, w := range report.Frames(token, strings.Join(lines, "\n"), false) {
+			want.Write(w)
+		}
+		if framed != want.String() {
+			t.Errorf("lines of %d bytes framed by the script, %d bytes, not as report.Frames frames them, %d bytes", len(strings.Join(lines, "")), len(framed), want.Len())
+		}
 	}
 }
 
