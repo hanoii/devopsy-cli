@@ -31,7 +31,7 @@ History, not rules: `internals/sessions.md` wins where they differ.
 - A busy operator (a laptop asleep, Ctrl-Z) is taken for gone and cancels, cleanly; accepted.
 - The quiet times were ordered when one timeout for both let a holder restore while the push still wrote into it; since the record the holder takes and `endWriters` settle a late write whatever the timing, the order only shapes the messages.
 - `DataQuietBeats` is 2 minutes with or without a heartbeat because an export piped into an import may stop services first and write nothing meanwhile.
-- A forward to a target with a `pid:` of the host's or another service's outlived its target's restart when `--forward` came, a limit its doc stated, its connections refused until a Ctrl-C; on 2026-12-03 `watchRelay` came for it, reading the target every beat, a `docker inspect` at each start for every forward to know its pid mode.
+- A forward to a target with a `pid:` of the host's or another service's outlived its target's restart when `--forward` came, a limit its doc stated, its connections refused until a Ctrl-C; on 2026-12-03 `watchRelay` came for it, keeping devopsy as docker's parent on the server to read the target with `docker inspect` every beat; round 1's review found that against the principle that devopsy replaces itself, any failed read ending a working forward, and its fallback kill reaching only sudo for a project user, so the relay watches the target's process in `/proc` itself, one `docker inspect` at each start telling the pid mode.
 
 ## Ctrl-C and signals
 
