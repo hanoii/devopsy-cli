@@ -2581,7 +2581,16 @@ const sshdEnv = "DEVOPSY_TEST_SSHD"
 // so a signal to the operator's group reaches its ssh alone, as on a real server. SIGINT
 // stays as it came: the fakes' session runs in the operator's group, and a terminal's Ctrl-C
 // never reaches a server's.
+//
+// With mode "mux", the process is the operator's ssh as a ControlMaster's mux client (ssh -o
+// ControlMaster=auto with a master already up, what --ssh-config suggests): OpenSSH's
+// mux_client_request_session installs its own handler for SIGHUP, SIGINT and SIGTERM whatever
+// it inherited, and exits 255 on any of them (mux.c, control_client_sighandler); the command
+// runs apart, as on the server.
 func sshdHelper(mode string, args []string) {
+	if mode == "mux" {
+		sshMuxClient(args)
+	}
 	signal.Notify(make(chan os.Signal, 1), syscall.SIGTERM, syscall.SIGHUP)
 	if mode == "apart" {
 		if err := syscall.Setpgid(0, 0); err != nil {
@@ -2595,4 +2604,29 @@ func sshdHelper(mode string, args []string) {
 	env := slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, sshdEnv+"=") })
 	// exec resets a caught signal to its default: Notify caught both.
 	panic(syscall.Exec(path, args, env))
+}
+
+// sshMuxClient is sshdHelper's mux mode: args run in a process group of their own, their
+// signals at their defaults, this process exiting 255 on SIGHUP, SIGINT or SIGTERM, an ignored
+// one included, as an OpenSSH mux client does, else with their exit.
+func sshMuxClient(args []string) {
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM)
+	cmd := exec.Command(args[0], args[1:]...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, sshdEnv+"=") })
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		panic(err)
+	}
+	ended := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(ended) }()
+	select {
+	case <-sigs:
+		// The master closes the session's channel: the server's command ends with it.
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+		os.Exit(255)
+	case <-ended:
+		os.Exit(cmd.ProcessState.ExitCode() & 0xff)
+	}
 }

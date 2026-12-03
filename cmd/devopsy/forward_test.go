@@ -208,15 +208,30 @@ func TestForwardKeepsAnIgnoredHangup(t *testing.T) {
 // devopsy, the server's side apart (FAKE_SSH_APART): the forward ends with 130, an interrupt,
 // never with 255 and a connection lost. Many forwards at once, so that a race between the
 // two ends would show in any run.
+//
+// The same through a ControlMaster's mux client (FAKE_SSH_MUX, the connection sharing
+// --ssh-config suggests), which takes the three signals whatever it inherited and exits 255
+// on them. Bug (review round 1 of fix/session-signals): NoInterrupt's trap is all that keeps
+// the session's 255 from racing devopsy's own signal, and a mux client (or a Go program as
+// DEVOPSY_SSH_COMMAND, for SIGTERM) undoes it; with the forward's wait for its signal gone,
+// some forwards exit 255, "connection lost", where main's forward.go exits 130 (shows on
+// Linux, as CI runs it, in every run; macOS's scheduling hides it).
 func TestForwardGroupSignals(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
 	s.releaseProd(nil)
 	port := echoServer(t)
-	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP} {
+	for _, c := range []struct {
+		fake string
+		sig  syscall.Signal
+	}{
+		{"FAKE_SSH_APART=1", syscall.SIGINT}, {"FAKE_SSH_APART=1", syscall.SIGTERM}, {"FAKE_SSH_APART=1", syscall.SIGHUP},
+		{"FAKE_SSH_MUX=1", syscall.SIGINT}, {"FAKE_SSH_MUX=1", syscall.SIGTERM}, {"FAKE_SSH_MUX=1", syscall.SIGHUP},
+	} {
+		sig := c.sig
 		runs := make([]*forwardRun, 48)
 		for i := range runs {
-			runs[i] = startForward(s, []string{"FAKE_FORWARD_IDS=ctr1", "FAKE_SSH_APART=1"}, "0:app:"+strconv.Itoa(port))
+			runs[i] = startForward(s, []string{"FAKE_FORWARD_IDS=ctr1", c.fake}, "0:app:"+strconv.Itoa(port))
 		}
 		for _, r := range runs {
 			r.ready()
@@ -241,7 +256,7 @@ func TestForwardGroupSignals(t *testing.T) {
 			}
 		}
 		if other != 0 {
-			t.Errorf("%v to the group: %d of %d forwards did not exit 130, the last one %s", sig, other, len(runs), said)
+			t.Errorf("%s, %v to the group: %d of %d forwards did not exit 130, the last one %s", c.fake, sig, other, len(runs), said)
 		}
 	}
 }
