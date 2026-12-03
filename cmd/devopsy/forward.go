@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -191,7 +192,9 @@ const signalGrace = 500 * time.Millisecond
 // the session's user: the service's container number 1, as compose exec picks, then the
 // relay's docker run in its place (door.Relay), stdio untouched, so the session's are the
 // relay's. A project user's docker is the door, which writes the line again from its own
-// values. Nothing here writes stdout.
+// values. Nothing here writes stdout. A relay into a container whose pid namespace is not its
+// own (a pid: of the host's or another service's) is given its process to watch (door.Relay's
+// TargetPID), since the kernel ends no relay there when the target ends.
 func runForwardServe(cwd string, args []string) int {
 	if len(args) != 2 || !serviceName.MatchString(args[0]) {
 		return usage(nil, cli.WordsError(remote.ForwardServeFlag, args, "<service>", "<port>"))
@@ -217,7 +220,7 @@ func runForwardServe(cwd string, args []string) int {
 		"--filter", "label=com.docker.compose.project="+name, "--filter", "label=com.docker.compose.service="+service,
 		"--filter", "label=com.docker.compose.container-number=1", "--filter", "label=com.docker.compose.oneoff=False").Output()
 	if err != nil {
-		return failErr(errors.New("listing " + service + "'s containers: " + report.Default().Words(err)))
+		return failErr(dockerFailed("listing "+service+"'s containers", err))
 	}
 	ids := strings.Fields(string(out))
 	switch {
@@ -231,9 +234,64 @@ func runForwardServe(cwd string, args []string) int {
 	if err != nil {
 		return failErr(err)
 	}
+	out, err = exec.Command("docker", targetInspect(ids[0])...).Output()
+	if err != nil {
+		return failErr(dockerFailed("reading "+service+"'s container", err))
+	}
+	if pid, shared, ok := sharedPid(string(out)); !ok {
+		return failErr(errors.New("reading " + service + "'s container: docker said " + strconv.Quote(strings.TrimSpace(string(out)))))
+	} else if shared {
+		if r.TargetPID, r.TargetStart, err = nsProcess(pid); err != nil {
+			return failErr(fmt.Errorf("reading %s's process: %w", service, err))
+		}
+	}
 	// devopsy replaces itself: a SIGKILL of docker is then the session's 137, never the
 	// shell's.
 	return failErr(syscall.Exec(docker, append([]string{"docker"}, r.Run()...), os.Environ()))
+}
+
+// targetInspect is docker's arguments for a relay's target's process and pid mode (sharedPid):
+// a project user's door takes them.
+func targetInspect(id string) []string {
+	return []string{"inspect", "--format", "{{.State.Pid}} {{.HostConfig.PidMode}}", id}
+}
+
+// sharedPid reads targetInspect's answer: the target's process on the host, and whether its pid
+// namespace is not its own ("" or "private" is its own). A target not running (pid 0, stopped
+// or restarting since its listing) has nothing to watch: the relay's run refuses it in
+// Docker's words.
+func sharedPid(out string) (pid int, shared, ok bool) {
+	f := strings.Fields(out)
+	if len(f) == 0 || len(f) > 2 {
+		return 0, false, false
+	}
+	pid, err := strconv.Atoi(f[0])
+	if err != nil || pid < 0 {
+		return 0, false, false
+	}
+	return pid, pid > 0 && len(f) == 2 && f[1] != "private", true
+}
+
+// nsProcess is the host's process pid as its innermost pid namespace numbers it (the last of
+// NSpid in /proc/<pid>/status), where the relay sees it, and its start (stat).
+func nsProcess(pid int) (int, string, error) {
+	status, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/status")
+	if err != nil {
+		return 0, "", err
+	}
+	inner := 0
+	for _, line := range strings.Split(string(status), "\n") {
+		if rest, ok := strings.CutPrefix(line, "NSpid:"); ok {
+			if f := strings.Fields(rest); len(f) > 0 {
+				inner, _ = strconv.Atoi(f[len(f)-1])
+			}
+		}
+	}
+	st, ok := procStat(strconv.Itoa(pid))
+	if inner < 1 || !ok {
+		return 0, "", errors.New("/proc/" + strconv.Itoa(pid) + " names no process")
+	}
+	return inner, st.start, nil
 }
 
 // forwardBeat is a forward's beat in seconds, the operator's pings and the relay's count
@@ -255,12 +313,19 @@ func forwardRelay(target string, uid uint32, name string, port int) door.Relay {
 // 137): 0 at the session's end, its quiet time or its stdout gone, 1 for a bad argument or a
 // frame that broke the protocol.
 func runForwardRelay(args []string) int {
-	if len(args) != 2 {
-		return fail(door.RelayFlag + " takes <port> <beat>")
+	if len(args) != 2 && len(args) != 4 {
+		return fail(door.RelayFlag + " takes <port> <beat> [<pid> <start>]")
 	}
 	port, beat, ok := door.RelayArgs(args[0], args[1])
 	if !ok {
 		return fail(door.RelayFlag + ": a port of 1 to 65535 and a beat of 1 to " + strconv.Itoa(door.RelayMaxBeat) + " seconds, not " + args[0] + " " + args[1])
+	}
+	if len(args) == 4 {
+		pid, err := strconv.Atoi(args[2])
+		if err != nil || pid < 1 || args[3] == "" {
+			return fail(door.RelayFlag + ": a target's pid and start, not " + args[2] + " " + args[3])
+		}
+		go watchTarget(strconv.Itoa(pid), args[3], time.Duration(beat)*time.Second)
 	}
 	// A write to a closed stdout is the session's end, said by its error, never a SIGPIPE.
 	signal.Ignore(syscall.SIGPIPE)
@@ -269,4 +334,17 @@ func runForwardRelay(args []string) int {
 		return failErr(err)
 	}
 	return 0
+}
+
+// watchTarget ends the relay once its target's process pid, started at start, is gone, every
+// beat: a SIGKILL of its own, the end the kernel gives a relay in its target's own pid
+// namespace, so the session ends with 137 either way.
+func watchTarget(pid, start string, beat time.Duration) {
+	t := time.NewTicker(beat)
+	defer t.Stop()
+	for range t.C {
+		if st, ok := procStat(pid); !ok || st.zombie || st.start != start {
+			_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
+		}
+	}
 }

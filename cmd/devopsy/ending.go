@@ -139,10 +139,32 @@ func processAlive(pid int) bool {
 	return !ok || !st.zombie
 }
 
-// stat is what ending reads of a process in /proc: its group, and whether it is a zombie.
+// stat is what devopsy reads of a process in /proc/<pid>/stat: its parent, its group, whether
+// it is a zombie, and its start (in clock ticks since boot), which tells it from a later
+// process given the same pid.
 type stat struct {
+	ppid   int
 	pgrp   string
 	zombie bool
+	start  string
+}
+
+// parseStat reads a /proc/<pid>/stat line, "<pid> (<command>) <state> <ppid> <pgrp> ...": the
+// command may hold ") " itself, so the fields start after the last one.
+func parseStat(line string) (stat, bool) {
+	i := strings.LastIndex(line, ") ")
+	if i < 0 {
+		return stat{}, false
+	}
+	f := strings.Fields(line[i+2:])
+	if len(f) < 20 {
+		return stat{}, false
+	}
+	ppid, err := strconv.Atoi(f[1])
+	if err != nil {
+		return stat{}, false
+	}
+	return stat{ppid: ppid, pgrp: f[2], zombie: f[0] == "Z", start: f[19]}, true
 }
 
 // procStat reads /proc/<pid>/stat, ok false when it cannot. A process whose main thread exited
@@ -153,17 +175,10 @@ func procStat(pid string) (stat, bool) {
 	if err != nil {
 		return stat{}, false
 	}
-	// pid (comm) state ppid pgrp ...: comm may hold ") ", the last one ends it.
-	s := string(data)
-	i := strings.LastIndex(s, ") ")
-	if i < 0 {
+	st, ok := parseStat(string(data))
+	if !ok {
 		return stat{}, false
 	}
-	f := strings.Fields(s[i+2:])
-	if len(f) < 3 {
-		return stat{}, false
-	}
-	st := stat{pgrp: f[2], zombie: f[0] == "Z"}
 	if st.zombie {
 		if tasks, err := os.ReadDir("/proc/" + pid + "/task"); err == nil && len(tasks) > 1 {
 			st.zombie = false

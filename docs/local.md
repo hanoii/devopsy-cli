@@ -175,10 +175,8 @@ with a restricted key and for a project user: on the server, devopsy
 itself runs in a container that shares the service's network, as the
 environment's user, read-only. It runs until Ctrl-C, and ends with a
 message when the SSH session is lost or the service's container stops or
-restarts; run it again then. A service with a `pid:` of the host's or
-another service's shares that end instead, so the forward outlives a
-restart of it, its connections refused. Targets only, since a local
-project's ports are on this machine already.
+restarts; run it again then. Targets only, since a local project's
+ports are on this machine already.
 
 ## Context hashes
 

@@ -11,9 +11,10 @@ import (
 // connections to that container's loopback over the session's stdio. The first util
 // container with a network, a container's own, so its fixed command is its whole boundary:
 // it dials 127.0.0.1 and nothing else. Its life is its target's (the shared pid namespace:
-// the kernel kills it when the target's init exits) and its session's (its stdin).
+// the kernel kills it when the target's init exits; in a namespace not the target's own, the
+// relay watches the target's process, TargetPID) and its session's (its stdin).
 
-// RelayFlag is the relay's flag: `/devopsy --forward-relay <port> <beat>`.
+// RelayFlag is the relay's flag: `/devopsy --forward-relay <port> <beat> [<pid> <start>]`.
 const RelayFlag = "--forward-relay"
 
 // RelayBinary is where the relay's container holds devopsy.
@@ -41,6 +42,13 @@ type Relay struct {
 	Port, Beat int
 	// Image is devopsy's util image.
 	Image string
+	// TargetPID and TargetStart are the target's process in a pid namespace not its own (a
+	// pid: of the host's or another service's), as the relay sees it there, and its start in
+	// /proc: the relay ends itself once that process is gone, which the kernel does not do for
+	// it. 0 for a target in its own namespace. Never a project user's: pid is no service key
+	// of theirs, and the door takes only the line without them.
+	TargetPID   int
+	TargetStart string
 }
 
 // Run is docker's arguments for the relay, devopsy's own and the door's alike.
@@ -52,7 +60,15 @@ func (r Relay) Run() []string {
 		"--user", uid + ":" + uid,
 		"--mount", "type=bind,source=" + r.Devopsy + ",target=" + RelayBinary + ",readonly",
 		"--label", envLabel + "=" + r.Env, "--label", taskLabel + "=" + RelayTask,
-		"--name", r.Name, r.Image, RelayBinary, RelayFlag, strconv.Itoa(r.Port), strconv.Itoa(r.Beat)})
+		"--name", r.Name, r.Image, RelayBinary, RelayFlag, strconv.Itoa(r.Port), strconv.Itoa(r.Beat)}, r.watch())
+}
+
+// watch is the relay's last words for TargetPID, none without it.
+func (r Relay) watch() []string {
+	if r.TargetPID == 0 {
+		return nil
+	}
+	return []string{strconv.Itoa(r.TargetPID), r.TargetStart}
 }
 
 // RelayPort reads a port, 1 to 65535, written plainly (plainInt).

@@ -399,20 +399,24 @@ case "$*" in
   # is the container gone before the run (docker's 125), FAKE_FORWARD_QUIET a relay ending on
   # its quiet time (its ready frame, then 0), FAKE_FORWARD_FORGE a relay whose
   # target writes into its output, and FAKE_FORWARD_KILL a file whose making kills the relay as
-  # its target's end does (137).
+  # its target's end does (137). Its target's process on the host is FAKE_FORWARD_TARGET (1
+  # unset), its pid mode FAKE_FORWARD_PID (none unset).
   "ps -q --no-trunc --filter label=com.docker.compose.project="*" --filter label=com.docker.compose.container-number=1 --filter label=com.docker.compose.oneoff=False")
     for c in ${FAKE_FORWARD_IDS:-}; do echo "$c"; done ;;
   "run --rm -i --pull never --network container:"*" /devopsy --forward-relay "*)
-    eval "fp=\${$(($#-1))} fb=\${$#}"
+    # The relay's own words, from its flag on.
+    while [ "$1" != --forward-relay ]; do shift; done
     [ -z "${FAKE_FORWARD_GONE:-}" ] || { echo "docker: Error response from daemon: cannot join network namespace of a non running container" >&2; exit 125; }
     [ -z "${FAKE_FORWARD_QUIET:-}" ] || { printf '\007\000\000\000\000\000\000\000\000'; exit 0; }
     [ -z "${FAKE_FORWARD_FORGE:-}" ] || { echo "not a frame"; exec cat >/dev/null; }
-    [ -n "${FAKE_FORWARD_KILL:-}" ] || exec devopsy --forward-relay "$fp" "$fb"
-    devopsy --forward-relay "$fp" "$fb" <&0 &
+    [ -n "${FAKE_FORWARD_KILL:-}" ] || exec devopsy "$@"
+    devopsy "$@" <&0 &
     fr=$!
     while [ ! -e "$FAKE_FORWARD_KILL" ] && kill -0 "$fr" 2>/dev/null; do sleep 0.1; done
     kill -KILL "$fr" 2>/dev/null
     exit 137 ;;
+  "inspect --format {{.State.Pid}} {{.HostConfig.PidMode}} "*)
+    echo "${FAKE_FORWARD_TARGET:-1} ${FAKE_FORWARD_PID:-}" ;;
   "ps -a -q --no-trunc --filter label=com.docker.compose.project="*)
     p=${6#label=com.docker.compose.project=}
     [ ! -f "$DOCKER_LOG.containers.$p" ] || while read -r cs cl; do echo "ctr:$p:$cs"; done <"$DOCKER_LOG.containers.$p" ;;

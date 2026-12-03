@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -264,8 +265,9 @@ func TestForwardGroupSignals(t *testing.T) {
 
 // A forward ends with 1, and says why, when the service has no container running, when
 // docker refuses the relay (125, its own words), when the relay dies with its target (137),
-// when the relay ends on its quiet time (0), and when what comes back is no frame, a process
-// of the target's writing into the relay's output.
+// a target outside a pid namespace of its own included, when the relay ends on its quiet time
+// (0), and when what comes back is no frame, a process of the target's writing into the
+// relay's output.
 func TestForwardEnds(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -278,6 +280,12 @@ func TestForwardEnds(t *testing.T) {
 		{"docker refuses", []string{"FAKE_FORWARD_IDS=ctr1", "FAKE_FORWARD_GONE=1"}, false, "cannot join network namespace"},
 		{"a forged frame", []string{"FAKE_FORWARD_IDS=ctr1", "FAKE_FORWARD_FORGE=1"}, false, "forward protocol"},
 		{"the target stops", []string{"FAKE_FORWARD_IDS=ctr1", "FAKE_FORWARD_KILL=kill"}, true, "the service's container stopped or restarted"},
+		// A target in the host's or another service's pid namespace, whose end does not take
+		// the relay down: the relay watches its process (Linux, /proc), here a sleep the test
+		// starts and ends, reaped at once (its process gone, as containerd's shim reaps a
+		// container's init) or left a zombie.
+		{"the target stops, sharing the host's pids", []string{"FAKE_FORWARD_IDS=ctr1", "FAKE_FORWARD_PID=host", "FAKE_FORWARD_TARGET=reaped", remote.HeartbeatEveryEnv + "=1"}, true, "the service's container stopped or restarted"},
+		{"the target stops, sharing another's pids", []string{"FAKE_FORWARD_IDS=ctr1", "FAKE_FORWARD_PID=container:ctr2", "FAKE_FORWARD_TARGET=sleep", remote.HeartbeatEveryEnv + "=1"}, true, "the service's container stopped or restarted"},
 		{"the relay's quiet time", []string{"FAKE_FORWARD_IDS=ctr1", "FAKE_FORWARD_QUIET=1"}, false, "heard nothing from here"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -286,9 +294,23 @@ func TestForwardEnds(t *testing.T) {
 			s.releaseProd(nil)
 			env := c.env
 			kill := filepath.Join(t.TempDir(), "kill")
+			var target *exec.Cmd
+			reap := false
 			for i, e := range env {
 				if e == "FAKE_FORWARD_KILL=kill" {
 					env[i] = "FAKE_FORWARD_KILL=" + kill
+				}
+				if e == "FAKE_FORWARD_TARGET=sleep" || e == "FAKE_FORWARD_TARGET=reaped" {
+					reap = e == "FAKE_FORWARD_TARGET=reaped"
+					if runtime.GOOS != "linux" {
+						t.Skip("a relay watches its target in /proc")
+					}
+					target = exec.Command("sleep", "3600")
+					if err := target.Start(); err != nil {
+						t.Fatal(err)
+					}
+					t.Cleanup(func() { _ = target.Process.Kill(); _ = target.Wait() })
+					env[i] = "FAKE_FORWARD_TARGET=" + strconv.Itoa(target.Process.Pid)
 				}
 			}
 			r := startForward(s, env, "0:app:"+strconv.Itoa(echoServer(t)))
@@ -321,6 +343,12 @@ func TestForwardEnds(t *testing.T) {
 				}
 				if err := os.WriteFile(kill, nil, 0o644); err != nil {
 					t.Fatal(err)
+				}
+				if target != nil {
+					_ = target.Process.Kill()
+					if reap {
+						_ = target.Wait()
+					}
 				}
 			}
 			if code := r.wait(); code != 1 || !strings.Contains(r.out.String(), c.says) {
@@ -386,5 +414,62 @@ func TestForwardBeatBound(t *testing.T) {
 	t.Parallel()
 	if got := time.Duration(door.RelayMaxBeat) * time.Second; got != remote.HeartbeatEvery() {
 		t.Errorf("door.RelayMaxBeat is %v, the default beat %v", got, remote.HeartbeatEvery())
+	}
+}
+
+// A target's pid mode is shared only when Docker names one, the host's or another container's:
+// its own, as Docker says it ("" after the pid), gets no watch, so its relay's line stays the
+// one the door takes. A target not running (pid 0) gets none either, its relay's run refused in
+// Docker's words; an answer that is no pid and mode is refused.
+func TestSharedPid(t *testing.T) {
+	t.Parallel()
+	for out, want := range map[string]struct {
+		pid        int
+		shared, ok bool
+	}{
+		"407 host\n":             {407, true, true},
+		"542 container:3dae15\n": {542, true, true},
+		"482 \n":                 {482, false, true},
+		"482 private\n":          {482, false, true},
+		"0 host\n":               {0, false, true},
+		"0 \n":                   {0, false, true},
+		"\n":                     {},
+		"x host\n":               {},
+		"407 host x\n":           {},
+	} {
+		if pid, shared, ok := sharedPid(out); pid != want.pid || shared != want.shared || ok != want.ok {
+			t.Errorf("%q: %d %v %v, want %+v", out, pid, shared, ok, want)
+		}
+	}
+}
+
+// A relay ends itself, by a SIGKILL as the kernel's, when the pid it watches is another
+// process than its target, one started at another time: a pid given again after the target's
+// end is no target still running.
+func TestForwardRelayEndsOnAnotherStart(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "linux" {
+		t.Skip("a relay watches its target in /proc")
+	}
+	// This test's own process, which runs on: only its start differs.
+	st, ok := procStat(strconv.Itoa(os.Getpid()))
+	if !ok {
+		t.Fatal("no stat of this process")
+	}
+	cmd := exec.Command(binary, door.RelayFlag, "8000", "1", strconv.Itoa(os.Getpid()), st.start+"0")
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stdin.Close()
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	timer := time.AfterFunc(30*time.Second, func() { _ = stdin.Close() })
+	defer timer.Stop()
+	err = cmd.Wait()
+	ws, _ := cmd.ProcessState.Sys().(syscall.WaitStatus)
+	if !ws.Signaled() || ws.Signal() != syscall.SIGKILL {
+		t.Errorf("the relay ended with %v, not its own SIGKILL", err)
 	}
 }
