@@ -42,8 +42,12 @@ type openLine struct {
 	State string `json:"state"`
 }
 
-// OpenLine is what the reader prints for an open record in state, its start's fields l.
+// OpenLine is what the reader prints for an open record in state, its start's fields l, with
+// its start's words (a record holds no msg): shown alone where its start was not read.
 func OpenLine(state string, l Line) string {
+	if k, ok := KindOf(l.Kind); ok && l.Msg == "" {
+		l.Msg = k.Words(l)
+	}
 	b, _ := json.Marshal(openLine{Open: &l, State: state})
 	return string(b)
 }
@@ -244,12 +248,6 @@ func (lr *lineReader) rest() string {
 	return s
 }
 
-// reset starts lr over on in, what it held dropped.
-func (lr *lineReader) reset(in io.Reader) {
-	lr.br.Reset(in)
-	lr.part = lr.part[:0]
-}
-
 // errNotRegular is openRegular's for what is no regular file.
 var errNotRegular = errors.New("not a regular file")
 
@@ -281,100 +279,75 @@ func Parse(raw string) Entry {
 	return e
 }
 
-// Follow calls fn with each whole line written to the live log at path past pos (where a read
-// ended, Read.Live), polling it every each, until ctx ends: a line still being written waits
-// for its newline; a rotation (the path another file than the one read) has the old file read
-// to its end, then the new file from its start, as is a file cut shorter than what was read;
-// one since the read has the file read found as path.1 by its inode, past where the read
-// stopped. The log missing waits for it (a rotation between its rename and its new file); an
-// error only where it cannot be opened at all.
-func Follow(ctx context.Context, path string, pos Position, each time.Duration, fn func(Entry)) error {
-	tick := time.NewTicker(each)
-	defer tick.Stop()
-	wait := func() bool {
-		select {
-		case <-ctx.Done():
-			return false
-		case <-tick.C:
-			return true
-		}
+// ReadOn reads the live log at path past pos (where a read ended, Read.Live): its whole lines,
+// a line still being written left for the next read, and where it ended. A rotation since pos
+// (the path another file) has the file read found as path.1 by its inode and read past pos to
+// its end, its last line kept, then the new file from its start; a file cut shorter than pos is
+// read from its start. The log missing (a rotation between its rename and its new file) reads
+// nothing, pos kept; an error only where it cannot be opened otherwise.
+func ReadOn(path string, pos Position) ([]Entry, Position, error) {
+	f, err := openRegular(path, os.O_RDONLY)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, pos, nil
 	}
-	var f *os.File
-	for {
-		var err error
-		if f, err = openRegular(path, os.O_RDONLY); err == nil {
-			break
-		}
-		if !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
-		if !wait() {
-			return nil
-		}
+	if err != nil {
+		return nil, pos, err
 	}
-	defer func() { f.Close() }()
-	emit := func(raw string) {
-		if strings.TrimSpace(raw) != "" {
-			fn(Parse(raw))
+	defer f.Close()
+	var es []Entry
+	switch fi, serr := f.Stat(); {
+	case inoOf(f) != pos.Ino:
+		if pos.Ino != 0 {
+			es = readOld(path+".1", pos)
 		}
-	}
-	// drain passes on lr's whole lines to the end of what is there: the bytes read.
-	drain := func(lr *lineReader) int64 {
-		var n int64
-		for {
-			raw, read, whole, err := lr.next()
-			n += read
-			if err != nil || !whole {
-				return n
-			}
-			emit(raw)
-		}
-	}
-	// whole reads lr's file to its end, its last line kept: a file the log is no more.
-	whole := func(lr *lineReader) {
-		drain(lr)
-		emit(lr.rest())
-	}
-	if inoOf(f) != pos.Ino {
-		if old, err := openRegular(path+".1", os.O_RDONLY); err == nil {
-			if pos.Ino != 0 && inoOf(old) == pos.Ino {
-				if _, err := old.Seek(pos.Offset, io.SeekStart); err == nil {
-					whole(newLineReader(old))
-				}
-			}
-			old.Close()
-		}
+		pos = Position{Ino: inoOf(f)}
+	case serr == nil && fi.Size() < pos.Offset:
 		pos.Offset = 0
 	}
 	if _, err := f.Seek(pos.Offset, io.SeekStart); err != nil {
-		return err
+		return es, pos, err
 	}
-	lr := newLineReader(f)
-	read := pos.Offset
+	more, n, err := readLines(f, time.Time{}, false)
+	pos.Offset += n
+	return append(es, more...), pos, err
+}
+
+// readOld is the lines of old past pos, to its end, its last line kept, where it is the file pos
+// was read in (its inode): none else.
+func readOld(old string, pos Position) []Entry {
+	f, err := openRegular(old, os.O_RDONLY)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	if inoOf(f) != pos.Ino {
+		return nil
+	}
+	if _, err := f.Seek(pos.Offset, io.SeekStart); err != nil {
+		return nil
+	}
+	es, _, _ := readLines(f, time.Time{}, true)
+	return es
+}
+
+// Follow calls fn with each whole line written to the live log at path past pos, polling it
+// every each (ReadOn), until ctx ends. An error only where the log cannot be opened.
+func Follow(ctx context.Context, path string, pos Position, each time.Duration, fn func(Entry)) error {
+	tick := time.NewTicker(each)
+	defer tick.Stop()
 	for {
-		read += drain(lr)
-		if next, err := openRegular(path, os.O_RDONLY); err == nil {
-			fi, serr := next.Stat()
-			switch {
-			case inoOf(next) != inoOf(f):
-				// The old file once more to its end: a writer may have opened it before the rename.
-				whole(lr)
-				f.Close()
-				f, read = next, 0
-				lr.reset(f)
-				continue
-			case serr == nil && fi.Size() < read:
-				next.Close()
-				if _, err := f.Seek(0, io.SeekStart); err == nil {
-					read = 0
-					lr.reset(f)
-				}
-			default:
-				next.Close()
-			}
+		es, next, err := ReadOn(path, pos)
+		if err != nil {
+			return err
 		}
-		if !wait() {
+		for _, e := range es {
+			fn(e)
+		}
+		pos = next
+		select {
+		case <-ctx.Done():
 			return nil
+		case <-tick.C:
 		}
 	}
 }

@@ -32,7 +32,7 @@ func UploadScript(t *Target, syncs bool) string {
   devopsy --say error "@` + TypedAddress(t) + `'s data is from a sync that did not complete, and nothing runs on it until one does: nothing released" ` + syncFixes(t) + `
   exit 1
 fi
-` + markRefusal(t, "nothing released", syncFixes(t, releaseSyncFix(t)), "exit 1")
+` + markRefusal(t, "nothing released", syncFixes(t, releaseSyncFix(t)), "", "exit 1")
 	}
 	return "set -eu\n" + basePrelude(t) + serverReady(t) + releasePrelude(t, true) + guard + lockedGate(false, "") + `id=$(devopsy ` + ReleaseIDFlag + ` "$base/releases")
 rel="$base/releases/$id"

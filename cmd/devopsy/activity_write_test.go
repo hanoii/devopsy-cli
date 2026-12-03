@@ -96,8 +96,9 @@ func TestActivityWriteAnOperation(t *testing.T) {
 
 // The sweep ends as cut each record whose lock is free, where --status finds it (the lines it
 // reads, remote.CutLines): past its switch by the cut activation of its release, current, in
-// the restart after it; else, its release not current, in its data where a mark is, with what
-// it stopped down, or before its switch; a record still locked stays, and so does a new or
+// the restart after it; else, its release not current, in its data where a mark it left is
+// (ownMark: its kind's, written since it started), with what it stopped down, or before its
+// switch; a record still locked stays, and so does a new or
 // taken name whose lock is held, while those whose lock is free go with no line.
 func TestActivityWriteSweep(t *testing.T) {
 	t.Parallel()
@@ -107,7 +108,9 @@ func TestActivityWriteSweep(t *testing.T) {
 		t.Fatal(err)
 	}
 	dead := gone.Process.Pid
-	mark := remote.IncompleteLine("2026-12-01 14:02:11", "s1", remote.IncompleteRestore, "it failed or was cut after its first write: its data may be partial")
+	// A sync's mark, written since the release started, and one from before it.
+	mark := remote.IncompleteLine("2026-12-01 14:02:11", "prod", remote.IncompleteCopy, "its copy was cut")
+	older := remote.IncompleteLine("2026-11-30 09:00:00", "prod", remote.IncompleteCopy, "its copy was cut")
 	for _, c := range []struct {
 		release, activating, current string
 		file, text                   string // another file of the environment's
@@ -123,6 +126,7 @@ func TestActivityWriteSweep(t *testing.T) {
 		{"r2", "r1\trestart\tr2\t\n", "r2", "", "", "", ""},
 		// Before its switch, its data left marked, or what it stopped left down.
 		{"r2", "", "r1", remote.SyncIncompleteFile, mark, activity.AtData, ""},
+		{"r2", "", "r1", remote.SyncIncompleteFile, older, activity.AtBefore, ""},
 		{"r2", "", "r1", remote.SyncStateFile, "stop app\n", activity.AtStopped, ""},
 	} {
 		base := t.TempDir()
@@ -204,6 +208,42 @@ func TestActivityWriteNotes(t *testing.T) {
 	for _, args := range [][]string{{}, {"later"}, {"start", "nothing", "--record", "x", "--pid", "2"}, {"end", "--record", "x", "--result", "maybe"}, {"note", activity.KindRelease}, {"set", "step", "x", "--record", "y"}} {
 		if out, code := activityWrite(t, env, args...); code != 2 {
 			t.Errorf("%v (%d): %s", args, code, out)
+		}
+	}
+}
+
+// A mark the swept operation could not have left (an import's under a full restore, a restore's
+// under a syncing release, both of which run on a marked environment) is no cut in its data: it
+// was there before it, and --status words it as its maker's (ownMark).
+func TestActivitySweepLeavesAnothersMark(t *testing.T) {
+	t.Parallel()
+	env, host := activityHost(t)
+	gone := exec.Command("true")
+	if err := gone.Run(); err != nil {
+		t.Fatal(err)
+	}
+	dead := gone.Process.Pid
+	for _, c := range []struct{ kind, more, mark, from string }{
+		{activity.KindRestore, `,"snapshot":"20261130090000"`, remote.IncompleteImport, "db"},
+		{activity.KindRelease, "", remote.IncompleteRestore, "20261101000000"},
+	} {
+		base := t.TempDir()
+		write(t, filepath.Join(base, remote.SyncIncompleteFile), remote.IncompleteLine("2026-11-30 09:00:00", c.from, c.mark, "it failed or was cut after its first write: its data may be partial"), 0o600)
+		if err := os.Symlink(filepath.Join("releases", "r1", remote.CodeDir), filepath.Join(base, "current")); err != nil {
+			t.Fatal(err)
+		}
+		record := filepath.Join(base, activity.RecordName(c.kind, dead))
+		write(t, record, `{"t":"2026-12-01T14:02:11.412Z","kind":"`+c.kind+`","phase":"start","release":"r2"`+c.more+`,"pid":`+strconv.Itoa(dead)+"}\n", 0o600)
+		before := len(activityLines(t, host))
+		if out, code := sweepOf(t, env, base); code != 0 || out != "" {
+			t.Fatalf("(%d): %q", code, out)
+		}
+		ls := activityLines(t, host)
+		if len(ls) != before+1 || ls[len(ls)-1].Result != activity.ResultCut {
+			t.Fatalf("a %s killed on a mark of %s: %d lines more, want its cut", c.kind, c.mark, len(ls)-before)
+		}
+		if l := ls[len(ls)-1]; l.At == activity.AtData {
+			t.Errorf("a %s killed before its switch, on a mark an earlier %s of %s left: cut at %q, %q", c.kind, c.mark, c.from, l.At, l.Msg)
 		}
 	}
 }

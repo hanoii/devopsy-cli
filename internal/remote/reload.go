@@ -47,7 +47,7 @@ rm -f "$rl_pending"
 # gone) ends it, nothing changed.
 trap 'rm -f "$rl_pending"; devopsy --say error "interrupted: nothing reloaded" || true; exit 130' INT TERM HUP
 ` + releaseImages(projectName, t) + recoverFetch + settleSync(projectName) +
-		markRefusal(t, "nothing reloaded", syncFixes(t), actRefused("exit 1")) + cutRefusal(t) + `devopsy --say info "` + ReloadingSays + `${cur#releases/}"
+		markRefusal(t, "nothing reloaded", syncFixes(t), activity.ResultRefused, "exit 1") + cutRefusal(t) + `devopsy --say info "` + ReloadingSays + `${cur#releases/}"
 cd "$base/current"
 ` + call("--prepare-release", "reload") + ` || ` + refuse + `
 export ` + TargetPendingEnv + `="$rl_pending"
@@ -55,7 +55,7 @@ export ` + TargetPendingEnv + `="$rl_pending"
 ` + call("--check-names") + ` "$base" || ` + refuse + `
 ` + call("--check-mounts") + ` || ` + refuse + `
 ` + startChecks(projectName, true, "", refuse) + `if [ -n "${watch_pid:-}" ]; then
-` + waitBeat(`{ rm -f "$rl_pending"; devopsy --say error "the session ended: nothing reloaded"; act_result cancelled; exit 1; }`) + `fi
+` + waitBeat(`{ act_result cancelled; rm -f "$rl_pending"; devopsy --say error "the session ended: nothing reloaded"; exit 1; }`) + `fi
 trap '' INT TERM HUP PIPE
 # From here it goes on whatever happens to the session: the output to
 # the release's server log, which the session follows.
@@ -112,14 +112,14 @@ func cutRefusal(t *Target) string {
 	a := HintAddress(t)
 	cases := ""
 	for _, kind := range []string{"rollback", "restart", "restore", "*"} {
-		what, fix := (&Activating{ID: "$act_id", Kind: kind, From: "$act_from", Snapshot: "$act_snap"}).Cut(a, a, false)
+		what, fix := (&Activating{ID: "$ra_id", Kind: kind, From: "$ra_from", Snapshot: "$ra_snap"}).Cut(a, a, false)
 		cases += "    " + kind + `) devopsy --say error "` + what + `: nothing reloaded" ` + sayRemedies(fix) + ` ;;
 `
 	}
 	return `if read_activating; then
-  case $act_kind in
-` + cases + `  esac
   act_result refused
+  case $ra_kind in
+` + cases + `  esac
   exit 1
 fi
 `

@@ -261,3 +261,19 @@ func TestCompleteUserTargetSource(t *testing.T) {
 		t.Errorf("without source: %q", got)
 	}
 }
+
+// --activity's words are offered until given: --since, --follow, then --json or a borders' flag.
+func TestActivityWords(t *testing.T) {
+	t.Parallel()
+	for _, help := range []bool{false, true} {
+		if got := values(activityWords([]string{"--activity", ""}, "", help)); !slices.Contains(got, "--follow") {
+			t.Errorf("after --activity (help %v), offered %q: no --follow", help, got)
+		}
+		if got := values(activityWords([]string{"--activity", "--since", "7d", "--fo"}, "--fo", help)); !slices.Equal(got, []string{"--follow"}) {
+			t.Errorf("after --activity --since 7d --fo (help %v), offered %q, want --follow", help, got)
+		}
+		if got := values(activityWords([]string{"--activity", "--follow", ""}, "", help)); slices.Contains(got, "--follow") {
+			t.Errorf("after --activity --follow (help %v), offered %q: --follow again", help, got)
+		}
+	}
+}

@@ -221,8 +221,8 @@ prev=${prev%/` + CodeDir + `}; rb_from=$prev
 	// restore leaves it as it is, marking that release rolled back as
 	// the rollback would have.
 	s += `read_activating || true
-cut_from=$act_from
-if [ "$act_kind" != rollback ] || [ "releases/$act_id" != "$prev" ] || [ ! -d "$base/releases/${cut_from:-.}" ]; then cut_from=; fi
+cut_from=$ra_from
+if [ "$ra_kind" != rollback ] || [ "releases/$ra_id" != "$prev" ] || [ ! -d "$base/releases/${cut_from:-.}" ]; then cut_from=; fi
 `
 	if a.newRelease() {
 		s += `if [ -n "$cut_from" ] && [ ! -e "$base/releases/$cut_from/` + RolledBackFile + `" ]; then
@@ -255,7 +255,7 @@ devopsy --say info "restoring snapshot ` + inDQ(a.restore.Snapshot) + ` as relea
 ` + timerStart("restore_t") + NotLive + a.snapStep("make-release", `"$snap"`, `"$base/releases/$id"`) + ` || { rm -rf "$base/releases/$id"; exit 1; }
 `
 	case a.rollback:
-		s += partialGuard(a.t, a.project, actRefused("exit 1"))
+		s += partialGuard(a.t, a.project, "exit 1")
 		// The newest live release older than current (images.RollbackTarget):
 		// never a failed, rolled-back or still fetching one.
 		// A cut rollback (cut_from) is finished, never followed by one
@@ -293,7 +293,7 @@ code="$rel/` + CodeDir + `"
 		s += partialGuard(a.t, a.project, "not_live 1 "+NotLiveRefused)
 	}
 	if a.sync != nil {
-		s += a.sync.wipingGuard(a.t, "not_live 1 "+NotLiveRefused)
+		s += a.sync.wipingGuard(a.t, activity.ResultRefused, "not_live 1 "+NotLiveRefused)
 	}
 	if a.newRelease() {
 		// Held until the switch: --releases tells this release in
@@ -686,6 +686,7 @@ func (a *activation) restartPrevious() string {
 		return "not restarting ${prev#releases/}: " + MarkSays(kind, "$mk_from", "", "the data", "", IncompleteWhy)
 	}
 	s := `    if read_mark; then
+      act_result back-down "$act_fs"
       if [ "$mk_kind" = ` + IncompleteImport + ` ]; then
         devopsy --say warning "` + says(IncompleteImport) + `" ` + importFixes(a.t, "mk_from") + `
       elif [ "$mk_kind" = ` + IncompleteRestore + ` ]; then
@@ -693,7 +694,6 @@ func (a *activation) restartPrevious() string {
       else
         devopsy --say warning "` + says(IncompleteCopy) + `" ` + syncFixes(a.t) + `
       fi
-      act_result back-down "$act_fs"
       failed_end "${prev#releases/} is current again, not restarted"
       rm -f "$base/` + ActivatingFile + `"; exit "$status"
     fi
@@ -752,6 +752,7 @@ func (a *activation) restartGate(checks []string, why, detail string, forNow boo
 	s := `    rg=0
     (cd "$base/current" && ` + strings.Join(checks, " && ") + `) || rg=$?
     if [ "$rg" -ne 0 ]; then
+      act_result back-down "$act_fs"
 `
 	if forNow {
 		s += `      if [ "$rg" -eq ` + fmt.Sprint(CheckStartAgain) + ` ]; then
@@ -764,8 +765,7 @@ func (a *activation) restartGate(checks []string, why, detail string, forNow boo
 		s += `      ` + say("once what the check says is fixed:") + `
 `
 	}
-	return s + `      act_result back-down "$act_fs"
-      failed_end "${prev#releases/} is current again, not restarted"
+	return s + `      failed_end "${prev#releases/} is current again, not restarted"
       rm -f "$base/` + ActivatingFile + `"; exit "$status"
     fi
 `
@@ -1288,11 +1288,12 @@ exec 7<&-
 // partialGuard refuses a release or rollback (then runs refuse) on a
 // partial copy from a sync, which nothing runs on: only a sync completes
 // it; or on an import that did not complete, with its own ways out. A
-// holder that never decided (killed) left its files, settled first.
+// holder that never decided (killed) left its files, settled first. Its
+// result, refused, is set before it says why.
 func partialGuard(t *Target, projectName, refuse string) string {
 	return `if [ -n "$prev" ]; then
 ` + settleSync(projectName) + `fi
-` + markRefusal(t, "nothing changed", syncFixes(t, releaseSyncFix(t)), refuse)
+` + markRefusal(t, "nothing changed", syncFixes(t, releaseSyncFix(t)), activity.ResultRefused, refuse)
 }
 
 // recoverFetch finishes what a release's fetch killed outright left (img
@@ -1328,6 +1329,7 @@ if [ -n "$prev" ]; then
   [ "$rs_k" -gt 0 ] || rs_k=$keep
   [ "$rs_k" -le "$max_keep" ] || rs_k=$max_keep
   if [ "$rs_k" -le 1 ]; then
+    act_result refused
     devopsy --say error "this server keeps 1 release (releases: keep), and a release snapshot goes with the release it belongs to: keep 2 or more, or turn release snapshots off"
     not_live 1 ` + NotLiveRefused + `
   fi

@@ -281,11 +281,11 @@ func ResetFix(ref string) report.Remedy {
 // wipingGuard refuses a sync into t that is no reset over a reset cut in its wipe, refuse
 // what ends it: only a reset gives its entries and volumes back before anything starts on
 // them. Under the release lock, which the reset held: its file is a cut one's.
-func (o *SyncOptions) wipingGuard(t *Target, refuse string) string {
+func (o *SyncOptions) wipingGuard(t *Target, result, refuse string) string {
 	if o != nil && o.Reset {
 		return ""
 	}
-	return wipingRefusal(t, "nothing changed", refuse)
+	return wipingRefusal(t, "nothing changed", result, refuse)
 }
 
 // PushRefusedExit is a push's exit when it refused before writing anything, having said
@@ -306,10 +306,15 @@ func WipingSays(ref string) string {
 }
 
 // wipingRefusal is shell refusing a reset cut in its wipe ($base set), saying what does not
-// happen (what), then running refuse; nothing when there is none.
-func wipingRefusal(t *Target, what, refuse string) string {
+// happen (what), then running refuse, the activity's result set first where given (as
+// markRefusal's); nothing when there is none.
+func wipingRefusal(t *Target, what, result, refuse string) string {
+	set := ""
+	if result != "" {
+		set = "  act_result " + result + "\n"
+	}
 	return `if [ -e "$base/` + SyncWipingFile + `" ]; then
-  devopsy --say error "` + WipingSays(TypedAddress(t)) + `: ` + what + `" ` + sayRemedies(ResetFix(HintAddress(t))) + `
+` + set + `  devopsy --say error "` + WipingSays(TypedAddress(t)) + `: ` + what + `" ` + sayRemedies(ResetFix(HintAddress(t))) + `
   ` + refuse + `
 fi
 `
@@ -343,12 +348,18 @@ func restoreFixes(t *Target, snapshot string) string {
 // then running refuse: an import's says which service and the ways out,
 // a restore's which snapshot and its ways out, a sync's what syncFix
 // says (--say's words, sayRemedies). what is what does not
-// happen ("nothing released"). Without a mark, nothing.
-func markRefusal(t *Target, what, syncFix, refuse string) string {
+// happen ("nothing released"). result, where given, is the activity's
+// result (act_result), set before anything is said: a say that fails, the
+// session gone, ends the script with it. Without a mark, nothing.
+func markRefusal(t *Target, what, syncFix, result, refuse string) string {
 	at := "@" + TypedAddress(t)
 	says := func(kind string) string { return MarkSays(kind, "$mk_from", at, at+"'s data", what, IncompleteWhy) }
+	set := ""
+	if result != "" {
+		set = "  act_result " + result + "\n"
+	}
 	return `if read_mark; then
-  if [ "$mk_kind" = ` + IncompleteImport + ` ]; then
+` + set + `  if [ "$mk_kind" = ` + IncompleteImport + ` ]; then
     devopsy --say error "` + says(IncompleteImport) + `" ` + importFixes(t, "mk_from") + `
   elif [ "$mk_kind" = ` + IncompleteRestore + ` ]; then
     devopsy --say error "` + says(IncompleteRestore) + `" ` + restoreFixes(t, "mk_from") + `
@@ -370,7 +381,7 @@ fi
 // written. A failure of its own said so itself.
 func killedSays(t *Target, projectName, status, nothing string) string {
 	s := `if ` + wasKilled(status) + `; then
-` + markRefusal(t, killed(status), syncFixes(t), ":")
+` + markRefusal(t, killed(status), syncFixes(t), "", ":")
 	if nothing != "" {
 		s += `if [ ! -e "$base/` + SyncIncompleteFile + `" ]; then
 ` + settleSync(projectName) + "  " + killedLine(status, "before its first write", nothing, "") + `fi
@@ -413,7 +424,7 @@ func killedLine(status, when, left, finish string) string {
 // environment's files of one tab separated line once, each field "" when the line lacks it,
 // and fail without the file: read_mark the mark ($base set, SyncIncompleteFile,
 // IncompleteLine) into mk_since, mk_from, mk_kind (its code) and mk_why, read_activating an
-// activation's mark (ActivatingFile) into act_id, act_kind, act_from and act_snap. Every
+// activation's mark (ActivatingFile) into ra_id, ra_kind, ra_from and ra_snap. Every
 // script reads either through them, never a cut of its own, but EnvStatus, which reads an
 // activation's mark with a cut since it also runs without the prelude (a server's scripts,
 // over each environment).
@@ -424,10 +435,10 @@ const readMark = `read_mark() {
   tab_next; mk_since=$tab_f; tab_next; mk_from=$tab_f; tab_next; mk_kind=$tab_f; tab_next; mk_why=$tab_f
 }
 read_activating() {
-  act_id= act_kind= act_from= act_snap=
+  ra_id= ra_kind= ra_from= ra_snap=
   [ -f "$base/` + ActivatingFile + `" ] || return 1
   tab_l=$(head -n 1 "$base/` + ActivatingFile + `" 2>/dev/null) || tab_l=
-  tab_next; act_id=$tab_f; tab_next; act_kind=$tab_f; tab_next; act_from=$tab_f; tab_next; act_snap=$tab_f
+  tab_next; ra_id=$tab_f; tab_next; ra_kind=$tab_f; tab_next; ra_from=$tab_f; tab_next; ra_snap=$tab_f
 }
 tab_next() { case $tab_l in *"	"*) tab_f=${tab_l%%	*}; tab_l=${tab_l#*	} ;; *) tab_f=$tab_l; tab_l= ;; esac; }
 `
@@ -1136,7 +1147,7 @@ fi
 ` + releaseImages(projectName, t) + watchSession(true) + releaseLock(false, false) + `exec 1>&2
 # A child's first release failing while this waited takes current away.
 [ -d "$base/current/.devopsy" ] || { devopsy --say error "$base has no current release any more: its release failed while this sync waited"; exit 1; }
-` + o.wipingGuard(t, "exit 1") + `
+` + o.wipingGuard(t, "", "exit 1") + `
 id=$(readlink "$base/current"); id=${id#releases/}; id=${id%/` + CodeDir + `}
 rel="$base/releases/$id"
 ` + o.sameServerExport() + recoverFetch + startChecks(projectName, run, InheritPendingEnv+`="$base"/`+Quote(SyncInheritPending(o.ID))+" ", nothingSaid("nothing changed"), append([]string{"--sync"}, o.againFlags()...)...) + o.imagesExport() + `# Before anything stops, still armed: the child's data services'
@@ -1224,7 +1235,7 @@ func PushScript(p *Target, projectName string, env map[string]string) string {
 	// Its refusals before anything is written say why and exit PushRefusedExit, as pushChecks'.
 	refused := fmt.Sprint("exit ", PushRefusedExit)
 	return "set -eu\n" + basePrelude(p) + clear + `[ -d "$base/current/.devopsy" ] || { devopsy --say error "the parent $base has no current release"; ` + refused + `; }
-` + syncSourceLock() + markRefusal(p, "nothing synced from it", syncFixes(p), refused) + `if [ -e "$base/` + SyncStartedFile + `" ] || [ -e "$base/` + SyncTakenFile + `" ]; then
+` + syncSourceLock() + markRefusal(p, "nothing synced from it", syncFixes(p), "", refused) + `if [ -e "$base/` + SyncStartedFile + `" ] || [ -e "$base/` + SyncTakenFile + `" ]; then
   devopsy --say error "the parent $base holds data from a sync that did not complete" ` + sayRemedies(report.Fix("sync it first:", "devopsy @"+HintAddress(p)+" --sync")) + `
   ` + refused + `
 fi

@@ -72,17 +72,20 @@ func runActivity(t *remote.Target, args []string) int {
 		if refusedOffLinux("--activity", "the log of the Linux server it runs on") {
 			return 1
 		}
-		r, code := readActivity(since)
+		shown, rest, pos, code := activitySnapshot(since)
 		if code >= 0 {
 			return code
 		}
-		v.lines(append(r.Entries, openRecords()...))
+		v.lines(shown)
 		if !follow {
 			return 0
 		}
+		for _, e := range rest {
+			v.line(e)
+		}
 		ctx, stop := interruptible()
 		defer stop()
-		if err := activity.Follow(ctx, deployUserHost().path(activity.Path), r.Live, time.Second, v.line); err != nil {
+		if err := activity.Follow(ctx, deployUserHost().path(activity.Path), pos, time.Second, v.line); err != nil {
 			return failErr(err)
 		}
 		return 0
@@ -228,35 +231,73 @@ func runActivityRead(args []string) int {
 	if _, err := remote.ParseAge(args[0]); err != nil {
 		return usage(nil, cli.UsageError{Flag: remote.ActivityReadFlag, Word: args[0], Usage: use})
 	}
-	// The records first: one an end is written for meanwhile is in the log read after, its
-	// record then dropped by the view (activityOps); listed after, it would be in neither.
-	open := openRecords()
-	r, code := readActivity(args[0])
+	shown, rest, pos, code := activitySnapshot(args[0])
 	if code >= 0 {
 		return code
 	}
-	for _, e := range append(r.Entries, open...) {
+	for _, e := range shown {
 		fmt.Println(e.Raw)
 	}
 	if !follow {
 		return 0
 	}
 	fmt.Println(activityReadEnd)
+	for _, e := range rest {
+		fmt.Println(e.Raw)
+	}
 	ctx, stop := interruptible()
 	defer stop()
 	if os.Getenv(remote.SyncWatchEnv) != "" {
 		ctx = watchSession(ctx)
 	}
-	if err := activity.Follow(ctx, deployUserHost().path(activity.Path), r.Live, time.Second, func(e activity.Entry) { fmt.Println(e.Raw) }); err != nil {
+	if err := activity.Follow(ctx, deployUserHost().path(activity.Path), pos, time.Second, func(e activity.Entry) { fmt.Println(e.Raw) }); err != nil {
 		return failErr(err)
 	}
 	return 0
 }
 
+// activitySnapshot is what --activity shows of this server's log since age (readActivity), its
+// operations still open after its lines (openRecords), read so that no operation shows "no end
+// written" by a race with its writers: the log, then the records, then the log's rest (ReadOn),
+// of which only the ends of starts read and not ended are shown. A record is in place before its
+// start is written, and its taken name until its end is (Log.End), so a start read has its
+// record listed or its end in the rest. The rest's other lines, and where it ended, are Follow's;
+// a read with no follow leaves them to the next. An exit code (>= 0) where it reads none.
+func activitySnapshot(age string) (shown, rest []activity.Entry, pos activity.Position, code int) {
+	r, code := readActivity(age)
+	if code >= 0 {
+		return nil, nil, pos, code
+	}
+	open := openRecords()
+	more, pos, err := activity.ReadOn(deployUserHost().path(activity.Path), r.Live)
+	if err != nil {
+		more, pos = nil, r.Live
+	}
+	unended := map[opKey]bool{}
+	for _, e := range r.Entries {
+		switch {
+		case !e.Parsed:
+		case e.Line.Phase == activity.PhaseStart:
+			unended[keyOf(e.Line)] = true
+		case e.Line.Phase == activity.PhaseEnd:
+			delete(unended, keyOf(e.Line))
+		}
+	}
+	shown = r.Entries
+	for _, e := range more {
+		if e.Parsed && e.Line.Phase == activity.PhaseEnd && unended[keyOf(e.Line)] {
+			shown = append(shown, e)
+			continue
+		}
+		rest = append(rest, e)
+	}
+	return append(shown, open...), rest, pos, -1
+}
+
 // openRecords are the operations open in the deploy user's environments (deployEnvBases), each
 // as the reader prints it (activity.OpenLine): running while its record's lock is held, cut
-// once it is free (its operation killed, the next lock-taker's sweep to end it). A record's
-// name around it (being made or taken) is none. A project user's tree holds none: its
+// once it is free (its operation killed, the next lock-taker's sweep to end it), a taken one
+// included (its end being written); a new one is none. A project user's tree holds none: its
 // scripts write no activity.
 func openRecords() []activity.Entry {
 	settings, err := remote.ReleaseSettings()
@@ -268,7 +309,8 @@ func openRecords() []activity.Entry {
 	for _, base := range bases {
 		recs := activity.Records(base)
 		for _, path := range slices.Sorted(maps.Keys(recs)) {
-			if r := recs[path]; r.New || r.Taken {
+			// A taken one is still open: its end is being written, or its taker died.
+			if recs[path].New {
 				continue
 			}
 			start, ok := activity.ReadRecord(path)

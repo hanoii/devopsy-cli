@@ -90,8 +90,8 @@ const ActivatingFile = ".devopsy-activating"
 // A cut rollback stays, finished only by a --rollback. The data's restore
 // mark (SyncIncompleteFile) is another file, never touched here.
 func clearCut(id string) string {
-	return `if read_activating && [ "$act_id" = ` + id + ` ]; then
-  case $act_kind in release|restore|restart) rm -f "$base/` + ActivatingFile + `" ;; esac
+	return `if read_activating && [ "$ra_id" = ` + id + ` ]; then
+  case $ra_kind in release|restore|restart) rm -f "$base/` + ActivatingFile + `" ;; esac
 fi
 `
 }

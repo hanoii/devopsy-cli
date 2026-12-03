@@ -237,10 +237,39 @@ func activitySweep(args []string) int {
 	return 0
 }
 
+// ownMark says whether mark, what --status reads of an environment's data left incomplete, is
+// the operation start's own: a restore's mark for a restore, a sync's (its files a holder never
+// settled included, which the release's own lock-taking settled before it ran) for a release
+// that syncs, written since it started. Another's (an import's a restore runs on, a restore's a
+// syncing release runs on) was there before it, and --status words it as its maker's.
+func ownMark(start activity.Line, mark *remote.Incomplete) bool {
+	if mark == nil {
+		return false
+	}
+	switch start.Kind {
+	case activity.KindRestore:
+		if !mark.IsRestore() {
+			return false
+		}
+	case activity.KindRelease:
+		if mark.IsRestore() || mark.IsImport() {
+			return false
+		}
+		if mark.Code == "" {
+			return true
+		}
+	default:
+		return false
+	}
+	began, ok := start.When()
+	since, err := time.Parse("2006-01-02 15:04:05", mark.Since)
+	return ok && err == nil && !since.Before(began.UTC().Truncate(time.Second))
+}
+
 // sweptAt is where an activation's record start was cut off, read from state, what --status
 // reads of the environment (remote.CutLines), and its current release: past its switch by the
 // cut activation of its release, in the restart after it; else, its release not current, with
-// its data left incomplete (a mark, a sync's files unsettled), with what it stopped left down,
+// its data left incomplete (a mark it left, ownMark), with what it stopped left down,
 // or before its switch with nothing changed. None for another kind, or a release current with
 // no cut (one cut past its complete).
 func sweptAt(base string, start activity.Line, state envState) (at, prev string) {
@@ -262,7 +291,7 @@ func sweptAt(base string, start activity.Line, state envState) (at, prev string)
 		return "", ""
 	}
 	switch {
-	case state.partial != "":
+	case ownMark(start, state.mark):
 		return activity.AtData, ""
 	case state.left != "":
 		return activity.AtStopped, ""

@@ -142,7 +142,7 @@ umask 077
 mkdir -p "$snaps"
 cd "$base/current"
 `
-	refuse := markRefusal(t, "no snapshot taken", `"a snapshot of it would restore as complete" `+syncFixes(t), "exit 1")
+	refuse := markRefusal(t, "no snapshot taken", `"a snapshot of it would restore as complete" `+syncFixes(t), "", "exit 1")
 	s += refuse + snapLock + step("leftovers") + "\n" + step("check") + "\n" + step("mirror") + "\nexec 6>&-\n"
 	s += releaseLock(false, false) + syncLock("", "") + settleSync(projectName) + snapLock + refuse
 	s += `cur=$(readlink "$base/current"); cur=${cur%/` + CodeDir + `}
@@ -326,7 +326,7 @@ if [ -n "$rs_id" ]; then
 		unsnap = "rd_unsnap; "
 	}
 	s += `if [ -n "${watch_pid:-}" ]; then
-` + waitBeat(`{ `+unsnap+`devopsy --say error "the session ended: nothing restored"; act_result cancelled; exit 1; }`) + `fi
+` + waitBeat(`{ act_result cancelled; `+unsnap+`devopsy --say error "the session ended: nothing restored"; exit 1; }`) + `fi
 trap '' INT TERM HUP PIPE
 # From here it goes on whatever happens to the session: the output to the
 # current release's server log, which the session follows.
