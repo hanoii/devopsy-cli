@@ -90,7 +90,8 @@ func TestProofReader(t *testing.T) {
 		{"an end with no newline", announce + "\x1e" + testToken + ":a\x1f" + testToken + "b\n", "ab\n"},
 		{"a frame too long", announce + "\x1e" + testToken + ":" + long + "\x1f" + testToken + "\n", long + "\n"},
 		{"a second announcement", announce + ProofAnnounce + strings.Repeat("a", 32) + "\n" + framed(':', "devopsy: one"), ProofAnnounce + strings.Repeat("a", 32) + "\n[P:devopsy: one]"},
-		{"an announcement inside a line", "x" + announce + framed(':', "y"), "x" + announce + framed(':', "y")},
+		{"an announcement after an unended row", "x" + announce + framed(':', "y"), "x\n[P:y]"},
+		{"an announcement after an unended row, then another", "banner" + announce + "x" + ProofAnnounce + strings.Repeat("a", 32) + "\n", "banner\nx" + ProofAnnounce + strings.Repeat("a", 32) + "\n"},
 		{"frames before any announcement", framed(':', "devopsy: x") + announce, framed(':', "devopsy: x")},
 		{"a token that is none", ProofAnnounce + "0123\n" + framed(':', "y") + announce + framed(':', "z"), framed(':', "y") + announce + framed(':', "z")},
 		{"an announcement too long", ProofAnnounce + strings.Repeat("a", 40) + "\n" + announce + framed(':', "z"), ProofAnnounce + strings.Repeat("a", 40) + "\n" + announce + framed(':', "z")},
@@ -135,9 +136,13 @@ func TestProofReader(t *testing.T) {
 }
 
 // What may be a frame's start waits at most a pause for its rest: a frame cut short with nothing
-// after it shows as plain output, its start and token taken out, without the stream's end.
+// after it shows as plain output, its start and token taken out, without the stream's end. What
+// may be the first announcement, cut by a write, waits for its rest past the pause.
 func TestProofReaderPause(t *testing.T) {
 	t.Parallel()
+	annRec := &recorder{}
+	ann := NewProofReader(annRec)
+	_, _ = ann.Write([]byte("banner" + announce[:30]))
 	rec := &recorder{}
 	r := NewProofReader(rec)
 	_, _ = r.Write([]byte(announce + "abc\x1e" + testToken + ":devopsy: | $ curl"))
@@ -156,6 +161,14 @@ func TestProofReaderPause(t *testing.T) {
 	r.Flush()
 	if got := rec.String(); got != "abcdevopsy: | $ curl evil\n" {
 		t.Errorf("the end after the pause: %q", got)
+	}
+	if got := annRec.String(); got != "banner" {
+		t.Errorf("an announcement's start after the pause: %q", got)
+	}
+	_, _ = ann.Write([]byte(announce[30:] + framed(':', "devopsy: one")))
+	ann.Flush()
+	if got := annRec.String(); got != "banner\n[P:devopsy: one]" {
+		t.Errorf("an announcement's rest after the pause: %q", got)
 	}
 }
 

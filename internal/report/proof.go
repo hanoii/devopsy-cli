@@ -243,17 +243,19 @@ func (s sinks) Relayed(line string) {
 // A ProofReader reads a stream another devopsy writes (a session's stderr) apart into its sink:
 // the lines framed with the stream's token, each whole, as proven lines, and every other byte as
 // it came, with no frame's start or end and no token in it. The token is the one the stream's
-// first announcement at a line's start gives (ProofAnnounce), never shown, none when that one
-// holds none, or one given (Token). A frame may start
+// first announcement gives (ProofAnnounce), wherever it starts (after an ssh banner with no last
+// newline, the row it ends), never shown, none when that one holds none, or one given (Token);
+// a later announcement is plain output. A frame may start
 // anywhere in a line; one cut short (no end before a newline or another frame's start), too long,
 // or with another token is plain output with its start, end and token taken out, so the token shows
 // nowhere and a writer killed mid-frame leaves nothing the next writer could finish. A frame's start
 // or end is read by its shape only until a whole token follows it (digitsIn): what shows of bytes
 // that hold no whole token, and how long they wait, is the same whatever the token, so a program
 // that sees what the operator's devopsy shows of its guesses learns nothing of the token's digits.
-// What could still be the start of a frame or of the announcement waits at most a pause (heldTail)
-// for the rest, so a frame cut short never hides what follows. Its writes may come from any
-// goroutine.
+// What could still be the start of a frame waits at most a pause (heldTail) for the rest, so a frame
+// cut short never hides what follows; what could still be the first announcement waits for its
+// rest whatever the pause, since what comes before it is the server's or ssh's and its rest is
+// the head's very next write. Its writes may come from any goroutine.
 type ProofReader struct {
 	mu   sync.Mutex
 	sink Sink
@@ -261,11 +263,13 @@ type ProofReader struct {
 	// announced its token already, or announced one that is none.
 	token string
 	told  bool
-	// lineStart: the last plain byte ended a line, or none came yet (the announcement goes there).
+	// lineStart: the last plain byte ended a line, or none came yet.
 	lineStart bool
-	// held is what may still be a frame's start or the announcement, waiting for more; gen counts
-	// writes, so a pause's release lets go only of what the write it was armed for held.
+	// held is what may still be a frame's start or the announcement, waiting for more, past a pause
+	// when kept; gen counts writes, so a pause's release lets go only of what the write it was armed
+	// for held.
 	held []byte
+	kept bool
 	gen  int
 	// part is a line whose parts came so far, of a relayed line with partRelayed; inPart says one
 	// is pending.
@@ -300,7 +304,7 @@ func (r *ProofReader) Write(p []byte) (int, error) {
 		r.held = nil
 	}
 	r.read(data, false)
-	if len(r.held) > 0 {
+	if len(r.held) > 0 && !r.kept {
 		gen := r.gen
 		time.AfterFunc(heldTail, func() { r.release(gen) })
 	}
@@ -311,7 +315,7 @@ func (r *ProofReader) Write(p []byte) (int, error) {
 func (r *ProofReader) release(gen int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.gen != gen || len(r.held) == 0 {
+	if r.gen != gen || len(r.held) == 0 || r.kept {
 		return
 	}
 	held := r.held
@@ -342,19 +346,27 @@ func (r *ProofReader) read(data []byte, final bool) {
 		}
 	}
 	defer put()
+	hold := func(from int, kept bool) {
+		put()
+		r.held, r.kept = append([]byte(nil), data[from:]...), kept
+	}
 	for i := 0; i < len(data); {
 		c := data[i]
-		if r.token == "" && !r.told && r.lineStart {
+		if r.token == "" && !r.told {
 			switch n, tok, told := announced(data[i:]); {
 			case n < 0 && !final:
-				put()
-				r.held = append([]byte(nil), data[i:]...)
+				hold(i, true)
 				return
 			case told:
 				// The first announcement is the stream's, its token none when it holds none: a
-				// later one is a step's or a container's.
+				// later one is a step's or a container's. A row left open before it (a banner)
+				// ends first, so the lines after it start rows of their own.
 				r.told, r.token = true, tok
 				if n > 0 {
+					if !r.lineStart {
+						plain = append(plain, '\n')
+						r.lineStart = true
+					}
 					i += n
 					continue
 				}
@@ -370,8 +382,7 @@ func (r *ProofReader) read(data []byte, final bool) {
 			}
 			switch {
 			case n < 0:
-				put()
-				r.held = append([]byte(nil), data[i:]...)
+				hold(i, false)
 				return
 			case f.whole:
 				put()
