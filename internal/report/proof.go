@@ -246,9 +246,9 @@ func (s sinks) Relayed(line string) {
 // A ProofReader reads a stream another devopsy writes (a session's stderr) apart into its sink:
 // the lines framed with the stream's token, each whole, as proven lines, and every other byte as
 // it came, with no frame's start or end and no token in it. The token is the one the stream's
-// first announcement gives (ProofAnnounce), wherever it starts (after an ssh banner with no last
-// newline, the row it ends), never shown, none when that one holds none, or one given (Token);
-// a later announcement is plain output. A frame may start
+// first announcement gives (ProofAnnounce, a token and a newline, nothing else), wherever it starts
+// (after an ssh banner with no last newline, the row it ends), never shown, or one given (Token); a
+// later announcement is plain output. A frame may start
 // anywhere in a line; one cut short (no end before a newline or another frame's start), too long,
 // or with another token is plain output with its start, end and token taken out, so the token shows
 // nowhere and a writer killed mid-frame leaves nothing the next writer could finish. A frame's start
@@ -265,10 +265,8 @@ func (s sinks) Relayed(line string) {
 type ProofReader struct {
 	mu   sync.Mutex
 	sink Sink
-	// token is the stream's: until it is known, no line is proven; told says the stream
-	// announced its token already, or announced one that is none.
+	// token is the stream's: until it is known, no line is proven.
 	token string
-	told  bool
 	// lineStart: the last plain byte ended a line, or none came yet.
 	lineStart bool
 	// held is what may still be a frame or the announcement, waiting for more.
@@ -336,24 +334,22 @@ func (r *ProofReader) read(data []byte, final bool) {
 	}
 	for i := 0; i < len(data); {
 		c := data[i]
-		if r.token == "" && !r.told {
-			switch n, tok, told := announced(data[i:]); {
+		if r.token == "" {
+			switch n, tok := announced(data[i:]); {
 			case n < 0 && !final:
 				hold(i)
 				return
-			case told:
-				// The first announcement is the stream's, its token none when it holds none: a
-				// later one is a step's or a container's. A row left open before it (a banner)
-				// ends first, so the lines after it start rows of their own.
-				r.told, r.token = true, tok
-				if n > 0 {
-					if !r.lineStart {
-						plain = append(plain, '\n')
-						r.lineStart = true
-					}
-					i += n
-					continue
+			case n > 0:
+				// The first announcement is the stream's: a later one is a step's or a
+				// container's. A row left open before it (a banner) ends first, so the lines
+				// after it start rows of their own.
+				r.token = tok
+				if !r.lineStart {
+					plain = append(plain, '\n')
+					r.lineStart = true
 				}
+				i += n
+				continue
 			}
 		}
 		if r.token != "" && (c == frameStart || c == frameEnd) {
@@ -387,32 +383,34 @@ func (r *ProofReader) read(data []byte, final bool) {
 	}
 }
 
-// announced reads the announcement at b's start: told when b starts with one, n its length to take
-// out (0 for none, -1 when b may still become one), tok its token, "" when it is none.
-func announced(b []byte) (n int, tok string, told bool) {
-	if len(b) < len(ProofAnnounce) {
-		if strings.HasPrefix(ProofAnnounce, string(b)) {
-			return -1, "", false
-		}
-		return 0, "", false
-	}
-	if !bytes.HasPrefix(b, []byte(ProofAnnounce)) {
-		return 0, "", false
+// announced reads the announcement at b's start, by its whole shape only: ProofAnnounce, a token
+// and a newline, a carriage return before it allowed. n is its length to take out, 0 for none, -1
+// when b may still become one; tok its token. Words that only start as one (a script's text that
+// says how to announce, echoed by a wrapper before the head) are none, and plain output.
+func announced(b []byte) (n int, tok string) {
+	if head := min(len(b), len(ProofAnnounce)); !bytes.Equal(b[:head], []byte(ProofAnnounce[:head])) {
+		return 0, ""
+	} else if head < len(ProofAnnounce) {
+		return -1, ""
 	}
 	rest := b[len(ProofAnnounce):]
-	j := bytes.IndexByte(rest[:min(len(rest), tokenLen+2)], '\n')
-	if j < 0 {
-		if len(rest) < tokenLen+2 {
-			return -1, "", false
+	if k := digitsIn(rest); k < tokenLen {
+		if k == len(rest) {
+			return -1, ""
 		}
-		// Too long for one: the first announcement still, of no token, shown as it came.
-		return 0, "", true
+		return 0, ""
 	}
-	tok = strings.TrimSuffix(string(rest[:j]), "\r")
-	if !ValidToken(tok) {
-		tok = ""
+	end := rest[tokenLen:]
+	if len(end) > 0 && end[0] == '\r' {
+		end = end[1:]
 	}
-	return len(ProofAnnounce) + j + 1, tok, true
+	switch {
+	case len(end) == 0:
+		return -1, ""
+	case end[0] != '\n':
+		return 0, ""
+	}
+	return len(b) - len(end) + 1, string(rest[:tokenLen])
 }
 
 // frame is what a frame's start read: whole, a frame's kind and text; else the plain output it

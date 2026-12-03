@@ -93,8 +93,10 @@ func TestProofReader(t *testing.T) {
 		{"an announcement after an unended row", "x" + announce + framed(':', "y"), "x\n[P:y]"},
 		{"an announcement after an unended row, then another", "banner" + announce + "x" + ProofAnnounce + strings.Repeat("a", 32) + "\n", "banner\nx" + ProofAnnounce + strings.Repeat("a", 32) + "\n"},
 		{"frames before any announcement", framed(':', "devopsy: x") + announce, framed(':', "devopsy: x")},
-		{"a token that is none", ProofAnnounce + "0123\n" + framed(':', "y") + announce + framed(':', "z"), framed(':', "y") + announce + framed(':', "z")},
-		{"an announcement too long", ProofAnnounce + strings.Repeat("a", 40) + "\n" + announce + framed(':', "z"), ProofAnnounce + strings.Repeat("a", 40) + "\n" + announce + framed(':', "z")},
+		{"a token that is none", ProofAnnounce + "0123\n" + framed(':', "y") + announce + framed(':', "z"), ProofAnnounce + "0123\n" + framed(':', "y") + "[P:z]"},
+		{"an announcement too long", ProofAnnounce + strings.Repeat("a", 40) + "\n" + announce + framed(':', "z"), ProofAnnounce + strings.Repeat("a", 40) + "\n[P:z]"},
+		{"a script's text that says how to announce", "ssh h sh -c\nprintf '" + ProofAnnounce + "%s\\n' \"$dv_proof\" >&2\n" + announce + framed(':', "z"), "ssh h sh -c\nprintf '" + ProofAnnounce + "%s\\n' \"$dv_proof\" >&2\n[P:z]"},
+		{"an announcement in capitals", ProofAnnounce + strings.ToUpper(testToken) + "\n" + announce + framed(':', "z"), ProofAnnounce + strings.ToUpper(testToken) + "\n[P:z]"},
 	} {
 		read := func(chunks ...string) string {
 			rec := &recorder{}
