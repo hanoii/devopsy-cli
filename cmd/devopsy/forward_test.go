@@ -194,6 +194,12 @@ func TestForwardEnds(t *testing.T) {
 			if code := r.wait(); code != 1 || !strings.Contains(r.out.String(), c.says) {
 				t.Errorf("exit %d:\n%s", code, r.out.String())
 			}
+			// Bug: the fix of a forward its target ended offers the service's port as the local
+			// one (<port>:app:<port>), not the command as typed (0:app:<port>): a local port
+			// given because the service's is taken here, or below 1024, refuses when copied.
+			if c.ready && !strings.Contains(r.out.String(), ForwardFlag+" 0:app:") {
+				t.Errorf("the fix is not the command as typed:\n%s", r.out.String())
+			}
 		})
 	}
 }
