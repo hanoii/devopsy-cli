@@ -9,6 +9,8 @@
 // which may write into its stdio, so the operator's side checks every frame (its kind, its
 // size, a stream it opened, data within the window it gave, one ready) and ends the forward
 // on the first that breaks a rule.
+//
+// Rules: internals/sessions.md.
 package forward
 
 import (

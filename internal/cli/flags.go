@@ -92,6 +92,7 @@ var Flags = []FlagGroup{
 	{"Running", []Flag{
 		{Name: "--status", Args: "[--json | --[no-]borders]", Scope: LocalOrTarget, Desc: "containers, and the project's own status"},
 		{Name: "--shell", Args: "[service] [-- command...]", Scope: LocalOrTarget, Desc: "a shell, or the command, in a container", Passes: true},
+		{Name: "--forward", Args: "[<local>:]<service>:<port>", Scope: Target, Desc: "a port of a service's container,\non this machine's 127.0.0.1"},
 		{Name: "--shell-host", Args: "[--root]", Scope: Server, Desc: "a shell on the server itself, or root's"},
 		{Name: "--environments", Scope: LocalOrServer, Desc: "the project's environments on its servers"},
 		{Name: "--debug", Args: "[topic]", Scope: LocalOrTarget, Desc: "what devopsy sees (--debug --help)"},

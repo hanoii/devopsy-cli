@@ -1,0 +1,253 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/hanoii/devopsy-cli/internal/door"
+	"github.com/hanoii/devopsy-cli/internal/remote"
+)
+
+// lockedBuffer is a buffer a process writes while a test reads it.
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.b.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.b.String()
+}
+
+// echoServer listens on 127.0.0.1 and writes back what each connection sends: the service's
+// port, which the fake docker's relay dials on this machine.
+func echoServer(t *testing.T) int {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				_, _ = io.Copy(c, c)
+			}()
+		}
+	}()
+	return ln.Addr().(*net.TCPAddr).Port
+}
+
+// forwardRun is devopsy @prod --forward running on a sync setup, its output collected.
+type forwardRun struct {
+	t   *testing.T
+	cmd *exec.Cmd
+	out *lockedBuffer
+}
+
+func startForward(s *syncSetup, extra []string, word string) *forwardRun {
+	s.t.Helper()
+	cmd := exec.Command(binary, "@prod", ForwardFlag, word)
+	cmd.Dir = s.project
+	cmd.Env = append(append([]string{}, s.env...), extra...)
+	out := &lockedBuffer{}
+	cmd.Stdout, cmd.Stderr = out, out
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		s.t.Fatal(err)
+	}
+	r := &forwardRun{t: s.t, cmd: cmd, out: out}
+	s.t.Cleanup(func() {
+		if r.cmd.ProcessState == nil {
+			_ = r.cmd.Process.Kill()
+			_ = r.cmd.Wait()
+		}
+	})
+	return r
+}
+
+var forwardingLine = regexp.MustCompile(`forwarding 127\.0\.0\.1:(\d+) to `)
+
+// ready waits for the listening line and returns the local port it names.
+func (r *forwardRun) ready() int {
+	r.t.Helper()
+	for deadline := time.Now().Add(startWait); ; time.Sleep(10 * time.Millisecond) {
+		if m := forwardingLine.FindStringSubmatch(r.out.String()); m != nil {
+			p, _ := strconv.Atoi(m[1])
+			return p
+		}
+		if r.cmd.ProcessState != nil || time.Now().After(deadline) {
+			r.t.Fatalf("no forward:\n%s", r.out.String())
+		}
+	}
+}
+
+// wait waits for devopsy's end, bounded, and returns its exit.
+func (r *forwardRun) wait() int {
+	r.t.Helper()
+	timer := time.AfterFunc(30*time.Second, func() { _ = r.cmd.Process.Kill() })
+	defer timer.Stop()
+	_ = r.cmd.Wait()
+	return r.cmd.ProcessState.ExitCode()
+}
+
+// A forward carries connections, several at once, to the service's port inside its first
+// container, through the relay docker runs into that container's namespaces as the
+// environment's uid; a Ctrl-C ends it with 130.
+func TestForwardCarries(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	port := echoServer(t)
+	r := startForward(s, []string{"FAKE_FORWARD_IDS=ctr1"}, "0:app:"+strconv.Itoa(port))
+	local := r.ready()
+	conns := make([]net.Conn, 2)
+	for i := range conns {
+		c, err := net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(local))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		conns[i] = c
+	}
+	for i, c := range conns {
+		line := "hello " + strconv.Itoa(i) + "\n"
+		if _, err := c.Write([]byte(line)); err != nil {
+			t.Fatal(err)
+		}
+		_ = c.SetReadDeadline(time.Now().Add(startWait))
+		if got, err := bufio.NewReader(c).ReadString('\n'); got != line {
+			t.Errorf("connection %d: %q, %v\n%s", i, got, err, r.out.String())
+		}
+	}
+	docker, _ := s.logs()
+	uid := strconv.FormatUint(uint64(uidsOf("prod").Env), 10)
+	if !strings.Contains(docker, "run --rm -i --pull never --network container:ctr1 --pid container:ctr1 ") || !strings.Contains(docker, " --user "+uid+":"+uid+" ") ||
+		!strings.Contains(docker, "/devopsy --forward-relay "+strconv.Itoa(port)+" ") {
+		t.Errorf("the relay's run:\n%s", docker)
+	}
+	_ = r.cmd.Process.Signal(syscall.SIGINT)
+	if code := r.wait(); code != 130 {
+		t.Errorf("a Ctrl-C: %d\n%s", code, r.out.String())
+	}
+}
+
+// A forward ends with 1, and says why, when the service has no container running, when
+// docker refuses the relay (125, its own words), when the relay dies with its target (137),
+// and when what comes back is no frame, a process of the target's writing into the relay's
+// output.
+func TestForwardEnds(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name  string
+		env   []string
+		ready bool
+		says  string
+	}{
+		{"no container", nil, false, "app has no running container"},
+		{"docker refuses", []string{"FAKE_FORWARD_IDS=ctr1", "FAKE_FORWARD_GONE=1"}, false, "cannot join network namespace"},
+		{"a forged frame", []string{"FAKE_FORWARD_IDS=ctr1", "FAKE_FORWARD_FORGE=1"}, false, "forward protocol"},
+		{"the target stops", []string{"FAKE_FORWARD_IDS=ctr1", "FAKE_FORWARD_KILL=kill"}, true, "the service's container stopped or restarted"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			s := newSyncSetup(t)
+			s.releaseProd(nil)
+			env := c.env
+			kill := filepath.Join(t.TempDir(), "kill")
+			for i, e := range env {
+				if e == "FAKE_FORWARD_KILL=kill" {
+					env[i] = "FAKE_FORWARD_KILL=" + kill
+				}
+			}
+			r := startForward(s, env, "0:app:"+strconv.Itoa(echoServer(t)))
+			if c.ready {
+				r.ready()
+				if err := os.WriteFile(kill, nil, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if code := r.wait(); code != 1 || !strings.Contains(r.out.String(), c.says) {
+				t.Errorf("exit %d:\n%s", code, r.out.String())
+			}
+		})
+	}
+}
+
+// A local port already taken refuses before any session.
+func TestForwardPortTaken(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	taken := strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
+	if out, code := s.run(nil, "@prod", ForwardFlag, taken+":app:80"); code != 1 {
+		t.Errorf("exit %d:\n%s", code, out)
+	}
+	if _, ssh := s.logs(); ssh != "" {
+		t.Errorf("a session ran:\n%s", ssh)
+	}
+}
+
+// --forward's word: the local port defaults to the service's.
+func TestForwardSpec(t *testing.T) {
+	t.Parallel()
+	for word, want := range map[string]string{
+		"traefik:8080":      "8080 traefik 8080",
+		"9000:traefik:8080": "9000 traefik 8080",
+		"0:web:80":          "0 web 80",
+		"web":               "",
+		"web:0":             "",
+		"web:65536":         "",
+		"-1:web:80":         "",
+		"1:2:web:80":        "",
+		":80":               "",
+		"we b:80":           "",
+		"-web:80":           "",
+	} {
+		l, svc, p, ok := forwardSpec(word)
+		got := ""
+		if ok {
+			got = strconv.Itoa(l) + " " + svc + " " + strconv.Itoa(p)
+		}
+		if got != want {
+			t.Errorf("%q: %q, want %q", word, got, want)
+		}
+	}
+}
+
+// The relay's bound on its beat is the session's default beat (door.RelayMaxBeat), so a
+// forward with the default beats as every session does.
+func TestForwardBeatBound(t *testing.T) {
+	t.Parallel()
+	if got := time.Duration(door.RelayMaxBeat) * time.Second; got != remote.HeartbeatEvery() {
+		t.Errorf("door.RelayMaxBeat is %v, the default beat %v", got, remote.HeartbeatEvery())
+	}
+}

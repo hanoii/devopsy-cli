@@ -19,6 +19,7 @@ import (
 
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/complete"
+	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/howto"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
@@ -223,6 +224,8 @@ func run() int {
 			return runEndProjectUser(args[1:])
 		case remote.EndUIDFlag:
 			return runEndUID(args[1:])
+		case door.RelayFlag:
+			return runForwardRelay(args[1:])
 		}
 	}
 
@@ -303,6 +306,8 @@ func run() int {
 		return runSnapshotStep(cwd, args[1:])
 	case remote.StatusFactsFlag:
 		return runStatusFacts(cwd, args[1:])
+	case remote.ForwardServeFlag:
+		return runForwardServe(cwd, args[1:])
 	}
 	updateNotice()
 	if strings.HasPrefix(args[0], "@") {
