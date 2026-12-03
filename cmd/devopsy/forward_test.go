@@ -222,6 +222,52 @@ func TestForwardKeepsAnIgnoredHangup(t *testing.T) {
 	}
 }
 
+// BUG (review round 4): a signal to the whole process group that is no Ctrl-C ends the
+// forward with 255 and "the connection ... was lost" some of the time, not with 130
+// (internals/sessions.md: every interrupt a devopsy exits on, Ctrl-C or a TERM, exits 130).
+// NoInterrupt keeps the session's ssh from a terminal's SIGINT alone: a SIGTERM to the group
+// (timeout(1), a CI job cancelled, a unit stopped) or a SIGHUP (the terminal closed) still
+// ends ssh beside devopsy, which then races its own signal against its session's end, as it
+// did for Ctrl-C. Many forwards at once so that the race shows in every run: 3 to 11 of 48
+// ended 255 for SIGTERM, 3 to 6 for SIGHUP, none for SIGINT.
+func TestForwardGroupSignals(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	port := echoServer(t)
+	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP} {
+		runs := make([]*forwardRun, 48)
+		for i := range runs {
+			runs[i] = startForward(s, []string{"FAKE_FORWARD_IDS=ctr1"}, "0:app:"+strconv.Itoa(port))
+		}
+		for _, r := range runs {
+			r.ready()
+		}
+		// Each run leads its own group (startForward's Setsid), its session's ssh in it.
+		codes := make([]int, len(runs))
+		var wg sync.WaitGroup
+		for i, r := range runs {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				_ = syscall.Kill(-r.cmd.Process.Pid, sig)
+				codes[i] = r.wait()
+			}()
+		}
+		wg.Wait()
+		other, said := 0, ""
+		for i, code := range codes {
+			if code != 130 {
+				other++
+				said = strconv.Itoa(code) + "\n" + runs[i].out.String()
+			}
+		}
+		if other != 0 {
+			t.Errorf("%v to the group: %d of %d forwards did not exit 130, the last one %s", sig, other, len(runs), said)
+		}
+	}
+}
+
 // A forward ends with 1, and says why, when the service has no container running, when
 // docker refuses the relay (125, its own words), when the relay dies with its target (137),
 // when the relay ends on its quiet time (0), and when what comes back is no frame, a process
