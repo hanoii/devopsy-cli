@@ -91,3 +91,34 @@ func TestReview1MythosRestoreDataDownSaysNothingCurrent(t *testing.T) {
 		t.Errorf("the end (%s) says %q, and current is %s", end.Result, end.Msg, cur)
 	}
 }
+
+// Review round 1 (Mythos), bug: a step of the project's that fails before the switch (a
+// before or a prepare step, through not_live naming it) sets no result, so its end comes from
+// the script's exit by state (actByState), which reads the step's own exit code as devopsy's:
+// a prepare step that exits 75 ends the release as busy, "gave up waiting for a lock, nothing
+// changed", and one that exits 130 as cancelled, where a step ran and failed (failed, its step
+// and its code, as for any other code: the agreed table's "not_live from a step").
+func TestReview1MythosAStepsExitIsNoLockWait(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	write(t, filepath.Join(s.dot, "commands", "slow"), "#!/bin/sh\n## Description: a prepare step that fails\nexit \"${FAKE_PREPARE_EXIT:-0}\"\n", 0o755)
+	for _, code := range []int{7, 75, 130} {
+		before := len(activityLines(t, host))
+		out, got := s.run([]string{"FAKE_PREPARE_EXIT=" + strconv.Itoa(code)}, "@slow", "--release")
+		if got != code {
+			t.Fatalf("a prepare step exiting %d: the release exits %d\n%s", code, got, out)
+		}
+		var end *activity.Line
+		for _, l := range activityLines(t, host)[before:] {
+			if l.Kind == activity.KindRelease && l.Phase == activity.PhaseEnd {
+				end = &l
+			}
+		}
+		if end == nil {
+			t.Fatalf("a prepare step exiting %d: no end\n%s", code, out)
+		}
+		if end.Result != activity.ResultFailed || end.Step != "prepare" || end.Exit == nil || *end.Exit != code {
+			t.Errorf("a prepare step exiting %d ends the release as %s (step %q): %q, want failed in its prepare step", code, end.Result, end.Step, end.Msg)
+		}
+	}
+}
