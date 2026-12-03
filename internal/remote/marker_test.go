@@ -265,3 +265,37 @@ func TestSSHNoInterrupt(t *testing.T) {
 type writerFunc func([]byte) (int, error)
 
 func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+// Review round 2, a bug: a NoInterrupt session's cancel is SIGQUIT, which OpenSSH takes as
+// SIGTERM only once its client loop runs. An ssh still connecting (a host that does not
+// answer, the usual reason for a Ctrl-C) and a ControlMaster's mux client (mux.c handles HUP,
+// INT and TERM only: a gated session, an upload or a forward with the sharing --ssh-config
+// suggests) have it at its default, a kill with a core dump: on OpenSSH 10.0p2 both ended
+// "killed by signal 3, core dumped", a core file left in the directory devopsy runs in where
+// cores are on, a crash report where a handler takes them. The fake stands for such an ssh
+// and records the signal its cancel sent.
+//
+// Not parallel: it sets DEVOPSY_SSH_COMMAND (t.Setenv).
+func TestSSHNoInterruptCancelDumpsNoCore(t *testing.T) {
+	bin := t.TempDir()
+	got := filepath.Join(bin, "got")
+	write(t, filepath.Join(bin, "fakessh"), "#!/bin/sh\nfor s in QUIT USR1 USR2 ALRM; do trap \"echo $s >"+Quote(got)+"; exit 255\" $s; done\n"+
+		"echo running\nwhile :; do sleep 0.1; done\n")
+	if err := os.Chmod(filepath.Join(bin, "fakessh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DEVOPSY_SSH_COMMAND", filepath.Join(bin, "fakessh"))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// Cancelled once it runs: its first line.
+	_, err := Call{Target: &Target{Host: "h"}, Script: "true", Stdin: strings.NewReader(""), Stdout: writerFunc(func(p []byte) (int, error) {
+		cancel()
+		return len(p), nil
+	}), Stderr: io.Discard, NoInterrupt: true}.Run(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sig := strings.TrimSpace(readFile(got)); sig == "QUIT" {
+		t.Errorf("the cancel sent SIG%s, a core dump for an ssh with no handler for it (connecting, a mux client)", sig)
+	}
+}
