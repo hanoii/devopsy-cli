@@ -46,19 +46,25 @@ type Relay struct {
 // Run is docker's arguments for the relay, devopsy's own and the door's alike.
 func (r Relay) Run() []string {
 	uid := strconv.FormatUint(uint64(r.UID), 10)
-	return []string{"run", "--rm", "-i", "--pull", "never",
+	return slices.Concat([]string{"run", "--rm", "-i"}, UtilNoPull, []string{
 		"--network", "container:" + r.Target, "--pid", "container:" + r.Target,
 		"--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
 		"--user", uid + ":" + uid,
 		"--mount", "type=bind,source=" + r.Devopsy + ",target=" + RelayBinary + ",readonly",
 		"--label", envLabel + "=" + r.Env, "--label", taskLabel + "=" + RelayTask,
-		"--name", r.Name, r.Image, RelayBinary, RelayFlag, strconv.Itoa(r.Port), strconv.Itoa(r.Beat)}
+		"--name", r.Name, r.Image, RelayBinary, RelayFlag, strconv.Itoa(r.Port), strconv.Itoa(r.Beat)})
+}
+
+// RelayPort reads a port, 1 to 65535, written plainly (no sign, no leading zero).
+func RelayPort(word string) (int, bool) {
+	p, err := strconv.Atoi(word)
+	return p, err == nil && p >= 1 && p <= 65535 && strconv.Itoa(p) == word
 }
 
 // RelayArgs reads a relay's port and beat, each in its range: the relay refuses the same.
 func RelayArgs(port, beat string) (int, int, bool) {
-	p, err := strconv.Atoi(port)
-	if err != nil || p < 1 || p > 65535 || strconv.Itoa(p) != port {
+	p, ok := RelayPort(port)
+	if !ok {
 		return 0, 0, false
 	}
 	b, err := strconv.Atoi(beat)
@@ -108,8 +114,15 @@ func decideRelay(args []string, p Policy, d Daemon, known Known) (*Action, error
 	if !p.OwnContainerName(asked.Name) {
 		return bad("another's name " + asked.Name)
 	}
-	id, labels, err := d.Inspect(target)
-	if err != nil || id == "" || !p.ownLabels(labels) || labels[serviceLabel] == "" || labels[projectLabel] != env {
+	// The target as a release's listing is read: a container the door made for this user,
+	// of a compose service, under env.
+	id := ""
+	for svc, ids := range p.ServiceContainers(d, []string{target}, env) {
+		if svc != "" && len(ids) == 1 {
+			id = ids[0]
+		}
+	}
+	if id == "" {
 		return bad("no service's container of " + env + ": " + target)
 	}
 	want, ok := uint32(0), false

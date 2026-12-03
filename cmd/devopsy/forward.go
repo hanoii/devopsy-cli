@@ -39,12 +39,15 @@ func forwardSpec(word string) (local int, service string, port int, ok bool) {
 	if len(parts) != 3 || !serviceName.MatchString(parts[1]) {
 		return 0, "", 0, false
 	}
-	l, err1 := strconv.Atoi(parts[0])
-	p, err2 := strconv.Atoi(parts[2])
-	if err1 != nil || err2 != nil || l < 0 || l > 65535 || p < 1 || p > 65535 {
+	p, ok := door.RelayPort(parts[2])
+	if !ok {
 		return 0, "", 0, false
 	}
-	return l, parts[1], p, true
+	if parts[0] == "0" {
+		return 0, parts[1], p, true
+	}
+	l, ok := door.RelayPort(parts[0])
+	return l, parts[1], p, ok
 }
 
 // serviceName is a compose service's name, as compose takes one.
@@ -71,7 +74,7 @@ func runForward(t *remote.Target, projectName string, args []string) int {
 		return 1
 	}
 	defer ln.Close()
-	return forwardOver(t, ln, service, port, func(ctx context.Context, stdin *os.File, stdout *os.File) int {
+	return forwardOver(t, ln, args[0], service, port, func(ctx context.Context, stdin *os.File, stdout *os.File) int {
 		code, err := remote.Call{Target: t, Script: remote.ForwardScript(t, projectName, service, port), Heartbeat: true, Stdin: stdin, Stdout: stdout}.Run(ctx)
 		if err != nil {
 			report.SayErr(report.ErrorLevel, err)
@@ -82,8 +85,9 @@ func runForward(t *remote.Target, projectName string, args []string) int {
 }
 
 // forwardOver carries the forward on ln over a session session runs, its stdin and stdout
-// the pipes given, until it ends, and says how it ended: its exit.
-func forwardOver(t *remote.Target, ln net.Listener, service string, port int, session func(ctx context.Context, stdin, stdout *os.File) int) int {
+// the pipes given, until it ends, and says how it ended: its exit. word is --forward's, as
+// typed, for the command that forwards again.
+func forwardOver(t *remote.Target, ln net.Listener, word, service string, port int, session func(ctx context.Context, stdin, stdout *os.File) int) int {
 	toR, toW, err := os.Pipe()
 	if err != nil {
 		return failErr(err)
@@ -94,7 +98,9 @@ func forwardOver(t *remote.Target, ln net.Listener, service string, port int, se
 	}
 	defer toW.Close()
 	defer fromR.Close()
-	interrupt, stop := interruptible()
+	// SIGPIPE left out: a write into the session's stdin failing is the session's end, which
+	// its exit says.
+	interrupt, stop := interruptibleBy(syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 	// The session ends at a Ctrl-C (interrupt) and at a frame that breaks the protocol (cut).
 	ctx, cut := context.WithCancel(interrupt)
@@ -151,7 +157,7 @@ func forwardOver(t *remote.Target, ln net.Listener, service string, port int, se
 		return 1
 	case 137:
 		report.Say(report.ErrorLevel, "the forward to "+to+" on @"+targetRef(t)+" ended: the service's container stopped or restarted, or the relay was killed", nil,
-			report.Fix("forward it again once it runs:", "devopsy @"+targetRef(t)+" "+ForwardFlag+" "+strconv.Itoa(port)+":"+to))
+			report.Fix("forward it again once it runs:", "devopsy @"+targetRef(t)+" "+ForwardFlag+" "+word))
 		return 1
 	case sshLost:
 		report.Say(report.ErrorLevel, lostSays(t, "", "the forward ended"), nil)
@@ -170,7 +176,7 @@ func runForwardServe(cwd string, args []string) int {
 		return usage(nil, cli.WordsError(remote.ForwardServeFlag, args, "<service>", "<port>"))
 	}
 	service := args[0]
-	port, _, ok := door.RelayArgs(args[1], "1")
+	port, ok := door.RelayPort(args[1])
 	if !ok {
 		return usage(nil, cli.UsageError{Flag: remote.ForwardServeFlag, Word: args[1], Details: []string{"a port is 1 to 65535"}})
 	}

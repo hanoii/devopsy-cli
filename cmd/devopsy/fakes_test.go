@@ -396,7 +396,8 @@ case "$*" in
   # its image sha256:<service> unless the line names one.
   # A forward: its service's container number 1, FAKE_FORWARD_IDS (none when unset); its
   # relay, this devopsy where the container would be, dialing the test's port. FAKE_FORWARD_GONE
-  # is the container gone before the run (docker's 125), FAKE_FORWARD_FORGE a relay whose
+  # is the container gone before the run (docker's 125), FAKE_FORWARD_QUIET a relay ending on
+  # its quiet time (its ready frame, then 0), FAKE_FORWARD_FORGE a relay whose
   # target writes into its output, and FAKE_FORWARD_KILL a file whose making kills the relay as
   # its target's end does (137).
   "ps -q --no-trunc --filter label=com.docker.compose.project="*" --filter label=com.docker.compose.container-number=1 --filter label=com.docker.compose.oneoff=False")
@@ -404,6 +405,7 @@ case "$*" in
   "run --rm -i --pull never --network container:"*" /devopsy --forward-relay "*)
     eval "fp=\${$(($#-1))} fb=\${$#}"
     [ -z "${FAKE_FORWARD_GONE:-}" ] || { echo "docker: Error response from daemon: cannot join network namespace of a non running container" >&2; exit 125; }
+    [ -z "${FAKE_FORWARD_QUIET:-}" ] || { printf '\007\000\000\000\000\000\000\000\000'; exit 0; }
     [ -z "${FAKE_FORWARD_FORGE:-}" ] || { echo "not a frame"; exec cat >/dev/null; }
     [ -n "${FAKE_FORWARD_KILL:-}" ] || exec devopsy --forward-relay "$fp" "$fb"
     devopsy --forward-relay "$fp" "$fb" <&0 &

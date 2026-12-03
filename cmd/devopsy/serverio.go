@@ -167,9 +167,16 @@ func trace(args []string) { report.Debug("running '" + strings.Join(args, " ") +
 // SIGPIPE (the session gone), so a sync stops copying and restores its
 // services instead of dying.
 func interruptible() (context.Context, func()) {
+	return interruptibleBy(syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGPIPE)
+}
+
+// interruptibleBy is interruptible on the signals given: a command that writes into a pipe to
+// a child of its own (--forward's session) leaves SIGPIPE out, since a write there failing is
+// that child's end, which the command tells by its exit.
+func interruptibleBy(signals ...os.Signal) (context.Context, func()) {
 	ctx, cancel := context.WithCancel(context.Background())
 	sigs := make(chan os.Signal, 1)
-	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGPIPE)
+	signal.Notify(sigs, signals...)
 	go func() {
 		select {
 		case sig := <-sigs:

@@ -158,8 +158,8 @@ func TestForwardCarries(t *testing.T) {
 
 // A forward ends with 1, and says why, when the service has no container running, when
 // docker refuses the relay (125, its own words), when the relay dies with its target (137),
-// and when what comes back is no frame, a process of the target's writing into the relay's
-// output.
+// when the relay ends on its quiet time (0), and when what comes back is no frame, a process
+// of the target's writing into the relay's output.
 func TestForwardEnds(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -172,6 +172,7 @@ func TestForwardEnds(t *testing.T) {
 		{"docker refuses", []string{"FAKE_FORWARD_IDS=ctr1", "FAKE_FORWARD_GONE=1"}, false, "cannot join network namespace"},
 		{"a forged frame", []string{"FAKE_FORWARD_IDS=ctr1", "FAKE_FORWARD_FORGE=1"}, false, "forward protocol"},
 		{"the target stops", []string{"FAKE_FORWARD_IDS=ctr1", "FAKE_FORWARD_KILL=kill"}, true, "the service's container stopped or restarted"},
+		{"the relay's quiet time", []string{"FAKE_FORWARD_IDS=ctr1", "FAKE_FORWARD_QUIET=1"}, false, "heard nothing from here"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -186,11 +187,9 @@ func TestForwardEnds(t *testing.T) {
 			}
 			r := startForward(s, env, "0:app:"+strconv.Itoa(echoServer(t)))
 			if c.ready {
-				// Bug: a connection sending while the session ends makes the end an interrupt,
-				// on Linux. The operator's devopsy writes the connection's data into the
-				// session's stdin; once ssh is gone that write fails with EPIPE, and its
-				// SIGPIPE is one of the signals interruptible takes for a Ctrl-C, so the
-				// forward exits 130 with no word instead of saying why it ended.
+				// A connection sending as the session ends: the write into the session's stdin
+				// that fails then (EPIPE, and SIGPIPE on Linux) is the session's end, said by
+				// its exit, never taken for a Ctrl-C.
 				conn, err := net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(r.ready()))
 				if err != nil {
 					t.Fatal(err)
@@ -221,9 +220,8 @@ func TestForwardEnds(t *testing.T) {
 			if code := r.wait(); code != 1 || !strings.Contains(r.out.String(), c.says) {
 				t.Errorf("exit %d:\n%s", code, r.out.String())
 			}
-			// Bug: the fix of a forward its target ended offers the service's port as the local
-			// one (<port>:app:<port>), not the command as typed (0:app:<port>): a local port
-			// given because the service's is taken here, or below 1024, refuses when copied.
+			// The fix of a forward its target ended is the command as typed, its local port
+			// included.
 			if c.ready && !strings.Contains(r.out.String(), ForwardFlag+" 0:app:") {
 				t.Errorf("the fix is not the command as typed:\n%s", r.out.String())
 			}
