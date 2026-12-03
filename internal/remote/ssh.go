@@ -75,6 +75,10 @@ type Call struct {
 	// the session, which cancels the release before its switch. Never a new process group
 	// instead: ssh asking at the terminal (a host key, a passphrase) would stop on SIGTTIN.
 	NoInterrupt bool
+	// Silence is the runner's clock (a release's, a sync's, for every session it opens): the
+	// session is open on it, under its address as typed, while ssh runs, and every byte ssh
+	// hands devopsy on either stream is heard, a marker's included.
+	Silence *report.Silence
 }
 
 // SSHAllowPasswordEnv, set to anything but 0 or false, lets a session ask
@@ -249,6 +253,13 @@ func (c Call) Run(ctx context.Context) (int, error) {
 			case <-ctx.Done():
 			}
 		}()
+	}
+	// Outermost, so every byte is heard, a marker's too: a marker is the script's sign of
+	// life, a line right behind it.
+	if c.Silence != nil {
+		h := c.Silence.Open(TypedAddress(t))
+		defer h.Close()
+		cmd.Stdout, cmd.Stderr = h.Writer(cmd.Stdout), h.Writer(cmd.Stderr)
 	}
 	err := cmd.Run()
 	for _, f := range flush {

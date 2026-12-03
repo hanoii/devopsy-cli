@@ -347,6 +347,9 @@ what `config.yaml` sets.
   255 (ssh's own code); a command devopsy runs
   (compose, a project command, a step) exits with its own code, any of
   these included.
+- `nothing came from @<target> for 1m00s` means the command still runs
+  and its server has said nothing for that long (a step waiting, a
+  copy, a lock): it is no reason to interrupt it.
 - A failed or odd release starts with `devopsy @<target> --status`
   (exit 3 when something needs attention; `--json` gives its fields,
   `--borders` draws it in a box, and `borders: true` in the user config

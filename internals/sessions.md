@@ -1,6 +1,6 @@
 # Sessions, drops and signals
 
-How a release notices its operator gone, what a signal may stop, and how a release goes on past its switch whatever happens to its session. Code: `cmd/devopsy/watch.go`, `cmd/devopsy/heartbeat.go`, `internal/remote/heartbeat.go`, and `watchSession` and `followOutput` in `internal/remote/activate.go`, `Call` in `internal/remote/ssh.go`, and the signal traps in `internal/remote/activate.go`.
+How a release notices its operator gone, what a signal may stop, how a release goes on past its switch whatever happens to its session, and the line a silent session gets. Code: `cmd/devopsy/watch.go`, `cmd/devopsy/silence.go`, `internal/report/silence.go`, `cmd/devopsy/heartbeat.go`, `internal/remote/heartbeat.go`, and `watchSession` and `followOutput` in `internal/remote/activate.go`, `Call` in `internal/remote/ssh.go`, and the signal traps in `internal/remote/activate.go`.
 
 ## The session
 
@@ -23,6 +23,18 @@ How a release notices its operator gone, what a signal may stop, and how a relea
 - A sync's push relays its child's rows through one writer with its own lines (`report.Relay`, `childErr`), each side's unended row ended before the other writes, and the operator's stream of the push keeps the relay's mark, which it knows by the child's name (`remote.RelayName`, `Stream.Relays`), on every row such a row goes on to, cut to fit, never in a server's colors, a row taken for relayed only on the relay's whole mark: a child's words never read as the parent's.
 - A large write's unended tail, a line a read cut, waits for the next write or `heldTail` (`report.Stream`), and `--log` hands the stream parts cut at their last newline: a stream starts each write's first row anew, so a line cut would show as two rows.
 - A server's stream into a pipe or a file is painted only when color is forced (`remote.ColorForced`): a dump typed at a terminal into a file lands as it was.
+
+## A silent session
+
+- A runner of live sessions (`liveSession`, `runSyncSession`) says one info line once nothing came from any of its sessions for `SilenceBeats` (12, 60 seconds), naming each session open by its address as typed and the silence's length (`report.Silence`, `silenceSays`).
+- A runner has one clock for all its sessions (`Call.Silence`), never one a session: a sync's holder says nothing through its copy, and its own clock would say so while the push's rows come.
+- The clock hears every byte a session's ssh writes on stdout and stderr, a marker's included, and counts again from a session's opening.
+- The line is said again at twice the silence each time, `SilenceMostBeats` (96, 8 minutes) at most between two lines: a CI that ends a job printing nothing for 10 minutes would end a long copy's release.
+- `SilenceBeats` stays above the 9 beats the keepalive takes to end a dead connection (`connectOptions`): a line said of a connection already lost would read as a server still working.
+- The line says that nothing came and nothing else, never what the server does or what a Ctrl-C would do: the operator's devopsy sees neither, and the second can change before the key is pressed.
+- The line goes through the logger without a log's tee (`newSilence`), so neither log holds it: the session's log ends at the switch, and its lines' times show a silence already.
+- The first interrupt stops the clock for good before the runner says what it does (`interrupts`), and so does the runner's end.
+- Only the two runners pass a clock, never the upload, a `-t` session or a session whose stdout is a result: the upload is the operator sending, with a progress line of its own at a terminal.
 
 ## The watcher
 

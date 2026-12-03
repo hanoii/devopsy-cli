@@ -86,24 +86,10 @@ func (s *importSetup) stopped() []string {
 	return strings.Fields(readString(s.log + ".stopped.shop-prod"))
 }
 
-// start runs devopsy in the background with stdin, its own session (no
-// terminal), stderr collected.
+// start is the sync setup's start with the import's variables.
 func (s *importSetup) start(extra []string, stdin []byte, args ...string) (*exec.Cmd, *bytes.Buffer) {
 	s.t.Helper()
-	cmd := exec.Command(binary, args...)
-	cmd.Dir = s.project
-	cmd.Env = append(append(append([]string{}, s.env...), s.syncSetup.env...), extra...)
-	cmd.Stdin = bytes.NewReader(stdin)
-	var errs bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &errs, &errs
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	// What devopsy started may outlive it (killed, its server side goes
-	// on) holding its output.
-	cmd.WaitDelay = time.Second
-	if err := cmd.Start(); err != nil {
-		s.t.Fatal(err)
-	}
-	return cmd, &errs
+	return s.syncSetup.start(append(slices.Clone(s.env), extra...), stdin, args...)
 }
 
 // An import on a target, from its first write: the mark and the record
