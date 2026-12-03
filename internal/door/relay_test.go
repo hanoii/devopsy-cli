@@ -103,6 +103,7 @@ func TestDoorRelay(t *testing.T) {
 		"a beat past its bound":           edit(func(r *Relay) { r.Beat = RelayMaxBeat + 1 }),
 		"port 0":                          edit(func(r *Relay) { r.Port = 0 }),
 		"a third argument":                append(relay.Run(), "x"),
+		"a watched target's words":        edit(func(r *Relay) { r.TargetPID, r.TargetStart = 7, "98765" }),
 		"another's name":                  edit(func(r *Relay) { r.Name = "devopsy-forward-blog-prod-42" }),
 		"another image":                   edit(func(r *Relay) { r.Image = "busybox" }),
 	} {

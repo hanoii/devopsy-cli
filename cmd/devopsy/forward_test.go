@@ -410,3 +410,59 @@ func TestForwardBeatBound(t *testing.T) {
 		t.Errorf("door.RelayMaxBeat is %v, the default beat %v", got, remote.HeartbeatEvery())
 	}
 }
+
+// A target's pid mode is shared only when Docker names one, the host's or another container's:
+// its own, as Docker says it ("" after the pid), gets no watch, so its relay's line stays the
+// one the door takes. An answer that names no running process is refused.
+func TestSharedPid(t *testing.T) {
+	t.Parallel()
+	for out, want := range map[string]struct {
+		pid        int
+		shared, ok bool
+	}{
+		"407 host\n":             {407, true, true},
+		"542 container:3dae15\n": {542, true, true},
+		"482 \n":                 {482, false, true},
+		"482 private\n":          {482, false, true},
+		"0 host\n":               {},
+		"0 \n":                   {},
+		"\n":                     {},
+		"x host\n":               {},
+		"407 host x\n":           {},
+	} {
+		if pid, shared, ok := sharedPid(out); pid != want.pid || shared != want.shared || ok != want.ok {
+			t.Errorf("%q: %d %v %v, want %+v", out, pid, shared, ok, want)
+		}
+	}
+}
+
+// A relay ends itself, by a SIGKILL as the kernel's, when the pid it watches is another
+// process than its target, one started at another time: a pid given again after the target's
+// end is no target still running.
+func TestForwardRelayEndsOnAnotherStart(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "linux" {
+		t.Skip("a relay watches its target in /proc")
+	}
+	// This test's own process, which runs on: only its start differs.
+	st, ok := procStat(strconv.Itoa(os.Getpid()))
+	if !ok {
+		t.Fatal("no stat of this process")
+	}
+	cmd := exec.Command(binary, door.RelayFlag, "8000", "1", strconv.Itoa(os.Getpid()), st.start+"0")
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stdin.Close()
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	timer := time.AfterFunc(30*time.Second, func() { _ = stdin.Close() })
+	defer timer.Stop()
+	err = cmd.Wait()
+	ws, _ := cmd.ProcessState.Sys().(syscall.WaitStatus)
+	if !ws.Signaled() || ws.Signal() != syscall.SIGKILL {
+		t.Errorf("the relay ended with %v, not its own SIGKILL", err)
+	}
+}
