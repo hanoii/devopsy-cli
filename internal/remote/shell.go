@@ -168,15 +168,22 @@ const staleHolders = `if [ -e "$base/` + SyncImportingFile + `" ] || [ -e "$base
 `
 
 // heldAlone is what a script runs once it holds the environment's release lock exclusively,
-// before anything reads the environment: the activity's sweep (--activity-write sweep: an
-// operation killed outright ends as cut, worded from the marks staleHolders may remove, so
-// first), behind a glob so no devopsy starts where no record is, then staleHolders. Every
-// script taking the lock so runs it, through releaseLock or on its own (va_apply).
-const heldAlone = `for act_f in "$base"/` + activity.RecordPrefix + `*; do
-  [ ! -e "$act_f" ] || devopsy ` + ActivityWriteFlag + ` sweep "$base" </dev/null >/dev/null 2>&1 || true
+// before anything reads the environment: the activity's sweep (an operation killed outright
+// ends as cut), then staleHolders. Every script taking the lock so runs it, through releaseLock
+// or on its own (va_apply).
+var heldAlone = ActivitySweep + staleHolders
+
+// ActivitySweep is the activity's sweep, run by whoever holds the environment's release lock
+// exclusively: --activity-write sweep, given what --status reads of a cut (CutLines, the lock
+// its own), words each operation killed outright as cut where --status finds it, before
+// staleHolders removes what it reads; behind a glob, so no devopsy starts where no record is.
+var ActivitySweep = `for act_f in "$base"/` + activity.RecordPrefix + `*; do
+  [ -e "$act_f" ] || break
+  {
+` + indent(CutLines("false"), "    ") + `  } 2>/dev/null | devopsy ` + ActivityWriteFlag + ` sweep "$base" >/dev/null 2>&1 || true
   break
 done
-` + staleHolders
+`
 
 // releaseLock takes the environment's release lock on fd 9 (lockWait,
 // shared or exclusive), creating $base first with create; without it, a

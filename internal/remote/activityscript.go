@@ -17,8 +17,9 @@ import (
 //     then the start, which renames it; act_started set before the writer runs (a start written
 //     always has its end looked for). Where the writer writes nothing (ActivityOffExit), or the
 //     record cannot be made, the script goes on with no lines.
-//   - act_result <result> [<step>]: the end's result, set where the script decides it, before it
-//     exits; act_prev the release current again, for back and back-down.
+//   - act_result <result> [<step>]: the end's result, set where the script decides it, before
+//     what it says of it (a say that fails, the session gone, still ends it so) and its exit;
+//     act_prev the release current again, for back and back-down.
 //   - act_release <id>: the release, once picked (a rollback's, a restore's), in the record.
 //   - act_leave: no end from the script (an activation left as one cut off past its switch): the
 //     next lock-taker's sweep writes its cut.

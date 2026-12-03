@@ -676,7 +676,8 @@ func TestServerSetupW0016FixFollowsWhatKeptTheLineOut(t *testing.T) {
 
 // An operation is one row: its start with its end, paired by op, kind, environment and pid, its
 // notes under it whatever their order (an upload's before its start); a start with no end is
-// running or cut by its open record, else "no end written"; an end whose start was not read,
+// running or cut by its open record, else "no end written", and a record whose end the log
+// holds (written after the record was listed) is no row; an end whose start was not read,
 // and a note with no operation (an upload whose release stopped before its start), rows of
 // their own.
 func TestActivityViewPairs(t *testing.T) {
@@ -698,6 +699,8 @@ func TestActivityViewPairs(t *testing.T) {
 		open("running", line("2.b", "release", "start", "shop/dev", 20, `,"release":"r2"`)),
 		open("cut", line("5.e", "rollback", "start", "shop/prod", 50, ``)),
 		open("running", line("7.g", "reload", "start", "shop/prod", 70, ``)),
+		// Its end written after its record was listed: the end stands.
+		open("running", line("3.c", "reload", "start", "shop/prod", 30, ``)),
 	}, "\n"))
 	var got []string
 	for _, op := range activityOps(es) {

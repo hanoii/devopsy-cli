@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -169,17 +170,17 @@ func validResult(r string) bool {
 // script's): an upload's, its fields from the release's record in <dir>; a switch's; a failed
 // prune's.
 func activityNote(args []string) int {
-	words, opts, code := activityArgs("note", args, 1, "env", "pid", "release", "release-dir", "exit")
+	words, opts, code := activityArgs("note", args, 1, "env", "pid", "release", "release-dir", "exit", "role")
 	if code >= 0 {
 		return code
 	}
 	switch words[0] {
-	case activity.KindUpload, activity.KindSwitch, activity.KindPrune:
+	case activity.KindUpload, activity.KindSwitch, activity.KindPrune, activity.KindRole:
 	default:
 		return usage(nil, cli.UsageError{Flag: remote.ActivityWriteFlag + " note", Word: words[0], Usage: activityWriteUsage})
 	}
 	l := activityLine(words[0], activity.PhaseNote)
-	l.Env, l.Release = opts["env"], opts["release"]
+	l.Env, l.Release, l.Role = opts["env"], opts["release"], opts["role"]
 	if pid := activityPid(opts["pid"]); pid != 0 {
 		l.Pid = pid
 	}
@@ -207,6 +208,10 @@ func activitySweep(args []string) int {
 		return usage(nil, cli.UsageError{Flag: remote.ActivityWriteFlag + " sweep", Needs: "<base>", Usage: activityWriteUsage})
 	}
 	base := args[0]
+	// What --status reads of a cut, on stdin (remote.CutLines), read once: the lock is the
+	// sweep's caller's, and nothing changes it meanwhile.
+	in, _ := io.ReadAll(io.LimitReader(os.Stdin, 1<<20))
+	state := parseStatus(string(in))
 	g := activityLog()
 	for path, r := range activity.Records(base) {
 		if r.New || r.Taken {
@@ -220,7 +225,7 @@ func activitySweep(args []string) int {
 			continue
 		}
 		start, _ := activity.ReadRecord(path)
-		at, prev := sweptAt(base, start)
+		at, prev := sweptAt(base, start, state)
 		g.End(path, time.Now(), func(l *activity.Line) {
 			l.Result, l.At, l.Took = activity.ResultCut, at, nil
 			if prev != "" {
@@ -232,30 +237,35 @@ func activitySweep(args []string) int {
 	return 0
 }
 
-// sweptAt is where an activation's record start was cut off, by what base holds, as --status
-// reads it: past its switch where the activating mark names its release, in the restart of the
-// release before (prev) where the mark is that restart's after it; else before its switch
-// where current is not its release. Nothing for a reload or a --no-code restore, nor for an
-// activation whose release is current with no mark (cut once it went through).
-func sweptAt(base string, start activity.Line) (at, prev string) {
+// sweptAt is where an activation's record start was cut off, read from state, what --status
+// reads of the environment (remote.CutLines), and its current release: past its switch by the
+// cut activation of its release, in the restart after it; else, its release not current, with
+// its data left incomplete (a mark, a sync's files unsettled), with what it stopped left down,
+// or before its switch with nothing changed. None for another kind, or a release current with
+// no cut (one cut past its complete).
+func sweptAt(base string, start activity.Line, state envState) (at, prev string) {
 	switch start.Kind {
 	case activity.KindRelease, activity.KindRollback, activity.KindRestore:
 	default:
 		return "", ""
 	}
-	if b, err := os.ReadFile(filepath.Join(base, remote.ActivatingFile)); err == nil && start.Release != "" {
-		if a := remote.ParseActivating(string(b)); a != nil {
-			switch {
-			case a.Kind == "restart" && a.From == start.Release:
-				return activity.AtRestart, a.ID
-			case a.Kind != "restart" && a.ID == start.Release:
-				return activity.AtSwitch, ""
-			}
+	if a := state.cut; a != nil && start.Release != "" {
+		switch {
+		case a.Kind == "restart" && a.From == start.Release:
+			return activity.AtRestart, a.ID
+		case a.Kind != "restart" && a.ID == start.Release:
+			return activity.AtSwitch, ""
 		}
 	}
 	cur, _ := os.Readlink(filepath.Join(base, "current"))
-	if start.Release == "" || filepath.Dir(cur) != filepath.Join("releases", start.Release) {
-		return activity.AtBefore, ""
+	if start.Release != "" && filepath.Dir(cur) == filepath.Join("releases", start.Release) {
+		return "", ""
 	}
-	return "", ""
+	switch {
+	case state.partial != "":
+		return activity.AtData, ""
+	case state.left != "":
+		return activity.AtStopped, ""
+	}
+	return activity.AtBefore, ""
 }

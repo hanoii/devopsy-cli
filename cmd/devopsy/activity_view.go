@@ -228,11 +228,14 @@ func runActivityRead(args []string) int {
 	if _, err := remote.ParseAge(args[0]); err != nil {
 		return usage(nil, cli.UsageError{Flag: remote.ActivityReadFlag, Word: args[0], Usage: use})
 	}
+	// The records first: one an end is written for meanwhile is in the log read after, its
+	// record then dropped by the view (activityOps); listed after, it would be in neither.
+	open := openRecords()
 	r, code := readActivity(args[0])
 	if code >= 0 {
 		return code
 	}
-	for _, e := range append(r.Entries, openRecords()...) {
+	for _, e := range append(r.Entries, open...) {
 		fmt.Println(e.Raw)
 	}
 	if !follow {
@@ -397,7 +400,8 @@ type opKey struct {
 func keyOf(l activity.Line) opKey { return opKey{l.Op, l.Kind, l.Env, l.Pid} }
 
 // activityOps are es as --activity's rows, in the order of their first line: a start with
-// its end, or its open record's state; a note under the operation of its op (and environment)
+// its end, or its open record's state (none for a record whose end the log holds, written
+// after the record was listed); a note under the operation of its op (and environment)
 // that has a start, else a row of its own (an upload whose release stopped before its start).
 func activityOps(es []activity.Entry) []*activityOp {
 	open := map[opKey]*activityOp{} // a start, its end not yet seen
@@ -413,12 +417,17 @@ func activityOps(es []activity.Entry) []*activityOp {
 	// Each row where its first line is.
 	var rows []*activityOp
 	placed := map[*activityOp]bool{}
+	ended := map[opKey]bool{}
 	for i := range es {
 		e := &es[i]
 		switch {
 		case !e.Parsed:
 			rows = append(rows, &activityOp{start: e})
 		case e.Open != "":
+			// Ended since its record was listed: the end stands.
+			if ended[keyOf(e.Line)] {
+				continue
+			}
 			if op := open[keyOf(e.Line)]; op != nil && op.end == nil {
 				op.open = e.Open
 				continue
@@ -433,6 +442,7 @@ func activityOps(es []activity.Entry) []*activityOp {
 				rows = append(rows, op)
 			}
 		case e.Line.Phase == activity.PhaseEnd:
+			ended[keyOf(e.Line)] = true
 			if op := open[keyOf(e.Line)]; op != nil && op.end == nil {
 				op.end = e
 				delete(open, keyOf(e.Line))

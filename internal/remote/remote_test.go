@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/layout"
 	"github.com/hanoii/devopsy-cli/internal/testfile"
@@ -861,7 +862,7 @@ func TestPrepareScript(t *testing.T) {
 	if err := testfile.Write(filepath.Join(bin, "devopsy"), []byte(fake), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	script := NotLive + fmt.Sprintf(PrepareScript, "devopsy --prepare-release")
+	script := activityHelpers(activity.KindRelease, "app/prod") + NotLive + fmt.Sprintf(PrepareScript, "devopsy --prepare-release")
 	for name, c := range map[string]struct {
 		compose, override string
 		fail, runs        bool
@@ -905,7 +906,7 @@ func TestPrepareScriptFirstRelease(t *testing.T) {
 	if err := os.Chmod(filepath.Join(bin, "devopsy"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	script := NotLive + fmt.Sprintf(PrepareScript, "devopsy --prepare-release")
+	script := activityHelpers(activity.KindRelease, "app/prod") + NotLive + fmt.Sprintf(PrepareScript, "devopsy --prepare-release")
 	root := t.TempDir()
 	base := filepath.Join(root, "shop", "b", "prod")
 	rel := filepath.Join(base, "releases", "1")
@@ -3701,8 +3702,8 @@ func TestParseActivating(t *testing.T) {
 		partial   bool
 		what, fix string
 	}{
-		{"3\trelease\t2\t\n", false, "the release of 3 was cut off past its switch: its run step may not have run", "release it again:|devopsy @app-prod --release"},
-		{"3\trelease\t2\t\n", true, "the release of 3 was cut off past its switch: its run step may not have run", "finish it with a sync:|devopsy @vm1:prod --sync"},
+		{"3\trelease\t2\t\n", false, "release 3 was cut off past its switch: its run step may not have run", "release it again:|devopsy @app-prod --release"},
+		{"3\trelease\t2\t\n", true, "release 3 was cut off past its switch: its run step may not have run", "finish it with a sync:|devopsy @vm1:prod --sync"},
 		{"2\trollback\t3\t\n", false, "the rollback to 2 was cut off past its switch: its run step may not have run", "finish it:|devopsy @vm1:prod --rollback"},
 		{"2\trestart\t3\t\n", false, "the restart of 2 after 3 failed was cut off: its run step may not have run", "release it again:|devopsy @app-prod --release"},
 		{"4\trestore\t3\t1\n", false, "the restore of snapshot 1 as 4 was cut off past its switch: its run step may not have run", "run it again:|devopsy @vm1:prod --snapshots restore 1"},

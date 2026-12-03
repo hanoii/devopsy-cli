@@ -439,7 +439,7 @@ func TestServerInfoReport(t *testing.T) {
 		}, "", "nothing live: 20261027110000 failed|$ devopsy @vm1:dev --status"},
 		{"cut", func(i *remote.ServerInfo) {
 			i.Environments[1].Status += "cut\t20261027115000\trelease\t20261026000000\n"
-		}, "", "the release of 20261027115000 was cut off past its switch: its run step may not have run|devopsy @vm1:prod --status"},
+		}, "", "release 20261027115000 was cut off past its switch: its run step may not have run|devopsy @vm1:prod --status"},
 		// In --status' words: a failed run step's restart is no switch.
 		{"cut restart", func(i *remote.ServerInfo) {
 			i.Environments[1].Status += "cut\t20261026000000\trestart\t20261027115000\n"

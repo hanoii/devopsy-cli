@@ -285,7 +285,7 @@ func TestActivationCutPastSwitch(t *testing.T) {
 	if cut == ids[1] || !strings.HasPrefix(readString(mark), cut+"\trelease\t"+ids[1]+"\t") {
 		t.Fatalf("a release killed past its switch: current %q, mark %q:\n%s", cut, readString(mark), out)
 	}
-	if out, _ := s.run(nil, "@solo", "--status"); !strings.Contains(out, "the release of "+cut+" was cut off past its switch: its run step may not have run\n            | to fix it:\n            | release it again:\n            | $ devopsy @solo --release\n") {
+	if out, _ := s.run(nil, "@solo", "--status"); !strings.Contains(out, "release "+cut+" was cut off past its switch: its run step may not have run\n            | to fix it:\n            | release it again:\n            | $ devopsy @solo --release\n") {
 		t.Errorf("--status after a cut release:\n%s", out)
 	}
 	if out, code := s.run(nil, "@solo", "--release", "--yes"); code != 0 || fileExists(mark) {

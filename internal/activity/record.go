@@ -1,9 +1,9 @@
 package activity
 
 import (
-	"bufio"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -100,18 +100,29 @@ func ReadRecord(path string) (Line, bool) {
 		return Line{}, false
 	}
 	defer f.Close()
+	return readRecord(f)
+}
+
+// readRecord is ReadRecord's, from in.
+func readRecord(in io.Reader) (Line, bool) {
 	var l Line
 	found := false
-	r := bufio.NewReader(f)
+	lr := newLineReader(in)
 	for {
-		raw, err := readLine(r)
+		raw, _, whole, err := lr.next()
 		if err != nil {
 			break
+		}
+		if !whole {
+			raw = lr.rest()
 		}
 		// A line cut by a kill reads as no JSON: the one before it stands.
 		var each Line
 		if json.Unmarshal([]byte(raw), &each) == nil && each.Kind != "" {
 			l, found = each, true
+		}
+		if !whole {
+			break
 		}
 	}
 	return l, found
@@ -132,13 +143,21 @@ func Take(path string) (taken string, ok bool) {
 // and whatever set changes (a step, an exit, where a cut was, no time), its took from the
 // record's start. Nothing for a record another took first; a record with no fields is removed
 // with no line. True when it took the record, whatever the log did with the line.
+//
+// The record is opened before it is taken and read through that: a sweep may remove what it
+// takes for a leftover (its lock free) as soon as it is taken.
 func (g Log) End(path string, now time.Time, set func(*Line)) bool {
+	f, err := openRegular(path, os.O_RDONLY)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
 	taken, ok := Take(path)
 	if !ok {
 		return false
 	}
 	defer os.Remove(taken)
-	start, ok := ReadRecord(taken)
+	start, ok := readRecord(f)
 	if !ok {
 		return true
 	}
@@ -186,35 +205,18 @@ func Records(dir string) map[string]RecordFile {
 	return rs
 }
 
-// processGone says whether no process pid runs, a zombie counted as gone (where /proc tells).
-func processGone(pid int) bool {
-	if errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
-		return true
-	}
-	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
-	if err != nil {
+// Leftover says whether the file at path, a record's name around it (r.New or r.Taken), is left
+// over: its lock free, the script that made it is gone (the record's lock is its for its life,
+// under both names, and every maker and sweeper holds the environment's release lock, so a
+// start between its new name and its lock is never seen). A leftover is removed with no line:
+// a start never written, or an end its taker wrote or never will, which the view then says.
+func Leftover(path string, r RecordFile) bool {
+	if !r.New && !r.Taken {
 		return false
 	}
-	// The state follows the command's closing parenthesis.
-	s := string(b)
-	i := strings.LastIndexByte(s, ')')
-	return i >= 0 && i+2 < len(s) && s[i+2] == 'Z'
-}
-
-// Leftover says whether the file at path, a record's name around it (r.New or r.Taken), is left
-// by a process gone: a start that never renamed its record (its lock free and its maker gone) or
-// a taker that never ended it (its taker gone). A leftover is removed with no line: its end was
-// never written, or was, and the view says "no end written" for the first.
-func Leftover(path string, r RecordFile) bool {
-	switch {
-	case r.Taken:
-		return processGone(r.Pid)
-	case r.New:
-		locked, f := Locked(path, syscall.LOCK_EX)
-		if f != nil {
-			f.Close()
-		}
-		return !locked && processGone(r.Pid)
+	locked, f := Locked(path, syscall.LOCK_EX)
+	if f != nil {
+		f.Close()
 	}
-	return false
+	return !locked && f != nil
 }

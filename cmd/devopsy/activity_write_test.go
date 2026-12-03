@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -29,6 +30,23 @@ func activityWrite(t *testing.T, env []string, args ...string) (string, int) {
 	t.Helper()
 	cmd := exec.Command(binary, append([]string{remote.ActivityWriteFlag}, args...)...)
 	cmd.Env = env
+	out, err := cmd.CombinedOutput()
+	code := 0
+	if ee, ok := err.(*exec.ExitError); ok {
+		code = ee.ExitCode()
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	return string(out), code
+}
+
+// sweepOf runs the sweep on base in env as a script holding its lock does
+// (remote.ActivitySweep): given what --status reads of a cut there (remote.CutLines). Its exit
+// code and what it said.
+func sweepOf(t *testing.T, env []string, base string) (string, int) {
+	t.Helper()
+	cmd := exec.Command("sh", "-c", "{\n"+remote.CutLines("false")+"} 2>/dev/null | \"$0\" "+remote.ActivityWriteFlag+` sweep "$base"`, binary)
+	cmd.Env = append(slices.Clone(env), "base="+base)
 	out, err := cmd.CombinedOutput()
 	code := 0
 	if ee, ok := err.(*exec.ExitError); ok {
@@ -76,10 +94,11 @@ func TestActivityWriteAnOperation(t *testing.T) {
 	}
 }
 
-// The sweep ends as cut each record whose lock is free, where --status finds it: past its
-// switch by the activating mark of its release, in the restart after it, before its switch
-// where current is another release; a record still locked stays, and so does a new or taken
-// name whose maker or taker runs, while those of one gone go with no line.
+// The sweep ends as cut each record whose lock is free, where --status finds it (the lines it
+// reads, remote.CutLines): past its switch by the cut activation of its release, current, in
+// the restart after it; else, its release not current, in its data where a mark is, with what
+// it stopped down, or before its switch; a record still locked stays, and so does a new or
+// taken name whose lock is held, while those whose lock is free go with no line.
 func TestActivityWriteSweep(t *testing.T) {
 	t.Parallel()
 	env, host := activityHost(t)
@@ -88,18 +107,30 @@ func TestActivityWriteSweep(t *testing.T) {
 		t.Fatal(err)
 	}
 	dead := gone.Process.Pid
+	mark := remote.IncompleteLine("2026-12-01 14:02:11", "s1", remote.IncompleteRestore, "it failed or was cut after its first write: its data may be partial")
 	for _, c := range []struct {
 		release, activating, current string
+		file, text                   string // another file of the environment's
 		at, prev                     string
 	}{
-		{"r2", "r2\trelease\tr1\t\n", "r2", activity.AtSwitch, ""},
-		{"r2", "r1\trestart\tr2\t\n", "r1", activity.AtRestart, "r1"},
-		{"r2", "", "r1", activity.AtBefore, ""},
-		{"r2", "r0\trollback\tr1\t\n", "r2", "", ""},
+		{"r2", "r2\trelease\tr1\t\n", "r2", "", "", activity.AtSwitch, ""},
+		{"r2", "r1\trestart\tr2\t\n", "r1", "", "", activity.AtRestart, "r1"},
+		{"r2", "", "r1", "", "", activity.AtBefore, ""},
+		{"r2", "r0\trollback\tr1\t\n", "r2", "", "", "", ""},
+		// A mark whose release never became current is no cut past a switch (--status says none):
+		// killed between the mark and its switch, or the restart's mark and the switch back.
+		{"r2", "r2\trelease\tr1\t\n", "r1", "", "", activity.AtBefore, ""},
+		{"r2", "r1\trestart\tr2\t\n", "r2", "", "", "", ""},
+		// Before its switch, its data left marked, or what it stopped left down.
+		{"r2", "", "r1", remote.SyncIncompleteFile, mark, activity.AtData, ""},
+		{"r2", "", "r1", remote.SyncStateFile, "stop app\n", activity.AtStopped, ""},
 	} {
 		base := t.TempDir()
 		if c.activating != "" {
 			write(t, filepath.Join(base, remote.ActivatingFile), c.activating, 0o600)
+		}
+		if c.file != "" {
+			write(t, filepath.Join(base, c.file), c.text, 0o600)
 		}
 		if err := os.Symlink(filepath.Join("releases", c.current, remote.CodeDir), filepath.Join(base, "current")); err != nil {
 			t.Fatal(err)
@@ -107,7 +138,7 @@ func TestActivityWriteSweep(t *testing.T) {
 		record := filepath.Join(base, activity.RecordName(activity.KindRelease, dead))
 		write(t, record, `{"t":"2026-12-01T14:02:11.412Z","kind":"release","phase":"start","release":"`+c.release+`","pid":`+strconv.Itoa(dead)+"}\n", 0o600)
 		before := len(activityLines(t, host))
-		if out, code := activityWrite(t, env, "sweep", base); code != 0 || out != "" {
+		if out, code := sweepOf(t, env, base); code != 0 || out != "" {
 			t.Fatalf("(%d): %q", code, out)
 		}
 		ls := activityLines(t, host)
@@ -130,14 +161,24 @@ func TestActivityWriteSweep(t *testing.T) {
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
 		t.Fatal(err)
 	}
+	// A taken record whose script holds its lock stays; one whose lock is free, or a start's new
+	// name left so, goes.
 	mine := filepath.Join(base, activity.RecordName(activity.KindRelease, os.Getpid())+activity.TakenInfix+strconv.Itoa(os.Getpid()))
 	left := filepath.Join(base, activity.RecordName(activity.KindRelease, dead)+activity.TakenInfix+strconv.Itoa(dead))
 	newLeft := filepath.Join(base, activity.RecordName(activity.KindRelease, dead)+activity.NewSuffix)
 	for _, p := range []string{mine, left, newLeft} {
 		write(t, p, "", 0o600)
 	}
+	m, err := os.Open(mine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	if err := syscall.Flock(int(m.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
 	before := len(activityLines(t, host))
-	if _, code := activityWrite(t, env, "sweep", base); code != 0 {
+	if _, code := sweepOf(t, env, base); code != 0 {
 		t.Fatalf("(%d)", code)
 	}
 	if !fileExists(held) || !fileExists(mine) || fileExists(left) || fileExists(newLeft) || len(activityLines(t, host)) != before {

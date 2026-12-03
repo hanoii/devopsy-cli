@@ -266,19 +266,19 @@ func RestoreDataScript(t *Target, projectName string, r *RestoreOptions) string 
 		return "(cd \"$base/current\" && " + devopsyCall(projectName, []string{SnapshotStepFlag, word}, false) + " " + strings.Join(args, " ") + ")"
 	}
 	s := prelude(t, false) + "exec 1>&2\n" + NoExit255
-	s += activityHelpers(activity.KindRestoreData, t.Path) + `act_cur=$(readlink "$base/current" 2>/dev/null) || act_cur=
-act_cur=${act_cur%/` + CodeDir + `}
-act_start --snapshot ` + Quote(r.Snapshot) + ` ${act_cur:+--release "${act_cur#releases/}"}
-[ -L "$base/current" ] || { devopsy --say error "$base has no current release: release it first, then restore"; act_result refused; exit 1; }
+	// Current read once, the release lock held: nothing changes it before the restore's end.
+	s += activityHelpers(activity.KindRestoreData, t.Path) + `cur=$(readlink "$base/current" 2>/dev/null) || cur=
+cur=${cur%/` + CodeDir + `}
+act_start --snapshot ` + Quote(r.Snapshot) + ` ${cur:+--release "${cur#releases/}"}
+[ -L "$base/current" ] || { act_result refused; devopsy --say error "$base has no current release: release it first, then restore"; exit 1; }
 snap="$snaps"/` + Quote(r.Snapshot) + `
-[ -f "$snap/` + SnapshotManifest + `" ] || { devopsy --say error "$base has no snapshot ` + inDQ(r.Snapshot) + `"; act_result refused; exit 1; }
+[ -f "$snap/` + SnapshotManifest + `" ] || { act_result refused; devopsy --say error "$base has no snapshot ` + inDQ(r.Snapshot) + `"; exit 1; }
 export ` + RestoreByEnv + `=` + Quote(r.By)
 	if r.WithEnv {
 		s += " " + RestoreEnvEnv + "=1"
 	}
 	s += `
-` + watchSession(false) + syncLock("", "") + settleSync(projectName) + snapshotLock(false) + `cur=$(readlink "$base/current"); cur=${cur%/` + CodeDir + `}
-` + releaseImages(projectName, t) + recoverFetch + `devopsy --say info "restoring snapshot ` + inDQ(r.Snapshot) + `'s data under ${cur#releases/}"
+` + watchSession(false) + syncLock("", "") + settleSync(projectName) + snapshotLock(false) + releaseImages(projectName, t) + recoverFetch + `devopsy --say info "restoring snapshot ` + inDQ(r.Snapshot) + `'s data under ${cur#releases/}"
 ` + timerStart("restore_t") + step("check-fit", `"$snap"`) + ` || { act_result refused; exit 1; }
 ` + step("check-tars", `"$snap"`) + ` || { act_result refused; exit 1; }
 `
@@ -351,7 +351,7 @@ if [ "$rs" = 0 ]; then
   if [ "$rs" = 0 ]; then
 ` + clearCut(`"${cur#releases/}"`) + `  fi
 else
-  act_result down run
+  act_result failed run
 ` + firstDown(projectName) + `  rd_snapshot=` + Quote(r.Snapshot) + `
   devopsy --say error "the run step failed ($rs): what it started is down, the restore stays marked" ` + restoreFixes(t, "rd_snapshot") + ` || true
 fi

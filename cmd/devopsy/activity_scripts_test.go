@@ -6,13 +6,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
-	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/setup"
 )
@@ -144,38 +144,40 @@ func at(ids []string, i int) string {
 	return ""
 }
 
-// A release that takes a role nothing running holds writes a role note, its environment the
-// script's; a reload, which takes no role, writes none.
+// A release that takes a role nothing running holds notes it once it is current, right after
+// its switch, its environment the script's; one that stops before its switch (its prepare step
+// failed) takes nothing and notes nothing.
 func TestActivityRoleNote(t *testing.T) {
 	t.Parallel()
-	env, host := activityHost(t)
-	root, err := filepath.EvalSymlinks(t.TempDir())
+	s, host := activitySetup(t)
+	write(t, filepath.Join(s.dot, "compose.yaml"), "services:\n  app:\n    image: x\n    labels: [devopsy.role=proxy]\n  db:\n    image: y\n", 0o644)
+	write(t, filepath.Join(s.dot, "config.yaml"), strings.Replace(readString(filepath.Join(s.dot, "config.yaml")), "  solo: {}\n", "  solo: {}\n  pf: {release: {prepare: [failprep], run: deploy}}\n", 1), 0o644)
+	write(t, filepath.Join(s.dot, "commands", "failprep"), "#!/bin/sh\n## Description: a prepare step that fails\nexit 1\n", 0o755)
+	// The role's holders asked of Docker: none runs.
+	shared, err := syncBinOnce()
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, e := range env {
-		if v, ok := strings.CutPrefix(e, "DEVOPSY_HOME="); ok {
-			write(t, filepath.Join(v, "config.yaml"), "releases:\n  root: "+root+"\n", 0o644)
+	replaceFake(t, filepath.Join(filepath.Dir(s.root), "bin", "docker"), "#!/bin/sh\ncase \"$*\" in \"ps --filter label=devopsy.role=\"*) exit 0 ;; esac\nexec "+remote.Quote(filepath.Join(shared, "docker"))+" \"$@\"\n")
+	if out, code := s.run(nil, "@pf", "--release"); code == 0 {
+		t.Fatalf("the release did not fail in its prepare step:\n%s", out)
+	}
+	before := len(activityLines(t, host))
+	if out, code := s.run(nil, "@solo", "--release"); code != 0 {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	// Its kinds in order since the live release's lines, notes with their role or environment.
+	var got []string
+	for i, l := range activityLines(t, host) {
+		switch {
+		case l.Kind == activity.KindRole:
+			got = append(got, fmt.Sprintf("role %s %s %s before=%v", l.Phase, l.Role, l.Env, i < before))
+		case l.Kind == activity.KindSwitch && i >= before:
+			got = append(got, "switch")
 		}
 	}
-	base := filepath.Join(root, "shop", "prod")
-	release := filepath.Join(base, "releases", "1")
-	rel := filepath.Join(release, remote.CodeDir)
-	write(t, filepath.Join(rel, ".devopsy", "compose.yaml"), "services:\n  web:\n    image: x\n    labels: [devopsy.role=proxy]\n", 0o644)
-	write(t, filepath.Join(release, remote.TargetEnvFile), "COMPOSE_PROJECT_NAME='shop-prod'\nDEVOPSY_PROJECT='shop'\nDEVOPSY_ENVIRONMENT='prod'\n", 0o644)
-	bin := t.TempDir()
-	// Nothing runs: no container holds the role.
-	write(t, filepath.Join(bin, "docker"), "#!/bin/sh\nexit 0\n", 0o755)
-	env = append(env, "PATH="+bin+":/usr/bin:/bin", images.BaseEnv+"="+base)
-	if out, code := runDevopsy(t, rel, env, "--prepare-release"); code != 0 {
-		t.Fatalf("--prepare-release (%d):\n%s", code, out)
-	}
-	if out, code := runDevopsy(t, rel, env, "--prepare-release", "reload"); code != 0 {
-		t.Fatalf("--prepare-release reload (%d):\n%s", code, out)
-	}
-	ls := activityLines(t, host)
-	if len(ls) != 1 || ls[0].Kind != activity.KindRole || ls[0].Phase != activity.PhaseNote || ls[0].Role != "proxy" || ls[0].Env != "shop/prod" {
-		t.Errorf("%+v", ls)
+	if strings.Join(got, ", ") != "switch, role note proxy shop/solo before=false" {
+		t.Errorf("got %q, want the live release's role note alone, after its switch: %q", got, opsSummary(t, activityLines(t, host), 0))
 	}
 }
 
@@ -284,4 +286,65 @@ func endedOnce(t *testing.T, host string, from, to int) string {
 		}
 	}
 	return strings.Join(bad, "; ")
+}
+
+// A --no-code restore whose run step fails ends as failed in its run step, never down, whose
+// words are a first release's ("nothing is current"): the release it restored under stays
+// current.
+func TestActivityRestoreDataRunStepFails(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	out, code := s.run(nil, "@prod", "--snapshot")
+	m := snapshotID.FindStringSubmatch(out)
+	if code != 0 || m == nil {
+		t.Fatalf("no snapshot taken (%d):\n%s", code, out)
+	}
+	before := len(activityLines(t, host))
+	out, code = s.run([]string{"FAKE_FAIL_DEPLOY=1"}, "@prod", "--snapshots", "restore", m[1], "--no-code", "--yes")
+	if code == 0 {
+		t.Fatalf("a --no-code restore whose run step fails went through:\n%s", out)
+	}
+	var end *activity.Line
+	for _, l := range activityLines(t, host)[before:] {
+		if l.Kind == activity.KindRestoreData && l.Phase == activity.PhaseEnd {
+			end = &l
+		}
+	}
+	if end == nil {
+		t.Fatalf("no end of the restore:\n%s", out)
+	}
+	if cur := s.current("prod"); cur == "" || end.Result != activity.ResultFailed || end.Step != "run" {
+		t.Errorf("the end is %s in step %q (%q), current %q: want failed in its run step, current kept", end.Result, end.Step, end.Msg, cur)
+	}
+}
+
+// A project's step that fails before the switch ends the release as failed in that step, with
+// its exit code, whatever the code: 75 and 130, devopsy's own for a lock given up and an
+// interrupt, are the step's here (not_live naming it sets the result).
+func TestActivityStepExitIsTheProjects(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	write(t, filepath.Join(s.dot, "commands", "slow"), "#!/bin/sh\n## Description: a prepare step that fails\nexit \"${FAKE_PREPARE_EXIT:-0}\"\n", 0o755)
+	// 255, ssh's own, ends the script as 254, and its end says so too.
+	for _, c := range [][2]int{{7, 7}, {75, 75}, {130, 130}, {255, 254}} {
+		step, code := c[0], c[1]
+		before := len(activityLines(t, host))
+		out, got := s.run([]string{"FAKE_PREPARE_EXIT=" + strconv.Itoa(step)}, "@slow", "--release")
+		if got != code {
+			t.Fatalf("a prepare step exiting %d: the release exits %d\n%s", code, got, out)
+		}
+		var end *activity.Line
+		for _, l := range activityLines(t, host)[before:] {
+			if l.Kind == activity.KindRelease && l.Phase == activity.PhaseEnd {
+				end = &l
+			}
+		}
+		if end == nil {
+			t.Fatalf("a prepare step exiting %d: no end\n%s", code, out)
+		}
+		if end.Result != activity.ResultFailed || end.Step != "prepare" || end.Exit == nil || *end.Exit != code {
+			t.Errorf("a prepare step exiting %d ends the release as %s (step %q): %q, want failed in its prepare step", code, end.Result, end.Step, end.Msg)
+		}
+	}
 }

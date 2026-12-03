@@ -3,7 +3,6 @@ package activity
 import (
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -31,6 +30,9 @@ func TestOperationWords(t *testing.T) {
 		{Line{Kind: KindRelease, Phase: PhaseEnd, Result: ResultCut, Release: "r2", At: AtSwitch}, "release r2 was cut off past its switch: its run step may not have run"},
 		{Line{Kind: KindRelease, Phase: PhaseEnd, Result: ResultCut, Release: "r2", At: AtRestart, Prev: "r1"}, "the restart of r1 after r2 failed was cut off: its run step may not have run"},
 		{Line{Kind: KindRelease, Phase: PhaseEnd, Result: ResultCut, Release: "r2", At: AtBefore}, "release r2 was cut off before its switch: nothing live changed"},
+		{Line{Kind: KindRestore, Phase: PhaseEnd, Result: ResultCut, Snapshot: "s1", Release: "r2", At: AtData}, "the restore of snapshot s1 as r2 was cut off in its data: nothing runs on it until a restore completes"},
+		{Line{Kind: KindRelease, Phase: PhaseEnd, Result: ResultCut, Release: "r2", At: AtData}, "release r2 was cut off in its sync: nothing runs on it until a sync completes"},
+		{Line{Kind: KindRelease, Phase: PhaseEnd, Result: ResultCut, Release: "r2", At: AtStopped}, "release r2 was cut off before its switch, with what it stopped down: the next release, sync, import or snapshot here starts it"},
 		{Line{Kind: KindRelease, Phase: PhaseEnd, Result: ResultAfterFailed, Release: "r2", Step: "after", Exit: &one}, "release r2 went live, then its after step failed (exit 1)"},
 		{Line{Kind: KindRelease, Phase: PhaseEnd, Result: ResultBack, Release: "r2", Step: "run", Exit: &one, Prev: "r1"}, "release r2 did not stay live (its run step, exit 1): r1 is live again"},
 		{Line{Kind: KindRelease, Phase: PhaseEnd, Result: ResultBackDown, Release: "r2", Step: "run", Prev: "r1"}, "release r2 did not stay live (its run step): r1 is current again, but its services may be down"},
@@ -44,7 +46,6 @@ func TestOperationWords(t *testing.T) {
 		{Line{Kind: KindUpload, Phase: PhaseNote, Release: "r2", Mode: "build", Commit: "0123456789abcdef", Branch: "main", Dirty: true}, "release r2 uploaded (build mode), from main at 0123456789ab, with changes not committed"},
 		{Line{Kind: KindUpload, Phase: PhaseNote, Release: "r2"}, "release r2 uploaded, not from a git checkout"},
 		{Line{Kind: KindSwitch, Phase: PhaseNote, Release: "r2"}, "current is now r2"},
-		{Line{Kind: KindRole, Phase: PhaseNote, Role: "web", Env: "shop/prod", Prev: "shop/stage"}, "role web moved to shop/prod from shop/stage"},
 		{Line{Kind: KindRole, Phase: PhaseNote, Role: "web", Env: "shop/prod"}, "role web taken by shop/prod"},
 		{Line{Kind: KindPrune, Phase: PhaseNote, Release: "r2", Exit: &one}, "pruning after release r2 failed (exit 1): the release is live"},
 	} {
@@ -137,53 +138,44 @@ func TestEndTakesTheRecordOnce(t *testing.T) {
 	}
 }
 
-// A record's name around it is a leftover only once what made it is gone: a start's new name
-// with its lock free and its maker gone, a taken one with its taker gone; a record itself never.
+// A record's name around it is a leftover once its lock is free, whatever pid its name has (one
+// reused after a reboot keeps nothing); held, it is its script's, alive; a record itself never.
 func TestLeftover(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	gone := exec.Command("true")
-	if err := gone.Run(); err != nil {
-		t.Fatal(err)
-	}
-	dead, live := gone.Process.Pid, os.Getpid()
-	file := func(name string) string {
+	live := os.Getpid()
+	check := func(name string, held, want bool) {
+		t.Helper()
 		p := filepath.Join(dir, name)
 		if err := os.WriteFile(p, nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		return p
-	}
-	check := func(name string, want bool) {
-		t.Helper()
+		if held {
+			f, err := os.Open(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+				t.Fatal(err)
+			}
+		}
 		r, ok := ParseRecordName(name)
 		if !ok {
 			t.Fatalf("%s: no record's name", name)
 		}
-		if got := Leftover(filepath.Join(dir, name), r); got != want {
-			t.Errorf("%s: leftover %v, want %v", name, got, want)
+		if got := Leftover(p, r); got != want {
+			t.Errorf("%s (held %v): leftover %v, want %v", name, held, got, want)
 		}
 	}
-	file(RecordName(KindRelease, dead))
-	check(RecordName(KindRelease, dead), false)
-	file(RecordName(KindRelease, dead) + TakenInfix + strconv.Itoa(dead))
-	check(RecordName(KindRelease, dead)+TakenInfix+strconv.Itoa(dead), true)
-	file(RecordName(KindRelease, dead) + TakenInfix + strconv.Itoa(live))
-	check(RecordName(KindRelease, dead)+TakenInfix+strconv.Itoa(live), false)
-	file(RecordName(KindReload, dead) + NewSuffix)
-	check(RecordName(KindReload, dead)+NewSuffix, true)
-	file(RecordName(KindReload, live) + NewSuffix)
-	check(RecordName(KindReload, live)+NewSuffix, false)
-	held := file(RecordName(KindRestore, dead) + NewSuffix)
-	f, err := os.Open(held)
-	if err != nil {
-		t.Fatal(err)
+	check(RecordName(KindRelease, 61001), false, false)
+	check(RecordName(KindRelease, 61002)+TakenInfix+strconv.Itoa(live), false, true)
+	check(RecordName(KindRelease, 61003)+TakenInfix+strconv.Itoa(live), true, false)
+	check(RecordName(KindReload, live)+NewSuffix, false, true)
+	check(RecordName(KindRestore, 61004)+NewSuffix, true, false)
+	if Leftover(filepath.Join(dir, RecordName(KindReload, 61005)+NewSuffix), RecordFile{New: true}) {
+		t.Error("a file gone is a leftover")
 	}
-	defer f.Close()
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
-		t.Fatal(err)
-	}
-	check(RecordName(KindRestore, dead)+NewSuffix, false)
 }
 
 func readFile(t *testing.T, path string) string {

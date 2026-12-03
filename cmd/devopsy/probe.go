@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/probe"
@@ -65,7 +64,8 @@ func runProbe(args []string) int {
 }
 
 // runPrepareRelease implements the hidden --prepare-release, run by the
-// release script on the server (cli.PrepareRelease).
+// release script on the server (cli.PrepareRelease): on stdout, the role
+// the release takes, which its script notes once it is current.
 func runPrepareRelease(cwd string, args []string) int {
 	reload := len(args) == 1 && args[0] == "reload"
 	if len(args) > 0 && !reload {
@@ -80,10 +80,8 @@ func runPrepareRelease(cwd string, args []string) int {
 		return failErr(err)
 	}
 	if taken != "" {
-		// A note in the release's operation: the role it takes, which nothing running held.
-		l := activityLine(activity.KindRole, activity.PhaseNote)
-		l.Role, l.Env = taken, scriptEnv()
-		activityLog().Append(l)
+		// The result: the role it takes, which nothing running held, noted at its switch.
+		fmt.Println(taken)
 	}
 	return 0
 }

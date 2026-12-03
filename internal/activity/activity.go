@@ -50,11 +50,15 @@ const (
 var Results = []string{ResultOK, ResultFailed, ResultRefused, ResultCancelled, ResultBusy, ResultCut,
 	ResultAfterFailed, ResultBack, ResultBackDown, ResultDown}
 
-// Where a cut operation was, as the sweep found it (Line.At): past its switch, in the restart
-// of the release before after its failure, or before its switch.
+// Where a cut operation was, as the sweep found it where --status does (Line.At): past its
+// switch, in the restart of the release before after its failure, before its switch with its
+// data left incomplete (a mark), before its switch with what it stopped left down, or before
+// its switch with nothing live changed.
 const (
 	AtSwitch  = "switch"
 	AtRestart = "restart"
+	AtData    = "data"
+	AtStopped = "stopped"
 	AtBefore  = "before"
 )
 
@@ -68,7 +72,7 @@ type Line struct {
 	Kind  string `json:"kind"`
 	Phase string `json:"phase"`
 	// Result is an end's; Step the step it failed in, and Exit its code (0 an exit too), on an
-	// end that is not ok; At where a cut one was (AtSwitch, AtRestart, AtBefore).
+	// end that is not ok; At where a cut one was (AtSwitch and the others).
 	Result string `json:"result,omitempty"`
 	Step   string `json:"step,omitempty"`
 	Exit   *int   `json:"exit,omitempty"`
@@ -216,12 +220,7 @@ var Kinds = []Kind{
 		return w
 	}},
 	{KindSwitch, func(l Line) string { return "current is now " + l.Release }},
-	{KindRole, func(l Line) string {
-		if l.Prev == "" {
-			return "role " + l.Role + " taken by " + l.Env
-		}
-		return "role " + l.Role + " moved to " + l.Env + " from " + l.Prev
-	}},
+	{KindRole, func(l Line) string { return "role " + l.Role + " taken by " + l.Env }},
 	{KindPrune, func(l Line) string {
 		return "pruning after release " + l.Release + " failed" + exitWords(l) + ": the release is live"
 	}},
@@ -298,16 +297,7 @@ func operationWords(l Line) string {
 	case ResultBusy:
 		return s + " gave up waiting for a lock, nothing changed"
 	case ResultCut:
-		// As --status words a cut (remote.Activating.Cut), which a test holds them to.
-		switch l.At {
-		case AtSwitch:
-			return s + " was cut off past its switch: its run step may not have run"
-		case AtRestart:
-			return "the restart of " + l.Prev + " after " + l.Release + " failed was cut off: its run step may not have run"
-		case AtBefore:
-			return s + " was cut off before its switch: nothing live changed"
-		}
-		return s + " was cut off"
+		return CutWords(l)
 	case ResultAfterFailed:
 		w := s + " went live, then a step failed"
 		if l.Step != "" {
@@ -325,6 +315,28 @@ func operationWords(l Line) string {
 		return s + " did not stay live" + exitWords(l) + ": nothing is current"
 	}
 	return s + " failed" + exitWords(l)
+}
+
+// CutWords is a cut operation l in words, by where it was (l.At), the words --status says a cut
+// activation in too (remote.Activating.Cut).
+func CutWords(l Line) string {
+	s := subject(l)
+	switch l.At {
+	case AtSwitch:
+		return s + " was cut off past its switch: its run step may not have run"
+	case AtRestart:
+		return "the restart of " + l.Prev + " after " + l.Release + " failed was cut off: its run step may not have run"
+	case AtData:
+		if l.Kind == KindRestore {
+			return s + " was cut off in its data: nothing runs on it until a restore completes"
+		}
+		return s + " was cut off in its sync: nothing runs on it until a sync completes"
+	case AtStopped:
+		return s + " was cut off before its switch, with what it stopped down: the next release, sync, import or snapshot here starts it"
+	case AtBefore:
+		return s + " was cut off before its switch: nothing live changed"
+	}
+	return s + " was cut off"
 }
 
 // listWords is l's Changed in words, with how many more.

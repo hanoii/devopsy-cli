@@ -244,9 +244,9 @@ func (a *activation) pick() string {
 		// release that syncs does. Its release: made from the snapshot's
 		// copy, pending until the switch, failed if it never goes live.
 		s += `snap="$snaps"/` + Quote(a.restore.Snapshot) + `
-[ -f "$snap/` + SnapshotManifest + `" ] || { devopsy --say error "$base has no snapshot ` + inDQ(a.restore.Snapshot) + `"; act_result refused; exit 1; }
-[ -L "$base/current" ] || { devopsy --say error "$base has no current release: release it first, then restore"; act_result refused; exit 1; }
-` + settleSync(a.project) + syncLock("", "") + snapshotLock(false) + `[ -f "$snap/` + SnapshotManifest + `" ] || { devopsy --say error "$base has no snapshot ` + inDQ(a.restore.Snapshot) + `"; act_result refused; exit 1; }
+[ -f "$snap/` + SnapshotManifest + `" ] || { act_result refused; devopsy --say error "$base has no snapshot ` + inDQ(a.restore.Snapshot) + `"; exit 1; }
+[ -L "$base/current" ] || { act_result refused; devopsy --say error "$base has no current release: release it first, then restore"; exit 1; }
+` + settleSync(a.project) + syncLock("", "") + snapshotLock(false) + `[ -f "$snap/` + SnapshotManifest + `" ] || { act_result refused; devopsy --say error "$base has no snapshot ` + inDQ(a.restore.Snapshot) + `"; exit 1; }
 export ` + RestoreByEnv + `=` + Quote(a.restore.By) + map[bool]string{true: " " + RestoreEnvEnv + "=1"}[a.restore.WithEnv] + `
 id=$(devopsy ` + ReleaseIDFlag + ` "$base/releases")
 act_release "$id"
@@ -287,7 +287,7 @@ act_release "$id"
 func (a *activation) guards() string {
 	s := `rel="$base/releases/$id"
 code="$rel/` + CodeDir + `"
-[ -d "$code" ] || { devopsy --say error "release $id is gone: removed while it waited for the release lock"; act_result refused; exit 1; }
+[ -d "$code" ] || { act_result refused; devopsy --say error "release $id is gone: removed while it waited for the release lock"; exit 1; }
 `
 	if a.sync == nil && !a.rollback {
 		s += partialGuard(a.t, a.project, "not_live 1 "+NotLiveRefused)
@@ -647,6 +647,7 @@ exec 7<&-
 	}
 	s += `make_current "releases/$id"
 act_note ` + activity.KindSwitch + ` --release "$id"
+[ -z "${pr_role:-}" ] || act_note ` + activity.KindRole + ` --role "$pr_role"
 `
 	if a.releaseSnap() {
 		s += `[ -z "${rs_id:-}" ] || ` + a.snapStep("release-record", Quote("live"), `"$rel"`) + ` || true
@@ -1035,15 +1036,16 @@ var RollbackNotLive = notLive("", "nothing changed: current is still ${prev#rele
 // notLive is a not_live, its modes the same for every activation: first runs before any, then
 // each mode's words, outcome the info line after an error said above (said), err the error
 // alone (no second argument) and named the error naming what failed ($2), both --say's
-// arguments as shell words.
+// arguments as shell words. Refused and named set the activity's result (activityHelpers,
+// defined before): a step's exit code is the project's, never read as devopsy's own (75, 130).
 func notLive(first, outcome, err, named string) string {
 	return `not_live() {
 ` + first + `  case ${2:-} in
     ` + NotLiveSaid + `) ` + saidOutcome(outcome) + ` ;;
-    ` + NotLiveRefused + `) ! command -v act_result >/dev/null 2>&1 || act_result refused; ` + saidOutcome(outcome) + ` ;;
+    ` + NotLiveRefused + `) act_result refused; ` + saidOutcome(outcome) + ` ;;
     ` + NotLiveTold + `) ;;
     '') devopsy --say error ` + err + ` ;;
-    *) devopsy --say error ` + named + ` ;;
+    *) act_result failed; devopsy --say error ` + named + ` ;;
   esac
   exit "$1"
 }
@@ -1457,17 +1459,17 @@ func bgClosed(keep ...int) string {
 	return strings.Join(r, " ")
 }
 
-// NoExit255 is the EXIT trap of every script that has one, on_exit, its parts each run where
-// the script defined it: the activity's end where the script wrote a start (act_end,
-// activityHelpers), the server's part's end once followOutput went (fo_exit), then the exit
-// status kept off 255, ssh's for a connection that failed or was lost (sshLost on the
-// operator's side): a step that exits 255 (drush on a PHP error) ends the script with 254.
-// The status is the script's through every part.
+// NoExit255 is the EXIT trap of every script that has one, on_exit: the exit status kept off
+// 255, ssh's for a connection that failed or was lost (sshLost on the operator's side), so a
+// step that exits 255 (drush on a PHP error) ends the script with 254; then its parts, each run
+// where the script defined it: the activity's end where the script wrote a start (act_end,
+// activityHelpers), the server's part's end once followOutput went (fo_exit). Every part has
+// the status the script exits with.
 const NoExit255 = `on_exit() {
   oe_s=$1
+  [ "$oe_s" != 255 ] || oe_s=254
   ! command -v act_end >/dev/null 2>&1 || act_end "$oe_s"
   ! command -v fo_exit >/dev/null 2>&1 || fo_exit "$oe_s"
-  [ "$oe_s" != 255 ] || oe_s=254
   exit "$oe_s"
 }
 trap 'on_exit $?' EXIT

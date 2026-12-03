@@ -32,7 +32,7 @@ const ReloadingSays = "reloading "
 // release did not change.
 func ReloadScript(t *Target, projectName string) string {
 	call := func(args ...string) string { return devopsyCall(projectName, args, false) }
-	refuse := `{ rm -f "$rl_pending"; ` + saidOutcome("nothing reloaded") + `; act_result refused; exit 1; }`
+	refuse := `{ act_result refused; rm -f "$rl_pending"; ` + saidOutcome("nothing reloaded") + `; exit 1; }`
 	noCurrent := sayRemedies(report.Fix("release it first:", "devopsy @"+HintAddress(t)+" --release"))
 	// Nothing current: said before the lock, which refuses a missing
 	// $base as one removed while it waited.

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/testfile"
 )
 
@@ -213,7 +214,7 @@ func TestReleaseSnapshotLockWaitFails(t *testing.T) {
 		if err := os.MkdirAll(rel, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		script := "set -eu\nroot=" + Quote(dir) + " base=" + Quote(dir) + " rel=" + Quote(rel) + " id=2 prev=releases/1 keep=5 max_keep=5\n" + NotLive + releaseSnapshotSetup(on, "app-prod", false) + "echo went on\n"
+		script := "set -eu\nroot=" + Quote(dir) + " base=" + Quote(dir) + " rel=" + Quote(rel) + " id=2 prev=releases/1 keep=5 max_keep=5\n" + activityHelpers(activity.KindRelease, "app/prod") + NotLive + releaseSnapshotSetup(on, "app-prod", false) + "echo went on\n"
 		cmd := exec.Command("sh", "-c", script)
 		cmd.Env = []string{path}
 		out, err := cmd.CombinedOutput()

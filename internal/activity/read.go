@@ -2,11 +2,13 @@ package activity
 
 import (
 	"bufio"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -96,7 +98,7 @@ func (r *Read) readLive(path string, since time.Time) error {
 		return err
 	}
 	defer f.Close()
-	es, n, err := readLines(f, since)
+	es, n, err := readLines(f, since, false)
 	if err != nil {
 		return err
 	}
@@ -142,8 +144,9 @@ func rotatedFiles(path string) ([]string, error) {
 	return out, nil
 }
 
-// readFile adds the lines of file since since, a .gz one decompressed. Only a regular file is
-// read, opened without waiting: a pipe at its path would hold the reader.
+// readFile adds the lines of file since since, a .gz one decompressed, its last line kept with
+// no newline (a rotated file is written no more). Only a regular file is read, opened without
+// waiting: a pipe at its path would hold the reader.
 func (r *Read) readFile(file string, since time.Time) error {
 	f, err := openRegular(file, os.O_RDONLY)
 	if err != nil {
@@ -159,7 +162,7 @@ func (r *Read) readFile(file string, since time.Time) error {
 		defer z.Close()
 		in = z
 	}
-	entries, _, err := readLines(in, since)
+	entries, _, err := readLines(in, since, true)
 	if err != nil {
 		return err
 	}
@@ -167,49 +170,84 @@ func (r *Read) readFile(file string, since time.Time) error {
 	return nil
 }
 
-// readLines are in's lines since since, a line with no newline yet (being written) left for
-// the next read, and the bytes of the whole lines read.
-func readLines(in io.Reader, since time.Time) ([]Entry, int64, error) {
-	br := bufio.NewReader(in)
+// readLines are in's lines since since, and the bytes of the whole lines read: a last line with
+// no newline is kept with last, else left for the next read (being written).
+func readLines(in io.Reader, since time.Time, last bool) ([]Entry, int64, error) {
+	lr := newLineReader(in)
 	var entries []Entry
 	var n int64
-	for {
-		raw, err := br.ReadString('\n')
-		if err == io.EOF {
-			return entries, n, nil
-		}
-		if err != nil {
-			return nil, n, err
-		}
-		n += int64(len(raw))
-		raw = strings.TrimSuffix(raw, "\n")
-		if len(raw) > maxRead {
-			raw = raw[:maxRead]
-		}
+	add := func(raw string) {
 		if strings.TrimSpace(raw) == "" {
-			continue
+			return
 		}
 		e := Parse(raw)
 		if t, ok := e.Line.When(); e.Parsed && ok && t.Before(since) {
-			continue
+			return
 		}
 		entries = append(entries, e)
 	}
+	for {
+		raw, read, whole, err := lr.next()
+		if err != nil {
+			return nil, n, err
+		}
+		if !whole {
+			if last {
+				add(lr.rest())
+			}
+			return entries, n, nil
+		}
+		n += read
+		add(raw)
+	}
 }
 
-// readLine reads br's next line, its first maxRead bytes kept: io.EOF once there is none.
-func readLine(br *bufio.Reader) (string, error) {
-	var b []byte
+// lineReader reads lines kept to their first maxRead bytes: the rest of a longer one is read and
+// dropped, never held, so a line no writer of devopsy's wrote costs only those bytes. A line
+// with no newline yet is kept, so far, for the next call.
+type lineReader struct {
+	br   *bufio.Reader
+	part []byte
+}
+
+func newLineReader(in io.Reader) *lineReader { return &lineReader{br: bufio.NewReader(in)} }
+
+// next is the next line, without its newline, and the bytes read for it; whole false where the
+// input ends before its newline, its start kept for the next call (rest). err is the input's,
+// never io.EOF.
+func (lr *lineReader) next() (line string, n int64, whole bool, err error) {
 	for {
-		chunk, more, err := br.ReadLine()
-		if err != nil {
-			return "", err
+		chunk, err := lr.br.ReadSlice('\n')
+		n += int64(len(chunk))
+		chunk = bytes.TrimSuffix(chunk, []byte{'\n'})
+		if room := maxRead - len(lr.part); room > 0 {
+			lr.part = append(lr.part, chunk[:min(len(chunk), room)]...)
 		}
-		b = append(b, chunk[:min(len(chunk), maxRead-len(b))]...)
-		if !more {
-			return string(b), nil
+		switch err {
+		case nil:
+			line = string(lr.part)
+			lr.part = lr.part[:0]
+			return line, n, true, nil
+		case bufio.ErrBufferFull:
+		case io.EOF:
+			return "", n, false, nil
+		default:
+			return "", n, false, err
 		}
 	}
+}
+
+// rest is the line read so far with no newline, which it drops.
+func (lr *lineReader) rest() string {
+	s := string(lr.part)
+	lr.part = lr.part[:0]
+	return s
+}
+
+// reset starts lr over on in, what it held dropped.
+func (lr *lineReader) reset(in io.Reader) {
+	lr.br.Reset(in)
+	lr.part = lr.part[:0]
 }
 
 // errNotRegular is openRegular's for what is no regular file.
@@ -245,65 +283,98 @@ func Parse(raw string) Entry {
 
 // Follow calls fn with each whole line written to the live log at path past pos (where a read
 // ended, Read.Live), polling it every each, until ctx ends: a line still being written waits
-// for its newline; a rotation (the path another file than the one read) is read to its end,
-// then the new file from its start, as is a file cut shorter than what was read. An error
-// only where the log cannot be opened at all.
+// for its newline; a rotation (the path another file than the one read) has the old file read
+// to its end, then the new file from its start, as is a file cut shorter than what was read;
+// one since the read has the file read found as path.1 by its inode, past where the read
+// stopped. The log missing waits for it (a rotation between its rename and its new file); an
+// error only where it cannot be opened at all.
 func Follow(ctx context.Context, path string, pos Position, each time.Duration, fn func(Entry)) error {
-	f, err := openRegular(path, os.O_RDONLY)
-	if err != nil {
-		return err
+	tick := time.NewTicker(each)
+	defer tick.Stop()
+	wait := func() bool {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-tick.C:
+			return true
+		}
+	}
+	var f *os.File
+	for {
+		var err error
+		if f, err = openRegular(path, os.O_RDONLY); err == nil {
+			break
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		if !wait() {
+			return nil
+		}
 	}
 	defer func() { f.Close() }()
+	emit := func(raw string) {
+		if strings.TrimSpace(raw) != "" {
+			fn(Parse(raw))
+		}
+	}
+	// drain passes on lr's whole lines to the end of what is there: the bytes read.
+	drain := func(lr *lineReader) int64 {
+		var n int64
+		for {
+			raw, read, whole, err := lr.next()
+			n += read
+			if err != nil || !whole {
+				return n
+			}
+			emit(raw)
+		}
+	}
+	// whole reads lr's file to its end, its last line kept: a file the log is no more.
+	whole := func(lr *lineReader) {
+		drain(lr)
+		emit(lr.rest())
+	}
 	if inoOf(f) != pos.Ino {
+		if old, err := openRegular(path+".1", os.O_RDONLY); err == nil {
+			if pos.Ino != 0 && inoOf(old) == pos.Ino {
+				if _, err := old.Seek(pos.Offset, io.SeekStart); err == nil {
+					whole(newLineReader(old))
+				}
+			}
+			old.Close()
+		}
 		pos.Offset = 0
 	}
 	if _, err := f.Seek(pos.Offset, io.SeekStart); err != nil {
 		return err
 	}
+	lr := newLineReader(f)
 	read := pos.Offset
-	pending := ""
-	tick := time.NewTicker(each)
-	defer tick.Stop()
 	for {
-		// What was written since, whole lines only.
-		br := bufio.NewReader(f)
-		for {
-			raw, err := br.ReadString('\n')
-			read += int64(len(raw))
-			if err != nil {
-				pending += raw
-				break
-			}
-			raw = strings.TrimSuffix(pending+raw, "\n")
-			pending = ""
-			if len(raw) > maxRead {
-				raw = raw[:maxRead]
-			}
-			if strings.TrimSpace(raw) != "" {
-				fn(Parse(raw))
-			}
-		}
-		// Read to its end: a rotation or a cut makes the path's file the one to read next.
+		read += drain(lr)
 		if next, err := openRegular(path, os.O_RDONLY); err == nil {
 			fi, serr := next.Stat()
 			switch {
 			case inoOf(next) != inoOf(f):
+				// The old file once more to its end: a writer may have opened it before the rename.
+				whole(lr)
 				f.Close()
-				f, read, pending = next, 0, ""
+				f, read = next, 0
+				lr.reset(f)
 				continue
 			case serr == nil && fi.Size() < read:
 				next.Close()
 				if _, err := f.Seek(0, io.SeekStart); err == nil {
-					read, pending = 0, ""
+					read = 0
+					lr.reset(f)
 				}
 			default:
 				next.Close()
 			}
 		}
-		select {
-		case <-ctx.Done():
+		if !wait() {
 			return nil
-		case <-tick.C:
 		}
 	}
 }
