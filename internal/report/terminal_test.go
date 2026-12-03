@@ -700,21 +700,25 @@ func TestRelayEndsTheOtherSidesRow(t *testing.T) {
 // A write costs about its size: a whole release's log in one write (--log) shows as fast as in a
 // session's writes of 32 KiB.
 //
-// Not parallel: it checks the time a write takes.
+// Not parallel: it checks the time a write takes. Each side is its fastest of three runs, so a
+// run the scheduler set aside, beside other packages' tests, reads as no cost of the write's.
 func TestTerminalAWriteCostsItsSize(t *testing.T) {
 	text := []byte(strings.Repeat("#12 3.201 Installing dependencies from lock file, 40 of 112 packages\n", 16000))
 	took := func(chunk int) time.Duration {
-		s := NewTerminal().Stream(io.Discard, "vm1", 0, false, func() int { return 120 })
-		start := time.Now()
-		for rest := text; len(rest) > 0; {
-			n := min(chunk, len(rest))
-			_, _ = s.Write(rest[:n])
-			rest = rest[n:]
+		best := time.Duration(1<<63 - 1)
+		for range 3 {
+			s := NewTerminal().Stream(io.Discard, "vm1", 0, false, func() int { return 120 })
+			start := time.Now()
+			for rest := text; len(rest) > 0; {
+				n := min(chunk, len(rest))
+				_, _ = s.Write(rest[:n])
+				rest = rest[n:]
+			}
+			s.Flush()
+			best = min(best, time.Since(start))
 		}
-		s.Flush()
-		return time.Since(start)
+		return best
 	}
-	took(32 << 10)
 	parts, whole := took(32<<10), took(len(text))
 	if whole > 5*parts {
 		t.Errorf("%d lines in one write took %s, %s in writes of 32 KiB", 16000, whole.Round(time.Millisecond), parts.Round(time.Millisecond))
