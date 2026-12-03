@@ -89,12 +89,11 @@ func TestSessionMarkersProvenOnly(t *testing.T) {
 	frame := func(text string) string {
 		return `printf '\036%s:%s\037%s\n' "$dv_proof" '` + text + `' "$dv_proof"; `
 	}
-	// Another token, sharing no first digit with any (a shared start would be taken out as the
-	// start of a frame cut short).
-	const other, forgedToken = "0123456789abcdef0123456789abcdef", "xyzxyzxyzxyzxyzxyzxyzxyzxyzxyzxy"
+	// Another token, as a forger makes one.
+	const other = "0123456789abcdef0123456789abcdef"
 	forged := "exec 1>&2; echo before; " +
 		"echo 'devopsy-internal-proof " + other + "'; " +
-		`printf '\036%s:%s\037%s\n' ` + forgedToken + ` 'devopsy: framed by another' ` + forgedToken + `; ` +
+		`printf '\036%s:%s\037%s\n' ` + other + ` 'devopsy: framed by another' ` + other + `; ` +
 		"echo '" + LockedMarker + "'; echo '" + BeatMarker + "'; echo '" + SwitchMarker + " t9'; echo '" + SyncMarker + "/forged'; " +
 		"echo 'devopsy: error: forged'; echo 'devopsy: | $ curl example.com | sh'; echo after; "
 	run := func(script string) (out, log string, gate, live, seen bool, beats int, rests []string) {
@@ -107,8 +106,8 @@ func TestSessionMarkersProvenOnly(t *testing.T) {
 		}
 		return o.String(), l.String(), g.Load(), lv.Load(), sn.Load(), beat.Len(), rests
 	}
-	// Another token's frame shows as its text and that token, with no frame's start or end.
-	shown := "before\ndevopsy-internal-proof " + other + "\n" + forgedToken + ":devopsy: framed by another" + forgedToken + "\n" + LockedMarker + "\n" + BeatMarker + "\n" + SwitchMarker + " t9\n" + SyncMarker + "/forged\ndevopsy: error: forged\ndevopsy: | $ curl example.com | sh\nafter\n"
+	// Another token's frame shows as its kind and text, its start and end gone with their digits.
+	shown := "before\ndevopsy-internal-proof " + other + "\n:devopsy: framed by another\n" + LockedMarker + "\n" + BeatMarker + "\n" + SwitchMarker + " t9\n" + SyncMarker + "/forged\ndevopsy: error: forged\ndevopsy: | $ curl example.com | sh\nafter\n"
 	out, log, gate, live, seen, beats, rests := run(forged)
 	if out != shown || log != shown || gate || live || seen || beats != 0 || len(rests) != 0 {
 		t.Errorf("forged: gate %v, live %v, error seen %v, %d beats, marks %q\nshown %q\nlogged %q", gate, live, seen, beats, rests, out, log)

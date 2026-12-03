@@ -2,6 +2,7 @@ package report
 
 import (
 	"bytes"
+	"crypto/subtle"
 	"io"
 	"strings"
 	"sync"
@@ -246,9 +247,13 @@ func (s sinks) Relayed(line string) {
 // holds none, or one given (Token). A frame may start
 // anywhere in a line; one cut short (no end before a newline or another frame's start), too long,
 // or with another token is plain output with its start, end and token taken out, so the token shows
-// nowhere and a writer killed mid-frame leaves nothing the next writer could finish. What could
-// still be the start of a frame or of the announcement waits at most a pause (heldTail) for the
-// rest, so a frame cut short never hides what follows. Its writes may come from any goroutine.
+// nowhere and a writer killed mid-frame leaves nothing the next writer could finish. A frame's start
+// or end is read by its shape only until a whole token follows it (digitsIn): what shows of bytes
+// that hold no whole token, and how long they wait, is the same whatever the token, so a program
+// that sees what the operator's devopsy shows of its guesses learns nothing of the token's digits.
+// What could still be the start of a frame or of the announcement waits at most a pause (heldTail)
+// for the rest, so a frame cut short never hides what follows. Its writes may come from any
+// goroutine.
 type ProofReader struct {
 	mu   sync.Mutex
 	sink Sink
@@ -361,7 +366,7 @@ func (r *ProofReader) read(data []byte, final bool) {
 			if c == frameStart {
 				n, f = r.frame(data[i:], final)
 			} else {
-				n = r.end(data[i:], final)
+				n = end(data[i:], final)
 			}
 			switch {
 			case n < 0:
@@ -423,26 +428,35 @@ type frame struct {
 	text  []byte
 }
 
-// tokenIn is how many bytes of b, from its start, are the token's first ones.
-func (r *ProofReader) tokenIn(b []byte) int {
+// digitsIn is how many of b's first bytes, up to a token's length, are hex digits: what follows a
+// frame's start or end goes, or waits, by its shape alone, whatever the token.
+func digitsIn(b []byte) int {
 	k := 0
-	for k < len(b) && k < tokenLen && b[k] == r.token[k] {
+	for k < len(b) && k < tokenLen && hexDigit(b[k]) {
 		k++
 	}
 	return k
 }
 
+func hexDigit(c byte) bool { return '0' <= c && c <= '9' || 'a' <= c && c <= 'f' }
+
+// isToken says whether b, a token's length of hex digits, is the stream's token, compared in a time
+// that says nothing of the digits it shares with it.
+func (r *ProofReader) isToken(b []byte) bool {
+	return subtle.ConstantTimeCompare(b, []byte(r.token)) == 1
+}
+
 // frame reads the frame starting at b[0] (frameStart): how many bytes it took, -1 to wait for
 // more (unless final). One cut short leaves its text as plain output and takes no further than
-// what broke it (a newline, another frame's start, a wrong byte), which is read again; one that
-// ends with the token but no newline after it, its end and token taken out too.
+// what broke it (a newline, another frame's start, a byte no token holds), which is read again;
+// one that ends with the token but no newline after it, its end and token taken out too.
 func (r *ProofReader) frame(b []byte, final bool) (int, frame) {
-	k := r.tokenIn(b[1:])
-	if k < tokenLen {
-		if 1+k == len(b) && !final {
-			return -1, frame{}
-		}
-		// Another token, or none: its start and the token's bytes that matched go.
+	k := digitsIn(b[1:])
+	if k < tokenLen && 1+k == len(b) && !final {
+		return -1, frame{}
+	}
+	if k < tokenLen || !r.isToken(b[1:1+tokenLen]) {
+		// Another token, or none: its start and the digits after it go, whatever they are.
 		return 1 + k, frame{}
 	}
 	head := 1 + tokenLen
@@ -471,15 +485,13 @@ func (r *ProofReader) frame(b []byte, final bool) (int, frame) {
 		case '\n', frameStart:
 			return e, frame{text: b[start:e]}
 		case frameEnd:
-			k := r.tokenIn(b[e+1:])
+			k := digitsIn(b[e+1:])
 			after := e + 1 + k
 			switch {
-			case k < tokenLen && after == len(b) && !final:
+			case after == len(b) && !final && (k < tokenLen || r.isToken(b[e+1:after])):
 				return -1, frame{}
-			case k < tokenLen:
+			case k < tokenLen || !r.isToken(b[e+1:after]):
 				return after, frame{text: b[start:e]}
-			case after == len(b) && !final:
-				return -1, frame{}
 			case after < len(b) && b[after] == '\n' && after < maxFrame:
 				return after + 1, frame{whole: true, kind: kind, text: b[start:e]}
 			}
@@ -488,10 +500,10 @@ func (r *ProofReader) frame(b []byte, final bool) (int, frame) {
 	}
 }
 
-// end reads a frame's end with no start (b[0] is frameEnd): it and the token's bytes that follow
-// go, -1 to wait for more (unless final).
-func (r *ProofReader) end(b []byte, final bool) int {
-	k := r.tokenIn(b[1:])
+// end reads a frame's end with no start (b[0] is frameEnd): it and the digits that follow go,
+// whatever they are, -1 to wait for more (unless final).
+func end(b []byte, final bool) int {
+	k := digitsIn(b[1:])
 	if k < tokenLen && 1+k == len(b) && !final {
 		return -1
 	}
