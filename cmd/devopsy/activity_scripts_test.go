@@ -163,3 +163,17 @@ func TestActivityRoleNote(t *testing.T) {
 		t.Errorf("%+v", ls)
 	}
 }
+
+// An operation whose session went silent before its point of no return ends as cancelled,
+// once: its watcher writes the end as it takes the session for gone, before its kill, and the
+// script's own exit writes none.
+func TestActivityOfSessionGone(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	before := len(activityLines(t, host))
+	out, code := s.run([]string{remote.HeartbeatEveryEnv + "=1", "FAKE_SILENT=1"}, "@prod", "--reload")
+	if ops := activityOps(t, activityLines(t, host), before); code == 0 || len(ops) != 1 || !strings.HasPrefix(ops[0], "reload start ") || !strings.Contains(ops[0], " | reload end cancelled ") || strings.Count(ops[0], " end ") != 1 {
+		t.Errorf("a silent session's reload (%d): %q\n%s", code, ops, out)
+	}
+}

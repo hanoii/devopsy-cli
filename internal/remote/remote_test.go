@@ -3196,12 +3196,13 @@ func TestSyncStatusLines(t *testing.T) {
 // A watcher killed outright (SIGKILL, the OOM killer) never takes the
 // .next it was asked to: the script waits past every quiet time, then
 // takes the session for gone itself, and goes the cancel way, rather
-// than waiting for good with its locks held.
+// than waiting for good with its locks held, the operation's end its own
+// (ws_own: act_end writes it).
 func TestWaitBeatWithoutWatcher(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	script := "set -eu\nws_armed=" + Quote(filepath.Join(dir, ".devopsy-watch.1")) + "\n: >\"$ws_armed\"\n" +
-		waitBeat(`{ echo gone; exit 3; }`) + "echo went on\n"
+		waitBeat(`{ echo "gone own=${ws_own:-}"; exit 3; }`) + "echo went on\n"
 	cmd := exec.Command("sh", "-c", script)
 	cmd.Env = append(os.Environ(), HeartbeatEnv+"=1")
 	var out bytes.Buffer
@@ -3218,7 +3219,7 @@ func TestWaitBeatWithoutWatcher(t *testing.T) {
 		<-done
 		t.Fatalf("still waiting for a watcher that is gone:\n%s", out.String())
 	}
-	if code := cmd.ProcessState.ExitCode(); code != 3 || strings.Contains(out.String(), "went on") || !fileExists(filepath.Join(dir, ".devopsy-watch.1.fired")) {
+	if code := cmd.ProcessState.ExitCode(); code != 3 || !strings.Contains(out.String(), "gone own=1\n") || strings.Contains(out.String(), "went on") || !fileExists(filepath.Join(dir, ".devopsy-watch.1.fired")) {
 		t.Errorf("without a watcher (%d), fired %v:\n%s", code, fileExists(filepath.Join(dir, ".devopsy-watch.1.fired")), out.String())
 	}
 }

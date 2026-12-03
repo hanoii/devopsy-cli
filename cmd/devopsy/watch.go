@@ -10,6 +10,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 )
@@ -33,7 +34,9 @@ import (
 // devopsy's answer to remote.BeatMarker; never once an answer came, an
 // abort), which a live session sends within a beat, so a session that
 // went silent while the script waited is still taken for gone before anything changes (the next byte
-// renames it to <file>.off, the silence takes it as the armed file). A
+// renames it to <file>.off, the silence takes it as the armed file). With --record, the
+// operation's activity record, it writes the operation's end, cancelled, once it took the
+// armed file and before its SIGTERM: the script finds the record taken and writes none. A
 // file, not a signal: one sent before this process could handle it would
 // kill it, and with it a sync's answer.
 // Nothing is sent once the script is gone (this process is no longer its
@@ -41,7 +44,7 @@ import (
 // (remote.HeartbeatEnv), never passed on: that many seconds without a
 // byte is the session gone too, a connection that died silently.
 func runWatchSession(args []string) int {
-	const watchUsage = remote.WatchSessionFlag + " <pid> [--answer-fd <fd>] [--armed <file>] [--heartbeat <seconds>]"
+	const watchUsage = remote.WatchSessionFlag + " <pid> [--answer-fd <fd>] [--armed <file>] [--record <file>] [--heartbeat <seconds>]"
 	if len(args) < 1 {
 		return usage(nil, cli.UsageError{Flag: remote.WatchSessionFlag, Needs: "<pid>", Usage: watchUsage})
 	}
@@ -50,12 +53,15 @@ func runWatchSession(args []string) int {
 		return usage(nil, cli.UsageError{Flag: remote.WatchSessionFlag, Word: args[0], Details: []string{"not a pid"}, Usage: watchUsage})
 	}
 	var answer = -1
-	var armed string
+	var armed, record string
 	var quiet time.Duration
 	for i := 1; i < len(args); i++ {
 		switch {
 		case args[i] == "--armed" && i+1 < len(args):
 			armed = args[i+1]
+			i++
+		case args[i] == "--record" && i+1 < len(args):
+			record = args[i+1]
 			i++
 		case args[i] == "--heartbeat" && i+1 < len(args):
 			secs, err := strconv.Atoi(args[i+1])
@@ -116,7 +122,13 @@ func runWatchSession(args []string) int {
 		return 0
 	}
 	// Taken: the script cannot disarm any more, and finds it to know
-	// nobody reads the session (it removes it; prelude a stale one).
+	// nobody reads the session (it removes it; prelude a stale one). The
+	// operation is cancelled from here whatever the script does next: its
+	// end, written now, before the kill that ends this process too (a job
+	// in the script's group), and before any return below.
+	if record != "" {
+		activityLog().End(record, time.Now(), func(l *activity.Line) { l.Result = activity.ResultCancelled })
+	}
 	// The script's group: it leads one under sshd when the login shell
 	// execs it (bash -c), else its parent, the login shell, does, the
 	// session's own (dash -c, which never execs the last command). A

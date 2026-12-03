@@ -1256,6 +1256,9 @@ rm -f "$ws_fifo"
 		beats = HolderQuietBeats
 	}
 	args += ` ${` + HeartbeatEnv + `:+--heartbeat $((` + HeartbeatEnv + ` * ` + strconv.Itoa(beats) + `))}`
+	// The operation's activity record, where the script made one (activityHelpers' act_start,
+	// before this): the watcher ends it as cancelled when it takes the session for gone.
+	args += ` ${act_started:+--record "$act_rec"}`
 	// The session's stdin passes on fd 7, free here (the pending file's comes later), every
 	// other fd closed for the watcher but a sync's answer's write end (5).
 	keep := []int{}
