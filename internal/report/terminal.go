@@ -13,6 +13,7 @@ import (
 
 	"github.com/hanoii/devopsy-cli/internal/layout"
 	"github.com/rivo/uniseg"
+	"golang.org/x/sys/unix"
 	"golang.org/x/term"
 )
 
@@ -763,11 +764,16 @@ func SaveTerminalMode(fd int) (*TerminalMode, error) {
 	return &TerminalMode{fd, state}, nil
 }
 
-// Restore puts the saved mode back when it changed since: a terminal as it was is left alone,
-// which a background job would stop on (SIGTTOU).
-func (m *TerminalMode) Restore() {
+// Restore puts the saved mode back when it changed since and devopsy is the terminal's
+// foreground, and says whether it did. In the background a process of devopsy's could not
+// have changed it (a prompt there stops on SIGTTIN): the foreground program did, and a write
+// would stop devopsy (SIGTTOU) to put a stale mode under it.
+func (m *TerminalMode) Restore() bool {
 	if now, err := term.GetState(m.fd); err == nil && *now == *m.state {
-		return
+		return false
 	}
-	_ = term.Restore(m.fd, m.state)
+	if fg, err := unix.IoctlGetInt(m.fd, unix.TIOCGPGRP); err != nil || fg != unix.Getpgrp() {
+		return false
+	}
+	return term.Restore(m.fd, m.state) == nil
 }

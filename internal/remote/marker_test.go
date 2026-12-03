@@ -309,3 +309,28 @@ func TestSSHNoInterrupt(t *testing.T) {
 type writerFunc func([]byte) (int, error)
 
 func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+// A Steered session's 255 a few milliseconds after its caller took an interrupt is that
+// interrupt's end however long another process holds its output past ssh's end (an operator's
+// own ControlPath makes it a mux client, whose master holds it until the server's command
+// ends): the window is measured from ssh's end, never from Run's return.
+//
+// Not parallel: it sets DEVOPSY_SSH_COMMAND (t.Setenv).
+func TestSSHInterruptWindowFromSSHsEnd(t *testing.T) {
+	sessionEndSSH(t)
+	holder := filepath.Join(t.TempDir(), "holder")
+	defer func() {
+		if pid, err := strconv.Atoi(strings.TrimSpace(readFile(holder))); err == nil {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
+	}()
+	interrupts := NewInterrupts()
+	interrupts.Took()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	code, err := Call{Target: &Target{Host: "h"}, Script: "sleep 3600 & echo $! >" + Quote(holder) + "; exit 255", Stdin: strings.NewReader(""),
+		Stdout: io.Discard, Stderr: io.Discard, Steered: true, Interrupted: interrupts}.Run(ctx)
+	if code != InterruptedExit || err != nil {
+		t.Errorf("a session that ended 255 right after its caller's interrupt, its output held: %d %v, want %d", code, err, InterruptedExit)
+	}
+}

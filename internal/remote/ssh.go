@@ -77,7 +77,7 @@ type Call struct {
 	// send to the whole group, so the session never ends first and reads as a connection
 	// lost; its context's cancel is SIGKILL, which no state of ssh outlives or dumps a core
 	// on, the terminal's mode put back after it (ssh killed at a passphrase prompt leaves its
-	// echo off), and its output waited for OutputWait at most past ssh's end. Its caller takes
+	// echo off), and its output cut once silent for OutputWait past ssh's end. Its caller takes
 	// InterruptSignals. Never a new process group instead: ssh asking at the terminal (a host
 	// key, a passphrase) would stop on SIGTTIN.
 	//
@@ -194,21 +194,20 @@ func (c Call) Run(ctx context.Context) (int, error) {
 			cmd.Args = append([]string{"sh", "-c", ignoreInterrupts + `exec "$@"`, "sh"}, cmd.Args...)
 			cmd.Path = sh
 		}
-		// What holds its output past ssh's end is another process's (a ControlMaster's, a
-		// proxy's), whose output devopsy no longer waits for.
-		cmd.WaitDelay = OutputWait
 		if ctx.Done() != nil {
 			var killed atomic.Bool
 			cmd.Cancel = func() error {
 				killed.Store(true)
 				return cmd.Process.Kill()
 			}
-			if tty, err := os.Open("/dev/tty"); err == nil {
-				defer tty.Close()
-				if mode, err := report.SaveTerminalMode(int(tty.Fd())); err == nil {
+			if term, err := os.OpenFile("/dev/tty", os.O_RDWR, 0); err == nil {
+				defer term.Close()
+				if mode, err := report.SaveTerminalMode(int(term.Fd())); err == nil {
 					defer func() {
-						if killed.Load() {
-							mode.Restore()
+						// The line a prompt killed never ended, as it would on a signal it
+						// caught.
+						if killed.Load() && mode.Restore() {
+							_, _ = term.WriteString("\n")
 						}
 					}()
 				}
@@ -307,7 +306,13 @@ func (c Call) Run(ctx context.Context) (int, error) {
 		defer h.Close()
 		cmd.Stdout, cmd.Stderr = h.Writer(cmd.Stdout), h.Writer(cmd.Stderr)
 	}
-	err := cmd.Run()
+	var err error
+	ended := time.Now()
+	if c.NoInterrupt {
+		ended, err = runDrained(cmd)
+	} else {
+		err = cmd.Run()
+	}
 	for _, f := range flush {
 		f.Flush()
 	}
@@ -315,7 +320,7 @@ func (c Call) Run(ctx context.Context) (int, error) {
 		shown.Flush()
 	}
 	code, err := exitOf(ctx, cmd, err)
-	if c.NoInterrupt && code == 255 && err == nil && c.Interrupted.near(ctx) {
+	if c.NoInterrupt && code == 255 && err == nil && c.Interrupted.near(ctx, ended) {
 		code = InterruptedExit
 	}
 	return code, err
@@ -347,24 +352,24 @@ func (i *Interrupts) Taken() bool {
 	return !i.last.IsZero()
 }
 
-// near says whether the caller takes an interrupt within InterruptGrace of now, either side:
-// a session's 255 of the caller's own signal comes milliseconds before or after it. nil is
-// ctx's Done.
-func (i *Interrupts) near(ctx context.Context) bool {
+// near says whether the caller takes an interrupt within InterruptGrace of ended, ssh's end,
+// either side: a session's 255 of the caller's own signal comes milliseconds before or after
+// it. nil is ctx's Done.
+func (i *Interrupts) near(ctx context.Context, ended time.Time) bool {
 	next := ctx.Done()
 	if i != nil {
 		i.mu.Lock()
 		last := i.last
 		next = i.next
 		i.mu.Unlock()
-		if !last.IsZero() && time.Since(last) <= InterruptGrace {
+		if !last.IsZero() && last.Sub(ended).Abs() <= InterruptGrace {
 			return true
 		}
 	}
 	select {
 	case <-next:
 		return true
-	case <-time.After(InterruptGrace):
+	case <-time.After(time.Until(ended.Add(InterruptGrace))):
 		return false
 	}
 }
@@ -404,9 +409,6 @@ func (c Call) connection() []string {
 	}
 	return nil
 }
-
-// OutputWait is how long a NoInterrupt session's output may stay open past its ssh's end.
-var OutputWait = 250 * time.Millisecond
 
 // InterruptGrace is how long a NoInterrupt session that ends 255 waits for its caller's
 // interrupt: under load, a caller's own signal comes milliseconds after the 255 of an ssh that

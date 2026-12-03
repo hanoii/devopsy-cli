@@ -344,6 +344,12 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog)
 	// devopsy returns while it still runs (a second Ctrl-C).
 	holderCtx, endHolder := context.WithCancel(context.Background())
 	defer endHolder()
+	// cutHolder ends the holder's session here and waits for it: devopsy's exit would leave its
+	// ssh behind.
+	cutHolder := func() {
+		endHolder()
+		<-done
+	}
 	// One clock for the holder and the push: the holder says nothing through the copy.
 	silence := newSilence()
 	defer silence.Stop()
@@ -393,8 +399,7 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog)
 				// then restores what it stopped.
 				log.Warn("the server is cancelling it, after the step it is in, and restores what it stopped", leavesNow)
 			case <-sigs:
-				endHolder()
-				<-done
+				cutHolder()
 				flush()
 				return 130
 			}
@@ -415,8 +420,7 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog)
 			select {
 			case <-done:
 			case <-sigs:
-				endHolder()
-				<-done
+				cutHolder()
 			}
 			flush()
 			return 1
@@ -441,8 +445,7 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog)
 				// A second one ends the sessions at once, the push's in its grace.
 				endPush()
 				<-pushed
-				endHolder()
-				<-done
+				cutHolder()
 				flush()
 				return 130
 			}
@@ -500,9 +503,7 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog)
 					return 0
 				}
 			case <-sigs:
-				// Ended here, and waited for: devopsy's exit would leave its ssh behind.
-				endHolder()
-				<-done
+				cutHolder()
 				flush()
 			}
 			return 130
@@ -517,8 +518,7 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog)
 			select {
 			case res = <-done:
 			case <-sigs:
-				endHolder()
-				<-done
+				cutHolder()
 				flush()
 				return 130
 			}
