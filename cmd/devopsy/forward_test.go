@@ -471,3 +471,25 @@ func TestForwardRelayEndsOnAnotherStart(t *testing.T) {
 		t.Errorf("the relay ended with %v, not its own SIGKILL", err)
 	}
 }
+
+// A Ctrl-C ends a forward with 130 and no error said, through an ssh that keeps NoInterrupt's
+// ignored SIGTERM, as OpenSSH does, the relay apart (FAKE_SSH_APART): the relay ends at its
+// stdin's EOF, exit 0, and the session with it.
+//
+// Bug (review round 1 of fix/session-signals): exec.Cmd's Wait gives its context's error for
+// a command that exits 0 once its Cancel was sent, and remote.Call.Run returns it as the
+// session's own failure. The cancel's SIGTERM ended ssh before (255, no error); ignored now, a
+// session that ends in order at its stdin's EOF exits 0 past its cancel, and runForward says
+// "error: context canceled" at every Ctrl-C. An import whose second Ctrl-C lands as it ends,
+// and a push that completes as it is cancelled, read the same error (failErr, log.Fail).
+func TestForwardInterruptSaysNoError(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	r := startForward(s, []string{"FAKE_FORWARD_IDS=ctr1", "FAKE_SSH_APART=1"}, "0:app:"+strconv.Itoa(echoServer(t)))
+	r.ready()
+	_ = r.cmd.Process.Signal(syscall.SIGINT)
+	if code := r.wait(); code != 130 || strings.Contains(r.out.String(), "devopsy: error: ") {
+		t.Errorf("a Ctrl-C through an ssh that ignores its cancel's SIGTERM: exit %d, and an error said:\n%s", code, r.out.String())
+	}
+}
