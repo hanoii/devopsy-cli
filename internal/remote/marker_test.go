@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -175,11 +176,14 @@ func TestSSHKilled(t *testing.T) {
 // which a signal to the whole group sends it beside devopsy, through DEVOPSY_SSH_COMMAND too;
 // any other session's ssh ends on SIGTERM. Its context's cancel still ends it at once, never
 // after SSHKillDelay, and a session that exits 0 past its cancel returns its own 0, no error.
+// It shares a connection a ControlMaster has up but never starts one, a Steered one never
+// shares; one that ends 255 waits for its caller's interrupt, up to InterruptGrace.
 //
-// Not parallel: it sets DEVOPSY_SSH_COMMAND (t.Setenv) and SSHKillDelay.
+// Not parallel: it sets DEVOPSY_SSH_COMMAND (t.Setenv), SSHKillDelay and InterruptGrace.
 func TestSSHNoInterrupt(t *testing.T) {
 	bin := t.TempDir()
-	write(t, filepath.Join(bin, "fakessh"), "#!/bin/sh\nfor a; do s=$a; done\nexec sh -c \"$s\"\n")
+	argsFile := filepath.Join(bin, "args")
+	write(t, filepath.Join(bin, "fakessh"), "#!/bin/sh\necho \"$*\" >"+Quote(argsFile)+"\nfor a; do s=$a; done\nexec sh -c \"$s\"\n")
 	if err := os.Chmod(filepath.Join(bin, "fakessh"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -193,6 +197,35 @@ func TestSSHNoInterrupt(t *testing.T) {
 		if outlived != noInterrupt {
 			t.Errorf("NoInterrupt %v: the signals to its ssh, %d %v %q", noInterrupt, code, err, out.String())
 		}
+	}
+	for _, c := range []struct {
+		call        Call
+		want, never string
+	}{
+		{Call{}, "", "Control"},
+		{Call{NoInterrupt: true}, "-o ControlMaster=no ", "ControlPath"},
+		{Call{NoInterrupt: true, Steered: true}, "-o ControlPath=none ", "ControlMaster"},
+	} {
+		c.call.Target, c.call.Script, c.call.Stdin, c.call.Stdout, c.call.Stderr = tg, "true", strings.NewReader(""), io.Discard, io.Discard
+		if _, err := c.call.Run(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if got := readFile(argsFile); !strings.Contains(got, c.want) || strings.Contains(got, c.never) {
+			t.Errorf("NoInterrupt %v, Steered %v: ssh %s", c.call.NoInterrupt, c.call.Steered, got)
+		}
+	}
+	oldGrace := InterruptGrace
+	InterruptGrace = time.Hour
+	t.Cleanup(func() { InterruptGrace = oldGrace })
+	interrupted := make(chan struct{})
+	var took atomic.Bool
+	time.AfterFunc(100*time.Millisecond, func() { took.Store(true); close(interrupted) })
+	if code, err := (Call{Target: tg, Script: "exit 255", Stdin: strings.NewReader(""), Stdout: io.Discard, Stderr: io.Discard, NoInterrupt: true, Interrupted: interrupted}).Run(context.Background()); code != 255 || err != nil || !took.Load() {
+		t.Errorf("a lost session: %d %v, returned before its caller's interrupt: %v", code, err, !took.Load())
+	}
+	InterruptGrace = 10 * time.Millisecond
+	if code, err := (Call{Target: tg, Script: "exit 255", Stdin: strings.NewReader(""), Stdout: io.Discard, Stderr: io.Discard, NoInterrupt: true}).Run(context.Background()); code != 255 || err != nil {
+		t.Errorf("a lost session, no interrupt: %d %v", code, err)
 	}
 	old := SSHKillDelay
 	SSHKillDelay = time.Hour

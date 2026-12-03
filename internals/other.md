@@ -94,7 +94,7 @@ Code: `cmd/devopsy/status.go`, `serverinfo.go` (and its `_linux.go`, `_darwin.go
 - Every session passes `ClearAllForwardings=yes` (the operator's `LocalForward` lines clash between sessions), and every session refuses passwords (`PasswordAuthentication=no`, `KbdInteractiveAuthentication=no`, unless `DEVOPSY_SSH_ALLOW_PASSWORD`), never `BatchMode`, which would refuse a passphrase and a new host key too: a devopsy server takes keys only, so a prompt means a missing key, asked again per session of a release.
 - `--forward` carries its streams over the session's stdio (`internal/forward`), never ssh's forwarding, so `ClearAllForwardings` stays on every session and a project user's key forwards nothing.
 - Every session also bounds its connection (internals/sessions.md), and `DEVOPSY_SSH_COMMAND`'s options come first, so they win: ssh keeps the first value of each option.
-- Connection sharing is the operator's SSH config, which `--ssh-config` suggests and never writes.
+- Connection sharing is the operator's SSH config, which `--ssh-config` suggests and never writes, and sessions devopsy ends itself set their own share of it (internals/sessions.md).
 - Test fakes of ssh run their last argument.
 
 ## --context-hash

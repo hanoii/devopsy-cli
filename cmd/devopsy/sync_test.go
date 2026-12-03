@@ -3508,8 +3508,11 @@ func TestSyncRecordStaleFirst(t *testing.T) {
 }
 
 // Without a terminal devopsy takes Ctrl-C (here SIGTERM) and a closed terminal's SIGHUP itself
-// (interruptSignals): before the switch it ends the watched session, which cancels the release;
-// during the run step it says the step goes on, and the release finishes.
+// (interruptSignals), sent to its whole group as a terminal sends them: before the switch it
+// ends the watched session, which cancels the release; during the run step it says the step
+// goes on, and the release finishes. Its session has a connection of its own (Steered), so
+// with a ControlMaster set (FAKE_SSH_MUX), whose mux client would end of the signal, the run
+// step goes on all the same.
 func TestReleaseInterrupt(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
@@ -3522,9 +3525,10 @@ func TestReleaseInterrupt(t *testing.T) {
 		}
 		cmd := exec.Command(binary, args...)
 		cmd.Dir = s.project
-		cmd.Env = append(append([]string{}, s.env...), env+"="+started)
+		cmd.Env = append(append([]string{}, s.env...), strings.Fields(env+"="+started)...)
 		cmd.Stdin = strings.NewReader("")
 		cmd.Stdout, cmd.Stderr = outFile, outFile
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
@@ -3539,7 +3543,7 @@ func TestReleaseInterrupt(t *testing.T) {
 			time.Sleep(50 * time.Millisecond)
 		}
 		start := time.Now()
-		_ = cmd.Process.Signal(sig)
+		_ = syscall.Kill(-cmd.Process.Pid, sig)
 		_ = cmd.Wait()
 		return readString(outFile.Name()), cmd.ProcessState.ExitCode(), time.Since(start)
 	}
@@ -3554,9 +3558,14 @@ func TestReleaseInterrupt(t *testing.T) {
 	if exec.Command("/bin/sh", "-c", "PATH=/usr/bin:/bin tail --version").Run() != nil {
 		return
 	}
-	out, code, _ := interrupt(syscall.SIGTERM, "FAKE_SLOW_RUN", "@slow", "--release", "--yes")
-	if code != 0 || !strings.Contains(out, "interrupted past the switch: the release on @slow goes on by itself") || !strings.Contains(out, "Ctrl-C again ends the session, not the release") || !strings.Contains(out, "deployed slowly") || s.current("slow") == "" {
-		t.Errorf("during the run step (%d), current %q:\n%s", code, s.current("slow"), out)
+	for _, c := range []struct {
+		sig syscall.Signal
+		env string
+	}{{syscall.SIGTERM, "FAKE_SLOW_RUN"}, {syscall.SIGHUP, "FAKE_SSH_MUX=1 FAKE_SLOW_RUN"}} {
+		out, code, _ := interrupt(c.sig, c.env, "@slow", "--release", "--yes")
+		if code != 0 || !strings.Contains(out, "interrupted past the switch: the release on @slow goes on by itself") || !strings.Contains(out, "Ctrl-C again ends the session, not the release") || !strings.Contains(out, "deployed slowly") || s.current("slow") == "" {
+			t.Errorf("%v during the run step, %s (%d), current %q:\n%s", c.sig, c.env, code, s.current("slow"), out)
+		}
 	}
 }
 

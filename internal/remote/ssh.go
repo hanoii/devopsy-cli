@@ -79,7 +79,21 @@ type Call struct {
 	// takes InterruptSignals. Not a release's: Ctrl-C there ends the session, which cancels
 	// the release before its switch. Never a new process group instead: ssh asking at the
 	// terminal (a host key, a passphrase) would stop on SIGTTIN.
+	//
+	// Its ssh shares a connection already up but never starts one (ControlMaster=no): a master
+	// born of it would ignore the signals for its whole life. An ssh that does not keep the
+	// ignores (a ControlMaster's mux client, which takes them whatever it inherited; a Go
+	// program as DEVOPSY_SSH_COMMAND, for SIGTERM) ends of the caller's own signal, its 255
+	// seen first, so a session that ends 255 waits up to InterruptGrace for Interrupted.
 	NoInterrupt bool
+	// Steered is for a NoInterrupt session that goes on past an interrupt, devopsy still
+	// steering it (a sync's holder and push, a watched activation, an import): it gets a
+	// connection of its own (ControlPath=none), never a mux client's, so a signal to the
+	// group never ends it before devopsy does.
+	Steered bool
+	// Interrupted is the caller's interrupt, closed once it took one: ctx's Done when nil (a
+	// caller whose context its signals cancel).
+	Interrupted <-chan struct{}
 	// Silence is the runner's clock (a release's, a sync's, for every session it opens): the
 	// session is open on it, under its address as typed, while ssh runs, and every byte ssh
 	// hands devopsy on either stream is heard, a marker's included.
@@ -154,7 +168,7 @@ func (c Call) Run(ctx context.Context) (int, error) {
 	script = needs + script
 	// extra first: ssh keeps the first value, so a session's own option
 	// (--shell-host --root's -l root) wins over SSHOptions.
-	args := append(append(append(extra[:len(extra):len(extra)], SSHOptions()...), ttyFlag), SSHArgs(t.Host)...)
+	args := append(append(append(append(extra[:len(extra):len(extra)], c.connection()...), SSHOptions()...), ttyFlag), SSHArgs(t.Host)...)
 	args = append(args, "sh -c "+Quote(script))
 	if Trace != nil {
 		// As ssh gets them, but devopsy's own options and the script.
@@ -277,6 +291,22 @@ func (c Call) Run(ctx context.Context) (int, error) {
 	if shown != nil {
 		shown.Flush()
 	}
+	code, err := exitOf(ctx, cmd, err)
+	if c.NoInterrupt && code == 255 && err == nil {
+		interrupted := c.Interrupted
+		if interrupted == nil {
+			interrupted = ctx.Done()
+		}
+		select {
+		case <-interrupted:
+		case <-time.After(InterruptGrace):
+		}
+	}
+	return code, err
+}
+
+// exitOf is a session's exit code from cmd's run, its error err.
+func exitOf(ctx context.Context, cmd *exec.Cmd, err error) (int, error) {
 	if ee, ok := err.(*exec.ExitError); ok {
 		// ssh killed by a signal devopsy did not send (its context's): the
 		// connection is gone as for ssh's own 255, and is said the same.
@@ -294,6 +324,23 @@ func (c Call) Run(ctx context.Context) (int, error) {
 	}
 	return 0, nil
 }
+
+// connection is the session's own options for a connection a ControlMaster shares
+// (NoInterrupt, Steered).
+func (c Call) connection() []string {
+	switch {
+	case c.NoInterrupt && c.Steered:
+		return []string{"-o", "ControlPath=none"}
+	case c.NoInterrupt:
+		return []string{"-o", "ControlMaster=no"}
+	}
+	return nil
+}
+
+// InterruptGrace is how long a NoInterrupt session that ends 255 waits for its caller's
+// interrupt: under load, a caller's own signal comes milliseconds after the 255 of an ssh that
+// ended of it.
+var InterruptGrace = 250 * time.Millisecond
 
 // InterruptSignals are what devopsy takes as an interrupt, the ones a terminal (Ctrl-C, a
 // closed one), timeout(1) or a job's cancel send: a NoInterrupt session's ssh ignores them.

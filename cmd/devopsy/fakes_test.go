@@ -754,8 +754,9 @@ case "$s" in *DEVOPSY_INTERNAL_WATCH=1*) if [ -n "${FAKE_SILENT:-}" ]; then
   exec sshd sh -c "$s" <&7
 fi ;; esac
 # FAKE_SSH_MUX: this ssh a ControlMaster's mux client (sshd mux), which takes SIGHUP, SIGINT
-# and SIGTERM whatever it inherited and exits 255 on them, the session's command apart.
-[ -z "${FAKE_SSH_MUX:-}" ] || exec sshd mux sh -c "$s"
+# and SIGTERM whatever it inherited and exits 255 on them, the session's command apart; but a
+# session of ControlPath=none, which connects on its own.
+case "$opts" in *ControlPath=none*) ;; *) [ -z "${FAKE_SSH_MUX:-}" ] || exec sshd mux sh -c "$s" ;; esac
 # FAKE_SESSION_EXITS: each session's exit there too, a line each, when it ends (its operator
 # gone by then, say), a detached push's after "push".
 [ -n "${FAKE_SESSION_EXITS:-}" ] || exec sshd sh -c "$s"

@@ -1218,7 +1218,7 @@ func liveSession(t *remote.Target, script string, rlog *releaseLog, log *report.
 	// A line when the session goes silent, until the first interrupt or its end.
 	silence := newSilence()
 	defer silence.Stop()
-	sigs, stopSigs := interrupts(silence)
+	sigs, taken, stopSigs := interrupts(silence)
 	defer stopSigs()
 	type result struct {
 		code int
@@ -1234,7 +1234,7 @@ func liveSession(t *remote.Target, script string, rlog *releaseLog, log *report.
 	live := past.Load
 	go func() {
 		code, err := remote.Call{Target: t, Script: remote.WatchEnv + "=1\n" + script, Heartbeat: true, Stdin: r, Log: rlog,
-			Beat: w, Live: &past, ErrorSeen: words.erred, NoInterrupt: true, Silence: silence}.Run(ctx)
+			Beat: w, Live: &past, ErrorSeen: words.erred, NoInterrupt: true, Steered: true, Interrupted: taken, Silence: silence}.Run(ctx)
 		done <- result{code, err}
 	}()
 	var res result

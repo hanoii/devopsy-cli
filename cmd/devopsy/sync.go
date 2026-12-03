@@ -347,8 +347,11 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog)
 	// One clock for the holder and the push: the holder says nothing through the copy.
 	silence := newSilence()
 	defer silence.Stop()
+	sigs, taken, stopSigs := interrupts(silence)
+	defer stopSigs()
 	go func() {
-		code, err := remote.Call{Target: job.child, Script: script, Heartbeat: true, Stdin: r, Stdout: out, Stderr: mwErr, Log: rlog, Beat: w, NoInterrupt: true, Silence: silence}.Run(holderCtx)
+		code, err := remote.Call{Target: job.child, Script: script, Heartbeat: true, Stdin: r, Stdout: out, Stderr: mwErr, Log: rlog, Beat: w,
+			NoInterrupt: true, Steered: true, Interrupted: taken, Silence: silence}.Run(holderCtx)
 		done <- result{code, err}
 	}()
 	// Interrupted before the marker, devopsy answers abort at once and
@@ -359,8 +362,6 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog)
 	// ends the session. After the marker, the push ends first, so
 	// nothing copies into the child once its services are back, then
 	// the holder gets abort.
-	sigs, stopSigs := interrupts(silence)
-	defer stopSigs()
 	// What a lost connection leaves depends on how far the holder got:
 	// before the marker nothing copied (a release that syncs may have
 	// switched, and goes back), after the answer the run step is the
@@ -637,7 +638,7 @@ func runPush(ctx context.Context, job *syncJob, base, hostKeys string, rlog *rel
 	defer grace()
 	// The push relays the child's rows (childErr): its stream keeps their marks.
 	code, err := remote.Call{Target: p, Script: remote.PushScript(p, job.parentName, env), Heartbeat: true, Stdin: r, Log: rlog,
-		Relay: remote.RelayName(job.child.Address), NoInterrupt: true, Silence: silence}.Run(session)
+		Relay: remote.RelayName(job.child.Address), NoInterrupt: true, Steered: true, Interrupted: ctx.Done(), Silence: silence}.Run(session)
 	if err != nil {
 		log.Fail(err)
 		return 1
