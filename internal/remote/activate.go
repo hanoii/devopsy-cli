@@ -1280,7 +1280,7 @@ rm -f "$ws_fifo"
 	// in the background with redirections of its own would keep the session's stderr open,
 	// saved for after the call, as long as the watcher runs.
 	start := `exec 7<&0 </dev/null
-( ` + proofAssign + `exec devopsy ` + WatchSessionFlag + ` ` + args + ` --armed "$ws_armed" ) <&7 ` + bgClosed(keep...) + ` >/dev/null 2>&1 &
+( exec devopsy ` + WatchSessionFlag + ` ` + args + ` --armed "$ws_armed" ) <&7 ` + bgClosed(keep...) + ` >/dev/null 2>&1 &
 watch_pid=$!
 exec 7<&-
 `

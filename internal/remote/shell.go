@@ -124,7 +124,17 @@ var Trace *report.Logger
 // function, so no assignment is one a shell may keep. With exec, the shell
 // is replaced by devopsy.
 func devopsyCall(projectName string, args []string, exec bool) string {
-	env := proofAssign
+	return devopsyCommand(proofAssign, projectName, args, exec)
+}
+
+// mutedDevopsyCall is devopsyCall for a call whose stderr is /dev/null,
+// written after it: no token, since it says nothing the session reads, and
+// one it held would be one more process with the token for nothing.
+func mutedDevopsyCall(projectName string, args []string) string {
+	return devopsyCommand("", projectName, args, false) + " 2>/dev/null"
+}
+
+func devopsyCommand(env, projectName string, args []string, exec bool) string {
 	if Verbose {
 		env += "DEVOPSY_VERBOSE=1 "
 	}

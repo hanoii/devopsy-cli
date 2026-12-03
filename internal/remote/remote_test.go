@@ -300,7 +300,11 @@ func allScripts() map[string]string {
 // skip the function) handed it by devopsyCall, and no script exporting
 // it, which every tool it runs would get. No call of the function goes
 // to the background with redirections of its own: dash keeps the
-// session's stderr open in that job, saved for after the call.
+// session's stderr open in that job, saved for after the call. A call
+// whose stderr is /dev/null (the watcher, a trace read from stdout) gets
+// no token, by command or exec, and is the one call without it: it says
+// nothing the session reads, and holding it would be one more process
+// with the token for nothing.
 // Not parallel: it sets Verbose.
 func TestScriptsDevopsyCalls(t *testing.T) {
 	saved := Verbose
@@ -308,9 +312,22 @@ func TestScriptsDevopsyCalls(t *testing.T) {
 	Verbose = true
 	assignedExec := regexp.MustCompile(`\bexec +[A-Za-z_][A-Za-z0-9_]*=`)
 	assignedCall := regexp.MustCompile(`(^|[\s;&|({'"])[A-Za-z_][A-Za-z0-9_]*=[^\s;&|)]*[ \t]+devopsy\b`)
-	execed := regexp.MustCompile(`\b(exec|nice)[ \t]+devopsy\b`)
+	execed := regexp.MustCompile(`\b(exec|nice|command)[ \t]+devopsy\b`)
 	exported := regexp.MustCompile(`\bexport\b[^\n;]*\b(` + ProofEnv + `|` + proofVar + `)\b`)
 	background := regexp.MustCompile(`(^|[;&|{]\s*)devopsy .*[^&]&$`)
+	// A call by the head's function, at a command's start.
+	function := regexp.MustCompile(`(^|[;&|({]|\$\(|\bthen|\bdo|\belse|!)[ \t]*devopsy[ \t]`)
+	// muted says whether the command from line[i:] (up to a ;, &&, ||, | or a background &, a
+	// subshell's redirections included) sends its stderr to /dev/null.
+	end := regexp.MustCompile(`;|&&|\|\|?|[^<>]&`)
+	devnull := regexp.MustCompile(`(^|\s)(2>/dev/null|>/dev/null 2>&1)(\s|\)|$)`)
+	muted := func(line string, i int) bool {
+		rest := line[i:]
+		if j := end.FindStringIndex(rest); j != nil {
+			rest = rest[:j[0]+1]
+		}
+		return devnull.MatchString(rest)
+	}
 	for name, s := range allScripts() {
 		if m := assignedExec.FindString(s); strings.Contains(s, "DEVOPSY_VERBOSE=1 ") && m != "" {
 			t.Errorf("%s: %q runs a variable's assignment as its command", name, m)
@@ -319,8 +336,18 @@ func TestScriptsDevopsyCalls(t *testing.T) {
 			if m := assignedCall.FindString(line); m != "" {
 				t.Errorf("%s: %q assigns before the devopsy function:\n%s", name, m, line)
 			}
-			if execed.MatchString(line) && !strings.Contains(line, ProofEnv+"=") {
+			if m := execed.FindStringIndex(line); m != nil && !strings.Contains(line, ProofEnv+"=") && !muted(line, m[0]) {
 				t.Errorf("%s: an exec of devopsy not by devopsyCall:\n%s", name, line)
+			}
+			for _, m := range regexp.MustCompile(regexp.QuoteMeta(proofAssign)).FindAllStringIndex(line, -1) {
+				if muted(line, m[0]) {
+					t.Errorf("%s: a devopsy call whose stderr is /dev/null gets the token:\n%s", name, line)
+				}
+			}
+			for _, m := range function.FindAllStringIndex(line, -1) {
+				if muted(line, m[0]) {
+					t.Errorf("%s: a call of the devopsy function whose stderr is /dev/null gets the token:\n%s", name, line)
+				}
 			}
 			if exported.MatchString(line) {
 				t.Errorf("%s: exports the session's token:\n%s", name, line)
