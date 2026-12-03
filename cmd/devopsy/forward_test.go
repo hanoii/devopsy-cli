@@ -150,6 +150,28 @@ func TestForwardCarries(t *testing.T) {
 		!strings.Contains(docker, "/devopsy --forward-relay "+strconv.Itoa(port)+" ") {
 		t.Errorf("the relay's run:\n%s", docker)
 	}
+	// BUG (review round 3): a terminal's Ctrl-C goes to the whole foreground group, the
+	// session's ssh included, which dies of it since the forward's session leaves ssh its
+	// SIGINT (no remote.Call NoInterrupt, sessions.md's "devopsy takes Ctrl-C itself; ssh
+	// ignores it"). devopsy then races its own signal against its session's end, and when
+	// the end wins it exits 255 saying the connection was lost (seen 4 times in 24 with the
+	// group signalled). Checked without the race: the session's ssh, signalled alone, goes
+	// on carrying, and the Ctrl-C devopsy takes ends the forward with 130.
+	kids, _ := exec.Command("pgrep", "-P", strconv.Itoa(r.cmd.Process.Pid)).Output()
+	if len(strings.Fields(string(kids))) == 0 {
+		t.Fatalf("no session under the forward:\n%s", r.out.String())
+	}
+	for _, k := range strings.Fields(string(kids)) {
+		pid, _ := strconv.Atoi(k)
+		_ = syscall.Kill(pid, syscall.SIGINT)
+	}
+	if _, err := conns[0].Write([]byte("still\n")); err != nil {
+		t.Errorf("after a SIGINT to the session's ssh: %v", err)
+	}
+	_ = conns[0].SetReadDeadline(time.Now().Add(startWait))
+	if got, err := bufio.NewReader(conns[0]).ReadString('\n'); got != "still\n" {
+		t.Errorf("after a SIGINT to the session's ssh, the forward carries %q, %v\n%s", got, err, r.out.String())
+	}
 	_ = r.cmd.Process.Signal(syscall.SIGINT)
 	if code := r.wait(); code != 130 {
 		t.Errorf("a Ctrl-C: %d\n%s", code, r.out.String())
