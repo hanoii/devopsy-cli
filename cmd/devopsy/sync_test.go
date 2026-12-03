@@ -50,7 +50,10 @@ func TestBeatMarkerAnswered(t *testing.T) {
 	if len(logs) == 1 {
 		server = readString(logs[0])
 	}
-	if took := time.Since(start); code != 130 || s.current("prod") != "" || took < 5*time.Second || !strings.Contains(server, "the session is gone: undoing the fetch") {
+	// The server's 130 reaches devopsy where the login shell execs the script (bash), which
+	// then leads its group; under dash, which forks it, the watcher ends the login shell too,
+	// its group's leader, and ssh says 255, as it would of the dead connection this stands for.
+	if took := time.Since(start); code != 130 && code != sshLost || s.current("prod") != "" || took < 5*time.Second || !strings.Contains(server, "the session is gone: undoing the fetch") {
 		t.Fatalf("a silent session's release (%d) in %s, current %q:\n%s\nserver's log:\n%s", code, took, s.current("prod"), out, server)
 	}
 	beat := []string{remote.HeartbeatEveryEnv + "=30"}

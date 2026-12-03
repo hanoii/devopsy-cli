@@ -744,8 +744,9 @@ case "$s" in *sync-services*import*) if [ -n "${FAKE_IMPORT_DETACH:-}" ]; then s
 case "$s" in *"ready for sync in"*) if [ -n "${FAKE_HOLDER_DIE:-}" ]; then
   sshd sh -c "$s" <&3 & pid=$!
   while [ ! -e "$FAKE_HOLDER_DIE" ]; do sleep 0.1; done
-  # dash runs the inner sh as a child instead of exec'ing it: kill both.
-  pkill -P $pid 2>/dev/null; kill $pid 2>/dev/null; wait $pid 2>/dev/null; exit 255
+  # dash runs the inner sh as a child instead of exec'ing it: kill both, the sshd by SIGKILL,
+  # since a dropped connection ends it whatever signals its ssh came with ignored.
+  pkill -P $pid 2>/dev/null; kill -9 $pid 2>/dev/null; wait $pid 2>/dev/null; exit 255
 fi ;; esac
 # FAKE_SILENT: an activation's session stays open and sends nothing, as
 # one whose connection died without a FIN: a fifo opened both ways.
