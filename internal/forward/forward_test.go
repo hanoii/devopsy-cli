@@ -509,6 +509,8 @@ func TestRelayCountsStreamsAsTheOperatorDoes(t *testing.T) {
 			t.Fatalf("no close-write of stream %d", id)
 		}
 	}
+	t.Run("its own end counted out before it can be read", relayCountsOutBeforeItsEndIsRead)
+	t.Run("a reset both ends send at once", relayCountsOutAResetBothSend)
 }
 
 // heldWrite is the relay's stdout as a pipe is: the bytes of a write are the reader's before
@@ -523,15 +525,11 @@ func (w heldWrite) Write(b []byte) (int, error) {
 	return len(b), nil
 }
 
-// BUG (review round 2): the relay counts a stream out only after its write of the stream's
-// close-write returned (sendEnding: Write, then crossed), and the operator counts it out when
-// it reads that frame, which a pipe hands over before the write returns to the relay's
-// goroutine. An honest operator at the cap, its close-write of stream 1 sent already, reads
-// the relay's, counts the stream out and opens the next for a client waiting: the open
-// reaches the relay while its writer has not yet counted stream 1 out, and the relay ends
-// the forward as one stream past its cap. The stream must leave the relay's count before the
-// frame can be read (before the write, under the write lock).
-func TestRelayCountsAStreamOutBeforeItsEndIsRead(t *testing.T) {
+// relayCountsOutBeforeItsEndIsRead: a stream leaves the relay's count before its close-write
+// can be read (under the write lock, before the write), so an operator that reads it, counts
+// the stream out and opens the next while the relay's write has not returned yet stays within
+// the relay's count.
+func relayCountsOutBeforeItsEndIsRead(t *testing.T) {
 	t.Parallel()
 	accepted := make(chan struct{}, MaxStreams+1)
 	port := service(t, func(c *net.TCPConn) {
@@ -632,14 +630,10 @@ func TestForwardRefusesPastTheCap(t *testing.T) {
 	}
 }
 
-// BUG (review round 2): a reset the relay reads for a stream it is resetting itself (its
-// dial refused, its socket failed) counts nothing: reset returns at once on a stream gone,
-// and the stream leaves the relay's count only once its own reset is written, behind the
-// write lock, while the operator counted it out when it wrote its reset. Both ends resetting
-// one stream at once, the relay's stdout slow with other streams' data, an honest operator
-// at the cap opens the next stream and the relay ends the forward as one past its cap.
-// Reading a reset must count the stream out whatever this end is doing with it.
-func TestRelayCountsOutAStreamBothEndsReset(t *testing.T) {
+// relayCountsOutAResetBothSend: a reset the relay reads counts the stream out whatever the
+// relay is doing with it, its own reset of it still waiting for the write lock included, as
+// the operator counted it out when it wrote its reset.
+func relayCountsOutAResetBothSend(t *testing.T) {
 	t.Parallel()
 	inR, inW := io.Pipe()
 	defer inW.Close()
