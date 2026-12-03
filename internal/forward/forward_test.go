@@ -250,6 +250,37 @@ func TestForwardRefusedStream(t *testing.T) {
 	}
 }
 
+// A stream reset before its socket came (the relay's reset while the operator's open went out,
+// the operator's while the relay dialed) resets that socket once it comes: its peer reads a
+// reset, as for a stream reset later.
+func TestStreamResetBeforeItsSocket(t *testing.T) {
+	t.Parallel()
+	m := newMux(false, strings.NewReader(""), io.Discard)
+	m.mu.Lock()
+	s := m.newStream(1)
+	m.mu.Unlock()
+	s.reset(ResetRefused, false)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	client, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	c, err := ln.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.start(c.(*net.TCPConn))
+	_ = client.SetReadDeadline(time.Now().Add(time.Minute))
+	if _, err := io.ReadAll(client); err == nil {
+		t.Error("its socket read to a clean EOF, not a reset")
+	}
+}
+
 // The relay ends at its stdin's EOF, and after its quiet time with no frame, counted from
 // its start: a session dead before the ready frame ends it too.
 func TestRelayEnds(t *testing.T) {

@@ -314,8 +314,10 @@ func (s *stream) crossed(sent, recv bool) {
 func (s *stream) start(conn halfCloser) {
 	s.mu.Lock()
 	if s.gone {
+		// Reset before its socket came (the relay's reset while the operator's open went out,
+		// the operator's while the relay dialed): the socket is reset too, never ended cleanly.
 		s.mu.Unlock()
-		conn.Close()
+		abort(conn)
 		return
 	}
 	s.conn = conn
@@ -424,6 +426,14 @@ func (s *stream) maybeDone() {
 	s.remove()
 }
 
+// abort closes conn with no linger: its peer reads a reset, never a clean end.
+func abort(conn halfCloser) {
+	if tc, ok := conn.(*net.TCPConn); ok {
+		_ = tc.SetLinger(0)
+	}
+	conn.Close()
+}
+
 // reset ends the stream in both directions, its socket reset (no linger), and with send
 // tells the other end why.
 func (s *stream) reset(reason byte, send bool) {
@@ -438,10 +448,7 @@ func (s *stream) reset(reason byte, send bool) {
 	conn := s.conn
 	s.mu.Unlock()
 	if conn != nil {
-		if tc, ok := conn.(*net.TCPConn); ok {
-			_ = tc.SetLinger(0)
-		}
-		conn.Close()
+		abort(conn)
 	}
 	// The reset goes before the stream leaves the count: the other end counts it out when it
 	// reads it.
