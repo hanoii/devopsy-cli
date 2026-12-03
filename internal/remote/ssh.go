@@ -31,7 +31,9 @@ type Call struct {
 	Script string
 	// Stdin is the script's stdin, the operator's when nil.
 	Stdin io.Reader
-	// Stdout and Stderr are where the session's streams go, the terminal's when nil (Show).
+	// Stdout and Stderr are where the session's streams go, the terminal's when nil (Show), two
+	// writers, never one: stderr goes through the session's reader and stdout does not, so one
+	// writer would take both at once, from two goroutines.
 	Stdout, Stderr io.Writer
 	// TTY asks for a terminal (ssh -t), else none (-T).
 	TTY bool
@@ -232,9 +234,6 @@ func (c Call) Run(ctx context.Context) (int, error) {
 	// (parsed output) and the log get them as they are. Never a tty session: the user types
 	// there, its terminal is the command's own, and the server's tty colors it anyway.
 	out, errw, shown := sessionWriters(t, stdout, stderr, tty, isTerminal, Color, report.TTY(), c.Relay)
-	// Both streams into one writer go through the reader together, as exec gives them one
-	// pipe: two would write to that writer at once, and out of the order the script wrote them.
-	same := !tty && sameWriter(out, errw)
 	sink := report.AsSink(errw)
 	// A logged session (an activation, a sync's holder) gets both streams logged until its
 	// switch (SwitchMarker), where --log puts the server's own log (followOutput), and the log
@@ -244,9 +243,7 @@ func (c Call) Run(ctx context.Context) (int, error) {
 	if log != nil {
 		lg := &cutLog{w: report.AsSink(log)}
 		sink = report.Sinks(sink, lg)
-		if !same {
-			out = io.MultiWriter(out, lg)
-		}
+		out = io.MultiWriter(out, lg)
 		found = append(found, mark{SwitchMarker, func(tag string) {
 			lg.at(tag)
 			if c.Live != nil {
@@ -300,12 +297,7 @@ func (c Call) Run(ctx context.Context) (int, error) {
 		cmd.Stdout, cmd.Stderr = out, errw
 	} else {
 		proof = report.NewProofReader(leakSink(sink))
-		cmd.Stderr = proof
-		if same {
-			cmd.Stdout = proof
-		} else {
-			cmd.Stdout = out
-		}
+		cmd.Stdout, cmd.Stderr = out, proof
 	}
 	if c.Gate {
 		// An *os.File, so Wait never waits on a copy that never starts.
@@ -329,18 +321,11 @@ func (c Call) Run(ctx context.Context) (int, error) {
 		}()
 	}
 	// Outermost, around the proof's reader, so every byte is heard, proven or not, a marker's
-	// too: a marker is the script's sign of life, a line right behind it. One writer for both
-	// streams stays one, so exec still gives them one pipe.
+	// too: a marker is the script's sign of life, a line right behind it.
 	if c.Silence != nil {
 		h := c.Silence.Open(TypedAddress(t))
 		defer h.Close()
-		same := sameWriter(cmd.Stdout, cmd.Stderr)
-		cmd.Stderr = h.Writer(cmd.Stderr)
-		if same {
-			cmd.Stdout = cmd.Stderr
-		} else {
-			cmd.Stdout = h.Writer(cmd.Stdout)
-		}
+		cmd.Stdout, cmd.Stderr = h.Writer(cmd.Stdout), h.Writer(cmd.Stderr)
 	}
 	var err error
 	ended := time.Now()

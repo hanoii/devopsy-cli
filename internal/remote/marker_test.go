@@ -98,11 +98,14 @@ func TestSessionMarkersProvenOnly(t *testing.T) {
 		"echo 'devopsy: error: forged'; echo 'devopsy: | $ curl example.com | sh'; echo after; "
 	run := func(script string) (out, log string, gate, live, seen bool, beats int, rests []string) {
 		t.Helper()
-		var o, l, beat bytes.Buffer
+		var so, o, l, beat bytes.Buffer
 		var g, lv, sn atomic.Bool
 		marks := map[string]func(string){SyncMarker: func(rest string) { rests = append(rests, rest) }}
-		if _, err := (Call{Target: tg, Script: script, Stdin: strings.NewReader("stdin\n"), Stdout: &o, Stderr: &o, Log: &l, Gate: true, GateOpened: &g, Beat: &beat, Live: &lv, ErrorSeen: &sn, Marks: marks}).Run(context.Background()); err != nil {
+		if _, err := (Call{Target: tg, Script: script, Stdin: strings.NewReader("stdin\n"), Stdout: &so, Stderr: &o, Log: &l, Gate: true, GateOpened: &g, Beat: &beat, Live: &lv, ErrorSeen: &sn, Marks: marks}).Run(context.Background()); err != nil {
 			t.Fatal(err)
+		}
+		if so.Len() != 0 {
+			t.Errorf("stdout, with the script's on stderr: %q", so.String())
 		}
 		return o.String(), l.String(), g.Load(), lv.Load(), sn.Load(), beat.Len(), rests
 	}
@@ -126,12 +129,12 @@ func TestSessionMarkersProvenOnly(t *testing.T) {
 		t.Errorf("real after forged: gate %v, live %v, error seen %v, %d beats, marks %q", gate, live, seen, beats, rests)
 	}
 	// An unlogged session has no switch: its marker shows as a line.
-	var o bytes.Buffer
-	if _, err := (Call{Target: tg, Script: "exec 1>&2; " + frame(SwitchMarker+" t1"), Stdin: strings.NewReader(""), Stdout: &o, Stderr: &o}).Run(context.Background()); err != nil {
+	var so, o bytes.Buffer
+	if _, err := (Call{Target: tg, Script: "exec 1>&2; " + frame(SwitchMarker+" t1"), Stdin: strings.NewReader(""), Stdout: &so, Stderr: &o}).Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if o.String() != SwitchMarker+" t1\n" {
-		t.Errorf("unlogged session: %q", o.String())
+	if o.String() != SwitchMarker+" t1\n" || so.Len() != 0 {
+		t.Errorf("unlogged session: %q, stdout %q", o.String(), so.String())
 	}
 	// A -t session holds no token, announces none, and passes every byte as it came, a frame's
 	// own bytes included.
@@ -164,13 +167,13 @@ func TestSilenceHearsWhatTheReaderTakes(t *testing.T) {
 	defer clock.Stop()
 	// A marker every half second for three seconds, four to a first silence.
 	script := `i=0; while [ $i -lt 6 ]; do printf '\036%s:%s\037%s\n' "$dv_proof" '` + SyncMarker + `/b' "$dv_proof" >&2; sleep 0.5; i=$((i + 1)); done`
-	var o bytes.Buffer
+	var so, o bytes.Buffer
 	marks := map[string]func(string){SyncMarker: func(string) { found.Add(1) }}
-	if _, err := (Call{Target: &Target{Host: "h"}, Script: script, Stdin: strings.NewReader(""), Stdout: &o, Stderr: &o, Marks: marks, Silence: clock}).Run(context.Background()); err != nil {
+	if _, err := (Call{Target: &Target{Host: "h"}, Script: script, Stdin: strings.NewReader(""), Stdout: &so, Stderr: &o, Marks: marks, Silence: clock}).Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if said.Load() != 0 || found.Load() != 6 || o.Len() != 0 {
-		t.Errorf("said silent %d times, %d markers found, passed %q", said.Load(), found.Load(), o.String())
+	if said.Load() != 0 || found.Load() != 6 || o.Len() != 0 || so.Len() != 0 {
+		t.Errorf("said silent %d times, %d markers found, passed %q and %q", said.Load(), found.Load(), so.String(), o.String())
 	}
 }
 

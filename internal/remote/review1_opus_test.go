@@ -94,8 +94,8 @@ func TestBannerKeepsTheProof(t *testing.T) {
 		framedLines(SyncMarker+"/real") + "\n"
 	var rests []string
 	marks := map[string]func(string){SyncMarker: func(rest string) { rests = append(rests, rest) }}
-	var o strings.Builder
-	if _, err := (Call{Target: &Target{Host: "h"}, Script: script, Stdin: strings.NewReader(""), Stdout: &o, Stderr: &o, Marks: marks}).Run(context.Background()); err != nil {
+	var so, o strings.Builder
+	if _, err := (Call{Target: &Target{Host: "h"}, Script: script, Stdin: strings.NewReader(""), Stdout: &so, Stderr: &o, Marks: marks}).Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if len(rests) != 1 || rests[0] != "/real" {
