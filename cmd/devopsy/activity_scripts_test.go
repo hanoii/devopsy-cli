@@ -384,6 +384,42 @@ func TestActivityCheckRefusesOrFails(t *testing.T) {
 	}
 }
 
+// A data label the current release's labels refuse (cli.SyncServices marks it a refusal) ends
+// refused whichever check meets it: a reload's mounts check, and a release's check of the
+// snapshot it takes of the release it replaces (--snapshot-step release-check), which reads the
+// current release's labels, here the only ones wrong (the new release's read well).
+//
+// Bug: release-check passes readSnapshotData's error to failErr, which drops the refusal's mark
+// (the mounts check passes the same error to failCheck), so the release ends failed, as if
+// devopsy could not tell, where the reload of the same labels ends refused.
+func TestActivityReleaseSnapshotCheckRefusesALabel(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.snapshotted("prod", "true", false)
+	s.releaseProd(nil)
+	// The current release's code alone: devopsy.data=pause, neither true nor false.
+	write(t, s.log+".current.shop-prod", "FAKE_APP=pause\n", 0o644)
+	for _, c := range []struct {
+		args []string
+		kind string
+	}{
+		{[]string{"@prod", "--reload"}, activity.KindReload},
+		{[]string{"@prod", "--release"}, activity.KindRelease},
+	} {
+		before := len(activityLines(t, host))
+		out, code := s.run(nil, c.args...)
+		var end *activity.Line
+		for _, l := range activityLines(t, host)[before:] {
+			if l.Kind == c.kind && l.Phase == activity.PhaseEnd {
+				end = &l
+			}
+		}
+		if code != 1 || !strings.Contains(out, "devopsy.data=pause") || end == nil || end.Result != activity.ResultRefused {
+			t.Errorf("%v (%d): ended as %+v, want %s\n%s", c.args, code, end, activity.ResultRefused, out)
+		}
+	}
+}
+
 // A release whose server log cannot be made, before its switch, ends failed in a step of its
 // own, log, never in the phase it ran in (images): nothing of its images failed.
 func TestActivityServerLogUnmade(t *testing.T) {
