@@ -252,9 +252,11 @@ which can read the token, nor a server someone else controls.
 A project's command the server's devopsy runs in a session (a release
 step) gets the token at an open file, never in its environment, and the
 devopsy it calls reads it there: `devopsy up -d --wait` in a run step
-shows its lines under the second mark. A wrapper in the command that
-closes open files (`sudo`, some supervisors) leaves the lines of the
-devopsy it runs under the first mark.
+shows its lines under the second mark. Every process the command starts
+inherits that open file until it closes it, so any program the command
+runs outside a container can read the token. A wrapper in the command
+that closes open files (`sudo`, some supervisors) leaves the lines of
+the devopsy it runs under the first mark.
 
 The server's colors show only with yours on, and end with each
 of its rows; every other control character shows escaped (`\x1b`), and
