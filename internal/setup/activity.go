@@ -136,8 +136,8 @@ func LogrotateText(user, group string, maxSize int64, maxDays int) string {
 		"uncompresscmd gunzip",
 		"compressext .gz",
 		"compressoptions -6",
-		// Quoted, as logrotate reads a word: a name with a space stays one.
-		fmt.Sprintf("create %04o \"%s\" \"%s\"", ActivityFileMode, user, group),
+		// Bare: logrotate before 3.22 reads the names with sscanf's %s, quotes kept in them.
+		fmt.Sprintf("create %04o %s %s", ActivityFileMode, user, group),
 	} {
 		b.WriteString("\t" + l + "\n")
 	}

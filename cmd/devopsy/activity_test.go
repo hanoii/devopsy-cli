@@ -97,7 +97,7 @@ func TestServerSetupActivityLogJoinsAdm(t *testing.T) {
 	write(t, filepath.Join(host, "etc", "group"), "adm:x:"+gid+":\n", 0o644)
 	out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes", "--root", s.root)
 	if code != 0 || readString(filepath.Join(host, "etc", "group")) != "adm:x:"+gid+":"+me+"\n" ||
-		!strings.Contains(out, "added "+me+" to the adm group") || !strings.Contains(readString(filepath.Join(host, setup.LogrotateFile)), "create 0640 \""+me+"\" \"adm\"\n") {
+		!strings.Contains(out, "added "+me+" to the adm group") || !strings.Contains(readString(filepath.Join(host, setup.LogrotateFile)), "create 0640 "+me+" adm\n") {
 		t.Fatalf("(%d):\n%s", code, out)
 	}
 	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes"); code != 0 || strings.Contains(out, "adm group") {

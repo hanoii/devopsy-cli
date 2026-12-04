@@ -16,8 +16,10 @@ import (
 // rotated files set here, so a server's logrotate.conf (a global dateext, olddir, zstd,
 // extension .log, undone by an extension the log's name does not end with) never
 // moves them from where the reader and lastaction find them (path.N, path.N.gz); the new log
-// the deploy user's in its group, their names quoted for logrotate and for lastaction's shell
-// (a name with a space or a quote stays one word); the flag lifted and set again whatever the server keeps,
+// the deploy user's in its group, their names bare in create, which logrotate before 3.22
+// (Debian 12's 3.21, Ubuntu 22.04's 3.19) reads with sscanf's %s, quotes kept in a name, and
+// `logrotate -d`, the text's check, then fails, and quoted for lastaction's shell (a quote in a
+// group's name stays in one word); the flag lifted and set again whatever the server keeps,
 // each a no-op where it keeps none, so the text never follows a read of the flag.
 func TestLogrotateText(t *testing.T) {
 	t.Parallel()
@@ -25,7 +27,7 @@ func TestLogrotateText(t *testing.T) {
 	for _, want := range []string{Header + "\n", "/var/lib/devopsy/activity.log {\n", "\tmonthly\n", "\tmaxsize 10485760\n", "\tmaxage 366\n", "\trotate 366\n",
 		"\tstart 1\n", "\tnodateext\n", "\textension .devopsy\n", "\tnoolddir\n", "\tnocopy\n", "\tnocopytruncate\n", "\tnomail\n",
 		"\tcompress\n", "\tdelaycompress\n", "\tcompresscmd gzip\n", "\tuncompresscmd gunzip\n", "\tcompressext .gz\n", "\tcompressoptions -6\n",
-		"\tcreate 0640 \"deploy\" \"adm\"\n", "\tprerotate\n\t\tchattr -a /var/lib/devopsy/activity.log 2>/dev/null || :\n\tendscript\n",
+		"\tcreate 0640 deploy adm\n", "\tprerotate\n\t\tchattr -a /var/lib/devopsy/activity.log 2>/dev/null || :\n\tendscript\n",
 		"\tpostrotate\n\t\tchattr +a /var/lib/devopsy/activity.log 2>/dev/null || :\n\tendscript\n", "\t\t\tchown 'root:adm' \"$f\" && chmod 0640 \"$f\"\n"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("no %q in:\n%s", want, got)
@@ -37,26 +39,11 @@ func TestLogrotateText(t *testing.T) {
 	if strings.HasSuffix(activity.Path, ".devopsy") {
 		t.Errorf("the log's name ends with the extension it sets, which then moves after the number")
 	}
-	if other := LogrotateText("deploy", "1000", 1<<20, 30); !strings.Contains(other, "\tcreate 0640 \"deploy\" \"1000\"\n") || !strings.Contains(other, "\trotate 30\n") {
+	if other := LogrotateText("deploy", "1000", 1<<20, 30); !strings.Contains(other, "\tcreate 0640 deploy 1000\n") || !strings.Contains(other, "\trotate 30\n") {
 		t.Errorf("another group and age:\n%s", other)
 	}
-	if odd := LogrotateText("dep loy", "a'dm", 1<<20, 30); !strings.Contains(odd, "\tcreate 0640 \"dep loy\" \"a'dm\"\n") || !strings.Contains(odd, "\t\t\tchown 'root:a'\\''dm' \"$f\"") {
-		t.Errorf("names with a space and a quote:\n%s", odd)
-	}
-}
-
-// The rotation's create line names the deploy user and the log's group as words every logrotate
-// reads as those names: logrotate before 3.22 (Debian 12's 3.21, Ubuntu 22.04's 3.19 and
-// 24.04's 3.21) reads create's owner and group with sscanf's %s, quotes included.
-//
-// Bug: the create line quotes them ("deploy" "adm"), which logrotate 3.21 reads as the user
-// '"deploy"': "unknown user", the log's block skipped, and `logrotate -d`, hostPut's check of
-// the text, exits 1 there, so the rotation's step fails at every apply and the log is never
-// rotated. Only 3.22 (Debian 13) strips the quotes.
-func TestLogrotateCreateLineReadsOnEveryLogrotate(t *testing.T) {
-	t.Parallel()
-	if got := LogrotateText("deploy", "adm", 10<<20, 366); !strings.Contains(got, "\tcreate 0640 deploy adm\n") {
-		t.Errorf("the create line is not the names bare, as logrotate before 3.22 reads them:\n%s", got)
+	if odd := LogrotateText("deploy", "a'dm", 1<<20, 30); !strings.Contains(odd, "\t\t\tchown 'root:a'\\''dm' \"$f\"") {
+		t.Errorf("a group's name with a quote:\n%s", odd)
 	}
 }
 
