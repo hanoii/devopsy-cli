@@ -96,7 +96,7 @@ func TestReview4ARollbackStepsSayIsTheProjects(t *testing.T) {
 	t.Errorf("a release whose rollback step is --say was not refused before anything reached the server (%d):\n%s", code, out)
 	// Released again, then rolled back from a checkout whose rollback: is a command of the
 	// project's by now: the server runs the restored release's, and the step's line is logged as
-	// one the session proved, "=", the server's devopsy's own.
+	// one the session proved, the server's devopsy's own (failed above: what follows shows it).
 	if out, code := s.run(forged, "@solo", "--release", "--yes"); code != 0 {
 		t.Fatalf("a second release (%d):\n%s", code, out)
 	}
@@ -105,12 +105,20 @@ func TestReview4ARollbackStepsSayIsTheProjects(t *testing.T) {
 	if out, code := s.run(forged, "@solo", "--rollback", "--yes"); code != 0 {
 		t.Fatalf("the rollback (%d):\n%s", code, out)
 	}
-	logs, _ := filepath.Glob(filepath.Join(s.root, "shop", "solo", "releases", "*", remote.LogFile))
-	for _, l := range logs {
-		b, _ := os.ReadFile(l)
-		for _, line := range strings.Split(string(b), "\n") {
-			if len(line) > len(logTime) && line[len(logTime):] == "=devopsy: warning: said-by-the-project" {
-				t.Errorf("the project's --say was logged as the server's devopsy's own line: %q", line)
+	// The step runs past the switch: its line is in the session's log where no tail follows the
+	// server's (macOS's), else in the server's, proven by the tokens kept beside it.
+	const said = "devopsy: warning: said-by-the-project"
+	releases, _ := filepath.Glob(filepath.Join(s.root, "shop", "solo", "releases", "*"))
+	for _, r := range releases {
+		for _, line := range strings.Split(readString(filepath.Join(r, remote.LogFile)), "\n") {
+			if len(line) > len(logTime) && line[len(logTime):] == "="+said {
+				t.Errorf("the project's --say was logged as the server's devopsy's own line in the session's log: %q", line)
+			}
+		}
+		b, _ := os.ReadFile(filepath.Join(r, remote.ServerLogFile))
+		for _, line := range serverLogLines(b, strings.Fields(readString(filepath.Join(r, remote.ProofsFile)))) {
+			if line.own && !line.relayed && line.text == said {
+				t.Errorf("the project's --say is in the server's log as its devopsy's own line, proven by a session's token: %q", line.text)
 			}
 		}
 	}
