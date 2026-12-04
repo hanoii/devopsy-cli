@@ -240,17 +240,21 @@ func TestForgedLinesStayTheServers(t *testing.T) {
 // A project's command gets the session's token at a descriptor alone, never a variable: each
 // devopsy it calls reads it there and proves its lines, a second call as the first, while --say
 // from it goes out as the command's own words, and the Docker an inner devopsy execs gets neither
-// the variable nor the descriptor (dockerKept, FAKE_PROOF_FD).
+// the variable nor the descriptor (dockerKept, FAKE_PROOF_FD). A step the server's devopsy runs
+// itself (--release-steps: a reload's, a rollback's, a restart's) gets it the same way, through
+// the devopsy that runs it.
 func TestProjectCommandsInnerCallsProve(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
-	write(t, filepath.Join(s.dot, "config.yaml"), readString(filepath.Join(s.dot, "config.yaml"))+"  inner: {release: {prepare: [inner], run: deploy}}\n", 0o644)
+	write(t, filepath.Join(s.dot, "config.yaml"), readString(filepath.Join(s.dot, "config.yaml"))+"  inner: {release: {prepare: [inner], run: deploy}, reload: inner}\n", 0o644)
 	write(t, filepath.Join(s.dot, "commands", "inner"), "#!/bin/sh\n"+proofKept+
 		"devopsy --say info 'said by the step'\n"+
 		"devopsy --no-such-flag-one || true\n"+
 		"devopsy --no-such-flag-two || true\n"+
 		"FAKE_PROOF_FD=$"+report.ProofFDEnv+" devopsy -- ps >/dev/null\n", 0o755)
-	out, code := s.run(nil, "@inner", "--release")
+	// The --say goes out unproven on purpose: the check on such lines off (remote.ProofForgedEnv).
+	forged := []string{remote.ProofForgedEnv + "=1"}
+	out, code := s.run(forged, "@inner", "--release")
 	if code != 0 || s.current("inner") == "" {
 		t.Fatalf("a release whose step calls devopsy (%d):\n%s", code, out)
 	}
@@ -271,6 +275,15 @@ func TestProjectCommandsInnerCallsProve(t *testing.T) {
 		if got := kind(prefix); got != want {
 			t.Errorf("%q logged as %q, want %q:\n%s", prefix, got, want, log)
 		}
+	}
+	// A reload's step, at a terminal (Linux): its inner calls' lines under the second mark, the
+	// --say under the first.
+	at := *s
+	at.env = append(slices.Clone(s.env), forged...)
+	out, code = atTerminalRun(t, &at, "", "@inner", "--reload")
+	out = regexp.MustCompile(`\x1b\[[0-9;?]*[a-zA-Z]|\r`).ReplaceAllString(out, "")
+	if code != 0 || !strings.Contains(out, "\ndevopsy@one: error: --no-such-flag-two is not a devopsy") || !strings.Contains(out, "\n@one: devopsy: said by the step\n") {
+		t.Errorf("a reload whose step calls devopsy (%d):\n%s", code, out)
 	}
 }
 

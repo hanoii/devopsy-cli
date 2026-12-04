@@ -92,6 +92,8 @@ func runInPlace(root, phase string, a []string) int {
 	cmd := exec.Command(self, a...)
 	cmd.Dir = root
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	// Its stderr the session's as it came: it proves its lines with the session's token.
+	cmd.Env = proofEnv(os.Environ())
 	if err := cmd.Run(); err != nil {
 		if exitErr, ok := err.(*exec.ExitError); ok {
 			return exitErr.ExitCode()
