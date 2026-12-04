@@ -24,9 +24,9 @@ cat %s "$d/%s"
 
 // LogReadScript prints the logs of the release whose id starts with
 // prefix (the newest such), or, without one, of the one most recently
-// written, for the operator to join (joinLogs): the server log's tokens
-// (ProofsFile), the session's (LogFile) and the server's (ServerLogFile),
-// in that order (LogFiles), each after its size in bytes on a line of its
+// written, for the operator to join (joinLogs): the server's log
+// (ServerLogFile), its tokens (ProofsFile) and the session's (LogFile), in
+// that order (LogFiles), each after its size in bytes on a line of its
 // own, then that many of its bytes, so a log written meanwhile never ends
 // a part: a file not there an empty part, a read that fails an error
 // naming its file, with the tool's own words, never an empty part. No
@@ -63,5 +63,8 @@ done
 	return s
 }
 
-// LogFiles are the files LogReadScript prints, in order.
-var LogFiles = []string{ProofsFile, LogFile, ServerLogFile}
+// LogFiles are the files LogReadScript prints, in order: the session's log last, the one a
+// save rewrites (LogSaveScript), so a read that found less of it than its size shifts no other
+// part, and the tokens after the server's log, so each line read has its part's token, which is
+// written before it.
+var LogFiles = []string{ServerLogFile, ProofsFile, LogFile}

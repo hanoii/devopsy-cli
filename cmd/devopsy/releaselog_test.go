@@ -127,11 +127,13 @@ func TestReleaseLogOwnMatch(t *testing.T) {
 	}
 }
 
-// logRead is what LogReadScript prints for these files (remote.LogFiles): each after its size.
+// logRead is what LogReadScript prints for these files, in its order (remote.LogFiles): each after
+// its size.
 func logRead(proofs, session, server string) []byte {
+	files := map[string]string{remote.ProofsFile: proofs, remote.LogFile: session, remote.ServerLogFile: server}
 	var b strings.Builder
-	for _, f := range []string{proofs, session, server} {
-		b.WriteString(strconv.Itoa(len(f)) + "\n" + f)
+	for _, name := range remote.LogFiles {
+		b.WriteString(strconv.Itoa(len(files[name])) + "\n" + files[name])
 	}
 	return []byte(b.String())
 }
@@ -258,7 +260,7 @@ func TestJoinLogsWithoutAServerLog(t *testing.T) {
 		"no server log":    {logRead("", session, ""), session},
 		"nothing at all":   {nil, ""},
 		"an empty section": {logRead("", session, remote.LogSection+"2026-10-17 10:00:05 a1\n\n"), session},
-		"cut short":        {logRead("", session, "x")[:len(logRead("", session, ""))-10], ""},
+		"cut short":        {logRead("", session, "")[:len(logRead("", session, ""))-10], ""},
 	} {
 		if got := joinedText(logRows(c.out)); got != c.want {
 			t.Errorf("%s: joined:\n%q\nwant:\n%q", name, got, c.want)

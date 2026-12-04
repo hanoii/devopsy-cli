@@ -827,7 +827,7 @@ func TestLogReadFailsNamingTheFile(t *testing.T) {
 	cmd.Stderr = &said
 	out, err := cmd.Output()
 	var ee *exec.ExitError
-	if !errors.As(err, &ee) || ee.ExitCode() != 1 || string(out) != "33\n0123456789abcdef0123456789abcdef\n" ||
+	if !errors.As(err, &ee) || ee.ExitCode() != 1 || string(out) != "0\n33\n0123456789abcdef0123456789abcdef\n" ||
 		!strings.Contains(said.String(), "devopsy: error: could not read "+filepath.Join(rel, LogFile)+"\n") || !strings.Contains(said.String(), "ermission denied") {
 		t.Errorf("a log that does not read (%v) printed %q, said:\n%s", err, out, said.String())
 	}
@@ -3085,11 +3085,11 @@ exec /usr/bin/tail "$@"
 	}
 
 	// --log after the drop: no log saved, the output file instead, each file after its size
-	// (LogFiles: no tokens kept by a script with none, no session's log, the server's whole).
+	// (LogFiles: the server's whole, no tokens kept by a script with none, no session's log).
 	logCmd := exec.Command("sh", "-c", LogReadScript(tg, "2"))
 	logCmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_ROOT=" + root}
 	serverLog := readFile(filepath.Join(base, "releases/2", ServerLogFile))
-	if out, err := logCmd.Output(); err != nil || string(out) != "0\n0\n"+strconv.Itoa(len(serverLog))+"\n"+serverLog || !strings.Contains(serverLog, "deployed") {
+	if out, err := logCmd.Output(); err != nil || string(out) != strconv.Itoa(len(serverLog))+"\n"+serverLog+"0\n0\n" || !strings.Contains(serverLog, "deployed") {
 		t.Errorf("--log of release 2 (%v):\n%s", err, out)
 	}
 

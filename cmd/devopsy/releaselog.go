@@ -299,12 +299,12 @@ func (r logRow) plain() string {
 	return r.at + " " + r.text
 }
 
-// logParts are LogReadScript's files (remote.LogFiles), each read by the size before it: a part
-// missing or cut short is empty, and so is every part after it. With no first size (nothing
+// logParts are LogReadScript's files by name (remote.LogFiles), each read by the size before it: a
+// part missing or cut short is empty, and so is every part after it. With no first size (nothing
 // printed, or no number first) it is an error: no log read, never an empty one.
-func logParts(out []byte) ([][]byte, error) {
-	parts := make([][]byte, len(remote.LogFiles))
-	for i := range parts {
+func logParts(out []byte) (map[string][]byte, error) {
+	parts := map[string][]byte{}
+	for i, name := range remote.LogFiles {
 		nl := bytes.IndexByte(out, '\n')
 		n, err := -1, error(nil)
 		if nl >= 0 {
@@ -319,7 +319,7 @@ func logParts(out []byte) ([][]byte, error) {
 		if n > len(out)-nl-1 {
 			break
 		}
-		parts[i], out = out[nl+1:nl+1+n], out[nl+1+n:]
+		parts[name], out = out[nl+1:nl+1+n], out[nl+1+n:]
 	}
 	return parts, nil
 }
@@ -333,8 +333,8 @@ func logParts(out []byte) ([][]byte, error) {
 // their own time. A section line is one only when its time parses (logSection): any other is a
 // line of the log, whatever it starts with, and no word of it reaches a heading. The two never
 // overlap: the session's log stops at the switch (remote.SwitchMarker).
-func joinLogs(files [][]byte) []logRow {
-	proofs, session, server := files[0], files[1], files[2]
+func joinLogs(files map[string][]byte) []logRow {
+	proofs, session, server := files[remote.ProofsFile], files[remote.LogFile], files[remote.ServerLogFile]
 	type part struct {
 		at, tag string
 		lines   []logLine
