@@ -77,7 +77,7 @@ func runPrepareRelease(cwd string, args []string) int {
 		report.Info(s)
 	}
 	if err != nil {
-		return failErr(err)
+		return failCheck(err)
 	}
 	if taken != "" {
 		// The result: the role it takes, which nothing running held, noted at its switch.

@@ -20,6 +20,10 @@ import (
 //   - act_result <result> [<step>]: the end's result, set where the script decides it, before
 //     what it says of it (a say that fails, the session gone, still ends it so) and its exit;
 //     act_prev the release current again, for back and back-down.
+//   - act_checked <exit>: act_result for a check that failed with exit (CheckRefusedExit, or
+//     --check-start's CheckStartAgain, refused; LockGaveUpExit busy; 130 cancelled; any other
+//     failed, the check crashed or could not tell), and act_cx the script's exit for it: the
+//     lock's kept, any other 1, a code between devopsy's pieces never reaching the operator.
 //   - act_release <id>: the release, once picked (a rollback's, a restore's), in the record.
 //   - act_leave: no end from the script (an activation left as one cut off past its switch): the
 //     next lock-taker's sweep writes its cut.
@@ -59,6 +63,15 @@ act_start() {
   fi
 }
 act_result() { act_r=$1; act_step=${2:-}; }
+act_checked() {
+  act_cx=1
+  case $1 in
+    ` + strconv.Itoa(CheckRefusedExit) + `|` + strconv.Itoa(CheckStartAgain) + `) act_result refused ;;
+    ` + strconv.Itoa(LockGaveUpExit) + `) act_result busy; act_cx=$1 ;;
+    130) act_result cancelled ;;
+    *) act_result failed ;;
+  esac
+}
 act_release() {
   [ -z "$act_started" ] || ` + activityWrite + ` set release "$1" --record "$act_rec" 4>&- </dev/null >/dev/null 2>&1 || true
 }
@@ -101,9 +114,9 @@ var actByState = `    case $1:$act_ph in
     esac
 `
 
-// actRefused is shell setting a refusal's result, for a refuse given to a check shared with
-// other scripts (releaseCheck's), before what it ends with.
-func actRefused(then string) string { return "act_result refused; " + then }
+// actChecked is shell ending a script on a check that failed with exit (a shell word): its
+// result by the exit (act_checked), then the script's exit.
+func actChecked(exit string) string { return `act_checked ` + exit + `; exit "$act_cx"` }
 
 // resultFirst is the line, indented for an if's body, setting result before a shared refusal
 // says why (markRefusal, wipingRefusal); none where result is empty, in a script that writes no

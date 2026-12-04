@@ -520,9 +520,9 @@ esac
 // --check-start renders the project's up as `devopsy -- up` would, every profile's services in
 // it and the env capability's variables in its environment, and asks the door's judge on that file, in the project's directory, images after it when
 // asked, passing the door's lines on: its exit is 0 when the judge allows, CheckStartAgain for
-// a refusal of the moment, 1 for any other refusal, said by the door alone, and 1 with one error
-// of its own for a sudo that failed. The render is gone after. A user with Docker of its own,
-// behind no door, gets 0 with nothing said and nothing asked.
+// a refusal of the moment, remote.CheckRefusedExit for any other refusal, said by the door
+// alone, and 1 with one error of its own for a sudo that failed. The render is gone after. A
+// user with Docker of its own, behind no door, gets 0 with nothing said and nothing asked.
 func TestCheckStartAsksTheDoorsJudge(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -559,7 +559,7 @@ func TestCheckStartAsksTheDoorsJudge(t *testing.T) {
 		{nil, 0, 0, "devopsy: error: the door says no\n"},
 		{[]string{"images"}, 0, 0, "devopsy: error: the door says no\n"},
 		{nil, doorForNow, remote.CheckStartAgain, "devopsy: error: the door says no\n"},
-		{nil, 2, 1, "devopsy: error: the door says no\n"},
+		{nil, doorAskRefused, remote.CheckRefusedExit, "devopsy: error: the door says no\n"},
 		{nil, 1, 1, "devopsy: error: the door says no\ndevopsy: error: this server's check of what would start did not run: exit status 1\n"},
 	} {
 		write(t, filepath.Join(dir, "exit"), strconv.Itoa(c.door)+"\n", 0o644)

@@ -17,8 +17,8 @@ import (
 var ErrGone = errors.New("an image the project builds is gone")
 
 // ErrRefused is a check refusing an activation, said already (img exits
-// 1, as any failure).
-var ErrRefused = errors.New("refused")
+// remote.CheckRefusedExit): a report.Refusal.
+var ErrRefused error = &report.Refusal{Err: errors.New("refused")}
 
 // baseOf is a release's environment directory: base/releases/<id>.
 func baseOf(rel string) string { return filepath.Dir(filepath.Dir(rel)) }

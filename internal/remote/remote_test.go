@@ -1812,7 +1812,7 @@ exit 0
 	// The restart's judge refusing: the previous release not
 	// restarted, in the check's words, nothing of it changed (its
 	// owners, its run step); to try again for a refusal of the moment.
-	for _, c := range []struct{ exit, fix, not string }{{"1", "once what the check says is fixed:", "try again:"}, {"3", "try again:", "once what the check says is fixed:"}} {
+	for _, c := range []struct{ exit, fix, not string }{{"1", "once what the check says is fixed:", "try again:"}, {strconv.Itoa(CheckStartAgain), "try again:", "once what the check says is fixed:"}} {
 		out, err := release("343"+c.exit, "FAIL_RUN=4", "FAIL_RESTART_START="+c.exit)
 		if err == nil || current() != "releases/1/code" || !strings.Contains(out, "not restarting 1: this server's check refuses it too, for what it says above") ||
 			!strings.Contains(out, "what the failed release left running still runs, as its run step left it, until a release goes live") || !strings.Contains(out, c.fix) || strings.Contains(out, c.not) {

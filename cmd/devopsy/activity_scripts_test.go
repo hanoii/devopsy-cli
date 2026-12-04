@@ -348,3 +348,36 @@ func TestActivityStepExitIsTheProjects(t *testing.T) {
 		}
 	}
 }
+
+// A check before the switch ends its operation as refused only for what it judges wrong (its
+// refusal's exit, remote.CheckRefusedExit), and as failed for what kept it from telling: a
+// mount the release would replace refuses a release and a reload; the util image the owners
+// need, not had and not built, fails the release. The operator's exit is 1 either way.
+func TestActivityCheckRefusesOrFails(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	write(t, s.log+".shop-slow", "FAKE_APP_OWNER=10001:10001\n", 0o644)
+	for _, c := range []struct {
+		extra  []string
+		args   []string
+		kind   string
+		result string
+	}{
+		{[]string{"FAKE_APP_MOUNT=/../cache"}, []string{"@prod", "--release"}, activity.KindRelease, activity.ResultRefused},
+		{[]string{"FAKE_APP_MOUNT=/../cache"}, []string{"@prod", "--reload"}, activity.KindReload, activity.ResultRefused},
+		{[]string{"FAKE_UTIL_MISSING=1", "FAIL_UTIL_BUILD=1"}, []string{"@slow", "--release"}, activity.KindRelease, activity.ResultFailed},
+	} {
+		before := len(activityLines(t, host))
+		out, code := s.run(c.extra, c.args...)
+		var end *activity.Line
+		for _, l := range activityLines(t, host)[before:] {
+			if l.Kind == c.kind && l.Phase == activity.PhaseEnd {
+				end = &l
+			}
+		}
+		if code != 1 || end == nil || end.Result != c.result {
+			t.Errorf("%v %v (%d): ended as %+v, want %s\n%s", c.extra, c.args, code, end, c.result, out)
+		}
+	}
+}

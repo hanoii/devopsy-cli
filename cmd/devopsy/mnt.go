@@ -535,6 +535,20 @@ func failErr(err error, more ...report.Remedy) int {
 	return 1
 }
 
+// failCheck is failErr for a check a server's script runs (a release's, reload's or restore's):
+// remote.CheckRefusedExit when err is the check's refusal (report.Refusal), which the script's
+// activity writes as refused, any other failure as failed (act_checked).
+func failCheck(err error) int { return checkExit(err, failErr(err)) }
+
+// checkExit is code, a check's exit for err, or remote.CheckRefusedExit for a failure that is
+// its refusal (report.Refusal).
+func checkExit(err error, code int) int {
+	if code != 0 && errors.As(err, new(*report.Refusal)) {
+		return remote.CheckRefusedExit
+	}
+	return code
+}
+
 // lockGaveUp marks err, a command's first act's, as remote.LockGaveUpExit when it is a lock wait
 // that gave up (waitEnded): nothing changed, run it again. Only a site whose wait comes before
 // anything it changes marks its error, saying why in a comment; failErr infers it from no
@@ -618,16 +632,17 @@ func runCheckMounts(cwd string, args []string) int {
 		if !errors.As(err, &f) {
 			err = &report.Failure{Msg: "the mounts check refuses the release, whose labels cannot be read: it does not go live", Err: err}
 		}
+		err = report.Refused(err)
 	case !restored:
-		err = cli.CheckMounts(services)
+		err = report.Refused(cli.CheckMounts(services))
 	default:
-		err = cli.CheckLeavingBinds(services, carried, what)
+		err = report.Refused(cli.CheckLeavingBinds(services, carried, what))
 	}
 	if err == nil {
 		err = checkOwned(projectDir, services)
 	}
 	if err != nil {
-		return failErr(err)
+		return failCheck(err)
 	}
 	return 0
 }
@@ -637,11 +652,11 @@ func runCheckMounts(cwd string, args []string) int {
 func checkOwned(projectDir string, services []cli.SyncService) error {
 	owned, err := cli.MntOwners(services)
 	if err != nil {
-		return err
+		return report.Refused(err)
 	}
 	vols, err := cli.OwnedVolumes(services)
 	if err != nil {
-		return err
+		return report.Refused(err)
 	}
 	if len(owned) == 0 {
 		if len(vols) == 0 {
@@ -658,11 +673,11 @@ func checkOwned(projectDir string, services []cli.SyncService) error {
 		for _, l := range links {
 			details = append(details, "mnt/"+l+" is a symbolic link")
 		}
-		return &report.Failure{
+		return report.Refused(&report.Failure{
 			Msg:      "an owned entry of mnt is a symbolic link: Docker would mount what it points to, and devopsy give that to the entry's owner: the release does not go live",
 			Details:  details,
 			Remedies: []report.Remedy{report.Fix("make each a directory of its own in shared/mnt, moving what it points to there")},
-		}
+		})
 	}
 	return ensureUtilImage(context.Background())
 }

@@ -295,7 +295,7 @@ func missingVars(p *loadedProject) error {
 	m, err := missingOf(p)
 	var u *ComposeUnreadable
 	if errors.As(err, &u) {
-		return &ExitError{Code: 1, Err: &report.Failure{Msg: "compose cannot read the project's files:", Details: u.Said}}
+		return &ExitError{Code: 1, Err: report.Refused(&report.Failure{Msg: "compose cannot read the project's files:", Details: u.Said})}
 	}
 	if err != nil {
 		return &ExitError{Code: 1, Err: fmt.Errorf("--missing-vars: %w", err)}
@@ -307,7 +307,7 @@ func missingVars(p *loadedProject) error {
 	e := m.Explain(Edit{File: ".env"})
 	failure := &report.Failure{Msg: e.Details[0], Details: e.Details[1:]}
 	if len(e.Steps()) == 0 {
-		return &ExitError{Code: 1, Err: failure}
+		return &ExitError{Code: 1, Err: report.Refused(failure)}
 	}
 	words, args := e.Fix("--vars")
 	// The environment's own file only, when a step unsets or a key's empty line is there:
@@ -332,7 +332,7 @@ func missingVars(p *loadedProject) error {
 		fix = report.Fix(words+" in the environment's shared/.env"+others+", then try again:", cmds...)
 	}
 	failure.Remedies = []report.Remedy{fix}
-	return &ExitError{Code: 1, Err: failure}
+	return &ExitError{Code: 1, Err: report.Refused(failure)}
 }
 
 // SaidLines are compose's words on m, as a detail says them.

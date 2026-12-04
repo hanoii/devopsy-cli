@@ -83,7 +83,7 @@ func snapshotMakeRelease(cwd string, p snapshotPaths, snap, rel string) error {
 		return fmt.Errorf("snapshot %s: %w", filepath.Base(snap), err)
 	}
 	if m.format != remote.SnapshotFormat {
-		return fmt.Errorf("snapshot %s is of a format this devopsy does not know (%s): upgrade the server's devopsy", filepath.Base(snap), cmp.Or(m.format, "none"))
+		return report.Refused(fmt.Errorf("snapshot %s is of a format this devopsy does not know (%s): upgrade the server's devopsy", filepath.Base(snap), cmp.Or(m.format, "none")))
 	}
 	current, err := filepath.EvalSymlinks(cwd)
 	if err != nil {
@@ -246,7 +246,7 @@ func snapshotCheckTars(cwd string, p snapshotPaths, snap string, restore bool) (
 		return err
 	}
 	if m.format != remote.SnapshotFormat {
-		return fmt.Errorf("snapshot %s is of a format this devopsy does not know (%s): upgrade the server's devopsy", filepath.Base(snap), cmp.Or(m.format, "none"))
+		return report.Refused(fmt.Errorf("snapshot %s is of a format this devopsy does not know (%s): upgrade the server's devopsy", filepath.Base(snap), cmp.Or(m.format, "none")))
 	}
 	if err := ensureUtilImage(ctx); err != nil {
 		return err
@@ -265,7 +265,7 @@ func snapshotCheckTars(cwd string, p snapshotPaths, snap string, restore bool) (
 	// no mounts check: review).
 	if restore {
 		if err := cli.CheckLeavingBinds(services, restoredEntries(m, services), "the restore: nothing restored"); err != nil {
-			return err
+			return report.Refused(err)
 		}
 	}
 	sizes, err := tarSizes(ctx, cwd, snap, m, "-check", services, restore)
@@ -307,8 +307,10 @@ func tarSizes(ctx context.Context, cwd, snap string, m *manifest, suffix string,
 		}
 		_, _ = io.Copy(io.Discard, r)
 		// Docker's failure first: what the tar's check says then follows
-		// from it (a container that never wrote reads as a cut tar).
-		if werr := wait(); werr != nil {
+		// from it (a container that never wrote reads as a cut tar). What the tar holds is
+		// the check's refusal; Docker's failure, or a copy's write, a failure.
+		werr := wait()
+		if werr != nil {
 			err = werr
 		}
 		switch {
@@ -323,6 +325,9 @@ func tarSizes(ctx context.Context, cwd, snap string, m *manifest, suffix string,
 			err = errors.New("it names " + t.name + "'s members otherwise than " + t.name + "/...")
 		case t.volume == "" && services != nil:
 			err = linkAtBind(es[0], services)
+		}
+		if werr == nil {
+			err = report.Refused(err)
 		}
 		if copied != nil {
 			if cerr := copied(err == nil); err == nil {
@@ -711,9 +716,9 @@ func snapshotCheckFit(cwd string, p snapshotPaths, snap string) error {
 	if len(bad) == 0 {
 		return nil
 	}
-	return &report.Failure{Msg: "snapshot " + filepath.Base(snap) + " does not fit the current release's labels: nothing restored", Details: bad,
+	return report.Refused(&report.Failure{Msg: "snapshot " + filepath.Base(snap) + " does not fit the current release's labels: nothing restored", Details: bad,
 		Remedies: []report.Remedy{offer(report.Fix, "restore it whole, its code included:", sessionHint(cwd).Releasing("--snapshots restore "+filepath.Base(snap)),
-			"restore it whole, its code included, with --snapshots restore on this environment")}}
+			"restore it whole, its code included, with --snapshots restore on this environment")}})
 }
 
 // snapshotRestoreData writes snap's data into the environment, for the

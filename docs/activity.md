@@ -91,7 +91,7 @@ An end's `result` is one of:
 |---|---|
 | `ok` | it went through |
 | `failed` | it failed: for an activation, before its switch, nothing live changed, but a restore whose data step or a `--no-code` restore whose run step failed leaves its mark, which `--status` says |
-| `refused` | a check refused it before anything changed |
+| `refused` | a check refused it before anything changed; a check that could not tell (for example Docker not answering) ends it `failed` |
 | `cancelled` | the session dropped, went silent or was interrupted before anything live changed |
 | `busy` | it gave up waiting for a lock, nothing changed (exit 75) |
 | `cut` | it ended with no end of its own (killed outright, a reboot, Docker not answering past its switch): written by the next command that locks the environment, in the words `--status` says it in |

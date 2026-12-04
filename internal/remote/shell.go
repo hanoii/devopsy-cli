@@ -338,10 +338,13 @@ const (
 // devopsy's exiting 1.
 const ImagesRebuildExit = 4
 
-// ImagesRefusedExit is --images check's and restore's exit when a check refused the release
-// (images.ErrRefused, said), which an activation's activity writes as refused: between
-// devopsy's pieces only, the activation exiting 1 as for any failure.
-const ImagesRefusedExit = 5
+// CheckRefusedExit is the exit of a check a release's, reload's or restore's script runs
+// (--prepare-release, --missing-vars, --check-names, --check-mounts, --check-images,
+// --check-start, --images check and restore, the snapshot steps' checks) when it refused, having
+// said why (report.Refusal), which the script's activity writes as refused, any other failure
+// of the check as failed (act_checked): between devopsy's pieces only, the script exiting 1 as
+// for any failure.
+const CheckRefusedExit = 5
 
 // SettingsRefusedExit is --release-settings' exit when it refused the environment it was
 // given, having said why: the script then stops without a line of its own.

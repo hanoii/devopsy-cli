@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -102,6 +103,62 @@ func TestKeepRefusalSetsItsResultBeforeItSays(t *testing.T) {
 	}
 	if !strings.Contains(end, "--result "+activity.ResultRefused) {
 		t.Errorf("the keep refusal whose say failed ended as %q, want refused:\n%s", end, out)
+	}
+}
+
+// A check's exit decides the activity's result (not_live's checked mode, act_checked): only the
+// checks' refusal codes read as refused, a lock given up as busy (its 75 the script's exit), an
+// interrupt as cancelled, and anything else, a check that crashed, as failed.
+func TestCheckExitDecidesTheResult(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("flock"); err != nil {
+		t.Skip("no flock: the record's lock")
+	}
+	for _, c := range []struct {
+		exit, result string
+		code         int
+	}{
+		{strconv.Itoa(CheckRefusedExit), activity.ResultRefused, 1},
+		{strconv.Itoa(CheckStartAgain), activity.ResultRefused, 1},
+		{strconv.Itoa(LockGaveUpExit), activity.ResultBusy, LockGaveUpExit},
+		{"130", activity.ResultCancelled, 1},
+		{"1", activity.ResultFailed, 1},
+		{"2", activity.ResultFailed, 1},
+	} {
+		t.Run(c.exit, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			base, bin, calls := filepath.Join(dir, "base"), filepath.Join(dir, "bin"), filepath.Join(dir, "calls")
+			rel := filepath.Join(base, "releases", "2")
+			for _, d := range []string{rel, bin} {
+				if err := os.MkdirAll(d, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// The server's devopsy: what the script's writer is asked.
+			fake := "#!/bin/sh\ncase \"$1\" in\n" + ActivityWriteFlag + ") shift; printf '%s\\n' \"$*\" >>" + Quote(calls) + " ;;\nesac\nexit 0\n"
+			if err := testfile.Write(filepath.Join(bin, "devopsy"), []byte(fake), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			script := "set -eu\nbase=" + Quote(base) + " rel=" + Quote(rel) + " id=2\n" + NoExit255 +
+				activityHelpers(activity.KindRelease, "shop/prod") + "act_start --release 2\n" + NotLive +
+				"sh -c 'exit " + c.exit + "' || not_live $? " + NotLiveChecked + "\necho went on\n"
+			cmd := exec.Command("sh", "-c", script)
+			cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
+			out, _ := cmd.CombinedOutput()
+			end := ""
+			for _, l := range strings.Split(readFile(calls), "\n") {
+				if strings.HasPrefix(l, "end ") {
+					end = l
+				}
+			}
+			if !strings.Contains(end, "--result "+c.result+" ") && !strings.HasSuffix(end, "--result "+c.result) {
+				t.Errorf("a check's exit %s ended as %q, want %s:\n%s", c.exit, end, c.result, out)
+			}
+			if code := cmd.ProcessState.ExitCode(); code != c.code || strings.Contains(string(out), "went on") {
+				t.Errorf("a check's exit %s ended the script %d, want %d:\n%s", c.exit, code, c.code, out)
+			}
+		})
 	}
 }
 

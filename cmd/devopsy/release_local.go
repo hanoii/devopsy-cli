@@ -64,7 +64,7 @@ func runLocalRelease(cwd string, args []string) int {
 		}
 	}
 	if code := run("", []string{"--missing-vars"}); code != 0 {
-		return code
+		return checkedHere(code)
 	}
 	timer := report.Start("pulling and building images")
 	if code := run("", append([]string{"--"}, remote.ProfilePull...)); code != 0 {
@@ -78,6 +78,15 @@ func runLocalRelease(cwd string, args []string) int {
 		return run("run", a)
 	}
 	return 0
+}
+
+// checkedHere is the exit of a check run in place for the one who typed the command: its
+// refusal's code (remote.CheckRefusedExit) is between devopsy's pieces, 1 as any failure.
+func checkedHere(code int) int {
+	if code == remote.CheckRefusedExit {
+		return 1
+	}
+	return code
 }
 
 // runInPlace runs devopsy a in the project's root, as a server runs a
