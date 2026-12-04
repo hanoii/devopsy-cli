@@ -241,28 +241,26 @@ server.
 A line the server's devopsy says shows under a second mark instead,
 `devopsy@vm1: ` in place of its own `devopsy: `
 (`devopsy@vm1: error: the run step failed`), and a row of it too wide
-goes on under `devopsy@vm1+ `. The session proves it: every session but
-one running a command on your terminal makes a random token on the
-server, which devopsy hands to its own processes there and, at an open
-file, to the project's commands it runs (below), and a line counts as
-devopsy's only when it carries that token. A build, a step or a
-container that prints devopsy's words shows under the first mark like
-the rest of the server's output, without devopsy's colors. The proof
-does not cover code that runs as the session's user on the server
-outside a container, which can read the token, nor a server someone
-else controls.
+goes on under `devopsy@vm1+ `. The session proves it. Every session
+makes a random token on the server, except one that runs a command on
+your terminal, and devopsy hands it to its own processes there and to
+the project's commands it runs (below). A line counts as devopsy's only
+when it carries that token. A build, a step or a container that prints
+devopsy's words shows under the first mark like the rest of the
+server's output, without devopsy's colors. The proof does not cover a
+server someone else controls, nor code that runs on the server as the
+session's user outside a container: such code can read the token.
 
 A project's command the server's devopsy runs in a session (a release
 step) gets the token at an open file, never in its environment, and the
 devopsy it calls reads it there: `devopsy up -d --wait` in a run step
 shows its lines under the second mark. Every process the command starts
-inherits that open file until it closes it, so any program the command
-runs outside a container can read the token. A wrapper in the command
+inherits that open file until it closes it. A wrapper in the command
 that closes open files (`sudo`, some supervisors) leaves the lines of
-the devopsy it runs under the first mark. A server that can make no
-such file (no temp directory it can write, off Linux) runs the command
-without it, says so in a warning, and the lines of the devopsy it calls
-show under the first mark.
+the devopsy it runs under the first mark. When the server can make no
+such file (a memory file on Linux, else a temp file), devopsy runs the
+command without the token and says so in a warning, and the lines of
+the devopsy it calls show under the first mark.
 
 The server's colors show only with yours on, and end with each
 of its rows; every other control character shows escaped (`\x1b`), and
@@ -272,17 +270,22 @@ on it, a row too wide is broken and marked again, and a row the server
 finishes only after a pause, or after your own devopsy spoke, goes on as
 a new marked row. In a sync, the child's rows read `@vm1: @vm2:dev: ` on
 every row: the parent's server, then the child's address, its login
-dropped. A line the child's devopsy says reads
-`devopsy@vm1: devopsy@vm2:dev: `, the child's session proving it to the
-parent's devopsy as yours proves the parent's.
+dropped. Across servers, a line the child's devopsy says reads
+`devopsy@vm1: devopsy@vm2:dev: `: the child's session proves it to the
+parent's devopsy, as your session proves the parent's lines to you.
 
-The marks do not cover a project or compose command typed at a target
-from a terminal (`ps`, `logs`, `config` and `exec` alike), which runs
-with `-t` on the terminal as its own, pipes and files, which get the
-bytes as they came with no second mark and no token (colored only when
-color is forced), CI logs, rows a terminal wraps again after its window
-is narrowed, or a row the terminal's echo of your Enter splits while the
-server is writing it.
+The marks do not cover:
+
+- a project or compose command typed at a target from a terminal (`ps`,
+  `logs`, `config` and `exec` alike), which runs with `-t` on the
+  terminal as its own;
+- pipes and files, which get the bytes as they came, with no second
+  mark and no token, colored only when color is forced;
+- CI logs;
+- rows a terminal wraps again after its window is narrowed;
+- a row the terminal's echo of your Enter splits while the server is
+  writing it.
+
 A devopsy killed or stopped (Ctrl-Z) while it writes a server's rows can
 leave the terminal without line wrapping; `printf '\033[?7h'` turns it
 back on.

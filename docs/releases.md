@@ -281,8 +281,8 @@ are two logs:
   on the server however your session ends, ending with the time its part
   ended and its exit code. A release that never reached its switch has
   none. Beside it, `devopsy-log-proofs` holds the token of each session
-  that wrote to it ([Output](local.md#output)), readable by its owner
-  alone, as the log is.
+  that wrote to `devopsy-log-server` ([Output](local.md#output)); like
+  the log, only its owner can read it.
 
 `--log` shows the two joined, with progress displays reduced to their
 final state: the most recent release's, or one release's with `--log
@@ -290,13 +290,13 @@ final state: the most recent release's, or one release's with `--log
 one saved and says so. The local steps' output stays on your screen
 only, so they keep their terminal.
 
-At a terminal, `--log` shows a line of devopsy's under the server's
-second mark, its time after the mark
-(`devopsy@vm1: 2026-10-09 15:24:32 current is now 20261009152410`), and
-every other line under the first mark, padded so the times line up. A
-line of `devopsy-log-server` counts as devopsy's only when it carries a
-token of `devopsy-log-proofs`. Through a pipe, `--log` prints each line
-as the logs have it, without the kinds.
+At a terminal, `--log` shows each line of devopsy's, your own devopsy's
+or the server's, under the server's second mark, its time after the
+mark (`devopsy@vm1: 2026-10-09 15:24:32 current is now 20261009152410`),
+and every other line under the first mark, padded so the times line up.
+A line of `devopsy-log-server` counts as devopsy's only when it carries
+a token of `devopsy-log-proofs`. Through a pipe, `--log` prints the same
+lines with no mark, no `=` and no `>`.
 
 What is likely to take long says its time when it goes through, on a line
 of its own and in the log too: `images fetched (1m12s)`, `'devopsy deploy'
