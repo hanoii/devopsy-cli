@@ -233,6 +233,103 @@ type Sink interface {
 	Relayed(line string)
 }
 
+// PassingOn is a Sink passing what a reader read on to p: bytes as they came, and a proven line
+// as devopsy's own line through p (Own), or as its text and a newline when p holds no token: a
+// held answer said on as it was said. A relayed line goes as its text, never as p's own.
+func PassingOn(p Prover) Sink { return passingOn{p} }
+
+type passingOn struct{ p Prover }
+
+func (s passingOn) Write(b []byte) (int, error) { return s.p.Write(b) }
+
+func (s passingOn) Proven(line string) {
+	if !s.p.Own(line) {
+		_, _ = io.WriteString(s.p, line+"\n")
+	}
+}
+
+func (s passingOn) Relayed(line string) { _, _ = io.WriteString(s.p, line+"\n") }
+
+// Held is what a devopsy said on a stderr its caller holds, as a ProofReader read it apart, in
+// order: its own lines, proven, and every other byte. Only its own lines are devopsy's: a held
+// answer's words become a Said, passed on as its caller's own, by them alone.
+type Held struct{ parts []heldPart }
+
+type heldPart struct {
+	own  bool
+	text string
+}
+
+func (h *Held) Write(p []byte) (int, error) {
+	h.parts = append(h.parts, heldPart{text: string(p)})
+	return len(p), nil
+}
+
+func (h *Held) Proven(line string) { h.parts = append(h.parts, heldPart{own: true, text: line}) }
+
+// Relayed keeps a line another server's devopsy proved as other bytes: a held answer's own lines
+// are the holder's to say as its own, never one it passed on.
+func (h *Held) Relayed(line string) { _, _ = h.Write([]byte(line + "\n")) }
+
+// PassOn writes h to p as it was said: other bytes as they came, devopsy's lines as p's own.
+func (h *Held) PassOn(p Prover) {
+	s := PassingOn(p)
+	for _, x := range h.parts {
+		if x.own {
+			s.Proven(x.text)
+		} else {
+			_, _ = s.Write([]byte(x.text))
+		}
+	}
+}
+
+// Text is all h holds, its own lines each with a newline.
+func (h *Held) Text() string {
+	var b strings.Builder
+	for _, x := range h.parts {
+		b.WriteString(x.text)
+		if x.own {
+			b.WriteString("\n")
+		}
+	}
+	return b.String()
+}
+
+// Lines are h's own lines, and its other bytes' lines but blank ones, apart.
+func (h *Held) Lines() (own, other []string) {
+	var rest strings.Builder
+	for _, x := range h.parts {
+		if x.own {
+			own = append(own, x.text)
+		} else {
+			rest.WriteString(x.text)
+		}
+	}
+	for _, l := range strings.Split(rest.String(), "\n") {
+		if l = strings.TrimRight(l, "\r"); strings.TrimSpace(l) != "" {
+			other = append(other, l)
+		}
+	}
+	return own, other
+}
+
+// Holding is what holds a devopsy's stderr for its caller: env to start it with, a token of its
+// own made here when prove (WithProof; never the session's, which no held answer needs), the
+// reader for its stderr, and the Held the reader fills, complete once flushed. With prove unset,
+// or no token made, nothing is proven and all of it is another program's.
+func Holding(env []string, prove bool) ([]string, *ProofReader, *Held) {
+	h := &Held{}
+	r := NewProofReader(h)
+	token := ""
+	if prove {
+		token, _ = NewToken()
+	}
+	if token != "" {
+		r.Token(token)
+	}
+	return WithProof(env, token), r, h
+}
+
 // AsSink is w as a Sink: w itself when it is one, else a writer that gets a proven line as its text
 // and a newline, so a writer that knows nothing of proofs loses the mark and never sees a frame.
 func AsSink(w io.Writer) Sink {

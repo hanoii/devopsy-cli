@@ -230,7 +230,7 @@ func runExport(cwd string, args []string) int {
 // target.
 func exportRecord(cwd, projectDir, name string) string {
 	if !cli.InRelease(projectDir) {
-		set := &images.Set{Docker: images.CLI{}, Name: composeName(cwd), Out: errOut,
+		set := &images.Set{Docker: images.CLI{Door: behindDoor()}, Name: composeName(cwd), Out: errOut,
 			ListAll: func(string) ([]images.Service, error) { return localServices(cwd) }}
 		return set.ExportData("", "", name)
 	}

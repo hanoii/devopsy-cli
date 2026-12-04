@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,37 +17,55 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
-// CLI is Docker through its command line, as the server's PATH finds it.
-type CLI struct{}
+// CLI is Docker through its command line, as the server's PATH finds it. Door says that docker
+// is the door's client (a project user's, devopsy itself), which alone gets a token for its
+// lines (heldRun): Docker's own words are never devopsy's, whatever they start with.
+type CLI struct{ Door bool }
 
-func (CLI) run(args ...string) (string, error) {
-	var out, errb bytes.Buffer
-	cmd := exec.Command("docker", args...)
-	cmd.Stdout, cmd.Stderr = &out, &errb
-	if err := cmd.Run(); err != nil {
-		msg := strings.TrimSpace(errb.String())
+func (d CLI) run(args ...string) (string, error) {
+	return dockerAnswer(exec.Command("docker", args...), d.Door)
+}
+
+// dockerAnswer is what cmd, a docker, printed, else its failure: ErrNoImage for an image Docker
+// has not, the lines the door's client said as its own (door: they alone are proven) as said
+// (report.Said), else all of its words in an error.
+func dockerAnswer(cmd *exec.Cmd, door bool) (string, error) {
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	h, err := heldRun(cmd, door)
+	if err != nil {
+		msg := strings.TrimSpace(h.Text())
 		if strings.Contains(msg, "No such image") {
 			return "", ErrNoImage
 		}
 		if msg == "" {
 			msg = err.Error()
 		}
-		if saidByDevopsy(msg) {
-			return "", &report.Said{Lines: msg}
+		// Only the door's client's own lines are said as devopsy's, passed on as it said them.
+		if own, other := h.Lines(); len(own) > 0 && len(other) == 0 {
+			return "", &report.Said{Lines: strings.Join(own, "\n")}
 		}
 		return "", errors.New(msg)
 	}
 	return out.String(), nil
 }
 
-// saidByDevopsy says whether every line of msg is one of devopsy's (report.Prefix).
-func saidByDevopsy(msg string) bool {
-	for _, l := range strings.Split(msg, "\n") {
-		if !strings.HasPrefix(l, report.Prefix) {
-			return false
-		}
+// heldRun runs cmd with its stderr held, read apart by a token of its own when prove (a devopsy
+// it starts, never Docker: report.Holding): what it said comes back in order, its own lines the
+// ones it proved, never ones that only start like them. Its caller passes them on, proven again
+// with the session's (report.Held.PassOn, report.Said).
+func heldRun(cmd *exec.Cmd, prove bool) (*report.Held, error) {
+	env := cmd.Env
+	if env == nil {
+		env = os.Environ()
 	}
-	return true
+	var r *report.ProofReader
+	var h *report.Held
+	cmd.Env, r, h = report.Holding(env, prove)
+	cmd.Stderr = r
+	err := cmd.Run()
+	r.Flush()
+	return h, err
 }
 
 func (d CLI) ID(ref string) (string, error) {
@@ -197,8 +214,9 @@ const NoReleaseComposeEnv = "DEVOPSY_INTERNAL_NO_RELEASE_COMPOSE"
 // when no service is under a profile (both configs are then the same), and
 // otherwise keeps of it the services the plain config has (activeOf), so
 // which are active is compose's own reading.
-func ListCompose(rel string, door bool) ([]Service, error) {
-	config := func(args []string) ([]Service, error) { return listCompose(rel, door, args...) }
+// said is where the listing's own lines go on, devopsy's own writer (listCompose).
+func ListCompose(rel string, door bool, said report.Prover) ([]Service, error) {
+	config := func(args []string) ([]Service, error) { return listCompose(rel, door, said, args...) }
 	if !doorBuildsIn(rel, door) {
 		return config(plainConfig)
 	}
@@ -222,8 +240,8 @@ func listDoorBuilds(config func(args []string) ([]Service, error)) ([]Service, e
 
 // ListComposeAll is ListCompose of every profile's services: the labels of
 // what a copy, a take and an export write (parentData).
-func ListComposeAll(rel string, door bool) ([]Service, error) {
-	return listCompose(rel, door, everyProfileConfig...)
+func ListComposeAll(rel string, door bool, said report.Prover) ([]Service, error) {
+	return listCompose(rel, door, said, everyProfileConfig...)
 }
 
 var (
@@ -256,19 +274,22 @@ func activeOf(all, plain []Service) ([]Service, error) {
 }
 
 // listCompose reads the services of the release at rel through compose config (args), its
-// stderr held: on a failure compose's words go inside devopsy's error (a raw "error while
-// interpolating" line would stand apart from what it fails), devopsy's own lines passed on as
-// they were said; on a success all of it passes on (compose's warnings).
-func listCompose(rel string, door bool, args ...string) ([]Service, error) {
-	var out, errb bytes.Buffer
+// stderr held and read apart by a token of its own (heldRun): devopsy's own lines are the ones it
+// proved, never ones that start like them. On a failure compose's words go inside devopsy's error
+// (a raw "error while interpolating" line would stand apart from what it fails), devopsy's own
+// lines passed on to said as they were said; on a success all of it passes on to said (compose's
+// warnings), devopsy's lines as said's own (the session's proof).
+func listCompose(rel string, door bool, said report.Prover, args ...string) ([]Service, error) {
+	var out bytes.Buffer
 	cmd := exec.Command("devopsy", args...)
 	cmd.Dir = filepath.Join(rel, codeDir)
 	cmd.Env = append(os.Environ(), NoReleaseComposeEnv+"=1")
-	cmd.Stdout, cmd.Stderr = &out, &errb
-	if err := cmd.Run(); err != nil {
-		return nil, composeFailed(errb.String(), err, os.Stderr)
+	cmd.Stdout = &out
+	h, err := heldRun(cmd, true)
+	if err != nil {
+		return nil, composeFailed(h, err, said)
 	}
-	_, _ = os.Stderr.Write(errb.Bytes())
+	h.PassOn(said)
 	svcs, err := ParseComposeConfig(out.Bytes(), doorBuildsIn(rel, door))
 	for i := range svcs {
 		svcs[i].BuildKey = BuildKey(svcs[i].BuildSpec, cmd.Dir)
@@ -276,23 +297,15 @@ func listCompose(rel string, door bool, args ...string) ([]Service, error) {
 	return svcs, err
 }
 
-// composeFailed is a failed compose config's error, stderr what it said: devopsy's own lines
-// passed on to said as they were, compose's inside the error; err when it said nothing.
-func composeFailed(stderr string, err error, said io.Writer) error {
-	var own, compose []string
-	for _, l := range strings.Split(strings.TrimSpace(stderr), "\n") {
-		switch {
-		case l == "":
-		case saidByDevopsy(l):
-			own = append(own, l)
-		default:
-			compose = append(compose, l)
-		}
-	}
+// composeFailed is a failed compose config's error, h what it said: devopsy's own lines (proven)
+// passed on to said as devopsy's, compose's inside the error; err when it said nothing.
+func composeFailed(h *report.Held, err error, said report.Prover) error {
+	own, compose := h.Lines()
 	switch {
 	case len(compose) > 0:
-		if len(own) > 0 {
-			_, _ = io.WriteString(said, strings.Join(own, "\n")+"\n")
+		s := report.PassingOn(said)
+		for _, l := range own {
+			s.Proven(l)
 		}
 		return fmt.Errorf("compose config: %s", strings.Join(compose, ": "))
 	case len(own) > 0:

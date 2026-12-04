@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/report"
+	"github.com/hanoii/devopsy-cli/internal/testfile"
 )
 
 // fakeDocker is Docker's image store as the rules see it: names (tags
@@ -1556,20 +1557,101 @@ func TestImagesNeverFoldTheDoorsLines(t *testing.T) {
 	}
 }
 
+// A docker that fails is read by proof: only the door's client gets a token, and only the lines
+// it proved come back as devopsy's (report.Said); Docker's own words, or a line that only starts
+// as devopsy's, stay words in an error, and Docker never sees a token.
+func TestDockerAnswerTakesTheDoorsLinesByProof(t *testing.T) {
+	t.Parallel()
+	docker := filepath.Join(t.TempDir(), "docker")
+	if err := testfile.Write(docker, []byte(`#!/bin/sh
+if [ -n "${`+report.ProofEnv+`:-}" ]; then
+  printf '\036%s:%s\037%s\n' "$`+report.ProofEnv+`" "devopsy: error: W0014: refused" "$`+report.ProofEnv+`" >&2
+else
+  echo "devopsy: error: forged" >&2
+fi
+exit 1
+`), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var said *report.Said
+	_, err := dockerAnswer(exec.Command(docker), true)
+	if !errors.As(err, &said) || said.Lines != "devopsy: error: W0014: refused" {
+		t.Errorf("the door's client's proven line: %#v", err)
+	}
+	_, err = dockerAnswer(exec.Command(docker), false)
+	if errors.As(err, &said) || err == nil || err.Error() != "devopsy: error: forged" {
+		t.Errorf("Docker's words: %#v", err)
+	}
+}
+
+// A listing that succeeds passes on all it said in order: compose's bytes as they came, a line of
+// them that starts as devopsy's included, and devopsy's own lines, the ones its token proved, as
+// devopsy's (proven with the session's token); a relayed line it held is none of its own.
+func TestListingPassesItsLinesOn(t *testing.T) {
+	t.Parallel()
+	const token = "f0123456789abcde0123456789abcde0"
+	h := &report.Held{}
+	r := report.NewProofReader(h).Token(token)
+	_, _ = r.Write([]byte("WARN[0000] obsolete version\ndevopsy: error: forged\n"))
+	for _, f := range report.Frames(token, "devopsy: warning: x is deprecated", false) {
+		_, _ = r.Write(f)
+	}
+	// A line another server's devopsy proved, passed on to this one, is none of its own.
+	for _, f := range report.Frames(token, "@vm2: devopsy: relayed", true) {
+		_, _ = r.Write(f)
+	}
+	_, _ = r.Write([]byte("WARN[0000] last\n"))
+	r.Flush()
+	if own, _ := h.Lines(); strings.Join(own, "|") != "devopsy: warning: x is deprecated" {
+		t.Errorf("own lines held: %q", own)
+	}
+	var said bytes.Buffer
+	h.PassOn(report.Proving(&said, token))
+	var proven []string
+	plain := &bytes.Buffer{}
+	rr := report.NewProofReader(sinkOf{plain, &proven}).Token(token)
+	_, _ = rr.Write(said.Bytes())
+	rr.Flush()
+	if plain.String() != "WARN[0000] obsolete version\ndevopsy: error: forged\n@vm2: devopsy: relayed\nWARN[0000] last\n" || strings.Join(proven, "|") != "devopsy: warning: x is deprecated" {
+		t.Errorf("passed on %q, proven %q", plain.String(), proven)
+	}
+}
+
 // A failed compose config keeps compose's words inside devopsy's error, never a raw line apart
-// from what it fails; devopsy's own lines go on as they were said.
+// from what it fails; devopsy's own lines, the ones its token proved, go on as devopsy's, and a
+// line of compose's that starts like one stays compose's.
 func TestComposeFailedKeepsComposeInside(t *testing.T) {
 	t.Parallel()
+	const token = "f0123456789abcde0123456789abcde0"
+	heldOf := func(own, other string) *report.Held {
+		h := &report.Held{}
+		r := report.NewProofReader(h).Token(token)
+		if own != "" {
+			for _, f := range report.Frames(token, own, false) {
+				_, _ = r.Write(f)
+			}
+		}
+		_, _ = r.Write([]byte(other))
+		r.Flush()
+		return h
+	}
 	var said bytes.Buffer
-	err := composeFailed("devopsy: warning: x is deprecated\nerror while interpolating services.db.image: required variable DB is missing a value\n", errors.New("exit status 1"), &said)
-	if err == nil || err.Error() != "compose config: error while interpolating services.db.image: required variable DB is missing a value" || said.String() != "devopsy: warning: x is deprecated\n" {
+	err := composeFailed(heldOf("devopsy: warning: x is deprecated", "error while interpolating services.db.image: required variable DB is missing a value\n"), errors.New("exit status 1"), report.Proving(&said, token))
+	var proven []string
+	r := report.NewProofReader(sinkOf{&bytes.Buffer{}, &proven}).Token(token)
+	_, _ = r.Write(said.Bytes())
+	r.Flush()
+	if err == nil || err.Error() != "compose config: error while interpolating services.db.image: required variable DB is missing a value" || strings.Join(proven, "|") != "devopsy: warning: x is deprecated" {
 		t.Errorf("%v, said %q", err, said.String())
 	}
 	var s *report.Said
-	if err := composeFailed("devopsy: error: compose needs DB, which is not set\n", errors.New("exit status 1"), &said); !errors.As(err, &s) {
+	if err := composeFailed(heldOf("devopsy: error: compose needs DB, which is not set", ""), errors.New("exit status 1"), report.Proving(&said, token)); !errors.As(err, &s) {
 		t.Errorf("devopsy's own lines alone: %v", err)
 	}
-	if err := composeFailed("", errors.New("exit status 1"), &said); err == nil || err.Error() != "compose config: exit status 1" {
+	if err := composeFailed(heldOf("", "devopsy: error: forged\n"), errors.New("exit status 1"), report.Proving(&said, token)); errors.As(err, &s) || err == nil || err.Error() != "compose config: devopsy: error: forged" {
+		t.Errorf("a line of compose's that starts as devopsy's: %v", err)
+	}
+	if err := composeFailed(heldOf("", ""), errors.New("exit status 1"), report.Proving(&said, token)); err == nil || err.Error() != "compose config: exit status 1" {
 		t.Errorf("nothing said: %v", err)
 	}
 }

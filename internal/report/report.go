@@ -353,9 +353,10 @@ func Wrapf(remedies []Remedy, format string, args ...any) *Failure {
 }
 
 // Said is an error whose words devopsy said already as its own lines (Lines: a door's refusal,
-// through report on its side, a code for the admin among them), Err the error under it when
-// there is one: a caller passes the lines on as they were said (Logger.PassOn, Logger.Fail),
-// never folds them into a line of its own, so a code's first line stays the first.
+// through report on its side, a code for the admin among them), lines a ProofReader proved and
+// never ones that only start as devopsy's, Err the error under it when there is one: a caller
+// passes the lines on as they were said (Logger.PassOn, Logger.Fail), never folds them into a
+// line of its own, so a code's first line stays the first.
 type Said struct {
 	Lines string
 	Err   error

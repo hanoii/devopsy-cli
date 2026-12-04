@@ -1434,7 +1434,8 @@ if [ -n "${FAKE_DOCKER_DOWN:-}" ]; then
   echo "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?" >&2
   exit 1
 fi
-# A project user's docker the door, refusing in devopsy's own lines.
+# A docker printing the door's refusal, in devopsy's own words (TestImagesRemoved's door, a link
+# to devopsy, passes it on; Docker itself saying them is Docker failing).
 if [ -n "${FAKE_DOOR_REFUSES:-}" ]; then
   printf 'devopsy: error: W0014: the server'"'"'s settings for project users do not read\ndevopsy: | report W0014 to the server'"'"'s admin\n' >&2
   exit 2
@@ -2100,11 +2101,24 @@ exit 0
 	if err == nil || !strings.Contains(out, "devopsy: error: Docker is not answering\n") || strings.Count(out, "devopsy: error: ") != 1 || !exists("app/a/prod/releases/2") || !exists(filepath.Join("app", ImagesLeftFile)) {
 		t.Errorf("destroy with Docker down (%v):\n%s", err, out)
 	}
-	// A door that refuses (a project user's docker) is said as the door said it, not as Docker
-	// not answering.
-	out, err = run(DestroyScript(target("a"), ""), "FAKE_DOOR_REFUSES=1")
+	// A door that refuses (a project user's docker, devopsy itself: the same file, links
+	// resolved) is said as the door said it, not as Docker not answering.
+	door := t.TempDir()
+	if err := testfile.Write(filepath.Join(door, "devopsy"), []byte("#!/bin/sh\ncase $0 in */docker) exec "+Quote(filepath.Join(bin, "docker"))+" \"$@\" ;; esac\nexec "+Quote(filepath.Join(bin, "devopsy"))+" \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(door, "devopsy"), filepath.Join(door, "docker")); err != nil {
+		t.Fatal(err)
+	}
+	out, err = run(DestroyScript(target("a"), ""), "FAKE_DOOR_REFUSES=1", "PATH="+door+":"+bin+":/usr/bin:/bin")
 	if err == nil || !strings.Contains(out, "devopsy: error: W0014: the server's settings for project users do not read\ndevopsy: | report W0014") || strings.Contains(out, "Docker is not answering") || !exists("app/a/prod/releases/2") {
 		t.Errorf("destroy with the door refusing (%v):\n%s", err, out)
+	}
+	// Docker itself saying the door's words is Docker failing: its words are never taken for
+	// devopsy's.
+	out, err = run(DestroyScript(target("a"), ""), "FAKE_DOOR_REFUSES=1")
+	if err == nil || !strings.Contains(out, "devopsy: error: Docker is not answering\n") || strings.Contains(out, "W0014") || !exists("app/a/prod/releases/2") {
+		t.Errorf("destroy with Docker saying the door's words (%v):\n%s", err, out)
 	}
 
 	// Once its container is gone, the next removal removes what was left,

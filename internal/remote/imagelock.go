@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/images"
-	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
 // The server's image lock in a script, and a release's fetch under it.
@@ -124,13 +123,19 @@ image_lock() {
       return ` + strconv.Itoa(LockGaveUpExit) + `
     fi
     ` + sayTook("il_t", `"done waiting for the server's images"`) + `  fi
-  if [ "$1" = exclusive ] && ! il_said=$(docker version 2>&1 >/dev/null); then
+  # A project user's docker is the door's client, this devopsy (the same file, links resolved),
+  # given the session's token: its refusal arrives proven, passed on as it said it. Docker
+  # itself gets none.
+  il_door=
+  [ "$1" != exclusive ] || il_door=$(unset -f devopsy; d=$(command -v docker) && v=$(command -v devopsy) && [ "$(readlink -f "$d")" = "$(readlink -f "$v")" ] && echo y) || il_door=
+  if [ "$1" = exclusive ] && ! if [ -n "$il_door" ]; then il_said=$(` + proofAssign + `docker version 2>&1 >/dev/null); else il_said=$(docker version 2>&1 >/dev/null); fi; then
     il_busy="Docker is not answering"
-    # A project user's docker is the door: its refusal, in devopsy's own lines, as it said it.
-    case $il_said in
-      "` + report.Prefix + `"*) il_busy="the door refused" ; printf '%s\n' "$il_said" >&2 ;;
-      *) [ "${3:-}" = now ] || devopsy --say error "$il_busy" ;;
-    esac
+    if [ -n "$il_door" ] && [ -n "$il_said" ]; then
+      il_busy="the door refused"
+      printf '%s\n' "$il_said" >&2
+    else
+      [ "${3:-}" = now ] || devopsy --say error "$il_busy"
+    fi
     exec 8>&-
     # No wait gave up: a failure, as imagesLock.take's.
     return 1

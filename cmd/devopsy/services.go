@@ -251,7 +251,7 @@ func planStarts(cwd string, names []string, o startOpts) (starts, error) {
 	}
 	var changed []string
 	if o.recreate {
-		changed = images.Recreate(images.CLI{}, composeName(cwd), remote.ReleaseFile(filepath.Join(cwd, cli.ProjectDirName), ""))
+		changed = images.Recreate(images.CLI{Door: behindDoor()}, composeName(cwd), remote.ReleaseFile(filepath.Join(cwd, cli.ProjectDirName), ""))
 	}
 	s.again = intersect(s.names, changed)
 	for _, n := range gone {

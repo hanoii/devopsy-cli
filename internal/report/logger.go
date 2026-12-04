@@ -84,8 +84,9 @@ func (l *Logger) Say(lv Level, msg string, details []string, remedies ...Remedy)
 }
 
 // PassOn writes lines, devopsy's own lines said elsewhere already (Said: a door's, through
-// report on its side), as they were said: masked, teed and painted as Say's, never reworded,
-// so a code's first line stays the first.
+// report on its side), as they were said: masked, teed, painted and proven as Say's, never
+// reworded, so a code's first line stays the first. Only lines another devopsy proved come here,
+// never ones read by their words: they go out as this devopsy's own.
 func (l *Logger) PassOn(lines string) {
 	l.write(strings.Split(strings.TrimSuffix(lines, "\n"), "\n"))
 }
