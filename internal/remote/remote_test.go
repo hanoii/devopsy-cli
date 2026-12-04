@@ -3763,6 +3763,64 @@ func TestRestartLastResortHolds(t *testing.T) {
 	}
 }
 
+// The restart's get_images reads no check's code (it says its exit in a warning, "getting the
+// images of <id> failed (<exit>)"), so its img restore calls never ask for one (CheckCodesEnv),
+// while the fetch's img check, read by fr_refuses, does.
+//
+// Bug: img asks for a check's codes on every action (releaseImages defines it with checkCall),
+// so the restart's img restore --restart --as-built, refused (an own image with no bookmark:
+// images.Set.unhold, the unheld lines), exits CheckRefusedExit, and the restart's warning says
+// "failed (5)", a code between devopsy's pieces, to the operator.
+func TestRestartImagesNeverAskForCheckCodes(t *testing.T) {
+	t.Parallel()
+	bin := t.TempDir()
+	write(t, filepath.Join(bin, "devopsy"), oldHoldsFake)
+	fakeImageTools(t, bin)
+	// Every --images call logged with its ask (0 for none), then on to the dispatcher.
+	if err := os.Rename(filepath.Join(bin, "devopsy"), filepath.Join(bin, "devopsy.images")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(bin, "devopsy"), "#!/bin/sh\ncase \"$1\" in --images) printf '%s %s\\n' \"${"+CheckCodesEnv+":-0}\" \"$*\" >>\"$FAKE_ROOT/images.calls\" ;; esac\nexec \"$(dirname \"$0\")/devopsy.images\" \"$@\"\n")
+	if err := os.Chmod(filepath.Join(bin, "devopsy"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	tg := &Target{Name: "prod", Path: "app/prod", Mode: ModeBuild, Address: "vm1:prod", Project: &Project{Name: "app"}}
+	base := filepath.Join(root, tg.Path)
+	release := func(id string, env ...string) (string, error) {
+		t.Helper()
+		write(t, filepath.Join(base, "releases", id, CodeDir, ".devopsy", "compose.yaml"), "services: {}\n")
+		cmd := exec.Command("sh", "-c", ActivateScript(tg, id, false, "app-prod", Phases{Run: []string{"deploy"}}, nil))
+		cmd.Env = append([]string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_ROOT=" + root}, env...)
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	if out, err := release("1", "IMG=I1"); err != nil {
+		t.Fatalf("release 1 (%v):\n%s", err, out)
+	}
+	if out, err := release("2", "IMG=I2", "FAIL_RUN=4"); err == nil || !strings.Contains(out, "restarting 1 with its own run step") {
+		t.Fatalf("release 2's run step did not fail into the restart (%v):\n%s", err, out)
+	}
+	restores, checks := 0, 0
+	for _, l := range strings.Split(readFile(filepath.Join(root, "images.calls")), "\n") {
+		switch {
+		case strings.Contains(l, " restore --restart "):
+			restores++
+			if !strings.HasPrefix(l, "0 ") {
+				t.Errorf("the restart's get_images asks for a check's codes, which it never reads: %s", l)
+			}
+		case strings.Contains(l, " check "):
+			checks++
+			if !strings.HasPrefix(l, "1 ") {
+				t.Errorf("the fetch's img check does not ask for its refusal's code, which fr_refuses reads: %s", l)
+			}
+		}
+	}
+	if restores == 0 || checks == 0 {
+		t.Errorf("no restart's img restore (%d) or fetch's img check (%d) logged:\n%s", restores, checks, readFile(filepath.Join(root, "images.calls")))
+	}
+}
+
 // The restart's hold outlives a later failed release whose database
 // never ran (review): release 1 held on I2 by release 2's restart, then
 // release 3 (I3, 12.1) fails before its database ran, so the history
