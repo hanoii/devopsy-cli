@@ -513,7 +513,9 @@ func (r *ProofReader) read(data []byte, final bool) {
 				continue
 			}
 		}
-		if len(r.tokens) > 0 && (c == frameStart || c == frameEnd) {
+		// A frame's start is read with no token too: a whole frame of another's token shows its
+		// text alone (foreign), whatever the reader holds.
+		if c == frameStart || len(r.tokens) > 0 && c == frameEnd {
 			var n int
 			var f frame
 			if c == frameStart {
@@ -628,11 +630,24 @@ func (r *ProofReader) stray(b []byte, final bool) (n int, f frame, ok bool) {
 }
 
 // frame reads the frame starting at b[0] (frameStart): how many bytes it took, -1 to wait for
-// more (unless final). One cut short leaves its text as plain output and takes no further than
-// what broke it (a newline, another frame's start, an end with no token), which is read again;
-// one that ends with the token but no newline after it, its end and token taken out too. With no
-// token after it, it is a stray start (stray).
+// more (unless final). A whole frame of a token the reader does not hold shows its text alone,
+// unproven (foreign). One of its own cut short leaves its text as plain output and takes no
+// further than what broke it (a newline, another frame's start, an end with no token), which is
+// read again; one that ends with the token but no newline after it, its end and token taken out
+// too. With no token of its own after it, it is a stray start (stray); with none held, a start
+// that begins no whole frame is plain output.
 func (r *ProofReader) frame(b []byte, final bool) (int, frame) {
+	if k := digitsIn(b[1:]); k == tokenLen && !r.isToken(b[1:1+tokenLen]) || k < tokenLen && 1+k == len(b) && !final {
+		switch n, text := foreign(b, final); {
+		case n < 0:
+			return -1, frame{}
+		case n > 0:
+			return n, frame{text: text}
+		}
+	}
+	if len(r.tokens) == 0 {
+		return 1, frame{text: b[:1]}
+	}
 	if n, f, ok := r.stray(b, final); ok {
 		return n, f
 	}
@@ -677,6 +692,56 @@ func (r *ProofReader) frame(b []byte, final bool) (int, frame) {
 				return after + 1, frame{whole: true, kind: kind, text: b[start:e]}
 			}
 			return after, frame{text: b[start:e]}
+		}
+	}
+}
+
+// foreign reads a whole frame at b's start (b[0] is frameStart) by its shape alone: a token's
+// length of hex digits, a kind, its text, a frame's end and the same digits. n is its length
+// through the end's digits, text its text; 0 when b starts none (cut short by a newline, another
+// frame's start or maxFrame, an end with other digits), -1 when b may still become one (unless
+// final). The reader shows such a frame's text alone, a frame of another's token (a part of a
+// server's log whose token was not kept, a step's or a container's forgery), so no token shows
+// wherever it starts.
+func foreign(b []byte, final bool) (int, []byte) {
+	head := 1 + tokenLen
+	if k := digitsIn(b[1:]); k < tokenLen {
+		if 1+k == len(b) && !final {
+			return -1, nil
+		}
+		return 0, nil
+	}
+	if head == len(b) {
+		if final {
+			return 0, nil
+		}
+		return -1, nil
+	}
+	if p, _ := kindOf(b[head]); p == noKind {
+		return 0, nil
+	}
+	for e := head + 1; ; e++ {
+		switch {
+		case e >= maxFrame:
+			return 0, nil
+		case e == len(b) && final:
+			return 0, nil
+		case e == len(b):
+			return -1, nil
+		}
+		switch b[e] {
+		case '\n', frameStart:
+			return 0, nil
+		case frameEnd:
+			k := digitsIn(b[e+1:])
+			after := e + 1 + k
+			switch {
+			case k < tokenLen && after == len(b) && !final:
+				return -1, nil
+			case k == tokenLen && bytes.Equal(b[e+1:after], b[1:head]):
+				return after, b[head+1 : e]
+			}
+			return 0, nil
 		}
 	}
 }

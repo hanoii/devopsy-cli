@@ -83,7 +83,9 @@ func TestProofReader(t *testing.T) {
 		{"an end with no start", announce + "evil" + "\x1f" + testToken + "\n", "evil\n"},
 		{"an end with the token's first digits", announce + "evil\x1f" + testToken[:9] + "x\n", "evil" + testToken[:9] + "x\n"},
 		{"an end with other digits", announce + "evil\x1f" + "012345678" + "x\n", "evil012345678x\n"},
-		{"another token", announce + "\x1e" + strings.Repeat("a", 32) + ":devopsy: x\x1f" + strings.Repeat("a", 32) + "\n", strings.Repeat("a", 32) + ":devopsy: x" + strings.Repeat("a", 32) + "\n"},
+		{"another token", announce + "\x1e" + strings.Repeat("a", 32) + ":devopsy: x\x1f" + strings.Repeat("a", 32) + "\n", "devopsy: x\n"},
+		{"another token's frame inside a line", announce + "50%\x1e" + strings.Repeat("a", 32) + ":devopsy: x\x1f" + strings.Repeat("a", 32) + " done\n", "50%devopsy: x done\n"},
+		{"another token's frame ended by other digits", announce + "\x1e" + strings.Repeat("a", 32) + ":x\x1f" + strings.Repeat("b", 32) + "\n", strings.Repeat("a", 32) + ":x" + strings.Repeat("b", 32) + "\n"},
 		{"a start with the token's first digits", announce + "\x1e" + testToken[:20] + "zz\n", testToken[:20] + "zz\n"},
 		{"a start with other digits", announce + "\x1e" + "0123456789abcdef0123" + "zz\n", "0123456789abcdef0123zz\n"},
 		{"a start with more digits than a token", announce + "\x1e" + strings.Repeat("0", 40) + "zz\n", strings.Repeat("0", 40) + "zz\n"},
@@ -98,8 +100,8 @@ func TestProofReader(t *testing.T) {
 		{"a second announcement", announce + ProofAnnounce + strings.Repeat("a", 32) + "\n" + framed(':', "devopsy: one"), ProofAnnounce + strings.Repeat("a", 32) + "\n[P:devopsy: one]"},
 		{"an announcement after an unended row", "x" + announce + framed(':', "y"), "x\n[P:y]"},
 		{"an announcement after an unended row, then another", "banner" + announce + "x" + ProofAnnounce + strings.Repeat("a", 32) + "\n", "banner\nx" + ProofAnnounce + strings.Repeat("a", 32) + "\n"},
-		{"frames before any announcement", framed(':', "devopsy: x") + announce, framed(':', "devopsy: x")},
-		{"a token that is none", ProofAnnounce + "0123\n" + framed(':', "y") + announce + framed(':', "z"), ProofAnnounce + "0123\n" + framed(':', "y") + "[P:z]"},
+		{"frames before any announcement", framed(':', "devopsy: x") + announce, "devopsy: x\n"},
+		{"a token that is none", ProofAnnounce + "0123\n" + framed(':', "y") + announce + framed(':', "z"), ProofAnnounce + "0123\n" + "y\n[P:z]"},
 		{"an announcement too long", ProofAnnounce + strings.Repeat("a", 40) + "\n" + announce + framed(':', "z"), ProofAnnounce + strings.Repeat("a", 40) + "\n[P:z]"},
 		{"a script's text that says how to announce", "ssh h sh -c\nprintf '" + ProofAnnounce + "%s\\n' \"$dv_proof\" >&2\n" + announce + framed(':', "z"), "ssh h sh -c\nprintf '" + ProofAnnounce + "%s\\n' \"$dv_proof\" >&2\n[P:z]"},
 		{"an announcement in capitals", ProofAnnounce + strings.ToUpper(testToken) + "\n" + announce + framed(':', "z"), ProofAnnounce + strings.ToUpper(testToken) + "\n[P:z]"},
@@ -143,14 +145,15 @@ func TestProofReader(t *testing.T) {
 	}
 	// Several tokens given (a server log's parts) prove a frame by any of them, its end's token
 	// its start's: one that starts with one and ends with another is plain output, the end and
-	// its token taken out as an end with no start's, and so is a frame of a token not given.
+	// its token taken out as an end with no start's; a whole frame of a token not given shows its
+	// text alone.
 	other, third := strings.Repeat("b", 32), strings.Repeat("c", 32)
 	byToken := func(start, end, text string) string { return "\x1e" + start + ":" + text + "\x1f" + end + "\n" }
 	rec = &recorder{}
 	r = NewProofReader(rec).Tokens(testToken, "none", other)
 	_, _ = r.Write([]byte(byToken(testToken, testToken, "a") + byToken(other, other, "b") + byToken(testToken, other, "mixed") + byToken(third, third, "c")))
 	r.Flush()
-	if got, want := rec.String(), "[P:a][P:b]mixed\n"+third+":c"+third+"\n"; got != want {
+	if got, want := rec.String(), "[P:a][P:b]mixed\nc\n"; got != want {
 		t.Errorf("several tokens: %q, want %q", got, want)
 	}
 	// Tokens given, none of them valid (a server log's proofs file empty or cut): its stream

