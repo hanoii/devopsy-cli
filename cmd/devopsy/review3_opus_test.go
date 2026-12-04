@@ -2,6 +2,7 @@ package main
 
 import (
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -62,5 +63,31 @@ func TestMntReadyShowsTheDoorsOtherWords(t *testing.T) {
 	out, code := runDevopsy(t, dir, []string{"PATH=" + bin + ":" + fakeBin(t) + ":/usr/bin:/bin", remote.ProofEnv + "=" + proofToken}, remote.MntReadyFlag, dir)
 	if code != 1 || !strings.Contains(out, warning) {
 		t.Errorf("the door's refusal through --mnt-ready (%d) lost sudo's warning:\n%s", code, out)
+	}
+}
+
+// A release step is the project's: its words are the project's, as a project's command's are,
+// so a step written as devopsy's hidden --say says them as the project's own, never proven as a
+// line of the server's devopsy (internals/sessions.md: --say proves only with a token only a
+// script of devopsy's own sets).
+//
+// Review round 3, a bug: a step's first word that starts with "-" passes every check
+// (checkStepScopes), and the script runs the step as one of its own devopsy calls, the token in
+// its environment (devopsyCall, the head's function, runInPlace's proofEnv), so --say takes it as
+// its own (sayProof): the project's config says, proven, whatever line it likes, a remedy's
+// command included.
+func TestAStepsSayIsTheProjects(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	write(t, filepath.Join(s.dot, "config.yaml"), readString(filepath.Join(s.dot, "config.yaml"))+"  sayer: {release: {prepare: [\"--say warning said-by-the-project\"], run: deploy}}\n", 0o644)
+	out, code := s.run([]string{remote.ProofForgedEnv + "=1"}, "@sayer", "--release")
+	if code != 0 || s.current("sayer") == "" {
+		t.Fatalf("a release whose step is --say (%d):\n%s", code, out)
+	}
+	id := strings.TrimPrefix(s.current("sayer"), "releases/")
+	log := readString(filepath.Join(s.root, "shop", "sayer", "releases", id, remote.LogFile))
+	m := regexp.MustCompile(`(?m)^[0-9-]{10} [0-9:]{8}(.)devopsy: warning: said-by-the-project$`).FindStringSubmatch(log)
+	if m == nil || m[1] != " " {
+		t.Errorf("a step's --say logged as devopsy's own line (%q):\n%s", m, log)
 	}
 }
