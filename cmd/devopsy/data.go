@@ -240,6 +240,7 @@ func dockerRunIO(ctx context.Context, c container, stdin io.Reader, stdout io.Wr
 	trace(append([]string{"docker"}, full...))
 	cmd := exec.CommandContext(ctx, "docker", full...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, errOut
+	cmd.Env = dockerEnv("docker", os.Environ())
 	if stdout == nil {
 		cmd.Stdout = errOut
 	}

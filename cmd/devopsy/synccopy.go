@@ -354,7 +354,7 @@ func syncRsync(ctx context.Context, src dataSet, parent string, owners map[strin
 		"sh", "-c", rsyncDaemonScript)
 	trace(append([]string{"docker"}, start...))
 	startCmd := exec.CommandContext(ctx, "docker", start...)
-	startCmd.Stderr = errOut
+	startCmd.Stderr, startCmd.Env = errOut, dockerEnv("docker", os.Environ())
 	out, err := startCmd.Output()
 	id := strings.TrimSpace(string(out))
 	if err != nil {
@@ -368,7 +368,7 @@ func syncRsync(ctx context.Context, src dataSet, parent string, owners map[strin
 	defer func() {
 		trace([]string{"docker", "rm", "-f", id})
 		cmd := exec.Command("docker", "rm", "-f", id)
-		cmd.Stderr = errOut // stdout: the id again
+		cmd.Stderr, cmd.Env = errOut, dockerEnv("docker", os.Environ()) // stdout: the id again
 		_ = cmd.Run()
 	}()
 	// Its settings are written last: a listing of its modules proves them there.

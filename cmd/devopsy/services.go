@@ -128,7 +128,7 @@ func envValue(env []string, key string) string {
 func runCompose(ctx context.Context, argv, env []string, dir string, stdout io.Writer, detach bool) error {
 	trace(argv)
 	cmd := exec.CommandContext(ctx, "docker", argv[1:]...)
-	cmd.Env, cmd.Dir = env, dir
+	cmd.Env, cmd.Dir = dockerEnv("docker", env), dir
 	cmd.Stdout, cmd.Stderr = stdout, errOut
 	if composeLock != nil {
 		// As fd 9 (ExtraFiles[i] is fd 3+i; nil ones are closed).

@@ -2604,6 +2604,55 @@ func TestDoorRefusesBeforeTheSwitch(t *testing.T) {
 	}
 }
 
+// A project user's compose commands the door refuses, at the operator's terminal: the server's
+// devopsy execs compose with the door's client as its docker, which asks the door through the
+// real sudo, and the door's refusal shows as a line of devopsy's under the server's second mark,
+// never as devopsy's words unproven. A release's prepare step's compose command is refused
+// before anything changed, the step's failure the script's own error after it; a compose command
+// typed on the environment (its stdin no terminal: a -t session's terminal is the command's own)
+// is refused with the door's error alone, the operator's outcome no second one. (A release whose `up` the door refuses is judged by --check-start, which proves its
+// lines on its own: TestDoorRefusesBeforeTheSwitch.)
+func TestDoorRefusalShowsProven(t *testing.T) {
+	const config = "project: doorproven\ndefaults:\n  mode: image\n  release: %s\nenvironments:\n  prod: {}\n"
+	dir := doorProject(t, "doorproven", "services:\n  web:\n"+doorService+"    command: [sleep, infinity]\n", map[string]string{
+		".devopsy/config.yaml": fmt.Sprintf(config, `{prepare: ["run --rm web true"], run: deploy}`),
+	})
+	clean := regexp.MustCompile(`\x1b\[[0-9;?]*[a-zA-Z]|\r`)
+	atTerminal := func(command, log string) string {
+		t.Helper()
+		inTerminal(t, dir, command, log)
+		code := terminalCode(t, log)
+		raw, _ := op(t, "/", "cat "+log)
+		out := clean.ReplaceAllString(raw, "")
+		if code != "exit=1" {
+			t.Fatalf("%s, which the door refuses (%s):\n%s", command, code, out)
+		}
+		if m := regexp.MustCompile(`(?m)^@[^ ]+: devopsy: .*$`).FindAllString(out, -1); m != nil {
+			t.Errorf("%s: lines of devopsy's shown unproven: %q\n%s", command, m, out)
+		}
+		return out
+	}
+	// The prepare step's run, with no user: in the compose file.
+	op(t, dir, `printf 'services:\n  web:\n    image: busybox:1.37\n    security_opt: [no-new-privileges]\n    command: [sleep, infinity]\n' >.devopsy/compose.yaml`)
+	out := atTerminal("devopsy @prod --release", "/tmp/doorproven-step.log")
+	if !regexp.MustCompile(`(?m)^devopsy@[^ ]+: error: .*no user:, where this environment's uid goes`).MatchString(out) {
+		t.Errorf("the door's refusal of the step's run is not a proven line of devopsy's:\n%s", out)
+	}
+	// A good release, then a run with a flag the door does not take.
+	op(t, dir, "printf '%s' "+quote(fmt.Sprintf(config, "deploy"))+" >.devopsy/config.yaml && printf '%s' "+quote("services:\n  web:\n"+doorService+"    command: [sleep, infinity]\n")+" >.devopsy/compose.yaml")
+	if out, code := op(t, dir, "devopsy @prod --release"); code != 0 {
+		t.Fatalf("a good release (%d):\n%s", code, out)
+	}
+	// Its stdin no terminal, so its session is no -t one, whose terminal is the command's own.
+	out = atTerminal("devopsy @prod run --rm --privileged web true </dev/null", "/tmp/doorproven-run.log")
+	if !regexp.MustCompile(`(?m)^devopsy@[^ ]+: error: .*run: flag --privileged`).MatchString(out) {
+		t.Errorf("the door's refusal of a run is not a proven line of devopsy's:\n%s", out)
+	}
+	if errs := regexp.MustCompile(`(?m)^devopsy(@[^ ]+)?: error: `).FindAllString(out, -1); len(errs) != 1 {
+		t.Errorf("%d errors said for a refused run, want the door's alone:\n%s", len(errs), out)
+	}
+}
+
 // A project user's release cut off, its session and its steps that user's and what they ask of
 // Docker the deploy user's, through sudo. The operator killed before the switch cancels it:
 // the prepare step gone, the lock freed, nothing live changed, and the next release goes

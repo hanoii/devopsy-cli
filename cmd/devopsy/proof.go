@@ -83,6 +83,18 @@ func proofFromFD(fd string) string {
 // is held, parsed or folded into a message gets none: its frames would land in words.
 func proofEnv(env []string) []string { return report.WithProof(env, sessionProof) }
 
+// dockerEnv is env for docker, a docker this devopsy runs or execs whose stderr goes to the session
+// as it came (inherited, errOut): the session's token (proofEnv) when it is the door's client (a
+// project user's, doorClient), whose lines and the door's are devopsy's own and which takes it out
+// before it runs the real docker or compose; none for Docker itself, which passes a variable a
+// compose file or a -e names into a container.
+func dockerEnv(docker string, env []string) []string {
+	if doorClient(docker) {
+		return proofEnv(env)
+	}
+	return report.WithProof(env, "")
+}
+
 // syncExecEnv is env for a --sync-exec this devopsy starts, its stderr childErr: on one server
 // the session's token (proofEnv), the child's devopsy saying its lines in this session; across
 // servers none, the child's server's lines coming through the relay of childErr.

@@ -302,6 +302,7 @@ func receiveOne(r *syncReceive, id, base, toDir, toProject string, env map[strin
 	trace(append([]string{"docker"}, run...))
 	cmd := exec.Command("docker", run...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	cmd.Env = dockerEnv("docker", os.Environ())
 	// Once the holder decided (its record gone, or another sync's), nothing may be
 	// written: the copy's container goes.
 	done := make(chan struct{})
@@ -447,8 +448,11 @@ func receiveSession(ctx context.Context, to, id string, it syncReceive) error {
 }
 
 // daemonServe is a sync's daemon serving one connection on the command's stdin and stdout.
+// Its stderr is the session's (errOut).
 func daemonServe(ctx context.Context, id string) *exec.Cmd {
-	return exec.CommandContext(ctx, "docker", append([]string{"exec", "-i", id}, door.DaemonServe...)...)
+	c := exec.CommandContext(ctx, "docker", append([]string{"exec", "-i", id}, door.DaemonServe...)...)
+	c.Env = dockerEnv("docker", os.Environ())
+	return c
 }
 
 // daemonListing asks a sync's daemon for its modules, which proves its settings there. Its

@@ -432,9 +432,12 @@ func run() int {
 	if err := keepAcrossExec(startLocks); err != nil {
 		return failErr(err)
 	}
-	// A project's file gets the session's token at a descriptor, compose nothing.
+	// A project's file gets the session's token at a descriptor, compose nothing; a project
+	// user's docker, the door's client, the token as its variable (dockerEnv).
 	var proof *os.File
-	if plan.Path != "docker" {
+	if plan.Path == "docker" {
+		plan.Env = dockerEnv(path, plan.Env)
+	} else {
 		if proof, err = proofFile(); err != nil {
 			return failErr(err)
 		}

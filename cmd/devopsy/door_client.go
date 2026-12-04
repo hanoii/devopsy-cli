@@ -35,8 +35,12 @@ func reachesDocker() bool {
 
 // behindDoor says whether this user's docker is the door: the docker it
 // finds is devopsy (runDocker), and it has no Docker of its own.
-func behindDoor() bool {
-	found, err := exec.LookPath("docker")
+func behindDoor() bool { return doorClient("docker") }
+
+// doorClient says whether docker, a name PATH finds or a path, is the door's client: devopsy
+// itself, links resolved, for a user with no Docker of its own.
+func doorClient(docker string) bool {
+	found, err := exec.LookPath(docker)
 	if err != nil || reachesDocker() {
 		return false
 	}
