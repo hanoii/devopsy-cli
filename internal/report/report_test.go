@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"testing"
 )
@@ -261,14 +262,14 @@ func heldOf(lines string) *Held {
 func TestFailPassesSaidLinesOn(t *testing.T) {
 	t.Parallel()
 	lines := "devopsy: error: W0014: the server's settings for project users do not read\ndevopsy: | report W0014 to the server's admin\n"
-	said := &Said{Held: heldOf(lines), Err: errors.New("exit status 2")}
+	said := func() *Said { return &Said{Held: heldOf(lines), Err: errors.New("exit status 2")} }
 	var out bytes.Buffer
-	New(&out, false, 0).Fail(said)
+	New(&out, false, 0).Fail(said())
 	if out.String() != lines {
 		t.Errorf("said alone:\n%s", out.String())
 	}
 	out.Reset()
-	New(&out, false, 0).Fail(fmt.Errorf("the door: %w: nothing changed", said))
+	New(&out, false, 0).Fail(fmt.Errorf("the door: %w: nothing changed", said()))
 	if want := lines + "devopsy: the door: as said above: nothing changed\n"; out.String() != want {
 		t.Errorf("said wrapped:\n%s\nwant:\n%s", out.String(), want)
 	}
@@ -323,14 +324,14 @@ func TestSettleSaysOneError(t *testing.T) {
 // lines passed on first: one error said one way by every helper.
 func TestWordsKeepsAWrappersWords(t *testing.T) {
 	t.Parallel()
-	said := &Said{Held: heldOf("devopsy: error: refused"), Err: errors.New("exit status 2")}
+	said := func() *Said { return &Said{Held: heldOf("devopsy: error: refused"), Err: errors.New("exit status 2")} }
 	var out bytes.Buffer
 	l := New(&out, false, 0)
-	if got, want := l.Words(fmt.Errorf("docker inspect: %w", said)), "docker inspect: as said above"; got != want {
+	if got, want := l.Words(fmt.Errorf("docker inspect: %w", said())), "docker inspect: as said above"; got != want {
 		t.Errorf("Words: %q, want %q", got, want)
 	}
 	out.Reset()
-	l.Sayf(WarnLevel, "could not list: %v", fmt.Errorf("docker inspect: %w", said))
+	l.Sayf(WarnLevel, "could not list: %v", fmt.Errorf("docker inspect: %w", said()))
 	if want := "devopsy: warning: refused\ndevopsy: warning: could not list: docker inspect: as said above\n"; out.String() != want {
 		t.Errorf("Sayf:\n%s\nwant:\n%s", out.String(), want)
 	}
@@ -370,6 +371,33 @@ func TestAHeldErrorGoingOnIsAWarning(t *testing.T) {
 	}
 }
 
+// A held devopsy's lines are passed on once, by the first message that says an error holding them,
+// every later one saying "as said above" in their place, the one error said once however many
+// wrappers say it; a Logger that writes nowhere (io.Discard) neither passes them on nor uses
+// them up. Once passed on as a warning (the command going on there), an error that fails with
+// them later still says an error, its own.
+func TestASaidIsPassedOnOnce(t *testing.T) {
+	t.Parallel()
+	const lines = "devopsy: error: refused\n"
+	said := &Said{Held: heldOf(lines), Err: errors.New("exit status 2")}
+	New(io.Discard, false, 0).Fail(said)
+	var out bytes.Buffer
+	l := New(&out, false, 0)
+	l.Fail(fmt.Errorf("could not bookmark: %w", said))
+	l.Warn("could not record", l.Words(said))
+	l.Fail(said)
+	if want := lines + "devopsy: could not bookmark: as said above\ndevopsy: warning: could not record\ndevopsy: | as said above\n"; out.String() != want {
+		t.Errorf("said three times:\n%s\nwant:\n%s", out.String(), want)
+	}
+	out.Reset()
+	said = &Said{Held: heldOf(lines), Err: errors.New("exit status 2")}
+	l.GoesOn(said)
+	l.Fail(fmt.Errorf("could not record: %w", said))
+	if want := "devopsy: warning: refused\ndevopsy: error: could not record: as said above\n"; out.String() != want {
+		t.Errorf("a warning, then a failure:\n%s\nwant:\n%s", out.String(), want)
+	}
+}
+
 // A Said with no lines (the door exiting 2, doorAskRefused, with nothing on its stderr: a Go
 // panic's exit is 2 too) said nothing: wrapped, it is said as its error under it, never "as said
 // above" with nothing above (SaidIn).
@@ -406,7 +434,7 @@ func TestFailureErrSaidOnce(t *testing.T) {
 		t.Errorf("a Said under a Failure's Err:\n%s\nwant:\n%s", out.String(), want)
 	}
 	out.Reset()
-	l.Fail(Wrapf(nil, "%w: nothing pruned", said))
+	l.Fail(Wrapf(nil, "%w: nothing pruned", &Said{Held: heldOf("devopsy: error: refused"), Err: errors.New("exit status 2")}))
 	if want := "devopsy: error: refused\ndevopsy: as said above: nothing pruned\n"; out.String() != want {
 		t.Errorf("a Said under a Wrapf:\n%s\nwant:\n%s", out.String(), want)
 	}

@@ -180,12 +180,19 @@ func (l *Logger) wordsAt(lv Level, err error) string {
 
 // sayHeld passes s's Held on through l (replay) as a message at lv says it: at the error level as
 // it was said, the command failing with it; at any other, shown or not, the command going on, its
-// error line a warning, never lower.
+// error line a warning, never lower. Once only, whichever message says it first (Said.saidAs),
+// every later one saying "as said above" alone; through a Logger that writes nowhere
+// (io.Discard), not at all, kept for one that writes.
 func (l *Logger) sayHeld(s *Said, lv Level) {
+	if l.w == io.Discard {
+		return
+	}
 	if lv != ErrorLevel {
 		lv = WarnLevel
 	}
-	l.replay(s.Held, lv)
+	if s.said.CompareAndSwap(0, int32(lv)+1) {
+		l.replay(s.Held, lv)
+	}
 }
 
 // GoesOn is what a caller that goes on past err, dropping it, says of it: the lines a held
@@ -198,9 +205,10 @@ func (l *Logger) GoesOn(err error) {
 }
 
 // outcome is lv for what wraps a held devopsy's error said above (Said, SaidIn): info at the
-// error level, its outcome, as a refusal's is, since that line is the one error; lv otherwise.
+// error level, its outcome, as a refusal's is, when that line was said as an error, the one
+// error; lv otherwise, an error said once as a warning still failing here.
 func outcome(lv Level, err error) Level {
-	if _, said := SaidIn(err); said && lv == ErrorLevel {
+	if s, said := SaidIn(err); said && lv == ErrorLevel && s.saidAs() == ErrorLevel {
 		return InfoLevel
 	}
 	return lv
@@ -335,8 +343,9 @@ func (l *Logger) SayErr(lv Level, err error, more ...Remedy) {
 		}
 	}
 	fixes = append(fixes, more...)
-	// Said lines alone, with nothing else to say under them, are said once they are passed on.
-	if _, said := SaidIn(err); said && msg == asSaidAbove && len(details) == 0 && len(fixes) == 0 && len(also) == 0 {
+	// Said lines alone, with nothing else to say under them, are said once they are passed on, at
+	// this level or, below the error level, at any.
+	if _, said := SaidIn(err); said && msg == asSaidAbove && len(details) == 0 && len(fixes) == 0 && len(also) == 0 && outcome(lv, err) != ErrorLevel {
 		return
 	}
 	l.Say(outcome(lv, err), msg, details, fixes...)

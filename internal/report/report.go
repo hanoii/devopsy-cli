@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"net/netip"
 	"strings"
+	"sync/atomic"
 	"unicode"
 	"unicode/utf8"
 )
@@ -360,6 +361,17 @@ func Wrapf(remedies []Remedy, format string, args ...any) *Failure {
 type Said struct {
 	Held *Held
 	Err  error
+	// said is the level Held was passed on at plus one (Logger.sayHeld), 0 before: it is passed on
+	// once, however many messages say an error holding it.
+	said atomic.Int32
+}
+
+// saidAs is the level e's Held was passed on at, TraceLevel before it was.
+func (e *Said) saidAs() Level {
+	if n := e.said.Load(); n > 0 {
+		return Level(n - 1)
+	}
+	return TraceLevel
 }
 
 // Error is the lines Held proved, else, with none, the error under them.
