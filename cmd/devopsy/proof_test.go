@@ -110,6 +110,42 @@ func TestErrOutProvesItsOwnLines(t *testing.T) {
 	}
 }
 
+// writes records each write it gets apart.
+type writes struct{ got [][]byte }
+
+func (w *writes) Write(p []byte) (int, error) {
+	w.got = append(w.got, bytes.Clone(p))
+	return len(p), nil
+}
+
+// What errOut passes on as it came (a child's stderr, read in chunks of any size) goes to the
+// session in writes of whole lines, each at most a pipe's atomic write (pipeBuf) unless one line
+// is longer, and an unended tail at once: a frame a child wrote whole is never cut by another
+// writer of the session landing between two writes.
+func TestErrOutWritesWholeLines(t *testing.T) {
+	t.Parallel()
+	frame := string(bytes.Join(report.Frames(proofToken, strings.Repeat("x", 3000), false), nil))
+	long := strings.Repeat("y", pipeBuf+100) + "\n"
+	in := strings.Repeat("a row of compose's\n", 100) + frame + long + "progress 50%"
+	var w writes
+	q := &quietWriter{w: &w}
+	_, _ = q.Write([]byte(in))
+	var all strings.Builder
+	for i, p := range w.got {
+		all.Write(p)
+		last := i == len(w.got)-1
+		if !last && !bytes.HasSuffix(p, []byte("\n")) || len(p) > pipeBuf && bytes.Count(p, []byte("\n")) != 1 {
+			t.Errorf("write %d of %d bytes cuts a line or holds more than one past %d", i, len(p), pipeBuf)
+		}
+		if f := strings.Index(string(p), "\x1e"); f >= 0 && !strings.Contains(string(p), frame) {
+			t.Errorf("write %d cuts the frame", i)
+		}
+	}
+	if all.String() != in || string(w.got[len(w.got)-1]) != "progress 50%" {
+		t.Errorf("passed on %d bytes in %d writes, the last %q", all.Len(), len(w.got), w.got[len(w.got)-1])
+	}
+}
+
 // The upload's stderr is shown and logged (report.Sinks): a line the server's devopsy proved ends
 // the progress line first, as any of the server's bytes do, and reaches the terminal proven, the
 // log as its text.

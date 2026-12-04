@@ -201,9 +201,19 @@ func (q *quietWriter) Write(p []byte) (int, error) {
 	return q.raw(p)
 }
 
-// raw is Write past the relay.
+// pipeBuf is the most one write to a pipe puts in whole on Linux (PIPE_BUF), where servers run:
+// no other writer's bytes land inside it.
+const pipeBuf = 4096
+
+// raw is Write past the relay: p's whole lines in writes of at most pipeBuf each, a line longer
+// than that in one alone, and an unended tail at once (wholeLines), so a frame a child wrote whole
+// reaches the session whole whatever else writes to it, and progress output is never held.
 func (q *quietWriter) raw(p []byte) (int, error) {
-	_, _ = q.w.Write(p)
+	for rest := p; len(rest) > 0; {
+		n := wholeLines(rest, pipeBuf)
+		_, _ = q.w.Write(rest[:n])
+		rest = rest[n:]
+	}
 	q.mu.Lock()
 	if q.plain != nil && len(p) > 0 {
 		_, _ = q.plain.Write(p)
@@ -211,6 +221,18 @@ func (q *quietWriter) raw(p []byte) (int, error) {
 	}
 	q.mu.Unlock()
 	return len(p), nil
+}
+
+// wholeLines is how much of p one write takes: its whole lines up to max bytes, else its first line
+// whole however long, or all of p when it holds no newline.
+func wholeLines(p []byte, max int) int {
+	if i := bytes.LastIndexByte(p[:min(len(p), max)], '\n'); i >= 0 {
+		return i + 1
+	}
+	if i := bytes.IndexByte(p, '\n'); i >= 0 {
+		return i + 1
+	}
+	return len(p)
 }
 
 // close lets go of the file: what its reader still holds (a line whose end never came) is
