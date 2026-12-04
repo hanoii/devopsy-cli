@@ -322,8 +322,9 @@ func logParts(out []byte) [][]byte {
 // session's and indented. A line of the server's log is devopsy's only when a token of the
 // release's proofs (remote.ProofsFile) proves it (serverLogLines), never one a line of the log
 // names. Parts no anchor claims (an operator gone before saving its log) follow at the end, under
-// their own time. The two never overlap: the session's log stops at the switch
-// (remote.SwitchMarker).
+// their own time. A section line is one only when its time parses (logSection): any other is a
+// line of the log, whatever it starts with, and no word of it reaches a heading. The two never
+// overlap: the session's log stops at the switch (remote.SwitchMarker).
 func joinLogs(out []byte) []logRow {
 	files := logParts(out)
 	proofs, session, server := files[0], files[1], files[2]
@@ -335,11 +336,10 @@ func joinLogs(out []byte) []logRow {
 	var parts []*part
 	byTag := map[string]*part{}
 	for _, line := range serverLogLines(server, strings.Fields(string(proofs))) {
-		if head, ok := strings.CutPrefix(line.text, remote.LogSection); ok && !line.own {
-			p := &part{at: head}
-			if len(head) > len(logTime) {
-				p.at, p.tag = head[:len(logTime)], strings.TrimSpace(head[len(logTime):])
-				byTag[p.tag] = p
+		if at, tag, ok := logSection(line); ok {
+			p := &part{at: at, tag: tag}
+			if tag != "" {
+				byTag[tag] = p
 			}
 			parts = append(parts, p)
 			continue
@@ -395,6 +395,24 @@ func joinLogs(out []byte) []logRow {
 		}
 	}
 	return rows
+}
+
+// logSection reads line as a section line of the server's log (remote.LogSection): its time, the
+// logTime layout, and its tag after it, "" with none; false for a line of devopsy's own or one
+// whose time does not parse, which is a line of the log.
+func logSection(line logLine) (at, tag string, ok bool) {
+	head, ok := strings.CutPrefix(line.text, remote.LogSection)
+	if !ok || line.own || len(head) < len(logTime) {
+		return "", "", false
+	}
+	if _, err := time.Parse(logTime, head[:len(logTime)]); err != nil {
+		return "", "", false
+	}
+	rest := head[len(logTime):]
+	if rest != "" && rest[0] != ' ' {
+		return "", "", false
+	}
+	return head[:len(logTime)], strings.TrimSpace(rest), true
 }
 
 // printLog shows --log's rows as a session's lines show (printServers): at a terminal a row of
