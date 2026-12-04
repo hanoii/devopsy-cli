@@ -2626,14 +2626,37 @@ func sshdHelper(mode, ignored string, args []string) {
 	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, sshdEnv+"=") })
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	// Writers, not the files: the command gets pipes of this process's, which close with it.
-	cmd.Stdout, cmd.Stderr = struct{ io.Writer }{os.Stdout}, struct{ io.Writer }{os.Stderr}
+	// Pipes of this process's, not the files, which close with it. sshd ignores SIGPIPE: a
+	// client gone fails a copy to it and never kills sshd, which closes its end of the
+	// command's pipe, so the command's next write there breaks, and its exit is still this one's.
+	signal.Ignore(syscall.SIGPIPE)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		panic(err)
+	}
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		panic(err)
+	}
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		panic(err)
 	}
 	if err := cmd.Start(); err != nil {
 		panic(err)
+	}
+	var copies sync.WaitGroup
+	for _, c := range []struct {
+		dst io.Writer
+		src io.ReadCloser
+	}{{os.Stdout, stdout}, {os.Stderr, stderr}} {
+		copies.Add(1)
+		go func() {
+			defer copies.Done()
+			if _, err := io.Copy(c.dst, c.src); err != nil {
+				_ = c.src.Close()
+			}
+		}()
 	}
 	// Never waited for: ssh ends with its command, whatever its stdin still holds.
 	go func() { _, _ = io.Copy(in, os.Stdin); _ = in.Close() }()
@@ -2644,6 +2667,7 @@ func sshdHelper(mode, ignored string, args []string) {
 			}
 		}
 	}()
+	copies.Wait()
 	_ = cmd.Wait()
 	if st, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); ok && st.Signaled() {
 		os.Exit(255)
