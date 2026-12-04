@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -282,6 +283,24 @@ func runReleaseSteps(cwd string, args []string) int {
 		return usage(nil, cli.UsageError{Flag: cli.ReleaseStepsFlag + " " + strings.Join(args[:3], " "), Word: args[3], Usage: stepsUsage})
 	}
 	kind, phase := args[0], args[1]
+	// Its words judged before anything is read: a usage error exits 2 before anything runs.
+	phases := map[string]func(*remote.Steps) []string{
+		"check":   func(*remote.Steps) []string { return nil },
+		"before":  func(s *remote.Steps) []string { return remote.Commands(s.Before, true) },
+		"prepare": func(s *remote.Steps) []string { return s.Prepare },
+		"run":     func(s *remote.Steps) []string { return []string{s.Run} },
+		"after":   func(s *remote.Steps) []string { return remote.Commands(s.After, true) },
+	}
+	list, ok := phases[phase]
+	switch {
+	case kind == "reload" && phase != "run":
+		// One step, no phases: the release's reload:, else devopsy's own.
+		return usage(nil, cli.UsageError{Flag: cli.ReleaseStepsFlag + " reload", Word: phase, Usage: cli.ReleaseStepsFlag + " reload run"})
+	case !slices.Contains([]string{"rollback", "restart", "release", "reload"}, kind):
+		return usage(nil, cli.UsageError{Flag: cli.ReleaseStepsFlag, Word: kind, Usage: stepsUsage})
+	case !ok:
+		return usage(nil, cli.UsageError{Flag: cli.ReleaseStepsFlag + " " + kind, Word: phase, Usage: stepsUsage})
+	}
 	projectDir, err := cli.FindProjectDir(cwd)
 	if err != nil {
 		return failErr(err)
@@ -294,36 +313,16 @@ func runReleaseSteps(cwd string, args []string) int {
 	if err != nil {
 		return failErr(fmt.Errorf("the release's steps: %w", err))
 	}
-	if kind == "reload" {
-		// One step, no phases: the release's reload:, else devopsy's own.
-		if phase != "run" {
-			return usage(nil, cli.UsageError{Flag: cli.ReleaseStepsFlag + " reload", Word: phase, Usage: cli.ReleaseStepsFlag + " reload run"})
-		}
-		return runInPlace(filepath.Dir(projectDir), "reload", reloadArgs(t.Reload))
-	}
-	var steps *remote.Steps
+	steps := t.Release
 	switch kind {
+	case "reload":
+		return runInPlace(filepath.Dir(projectDir), "reload", reloadArgs(t.Reload))
 	case "rollback":
 		steps = t.Rollback
 	case "restart":
-		steps = t.Rollback
-		if steps == nil || len(remote.StepArgs(steps.Run)) == 0 {
-			steps = t.Release
+		if t.Rollback != nil && len(remote.StepArgs(t.Rollback.Run)) > 0 {
+			steps = t.Rollback
 		}
-	case "release":
-		steps = t.Release
-	default:
-		return usage(nil, cli.UsageError{Flag: cli.ReleaseStepsFlag, Word: kind, Usage: stepsUsage})
-	}
-	list, ok := map[string]func(*remote.Steps) []string{
-		"check":   func(*remote.Steps) []string { return nil },
-		"before":  func(s *remote.Steps) []string { return remote.Commands(s.Before, true) },
-		"prepare": func(s *remote.Steps) []string { return s.Prepare },
-		"run":     func(s *remote.Steps) []string { return []string{s.Run} },
-		"after":   func(s *remote.Steps) []string { return remote.Commands(s.After, true) },
-	}[phase]
-	if !ok {
-		return usage(nil, cli.UsageError{Flag: cli.ReleaseStepsFlag + " " + kind, Word: phase, Usage: stepsUsage})
 	}
 	// No run step is the check phase's refusal; any other phase runs only after it passed.
 	if steps == nil || len(remote.StepArgs(steps.Run)) == 0 {
