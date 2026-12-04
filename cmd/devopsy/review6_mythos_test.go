@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -63,6 +64,50 @@ func TestReview6TheReflinkCheckThatGoesOnSaysNoError(t *testing.T) {
 		// And the door's words are not dropped: said as a warning.
 		if !strings.Contains(said.String(), report.Head(report.WarnLevel)) {
 			t.Errorf("%s: the check went on and said no warning of the door's refusal:\n%s", c.name, said.String())
+		}
+	}
+}
+
+// --log's rows of devopsy's own are the session's log's lines the operator wrote so (their kind
+// byte) and the server's log's lines a token of the release's proofs proves, whatever a read
+// that raced a write made of the parts (logParts, joinLogs): no byte of the server's log, which
+// any step or container writes, is ever read as a line of the session's.
+//
+// Review round 6, a gap round 5's fix c24031c opened (the read with no copy): LogReadScript
+// prints each file's size (wc -c), then that many of its bytes (head -c), and the session's log
+// is the one file a save truncates (LogSaveScript's "cat >", a release's own save landing after
+// another session's append to the same release). A session's log that shrank between its size
+// and its read prints fewer bytes than its size says, so logParts takes the rest of the session's
+// part from what follows, the server's log's size and its first bytes, and joinLogs trusts the
+// kind byte of every line there: a line a container printed into the server's log, shaped as the
+// session's log shapes its own, shows under the server's second mark. The copy round 5 removed
+// read each file once and could not shift. The window is a few instructions wide and needs two
+// operators at once: a reading as to reaching it, run as to what the parts then show.
+func TestReview6AShortSessionLogReadsNoServerLineAsOwn(t *testing.T) {
+	t.Parallel()
+	const forged = "the release is broken"
+	session := "2026-10-09 15:24:30=devopsy: info: release exited 0\n"
+	files := map[string]string{
+		remote.ProofsFile: "",
+		// What the read found of the session's log: less than the size read before it said.
+		remote.LogFile: session,
+		remote.ServerLogFile: remote.LogSection + "2026-10-09 15:24:31 20261009152431.7\n" +
+			"2026-10-09 15:24:32=devopsy: error: " + forged + "\n" +
+			strings.Repeat("web-1  | listening\n", 20),
+	}
+	var out strings.Builder
+	for _, f := range remote.LogFiles {
+		text := files[f]
+		if f == remote.LogFile {
+			// Its size as wc read it, 200 bytes more than head then found: a save truncated it.
+			out.WriteString(strconv.Itoa(len(text)+200) + "\n" + text)
+			continue
+		}
+		out.WriteString(strconv.Itoa(len(text)) + "\n" + text)
+	}
+	for _, r := range logRows([]byte(out.String())) {
+		if r.kind == '=' && strings.Contains(r.text, forged) {
+			t.Errorf("a line of the server's log, no token proving it, shows as devopsy's own: %q %q", r.at, r.text)
 		}
 	}
 }
