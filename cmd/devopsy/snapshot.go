@@ -245,7 +245,7 @@ func runSnapshotStep(cwd string, args []string) int {
 		defer stop()
 		d, err := readSnapshotData(ctx, cwd)
 		if err != nil {
-			return failErr(interrupted(ctx, err))
+			return failCheck(interrupted(ctx, err))
 		}
 		if err := snapshotCheckCopy(ctx, cwd, p, d); err != nil {
 			return failCheck(interrupted(ctx, err))
@@ -376,7 +376,7 @@ func runSnapshotStep(cwd string, args []string) int {
 		}
 		d, err := readSnapshotData(ctx, cwd)
 		if err != nil {
-			return failErr(interrupted(ctx, err))
+			return failCheck(interrupted(ctx, err))
 		}
 		if len(d.data) == 0 {
 			report.Info("no release snapshot: no service has data (" + cli.DataLabel + "=true)")

@@ -352,9 +352,8 @@ func SyncServices(cwd string, environ []string) (projectDir string, services []S
 	if err != nil {
 		return "", nil, err
 	}
-	// Its labels' errors are a check's refusal; what it could not read above is no refusal.
 	services, err = parseSyncServices(out, projectDir)
-	return projectDir, services, report.Refused(err)
+	return projectDir, services, err
 }
 
 // parseSyncServices reads compose's JSON configuration. Bind sources are
@@ -393,297 +392,302 @@ func parseSyncServices(out []byte, projectDir string) ([]SyncService, error) {
 	if err := json.Unmarshal(out, &config); err != nil {
 		return nil, fmt.Errorf("docker compose config: %w", err)
 	}
-	// Resolved as far as it exists, as each source is below: a mnt not
-	// made yet is still where the sources resolve to.
-	mnts := []string{filepath.Join(projectDir, "mnt")}
-	if r := resolvePath(mnts[0]); r != mnts[0] {
-		mnts = append(mnts, r)
-	}
-	// The project's tree, its links resolved: on servers a release's
-	// code/, where shared/'s entries are links out of it.
-	tree := resolvePath(filepath.Dir(projectDir))
-	// Every data service without its version, each its own message, by
-	// name, so the same project always says the same (drupal11 had two).
-	names := make([]string, 0, len(config.Services))
-	for name := range config.Services {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	var missing []*report.Failure
-	for _, name := range names {
-		s := config.Services[name]
-		if _, ok := s.Labels[images.DataVersionLabel]; !ok && s.Labels[DataLabel] == "true" {
-			msg, details := images.LabelMissing(name, len(s.Build) > 0 && string(s.Build) != "null")
-			missing = append(missing, &report.Failure{Msg: msg, Details: details})
+	// What it says of the labels is the check's refusal (report.Refusal); compose's output
+	// unread above is not.
+	services, err := func() ([]SyncService, error) {
+		// Resolved as far as it exists, as each source is below: a mnt not
+		// made yet is still where the sources resolve to.
+		mnts := []string{filepath.Join(projectDir, "mnt")}
+		if r := resolvePath(mnts[0]); r != mnts[0] {
+			mnts = append(mnts, r)
 		}
-	}
-	if len(missing) > 0 {
-		missing[0].Also = missing[1:]
-		return nil, missing[0]
-	}
-	var services []SyncService
-	for name, s := range config.Services {
-		cs := SyncService{Name: name, Copy: CopyNone, Stop: StopNever, DependsOn: []string{}, Restart: s.Restart, Profiles: s.Profiles}
-		data, labeled := s.Labels[DataLabel]
-		if labeled {
-			// An empty value is an error: a variable left unset by accident
-			// must not stop copying silently.
-			switch data {
-			case "true":
-				cs.HasData = true
-			case "false":
-			case "":
-				return nil, fmt.Errorf("service %s: %s is empty: true, or false for no data (a variable left unset?)", name, DataLabel)
-			default:
-				return nil, fmt.Errorf("service %s: %s=%s: true or false", name, DataLabel, data)
+		// The project's tree, its links resolved: on servers a release's
+		// code/, where shared/'s entries are links out of it.
+		tree := resolvePath(filepath.Dir(projectDir))
+		// Every data service without its version, each its own message, by
+		// name, so the same project always says the same (drupal11 had two).
+		names := make([]string, 0, len(config.Services))
+		for name := range config.Services {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		var missing []*report.Failure
+		for _, name := range names {
+			s := config.Services[name]
+			if _, ok := s.Labels[images.DataVersionLabel]; !ok && s.Labels[DataLabel] == "true" {
+				msg, details := images.LabelMissing(name, len(s.Build) > 0 && string(s.Build) != "null")
+				missing = append(missing, &report.Failure{Msg: msg, Details: details})
 			}
 		}
-		if v, ok := s.Labels[DataCopyLabel]; ok && cs.HasData {
-			switch v {
-			case CopyVolumes, CopyCustom, CopyNone:
-				cs.Copy = v
-			case "":
-				return nil, fmt.Errorf("service %s: %s is empty: %s, %s or %s (a variable left unset?)", name, DataCopyLabel, CopyVolumes, CopyCustom, CopyNone)
-			default:
-				return nil, fmt.Errorf("service %s: %s=%s: %s, %s or %s", name, DataCopyLabel, v, CopyVolumes, CopyCustom, CopyNone)
-			}
-		} else if cs.HasData {
-			cs.Copy = CopyVolumes
+		if len(missing) > 0 {
+			missing[0].Also = missing[1:]
+			return nil, missing[0]
 		}
-		if cs.HasData {
-			// Required (missing: above): how the data follows its image is
-			// the project's to say, never a default.
-			v := s.Labels[images.DataVersionLabel]
-			built := len(s.Build) > 0 && string(s.Build) != "null"
-			switch {
-			case v == images.AnyVersion, images.IsVersion(v):
-				cs.Version = v
-			case v == "":
-				return nil, fmt.Errorf("service %s: %s is empty: a version like %s, or %s (a variable left unset?)", name, images.DataVersionLabel, images.VersionHint(s.Image, built), images.AnyVersion)
-			default:
-				return nil, fmt.Errorf("service %s: %s=%s: a version of dotted numbers like %s, or %s", name, images.DataVersionLabel, v, images.VersionHint(s.Image, built), images.AnyVersion)
-			}
-		}
-		if v, ok := s.Labels[DataCopyReflinkLabel]; ok && cs.HasData && cs.Copy == CopyVolumes {
-			switch v {
-			case "true", "false":
-				cs.Reflink = v == "true"
-			case "":
-				return nil, fmt.Errorf("service %s: %s is empty: true or false (a variable left unset?)", name, DataCopyReflinkLabel)
-			default:
-				return nil, fmt.Errorf("service %s: %s=%s: true or false", name, DataCopyReflinkLabel, v)
-			}
-		}
-		if v, ok := s.Labels[DataStopLabel]; ok {
-			switch v {
-			case StopNever, StopImport, StopAlways:
-			case StopOwn:
-				// own stops it for its own data: with none chosen (false,
-				// or a copy of none, through a variable), no copy moves
-				// it; without any label it would never stop, which is not
-				// what own says.
-				if !labeled {
-					return nil, fmt.Errorf("service %s: %s=%s needs a %s label: own stops it while its own data moves (%s=true); %s=%s stops it while any data is imported", name, DataStopLabel, v, DataLabel, DataLabel, DataStopLabel, StopImport)
-				}
-				if !cs.Copies() {
-					v = StopNever
-				}
-			default:
-				return nil, fmt.Errorf("service %s: %s=%s: %s, %s, %s or %s", name, DataStopLabel, v, StopNever, StopOwn, StopImport, StopAlways)
-			}
-			cs.Stop, cs.StopLabeled = v, true
-		}
-		var exclude []string
-		if cs.HasData {
-			exclude = strings.FieldsFunc(s.Labels[DataExcludeLabel], func(r rune) bool { return r == ',' || r == ' ' })
-			for _, e := range exclude {
-				if e == "." || e == ".." || strings.ContainsAny(e, "/\\") {
-					return nil, fmt.Errorf("service %s: %s=%s: entries of mnt or named volumes only, like files or logs", name, DataExcludeLabel, s.Labels[DataExcludeLabel])
+		var services []SyncService
+		for name, s := range config.Services {
+			cs := SyncService{Name: name, Copy: CopyNone, Stop: StopNever, DependsOn: []string{}, Restart: s.Restart, Profiles: s.Profiles}
+			data, labeled := s.Labels[DataLabel]
+			if labeled {
+				// An empty value is an error: a variable left unset by accident
+				// must not stop copying silently.
+				switch data {
+				case "true":
+					cs.HasData = true
+				case "false":
+				case "":
+					return nil, fmt.Errorf("service %s: %s is empty: true, or false for no data (a variable left unset?)", name, DataLabel)
+				default:
+					return nil, fmt.Errorf("service %s: %s=%s: true or false", name, DataLabel, data)
 				}
 			}
-		}
-		if v, ok := s.Labels[MntOwnerLabel]; ok {
-			owner, err := labelOwner(name, v, s.User)
-			if err != nil {
-				return nil, err
+			if v, ok := s.Labels[DataCopyLabel]; ok && cs.HasData {
+				switch v {
+				case CopyVolumes, CopyCustom, CopyNone:
+					cs.Copy = v
+				case "":
+					return nil, fmt.Errorf("service %s: %s is empty: %s, %s or %s (a variable left unset?)", name, DataCopyLabel, CopyVolumes, CopyCustom, CopyNone)
+				default:
+					return nil, fmt.Errorf("service %s: %s=%s: %s, %s or %s", name, DataCopyLabel, v, CopyVolumes, CopyCustom, CopyNone)
+				}
+			} else if cs.HasData {
+				cs.Copy = CopyVolumes
 			}
-			cs.Owner = owner
-		}
-		for _, v := range s.Volumes {
-			if v.Type == "volume" && v.Source != "" {
-				// A named volume (an anonymous one has no source, and dies
-				// with its container): data on a service with data, by its
-				// key; refused there when it is not the environment's own.
-				top := config.Volumes[v.Source]
-				whose := ""
+			if cs.HasData {
+				// Required (missing: above): how the data follows its image is
+				// the project's to say, never a default.
+				v := s.Labels[images.DataVersionLabel]
+				built := len(s.Build) > 0 && string(s.Build) != "null"
 				switch {
-				case top.External:
-					whose = "external"
-				case top.Name != "" && config.Name != "" && top.Name != config.Name+"_"+v.Source:
-					whose = "named " + top.Name
+				case v == images.AnyVersion, images.IsVersion(v):
+					cs.Version = v
+				case v == "":
+					return nil, fmt.Errorf("service %s: %s is empty: a version like %s, or %s (a variable left unset?)", name, images.DataVersionLabel, images.VersionHint(s.Image, built), images.AnyVersion)
+				default:
+					return nil, fmt.Errorf("service %s: %s=%s: a version of dotted numbers like %s, or %s", name, images.DataVersionLabel, v, images.VersionHint(s.Image, built), images.AnyVersion)
 				}
-				vol := Volume{Key: v.Source, Name: cmp.Or(top.Name, v.Source), Driver: top.Driver, Opts: top.DriverOpts, Labels: top.Labels}
-				// Every mount, excluded ones too: an owner covers what it writes
-				// whatever a copy carries, and each mount of an owned volume
-				// must hold nocopy (OwnedVolumes).
-				cs.VolumeMounts = append(cs.VolumeMounts, VolumeMount{Volume: vol, Target: v.Target, ReadOnly: v.ReadOnly, NoCopy: v.Volume.NoCopy, Whose: whose})
-				if slices.ContainsFunc(cs.Volumes, func(x Volume) bool { return x.Key == v.Source }) || slices.Contains(cs.Excluded, v.Source) {
+			}
+			if v, ok := s.Labels[DataCopyReflinkLabel]; ok && cs.HasData && cs.Copy == CopyVolumes {
+				switch v {
+				case "true", "false":
+					cs.Reflink = v == "true"
+				case "":
+					return nil, fmt.Errorf("service %s: %s is empty: true or false (a variable left unset?)", name, DataCopyReflinkLabel)
+				default:
+					return nil, fmt.Errorf("service %s: %s=%s: true or false", name, DataCopyReflinkLabel, v)
+				}
+			}
+			if v, ok := s.Labels[DataStopLabel]; ok {
+				switch v {
+				case StopNever, StopImport, StopAlways:
+				case StopOwn:
+					// own stops it for its own data: with none chosen (false,
+					// or a copy of none, through a variable), no copy moves
+					// it; without any label it would never stop, which is not
+					// what own says.
+					if !labeled {
+						return nil, fmt.Errorf("service %s: %s=%s needs a %s label: own stops it while its own data moves (%s=true); %s=%s stops it while any data is imported", name, DataStopLabel, v, DataLabel, DataLabel, DataStopLabel, StopImport)
+					}
+					if !cs.Copies() {
+						v = StopNever
+					}
+				default:
+					return nil, fmt.Errorf("service %s: %s=%s: %s, %s, %s or %s", name, DataStopLabel, v, StopNever, StopOwn, StopImport, StopAlways)
+				}
+				cs.Stop, cs.StopLabeled = v, true
+			}
+			var exclude []string
+			if cs.HasData {
+				exclude = strings.FieldsFunc(s.Labels[DataExcludeLabel], func(r rune) bool { return r == ',' || r == ' ' })
+				for _, e := range exclude {
+					if e == "." || e == ".." || strings.ContainsAny(e, "/\\") {
+						return nil, fmt.Errorf("service %s: %s=%s: entries of mnt or named volumes only, like files or logs", name, DataExcludeLabel, s.Labels[DataExcludeLabel])
+					}
+				}
+			}
+			if v, ok := s.Labels[MntOwnerLabel]; ok {
+				owner, err := labelOwner(name, v, s.User)
+				if err != nil {
+					return nil, err
+				}
+				cs.Owner = owner
+			}
+			for _, v := range s.Volumes {
+				if v.Type == "volume" && v.Source != "" {
+					// A named volume (an anonymous one has no source, and dies
+					// with its container): data on a service with data, by its
+					// key; refused there when it is not the environment's own.
+					top := config.Volumes[v.Source]
+					whose := ""
+					switch {
+					case top.External:
+						whose = "external"
+					case top.Name != "" && config.Name != "" && top.Name != config.Name+"_"+v.Source:
+						whose = "named " + top.Name
+					}
+					vol := Volume{Key: v.Source, Name: cmp.Or(top.Name, v.Source), Driver: top.Driver, Opts: top.DriverOpts, Labels: top.Labels}
+					// Every mount, excluded ones too: an owner covers what it writes
+					// whatever a copy carries, and each mount of an owned volume
+					// must hold nocopy (OwnedVolumes).
+					cs.VolumeMounts = append(cs.VolumeMounts, VolumeMount{Volume: vol, Target: v.Target, ReadOnly: v.ReadOnly, NoCopy: v.Volume.NoCopy, Whose: whose})
+					if slices.ContainsFunc(cs.Volumes, func(x Volume) bool { return x.Key == v.Source }) || slices.Contains(cs.Excluded, v.Source) {
+						continue
+					}
+					if slices.Contains(exclude, v.Source) {
+						cs.Excluded = append(cs.Excluded, v.Source)
+						continue
+					}
+					if cs.HasData && whose != "" {
+						return nil, fmt.Errorf("service %s: %s=true mounts the volume %s, which is %s: a copy into it would write another project's data, or every environment's: give the environment its own (no name:, not external:), or leave it out (%s=%s)", name, DataLabel, v.Source, whose, DataExcludeLabel, v.Source)
+					}
+					cs.Volumes = append(cs.Volumes, Volume{Key: v.Source, Name: cmp.Or(top.Name, v.Source), Driver: top.Driver, Opts: top.DriverOpts, Labels: top.Labels})
 					continue
 				}
-				if slices.Contains(exclude, v.Source) {
-					cs.Excluded = append(cs.Excluded, v.Source)
+				if v.Type != "bind" {
 					continue
 				}
-				if cs.HasData && whose != "" {
-					return nil, fmt.Errorf("service %s: %s=true mounts the volume %s, which is %s: a copy into it would write another project's data, or every environment's: give the environment its own (no name:, not external:), or leave it out (%s=%s)", name, DataLabel, v.Source, whose, DataExcludeLabel, v.Source)
-				}
-				cs.Volumes = append(cs.Volumes, Volume{Key: v.Source, Name: cmp.Or(top.Name, v.Source), Driver: top.Driver, Opts: top.DriverOpts, Labels: top.Labels})
-				continue
-			}
-			if v.Type != "bind" {
-				continue
-			}
-			// What a bind is in mnt goes by its source as written (on
-			// servers through .devopsy/mnt, the link to shared/mnt); what
-			// the mounts check refuses goes by that and by where its
-			// links lead too (Docker mounts that), so a link in the
-			// release to below an owned entry, or one in shared/mnt into
-			// the release, is judged by where it leads.
-			src := filepath.Clean(v.Source)
-			// A source that reaches mnt through links (the release tree's
-			// files -> .devopsy/mnt/storage/files, a base path aliased) is
-			// judged by its path in mnt, found before the links in mnt are
-			// followed: resolved whole, a link there leading out of mnt lost
-			// it, and with it every rule below (review).
-			if mntPath(src, mnts) == "" {
-				if in := throughMnt(src, mnts); in != "" {
-					src = in
-				}
-			}
-			r := resolvePath(src)
-			d, rd := mntEntry(src, mnts), mntEntry(r, mnts)
-			if rel := mntPath(src, mnts); d != "" && d != "." && rel != d {
-				// A directory on the way the deploy user cannot search
-				// hides its links, which Docker, as root, follows (review:
-				// an import's 0700 directory, the app's, hid a link to /).
-				if _, err := os.Lstat(r); errors.Is(err, fs.ErrPermission) {
-					if h := rel + ": " + err.Error(); !slices.Contains(cs.HiddenBinds, h) {
-						cs.HiddenBinds = append(cs.HiddenBinds, h)
-					}
-				} else if er := resolvePath(filepath.Join(mntRoot(src, mnts), d)); !within(r, er) {
-					if l := rel + " -> " + r; !slices.Contains(cs.LeavingBinds, l) {
-						cs.LeavingBinds = append(cs.LeavingBinds, l)
+				// What a bind is in mnt goes by its source as written (on
+				// servers through .devopsy/mnt, the link to shared/mnt); what
+				// the mounts check refuses goes by that and by where its
+				// links lead too (Docker mounts that), so a link in the
+				// release to below an owned entry, or one in shared/mnt into
+				// the release, is judged by where it leads.
+				src := filepath.Clean(v.Source)
+				// A source that reaches mnt through links (the release tree's
+				// files -> .devopsy/mnt/storage/files, a base path aliased) is
+				// judged by its path in mnt, found before the links in mnt are
+				// followed: resolved whole, a link there leading out of mnt lost
+				// it, and with it every rule below (review).
+				if mntPath(src, mnts) == "" {
+					if in := throughMnt(src, mnts); in != "" {
+						src = in
 					}
 				}
-			}
-			for _, rel := range []string{mntPath(src, mnts), mntPath(r, mnts)} {
-				if rel != "" && rel != "." && !slices.Contains(cs.Binds, rel) {
-					cs.Binds = append(cs.Binds, rel)
-				}
-			}
-			if rd == "" && !v.ReadOnly {
-				if rel, err := filepath.Rel(tree, r); err == nil && rel != ".." && !strings.HasPrefix(rel, "../") {
-					if !slices.Contains(cs.TreeBinds, rel) {
-						cs.TreeBinds = append(cs.TreeBinds, rel)
+				r := resolvePath(src)
+				d, rd := mntEntry(src, mnts), mntEntry(r, mnts)
+				if rel := mntPath(src, mnts); d != "" && d != "." && rel != d {
+					// A directory on the way the deploy user cannot search
+					// hides its links, which Docker, as root, follows (review:
+					// an import's 0700 directory, the app's, hid a link to /).
+					if _, err := os.Lstat(r); errors.Is(err, fs.ErrPermission) {
+						if h := rel + ": " + err.Error(); !slices.Contains(cs.HiddenBinds, h) {
+							cs.HiddenBinds = append(cs.HiddenBinds, h)
+						}
+					} else if er := resolvePath(filepath.Join(mntRoot(src, mnts), d)); !within(r, er) {
+						if l := rel + " -> " + r; !slices.Contains(cs.LeavingBinds, l) {
+							cs.LeavingBinds = append(cs.LeavingBinds, l)
+						}
 					}
-				} else if !slices.Contains(cs.OutsideBinds, r) {
-					cs.OutsideBinds = append(cs.OutsideBinds, r)
+				}
+				for _, rel := range []string{mntPath(src, mnts), mntPath(r, mnts)} {
+					if rel != "" && rel != "." && !slices.Contains(cs.Binds, rel) {
+						cs.Binds = append(cs.Binds, rel)
+					}
+				}
+				if rd == "" && !v.ReadOnly {
+					if rel, err := filepath.Rel(tree, r); err == nil && rel != ".." && !strings.HasPrefix(rel, "../") {
+						if !slices.Contains(cs.TreeBinds, rel) {
+							cs.TreeBinds = append(cs.TreeBinds, rel)
+						}
+					} else if !slices.Contains(cs.OutsideBinds, r) {
+						cs.OutsideBinds = append(cs.OutsideBinds, r)
+					}
+				}
+				if rd == "." && d != "." {
+					cs.WholeMnt = cs.WholeMnt || !v.ReadOnly
+					continue
+				}
+				if d == "." {
+					// mnt whole is no entry: it would carry every other
+					// service's data, and give them one owner. A service
+					// without data may still mount it (a read-only tool):
+					// devopsy ignores that mount.
+					if cs.HasData {
+						return nil, fmt.Errorf("service %s: %s=true mounts ./mnt whole: mount its entries (./mnt/<name>), each for what it holds", name, DataLabel)
+					}
+					if cs.Owner != "" && !v.ReadOnly {
+						return nil, fmt.Errorf("service %s: %s=%s mounts ./mnt whole writable: mount its entries (./mnt/<name>), each for what it holds", name, MntOwnerLabel, cs.Owner)
+					}
+					cs.WholeMnt = cs.WholeMnt || !v.ReadOnly
+					continue
+				}
+				if d != "" && !v.ReadOnly && !slices.Contains(cs.Writable, d) {
+					cs.Writable = append(cs.Writable, d)
+				}
+				switch {
+				case d == "" || slices.Contains(cs.Dirs, d) || slices.Contains(cs.Excluded, d):
+				case slices.Contains(exclude, d):
+					cs.Excluded = append(cs.Excluded, d)
+				default:
+					cs.Dirs = append(cs.Dirs, d)
 				}
 			}
-			if rd == "." && d != "." {
-				cs.WholeMnt = cs.WholeMnt || !v.ReadOnly
-				continue
-			}
-			if d == "." {
-				// mnt whole is no entry: it would carry every other
-				// service's data, and give them one owner. A service
-				// without data may still mount it (a read-only tool):
-				// devopsy ignores that mount.
-				if cs.HasData {
-					return nil, fmt.Errorf("service %s: %s=true mounts ./mnt whole: mount its entries (./mnt/<name>), each for what it holds", name, DataLabel)
+			sort.Strings(cs.Dirs)
+			sort.Strings(cs.Excluded)
+			sort.Slice(cs.Volumes, func(i, j int) bool { return cs.Volumes[i].Key < cs.Volumes[j].Key })
+			sort.Strings(cs.Writable)
+			sort.Strings(cs.TreeBinds)
+			sort.Strings(cs.Binds)
+			// The owners' list (the child's, for a sync) names entries split
+			// by spaces too, and find and chown take them as arguments: one
+			// starting with a dash would be an option.
+			if cs.Owner != "" {
+				for _, d := range cs.Writable {
+					if !argName(d) {
+						return nil, fmt.Errorf("service %s: ./mnt/%s: an entry of mnt %s owns cannot have whitespace in its name, start with a dash or be ! or (: rename it", name, d, MntOwnerLabel)
+					}
 				}
-				if cs.Owner != "" && !v.ReadOnly {
-					return nil, fmt.Errorf("service %s: %s=%s mounts ./mnt whole writable: mount its entries (./mnt/<name>), each for what it holds", name, MntOwnerLabel, cs.Owner)
+			}
+			// Copies name entries in space-separated lists (the child's,
+			// exclude) and rsync modules: a name with whitespace would split.
+			// The tools that carry them (find for a snapshot's tar and for
+			// --export's) take entries as arguments: a name starting with a
+			// dash would be an option (find: unknown predicate), and ! or (
+			// find's expression (review: an export of ! wrote no files).
+			if cs.HasData {
+				for _, d := range append(slices.Clone(cs.Dirs), cs.Excluded...) {
+					if !argName(d) {
+						return nil, fmt.Errorf("service %s: ./mnt/%s: an entry of mnt a copy carries cannot have whitespace in its name, start with a dash or be ! or (: rename it", name, d)
+					}
 				}
-				cs.WholeMnt = cs.WholeMnt || !v.ReadOnly
-				continue
+				// A named volume's key, the same: a take's find and --export's
+				// tar name it as an argument (compose takes -data as a key).
+				for _, v := range cs.Volumes {
+					if strings.ContainsFunc(v.Key, unicode.IsSpace) || strings.HasPrefix(v.Key, "-") {
+						return nil, fmt.Errorf("service %s: the volume %s: a named volume a copy carries cannot have whitespace in its key or start with a dash: rename it", name, v.Key)
+					}
+				}
 			}
-			if d != "" && !v.ReadOnly && !slices.Contains(cs.Writable, d) {
-				cs.Writable = append(cs.Writable, d)
+			for dep := range s.DependsOn {
+				cs.DependsOn = append(cs.DependsOn, dep)
 			}
-			switch {
-			case d == "" || slices.Contains(cs.Dirs, d) || slices.Contains(cs.Excluded, d):
-			case slices.Contains(exclude, d):
-				cs.Excluded = append(cs.Excluded, d)
-			default:
-				cs.Dirs = append(cs.Dirs, d)
+			sort.Strings(cs.DependsOn)
+			services = append(services, cs)
+		}
+		sort.Slice(services, func(i, j int) bool { return services[i].Name < services[j].Name })
+		// A copy names entries and volumes side by side (a tar's top level,
+		// the rsync modules): a volume of a service with data named like an
+		// entry of mnt a service with data mounts would be both.
+		entries := map[string]string{}
+		for _, cs := range services {
+			if cs.HasData {
+				for _, d := range cs.Dirs {
+					entries[d] = cs.Name
+				}
 			}
 		}
-		sort.Strings(cs.Dirs)
-		sort.Strings(cs.Excluded)
-		sort.Slice(cs.Volumes, func(i, j int) bool { return cs.Volumes[i].Key < cs.Volumes[j].Key })
-		sort.Strings(cs.Writable)
-		sort.Strings(cs.TreeBinds)
-		sort.Strings(cs.Binds)
-		// The owners' list (the child's, for a sync) names entries split
-		// by spaces too, and find and chown take them as arguments: one
-		// starting with a dash would be an option.
-		if cs.Owner != "" {
-			for _, d := range cs.Writable {
-				if !argName(d) {
-					return nil, fmt.Errorf("service %s: ./mnt/%s: an entry of mnt %s owns cannot have whitespace in its name, start with a dash or be ! or (: rename it", name, d, MntOwnerLabel)
-				}
+		for _, cs := range services {
+			if !cs.HasData {
+				continue
 			}
-		}
-		// Copies name entries in space-separated lists (the child's,
-		// exclude) and rsync modules: a name with whitespace would split.
-		// The tools that carry them (find for a snapshot's tar and for
-		// --export's) take entries as arguments: a name starting with a
-		// dash would be an option (find: unknown predicate), and ! or (
-		// find's expression (review: an export of ! wrote no files).
-		if cs.HasData {
-			for _, d := range append(slices.Clone(cs.Dirs), cs.Excluded...) {
-				if !argName(d) {
-					return nil, fmt.Errorf("service %s: ./mnt/%s: an entry of mnt a copy carries cannot have whitespace in its name, start with a dash or be ! or (: rename it", name, d)
-				}
-			}
-			// A named volume's key, the same: a take's find and --export's
-			// tar name it as an argument (compose takes -data as a key).
 			for _, v := range cs.Volumes {
-				if strings.ContainsFunc(v.Key, unicode.IsSpace) || strings.HasPrefix(v.Key, "-") {
-					return nil, fmt.Errorf("service %s: the volume %s: a named volume a copy carries cannot have whitespace in its key or start with a dash: rename it", name, v.Key)
+				if by, ok := entries[v.Key]; ok {
+					return nil, fmt.Errorf("service %s: the volume %s is named like the entry ./mnt/%s %s mounts: a copy carries both by that name: rename one", cs.Name, v.Key, v.Key, by)
 				}
 			}
 		}
-		for dep := range s.DependsOn {
-			cs.DependsOn = append(cs.DependsOn, dep)
-		}
-		sort.Strings(cs.DependsOn)
-		services = append(services, cs)
-	}
-	sort.Slice(services, func(i, j int) bool { return services[i].Name < services[j].Name })
-	// A copy names entries and volumes side by side (a tar's top level,
-	// the rsync modules): a volume of a service with data named like an
-	// entry of mnt a service with data mounts would be both.
-	entries := map[string]string{}
-	for _, cs := range services {
-		if cs.HasData {
-			for _, d := range cs.Dirs {
-				entries[d] = cs.Name
-			}
-		}
-	}
-	for _, cs := range services {
-		if !cs.HasData {
-			continue
-		}
-		for _, v := range cs.Volumes {
-			if by, ok := entries[v.Key]; ok {
-				return nil, fmt.Errorf("service %s: the volume %s is named like the entry ./mnt/%s %s mounts: a copy carries both by that name: rename one", cs.Name, v.Key, v.Key, by)
-			}
-		}
-	}
-	return services, nil
+		return services, nil
+	}()
+	return services, report.Refused(err)
 }
 
 // mntEntry is the top-level entry of mnt that source is or lies in, "."

@@ -650,8 +650,13 @@ func runCheckMounts(cwd string, args []string) int {
 		// release).
 		// A refusal of the labels' (cli.SyncServices), else a failure.
 		var f *report.Failure
-		if !errors.As(err, &f) {
+		switch {
+		case errors.As(err, &f):
+		case errors.As(err, new(*report.Refusal)):
+			// Still the refusal, in its chain.
 			err = &report.Failure{Msg: "the mounts check refuses the release, whose labels cannot be read: it does not go live", Err: err}
+		default:
+			err = &report.Failure{Msg: "the mounts check could not read the release's labels: it does not go live", Err: err}
 		}
 	case !restored:
 		err = report.Refused(cli.CheckMounts(services))
