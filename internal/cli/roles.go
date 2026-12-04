@@ -185,7 +185,7 @@ func ProjectRoles(projectDir string) (role string, imports []Import, err error) 
 					return "", nil, report.Refused(fmt.Errorf("%s: %s=%s: %w", service, k, v, err))
 				}
 				if prev, ok := byVar[imp.Var]; ok && prev != imp {
-					return "", nil, fmt.Errorf("%s is imported twice: %s and %s", imp.Var, prev, imp)
+					return "", nil, report.Refused(fmt.Errorf("%s is imported twice: %s and %s", imp.Var, prev, imp))
 				}
 				byVar[imp.Var] = imp
 			}
