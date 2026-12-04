@@ -295,7 +295,8 @@ func TestReloadStepScope(t *testing.T) {
 
 // A release refuses, before its upload, a step whose word is neither a project command nor a
 // compose command (a typo in its run step), naming the nearest and where the step is: past
-// the upload, it would switch current, fail, and restart the previous release.
+// the upload, it would switch current, fail, and restart the previous release. The word is the
+// one past devopsy's global words, as the server's devopsy reads them (cli.GlobalWord).
 func TestReleaseStepWordTypo(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
@@ -304,6 +305,7 @@ func TestReleaseStepWordTypo(t *testing.T) {
 		"  release: depoly\n":                        {"error: the run step depoly: not a project command (deploy, show, slow) or a docker compose command (did you mean deploy?)\n", "| prod's release:, from defaults in " + filepath.Join(s.dot, "config.yaml") + "\n"},
 		"  release: {prepare: [upp], run: deploy}\n": {"error: a prepare step upp: not a project command (deploy, show, slow) or a docker compose command (did you mean up?)\n", "| prod's release:, from defaults in "},
 		"  release: deploy\n  reload: nosuch\n":      {"error: the reload step nosuch: not a project command (deploy, show, slow) or a docker compose command\n", "| prod's reload:, from defaults in "},
+		"  release: {prepare: [\"-v --ssh-option ForwardAgent=yes upp\"], run: deploy}\n": {"error: a prepare step upp: not a project command (deploy, show, slow) or a docker compose command (did you mean up?)\n", "| prod's release:, from defaults in "},
 	} {
 		write(t, filepath.Join(s.dot, "config.yaml"), strings.Replace(config, "  release: deploy\n", step, 1), 0o644)
 		out, code := s.run(nil, "@prod", "--release")

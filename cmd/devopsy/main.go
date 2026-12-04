@@ -95,26 +95,28 @@ func run() int {
 	// since a server's sessions to another are its own.
 	var sshOptions []string
 	var badSSHOption *cli.UsageError
-	for len(args) > 0 && (args[0] == "-v" || args[0] == "-vv" || args[0] == cli.SSHOptionFlag) {
-		if args[0] == cli.SSHOptionFlag && printFlagHelp(args, false) {
+	for {
+		if len(args) > 0 && args[0] == cli.SSHOptionFlag && printFlagHelp(args, false) {
 			return 0
 		}
-		if args[0] == cli.SSHOptionFlag {
-			if len(args) < 2 || !cli.SSHOptionValue.MatchString(args[1]) {
-				badSSHOption = &cli.UsageError{Flag: cli.SSHOptionFlag, Needs: "<key=value>",
-					Details:  []string{"it takes key=value, as ssh's -o does"},
-					Remedies: []report.Remedy{report.Fix("give it as ssh's -o takes it, ForwardAgent=yes, say")}}
-				if len(args) > 1 {
-					badSSHOption.Word = args[1]
-				}
-				break
-			}
-			sshOptions = append(sshOptions, args[1])
-			args = args[2:]
-			continue
+		n := cli.GlobalWord(args)
+		if n == 0 {
+			break
 		}
-		os.Setenv(cli.VerboseEnv, strconv.Itoa(len(args[0])-1))
-		args = args[1:]
+		if n == 2 {
+			sshOptions = append(sshOptions, args[1])
+		} else {
+			os.Setenv(cli.VerboseEnv, strconv.Itoa(len(args[0])-1))
+		}
+		args = args[n:]
+	}
+	if len(args) > 0 && args[0] == cli.SSHOptionFlag {
+		badSSHOption = &cli.UsageError{Flag: cli.SSHOptionFlag, Needs: "<key=value>",
+			Details:  []string{"it takes key=value, as ssh's -o does"},
+			Remedies: []report.Remedy{report.Fix("give it as ssh's -o takes it, ForwardAgent=yes, say")}}
+		if len(args) > 1 {
+			badSSHOption.Word = args[1]
+		}
 	}
 	if len(sshOptions) > 0 {
 		if prev := os.Getenv(remote.SSHOptionsEnv); prev != "" {

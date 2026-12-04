@@ -296,3 +296,19 @@ const SSHOptionFlag = "--ssh-option"
 // SSHOptionValue is what --ssh-option takes: ssh's -o key=value, never
 // another of ssh's arguments, and one line.
 var SSHOptionValue = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]*=[^\n]+$`)
+
+// GlobalWord is how many of args's first words are one of devopsy's global words, read before
+// the word that says what to run, in any order and as many as come: -v or -vv (1), --ssh-option
+// with its key=value (2), else 0, a --ssh-option with no key=value after it included. The one
+// reading of them, devopsy's own (main) and a release step's check (stepCommand).
+func GlobalWord(args []string) int {
+	switch {
+	case len(args) == 0:
+		return 0
+	case args[0] == "-v" || args[0] == "-vv":
+		return 1
+	case args[0] == SSHOptionFlag && len(args) > 1 && SSHOptionValue.MatchString(args[1]):
+		return 2
+	}
+	return 0
+}

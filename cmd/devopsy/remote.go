@@ -885,11 +885,11 @@ func checkStepScopes(t *remote.Target, projectDir string, sets ...stepSet) error
 	return nil
 }
 
-// stepCommand is a step's arguments from its command word on: past -v and
-// -vv, the only flags devopsy takes before one (main).
+// stepCommand is a step's arguments from its command word on: past devopsy's global words, as
+// the server's devopsy reads them first (cli.GlobalWord).
 func stepCommand(args []string) []string {
-	for len(args) > 0 && (args[0] == "-v" || args[0] == "-vv") {
-		args = args[1:]
+	for n := cli.GlobalWord(args); n > 0; n = cli.GlobalWord(args) {
+		args = args[n:]
 	}
 	return args
 }
