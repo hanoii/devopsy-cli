@@ -148,3 +148,36 @@ func TestLeakCheckRecords(t *testing.T) {
 		t.Errorf("passed %q, recorded %q", out.String(), got)
 	}
 }
+
+// A script that takes its token from its environment (ProofTaken) or its stdin (ProofRead) keeps
+// it only as 32 lowercase hex digits, the head's one check (tokenKept), else holds none, and
+// leaves the variable to nothing it runs.
+func TestTakenTokenKeptOnlyWhole(t *testing.T) {
+	t.Parallel()
+	const good = "0123456789abcdef0123456789abcdef"
+	for value, kept := range map[string]bool{
+		good:                        true,
+		strings.ToUpper(good):       false,
+		good[:31]:                   false,
+		good + "0":                  false,
+		good[:31] + "g":             false,
+		good[:16] + " " + good[17:]: false,
+		"":                          false,
+	} {
+		want := ""
+		if kept {
+			want = value
+		}
+		show := `printf '%s|%s' "$` + ProofVar + `" "${` + ProofEnv + `+set}"`
+		taken := exec.Command("sh", "-c", ProofTaken()+show)
+		taken.Env = []string{"PATH=/usr/bin:/bin", ProofEnv + "=" + value}
+		read := exec.Command("sh", "-c", ProofRead()+show)
+		read.Env, read.Stdin = []string{"PATH=/usr/bin:/bin"}, strings.NewReader(value+"\n")
+		for name, cmd := range map[string]*exec.Cmd{"taken": taken, "read": read} {
+			out, err := cmd.Output()
+			if err != nil || string(out) != want+"|" {
+				t.Errorf("%s %q: %q (%v), want %q", name, value, out, err, want+"|")
+			}
+		}
+	}
+}

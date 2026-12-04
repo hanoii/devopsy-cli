@@ -38,9 +38,7 @@ const ProofVar = "dv_proof"
 // (/proc/<pid>/cmdline).
 func proofHead(tty bool) string {
 	token := ProofVar + `=$(od -An -N16 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')
-case $` + ProofVar + ` in *[!0-9a-f]*) ` + ProofVar + `= ;; esac
-[ ${#` + ProofVar + `} = 32 ] || { ` + ProofVar + `=; ` + echoLine(report.ErrorLevel, "this server made no token for the session from /dev/urandom: nothing ran") + `; exit 1; }
-printf '` + report.ProofAnnounce + `%s\n' "$` + ProofVar + `" >&2
+` + tokenKept("; "+echoLine(report.ErrorLevel, "this server made no token for the session from /dev/urandom: nothing ran")+"; exit 1") + `printf '` + report.ProofAnnounce + `%s\n' "$` + ProofVar + `" >&2
 `
 	if tty {
 		token = ProofVar + "=\n"
@@ -72,9 +70,14 @@ func ProofRead() string {
 // proofKept is the end of ProofTaken and ProofRead: the token in the head's variable kept only
 // as 32 hex digits, with the head's dv_frames and devopsy function.
 func proofKept() string {
-	return "case $" + ProofVar + " in *[!0-9a-f]*) " + ProofVar + "= ;; esac\n[ ${#" + ProofVar + "} = 32 ] || " + ProofVar + "=\n" +
-		frameFunction + `devopsy() { ` + ProofEnv + `=$` + ProofVar + ` command devopsy "$@"; }
+	return tokenKept("") + frameFunction + `devopsy() { ` + ProofEnv + `=$` + ProofVar + ` command devopsy "$@"; }
 `
+}
+
+// tokenKept is the one check of a token a script holds: the head's variable kept only as 32 hex
+// digits, else emptied, then orElse run (a refusal, or nothing).
+func tokenKept(orElse string) string {
+	return "case $" + ProofVar + " in *[!0-9a-f]*) " + ProofVar + "= ;; esac\n[ ${#" + ProofVar + "} = 32 ] || { " + ProofVar + "=" + orElse + "; }\n"
 }
 
 // ProofAssign is proofAssign for a script devopsy builds outside this package (a root run's exec
