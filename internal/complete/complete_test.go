@@ -209,22 +209,29 @@ func TestComplete(t *testing.T) {
 }
 
 // Every flag whose usage in cli.Flags takes --yes among its first options (Args, outside any
-// word's own options) is offered it: completion keeps to what each flag takes.
+// word's own options) is offered it, in each of its scope's forms (without an address, on a
+// target, on a server): completion keeps to what each flag takes.
 //
 // Not parallel: its setup sets DEVOPSY_HOME and HOME.
 func TestCompleteOffersEveryFlagsYes(t *testing.T) {
 	root := setup(t)
+	forms := map[cli.Scope][]string{cli.Local: {""}, cli.LocalOrTarget: {"", "@prod"}, cli.Target: {"@prod"}, cli.Server: {"@vm1:"}, cli.LocalOrServer: {"", "@vm1:"}}
 	for _, g := range cli.Flags {
 		for _, f := range g.Flags {
-			if !takesYes(f.Args) || (f.Scope != cli.Local && f.Scope != cli.Target) {
+			if !takesYes(f.Args) {
 				continue
 			}
-			words := []string{f.Name, ""}
-			if f.Scope == cli.Target {
-				words = append([]string{"@prod"}, words...)
+			if len(forms[f.Scope]) == 0 {
+				t.Errorf("%s: scope %v has no form here", f.Name, f.Scope)
 			}
-			if got := values(Complete(root, words, os.Environ())); !slices.Contains(got, "--yes") {
-				t.Errorf("%q: candidates %q, want --yes among them (%s %s)", words, got, f.Name, f.Args)
+			for _, at := range forms[f.Scope] {
+				words := []string{f.Name, ""}
+				if at != "" {
+					words = append([]string{at}, words...)
+				}
+				if got := values(Complete(root, words, os.Environ())); !slices.Contains(got, "--yes") {
+					t.Errorf("%q: candidates %q, want --yes among them (%s %s)", words, got, f.Name, f.Args)
+				}
 			}
 		}
 	}
