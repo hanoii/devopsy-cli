@@ -336,3 +336,36 @@ func TestActivitySweepRestoreDataCutWhereStatusSays(t *testing.T) {
 		}
 	}
 }
+
+// A first release killed with nothing current and its activating mark left is swept by its
+// failure: taken down past its switch once marked failed (its run step failed, what it started
+// down, current removed), before its switch without (killed between its mark and its switch).
+func TestActivitySweepFirstReleaseWithNothingCurrent(t *testing.T) {
+	t.Parallel()
+	env, host := activityHost(t)
+	for _, failed := range []bool{true, false} {
+		dead := goneProcess(t)
+		base := t.TempDir()
+		write(t, filepath.Join(base, remote.ActivatingFile), "r1\trelease\t\t\n", 0o600)
+		if err := os.MkdirAll(filepath.Join(base, "releases", "r1"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if failed {
+			write(t, filepath.Join(base, "releases", "r1", remote.FailedFile), "", 0o600)
+		}
+		record := filepath.Join(base, activity.RecordName(activity.KindRelease, dead))
+		write(t, record, `{"t":"2026-12-01T14:02:11.412Z","kind":"release","phase":"start","release":"r1","pid":`+strconv.Itoa(dead)+"}\n", 0o600)
+		before := len(activityLines(t, host))
+		if out, code := sweepOf(t, env, base); code != 0 || out != "" {
+			t.Fatalf("(%d): %q", code, out)
+		}
+		ls := activityLines(t, host)
+		want := activity.AtBefore
+		if failed {
+			want = activity.AtDown
+		}
+		if len(ls) != before+1 || ls[len(ls)-1].Result != activity.ResultCut || ls[len(ls)-1].At != want {
+			t.Errorf("a first release killed with nothing current (failed %v): %+v, want cut at %q", failed, ls[len(ls)-1], want)
+		}
+	}
+}

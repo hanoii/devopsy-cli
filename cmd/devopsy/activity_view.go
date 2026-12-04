@@ -258,7 +258,7 @@ func runActivityRead(args []string) int {
 // activitySnapshot is what --activity shows of this server's log since age (readActivity), its
 // operations still open after its lines (openRecords), read so that no operation shows "no end
 // written" by a race with its writers: the log, then the records, then the log's rest (ReadOn),
-// of which only the ends of starts read and not ended are shown. A record is in place before its
+// of which only the ends of starts read and not ended, or of records listed, are shown. A record is in place before its
 // start is written, and its taken name until its end is (Log.End), so a start read has its
 // record listed or its end in the rest. The rest's other lines, and where it ended, are Follow's;
 // a read with no follow leaves them to the next. An exit code (>= 0) where it reads none.
@@ -281,6 +281,10 @@ func activitySnapshot(age string) (shown, rest []activity.Entry, pos activity.Po
 		case e.Line.Phase == activity.PhaseEnd:
 			delete(unended, keyOf(e.Line))
 		}
+	}
+	// An open record's operation is unended too, its start read or older than age.
+	for _, e := range open {
+		unended[keyOf(e.Line)] = true
 	}
 	shown = r.Entries
 	ended := map[opKey]bool{}
@@ -500,15 +504,12 @@ func activityOps(es []activity.Entry) []*activityOp {
 }
 
 // noteOwner is the operation among ops (one invocation's, by its op) a note belongs to: the one
-// on its environment, else the first.
+// on its environment, else none (a row of its own).
 func noteOwner(ops []*activityOp, l activity.Line) *activityOp {
 	for _, op := range ops {
 		if op.start.Line.Env == l.Env {
 			return op
 		}
-	}
-	if len(ops) > 0 {
-		return ops[0]
 	}
 	return nil
 }

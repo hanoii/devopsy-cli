@@ -62,7 +62,7 @@ Its keys come in this order, each where it has a value:
 | `phase` | `start`, `end`, or `note` (a line within an operation); an operation of one line has its `end` alone |
 | `result` | on an end, below |
 | `step`, `exit` | on an end that is not `ok`: the step it failed in and its exit code |
-| `at` | on a `cut` end: where it was cut off, `switch` (past its switch), `restart` (bringing the release before back after a failure), `live` (once live, what follows its switch, its after steps and the prune, left), `data` (its data left incomplete), `stopped` (with what it stopped down) or `before` (before its switch, nothing live changed); a `--no-code` restore's is `data` or `stopped`, or none |
+| `at` | on a `cut` end: where it was cut off, `switch` (past its switch), `restart` (bringing the release before back after a failure), `live` (once live, what follows its switch, its after steps and the prune, left), `down` (a first release whose run step failed, cut off as it was taken down: nothing is current), `data` (its data left incomplete), `stopped` (with what it stopped down) or `before` (before its switch, nothing live changed); a `--no-code` restore's is `data` or `stopped`, or none |
 | `env` | the environment, as its directory under the release root: `<project>/[<instance>/]<environment>`; none for the server's own |
 | `release`, `snapshot` | the release and the snapshot it is on, by id |
 | `took` | on an end but a `cut` one, the milliseconds since its start |

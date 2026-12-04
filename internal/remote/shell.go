@@ -174,8 +174,12 @@ const staleHolders = `if [ -e "$base/` + SyncImportingFile + `" ] || [ -e "$base
 var heldAlone = ActivitySweep + staleHolders
 
 // SweepState is what the sweep reads of $base: what --status reads of a cut (CutLines, the
-// lock the sweep's own) and the current release, in --status' line.
-var SweepState = CutLines("false") + `printf 'release\t%s\n' "${cl_cur#releases/}"
+// lock the sweep's own) and the current release, or with none the newest release when it
+// failed, in --status' lines.
+var SweepState = CutLines("false") + `if [ -n "$cl_cur" ]; then
+  printf 'release\t%s\n' "${cl_cur#releases/}"
+else
+` + noneStatus + `fi
 `
 
 // ActivitySweep is the activity's sweep, run by whoever holds the environment's release lock

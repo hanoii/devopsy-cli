@@ -52,12 +52,14 @@ var Results = []string{ResultOK, ResultFailed, ResultRefused, ResultCancelled, R
 
 // Where a cut operation was, as the sweep found it where --status does (Line.At): past its
 // switch, in the restart of the release before after its failure, live with what follows its
-// switch left (its after steps, the prune), its data left incomplete (a mark), what it stopped
+// switch left (its after steps, the prune), taken down after its run step failed with no release
+// before to go back to, its data left incomplete (a mark), what it stopped
 // left down, or before its switch with nothing live changed.
 const (
 	AtSwitch  = "switch"
 	AtRestart = "restart"
 	AtLive    = "live"
+	AtDown    = "down"
 	AtData    = "data"
 	AtStopped = "stopped"
 	AtBefore  = "before"
@@ -315,6 +317,11 @@ func operationWords(l Line) string {
 	case ResultDown:
 		return s + " did not stay live" + exitWords(l) + ": nothing is current"
 	}
+	if l.Kind == KindReload {
+		// Past its target's variables, a reload has changed the environment: never "nothing
+		// changed", as an activation's failure is.
+		return s + " failed" + exitWords(l) + ": the release stays live"
+	}
 	return s + " failed" + exitWords(l)
 }
 
@@ -329,6 +336,8 @@ func CutWords(l Line) string {
 		return "the restart of " + l.Prev + " after " + l.Release + " failed was cut off: its run step may not have run"
 	case AtLive:
 		return s + " was cut off once live: what follows its switch (its after steps, the prune) may not have run"
+	case AtDown:
+		return s + " failed past its switch and was cut off taking it down: nothing is current"
 	case AtData:
 		if l.Kind == KindRestore || l.Kind == KindRestoreData {
 			return s + " was cut off in its data: nothing runs on it until a restore completes"

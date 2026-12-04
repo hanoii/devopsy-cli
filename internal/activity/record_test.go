@@ -43,6 +43,8 @@ func TestOperationWords(t *testing.T) {
 		{Line{Kind: KindRestore, Phase: PhaseEnd, Result: ResultOK, Snapshot: "s1", Release: "r3"}, "the restore of snapshot s1 as r3 went live"},
 		{Line{Kind: KindRestoreData, Phase: PhaseEnd, Result: ResultOK, Snapshot: "s1"}, "the restore of snapshot s1's data done"},
 		{Line{Kind: KindReload, Phase: PhaseEnd, Result: ResultCut, Release: "r2"}, "the reload of r2 was cut off"},
+		{Line{Kind: KindReload, Phase: PhaseEnd, Result: ResultFailed, Release: "r2", Step: "run", Exit: &one}, "the reload of r2 failed (its run step, exit 1): the release stays live"},
+		{Line{Kind: KindRelease, Phase: PhaseEnd, Result: ResultCut, At: AtDown, Release: "r2"}, "release r2 failed past its switch and was cut off taking it down: nothing is current"},
 		{Line{Kind: KindUpload, Phase: PhaseNote, Release: "r2", Mode: "build", Commit: "0123456789abcdef", Branch: "main", Dirty: true}, "release r2 uploaded (build mode), from main at 0123456789ab, with changes not committed"},
 		{Line{Kind: KindUpload, Phase: PhaseNote, Release: "r2"}, "release r2 uploaded, not from a git checkout"},
 		{Line{Kind: KindSwitch, Phase: PhaseNote, Release: "r2"}, "current is now r2"},
@@ -190,4 +192,40 @@ func readFile(t *testing.T, path string) string {
 func fileThere(path string) bool {
 	_, err := os.Lstat(path)
 	return err == nil
+}
+
+// A reader's test of a record's lock (OpenRecord's, shared, a moment) never reads as an
+// operation's to the sweep: Locked waits it out and gets the lock; an operation's, held for its
+// life, is still held when Locked gives up.
+func TestLockedWaitsOutAReader(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	hold := func(name string, how int) (string, *os.File) {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.Open(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := syscall.Flock(int(f.Fd()), how); err != nil {
+			t.Fatal(err)
+		}
+		return p, f
+	}
+	read, reader := hold(RecordName(KindRelease, 61001), syscall.LOCK_SH)
+	time.AfterFunc(20*time.Millisecond, func() { reader.Close() })
+	locked, f := Locked(read)
+	if locked || f == nil {
+		t.Errorf("a record a reader tested: locked %v, got the lock %v; want the lock", locked, f != nil)
+	}
+	if f != nil {
+		f.Close()
+	}
+	live, script := hold(RecordName(KindRelease, 61002), syscall.LOCK_EX)
+	defer script.Close()
+	if locked, f := Locked(live); !locked || f != nil {
+		t.Errorf("a record its script holds: locked %v, got the lock %v; want it held", locked, f != nil)
+	}
 }

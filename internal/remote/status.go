@@ -134,14 +134,7 @@ fi
 // mark is then what is running: a restore's, an import's, a sync's).
 var EnvStatus = fmt.Sprintf(`cur=$(readlink "$base/current" 2>/dev/null || true)
 if [ -z "$cur" ] || [ ! -d "$base/$cur/.devopsy" ]; then
-  # The newest release when it failed: a first one that did not go live.
-  r=$(`+newestRelease+`) || true
-  if [ -n "$r" ] && [ -e "$base/releases/$r/`+FailedFile+`" ]; then
-    printf 'none\t%%s\n' "$r"
-  else
-    echo none
-  fi
-else
+`+strings.ReplaceAll(noneStatus, "%", "%%")+`else
   cur=${cur%%/`+CodeDir+`}
   printf 'release\t%%s\t' "${cur#releases/}"
   tr -d '\n' < "$base/$cur/%s" 2>/dev/null || true
@@ -159,6 +152,16 @@ fi
 `+partialStatus+`
 if `+LockBusy+`; then echo busy; fi
 `, RecordFile)
+
+// noneStatus prints the line of an environment with nothing current: "none", with the newest
+// release's id when it failed (a first one that did not go live, or was taken down).
+var noneStatus = `  r=$(` + newestRelease + `) || true
+  if [ -n "$r" ] && [ -e "$base/releases/$r/` + FailedFile + `" ]; then
+    printf 'none\t%s\n' "$r"
+  else
+    echo none
+  fi
+`
 
 // partialStatus prints StatusScript's sync lines: "syncing" while a
 // sync into the environment holds its sync lock, "importing" while an import does,

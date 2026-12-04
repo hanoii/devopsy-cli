@@ -214,15 +214,26 @@ func (g Log) End(path string, now time.Time, set func(*Line)) bool {
 	return true
 }
 
-// Locked says whether something holds the lock on the file at path, judged by a lock of its own
-// taken without waiting (how: syscall.LOCK_SH or LOCK_EX): false for no file. A lock it got is
-// held on the file it returns, for its caller to close.
-func Locked(path string, how int) (locked bool, f *os.File) {
+// readerHold is how long Locked tries a lock a reader may hold: OpenRecord's test holds it for
+// a moment, an operation's script for its life.
+const readerHold = 250 * time.Millisecond
+
+// Locked says whether an operation holds the lock on the file at path, judged by an exclusive
+// lock of its own, tried again for up to readerHold while held (a reader's test, OpenRecord's,
+// holds it shared for a moment, and a flock cannot tell it from the script's): false for no
+// file. A lock it got is held on the file it returns, for its caller to close.
+func Locked(path string) (locked bool, f *os.File) {
 	f, err := openRegular(path, os.O_RDONLY)
 	if err != nil {
 		return false, nil
 	}
-	if err := syscall.Flock(int(f.Fd()), how|syscall.LOCK_NB); err != nil {
+	for deadline := time.Now().Add(readerHold); ; time.Sleep(5 * time.Millisecond) {
+		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if !errors.Is(err, syscall.EWOULDBLOCK) || !time.Now().Before(deadline) {
+			break
+		}
+	}
+	if err != nil {
 		f.Close()
 		return errors.Is(err, syscall.EWOULDBLOCK), nil
 	}
@@ -254,7 +265,7 @@ func Leftover(path string, r RecordFile) bool {
 	if !r.New && !r.Taken {
 		return false
 	}
-	locked, f := Locked(path, syscall.LOCK_EX)
+	locked, f := Locked(path)
 	if f != nil {
 		f.Close()
 	}

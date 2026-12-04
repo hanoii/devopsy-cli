@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -222,7 +223,7 @@ func activitySweep(args []string) int {
 			}
 			continue
 		}
-		locked, f := activity.Locked(path, syscall.LOCK_EX)
+		locked, f := activity.Locked(path)
 		if locked || f == nil {
 			continue
 		}
@@ -270,10 +271,22 @@ func ownMark(base string, start activity.Line, mark *remote.Incomplete) bool {
 	return ok && err == nil && !fi.ModTime().Before(began.Truncate(time.Second))
 }
 
+// activatingID is the release the activating mark names (remote.ActivatingFile), and whether
+// one is there: --status reads it only for a release current, the sweep for one with none too.
+func activatingID(base string) (id string, there bool) {
+	b, err := os.ReadFile(filepath.Join(base, remote.ActivatingFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", false
+	}
+	id, _, _ = strings.Cut(string(b), "\t")
+	return strings.TrimSpace(id), true
+}
+
 // sweptAt is where an operation's record start was cut off, read from state, what --status
 // reads of the environment (remote.CutLines, with its current release): an activation past its
-// switch by the cut activation of its release, in the restart after it, or once live, its
-// release current with no activating mark (past its complete); else, an activation or a --no-code restore,
+// switch by the cut activation of its release, in the restart after it, once live, its release
+// current with no activating mark (past its complete), or taken down, a first release marked
+// and failed with nothing current; else, an activation or a --no-code restore,
 // with its data left incomplete (a mark it left, ownMark), with what it stopped left down, or,
 // an activation, before its switch with nothing changed. None for another kind, or a --no-code
 // restore that left neither (its kind's own cut words).
@@ -288,13 +301,21 @@ func sweptAt(base string, start activity.Line, state envState) (at, prev string)
 				return activity.AtSwitch, ""
 			}
 		}
-		if start.Release != "" && state.id == start.Release {
+		marked, there := activatingID(base)
+		switch {
+		case start.Release == "":
+		case state.id == start.Release:
 			// Past its complete, which removes the mark; a mark of another left, a failed run step's
 			// restart killed before its switch back, is no live release's.
-			if _, err := os.Lstat(filepath.Join(base, remote.ActivatingFile)); errors.Is(err, fs.ErrNotExist) {
+			if !there {
 				return activity.AtLive, ""
 			}
 			return "", ""
+		case state.none && state.failed == start.Release && marked == start.Release:
+			// Its mark written before its switch, its failure after it, nothing current: a first
+			// release taken down once its run step failed (a failure before its switch, not_live,
+			// comes before any mark).
+			return activity.AtDown, ""
 		}
 	case activity.KindRestoreData:
 	default:
