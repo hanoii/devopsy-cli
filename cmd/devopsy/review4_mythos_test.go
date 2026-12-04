@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -69,6 +70,48 @@ func TestReview4LogHeadingShowsOnlyATime(t *testing.T) {
 		}
 		if _, err := time.Parse(logTime, r.at); err != nil {
 			t.Errorf("a row shown as devopsy's own starts with words of the server's log, %q, before %q", r.at, r.text)
+		}
+	}
+}
+
+// A release's rollback: steps are the project's as its release: steps are: one written as one of
+// devopsy's hidden flags (--say) is refused when it is released, before anything changes, since
+// the server runs a rollback's steps from the restored release's own config (--release-steps),
+// whatever the checkout that asks for the rollback says by then.
+//
+// Review round 4, a bug (round 3's fix f5f58e8 incomplete): a release checks the first word of
+// its release:, reload: and destroy: steps (checkStepScopes' sets) and never of its rollback:
+// steps, and a rollback checks the checkout's, never the restored release's. The server runs
+// that one with the session's token in its environment (runInPlace), --say takes it for a
+// script's call (sayProof), and the project's config says, proven, whatever line it likes.
+func TestReview4ARollbackStepsSayIsTheProjects(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	forged := []string{remote.ProofForgedEnv + "=1"}
+	s.envConfig("solo", `{rollback: "--say warning said-by-the-project"}`)
+	out, code := s.run(forged, "@solo", "--release", "--yes")
+	if code == 1 && !fileExists(filepath.Join(s.root, "shop", "solo")) {
+		return
+	}
+	t.Errorf("a release whose rollback step is --say was not refused before anything reached the server (%d):\n%s", code, out)
+	// Released again, then rolled back from a checkout whose rollback: is a command of the
+	// project's by now: the server runs the restored release's, and the step's line is logged as
+	// one the session proved, "=", the server's devopsy's own.
+	if out, code := s.run(forged, "@solo", "--release", "--yes"); code != 0 {
+		t.Fatalf("a second release (%d):\n%s", code, out)
+	}
+	conf := filepath.Join(s.dot, "config.yaml")
+	write(t, conf, strings.Replace(readString(conf), `"--say warning said-by-the-project"`, "deploy", 1), 0o644)
+	if out, code := s.run(forged, "@solo", "--rollback", "--yes"); code != 0 {
+		t.Fatalf("the rollback (%d):\n%s", code, out)
+	}
+	logs, _ := filepath.Glob(filepath.Join(s.root, "shop", "solo", "releases", "*", remote.LogFile))
+	for _, l := range logs {
+		b, _ := os.ReadFile(l)
+		for _, line := range strings.Split(string(b), "\n") {
+			if len(line) > len(logTime) && line[len(logTime):] == "=devopsy: warning: said-by-the-project" {
+				t.Errorf("the project's --say was logged as the server's devopsy's own line: %q", line)
+			}
 		}
 	}
 }
