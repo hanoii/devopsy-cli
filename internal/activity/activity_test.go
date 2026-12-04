@@ -19,7 +19,8 @@ import (
 )
 
 // TestEncode keeps a line's form: its keys in a fixed order, the time first, empty fields
-// left out, its words from its kind's, and a kind not in the registry refused.
+// left out, its words from its kind's (an upgrade to an older release worded as the downgrade
+// it is), and a kind not in the registry refused.
 func TestEncode(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 12, 1, 14, 2, 11, 412_000_000, time.UTC)
@@ -30,6 +31,9 @@ func TestEncode(t *testing.T) {
 	want := `{"t":"2026-12-01T14:02:11.412Z","op":"1764597611.3fa2c1","kind":"upgrade","phase":"end","result":"ok","v":"v0.80.0","was":"v0.79.1","user":"devopsy","msg":"devopsy upgraded from v0.79.1 to v0.80.0"}` + "\n"
 	if string(b) != want {
 		t.Errorf("got\n%s\nwant\n%s", b, want)
+	}
+	if k, _ := KindOf(KindUpgrade); k.Words(Line{Kind: KindUpgrade, Phase: PhaseEnd, Result: ResultOK, V: "0.79.1", Was: "0.80.0"}) != "devopsy downgraded from 0.80.0 to 0.79.1" {
+		t.Errorf("a downgrade's words: %q", k.Words(Line{Kind: KindUpgrade, Phase: PhaseEnd, Result: ResultOK, V: "0.79.1", Was: "0.80.0"}))
 	}
 	if _, err := Encode(Line{Kind: "nothing", Phase: PhaseEnd}, now, MaxLine); err == nil {
 		t.Error("a kind not in the registry was encoded")

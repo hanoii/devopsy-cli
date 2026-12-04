@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/hanoii/devopsy-cli/internal/update"
 )
 
 // Dir is the log's directory, root's, which --server-setup makes; Path the log in it, the
@@ -186,7 +188,11 @@ var Kinds = []Kind{
 	}},
 	{KindUpgrade, func(l Line) string {
 		w := "devopsy upgraded to " + l.V
-		if l.Was != "" {
+		switch {
+		case l.Was != "" && update.Newer(l.Was, l.V):
+			// --upgrade <version> takes an older release too.
+			w = "devopsy downgraded from " + l.Was + " to " + l.V
+		case l.Was != "":
 			w = "devopsy upgraded from " + l.Was + " to " + l.V
 		}
 		switch {

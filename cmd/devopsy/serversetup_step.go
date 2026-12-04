@@ -221,6 +221,9 @@ type setupApply struct {
 	from string
 }
 
+// maxVersion caps --upgraded-from's version.
+const maxVersion = 64
+
 // applyUsage is the words an apply takes (parseApply), in every usage that names them.
 const applyUsage = "[--root <path>] [--keep <part>=<sha256>]... [--replace <part>=<sha256>]... [--restart | --restart-idle] [--upgrade [--upgraded-from=<version>]] [--said=<id>,...]"
 
@@ -264,6 +267,10 @@ func parseApply(flag string, args []string) (setupApply, error) {
 			if v, ok := strings.CutPrefix(args[i], upgradedFrom); ok {
 				if v == "" {
 					return a, bad(cli.UsageError{Flag: flag + " " + strings.TrimSuffix(upgradedFrom, "="), Needs: "<version>"})
+				}
+				// The activity line keeps it: no more than a version.
+				if len(v) > maxVersion {
+					return a, bad(cli.UsageError{Flag: flag, Word: args[i], Details: []string{"it takes a version of at most " + strconv.Itoa(maxVersion) + " bytes"}})
 				}
 				a.from = v
 				continue
