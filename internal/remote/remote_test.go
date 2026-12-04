@@ -1468,13 +1468,15 @@ if [ -n "${FAKE_DOCKER_DOWN:-}" ]; then
 fi
 # A docker printing the door's refusal, in devopsy's own words, framed with the session's token
 # when it was given one (TestImagesRemoved's door, a link to devopsy, passes it on proven; Docker
-# itself saying them is Docker failing); with warning, a warning alone, no refusal.
-if [ -n "${FAKE_DOOR_REFUSES:-}" ]; then
+# itself saying them is Docker failing); with warning, a warning alone, no refusal. With
+# FAKE_DOOR_WARNS, its version answers after that warning.
+if [ -n "${FAKE_DOOR_REFUSES:-}" ] || { [ "$1" = version ] && [ -n "${FAKE_DOOR_WARNS:-}" ]; }; then
   set -- "devopsy: error: W0014: the server's settings for project users do not read" "devopsy: | report W0014 to the server's admin"
-  [ "$FAKE_DOOR_REFUSES" != warning ] || set -- "devopsy: warning: W0001: the server's firewall is not loaded as devopsy loads it"
+  [ "${FAKE_DOOR_REFUSES:-warning}" != warning ] || set -- "devopsy: warning: W0001: the server's firewall is not loaded as devopsy loads it"
   for l; do
     if [ -n "${DEVOPSY_INTERNAL_PROOF:-}" ]; then printf '\036%s:%s\037%s\n' "$DEVOPSY_INTERNAL_PROOF" "$l" "$DEVOPSY_INTERNAL_PROOF" >&2; else printf '%s\n' "$l" >&2; fi
   done
+  [ -n "${FAKE_DOOR_REFUSES:-}" ] || exit 0
   exit 2
 fi
 [ "$1" = version ] && exit 0
@@ -2169,6 +2171,12 @@ exit 0
 	said, err = inSession(DestroyScript(target("a"), ""), "FAKE_DOOR_REFUSES=warning", "PATH="+door+":"+bin+":/usr/bin:/bin")
 	if proven := strings.Join(said.proven, "\n"); err == nil || !strings.Contains(proven, "devopsy: warning: W0001") || !strings.Contains(proven, "devopsy: error: Docker is not answering") || !exists("app/a/prod/releases/2") {
 		t.Errorf("destroy with the door proving a warning alone (%v):\n%q\n%s", err, said.proven, said.plain.String())
+	}
+	// A door that answers after a warning passes the warning on as it said it, proven, and the
+	// lock is taken (a removal of a release not there then refuses, after it).
+	said, _ = inSession(ReleasesRemoveScript(target("a"), "", []string{"99"}, false), "FAKE_DOOR_WARNS=1", "PATH="+door+":"+bin+":/usr/bin:/bin")
+	if proven := strings.Join(said.proven, "\n"); !strings.Contains(proven, "devopsy: warning: W0001") || strings.Contains(proven, "Docker is not answering") || !exists("app/a/prod/releases/2") {
+		t.Errorf("a removal with the door answering after a warning:\n%q\n%s", said.proven, said.plain.String())
 	}
 	// Docker itself saying the door's words is Docker failing: its words pass as they came, never
 	// taken for devopsy's.
