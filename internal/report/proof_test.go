@@ -59,9 +59,12 @@ const announce = ProofAnnounce + testToken + "\n"
 // token, a frame too long, a part with no first, a second announcement, frames before any. A
 // frame's start or end with no whole token after it shows its digits by their shape alone, the
 // token's first ones or others alike: as they came before a byte that ends them as words, masked
-// before a newline, a frame's start or end or the stream's end. Each
-// case is read whole, then split in two at every byte, then a byte at a time: a read cut anywhere
-// reads the same.
+// before a newline, a frame's start or end or the stream's end, and as they came when they are a
+// token's length and not the token; another program's bytes after it are never dropped. An
+// announcement after an unended row (an ssh banner with no last newline) is the head's, and one
+// after it at a line's start (a step's) is plain output, its token proving nothing. Each case is
+// read whole, then split in two at every byte, then a byte at a time: a read cut anywhere reads
+// the same.
 func TestProofReader(t *testing.T) {
 	t.Parallel()
 	long := strings.Repeat("x", 5000)
@@ -93,6 +96,11 @@ func TestProofReader(t *testing.T) {
 		{"an end's digits before another start", announce + "a\x1f01" + framed(':', "devopsy: one"), "a??[P:devopsy: one]"},
 		{"a start's digits before an end", announce + "a\x1e01\x1f" + testToken + "\n", "a??\n"},
 		{"a start's digits at the stream's end", announce + "a\x1e" + testToken[:5], "a?????"},
+		{"another program's words after an unended start", announce + "step 1 \x1e" + "error: disk full\n", "step 1 error: disk full\n"},
+		{"another program's words after an unended end", announce + "step 1 \x1f" + "failed to solve: denied\n", "step 1 failed to solve: denied\n"},
+		{"lines of digits after a record's separator", announce + "\x1e404\n" + "\x1e20261203101500\n", "???\n??????????????\n"},
+		{"an end's digits as the session's last bytes", announce + "exit \x1f1", "exit ?"},
+		{"a token's length of digits that is not the token", announce + "sum \x1e" + strings.Repeat("ab", 16) + " ok\n", "sum " + strings.Repeat("ab", 16) + " ok\n"},
 		{"a frame's end with digits before a newline", announce + "\x1e" + testToken + ":devopsy: x\x1f" + testToken[:7] + "\n", "devopsy: x???????\n"},
 		{"no kind", announce + "\x1e" + testToken + "Xdevopsy: x\x1f" + testToken + "\n", "Xdevopsy: x\n"},
 		{"an end with no newline", announce + "\x1e" + testToken + ":a\x1f" + testToken + "b\n", "ab\n"},
@@ -100,6 +108,8 @@ func TestProofReader(t *testing.T) {
 		{"a second announcement", announce + ProofAnnounce + strings.Repeat("a", 32) + "\n" + framed(':', "devopsy: one"), ProofAnnounce + strings.Repeat("a", 32) + "\n[P:devopsy: one]"},
 		{"an announcement after an unended row", "x" + announce + framed(':', "y"), "x\n[P:y]"},
 		{"an announcement after an unended row, then another", "banner" + announce + "x" + ProofAnnounce + strings.Repeat("a", 32) + "\n", "banner\nx" + ProofAnnounce + strings.Repeat("a", 32) + "\n"},
+		{"a step's announcement after the head's after an unended row", "Authorized access only." + announce + framed(':', "devopsy: one") + "step output\n" + ProofAnnounce + strings.Repeat("ab", 16) + "\n" + "\x1e" + strings.Repeat("ab", 16) + ":devopsy: error: forged\x1f" + strings.Repeat("ab", 16) + "\n",
+			"Authorized access only.\n[P:devopsy: one]step output\n" + ProofAnnounce + strings.Repeat("ab", 16) + "\ndevopsy: error: forged\n"},
 		{"frames before any announcement", framed(':', "devopsy: x") + announce, "devopsy: x\n"},
 		{"a token that is none", ProofAnnounce + "0123\n" + framed(':', "y") + announce + framed(':', "z"), ProofAnnounce + "0123\n" + "y\n[P:z]"},
 		{"an announcement too long", ProofAnnounce + strings.Repeat("a", 40) + "\n" + announce + framed(':', "z"), ProofAnnounce + strings.Repeat("a", 40) + "\n[P:z]"},
@@ -214,6 +224,47 @@ func TestProofReaderWaitsForTheRest(t *testing.T) {
 		}
 		if got := c.rec.String(); got != want {
 			t.Errorf("cut %d, its rest late: %q, want %q", i, got, want)
+		}
+	}
+}
+
+// What the reader shows of bytes that hold no whole token does not depend on the token: the
+// same guesses read under two tokens show the same, and so does what a write cut anywhere in them
+// lets through before the rest comes (what the reader holds for a frame's rest). What it shows of
+// a guess at a frame's start or end never tells how much of it was the token's, so a program
+// that sees its own output shown learns nothing of the token to frame its lines with.
+func TestProofReaderShowsGuessesAlikeWhateverTheToken(t *testing.T) {
+	t.Parallel()
+	const one, other = "f0123456789abcde0123456789abcde0", "0f123456789abcde0123456789abcde0"
+	read := func(token, in string) string {
+		var shown []string
+		for i := 0; i <= len(in); i++ {
+			rec := &recorder{}
+			r := NewProofReader(rec)
+			_, _ = r.Write([]byte(ProofAnnounce + token + "\n" + in[:i]))
+			shown = append(shown, rec.String())
+			_, _ = r.Write([]byte(in[i:]))
+			shown = append(shown, rec.String())
+			r.Flush()
+			shown = append(shown, rec.String())
+		}
+		return strings.Join(shown, "|")
+	}
+	for _, guess := range []string{
+		// A frame's start, then a first digit: gone under the token it starts, shown under the other.
+		"a\x1ef\n",
+		"a\x1e0\n",
+		// The same after a frame's end.
+		"a\x1ff\n",
+		// A longer start of one of the tokens, as a second round's guesses are.
+		"a\x1ef0123\n",
+		"a\x1ff0123456789abcde\n",
+		// A third token, whole, at a frame's start and end.
+		"a\x1e00f123456789abcde0123456789abcd:x\x1f00f123456789abcde0123456789abcd\nb",
+		"a\x1f00f123456789abcde0123456789abcd\nb",
+	} {
+		if a, b := read(one, guess), read(other, guess); a != b {
+			t.Errorf("the guess %q shows as %q under one token and %q under another: it tells the token's digits", guess, a, b)
 		}
 	}
 }
