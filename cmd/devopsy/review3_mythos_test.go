@@ -28,14 +28,18 @@ func TestReview3SnapshotHoldsNoSessionTokens(t *testing.T) {
 	s := newSyncSetup(t)
 	s.mirrored("prod")
 	s.releaseProd(nil)
+	env := filepath.Join(s.root, "shop", "prod")
+	// The premise: the release's server log has its tokens beside it, which a session following
+	// its output past the switch keeps; with no GNU tail (macOS's) none follows, and one is put.
+	if proofs := filepath.Join(env, s.current("prod"), remote.ProofsFile); strings.TrimSpace(readString(proofs)) == "" {
+		write(t, proofs, proofToken+"\n", 0o600)
+	}
 	out, code := s.run(nil, "@prod", "--snapshot")
 	m := snapshotID.FindStringSubmatch(out)
 	if code != 0 || m == nil {
 		t.Fatalf("take (%d):\n%s", code, out)
 	}
 	id, rel := m[1], m[2]
-	env := filepath.Join(s.root, "shop", "prod")
-	// The premise: the release's server log has its tokens beside it.
 	if tokens := readString(filepath.Join(env, "releases", rel, remote.ProofsFile)); strings.TrimSpace(tokens) == "" {
 		t.Fatalf("the release %s keeps no %s, so the test checks nothing", rel, remote.ProofsFile)
 	}
