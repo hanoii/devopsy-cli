@@ -323,17 +323,16 @@ func (h *Held) Lines() (own, other []string) {
 // Holding is what holds a devopsy's stderr for its caller: env to start it with, a token of its
 // own made here when prove (WithProof; never the session's, which no held answer needs), the
 // reader for its stderr, and the Held the reader fills, complete once flushed. With prove unset,
-// or no token made, nothing is proven and all of it is another program's.
+// or no token made, nothing is proven and all of it is another program's: the reader is given
+// the token even when it is none, so it never takes one from an announcement in the program's
+// words.
 func Holding(env []string, prove bool) ([]string, *ProofReader, *Held) {
 	h := &Held{}
-	r := NewProofReader(h)
 	token := ""
 	if prove {
 		token, _ = NewToken()
 	}
-	if token != "" {
-		r.Token(token)
-	}
+	r := NewProofReader(h).Token(token)
 	return WithProof(env, token), r, h
 }
 
