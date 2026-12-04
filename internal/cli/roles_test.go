@@ -71,14 +71,11 @@ func TestProjectRoles(t *testing.T) {
 	}
 }
 
-// Every label of a role or an import the project wrote wrong is the check's refusal
-// (report.Refusal), which --prepare-release exits remote.CheckRefusedExit for, so a release's
-// activity ends refused, never failed as for a check that could not tell.
-//
-// Bug: one variable imported from two sources is returned unmarked (ProjectRoles' "is
-// imported twice"), where every other label error beside it is marked: a release it stops
-// ends failed in the activity log.
-func TestProjectRolesImportedTwiceIsARefusal(t *testing.T) {
+// Every label of a role or an import the project wrote wrong (a bad role or import, two roles,
+// one variable imported from two sources) is the check's refusal (report.Refusal), which
+// --prepare-release exits remote.CheckRefusedExit for, so a release's activity ends refused,
+// never failed as for a check that could not tell.
+func TestProjectRolesLabelErrorsAreRefusals(t *testing.T) {
 	t.Parallel()
 	for name, labels := range map[string]string{
 		"bad role":       "devopsy.role: ${ROLE}",

@@ -963,7 +963,8 @@ func TestSnapshotRestoreFailsAfterMark(t *testing.T) {
 }
 
 // A take that would not fit refuses before anything stops, naming the
-// sizes.
+// sizes, and exits 1, as any command that ran and failed: a check's
+// refusal code is between devopsy's pieces (remote.CheckCodesEnv).
 func TestSnapshotSpace(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
@@ -971,7 +972,7 @@ func TestSnapshotSpace(t *testing.T) {
 	// 2^40 kB a path: more than any test machine has.
 	out, code := s.run([]string{"FAKE_DU=1099511627776"}, "@prod", "--snapshot")
 	docker, _ := s.logs()
-	if code == 0 || !strings.Contains(out, "not enough space for a snapshot at") || !strings.Contains(out, "nothing stopped") || strings.Contains(docker, " stop ") ||
+	if code != 1 || !strings.Contains(out, "not enough space for a snapshot at") || !strings.Contains(out, "nothing stopped") || strings.Contains(docker, " stop ") ||
 		!strings.Contains(out, "| make room there: remove snapshots it no longer needs") {
 		t.Errorf("too big (%d):\n%s\n%s", code, out, docker)
 	}
@@ -4756,23 +4757,5 @@ func TestFullRestoreSaysInheritedDiffersByTheCodeItBringsBack(t *testing.T) {
 	out, _ = s.run(nil, "@dev", "--snapshots", "restore", m[1])
 	if !strings.Contains(out, "the snapshot's shared/inherit.env differs from the environment's in PW") {
 		t.Errorf("a full restore whose code takes PW again, its value another now, says nothing of it:\n%s", out)
-	}
-}
-
-// A take its check refuses (too little room for it) exits 1, as any command that ran and
-// failed: the check's own refusal code (remote.CheckRefusedExit) is between devopsy's pieces
-// and never the operator's exit.
-//
-// Bug: the take's script runs --snapshot-step check and exits with its exit as it is
-// (SnapshotScript's step), and the check now exits remote.CheckRefusedExit for a refusal
-// (failCheck), so a refused take exits 5.
-func TestSnapshotTakeRefusedExitsOne(t *testing.T) {
-	t.Parallel()
-	s := newSyncSetup(t)
-	s.releaseProd(nil)
-	// 2^40 kB a path: more than any test machine has.
-	out, code := s.run([]string{"FAKE_DU=1099511627776"}, "@prod", "--snapshot")
-	if code != 1 || !strings.Contains(out, "not enough space for a snapshot at") {
-		t.Errorf("a take refused for its room exits %d, want 1:\n%s", code, out)
 	}
 }
