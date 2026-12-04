@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/hanoii/devopsy-cli/internal/remote"
+	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
 // A snapshot holds none of its release's session tokens, and neither does its export: the tokens
@@ -118,5 +120,32 @@ func TestReview3ComposeThroughTheDoorKeepsTheSessionsToken(t *testing.T) {
 	}
 	if token, _, _ := strings.Cut(asked, " "); token != proofToken {
 		t.Errorf("the door was asked a session's compose command with the token %q, want the session's:\n%s", token, asked)
+	}
+}
+
+// The file a sync keeps once its session is gone (keep) gets each line of devopsy's on a row of
+// its own, as the session does: a child's row left unended is ended in the file too.
+//
+// Review round 3, a bug: with the session's token, quietWriter.Own ends the child's open row on
+// the session alone (Relay.OwnTo) and writes the line's text to the file as it is, and relayed
+// does the same for a child's proven line, so the file reads "@dev: rsync 10%devopsy: error: the
+// copy failed": the one record of what a sync restored after its session went has devopsy's
+// errors in the middle of a child's row. Before the proof, the row's end went through the one
+// writer to both.
+func TestReview3KeptFileEndsAChildsRowBeforeAnOwnLine(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	var session bytes.Buffer
+	q := &quietWriter{w: &session, proof: proofToken}
+	child := report.NewRelay(rawQuiet{q}, "dev")
+	q.relay = child
+	q.keep(base)
+	_, _ = child.Write([]byte("rsync 10%"))
+	report.New(q, false, 0).Error("the copy failed")
+	if got := readProven(session.Bytes(), proofToken); got != "@dev: rsync 10%\n[P:devopsy: error: the copy failed]" {
+		t.Fatalf("the session read %q", got)
+	}
+	if kept := readString(filepath.Join(base, syncLog)); !strings.Contains(kept, "rsync 10%\ndevopsy: error: the copy failed\n") {
+		t.Errorf("the kept file holds devopsy's line inside the child's row: %q", kept)
 	}
 }
