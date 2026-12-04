@@ -17,6 +17,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/remote"
+	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/uids"
 )
 
@@ -668,5 +669,28 @@ func TestDoorUIDClaimsReadBack(t *testing.T) {
 		if _, err := parseUIDClaims(bad); err == nil {
 			t.Errorf("%q read as claims", bad)
 		}
+	}
+}
+
+// A project user's --server-info asks the door for its claims quietly and goes on past a refusal
+// with a warning row: the door's error line is said as a warning, never as this devopsy's error,
+// and the claims' one row says the refusal in its words.
+//
+// Not parallel: it sets PATH and report's default logger.
+func TestDoorClaimsRefusedGoOnWithAWarning(t *testing.T) {
+	bin := t.TempDir()
+	write(t, filepath.Join(bin, "said"), "devopsy: error: W0014: the server's settings for project users do not read\ndevopsy: | report W0014 to the server's admin\n", 0o644)
+	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\n"+doorSays(filepath.Join(bin, "said"))+"exit 2\n", 0o755)
+	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	old := report.Default()
+	defer report.SetDefault(old)
+	var said strings.Builder
+	report.SetDefault(report.New(&said, false, 0))
+	got := askDoorClaims()
+	if want := "devopsy: warning: W0014: the server's settings for project users do not read\ndevopsy: | report W0014 to the server's admin\n"; said.String() != want {
+		t.Errorf("a refused ask said:\n%s\nwant:\n%s", said.String(), want)
+	}
+	if len(got) != 1 || got[0].Bad != "the door gave none: as said above" {
+		t.Errorf("the claims of a refused ask: %+v", got)
 	}
 }

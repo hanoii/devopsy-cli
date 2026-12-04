@@ -136,13 +136,14 @@ func (s *doorSide) uidClaims(w io.Writer) int {
 // and a read of the claims directory, which takes no lock.
 const doorClaimsWait = 30 * time.Second
 
-// askDoorClaims asks the door's "uid-claims" request through doorAnswered, its cap and its
-// deadline, for a project user's --server-info, the door's refusal said as it said it: what
-// fails is the one claim that says it.
+// askDoorClaims asks the door's "uid-claims" request quietly through doorAnswered, its cap and
+// its deadline, for a project user's --server-info, which goes on past a refusal: what fails is
+// the one claim that says it, in its words (report.Logger.Words), the door's error line said
+// first as a warning.
 func askDoorClaims() []remote.UIDClaim {
-	out, err := doorAnswered(true, 1<<20, doorClaimsWait, "uid-claims")
+	out, err := doorAnswered(false, 1<<20, doorClaimsWait, "uid-claims")
 	if err != nil {
-		return []remote.UIDClaim{{Bad: "the door gave none: " + err.Error()}}
+		return []remote.UIDClaim{{Bad: "the door gave none: " + report.Default().Words(err)}}
 	}
 	claims, err := parseUIDClaims(string(out))
 	if err != nil {

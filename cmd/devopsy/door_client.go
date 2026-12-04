@@ -478,10 +478,9 @@ func dockerCompose(real string, args []string) int {
 		// What a release is about to bind: steps write in an entry before anything
 		// starts, and only the door may make one. What Docker would make at `up`, sooner.
 		if f, err := a.render(real, os.Environ()); err == nil {
-			// A refusal goes on to compose's own config, said as a warning.
-			if _, err := doorAnswered(false, maxPath, doorAskWait, "entries", f); doorRefusedIt(err) {
-				report.SayErr(report.WarnLevel, err)
-			}
+			// A refusal goes on to compose's own config.
+			_, err := doorAnswered(false, maxPath, doorAskWait, "entries", f)
+			sayDoorRefusal(report.WarnLevel, err)
 			os.Remove(f)
 		}
 		return doorExec(real, append([]string{"compose"}, args...))
@@ -536,7 +535,7 @@ func runMntReady(args []string) int {
 		}
 		// The door itself said no, past sudo: not a server with no door. Its words are its
 		// own, a code for the admin among them.
-		if sayDoorRefusal(err) {
+		if sayDoorRefusal(report.ErrorLevel, err) {
 			return 1
 		}
 	}
@@ -595,14 +594,16 @@ func doorRefusedIt(err error) bool {
 	return errors.As(err, &ee) && ee.ExitCode() == doorAskRefused
 }
 
-// sayDoorRefusal says a quiet ask's refusal err in its words (report.SayErr) and says whether err
-// was one: the lines the door proved passed on as it said them (report.Said), so a code's first
-// line stays the first and a detail keeps its one prefix, and any words it did not prove
-// (doorWords) as this devopsy's error, those words inside it.
-func sayDoorRefusal(err error) bool {
+// sayDoorRefusal says a quiet ask's refusal err in its words at lv (report.SayErr) and says
+// whether err was one: the lines the door proved passed on as it said them (report.Said), so a
+// code's first line stays the first and a detail keeps its one prefix, and any words it did not
+// prove (doorWords) as this devopsy's own, those words inside it. lv is the caller's: an error
+// where it fails with the refusal, a warning where it goes on past it, the door's error line then
+// said as a warning (report.Logger.GoesOn's rule).
+func sayDoorRefusal(lv report.Level, err error) bool {
 	if !doorRefusedIt(err) {
 		return false
 	}
-	report.SayErr(report.ErrorLevel, err)
+	report.SayErr(lv, err)
 	return true
 }
