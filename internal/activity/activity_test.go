@@ -672,6 +672,43 @@ func TestReadSinceThroughARotationsRename(t *testing.T) {
 	}
 }
 
+// ReadSince reads every line once while logrotate compresses a rotated file (delaycompress's
+// path.2, after the rotation's create): its compresscmd writes path.2.gz beside path.2, which
+// logrotate removes only once gzip ended, so for a moment both are there, path.2.gz cut short
+// while gzip writes, then whole.
+//
+// Bug: rotatedFiles takes both names of one number and the read takes both (the live log the
+// same file all along, nothing reads again), so a read in that moment lists path.2.gz, cut, as
+// a file it could not read, or, once gzip ended, reads path.2's lines twice.
+func TestReadSinceWhileARotatedFileIsCompressed(t *testing.T) {
+	t.Parallel()
+	line := func(op string) string { return `{"op":"` + op + `","kind":"upload","phase":"note"}` + "\n" }
+	var gz bytes.Buffer
+	z := gzip.NewWriter(&gz)
+	if _, err := z.Write([]byte(line("1.old"))); err != nil {
+		t.Fatal(err)
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for name, compressed := range map[string][]byte{"gzip writing": gz.Bytes()[:gz.Len()-8], "gzip ended": gz.Bytes()} {
+		path := filepath.Join(t.TempDir(), "activity.log")
+		for p, b := range map[string][]byte{path + ".2": []byte(line("1.old")), path + ".2.gz": compressed, path + ".1": []byte(line("2.rotated")), path: []byte(line("3.live"))} {
+			if err := testfile.Write(p, b, 0o640); err != nil {
+				t.Fatal(err)
+			}
+		}
+		r, err := ReadSince(path, time.Time{})
+		var got []string
+		for _, e := range r.Entries {
+			got = append(got, e.Line.Op)
+		}
+		if err != nil || strings.Join(got, " ") != "1.old 2.rotated 3.live" || len(r.Unread) > 0 {
+			t.Errorf("%s: read %q, unread %q (%v), want each line once and nothing unread", name, strings.Join(got, " "), r.Unread, err)
+		}
+	}
+}
+
 // Follow reads to its end the file it was reading when the log rotates, whatever name that file
 // has by then: a line written to it after Follow's last poll is followed even where the file is
 // no longer path.1 (rotated again, or compressed, before the next poll).
