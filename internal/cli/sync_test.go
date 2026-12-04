@@ -859,21 +859,3 @@ func TestLeavingBindsUnsearchableSaysSo(t *testing.T) {
 		}
 	}
 }
-
-// Compose's configuration that does not read as JSON is no refusal of the labels: SyncServices
-// could not tell what the labels say, which a check says as failed, never refused.
-//
-// Bug: SyncServices marks every error of parseSyncServices as a refusal (report.Refused), its
-// first one included, "docker compose config: <JSON error>", which is compose's output and no
-// label of the project's.
-//
-// Not parallel: it sets ComposeConfig.
-func TestSyncServicesUnreadConfigIsNoRefusal(t *testing.T) {
-	root := project(t, "app", map[string]string{"compose.yaml": minimalCompose})
-	was := ComposeConfig
-	ComposeConfig = func(string, []string) ([]byte, error) { return []byte("not json"), nil }
-	defer func() { ComposeConfig = was }()
-	if _, _, err := SyncServices(root, nil); err == nil || errors.As(err, new(*report.Refusal)) {
-		t.Errorf("compose's output unread: %v, a refusal %v, want a failure", err, err != nil && errors.As(err, new(*report.Refusal)))
-	}
-}

@@ -3765,12 +3765,8 @@ func TestRestartLastResortHolds(t *testing.T) {
 
 // The restart's get_images reads no check's code (it says its exit in a warning, "getting the
 // images of <id> failed (<exit>)"), so its img restore calls never ask for one (CheckCodesEnv),
-// while the fetch's img check, read by fr_refuses, does.
-//
-// Bug: img asks for a check's codes on every action (releaseImages defines it with checkCall),
-// so the restart's img restore --restart --as-built, refused (an own image with no bookmark:
-// images.Set.unhold, the unheld lines), exits CheckRefusedExit, and the restart's warning says
-// "failed (5)", a code between devopsy's pieces, to the operator.
+// while the fetch's img check, read by fr_refuses, does (img_checked): a refused restore never
+// shows the operator a code between devopsy's pieces.
 func TestRestartImagesNeverAskForCheckCodes(t *testing.T) {
 	t.Parallel()
 	bin := t.TempDir()

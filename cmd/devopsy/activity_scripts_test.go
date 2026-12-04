@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
-	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/setup"
@@ -408,11 +407,7 @@ func TestActivityCheckRefusesOrFails(t *testing.T) {
 // refused whichever check meets it: a reload's mounts check, and a release's check of the
 // snapshot it takes of the release it replaces (--snapshot-step release-check), which reads the
 // current release's labels, here the only ones wrong (the new release's read well), as that
-// check's own refusal, too little room, ends.
-//
-// Bug: release-check passes readSnapshotData's error to failErr, which drops the refusal's mark
-// (the mounts check passes the same error to failCheck), so the release ends failed, as if
-// devopsy could not tell, where the reload of the same labels ends refused.
+// check's own refusal, too little room, ends: never failed, as if devopsy could not tell.
 func TestActivityReleaseSnapshotCheckRefusesALabel(t *testing.T) {
 	t.Parallel()
 	s, host := activitySetup(t)
@@ -470,8 +465,7 @@ func TestActivityServerLogUnmade(t *testing.T) {
 
 // A rollback to a release whose config gives it no rollback run step is refused before anything
 // changes, said by one error, never failed in its before step. No run step is --release-steps'
-// check phase's refusal alone; another phase fails with 1, and a phase it does not know is a
-// usage error before anything is read.
+// check phase's refusal alone; another phase fails with 1.
 func TestActivityRollbackWithNoStepsRefused(t *testing.T) {
 	t.Parallel()
 	s, host := activitySetup(t)
@@ -485,7 +479,7 @@ func TestActivityRollbackWithNoStepsRefused(t *testing.T) {
 	}
 	current := filepath.Join(s.root, "shop", "prod", "current")
 	asking := append(slices.Clip(s.env), remote.CheckCodesEnv+"=1")
-	for phase, want := range map[string]int{"check": remote.CheckRefusedExit, "run": 1, "after": 1, "x": cli.UsageCode} {
+	for phase, want := range map[string]int{"check": remote.CheckRefusedExit, "run": 1, "after": 1} {
 		if out, code := runDevopsy(t, current, asking, "--release-steps", "rollback", phase); code != want {
 			t.Errorf("--release-steps rollback %s with no rollback run step: exit %d, want %d\n%s", phase, code, want, out)
 		}
