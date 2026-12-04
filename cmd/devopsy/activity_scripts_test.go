@@ -407,7 +407,8 @@ func TestActivityCheckRefusesOrFails(t *testing.T) {
 // A data label the current release's labels refuse (cli.SyncServices marks it a refusal) ends
 // refused whichever check meets it: a reload's mounts check, and a release's check of the
 // snapshot it takes of the release it replaces (--snapshot-step release-check), which reads the
-// current release's labels, here the only ones wrong (the new release's read well).
+// current release's labels, here the only ones wrong (the new release's read well), as that
+// check's own refusal, too little room, ends.
 //
 // Bug: release-check passes readSnapshotData's error to failErr, which drops the refusal's mark
 // (the mounts check passes the same error to failCheck), so the release ends failed, as if
@@ -417,25 +418,31 @@ func TestActivityReleaseSnapshotCheckRefusesALabel(t *testing.T) {
 	s, host := activitySetup(t)
 	s.snapshotted("prod", "true", false)
 	s.releaseProd(nil)
-	// The current release's code alone: devopsy.data=pause, neither true nor false.
-	write(t, s.log+".current.shop-prod", "FAKE_APP=pause\n", 0o644)
 	for _, c := range []struct {
-		args []string
-		kind string
+		extra []string
+		label string
+		args  []string
+		kind  string
+		says  string
 	}{
-		{[]string{"@prod", "--reload"}, activity.KindReload},
-		{[]string{"@prod", "--release"}, activity.KindRelease},
+		// The check's own refusal, too little room for the snapshot (2^40 kB a path), ends
+		// refused: its call asks for the code.
+		{[]string{"FAKE_DU=1099511627776"}, "", []string{"@prod", "--release"}, activity.KindRelease, "not enough space for a snapshot"},
+		// The current release's code alone: devopsy.data=pause, neither true nor false.
+		{nil, "FAKE_APP=pause\n", []string{"@prod", "--reload"}, activity.KindReload, "devopsy.data=pause"},
+		{nil, "FAKE_APP=pause\n", []string{"@prod", "--release"}, activity.KindRelease, "devopsy.data=pause"},
 	} {
+		write(t, s.log+".current.shop-prod", c.label, 0o644)
 		before := len(activityLines(t, host))
-		out, code := s.run(nil, c.args...)
+		out, code := s.run(c.extra, c.args...)
 		var end *activity.Line
 		for _, l := range activityLines(t, host)[before:] {
 			if l.Kind == c.kind && l.Phase == activity.PhaseEnd {
 				end = &l
 			}
 		}
-		if code != 1 || !strings.Contains(out, "devopsy.data=pause") || end == nil || end.Result != activity.ResultRefused {
-			t.Errorf("%v (%d): ended as %+v, want %s\n%s", c.args, code, end, activity.ResultRefused, out)
+		if code != 1 || !strings.Contains(out, c.says) || end == nil || end.Result != activity.ResultRefused {
+			t.Errorf("%v %v (%d): ended as %+v, want %s\n%s", c.extra, c.args, code, end, activity.ResultRefused, out)
 		}
 	}
 }
