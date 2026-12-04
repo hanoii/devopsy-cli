@@ -95,10 +95,7 @@ func runInPlace(root, phase string, a []string) int {
 	cmd.Dir = root
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	// A step is the project's: the session's token as a project's command gets it.
-	env, proof, err := handProof(os.Environ())
-	if err != nil {
-		return failErr(err)
-	}
+	env, proof := handProof(os.Environ())
 	defer proof.Close()
 	cmd.Env = env
 	if err := cmd.Run(); err != nil {
@@ -125,10 +122,7 @@ func runStep(args []string) int {
 	if err != nil {
 		return failErr(err)
 	}
-	env, proof, err := handProof(os.Environ())
-	if err != nil {
-		return failErr(err)
-	}
+	env, proof := handProof(os.Environ())
 	err = syscall.Exec(self, append([]string{self}, args...), env)
 	runtime.KeepAlive(proof)
 	return failErr(err)

@@ -445,9 +445,7 @@ func run() int {
 	if plan.Path == "docker" {
 		plan.Env = dockerEnv(path, plan.Env)
 	} else {
-		if plan.Env, proof, err = handProof(plan.Env); err != nil {
-			return failErr(err)
-		}
+		plan.Env, proof = handProof(plan.Env)
 	}
 	// Replace this process, so signals and the terminal go straight to the
 	// command, as with the shell version's exec.

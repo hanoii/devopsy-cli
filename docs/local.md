@@ -258,7 +258,10 @@ shows its lines under the second mark. Every process the command starts
 inherits that open file until it closes it, so any program the command
 runs outside a container can read the token. A wrapper in the command
 that closes open files (`sudo`, some supervisors) leaves the lines of
-the devopsy it runs under the first mark.
+the devopsy it runs under the first mark. A server that can make no
+such file (no temp directory it can write, off Linux) runs the command
+without it, says so in a warning, and the lines of the devopsy it calls
+show under the first mark.
 
 The server's colors show only with yours on, and end with each
 of its rows; every other control character shows escaped (`\x1b`), and

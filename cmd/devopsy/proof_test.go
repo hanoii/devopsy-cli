@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -333,4 +334,34 @@ func quoteWords(words []string) string {
 		q[i] = remote.Quote(w)
 	}
 	return strings.Join(q, " ")
+}
+
+// The token goes in the first carrier that holds it (carryProof): a memory file on Linux, else an
+// unlinked temp file; none holding it is one error naming each failure, a carrier that does not
+// exist here (memProof off Linux) failing nothing.
+func TestCarryProofTakesTheFirstThatHoldsIt(t *testing.T) {
+	t.Parallel()
+	const token = "0123456789abcdef0123456789abcdef"
+	none := func(string) (*os.File, error) { return nil, nil }
+	failing := func(why string) func(string) (*os.File, error) {
+		return func(string) (*os.File, error) { return nil, errors.New(why) }
+	}
+	f, err := carryProof(token, failing("memfd_create: function not implemented"), tempProof)
+	if err != nil || f == nil {
+		t.Fatalf("a temp file after a memory file failed: %v", err)
+	}
+	defer f.Close()
+	got := make([]byte, 64)
+	if n, _ := f.ReadAt(got, 0); string(got[:n]) != token {
+		t.Errorf("the carrier holds %q", got[:n])
+	}
+	if f, err := carryProof(token, failing("memfd_create: operation not permitted"), none, failing("open /tmp/devopsy-proof-1: no space left on device")); f != nil ||
+		err == nil || err.Error() != "memfd_create: operation not permitted\nopen /tmp/devopsy-proof-1: no space left on device" {
+		t.Errorf("no carrier held it: %v, %v", f, err)
+	}
+	if f, err := memProof(token); runtime.GOOS == "linux" && (err != nil || f == nil) || runtime.GOOS != "linux" && (err != nil || f != nil) {
+		t.Errorf("a memory file on %s: %v, %v", runtime.GOOS, f, err)
+	} else if f != nil {
+		f.Close()
+	}
 }

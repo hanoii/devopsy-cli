@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"strconv"
 	"strings"
@@ -109,28 +110,60 @@ func syncExecEnv(env []string) []string {
 // session's as it came (a project's command, a release step's devopsy): the session's token at a
 // descriptor (proofFile, report.ProofFDEnv), never its variable, so a devopsy it calls proves its
 // lines while its --say, holding no token from a variable (sayProof), says the caller's words.
-// proof, nil with no token, stays open until the exec or the run ends (runtime.KeepAlive).
-func handProof(env []string) (out []string, proof *os.File, err error) {
+// proof, nil with no token, stays open until the exec or the run ends (runtime.KeepAlive). With
+// nothing to hold the token, the file runs without it, said in one warning: the proof of a line
+// never stops a command (one freeing a full disk), whose devopsy's lines then show unproven.
+func handProof(env []string) (out []string, proof *os.File) {
 	env = report.WithProof(env, "")
-	if proof, err = proofFile(); err != nil || proof == nil {
-		return env, nil, err
+	proof, err := proofFile()
+	if err != nil {
+		report.Warn("the session's token was not handed to this command: the lines of a devopsy it calls show as the server's output", report.Default().Words(err))
 	}
-	return append(env, report.ProofFDEnv+"="+strconv.Itoa(int(proof.Fd()))), proof, nil
+	if proof == nil {
+		return env, nil
+	}
+	return append(env, report.ProofFDEnv+"="+strconv.Itoa(int(proof.Fd()))), proof
 }
 
-// proofFile is the session's token in an unlinked file, at a descriptor a project's file this
-// devopsy execs inherits, nil with no token: a devopsy that file calls reads it there
-// (report.ProofFDEnv), and Docker and compose, which this devopsy execs with neither, get nothing.
+// proofFile is the session's token at a descriptor a project's file this devopsy execs inherits,
+// nil with no token (carryProof): a devopsy that file calls reads it there (report.ProofFDEnv),
+// and Docker and compose, which this devopsy execs with neither, get nothing.
 func proofFile() (*os.File, error) {
 	if sessionProof == "" {
 		return nil, nil
 	}
+	return carryProof(sessionProof, memProof, tempProof)
+}
+
+// carryProof is token in the first of carriers that holds it, each a file left open across an
+// exec, its error naming each carrier's failure when none did. A carrier that does not exist here
+// (memProof off Linux) gives neither file nor error.
+func carryProof(token string, carriers ...func(token string) (*os.File, error)) (*os.File, error) {
+	var errs []error
+	for _, carry := range carriers {
+		f, err := carry(token)
+		if f != nil {
+			return f, nil
+		}
+		if err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if len(errs) == 0 {
+		return nil, errors.New("no file can hold it here")
+	}
+	return nil, errors.Join(errs...)
+}
+
+// tempProof is token in an unlinked file of the temp directory, its descriptor left open across an
+// exec: where no memory file can be made (memProof).
+func tempProof(token string) (*os.File, error) {
 	f, err := os.CreateTemp("", "devopsy-proof-")
 	if err != nil {
 		return nil, err
 	}
 	_ = os.Remove(f.Name())
-	if _, err := f.WriteString(sessionProof); err != nil {
+	if _, err := f.WriteString(token); err != nil {
 		f.Close()
 		return nil, err
 	}
