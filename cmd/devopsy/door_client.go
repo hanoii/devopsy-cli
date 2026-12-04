@@ -131,17 +131,19 @@ func doorAnswered(say bool, max int, within time.Duration, args ...string) ([]by
 }
 
 // heldRefusal is a quiet ask's refusal err, said held: the lines the door proved as said
-// (report.Said), any other words of its inside an error of the client's (doorWords), never said
-// as devopsy's.
+// (report.Said), any other words of its inside an error of the client's around them (doorWords),
+// never said as devopsy's. With both, the Said is inside the doorWords: an error said in its words
+// (report.Logger.Words, SayErr) passes the door's lines on first, then says the client's error
+// with the other words, none of them dropped.
 func heldRefusal(said *report.Held, err error) error {
 	own, other := said.Lines()
+	if len(own) > 0 {
+		err = &report.Said{Lines: strings.Join(own, "\n"), Err: err}
+	}
 	if len(other) > 0 {
 		err = &doorWords{words: strings.Join(other, ": "), err: err}
 	}
-	if len(own) == 0 {
-		return err
-	}
-	return &report.Said{Lines: strings.Join(own, "\n"), Err: err}
+	return err
 }
 
 // doorWords is a quiet ask's refusal whose words the door did not prove (a door whose sudo rule
@@ -581,19 +583,15 @@ func doorRefusedIt(err error) bool {
 	return errors.As(err, &ee) && ee.ExitCode() == doorAskRefused
 }
 
-// sayDoorRefusal passes on a quiet ask's refusal (report.Said) as the door said it, untouched,
-// and says whether err was one: the door's lines are report's own, so a code's first line
-// stays the first and a detail keeps its one prefix. A refusal whose words the door did not
-// prove (doorWords) is said as this devopsy's error, those words inside it.
+// sayDoorRefusal says a quiet ask's refusal err in its words (report.SayErr) and says whether err
+// was one: the lines the door proved passed on as it said them (report.Said), so a code's first
+// line stays the first and a detail keeps its one prefix, and any words it did not prove
+// (doorWords) as this devopsy's error, those words inside it.
 func sayDoorRefusal(err error) bool {
-	if said, ok := report.SaidIn(err); ok {
-		report.Default().PassOn(said.Lines)
-		return true
-	}
 	var words *doorWords
-	if errors.As(err, &words) {
-		report.SayErr(report.ErrorLevel, words)
-		return true
+	if _, said := report.SaidIn(err); !said && !errors.As(err, &words) {
+		return false
 	}
-	return false
+	report.SayErr(report.ErrorLevel, err)
+	return true
 }
