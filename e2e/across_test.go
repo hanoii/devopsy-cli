@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -31,7 +32,9 @@ func srv2State(t *testing.T, name, env, service string) string {
 
 // A child on another server: its first release syncs (the rsync's and
 // the last import's files claimed on the child's server), a copy cut
-// after the rsync leaves it partial, and a sync completes it.
+// after the rsync leaves it partial, and a sync completes it. A reset at
+// a terminal shows the child's devopsy's lines, which the push relays,
+// under both servers' second marks, and no line of devopsy's unproven.
 func TestSyncAcrossServers(t *testing.T) {
 	dir := acrossProject(t, "across")
 	stamp := func() string {
@@ -77,10 +80,20 @@ func TestSyncAcrossServers(t *testing.T) {
 	// (an entry no label copies goes too), then the copy and the run step.
 	srv2(t, "mkdir -p across/dev/shared/mnt/extra && echo dev >across/dev/shared/mnt/extra/left")
 	srv(t, "echo four >across/prod/shared/mnt/data/stamp")
-	out, code = op(t, dir, noAgent+" devopsy @dev --reset --yes")
+	inTerminal(t, dir, noAgent+" devopsy @dev --reset --yes", "/tmp/across-reset")
+	exit := terminalCode(t, "/tmp/across-reset")
+	out, _ = op(t, "/", "cat /tmp/across-reset")
+	out = regexp.MustCompile(`\x1b\[[0-9;?]*[a-zA-Z]|\r`).ReplaceAllString(out, "")
 	_, extra := srv2(t, "test -e across/dev/shared/mnt/extra")
-	if code != 0 || stamp() != "four" || marked() || extra == 0 || srv2State(t, "across", "dev", "data") != "running" || !strings.Contains(out, "resetting @") {
-		t.Errorf("a reset across servers (%d), stamp %q, marked %v, extra kept %v:\n%s", code, stamp(), marked(), extra == 0, out)
+	if exit != "exit=0" || stamp() != "four" || marked() || extra == 0 || srv2State(t, "across", "dev", "data") != "running" || !strings.Contains(out, "resetting @") {
+		t.Errorf("a reset across servers (%s), stamp %q, marked %v, extra kept %v:\n%s", exit, stamp(), marked(), extra == 0, out)
+	}
+	// Marks are padded to the widest of the session's.
+	if !regexp.MustCompile(`(?m)^devopsy@[^ ]+: +devopsy@[^ ]+: `).MatchString(out) {
+		t.Errorf("no line of the child's devopsy under both second marks:\n%s", out)
+	}
+	if m := regexp.MustCompile(`(?m)^@[^ ]+: +(@[^ ]+: +)?devopsy: .*$`).FindAllString(out, -1); m != nil {
+		t.Errorf("lines of devopsy's shown unproven: %q\n%s", m, out)
 	}
 }
 

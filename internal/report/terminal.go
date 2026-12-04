@@ -189,6 +189,12 @@ type Stream struct {
 	width func() int
 	mark  string
 	markW int
+	// markText is the plain mark's text, unpadded ("@<name>:").
+	markText string
+	// own and more are the marks of a line the server's devopsy proved (Proven), on its first
+	// row and on the rows a line too wide goes on to; ownRelay and moreRelay the same for one
+	// the relay passed on from another server's devopsy (Relayed), after them.
+	own, more, ownRelay, moreRelay string
 	// relay is the mark a relay on the server gives the rows of another server's it passes on
 	// (RelayMark, a sync's child on the push's stream), repeated on each row such a row goes on
 	// to; relayed says the row is one.
@@ -223,16 +229,30 @@ type Stream struct {
 // also paints its lines (Paint) and lets a server's colors through; width is the terminal's
 // columns, read at each write (0 for unknown: no row broken).
 func (t *Terminal) Stream(w io.Writer, name string, pad int, color bool, width func() int) *Stream {
-	text := layout.Pad("@"+markName(name)+":", pad-1)
-	s := &Stream{t: t, w: w, color: color, utf8: utf8Locale(), width: width, markW: layout.Width(text) + 1}
-	if color {
+	s := &Stream{t: t, w: w, color: color, utf8: utf8Locale(), width: width, markText: "@" + markName(name) + ":"}
+	s.own, s.more = ownMarks(name, pad)
+	s.padMark(pad)
+	terminalsMu.Lock()
+	t.ws = append(t.ws, w)
+	terminalsMu.Unlock()
+	return s
+}
+
+// padMark makes the stream's plain mark, its text padded to pad columns.
+func (s *Stream) padMark(pad int) {
+	text := layout.Pad(s.markText, pad-1)
+	s.markW = layout.Width(text) + 1
+	if s.color {
 		s.mark = reset + dim + text + reset + " "
 	} else {
 		s.mark = reset + text + " "
 	}
-	terminalsMu.Lock()
-	t.ws = append(t.ws, w)
-	terminalsMu.Unlock()
+}
+
+// AlignOwn pads the stream's plain mark to its own mark's width ("devopsy@<name>: "), so the rows
+// of both start their text in one column: --log's rows, each starting with its time.
+func (s *Stream) AlignOwn() *Stream {
+	s.padMark(layout.Width(s.own))
 	return s
 }
 
@@ -240,7 +260,122 @@ func (t *Terminal) Stream(w io.Writer, name string, pad int, color bool, width f
 // (Relay): a row starting with its mark keeps it on every row the stream goes on to.
 func (s *Stream) Relays(name string) *Stream {
 	s.relay = []byte(RelayMark(name))
+	s.ownRelay, s.moreRelay = ownMarks(name, 0)
 	return s
+}
+
+// ownMarks are the marks of a line the devopsy of the server named name proved, padded to pad
+// columns past the word devopsy (a sync's two servers' alike): "devopsy@<name>: " on its first
+// row, "devopsy@<name>+ " on the rows a line too wide goes on to.
+func ownMarks(name string, pad int) (own, more string) {
+	at := ownWord + "@" + markName(name)
+	return layout.Pad(at+":", pad-1+len(ownWord)) + " ", layout.Pad(at+"+", pad-1+len(ownWord)) + " "
+}
+
+// ownWord starts the mark of a line a server's devopsy proved.
+const ownWord = "devopsy"
+
+// Proven shows line, one the server's devopsy proved (ProofReader), as rows of its own: the row
+// open ended first, whoever's, then the second mark, "devopsy@<name>: ", in place of the line's
+// own Prefix, the line painted as devopsy's (PaintOwn) and escaped whole, no color of the
+// server's passing. A line too wide goes on under "devopsy@<name>+ ", never its first mark: the
+// words devopsy quotes may start that row. Nothing continues its last row.
+func (s *Stream) Proven(line string) { s.proven(s.own, s.more, line) }
+
+// Relayed shows line, one the relay's server's devopsy proved and the stream's server's devopsy
+// passed on (its text the relay's mark, RelayMark, then the line), as Proven does under both
+// devopsy's marks: "devopsy@vm1: devopsy@vm2:dev: ". One whose mark is not the stream's relay's
+// shows as the stream's server's own (Proven): that server's devopsy wrote it.
+func (s *Stream) Relayed(line string) {
+	if s.relay == nil || !strings.HasPrefix(line, string(s.relay)) {
+		s.Proven(line)
+		return
+	}
+	s.proven(s.own+s.ownRelay, s.more+s.moreRelay, line[len(s.relay):])
+}
+
+// proven writes line's rows under first and more, with t's lock taken.
+func (s *Stream) proven(first, more, line string) {
+	t := s.t
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var b strings.Builder
+	// The server's bytes held back came before the line: they go first, a character or an
+	// escape a write cut escaped as at the stream's end (Flush), and a pause's release lets go
+	// of none.
+	if len(s.line)+len(s.carry) > 0 {
+		s.fresh = true
+		b.WriteString(s.render(string(s.line)) + s.render(escapeIn(string(s.carry), s.utf8)))
+		s.line, s.carry = nil, nil
+	}
+	s.held++
+	switch {
+	case t.open != nil || t.operator:
+		b.WriteString(s.endRow())
+	case t.colored:
+		b.WriteString(reset)
+		t.colored = false
+	}
+	t.operator = false
+	width := 0
+	if s.width != nil {
+		width = s.width()
+	}
+	runs := []run{{"", escapeIn(line, s.utf8)}}
+	if s.color {
+		runs = ownRuns(runs[0].text)
+	}
+	runs[0].text = strings.TrimPrefix(runs[0].text, Prefix)
+	head := runs[0].style
+	col, styled := 0, ""
+	style := func(st string) {
+		if st == styled {
+			return
+		}
+		if styled != "" {
+			b.WriteString(reset)
+		}
+		b.WriteString(st)
+		styled = st
+	}
+	row := func(mark string) {
+		if width > 0 && len(mark) >= width {
+			// No column left for the line: the mark cut, as the relay's is (render).
+			mark = mark[:max(1, width-1)]
+		}
+		b.WriteString("\r")
+		style(head)
+		b.WriteString(mark)
+		col = len(mark)
+	}
+	row(first)
+	markW := col
+	for _, r := range runs {
+		style(r.style)
+		for _, c := range r.text {
+			cs, w := string(c), uniseg.StringWidth(string(c))
+			if c == '\t' {
+				// To the next stop counted from the mark, as a server's row (render).
+				n := 8 - (col-markW)%8
+				cs, w = strings.Repeat(" ", n), n
+			}
+			if width > 0 && col > markW && col+w > width {
+				style("")
+				b.WriteString("\r\n")
+				row(more)
+				style(r.style)
+				if c == '\t' {
+					continue
+				}
+			}
+			b.WriteString(cs)
+			col += w
+		}
+	}
+	style("")
+	b.WriteString("\r\n")
+	t.open = nil
+	_, _ = io.WriteString(s.w, autowrapOff+b.String()+autowrapOn)
 }
 
 const (
@@ -372,15 +507,14 @@ func (s *Stream) endRow() string {
 	return out
 }
 
-// paintable says whether a partial row may be painted whole once it ends: it starts as a
-// devopsy line or a compose step does, and is short.
+// paintable says whether a partial row may be painted whole once it ends (PaintOther): it starts
+// as a compose step does, and is short.
 func paintable(line []byte) bool {
-	l := string(line)
-	return len(l) <= 4096 && (strings.HasPrefix(l, Prefix) || strings.HasPrefix(l, " ") || strings.HasPrefix(Prefix, l))
+	return len(line) <= 4096 && line[0] == ' '
 }
 
-// paintLine is line (its newline, if any, last) painted with color (Paint), its carriage
-// returns kept at the end.
+// paintLine is line (its newline, if any, last) painted with color as a row no proof made
+// devopsy's (PaintOther), its carriage returns kept at the end.
 func (s *Stream) paintLine(line []byte, newline bool) string {
 	text := string(line)
 	nl := ""
@@ -389,7 +523,7 @@ func (s *Stream) paintLine(line []byte, newline bool) string {
 	}
 	body := strings.TrimRight(text, "\r")
 	if s.color {
-		body = Paint(body)
+		body = PaintOther(body)
 	}
 	return body + text[len(strings.TrimRight(text, "\r")):] + nl
 }
@@ -723,28 +857,54 @@ func (r *Relay) Write(p []byte) (int, error) {
 	return n, err
 }
 
+// Mark is the mark r gives each row it passes on (RelayMark), which a line it passes on proven
+// starts with too (Sink.Relayed).
+func (r *Relay) Mark() string { return r.mark }
+
 // Own is the writer of the relaying server's own bytes onto w: a passed-on row left unended is
 // ended first.
-func (r *Relay) Own() io.Writer { return relayOwn{r} }
+func (r *Relay) Own() io.Writer { return relayOwn{r, r.w} }
 
-type relayOwn struct{ r *Relay }
+type relayOwn struct {
+	r  *Relay
+	to io.Writer
+}
 
 func (o relayOwn) Write(p []byte) (int, error) {
-	r := o.r
-	r.mu.Lock()
-	defer r.mu.Unlock()
 	if len(p) == 0 {
 		return 0, nil
 	}
+	err := o.r.own(p[len(p)-1] != '\n', func(pre string) error {
+		_, err := io.WriteString(o.to, pre+string(p))
+		return err
+	})
+	if err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+// OwnLine runs write, a whole line of the relaying server's own going to more than one writer
+// (the session framed, a file plain), under r's lock with what ends the passed-on row r left
+// open ("\n", else ""): the row ends in each, and no byte the relay passes on comes between.
+func (r *Relay) OwnLine(write func(pre string)) {
+	_ = r.own(false, func(pre string) error {
+		write(pre)
+		return nil
+	})
+}
+
+// own is every write of the relaying server's own: write, under r's lock, given what ends the
+// passed-on row left open; open says the write leaves the server's own row unended.
+func (r *Relay) own(open bool, write func(pre string) error) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	pre := ""
 	if !r.start {
 		pre, r.start = "\n", true
 	}
-	r.open = p[len(p)-1] != '\n'
-	if _, err := io.WriteString(r.w, pre+string(p)); err != nil {
-		return 0, err
-	}
-	return len(p), nil
+	r.open = open
+	return write(pre)
 }
 
 // TerminalMode is a terminal's mode (its echo, its line editing) as it was when saved, for

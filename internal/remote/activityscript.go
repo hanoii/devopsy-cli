@@ -9,9 +9,9 @@ import (
 // activityHelpers is the shell an operation's script writes its activity lines with
 // (internals/activity.md), for kind on the environment env (its directory form), defined once
 // the script holds the environment's lock: never in basePrelude, or every script would need
-// --activity-write. Every call to the writer has fd 4 closed (the record's lock is the script's
-// alone), no stdin and no output: it says nothing, and a gone session's full buffers never hold
-// it. The functions:
+// --activity-write. Every call to the writer (activityWrite) has fd 4 closed (the record's lock is
+// the script's alone), no stdin, no output and no token: it says nothing, and a gone session's
+// full buffers never hold it. The functions:
 //
 //   - act_start [<writer's options>]: the record opened under its new name and locked on fd 4,
 //     then the start, which renames it; act_started set before the writer runs (a start written
@@ -27,6 +27,10 @@ import (
 //     record), by act_result, else by state (actByState).
 //   - act_note <kind> [<writer's options>]: a note in this operation.
 //
+// activityWrite is a script's call of --activity-write, its stderr /dev/null at each site: no
+// token, as mutedDevopsyCall's, since it says nothing the session reads (TestScriptsDevopsyCalls).
+const activityWrite = "command devopsy " + ActivityWriteFlag
+
 // act_ph is the phase the script is in, which a failure nothing named carries as its step.
 func activityHelpers(kind, env string) string {
 	return `act_rec="$base/` + activity.RecordPrefix + kind + `.$$"
@@ -45,7 +49,7 @@ act_start() {
   fi
   act_started=1
   act_s=0
-  devopsy ` + ActivityWriteFlag + ` start ` + kind + ` --record "$act_rec" --pid "$$" --env ` + Quote(env) + ` "$@" 4>&- </dev/null >/dev/null 2>&1 || act_s=$?
+  ` + activityWrite + ` start ` + kind + ` --record "$act_rec" --pid "$$" --env ` + Quote(env) + ` "$@" 4>&- </dev/null >/dev/null 2>&1 || act_s=$?
   # A writer that failed after its rename (killed) made the record, its start then written or
   # not: kept and locked, it is ended as any, never left unlocked for a sweep while this runs.
   if [ "$act_s" != 0 ] && [ ! -e "$act_rec" ]; then
@@ -56,12 +60,12 @@ act_start() {
 }
 act_result() { act_r=$1; act_step=${2:-}; }
 act_release() {
-  [ -z "$act_started" ] || devopsy ` + ActivityWriteFlag + ` set release "$1" --record "$act_rec" 4>&- </dev/null >/dev/null 2>&1 || true
+  [ -z "$act_started" ] || ` + activityWrite + ` set release "$1" --record "$act_rec" 4>&- </dev/null >/dev/null 2>&1 || true
 }
 act_leave() { act_left=1; }
 act_note() {
   act_n=$1; shift
-  devopsy ` + ActivityWriteFlag + ` note "$act_n" --env ` + Quote(env) + ` --pid "$$" "$@" 4>&- </dev/null >/dev/null 2>&1 || true
+  ` + activityWrite + ` note "$act_n" --env ` + Quote(env) + ` --pid "$$" "$@" 4>&- </dev/null >/dev/null 2>&1 || true
 }
 act_end() {
   [ -n "$act_started" ] && [ -z "$act_left" ] || return 0
@@ -77,7 +81,7 @@ act_end() {
     failed|after-failed|back|back-down|down) act_step=${act_step:-$act_ph} ;;
     *) act_step= ;;
   esac
-  devopsy ` + ActivityWriteFlag + ` end --record "$act_rec" --result "$act_r" ${act_step:+--step "$act_step"} ${act_x:+--exit "$act_x"} ${act_prev:+--prev "$act_prev"} 4>&- </dev/null >/dev/null 2>&1 || true
+  ` + activityWrite + ` end --record "$act_rec" --result "$act_r" ${act_step:+--step "$act_step"} ${act_x:+--exit "$act_x"} ${act_prev:+--prev "$act_prev"} 4>&- </dev/null >/dev/null 2>&1 || true
 }
 `
 }

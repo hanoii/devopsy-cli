@@ -48,16 +48,15 @@ func exitCode(err error) int {
 // leave services stopped).
 var errOut = &quietWriter{w: os.Stderr}
 
-// childErr is errOut for what a child's server says to a sync's push on its parent's (both of a
-// session's streams, an --sync-exec's included): each row marked with the child (its address as
-// the operator named it, remote.RelayName) by a relay that errOut's own lines go through too
-// (report.Relay), so a row the child left unended is ended before the parent's next line; the
-// operator's terminal then marks the parent's and escapes both (report.Stream), so a row the
-// child wrote reads @<parent>: @<child>: and never as the parent's own. On one server, errOut
-// itself: the child's server is this one.
-var childErr = sync.OnceValue(func() io.Writer {
+// childRelay is what a child's server says to a sync's push on its parent's: each row marked
+// with the child (its address as the operator named it, remote.RelayName) by a relay that
+// errOut's own lines go through too (report.Relay), so a row the child left unended is ended
+// before the parent's next line; the operator's terminal then marks the parent's and escapes both
+// (report.Stream), so a row the child wrote reads @<parent>: @<child>: and never as the parent's
+// own. nil on one server: the child's server is this one.
+var childRelay = sync.OnceValue(func() *report.Relay {
 	if os.Getenv(remote.SyncToEnv) == "" {
-		return errOut
+		return nil
 	}
 	r := report.NewRelay(rawQuiet{errOut}, remote.RelayName(os.Getenv(remote.SyncToTargetEnv)))
 	errOut.mu.Lock()
@@ -66,14 +65,126 @@ var childErr = sync.OnceValue(func() io.Writer {
 	return r
 })
 
+// childOut is errOut for a session's stdout on a child's server (an --sync-exec's, a spool's):
+// the relay, its rows marked; errOut itself on one server.
+func childOut() io.Writer {
+	if r := childRelay(); r != nil {
+		return r
+	}
+	return errOut
+}
+
+// childStream is the stderr of one session on a child's server (childErr), flushed once its
+// process was waited for: what may still be a frame held to then is let go.
+type childStream interface {
+	io.Writer
+	Flush()
+}
+
+// childErr is a new childStream for one session on a child's server: read apart by that session's
+// own token, which the child's devopsy announces first (--sync-child), its plain bytes relayed as
+// the child's rows and its devopsy's proven lines passed on as relayed lines of this session's
+// (childSink), never as this devopsy's own. On one server, errOut itself: the child's devopsy
+// says its lines in this session, with its token (syncExecEnv).
+func childErr() childStream {
+	r := childRelay()
+	if r == nil {
+		return unflushed{errOut}
+	}
+	return report.NewProofReader(childSink{r})
+}
+
+// unflushed is a writer that holds nothing as a childStream.
+type unflushed struct{ io.Writer }
+
+func (unflushed) Flush() {}
+
+// childSink takes what one session on a child's server said, read apart by its token (childErr):
+// its bytes relayed as the child's rows, a line its devopsy proved passed on proven as a relayed
+// line of this session's (quietWriter.relayed), the relay's mark first.
+type childSink struct{ r *report.Relay }
+
+func (c childSink) Write(p []byte) (int, error) { return c.r.Write(p) }
+func (c childSink) Proven(line string)          { errOut.relayed(c.r, line) }
+func (c childSink) Relayed(line string)         { errOut.relayed(c.r, line) }
+
 // quietWriter never fails, and also appends to a file once the session
 // is gone (keep): what restores the parent's services then has a reader.
 // With a relay (childErr), its writes are the relaying server's own.
+// With the session's token (proof), it proves devopsy's own lines
+// (report.Prover, Own): framed on the session, plain in the file.
 type quietWriter struct {
 	w     io.Writer
 	mu    sync.Mutex
 	file  *os.File
 	relay *report.Relay
+	proof string
+	// plain is the file's copy of what passes as it came, with the frames of a devopsy this one
+	// started taken out by the session's token (proofEnv): the file is other users' to read.
+	plain io.Writer
+	// open says the file's last row is unended.
+	open bool
+}
+
+// Own writes text, devopsy's own lines, framed with the session's token
+// (report.Frames) to the session alone, and as it is to the file (line):
+// a frame holds the token, which the file's other readers must never see.
+// Without a token it writes nothing, and the Logger writes text as before.
+func (q *quietWriter) Own(text string) bool {
+	q.mu.Lock()
+	token, r := q.proof, q.relay
+	q.mu.Unlock()
+	if token == "" {
+		return false
+	}
+	q.line(r, report.Frames(token, text, false), text)
+	return true
+}
+
+// line writes one of devopsy's lines with the session's token, its own or one it relays: frames
+// to the session alone and text, its words, to the file, each after what ends the row left open
+// there (a child's through the relay r, nil for none; any row in the file), and through a relay
+// in one write under its lock, so no byte of the child's comes between.
+func (q *quietWriter) line(r *report.Relay, frames [][]byte, text string) {
+	write := func(pre string) {
+		if pre != "" {
+			_, _ = io.WriteString(q.w, pre)
+		}
+		for _, f := range frames {
+			_, _ = q.w.Write(f)
+		}
+		q.mu.Lock()
+		defer q.mu.Unlock()
+		if q.plain == nil {
+			return
+		}
+		if q.open {
+			text = "\n" + text
+		}
+		_, _ = io.WriteString(q.plain, text)
+		q.open = !strings.HasSuffix(text, "\n")
+	}
+	if r == nil {
+		write("")
+		return
+	}
+	r.OwnLine(write)
+}
+
+// relayed writes line, one a child's server's devopsy proved, through r: with the session's token
+// a relayed frame of r's mark and the line (report.Frames), to the session alone, and the same
+// text to the file; without one the line as a row of the child's, as any of its bytes. A relayed
+// frame is never this devopsy's own line: its reader shows it under both marks.
+func (q *quietWriter) relayed(r *report.Relay, line string) {
+	q.mu.Lock()
+	token := q.proof
+	q.mu.Unlock()
+	if token == "" {
+		_, _ = r.Write([]byte(line + "\n"))
+		return
+	}
+	text := r.Mark() + line
+	q.line(r, report.Frames(token, text, true), text+"\n")
 }
 
 // Unwrap is the writer q writes to: a logger on q speaks on the terminal that is (report).
@@ -90,15 +201,52 @@ func (q *quietWriter) Write(p []byte) (int, error) {
 	return q.raw(p)
 }
 
-// raw is Write past the relay.
+// pipeBuf is the most one write to a pipe puts in whole on Linux (PIPE_BUF), where servers run:
+// no other writer's bytes land inside it.
+const pipeBuf = 4096
+
+// raw is Write past the relay: p's whole lines in writes of at most pipeBuf each, a line longer
+// than that in one alone, and an unended tail at once (wholeLines), so a frame a child wrote whole
+// reaches the session whole whatever else writes to it, and progress output is never held.
 func (q *quietWriter) raw(p []byte) (int, error) {
-	_, _ = q.w.Write(p)
+	for rest := p; len(rest) > 0; {
+		n := wholeLines(rest, pipeBuf)
+		_, _ = q.w.Write(rest[:n])
+		rest = rest[n:]
+	}
 	q.mu.Lock()
-	if q.file != nil {
-		_, _ = q.file.Write(p)
+	if q.plain != nil && len(p) > 0 {
+		_, _ = q.plain.Write(p)
+		q.open = p[len(p)-1] != '\n'
 	}
 	q.mu.Unlock()
 	return len(p), nil
+}
+
+// wholeLines is how much of p one write takes: its whole lines up to max bytes, else its first line
+// whole however long, or all of p when it holds no newline.
+func wholeLines(p []byte, max int) int {
+	if i := bytes.LastIndexByte(p[:min(len(p), max)], '\n'); i >= 0 {
+		return i + 1
+	}
+	if i := bytes.IndexByte(p, '\n'); i >= 0 {
+		return i + 1
+	}
+	return len(p)
+}
+
+// close lets go of the file: what its reader still holds (a line whose end never came) is
+// written to it as it came first.
+func (q *quietWriter) close() {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if r, ok := q.plain.(*report.ProofReader); ok {
+		r.Flush()
+	}
+	if q.file != nil {
+		_ = q.file.Close()
+	}
+	q.file, q.plain = nil, nil
 }
 
 // rawQuiet is a quietWriter's writer past its relay, the relay's own.
@@ -116,7 +264,10 @@ func (q *quietWriter) keep(base string) {
 		return
 	}
 	q.mu.Lock()
-	q.file = f
+	q.file, q.plain, q.open = f, f, false
+	if q.proof != "" {
+		q.plain = report.NewProofReader(report.AsSink(f)).Token(q.proof)
+	}
 	q.mu.Unlock()
 }
 
@@ -324,7 +475,7 @@ func dockerRun(ctx context.Context, c container, args ...string) error {
 func dockerOut(ctx context.Context, args ...string) (string, error) {
 	trace(append([]string{"docker"}, args...))
 	cmd := exec.CommandContext(ctx, "docker", args...)
-	cmd.Stderr = errOut
+	cmd.Stderr, cmd.Env = errOut, dockerEnv("docker", os.Environ())
 	out, err := cmd.Output()
 	return strings.TrimSpace(string(out)), err
 }

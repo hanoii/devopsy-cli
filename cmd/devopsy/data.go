@@ -240,6 +240,7 @@ func dockerRunIO(ctx context.Context, c container, stdin io.Reader, stdout io.Wr
 	trace(append([]string{"docker"}, full...))
 	cmd := exec.CommandContext(ctx, "docker", full...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, errOut
+	cmd.Env = dockerEnv("docker", os.Environ())
 	if stdout == nil {
 		cmd.Stdout = errOut
 	}
@@ -268,7 +269,7 @@ func localServices(cwd string) ([]images.Service, error) {
 	}
 	var out bytes.Buffer
 	cmd := exec.Command(self, "--", "--profile", "*", "config", "--format", "json")
-	cmd.Dir, cmd.Stdout, cmd.Stderr = cwd, &out, errOut
+	cmd.Dir, cmd.Stdout, cmd.Stderr, cmd.Env = cwd, &out, errOut, proofEnv(os.Environ())
 	if err := cmd.Run(); err != nil {
 		return nil, fmt.Errorf("compose config: %w", err)
 	}

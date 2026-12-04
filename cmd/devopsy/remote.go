@@ -326,8 +326,16 @@ func runRemote(cwd string, args []string, verbose int) int {
 		if err != nil {
 			return failErr(err)
 		}
+		files, err := logParts(out.Bytes())
+		if err != nil {
+			// A refusal printed no log and said why.
+			if code != 0 {
+				return code
+			}
+			return failErr(err)
+		}
 		// Both logs are the server's to write, the session's too: shown as a session's lines are.
-		printServers(t, string(joinLogs(out.Bytes())))
+		printLog(t, joinLogs(files))
 		return code
 
 	default:
@@ -695,7 +703,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 		upNeeds = append(upNeeds, remote.UIDsFeature)
 	}
 	// Its stderr alone is logged: its stdout is the server's answer, a result.
-	code, err := remote.Call{Target: t, Script: remote.UploadScript(t, job != nil), Stdin: pr, Stdout: &idOut, Stderr: io.MultiWriter(progress.before(errOut), rlog),
+	code, err := remote.Call{Target: t, Script: remote.UploadScript(t, job != nil), Stdin: pr, Stdout: &idOut, Stderr: report.Sinks(progress.before(errOut), rlog),
 		AlsoNeeds: upNeeds, Gate: true, GateOpened: gate, NoInterrupt: true}.Run(upCtx)
 	id := strings.TrimSpace(idOut.String())
 	pr.Close()
@@ -819,6 +827,13 @@ type stepSet struct {
 // (cli.StepWordError), naming where the step is.
 func checkStepScopes(t *remote.Target, projectDir string, sets ...stepSet) error {
 	cmds := cli.CustomCommands(projectDir)
+	refused := func(set stepSet, what, why string) error {
+		where := t.Name + "'s " + set.key + ":"
+		if from := t.From[set.key]; from != "" {
+			where += ", from " + from
+		}
+		return &report.Failure{Msg: what + " " + why, Details: []string{where}}
+	}
 	// words: whether the step's word is checked, a remote before step's running in the
 	// current release, with its commands.
 	check := func(set stepSet, what, step string, onTarget, words bool) error {
@@ -828,11 +843,7 @@ func checkStepScopes(t *remote.Target, projectDir string, sets ...stepSet) error
 		}
 		if !slices.Contains(cmds, args[0]) {
 			if why := cli.StepWordError(projectDir, args[0], os.Environ()); why != "" && words {
-				where := t.Name + "'s " + set.key + ":"
-				if from := t.From[set.key]; from != "" {
-					where += ", from " + from
-				}
-				return &report.Failure{Msg: what + " " + why, Details: []string{where}}
+				return refused(set, what, why)
 			}
 			return nil
 		}
@@ -882,11 +893,11 @@ func checkStepScopes(t *remote.Target, projectDir string, sets ...stepSet) error
 	return nil
 }
 
-// stepCommand is a step's arguments from its command word on: past -v and
-// -vv, the only flags devopsy takes before one (main).
+// stepCommand is a step's arguments from its command word on: past devopsy's global words, as
+// the server's devopsy reads them first (cli.GlobalWord).
 func stepCommand(args []string) []string {
-	for len(args) > 0 && (args[0] == "-v" || args[0] == "-vv") {
-		args = args[1:]
+	for n := cli.GlobalWord(args); n > 0; n = cli.GlobalWord(args) {
+		args = args[n:]
 	}
 	return args
 }

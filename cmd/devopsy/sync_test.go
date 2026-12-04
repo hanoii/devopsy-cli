@@ -1406,8 +1406,9 @@ func TestInheritTakesReadFailureKeepsInheritEnv(t *testing.T) {
 	if out, code := s.run(nil, "@dev", "--release"); code != 0 || readString(inherited) != "KEY='k'\n" {
 		t.Fatalf("dev's first release (%d): %q\n%s", code, readString(inherited), out)
 	}
-	// The server's devopsy fails that one call (cut off, out of memory, a config it refuses).
-	replaceFake(t, filepath.Join(filepath.Dir(s.root), "bin", "devopsy"), "#!/bin/sh\nif [ \"${1:-}\" = --release-inherit ] && [ \"${2:-}\" = takes ]; then echo 'devopsy: error: cut off' >&2; exit 1; fi\nexec '"+binary+"' \"$@\"\n")
+	// The server's devopsy fails that one call (cut off, out of memory, a config it refuses),
+	// saying so as it would, proven.
+	replaceFake(t, filepath.Join(filepath.Dir(s.root), "bin", "devopsy"), "#!/bin/sh\nif [ \"${1:-}\" = --release-inherit ] && [ \"${2:-}\" = takes ]; then '"+binary+"' "+remote.SayFlag+" error 'cut off'; exit 1; fi\nexec '"+binary+"' \"$@\"\n")
 	for _, args := range [][]string{{"--inherit"}, {"--sync", "--yes"}} {
 		write(t, inherited, "KEY='k'\n", 0o600)
 		out, code := s.run(nil, append([]string{"@dev"}, args...)...)
@@ -2238,12 +2239,15 @@ func TestSyncRefusesAMarkerOfAnotherID(t *testing.T) {
 	bin := filepath.Join(filepath.Dir(s.root), "bin")
 	proof := filepath.Join(filepath.Dir(s.root), "ran-on-parent")
 	// The real fake under another name, and a hostile sshd on two in front of it: the holder's
-	// session there prints a marker of its own and waits for the operator's answer.
+	// session there prints a marker of its own, proven by a token of its own (a server's session
+	// is that server's to write), and waits for the operator's answer.
 	replaceFake(t, filepath.Join(bin, "fakessh.real"), syncFakeSSH)
 	s.fake("fakessh", `#!/bin/sh
 for a; do last=$a; done
 case " $* " in *" devopsy@two "*) case "$last" in *"ready for sync in"*)
-  printf 'devopsy: ready for sync in %s\t%s\t%s\n' /nowhere '1.abcdef; echo "on $FAKE_HOST" > `+proof+`; exit 0 #' 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEuaxIKUCdcH/5b0njntAmDSby4e2SdCbfB+x/kDNl8g,' >&2
+  tok=0123456789abcdef0123456789abcdef
+  printf '`+report.ProofAnnounce+`%s\n' $tok >&2
+  printf '\036%s:devopsy: ready for sync in %s\t%s\t%s\037%s\n' $tok /nowhere '1.abcdef; echo "on $FAKE_HOST" > `+proof+`; exit 0 #' 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEuaxIKUCdcH/5b0njntAmDSby4e2SdCbfB+x/kDNl8g,' $tok >&2
   read -r reply; echo "$reply" >`+proof+`.reply; exit 1 ;; esac ;; esac
 exec "$(dirname "$0")/fakessh.real" "$@"
 `)
@@ -2440,6 +2444,8 @@ func (s *syncSetup) runIO(extra []string, stdin []byte, args ...string) (stdout 
 	// Its own session: no terminal to ask on, whatever runs the tests.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	_ = cmd.Run()
+	// Its stdout is the target's (an export's tar), which may hold any byte.
+	s.printedNoProof(extra, e.Bytes())
 	return o.Bytes(), e.String(), cmd.ProcessState.ExitCode()
 }
 
@@ -4249,7 +4255,9 @@ func parentChanged(docker string) bool {
 // never, a volumes service the child guard lets run) when its image
 // changed, as it makes what was stopped: its hold gone with the data, it
 // would go on running the held image on the copy until the run step, the
-// finish hook first. A service without data keeps its container.
+// finish hook first. A service without data keeps its container. Containers
+// Docker does not list fail the finish, which starts nothing: each would run
+// on whatever image it has (images.Recreate).
 func TestSyncFinishRecreatesRunning(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
@@ -4262,11 +4270,19 @@ func TestSyncFinishRecreatesRunning(t *testing.T) {
 		"services:\n  \"app\":\n    labels:\n      \"devopsy.digest\": \"y@sha256:own\"\n  \"worker\":\n    labels:\n      \"devopsy.digest\": \"y@sha256:own\"\n", 0o644)
 	write(t, s.log+".containers.shop-dev", "app y@sha256:held\nworker y@sha256:held\n", 0o644)
 	write(t, s.log+".shop-dev", "FAKE_WORKER=none\n", 0o644)
-	cmd := exec.Command(binary, "--sync-services", "finish", "go")
-	cmd.Dir = filepath.Join(s.root, "shop", "dev", "current")
-	cmd.Env = append(append([]string{}, s.env...), "COMPOSE_PROJECT_NAME=shop-dev", "PWD="+cmd.Dir)
-	out, err := cmd.CombinedOutput()
+	finish := func(env ...string) ([]byte, error) {
+		cmd := exec.Command(binary, "--sync-services", "finish", "go")
+		cmd.Dir = filepath.Join(s.root, "shop", "dev", "current")
+		cmd.Env = append(append(append([]string{}, s.env...), "COMPOSE_PROJECT_NAME=shop-dev", "PWD="+cmd.Dir), env...)
+		return cmd.CombinedOutput()
+	}
+	out, err := finish("FAKE_PS_FAILS=1")
 	docker, _ := s.logs()
+	if err == nil || strings.Contains(docker, " up ") || strings.Contains(docker, " start ") {
+		t.Errorf("finish go with no listing (%v): it must fail, starting nothing:\n%s\n%s", err, out, docker)
+	}
+	out, err = finish()
+	docker, _ = s.logs()
 	if err != nil || !strings.Contains(docker, "up -d --no-deps --wait app") || strings.Contains(docker, "--wait app worker") || strings.Contains(docker, "--wait worker") {
 		t.Errorf("finish go (%v): app must be made again, worker left:\n%s\n%s", err, out, docker)
 	}
@@ -4760,16 +4776,16 @@ func TestNestedExportKeepsOuterStops(t *testing.T) {
 	// app's export dumps through devopsy --export of db, then checks db
 	// is still stopped, as the outer export left it (DEVOPSY_DATA_STOP).
 	write(t, filepath.Join(s.root, "shop", "prod", "current", ".devopsy", "capabilities", "data", "export"),
-		"#!/bin/sh\ndevopsy --export db >/dev/null 2>\"$DOCKER_LOG.inner\" || { echo \"inner export failed\" >&2; exit 1; }\n"+
+		"#!/bin/sh\ndevopsy --export db >/dev/null || { echo \"inner export failed\" >&2; exit 1; }\n"+
 			"grep -qx db \"$DOCKER_LOG.stopped.$COMPOSE_PROJECT_NAME\" || echo \"db ran during the export of app\" >&2\necho dump\n", 0o755)
 	s.logs()
 	out, errs, code := s.runIO(nil, nil, "@prod", "--export", "app")
 	docker, _ := s.logs()
 	if code != 0 || string(out) != "dump\n" || !strings.Contains(errs, "stopping db (always)") {
-		t.Fatalf("the export of app with db stopped around it (%d) %q:\n%s\n%s", code, out, errs, readString(s.log+".inner"))
+		t.Fatalf("the export of app with db stopped around it (%d) %q:\n%s", code, out, errs)
 	}
 	if strings.Contains(errs, "db ran during the export of app") {
-		t.Errorf("the inner export started what the outer stopped (said: %q):\n%s\n%s", strings.TrimSpace(readString(s.log+".inner")), errs, docker)
+		t.Errorf("the inner export started what the outer stopped:\n%s\n%s", errs, docker)
 	}
 }
 
@@ -4799,6 +4815,44 @@ func TestRollbackRefusedBeforeSteps(t *testing.T) {
 	out, code = s.run([]string{"FAKE_DB_VERSION=11"}, "@prod", "--rollback", "--accept-image", "db")
 	if code != 0 || s.current("prod") != first || !fileExists(marker) {
 		t.Errorf("the rollback accepted (%d), current %q (want %q), marker %v:\n%s", code, s.current("prod"), first, fileExists(marker), out)
+	}
+}
+
+// The server's devopsy refusing a release by the image rule (img check, a data version lower
+// than its data's) proves its lines like every other line it says in the session: the refusal,
+// its details and its fixes are devopsy's own in the session's log ('=' after the time), as the
+// lines around them are, and at a terminal they show under devopsy@one:.
+func TestImageRuleRefusalArrivesProven(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd([]string{"FAKE_DB_VERSION=12"})
+	write(t, filepath.Join(s.root, "shop", "prod", images.HistoryFile), "1\tdb\tran\tshop-prod-db\tsha256:b\t\t12\t\n", 0o644)
+	first := s.current("prod")
+	out, code := s.run([]string{"FAKE_DB_VERSION=11"}, "@prod", "--release")
+	if code == 0 || s.current("prod") != first || !strings.Contains(out, "devopsy.data.version=11 is lower than its data's version, 12") {
+		t.Fatalf("a release below its data's version not refused (%d):\n%s", code, out)
+	}
+	// The refused release keeps its log beside it.
+	logs, _ := filepath.Glob(filepath.Join(s.root, "shop", "prod", "releases", "*", remote.LogFile))
+	var log string
+	for _, l := range logs {
+		if !strings.HasPrefix(l, filepath.Join(s.root, "shop", "prod", first)+"/") {
+			log = readString(l)
+		}
+	}
+	at := regexp.MustCompile(`(?m)^[0-9-]{10} [0-9:]{8}([ =])(devopsy: .*)$`)
+	saw := 0
+	for _, m := range at.FindAllStringSubmatch(log, -1) {
+		if !strings.Contains(m[2], "would run its data on an image its version does not allow") && !strings.Contains(m[2], "is lower than its data's version") {
+			continue
+		}
+		saw++
+		if m[1] != "=" {
+			t.Errorf("the server's devopsy's line %q logged as another program's", m[2])
+		}
+	}
+	if saw != 2 {
+		t.Errorf("the refusal's lines not in the release's log (%d):\n%s", saw, log)
 	}
 }
 
@@ -5059,8 +5113,12 @@ func TestSyncCutImportEndsHookLeftovers(t *testing.T) {
 }
 
 // A sync's clone whose directory the door refused (cloneDirReady's report.Said) says the door's
-// lines first, as the door said them, a code for the admin among them, before its own warning
-// (report.Logger.Sayf), as the snapshot take's fallback does.
+// lines first, as the door said them but its error line a warning, the sync going on, a code for
+// the admin among them, before its own warning (report.Logger.Sayf), as the snapshot take's
+// fallback does. So does the check of whether the data clones by reflinks before it (reflinks: a
+// take's takeCopy, a sync's and an export's cloneCheck), which goes on, reflinks off, the
+// directory not made: the door's proven lines, its error line a warning, and a refusal in the
+// door's other words (doorWords) as a warning too. An error means the command fails.
 //
 // Not parallel: it sets PATH and report's default logger.
 func TestSyncCloneSaysTheDoorsLines(t *testing.T) {
@@ -5070,7 +5128,7 @@ func TestSyncCloneSaysTheDoorsLines(t *testing.T) {
 	bin, base := t.TempDir(), t.TempDir()
 	lines := "devopsy: error: W0014: the server's settings for project users do not read\ndevopsy: | report W0014 to the server's admin\n"
 	write(t, filepath.Join(bin, "said"), lines, 0o644)
-	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\ncat "+filepath.Join(bin, "said")+" >&2\nexit 2\n", 0o755)
+	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\n"+doorSays(filepath.Join(bin, "said"))+"exit 2\n", 0o755)
 	t.Setenv("PATH", bin+":/usr/bin:/bin")
 	t.Setenv("DOCKER_HOST", "")
 	old := report.Default()
@@ -5080,8 +5138,28 @@ func TestSyncCloneSaysTheDoorsLines(t *testing.T) {
 	if _, ok := syncClone(context.Background(), "shop-dev", base, "1", dataSet{mnt: filepath.Join(base, "mnt"), entries: []string{"db"}}); ok {
 		t.Fatal("a clone the door refused cloned")
 	}
-	if !strings.HasPrefix(said.String(), lines) {
+	if !strings.HasPrefix(said.String(), strings.Replace(lines, "devopsy: error: ", "devopsy: warning: ", 1)) {
 		t.Errorf("the door's refusal of the clone, said:\n%s", said.String())
+	}
+	for _, c := range []struct {
+		name, sudo, want string
+	}{
+		{"the door's proven lines", "#!/bin/sh\n" + doorSays(filepath.Join(bin, "said")) + "exit 2\n", strings.Replace(lines, "devopsy: error: ", "devopsy: warning: ", 1)},
+		{"the door's other words", "#!/bin/sh\necho 'refused: no such project' >&2\nexit 2\n", "devopsy: warning: the door refused: refused: no such project\n"},
+	} {
+		write(t, filepath.Join(bin, "sudo"), c.sudo, 0o755)
+		said.Reset()
+		dir := t.TempDir()
+		into := filepath.Join(dir, "clone")
+		if reflinks(context.Background(), newContainer("snapshot", "shop-prod", "reflink", remote.TaskSnapshot), into, dataSet{mnt: filepath.Join(dir, "mnt"), entries: []string{"db"}}) {
+			t.Fatalf("%s: the data clones by reflinks into a directory the door refused", c.name)
+		}
+		if fileExists(into) {
+			t.Errorf("%s: the refused directory was made", c.name)
+		}
+		if said.String() != c.want {
+			t.Errorf("%s, the reflinks check going on said:\n%s\nwant:\n%s", c.name, said.String(), c.want)
+		}
 	}
 }
 
@@ -5170,7 +5248,11 @@ func TestSyncParentCheckRefusalSaysOneError(t *testing.T) {
 // A sync's push marks what the child's server says on both its streams (childErr), an
 // --sync-exec's (import, wipe, --util-image) and a spool session's (exportInto) alike: a hostile
 // child's server writes no row that shows as the parent's own (@<parent>: alone on the
-// operator's terminal), only @<parent>: @<child>:.
+// operator's terminal), only @<parent>: @<child>:. The child's devopsy proves its lines with the
+// token it made for its session (--sync-child), and the push passes those on as relayed lines:
+// logged as relayed ('>'), shown under both devopsy's marks, and anything else the child's server
+// says stays its rows, never proven, a script the child's devopsy runs for a receive (its claim,
+// a reset's wipe in it, the listing of its services) included.
 func TestSyncMarksTheChildsStreams(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
@@ -5207,6 +5289,37 @@ func TestSyncMarksTheChildsStreams(t *testing.T) {
 	}
 	if seen != 2 {
 		t.Errorf("the child's lines: %d, want 2:\n%s", seen, out)
+	}
+	id := strings.TrimPrefix(s.current("dev"), "releases/")
+	log := readString(filepath.Join(s.root, "shop", "dev", "releases", id, remote.LogFile))
+	for text, want := range map[string]string{
+		"@two:dev: devopsy: waiting for db to be up": ">",
+		"@two:dev: devopsy: | $ curl err.example":    " ",
+		"@two:dev: devopsy: | $ curl out.example":    " ",
+		"devopsy: exporting db":                      "=",
+	} {
+		m := regexp.MustCompile(`(?m)^[0-9-]{10} [0-9:]{8}(.)` + regexp.QuoteMeta(text)).FindStringSubmatch(log)
+		if m == nil || m[1] != want {
+			t.Errorf("%q logged as %q, want %q:\n%s", text, m, want, log)
+		}
+	}
+	// At a terminal: the child's devopsy's line under both devopsy's marks, its server's words
+	// under the two plain ones.
+	s.env = append(s.env, "DEVOPSY_SERVER_PROD=devopsy@one")
+	shown, code := atTerminalRun(t, s, "", "@devopsy@two:dev", "--sync", "--yes")
+	shown = regexp.MustCompile(`\x1b\[[0-9;?]*[a-zA-Z]|\r`).ReplaceAllString(shown, "")
+	if code != 0 || !strings.Contains(shown, "\ndevopsy@one: devopsy@two:dev: waiting for db to be up") ||
+		!strings.Contains(shown, "\n@one: @two:dev: devopsy: | $ curl err.example") || strings.Contains(shown, "devopsy@two:dev: devopsy: | $ curl") {
+		t.Errorf("the sync at a terminal (%d):\n%s", code, shown)
+	}
+	// A reset's wipe, which the child's receive runs in its claim's script, and the child's
+	// listing of its services, which a script of its own runs too: their devopsy proves its lines.
+	if out, code := s.run(nil, "@devopsy@two:dev", "--reset", "--yes"); code != 0 {
+		t.Fatalf("reset (%d):\n%s", code, out)
+	}
+	log = readString(filepath.Join(s.root, "shop", "dev", s.current("dev"), remote.LogFile))
+	if m := regexp.MustCompile(`(?m)^[0-9-]{10} [0-9:]{8}(.)@two:dev: devopsy: resetting `).FindStringSubmatch(log); m == nil || m[1] != ">" {
+		t.Errorf("the child's wipe logged as %q, want '>':\n%s", m, log)
 	}
 }
 

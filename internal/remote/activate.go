@@ -144,7 +144,7 @@ func (a *activation) undoLocked() string {
 
 // step runs one of the phases' steps.
 func (a *activation) step(phase, dir string, args []string, onFail string) string {
-	return runningLine(args, phase) + inDir(dir, devopsyCall(a.project, args, false), onFail)
+	return runningLine(args, phase) + inDir(dir, stepCall(a.project, args), onFail)
 }
 
 // inDir runs cmd in dir, onFail when it fails.
@@ -544,7 +544,7 @@ func (a *activation) fetch() string {
     set +e
     if [ -n "$ws_gone" ]; then
       (umask 077; : >>"$1/` + ServerLogFile + `") || true
-      exec >>"$1/` + ServerLogFile + `" 2>&1
+      ` + proofsKept(`"$1"`) + `      exec >>"$1/` + ServerLogFile + `" 2>&1
       echo "` + LogSection + `$(date -u '+%Y-%m-%d %H:%M:%S') cancel.$$"
       devopsy --say warning "the session is gone: undoing the fetch"
     fi
@@ -827,7 +827,7 @@ fi
 `
 	} else {
 		s += `if [ "$status" = 0 ]; then
-` + runningLine(a.p.Run, "run") + `  ` + timerStart("run_t") + `  ` + inDir(`"$base/current"`, devopsyCall(a.project, a.p.Run, false), "status=$?") + `  [ "$status" != 0 ] || ` + sayTook("run_t", Quote("'devopsy "+strings.Join(a.p.Run, " ")+"' done")) + `fi
+` + runningLine(a.p.Run, "run") + `  ` + timerStart("run_t") + `  ` + inDir(`"$base/current"`, stepCall(a.project, a.p.Run), "status=$?") + `  [ "$status" != 0 ] || ` + sayTook("run_t", Quote("'devopsy "+strings.Join(a.p.Run, " ")+"' done")) + `fi
 `
 	}
 	// What ran on the data, failed or not, before a restart replaces it:
@@ -1178,7 +1178,7 @@ func firstDown(projectName string) string {
 // tail (macOS, in tests), as before.
 var followOutput = `if tail --version >/dev/null 2>&1; then
   (umask 077; : >>"$out")
-  fo_tag="${fo_tag:-$(date -u '+%Y%m%d%H%M%S').$$}"
+  ` + proofsKept(`"${out%/*}"`) + `  fo_tag="${fo_tag:-$(date -u '+%Y%m%d%H%M%S').$$}"
   echo "` + LogSection + `$(date -u '+%Y-%m-%d %H:%M:%S') $fo_tag" >>"$out" || true
   if [ -z "${sync_gone:-}" ]; then
     fo_off=$(wc -c <"$out")
@@ -1194,7 +1194,7 @@ var followOutput = `if tail --version >/dev/null 2>&1; then
     ( while fo_live $$; do sleep 1; done
       kill -9 $fo_sl; fo_drain ) </dev/null >/dev/null 2>&1 ` + bgClosed() + ` &
     fo_hp=$!
-    echo "` + SwitchMarker + ` $fo_tag" >&2 || true
+    ` + framedLines(SwitchMarker+` $fo_tag`) + ` || true
     # fo_end: the part's end, once the tail relayed the rest: in the server's log alone.
     fo_end() { devopsy --say info "the server's part ended at $(date -u '+%Y-%m-%d %H:%M:%S') UTC, exit $1" || true; }
     # fo_exit: on_exit's part (NoExit255), the tail's end once it relayed the rest.
@@ -1275,8 +1275,12 @@ rm -f "$ws_fifo"
 	if answer {
 		keep = append(keep, 5)
 	}
+	// Exec'd from a subshell of its own, its redirections on that subshell: the watcher is the
+	// script's child, which it checks before it signals, and the head's devopsy function called
+	// in the background with redirections of its own would keep the session's stderr open,
+	// saved for after the call, as long as the watcher runs.
 	start := `exec 7<&0 </dev/null
-devopsy ` + WatchSessionFlag + ` ` + args + ` --armed "$ws_armed" <&7 ` + bgClosed(keep...) + ` >/dev/null 2>&1 &
+( exec devopsy ` + WatchSessionFlag + ` ` + args + ` --armed "$ws_armed" ) <&7 ` + bgClosed(keep...) + ` >/dev/null 2>&1 &
 watch_pid=$!
 exec 7<&-
 `
@@ -1357,14 +1361,17 @@ fi
 
 // releaseTarDetached is shell starting a release snapshot's tars ($rs_id's, --snapshot-step
 // release-tar) detached from the session, in its own session where setsid exists, its output
-// appended to log (a shell word): it holds none of the script's descriptors but the snapshot
-// lock's (6), so neither a session's end nor its locks wait for it.
-func releaseTarDetached(projectName, log string) string {
-	return `rs_tar="cd \"\$base/current\" && echo \"` + LogSection + `\$(date -u '+%Y-%m-%d %H:%M:%S') snapshot.\$rs_id\" && COMPOSE_PROJECT_NAME=` + Quote(projectName) + ` exec nice devopsy ` + quoteAll([]string{SnapshotStepFlag, "release-tar"}) + ` \"\$rs_id\" $$"
-if command -v setsid >/dev/null 2>&1; then
-  base="$base" rs_id="$rs_id" setsid sh -c "$rs_tar" </dev/null >>` + log + ` 2>&1 ` + bgClosed(6) + ` &
+// appended to the server log of the release in dir (a shell word): it holds none of the script's
+// descriptors but the snapshot lock's (6), so neither a session's end nor its locks wait for it.
+// Its devopsy proves its lines with the session's token, kept for its part (proofsKept), and
+// handed in its environment as rs_proof, which its shell takes out before it runs anything.
+func releaseTarDetached(projectName, dir string) string {
+	log := dir + "/" + ServerLogFile
+	return `rs_tar="cd \"\$base/current\" && echo \"` + LogSection + `\$(date -u '+%Y-%m-%d %H:%M:%S') snapshot.\$rs_id\" && rs_p=\$rs_proof && unset rs_proof && ` + ProofEnv + `=\$rs_p COMPOSE_PROJECT_NAME=` + Quote(projectName) + ` exec nice devopsy ` + quoteAll([]string{SnapshotStepFlag, "release-tar"}) + ` \"\$rs_id\" $$"
+` + proofsKept(dir) + `if command -v setsid >/dev/null 2>&1; then
+  base="$base" rs_id="$rs_id" rs_proof="${` + ProofVar + `:-}" setsid sh -c "$rs_tar" </dev/null >>` + log + ` 2>&1 ` + bgClosed(6) + ` &
 else
-  base="$base" rs_id="$rs_id" sh -c "$rs_tar" </dev/null >>` + log + ` 2>&1 ` + bgClosed(6) + ` &
+  base="$base" rs_id="$rs_id" rs_proof="${` + ProofVar + `:-}" sh -c "$rs_tar" </dev/null >>` + log + ` 2>&1 ` + bgClosed(6) + ` &
 fi
 `
 }
@@ -1416,7 +1423,7 @@ func releaseSnapshotStopped(projectName string, restore bool) string {
     if [ "$fr" -eq 0 ] && [ -z "$fetch_sig" ]; then
       (cd "$base/current" && ` + devopsyCall(projectName, []string{SnapshotStepFlag, "release-stopped"}, false) + ` "$rs_id" "$base/$prev" "$1") || { fr=$?; act_ph=snapshot; }
       if [ "$fr" -eq 0 ]; then
-` + indent(releaseTarDetached(projectName, `"$1/`+ServerLogFile+`"`), "        ") + `      fi
+` + indent(releaseTarDetached(projectName, `"$1"`), "        ") + `      fi
     fi
 ` + unlock + `  fi
 `
@@ -1490,10 +1497,10 @@ trap 'on_exit $?' EXIT
 // lines.
 const LogSection = "devopsy-log-section "
 
-// SwitchMarker is the line followOutput prints on the session before its
-// output goes to ServerLogFile: the operator's devopsy takes it out
-// (LineMarker) and records nothing of the session after it, which the
-// server's log has.
+// SwitchMarker is the line followOutput prints on the session, proven,
+// before its output goes to ServerLogFile: the operator's devopsy takes it
+// out (Call.Run's marks) and records nothing of the session after it,
+// which the server's log has.
 const SwitchMarker = "devopsy-internal-switch"
 
 // LogAnchor is the session's log's line where it stops at SwitchMarker,
@@ -1501,6 +1508,3 @@ const SwitchMarker = "devopsy-internal-switch"
 // tag (its LogSection line's) after it, so neither two machines' clocks
 // nor a part whose session log was never saved decide where one goes.
 const LogAnchor = report.Prefix + "from here, the server's own log (" + ServerLogFile + "):"
-
-// LogServerPart separates LogReadScript's two logs.
-const LogServerPart = "devopsy-internal-server-log"

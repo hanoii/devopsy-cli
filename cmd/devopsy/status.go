@@ -155,7 +155,7 @@ func statusFacts(cwd, projectDir string, disks bool) (remote.StatusFacts, error)
 	// In a release, the images held by digest and those a plain up moved
 	// off what their activation gave them.
 	if cli.InRelease(projectDir) {
-		for _, l := range images.StatusLines(images.CLI{}, facts.Project, remote.ReleaseFile(projectDir, "")) {
+		for _, l := range images.StatusLines(images.CLI{Door: behindDoor()}, facts.Project, remote.ReleaseFile(projectDir, "")) {
 			level := remote.StatusInfo
 			if l.Warn {
 				level = remote.StatusWarning

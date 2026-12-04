@@ -65,9 +65,9 @@ func runDataHook(ctx context.Context, cwd, projectDir string, env []string, stdi
 	// session gone.
 	// Its operation holds what the record says it stopped: a devopsy the
 	// hook runs leaves those down (settleStops).
-	cmd.Env = append(append(slices.DeleteFunc(os.Environ(), func(kv string) bool {
+	cmd.Env = proofEnv(append(append(slices.DeleteFunc(os.Environ(), func(kv string) bool {
 		return strings.HasPrefix(kv, remote.SyncWatchEnv+"=") || strings.HasPrefix(kv, remote.HeartbeatEnv+"=")
-	}), env...), remote.HeldStopsEnv+"=1")
+	}), env...), remote.HeldStopsEnv+"=1"))
 	cmd.Stdin = stdin
 	cmd.Stdout = stdout
 	if stdout == nil {
@@ -198,7 +198,9 @@ func importStream(ctx context.Context, name string, last bool) error {
 	}
 	trace(append([]string{"devopsy"}, importArgs...))
 	cmd := exec.CommandContext(ctx, self, importArgs...)
-	cmd.Stdout, cmd.Stderr = childErr(), childErr()
+	stderr := childErr()
+	defer stderr.Flush()
+	cmd.Stdout, cmd.Stderr = childOut(), stderr
 	// The import watches its stdin (SyncWatchEnv, passed on by
 	// --sync-exec): a pipe kept open until the import ends or the sync is
 	// cancelled, so an import on another server stops as soon as this
@@ -216,7 +218,7 @@ func importStream(ctx context.Context, name string, last bool) error {
 	defer stopWatch()
 	defer heartbeat(w)()
 	cmd.Stdin = r
-	cmd.Env = append(os.Environ(), remote.SyncWatchEnv+"=1")
+	cmd.Env = syncExecEnv(append(os.Environ(), remote.SyncWatchEnv+"=1"))
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = importGrace
 	err = cmd.Start()
@@ -262,7 +264,9 @@ func exportInto(ctx context.Context, cwd, projectDir, name string, env []string,
 		return err
 	}
 	cat := remote.SSHCommandContext(ctx, sshArgs...)
-	cat.Stdin, cat.Stdout, cat.Stderr = r, childErr(), childErr()
+	stderr := childErr()
+	defer stderr.Flush()
+	cat.Stdin, cat.Stdout, cat.Stderr = r, childOut(), stderr
 	if err := cat.Start(); err != nil {
 		r.Close()
 		w.Close()

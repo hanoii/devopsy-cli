@@ -11,7 +11,8 @@ import (
 
 // A session's streams reach the operator's terminal as streams of one report.Terminal, every row
 // marked with the alias as typed, else the server's host alone (no login, no port), escaped; a
-// pipe gets its bytes as they came (a dump's), painted alone when color is forced.
+// pipe gets its bytes as they came (a dump's), painted alone when color is forced, and only as
+// compose's progress: a line that starts as devopsy's is painted only when proven.
 func TestShowMarksAServersRows(t *testing.T) {
 	t.Parallel()
 	line := "devopsy: x\x1b]52;c;eA==\x07\n"
@@ -22,7 +23,7 @@ func TestShowMarksAServersRows(t *testing.T) {
 		want          string
 	}{
 		{"a pipe", &Target{Host: "devopsy@vm1:2222"}, false, false, line},
-		{"a pipe, color forced", &Target{Host: "devopsy@vm1:2222"}, true, false, "\x1b[0;36mdevopsy: x\x1b]52;c;eA==\x07\x1b[0m\n"},
+		{"a pipe, color forced", &Target{Host: "devopsy@vm1:2222"}, true, false, line},
 		{"a terminal", &Target{Host: "devopsy@vm1:2222"}, false, true, "@vm1: devopsy: x" + `\x1b]52;c;eA==\x07` + "\n"},
 		{"an alias", &Target{Host: "devopsy@vm1", Alias: "prod"}, false, true, "@prod: devopsy: x" + `\x1b]52;c;eA==\x07` + "\n"},
 	} {

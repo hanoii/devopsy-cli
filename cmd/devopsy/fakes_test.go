@@ -21,13 +21,14 @@ package main
 // is app's devopsy.mnt.owner, FAKE_DB_OWNER db's. devopsy-util is there
 // and fresh unless FAKE_UTIL_* say otherwise (below).
 var syncFakeDocker = `#!/bin/sh
-` + killParent + `# devopsy's own compose file (images.ComposeFile) is left out of the log:
+` + dockerKept + killParent + `# devopsy's own compose file (images.ComposeFile) is left out of the log:
 # the tests here match the project's compose commands. A sed only where
 # it has something to do: the fake runs thousands of times, and macOS
-# makes every process dear.
+# makes every process dear. printf, not echo: dash's echo would turn a script's \036 into the
+# byte, which the sweep finds (sweepProofs).
 case "$*" in
-  *devopsy-compose.yaml*) echo "${COMPOSE_PROJECT_NAME:-} $*" | sed 's# -f [^ ]*/devopsy-compose\.yaml##' ;;
-  *) echo "${COMPOSE_PROJECT_NAME:-} $*" ;;
+  *devopsy-compose.yaml*) printf '%s\n' "${COMPOSE_PROJECT_NAME:-} $*" | sed 's# -f [^ ]*/devopsy-compose\.yaml##' ;;
+  *) printf '%s\n' "${COMPOSE_PROJECT_NAME:-} $*" ;;
 esac >> "$DOCKER_LOG"
 # FAKE_CUT_COUNT: docker's calls counted in this file; the one FAKE_CUT_AT
 # names fails (FAKE_CUT_HOW=fail) or kills outright the script of the session
@@ -393,7 +394,8 @@ case "$*" in
   # Containers as devopsy's images rules read them (images.CLI): one per
   # line "<service> <devopsy.digest label> [<image id>]" of
   # $DOCKER_LOG.containers.<project>, exited, its id ctr:<project>:<service>,
-  # its image sha256:<service> unless the line names one.
+  # its image sha256:<service> unless the line names one. FAKE_PS_FAILS: the listing fails, as
+  # Docker's does when its daemon does not answer.
   # A forward: its service's container number 1, FAKE_FORWARD_IDS (none when unset); its
   # relay, this devopsy where the container would be, dialing the test's port. FAKE_FORWARD_GONE
   # is the container gone before the run (docker's 125), FAKE_FORWARD_QUIET a relay ending on
@@ -418,6 +420,7 @@ case "$*" in
   "inspect --format {{.State.Pid}} {{.HostConfig.PidMode}} "*)
     echo "${FAKE_FORWARD_TARGET:-1} ${FAKE_FORWARD_PID:-}" ;;
   "ps -a -q --no-trunc --filter label=com.docker.compose.project="*)
+    [ -z "${FAKE_PS_FAILS:-}" ] || { echo "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?" >&2; exit 1; }
     p=${6#label=com.docker.compose.project=}
     [ ! -f "$DOCKER_LOG.containers.$p" ] || while read -r cs cl; do echo "ctr:$p:$cs"; done <"$DOCKER_LOG.containers.$p" ;;
   "inspect --format {{json .}} ctr:"*)

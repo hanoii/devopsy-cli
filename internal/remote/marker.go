@@ -1,8 +1,6 @@
 package remote
 
 import (
-	"bytes"
-	"io"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -10,153 +8,96 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
-// LineMarker passes a session's output through to its writers, but takes
-// out the first line starting with Prefix (a marker a script prints for
-// devopsy, never for people) and calls Found with the rest of it. Its
-// writers (Writer) share that state, so a marker that may come on either
-// stream (stdout, or stderr once a script follows its output from a file)
-// is found once. With Cut, nothing after the marker goes through:
-// SwitchMarker's for the release log, which the server has from there on.
-type LineMarker struct {
-	Prefix string
-	Cut    bool
-	Found  func(rest string)
-
-	mu    sync.Mutex
-	found bool
+// marks takes the markers a session's script prints for the operator's devopsy out of its
+// stderr: a line the session proved (report.ProofReader) that starts with a mark's prefix is
+// taken out, and its function called with the rest of it; every other line and byte goes on to
+// next. An unproven marker is plain output, shown and logged, and nothing happens: a build, a
+// step or a container prints those words too.
+type marks struct {
+	next  report.Sink
+	found []mark
 }
 
-// Writer is one stream through m into w.
-func (m *LineMarker) Writer(w io.Writer) *MarkerWriter {
-	return &MarkerWriter{m: m, w: w}
+// A mark is a marker's prefix and what its line does.
+type mark struct {
+	prefix string
+	fn     func(rest string)
 }
 
-// MarkerWriter is one stream of a LineMarker.
-type MarkerWriter struct {
-	m    *LineMarker
-	w    io.Writer
-	line []byte
+func (m *marks) Write(p []byte) (int, error) { return m.next.Write(p) }
+
+func (m *marks) Proven(line string) {
+	for _, k := range m.found {
+		if rest, ok := strings.CutPrefix(line, k.prefix); ok {
+			k.fn(rest)
+			return
+		}
+	}
+	m.next.Proven(line)
 }
 
-func (mw *MarkerWriter) Write(p []byte) (int, error) {
-	m := mw.m
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	n := len(p)
-	if m.found {
-		if m.Cut {
-			mw.line = nil
-			return n, nil
-		}
-		// A line this stream held while the marker came on the other
-		// goes first.
-		held := mw.line
-		mw.line = nil
-		_, err := mw.w.Write(append(held, p...))
-		return n, err
-	}
-	for len(p) > 0 && !m.found {
-		i := bytes.IndexByte(p, '\n')
-		if i < 0 {
-			mw.line = append(mw.line, p...)
-			p = nil
-			break
-		}
-		line := append(mw.line, p[:i]...)
-		mw.line = nil
-		p = p[i+1:]
-		text := strings.TrimRight(string(line), "\r")
-		k := escapes([]byte(text))
-		if rest, ok := strings.CutPrefix(text[k:], m.Prefix); ok {
-			// What a terminal's escape left before it (compose's build
-			// at a pseudo-terminal ends showing the cursor, no newline)
-			// still reaches the terminal.
-			if k > 0 {
-				if _, err := mw.w.Write([]byte(text[:k])); err != nil {
-					return n, err
-				}
-			}
-			m.found = true
-			if m.Found != nil {
-				m.Found(rest)
-			}
-			continue
-		}
-		if _, err := mw.w.Write(append(line, '\n')); err != nil {
-			return n, err
-		}
-	}
-	// A partial line that cannot become the marker goes through now
-	// (progress output); the rest after the marker as it comes.
-	if part := mw.line[escapes(mw.line):]; len(mw.line) > 0 && !strings.HasPrefix(m.Prefix, string(part)) && !bytes.HasPrefix(part, []byte(m.Prefix)) {
-		if _, err := mw.w.Write(mw.line); err != nil {
-			return n, err
-		}
-		mw.line = nil
-	}
-	if m.found && len(p) > 0 && !m.Cut {
-		if _, err := mw.w.Write(p); err != nil {
-			return n, err
-		}
-	}
-	return n, nil
+// Relayed passes on a line another server's devopsy proved, which is never this session's marker.
+func (m *marks) Relayed(line string) { m.next.Relayed(line) }
+
+// cutLog is a session's log up to its switch (SwitchMarker), where --log puts the server's own
+// log (followOutput): once cut, it records nothing more.
+type cutLog struct {
+	mu  sync.Mutex
+	w   report.Sink
+	cut bool
 }
 
-// escapes is the length of the terminal escapes (CSI: ESC [, parameters,
-// a final byte) b starts with; one cut off at its end counts whole, so a
-// line holding only that much can still become the marker.
-func escapes(b []byte) int {
-	i := 0
-	for i+1 < len(b) && b[i] == 0x1b && b[i+1] == '[' {
-		j := i + 2
-		for j < len(b) && (b[j] < 0x40 || b[j] > 0x7e) {
-			j++
-		}
-		if j == len(b) {
-			return j
-		}
-		i = j + 1
+func (c *cutLog) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.cut {
+		return len(p), nil
 	}
-	if i+1 == len(b) && b[i] == 0x1b {
-		return len(b)
-	}
-	return i
+	return c.w.Write(p)
 }
 
-// Flush writes what is left of a last line without a newline.
-func (mw *MarkerWriter) Flush() {
-	mw.m.mu.Lock()
-	defer mw.m.mu.Unlock()
-	if len(mw.line) > 0 && !(mw.m.found && mw.m.Cut) {
-		_, _ = mw.w.Write(mw.line)
+func (c *cutLog) Proven(line string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.cut {
+		c.w.Proven(line)
 	}
-	mw.line = nil
 }
 
-// errorWatch passes a stream through as it comes, setting seen once one of its lines is an
-// error of devopsy's (its escapes aside): an error that reached the operator (Call's ErrorSeen).
+func (c *cutLog) Relayed(line string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.cut {
+		c.w.Relayed(line)
+	}
+}
+
+// at ends the log with the switch's anchor (LogAnchor and the part's tag), a line of devopsy's,
+// once.
+func (c *cutLog) at(tag string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.cut {
+		c.w.Proven(LogAnchor + tag)
+		c.cut = true
+	}
+}
+
+// errorWatch passes a session's stderr on, setting seen once a line the session proved is an
+// error of devopsy's: an error that reached the operator (Call's ErrorSeen). An unproven one
+// is another program's words.
 type errorWatch struct {
-	w    io.Writer
+	next report.Sink
 	seen *atomic.Bool
-	line []byte
 }
 
-func (e *errorWatch) Write(p []byte) (int, error) {
-	head := report.Line(report.ErrorLevel, "")
-	for rest := p; len(rest) > 0 && !e.seen.Load(); {
-		i := bytes.IndexByte(rest, '\n')
-		if i < 0 {
-			// Only the line's start matters.
-			if len(e.line) < 64 {
-				e.line = append(e.line, rest...)
-			}
-			break
-		}
-		line := append(e.line, rest[:i]...)
-		e.line, rest = nil, rest[i+1:]
-		if bytes.HasPrefix(line[escapes(line):], []byte(head)) {
-			e.seen.Store(true)
-		}
+func (e *errorWatch) Write(p []byte) (int, error) { return e.next.Write(p) }
+
+func (e *errorWatch) Proven(line string) {
+	if strings.HasPrefix(line, report.Line(report.ErrorLevel, "")) {
+		e.seen.Store(true)
 	}
-	return e.w.Write(p)
+	e.next.Proven(line)
 }
+
+func (e *errorWatch) Relayed(line string) { e.next.Relayed(line) }

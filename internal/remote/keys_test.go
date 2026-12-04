@@ -316,8 +316,8 @@ func TestKeysScriptsRefuseAnotherLogin(t *testing.T) {
 }
 
 // A project user's server command is refused with the deploy user's name on stdout: the one the
-// server's record names, else the owner of the devopsy it runs; a record naming several lines
-// is no one's, and the owner answers.
+// server's record names, else the owner of the devopsy it runs, found past the session head's
+// devopsy function; a record naming several lines is no one's, and the owner answers.
 func TestAskedAsProjectUserNamesTheDeployUser(t *testing.T) {
 	t.Parallel()
 	bin, root := t.TempDir(), t.TempDir()
@@ -329,7 +329,7 @@ func TestAskedAsProjectUserNamesTheDeployUser(t *testing.T) {
 	}
 	ask := func() (string, int) {
 		t.Helper()
-		cmd := exec.Command("sh", "-c", askedAsProjectUser)
+		cmd := exec.Command("sh", "-c", proofHead(false)+askedAsProjectUser)
 		cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", HostRootEnv + "=" + root}
 		out, _ := cmd.Output()
 		return string(out), cmd.ProcessState.ExitCode()

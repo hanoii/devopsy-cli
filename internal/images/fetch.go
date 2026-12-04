@@ -129,8 +129,8 @@ func (s *Set) dropFetch(rel string) {
 	}
 	sort.Strings(names)
 	for _, t := range names {
-		if _, err := s.Docker.ID(t); err == nil {
-			_ = s.Docker.Remove(t)
+		if _, err := s.Docker.ID(t); s.probed(err) == nil {
+			s.probed(s.Docker.Remove(t))
 		}
 	}
 	_ = removeIfThere(filepath.Join(rel, FetchFile))

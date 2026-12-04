@@ -3,7 +3,6 @@ package images
 import (
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,11 +17,10 @@ import (
 // release says its base may have patches.
 const StaleAfter = 30 * 24 * time.Hour
 
-// sayAll says a message with its details and fixes (report.Lines).
+// sayAll says a message with its details and fixes, through the set's Logger as say does: a
+// session's writer proves only the lines a Logger gives it (report.Prover).
 func (s *Set) sayAll(lv report.Level, msg string, details []string, fixes ...report.Remedy) {
-	for _, l := range report.Lines(lv, msg, details, fixes) {
-		_, _ = io.WriteString(s.Out, l+"\n")
-	}
+	s.log().Say(lv, msg, details, fixes...)
 }
 
 // sayListing says that rel's listing failed with err, what being what it
@@ -389,7 +387,7 @@ func (s *Set) stale(es, old []entry, mode string) {
 			continue
 		}
 		img, err := s.Docker.Inspect(e.ID)
-		if err != nil || img.Created.IsZero() {
+		if s.probed(err) != nil || img.Created.IsZero() {
 			continue
 		}
 		if age := s.now().Sub(img.Created); age > StaleAfter {

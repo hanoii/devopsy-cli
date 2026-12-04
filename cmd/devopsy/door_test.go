@@ -360,7 +360,11 @@ func TestRunMntReady(t *testing.T) {
 
 // A refusal of the door's at --mnt-ready (W0002, an unguarded space) reaches a project user's
 // release as the door said it: its code the first line's, its detail with one prefix, no word
-// of the ask's own around it.
+// of the ask's own around it. The ask is quiet, so the client gives the door a token of its own,
+// never the session's, and only the lines the door proved with it are said as devopsy's: the
+// same words unproven stay words inside the client's error. Any other words the door's stderr
+// held (sudo's own warning, a tool the door ran) show too, the ask a refusal still: no warning
+// and no error is ever hidden.
 func TestMntReadyPassesTheDoorsRefusalOn(t *testing.T) {
 	t.Parallel()
 	if reachesDocker() {
@@ -370,12 +374,34 @@ func TestMntReadyPassesTheDoorsRefusalOn(t *testing.T) {
 	report.New(&said, false, 0).SayForAdmin(report.ErrorLevel, report.SpaceUnguarded)
 	bin := t.TempDir()
 	write(t, filepath.Join(bin, "said"), said.String(), 0o644)
-	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\ncat '"+filepath.Join(bin, "said")+"' >&2\nexit 2\n", 0o755)
+	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\necho \"${"+remote.ProofEnv+":-}\" >'"+filepath.Join(bin, "token")+"'\n"+
+		"[ -z \"${FAKE_UNPROVEN:-}\" ] || unset "+remote.ProofEnv+"\n[ -z \"${FAKE_SUDO_WARNS:-}\" ] || echo \"$FAKE_SUDO_WARNS\" >&2\n"+doorSays(filepath.Join(bin, "said"))+"exit 2\n", 0o755)
 	dir := t.TempDir()
-	out, code := runDevopsy(t, dir, []string{"PATH=" + bin + ":" + fakeBin(t) + ":/usr/bin:/bin"}, remote.MntReadyFlag, dir)
-	if code != 1 || out != said.String() {
-		t.Errorf("the door's W0002 through --mnt-ready (%d):\n%s\nwant the door's lines as it said them:\n%s", code, out, said.String())
+	env := []string{"PATH=" + bin + ":" + fakeBin(t) + ":/usr/bin:/bin", remote.ProofEnv + "=" + proofToken}
+	out, code := runDevopsy(t, dir, env, remote.MntReadyFlag, dir)
+	token := strings.TrimSpace(readString(filepath.Join(bin, "token")))
+	lines := strings.Split(strings.TrimSuffix(said.String(), "\n"), "\n")
+	want := "[P:" + strings.Join(lines, "][P:") + "]"
+	if got := readProven([]byte(out), proofToken); code != 1 || got != want || !report.ValidToken(token) || token == proofToken {
+		t.Errorf("the door's W0002 through --mnt-ready (%d, the door's token %q): read %q, want the door's lines as it said them, proven: %q", code, token, got, want)
 	}
+	// Unproven, the same words are a refusal still, inside the client's own error line.
+	out, code = runDevopsy(t, dir, append(env, "FAKE_UNPROVEN=1"), remote.MntReadyFlag, dir)
+	got := readProven([]byte(out), proofToken)
+	if code != 1 || !strings.HasPrefix(got, "[P:"+report.Line(report.ErrorLevel, "the door refused: "+lines[0])) || strings.Count(got, "[P:") != 1 || fileExists(filepath.Join(dir, "shared", "mnt")) {
+		t.Errorf("the door's words unproven (%d): read %q", code, got)
+	}
+	// Sudo's own warning before the door's proven refusal shows too.
+	const warning = "sudo: unable to resolve host vm1: Name or service not known"
+	if out, code := runDevopsy(t, dir, append(env, "FAKE_SUDO_WARNS="+warning), remote.MntReadyFlag, dir); code != 1 || !strings.Contains(out, warning) {
+		t.Errorf("the door's refusal through --mnt-ready (%d) lost sudo's warning:\n%s", code, out)
+	}
+}
+
+// doorSays is a fake sudo's lines saying file's lines on stderr as the door does: each framed with
+// the token sudo's rule keeps for it (doorKept), plain where it got none.
+func doorSays(file string) string {
+	return "while IFS= read -r l; do if [ -n \"${" + remote.ProofEnv + ":-}\" ]; then printf '\\036%s:%s\\037%s\\n' \"$" + remote.ProofEnv + "\" \"$l\" \"$" + remote.ProofEnv + "\"; else printf '%s\\n' \"$l\"; fi; done <" + remote.Quote(file) + " >&2\n"
 }
 
 // doorFakes puts on PATH a sudo that answers reads as a project user's tree would, a

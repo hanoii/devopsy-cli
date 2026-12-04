@@ -65,6 +65,17 @@ type syncReceive struct {
 // (its wipe allowed). The gate it checks is in the environment's tree, its user's, so a
 // key does nothing that user cannot do already.
 func runSyncChild(args []string) int {
+	// The session's token, made here and said first, as a session's head does: sshd's session runs
+	// no head, and the push's reader of this session proves this devopsy's lines, and those of the
+	// devopsy its script runs, by it.
+	token, err := report.NewToken()
+	if err != nil {
+		return failErr(fmt.Errorf("this server made no token for the sync's session: nothing ran: %w", err))
+	}
+	if err := report.Announce(os.Stderr, token); err != nil {
+		return failErr(err)
+	}
+	proveWith(token)
 	if len(args) < 3 || len(args) > 4 || (len(args) == 4 && args[3] != "reset") {
 		return usage(nil, cli.WordsError(remote.SyncChildFlag, args, "<id>", "<base>", "<to>", "[reset]"))
 	}
@@ -125,7 +136,21 @@ func runSyncChild(args []string) int {
 	if err != nil {
 		return failErr(err)
 	}
-	return failErr(syscall.Exec(sh, []string{"sh", "-c", script}, os.Environ()))
+	// The devopsy an exec's script runs proves its lines with the session's token (provenShell);
+	// a spool's cat gets none.
+	shEnv := report.WithProof(os.Environ(), "")
+	if len(req.Exec) > 0 {
+		script, shEnv = provenShell(script)
+	}
+	return failErr(syscall.Exec(sh, []string{"sh", "-c", script}, shEnv))
+}
+
+// provenShell is script, a script of devopsy's own whose stderr is the session's, and the
+// environment to run it with: the session's token in it (proofEnv), which the script takes out
+// first (remote.ProofTaken), so the devopsy it calls proves its lines as the head's function's
+// calls do and nothing else it runs gets the token.
+func provenShell(script string) (string, []string) {
+	return remote.ProofTaken() + script, proofEnv(os.Environ())
 }
 
 // syncChildScript is the script for req, built from the child's facts.
@@ -263,8 +288,9 @@ func receiveOne(r *syncReceive, id, base, toDir, toProject string, env map[strin
 		wipe = remote.SyncExecScript(toDir, toProject, env, []string{cli.SyncServicesFlag, "wipe"})
 	}
 	// Its stdout to stderr, and no stdin: the session's carry rsync's protocol alone.
-	claim := exec.Command("sh", "-c", remote.SyncClaimScript(base, id, r.Volume, toProject, wipe))
-	claim.Stdout, claim.Stderr = os.Stderr, os.Stderr
+	script, shEnv := provenShell(remote.SyncClaimScript(base, id, r.Volume, toProject, wipe))
+	claim := exec.Command("sh", "-c", script)
+	claim.Stdout, claim.Stderr, claim.Env = os.Stderr, os.Stderr, shEnv
 	if err := claim.Run(); err != nil {
 		return 1
 	}
@@ -284,6 +310,7 @@ func receiveOne(r *syncReceive, id, base, toDir, toProject string, env map[strin
 	trace(append([]string{"docker"}, run...))
 	cmd := exec.Command("docker", run...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	cmd.Env = dockerEnv("docker", os.Environ())
 	// Once the holder decided (its record gone, or another sync's), nothing may be
 	// written: the copy's container goes.
 	done := make(chan struct{})
@@ -346,8 +373,9 @@ func syncExecAllowed(args []string, reset bool) bool {
 // and its own uids (listUIDs).
 func childListAt(toDir, toProject string, env map[string]string) ([]childService, uids.Map, error) {
 	var out bytes.Buffer
-	cmd := exec.Command("sh", "-c", remote.SyncExecScript(toDir, toProject, env, []string{cli.SyncServicesFlag, "list"}))
-	cmd.Stdout, cmd.Stderr = &out, errOut
+	script, shEnv := provenShell(remote.SyncExecScript(toDir, toProject, env, []string{cli.SyncServicesFlag, "list"}))
+	cmd := exec.Command("sh", "-c", script)
+	cmd.Stdout, cmd.Stderr, cmd.Env = &out, errOut, shEnv
 	if err := cmd.Run(); err != nil {
 		return nil, uids.Map{}, fmt.Errorf("listing the child's services: %w", err)
 	}
@@ -395,7 +423,9 @@ func receiveSession(ctx context.Context, to, id string, it syncReceive) error {
 		fromSSH.Close()
 		return err
 	}
-	ssh.Stdin, ssh.Stdout, ssh.Stderr = toSSH, fromSSH, childErr()
+	stderr := childErr()
+	defer stderr.Flush()
+	ssh.Stdin, ssh.Stdout, ssh.Stderr = toSSH, fromSSH, stderr
 	serve.Stdin, serve.Stdout, serve.Stderr = toDaemon, fromDaemon, errOut
 	startErr := ssh.Start()
 	if startErr == nil {
@@ -427,8 +457,11 @@ func receiveSession(ctx context.Context, to, id string, it syncReceive) error {
 }
 
 // daemonServe is a sync's daemon serving one connection on the command's stdin and stdout.
+// Its stderr is the session's (errOut).
 func daemonServe(ctx context.Context, id string) *exec.Cmd {
-	return exec.CommandContext(ctx, "docker", append([]string{"exec", "-i", id}, door.DaemonServe...)...)
+	c := exec.CommandContext(ctx, "docker", append([]string{"exec", "-i", id}, door.DaemonServe...)...)
+	c.Env = dockerEnv("docker", os.Environ())
+	return c
 }
 
 // daemonListing asks a sync's daemon for its modules, which proves its settings there. Its
@@ -477,7 +510,11 @@ func cleanEnv(projectName string) []string {
 	for k, v := range childAddress(childTyped(), childHint(), projectName) {
 		env = append(env, k+"="+v)
 	}
-	return append(env, "COMPOSE_PROJECT_NAME="+projectName)
+	// The session's token from memory, taken out of the environment at the start, only when it
+	// came in the variable (sayProof: a push, a script of devopsy's own): the child's devopsy on
+	// this server says its lines in the push's session, a --say among them proven. One a
+	// project's file called, the token at a descriptor, hands on none: its words are the file's.
+	return report.WithProof(append(env, "COMPOSE_PROJECT_NAME="+projectName), sayProof)
 }
 
 // childTyped and childHint are a sync's child, in a sync's own processes, as typed and as a
@@ -925,7 +962,9 @@ func wipeChild(ctx context.Context) error {
 		self = "devopsy"
 	}
 	cmd := exec.CommandContext(ctx, self, cli.SyncExecFlag, cli.SyncServicesFlag, "wipe")
-	cmd.Stdout, cmd.Stderr = childErr(), childErr()
+	stderr := childErr()
+	defer stderr.Flush()
+	cmd.Stdout, cmd.Stderr, cmd.Env = childOut(), stderr, syncExecEnv(os.Environ())
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("wiping the child: %w: it holds a partial copy now", err)
 	}

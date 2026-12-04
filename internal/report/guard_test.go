@@ -25,10 +25,15 @@ func TestNothingSaysAround(t *testing.T) {
 	// A command's "$ " too: report lays every one out (Fix, Hint).
 	// A code anywhere, written or built (W%04d), and a coded message's line for a reader who
 	// passes it on: report builds both from the registry (Code).
-	said := regexp.MustCompile(`(^|[^\\a-z])["` + "`" + `]devopsy: |\\"devopsy: |Fprint(f|ln)?\((os\.Stderr|errOut)\b|["` + "`" + `']\$ |\\"\$ |\bW[0-9]{4}\b|W%0?4d|to the server's admin`)
+	// A message's lines laid out (report.Lines) only for report to write: written by the caller,
+	// a session's writer, which proves only what a Logger gives it, sends them unproven.
+	said := regexp.MustCompile(`(^|[^\\a-z])["` + "`" + `]devopsy: |\\"devopsy: |Fprint(f|ln)?\((os\.Stderr|errOut)\b|["` + "`" + `']\$ |\\"\$ |\bW[0-9]{4}\b|W%0?4d|to the server's admin|\breport\.Lines\(`)
 	allowed := []struct{ file, line string }{
 		// Usage, devopsy's help: printed as it is.
 		{"internal/cli/help.go", "`devopsy: docker compose for projects"},
+		// A script's own lines, framed by the script (framedLines), for a run without the
+		// server's devopsy.
+		{"internal/remote/say.go", "framedLines(report.Lines(lv, msg, nil, remedies)...)"},
 	}
 	for _, f := range sources.Go(t, false) {
 		if strings.HasPrefix(f.Path, "internal/report/") {

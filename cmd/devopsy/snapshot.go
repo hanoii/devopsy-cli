@@ -761,19 +761,23 @@ func snapshotStopped(cwd string, p snapshotPaths, id, rel, next string) int {
 	return 0
 }
 
+// releaseOwnFiles are a release's files a snapshot never takes: its logs and the tokens that prove
+// the server's (the session user's alone, never to leave the server in an export), and its tools
+// (images.ToolsFile), which a tar would carry as anyone's word.
+var releaseOwnFiles = []string{remote.LogFile, remote.ServerLogFile, remote.ProofsFile, images.ToolsFile}
+
 // writeSnapshotDir makes the snapshot's directory tmp but its tars.
 func writeSnapshotDir(cwd string, p snapshotPaths, d *snapshotData, tmp, id, rel, kind, how string) error {
 	if err := os.MkdirAll(filepath.Join(tmp, remote.SnapshotData), 0o700); err != nil {
 		return err
 	}
-	// The release, its logs and its tools (images.ToolsFile) left out: a snapshot bookmarks
-	// its listing alone, and a tools file a tar carried would be anyone's word.
+	// The release but its own files (releaseOwnFiles): a snapshot bookmarks its listing alone.
 	if out, err := exec.Command("cp", "-a", filepath.Join(rel, remote.CodeDir), filepath.Join(tmp, remote.CodeDir)).CombinedOutput(); err != nil {
 		return fmt.Errorf("copying the release's code: %w %s", err, out)
 	}
 	files, _ := os.ReadDir(rel)
 	for _, f := range files {
-		if f.IsDir() || !f.Type().IsRegular() || f.Name() == remote.LogFile || f.Name() == remote.ServerLogFile || f.Name() == images.ToolsFile {
+		if f.IsDir() || !f.Type().IsRegular() || slices.Contains(releaseOwnFiles, f.Name()) {
 			continue
 		}
 		if err := copyFile(filepath.Join(rel, f.Name()), filepath.Join(tmp, f.Name())); err != nil {

@@ -3,17 +3,22 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/hanoii/devopsy-cli/internal/remote"
+	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/testfile"
 	"github.com/hanoii/devopsy-cli/internal/uids"
 )
@@ -25,6 +30,9 @@ type syncSetup struct {
 	root, project    string
 	dot, sshLog, log string
 	env              []string
+	// forged is set once the test runs devopsy with remote.ProofForgedEnv, its steps printing
+	// frames or announcements on purpose: its files are not swept (sweepProofs).
+	forged *atomic.Bool
 }
 
 // syncBinOnce is the sync setup's fakes (ssh, docker, flock, id, mv),
@@ -90,8 +98,10 @@ func newSyncSetup(t *testing.T) *syncSetup {
 	}
 	// The server's sshd host keys, which a holder sends the push.
 	write(t, filepath.Join(tmp, "hostkeys", "ssh_host_ed25519_key.pub"), "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEuaxIKUCdcH/5b0njntAmDSby4e2SdCbfB+x/kDNl8g root@two\n", 0o644)
-	s := &syncSetup{t: t, root: filepath.Join(tmp, "srv"), project: filepath.Join(tmp, "app"), sshLog: filepath.Join(tmp, "ssh.log"), log: filepath.Join(tmp, "docker.log")}
-	// Last among its cleanups but the directory's, so whatever a test does,
+	s := &syncSetup{t: t, root: filepath.Join(tmp, "srv"), project: filepath.Join(tmp, "app"), sshLog: filepath.Join(tmp, "ssh.log"), log: filepath.Join(tmp, "docker.log"), forged: &atomic.Bool{}}
+	// The sweep after the detached tars' end, and both before the directory's removal.
+	t.Cleanup(func() { s.sweepProofs(tmp) })
+	// Last among its cleanups but the sweep's and the directory's, so whatever a test does,
 	// no detached tar writes under it as it goes.
 	t.Cleanup(s.waitReleaseTars)
 	home := filepath.Join(tmp, "home")
@@ -104,7 +114,7 @@ func newSyncSetup(t *testing.T) *syncSetup {
 	write(t, filepath.Join(s.dot, "compose.yaml"), "services:\n  app:\n    image: x\n  db:\n    image: y\n", 0o644)
 	write(t, filepath.Join(s.dot, "config.yaml"), "project: shop\ndefaults:\n  mode: image\n  release: deploy\nenvironments:\n  prod: {}\n  dev: {parent: prod}\n  solo: {}\n  nosnap: {snapshots: {manual: false}}\n  snap1: {snapshots: {manual: {keep: 1}}}\n  slow: {release: {prepare: [slow], run: deploy}}\n  bare: {parent: prod, release: {before: [local: deploy]}}\n", 0o644)
 	write(t, filepath.Join(s.dot, ".env"), "DEVOPSY_SERVER=devopsy@one\n", 0o644)
-	write(t, filepath.Join(s.dot, "commands", "deploy"), "#!/bin/sh\necho \"deploy in $COMPOSE_PROJECT_NAME parent=${DEVOPSY_PARENT:-} ${DEVOPSY_PARENT_TARGET:-}\"\n"+
+	write(t, filepath.Join(s.dot, "commands", "deploy"), "#!/bin/sh\n"+proofKept+"echo \"deploy in $COMPOSE_PROJECT_NAME parent=${DEVOPSY_PARENT:-} ${DEVOPSY_PARENT_TARGET:-}\"\n"+
 		// FAKE_FAIL_ONCE: the run step fails once (the file made), so a
 		// FAKE_KILL_RUN beside it kills the restart that follows.
 		"if [ -n \"${FAKE_FAIL_ONCE:-}\" ] && [ ! -e \"$FAKE_FAIL_ONCE\" ]; then : >\"$FAKE_FAIL_ONCE\"; exit 3; fi\n"+
@@ -117,8 +127,8 @@ func newSyncSetup(t *testing.T) *syncSetup {
 		"if [ -n \"${FAKE_SLOW_RUN:-}\" ]; then touch \"$FAKE_SLOW_RUN\"; sleep 3; echo \"deployed slowly\"; fi\n"+
 		// FAKE_DEPLOY_WAIT: the run step says nothing until $FAKE_DEPLOY_WAIT.go exists, 20 s at most.
 		"if [ -n \"${FAKE_DEPLOY_WAIT:-}\" ]; then : >\"$FAKE_DEPLOY_WAIT\"; n=0; while [ ! -e \"$FAKE_DEPLOY_WAIT.go\" ] && [ $n -lt 200 ]; do sleep 0.1; n=$((n + 1)); done; fi\n[ -z \"${FAKE_FAIL_DEPLOY:-}\" ] || exit 3\n", 0o755)
-	write(t, filepath.Join(s.dot, "commands", "slow"), "#!/bin/sh\n## Description: a slow prepare step\nif [ -n \"${FAKE_SLOW_PREPARE:-}\" ]; then touch \"$FAKE_SLOW_PREPARE\"; exec sleep 20; fi\n", 0o755)
-	write(t, filepath.Join(s.dot, "commands", "show"), "#!/bin/sh\necho \"show project=$COMPOSE_PROJECT_NAME pw=${DB_PASSWORD:-}\"\ncat\n", 0o755)
+	write(t, filepath.Join(s.dot, "commands", "slow"), "#!/bin/sh\n## Description: a slow prepare step\n"+proofKept+"if [ -n \"${FAKE_SLOW_PREPARE:-}\" ]; then touch \"$FAKE_SLOW_PREPARE\"; exec sleep 20; fi\n", 0o755)
+	write(t, filepath.Join(s.dot, "commands", "show"), "#!/bin/sh\n"+proofKept+"echo \"show project=$COMPOSE_PROJECT_NAME pw=${DB_PASSWORD:-}\"\ncat\n", 0o755)
 	s.env = []string{"DEVOPSY_SSH_COMMAND=" + filepath.Join(bin, "fakessh"), "PATH=" + bin + ":/usr/bin:/bin", "HOME=" + tmp, "DEVOPSY_HOME=" + home,
 		"SSH_LOG=" + s.sshLog, "DOCKER_LOG=" + s.log, remote.HostKeysDirEnv + "=" + filepath.Join(tmp, "hostkeys"),
 		// The disk the tests run on may be nearly full: --status judges
@@ -190,7 +200,78 @@ func (s *syncSetup) run(extra []string, args ...string) (string, int) {
 	cmd.Env = append(append([]string{}, s.env...), extra...)
 	cmd.Stdin = strings.NewReader("")
 	out, _ := cmd.CombinedOutput()
+	s.printedNoProof(extra, out)
 	return string(out), cmd.ProcessState.ExitCode()
+}
+
+// printedNoProof fails the test when what devopsy printed holds a frame's start or end or a token
+// announced (remote.LeaksProof), unless extra forges them on purpose (remote.ProofForgedEnv),
+// which also spares the rest of the test, and its files the sweep.
+func (s *syncSetup) printedNoProof(extra []string, out []byte) {
+	s.t.Helper()
+	if forges(extra) {
+		s.forged.Store(true)
+	}
+	if s.forged.Load() || frames(extra) {
+		return
+	}
+	if remote.LeaksProof(out) {
+		s.t.Errorf("devopsy printed a frame's end or a token announced:\n%q", out)
+	}
+}
+
+// forges says whether env runs devopsy forging frames on purpose (remote.ProofForgedEnv).
+func forges(env []string) bool {
+	return slices.ContainsFunc(env, func(e string) bool { return strings.HasPrefix(e, remote.ProofForgedEnv+"=") })
+}
+
+// frames says whether env runs devopsy as a server's in a session, with its token (report.ProofEnv,
+// report.ProofFDEnv): what it prints is framed on purpose, for the test to read.
+func frames(env []string) bool {
+	return slices.ContainsFunc(env, func(e string) bool {
+		return strings.HasPrefix(e, report.ProofEnv+"=") || strings.HasPrefix(e, report.ProofFDEnv+"=")
+	})
+}
+
+// sweepProofs fails the test for each file under dir, the setup's, that holds a frame's start or
+// end or a token announced (remote.LeaksProof), but a server's log and its tokens (remote.
+// ServerLogFile, remote.ProofsFile) in a release's own directory and the shared fakes' bin, and
+// for a file of tokens anywhere else (a snapshot's, an export's): a token written anywhere else
+// is in a file another reader may see, a frame there one --log or a parse may take for devopsy's.
+// Links are not followed. A test that forged on purpose is not swept.
+func (s *syncSetup) sweepProofs(dir string) {
+	if s.forged.Load() {
+		return
+	}
+	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return nil
+		case d.IsDir() && path == filepath.Join(dir, "bin"):
+			return filepath.SkipDir
+		case !d.Type().IsRegular():
+			return nil
+		case d.Name() == remote.ServerLogFile || d.Name() == remote.ProofsFile:
+			rel := filepath.Dir(path)
+			if filepath.Base(filepath.Dir(rel)) == "releases" && remote.ReleaseIDFormat.MatchString(filepath.Base(rel)) {
+				return nil
+			}
+			if d.Name() == remote.ProofsFile {
+				s.t.Errorf("%s holds a release's tokens outside its directory", path)
+				return nil
+			}
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return nil
+		}
+		// A file of no text (a tar, a compressed snapshot, git's objects) holds any byte: only a
+		// token announced counts there.
+		if leak := remote.LeaksProof(b); leak && (utf8.Valid(b) && !bytes.ContainsRune(b, 0) || remote.LeaksToken(b)) {
+			s.t.Errorf("%s holds a frame's start or end or a token announced:\n%q", path, b)
+		}
+		return nil
+	})
 }
 
 // logs returns and empties the docker and ssh logs.

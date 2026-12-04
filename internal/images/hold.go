@@ -199,7 +199,7 @@ func (s *Set) source(rel, service string, l ran) (entry, string) {
 func (s *Set) here(src entry) bool {
 	if src.Kind != KindOwn && src.Digest != "" {
 		_, err := s.Docker.Inspect(src.Digest)
-		return err == nil
+		return s.probed(err) == nil
 	}
 	return s.imagePresent(src.ID)
 }
@@ -302,7 +302,7 @@ func (s *Set) holdOn(o entry, h hold, src entry, from string, pulled *[]string) 
 	if src.Kind != KindOwn && src.Digest != "" {
 		d := src.Digest
 		img, err := s.Docker.Inspect(d)
-		if err != nil {
+		if s.probed(err) != nil {
 			switch perr := s.Docker.Pull(d); {
 			case perr != nil && !s.AsBuilt:
 				s.sayAll(report.ErrorLevel, fmt.Sprintf("%s: %s, %s, is gone from this server and could not be pulled by its digest", svc, d, what),
@@ -318,7 +318,8 @@ func (s *Set) holdOn(o entry, h hold, src entry, from string, pulled *[]string) 
 				if pulled != nil {
 					*pulled = append(*pulled, d)
 				}
-				img, _ = s.Docker.Inspect(d)
+				img, err = s.Docker.Inspect(d)
+				s.probed(err)
 			}
 		}
 		e = entry{Ref: o.Ref, ID: cmp.Or(img.ID, src.ID, h.line.ID), Service: svc, Kind: KindPulled, Digest: d, Version: cmp.Or(sanitize(img.Version), src.Version)}
@@ -489,7 +490,7 @@ func (s *Set) derive(base, rel string, svcs map[string]Service, asIs bool) error
 	holds, heldLines, err := s.applyHolds(rel, es, held, &pulled)
 	if err != nil {
 		for _, p := range pulled {
-			_ = s.Docker.Remove(p)
+			s.probed(s.Docker.Remove(p))
 		}
 		return err
 	}
@@ -522,18 +523,20 @@ func (s *Set) derive(base, rel string, svcs map[string]Service, asIs bool) error
 func (s *Set) unhold(rel string, e, o entry, svc Service, mode string) (entry, error) {
 	tid := s.idOf(rel)
 	if !svc.own(mode) {
-		if _, err := s.Docker.ID(svc.Ref); errors.Is(err, ErrNoImage) {
+		_, err := s.Docker.ID(svc.Ref)
+		if errors.Is(err, ErrNoImage) {
 			s.say(report.InfoLevel, "%s: %s is gone from this server: pulling it", svc.Name, svc.Ref)
 			if err := s.Docker.Pull(svc.Ref); err != nil {
 				s.say(report.ErrorLevel, "%s: could not pull %s: %v", svc.Name, svc.Ref, err)
 				return entry{}, err
 			}
 		}
+		s.log().GoesOn(err)
 		ne := s.entryOf(svc, svc.Ref, mode)
 		ne.DataVersion, ne.Tag = o.DataVersion, o.Tag
 		return ne, nil
 	}
-	if _, err := s.Docker.ID(o.ID); o.ID == "" || err != nil {
+	if _, err := s.Docker.ID(o.ID); o.ID == "" || s.probed(err) != nil {
 		s.sayAll(report.ErrorLevel, fmt.Sprintf("%s: %s's own image of it, built by the project, is gone from this server, and the image it is held on (%s) would upgrade its data again", svc.Name, tid, shownData(e)),
 			nil, s.fix("a release builds it:", "--release"))
 		return entry{}, ErrRefused
@@ -673,5 +676,5 @@ func (s *Set) imagePresent(id string) bool {
 		return false
 	}
 	_, err := s.Docker.ID(id)
-	return err == nil
+	return s.probed(err) == nil
 }

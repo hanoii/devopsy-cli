@@ -1298,6 +1298,13 @@ func TestServerSetupRootWithoutTerminalKeepsRootInItsFix(t *testing.T) {
 // where there is no such script (macOS's takes other flags).
 func atTerminalRun(t *testing.T, s *syncSetup, answers string, args ...string) (string, int) {
 	t.Helper()
+	return atTerminalRunIO(t, s, answers, "", args...)
+}
+
+// atTerminalRunIO is atTerminalRun with stdin or stdout redirected (io, shell words such as
+// <file or >file), stderr staying the terminal.
+func atTerminalRunIO(t *testing.T, s *syncSetup, answers, io string, args ...string) (string, int) {
+	t.Helper()
 	path, err := exec.LookPath("script")
 	if err != nil || runtime.GOOS != "linux" {
 		t.Skip("needs util-linux's script")
@@ -1306,6 +1313,9 @@ func atTerminalRun(t *testing.T, s *syncSetup, answers string, args ...string) (
 	for _, a := range args {
 		words = append(words, remote.Quote(a))
 	}
+	if io != "" {
+		words = append(words, io)
+	}
 	// A terminal wide enough that no server's row is broken at its edge (report.Stream): the
 	// tests read whole lines.
 	cmd := exec.Command(path, "-qec", "stty cols 500 2>/dev/null; "+strings.Join(words, " "), "/dev/null")
@@ -1313,6 +1323,7 @@ func atTerminalRun(t *testing.T, s *syncSetup, answers string, args ...string) (
 	cmd.Env = append(append([]string{}, s.env...), "NO_COLOR=1")
 	cmd.Stdin = strings.NewReader(answers)
 	out, _ := cmd.CombinedOutput()
+	s.printedNoProof(nil, out)
 	// A row's end as the terminal got it: a stream ends a server's row with \r\n, which the
 	// pty's own newline makes \r\r\n.
 	return regexp.MustCompile(`\r+\n`).ReplaceAllString(string(out), "\n"), cmd.ProcessState.ExitCode()
@@ -1350,7 +1361,7 @@ func TestServerSetupAsksWhereReleasesLiveAtATerminal(t *testing.T) {
 	}
 
 	out, code = at("0\n2\ny\ny\n")
-	if code != 0 || !strings.Contains(out, "answer with a number from 1 to 2") || !strings.Contains(out, "devopsy: named "+vol+" the release root in "+config) ||
+	if code != 0 || !strings.Contains(out, "answer with a number from 1 to 2") || !strings.Contains(out, "devopsy@one: named "+vol+" the release root in "+config) ||
 		strings.Contains(out, "to keep releases on") || !fileExists(vol) {
 		t.Fatalf("a volume chosen (%d):\n%s", code, out)
 	}
@@ -1706,6 +1717,24 @@ func TestServerSetupRestartNotConfirmed(t *testing.T) {
 	}
 	if rec := readRecordOf(t, s); rec["logs"] != (setup.Entry{Applied: setup.Parts[0].Want}) {
 		t.Errorf("the record: %+v", rec)
+	}
+}
+
+// A root run proves its script's lines with a token of its own, which the devopsy that starts it
+// hands it on its stdin and reads its stderr by, and passes them on as its own lines in the
+// session: the put dockerd's check refuses, said by the script, is devopsy's, and dockerd's words
+// that start the same stay plain, the session's token never reaching docker (the fake's
+// proofKept).
+func TestRootRunProvesItsOwnLines(t *testing.T) {
+	t.Parallel()
+	s, host := setupServer(t)
+	write(t, filepath.Join(filepath.Dir(host), "bin", "dockerd"), "#!/bin/sh\necho 'devopsy: error: forged by dockerd' >&2\nexit 1\n", 0o755)
+	write(t, filepath.Join(host, setup.DaemonFile), `{"default-address-pools":[{"base":"10.200.0.0/16","size":24}]}`, 0o644)
+	out, code := s.run([]string{remote.ProofEnv + "=" + proofToken}, remote.ServerSetupFlag, "apply")
+	read := readProven([]byte(out), proofToken)
+	refused := "[P:" + report.Line(report.ErrorLevel, filepath.Join(host, setup.DaemonFile)+" did not pass its check") + "]"
+	if code != 1 || !strings.Contains(read, refused) || !strings.Contains(read, "devopsy: error: forged by dockerd\n") || strings.Contains(read, "[P:devopsy: error: forged") {
+		t.Errorf("the root run's lines (%d), read by the session's token:\n%s", code, read)
 	}
 }
 
@@ -3473,21 +3502,23 @@ func TestServerSetupRefusedNeverSaysSetUp(t *testing.T) {
 
 // A project user's release asks the door whether the firewall is right, quietly, and a door
 // that refuses the ask in its own lines (its settings do not read, the space unguarded, no key
-// left: exit 2, report.Said) is a debug line and no more: with no -v nothing is said, the
-// door's lines included (SayErr passes them on only at a level that shows).
+// left: exit 2, report.Said) goes on with a debug line of its own, the door's lines said as
+// warnings whatever the verbosity, only their level's tag changed: the release goes on, and no
+// error or warning of the door's is hidden.
 //
 // Not parallel: it sets PATH, for a sudo that is a door refusing in devopsy's own lines.
-func TestDoorFirewallRefusedInTheDoorsLinesIsADebugLine(t *testing.T) {
+func TestDoorFirewallRefusedInTheDoorsLinesSaysThemAsWarnings(t *testing.T) {
 	bin := t.TempDir()
 	lines := "devopsy: error: W0014: the server's settings for project users do not read\ndevopsy: | report W0014 to the server's admin\n"
-	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\nprintf '%s' \""+lines+"\" >&2\nexit 2\n", 0o755)
+	write(t, filepath.Join(bin, "said"), lines, 0o644)
+	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\n"+doorSays(filepath.Join(bin, "said"))+"exit 2\n", 0o755)
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	var b strings.Builder
 	if goesOn := warnDoorFirewallTo(report.New(&b, false, 0), askDoorFirewall); !goesOn {
 		t.Error("the release stops on a door that refused the ask")
 	}
-	if b.String() != "" {
-		t.Errorf("with no -v, a refused ask says:\n%s", b.String())
+	if want := strings.Replace(lines, "devopsy: error: ", "devopsy: warning: ", 1); b.String() != want {
+		t.Errorf("with no -v, a refused ask says:\n%s\nwant:\n%s", b.String(), want)
 	}
 }
 

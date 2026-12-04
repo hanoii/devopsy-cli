@@ -274,17 +274,29 @@ are two logs:
   switch, or up to the run step after a sync: devopsy's messages, but
   the line a silent session gets ([Output](local.md#output)), the
   local steps run, the server's lines, the copy's. Each line starts with
-  its time in UTC (`2026-10-09 15:24:32`).
+  its time in UTC (`2026-10-09 15:24:32`), then `=` for a line of
+  devopsy's own, `>` for one a sync's child's devopsy said, and a space
+  for any other, whatever its words.
 - `devopsy-log-server`: what the server printed from there on, written
   on the server however your session ends, ending with the time its part
   ended and its exit code. A release that never reached its switch has
-  none.
+  none. Beside it, `devopsy-log-proofs` holds the token of each session
+  that wrote to `devopsy-log-server` ([Output](local.md#output)); like
+  the log, only its owner can read it.
 
 `--log` shows the two joined, with progress displays reduced to their
 final state: the most recent release's, or one release's with `--log
 <id>`. While a release runs and has no log yet, `--log` shows the latest
 one saved and says so. The local steps' output stays on your screen
 only, so they keep their terminal.
+
+At a terminal, `--log` shows each line of devopsy's, your own devopsy's
+or the server's, under the server's second mark, its time after the
+mark (`devopsy@vm1: 2026-10-09 15:24:32 current is now 20261009152410`),
+and every other line under the first mark, padded so the times line up.
+A line of `devopsy-log-server` counts as devopsy's only when it carries
+a token of `devopsy-log-proofs`. Through a pipe, `--log` prints the same
+lines with no mark, no `=` and no `>`.
 
 What is likely to take long says its time when it goes through, on a line
 of its own and in the log too: `images fetched (1m12s)`, `'devopsy deploy'
@@ -370,7 +382,7 @@ only the project:
 - `devopsy-compose.yaml` (below);
 - `devopsy-fetch.yaml` while a build-mode fetch runs: the name each build
   lands under, removed once the fetch is done;
-- `devopsy-log-session` and `devopsy-log-server`;
+- `devopsy-log-session`, `devopsy-log-server` and `devopsy-log-proofs`;
 - `devopsy-pending` until it goes live, `devopsy-fetching` while it gets
   its images, `devopsy-failed` when it never went live or its run
   failed, and `devopsy-rolled-back` once a rollback left it.

@@ -59,7 +59,7 @@ func (p *uploadProgress) add(n int64) {
 	}
 	line := report.Line(report.InfoLevel, fmt.Sprintf("uploading %s of %s (%d%%), %s/s", humanBytes(p.n), humanBytes(p.total), pct, humanBytes(rate(p.n, time.Since(p.start)))))
 	if p.color {
-		line = report.Paint(line)
+		line = report.PaintOwn(line)
 	}
 	report.Speak(p.w, "\r\033[K"+line)
 }
@@ -92,6 +92,21 @@ func (c clearingWriter) Write(b []byte) (int, error) {
 		c.p.clear()
 	}
 	return c.w.Write(b)
+}
+
+// Proven and Relayed take a line the server's devopsy proved (report.Sink) as Write does.
+func (c clearingWriter) Proven(line string) {
+	if c.p.gate.Load() {
+		c.p.clear()
+	}
+	report.AsSink(c.w).Proven(line)
+}
+
+func (c clearingWriter) Relayed(line string) {
+	if c.p.gate.Load() {
+		c.p.clear()
+	}
+	report.AsSink(c.w).Relayed(line)
 }
 
 // done is the upload's summary line.

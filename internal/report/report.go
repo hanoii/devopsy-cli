@@ -25,6 +25,8 @@ import (
 	"fmt"
 	"net/netip"
 	"strings"
+	"sync/atomic"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -152,10 +154,10 @@ func Rows(l Level, msg string, details []string, remedies []Remedy) []Row {
 		}
 	}
 	if rest != "" {
-		add(rest, 0)
+		add(notCmd(rest), 0)
 	}
 	for _, d := range details {
-		add(d, 0)
+		add(notCmd(d), 0)
 	}
 	lines, hangs := remedyLines(remedies)
 	for i, r := range lines {
@@ -186,7 +188,7 @@ func remedyLines(rs []Remedy) (out []string, hangs []int) {
 	case 1:
 		add(0, "to fix it:")
 		if fixes[0].Text != "" {
-			add(0, fixes[0].Text)
+			add(0, notCmd(fixes[0].Text))
 		}
 		for _, c := range fixes[0].Cmds {
 			add(0, cmdMark+c)
@@ -198,7 +200,7 @@ func remedyLines(rs []Remedy) (out []string, hangs []int) {
 			indent := strings.Repeat(" ", len(num))
 			cmds := f.Cmds
 			if f.Text != "" {
-				add(len(num), num+strings.ReplaceAll(strings.TrimRight(f.Text, "\n"), "\n", "\n"+indent))
+				add(len(num), num+strings.ReplaceAll(strings.TrimRight(notCmd(f.Text), "\n"), "\n", "\n"+indent))
 			} else if len(cmds) > 0 {
 				add(len(num), num+cmdMark+cmds[0])
 				cmds = cmds[1:]
@@ -210,13 +212,34 @@ func remedyLines(rs []Remedy) (out []string, hangs []int) {
 	}
 	for _, h := range hints {
 		if h.Text != "" {
-			add(0, h.Text)
+			add(0, notCmd(h.Text))
 		}
 		for _, c := range h.Cmds {
 			add(0, cmdMark+c)
 		}
 	}
 	return out, hangs
+}
+
+// notCmd is s with each of its lines that starts as a command offered does (SplitCmd), or reads
+// so at a terminal behind a blank or a character that shows as nothing (a tab, a no-break space, a
+// zero-width space or another of Unicode's format characters), written so it does not, its "$ " as
+// "\$ ": a detail or a remedy's text holds words (a server's, a tool's), and only a remedy's
+// commands are offered to copy.
+func notCmd(s string) string {
+	if !strings.Contains(s, cmdMark) {
+		return s
+	}
+	lines := strings.Split(s, "\n")
+	for i, l := range lines {
+		cmd := strings.TrimLeftFunc(l, func(r rune) bool {
+			return strings.ContainsRune(" 0123456789.", r) || unicode.IsSpace(r) || unicode.Is(unicode.Cf, r)
+		})
+		if strings.HasPrefix(cmd, cmdMark) {
+			lines[i] = l[:len(l)-len(cmd)] + `\` + cmd
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 // Lines formats msg at level l: msg's first line after Head(l), then
@@ -330,44 +353,55 @@ func Wrapf(remedies []Remedy, format string, args ...any) *Failure {
 	return &Failure{Msg: e.Error(), Err: e, Remedies: remedies, worded: true}
 }
 
-// Said is an error whose words devopsy said already as its own lines (Lines: a door's refusal,
-// through report on its side, a code for the admin among them), Err the error under it when
-// there is one: a caller passes the lines on as they were said (Logger.PassOn, Logger.Fail),
-// never folds them into a line of its own, so a code's first line stays the first.
+// Said is the failure of a devopsy whose stderr its caller held (Held: a door's refusal, through
+// report on its side, a code for the admin among them), made only when it proved an error line
+// (Logger.Settle), Err the error under it: that line is the one error, and a caller passes Held
+// on in order as it was said (by Logger.Words), never folds its lines into a line of its own, so
+// a code's first line stays the first, a caller that goes on past it saying it as a warning.
 type Said struct {
-	Lines string
-	Err   error
+	Held *Held
+	Err  error
+	// said is the level Held was passed on at plus one (Logger.sayHeld), 0 before: it is passed on
+	// once, however many messages say an error holding it.
+	said atomic.Int32
 }
 
-// Error is the lines said, else, with none, the error under them.
+// saidAs is the level e's Held was passed on at, TraceLevel before it was.
+func (e *Said) saidAs() Level {
+	if n := e.said.Load(); n > 0 {
+		return Level(n - 1)
+	}
+	return TraceLevel
+}
+
+// Error is the lines Held proved, else, with none, the error under them.
 func (e *Said) Error() string {
-	if l := strings.TrimSpace(e.Lines); l != "" || e.Err == nil {
-		return l
+	if own := e.Held.own(); len(own) > 0 || e.Err == nil {
+		return strings.Join(own, "\n")
 	}
 	return e.Err.Error()
 }
 
 func (e *Said) Unwrap() error { return e.Err }
 
-// OneLine is err's words on one line, for a record or a status line: a Said's first line
-// with no prefix (its code first, when it has one), any other error's text with its spaces
-// joined.
+// OneLine is err's words on one line, for a record or a status line: a Said's error line with no
+// prefix (its code first, when it has one), any other error's text with its spaces joined.
 func OneLine(err error) string {
 	if s, ok := SaidIn(err); ok {
-		first, _, _ := strings.Cut(strings.TrimSpace(s.Lines), "\n")
-		for _, lv := range []Level{ErrorLevel, WarnLevel, InfoLevel} {
-			first = strings.TrimPrefix(first, Head(lv))
+		for _, l := range s.Held.own() {
+			if first, ok := strings.CutPrefix(l, Head(ErrorLevel)); ok {
+				return first
+			}
 		}
-		return first
 	}
 	return strings.Join(strings.Fields(err.Error()), " ")
 }
 
-// SaidIn is the Said in err's chain, if there is one with lines: one with none (a door that
-// exited with nothing on its stderr) said nothing, and is its error under them.
+// SaidIn is the Said in err's chain, if there is one with an error line: one with none (a door
+// that exited with nothing on its stderr) said nothing, and is its error under them.
 func SaidIn(err error) (*Said, bool) {
 	var s *Said
-	if errors.As(err, &s) && strings.TrimSpace(s.Lines) != "" {
+	if errors.As(err, &s) && s.Held.provedError() {
 		return s, true
 	}
 	return nil, false

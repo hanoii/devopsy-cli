@@ -192,7 +192,8 @@ func applyAfterUpgrade(log *report.Logger, exe string, args []string) int {
 	if args == nil {
 		return 0
 	}
-	err := syscall.Exec(exe, append([]string{exe}, args...), os.Environ())
+	// The server's devopsy, its stderr the session's: the session's token, as the upgrade's own.
+	err := syscall.Exec(exe, append([]string{exe}, args...), proofEnv(os.Environ()))
 	log.SayErr(report.WarnLevel, fmt.Errorf("the server's setup was not applied: %w", err), report.Fix("run --server-setup for this server"))
 	return 0
 }

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -36,8 +35,12 @@ func reachesDocker() bool {
 
 // behindDoor says whether this user's docker is the door: the docker it
 // finds is devopsy (runDocker), and it has no Docker of its own.
-func behindDoor() bool {
-	found, err := exec.LookPath("docker")
+func behindDoor() bool { return doorClient("docker") }
+
+// doorClient says whether docker, a name PATH finds or a path, is the door's client: devopsy
+// itself, links resolved, for a user with no Docker of its own.
+func doorClient(docker string) bool {
+	found, err := exec.LookPath(docker)
 	if err != nil || reachesDocker() {
 		return false
 	}
@@ -111,17 +114,54 @@ func doorAnswered(say bool, max int, within time.Duration, args ...string) ([]by
 	// caller, and sudo passes them on to the door, which ends what it runs (a vet), as at the
 	// bound, where sudo alone is ended (killGroupAfter).
 	c.SysProcAttr = &syscall.SysProcAttr{}
-	var said bytes.Buffer
-	c.Stderr = &said
 	if say {
-		c.Stderr = errOut
+		// As the door says them: its lines proven with the session's token, which sudo's rule
+		// keeps for it (doorKept).
+		c.Env, c.Stderr = proofEnv(os.Environ()), errOut
+		return doorAnswer(c, max, within)
 	}
+	// Held: with a token of this client's own, so only the lines the door proved are said on
+	// as devopsy's, never words the door passed on from what it ran.
+	var r *report.ProofReader
+	var said *report.Held
+	c.Env, r, said = report.Holding(os.Environ(), true)
+	c.Stderr = r
 	out, err := doorAnswer(c, max, within)
-	if doorRefusedIt(err) && !say {
-		err = &report.Said{Lines: said.String(), Err: err}
+	r.Flush()
+	if doorRefusedIt(err) {
+		return out, heldRefusal(said, err)
 	}
+	// An answer, or no door to give one (sudo's own failure): what was said goes on now as it was
+	// said (report.Logger.Settle), a warning of the door's included, its failure the caller's.
+	_ = report.Default().Settle(said, nil, nil)
 	return out, err
 }
+
+// heldRefusal is a quiet ask's refusal err, what the door said held, as one error
+// (report.Logger.Settle): the door's error line, what it held replayed as it said it
+// (report.Said), or, when it proved none, the client's own error with the door's other words
+// inside (doorWords), the lines it proved passed on first.
+func heldRefusal(said *report.Held, err error) error {
+	return report.Default().Settle(said, err, func(words string, err error) error {
+		return &doorWords{words: words, err: err}
+	})
+}
+
+// doorWords is a quiet ask's refusal in no error line the door proved (a door whose sudo rule
+// keeps no token, or words it passed on from what it ran): a refusal still, said as the client's
+// own error with those words inside it, or the exit under it with none.
+type doorWords struct {
+	words string
+	err   error
+}
+
+func (e *doorWords) Error() string {
+	if e.words == "" {
+		return "the door refused: " + e.err.Error()
+	}
+	return "the door refused: " + e.words
+}
+func (e *doorWords) Unwrap() error { return e.err }
 
 // doorAnswer runs c, a read as a project user (doorRead), for what it prints: at most max bytes,
 // past which it fails, and, when within is not zero, nothing after within, its session killed
@@ -282,7 +322,9 @@ func doorHandOver(args []string) int {
 		report.Fail(err)
 		return 1
 	}
-	err = syscall.Exec(c.Path, append([]string{"sudo"}, c.Args[1:]...), os.Environ())
+	// The door's lines go to the session as it says them, proven with the session's token,
+	// which sudo's rule keeps for it (doorKept).
+	err = syscall.Exec(c.Path, append([]string{"sudo"}, c.Args[1:]...), proofEnv(os.Environ()))
 	report.Fail(fmt.Errorf("running sudo: %w", err))
 	return 1
 }
@@ -436,7 +478,9 @@ func dockerCompose(real string, args []string) int {
 		// What a release is about to bind: steps write in an entry before anything
 		// starts, and only the door may make one. What Docker would make at `up`, sooner.
 		if f, err := a.render(real, os.Environ()); err == nil {
-			_, _ = doorAnswered(false, maxPath, doorAskWait, "entries", f)
+			// A refusal goes on to compose's own config.
+			_, err := doorAnswered(false, maxPath, doorAskWait, "entries", f)
+			sayDoorRefusal(report.WarnLevel, err)
 			os.Remove(f)
 		}
 		return doorExec(real, append([]string{"compose"}, args...))
@@ -491,7 +535,7 @@ func runMntReady(args []string) int {
 		}
 		// The door itself said no, past sudo: not a server with no door. Its words are its
 		// own, a code for the admin among them.
-		if sayDoorRefusal(err) {
+		if sayDoorRefusal(report.ErrorLevel, err) {
 			return 1
 		}
 	}
@@ -506,11 +550,12 @@ func runMntReady(args []string) int {
 // for who reaches Docker, or where the door gives no answer, which it then keeps
 // reflinks off. For a project user the door's, on the data's filesystem, where a root
 // container's clone is out of reach: this user would otherwise own what holds it. A door that
-// refused (report.Said, its lines as it said them) is that refusal, never a plain directory.
+// refused (doorRefusedIt, whatever words it said, none included) is that refusal, never a plain
+// directory.
 func cloneDirReady(into string) error {
 	if !reachesDocker() {
 		answer, err := doorAnswered(false, maxPath, doorAskWait, "clone", into)
-		if _, said := report.SaidIn(err); said {
+		if doorRefusedIt(err) {
 			return err
 		}
 		if err == nil {
@@ -540,21 +585,25 @@ func doorEntry(mnt, e string, file bool) error {
 	return err
 }
 
-// doorRefusedIt says whether an ask got as far as the door, whose refusal is doorAskRefused.
-// sudo with no rule for this user fails 1, which is every server with no door.
+// doorRefusedIt says whether an ask got as far as the door, whose refusal is doorAskRefused: the
+// one test of a refusal, by the door's exit, never by its words (report.SaidIn, doorWords), so one
+// it said nothing of, or proved none of, is a refusal still. sudo with no rule for this user
+// fails 1, which is every server with no door.
 func doorRefusedIt(err error) bool {
 	var ee *exec.ExitError
 	return errors.As(err, &ee) && ee.ExitCode() == doorAskRefused
 }
 
-// sayDoorRefusal passes on a quiet ask's refusal (report.Said) as the door said it, untouched,
-// and says whether err was one: the door's lines are report's own, so a code's first line
-// stays the first and a detail keeps its one prefix.
-func sayDoorRefusal(err error) bool {
-	said, ok := report.SaidIn(err)
-	if !ok {
+// sayDoorRefusal says a quiet ask's refusal err in its words at lv (report.SayErr) and says
+// whether err was one: the lines the door proved passed on as it said them (report.Said), so a
+// code's first line stays the first and a detail keeps its one prefix, and any words it did not
+// prove (doorWords) as this devopsy's own, those words inside it. lv is the caller's: an error
+// where it fails with the refusal, a warning where it goes on past it, the door's error line then
+// said as a warning (report.Logger.GoesOn's rule).
+func sayDoorRefusal(lv report.Level, err error) bool {
+	if !doorRefusedIt(err) {
 		return false
 	}
-	report.Default().PassOn(said.Lines)
+	report.SayErr(lv, err)
 	return true
 }

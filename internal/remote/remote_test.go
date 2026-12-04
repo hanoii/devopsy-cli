@@ -23,6 +23,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/layout"
+	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/testfile"
 )
 
@@ -291,21 +292,72 @@ func allScripts() map[string]string {
 	}
 }
 
-// TestScriptsVerboseCalls keeps every script's call of devopsy a command
+// TestScriptsDevopsyCalls keeps every script's call of devopsy a command
 // with -v too, when devopsyCall puts DEVOPSY_VERBOSE=1 before it: an
 // assignment after exec is the command's name, which sh does not find.
+// And each call gets the session's token for itself alone: none with an
+// assignment before the head's devopsy function, which a shell may keep
+// for the rest of the script, every exec of devopsy (nice's too, which
+// skip the function) handed it by devopsyCall, and no script exporting
+// it, which every tool it runs would get. No call of the function goes
+// to the background with redirections of its own: dash keeps the
+// session's stderr open in that job, saved for after the call. A call
+// whose stderr is /dev/null (the watcher, a trace read from stdout) gets
+// no token, by command or exec, and is the one call without it: it says
+// nothing the session reads, and holding it would be one more process
+// with the token for nothing.
 // Not parallel: it sets Verbose.
-func TestScriptsVerboseCalls(t *testing.T) {
+func TestScriptsDevopsyCalls(t *testing.T) {
 	saved := Verbose
 	t.Cleanup(func() { Verbose = saved })
 	Verbose = true
 	assignedExec := regexp.MustCompile(`\bexec +[A-Za-z_][A-Za-z0-9_]*=`)
-	for name, s := range allScripts() {
-		if !strings.Contains(s, "DEVOPSY_VERBOSE=1 ") {
-			continue
+	assignedCall := regexp.MustCompile(`(^|[\s;&|({'"])[A-Za-z_][A-Za-z0-9_]*=[^\s;&|)]*[ \t]+devopsy\b`)
+	execed := regexp.MustCompile(`\b(exec|nice|command)[ \t]+devopsy\b`)
+	exported := regexp.MustCompile(`\bexport\b[^\n;]*\b(` + ProofEnv + `|` + ProofVar + `)\b`)
+	background := regexp.MustCompile(`(^|[;&|{]\s*)devopsy .*[^&]&$`)
+	// A call by the head's function, at a command's start.
+	function := regexp.MustCompile(`(^|[;&|({]|\$\(|\bthen|\bdo|\belse|!)[ \t]*devopsy[ \t]`)
+	// muted says whether the command from line[i:] (up to a ;, &&, ||, | or a background &, a
+	// subshell's redirections included) sends its stderr to /dev/null.
+	end := regexp.MustCompile(`;|&&|\|\|?|[^<>]&`)
+	devnull := regexp.MustCompile(`(^|\s)(2>/dev/null|>/dev/null 2>&1)(\s|\)|$)`)
+	muted := func(line string, i int) bool {
+		rest := line[i:]
+		if j := end.FindStringIndex(rest); j != nil {
+			rest = rest[:j[0]+1]
 		}
-		if m := assignedExec.FindString(s); m != "" {
+		return devnull.MatchString(rest)
+	}
+	for name, s := range allScripts() {
+		if m := assignedExec.FindString(s); strings.Contains(s, "DEVOPSY_VERBOSE=1 ") && m != "" {
 			t.Errorf("%s: %q runs a variable's assignment as its command", name, m)
+		}
+		for _, line := range strings.Split(s, "\n") {
+			if m := assignedCall.FindString(line); m != "" {
+				t.Errorf("%s: %q assigns before the devopsy function:\n%s", name, m, line)
+			}
+			if m := execed.FindStringIndex(line); m != nil && !strings.Contains(line, ProofEnv+"=") && !muted(line, m[0]) {
+				t.Errorf("%s: an exec of devopsy not by devopsyCall:\n%s", name, line)
+			}
+			for _, m := range regexp.MustCompile(regexp.QuoteMeta(proofAssign)).FindAllStringIndex(line, -1) {
+				if muted(line, m[0]) {
+					t.Errorf("%s: a devopsy call whose stderr is /dev/null gets the token:\n%s", name, line)
+				}
+			}
+			// From the match's end: one that starts with the separator before the call (|| in
+			// "a || devopsy ... 2>/dev/null") would end its command there.
+			for _, m := range function.FindAllStringIndex(line, -1) {
+				if muted(line, m[1]) {
+					t.Errorf("%s: a call of the devopsy function whose stderr is /dev/null gets the token:\n%s", name, line)
+				}
+			}
+			if exported.MatchString(line) {
+				t.Errorf("%s: exports the session's token:\n%s", name, line)
+			}
+			if background.MatchString(strings.TrimSpace(line)) {
+				t.Errorf("%s: the devopsy function called in the background, which holds the session's stderr while it runs:\n%s", name, line)
+			}
 		}
 	}
 }
@@ -514,7 +566,7 @@ func TestSyncKeyFeature(t *testing.T) {
 		t.Errorf("the keyed push's words:\n%s", s["push keyed"])
 	}
 	h := s["holder keyed"]
-	order := []string{"export " + SyncKeyEnv + "=", "export " + SyncParentKindEnv + "=yes", `if [ "$sync_me" != "$` + SyncParentKindEnv + `" ]; then`, "sync_hostkeys=$(", "'--sync-services' 'prepare'", "devopsy --sync-key add \"$sync_id\" \"$base\"", "ready for sync in", `"${sync_hostkeys:-}"`, `mv -f "$base/.devopsy-sync.started"`, `devopsy --sync-key remove "$sync_id"`}
+	order := []string{"export " + SyncKeyEnv + "=", "export " + SyncParentKindEnv + "=yes", `if [ "$sync_me" != "$` + SyncParentKindEnv + `" ]; then`, "sync_hostkeys=$(", "'--sync-services' 'prepare'", "devopsy --sync-key add \"$sync_id\" \"$base\"", "ready for sync in", `${sync_hostkeys:-}"`, `mv -f "$base/.devopsy-sync.started"`, `devopsy --sync-key remove "$sync_id"`}
 	at := 0
 	for _, w := range order {
 		i := strings.Index(h[at:], w)
@@ -750,6 +802,59 @@ func fakeDevopsy(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return "PATH=" + bin + ":/usr/bin:/bin"
+}
+
+// --log's read of a release's file that is there but does not read fails, saying so with the
+// file's name, the tool's own words beside it, and prints no part of it: never an empty log, as
+// if the release had logged nothing (a file not there is an empty part, TestAfterSwitchSurvives).
+// On a server whose disk is full it prints the log whole, or fails saying so: it writes no file
+// of its own (LogReadScript), so a full disk takes nothing from it.
+func TestLogReadFailsNamingTheFile(t *testing.T) {
+	t.Parallel()
+	path := fakeDevopsy(t)
+	tg := &Target{Name: "prod", Path: "shop/prod", Project: &Project{Name: "shop"}}
+
+	full, tmp := t.TempDir(), t.TempDir()
+	const line = "2026-10-01 00:00:00=devopsy: current is now 20261001000000\n"
+	write(t, filepath.Join(full, "shop/prod/releases/20261001000000", LogFile), strings.Repeat(line, 200))
+	read := func(head string) ([]byte, string, error) {
+		cmd := exec.Command("sh", "-c", head+LogReadScript(tg, ""))
+		cmd.Env = []string{path, "FAKE_ROOT=" + full, "TMPDIR=" + tmp}
+		var said bytes.Buffer
+		cmd.Stderr = &said
+		out, err := cmd.Output()
+		return out, said.String(), err
+	}
+	// The premise: with room, the read prints the log.
+	if out, said, err := read(""); err != nil || !bytes.Contains(out, []byte(line)) {
+		t.Fatalf("the read with room (%v) said:\n%s", err, said)
+	}
+	// No file the read writes gets past 512 bytes, as on a full disk (a copy's cat would fail,
+	// here ended by the limit's signal, there by its write's error); the session's pipe takes any.
+	if out, said, err := read("ulimit -f 1\n"); err == nil && !bytes.Contains(out, []byte(line)) {
+		t.Errorf("the read on a full disk exited 0 and printed no line of the log: printed %q, said:\n%s", out, said)
+	}
+
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a file of mode 0")
+	}
+	root := t.TempDir()
+	rel := filepath.Join(root, "shop/prod/releases/20261001000000")
+	write(t, filepath.Join(rel, ProofsFile), "0123456789abcdef0123456789abcdef\n")
+	write(t, filepath.Join(rel, LogFile), "2026-10-01 00:00:00=devopsy: current is now 20261001000000\n")
+	if err := os.Chmod(filepath.Join(rel, LogFile), 0); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", "-c", LogReadScript(tg, ""))
+	cmd.Env = []string{path, "FAKE_ROOT=" + root}
+	var said bytes.Buffer
+	cmd.Stderr = &said
+	out, err := cmd.Output()
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) || ee.ExitCode() != 1 || string(out) != "0\n33\n0123456789abcdef0123456789abcdef\n" ||
+		!strings.Contains(said.String(), "devopsy: error: could not read "+filepath.Join(rel, LogFile)+"\n") || !strings.Contains(said.String(), "ermission denied") {
+		t.Errorf("a log that does not read (%v) printed %q, said:\n%s", err, out, said.String())
+	}
 }
 
 func TestPlainDirectories(t *testing.T) {
@@ -1385,9 +1490,17 @@ if [ -n "${FAKE_DOCKER_DOWN:-}" ]; then
   echo "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?" >&2
   exit 1
 fi
-# A project user's docker the door, refusing in devopsy's own lines.
-if [ -n "${FAKE_DOOR_REFUSES:-}" ]; then
-  printf 'devopsy: error: W0014: the server'"'"'s settings for project users do not read\ndevopsy: | report W0014 to the server'"'"'s admin\n' >&2
+# A docker printing the door's refusal, in devopsy's own words, framed with the session's token
+# when it was given one (TestImagesRemoved's door, a link to devopsy, passes it on proven; Docker
+# itself saying them is Docker failing); with warning, a warning alone, no refusal. With
+# FAKE_DOOR_WARNS, its version answers after that warning.
+if [ -n "${FAKE_DOOR_REFUSES:-}" ] || { [ "$1" = version ] && [ -n "${FAKE_DOOR_WARNS:-}" ]; }; then
+  set -- "devopsy: error: W0014: the server's settings for project users do not read" "devopsy: | report W0014 to the server's admin"
+  [ "${FAKE_DOOR_REFUSES:-warning}" != warning ] || set -- "devopsy: warning: W0001: the server's firewall is not loaded as devopsy loads it"
+  for l; do
+    if [ -n "${DEVOPSY_INTERNAL_PROOF:-}" ]; then printf '\036%s:%s\037%s\n' "$DEVOPSY_INTERNAL_PROOF" "$l" "$DEVOPSY_INTERNAL_PROOF" >&2; else printf '%s\n' "$l" >&2; fi
+  done
+  [ -n "${FAKE_DOOR_REFUSES:-}" ] || exit 0
   exit 2
 fi
 [ "$1" = version ] && exit 0
@@ -2051,11 +2164,50 @@ exit 0
 	if err == nil || !strings.Contains(out, "devopsy: error: Docker is not answering\n") || strings.Count(out, "devopsy: error: ") != 1 || !exists("app/a/prod/releases/2") || !exists(filepath.Join("app", ImagesLeftFile)) {
 		t.Errorf("destroy with Docker down (%v):\n%s", err, out)
 	}
-	// A door that refuses (a project user's docker) is said as the door said it, not as Docker
-	// not answering.
-	out, err = run(DestroyScript(target("a"), ""), "FAKE_DOOR_REFUSES=1")
-	if err == nil || !strings.Contains(out, "devopsy: error: W0014: the server's settings for project users do not read\ndevopsy: | report W0014") || strings.Contains(out, "Docker is not answering") || !exists("app/a/prod/releases/2") {
-		t.Errorf("destroy with the door refusing (%v):\n%s", err, out)
+	// Run in a session, its token taken as a session's head takes it: what devopsy proved, and
+	// every other byte.
+	const tok = "0123456789abcdef0123456789abcdef"
+	inSession := func(script string, env ...string) (*proofSink, error) {
+		t.Helper()
+		out, err := run(ProofTaken()+script, append(env, ProofEnv+"="+tok)...)
+		got := &proofSink{}
+		r := report.NewProofReader(got).Token(tok)
+		_, _ = r.Write([]byte(out))
+		r.Flush()
+		return got, err
+	}
+	// A door that refuses (a project user's docker, devopsy itself: the same file, links
+	// resolved) is said as the door said it, proven, not as Docker not answering.
+	door := t.TempDir()
+	if err := testfile.Write(filepath.Join(door, "devopsy"), []byte("#!/bin/sh\ncase $0 in */docker) exec "+Quote(filepath.Join(bin, "docker"))+" \"$@\" ;; esac\nexec "+Quote(filepath.Join(bin, "devopsy"))+" \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(door, "devopsy"), filepath.Join(door, "docker")); err != nil {
+		t.Fatal(err)
+	}
+	said, err := inSession(DestroyScript(target("a"), ""), "FAKE_DOOR_REFUSES=1", "PATH="+door+":"+bin+":/usr/bin:/bin")
+	if proven := strings.Join(said.proven, "\n"); err == nil || !strings.Contains(proven, "devopsy: error: W0014: the server's settings for project users do not read\ndevopsy: | report W0014") ||
+		strings.Contains(proven+said.plain.String(), "Docker is not answering") || !exists("app/a/prod/releases/2") {
+		t.Errorf("destroy with the door refusing (%v):\n%q\n%s", err, said.proven, said.plain.String())
+	}
+	// A door that proved no error line (a warning, then its exit) refused nothing: Docker is not
+	// answering, the warning said as the door said it.
+	said, err = inSession(DestroyScript(target("a"), ""), "FAKE_DOOR_REFUSES=warning", "PATH="+door+":"+bin+":/usr/bin:/bin")
+	if proven := strings.Join(said.proven, "\n"); err == nil || !strings.Contains(proven, "devopsy: warning: W0001") || !strings.Contains(proven, "devopsy: error: Docker is not answering") || !exists("app/a/prod/releases/2") {
+		t.Errorf("destroy with the door proving a warning alone (%v):\n%q\n%s", err, said.proven, said.plain.String())
+	}
+	// A door that answers after a warning passes the warning on as it said it, proven, and the
+	// lock is taken (a removal of a release not there then refuses, after it).
+	said, _ = inSession(ReleasesRemoveScript(target("a"), "", []string{"99"}, false), "FAKE_DOOR_WARNS=1", "PATH="+door+":"+bin+":/usr/bin:/bin")
+	if proven := strings.Join(said.proven, "\n"); !strings.Contains(proven, "devopsy: warning: W0001") || strings.Contains(proven, "Docker is not answering") || !exists("app/a/prod/releases/2") {
+		t.Errorf("a removal with the door answering after a warning:\n%q\n%s", said.proven, said.plain.String())
+	}
+	// Docker itself saying the door's words is Docker failing: its words pass as they came, never
+	// taken for devopsy's.
+	said, err = inSession(DestroyScript(target("a"), ""), "FAKE_DOOR_REFUSES=1")
+	if proven := strings.Join(said.proven, "\n"); err == nil || !strings.Contains(proven, "devopsy: error: Docker is not answering") || strings.Contains(proven, "W0014") ||
+		!strings.Contains(said.plain.String(), "devopsy: error: W0014") || !exists("app/a/prod/releases/2") {
+		t.Errorf("destroy with Docker saying the door's words (%v):\n%q\n%s", err, said.proven, said.plain.String())
 	}
 
 	// Once its container is gone, the next removal removes what was left,
@@ -2723,6 +2875,48 @@ while [ ! -e "$GO" ]; do sleep 0.05; done
 	}
 }
 
+// A project user's docker is the door's client, devopsy itself (image_lock finds it by its file),
+// and what it prints when Docker is not answering is Docker's own words, passed through the door
+// unproven: the removal's take of the image lock says its own error ("Docker is not answering"),
+// as for a deploy user, and only a refusal the door proved is the door's ("the door refused").
+func TestImageLockDockerDownBehindTheDoor(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("flock"); err != nil {
+		t.Skip("no flock")
+	}
+	bin, root := t.TempDir(), t.TempDir()
+	said := filepath.Join(t.TempDir(), "said")
+	// One file as both: a project user's docker is devopsy's binary, links resolved.
+	write(t, filepath.Join(bin, "client"), "#!/bin/sh\ncase ${0##*/} in\n"+
+		"docker) echo 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?' >&2; exit 1 ;;\n"+
+		"*) printf '%s\\n' \"$*\" >>"+Quote(said)+" ;;\nesac\n")
+	if err := os.Chmod(filepath.Join(bin, "client"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"docker", "devopsy"} {
+		if err := os.Symlink(filepath.Join(bin, "client"), filepath.Join(bin, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	target := &Target{Name: "prod", Path: "shop/prod", Project: &Project{Name: "shop"}}
+	for _, now := range []string{"", " now"} {
+		c := exec.Command("sh", "-c", "set -u\nroot=$R\nimages_dir=$R\ndv_proof=\n"+releaseImages("shop", target)+
+			`if image_lock exclusive removing`+now+`; then echo took; else echo "busy $?: $il_busy"; fi
+`)
+		c.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "R=" + root}
+		out, err := c.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		if strings.Contains(string(out), "the door refused") {
+			t.Errorf("image_lock exclusive removing%s took Docker's words through the door for the door's refusal:\n%s", now, out)
+		}
+		if now == "" && !strings.Contains(readFile(said), "--say error Docker is not answering") {
+			t.Errorf("image_lock exclusive removing said no error of its own with Docker down behind the door:\n%s\nsaid:\n%s", out, readFile(said))
+		}
+	}
+}
+
 // The upload takes the release lock: --destroy removes $base meanwhile.
 // Every release links inherit.env, so
 // --inherit reaches one released before the parent had inherit:. A sync's
@@ -2964,10 +3158,12 @@ exec /usr/bin/tail "$@"
 		t.Errorf("release 3 after Ctrl-C: exit %d, current %q, calls %q:\n%s", interrupted.ProcessState.ExitCode(), current(), readFile(filepath.Join(root, "calls")), buf.String())
 	}
 
-	// --log after the drop: no log saved, the output file instead.
+	// --log after the drop: no log saved, the output file instead, each file after its size
+	// (LogFiles: the server's whole, no tokens kept by a script with none, no session's log).
 	logCmd := exec.Command("sh", "-c", LogReadScript(tg, "2"))
 	logCmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_ROOT=" + root}
-	if out, err := logCmd.CombinedOutput(); err != nil || !strings.Contains(string(out), LogServerPart+"\n"+LogSection) || !strings.Contains(string(out), "deployed") {
+	serverLog := readFile(filepath.Join(base, "releases/2", ServerLogFile))
+	if out, err := logCmd.Output(); err != nil || string(out) != strconv.Itoa(len(serverLog))+"\n"+serverLog+"0\n0\n" || !strings.Contains(serverLog, "deployed") {
 		t.Errorf("--log of release 2 (%v):\n%s", err, out)
 	}
 

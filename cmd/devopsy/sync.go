@@ -316,21 +316,20 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog)
 	}
 	defer r.Close()
 	defer w.Close()
-	// The marker is taken out of stderr (holders print on one stream)
-	// before the lines are colored for the terminal: the holder's
-	// streams are read here, not in Call.Run.
 	// The child's and the parent's sessions mark their rows alike wide.
 	remote.MarkApart(job.child, job.parent)
 	shown := remote.Show(job.child)
 	out, errOut := shown.Out, shown.Err
-	// The marker comes on stderr: holders print on one stream.
+	// The marker comes on stderr, proven, and Call.Run's reader hands it to marks (Call.Marks)
+	// before the stream shows the lines: holders print on one stream.
 	marker := make(chan string, 1)
-	lm := &remote.LineMarker{Prefix: remote.SyncMarker, Found: func(rest string) { marker <- rest }}
-	mwErr := lm.Writer(errOut)
-	flush := func() {
-		mwErr.Flush()
-		shown.Flush()
-	}
+	marks := map[string]func(string){remote.SyncMarker: func(rest string) {
+		select {
+		case marker <- rest:
+		default:
+		}
+	}}
+	flush := shown.Flush
 	type result struct {
 		code int
 		err  error
@@ -356,7 +355,7 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog)
 	sigs, taken, stopSigs := interrupts(silence)
 	defer stopSigs()
 	go func() {
-		code, err := remote.Call{Target: job.child, Script: script, Heartbeat: true, Stdin: r, Stdout: out, Stderr: mwErr, Log: rlog, Beat: w,
+		code, err := remote.Call{Target: job.child, Script: script, Heartbeat: true, Stdin: r, Stdout: out, Stderr: errOut, Log: rlog, Beat: w, Marks: marks,
 			Steered: true, Interrupted: taken, Silence: silence}.Run(holderCtx)
 		done <- result{code, err}
 	}()

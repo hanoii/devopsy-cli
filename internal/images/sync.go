@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -200,7 +201,9 @@ func (s *Set) ExportData(base, rel, service string) string {
 		e := entry{Ref: svc.Ref, Service: svc.Name, DataVersion: svc.DataVersion, Tag: svc.tag()}
 		img := Image{}
 		if c, ok := s.containers()[service]; ok && c.started() {
-			img, _ = s.Docker.Inspect(c.Image)
+			var err error
+			img, err = s.Docker.Inspect(c.Image)
+			s.probed(err)
 		}
 		return "data\t" + service + "\nran\t" + ranOn(e, Ran, img, s.now()).line()
 	}
@@ -263,12 +266,14 @@ func parseParentData(data string) map[string]*sourceData {
 // Recreate are the services of rel whose container its activation gave
 // another image than rel's ComposeFile now gives it (another
 // activation's, the restart's hold). Started with compose start, they
-// would run the old image on the data, the finish hook first.
-func Recreate(d Docker, project, rel string) []string {
+// would run the old image on the data, the finish hook first. A listing
+// that fails is its error, never none: every service would then start
+// as it was.
+func Recreate(d Docker, project, rel string) ([]string, error) {
 	labels := labelsIn(rel)
 	cs, err := d.Containers(project)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("listing %s's containers: %w", project, err)
 	}
 	var svcs []string
 	seen := map[string]bool{}
@@ -281,7 +286,7 @@ func Recreate(d Docker, project, rel string) []string {
 			svcs = append(svcs, c.Service)
 		}
 	}
-	return svcs
+	return svcs, nil
 }
 
 // FilterImported keeps of an imported snapshot's listing (snap's, anyone's

@@ -21,6 +21,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/remote"
+	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/sources"
 	"github.com/hanoii/devopsy-cli/internal/testfile"
 	"github.com/hanoii/devopsy-cli/internal/vocab"
@@ -89,6 +90,11 @@ func TestMain(m *testing.M) {
 		mode, ignored, _ := strings.Cut(mode, " ")
 		sshdHelper(mode, ignored, os.Args[1:]) // the sync fakes' sshd
 	}
+	// An upgrade's apply exec'd by a devopsy holding the session's token (TestApplyAfterUpgradeProves).
+	if exe := os.Getenv("DEVOPSY_TEST_APPLY"); exe != "" {
+		proveWith(proofToken)
+		os.Exit(applyAfterUpgrade(report.Default(), exe, []string{remote.ServerSetupFlag, "apply"}))
+	}
 	if vet := os.Getenv("DEVOPSY_TEST_VET_CUT"); vet != "" {
 		vetCutHelper(vet) // TestDoorVetCutBySignal
 	}
@@ -107,7 +113,10 @@ func TestMain(m *testing.M) {
 	}
 	binary = filepath.Join(dir, "devopsy")
 	// Static, as a release builds it (.goreleaser.yaml): a project user's login shell is it.
-	build := exec.Command("go", "build", "-o", binary, ".")
+	// With the proof's leak check on (remote.proofLeaks): a session's frame or announcement
+	// shown unread, or a line of devopsy's unproven, is recorded beside the refused calls, and
+	// fails the run the same way.
+	build := exec.Command("go", "build", "-ldflags", "-X github.com/hanoii/devopsy-cli/internal/remote.proofLeaks="+unhandledPath, "-o", binary, ".")
 	build.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := build.CombinedOutput(); err != nil {
 		panic(string(out))
@@ -122,9 +131,11 @@ func TestMain(m *testing.M) {
 		code = 1
 	}
 	// A call a fake docker refused fails a test only through devopsy's exit or words, which
-	// may take the refusal for an answer: every one recorded fails the run.
+	// may take the refusal for an answer: every one recorded fails the run, and so does a fake
+	// that saw the session's proof (proofKept), a frame the operator showed unread and a line
+	// of devopsy's it showed unproven.
 	if calls, err := os.ReadFile(unhandledPath); err == nil && len(calls) > 0 {
-		fmt.Fprintf(os.Stderr, "a fake docker refused calls it does not know (name them in the fake):\n%s", calls)
+		fmt.Fprintf(os.Stderr, "a fake docker refused calls it does not know (name them in the fake), a fake saw the session's proof, or a session's frame, announcement or line of devopsy's passed its reader unproven:\n%s", calls)
 		code = 1
 	}
 	for _, once := range []func() (string, error){fakeBinOnce, syncBinOnce} {
@@ -142,6 +153,20 @@ var (
 	unhandledPath  = filepath.Join(os.TempDir(), fmt.Sprintf("devopsy-test-%d", os.Getpid()), "fake-docker-unhandled")
 	unhandledCalls = "'" + unhandledPath + "'"
 )
+
+// proofKept is a fake's first lines (the fake dockers', the shared project commands'): a process
+// that sees the session's token (remote.ProofEnv, or the head's own remote.ProofVar exported)
+// records itself as a call nobody fakes, which fails the run, and fails: compose passes a
+// variable a compose file names into a container.
+var proofKept = `[ -z "${` + remote.ProofEnv + `+x}${` + remote.ProofVar + `+x}" ] || { echo "the session's proof reached $0: $*" >&2; echo "the session's proof reached $0: $*" >>` + unhandledCalls + `; exit 64; }
+`
+
+// dockerKept is a fake docker's first lines: proofKept, and the same for the descriptor a
+// project's file gets (report.ProofFDEnv), which devopsy never hands Docker: neither its variable
+// nor, where a test names its number (FAKE_PROOF_FD), the token at it (/dev/fd opens the file
+// anew on Linux only).
+var dockerKept = proofKept + `if [ -n "${` + report.ProofFDEnv + `+x}" ] || { [ -n "${FAKE_PROOF_FD:-}" ] && grep -qxE '[0-9a-f]{32}' "/dev/fd/$FAKE_PROOF_FD" 2>/dev/null; }; then echo "the session's proof's descriptor reached $0: $*" >&2; echo "the session's proof's descriptor reached $0: $*" >>` + unhandledCalls + `; exit 64; fi
+`
 
 // fakeBin is a directory with a fake docker and this devopsy, written
 // once (fakeBinOnce), since macOS takes seconds, under the parallel
@@ -194,7 +219,7 @@ var fakeBinOnce = sync.OnceValues(func() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	docker := "#!/bin/sh\n[ -z \"${DOCKER_LOG:-}\" ] || echo \"$*\" >>\"$DOCKER_LOG\"\n" + fakeRequired + "case \"$*\" in *' ps --help') echo 'Usage:  docker compose ps [OPTIONS] [SERVICE...]'; exit 0 ;; *' config --format json') echo '{\"services\":{\"x\":{\"image\":\"x\"}}}'; exit 0 ;; 'image inspect --format '*|'image inspect -f '*) echo 'No such image' >&2; exit 1 ;;\n  *' ps -a --format {{.Name}} '*) [ -z \"${FAKE_PS:-}\" ] || { printf \"$FAKE_PS\"; exit 0; } ;;\n  version) [ -z \"${FAKE_DOCKER_DOWN:-}\" ] || exit 1; exit 0 ;;\n  # The floor (dockerFloors), as a release's --server-ready reads it.\n  'info --format {{json .}}') echo '{\"DriverStatus\":[[\"driver-type\",\"io.containerd.snapshotter.v1\"]]}'; exit 0 ;;\n  'compose version --short') echo 5.5.0; exit 0 ;;\n  # compose's commands, as its completion lists them (cli.ComposeCommands).\n  '__complete compose ') for c in attach build commit config cp create down events exec export images kill logs ls pause port ps publish pull push restart rm run scale start stats stop top unpause up version volumes wait watch; do printf '%s\\tx\\n' \"$c\"; done; echo :4; exit 0 ;;\n  'buildx version') echo 'github.com/docker/buildx v0.38.2 e25e2b7a4b6a'; exit 0 ;;\n  'inspect -f '*) [ -z \"${FAKE_HEALTH:-}\" ] || echo \"$FAKE_HEALTH $4\"; exit 0 ;;\n  # What devopsy asks that answers nothing here: no container, image, volume or network listed, a\n  # removal, a pull, a build or a run done.\n  'volume ls '*|'network ls '*|'image ls '*|'version --format '*|'ps -q '*|'ps -aq '*|'ps -a --no-trunc '*|'ps -a --filter '*|'rm -f '*|'pull -q '*|'inspect '*|'image prune -f'|'build -q -t '*) exit 0 ;;\n  # devopsy's own containers, compose's commands and a docker command handed on print their\n  # arguments below, which the tests read.\n  'run --rm --name devopsy-'*|'compose '*|'ps -a') ;;\n  # Anything else is a call nobody faked, or a mistyped one: it fails the test.\n  *) echo \"fake docker: unhandled: $*\" >&2; echo \"$*\" >>" + unhandledCalls + "; exit 64 ;;\nesac\nfor a in \"$@\"; do printf '[%s]' \"$a\"; done\necho\necho \"project=${COMPOSE_PROJECT_NAME:-unset} foo=${FOO:-unset}\"\n"
+	docker := "#!/bin/sh\n" + dockerKept + "[ -z \"${DOCKER_LOG:-}\" ] || echo \"$*\" >>\"$DOCKER_LOG\"\n" + fakeRequired + "case \"$*\" in *' ps --help') echo 'Usage:  docker compose ps [OPTIONS] [SERVICE...]'; exit 0 ;; *' config --format json') echo '{\"services\":{\"x\":{\"image\":\"x\"}}}'; exit 0 ;; 'image inspect --format '*|'image inspect -f '*) echo 'No such image' >&2; exit 1 ;;\n  *' ps -a --format {{.Name}} '*) [ -z \"${FAKE_PS:-}\" ] || { printf \"$FAKE_PS\"; exit 0; } ;;\n  version) [ -z \"${FAKE_DOCKER_DOWN:-}\" ] || exit 1; exit 0 ;;\n  # The floor (dockerFloors), as a release's --server-ready reads it.\n  'info --format {{json .}}') echo '{\"DriverStatus\":[[\"driver-type\",\"io.containerd.snapshotter.v1\"]]}'; exit 0 ;;\n  'compose version --short') echo 5.5.0; exit 0 ;;\n  # compose's commands, as its completion lists them (cli.ComposeCommands).\n  '__complete compose ') for c in attach build commit config cp create down events exec export images kill logs ls pause port ps publish pull push restart rm run scale start stats stop top unpause up version volumes wait watch; do printf '%s\\tx\\n' \"$c\"; done; echo :4; exit 0 ;;\n  'buildx version') echo 'github.com/docker/buildx v0.38.2 e25e2b7a4b6a'; exit 0 ;;\n  'inspect -f '*) [ -z \"${FAKE_HEALTH:-}\" ] || echo \"$FAKE_HEALTH $4\"; exit 0 ;;\n  # What devopsy asks that answers nothing here: no container, image, volume or network listed, a\n  # removal, a pull, a build or a run done.\n  'volume ls '*|'network ls '*|'image ls '*|'version --format '*|'ps -q '*|'ps -aq '*|'ps -a --no-trunc '*|'ps -a --filter '*|'rm -f '*|'pull -q '*|'inspect '*|'image prune -f'|'build -q -t '*) exit 0 ;;\n  # devopsy's own containers, compose's commands and a docker command handed on print their\n  # arguments below, which the tests read.\n  'run --rm --name devopsy-'*|'compose '*|'ps -a') ;;\n  # Anything else is a call nobody faked, or a mistyped one: it fails the test.\n  *) echo \"fake docker: unhandled: $*\" >&2; echo \"$*\" >>" + unhandledCalls + "; exit 64 ;;\nesac\nfor a in \"$@\"; do printf '[%s]' \"$a\"; done\necho\necho \"project=${COMPOSE_PROJECT_NAME:-unset} foo=${FOO:-unset}\"\n"
 	if err := testfile.Write(filepath.Join(bin, "docker"), []byte(docker), 0o755); err != nil {
 		return "", err
 	}
@@ -243,6 +268,9 @@ func runDevopsy(t *testing.T, dir string, env []string, args ...string) (string,
 		code = ee.ExitCode()
 	} else if err != nil {
 		t.Fatal(err)
+	}
+	if !forges(env) && !frames(env) && remote.LeaksProof(out) {
+		t.Errorf("devopsy printed a frame's end or a token announced:\n%q", out)
 	}
 	return string(out), code
 }
@@ -633,7 +661,7 @@ func TestTargetHostFromDotenv(t *testing.T) {
 	// server's -p would be refused; a session prints its arguments.
 	write(t, filepath.Join(project, ".devopsy", ".env"), "DEVOPSY_SERVER=devopsy@from-dotenv:5369\n", 0o644)
 	gssh := filepath.Join(tmp, "gssh")
-	write(t, gssh, "#!/bin/sh\ncase \" $* \" in *\" -G \"*) port=22; prev=; for a; do [ \"$prev\" = -p ] && port=$a; prev=$a; done; echo \"port $port\"; exit 0 ;; esac\necho \"$@\"\n", 0o755)
+	write(t, gssh, "#!/bin/sh\ncase \" $* \" in *\" -G \"*) port=22; prev=; for a; do [ \"$prev\" = -p ] && port=$a; prev=$a; done; echo \"port $port\"; exit 0 ;; esac\nprintf '%s\\n' \"$*\"\n", 0o755)
 	out, code = runDevopsy(t, project, []string{"DEVOPSY_SSH_COMMAND=" + gssh}, "@prod", "ps")
 	if code != 0 || !strings.Contains(out, " -T -p 5369 devopsy@from-dotenv sh -c") || strings.Contains(out, "names port") {
 		t.Errorf("a port (%d):\n%s", code, out)
@@ -1456,7 +1484,8 @@ func TestInstancesEndToEnd(t *testing.T) {
 	// --shell-host --root logs in as root: -l before the destination, which
 	// wins over its user@, and root's login shell, none of the deploy
 	// user's settings read.
-	write(t, filepath.Join(bin, "argsssh"), "#!/bin/sh\necho \"ssh $*\" | sed 's/ sh -c .*//' >&2\nfor a; do s=$a; done\nexec sh -c \"$s\"\n", 0o755)
+	// printf, never echo, which in dash turns the script's \036 into the byte.
+	write(t, filepath.Join(bin, "argsssh"), "#!/bin/sh\nprintf 'ssh %s\\n' \"$*\" | sed 's/ sh -c .*//' >&2\nfor a; do s=$a; done\nexec sh -c \"$s\"\n", 0o755)
 	write(t, filepath.Join(bin, "fakeshell"), "#!/bin/sh\necho \"shell $*\"\n", 0o755)
 	for _, addr := range []string{"@devopsy@server", "@b/prod"} {
 		out, code := run([]string{"DEVOPSY_SSH_COMMAND=" + filepath.Join(bin, "argsssh"), "SHELL=" + filepath.Join(bin, "fakeshell")}, addr, "--shell-host", "--root")
@@ -1495,7 +1524,9 @@ func TestInstancesEndToEnd(t *testing.T) {
 	ancient := filepath.Join(tmp, "ancient")
 	write(t, filepath.Join(ancient, "devopsy"), "#!/bin/sh\nif [ \"$1\" = --release-settings ]; then echo 'devopsy: error: unknown flag --release-settings' >&2; exit 1; fi\nexec "+binary+" \"$@\"\n", 0o755)
 	write(t, filepath.Join(bin, "ancientssh"), "#!/bin/sh\nfor a; do s=$a; done\nPATH="+ancient+":$PATH exec sh -c \"$s\"\n", 0o755)
-	if out, code := run([]string{"DEVOPSY_SSH_COMMAND=" + filepath.Join(bin, "ancientssh")}, "@b/prod", "--release"); code == 0 || !strings.Contains(out, "upgrade it:\ndevopsy: | $ devopsy @devopsy@server: --upgrade") {
+	// Its devopsy's words are unproven, as an older one's are: the check on such lines off
+	// (remote.ProofForgedEnv).
+	if out, code := run([]string{"DEVOPSY_SSH_COMMAND=" + filepath.Join(bin, "ancientssh"), remote.ProofForgedEnv + "=1"}, "@b/prod", "--release"); code == 0 || !strings.Contains(out, "upgrade it:\ndevopsy: | $ devopsy @devopsy@server: --upgrade") {
 		t.Fatalf("a server without --release-settings (%d):\n%s", code, out)
 	}
 	// DEVOPSY_FEATURE_CHECK=warn goes on, at the operator's risk: here to
@@ -1515,6 +1546,15 @@ func TestInstancesEndToEnd(t *testing.T) {
 	}
 	if out, code := run(lacking, "@devopsy@server", "--environments"); code != 0 || strings.Contains(out, "lacks") {
 		t.Fatalf("a server lacking a feature, what does not need it (%d):\n%s", code, out)
+	}
+	// One that would not take the session's token out of its environment (proven-lines) refuses
+	// every session that sends one, before anything runs: it would hand the token to what it
+	// starts.
+	unproven := filepath.Join(tmp, "unproven")
+	write(t, filepath.Join(unproven, "devopsy"), "#!/bin/sh\nif [ \"$1\" = --release-settings ]; then "+binary+" --release-settings | sed 's/"+remote.ProvenLinesFeature+"/x/'; exit; fi\nexec "+binary+" \"$@\"\n", 0o755)
+	write(t, filepath.Join(bin, "unprovenssh"), "#!/bin/sh\nfor a; do s=$a; done\nPATH="+unproven+":$PATH exec sh -c \"$s\"\n", 0o755)
+	if out, code := run([]string{"DEVOPSY_SSH_COMMAND=" + filepath.Join(bin, "unprovenssh")}, "@devopsy@server", "--environments"); code == 0 || !strings.Contains(out, "the server's devopsy lacks what this needs ("+remote.ProvenLinesFeature+")\n") {
+		t.Fatalf("a server lacking proven-lines (%d):\n%s", code, out)
 	}
 	// A new instance asks first; without a terminal, --yes.
 	if out, code := run(nil, "@b/prod", "--release"); code == 0 || !strings.Contains(out, `devopsy: error: a new instance: devopsy@server has no "b" instance of shop yet`) || !strings.Contains(out, "shop/b/prod, compose project shop-b-prod") || !strings.Contains(out, "--release --yes") {
@@ -2606,14 +2646,37 @@ func sshdHelper(mode, ignored string, args []string) {
 	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, sshdEnv+"=") })
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	// Writers, not the files: the command gets pipes of this process's, which close with it.
-	cmd.Stdout, cmd.Stderr = struct{ io.Writer }{os.Stdout}, struct{ io.Writer }{os.Stderr}
+	// Pipes of this process's, not the files, which close with it. sshd ignores SIGPIPE: a
+	// client gone fails a copy to it and never kills sshd, which closes its end of the
+	// command's pipe, so the command's next write there breaks, and its exit is still this one's.
+	signal.Ignore(syscall.SIGPIPE)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		panic(err)
+	}
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		panic(err)
+	}
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		panic(err)
 	}
 	if err := cmd.Start(); err != nil {
 		panic(err)
+	}
+	var copies sync.WaitGroup
+	for _, c := range []struct {
+		dst io.Writer
+		src io.ReadCloser
+	}{{os.Stdout, stdout}, {os.Stderr, stderr}} {
+		copies.Add(1)
+		go func() {
+			defer copies.Done()
+			if _, err := io.Copy(c.dst, c.src); err != nil {
+				_ = c.src.Close()
+			}
+		}()
 	}
 	// Never waited for: ssh ends with its command, whatever its stdin still holds.
 	go func() { _, _ = io.Copy(in, os.Stdin); _ = in.Close() }()
@@ -2624,6 +2687,7 @@ func sshdHelper(mode, ignored string, args []string) {
 			}
 		}
 	}()
+	copies.Wait()
 	_ = cmd.Wait()
 	if st, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); ok && st.Signaled() {
 		os.Exit(255)

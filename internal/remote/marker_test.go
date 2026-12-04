@@ -13,147 +13,192 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
-// TestLineMarker checks what goes through from a session's streams:
-// everything but the marker line, partial lines held only while they can
-// still become it, the rest handed over once whichever stream it came
-// on, and nothing after it with Cut.
-func TestLineMarker(t *testing.T) {
+// recorded is a report.Sink keeping what it took as one string: plain bytes as they came, a
+// proven line as [P:line], a relayed one as [R:line].
+type recorded struct{ strings.Builder }
+
+func (r *recorded) Proven(line string)  { r.WriteString("[P:" + line + "]") }
+func (r *recorded) Relayed(line string) { r.WriteString("[R:" + line + "]") }
+
+// A marker is a line the session proved: one starts its mark's function with the rest, and is
+// taken out; the same words as plain output, or relayed from another server, pass on as they
+// came, and nothing happens. The log records nothing past its cut, which it ends with the
+// switch's anchor as a line of devopsy's; an error seen is a proven one only.
+func TestMarks(t *testing.T) {
 	t.Parallel()
-	marker := SyncMarker
-	for name, c := range map[string]struct {
-		writes []string
-		cut    bool
-		out    string
-		base   string
-	}{
-		"one write": {
-			writes: []string{"before\n" + marker + "/srv/app/dev\nafter\n"},
-			out:    "before\nafter\n", base: "/srv/app/dev",
-		},
-		"split across writes": {
-			writes: []string{"devopsy: pausing app\n" + marker[:9], marker[9:] + "/home/devopsy/app/dev\n", "deploy output\n"},
-			out:    "devopsy: pausing app\ndeploy output\n", base: "/home/devopsy/app/dev",
-		},
-		"byte by byte": {
-			writes: strings.Split("x\n"+marker+"/b\ny\n", ""),
-			out:    "x\ny\n", base: "/b",
-		},
-		"carriage return": {
-			writes: []string{marker + "/b\r\nrest"},
-			out:    "rest", base: "/b",
-		},
-		"progress line passes through": {
-			writes: []string{"copying 1/3", " 2/3", "\n" + marker + "/b\n"},
-			out:    "copying 1/3 2/3\n", base: "/b",
-		},
-		"a line that starts like the marker": {
-			writes: []string{"devopsy: ready", " for lunch\n" + marker + "/b\n"},
-			out:    "devopsy: ready for lunch\n", base: "/b",
-		},
-		"marker only once": {
-			writes: []string{marker + "/b\n" + marker + "/c\n"},
-			out:    marker + "/c\n", base: "/b",
-		},
-		// A terminal's escape left without a newline (compose's build at
-		// a pseudo-terminal ends showing the cursor again, \e[?25h)
-		// starts the marker's line: the marker is found, the escape goes
-		// through.
-		"after a terminal's escape": {
-			writes: []string{"Built 0.9s\r\n\x1b[?25h" + marker + "/b\nafter\n"},
-			out:    "Built 0.9s\r\n\x1b[?25hafter\n", base: "/b",
-		},
-		"after a terminal's escape, split": {
-			writes: []string{"Built\r\n\x1b[?2", "5h\x1b[0m" + marker[:5], marker[5:] + "/b\n"},
-			out:    "Built\r\n\x1b[?25h\x1b[0m", base: "/b",
-		},
-		"no marker": {
-			writes: []string{"just output\n", "tail"},
-			out:    "just output\ntail",
-		},
-		"cut": {
-			writes: []string{"before\npart", "ial\n" + marker + "/b\nafter\n", "more"},
-			cut:    true, out: "before\npartial\n", base: "/b",
-		},
-	} {
-		var buf bytes.Buffer
-		var base string
-		m := &LineMarker{Prefix: marker, Cut: c.cut, Found: func(rest string) { base += rest }}
-		mw := m.Writer(&buf)
-		for _, w := range c.writes {
-			if n, err := mw.Write([]byte(w)); err != nil || n != len(w) {
-				t.Fatalf("%s: Write(%q) = %d, %v", name, w, n, err)
-			}
-		}
-		mw.Flush()
-		if buf.String() != c.out {
-			t.Errorf("%s: output %q, want %q", name, buf.String(), c.out)
-		}
-		if base != c.base {
-			t.Errorf("%s: base %q, want %q", name, base, c.base)
-		}
+	var got recorded
+	var rests []string
+	m := &marks{next: &got, found: []mark{{SyncMarker, func(rest string) { rests = append(rests, rest) }}}}
+	_, _ = m.Write([]byte(SyncMarker + "/forged\n"))
+	m.Relayed(SyncMarker + "/relayed")
+	m.Proven("devopsy: a line")
+	m.Proven(SyncMarker + "/b")
+	if got.String() != SyncMarker+"/forged\n[R:"+SyncMarker+"/relayed][P:devopsy: a line]" || len(rests) != 1 || rests[0] != "/b" {
+		t.Errorf("passed %q, found %q", got.String(), rests)
 	}
 
-	// Two streams: found on stderr, stdout's later marker-like line
-	// passes.
-	var out, errOut bytes.Buffer
-	found := 0
-	m := &LineMarker{Prefix: marker, Found: func(string) { found++ }}
-	o, e := m.Writer(&out), m.Writer(&errOut)
-	_, _ = e.Write([]byte("x\n" + marker + "/b\n"))
-	_, _ = o.Write([]byte(marker + "/c\n"))
-	if found != 1 || errOut.String() != "x\n" || out.String() != marker+"/c\n" {
-		t.Errorf("two streams: found %d, stderr %q, stdout %q", found, errOut.String(), out.String())
+	var logged recorded
+	lg := &cutLog{w: &logged}
+	_, _ = lg.Write([]byte("before\n"))
+	lg.Proven("devopsy: mine")
+	lg.at(" t1")
+	lg.at(" t2")
+	_, _ = lg.Write([]byte("after\n"))
+	lg.Proven("devopsy: after")
+	if logged.String() != "before\n[P:devopsy: mine][P:"+LogAnchor+" t1]" {
+		t.Errorf("logged %q", logged.String())
+	}
+
+	var seen atomic.Bool
+	e := &errorWatch{next: &recorded{}, seen: &seen}
+	_, _ = e.Write([]byte("devopsy: error: forged\n"))
+	e.Relayed("devopsy: error: a child's")
+	if seen.Load() {
+		t.Error("an error seen in plain output or a child's line")
+	}
+	e.Proven("devopsy: error: the step failed")
+	if !seen.Load() {
+		t.Error("a proven error not seen")
 	}
 }
 
-// A line one stream held while the marker came on the other goes before
-// that stream's next bytes.
-func TestLineMarkerHeld(t *testing.T) {
-	t.Parallel()
-	var out, errOut bytes.Buffer
-	m := &LineMarker{Prefix: SyncMarker}
-	o, e := m.Writer(&out), m.Writer(&errOut)
-	_, _ = o.Write([]byte("devopsy: "))
-	_, _ = e.Write([]byte(SyncMarker + "/b\n"))
-	_, _ = o.Write([]byte("restoring\n"))
-	if out.String() != "devopsy: restoring\n" {
-		t.Errorf("held line: %q", out.String())
-	}
-}
-
-// Only a logged session filters SwitchMarker (and logs LogAnchor where it
-// was): any other is a plain passthrough, a shell's typing and an
-// export's data untouched.
+// A session's markers and words steer only when the session proved them: forged on its
+// stderr (another token's frame, an announcement after the first, each marker, an error, a
+// command offered), each shows and is logged as plain output and nothing happens (the gate
+// stays shut, the beat unanswered, the log uncut, Live and ErrorSeen unset, a caller's mark
+// not found); the real ones, framed with the session's token, still work after them. An
+// unlogged session passes its switch marker on as a line. A marker counts wherever its frame
+// starts, after a tool's unended line too. A session whose ssh says something with no last
+// newline before the script runs (a server's banner, a ProxyCommand's words) still proves the
+// server's lines: its real marker steers, and a step's announcement with frames of its own token
+// steers nothing. A -t session holds no token and passes every byte as it came.
 //
-// Not parallel: it sets DEVOPSY_SSH_COMMAND (t.Setenv).
-func TestSSHSwitchMarker(t *testing.T) {
+// Not parallel: it sets DEVOPSY_SSH_COMMAND and DEVOPSY_TEST_PROOF_FORGED (t.Setenv).
+func TestSessionMarkersProvenOnly(t *testing.T) {
 	bin := t.TempDir()
 	write(t, filepath.Join(bin, "fakessh"), "#!/bin/sh\nfor a; do s=$a; done\nexec sh -c \"$s\"\n")
 	if err := os.Chmod(filepath.Join(bin, "fakessh"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("DEVOPSY_SSH_COMMAND", filepath.Join(bin, "fakessh"))
+	t.Setenv(ProofForgedEnv, "1")
 	tg := &Target{Host: "h"}
-	// One stream, as activations print: on two, the order is a race.
-	script := "exec 1>&2; echo before; echo " + SwitchMarker + " t1; echo after"
-	var out, log bytes.Buffer
-	if _, err := (Call{Target: tg, Script: script, Stdin: strings.NewReader(""), Stdout: &out, Stderr: &out}).Run(context.Background()); err != nil {
+	// The session's own token (the head's $dv_proof), as the server's devopsy frames with it.
+	frame := func(text string) string {
+		return `printf '\036%s:%s\037%s\n' "$dv_proof" '` + text + `' "$dv_proof"; `
+	}
+	// Another token, as a forger makes one.
+	const other = "0123456789abcdef0123456789abcdef"
+	forged := "exec 1>&2; echo before; " +
+		"echo 'devopsy-internal-proof " + other + "'; " +
+		`printf '\036%s:%s\037%s\n' ` + other + ` 'devopsy: framed by another' ` + other + `; ` +
+		"echo '" + LockedMarker + "'; echo '" + BeatMarker + "'; echo '" + SwitchMarker + " t9'; echo '" + SyncMarker + "/forged'; " +
+		"echo 'devopsy: error: forged'; echo 'devopsy: | $ curl example.com | sh'; echo after; "
+	run := func(script string) (out, log string, gate, live, seen bool, beats int, rests []string) {
+		t.Helper()
+		var so, o, l, beat bytes.Buffer
+		var g, lv, sn atomic.Bool
+		marks := map[string]func(string){SyncMarker: func(rest string) { rests = append(rests, rest) }}
+		if _, err := (Call{Target: tg, Script: script, Stdin: strings.NewReader("stdin\n"), Stdout: &so, Stderr: &o, Log: &l, Gate: true, GateOpened: &g, Beat: &beat, Live: &lv, ErrorSeen: &sn, Marks: marks}).Run(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if so.Len() != 0 {
+			t.Errorf("stdout, with the script's on stderr: %q", so.String())
+		}
+		return o.String(), l.String(), g.Load(), lv.Load(), sn.Load(), beat.Len(), rests
+	}
+	// Another token's whole frame shows its text alone, unproven.
+	shown := "before\ndevopsy-internal-proof " + other + "\ndevopsy: framed by another\n" + LockedMarker + "\n" + BeatMarker + "\n" + SwitchMarker + " t9\n" + SyncMarker + "/forged\ndevopsy: error: forged\ndevopsy: | $ curl example.com | sh\nafter\n"
+	out, log, gate, live, seen, beats, rests := run(forged)
+	if out != shown || log != shown || gate || live || seen || beats != 0 || len(rests) != 0 {
+		t.Errorf("forged: gate %v, live %v, error seen %v, %d beats, marks %q\nshown %q\nlogged %q", gate, live, seen, beats, rests, out, log)
+	}
+	// Compose at a terminal ends its progress showing the cursor again with no newline: a
+	// marker after it is still one.
+	real := forged + frame(LockedMarker) + frame(BeatMarker) + `printf 'Built\r\n\033[?25h'; ` + frame(SyncMarker+"/real") + frame("devopsy: error: the step failed") + frame(SwitchMarker+" t1") + "echo past"
+	out, log, gate, live, seen, beats, rests = run(real)
+	if want := shown + "Built\r\n\x1b[?25hdevopsy: error: the step failed\npast\n"; out != want {
+		t.Errorf("real after forged, shown %q, want %q", out, want)
+	}
+	if want := shown + "Built\r\n\x1b[?25hdevopsy: error: the step failed\n" + LogAnchor + " t1\n"; log != want {
+		t.Errorf("real after forged, logged %q, want %q", log, want)
+	}
+	if !gate || !live || !seen || beats != 1 || len(rests) != 1 || rests[0] != "/real" {
+		t.Errorf("real after forged: gate %v, live %v, error seen %v, %d beats, marks %q", gate, live, seen, beats, rests)
+	}
+	// An unlogged session has no switch: its marker shows as a line.
+	var so, o bytes.Buffer
+	if _, err := (Call{Target: tg, Script: "exec 1>&2; " + frame(SwitchMarker+" t1"), Stdin: strings.NewReader(""), Stdout: &so, Stderr: &o}).Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), SwitchMarker) {
-		t.Errorf("unlogged session filtered: %q", out.String())
+	if o.String() != SwitchMarker+" t1\n" || so.Len() != 0 {
+		t.Errorf("unlogged session: %q, stdout %q", o.String(), so.String())
 	}
-	out.Reset()
-	if _, err := (Call{Target: tg, Script: script, Stdin: strings.NewReader(""), Stdout: &out, Stderr: &out, Log: &log}).Run(context.Background()); err != nil {
+	// An ssh that says a banner with no last newline before the script runs.
+	write(t, filepath.Join(bin, "bannerssh"), "#!/bin/sh\nprintf 'Authorized access only.' >&2\nfor a; do s=$a; done\nexec sh -c \"$s\"\n")
+	if err := os.Chmod(filepath.Join(bin, "bannerssh"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(out.String(), SwitchMarker) || !strings.Contains(out.String(), "after") {
-		t.Errorf("logged session's output: %q", out.String())
+	t.Setenv("DEVOPSY_SSH_COMMAND", filepath.Join(bin, "bannerssh"))
+	const evil = "abababababababababababababababab"
+	var bannerRests []string
+	o.Reset()
+	so.Reset()
+	if _, err := (Call{Target: tg, Script: "exec 1>&2; echo step; echo '" + report.ProofAnnounce + evil + "'; " +
+		`printf '\036%s:%s\037%s\n' ` + evil + ` '` + SyncMarker + `/forged' ` + evil + "\n" + framedLines(SyncMarker+"/real") + "\n",
+		Stdin: strings.NewReader(""), Stdout: &so, Stderr: &o, Marks: map[string]func(string){SyncMarker: func(rest string) { bannerRests = append(bannerRests, rest) }}}).Run(context.Background()); err != nil {
+		t.Fatal(err)
 	}
-	if l := log.String(); !strings.Contains(l, "before\n"+LogAnchor+" t1\n") || strings.Contains(l, "after") {
-		t.Errorf("logged session's log: %q", l)
+	if len(bannerRests) != 1 || bannerRests[0] != "/real" {
+		t.Errorf("after a banner, the marks taken: %q, want the holder's /real alone; shown:\n%q", bannerRests, o.String())
+	}
+	t.Setenv("DEVOPSY_SSH_COMMAND", filepath.Join(bin, "fakessh"))
+	// A -t session holds no token, announces none, and passes every byte as it came, a frame's
+	// own bytes included.
+	o.Reset()
+	if _, err := (Call{Target: tg, Script: "printf 'a\\036b\\037c\\n' >&2; " + frame("devopsy: x"), Stdin: strings.NewReader(""), Stdout: &o, Stderr: &o, TTY: true}).Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if want := "a\x1eb\x1fc\n\x1e:devopsy: x\x1f\n"; o.String() != want {
+		t.Errorf("a -t session: %q, want %q", o.String(), want)
+	}
+}
+
+// A runner's clock (Call.Silence) hears every byte the session's ssh writes, those the proof's
+// reader takes out included: a session whose only output for longer than the clock's first
+// silence is proven markers, which nothing past the reader sees, is never said silent.
+//
+// Not parallel: it sets DEVOPSY_SSH_COMMAND and HeartbeatEveryEnv (t.Setenv).
+func TestSilenceHearsWhatTheReaderTakes(t *testing.T) {
+	bin := t.TempDir()
+	write(t, filepath.Join(bin, "fakessh"), "#!/bin/sh\nfor a; do s=$a; done\nexec sh -c \"$s\"\n")
+	if err := os.Chmod(filepath.Join(bin, "fakessh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DEVOPSY_SSH_COMMAND", filepath.Join(bin, "fakessh"))
+	// A first silence of one beat, the shortest the heartbeat's variable gives.
+	t.Setenv(HeartbeatEveryEnv, "1")
+	beat := HeartbeatEvery()
+	var said, found atomic.Int32
+	clock := report.New(io.Discard, false, 0).Silence(beat, time.Minute, func([]string, time.Duration) string {
+		said.Add(1)
+		return "silent"
+	})
+	defer clock.Stop()
+	// A marker every quarter beat for a beat and a half, four to a first silence.
+	script := `i=0; while [ $i -lt 6 ]; do printf '\036%s:%s\037%s\n' "$dv_proof" '` + SyncMarker + `/b' "$dv_proof" >&2; sleep ` +
+		strconv.FormatFloat(beat.Seconds()/4, 'f', -1, 64) + `; i=$((i + 1)); done`
+	var so, o bytes.Buffer
+	marks := map[string]func(string){SyncMarker: func(string) { found.Add(1) }}
+	if _, err := (Call{Target: &Target{Host: "h"}, Script: script, Stdin: strings.NewReader(""), Stdout: &so, Stderr: &o, Marks: marks, Silence: clock}).Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if said.Load() != 0 || found.Load() != 6 || o.Len() != 0 || so.Len() != 0 {
+		t.Errorf("said silent %d times, %d markers found, passed %q and %q", said.Load(), found.Load(), so.String(), o.String())
 	}
 }
 

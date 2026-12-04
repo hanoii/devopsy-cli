@@ -50,9 +50,11 @@ var snapshotID = regexp.MustCompile(`taking snapshot ([0-9]{14}) of ([0-9]{14})`
 // brought in line, the services started again, and the tars from the
 // mirror afterwards; the snapshot holds the release's code and listing,
 // never its tools (images.ToolsFile: a snapshot bookmarks its listing
-// alone), a manifest and the environment's variables; its stop lines go once
-// the services are back; keep counts manual snapshots; manual: false and
-// a marked environment refuse.
+// alone) nor its session tokens (remote.ProofsFile, the session user's
+// alone, beside the log they prove), neither in its export, a manifest and
+// the environment's variables; its stop lines go once the services are
+// back; keep counts manual snapshots; manual: false and a marked
+// environment refuse.
 func TestSnapshotTake(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
@@ -64,6 +66,11 @@ func TestSnapshotTake(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, filepath.Join(s.root, "shop", "prod", filepath.Dir(cur), images.ToolsFile), "jq:1.8\tsha256:j1\tjq\tpulled\n", 0o644)
+	// The release's server log has its tokens beside it, which a session following its output
+	// past the switch keeps; with no GNU tail (macOS's) none follows, and one is put.
+	if proofs := filepath.Join(s.root, "shop", "prod", filepath.Dir(cur), remote.ProofsFile); strings.TrimSpace(readString(proofs)) == "" {
+		write(t, proofs, proofToken+"\n", 0o600)
+	}
 
 	out, code := s.run(nil, "@prod", "--snapshot")
 	docker, _ := s.logs()
@@ -80,6 +87,21 @@ func TestSnapshotTake(t *testing.T) {
 	}
 	if fileExists(filepath.Join(snap, images.ToolsFile)) {
 		t.Errorf("the snapshot carries its release's %s", images.ToolsFile)
+	}
+	if tokens := readString(filepath.Join(s.root, "shop", "prod", "releases", rel, remote.ProofsFile)); strings.TrimSpace(tokens) == "" {
+		t.Fatalf("the release %s keeps no %s, so the test checks nothing", rel, remote.ProofsFile)
+	}
+	if kept := readString(filepath.Join(snap, remote.ProofsFile)); kept != "" {
+		t.Errorf("the snapshot %s holds its release's %s, %d bytes of session tokens", id, remote.ProofsFile, len(kept))
+	}
+	exported, errs, code := s.runIO(nil, nil, "@prod", "--snapshots", "export", id)
+	if code != 0 {
+		t.Fatalf("export (%d):\n%s", code, errs)
+	}
+	for _, name := range tarNamesOf(t, exported) {
+		if filepath.Base(name) == remote.ProofsFile {
+			t.Errorf("the export carries %s off the server", name)
+		}
 	}
 	if got := strings.Join(tarNames(t, filepath.Join(snap, "data", "mnt.db.tar.zst")), " "); !strings.Contains(got, "db/ibdata") {
 		t.Errorf("db's tar: %s", got)
@@ -4193,20 +4215,22 @@ func TestRestoreSaysItsRisksBeforeItsQuestion(t *testing.T) {
 		t.Fatalf("take (%d):\n%s", code, out)
 	}
 	write(t, filepath.Join(base, "shared", ".env"), "DB_PASSWORD=new\n", 0o600)
+	// Said by the server's devopsy: at a terminal under its second mark.
 	const differs = "devopsy: warning: the snapshot's shared/.env differs from the environment's in DB_PASSWORD: kept as it is\n"
+	const differsShown = "devopsy@one: warning: the snapshot's shared/.env differs from the environment's in DB_PASSWORD: kept as it is\n"
 	out, code = s.run(nil, "@prod", "--snapshots", "restore", m[1])
 	if i := strings.Index(out, differs); code == 0 || i < 0 || i > strings.Index(out, "nothing restored: no terminal to confirm it on") || strings.Contains(out, "looking at") || !strings.Contains(out, "$ devopsy @prod --snapshots restore "+m[1]+" --with-env\n") {
 		t.Errorf("without a terminal, the difference not said before the refusal, or the tars read (%d):\n%s", code, out)
 	}
 	out, code = atTerminalRun(t, s, "nope\n", "@prod", "--snapshots", "restore", m[1])
-	if i := strings.Index(out, differs); code == 0 || i < 0 || i < strings.Index(out, "devopsy: looking at snapshot "+m[1]+" before asking\n") || i > strings.Index(out, "to go on, type") || !strings.Contains(out, "$ devopsy @prod --snapshots restore "+m[1]+" --with-env\n") {
+	if i := strings.Index(out, differsShown); code == 0 || i < 0 || i < strings.Index(out, "devopsy: looking at snapshot "+m[1]+" before asking\n") || i > strings.Index(out, "to go on, type") || !strings.Contains(out, "$ devopsy @prod --snapshots restore "+m[1]+" --with-env\n") {
 		t.Errorf("the question, without the difference announced before it (%d):\n%s", code, out)
 	}
 	// Answered, a restore and a --no-code one say it once, in the look before the question
 	// (RestoreLookedEnv), never again past it; the look reads the tars (no fake's mkdir).
 	for _, words := range [][]string{nil, {"--no-code"}} {
 		out, code = atTerminalRun(t, s, "shop/prod\n", append([]string{"@prod", "--snapshots", "restore", m[1]}, words...)...)
-		if i := strings.Index(out, differs); code != 0 || i < 0 || i > strings.Index(out, "to go on, type") || strings.Count(out, differs) != 1 || strings.Contains(out, "mkdir:") {
+		if i := strings.Index(out, differsShown); code != 0 || i < 0 || i > strings.Index(out, "to go on, type") || strings.Count(out, differsShown) != 1 || strings.Contains(out, "mkdir:") {
 			t.Errorf("%v: a look at a terminal, the difference not said once before the question (%d):\n%s", words, code, out)
 		}
 	}
@@ -4220,7 +4244,7 @@ func TestRestoreSaysItsRisksBeforeItsQuestion(t *testing.T) {
 	write(t, filepath.Join(bin, "flock"), "#!/bin/sh\n[ \"$*\" != '-n 6' ] || exit 1\nexec "+filepath.Join(filepath.Dir(s.root), "bin", "flock")+" \"$@\"\n", 0o755)
 	held.env = append(slices.Clone(s.env), "PATH="+bin+":"+filepath.Join(filepath.Dir(s.root), "bin")+":/usr/bin:/bin")
 	out, code = atTerminalRun(t, &held, "shop/prod\n", "@prod", "--snapshots", "restore", m[1])
-	if i := strings.Index(out, differs); code != 0 || i < strings.Index(out, "to go on, type") || i > strings.Index(out, "restoring mnt/") || strings.Count(out, differs) != 1 {
+	if i := strings.Index(out, differsShown); code != 0 || i < strings.Index(out, "to go on, type") || i > strings.Index(out, "restoring mnt/") || strings.Count(out, differsShown) != 1 {
 		t.Errorf("a look that could not complete, the difference not said once by the restore (%d):\n%s", code, out)
 	}
 	out, code = s.run(nil, "@prod", "--snapshots", "restore", m[1], "--yes")

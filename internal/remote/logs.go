@@ -1,6 +1,9 @@
 package remote
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // A release's logs on the server: the session's saved, both read back for --log.
 
@@ -21,8 +24,13 @@ cat %s "$d/%s"
 
 // LogReadScript prints the logs of the release whose id starts with
 // prefix (the newest such), or, without one, of the one most recently
-// written: the session's (LogFile), then LogServerPart and the server's
-// (ServerLogFile), for the operator to join (joinLogs).
+// written, for the operator to join (joinLogs): the server's log
+// (ServerLogFile), its tokens (ProofsFile) and the session's (LogFile), in
+// that order (LogFiles), each after its size in bytes on a line of its
+// own, then that many of its bytes, so a log written meanwhile never ends
+// a part: a file not there an empty part, a read that fails an error
+// naming its file, with the tool's own words, never an empty part. No
+// copy: a server whose disk is full still shows its logs.
 func LogReadScript(t *Target, prefix string) string {
 	s := "set -eu\n" + basePrelude(t)
 	if prefix == "" {
@@ -44,9 +52,19 @@ d="$base/releases/$r"
 [ -f "$d/%s" ] || [ -f "$d/%s" ] || { devopsy --say error "release $r has no log"; exit 1; }
 `, Quote(prefix), Quote(prefix), LogFile, ServerLogFile)
 	}
-	return s + `devopsy --say info "the logs in $d"
-cat "$d/` + LogFile + `" 2>/dev/null || true
-echo "` + LogServerPart + `"
-cat "$d/` + ServerLogFile + `" 2>/dev/null || true
+	s += `devopsy --say info "the logs in $d"
+for lr_f in ` + strings.Join(LogFiles, " ") + `; do
+  [ -e "$d/$lr_f" ] || { echo 0; continue; }
+  # BSD head takes no count of 0.
+  lr_n=$(wc -c <"$d/$lr_f") && lr_n=$(printf '%s' "$lr_n" | tr -d ' ') && echo "$lr_n" && { [ "$lr_n" = 0 ] || head -c "$lr_n" "$d/$lr_f"; } ||
+    { devopsy --say error "could not read $d/$lr_f"; exit 1; }
+done
 `
+	return s
 }
+
+// LogFiles are the files LogReadScript prints, in order: the session's log last, the one a
+// save rewrites (LogSaveScript), so a read that found less of it than its size shifts no other
+// part, and the tokens after the server's log, so each line read has its part's token, which is
+// written before it.
+var LogFiles = []string{ServerLogFile, ProofsFile, LogFile}

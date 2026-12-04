@@ -4,7 +4,7 @@ Findings that belong to no one area.
 
 - Compose recreates a container when a label's value changes (its config hash covers labels) and when its `image:` reference changes, even to the same image by digest; a plain `up` follows a name moved to another image; `pull_policy: never` makes `compose pull` skip the service; `compose start` starts the old container whatever the files now say.
 - On Docker's containerd image store a pulled image's id is its index digest, every image (built and loaded too) has `RepoDigests`, a pull by digest leaves a name `docker image prune` never removes, and `docker rmi <repo>@<digest>` removes every name of that repository on the image, bookmarks included.
-- Compose at a terminal ends its progress by showing the cursor again, `\e[?25h`, with no newline, so the script's next line starts with it: `LineMarker` matches a marker after a line's leading escapes and passes them on.
+- Compose at a terminal ends its progress by showing the cursor again, `\e[?25h`, with no newline, so the script's next line starts with it: a marker's frame is read wherever it starts (`report.ProofReader`), and the escapes pass on.
 - Compose reads `--env-file` more than once: `<(devopsy --env)` fails, a file works.
 - `.env` values in double quotes are interpolated by compose's parser.
 - GitHub can deliver a tag push several times: the release workflow queues runs per tag and GoReleaser replaces assets, so check a release's assets before assuming a failed run broke it.

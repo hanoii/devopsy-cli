@@ -437,7 +437,7 @@ func (s *Set) Land(base, rel string, l Landing) error {
 			// before's until the run step (review: a run step failing before
 			// the database ran restarted that one on it).
 			img := Image{ID: o.ID}
-			if i, err := s.Docker.Inspect(o.ID); err == nil {
+			if i, err := s.Docker.Inspect(o.ID); s.probed(err) == nil {
 				img = i
 			}
 			lines = history{ranOn(o, Forced, img, s.now())}

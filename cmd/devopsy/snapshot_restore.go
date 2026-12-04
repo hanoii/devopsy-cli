@@ -201,7 +201,7 @@ func unzstd(ctx context.Context, snap, file string, c container) (r io.ReadClose
 		"sh", "-c", restoreStreamScript, "sh", file)
 	trace(append([]string{"docker"}, args...))
 	cmd := exec.CommandContext(ctx, "docker", args...)
-	cmd.Stdout, cmd.Stderr = errOut, errOut
+	cmd.Stdout, cmd.Stderr, cmd.Env = errOut, errOut, dockerEnv("docker", os.Environ())
 	if err := cmd.Start(); err != nil {
 		keep.Close()
 		f.Close()

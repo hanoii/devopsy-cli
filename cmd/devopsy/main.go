@@ -31,10 +31,16 @@ import (
 var version = "dev"
 
 func main() {
-	os.Exit(run())
+	code := run()
+	// The file a sync keeps once its session is gone, if any, with what its reader still holds.
+	errOut.close()
+	os.Exit(code)
 }
 
 func run() int {
+	// The session's token, out of the environment before anything reads it or starts anything
+	// (remote.ProofEnv): this devopsy's own lines are proven with it, and nothing it runs gets it.
+	takeProof()
 	color := styleFor(os.Stderr).on
 	args := os.Args[1:]
 	// Before anything reads a project or the environment: every word here is a
@@ -89,26 +95,28 @@ func run() int {
 	// since a server's sessions to another are its own.
 	var sshOptions []string
 	var badSSHOption *cli.UsageError
-	for len(args) > 0 && (args[0] == "-v" || args[0] == "-vv" || args[0] == cli.SSHOptionFlag) {
-		if args[0] == cli.SSHOptionFlag && printFlagHelp(args, false) {
+	for {
+		if len(args) > 0 && args[0] == cli.SSHOptionFlag && printFlagHelp(args, false) {
 			return 0
 		}
-		if args[0] == cli.SSHOptionFlag {
-			if len(args) < 2 || !cli.SSHOptionValue.MatchString(args[1]) {
-				badSSHOption = &cli.UsageError{Flag: cli.SSHOptionFlag, Needs: "<key=value>",
-					Details:  []string{"it takes key=value, as ssh's -o does"},
-					Remedies: []report.Remedy{report.Fix("give it as ssh's -o takes it, ForwardAgent=yes, say")}}
-				if len(args) > 1 {
-					badSSHOption.Word = args[1]
-				}
-				break
-			}
-			sshOptions = append(sshOptions, args[1])
-			args = args[2:]
-			continue
+		n := cli.GlobalWord(args)
+		if n == 0 {
+			break
 		}
-		os.Setenv(cli.VerboseEnv, strconv.Itoa(len(args[0])-1))
-		args = args[1:]
+		if n == 2 {
+			sshOptions = append(sshOptions, args[1])
+		} else {
+			os.Setenv(cli.VerboseEnv, strconv.Itoa(len(args[0])-1))
+		}
+		args = args[n:]
+	}
+	if len(args) > 0 && args[0] == cli.SSHOptionFlag {
+		badSSHOption = &cli.UsageError{Flag: cli.SSHOptionFlag, Needs: "<key=value>",
+			Details:  []string{"it takes key=value, as ssh's -o does"},
+			Remedies: []report.Remedy{report.Fix("give it as ssh's -o takes it, ForwardAgent=yes, say")}}
+		if len(args) > 1 {
+			badSSHOption.Word = args[1]
+		}
 	}
 	if len(sshOptions) > 0 {
 		if prev := os.Getenv(remote.SSHOptionsEnv); prev != "" {
@@ -218,6 +226,8 @@ func run() int {
 			return runStdinGuard()
 		case remote.ReleaseIDFlag:
 			return runReleaseID(args[1:])
+		case remote.RunStepFlag:
+			return runStep(args[1:])
 		case remote.SayFlag:
 			return runSay(args[1:])
 		case remote.UtilImageFlag:
@@ -429,16 +439,25 @@ func run() int {
 	if err := keepAcrossExec(startLocks); err != nil {
 		return failErr(err)
 	}
+	// A project's file gets the session's token at a descriptor, compose nothing; a project
+	// user's docker, the door's client, the token as its variable (dockerEnv).
+	var proof *os.File
+	if plan.Path == "docker" {
+		plan.Env = dockerEnv(path, plan.Env)
+	} else {
+		plan.Env, proof = handProof(plan.Env)
+	}
 	// Replace this process, so signals and the terminal go straight to the
 	// command, as with the shell version's exec.
 	err = syscall.Exec(path, plan.Args, plan.Env)
-	// The locks' descriptors stay open up to the exec: unreachable before it, the collector
-	// could close them first, and compose would run without them.
+	// The locks' and the token's descriptors stay open up to the exec: unreachable before it,
+	// the collector could close them first, and compose would run without them.
 	runtime.KeepAlive(startLocks)
 	// A script without a shebang: run it with sh, as a shell's exec would.
 	if errors.Is(err, syscall.ENOEXEC) {
 		err = syscall.Exec("/bin/sh", append([]string{"/bin/sh"}, plan.Args...), plan.Env)
 	}
+	runtime.KeepAlive(proof)
 	report.Fail(fmt.Errorf("%s: %w", plan.Args[0], err))
 	return 126
 }

@@ -7,8 +7,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/images"
@@ -92,6 +94,10 @@ func runInPlace(root, phase string, a []string) int {
 	cmd := exec.Command(self, a...)
 	cmd.Dir = root
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	// A step is the project's: the session's token as a project's command gets it.
+	env, proof := handProof(os.Environ())
+	defer proof.Close()
+	cmd.Env = env
 	if err := cmd.Run(); err != nil {
 		if exitErr, ok := err.(*exec.ExitError); ok {
 			return exitErr.ExitCode()
@@ -102,6 +108,24 @@ func runInPlace(root, phase string, a []string) int {
 		timer.Stop(fmt.Sprintf("'devopsy %s' done", strings.Join(a, " ")))
 	}
 	return 0
+}
+
+// runStep is the hidden RunStepFlag: a release step's devopsy, args the project's words, exec'd
+// in this one's place with the session's token as a project's command gets it (handProof), never
+// in the variable --say proves with: its lines are proven, and a --say among its words says the
+// step's own, unproven.
+func runStep(args []string) int {
+	if len(args) == 0 {
+		return usage(nil, cli.UsageError{Flag: remote.RunStepFlag, Needs: "a step's words", Usage: remote.RunStepFlag + " <devopsy's words>..."})
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return failErr(err)
+	}
+	env, proof := handProof(os.Environ())
+	err = syscall.Exec(self, append([]string{self}, args...), env)
+	runtime.KeepAlive(proof)
+	return failErr(err)
 }
 
 // runLocalDestroy is --destroy without a target, in place, after asking

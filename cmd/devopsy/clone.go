@@ -8,6 +8,7 @@ import (
 
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/remote"
+	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
 // Reflink clones of an environment's data, shared by snapshots (a take's
@@ -36,8 +37,9 @@ func reflinks(ctx context.Context, c container, into string, d dataSet) bool {
 		return false
 	}
 	if err := cloneDirReady(into); err != nil {
-		// A door's refusal is said as it was: reflinks then off as for any failure.
-		sayDoorRefusal(err)
+		// A door's refusal is said as it was, a warning: reflinks then off as for any failure, and
+		// every caller goes on.
+		sayDoorRefusal(report.WarnLevel, err)
 		return false
 	}
 	mounts, srcs := []string{"-v", d.mnt + ":/m/mnt:ro", "-v", into + ":/c"}, []string{}

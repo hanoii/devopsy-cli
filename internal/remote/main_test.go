@@ -37,7 +37,14 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, "building devopsy:", err)
 		os.Exit(1)
 	}
+	// The proof's leak check, in process: a session's frame or announcement shown unread, or a
+	// line of devopsy's shown unproven, fails the run.
+	proofLeaks = filepath.Join(dir, "proof-leaks")
 	code := m.Run()
+	if leaks, err := os.ReadFile(proofLeaks); err == nil && len(leaks) > 0 {
+		fmt.Fprintf(os.Stderr, "a session's frame, announcement or line of devopsy's passed its reader unproven:\n%s", leaks)
+		code = 1
+	}
 	if bin, err := varsBin(); err == nil {
 		_ = os.Chmod(bin, 0o755) // read-only, so RemoveAll could not empty it
 	}
@@ -48,7 +55,8 @@ func TestMain(m *testing.M) {
 // sayCase is a fake devopsy's lines passing --say to the real one, and readying
 // shared/mnt as the real one does for whoever has the socket.
 func sayCase() string {
-	return "if [ \"$1\" = --mnt-ready ]; then mkdir -p \"$2/shared/mnt\"; exit 0; fi\n" + "[ \"$1\" != " + SayFlag + " ] || exec " + Quote(realDevopsy) + " \"$@\"\n" +
+	// A step's words through RunStepFlag are the step's own, as the real one execs them (runStep).
+	return "[ \"$1\" != " + RunStepFlag + " ] || shift\n" + "if [ \"$1\" = --mnt-ready ]; then mkdir -p \"$2/shared/mnt\"; exit 0; fi\n" + "[ \"$1\" != " + SayFlag + " ] || exec " + Quote(realDevopsy) + " \"$@\"\n" +
 		// The activity's writer is the real one: with no server set up, it writes nothing and its
 		// start says so, so a script runs as on a server with no log.
 		"[ \"$1\" != " + ActivityWriteFlag + " ] || exec " + Quote(realDevopsy) + " \"$@\"\n"

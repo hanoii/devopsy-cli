@@ -124,13 +124,25 @@ image_lock() {
       return ` + strconv.Itoa(LockGaveUpExit) + `
     fi
     ` + sayTook("il_t", `"done waiting for the server's images"`) + `  fi
-  if [ "$1" = exclusive ] && ! il_said=$(docker version 2>&1 >/dev/null); then
+  # A project user's docker is the door's client, this devopsy (the same file, links resolved),
+  # given the session's token: what it said passes on as it came, answered or not, and is the
+  # door's refusal only when the door proved an error line of it (a frame of the session's token,
+  # an own line or a long one's first part, its text an error's: report.Held's provedError).
+  # Docker itself gets none, and its words, a warning the door proved, or anything the door passed
+  # on unproven, are Docker not answering when it failed.
+  il_door=
+  [ "$1" != exclusive ] || il_door=$(unset -f devopsy; d=$(command -v docker) && v=$(command -v devopsy) && [ "$(readlink -f "$d")" = "$(readlink -f "$v")" ] && echo y) || il_door=
+  il_said= il_v=0
+  if [ "$1" = exclusive ]; then
+    if [ -n "$il_door" ]; then il_said=$(` + proofAssign + `docker version 2>&1 >/dev/null) || il_v=$?; else il_said=$(docker version 2>&1 >/dev/null) || il_v=$?; fi
+    [ -z "$il_said" ] || printf '%s\n' "$il_said" >&2
+  fi
+  if [ "$il_v" -ne 0 ]; then
     il_busy="Docker is not answering"
-    # A project user's docker is the door: its refusal, in devopsy's own lines, as it said it.
-    case $il_said in
-      "` + report.Prefix + `"*) il_busy="the door refused" ; printf '%s\n' "$il_said" >&2 ;;
-      *) [ "${3:-}" = now ] || devopsy --say error "$il_busy" ;;
-    esac
+    if [ -n "$il_door" ] && [ -n "${dv_proof:-}" ]; then
+      case $il_said in *"$(printf '\036')$dv_proof"[:+]` + Quote(report.Head(report.ErrorLevel)) + `*) il_busy="the door refused" ;; esac
+    fi
+    [ "$il_busy" != "Docker is not answering" ] || [ "${3:-}" = now ] || devopsy --say error "$il_busy"
     exec 8>&-
     # No wait gave up: a failure, as imagesLock.take's.
     return 1

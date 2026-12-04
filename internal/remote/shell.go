@@ -119,20 +119,39 @@ const ColorEnv = "DEVOPSY_INTERNAL_COLOR"
 var Trace *report.Logger
 
 // devopsyCall is the remote devopsy invocation, with the project name fixed
-// when compose.yaml has none (the release directory would name it). With
-// exec, the shell is replaced by devopsy.
+// when compose.yaml has none (the release directory would name it), and the
+// session's token (proofAssign), by command or exec past the head's devopsy
+// function, so no assignment is one a shell may keep. With exec, the shell
+// is replaced by devopsy.
 func devopsyCall(projectName string, args []string, exec bool) string {
-	env := ""
+	return devopsyCommand(proofAssign, projectName, args, exec)
+}
+
+// stepCall is devopsyCall for a release step, args the project's words: through RunStepFlag, so
+// the devopsy that runs them gets the session's token as a project's command does (runStep), and
+// its --say says the step's words unproven.
+func stepCall(projectName string, args []string) string {
+	return devopsyCall(projectName, append([]string{RunStepFlag}, args...), false)
+}
+
+// mutedDevopsyCall is devopsyCall for a call whose stderr is /dev/null,
+// written after it: no token, since it says nothing the session reads, and
+// one it held would be one more process with the token for nothing.
+func mutedDevopsyCall(projectName string, args []string) string {
+	return devopsyCommand("", projectName, args, false) + " 2>/dev/null"
+}
+
+func devopsyCommand(env, projectName string, args []string, exec bool) string {
 	if Verbose {
-		env = "DEVOPSY_VERBOSE=1 "
+		env += "DEVOPSY_VERBOSE=1 "
 	}
 	if projectName != "" {
 		env += "COMPOSE_PROJECT_NAME=" + Quote(projectName) + " "
 	}
 	if exec {
-		env += "exec "
+		return env + "exec devopsy " + quoteAll(args)
 	}
-	return env + "devopsy " + quoteAll(args)
+	return env + "command devopsy " + quoteAll(args)
 }
 
 // lockWait takes the lock on fd (shared with -s): at once, or saying what
@@ -190,7 +209,7 @@ else
 var ActivitySweep = `for act_f in "$base"/` + activity.RecordPrefix + `*; do
   [ -e "$act_f" ] || break
   {
-` + indent(SweepState, "    ") + `  } 2>/dev/null | devopsy ` + ActivityWriteFlag + ` sweep "$base" >/dev/null 2>&1 || true
+` + indent(SweepState, "    ") + `  } 2>/dev/null | ` + activityWrite + ` sweep "$base" >/dev/null 2>&1 || true
   break
 done
 `

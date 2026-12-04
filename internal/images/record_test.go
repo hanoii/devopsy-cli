@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
 // recEnv is one environment whose releases list services given by the
@@ -540,6 +542,77 @@ func TestFailedRecordKeepsItsTools(t *testing.T) {
 	e.set.Undo(e.rel(r2), false)
 	if got := d.names[toolTag("app-prod", r2, jq.Ref)]; got != "sha256:j2" {
 		t.Errorf("the failed release's tool bookmark holds %q, want the image its fetch pulled: %v\n%s", got, d.names, out.String())
+	}
+}
+
+// refusedTag is a Docker whose every tag fails with err.
+type refusedTag struct {
+	*fakeDocker
+	err error
+}
+
+func (d refusedTag) Tag(src, dst string) error { return d.err }
+
+// refusedInspect is a Docker whose inspect of the image id fails with err: a project user's docker
+// the door's client, refusing in devopsy's own lines (report.Said).
+type refusedInspect struct {
+	*fakeDocker
+	id  string
+	err error
+}
+
+func (d refusedInspect) ID(ref string) (string, error) {
+	if ref == d.id {
+		return "", d.err
+	}
+	return d.fakeDocker.ID(ref)
+}
+
+// A held devopsy's error line (report.Said: the door's refusal of a project user's docker) in a
+// record is said once, however many of the set's messages wrap it: a record whose own bookmark
+// the door refused fails, saying the door's line once; a record whose check of an image by id the
+// door refused goes on to bookmark it, saying the door's line once, as a warning
+// (report.Logger.GoesOn), never dropped.
+func TestRecordSaysTheDoorsLineOnce(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name   string
+		line   string
+		docker func(d *fakeDocker, err error) Docker
+		fails  bool
+		// levels are those the door's line may be said at, once.
+		levels []report.Level
+	}{
+		{"a refused own bookmark", "devopsy: error: refused: a tag of another project's image",
+			func(d *fakeDocker, err error) Docker { return refusedTag{d, err} }, true, []report.Level{report.ErrorLevel}},
+		{"a refused check of an image", "devopsy: error: W0014: the server's settings for project users do not read",
+			func(d *fakeDocker, err error) Docker { return refusedInspect{d, "sha256:l1", err} }, false, []report.Level{report.WarnLevel, report.ErrorLevel}},
+	} {
+		const token = "f0123456789abcde0123456789abcde0"
+		h := &report.Held{}
+		r := report.NewProofReader(h).Token(token)
+		for _, f := range report.Frames(token, c.line, false) {
+			_, _ = r.Write(f)
+		}
+		r.Flush()
+		d := newFake()
+		var out bytes.Buffer
+		e := newRecEnv(t, d, "app-prod", ModeImage, &out)
+		local := Service{Name: "local", Ref: "local-app", NeverPull: true}
+		d.pull(local.Ref, "sha256:l1")
+		id := e.release(local)
+		e.set.Docker = c.docker(d, &report.Said{Held: h, Err: errors.New("exit status 1")})
+		err := e.set.Record(e.rel(id), "")
+		if c.fails && err == nil {
+			t.Errorf("%s: the record went through", c.name)
+		}
+		said, n := strings.TrimPrefix(c.line, report.Head(report.ErrorLevel)), 0
+		for _, lv := range c.levels {
+			n += strings.Count(out.String(), report.Head(lv)+said+"\n")
+		}
+		if n != 1 {
+			t.Errorf("%s: the door's line said %d times (the record: %v):\n%s", c.name, n, err, out.String())
+		}
 	}
 }
 

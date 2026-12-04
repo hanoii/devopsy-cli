@@ -534,7 +534,7 @@ func rootReadOther(h setupHost, build bool) func(me login, root string) (string,
 			}
 		}
 		var out bytes.Buffer
-		run := hostRun{Here: true, Script: remote.HostRootEnv + `="$1" exec "$2" ` + remote.DeployUserOtherFlag + ` "$3" "$4" "$5"`,
+		run := hostRun{Here: true, Script: remote.HostRootEnv + `="$1" ` + remote.ProofAssign + `exec "$2" ` + remote.DeployUserOtherFlag + ` "$3" "$4" "$5"`,
 			Args: []string{h.root, selfPath(), me.name, strconv.Itoa(me.uid), root}}
 		err := run.runIfReady(ctx, &out, func(err error) error { return fmt.Errorf("its run as root: %w", err) })
 		return out.String(), err

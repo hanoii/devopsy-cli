@@ -73,7 +73,7 @@ func (s *Set) Restore(target, against string, fetched bool) (err error) {
 	defer func() {
 		if err != nil {
 			for _, p := range pulled {
-				_ = s.Docker.Remove(p)
+				s.probed(s.Docker.Remove(p))
 			}
 		}
 	}()
@@ -145,7 +145,7 @@ func (s *Set) Restore(target, against string, fetched bool) (err error) {
 						b = names[i] // held on the very image: its entry's bookmark
 					}
 					if b != "" {
-						if _, err := s.Docker.ID(b); err == nil {
+						if _, err := s.Docker.ID(b); s.probed(err) == nil {
 							if s.changed(ownOf(o), svc, mode) {
 								if err := s.rebuilt(tid, ownOf(o), svc); err != nil {
 									return err
@@ -172,7 +172,7 @@ func (s *Set) Restore(target, against string, fetched bool) (err error) {
 							return err
 						}
 					}
-					if _, err := s.Docker.ID(names[i]); err != nil {
+					if _, err := s.Docker.ID(names[i]); s.probed(err) != nil {
 						if st.asIs = s.AsBuilt; !st.asIs {
 							return s.gone(tid, svc)
 						}
@@ -239,13 +239,15 @@ func (s *Set) Restore(target, against string, fetched bool) (err error) {
 			e.Ref = svc.Ref
 			es = append(es, e)
 		default:
-			if _, err := s.Docker.ID(svc.Ref); errors.Is(err, ErrNoImage) {
+			_, err := s.Docker.ID(svc.Ref)
+			if errors.Is(err, ErrNoImage) {
 				s.say(report.InfoLevel, "%s: %s is gone from this server: pulling it", svc.Name, svc.Ref)
 				if err := s.Docker.Pull(svc.Ref); err != nil {
 					s.say(report.ErrorLevel, "%s: could not pull %s: %v", svc.Name, svc.Ref, err)
 					return err
 				}
 			}
+			s.log().GoesOn(err)
 			e := s.entryOf(svc, svc.Ref, mode)
 			es = append(es, e)
 			if was := ownOf(o); e.Kind != KindOwn && haveOld && was.ID != "" && was.ID != e.ID {

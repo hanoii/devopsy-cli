@@ -806,39 +806,78 @@ func doorSetupLine(l, who string, f setup.DoorFacts) bool {
 	return true
 }
 
-// lineWriter hands line each whole line written to it, without its newline, as it comes.
+// lineWriter hands line each whole line written to it, without its newline, as it comes, and
+// each line a root run's script proved (Proven, as a report.Sink of the run's reader,
+// hostRun.runReady) as its own.
 type lineWriter struct {
-	line func(string)
+	line func(l string, own bool)
 	buf  []byte
+	held []runLine
+}
+
+// runLine is a root run's line held to be said later (runLines with no say), own when its
+// script proved it.
+type runLine struct {
+	text string
+	own  bool
 }
 
 // Flush hands line what was written after the last newline, if anything: a run's last words
 // without one.
 func (w *lineWriter) Flush() {
 	if len(w.buf) > 0 {
-		w.line(string(w.buf))
+		w.line(string(w.buf), false)
 		w.buf = nil
 	}
 }
 
-// runLines is a root run's output, the same writer for its stdout and its stderr
-// (hostRun.Stderr), which exec then gives one pipe, so its lines come in the order the run
-// printed them: each line into out, then, with say, said as it comes (sayRunLine). With no
-// say they are held in out, said later, after what they follow from. Flush it after the run.
-func runLines(out io.Writer, say func(string) bool, quiet func() bool) *lineWriter {
-	return &lineWriter{line: func(l string) {
-		_, _ = io.WriteString(out, l+"\n")
-		if say != nil {
-			sayRunLine(l, say, quiet)
-		}
-	}}
+// Proven hands line a line the run's script proved, as its own, the row a tool left unended
+// ended first.
+func (w *lineWriter) Proven(l string) {
+	w.Flush()
+	w.line(l, true)
 }
 
-// sayRunLine says l, a line of a root run: by say, which says the run's own words and is false
-// for any other line (a tool's words, a failure the run worded), which goes to stderr as it
-// is, unless quiet says to drop it now.
-func sayRunLine(l string, say func(string) bool, quiet func() bool) {
-	if !say(l) && (quiet == nil || !quiet()) {
+// Relayed hands line a line passed on from another server's devopsy, never as the run's own.
+func (w *lineWriter) Relayed(l string) {
+	w.Flush()
+	w.line(l, false)
+}
+
+// runLines is a root run's output, the same writer for its stdout and its stderr
+// (hostRun.Stderr), which the run then reads through one pipe, so its lines come in the order
+// the run printed them: each line into out, then, with say, said as it comes (sayRunLine). With
+// no say they are held, said later by sayHeld, after what they follow from. Flush it after the
+// run.
+func runLines(out io.Writer, say func(string) bool, quiet func() bool) *lineWriter {
+	w := &lineWriter{}
+	w.line = func(l string, own bool) {
+		_, _ = io.WriteString(out, l+"\n")
+		if say == nil {
+			w.held = append(w.held, runLine{l, own})
+			return
+		}
+		sayRunLine(l, own, say, quiet)
+	}
+	return w
+}
+
+// sayHeld says the lines runLines held, with say, in their order.
+func (w *lineWriter) sayHeld(say func(string) bool) {
+	for _, l := range w.held {
+		sayRunLine(l.text, l.own, say, nil)
+	}
+	w.held = nil
+}
+
+// sayRunLine says l, a line of a root run: a line its script proved (own) as devopsy's own
+// (Logger.PassOn); any other by say, which says the run's own words and is false for any other
+// line (a tool's words), which goes to stderr as it is, unless quiet says to drop it now.
+func sayRunLine(l string, own bool, say func(string) bool, quiet func() bool) {
+	switch {
+	case own:
+		report.Default().PassOn(l)
+	case !say(l) && (quiet == nil || !quiet()):
 		_, _ = os.Stderr.Write([]byte(l + "\n"))
 	}
 }
@@ -850,7 +889,7 @@ func (w *lineWriter) Write(p []byte) (int, error) {
 		if i < 0 {
 			return len(p), nil
 		}
-		w.line(string(w.buf[:i]))
+		w.line(string(w.buf[:i]), false)
 		w.buf = w.buf[i+1:]
 	}
 }

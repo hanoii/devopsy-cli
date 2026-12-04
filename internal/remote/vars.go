@@ -83,7 +83,7 @@ done
 		s += `if [ -z "$plain" ] && [ -f "$root"/` + Quote(l.Dir+"/.env") + ` ]; then emit ` + Quote(l.Name) + ` "$root"/` + Quote(l.Dir+"/.env") + `; fi
 `
 	}
-	return s + varsTraceDir + `if [ -n "$tdir" ] && vt=$(cd "$tdir" && ` + devopsyCall(t.ComposeName(), []string{envTraceFlag}, false) + ` 2>/dev/null); then
+	return s + varsTraceDir + `if [ -n "$tdir" ] && vt=$(cd "$tdir" && ` + mutedDevopsyCall(t.ComposeName(), []string{envTraceFlag}) + `); then
   printf 'trace %s\n' "$(printf '%s' "$vt" | wc -c | tr -d ' ')"
   printf '%s' "$vt"
 fi
@@ -280,8 +280,8 @@ func varsTrace(t *Target, level *Level, keys []string) string {
 	args := append([]string{envTraceFlag}, keys...)
 	if level == nil {
 		// As VarsReadScript's, with the target's compose name.
-		call := devopsyCall(t.ComposeName(), args, false)
-		return varsTraceDir + `if [ -n "$tdir" ] && vt=$(cd "$tdir" && ` + call + ` 2>/dev/null); then
+		call := mutedDevopsyCall(t.ComposeName(), args)
+		return varsTraceDir + `if [ -n "$tdir" ] && vt=$(cd "$tdir" && ` + call + `); then
   printf '` + VarsTrace + `\t%s\n' "$vt"
 fi
 `
@@ -289,9 +289,9 @@ fi
 	// An instance's environments are its directories; a project's, its
 	// directories or, with instances, theirs: each with its own compose
 	// name, from its release.
-	call := devopsyCall("", args, false)
+	call := mutedDevopsyCall("", args)
 	return `vt_one() {
-  vt=$(cd "$base/$1/current" && ` + call + ` 2>/dev/null) || return 0
+  vt=$(cd "$base/$1/current" && ` + call + `) || return 0
   printf '` + VarsTrace + `%s\t%s\n' "$1" "$vt"
 }
 each_env vt_one
@@ -327,7 +327,7 @@ func varsApply(t *Target, level *Level) string {
 	if level != nil {
 		name = ""
 	}
-	call := func(args ...string) string { return devopsyCall(name, args, false) }
+	call := func(args ...string) string { return mutedDevopsyCall(name, args) }
 	fn := `# va_apply <base> <dir> [now]: the environment's VarsApplied and its lines; with now,
 # its lock taken without waiting, else held by the edit.
 va_apply() (
@@ -350,9 +350,9 @@ va_apply() (
     va_rel="$base/${va_rel%/` + CodeDir + `}"
     va_pending="$va_rel/` + TargetReloadFile + `"
     rm -f "$va_pending"
-    (cd "$base/current" && ` + call("--prepare-release", "reload") + ` >/dev/null 2>&1) || rm -f "$va_pending"
+    (cd "$base/current" && ` + call("--prepare-release", "reload") + ` >/dev/null) || rm -f "$va_pending"
     va=0
-    va_out=$(cd "$base/current" && ` + TargetPendingEnv + `="$va_pending" ` + call(check...) + ` 2>/dev/null </dev/null) || va=$?
+    va_out=$(cd "$base/current" && ` + TargetPendingEnv + `="$va_pending" ` + call(check...) + ` </dev/null) || va=$?
     rm -f "$va_pending"
     printf '` + VarsApplied + `%s\t%s\n' "$2" "$va"
     printf '%s\n' "$va_out" | while IFS= read -r va_l; do

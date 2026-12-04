@@ -43,7 +43,7 @@ func runSay(args []string) int {
 	details, remedies := parseRemedies(args[2:])
 	signal.Ignore(syscall.SIGPIPE)
 	w := &failedWriter{w: os.Stderr}
-	report.Default().To(w).Say(lv, args[1], details, remedies...)
+	report.Default().To(report.Proving(w, sayProof)).Say(lv, args[1], details, remedies...)
 	if w.err != nil {
 		return 1
 	}

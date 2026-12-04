@@ -78,8 +78,9 @@ func doorLoginTaken() string {
 
 // doorKept are the variables the door's sudo rule keeps: the session's address in its two
 // forms, for the hints the door says (SessionFrom), and not the operator's command, which
-// no hint of the door's gives.
-var doorKept = []string{AddressEnv, HintAddressEnv}
+// no hint of the door's gives; and the token its client hands it (ProofEnv), which the door
+// takes only as 32 hex digits, only to prove its own lines, before it reads anything else.
+var doorKept = []string{AddressEnv, HintAddressEnv, ProofEnv}
 
 // doorKeysCommand is the root-owned script sshd runs, since it refuses a command root does
 // not own, and the binary is the deploy user's so that it upgrades itself.
@@ -92,8 +93,9 @@ func doorKeysCommand(devopsy string) string {
 // project's tree as that project's user. Neither sudo keeps a variable of its caller's,
 // whatever the server's sudoers keeps for others: Go's runtime reads some (GODEBUG) before the
 // door clears its environment, and a read runs as the project user, who reads its
-// environment through /proc. The door's keeps only what a session carries for its hints
-// (doorKept), by name, which the door reads, checks and clears before anything else. The
+// environment through /proc. The door's keeps only what a session carries for its hints and
+// the session's token its client hands it (doorKept), by name, which the door reads, checks and
+// clears before anything else. The
 // Defaults are the command's, which sudo applies after every user's, group's and run-as
 // user's, wherever those are written. The door's runs on its caller's terminal, with no
 // pseudo-terminal of sudo's own (!use_pty, on in Ubuntu's sudoers): sudo-rs (0.2.13) hands

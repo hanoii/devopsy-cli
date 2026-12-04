@@ -116,7 +116,8 @@ func runActivity(t *remote.Target, args []string) int {
 	defer r.Close()
 	defer w.Close()
 	defer heartbeat(w)()
-	lw := &lineWriter{line: v.streamed}
+	// Its stdout, the session's result: no line of it is proven.
+	lw := &lineWriter{line: func(l string, _ bool) { v.streamed(l) }}
 	call.Stdin, call.Stdout, call.Heartbeat = r, lw, true
 	code, err = call.Run(context.Background())
 	lw.Flush()

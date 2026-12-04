@@ -128,7 +128,7 @@ func envValue(env []string, key string) string {
 func runCompose(ctx context.Context, argv, env []string, dir string, stdout io.Writer, detach bool) error {
 	trace(argv)
 	cmd := exec.CommandContext(ctx, "docker", argv[1:]...)
-	cmd.Env, cmd.Dir = env, dir
+	cmd.Env, cmd.Dir = dockerEnv("docker", env), dir
 	cmd.Stdout, cmd.Stderr = stdout, errOut
 	if composeLock != nil {
 		// As fd 9 (ExtraFiles[i] is fd 3+i; nil ones are closed).
@@ -251,7 +251,11 @@ func planStarts(cwd string, names []string, o startOpts) (starts, error) {
 	}
 	var changed []string
 	if o.recreate {
-		changed = images.Recreate(images.CLI{}, composeName(cwd), remote.ReleaseFile(filepath.Join(cwd, cli.ProjectDirName), ""))
+		var err error
+		if changed, err = images.Recreate(images.CLI{Door: behindDoor()}, composeName(cwd), remote.ReleaseFile(filepath.Join(cwd, cli.ProjectDirName), "")); err != nil {
+			// Nothing comes back: started as they were, they could run an old image on the data.
+			return starts{}, err
+		}
 	}
 	s.again = intersect(s.names, changed)
 	for _, n := range gone {

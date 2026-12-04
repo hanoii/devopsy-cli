@@ -31,7 +31,9 @@ type Call struct {
 	Script string
 	// Stdin is the script's stdin, the operator's when nil.
 	Stdin io.Reader
-	// Stdout and Stderr are where the session's streams go, the terminal's when nil (Show).
+	// Stdout and Stderr are where the session's streams go, the terminal's when nil (Show), two
+	// writers, never one: stderr goes through the session's reader and stdout does not, so one
+	// writer would take both at once, from two goroutines.
 	Stdout, Stderr io.Writer
 	// TTY asks for a terminal (ssh -t), else none (-T).
 	TTY bool
@@ -62,9 +64,14 @@ type Call struct {
 	// on on its own, before its switch), or, logged, it printed SwitchMarker (its release went
 	// live, whatever the release log's cap kept).
 	Live *atomic.Bool
-	// ErrorSeen is set once an error of devopsy's on the session's stderr reached the operator,
-	// past the switch's marker too.
+	// ErrorSeen is set once an error the server's devopsy proved on the session's stderr reached
+	// the operator, past the switch's marker too.
 	ErrorSeen *atomic.Bool
+	// Marks are markers of the caller's own (SyncMarker, ImportMarker), as the session's
+	// (LockedMarker, BeatMarker, SwitchMarker): a line the session proved that starts with one
+	// is taken out of stderr, and its function called with the rest. An unproven one is plain
+	// output.
+	Marks map[string]func(rest string)
 	// Beat is the pipe devopsy keeps open with a heartbeat as the session's stdin: a
 	// BeatMarker line the script prints is answered with a byte on it at once.
 	Beat io.Writer
@@ -158,7 +165,12 @@ func (c Call) Run(ctx context.Context) (int, error) {
 	}
 	// The script's needs, read from the script alone: the lines added below are values, the
 	// operator's command among them, never a script's own words.
-	needs := needsLine(script, c.AlsoNeeds...)
+	also := c.AlsoNeeds
+	if !tty {
+		// The session sends its token: a server's devopsy that would not take it out lacks this.
+		also = append(also[:len(also):len(also)], ProvenLinesFeature)
+	}
+	needs := needsLine(script, also...)
 	if c.Gate || c.Heartbeat {
 		script = HeartbeatLine() + script
 	}
@@ -170,7 +182,7 @@ func (c Call) Run(ctx context.Context) (int, error) {
 		// Exported: the server's own devopsy calls check the same way.
 		script = "export " + FeatureCheckEnv + "=warn\n" + script
 	}
-	script = needs + script
+	script = needs + proofHead(tty) + script
 	// extra first: ssh keeps the first value, so a session's own option
 	// (--shell-host --root's -l root) wins over SSHOptions.
 	args := append(append(append(append(extra[:len(extra):len(extra)], c.connection()...), SSHOptions()...), ttyFlag), SSHArgs(t.Host)...)
@@ -221,64 +233,73 @@ func (c Call) Run(ctx context.Context) (int, error) {
 	// The terminal gets the session's lines as Show writes them; a caller's own writer
 	// (parsed output) and the log get them as they are. Never a tty session: the user types
 	// there, its terminal is the command's own, and the server's tty colors it anyway.
-	var shown *Shown
-	cmd.Stdout, cmd.Stderr, shown = sessionWriters(t, stdout, stderr, tty, isTerminal, Color, report.TTY(), c.Relay)
-	// A logged session (an activation, a sync's holder) may print
-	// SwitchMarker: it never shows, and the log stops at it with
-	// LogAnchor, where --log puts the server's own log (followOutput).
-	// Other sessions stay a plain passthrough: a shell's typing, an
+	out, errw, shown := sessionWriters(t, stdout, stderr, tty, isTerminal, Color, report.TTY(), c.Relay)
+	sink := report.AsSink(errw)
+	// A logged session (an activation, a sync's holder) gets both streams logged until its
+	// switch (SwitchMarker), where --log puts the server's own log (followOutput), and the log
+	// ends with LogAnchor there. Other sessions stay a plain passthrough: a shell's typing, an
 	// export's data.
-	var flush []*MarkerWriter
+	var found []mark
 	if log != nil {
-		shown := &LineMarker{Prefix: SwitchMarker}
-		logged := &LineMarker{Prefix: SwitchMarker, Cut: true, Found: func(tag string) {
-			_, _ = log.Write([]byte(LogAnchor + tag + "\n"))
+		lg := &cutLog{w: report.AsSink(log)}
+		sink = report.Sinks(sink, lg)
+		out = io.MultiWriter(out, lg)
+		found = append(found, mark{SwitchMarker, func(tag string) {
+			lg.at(tag)
 			if c.Live != nil {
 				c.Live.Store(true)
 			}
-		}}
-		flush = []*MarkerWriter{shown.Writer(cmd.Stdout), shown.Writer(cmd.Stderr), logged.Writer(log), logged.Writer(log)}
-		cmd.Stdout = io.MultiWriter(flush[0], flush[2])
-		cmd.Stderr = io.MultiWriter(flush[1], flush[3])
+		}})
 	}
-	// An error said on the session's stderr, past the marker too: the caller knows it
-	// reached the operator (ErrorSeen).
-	if c.ErrorSeen != nil {
-		cmd.Stderr = &errorWatch{w: cmd.Stderr, seen: c.ErrorSeen}
-	}
-	// A session whose script asks for a byte (BeatMarker, Beat) gets
-	// one at once on its stdin: the server's watcher disarms on it, so a
-	// live session goes on in a round trip. Taken out of both the
-	// terminal's and the log's lines.
+	// A session whose script asks for a byte (BeatMarker, Beat) gets one at once on its stdin:
+	// the server's watcher disarms on it, so a live session goes on in a round trip.
 	if c.Beat != nil {
-		lm := &LineMarker{Prefix: BeatMarker, Found: func(string) {
+		found = append(found, mark{BeatMarker, func(string) {
 			_, _ = c.Beat.Write([]byte{0})
 			if c.Live != nil {
 				c.Live.Store(true)
 			}
-		}}
-		mw := lm.Writer(cmd.Stderr)
-		flush = append([]*MarkerWriter{mw}, flush...)
-		cmd.Stderr = mw
+		}})
 	}
-	// A gated session (Gate) sends stdin only once the script holds
-	// the release lock: what is sent while it waits would otherwise
-	// reach a script whose operator left meanwhile.
+	// A gated session (Gate) sends stdin only once the script holds the release lock: what is
+	// sent while it waits would otherwise reach a script whose operator left meanwhile.
+	var open chan struct{}
 	if c.Gate {
-		open := make(chan struct{})
+		open = make(chan struct{})
 		var once sync.Once
-		lm := &LineMarker{Prefix: LockedMarker, Found: func(string) {
+		found = append(found, mark{LockedMarker, func(string) {
 			once.Do(func() {
 				if c.GateOpened != nil {
 					c.GateOpened.Store(true)
 				}
 				close(open)
 			})
-		}}
-		// Outermost, so flushed first.
-		mw := lm.Writer(cmd.Stderr)
-		flush = append([]*MarkerWriter{mw}, flush...)
-		cmd.Stderr = mw
+		}})
+	}
+	for prefix, fn := range c.Marks {
+		found = append(found, mark{prefix, fn})
+	}
+	if len(found) > 0 {
+		sink = &marks{next: sink, found: found}
+	}
+	// An error devopsy said on the session's stderr, past the switch too: the caller knows it
+	// reached the operator (ErrorSeen).
+	if c.ErrorSeen != nil {
+		sink = &errorWatch{next: sink, seen: c.ErrorSeen}
+	}
+	// The session's stderr is read apart by the session's proof (report.ProofReader), inside the
+	// runner's clock (Silence), which hears every byte: what the server's devopsy proved goes on
+	// as its lines, every other byte as it came, and only a proven line is a marker. Not a tty
+	// session's, whose terminal is its command's own.
+	var proof *report.ProofReader
+	if tty {
+		// Never logged nor marked: the terminal's files as they are.
+		cmd.Stdout, cmd.Stderr = out, errw
+	} else {
+		proof = report.NewProofReader(leakSink(sink))
+		cmd.Stdout, cmd.Stderr = out, proof
+	}
+	if c.Gate {
 		// An *os.File, so Wait never waits on a copy that never starts.
 		r, w, err := os.Pipe()
 		if err != nil {
@@ -299,8 +320,8 @@ func (c Call) Run(ctx context.Context) (int, error) {
 			}
 		}()
 	}
-	// Outermost, so every byte is heard, a marker's too: a marker is the script's sign of
-	// life, a line right behind it.
+	// Outermost, around the proof's reader, so every byte is heard, proven or not, a marker's
+	// too: a marker is the script's sign of life, a line right behind it.
 	if c.Silence != nil {
 		h := c.Silence.Open(TypedAddress(t))
 		defer h.Close()
@@ -313,8 +334,8 @@ func (c Call) Run(ctx context.Context) (int, error) {
 	} else {
 		err = cmd.Run()
 	}
-	for _, f := range flush {
-		f.Flush()
+	if proof != nil {
+		proof.Flush()
 	}
 	if shown != nil {
 		shown.Flush()
@@ -441,7 +462,7 @@ const LockedMarker = "devopsy-internal-locked"
 // without it runs undo (a lock to give back) and fails. A removal takes
 // it once it holds every lock it waits for, the image lock included.
 func lockedGate(ack bool, undo string) string {
-	s := `printf '%s\n' "` + LockedMarker + `" >&2
+	s := framedLines(LockedMarker) + `
 `
 	if ack {
 		s += `lg_ack=$(devopsy ` + StdinGuardFlag + `) && [ "$lg_ack" = go ] || { ` + undo + `devopsy --say error "the session ended while this waited for the locks: nothing changed"; exit 1; }
@@ -475,8 +496,8 @@ func GatedInput(data string) string {
 // assignment, whose status set -e sees), never in a file: one beside the
 // environment's files, left by a cut session, would be linked into every
 // later release (activation.links).
-const gatedRead = `gated_read() {
-  printf '%s\n' "` + LockedMarker + `" >&2
+var gatedRead = `gated_read() {
+  ` + framedLines(LockedMarker) + `
   gr_in=$(devopsy ` + StdinGuardFlag + `) || gr_in=
   if [ "$(printf '%s\n' "$gr_in" | tail -n 1)" != ` + InputEnd + ` ]; then
     devopsy --say error "the session ended while this waited for the release lock: nothing changed"
@@ -509,7 +530,7 @@ const BeatMarker = "devopsy-internal-beat"
 func waitBeat(gone string) string {
 	return `if [ -n "${` + HeartbeatEnv + `:-}" ]; then
   if mv "$ws_armed" "$ws_armed.next" 2>/dev/null; then
-    printf '%s\n' "` + BeatMarker + `" >&2
+    ` + framedLines(BeatMarker) + `
     ws_n=$(( ${` + HeartbeatEnv + `} * ` + strconv.Itoa(HolderQuietBeats+2) + ` * 5 ))
     while [ -e "$ws_armed.next" ] && [ "$ws_n" -gt 0 ]; do sleep 0.2; ws_n=$((ws_n - 1)); done
     ! mv "$ws_armed.next" "$ws_armed.fired" 2>/dev/null || ws_own=1

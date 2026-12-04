@@ -89,9 +89,9 @@ func serverImages(cwd, name string, out io.Writer) (*images.Set, error) {
 	}
 	// A project user's builds are named by the door (images.DoorBuild), and listed so.
 	door := behindDoor()
-	list := func(rel string) ([]images.Service, error) { return images.ListCompose(rel, door) }
-	listAll := func(rel string) ([]images.Service, error) { return images.ListComposeAll(rel, door) }
-	return &images.Set{Docker: images.CLI{}, Name: name, Out: out, List: list, ListAll: listAll, Door: door, Copied: copiedServices,
+	list := func(rel string) ([]images.Service, error) { return images.ListCompose(rel, door, errOut) }
+	listAll := func(rel string) ([]images.Service, error) { return images.ListComposeAll(rel, door, errOut) }
+	return &images.Set{Docker: images.CLI{Door: behindDoor()}, Name: name, Out: out, List: list, ListAll: listAll, Door: door, Copied: copiedServices,
 		Left: filepath.Join(root, project, images.LeftFile), Base: base, Snapshots: snapshotsOf(base)}, nil
 }
 
@@ -103,7 +103,7 @@ func projectImages(dir string, out io.Writer) *images.Set {
 	if dir != "" {
 		left = filepath.Join(dir, images.LeftFile)
 	}
-	return &images.Set{Docker: images.CLI{}, Left: left, Out: out}
+	return &images.Set{Docker: images.CLI{Door: behindDoor()}, Left: left, Out: out}
 }
 
 // copiedServices are the services a copy of rel writes (images.Set.Copied),
@@ -250,7 +250,7 @@ func runImages(args []string) int {
 		report.Fail(err)
 		return 1
 	}
-	s, err := serverImages(cwd, name, os.Stderr)
+	s, err := serverImages(cwd, name, errOut)
 	if err != nil {
 		report.Fail(err)
 		return 1
