@@ -69,54 +69,35 @@ type Policy struct {
 	// with its logins. Its error, a mode that did not read (a read the request's time ended
 	// among them), refuses with that error in the refusal's chain: the mode is never guessed.
 	ImageMode func() (bool, error)
-	// Vets are the prefixes of the server's vets (door: vets:), whose labels a vet judges at a
-	// start, and Labels the prefixes its admin lets through with no vet (door: labels:): at a
-	// start a service's label under neither, nor devopsy's own, is refused (UncheckedLabel).
+	// Vets are the labels of the server's vets (door: vets:), whose labels a vet judges at a
+	// start, and Labels those its admin lets through with no vet (door: labels:), each a key or a
+	// namespace (MatchesLabel): at a start a service's label under neither, nor devopsy's own, is
+	// refused (UncheckedLabel).
 	Vets, Labels []string
 }
 
 // UnderPrefix says whether the label key is under prefix, in any case: labels are read that
-// way by what reads them, a vet's prefix and a prefix the admin lets through alike.
+// way by what reads them.
 func UnderPrefix(key, prefix string) bool {
 	return strings.HasPrefix(strings.ToLower(key), strings.ToLower(prefix))
 }
 
-// LetThrough says whether a label key is under a prefix the admin lets through with no vet
-// (Labels).
+// LetThrough says whether a label key is one the admin lets through with no vet (Labels).
 func (p Policy) LetThrough(key string) bool {
-	return slices.ContainsFunc(p.Labels, func(prefix string) bool { return UnderPrefix(key, prefix) })
+	return slices.ContainsFunc(p.Labels, func(label string) bool { return MatchesLabel(key, label) })
 }
 
-// Vetted says whether a label key is under a vet's prefix (Vets).
+// Vetted says whether a label key is a vet's (Vets).
 func (p Policy) Vetted(key string) bool {
-	return slices.ContainsFunc(p.Vets, func(prefix string) bool { return UnderPrefix(key, prefix) })
-}
-
-// metadataPrefixes and metadataKey are the published conventions for an image's metadata,
-// which describe it and that no tool acts on: the OCI image spec's annotations, Label Schema's,
-// and the key Dockerfile's deprecated MAINTAINER left behind. A base gives them to every image
-// built on it, and Docker cannot unset an inherited label, so a project building on such a base
-// could never remove them: they pass whatever the server's admin lists (LabelPasses).
-var metadataPrefixes = []string{"org.opencontainers.", "org.label-schema."}
-
-const metadataKey = "maintainer"
-
-// Metadata is image metadata's prefixes and its key, for a config's check that no vet's prefix
-// covers one.
-func Metadata() []string { return append(slices.Clone(metadataPrefixes), metadataKey) }
-
-// metadata says whether a label key is image metadata: under one of its prefixes, in any case
-// (UnderPrefix), or its key exactly.
-func metadata(key string) bool {
-	return key == metadataKey || slices.ContainsFunc(metadataPrefixes, func(prefix string) bool { return UnderPrefix(key, prefix) })
+	return slices.ContainsFunc(p.Vets, func(label string) bool { return MatchesLabel(key, label) })
 }
 
 // LabelPasses says whether a label key passes the door's default at a start, a service's or,
 // with image, its image's own (one key, one reading for both): image metadata (Metadata), a
-// prefix the admin lets through (LetThrough) and compose's own (a service's refused by
+// label the admin lets through (LetThrough) and compose's own (a service's refused by
 // checkLabels, an image's set again on every container) pass both; devopsy's own (devopsy., in
-// its case, which the door's rules read exactly) and a vet's prefix (Vetted) pass a service's
-// alone, as no vet reads an image's labels.
+// its case, which the door's rules read exactly) and a vet's (Vetted) pass a service's alone,
+// as no vet reads an image's labels.
 func (p Policy) LabelPasses(key string, image bool) bool {
 	if metadata(key) || p.LetThrough(key) || strings.HasPrefix(key, "com.docker.compose.") {
 		return true
@@ -124,8 +105,8 @@ func (p Policy) LabelPasses(key string, image bool) bool {
 	return !image && (strings.HasPrefix(key, "devopsy.") || p.Vetted(key))
 }
 
-// UncheckedLabel is the refusal at a start of a service's labels, or its image's, under no
-// prefix the server's vets judge or its admin lets through (uncheckedLabels, and the door's
+// UncheckedLabel is the refusal at a start of a service's labels, or its image's, that no
+// vet of the server's judges and its admin does not let through (uncheckedLabels, and the door's
 // check of an image's): devopsy knows no tool that reads labels (a proxy, a scheduler running
 // commands by label), so a label is harmless only by the admin's word, and the door says the
 // admin's code with it (report.LabelUnchecked).
@@ -136,9 +117,9 @@ type UncheckedLabel struct {
 
 func (u *UncheckedLabel) Error() string {
 	if len(u.Keys) == 1 {
-		return "refused: " + u.Service + ": the label " + u.Keys[0] + " is under no prefix this server checks or lets through"
+		return "refused: " + u.Service + ": the label " + u.Keys[0] + " is one this server neither checks nor lets through"
 	}
-	return "refused: " + u.Service + ": the labels " + report.JoinAnd(u.Keys) + " are under no prefix this server checks or lets through"
+	return "refused: " + u.Service + ": the labels " + report.JoinAnd(u.Keys) + " are ones this server neither checks nor lets through"
 }
 
 // ImagesFile is the door's record of a project user's claimed images, in its space: a line

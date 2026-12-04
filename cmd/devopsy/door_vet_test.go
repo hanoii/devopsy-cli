@@ -28,9 +28,20 @@ func vetSide(t *testing.T, said *bytes.Buffer) *doorSide {
 	return &doorSide{policy: door.Policy{Project: "shop", User: "devopsy-shop", Space: filepath.Join(t.TempDir(), "space")}, log: report.New(said, false, 0)}
 }
 
+// The door names a vet by its label in what it says: a namespace's labels, or one key's label.
+func TestVetWhatNamesItsLabel(t *testing.T) {
+	t.Parallel()
+	if got := vetWhat("traefik.*"); got != "this server's check of the project's traefik.* labels" {
+		t.Errorf("a namespace's vet: %q", got)
+	}
+	if got := vetWhat("autoheal"); got != "this server's check of the project's autoheal label" {
+		t.Errorf("a key's vet: %q", got)
+	}
+}
+
 // A vet's exit says its verdict, and a judge's exit its kind: 0 allows; 1 is the project's
 // refusal, doorAskRefused, which the door ends with a line of its own built from the vet's
-// prefix, its count when the vet printed a problems line, saying that nothing would start, or at
+// label, its count when the vet printed a problems line, saying that nothing would start, or at
 // a start that nothing started; 3 is a refusal for now, doorForNow, the door's line saying to try
 // again; 2, any other status and a vet that does not start are the admin's, said by W0011 for
 // the project user to pass on, doorCouldNotTell: the project has nothing to change. Its stdout
@@ -79,7 +90,7 @@ func TestDoorVetVerdicts(t *testing.T) {
 		var said bytes.Buffer
 		side := vetSide(t, &said)
 		side.judging = true
-		if code := side.vet(remote.DoorVet{Prefix: "vetted.", Command: vet}, []byte(`{"name":"shop-prod"}`)); code != c.code || said.String() != c.said {
+		if code := side.vet(remote.DoorVet{Label: "vetted.*", Command: vet}, []byte(`{"name":"shop-prod"}`)); code != c.code || said.String() != c.said {
 			t.Errorf("%s: exit %d, said:\n%s\nwant exit %d, said:\n%s", name, code, said.String(), c.code, c.said)
 		}
 	}
@@ -96,7 +107,7 @@ func TestDoorVetVerdicts(t *testing.T) {
 		var said bytes.Buffer
 		side := vetSide(t, &said)
 		side.handedOver = true
-		if code := side.vet(remote.DoorVet{Prefix: "vetted.", Command: vet}, nil); code != 1 || said.String() != c.said {
+		if code := side.vet(remote.DoorVet{Label: "vetted.*", Command: vet}, nil); code != 1 || said.String() != c.said {
 			t.Errorf("at a start, %s: exit %d, said:\n%s", c.script, code, said.String())
 		}
 	}
@@ -126,7 +137,7 @@ func TestDoorVetBumpsThenRerunsWhenAsked(t *testing.T) {
 		var said bytes.Buffer
 		side := vetSide(t, &said)
 		side.gens = generations{doorDir: doorDir}
-		code := side.vet(remote.DoorVet{Prefix: "vetted.", Command: v}, nil)
+		code := side.vet(remote.DoorVet{Label: "vetted.*", Command: v}, nil)
 		return code, readString(runs), said.String()
 	}
 	refusal := "devopsy: error: refused by this server's check of the project's vetted.* labels"
@@ -180,14 +191,14 @@ func TestDoorVetEndsAtItsBound(t *testing.T) {
 			side.vetWait = 2 * time.Second
 		}
 		start := time.Now()
-		if code := side.vet(remote.DoorVet{Prefix: "vetted.", Command: vet}, nil); code != want || time.Since(start) > 10*time.Second {
+		if code := side.vet(remote.DoorVet{Label: "vetted.*", Command: vet}, nil); code != want || time.Since(start) > 10*time.Second {
 			t.Errorf("shared %v, a vet past its bound: exit %d after %s, want %d", shared, code, time.Since(start), want)
 		}
 		says := "devopsy: waiting for this server's check of the project's vetted.* labels, up to 2 seconds\ndevopsy: error: " + report.VetTimedOut.Msg() + "\ndevopsy: | " + report.VetTimedOut.ForAdmin() + "\n"
 		// Cut by what was left of the request's time, not by its own: no W0012, which says the
 		// vet's two minutes.
 		if shared {
-			says = "devopsy: waiting for this server's check of the project's vetted.* labels, up to 2 seconds\ndevopsy: error: " + vetCutShort("vetted.", true) + "\n"
+			says = "devopsy: waiting for this server's check of the project's vetted.* labels, up to 2 seconds\ndevopsy: error: " + vetCutShort("vetted.*", true) + "\n"
 		}
 		if said.String() != says {
 			t.Errorf("shared %v, said:\n%s\nwant:\n%s", shared, said.String(), says)
@@ -255,7 +266,7 @@ func TestDoorVetEndsThoughAStrayHoldsItsOutput(t *testing.T) {
 	side := vetSide(t, &said)
 	side.vetWait = 2 * time.Second
 	code := make(chan int, 1)
-	go func() { code <- side.vet(remote.DoorVet{Prefix: "vetted.", Command: vet}, nil) }()
+	go func() { code <- side.vet(remote.DoorVet{Label: "vetted.*", Command: vet}, nil) }()
 	end := func() {
 		if pid, _ := strconv.Atoi(strings.TrimSpace(readString(stray))); pid > 0 {
 			_ = syscall.Kill(pid, syscall.SIGKILL)
@@ -319,7 +330,7 @@ func TestDoorVetCutBySignal(t *testing.T) {
 // vetCutHelper runs the vet at vet as the door does, for TestDoorVetCutBySignal to signal.
 func vetCutHelper(vet string) {
 	side := &doorSide{policy: door.Policy{Project: "shop", User: "devopsy-shop", Space: filepath.Join(filepath.Dir(vet), "space")}}
-	os.Exit(side.vet(remote.DoorVet{Prefix: "vetted.", Command: vet}, nil))
+	os.Exit(side.vet(remote.DoorVet{Label: "vetted.*", Command: vet}, nil))
 }
 
 // A judge is a start's checks with nothing started: it holds the start locks and the
@@ -369,7 +380,7 @@ func TestDoorJudgeStartsNothing(t *testing.T) {
 	write(t, vet, "#!/bin/sh\ncat >"+seen+".in\nenv | grep -v '^_=' | sort >"+seen+".env\n"+probe+" "+startLock+"; s=$?\n"+probe+" "+gen+"; echo \"$s $?\" >"+seen+".locks\n[ ! -f "+dir+"/admin ] || exit 2\n[ ! -f "+dir+"/refuse ]\n", 0o755)
 	side := func() *doorSide {
 		return &doorSide{policy: door.Policy{Project: "shop", User: "devopsy-shop", Space: filepath.Join(dir, "space"), Tree: tree},
-			claims: claims, uidRoot: root, vets: []remote.DoorVet{{Prefix: "vetted.", Command: vet}}, real: docker, imagesRoot: dir,
+			claims: claims, uidRoot: root, vets: []remote.DoorVet{{Label: "vetted.*", Command: vet}}, real: docker, imagesRoot: dir,
 			env: []string{"PATH=" + os.Getenv("PATH")}, gens: generations{doorDir: doorDir}}
 	}
 	file := func(image string) map[string]any {
@@ -417,7 +428,7 @@ func TestDoorJudgeStartsNothing(t *testing.T) {
 		t.Errorf("a judge of another word: exit %d", code)
 	}
 
-	// A label under no vet's prefix and none let through refuses before any vet runs, with the
+	// A label no vet's matches and none let through refuses before any vet runs, with the
 	// admin's code.
 	os.Remove(seen + ".in")
 	var said bytes.Buffer
@@ -426,8 +437,8 @@ func TestDoorJudgeStartsNothing(t *testing.T) {
 	j := side()
 	j.log = report.New(&said, false, 0)
 	if code := j.answer([]string{"judge", "", "file", "", filepath.Join(tree, "prod")}, unvetted, nil); code != doorAskRefused || fileExists(seen+".in") ||
-		!strings.Contains(said.String(), "web: the label other.x is under no prefix this server checks or lets through\ndevopsy: error: W0013: ") {
-		t.Errorf("a judge of a label under no prefix: exit %d, a vet ran %v, said:\n%s", code, fileExists(seen+".in"), said.String())
+		!strings.Contains(said.String(), "web: the label other.x is one this server neither checks nor lets through\ndevopsy: error: W0013: ") {
+		t.Errorf("a judge of an unchecked label: exit %d, a vet ran %v, said:\n%s", code, fileExists(seen+".in"), said.String())
 	}
 
 	// images: the claim an up makes, no vet.
@@ -436,7 +447,7 @@ func TestDoorJudgeStartsNothing(t *testing.T) {
 		t.Errorf("the judge of images: exit %d, a vet ran %v, calls:\n%s", code, fileExists(seen+".in"), readString(filepath.Join(dir, "calls")))
 	}
 	if code := side().answer([]string{"judge", "", "file", "", filepath.Join(tree, "prod"), "images"}, file("devopsy.internal/shop-prod/web"), nil); code != doorAskRefused {
-		t.Errorf("the judge of an image labelled under a vet's prefix: exit %d", code)
+		t.Errorf("the judge of an image with a vet's label: exit %d", code)
 	}
 	// Docker not answering the read of the project's own image kept the judge from telling, as
 	// a read of what runs that fails does: the image is there, and no build or pull passes it,

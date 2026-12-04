@@ -119,14 +119,14 @@ func (s *doorSide) docker(args ...string) *exec.Cmd {
 	return c
 }
 
-// carriesLabel says whether any service has a label under prefix (door.UnderPrefix).
-func carriesLabel(file map[string]any, prefix string) bool {
+// carriesLabel says whether any service has a label that entry matches (door.MatchesLabel).
+func carriesLabel(file map[string]any, entry string) bool {
 	services, _ := file["services"].(map[string]any)
 	for _, sv := range services {
 		svc, _ := sv.(map[string]any)
 		labels, _ := svc["labels"].(map[string]any)
 		for k := range labels {
-			if door.UnderPrefix(k, prefix) {
+			if door.MatchesLabel(k, entry) {
 				return true
 			}
 		}

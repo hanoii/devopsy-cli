@@ -51,7 +51,7 @@ func TestDoorVetBumpWaitEnds(t *testing.T) {
 	side := vetSide(t, &said)
 	side.gens = generations{doorDir: doorDir, log: side.log, wait: 300 * time.Millisecond}
 	side.judging = true
-	if code := side.vet(remote.DoorVet{Prefix: "vetted.", Command: v}, nil); code != doorWaitRanOut ||
+	if code := side.vet(remote.DoorVet{Label: "vetted.*", Command: v}, nil); code != doorWaitRanOut ||
 		!strings.Contains(said.String(), "devopsy: error: refused for now: the record of blog's starts still held by another request after 300ms: try again\n") ||
 		fileExists(door.GenerationCounterOf(doorDir, "blog")) {
 		t.Errorf("exit %d, counter %q, said:\n%s", code, readString(door.GenerationCounterOf(doorDir, "blog")), said.String())

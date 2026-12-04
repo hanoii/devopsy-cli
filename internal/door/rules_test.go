@@ -15,7 +15,7 @@ var testPolicy = Policy{
 	Project: "shop", User: "devopsy-shop", UID: "1", Space: "/space", Tree: "/home/devopsy-shop/shop",
 	Joinable: []string{"traefik"}, ForbiddenIDs: []int{1000, 1001, 999},
 	UIDs: []uint32{10001, 1900000000}, ProjectUIDs: []uint32{10001, 1900000000, 2000000000},
-	Vets: []string{"traefik.", "vetted."}, Labels: []string{"com.example."},
+	Vets: []string{"traefik.*", "vetted.*"}, Labels: []string{"com.example.*", "solo"},
 }
 
 // fakePaths answers as a project user's tree would: links lists where a path
@@ -226,24 +226,26 @@ func TestCheckFileLabelsInListForm(t *testing.T) {
 }
 
 // At a start a service's label passes under devopsy's own prefix (in its case: the door's
-// rules read those exactly), a vet's or one the admin lets through (door: labels:), in any
-// case, or as image metadata (org.opencontainers., org.label-schema., the key maintainer), and
-// any other is refused as an UncheckedLabel, which the door says with the admin's code:
-// devopsy knows no tool that reads labels, so no other is harmless by default. A verb that
-// starts nothing takes it, so what runs can still be read and taken down.
-func TestCheckFileLabelsUnderNoPrefix(t *testing.T) {
+// rules read those exactly), as a vet's or one the admin lets through (door: labels:), a key or
+// a namespace, in any case, or as image metadata (a namespace like io.buildah.*, a key like
+// name), and any other is refused as an UncheckedLabel, which the door says with the admin's
+// code: devopsy knows no tool that reads labels, so no other is harmless by default. A verb
+// that starts nothing takes it, so what runs can still be read and taken down.
+func TestCheckFileUncheckedLabels(t *testing.T) {
 	t.Parallel()
 	file := func(key string) map[string]any {
 		return parse(t, `{"name":"shop-prod","services":{"web":`+safe(`,"labels":{"`+key+`":"x"}`)+`}}`)
 	}
-	for _, key := range []string{"traefik.enable", "Traefik.Enable", "vetted.x", "com.example.a", "COM.Example.a", "devopsy.data",
-		"org.opencontainers.image.title", "org.label-schema.name", "maintainer"} {
+	for _, key := range []string{"traefik.enable", "Traefik.Enable", "vetted.x", "com.example.a", "COM.Example.a", "solo", "Solo", "devopsy.data",
+		"org.opencontainers.image.title", "org.label-schema.name", "maintainer", "io.buildah.version", "io.s2i.scripts-url",
+		"io.k8s.description", "name", "Name", "cpe", "usage"} {
 		if errs := CheckFile(file(key), testPolicy, "up", &fakePaths{}); len(errs) != 0 {
 			t.Errorf("%s refused: %v", key, errs)
 		}
 	}
 	for _, verb := range []string{"up", "create", "run"} {
-		for _, key := range []string{"ofelia.job-exec.x.command", "Devopsy.data", "com.examplex", "traefik", "maintainers", "org.opencontainersx"} {
+		for _, key := range []string{"ofelia.job-exec.x.command", "Devopsy.data", "com.examplex", "traefik", "solo.x", "maintainers", "org.opencontainersx",
+			"io.k8s.x", "namespace.x", "help", "run", "install"} {
 			errs := CheckFile(file(key), testPolicy, verb, &fakePaths{})
 			var u *UncheckedLabel
 			if len(errs) != 1 || !errors.As(errs[0], &u) || u.Service != "web" || !slices.Equal(u.Keys, []string{key}) {
@@ -251,10 +253,10 @@ func TestCheckFileLabelsUnderNoPrefix(t *testing.T) {
 			}
 		}
 	}
-	// A service's labels under no prefix are one refusal, named together.
+	// A service's labels neither checked nor let through are one refusal, named together.
 	two := parse(t, `{"name":"shop-prod","services":{"web":`+safe(`,"labels":{"b.x":"1","a.x":"1","traefik.enable":"true"}`)+`}}`)
-	if errs := CheckFile(two, testPolicy, "up", &fakePaths{}); len(errs) != 1 || errs[0].Error() != "refused: web: the labels a.x and b.x are under no prefix this server checks or lets through" {
-		t.Errorf("two labels under no prefix: %v", errs)
+	if errs := CheckFile(two, testPolicy, "up", &fakePaths{}); len(errs) != 1 || errs[0].Error() != "refused: web: the labels a.x and b.x are ones this server neither checks nor lets through" {
+		t.Errorf("two unchecked labels: %v", errs)
 	}
 	for _, verb := range []string{"logs", "down", "ps", "pull", "build"} {
 		if errs := CheckFile(file("ofelia.job-exec.x.command"), testPolicy, verb, &fakePaths{}); len(errs) != 0 {

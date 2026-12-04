@@ -115,7 +115,7 @@ func (s *doorSide) startChecks(config string, file map[string]any, profiles, dir
 	}
 	s.policy.Vets = nil
 	for _, v := range s.vets {
-		s.policy.Vets = append(s.policy.Vets, v.Prefix)
+		s.policy.Vets = append(s.policy.Vets, v.Label)
 	}
 	var paths door.Paths = s
 	if ask != askCompose {
@@ -158,7 +158,7 @@ func (s *doorSide) startChecks(config string, file map[string]any, profiles, dir
 	}
 	if starts {
 		for _, v := range s.vets {
-			if !carriesLabel(file, v.Prefix) {
+			if !carriesLabel(file, v.Label) {
 				continue
 			}
 			if code := s.vet(v, c.checked); code != 0 {
@@ -477,7 +477,7 @@ func (s *doorSide) checkImageLabels(file map[string]any, config string, may map[
 }
 
 // imageLabelsRefused is checkImageLabels' refusal of an image's own labels, said as its Failure,
-// with the first label under no prefix the server checks or lets through, when one is
+// with the first label the server neither checks nor lets through, when one is
 // (door.UncheckedLabel), for refusedLabels.
 type imageLabelsRefused struct {
 	*report.Failure
@@ -492,10 +492,10 @@ func (r imageLabelsRefused) Unwrap() []error {
 }
 
 // refusedLabels refuses with err through the side's logger (doorRefusedOn), by its kind
-// (exitOf), then, when a refusal among why is of a label under no prefix the server checks or
-// lets through (door.UncheckedLabel), says the admin's code for the project user to pass on
-// (report.LabelUnchecked): the project may remove the label, and only the admin can give its
-// prefix a vet (door: vets:) or let it through (door: labels:).
+// (exitOf), then, when a refusal among why is of a label the server neither checks nor lets
+// through (door.UncheckedLabel), says the admin's code for the project user to pass on
+// (report.LabelUnchecked): the project may remove the label, and only the admin can give it
+// a vet (door: vets:) or let it through (door: labels:).
 func (s *doorSide) refusedLabels(err error, why ...error) int {
 	l := s.logger()
 	code := doorRefusedOn(l, s.exitOf(err), err)

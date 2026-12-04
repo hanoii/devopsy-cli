@@ -16,7 +16,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
-// A vet is the admin's program for the labels under a prefix (door: vets:), run by the door on
+// A vet is the admin's program for the labels its label matches (door: vets:), run by the door on
 // a file that starts containers and carries such labels, the file on stdin. What it may print
 // and how it exits is an interface between devopsy and the program (internals/door.md,
 // docs/project-users.md).
@@ -73,10 +73,13 @@ type vetOut struct {
 	again    bool
 }
 
-// vetWhat is how the door names a vet in what it says: the project's labels under its prefix,
-// with no word of the vet's own.
-func vetWhat(prefix string) string {
-	return "this server's check of the project's " + prefix + "* labels"
+// vetWhat is how the door names a vet in what it says: the project's labels its label matches,
+// a namespace's or one key's, with no word of the vet's own.
+func vetWhat(label string) string {
+	if strings.HasSuffix(label, "*") {
+		return "this server's check of the project's " + label + " labels"
+	}
+	return "this server's check of the project's " + label + " label"
 }
 
 // vet runs v on checked, the file compose is to run, and says its verdict: 0 when it allows,
@@ -129,7 +132,7 @@ func (s *doorSide) runVet(v remote.DoorVet, checked []byte, rerun bool) vetRun {
 	c.WaitDelay = time.Second
 	g := s.claimCut()
 	defer g.end()
-	cut := s.bound.cut(vetWhat(v.Prefix), cmp.Or(s.vetWait, vetWait))
+	cut := s.bound.cut(vetWhat(v.Label), cmp.Or(s.vetWait, vetWait))
 	w := boundedWait{what: cut.what, bound: cut.bound, quiet: vetQuiet}
 	killed, err := g.runSaid(c, w, s.logger())
 	run := vetRun{status: -1, killed: killed, short: cut.short, bound: w.bound, said: strings.TrimSpace(said.String())}
@@ -160,7 +163,7 @@ func (s *doorSide) vetVerdict(v remote.DoorVet, run vetRun) int {
 	case run.killed && run.short:
 		// The request's time ran out, spent mostly on the waits before the vet: its own two
 		// minutes never came, so no W0012, and the next try waits less.
-		line := vetCutShort(v.Prefix, s.judging)
+		line := vetCutShort(v.Label, s.judging)
 		log.Error(line)
 		doorRecord(fmt.Sprintf("%s: the vet %s had %s left: %s", line, v.Command, boundWords(run.bound), run.said))
 		return s.exit(waitRanOut)
@@ -173,12 +176,12 @@ func (s *doorSide) vetVerdict(v remote.DoorVet, run vetRun) int {
 	case run.status == 0:
 		return 0
 	case run.status == vetRefusedNow:
-		line := vetForNow(v.Prefix, s.judging)
+		line := vetForNow(v.Label, s.judging)
 		log.Error(line)
 		doorRecord(line + ": " + run.said)
 		return s.exit(refusedForNow)
 	case run.status == vetRefused:
-		line := vetRefusal(v.Prefix, run.problems, s.judging)
+		line := vetRefusal(v.Label, run.problems, s.judging)
 		log.Error(line)
 		doorRecord(line + ": " + run.said)
 		return s.exit(refusedToFix)
@@ -189,28 +192,28 @@ func (s *doorSide) vetVerdict(v remote.DoorVet, run vetRun) int {
 	return s.exit(couldNotTell)
 }
 
-// vetRefusal is the door's line after a refusal of the project's: built from the vet's prefix,
+// vetRefusal is the door's line after a refusal of the project's: built from the vet's label,
 // its count of problems when it printed one (problems, -1 for none), pointing up to the vet's
 // own words, and ending in what came of it: nothing started, or at a judge (judging), before
 // anything was to start, that nothing would.
-func vetRefusal(prefix string, problems int, judging bool) string {
+func vetRefusal(label string, problems int, judging bool) string {
 	end := vetEnd(judging)
 	if problems < 0 {
-		return "refused by " + vetWhat(prefix) + ", for what it says above" + end
+		return "refused by " + vetWhat(label) + ", for what it says above" + end
 	}
-	return "refused by " + vetWhat(prefix) + ": " + plural(problems, "problem") + ", above" + end
+	return "refused by " + vetWhat(label) + ": " + plural(problems, "problem") + ", above" + end
 }
 
-// vetForNow is the door's line for a refusal for now by the vet of prefix (vetRefusedNow), its
+// vetForNow is the door's line for a refusal for now by the vet of label (vetRefusedNow), its
 // own words above saying why.
-func vetForNow(prefix string, judging bool) string {
-	return "refused for now by " + vetWhat(prefix) + vetEnd(judging) + ": try again"
+func vetForNow(label string, judging bool) string {
+	return "refused for now by " + vetWhat(label) + vetEnd(judging) + ": try again"
 }
 
 // vetCutShort is the door's line for a vet ended when a judge's time ran out, spent on what
 // it waited for before (doorSide.bound): of the moment, the next try having its whole time.
-func vetCutShort(prefix string, judging bool) string {
-	return waitLine(vetWhat(prefix) + " had too little of this check's time left, spent waiting for other work on the server" + vetEnd(judging))
+func vetCutShort(label string, judging bool) string {
+	return waitLine(vetWhat(label) + " had too little of this check's time left, spent waiting for other work on the server" + vetEnd(judging))
 }
 
 // vetEnd is how the door's line after a vet's refusal ends: nothing started, or at a judge

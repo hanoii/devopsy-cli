@@ -753,12 +753,13 @@ func doorJoinScript(argv []string) []string {
 // A start runs the image the door read: what a service builds is checked by the door's
 // name for it (images.DoorBuild, as the render gives it, whatever image: says), and an
 // image still missing refuses, since compose would pull or build one past the check. An
-// image's own labels land on its containers past the file's check, so they pass only under a
-// prefix the admin lets through (door: labels:), as image metadata, which a base gives every
-// image built on it and no build can unset, or as compose's own, which it sets again on a
-// container: one under no prefix the server checks is the admin's to let through, said with
-// its code (door.UncheckedLabel), and devopsy's own or one under a vet's prefix, in any case,
-// is refused for the project alone, as no vet reads an image's labels.
+// image's own labels land on its containers past the file's check, so they pass only as one
+// the admin lets through (door: labels:), as image metadata, which a base gives every image
+// built on it and no build can unset (a builder's stamp like buildah's among it), or as
+// compose's own, which it sets again on a container: one the server neither checks nor lets
+// through is the admin's to let through, said with its code (door.UncheckedLabel), and
+// devopsy's own or a vet's, in any case, is refused for the project alone, as no vet reads an
+// image's labels.
 func TestDoorChecksWhatAServiceBuilds(t *testing.T) {
 	t.Parallel()
 	bin := t.TempDir()
@@ -769,7 +770,7 @@ case "$*" in
   *" devopsy.internal/shop-prod/plain") echo '{"Id":"sha256:p","Config":{"Labels":{"a":"b","com.docker.compose.project":"shop-prod"}}}' ;;
   *" devopsy.internal/shop-prod/routed") echo '{"Id":"sha256:r","Config":{"Labels":{"Vetted.Enable":"true"}}}' ;;
   *" devopsy.internal/shop-prod/unlisted") echo '{"Id":"sha256:u","Config":{"Labels":{"a":"b","ofelia.job-exec.x.command":"id"}}}' ;;
-  *" devopsy.internal/shop-prod/described") echo '{"Id":"sha256:d","Config":{"Labels":{"org.opencontainers.image.title":"x","org.label-schema.name":"y","maintainer":"z"}}}' ;;
+  *" devopsy.internal/shop-prod/described") echo '{"Id":"sha256:d","Config":{"Labels":{"org.opencontainers.image.title":"x","org.label-schema.name":"y","maintainer":"z","io.buildah.version":"1.41.5","Name":"ubi9","cpe":"cpe:/o:x"}}}' ;;
   "image inspect "*) echo "Error: No such image: $5" >&2; exit 1 ;;
   *) exit 1 ;;
 esac
@@ -813,24 +814,24 @@ esac
 		t.Errorf("a build not here yet, which compose would build at the start: %v", err)
 	}
 	if err := side.checkImageLabels(file("unlisted"), "", nil); err == nil || !unchecked(err) || !slices.Equal(report.Details(err)[1:2], []string{"label: ofelia.job-exec.x.command"}) {
-		t.Errorf("a build labelled under no prefix let through: %v %v", err, report.Details(err))
+		t.Errorf("a build with a label neither checked nor let through, let through: %v %v", err, report.Details(err))
 	}
 	if err := side.checkImageLabels(file("described"), "", nil); err != nil {
 		t.Errorf("a build carrying image metadata alone: %v", err)
 	}
 	if err := side.checkImageLabels(file("routed"), "", nil); err == nil || !unchecked(err) {
-		t.Errorf("with no vet, a build labelled under no prefix: %v", err)
+		t.Errorf("with no vet, a build with a vet's label: %v", err)
 	}
-	side.policy.Vets = []string{"vetted."}
+	side.policy.Vets = []string{"vetted.*"}
 	if err := side.checkImageLabels(file("routed"), "", nil); err == nil || unchecked(err) || !slices.Contains(report.Details(err), "label: Vetted.Enable") {
-		t.Errorf("a build labelled under a vet's prefix, in another case: %v", err)
+		t.Errorf("a build with a vet's label, in another case: %v", err)
 	}
 	if err := side.checkImageLabels(file("plain"), "", nil); err != nil {
 		t.Errorf("the control: with a vet, a plain build is refused: %v", err)
 	}
 }
 
-// A refusal of a label under no prefix the server checks or lets through, in the file or its
+// A refusal of a label the server neither checks nor lets through, in the file or its
 // image, ends with the admin's code for the project user to pass on (report.LabelUnchecked),
 // after the refusal it is of; another refusal says none, as only the project can fix it.
 // Several refusals of one file are said once, what is refused, each a detail of its own.
@@ -842,7 +843,7 @@ func TestDoorSaysTheCodeOfALabelUnchecked(t *testing.T) {
 		t.Errorf("exit %d", code)
 	}
 	if want := "devopsy: error: refused: web: x\n" +
-		"devopsy: error: W0013: a project's label is under no prefix the server checks or lets through\n" +
+		"devopsy: error: W0013: a project's label is one the server neither checks nor lets through\n" +
 		"devopsy: | report W0013 to the server's admin\n"; said.String() != want {
 		t.Errorf("said:\n%s\nwant:\n%s", said.String(), want)
 	}
@@ -857,8 +858,8 @@ func TestDoorSaysTheCodeOfALabelUnchecked(t *testing.T) {
 	side.refusedLabels(refusals(several), several...)
 	if want := "devopsy: error: refused: the server refuses what the compose file asks\n" +
 		"devopsy: | web: privileged\n" +
-		"devopsy: | web: the label x is under no prefix this server checks or lets through\n" +
-		"devopsy: error: W0013: a project's label is under no prefix the server checks or lets through\n" +
+		"devopsy: | web: the label x is one this server neither checks nor lets through\n" +
+		"devopsy: error: W0013: a project's label is one the server neither checks nor lets through\n" +
 		"devopsy: | report W0013 to the server's admin\n"; said.String() != want {
 		t.Errorf("several refusals said:\n%s\nwant:\n%s", said.String(), want)
 	}
@@ -1715,7 +1716,7 @@ func TestDoorStartsItsOwnOrClaimedImages(t *testing.T) {
 	// A vet and the door's generations (TestDoorStartHoldsItsGeneration), whose lock file the
 	// fake docker probes (FAKE_PROBE).
 	if vet := os.Getenv("DEVOPSY_TEST_DOOR_VET"); vet != "" {
-		side.vets = []remote.DoorVet{{Prefix: "vetted.", Command: vet}}
+		side.vets = []remote.DoorVet{{Label: "vetted.*", Command: vet}}
 	}
 	side.gens = generations{doorDir: os.Getenv("DEVOPSY_TEST_DOOR_GENERATIONS")}
 	side.env = append(side.env, "FAKE_PROBE="+os.Getenv("FAKE_PROBE"))
@@ -2297,7 +2298,7 @@ func doorComposeHelper(dir string) {
 	// A vet and the door's generations (TestDoorStartHoldsItsGeneration), whose lock file the
 	// fake docker probes (FAKE_PROBE).
 	if vet := os.Getenv("DEVOPSY_TEST_DOOR_VET"); vet != "" {
-		side.vets = []remote.DoorVet{{Prefix: "vetted.", Command: vet}}
+		side.vets = []remote.DoorVet{{Label: "vetted.*", Command: vet}}
 	}
 	side.gens = generations{doorDir: os.Getenv("DEVOPSY_TEST_DOOR_GENERATIONS")}
 	side.env = append(side.env, "FAKE_PROBE="+os.Getenv("FAKE_PROBE"))
