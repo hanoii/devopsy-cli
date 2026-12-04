@@ -205,8 +205,8 @@ func Frames(token, text string, relayed bool) [][]byte {
 // (Own), go framed with the session's token (Frames). A Logger writing to one gives it its lines.
 type Prover interface {
 	io.Writer
-	// Own writes text, whole lines of devopsy's own, framed; false when the writer holds no token,
-	// and then it wrote nothing.
+	// Own writes text, whole lines of devopsy's own, each ended by its newline as the Logger gives
+	// them, framed; false when the writer holds no token, and then it wrote nothing.
 	Own(text string) bool
 }
 
@@ -250,7 +250,7 @@ type passingOn struct{ p Prover }
 func (s passingOn) Write(b []byte) (int, error) { return s.p.Write(b) }
 
 func (s passingOn) Proven(line string) {
-	if !s.p.Own(line) {
+	if !s.p.Own(line + "\n") {
 		_, _ = io.WriteString(s.p, line+"\n")
 	}
 }
