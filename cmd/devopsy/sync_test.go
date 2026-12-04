@@ -5179,7 +5179,8 @@ func TestSyncParentCheckRefusalSaysOneError(t *testing.T) {
 // operator's terminal), only @<parent>: @<child>:. The child's devopsy proves its lines with the
 // token it made for its session (--sync-child), and the push passes those on as relayed lines:
 // logged as relayed ('>'), shown under both devopsy's marks, and anything else the child's server
-// says stays its rows, never proven.
+// says stays its rows, never proven, a script the child's devopsy runs for a receive (its claim,
+// a reset's wipe in it, the listing of its services) included.
 func TestSyncMarksTheChildsStreams(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
@@ -5238,6 +5239,15 @@ func TestSyncMarksTheChildsStreams(t *testing.T) {
 	if code != 0 || !strings.Contains(shown, "\ndevopsy@one: devopsy@two:dev: waiting for db to be up") ||
 		!strings.Contains(shown, "\n@one: @two:dev: devopsy: | $ curl err.example") || strings.Contains(shown, "devopsy@two:dev: devopsy: | $ curl") {
 		t.Errorf("the sync at a terminal (%d):\n%s", code, shown)
+	}
+	// A reset's wipe, which the child's receive runs in its claim's script, and the child's
+	// listing of its services, which a script of its own runs too: their devopsy proves its lines.
+	if out, code := s.run(nil, "@devopsy@two:dev", "--reset", "--yes"); code != 0 {
+		t.Fatalf("reset (%d):\n%s", code, out)
+	}
+	log = readString(filepath.Join(s.root, "shop", "dev", s.current("dev"), remote.LogFile))
+	if m := regexp.MustCompile(`(?m)^[0-9-]{10} [0-9:]{8}(.)@two:dev: devopsy: resetting `).FindStringSubmatch(log); m == nil || m[1] != ">" {
+		t.Errorf("the child's wipe logged as %q, want '>':\n%s", m, log)
 	}
 }
 

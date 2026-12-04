@@ -136,14 +136,21 @@ func runSyncChild(args []string) int {
 	if err != nil {
 		return failErr(err)
 	}
-	// The devopsy an exec's script runs proves its lines with the session's token, which the
-	// script takes out of its environment first (remote.ProofTaken); a spool's cat gets none.
+	// The devopsy an exec's script runs proves its lines with the session's token (provenShell);
+	// a spool's cat gets none.
 	shEnv := report.WithProof(os.Environ(), "")
 	if len(req.Exec) > 0 {
-		script = remote.ProofTaken() + script
-		shEnv = report.WithProof(shEnv, token)
+		script, shEnv = provenShell(script)
 	}
 	return failErr(syscall.Exec(sh, []string{"sh", "-c", script}, shEnv))
+}
+
+// provenShell is script, a script of devopsy's own whose stderr is the session's, and the
+// environment to run it with: the session's token in it (proofEnv), which the script takes out
+// first (remote.ProofTaken), so the devopsy it calls proves its lines as the head's function's
+// calls do and nothing else it runs gets the token.
+func provenShell(script string) (string, []string) {
+	return remote.ProofTaken() + script, proofEnv(os.Environ())
 }
 
 // syncChildScript is the script for req, built from the child's facts.
@@ -281,8 +288,9 @@ func receiveOne(r *syncReceive, id, base, toDir, toProject string, env map[strin
 		wipe = remote.SyncExecScript(toDir, toProject, env, []string{cli.SyncServicesFlag, "wipe"})
 	}
 	// Its stdout to stderr, and no stdin: the session's carry rsync's protocol alone.
-	claim := exec.Command("sh", "-c", remote.SyncClaimScript(base, id, r.Volume, toProject, wipe))
-	claim.Stdout, claim.Stderr = os.Stderr, os.Stderr
+	script, shEnv := provenShell(remote.SyncClaimScript(base, id, r.Volume, toProject, wipe))
+	claim := exec.Command("sh", "-c", script)
+	claim.Stdout, claim.Stderr, claim.Env = os.Stderr, os.Stderr, shEnv
 	if err := claim.Run(); err != nil {
 		return 1
 	}
@@ -365,8 +373,9 @@ func syncExecAllowed(args []string, reset bool) bool {
 // and its own uids (listUIDs).
 func childListAt(toDir, toProject string, env map[string]string) ([]childService, uids.Map, error) {
 	var out bytes.Buffer
-	cmd := exec.Command("sh", "-c", remote.SyncExecScript(toDir, toProject, env, []string{cli.SyncServicesFlag, "list"}))
-	cmd.Stdout, cmd.Stderr = &out, errOut
+	script, shEnv := provenShell(remote.SyncExecScript(toDir, toProject, env, []string{cli.SyncServicesFlag, "list"}))
+	cmd := exec.Command("sh", "-c", script)
+	cmd.Stdout, cmd.Stderr, cmd.Env = &out, errOut, shEnv
 	if err := cmd.Run(); err != nil {
 		return nil, uids.Map{}, fmt.Errorf("listing the child's services: %w", err)
 	}
