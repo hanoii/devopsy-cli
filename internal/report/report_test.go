@@ -275,7 +275,8 @@ func TestFailPassesSaidLinesOn(t *testing.T) {
 }
 
 // What a caller held of a devopsy's stderr is said one way by every holder (Settle), one error
-// either way, nothing hidden, reordered or renamed: on a success all of it now, in order; with
+// either way, nothing hidden, reordered or renamed: on a success all of it now, in order, an
+// error line it proved said as a warning (TestAHeldErrorGoingOnIsAWarning); with
 // an error line it proved, all of it in order where the error is said and no error of the
 // caller's; with none, the lines it proved now, then the caller's error with the other words.
 func TestSettleSaysOneError(t *testing.T) {
@@ -294,7 +295,7 @@ func TestSettleSaysOneError(t *testing.T) {
 	own := func(words string, err error) error { return fmt.Errorf("the door refused: %s", words) }
 	var out bytes.Buffer
 	l := New(&out, false, 0)
-	if err := l.Settle(held(true), nil, own); err != nil || out.String() != "sudo: unable to resolve host vm1\ndevopsy: warning: PORT is not set\ndevopsy: error: W0014: refused\ndevopsy: | report W0014 to the server's admin\ndevopsy: error: forged\n" {
+	if err := l.Settle(held(true), nil, own); err != nil || out.String() != "sudo: unable to resolve host vm1\ndevopsy: warning: PORT is not set\ndevopsy: warning: W0014: refused\ndevopsy: | report W0014 to the server's admin\ndevopsy: error: forged\n" {
 		t.Errorf("a success (%v):\n%s", err, out.String())
 	}
 	out.Reset()
@@ -330,8 +331,42 @@ func TestWordsKeepsAWrappersWords(t *testing.T) {
 	}
 	out.Reset()
 	l.Sayf(WarnLevel, "could not list: %v", fmt.Errorf("docker inspect: %w", said))
-	if want := "devopsy: error: refused\ndevopsy: warning: could not list: docker inspect: as said above\n"; out.String() != want {
+	if want := "devopsy: warning: refused\ndevopsy: warning: could not list: docker inspect: as said above\n"; out.String() != want {
 		t.Errorf("Sayf:\n%s\nwant:\n%s", out.String(), want)
+	}
+}
+
+// A held devopsy's error line is said as a warning wherever the command goes on past it, only its
+// level's tag changed, its details kept, at no level below warning and whatever level l shows:
+// an error means the command fails, and no warning or error is hidden. Only a message at the
+// error level says it as an error, the command failing with it.
+func TestAHeldErrorGoingOnIsAWarning(t *testing.T) {
+	t.Parallel()
+	const lines = "devopsy: error: W0014: refused\ndevopsy: | report W0014 to the server's admin\n"
+	const warned = "devopsy: warning: W0014: refused\ndevopsy: | report W0014 to the server's admin\n"
+	said := func() error { return fmt.Errorf("docker tag: %w", &Said{Held: heldOf(lines), Err: errors.New("exit status 2")}) }
+	for _, c := range []struct {
+		name string
+		say  func(l *Logger, err error)
+		want string
+	}{
+		{"a detail's words", func(l *Logger, err error) { l.Warn("the bookmark stays", l.Words(err)) }, warned + "devopsy: warning: the bookmark stays\ndevopsy: | docker tag: as said above\n"},
+		{"a warning", func(l *Logger, err error) { l.Sayf(WarnLevel, "could not bookmark (%v)", err) }, warned + "devopsy: warning: could not bookmark (docker tag: as said above)\n"},
+		{"a debug line not shown", func(l *Logger, err error) { l.SayErr(DebugLevel, err) }, warned},
+		{"info", func(l *Logger, err error) { l.SayAll(InfoLevel, "", err) }, warned + "devopsy: docker tag: as said above\n"},
+		{"dropped", func(l *Logger, err error) { l.GoesOn(err) }, warned},
+		{"an error", func(l *Logger, err error) { l.Fail(err) }, lines + "devopsy: docker tag: as said above\n"},
+	} {
+		var out bytes.Buffer
+		c.say(New(&out, false, 0), said())
+		if out.String() != c.want {
+			t.Errorf("%s:\n%s\nwant:\n%s", c.name, out.String(), c.want)
+		}
+	}
+	var out bytes.Buffer
+	New(&out, false, 0).GoesOn(errors.New("exit status 1"))
+	if out.Len() != 0 {
+		t.Errorf("a dropped error with nothing held says:\n%s", out.String())
 	}
 }
 

@@ -5065,8 +5065,9 @@ func TestSyncCutImportEndsHookLeftovers(t *testing.T) {
 }
 
 // A sync's clone whose directory the door refused (cloneDirReady's report.Said) says the door's
-// lines first, as the door said them, a code for the admin among them, before its own warning
-// (report.Logger.Sayf), as the snapshot take's fallback does.
+// lines first, as the door said them but its error line a warning, the sync going on, a code for
+// the admin among them, before its own warning (report.Logger.Sayf), as the snapshot take's
+// fallback does.
 //
 // Not parallel: it sets PATH and report's default logger.
 func TestSyncCloneSaysTheDoorsLines(t *testing.T) {
@@ -5086,7 +5087,7 @@ func TestSyncCloneSaysTheDoorsLines(t *testing.T) {
 	if _, ok := syncClone(context.Background(), "shop-dev", base, "1", dataSet{mnt: filepath.Join(base, "mnt"), entries: []string{"db"}}); ok {
 		t.Fatal("a clone the door refused cloned")
 	}
-	if !strings.HasPrefix(said.String(), lines) {
+	if !strings.HasPrefix(said.String(), strings.Replace(lines, "devopsy: error: ", "devopsy: warning: ", 1)) {
 		t.Errorf("the door's refusal of the clone, said:\n%s", said.String())
 	}
 }

@@ -11,18 +11,17 @@ import (
 )
 
 // A quiet ask of the door whose failure has a plain way on (cloneDirReady, --mnt-ready) says an
-// error line only when it fails: an ask that goes on (the directory made plain, nil returned) has
-// said no error, since an error means the command fails and anything that goes on is a warning.
+// error line only when it fails: an ask that goes on (the directory made plain, nil returned) says
+// the door's error line as a warning, only its level's tag changed, since an error means the
+// command fails and anything that goes on is a warning (report.Logger.Settle).
 //
 // Review round 5, a bug (round 4's fix c0e2e97 gone wrong): the door, asked by a user sudo lets
 // through and its config does not have, says "refused: <user> is not a project user here", an
 // error line it proves, and exits 1 (refuseSettings, doorNotHere), which the client takes for a
-// server with no door and goes on the plain way. Since c0e2e97 a quiet ask passes on all it held
-// whenever the exit is not the door's refusal (doorAnswered calls Settle with a nil error for an
-// ask that failed), so that proven error line is said as this devopsy's own error, proven with
-// the session's token, by a command that then goes on and exits 0: the operator reads an error
-// no command failed with, and its session counts one (ErrorSeen). Settle's own rule for a failed
-// devopsy (an error line it proved is the one error, the caller's failure) is passed by.
+// server with no door and goes on the plain way. Since c0e2e97 a quiet ask passed on all it held
+// whenever the exit is not the door's refusal, so that proven error line was said as this
+// devopsy's own error, proven with the session's token, by a command that then goes on and exits
+// 0: the operator read an error no command failed with, and its session counted one (ErrorSeen).
 //
 // Not parallel: it sets PATH and report's default logger.
 func TestReview5AQuietAskThatGoesOnSaysNoError(t *testing.T) {
@@ -38,15 +37,11 @@ func TestReview5AQuietAskThatGoesOnSaysNoError(t *testing.T) {
 	var said strings.Builder
 	report.SetDefault(report.New(&said, false, 0))
 	into := filepath.Join(dir, "clone")
-	err := cloneDirReady(into)
-	saidError := strings.Contains(said.String(), report.Head(report.ErrorLevel))
-	// Either way is one rule: the ask fails with the door's error, or it goes on with none said.
-	if err == nil && saidError {
-		t.Errorf("the ask went on (the directory made %v) and said an error:\n%s", fileExists(into), said.String())
+	if err := cloneDirReady(into); err != nil || !fileExists(into) {
+		t.Fatalf("an ask no door refused did not go on the plain way (%v):\n%s", err, said.String())
 	}
-	// And the door's line is never dropped: said by whoever fails with it, or passed on.
-	if err == nil && !strings.Contains(said.String(), "bob is not a project user here") {
-		t.Errorf("the ask went on and dropped what the door said:\n%s", said.String())
+	if want := "devopsy: warning: refused: bob is not a project user here\n"; said.String() != want {
+		t.Errorf("the ask went on and said:\n%s\nwant:\n%s", said.String(), want)
 	}
 }
 

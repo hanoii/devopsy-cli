@@ -478,7 +478,10 @@ func dockerCompose(real string, args []string) int {
 		// What a release is about to bind: steps write in an entry before anything
 		// starts, and only the door may make one. What Docker would make at `up`, sooner.
 		if f, err := a.render(real, os.Environ()); err == nil {
-			_, _ = doorAnswered(false, maxPath, doorAskWait, "entries", f)
+			// A refusal goes on to compose's own config, said as a warning.
+			if _, err := doorAnswered(false, maxPath, doorAskWait, "entries", f); doorRefusedIt(err) {
+				report.SayErr(report.WarnLevel, err)
+			}
 			os.Remove(f)
 		}
 		return doorExec(real, append([]string{"compose"}, args...))

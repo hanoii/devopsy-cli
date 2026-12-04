@@ -3502,11 +3502,12 @@ func TestServerSetupRefusedNeverSaysSetUp(t *testing.T) {
 
 // A project user's release asks the door whether the firewall is right, quietly, and a door
 // that refuses the ask in its own lines (its settings do not read, the space unguarded, no key
-// left: exit 2, report.Said) is a debug line and no more: with no -v nothing is said, the
-// door's lines included (SayErr passes them on only at a level that shows).
+// left: exit 2, report.Said) goes on with a debug line of its own, the door's lines said as
+// warnings whatever the verbosity, only their level's tag changed: the release goes on, and no
+// error or warning of the door's is hidden.
 //
 // Not parallel: it sets PATH, for a sudo that is a door refusing in devopsy's own lines.
-func TestDoorFirewallRefusedInTheDoorsLinesIsADebugLine(t *testing.T) {
+func TestDoorFirewallRefusedInTheDoorsLinesSaysThemAsWarnings(t *testing.T) {
 	bin := t.TempDir()
 	lines := "devopsy: error: W0014: the server's settings for project users do not read\ndevopsy: | report W0014 to the server's admin\n"
 	write(t, filepath.Join(bin, "said"), lines, 0o644)
@@ -3516,8 +3517,8 @@ func TestDoorFirewallRefusedInTheDoorsLinesIsADebugLine(t *testing.T) {
 	if goesOn := warnDoorFirewallTo(report.New(&b, false, 0), askDoorFirewall); !goesOn {
 		t.Error("the release stops on a door that refused the ask")
 	}
-	if b.String() != "" {
-		t.Errorf("with no -v, a refused ask says:\n%s", b.String())
+	if want := strings.Replace(lines, "devopsy: error: ", "devopsy: warning: ", 1); b.String() != want {
+		t.Errorf("with no -v, a refused ask says:\n%s\nwant:\n%s", b.String(), want)
 	}
 }
 

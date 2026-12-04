@@ -355,8 +355,8 @@ func Wrapf(remedies []Remedy, format string, args ...any) *Failure {
 // Said is the failure of a devopsy whose stderr its caller held (Held: a door's refusal, through
 // report on its side, a code for the admin among them), made only when it proved an error line
 // (Logger.Settle), Err the error under it: that line is the one error, and a caller passes Held
-// on in order as it was said (Logger.Replay, by Logger.Words), never folds its lines into a line
-// of its own, so a code's first line stays the first.
+// on in order as it was said (by Logger.Words), never folds its lines into a line of its own, so
+// a code's first line stays the first, a caller that goes on past it saying it as a warning.
 type Said struct {
 	Held *Held
 	Err  error

@@ -522,13 +522,15 @@ func (s *Set) derive(base, rel string, svcs map[string]Service, asIs bool) error
 func (s *Set) unhold(rel string, e, o entry, svc Service, mode string) (entry, error) {
 	tid := s.idOf(rel)
 	if !svc.own(mode) {
-		if _, err := s.Docker.ID(svc.Ref); errors.Is(err, ErrNoImage) {
+		_, err := s.Docker.ID(svc.Ref)
+		if errors.Is(err, ErrNoImage) {
 			s.say(report.InfoLevel, "%s: %s is gone from this server: pulling it", svc.Name, svc.Ref)
 			if err := s.Docker.Pull(svc.Ref); err != nil {
 				s.say(report.ErrorLevel, "%s: could not pull %s: %v", svc.Name, svc.Ref, err)
 				return entry{}, err
 			}
 		}
+		s.log().GoesOn(err)
 		ne := s.entryOf(svc, svc.Ref, mode)
 		ne.DataVersion, ne.Tag = o.DataVersion, o.Tag
 		return ne, nil

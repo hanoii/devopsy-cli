@@ -239,13 +239,15 @@ func (s *Set) Restore(target, against string, fetched bool) (err error) {
 			e.Ref = svc.Ref
 			es = append(es, e)
 		default:
-			if _, err := s.Docker.ID(svc.Ref); errors.Is(err, ErrNoImage) {
+			_, err := s.Docker.ID(svc.Ref)
+			if errors.Is(err, ErrNoImage) {
 				s.say(report.InfoLevel, "%s: %s is gone from this server: pulling it", svc.Name, svc.Ref)
 				if err := s.Docker.Pull(svc.Ref); err != nil {
 					s.say(report.ErrorLevel, "%s: could not pull %s: %v", svc.Name, svc.Ref, err)
 					return err
 				}
 			}
+			s.log().GoesOn(err)
 			e := s.entryOf(svc, svc.Ref, mode)
 			es = append(es, e)
 			if was := ownOf(o); e.Kind != KindOwn && haveOld && was.ID != "" && was.ID != e.ID {

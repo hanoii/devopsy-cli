@@ -519,7 +519,10 @@ func (g *gcScope) find() gcPlan {
 		for _, r := range set.Retryable() {
 			l := gcLeft{Retried: r}
 			if !g.counts {
-				if img, err := set.Docker.Inspect(r.Ref); err == nil && len(img.Tags) <= 1 {
+				// The set says nothing (io.Discard): what a held devopsy said goes on here.
+				img, err := set.Docker.Inspect(r.Ref)
+				report.Default().GoesOn(err)
+				if err == nil && len(img.Tags) <= 1 {
 					l.Last, l.Size = true, img.Size
 				}
 			}
