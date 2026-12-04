@@ -13,6 +13,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/setup"
+	"github.com/hanoii/devopsy-cli/internal/testfile"
 	"github.com/hanoii/devopsy-cli/internal/update"
 )
 
@@ -119,6 +120,22 @@ func TestApplyAfterUpgradeFails(t *testing.T) {
 	out.Reset()
 	if code := applyAfterUpgrade(report.New(&out, false, 0), "/nonexistent", nil); code != 0 || out.Len() != 0 {
 		t.Errorf("not set up (%d):\n%s", code, out.String())
+	}
+}
+
+// The apply an upgrade ends with is the server's devopsy's own, its stderr the session's: it gets
+// the session's token, so its lines arrive proven as the upgrade's did.
+func TestApplyAfterUpgradeProves(t *testing.T) {
+	t.Parallel()
+	exe := filepath.Join(t.TempDir(), "devopsy")
+	if err := testfile.Write(exe, []byte("#!/bin/sh\nprintf '%s' \"${"+remote.ProofEnv+"-none}\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c := exec.Command(os.Args[0])
+	c.Env = append(os.Environ(), "DEVOPSY_TEST_APPLY="+exe)
+	out, err := c.Output()
+	if err != nil || string(out) != proofToken {
+		t.Errorf("the apply was exec'd with the token %q (%v), want the session's", out, err)
 	}
 }
 

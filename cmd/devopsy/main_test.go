@@ -90,6 +90,11 @@ func TestMain(m *testing.M) {
 		mode, ignored, _ := strings.Cut(mode, " ")
 		sshdHelper(mode, ignored, os.Args[1:]) // the sync fakes' sshd
 	}
+	// An upgrade's apply exec'd by a devopsy holding the session's token (TestApplyAfterUpgradeProves).
+	if exe := os.Getenv("DEVOPSY_TEST_APPLY"); exe != "" {
+		proveWith(proofToken)
+		os.Exit(applyAfterUpgrade(report.Default(), exe, []string{remote.ServerSetupFlag, "apply"}))
+	}
 	if vet := os.Getenv("DEVOPSY_TEST_VET_CUT"); vet != "" {
 		vetCutHelper(vet) // TestDoorVetCutBySignal
 	}
