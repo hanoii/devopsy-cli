@@ -647,6 +647,30 @@ func TestReadSinceThroughARotation(t *testing.T) {
 	if strings.Join(got, " ") != "1.old 2.live 3.new" {
 		t.Errorf("read %q through a rotation, want %q", strings.Join(got, " "), "1.old 2.live 3.new")
 	}
+	// logrotate shifts the rotated files before it renames the live log: a read that listed them
+	// before the shift and opens them after reads them again, nothing lost or unread.
+	path = filepath.Join(t.TempDir(), "activity.log")
+	write(path+".2", line("1.old"))
+	write(path+".1", line("2.rotated"))
+	write(path, line("3.live"))
+	shifts := 0
+	r, err = readSince(path, time.Time{}, func() {
+		if shifts++; shifts > 1 {
+			return
+		}
+		for _, mv := range [][2]string{{path + ".2", path + ".3"}, {path + ".1", path + ".2"}} {
+			if err := os.Rename(mv[0], mv[1]); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	got = nil
+	for _, e := range r.Entries {
+		got = append(got, e.Line.Op)
+	}
+	if err != nil || strings.Join(got, " ") != "1.old 2.rotated 3.live" || len(r.Unread) > 0 {
+		t.Errorf("read %q, unread %q (%v) through a shift, want each line once and nothing unread", strings.Join(got, " "), r.Unread, err)
+	}
 }
 
 // ReadSince reads through a rotation's first moment, the log renamed and its new one not made
@@ -675,11 +699,8 @@ func TestReadSinceThroughARotationsRename(t *testing.T) {
 // ReadSince reads every line once while logrotate compresses a rotated file (delaycompress's
 // path.2, after the rotation's create): its compresscmd writes path.2.gz beside path.2, which
 // logrotate removes only once gzip ended, so for a moment both are there, path.2.gz cut short
-// while gzip writes, then whole.
-//
-// Bug: rotatedFiles takes both names of one number and the read takes both (the live log the
-// same file all along, nothing reads again), so a read in that moment lists path.2.gz, cut, as
-// a file it could not read, or, once gzip ended, reads path.2's lines twice.
+// while gzip writes, then whole: one file per number is read (rotatedFiles), path.2, never
+// path.2.gz listed as unread nor path.2's lines read twice.
 func TestReadSinceWhileARotatedFileIsCompressed(t *testing.T) {
 	t.Parallel()
 	line := func(op string) string { return `{"op":"` + op + `","kind":"upload","phase":"note"}` + "\n" }

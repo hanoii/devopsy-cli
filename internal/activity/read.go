@@ -80,11 +80,12 @@ func ReadSince(path string, since time.Time) (Read, error) { return readSince(pa
 // rereads bounds readSince's tries: a rotation is rare, two during one read rarer still.
 const rereads = 5
 
-// readSince is ReadSince, moved called after each try's open of the live log (a test's
+// readSince is ReadSince, moved called after each try's listing of the rotated files (a test's
 // rotation). The live log is opened first (openPast, through a rotation's moments), then the
-// rotated files, all held while read: a rotation meanwhile (the live log's path another file
-// once all are open, or none) has every file read again, as names have moved, so that each
-// line is read once.
+// rotated files, all held while read: a rotation meanwhile (once all are open, the live log's
+// path another file or none, or the rotated files listed again not the ones held, which
+// logrotate shifts and compresses before it renames the live log) has every file read again,
+// as names have moved, so that each line is read once.
 func readSince(path string, since time.Time, moved func()) (Read, error) {
 	for try := 1; ; try++ {
 		r, again, err := readSinceOnce(path, since, moved, try < rereads)
@@ -102,16 +103,12 @@ func readSinceOnce(path string, since time.Time, moved func(), more bool) (r Rea
 		return r, false, err
 	}
 	defer live.Close()
-	if moved != nil {
-		moved()
-	}
 	rotated, err := rotatedFiles(path)
 	if err != nil {
 		return r, false, err
 	}
-	type held struct {
-		name string
-		f    *os.File
+	if moved != nil {
+		moved()
 	}
 	var hs []held
 	defer func() {
@@ -125,7 +122,7 @@ func readSinceOnce(path string, since time.Time, moved func(), more bool) (r Rea
 		f, _ := openRegular(name, os.O_RDONLY)
 		hs = append(hs, held{name, f})
 	}
-	if fi, err := os.Lstat(path); more && (err != nil || !sameFile(fi, live)) {
+	if fi, err := os.Lstat(path); more && (err != nil || !sameFile(fi, live) || rotatedMoved(path, hs)) {
 		return r, true, nil
 	}
 	for _, h := range hs {
@@ -151,6 +148,28 @@ func readSinceOnce(path string, since time.Time, moved func(), more bool) (r Rea
 	return r, false, nil
 }
 
+// held is a rotated file listed, f nil where it could not be opened.
+type held struct {
+	name string
+	f    *os.File
+}
+
+// rotatedMoved says whether path's rotated files, listed again, are no longer hs: another
+// listing, or a name another file now than the one opened, or gone since.
+func rotatedMoved(path string, hs []held) bool {
+	now, err := rotatedFiles(path)
+	if err != nil || len(now) != len(hs) {
+		return true
+	}
+	for i, h := range hs {
+		fi, err := os.Lstat(h.name)
+		if now[i] != h.name || err != nil || (h.f != nil && !sameFile(fi, h.f)) {
+			return true
+		}
+	}
+	return false
+}
+
 // sameFile says whether fi, a path's, is f's file, by its inode.
 func sameFile(fi os.FileInfo, f *os.File) bool {
 	st, ok := fi.Sys().(*syscall.Stat_t)
@@ -167,29 +186,33 @@ func inoOf(f *os.File) uint64 {
 	return 0
 }
 
-// rotatedFiles are path's rotated files, the oldest (the highest number) first.
+// rotatedFiles are path's rotated files, one per number, the oldest (the highest number)
+// first: path.N over path.N.gz, which gzip writes beside it, cut short until it ends, path.N
+// removed only then.
 func rotatedFiles(path string) ([]string, error) {
 	names, err := filepath.Glob(path + ".*")
 	if err != nil {
 		return nil, err
 	}
-	type rotated struct {
-		name string
-		n    int
-	}
-	var rs []rotated
+	byNum := map[int]string{}
 	for _, name := range names {
-		num := strings.TrimSuffix(strings.TrimPrefix(name, path+"."), ".gz")
+		num, gz := strings.CutSuffix(strings.TrimPrefix(name, path+"."), ".gz")
 		n, err := strconv.Atoi(num)
 		if err != nil || n <= 0 {
 			continue
 		}
-		rs = append(rs, rotated{name, n})
+		if _, ok := byNum[n]; !ok || !gz {
+			byNum[n] = name
+		}
 	}
-	sort.Slice(rs, func(i, j int) bool { return rs[i].n > rs[j].n })
-	out := make([]string, len(rs))
-	for i, x := range rs {
-		out[i] = x.name
+	nums := make([]int, 0, len(byNum))
+	for n := range byNum {
+		nums = append(nums, n)
+	}
+	sort.Sort(sort.Reverse(sort.IntSlice(nums)))
+	out := make([]string, len(nums))
+	for i, n := range nums {
+		out[i] = byNum[n]
 	}
 	return out, nil
 }
