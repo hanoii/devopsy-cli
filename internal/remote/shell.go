@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
@@ -166,11 +167,40 @@ func lockNow(fd int, opt string) string { return fmt.Sprintf("flock -n %s%d", op
 const staleHolders = `if [ -e "$base/` + SyncImportingFile + `" ] || [ -e "$base/` + SyncHoldingFile + `" ]; then rm -f "$base/` + SyncImportingFile + `" "$base/` + SyncHoldingFile + `"; fi
 `
 
+// heldAlone is what a script runs once it holds the environment's release lock exclusively,
+// before anything reads the environment: the activity's sweep (an operation killed outright
+// ends as cut), then staleHolders. Every script taking the lock so runs it, through releaseLock
+// or on its own (va_apply).
+var heldAlone = ActivitySweep + staleHolders
+
+// SweepState is what the sweep reads of $base: what --status reads of a cut (CutLines, the
+// lock the sweep's own) and the current release, or with none the newest release when it
+// failed, in --status' lines.
+var SweepState = CutLines("false") + `if [ -n "$cl_cur" ]; then
+  printf 'release\t%s\n' "${cl_cur#releases/}"
+else
+` + noneStatus + `fi
+`
+
+// ActivitySweep is the activity's sweep, run by whoever holds the environment's release lock
+// exclusively: --activity-write sweep, given what --status reads of a cut (CutLines, the lock
+// its own) and its current release (CutLines' reading, in --status' line), words each
+// operation killed outright as cut where --status finds it, before
+// staleHolders removes what it reads; behind a glob, so no devopsy starts where no record is.
+var ActivitySweep = `for act_f in "$base"/` + activity.RecordPrefix + `*; do
+  [ -e "$act_f" ] || break
+  {
+` + indent(SweepState, "    ") + `  } 2>/dev/null | devopsy ` + ActivityWriteFlag + ` sweep "$base" >/dev/null 2>&1 || true
+  break
+done
+`
+
 // releaseLock takes the environment's release lock on fd 9 (lockWait,
 // shared or exclusive), creating $base first with create; without it, a
 // $base gone meanwhile fails. A lock taken on a .lock that --destroy
 // removed while it waited is no lock (whoever opens
-// the path next locks another file), so it opens the path again.
+// the path next locks another file), so it opens the path again. Held
+// exclusively, heldAlone follows; shared, staleHolders alone.
 func releaseLock(shared, create bool) string {
 	mk := `[ -d "$base" ] || { devopsy --say error "$base is gone"; exit 1; }`
 	if create {
@@ -181,6 +211,10 @@ func releaseLock(shared, create bool) string {
 	// wait only where it can, so the loop never spins. Then staleHolders.
 	// The environment named by the session's address, which the operator knows it by, else
 	// by its directory (env_on).
+	held := heldAlone
+	if shared {
+		held = staleHolders
+	}
 	return `while :; do
   ` + mk + `
   exec 9>"$base/.lock"
@@ -188,7 +222,7 @@ func releaseLock(shared, create bool) string {
   ` + lockWait(9, shared, "the release running on ${env_on:-$base}") + `
   if [ -z "$rl_check" ] || [ /dev/fd/9 -ef "$base/.lock" ]; then break; fi
 done
-` + staleHolders
+` + held
 }
 
 // removeBase removes $base under its release lock (releaseLock): moved
@@ -284,6 +318,11 @@ const (
 // its script fetches and restores again: between devopsy's pieces only, every failure of
 // devopsy's exiting 1.
 const ImagesRebuildExit = 4
+
+// ImagesRefusedExit is --images check's and restore's exit when a check refused the release
+// (images.ErrRefused, said), which an activation's activity writes as refused: between
+// devopsy's pieces only, the activation exiting 1 as for any failure.
+const ImagesRefusedExit = 5
 
 // SettingsRefusedExit is --release-settings' exit when it refused the environment it was
 // given, having said why: the script then stops without a line of its own.

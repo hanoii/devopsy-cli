@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -137,13 +138,25 @@ func TestHelpAsked(t *testing.T) {
 }
 
 // Every flag of Flags has help, whose Usage lines are its usage in a usage error: but -v and
-// --help, which main takes before any flag's help (devopsy -v --help is devopsy's help). Each
-// help's lines but its synopsis fit 80 columns, as the bare help's do (TestUsage).
+// --help, which main takes before any flag's help (devopsy -v --help is devopsy's help). Its
+// Usage lines name every option its Args does (--[no-]x as --x and --no-x): the two are written
+// apart. Each help's lines but its synopsis fit 80 columns, as the bare help's do (TestUsage).
 func TestEveryFlagHasHelp(t *testing.T) {
 	t.Parallel()
+	option := regexp.MustCompile(`--(\[no-\])?[a-z][a-z-]*`)
 	for _, f := range flagsWhere(func(Scope) bool { return true }) {
-		if _, ok := RemoteCommandHelp[f.Name]; !ok && f.Name != "-v" && f.Name != "--help" {
+		help, ok := RemoteCommandHelp[f.Name]
+		if !ok && f.Name != "-v" && f.Name != "--help" {
 			t.Errorf("%s has no help", f.Name)
+		}
+		// Its usage: the lines up to the first blank one.
+		usage, _, _ := strings.Cut(help, "\n\n")
+		for _, o := range option.FindAllString(f.Args, -1) {
+			for _, want := range slices.Compact([]string{strings.Replace(o, "[no-]", "", 1), strings.Replace(o, "[no-]", "no-", 1)}) {
+				if ok && !regexp.MustCompile(regexp.QuoteMeta(want)+`([^a-z-]|$)`).MatchString(usage) {
+					t.Errorf("%s's help never names %s in its usage, which its Args (%q) do", f.Name, want, f.Args)
+				}
+			}
 		}
 	}
 	for name, help := range RemoteCommandHelp {

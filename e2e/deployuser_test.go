@@ -22,6 +22,18 @@ func recordDeployUser(t *testing.T, name, user string) {
 	}
 }
 
+// setupRecord makes the deploy user's setup record (server.yaml) where it has none, the one
+// sign of a server --server-setup set up, removed after the test (resetLane too).
+func setupRecord(t *testing.T) {
+	t.Helper()
+	t.Cleanup(func() {
+		srv(t, "[ ! -e ~/.config/devopsy/server.yaml.e2e-made ] || rm -f ~/.config/devopsy/server.yaml ~/.config/devopsy/server.yaml.e2e-made")
+	})
+	if out, code := srv(t, "mkdir -p ~/.config/devopsy && if [ ! -e ~/.config/devopsy/server.yaml ]; then echo '{}' >~/.config/devopsy/server.yaml && touch ~/.config/devopsy/server.yaml.e2e-made; fi"); code != 0 {
+		t.Fatalf("the deploy user's setup record (%d): %s", code, out)
+	}
+}
+
 // A second user in the docker group, logged in by sshd with the operator's key, is refused by
 // its session's first call once the server records its deploy user, W0009 offering the command
 // it ran as the deploy user on the host as typed, and nothing read; the deploy user goes on.
@@ -37,12 +49,7 @@ func TestDeployUserRefusesAnotherLogin(t *testing.T) {
 	}
 	// The deploy user set up by devopsy and not recorded yet: the second user's setup refuses to
 	// record itself, in its plan, naming the deploy user and the way to run it as that user.
-	t.Cleanup(func() {
-		srv(t, "[ ! -e ~/.config/devopsy/server.yaml.e2e-made ] || rm -f ~/.config/devopsy/server.yaml ~/.config/devopsy/server.yaml.e2e-made")
-	})
-	if out, code := srv(t, "mkdir -p ~/.config/devopsy && if [ ! -e ~/.config/devopsy/server.yaml ]; then echo '{}' >~/.config/devopsy/server.yaml && touch ~/.config/devopsy/server.yaml.e2e-made; fi"); code != 0 {
-		t.Fatalf("the deploy user's setup record (%d): %s", code, out)
-	}
+	setupRecord(t)
 	// Its home closed to other users (mode 700, as Debian makes them): the plan asks as root
 	// what the second user cannot read, and refuses before the question, never offering to
 	// record the second user.
@@ -80,4 +87,3 @@ func TestDeployUserTellsAProjectUserByItsUID(t *testing.T) {
 		t.Errorf("a login of an unlisted uid naming the project user %s in $USER passed the deploy user's check (%d):\n%s", pu, code, out)
 	}
 }
-

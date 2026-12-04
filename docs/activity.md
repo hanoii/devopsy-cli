@@ -5,8 +5,11 @@ the whole server, `/var/lib/devopsy/activity.log`, which outlives the
 environments it names. `--server-setup` makes it ([Servers](servers.md#--server-setup)),
 and `--upgrade` makes it on a server set up before it.
 
-What writes to it so far: `--server-setup` and `--upgrade`, a line each
-when their apply ends, once the server was set up.
+What writes to it so far, once the server was set up: a release, a
+rollback, a full or `--no-code` restore and a reload, a line as each
+starts and one as it ends, with notes between them (the upload, the
+switch, a role taken, a pruning that failed); and
+`--server-setup` and `--upgrade`, a line each when their apply ends.
 
 ## Reading it
 
@@ -14,17 +17,30 @@ when their apply ends, once the server was set up.
 devopsy @vm1: --activity               # the last day
 devopsy @vm1: --activity --since 7d    # the last week, the rotated files included
 devopsy @prod --activity               # the lines of that environment alone
+devopsy @vm1: --activity --follow      # then each line as it is written, until Ctrl-C
 devopsy @vm1: --activity --json        # the lines as the log holds them
 ```
 
 `--since` takes days (`7d`) or a duration (`36h`, `90m`); the default is
-a day. The view lists a line a row, the oldest first: its time in the
-operator's zone, the environment (`(server)` for the server's own), the
-kind, its result, who ran it and what it did. `--json` prints the lines
-as they are, one JSON object a line, for agents and log shippers; at a
-terminal, a control character in them shows escaped, as in everything
-devopsy prints. An environment of a project with instances needs its
-instance in the address.
+a day. The view lists an operation a row, the oldest first: its time in
+the operator's zone, the environment (`(server)` for the server's own),
+the kind, its result, how long it took, who ran it and its words. Its
+notes (the upload, the switch, a role) follow it, indented. An
+operation with no end yet is `running` while it runs, or `cut` when it
+was killed and the next command to lock its environment has not ended
+it yet; one whose end was never written says `no end written`. An
+upload whose release stopped before its start, waiting for another
+release, is a row of its own. Under the view, the last release,
+rollback or restore that did not go live cleanly is named with the
+`--log` that shows why.
+
+`--follow` then shows each line as it is written, a row each, until
+interrupted; it ends on the server with its session. `--json` prints
+the lines as they are, one JSON object a line, for agents and log
+shippers, an operation still open as `{"open":<its start>,"state":"running"}`
+(or `"cut"`) after them; at a terminal, a control character in them
+shows escaped, as in everything devopsy prints. An environment of a
+project with instances needs its instance in the address.
 
 Without a server, `--activity` reads the log of the Linux server it runs
 on (in `--shell-host`). The log is the deploy user's to read; a project
@@ -43,17 +59,24 @@ Its keys come in this order, each where it has a value:
 | `t` | the server's clock, UTC, to the millisecond |
 | `op` | the invocation's id, the same in every session one devopsy opens; a server's devopsy that opens a session of its own (a sync across servers) gives it its own |
 | `kind` | what it was, one of the kinds below |
-| `phase` | `end`: the line is written as the operation ends |
-| `result` | on an end: `ok`, `failed` or `refused` (a check refused it before anything changed) |
+| `phase` | `start`, `end`, or `note` (a line within an operation); an operation of one line has its `end` alone |
+| `result` | on an end, below |
+| `step`, `exit` | on an end that is not `ok`: the step it failed in and its exit code |
+| `at` | on a `cut` end: where it was cut off, `switch` (past its switch), `restart` (bringing the release before back after a failure), `live` (once live, what follows its switch, its after steps and the prune, left), `down` (a first release whose run step failed, cut off as it was taken down: nothing is current), `data` (its data left incomplete), `stopped` (with what it stopped down) or `before` (before its switch, nothing live changed); a `--no-code` restore's is `data` or `stopped`, or none |
 | `env` | the environment, as its directory under the release root: `<project>/[<instance>/]<environment>`; none for the server's own |
-| `v`, `was` | the server's devopsy, and the one before it on an upgrade |
+| `release`, `snapshot` | the release and the snapshot it is on, by id |
+| `took` | on an end but a `cut` one, the milliseconds since its start |
+| `v`, `was` | the server's devopsy, on a start and on the setup's lines, and the one before it on an upgrade |
+| `commit`, `branch`, `dirty`, `mode` | on an upload's note: the commit and branch the release was made from, whether the checkout had changes not committed, and its images' mode |
+| `role` | on a role's note, the role |
+| `prev` | on an end that went `back` or `back-down`, the release current again, and on a cut at its `restart`, the release restarted |
 | `changed` | what it changed, by name, at most 20, the rest counted in `more` |
 | `user` | the login that ran it |
 | `by` | who the session says runs it: the operator's user and host, or the CI's user |
 | `from` | the client's address and port, as the session's SSH connection says |
 | `run` | the CI run's URL, from `DEVOPSY_RUN_URL` on the operator's side ([CI](servers.md#ci)) |
 | `msg` | the line in words |
-| `pid`, `boot` | the process that wrote it, and the kernel's boot id |
+| `pid`, `boot` | the process that wrote it, and the kernel's boot id; on an operation's end, those of its start, whoever wrote the end |
 
 `by`, `from` and `run` are what the session claims: the deploy user can
 set them. `user` is the login. sshd's log names the key that logged in
@@ -62,12 +85,52 @@ from the same address and port.
 A line longer than 4 KiB has its words cut, then its `changed` list
 counted instead.
 
+An end's `result` is one of:
+
+| Result | What |
+|---|---|
+| `ok` | it went through |
+| `failed` | it failed: for an activation, before its switch, nothing live changed, but a restore whose data step or a `--no-code` restore whose run step failed leaves its mark, which `--status` says |
+| `refused` | a check refused it before anything changed |
+| `cancelled` | the session dropped, went silent or was interrupted before anything live changed |
+| `busy` | it gave up waiting for a lock, nothing changed (exit 75) |
+| `cut` | it ended with no end of its own (killed outright, a reboot, Docker not answering past its switch): written by the next command that locks the environment, in the words `--status` says it in |
+| `after-failed` | it went live, then a step after the switch failed: it stays live |
+| `back` | its run step failed past the switch, and the release before is live again |
+| `back-down` | its run step failed past the switch, and the release before is current again, but its restart failed or could not run, so its services may be down |
+| `down` | a first release's run step failed: nothing is current |
+
+## An operation's lines
+
+A release, a rollback, a restore and a reload write a `start` once they
+hold the environment's lock, and one `end`, whoever is left to write it:
+the operation itself on any exit; the session's watcher, `cancelled`,
+when the session drops before the switch; or, for one killed outright,
+the next command that locks the environment, `cut`. A refusal before the
+lock (another release running, a wait for it given up) writes nothing:
+a release that stops there has its upload's note alone. In the rare case
+of a writer killed while it writes the end, the operation keeps its
+`start` and no end, which the view says.
+
+While one runs, a file in the environment's directory,
+`.devopsy-activity.<kind>.<pid>`, holds its start's fields, locked for as
+long as it runs.
+
 ## Kinds
 
 | Kind | Written | Its words |
 |---|---|---|
 | `server-setup` | at the end of `--server-setup`'s apply, and of the apply `--upgrade` runs again on a server whose last apply failed, with no devopsy replaced | `the server's setup applied: <what changed>`, or that it changed nothing, was refused before anything changed, or failed and what it changed before |
 | `upgrade` | at the end of the apply `--upgrade` runs after replacing devopsy, on a server `--server-setup` set up | `devopsy upgraded from <was> to <v>`, with what its setup's apply changed, or that it was refused before anything changed, or failed |
+| `release` | as a release starts and ends | `release <release> started`, `went live`, or how it ended (its result's words) |
+| `rollback` | as a rollback starts and ends | `the rollback to <release> started`, `went through`, or how it ended |
+| `restore` | as a full restore (a release made from a snapshot) starts and ends | `the restore of snapshot <snapshot> as <release> started`, `went live`, or how it ended |
+| `restore-data` | as a `--no-code` restore starts and ends | `the restore of snapshot <snapshot>'s data started`, `done`, or how it ended |
+| `reload` | as a reload starts and ends | `the reload of <release> started`, `done`, or how it ended |
+| `upload` | a note, once a release's upload is in place | `release <release> uploaded (<mode> mode), from <branch> at <commit>`, and whether it had changes not committed |
+| `switch` | a note, at an activation's switch | `current is now <release>` |
+| `role` | a note, at the switch of a release that takes a role no running container held | `role <role> taken by <env>` |
+| `prune` | a note, when pruning after a release failed: the release stays live | `pruning after release <release> failed` |
 
 `changed` names the setup's items as `--server-setup` shows them (for
 example `socket buffers`, `daemon.json's logs`, `Docker's restart`).

@@ -3,9 +3,11 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
@@ -214,12 +216,25 @@ func TestDestroyDataKilledSays(t *testing.T) {
 // says so: --status and --releases name it CUT with what finishes it; a
 // --rollback run again finishes the cut one; a release replaces it; a
 // sync's run step (the release's own, run again) clears a cut release's.
+// The activity log ends each cut operation as cut, where --status finds it,
+// once the next script holds the release lock (its sweep).
 func TestActivationCutPastSwitch(t *testing.T) {
 	t.Parallel()
 	if _, err := os.Stat("/proc/self/stat"); err != nil {
 		t.Skip("no /proc: the fake finds the activation's shell there")
 	}
-	s := newSyncSetup(t)
+	s, host := activitySetup(t)
+	// The last cut end in the log, as its kind, release, where it was cut and the release
+	// current again.
+	lastCut := func() string {
+		c := ""
+		for _, l := range activityLines(t, host) {
+			if l.Phase == activity.PhaseEnd && l.Result == activity.ResultCut {
+				c = l.Kind + " " + l.Release + " " + l.At + " " + l.Prev
+			}
+		}
+		return c
+	}
 	s.envConfig("solo", "{rollback: deploy}")
 	base := filepath.Join(s.root, "shop", "solo")
 	mark := filepath.Join(base, remote.ActivatingFile)
@@ -246,9 +261,19 @@ func TestActivationCutPastSwitch(t *testing.T) {
 	if out, _ := s.run(nil, "@solo", "--releases"); !strings.Contains(out, ids[1]) || !strings.Contains(out, "  CUT") {
 		t.Errorf("--releases after a cut rollback:\n%s", out)
 	}
+	if c := lastCut(); c != "" {
+		t.Errorf("a cut rollback ended before a lock-taker swept it: %s", c)
+	}
+	// Until then, --activity lists it as cut, by its open record.
+	if out, code := s.run(nil, "@solo", "--activity"); code != 0 || !regexp.MustCompile(`\n\S+ \S+ +shop/solo +rollback +cut +`).MatchString(out) {
+		t.Errorf("--activity before the sweep (%d):\n%s", code, out)
+	}
 	out, code := s.run(nil, "@solo", "--rollback", "--yes")
 	if code != 0 || s.current("solo") != "releases/"+ids[1] || !strings.Contains(out, "finishing the rollback to "+ids[1]+" from "+ids[2]) || !fileExists(filepath.Join(base, "releases", ids[2], remote.RolledBackFile)) || fileExists(mark) {
 		t.Errorf("a rollback over a cut one (%d), current %q, mark %q:\n%s", code, s.current("solo"), readString(mark), out)
+	}
+	if c := lastCut(); c != "rollback "+ids[1]+" "+activity.AtSwitch+" " {
+		t.Errorf("the cut rollback's end: %q", c)
 	}
 	if out, _ := s.run(nil, "@solo", "--status"); strings.Contains(out, "cut off") {
 		t.Errorf("--status after the rollback finished:\n%s", out)
@@ -260,11 +285,14 @@ func TestActivationCutPastSwitch(t *testing.T) {
 	if cut == ids[1] || !strings.HasPrefix(readString(mark), cut+"\trelease\t"+ids[1]+"\t") {
 		t.Fatalf("a release killed past its switch: current %q, mark %q:\n%s", cut, readString(mark), out)
 	}
-	if out, _ := s.run(nil, "@solo", "--status"); !strings.Contains(out, "the release of "+cut+" was cut off past its switch: its run step may not have run\n            | to fix it:\n            | release it again:\n            | $ devopsy @solo --release\n") {
+	if out, _ := s.run(nil, "@solo", "--status"); !strings.Contains(out, "release "+cut+" was cut off past its switch: its run step may not have run\n            | to fix it:\n            | release it again:\n            | $ devopsy @solo --release\n") {
 		t.Errorf("--status after a cut release:\n%s", out)
 	}
 	if out, code := s.run(nil, "@solo", "--release", "--yes"); code != 0 || fileExists(mark) {
 		t.Errorf("a release over a cut one (%d), mark %q:\n%s", code, readString(mark), out)
+	}
+	if c := lastCut(); c != "release "+cut+" "+activity.AtSwitch+" " {
+		t.Errorf("the cut release's end: %q", c)
 	}
 
 	// Bug (review round 9): an activation whose run step fails goes back
@@ -297,6 +325,9 @@ func TestActivationCutPastSwitch(t *testing.T) {
 	}
 	if out, code := s.run(nil, "@solo", "--release", "--yes"); code != 0 {
 		t.Fatalf("a release (%d):\n%s", code, out)
+	}
+	if c := lastCut(); c != "rollback "+failed+" "+activity.AtRestart+" "+cur {
+		t.Errorf("the rollback cut in its restart's end: %q", c)
 	}
 
 	// Bug (review round 9): a session lost, or its shell killed, between

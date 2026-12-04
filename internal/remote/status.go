@@ -134,14 +134,7 @@ fi
 // mark is then what is running: a restore's, an import's, a sync's).
 var EnvStatus = fmt.Sprintf(`cur=$(readlink "$base/current" 2>/dev/null || true)
 if [ -z "$cur" ] || [ ! -d "$base/$cur/.devopsy" ]; then
-  # The newest release when it failed: a first one that did not go live.
-  r=$(`+newestRelease+`) || true
-  if [ -n "$r" ] && [ -e "$base/releases/$r/`+FailedFile+`" ]; then
-    printf 'none\t%%s\n' "$r"
-  else
-    echo none
-  fi
-else
+`+strings.ReplaceAll(noneStatus, "%", "%%")+`else
   cur=${cur%%/`+CodeDir+`}
   printf 'release\t%%s\t' "${cur#releases/}"
   tr -d '\n' < "$base/$cur/%s" 2>/dev/null || true
@@ -155,42 +148,58 @@ else
   # Where the release went and its parent, as its release resolved both:
   # --server-info nests a child under the environment its parent is here.
   sed -n "s/^DEVOPSY_TARGET='\(.*\)'\$/target`+"\t"+`\1/p; s/^DEVOPSY_PARENT_TARGET='\(.*\)'\$/parent`+"\t"+`\1/p" "$base/$cur/`+TargetEnvFile+`" 2>/dev/null || true
-  # An activation cut off past its switch (ActivatingFile), its run step
-  # perhaps never run: its line, while nothing holds the lock and its
-  # release is current (as --releases' CUT: one cut before its switch is
-  # still pending).
-  if [ -e "$base/`+ActivatingFile+`" ] && ! `+LockBusy+` && [ "$(cut -f1 "$base/`+ActivatingFile+`")" = "${cur#releases/}" ]; then printf 'cut\t%%s\n' "$(cat "$base/`+ActivatingFile+`")"; fi
 fi
 `+partialStatus+`
 if `+LockBusy+`; then echo busy; fi
 `, RecordFile)
 
+// noneStatus prints the line of an environment with nothing current: "none", with the newest
+// release's id when it failed (a first one that did not go live, or was taken down).
+var noneStatus = `  r=$(` + newestRelease + `) || true
+  if [ -n "$r" ] && [ -e "$base/releases/$r/` + FailedFile + `" ]; then
+    printf 'none\t%s\n' "$r"
+  else
+    echo none
+  fi
+`
+
 // partialStatus prints StatusScript's sync lines: "syncing" while a
-// sync's holder holds the lock, "importing" while an import does,
+// sync into the environment holds its sync lock, "importing" while an import does,
 // "snapshot" while a snapshot is taken, else "source" while a sync from
-// it (or an export) holds its sync lock, and
-// the partial line: the mark's content, or empty for a sync's files
-// nobody settled yet; unmarked, the left line names what the record
-// holds stopped while nothing holds the locks. A sync is checked first: a --release-sync of an
-// import-marked child reads "syncing".
-var partialStatus = `if ` + SyncRunning + `; then
+// it (or an export) holds its sync lock, "wiping" for a reset cut in its wipe, then
+// CutLines' lines while nothing holds the release lock. A sync is checked first: a
+// --release-sync of an import-marked child reads "syncing". Inside EnvStatus's format.
+var partialStatus = strings.ReplaceAll(`if `+SyncRunning+`; then
   echo syncing
-elif ` + ImportRunning + `; then
+elif `+ImportRunning+`; then
   echo importing
 fi
-if ` + SnapshotRunning + `; then
+if `+SnapshotRunning+`; then
   echo snapshot
-elif ` + SourceBusy + `; then
+elif `+SourceBusy+`; then
   echo source
 fi
-if ` + WipingCut + `; then echo wiping; fi
+if `+WipingCut+`; then echo wiping; fi
+`+CutLines(LockBusy), "%", "%%")
+
+// CutLines prints what an operation cut off left in $base, the lines --status reads of it
+// (parseStatus) and the activity's sweep words a cut from (heldAlone): "cut" with the activating
+// mark (ActivatingFile) once its release is current (one cut before its switch is still pending,
+// as --releases' CUT says); "partial" with the mark (SyncIncompleteFile), or empty for a sync's
+// files no holder settled; else "left" with what one killed outright left stopped, unmarked (the
+// next lock-taker starts it, settleStops). All but the mark only where busy, the shell's test of
+// the release lock held by another, fails.
+func CutLines(busy string) string {
+	return `cl_cur=$(readlink "$base/current" 2>/dev/null || true)
+cl_cur=${cl_cur%/` + CodeDir + `}
+if [ -e "$base/` + ActivatingFile + `" ] && ! ` + busy + ` && [ "$(cut -f1 "$base/` + ActivatingFile + `")" = "${cl_cur#releases/}" ]; then printf 'cut\t%s\n' "$(cat "$base/` + ActivatingFile + `")"; fi
 if [ -e "$base/` + SyncIncompleteFile + `" ]; then
-  printf 'partial\t%%s\n' "$(cat "$base/` + SyncIncompleteFile + `" 2>/dev/null)"
-elif { [ -e "$base/` + SyncStartedFile + `" ] || [ -e "$base/` + SyncTakenFile + `" ]; } && ! ` + LockBusy + `; then
+  printf 'partial\t%s\n' "$(cat "$base/` + SyncIncompleteFile + `" 2>/dev/null)"
+elif { [ -e "$base/` + SyncStartedFile + `" ] || [ -e "$base/` + SyncTakenFile + `" ]; } && ! ` + busy + `; then
   printf 'partial\t\n'
-elif [ -s "$base/` + SyncStateFile + `" ] && ! ` + LockBusy + ` && ! ` + SourceBusy + `; then
-  # What an operation killed outright left stopped, unmarked: the next
-  # lock-taker starts it (settleStops).
-  left=$(sed -n -e 's/^stop //p' -e 's/^snapshot [^ ]* //p' "$base/` + SyncStateFile + `" | awk '!seen[$0]++' | tr '\n' ' ')
-  [ -z "$left" ] || printf 'left\t%%s\n' "$left"
-fi`
+elif [ -s "$base/` + SyncStateFile + `" ] && ! ` + busy + ` && ! ` + SourceBusy + `; then
+  cl_left=$(sed -n -e 's/^stop //p' -e 's/^snapshot [^ ]* //p' "$base/` + SyncStateFile + `" | awk '!seen[$0]++' | tr '\n' ' ')
+  [ -z "$cl_left" ] || printf 'left\t%s\n' "$cl_left"
+fi
+`
+}

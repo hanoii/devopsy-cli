@@ -34,7 +34,7 @@ cur=$(readlink "$base/current" 2>/dev/null || true)
 syncing=; if `+SyncRunning+`; then syncing=1; fi
 # An activation cut off past its switch (ActivatingFile, nothing holding
 # the lock): the release it made current.
-cut_id=; if read_activating && ! `+LockBusy+`; then cut_id=$act_id; fi
+cut_id=; if read_activating && ! `+LockBusy+`; then cut_id=$ra_id; fi
 `+releasesListed+` | while read -r r; do
   c=-; [ "releases/$r/`+CodeDir+`" = "$cur" ] && c=current
   # A pending release is under way while its activation holds its

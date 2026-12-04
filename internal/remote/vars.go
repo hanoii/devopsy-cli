@@ -337,7 +337,7 @@ va_apply() (
     [ -e "$base/.lock" ] || exit 1
     exec 7<"$base/.lock"
     ` + lockNow(7, "") + ` 2>/dev/null || { printf '` + VarsApplied + `%s\tbusy\n' "$2"; exit 0; }
-    ` + staleHolders + `  fi
+` + indent(heldAlone, "    ") + `  fi
   if [ ! -L "$base/current" ] || [ ! -d "$base/current/.devopsy" ]; then
     printf '` + VarsApplied + `%s\tfirst\n' "$2"
   elif [ -e "$base/` + SyncIncompleteFile + `" ] || [ -e "$base/` + SyncStartedFile + `" ] || [ -e "$base/` + SyncTakenFile + `" ]; then

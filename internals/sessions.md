@@ -45,6 +45,7 @@ How a release notices its operator gone, what a signal may stop, how a release g
 - Only a zero byte before any answer disarms: an answer that early is an abort, with the session's end right behind it.
 - `prelude` removes a watcher's file only once its script is gone (`kill -0` on the pid in its name): a holder arms its own before it waits for the lock.
 - `waitBeat` gives up two beats past the longest quiet time, takes the file itself and goes the way of a session gone: a watcher killed outright never answers and must not hold a script.
+- With `--record`, the watcher ends the operation's activity record as `cancelled` once it took the armed file, before its SIGTERM (internals/activity.md).
 - `TestWaitBeatWithoutWatcher` takes 20 s by design, two beats past the longest quiet time: never shorten it.
 - When the watcher won, the undo writes to `ServerLogFile` (a `cancel.<pid>` part, shown by `--log` at the end), never to the session and never through a signal: nobody reads the session, a write into its full buffers blocks with the lock held, and a signal sent before the watcher handled it would kill it.
 

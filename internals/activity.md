@@ -1,6 +1,6 @@
 # Activity
 
-The server's activity log, `/var/lib/devopsy/activity.log`, and `--activity`. Code: `internal/activity/` (the line, the kinds' registry, `Append`, the reader), `cmd/devopsy/activity.go` (what every line carries, the setup's item, `--server-setup`'s and `--upgrade`'s lines), `cmd/devopsy/activity_view.go` (`--activity`, `--activity-read`), `internal/setup/activity.go` (the item's facts and the rotation's text), `internal/remote/serversetup.go` (`ActivityRootScript`), `internal/remote/session.go` (the op, `by` and `run` through sessions). User docs: `docs/activity.md`, `docs/servers.md`, `docs/config.md`, `docs/codes.md` (`W0016`).
+The server's activity log, `/var/lib/devopsy/activity.log`, and `--activity`. Code: `internal/activity/` (the line, the kinds' registry, `Append`, the reader), `cmd/devopsy/activity.go` (what every line carries, the setup's item, `--server-setup`'s and `--upgrade`'s lines), `cmd/devopsy/activity_view.go` (`--activity`, `--activity-read`), `cmd/devopsy/activity_write.go` (`--activity-write`), `internal/activity/record.go` (an operation's record), `internal/remote/activityscript.go` (the scripts' helpers), `internal/setup/activity.go` (the item's facts and the rotation's text), `internal/remote/serversetup.go` (`ActivityRootScript`), `internal/remote/session.go` (the op, `by` and `run` through sessions). User docs: `docs/activity.md`, `docs/servers.md`, `docs/config.md`, `docs/codes.md` (`W0016`).
 
 ## Lines
 
@@ -21,7 +21,7 @@ The server's activity log, `/var/lib/devopsy/activity.log`, and `--activity`. Co
 - Only the server's devopsy writes a line, through `activity.Log.Append`, never a script's `echo`: one writer keeps the format, the caps and the escaping in one place.
 - `Append` opens the file `O_WRONLY|O_APPEND` without `O_CREAT` for each line and writes it in one `write`, then `fsync`: concurrent writers never interleave, and the directory is root's.
 - The writer and the reader open the log with `O_NONBLOCK` and `O_NOFOLLOW` and take a regular file only (`openRegular`): a pipe at its path would hold them, and a link would lead the lines into whatever file it names.
-- The reader keeps a line's first 64 KiB and drops the rest (`readLine`): one line no writer of devopsy's wrote costs only itself.
+- Every read of a line, the log's, a rotated file's, `Follow`'s and a record's, goes through one `lineReader`, which keeps a line's first 64 KiB and drops the rest as it reads: one line no writer of devopsy's wrote costs only those bytes.
 - The writer never fails, delays or speaks in what it records: a line not taken adds a byte to `activity-unwritten` beside `server.yaml`, removed by the next line taken, which the item warns of as `W0016` in `--server-info` and `--server-setup`.
 - The count makes the item's step go (`ActivityFact.Changes`), so `--server-setup`, `W0016`'s fix, applies and writes its line, which ends the count or adds to it: a count no line can end would warn of a log that takes lines.
 - A server with no setup record, the one sign of a server `--server-setup` set up, has no log (`activityLog`) and counts nothing; on any other, a line not taken is counted, at once with no directory, else after the file is tried again for 100 ms while a rotation may be under way (`Log.rotating`: the log gone, or a new one empty and not yet the writer's, logrotate's create making it root's before giving it to its owner).
@@ -60,8 +60,41 @@ The server's activity log, `/var/lib/devopsy/activity.log`, and `--activity`. Co
 - An upgrade's apply is judged by the version now in place, the new one once replaced: the record names the old one after a clean apply.
 - A `--server-setup` with nothing to change runs no apply and writes no line.
 
+## Operations
+
+- A release, a rollback, a restore of either kind and a reload write a `start` once they hold the environment's release lock and one `end`, through the hidden `--activity-write` and the shell helpers of `activityHelpers`, defined only in those scripts: every other script would need the writer as a feature.
+- `--activity-write` ignores INT, TERM, HUP and PIPE, prints nothing and exits 0 whatever the log did, but a `start` where no log is written (`ActivityOffExit`, the script then writing none): a group kill never cuts a line, and a script never fails for its log.
+- An operation's record, `.devopsy-activity.<kind>.<pid>` in its environment's directory, holds its start's fields and is locked on fd 4 for the script's life, made under its `.new` name, 0600 whatever the session's umask (it holds the session's claims), which the start renames once filled: a record without its lock is one whose operation ended.
+- Every call of the writer closes fd 4: the lock is the script's alone, and a writer outliving it would keep its operation running.
+- An end is written by whoever first renames the record to `.taken.<pid>` (`Log.End`), then the record removed: one rename wins, so an end is written at most once whoever races for it.
+- `Log.End` opens the record before its rename and reads it through that: a sweep may remove the taken name as soon as its lock is free.
+- The script sets its result where it decides it (`act_result`, its step with it), and `on_exit` writes the end (`act_end`); with none set, the end comes from its exit and its phase (`actByState`), and an activation between its mark and its complete (`act_ph=live`) writes none, for the sweep's `cut`, as `--status` says.
+- A result is set before what the script says of it, then its exit (`act_result`, `{ act_result refused; devopsy --say ...; exit 1; }`), a shared refusal taking it as an argument (`markRefusal`, `wipingRefusal`, empty in a script that writes no activity): a say that fails, its session gone, ends it so all the same.
+- A result is set only once its outcome is known (`back` once the restart ran, `down` once nothing is current): set before, a death in between writes an outcome that never happened, where none leaves the end to the sweep.
+- A check's refusal, said by the check, sets `refused` before the script exits: `failed` is for a step that ran and failed, its step from `act_step` or the phase.
+- `not_live` naming what failed sets `failed` (`notLive`): a step's exit code is the project's, never read by `actByState` as devopsy's own (75, 130).
+- `on_exit` keeps the status off 255 before its parts run: the end's `exit` is the one the session gets.
+- `--images check` and `restore` exit `ImagesRefusedExit` on a refusal, between devopsy's pieces only: an activation tells a refused image from a fetch that failed by it.
+- The watcher ends the record as `cancelled` once it took the armed file and before its kill (`--record`): from there the script can no longer disarm, and a script killed with it still has its end.
+- `act_end` writes nothing where the watcher's `.fired` is there and is not the script's own (`ws_own`, set by `waitBeat` taking it with no watcher): the watcher's `cancelled` wins over the script's failing write to the gone session.
+- Whatever takes the release lock exclusively first sweeps the records (`heldAlone`, `remote.ActivitySweep`, in `releaseLock` and `va_apply`, behind a glob so no devopsy starts where none is): a record whose lock it gets is ended as `cut`; a `.new` or `.taken.` name whose lock is free is removed with no line, whatever pid its name has.
+- A mark is a cut operation's own only where its kind is one the operation leaves and its file was written since the operation started (`ownMark`), never by its since, which keeps the first mark's (`markIncomplete`): a full restore runs on an import's mark, a syncing release on a restore's, and a restore again on its own earlier one.
+- The sweep, and its removal of leftovers, take a record's lock tried for up to `readerHold` (`activity.Locked`): a reader's test holds it shared for a moment, and a flock cannot tell it from the operation's own.
+- The sweep reads where an operation was cut from the lines `--status` reads (`remote.SweepState`, `CutLines` and the current release, on its stdin, `parseStatus`, `sweptAt`), reading itself only what `--status` has no line for (a mark's file time, the activating mark where its release is not current), and words it with `activity.CutWords`, which `remote.Activating.Cut` says a cut activation with too: two readings or two wordings drift apart.
+- The sweep runs before `staleHolders`: its words come from the marks those remove.
+- An upload, a switch, a failed prune and a role taken with nothing holding it are notes in their operation's op.
+- The role is found free by `--prepare-release` (`taken`), the only place that knows no holder was there, which prints it on stdout (`pr_role`), and noted right after the switch: a release that stops before it takes nothing.
+
 ## Reading
 
 - `--activity` reads through the server's hidden `--activity-read <age>` (a feature, so an older server refuses with the gate's words), which prints the lines as they are; the operator's devopsy filters an environment's and lays them out.
+- An open record is printed with its start's words (`activity.OpenLine`): a record holds no `msg`, and one whose start was not read is shown alone.
+- `--activity-read` prints, after the lines, one JSON line per open record of the deploy user's environments (`openRecords`, `activity.OpenLine`), its state `running` while its lock is held and `cut` once it is free: the view never judges an environment's state a second way.
+- The view pairs a start with its end by op, kind, environment and pid (`activityOps`), a start with neither an end nor an open record shown as `no end written`; notes go under their op's operation on their environment, an upload with none a row of its own.
+- `--activity-read` and `--activity` without a server read through one `activitySnapshot`: the log, then the open records (taken names included), then the log's rest (`activity.ReadOn`), of which only the ends of starts read are shown, the rest left to `--follow` or the next read: a record is in place before its start is written and its taken name until its end is, so no operation reads as `no end written` by a race with its writers.
+- An open record is read and its lock tested through one open file, under its taken name when taken since it was listed (`activity.OpenRecord`): a path read twice reads a record taken between as gone or cut.
+- An open record whose end the rest holds is dropped, in `--json` too, its start read or older than the age, and the view drops one whose end the log holds.
+- `--follow` polls the live log each second in Go (`activity.Follow`, a loop over `ReadOn`), waiting out a rotation's two moments as the writer does (`rotationGap`), a new inode taken as a rotation once the old file, found as `.1` by its inode, is read past where the read stopped, and ends on the server with its session (`SyncWatchEnv`, `watchSession` on its stdin with the heartbeat): a silently dead session leaves no reader behind.
+- With `--follow`, `--activity-read` prints `--` once it printed what it read and the open records: the operator shows what came before it as one view, then a row a line.
 - The reader reads the rotated files (`.N`, `.N.gz`, the oldest first) whose time reaches the age, and says those it cannot read, never failing on them; a missing live log is an error.
 - Every cell of the view goes through `report.Copyable`, its columns through `internal/layout`.

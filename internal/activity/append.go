@@ -58,16 +58,20 @@ func (g Log) Append(l Line) {
 	}
 }
 
-// rotating says whether err, the log's open's, is one of the two states a rotation shows a
-// writer for a moment: the log gone from a directory that is (logrotate's rename before its
-// create), or a new log, empty, not yet the writer's to open (its create, which makes it
-// root's, before it gives it to its owner).
-func (g Log) rotating(err error) bool {
+// rotating says whether err, the log's open's, is one of the two states a rotation shows for
+// a moment (rotationGap).
+func (g Log) rotating(err error) bool { return rotationGap(g.Path, err) }
+
+// rotationGap says whether err, an open's of the log at path, by its writer or a reader, is one
+// of the two states a rotation shows for a moment: the log gone from a directory that is
+// (logrotate's rename before its create), or a new log, empty, not yet the caller's to open
+// (its create, which makes it root's, before it gives it to its owner).
+func rotationGap(path string, err error) bool {
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return exists(filepath.Dir(g.Path))
+		return exists(filepath.Dir(path))
 	case errors.Is(err, fs.ErrPermission):
-		fi, serr := os.Lstat(g.Path)
+		fi, serr := os.Lstat(path)
 		return serr == nil && fi.Mode().IsRegular() && fi.Size() == 0
 	}
 	return false

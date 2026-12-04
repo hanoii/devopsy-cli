@@ -3,6 +3,8 @@ package remote
 import (
 	"regexp"
 	"time"
+
+	"github.com/hanoii/devopsy-cli/internal/activity"
 )
 
 // A release's upload and its id.
@@ -30,7 +32,7 @@ func UploadScript(t *Target, syncs bool) string {
   devopsy --say error "@` + TypedAddress(t) + `'s data is from a sync that did not complete, and nothing runs on it until one does: nothing released" ` + syncFixes(t) + `
   exit 1
 fi
-` + markRefusal(t, "nothing released", syncFixes(t, releaseSyncFix(t)), "exit 1")
+` + markRefusal(t, "nothing released", syncFixes(t, releaseSyncFix(t)), "", "exit 1")
 	}
 	return "set -eu\n" + basePrelude(t) + serverReady(t) + releasePrelude(t, true) + guard + lockedGate(false, "") + `id=$(devopsy ` + ReleaseIDFlag + ` "$base/releases")
 rel="$base/releases/$id"
@@ -49,6 +51,8 @@ fi
 # (cut, interrupted, its session gone) is never rolled back to nor kept.
 : >"$rel.tmp/` + PendingFile + `"
 mv "$rel.tmp" "$rel"
+# The upload's note in the activity log: where the release came from (its record).
+devopsy ` + ActivityWriteFlag + ` note ` + activity.KindUpload + ` --env ` + Quote(t.Path) + ` --pid "$$" --release-dir "$rel" </dev/null >/dev/null 2>&1 || true
 echo "$id"
 `
 }

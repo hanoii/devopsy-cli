@@ -3,10 +3,12 @@ package activity
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -170,7 +172,8 @@ func TestReadSince(t *testing.T) {
 	z.Write([]byte(line(1) + line(2)))
 	z.Close()
 	// Each file last written on its last line's day, as logrotate leaves them; a file of
-	// day 0 is never opened.
+	// day 0 is never opened. A rotated file's last line with no newline is read (it is written
+	// no more), the live log's left for the next read (still being written).
 	files := []struct {
 		name, text string
 		day        int
@@ -178,8 +181,8 @@ func TestReadSince(t *testing.T) {
 		{path + ".4.gz", "not gzip, never opened", 0},
 		{path + ".3.gz", "not gzip", 5},
 		{path + ".2.gz", gz.String(), 2},
-		{path + ".1", line(3) + "not json\n", 3},
-		{path, line(4), 4},
+		{path + ".1", line(3) + "not json", 3},
+		{path, line(4) + `{"op":"being written`, 4},
 	}
 	for _, f := range files {
 		if err := os.WriteFile(f.name, []byte(f.text), 0o640); err != nil {
@@ -204,6 +207,9 @@ func TestReadSince(t *testing.T) {
 	want := "2.000000 3.000000 raw:not json 4.000000"
 	if strings.Join(got, " ") != want {
 		t.Errorf("read %q, want %q", strings.Join(got, " "), want)
+	}
+	if r.Live.Offset != int64(len(line(4))) {
+		t.Errorf("the live read ended at %d, want %d: past its whole lines", r.Live.Offset, len(line(4)))
 	}
 	if len(r.Unread) != 1 || r.Unread[0] != path+".3.gz" {
 		t.Errorf("unread %v, want the one that is no gzip", r.Unread)
@@ -379,5 +385,300 @@ func TestAppendAndReadNeverFollowALink(t *testing.T) {
 	// The reader takes no link either: no log of its own, an error.
 	if r, err := ReadSince(g.Path, time.Time{}); err == nil {
 		t.Errorf("a link at the log's path read as the log, %d lines of the file it names", len(r.Entries))
+	}
+}
+
+// An open record as the reader prints it reads back as its start's fields and its state; any
+// other "open" is a line as it is.
+func TestOpenLineParses(t *testing.T) {
+	t.Parallel()
+	e := Parse(OpenLine(OpenCut, Line{Op: "1.a", Kind: KindRelease, Phase: PhaseStart, Env: "shop/prod", Pid: 7}))
+	if !e.Parsed || e.Open != OpenCut || e.Line.Kind != KindRelease || e.Line.Pid != 7 || e.Line.Env != "shop/prod" {
+		t.Errorf("%+v", e)
+	}
+	if e := Parse(`{"open":{"kind":"release"},"state":"gone"}`); e.Open != "" {
+		t.Errorf("a state no reader prints: %+v", e)
+	}
+	if e := Parse(`{"op":"1.a","kind":"release","phase":"start"}`); e.Open != "" || !e.Parsed || e.Line.Op != "1.a" {
+		t.Errorf("a line: %+v", e)
+	}
+}
+
+// Follow gives the lines written past where a read ended, a line still being written once
+// whole, and through a rotation the old file's last lines, then the new file's.
+func TestFollow(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "activity.log")
+	appendTo := func(p, s string) {
+		f, err := os.OpenFile(p, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o640)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.WriteString(s)
+		f.Close()
+	}
+	line := func(op string) string { return `{"op":"` + op + `","kind":"upload","phase":"note"}` + "\n" }
+	appendTo(path, line("0.old"))
+	r, err := ReadSince(path, time.Time{})
+	if err != nil || len(r.Entries) != 1 {
+		t.Fatalf("%v %+v", err, r)
+	}
+	var mu sync.Mutex
+	var got []string
+	seen := func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return strings.Join(got, " ")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- Follow(ctx, path, r.Live, 10*time.Millisecond, func(e Entry) {
+			mu.Lock()
+			got = append(got, e.Line.Op)
+			mu.Unlock()
+		})
+	}()
+	wait := func(want string) {
+		t.Helper()
+		for start := time.Now(); seen() != want && time.Since(start) < 10*time.Second; time.Sleep(10 * time.Millisecond) {
+		}
+		if seen() != want {
+			t.Fatalf("followed %q, want %q", seen(), want)
+		}
+	}
+	appendTo(path, line("1.a"))
+	wait("1.a")
+	half := line("2.b")
+	appendTo(path, half[:10])
+	time.Sleep(50 * time.Millisecond)
+	if seen() != "1.a" {
+		t.Fatalf("a line half written followed: %q", seen())
+	}
+	appendTo(path, half[10:]+line("3.c"))
+	wait("1.a 2.b 3.c")
+	// Rotated: its last line written after the move, then the new file's.
+	if err := os.Rename(path, path+".1"); err != nil {
+		t.Fatal(err)
+	}
+	appendTo(path+".1", line("4.d"))
+	appendTo(path, line("5.e"))
+	wait("1.a 2.b 3.c 4.d 5.e")
+	cancel()
+	if err := <-done; err != nil {
+		t.Error(err)
+	}
+}
+
+// heldWhileReading is what fn allocates, in bytes.
+func heldWhileReading(fn func()) uint64 {
+	var a, b runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&a)
+	fn()
+	runtime.ReadMemStats(&b)
+	return b.TotalAlloc - a.TotalAlloc
+}
+
+// The log's readers, ReadSince and Follow, hold no more of a line than its first 64 KiB
+// (maxRead): a 32 MiB line (a file filled by mistake) costs them only those bytes.
+//
+// Not parallel: it measures the process's allocations, which a test beside it would add to.
+func TestReadersHoldNoLongLine(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "activity.log")
+	long := bytes.Repeat([]byte("x"), 32<<20)
+	ok := `{"t":"2026-12-01T14:02:11.412Z","kind":"upgrade","phase":"end","result":"ok"}` + "\n"
+	if err := os.WriteFile(path, append(append([]byte(ok), long...), '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	long = nil
+	var r Read
+	var err error
+	if n := heldWhileReading(func() { r, err = ReadSince(path, time.Time{}) }); n > 8<<20 {
+		t.Errorf("ReadSince allocated %d MiB for a file with one line of 32 MiB", n>>20)
+	}
+	if err != nil || len(r.Entries) != 2 || len(r.Entries[1].Raw) != maxRead {
+		t.Errorf("%v: %d entries", err, len(r.Entries))
+	}
+	// Follow, the same line written past where the read ended.
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var mu sync.Mutex
+	got := 0
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = Follow(ctx, path, r.Live, 10*time.Millisecond, func(Entry) { mu.Lock(); got++; mu.Unlock() })
+	}()
+	n := heldWhileReading(func() {
+		// Made in one allocation: an append would grow it into another.
+		line := bytes.Repeat([]byte("y"), 32<<20+1)
+		line[len(line)-1] = '\n'
+		if _, err := f.Write(line); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.WriteString(ok); err != nil {
+			t.Fatal(err)
+		}
+		for start := time.Now(); time.Since(start) < time.Minute; time.Sleep(10 * time.Millisecond) {
+			mu.Lock()
+			g := got
+			mu.Unlock()
+			if g == 2 {
+				break
+			}
+		}
+	})
+	cancel()
+	<-done
+	if got != 2 {
+		t.Fatalf("Follow passed on %d lines of 2", got)
+	}
+	// The line written is 32 MiB of the test's own: anything past that is the reader's.
+	if n > 40<<20 {
+		t.Errorf("Follow allocated %d MiB beyond the line written, for one line of 32 MiB", (n-(32<<20))>>20)
+	}
+}
+
+// Follow, the log rotated between the read it starts from and its own open, reads the file
+// read (found as path.1 by its inode) past where the read stopped, then the new one: what was
+// written between is in the rows it shows.
+func TestFollowAfterARotationSinceTheRead(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "activity.log")
+	appendTo := func(p, s string) {
+		t.Helper()
+		f, err := os.OpenFile(p, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o640)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.WriteString(s); err != nil {
+			t.Fatal(err)
+		}
+		f.Close()
+	}
+	line := func(op string) string { return `{"op":"` + op + `","kind":"upload","phase":"note"}` + "\n" }
+	appendTo(path, line("0.read"))
+	r, err := ReadSince(path, time.Time{})
+	if err != nil || len(r.Entries) != 1 {
+		t.Fatalf("%v %+v", err, r)
+	}
+	// Written after the read, then the log rotated, before Follow opens it.
+	appendTo(path, line("1.old"))
+	if err := os.Rename(path, path+".1"); err != nil {
+		t.Fatal(err)
+	}
+	appendTo(path, line("2.new"))
+	var mu sync.Mutex
+	var got []string
+	seen := func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return strings.Join(got, " ")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- Follow(ctx, path, r.Live, 10*time.Millisecond, func(e Entry) {
+			mu.Lock()
+			got = append(got, e.Line.Op)
+			mu.Unlock()
+		})
+	}()
+	// The new file's line is the last it gives: once it is there, the old file's was due.
+	for start := time.Now(); !strings.Contains(seen(), "2.new") && time.Since(start) < 10*time.Second; time.Sleep(10 * time.Millisecond) {
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if seen() != "1.old 2.new" {
+		t.Errorf("followed %q, want %q: the line written to the old file after the read is lost", seen(), "1.old 2.new")
+	}
+}
+
+// Follow goes on through a rotation's second moment, the new log there and not yet the reader's
+// to open (logrotate's create makes it root's, then gives it to its owner), as the writer does
+// (rotationGap): nothing read while it cannot be opened, then the old file's last line and the
+// new file's.
+func TestFollowThroughANewLogNotYetTheReaders(t *testing.T) {
+	t.Parallel()
+	if os.Getuid() == 0 {
+		t.Skip("root opens a file whatever its mode")
+	}
+	path := filepath.Join(t.TempDir(), "activity.log")
+	appendTo := func(p, s string) {
+		t.Helper()
+		f, err := os.OpenFile(p, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o640)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.WriteString(s); err != nil {
+			t.Fatal(err)
+		}
+		f.Close()
+	}
+	line := func(op string) string { return `{"op":"` + op + `","kind":"upload","phase":"note"}` + "\n" }
+	appendTo(path, line("0.read"))
+	r, err := ReadSince(path, time.Time{})
+	if err != nil || len(r.Entries) != 1 {
+		t.Fatalf("%v %+v", err, r)
+	}
+	// The rotation, stopped where logrotate's create leaves the new log for a moment: the old
+	// file moved, a line written to it by a writer that had it open, the new one there, empty
+	// and no one's to open.
+	if err := os.Rename(path, path+".1"); err != nil {
+		t.Fatal(err)
+	}
+	appendTo(path+".1", line("1.old"))
+	if err := os.WriteFile(path, nil, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var got []string
+	seen := func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return strings.Join(got, " ")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- Follow(ctx, path, r.Live, 10*time.Millisecond, func(e Entry) {
+			mu.Lock()
+			got = append(got, e.Line.Op)
+			mu.Unlock()
+		})
+	}()
+	// Its polls of that state: an end here is the bug, and nothing else is waited for.
+	select {
+	case err := <-done:
+		t.Fatalf("Follow ended on a new log not yet the reader's to open, as a rotation leaves it for a moment: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	// The log given to its owner, and written.
+	if err := os.Chmod(path, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	appendTo(path, line("2.new"))
+	for start := time.Now(); !strings.Contains(seen(), "2.new") && time.Since(start) < 10*time.Second; time.Sleep(10 * time.Millisecond) {
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if seen() != "1.old 2.new" {
+		t.Errorf("followed %q, want %q", seen(), "1.old 2.new")
 	}
 }

@@ -64,19 +64,24 @@ func runProbe(args []string) int {
 }
 
 // runPrepareRelease implements the hidden --prepare-release, run by the
-// release script on the server (cli.PrepareRelease).
+// release script on the server (cli.PrepareRelease): on stdout, the role
+// the release takes, which its script notes once it is current.
 func runPrepareRelease(cwd string, args []string) int {
 	reload := len(args) == 1 && args[0] == "reload"
 	if len(args) > 0 && !reload {
 		return usage(nil, cli.WordsError(cli.PrepareReleaseFlag, args, "[reload]"))
 	}
 	cli.Progress = func(s string) { report.Info(s) }
-	said, err := cli.PrepareRelease(cwd, os.Environ(), reload)
+	said, taken, err := cli.PrepareRelease(cwd, os.Environ(), reload)
 	for _, s := range said {
 		report.Info(s)
 	}
 	if err != nil {
 		return failErr(err)
+	}
+	if taken != "" {
+		// The result: the role it takes, which nothing running held, noted at its switch.
+		fmt.Println(taken)
 	}
 	return 0
 }

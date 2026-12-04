@@ -504,14 +504,15 @@ const BeatMarker = "devopsy-internal-beat"
 // Without a heartbeat, the plain disarm. $ws_armed set. A watcher that
 // never answers (killed outright) is taken for a session gone once every
 // quiet time is past, two beats more: the script takes the file itself,
-// so one that wakes late cannot signal it.
+// so one that wakes late cannot signal it, and sets ws_own, its own end
+// then the operation's (act_end).
 func waitBeat(gone string) string {
 	return `if [ -n "${` + HeartbeatEnv + `:-}" ]; then
   if mv "$ws_armed" "$ws_armed.next" 2>/dev/null; then
     printf '%s\n' "` + BeatMarker + `" >&2
     ws_n=$(( ${` + HeartbeatEnv + `} * ` + strconv.Itoa(HolderQuietBeats+2) + ` * 5 ))
     while [ -e "$ws_armed.next" ] && [ "$ws_n" -gt 0 ]; do sleep 0.2; ws_n=$((ws_n - 1)); done
-    mv "$ws_armed.next" "$ws_armed.fired" 2>/dev/null || true
+    ! mv "$ws_armed.next" "$ws_armed.fired" 2>/dev/null || ws_own=1
     [ -e "$ws_armed.off" ] || ` + gone + `
   else
     ` + gone + `

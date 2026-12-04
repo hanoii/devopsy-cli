@@ -652,8 +652,8 @@ func serversOnly(r Result) int {
 }
 
 // activityWords completes --activity's words (words from the flag on, cur the word typed):
-// nothing after --since, whose age nothing lists, else --since, then --json or one of the
-// borders' flags, each once, and --help first alone where help is offered.
+// nothing after --since, whose age nothing lists, else --since, --follow, then --json or one of
+// the borders' flags, each once, and --help first alone where help is offered.
 func activityWords(words []string, cur string, help bool) Result {
 	given := words[1 : len(words)-1]
 	r := Result{Directive: DirectiveNoFileComp}
@@ -661,11 +661,11 @@ func activityWords(words []string, cur string, help bool) Result {
 		return r
 	}
 	report := slices.ContainsFunc(given, func(w string) bool { return w == "--json" || w == "--borders" || w == "--no-borders" })
-	for _, c := range []Candidate{{"--since", "how far back to read: days (7d) or a duration (36h, 90m)", GroupDevopsy}, jsonCandidate, bordersCandidate, noBordersCandidate, helpCandidate} {
+	for _, c := range []Candidate{{"--since", "how far back to read: days (7d) or a duration (36h, 90m)", GroupDevopsy}, {"--follow", "then each line as it is written, until interrupted", GroupDevopsy}, jsonCandidate, bordersCandidate, noBordersCandidate, helpCandidate} {
 		switch {
 		case slices.Contains(given, c.Value):
 		case c.Value == "--help" && (!help || len(given) > 0):
-		case report && c.Value != "--since" && c.Value != "--help":
+		case report && c.Value != "--since" && c.Value != "--follow" && c.Value != "--help":
 		default:
 			r.Candidates = append(r.Candidates, c)
 		}

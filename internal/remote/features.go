@@ -20,7 +20,7 @@ import (
 // from what it calls; TestFeaturesCoverScripts fails on a flag a script
 // calls that is not listed here.
 var featureFlags = []string{
-	"activity-read", "check-images", "check-mounts", "check-names", "check-start", "deploy-user-check", "destroy-data", "end-project-user", "env-trace", "export", "forward-serve", "free-uids", "gc-step", "images",
+	"activity-read", "activity-write", "check-images", "check-mounts", "check-names", "check-start", "deploy-user-check", "destroy-data", "end-project-user", "env-trace", "export", "forward-serve", "free-uids", "gc-step", "images",
 	"import", "missing-vars", "mnt-owners", "mnt-ready", "prepare-release", "project-users-step", "reboot-step",
 	"release-id", "release-inherit", "release-settings", "release-steps",
 	"say", "server-facts", "server-ready", "server-setup-step",

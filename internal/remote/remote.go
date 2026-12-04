@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
@@ -89,8 +90,8 @@ const ActivatingFile = ".devopsy-activating"
 // A cut rollback stays, finished only by a --rollback. The data's restore
 // mark (SyncIncompleteFile) is another file, never touched here.
 func clearCut(id string) string {
-	return `if read_activating && [ "$act_id" = ` + id + ` ]; then
-  case $act_kind in release|restore|restart) rm -f "$base/` + ActivatingFile + `" ;; esac
+	return `if read_activating && [ "$ra_id" = ` + id + ` ]; then
+  case $ra_kind in release|restore|restart) rm -f "$base/` + ActivatingFile + `" ;; esac
 fi
 `
 }
@@ -117,21 +118,22 @@ func ParseActivating(line string) *Activating {
 // again (ref the target's as typed); a sync where a sync's partial copy
 // (syncPartial) refuses a release, and its run step finishes the cut one.
 func (a *Activating) Cut(ref, releaseRef string, syncPartial bool) (what string, fix report.Remedy) {
-	what, past := "the release of "+a.ID, " past its switch"
+	// In the activity's words for the cut it ends (activity.CutWords).
+	l := activity.Line{Kind: a.Kind, Release: a.ID, Snapshot: a.Snapshot, At: activity.AtSwitch}
 	fix = report.Fix("release it again:", "devopsy @"+releaseRef+" --release")
 	if syncPartial {
 		fix = report.Fix("finish it with a sync:", "devopsy @"+ref+" --sync")
 	}
 	switch a.Kind {
 	case "rollback":
-		what, fix = "the rollback to "+a.ID, report.Fix("finish it:", "devopsy @"+ref+" --rollback")
+		fix = report.Fix("finish it:", "devopsy @"+ref+" --rollback")
 	case "restart":
 		// A failed run step's way back: current restarted.
-		what, past = "the restart of "+a.ID+" after "+a.From+" failed", ""
+		l = activity.Line{Release: a.From, Prev: a.ID, At: activity.AtRestart}
 	case "restore":
-		what, fix = "the restore of snapshot "+a.Snapshot+" as "+a.ID, report.Fix("run it again:", "devopsy @"+ref+" --snapshots restore "+a.Snapshot)
+		fix = report.Fix("run it again:", "devopsy @"+ref+" --snapshots restore "+a.Snapshot)
 	}
-	return what + " was cut off" + past + ": its run step may not have run", fix
+	return activity.CutWords(l), fix
 }
 
 // ReleaseFile is name, one of a release's devopsy files, for the project
@@ -183,9 +185,11 @@ func HintAddress(t *Target) string {
 // call. It checks the project's devopsy.role is free on the host and writes
 // its devopsy.import labels into the release's target.env, so rollbacks
 // keep what each release had. Only for projects with those labels (outside
-// comments).
-const PrepareScript = `if grep -qsE '^[^#]*devopsy\.(role|import\.)' "$code"/.devopsy/compose.yaml "$code"/.devopsy/compose.override.y*ml; then
-  (cd "$code" && %s) || not_live 1 ` + NotLiveSaid + `
+// comments). The role it takes, which nothing running held, is pr_role,
+// noted once the release is current (goLive).
+const PrepareScript = `pr_role=
+if grep -qsE '^[^#]*devopsy\.(role|import\.)' "$code"/.devopsy/compose.yaml "$code"/.devopsy/compose.override.y*ml; then
+  pr_role=$(cd "$code" && %s) || not_live 1 ` + NotLiveRefused + `
 fi
 `
 

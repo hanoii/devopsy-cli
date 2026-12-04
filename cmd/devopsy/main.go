@@ -190,6 +190,8 @@ func run() int {
 			return runServerFacts()
 		case remote.ActivityReadFlag:
 			return runActivityRead(args[1:])
+		case remote.ActivityWriteFlag:
+			return runActivityWrite(args[1:])
 		case remote.ProjectUsersFlag:
 			return runProjectUsersStep(args[1:])
 		case remote.ServerSetupFlag:

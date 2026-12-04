@@ -20,14 +20,49 @@ const (
 	Path = Dir + "/activity.log"
 )
 
-// PhaseEnd is the phase of a line written as an operation ends, the only one written.
-const PhaseEnd = "end"
-
-// Results of an end.
+// Phases: a line as an operation starts, as it ends (alone for an operation of one line), and
+// a note within one (its kind says which).
 const (
-	ResultOK      = "ok"
-	ResultFailed  = "failed"
-	ResultRefused = "refused"
+	PhaseStart = "start"
+	PhaseEnd   = "end"
+	PhaseNote  = "note"
+)
+
+// Results of an end: ok, failed, refused (a check, before anything changed), cancelled (a
+// drop, an interrupt or a silence before anything live changed), busy (a lock waited for in
+// vain), cut (written by the sweep, for an operation that ended with no end of its own); past
+// a release's switch, after-failed (live, a step after it failed), back (the previous release
+// live again), back-down (current again, its restart failed or not run) and down (nothing current).
+const (
+	ResultOK          = "ok"
+	ResultFailed      = "failed"
+	ResultRefused     = "refused"
+	ResultCancelled   = "cancelled"
+	ResultBusy        = "busy"
+	ResultCut         = "cut"
+	ResultAfterFailed = "after-failed"
+	ResultBack        = "back"
+	ResultBackDown    = "back-down"
+	ResultDown        = "down"
+)
+
+// Results are every result an end may carry.
+var Results = []string{ResultOK, ResultFailed, ResultRefused, ResultCancelled, ResultBusy, ResultCut,
+	ResultAfterFailed, ResultBack, ResultBackDown, ResultDown}
+
+// Where a cut operation was, as the sweep found it where --status does (Line.At): past its
+// switch, in the restart of the release before after its failure, live with what follows its
+// switch left (its after steps, the prune), taken down after its run step failed with no release
+// before to go back to, its data left incomplete (a mark), what it stopped
+// left down, or before its switch with nothing live changed.
+const (
+	AtSwitch  = "switch"
+	AtRestart = "restart"
+	AtLive    = "live"
+	AtDown    = "down"
+	AtData    = "data"
+	AtStopped = "stopped"
+	AtBefore  = "before"
 )
 
 // Line is one line of the log, its keys in this order, the time first. Every field but T,
@@ -39,16 +74,33 @@ type Line struct {
 	Op    string `json:"op,omitempty"`
 	Kind  string `json:"kind"`
 	Phase string `json:"phase"`
-	// Result is an end's.
+	// Result is an end's; Step the step it failed in, and Exit its code (0 an exit too), on an
+	// end that is not ok; At where a cut one was (AtSwitch and the others).
 	Result string `json:"result,omitempty"`
+	Step   string `json:"step,omitempty"`
+	Exit   *int   `json:"exit,omitempty"`
+	At     string `json:"at,omitempty"`
 	// Env is the environment's directory form, <project>/[<instance>/]<environment>, empty for
 	// a server's line.
 	Env string `json:"env,omitempty"`
-	// Took is an end's milliseconds.
+	// Release and Snapshot are what the operation is on, by id.
+	Release  string `json:"release,omitempty"`
+	Snapshot string `json:"snapshot,omitempty"`
+	// Took is an end's milliseconds, from its start's T.
 	Took *int64 `json:"took,omitempty"`
 	// V is the server's devopsy; Was the one before it, on an upgrade's line.
 	V   string `json:"v,omitempty"`
 	Was string `json:"was,omitempty"`
+	// Commit, Branch, Dirty and Mode are an upload's, from the release's record: the checkout
+	// it was made from, and whether it had changes not committed.
+	Commit string `json:"commit,omitempty"`
+	Branch string `json:"branch,omitempty"`
+	Dirty  bool   `json:"dirty,omitempty"`
+	Mode   string `json:"mode,omitempty"`
+	// Role is a role note's. Prev is the release current again, on an end that went back, and
+	// the release restarted, on a cut at its restart.
+	Role string `json:"role,omitempty"`
+	Prev string `json:"prev,omitempty"`
 	// Changed are what an operation changed, by name, the first MaxList (Count the rest).
 	Changed []string `json:"changed,omitempty"`
 	More    int      `json:"more,omitempty"`
@@ -100,6 +152,18 @@ type Kind struct {
 const (
 	KindServerSetup = "server-setup"
 	KindUpgrade     = "upgrade"
+	// An activation's: a new release, a rollback, a full restore (a release made from a
+	// snapshot); a snapshot's data restored under the current release (--no-code); a reload.
+	KindRelease     = "release"
+	KindRollback    = "rollback"
+	KindRestore     = "restore"
+	KindRestoreData = "restore-data"
+	KindReload      = "reload"
+	// Notes: a release's upload, a switch, a role that changed holder, a pruning that failed.
+	KindUpload = "upload"
+	KindSwitch = "switch"
+	KindRole   = "role"
+	KindPrune  = "prune"
 )
 
 // Kinds is the registry, every kind once, which docs/activity.md lists: a line of another kind
@@ -135,6 +199,159 @@ var Kinds = []Kind{
 		}
 		return w
 	}},
+	{KindRelease, operationWords},
+	{KindRollback, operationWords},
+	{KindRestore, operationWords},
+	{KindRestoreData, operationWords},
+	{KindReload, operationWords},
+	{KindUpload, func(l Line) string {
+		w := "release " + l.Release + " uploaded"
+		if l.Mode != "" {
+			w += " (" + l.Mode + " mode)"
+		}
+		switch {
+		case l.Commit == "":
+			return w + ", not from a git checkout"
+		case l.Branch != "":
+			w += ", from " + l.Branch + " at " + short(l.Commit)
+		default:
+			w += ", from " + short(l.Commit)
+		}
+		if l.Dirty {
+			w += ", with changes not committed"
+		}
+		return w
+	}},
+	{KindSwitch, func(l Line) string { return "current is now " + l.Release }},
+	{KindRole, func(l Line) string { return "role " + l.Role + " taken by " + l.Env }},
+	{KindPrune, func(l Line) string {
+		return "pruning after release " + l.Release + " failed" + exitWords(l) + ": the release is live"
+	}},
+}
+
+// short is a commit's first 12 characters.
+func short(commit string) string {
+	if len(commit) > 12 {
+		return commit[:12]
+	}
+	return commit
+}
+
+// subject names an operation's line in words, from its kind and fields: release <id>, the
+// rollback to <id>, the restore of snapshot <id> as <id>, the restore of snapshot <id>'s data,
+// the reload of <id>.
+func subject(l Line) string {
+	with := func(w, sep, id string) string {
+		if id == "" {
+			return w
+		}
+		return w + sep + id
+	}
+	switch l.Kind {
+	case KindRollback:
+		return with("the rollback", " to ", l.Release)
+	case KindRestore:
+		return with(with("the restore", " of snapshot ", l.Snapshot), " as ", l.Release)
+	case KindRestoreData:
+		return with("the restore", " of snapshot ", l.Snapshot) + map[bool]string{true: "'s data", false: " of data"}[l.Snapshot != ""]
+	case KindReload:
+		return with("the reload", " of ", l.Release)
+	}
+	if l.Release == "" {
+		return "a release"
+	}
+	return "release " + l.Release
+}
+
+// exitWords is an end's step and exit in words, " (its run step, exit 1)", "" with neither.
+func exitWords(l Line) string {
+	var w []string
+	if l.Step != "" {
+		w = append(w, "its "+l.Step+" step")
+	}
+	if l.Exit != nil {
+		w = append(w, fmt.Sprintf("exit %d", *l.Exit))
+	}
+	if len(w) == 0 {
+		return ""
+	}
+	return " (" + strings.Join(w, ", ") + ")"
+}
+
+// operationWords are the words of an operation's start and end, for every kind of one.
+func operationWords(l Line) string {
+	s := subject(l)
+	if l.Phase == PhaseStart {
+		return s + " started"
+	}
+	switch l.Result {
+	case ResultOK:
+		switch l.Kind {
+		case KindRelease, KindRestore:
+			return s + " went live"
+		case KindRollback:
+			return s + " went through"
+		}
+		return s + " done"
+	case ResultRefused:
+		return s + " refused before anything changed"
+	case ResultCancelled:
+		return s + " cancelled before anything live changed" + exitWords(l)
+	case ResultBusy:
+		return s + " gave up waiting for a lock, nothing changed"
+	case ResultCut:
+		return CutWords(l)
+	case ResultAfterFailed:
+		w := s + " went live, then a step failed"
+		if l.Step != "" {
+			w = s + " went live, then its " + l.Step + " step failed"
+		}
+		if l.Exit != nil {
+			w += fmt.Sprintf(" (exit %d)", *l.Exit)
+		}
+		return w
+	case ResultBack:
+		return s + " did not stay live" + exitWords(l) + ": " + l.Prev + " is live again"
+	case ResultBackDown:
+		return s + " did not stay live" + exitWords(l) + ": " + l.Prev + " is current again, but its services may be down"
+	case ResultDown:
+		return s + " did not stay live" + exitWords(l) + ": nothing is current"
+	}
+	if l.Kind == KindReload {
+		// Past its target's variables, a reload has changed the environment: never "nothing
+		// changed", as an activation's failure is.
+		return s + " failed" + exitWords(l) + ": the release stays live"
+	}
+	return s + " failed" + exitWords(l)
+}
+
+// CutWords is a cut operation l in words, by where it was (l.At), the words --status says a cut
+// activation in too (remote.Activating.Cut).
+func CutWords(l Line) string {
+	s := subject(l)
+	switch l.At {
+	case AtSwitch:
+		return s + " was cut off past its switch: its run step may not have run"
+	case AtRestart:
+		return "the restart of " + l.Prev + " after " + l.Release + " failed was cut off: its run step may not have run"
+	case AtLive:
+		return s + " was cut off once live: what follows its switch (its after steps, the prune) may not have run"
+	case AtDown:
+		return s + " failed past its switch and was cut off taking it down: nothing is current"
+	case AtData:
+		if l.Kind == KindRestore || l.Kind == KindRestoreData {
+			return s + " was cut off in its data: nothing runs on it until a restore completes"
+		}
+		return s + " was cut off in its sync: nothing runs on it until a sync completes"
+	case AtStopped:
+		if l.Kind == KindRestoreData {
+			return s + " was cut off with what it stopped down: the next release, sync, import or snapshot here starts it"
+		}
+		return s + " was cut off before its switch, with what it stopped down: the next release, sync, import or snapshot here starts it"
+	case AtBefore:
+		return s + " was cut off before its switch: nothing live changed"
+	}
+	return s + " was cut off"
 }
 
 // listWords is l's Changed in words, with how many more.

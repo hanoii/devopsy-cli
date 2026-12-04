@@ -289,7 +289,9 @@ func runImages(args []string) int {
 		if len(rest) != 1 {
 			return imagesUsage(words, "<release>")
 		}
-		if s.Check(rest[0]) != nil {
+		if err := s.Check(rest[0]); errors.Is(err, images.ErrRefused) {
+			return remote.ImagesRefusedExit
+		} else if err != nil {
 			return 1
 		}
 	case "record":
@@ -305,6 +307,8 @@ func runImages(args []string) int {
 		}
 		if err := s.Restore(rest[0], rest[1], fetched); errors.Is(err, images.ErrGone) {
 			return remote.ImagesRebuildExit
+		} else if errors.Is(err, images.ErrRefused) {
+			return remote.ImagesRefusedExit
 		} else if err != nil {
 			return 1
 		}
