@@ -206,7 +206,8 @@ func (l *Logger) GoesOn(err error) {
 
 // outcome is lv for what wraps a held devopsy's error said above (Said, SaidIn): info at the
 // error level, its outcome, as a refusal's is, when that line was said as an error, the one
-// error; lv otherwise, an error said once as a warning still failing here.
+// error; lv otherwise, an error said once as a warning still failing here. A join of a Said and
+// another failure (no caller makes one) takes that outcome too, the other's words at info.
 func outcome(lv Level, err error) Level {
 	if s, said := SaidIn(err); said && lv == ErrorLevel && s.saidAs() == ErrorLevel {
 		return InfoLevel
