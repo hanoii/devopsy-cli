@@ -47,3 +47,45 @@ exit 1
 		}
 	}
 }
+
+// refusedTag is a Docker whose every tag fails with err.
+type refusedTag struct {
+	*fakeDocker
+	err error
+}
+
+func (d refusedTag) Tag(src, dst string) error { return d.err }
+
+// A held devopsy's error line (report.Said: the door's refusal of a project user's docker tag) is
+// the one error, said once however many of the set's messages wrap it: a record whose own
+// bookmark the door refused says the door's line once.
+//
+// Review round 5, a bug: Logger.Words replays the Held each time an error holding it is said, and
+// keepIn says the refused bookmark (an error, the Said replayed) then returns the same error,
+// which writeHeld says again ("could not record the images of ...", replayed again), and Record
+// returns it once more for its caller to say, a third time on a server. The door's one error
+// reads as two or three, each proven as devopsy's own.
+func TestReview5ARefusedBookmarkSaysTheDoorsLineOnce(t *testing.T) {
+	t.Parallel()
+	const token = "f0123456789abcde0123456789abcde0"
+	const line = "devopsy: error: refused: a tag of another project's image"
+	h := &report.Held{}
+	r := report.NewProofReader(h).Token(token)
+	for _, f := range report.Frames(token, line, false) {
+		_, _ = r.Write(f)
+	}
+	r.Flush()
+	d := newFake()
+	var out bytes.Buffer
+	e := newRecEnv(t, d, "app-prod", ModeImage, &out)
+	local := Service{Name: "local", Ref: "local-app", NeverPull: true}
+	d.pull(local.Ref, "sha256:l1")
+	id := e.release(local)
+	e.set.Docker = refusedTag{d, &report.Said{Held: h, Err: errors.New("exit status 1")}}
+	if err := e.set.Record(e.rel(id), ""); err == nil {
+		t.Fatal("the record went through a refused own bookmark")
+	}
+	if n := strings.Count(out.String(), line+"\n"); n != 1 {
+		t.Errorf("the door's line said %d times:\n%s", n, out.String())
+	}
+}
