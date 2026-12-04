@@ -251,7 +251,11 @@ func planStarts(cwd string, names []string, o startOpts) (starts, error) {
 	}
 	var changed []string
 	if o.recreate {
-		changed = images.Recreate(images.CLI{Door: behindDoor()}, composeName(cwd), remote.ReleaseFile(filepath.Join(cwd, cli.ProjectDirName), ""))
+		var err error
+		if changed, err = images.Recreate(images.CLI{Door: behindDoor()}, composeName(cwd), remote.ReleaseFile(filepath.Join(cwd, cli.ProjectDirName), "")); err != nil {
+			// Nothing comes back: started as they were, they could run an old image on the data.
+			return starts{}, err
+		}
 	}
 	s.again = intersect(s.names, changed)
 	for _, n := range gone {

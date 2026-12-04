@@ -1438,8 +1438,8 @@ func TestStatusLinesRollbackCutPastSwitch(t *testing.T) {
 		t.Fatalf("setup: app runs %s, want the newer release's %s", m.runs("app"), newer)
 	}
 	rel := m.e.rel(r1)
-	if got := Recreate(d, "app-prod", rel); strings.Join(got, " ") != "app" {
-		t.Fatalf("setup: Recreate says %v, want app (current gives it another image)", got)
+	if got, err := Recreate(d, "app-prod", rel); err != nil || strings.Join(got, " ") != "app" {
+		t.Fatalf("setup: Recreate says %v (%v), want app (current gives it another image)", got, err)
 	}
 	got := statusTexts(StatusLines(d, "app-prod", rel))
 	named := false

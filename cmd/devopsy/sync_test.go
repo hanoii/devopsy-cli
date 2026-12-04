@@ -4255,7 +4255,9 @@ func parentChanged(docker string) bool {
 // never, a volumes service the child guard lets run) when its image
 // changed, as it makes what was stopped: its hold gone with the data, it
 // would go on running the held image on the copy until the run step, the
-// finish hook first. A service without data keeps its container.
+// finish hook first. A service without data keeps its container. Containers
+// Docker does not list fail the finish, which starts nothing: each would run
+// on whatever image it has (images.Recreate).
 func TestSyncFinishRecreatesRunning(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
@@ -4268,11 +4270,19 @@ func TestSyncFinishRecreatesRunning(t *testing.T) {
 		"services:\n  \"app\":\n    labels:\n      \"devopsy.digest\": \"y@sha256:own\"\n  \"worker\":\n    labels:\n      \"devopsy.digest\": \"y@sha256:own\"\n", 0o644)
 	write(t, s.log+".containers.shop-dev", "app y@sha256:held\nworker y@sha256:held\n", 0o644)
 	write(t, s.log+".shop-dev", "FAKE_WORKER=none\n", 0o644)
-	cmd := exec.Command(binary, "--sync-services", "finish", "go")
-	cmd.Dir = filepath.Join(s.root, "shop", "dev", "current")
-	cmd.Env = append(append([]string{}, s.env...), "COMPOSE_PROJECT_NAME=shop-dev", "PWD="+cmd.Dir)
-	out, err := cmd.CombinedOutput()
+	finish := func(env ...string) ([]byte, error) {
+		cmd := exec.Command(binary, "--sync-services", "finish", "go")
+		cmd.Dir = filepath.Join(s.root, "shop", "dev", "current")
+		cmd.Env = append(append(append([]string{}, s.env...), "COMPOSE_PROJECT_NAME=shop-dev", "PWD="+cmd.Dir), env...)
+		return cmd.CombinedOutput()
+	}
+	out, err := finish("FAKE_PS_FAILS=1")
 	docker, _ := s.logs()
+	if err == nil || strings.Contains(docker, " up ") || strings.Contains(docker, " start ") {
+		t.Errorf("finish go with no listing (%v): it must fail, starting nothing:\n%s\n%s", err, out, docker)
+	}
+	out, err = finish()
+	docker, _ = s.logs()
 	if err != nil || !strings.Contains(docker, "up -d --no-deps --wait app") || strings.Contains(docker, "--wait app worker") || strings.Contains(docker, "--wait worker") {
 		t.Errorf("finish go (%v): app must be made again, worker left:\n%s\n%s", err, out, docker)
 	}

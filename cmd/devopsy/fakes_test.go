@@ -394,7 +394,8 @@ case "$*" in
   # Containers as devopsy's images rules read them (images.CLI): one per
   # line "<service> <devopsy.digest label> [<image id>]" of
   # $DOCKER_LOG.containers.<project>, exited, its id ctr:<project>:<service>,
-  # its image sha256:<service> unless the line names one.
+  # its image sha256:<service> unless the line names one. FAKE_PS_FAILS: the listing fails, as
+  # Docker's does when its daemon does not answer.
   # A forward: its service's container number 1, FAKE_FORWARD_IDS (none when unset); its
   # relay, this devopsy where the container would be, dialing the test's port. FAKE_FORWARD_GONE
   # is the container gone before the run (docker's 125), FAKE_FORWARD_QUIET a relay ending on
@@ -419,6 +420,7 @@ case "$*" in
   "inspect --format {{.State.Pid}} {{.HostConfig.PidMode}} "*)
     echo "${FAKE_FORWARD_TARGET:-1} ${FAKE_FORWARD_PID:-}" ;;
   "ps -a -q --no-trunc --filter label=com.docker.compose.project="*)
+    [ -z "${FAKE_PS_FAILS:-}" ] || { echo "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?" >&2; exit 1; }
     p=${6#label=com.docker.compose.project=}
     [ ! -f "$DOCKER_LOG.containers.$p" ] || while read -r cs cl; do echo "ctr:$p:$cs"; done <"$DOCKER_LOG.containers.$p" ;;
   "inspect --format {{json .}} ctr:"*)
