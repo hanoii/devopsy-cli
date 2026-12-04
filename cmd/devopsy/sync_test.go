@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -49,7 +50,10 @@ func TestBeatMarkerAnswered(t *testing.T) {
 	if len(logs) == 1 {
 		server = readString(logs[0])
 	}
-	if took := time.Since(start); code != 130 || s.current("prod") != "" || took < 5*time.Second || !strings.Contains(server, "the session is gone: undoing the fetch") {
+	// The server's 130 reaches devopsy where the login shell execs the script (bash), which
+	// then leads its group; under dash, which forks it, the watcher ends the login shell too,
+	// its group's leader, and ssh says 255, as it would of the dead connection this stands for.
+	if took := time.Since(start); code != 130 && code != sshLost || s.current("prod") != "" || took < 5*time.Second || !strings.Contains(server, "the session is gone: undoing the fetch") {
 		t.Fatalf("a silent session's release (%d) in %s, current %q:\n%s\nserver's log:\n%s", code, took, s.current("prod"), out, server)
 	}
 	beat := []string{remote.HeartbeatEveryEnv + "=30"}
@@ -3507,13 +3511,16 @@ func TestSyncRecordStaleFirst(t *testing.T) {
 	}
 }
 
-// Without a terminal devopsy takes Ctrl-C (here SIGTERM) itself: before
-// the switch it ends the watched session, which cancels the release;
-// during the run step it says the step goes on, and the release finishes.
+// Without a terminal devopsy takes Ctrl-C (here SIGTERM) and a closed terminal's SIGHUP itself
+// (interruptSignals), sent to its whole group as a terminal sends them: before the switch it
+// ends the watched session, which cancels the release; during the run step it says the step
+// goes on, and the release finishes. Its session has a connection of its own (Steered), so
+// with a ControlMaster set (FAKE_SSH_MUX), whose mux client would end of the signal, the run
+// step goes on all the same.
 func TestReleaseInterrupt(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
-	interrupt := func(env string, args ...string) (string, int, time.Duration) {
+	interrupt := func(sig syscall.Signal, env string, args ...string) (string, int, time.Duration) {
 		t.Helper()
 		started := filepath.Join(t.TempDir(), "started")
 		outFile, err := os.CreateTemp(t.TempDir(), "out")
@@ -3522,9 +3529,10 @@ func TestReleaseInterrupt(t *testing.T) {
 		}
 		cmd := exec.Command(binary, args...)
 		cmd.Dir = s.project
-		cmd.Env = append(append([]string{}, s.env...), env+"="+started)
+		cmd.Env = append(append([]string{}, s.env...), strings.Fields(env+"="+started)...)
 		cmd.Stdin = strings.NewReader("")
 		cmd.Stdout, cmd.Stderr = outFile, outFile
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
@@ -3539,23 +3547,174 @@ func TestReleaseInterrupt(t *testing.T) {
 			time.Sleep(50 * time.Millisecond)
 		}
 		start := time.Now()
-		_ = cmd.Process.Signal(syscall.SIGTERM)
+		_ = syscall.Kill(-cmd.Process.Pid, sig)
 		_ = cmd.Wait()
 		return readString(outFile.Name()), cmd.ProcessState.ExitCode(), time.Since(start)
 	}
-	out, code, took := interrupt("FAKE_SLOW_PREPARE", "@slow", "--release", "--yes")
-	if code != 130 || took > 15*time.Second || !strings.Contains(out, "devopsy: warning: interrupted: cancelling the release on @slow\n") || !strings.HasSuffix(out, "devopsy: error: interrupted: the release on @slow is cancelled, and nothing live changed there\n") || s.current("slow") != "" {
-		t.Errorf("before the switch (%d, %s), current %q:\n%s", code, took, s.current("slow"), out)
+	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGHUP} {
+		out, code, took := interrupt(sig, "FAKE_SLOW_PREPARE", "@slow", "--release", "--yes")
+		if code != 130 || took > 15*time.Second || !strings.Contains(out, "devopsy: warning: interrupted: cancelling the release on @slow\n") || !strings.HasSuffix(out, "devopsy: error: interrupted: the release on @slow is cancelled, and nothing live changed there\n") || s.current("slow") != "" {
+			t.Errorf("%v before the switch (%d, %s), current %q:\n%s", sig, code, took, s.current("slow"), out)
+		}
 	}
 	// The switch is known from the server's log marker, which needs GNU
 	// tail, as on every server (macOS here has none).
 	if exec.Command("/bin/sh", "-c", "PATH=/usr/bin:/bin tail --version").Run() != nil {
 		return
 	}
-	out, code, _ = interrupt("FAKE_SLOW_RUN", "@slow", "--release", "--yes")
-	if code != 0 || !strings.Contains(out, "interrupted past the switch: the release on @slow goes on by itself") || !strings.Contains(out, "Ctrl-C again ends the session, not the release") || !strings.Contains(out, "deployed slowly") || s.current("slow") == "" {
-		t.Errorf("during the run step (%d), current %q:\n%s", code, s.current("slow"), out)
+	for _, c := range []struct {
+		sig syscall.Signal
+		env string
+	}{{syscall.SIGTERM, "FAKE_SLOW_RUN"}, {syscall.SIGHUP, "FAKE_SSH_MUX=1 FAKE_SLOW_RUN"}} {
+		out, code, _ := interrupt(c.sig, c.env, "@slow", "--release", "--yes")
+		if code != 0 || !strings.Contains(out, "interrupted past the switch: the release on @slow goes on by itself") || !strings.Contains(out, "Ctrl-C again ends the session, not the release") || !strings.Contains(out, "deployed slowly") || s.current("slow") == "" {
+			t.Errorf("%v during the run step, %s (%d), current %q:\n%s", c.sig, c.env, code, s.current("slow"), out)
+		}
 	}
+	// A steered session whose ssh does not keep the ignores (here the operator's own
+	// ControlPath, which comes before ControlPath=none, so ssh is a mux client; a Go program as
+	// DEVOPSY_SSH_COMMAND or a ProxyJump through a hop that shares connections alike) ends of
+	// the group's signal: past the switch, its 255 after the first interrupt is that
+	// interrupt's end, 130 and no error, never a connection lost.
+	wrapper := filepath.Join(t.TempDir(), "ssh")
+	fake := remote.Quote(strings.TrimPrefix(s.env[0], "DEVOPSY_SSH_COMMAND="))
+	write(t, wrapper, "#!/bin/sh\n[ \"$1\" != -G ] || exec "+fake+" \"$@\"\nexec "+fake+" -o ControlPath="+remote.Quote(filepath.Join(t.TempDir(), "cm"))+" \"$@\"\n", 0o755)
+	out, code, _ := interrupt(syscall.SIGHUP, "FAKE_SSH_MUX=1 DEVOPSY_SSH_COMMAND="+wrapper+" FAKE_SLOW_RUN", "@slow", "--release", "--yes")
+	if code != 130 {
+		t.Errorf("SIGHUP during the run step, the operator's ControlPath first: %d, want 130, the interrupt's\n%s", code, out)
+	}
+	// The step goes on by itself there: it ends, its words in the release's log, before the
+	// test's directories go.
+	deployed := func() bool {
+		found := false
+		_ = filepath.WalkDir(filepath.Join(s.root, "shop", "slow"), func(p string, d fs.DirEntry, err error) error {
+			if err == nil && !d.IsDir() && strings.Contains(readString(p), "deployed slowly") {
+				found = true
+			}
+			return nil
+		})
+		return found
+	}
+	for start := time.Now(); !deployed() && time.Since(start) < startWait; time.Sleep(50 * time.Millisecond) {
+	}
+}
+
+// A second Ctrl-C in a sync's run step ends the session, as the first one's words say: the
+// holder's ssh is gone once devopsy exited, the step going on by itself on the server. Its ssh
+// ignores the signals devopsy takes (NoInterrupt), as OpenSSH keeps them, so only devopsy's
+// own end of the session, waited for, ends it.
+func TestSyncSecondInterruptEndsItsSession(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release"); code != 0 {
+		t.Fatalf("dev's first release (%d):\n%s", code, out)
+	}
+	hold := filepath.Join(t.TempDir(), "hold")
+	outFile, err := os.CreateTemp(t.TempDir(), "out")
+	if err != nil {
+		t.Fatal(err)
+	}
+	said := func() string { return readString(outFile.Name()) }
+	cmd := exec.Command(binary, "@dev", "--sync", "--yes")
+	cmd.Dir = s.project
+	cmd.Env = append(append([]string{}, s.env...), "FAKE_DEPLOY_WAIT="+hold)
+	cmd.Stdin = strings.NewReader("")
+	cmd.Stdout, cmd.Stderr = outFile, outFile
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	var sessions []int
+	// The step ends, and what the session left with it, before the test's directories go.
+	defer func() {
+		write(t, hold+".go", "", 0o644)
+		if cmd.ProcessState == nil {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+		for start := time.Now(); slices.ContainsFunc(sessions, alive) && time.Since(start) < startWait; time.Sleep(50 * time.Millisecond) {
+		}
+	}()
+	for start := time.Now(); !fileExists(hold); time.Sleep(50 * time.Millisecond) {
+		if time.Since(start) > startWait {
+			t.Fatalf("the sync never reached its run step:\n%s", said())
+		}
+	}
+	// The run step's session is the holder's: the one ssh devopsy still runs.
+	kids, _ := exec.Command("pgrep", "-P", strconv.Itoa(cmd.Process.Pid)).Output()
+	for _, k := range strings.Fields(string(kids)) {
+		pid, _ := strconv.Atoi(k)
+		sessions = append(sessions, pid)
+	}
+	if len(sessions) == 0 {
+		t.Fatalf("no session under the sync in its run step:\n%s", said())
+	}
+	_ = cmd.Process.Signal(syscall.SIGINT)
+	for start := time.Now(); !strings.Contains(said(), "Ctrl-C again ends the session, not the run step"); time.Sleep(50 * time.Millisecond) {
+		if time.Since(start) > startWait {
+			t.Fatalf("the first Ctrl-C never said the step goes on:\n%s", said())
+		}
+	}
+	_ = cmd.Process.Signal(syscall.SIGINT)
+	if _ = cmd.Wait(); cmd.ProcessState.ExitCode() != 130 {
+		t.Fatalf("a second Ctrl-C in the run step: %d\n%s", cmd.ProcessState.ExitCode(), said())
+	}
+	// The session ends with devopsy: within SSHKillDelay and a moment, the step held all along.
+	for start := time.Now(); slices.ContainsFunc(sessions, alive); time.Sleep(50 * time.Millisecond) {
+		if time.Since(start) > remote.SSHKillDelay+3*time.Second {
+			t.Fatalf("the session's ssh outlives devopsy after a second Ctrl-C (%v, the step still held: %v):\n%s", sessions, !fileExists(hold+".go"), said())
+		}
+	}
+	// During the copy, the second one ends the push's session at once, never after the
+	// remote.SSHKillDelay its first one gave the push to end in order: here the push outlives
+	// its grace, its export ignoring the end it is sent.
+	t.Run("copy", func(t *testing.T) {
+		s := newSyncSetup(t)
+		started := filepath.Join(t.TempDir(), "started")
+		write(t, filepath.Join(s.dot, "capabilities", "data", "export"), "#!/bin/sh\ntrap '' TERM\necho partial\ntouch \"$FAKE_STARTED\"\nexec sleep 20\n", 0o755)
+		write(t, filepath.Join(s.dot, "capabilities", "data", "import"), "#!/bin/sh\ncat >/dev/null\n", 0o755)
+		s.releaseProd(nil)
+		if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+			t.Fatalf("release (%d):\n%s", code, out)
+		}
+		s.labels("FAKE_DB=stream+own")
+		outFile, err := os.CreateTemp(t.TempDir(), "out")
+		if err != nil {
+			t.Fatal(err)
+		}
+		said := func() string { return readString(outFile.Name()) }
+		cmd := exec.Command(binary, "@dev", "--sync", "--yes")
+		cmd.Dir = s.project
+		cmd.Env = append(append([]string{}, s.env...), "FAKE_STARTED="+started)
+		cmd.Stdin = strings.NewReader("")
+		cmd.Stdout, cmd.Stderr = outFile, outFile
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if cmd.ProcessState == nil {
+				_ = cmd.Process.Kill()
+				_ = cmd.Wait()
+			}
+		}()
+		for start := time.Now(); !fileExists(started); time.Sleep(50 * time.Millisecond) {
+			if time.Since(start) > startWait {
+				t.Fatalf("the export never started:\n%s", said())
+			}
+		}
+		_ = cmd.Process.Signal(syscall.SIGINT)
+		for start := time.Now(); !strings.Contains(said(), "stopping the copy from"); time.Sleep(10 * time.Millisecond) {
+			if time.Since(start) > startWait {
+				t.Fatalf("the first Ctrl-C never stopped the copy:\n%s", said())
+			}
+		}
+		start := time.Now()
+		_ = cmd.Process.Signal(syscall.SIGINT)
+		_ = cmd.Wait()
+		if took := time.Since(start); cmd.ProcessState.ExitCode() != 130 || took >= remote.SSHKillDelay*3/4 {
+			t.Errorf("a second Ctrl-C during the copy: %d after %s\n%s", cmd.ProcessState.ExitCode(), took, said())
+		}
+	})
 }
 
 // A sync whose holder never decided (killed) leaves its files: whatever

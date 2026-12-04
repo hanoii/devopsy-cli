@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -83,6 +84,10 @@ func TestMain(m *testing.M) {
 		g.ch <- syscall.SIGTERM
 		g.end()
 		os.Exit(0)
+	}
+	if mode, ok := os.LookupEnv(sshdEnv); ok && len(os.Args) > 1 {
+		mode, ignored, _ := strings.Cut(mode, " ")
+		sshdHelper(mode, ignored, os.Args[1:]) // the sync fakes' sshd
 	}
 	if vet := os.Getenv("DEVOPSY_TEST_VET_CUT"); vet != "" {
 		vetCutHelper(vet) // TestDoorVetCutBySignal
@@ -2566,4 +2571,62 @@ func TestInterruptsWrapErrInterrupted(t *testing.T) {
 	if code := failErr(fmt.Errorf("%w: nothing copied", errInterrupted)); code != 130 {
 		t.Errorf("an interrupt exits %d", code)
 	}
+}
+
+// sshdEnv runs the test binary as the sync fakes' sshd (sshdHelper): its value is the mode,
+// then the signals it came with ignored.
+const sshdEnv = "DEVOPSY_TEST_SSHD"
+
+// sshdHelper is the operator's ssh and the server's sshd at once. The server's part runs args
+// as sshd runs a session's command: in a session of its own, which it leads, its signals at
+// their defaults, over pipes of its own, never the operator's streams. The ssh's part relays
+// them and exits with the command's exit, 255 for one killed by a signal; on SIGINT, SIGTERM
+// or SIGHUP it exits 255 at once, as OpenSSH's client loop does, unless it started with that
+// signal ignored (remote.Call's NoInterrupt), which OpenSSH keeps: ignored names
+// them, as the sshd script found them, since Go keeps an inherited SIGTERM's ignore from no
+// program. The command is then left to its stdin's EOF and its output's broken pipe, as a
+// server's is when its client goes.
+//
+// With mode "mux", the ssh is a ControlMaster's mux client (ssh -o ControlMaster=auto with a
+// master already up, what --ssh-config suggests): OpenSSH's mux_client_request_session
+// installs its own handler for SIGHUP, SIGINT and SIGTERM whatever it inherited, and exits 255
+// on any of them (mux.c, control_client_sighandler).
+func sshdHelper(mode, ignored string, args []string) {
+	sigs := map[string]os.Signal{"INT": syscall.SIGINT, "TERM": syscall.SIGTERM, "HUP": syscall.SIGHUP}
+	takes := map[os.Signal]bool{}
+	for name, sig := range sigs {
+		takes[sig] = !slices.Contains(strings.Fields(ignored), name) || mode == "mux"
+	}
+	// All caught, so the command's are at their defaults: exec resets a caught signal, never
+	// an ignored one.
+	got := make(chan os.Signal, len(sigs))
+	for _, sig := range sigs {
+		signal.Notify(got, sig)
+	}
+	cmd := exec.Command(args[0], args[1:]...)
+	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, sshdEnv+"=") })
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	// Writers, not the files: the command gets pipes of this process's, which close with it.
+	cmd.Stdout, cmd.Stderr = struct{ io.Writer }{os.Stdout}, struct{ io.Writer }{os.Stderr}
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		panic(err)
+	}
+	if err := cmd.Start(); err != nil {
+		panic(err)
+	}
+	// Never waited for: ssh ends with its command, whatever its stdin still holds.
+	go func() { _, _ = io.Copy(in, os.Stdin); _ = in.Close() }()
+	go func() {
+		for sig := range got {
+			if takes[sig] {
+				os.Exit(255)
+			}
+		}
+	}()
+	_ = cmd.Wait()
+	if st, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); ok && st.Signaled() {
+		os.Exit(255)
+	}
+	os.Exit(cmd.ProcessState.ExitCode())
 }

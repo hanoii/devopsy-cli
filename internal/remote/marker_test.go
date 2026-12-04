@@ -5,9 +5,14 @@ import (
 	"context"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // TestLineMarker checks what goes through from a session's streams:
@@ -167,5 +172,165 @@ func TestSSHKilled(t *testing.T) {
 	code, err := Call{Target: &Target{Host: "h"}, Script: "true", Stdin: strings.NewReader(""), Stdout: io.Discard, Stderr: io.Discard}.Run(context.Background())
 	if err != nil || code != 255 {
 		t.Errorf("ssh killed: %d %v", code, err)
+	}
+}
+
+// A session devopsy ends itself (NoInterrupt) outlives a SIGINT, SIGTERM or SIGHUP to its ssh,
+// which a signal to the whole group sends it beside devopsy, through DEVOPSY_SSH_COMMAND too;
+// any other session's ssh ends on SIGTERM. It shares a connection a ControlMaster has up but
+// never starts one, a Steered one never shares. One that ends 255 waits for its caller's
+// interrupt, up to InterruptGrace, and returns 130 when its caller took one within
+// InterruptGrace of the 255, never for one long before. Its cancel ends it at once, whatever
+// still holds its output, by a signal no ssh catches (SIGQUIT, which OpenSSH's client loop handles, kills a
+// connecting ssh or a mux client with a core dump), never after SSHKillDelay; a session that
+// exits 0 as its cancel lands returns its own 0, no error.
+//
+// Not parallel: it sets DEVOPSY_SSH_COMMAND (t.Setenv), SSHKillDelay and InterruptGrace.
+func TestSSHNoInterrupt(t *testing.T) {
+	bin := t.TempDir()
+	argsFile := filepath.Join(bin, "args")
+	// One process, as an ssh is: the server's sh -c replaces the fake's, which dash, forking a
+	// -c's lone command, would leave holding the session's output past ssh's kill.
+	write(t, filepath.Join(bin, "fakessh"), "#!/bin/sh\necho \"$*\" >"+Quote(argsFile)+"\nfor a; do s=$a; done\nexec sh -c \"exec $s\"\n")
+	if err := os.Chmod(filepath.Join(bin, "fakessh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DEVOPSY_SSH_COMMAND", filepath.Join(bin, "fakessh")+" -o X=1")
+	tg := &Target{Host: "h"}
+	signalled := "kill -INT $$; kill -TERM $$; kill -HUP $$; echo outlived"
+	for _, noInterrupt := range []bool{true, false} {
+		var out bytes.Buffer
+		code, err := Call{Target: tg, Script: signalled, Stdin: strings.NewReader(""), Stdout: &out, Stderr: io.Discard, NoInterrupt: noInterrupt}.Run(context.Background())
+		outlived := err == nil && code == 0 && strings.Contains(out.String(), "outlived")
+		if outlived != noInterrupt {
+			t.Errorf("NoInterrupt %v: the signals to its ssh, %d %v %q", noInterrupt, code, err, out.String())
+		}
+	}
+	for _, c := range []struct {
+		call        Call
+		want, never string
+	}{
+		{Call{}, "", "Control"},
+		{Call{NoInterrupt: true}, "-o ControlMaster=no ", "ControlPath"},
+		{Call{NoInterrupt: true, Steered: true}, "-o ControlPath=none ", "ControlMaster"},
+	} {
+		c.call.Target, c.call.Script, c.call.Stdin, c.call.Stdout, c.call.Stderr = tg, "true", strings.NewReader(""), io.Discard, io.Discard
+		if _, err := c.call.Run(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if got := readFile(argsFile); !strings.Contains(got, c.want) || strings.Contains(got, c.never) {
+			t.Errorf("NoInterrupt %v, Steered %v: ssh %s", c.call.NoInterrupt, c.call.Steered, got)
+		}
+	}
+	oldGrace := InterruptGrace
+	InterruptGrace = time.Hour
+	t.Cleanup(func() { InterruptGrace = oldGrace })
+	lost := func(i *Interrupts) (int, error) {
+		return Call{Target: tg, Script: "exit 255", Stdin: strings.NewReader(""), Stdout: io.Discard, Stderr: io.Discard, NoInterrupt: true, Interrupted: i}.Run(context.Background())
+	}
+	// The caller's interrupt after the 255, then before it.
+	interrupts := NewInterrupts()
+	var took atomic.Bool
+	time.AfterFunc(100*time.Millisecond, func() { took.Store(true); interrupts.Took() })
+	if code, err := lost(interrupts); code != InterruptedExit || err != nil || !took.Load() {
+		t.Errorf("a session its caller's interrupt ended: %d %v, returned before that interrupt: %v", code, err, !took.Load())
+	}
+	if code, err := lost(interrupts); code != InterruptedExit || err != nil {
+		t.Errorf("a session ended right after its caller's interrupt: %d %v", code, err)
+	}
+	// One taken long before the 255 is not its end.
+	interrupts.mu.Lock()
+	interrupts.last = time.Now().Add(-2 * time.Hour)
+	interrupts.mu.Unlock()
+	InterruptGrace = 10 * time.Millisecond
+	if code, err := lost(interrupts); code != 255 || err != nil {
+		t.Errorf("a session lost long after its caller's interrupt: %d %v", code, err)
+	}
+	InterruptGrace = 10 * time.Millisecond
+	if code, err := (Call{Target: tg, Script: "exit 255", Stdin: strings.NewReader(""), Stdout: io.Discard, Stderr: io.Discard, NoInterrupt: true}).Run(context.Background()); code != 255 || err != nil {
+		t.Errorf("a lost session, no interrupt: %d %v", code, err)
+	}
+	old := SSHKillDelay
+	SSHKillDelay = time.Hour
+	t.Cleanup(func() { SSHKillDelay = old })
+	caught, holder := filepath.Join(bin, "caught"), filepath.Join(bin, "holder")
+	defer func() {
+		if pid, err := strconv.Atoi(strings.TrimSpace(readFile(holder))); err == nil {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
+	}()
+	for _, script := range []string{
+		"echo running; exec sleep 3600",
+		// Its output held by another process past ssh's end, as a ControlMaster holds a mux
+		// client's until the session's command ends.
+		"sleep 3600 & echo $! >" + Quote(holder) + "; echo running; exec sleep 3600",
+		// An ssh that takes every signal it can, none of which may be the cancel.
+		"for s in INT TERM HUP QUIT USR1 USR2 ALRM; do trap \"echo $s >>" + Quote(caught) + "\" $s; done; echo running; while :; do sleep 0.1; done",
+	} {
+		ctx, cancel := context.WithCancel(context.Background())
+		type result struct {
+			code int
+			err  error
+		}
+		done := make(chan result, 1)
+		go func() {
+			// Cancelled once it runs: its first line.
+			code, err := Call{Target: tg, Script: script, Stdin: strings.NewReader(""), Stdout: writerFunc(func(p []byte) (int, error) {
+				cancel()
+				return len(p), nil
+			}), Stderr: io.Discard, NoInterrupt: true}.Run(ctx)
+			done <- result{code, err}
+		}()
+		select {
+		case r := <-done:
+			if r.code != -1 || r.err != nil {
+				t.Errorf("%q cancelled: %d %v, want a kill and no error", script, r.code, r.err)
+			}
+		case <-time.After(time.Minute):
+			t.Errorf("%q: its cancel did not end it", script)
+		}
+		cancel()
+	}
+	if got := readFile(caught); got != "" {
+		t.Errorf("the cancel was a signal ssh can take: %s", got)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cmd := exec.Command("true")
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	if code, err := exitOf(ctx, cmd, ctx.Err()); code != 0 || err != nil {
+		t.Errorf("a session that exited 0 as its cancel landed: %d %v", code, err)
+	}
+}
+
+// writerFunc is a func as an io.Writer.
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+// A Steered session's 255 a few milliseconds after its caller took an interrupt is that
+// interrupt's end however long another process holds its output past ssh's end (an operator's
+// own ControlPath makes it a mux client, whose master holds it until the server's command
+// ends): the window is measured from ssh's end, never from Run's return.
+//
+// Not parallel: it sets DEVOPSY_SSH_COMMAND (t.Setenv).
+func TestSSHInterruptWindowFromSSHsEnd(t *testing.T) {
+	sessionEndSSH(t)
+	holder := filepath.Join(t.TempDir(), "holder")
+	defer func() {
+		if pid, err := strconv.Atoi(strings.TrimSpace(readFile(holder))); err == nil {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
+	}()
+	interrupts := NewInterrupts()
+	interrupts.Took()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	code, err := Call{Target: &Target{Host: "h"}, Script: "sleep 3600 & echo $! >" + Quote(holder) + "; exit 255", Stdin: strings.NewReader(""),
+		Stdout: io.Discard, Stderr: io.Discard, Steered: true, Interrupted: interrupts}.Run(ctx)
+	if code != InterruptedExit || err != nil {
+		t.Errorf("a session that ended 255 right after its caller's interrupt, its output held: %d %v, want %d", code, err, InterruptedExit)
 	}
 }

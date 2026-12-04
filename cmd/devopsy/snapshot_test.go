@@ -2162,8 +2162,10 @@ func TestReleaseSnapshotCases(t *testing.T) {
 		start := time.Now()
 		_ = cmd.Process.Signal(syscall.SIGINT)
 		base := filepath.Join(s.root, "shop", "prod")
-		goOnOnceGone(t, base, started, func() string { return readString(outFile.Name()) })
+		// The session gone, the watcher ends the script's process group, which it leads as
+		// under sshd: the held tar with it. Released after, should anything still hold it.
 		_ = cmd.Wait()
+		write(t, started+".go", "", 0o644)
 		out := readString(outFile.Name())
 		for !strings.Contains(readString(s.log), "start db app") || strings.Contains(readString(filepath.Join(base, ".devopsy-sync.services")), "snapshot ") {
 			if time.Since(start) > 15*time.Second {
@@ -2174,9 +2176,8 @@ func TestReleaseSnapshotCases(t *testing.T) {
 		if cmd.ProcessState.ExitCode() == 0 || s.current("prod") != before {
 			t.Errorf("not cancelled (%d), current %s (was %s):\n%s", cmd.ProcessState.ExitCode(), s.current("prod"), before, out)
 		}
-		// The signal reaches the script alone here (no sshd leads its
-		// group), so the stopped pass may finish first: a complete
-		// snapshot of the release before is right then, a half one never.
+		// A stopped pass that finished first leaves a complete snapshot of the release before,
+		// which is right then; a half one never.
 		if left, _ := filepath.Glob(filepath.Join(base, "snapshots", "*.tmp")); len(left) > 0 {
 			t.Errorf("a half snapshot left: %v", left)
 		}

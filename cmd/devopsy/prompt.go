@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/signal"
 	"strings"
-	"syscall"
 
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
@@ -92,19 +91,19 @@ func typeToGoOn(what string, details []string, word typed, nothing string, tty b
 // the terminal back as it was before it ends devopsy, which a dead process would leave silent.
 func readSecret(question string) (string, error) {
 	fd := int(os.Stdin.Fd())
-	state, err := term.GetState(fd)
+	mode, err := report.SaveTerminalMode(fd)
 	if err != nil {
 		return "", err
 	}
 	sigs := make(chan os.Signal, 1)
-	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	signal.Notify(sigs, interruptSignals()...)
 	defer signal.Stop(sigs)
 	done := make(chan struct{})
 	defer close(done)
 	go func() {
 		select {
 		case <-sigs:
-			_ = term.Restore(fd, state)
+			mode.Restore()
 			report.Default().EndPrompt()
 			os.Exit(130)
 		case <-done:

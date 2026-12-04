@@ -344,11 +344,20 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog)
 	// devopsy returns while it still runs (a second Ctrl-C).
 	holderCtx, endHolder := context.WithCancel(context.Background())
 	defer endHolder()
+	// cutHolder ends the holder's session here and waits for it: devopsy's exit would leave its
+	// ssh behind.
+	cutHolder := func() {
+		endHolder()
+		<-done
+	}
 	// One clock for the holder and the push: the holder says nothing through the copy.
 	silence := newSilence()
 	defer silence.Stop()
+	sigs, taken, stopSigs := interrupts(silence)
+	defer stopSigs()
 	go func() {
-		code, err := remote.Call{Target: job.child, Script: script, Heartbeat: true, Stdin: r, Stdout: out, Stderr: mwErr, Log: rlog, Beat: w, NoInterrupt: true, Silence: silence}.Run(holderCtx)
+		code, err := remote.Call{Target: job.child, Script: script, Heartbeat: true, Stdin: r, Stdout: out, Stderr: mwErr, Log: rlog, Beat: w,
+			Steered: true, Interrupted: taken, Silence: silence}.Run(holderCtx)
 		done <- result{code, err}
 	}()
 	// Interrupted before the marker, devopsy answers abort at once and
@@ -359,8 +368,6 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog)
 	// ends the session. After the marker, the push ends first, so
 	// nothing copies into the child once its services are back, then
 	// the holder gets abort.
-	sigs, stopSigs := interrupts(silence)
-	defer stopSigs()
 	// What a lost connection leaves depends on how far the holder got:
 	// before the marker nothing copied (a release that syncs may have
 	// switched, and goes back), after the answer the run step is the
@@ -392,8 +399,7 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog)
 				// then restores what it stopped.
 				log.Warn("the server is cancelling it, after the step it is in, and restores what it stopped", leavesNow)
 			case <-sigs:
-				endHolder()
-				<-done
+				cutHolder()
 				flush()
 				return 130
 			}
@@ -414,16 +420,17 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog)
 			select {
 			case <-done:
 			case <-sigs:
-				endHolder()
-				<-done
+				cutHolder()
 			}
 			flush()
 			return 1
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
+		now, endPush := context.WithCancel(context.Background())
+		defer endPush()
 		pushed := make(chan int, 1)
-		go func() { pushed <- runPush(ctx, job, base, hostKeys, rlog, silence) }()
+		go func() { pushed <- runPush(ctx, now, taken, job, base, hostKeys, rlog, silence) }()
 		var code int
 		interrupted := false
 		select {
@@ -432,7 +439,16 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog)
 			interrupted = true
 			log.Error("interrupted: stopping the copy from @" + targetRef(job.parent) + ", then aborting the sync")
 			cancel()
-			<-pushed
+			select {
+			case code = <-pushed:
+			case <-sigs:
+				// A second one ends the sessions at once, the push's in its grace.
+				endPush()
+				<-pushed
+				cutHolder()
+				flush()
+				return 130
+			}
 		case res = <-done:
 			// The holder is gone (its server's connection dropped, its
 			// session killed): it decided on its way out (or whatever
@@ -487,6 +503,7 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog)
 					return 0
 				}
 			case <-sigs:
+				cutHolder()
 				flush()
 			}
 			return 130
@@ -501,6 +518,7 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog)
 			select {
 			case res = <-done:
 			case <-sigs:
+				cutHolder()
 				flush()
 				return 130
 			}
@@ -566,8 +584,9 @@ const staysDown = "what it stopped may stay down until the next release, sync, i
 // carries the sync key's private half first, and its environment the
 // child's host keys as the holder sent them (hostKeys): the parent's
 // server reaches the child's with that key alone, never the operator's
-// agent. Its session is open on the sync's clock (silence) while it runs.
-func runPush(ctx context.Context, job *syncJob, base, hostKeys string, rlog *releaseLog, silence *report.Silence) int {
+// agent. Its session is open on the sync's clock (silence) while it runs. ctx cancelled, it
+// ends in order; now cancelled, at once; taken is the interrupts the sync took.
+func runPush(ctx, now context.Context, taken *remote.Interrupts, job *syncJob, base, hostKeys string, rlog *releaseLog, silence *report.Silence) int {
 	p := job.parent
 	env := map[string]string{
 		remote.SyncToEnv:         job.to,
@@ -623,9 +642,16 @@ func runPush(ctx context.Context, job *syncJob, base, hostKeys string, rlog *rel
 		}
 	}
 	defer heartbeat(w)()
+	// Cancelled, the push hears it at its stdin's EOF and ends in order, its words of the
+	// interrupt coming back through its ssh, which is ended only if the push has not ended
+	// within SSHKillDelay, or at once when now is.
+	session, endSession := context.WithCancel(now)
+	defer endSession()
+	grace := context.AfterFunc(ctx, func() { time.AfterFunc(remote.SSHKillDelay, endSession) })
+	defer grace()
 	// The push relays the child's rows (childErr): its stream keeps their marks.
 	code, err := remote.Call{Target: p, Script: remote.PushScript(p, job.parentName, env), Heartbeat: true, Stdin: r, Log: rlog,
-		Relay: remote.RelayName(job.child.Address), NoInterrupt: true, Silence: silence}.Run(ctx)
+		Relay: remote.RelayName(job.child.Address), Steered: true, Interrupted: taken, Silence: silence}.Run(session)
 	if err != nil {
 		log.Fail(err)
 		return 1

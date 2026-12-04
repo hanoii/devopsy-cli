@@ -151,24 +151,6 @@ func TestForwardCarries(t *testing.T) {
 		!strings.Contains(docker, "/devopsy --forward-relay "+strconv.Itoa(port)+" ") {
 		t.Errorf("the relay's run:\n%s", docker)
 	}
-	// A terminal's Ctrl-C reaches the session's ssh too: ssh ignores it (NoInterrupt), so the
-	// forward goes on carrying, and the Ctrl-C devopsy takes ends it with 130, never with the
-	// session's 255 when ssh would die first.
-	kids, _ := exec.Command("pgrep", "-P", strconv.Itoa(r.cmd.Process.Pid)).Output()
-	if len(strings.Fields(string(kids))) == 0 {
-		t.Fatalf("no session under the forward:\n%s", r.out.String())
-	}
-	for _, k := range strings.Fields(string(kids)) {
-		pid, _ := strconv.Atoi(k)
-		_ = syscall.Kill(pid, syscall.SIGINT)
-	}
-	if _, err := conns[0].Write([]byte("still\n")); err != nil {
-		t.Errorf("after a SIGINT to the session's ssh: %v", err)
-	}
-	_ = conns[0].SetReadDeadline(time.Now().Add(startWait))
-	if got, err := bufio.NewReader(conns[0]).ReadString('\n'); got != "still\n" {
-		t.Errorf("after a SIGINT to the session's ssh, the forward carries %q, %v\n%s", got, err, r.out.String())
-	}
 	_ = r.cmd.Process.Signal(syscall.SIGINT)
 	if code := r.wait(); code != 130 {
 		t.Errorf("a Ctrl-C: %d\n%s", code, r.out.String())
@@ -177,7 +159,7 @@ func TestForwardCarries(t *testing.T) {
 
 // A forward started with SIGHUP ignored (nohup devopsy @prod --forward ... &, left running
 // when its terminal closes) keeps carrying when that hangup comes: ssh keeps an inherited
-// SIG_IGN for HUP, and so does devopsy (interruptibleBy leaves an ignored hangup alone).
+// SIG_IGN for HUP, and so does devopsy (interruptibleSession leaves an ignored hangup alone).
 func TestForwardKeepsAnIgnoredHangup(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
@@ -221,19 +203,29 @@ func TestForwardKeepsAnIgnoredHangup(t *testing.T) {
 	}
 }
 
-// A SIGTERM (timeout(1), a CI job cancelled, a unit stopped) or a SIGHUP (the terminal
-// closed) to the whole group ends the session's ssh beside devopsy: the forward ends with 130,
-// an interrupt (internals/sessions.md), never with 255 and a connection lost. Many forwards
-// at once, so that a race between the two ends would show in any run.
+// A SIGINT (a terminal's Ctrl-C), a SIGTERM (timeout(1), a CI job cancelled, a unit stopped)
+// or a SIGHUP (the terminal closed) to the whole group reaches the session's ssh beside
+// devopsy: the forward ends with 130, an interrupt, saying no error, never with 255 and a
+// connection lost. Many forwards at once, so that a race between the two ends would show in
+// any run (on Linux, as CI runs it; macOS's scheduling hides it). The same through a
+// ControlMaster's mux client (FAKE_SSH_MUX, the connection sharing --ssh-config suggests),
+// which takes the three signals whatever it inherited.
 func TestForwardGroupSignals(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
 	s.releaseProd(nil)
 	port := echoServer(t)
-	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP} {
+	for _, c := range []struct {
+		fake string
+		sig  syscall.Signal
+	}{
+		{"FAKE_SSH_PLAIN=1", syscall.SIGINT}, {"FAKE_SSH_PLAIN=1", syscall.SIGTERM}, {"FAKE_SSH_PLAIN=1", syscall.SIGHUP},
+		{"FAKE_SSH_MUX=1", syscall.SIGINT}, {"FAKE_SSH_MUX=1", syscall.SIGTERM}, {"FAKE_SSH_MUX=1", syscall.SIGHUP},
+	} {
+		sig := c.sig
 		runs := make([]*forwardRun, 48)
 		for i := range runs {
-			runs[i] = startForward(s, []string{"FAKE_FORWARD_IDS=ctr1"}, "0:app:"+strconv.Itoa(port))
+			runs[i] = startForward(s, []string{"FAKE_FORWARD_IDS=ctr1", c.fake}, "0:app:"+strconv.Itoa(port))
 		}
 		for _, r := range runs {
 			r.ready()
@@ -252,13 +244,13 @@ func TestForwardGroupSignals(t *testing.T) {
 		wg.Wait()
 		other, said := 0, ""
 		for i, code := range codes {
-			if code != 130 {
+			if code != 130 || strings.Contains(runs[i].out.String(), "devopsy: error: ") {
 				other++
 				said = strconv.Itoa(code) + "\n" + runs[i].out.String()
 			}
 		}
 		if other != 0 {
-			t.Errorf("%v to the group: %d of %d forwards did not exit 130, the last one %s", sig, other, len(runs), said)
+			t.Errorf("%s, %v to the group: %d of %d forwards did not exit 130 saying no error, the last one %s", c.fake, sig, other, len(runs), said)
 		}
 	}
 }

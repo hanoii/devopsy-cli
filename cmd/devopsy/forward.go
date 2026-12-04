@@ -100,9 +100,9 @@ func forwardOver(t *remote.Target, ln net.Listener, word, service string, port i
 	}
 	defer toW.Close()
 	defer fromR.Close()
-	// SIGPIPE left out: a write into the session's stdin failing is the session's end, which
-	// its exit says.
-	interrupt, stop := interruptibleBy(syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	// The session's own signals (interruptSignals), never SIGPIPE: a write into the session's
+	// stdin failing is the session's end, which its exit says.
+	interrupt, stop := interruptibleSession()
 	defer stop()
 	// The session ends at a Ctrl-C (interrupt) and at a frame that breaks the protocol (cut).
 	ctx, cut := context.WithCancel(interrupt)
@@ -154,15 +154,6 @@ func forwardOver(t *remote.Target, ln net.Listener, word, service string, port i
 		return 1
 	}
 	code := <-ended
-	if code == sshLost && interrupt.Err() == nil {
-		// A signal to the whole group (timeout(1), a job cancelled, a terminal closed) reaches
-		// the session's ssh too, whose end may be seen before devopsy's own signal: it gets a
-		// moment to arrive, so the end is said as the interrupt it is, never a connection lost.
-		select {
-		case <-interrupt.Done():
-		case <-time.After(signalGrace):
-		}
-	}
 	if interrupt.Err() != nil {
 		return 130
 	}
@@ -183,10 +174,6 @@ func forwardOver(t *remote.Target, ln net.Listener, word, service string, port i
 	}
 	return code
 }
-
-// signalGrace is how long a session's end waits for devopsy's own signal when both came of
-// one signal to the group: the delivery of two processes' signals, never a network's time.
-const signalGrace = 500 * time.Millisecond
 
 // runForwardServe is the hidden remote.ForwardServeFlag, in the target's current release as
 // the session's user: the service's container number 1, as compose exec picks, then the

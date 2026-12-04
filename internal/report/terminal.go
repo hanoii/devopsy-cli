@@ -13,6 +13,7 @@ import (
 
 	"github.com/hanoii/devopsy-cli/internal/layout"
 	"github.com/rivo/uniseg"
+	"golang.org/x/sys/unix"
 	"golang.org/x/term"
 )
 
@@ -744,4 +745,35 @@ func (o relayOwn) Write(p []byte) (int, error) {
 		return 0, err
 	}
 	return len(p), nil
+}
+
+// TerminalMode is a terminal's mode (its echo, its line editing) as it was when saved, for
+// whoever kills a process that changed it (a prompt with its echo off) to put it back: a
+// process killed outright puts back nothing.
+type TerminalMode struct {
+	fd    int
+	state *term.State
+}
+
+// SaveTerminalMode is fd's terminal's mode now, an error when fd is no terminal.
+func SaveTerminalMode(fd int) (*TerminalMode, error) {
+	state, err := term.GetState(fd)
+	if err != nil {
+		return nil, err
+	}
+	return &TerminalMode{fd, state}, nil
+}
+
+// Restore puts the saved mode back when it changed since and devopsy is the terminal's
+// foreground, and says whether it did. In the background a process of devopsy's could not
+// have changed it (a prompt there stops on SIGTTIN): the foreground program did, and a write
+// would stop devopsy (SIGTTOU) to put a stale mode under it.
+func (m *TerminalMode) Restore() bool {
+	if now, err := term.GetState(m.fd); err == nil && *now == *m.state {
+		return false
+	}
+	if fg, err := unix.IoctlGetInt(m.fd, unix.TIOCGPGRP); err != nil || fg != unix.Getpgrp() {
+		return false
+	}
+	return term.Restore(m.fd, m.state) == nil
 }

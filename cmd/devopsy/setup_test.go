@@ -50,6 +50,13 @@ var syncBinOnce = sync.OnceValues(func() (string, error) {
 		// unzstd prints a snapshot's tar file plain, what the util image's zstd -dc does (the
 		// test binary's unzstdHelper).
 		"unzstd": "#!/bin/sh\nDEVOPSY_TEST_UNZSTD=1 exec " + remote.Quote(os.Args[0]) + " \"$1\"\n",
+		// sshd runs a session's command as a server does, behind the ssh that relays it (the
+		// test binary's sshdHelper); sshd mux <command> behind an ssh that is a ControlMaster's
+		// mux client. The signals it came with ignored, which a shell keeps and its children
+		// inherit, go with its mode: Go keeps no inherited SIGTERM's ignore.
+		"sshd": "#!/bin/sh\nmode=ssh; [ \"$1\" != mux ] || { mode=mux; shift; }\n" +
+			"for s in INT TERM HUP; do [ \"$({ sh -c \"kill -$s \\$\\$; echo y\"; } 2>/dev/null)\" != y ] || mode=\"$mode $s\"; done\n" +
+			sshdEnv + "=$mode exec " + remote.Quote(os.Args[0]) + " \"$@\"\n",
 	} {
 		if err := testfile.Write(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
 			return "", err
@@ -73,7 +80,7 @@ func newSyncSetup(t *testing.T) *syncSetup {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"fakessh", "docker", "flock", "id", "mv", "unzstd"} {
+	for _, name := range []string{"fakessh", "docker", "flock", "id", "mv", "unzstd", "sshd"} {
 		if err := os.Link(filepath.Join(shared, name), filepath.Join(bin, name)); err != nil {
 			t.Fatal(err)
 		}

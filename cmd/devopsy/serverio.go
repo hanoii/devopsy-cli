@@ -164,23 +164,21 @@ const syncLog = ".devopsy-sync.log"
 // trace says a command devopsy runs on a server, at debug level.
 func trace(args []string) { report.Debug("running '" + strings.Join(args, " ") + "'") }
 
-// interruptible cancels its context on SIGINT, SIGTERM, SIGHUP and
-// SIGPIPE (the session gone), so a sync stops copying and restores its
-// services instead of dying.
+// interruptible cancels its context on interruptSignals and SIGPIPE (the session gone), so a
+// sync stops copying and restores its services instead of dying.
 func interruptible() (context.Context, func()) {
-	return interruptibleBy(syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGPIPE)
+	return interruptibleBy(append(interruptSignals(), syscall.SIGPIPE)...)
 }
 
-// interruptibleBy is interruptible on the signals given: a command that writes into a pipe to
-// a child of its own (--forward's session) leaves SIGPIPE out, since a write there failing is
-// that child's end, which the command tells by its exit.
-//
-// A hangup ignored when devopsy started (nohup) is left ignored: signal.Notify would undo it,
-// and the command was asked to outlive its terminal.
+// interruptibleSession is interruptible without SIGPIPE, for a command whose session devopsy
+// ends itself (NoInterrupt: a gated session, the upload, --forward's): a write failing into
+// a pipe to its ssh is that ssh's end, which the command tells by its exit.
+func interruptibleSession() (context.Context, func()) {
+	return interruptibleBy(interruptSignals()...)
+}
+
+// interruptibleBy cancels its context on the signals given.
 func interruptibleBy(signals ...os.Signal) (context.Context, func()) {
-	if hangupIgnored {
-		signals = slices.DeleteFunc(slices.Clone(signals), func(s os.Signal) bool { return s == syscall.SIGHUP })
-	}
 	ctx, cancel := context.WithCancel(context.Background())
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, signals...)
@@ -194,6 +192,17 @@ func interruptibleBy(signals ...os.Signal) (context.Context, func()) {
 		}
 	}()
 	return ctx, func() { signal.Stop(sigs); cancel() }
+}
+
+// interruptSignals are what devopsy takes as an interrupt (remote.InterruptSignals, which a
+// NoInterrupt session's ssh ignores), but a hangup ignored when devopsy started (nohup): it
+// stays ignored, since signal.Notify would undo that, and the command was asked to outlive
+// its terminal.
+func interruptSignals() []os.Signal {
+	if hangupIgnored {
+		return slices.DeleteFunc(slices.Clone(remote.InterruptSignals), func(s os.Signal) bool { return s == syscall.SIGHUP })
+	}
+	return slices.Clone(remote.InterruptSignals)
 }
 
 // hangupIgnored is whether devopsy started with SIGHUP ignored, read before any Notify.
@@ -221,7 +230,7 @@ type cutWords struct {
 //   - a script that failed, its code kept: cut.failed, said above when the server's error
 //     reached the operator (sessionFailed).
 func gatedSession(t *remote.Target, script string, stdin io.Reader, stdout io.Writer, cut cutWords) (int, error) {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := interruptibleSession()
 	defer stop()
 	var opened, seen atomic.Bool
 	code, err := remote.Call{Target: t, Script: script, Stdin: stdin, Stdout: stdout, Gate: true, GateOpened: &opened, ErrorSeen: &seen, NoInterrupt: true}.Run(ctx)

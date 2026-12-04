@@ -80,24 +80,34 @@ func TestSyncSilenceSaidOnce(t *testing.T) {
 }
 
 // A runner's interrupt stops its clock before the runner gets it: nothing is said of a
-// silence once the interrupt's own lines take over.
+// silence once the interrupt's own lines take over. It reads as taken once the runner took it.
 func TestInterruptsStopTheClockFirst(t *testing.T) {
 	t.Parallel()
 	in := make(chan os.Signal, 1)
 	done := make(chan struct{})
 	defer close(done)
 	stopping, release := make(chan struct{}), make(chan struct{})
-	out := relayInterrupts(in, done, func() {
+	out, taken := relayInterrupts(in, done, func() {
 		close(stopping)
 		<-release
 	})
 	in <- os.Interrupt
 	<-stopping
-	if len(out) != 0 {
+	select {
+	case <-out:
 		t.Fatal("the interrupt was passed on before the clock stopped")
+	default:
+	}
+	if taken.Taken() {
+		t.Fatal("the interrupt read as taken before the clock stopped")
 	}
 	close(release)
 	if sig := <-out; sig != os.Interrupt {
 		t.Errorf("the interrupt passed on as %v", sig)
+	}
+	for start := time.Now(); !taken.Taken(); time.Sleep(time.Millisecond) {
+		if time.Since(start) > time.Minute {
+			t.Fatal("the interrupt passed on never read as taken")
+		}
 	}
 }

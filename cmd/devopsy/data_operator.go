@@ -10,11 +10,9 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/signal"
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/remote"
@@ -157,9 +155,8 @@ func runRemoteImport(t *remote.Target, projectName string, args []string) int {
 	mw := lm.Writer(errW)
 	ctx, kill := context.WithCancel(context.Background())
 	defer kill()
-	sigs := make(chan os.Signal, 2)
-	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
-	defer signal.Stop(sigs)
+	sigs, taken, stopSigs := interrupts(nil)
+	defer stopSigs()
 	type result struct {
 		code int
 		err  error
@@ -169,7 +166,8 @@ func runRemoteImport(t *remote.Target, projectName string, args []string) int {
 		// Gated: the data goes once the script holds the release lock,
 		// so a session cut while it waits leaves an empty stdin there,
 		// and nothing stops.
-		code, err := remote.Call{Target: t, Script: remote.ImportScript(t, projectName, name, end, strings.Join(accept, " ")), Stdin: r, Stderr: mw, Gate: true, NoInterrupt: true}.Run(ctx)
+		code, err := remote.Call{Target: t, Script: remote.ImportScript(t, projectName, name, end, strings.Join(accept, " ")), Stdin: r, Stderr: mw, Gate: true,
+			Steered: true, Interrupted: taken}.Run(ctx)
 		done <- result{code, err}
 	}()
 	var res result

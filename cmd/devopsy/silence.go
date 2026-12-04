@@ -3,7 +3,6 @@ package main
 import (
 	"os"
 	"os/signal"
-	"syscall"
 	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/remote"
@@ -30,22 +29,29 @@ func newSilence() *report.Silence {
 	return report.Default().Silence(remote.SilenceBeats*beat, remote.SilenceMostBeats*beat, silenceSays)
 }
 
-// interrupts is a runner's Ctrl-C and TERM, each stopping silence for good before it is
-// passed on: the interrupt's own lines take over from there. Its func stops them.
-func interrupts(silence *report.Silence) (<-chan os.Signal, func()) {
+// interrupts is a runner's interrupt signals (interruptSignals), each stopping silence (when
+// there is one) for good before it is passed on: the interrupt's own lines take over from
+// there, each taken said in taken (remote.Call's Interrupted). Its func stops them.
+func interrupts(silence *report.Silence) (sigs <-chan os.Signal, taken *remote.Interrupts, stop func()) {
 	in := make(chan os.Signal, 1)
-	signal.Notify(in, os.Interrupt, syscall.SIGTERM)
+	signal.Notify(in, interruptSignals()...)
 	done := make(chan struct{})
-	out := relayInterrupts(in, done, silence.Stop)
-	return out, func() {
+	stopClock := func() {}
+	if silence != nil {
+		stopClock = silence.Stop
+	}
+	sigs, taken = relayInterrupts(in, done, stopClock)
+	return sigs, taken, func() {
 		signal.Stop(in)
 		close(done)
 	}
 }
 
-// relayInterrupts passes on each signal from in once stop returned, until done.
-func relayInterrupts(in <-chan os.Signal, done <-chan struct{}, stop func()) <-chan os.Signal {
-	out := make(chan os.Signal, 1)
+// relayInterrupts passes on each signal from in once stop returned, until done, each said in
+// taken once taken.
+func relayInterrupts(in <-chan os.Signal, done <-chan struct{}, stop func()) (<-chan os.Signal, *remote.Interrupts) {
+	out := make(chan os.Signal)
+	taken := remote.NewInterrupts()
 	go func() {
 		for {
 			select {
@@ -53,6 +59,7 @@ func relayInterrupts(in <-chan os.Signal, done <-chan struct{}, stop func()) <-c
 				stop()
 				select {
 				case out <- sig:
+					taken.Took()
 				case <-done:
 					return
 				}
@@ -61,5 +68,5 @@ func relayInterrupts(in <-chan os.Signal, done <-chan struct{}, stop func()) <-c
 			}
 		}
 	}()
-	return out
+	return out, taken
 }

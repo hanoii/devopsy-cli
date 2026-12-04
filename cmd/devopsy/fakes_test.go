@@ -666,8 +666,8 @@ esac
 exit 0
 `
 
-// syncFakeSSH runs a session's script here (its last argument), logging
-// the options of each, and answers ssh -G from the destination and its
+// syncFakeSSH runs a session's script here (its last argument) through sshd, as a server's
+// sshd would, logging the options of each, and answers ssh -G from the destination and its
 // -p. Like a server, it forwards the agent only when asked.
 const syncFakeSSH = `#!/bin/sh
 if [ "$1" = -G ]; then
@@ -712,10 +712,10 @@ exec 3<&0
 # sync's preflight and its push would.
 case "$s" in *--sync-push*) [ -z "${FAKE_BEFORE_PUSH:-}" ] || sh -c "$FAKE_BEFORE_PUSH" ;; esac
 # Its exit is recorded by its own subshell (FAKE_SESSION_EXITS): the ssh may be gone by then.
-case "$s" in *--sync-push*) if [ -n "${FAKE_SSH_DETACH:-}" ]; then { sh -c "$s" <&3; st=$?; [ -z "${FAKE_SESSION_EXITS:-}" ] || echo "push $st" >>"$FAKE_SESSION_EXITS"; exit "$st"; } & wait $!; exit $?; fi ;; esac
+case "$s" in *--sync-push*) if [ -n "${FAKE_SSH_DETACH:-}" ]; then { sshd sh -c "$s" <&3; st=$?; [ -z "${FAKE_SESSION_EXITS:-}" ] || echo "push $st" >>"$FAKE_SESSION_EXITS"; exit "$st"; } & wait $!; exit $?; fi ;; esac
 # FAKE_SSH_LOST_PUSH: the push's connection lost once it ran (ssh's 255),
 # its copy complete.
-case "$s" in *--sync-push*) if [ -n "${FAKE_SSH_LOST_PUSH:-}" ]; then sh -c "$s" <&3; exit 255; fi ;; esac
+case "$s" in *--sync-push*) if [ -n "${FAKE_SSH_LOST_PUSH:-}" ]; then sshd sh -c "$s" <&3; exit 255; fi ;; esac
 # FAKE_SSH_LOST_IMPORT: an --import's session lost on the way (a network
 # gone during the upload), as ssh says it.
 case "$s" in *"--import "*) [ -z "${FAKE_SSH_LOST_IMPORT:-}" ] || { echo "Read from remote host one: Operation timed out" >&2; exit 255; } ;; esac
@@ -723,7 +723,7 @@ case "$s" in *"--import "*) [ -z "${FAKE_SSH_LOST_IMPORT:-}" ] || { echo "Read f
 # its script going on with nobody reading it.
 case "$s" in *"--import "*) if [ -n "${FAKE_SSH_LOST_RUNNING:-}" ]; then
   fifo=$FAKE_SSH_LOST_RUNNING.out; mkfifo "$fifo"
-  sh -c "$s" <&3 >"$fifo" 2>&1 &
+  sshd sh -c "$s" <&3 >"$fifo" 2>&1 &
   cat "$fifo" >&2 &
   reader=$!
   while [ ! -e "$FAKE_SSH_LOST_RUNNING" ]; do sleep 0.1; done
@@ -736,25 +736,34 @@ fi ;; esac
 if [ -n "${FAKE_SSH_LOST:-}" ]; then case "$s" in *"$FAKE_SSH_LOST"*) echo "Read from remote host one: Operation timed out" >&2; exit 255 ;; esac; fi
 # FAKE_SSH_LOST_AFTER: any session whose script holds this text lost once it ran, past its
 # gate (ssh's 255).
-if [ -n "${FAKE_SSH_LOST_AFTER:-}" ]; then case "$s" in *"$FAKE_SSH_LOST_AFTER"*) sh -c "$s" <&3; exit 255 ;; esac; fi
+if [ -n "${FAKE_SSH_LOST_AFTER:-}" ]; then case "$s" in *"$FAKE_SSH_LOST_AFTER"*) sshd sh -c "$s" <&3; exit 255 ;; esac; fi
 # FAKE_IMPORT_DETACH: the same for a stream's import session.
-case "$s" in *sync-services*import*) if [ -n "${FAKE_IMPORT_DETACH:-}" ]; then sh -c "$s" <&3 & wait $!; exit $?; fi ;; esac
+case "$s" in *sync-services*import*) if [ -n "${FAKE_IMPORT_DETACH:-}" ]; then sshd sh -c "$s" <&3 & wait $!; exit $?; fi ;; esac
 # FAKE_HOLDER_DIE: the holder's session dies once the copy started (the
 # file named exists), as a dropped connection would end it.
 case "$s" in *"ready for sync in"*) if [ -n "${FAKE_HOLDER_DIE:-}" ]; then
-  sh -c "$s" <&3 & pid=$!
+  sshd sh -c "$s" <&3 & pid=$!
   while [ ! -e "$FAKE_HOLDER_DIE" ]; do sleep 0.1; done
-  # dash runs the inner sh as a child instead of exec'ing it: kill both.
-  pkill -P $pid 2>/dev/null; kill $pid 2>/dev/null; wait $pid 2>/dev/null; exit 255
+  # dash runs the inner sh as a child instead of exec'ing it: kill both, the sshd by SIGKILL,
+  # since a dropped connection ends it whatever signals its ssh came with ignored.
+  pkill -P $pid 2>/dev/null; kill -9 $pid 2>/dev/null; wait $pid 2>/dev/null; exit 255
 fi ;; esac
 # FAKE_SILENT: an activation's session stays open and sends nothing, as
 # one whose connection died without a FIN: a fifo opened both ways.
 case "$s" in *DEVOPSY_INTERNAL_WATCH=1*) if [ -n "${FAKE_SILENT:-}" ]; then
   mkfifo "$SSH_LOG.silent.$$" && exec 7<>"$SSH_LOG.silent.$$" && rm -f "$SSH_LOG.silent.$$"
-  exec sh -c "$s" <&7
+  exec sshd sh -c "$s" <&7
 fi ;; esac
+# FAKE_SSH_MUX: this ssh a ControlMaster's mux client (sshd mux), which takes SIGHUP, SIGINT
+# and SIGTERM whatever it inherited and exits 255 on them, the session's command apart; but a
+# session of ControlPath=none, which connects on its own.
+# ssh keeps an option's first value: a ControlPath given before the session's own (an operator's
+# --ssh-option or DEVOPSY_SSH_COMMAND) is the one it uses.
+cp=
+case "$opts" in *ControlPath=*) cp=${opts#*ControlPath=}; cp=${cp%% *} ;; esac
+[ "$cp" = none ] || [ -z "${FAKE_SSH_MUX:-}" ] || exec sshd mux sh -c "$s"
 # FAKE_SESSION_EXITS: each session's exit there too, a line each, when it ends (its operator
 # gone by then, say), a detached push's after "push".
-[ -n "${FAKE_SESSION_EXITS:-}" ] || exec sh -c "$s"
-sh -c "$s"; st=$?; echo "$st" >>"$FAKE_SESSION_EXITS"; exit "$st"
+[ -n "${FAKE_SESSION_EXITS:-}" ] || exec sshd sh -c "$s"
+sshd sh -c "$s"; st=$?; echo "$st" >>"$FAKE_SESSION_EXITS"; exit "$st"
 `
