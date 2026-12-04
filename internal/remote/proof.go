@@ -53,6 +53,18 @@ printf '` + report.ProofAnnounce + `%s\n' "$` + ProofVar + `" >&2
 `
 }
 
+// ProofTaken starts a script a devopsy runs itself with a token it made (a sync child's request,
+// a root run), in the script's environment as ProofEnv: taken into the head's variable and out of
+// the environment before anything runs, only as 32 hex digits, with the head's dv_frames and
+// devopsy function, so the script's lines and devopsy calls prove as a session's do, and nothing
+// it runs inherits the token.
+func ProofTaken() string {
+	return "unset " + ProofVar + "\n" + ProofVar + "=${" + ProofEnv + ":-}\nunset " + ProofEnv + "\n" +
+		"case $" + ProofVar + " in *[!0-9a-f]*) " + ProofVar + "= ;; esac\n[ ${#" + ProofVar + "} = 32 ] || " + ProofVar + "=\n" +
+		frameFunction + `devopsy() { ` + ProofEnv + `=$` + ProofVar + ` command devopsy "$@"; }
+`
+}
+
 // frameFunction is the head's dv_frames, framedLines' writer where the script holds a token: its
 // arguments after the first, lines, framed as report.Frames frames them, escaped the same (a
 // control character, a bidi control and a byte that is no UTF-8, as report.Copyable shows

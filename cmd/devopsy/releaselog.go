@@ -39,17 +39,24 @@ type releaseLog struct {
 }
 
 // A logLine is a log's line, its time and its text, own when it is devopsy's: the operator's
-// own, or one the session proved (report.ProofReader). In the log's text an own line's time is
-// followed by '=', any other's by a space (logKind), so no server line can claim one.
+// own, or one the session proved (report.ProofReader), relayed too when the session's devopsy
+// passed it on from another server's (report.Sink.Relayed), its text that server's relay mark
+// first. In the log's text an own line's time is followed by '=', a relayed one's by '>', any
+// other's by a space (logKind), so no server line can claim one.
 type logLine struct {
-	at   time.Time
-	text string
-	own  bool
+	at      time.Time
+	text    string
+	own     bool
+	relayed bool
 }
 
-// logKind is what follows a log line's time: '=' for a line of devopsy's, else a space.
-func logKind(own bool) string {
-	if own {
+// logKind is what follows a log line's time: '=' for a line of devopsy's, '>' for one it relayed,
+// else a space.
+func logKind(line logLine) string {
+	switch {
+	case line.relayed:
+		return ">"
+	case line.own:
 		return "="
 	}
 	return " "
@@ -87,7 +94,7 @@ func (l *releaseLog) Write(p []byte) (int, error) {
 		if i < 0 {
 			break
 		}
-		l.flush(now, false)
+		l.flush(now, false, false)
 		p = p[i+1:]
 	}
 	return n, nil
@@ -96,7 +103,7 @@ func (l *releaseLog) Write(p []byte) (int, error) {
 // flush ends the current line, own when it is devopsy's: it drops the lines a progress
 // display's redraw supersedes, then keeps the line while the log is under the cap, and past it
 // only a line of devopsy's own.
-func (l *releaseLog) flush(now time.Time, own bool) {
+func (l *releaseLog) flush(now time.Time, own, relayed bool) {
 	text := l.cur.String()
 	l.cur.Reset()
 	if !l.full {
@@ -109,14 +116,14 @@ func (l *releaseLog) flush(now time.Time, own bool) {
 		}
 		if l.size+len(text) <= maxReleaseLog {
 			l.size += len(text)
-			l.lines = append(l.lines, logLine{l.start, text, own})
+			l.lines = append(l.lines, logLine{l.start, text, own, relayed})
 			return
 		}
 		l.full = true
-		l.lines = append(l.lines, logLine{now, "[devopsy: log truncated]", true})
+		l.lines = append(l.lines, logLine{now, "[devopsy: log truncated]", true, false})
 	}
 	if own {
-		l.lines = append(l.lines, logLine{l.start, text, own})
+		l.lines = append(l.lines, logLine{l.start, text, own, relayed})
 	}
 }
 
@@ -128,22 +135,25 @@ func (l *releaseLog) Line(s string) {
 // Proven records a line the session proved, as devopsy's own, after the line another program
 // left unended, which it ends first: a step's unended words would otherwise start it. Each line
 // of what the operator says goes as one.
-func (l *releaseLog) Proven(line string) {
+func (l *releaseLog) Proven(line string) { l.proven(line, false) }
+
+// Relayed records a line a child's devopsy proved, passed on by the session's, as a relayed line
+// of devopsy's: kept as its own are, never read for the words that pick a release (ownMatch).
+func (l *releaseLog) Relayed(line string) { l.proven(line, true) }
+
+func (l *releaseLog) proven(line string, relayed bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := time.Now()
 	if l.cur.Len() > 0 {
-		l.flush(now, false)
+		l.flush(now, false, false)
 	}
 	for part := range strings.SplitSeq(line, "\n") {
 		l.start = now
 		l.cur.WriteString(part[:min(len(part), maxReleaseLog)])
-		l.flush(now, true)
+		l.flush(now, true, relayed)
 	}
 }
-
-// Relayed records a line a child's devopsy proved, passed on by the session's, as devopsy's.
-func (l *releaseLog) Relayed(line string) { l.Proven(line) }
 
 // save ends the log with what's exit, code, and saves it on t's server beside release id
 // (LogSaveScript), after that release's own log when after: a session that ran in a release (a
@@ -219,24 +229,24 @@ func (l *releaseLog) Text() []byte {
 	l.mu.Lock()
 	lines := l.lines
 	if l.cur.Len() > 0 {
-		lines = append(lines[:len(lines):len(lines)], logLine{l.start, l.cur.String(), false})
+		lines = append(lines[:len(lines):len(lines)], logLine{l.start, l.cur.String(), false, false})
 	}
 	l.mu.Unlock()
 	var b strings.Builder
 	for _, line := range cleanLines(lines) {
-		b.WriteString(line.at.UTC().Format(logTime) + logKind(line.own) + line.text + "\n")
+		b.WriteString(line.at.UTC().Format(logTime) + logKind(line) + line.text + "\n")
 	}
 	return []byte(b.String())
 }
 
 // ownMatch is in's first group in the first of devopsy's own lines it matches from the line's
 // start, "" for none: the words that pick the release a log is saved to are devopsy's, never a
-// step's, nor a step's quoted in a line of devopsy's.
+// step's, nor a step's quoted in a line of devopsy's, nor a line another server's devopsy said.
 func (l *releaseLog) ownMatch(in *regexp.Regexp) string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for _, line := range l.lines {
-		if m := in.FindStringSubmatchIndex(line.text); line.own && m != nil && m[0] == 0 {
+		if m := in.FindStringSubmatchIndex(line.text); line.own && !line.relayed && m != nil && m[0] == 0 {
 			return line.text[m[2]:m[3]]
 		}
 	}
@@ -259,7 +269,7 @@ func cleanLines(lines []logLine) []logLine {
 		if j := strings.LastIndex(text, "\r"); j >= 0 {
 			text = text[j+1:]
 		}
-		out = append(out, logLine{line.at, strings.TrimRight(text, " \t"), line.own})
+		out = append(out, logLine{line.at, strings.TrimRight(text, " \t"), line.own, line.relayed})
 	}
 	kept := out[:0]
 	for _, line := range out {
@@ -335,7 +345,7 @@ func joinLogs(out []byte) []byte {
 			continue
 		}
 		// Every line shown after its time and a space, devopsy's as any other's (logKind).
-		if len(line) > len(logTime) && line[len(logTime)] == '=' {
+		if len(line) > len(logTime) && (line[len(logTime)] == '=' || line[len(logTime)] == '>') {
 			line = line[:len(logTime)] + " " + line[len(logTime)+1:]
 		}
 		if len(line) > len(logTime) {

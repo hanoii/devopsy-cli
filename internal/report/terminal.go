@@ -842,6 +842,10 @@ func (r *Relay) Write(p []byte) (int, error) {
 	return n, err
 }
 
+// Mark is the mark r gives each row it passes on (RelayMark), which a line it passes on proven
+// starts with too (Sink.Relayed).
+func (r *Relay) Mark() string { return r.mark }
+
 // Own is the writer of the relaying server's own bytes onto w: a passed-on row left unended is
 // ended first.
 func (r *Relay) Own() io.Writer { return relayOwn{r, r.w} }

@@ -5173,7 +5173,10 @@ func TestSyncParentCheckRefusalSaysOneError(t *testing.T) {
 // A sync's push marks what the child's server says on both its streams (childErr), an
 // --sync-exec's (import, wipe, --util-image) and a spool session's (exportInto) alike: a hostile
 // child's server writes no row that shows as the parent's own (@<parent>: alone on the
-// operator's terminal), only @<parent>: @<child>:.
+// operator's terminal), only @<parent>: @<child>:. The child's devopsy proves its lines with the
+// token it made for its session (--sync-child), and the push passes those on as relayed lines:
+// logged as relayed ('>'), shown under both devopsy's marks, and anything else the child's server
+// says stays its rows, never proven.
 func TestSyncMarksTheChildsStreams(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
@@ -5210,6 +5213,28 @@ func TestSyncMarksTheChildsStreams(t *testing.T) {
 	}
 	if seen != 2 {
 		t.Errorf("the child's lines: %d, want 2:\n%s", seen, out)
+	}
+	id := strings.TrimPrefix(s.current("dev"), "releases/")
+	log := readString(filepath.Join(s.root, "shop", "dev", "releases", id, remote.LogFile))
+	for text, want := range map[string]string{
+		"@two:dev: devopsy: waiting for db to be up": ">",
+		"@two:dev: devopsy: | $ curl err.example":    " ",
+		"@two:dev: devopsy: | $ curl out.example":    " ",
+		"devopsy: exporting db":                      "=",
+	} {
+		m := regexp.MustCompile(`(?m)^[0-9-]{10} [0-9:]{8}(.)` + regexp.QuoteMeta(text)).FindStringSubmatch(log)
+		if m == nil || m[1] != want {
+			t.Errorf("%q logged as %q, want %q:\n%s", text, m, want, log)
+		}
+	}
+	// At a terminal: the child's devopsy's line under both devopsy's marks, its server's words
+	// under the two plain ones.
+	s.env = append(s.env, "DEVOPSY_SERVER_PROD=devopsy@one")
+	shown, code := atTerminalRun(t, s, "", "@devopsy@two:dev", "--sync", "--yes")
+	shown = regexp.MustCompile(`\x1b\[[0-9;?]*[a-zA-Z]|\r`).ReplaceAllString(shown, "")
+	if code != 0 || !strings.Contains(shown, "\ndevopsy@one: devopsy@two:dev: waiting for db to be up") ||
+		!strings.Contains(shown, "\n@one: @two:dev: devopsy: | $ curl err.example") || strings.Contains(shown, "devopsy@two:dev: devopsy: | $ curl") {
+		t.Errorf("the sync at a terminal (%d):\n%s", code, shown)
 	}
 }
 

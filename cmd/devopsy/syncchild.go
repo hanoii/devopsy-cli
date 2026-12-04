@@ -65,6 +65,17 @@ type syncReceive struct {
 // (its wipe allowed). The gate it checks is in the environment's tree, its user's, so a
 // key does nothing that user cannot do already.
 func runSyncChild(args []string) int {
+	// The session's token, made here and said first, as a session's head does: sshd's session runs
+	// no head, and the push's reader of this session proves this devopsy's lines, and those of the
+	// devopsy its script runs, by it.
+	token, err := report.NewToken()
+	if err != nil {
+		return failErr(fmt.Errorf("this server made no token for the sync's session: nothing ran: %w", err))
+	}
+	if err := report.Announce(os.Stderr, token); err != nil {
+		return failErr(err)
+	}
+	proveWith(token)
 	if len(args) < 3 || len(args) > 4 || (len(args) == 4 && args[3] != "reset") {
 		return usage(nil, cli.WordsError(remote.SyncChildFlag, args, "<id>", "<base>", "<to>", "[reset]"))
 	}
@@ -125,7 +136,14 @@ func runSyncChild(args []string) int {
 	if err != nil {
 		return failErr(err)
 	}
-	return failErr(syscall.Exec(sh, []string{"sh", "-c", script}, os.Environ()))
+	// The devopsy an exec's script runs proves its lines with the session's token, which the
+	// script takes out of its environment first (remote.ProofTaken); a spool's cat gets none.
+	shEnv := report.WithProof(os.Environ(), "")
+	if len(req.Exec) > 0 {
+		script = remote.ProofTaken() + script
+		shEnv = report.WithProof(shEnv, token)
+	}
+	return failErr(syscall.Exec(sh, []string{"sh", "-c", script}, shEnv))
 }
 
 // syncChildScript is the script for req, built from the child's facts.
@@ -395,7 +413,9 @@ func receiveSession(ctx context.Context, to, id string, it syncReceive) error {
 		fromSSH.Close()
 		return err
 	}
-	ssh.Stdin, ssh.Stdout, ssh.Stderr = toSSH, fromSSH, childErr()
+	stderr := childErr()
+	defer stderr.Flush()
+	ssh.Stdin, ssh.Stdout, ssh.Stderr = toSSH, fromSSH, stderr
 	serve.Stdin, serve.Stdout, serve.Stderr = toDaemon, fromDaemon, errOut
 	startErr := ssh.Start()
 	if startErr == nil {
@@ -927,7 +947,9 @@ func wipeChild(ctx context.Context) error {
 		self = "devopsy"
 	}
 	cmd := exec.CommandContext(ctx, self, cli.SyncExecFlag, cli.SyncServicesFlag, "wipe")
-	cmd.Stdout, cmd.Stderr, cmd.Env = childErr(), childErr(), syncExecEnv(os.Environ())
+	stderr := childErr()
+	defer stderr.Flush()
+	cmd.Stdout, cmd.Stderr, cmd.Env = childOut(), stderr, syncExecEnv(os.Environ())
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("wiping the child: %w: it holds a partial copy now", err)
 	}

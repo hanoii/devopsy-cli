@@ -22,6 +22,13 @@ import (
 // reader of that session takes the first one and shows it nowhere.
 const ProofAnnounce = "devopsy-internal-proof "
 
+// Announce says token on w as a session's head does (ProofAnnounce), for a stream whose token its
+// devopsy makes itself (a sync child's session): its reader takes it as the head's.
+func Announce(w io.Writer, token string) error {
+	_, err := io.WriteString(w, ProofAnnounce+token+"\n")
+	return err
+}
+
 // ProofEnv is the variable a devopsy gets the token of the stream it writes to through: set for
 // that one process alone, never exported, and taken out of its environment by the devopsy before
 // anything else (remote.ProofEnv, the same).

@@ -275,7 +275,8 @@ are two logs:
   the line a silent session gets ([Output](local.md#output)), the
   local steps run, the server's lines, the copy's. Each line starts with
   its time in UTC (`2026-10-09 15:24:32`), then `=` for a line of
-  devopsy's own and a space for any other, whatever its words.
+  devopsy's own, `>` for one a sync's child's devopsy said, and a space
+  for any other, whatever its words.
 - `devopsy-log-server`: what the server printed from there on, written
   on the server however your session ends, ending with the time its part
   ended and its exit code. A release that never reached its switch has

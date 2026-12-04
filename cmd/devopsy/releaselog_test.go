@@ -106,14 +106,18 @@ func TestReleaseLogPastTheCap(t *testing.T) {
 
 // The words that pick the release a log is saved to are read at the start of devopsy's own
 // lines only: a step printing them first names no release, nor a line of devopsy's quoting
-// them.
+// them, nor a line another server's devopsy said, which the log keeps as relayed ('>').
 func TestReleaseLogOwnMatch(t *testing.T) {
 	t.Parallel()
 	l := &releaseLog{}
 	_, _ = l.Write([]byte("devopsy: rolling back to 11111111111111\n"))
 	l.Proven("devopsy: error: the step said devopsy: rolling back to 33333333333333")
+	l.Relayed("devopsy: rolling back to 44444444444444")
 	if id := l.ownMatch(rollingBackTo); id != "" {
-		t.Errorf("a step's words picked %q", id)
+		t.Errorf("a step's or a child's words picked %q", id)
+	}
+	if !regexp.MustCompile(`(?m)^[0-9-]{10} [0-9:]{8}>devopsy: rolling back to 44444444444444$`).Match(l.Text()) {
+		t.Errorf("a relayed line logged:\n%s", l.Text())
 	}
 	l.Proven("devopsy: rolling back to 22222222222222")
 	if id := l.ownMatch(rollingBackTo); id != "22222222222222" {

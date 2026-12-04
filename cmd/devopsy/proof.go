@@ -41,10 +41,16 @@ func takeProof() {
 	if !report.ValidToken(token) {
 		return
 	}
-	sessionProof = token
+	proveWith(token)
 	if set {
 		sayProof = token
 	}
+}
+
+// proveWith makes token the session's: this devopsy's lines are proven with it (errOut), and
+// what it hands on gets it (proofEnv, proofFile).
+func proveWith(token string) {
+	sessionProof = token
 	errOut.mu.Lock()
 	errOut.proof = token
 	errOut.mu.Unlock()

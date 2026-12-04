@@ -48,16 +48,15 @@ func exitCode(err error) int {
 // leave services stopped).
 var errOut = &quietWriter{w: os.Stderr}
 
-// childErr is errOut for what a child's server says to a sync's push on its parent's (both of a
-// session's streams, an --sync-exec's included): each row marked with the child (its address as
-// the operator named it, remote.RelayName) by a relay that errOut's own lines go through too
-// (report.Relay), so a row the child left unended is ended before the parent's next line; the
-// operator's terminal then marks the parent's and escapes both (report.Stream), so a row the
-// child wrote reads @<parent>: @<child>: and never as the parent's own. On one server, errOut
-// itself: the child's server is this one.
-var childErr = sync.OnceValue(func() io.Writer {
+// childRelay is what a child's server says to a sync's push on its parent's: each row marked
+// with the child (its address as the operator named it, remote.RelayName) by a relay that
+// errOut's own lines go through too (report.Relay), so a row the child left unended is ended
+// before the parent's next line; the operator's terminal then marks the parent's and escapes both
+// (report.Stream), so a row the child wrote reads @<parent>: @<child>: and never as the parent's
+// own. nil on one server: the child's server is this one.
+var childRelay = sync.OnceValue(func() *report.Relay {
 	if os.Getenv(remote.SyncToEnv) == "" {
-		return errOut
+		return nil
 	}
 	r := report.NewRelay(rawQuiet{errOut}, remote.RelayName(os.Getenv(remote.SyncToTargetEnv)))
 	errOut.mu.Lock()
@@ -65,6 +64,49 @@ var childErr = sync.OnceValue(func() io.Writer {
 	errOut.mu.Unlock()
 	return r
 })
+
+// childOut is errOut for a session's stdout on a child's server (an --sync-exec's, a spool's):
+// the relay, its rows marked; errOut itself on one server.
+func childOut() io.Writer {
+	if r := childRelay(); r != nil {
+		return r
+	}
+	return errOut
+}
+
+// childStream is the stderr of one session on a child's server (childErr), flushed once its
+// process was waited for: what may still be a frame held to then is let go.
+type childStream interface {
+	io.Writer
+	Flush()
+}
+
+// childErr is a new childStream for one session on a child's server: read apart by that session's
+// own token, which the child's devopsy announces first (--sync-child), its plain bytes relayed as
+// the child's rows and its devopsy's proven lines passed on as relayed lines of this session's
+// (childSink), never as this devopsy's own. On one server, errOut itself: the child's devopsy
+// says its lines in this session, with its token (syncExecEnv).
+func childErr() childStream {
+	r := childRelay()
+	if r == nil {
+		return unflushed{errOut}
+	}
+	return report.NewProofReader(childSink{r})
+}
+
+// unflushed is a writer that holds nothing as a childStream.
+type unflushed struct{ io.Writer }
+
+func (unflushed) Flush() {}
+
+// childSink takes what one session on a child's server said, read apart by its token (childErr):
+// its bytes relayed as the child's rows, a line its devopsy proved passed on proven as a relayed
+// line of this session's (quietWriter.relayed), the relay's mark first.
+type childSink struct{ r *report.Relay }
+
+func (c childSink) Write(p []byte) (int, error) { return c.r.Write(p) }
+func (c childSink) Proven(line string)          { errOut.relayed(c.r, line) }
+func (c childSink) Relayed(line string)         { errOut.relayed(c.r, line) }
 
 // quietWriter never fails, and also appends to a file once the session
 // is gone (keep): what restores the parent's services then has a reader.
@@ -106,6 +148,30 @@ func (q *quietWriter) Own(text string) bool {
 	}
 	q.mu.Unlock()
 	return true
+}
+
+// relayed writes line, one a child's server's devopsy proved, through r: with the session's token
+// a relayed frame of r's mark and the line (report.Frames), to the session alone, and the same
+// text to the file; without one the line as a row of the child's, as any of its bytes. A relayed
+// frame is never this devopsy's own line: its reader shows it under both marks.
+func (q *quietWriter) relayed(r *report.Relay, line string) {
+	q.mu.Lock()
+	token := q.proof
+	q.mu.Unlock()
+	if token == "" {
+		_, _ = r.Write([]byte(line + "\n"))
+		return
+	}
+	text := r.Mark() + line
+	session := r.OwnTo(q.w)
+	for _, f := range report.Frames(token, text, true) {
+		_, _ = session.Write(f)
+	}
+	q.mu.Lock()
+	if q.file != nil {
+		_, _ = q.file.Write([]byte(text + "\n"))
+	}
+	q.mu.Unlock()
 }
 
 // Unwrap is the writer q writes to: a logger on q speaks on the terminal that is (report).

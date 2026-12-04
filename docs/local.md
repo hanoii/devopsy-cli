@@ -264,7 +264,9 @@ on it, a row too wide is broken and marked again, and a row the server
 finishes only after a pause, or after your own devopsy spoke, goes on as
 a new marked row. In a sync, the child's rows read `@vm1: @vm2:dev: ` on
 every row: the parent's server, then the child's address, its login
-dropped.
+dropped. A line the child's devopsy says reads
+`devopsy@vm1: devopsy@vm2:dev: `, the child's session proving it to the
+parent's devopsy as yours proves the parent's.
 
 The marks do not cover a project or compose command typed at a target
 from a terminal (`ps`, `logs`, `config` and `exec` alike), which runs
