@@ -671,12 +671,8 @@ func applyDoorSetup(h setupHost, dir string, said []string, ref string) int {
 		run.Stderr = w
 		runErr = run.run(w, func(err error) error { return err })
 		w.Flush()
-		switch {
-		case scriptExit(runErr):
-			// The run's own failure, each said by the run.
+		if runErr != nil && rootFailure(fmt.Errorf("devopsy could not run its setup as root: %w", runErr), fail) {
 			failures++
-		case runErr != nil:
-			fail(fmt.Errorf("devopsy could not run its setup as root: %w", runErr))
 		}
 	}
 	// What the run did of each step, by its lines: only that is judged again, and a failure the

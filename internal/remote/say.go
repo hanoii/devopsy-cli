@@ -61,10 +61,22 @@ func sayTook(name, msg string) string {
 }
 
 // failLine is a root script's command saying msg, with its remedies, as a failure of its run:
-// an error, or a warning where the script's $fail_level is warning (an --upgrade's apply,
-// whose failures are warnings and whose exit is 0). Its lines expand as echoLine's.
+// an error, or a warning where the script's $fail_level is FailLevel's warning (an --upgrade's
+// apply, whose failures are warnings and whose exit is 0). Its lines expand as echoLine's.
 func failLine(msg string, remedies ...report.Remedy) string {
-	return `{ if [ "${fail_level:-}" = warning ]; then ` + echoLine(report.WarnLevel, msg, remedies...) + `; else ` + echoLine(report.ErrorLevel, msg, remedies...) + `; fi; }`
+	return `{ if [ "${fail_level:-}" = ` + failWarning + ` ]; then ` + echoLine(report.WarnLevel, msg, remedies...) + `; else ` + echoLine(report.ErrorLevel, msg, remedies...) + `; fi; }`
+}
+
+// failWarning is $fail_level's word for warnings (FailLevel).
+const failWarning = "warning"
+
+// FailLevel is a root script's fail_level argument for failures said at level: failWarning for
+// a warning, else "" (an error).
+func FailLevel(level report.Level) string {
+	if level == report.WarnLevel {
+		return failWarning
+	}
+	return ""
 }
 
 // echoLine is a script's command saying msg at level lv, with its

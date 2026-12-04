@@ -325,7 +325,7 @@ type activityApplied struct {
 
 // applyActivity makes the activity log as its facts say (rd's), by its own root run: the log
 // where its step goes, the rotation's text where it differs and its step goes, its failures
-// said at level (failLevel). It says each change as the run prints it, in order with the run's
+// said at level (remote.FailLevel). It says each change as the run prints it, in order with the run's
 // own failures, and returns what went and the run's error.
 func applyActivity(h setupHost, f setup.Facts, rd setupRead, level string) (activityApplied, error) {
 	actions, rotate := activityPlan(f, rd)

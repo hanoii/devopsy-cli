@@ -1138,15 +1138,12 @@ func applySetup(h setupHost, a setupApply) int {
 		fail(err)
 		return end()
 	}
-	// failRun counts a root run's failure, saying it unless the script said it (scriptExit): one
-	// error per failure.
+	// failRun counts a root run's failure, saying it unless the script said it (rootFailure).
 	failRun := func(err error) {
-		if scriptExit(err) {
+		if rootFailure(err, fail) {
 			failures++
 			ranFailed++
-			return
 		}
-		fail(err)
 	}
 	// outcome ends an apply that refusals stopped, saying what it left: info after the
 	// refusals' errors, which said why; under --upgrade, whose refusals are warnings, a warning
@@ -1334,7 +1331,7 @@ func applySetup(h setupHost, a setupApply) int {
 			after = "restart"
 		}
 		token := runToken()
-		_, err := rootSetupRun(h, f.Root, daemonText, sysctlText, dropinText, deployText, raise, give, after, before, token, rd.flags, failLevel(a.upgrade), rootLineSayer(putNames), &out)
+		_, err := rootSetupRun(h, f.Root, daemonText, sysctlText, dropinText, deployText, raise, give, after, before, token, rd.flags, remote.FailLevel(sayLevel(a.upgrade)), rootLineSayer(putNames), &out)
 		// A restart asked may take the run's container down before its words reach here: the
 		// marker this run wrote for it, by its token (an older run's, pending, never), says it
 		// was asked, and the bounded wait tells whether it came. A run that ended on its own
@@ -1408,7 +1405,7 @@ func applySetup(h setupHost, a setupApply) int {
 			var marked bytes.Buffer
 			failures++
 			// Its lines said after the failure they follow from.
-			held, err := rootSetupRun(h, f.Root, nil, "", "", "", false, false, "mark", before, "", rd.flags, failLevel(a.upgrade), nil, &marked)
+			held, err := rootSetupRun(h, f.Root, nil, "", "", "", false, false, "mark", before, "", rd.flags, remote.FailLevel(sayLevel(a.upgrade)), nil, &marked)
 			switch {
 			case err == nil:
 				report.Fail(said)
@@ -1440,7 +1437,7 @@ func applySetup(h setupHost, a setupApply) int {
 			}
 		}
 	} else {
-		applied, err := applyActivity(h, f, rd, failLevel(a.upgrade))
+		applied, err := applyActivity(h, f, rd, remote.FailLevel(sayLevel(a.upgrade)))
 		if err != nil {
 			failRun(err)
 		}
@@ -1455,7 +1452,7 @@ func applySetup(h setupHost, a setupApply) int {
 			fail(errors.New("not applied: " + setup.FirewallItemName + ", Docker not answering since its restart"))
 		} else if a.upgrade && !fw.State.Upgrade() {
 			report.Warn("--upgrade leaves the metadata firewall to --server-setup: " + firewallLine(fw))
-		} else if err := applyFirewall(h, fw, failLevel(a.upgrade)); err != nil {
+		} else if err := applyFirewall(h, fw, remote.FailLevel(sayLevel(a.upgrade))); err != nil {
 			failRun(err)
 		} else {
 			fwRan = true
@@ -1615,7 +1612,7 @@ func fixWords(r setup.Refusal) []report.Remedy {
 }
 
 // rootSetupRun runs remote.SetupRootScript as root on the host (setupRun), its failures said at
-// level (failLevel), its lines into out and said as they come by say (runLines; nil holds them,
+// level (remote.FailLevel), its lines into out and said as they come by say (runLines; nil holds them,
 // said later by the writer it returns, sayHeld), the docker client's own dropped once the
 // restart is queued.
 func rootSetupRun(h setupHost, root string, daemon []byte, sysctl, dropin, deployUser string, raise, give bool, after, invocation, token string, flags []string, level string, say func(string) bool, out *bytes.Buffer) (*lineWriter, error) {
@@ -1637,20 +1634,21 @@ func rootSetupRun(h setupHost, root string, daemon []byte, sysctl, dropin, deplo
 	return w, err
 }
 
-// failLevel is the level a root run says its failures at: warning under --upgrade, whose
-// failures are warnings and whose exit is 0, else error ("").
-func failLevel(upgrade bool) string {
-	if upgrade {
-		return "warning"
-	}
-	return ""
-}
-
 // runToken is a root run's own token, which a restart's marker carries after the id.
 func runToken() string {
 	b := make([]byte, 8)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
+}
+
+// rootFailure says err, a root run's failure, through fail unless the run said it itself
+// (scriptExit), true then, for the caller to count: one error per failure.
+func rootFailure(err error, fail func(error)) (saidByRun bool) {
+	if scriptExit(err) {
+		return true
+	}
+	fail(err)
+	return false
 }
 
 // scriptExit says whether err is a root script's own exit (a put refused, one not written, a
@@ -1973,7 +1971,7 @@ func releaseRootReady(root, nothing, ref string) error {
 }
 
 // applyFirewall loads the metadata firewall as devopsy loads it, or removes it (fw's state),
-// as root through the firewall's own run, its failures said at level (failLevel), then reads
+// as root through the firewall's own run, its failures said at level (remote.FailLevel), then reads
 // the chains back, as root, for what they lack.
 func applyFirewall(h setupHost, fw *setup.FirewallFact, level string) error {
 	if fw.State == setup.FirewallRemove {
