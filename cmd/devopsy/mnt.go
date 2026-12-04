@@ -541,10 +541,19 @@ func failErr(err error, more ...report.Remedy) int {
 func failCheck(err error) int { return checkExit(err, failErr(err)) }
 
 // checkExit is code, a check's exit for err, or remote.CheckRefusedExit for a failure that is
-// its refusal (report.Refusal).
+// its refusal (report.Refusal), through checkCode.
 func checkExit(err error, code int) int {
 	if code != 0 && errors.As(err, new(*report.Refusal)) {
-		return remote.CheckRefusedExit
+		return checkCode(remote.CheckRefusedExit)
+	}
+	return code
+}
+
+// checkCode is code, a check's refusal code (remote.CheckRefusedExit, remote.CheckStartAgain),
+// for a script that asked for it (remote.CheckCodesEnv), else 1, as any failure.
+func checkCode(code int) int {
+	if os.Getenv(remote.CheckCodesEnv) == "" {
+		return 1
 	}
 	return code
 }

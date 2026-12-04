@@ -64,9 +64,9 @@ func judgeExit(err error) int {
 	case err == nil:
 		return 0
 	case errors.As(err, &ee) && ee.ExitCode() == doorForNow:
-		return remote.CheckStartAgain
+		return checkCode(remote.CheckStartAgain)
 	case errors.As(err, &ee) && ee.ExitCode() == doorAskRefused:
-		return remote.CheckRefusedExit
+		return checkCode(remote.CheckRefusedExit)
 	}
 	report.Fail(fmt.Errorf("this server's check of what would start did not run: %w", err))
 	return 1

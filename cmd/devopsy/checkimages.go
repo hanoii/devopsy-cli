@@ -93,7 +93,7 @@ func runCheckImages(cwd string, args []string) int {
 			// one through.
 			s.Address, s.Accept, s.Again = sessionHint(cwd).Hint, acceptedImages(), again
 			if err := s.CheckLanding(rel, snapshotLanding(s, filepath.Join(s.Snapshots, snapshot))); errors.Is(err, images.ErrRefused) {
-				return remote.CheckRefusedExit
+				return checkCode(remote.CheckRefusedExit)
 			} else if err != nil {
 				return failErr(err)
 			}
@@ -137,5 +137,5 @@ func runCheckImages(cwd string, args []string) int {
 		Details:  needs,
 		Remedies: fixes,
 	})
-	return remote.CheckRefusedExit
+	return checkCode(remote.CheckRefusedExit)
 }

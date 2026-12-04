@@ -32,6 +32,7 @@ const ReloadingSays = "reloading "
 // release did not change.
 func ReloadScript(t *Target, projectName string) string {
 	call := func(args ...string) string { return devopsyCall(projectName, args, false) }
+	check := func(args ...string) string { return checkCall(projectName, args) }
 	refuse := `{ act_checked $?; rm -f "$rl_pending"; ` + saidOutcome("nothing reloaded") + `; exit "$act_cx"; }`
 	noCurrent := sayRemedies(report.Fix("release it first:", "devopsy @"+HintAddress(t)+" --release"))
 	// Nothing current: said before the lock, which refuses a missing
@@ -49,11 +50,11 @@ trap 'rm -f "$rl_pending"; devopsy --say error "interrupted: nothing reloaded" |
 ` + releaseImages(projectName, t) + recoverFetch + settleSync(projectName) +
 		markRefusal(t, "nothing reloaded", syncFixes(t), activity.ResultRefused, "exit 1") + cutRefusal(t) + `devopsy --say info "` + ReloadingSays + `${cur#releases/}"
 cd "$base/current"
-` + call("--prepare-release", "reload") + ` || ` + refuse + `
+` + check("--prepare-release", "reload") + ` || ` + refuse + `
 export ` + TargetPendingEnv + `="$rl_pending"
-` + call("--missing-vars") + ` || ` + refuse + `
-` + call("--check-names") + ` "$base" || ` + refuse + `
-` + call("--check-mounts") + ` || ` + refuse + `
+` + check("--missing-vars") + ` || ` + refuse + `
+` + check("--check-names") + ` "$base" || ` + refuse + `
+` + check("--check-mounts") + ` || ` + refuse + `
 ` + startChecks(projectName, true, "", refuse) + `if [ -n "${watch_pid:-}" ]; then
 ` + waitBeat(`{ act_result cancelled; rm -f "$rl_pending"; devopsy --say error "the session ended: nothing reloaded"; exit 1; }`) + `fi
 trap '' INT TERM HUP PIPE
@@ -83,7 +84,7 @@ exit "$rs"
 func startChecks(projectName string, run bool, env, refuse string, flags ...string) string {
 	s := ""
 	if run {
-		s += `(cd "$base/current" && ` + env + devopsyCall(projectName, append([]string{"--check-images"}, flags...), false) + `) || ` + refuse + `
+		s += `(cd "$base/current" && ` + env + checkCall(projectName, append([]string{"--check-images"}, flags...)) + `) || ` + refuse + `
 `
 	}
 	return s + `(cd "$base/current" && ` + env + checkStartCall(projectName, false) + `) || ` + refuse + `

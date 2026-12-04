@@ -91,7 +91,7 @@ func runLocalReload(cwd string, args []string) int {
 	}
 	root := filepath.Dir(projectDir)
 	if code := runInPlace(root, "", []string{"--missing-vars"}); code != 0 {
-		return checkedHere(code)
+		return code
 	}
 	return runInPlace(root, "reload", a)
 }

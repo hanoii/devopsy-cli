@@ -262,8 +262,10 @@ func SnapshotsRemoveScript(t *Target, projectName string, ids []string) string {
 // the deployed run step again, its output in the current release's
 // server log, as a sync's.
 func RestoreDataScript(t *Target, projectName string, r *RestoreOptions) string {
+	// Its steps are checks (check-fit, check-tars, release-check), whose refusal's code it
+	// reads, or no check, which never exits it.
 	step := func(word string, args ...string) string {
-		return "(cd \"$base/current\" && " + devopsyCall(projectName, []string{SnapshotStepFlag, word}, false) + " " + strings.Join(args, " ") + ")"
+		return "(cd \"$base/current\" && " + checkCall(projectName, []string{SnapshotStepFlag, word}) + " " + strings.Join(args, " ") + ")"
 	}
 	s := prelude(t, false) + "exec 1>&2\n" + NoExit255
 	// Current read once, the release lock held: nothing changes it before the restore's end.

@@ -164,7 +164,7 @@ func (a *activation) steps(phase string) string {
 	if a.restore != nil {
 		kind = "restart"
 	}
-	return devopsyCall(a.project, []string{"--release-steps", kind, phase}, false)
+	return checkCall(a.project, []string{"--release-steps", kind, phase})
 }
 
 // head is what the whole script relies on, and what an earlier activation cut
@@ -388,7 +388,7 @@ func (a *activation) checks() string {
 		s += a.sync.sameServerExport() + "export " + InheritPendingEnv + "=\"$base\"/" + Quote(SyncInheritPending(a.sync.ID)) + "\n"
 	}
 	if !a.rollback {
-		s += fmt.Sprintf(PrepareScript, devopsyCall(a.project, []string{"--prepare-release"}, false))
+		s += fmt.Sprintf(PrepareScript, checkCall(a.project, []string{"--prepare-release"}))
 	}
 	if a.rollback {
 		s += inDir(`"$code"`, a.steps("prepare"), "not_live $? "+Quote("its prepare step"))
@@ -396,7 +396,7 @@ func (a *activation) checks() string {
 	for _, args := range a.p.Prepare {
 		s += a.step("prepare", `"$code"`, args, "not_live $? "+Quote("its prepare step 'devopsy "+strings.Join(args, " ")+"'"))
 	}
-	s += fmt.Sprintf("(cd \"$code\" && %s) || not_live $? "+NotLiveChecked+"\n", devopsyCall(a.project, []string{"--missing-vars"}, false))
+	s += fmt.Sprintf("(cd \"$code\" && %s) || not_live $? "+NotLiveChecked+"\n", checkCall(a.project, []string{"--missing-vars"}))
 	if a.rollback {
 		// What the restored release's owners' step needs after the
 		// switch, and only that (its labels refuse nothing): the util
@@ -408,13 +408,13 @@ func (a *activation) checks() string {
 		if a.restore != nil {
 			snapArg = ` "$snap"`
 		}
-		s += "(cd \"$code\" && " + devopsyCall(a.project, []string{"--check-mounts", "restored"}, false) + snapArg + ") || not_live $? " + NotLiveChecked + "\n"
+		s += "(cd \"$code\" && " + checkCall(a.project, []string{"--check-mounts", "restored"}) + snapArg + ") || not_live $? " + NotLiveChecked + "\n"
 	}
 	if a.restore != nil {
 		// The snapshot's tars read and checked whole, before anything
 		// stops (devopsy's own, still checked: they sit on disk), in the
 		// restored code, whose binds the restored data meets.
-		s += "(cd \"$code\" && " + devopsyCall(a.project, []string{SnapshotStepFlag, "check-tars"}, false) + " \"$snap\") || not_live $? " + NotLiveChecked + "\n"
+		s += "(cd \"$code\" && " + checkCall(a.project, []string{SnapshotStepFlag, "check-tars"}) + " \"$snap\") || not_live $? " + NotLiveChecked + "\n"
 	}
 	if a.rollback {
 		s += a.checkStart()
@@ -427,13 +427,13 @@ func (a *activation) checks() string {
 		// the same name, or a network the project names that another
 		// project owns already: they would share it (cli.ProjectConflict,
 		// cli.NetworkConflicts).
-		s += "(cd \"$code\" && " + devopsyCall(a.project, []string{"--check-names"}, false) + " \"$base\") || not_live $? " + NotLiveChecked + "\n"
+		s += "(cd \"$code\" && " + checkCall(a.project, []string{"--check-names"}) + " \"$base\") || not_live $? " + NotLiveChecked + "\n"
 		// Mounts whose data would not be what the labels say: a writable
 		// one in the release's tree, data or an owner with no entry, an
 		// entry with two owners, ./mnt whole writable, an owned path
 		// through a link (cli.CheckMounts); and the util image the owners'
 		// step needs after the switch.
-		s += "(cd \"$code\" && " + devopsyCall(a.project, []string{"--check-mounts"}, false) + ") || not_live $? " + NotLiveChecked + "\n"
+		s += "(cd \"$code\" && " + checkCall(a.project, []string{"--check-mounts"}) + ") || not_live $? " + NotLiveChecked + "\n"
 		s += a.checkStart()
 	}
 	return s
@@ -999,7 +999,7 @@ func checkStartCall(projectName string, images bool) string {
 	if images {
 		args = append(args, "images")
 	}
-	return devopsyCall(projectName, args, false)
+	return checkCall(projectName, args)
 }
 
 // CheckStartAgain is --check-start's exit for a refusal of the moment (a check that did not
@@ -1352,7 +1352,7 @@ if [ -n "$prev" ]; then
     not_live 1 ` + NotLiveSaid + `
   fi
 ` + locks + `  (umask 077; mkdir -p "$snaps")
-` + indent(releaseCheck(`(cd "$base/current" && `+devopsyCall(projectName, []string{SnapshotStepFlag, "release-check"}, false)+`)`, `not_live "$rs" `+NotLiveChecked), "  ") + `  if [ -n "$rs_id" ]; then
+` + indent(releaseCheck(`(cd "$base/current" && `+checkCall(projectName, []string{SnapshotStepFlag, "release-check"})+`)`, `not_live "$rs" `+NotLiveChecked), "  ") + `  if [ -n "$rs_id" ]; then
     # A take from here to its detached tar's end, which keeps fd 6: the
     # holding file says so to --snapshots and --status.
     : >"$base/` + SnapshotHoldingFile + `"
