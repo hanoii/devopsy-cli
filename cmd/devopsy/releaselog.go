@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"regexp"
@@ -299,24 +300,31 @@ func (r logRow) plain() string {
 }
 
 // logParts are LogReadScript's files (remote.LogFiles), each read by the size before it: a part
-// missing or cut short is empty, and so is every part after it.
-func logParts(out []byte) [][]byte {
+// missing or cut short is empty, and so is every part after it. With no first size (nothing
+// printed, or no number first) it is an error: no log read, never an empty one.
+func logParts(out []byte) ([][]byte, error) {
 	parts := make([][]byte, len(remote.LogFiles))
 	for i := range parts {
 		nl := bytes.IndexByte(out, '\n')
-		if nl < 0 {
+		n, err := -1, error(nil)
+		if nl >= 0 {
+			n, err = strconv.Atoi(string(out[:nl]))
+		}
+		if nl < 0 || err != nil || n < 0 {
+			if i == 0 {
+				return nil, errors.New("the logs the server sent do not read: no size before the first")
+			}
 			break
 		}
-		n, err := strconv.Atoi(string(out[:nl]))
-		if err != nil || n < 0 || n > len(out)-nl-1 {
+		if n > len(out)-nl-1 {
 			break
 		}
 		parts[i], out = out[nl+1:nl+1+n], out[nl+1+n:]
 	}
-	return parts
+	return parts, nil
 }
 
-// joinLogs is --log's view of what LogReadScript printed: the session's log (remote.LogFile), its
+// joinLogs is --log's view of what LogReadScript printed (logParts): the session's log (remote.LogFile), its
 // lines' kinds as the operator wrote them, with each part of the server's (remote.ServerLogFile)
 // after the anchor with its tag (remote.LogAnchor, the tag shown nowhere), cleaned like the
 // session's and indented. A line of the server's log is devopsy's only when a token of the
@@ -325,8 +333,7 @@ func logParts(out []byte) [][]byte {
 // their own time. A section line is one only when its time parses (logSection): any other is a
 // line of the log, whatever it starts with, and no word of it reaches a heading. The two never
 // overlap: the session's log stops at the switch (remote.SwitchMarker).
-func joinLogs(out []byte) []logRow {
-	files := logParts(out)
+func joinLogs(files [][]byte) []logRow {
 	proofs, session, server := files[0], files[1], files[2]
 	type part struct {
 		at, tag string

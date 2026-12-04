@@ -59,7 +59,7 @@ func TestReview4LogHeadingShowsOnlyATime(t *testing.T) {
 	session := "2026-10-27 02:26:04=devopsy release: release of @prod\n"
 	server := remote.LogSection + "error: disk is full, said by a container\n" +
 		"a container's row\n"
-	rows := joinLogs(logRead(proofToken+"\n", session, server))
+	rows := logRows(logRead(proofToken+"\n", session, server))
 	// The premise: the part is shown, under a heading of devopsy's.
 	if got := joinedText(rows); !strings.Contains(got, "="+remote.LogAnchor+"\n") || !strings.Contains(got, " a container's row\n") {
 		t.Fatalf("the part no anchor claims is not shown under a heading:\n%s", got)

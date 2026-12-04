@@ -49,8 +49,10 @@ d="$base/releases/$r"
 	}
 	s += `devopsy --say info "the logs in $d"
 umask 077
-lr_copy=$(mktemp) || exit 1
+lr_copy=
 trap 'rm -f "$lr_copy"' EXIT
+trap 'rm -f "$lr_copy"; exit 130' INT TERM HUP
+lr_copy=$(mktemp "${TMPDIR:-/tmp}/devopsy-log.XXXXXXXXXX") || exit 1
 `
 	for _, f := range LogFiles {
 		s += `cat "$d/` + f + `" >"$lr_copy" 2>/dev/null || : >"$lr_copy"

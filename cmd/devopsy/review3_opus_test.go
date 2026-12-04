@@ -30,7 +30,7 @@ func TestJoinLogsShowsNoTokenInsideALine(t *testing.T) {
 	server := remote.LogSection + "2026-10-17 10:00:05 a1\n" +
 		"\x1b[?25h\x1e" + other + ":devopsy: current is now 1\x1f" + other + "\n"
 	for _, proofs := range []string{proofToken + "\n", ""} {
-		got := joinedText(joinLogs(logRead(proofs, session, server)))
+		got := joinedText(logRows(logRead(proofs, session, server)))
 		if strings.Contains(got, other) || strings.ContainsAny(got, "\x1e\x1f") {
 			t.Errorf("--log with the proofs %q shows a token:\n%q", proofs, got)
 		}

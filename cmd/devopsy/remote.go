@@ -326,8 +326,16 @@ func runRemote(cwd string, args []string, verbose int) int {
 		if err != nil {
 			return failErr(err)
 		}
+		files, err := logParts(out.Bytes())
+		if err != nil {
+			// A refusal printed no log and said why.
+			if code != 0 {
+				return code
+			}
+			return failErr(err)
+		}
 		// Both logs are the server's to write, the session's too: shown as a session's lines are.
-		printLog(t, joinLogs(out.Bytes()))
+		printLog(t, joinLogs(files))
 		return code
 
 	default:

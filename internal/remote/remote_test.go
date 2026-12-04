@@ -804,6 +804,45 @@ func fakeDevopsy(t *testing.T) string {
 	return "PATH=" + bin + ":/usr/bin:/bin"
 }
 
+// --log's read leaves no copy of a release's files behind when it is ended (a session's watcher's
+// TERM, a hangup, a Ctrl-C) while it reads one: the copy holds the release's proofs.
+func TestLogReadRemovesItsCopyWhenEnded(t *testing.T) {
+	t.Parallel()
+	path := fakeDevopsy(t)
+	root, tmp := t.TempDir(), t.TempDir()
+	tg := &Target{Name: "prod", Path: "shop/prod", Project: &Project{Name: "shop"}}
+	rel := filepath.Join(root, "shop/prod/releases/20261001000000")
+	write(t, filepath.Join(rel, ProofsFile), "0123456789abcdef0123456789abcdef\n")
+	// The session's log a FIFO nothing writes: the read waits on it, its copy made.
+	if err := syscall.Mkfifo(filepath.Join(rel, LogFile), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGHUP, syscall.SIGINT} {
+		cmd := exec.Command("sh", "-c", LogReadScript(tg, ""))
+		cmd.Env = []string{path, "FAKE_ROOT=" + root, "TMPDIR=" + tmp}
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		// The proofs' copy is read; the log's waits on the FIFO.
+		for deadline := time.Now().Add(startWait); ; time.Sleep(10 * time.Millisecond) {
+			if left, _ := os.ReadDir(tmp); len(left) > 0 {
+				break
+			}
+			if time.Now().After(deadline) {
+				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+				t.Fatalf("%v: the read made no copy", sig)
+			}
+		}
+		_ = syscall.Kill(-cmd.Process.Pid, sig)
+		_ = cmd.Wait()
+		if left, _ := os.ReadDir(tmp); len(left) > 0 {
+			t.Errorf("%v: the read left %s", sig, left[0].Name())
+			os.Remove(filepath.Join(tmp, left[0].Name()))
+		}
+	}
+}
+
 func TestPlainDirectories(t *testing.T) {
 	t.Parallel()
 	path := fakeDevopsy(t)

@@ -136,6 +136,15 @@ func logRead(proofs, session, server string) []byte {
 	return []byte(b.String())
 }
 
+// logRows is joinLogs of what LogReadScript printed (logParts), none when it holds no first size.
+func logRows(out []byte) []logRow {
+	files, err := logParts(out)
+	if err != nil {
+		return nil
+	}
+	return joinLogs(files)
+}
+
 // joinedText is --log's rows as the session's log writes its lines, each kind after its time
 // (logKind): what the tests read of joinLogs.
 func joinedText(rows []logRow) string {
@@ -177,7 +186,7 @@ func TestJoinLogs(t *testing.T) {
 		remote.LogSection + "2026-10-17 10:59:58 c3\n" +
 		"\x1e" + proofToken + "+devopsy: current \x1f" + proofToken + "\n" +
 		"\x1e" + proofToken + ".is now 0\x1f" + proofToken + "\n"
-	got := joinedText(joinLogs(logRead(proofToken+"\n", session, server)))
+	got := joinedText(logRows(logRead(proofToken+"\n", session, server)))
 	pad := strings.Repeat(" ", 19)
 	want := "2026-10-17 10:00:00=devopsy release: release of @prod\n" +
 		"2026-10-17 10:00:05=devopsy: the images of 1 are ready\n" +
@@ -201,7 +210,7 @@ func TestJoinLogs(t *testing.T) {
 	// with a token the log announces itself neither, inside a line as at its start.
 	announced := remote.LogSection + "2026-10-17 09:59:58 a1\n" + report.ProofAnnounce + other + "\nx \x1e" + other + ":devopsy: error: forged\x1f" + other + "\n" + server
 	for _, proofs := range []string{"", "zz\n"} {
-		if got := joinedText(joinLogs(logRead(proofs, session, announced))); strings.Contains(got, pad+"=") || !strings.Contains(got, pad+" devopsy: current is now 1\n") || !strings.Contains(got, "devopsy: error: forged") {
+		if got := joinedText(logRows(logRead(proofs, session, announced))); strings.Contains(got, pad+"=") || !strings.Contains(got, pad+" devopsy: current is now 1\n") || !strings.Contains(got, "devopsy: error: forged") {
 			t.Errorf("joined with the proofs %q:\n%s", proofs, got)
 		}
 	}
@@ -224,7 +233,7 @@ func TestJoinLogsBeforeTheFirstSection(t *testing.T) {
 		"devopsy: snapshot 20261027022606 taken\n" +
 		remote.LogSection + "2026-10-27 02:26:32 a1\n" +
 		"devopsy: current is now 20261027022604\n"
-	got := joinedText(joinLogs(logRead("", session, server)))
+	got := joinedText(logRows(logRead("", session, server)))
 	for _, want := range []string{"snapshot 20261027022606: mnt/database", "snapshot 20261027022606 taken", "current is now 20261027022604"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in:\n%s", want, got)
@@ -235,7 +244,9 @@ func TestJoinLogsBeforeTheFirstSection(t *testing.T) {
 // A release that never reached its switch has no server log, and a --log refused by the
 // server (no such release) has neither: no part is shown, its heading neither, where an empty
 // one printed the anchor's line alone, with a leading space. A log whose sizes do not read
-// (cut short) shows nothing past what they read: a log's line never ends one of them.
+// (cut short) shows nothing past what they read: a log's line never ends one of them. With no
+// first size at all (nothing printed, or no number first) no log was read: an error, never an
+// empty log.
 func TestJoinLogsWithoutAServerLog(t *testing.T) {
 	t.Parallel()
 	session := "2026-10-17 10:00:00=devopsy release: release of @prod\n" +
@@ -249,8 +260,16 @@ func TestJoinLogsWithoutAServerLog(t *testing.T) {
 		"an empty section": {logRead("", session, remote.LogSection+"2026-10-17 10:00:05 a1\n\n"), session},
 		"cut short":        {logRead("", session, "x")[:len(logRead("", session, ""))-10], ""},
 	} {
-		if got := joinedText(joinLogs(c.out)); got != c.want {
+		if got := joinedText(logRows(c.out)); got != c.want {
 			t.Errorf("%s: joined:\n%q\nwant:\n%q", name, got, c.want)
+		}
+		if _, err := logParts(c.out); (err != nil) != (c.out == nil) {
+			t.Errorf("%s: read as %v", name, err)
+		}
+	}
+	for _, out := range []string{"", "devopsy: error: something\n", "x\n0\n0\n"} {
+		if _, err := logParts([]byte(out)); err == nil {
+			t.Errorf("a log read from %q, which holds no first size", out)
 		}
 	}
 }
