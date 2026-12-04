@@ -1,10 +1,12 @@
 package main
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/hanoii/devopsy-cli/internal/remote"
+	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
 // A frame of the server's log whose token the proofs lack shows its text, unproven, and --log
@@ -34,5 +36,31 @@ func TestJoinLogsShowsNoTokenInsideALine(t *testing.T) {
 		if !strings.Contains(got, "devopsy: current is now 1") {
 			t.Errorf("--log with the proofs %q lost the line's text:\n%q", proofs, got)
 		}
+	}
+}
+
+// A quiet ask's refusal shows every word the door's stderr held: the lines the door proved as it
+// said them, and any other words (sudo's own warning, a tool the door ran) inside the client's
+// error, a refusal still. No warning and no error is ever hidden.
+//
+// Review round 3, a bug: heldRefusal keeps the other words in a doorWords under the report.Said of
+// the proven lines, and every way a Said is said (sayDoorRefusal's PassOn, Logger.Words, whose
+// Said.Error is its lines alone) passes the proven lines on and drops the error under them: once
+// the door proved a line, the other words of its stderr show nowhere.
+func TestMntReadyShowsTheDoorsOtherWords(t *testing.T) {
+	t.Parallel()
+	if reachesDocker() {
+		t.Skip("this user reaches Docker, so --mnt-ready asks no door")
+	}
+	var said strings.Builder
+	report.New(&said, false, 0).SayForAdmin(report.ErrorLevel, report.SpaceUnguarded)
+	bin := t.TempDir()
+	write(t, filepath.Join(bin, "said"), said.String(), 0o644)
+	const warning = "sudo: unable to resolve host vm1: Name or service not known"
+	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\necho '"+warning+"' >&2\n"+doorSays(filepath.Join(bin, "said"))+"exit 2\n", 0o755)
+	dir := t.TempDir()
+	out, code := runDevopsy(t, dir, []string{"PATH=" + bin + ":" + fakeBin(t) + ":/usr/bin:/bin", remote.ProofEnv + "=" + proofToken}, remote.MntReadyFlag, dir)
+	if code != 1 || !strings.Contains(out, warning) {
+		t.Errorf("the door's refusal through --mnt-ready (%d) lost sudo's warning:\n%s", code, out)
 	}
 }
