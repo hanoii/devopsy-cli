@@ -15,10 +15,11 @@ func memProof(token string) (*os.File, error) {
 	if err != nil {
 		return nil, fmt.Errorf("memfd_create: %w", err)
 	}
-	f := os.NewFile(uintptr(fd), "devopsy-proof")
+	// Named as the kernel names it (/proc/self/fd), so a write that fails says what it wrote to.
+	f := os.NewFile(uintptr(fd), "memfd:devopsy-proof")
 	if _, err := f.WriteString(token); err != nil {
 		f.Close()
-		return nil, fmt.Errorf("memfd_create: %w", err)
+		return nil, err
 	}
 	return f, nil
 }
