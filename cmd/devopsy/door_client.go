@@ -545,11 +545,12 @@ func runMntReady(args []string) int {
 // for who reaches Docker, or where the door gives no answer, which it then keeps
 // reflinks off. For a project user the door's, on the data's filesystem, where a root
 // container's clone is out of reach: this user would otherwise own what holds it. A door that
-// refused (quietRefusal, its words proven or not) is that refusal, never a plain directory.
+// refused (doorRefusedIt, whatever words it said, none included) is that refusal, never a plain
+// directory.
 func cloneDirReady(into string) error {
 	if !reachesDocker() {
 		answer, err := doorAnswered(false, maxPath, doorAskWait, "clone", into)
-		if quietRefusal(err) {
+		if doorRefusedIt(err) {
 			return err
 		}
 		if err == nil {
@@ -579,8 +580,10 @@ func doorEntry(mnt, e string, file bool) error {
 	return err
 }
 
-// doorRefusedIt says whether an ask got as far as the door, whose refusal is doorAskRefused.
-// sudo with no rule for this user fails 1, which is every server with no door.
+// doorRefusedIt says whether an ask got as far as the door, whose refusal is doorAskRefused: the
+// one test of a refusal, by the door's exit, never by its words (report.SaidIn, doorWords), so one
+// it said nothing of, or proved none of, is a refusal still. sudo with no rule for this user
+// fails 1, which is every server with no door.
 func doorRefusedIt(err error) bool {
 	var ee *exec.ExitError
 	return errors.As(err, &ee) && ee.ExitCode() == doorAskRefused
@@ -591,18 +594,9 @@ func doorRefusedIt(err error) bool {
 // line stays the first and a detail keeps its one prefix, and any words it did not prove
 // (doorWords) as this devopsy's error, those words inside it.
 func sayDoorRefusal(err error) bool {
-	if !quietRefusal(err) {
+	if !doorRefusedIt(err) {
 		return false
 	}
 	report.SayErr(report.ErrorLevel, err)
 	return true
-}
-
-// quietRefusal says whether err is the door's refusal of a quiet ask (heldRefusal): lines it
-// proved (report.Said), words it did not (doorWords), or both. The one test of it: a door whose
-// rule keeps no token yet proves nothing and still refused, never a server with no door.
-func quietRefusal(err error) bool {
-	var words *doorWords
-	_, said := report.SaidIn(err)
-	return said || errors.As(err, &words)
 }

@@ -551,8 +551,8 @@ func TestCheckStartAsksTheDoorsJudge(t *testing.T) {
 }
 
 // A clone's directory the door refused (cloneDirReady) is that refusal, its lines as the door
-// said them, never a plain directory made in its place: one that answers nothing (no door here)
-// still is.
+// said them, never a plain directory made in its place, one it refused saying nothing too
+// (doorRefusedIt): one that answers nothing (no door here) still is.
 //
 // Not parallel: it sets PATH.
 func TestCloneDirReadyPassesTheDoorsRefusalOn(t *testing.T) {
@@ -567,6 +567,10 @@ func TestCloneDirReadyPassesTheDoorsRefusalOn(t *testing.T) {
 	err := cloneDirReady(into)
 	if said, ok := report.SaidIn(err); !ok || !strings.HasPrefix(said.Error(), "devopsy: error: W0014: ") || fileExists(into) {
 		t.Errorf("a door that refused: %v, the directory made %v", err, fileExists(into))
+	}
+	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\nexit 2\n", 0o755)
+	if err := cloneDirReady(into); !doorRefusedIt(err) || fileExists(into) {
+		t.Errorf("a door that refused saying nothing: %v, the directory made %v", err, fileExists(into))
 	}
 	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\nexit 1\n", 0o755)
 	if err := cloneDirReady(into); err != nil || !fileExists(into) {
