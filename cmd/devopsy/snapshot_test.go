@@ -4758,3 +4758,21 @@ func TestFullRestoreSaysInheritedDiffersByTheCodeItBringsBack(t *testing.T) {
 		t.Errorf("a full restore whose code takes PW again, its value another now, says nothing of it:\n%s", out)
 	}
 }
+
+// A take its check refuses (too little room for it) exits 1, as any command that ran and
+// failed: the check's own refusal code (remote.CheckRefusedExit) is between devopsy's pieces
+// and never the operator's exit.
+//
+// Bug: the take's script runs --snapshot-step check and exits with its exit as it is
+// (SnapshotScript's step), and the check now exits remote.CheckRefusedExit for a refusal
+// (failCheck), so a refused take exits 5.
+func TestSnapshotTakeRefusedExitsOne(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	// 2^40 kB a path: more than any test machine has.
+	out, code := s.run([]string{"FAKE_DU=1099511627776"}, "@prod", "--snapshot")
+	if code != 1 || !strings.Contains(out, "not enough space for a snapshot at") {
+		t.Errorf("a take refused for its room exits %d, want 1:\n%s", code, out)
+	}
+}
