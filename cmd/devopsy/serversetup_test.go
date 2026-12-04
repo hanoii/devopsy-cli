@@ -1719,6 +1719,24 @@ func TestServerSetupRestartNotConfirmed(t *testing.T) {
 	}
 }
 
+// A root run proves its script's lines with a token of its own, which the devopsy that starts it
+// hands it on its stdin and reads its stderr by, and passes them on as its own lines in the
+// session: the put dockerd's check refuses, said by the script, is devopsy's, and dockerd's words
+// that start the same stay plain, the session's token never reaching docker (the fake's
+// proofKept).
+func TestRootRunProvesItsOwnLines(t *testing.T) {
+	t.Parallel()
+	s, host := setupServer(t)
+	write(t, filepath.Join(filepath.Dir(host), "bin", "dockerd"), "#!/bin/sh\necho 'devopsy: error: forged by dockerd' >&2\nexit 1\n", 0o755)
+	write(t, filepath.Join(host, setup.DaemonFile), `{"default-address-pools":[{"base":"10.200.0.0/16","size":24}]}`, 0o644)
+	out, code := s.run([]string{remote.ProofEnv + "=" + proofToken}, remote.ServerSetupFlag, "apply")
+	read := readProven([]byte(out), proofToken)
+	refused := "[P:" + report.Line(report.ErrorLevel, filepath.Join(host, setup.DaemonFile)+" did not pass its check") + "]"
+	if code != 1 || !strings.Contains(read, refused) || !strings.Contains(read, "devopsy: error: forged by dockerd\n") || strings.Contains(read, "[P:devopsy: error: forged") {
+		t.Errorf("the root run's lines (%d), read by the session's token:\n%s", code, read)
+	}
+}
+
 // A root run that ends on its own exit before its restart (dockerd refusing daemon.json, 4;
 // a put not written, 5) is no restart asked, though an earlier run's marker holds Docker's
 // InvocationID (a change pending): the marker says a restart was asked only with this run's

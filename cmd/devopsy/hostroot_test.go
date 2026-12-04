@@ -11,7 +11,8 @@ import (
 // step writes the host's files with no network, the firewall's read and load have the host's
 // network, processes, cgroups, NET_ADMIN and SYS_PTRACE, its read only a read-only root, the
 // setup's root run the host's network, NET_ADMIN and pids, and the activity log's run no
-// network and LINUX_IMMUTABLE alone; none pulls its image.
+// network and LINUX_IMMUTABLE alone; none pulls its image, and each reads its token on its
+// stdin first (remote.ProofRead), never in docker's arguments or environment.
 func TestHostRunArgs(t *testing.T) {
 	t.Parallel()
 	script := remote.DoorHostScript("deploy", "/opt/bin/devopsy")
@@ -21,36 +22,36 @@ func TestHostRunArgs(t *testing.T) {
 		want []string
 	}{
 		{"add", addUserRun("deploy", "/opt/bin/devopsy", "devopsy-shop", "/srv/shop", "/srv", "50001"),
-			[]string{"run", "--rm", "--network", "none", "-v", "/:/host", "--pull", "never", remote.UtilImage,
-				"chroot", "/host", "/bin/sh", "-c", script, "sh", "devopsy-shop", "/srv/shop", "/srv", "50001"}},
+			[]string{"run", "--rm", "--network", "none", "-i", "-v", "/:/host", "--pull", "never", remote.UtilImage,
+				"chroot", "/host", "/bin/sh", "-c", remote.ProofRead() + script, "sh", "devopsy-shop", "/srv/shop", "/srv", "50001"}},
 		{"add in the home, its user there", addUserRun("deploy", "/opt/bin/devopsy", "devopsy-shop", "", "", ""),
-			[]string{"run", "--rm", "--network", "none", "-v", "/:/host", "--pull", "never", remote.UtilImage,
-				"chroot", "/host", "/bin/sh", "-c", script, "sh", "devopsy-shop", "", "", ""}},
+			[]string{"run", "--rm", "--network", "none", "-i", "-v", "/:/host", "--pull", "never", remote.UtilImage,
+				"chroot", "/host", "/bin/sh", "-c", remote.ProofRead() + script, "sh", "devopsy-shop", "", "", ""}},
 		{"firewall read", firewallRun("read it", false),
-			[]string{"run", "--rm", "--network", "host", "--pid", "host", "--cgroupns", "host", "--cap-add", "NET_ADMIN", "--cap-add", "SYS_PTRACE", "-v", "/:/host:ro", "--pull", "never", remote.UtilImage,
-				"chroot", "/host", "/bin/sh", "-c", "read it"}},
+			[]string{"run", "--rm", "--network", "host", "-i", "--pid", "host", "--cgroupns", "host", "--cap-add", "NET_ADMIN", "--cap-add", "SYS_PTRACE", "-v", "/:/host:ro", "--pull", "never", remote.UtilImage,
+				"chroot", "/host", "/bin/sh", "-c", remote.ProofRead() + "read it"}},
 		// The chains' read every check makes, the door's for a project user too: devopsy's
 		// script, nothing of a caller's.
 		{"firewall chains", firewallReadRun("/usr/bin/docker", remote.FirewallChainsRead),
-			[]string{"run", "--rm", "--network", "host", "--pid", "host", "--cgroupns", "host", "--cap-add", "NET_ADMIN", "--cap-add", "SYS_PTRACE", "-v", "/:/host:ro", "--pull", "never", remote.UtilImage,
-				"chroot", "/host", "/bin/sh", "-c", remote.FirewallChainsRead}},
+			[]string{"run", "--rm", "--network", "host", "-i", "--pid", "host", "--cgroupns", "host", "--cap-add", "NET_ADMIN", "--cap-add", "SYS_PTRACE", "-v", "/:/host:ro", "--pull", "never", remote.UtilImage,
+				"chroot", "/host", "/bin/sh", "-c", remote.ProofRead() + remote.FirewallChainsRead}},
 		{"firewall load", firewallRun("load it", true),
-			[]string{"run", "--rm", "--network", "host", "--pid", "host", "--cgroupns", "host", "--cap-add", "NET_ADMIN", "--cap-add", "SYS_PTRACE", "-v", "/:/host", "--pull", "never", remote.UtilImage,
-				"chroot", "/host", "/bin/sh", "-c", "load it"}},
+			[]string{"run", "--rm", "--network", "host", "-i", "--pid", "host", "--cgroupns", "host", "--cap-add", "NET_ADMIN", "--cap-add", "SYS_PTRACE", "-v", "/:/host", "--pull", "never", remote.UtilImage,
+				"chroot", "/host", "/bin/sh", "-c", remote.ProofRead() + "load it"}},
 		// The setup's root run: the host's network and NET_ADMIN for sysctl, its pids for
 		// systemctl, which refuses a peer it cannot see.
 		{"setup", setupRun("", "1000:1000"),
-			[]string{"run", "--rm", "--network", "host", "--pid", "host", "--cap-add", "NET_ADMIN", "-v", "/:/host", "--pull", "never", remote.UtilImage,
-				"chroot", "/host", "/bin/sh", "-c", remote.SetupRootScript, "sh", "", "1000:1000"}},
+			[]string{"run", "--rm", "--network", "host", "-i", "--pid", "host", "--cap-add", "NET_ADMIN", "-v", "/:/host", "--pull", "never", remote.UtilImage,
+				"chroot", "/host", "/bin/sh", "-c", remote.ProofRead() + remote.SetupRootScript, "sh", "", "1000:1000"}},
 		// The activity log's: its flag's capability, and nothing else.
 		{"activity log", activityRun("", "1000:1000"),
-			[]string{"run", "--rm", "--network", "none", "--cap-add", "LINUX_IMMUTABLE", "-v", "/:/host", "--pull", "never", remote.UtilImage,
-				"chroot", "/host", "/bin/sh", "-c", remote.ActivityRootScript, "sh", "", "1000:1000"}},
+			[]string{"run", "--rm", "--network", "none", "-i", "--cap-add", "LINUX_IMMUTABLE", "-v", "/:/host", "--pull", "never", remote.UtilImage,
+				"chroot", "/host", "/bin/sh", "-c", remote.ProofRead() + remote.ActivityRootScript, "sh", "", "1000:1000"}},
 		// --project-users setup's: its pids for systemctl, through which every mount goes, no
 		// network and no capability added.
 		{"project users' setup", doorSetupRun("", "1000:1000"),
-			[]string{"run", "--rm", "--network", "none", "--pid", "host", "-v", "/:/host", "--pull", "never", remote.UtilImage,
-				"chroot", "/host", "/bin/sh", "-c", remote.ProjectUsersSetupScript, "sh", "", "1000:1000"}},
+			[]string{"run", "--rm", "--network", "none", "-i", "--pid", "host", "-v", "/:/host", "--pull", "never", remote.UtilImage,
+				"chroot", "/host", "/bin/sh", "-c", remote.ProofRead() + remote.ProjectUsersSetupScript, "sh", "", "1000:1000"}},
 	} {
 		if got := c.run.dockerArgs(); !slices.Equal(got, c.want) {
 			t.Errorf("%s:\n%q\nwant\n%q", c.name, got, c.want)

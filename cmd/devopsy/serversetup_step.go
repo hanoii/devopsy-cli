@@ -1327,7 +1327,7 @@ func applySetup(h setupHost, a setupApply) int {
 			after = "restart"
 		}
 		token := runToken()
-		err := rootSetupRun(h, f.Root, daemonText, sysctlText, dropinText, deployText, raise, give, after, before, token, rd.flags, failLevel(a.upgrade), rootLineSayer(putNames), &out)
+		_, err := rootSetupRun(h, f.Root, daemonText, sysctlText, dropinText, deployText, raise, give, after, before, token, rd.flags, failLevel(a.upgrade), rootLineSayer(putNames), &out)
 		// A restart asked may take the run's container down before its words reach here: the
 		// marker this run wrote for it, by its token (an older run's, pending, never), says it
 		// was asked, and the bounded wait tells whether it came. A run that ended on its own
@@ -1401,7 +1401,8 @@ func applySetup(h setupHost, a setupApply) int {
 			var marked bytes.Buffer
 			failures++
 			// Its lines said after the failure they follow from.
-			switch err := rootSetupRun(h, f.Root, nil, "", "", "", false, false, "mark", before, "", rd.flags, failLevel(a.upgrade), nil, &marked); {
+			held, err := rootSetupRun(h, f.Root, nil, "", "", "", false, false, "mark", before, "", rd.flags, failLevel(a.upgrade), nil, &marked)
+			switch {
 			case err == nil:
 				report.Fail(said)
 			case dockerInfo().Error != "":
@@ -1413,12 +1414,7 @@ func applySetup(h setupHost, a setupApply) int {
 				said.Details = []string{"nothing was flagged for a reboot: " + report.Default().Words(err)}
 				report.Fail(said)
 			}
-			say := rootLineSayer(putNames)
-			for _, l := range strings.Split(strings.TrimSuffix(marked.String(), "\n"), "\n") {
-				if l != "" {
-					sayRunLine(l, say, nil)
-				}
-			}
+			held.sayHeld(rootLineSayer(putNames))
 		}
 	}
 
@@ -1612,9 +1608,10 @@ func fixWords(r setup.Refusal) []report.Remedy {
 }
 
 // rootSetupRun runs remote.SetupRootScript as root on the host (setupRun), its failures said at
-// level (failLevel), its lines into out and said as they come by say (runLines; nil holds them
-// in out, said later), the docker client's own dropped once the restart is queued.
-func rootSetupRun(h setupHost, root string, daemon []byte, sysctl, dropin, deployUser string, raise, give bool, after, invocation, token string, flags []string, level string, say func(string) bool, out *bytes.Buffer) error {
+// level (failLevel), its lines into out and said as they come by say (runLines; nil holds them,
+// said later by the writer it returns, sayHeld), the docker client's own dropped once the
+// restart is queued.
+func rootSetupRun(h setupHost, root string, daemon []byte, sysctl, dropin, deployUser string, raise, give bool, after, invocation, token string, flags []string, level string, say func(string) bool, out *bytes.Buffer) (*lineWriter, error) {
 	q := &queuedLines{out: out}
 	flag := func(b bool) string {
 		if b {
@@ -1630,7 +1627,7 @@ func rootSetupRun(h setupHost, root string, daemon []byte, sysctl, dropin, deplo
 	run.Stderr = w
 	err := run.run(w, func(err error) error { return fmt.Errorf("the setup's run as root: %w", err) })
 	w.Flush()
-	return err
+	return w, err
 }
 
 // failLevel is the level a root run says its failures at: warning under --upgrade, whose

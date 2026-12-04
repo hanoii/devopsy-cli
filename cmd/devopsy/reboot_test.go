@@ -52,7 +52,8 @@ func newRebootServer(t *testing.T) *rebootServer {
 	s.bin = bin
 	write(t, filepath.Join(bin, "fakessh"), "#!/bin/sh\nfor a; do s=$a; done\nsh -c \"$s\"; rc=$?\n[ $rc -gt 128 ] && exit 255\nexit $rc\n", 0o755)
 	write(t, filepath.Join(bin, "docker"), `#!/bin/sh
-echo "$*" >>`+s.log+`
+# Each call on one line of the log, a root run's script's lines joined by spaces.
+{ printf '%s' "$*" | tr '\n' ' '; echo; } >>`+s.log+`
 case "$*" in
   version) ;;
   'info --format {{json .}}')
@@ -62,7 +63,7 @@ case "$*" in
   'image inspect -f {{.Id}} {{.Created}} '*)
     [ -e `+s.state+`/cutearly ] && kill -TERM $PPID
     echo "sha256:u $(date -u +%Y-%m-%dT%H:%M:%SZ)" ;;
-  'run --rm --network none --pid host '*)
+  'run --rm --network none -i --pid host '*)
     [ -e `+s.state+`/runfail ] && { echo "Failed to reboot: Access denied" >&2; exit 1; }
     [ -e `+s.state+`/blocklate ] && { : >`+s.state+`/block; echo "Call failed: Operation denied due to active block inhibitor" >&2; exit 1; }
     if [ -e `+s.state+`/cutrun ]; then echo boot-2 >`+s.host+`/proc/sys/kernel/random/boot_id; kill -TERM $PPID; fi
@@ -265,16 +266,18 @@ func TestReboot(t *testing.T) {
 	// profile only where the host's AppArmor rules dbus-daemon; systemctl reboot without it.
 	t.Run("back", func(t *testing.T) {
 		t.Parallel()
-		logind := "--pid host -v /:/host:ro --pull never " + remote.UtilImage + " chroot /host /bin/sh -c exec busctl call " + logindManager + " Reboot b false"
+		// Each root run's script reads its token first (remote.ProofRead).
+		head := " chroot /host /bin/sh -c " + strings.ReplaceAll(remote.ProofRead(), "\n", " ")
+		logind := "--pid host -v /:/host:ro --pull never " + remote.UtilImage + head + "exec busctl call " + logindManager + " Reboot b false"
 		for _, c := range []struct {
 			name   string
 			states []string
 			dbus   bool
 			run    string
 		}{
-			{"no logind", nil, false, "--pid host -v /:/host:ro --pull never " + remote.UtilImage + " chroot /host /bin/sh -c SYSTEMD_IGNORE_CHROOT=1 exec systemctl reboot"},
+			{"no logind", nil, false, "--pid host -v /:/host:ro --pull never " + remote.UtilImage + head + "SYSTEMD_IGNORE_CHROOT=1 exec systemctl reboot"},
 			{"logind", []string{"logind"}, false, logind},
-			{"logind, AppArmor on the bus", []string{"logind"}, true, "--pid host --security-opt apparmor=unconfined -v /:/host:ro --pull never " + remote.UtilImage + " chroot /host /bin/sh -c exec busctl call " + logindManager + " Reboot b false"},
+			{"logind, AppArmor on the bus", []string{"logind"}, true, "--pid host --security-opt apparmor=unconfined -v /:/host:ro --pull never " + remote.UtilImage + head + "exec busctl call " + logindManager + " Reboot b false"},
 		} {
 			s := newRebootServer(t)
 			for _, st := range append(c.states, "shutdown") {
@@ -285,7 +288,7 @@ func TestReboot(t *testing.T) {
 			}
 			said, code := s.run("--yes")
 			run := s.rebooted()
-			if code != 0 || !strings.Contains(said, "devopsy: "+host+" reboots\n") || run != "run --rm --network none "+c.run {
+			if code != 0 || !strings.Contains(said, "devopsy: "+host+" reboots\n") || run != "run --rm --network none -i "+c.run {
 				t.Errorf("%s (%d): %s\n%s", c.name, code, run, said)
 			}
 			b, _ := os.ReadFile(s.log)

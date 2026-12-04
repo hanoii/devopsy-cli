@@ -5,10 +5,11 @@ import (
 	"context"
 	"errors"
 	"io"
-	"os"
 	"os/exec"
+	"strings"
 
 	"github.com/hanoii/devopsy-cli/internal/remote"
+	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
 // hostRun is one run of a script as root on the host, chrooted into it (/host) through the
@@ -36,7 +37,8 @@ type hostRun struct {
 	// Script runs as /bin/sh -c, its arguments after "sh" as $0.
 	Script string
 	Args   []string
-	// Stderr is where the run's stderr goes, devopsy's own when nil.
+	// Stderr is where the run's stderr goes, errOut when nil: the lines its script proved with
+	// the run's token as the writer's own when it proves (report.Prover), as text when not.
 	Stderr io.Writer
 	// Docker is the docker client run, "docker" when empty: the door names the real one.
 	Docker string
@@ -46,9 +48,10 @@ type hostRun struct {
 	Here bool
 }
 
-// dockerArgs is docker's command line for r.
+// dockerArgs is docker's command line for r: its stdin kept open (-i) for the run's token, which
+// its script reads first (remote.ProofRead).
 func (r hostRun) dockerArgs() []string {
-	a := []string{"run", "--rm", "--network", "none"}
+	a := []string{"run", "--rm", "--network", "none", "-i"}
 	if r.Network {
 		a[3] = "host"
 	}
@@ -77,7 +80,7 @@ func (r hostRun) dockerArgs() []string {
 	// Never pulled: the util image is the deploy user's build, readied before a run
 	// (ensureUtilImage, an apply's alone), and one gone by now would be the daemon's to pull
 	// by its name from whatever answers it.
-	a = append(a, "-v", bind, "--pull", "never", remote.UtilImage, "chroot", "/host", "/bin/sh", "-c", r.Script)
+	a = append(a, "-v", bind, "--pull", "never", remote.UtilImage, "chroot", "/host", "/bin/sh", "-c", remote.ProofRead()+r.Script)
 	if len(r.Args) > 0 {
 		a = append(append(a, "sh"), r.Args...)
 	}
@@ -112,14 +115,42 @@ func (r hostRun) runIfReady(ctx context.Context, stdout io.Writer, failed func(e
 	return r.runReady(ctx, stdout, failed)
 }
 
-// runReady runs r, the util image there.
+// runReady runs r, the util image there, with a token of its own, never the session's: on the
+// run's stdin, its stderr read apart by it (report.ProofReader), so a line its script says is
+// devopsy's and a tool's that starts the same stays plain.
 func (r hostRun) runReady(ctx context.Context, stdout io.Writer, failed func(error) error) error {
+	token, err := report.NewToken()
+	if err != nil {
+		return failed(err)
+	}
+	stderr := report.NewProofReader(r.stderrSink()).Token(token)
 	c := exec.CommandContext(ctx, cmp.Or(r.Docker, "docker"), r.dockerArgs()...)
-	c.Stdout, c.Stderr = stdout, cmp.Or[io.Writer](r.Stderr, os.Stderr)
-	if err := c.Run(); err != nil {
+	c.Stdin, c.Stdout, c.Stderr = strings.NewReader(token+"\n"), stdout, stderr
+	// A run's lines told for both its streams (runLines) come through the reader alone, one pipe,
+	// in the order the run printed them.
+	if lw, ok := r.Stderr.(*lineWriter); ok && stdout == io.Writer(lw) {
+		c.Stdout = stderr
+	}
+	err = c.Run()
+	stderr.Flush()
+	if err != nil {
 		return failed(err)
 	}
 	return nil
+}
+
+// stderrSink is where r's stderr goes, read apart (runReady): a sink takes the run's proven lines
+// as it takes them (a root run's lines, runLines), a writer that proves (errOut) says them as its
+// own, any other gets them as text.
+func (r hostRun) stderrSink() report.Sink {
+	w := cmp.Or[io.Writer](r.Stderr, errOut)
+	switch s := w.(type) {
+	case report.Sink:
+		return s
+	case report.Prover:
+		return report.PassingOn(s)
+	}
+	return report.AsSink(w)
 }
 
 // firewallRun runs script as root on the host with its network, its processes and its

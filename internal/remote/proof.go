@@ -59,11 +59,27 @@ printf '` + report.ProofAnnounce + `%s\n' "$` + ProofVar + `" >&2
 // devopsy function, so the script's lines and devopsy calls prove as a session's do, and nothing
 // it runs inherits the token.
 func ProofTaken() string {
-	return "unset " + ProofVar + "\n" + ProofVar + "=${" + ProofEnv + ":-}\nunset " + ProofEnv + "\n" +
-		"case $" + ProofVar + " in *[!0-9a-f]*) " + ProofVar + "= ;; esac\n[ ${#" + ProofVar + "} = 32 ] || " + ProofVar + "=\n" +
+	return "unset " + ProofVar + "\n" + ProofVar + "=${" + ProofEnv + ":-}\nunset " + ProofEnv + "\n" + proofKept()
+}
+
+// ProofRead starts a root run's script (a hostRun), its token the first line of its stdin, which
+// the devopsy that starts it writes there: never in Docker's arguments, its environment or the
+// container's, which another reader of the daemon sees. Taken as ProofTaken takes it.
+func ProofRead() string {
+	return "unset " + ProofVar + "\nIFS= read -r " + ProofVar + " || " + ProofVar + "=\n" + proofKept()
+}
+
+// proofKept is the end of ProofTaken and ProofRead: the token in the head's variable kept only
+// as 32 hex digits, with the head's dv_frames and devopsy function.
+func proofKept() string {
+	return "case $" + ProofVar + " in *[!0-9a-f]*) " + ProofVar + "= ;; esac\n[ ${#" + ProofVar + "} = 32 ] || " + ProofVar + "=\n" +
 		frameFunction + `devopsy() { ` + ProofEnv + `=$` + ProofVar + ` command devopsy "$@"; }
 `
 }
+
+// ProofAssign is proofAssign for a script devopsy builds outside this package (a root run's exec
+// of devopsy, rootReadOther): the head's token for that one command.
+const ProofAssign = proofAssign
 
 // frameFunction is the head's dv_frames, framedLines' writer where the script holds a token: its
 // arguments after the first, lines, framed as report.Frames frames them, escaped the same (a
