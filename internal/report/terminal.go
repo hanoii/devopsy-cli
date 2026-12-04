@@ -865,11 +865,6 @@ func (r *Relay) Mark() string { return r.mark }
 // ended first.
 func (r *Relay) Own() io.Writer { return relayOwn{r, r.w} }
 
-// OwnTo is Own onto to, a writer of the same stream as the relay's (the session alone, where the
-// relay's writer also copies to a file): the relaying server's proven lines, which no file but the
-// session's reader may get.
-func (r *Relay) OwnTo(to io.Writer) io.Writer { return relayOwn{r, to} }
-
 type relayOwn struct {
 	r  *Relay
 	to io.Writer

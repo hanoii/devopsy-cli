@@ -131,7 +131,8 @@ func TestReview3ComposeThroughTheDoorKeepsTheSessionsToken(t *testing.T) {
 // its own, as the session does: a child's row left unended is ended in the file too.
 //
 // Review round 3, a bug: with the session's token, quietWriter.Own ends the child's open row on
-// the session alone (Relay.OwnTo) and writes the line's text to the file as it is, and relayed
+// the session alone (a relay writer onto the session, since gone) and writes the line's text to
+// the file as it is, and relayed
 // does the same for a child's proven line, so the file reads "@dev: rsync 10%devopsy: error: the
 // copy failed": the one record of what a sync restored after its session went has devopsy's
 // errors in the middle of a child's row. Before the proof, the row's end went through the one
