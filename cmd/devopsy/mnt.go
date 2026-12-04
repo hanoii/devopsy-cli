@@ -648,11 +648,11 @@ func runCheckMounts(cwd string, args []string) int {
 		// its details and the services after the first included (review:
 		// flattened into one detail, only the first's message reached the
 		// release).
+		// A refusal of the labels' (cli.SyncServices), else a failure.
 		var f *report.Failure
 		if !errors.As(err, &f) {
 			err = &report.Failure{Msg: "the mounts check refuses the release, whose labels cannot be read: it does not go live", Err: err}
 		}
-		err = report.Refused(err)
 	case !restored:
 		err = report.Refused(cli.CheckMounts(services))
 	default:

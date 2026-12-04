@@ -352,8 +352,9 @@ func SyncServices(cwd string, environ []string) (projectDir string, services []S
 	if err != nil {
 		return "", nil, err
 	}
+	// Its labels' errors are a check's refusal; what it could not read above is no refusal.
 	services, err = parseSyncServices(out, projectDir)
-	return projectDir, services, err
+	return projectDir, services, report.Refused(err)
 }
 
 // parseSyncServices reads compose's JSON configuration. Bind sources are
