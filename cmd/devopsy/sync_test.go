@@ -4818,6 +4818,44 @@ func TestRollbackRefusedBeforeSteps(t *testing.T) {
 	}
 }
 
+// The server's devopsy refusing a release by the image rule (img check, a data version lower
+// than its data's) proves its lines like every other line it says in the session: the refusal,
+// its details and its fixes are devopsy's own in the session's log ('=' after the time), as the
+// lines around them are, and at a terminal they show under devopsy@one:.
+func TestImageRuleRefusalArrivesProven(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd([]string{"FAKE_DB_VERSION=12"})
+	write(t, filepath.Join(s.root, "shop", "prod", images.HistoryFile), "1\tdb\tran\tshop-prod-db\tsha256:b\t\t12\t\n", 0o644)
+	first := s.current("prod")
+	out, code := s.run([]string{"FAKE_DB_VERSION=11"}, "@prod", "--release")
+	if code == 0 || s.current("prod") != first || !strings.Contains(out, "devopsy.data.version=11 is lower than its data's version, 12") {
+		t.Fatalf("a release below its data's version not refused (%d):\n%s", code, out)
+	}
+	// The refused release keeps its log beside it.
+	logs, _ := filepath.Glob(filepath.Join(s.root, "shop", "prod", "releases", "*", remote.LogFile))
+	var log string
+	for _, l := range logs {
+		if !strings.HasPrefix(l, filepath.Join(s.root, "shop", "prod", first)+"/") {
+			log = readString(l)
+		}
+	}
+	at := regexp.MustCompile(`(?m)^[0-9-]{10} [0-9:]{8}([ =])(devopsy: .*)$`)
+	saw := 0
+	for _, m := range at.FindAllStringSubmatch(log, -1) {
+		if !strings.Contains(m[2], "would run its data on an image its version does not allow") && !strings.Contains(m[2], "is lower than its data's version") {
+			continue
+		}
+		saw++
+		if m[1] != "=" {
+			t.Errorf("the server's devopsy's line %q logged as another program's", m[2])
+		}
+	}
+	if saw != 2 {
+		t.Errorf("the refusal's lines not in the release's log (%d):\n%s", saw, log)
+	}
+}
+
 // A sync's daemon is asked for its modules through a pipe filled before docker exec starts:
 // written by devopsy after it, to one that ended first, the write raised SIGPIPE, which the
 // push takes for its session's end, and cut syncs at random under load.
@@ -5077,7 +5115,10 @@ func TestSyncCutImportEndsHookLeftovers(t *testing.T) {
 // A sync's clone whose directory the door refused (cloneDirReady's report.Said) says the door's
 // lines first, as the door said them but its error line a warning, the sync going on, a code for
 // the admin among them, before its own warning (report.Logger.Sayf), as the snapshot take's
-// fallback does.
+// fallback does. So does the check of whether the data clones by reflinks before it (reflinks: a
+// take's takeCopy, a sync's and an export's cloneCheck), which goes on, reflinks off, the
+// directory not made: the door's proven lines, its error line a warning, and a refusal in the
+// door's other words (doorWords) as a warning too. An error means the command fails.
 //
 // Not parallel: it sets PATH and report's default logger.
 func TestSyncCloneSaysTheDoorsLines(t *testing.T) {
@@ -5099,6 +5140,26 @@ func TestSyncCloneSaysTheDoorsLines(t *testing.T) {
 	}
 	if !strings.HasPrefix(said.String(), strings.Replace(lines, "devopsy: error: ", "devopsy: warning: ", 1)) {
 		t.Errorf("the door's refusal of the clone, said:\n%s", said.String())
+	}
+	for _, c := range []struct {
+		name, sudo, want string
+	}{
+		{"the door's proven lines", "#!/bin/sh\n" + doorSays(filepath.Join(bin, "said")) + "exit 2\n", strings.Replace(lines, "devopsy: error: ", "devopsy: warning: ", 1)},
+		{"the door's other words", "#!/bin/sh\necho 'refused: no such project' >&2\nexit 2\n", "devopsy: warning: the door refused: refused: no such project\n"},
+	} {
+		write(t, filepath.Join(bin, "sudo"), c.sudo, 0o755)
+		said.Reset()
+		dir := t.TempDir()
+		into := filepath.Join(dir, "clone")
+		if reflinks(context.Background(), newContainer("snapshot", "shop-prod", "reflink", remote.TaskSnapshot), into, dataSet{mnt: filepath.Join(dir, "mnt"), entries: []string{"db"}}) {
+			t.Fatalf("%s: the data clones by reflinks into a directory the door refused", c.name)
+		}
+		if fileExists(into) {
+			t.Errorf("%s: the refused directory was made", c.name)
+		}
+		if said.String() != c.want {
+			t.Errorf("%s, the reflinks check going on said:\n%s\nwant:\n%s", c.name, said.String(), c.want)
+		}
 	}
 }
 

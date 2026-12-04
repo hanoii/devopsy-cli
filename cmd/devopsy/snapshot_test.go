@@ -50,9 +50,11 @@ var snapshotID = regexp.MustCompile(`taking snapshot ([0-9]{14}) of ([0-9]{14})`
 // brought in line, the services started again, and the tars from the
 // mirror afterwards; the snapshot holds the release's code and listing,
 // never its tools (images.ToolsFile: a snapshot bookmarks its listing
-// alone), a manifest and the environment's variables; its stop lines go once
-// the services are back; keep counts manual snapshots; manual: false and
-// a marked environment refuse.
+// alone) nor its session tokens (remote.ProofsFile, the session user's
+// alone, beside the log they prove), neither in its export, a manifest and
+// the environment's variables; its stop lines go once the services are
+// back; keep counts manual snapshots; manual: false and a marked
+// environment refuse.
 func TestSnapshotTake(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
@@ -64,6 +66,11 @@ func TestSnapshotTake(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, filepath.Join(s.root, "shop", "prod", filepath.Dir(cur), images.ToolsFile), "jq:1.8\tsha256:j1\tjq\tpulled\n", 0o644)
+	// The release's server log has its tokens beside it, which a session following its output
+	// past the switch keeps; with no GNU tail (macOS's) none follows, and one is put.
+	if proofs := filepath.Join(s.root, "shop", "prod", filepath.Dir(cur), remote.ProofsFile); strings.TrimSpace(readString(proofs)) == "" {
+		write(t, proofs, proofToken+"\n", 0o600)
+	}
 
 	out, code := s.run(nil, "@prod", "--snapshot")
 	docker, _ := s.logs()
@@ -80,6 +87,21 @@ func TestSnapshotTake(t *testing.T) {
 	}
 	if fileExists(filepath.Join(snap, images.ToolsFile)) {
 		t.Errorf("the snapshot carries its release's %s", images.ToolsFile)
+	}
+	if tokens := readString(filepath.Join(s.root, "shop", "prod", "releases", rel, remote.ProofsFile)); strings.TrimSpace(tokens) == "" {
+		t.Fatalf("the release %s keeps no %s, so the test checks nothing", rel, remote.ProofsFile)
+	}
+	if kept := readString(filepath.Join(snap, remote.ProofsFile)); kept != "" {
+		t.Errorf("the snapshot %s holds its release's %s, %d bytes of session tokens", id, remote.ProofsFile, len(kept))
+	}
+	exported, errs, code := s.runIO(nil, nil, "@prod", "--snapshots", "export", id)
+	if code != 0 {
+		t.Fatalf("export (%d):\n%s", code, errs)
+	}
+	for _, name := range tarNamesOf(t, exported) {
+		if filepath.Base(name) == remote.ProofsFile {
+			t.Errorf("the export carries %s off the server", name)
+		}
 	}
 	if got := strings.Join(tarNames(t, filepath.Join(snap, "data", "mnt.db.tar.zst")), " "); !strings.Contains(got, "db/ibdata") {
 		t.Errorf("db's tar: %s", got)

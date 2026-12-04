@@ -362,7 +362,9 @@ func TestRunMntReady(t *testing.T) {
 // release as the door said it: its code the first line's, its detail with one prefix, no word
 // of the ask's own around it. The ask is quiet, so the client gives the door a token of its own,
 // never the session's, and only the lines the door proved with it are said as devopsy's: the
-// same words unproven stay words inside the client's error.
+// same words unproven stay words inside the client's error. Any other words the door's stderr
+// held (sudo's own warning, a tool the door ran) show too, the ask a refusal still: no warning
+// and no error is ever hidden.
 func TestMntReadyPassesTheDoorsRefusalOn(t *testing.T) {
 	t.Parallel()
 	if reachesDocker() {
@@ -373,7 +375,7 @@ func TestMntReadyPassesTheDoorsRefusalOn(t *testing.T) {
 	bin := t.TempDir()
 	write(t, filepath.Join(bin, "said"), said.String(), 0o644)
 	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\necho \"${"+remote.ProofEnv+":-}\" >'"+filepath.Join(bin, "token")+"'\n"+
-		"[ -z \"${FAKE_UNPROVEN:-}\" ] || unset "+remote.ProofEnv+"\n"+doorSays(filepath.Join(bin, "said"))+"exit 2\n", 0o755)
+		"[ -z \"${FAKE_UNPROVEN:-}\" ] || unset "+remote.ProofEnv+"\n[ -z \"${FAKE_SUDO_WARNS:-}\" ] || echo \"$FAKE_SUDO_WARNS\" >&2\n"+doorSays(filepath.Join(bin, "said"))+"exit 2\n", 0o755)
 	dir := t.TempDir()
 	env := []string{"PATH=" + bin + ":" + fakeBin(t) + ":/usr/bin:/bin", remote.ProofEnv + "=" + proofToken}
 	out, code := runDevopsy(t, dir, env, remote.MntReadyFlag, dir)
@@ -388,6 +390,11 @@ func TestMntReadyPassesTheDoorsRefusalOn(t *testing.T) {
 	got := readProven([]byte(out), proofToken)
 	if code != 1 || !strings.HasPrefix(got, "[P:"+report.Line(report.ErrorLevel, "the door refused: "+lines[0])) || strings.Count(got, "[P:") != 1 || fileExists(filepath.Join(dir, "shared", "mnt")) {
 		t.Errorf("the door's words unproven (%d): read %q", code, got)
+	}
+	// Sudo's own warning before the door's proven refusal shows too.
+	const warning = "sudo: unable to resolve host vm1: Name or service not known"
+	if out, code := runDevopsy(t, dir, append(env, "FAKE_SUDO_WARNS="+warning), remote.MntReadyFlag, dir); code != 1 || !strings.Contains(out, warning) {
+		t.Errorf("the door's refusal through --mnt-ready (%d) lost sudo's warning:\n%s", code, out)
 	}
 }
 

@@ -232,6 +232,41 @@ func TestDockerHasNoDoorForWhoReachesTheSocket(t *testing.T) {
 	}
 }
 
+// A compose command the session's devopsy runs for a project user reaches the door with the
+// session's token: `docker` is then devopsy itself, the door's client, whose lines and the door's
+// are devopsy's own in the session. A script's docker gets the token where it is the client
+// (image_lock), and a client handed it passes it on to sudo (TestDockerHasNoDoorForWhoReachesTheSocket).
+func TestComposeThroughTheDoorKeepsTheSessionsToken(t *testing.T) {
+	t.Parallel()
+	if syscall.Access(dockerSocket, 2) == nil {
+		t.Skip("this user reaches " + dockerSocket + ": it has no door here")
+	}
+	link, log := t.TempDir(), filepath.Join(t.TempDir(), "sudo.log")
+	if err := os.Symlink(binary, filepath.Join(link, "docker")); err != nil {
+		t.Fatal(err)
+	}
+	// The token sudo was asked with, then its words: one line a call.
+	write(t, filepath.Join(link, "sudo"), "#!/bin/sh\nprintf '%s %s\\n' \"${"+remote.ProofEnv+"-none}\" \"$*\" >>"+remote.Quote(log)+"\n", 0o755)
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(root, ".devopsy", "compose.yaml"), "services:\n  a:\n    image: busybox\n", 0o644)
+	out, code := runDevopsy(t, root, []string{"PATH=" + link + ":" + fakeBin(t) + ":/usr/bin:/bin", remote.ProofEnv + "=" + proofToken}, "ps")
+	asked := ""
+	for _, l := range strings.Split(readString(log), "\n") {
+		if strings.Contains(l, " "+doorFlag+" compose ") {
+			asked = l
+		}
+	}
+	if asked == "" {
+		t.Fatalf("the compose command did not reach the door (%d):\n%s\nsudo was asked:\n%s", code, out, readString(log))
+	}
+	if token, _, _ := strings.Cut(asked, " "); token != proofToken {
+		t.Errorf("the door was asked a session's compose command with the token %q, want the session's:\n%s", token, asked)
+	}
+}
+
 // A project user's docker compose hands the door only the verb and what follows it, so a
 // global flag of compose's that changes what the command does (--dry-run, which would take a
 // project down for real, or one compose adds later) is refused, never dropped; one that
@@ -552,9 +587,12 @@ func TestCheckStartAsksTheDoorsJudge(t *testing.T) {
 
 // A clone's directory the door refused (cloneDirReady) is that refusal, its lines as the door
 // said them, never a plain directory made in its place, one it refused saying nothing too
-// (doorRefusedIt): one that answers nothing (no door here) still is. What a quiet ask held is
+// (doorRefusedIt), and one whose words it did not prove (doorWords: a door whose sudo rule keeps
+// no token yet): one that answers nothing (no door here) still is. What a quiet ask held is
 // never dropped: the door's warning beside its answer, and sudo's words where no door answers,
-// pass on as they were said.
+// pass on as they were said. An ask that goes on the plain way says the door's error line as a
+// warning, only its level's tag changed (report.Logger.Settle): an error means the command
+// fails, and anything that goes on is a warning.
 //
 // Not parallel: it sets PATH and report's default logger.
 func TestCloneDirReadyPassesTheDoorsRefusalOn(t *testing.T) {
@@ -574,6 +612,11 @@ func TestCloneDirReadyPassesTheDoorsRefusalOn(t *testing.T) {
 	if err := cloneDirReady(into); !doorRefusedIt(err) || fileExists(into) {
 		t.Errorf("a door that refused saying nothing: %v, the directory made %v", err, fileExists(into))
 	}
+	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\necho 'devopsy: error: W0014: the settings for project users do not read' >&2\nexit 2\n", 0o755)
+	var words *doorWords
+	if err := cloneDirReady(into); err == nil || !errors.As(err, &words) || fileExists(into) {
+		t.Errorf("a door that refused with words it did not prove: the error %v, the plain directory made %v", err, fileExists(into))
+	}
 	old := report.Default()
 	defer report.SetDefault(old)
 	var said strings.Builder
@@ -588,5 +631,17 @@ func TestCloneDirReadyPassesTheDoorsRefusalOn(t *testing.T) {
 	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\necho 'sudo: a password is required' >&2\nexit 1\n", 0o755)
 	if err := cloneDirReady(into); err != nil || !fileExists(into) || said.String() != "sudo: a password is required\n" {
 		t.Errorf("no door to answer: %v, the directory made %v, said:\n%s", err, fileExists(into), said.String())
+	}
+	// The door, asked by a user it does not have, proves an error line and exits 1, which the
+	// client takes for a server with no door: the ask goes on the plain way.
+	os.Remove(into)
+	said.Reset()
+	write(t, filepath.Join(bin, "said"), "devopsy: error: refused: bob is not a project user here\n", 0o644)
+	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\n"+doorSays(filepath.Join(bin, "said"))+"exit 1\n", 0o755)
+	if err := cloneDirReady(into); err != nil || !fileExists(into) {
+		t.Errorf("an ask no door refused did not go on the plain way (%v):\n%s", err, said.String())
+	}
+	if want := "devopsy: warning: refused: bob is not a project user here\n"; said.String() != want {
+		t.Errorf("the ask went on and said:\n%s\nwant:\n%s", said.String(), want)
 	}
 }

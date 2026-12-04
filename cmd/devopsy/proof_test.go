@@ -65,7 +65,10 @@ func readProven(out []byte, token string) string {
 // a tool's bytes written to it pass as they are; the file a sync keeps once its session is gone
 // (keep) gets the lines plain, with no frame and no token, and what its reader still holds when
 // it closes (a frame cut short). Through a relay (a sync's push, its child's rows) the same, a
-// child's row left unended ended first.
+// child's row left unended ended first, on the session and in the kept file alike. The kept file
+// holds each of devopsy's lines on a row of its own, a line passed on from a held answer too
+// (report.Held.PassOn: a compose listing's, a root run's): what the answer's tool said after it
+// starts the next row, as it does on the session.
 func TestErrOutProvesItsOwnLines(t *testing.T) {
 	t.Parallel()
 	for _, relayed := range []bool{false, true} {
@@ -103,8 +106,39 @@ func TestErrOutProvesItsOwnLines(t *testing.T) {
 			t.Errorf("relayed %v: the kept file holds %q", relayed, kept)
 		}
 	}
-	// Without a token, as before: painted, plain.
+	// A child's unended row, then an error of devopsy's own at once.
+	base := t.TempDir()
 	var session bytes.Buffer
+	q := &quietWriter{w: &session, proof: proofToken}
+	child := report.NewRelay(rawQuiet{q}, "dev")
+	q.relay = child
+	q.keep(base)
+	_, _ = child.Write([]byte("rsync 10%"))
+	report.New(q, false, 0).Error("the copy failed")
+	if got := readProven(session.Bytes(), proofToken); got != "@dev: rsync 10%\n[P:devopsy: error: the copy failed]" {
+		t.Errorf("a child's unended row, then an own line: the session read %q", got)
+	}
+	if kept := readString(filepath.Join(base, syncLog)); !strings.Contains(kept, "rsync 10%\ndevopsy: error: the copy failed\n") {
+		t.Errorf("the kept file holds devopsy's line inside the child's row: %q", kept)
+	}
+	// A held answer passed on: devopsy's line, then its tool's words.
+	base = t.TempDir()
+	session.Reset()
+	q = &quietWriter{w: &session, proof: proofToken}
+	q.keep(base)
+	var held report.Held
+	held.Proven("devopsy: warning: PORT is not set")
+	_, _ = held.Write([]byte("time=now level=warning msg=\"a compose warning\"\n"))
+	held.PassOn(q)
+	q.close()
+	if got := readProven(session.Bytes(), proofToken); got != "[P:devopsy: warning: PORT is not set]time=now level=warning msg=\"a compose warning\"\n" {
+		t.Errorf("a held answer passed on: the session read %q", got)
+	}
+	if got, want := readString(filepath.Join(base, syncLog)), "devopsy: warning: PORT is not set\ntime=now level=warning msg=\"a compose warning\"\n"; got != want {
+		t.Errorf("a held answer passed on: the kept file holds\n%q\nwant:\n%q", got, want)
+	}
+	// Without a token, as before: painted, plain.
+	session.Reset()
 	report.New(&quietWriter{w: &session}, false, 0).Info("plain")
 	if session.String() != "devopsy: plain\n" {
 		t.Errorf("no token: %q", session.String())
@@ -282,11 +316,17 @@ func TestForgedLinesStayTheServers(t *testing.T) {
 // from it goes out as the command's own words, and the Docker an inner devopsy execs gets neither
 // the variable nor the descriptor (dockerKept, FAKE_PROOF_FD). A step the server's devopsy runs
 // itself (--release-steps: a reload's, a rollback's, a restart's) gets it the same way, through
-// the devopsy that runs it.
+// the devopsy that runs it. A step is the project's: one written as devopsy's hidden --say says
+// the project's words, logged as the server's output (' '), never as the server's devopsy's own
+// line, whatever global words of devopsy's come before it (-v, -vv, --ssh-option <key=value>), and
+// a rollback's says them when the server runs it from the restored release's own config, whatever
+// the checkout that asks for the rollback says by then.
 func TestProjectCommandsInnerCallsProve(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
-	write(t, filepath.Join(s.dot, "config.yaml"), readString(filepath.Join(s.dot, "config.yaml"))+"  inner: {release: {prepare: [inner], run: deploy}, reload: inner}\n", 0o644)
+	write(t, filepath.Join(s.dot, "config.yaml"), readString(filepath.Join(s.dot, "config.yaml"))+"  inner: {release: {prepare: [inner], run: deploy}, reload: inner}\n"+
+		"  sayer: {release: {prepare: [\"--say warning said-by-the-project\"], run: deploy}}\n"+
+		"  optsayer: {release: {prepare: [\"--ssh-option ForwardAgent=yes --say warning said-by-the-project\"], run: deploy}}\n", 0o644)
 	write(t, filepath.Join(s.dot, "commands", "inner"), "#!/bin/sh\n"+proofKept+
 		"devopsy --say info 'said by the step'\n"+
 		"devopsy --no-such-flag-one || true\n"+
@@ -315,6 +355,58 @@ func TestProjectCommandsInnerCallsProve(t *testing.T) {
 		if got := kind(prefix); got != want {
 			t.Errorf("%q logged as %q, want %q:\n%s", prefix, got, want, log)
 		}
+	}
+	// A release step that is --say, alone or behind --ssh-option.
+	for _, env := range []string{"sayer", "optsayer"} {
+		out, code := s.run(forged, "@"+env, "--release")
+		if code != 0 || s.current(env) == "" {
+			t.Fatalf("a release whose step is --say, @%s (%d):\n%s", env, code, out)
+		}
+		log := readString(filepath.Join(s.root, "shop", env, s.current(env), remote.LogFile))
+		m := regexp.MustCompile(`(?m)^[0-9-]{10} [0-9:]{8}(.)devopsy: warning: said-by-the-project$`).FindStringSubmatch(log)
+		if m == nil || m[1] != " " {
+			t.Errorf("@%s: a step's --say logged as the server's devopsy's own line (%q):\n%s", env, m, log)
+		}
+	}
+	// A rollback step that is --say, rolled back from a checkout whose rollback: is a command of
+	// the project's by now: the server runs the restored release's.
+	s.envConfig("solo", `{rollback: "--say warning said-by-the-project"}`)
+	for range 2 {
+		if out, code := s.run(forged, "@solo", "--release", "--yes"); code != 0 {
+			t.Fatalf("a release whose rollback step is --say (%d):\n%s", code, out)
+		}
+	}
+	conf := filepath.Join(s.dot, "config.yaml")
+	write(t, conf, strings.Replace(readString(conf), `"--say warning said-by-the-project"}`, "deploy}", 1), 0o644)
+	if out, code := s.run(forged, "@solo", "--rollback", "--yes"); code != 0 {
+		t.Fatalf("the rollback (%d):\n%s", code, out)
+	}
+	// The step runs past the switch: its line is in the session's log where no tail follows the
+	// server's (macOS's), else in the server's, proven by the tokens kept beside it.
+	const said = "devopsy: warning: said-by-the-project"
+	seen := false
+	releases, _ := filepath.Glob(filepath.Join(s.root, "shop", "solo", "releases", "*"))
+	for _, r := range releases {
+		for _, line := range strings.Split(readString(filepath.Join(r, remote.LogFile)), "\n") {
+			if len(line) > len(logTime) && line[len(logTime)+1:] == said {
+				seen = true
+				if line[len(logTime)] != ' ' {
+					t.Errorf("the project's rollback --say was logged as the server's devopsy's own line in the session's log: %q", line)
+				}
+			}
+		}
+		b, _ := os.ReadFile(filepath.Join(r, remote.ServerLogFile))
+		for _, line := range serverLogLines(b, strings.Fields(readString(filepath.Join(r, remote.ProofsFile)))) {
+			if line.text == said {
+				seen = true
+				if line.own {
+					t.Errorf("the project's rollback --say is in the server's log as its devopsy's own line, proven by a session's token: %q", line.text)
+				}
+			}
+		}
+	}
+	if !seen {
+		t.Errorf("the rollback step's line is in no log, so the test checks nothing")
 	}
 	// A reload's step, at a terminal (Linux): its inner calls' lines under the second mark, the
 	// --say under the first.
@@ -363,6 +455,27 @@ func TestCarryProofTakesTheFirstThatHoldsIt(t *testing.T) {
 		t.Errorf("a memory file on %s: %v, %v", runtime.GOOS, f, err)
 	} else if f != nil {
 		f.Close()
+	}
+}
+
+// A release step runs whatever the server's temp directory takes: the session's token handed to
+// it is what proves the lines of the devopsy it calls, never what lets the step run. On Linux the
+// token goes in a memory file (memProof), which no temp directory holds; elsewhere, with no temp
+// directory to hold it, the step runs without it, said in one warning.
+func TestAStepRunsWhateverTheTempDirectoryTakes(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	step := []string{remote.RunStepFlag, remote.SayFlag, "info", "the step ran"}
+	const ran = "devopsy: the step ran\n"
+	// The premise: with a temp directory, the step runs, its --say the project's own words.
+	out, code := runDevopsy(t, dir, []string{report.ProofEnv + "=" + proofToken, "TMPDIR=" + t.TempDir()}, step...)
+	if code != 0 || out != ran {
+		t.Fatalf("a step with a temp directory (%d): %q", code, out)
+	}
+	out, code = runDevopsy(t, dir, []string{report.ProofEnv + "=" + proofToken, "TMPDIR=" + filepath.Join(t.TempDir(), "gone")}, step...)
+	warned := strings.Contains(readProven([]byte(out), proofToken), "devopsy: warning: the session's token was not handed to this command")
+	if code != 0 || !strings.HasSuffix(out, ran) || warned != (runtime.GOOS != "linux") {
+		t.Errorf("a step with no temp directory (%d, warned %v): %q", code, warned, readProven([]byte(out), proofToken))
 	}
 }
 
