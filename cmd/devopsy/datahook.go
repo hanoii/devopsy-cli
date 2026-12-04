@@ -65,9 +65,9 @@ func runDataHook(ctx context.Context, cwd, projectDir string, env []string, stdi
 	// session gone.
 	// Its operation holds what the record says it stopped: a devopsy the
 	// hook runs leaves those down (settleStops).
-	cmd.Env = append(append(slices.DeleteFunc(os.Environ(), func(kv string) bool {
+	cmd.Env = proofEnv(append(append(slices.DeleteFunc(os.Environ(), func(kv string) bool {
 		return strings.HasPrefix(kv, remote.SyncWatchEnv+"=") || strings.HasPrefix(kv, remote.HeartbeatEnv+"=")
-	}), env...), remote.HeldStopsEnv+"=1")
+	}), env...), remote.HeldStopsEnv+"=1"))
 	cmd.Stdin = stdin
 	cmd.Stdout = stdout
 	if stdout == nil {
@@ -216,7 +216,7 @@ func importStream(ctx context.Context, name string, last bool) error {
 	defer stopWatch()
 	defer heartbeat(w)()
 	cmd.Stdin = r
-	cmd.Env = append(os.Environ(), remote.SyncWatchEnv+"=1")
+	cmd.Env = syncExecEnv(append(os.Environ(), remote.SyncWatchEnv+"=1"))
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = importGrace
 	err = cmd.Start()

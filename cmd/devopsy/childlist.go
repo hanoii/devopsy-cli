@@ -207,7 +207,7 @@ func childServices(ctx context.Context) ([]childService, string, []childService,
 	}
 	var out bytes.Buffer
 	cmd := exec.CommandContext(ctx, self, cli.SyncExecFlag, cli.SyncServicesFlag, "list")
-	cmd.Stdout, cmd.Stderr = &out, childErr()
+	cmd.Stdout, cmd.Stderr, cmd.Env = &out, childErr(), syncExecEnv(os.Environ())
 	if err := cmd.Run(); err != nil {
 		return nil, "", nil, uids.Map{}, fmt.Errorf("listing the child's services: %w", err)
 	}
@@ -269,7 +269,7 @@ func childUtilImage(ctx context.Context) error {
 		return err
 	}
 	cmd := exec.CommandContext(ctx, self, cli.SyncExecFlag, remote.UtilImageFlag)
-	cmd.Stdout, cmd.Stderr = childErr(), childErr()
+	cmd.Stdout, cmd.Stderr, cmd.Env = childErr(), childErr(), syncExecEnv(os.Environ())
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("getting the child's server's %s ready: %w", remote.UtilImage, err)
 	}

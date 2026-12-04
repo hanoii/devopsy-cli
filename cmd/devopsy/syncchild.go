@@ -477,7 +477,9 @@ func cleanEnv(projectName string) []string {
 	for k, v := range childAddress(childTyped(), childHint(), projectName) {
 		env = append(env, k+"="+v)
 	}
-	return append(env, "COMPOSE_PROJECT_NAME="+projectName)
+	// The session's token from memory, taken out of the environment at the start: the child's
+	// devopsy on this server says its lines in the push's session.
+	return proofEnv(append(env, "COMPOSE_PROJECT_NAME="+projectName))
 }
 
 // childTyped and childHint are a sync's child, in a sync's own processes, as typed and as a
@@ -925,7 +927,7 @@ func wipeChild(ctx context.Context) error {
 		self = "devopsy"
 	}
 	cmd := exec.CommandContext(ctx, self, cli.SyncExecFlag, cli.SyncServicesFlag, "wipe")
-	cmd.Stdout, cmd.Stderr = childErr(), childErr()
+	cmd.Stdout, cmd.Stderr, cmd.Env = childErr(), childErr(), syncExecEnv(os.Environ())
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("wiping the child: %w: it holds a partial copy now", err)
 	}

@@ -2,7 +2,9 @@ package report
 
 import (
 	"bytes"
+	"crypto/rand"
 	"crypto/subtle"
+	"encoding/hex"
 	"io"
 	"strings"
 	"sync"
@@ -19,6 +21,41 @@ import (
 // ProofAnnounce starts the line a session's head says once on its stderr, its token after it: the
 // reader of that session takes the first one and shows it nowhere.
 const ProofAnnounce = "devopsy-internal-proof "
+
+// ProofEnv is the variable a devopsy gets the token of the stream it writes to through: set for
+// that one process alone, never exported, and taken out of its environment by the devopsy before
+// anything else (remote.ProofEnv, the same).
+const ProofEnv = "DEVOPSY_INTERNAL_PROOF"
+
+// ProofFDEnv is the variable naming a descriptor a project's file inherits, open on an unlinked
+// file holding the token: a devopsy that file calls reads the token there, and no variable a
+// compose file could pass into a container holds it.
+const ProofFDEnv = "DEVOPSY_INTERNAL_PROOF_FD"
+
+// WithProof is env with token as ProofEnv, or with none for "", no ProofEnv or ProofFDEnv it held
+// kept: for a devopsy whose stderr its starter passes on as it came, or reads apart by token.
+func WithProof(env []string, token string) []string {
+	out := make([]string, 0, len(env)+1)
+	for _, kv := range env {
+		if !strings.HasPrefix(kv, ProofEnv+"=") && !strings.HasPrefix(kv, ProofFDEnv+"=") {
+			out = append(out, kv)
+		}
+	}
+	if token != "" {
+		out = append(out, ProofEnv+"="+token)
+	}
+	return out
+}
+
+// NewToken is a token of a devopsy's own, 16 random bytes as 32 hex digits, for one it starts and
+// reads apart when it holds no session's (a held answer outside a session, a root run).
+func NewToken() (string, error) {
+	b := make([]byte, tokenLen/2)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
+}
 
 const (
 	// frameStart and frameEnd open and close a frame, each followed by the token: RS and US,

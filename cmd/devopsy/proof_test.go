@@ -237,6 +237,43 @@ func TestForgedLinesStayTheServers(t *testing.T) {
 	}
 }
 
+// A project's command gets the session's token at a descriptor alone, never a variable: each
+// devopsy it calls reads it there and proves its lines, a second call as the first, while --say
+// from it goes out as the command's own words, and the Docker an inner devopsy execs gets neither
+// the variable nor the descriptor (dockerKept, FAKE_PROOF_FD).
+func TestProjectCommandsInnerCallsProve(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	write(t, filepath.Join(s.dot, "config.yaml"), readString(filepath.Join(s.dot, "config.yaml"))+"  inner: {release: {prepare: [inner], run: deploy}}\n", 0o644)
+	write(t, filepath.Join(s.dot, "commands", "inner"), "#!/bin/sh\n"+proofKept+
+		"devopsy --say info 'said by the step'\n"+
+		"devopsy --no-such-flag-one || true\n"+
+		"devopsy --no-such-flag-two || true\n"+
+		"FAKE_PROOF_FD=$"+report.ProofFDEnv+" devopsy -- ps >/dev/null\n", 0o755)
+	out, code := s.run(nil, "@inner", "--release")
+	if code != 0 || s.current("inner") == "" {
+		t.Fatalf("a release whose step calls devopsy (%d):\n%s", code, out)
+	}
+	id := strings.TrimPrefix(s.current("inner"), "releases/")
+	log := readString(filepath.Join(s.root, "shop", "inner", "releases", id, remote.LogFile))
+	kind := func(prefix string) string {
+		m := regexp.MustCompile(`(?m)^[0-9-]{10} [0-9:]{8}([ =])` + regexp.QuoteMeta(prefix)).FindStringSubmatch(log)
+		if m == nil {
+			return "none"
+		}
+		return m[1]
+	}
+	for prefix, want := range map[string]string{
+		"devopsy: said by the step":                           " ",
+		"devopsy: error: --no-such-flag-one is not a devopsy": "=",
+		"devopsy: error: --no-such-flag-two is not a devopsy": "=",
+	} {
+		if got := kind(prefix); got != want {
+			t.Errorf("%q logged as %q, want %q:\n%s", prefix, got, want, log)
+		}
+	}
+}
+
 // quoteWords is words as one shell word each, for a script.
 func quoteWords(words []string) string {
 	q := make([]string, len(words))

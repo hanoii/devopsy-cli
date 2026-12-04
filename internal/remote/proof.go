@@ -13,10 +13,11 @@ import (
 // which frame their own lines with it, so the operator tells the server's devopsy's lines from
 // a build's, a step's or a container's that say the same words.
 
-// ProofEnv is the variable a session's token reaches a devopsy call through: set for that call
-// alone (the head's devopsy function, devopsyCall), never exported, so no tool the script runs
-// gets it, and taken out of its environment by the server's devopsy before anything else.
-const ProofEnv = "DEVOPSY_INTERNAL_PROOF"
+// ProofEnv is the variable a session's token reaches a devopsy call through (report.ProofEnv): set
+// for that call alone (the head's devopsy function, devopsyCall), never exported, so no tool the
+// script runs gets it, and taken out of its environment by the server's devopsy before anything
+// else.
+const ProofEnv = report.ProofEnv
 
 // ProvenLinesFeature is the server's devopsy taking its session's token: an older one would leave
 // the variable to what it runs (compose, a project's command), so every session that sends one

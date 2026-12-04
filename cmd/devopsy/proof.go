@@ -1,0 +1,111 @@
+package main
+
+import (
+	"os"
+	"strconv"
+	"strings"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/hanoii/devopsy-cli/internal/remote"
+	"github.com/hanoii/devopsy-cli/internal/report"
+)
+
+// The session's proof as the server's devopsy holds it (internals/sessions.md, "The proof"): taken
+// out of its environment first thing, given to the one writer on the session's stderr (errOut),
+// and handed on only to a devopsy it starts whose stderr it passes on as it came (proofEnv) or to a
+// project's file as a descriptor (proofFile).
+
+// sessionProof is the token of the session this devopsy runs in on a server, "" for none: its
+// own lines go framed with it (errOut), so the operator tells them from a step's.
+var sessionProof string
+
+// sayProof is sessionProof when it came in the environment, which only a script of devopsy's own
+// sets: --say proves with it alone, so from a project's command its words go out as the caller's.
+var sayProof string
+
+// takeProof takes the session's token out of the environment (report.ProofEnv), else out of the
+// descriptor a project's file inherited (report.ProofFDEnv), a token only as 32 hex digits, for
+// errOut and --say: nothing this devopsy runs or execs gets either, the descriptor closed on exec.
+func takeProof() {
+	token, set := os.LookupEnv(report.ProofEnv)
+	fd, hasFD := os.LookupEnv(report.ProofFDEnv)
+	os.Unsetenv(report.ProofEnv)
+	os.Unsetenv(report.ProofFDEnv)
+	if hasFD {
+		fdToken := proofFromFD(fd)
+		if !set {
+			token = fdToken
+		}
+	}
+	if !report.ValidToken(token) {
+		return
+	}
+	sessionProof = token
+	if set {
+		sayProof = token
+	}
+	errOut.mu.Lock()
+	errOut.proof = token
+	errOut.mu.Unlock()
+}
+
+// proofFromFD is the token in the file open at the descriptor fd names, read where it starts
+// (pread: the descriptor is the project file's, shared with every devopsy it calls), the
+// descriptor then closed on exec, "" for none. A number of no such file reads nothing: the
+// descriptor is never closed here, since the runtime may have reused the number.
+func proofFromFD(fd string) string {
+	n, err := strconv.Atoi(fd)
+	if err != nil || n < 3 {
+		return ""
+	}
+	b := make([]byte, 64)
+	k, err := unix.Pread(n, b, 0)
+	if err != nil || k <= 0 {
+		return ""
+	}
+	token := strings.TrimSpace(string(b[:k]))
+	if !report.ValidToken(token) {
+		return ""
+	}
+	unix.CloseOnExec(n)
+	return token
+}
+
+// proofEnv is env for a devopsy this one starts whose stderr goes to the session as it came
+// (inherited, errOut): the session's token as its variable (report.WithProof). One whose answer
+// is held, parsed or folded into a message gets none: its frames would land in words.
+func proofEnv(env []string) []string { return report.WithProof(env, sessionProof) }
+
+// syncExecEnv is env for a --sync-exec this devopsy starts, its stderr childErr: on one server
+// the session's token (proofEnv), the child's devopsy saying its lines in this session; across
+// servers none, the child's server's lines coming through the relay of childErr.
+func syncExecEnv(env []string) []string {
+	if os.Getenv(remote.SyncToEnv) != "" {
+		return report.WithProof(env, "")
+	}
+	return proofEnv(env)
+}
+
+// proofFile is the session's token in an unlinked file, at a descriptor a project's file this
+// devopsy execs inherits, nil with no token: a devopsy that file calls reads it there
+// (report.ProofFDEnv), and Docker and compose, which this devopsy execs with neither, get nothing.
+func proofFile() (*os.File, error) {
+	if sessionProof == "" {
+		return nil, nil
+	}
+	f, err := os.CreateTemp("", "devopsy-proof-")
+	if err != nil {
+		return nil, err
+	}
+	_ = os.Remove(f.Name())
+	if _, err := f.WriteString(sessionProof); err != nil {
+		f.Close()
+		return nil, err
+	}
+	if _, err := unix.FcntlInt(f.Fd(), unix.F_SETFD, 0); err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
+}

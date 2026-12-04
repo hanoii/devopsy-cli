@@ -249,6 +249,13 @@ server's output, without devopsy's colors. The proof does not cover
 code that runs as the session's user on the server outside a container,
 which can read the token, nor a server someone else controls.
 
+A project's command the server's devopsy runs in a session (a release
+step) gets the token at an open file, never in its environment, and the
+devopsy it calls reads it there: `devopsy up -d --wait` in a run step
+shows its lines under the second mark. A wrapper in the command that
+closes open files (`sudo`, some supervisors) leaves the lines of the
+devopsy it runs under the first mark.
+
 The server's colors show only with yours on, and end with each
 of its rows; every other control character shows escaped (`\x1b`), and
 so does every byte from 0x80 up when your locale is not UTF-8. Nothing a

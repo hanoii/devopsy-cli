@@ -48,26 +48,6 @@ func exitCode(err error) int {
 // leave services stopped).
 var errOut = &quietWriter{w: os.Stderr}
 
-// sessionProof is the token of the session this devopsy runs in on a server, "" for none: its
-// own lines go framed with it (errOut, --say), so the operator tells them from a step's.
-var sessionProof string
-
-// takeProof takes the session's token out of the environment (remote.ProofEnv), a token only as
-// 32 hex digits, for errOut and --say: nothing this devopsy runs or execs gets it.
-func takeProof() {
-	token, set := os.LookupEnv(remote.ProofEnv)
-	if !set {
-		return
-	}
-	os.Unsetenv(remote.ProofEnv)
-	if report.ValidToken(token) {
-		sessionProof = token
-		errOut.mu.Lock()
-		errOut.proof = token
-		errOut.mu.Unlock()
-	}
-}
-
 // childErr is errOut for what a child's server says to a sync's push on its parent's (both of a
 // session's streams, an --sync-exec's included): each row marked with the child (its address as
 // the operator named it, remote.RelayName) by a relay that errOut's own lines go through too
@@ -97,6 +77,9 @@ type quietWriter struct {
 	file  *os.File
 	relay *report.Relay
 	proof string
+	// plain is the file's copy of what passes as it came, with the frames of a devopsy this one
+	// started taken out by the session's token (proofEnv): the file is other users' to read.
+	plain io.Writer
 }
 
 // Own writes text, devopsy's own lines, framed with the session's token
@@ -143,8 +126,8 @@ func (q *quietWriter) Write(p []byte) (int, error) {
 func (q *quietWriter) raw(p []byte) (int, error) {
 	_, _ = q.w.Write(p)
 	q.mu.Lock()
-	if q.file != nil {
-		_, _ = q.file.Write(p)
+	if q.plain != nil {
+		_, _ = q.plain.Write(p)
 	}
 	q.mu.Unlock()
 	return len(p), nil
@@ -165,7 +148,10 @@ func (q *quietWriter) keep(base string) {
 		return
 	}
 	q.mu.Lock()
-	q.file = f
+	q.file, q.plain = f, f
+	if q.proof != "" {
+		q.plain = report.NewProofReader(report.AsSink(f)).Token(q.proof)
+	}
 	q.mu.Unlock()
 }
 

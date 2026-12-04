@@ -21,6 +21,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/remote"
+	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/sources"
 	"github.com/hanoii/devopsy-cli/internal/testfile"
 	"github.com/hanoii/devopsy-cli/internal/vocab"
@@ -153,6 +154,13 @@ var (
 var proofKept = `[ -z "${` + remote.ProofEnv + `+x}${` + remote.ProofVar + `+x}" ] || { echo "the session's proof reached $0: $*" >&2; echo "the session's proof reached $0: $*" >>` + unhandledCalls + `; exit 64; }
 `
 
+// dockerKept is a fake docker's first lines: proofKept, and the same for the descriptor a
+// project's file gets (report.ProofFDEnv), which devopsy never hands Docker: neither its variable
+// nor, where a test names its number (FAKE_PROOF_FD), the token at it (/dev/fd opens the file
+// anew on Linux only).
+var dockerKept = proofKept + `if [ -n "${` + report.ProofFDEnv + `+x}" ] || { [ -n "${FAKE_PROOF_FD:-}" ] && grep -qxE '[0-9a-f]{32}' "/dev/fd/$FAKE_PROOF_FD" 2>/dev/null; }; then echo "the session's proof's descriptor reached $0: $*" >&2; echo "the session's proof's descriptor reached $0: $*" >>` + unhandledCalls + `; exit 64; fi
+`
+
 // fakeBin is a directory with a fake docker and this devopsy, written
 // once (fakeBinOnce), since macOS takes seconds, under the parallel
 // tests, for the first exec of each new script. Every test shares it, so
@@ -204,7 +212,7 @@ var fakeBinOnce = sync.OnceValues(func() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	docker := "#!/bin/sh\n" + proofKept + "[ -z \"${DOCKER_LOG:-}\" ] || echo \"$*\" >>\"$DOCKER_LOG\"\n" + fakeRequired + "case \"$*\" in *' ps --help') echo 'Usage:  docker compose ps [OPTIONS] [SERVICE...]'; exit 0 ;; *' config --format json') echo '{\"services\":{\"x\":{\"image\":\"x\"}}}'; exit 0 ;; 'image inspect --format '*|'image inspect -f '*) echo 'No such image' >&2; exit 1 ;;\n  *' ps -a --format {{.Name}} '*) [ -z \"${FAKE_PS:-}\" ] || { printf \"$FAKE_PS\"; exit 0; } ;;\n  version) [ -z \"${FAKE_DOCKER_DOWN:-}\" ] || exit 1; exit 0 ;;\n  # The floor (dockerFloors), as a release's --server-ready reads it.\n  'info --format {{json .}}') echo '{\"DriverStatus\":[[\"driver-type\",\"io.containerd.snapshotter.v1\"]]}'; exit 0 ;;\n  'compose version --short') echo 5.5.0; exit 0 ;;\n  # compose's commands, as its completion lists them (cli.ComposeCommands).\n  '__complete compose ') for c in attach build commit config cp create down events exec export images kill logs ls pause port ps publish pull push restart rm run scale start stats stop top unpause up version volumes wait watch; do printf '%s\\tx\\n' \"$c\"; done; echo :4; exit 0 ;;\n  'buildx version') echo 'github.com/docker/buildx v0.38.2 e25e2b7a4b6a'; exit 0 ;;\n  'inspect -f '*) [ -z \"${FAKE_HEALTH:-}\" ] || echo \"$FAKE_HEALTH $4\"; exit 0 ;;\n  # What devopsy asks that answers nothing here: no container, image, volume or network listed, a\n  # removal, a pull, a build or a run done.\n  'volume ls '*|'network ls '*|'image ls '*|'version --format '*|'ps -q '*|'ps -aq '*|'ps -a --no-trunc '*|'ps -a --filter '*|'rm -f '*|'pull -q '*|'inspect '*|'image prune -f'|'build -q -t '*) exit 0 ;;\n  # devopsy's own containers, compose's commands and a docker command handed on print their\n  # arguments below, which the tests read.\n  'run --rm --name devopsy-'*|'compose '*|'ps -a') ;;\n  # Anything else is a call nobody faked, or a mistyped one: it fails the test.\n  *) echo \"fake docker: unhandled: $*\" >&2; echo \"$*\" >>" + unhandledCalls + "; exit 64 ;;\nesac\nfor a in \"$@\"; do printf '[%s]' \"$a\"; done\necho\necho \"project=${COMPOSE_PROJECT_NAME:-unset} foo=${FOO:-unset}\"\n"
+	docker := "#!/bin/sh\n" + dockerKept + "[ -z \"${DOCKER_LOG:-}\" ] || echo \"$*\" >>\"$DOCKER_LOG\"\n" + fakeRequired + "case \"$*\" in *' ps --help') echo 'Usage:  docker compose ps [OPTIONS] [SERVICE...]'; exit 0 ;; *' config --format json') echo '{\"services\":{\"x\":{\"image\":\"x\"}}}'; exit 0 ;; 'image inspect --format '*|'image inspect -f '*) echo 'No such image' >&2; exit 1 ;;\n  *' ps -a --format {{.Name}} '*) [ -z \"${FAKE_PS:-}\" ] || { printf \"$FAKE_PS\"; exit 0; } ;;\n  version) [ -z \"${FAKE_DOCKER_DOWN:-}\" ] || exit 1; exit 0 ;;\n  # The floor (dockerFloors), as a release's --server-ready reads it.\n  'info --format {{json .}}') echo '{\"DriverStatus\":[[\"driver-type\",\"io.containerd.snapshotter.v1\"]]}'; exit 0 ;;\n  'compose version --short') echo 5.5.0; exit 0 ;;\n  # compose's commands, as its completion lists them (cli.ComposeCommands).\n  '__complete compose ') for c in attach build commit config cp create down events exec export images kill logs ls pause port ps publish pull push restart rm run scale start stats stop top unpause up version volumes wait watch; do printf '%s\\tx\\n' \"$c\"; done; echo :4; exit 0 ;;\n  'buildx version') echo 'github.com/docker/buildx v0.38.2 e25e2b7a4b6a'; exit 0 ;;\n  'inspect -f '*) [ -z \"${FAKE_HEALTH:-}\" ] || echo \"$FAKE_HEALTH $4\"; exit 0 ;;\n  # What devopsy asks that answers nothing here: no container, image, volume or network listed, a\n  # removal, a pull, a build or a run done.\n  'volume ls '*|'network ls '*|'image ls '*|'version --format '*|'ps -q '*|'ps -aq '*|'ps -a --no-trunc '*|'ps -a --filter '*|'rm -f '*|'pull -q '*|'inspect '*|'image prune -f'|'build -q -t '*) exit 0 ;;\n  # devopsy's own containers, compose's commands and a docker command handed on print their\n  # arguments below, which the tests read.\n  'run --rm --name devopsy-'*|'compose '*|'ps -a') ;;\n  # Anything else is a call nobody faked, or a mistyped one: it fails the test.\n  *) echo \"fake docker: unhandled: $*\" >&2; echo \"$*\" >>" + unhandledCalls + "; exit 64 ;;\nesac\nfor a in \"$@\"; do printf '[%s]' \"$a\"; done\necho\necho \"project=${COMPOSE_PROJECT_NAME:-unset} foo=${FOO:-unset}\"\n"
 	if err := testfile.Write(filepath.Join(bin, "docker"), []byte(docker), 0o755); err != nil {
 		return "", err
 	}

@@ -21,7 +21,7 @@ package main
 // is app's devopsy.mnt.owner, FAKE_DB_OWNER db's. devopsy-util is there
 // and fresh unless FAKE_UTIL_* say otherwise (below).
 var syncFakeDocker = `#!/bin/sh
-` + proofKept + killParent + `# devopsy's own compose file (images.ComposeFile) is left out of the log:
+` + dockerKept + killParent + `# devopsy's own compose file (images.ComposeFile) is left out of the log:
 # the tests here match the project's compose commands. A sed only where
 # it has something to do: the fake runs thousands of times, and macOS
 # makes every process dear.
