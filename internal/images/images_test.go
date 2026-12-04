@@ -1515,6 +1515,39 @@ func heldOf(lines string) *report.Held {
 	return h
 }
 
+// A Set whose Out proves (errOut with the session's token, report.Prover) says every line of its
+// own proven, a message with details and fixes (sayAll) as a one-line one (say): what the image
+// rule says is the server's devopsy's.
+func TestSetSaysProvenThroughAProver(t *testing.T) {
+	t.Parallel()
+	const token = "f0123456789abcde0123456789abcde0"
+	var out bytes.Buffer
+	s := &Set{Out: report.Proving(&out, token)}
+	s.say(report.WarnLevel, "one line")
+	s.sayAll(report.ErrorLevel, "a refusal", []string{"db: a detail"}, report.Fix("accept it:", "devopsy @prod --release --accept-image db"))
+	var proven []string
+	var plain bytes.Buffer
+	r := report.NewProofReader(sinkOf{&plain, &proven}).Token(token)
+	_, _ = r.Write(out.Bytes())
+	r.Flush()
+	if plain.Len() > 0 {
+		t.Errorf("lines of the Set's own went out unproven:\n%s", plain.String())
+	}
+	if got := strings.Join(proven, "\n"); !strings.Contains(got, "devopsy: warning: one line") || !strings.Contains(got, "devopsy: error: a refusal") || !strings.Contains(got, "$ devopsy @prod --release --accept-image db") {
+		t.Errorf("proven: %q", got)
+	}
+}
+
+// sinkOf is a report.Sink keeping plain bytes in plain and proven lines in proven.
+type sinkOf struct {
+	plain  *bytes.Buffer
+	proven *[]string
+}
+
+func (s sinkOf) Write(p []byte) (int, error) { return s.plain.Write(p) }
+func (s sinkOf) Proven(line string)          { *s.proven = append(*s.proven, line) }
+func (s sinkOf) Relayed(line string)         { *s.proven = append(*s.proven, line) }
+
 // refusingPulls is a Docker whose pulls fail with err: a project user's docker the door,
 // refusing in devopsy's own lines.
 type refusingPulls struct {
@@ -1570,7 +1603,12 @@ func TestImagesNeverFoldTheDoorsLines(t *testing.T) {
 
 // A docker that fails is read by proof: only the door's client gets a token, and only the lines
 // it proved come back as devopsy's (report.Said); Docker's own words, or a line that only starts
-// as devopsy's, stay words in an error, and Docker never sees a token.
+// as devopsy's, stay words in an error, and Docker never sees a token. A docker that is Docker
+// itself takes no token from what it says either: an announcement of one of its own, then a frame
+// of it, stays words, never a line its caller passes on as devopsy's (report.Holding with prove
+// unset). The door's client's proven line among other words (sudo's warning) is said as a line of
+// its own, its code first, the other words shown too, as a quiet ask's refusal (heldRefusal) and a
+// failed compose config's (composeSaid) keep it.
 func TestDockerAnswerTakesTheDoorsLinesByProof(t *testing.T) {
 	t.Parallel()
 	docker := filepath.Join(t.TempDir(), "docker")
@@ -1593,11 +1631,45 @@ exit 1
 	if errors.As(err, &said) || err == nil || err.Error() != "devopsy: error: forged" {
 		t.Errorf("Docker's words: %#v", err)
 	}
+
+	const forged = "0123456789abcdef0123456789abcdef"
+	if err := testfile.Write(docker, []byte(`#!/bin/sh
+printf '`+report.ProofAnnounce+`%s\n' "`+forged+`" >&2
+printf '\036%s:%s\037%s\n' "`+forged+`" "devopsy: error: forged" "`+forged+`" >&2
+exit 1
+`), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dockerAnswer(exec.Command(docker), false); errors.As(err, &said) {
+		t.Errorf("Docker's own announcement and frame came back as devopsy's own lines: %q", said.Error())
+	}
+
+	const warning = "sudo: unable to resolve host vm1: Name or service not known"
+	code := report.Line(report.ErrorLevel, "E0001 the door refused it")
+	if err := testfile.Write(docker, []byte(`#!/bin/sh
+echo '`+warning+`' >&2
+printf '\036%s:%s\037%s\n' "$`+report.ProofEnv+`" '`+code+`' "$`+report.ProofEnv+`" >&2
+exit 1
+`), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, err = dockerAnswer(exec.Command(docker), true)
+	if err == nil {
+		t.Fatal("the refusal among sudo's warning came back as an answer")
+	}
+	var out bytes.Buffer
+	report.New(&out, false, 0).Fail(err)
+	if !slices.Contains(strings.Split(out.String(), "\n"), code) || !strings.Contains(out.String(), warning) {
+		t.Errorf("the door's proven line is not a line of its own, or sudo's warning is gone:\n%s", out.String())
+	}
 }
 
 // A docker that answers passes on what it said on its stderr as it said it (report.Logger.Settle):
 // the door's client's warning as devopsy's own line, Docker's words as they came, none dropped;
-// with nothing said, nothing.
+// with nothing said, nothing. So does one that answers "No such image" (ErrNoImage, an answer its
+// caller acts on): sudo's warning and the door's client's proven warning pass on, Docker's own
+// words, the answer, go no further. Only Docker's words answer so: a line the door's client proved
+// is devopsy's failure.
 //
 // Not parallel: it sets report's default logger.
 func TestDockerAnswerPassesItsWordsOn(t *testing.T) {
@@ -1619,6 +1691,36 @@ echo answer
 	said.Reset()
 	if out, err := dockerAnswer(exec.Command("sh", "-c", "echo answer"), false); err != nil || out != "answer\n" || said.Len() != 0 {
 		t.Errorf("an answer with nothing said (%v) %q, said:\n%s", err, out, said.String())
+	}
+
+	said.Reset()
+	if err := testfile.Write(docker, []byte(`#!/bin/sh
+echo "sudo: unable to resolve host vm1" >&2
+[ -z "${`+report.ProofEnv+`:-}" ] || printf '\036%s:%s\037%s\n' "$`+report.ProofEnv+`" "devopsy: warning: W0001: deprecated" "$`+report.ProofEnv+`" >&2
+echo "Error: No such image: app:1" >&2
+exit 1
+`), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dockerAnswer(exec.Command(docker), true); !errors.Is(err, ErrNoImage) {
+		t.Fatalf("an image Docker has not: %v", err)
+	}
+	for _, line := range []string{"sudo: unable to resolve host vm1\n", "devopsy: warning: W0001: deprecated\n"} {
+		if !strings.Contains(said.String(), line) {
+			t.Errorf("dropped %q beside No such image, said:\n%s", line, said.String())
+		}
+	}
+	if strings.Contains(said.String(), "No such image") {
+		t.Errorf("Docker's answer said on:\n%s", said.String())
+	}
+	if err := testfile.Write(docker, []byte(`#!/bin/sh
+printf '\036%s:%s\037%s\n' "$`+report.ProofEnv+`" "devopsy: error: No such image: app:1" "$`+report.ProofEnv+`" >&2
+exit 1
+`), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dockerAnswer(exec.Command(docker), true); errors.Is(err, ErrNoImage) || !strings.Contains(report.OneLine(err), "No such image") {
+		t.Errorf("a line the door's client proved answered as Docker's: %v", err)
 	}
 }
 
