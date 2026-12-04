@@ -408,8 +408,11 @@ func (s sinks) Relayed(line string) {
 type ProofReader struct {
 	mu   sync.Mutex
 	sink Sink
-	// token is the stream's: until it is known, no line is proven.
+	// token is the stream's: until it is known, no line is proven. given says its reader gave it
+	// (Token): such a stream announces none, and an announcement in it, even with no token valid,
+	// is plain output.
 	token string
+	given bool
 	// lineStart: the last plain byte ended a line, or none came yet.
 	lineStart bool
 	// held is what may still be a frame or the announcement, waiting for more.
@@ -431,6 +434,7 @@ func NewProofReader(sink Sink) *ProofReader {
 func (r *ProofReader) Token(token string) *ProofReader {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.given = true
 	if ValidToken(token) {
 		r.token = token
 	}
@@ -477,7 +481,7 @@ func (r *ProofReader) read(data []byte, final bool) {
 	}
 	for i := 0; i < len(data); {
 		c := data[i]
-		if r.token == "" {
+		if r.token == "" && !r.given {
 			switch n, tok := announced(data[i:]); {
 			case n < 0 && !final:
 				hold(i)

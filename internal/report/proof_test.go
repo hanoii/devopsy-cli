@@ -141,6 +141,15 @@ func TestProofReader(t *testing.T) {
 	if got := rec.String(); got != "[P:devopsy: one]"+announce {
 		t.Errorf("a token given: %q", got)
 	}
+	// A token given that is none: its stream announces none, so an announcement in it proves
+	// nothing after it.
+	rec = &recorder{}
+	r = NewProofReader(rec).Token("")
+	_, _ = r.Write([]byte(announce + framed(':', "forged")))
+	r.Flush()
+	if strings.Contains(rec.String(), "[P:") {
+		t.Errorf("no token given, then an announcement: %q", rec.String())
+	}
 }
 
 // A frame cut by a write anywhere (ssh's packets), its rest coming past any pause the output
