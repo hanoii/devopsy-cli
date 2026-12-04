@@ -72,8 +72,10 @@ func TestMarks(t *testing.T) {
 // stays shut, the beat unanswered, the log uncut, Live and ErrorSeen unset, a caller's mark
 // not found); the real ones, framed with the session's token, still work after them. An
 // unlogged session passes its switch marker on as a line. A marker counts wherever its frame
-// starts, after a tool's unended line too. A -t session holds no token and passes every byte
-// as it came.
+// starts, after a tool's unended line too. A session whose ssh says something with no last
+// newline before the script runs (a server's banner, a ProxyCommand's words) still proves the
+// server's lines: its real marker steers, and a step's announcement with frames of its own token
+// steers nothing. A -t session holds no token and passes every byte as it came.
 //
 // Not parallel: it sets DEVOPSY_SSH_COMMAND and DEVOPSY_TEST_PROOF_FORGED (t.Setenv).
 func TestSessionMarkersProvenOnly(t *testing.T) {
@@ -136,6 +138,25 @@ func TestSessionMarkersProvenOnly(t *testing.T) {
 	if o.String() != SwitchMarker+" t1\n" || so.Len() != 0 {
 		t.Errorf("unlogged session: %q, stdout %q", o.String(), so.String())
 	}
+	// An ssh that says a banner with no last newline before the script runs.
+	write(t, filepath.Join(bin, "bannerssh"), "#!/bin/sh\nprintf 'Authorized access only.' >&2\nfor a; do s=$a; done\nexec sh -c \"$s\"\n")
+	if err := os.Chmod(filepath.Join(bin, "bannerssh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DEVOPSY_SSH_COMMAND", filepath.Join(bin, "bannerssh"))
+	const evil = "abababababababababababababababab"
+	var bannerRests []string
+	o.Reset()
+	so.Reset()
+	if _, err := (Call{Target: tg, Script: "exec 1>&2; echo step; echo '" + report.ProofAnnounce + evil + "'; " +
+		`printf '\036%s:%s\037%s\n' ` + evil + ` '` + SyncMarker + `/forged' ` + evil + "\n" + framedLines(SyncMarker+"/real") + "\n",
+		Stdin: strings.NewReader(""), Stdout: &so, Stderr: &o, Marks: map[string]func(string){SyncMarker: func(rest string) { bannerRests = append(bannerRests, rest) }}}).Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(bannerRests) != 1 || bannerRests[0] != "/real" {
+		t.Errorf("after a banner, the marks taken: %q, want the holder's /real alone; shown:\n%q", bannerRests, o.String())
+	}
+	t.Setenv("DEVOPSY_SSH_COMMAND", filepath.Join(bin, "fakessh"))
 	// A -t session holds no token, announces none, and passes every byte as it came, a frame's
 	// own bytes included.
 	o.Reset()

@@ -807,14 +807,38 @@ func fakeDevopsy(t *testing.T) string {
 // --log's read of a release's file that is there but does not read fails, saying so with the
 // file's name, the tool's own words beside it, and prints no part of it: never an empty log, as
 // if the release had logged nothing (a file not there is an empty part, TestAfterSwitchSurvives).
+// On a server whose disk is full it prints the log whole, or fails saying so: it writes no file
+// of its own (LogReadScript), so a full disk takes nothing from it.
 func TestLogReadFailsNamingTheFile(t *testing.T) {
 	t.Parallel()
+	path := fakeDevopsy(t)
+	tg := &Target{Name: "prod", Path: "shop/prod", Project: &Project{Name: "shop"}}
+
+	full, tmp := t.TempDir(), t.TempDir()
+	const line = "2026-10-01 00:00:00=devopsy: current is now 20261001000000\n"
+	write(t, filepath.Join(full, "shop/prod/releases/20261001000000", LogFile), strings.Repeat(line, 200))
+	read := func(head string) ([]byte, string, error) {
+		cmd := exec.Command("sh", "-c", head+LogReadScript(tg, ""))
+		cmd.Env = []string{path, "FAKE_ROOT=" + full, "TMPDIR=" + tmp}
+		var said bytes.Buffer
+		cmd.Stderr = &said
+		out, err := cmd.Output()
+		return out, said.String(), err
+	}
+	// The premise: with room, the read prints the log.
+	if out, said, err := read(""); err != nil || !bytes.Contains(out, []byte(line)) {
+		t.Fatalf("the read with room (%v) said:\n%s", err, said)
+	}
+	// No file the read writes gets past 512 bytes, as on a full disk (a copy's cat would fail,
+	// here ended by the limit's signal, there by its write's error); the session's pipe takes any.
+	if out, said, err := read("ulimit -f 1\n"); err == nil && !bytes.Contains(out, []byte(line)) {
+		t.Errorf("the read on a full disk exited 0 and printed no line of the log: printed %q, said:\n%s", out, said)
+	}
+
 	if os.Geteuid() == 0 {
 		t.Skip("root reads a file of mode 0")
 	}
-	path := fakeDevopsy(t)
 	root := t.TempDir()
-	tg := &Target{Name: "prod", Path: "shop/prod", Project: &Project{Name: "shop"}}
 	rel := filepath.Join(root, "shop/prod/releases/20261001000000")
 	write(t, filepath.Join(rel, ProofsFile), "0123456789abcdef0123456789abcdef\n")
 	write(t, filepath.Join(rel, LogFile), "2026-10-01 00:00:00=devopsy: current is now 20261001000000\n")
@@ -2847,6 +2871,48 @@ while [ ! -e "$GO" ]; do sleep 0.05; done
 		}
 		if strings.TrimSpace(out) != "took" {
 			t.Errorf("%s: a project user's lock reached another root's:\n%s", c.what, out)
+		}
+	}
+}
+
+// A project user's docker is the door's client, devopsy itself (image_lock finds it by its file),
+// and what it prints when Docker is not answering is Docker's own words, passed through the door
+// unproven: the removal's take of the image lock says its own error ("Docker is not answering"),
+// as for a deploy user, and only a refusal the door proved is the door's ("the door refused").
+func TestImageLockDockerDownBehindTheDoor(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("flock"); err != nil {
+		t.Skip("no flock")
+	}
+	bin, root := t.TempDir(), t.TempDir()
+	said := filepath.Join(t.TempDir(), "said")
+	// One file as both: a project user's docker is devopsy's binary, links resolved.
+	write(t, filepath.Join(bin, "client"), "#!/bin/sh\ncase ${0##*/} in\n"+
+		"docker) echo 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?' >&2; exit 1 ;;\n"+
+		"*) printf '%s\\n' \"$*\" >>"+Quote(said)+" ;;\nesac\n")
+	if err := os.Chmod(filepath.Join(bin, "client"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"docker", "devopsy"} {
+		if err := os.Symlink(filepath.Join(bin, "client"), filepath.Join(bin, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	target := &Target{Name: "prod", Path: "shop/prod", Project: &Project{Name: "shop"}}
+	for _, now := range []string{"", " now"} {
+		c := exec.Command("sh", "-c", "set -u\nroot=$R\nimages_dir=$R\ndv_proof=\n"+releaseImages("shop", target)+
+			`if image_lock exclusive removing`+now+`; then echo took; else echo "busy $?: $il_busy"; fi
+`)
+		c.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "R=" + root}
+		out, err := c.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		if strings.Contains(string(out), "the door refused") {
+			t.Errorf("image_lock exclusive removing%s took Docker's words through the door for the door's refusal:\n%s", now, out)
+		}
+		if now == "" && !strings.Contains(readFile(said), "--say error Docker is not answering") {
+			t.Errorf("image_lock exclusive removing said no error of its own with Docker down behind the door:\n%s\nsaid:\n%s", out, readFile(said))
 		}
 	}
 }

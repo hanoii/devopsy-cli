@@ -2,12 +2,15 @@ package remote
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
 // proofSink is a report.Sink keeping plain bytes and proven lines apart.
@@ -33,8 +36,10 @@ func (p *proofSink) Relayed(line string) { p.Proven("relayed " + line) }
 
 // A session's head makes its token on the server and hands it to each devopsy the script calls,
 // by name (the head's function) or by devopsyCall, and to nothing else: no tool the script runs,
-// no shell it starts, and no variable left set after a call. What a call frames with it is
-// proven at the operator; a -t session's calls get no token, and nothing is proven.
+// no shell it starts, and no variable left set after a call, the head's own variable (ProofVar)
+// included in a session that starts with that name exported (sshd's SetEnv, a login file's
+// export). What a call frames with it is proven at the operator; a -t session's calls get no
+// token, and nothing is proven.
 //
 // Not parallel: it sets DEVOPSY_SSH_COMMAND and PATH (t.Setenv).
 func TestProofHead(t *testing.T) {
@@ -77,6 +82,93 @@ echo "after ${COMPOSE_PROJECT_NAME:-unset} ${` + ProofEnv + `:-unset}"
 		}
 		if tty && (proven != "" || strings.Contains(errs.plain.String(), "devopsy-internal-proof")) {
 			t.Errorf("a -t session: proven %q, plain %q", proven, errs.plain.String())
+		}
+	}
+	for _, start := range [][]string{nil, {ProofVar + "=x"}} {
+		cmd := exec.Command("sh", "-c", proofHead(false)+"env\nsh -c 'echo \"inner ${"+ProofVar+":-none}\"'\n")
+		cmd.Env = append([]string{"PATH=/usr/bin:/bin"}, start...)
+		var out, errs strings.Builder
+		cmd.Stdout, cmd.Stderr = &out, &errs
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("%v:\n%s", err, errs.String())
+		}
+		token := strings.TrimSpace(strings.TrimPrefix(errs.String(), report.ProofAnnounce))
+		if !report.ValidToken(token) {
+			t.Fatalf("no token announced: %q", errs.String())
+		}
+		if strings.Contains(out.String(), token) {
+			t.Errorf("a session started with %q: what the script runs got the session's token in its environment, as %s", start, ProofVar)
+		}
+	}
+}
+
+// A line a script says through framedLines too long for one frame (a sync's marker with a
+// server's host keys, a message naming long paths) still reaches the operator proven, as a line
+// the server's devopsy says goes in parts (report.Frames): a marker in it still steers.
+func TestFramedLines(t *testing.T) {
+	t.Parallel()
+	keys := strings.Repeat("ssh-rsa AAAAB3NzaC1yc2E,", 200)
+	cmd := exec.Command("sh", "-c", proofHead(false)+"base=/srv/shop/prod sync_id=1.2 sync_hostkeys="+Quote(keys)+"\n"+
+		framedLines(SyncMarker+`$base	$sync_id	${sync_hostkeys:-}`)+"\n")
+	var errs strings.Builder
+	cmd.Stderr = &errs
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("%v: %q", err, errs.String())
+	}
+	got := &proofSink{}
+	r := report.NewProofReader(got)
+	_, _ = r.Write([]byte(errs.String()))
+	r.Flush()
+	if want := SyncMarker + "/srv/shop/prod\t1.2\t" + keys; len(got.proven) != 1 || got.proven[0] != want {
+		t.Errorf("a long marker not proven: proven %d lines, plain %d bytes", len(got.proven), got.plain.Len())
+	}
+	// The frames a script writes are the bytes report.Frames makes of the same lines: the same
+	// escapes (controls, bidi controls, bytes that are no UTF-8, a tab kept), the same kinds, the
+	// parts cut at the same bytes, a character's start (two and four bytes wide), after the
+	// escapes, short lines together and a long one among them; lines the script knows before it
+	// runs (literal, no expansion) and lines it expands alike.
+	long := "a" + strings.Repeat("é", 4500) + strings.Repeat("😀", 1000)
+	for _, c := range []struct {
+		lines   []string
+		literal bool
+	}{
+		{[]string{"devopsy: one", "devopsy: | $ devopsy @prod --log"}, true},
+		{[]string{"devopsy: one", "devopsy: | two"}, false},
+		{[]string{"devopsy: café"}, true},
+		{[]string{"devopsy: short", strings.Repeat("ab ", 2000)}, true},
+		{[]string{"a" + strings.Repeat("é", 2500)}, false},
+		{[]string{long}, false},
+		{[]string{"devopsy: short", long, "devopsy: after"}, false},
+		{[]string{"devopsy: a\x1b[31mred\x1b[0m\x07bell\rcr\x7fdel\ttab", "devopsy: rs\x1e0123us\x1f end"}, false},
+		{[]string{"devopsy: c1 \u0085 nbsp \u00a0 bidi \u202e x \u2066 y \u2069 fffd \ufffd \u200b"}, false},
+		{[]string{"devopsy: \xff \xc3 alone \xc0\x80 \xe0\x80\x80 \xed\xa0\x80 \xf4\x90\x80\x80 \xf5\x80 \xe2\x82 \xf0\x9f\x98 end\xc3"}, false},
+		{[]string{strings.Repeat("\x1b", 1000) + strings.Repeat("é", 500), "x" + strings.Repeat("\x01é", 1500)}, false},
+	} {
+		lines := c.lines
+		script := proofHead(false)
+		var refs []string
+		for i, l := range lines {
+			if c.literal {
+				refs = append(refs, l)
+				continue
+			}
+			script += fmt.Sprintf("l%d='%s'\n", i, l)
+			refs = append(refs, fmt.Sprintf("$l%d", i))
+		}
+		cmd := exec.Command("sh", "-c", script+framedLines(refs...)+"\n")
+		var errs strings.Builder
+		cmd.Stderr = &errs
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("%v: %q", err, errs.String())
+		}
+		head, framed, _ := strings.Cut(errs.String(), "\n")
+		token := strings.TrimPrefix(head, report.ProofAnnounce)
+		var want strings.Builder
+		for _, w := range report.Frames(token, strings.Join(lines, "\n"), false) {
+			want.Write(w)
+		}
+		if framed != want.String() {
+			t.Errorf("lines %.60q (literal %v) framed by the script:\n%.300q\nnot as report.Frames frames them:\n%.300q", strings.Join(lines, "|"), c.literal, framed, want.String())
 		}
 	}
 }
