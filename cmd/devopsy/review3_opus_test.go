@@ -67,27 +67,30 @@ func TestMntReadyShowsTheDoorsOtherWords(t *testing.T) {
 }
 
 // A release step is the project's: its words are the project's, as a project's command's are,
-// so a step written as devopsy's hidden --say says them as the project's own, never proven as a
-// line of the server's devopsy (internals/sessions.md: --say proves only with a token only a
-// script of devopsy's own sets).
+// so a step written as one of devopsy's hidden flags (--say) is refused before anything changes,
+// a remote step's and a local one's alike: run, it would say its words proven as a line of the
+// server's devopsy (internals/sessions.md: --say proves only with a token only a script of
+// devopsy's own sets).
 //
 // Review round 3, a bug: a step's first word that starts with "-" passes every check
 // (checkStepScopes), and the script runs the step as one of its own devopsy calls, the token in
 // its environment (devopsyCall, the head's function, runInPlace's proofEnv), so --say takes it as
 // its own (sayProof): the project's config says, proven, whatever line it likes, a remedy's
-// command included.
+// command included. Decided: checkStepScopes refuses a step starting with a flag devopsy's help
+// does not list (cli.StepFlagError).
 func TestAStepsSayIsTheProjects(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
-	write(t, filepath.Join(s.dot, "config.yaml"), readString(filepath.Join(s.dot, "config.yaml"))+"  sayer: {release: {prepare: [\"--say warning said-by-the-project\"], run: deploy}}\n", 0o644)
-	out, code := s.run([]string{remote.ProofForgedEnv + "=1"}, "@sayer", "--release")
-	if code != 0 || s.current("sayer") == "" {
-		t.Fatalf("a release whose step is --say (%d):\n%s", code, out)
-	}
-	id := strings.TrimPrefix(s.current("sayer"), "releases/")
-	log := readString(filepath.Join(s.root, "shop", "sayer", "releases", id, remote.LogFile))
-	m := regexp.MustCompile(`(?m)^[0-9-]{10} [0-9:]{8}(.)devopsy: warning: said-by-the-project$`).FindStringSubmatch(log)
-	if m == nil || m[1] != " " {
-		t.Errorf("a step's --say logged as devopsy's own line (%q):\n%s", m, log)
+	write(t, filepath.Join(s.dot, "config.yaml"), readString(filepath.Join(s.dot, "config.yaml"))+
+		"  sayer: {release: {prepare: [\"--say warning said-by-the-project\"], run: deploy}}\n"+
+		"  local-sayer: {release: {before: [{local: \"-v --say warning said-by-the-project\"}], run: deploy}}\n", 0o644)
+	for _, env := range []string{"sayer", "local-sayer"} {
+		out, code := s.run([]string{remote.ProofForgedEnv + "=1"}, "@"+env, "--release")
+		if code != 1 || !regexp.MustCompile(`(?m)^devopsy: error: a (prepare|local) step --say: `).MatchString(out) || strings.Contains(out, "said-by-the-project\n") {
+			t.Errorf("a release of %s whose step is --say (%d):\n%s", env, code, out)
+		}
+		if fileExists(filepath.Join(s.root, "shop", env)) {
+			t.Errorf("a release of %s refused for its step left its directory on the server", env)
+		}
 	}
 }

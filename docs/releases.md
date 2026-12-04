@@ -53,7 +53,9 @@ Before anything changes, a release refuses a step whose command is
 neither one of the checkout's project commands nor a compose command (a
 typo in `run:`, say), its own and its `reload:` and `destroy:` steps
 included, a remote `before` step aside (it runs the current release's
-commands).
+commands). It also refuses any step that starts with a flag other than
+one of devopsy's own (`devopsy --help`), a global flag of docker compose
+or `--`.
 
 The remote steps share one SSH session under the release lock, which is
 why the local `before` steps run first and the local `after` steps last.

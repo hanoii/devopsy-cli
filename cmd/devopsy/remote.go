@@ -814,25 +814,35 @@ type stepSet struct {
 
 // checkStepScopes refuses, before anything changes, steps naming a project command where
 // its ## Run: and ## Needs: say it does not run (local steps run on the operator's machine,
-// the others on the server), and a step of the checkout's release whose word is neither a
+// the others on the server), a step of the checkout's release whose word is neither a
 // project command nor a compose command, which the server would find only past the switch
-// (cli.StepWordError), naming where the step is.
+// (cli.StepWordError), and any step starting with a flag that is neither devopsy's own nor
+// compose's (cli.StepFlagError), naming where the step is.
 func checkStepScopes(t *remote.Target, projectDir string, sets ...stepSet) error {
 	cmds := cli.CustomCommands(projectDir)
+	refused := func(set stepSet, what, why string) error {
+		where := t.Name + "'s " + set.key + ":"
+		if from := t.From[set.key]; from != "" {
+			where += ", from " + from
+		}
+		return &report.Failure{Msg: what + " " + why, Details: []string{where}}
+	}
 	// words: whether the step's word is checked, a remote before step's running in the
 	// current release, with its commands.
 	check := func(set stepSet, what, step string, onTarget, words bool) error {
 		args := stepCommand(remote.StepArgs(step))
-		if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+		if len(args) == 0 {
+			return nil
+		}
+		if strings.HasPrefix(args[0], "-") {
+			if why := cli.StepFlagError(args[0]); why != "" {
+				return refused(set, what, why)
+			}
 			return nil
 		}
 		if !slices.Contains(cmds, args[0]) {
 			if why := cli.StepWordError(projectDir, args[0], os.Environ()); why != "" && words {
-				where := t.Name + "'s " + set.key + ":"
-				if from := t.From[set.key]; from != "" {
-					where += ", from " + from
-				}
-				return &report.Failure{Msg: what + " " + why, Details: []string{where}}
+				return refused(set, what, why)
 			}
 			return nil
 		}
