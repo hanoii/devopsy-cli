@@ -124,18 +124,18 @@ image_lock() {
     fi
     ` + sayTook("il_t", `"done waiting for the server's images"`) + `  fi
   # A project user's docker is the door's client, this devopsy (the same file, links resolved),
-  # given the session's token: its refusal arrives proven, passed on as it said it. Docker
-  # itself gets none.
+  # given the session's token: what it said passes on as it came, and is the door's refusal only
+  # when the door proved a line of it (a frame of the session's token). Docker itself gets none,
+  # and its words, or anything the door passed on unproven, are Docker not answering.
   il_door=
   [ "$1" != exclusive ] || il_door=$(unset -f devopsy; d=$(command -v docker) && v=$(command -v devopsy) && [ "$(readlink -f "$d")" = "$(readlink -f "$v")" ] && echo y) || il_door=
   if [ "$1" = exclusive ] && ! if [ -n "$il_door" ]; then il_said=$(` + proofAssign + `docker version 2>&1 >/dev/null); else il_said=$(docker version 2>&1 >/dev/null); fi; then
     il_busy="Docker is not answering"
-    if [ -n "$il_door" ] && [ -n "$il_said" ]; then
-      il_busy="the door refused"
-      printf '%s\n' "$il_said" >&2
-    else
-      [ "${3:-}" = now ] || devopsy --say error "$il_busy"
+    [ -z "$il_said" ] || printf '%s\n' "$il_said" >&2
+    if [ -n "$il_door" ] && [ -n "${dv_proof:-}" ]; then
+      case $il_said in *"$(printf '\036')$dv_proof"*) il_busy="the door refused" ;; esac
     fi
+    [ "$il_busy" != "Docker is not answering" ] || [ "${3:-}" = now ] || devopsy --say error "$il_busy"
     exec 8>&-
     # No wait gave up: a failure, as imagesLock.take's.
     return 1

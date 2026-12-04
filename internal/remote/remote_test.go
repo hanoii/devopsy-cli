@@ -23,6 +23,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/layout"
+	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/testfile"
 )
 
@@ -1436,10 +1437,13 @@ if [ -n "${FAKE_DOCKER_DOWN:-}" ]; then
   echo "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?" >&2
   exit 1
 fi
-# A docker printing the door's refusal, in devopsy's own words (TestImagesRemoved's door, a link
-# to devopsy, passes it on; Docker itself saying them is Docker failing).
+# A docker printing the door's refusal, in devopsy's own words, framed with the session's token
+# when it was given one (TestImagesRemoved's door, a link to devopsy, passes it on proven; Docker
+# itself saying them is Docker failing).
 if [ -n "${FAKE_DOOR_REFUSES:-}" ]; then
-  printf 'devopsy: error: W0014: the server'"'"'s settings for project users do not read\ndevopsy: | report W0014 to the server'"'"'s admin\n' >&2
+  for l in "devopsy: error: W0014: the server's settings for project users do not read" "devopsy: | report W0014 to the server's admin"; do
+    if [ -n "${DEVOPSY_INTERNAL_PROOF:-}" ]; then printf '\036%s:%s\037%s\n' "$DEVOPSY_INTERNAL_PROOF" "$l" "$DEVOPSY_INTERNAL_PROOF" >&2; else printf '%s\n' "$l" >&2; fi
+  done
   exit 2
 fi
 [ "$1" = version ] && exit 0
@@ -2103,8 +2107,20 @@ exit 0
 	if err == nil || !strings.Contains(out, "devopsy: error: Docker is not answering\n") || strings.Count(out, "devopsy: error: ") != 1 || !exists("app/a/prod/releases/2") || !exists(filepath.Join("app", ImagesLeftFile)) {
 		t.Errorf("destroy with Docker down (%v):\n%s", err, out)
 	}
+	// Run in a session, its token taken as a session's head takes it: what devopsy proved, and
+	// every other byte.
+	const tok = "0123456789abcdef0123456789abcdef"
+	inSession := func(script string, env ...string) (*proofSink, error) {
+		t.Helper()
+		out, err := run(ProofTaken()+script, append(env, ProofEnv+"="+tok)...)
+		got := &proofSink{}
+		r := report.NewProofReader(got).Token(tok)
+		_, _ = r.Write([]byte(out))
+		r.Flush()
+		return got, err
+	}
 	// A door that refuses (a project user's docker, devopsy itself: the same file, links
-	// resolved) is said as the door said it, not as Docker not answering.
+	// resolved) is said as the door said it, proven, not as Docker not answering.
 	door := t.TempDir()
 	if err := testfile.Write(filepath.Join(door, "devopsy"), []byte("#!/bin/sh\ncase $0 in */docker) exec "+Quote(filepath.Join(bin, "docker"))+" \"$@\" ;; esac\nexec "+Quote(filepath.Join(bin, "devopsy"))+" \"$@\"\n"), 0o755); err != nil {
 		t.Fatal(err)
@@ -2112,15 +2128,17 @@ exit 0
 	if err := os.Symlink(filepath.Join(door, "devopsy"), filepath.Join(door, "docker")); err != nil {
 		t.Fatal(err)
 	}
-	out, err = run(DestroyScript(target("a"), ""), "FAKE_DOOR_REFUSES=1", "PATH="+door+":"+bin+":/usr/bin:/bin")
-	if err == nil || !strings.Contains(out, "devopsy: error: W0014: the server's settings for project users do not read\ndevopsy: | report W0014") || strings.Contains(out, "Docker is not answering") || !exists("app/a/prod/releases/2") {
-		t.Errorf("destroy with the door refusing (%v):\n%s", err, out)
+	said, err := inSession(DestroyScript(target("a"), ""), "FAKE_DOOR_REFUSES=1", "PATH="+door+":"+bin+":/usr/bin:/bin")
+	if proven := strings.Join(said.proven, "\n"); err == nil || !strings.Contains(proven, "devopsy: error: W0014: the server's settings for project users do not read\ndevopsy: | report W0014") ||
+		strings.Contains(proven+said.plain.String(), "Docker is not answering") || !exists("app/a/prod/releases/2") {
+		t.Errorf("destroy with the door refusing (%v):\n%q\n%s", err, said.proven, said.plain.String())
 	}
-	// Docker itself saying the door's words is Docker failing: its words are never taken for
-	// devopsy's.
-	out, err = run(DestroyScript(target("a"), ""), "FAKE_DOOR_REFUSES=1")
-	if err == nil || !strings.Contains(out, "devopsy: error: Docker is not answering\n") || strings.Contains(out, "W0014") || !exists("app/a/prod/releases/2") {
-		t.Errorf("destroy with Docker saying the door's words (%v):\n%s", err, out)
+	// Docker itself saying the door's words is Docker failing: its words pass as they came, never
+	// taken for devopsy's.
+	said, err = inSession(DestroyScript(target("a"), ""), "FAKE_DOOR_REFUSES=1")
+	if proven := strings.Join(said.proven, "\n"); err == nil || !strings.Contains(proven, "devopsy: error: Docker is not answering") || strings.Contains(proven, "W0014") ||
+		!strings.Contains(said.plain.String(), "devopsy: error: W0014") || !exists("app/a/prod/releases/2") {
+		t.Errorf("destroy with Docker saying the door's words (%v):\n%q\n%s", err, said.proven, said.plain.String())
 	}
 
 	// Once its container is gone, the next removal removes what was left,
