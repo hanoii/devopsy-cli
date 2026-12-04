@@ -375,15 +375,14 @@ user, the reason and the request.
 - A service holds none of compose's labels (`com.docker.compose.*`) or
   the ones devopsy sets on what it runs, and a role (`devopsy.role`)
   only one given to the project.
-- A service that starts (`up`, `create`, `run`) holds labels under
-  `devopsy.`, a vet's, ones the server's admin lets through
-  (`door: labels:`), or image metadata ([Shared networks, roles and
-  vets](#shared-networks-roles-and-vets) lists all three), and no
-  other: devopsy cannot tell which other labels a tool on the server
-  acts on (Traefik routes by them). An image's own labels land on its
-  containers past the file's check, so they pass only as image metadata
-  or as ones `door: labels:` lets through (compose's own aside). Any
-  other label refuses the start with
+- A service that starts (`up`, `create`, `run`) holds only labels
+  under `devopsy.`, a vet's, ones the admin lets through
+  (`door: labels:`) and image metadata ([Shared networks, roles and
+  vets](#shared-networks-roles-and-vets)): devopsy cannot tell which
+  other labels a tool on the server acts on (Traefik routes by them).
+  An image's own labels reach its containers without the file's check,
+  so they pass only as image metadata, as `door: labels:` entries or as
+  compose's own. Any other label refuses the start with
   [`W0013`](codes.md#w0013), for the project user to pass on to the
   admin; other commands (`logs`, `ps`, `down`) still run.
 - The file's `name:` is one of the project's compose names, and no
@@ -743,10 +742,10 @@ The command names the script in the current release, so a rollback of
 Traefik rolls its vet back. Without it, every project user's `traefik.*`
 label is refused.
 
-A label no vet's matches is refused at a start, unless `labels` lists
-it: a label no program on the server acts on, which needs no vet, such
-as an image vendor's own. An entry is a key, or every key starting with
-what is before a trailing `*`:
+A label that no vet matches is refused at a start, unless `labels`
+lists it. List there a label no program on the server acts on, such as
+an image vendor's own: it needs no vet. An entry is a key, or every key
+starting with what is before a trailing `*`:
 
 ```yaml
 door:
@@ -755,8 +754,8 @@ door:
 
 Image metadata needs no listing. It passes on a service and on an image,
 since a base image gives it to every image built on it and a build
-cannot remove an inherited label. It is labels whose convention says who
-reads them, and that no program acts on in a running container:
+cannot remove an inherited label. These are labels whose convention
+names their reader, and that no program acts on in a running container:
 
 - `org.opencontainers.*`, `org.label-schema.*`;
 - builders' records, `io.buildah.*` and `io.buildpacks.*`;
@@ -768,20 +767,27 @@ reads them, and that no program acts on in a running container:
   `vcs-ref`, `authoritative-source-url`, `distribution-scope`,
   `changelog-url` and `cpe`.
 
-A label a program on a host can act on is not among them, and is the
-admin's to list: the rest of `io.k8s.*`, `io.containers.*` (Podman's),
-or `help`, `run` and `install`, which the Atomic CLI runs as commands.
+A label that a program on a host can act on is not image metadata, and
+the admin lists it: the rest of `io.k8s.*`, `io.containers.*` (Podman's),
+and `help`, `run` and `install`, which the Atomic CLI runs as commands.
 
-An entry there, or a vet's, matches in any case. devopsy refuses a
-config with an empty entry, a `*` alone or anywhere but at the end, or
-one ending in a dot (`traefik.` matches no label; `traefik.*` does), a
-vet's that overlaps another vet's, a `labels` entry or image metadata,
-and either one that overlaps `devopsy.*` or `com.docker.compose.*`. Two
-entries overlap when a label matches both: `name` and `name.*` do not.
+An entry in `labels` or of a vet matches regardless of case. devopsy
+refuses a config with:
+
+- an empty entry, or a `*` alone or anywhere but at the end;
+- an entry ending in a dot (`traefik.` matches no label; `traefik.*`
+  does);
+- a vet's entry that overlaps another vet's, a `labels` entry or image
+  metadata;
+- an entry of either kind that overlaps `devopsy.*` or
+  `com.docker.compose.*`.
+
+Two entries overlap when a label matches both: `name` and `name.*` do
+not.
 
 When a file that starts containers (`up`, `create`, `run`) has labels a
-vet's matches, the door runs its program with the file as the
-door checked and rewrote it, as JSON, on stdin, and these variables:
+vet matches, the door runs the vet's program. It gets the file, as the
+door checked and rewrote it, as JSON on stdin, and these variables:
 
 - `DEVOPSY_DOOR_PROJECT`, the project;
 - `DEVOPSY_DOOR_JOINABLE`, its joinable networks, separated by commas;
