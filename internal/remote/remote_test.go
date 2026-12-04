@@ -813,8 +813,9 @@ func TestLogReadRemovesItsCopyWhenEnded(t *testing.T) {
 	tg := &Target{Name: "prod", Path: "shop/prod", Project: &Project{Name: "shop"}}
 	rel := filepath.Join(root, "shop/prod/releases/20261001000000")
 	write(t, filepath.Join(rel, ProofsFile), "0123456789abcdef0123456789abcdef\n")
-	// The session's log a FIFO nothing writes: the read waits on it, its copy made.
-	if err := syscall.Mkfifo(filepath.Join(rel, LogFile), 0o600); err != nil {
+	// The session's log a FIFO: the read copies it once the proofs' copy is made.
+	fifo := filepath.Join(rel, LogFile)
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGHUP, syscall.SIGINT} {
@@ -824,18 +825,24 @@ func TestLogReadRemovesItsCopyWhenEnded(t *testing.T) {
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
-		// The proofs' copy is read; the log's waits on the FIFO.
+		// Its cat holds the FIFO open (a writer's open that does not wait succeeds only then),
+		// and waits on it for bytes this writer never sends: the signal reaches it there, never
+		// in the gap before its fork, where the shell would hold its trap until cat ended.
+		var w *os.File
 		for deadline := time.Now().Add(startWait); ; time.Sleep(10 * time.Millisecond) {
-			if left, _ := os.ReadDir(tmp); len(left) > 0 {
+			var err error
+			if w, err = os.OpenFile(fifo, os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
 				break
 			}
 			if time.Now().After(deadline) {
 				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-				t.Fatalf("%v: the read made no copy", sig)
+				_ = cmd.Wait()
+				t.Fatalf("%v: the read never opened the log: %v", sig, err)
 			}
 		}
 		_ = syscall.Kill(-cmd.Process.Pid, sig)
 		_ = cmd.Wait()
+		w.Close()
 		if left, _ := os.ReadDir(tmp); len(left) > 0 {
 			t.Errorf("%v: the read left %s", sig, left[0].Name())
 			os.Remove(filepath.Join(tmp, left[0].Name()))
