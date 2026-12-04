@@ -45,6 +45,21 @@ func TestLogrotateText(t *testing.T) {
 	}
 }
 
+// The rotation's create line names the deploy user and the log's group as words every logrotate
+// reads as those names: logrotate before 3.22 (Debian 12's 3.21, Ubuntu 22.04's 3.19 and
+// 24.04's 3.21) reads create's owner and group with sscanf's %s, quotes included.
+//
+// Bug: the create line quotes them ("deploy" "adm"), which logrotate 3.21 reads as the user
+// '"deploy"': "unknown user", the log's block skipped, and `logrotate -d`, hostPut's check of
+// the text, exits 1 there, so the rotation's step fails at every apply and the log is never
+// rotated. Only 3.22 (Debian 13) strips the quotes.
+func TestLogrotateCreateLineReadsOnEveryLogrotate(t *testing.T) {
+	t.Parallel()
+	if got := LogrotateText("deploy", "adm", 10<<20, 366); !strings.Contains(got, "\tcreate 0640 deploy adm\n") {
+		t.Errorf("the create line is not the names bare, as logrotate before 3.22 reads them:\n%s", got)
+	}
+}
+
 // lastaction, which logrotate runs as root, gives root the rotated files that are files and
 // nothing a link in the log's directory names: a link there (planted before devopsy took the
 // directory) would hand the file it names to the log's group.
