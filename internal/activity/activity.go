@@ -51,12 +51,13 @@ var Results = []string{ResultOK, ResultFailed, ResultRefused, ResultCancelled, R
 	ResultAfterFailed, ResultBack, ResultBackDown, ResultDown}
 
 // Where a cut operation was, as the sweep found it where --status does (Line.At): past its
-// switch, in the restart of the release before after its failure, before its switch with its
-// data left incomplete (a mark), before its switch with what it stopped left down, or before
-// its switch with nothing live changed.
+// switch, in the restart of the release before after its failure, live with what follows its
+// switch left (its after steps, the prune), its data left incomplete (a mark), what it stopped
+// left down, or before its switch with nothing live changed.
 const (
 	AtSwitch  = "switch"
 	AtRestart = "restart"
+	AtLive    = "live"
 	AtData    = "data"
 	AtStopped = "stopped"
 	AtBefore  = "before"
@@ -94,8 +95,8 @@ type Line struct {
 	Branch string `json:"branch,omitempty"`
 	Dirty  bool   `json:"dirty,omitempty"`
 	Mode   string `json:"mode,omitempty"`
-	// Role is a role note's, Prev the environment that held it; on an end that went back,
-	// Prev is the release current again.
+	// Role is a role note's. Prev is the release current again, on an end that went back, and
+	// the release restarted, on a cut at its restart.
 	Role string `json:"role,omitempty"`
 	Prev string `json:"prev,omitempty"`
 	// Changed are what an operation changed, by name, the first MaxList (Count the rest).
@@ -326,12 +327,17 @@ func CutWords(l Line) string {
 		return s + " was cut off past its switch: its run step may not have run"
 	case AtRestart:
 		return "the restart of " + l.Prev + " after " + l.Release + " failed was cut off: its run step may not have run"
+	case AtLive:
+		return s + " was cut off once live: what follows its switch (its after steps, the prune) may not have run"
 	case AtData:
-		if l.Kind == KindRestore {
+		if l.Kind == KindRestore || l.Kind == KindRestoreData {
 			return s + " was cut off in its data: nothing runs on it until a restore completes"
 		}
 		return s + " was cut off in its sync: nothing runs on it until a sync completes"
 	case AtStopped:
+		if l.Kind == KindRestoreData {
+			return s + " was cut off with what it stopped down: the next release, sync, import or snapshot here starts it"
+		}
 		return s + " was cut off before its switch, with what it stopped down: the next release, sync, import or snapshot here starts it"
 	case AtBefore:
 		return s + " was cut off before its switch: nothing live changed"

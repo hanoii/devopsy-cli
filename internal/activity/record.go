@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -101,6 +102,45 @@ func ReadRecord(path string) (Line, bool) {
 	}
 	defer f.Close()
 	return readRecord(f)
+}
+
+// OpenRecord reads the record listed at path and says whether its operation still runs (its
+// lock held: OpenRunning) or was cut (OpenCut), both through one open file, which a taker's
+// rename does not move. A record taken since it was listed is read under its taken name; with
+// neither name there, its taker removed the taken one once its end was written, and it is no
+// longer open (false).
+func OpenRecord(path string) (start Line, state string, ok bool) {
+	f, err := openRegular(path, os.O_RDONLY)
+	if errors.Is(err, fs.ErrNotExist) {
+		taken, _ := filepath.Glob(globQuote(path) + TakenInfix + "*")
+		if len(taken) == 0 {
+			return Line{}, "", false
+		}
+		f, err = openRegular(taken[0], os.O_RDONLY)
+	}
+	if err != nil {
+		return Line{}, "", false
+	}
+	defer f.Close()
+	if start, ok = readRecord(f); !ok {
+		return Line{}, "", false
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); errors.Is(err, syscall.EWOULDBLOCK) {
+		return start, OpenRunning, true
+	}
+	return start, OpenCut, true
+}
+
+// globQuote is path with filepath.Match's special characters escaped.
+func globQuote(path string) string {
+	var b strings.Builder
+	for _, r := range path {
+		if strings.ContainsRune(`*?[\`, r) {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 // readRecord is ReadRecord's, from in.

@@ -40,12 +40,15 @@ act_start() {
   exec 4>>"$act_rec` + activity.NewSuffix + `"
   if ! flock -n 4; then
     exec 4>&-
+    rm -f "$act_rec` + activity.NewSuffix + `"
     return 0
   fi
   act_started=1
   act_s=0
   devopsy ` + ActivityWriteFlag + ` start ` + kind + ` --record "$act_rec" --pid "$$" --env ` + Quote(env) + ` "$@" 4>&- </dev/null >/dev/null 2>&1 || act_s=$?
-  if [ "$act_s" != 0 ]; then
+  # A writer that failed after its rename (killed) made the record, its start then written or
+  # not: kept and locked, it is ended as any, never left unlocked for a sweep while this runs.
+  if [ "$act_s" != 0 ] && [ ! -e "$act_rec" ]; then
     act_started=
     rm -f "$act_rec` + activity.NewSuffix + `"
     exec 4>&-
@@ -95,5 +98,15 @@ var actByState = `    case $1:$act_ph in
 `
 
 // actRefused is shell setting a refusal's result, for a refuse given to a check shared with
-// other scripts (markRefusal's), before what it ends with.
+// other scripts (releaseCheck's), before what it ends with.
 func actRefused(then string) string { return "act_result refused; " + then }
+
+// resultFirst is the line, indented for an if's body, setting result before a shared refusal
+// says why (markRefusal, wipingRefusal); none where result is empty, in a script that writes no
+// activity.
+func resultFirst(result string) string {
+	if result == "" {
+		return ""
+	}
+	return "  act_result " + result + "\n"
+}

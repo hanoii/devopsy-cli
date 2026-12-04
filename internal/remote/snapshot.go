@@ -316,10 +316,12 @@ if [ -n "$rs_id" ]; then
   # shell: what the stopped pass left stopped starts again.
   rd_sig=
   trap 'rd_sig=1' INT TERM HUP
+  # A pass that failed under a signal was interrupted, not failed: cancelled.
+  rd_failed() { if [ -n "$rd_sig" ]; then act_result cancelled; else act_result failed snapshot; fi; }
   (umask 077; : >>"$base/$cur/` + ServerLogFile + `") || exit 1
-  ` + step("mirror") + ` || { act_result failed snapshot; rd_unsnap; exit 1; }
+  ` + step("mirror") + ` || { rd_failed; rd_unsnap; exit 1; }
   [ -z "$rd_sig" ] || { devopsy --say error "interrupted: nothing restored" || true; exit 130; }
-  ` + step("release-stopped", `"$rs_id"`, `"$base/$cur"`, `"$base/$cur"`) + ` || { act_result failed snapshot; rd_unsnap; exit 1; }
+  ` + step("release-stopped", `"$rs_id"`, `"$base/$cur"`, `"$base/$cur"`) + ` || { rd_failed; rd_unsnap; exit 1; }
   [ -z "$rd_sig" ] || { rd_unsnap; devopsy --say error "interrupted: nothing restored, the services started again" || true; exit 130; }
 ` + indent(releaseTarDetached(projectName, `"$base/$cur/`+ServerLogFile+`"`), "  ") + `fi
 `

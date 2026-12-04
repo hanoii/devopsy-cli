@@ -453,9 +453,10 @@ func checkStartImages(project string) string {
 }
 
 // imgRefusing is the fetch's chain running img's cmd, a refusal of its check
-// (ImagesRefusedExit) setting fr_refused, any failure 1.
+// (ImagesRefusedExit) setting fr_refused, any failure 1, its exit kept in fr_rc (a rollback's
+// rebuild, ImagesRebuildExit).
 func imgRefusing(cmd string) string {
-	return `{ ` + cmd + ` || { [ $? -ne ` + strconv.Itoa(ImagesRefusedExit) + ` ] || fr_refused=1; false; }; }`
+	return `{ ` + cmd + ` || { fr_rc=$?; [ "$fr_rc" -ne ` + strconv.Itoa(ImagesRefusedExit) + ` ] || fr_refused=1; false; }; }`
 }
 
 // fetch gets the release's images, the last stretch that a session gone
@@ -491,7 +492,7 @@ func (a *activation) fetch() string {
 		if a.restore != nil {
 			restoreFlag = "--restore "
 		}
-		fetchStep = `{ img restore ` + restoreFlag + `"$1" "$base/$rb_from" || { fr_rc=$?; [ "$fr_rc" -ne ` + strconv.Itoa(ImagesRefusedExit) + ` ] || fr_refused=1; [ "$fr_rc" -eq ` + strconv.Itoa(ImagesRebuildExit) + ` ] && [ -z "$fetch_sig" ] && fetch_images "$1" && ` + imgRefusing(`img restore `+restoreFlag+`--fetched "$1" "$base/$rb_from"`) + `; }; }`
+		fetchStep = `{ ` + imgRefusing(`img restore `+restoreFlag+`"$1" "$base/$rb_from"`) + ` || { [ "$fr_rc" -eq ` + strconv.Itoa(ImagesRebuildExit) + ` ] && [ -z "$fetch_sig" ] && fetch_images "$1" && ` + imgRefusing(`img restore `+restoreFlag+`--fetched "$1" "$base/$rb_from"`) + `; }; }`
 	}
 	// The images' own labels, judged by the server's door once they are here (--check-start
 	// images: a LABEL of an image the first judge never read), in the fetch's chain whole, so a
@@ -637,7 +638,8 @@ func (a *activation) goLive() string {
 	// --releases ignore (its id is not current).
 	// From the mark on, an end nothing set is left to the sweep's cut (actByState), which
 	// --status says too.
-	s += `printf '%s\t%s\t%s\t%s\n' "$id" ` + activating + ` "${prev#releases/}" ` + Quote(snapField) + ` >"$base/` + ActivatingFile + `" || not_live 1 "the activating mark's write"
+	s += `act_ph=switch
+printf '%s\t%s\t%s\t%s\n' "$id" ` + activating + ` "${prev#releases/}" ` + Quote(snapField) + ` >"$base/` + ActivatingFile + `" || not_live 1 "the activating mark's write"
 act_ph=live
 `
 	if a.newRelease() {
@@ -880,7 +882,7 @@ fi
     printf '%s\trestart\t%s\t\n' "${prev#releases/}" "$id" >"$base/` + ActivatingFile + `" || true
     make_current "$prev"
     act_prev=${prev#releases/}
-    act_result back "$act_fs"
+    # Its result once its restart ran: cut before, the sweep words it from the restart's mark.
     devopsy --say warning "$failed failed ($status), current is back to ${prev#releases/}"
     # The outcome, said last: the restart's own lines end on a success of its run step.
     failed_end() {
@@ -890,11 +892,12 @@ fi
       act_result back-down "$act_fs"
       failed_end "${prev#releases/} is current again, but its restart failed: its services may be down"
     else
+      act_result back "$act_fs"
       failed_end "${prev#releases/} is live again, restarted by its own run step"
     fi
   else
-    act_result down "$act_fs"
 ` + firstDown(a.project) + `    rm -f "$base/current"
+    act_result down "$act_fs"
     devopsy --say error "$failed failed ($status), no previous release to go back to"
   fi
   # The activation ended, failed: no cut one (ActivatingFile).
@@ -1037,15 +1040,20 @@ var RollbackNotLive = notLive("", "nothing changed: current is still ${prev#rele
 // each mode's words, outcome the info line after an error said above (said), err the error
 // alone (no second argument) and named the error naming what failed ($2), both --say's
 // arguments as shell words. Refused and named set the activity's result (activityHelpers,
-// defined before): a step's exit code is the project's, never read as devopsy's own (75, 130).
+// defined before) first, before first and any say: a step's exit code is the project's, never
+// read as devopsy's own (75, 130).
 func notLive(first, outcome, err, named string) string {
 	return `not_live() {
+  case ${2:-} in
+    ` + NotLiveRefused + `) act_result refused ;;
+    ` + NotLiveSaid + `|` + NotLiveTold + `|'') ;;
+    *) act_result failed ;;
+  esac
 ` + first + `  case ${2:-} in
-    ` + NotLiveSaid + `) ` + saidOutcome(outcome) + ` ;;
-    ` + NotLiveRefused + `) act_result refused; ` + saidOutcome(outcome) + ` ;;
+    ` + NotLiveSaid + `|` + NotLiveRefused + `) ` + saidOutcome(outcome) + ` ;;
     ` + NotLiveTold + `) ;;
     '') devopsy --say error ` + err + ` ;;
-    *) act_result failed; devopsy --say error ` + named + ` ;;
+    *) devopsy --say error ` + named + ` ;;
   esac
   exit "$1"
 }

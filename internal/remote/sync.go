@@ -309,12 +309,8 @@ func WipingSays(ref string) string {
 // happen (what), then running refuse, the activity's result set first where given (as
 // markRefusal's); nothing when there is none.
 func wipingRefusal(t *Target, what, result, refuse string) string {
-	set := ""
-	if result != "" {
-		set = "  act_result " + result + "\n"
-	}
 	return `if [ -e "$base/` + SyncWipingFile + `" ]; then
-` + set + `  devopsy --say error "` + WipingSays(TypedAddress(t)) + `: ` + what + `" ` + sayRemedies(ResetFix(HintAddress(t))) + `
+` + resultFirst(result) + `  devopsy --say error "` + WipingSays(TypedAddress(t)) + `: ` + what + `" ` + sayRemedies(ResetFix(HintAddress(t))) + `
   ` + refuse + `
 fi
 `
@@ -354,12 +350,8 @@ func restoreFixes(t *Target, snapshot string) string {
 func markRefusal(t *Target, what, syncFix, result, refuse string) string {
 	at := "@" + TypedAddress(t)
 	says := func(kind string) string { return MarkSays(kind, "$mk_from", at, at+"'s data", what, IncompleteWhy) }
-	set := ""
-	if result != "" {
-		set = "  act_result " + result + "\n"
-	}
 	return `if read_mark; then
-` + set + `  if [ "$mk_kind" = ` + IncompleteImport + ` ]; then
+` + resultFirst(result) + `  if [ "$mk_kind" = ` + IncompleteImport + ` ]; then
     devopsy --say error "` + says(IncompleteImport) + `" ` + importFixes(t, "mk_from") + `
   elif [ "$mk_kind" = ` + IncompleteRestore + ` ]; then
     devopsy --say error "` + says(IncompleteRestore) + `" ` + restoreFixes(t, "mk_from") + `

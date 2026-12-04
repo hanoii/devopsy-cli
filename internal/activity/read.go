@@ -283,11 +283,12 @@ func Parse(raw string) Entry {
 // a line still being written left for the next read, and where it ended. A rotation since pos
 // (the path another file) has the file read found as path.1 by its inode and read past pos to
 // its end, its last line kept, then the new file from its start; a file cut shorter than pos is
-// read from its start. The log missing (a rotation between its rename and its new file) reads
-// nothing, pos kept; an error only where it cannot be opened otherwise.
+// read from its start. The log missing, or new and not yet the reader's (a rotation's moments,
+// rotationGap, the writer's too), reads nothing, pos kept; an error only where it cannot be
+// opened otherwise.
 func ReadOn(path string, pos Position) ([]Entry, Position, error) {
 	f, err := openRegular(path, os.O_RDONLY)
-	if errors.Is(err, fs.ErrNotExist) {
+	if errors.Is(err, fs.ErrNotExist) || rotationGap(path, err) {
 		return nil, pos, nil
 	}
 	if err != nil {

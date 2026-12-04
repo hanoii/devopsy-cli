@@ -2,7 +2,9 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -238,16 +240,18 @@ func activitySweep(args []string) int {
 }
 
 // ownMark says whether mark, what --status reads of an environment's data left incomplete, is
-// the operation start's own: a restore's mark for a restore, a sync's (its files a holder never
-// settled included, which the release's own lock-taking settled before it ran) for a release
-// that syncs, written since it started. Another's (an import's a restore runs on, a restore's a
-// syncing release runs on) was there before it, and --status words it as its maker's.
-func ownMark(start activity.Line, mark *remote.Incomplete) bool {
+// the operation start's own: a restore's mark for a restore, full or --no-code, a sync's (its
+// files a holder never settled included, which the release's own lock-taking settled before it
+// ran) for a release that syncs, its file written since the operation started. Another's (an
+// import's a restore runs on, a restore's a syncing release runs on, an earlier one no write
+// replaced) was there before it, and --status words it as its maker's. The file's time, never
+// the mark's since, which keeps the first mark's (markIncomplete).
+func ownMark(base string, start activity.Line, mark *remote.Incomplete) bool {
 	if mark == nil {
 		return false
 	}
 	switch start.Kind {
-	case activity.KindRestore:
+	case activity.KindRestore, activity.KindRestoreData:
 		if !mark.IsRestore() {
 			return false
 		}
@@ -262,39 +266,47 @@ func ownMark(start activity.Line, mark *remote.Incomplete) bool {
 		return false
 	}
 	began, ok := start.When()
-	since, err := time.Parse("2006-01-02 15:04:05", mark.Since)
-	return ok && err == nil && !since.Before(began.UTC().Truncate(time.Second))
+	fi, err := os.Stat(filepath.Join(base, remote.SyncIncompleteFile))
+	return ok && err == nil && !fi.ModTime().Before(began.Truncate(time.Second))
 }
 
-// sweptAt is where an activation's record start was cut off, read from state, what --status
-// reads of the environment (remote.CutLines), and its current release: past its switch by the
-// cut activation of its release, in the restart after it; else, its release not current, with
-// its data left incomplete (a mark it left, ownMark), with what it stopped left down,
-// or before its switch with nothing changed. None for another kind, or a release current with
-// no cut (one cut past its complete).
+// sweptAt is where an operation's record start was cut off, read from state, what --status
+// reads of the environment (remote.CutLines, with its current release): an activation past its
+// switch by the cut activation of its release, in the restart after it, or once live, its
+// release current with no activating mark (past its complete); else, an activation or a --no-code restore,
+// with its data left incomplete (a mark it left, ownMark), with what it stopped left down, or,
+// an activation, before its switch with nothing changed. None for another kind, or a --no-code
+// restore that left neither (its kind's own cut words).
 func sweptAt(base string, start activity.Line, state envState) (at, prev string) {
 	switch start.Kind {
 	case activity.KindRelease, activity.KindRollback, activity.KindRestore:
+		if a := state.cut; a != nil && start.Release != "" {
+			switch {
+			case a.Kind == "restart" && a.From == start.Release:
+				return activity.AtRestart, a.ID
+			case a.Kind != "restart" && a.ID == start.Release:
+				return activity.AtSwitch, ""
+			}
+		}
+		if start.Release != "" && state.id == start.Release {
+			// Past its complete, which removes the mark; a mark of another left, a failed run step's
+			// restart killed before its switch back, is no live release's.
+			if _, err := os.Lstat(filepath.Join(base, remote.ActivatingFile)); errors.Is(err, fs.ErrNotExist) {
+				return activity.AtLive, ""
+			}
+			return "", ""
+		}
+	case activity.KindRestoreData:
 	default:
 		return "", ""
 	}
-	if a := state.cut; a != nil && start.Release != "" {
-		switch {
-		case a.Kind == "restart" && a.From == start.Release:
-			return activity.AtRestart, a.ID
-		case a.Kind != "restart" && a.ID == start.Release:
-			return activity.AtSwitch, ""
-		}
-	}
-	cur, _ := os.Readlink(filepath.Join(base, "current"))
-	if start.Release != "" && filepath.Dir(cur) == filepath.Join("releases", start.Release) {
-		return "", ""
-	}
 	switch {
-	case ownMark(start, state.mark):
+	case ownMark(base, start, state.mark):
 		return activity.AtData, ""
 	case state.left != "":
 		return activity.AtStopped, ""
+	case start.Kind == activity.KindRestoreData:
+		return "", ""
 	}
 	return activity.AtBefore, ""
 }

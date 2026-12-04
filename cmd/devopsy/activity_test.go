@@ -774,11 +774,7 @@ func TestActivityEndWhileListingRecords(t *testing.T) {
 		if err := os.MkdirAll(filepath.Join(base, "releases"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		gone := exec.Command("true")
-		if err := gone.Run(); err != nil {
-			t.Fatal(err)
-		}
-		dead := gone.Process.Pid
+		dead := goneProcess(t)
 		start := `{"t":"` + activity.Time(time.Now().Add(-time.Minute)) + `","op":"1764597611.3fa2c1","kind":"release","phase":"start","release":"20261201140023","env":"shop/prod","pid":` + strconv.Itoa(dead) + `,"msg":"release 20261201140023 started"}` + "\n"
 		logPath := filepath.Join(host, activity.Path)
 		write(t, logPath, start, 0o640)
@@ -924,5 +920,28 @@ func TestActivityStartWhileReadingTheLog(t *testing.T) {
 	}
 	if len(got) != 1 || got[0] != activity.OpenRunning {
 		t.Errorf("a release that started while the reader read shows as %q, want running", got)
+	}
+}
+
+// A run step failing past the switch ends back only once the restart of the release before has
+// run: a script ended before that (a say failing on a full disk) sets no result, and act_ph live
+// leaves the end to the sweep, which words it as --status does, at its restart.
+func TestActivityBackOnceTheRestartRan(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	// The server's devopsy, its warning that current went back failing as a write does.
+	replaceFake(t, filepath.Join(filepath.Dir(s.root), "bin", "devopsy"), "#!/bin/sh\ncase \"$*\" in *'--say warning'*'current is back to'*) exit 1 ;; esac\nexec "+remote.Quote(binary)+" \"$@\"\n")
+	once := filepath.Join(t.TempDir(), "failed-once")
+	before := len(activityLines(t, host))
+	out, code := s.run([]string{"FAKE_FAIL_ONCE=" + once}, "@prod", "--release")
+	if code == 0 {
+		t.Fatalf("the release went through:\n%s", out)
+	}
+	base := filepath.Join(s.root, "shop", "prod")
+	mark := readString(filepath.Join(base, remote.ActivatingFile))
+	ops := opsSummary(t, activityLines(t, host), before)
+	if strings.Contains(mark, "\trestart\t") && strings.Contains(strings.Join(ops, "\n"), " end back ") {
+		t.Errorf("its restart's mark kept (%q: --status says the restart was cut off), its end says the release before is live again: %q\n%s", mark, ops, out)
 	}
 }

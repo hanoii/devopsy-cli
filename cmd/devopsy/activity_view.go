@@ -11,7 +11,6 @@ import (
 	"os"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
@@ -284,14 +283,22 @@ func activitySnapshot(age string) (shown, rest []activity.Entry, pos activity.Po
 		}
 	}
 	shown = r.Entries
+	ended := map[opKey]bool{}
 	for _, e := range more {
 		if e.Parsed && e.Line.Phase == activity.PhaseEnd && unended[keyOf(e.Line)] {
-			shown = append(shown, e)
+			shown, ended[keyOf(e.Line)] = append(shown, e), true
 			continue
 		}
 		rest = append(rest, e)
 	}
-	return append(shown, open...), rest, pos, -1
+	// A record listed before its end was written is no longer open: shown once, by its end, in
+	// --json as in the grid.
+	for _, e := range open {
+		if !ended[keyOf(e.Line)] {
+			shown = append(shown, e)
+		}
+	}
+	return shown, rest, pos, -1
 }
 
 // openRecords are the operations open in the deploy user's environments (deployEnvBases), each
@@ -313,19 +320,9 @@ func openRecords() []activity.Entry {
 			if recs[path].New {
 				continue
 			}
-			start, ok := activity.ReadRecord(path)
-			if !ok {
-				continue
+			if start, state, ok := activity.OpenRecord(path); ok {
+				es = append(es, activity.Parse(activity.OpenLine(state, start)))
 			}
-			state := activity.OpenCut
-			locked, f := activity.Locked(path, syscall.LOCK_SH)
-			if f != nil {
-				f.Close()
-			}
-			if locked {
-				state = activity.OpenRunning
-			}
-			es = append(es, activity.Parse(activity.OpenLine(state, start)))
 		}
 	}
 	return es
