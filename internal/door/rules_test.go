@@ -214,7 +214,7 @@ func TestCheckFileRefusalsSayTheRule(t *testing.T) {
 // A service's labels in a list are checked as in a map: the file is the caller's, and
 // compose takes a list too (docker compose config turns it into these labels), where
 // checkLabels and carriesLabel would leave a role, devopsy's own labels and the vet's
-// prefix unread.
+// labels unread.
 func TestCheckFileLabelsInListForm(t *testing.T) {
 	t.Parallel()
 	for _, label := range []string{"devopsy.role=proxy", "devopsy.env=other-prod", "devopsy.task=owners"} {
@@ -260,7 +260,7 @@ func TestCheckFileUncheckedLabels(t *testing.T) {
 	}
 	for _, verb := range []string{"logs", "down", "ps", "pull", "build"} {
 		if errs := CheckFile(file("ofelia.job-exec.x.command"), testPolicy, verb, &fakePaths{}); len(errs) != 0 {
-			t.Errorf("at %s, a label no prefix covers refused: %v", verb, errs)
+			t.Errorf("at %s, an unchecked label refused: %v", verb, errs)
 		}
 	}
 }

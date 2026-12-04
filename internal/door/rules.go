@@ -84,12 +84,12 @@ func UnderPrefix(key, prefix string) bool {
 
 // LetThrough says whether a label key is one the admin lets through with no vet (Labels).
 func (p Policy) LetThrough(key string) bool {
-	return slices.ContainsFunc(p.Labels, func(label string) bool { return MatchesLabel(key, label) })
+	return matchesAny(key, p.Labels)
 }
 
 // Vetted says whether a label key is a vet's (Vets).
 func (p Policy) Vetted(key string) bool {
-	return slices.ContainsFunc(p.Vets, func(label string) bool { return MatchesLabel(key, label) })
+	return matchesAny(key, p.Vets)
 }
 
 // LabelPasses says whether a label key passes the door's default at a start, a service's or,

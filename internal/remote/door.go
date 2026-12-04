@@ -96,62 +96,21 @@ func decodeDoor(node yaml.Node) (*Door, error) {
 	return d, nil
 }
 
-// checkDoorLabels refuses a label of door: vets: or door: labels: that reads two ways: one
-// door.CheckLabelEntry refuses, a vet with none or no command, and one that overlaps another
-// vet's, devopsy's own or compose's, or, for a vet's, a door: labels: one or image metadata
-// (door.LabelsOverlap): a label matching both would be judged by two vets, by a vet and let
-// through, or let through past the door's own rules. Labels of door: labels: may overlap each
-// other and image metadata, all letting labels through alike.
+// checkDoorLabels refuses a vet with no label or no command, then whatever door.CheckLabels
+// refuses of the vets' labels and door: labels:.
 func checkDoorLabels(vets []DoorVet, labels []string) error {
-	own := []string{"devopsy.*", "com.docker.compose.*"}
-	// Each one's own first, so an empty one is said as empty, never as overlapping.
+	var vetLabels []string
+	// Each one's own first, so a vet with none is said as such, never as overlapping.
 	for _, v := range vets {
 		if v.Label == "" {
 			return errors.New("vets: a vet with no label")
 		}
-		if err := door.CheckLabelEntry(v.Label); err != nil {
-			return fmt.Errorf("vets: %w", err)
-		}
 		if v.Command == "" {
 			return fmt.Errorf("vets: the vet of %s has no command", v.Label)
 		}
+		vetLabels = append(vetLabels, v.Label)
 	}
-	for _, l := range labels {
-		if err := door.CheckLabelEntry(l); err != nil {
-			return fmt.Errorf("labels: %w", err)
-		}
-	}
-	for i, v := range vets {
-		// An image's metadata passes on an image, where a vet's label is refused.
-		for _, m := range door.Metadata() {
-			if door.LabelsOverlap(v.Label, m) {
-				return fmt.Errorf("vets: %s overlaps %s, image metadata the door lets through", v.Label, m)
-			}
-		}
-		for _, w := range vets[i+1:] {
-			if door.LabelsOverlap(v.Label, w.Label) {
-				return fmt.Errorf("vets: %s overlaps the vet of %s", v.Label, w.Label)
-			}
-		}
-		for _, o := range own {
-			if door.LabelsOverlap(v.Label, o) {
-				return fmt.Errorf("vets: %s overlaps %s, whose labels the door's own rules judge", v.Label, o)
-			}
-		}
-	}
-	for _, l := range labels {
-		for _, v := range vets {
-			if door.LabelsOverlap(l, v.Label) {
-				return fmt.Errorf("labels: %s overlaps the vet of %s", l, v.Label)
-			}
-		}
-		for _, o := range own {
-			if door.LabelsOverlap(l, o) {
-				return fmt.Errorf("labels: %s overlaps %s, whose labels the door's own rules judge", l, o)
-			}
-		}
-	}
-	return nil
+	return door.CheckLabels(vetLabels, labels)
 }
 
 // decodeDoorUser reads one project user's entry, under door: users: or in a file of its own.

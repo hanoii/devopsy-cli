@@ -41,7 +41,7 @@ var NotDeployUser = Code{"W0009", "this login is not the server's deploy user"}
 // root writes it, and devopsy never guesses who it names.
 var DeployUserUnread = Code{"W0010", "the server's record of its deploy user cannot be read"}
 
-// VetFailed: the admin's program for a label prefix (door: vets:) did not judge a project's
+// VetFailed: the admin's program for a label (door: vets:) did not judge a project's
 // file: it did not start, refused as the admin's (exit 2, its words above), exited with another
 // status than its own, or printed what no vet prints; VetTimedOut: it did not end within its
 // bound, and was killed. Either refuses the start.
@@ -57,7 +57,7 @@ var (
 var LabelUnchecked = Code{"W0013", "a project's label is one the server neither checks nor lets through"}
 
 // DoorConfigUnread: the deploy user's config of the door (config.yaml's door:, its users'
-// entries) does not read (a key it does not know, a prefix that overlaps another), so the door
+// entries) does not read (a key it does not know, a label that overlaps another), so the door
 // answers no project user's request.
 var DoorConfigUnread = Code{"W0014", "the server's settings for project users do not read"}
 

@@ -99,8 +99,7 @@ func TestDoorUserIsNamedForItsProject(t *testing.T) {
 // (checkDoorLabels): none that door.CheckLabelEntry refuses, no vet with none, none of a vet's
 // overlapping another vet's, a labels: entry or image metadata, and none overlapping devopsy's
 // or compose's, in any case, as the door matches them. A vet's namespace beside a key of image
-// metadata, which no key under it is, reads (maintainers.*, which maintainer as a prefix once
-// refused).
+// metadata, which no key under it is, reads (maintainers.* beside maintainer).
 func TestDoorLabelsRead(t *testing.T) {
 	t.Parallel()
 	decode := func(conf string) (*Door, error) {
@@ -121,7 +120,7 @@ func TestDoorLabelsRead(t *testing.T) {
 		"labels: ['']\n":  "labels: an empty label",
 		"labels: ['*']\n": "labels: * alone",
 		"labels: [a*b]\n": "labels: a*b: a * is only for a namespace",
-		"labels: [a.]\n":  "labels: a.: no label ends in a dot; for every label under it, write a.*",
+		"labels: [a.]\n":  "labels: a.: an entry ending in a dot reads as a namespace; for every label under it, write a.*",
 		"labels: [Traefik.http.*]\nvets:\n  - {label: traefik.*, command: /bin/true}\n": "labels: Traefik.http.* overlaps the vet of traefik.*",
 		"labels: [tr*]\nvets:\n  - {label: traefik.*, command: /bin/true}\n":            "labels: tr* overlaps the vet of traefik.*",
 		"labels: [traefik.enable]\nvets:\n  - {label: traefik.*, command: /bin/true}\n": "labels: traefik.enable overlaps the vet of traefik.*",
@@ -131,7 +130,7 @@ func TestDoorLabelsRead(t *testing.T) {
 		"labels: [a.*, a.b.*, name, io.buildah.*]\n":   "",
 		"vets:\n  - {label: '', command: /bin/true}\n": "vets: a vet with no label",
 		"vets:\n  - {command: /bin/true}\n":            "vets: a vet with no label",
-		"vets:\n  - {label: traefik., command: /a}\n":  "vets: traefik.: no label ends in a dot",
+		"vets:\n  - {label: traefik., command: /a}\n":  "vets: traefik.: an entry ending in a dot",
 		"vets:\n  - {label: traefik.*, command: /a}\n  - {label: Traefik.http.*, command: /b}\n": "vets: traefik.* overlaps the vet of Traefik.http.*",
 		"vets:\n  - {label: autoheal, command: /a}\n  - {label: Autoheal, command: /b}\n":        "vets: autoheal overlaps the vet of Autoheal",
 		"vets:\n  - {label: devopsy.x.*, command: /a}\n":                                         "vets: devopsy.x.* overlaps devopsy.*",

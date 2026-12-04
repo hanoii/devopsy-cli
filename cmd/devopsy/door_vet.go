@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
@@ -76,7 +77,7 @@ type vetOut struct {
 // vetWhat is how the door names a vet in what it says: the project's labels its label matches,
 // a namespace's or one key's, with no word of the vet's own.
 func vetWhat(label string) string {
-	if strings.HasSuffix(label, "*") {
+	if _, ns := door.LabelNamespace(label); ns {
 		return "this server's check of the project's " + label + " labels"
 	}
 	return "this server's check of the project's " + label + " label"

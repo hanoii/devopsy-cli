@@ -749,12 +749,13 @@ starting with what is before a trailing `*`:
 
 ```yaml
 door:
-  labels: [com.nvidia.*, help]
+  labels: [com.nvidia.*, version_major_minor]
 ```
 
-Image metadata needs no listing. It passes on a service and on an image,
-since a base image gives it to every image built on it and a build
-cannot remove an inherited label. These are labels whose convention
+Image metadata needs no listing, and a server cannot turn it off. It
+passes on a service and on an image, in any case, since a base image
+gives it to every image built on it and a build cannot remove an
+inherited label. These are labels whose convention
 names their reader, and that no program acts on in a running container:
 
 - `org.opencontainers.*`, `org.label-schema.*`;
@@ -767,16 +768,19 @@ names their reader, and that no program acts on in a running container:
   `vcs-ref`, `authoritative-source-url`, `distribution-scope`,
   `changelog-url` and `cpe`.
 
-A label that a program on a host can act on is not image metadata, and
-the admin lists it: the rest of `io.k8s.*`, `io.containers.*` (Podman's),
-and `help`, `run` and `install`, which the Atomic CLI runs as commands.
+A label that a program on a host can act on is not image metadata, nor
+one whose namespace names no reader: the rest of `io.k8s.*`,
+`io.containers.*` (Podman's), and `help`, `run` and `install`, which the
+Atomic CLI runs as commands. Listing one is the admin's choice, where
+nothing on the server acts on it. A vet cannot take a namespace that
+holds image metadata, such as `io.k8s.*`.
 
 An entry in `labels` or of a vet matches regardless of case. devopsy
 refuses a config with:
 
 - an empty entry, or a `*` alone or anywhere but at the end;
-- an entry ending in a dot (`traefik.` matches no label; `traefik.*`
-  does);
+- an entry ending in a dot, which reads as a namespace: write
+  `traefik.*`, not `traefik.`;
 - a vet's entry that overlaps another vet's, a `labels` entry or image
   metadata;
 - an entry of either kind that overlaps `devopsy.*` or
