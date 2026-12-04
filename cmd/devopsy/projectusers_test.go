@@ -816,3 +816,20 @@ func TestProjectUsersAddSaysWhatItTakesOver(t *testing.T) {
 		t.Errorf("said %q, want %q", out.String(), want)
 	}
 }
+
+// --project-users add's firewall load that the root run failed and said itself (exit
+// remote.RootSaid) is said once: the error back is the outcome alone (saidAbove), never the
+// run's exit said as a second error.
+func TestProjectUsersAddSaysAFailedFirewallOnce(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	// Docker with the util image, made today, whose root run says its failure and exits so.
+	docker := filepath.Join(dir, "docker")
+	write(t, docker, "#!/bin/sh\ncase \"$1\" in\n  image) echo \"sha256:1 $(date -u +%Y-%m-%dT%H:%M:%SZ)\" ;;\n  run) echo 'devopsy: error: devopsy-firewall.service did not load devopsy'\"'\"'s firewall' >&2; exit "+fmt.Sprint(remote.RootSaid)+" ;;\nesac\n", 0o755)
+	run := firewallRun(remote.FirewallInstall(true), true)
+	run.Docker, run.Stderr = docker, new(bytes.Buffer)
+	_, err := doorFirewallLoad(run)
+	if !errors.As(err, new(saidAbove)) {
+		t.Errorf("a load the run said failed came back as %v, said again as an error", err)
+	}
+}
