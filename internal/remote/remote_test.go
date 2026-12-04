@@ -344,8 +344,10 @@ func TestScriptsDevopsyCalls(t *testing.T) {
 					t.Errorf("%s: a devopsy call whose stderr is /dev/null gets the token:\n%s", name, line)
 				}
 			}
+			// From the match's end: one that starts with the separator before the call (|| in
+			// "a || devopsy ... 2>/dev/null") would end its command there.
 			for _, m := range function.FindAllStringIndex(line, -1) {
-				if muted(line, m[0]) {
+				if muted(line, m[1]) {
 					t.Errorf("%s: a call of the devopsy function whose stderr is /dev/null gets the token:\n%s", name, line)
 				}
 			}

@@ -52,7 +52,7 @@ fi
 : >"$rel.tmp/` + PendingFile + `"
 mv "$rel.tmp" "$rel"
 # The upload's note in the activity log: where the release came from (its record).
-devopsy ` + ActivityWriteFlag + ` note ` + activity.KindUpload + ` --env ` + Quote(t.Path) + ` --pid "$$" --release-dir "$rel" </dev/null >/dev/null 2>&1 || true
+` + activityWrite + ` note ` + activity.KindUpload + ` --env ` + Quote(t.Path) + ` --pid "$$" --release-dir "$rel" </dev/null >/dev/null 2>&1 || true
 echo "$id"
 `
 }

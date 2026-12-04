@@ -202,7 +202,7 @@ else
 var ActivitySweep = `for act_f in "$base"/` + activity.RecordPrefix + `*; do
   [ -e "$act_f" ] || break
   {
-` + indent(SweepState, "    ") + `  } 2>/dev/null | devopsy ` + ActivityWriteFlag + ` sweep "$base" >/dev/null 2>&1 || true
+` + indent(SweepState, "    ") + `  } 2>/dev/null | ` + activityWrite + ` sweep "$base" >/dev/null 2>&1 || true
   break
 done
 `
