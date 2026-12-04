@@ -106,3 +106,30 @@ func TestReview3SweepRestoreDataCutWhereStatusSays(t *testing.T) {
 		}
 	}
 }
+
+// Review 3 (bug the branch adds): a run step failing past the switch sets the end's result to
+// back ("<prev> is live again") as soon as current goes back, before the restart that would make
+// it so has run. Whatever ends the script under set -e from there (here the warning right after
+// it failing to write, as a full disk fails every --say into the server's log) writes that end,
+// while the restart's mark stays and --status says the restart was cut off with its run step
+// perhaps never run. With no result set until the restart's outcome, act_ph=live leaves the end
+// to the sweep, which words it as --status does (at restart).
+func TestReview3BackSetBeforeTheRestartRan(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	// The server's devopsy, its warning that current went back failing as a write does.
+	replaceFake(t, filepath.Join(filepath.Dir(s.root), "bin", "devopsy"), "#!/bin/sh\ncase \"$*\" in *'--say warning'*'current is back to'*) exit 1 ;; esac\nexec "+remote.Quote(binary)+" \"$@\"\n")
+	once := filepath.Join(t.TempDir(), "failed-once")
+	before := len(activityLines(t, host))
+	out, code := s.run([]string{"FAKE_FAIL_ONCE=" + once}, "@prod", "--release")
+	if code == 0 {
+		t.Fatalf("the release went through:\n%s", out)
+	}
+	base := filepath.Join(s.root, "shop", "prod")
+	mark := readString(filepath.Join(base, remote.ActivatingFile))
+	ops := opsSummary(t, activityLines(t, host), before)
+	if strings.Contains(mark, "\trestart\t") && strings.Contains(strings.Join(ops, "\n"), " end back ") {
+		t.Errorf("its restart's mark kept (%q: --status says the restart was cut off), its end says the release before is live again: %q\n%s", mark, ops, out)
+	}
+}
