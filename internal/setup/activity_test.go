@@ -16,7 +16,8 @@ import (
 // rotated files set here, so a server's logrotate.conf (a global dateext, olddir, zstd,
 // extension .log, undone by an extension the log's name does not end with) never
 // moves them from where the reader and lastaction find them (path.N, path.N.gz); the new log
-// the deploy user's in its group; the flag lifted and set again whatever the server keeps,
+// the deploy user's in its group, their names quoted for logrotate and for lastaction's shell
+// (a name with a space or a quote stays one word); the flag lifted and set again whatever the server keeps,
 // each a no-op where it keeps none, so the text never follows a read of the flag.
 func TestLogrotateText(t *testing.T) {
 	t.Parallel()
@@ -24,8 +25,8 @@ func TestLogrotateText(t *testing.T) {
 	for _, want := range []string{Header + "\n", "/var/lib/devopsy/activity.log {\n", "\tmonthly\n", "\tmaxsize 10485760\n", "\tmaxage 366\n", "\trotate 366\n",
 		"\tstart 1\n", "\tnodateext\n", "\textension .devopsy\n", "\tnoolddir\n", "\tnocopy\n", "\tnocopytruncate\n", "\tnomail\n",
 		"\tcompress\n", "\tdelaycompress\n", "\tcompresscmd gzip\n", "\tuncompresscmd gunzip\n", "\tcompressext .gz\n", "\tcompressoptions -6\n",
-		"\tcreate 0640 deploy adm\n", "\tprerotate\n\t\tchattr -a /var/lib/devopsy/activity.log 2>/dev/null || :\n\tendscript\n",
-		"\tpostrotate\n\t\tchattr +a /var/lib/devopsy/activity.log 2>/dev/null || :\n\tendscript\n", "\t\t\tchown root:adm \"$f\" && chmod 0640 \"$f\"\n"} {
+		"\tcreate 0640 \"deploy\" \"adm\"\n", "\tprerotate\n\t\tchattr -a /var/lib/devopsy/activity.log 2>/dev/null || :\n\tendscript\n",
+		"\tpostrotate\n\t\tchattr +a /var/lib/devopsy/activity.log 2>/dev/null || :\n\tendscript\n", "\t\t\tchown 'root:adm' \"$f\" && chmod 0640 \"$f\"\n"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("no %q in:\n%s", want, got)
 		}
@@ -36,8 +37,11 @@ func TestLogrotateText(t *testing.T) {
 	if strings.HasSuffix(activity.Path, ".devopsy") {
 		t.Errorf("the log's name ends with the extension it sets, which then moves after the number")
 	}
-	if other := LogrotateText("deploy", "1000", 1<<20, 30); !strings.Contains(other, "\tcreate 0640 deploy 1000\n") || !strings.Contains(other, "\trotate 30\n") {
+	if other := LogrotateText("deploy", "1000", 1<<20, 30); !strings.Contains(other, "\tcreate 0640 \"deploy\" \"1000\"\n") || !strings.Contains(other, "\trotate 30\n") {
 		t.Errorf("another group and age:\n%s", other)
+	}
+	if odd := LogrotateText("dep loy", "a'dm", 1<<20, 30); !strings.Contains(odd, "\tcreate 0640 \"dep loy\" \"a'dm\"\n") || !strings.Contains(odd, "\t\t\tchown 'root:a'\\''dm' \"$f\"") {
+		t.Errorf("names with a space and a quote:\n%s", odd)
 	}
 }
 

@@ -136,7 +136,8 @@ func LogrotateText(user, group string, maxSize int64, maxDays int) string {
 		"uncompresscmd gunzip",
 		"compressext .gz",
 		"compressoptions -6",
-		fmt.Sprintf("create %04o %s %s", ActivityFileMode, user, group),
+		// Quoted, as logrotate reads a word: a name with a space stays one.
+		fmt.Sprintf("create %04o \"%s\" \"%s\"", ActivityFileMode, user, group),
 	} {
 		b.WriteString("\t" + l + "\n")
 	}
@@ -145,9 +146,12 @@ func LogrotateText(user, group string, maxSize int64, maxDays int) string {
 	b.WriteString("\tlastaction\n")
 	b.WriteString("\t\tfor f in " + activity.Path + ".*; do\n")
 	b.WriteString("\t\t\t[ -f \"$f\" ] && [ ! -L \"$f\" ] || continue\n")
-	b.WriteString(fmt.Sprintf("\t\t\tchown root:%s \"$f\" && chmod %04o \"$f\"\n", group, ActivityFileMode))
+	b.WriteString(fmt.Sprintf("\t\t\tchown %s \"$f\" && chmod %04o \"$f\"\n", shellWord("root:"+group), ActivityFileMode))
 	b.WriteString("\t\tdone\n")
 	b.WriteString("\tendscript\n")
 	b.WriteString("}\n")
 	return b.String()
 }
+
+// shellWord is s as one word of a shell, single-quoted.
+func shellWord(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
