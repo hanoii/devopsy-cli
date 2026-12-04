@@ -224,7 +224,9 @@ docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:stable -s sh install.
 ## Releasing devopsy
 
 - Tag `vX.Y.Z` on `main` and push the tag: the release workflow (`release.yml`) tests, and GoReleaser (`.goreleaser.yaml`) publishes the binaries and `checksums.txt`.
-- A release with a breaking change or a step a server needs to upgrade (for example a package to install, `--project-users add` again) opens its GitHub release with a "Before you upgrade" section, each step in order, added with `gh release edit` once GoReleaser published it: the changelog lists only commit subjects, and a server upgraded without the step breaks.
+- A change with a breaking change or a step a server needs to upgrade (for example a package to install, `--project-users add` again) writes that step in `UPGRADE-NEXT.md` in the commit that makes it, the whole "Before you upgrade" section the next release opens with (`scripts/release-header`, `--release-header` in `release.yml`): the changelog lists only commit subjects, and a server upgraded without the step breaks.
+- Every change keeps `UPGRADE-NEXT.md` one section in order until the release, a step on what an earlier one touches (the same setting, server or command) merged into it, and one a later change made needless removed: an admin reads it once, before upgrading.
+- Once a release is published, `UPGRADE-NEXT.md` is emptied in a commit of its own, which the release workflow relies on: it refuses a tag whose file is unchanged since the previous tag.
 - A security fix on the operator's side raises `matchFloor` (`cmd/devopsy/update.go`) to the release that carries it: `--match-server-version` would otherwise go back to one without it when a server answers so.
 - `scripts/devopsy` runs devopsy built from the checkout, uncommitted changes included, for trying a change by hand.
 

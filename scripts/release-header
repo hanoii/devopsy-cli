@@ -1,0 +1,14 @@
+#!/bin/sh
+# release-header <tag>: the release workflow's read of UPGRADE-NEXT.md, which opens the tag's
+# GitHub release as its "Before you upgrade" section. Prints the file's path when it holds that
+# section and nothing when it is empty; fails when it is unchanged since the previous tag, the
+# previous release's steps never emptied after it, which the release would publish again.
+set -eu
+tag=$1
+file=UPGRADE-NEXT.md
+[ -s "$file" ] || exit 0
+if prev=$(git describe --tags --abbrev=0 "$tag^" 2>/dev/null) && git diff --quiet "$prev" "$tag" -- "$file"; then
+	echo "$file holds $prev's steps, unchanged since: empty it, or write $tag's" >&2
+	exit 1
+fi
+echo "$file"
