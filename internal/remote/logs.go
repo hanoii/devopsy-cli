@@ -1,6 +1,9 @@
 package remote
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // A release's logs on the server: the session's saved, both read back for --log.
 
@@ -24,8 +27,10 @@ cat %s "$d/%s"
 // written, for the operator to join (joinLogs): the server log's tokens
 // (ProofsFile), the session's (LogFile) and the server's (ServerLogFile),
 // in that order (LogFiles), each after its size in bytes on a line of its
-// own and read once, from a copy, so no line of a log, and no log written
-// meanwhile, ends a part.
+// own, then that many of its bytes, so a log written meanwhile never ends
+// a part: a file not there an empty part, a read that fails an error
+// naming its file, with the tool's own words, never an empty part. No
+// copy: a server whose disk is full still shows its logs.
 func LogReadScript(t *Target, prefix string) string {
 	s := "set -eu\n" + basePrelude(t)
 	if prefix == "" {
@@ -48,18 +53,13 @@ d="$base/releases/$r"
 `, Quote(prefix), Quote(prefix), LogFile, ServerLogFile)
 	}
 	s += `devopsy --say info "the logs in $d"
-umask 077
-lr_copy=
-trap 'rm -f "$lr_copy"' EXIT
-trap 'rm -f "$lr_copy"; exit 130' INT TERM HUP
-lr_copy=$(mktemp "${TMPDIR:-/tmp}/devopsy-log.XXXXXXXXXX") || exit 1
+for lr_f in ` + strings.Join(LogFiles, " ") + `; do
+  [ -e "$d/$lr_f" ] || { echo 0; continue; }
+  # BSD head takes no count of 0.
+  lr_n=$(wc -c <"$d/$lr_f") && lr_n=$(printf '%s' "$lr_n" | tr -d ' ') && echo "$lr_n" && { [ "$lr_n" = 0 ] || head -c "$lr_n" "$d/$lr_f"; } ||
+    { devopsy --say error "could not read $d/$lr_f"; exit 1; }
+done
 `
-	for _, f := range LogFiles {
-		s += `cat "$d/` + f + `" >"$lr_copy" 2>/dev/null || : >"$lr_copy"
-wc -c <"$lr_copy" | tr -d ' '
-cat "$lr_copy"
-`
-	}
 	return s
 }
 

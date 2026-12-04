@@ -12,7 +12,8 @@ Two logs per release, never overlapping, neither rewritten, pruned with it. Code
 - Local steps' output is not piped into the log: it would lose its terminal.
 - The server's log (`ServerLogFile`) holds the raw lines from each switch on (internals/sessions.md), each part ending with its end's time and exit code (`fo_end`), written once the tail relayed the rest so the session never shows it.
 - Each part of the server's log has its token in `ProofsFile` beside it, the session user's alone, written before the part (`proofsKept`, in `followOutput`, the cancel's part and `releaseTarDetached`), and a script with no token writes none: `--log` proves a line by a token of that file, never by one the log names.
-- `LogReadScript` prints each of `LogFiles` (the proofs, the session's log, the server's log) after its size, each copied once first into a 0600 file it removes however it ends (`INT`, `TERM`, `HUP` and `EXIT`), and `logParts` reads them by those sizes: a line of a log ends no part.
+- `LogReadScript` prints each of `LogFiles` (the proofs, the session's log, the server's log) after its size, read once (`wc -c`), then that many of its bytes (`head -c`), writing no file of its own, and `logParts` reads them by those sizes: a line of a log, or one written meanwhile, ends no part.
+- A file `LogReadScript` finds not there is an empty part, and any other failure to read one an error naming the file, the tool's own words beside it, exit 1: a read that failed must never show as a release that logged nothing.
 - No first size is no log read, an error unless the script refused and said why, never an empty log (`logParts`).
 - A frame of the server's log whose token `ProofsFile` lacks shows as its text, unproven, by the reader's one rule on such frames (internals/sessions.md), wherever it starts in its line: `--log` shows no token.
 - The upload's stdout, the release's id, is its answer, never a line of the session's log.

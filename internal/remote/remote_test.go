@@ -804,49 +804,32 @@ func fakeDevopsy(t *testing.T) string {
 	return "PATH=" + bin + ":/usr/bin:/bin"
 }
 
-// --log's read leaves no copy of a release's files behind when it is ended (a session's watcher's
-// TERM, a hangup, a Ctrl-C) while it reads one: the copy holds the release's proofs.
-func TestLogReadRemovesItsCopyWhenEnded(t *testing.T) {
+// --log's read of a release's file that is there but does not read fails, saying so with the
+// file's name, the tool's own words beside it, and prints no part of it: never an empty log, as
+// if the release had logged nothing (a file not there is an empty part, TestAfterSwitchSurvives).
+func TestLogReadFailsNamingTheFile(t *testing.T) {
 	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a file of mode 0")
+	}
 	path := fakeDevopsy(t)
-	root, tmp := t.TempDir(), t.TempDir()
+	root := t.TempDir()
 	tg := &Target{Name: "prod", Path: "shop/prod", Project: &Project{Name: "shop"}}
 	rel := filepath.Join(root, "shop/prod/releases/20261001000000")
 	write(t, filepath.Join(rel, ProofsFile), "0123456789abcdef0123456789abcdef\n")
-	// The session's log a FIFO: the read copies it once the proofs' copy is made.
-	fifo := filepath.Join(rel, LogFile)
-	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+	write(t, filepath.Join(rel, LogFile), "2026-10-01 00:00:00=devopsy: current is now 20261001000000\n")
+	if err := os.Chmod(filepath.Join(rel, LogFile), 0); err != nil {
 		t.Fatal(err)
 	}
-	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGHUP, syscall.SIGINT} {
-		cmd := exec.Command("sh", "-c", LogReadScript(tg, ""))
-		cmd.Env = []string{path, "FAKE_ROOT=" + root, "TMPDIR=" + tmp}
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-		if err := cmd.Start(); err != nil {
-			t.Fatal(err)
-		}
-		// Its cat holds the FIFO open (a writer's open that does not wait succeeds only then),
-		// and waits on it for bytes this writer never sends: the signal reaches it there, never
-		// in the gap before its fork, where the shell would hold its trap until cat ended.
-		var w *os.File
-		for deadline := time.Now().Add(startWait); ; time.Sleep(10 * time.Millisecond) {
-			var err error
-			if w, err = os.OpenFile(fifo, os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
-				break
-			}
-			if time.Now().After(deadline) {
-				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-				_ = cmd.Wait()
-				t.Fatalf("%v: the read never opened the log: %v", sig, err)
-			}
-		}
-		_ = syscall.Kill(-cmd.Process.Pid, sig)
-		_ = cmd.Wait()
-		w.Close()
-		if left, _ := os.ReadDir(tmp); len(left) > 0 {
-			t.Errorf("%v: the read left %s", sig, left[0].Name())
-			os.Remove(filepath.Join(tmp, left[0].Name()))
-		}
+	cmd := exec.Command("sh", "-c", LogReadScript(tg, ""))
+	cmd.Env = []string{path, "FAKE_ROOT=" + root}
+	var said bytes.Buffer
+	cmd.Stderr = &said
+	out, err := cmd.Output()
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) || ee.ExitCode() != 1 || string(out) != "33\n0123456789abcdef0123456789abcdef\n" ||
+		!strings.Contains(said.String(), "devopsy: error: could not read "+filepath.Join(rel, LogFile)+"\n") || !strings.Contains(said.String(), "ermission denied") {
+		t.Errorf("a log that does not read (%v) printed %q, said:\n%s", err, out, said.String())
 	}
 }
 
