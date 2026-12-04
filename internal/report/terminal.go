@@ -876,21 +876,40 @@ type relayOwn struct {
 }
 
 func (o relayOwn) Write(p []byte) (int, error) {
-	r := o.r
-	r.mu.Lock()
-	defer r.mu.Unlock()
 	if len(p) == 0 {
 		return 0, nil
 	}
+	err := o.r.own(p[len(p)-1] != '\n', func(pre string) error {
+		_, err := io.WriteString(o.to, pre+string(p))
+		return err
+	})
+	if err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+// OwnLine runs write, a whole line of the relaying server's own going to more than one writer
+// (the session framed, a file plain), under r's lock with what ends the passed-on row r left
+// open ("\n", else ""): the row ends in each, and no byte the relay passes on comes between.
+func (r *Relay) OwnLine(write func(pre string)) {
+	_ = r.own(false, func(pre string) error {
+		write(pre)
+		return nil
+	})
+}
+
+// own is every write of the relaying server's own: write, under r's lock, given what ends the
+// passed-on row left open; open says the write leaves the server's own row unended.
+func (r *Relay) own(open bool, write func(pre string) error) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	pre := ""
 	if !r.start {
 		pre, r.start = "\n", true
 	}
-	r.open = p[len(p)-1] != '\n'
-	if _, err := io.WriteString(o.to, pre+string(p)); err != nil {
-		return 0, err
-	}
-	return len(p), nil
+	r.open = open
+	return write(pre)
 }
 
 // TerminalMode is a terminal's mode (its echo, its line editing) as it was when saved, for

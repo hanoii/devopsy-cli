@@ -31,7 +31,10 @@ import (
 var version = "dev"
 
 func main() {
-	os.Exit(run())
+	code := run()
+	// The file a sync keeps once its session is gone, if any, with what its reader still holds.
+	errOut.close()
+	os.Exit(code)
 }
 
 func run() int {

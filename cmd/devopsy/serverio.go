@@ -122,12 +122,14 @@ type quietWriter struct {
 	// plain is the file's copy of what passes as it came, with the frames of a devopsy this one
 	// started taken out by the session's token (proofEnv): the file is other users' to read.
 	plain io.Writer
+	// open says the file's last row is unended.
+	open bool
 }
 
 // Own writes text, devopsy's own lines, framed with the session's token
-// (report.Frames) to the session alone, and as it is to the file: a frame
-// holds the token, which the file's other readers must never see. Without
-// a token it writes nothing, and the Logger writes text as before.
+// (report.Frames) to the session alone, and as it is to the file (line):
+// a frame holds the token, which the file's other readers must never see.
+// Without a token it writes nothing, and the Logger writes text as before.
 func (q *quietWriter) Own(text string) bool {
 	q.mu.Lock()
 	token, r := q.proof, q.relay
@@ -135,19 +137,38 @@ func (q *quietWriter) Own(text string) bool {
 	if token == "" {
 		return false
 	}
-	var session io.Writer = q.w
-	if r != nil {
-		session = r.OwnTo(q.w)
-	}
-	for _, f := range report.Frames(token, text, false) {
-		_, _ = session.Write(f)
-	}
-	q.mu.Lock()
-	if q.file != nil {
-		_, _ = q.file.Write([]byte(text))
-	}
-	q.mu.Unlock()
+	q.line(r, report.Frames(token, text, false), text)
 	return true
+}
+
+// line writes one of devopsy's lines with the session's token, its own or one it relays: frames
+// to the session alone and text, its words, to the file, each after what ends the row left open
+// there (a child's through the relay r, nil for none; any row in the file), and through a relay
+// in one write under its lock, so no byte of the child's comes between.
+func (q *quietWriter) line(r *report.Relay, frames [][]byte, text string) {
+	write := func(pre string) {
+		if pre != "" {
+			_, _ = io.WriteString(q.w, pre)
+		}
+		for _, f := range frames {
+			_, _ = q.w.Write(f)
+		}
+		q.mu.Lock()
+		defer q.mu.Unlock()
+		if q.plain == nil {
+			return
+		}
+		if q.open {
+			text = "\n" + text
+		}
+		_, _ = io.WriteString(q.plain, text)
+		q.open = !strings.HasSuffix(text, "\n")
+	}
+	if r == nil {
+		write("")
+		return
+	}
+	r.OwnLine(write)
 }
 
 // relayed writes line, one a child's server's devopsy proved, through r: with the session's token
@@ -163,15 +184,7 @@ func (q *quietWriter) relayed(r *report.Relay, line string) {
 		return
 	}
 	text := r.Mark() + line
-	session := r.OwnTo(q.w)
-	for _, f := range report.Frames(token, text, true) {
-		_, _ = session.Write(f)
-	}
-	q.mu.Lock()
-	if q.file != nil {
-		_, _ = q.file.Write([]byte(text + "\n"))
-	}
-	q.mu.Unlock()
+	q.line(r, report.Frames(token, text, true), text+"\n")
 }
 
 // Unwrap is the writer q writes to: a logger on q speaks on the terminal that is (report).
@@ -192,11 +205,26 @@ func (q *quietWriter) Write(p []byte) (int, error) {
 func (q *quietWriter) raw(p []byte) (int, error) {
 	_, _ = q.w.Write(p)
 	q.mu.Lock()
-	if q.plain != nil {
+	if q.plain != nil && len(p) > 0 {
 		_, _ = q.plain.Write(p)
+		q.open = p[len(p)-1] != '\n'
 	}
 	q.mu.Unlock()
 	return len(p), nil
+}
+
+// close lets go of the file: what its reader still holds (a line whose end never came) is
+// written to it as it came first.
+func (q *quietWriter) close() {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if r, ok := q.plain.(*report.ProofReader); ok {
+		r.Flush()
+	}
+	if q.file != nil {
+		_ = q.file.Close()
+	}
+	q.file, q.plain = nil, nil
 }
 
 // rawQuiet is a quietWriter's writer past its relay, the relay's own.
@@ -214,7 +242,7 @@ func (q *quietWriter) keep(base string) {
 		return
 	}
 	q.mu.Lock()
-	q.file, q.plain = f, f
+	q.file, q.plain, q.open = f, f, false
 	if q.proof != "" {
 		q.plain = report.NewProofReader(report.AsSink(f)).Token(q.proof)
 	}

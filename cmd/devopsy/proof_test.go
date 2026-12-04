@@ -62,8 +62,9 @@ func readProven(out []byte, token string) string {
 
 // errOut with the session's token proves devopsy's own lines on the session, never painted, while
 // a tool's bytes written to it pass as they are; the file a sync keeps once its session is gone
-// (keep) gets the lines plain, with no frame and no token. Through a relay (a sync's push, its
-// child's rows) the same, a child's row left unended ended first.
+// (keep) gets the lines plain, with no frame and no token, and what its reader still holds when
+// it closes (a frame cut short). Through a relay (a sync's push, its child's rows) the same, a
+// child's row left unended ended first.
 func TestErrOutProvesItsOwnLines(t *testing.T) {
 	t.Parallel()
 	for _, relayed := range []bool{false, true} {
@@ -83,11 +84,13 @@ func TestErrOutProvesItsOwnLines(t *testing.T) {
 		log.Info("copying @prod into @dev")
 		_, _ = q.Write([]byte(" Container app-1  Started\n"))
 		log.Error("the copy failed")
+		_, _ = q.Write([]byte("\x1e" + proofToken + ":cut short"))
+		q.close()
 		want := "[P:devopsy: copying @prod into @dev] Container app-1  Started\n[P:devopsy: error: the copy failed]"
 		if relayed {
 			want = "@dev: rsync 10%\n" + want
 		}
-		if got := readProven(session.Bytes(), proofToken); got != want {
+		if got := readProven(session.Bytes(), proofToken); !strings.HasPrefix(got, want) {
 			t.Errorf("relayed %v: the session read %q, want %q", relayed, got, want)
 		}
 		kept, err := os.ReadFile(filepath.Join(base, syncLog))
@@ -95,7 +98,7 @@ func TestErrOutProvesItsOwnLines(t *testing.T) {
 			t.Fatal(err)
 		}
 		if strings.Contains(string(kept), proofToken) || strings.ContainsAny(string(kept), "\x1e\x1f") ||
-			!strings.Contains(string(kept), "devopsy: copying @prod into @dev\n Container app-1  Started\ndevopsy: error: the copy failed\n") {
+			!strings.Contains(string(kept), "devopsy: copying @prod into @dev\n Container app-1  Started\ndevopsy: error: the copy failed\ncut short") {
 			t.Errorf("relayed %v: the kept file holds %q", relayed, kept)
 		}
 	}
