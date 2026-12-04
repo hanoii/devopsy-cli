@@ -510,9 +510,11 @@ func cleanEnv(projectName string) []string {
 	for k, v := range childAddress(childTyped(), childHint(), projectName) {
 		env = append(env, k+"="+v)
 	}
-	// The session's token from memory, taken out of the environment at the start: the child's
-	// devopsy on this server says its lines in the push's session.
-	return proofEnv(append(env, "COMPOSE_PROJECT_NAME="+projectName))
+	// The session's token from memory, taken out of the environment at the start, only when it
+	// came in the variable (sayProof: a push, a script of devopsy's own): the child's devopsy on
+	// this server says its lines in the push's session, a --say among them proven. One a
+	// project's file called, the token at a descriptor, hands on none: its words are the file's.
+	return report.WithProof(append(env, "COMPOSE_PROJECT_NAME="+projectName), sayProof)
 }
 
 // childTyped and childHint are a sync's child, in a sync's own processes, as typed and as a

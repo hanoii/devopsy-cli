@@ -365,3 +365,32 @@ func TestCarryProofTakesTheFirstThatHoldsIt(t *testing.T) {
 		f.Close()
 	}
 }
+
+// A same-server --sync-exec hands its devopsy the token's variable only when it took the token
+// from that variable (sayProof: a push, a script of devopsy's own), so its --say proves; one a
+// project's file calls, the token at a descriptor (report.ProofFDEnv), hands on none, and a --say
+// it runs says the file's own words, unproven.
+func TestSyncExecHandsTheVariableOnlyFromTheVariable(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	tok := filepath.Join(t.TempDir(), "token")
+	write(t, tok, proofToken, 0o600)
+	run := func(env ...string) string {
+		t.Helper()
+		cmd := exec.Command("sh", "-c", `exec 3<"$0"; exec "$@"`, tok, binary, "--sync-exec", remote.SayFlag, "error", "said by the exec")
+		cmd.Dir = dir
+		cmd.Env = append([]string{"PATH=" + fakeBin(t) + ":/usr/bin:/bin", "DEVOPSY_HOME=" + t.TempDir(), "HOME=" + t.TempDir(),
+			remote.SyncToDirEnv + "=" + filepath.Join(dir, "current"), remote.SyncToProjectEnv + "=shop", remote.ProofForgedEnv + "=1"}, env...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("--sync-exec --say (%v): %q", err, out)
+		}
+		return readProven(out, proofToken)
+	}
+	if got, want := run(report.ProofEnv+"="+proofToken), "[P:devopsy: error: said by the exec]"; got != want {
+		t.Errorf("from the variable: %q, want %q", got, want)
+	}
+	if got, want := run(report.ProofFDEnv+"=3"), "devopsy: error: said by the exec\n"; got != want {
+		t.Errorf("from a descriptor: %q, want %q", got, want)
+	}
+}
