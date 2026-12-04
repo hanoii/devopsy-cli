@@ -14,7 +14,8 @@ import (
 
 // A docker that answers "No such image" (ErrNoImage, an answer its caller acts on) passes on what
 // else it said as a docker that answers does (report.Logger.Settle): sudo's warning and the door's
-// client's proven warning, never dropped with Docker's own words.
+// client's proven warning, never dropped with Docker's own words, which are the answer and go no
+// further. Only Docker's words answer so: a line the door's client proved is devopsy's failure.
 //
 // Review round 5, a bug: dockerAnswer tells ErrNoImage by h.Text(), every byte held, proven lines
 // included, and returns before Settle, so whatever was said beside Docker's "No such image" is
@@ -45,6 +46,18 @@ exit 1
 		if !strings.Contains(said.String(), line) {
 			t.Errorf("dropped %q beside No such image, said:\n%s", line, said.String())
 		}
+	}
+	if strings.Contains(said.String(), "No such image") {
+		t.Errorf("Docker's answer said on:\n%s", said.String())
+	}
+	if err := testfile.Write(docker, []byte(`#!/bin/sh
+printf '\036%s:%s\037%s\n' "$`+report.ProofEnv+`" "devopsy: error: No such image: app:1" "$`+report.ProofEnv+`" >&2
+exit 1
+`), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dockerAnswer(exec.Command(docker), true); errors.Is(err, ErrNoImage) || !strings.Contains(report.OneLine(err), "No such image") {
+		t.Errorf("a line the door's client proved answered as Docker's: %v", err)
 	}
 }
 

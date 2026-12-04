@@ -27,14 +27,17 @@ func (d CLI) run(args ...string) (string, error) {
 }
 
 // dockerAnswer is what cmd, a docker, printed, what it said on its stderr passed on as it said it
-// (report.Logger.Settle), else its failure: ErrNoImage for an image Docker has not, else one
-// error of what it said, the door's client's error line (door: its lines alone are proven), what
-// it held replayed as it said it (report.Said), or Docker's words.
+// (report.Logger.Settle), else its failure: ErrNoImage for an image Docker has not, in words no
+// devopsy proved, the rest of what it said passed on, else one error of what it said, the door's
+// client's error line (door: its lines alone are proven), what it held replayed as it said it
+// (report.Said), or Docker's words.
 func dockerAnswer(cmd *exec.Cmd, door bool) (string, error) {
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	h, err := heldRun(cmd, door)
-	if err != nil && strings.Contains(h.Text(), "No such image") {
+	if _, other := h.Lines(); err != nil && slices.ContainsFunc(other, noSuchImage) {
+		// An answer its caller acts on: Docker's own line is that answer, the rest goes on.
+		_ = report.Default().Settle(h.Without(noSuchImage), nil, nil)
 		return "", ErrNoImage
 	}
 	err = report.Default().Settle(h, err, func(words string, err error) error {
@@ -48,6 +51,9 @@ func dockerAnswer(cmd *exec.Cmd, door bool) (string, error) {
 	}
 	return out.String(), nil
 }
+
+// noSuchImage says whether line, words no devopsy proved, is Docker's for an image it has not.
+func noSuchImage(line string) bool { return strings.Contains(line, "No such image") }
 
 // heldRun runs cmd with its stderr held, read apart by a token of its own when prove (a devopsy
 // it starts, never Docker: report.Holding): what it said comes back in order, its own lines the

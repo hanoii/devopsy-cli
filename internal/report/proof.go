@@ -321,6 +321,31 @@ func (h *Held) provedError() bool {
 	return false
 }
 
+// Without is h but its other bytes' lines drop says to leave out (an answer its caller takes from
+// them), its own lines and the rest in order as they were.
+func (h *Held) Without(drop func(line string) bool) *Held {
+	out := &Held{}
+	var rest strings.Builder
+	flush := func() {
+		for _, l := range strings.SplitAfter(rest.String(), "\n") {
+			if l != "" && !drop(strings.TrimRight(l, "\r\n")) {
+				_, _ = out.Write([]byte(l))
+			}
+		}
+		rest.Reset()
+	}
+	for _, x := range h.parts {
+		if x.own {
+			flush()
+			out.Proven(x.text)
+		} else {
+			rest.WriteString(x.text)
+		}
+	}
+	flush()
+	return out
+}
+
 // Lines are h's own lines, and its other bytes' lines but blank ones, apart.
 func (h *Held) Lines() (own, other []string) {
 	var rest strings.Builder
