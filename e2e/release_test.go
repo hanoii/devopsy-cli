@@ -87,4 +87,3 @@ func TestVarsRenamesForeignFile(t *testing.T) {
 		t.Errorf("not renamed into place with its mode (inode before %s): %s", strings.TrimSpace(before), after)
 	}
 }
-

@@ -347,7 +347,9 @@ func TestAHeldErrorGoingOnIsAWarning(t *testing.T) {
 	t.Parallel()
 	const lines = "devopsy: error: W0014: refused\ndevopsy: | report W0014 to the server's admin\n"
 	const warned = "devopsy: warning: W0014: refused\ndevopsy: | report W0014 to the server's admin\n"
-	said := func() error { return fmt.Errorf("docker tag: %w", &Said{Held: heldOf(lines), Err: errors.New("exit status 2")}) }
+	said := func() error {
+		return fmt.Errorf("docker tag: %w", &Said{Held: heldOf(lines), Err: errors.New("exit status 2")})
+	}
 	for _, c := range []struct {
 		name string
 		say  func(l *Logger, err error)
