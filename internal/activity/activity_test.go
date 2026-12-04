@@ -649,6 +649,29 @@ func TestReadSinceThroughARotation(t *testing.T) {
 	}
 }
 
+// ReadSince reads through a rotation's first moment, the log renamed and its new one not made
+// yet (openPast), as the writer does: never an error, which says the server has no log.
+func TestReadSinceThroughARotationsRename(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "activity.log")
+	line := `{"op":"1.a","kind":"upload","phase":"note"}` + "\n"
+	if err := testfile.Write(path+".1", []byte(line), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	made := make(chan error, 1)
+	go func() {
+		time.Sleep(20 * time.Millisecond)
+		made <- testfile.Write(path, nil, 0o640)
+	}()
+	r, err := ReadSince(path, time.Time{})
+	if err := <-made; err != nil {
+		t.Fatal(err)
+	}
+	if err != nil || len(r.Entries) != 1 {
+		t.Errorf("a read during a rotation's rename: %v, %d lines", err, len(r.Entries))
+	}
+}
+
 // Follow reads to its end the file it was reading when the log rotates, whatever name that file
 // has by then: a line written to it after Follow's last poll is followed even where the file is
 // no longer path.1 (rotated again, or compressed, before the next poll).
