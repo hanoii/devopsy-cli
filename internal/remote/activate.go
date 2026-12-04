@@ -586,7 +586,7 @@ out="$rel/` + ServerLogFile + `"
 # release not live, rather than at the log's first write after it.
 if ! (umask 077; : >>"$out"); then
   set +e
-` + a.undoLocked() + `  not_live 1 "the server log's creation"
+` + a.undoLocked() + `  not_live 1 "the server log's creation" log
 fi
 `
 	return s
@@ -1043,14 +1043,15 @@ var RollbackNotLive = notLive("", "nothing changed: current is still ${prev#rele
 // alone (no second argument) and named the error naming what failed ($2), both --say's
 // arguments as shell words. Checked and named set the activity's result (activityHelpers,
 // defined before) first, before first and any say: checked by a check's exit, devopsy's own;
-// named failed, a step's exit code being the project's, never read as devopsy's own (75, 130).
+// named failed, a step's exit code being the project's, never read as devopsy's own (75, 130),
+// its step the third argument when what failed is none of the phase's (else the phase).
 func notLive(first, outcome, err, named string) string {
 	return `not_live() {
   nl_x=$1
   case ${2:-} in
     ` + NotLiveChecked + `) act_checked "$1"; nl_x=$act_cx ;;
     ` + NotLiveSaid + `|` + NotLiveTold + `|'') ;;
-    *) act_result failed ;;
+    *) act_result failed "${3:-}" ;;
   esac
 ` + first + `  case ${2:-} in
     ` + NotLiveSaid + `|` + NotLiveChecked + `) ` + saidOutcome(outcome) + ` ;;
@@ -1353,7 +1354,7 @@ if [ -n "$prev" ]; then
     # A take from here to its detached tar's end, which keeps fd 6: the
     # holding file says so to --snapshots and --status.
     : >"$base/` + SnapshotHoldingFile + `"
-    (umask 077; : >>"$rel/` + ServerLogFile + `") || not_live 1 "the server log's creation"
+    (umask 077; : >>"$rel/` + ServerLogFile + `") || not_live 1 "the server log's creation" log
     not_live_hook() {
 ` + indent(settleTaken(projectName), "      ") + `    }
   else

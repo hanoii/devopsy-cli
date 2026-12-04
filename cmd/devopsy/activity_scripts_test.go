@@ -381,3 +381,24 @@ func TestActivityCheckRefusesOrFails(t *testing.T) {
 		}
 	}
 }
+
+// A release whose server log cannot be made, before its switch, ends failed in a step of its
+// own, log, never in the phase it ran in (images): nothing of its images failed.
+func TestActivityServerLogUnmade(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	config := filepath.Join(s.dot, "config.yaml")
+	write(t, config, readString(config)+"  nolog: {release: {prepare: [nolog], run: deploy}}\n", 0o644)
+	// A directory where the server log goes: its creation fails.
+	write(t, filepath.Join(s.dot, "commands", "nolog"), "#!/bin/sh\n## Description: takes the server log's place\nmkdir \"$DEVOPSY_PROJECT_DIR/../../"+remote.ServerLogFile+"\"\n", 0o755)
+	out, code := s.run(nil, "@nolog", "--release")
+	var end *activity.Line
+	for _, l := range activityLines(t, host) {
+		if l.Kind == activity.KindRelease && l.Phase == activity.PhaseEnd {
+			end = &l
+		}
+	}
+	if code != 1 || end == nil || end.Result != activity.ResultFailed || end.Step != "log" {
+		t.Errorf("a server log unmade (%d): ended as %+v, want failed in step log\n%s", code, end, out)
+	}
+}
