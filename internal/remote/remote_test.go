@@ -3027,10 +3027,12 @@ exec /usr/bin/tail "$@"
 		t.Errorf("release 3 after Ctrl-C: exit %d, current %q, calls %q:\n%s", interrupted.ProcessState.ExitCode(), current(), readFile(filepath.Join(root, "calls")), buf.String())
 	}
 
-	// --log after the drop: no log saved, the output file instead.
+	// --log after the drop: no log saved, the output file instead, each file after its size
+	// (LogFiles: no tokens kept by a script with none, no session's log, the server's whole).
 	logCmd := exec.Command("sh", "-c", LogReadScript(tg, "2"))
 	logCmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_ROOT=" + root}
-	if out, err := logCmd.CombinedOutput(); err != nil || !strings.Contains(string(out), LogServerPart+"\n"+LogSection) || !strings.Contains(string(out), "deployed") {
+	serverLog := readFile(filepath.Join(base, "releases/2", ServerLogFile))
+	if out, err := logCmd.Output(); err != nil || string(out) != "0\n0\n"+strconv.Itoa(len(serverLog))+"\n"+serverLog || !strings.Contains(serverLog, "deployed") {
 		t.Errorf("--log of release 2 (%v):\n%s", err, out)
 	}
 

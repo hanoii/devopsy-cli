@@ -544,7 +544,7 @@ func (a *activation) fetch() string {
     set +e
     if [ -n "$ws_gone" ]; then
       (umask 077; : >>"$1/` + ServerLogFile + `") || true
-      exec >>"$1/` + ServerLogFile + `" 2>&1
+      ` + proofsKept(`"$1"`) + `      exec >>"$1/` + ServerLogFile + `" 2>&1
       echo "` + LogSection + `$(date -u '+%Y-%m-%d %H:%M:%S') cancel.$$"
       devopsy --say warning "the session is gone: undoing the fetch"
     fi
@@ -1178,7 +1178,7 @@ func firstDown(projectName string) string {
 // tail (macOS, in tests), as before.
 var followOutput = `if tail --version >/dev/null 2>&1; then
   (umask 077; : >>"$out")
-  fo_tag="${fo_tag:-$(date -u '+%Y%m%d%H%M%S').$$}"
+  ` + proofsKept(`"${out%/*}"`) + `  fo_tag="${fo_tag:-$(date -u '+%Y%m%d%H%M%S').$$}"
   echo "` + LogSection + `$(date -u '+%Y-%m-%d %H:%M:%S') $fo_tag" >>"$out" || true
   if [ -z "${sync_gone:-}" ]; then
     fo_off=$(wc -c <"$out")
@@ -1361,14 +1361,17 @@ fi
 
 // releaseTarDetached is shell starting a release snapshot's tars ($rs_id's, --snapshot-step
 // release-tar) detached from the session, in its own session where setsid exists, its output
-// appended to log (a shell word): it holds none of the script's descriptors but the snapshot
-// lock's (6), so neither a session's end nor its locks wait for it.
-func releaseTarDetached(projectName, log string) string {
-	return `rs_tar="cd \"\$base/current\" && echo \"` + LogSection + `\$(date -u '+%Y-%m-%d %H:%M:%S') snapshot.\$rs_id\" && ` + ProofEnv + `= COMPOSE_PROJECT_NAME=` + Quote(projectName) + ` exec nice devopsy ` + quoteAll([]string{SnapshotStepFlag, "release-tar"}) + ` \"\$rs_id\" $$"
-if command -v setsid >/dev/null 2>&1; then
-  base="$base" rs_id="$rs_id" setsid sh -c "$rs_tar" </dev/null >>` + log + ` 2>&1 ` + bgClosed(6) + ` &
+// appended to the server log of the release in dir (a shell word): it holds none of the script's
+// descriptors but the snapshot lock's (6), so neither a session's end nor its locks wait for it.
+// Its devopsy proves its lines with the session's token, kept for its part (proofsKept), and
+// handed in its environment as rs_proof, which its shell takes out before it runs anything.
+func releaseTarDetached(projectName, dir string) string {
+	log := dir + "/" + ServerLogFile
+	return `rs_tar="cd \"\$base/current\" && echo \"` + LogSection + `\$(date -u '+%Y-%m-%d %H:%M:%S') snapshot.\$rs_id\" && rs_p=\$rs_proof && unset rs_proof && ` + ProofEnv + `=\$rs_p COMPOSE_PROJECT_NAME=` + Quote(projectName) + ` exec nice devopsy ` + quoteAll([]string{SnapshotStepFlag, "release-tar"}) + ` \"\$rs_id\" $$"
+` + proofsKept(dir) + `if command -v setsid >/dev/null 2>&1; then
+  base="$base" rs_id="$rs_id" rs_proof="${` + ProofVar + `:-}" setsid sh -c "$rs_tar" </dev/null >>` + log + ` 2>&1 ` + bgClosed(6) + ` &
 else
-  base="$base" rs_id="$rs_id" sh -c "$rs_tar" </dev/null >>` + log + ` 2>&1 ` + bgClosed(6) + ` &
+  base="$base" rs_id="$rs_id" rs_proof="${` + ProofVar + `:-}" sh -c "$rs_tar" </dev/null >>` + log + ` 2>&1 ` + bgClosed(6) + ` &
 fi
 `
 }
@@ -1420,7 +1423,7 @@ func releaseSnapshotStopped(projectName string, restore bool) string {
     if [ "$fr" -eq 0 ] && [ -z "$fetch_sig" ]; then
       (cd "$base/current" && ` + devopsyCall(projectName, []string{SnapshotStepFlag, "release-stopped"}, false) + ` "$rs_id" "$base/$prev" "$1") || { fr=$?; act_ph=snapshot; }
       if [ "$fr" -eq 0 ]; then
-` + indent(releaseTarDetached(projectName, `"$1/`+ServerLogFile+`"`), "        ") + `      fi
+` + indent(releaseTarDetached(projectName, `"$1"`), "        ") + `      fi
     fi
 ` + unlock + `  fi
 `
@@ -1505,6 +1508,3 @@ const SwitchMarker = "devopsy-internal-switch"
 // tag (its LogSection line's) after it, so neither two machines' clocks
 // nor a part whose session log was never saved decide where one goes.
 const LogAnchor = report.Prefix + "from here, the server's own log (" + ServerLogFile + "):"
-
-// LogServerPart separates LogReadScript's two logs.
-const LogServerPart = "devopsy-internal-server-log"

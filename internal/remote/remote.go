@@ -63,7 +63,20 @@ const (
 	// printed it, a LogSection line before each activation's part
 	// (followOutput): written whatever happens to the session.
 	ServerLogFile = "devopsy-log-server"
+	// ProofsFile holds the token of each part of ServerLogFile, one a
+	// line, written before the part (proofsKept): --log proves the server
+	// log's lines by them alone, never by one the log names.
+	ProofsFile = "devopsy-log-proofs"
 )
+
+// proofsKept is a script's line appending the session's token to the
+// ProofsFile in dir (a shell word, a release's directory), the session
+// user's alone, before a part of that release's server log: nothing
+// with no token, and a write that fails loses only --log's proof.
+func proofsKept(dir string) string {
+	return `[ -z "${` + ProofVar + `:-}" ] || (umask 077; printf '%s\n' "$` + ProofVar + `" >>` + dir + `/` + ProofsFile + `) 2>/dev/null || true
+`
+}
 
 // ActivatingFile marks an environment ($base) from an activation's switch
 // to its end, whichever way it ends: the release's id, the activation's

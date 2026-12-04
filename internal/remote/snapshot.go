@@ -323,7 +323,7 @@ if [ -n "$rs_id" ]; then
   [ -z "$rd_sig" ] || { devopsy --say error "interrupted: nothing restored" || true; exit 130; }
   ` + step("release-stopped", `"$rs_id"`, `"$base/$cur"`, `"$base/$cur"`) + ` || { rd_failed; rd_unsnap; exit 1; }
   [ -z "$rd_sig" ] || { rd_unsnap; devopsy --say error "interrupted: nothing restored, the services started again" || true; exit 130; }
-` + indent(releaseTarDetached(projectName, `"$base/$cur/`+ServerLogFile+`"`), "  ") + `fi
+` + indent(releaseTarDetached(projectName, `"$base/$cur"`), "  ") + `fi
 `
 		unsnap = "rd_unsnap; "
 	}

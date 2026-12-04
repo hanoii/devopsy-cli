@@ -21,8 +21,11 @@ cat %s "$d/%s"
 
 // LogReadScript prints the logs of the release whose id starts with
 // prefix (the newest such), or, without one, of the one most recently
-// written: the session's (LogFile), then LogServerPart and the server's
-// (ServerLogFile), for the operator to join (joinLogs).
+// written, for the operator to join (joinLogs): the server log's tokens
+// (ProofsFile), the session's (LogFile) and the server's (ServerLogFile),
+// in that order (LogFiles), each after its size in bytes on a line of its
+// own and read once, from a copy, so no line of a log, and no log written
+// meanwhile, ends a part.
 func LogReadScript(t *Target, prefix string) string {
 	s := "set -eu\n" + basePrelude(t)
 	if prefix == "" {
@@ -44,9 +47,19 @@ d="$base/releases/$r"
 [ -f "$d/%s" ] || [ -f "$d/%s" ] || { devopsy --say error "release $r has no log"; exit 1; }
 `, Quote(prefix), Quote(prefix), LogFile, ServerLogFile)
 	}
-	return s + `devopsy --say info "the logs in $d"
-cat "$d/` + LogFile + `" 2>/dev/null || true
-echo "` + LogServerPart + `"
-cat "$d/` + ServerLogFile + `" 2>/dev/null || true
+	s += `devopsy --say info "the logs in $d"
+umask 077
+lr_copy=$(mktemp) || exit 1
+trap 'rm -f "$lr_copy"' EXIT
 `
+	for _, f := range LogFiles {
+		s += `cat "$d/` + f + `" >"$lr_copy" 2>/dev/null || : >"$lr_copy"
+wc -c <"$lr_copy" | tr -d ' '
+cat "$lr_copy"
+`
+	}
+	return s
 }
+
+// LogFiles are the files LogReadScript prints, in order.
+var LogFiles = []string{ProofsFile, LogFile, ServerLogFile}

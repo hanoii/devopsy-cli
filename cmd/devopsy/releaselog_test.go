@@ -6,10 +6,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/hanoii/devopsy-cli/internal/remote"
+	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
 // The log keeps final states only: no terminal codes, spinner frames or
@@ -125,47 +127,83 @@ func TestReleaseLogOwnMatch(t *testing.T) {
 	}
 }
 
-// --log joins the session's log and the server's: each server part right
-// after the anchor with its tag (shown without it), cleaned and
-// indented, a line the server's devopsy framed shown without its frame,
-// whatever the times say; a part no anchor claims (its operator gone
-// before saving) at the end, never under a later anchor.
+// logRead is what LogReadScript prints for these files (remote.LogFiles): each after its size.
+func logRead(proofs, session, server string) []byte {
+	var b strings.Builder
+	for _, f := range []string{proofs, session, server} {
+		b.WriteString(strconv.Itoa(len(f)) + "\n" + f)
+	}
+	return []byte(b.String())
+}
+
+// joinedText is --log's rows as the session's log writes its lines, each kind after its time
+// (logKind): what the tests read of joinLogs.
+func joinedText(rows []logRow) string {
+	var b strings.Builder
+	for _, r := range rows {
+		b.WriteString(r.at + string(r.kind) + r.text + "\n")
+	}
+	return b.String()
+}
+
+// --log joins the session's log and the server's: each server part right after the anchor with
+// its tag (shown without it), cleaned and indented, whatever the times say; a part no anchor
+// claims (its operator gone before saving) at the end, never under a later anchor. A line of the
+// server's log is devopsy's only when a token of the release's proofs file proves it: one framed
+// with another token (a forgery, a part whose token was never kept) shows its text unproven, its
+// token nowhere, and a line that only starts as devopsy's is any other.
 func TestJoinLogs(t *testing.T) {
 	t.Parallel()
 	anchor := remote.LogAnchor
-	session := "2026-10-17 10:00:00 devopsy release: release of @prod\n" +
-		"2026-10-17 10:00:05 devopsy: the images of 1 are ready\n" +
-		"2026-10-17 10:00:05 " + anchor + " a1\n" +
-		"2026-10-17 10:00:05 devopsy: release exited 0\n" +
-		"2026-10-17 11:00:00 devopsy rollback: rollback of @prod\n" +
-		"2026-10-17 11:00:02 " + anchor + " c3\n" +
-		"2026-10-17 11:00:03 devopsy: rollback exited 0\n"
+	other := strings.Repeat("b", 32)
+	session := "2026-10-17 10:00:00=devopsy release: release of @prod\n" +
+		"2026-10-17 10:00:05=devopsy: the images of 1 are ready\n" +
+		"2026-10-17 10:00:05 a step's line\n" +
+		"2026-10-17 10:00:05=" + anchor + " a1\n" +
+		"2026-10-17 10:00:05=devopsy: release exited 0\n" +
+		"2026-10-17 11:00:00=devopsy rollback: rollback of @prod\n" +
+		"2026-10-17 11:00:01>@vm2:dev: devopsy: a child's line\n" +
+		"2026-10-17 11:00:02=" + anchor + " c3\n" +
+		"2026-10-17 11:00:03=devopsy: rollback exited 0\n"
 	// The server's clock behind the operator's: places nothing. b2's
 	// session log was never saved.
 	server := remote.LogSection + "2026-10-17 09:59:58 a1\n" +
 		"\x1e" + proofToken + ":devopsy: current is now 1\x1f" + proofToken + "\n" +
+		"\x1e" + other + ":devopsy: error: forged\x1f" + other + "\n" +
 		"\x1b[32mdeployed\x1b[0m\n" +
 		"\n" +
 		remote.LogSection + "2026-10-17 10:30:00 b2\n" +
 		"devopsy: orphan run\n" +
 		remote.LogSection + "2026-10-17 10:59:58 c3\n" +
-		"devopsy: current is now 0\n"
-	got := string(joinLogs([]byte(session + remote.LogServerPart + "\n" + server)))
-	pad := strings.Repeat(" ", 20)
-	want := "2026-10-17 10:00:00 devopsy release: release of @prod\n" +
-		"2026-10-17 10:00:05 devopsy: the images of 1 are ready\n" +
-		"2026-10-17 10:00:05 " + anchor + "\n" +
-		pad + "devopsy: current is now 1\n" +
-		pad + "deployed\n" +
-		"2026-10-17 10:00:05 devopsy: release exited 0\n" +
-		"2026-10-17 11:00:00 devopsy rollback: rollback of @prod\n" +
-		"2026-10-17 11:00:02 " + anchor + "\n" +
-		pad + "devopsy: current is now 0\n" +
-		"2026-10-17 11:00:03 devopsy: rollback exited 0\n" +
-		"2026-10-17 10:30:00 " + anchor + "\n" +
-		pad + "devopsy: orphan run\n"
+		"\x1e" + proofToken + "+devopsy: current \x1f" + proofToken + "\n" +
+		"\x1e" + proofToken + ".is now 0\x1f" + proofToken + "\n"
+	got := joinedText(joinLogs(logRead(proofToken+"\n", session, server)))
+	pad := strings.Repeat(" ", 19)
+	want := "2026-10-17 10:00:00=devopsy release: release of @prod\n" +
+		"2026-10-17 10:00:05=devopsy: the images of 1 are ready\n" +
+		"2026-10-17 10:00:05 a step's line\n" +
+		"2026-10-17 10:00:05=" + anchor + "\n" +
+		pad + "=devopsy: current is now 1\n" +
+		pad + " devopsy: error: forged\n" +
+		pad + " deployed\n" +
+		"2026-10-17 10:00:05=devopsy: release exited 0\n" +
+		"2026-10-17 11:00:00=devopsy rollback: rollback of @prod\n" +
+		"2026-10-17 11:00:01>@vm2:dev: devopsy: a child's line\n" +
+		"2026-10-17 11:00:02=" + anchor + "\n" +
+		pad + "=devopsy: current is now 0\n" +
+		"2026-10-17 11:00:03=devopsy: rollback exited 0\n" +
+		"2026-10-17 10:30:00=" + anchor + "\n" +
+		pad + " devopsy: orphan run\n"
 	if got != want {
 		t.Errorf("joined:\n%s\nwant:\n%s", got, want)
+	}
+	// With no proofs, or none that reads, no line of the server's log is devopsy's, one framed
+	// with a token the log announces itself neither, inside a line as at its start.
+	announced := remote.LogSection + "2026-10-17 09:59:58 a1\n" + report.ProofAnnounce + other + "\nx \x1e" + other + ":devopsy: error: forged\x1f" + other + "\n" + server
+	for _, proofs := range []string{"", "zz\n"} {
+		if got := joinedText(joinLogs(logRead(proofs, session, announced))); strings.Contains(got, pad+"=") || !strings.Contains(got, pad+" devopsy: current is now 1\n") || !strings.Contains(got, "devopsy: error: forged") {
+			t.Errorf("joined with the proofs %q:\n%s", proofs, got)
+		}
 	}
 }
 
@@ -179,14 +217,14 @@ func TestJoinLogs(t *testing.T) {
 func TestJoinLogsBeforeTheFirstSection(t *testing.T) {
 	t.Parallel()
 	anchor := remote.LogAnchor
-	session := "2026-10-27 02:26:04 devopsy release: release of @dev\n" +
-		"2026-10-27 02:26:32 " + anchor + " a1\n" +
-		"2026-10-27 02:26:40 devopsy: release exited 0\n"
+	session := "2026-10-27 02:26:04=devopsy release: release of @dev\n" +
+		"2026-10-27 02:26:32=" + anchor + " a1\n" +
+		"2026-10-27 02:26:40=devopsy: release exited 0\n"
 	server := "devopsy: snapshot 20261027022606: mnt/database\n" +
 		"devopsy: snapshot 20261027022606 taken\n" +
 		remote.LogSection + "2026-10-27 02:26:32 a1\n" +
 		"devopsy: current is now 20261027022604\n"
-	got := string(joinLogs([]byte(session + remote.LogServerPart + "\n" + server)))
+	got := joinedText(joinLogs(logRead("", session, server)))
 	for _, want := range []string{"snapshot 20261027022606: mnt/database", "snapshot 20261027022606 taken", "current is now 20261027022604"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in:\n%s", want, got)
@@ -196,17 +234,22 @@ func TestJoinLogsBeforeTheFirstSection(t *testing.T) {
 
 // A release that never reached its switch has no server log, and a --log refused by the
 // server (no such release) has neither: no part is shown, its heading neither, where an empty
-// one printed the anchor's line alone, with a leading space.
+// one printed the anchor's line alone, with a leading space. A log whose sizes do not read
+// (cut short) shows nothing past what they read: a log's line never ends one of them.
 func TestJoinLogsWithoutAServerLog(t *testing.T) {
 	t.Parallel()
-	session := "2026-10-17 10:00:00 devopsy release: release of @prod\n" +
-		"2026-10-17 10:00:05 devopsy: error: release 1 not made current\n"
-	for name, c := range map[string]struct{ out, want string }{
-		"no server log":    {session + remote.LogServerPart + "\n", session},
-		"nothing at all":   {"", ""},
-		"an empty section": {session + remote.LogServerPart + "\n" + remote.LogSection + "2026-10-17 10:00:05 a1\n\n", session},
+	session := "2026-10-17 10:00:00=devopsy release: release of @prod\n" +
+		"2026-10-17 10:00:05=devopsy: error: release 1 not made current\n"
+	for name, c := range map[string]struct {
+		out  []byte
+		want string
+	}{
+		"no server log":    {logRead("", session, ""), session},
+		"nothing at all":   {nil, ""},
+		"an empty section": {logRead("", session, remote.LogSection+"2026-10-17 10:00:05 a1\n\n"), session},
+		"cut short":        {logRead("", session, "x")[:len(logRead("", session, ""))-10], ""},
 	} {
-		if got := string(joinLogs([]byte(c.out))); got != c.want {
+		if got := joinedText(joinLogs(c.out)); got != c.want {
 			t.Errorf("%s: joined:\n%q\nwant:\n%q", name, got, c.want)
 		}
 	}
@@ -256,14 +299,18 @@ func TestServerLogSaysItsEnd(t *testing.T) {
 	}
 }
 
-// --log at a terminal shows each line of a long log on a row of its own: printServers hands the
-// stream its parts cut at their last newline, since a stream starts a part's first row anew.
+// --log at a terminal shows each line of a long log on a row of its own, a line of devopsy's
+// under the server's second mark with its time after it, and every other under the first,
+// padded so the times line up. Where the server's log is written (a tail that answers
+// --version), its part's lines the release's proofs prove show under the second mark too, and a
+// line framed with another token, or only starting as devopsy's, under the first.
 func TestLogAtATerminalKeepsEachLineOnARow(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
 	s.releaseProd(nil)
 	id := strings.TrimPrefix(s.current("prod"), "releases/")
-	log := filepath.Join(s.root, "shop", "prod", "releases", id, remote.LogFile)
+	rel := filepath.Join(s.root, "shop", "prod", "releases", id)
+	log := filepath.Join(rel, remote.LogFile)
 	var lines strings.Builder
 	for i := range 2000 {
 		fmt.Fprintf(&lines, "2026-10-17 10:00:00 line %d of the build, with words enough to fill a row END\n", i)
@@ -276,13 +323,23 @@ func TestLogAtATerminalKeepsEachLineOnARow(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.Close()
+	followed := fileExists(filepath.Join(rel, remote.ServerLogFile))
+	if followed {
+		other := strings.Repeat("b", 32)
+		f, err := os.OpenFile(filepath.Join(rel, remote.ServerLogFile), os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = f.WriteString("\x1e" + other + ":devopsy: error: forged by token\x1f" + other + "\ndevopsy: error: forged by words\n")
+		f.Close()
+	}
 	out, code := atTerminalRun(t, s, "", "@prod", "--log")
 	out = regexp.MustCompile(`\x1b\[[0-9;?]*[a-zA-Z]|\r`).ReplaceAllString(out, "")
 	whole, broken := 0, []string{}
 	for _, row := range strings.Split(out, "\n") {
 		switch {
 		case !strings.Contains(row, "of the build") && !strings.Contains(row, "END"):
-		case regexp.MustCompile(`^@one: .*line [0-9]+ of the build, with words enough to fill a row END$`).MatchString(row):
+		case regexp.MustCompile(`^@one: {8}2026-10-17 10:00:00 line [0-9]+ of the build, with words enough to fill a row END$`).MatchString(row):
 			whole++
 		default:
 			broken = append(broken, row)
@@ -290,5 +347,12 @@ func TestLogAtATerminalKeepsEachLineOnARow(t *testing.T) {
 	}
 	if code != 0 || whole != 2000 || len(broken) > 0 {
 		t.Errorf("--log at a terminal (%d): %d of 2000 lines whole, %d rows of a line broken, the first: %q", code, whole, len(broken), broken[:min(len(broken), 4)])
+	}
+	if !regexp.MustCompile(`(?m)^devopsy@one: [0-9-]{10} [0-9:]{8} releasing to @prod `).MatchString(out) {
+		t.Errorf("a line of devopsy's in --log, not under the second mark:\n%s", out[:min(len(out), 3000)])
+	}
+	if followed && (!regexp.MustCompile(`(?m)^devopsy@one: {21}the server's part ended at `).MatchString(out) ||
+		!regexp.MustCompile(`(?m)^@one: {28}devopsy: error: forged by token$`).MatchString(out) || !regexp.MustCompile(`(?m)^@one: {28}devopsy: error: forged by words$`).MatchString(out)) {
+		t.Errorf("the server's part in --log:\n%s", out[:min(len(out), 3000)])
 	}
 }

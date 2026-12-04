@@ -280,28 +280,57 @@ func cleanLines(lines []logLine) []logLine {
 	return kept
 }
 
-// joinLogs is --log's view of what LogReadScript printed: the session's
-// log (remote.LogFile) with each part of the server's (remote.
-// ServerLogFile) after the anchor with its tag (remote.LogAnchor, the
-// tag shown nowhere), cleaned like the session's and indented. Parts no
-// anchor claims (an operator gone before saving its log) follow at the
-// end, under their own time. The two never overlap: the session's log
-// stops at the switch (remote.SwitchMarker).
-// framedLog is a line of the server's log the server's devopsy framed with its session's token
-// (report.Frames), its text the second group.
-var framedLog = regexp.MustCompile(`^\x1e[0-9a-f]{32}[:+\-.>\[=\]](.*)\x1f[0-9a-f]{32}$`)
+// framedLog is a line of the server's log framed whole (report.Frames), its token the first group
+// and its text the second.
+var framedLog = regexp.MustCompile(`^\x1e([0-9a-f]{32})[:+\-.>\[=\]](.*)\x1f([0-9a-f]{32})$`)
 
-// unframed is a line of the server's log with no frame around it: --log shows no token, and
-// proves nothing of the server's log yet (each line shows as any other).
-func unframed(line string) string {
-	if m := framedLog.FindStringSubmatch(line); m != nil {
-		return m[1]
-	}
-	return line
+// A logRow is a row --log shows: its time (a session log line's, a part's heading's; spaces for a
+// server part's line, indented under it; "" for a line of no such shape), its text, and its kind
+// as the session's log writes it (logKind: '=' devopsy's, '>' relayed from a child's, ' ' any
+// other's).
+type logRow struct {
+	at   string
+	text string
+	kind byte
 }
 
-func joinLogs(out []byte) []byte {
-	session, server, _ := strings.Cut(string(out), remote.LogServerPart+"\n")
+// plain is r as a pipe gets it: its time, a space and its text, the kind shown nowhere.
+func (r logRow) plain() string {
+	if r.at == "" {
+		return r.text
+	}
+	return r.at + " " + r.text
+}
+
+// logParts are LogReadScript's files (remote.LogFiles), each read by the size before it: a part
+// missing or cut short is empty, and so is every part after it.
+func logParts(out []byte) [][]byte {
+	parts := make([][]byte, len(remote.LogFiles))
+	for i := range parts {
+		nl := bytes.IndexByte(out, '\n')
+		if nl < 0 {
+			break
+		}
+		n, err := strconv.Atoi(string(out[:nl]))
+		if err != nil || n < 0 || n > len(out)-nl-1 {
+			break
+		}
+		parts[i], out = out[nl+1:nl+1+n], out[nl+1+n:]
+	}
+	return parts
+}
+
+// joinLogs is --log's view of what LogReadScript printed: the session's log (remote.LogFile), its
+// lines' kinds as the operator wrote them, with each part of the server's (remote.ServerLogFile)
+// after the anchor with its tag (remote.LogAnchor, the tag shown nowhere), cleaned like the
+// session's and indented. A line of the server's log is devopsy's only when a token of the
+// release's proofs (remote.ProofsFile) proves it (serverLogLines), never one a line of the log
+// names. Parts no anchor claims (an operator gone before saving its log) follow at the end, under
+// their own time. The two never overlap: the session's log stops at the switch
+// (remote.SwitchMarker).
+func joinLogs(out []byte) []logRow {
+	files := logParts(out)
+	proofs, session, server := files[0], files[1], files[2]
 	type part struct {
 		at, tag string
 		lines   []logLine
@@ -309,63 +338,163 @@ func joinLogs(out []byte) []byte {
 	}
 	var parts []*part
 	byTag := map[string]*part{}
-	for _, line := range strings.Split(strings.TrimSuffix(server, "\n"), "\n") {
-		if head, ok := strings.CutPrefix(line, remote.LogSection); ok {
+	for _, line := range serverLogLines(server, strings.Fields(string(proofs))) {
+		if head, ok := strings.CutPrefix(line.text, remote.LogSection); ok && !line.own {
 			p := &part{at: head}
 			if len(head) > len(logTime) {
 				p.at, p.tag = head[:len(logTime)], strings.TrimSpace(head[len(logTime):])
 				byTag[p.tag] = p
 			}
 			parts = append(parts, p)
-		} else {
-			// Lines before any section (a detached step's, written ahead
-			// of the activation's) are a part of their own, at the first
-			// section's time, never dropped (review: a release snapshot's
-			// lines were in no --log).
-			if len(parts) == 0 {
-				parts = append(parts, &part{})
-			}
-			p := parts[len(parts)-1]
-			p.lines = append(p.lines, logLine{text: unframed(line)})
+			continue
 		}
+		// Lines before any section (a detached step's, written ahead of the activation's) are a
+		// part of their own, at the first section's time, never dropped (review: a release
+		// snapshot's lines were in no --log).
+		if len(parts) == 0 {
+			parts = append(parts, &part{})
+		}
+		p := parts[len(parts)-1]
+		p.lines = append(p.lines, line)
 	}
 	if len(parts) > 1 && parts[0].at == "" {
 		parts[0].at = parts[1].at
 	}
-	indent := strings.Repeat(" ", len(logTime)+1)
-	var b strings.Builder
+	indent := strings.Repeat(" ", len(logTime))
+	var rows []logRow
 	put := func(p *part) {
 		p.shown = true
 		for _, line := range cleanLines(p.lines) {
-			b.WriteString(indent + line.text + "\n")
+			rows = append(rows, logRow{indent, line.text, logKind(line)[0]})
 		}
 	}
-	for _, line := range strings.SplitAfter(session, "\n") {
+	for _, line := range strings.Split(strings.TrimSuffix(string(session), "\n"), "\n") {
 		if line == "" {
 			continue
 		}
-		// Every line shown after its time and a space, devopsy's as any other's (logKind).
-		if len(line) > len(logTime) && (line[len(logTime)] == '=' || line[len(logTime)] == '>') {
-			line = line[:len(logTime)] + " " + line[len(logTime)+1:]
+		if len(line) <= len(logTime) {
+			rows = append(rows, logRow{"", line, ' '})
+			continue
 		}
-		if len(line) > len(logTime) {
-			if tag, ok := strings.CutPrefix(strings.TrimRight(line[len(logTime)+1:], "\n"), remote.LogAnchor); ok {
-				b.WriteString(line[:len(logTime)+1] + remote.LogAnchor + "\n")
-				if p := byTag[strings.TrimSpace(tag)]; p != nil && !p.shown {
-					put(p)
-				}
-				continue
+		row := logRow{line[:len(logTime)], line[len(logTime)+1:], line[len(logTime)]}
+		if row.kind != '=' && row.kind != '>' {
+			row.kind = ' '
+		}
+		if tag, ok := strings.CutPrefix(row.text, remote.LogAnchor); ok {
+			row.text = remote.LogAnchor
+			rows = append(rows, row)
+			if p := byTag[strings.TrimSpace(tag)]; p != nil && !p.shown {
+				put(p)
 			}
+			continue
 		}
-		b.WriteString(line)
+		rows = append(rows, row)
 	}
 	for _, p := range parts {
 		// A part with nothing to show (no server log: a release cut before its switch, a
 		// --log the server refused) gets no heading either.
 		if !p.shown && len(cleanLines(p.lines)) > 0 {
-			b.WriteString(p.at + " " + remote.LogAnchor + "\n")
+			rows = append(rows, logRow{p.at, remote.LogAnchor, '='})
 			put(p)
 		}
 	}
-	return []byte(b.String())
+	return rows
+}
+
+// printLog shows --log's rows as a session's lines show (printServers): at a terminal a row of
+// devopsy's under the server's second mark (Stream.Proven), its time after the mark and its own
+// Prefix dropped, one relayed from a child's under the child's too ("devopsy@vm2:dev: "), and
+// every other under the first, padded to the second's width so the times line up
+// (Stream.AlignOwn); through a pipe each row as its time and text, as the log has them.
+func printLog(t *remote.Target, rows []logRow) {
+	shown := remote.Show(t)
+	st, ok := shown.Out.(*report.Stream)
+	if !ok {
+		var b strings.Builder
+		for _, r := range rows {
+			b.WriteString(r.plain() + "\n")
+		}
+		printServers(t, b.String())
+		return
+	}
+	st.AlignOwn()
+	for _, r := range rows {
+		lead := ""
+		if r.at != "" {
+			lead = r.at + " "
+		}
+		switch r.kind {
+		case '=':
+			st.Proven(report.Prefix + lead + strings.TrimPrefix(r.text, report.Prefix))
+		case '>':
+			// The relay's mark, then the child's devopsy's line: "devopsy@vm2:dev: <words>".
+			text := r.text
+			if mark, rest, ok := strings.Cut(text, " "); ok && strings.HasPrefix(mark, "@") {
+				text = "devopsy" + mark + " " + strings.TrimPrefix(rest, report.Prefix)
+			}
+			st.Proven(report.Prefix + lead + text)
+		default:
+			_, _ = st.Write([]byte(r.plain() + "\n"))
+		}
+	}
+	shown.Flush()
+}
+
+// serverLogLines are the lines of a server's log, a line devopsy framed with one of tokens own (or
+// relayed), read by the one reader (report.ProofReader): a line framed whole with another token
+// (a part whose token was never kept, a forgery) shows its text, unproven, so no token shows.
+func serverLogLines(log []byte, tokens []string) []logLine {
+	known := map[string]bool{}
+	for _, t := range tokens {
+		known[t] = true
+	}
+	lines := &logLines{}
+	r := report.NewProofReader(lines).Tokens(tokens...)
+	for _, line := range strings.SplitAfter(string(log), "\n") {
+		if m := framedLog.FindStringSubmatch(strings.TrimSuffix(line, "\n")); m != nil && !known[m[1]] {
+			line = m[2] + "\n"
+		}
+		_, _ = r.Write([]byte(line))
+	}
+	r.Flush()
+	lines.end()
+	return lines.lines
+}
+
+// logLines is a report.Sink keeping what a reader read as lines: plain bytes split at their
+// newlines, a proven line as its own, a relayed one as relayed, after the plain row it came in,
+// which it ends.
+type logLines struct {
+	lines []logLine
+	row   []byte
+}
+
+func (l *logLines) Write(p []byte) (int, error) {
+	l.row = append(l.row, p...)
+	for {
+		i := bytes.IndexByte(l.row, '\n')
+		if i < 0 {
+			return len(p), nil
+		}
+		l.lines = append(l.lines, logLine{text: string(l.row[:i])})
+		l.row = l.row[i+1:]
+	}
+}
+
+func (l *logLines) Proven(line string) {
+	l.end()
+	l.lines = append(l.lines, logLine{text: line, own: true})
+}
+
+func (l *logLines) Relayed(line string) {
+	l.end()
+	l.lines = append(l.lines, logLine{text: line, own: true, relayed: true})
+}
+
+// end ends the plain row left unended, if any.
+func (l *logLines) end() {
+	if len(l.row) > 0 {
+		l.lines = append(l.lines, logLine{text: string(l.row)})
+		l.row = nil
+	}
 }

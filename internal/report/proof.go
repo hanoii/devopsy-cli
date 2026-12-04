@@ -408,11 +408,11 @@ func (s sinks) Relayed(line string) {
 type ProofReader struct {
 	mu   sync.Mutex
 	sink Sink
-	// token is the stream's: until it is known, no line is proven. given says its reader gave it
-	// (Token): such a stream announces none, and an announcement in it, even with no token valid,
-	// is plain output.
-	token string
-	given bool
+	// tokens are the stream's, one but for a server log's (a token each part): until one is known,
+	// no line is proven. given says its reader gave them (Token, Tokens): such a stream announces
+	// none, and an announcement in it, even with no token valid, is plain output.
+	tokens []string
+	given  bool
 	// lineStart: the last plain byte ended a line, or none came yet.
 	lineStart bool
 	// held is what may still be a frame or the announcement, waiting for more.
@@ -436,7 +436,22 @@ func (r *ProofReader) Token(token string) *ProofReader {
 	defer r.mu.Unlock()
 	r.given = true
 	if ValidToken(token) {
-		r.token = token
+		r.tokens = []string{token}
+	}
+	return r
+}
+
+// Tokens gives r every token a stream's lines may be framed with, for one written by several
+// sessions (a release's server log, its parts' tokens in its ProofsFile): one that is none is
+// left out, and a frame ends with the token it started with.
+func (r *ProofReader) Tokens(tokens ...string) *ProofReader {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.given = true
+	for _, t := range tokens {
+		if ValidToken(t) {
+			r.tokens = append(r.tokens, t)
+		}
 	}
 	return r
 }
@@ -481,7 +496,7 @@ func (r *ProofReader) read(data []byte, final bool) {
 	}
 	for i := 0; i < len(data); {
 		c := data[i]
-		if r.token == "" && !r.given {
+		if len(r.tokens) == 0 && !r.given {
 			switch n, tok := announced(data[i:]); {
 			case n < 0 && !final:
 				hold(i)
@@ -490,7 +505,7 @@ func (r *ProofReader) read(data []byte, final bool) {
 				// The first announcement is the stream's: a later one is a step's or a
 				// container's. A row left open before it (a banner) ends first, so the lines
 				// after it start rows of their own.
-				r.token = tok
+				r.tokens = []string{tok}
 				if !r.lineStart {
 					plain = append(plain, '\n')
 					r.lineStart = true
@@ -499,7 +514,7 @@ func (r *ProofReader) read(data []byte, final bool) {
 				continue
 			}
 		}
-		if r.token != "" && (c == frameStart || c == frameEnd) {
+		if len(r.tokens) > 0 && (c == frameStart || c == frameEnd) {
 			var n int
 			var f frame
 			if c == frameStart {
@@ -580,10 +595,14 @@ func digitsIn(b []byte) int {
 
 func hexDigit(c byte) bool { return '0' <= c && c <= '9' || 'a' <= c && c <= 'f' }
 
-// isToken says whether b, a token's length of hex digits, is the stream's token, compared in a time
-// that says nothing of the digits it shares with it.
+// isToken says whether b, a token's length of hex digits, is one of the stream's tokens, compared
+// in a time that says nothing of the digits it shares with any.
 func (r *ProofReader) isToken(b []byte) bool {
-	return subtle.ConstantTimeCompare(b, []byte(r.token)) == 1
+	ok := 0
+	for _, t := range r.tokens {
+		ok |= subtle.ConstantTimeCompare(b, []byte(t))
+	}
+	return ok == 1
 }
 
 // stray reads a frame's start or end that no whole token follows (b[0] is RS or US): how many
@@ -646,10 +665,12 @@ func (r *ProofReader) frame(b []byte, final bool) (int, frame) {
 		case frameEnd:
 			k := digitsIn(b[e+1:])
 			after := e + 1 + k
+			// The end's token is the start's, which is the stream's (stray).
+			same := k == tokenLen && subtle.ConstantTimeCompare(b[e+1:after], b[1:head]) == 1
 			switch {
-			case after == len(b) && !final && (k < tokenLen || r.isToken(b[e+1:after])):
+			case after == len(b) && !final && (k < tokenLen || same):
 				return -1, frame{}
-			case k < tokenLen || !r.isToken(b[e+1:after]):
+			case !same:
 				// An end with no token: the text so far is plain output, and the end is read
 				// again, a stray one.
 				return e, frame{text: b[start:e]}

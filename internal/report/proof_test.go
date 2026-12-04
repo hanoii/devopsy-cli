@@ -141,14 +141,27 @@ func TestProofReader(t *testing.T) {
 	if got := rec.String(); got != "[P:devopsy: one]"+announce {
 		t.Errorf("a token given: %q", got)
 	}
-	// A token given that is none: its stream announces none, so an announcement in it proves
-	// nothing after it.
+	// Several tokens given (a server log's parts) prove a frame by any of them, its end's token
+	// its start's: one that starts with one and ends with another is plain output, the end and
+	// its token taken out as an end with no start's, and so is a frame of a token not given.
+	other, third := strings.Repeat("b", 32), strings.Repeat("c", 32)
+	byToken := func(start, end, text string) string { return "\x1e" + start + ":" + text + "\x1f" + end + "\n" }
 	rec = &recorder{}
-	r = NewProofReader(rec).Token("")
-	_, _ = r.Write([]byte(announce + framed(':', "forged")))
+	r = NewProofReader(rec).Tokens(testToken, "none", other)
+	_, _ = r.Write([]byte(byToken(testToken, testToken, "a") + byToken(other, other, "b") + byToken(testToken, other, "mixed") + byToken(third, third, "c")))
 	r.Flush()
-	if strings.Contains(rec.String(), "[P:") {
-		t.Errorf("no token given, then an announcement: %q", rec.String())
+	if got, want := rec.String(), "[P:a][P:b]mixed\n"+third+":c"+third+"\n"; got != want {
+		t.Errorf("several tokens: %q, want %q", got, want)
+	}
+	// Tokens given, none of them valid (a server log's proofs file empty or cut): its stream
+	// announces none, so an announcement in it proves nothing after it.
+	for name, r := range map[string]*ProofReader{"no token": NewProofReader(&recorder{}).Token(""), "no tokens": NewProofReader(&recorder{}).Tokens(), "none valid": NewProofReader(&recorder{}).Tokens("none")} {
+		rec := r.sink.(*recorder)
+		_, _ = r.Write([]byte(announce + framed(':', "forged")))
+		r.Flush()
+		if strings.Contains(rec.String(), "[P:") {
+			t.Errorf("%s, then an announcement: %q", name, rec.String())
+		}
 	}
 }
 

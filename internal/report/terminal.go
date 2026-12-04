@@ -189,6 +189,8 @@ type Stream struct {
 	width func() int
 	mark  string
 	markW int
+	// markText is the plain mark's text, unpadded ("@<name>:").
+	markText string
 	// own and more are the marks of a line the server's devopsy proved (Proven), on its first
 	// row and on the rows a line too wide goes on to; ownRelay and moreRelay the same for one
 	// the relay passed on from another server's devopsy (Relayed), after them.
@@ -227,17 +229,30 @@ type Stream struct {
 // also paints its lines (Paint) and lets a server's colors through; width is the terminal's
 // columns, read at each write (0 for unknown: no row broken).
 func (t *Terminal) Stream(w io.Writer, name string, pad int, color bool, width func() int) *Stream {
-	text := layout.Pad("@"+markName(name)+":", pad-1)
-	s := &Stream{t: t, w: w, color: color, utf8: utf8Locale(), width: width, markW: layout.Width(text) + 1}
+	s := &Stream{t: t, w: w, color: color, utf8: utf8Locale(), width: width, markText: "@" + markName(name) + ":"}
 	s.own, s.more = ownMarks(name, pad)
-	if color {
+	s.padMark(pad)
+	terminalsMu.Lock()
+	t.ws = append(t.ws, w)
+	terminalsMu.Unlock()
+	return s
+}
+
+// padMark makes the stream's plain mark, its text padded to pad columns.
+func (s *Stream) padMark(pad int) {
+	text := layout.Pad(s.markText, pad-1)
+	s.markW = layout.Width(text) + 1
+	if s.color {
 		s.mark = reset + dim + text + reset + " "
 	} else {
 		s.mark = reset + text + " "
 	}
-	terminalsMu.Lock()
-	t.ws = append(t.ws, w)
-	terminalsMu.Unlock()
+}
+
+// AlignOwn pads the stream's plain mark to its own mark's width ("devopsy@<name>: "), so the rows
+// of both start their text in one column: --log's rows, each starting with its time.
+func (s *Stream) AlignOwn() *Stream {
+	s.padMark(layout.Width(s.own))
 	return s
 }
 

@@ -327,7 +327,7 @@ func runRemote(cwd string, args []string, verbose int) int {
 			return failErr(err)
 		}
 		// Both logs are the server's to write, the session's too: shown as a session's lines are.
-		printServers(t, string(joinLogs(out.Bytes())))
+		printLog(t, joinLogs(out.Bytes()))
 		return code
 
 	default:
