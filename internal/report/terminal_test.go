@@ -339,7 +339,8 @@ func TestTerminalScenes(t *testing.T) {
 
 // A line the server's devopsy proved shows as rows of its own under the second mark, in place of
 // the line's own prefix: whatever row was open (the server's unended one, the operator's prompt,
-// a row a stream held for its color) is ended first, the line is painted as devopsy's and escaped
+// a row a stream held for its color) is ended first, a character or an escape of the server's a
+// write cut shown escaped before it, as at the stream's end, the line is painted as devopsy's and escaped
 // whole, a line too wide goes on under the "+" mark, never the first, and the server's next bytes
 // start a marked row. A relayed one shows under both servers' marks. A server's row that starts
 // with the same words is a server's row: marked "@prod: ", never painted as devopsy's.
@@ -362,6 +363,12 @@ func TestTerminalProvenLines(t *testing.T) {
 			s.Proven("devopsy: fetched images (3s)")
 			_, _ = s.Write([]byte(" more\n"))
 		}, []string{"@prod: progress 10%", "devopsy@prod: fetched images (3s)", "@prod:  more", ""}},
+		{"after a character a write cut", 80, func(s *Stream, _ *Logger) {
+			_, _ = s.Write([]byte("50% \xc3"))
+			s.Proven("devopsy: fetched images (3s)")
+			_, _ = s.Write([]byte("\xa9 more\x1b["))
+			s.Proven("devopsy: done")
+		}, []string{"@prod: 50%", `@prod: \xc3`, "devopsy@prod: fetched images (3s)", `@prod: \xa9 more`, `@prod: \x1b[`, "devopsy@prod: done", ""}},
 		{"after a row held for its color", 80, func(s *Stream, _ *Logger) {
 			_, _ = s.Write([]byte(" Container app-1  Starting"))
 			s.Proven("devopsy: waiting for app")

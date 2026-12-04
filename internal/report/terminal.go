@@ -285,12 +285,13 @@ func (s *Stream) proven(first, more, line string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	var b strings.Builder
-	// The server's bytes held back came before the line: they go first, and a pause's release
-	// lets go of none.
-	if len(s.line) > 0 {
+	// The server's bytes held back came before the line: they go first, a character or an
+	// escape a write cut escaped as at the stream's end (Flush), and a pause's release lets go
+	// of none.
+	if len(s.line)+len(s.carry) > 0 {
 		s.fresh = true
-		b.WriteString(s.render(string(s.line)))
-		s.line = nil
+		b.WriteString(s.render(string(s.line)) + s.render(escapeIn(string(s.carry), s.utf8)))
+		s.line, s.carry = nil, nil
 	}
 	s.held++
 	switch {
