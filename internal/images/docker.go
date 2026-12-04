@@ -27,25 +27,23 @@ func (d CLI) run(args ...string) (string, error) {
 }
 
 // dockerAnswer is what cmd, a docker, printed, else its failure: ErrNoImage for an image Docker
-// has not, the lines the door's client said as its own (door: they alone are proven) as said
-// (report.Said), else all of its words in an error.
+// has not, else one error of what it said (report.Logger.Settle): the door's client's error line
+// (door: its lines alone are proven), what it held replayed as it said it (report.Said), or
+// Docker's words.
 func dockerAnswer(cmd *exec.Cmd, door bool) (string, error) {
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	h, err := heldRun(cmd, door)
 	if err != nil {
-		msg := strings.TrimSpace(h.Text())
-		if strings.Contains(msg, "No such image") {
+		if strings.Contains(h.Text(), "No such image") {
 			return "", ErrNoImage
 		}
-		if msg == "" {
-			msg = err.Error()
-		}
-		// Only the door's client's own lines are said as devopsy's, passed on as it said them.
-		if own, other := h.Lines(); len(own) > 0 && len(other) == 0 {
-			return "", &report.Said{Lines: strings.Join(own, "\n")}
-		}
-		return "", errors.New(msg)
+		return "", report.Default().Settle(h, err, func(words string, err error) error {
+			if words == "" {
+				return err
+			}
+			return errors.New(words)
+		})
 	}
 	return out.String(), nil
 }
@@ -297,21 +295,17 @@ func listCompose(rel string, door bool, said report.Prover, args ...string) ([]S
 	return svcs, err
 }
 
-// composeFailed is a failed compose config's error, h what it said: devopsy's own lines (proven)
-// passed on to said as devopsy's, compose's inside the error; err when it said nothing.
+// composeFailed is a failed compose config's error, h what it said, as one error
+// (report.Logger.Settle, through said): devopsy's error line, what it held replayed as it said
+// it (report.Said), or, when it proved none, compose's words inside devopsy's error (err with
+// none), devopsy's lines passed on first.
 func composeFailed(h *report.Held, err error, said report.Prover) error {
-	own, compose := h.Lines()
-	switch {
-	case len(compose) > 0:
-		s := report.PassingOn(said)
-		for _, l := range own {
-			s.Proven(l)
+	return report.Default().To(said).Settle(h, err, func(words string, err error) error {
+		if words == "" {
+			return fmt.Errorf("compose config: %w", err)
 		}
-		return fmt.Errorf("compose config: %s", strings.Join(compose, ": "))
-	case len(own) > 0:
-		return &report.Said{Lines: strings.Join(own, "\n")}
-	}
-	return fmt.Errorf("compose config: %w", err)
+		return fmt.Errorf("compose config: %s", words)
+	})
 }
 
 // ParseComposeConfig reads compose config --format json: each service's

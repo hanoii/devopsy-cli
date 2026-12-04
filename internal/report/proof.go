@@ -302,6 +302,25 @@ func (h *Held) Text() string {
 	return b.String()
 }
 
+// own are the lines h proved, none for no Held.
+func (h *Held) own() []string {
+	if h == nil {
+		return nil
+	}
+	own, _ := h.Lines()
+	return own
+}
+
+// provedError says whether h proved an error line: its devopsy failed in its own words.
+func (h *Held) provedError() bool {
+	for _, l := range h.own() {
+		if strings.HasPrefix(l, Head(ErrorLevel)) {
+			return true
+		}
+	}
+	return false
+}
+
 // Lines are h's own lines, and its other bytes' lines but blank ones, apart.
 func (h *Held) Lines() (own, other []string) {
 	var rest strings.Builder

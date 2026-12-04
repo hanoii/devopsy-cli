@@ -34,6 +34,6 @@ exit 1
 	_, err := dockerAnswer(exec.Command(docker), false)
 	var said *report.Said
 	if errors.As(err, &said) {
-		t.Errorf("Docker's words came back as devopsy's own lines: %q", said.Lines)
+		t.Errorf("Docker's words came back as devopsy's own lines: %q", said.Error())
 	}
 }

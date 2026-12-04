@@ -134,31 +134,30 @@ func doorAnswered(say bool, max int, within time.Duration, args ...string) ([]by
 	return out, err
 }
 
-// heldRefusal is a quiet ask's refusal err, said held: the lines the door proved as said
-// (report.Said), any other words of its inside an error of the client's around them (doorWords),
-// never said as devopsy's. With both, the Said is inside the doorWords: an error said in its words
-// (report.Logger.Words, SayErr) passes the door's lines on first, then says the client's error
-// with the other words, none of them dropped.
+// heldRefusal is a quiet ask's refusal err, what the door said held, as one error
+// (report.Logger.Settle): the door's error line, what it held replayed as it said it
+// (report.Said), or, when it proved none, the client's own error with the door's other words
+// inside (doorWords), the lines it proved passed on first.
 func heldRefusal(said *report.Held, err error) error {
-	own, other := said.Lines()
-	if len(own) > 0 {
-		err = &report.Said{Lines: strings.Join(own, "\n"), Err: err}
-	}
-	if len(other) > 0 {
-		err = &doorWords{words: strings.Join(other, ": "), err: err}
-	}
-	return err
+	return report.Default().Settle(said, err, func(words string, err error) error {
+		return &doorWords{words: words, err: err}
+	})
 }
 
-// doorWords is a quiet ask's refusal whose words the door did not prove (a door whose sudo rule
+// doorWords is a quiet ask's refusal in no error line the door proved (a door whose sudo rule
 // keeps no token, or words it passed on from what it ran): a refusal still, said as the client's
-// own error with those words inside it.
+// own error with those words inside it, or the exit under it with none.
 type doorWords struct {
 	words string
 	err   error
 }
 
-func (e *doorWords) Error() string { return "the door refused: " + e.words }
+func (e *doorWords) Error() string {
+	if e.words == "" {
+		return "the door refused: " + e.err.Error()
+	}
+	return "the door refused: " + e.words
+}
 func (e *doorWords) Unwrap() error { return e.err }
 
 // doorAnswer runs c, a read as a project user (doorRead), for what it prints: at most max bytes,

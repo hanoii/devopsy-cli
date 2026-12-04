@@ -565,7 +565,7 @@ func TestCloneDirReadyPassesTheDoorsRefusalOn(t *testing.T) {
 	t.Setenv("PATH", bin+":/usr/bin:/bin")
 	into := filepath.Join(dir, "clone")
 	err := cloneDirReady(into)
-	if said, ok := report.SaidIn(err); !ok || !strings.HasPrefix(said.Lines, "devopsy: error: W0014: ") || fileExists(into) {
+	if said, ok := report.SaidIn(err); !ok || !strings.HasPrefix(said.Error(), "devopsy: error: W0014: ") || fileExists(into) {
 		t.Errorf("a door that refused: %v, the directory made %v", err, fileExists(into))
 	}
 	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\nexit 1\n", 0o755)

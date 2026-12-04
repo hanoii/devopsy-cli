@@ -1499,10 +1499,19 @@ func TestImagesPassTheDoorsLinesOn(t *testing.T) {
 	t.Parallel()
 	lines := "devopsy: error: W0014: the server's settings for project users do not read\ndevopsy: | report W0014 to the server's admin"
 	var out bytes.Buffer
-	s := &Set{Docker: &fakeDocker{containersErr: &report.Said{Lines: lines}}, Name: "shop-prod", Out: &out}
+	s := &Set{Docker: &fakeDocker{containersErr: &report.Said{Held: heldOf(lines)}}, Name: "shop-prod", Out: &out}
 	if cs := s.containers(); cs != nil || out.String() != lines+"\ndevopsy: warning: could not list shop-prod's containers: as said above\n" {
 		t.Errorf("containers %v, said:\n%s", cs, out.String())
 	}
+}
+
+// heldOf is a Held of lines a devopsy proved, one each: what a held answer read them as.
+func heldOf(lines string) *report.Held {
+	h := &report.Held{}
+	for _, l := range strings.Split(lines, "\n") {
+		h.Proven(l)
+	}
+	return h
 }
 
 // refusingPulls is a Docker whose pulls fail with err: a project user's docker the door,
@@ -1522,7 +1531,7 @@ func (d refusingPulls) Pull(string) error { return d.err }
 func TestImagesNeverFoldTheDoorsLines(t *testing.T) {
 	t.Parallel()
 	lines := "devopsy: error: W0014: the server's settings for project users do not read\ndevopsy: | report W0014 to the server's admin"
-	said := &report.Said{Lines: lines}
+	said := &report.Said{Held: heldOf(lines)}
 	// folded says whether a line of text holds devopsy's prefix past its start: one of
 	// devopsy's lines inside another.
 	folded := func(text string) bool {
@@ -1575,7 +1584,7 @@ exit 1
 	}
 	var said *report.Said
 	_, err := dockerAnswer(exec.Command(docker), true)
-	if !errors.As(err, &said) || said.Lines != "devopsy: error: W0014: refused" {
+	if !errors.As(err, &said) || said.Error() != "devopsy: error: W0014: refused" {
 		t.Errorf("the door's client's proven line: %#v", err)
 	}
 	_, err = dockerAnswer(exec.Command(docker), false)

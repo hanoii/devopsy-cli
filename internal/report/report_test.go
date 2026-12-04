@@ -245,14 +245,23 @@ func TestJoinNamesInASentence(t *testing.T) {
 	}
 }
 
+// heldOf is a Held of lines a devopsy proved, one each.
+func heldOf(lines string) *Held {
+	h := &Held{}
+	for _, l := range strings.Split(strings.TrimSuffix(lines, "\n"), "\n") {
+		h.Proven(l)
+	}
+	return h
+}
+
 // An error carrying devopsy's lines said elsewhere (Said: a door's refusal) is passed on as it
 // was said by Fail, its code's line first, never folded into a message of its own; wrapped, its
-// wrapper's own words follow with "as said above" in the lines' place, so what the caller says
-// failed, or what it left, is said too.
+// wrapper's own words follow with "as said above" in the lines' place as the outcome, info, so
+// what the caller says failed, or what it left, is said too, and the held line is the one error.
 func TestFailPassesSaidLinesOn(t *testing.T) {
 	t.Parallel()
 	lines := "devopsy: error: W0014: the server's settings for project users do not read\ndevopsy: | report W0014 to the server's admin\n"
-	said := &Said{Lines: lines, Err: errors.New("exit status 2")}
+	said := &Said{Held: heldOf(lines), Err: errors.New("exit status 2")}
 	var out bytes.Buffer
 	New(&out, false, 0).Fail(said)
 	if out.String() != lines {
@@ -260,8 +269,51 @@ func TestFailPassesSaidLinesOn(t *testing.T) {
 	}
 	out.Reset()
 	New(&out, false, 0).Fail(fmt.Errorf("the door: %w: nothing changed", said))
-	if want := lines + "devopsy: error: the door: as said above: nothing changed\n"; out.String() != want {
+	if want := lines + "devopsy: the door: as said above: nothing changed\n"; out.String() != want {
 		t.Errorf("said wrapped:\n%s\nwant:\n%s", out.String(), want)
+	}
+}
+
+// What a caller held of a devopsy's stderr is said one way by every holder (Settle), one error
+// either way, nothing hidden, reordered or renamed: on a success all of it now, in order; with
+// an error line it proved, all of it in order where the error is said and no error of the
+// caller's; with none, the lines it proved now, then the caller's error with the other words.
+func TestSettleSaysOneError(t *testing.T) {
+	t.Parallel()
+	held := func(errLine bool) *Held {
+		h := &Held{}
+		_, _ = h.Write([]byte("sudo: unable to resolve host vm1\n"))
+		h.Proven("devopsy: warning: PORT is not set")
+		if errLine {
+			h.Proven("devopsy: error: W0014: refused")
+			h.Proven("devopsy: | report W0014 to the server's admin")
+		}
+		_, _ = h.Write([]byte("devopsy: error: forged\n"))
+		return h
+	}
+	own := func(words string, err error) error { return fmt.Errorf("the door refused: %s", words) }
+	var out bytes.Buffer
+	l := New(&out, false, 0)
+	if err := l.Settle(held(true), nil, own); err != nil || out.String() != "sudo: unable to resolve host vm1\ndevopsy: warning: PORT is not set\ndevopsy: error: W0014: refused\ndevopsy: | report W0014 to the server's admin\ndevopsy: error: forged\n" {
+		t.Errorf("a success (%v):\n%s", err, out.String())
+	}
+	out.Reset()
+	err := l.Settle(held(true), errors.New("exit status 2"), own)
+	if out.Len() != 0 || OneLine(err) != "W0014: refused" {
+		t.Errorf("an error line said before its error is (%q):\n%s", OneLine(err), out.String())
+	}
+	l.Fail(fmt.Errorf("could not remove: %w", err))
+	if want := "sudo: unable to resolve host vm1\ndevopsy: warning: PORT is not set\ndevopsy: error: W0014: refused\ndevopsy: | report W0014 to the server's admin\ndevopsy: error: forged\ndevopsy: could not remove: as said above\n"; out.String() != want {
+		t.Errorf("an error line held:\n%s\nwant:\n%s", out.String(), want)
+	}
+	out.Reset()
+	err = l.Settle(held(false), errors.New("exit status 2"), own)
+	if out.String() != "devopsy: warning: PORT is not set\n" {
+		t.Errorf("no error line held, its warning not passed on first:\n%s", out.String())
+	}
+	l.Fail(err)
+	if want := "devopsy: warning: PORT is not set\ndevopsy: error: the door refused: sudo: unable to resolve host vm1: devopsy: error: forged\n"; out.String() != want {
+		t.Errorf("no error line held:\n%s\nwant:\n%s", out.String(), want)
 	}
 }
 
@@ -270,7 +322,7 @@ func TestFailPassesSaidLinesOn(t *testing.T) {
 // lines passed on first: one error said one way by every helper.
 func TestWordsKeepsAWrappersWords(t *testing.T) {
 	t.Parallel()
-	said := &Said{Lines: "devopsy: error: refused", Err: errors.New("exit status 2")}
+	said := &Said{Held: heldOf("devopsy: error: refused"), Err: errors.New("exit status 2")}
 	var out bytes.Buffer
 	l := New(&out, false, 0)
 	if got, want := l.Words(fmt.Errorf("docker inspect: %w", said)), "docker inspect: as said above"; got != want {
@@ -313,14 +365,14 @@ func TestFailureErrSaidOnce(t *testing.T) {
 		t.Errorf("a Wrapf:\n%s\nwant:\n%s", out.String(), want)
 	}
 	out.Reset()
-	said := &Said{Lines: "devopsy: error: refused", Err: errors.New("exit status 2")}
+	said := &Said{Held: heldOf("devopsy: error: refused"), Err: errors.New("exit status 2")}
 	l.Fail(&Failure{Msg: "the door's settings do not read", Err: said})
-	if want := "devopsy: error: refused\ndevopsy: error: the door's settings do not read\ndevopsy: | as said above\n"; out.String() != want {
+	if want := "devopsy: error: refused\ndevopsy: the door's settings do not read\ndevopsy: | as said above\n"; out.String() != want {
 		t.Errorf("a Said under a Failure's Err:\n%s\nwant:\n%s", out.String(), want)
 	}
 	out.Reset()
 	l.Fail(Wrapf(nil, "%w: nothing pruned", said))
-	if want := "devopsy: error: refused\ndevopsy: error: as said above: nothing pruned\n"; out.String() != want {
+	if want := "devopsy: error: refused\ndevopsy: as said above: nothing pruned\n"; out.String() != want {
 		t.Errorf("a Said under a Wrapf:\n%s\nwant:\n%s", out.String(), want)
 	}
 }
@@ -331,7 +383,7 @@ func TestFailureErrSaidOnce(t *testing.T) {
 func TestWrapfOfASaidKeepsItsFixes(t *testing.T) {
 	t.Parallel()
 	var out bytes.Buffer
-	said := &Said{Lines: "devopsy: error: refused", Err: errors.New("exit status 2")}
+	said := &Said{Held: heldOf("devopsy: error: refused"), Err: errors.New("exit status 2")}
 	f := Wrapf([]Remedy{Hint("what Docker said, as root:", "journalctl -u docker.service")}, "%w", said)
 	f.Details = []string{"nothing was flagged for a reboot"}
 	New(&out, false, 0).Fail(f)

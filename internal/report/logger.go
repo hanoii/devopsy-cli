@@ -91,16 +91,74 @@ func (l *Logger) PassOn(lines string) {
 	l.write(strings.Split(strings.TrimSuffix(lines, "\n"), "\n"))
 }
 
-// Words is err as a message says it: its text, or, for an error carrying devopsy's own lines
-// (Said), those lines passed on first as they were said (PassOn) and its text with "as said
-// above" in their place, so a wrapper's own words ("docker inspect: ...") stay: folded into a
-// message, a code's first line would no longer be the first. The one place an error's said
-// lines become words (SayErr, Sayf and every detail made of an error).
+// Replay passes h, what a devopsy said on a stderr its caller held, on as it was said, in order
+// (Held.PassOn): its proven lines as l's own, masked, teed, painted and proven as PassOn's, and
+// every other byte as it came, masked, never as devopsy's.
+func (l *Logger) Replay(h *Held) { h.PassOn(replaying{l}) }
+
+// replaying is l as the Prover a Held passes on to (Replay).
+type replaying struct{ l *Logger }
+
+func (r replaying) Write(b []byte) (int, error) {
+	text := string(b)
+	if r.l.mask != nil {
+		text = r.l.mask(text)
+	}
+	_, _ = io.WriteString(r.l.w, text)
+	return len(b), nil
+}
+
+func (r replaying) Own(text string) bool {
+	r.l.PassOn(text)
+	return true
+}
+
+// Settle is what a caller says of h, a devopsy's stderr it held (Holding), once that devopsy
+// ended with err: the one way for every holder (a door's quiet ask, a docker that is the door's
+// client, a compose listing), so that one error is said either way and nothing is hidden,
+// reordered or renamed.
+//   - With err nil, h is passed on now through l as it was said (Replay): nothing held says
+//     nothing.
+//   - With an error line h proved, that line is the one error: h itself (Said), replayed in order
+//     where the error is said (Words), the caller adding no error of its own (SayErr says what
+//     wraps it as the outcome).
+//   - With none, the error is the caller's own, which own makes of h's other words (its lines but
+//     blank ones, joined by ": ", "" with none) and err, the lines h proved (warnings) passed on
+//     now through l first.
+func (l *Logger) Settle(h *Held, err error, own func(words string, err error) error) error {
+	switch {
+	case err == nil:
+		l.Replay(h)
+		return nil
+	case h.provedError():
+		return &Said{Held: h, Err: err}
+	}
+	proven, other := h.Lines()
+	if len(proven) > 0 {
+		l.PassOn(strings.Join(proven, "\n"))
+	}
+	return own(strings.Join(other, ": "), err)
+}
+
+// Words is err as a message says it: its text, or, for a held devopsy's failure in its own words
+// (Said), what it held replayed first as it was said (Replay) and its text with "as said above"
+// in place of the lines it proved, so a wrapper's own words ("docker inspect: ...") stay: folded
+// into a message, a code's first line would no longer be the first. The one place an error's
+// said lines become words (SayErr, Sayf and every detail made of an error).
 func (l *Logger) Words(err error) string {
 	if s, ok := SaidIn(err); ok {
-		l.PassOn(s.Lines)
+		l.Replay(s.Held)
 	}
 	return wordsOf(err)
+}
+
+// outcome is lv for what wraps a held devopsy's error said above (Said, SaidIn): info at the
+// error level, its outcome, as a refusal's is, since that line is the one error; lv otherwise.
+func outcome(lv Level, err error) Level {
+	if _, said := SaidIn(err); said && lv == ErrorLevel {
+		return InfoLevel
+	}
+	return lv
 }
 
 // failuresIn are the Failures in err's chain, the outer first, through every error it wraps.
@@ -142,18 +200,21 @@ func wordsOf(err error) string {
 const asSaidAbove = "as said above"
 
 // Sayf says, at lv, the message format makes of args, as fmt.Sprintf does, each error among
-// them in its words (Words); nothing, said lines included, at a level l does not show.
+// them in its words (Words), the outcome of a held devopsy's error said above (outcome);
+// nothing, said lines included, at a level l does not show.
 func (l *Logger) Sayf(lv Level, format string, args ...any) {
 	if !l.Shows(lv) {
 		return
 	}
 	args = slices.Clone(args)
+	said := lv
 	for i, a := range args {
 		if err, ok := a.(error); ok {
 			args[i] = l.Words(err)
+			said = min(said, outcome(lv, err))
 		}
 	}
-	l.Say(lv, fmt.Sprintf(format, args...), nil)
+	l.Say(said, fmt.Sprintf(format, args...), nil)
 }
 
 // write writes lines in one write, each masked, teed and painted; to a writer that proves them (a
@@ -233,7 +294,7 @@ func (l *Logger) SayErr(lv Level, err error, more ...Remedy) {
 	if _, said := SaidIn(err); said && msg == asSaidAbove && len(details) == 0 && len(fixes) == 0 && len(also) == 0 {
 		return
 	}
-	l.Say(lv, msg, details, fixes...)
+	l.Say(outcome(lv, err), msg, details, fixes...)
 	for _, f := range also {
 		l.Say(lv, f.Msg, f.Details, f.Remedies...)
 	}
@@ -253,7 +314,7 @@ func (l *Logger) SayAll(lv Level, about string, err error) {
 	if about == "" {
 		about, lines = lines[0], lines[1:]
 	}
-	l.Say(lv, about, lines)
+	l.Say(outcome(lv, err), about, lines)
 }
 
 // Debug says what devopsy runs, shown with -v.

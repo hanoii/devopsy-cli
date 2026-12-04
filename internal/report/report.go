@@ -352,45 +352,44 @@ func Wrapf(remedies []Remedy, format string, args ...any) *Failure {
 	return &Failure{Msg: e.Error(), Err: e, Remedies: remedies, worded: true}
 }
 
-// Said is an error whose words devopsy said already as its own lines (Lines: a door's refusal,
-// through report on its side, a code for the admin among them), lines a ProofReader proved and
-// never ones that only start as devopsy's, Err the error under it when there is one: a caller
-// passes the lines on as they were said (Logger.PassOn, Logger.Fail), never folds them into a
-// line of its own, so a code's first line stays the first.
+// Said is the failure of a devopsy whose stderr its caller held (Held: a door's refusal, through
+// report on its side, a code for the admin among them), made only when it proved an error line
+// (Logger.Settle), Err the error under it: that line is the one error, and a caller passes Held
+// on in order as it was said (Logger.Replay, by Logger.Words), never folds its lines into a line
+// of its own, so a code's first line stays the first.
 type Said struct {
-	Lines string
-	Err   error
+	Held *Held
+	Err  error
 }
 
-// Error is the lines said, else, with none, the error under them.
+// Error is the lines Held proved, else, with none, the error under them.
 func (e *Said) Error() string {
-	if l := strings.TrimSpace(e.Lines); l != "" || e.Err == nil {
-		return l
+	if own := e.Held.own(); len(own) > 0 || e.Err == nil {
+		return strings.Join(own, "\n")
 	}
 	return e.Err.Error()
 }
 
 func (e *Said) Unwrap() error { return e.Err }
 
-// OneLine is err's words on one line, for a record or a status line: a Said's first line
-// with no prefix (its code first, when it has one), any other error's text with its spaces
-// joined.
+// OneLine is err's words on one line, for a record or a status line: a Said's error line with no
+// prefix (its code first, when it has one), any other error's text with its spaces joined.
 func OneLine(err error) string {
 	if s, ok := SaidIn(err); ok {
-		first, _, _ := strings.Cut(strings.TrimSpace(s.Lines), "\n")
-		for _, lv := range []Level{ErrorLevel, WarnLevel, InfoLevel} {
-			first = strings.TrimPrefix(first, Head(lv))
+		for _, l := range s.Held.own() {
+			if first, ok := strings.CutPrefix(l, Head(ErrorLevel)); ok {
+				return first
+			}
 		}
-		return first
 	}
 	return strings.Join(strings.Fields(err.Error()), " ")
 }
 
-// SaidIn is the Said in err's chain, if there is one with lines: one with none (a door that
-// exited with nothing on its stderr) said nothing, and is its error under them.
+// SaidIn is the Said in err's chain, if there is one with an error line: one with none (a door
+// that exited with nothing on its stderr) said nothing, and is its error under them.
 func SaidIn(err error) (*Said, bool) {
 	var s *Said
-	if errors.As(err, &s) && strings.TrimSpace(s.Lines) != "" {
+	if errors.As(err, &s) && s.Held.provedError() {
 		return s, true
 	}
 	return nil, false
