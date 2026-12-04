@@ -227,6 +227,10 @@ func runForwardServe(cwd string, args []string) int {
 	}
 	if pid, shared, ok := sharedPid(string(out)); !ok {
 		return failErr(errors.New("reading " + service + "'s container: docker said " + strconv.Quote(strings.TrimSpace(string(out)))))
+	} else if pid == 0 {
+		// Stopped or restarting since its listing: a relay started now would join it once it
+		// runs again, with no process of its to watch.
+		return fail(service + " has no running container in " + name + ": nothing to forward to")
 	} else if shared {
 		if r.TargetPID, r.TargetStart, err = nsProcess(pid); err != nil {
 			return failErr(fmt.Errorf("reading %s's process: %w", service, err))
@@ -245,8 +249,7 @@ func targetInspect(id string) []string {
 
 // sharedPid reads targetInspect's answer: the target's process on the host, and whether its pid
 // namespace is not its own ("" or "private" is its own). A target not running (pid 0, stopped
-// or restarting since its listing) has nothing to watch: the relay's run refuses it in
-// Docker's words.
+// or restarting since its listing) has nothing to watch, and the forward refuses it.
 func sharedPid(out string) (pid int, shared, ok bool) {
 	f := strings.Fields(out)
 	if len(f) == 0 || len(f) > 2 {

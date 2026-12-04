@@ -255,7 +255,9 @@ func TestForwardGroupSignals(t *testing.T) {
 	}
 }
 
-// A forward ends with 1, and says why, when the service has no container running, when
+// A forward ends with 1, and says why, when the service has no container running (none
+// listed, or one stopped or restarting by its inspect, which a relay started then would join
+// once it ran again, unwatched), when
 // docker refuses the relay (125, its own words), when the relay dies with its target (137),
 // a target outside a pid namespace of its own included, when the relay ends on its quiet time
 // (0), and when what comes back is no frame, a process of the target's writing into the
@@ -269,6 +271,7 @@ func TestForwardEnds(t *testing.T) {
 		says  string
 	}{
 		{"no container", nil, false, "app has no running container"},
+		{"the container restarting as it is read", []string{"FAKE_FORWARD_IDS=ctr1", "FAKE_FORWARD_TARGET=0", "FAKE_FORWARD_PID=host"}, false, "app has no running container"},
 		{"docker refuses", []string{"FAKE_FORWARD_IDS=ctr1", "FAKE_FORWARD_GONE=1"}, false, "cannot join network namespace"},
 		{"a forged frame", []string{"FAKE_FORWARD_IDS=ctr1", "FAKE_FORWARD_FORGE=1"}, false, "forward protocol"},
 		{"the target stops", []string{"FAKE_FORWARD_IDS=ctr1", "FAKE_FORWARD_KILL=kill"}, true, "the service's container stopped or restarted"},
@@ -411,8 +414,8 @@ func TestForwardBeatBound(t *testing.T) {
 
 // A target's pid mode is shared only when Docker names one, the host's or another container's:
 // its own, as Docker says it ("" after the pid), gets no watch, so its relay's line stays the
-// one the door takes. A target not running (pid 0) gets none either, its relay's run refused in
-// Docker's words; an answer that is no pid and mode is refused.
+// one the door takes. A target not running (pid 0) gets none either, the forward refusing it;
+// an answer that is no pid and mode is refused.
 func TestSharedPid(t *testing.T) {
 	t.Parallel()
 	for out, want := range map[string]struct {
