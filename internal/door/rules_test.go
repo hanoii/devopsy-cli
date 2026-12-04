@@ -244,13 +244,22 @@ func TestCheckFileUncheckedLabels(t *testing.T) {
 		}
 	}
 	for _, verb := range []string{"up", "create", "run"} {
-		for _, key := range []string{"ofelia.job-exec.x.command", "Devopsy.data", "com.examplex", "traefik", "solo.x", "maintainers", "org.opencontainersx",
+		for _, key := range []string{"ofelia.job-exec.x.command", "com.examplex", "traefik", "solo.x", "maintainers", "org.opencontainersx",
 			"io.k8s.x", "namespace.x", "help", "run", "install"} {
 			errs := CheckFile(file(key), testPolicy, verb, &fakePaths{})
 			var u *UncheckedLabel
 			if len(errs) != 1 || !errors.As(errs[0], &u) || u.Service != "web" || !slices.Equal(u.Keys, []string{key}) {
 				t.Errorf("%s at %s: %v", key, verb, errs)
 			}
+		}
+	}
+	// devopsy's or compose's namespace in another case is refused for the project alone, without
+	// the admin's code: no admin can let it through, as the config refuses such an entry.
+	for _, key := range []string{"Devopsy.data", "COM.Docker.Compose.x"} {
+		errs := CheckFile(file(key), testPolicy, "up", &fakePaths{})
+		var u *UncheckedLabel
+		if len(errs) != 1 || errors.As(errs[0], &u) || !strings.Contains(errs[0].Error(), key) {
+			t.Errorf("%s: %v", key, errs)
 		}
 	}
 	// A service's labels neither checked nor let through are one refusal, named together.

@@ -769,6 +769,7 @@ case "$*" in
   *" devopsy.internal/shop-prod/labelled") echo '{"Id":"sha256:l","Config":{"Labels":{"devopsy.role":"proxy"}}}' ;;
   *" devopsy.internal/shop-prod/plain") echo '{"Id":"sha256:p","Config":{"Labels":{"a":"b","com.docker.compose.project":"shop-prod"}}}' ;;
   *" devopsy.internal/shop-prod/routed") echo '{"Id":"sha256:r","Config":{"Labels":{"Vetted.Enable":"true"}}}' ;;
+  *" devopsy.internal/shop-prod/composed") echo '{"Id":"sha256:c","Config":{"Labels":{"Com.Docker.Compose.x":"1"}}}' ;;
   *" devopsy.internal/shop-prod/unlisted") echo '{"Id":"sha256:u","Config":{"Labels":{"a":"b","ofelia.job-exec.x.command":"id"}}}' ;;
   *" devopsy.internal/shop-prod/described") echo '{"Id":"sha256:d","Config":{"Labels":{"org.opencontainers.image.title":"x","org.label-schema.name":"y","maintainer":"z","io.buildah.version":"1.41.5","Name":"ubi9","cpe":"cpe:/o:x"}}}' ;;
   "image inspect "*) echo "Error: No such image: $5" >&2; exit 1 ;;
@@ -818,6 +819,10 @@ esac
 	}
 	if err := side.checkImageLabels(file("described"), "", nil); err != nil {
 		t.Errorf("a build carrying image metadata alone: %v", err)
+	}
+	// Compose's namespace in another case is no admin's to let through either.
+	if err := side.checkImageLabels(file("composed"), "", nil); err == nil || unchecked(err) {
+		t.Errorf("a build labelled in compose's namespace, in another case: %v", err)
 	}
 	if err := side.checkImageLabels(file("routed"), "", nil); err == nil || !unchecked(err) {
 		t.Errorf("with no vet, a build with a vet's label: %v", err)

@@ -93,7 +93,7 @@ func (p Policy) Vetted(key string) bool {
 }
 
 // LabelPasses says whether a label key passes the door's default at a start, a service's or,
-// with image, its image's own (one key, one reading for both): image metadata (Metadata), a
+// with image, its image's own (one key, one reading for both): image metadata (metadata), a
 // label the admin lets through (LetThrough) and compose's own (a service's refused by
 // checkLabels, an image's set again on every container) pass both; devopsy's own (devopsy., in
 // its case, which the door's rules read exactly) and a vet's (Vetted) pass a service's alone,
@@ -317,7 +317,7 @@ func CheckFile(file map[string]any, p Policy, verb string, paths Paths) []error 
 		}
 		checkService(file, name, svc, s, shared[svc], p, verb, paths, fail)
 		if StartsContainers(verb) {
-			if u := uncheckedLabels(svc, s, p); u != nil {
+			if u := uncheckedLabels(svc, s, p, fail); u != nil {
 				errs = append(errs, u)
 			}
 		}
@@ -326,14 +326,19 @@ func CheckFile(file map[string]any, p Policy, verb string, paths Paths) []error 
 }
 
 // uncheckedLabels is the refusal of a service's labels at a start that do not pass the door's
-// default (Policy.LabelPasses), nil for none. Only at a start, as a vet runs there only: a verb
-// that starts nothing reads and takes down what runs.
-func uncheckedLabels(svc string, s map[string]any, p Policy) error {
+// default (Policy.LabelPasses) and that the admin could let through (Policy.AdminCanLetThrough),
+// nil for none; one no admin can is refused by fail alone, as only the project can fix it. Only
+// at a start, as a vet runs there only: a verb that starts nothing reads and takes down what runs.
+func uncheckedLabels(svc string, s map[string]any, p Policy, fail func(string, ...any)) error {
 	var keys []string
 	labels, _ := s["labels"].(map[string]any)
 	for _, k := range sortedKeys(labels) {
-		if !p.LabelPasses(k, false) {
+		switch {
+		case p.LabelPasses(k, false):
+		case p.AdminCanLetThrough(k):
 			keys = append(keys, k)
+		default:
+			fail("%s: label %s", svc, k)
 		}
 	}
 	if keys == nil {

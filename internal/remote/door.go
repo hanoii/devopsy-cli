@@ -100,7 +100,7 @@ func decodeDoor(node yaml.Node) (*Door, error) {
 // refuses of the vets' labels and door: labels:.
 func checkDoorLabels(vets []DoorVet, labels []string) error {
 	var vetLabels []string
-	// Each one's own first, so a vet with none is said as such, never as overlapping.
+	// A vet's own first, so one with no label is said as such, never as an empty entry.
 	for _, v := range vets {
 		if v.Label == "" {
 			return errors.New("vets: a vet with no label")

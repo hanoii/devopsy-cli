@@ -95,11 +95,9 @@ func TestDoorUserIsNamedForItsProject(t *testing.T) {
 }
 
 // door: labels: lists the labels the admin lets through with no vet, and each of door: vets:
-// the label its program judges, each a key or a namespace that reads one way only
-// (checkDoorLabels): none that door.CheckLabelEntry refuses, no vet with none, none of a vet's
-// overlapping another vet's, a labels: entry or image metadata, and none overlapping devopsy's
-// or compose's, in any case, as the door matches them. A vet's namespace beside a key of image
-// metadata, which no key under it is, reads (maintainers.* beside maintainer).
+// the label its program judges and its command (checkDoorLabels): no vet with no label or no
+// command, said before its label's own mistakes, and whatever door.CheckLabels refuses of the
+// entries, both lists as they read.
 func TestDoorLabelsRead(t *testing.T) {
 	t.Parallel()
 	decode := func(conf string) (*Door, error) {
@@ -117,31 +115,13 @@ func TestDoorLabelsRead(t *testing.T) {
 		t.Errorf("labels: %+v %v", d, err)
 	}
 	for conf, want := range map[string]string{
-		"labels: ['']\n":  "labels: an empty label",
-		"labels: ['*']\n": "labels: * alone",
-		"labels: [a*b]\n": "labels: a*b: a * is only for a namespace",
-		"labels: [a.]\n":  "labels: a.: an entry ending in a dot reads as a namespace; for every label under it, write a.*",
+		"vets:\n  - {label: '', command: /bin/true}\n":                                  "vets: a vet with no label",
+		"vets:\n  - {command: /bin/true}\n":                                             "vets: a vet with no label",
+		"vets:\n  - {label: a.*, command: /a}\n  - {label: '', command: /b}\n":          "vets: a vet with no label",
+		"vets:\n  - {label: a.*}\n":                                                     "vets: the vet of a.* has no command",
 		"labels: [Traefik.http.*]\nvets:\n  - {label: traefik.*, command: /bin/true}\n": "labels: Traefik.http.* overlaps the vet of traefik.*",
-		"labels: [tr*]\nvets:\n  - {label: traefik.*, command: /bin/true}\n":            "labels: tr* overlaps the vet of traefik.*",
-		"labels: [traefik.enable]\nvets:\n  - {label: traefik.*, command: /bin/true}\n": "labels: traefik.enable overlaps the vet of traefik.*",
-		"labels: [traefik]\nvets:\n  - {label: traefik.*, command: /bin/true}\n":        "",
-		"labels: [devopsy.x]\n":                        "labels: devopsy.x overlaps devopsy.*",
-		"labels: [com.docker.*]\n":                     "labels: com.docker.* overlaps com.docker.compose.*",
-		"labels: [a.*, a.b.*, name, io.buildah.*]\n":   "",
-		"vets:\n  - {label: '', command: /bin/true}\n": "vets: a vet with no label",
-		"vets:\n  - {command: /bin/true}\n":            "vets: a vet with no label",
-		"vets:\n  - {label: traefik., command: /a}\n":  "vets: traefik.: an entry ending in a dot",
-		"vets:\n  - {label: traefik.*, command: /a}\n  - {label: Traefik.http.*, command: /b}\n": "vets: traefik.* overlaps the vet of Traefik.http.*",
-		"vets:\n  - {label: autoheal, command: /a}\n  - {label: Autoheal, command: /b}\n":        "vets: autoheal overlaps the vet of Autoheal",
-		"vets:\n  - {label: devopsy.x.*, command: /a}\n":                                         "vets: devopsy.x.* overlaps devopsy.*",
-		"vets:\n  - {label: a.*, command: /a}\n  - {label: '', command: /b}\n":                   "vets: a vet with no label",
-		"vets:\n  - {label: a.*}\n":                             "vets: the vet of a.* has no command",
-		"vets:\n  - {label: org.*, command: /a}\n":              "vets: org.* overlaps org.opencontainers.*, image metadata",
-		"vets:\n  - {label: Name, command: /a}\n":               "vets: Name overlaps name, image metadata",
-		"vets:\n  - {label: io.k8s.description, command: /a}\n": "vets: io.k8s.description overlaps io.k8s.description, image metadata",
-		"vets:\n  - {label: maintainers.*, command: /a}\n  - {label: name.*, command: /b}\n  - {label: io.k8s.*x, command: /c}\n": "vets: io.k8s.*x: a * is only",
-		"vets:\n  - {label: maintainers.*, command: /a}\n  - {label: name.*, command: /b}\n  - {label: autoheal, command: /c}\n":  "",
-		"labels: org.opencontainers.*\n": "cannot unmarshal",
+		"vets:\n  - {label: traefik., command: /a}\n":                                   "vets: traefik.: a namespace ends in *",
+		"labels: org.opencontainers.*\n":                                                "cannot unmarshal",
 	} {
 		_, err := decode(conf)
 		if want == "" {

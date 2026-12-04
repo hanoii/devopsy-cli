@@ -51,8 +51,8 @@ func LabelsOverlap(a, b string) bool {
 }
 
 // CheckLabelEntry refuses an entry that matches every label or none, or reads two ways: an empty
-// one, a * alone, a * anywhere but last, or one ending in a dot, which reads as the namespace it
-// names, and is one with a * after it.
+// one, a * alone, a * anywhere but last, or one ending in a dot, a namespace written without its
+// *, which a reader takes for the namespace and the door would take for one key.
 func CheckLabelEntry(entry string) error {
 	stem, _ := LabelNamespace(entry)
 	switch {
@@ -63,7 +63,7 @@ func CheckLabelEntry(entry string) error {
 	case strings.Contains(stem, "*"):
 		return errors.New(entry + ": a * is only for a namespace, at its end (for example traefik.*)")
 	case strings.HasSuffix(entry, "."):
-		return errors.New(entry + ": an entry ending in a dot reads as a namespace; for every label under it, write " + entry + "*")
+		return errors.New(entry + ": a namespace ends in *; for every label under it, write " + entry + "*")
 	}
 	return nil
 }
@@ -71,6 +71,14 @@ func CheckLabelEntry(entry string) error {
 // ownLabels are the namespaces the door's own rules judge, devopsy's and compose's (checkLabels,
 // LabelPasses, in their case there), which no entry of the admin's may overlap.
 var ownLabels = []string{"devopsy.*", "com.docker.compose.*"}
+
+// AdminCanLetThrough says whether a label key that does not pass (Policy.LabelPasses) is one the
+// server's admin could let through (door: labels:), which the door's refusal says with the
+// admin's code (UncheckedLabel): not in a namespace the door's own rules judge (ownLabels), in
+// any case, nor a vet's, which CheckLabels refuses as an admin's entry.
+func (p Policy) AdminCanLetThrough(key string) bool {
+	return !matchesAny(key, ownLabels) && !p.Vetted(key)
+}
 
 // CheckLabels refuses a server's entries, its vets' (door: vets:) and those it lets through
 // (door: labels:), that read two ways: one CheckLabelEntry refuses, and one that overlaps the

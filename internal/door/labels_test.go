@@ -2,6 +2,9 @@ package door
 
 import (
 	"fmt"
+	"os"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -58,7 +61,7 @@ func TestCheckLabelEntry(t *testing.T) {
 		"*":         "every label",
 		"a*.b":      "only for a namespace",
 		"a**":       "only for a namespace",
-		"traefik.":  "traefik.*",
+		"traefik.":  "a namespace ends in *; for every label under it, write traefik.*",
 		"Traefik..": "Traefik..*",
 	} {
 		if err := CheckLabelEntry(entry); err == nil || !strings.Contains(err.Error(), says) {
@@ -143,6 +146,82 @@ func TestMetadataLeavesOutWhatActsOnAHost(t *testing.T) {
 			if LabelsOverlap(m, acted) {
 				t.Errorf("image metadata %s overlaps %s, which a tool on a host acts on", m, acted)
 			}
+		}
+	}
+}
+
+// A server's entries read one way only (CheckLabels): none CheckLabelEntry refuses, said with
+// its list, none of a vet's overlapping another vet's, a door: labels: entry or image metadata,
+// and none of either overlapping devopsy's or compose's, in any case, as the door matches them;
+// door: labels: entries may overlap each other and image metadata. A vet's namespace beside a
+// key of image metadata, which no key under it is, reads (maintainers.* beside maintainer).
+func TestCheckLabels(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		vets, labels []string
+		says         string // "" when it reads
+	}{
+		{labels: []string{""}, says: "labels: an empty label"},
+		{vets: []string{"*"}, says: "vets: * alone"},
+		{labels: []string{"a*b"}, says: "labels: a*b: a * is only for a namespace"},
+		{vets: []string{"traefik."}, says: "vets: traefik.: a namespace ends in *"},
+		{vets: []string{"traefik.*"}, labels: []string{"Traefik.http.*"}, says: "labels: Traefik.http.* overlaps the vet of traefik.*"},
+		{vets: []string{"traefik.*"}, labels: []string{"tr*"}, says: "labels: tr* overlaps the vet of traefik.*"},
+		{vets: []string{"traefik.*"}, labels: []string{"traefik.enable"}, says: "labels: traefik.enable overlaps the vet of traefik.*"},
+		{vets: []string{"traefik.*"}, labels: []string{"traefik"}},
+		{labels: []string{"devopsy.x"}, says: "labels: devopsy.x overlaps devopsy.*"},
+		{labels: []string{"com.docker.*"}, says: "labels: com.docker.* overlaps com.docker.compose.*"},
+		{labels: []string{"a.*", "a.b.*", "name", "io.buildah.*"}},
+		{vets: []string{"traefik.*", "Traefik.http.*"}, says: "vets: traefik.* overlaps the vet of Traefik.http.*"},
+		{vets: []string{"autoheal", "Autoheal"}, says: "vets: autoheal overlaps the vet of Autoheal"},
+		{vets: []string{"devopsy.x.*"}, says: "vets: devopsy.x.* overlaps devopsy.*"},
+		{vets: []string{"org.*"}, says: "vets: org.* overlaps org.opencontainers.*, image metadata"},
+		{vets: []string{"Name"}, says: "vets: Name overlaps name, image metadata"},
+		{vets: []string{"io.k8s.*"}, says: "vets: io.k8s.* overlaps io.k8s.description, image metadata"},
+		{vets: []string{"maintainers.*", "name.*", "autoheal"}},
+	} {
+		err := CheckLabels(c.vets, c.labels)
+		if c.says == "" {
+			if err != nil {
+				t.Errorf("vets %q, labels %q: %v", c.vets, c.labels, err)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), c.says) {
+			t.Errorf("vets %q, labels %q: %v, want %q", c.vets, c.labels, err, c.says)
+		}
+	}
+}
+
+// docs/project-users.md lists image metadata entry for entry as the door reads it
+// (metadataLabels): no admin can refuse or vet one, so the doc's list is all a server's admin
+// has to tell which labels pass with no word of theirs, and an entry added to the door alone,
+// or left in the doc once gone, would say otherwise.
+func TestDocsListImageMetadata(t *testing.T) {
+	t.Parallel()
+	data, err := os.ReadFile("../../docs/project-users.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The list is the bullets under the paragraph on image metadata, up to the next paragraph.
+	_, after, found := strings.Cut(string(data), "\nImage metadata needs no listing")
+	_, list, bullets := strings.Cut(after, "\n\n- ")
+	list, _, _ = strings.Cut(list, "\n\n")
+	if !found || !bullets {
+		t.Fatal("docs/project-users.md has no list under its paragraph on image metadata")
+	}
+	var listed []string
+	for _, m := range regexp.MustCompile("`([^`]+)`").FindAllStringSubmatch(list, -1) {
+		listed = append(listed, m[1])
+	}
+	for _, m := range metadataLabels {
+		if !slices.Contains(listed, m) {
+			t.Errorf("docs/project-users.md does not list %s, which the door takes as image metadata", m)
+		}
+	}
+	for _, l := range listed {
+		if !slices.Contains(metadataLabels, l) {
+			t.Errorf("docs/project-users.md lists %s as image metadata, which the door does not take as such", l)
 		}
 	}
 }

@@ -183,13 +183,13 @@ aliases:
 door:
   # The deploy user's directory for it, on a mount of its own with nosuid and nodev.
   space: /srv/devopsy-door
-  # Asked about the labels label matches, a key or a namespace (a trailing *):
-  # its stdin the rendered file, exit 0 allows.
+  # Asked about the labels that match label, a key or a namespace (a trailing
+  # *): its stdin the rendered file, exit 0 allows.
   vets:
     - label: proxy.*
       command: /usr/local/bin/vet-labels
   # These labels need no vet, keys or namespaces: at a start any other label
-  # no vet's matches is refused, but image metadata.
+  # that no vet matches is refused, but image metadata.
   labels: [com.example.*, vendor-key]
   users:
     devopsy-shop:

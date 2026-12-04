@@ -461,7 +461,7 @@ func (s *doorSide) checkImageLabels(file map[string]any, config string, may map[
 			details = append(details, "label: "+k)
 			// devopsy's own and a vet's are never an image's, which no vet reads: only the
 			// others are the admin's to let through.
-			if unchecked == nil && !door.UnderPrefix(k, "devopsy.") && !s.policy.Vetted(k) {
+			if unchecked == nil && s.policy.AdminCanLetThrough(k) {
 				unchecked = &door.UncheckedLabel{Service: svc, Keys: []string{k}}
 			}
 		}

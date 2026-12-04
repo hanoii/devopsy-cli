@@ -26,7 +26,7 @@ devopsy: | report W0001 to the server's admin
 | W0010 | the server's record of its deploy user cannot be read | Open root's shell (`devopsy @<server>: --shell-host --root`) and write the deploy user's name in `/etc/devopsy/deploy-user`, on a line by itself (owner root, mode 644). |
 | W0011 | the server's check of the project's labels failed | Read the lines above it, the check's own; `<space>/refused.log` says what failed. Fix the program `door: vets:` names, or what it says it lacks. |
 | W0012 | the server's check of the project's labels did not end in time | Find what the program `door: vets:` names waits on (`<space>/refused.log` names it), and fix it: it runs for two minutes at most. |
-| W0013 | a project's label is one the server neither checks nor lets through | Read the label in the line above it, or in `<space>/refused.log`. Either give it a vet (`door: vets:`), or, when nothing on the server acts on it, list it under `door: labels:`, as the key or as its namespace with a trailing `*`, or have the project remove the label. |
+| W0013 | a project's label is one the server neither checks nor lets through | Read the label in the line above it, or in `<space>/refused.log`. Either give it a vet (`door: vets:`, for a service's label: a vet's label on an image is refused), or, when nothing on the server acts on it, list it under `door: labels:`, as the key or as its namespace with a trailing `*`, or have the project remove the label. |
 | W0014 | the server's settings for project users do not read | Run `devopsy @devopsy@<server>: --project-users`, which says what does not read: fix the deploy user's `~/.config/devopsy/config.yaml` (`door:`, `releases:`) or its `door/users/` entries, give `door:` its `space:` (`--project-users setup`), mount or make the release root again, or, for a project's id that does not read, remove that file and add the user again. |
 | W0015 | the server could not update its records of project users | Look in `<space>/refused.log` for what failed (a disk full, a file's owner or mode changed) under the deploy user's `~/.config/devopsy/door/`, and fix it there. |
 | W0016 | the server's activity log does not take devopsy's lines | Run `devopsy @<server> --server-setup`, which puts back the log's directory and file, their owners and modes (unless their path is refused, which it says), and writes its own line, which ends the warning once the log takes it; it warns again when the log does not take that line either: where the log was put back, free the disk that holds `/var/lib/devopsy`; else fix what kept it from being put back, said above it. |
@@ -105,8 +105,8 @@ words and why.
 
 At a start, the door accepts a project user's label only if it is under
 `devopsy.`, matches a vet (`door: vets:`), is listed in `door: labels:`,
-or is image metadata. An image's own labels pass only as image metadata
-or if `door: labels:` lists them ([Project
+or is image metadata. An image's own labels pass only as image metadata,
+if `door: labels:` lists them, or as compose's own ([Project
 users](project-users.md#shared-networks-roles-and-vets) lists image
 metadata). Any other label
 refuses the start, the label named on the line above the code, since a
