@@ -274,7 +274,7 @@ fi
 if [ -z "$id" ]; then
   # Its data services checked leniently first (exit 1, said): a refused
   # rollback runs no before or prepare step.
-  id=$(img rollback-target "$base") || { act_checked $?; exit "$act_cx"; }
+  id=$(img_checked rollback-target "$base") || { ` + actChecked("$?") + `; }
   devopsy --say info "rolling back to $id"
 fi
 act_release "$id"
@@ -456,11 +456,11 @@ func checkStartImages(project string) string {
 	return `{ (cd "$1/` + CodeDir + `" && ` + checkStartCall(project, true) + `) || { fr_rc=$?; fr_refuses; false; }; }`
 }
 
-// imgRefusing is the fetch's chain running img's cmd, a refusal of its check
+// imgRefusing is the fetch's chain running img_checked with args, a refusal of its check
 // (CheckRefusedExit) setting fr_refused (fr_refuses), any failure 1, its exit kept in fr_rc (a rollback's
 // rebuild, ImagesRebuildExit).
-func imgRefusing(cmd string) string {
-	return `{ ` + cmd + ` || { fr_rc=$?; fr_refuses; false; }; }`
+func imgRefusing(args string) string {
+	return `{ img_checked ` + args + ` || { fr_rc=$?; fr_refuses; false; }; }`
 }
 
 // fetch gets the release's images, the last stretch that a session gone
@@ -480,7 +480,7 @@ func (a *activation) fetch() string {
 	// and --releases remove recover; a rollback writes none, which
 	// would mark a good release failed.
 	// A new release: its data services against their data's history
-	// first (img check, exit 1: a refused release builds and pulls
+	// first (img check, refused: a refused release builds and pulls
 	// nothing), then its fetch and its record (img record: the listing,
 	// the bookmarks, devopsy's compose file). A rollback: its images
 	// restored against the release it leaves (img restore, which checks
@@ -490,13 +490,13 @@ func (a *activation) fetch() string {
 	// during either (img ignores it) skips the fetch.
 	// A check's refusal (CheckRefusedExit) sets fr_refused for the activity's result, the chain
 	// failing with 1 as for any failure.
-	fetchStep := `{ [ -z "$fetch_sig" ] && ` + imgRefusing(`img check `+a.sync.againArg()+`"$1"`) + ` && [ -z "$fetch_sig" ] && fetch_images "$1" && img record "$1" ${prev:+"$base/$prev"}; }`
+	fetchStep := `{ [ -z "$fetch_sig" ] && ` + imgRefusing(`check `+a.sync.againArg()+`"$1"`) + ` && [ -z "$fetch_sig" ] && fetch_images "$1" && img record "$1" ${prev:+"$base/$prev"}; }`
 	if a.rollback {
 		restoreFlag := ""
 		if a.restore != nil {
 			restoreFlag = "--restore "
 		}
-		fetchStep = `{ ` + imgRefusing(`img restore `+restoreFlag+`"$1" "$base/$rb_from"`) + ` || { [ "$fr_rc" -eq ` + strconv.Itoa(ImagesRebuildExit) + ` ] && [ -z "$fetch_sig" ] && fetch_images "$1" && ` + imgRefusing(`img restore `+restoreFlag+`--fetched "$1" "$base/$rb_from"`) + `; }; }`
+		fetchStep = `{ ` + imgRefusing(`restore `+restoreFlag+`"$1" "$base/$rb_from"`) + ` || { [ "$fr_rc" -eq ` + strconv.Itoa(ImagesRebuildExit) + ` ] && [ -z "$fetch_sig" ] && fetch_images "$1" && ` + imgRefusing(`restore `+restoreFlag+`--fetched "$1" "$base/$rb_from"`) + `; }; }`
 	}
 	// The images' own labels, judged by the server's door once they are here (--check-start
 	// images: a LABEL of an image the first judge never read), in the fetch's chain whole, so a
@@ -560,7 +560,7 @@ func (a *activation) fetch() string {
 }
 fetch_sig= fi_failed= fr_refused=
 # A check's refusal in the fetch's chain (its exit in fr_rc) is the activity's refused.
-fr_refuses() { case $fr_rc in ` + strconv.Itoa(CheckRefusedExit) + `|` + strconv.Itoa(CheckStartAgain) + `) fr_refused=1 ;; esac; }
+fr_refuses() { case $fr_rc in ` + refusedCodes + `) fr_refused=1 ;; esac; }
 trap 'fetch_sig=1' INT TERM HUP
 trap '' PIPE
 `

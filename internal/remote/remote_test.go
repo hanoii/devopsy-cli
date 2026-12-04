@@ -393,7 +393,7 @@ func TestRoleHoldersChecksServer(t *testing.T) {
 func TestImagesAgain(t *testing.T) {
 	t.Parallel()
 	s := allScripts()
-	if !strings.Contains(s["activate+sync"], `img check --again '--release-sync' "$1"`) {
+	if !strings.Contains(s["activate+sync"], `img_checked check --again '--release-sync' "$1"`) {
 		t.Errorf("a release that syncs: no --again on its img check")
 	}
 	if !strings.Contains(s["holder"], `(export `+InheritPendingEnv+`="$base"/'.devopsy-sync.inherit.1.2.env'; img sync-check --again '--reset' "$rel")`) {
@@ -531,15 +531,15 @@ func TestDataChecksFirst(t *testing.T) {
 		}
 	}
 	release := ActivateScript(tg, "20261005120000", false, "app", Phases{Run: []string{"deploy"}}, nil)
-	order(release, `img check "$1"`, `fetch_images "$1"`, `img record "$1"`)
+	order(release, `img_checked check "$1"`, `fetch_images "$1"`, `img record "$1"`)
 	if strings.Contains(release, "img names") {
 		t.Errorf("a release still saves its names")
 	}
 	rollback := ActivateScript(tg, "", true, "app", Phases{Run: []string{"deploy"}}, nil)
-	order(rollback, `id=$(img rollback-target "$base") || {`, `'rollback' 'before'`, `'rollback' 'prepare'`, `img restore "$1" "$base/$rb_from"`)
+	order(rollback, `id=$(img_checked rollback-target "$base") || {`, `'rollback' 'before'`, `'rollback' 'prepare'`, `img_checked restore "$1" "$base/$rb_from"`)
 	order(release, `img restore --restart "$1" "$2"`, `img restore --restart --fetched "$1" "$2"`, `img restore --restart --as-built "$1" "$2"`)
 	full := RestoreScript(tg, "app", &RestoreOptions{Snapshot: "20261025120000"})
-	order(full, `img restore --restore "$1" "$base/$rb_from"`, `img restore --restore --fetched "$1"`)
+	order(full, `img_checked restore --restore "$1" "$base/$rb_from"`, `img_checked restore --restore --fetched "$1"`)
 	data := RestoreDataScript(tg, "app", &RestoreOptions{Snapshot: "20261025120000"})
 	order(data, "export "+ImagesAcceptEnv, `'--check-images' '--restore' '20261025120000'`, `'restore-data'`)
 }

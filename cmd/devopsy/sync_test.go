@@ -1678,7 +1678,7 @@ func TestRollbackAcceptReachesServer(t *testing.T) {
 	}
 	activation := ""
 	for _, sc := range strings.Split(readString(scripts), "----\n") {
-		if strings.Contains(sc, "img rollback-target") {
+		if strings.Contains(sc, "img_checked rollback-target") {
 			activation = sc
 		}
 	}

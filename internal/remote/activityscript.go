@@ -66,7 +66,7 @@ act_result() { act_r=$1; act_step=${2:-}; }
 act_checked() {
   act_cx=1
   case $1 in
-    ` + strconv.Itoa(CheckRefusedExit) + `|` + strconv.Itoa(CheckStartAgain) + `) act_result refused ;;
+    ` + refusedCodes + `) act_result refused ;;
     ` + strconv.Itoa(LockGaveUpExit) + `) act_result busy; act_cx=$1 ;;
     130) act_result cancelled ;;
     *) act_result failed ;;

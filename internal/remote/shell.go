@@ -352,6 +352,10 @@ const CheckRefusedExit = 5
 // check that does not read it (a snapshot's take, a check run in place).
 const CheckCodesEnv = "DEVOPSY_INTERNAL_CHECK_CODES"
 
+// refusedCodes is the case pattern of a check's refusal codes, as a script reads them
+// (act_checked, fr_refuses).
+var refusedCodes = strconv.Itoa(CheckRefusedExit) + "|" + strconv.Itoa(CheckStartAgain)
+
 // checkCall is devopsyCall for a check whose refusal's code the script reads (CheckCodesEnv).
 func checkCall(projectName string, args []string) string {
 	return devopsyCommand(proofAssign+CheckCodesEnv+"=1 ", projectName, args, false)
