@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
+	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/setup"
 )
@@ -404,7 +406,9 @@ func TestActivityServerLogUnmade(t *testing.T) {
 }
 
 // A rollback to a release whose config gives it no rollback run step is refused before anything
-// changes, said by one error, never failed in its before step.
+// changes, said by one error, never failed in its before step. No run step is --release-steps'
+// check phase's refusal alone; another phase fails with 1, and a phase it does not know is a
+// usage error before anything is read.
 func TestActivityRollbackWithNoStepsRefused(t *testing.T) {
 	t.Parallel()
 	s, host := activitySetup(t)
@@ -415,5 +419,12 @@ func TestActivityRollbackWithNoStepsRefused(t *testing.T) {
 	ops := opsSummary(t, activityLines(t, host), before)
 	if code != 1 || len(ops) != 1 || !strings.HasPrefix(ops[0], "rollback start | rollback end refused ") || strings.Count(out, "devopsy: error: ") != 1 || !strings.Contains(out, "no rollback run step") {
 		t.Errorf("a rollback with no rollback run step (%d): %q\n%s", code, ops, out)
+	}
+	current := filepath.Join(s.root, "shop", "prod", "current")
+	asking := append(slices.Clip(s.env), remote.CheckCodesEnv+"=1")
+	for phase, want := range map[string]int{"check": remote.CheckRefusedExit, "run": 1, "after": 1, "x": cli.UsageCode} {
+		if out, code := runDevopsy(t, current, asking, "--release-steps", "rollback", phase); code != want {
+			t.Errorf("--release-steps rollback %s with no rollback run step: exit %d, want %d\n%s", phase, code, want, out)
+		}
 	}
 }

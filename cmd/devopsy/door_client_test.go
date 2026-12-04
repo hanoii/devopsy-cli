@@ -549,10 +549,10 @@ func TestCheckStartAsksTheDoorsJudge(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\nprintf '%s\\n' \"$@\" >"+asked+"\nwhile [ \"$1\" != judge ]; do shift; done\ncp \"$3\" "+dir+"/rendered\necho 'devopsy: error: the door says no' >&2\nexit $(cat "+dir+"/exit)\n", 0o755)
-	write(t, filepath.Join(real, "docker"), "#!/bin/sh\necho \"$*\" >"+dir+"/render\necho \"${SITE_RULE:-}\" >"+dir+"/site\necho '{\"name\":\"project\",\"services\":{}}'\n", 0o755)
+	write(t, filepath.Join(real, "docker"), "#!/bin/sh\necho \"$*\" >"+dir+"/render\necho \"${SITE_RULE:-}\" >"+dir+"/site\necho \"${"+remote.CheckCodesEnv+":-}\" >"+dir+"/codes\necho '{\"name\":\"project\",\"services\":{}}'\n", 0o755)
 	env := []string{"PATH=" + bin + ":" + real + ":/usr/bin:/bin"}
 	// The refusals' codes only for a call that asks for them, as a script that reads them does
-	// (remote.CheckCodesEnv); 1 for one that does not.
+	// (remote.CheckCodesEnv), which nothing the check runs gets; 1 for one that does not.
 	for _, c := range []struct {
 		args       []string
 		codes      bool
@@ -587,6 +587,10 @@ func TestCheckStartAsksTheDoorsJudge(t *testing.T) {
 		// A start's labels come from what the env capability computes (a site's host rule).
 		if got := readString(filepath.Join(dir, "site")); got != "computed\n" {
 			t.Errorf("%v: rendered without the env capability's variables: %q", c.args, got)
+		}
+		// The ask for the codes is the check's alone: nothing it runs gets it.
+		if got := readString(filepath.Join(dir, "codes")); got != "\n" {
+			t.Errorf("%v: the render got %s=%q", c.args, remote.CheckCodesEnv, got)
 		}
 		if fileExists(words[i+3]) {
 			t.Errorf("%v: the render %s stays", c.args, words[i+3])

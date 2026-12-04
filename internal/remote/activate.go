@@ -164,7 +164,10 @@ func (a *activation) steps(phase string) string {
 	if a.restore != nil {
 		kind = "restart"
 	}
-	return checkCall(a.project, []string{"--release-steps", kind, phase})
+	if phase == "check" {
+		return checkCall(a.project, []string{"--release-steps", kind, phase})
+	}
+	return devopsyCall(a.project, []string{"--release-steps", kind, phase}, false)
 }
 
 // head is what the whole script relies on, and what an earlier activation cut

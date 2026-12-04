@@ -550,12 +550,23 @@ func checkExit(err error, code int) int {
 }
 
 // checkCode is code, a check's refusal code (remote.CheckRefusedExit, remote.CheckStartAgain),
-// for a script that asked for it (remote.CheckCodesEnv), else 1, as any failure.
+// for a script that asked for it (checkCodes), else 1, as any failure.
 func checkCode(code int) int {
-	if os.Getenv(remote.CheckCodesEnv) == "" {
+	if !checkCodes {
 		return 1
 	}
 	return code
+}
+
+// checkCodes is whether this devopsy's caller asked for a check's refusal codes
+// (remote.CheckCodesEnv), taken out of the environment first thing (takeCheckCodes).
+var checkCodes bool
+
+// takeCheckCodes takes remote.CheckCodesEnv out of the environment: nothing this devopsy runs (a
+// project's capability, a step's command, another devopsy) gets it.
+func takeCheckCodes() {
+	checkCodes = os.Getenv(remote.CheckCodesEnv) != ""
+	os.Unsetenv(remote.CheckCodesEnv)
 }
 
 // lockGaveUp marks err, a command's first act's, as remote.LockGaveUpExit when it is a lock wait

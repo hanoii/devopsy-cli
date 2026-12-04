@@ -315,26 +315,26 @@ func runReleaseSteps(cwd string, args []string) int {
 	default:
 		return usage(nil, cli.UsageError{Flag: cli.ReleaseStepsFlag, Word: kind, Usage: stepsUsage})
 	}
-	if steps == nil || len(remote.StepArgs(steps.Run)) == 0 {
-		return failCheck(report.Refused(fmt.Errorf("the release's config gives environment %s no %s run step", t.Name, kind)))
-	}
-	var list []string
-	switch phase {
-	case "check":
-		return 0
-	case "before":
-		list = remote.Commands(steps.Before, true)
-	case "prepare":
-		list = steps.Prepare
-	case "run":
-		list = []string{steps.Run}
-	case "after":
-		list = remote.Commands(steps.After, true)
-	default:
+	list, ok := map[string]func(*remote.Steps) []string{
+		"check":   func(*remote.Steps) []string { return nil },
+		"before":  func(s *remote.Steps) []string { return remote.Commands(s.Before, true) },
+		"prepare": func(s *remote.Steps) []string { return s.Prepare },
+		"run":     func(s *remote.Steps) []string { return []string{s.Run} },
+		"after":   func(s *remote.Steps) []string { return remote.Commands(s.After, true) },
+	}[phase]
+	if !ok {
 		return usage(nil, cli.UsageError{Flag: cli.ReleaseStepsFlag + " " + kind, Word: phase, Usage: stepsUsage})
 	}
+	// No run step is the check phase's refusal; any other phase runs only after it passed.
+	if steps == nil || len(remote.StepArgs(steps.Run)) == 0 {
+		err := fmt.Errorf("the release's config gives environment %s no %s run step", t.Name, kind)
+		if phase == "check" {
+			return failCheck(report.Refused(err))
+		}
+		return failErr(err)
+	}
 	root := filepath.Dir(projectDir)
-	for _, step := range list {
+	for _, step := range list(steps) {
 		if code := runInPlace(root, phase, remote.StepArgs(step)); code != 0 {
 			return code
 		}
