@@ -15,6 +15,7 @@ import (
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
+	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/setup"
 )
@@ -355,10 +356,25 @@ func TestActivityStepExitIsTheProjects(t *testing.T) {
 // refusal's exit, remote.CheckRefusedExit), and as failed for what kept it from telling: a
 // mount the release would replace refuses a release and a reload; the util image the owners
 // need, not had and not built, fails the release. The operator's exit is 1 either way.
+// Each script's call of a check asks for that exit (remote.CheckCodesEnv), or its refusal
+// would end failed: a network another project owns (--check-names) and a data version lower
+// than its data's (--images check) refuse a release, that version a rollback too (--images
+// rollback-target), and a snapshot the current labels do not fit a --no-code restore
+// (--snapshot-step check-fit).
 func TestActivityCheckRefusesOrFails(t *testing.T) {
 	t.Parallel()
 	s, host := activitySetup(t)
+	// A rollback's steps are its release's: every release here has one.
+	write(t, filepath.Join(s.dot, "config.yaml"), strings.Replace(readString(filepath.Join(s.dot, "config.yaml")), "  release: deploy\n", "  release: deploy\n  rollback: deploy\n", 1), 0o644)
 	s.releaseProd(nil)
+	s.releaseProd(nil)
+	out, _ := s.run(nil, "@prod", "--snapshot")
+	m := snapshotID.FindStringSubmatch(out)
+	if m == nil {
+		t.Fatalf("no snapshot taken:\n%s", out)
+	}
+	// db ran at 12 on its data (img ran, which the fakes' containers do not make).
+	write(t, filepath.Join(s.root, "shop", "prod", images.HistoryFile), "1\tdb\tran\tshop-prod-db\tsha256:b\t\t12\t\n", 0o644)
 	write(t, s.log+".shop-slow", "FAKE_APP_OWNER=10001:10001\n", 0o644)
 	for _, c := range []struct {
 		extra  []string
@@ -368,6 +384,10 @@ func TestActivityCheckRefusesOrFails(t *testing.T) {
 	}{
 		{[]string{"FAKE_APP_MOUNT=/../cache"}, []string{"@prod", "--release"}, activity.KindRelease, activity.ResultRefused},
 		{[]string{"FAKE_APP_MOUNT=/../cache"}, []string{"@prod", "--reload"}, activity.KindReload, activity.ResultRefused},
+		{[]string{"FAKE_NETWORK_OWNER=other-prod"}, []string{"@prod", "--release"}, activity.KindRelease, activity.ResultRefused},
+		{[]string{"FAKE_DB_VERSION=11"}, []string{"@prod", "--release"}, activity.KindRelease, activity.ResultRefused},
+		{[]string{"FAKE_DB_VERSION=11"}, []string{"@prod", "--rollback", "--yes"}, activity.KindRollback, activity.ResultRefused},
+		{[]string{"FAKE_DB=none"}, []string{"@prod", "--snapshots", "restore", m[1], "--no-code", "--yes"}, activity.KindRestoreData, activity.ResultRefused},
 		{[]string{"FAKE_UTIL_MISSING=1", "FAIL_UTIL_BUILD=1"}, []string{"@slow", "--release"}, activity.KindRelease, activity.ResultFailed},
 	} {
 		before := len(activityLines(t, host))
