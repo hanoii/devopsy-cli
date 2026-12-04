@@ -1,6 +1,7 @@
 package remote
 
 import (
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -52,31 +53,55 @@ printf '` + report.ProofAnnounce + `%s\n' "$` + ProofVar + `" >&2
 }
 
 // frameFunction is the head's dv_frames, framedLines' writer where the script holds a token: its
-// arguments, lines, framed as report.Frames frames them, the same kinds and the same parts cut at
-// the same bytes (report.FrameRoom), each write within report.FrameWrite. Lines that fit together
-// go in one printf; else each line goes alone, one too long for a frame cut into parts by awk
-// (bytes and a character's start, LC_ALL=C), each part its own printf, the token never in awk. A
-// line holding a newline goes as one frame, which the reader shows as plain output. Its counts
-// take a character for four bytes, as a shell in a UTF-8 locale counts characters.
+// arguments after the first, lines, framed as report.Frames frames them, escaped the same (a
+// control character, a bidi control and a byte that is no UTF-8, as report.Copyable shows
+// them), the same kinds and the same parts cut at the same bytes (report.FrameRoom), each write
+// within report.FrameWrite. Its first argument is "-" for lines framedLines knows need no
+// escape (clean): those that fit together go in one printf, else each alone. Any other line
+// goes alone through awk (bytes, LC_ALL=C), which escapes it and cuts it into parts when it is
+// too long for a frame (at a character's start), each part its own printf, the token never in
+// awk. A line holding a newline goes as one frame, which the reader shows as plain output. Its
+// counts take a character for four bytes, as a shell in a UTF-8 locale counts characters.
 var frameFunction = `dv_frames() {
-  dv_n=0
-  for dv_l; do dv_n=$((dv_n + ${#dv_l} * 4 + ` + strconv.Itoa(report.FrameOver) + `)); done
+  dv_e=$1
+  shift
+  dv_n=` + strconv.Itoa(report.FrameWrite+1) + `
+  if [ "$dv_e" = - ]; then
+    dv_n=0
+    for dv_l; do dv_n=$((dv_n + ${#dv_l} * 4 + ` + strconv.Itoa(report.FrameOver) + `)); done
+  fi
   if [ "$dv_n" -le ` + strconv.Itoa(report.FrameWrite) + ` ]; then
     for dv_l; do set -- "$@" "$` + ProofVar + `" "$dv_l" "$` + ProofVar + `"; shift; done
     printf '\036%s:%s\037%s\n' "$@"
     return
   fi
   for dv_l; do
-    case $dv_l in
+    case $dv_e$dv_l in
     *'
 '*) dv_n=0 ;;
-    *) dv_n=$((${#dv_l} * 4)) ;;
+    -*) dv_n=$((${#dv_l} * 4)) ;;
+    *) dv_n=` + strconv.Itoa(report.FrameRoom+1) + ` ;;
     esac
     if [ "$dv_n" -le ` + strconv.Itoa(report.FrameRoom) + ` ]; then
       printf '\036%s:%s\037%s\n' "$` + ProofVar + `" "$dv_l" "$` + ProofVar + `"
     else
-      printf '%s\n' "$dv_l" | LC_ALL=C awk -v room=` + strconv.Itoa(report.FrameRoom) + ` '{
-        s = $0; k = ":"
+      printf '%s\n' "$dv_l" | LC_ALL=C awk -v room=` + strconv.Itoa(report.FrameRoom) + ` '
+      BEGIN { for (i = 1; i < 256; i++) o[sprintf("%c", i)] = i }
+      {
+        s = ""; n = length($0); i = 1
+        while (i <= n) {
+          b = o[substr($0, i, 1)]; k = 1; u = b
+          if (b >= 128) {
+            c = o[substr($0, i + 1, 1)]; d = o[substr($0, i + 2, 1)]; e = o[substr($0, i + 3, 1)]; k = 0
+            if (b >= 194 && b < 224 && c >= 128 && c < 192) { k = 2; u = (b - 192) * 64 + c - 128 }
+            else if (b >= 224 && b < 240 && c >= (b == 224 ? 160 : 128) && c < (b == 237 ? 160 : 192) && d >= 128 && d < 192) { k = 3; u = ((b - 224) * 64 + c - 128) * 64 + d - 128 }
+            else if (b >= 240 && b < 245 && c >= (b == 240 ? 144 : 128) && c < (b == 244 ? 144 : 192) && d >= 128 && d < 192 && e >= 128 && e < 192) k = 4
+          }
+          if (k == 0 || k == 1 && (b < 32 && b != 9 || b == 127) || k == 2 && u < 160) { s = s sprintf("\\x%02x", u); i += k ? k : 1 }
+          else if (k == 3 && (u >= 8234 && u <= 8238 || u >= 8294 && u <= 8297)) { s = s sprintf("\\u%04x", u); i += 3 }
+          else { s = s substr($0, i, k); i += k }
+        }
+        k = ":"
         if (length(s) > room) k = "+"
         while (length(s) > room) {
           c = room
@@ -92,21 +117,43 @@ var frameFunction = `dv_frames() {
 }
 `
 
+// expands matches what a shell expands or unquotes in a double-quoted word: a parameter, a
+// command's output or arithmetic after a dollar sign, a backquote, a backslash.
+var expands = regexp.MustCompile("\\$[A-Za-z_{(0-9@*#?!$-]|[`\\\\]")
+
+// clean says whether line, a double-quoted word of shell text, is known before the script runs
+// to need no escape: no expansion, only printable ASCII and tabs.
+func clean(line string) bool {
+	if expands.MatchString(line) {
+		return false
+	}
+	for i := 0; i < len(line); i++ {
+		if c := line[i]; c < ' ' && c != '\t' || c > '~' {
+			return false
+		}
+	}
+	return true
+}
+
 // proofAssign is the assignment that hands a devopsy call the session's token, none in a script
 // without the head (a root run's): put before command or exec, never before the head's function,
 // whose assignments a shell may keep.
 const proofAssign = ProofEnv + `=${` + ProofVar + `:-} `
 
 // framedLines is a script's command saying lines as its own on stderr: framed with the session's
-// proof by the head's dv_frames (frameFunction, as report.Frames frames them, a long line in
-// parts), or as they are where the script holds no token (a -t session's, a root run's), which
-// has no head's function either. Each line is shell text in double quotes, so its $f expands;
-// one that then holds a newline or a frame's start or end is plain output at the operator, never
-// a line of devopsy's.
+// proof by the head's dv_frames (frameFunction, as report.Frames escapes and frames them, a long
+// line in parts), or as they are where the script holds no token (a -t session's, a root run's),
+// which has no head's function either. Each line is shell text in double quotes, so its $f
+// expands; one that then holds a newline is plain output at the operator, never a line of
+// devopsy's. Lines all clean go to dv_frames as needing no escape.
 func framedLines(lines ...string) string {
 	var args strings.Builder
+	mode := "-"
 	for _, l := range lines {
 		args.WriteString(` "` + l + `"`)
+		if !clean(l) {
+			mode = "e"
+		}
 	}
-	return `{ if [ -n "${` + ProofVar + `:-}" ]; then dv_frames` + args.String() + `; else printf '%s\n'` + args.String() + `; fi; } >&2`
+	return `{ if [ -n "${` + ProofVar + `:-}" ]; then dv_frames ` + mode + args.String() + `; else printf '%s\n'` + args.String() + `; fi; } >&2`
 }

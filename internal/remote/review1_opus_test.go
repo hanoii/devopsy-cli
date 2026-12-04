@@ -37,18 +37,35 @@ func TestFramedLinesPastAFrame(t *testing.T) {
 		t.Errorf("a long marker not proven: proven %d lines, plain %d bytes", len(got.proven), got.plain.Len())
 	}
 	// The frames a script writes are the bytes report.Frames makes of the same lines: the same
-	// kinds, the parts cut at the same bytes, a character's start (two and four bytes wide), short
-	// lines together and a long one among them.
+	// escapes (controls, bidi controls, bytes that are no UTF-8, a tab kept), the same kinds, the
+	// parts cut at the same bytes, a character's start (two and four bytes wide), after the
+	// escapes, short lines together and a long one among them; lines the script knows before it
+	// runs (literal, no expansion) and lines it expands alike.
 	long := "a" + strings.Repeat("é", 4500) + strings.Repeat("😀", 1000)
-	for _, lines := range [][]string{
-		{"devopsy: one", "devopsy: | two"},
-		{"a" + strings.Repeat("é", 2500)},
-		{long},
-		{"devopsy: short", long, "devopsy: after"},
+	for _, c := range []struct {
+		lines   []string
+		literal bool
+	}{
+		{[]string{"devopsy: one", "devopsy: | $ devopsy @prod --log"}, true},
+		{[]string{"devopsy: one", "devopsy: | two"}, false},
+		{[]string{"devopsy: café"}, true},
+		{[]string{"devopsy: short", strings.Repeat("ab ", 2000)}, true},
+		{[]string{"a" + strings.Repeat("é", 2500)}, false},
+		{[]string{long}, false},
+		{[]string{"devopsy: short", long, "devopsy: after"}, false},
+		{[]string{"devopsy: a\x1b[31mred\x1b[0m\x07bell\rcr\x7fdel\ttab", "devopsy: rs\x1e0123us\x1f end"}, false},
+		{[]string{"devopsy: c1 \u0085 nbsp \u00a0 bidi \u202e x \u2066 y \u2069 fffd \ufffd \u200b"}, false},
+		{[]string{"devopsy: \xff \xc3 alone \xc0\x80 \xe0\x80\x80 \xed\xa0\x80 \xf4\x90\x80\x80 \xf5\x80 \xe2\x82 \xf0\x9f\x98 end\xc3"}, false},
+		{[]string{strings.Repeat("\x1b", 1000) + strings.Repeat("é", 500), "x" + strings.Repeat("\x01é", 1500)}, false},
 	} {
+		lines := c.lines
 		script := proofHead(false)
 		var refs []string
 		for i, l := range lines {
+			if c.literal {
+				refs = append(refs, l)
+				continue
+			}
 			script += fmt.Sprintf("l%d='%s'\n", i, l)
 			refs = append(refs, fmt.Sprintf("$l%d", i))
 		}
@@ -65,7 +82,7 @@ func TestFramedLinesPastAFrame(t *testing.T) {
 			want.Write(w)
 		}
 		if framed != want.String() {
-			t.Errorf("lines of %d bytes framed by the script, %d bytes, not as report.Frames frames them, %d bytes", len(strings.Join(lines, "")), len(framed), want.Len())
+			t.Errorf("lines %.60q (literal %v) framed by the script:\n%.300q\nnot as report.Frames frames them:\n%.300q", strings.Join(lines, "|"), c.literal, framed, want.String())
 		}
 	}
 }
