@@ -313,7 +313,7 @@ func TestScriptsDevopsyCalls(t *testing.T) {
 	assignedExec := regexp.MustCompile(`\bexec +[A-Za-z_][A-Za-z0-9_]*=`)
 	assignedCall := regexp.MustCompile(`(^|[\s;&|({'"])[A-Za-z_][A-Za-z0-9_]*=[^\s;&|)]*[ \t]+devopsy\b`)
 	execed := regexp.MustCompile(`\b(exec|nice|command)[ \t]+devopsy\b`)
-	exported := regexp.MustCompile(`\bexport\b[^\n;]*\b(` + ProofEnv + `|` + proofVar + `)\b`)
+	exported := regexp.MustCompile(`\bexport\b[^\n;]*\b(` + ProofEnv + `|` + ProofVar + `)\b`)
 	background := regexp.MustCompile(`(^|[;&|{]\s*)devopsy .*[^&]&$`)
 	// A call by the head's function, at a command's start.
 	function := regexp.MustCompile(`(^|[;&|({]|\$\(|\bthen|\bdo|\belse|!)[ \t]*devopsy[ \t]`)

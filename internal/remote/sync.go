@@ -1107,7 +1107,7 @@ func syncWait() string {
     sync_gone=1
     ` + trimSyncLog + `
     # The file is other users' to read: no token goes there.
-    ` + proofVar + `=
+    ` + ProofVar + `=
     exec >>"$base/.devopsy-sync.log" 2>&1
     devopsy --say warning "$(date -u '+%Y-%m-%d %H:%M:%S'): no answer from devopsy"
   fi

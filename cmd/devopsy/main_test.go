@@ -147,9 +147,10 @@ var (
 )
 
 // proofKept is a fake's first lines (the fake dockers', the shared project commands'): a process
-// that sees the session's token (remote.ProofEnv) records itself as a call nobody fakes, which
-// fails the run, and fails: compose passes a variable a compose file names into a container.
-var proofKept = `[ -z "${` + remote.ProofEnv + `+x}" ] || { echo "the session's proof reached $0: $*" >&2; echo "the session's proof reached $0: $*" >>` + unhandledCalls + `; exit 64; }
+// that sees the session's token (remote.ProofEnv, or the head's own remote.ProofVar exported)
+// records itself as a call nobody fakes, which fails the run, and fails: compose passes a
+// variable a compose file names into a container.
+var proofKept = `[ -z "${` + remote.ProofEnv + `+x}${` + remote.ProofVar + `+x}" ] || { echo "the session's proof reached $0: $*" >&2; echo "the session's proof reached $0: $*" >>` + unhandledCalls + `; exit 64; }
 `
 
 // fakeBin is a directory with a fake docker and this devopsy, written

@@ -8,7 +8,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
-// BUG (review round 2, failing): the head assigns the session's token to dv_proof (proofVar,
+// BUG (review round 2, failing): the head assigns the session's token to dv_proof (ProofVar,
 // "never exported") without unsetting the name first, and a shell keeps a variable's export
 // across an assignment (POSIX: a variable in the shell's environment at its start is exported,
 // and stays so until unset; dash, bash as sh and busybox ash alike). In a session that starts
@@ -22,8 +22,8 @@ import (
 // variable. The head must own its names: unset dv_proof before the assignment.
 func TestReview2HeadKeepsItsTokenFromAnExportedName(t *testing.T) {
 	t.Parallel()
-	for _, start := range [][]string{nil, {proofVar + "=x"}} {
-		cmd := exec.Command("sh", "-c", proofHead(false)+"env\nsh -c 'echo \"inner ${"+proofVar+":-none}\"'\n")
+	for _, start := range [][]string{nil, {ProofVar + "=x"}} {
+		cmd := exec.Command("sh", "-c", proofHead(false)+"env\nsh -c 'echo \"inner ${"+ProofVar+":-none}\"'\n")
 		cmd.Env = append([]string{"PATH=/usr/bin:/bin"}, start...)
 		var out, errs strings.Builder
 		cmd.Stdout, cmd.Stderr = &out, &errs
@@ -35,7 +35,7 @@ func TestReview2HeadKeepsItsTokenFromAnExportedName(t *testing.T) {
 			t.Fatalf("no token announced: %q", errs.String())
 		}
 		if strings.Contains(out.String(), token) {
-			t.Errorf("a session started with %q: what the script runs got the session's token in its environment, as %s", start, proofVar)
+			t.Errorf("a session started with %q: what the script runs got the session's token in its environment, as %s", start, ProofVar)
 		}
 	}
 }

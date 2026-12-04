@@ -22,8 +22,10 @@ const ProofEnv = "DEVOPSY_INTERNAL_PROOF"
 // needs it (Call.Run).
 const ProvenLinesFeature = "proven-lines"
 
-// proofVar is the head's shell variable holding the session's token, never exported.
-const proofVar = "dv_proof"
+// ProofVar is the head's shell variable holding the session's token, never exported: the head
+// unsets it first, so a session whose environment already has it (sshd's SetEnv, pam_env) keeps
+// its export off the token.
+const ProofVar = "dv_proof"
 
 // proofHead starts every session's script, ahead of anything a project runs: its token, 16
 // random bytes as 32 hex digits made on the server, said once on stderr (report.ProofAnnounce),
@@ -33,17 +35,19 @@ const proofVar = "dv_proof"
 // script's text nor in a command's arguments, which every user of the host may read
 // (/proc/<pid>/cmdline).
 func proofHead(tty bool) string {
-	token := proofVar + `=$(od -An -N16 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')
-case $` + proofVar + ` in *[!0-9a-f]*) ` + proofVar + `= ;; esac
-[ ${#` + proofVar + `} = 32 ] || { ` + proofVar + `=; ` + echoLine(report.ErrorLevel, "this server made no token for the session from /dev/urandom: nothing ran") + `; exit 1; }
-printf '` + report.ProofAnnounce + `%s\n' "$` + proofVar + `" >&2
+	token := ProofVar + `=$(od -An -N16 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')
+case $` + ProofVar + ` in *[!0-9a-f]*) ` + ProofVar + `= ;; esac
+[ ${#` + ProofVar + `} = 32 ] || { ` + ProofVar + `=; ` + echoLine(report.ErrorLevel, "this server made no token for the session from /dev/urandom: nothing ran") + `; exit 1; }
+printf '` + report.ProofAnnounce + `%s\n' "$` + ProofVar + `" >&2
 `
 	if tty {
-		token = proofVar + "=\n"
+		token = ProofVar + "=\n"
 	} else {
 		token += frameFunction
 	}
-	return token + `devopsy() { ` + ProofEnv + `=$` + proofVar + ` command devopsy "$@"; }
+	// Its variable unset first: a shell keeps the export of a name its environment had across an
+	// assignment.
+	return "unset " + ProofVar + "\n" + token + `devopsy() { ` + ProofEnv + `=$` + ProofVar + ` command devopsy "$@"; }
 `
 }
 
@@ -58,7 +62,7 @@ var frameFunction = `dv_frames() {
   dv_n=0
   for dv_l; do dv_n=$((dv_n + ${#dv_l} * 4 + ` + strconv.Itoa(report.FrameOver) + `)); done
   if [ "$dv_n" -le ` + strconv.Itoa(report.FrameWrite) + ` ]; then
-    for dv_l; do set -- "$@" "$` + proofVar + `" "$dv_l" "$` + proofVar + `"; shift; done
+    for dv_l; do set -- "$@" "$` + ProofVar + `" "$dv_l" "$` + ProofVar + `"; shift; done
     printf '\036%s:%s\037%s\n' "$@"
     return
   fi
@@ -69,7 +73,7 @@ var frameFunction = `dv_frames() {
     *) dv_n=$((${#dv_l} * 4)) ;;
     esac
     if [ "$dv_n" -le ` + strconv.Itoa(report.FrameRoom) + ` ]; then
-      printf '\036%s:%s\037%s\n' "$` + proofVar + `" "$dv_l" "$` + proofVar + `"
+      printf '\036%s:%s\037%s\n' "$` + ProofVar + `" "$dv_l" "$` + ProofVar + `"
     else
       printf '%s\n' "$dv_l" | LC_ALL=C awk -v room=` + strconv.Itoa(report.FrameRoom) + ` '{
         s = $0; k = ":"
@@ -82,7 +86,7 @@ var frameFunction = `dv_frames() {
         }
         if (k != ":") k = "."
         print k s
-      }' | while IFS= read -r dv_l; do printf '\036%s%s\037%s\n' "$` + proofVar + `" "$dv_l" "$` + proofVar + `"; done
+      }' | while IFS= read -r dv_l; do printf '\036%s%s\037%s\n' "$` + ProofVar + `" "$dv_l" "$` + ProofVar + `"; done
     fi
   done
 }
@@ -91,7 +95,7 @@ var frameFunction = `dv_frames() {
 // proofAssign is the assignment that hands a devopsy call the session's token, none in a script
 // without the head (a root run's): put before command or exec, never before the head's function,
 // whose assignments a shell may keep.
-const proofAssign = ProofEnv + `=${` + proofVar + `:-} `
+const proofAssign = ProofEnv + `=${` + ProofVar + `:-} `
 
 // framedLines is a script's command saying lines as its own on stderr: framed with the session's
 // proof by the head's dv_frames (frameFunction, as report.Frames frames them, a long line in
@@ -104,5 +108,5 @@ func framedLines(lines ...string) string {
 	for _, l := range lines {
 		args.WriteString(` "` + l + `"`)
 	}
-	return `{ if [ -n "${` + proofVar + `:-}" ]; then dv_frames` + args.String() + `; else printf '%s\n'` + args.String() + `; fi; } >&2`
+	return `{ if [ -n "${` + ProofVar + `:-}" ]; then dv_frames` + args.String() + `; else printf '%s\n'` + args.String() + `; fi; } >&2`
 }
