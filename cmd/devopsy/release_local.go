@@ -279,9 +279,11 @@ func reloadArgs(step string) []string {
 // one here), for the environment it was made for: a rollback's are the
 // restored release's rollback:, a restart's the previous release's
 // rollback: run step, else its release: one, a sync's its release:
-// one. Before and after are the remote ones. The first failure ends it, with its code.
+// one. Before and after are the remote ones. The first failure ends it, with its code. Its
+// phase check runs nothing: it refuses a kind the release gives no run step (failCheck), as a
+// rollback's script asks before anything changes.
 func runReleaseSteps(cwd string, args []string) int {
-	const stepsUsage = cli.ReleaseStepsFlag + " rollback|restart|release|reload before|prepare|run|after [<release>]"
+	const stepsUsage = cli.ReleaseStepsFlag + " rollback|restart|release|reload check|before|prepare|run|after [<release>]"
 	switch {
 	case len(args) < 2:
 		return usage(nil, cli.UsageError{Flag: cli.ReleaseStepsFlag, Needs: "a kind and a phase", Usage: stepsUsage})
@@ -323,10 +325,12 @@ func runReleaseSteps(cwd string, args []string) int {
 		return usage(nil, cli.UsageError{Flag: cli.ReleaseStepsFlag, Word: kind, Usage: stepsUsage})
 	}
 	if steps == nil || len(remote.StepArgs(steps.Run)) == 0 {
-		return fail(fmt.Sprintf("the release's config gives environment %s no %s run step", t.Name, kind))
+		return failCheck(report.Refused(fmt.Errorf("the release's config gives environment %s no %s run step", t.Name, kind)))
 	}
 	var list []string
 	switch phase {
+	case "check":
+		return 0
 	case "before":
 		list = remote.Commands(steps.Before, true)
 	case "prepare":

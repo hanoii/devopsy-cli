@@ -139,10 +139,16 @@ var namedFeatures = []struct {
 	{InheritTakesFeature, regexp.MustCompile(`devopsy[ '\\]{1,8}--release-inherit[ '\\]{1,8}takes\b`)},
 	// --project-users setup: an older server's step would read the word as a usage error.
 	{ProjectUsersSetupFeature, regexp.MustCompile(`devopsy[ '\\]{1,8}` + ProjectUsersFlag + `[ '\\]{1,8}setup\b`)},
+	// --release-steps' check phase: an older server's devopsy would read the word as a usage
+	// error, and a rollback would fail before anything changed.
+	{StepsCheckFeature, regexp.MustCompile(`devopsy[ '\\]{1,8}--release-steps[ '\\]{1,8}\S+?[ '\\]{1,8}check\b`)},
 }
 
 // ServerReadyRefuseFeature is --server-ready's refuse word's named feature.
 const ServerReadyRefuseFeature = "server-ready-refuse"
+
+// StepsCheckFeature is --release-steps' check phase's named feature.
+const StepsCheckFeature = "release-steps-check"
 
 // InheritTakesFeature is --release-inherit takes's named feature.
 const InheritTakesFeature = "inherit-takes"

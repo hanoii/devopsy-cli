@@ -318,7 +318,9 @@ func (a *activation) beforeSteps() string {
 	// A restore's are the restored release's rollback:, else its
 	// release:, as a restart's are.
 	if a.rollback {
+		// Its steps checked first: a restored release that gives it none refuses, said once.
 		s += `rb_code="$rel/` + CodeDir + `"; export rb_code
+(cd "$base/current" && ` + a.steps("check") + ` "$rb_code") || not_live $? ` + NotLiveChecked + `
 ` + inDir(`"$base/current"`, a.steps("before")+` "$rb_code"`, "not_live $? "+Quote("its remote before step")) + `unset rb_code
 `
 	} else if len(a.p.Before) > 0 {

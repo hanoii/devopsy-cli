@@ -402,3 +402,18 @@ func TestActivityServerLogUnmade(t *testing.T) {
 		t.Errorf("a server log unmade (%d): ended as %+v, want failed in step log\n%s", code, end, out)
 	}
 }
+
+// A rollback to a release whose config gives it no rollback run step is refused before anything
+// changes, said by one error, never failed in its before step.
+func TestActivityRollbackWithNoStepsRefused(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	s.releaseProd(nil)
+	before := len(activityLines(t, host))
+	out, code := s.run(nil, "@prod", "--rollback", "--yes")
+	ops := opsSummary(t, activityLines(t, host), before)
+	if code != 1 || len(ops) != 1 || !strings.HasPrefix(ops[0], "rollback start | rollback end refused ") || strings.Count(out, "devopsy: error: ") != 1 || !strings.Contains(out, "no rollback run step") {
+		t.Errorf("a rollback with no rollback run step (%d): %q\n%s", code, ops, out)
+	}
+}
