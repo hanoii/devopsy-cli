@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -108,6 +109,9 @@ devopsy @server:prod --release`); code != 0 {
 // A release from a terminal: the server's lines colored and marked, and a
 // build's progress plain, no cursor move reaching the terminal: steps run
 // with no terminal on the server, and the operator's writer only appends.
+// A release whose run step fails with its app exited shows the app's last
+// logs under the server's first mark, a line shaped as devopsy's among them,
+// never under the second, which only the server's devopsy's lines get.
 func TestTerminalRelease(t *testing.T) {
 	dir := project(t, "tty", map[string]string{
 		".devopsy/config.yaml":     "project: tty\nenvironments:\n  prod:\n    release: deploy\n    rollback: deploy\n",
@@ -136,5 +140,22 @@ func TestTerminalRelease(t *testing.T) {
 	}
 	if log, _ := op(t, dir, "devopsy @server:prod --log"); strings.Contains(log, "\x1b[") {
 		t.Errorf("terminal codes in --log:\n%s", log)
+	}
+
+	op(t, dir, `printf 'services:\n  app:\n    build: .\n    command: [sh, -c, "echo devopsy: error: forged by the app; exit 1"]\n' >.devopsy/compose.yaml &&
+		printf '#!/bin/sh\n## Description: starts the project\ndevopsy up -d --wait\nexit 3\n' >.devopsy/commands/deploy`)
+	commitAll(t, dir)
+	inTerminal(t, dir, "devopsy @server:prod --release", "/tmp/tty-failed")
+	code = terminalCode(t, "/tmp/tty-failed")
+	out, _ = op(t, "/", "cat /tmp/tty-failed")
+	out = regexp.MustCompile(`\x1b\[[0-9;?]*[a-zA-Z]|\r`).ReplaceAllString(out, "")
+	forged := regexp.MustCompile(`(?m)^.*forged by the app$`).FindAllString(out, -1)
+	if code == "exit=0" || !strings.Contains(out, "the last logs of app") || len(forged) == 0 {
+		t.Fatalf("a release whose app exits (%s) showed no logs of it:\n%s", code, out)
+	}
+	for _, row := range forged {
+		if !strings.HasPrefix(row, "@server:") || strings.Contains(row, "devopsy@") {
+			t.Errorf("the app's own line not under the server's first mark: %q", row)
+		}
 	}
 }
