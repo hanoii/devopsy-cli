@@ -144,7 +144,7 @@ func (a *activation) undoLocked() string {
 
 // step runs one of the phases' steps.
 func (a *activation) step(phase, dir string, args []string, onFail string) string {
-	return runningLine(args, phase) + inDir(dir, devopsyCall(a.project, args, false), onFail)
+	return runningLine(args, phase) + inDir(dir, stepCall(a.project, args), onFail)
 }
 
 // inDir runs cmd in dir, onFail when it fails.
@@ -827,7 +827,7 @@ fi
 `
 	} else {
 		s += `if [ "$status" = 0 ]; then
-` + runningLine(a.p.Run, "run") + `  ` + timerStart("run_t") + `  ` + inDir(`"$base/current"`, devopsyCall(a.project, a.p.Run, false), "status=$?") + `  [ "$status" != 0 ] || ` + sayTook("run_t", Quote("'devopsy "+strings.Join(a.p.Run, " ")+"' done")) + `fi
+` + runningLine(a.p.Run, "run") + `  ` + timerStart("run_t") + `  ` + inDir(`"$base/current"`, stepCall(a.project, a.p.Run), "status=$?") + `  [ "$status" != 0 ] || ` + sayTook("run_t", Quote("'devopsy "+strings.Join(a.p.Run, " ")+"' done")) + `fi
 `
 	}
 	// What ran on the data, failed or not, before a restart replaces it:

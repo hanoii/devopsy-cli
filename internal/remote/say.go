@@ -9,6 +9,11 @@ import "github.com/hanoii/devopsy-cli/internal/report"
 // say feature).
 const SayFlag = "--say"
 
+// RunStepFlag is the hidden flag a release's script runs a step through, the step's words after
+// it (stepCall): the step's devopsy gets the session's token at a descriptor, never in the
+// variable --say proves with.
+const RunStepFlag = "--run-step"
+
 // SaySinceFlag adds to --say's message the time since a script's clock
 // (timerStart).
 const SaySinceFlag = "--since"

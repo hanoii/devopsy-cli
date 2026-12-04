@@ -224,6 +224,8 @@ func run() int {
 			return runStdinGuard()
 		case remote.ReleaseIDFlag:
 			return runReleaseID(args[1:])
+		case remote.RunStepFlag:
+			return runStep(args[1:])
 		case remote.SayFlag:
 			return runSay(args[1:])
 		case remote.UtilImageFlag:
@@ -441,11 +443,8 @@ func run() int {
 	if plan.Path == "docker" {
 		plan.Env = dockerEnv(path, plan.Env)
 	} else {
-		if proof, err = proofFile(); err != nil {
+		if plan.Env, proof, err = handProof(plan.Env); err != nil {
 			return failErr(err)
-		}
-		if proof != nil {
-			plan.Env = append(report.WithProof(plan.Env, ""), report.ProofFDEnv+"="+strconv.Itoa(int(proof.Fd())))
 		}
 	}
 	// Replace this process, so signals and the terminal go straight to the

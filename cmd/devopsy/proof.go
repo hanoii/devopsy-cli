@@ -105,6 +105,19 @@ func syncExecEnv(env []string) []string {
 	return proofEnv(env)
 }
 
+// handProof is env for a file of the project's this devopsy starts or execs, its stderr the
+// session's as it came (a project's command, a release step's devopsy): the session's token at a
+// descriptor (proofFile, report.ProofFDEnv), never its variable, so a devopsy it calls proves its
+// lines while its --say, holding no token from a variable (sayProof), says the caller's words.
+// proof, nil with no token, stays open until the exec or the run ends (runtime.KeepAlive).
+func handProof(env []string) (out []string, proof *os.File, err error) {
+	env = report.WithProof(env, "")
+	if proof, err = proofFile(); err != nil || proof == nil {
+		return env, nil, err
+	}
+	return append(env, report.ProofFDEnv+"="+strconv.Itoa(int(proof.Fd()))), proof, nil
+}
+
 // proofFile is the session's token in an unlinked file, at a descriptor a project's file this
 // devopsy execs inherits, nil with no token: a devopsy that file calls reads it there
 // (report.ProofFDEnv), and Docker and compose, which this devopsy execs with neither, get nothing.

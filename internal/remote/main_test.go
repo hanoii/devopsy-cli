@@ -55,7 +55,8 @@ func TestMain(m *testing.M) {
 // sayCase is a fake devopsy's lines passing --say to the real one, and readying
 // shared/mnt as the real one does for whoever has the socket.
 func sayCase() string {
-	return "if [ \"$1\" = --mnt-ready ]; then mkdir -p \"$2/shared/mnt\"; exit 0; fi\n" + "[ \"$1\" != " + SayFlag + " ] || exec " + Quote(realDevopsy) + " \"$@\"\n" +
+	// A step's words through RunStepFlag are the step's own, as the real one execs them (runStep).
+	return "[ \"$1\" != " + RunStepFlag + " ] || shift\n" + "if [ \"$1\" = --mnt-ready ]; then mkdir -p \"$2/shared/mnt\"; exit 0; fi\n" + "[ \"$1\" != " + SayFlag + " ] || exec " + Quote(realDevopsy) + " \"$@\"\n" +
 		// The activity's writer is the real one: with no server set up, it writes nothing and its
 		// start says so, so a script runs as on a server with no log.
 		"[ \"$1\" != " + ActivityWriteFlag + " ] || exec " + Quote(realDevopsy) + " \"$@\"\n"

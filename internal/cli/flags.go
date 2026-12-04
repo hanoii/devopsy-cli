@@ -194,34 +194,6 @@ func LoneUnknownFlag(args []string) error {
 	return &ExitError{Code: UsageCode, Err: &report.Failure{Msg: why, Remedies: []report.Remedy{report.Hint("devopsy's flags:", "devopsy --help")}}}
 }
 
-// ComposeGlobalBoolFlags are compose's global flags that take no value, beside those that take
-// one (ComposeGlobalValueFlags).
-var ComposeGlobalBoolFlags = []string{"--all-resources", "--compatibility", "--dry-run"}
-
-// StepFlagError is why word, a step's first word and a flag, cannot start a step, "" when it
-// can: a step starts with one of devopsy's own flags that cli.Flags lists, a global flag of
-// compose's (its value after an = or not), or "--". A flag devopsy takes only from its own
-// scripts would run with the session's token, saying, proven, what the project's config likes
-// (--say).
-func StepFlagError(word string) string {
-	name, _, _ := strings.Cut(word, "=")
-	all := slices.Concat([]string{"--"}, ComposeGlobalValueFlags, ComposeGlobalBoolFlags)
-	for _, f := range flagsWhere(func(Scope) bool { return true }) {
-		all = append(all, f.Name)
-		if f.Also != "" {
-			all = append(all, f.Also)
-		}
-	}
-	if slices.Contains(all, name) {
-		return ""
-	}
-	why := word + ": not a flag of devopsy's or a global flag of docker compose"
-	if n := Nearest(name, all); n != "" {
-		why += " (did you mean " + n + "?)"
-	}
-	return why
-}
-
 // Nearest is the name of names nearest word, for a "did you mean": one a couple of letters
 // off, or up to four when the two share a hyphen-separated part (--ssh-host and
 // --shell-host), "" for none.

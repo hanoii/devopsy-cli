@@ -234,26 +234,3 @@ func TestShell(t *testing.T) {
 		t.Fatalf("services %q", got)
 	}
 }
-
-// A step starts with a flag of devopsy's that its help lists, a global flag of compose's (its
-// value after an = or not) or "--", never with a flag devopsy takes only from its own scripts:
-// such a step would run with the session's token (checkStepScopes).
-func TestStepFlagError(t *testing.T) {
-	t.Parallel()
-	for word, ok := range map[string]bool{
-		"--release":       true,
-		"-h":              true,
-		"--":              true,
-		"--profile":       true,
-		"--profile=web":   true,
-		"-f":              true,
-		"--dry-run":       true,
-		"--say":           false,
-		"--sync-services": false,
-		"--releese":       false,
-	} {
-		if got := StepFlagError(word); (got == "") != ok {
-			t.Errorf("%s: %q, want taken %v", word, got, ok)
-		}
-	}
-}

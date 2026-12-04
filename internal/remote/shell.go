@@ -127,6 +127,13 @@ func devopsyCall(projectName string, args []string, exec bool) string {
 	return devopsyCommand(proofAssign, projectName, args, exec)
 }
 
+// stepCall is devopsyCall for a release step, args the project's words: through RunStepFlag, so
+// the devopsy that runs them gets the session's token as a project's command does (runStep), and
+// its --say says the step's words unproven.
+func stepCall(projectName string, args []string) string {
+	return devopsyCall(projectName, append([]string{RunStepFlag}, args...), false)
+}
+
 // mutedDevopsyCall is devopsyCall for a call whose stderr is /dev/null,
 // written after it: no token, since it says nothing the session reads, and
 // one it held would be one more process with the token for nothing.
