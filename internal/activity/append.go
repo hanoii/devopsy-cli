@@ -15,7 +15,7 @@ type Log struct {
 	Path, Unwritten string
 }
 
-// reopenWait is how long a write waits out a rotation (rotating).
+// reopenWait is how long an open of the log waits out a rotation (openPast).
 const reopenWait = 100 * time.Millisecond
 
 // Append writes l as one line (Encode) to the log, and never fails, delays nor speaks in what
@@ -33,11 +33,7 @@ func (g Log) Append(l Line) {
 		g.unwritten()
 		return
 	}
-	f, err := openRegular(g.Path, os.O_WRONLY|os.O_APPEND)
-	for deadline := time.Now().Add(reopenWait); g.rotating(err) && time.Now().Before(deadline); {
-		time.Sleep(10 * time.Millisecond)
-		f, err = openRegular(g.Path, os.O_WRONLY|os.O_APPEND)
-	}
+	f, err := openPast(g.Path, os.O_WRONLY|os.O_APPEND)
 	if err != nil {
 		g.unwritten()
 		return
@@ -58,9 +54,16 @@ func (g Log) Append(l Line) {
 	}
 }
 
-// rotating says whether err, the log's open's, is one of the two states a rotation shows for
-// a moment (rotationGap).
-func (g Log) rotating(err error) bool { return rotationGap(g.Path, err) }
+// openPast opens the log at path with flag (openRegular), its writer's or a reader's, waiting
+// out up to reopenWait the two states a rotation shows for a moment (rotationGap).
+func openPast(path string, flag int) (*os.File, error) {
+	f, err := openRegular(path, flag)
+	for deadline := time.Now().Add(reopenWait); rotationGap(path, err) && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+		f, err = openRegular(path, flag)
+	}
+	return f, err
+}
 
 // rotationGap says whether err, an open's of the log at path, by its writer or a reader, is one
 // of the two states a rotation shows for a moment: the log gone from a directory that is

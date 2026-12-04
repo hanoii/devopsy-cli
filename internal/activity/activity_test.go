@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/hanoii/devopsy-cli/internal/testfile"
 )
 
 // TestEncode keeps a line's form: its keys in a fixed order, the time first, empty fields
@@ -601,6 +603,95 @@ func TestFollowAfterARotationSinceTheRead(t *testing.T) {
 	}
 	if seen() != "1.old 2.new" {
 		t.Errorf("followed %q, want %q: the line written to the old file after the read is lost", seen(), "1.old 2.new")
+	}
+}
+
+// ReadSince reads every line once through a rotation in the middle of its read (readSince's
+// moved, after its first file): the live log it opened, renamed to path.1, is read whole, the
+// rotated file before it under its new name, and the new log too.
+func TestReadSinceThroughARotation(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "activity.log")
+	line := func(op string) string { return `{"op":"` + op + `","kind":"upload","phase":"note"}` + "\n" }
+	write := func(p, s string) {
+		t.Helper()
+		if err := testfile.Write(p, []byte(s), 0o640); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(path+".1", line("1.old"))
+	write(path, line("2.live"))
+	rotations := 0
+	r, err := readSince(path, time.Time{}, func() {
+		if rotations++; rotations > 1 {
+			return
+		}
+		for _, mv := range [][2]string{{path + ".1", path + ".2"}, {path, path + ".1"}} {
+			if err := os.Rename(mv[0], mv[1]); err != nil {
+				t.Fatal(err)
+			}
+		}
+		write(path, line("3.new"))
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range r.Entries {
+		got = append(got, e.Line.Op)
+	}
+	if strings.Join(got, " ") != "1.old 2.live 3.new" {
+		t.Errorf("read %q through a rotation, want %q", strings.Join(got, " "), "1.old 2.live 3.new")
+	}
+}
+
+// Follow reads to its end the file it was reading when the log rotates, whatever name that file
+// has by then: a line written to it after Follow's last poll is followed even where the file is
+// no longer path.1 (rotated again, or compressed, before the next poll).
+func TestFollowReadsTheOldFileByWhatItHolds(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "activity.log")
+	appendTo := func(p, s string) {
+		t.Helper()
+		f, err := os.OpenFile(p, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o640)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.WriteString(s); err != nil {
+			t.Fatal(err)
+		}
+		f.Close()
+	}
+	line := func(op string) string { return `{"op":"` + op + `","kind":"upload","phase":"note"}` + "\n" }
+	appendTo(path, line("0.read"))
+	r, err := ReadSince(path, time.Time{})
+	if err != nil || len(r.Entries) != 1 {
+		t.Fatalf("%v %+v", err, r)
+	}
+	appendTo(path, line("1.a"))
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var got []string
+	// Each line is given between two polls: on the first, a line written to the file read, the
+	// file moved past path.1 and a new log with a line of its own.
+	err = Follow(ctx, path, r.Live, time.Millisecond, func(e Entry) {
+		got = append(got, e.Line.Op)
+		switch e.Line.Op {
+		case "1.a":
+			appendTo(path, line("2.b"))
+			if err := os.Rename(path, path+".2"); err != nil {
+				t.Fatal(err)
+			}
+			appendTo(path, line("3.c"))
+		case "3.c":
+			cancel()
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(got, " ") != "1.a 2.b 3.c" {
+		t.Errorf("followed %q, want %q", strings.Join(got, " "), "1.a 2.b 3.c")
 	}
 }
 
