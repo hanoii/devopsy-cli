@@ -6,6 +6,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
@@ -46,5 +47,33 @@ func TestReview5AQuietAskThatGoesOnSaysNoError(t *testing.T) {
 	// And the door's line is never dropped: said by whoever fails with it, or passed on.
 	if err == nil && !strings.Contains(said.String(), "bob is not a project user here") {
 		t.Errorf("the ask went on and dropped what the door said:\n%s", said.String())
+	}
+}
+
+// A release step runs whatever the server's temp directory takes: the session's token handed to
+// it is what proves the lines of the devopsy it calls, never what lets the step run.
+//
+// Review round 5, a bug (new with the branch's handProof, on every release step since c4c2bbb's
+// --run-step): the token goes to a project's file in an unlinked file made under TMPDIR
+// (proofFile, os.CreateTemp), and a failure to make or write it is the command's own failure
+// (runStep, runInPlace and main's exec of a project's file each return failErr). On a server
+// whose temp directory takes no file (a full disk, where the token's 32 bytes get no block, or a
+// TMPDIR that is gone or not this user's to write), every release step, a rollback's and a
+// restart's among them, and every project command fail before they run ("devopsy: error: open
+// .../devopsy-proof-..."), where they needed no file before: the proof of a line's origin stops
+// the very commands an operator reaches for when a disk is full.
+func TestReview5AStepRunsWhateverTheTempDirectoryTakes(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	step := []string{remote.RunStepFlag, remote.SayFlag, "info", "the step ran"}
+	const ran = "devopsy: the step ran\n"
+	// The premise: with a temp directory, the step runs, its --say the project's own words.
+	out, code := runDevopsy(t, dir, []string{report.ProofEnv + "=" + proofToken, "TMPDIR=" + t.TempDir()}, step...)
+	if code != 0 || out != ran {
+		t.Fatalf("a step with a temp directory (%d): %q", code, out)
+	}
+	out, code = runDevopsy(t, dir, []string{report.ProofEnv + "=" + proofToken, "TMPDIR=" + filepath.Join(t.TempDir(), "gone")}, step...)
+	if code != 0 || !strings.HasSuffix(out, ran) {
+		t.Errorf("a step with no temp directory did not run (%d): %q", code, readProven([]byte(out), proofToken))
 	}
 }
