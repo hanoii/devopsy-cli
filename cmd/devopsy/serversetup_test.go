@@ -3490,7 +3490,8 @@ func TestServerSetupRefusedNeverSaysSetUp(t *testing.T) {
 func TestDoorFirewallRefusedInTheDoorsLinesIsADebugLine(t *testing.T) {
 	bin := t.TempDir()
 	lines := "devopsy: error: W0014: the server's settings for project users do not read\ndevopsy: | report W0014 to the server's admin\n"
-	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\nprintf '%s' \""+lines+"\" >&2\nexit 2\n", 0o755)
+	write(t, filepath.Join(bin, "said"), lines, 0o644)
+	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\n"+doorSays(filepath.Join(bin, "said"))+"exit 2\n", 0o755)
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	var b strings.Builder
 	if goesOn := warnDoorFirewallTo(report.New(&b, false, 0), askDoorFirewall); !goesOn {

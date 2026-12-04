@@ -185,20 +185,21 @@ func TestDoorIsAnsweredBeforeAnyProject(t *testing.T) {
 }
 
 // Who the socket lets in has no door: found as `docker`, devopsy hands the command to the
-// real one as it is, for the deploy user and for a project an admin put in the docker group.
-// Anyone else's goes to the door through sudo, as the binary's owner, with nothing run here.
+// real one as it is, for the deploy user and for a project an admin put in the docker group,
+// with no token (the fake docker's proofKept). Anyone else's goes to the door through sudo, as
+// the binary's owner, with nothing run here, the session's token set for sudo to keep.
 func TestDockerHasNoDoorForWhoReachesTheSocket(t *testing.T) {
 	t.Parallel()
 	link, log := t.TempDir(), filepath.Join(t.TempDir(), "sudo.log")
 	if err := os.Symlink(binary, filepath.Join(link, "docker")); err != nil {
 		t.Fatal(err)
 	}
-	write(t, filepath.Join(link, "sudo"), "#!/bin/sh\nprintf '%s\\n' \"$@\" >"+log+"\n", 0o755)
+	write(t, filepath.Join(link, "sudo"), "#!/bin/sh\nprintf '%s\\n' \"$@\" \"${"+remote.ProofEnv+"-none}\" >"+log+"\n", 0o755)
 	home := t.TempDir()
 	run := func(env ...string) (string, int) {
 		t.Helper()
 		c := exec.Command(filepath.Join(link, "docker"), "ps", "-a")
-		c.Env = append([]string{"PATH=" + link + ":" + fakeBin(t) + ":/usr/bin:/bin", "HOME=" + home}, env...)
+		c.Env = append([]string{"PATH=" + link + ":" + fakeBin(t) + ":/usr/bin:/bin", "HOME=" + home, remote.ProofEnv + "=" + proofToken}, env...)
 		out, err := c.CombinedOutput()
 		code := 0
 		if ee, ok := err.(*exec.ExitError); ok {
@@ -225,7 +226,7 @@ func TestDockerHasNoDoorForWhoReachesTheSocket(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := strings.Join([]string{"-n", "-u", me.Username, "-g", remote.DoorRunGroup, self, doorFlag, "request", filepath.Join(home, ".docker", "config.json"), "ps", "-a"}, "\n") + "\n"
+	want := strings.Join([]string{"-n", "-u", me.Username, "-g", remote.DoorRunGroup, self, doorFlag, "request", filepath.Join(home, ".docker", "config.json"), "ps", "-a", proofToken}, "\n") + "\n"
 	if got := readString(log); code != 0 || got != want || strings.Contains(out, "[ps]") {
 		t.Errorf("with no socket (%d), sudo was asked:\n%s\nwant:\n%s\nand docker said:\n%s", code, got, want, out)
 	}
@@ -559,7 +560,8 @@ func TestCloneDirReadyPassesTheDoorsRefusalOn(t *testing.T) {
 		t.Skip("this machine's Docker socket is writable: every user here reaches Docker")
 	}
 	bin, dir := t.TempDir(), t.TempDir()
-	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\nprintf 'devopsy: error: W0014: the server'\"'\"'s settings for project users do not read\\n' >&2\nexit 2\n", 0o755)
+	write(t, filepath.Join(bin, "said"), "devopsy: error: W0014: the server's settings for project users do not read\n", 0o644)
+	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\n"+doorSays(filepath.Join(bin, "said"))+"exit 2\n", 0o755)
 	t.Setenv("PATH", bin+":/usr/bin:/bin")
 	into := filepath.Join(dir, "clone")
 	err := cloneDirReady(into)

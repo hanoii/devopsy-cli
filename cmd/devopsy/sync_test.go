@@ -5073,7 +5073,7 @@ func TestSyncCloneSaysTheDoorsLines(t *testing.T) {
 	bin, base := t.TempDir(), t.TempDir()
 	lines := "devopsy: error: W0014: the server's settings for project users do not read\ndevopsy: | report W0014 to the server's admin\n"
 	write(t, filepath.Join(bin, "said"), lines, 0o644)
-	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\ncat "+filepath.Join(bin, "said")+" >&2\nexit 2\n", 0o755)
+	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\n"+doorSays(filepath.Join(bin, "said"))+"exit 2\n", 0o755)
 	t.Setenv("PATH", bin+":/usr/bin:/bin")
 	t.Setenv("DOCKER_HOST", "")
 	old := report.Default()

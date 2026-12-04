@@ -78,8 +78,9 @@ func doorLoginTaken() string {
 
 // doorKept are the variables the door's sudo rule keeps: the session's address in its two
 // forms, for the hints the door says (SessionFrom), and not the operator's command, which
-// no hint of the door's gives.
-var doorKept = []string{AddressEnv, HintAddressEnv}
+// no hint of the door's gives; and the token its client hands it (ProofEnv), which the door
+// takes only as 32 hex digits, only to prove its own lines, before it reads anything else.
+var doorKept = []string{AddressEnv, HintAddressEnv, ProofEnv}
 
 // doorKeysCommand is the root-owned script sshd runs, since it refuses a command root does
 // not own, and the binary is the deploy user's so that it upgrades itself.
