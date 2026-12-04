@@ -1323,6 +1323,7 @@ func atTerminalRunIO(t *testing.T, s *syncSetup, answers, io string, args ...str
 	cmd.Env = append(append([]string{}, s.env...), "NO_COLOR=1")
 	cmd.Stdin = strings.NewReader(answers)
 	out, _ := cmd.CombinedOutput()
+	s.printedNoProof(nil, out)
 	// A row's end as the terminal got it: a stream ends a server's row with \r\n, which the
 	// pty's own newline makes \r\r\n.
 	return regexp.MustCompile(`\r+\n`).ReplaceAllString(string(out), "\n"), cmd.ProcessState.ExitCode()

@@ -1406,8 +1406,9 @@ func TestInheritTakesReadFailureKeepsInheritEnv(t *testing.T) {
 	if out, code := s.run(nil, "@dev", "--release"); code != 0 || readString(inherited) != "KEY='k'\n" {
 		t.Fatalf("dev's first release (%d): %q\n%s", code, readString(inherited), out)
 	}
-	// The server's devopsy fails that one call (cut off, out of memory, a config it refuses).
-	replaceFake(t, filepath.Join(filepath.Dir(s.root), "bin", "devopsy"), "#!/bin/sh\nif [ \"${1:-}\" = --release-inherit ] && [ \"${2:-}\" = takes ]; then echo 'devopsy: error: cut off' >&2; exit 1; fi\nexec '"+binary+"' \"$@\"\n")
+	// The server's devopsy fails that one call (cut off, out of memory, a config it refuses),
+	// saying so as it would, proven.
+	replaceFake(t, filepath.Join(filepath.Dir(s.root), "bin", "devopsy"), "#!/bin/sh\nif [ \"${1:-}\" = --release-inherit ] && [ \"${2:-}\" = takes ]; then '"+binary+"' "+remote.SayFlag+" error 'cut off'; exit 1; fi\nexec '"+binary+"' \"$@\"\n")
 	for _, args := range [][]string{{"--inherit"}, {"--sync", "--yes"}} {
 		write(t, inherited, "KEY='k'\n", 0o600)
 		out, code := s.run(nil, append([]string{"@dev"}, args...)...)
@@ -2443,6 +2444,8 @@ func (s *syncSetup) runIO(extra []string, stdin []byte, args ...string) (stdout 
 	// Its own session: no terminal to ask on, whatever runs the tests.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	_ = cmd.Run()
+	// Its stdout is the target's (an export's tar), which may hold any byte.
+	s.printedNoProof(extra, e.Bytes())
 	return o.Bytes(), e.String(), cmd.ProcessState.ExitCode()
 }
 
@@ -4763,16 +4766,16 @@ func TestNestedExportKeepsOuterStops(t *testing.T) {
 	// app's export dumps through devopsy --export of db, then checks db
 	// is still stopped, as the outer export left it (DEVOPSY_DATA_STOP).
 	write(t, filepath.Join(s.root, "shop", "prod", "current", ".devopsy", "capabilities", "data", "export"),
-		"#!/bin/sh\ndevopsy --export db >/dev/null 2>\"$DOCKER_LOG.inner\" || { echo \"inner export failed\" >&2; exit 1; }\n"+
+		"#!/bin/sh\ndevopsy --export db >/dev/null || { echo \"inner export failed\" >&2; exit 1; }\n"+
 			"grep -qx db \"$DOCKER_LOG.stopped.$COMPOSE_PROJECT_NAME\" || echo \"db ran during the export of app\" >&2\necho dump\n", 0o755)
 	s.logs()
 	out, errs, code := s.runIO(nil, nil, "@prod", "--export", "app")
 	docker, _ := s.logs()
 	if code != 0 || string(out) != "dump\n" || !strings.Contains(errs, "stopping db (always)") {
-		t.Fatalf("the export of app with db stopped around it (%d) %q:\n%s\n%s", code, out, errs, readString(s.log+".inner"))
+		t.Fatalf("the export of app with db stopped around it (%d) %q:\n%s", code, out, errs)
 	}
 	if strings.Contains(errs, "db ran during the export of app") {
-		t.Errorf("the inner export started what the outer stopped (said: %q):\n%s\n%s", strings.TrimSpace(readString(s.log+".inner")), errs, docker)
+		t.Errorf("the inner export started what the outer stopped:\n%s\n%s", errs, docker)
 	}
 }
 

@@ -186,7 +186,10 @@ func TestShellHintsNameTheReleaseTheyRunIn(t *testing.T) {
 
 	cmd := exec.Command(binary, "@prod", "--shell-host")
 	cmd.Dir = s.project
-	cmd.Env = append(append([]string{}, s.env...), "SHELL=/bin/sh")
+	// A devopsy typed in a shell says its lines unproven, as the shell's: the check on such
+	// lines off (remote.ProofForgedEnv).
+	cmd.Env = append(append([]string{}, s.env...), "SHELL=/bin/sh", remote.ProofForgedEnv+"=1")
+	s.forged.Store(true)
 	cmd.Stdin = strings.NewReader("cd " + remote.Quote(filepath.Join(dev, "current")) + " && " + remote.Quote(binary) + " --import db --resolved --yes\n")
 	out, _ := cmd.CombinedOutput()
 	if want := "sync it:\ndevopsy: | $ devopsy @devopsy@one:dev --sync\n"; !strings.Contains(string(out), want) {

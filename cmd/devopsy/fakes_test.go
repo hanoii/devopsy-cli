@@ -24,10 +24,11 @@ var syncFakeDocker = `#!/bin/sh
 ` + dockerKept + killParent + `# devopsy's own compose file (images.ComposeFile) is left out of the log:
 # the tests here match the project's compose commands. A sed only where
 # it has something to do: the fake runs thousands of times, and macOS
-# makes every process dear.
+# makes every process dear. printf, not echo: dash's echo would turn a script's \036 into the
+# byte, which the sweep finds (sweepProofs).
 case "$*" in
-  *devopsy-compose.yaml*) echo "${COMPOSE_PROJECT_NAME:-} $*" | sed 's# -f [^ ]*/devopsy-compose\.yaml##' ;;
-  *) echo "${COMPOSE_PROJECT_NAME:-} $*" ;;
+  *devopsy-compose.yaml*) printf '%s\n' "${COMPOSE_PROJECT_NAME:-} $*" | sed 's# -f [^ ]*/devopsy-compose\.yaml##' ;;
+  *) printf '%s\n' "${COMPOSE_PROJECT_NAME:-} $*" ;;
 esac >> "$DOCKER_LOG"
 # FAKE_CUT_COUNT: docker's calls counted in this file; the one FAKE_CUT_AT
 # names fails (FAKE_CUT_HOW=fail) or kills outright the script of the session

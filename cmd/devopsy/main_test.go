@@ -109,7 +109,8 @@ func TestMain(m *testing.M) {
 	binary = filepath.Join(dir, "devopsy")
 	// Static, as a release builds it (.goreleaser.yaml): a project user's login shell is it.
 	// With the proof's leak check on (remote.proofLeaks): a session's frame or announcement
-	// shown unread is recorded beside the refused calls, and fails the run the same way.
+	// shown unread, or a line of devopsy's unproven, is recorded beside the refused calls, and
+	// fails the run the same way.
 	build := exec.Command("go", "build", "-ldflags", "-X github.com/hanoii/devopsy-cli/internal/remote.proofLeaks="+unhandledPath, "-o", binary, ".")
 	build.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := build.CombinedOutput(); err != nil {
@@ -126,9 +127,10 @@ func TestMain(m *testing.M) {
 	}
 	// A call a fake docker refused fails a test only through devopsy's exit or words, which
 	// may take the refusal for an answer: every one recorded fails the run, and so does a fake
-	// that saw the session's proof (proofKept) and a frame the operator showed unread.
+	// that saw the session's proof (proofKept), a frame the operator showed unread and a line
+	// of devopsy's it showed unproven.
 	if calls, err := os.ReadFile(unhandledPath); err == nil && len(calls) > 0 {
-		fmt.Fprintf(os.Stderr, "a fake docker refused calls it does not know (name them in the fake), a fake saw the session's proof, or a session's frame or announcement passed its reader:\n%s", calls)
+		fmt.Fprintf(os.Stderr, "a fake docker refused calls it does not know (name them in the fake), a fake saw the session's proof, or a session's frame, announcement or line of devopsy's passed its reader unproven:\n%s", calls)
 		code = 1
 	}
 	for _, once := range []func() (string, error){fakeBinOnce, syncBinOnce} {
@@ -261,6 +263,9 @@ func runDevopsy(t *testing.T, dir string, env []string, args ...string) (string,
 		code = ee.ExitCode()
 	} else if err != nil {
 		t.Fatal(err)
+	}
+	if !forges(env) && !frames(env) && remote.LeaksProof(out) {
+		t.Errorf("devopsy printed a frame's end or a token announced:\n%q", out)
 	}
 	return string(out), code
 }
@@ -651,7 +656,7 @@ func TestTargetHostFromDotenv(t *testing.T) {
 	// server's -p would be refused; a session prints its arguments.
 	write(t, filepath.Join(project, ".devopsy", ".env"), "DEVOPSY_SERVER=devopsy@from-dotenv:5369\n", 0o644)
 	gssh := filepath.Join(tmp, "gssh")
-	write(t, gssh, "#!/bin/sh\ncase \" $* \" in *\" -G \"*) port=22; prev=; for a; do [ \"$prev\" = -p ] && port=$a; prev=$a; done; echo \"port $port\"; exit 0 ;; esac\necho \"$@\"\n", 0o755)
+	write(t, gssh, "#!/bin/sh\ncase \" $* \" in *\" -G \"*) port=22; prev=; for a; do [ \"$prev\" = -p ] && port=$a; prev=$a; done; echo \"port $port\"; exit 0 ;; esac\nprintf '%s\\n' \"$*\"\n", 0o755)
 	out, code = runDevopsy(t, project, []string{"DEVOPSY_SSH_COMMAND=" + gssh}, "@prod", "ps")
 	if code != 0 || !strings.Contains(out, " -T -p 5369 devopsy@from-dotenv sh -c") || strings.Contains(out, "names port") {
 		t.Errorf("a port (%d):\n%s", code, out)
@@ -1514,7 +1519,9 @@ func TestInstancesEndToEnd(t *testing.T) {
 	ancient := filepath.Join(tmp, "ancient")
 	write(t, filepath.Join(ancient, "devopsy"), "#!/bin/sh\nif [ \"$1\" = --release-settings ]; then echo 'devopsy: error: unknown flag --release-settings' >&2; exit 1; fi\nexec "+binary+" \"$@\"\n", 0o755)
 	write(t, filepath.Join(bin, "ancientssh"), "#!/bin/sh\nfor a; do s=$a; done\nPATH="+ancient+":$PATH exec sh -c \"$s\"\n", 0o755)
-	if out, code := run([]string{"DEVOPSY_SSH_COMMAND=" + filepath.Join(bin, "ancientssh")}, "@b/prod", "--release"); code == 0 || !strings.Contains(out, "upgrade it:\ndevopsy: | $ devopsy @devopsy@server: --upgrade") {
+	// Its devopsy's words are unproven, as an older one's are: the check on such lines off
+	// (remote.ProofForgedEnv).
+	if out, code := run([]string{"DEVOPSY_SSH_COMMAND=" + filepath.Join(bin, "ancientssh"), remote.ProofForgedEnv + "=1"}, "@b/prod", "--release"); code == 0 || !strings.Contains(out, "upgrade it:\ndevopsy: | $ devopsy @devopsy@server: --upgrade") {
 		t.Fatalf("a server without --release-settings (%d):\n%s", code, out)
 	}
 	// DEVOPSY_FEATURE_CHECK=warn goes on, at the operator's risk: here to

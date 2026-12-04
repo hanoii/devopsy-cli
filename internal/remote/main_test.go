@@ -37,12 +37,12 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, "building devopsy:", err)
 		os.Exit(1)
 	}
-	// The proof's leak check, in process: a session's frame or announcement shown unread fails
-	// the run.
+	// The proof's leak check, in process: a session's frame or announcement shown unread, or a
+	// line of devopsy's shown unproven, fails the run.
 	proofLeaks = filepath.Join(dir, "proof-leaks")
 	code := m.Run()
 	if leaks, err := os.ReadFile(proofLeaks); err == nil && len(leaks) > 0 {
-		fmt.Fprintf(os.Stderr, "a session's frame or announcement passed its reader:\n%s", leaks)
+		fmt.Fprintf(os.Stderr, "a session's frame, announcement or line of devopsy's passed its reader unproven:\n%s", leaks)
 		code = 1
 	}
 	if bin, err := varsBin(); err == nil {

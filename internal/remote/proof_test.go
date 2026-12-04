@@ -127,21 +127,24 @@ func TestProofHeadWithoutAToken(t *testing.T) {
 }
 
 // The leak check records a write past a session's reader that holds a frame's start or end or
-// a token announced, and passes every write on as it came; a script's text that says how to
-// announce one (a fake ssh echoing it) is no leak.
+// a token announced, and a line that starts as devopsy's, whatever the writes it came in, and
+// passes every write on as it came; a script's text that says how to announce one (a fake ssh
+// echoing it) is no leak, and neither is a line that only holds devopsy's words.
 func TestLeakCheckRecords(t *testing.T) {
 	t.Parallel()
 	record := filepath.Join(t.TempDir(), "leaks")
 	var out strings.Builder
 	w := &leakWriter{w: &out, record: record}
-	writes := []string{"plain\n", "printf 'devopsy-internal-proof %s\\n' \"$dv_proof\"\n", "a\x1eb\n", "devopsy-internal-proof 0123456789abcdef0123456789abcdef\n", "c\x1f\n"}
+	writes := []string{"plain\n", "printf 'devopsy-internal-proof %s\\n' \"$dv_proof\"\n", "a\x1eb\n", "devopsy-internal-proof 0123456789abcdef0123456789abcdef\n", "c\x1f\n",
+		"a step said devopsy: x\n", "devo", "psy: error: unproven\n"}
 	for _, p := range writes {
 		if _, err := w.Write([]byte(p)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	got := readFile(record)
-	if out.String() != strings.Join(writes, "") || strings.Count(got, "\n") != 3 || strings.Contains(got, "plain") || strings.Contains(got, "printf") {
+	if out.String() != strings.Join(writes, "") || strings.Count(got, "\n") != 4 || strings.Contains(got, "plain") || strings.Contains(got, "printf") ||
+		strings.Contains(got, "a step said") || !strings.Contains(got, `"devopsy: error: unproven"`) {
 		t.Errorf("passed %q, recorded %q", out.String(), got)
 	}
 }
