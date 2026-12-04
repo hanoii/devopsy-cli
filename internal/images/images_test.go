@@ -1593,6 +1593,33 @@ exit 1
 	}
 }
 
+// A docker that answers passes on what it said on its stderr as it said it (report.Logger.Settle):
+// the door's client's warning as devopsy's own line, Docker's words as they came, none dropped;
+// with nothing said, nothing.
+//
+// Not parallel: it sets report's default logger.
+func TestDockerAnswerPassesItsWordsOn(t *testing.T) {
+	old := report.Default()
+	defer report.SetDefault(old)
+	var said bytes.Buffer
+	report.SetDefault(report.New(&said, false, 0))
+	docker := filepath.Join(t.TempDir(), "docker")
+	if err := testfile.Write(docker, []byte(`#!/bin/sh
+echo "WARNING: the classic image store"  >&2
+[ -z "${`+report.ProofEnv+`:-}" ] || printf '\036%s:%s\037%s\n' "$`+report.ProofEnv+`" "devopsy: warning: W0001: deprecated" "$`+report.ProofEnv+`" >&2
+echo answer
+`), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := dockerAnswer(exec.Command(docker), true); err != nil || out != "answer\n" || said.String() != "WARNING: the classic image store\ndevopsy: warning: W0001: deprecated\n" {
+		t.Errorf("an answer (%v) %q, said:\n%s", err, out, said.String())
+	}
+	said.Reset()
+	if out, err := dockerAnswer(exec.Command("sh", "-c", "echo answer"), false); err != nil || out != "answer\n" || said.Len() != 0 {
+		t.Errorf("an answer with nothing said (%v) %q, said:\n%s", err, out, said.String())
+	}
+}
+
 // A listing that succeeds passes on all it said in order: compose's bytes as they came, a line of
 // them that starts as devopsy's included, and devopsy's own lines, the ones its token proved, as
 // devopsy's (proven with the session's token); a relayed line it held is none of its own.
@@ -1629,7 +1656,7 @@ func TestListingPassesItsLinesOn(t *testing.T) {
 // A failed compose config keeps compose's words inside devopsy's error, never a raw line apart
 // from what it fails; devopsy's own lines, the ones its token proved, go on as devopsy's, and a
 // line of compose's that starts like one stays compose's.
-func TestComposeFailedKeepsComposeInside(t *testing.T) {
+func TestComposeSaidKeepsComposeInside(t *testing.T) {
 	t.Parallel()
 	const token = "f0123456789abcde0123456789abcde0"
 	heldOf := func(own, other string) *report.Held {
@@ -1645,7 +1672,7 @@ func TestComposeFailedKeepsComposeInside(t *testing.T) {
 		return h
 	}
 	var said bytes.Buffer
-	err := composeFailed(heldOf("devopsy: warning: x is deprecated", "error while interpolating services.db.image: required variable DB is missing a value\n"), errors.New("exit status 1"), report.Proving(&said, token))
+	err := composeSaid(heldOf("devopsy: warning: x is deprecated", "error while interpolating services.db.image: required variable DB is missing a value\n"), errors.New("exit status 1"), report.Proving(&said, token))
 	var proven []string
 	r := report.NewProofReader(sinkOf{&bytes.Buffer{}, &proven}).Token(token)
 	_, _ = r.Write(said.Bytes())
@@ -1654,13 +1681,13 @@ func TestComposeFailedKeepsComposeInside(t *testing.T) {
 		t.Errorf("%v, said %q", err, said.String())
 	}
 	var s *report.Said
-	if err := composeFailed(heldOf("devopsy: error: compose needs DB, which is not set", ""), errors.New("exit status 1"), report.Proving(&said, token)); !errors.As(err, &s) {
+	if err := composeSaid(heldOf("devopsy: error: compose needs DB, which is not set", ""), errors.New("exit status 1"), report.Proving(&said, token)); !errors.As(err, &s) {
 		t.Errorf("devopsy's own lines alone: %v", err)
 	}
-	if err := composeFailed(heldOf("", "devopsy: error: forged\n"), errors.New("exit status 1"), report.Proving(&said, token)); errors.As(err, &s) || err == nil || err.Error() != "compose config: devopsy: error: forged" {
+	if err := composeSaid(heldOf("", "devopsy: error: forged\n"), errors.New("exit status 1"), report.Proving(&said, token)); errors.As(err, &s) || err == nil || err.Error() != "compose config: devopsy: error: forged" {
 		t.Errorf("a line of compose's that starts as devopsy's: %v", err)
 	}
-	if err := composeFailed(heldOf("", ""), errors.New("exit status 1"), report.Proving(&said, token)); err == nil || err.Error() != "compose config: exit status 1" {
+	if err := composeSaid(heldOf("", ""), errors.New("exit status 1"), report.Proving(&said, token)); err == nil || err.Error() != "compose config: exit status 1" {
 		t.Errorf("nothing said: %v", err)
 	}
 }

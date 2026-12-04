@@ -26,24 +26,25 @@ func (d CLI) run(args ...string) (string, error) {
 	return dockerAnswer(exec.Command("docker", args...), d.Door)
 }
 
-// dockerAnswer is what cmd, a docker, printed, else its failure: ErrNoImage for an image Docker
-// has not, else one error of what it said (report.Logger.Settle): the door's client's error line
-// (door: its lines alone are proven), what it held replayed as it said it (report.Said), or
-// Docker's words.
+// dockerAnswer is what cmd, a docker, printed, what it said on its stderr passed on as it said it
+// (report.Logger.Settle), else its failure: ErrNoImage for an image Docker has not, else one
+// error of what it said, the door's client's error line (door: its lines alone are proven), what
+// it held replayed as it said it (report.Said), or Docker's words.
 func dockerAnswer(cmd *exec.Cmd, door bool) (string, error) {
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	h, err := heldRun(cmd, door)
-	if err != nil {
-		if strings.Contains(h.Text(), "No such image") {
-			return "", ErrNoImage
+	if err != nil && strings.Contains(h.Text(), "No such image") {
+		return "", ErrNoImage
+	}
+	err = report.Default().Settle(h, err, func(words string, err error) error {
+		if words == "" {
+			return err
 		}
-		return "", report.Default().Settle(h, err, func(words string, err error) error {
-			if words == "" {
-				return err
-			}
-			return errors.New(words)
-		})
+		return errors.New(words)
+	})
+	if err != nil {
+		return "", err
 	}
 	return out.String(), nil
 }
@@ -284,10 +285,9 @@ func listCompose(rel string, door bool, said report.Prover, args ...string) ([]S
 	cmd.Env = append(os.Environ(), NoReleaseComposeEnv+"=1")
 	cmd.Stdout = &out
 	h, err := heldRun(cmd, true)
-	if err != nil {
-		return nil, composeFailed(h, err, said)
+	if err := composeSaid(h, err, said); err != nil {
+		return nil, err
 	}
-	h.PassOn(said)
 	svcs, err := ParseComposeConfig(out.Bytes(), doorBuildsIn(rel, door))
 	for i := range svcs {
 		svcs[i].BuildKey = BuildKey(svcs[i].BuildSpec, cmd.Dir)
@@ -295,11 +295,12 @@ func listCompose(rel string, door bool, said report.Prover, args ...string) ([]S
 	return svcs, err
 }
 
-// composeFailed is a failed compose config's error, h what it said, as one error
-// (report.Logger.Settle, through said): devopsy's error line, what it held replayed as it said
-// it (report.Said), or, when it proved none, compose's words inside devopsy's error (err with
-// none), devopsy's lines passed on first.
-func composeFailed(h *report.Held, err error, said report.Prover) error {
+// composeSaid is what a compose config said, h, once it ended with err, through said
+// (report.Logger.Settle): on a success all of it passed on now, compose's warnings among it; on a
+// failure one error, devopsy's error line, what it held replayed as it said it (report.Said), or,
+// when it proved none, compose's words inside devopsy's error (err with none), devopsy's lines
+// passed on first.
+func composeSaid(h *report.Held, err error, said report.Prover) error {
 	return report.Default().To(said).Settle(h, err, func(words string, err error) error {
 		if words == "" {
 			return fmt.Errorf("compose config: %w", err)

@@ -14,13 +14,13 @@ import (
 // The door's client (a project user's docker) refused, its stderr holding a line it proved (the
 // door's refusal, a code for the admin first) and other words (sudo's warning): said, the proven
 // line stays a line of its own, its code first, as a quiet ask's refusal keeps it (heldRefusal)
-// and a failed compose config's (composeFailed), and the other words show too.
+// and a failed compose config's (composeSaid), and the other words show too.
 //
 // Review round 4, a bug: dockerAnswer makes a report.Said only when every line was proven, and
 // otherwise folds all of the held text into one error, the proven lines among the words: the
 // door's code line is said as a detail of an error that starts with sudo's warning
 // ("devopsy: | devopsy: error: ..."), its code no longer the first line. Three handlers of a held
-// devopsy's failure (dockerAnswer, heldRefusal, composeFailed) each split own and other lines
+// devopsy's failure (dockerAnswer, heldRefusal, composeSaid) each split own and other lines
 // their own way.
 func TestDockerAnswerKeepsTheDoorsLineAmongOtherWords(t *testing.T) {
 	t.Parallel()

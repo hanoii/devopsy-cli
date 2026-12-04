@@ -129,8 +129,11 @@ func doorAnswered(say bool, max int, within time.Duration, args ...string) ([]by
 	out, err := doorAnswer(c, max, within)
 	r.Flush()
 	if doorRefusedIt(err) {
-		err = heldRefusal(said, err)
+		return out, heldRefusal(said, err)
 	}
+	// An answer, or no door to give one (sudo's own failure): what was said goes on now as it was
+	// said (report.Logger.Settle), a warning of the door's included, its failure the caller's.
+	_ = report.Default().Settle(said, nil, nil)
 	return out, err
 }
 

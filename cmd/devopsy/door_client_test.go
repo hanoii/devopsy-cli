@@ -552,9 +552,11 @@ func TestCheckStartAsksTheDoorsJudge(t *testing.T) {
 
 // A clone's directory the door refused (cloneDirReady) is that refusal, its lines as the door
 // said them, never a plain directory made in its place, one it refused saying nothing too
-// (doorRefusedIt): one that answers nothing (no door here) still is.
+// (doorRefusedIt): one that answers nothing (no door here) still is. What a quiet ask held is
+// never dropped: the door's warning beside its answer, and sudo's words where no door answers,
+// pass on as they were said.
 //
-// Not parallel: it sets PATH.
+// Not parallel: it sets PATH and report's default logger.
 func TestCloneDirReadyPassesTheDoorsRefusalOn(t *testing.T) {
 	if syscall.Access(dockerSocket, 2) == nil {
 		t.Skip("this machine's Docker socket is writable: every user here reaches Docker")
@@ -572,8 +574,19 @@ func TestCloneDirReadyPassesTheDoorsRefusalOn(t *testing.T) {
 	if err := cloneDirReady(into); !doorRefusedIt(err) || fileExists(into) {
 		t.Errorf("a door that refused saying nothing: %v, the directory made %v", err, fileExists(into))
 	}
-	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\nexit 1\n", 0o755)
-	if err := cloneDirReady(into); err != nil || !fileExists(into) {
-		t.Errorf("no door to answer: %v, the directory made %v", err, fileExists(into))
+	old := report.Default()
+	defer report.SetDefault(old)
+	var said strings.Builder
+	report.SetDefault(report.New(&said, false, 0))
+	write(t, filepath.Join(bin, "said"), "devopsy: warning: the clone's filesystem is nearly full\n", 0o644)
+	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\necho 'sudo: unable to resolve host vm1' >&2\n"+doorSays(filepath.Join(bin, "said"))+"echo "+remote.Quote(filepath.Join(dir, "door"))+"\n", 0o755)
+	if err := cloneDirReady(into); err != nil || said.String() != "sudo: unable to resolve host vm1\ndevopsy: warning: the clone's filesystem is nearly full\n" {
+		t.Errorf("a door's answer (%v), said:\n%s", err, said.String())
+	}
+	os.Remove(into)
+	said.Reset()
+	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\necho 'sudo: a password is required' >&2\nexit 1\n", 0o755)
+	if err := cloneDirReady(into); err != nil || !fileExists(into) || said.String() != "sudo: a password is required\n" {
+		t.Errorf("no door to answer: %v, the directory made %v, said:\n%s", err, fileExists(into), said.String())
 	}
 }
