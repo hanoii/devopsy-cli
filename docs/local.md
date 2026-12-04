@@ -243,13 +243,14 @@ A line the server's devopsy says shows under a second mark instead,
 (`devopsy@vm1: error: the run step failed`), and a row of it too wide
 goes on under `devopsy@vm1+ `. The session proves it: every session but
 one running a command on your terminal makes a random token on the
-server, which only devopsy's own processes there are handed, and a line
-counts as devopsy's only when it carries that token. A build, a step or
-a container that prints
-devopsy's words shows under the first mark like the rest of the
-server's output, without devopsy's colors. The proof does not cover
-code that runs as the session's user on the server outside a container,
-which can read the token, nor a server someone else controls.
+server, which devopsy hands to its own processes there and, at an open
+file, to the project's commands it runs (below), and a line counts as
+devopsy's only when it carries that token. A build, a step or a
+container that prints devopsy's words shows under the first mark like
+the rest of the server's output, without devopsy's colors. The proof
+does not cover code that runs as the session's user on the server
+outside a container, which can read the token, nor a server someone
+else controls.
 
 A project's command the server's devopsy runs in a session (a release
 step) gets the token at an open file, never in its environment, and the
