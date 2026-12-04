@@ -542,11 +542,11 @@ func runMntReady(args []string) int {
 // for who reaches Docker, or where the door gives no answer, which it then keeps
 // reflinks off. For a project user the door's, on the data's filesystem, where a root
 // container's clone is out of reach: this user would otherwise own what holds it. A door that
-// refused (report.Said, its lines as it said them) is that refusal, never a plain directory.
+// refused (quietRefusal, its words proven or not) is that refusal, never a plain directory.
 func cloneDirReady(into string) error {
 	if !reachesDocker() {
 		answer, err := doorAnswered(false, maxPath, doorAskWait, "clone", into)
-		if _, said := report.SaidIn(err); said {
+		if quietRefusal(err) {
 			return err
 		}
 		if err == nil {
@@ -588,10 +588,18 @@ func doorRefusedIt(err error) bool {
 // line stays the first and a detail keeps its one prefix, and any words it did not prove
 // (doorWords) as this devopsy's error, those words inside it.
 func sayDoorRefusal(err error) bool {
-	var words *doorWords
-	if _, said := report.SaidIn(err); !said && !errors.As(err, &words) {
+	if !quietRefusal(err) {
 		return false
 	}
 	report.SayErr(report.ErrorLevel, err)
 	return true
+}
+
+// quietRefusal says whether err is the door's refusal of a quiet ask (heldRefusal): lines it
+// proved (report.Said), words it did not (doorWords), or both. The one test of it: a door whose
+// rule keeps no token yet proves nothing and still refused, never a server with no door.
+func quietRefusal(err error) bool {
+	var words *doorWords
+	_, said := report.SaidIn(err)
+	return said || errors.As(err, &words)
 }
