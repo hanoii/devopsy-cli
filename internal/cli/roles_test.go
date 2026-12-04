@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -66,6 +67,28 @@ func TestProjectRoles(t *testing.T) {
 		root := project(t, "bad", map[string]string{"compose.yaml": "services:\n  web:\n    labels:\n      " + labels + "\n"})
 		if _, _, err := ProjectRoles(filepath.Join(root, ProjectDirName)); err == nil {
 			t.Errorf("%s: want an error", name)
+		}
+	}
+}
+
+// Every label of a role or an import the project wrote wrong is the check's refusal
+// (report.Refusal), which --prepare-release exits remote.CheckRefusedExit for, so a release's
+// activity ends refused, never failed as for a check that could not tell.
+//
+// Bug: one variable imported from two sources is returned unmarked (ProjectRoles' "is
+// imported twice"), where every other label error beside it is marked: a release it stops
+// ends failed in the activity log.
+func TestProjectRolesImportedTwiceIsARefusal(t *testing.T) {
+	t.Parallel()
+	for name, labels := range map[string]string{
+		"bad role":       "devopsy.role: ${ROLE}",
+		"bad import":     "devopsy.import.X: proxy",
+		"two roles":      "devopsy.role: a\n      devopsy.import.Y: b/c\n  other:\n    labels:\n      devopsy.role: b",
+		"imported twice": "devopsy.import.X: a/K\n  other:\n    labels:\n      devopsy.import.X: b/K",
+	} {
+		root := project(t, "bad", map[string]string{"compose.yaml": "services:\n  web:\n    labels:\n      " + labels + "\n"})
+		if _, _, err := ProjectRoles(filepath.Join(root, ProjectDirName)); err == nil || !errors.As(err, new(*report.Refusal)) {
+			t.Errorf("%s: %v, want a refusal", name, err)
 		}
 	}
 }
