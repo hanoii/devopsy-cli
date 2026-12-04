@@ -201,7 +201,9 @@ func (s *Set) ExportData(base, rel, service string) string {
 		e := entry{Ref: svc.Ref, Service: svc.Name, DataVersion: svc.DataVersion, Tag: svc.tag()}
 		img := Image{}
 		if c, ok := s.containers()[service]; ok && c.started() {
-			img, _ = s.Docker.Inspect(c.Image)
+			var err error
+			img, err = s.Docker.Inspect(c.Image)
+			s.probed(err)
 		}
 		return "data\t" + service + "\nran\t" + ranOn(e, Ran, img, s.now()).line()
 	}

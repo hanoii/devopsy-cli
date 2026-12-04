@@ -387,7 +387,7 @@ func (s *Set) stale(es, old []entry, mode string) {
 			continue
 		}
 		img, err := s.Docker.Inspect(e.ID)
-		if err != nil || img.Created.IsZero() {
+		if s.probed(err) != nil || img.Created.IsZero() {
 			continue
 		}
 		if age := s.now().Sub(img.Created); age > StaleAfter {

@@ -174,6 +174,7 @@ func StatusLines(d Docker, project, rel string) []StatusLine {
 		}
 		seen[c.Service] = true
 		img, err := d.Inspect(c.Image)
+		probed(report.Default(), err)
 		gave := c.Digest
 		switch {
 		case err == nil && labels[c.Service] != "" && gave != labels[c.Service] && !sameImage(img, labels[c.Service]):

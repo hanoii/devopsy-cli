@@ -346,6 +346,19 @@ func (s *Set) say(lv report.Level, format string, args ...any) {
 // debug line only at -v, as the process's own lines).
 func (s *Set) log() *report.Logger { return report.New(s.Out, false, report.Default().Verbose()) }
 
+// probed is err, an error of Docker's its caller goes on past (a check of whether an image is
+// there, a removal that may fail), returned as it was for the caller's check, what a held devopsy
+// said in it passed on through l as a warning first (report.Logger.GoesOn). Every error of
+// Docker's neither returned nor said goes through it (TestDockerErrorsNeverDropped): dropped,
+// it would take a door's error line with it, a code for the admin among it.
+func probed(l *report.Logger, err error) error {
+	l.GoesOn(err)
+	return err
+}
+
+// probed is the package's probed through the set's Logger.
+func (s *Set) probed(err error) error { return probed(s.log(), err) }
+
 // words is err as a line of the set says it, passing devopsy's own lines on first
 // (report.Logger.Words).
 func (s *Set) words(err error) string { return s.log().Words(err) }
@@ -658,13 +671,13 @@ func (s *Set) entries(rel string, strict bool) ([]entry, error) {
 		s.built[svc.Name] = svc.Build
 		ref := digestRef(svc.Ref)
 		if t, ok := tags[svc.Name]; ok {
-			if _, err := s.Docker.ID(t); err != nil && strict {
+			if _, err := s.Docker.ID(t); s.probed(err) != nil && strict {
 				return nil, fmt.Errorf("%s: %w (%s)", svc.Name, errFetchedNone, t)
 			}
 			ref = t
 		} else if strict && s.Door && (svc.Build || svc.Shares != "") {
 			// Behind the door, with no fetch file, by the name the door built it under.
-			if _, err := s.Docker.ID(ref); err != nil {
+			if _, err := s.Docker.ID(ref); s.probed(err) != nil {
 				return nil, fmt.Errorf("%s: %w (%s)", svc.Name, errFetchedNone, ref)
 			}
 		}
@@ -687,7 +700,7 @@ func (s *Set) entryOf(svc Service, ref, mode string) entry {
 		}
 	}
 	img, err := s.Docker.Inspect(ref)
-	if err != nil {
+	if s.probed(err) != nil {
 		return e
 	}
 	e.ID = img.ID
@@ -903,7 +916,7 @@ func (s *Set) beside(rel string, es []entry, ps *profiles, withTools bool) (shar
 			e := entry{Ref: svc.Ref, Service: svc.Name, Kind: KindPulled}
 			if !ps.byName {
 				e.ID = recorded[svc.Name+" "+ref]
-			} else if img, err := s.Docker.Inspect(digestRef(svc.Ref)); err == nil {
+			} else if img, err := s.Docker.Inspect(digestRef(svc.Ref)); s.probed(err) == nil {
 				e.ID = img.ID
 			}
 			tools = append(tools, e)
@@ -963,7 +976,7 @@ func (s *Set) keepIn(rel string, es []entry, k listKind, others []entry) error {
 		keep[familiar(names[i])] = true
 		// By id: another release's fetch may move the name meanwhile.
 		if e.ID != "" {
-			if _, err := s.Docker.ID(e.ID); errors.Is(err, ErrNoImage) {
+			if _, err := s.Docker.ID(e.ID); errors.Is(s.probed(err), ErrNoImage) {
 				// Gone (pruned by hand, a restart's last try as built): nothing to
 				// bookmark, and an up builds it again onto the bookmark.
 				if k.gone != nil {
@@ -982,7 +995,7 @@ func (s *Set) keepIn(rel string, es []entry, k listKind, others []entry) error {
 	oldNames := namesOf(old, s.Name, id)
 	for i, e := range old {
 		if b := oldNames[i]; !keep[familiar(b)] {
-			if img, err := s.Docker.ID(b); err == nil {
+			if img, err := s.Docker.ID(b); s.probed(err) == nil {
 				if err := s.Docker.Remove(b); err != nil {
 					s.leftAdd(b, img, id, err)
 				}
@@ -993,10 +1006,11 @@ func (s *Set) keepIn(rel string, es []entry, k listKind, others []entry) error {
 			// repositories counted on it to take (Remove): the next pruning
 			// retries them, removing a name only once nothing holds or uses
 			// its image.
-			if cur, err := s.Docker.ID(digestRef(e.Ref)); err == nil && cur == e.ID && !named[familiar(digestRef(e.Ref))+" "+e.ID] {
+			if cur, err := s.Docker.ID(digestRef(e.Ref)); s.probed(err) == nil && cur == e.ID && !named[familiar(digestRef(e.Ref))+" "+e.ID] {
 				s.record(digestRef(e.Ref), e.ID, id, "no release lists it any more")
 			}
-			tags, _ := s.Docker.Tags(e.ID)
+			tags, err := s.Docker.Tags(e.ID)
+			s.probed(err)
 			for _, t := range tags {
 				if !isBookmark(t) && repoKey(t) == repoKey(e.Ref) && !named[familiar(t)+" "+e.ID] {
 					s.record(t, e.ID, id, "no release lists it any more")
@@ -1222,7 +1236,7 @@ func (s *Set) remove(rel string) (stay, gone []string, err error) {
 		for _, r := range refs[img] {
 			keys[repoKey(r)] = true
 			if strings.Contains(r, "@") {
-				if cur, err := s.Docker.ID(digestRef(r)); err == nil && cur == img {
+				if cur, err := s.Docker.ID(digestRef(r)); s.probed(err) == nil && cur == img {
 					rm = appendNew(rm, digestRef(r))
 				}
 			}
@@ -1418,7 +1432,7 @@ func (s *Set) Prune() {
 // PruneDangling removes the dangling images no container uses (docker image prune -f,
 // server-wide: an untagged image built by hand goes too), saying what it freed.
 func (s *Set) PruneDangling() {
-	if freed, err := s.Docker.Prune(); err == nil && freed != "" && freed != "0B" {
+	if freed, err := s.Docker.Prune(); s.probed(err) == nil && freed != "" && freed != "0B" {
 		s.say(report.InfoLevel, "dangling images pruned, %s freed", freed)
 	}
 }
@@ -1510,7 +1524,7 @@ func (s *Set) RetryOnly(only func(Retried) bool) {
 				keep = append(keep, l)
 				continue
 			}
-			if err := s.Docker.Remove(l.ref); err != nil {
+			if err := s.Docker.Remove(l.ref); s.probed(err) != nil {
 				keep = append(keep, l)
 				continue
 			}
@@ -1544,7 +1558,7 @@ const (
 func (s *Set) retried(l left) int {
 	cur, err := s.Docker.ID(l.ref)
 	switch {
-	case errors.Is(err, ErrNoImage):
+	case errors.Is(s.probed(err), ErrNoImage):
 		return leftDropped
 	case err != nil:
 		return leftKept
@@ -1582,7 +1596,7 @@ func (s *Set) Retryable() []Retried {
 // it does.
 func (s *Set) held(img string) bool {
 	tags, err := s.Docker.Tags(img)
-	return err != nil || len(holding(tags, nil, s.leftBookmarks()[img])) > 0
+	return s.probed(err) != nil || len(holding(tags, nil, s.leftBookmarks()[img])) > 0
 }
 
 // leftBookmarks are the bookmarks the project's record holds, per image
@@ -1628,7 +1642,7 @@ func (s *Set) notHolding(mine map[string]bool, dead map[string]map[string]bool) 
 // one does.
 func (s *Set) used(img string) bool {
 	users, err := s.Docker.Users(img)
-	return err != nil || len(users) > 0
+	return s.probed(err) != nil || len(users) > 0
 }
 
 func sortStrings(ss []string) { sort.Strings(ss) }
