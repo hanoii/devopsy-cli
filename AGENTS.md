@@ -68,7 +68,7 @@ devopsy-cli is `devopsy`, a Go CLI in front of Docker Compose for projects with 
 - How a script or a function works, step by step, goes in its comments, never in an AGENTS.md or area: a comment changes with its code.
 - A commit's reason goes in its body; only a decision a later session must respect becomes a rule, in its area or the root, its story in the history, in the same commit: anywhere else, the next session rediscovers it or contradicts it.
 - Before adding a rule, find any line it repeats or contradicts, in its file and the root, and change that line instead: two lines on one thing drift apart.
-- A line written or changed in an AGENTS.md or area is checked before its commit (for example `Linux and macOS only; few dependencies, the standard library first.`):
+- A line written or changed in an AGENTS.md or area is checked before its commit (for example `Commit each change once it is finished and checked, without waiting to be asked.`):
   - one rule, imperative, no bold, no prose around it;
   - a why only when something real breaks without it, saying what breaks, never an invented one, which an agent takes for a reason;
   - examples written "(for example ...)" before the colon, and one colon at most outside code;
