@@ -75,6 +75,20 @@ func TestServerDoorReadsUserEntries(t *testing.T) {
 	if _, err := ServerDoor(); err != nil {
 		t.Errorf("a door: with no space: does not read: %v", err)
 	}
+	// A door: that does not read is the door's alone: its error is ServerDoor's, by its code
+	// (DoorUnread), and the deploy user's other reads of the config (its release settings, its
+	// aliases) go on, so the sessions it opens to fix it (--shell-host, --server-info) still run.
+	write(ConfigFile, "releases:\n  keep: 4\naliases:\n  shop: {project: shop, to: \"vm1:prod\"}\ndoor:\n  space: /space\n  vets:\n    - {prefix: traefik., command: /bin/true}\n")
+	var unread *DoorUnread
+	if _, err := ServerDoor(); !errors.As(err, &unread) {
+		t.Errorf("a door: that does not read, not the door's error: %v", err)
+	}
+	if r, err := ReleaseSettings(); err != nil || r.Keep != 4 {
+		t.Errorf("the release settings beside a door: that does not read: %+v %v", r, err)
+	}
+	if c, err := LoadConfig(""); err != nil || c.Aliases["shop"].Project != "shop" {
+		t.Errorf("the aliases beside a door: that does not read: %v", err)
+	}
 }
 
 // A project user's entry names it for its project (door.UserOf): every name of the user's (its

@@ -138,6 +138,12 @@ A project user sees the code alone, the config being the deploy user's;
 the deploy user's own `--project-users`, whose listing then fails,
 `--server-info` and a release's first step say what does not read.
 
+While `door:` does not read, the deploy user's sessions on an
+environment refuse with `W0014`, since they cannot tell its names from a
+project user's, and `--shell-host` on one opens with it as a warning.
+Its sessions on the server alone (`--shell-host`, `--server-info`,
+`--project-users`) run, and so does whatever it runs in a shell there.
+
 ## W0015
 
 The door writes, at a request's start, the list of the live project

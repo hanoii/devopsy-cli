@@ -180,6 +180,9 @@ func ServerDoor() (*Door, error) {
 	}
 	var d *Door
 	if f != nil {
+		if f.doorErr != nil {
+			return nil, f.doorErr
+		}
 		d = f.door
 	}
 	entries, _ := filepath.Glob(filepath.Join(DoorDir(), "users", "*.yaml"))

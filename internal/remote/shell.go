@@ -276,6 +276,11 @@ const FeatureCheckEnv = "DEVOPSY_FEATURE_CHECK"
 // for an environment: a server named alone has none, and $base is then
 // the root, which every devopsy the script runs would take for one.
 func basePrelude(t *Target) string {
+	return basePreludeOf(t, false)
+}
+
+// basePreludeOf is basePrelude, for a login shell when shell is set (serverCheck's).
+func basePreludeOf(t *Target, shell bool) string {
 	envExport := ""
 	if t.Path != "" {
 		envExport = `# The images' rules count a snapshot's bookmarks as the environment's own.
@@ -286,7 +291,7 @@ export ` + images.SnapshotsEnv + `="$snaps" ` + images.BaseEnv + `="$base"
 	// and 9) and hold them while it asks GitHub. The checks of the
 	// server's devopsy say so with a plain echo: it may lack --say.
 	return `export DEVOPSY_NO_UPDATE_CHECK=1
-` + serverCheck(ServerRef(t), t) + `root=$(setting root)
+` + serverCheck(ServerRef(t), t, shell) + `root=$(setting root)
 images_dir=$(setting images)
 keep=$(setting keep)
 max_keep=$(setting max_keep)
@@ -390,6 +395,12 @@ func checkCall(projectName string, args []string) string {
 	return devopsyCommand(proofAssign+CheckCodesEnv+"=1 ", projectName, args, false)
 }
 
+// ShellOpensEnv set on --release-settings' call says the script opens a login shell
+// (--shell-host): a door whose settings do not read is then a warning, the shell opening on an
+// environment whose names it cannot tell are a project user's, since that shell is where its
+// admin fixes them. Between devopsy's pieces only.
+const ShellOpensEnv = "DEVOPSY_INTERNAL_SHELL_OPENS"
+
 // SettingsRefusedExit is --release-settings' exit when it refused the environment it was
 // given, having said why: the script then stops without a line of its own.
 const SettingsRefusedExit = 3
@@ -401,15 +412,21 @@ const SettingsRefusedExit = 3
 // t's project and compose name refuses one that is not the server user's
 // to act on, only for a script on an environment (t.Path): a server's
 // script acts on none, even by an environment's address, and defines setting, which prints
-// one of them by its key. Its lines are a plain echo: the server's devopsy may lack --say.
-func serverCheck(ref string, t *Target) string {
+// one of them by its key. For a login shell (shell), it asks with ShellOpensEnv. Its lines are
+// a plain echo: the server's devopsy may lack --say.
+func serverCheck(ref string, t *Target, shell bool) string {
 	upgrade := report.Fix("upgrade it:", "devopsy @"+ref+" --upgrade")
 	risk := report.Fix("set " + FeatureCheckEnv + "=warn to go on at your own risk")
 	env := ""
 	if name := t.ComposeName(); t.Path != "" && name != "" {
 		env = " " + Quote(t.Project.Name) + " " + Quote(name)
 	}
-	return `settings=$(devopsy --release-settings` + env + `) || { [ $? = ` + strconv.Itoa(SettingsRefusedExit) + ` ] || ` + echoLine(report.ErrorLevel, "the server's devopsy cannot tell its release settings", upgrade) + `; exit 1; }
+	assign := proofAssign
+	if shell {
+		assign += ShellOpensEnv + "=1 "
+	}
+	call := assign + "command devopsy --release-settings"
+	return `settings=$(` + call + env + `) || { [ $? = ` + strconv.Itoa(SettingsRefusedExit) + ` ] || ` + echoLine(report.ErrorLevel, "the server's devopsy cannot tell its release settings", upgrade) + `; exit 1; }
 # setting prints one of them, by its key.
 setting() { printf '%s\n' "$settings" | sed -n "s/^$1=//p"; }
 # What this script calls that the server's devopsy lacks (Needs).
