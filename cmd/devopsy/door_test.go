@@ -768,6 +768,7 @@ case "$*" in
   *" devopsy.internal/shop-prod/routed") echo '{"Id":"sha256:r","Config":{"Labels":{"Vetted.Enable":"true"}}}' ;;
   *" devopsy.internal/shop-prod/unlisted") echo '{"Id":"sha256:u","Config":{"Labels":{"a":"b","ofelia.job-exec.x.command":"id"}}}' ;;
   *" devopsy.internal/shop-prod/described") echo '{"Id":"sha256:d","Config":{"Labels":{"org.opencontainers.image.title":"x","org.label-schema.name":"y","maintainer":"z"}}}' ;;
+  "image inspect "*) echo "Error: No such image: $5" >&2; exit 1 ;;
   *) exit 1 ;;
 esac
 `), 0o755); err != nil {
@@ -877,6 +878,7 @@ case "$*" in
   "compose "*"--profile tools config"*) echo '{"services":{"web":{},"tool":{}}}' ;;
   "compose "*" config"*) echo '{"services":{"web":{}}}' ;;
   *" devopsy.internal/shop-prod/web") echo '{"Id":"sha256:w","Config":{"Labels":{}}}' ;;
+  "image inspect "*) echo "Error: No such image: $5" >&2; exit 1 ;;
   *) exit 1 ;;
 esac
 `), 0o755); err != nil {

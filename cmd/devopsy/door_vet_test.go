@@ -438,11 +438,8 @@ func TestDoorJudgeStartsNothing(t *testing.T) {
 		t.Errorf("the judge of an image labelled under a vet's prefix: exit %d", code)
 	}
 	// Docker not answering the read of the project's own image kept the judge from telling, as
-	// a read of what runs that fails does: the image is there, and no build or pull passes it.
-	//
-	// Bug (review, door-judge-codes): startImage refuses an own image on any error of its read
-	// (inspectImage gives "no image" for every failure), so Docker failing that read exits
-	// doorAskRefused, the release's activity refused, its words "build or pull it first".
+	// a read of what runs that fails does: the image is there, and no build or pull passes it,
+	// where one Docker says it has not is the project's to build or pull (inspectImage).
 	write(t, filepath.Join(dir, "inspectdown"), "", 0o644)
 	said.Reset()
 	j = side()

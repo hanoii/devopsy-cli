@@ -741,13 +741,21 @@ func (s *doorSide) platform() (goos, arch, variant string, err error) {
 	return goos, arch, variant, nil
 }
 
-// inspectImage is ref's image as Docker has it now, read once.
+// inspectImage is ref's image as Docker has it now, read once: images.ErrNoImage for one Docker
+// says it has not (images.NoSuchImage), any other failure (Docker not answering) in Docker's
+// words, unmarked, what kept the door from telling.
 func (s *doorSide) inspectImage(ref string) (images.Image, error) {
 	out, err := s.docker("image", "inspect", "--format", images.InspectFormat, ref).Output()
-	if err != nil {
-		return images.Image{}, fmt.Errorf("no image %s", ref)
+	if err == nil {
+		return images.ParseImage(out)
 	}
-	return images.ParseImage(out)
+	if ee := (*exec.ExitError)(nil); errors.As(err, &ee) && len(ee.Stderr) > 0 {
+		if slices.ContainsFunc(strings.Split(string(ee.Stderr), "\n"), images.NoSuchImage) {
+			return images.Image{}, fmt.Errorf("no image %s: %w", ref, images.ErrNoImage)
+		}
+		err = errors.New(oneLine(string(ee.Stderr)))
+	}
+	return images.Image{}, fmt.Errorf("cannot read the image %s: %w", ref, err)
 }
 
 // claimed is a line of a project user's record of claimed images (door.Policy.ImagesFile):

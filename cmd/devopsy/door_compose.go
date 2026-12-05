@@ -523,8 +523,11 @@ func (s *doorSide) startImage(svc, image, config string) (string, map[string]str
 	read, own := s.policy.ImageRef(image, doorKnown())
 	if own {
 		img, err := s.inspectImage(image)
-		if err != nil || img.ID == "" {
+		if errors.Is(err, images.ErrNoImage) || err == nil && img.ID == "" {
 			return "", nil, missing
+		}
+		if err != nil {
+			return "", nil, fmt.Errorf("%s: %w", svc, err)
 		}
 		return img.ID, img.Labels, nil
 	}

@@ -35,9 +35,9 @@ func dockerAnswer(cmd *exec.Cmd, door bool) (string, error) {
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	h, err := heldRun(cmd, door)
-	if _, other := h.Lines(); err != nil && slices.ContainsFunc(other, noSuchImage) {
+	if _, other := h.Lines(); err != nil && slices.ContainsFunc(other, NoSuchImage) {
 		// An answer its caller acts on: Docker's own line is that answer, the rest goes on.
-		_ = report.Default().Settle(h.Without(noSuchImage), nil, nil)
+		_ = report.Default().Settle(h.Without(NoSuchImage), nil, nil)
 		return "", ErrNoImage
 	}
 	err = report.Default().Settle(h, err, func(words string, err error) error {
@@ -52,8 +52,8 @@ func dockerAnswer(cmd *exec.Cmd, door bool) (string, error) {
 	return out.String(), nil
 }
 
-// noSuchImage says whether line, words no devopsy proved, is Docker's for an image it has not.
-func noSuchImage(line string) bool { return strings.Contains(line, "No such image") }
+// NoSuchImage says whether line, words no devopsy proved, is Docker's for an image it has not.
+func NoSuchImage(line string) bool { return strings.Contains(line, "No such image") }
 
 // heldRun runs cmd with its stderr held, read apart by a token of its own when prove (a devopsy
 // it starts, never Docker: report.Holding): what it said comes back in order, its own lines the
