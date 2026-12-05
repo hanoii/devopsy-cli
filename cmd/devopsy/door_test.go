@@ -2317,7 +2317,17 @@ func doorComposeHelper(dir string) {
 		}
 	}
 	// Its prod's directory, whose claim the side holds (testShopClaims), unless a test says.
-	os.Exit(side.compose(filepath.Join(dir, "none.json"), file, os.Getenv("DEVOPSY_TEST_DOOR_PROFILES"), cmp.Or(os.Getenv("DEVOPSY_TEST_DOOR_DIR"), filepath.Join(dir, "prod")), strings.Fields(os.Getenv("DEVOPSY_TEST_DOOR_VERB"))))
+	at := cmp.Or(os.Getenv("DEVOPSY_TEST_DOOR_DIR"), filepath.Join(dir, "prod"))
+	// A judge instead, an ask, of the images with DEVOPSY_TEST_DOOR_JUDGE=images, under the shared
+	// bound DEVOPSY_TEST_DOOR_BOUND gives (TestDoorJudgeReleaseModeReadCutIsAWait).
+	if judge, ok := os.LookupEnv("DEVOPSY_TEST_DOOR_JUDGE"); ok {
+		side.handedOver = false
+		if d, err := time.ParseDuration(os.Getenv("DEVOPSY_TEST_DOOR_BOUND")); err == nil {
+			side.bound = newSharedBound(d)
+		}
+		os.Exit(side.judge(filepath.Join(dir, "none.json"), file, os.Getenv("DEVOPSY_TEST_DOOR_PROFILES"), at, judge == "images"))
+	}
+	os.Exit(side.compose(filepath.Join(dir, "none.json"), file, os.Getenv("DEVOPSY_TEST_DOOR_PROFILES"), at, strings.Fields(os.Getenv("DEVOPSY_TEST_DOOR_VERB"))))
 }
 
 // The door's clone and mark take only a clone's directory or a take's in it (door.CloneDir):
@@ -2600,6 +2610,58 @@ esac
 	write(t, filepath.Join(rel, images.RecordFile), `{"mode":"image"}`, 0o644)
 	if out, err := run(); err != nil || !strings.Contains(out, "ARGS: compose ") {
 		t.Errorf("a release in image mode refused a sharer of two builds (%v):\n%s", err, out)
+	}
+}
+
+// A judge whose time runs out while it reads its release's record for the release's mode
+// (imageMode, a read as the project user under the judge's shared bound) ran out of time, a
+// wait, doorWaitRanOut, as every other read the shared bound ends is (runCut.ended, waitOr):
+// it knows nothing of the mode. Bug: imageMode drops the read's error, the wait included, and
+// takes the release for one that builds, so the judge names the build devopsy would make,
+// devopsy.internal/shop-prod/web, and refuses it as not here, "build or pull it first", a
+// refusal to fix (doorAskRefused), for a release in image mode whose registry serves its image.
+// In a helper process (doorComposeHelper).
+func TestDoorJudgeReleaseModeReadCutIsAWait(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if r, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = r
+	}
+	doorImageFake(t, dir)
+	// The project user's reads: a path is itself, a file reads as it is, but the release's
+	// record, which answers nothing, past the judge's bound.
+	reading := filepath.Join(dir, "reading-record")
+	write(t, filepath.Join(dir, "sudo"), `#!/bin/sh
+shift 5
+case "$1" in
+  real) printf '%s\n' "$2" ;;
+  cat) case "$2" in */`+images.RecordFile+`) : >'`+reading+`'; exec sleep 30 ;; esac; exec cat -- "$2" ;;
+  *) exit 1 ;;
+esac
+`, 0o755)
+	rel := filepath.Join(dir, "prod", "releases", "1")
+	code := filepath.Join(rel, "code")
+	if err := os.MkdirAll(code, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(rel, images.RecordFile), `{"mode":"image"}`, 0o644)
+	file := `{"name":"shop-prod","services":{"web":{"image":"registry.example.com/shop/web:1","build":{"context":"` + code + `"},"user":"10001:10001","security_opt":["no-new-privileges"]}}}`
+	c := exec.Command(os.Args[0], "-test.run", "^$")
+	c.Env = append(os.Environ(), "DEVOPSY_TEST_DOOR_COMPOSE="+dir, "DEVOPSY_TEST_DOOR_JUDGE=images", "DEVOPSY_TEST_DOOR_BOUND=1s", "DEVOPSY_TEST_DOOR_FILE="+file,
+		"DEVOPSY_TEST_DOOR_DIR="+code, "DEVOPSY_TEST_DOOR_LOG="+filepath.Join(dir, "refused.log"), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	start := time.Now()
+	out, err := c.CombinedOutput()
+	exit := 0
+	if ee := (*exec.ExitError)(nil); errors.As(err, &ee) {
+		exit = ee.ExitCode()
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	if !fileExists(reading) || time.Since(start) > 20*time.Second {
+		t.Fatalf("the control: the judge read its release's record %v, exit %d after %s:\n%s", fileExists(reading), exit, time.Since(start).Round(time.Second), out)
+	}
+	if exit != doorWaitRanOut {
+		t.Errorf("a judge whose time ran out reading its release's mode: exit %d, want %d (doorWaitRanOut), said:\n%s", exit, doorWaitRanOut, out)
 	}
 }
 
