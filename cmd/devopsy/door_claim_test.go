@@ -1116,3 +1116,34 @@ func TestDoorJudgeClaimCutByItsBoundIsAWait(t *testing.T) {
 		})
 	}
 }
+
+// A judge's claim on a server whose buildx the copy's DOCKER_CONFIG (the logins' directory)
+// does not find, the only one in the deploy user's own ~/.docker, is the host's floor
+// (hostReady), what kept the judge from telling, doorCouldNotTell. Bug: the claim reads its
+// manifest (platformManifest, buildx under that same DOCKER_CONFIG) before hostReady checks the
+// floor, and a read that fails is errNoRead, read as the registry's refusal of the project's
+// logins, for the project to fix (doorAskRefused): "log in to the registry ... or correct the
+// image's name", which no login or name passes.
+func TestDoorJudgeClaimWithoutTheCopysBuildxCouldNotTell(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	fake := doorImageFake(t, dir)
+	image := "registry.example.com/shop/web"
+	fakeManifest(t, dir, plainManifest("web"), image+":1")
+	// Docker's CLI with buildx in the deploy user's ~/.docker alone: found without a
+	// DOCKER_CONFIG, never under another.
+	docker := filepath.Join(dir, "nobuildx")
+	write(t, docker, "#!/bin/sh\nif [ \"$1\" = buildx ] && [ -n \"${DOCKER_CONFIG:-}\" ]; then echo \"docker: 'buildx' is not a docker command.\" >&2; exit 1; fi\nexec '"+fake+"' \"$@\"\n", 0o755)
+	var said bytes.Buffer
+	side := &doorSide{policy: door.Policy{Project: "shop", User: "devopsy-shop", Space: filepath.Join(dir, "space")}, real: docker, imagesRoot: dir,
+		env: []string{"PATH=" + os.Getenv("PATH")}, log: report.New(&said, false, 0), judging: true, bound: newSharedBound(time.Minute)}
+	file := map[string]any{"name": "shop-prod", "services": map[string]any{"web": map[string]any{"image": image + ":1"}}}
+	// What a judge of the images does with its claim's error (startChecks).
+	err := side.checkImageLabels(file, filepath.Join(dir, "none.json"), nil)
+	if err == nil {
+		t.Fatal("a claim with no buildx under the copy's DOCKER_CONFIG passed")
+	}
+	if code := side.refusedLabels(err, err); code != doorCouldNotTell {
+		t.Errorf("a judge's claim with no buildx under the copy's DOCKER_CONFIG: exit %d, want %d (doorCouldNotTell), said:\n%s", code, doorCouldNotTell, said.String())
+	}
+}
