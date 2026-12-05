@@ -22,19 +22,30 @@ var Waits = waits(os.Getpid())
 
 // waits is Waits for the test binary pid.
 func waits(pid int) string {
-	// The bound reads the clock, never counts polls: under a parallel suite's load a poll takes
-	// several times its sleep. Whole seconds, so it ends between its seconds and one more.
-	on := `kill -0 ` + strconv.Itoa(pid) + ` 2>/dev/null && { [ -z "$wf_end" ] || [ "$(date +%s)" -le "$wf_end" ]; }; do sleep 0.05; done`
-	start := `wf_end=; [ -z "${2:-}" ] || wf_end=$(($(date +%s) + $2))`
-	return `waitFor() {
-  ` + start + `
-  while [ ! -e "$1" ] && [ -d "${1%/*}" ] && ` + on + `
+	alive := `kill -0 ` + strconv.Itoa(pid) + ` 2>/dev/null`
+	// A bound is one timer, a sleep of its seconds checked with the kill builtin, never the
+	// clock read on every poll nor polls counted: under a parallel suite's load a poll takes
+	// several times its sleep, and every fork a poll makes slows every test beside it. The timer
+	// keeps no descriptor of the fake's, which a reader would wait on, and goes with its wait.
+	// waitEnd, which only its test ends, polls once a second through wait, which a trapped
+	// signal interrupts at once: a held fake costs a fork a second for its test's whole life.
+	return `wf_start() { wf_t=; [ -z "${1:-}" ] || { sleep "$1" </dev/null >/dev/null 2>&1 & wf_t=$!; }; }
+wf_on() { ` + alive + ` && { [ -z "$wf_t" ] || kill -0 "$wf_t" 2>/dev/null; }; }
+wf_stop() { [ -z "$wf_t" ] || kill "$wf_t" 2>/dev/null; wf_t=; return 0; }
+waitFor() {
+  wf_start "${2:-}"
+  while [ ! -e "$1" ] && [ -d "${1%/*}" ] && wf_on; do sleep 0.1; done
+  wf_stop
 }
 waitGone() {
-  ` + start + `
-  while [ -e "$1" ] && ` + on + `
+  wf_start "${2:-}"
+  while [ -e "$1" ] && wf_on; do sleep 0.1; done
+  wf_stop
 }
-waitEnd() { waitFor "$1/.devopsy-test-end"; }
+waitEnd() {
+  while [ ! -e "$1/.devopsy-test-end" ] && [ -d "$1" ] && ` + alive + `; do sleep 1 </dev/null >/dev/null 2>&1 & wait $!; done
+  return 0
+}
 `
 }
 
