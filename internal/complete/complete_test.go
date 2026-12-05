@@ -92,10 +92,10 @@ func TestComplete(t *testing.T) {
 		{[]string{"deploy", ""}, nil, nil, 0},
 		{[]string{"logs", ""}, nil, []string{"logs", ""}, 0},
 		{[]string{"--completion", "z"}, []string{"zsh"}, nil, DirectiveNoFileComp},
-		{[]string{"--env", ""}, []string{"--show"}, nil, DirectiveNoFileComp},
-		{[]string{"--status", ""}, []string{"--json", "--borders", "--no-borders"}, nil, DirectiveNoFileComp},
-		{[]string{"--server-info", ""}, []string{"--json", "--borders", "--no-borders"}, nil, DirectiveNoFileComp},
-		{[]string{"--server-setup-howto", ""}, howto.Names(), nil, DirectiveNoFileComp},
+		{[]string{"--env", ""}, []string{"--show", "--help"}, nil, DirectiveNoFileComp},
+		{[]string{"--status", ""}, []string{"--json", "--borders", "--no-borders", "--help"}, nil, DirectiveNoFileComp},
+		{[]string{"--server-info", ""}, []string{"--json", "--borders", "--no-borders", "--help"}, nil, DirectiveNoFileComp},
+		{[]string{"--server-setup-howto", ""}, append(howto.Names(), "--help"), nil, DirectiveNoFileComp},
 		{[]string{"--server-setup-howto", "k"}, []string{"kexec-handover", "kdump"}, nil, DirectiveNoFileComp},
 		{[]string{"--server-setup-howto", "processes", ""}, nil, nil, DirectiveNoFileComp},
 		{[]string{"--server-setup-howto", "-"}, []string{"--all", "--help"}, nil, DirectiveNoFileComp},
@@ -114,10 +114,10 @@ func TestComplete(t *testing.T) {
 		{[]string{"@vm1:b/prod", "--sh"}, []string{"--shell", "--shell-host"}, nil, DirectiveNoFileComp},
 		{[]string{"@prod", "--"}, []string{"--release", "--release-sync", "--release-no-sync", "--rollback", "--reload", "--releases", "--log", "--destroy", "--sync", "--reset", "--inherit", "--export", "--import", "--snapshot", "--snapshots", "--env", "--vars", "--vars-instance", "--vars-project", "--status", "--shell", "--forward", "--shell-host", "--environments", "--debug", "--project-users", "--ssh-keys", "--ssh-keys-generate", "--ssh-config", "--server-info", "--activity", "--server-setup", "--gc", "--reboot", "--upgrade", "--match-server-version", "--help"}, nil, DirectiveNoFileComp},
 		{[]string{"@prod", "--snapshots", ""}, []string{"restore", "remove", "export", "import", "--borders", "--no-borders", "--help"}, nil, DirectiveNoFileComp},
-		{[]string{"@prod", "--snapshots", "restore", "2026", "--"}, []string{"--no-code", "--with-env", "--yes", "--help"}, nil, DirectiveNoFileComp},
-		{[]string{"@prod", "--ssh-keys", ""}, []string{"list", "add", "remove"}, nil, DirectiveNoFileComp},
+		{[]string{"@prod", "--snapshots", "restore", "2026", "--"}, []string{"--no-code", "--with-env", "--yes"}, nil, DirectiveNoFileComp},
+		{[]string{"@prod", "--ssh-keys", ""}, []string{"list", "add", "remove", "--help"}, nil, DirectiveNoFileComp},
 		{[]string{"@prod", "--project-users", ""}, []string{"list", "add", "remove", "setup", "--help"}, nil, DirectiveNoFileComp},
-		{[]string{"@prod", "--project-users", "setup", "/srv/door", "-"}, []string{"--yes", "--help"}, nil, DirectiveNoFileComp},
+		{[]string{"@prod", "--project-users", "setup", "/srv/door", "-"}, []string{"--yes"}, nil, DirectiveNoFileComp},
 		{[]string{"@prod", "--project-users", "add", ""}, nil, nil, DirectiveNoFileComp},
 		{[]string{"@prod", "--releases", ""}, []string{"remove", "--borders", "--no-borders", "--help"}, nil, DirectiveNoFileComp},
 		{[]string{"@prod", "--status", ""}, []string{"--json", "--borders", "--no-borders", "--help"}, nil, DirectiveNoFileComp},
@@ -131,27 +131,27 @@ func TestComplete(t *testing.T) {
 		{[]string{"@prod", "--gc", ""}, []string{"--dry-run", "--yes", "--help"}, nil, DirectiveNoFileComp},
 		{[]string{"@prod", "--reboot", ""}, []string{"--yes", "--help"}, nil, DirectiveNoFileComp},
 		{[]string{"@prod", "--gc", "--dry-run", ""}, []string{"--yes"}, nil, DirectiveNoFileComp},
-		{[]string{"@prod", "--releases", "remove", ""}, []string{"failed", "--yes", "--help"}, nil, DirectiveNoFileComp},
-		{[]string{"@prod", "--releases", "remove", "2026", "--"}, []string{"--yes", "--help"}, nil, DirectiveNoFileComp},
-		{[]string{"@prod", "--ssh-keys", "add", "k.pub", "--"}, []string{"--restricted", "--help"}, nil, DirectiveNoFileComp},
-		{[]string{"--ssh-keys-generate", "x", "-"}, []string{"--out", "--help"}, nil, DirectiveNoFileComp},
-		{[]string{"@prod", "--ssh-keys-generate", "--for", "shop", "-"}, []string{"--for", "--restricted", "--out", "--help"}, nil, DirectiveNoFileComp},
+		{[]string{"@prod", "--releases", "remove", ""}, []string{"failed", "--yes"}, nil, DirectiveNoFileComp},
+		{[]string{"@prod", "--releases", "remove", "2026", "--"}, []string{"--yes"}, nil, DirectiveNoFileComp},
+		{[]string{"@prod", "--ssh-keys", "add", "k.pub", "--"}, []string{"--restricted"}, nil, DirectiveNoFileComp},
+		{[]string{"--ssh-keys-generate", "x", "-"}, []string{"--out"}, nil, DirectiveNoFileComp},
+		{[]string{"@prod", "--ssh-keys-generate", "--for", "shop", "-"}, []string{"--restricted", "--out"}, nil, DirectiveNoFileComp},
 		{[]string{"@prod", "--release", ""}, []string{"--accept-image", "--yes", "--help"}, nil, DirectiveNoFileComp},
 		{[]string{"@prod", "--release-sync", "--"}, []string{"--accept-image", "--yes", "--help"}, nil, DirectiveNoFileComp},
 		{[]string{"@prod", "--release", "deploy", ""}, nil, nil, DirectiveNoFileComp},
 		{[]string{"@prod", "--sy"}, []string{"--sync"}, nil, DirectiveNoFileComp},
 		{[]string{"@prod", "--sync", ""}, []string{"--accept-image", "--yes", "--help"}, nil, DirectiveNoFileComp},
 		{[]string{"@prod", "--reset", ""}, []string{"--accept-image", "--yes", "--help"}, nil, DirectiveNoFileComp},
-		// --export and --import: the service is the user's to type.
-		{[]string{"@prod", "--export", ""}, []string{"--help"}, nil, DirectiveNoFileComp},
+		// --export and --import: the service is the user's to type, so nothing to offer before it.
+		{[]string{"@prod", "--export", ""}, nil, nil, DirectiveNoFileComp},
 		{[]string{"@prod", "--export", "database", ""}, nil, nil, DirectiveNoFileComp},
 		{[]string{"@prod", "--import", "database", ""}, []string{"--yes", "--resolved", "--accept-image"}, nil, DirectiveNoFileComp},
 		{[]string{"@prod", "--import", "database", "--yes", ""}, []string{"--resolved", "--accept-image"}, nil, DirectiveNoFileComp},
 		{[]string{"@prod", "--import", "database", "--accept-image", ""}, []string{"web"}, nil, DirectiveNoFileComp},
-		{[]string{"--import", ""}, []string{"--help", "--yes"}, nil, DirectiveNoFileComp},
+		{[]string{"--import", ""}, []string{"--yes", "--help"}, nil, DirectiveNoFileComp},
 		{[]string{"--export", "-"}, []string{"--help"}, nil, DirectiveNoFileComp},
 		{[]string{"@prod", "--rollback", "-"}, []string{"--accept-image", "--yes", "--help"}, nil, DirectiveNoFileComp},
-		{[]string{"@prod", "--vars", ""}, []string{"get", "set", "unset"}, nil, DirectiveNoFileComp},
+		{[]string{"@prod", "--vars", ""}, []string{"get", "set", "unset", "--help"}, nil, DirectiveNoFileComp},
 		{[]string{"@prod", "--vars", "set", "TOKEN", ""}, []string{"USER_NAME"}, nil, DirectiveNoFileComp},
 		{[]string{"@prod", "--shell", ""}, []string{"web"}, nil, DirectiveNoFileComp},
 		{[]string{"@prod", "--forward", ""}, []string{"web:"}, nil, DirectiveNoFileComp | DirectiveNoSpace},
@@ -159,7 +159,7 @@ func TestComplete(t *testing.T) {
 		// --accept-image takes a service.
 		{[]string{"@prod", "--sync", "--accept-image", ""}, []string{"web"}, nil, DirectiveNoFileComp},
 		{[]string{"@prod", "--release", "--accept-image", "web", ""}, []string{"--yes"}, nil, DirectiveNoFileComp},
-		{[]string{"@prod", "--shell-host", ""}, []string{"--root"}, nil, DirectiveNoFileComp},
+		{[]string{"@prod", "--shell-host", ""}, []string{"--root", "--help"}, nil, DirectiveNoFileComp},
 		{[]string{"@prod", "--shell-host", "--root", ""}, nil, nil, DirectiveNoFileComp},
 		{[]string{"@prod", "--debug", ""}, []string{"env", "capabilities", "labels", "imports"}, nil, DirectiveNoFileComp},
 		{[]string{"--shell", "w"}, []string{"web"}, nil, DirectiveNoFileComp},
@@ -208,58 +208,201 @@ func TestComplete(t *testing.T) {
 	}
 }
 
-// Every flag whose usage in cli.Flags takes --yes among its first options (Args, outside any
-// word's own options) is offered it, in each of its scope's forms (without an address, on a
-// target, on a server): completion keeps to what each flag takes.
+// Every literal word of every flag's usage forms (cli.FlagUsage: a subcommand, an option) is
+// offered in its place, in each of the flag's scope forms (without an address, on a target, on
+// a server): the words before it typed as the form has them, a placeholder (<...>) as x and an
+// optional group left out, then again with each optional group before it given. An option
+// typed is not offered again, and --help only right after the flag, where `<flag> -` offers
+// it: completion keeps to what each flag takes, as its help says.
 //
 // Not parallel: its setup sets DEVOPSY_HOME and HOME.
-func TestCompleteOffersEveryFlagsYes(t *testing.T) {
+func TestCompleteOffersUsageWords(t *testing.T) {
 	root := setup(t)
 	forms := map[cli.Scope][]string{cli.Local: {""}, cli.LocalOrTarget: {"", "@prod"}, cli.Target: {"@prod"}, cli.Server: {"@vm1:"}, cli.LocalOrServer: {"", "@vm1:"}}
 	for _, g := range cli.Flags {
 		for _, f := range g.Flags {
-			if !takesYes(f.Args) {
-				continue
+			if cli.RemoteCommandHelp[f.Name] == "" {
+				continue // -v and --help, which main takes before any flag's help
 			}
 			if len(forms[f.Scope]) == 0 {
 				t.Errorf("%s: scope %v has no form here", f.Name, f.Scope)
 			}
 			for _, at := range forms[f.Scope] {
-				words := []string{f.Name, ""}
+				lead := []string{f.Name}
 				if at != "" {
-					words = append([]string{at}, words...)
+					lead = append([]string{at}, lead...)
 				}
-				if got := values(Complete(root, words, os.Environ())); !slices.Contains(got, "--yes") {
-					t.Errorf("%q: candidates %q, want --yes among them (%s %s)", words, got, f.Name, f.Args)
+				offered := func(words []string) []string {
+					return values(Complete(root, append(slices.Clone(lead), words...), os.Environ()))
+				}
+				if got := offered([]string{"-"}); !slices.Contains(got, "--help") {
+					t.Errorf("%q: candidates %q, want --help among them", append(slices.Clone(lead), "-"), got)
+				}
+				usages := 0
+				address := strings.TrimPrefix(at, "@")
+				for _, u := range cli.FlagUsage(f.Name, "", address, address) {
+					rest, ok := strings.CutPrefix(u, strings.Join(append([]string{"devopsy"}, lead...), " "))
+					if !ok || (rest != "" && !strings.HasPrefix(rest, " ")) {
+						continue // a form for another address, which FlagUsage keeps when none fits
+					}
+					usages++
+					for _, given := range []bool{false, true} {
+						walkUsage(parseUsage(rest), nil, given, func(typed []string, word string) {
+							cur := ""
+							if strings.HasPrefix(word, "-") {
+								cur = "-"
+							}
+							words := append(slices.Clone(typed), cur)
+							got := offered(words)
+							if !slices.Contains(got, word) {
+								t.Errorf("%q: candidates %q, want %s among them (%s)", append(slices.Clone(lead), words...), got, word, u)
+							}
+							if f.Passes {
+								return // what follows is another command's: --ssh-option's, --shell's
+							}
+							for _, w := range typed {
+								if strings.HasPrefix(w, "-") && slices.Contains(got, w) {
+									t.Errorf("%q: candidates %q, %s again", append(slices.Clone(lead), words...), got, w)
+								}
+							}
+							if len(typed) > 0 && slices.Contains(got, "--help") {
+								t.Errorf("%q: candidates %q, --help past the flag's first word", append(slices.Clone(lead), words...), got)
+							}
+						})
+					}
+				}
+				if usages == 0 {
+					t.Errorf("%q: no usage form in %q", lead, cli.FlagUsage(f.Name, "", address, address))
 				}
 			}
 		}
 	}
 }
 
-// takesYes says whether args, a flag's usage, are options alone, [--yes] one of them.
-func takesYes(args string) bool {
-	depth, group, yes := 0, "", false
-	for _, r := range args {
-		switch {
-		case r == '[':
-			depth++
-		case r == ']':
-			depth--
-		}
-		if depth == 0 && r != ']' && r != ' ' {
-			return false
-		}
-		group += string(r)
-		if depth == 0 && r == ']' {
-			yes = yes || group == "[--yes]"
-			group = ""
-		}
-		if depth == 0 && r == ' ' {
-			group = ""
+// usageNode is a word of a usage, one to type or a placeholder (<...>), or a group of
+// alternatives, each a sequence: [a | b] optional, a|b within a word one of them.
+type usageNode struct {
+	word     string
+	alts     [][]usageNode
+	optional bool
+}
+
+// parseUsage parses what follows a flag in its usage, up to a redirection (> <file>).
+func parseUsage(s string) []usageNode {
+	s, _, _ = strings.Cut(s, " > ")
+	s, _, _ = strings.Cut(s, " < ")
+	var tokens []string
+	word, angle := "", 0
+	flush := func() {
+		if word != "" {
+			tokens = append(tokens, word)
+			word = ""
 		}
 	}
-	return yes
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '<' || c == '>' || angle > 0:
+			angle += map[byte]int{'<': 1, '>': -1}[c]
+			word += string(c)
+		case c == '[' || c == ']':
+			flush()
+			tokens = append(tokens, string(c))
+			if c == ']' && strings.HasPrefix(s[i+1:], "...") {
+				i += 3 // a group repeated: its words are the same
+			}
+		case c == ' ':
+			flush()
+		default:
+			word += string(c)
+		}
+	}
+	flush()
+	alts, _ := usageAlts(tokens, 0)
+	return alts[0]
+}
+
+// usageAlts parses tokens from i up to the ] that closes their group, or the end: its
+// alternatives, and the token after it.
+func usageAlts(tokens []string, i int) ([][]usageNode, int) {
+	alts := [][]usageNode{nil}
+	for i < len(tokens) {
+		var n usageNode
+		switch tok := tokens[i]; tok {
+		case "]":
+			return alts, i + 1
+		case "|":
+			alts = append(alts, nil)
+			i++
+			continue
+		case "[":
+			n.optional = true
+			n.alts, i = usageAlts(tokens, i+1)
+		default:
+			n.word = tok
+			if parts := splitOutside(tok); len(parts) > 1 {
+				n = usageNode{}
+				for _, p := range parts {
+					n.alts = append(n.alts, []usageNode{{word: p}})
+				}
+			}
+			i++
+		}
+		alts[len(alts)-1] = append(alts[len(alts)-1], n)
+	}
+	return alts, i
+}
+
+// splitOutside splits a word at each | outside <>.
+func splitOutside(word string) []string {
+	var parts []string
+	start, angle := 0, 0
+	for i, c := range word {
+		switch {
+		case c == '<':
+			angle++
+		case c == '>':
+			angle--
+		case c == '|' && angle == 0:
+			parts = append(parts, word[start:i])
+			start = i + 1
+		}
+	}
+	return append(parts, word[start:])
+}
+
+// walkUsage calls each with every word to type in seq and the words typed before it, typed
+// then what seq has up to it: a placeholder as x, and an optional group given (its first
+// alternative) or left out.
+func walkUsage(seq []usageNode, typed []string, given bool, each func(typed []string, word string)) {
+	for _, n := range seq {
+		if n.alts == nil {
+			// -- ends the flag's words, offered by none.
+			if w := strings.TrimSuffix(n.word, "..."); !strings.Contains(w, "<") && w != "--" {
+				each(typed, w)
+			}
+		}
+		for _, alt := range n.alts {
+			walkUsage(alt, typed, given, each)
+		}
+		typed = append(slices.Clone(typed), usageFill(n, given)...)
+	}
+}
+
+// usageFill is what is typed for n: a placeholder as x, an optional group given or not.
+func usageFill(n usageNode, given bool) []string {
+	switch {
+	case n.alts == nil && strings.Contains(n.word, "<"):
+		return []string{"x"}
+	case n.alts == nil:
+		return []string{strings.TrimSuffix(n.word, "...")}
+	case n.optional && !given:
+		return nil
+	}
+	var out []string
+	for _, m := range n.alts[0] {
+		out = append(out, usageFill(m, given)...)
+	}
+	return out
 }
 
 func TestScripts(t *testing.T) {
@@ -314,21 +457,5 @@ func TestCompleteUserTargetSource(t *testing.T) {
 	write(t, filepath.Join(home, "config.yaml"), "aliases:\n  a-traefik: {project: traefik, to: \"vm1:main\"}\n", 0o644)
 	if got := values(Complete(elsewhere, []string{"@a-traefik", "--shell", ""}, os.Environ())); len(got) != 0 {
 		t.Errorf("without source: %q", got)
-	}
-}
-
-// --activity's words are offered until given: --since, --follow, then --json or a borders' flag.
-func TestActivityWords(t *testing.T) {
-	t.Parallel()
-	for _, help := range []bool{false, true} {
-		if got := values(activityWords([]string{"--activity", ""}, "", help)); !slices.Contains(got, "--follow") {
-			t.Errorf("after --activity (help %v), offered %q: no --follow", help, got)
-		}
-		if got := values(activityWords([]string{"--activity", "--since", "7d", "--fo"}, "--fo", help)); !slices.Equal(got, []string{"--follow"}) {
-			t.Errorf("after --activity --since 7d --fo (help %v), offered %q, want --follow", help, got)
-		}
-		if got := values(activityWords([]string{"--activity", "--follow", ""}, "", help)); slices.Contains(got, "--follow") {
-			t.Errorf("after --activity --follow (help %v), offered %q: --follow again", help, got)
-		}
 	}
 }
