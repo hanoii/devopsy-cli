@@ -438,6 +438,20 @@ func TestDoorJudgeStartsNothing(t *testing.T) {
 	if code := side().answer([]string{"judge", "", "file", "", filepath.Join(tree, "prod"), "images"}, file("devopsy.internal/shop-prod/web"), nil); code != doorAskRefused {
 		t.Errorf("the judge of an image labelled under a vet's prefix: exit %d", code)
 	}
+	// Docker not answering the read of the project's own image kept the judge from telling, as
+	// a read of what runs that fails does: the image is there, and no build or pull passes it.
+	//
+	// Bug (review, door-judge-codes): startImage refuses an own image on any error of its read
+	// (inspectImage gives "no image" for every failure), so Docker failing that read exits
+	// doorAskRefused, the release's activity refused, its words "build or pull it first".
+	write(t, filepath.Join(dir, "inspectdown"), "", 0o644)
+	said.Reset()
+	j = side()
+	j.log = report.New(&said, false, 0)
+	if code := j.answer([]string{"judge", "", "file", "", filepath.Join(tree, "prod"), "images"}, file("devopsy.internal/shop-prod/web"), nil); code != doorCouldNotTell {
+		t.Errorf("the judge of images whose read of its own image Docker did not answer: exit %d, want %d, said:\n%s", code, doorCouldNotTell, said.String())
+	}
+	os.Remove(filepath.Join(dir, "inspectdown"))
 	// Its claim waiting for the server's images, which a removal holds past the judge's bound.
 	held, err := os.OpenFile(filepath.Join(dir, remote.ImagesLock), os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
