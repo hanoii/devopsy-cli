@@ -1,14 +1,28 @@
 #!/bin/sh
-# release-header <tag>: the release workflow's read of UPGRADE-NEXT.md, which opens the tag's
-# GitHub release as its "Before you upgrade" section. Prints the file's path when it holds that
-# section and nothing when it is empty; fails when it is unchanged since the previous tag, the
-# previous release's steps never emptied after it, which the release would publish again.
+# release-header <tag> <published>: the release workflow's read of UPGRADE-NEXT.md, which opens
+# the tag's GitHub release as its "Before you upgrade" section; published is the latest release
+# GitHub has, empty for none. Prints the file's path when it holds that section and nothing when
+# it is empty. Fails when it holds steps the published release already did: the file had steps at
+# that release and was never empty since, which a tag after a failed release is not (its tag never
+# published anything), nor a run again of the published tag.
 set -eu
 tag=$1
+published=$2
 file=UPGRADE-NEXT.md
 [ -s "$file" ] || exit 0
-if prev=$(git describe --tags --abbrev=0 "$tag^" 2>/dev/null) && git diff --quiet "$prev" "$tag" -- "$file"; then
-	echo "$file holds $prev's steps, unchanged since: empty it, or write $tag's" >&2
-	exit 1
+# The file's size at a commit, 0 when the commit has none.
+size() { git cat-file -s "$1:$file" 2>/dev/null || echo 0; }
+if [ -n "$published" ] && [ "$published" != "$tag" ] && [ "$(size "$published")" -gt 0 ]; then
+	emptied=
+	for c in $(git rev-list "$published..$tag" -- "$file"); do
+		if [ "$(size "$c")" -eq 0 ]; then
+			emptied=yes
+			break
+		fi
+	done
+	if [ -z "$emptied" ]; then
+		echo "$file still holds $published's steps, never emptied since: keep only the steps of what came after it" >&2
+		exit 1
+	fi
 fi
 echo "$file"

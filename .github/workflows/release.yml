@@ -20,11 +20,15 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      # UPGRADE-NEXT.md opens the release as its "Before you upgrade" section; checked before the
-      # tests, so a file left from the previous release fails the tag at once.
+      # UPGRADE-NEXT.md opens the release as its "Before you upgrade" section, read against the
+      # latest release GitHub published (a tag whose release failed published none); checked
+      # before the tests, so steps an earlier release did fail the tag at once.
       - id: header
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          header=$(scripts/release-header "$GITHUB_REF_NAME")
+          published=$(gh release view --json tagName --jq .tagName)
+          header=$(scripts/release-header "$GITHUB_REF_NAME" "$published")
           echo "args=${header:+--release-header $header}" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-go@v7
         with:

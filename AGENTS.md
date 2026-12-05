@@ -199,7 +199,7 @@ docker run --rm -v "$PWD:/src:ro" -w /src -e GOFLAGS=-buildvcs=false \
   go vet ./... &&
   go test -count=1 -parallel 16 ./cmd/devopsy ./internal/remote ./internal/layout &&
   go test -count=1 -race \$(go list ./... | grep -v -e /cmd/devopsy -e /internal/remote -e /internal/layout -e /e2e)"'
-docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:stable -s sh install.sh
+docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:stable -s sh install.sh scripts/release-header
 ```
 
 - CI (`ci.yml`) runs them on every push, on Linux (with zsh and fish for completion, the race detector and shellcheck) and on macOS; run them on macOS too (`go vet ./... && go test -count=1 ./...`) for a change to what runs on the operator's machine, where owners are never checked and there is no GNU `tail`.
@@ -224,9 +224,10 @@ docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:stable -s sh install.
 ## Releasing devopsy
 
 - Tag `vX.Y.Z` on `main` and push the tag: the release workflow (`release.yml`) tests, and GoReleaser (`.goreleaser.yaml`) publishes the binaries and `checksums.txt`.
-- A change with a breaking change or a step a server needs to upgrade (for example a package to install, `--project-users add` again) writes that step in `UPGRADE-NEXT.md` in the commit that makes it, the whole "Before you upgrade" section the next release opens with (`scripts/release-header`, `--release-header` in `release.yml`): the changelog lists only commit subjects, and a server upgraded without the step breaks.
-- Every change keeps `UPGRADE-NEXT.md` one section in order until the release, a step on what an earlier one touches (the same setting, server or command) merged into it, and one a later change made needless removed: an admin reads it once, before upgrading.
-- Once a release is published, `UPGRADE-NEXT.md` is emptied in a commit of its own, which the release workflow relies on: it refuses a tag whose file is unchanged since the previous tag.
+- A change that breaks something or needs a step on a server to upgrade (for example a package to install, `--project-users add` again) writes that step in `UPGRADE-NEXT.md` in the commit that makes it: the file is the whole "Before you upgrade" section the next release opens with (`scripts/release-header`, `release.yml`), the changelog lists only commit subjects, and a server upgraded without the step breaks.
+- Every change keeps `UPGRADE-NEXT.md` one section in order, merging its step into an earlier one on the same thing (for example a setting, a server or a command) and removing a step it makes needless: an admin reads it once, before upgrading.
+- A branch rebased across a release keeps in `UPGRADE-NEXT.md` only the steps of changes that release did not carry.
+- Whoever tags a release empties `UPGRADE-NEXT.md` in a `docs:` commit of its own once GoReleaser published it, and keeps it when the release failed: the release workflow refuses a tag whose file still holds the published release's steps.
 - A security fix on the operator's side raises `matchFloor` (`cmd/devopsy/update.go`) to the release that carries it: `--match-server-version` would otherwise go back to one without it when a server answers so.
 - `scripts/devopsy` runs devopsy built from the checkout, uncommitted changes included, for trying a change by hand.
 

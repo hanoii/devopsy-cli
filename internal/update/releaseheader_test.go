@@ -12,9 +12,10 @@ import (
 )
 
 // UPGRADE-NEXT.md opens a release as its "Before you upgrade" section (scripts/release-header,
-// run by release.yml): its path is printed when it holds the section, nothing when it is empty,
-// and a tag is refused when the file is unchanged since the previous tag, the previous release's
-// steps never emptied after it, which would be published again.
+// run by release.yml with the latest release GitHub published): its path is printed when it holds
+// the section, nothing when it is empty, and a tag is refused when the file still holds steps the
+// published release did, never emptied since, new steps added to them or not. A tag after one
+// whose release failed, which published nothing, and a run again of the published tag pass.
 func TestReleaseHeader(t *testing.T) {
 	t.Parallel()
 	script, err := os.ReadFile(filepath.Join(sources.Root(t), "scripts", "release-header"))
@@ -36,32 +37,65 @@ func TestReleaseHeader(t *testing.T) {
 			t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
 		}
 	}
-	release := func(notes, tag string) (string, bool) {
+	// commit writes the file (removes it for remove) and commits, tagging the commit when tag
+	// is given.
+	commit := func(notes, tag string) {
 		t.Helper()
-		if err := os.WriteFile(filepath.Join(repo, "UPGRADE-NEXT.md"), []byte(notes), 0o644); err != nil {
+		path := filepath.Join(repo, "UPGRADE-NEXT.md")
+		if notes == "remove" {
+			os.Remove(path)
+		} else if err := os.WriteFile(path, []byte(notes), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		git("add", "-A")
-		git("commit", "-q", "--allow-empty", "-m", tag)
-		git("tag", tag)
-		cmd := exec.Command(bin, tag)
+		git("commit", "-q", "--allow-empty", "-m", "a change")
+		if tag != "" {
+			git("tag", tag)
+		}
+	}
+	header := func(tag, published string) (string, bool) {
+		t.Helper()
+		cmd := exec.Command(bin, tag, published)
 		cmd.Dir = repo
 		out, err := cmd.Output()
 		return string(out), err == nil
 	}
 	git("init", "-q")
 	steps := "## Before you upgrade\n\n### A step\n"
-	if out, ok := release(steps, "v0.1.0"); !ok || out != "UPGRADE-NEXT.md\n" {
-		t.Errorf("the first release with steps: %q %v", out, ok)
+	more := steps + "\n### Another step\n"
+	commit("remove", "v0.1.0")
+	commit(steps, "v0.2.0")
+	if out, ok := header("v0.2.0", "v0.1.0"); !ok || out != "UPGRADE-NEXT.md\n" {
+		t.Errorf("steps after a release with none: %q %v", out, ok)
 	}
-	if out, ok := release(steps, "v0.2.0"); ok {
-		t.Errorf("the previous release's steps, never emptied: %q", out)
+	if out, ok := header("v0.2.0", ""); !ok || out != "UPGRADE-NEXT.md\n" {
+		t.Errorf("steps with no release published yet: %q %v", out, ok)
 	}
-	if out, ok := release("", "v0.3.0"); !ok || out != "" {
+	// v0.2.0's release failed: v0.2.1, the file unchanged, still has its steps to publish.
+	commit(steps, "v0.2.1")
+	if out, ok := header("v0.2.1", "v0.1.0"); !ok || out != "UPGRADE-NEXT.md\n" {
+		t.Errorf("a tag after a failed release: %q %v", out, ok)
+	}
+	// v0.2.1 published; its run again passes.
+	if out, ok := header("v0.2.1", "v0.2.1"); !ok || out != "UPGRADE-NEXT.md\n" {
+		t.Errorf("the published tag run again: %q %v", out, ok)
+	}
+	commit(steps, "v0.3.0")
+	if out, ok := header("v0.3.0", "v0.2.1"); ok {
+		t.Errorf("the published release's steps, never emptied: %q", out)
+	}
+	commit(more, "v0.3.1")
+	if out, ok := header("v0.3.1", "v0.2.1"); ok {
+		t.Errorf("the published release's steps with a new one, never emptied: %q", out)
+	}
+	commit("", "")
+	commit(more, "v0.4.0")
+	if out, ok := header("v0.4.0", "v0.2.1"); !ok || out != "UPGRADE-NEXT.md\n" {
+		t.Errorf("steps written after the file was emptied: %q %v", out, ok)
+	}
+	commit("", "v0.5.0")
+	if out, ok := header("v0.5.0", "v0.4.0"); !ok || out != "" {
 		t.Errorf("no steps: %q %v", out, ok)
-	}
-	if out, ok := release(steps, "v0.4.0"); !ok || out != "UPGRADE-NEXT.md\n" {
-		t.Errorf("steps written again after a release without them: %q %v", out, ok)
 	}
 }
 
