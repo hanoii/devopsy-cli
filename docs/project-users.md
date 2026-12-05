@@ -516,8 +516,9 @@ choice. It sets:
   or not at all where it read none. sshd checks its configuration right
   before each reload, and devopsy reloads nothing it refuses: the setup
   writes its own drop-in again over one edited into a line sshd
-  refuses, and fails, with what sshd said, while sshd refuses another
-  file.
+  refuses, and refuses the door on the host, with what sshd said, while
+  sshd refuses another file. A piece with devopsy's text in another mode
+  gets its mode back, which sshd needs no reload for.
 
 What is set another way is left as it is, judged by what the mounts
 say, never by whose file made it: a space already on a mount with
@@ -611,7 +612,8 @@ project users, and whether the sshd that listens has read its part
 since it changed. It reads the door's pieces as root and warns of each
 that differs from what the server's devopsy writes, and of an sshd that
 has not read its part, offering `--project-users setup`, which writes
-the pieces again and reloads sshd; and of an sshd that refuses its
+the pieces again and reloads sshd, or on a host whose init is not
+systemd says to reload it by hand; and of an sshd that refuses its
 configuration, which only the admin fixes (`sshd -t` shows what).
 
 ## Releasing as a project user

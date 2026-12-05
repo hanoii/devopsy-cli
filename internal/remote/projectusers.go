@@ -155,7 +155,7 @@ func DoorPieces(deploy, devopsy string) []DoorPiece {
 // included), else by the group file; for l:<path> a link's "link <what it names>"; for f:<path>
 // followed by the text devopsy writes there and its mode "same" for a file with that text and
 // mode (through a link, as put leaves one with the same text), "mode" for one in another mode
-// and "file" for one with another text; "other" for something else there (a file where a link
+// (no link, which put replaces) and "file" for one with another text; "other" for something else there (a file where a link
 // goes, a directory), and "none" for nothing. A text is compared by cmp, as put does, which
 // every server has, where a hash's tool may be missing. Then sshd's line (sshdState).
 var DoorPiecesRead = modeIs + `host_root=$1; shift
@@ -170,6 +170,7 @@ while [ $# -gt 0 ]; do
       if [ -f "$host_root$p" ]; then
         if ! printf '%s' "$t" | cmp -s - "$host_root$p"; then echo file
         elif mode_is "$host_root$p" "$m"; then echo same
+        elif [ -L "$host_root$p" ]; then echo file
         else echo mode; fi
       elif [ -e "$host_root$p" ] || [ -L "$host_root$p" ]; then echo other; else echo none; fi ;;
   esac
@@ -259,10 +260,11 @@ type DoorHost struct {
 	SSHDRefuses string
 }
 
-// StalePiece is a piece the host has otherwise than devopsy writes it, Missing when it has none.
+// StalePiece is a piece the host has otherwise than devopsy writes it, Missing when it has none,
+// ModeOnly when it has its text in another mode, which put sets back with no new text.
 type StalePiece struct {
 	DoorPiece
-	Missing bool
+	Missing, ModeOnly bool
 }
 
 // DoorPiecesStale is what the host has of pieces, from DoorPiecesRead's output for them: those
@@ -291,7 +293,7 @@ func DoorPiecesStale(pieces []DoorPiece, read string) (DoorHost, error) {
 			want = "same"
 		}
 		if lines[i] != want {
-			stale = append(stale, StalePiece{DoorPiece: p, Missing: lines[i] == "none"})
+			stale = append(stale, StalePiece{DoorPiece: p, Missing: lines[i] == "none", ModeOnly: lines[i] == "mode"})
 		}
 	}
 	return DoorHost{Stale: stale, SSHDListens: sshd == DoorSSHDBehind || sshd == DoorSSHDRead, SSHDBehind: sshd == DoorSSHDBehind, SSHDRefuses: refuses}, nil
@@ -407,7 +409,12 @@ var hostPutFunc = `put() {
 // or different, and said on stdout as SetupPut and its path when written.
 var doorPieceSh = `piece() {
   pp=$1; shift
-  put "$host_root$pp" "$@" || return 1
+  pm=; [ -L "$host_root$pp" ] || mode_is "$host_root$pp" "$1" || pm=1
+  if ! put "$host_root$pp" "$@"; then
+    # The same text in another mode: put set the mode back, with no new text.
+    [ -z "$pm" ] || [ ! -e "$host_root$pp" ] || echo "` + DoorPieceMode + ` $pp $1"
+    return 1
+  fi
   echo "` + SetupPut + ` $pp"
 }
 piece_link() {
@@ -416,6 +423,13 @@ piece_link() {
   echo "` + SetupPut + ` $2"
 }
 `
+
+// DoorPieceMode is DoorPiecesScript's line for a piece whose mode alone it set back, with its
+// path and mode.
+const DoorPieceMode = "piece-mode"
+
+// SSHDReloadByHand is the fix of an sshd devopsy cannot reload (no systemd, no service of its).
+const SSHDReloadByHand = "reload it, as root, or reboot the server at a quiet time"
 
 // DoorSSHDReloaded is DoorPiecesScript's line for sshd reloaded, with its unit, and
 // DoorSSHDPending its line for a reload it could not do or confirm, said by the script itself.
@@ -430,6 +444,11 @@ const (
 	SSHDRefusesFix     = "see what it refuses, as root:"
 	SSHDRefusesCommand = "sshd -t"
 )
+
+// sshdRefusesLine is a root run's error of a config sshd refuses, msg its words, with its fix.
+func sshdRefusesLine(msg string) string {
+	return echoLine(report.ErrorLevel, msg, report.Fix(SSHDRefusesFix, SSHDRefusesCommand))
+}
 
 // SSHDRefusesMsg says sshd refuses its config, said what it said.
 func SSHDRefusesMsg(said string) string { return "sshd refuses its config: " + said }
@@ -447,12 +466,12 @@ func SSHDRefusesMsg(said string) string { return "sshd refuses its config: " + s
 // DoorSSHDReloaded and the unit. On a host whose init is not systemd it reloads nothing, said
 // as a warning, its reload the admin's.
 var sshdTake = sdFunc + sshdPidFile + `if [ -n "$refused" ]; then
-  ` + echoLine(report.ErrorLevel, SSHDRefusesMsg("$refused")+", so devopsy did not have it read "+DoorSSHDropIn, report.Fix(SSHDRefusesFix, SSHDRefusesCommand)) + `
+  ` + sshdRefusesLine(SSHDRefusesMsg("$refused")+", so devopsy did not have it read "+DoorSSHDropIn) + `
   echo ` + DoorSSHDPending + `
   exit ` + strconv.Itoa(RootSaid) + `
 fi
 if [ -n "$spf" ] && behind && [ ! -d "$host_root/run/systemd/system" ]; then
-  ` + echoLine(report.WarnLevel, "sshd has not read "+DoorSSHDropIn+": devopsy reloads it only through systemd, which is not this host's init", report.Fix("reload it, as root, or reboot the server at a quiet time")) + `
+  ` + echoLine(report.WarnLevel, "sshd has not read "+DoorSSHDropIn+": devopsy reloads it only through systemd, which is not this host's init", report.Fix(SSHDReloadByHand)) + `
   echo ` + DoorSSHDPending + `
 elif [ -n "$spf" ] && behind; then
   unit=
@@ -474,12 +493,12 @@ elif [ -n "$spf" ] && behind; then
     case $(sd show -p ExecStart --value "$unit" 2>/dev/null) in *sshd*) ;; *) unit= ;; esac
   fi
   if [ -z "$unit" ]; then
-    ` + echoLine(report.ErrorLevel, "sshd runs under no service devopsy found, so devopsy did not reload it: it reads "+DoorSSHDropIn+" at its next start", report.Fix("reload it, as root, or reboot the server at a quiet time")) + `
+    ` + echoLine(report.ErrorLevel, "sshd runs under no service devopsy found, so devopsy did not reload it: it reads "+DoorSSHDropIn+" at its next start", report.Fix(SSHDReloadByHand)) + `
     echo ` + DoorSSHDPending + `
     exit ` + strconv.Itoa(RootSaid) + `
   elif ! said=$(sshd -t 2>&1); then
     [ -z "$said" ] || printf '%s\n' "$said" >&2
-    ` + echoLine(report.ErrorLevel, "sshd refuses its config, so devopsy did not reload it ($unit)", report.Fix(SSHDRefusesFix, SSHDRefusesCommand)) + `
+    ` + sshdRefusesLine("sshd refuses its config, so devopsy did not reload it ($unit)") + `
     echo ` + DoorSSHDPending + `
     exit ` + strconv.Itoa(RootSaid) + `
   elif ! said=$(sd reload "$unit" 2>&1); then
@@ -603,7 +622,7 @@ fi
 if piece ` + drop.Path + ` ` + drop.Mode + ` ` + Quote(drop.Check) + ` ` + Quote(drop.Text) + `; then
   if ! sshd -t; then
     if [ -n "$old" ]; then mv -f "$old" "$host_root"` + drop.Path + `; old=; else rm -f "$host_root"` + drop.Path + `; fi
-    ` + echoLine(report.ErrorLevel, "sshd refused "+drop.Path+": put back as it was") + `
+    ` + sshdRefusesLine("sshd refuses its config with the new "+drop.Path+", so devopsy put the drop-in back as it was") + `
     exit ` + strconv.Itoa(RootSaid) + `
   fi
 fi

@@ -165,8 +165,10 @@ func doorFacts(read string, pieces bool) *remote.DoorFacts {
 		f.Listeners = remote.DoorListeners(read)
 	}
 	if pieces {
-		host, unread := doorPiecesStale(setupHost{root: os.Getenv(remote.HostRootEnv)}, false)
+		h := setupHost{root: os.Getenv(remote.HostRootEnv)}
+		host, unread := doorPiecesStale(h, false)
 		f.Stale, f.SSHDBehind, f.SSHDRefuses, f.StaleUnread = doorPiecesNames(host.Stale), host.SSHDBehind, host.SSHDRefuses, unread
+		f.NoSystemd = !systemdHere(h)
 	}
 	return f
 }
@@ -226,8 +228,12 @@ func sshdRefusesWarning(said string) ([]string, report.Remedy) {
 		report.Fix(remote.SSHDRefusesFix, remote.SSHDRefusesCommand)
 }
 
-// sshdReloadFix is the way to have sshd read the door's drop-in: the setup, which reloads it.
-func sshdReloadFix(ref string) report.Remedy {
+// sshdReloadFix is the way to have sshd read the door's drop-in: the setup, which reloads it
+// through systemd, or by hand on a host whose init is not systemd.
+func sshdReloadFix(ref string, systemd bool) report.Remedy {
+	if !systemd {
+		return report.Fix(remote.SSHDReloadByHand)
+	}
 	return setupOffer(report.Fix, ref, "have devopsy reload sshd, which keeps open sessions:", "have devopsy reload sshd, by --project-users setup for this server")
 }
 
@@ -672,7 +678,7 @@ func serverInfoReport(info remote.ServerInfo, host, ref, local string, now time.
 			es = append(es, remote.StatusEntry{Level: remote.StatusWarning, Key: key, Lines: lines, Remedies: []report.Remedy{fix}})
 		}
 		if dr.SSHDBehind {
-			es = append(es, remote.StatusEntry{Level: remote.StatusWarning, Key: key, Lines: sshdBehindLines(), Remedies: []report.Remedy{sshdReloadFix(ref)}})
+			es = append(es, remote.StatusEntry{Level: remote.StatusWarning, Key: key, Lines: sshdBehindLines(), Remedies: []report.Remedy{sshdReloadFix(ref, !dr.NoSystemd)}})
 		}
 		if len(dr.Stale) > 0 {
 			es = append(es, remote.StatusEntry{Level: remote.StatusWarning, Key: key, Lines: doorStaleLines(dr.Stale), Remedies: []report.Remedy{doorPiecesFix(ref)}})

@@ -62,7 +62,7 @@ func TestDoorPiecesScript(t *testing.T) {
 	for _, step := range []string{
 		"sshd would ignore its own keys", "is a real docker", "groupadd --system",
 		"piece /etc/sudoers.d/devopsy-projects 440 'visudo -cqf \"$1\"'", "piece /usr/local/libexec/devopsy-authorized-keys 755 'sh -n \"$1\"'",
-		"if piece /etc/ssh/sshd_config.d/devopsy.conf 644 'true'", "if ! sshd -t; then", "put back as it was",
+		"if piece /etc/ssh/sshd_config.d/devopsy.conf 644 'true'", "if ! sshd -t; then", "put the drop-in back as it was",
 		// sshd checks its config right before each reload, a drop-in unchanged included.
 		`elif ! said=$(sshd -t 2>&1); then`, `sd reload "$unit"`,
 	} {
@@ -672,8 +672,12 @@ esac`,
 	if err := os.Chmod(filepath.Join(host, DoorSSHDropIn), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if out, code, _ := run(state{}, host); code != 0 || out != "" || reloads(host) != 1 {
-		t.Errorf("the drop-in's text as devopsy's, its mode 600: a reload for nothing (%d, %d reloads):\n%s", code, reloads(host), out)
+	// Its mode set back, said, with no reload: no new text.
+	if out, code, _ := run(state{}, host); code != 0 || out != DoorPieceMode+" "+DoorSSHDropIn+" 644\n" || reloads(host) != 1 {
+		t.Errorf("the drop-in's text as devopsy's, its mode 600 (%d, %d reloads):\n%s", code, reloads(host), out)
+	}
+	if fi, err := os.Stat(filepath.Join(host, DoorSSHDropIn)); err != nil || fi.Mode().Perm() != 0o644 {
+		t.Errorf("the drop-in's mode set back: %v (%v)", fi.Mode(), err)
 	}
 	for name, c := range map[string]struct {
 		st      state

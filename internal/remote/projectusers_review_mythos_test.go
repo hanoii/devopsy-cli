@@ -69,7 +69,7 @@ esac
 	c := exec.Command("sh", "-c", "set -eu\nhost_root="+host+"\n"+hostPut+doorPieceSh+s[from:])
 	c.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
 	out, _ := c.CombinedOutput()
-	if code := c.ProcessState.ExitCode(); code != RootSaid || !strings.Contains(string(out), "put back as it was") {
+	if code := c.ProcessState.ExitCode(); code != RootSaid || !strings.Contains(string(out), "put the drop-in back as it was") {
 		t.Fatalf("a drop-in sshd refuses (%d):\n%s", code, out)
 	}
 	if b, _ := os.ReadFile(dropIn); string(b) != older {

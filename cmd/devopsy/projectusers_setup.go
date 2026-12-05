@@ -121,8 +121,7 @@ func doorSetupNotes(f setup.DoorFacts) {
 	if f.Config != "" && f.Goes(setup.StepConfig) {
 		report.Info("this adds to "+f.ConfigFile+":", strings.Split(strings.TrimSuffix(f.Config, "\n"), "\n")...)
 	}
-	dropIn := slices.ContainsFunc(f.Files, func(x setup.FileFact) bool { return x.Path == remote.DoorSSHDropIn && !x.InSync })
-	if f.Reloads() && (dropIn || f.SSHDBehind) && f.Goes(setup.StepPieces) {
+	if f.Reloads() && (dropInChanges(f) || f.SSHDBehind) && f.Goes(setup.StepPieces) {
 		report.Info("devopsy reloads sshd through systemd once its drop-in is in place: open sessions stay",
 			"sshd then also reads any other change to its config it has not read yet")
 	}
@@ -179,7 +178,8 @@ func doorSetupEntries(f setup.DoorFacts) []remote.StatusEntry {
 // session shows (plan, each with what devopsy does about it while the step goes) and what an
 // apply that did not hold names (only what differs).
 func doorItemLines(f setup.DoorFacts, s setup.Step, plan bool) []string {
-	if !f.Changes(s) {
+	// An sshd behind that devopsy does not reload (no systemd) is no change, said all the same.
+	if !f.Changes(s) && (s != setup.StepPieces || !f.SSHDBehind) {
 		return nil
 	}
 	does := plan && f.Goes(s)
@@ -254,9 +254,9 @@ func doorItemLines(f setup.DoorFacts, s setup.Step, plan bool) []string {
 		case f.SSHDBehind && f.Reloads():
 			say("sshd has not read "+remote.DoorSSHDropIn+" since it changed", "devopsy reloads it")
 		case f.SSHDBehind:
-			say("sshd has not read "+remote.DoorSSHDropIn+" since it changed", "devopsy reloads sshd only through systemd, which is not this host's init: reload it, as root")
+			lines = append(lines, "sshd has not read "+remote.DoorSSHDropIn+" since it changed, and devopsy reloads it only through systemd, which is not this host's init: "+remote.SSHDReloadByHand)
 		}
-		if f.SSHDRefuses != "" {
+		if f.SSHDRefuses != "" && dropInChanges(f) {
 			say(remote.SSHDRefusesMsg(f.SSHDRefuses), "devopsy reloads it only once it takes its whole config")
 		}
 	case setup.StepConfig:
@@ -457,8 +457,6 @@ func readPieces(h setupHost, f *setup.DoorFacts) {
 	}
 	host, unread := doorPiecesStale(h, true)
 	stale := host.Stale
-	// A config sshd refuses is no refusal here: the pieces' run checks the drop-in it writes,
-	// devopsy's own text fixing one edited by hand, and reloads nothing sshd refuses.
 	f.SSHDBehind, f.SSHDListens, f.SSHDRefuses = host.SSHDBehind, host.SSHDListens, host.SSHDRefuses
 	if unread != "" {
 		// A root run that does not run fails every step's the same way: as Docker's refusal,
@@ -475,9 +473,26 @@ func readPieces(h setupHost, f *setup.DoorFacts) {
 		x := setup.FileFact{Item: setup.ItemPieces, Path: p.Name(), InSync: true}
 		if i := slices.IndexFunc(stale, func(sp remote.StalePiece) bool { return sp.DoorPiece == p }); i >= 0 {
 			x.InSync, x.Missing = false, stale[i].Missing
+			if stale[i].ModeOnly {
+				x.Mode = p.Mode
+			}
 		}
 		f.Files = append(f.Files, x)
 	}
+	// devopsy's own drop-in in place, a config sshd refuses is another file's, which only its
+	// admin fixes: the door on the host goes once sshd takes it. A drop-in to write is checked
+	// by the run itself (sshd -t), devopsy's text replacing one edited into a refusal.
+	if host.SSHDRefuses != "" && !dropInChanges(*f) {
+		refuse(remote.SSHDRefusesMsg(host.SSHDRefuses), remote.SSHDRefusesFix, remote.SSHDRefusesCommand)
+	}
+}
+
+// dropInChanges says whether the pieces' run writes sshd's drop-in a new text, which has sshd
+// read it again: a mode set back alone is no new text.
+func dropInChanges(f setup.DoorFacts) bool {
+	return slices.ContainsFunc(f.Files, func(x setup.FileFact) bool {
+		return x.Path == remote.DoorSSHDropIn && !x.InSync && x.Mode == ""
+	})
 }
 
 // readSpace judges the door's space, sm the mount it is on (spaceMount), anew the fix of a
@@ -903,6 +918,9 @@ func doorSetupLine(l, who string, f setup.DoorFacts) bool {
 			report.Info("hid each user's processes from the others; members of " + setup.ProcGroup + " see all")
 		case remote.DoorSetupPolkit:
 			report.Info("restarted polkit so it sees every process")
+		case remote.DoorPieceMode:
+			path, mode, _ := strings.Cut(rest, " ")
+			report.Info("set " + path + " back to mode " + mode)
 		case remote.DoorSSHDReloaded:
 			report.Info("reloaded sshd (" + rest + "), which now reads " + remote.DoorSSHDropIn)
 		case remote.DoorSSHDPending:

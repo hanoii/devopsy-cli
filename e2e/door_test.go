@@ -119,7 +119,6 @@ printf '%s\n' "$out"
 case $code:$out in
   0:*'`+remote.DoorSSHDPending+`'*) `+doorSSHDReload+` ;;
   0:*) ;;
-  `+strconv.Itoa(remote.RootSaid)+`:*"runs under no service devopsy found"*) `+doorSSHDReload+` ;;
   *) exit 1 ;;
 esac`)
 	if code != 0 {

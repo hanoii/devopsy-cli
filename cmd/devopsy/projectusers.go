@@ -557,7 +557,7 @@ func addProjectUser(d *remote.Door, project, who, entry, ref string) int {
 	}
 	if host.SSHDBehind {
 		lines := sshdBehindLines()
-		report.Say(report.WarnLevel, lines[0], lines[1:], sshdReloadFix(ref))
+		report.Say(report.WarnLevel, lines[0], lines[1:], sshdReloadFix(ref, systemdHere(setupHost{root: os.Getenv(remote.HostRootEnv)})))
 	}
 	warnProcesses(report.Default(), setupHost{root: os.Getenv(remote.HostRootEnv)}, ref, groupOf)
 	return 0

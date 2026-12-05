@@ -32,18 +32,23 @@ func TestProjectUsersSetupCallsNoServerReadyWhoseSSHDRefusesItsConfig(t *testing
 echo "/etc/ssh/sshd_config.d/zz-bogus.conf: line 1: Bad configuration option: Bogus" >&2
 exit 255
 `, 0o755)
-	// The control: with another piece to write (the sudo rules gone), the setup writes it and
-	// fails on sshd's config.
+	// With another piece to write (the sudo rules gone) or none, the same verdict: the door on
+	// the host refused, said, nothing written.
 	if err := os.Remove(filepath.Join(host, remote.DoorSudoers)); err != nil {
 		t.Fatal(err)
 	}
 	out, code := s.run(nil, "@devopsy@one:", "--project-users", "setup", "--yes")
-	if code == 0 || !fileExists(filepath.Join(host, remote.DoorSudoers)) || !strings.Contains(out, remote.SSHDRefusesMsg("")) {
-		t.Fatalf("the control, a setup with a piece to write and sshd refusing its config (%d):\n%s", code, out)
+	if code == 0 || fileExists(filepath.Join(host, remote.DoorSudoers)) || !strings.Contains(out, remote.SSHDRefusesMsg("")) {
+		t.Errorf("a setup with a piece to write and sshd refusing its config (%d):\n%s", code, out)
 	}
+	write(t, filepath.Join(host, "usr", "sbin", "sshd"), "#!/bin/sh\nexit 0\n", 0o755)
+	if out, code := s.run(nil, "@devopsy@one:", "--project-users", "setup", "--yes"); code != 0 || !fileExists(filepath.Join(host, remote.DoorSudoers)) {
+		t.Fatalf("the sudo rules written again, sshd taking its config (%d):\n%s", code, out)
+	}
+	write(t, filepath.Join(host, "usr", "sbin", "sshd"), "#!/bin/sh\necho \"/etc/ssh/sshd_config.d/zz-bogus.conf: line 1: Bad configuration option: Bogus\" >&2\nexit 255\n", 0o755)
 	// The same server, its pieces now all in sync, sshd refusing as before.
 	out, code = s.run(nil, "@devopsy@one:", "--project-users", "setup", "--yes")
-	if code == 0 || strings.Contains(out, "ready for project users") {
+	if code == 0 || strings.Contains(out, "ready for project users") || !strings.Contains(out, remote.SSHDRefusesMsg("")) {
 		t.Errorf("a setup whose sshd refuses its config, the drop-in in sync, calls the server ready (%d):\n%s", code, out)
 	}
 }
