@@ -137,9 +137,9 @@ func carriesLabel(file map[string]any, prefix string) bool {
 // a link the user made, and every caller (an entry's parent, a bind, a build's context) would
 // believe it otherwise.
 func (s *doorSide) Real(path string) (string, error) {
-	out, err := doorAnswer(s.read("real", path), maxPath, s.bound.within(doorReadWait))
+	out, err := doorAnswer(s.read("real", path), maxPath, s.bound.cut("resolving "+path, doorReadWait))
 	if err != nil {
-		return "", fmt.Errorf("cannot resolve %s", path)
+		return "", waitOr(err, fmt.Errorf("cannot resolve %s", path))
 	}
 	real := strings.TrimSuffix(string(out), "\n")
 	if !filepath.IsAbs(real) || filepath.Clean(real) != real {
@@ -709,9 +709,9 @@ func (s *doorSide) registryRead(g *claimCut, logins string) (func(ref string) ([
 		out := capBuffer{max: maxManifest}
 		c.Stdout, c.Stderr = &out, &said
 		c.WaitDelay = time.Second
-		if err := g.runWithin(c, doorReadWait); err != nil {
+		if err := g.runWithin(c, "reading its manifest from its registry", doorReadWait); err != nil {
 			os.Stderr.Write(said.Bytes())
-			return nil, errNoRead
+			return nil, waitOr(err, errNoRead)
 		}
 		return out.Bytes(), nil
 	}, nil

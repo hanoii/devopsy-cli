@@ -254,7 +254,7 @@ const doorTreeWait = 30 * time.Second
 // whose path is the tree's project and names devopsy gives (envPathIn), since that user
 // writes what the read answers, and an admin's --server-info offers commands with them.
 func treeEnvironments(who, tree string, within time.Duration) []remote.Environment {
-	out, err := doorAnswer(doorRead(who, "environments", tree), maxEnvironments, within)
+	out, err := doorAnswer(doorRead(who, "environments", tree), maxEnvironments, runAlone(within))
 	if err != nil {
 		return nil
 	}

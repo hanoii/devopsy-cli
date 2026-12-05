@@ -337,7 +337,7 @@ func vetCutHelper(vet string) {
 //
 // Not parallel: it sets PATH (doorFakes) and doorLog.
 func TestDoorJudgeStartsNothing(t *testing.T) {
-	doorFakes(t)
+	acl, _ := doorFakes(t)
 	dir := t.TempDir()
 	saved := doorLog
 	t.Cleanup(func() { doorLog = saved })
@@ -452,6 +452,28 @@ func TestDoorJudgeStartsNothing(t *testing.T) {
 		t.Errorf("the judge of images whose read of its own image Docker did not answer: exit %d, want %d, said:\n%s", code, doorCouldNotTell, said.String())
 	}
 	os.Remove(filepath.Join(dir, "inspectdown"))
+	// A read as the project user that the judge's time ended is a wait that ran out, never a
+	// refusal of what it read: resolving its directory, reading its logins for a claim, its
+	// rendered file.
+	bin := filepath.Dir(acl)
+	for op, args := range map[string][]string{"real": {"judge", "", "file", "", filepath.Join(tree, "prod")}, "cat": {"judge", "", "file", "", filepath.Join(tree, "prod"), "images"}} {
+		write(t, filepath.Join(bin, "slow-"+op), "", 0o644)
+		j := side()
+		j.bound = newSharedBound(time.Second)
+		code := j.answer(args, file("busybox:1.37"), nil)
+		os.Remove(filepath.Join(bin, "slow-"+op))
+		if code != doorWaitRanOut {
+			t.Errorf("a judge whose time ended its %s read: exit %d, want %d", op, code, doorWaitRanOut)
+		}
+	}
+	write(t, filepath.Join(bin, "slow-take"), "", 0o644)
+	_, err = takeFile("devopsy-shop", filepath.Join(dir, "rendered"), newSharedBound(time.Second))
+	os.Remove(filepath.Join(bin, "slow-take"))
+	j = side()
+	j.judging = true
+	if code := j.answer([]string{"judge", "", "file", "", filepath.Join(tree, "prod")}, nil, err); code != doorWaitRanOut {
+		t.Errorf("a judge whose time ended the read of its rendered file (%v): exit %d, want %d", err, code, doorWaitRanOut)
+	}
 	// Its claim waiting for the server's images, which a removal holds past the judge's bound.
 	held, err := os.OpenFile(filepath.Join(dir, remote.ImagesLock), os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {

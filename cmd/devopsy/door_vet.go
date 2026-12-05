@@ -129,10 +129,10 @@ func (s *doorSide) runVet(v remote.DoorVet, checked []byte, rerun bool) vetRun {
 	c.WaitDelay = time.Second
 	g := s.claimCut()
 	defer g.end()
-	own := cmp.Or(s.vetWait, vetWait)
-	w := boundedWait{what: vetWhat(v.Prefix), bound: s.bound.within(own), quiet: vetQuiet}
+	cut := s.bound.cut(vetWhat(v.Prefix), cmp.Or(s.vetWait, vetWait))
+	w := boundedWait{what: cut.what, bound: cut.bound, quiet: vetQuiet}
 	killed, err := g.runSaid(c, w, s.logger())
-	run := vetRun{status: -1, killed: killed, short: w.bound < own, bound: w.bound, said: strings.TrimSpace(said.String())}
+	run := vetRun{status: -1, killed: killed, short: cut.short, bound: w.bound, said: strings.TrimSpace(said.String())}
 	run.vetOut = parseVetOut(out.Bytes(), out.over)
 	switch {
 	case killed:

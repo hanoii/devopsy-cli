@@ -19,13 +19,17 @@ var testPolicy = Policy{
 }
 
 // fakePaths answers as a project user's tree would: links lists where a path
-// ends, and anything else ends where it says.
+// ends, fails the paths whose read fails, and anything else ends where it says.
 type fakePaths struct {
 	links  map[string]string
+	fails  map[string]error
 	sealed []string
 }
 
 func (f *fakePaths) Real(path string) (string, error) {
+	if err, ok := f.fails[path]; ok {
+		return "", err
+	}
 	if r, ok := f.links[path]; ok {
 		return r, nil
 	}
@@ -613,6 +617,27 @@ func TestCheckFileBuildOnAnotherServicesBuild(t *testing.T) {
 	} {
 		if errs := CheckFile(file(contexts), testPolicy, "build", &fakePaths{}); !anyHolds(errs, want) {
 			t.Errorf("%s: %v, want %q", contexts, errs, want)
+		}
+	}
+}
+
+// A bind's source, a build's context or its Dockerfile whose read failed (Paths.Real) refuses,
+// that read's error kept in the refusal's chain: its caller tells a read that ran out of its
+// request's time from a refusal of the path.
+func TestCheckFileKeepsWhyAPathDidNotRead(t *testing.T) {
+	t.Parallel()
+	ran := errors.New("the read ran out of time")
+	ctx := "/home/devopsy-shop/shop/prod/code"
+	for path, svc := range map[string]string{
+		ctx + "/conf":       safe(`,"volumes":[{"type":"bind","source":"` + ctx + `/conf","target":"/c","read_only":true}]`),
+		ctx:                 safe(`,"build":{"context":"` + ctx + `"}`),
+		ctx + "/Dockerfile": safe(`,"build":{"context":"` + ctx + `"}`),
+	} {
+		file := parse(t, `{"name":"shop-prod","services":{"web":`+svc+`}}`)
+		errs := CheckFile(file, testPolicy, "build", &fakePaths{fails: map[string]error{path: ran}})
+		var r *Refusal
+		if len(errs) != 1 || !errors.As(errs[0], &r) || !errors.Is(errs[0], ran) {
+			t.Errorf("%s not read: %v", path, errs)
 		}
 	}
 }

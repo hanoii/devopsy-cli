@@ -505,7 +505,7 @@ func (x *userDestroy) snapshotsLeft(home, tree string) []string {
 		return nil
 	}
 	config := remote.UserConfigFileOf(home)
-	data, err := doorAnswer(x.readAs(x.who, "cat", config), maxUserConfig, doorTreeWait)
+	data, err := doorAnswer(x.readAs(x.who, "cat", config), maxUserConfig, runAlone(doorTreeWait))
 	if ee := (*exec.ExitError)(nil); errors.As(err, &ee) && ee.ExitCode() == doorReadNone {
 		return nil
 	}
@@ -523,7 +523,7 @@ func (x *userDestroy) snapshotsLeft(home, tree string) []string {
 	if within(dir, home) || (tree != "" && within(dir, tree)) {
 		return nil
 	}
-	if _, err := doorAnswer(x.readAs(x.who, "isdir", dir), maxPath, doorTreeWait); err != nil {
+	if _, err := doorAnswer(x.readAs(x.who, "isdir", dir), maxPath, runAlone(doorTreeWait)); err != nil {
 		return nil
 	}
 	return []string{"left: " + x.project + "'s snapshots under " + dir + ", where " + x.who + "'s own config keeps them"}

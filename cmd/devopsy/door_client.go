@@ -118,7 +118,7 @@ func doorAnswered(say bool, max int, within time.Duration, args ...string) ([]by
 		// As the door says them: its lines proven with the session's token, which sudo's rule
 		// keeps for it (doorKept).
 		c.Env, c.Stderr = proofEnv(os.Environ()), errOut
-		return doorAnswer(c, max, within)
+		return doorAnswer(c, max, runAlone(within))
 	}
 	// Held: with a token of this client's own, so only the lines the door proved are said on
 	// as devopsy's, never words the door passed on from what it ran.
@@ -126,7 +126,7 @@ func doorAnswered(say bool, max int, within time.Duration, args ...string) ([]by
 	var said *report.Held
 	c.Env, r, said = report.Holding(os.Environ(), true)
 	c.Stderr = r
-	out, err := doorAnswer(c, max, within)
+	out, err := doorAnswer(c, max, runAlone(within))
 	r.Flush()
 	if doorRefusedIt(err) {
 		return out, heldRefusal(said, err)
@@ -164,11 +164,11 @@ func (e *doorWords) Error() string {
 func (e *doorWords) Unwrap() error { return e.err }
 
 // doorAnswer runs c, a read as a project user (doorRead), for what it prints: at most max bytes,
-// past which it fails, and, when within is not zero, nothing after within, its session killed
-// then. The read runs on files that user writes, which make it as long, and last as long, as
+// past which it fails, and nothing past r's bound (none when 0), its session killed then, a
+// request's time that ran out a wait (runCut.wait). The read runs on files that user writes, which make it as long, and last as long, as
 // that user chooses (a FIFO where a state file goes, say): every answer the deploy user waits
 // on from such a read comes through here.
-func doorAnswer(c *exec.Cmd, max int, within time.Duration) ([]byte, error) {
+func doorAnswer(c *exec.Cmd, max int, r runCut) ([]byte, error) {
 	out := capBuffer{max: max}
 	c.Stdout = &out
 	// A child of the read's that keeps its output open ends Wait a second after the read.
@@ -177,8 +177,7 @@ func doorAnswer(c *exec.Cmd, max int, within time.Duration) ([]byte, error) {
 	if err := c.Start(); err != nil {
 		return nil, err
 	}
-	defer killGroupAfter(c, within)()
-	if err := c.Wait(); err != nil {
+	if err := r.wait(c); err != nil {
 		return nil, err
 	}
 	return out.Bytes(), nil
@@ -240,14 +239,15 @@ func ownGroup(c *exec.Cmd) {
 
 // killGroupAfter ends c once within has passed (never when within is 0), as stopGroup does:
 // its process group when it was started in one of its own (ownGroup, a session of its own), else
-// c alone (an ask of the door, sudo then ending the door); what it gives stops the clock.
-func killGroupAfter(c *exec.Cmd, within time.Duration) func() {
+// c alone (an ask of the door, sudo then ending the door); what it gives stops the clock and
+// says whether it had ended c by then.
+func killGroupAfter(c *exec.Cmd, within time.Duration) func() bool {
 	if within <= 0 {
-		return func() {}
+		return func() bool { return false }
 	}
 	group := c.SysProcAttr != nil && (c.SysProcAttr.Setpgid || c.SysProcAttr.Setsid)
 	t := time.AfterFunc(within, func() { ending{group: group, grace: groupGrace}.end([]int{c.Process.Pid}) })
-	return func() { t.Stop() }
+	return func() bool { return !t.Stop() }
 }
 
 // realDocker is the docker on PATH that is not this binary.

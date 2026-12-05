@@ -77,8 +77,8 @@ func (s *doorSide) startChecks(config string, file map[string]any, profiles, dir
 	notHere := errors.New("refused: not this project's directory: " + dir)
 	real, err := s.Real(dir)
 	if err != nil {
-		// Its user's read did not answer.
-		return c, s.refused(notHere)
+		// Its user's read did not answer, or the request's time ran out for it.
+		return c, s.refused(waitOr(err, notHere))
 	}
 	if real != s.policy.Tree && !s.policy.InTree(real) {
 		return c, s.refused(report.Refused(notHere))
@@ -418,7 +418,7 @@ func (s *doorSide) imageMode(real string) bool {
 	if !ok {
 		return false
 	}
-	out, err := doorAnswer(s.read("cat", filepath.Join(rel, images.RecordFile)), maxRecord, s.bound.within(doorReadWait))
+	out, err := doorAnswer(s.read("cat", filepath.Join(rel, images.RecordFile)), maxRecord, s.bound.cut("reading the release's record", doorReadWait))
 	return err == nil && images.ModeIn(out) == images.ModeImage
 }
 

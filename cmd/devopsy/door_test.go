@@ -412,9 +412,12 @@ func doorFakes(t *testing.T) (acl, docker string) {
 	bin := t.TempDir()
 	acl, docker = filepath.Join(bin, "acl.log"), filepath.Join(bin, "docker.log")
 	for name, script := range map[string]string{
+		// A read whose op has a slow-<op> file beside it answers nothing for 30 seconds, for its
+		// bound to end it.
 		"sudo": `#!/bin/sh
 shift 5
 op=$1; shift
+[ ! -e "$(dirname "$0")/slow-$op" ] || exec sleep 30
 case $op in
   real) printf '%s\n' "$1" ;;
   isdir) [ -d "$1" ] ;;
@@ -1497,7 +1500,9 @@ case "$all" in
     # put first in the store under it, its id the manifest's digest, its labels those of an
     # image of that digest the store has (the same config, by content); one listed in
     # dir/unpacked says Docker's unpacking error after, and exits 0, as Docker does; with
-    # dir/loadsays, it says that file instead, and with dir/loadid the image goes by that id.
+    # dir/loadsays, it says that file instead, and with dir/loadid the image goes by that id;
+    # with dir/slowload, it says dir/loading and hangs on a child of its own.
+    [ -f `+in("slowload")+` ] && { sleep 30 & touch `+in("loading")+`; wait; }
     d=$(mktemp -d) && tar -xf - -C "$d"
     name=$(sed -n 's/.*"io.containerd.image.name":"\([^"]*\)".*/\1/p' "$d/index.json")
     fam=${name#docker.io/library/}; fam=${fam#docker.io/}

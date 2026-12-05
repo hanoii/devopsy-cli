@@ -8,6 +8,7 @@
 package door
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -259,13 +260,21 @@ type Paths interface {
 	Within(root, rel string) error
 }
 
-// Refusal is a request the door turns down.
-type Refusal struct{ Why string }
+// Refusal is a request the door turns down, the error it was made from in its chain (Unwrap):
+// what a caller's Paths answered (a read whose time ran out) keeps its kind there.
+type Refusal struct {
+	Why string
+	err error
+}
 
 func (r *Refusal) Error() string { return "refused: " + r.Why }
 
+func (r *Refusal) Unwrap() error { return r.err }
+
+// refuse is a Refusal in format's words, an error args give by %w kept in its chain.
 func refuse(format string, args ...any) error {
-	return &Refusal{fmt.Sprintf(format, args...)}
+	e := fmt.Errorf(format, args...)
+	return &Refusal{Why: e.Error(), err: errors.Unwrap(e)}
 }
 
 // topKeys and serviceKeys are what a rendered file may hold. What compose does
@@ -798,7 +807,7 @@ func checkBind(svc, name string, v map[string]any, p Policy, paths Paths, seal b
 	src, _ := v["source"].(string)
 	real, err := paths.Real(src)
 	if err != nil {
-		fail("%s: %s: %v", svc, src, err)
+		fail("%s: %s: %w", svc, src, err)
 		return
 	}
 	// Believed only clean: a `..` in it would mean something else to the daemon.
@@ -870,7 +879,7 @@ func checkBuild(svc string, b map[string]any, services map[string]any, p Policy,
 	ctx, _ := b["context"].(string)
 	real, err := paths.Real(ctx)
 	if err != nil {
-		fail("%s: build: %s: %v", svc, ctx, err)
+		fail("%s: build: %s: %w", svc, ctx, err)
 		return
 	}
 	if !p.InTree(real) {
@@ -883,7 +892,7 @@ func checkBuild(svc string, b map[string]any, services map[string]any, p Policy,
 	}
 	df, err := paths.Real(filepath.Join(real, dockerfile))
 	if err != nil {
-		fail("%s: build: %s: %v", svc, dockerfile, err)
+		fail("%s: build: %s: %w", svc, dockerfile, err)
 		return
 	}
 	if !strings.HasPrefix(df, real+"/") {

@@ -266,19 +266,20 @@ func (g *claimCut) workDir() (string, error) {
 	return d, err
 }
 
-// run runs c in a process group of its own, which a signal stops whole, or not at all once a
-// signal came.
-func (g *claimCut) run(c *exec.Cmd) error { return g.runWithin(c, 0) }
+// run runs c, what it does in a wait's words, in a process group of its own, which a signal
+// stops whole, or not at all once a signal came, bounded only by the request's shared bound
+// (runWithin).
+func (g *claimCut) run(c *exec.Cmd, what string) error { return g.runWithin(c, what, 0) }
 
 // runWithin is run, its process group killed once within passed (none when 0), or what is left
-// of the request's shared bound when that is less (a judge's claim, doorSide.bound).
-func (g *claimCut) runWithin(c *exec.Cmd, within time.Duration) error {
+// of the request's shared bound when that is less (a judge's claim, doorSide.bound), which
+// makes its end a wait that ran out (runCut.ended).
+func (g *claimCut) runWithin(c *exec.Cmd, what string, within time.Duration) error {
 	if err := g.start(c); err != nil {
 		return err
 	}
 	defer g.ended()
-	defer killGroupAfter(c, g.s.bound.within(within))()
-	return c.Wait()
+	return g.s.bound.cut(what, within).wait(c)
 }
 
 // runSaid is run, waited for through w, said and bounded as every wait is, ending the moment
@@ -354,7 +355,7 @@ func (g *claimCut) end() {
 // CA) and the project's logins, under the door's group, which the firewall holds.
 // --prefer-index=false keeps pinned's manifest as it is, never wrapped in an index of another
 // digest. What it says goes to stderr on a failure.
-func (s *doorSide) copyImage(run func(*exec.Cmd) error, pinned, dir, logins string) error {
+func (s *doorSide) copyImage(run func(*exec.Cmd, string) error, pinned, dir, logins string) error {
 	b, err := s.builder()
 	if err != nil {
 		return unrefused(err)
@@ -363,9 +364,9 @@ func (s *doorSide) copyImage(run func(*exec.Cmd) error, pinned, dir, logins stri
 	c := s.docker("buildx", "imagetools", "create", "--prefer-index=false", "--tag", "oci-layout://"+dir+":claim", pinned)
 	c.Env = append(append(slices.Clone(s.env), b...), "DOCKER_CONFIG="+logins)
 	c.Stdout, c.Stderr = &said, &said
-	if run(c) != nil {
+	if err := run(c, "copying the image from its registry"); err != nil {
 		os.Stderr.Write(said.Bytes())
-		return registryFailed(errors.New("its registry did not serve the image to this project's logins"))
+		return waitOr(err, registryFailed(errors.New("its registry did not serve the image to this project's logins")))
 	}
 	return nil
 }
@@ -593,7 +594,7 @@ func checkLayout(dir, m string) ([]string, string, error) {
 // hashed, nothing else of the directory. A load succeeded only when it exits 0 and says
 // exactly one line, `Loaded image: ` and the familiar name: docker load exits 0 when a blob is
 // missing, its unpacking failed said on stdout.
-func (s *doorSide) loadImage(run func(*exec.Cmd) error, pinned, m, mediaType, dir string, blobs []string) error {
+func (s *doorSide) loadImage(run func(*exec.Cmd, string) error, pinned, m, mediaType, dir string, blobs []string) error {
 	size := func(digest string) int64 {
 		fi, err := os.Stat(filepath.Join(dir, "blobs", "sha256", strings.TrimPrefix(digest, "sha256:")))
 		if err != nil {
@@ -618,13 +619,13 @@ func (s *doorSide) loadImage(run func(*exec.Cmd) error, pinned, m, mediaType, di
 	var out, said bytes.Buffer
 	c := s.docker("load")
 	c.Stdin, c.Stdout, c.Stderr = r, &out, &said
-	err = run(c)
+	err = run(c, "loading the image")
 	r.Close()
 	want := "Loaded image: " + images.Familiar(pinned)
 	if err != nil || strings.TrimSpace(out.String()) != want {
 		os.Stderr.Write(said.Bytes())
 		os.Stderr.Write(out.Bytes())
-		return errors.New("its image did not load")
+		return waitOr(err, errors.New("its image did not load"))
 	}
 	return nil
 }

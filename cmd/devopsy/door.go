@@ -261,10 +261,16 @@ func doorRefusedOn(l *report.Logger, code int, err error) int {
 }
 
 // refusals is a compose file's refusals (door.CheckFile) as one error, the check's refusal
-// (report.Refused): one's own words, or "refused" once with each refusal its own detail.
+// (report.Refused): one's own words, or "refused" once with each refusal its own detail, a
+// refusal to fix among waits that ran out a refusal.
 func refusals(refused []error) error {
 	if len(refused) == 1 {
 		return report.Refused(refused[0])
+	}
+	// Each a read the request's time ended (every bind's and build's past the first that ran
+	// out): the check's time ran out at the first, said as it is, a wait.
+	if !slices.ContainsFunc(refused, func(r error) bool { return doorKindOf(r) != waitRanOut }) {
+		return refused[0]
 	}
 	f := &report.Failure{Msg: "refused: the server refuses what the compose file asks"}
 	for _, r := range refused {
@@ -725,9 +731,9 @@ func hostIDs(deploy *user.User, users []string) []int {
 
 // takeFile reads a rendered file by the caller's rights, and removes it.
 func takeFile(who, path string, bound *sharedBound) (map[string]any, error) {
-	out, err := doorAnswer(doorRead(who, "take", path), maxRendered, bound.within(doorReadWait))
+	out, err := doorAnswer(doorRead(who, "take", path), maxRendered, bound.cut("reading the rendered file", doorReadWait))
 	if err != nil {
-		return nil, errors.New("refused: not a file this project's user can read")
+		return nil, waitOr(err, errors.New("refused: not a file this project's user can read"))
 	}
 	d := json.NewDecoder(bytes.NewReader(out))
 	// A large number stays as written: compose reads what this writes back.
@@ -790,7 +796,11 @@ func (s *doorSide) logins(config string) (string, error) {
 
 // writeLogins writes the logins' directory (logins).
 func (s *doorSide) writeLogins(config string) (string, error) {
-	out, err := doorAnswer(s.read("cat", config), maxLogins, s.bound.within(doorReadWait))
+	out, err := doorAnswer(s.read("cat", config), maxLogins, s.bound.cut("reading the project's logins", doorReadWait))
+	// Logins that do not read are none, but a read the request's time ended tells nothing.
+	if w := waitOr(err, nil); w != nil {
+		return "", w
+	}
 	auths := map[string]map[string]string{}
 	if err == nil {
 		var parsed struct {

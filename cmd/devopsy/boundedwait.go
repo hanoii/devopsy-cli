@@ -3,7 +3,9 @@ package main
 import (
 	"cmp"
 	"context"
+	"errors"
 	"os"
+	"os/exec"
 	"strconv"
 	"time"
 
@@ -130,6 +132,53 @@ func (b *sharedBound) within(own time.Duration) time.Duration {
 		return own
 	}
 	return left
+}
+
+// runCut is the bound of a run of a request's (a vet, a claim's child, a read as the project
+// user) and what that run is, in a wait's words: short when the bound is what is left of the
+// request's shared bound, less than the run's own or than none, so that the run's end at it is
+// the request's time running out, a wait that ran out (ended), never the run's own failure.
+type runCut struct {
+	what  string
+	bound time.Duration
+	short bool
+}
+
+// cut is the runCut of a run, what, whose own bound is own (0 for none), under b (within).
+func (b *sharedBound) cut(what string, own time.Duration) runCut {
+	bound := b.within(own)
+	return runCut{what: what, bound: bound, short: b != nil && (own <= 0 || bound < own)}
+}
+
+// runAlone is the runCut of a run bounded by within alone (0 for none), under no request's
+// shared bound.
+func runAlone(within time.Duration) runCut { return runCut{bound: within} }
+
+// ended is the error of a run under r that failed with err, killed saying its bound ended it: a
+// wait that ran out (waitEnded) when that bound was the request's time left (short), else err.
+func (r runCut) ended(killed bool, err error) error {
+	if err == nil || !killed || !r.short {
+		return err
+	}
+	return waitEnded(r.what + " did not end in what was left of this check's time (" + boundWords(r.bound) + ")")
+}
+
+// wait waits for c, started, its process group ended once r's bound passed (killGroupAfter),
+// and is the wait's error by r (ended).
+func (r runCut) wait(c *exec.Cmd) error {
+	stop := killGroupAfter(c, r.bound)
+	err := c.Wait()
+	return r.ended(stop(), err)
+}
+
+// waitOr is err when a wait that ran out is in it (waitEnded, for example a run the request's
+// time ended, runCut.ended), its words and its kind kept, else other, the caller's own words
+// for the run's failure.
+func waitOr(err, other error) error {
+	if errors.As(err, new(waitEnded)) {
+		return err
+	}
+	return other
 }
 
 // takeLock takes path's lock, how (syscall.LOCK_EX or LOCK_SH), through w, said on log: the file

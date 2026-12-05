@@ -478,7 +478,7 @@ func TestDoorClaimReadEndsAtItsTime(t *testing.T) {
 	defer g.end()
 	c := exec.Command("sh", "-c", "sleep 30 & echo $! >"+filepath.Join(dir, "child")+"; wait")
 	start := time.Now()
-	if err := g.runWithin(c, 200*time.Millisecond); err == nil || time.Since(start) > 5*time.Second {
+	if err := g.runWithin(c, "reading", 200*time.Millisecond); err == nil || time.Since(start) > 5*time.Second {
 		t.Errorf("a read bounded to 200ms ended after %s (%v)", time.Since(start).Round(100*time.Millisecond), err)
 	}
 	pid, _ := strconv.Atoi(strings.TrimSpace(readString(filepath.Join(dir, "child"))))
@@ -640,19 +640,30 @@ func TestCheckLayoutRefusesASizeBelowZero(t *testing.T) {
 }
 
 // A bounded read (doorAnswer) with no session of its own still ends at its time: its kill goes
-// to the read's own process group, which it gets.
+// to the read's own process group, which it gets. Ended by what was left of a judge's shared
+// bound, less than its own, it is a wait that ran out (waitEnded, runCut.ended), for its kind;
+// ended by its own, it fails as it did.
 func TestDoorAnswerEndsAReadWithNoSessionAtItsTime(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	fake := filepath.Join(dir, "docker")
 	write(t, fake, "#!/bin/sh\nexec sleep 5\n", 0o755)
 	side := &doorSide{real: fake}
-	// As registryRead builds it.
-	c := side.docker("buildx", "imagetools", "inspect", "--raw", "registry.example.com/app:1")
-	start := time.Now()
-	_, err := doorAnswer(c, maxManifest, 200*time.Millisecond)
-	if took := time.Since(start); err == nil || took > 3*time.Second {
-		t.Errorf("a manifest's read bounded to 200ms ended after %s (%v)", took.Round(100*time.Millisecond), err)
+	for _, c := range []struct {
+		name string
+		cut  runCut
+		wait bool
+	}{
+		{"its own", runAlone(200 * time.Millisecond), false},
+		{"the judge's", newSharedBound(200*time.Millisecond).cut("reading its manifest", time.Minute), true},
+	} {
+		// As registryRead builds it.
+		cmd := side.docker("buildx", "imagetools", "inspect", "--raw", "registry.example.com/app:1")
+		start := time.Now()
+		_, err := doorAnswer(cmd, maxManifest, c.cut)
+		if took := time.Since(start); err == nil || took > 3*time.Second || errors.As(err, new(waitEnded)) != c.wait {
+			t.Errorf("a manifest's read bounded to 200ms by %s bound ended after %s (%v), a wait %v", c.name, took.Round(100*time.Millisecond), err, errors.As(err, new(waitEnded)))
+		}
 	}
 }
 
@@ -1056,25 +1067,18 @@ func TestDoorRecordLockWithinTheJudgesBound(t *testing.T) {
 	}
 }
 
-// A judge's claim cut by what was left of the judge's shared bound (doorSide.bound) is a wait
-// that ran out, doorWaitRanOut, as a vet cut the same way is (vetVerdict): the request's time
-// ran out, its registry refused nothing, and the same check may pass when asked again.
-//
-// The bug this proves (review of fix/door-judge-codes): only a vet's run tells the request's
-// bound from its own (vetRun.short). A claim's registry read the bound cut says the registry
-// gives the project's logins no such image, to fix by a login, and its copy that the registry
-// did not serve the image, both doorAskRefused, so the activity logs refused and the restart
-// after a failed release says "once what the check says is fixed:"; a load cut the same way,
-// and the door's reads as the project user (Real), read as what kept the door from telling.
+// A judge's claim cut by what was left of the judge's shared bound (doorSide.bound), its
+// manifest's read (a minute its own), its copy or its load (none of their own), is a wait that
+// ran out, doorWaitRanOut, as a vet cut the same way is (vetVerdict), never the registry's
+// refusal or a load that failed: the request's time ran out, and the same check may pass when
+// asked again.
 func TestDoorJudgeClaimCutByItsBoundIsAWait(t *testing.T) {
 	t.Parallel()
-	// What its registry holds past the judge's bound, and the file that says the claim got there.
+	// What holds the claim past the judge's bound, by the file that says the claim got there.
 	for name, reached := range map[string]string{
-		// Its manifest's read, a minute its own (doorReadWait): the door says the registry gives
-		// the project's logins no such image, to fix by a login.
 		"its registry's read": "reading",
-		// Its copy, with no bound of its own: the door says the registry did not serve it.
-		"its copy": "copying",
+		"its copy":            "copying",
+		"its load":            "loading",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -1082,9 +1086,12 @@ func TestDoorJudgeClaimCutByItsBoundIsAWait(t *testing.T) {
 			fake := doorImageFake(t, dir)
 			image := "registry.example.com/shop/web"
 			fakeManifest(t, dir, plainManifest("web"), image+":1")
-			if reached == "copying" {
+			switch reached {
+			case "copying":
 				write(t, filepath.Join(dir, "slowcopy"), "", 0o644)
-			} else {
+			case "loading":
+				write(t, filepath.Join(dir, "slowload"), "", 0o644)
+			default:
 				// The fake's registry, slow to answer a manifest's read.
 				slow := filepath.Join(dir, "slow")
 				write(t, slow, "#!/bin/sh\ncase \"$*\" in 'buildx imagetools inspect --raw '*) touch '"+filepath.Join(dir, reached)+"'; exec sleep 30 ;; esac\nexec '"+fake+"' \"$@\"\n", 0o755)
