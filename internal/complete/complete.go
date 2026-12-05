@@ -129,19 +129,29 @@ func Complete(cwd string, words []string, environ []string) Result {
 		r.Directive = DirectiveNoFileComp | serversOnly(r)
 		return r
 	}
+	if strings.HasPrefix(words[0], "@") {
+		return completeRemote(cwd, projectDir, strings.TrimPrefix(words[0], "@"), words[1:], environ)
+	}
+	return withHelp(words, completeLocal(cwd, projectDir, words, environ))
+}
 
+// completeLocal completes the words of a flag, or a command, without an address.
+func completeLocal(cwd, projectDir string, words []string, environ []string) Result {
+	cur := words[len(words)-1]
+	given := words[1 : len(words)-1]
+	none := Result{Directive: DirectiveNoFileComp}
 	switch first := words[0]; {
 	case first == "--ssh-keys-generate":
-		r := Result{Directive: DirectiveNoFileComp}
+		// --for and --restricted add the key to a server: only after an address.
 		if strings.HasPrefix(cur, "-") {
-			r.Candidates = []Candidate{{"--out", "where the private key goes", GroupDevopsy}, {"--help", "how", GroupDevopsy}}
+			return options(given, cur, outCandidate)
 		}
-		return filter(r, cur)
+		return none
 	case first == howto.Flag:
 		r := Result{Directive: DirectiveNoFileComp}
 		switch {
 		case len(words) == 2 && strings.HasPrefix(cur, "-"):
-			r.Candidates = []Candidate{{howto.AllFlag, "every topic, with a table of contents", GroupDevopsy}, {"--help", "how", GroupDevopsy}}
+			r.Candidates = []Candidate{{howto.AllFlag, "every topic, with a table of contents", GroupDevopsy}}
 		case len(words) == 2:
 			for _, t := range howto.Topics {
 				r.Candidates = append(r.Candidates, Candidate{string(t.Name), t.Summary, GroupDevopsy})
@@ -152,7 +162,7 @@ func Complete(cwd string, words []string, environ []string) Result {
 		if len(words) == 2 && !strings.HasPrefix(cur, "-") {
 			return shellServices(projectDir, cur)
 		}
-		return Result{Directive: DirectiveNoFileComp}
+		return none
 	case first == "--debug":
 		r := Result{Directive: DirectiveNoFileComp}
 		switch {
@@ -160,6 +170,8 @@ func Complete(cwd string, words []string, environ []string) Result {
 			for _, t := range []string{"environments", "env", "capabilities", "labels", "imports", "schema"} {
 				r.Candidates = append(r.Candidates, Candidate{Value: t})
 			}
+		case words[1] == "env" && strings.HasPrefix(cur, "-"):
+			return options(given, cur, showCandidate)
 		case len(words) == 3 && words[1] == "environments":
 			for _, t := range remote.Targets(projectDir) {
 				r.Candidates = append(r.Candidates, Candidate{Value: t.Name})
@@ -167,40 +179,42 @@ func Complete(cwd string, words []string, environ []string) Result {
 		}
 		return filter(r, cur)
 	case first == "--env":
-		return showFlag(words, cur)
+		return flagsOnly(given, cur, showCandidate)
 	case first == "--status" || first == "--server-info":
-		r := Result{Directive: DirectiveNoFileComp}
-		if len(words) == 2 {
-			r.Candidates = []Candidate{jsonCandidate, bordersCandidate, noBordersCandidate}
-		}
-		return filter(r, cur)
+		return reportFlags(given, cur)
 	case first == "--activity":
-		return activityWords(words, cur, false)
+		return activityWords(words, cur)
 	case first == "--export" || first == "--import":
 		return dataFlags(projectDir, words, cur, false)
 	case first == "--destroy":
-		r := Result{Directive: DirectiveNoFileComp}
-		if len(words) == 2 {
-			r.Candidates = []Candidate{{"--yes", "do not ask first", GroupDevopsy}}
+		return flagsOnly(given, cur, Candidate{"--yes", "do not ask first", GroupDevopsy})
+	case first == "--probe":
+		// --ip's address and the hosts are the user's to type.
+		if (len(given) > 0 && given[len(given)-1] == "--ip") || !strings.HasPrefix(cur, "-") {
+			return none
 		}
-		return filter(r, cur)
+		return options(given, cur, Candidate{"--ip", "the server's address, which each host should point at", GroupDevopsy})
+	case first == "--ai-skill":
+		list := []Candidate{{"--stub", "the short form, which sends the agent to this command", GroupDevopsy},
+			{"install", "write it into the project, for its agents", GroupDevopsy}}
+		if slices.Contains(given, "install") {
+			list = append(list, Candidate{"--global", "under $HOME instead of the project", GroupDevopsy})
+		}
+		return flagsOnly(given, cur, list...)
 	case first == "--completion":
 		if len(words) == 2 {
-			var r Result
+			r := Result{Directive: DirectiveNoFileComp}
 			for _, s := range Shells {
 				r.Candidates = append(r.Candidates, Candidate{Value: s})
 			}
-			r.Directive = DirectiveNoFileComp
 			return filter(r, cur)
 		}
-		return Result{Directive: DirectiveNoFileComp}
-	case strings.HasPrefix(first, "@"):
-		return completeRemote(cwd, projectDir, strings.TrimPrefix(first, "@"), words[1:], environ)
+		return none
 	case first == "--":
 		// Compose's, whatever the project's commands are.
 		return Result{Delegate: composeDelegate(cwd, projectDir, words[1:], environ)}
 	case strings.HasPrefix(first, "-"):
-		return Result{Directive: DirectiveNoFileComp}
+		return none
 	}
 	return completeCommand(cwd, projectDir, words, environ)
 }
@@ -208,14 +222,13 @@ func Complete(cwd string, words []string, environ []string) Result {
 // dataFlags completes --export and --import: a service, which
 // completion leaves to the user (its label may come from a variable only
 // compose resolves), then --yes for --import, and on a target
-// (onTarget) --resolved and --accept-image (a service), and --help
-// first.
+// (onTarget) --resolved and --accept-image (a service).
 func dataFlags(projectDir string, words []string, cur string, onTarget bool) Result {
 	given := words[1 : len(words)-1]
 	if onTarget && words[0] == "--import" && len(given) > 0 && given[len(given)-1] == "--accept-image" {
 		return shellServices(projectDir, cur)
 	}
-	list := []Candidate{{"--help", "what it moves, and how", GroupDevopsy}}
+	var list []Candidate
 	if words[0] == "--import" {
 		list = append(list, Candidate{"--yes", "on a target, do not ask for the environment's name", GroupDevopsy})
 		if onTarget {
@@ -223,16 +236,52 @@ func dataFlags(projectDir string, words []string, cur string, onTarget bool) Res
 				Candidate{"--accept-image", "run a database's own image on the imported data, its history over", GroupDevopsy})
 		}
 	}
+	return options(given, cur, list...)
+}
+
+// options offers those of list not given yet (given: the flag's words before the one typed),
+// as typed so far: each once.
+func options(given []string, cur string, list ...Candidate) Result {
 	r := Result{Directive: DirectiveNoFileComp}
 	for _, c := range list {
-		if !slices.Contains(given, c.Value) && (c.Value != "--help" || len(given) == 0) {
+		if !slices.Contains(given, c.Value) {
 			r.Candidates = append(r.Candidates, c)
 		}
 	}
 	return filter(r, cur)
 }
 
-// helpCandidate is a flag's --help, after an address.
+// flagsOnly is options while every word given is one of list, else nothing: a flag whose words
+// are those alone.
+func flagsOnly(given []string, cur string, list ...Candidate) Result {
+	for _, w := range given {
+		if !slices.ContainsFunc(list, func(c Candidate) bool { return c.Value == w }) {
+			return Result{Directive: DirectiveNoFileComp}
+		}
+	}
+	return options(given, cur, list...)
+}
+
+// withHelp adds --help right after a flag that has help (words: the flag, then the word
+// typed), when that word starts with - or devopsy's own words (GroupDevopsy) are offered there,
+// not values alone (a service, a shell): `devopsy <flag> --help` prints its help, and --help is
+// offered nowhere else, so every branch leaves it out.
+func withHelp(words []string, r Result) Result {
+	cur := words[len(words)-1]
+	if len(words) != 2 || cli.RemoteCommandHelp[words[0]] == "" || r.Delegate != nil || !strings.HasPrefix(helpCandidate.Value, cur) {
+		return r
+	}
+	if !strings.HasPrefix(cur, "-") && !slices.ContainsFunc(r.Candidates, func(c Candidate) bool { return c.Group == GroupDevopsy }) {
+		return r
+	}
+	if !slices.ContainsFunc(r.Candidates, func(c Candidate) bool { return c.Value == helpCandidate.Value }) {
+		r.Candidates = append(r.Candidates, helpCandidate)
+	}
+	r.Directive = r.Directive&^DirectiveNoSpace | DirectiveNoFileComp
+	return r
+}
+
+// helpCandidate is a flag's --help, right after it (withHelp).
 var helpCandidate = Candidate{"--help", "what it runs, and how", GroupDevopsy}
 
 // jsonCandidate is the reports' --json (--status's, --server-info's,
@@ -246,13 +295,19 @@ var bordersCandidate = Candidate{"--borders", "the same in boxes", GroupDevopsy}
 // noBordersCandidate is the same commands' --no-borders.
 var noBordersCandidate = Candidate{"--no-borders", "the same without boxes, whatever the config says", GroupDevopsy}
 
-// showFlag completes --env's one option.
-func showFlag(words []string, cur string) Result {
-	r := Result{Directive: DirectiveNoFileComp}
-	if len(words) == 2 {
-		r.Candidates = []Candidate{{"--show", "secrets too", GroupDevopsy}}
+// showCandidate is --env's and --debug env's --show.
+var showCandidate = Candidate{"--show", "secrets too", GroupDevopsy}
+
+// outCandidate is --ssh-keys-generate's --out.
+var outCandidate = Candidate{"--out", "where the private key goes", GroupDevopsy}
+
+// reportFlags completes --status's and --server-info's words: one of --json, --borders and
+// --no-borders.
+func reportFlags(given []string, cur string) Result {
+	if len(given) > 0 {
+		return Result{Directive: DirectiveNoFileComp}
 	}
-	return filter(r, cur)
+	return options(given, cur, jsonCandidate, bordersCandidate, noBordersCandidate)
 }
 
 // completeCommand completes `<command> [args...]`, run without a target
@@ -293,7 +348,6 @@ func completeRemote(cwd, projectDir, name string, words []string, environ []stri
 		}
 	}
 	cur := words[len(words)-1]
-	none := Result{Directive: DirectiveNoFileComp}
 
 	if len(words) == 1 {
 		r := Result{Candidates: projectCommands(projectDir, true)}
@@ -317,34 +371,21 @@ func completeRemote(cwd, projectDir, name string, words []string, environ []stri
 		r.Directive = DirectiveNoFileComp
 		return r
 	}
+	return withHelp(words, remoteWords(cwd, projectDir, words, user, environ))
+}
 
-	// flags offers those of list not given yet, while every word so far is
-	// one of them; --help only first.
-	flags := func(list []Candidate) Result {
-		given := words[1 : len(words)-1]
-		var r Result
-		for _, w := range given {
-			if !slices.ContainsFunc(list, func(c Candidate) bool { return c.Value == w }) {
-				return none
-			}
-		}
-		for _, c := range list {
-			if !slices.Contains(given, c.Value) && (c.Value != "--help" || len(given) == 0) {
-				r.Candidates = append(r.Candidates, c)
-			}
-		}
-		r = filter(r, cur)
-		r.Directive = DirectiveNoFileComp
-		return r
-	}
-	help := helpCandidate
+// remoteWords completes the words of a flag, or a command, after an address; user says the
+// address is an alias, whose values never come from the project's .env.
+func remoteWords(cwd, projectDir string, words []string, user bool, environ []string) Result {
+	cur := words[len(words)-1]
+	given := words[1 : len(words)-1]
+	none := Result{Directive: DirectiveNoFileComp}
 	switch words[0] {
 	case "--release", "--release-sync", "--release-no-sync", "--rollback":
 		// It takes no command: its steps are in config.yaml.
-		if len(words) > 2 && words[len(words)-2] == "--accept-image" {
+		if len(given) > 0 && given[len(given)-1] == "--accept-image" {
 			return shellServices(projectDir, cur)
 		}
-		given := words[1 : len(words)-1]
 		for i := 0; i < len(given); i++ {
 			switch given[i] {
 			case "--accept-image":
@@ -358,45 +399,27 @@ func completeRemote(cwd, projectDir, name string, words []string, environ []stri
 		if words[0] == "--rollback" {
 			yes.Description = "accepted for scripts: a rollback never asks"
 		}
-		var r Result
-		for _, c := range []Candidate{
-			{"--accept-image", "run a database's image its data never ran, or moved past", GroupDevopsy},
-			yes,
-			help,
-		} {
-			if !slices.Contains(given, c.Value) && (c.Value != "--help" || len(given) == 0) {
-				r.Candidates = append(r.Candidates, c)
-			}
-		}
-		r = filter(r, cur)
-		r.Directive = DirectiveNoFileComp
-		return r
-	case "--reload", "--inherit":
-		return flags([]Candidate{help})
+		return options(given, cur, Candidate{"--accept-image", "run a database's image its data never ran, or moved past", GroupDevopsy}, yes)
 	case "--destroy":
-		return flags([]Candidate{{"--yes", "do not ask for the environment's name", GroupDevopsy},
-			{"--purge", "the project's and instance's .env too, once no environment is left", GroupDevopsy}, help})
+		return flagsOnly(given, cur, Candidate{"--yes", "do not ask for the environment's name", GroupDevopsy},
+			Candidate{"--purge", "the project's and instance's .env too, once no environment is left", GroupDevopsy})
 	case "--status", "--server-info":
-		// One of --json, --borders and --no-borders.
-		if slices.ContainsFunc(words, func(w string) bool { return w == "--json" || w == "--borders" || w == "--no-borders" }) {
-			return flags([]Candidate{help})
-		}
-		return flags([]Candidate{jsonCandidate, bordersCandidate, noBordersCandidate, help})
+		return reportFlags(given, cur)
 	case "--activity":
-		return activityWords(words, cur, true)
+		return activityWords(words, cur)
 	case "--server-setup":
 		// --root takes a directory on the server, which nothing here can list.
-		if i := slices.Index(words, "--root"); i == len(words)-2 {
-			return Result{Directive: DirectiveNoFileComp}
-		} else if i > 0 {
-			words = slices.Delete(slices.Clone(words), i+1, i+2)
+		if i := slices.Index(given, "--root"); i >= 0 && i == len(given)-1 {
+			return none
+		} else if i >= 0 {
+			given = slices.Delete(slices.Clone(given), i+1, i+2)
 		}
-		return flags([]Candidate{{"--yes", "keep what someone changed, restart Docker only with no container running", GroupDevopsy},
-			{"--root", "where releases live: a directory, named as releases: root", GroupDevopsy}, help})
+		return flagsOnly(given, cur, Candidate{"--yes", "keep what someone changed, restart Docker only with no container running", GroupDevopsy},
+			Candidate{"--root", "where releases live: a directory, named as releases: root", GroupDevopsy})
 	case "--gc":
-		return flags([]Candidate{{"--dry-run", "list what it would remove, ask nothing", GroupDevopsy}, {"--yes", "remove without asking", GroupDevopsy}, help})
+		return flagsOnly(given, cur, Candidate{"--dry-run", "list what it would remove, ask nothing", GroupDevopsy}, Candidate{"--yes", "remove without asking", GroupDevopsy})
 	case "--reboot":
-		return flags([]Candidate{{"--yes", "reboot without asking for the hostname", GroupDevopsy}, help})
+		return flagsOnly(given, cur, Candidate{"--yes", "reboot without asking for the hostname", GroupDevopsy})
 	case "--project-users":
 		switch {
 		case len(words) == 2:
@@ -404,40 +427,53 @@ func completeRemote(cwd, projectDir, name string, words []string, environ []stri
 				{"list", "the project users", GroupDevopsy},
 				{"add", "make a project's user", GroupDevopsy},
 				{"remove", "drop a project user's keys, or all it holds", GroupDevopsy},
-				{"setup", "set the server up for project users", GroupDevopsy}, help}, Directive: DirectiveNoFileComp}, cur)
+				{"setup", "set the server up for project users", GroupDevopsy}}, Directive: DirectiveNoFileComp}, cur)
 		case words[1] == "setup" && strings.HasPrefix(cur, "-"):
-			return filter(Result{Candidates: []Candidate{{"--yes", "apply what is missing without asking", GroupDevopsy}, help}, Directive: DirectiveNoFileComp}, cur)
+			return options(given, cur, Candidate{"--yes", "apply what is missing without asking", GroupDevopsy})
+		// remove <project> [--destroy [--yes]], in that order.
+		case words[1] == "remove" && len(given) == 2:
+			return options(given, cur, Candidate{"--destroy", "then everything it holds, its Unix user included", GroupDevopsy})
+		case words[1] == "remove" && len(given) == 3 && given[2] == "--destroy":
+			return options(given, cur, Candidate{"--yes", "do not ask for the project's name", GroupDevopsy})
 		}
-		return Result{Directive: DirectiveNoFileComp}
+		return none
 	case "--ssh-keys-generate":
 		// A name, --for's project and --out's file are the user's to type.
-		r := Result{Directive: DirectiveNoFileComp}
-		if strings.HasPrefix(cur, "-") {
-			r.Candidates = []Candidate{{"--for", "a project user's key", GroupDevopsy},
-				{"--restricted", "a machine's key: commands only, no forwarding", GroupDevopsy},
-				{"--out", "where the private key goes", GroupDevopsy}, help}
+		if (len(given) > 0 && (given[len(given)-1] == "--for" || given[len(given)-1] == "--out")) || !strings.HasPrefix(cur, "-") {
+			return none
 		}
-		return filter(r, cur)
+		return options(given, cur, forCandidate, restrictedCandidate, outCandidate)
 	case "--ssh-keys":
-		switch {
-		case len(words) == 2:
-			r := Result{Candidates: []Candidate{{"list", "the authorized keys", GroupDevopsy}, {"add", "authorize a public key file", GroupDevopsy}, {"remove", "remove a key by fingerprint or comment", GroupDevopsy}}, Directive: DirectiveNoFileComp}
-			return filter(r, cur)
-		case words[1] == "add" && len(words) == 3 && !strings.HasPrefix(cur, "-"):
-			return Result{} // a file
-		case words[1] == "add" && strings.HasPrefix(cur, "-"):
-			return filter(Result{Candidates: []Candidate{{"--restricted", "a machine's key: commands only, no forwarding", GroupDevopsy}, help}, Directive: DirectiveNoFileComp}, cur)
+		// --for <project> goes anywhere, its project the user's to type.
+		forGiven := slices.Contains(given, "--for")
+		if len(given) > 0 && given[len(given)-1] == "--for" {
+			return none
+		} else if i := slices.Index(given, "--for"); i >= 0 {
+			given = slices.Delete(slices.Clone(given), i, i+2)
 		}
-		return Result{Directive: DirectiveNoFileComp}
+		switch {
+		case len(given) == 0 && strings.HasPrefix(cur, "-"):
+			if forGiven {
+				return none
+			}
+			return options(given, cur, forCandidate)
+		case len(given) == 0:
+			return filter(Result{Candidates: []Candidate{{"list", "the authorized keys", GroupDevopsy}, {"add", "authorize a public key file", GroupDevopsy}, {"remove", "remove a key by fingerprint or comment", GroupDevopsy}}, Directive: DirectiveNoFileComp}, cur)
+		case given[0] == "add" && len(given) == 1 && !strings.HasPrefix(cur, "-"):
+			return Result{} // a file
+		case given[0] == "add" && strings.HasPrefix(cur, "-"):
+			return options(given, cur, restrictedCandidate)
+		}
+		return none
 	case "--releases":
 		// Ids are the server's: never offered.
 		if len(words) == 2 {
-			return filter(Result{Candidates: []Candidate{{"remove", "remove releases and the images only they hold", GroupDevopsy}, bordersCandidate, noBordersCandidate, help}, Directive: DirectiveNoFileComp}, cur)
+			return filter(Result{Candidates: []Candidate{{"remove", "remove releases and the images only they hold", GroupDevopsy}, bordersCandidate, noBordersCandidate}, Directive: DirectiveNoFileComp}, cur)
 		}
 		if words[1] == "remove" {
-			return filter(Result{Candidates: []Candidate{{"failed", "every failed release", GroupDevopsy}, {"--yes", "do not ask first", GroupDevopsy}, help}, Directive: DirectiveNoFileComp}, cur)
+			return options(given, cur, Candidate{"failed", "every failed release", GroupDevopsy}, Candidate{"--yes", "do not ask first", GroupDevopsy})
 		}
-		return Result{Directive: DirectiveNoFileComp}
+		return none
 	case "--snapshots":
 		// Ids are the server's: never offered.
 		if len(words) == 2 {
@@ -445,42 +481,39 @@ func completeRemote(cwd, projectDir, name string, words []string, environ []stri
 				{"restore", "bring a snapshot back: data, code, images", GroupDevopsy},
 				{"remove", "remove snapshots and the images only they hold", GroupDevopsy},
 				{"export", "a snapshot to stdout, one tar", GroupDevopsy},
-				{"import", "a snapshot from stdin", GroupDevopsy}, bordersCandidate, noBordersCandidate, help}, Directive: DirectiveNoFileComp}, cur)
+				{"import", "a snapshot from stdin", GroupDevopsy}, bordersCandidate, noBordersCandidate}, Directive: DirectiveNoFileComp}, cur)
 		}
 		switch words[1] {
 		case "restore":
-			return filter(Result{Candidates: []Candidate{{"--no-code", "the data alone, under the current release", GroupDevopsy}, {"--with-env", "its shared/.env too", GroupDevopsy}, {"--yes", "do not ask first", GroupDevopsy}, help}, Directive: DirectiveNoFileComp}, cur)
+			// --accept-image, which takes services, only with --no-code.
+			if given[len(given)-1] == "--accept-image" {
+				return shellServices(projectDir, cur)
+			}
+			list := []Candidate{{"--no-code", "the data alone, under the current release", GroupDevopsy}}
+			if slices.Contains(given, "--no-code") {
+				list = append(list, Candidate{"--accept-image", "run a database's image its data never ran, or moved past", GroupDevopsy})
+			}
+			list = append(list, Candidate{"--with-env", "its shared/.env too", GroupDevopsy}, Candidate{"--yes", "do not ask first", GroupDevopsy})
+			return options(given, cur, list...)
 		case "remove":
-			return filter(Result{Candidates: []Candidate{{"--yes", "do not ask first", GroupDevopsy}, help}, Directive: DirectiveNoFileComp}, cur)
+			return options(given, cur, Candidate{"--yes", "do not ask first", GroupDevopsy})
 		}
-		return Result{Directive: DirectiveNoFileComp}
+		return none
 	case "--sync", "--reset":
-		if len(words) > 2 && words[len(words)-2] == "--accept-image" {
+		if len(given) > 0 && given[len(given)-1] == "--accept-image" {
 			return shellServices(projectDir, cur)
 		}
-		given := words[1 : len(words)-1]
-		var r Result
-		for _, c := range []Candidate{
-			{"--accept-image", "run a database's own image on the copy, its history over", GroupDevopsy},
-			{"--yes", "do not ask for the environment's name", GroupDevopsy},
-			help,
-		} {
-			if !slices.Contains(given, c.Value) && (c.Value != "--help" || len(given) == 0) {
-				r.Candidates = append(r.Candidates, c)
-			}
-		}
-		r = filter(r, cur)
-		r.Directive = DirectiveNoFileComp
-		return r
+		return options(given, cur, Candidate{"--accept-image", "run a database's own image on the copy, its history over", GroupDevopsy},
+			Candidate{"--yes", "do not ask for the environment's name", GroupDevopsy})
 	case "--vars", "--vars-instance", "--vars-project":
 		r := Result{Directive: DirectiveNoFileComp}
 		switch {
 		case len(words) == 2 && strings.HasPrefix(cur, "-"):
-			r.Candidates = []Candidate{{"--show", "secrets too", GroupDevopsy}}
+			r.Candidates = []Candidate{showCandidate}
 		case len(words) == 2:
 			r.Candidates = []Candidate{{"get", "one value", GroupDevopsy}, {"set", "set variables", GroupDevopsy}, {"unset", "remove variables", GroupDevopsy}}
 		case words[1] == "set" && strings.HasPrefix(cur, "-"):
-			r.Candidates = []Candidate{{"--show", "echo what you type at the prompt", GroupDevopsy}}
+			return options(given, cur, Candidate{"--show", "echo what you type at the prompt", GroupDevopsy})
 		case words[1] == "set" && projectDir != "" && !user:
 			// A user-level target never takes values from a project's .env.
 			// The keys of the project's .env: what set copies from.
@@ -515,24 +548,34 @@ func completeRemote(cwd, projectDir, name string, words []string, environ []stri
 			}
 			return filter(r, cur)
 		}
+		if words[1] == "env" && strings.HasPrefix(cur, "-") {
+			return options(given, cur, showCandidate)
+		}
 		return none
 	case "--env":
-		return showFlag(words, cur)
+		return flagsOnly(given, cur, showCandidate)
 	case "--export", "--import":
 		return dataFlags(projectDir, words, cur, true)
 	case "--shell-host":
-		r := Result{Directive: DirectiveNoFileComp}
-		if len(words) == 2 {
-			r.Candidates = []Candidate{{"--root", "as root, in its home", GroupDevopsy}}
-		}
-		return filter(r, cur)
-	case "--ssh-config", "--environments", "--upgrade", "--log", "--help", "-h":
+		return flagsOnly(given, cur, Candidate{"--root", "as root, in its home", GroupDevopsy})
+	case "-h":
 		return none
 	case "--":
 		return Result{Delegate: composeDelegate(cwd, projectDir, words[1:], environ)}
 	}
+	// devopsy's other flags take nothing completion lists (--log's id, --upgrade's version);
+	// any other word is a command.
+	if slices.ContainsFunc(remoteCommands, func(c Candidate) bool { return c.Value == words[0] }) {
+		return none
+	}
 	return completeCommand(cwd, projectDir, words, environ)
 }
+
+// forCandidate is --ssh-keys' and --ssh-keys-generate's --for.
+var forCandidate = Candidate{"--for", "a project user's key", GroupDevopsy}
+
+// restrictedCandidate is the same flags' --restricted.
+var restrictedCandidate = Candidate{"--restricted", "a machine's key: commands only, no forwarding", GroupDevopsy}
 
 // shellServices completes --shell's service from the local compose files.
 func shellServices(projectDir, cur string) Result {
@@ -666,24 +709,15 @@ func serversOnly(r Result) int {
 
 // activityWords completes --activity's words (words from the flag on, cur the word typed):
 // nothing after --since, whose age nothing lists, else --since, --follow, then --json or one of
-// the borders' flags, each once, and --help first alone where help is offered.
-func activityWords(words []string, cur string, help bool) Result {
+// the borders' flags, each once.
+func activityWords(words []string, cur string) Result {
 	given := words[1 : len(words)-1]
-	r := Result{Directive: DirectiveNoFileComp}
 	if len(given) > 0 && given[len(given)-1] == "--since" {
-		return r
+		return Result{Directive: DirectiveNoFileComp}
 	}
-	report := slices.ContainsFunc(given, func(w string) bool { return w == "--json" || w == "--borders" || w == "--no-borders" })
-	for _, c := range []Candidate{{"--since", "how far back to read: days (7d) or a duration (36h, 90m)", GroupDevopsy}, {"--follow", "then each line as it is written, until interrupted", GroupDevopsy}, jsonCandidate, bordersCandidate, noBordersCandidate, helpCandidate} {
-		switch {
-		case slices.Contains(given, c.Value):
-		case c.Value == "--help" && (!help || len(given) > 0):
-		case report && c.Value != "--since" && c.Value != "--follow" && c.Value != "--help":
-		default:
-			r.Candidates = append(r.Candidates, c)
-		}
+	list := []Candidate{{"--since", "how far back to read: days (7d) or a duration (36h, 90m)", GroupDevopsy}, {"--follow", "then each line as it is written, until interrupted", GroupDevopsy}}
+	if !slices.ContainsFunc(given, func(w string) bool { return w == "--json" || w == "--borders" || w == "--no-borders" }) {
+		list = append(list, jsonCandidate, bordersCandidate, noBordersCandidate)
 	}
-	r = filter(r, cur)
-	r.Directive = DirectiveNoFileComp
-	return r
+	return options(given, cur, list...)
 }

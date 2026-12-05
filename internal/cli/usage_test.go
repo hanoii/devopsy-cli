@@ -27,11 +27,11 @@ func TestFlagUsage(t *testing.T) {
 		{"--status", "", "prod", []string{"devopsy @prod --status [--json | --borders | --no-borders]"}},
 		// The forms of the flag itself, its help's first form's words where it says [...].
 		{"--release-sync", "", "prod", []string{"devopsy @prod --release-sync [--accept-image <service>,...] [--yes]"}},
-		{"--vars-instance", "", "prod", []string{"devopsy @prod --vars-instance [--show | get KEY | set [--show] KEY... | unset KEY...]"}},
+		{"--vars-instance", "", "prod", []string{"devopsy @prod --vars-instance [--show | get <KEY> | set [--show] <KEY>... | unset <KEY>...]"}},
 		// A subcommand's own form; one no form starts keeps them all.
 		{"--snapshots", "export", "prod", []string{"devopsy @prod --snapshots export <id> > <file>"}},
-		{"--releases", "remove", "prod", []string{"devopsy @prod --releases remove <id|failed>... [--yes]"}},
-		{"--releases", "drop", "prod", []string{"devopsy @prod --releases [--borders | --no-borders]", "devopsy @prod --releases remove <id|failed>... [--yes]"}},
+		{"--releases", "remove", "prod", []string{"devopsy @prod --releases remove <id>|failed... [--yes]"}},
+		{"--releases", "drop", "prod", []string{"devopsy @prod --releases [--borders | --no-borders]", "devopsy @prod --releases remove <id>|failed... [--yes]"}},
 		// A form wrapped onto further lines is one line.
 		{"--project-users", "", "vm1:", []string{"devopsy @vm1: --project-users [list | add <project> | remove <project> [--destroy [--yes]] | setup [<directory>] [--yes]]"}},
 		// The same form under two addresses is said once.
@@ -42,7 +42,7 @@ func TestFlagUsage(t *testing.T) {
 		{"--server-info", "", "vm1:", []string{"devopsy @vm1: --server-info [--json | --borders | --no-borders]"}},
 		// No help: its row.
 		{"--completion", "", "", []string{"devopsy --completion <shell>"}},
-		{"--upgrade", "", "", []string{"devopsy --upgrade [vX.Y.Z]"}},
+		{"--upgrade", "", "", []string{"devopsy --upgrade [<vX.Y.Z>]"}},
 		{"--no-such-flag", "", "", nil},
 	} {
 		if got := FlagUsage(c.flag, c.sub, c.address, c.address); !slices.Equal(got, c.want) {
@@ -69,7 +69,7 @@ func TestUsageErrorErr(t *testing.T) {
 	}{
 		{UsageError{Flag: "--reload", Word: "--yes", Address: "prod"}, "--reload takes no --yes", []string{"usage: devopsy @prod --reload"}},
 		{UsageError{Flag: "--export", Needs: "<service>"}, "--export needs <service>", []string{"usage: devopsy --export <service>"}},
-		{UsageError{Flag: "--vars get", Word: "a", Address: "prod", Details: []string{"why"}}, "--vars get takes no a", []string{"usage: devopsy @prod --vars [--show | get KEY | set [--show] KEY... | unset KEY...]", "why"}},
+		{UsageError{Flag: "--vars get", Word: "a", Address: "prod", Details: []string{"why"}}, "--vars get takes no a", []string{"usage: devopsy @prod --vars [--show | get <KEY> | set [--show] <KEY>... | unset <KEY>...]", "why"}},
 		{UsageError{Flag: "--hidden-step", Word: "x", Usage: "--hidden-step <id>"}, "--hidden-step takes no x", []string{"usage: devopsy --hidden-step <id>"}},
 		{UsageError{Flag: "--hidden-step", Word: "x"}, "--hidden-step takes no x", nil},
 	} {

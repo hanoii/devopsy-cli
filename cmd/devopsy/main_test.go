@@ -469,7 +469,7 @@ func TestRemoteSubcommandHelp(t *testing.T) {
 	if out, _ := runDevopsy(t, filepath.Join(tmp, "app"), []string{"DEVOPSY_SERVER=nowhere.invalid", "DEVOPSY_SSH_COMMAND=false"}, "@prod", "--shell", "app", "--help"); out == cli.RemoteCommandHelp["--shell"] {
 		t.Errorf("@prod --shell app --help printed devopsy's help:\n%s", out)
 	}
-	if out, code := runDevopsy(t, outside, nil, "--init", "--help"); code != 0 || !strings.HasPrefix(out, "Usage: devopsy --init [project]\n") || fileExists(filepath.Join(outside, ".devopsy")) {
+	if out, code := runDevopsy(t, outside, nil, "--init", "--help"); code != 0 || !strings.HasPrefix(out, "Usage: devopsy --init [<project>]\n") || fileExists(filepath.Join(outside, ".devopsy")) {
 		t.Errorf("--init --help (%d):\n%s", code, out)
 	}
 	// Server commands, on a server named alone or not resolvable at all.
@@ -2232,16 +2232,16 @@ func TestUsageErrors(t *testing.T) {
 		{[]string{"@prod", "--release", "--from"}, "devopsy: error: --release takes no --from\n", false},
 		{[]string{"@prod", "--release-sync", "--accept-image"}, "devopsy: error: --release-sync --accept-image needs <service>[,<service>...]\ndevopsy: | usage: devopsy @prod --release-sync ", false},
 		{[]string{"@prod", "--releases", "drop", "x"}, "devopsy: error: --releases takes no drop\n", false},
-		{[]string{"@prod", "--releases", "remove"}, "devopsy: error: --releases remove needs <id|failed>...\ndevopsy: | usage: devopsy @prod --releases remove <id|failed>... [--yes]\n", false},
+		{[]string{"@prod", "--releases", "remove"}, "devopsy: error: --releases remove needs <id>|failed...\ndevopsy: | usage: devopsy @prod --releases remove <id>|failed... [--yes]\n", false},
 		{[]string{"@prod", "--releases", "--borders", "--no-borders"}, "devopsy: error: --releases --borders takes no --no-borders\n", false},
 		{[]string{"@prod", "--snapshots", "export"}, "devopsy: error: --snapshots export needs <id>\ndevopsy: | usage: devopsy @prod --snapshots export <id> > <file>\n", false},
 		{[]string{"@prod", "--snapshots", "import", "x"}, "devopsy: error: --snapshots import takes no x\n", false},
 		{[]string{"@prod", "--snapshots", "restore"}, "devopsy: error: --snapshots restore needs <id>\n", false},
 		{[]string{"@prod", "--snapshots", "restore", "1", "--accept-image", "app"}, "devopsy: error: --snapshots restore takes no --accept-image\n", false},
 		{[]string{"@prod", "--snapshots", "--borders", "remove", "1"}, "devopsy: error: --snapshots remove takes no --borders\n", false},
-		{[]string{"@prod", "--vars", "get"}, "devopsy: error: --vars get needs KEY\n", false},
+		{[]string{"@prod", "--vars", "get"}, "devopsy: error: --vars get needs <KEY>\n", false},
 		{[]string{"@prod", "--vars", "get", "A", "B"}, "devopsy: error: --vars get takes no B\n", false},
-		{[]string{"@prod", "--vars", "set"}, "devopsy: error: --vars set needs KEY...\n", false},
+		{[]string{"@prod", "--vars", "set"}, "devopsy: error: --vars set needs <KEY>...\n", false},
 		{[]string{"@prod", "--vars", "set", "A=b"}, "devopsy: error: --vars set takes no A=b\n", false},
 		{[]string{"@prod", "--vars", "frob"}, "devopsy: error: --vars takes no frob\n", false},
 		{[]string{"@prod", "--vars", "get", "--show", "A"}, "devopsy: error: --vars get takes no --show\n", false},
@@ -2276,13 +2276,13 @@ func TestUsageErrors(t *testing.T) {
 		{[]string{srv, "--environments", "x"}, "devopsy: error: --environments takes no x\n", false},
 		{[]string{srv, "--upgrade", "v1", "v2"}, "devopsy: error: --upgrade v1 takes no v2\n", false},
 		{[]string{srv, "--upgrade", "notatag"}, "devopsy: error: --upgrade takes no notatag\n", false},
-		{[]string{"--upgrade", "--x"}, "devopsy: error: --upgrade takes no --x\ndevopsy: | usage: devopsy --upgrade [vX.Y.Z]\n", false},
+		{[]string{"--upgrade", "--x"}, "devopsy: error: --upgrade takes no --x\ndevopsy: | usage: devopsy --upgrade [<vX.Y.Z>]\n", false},
 		{[]string{"--upgrade", "notatag"}, "devopsy: error: --upgrade takes no notatag\n", false},
 		{[]string{srv, "--match-server-version", "x"}, "devopsy: error: --match-server-version takes no x\n", false},
 		{[]string{srv, "--ssh-config", "x"}, "devopsy: error: --ssh-config takes no x\n", false},
 		{[]string{srv, "--shell-host", "--root", "x"}, "devopsy: error: --shell-host --root takes no x\n", false},
-		{[]string{"--upgrade", "v1", "v2"}, "devopsy: error: --upgrade v1 takes no v2\ndevopsy: | usage: devopsy --upgrade [vX.Y.Z]\n", false},
-		{[]string{"--init", "a", "b"}, "devopsy: error: --init a takes no b\ndevopsy: | usage: devopsy --init [project]\n", false},
+		{[]string{"--upgrade", "v1", "v2"}, "devopsy: error: --upgrade v1 takes no v2\ndevopsy: | usage: devopsy --upgrade [<vX.Y.Z>]\n", false},
+		{[]string{"--init", "a", "b"}, "devopsy: error: --init a takes no b\ndevopsy: | usage: devopsy --init [<project>]\n", false},
 		{[]string{"--completion"}, "devopsy: error: --completion needs bash|fish|zsh\ndevopsy: | usage: devopsy --completion <shell>\n", false},
 		{[]string{"--completion", "tcsh"}, "devopsy: error: --completion takes no tcsh\n", false},
 		{[]string{"--ai-skill", "print"}, "devopsy: error: --ai-skill takes no print\n", false},
@@ -2314,7 +2314,7 @@ func TestUsageErrors(t *testing.T) {
 		{[]string{"--version", "x"}, "devopsy: error: --version takes no x\ndevopsy: | usage: devopsy --version\n", false},
 		{[]string{"--help", "x"}, "devopsy: error: --help takes no x\ndevopsy: | usage: devopsy --help\n", false},
 		{[]string{"@prod", "--help", "x"}, "devopsy: error: --help takes no x\ndevopsy: | usage: devopsy @prod --help\n", false},
-		{[]string{"--context-hash", "a", "b"}, "devopsy: error: --context-hash a takes no b\ndevopsy: | usage: devopsy --context-hash [service]\n", false},
+		{[]string{"--context-hash", "a", "b"}, "devopsy: error: --context-hash a takes no b\ndevopsy: | usage: devopsy --context-hash [<service>]\n", false},
 		{[]string{remote.SyncKeyFlag, "add", "1", "/b"}, "devopsy: error: " + remote.SyncKeyFlag + " add needs <to> reset|- <blob>\n", false},
 		// Both of the step's usages name every word an apply takes (applyUsage).
 		{[]string{remote.ServerSetupFlag, "apply", "--bogus"}, "devopsy: error: " + remote.ServerSetupFlag + " apply takes no --bogus\ndevopsy: | usage: devopsy " + remote.ServerSetupFlag + " apply " + applyUsage + "\n", false},

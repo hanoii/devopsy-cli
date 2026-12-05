@@ -20,7 +20,7 @@ import (
 )
 
 // runReleases implements devopsy @<target> --releases [--borders |
-// --no-borders | remove <id|failed>... [--yes]]: the list (in a box with
+// --no-borders | remove <id>|failed... [--yes]]: the list (in a box with
 // --borders, or by default as bordersDefault says), or releases removed with the images only they
 // hold. Ids are exact or a unique prefix, failed is every failed or
 // rolled-back release,
@@ -50,7 +50,7 @@ func runReleases(t *remote.Target, projectName string, args []string) int {
 	case len(words) > 0 && words[0] != "remove":
 		return usage(t, cli.UsageError{Flag: "--releases", Word: words[0]})
 	case len(words) == 1:
-		return usage(t, cli.UsageError{Flag: "--releases remove", Needs: "<id|failed>..."})
+		return usage(t, cli.UsageError{Flag: "--releases remove", Needs: "<id>|failed..."})
 	case borders.given != "" && len(words) > 0:
 		return usage(t, cli.UsageError{Flag: "--releases remove", Word: borders.given})
 	}
