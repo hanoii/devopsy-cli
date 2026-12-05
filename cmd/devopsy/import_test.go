@@ -300,10 +300,6 @@ func TestImportJudgedBeforeStdin(t *testing.T) {
 	// A judge whose wait ran out (the door's doorWaitRanOut) is --check-start's
 	// remote.LockGaveUpExit, and the import's exit too: nothing was read, stopped or imported, as
 	// at its images lock's wait right after (importLandingCheck, lockGaveUp).
-	//
-	// The bug this proves (review of fix/door-judge-codes): the import ends on 1 whatever its
-	// judge's exit, so a wait of the door's that ran out, 75 from a release's, a reload's and a
-	// --no-code restore's check, reaches the operator as a failure.
 	write(t, exit, "5\n", 0o644)
 	if out, code := judged(); code != remote.LockGaveUpExit || !strings.Contains(out, "devopsy: nothing imported\n") || len(s.stopped()) > 0 {
 		t.Errorf("a judge whose wait ran out: exit %d, want %d, stopped %v:\n%s", code, remote.LockGaveUpExit, s.stopped(), out)

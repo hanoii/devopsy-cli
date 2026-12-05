@@ -92,9 +92,13 @@ func runImport(cwd string, args []string) int {
 		// What it starts again after its stop (a custom stream's up, a volumes import's up for a
 		// service whose held image changed) meets the server's door, which may refuse it: judged
 		// before stdin is read, nothing of the tar needed.
-		if runCheckStart(cwd, nil) != 0 {
-			// The check said its error: this is the outcome.
+		if code := runCheckStart(cwd, nil); code != 0 {
+			// The check said its error: this is the outcome, and a wait of the door's that ran out
+			// its exit, before stdin is read or anything changed (lockGaveUp's meaning).
 			report.Info("nothing imported")
+			if code == remote.LockGaveUpExit {
+				return code
+			}
 			return 1
 		}
 	}
