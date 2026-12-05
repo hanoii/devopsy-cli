@@ -10,6 +10,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -28,6 +29,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/pathlock"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
+	"github.com/hanoii/devopsy-cli/internal/setup"
 	"github.com/hanoii/devopsy-cli/internal/testfile"
 	"github.com/hanoii/devopsy-cli/internal/uids"
 	"golang.org/x/sys/unix"
@@ -412,9 +414,13 @@ func doorFakes(t *testing.T) (acl, docker string) {
 	bin := t.TempDir()
 	acl, docker = filepath.Join(bin, "acl.log"), filepath.Join(bin, "docker.log")
 	for name, script := range map[string]string{
+		// A read whose op has a slow-<op> file beside it answers nothing for 30 seconds, for its
+		// bound to end it, and one with a fail-<op> file fails at once.
 		"sudo": `#!/bin/sh
 shift 5
 op=$1; shift
+[ ! -e "$(dirname "$0")/slow-$op" ] || exec sleep 30
+[ ! -e "$(dirname "$0")/fail-$op" ] || exit 1
 case $op in
   real) printf '%s\n' "$1" ;;
   isdir) [ -d "$1" ] ;;
@@ -764,6 +770,7 @@ case "$*" in
   *" devopsy.internal/shop-prod/routed") echo '{"Id":"sha256:r","Config":{"Labels":{"Vetted.Enable":"true"}}}' ;;
   *" devopsy.internal/shop-prod/unlisted") echo '{"Id":"sha256:u","Config":{"Labels":{"a":"b","ofelia.job-exec.x.command":"id"}}}' ;;
   *" devopsy.internal/shop-prod/described") echo '{"Id":"sha256:d","Config":{"Labels":{"org.opencontainers.image.title":"x","org.label-schema.name":"y","maintainer":"z"}}}' ;;
+  "image inspect "*) echo "Error: No such image: $5" >&2; exit 1 ;;
   *) exit 1 ;;
 esac
 `), 0o755); err != nil {
@@ -873,6 +880,7 @@ case "$*" in
   "compose "*"--profile tools config"*) echo '{"services":{"web":{},"tool":{}}}' ;;
   "compose "*" config"*) echo '{"services":{"web":{}}}' ;;
   *" devopsy.internal/shop-prod/web") echo '{"Id":"sha256:w","Config":{"Labels":{}}}' ;;
+  "image inspect "*) echo "Error: No such image: $5" >&2; exit 1 ;;
   *) exit 1 ;;
 esac
 `), 0o755); err != nil {
@@ -1441,7 +1449,7 @@ func TestDoorRefusesWhatItDidNotMake(t *testing.T) {
 // by spaces, a ref with no line not here, so a name and the digest it holds are separate
 // lines, which a test moves apart); its registry dir/registry, `<ref>|<digest>` a line,
 // what a pull of the ref gets, printed as docker pull prints it (`Digest: ...`), and what
-// buildx imagetools inspect answers; a pull of a ref listed in dir/fails fails. A claim's copy
+// buildx imagetools inspect answers (dir/slowread's refs never); a pull of a ref listed in dir/fails fails. A claim's copy
 // (imagetools create) is the layout fakeManifest wrote for the ref (spoilCopy spoils one), and
 // its load puts the image in the store (see the cases). It logs
 // every call in dir/calls, and answers compose with its arguments
@@ -1475,7 +1483,10 @@ case "$all" in
       *) echo "$ref: Pulling from a registry"; d=$(registry "$ref"); case $ref in *@*) d=${ref#*@} ;; esac; [ -n "$d" ] && echo "Digest: $d"; echo "Status: Downloaded newer image for $ref" ;;
     esac ;;
   'buildx imagetools inspect --raw '*)
-    # What a registry serves for a ref (fakeManifest), nothing for one it does not know.
+    # What a registry serves for a ref (fakeManifest), nothing for one it does not know; the
+    # read of a ref listed in dir/slowread says dir/reading and hangs on a child of its own, a
+    # registry that answers nothing.
+    grep -qxF -- "$ref" `+in("slowread")+` 2>/dev/null && { sleep 30 & touch `+in("reading")+`; wait; }
     f=`+in("raw")+`/$(printf '%s' "$ref" | tr '/:@' '___'); [ -f "$f" ] || exit 1; cat "$f" ;;
   'version --format '*) echo "linux amd64" ;;
   'container inspect --format {{range .NetworkSettings.Networks}}'*|'network ls -q --no-trunc --filter '*) echo netid ;;
@@ -1497,7 +1508,9 @@ case "$all" in
     # put first in the store under it, its id the manifest's digest, its labels those of an
     # image of that digest the store has (the same config, by content); one listed in
     # dir/unpacked says Docker's unpacking error after, and exits 0, as Docker does; with
-    # dir/loadsays, it says that file instead, and with dir/loadid the image goes by that id.
+    # dir/loadsays, it says that file instead, and with dir/loadid the image goes by that id;
+    # with dir/slowload, it says dir/loading and hangs on a child of its own.
+    [ -f `+in("slowload")+` ] && { sleep 30 & touch `+in("loading")+`; wait; }
     d=$(mktemp -d) && tar -xf - -C "$d"
     name=$(sed -n 's/.*"io.containerd.image.name":"\([^"]*\)".*/\1/p' "$d/index.json")
     fam=${name#docker.io/library/}; fam=${fam#docker.io/}
@@ -1512,7 +1525,13 @@ case "$all" in
   'image ls '*) cat `+in("names")+` 2>/dev/null ;;
   'buildx inspect '*) ;;
   'buildx build '*) cat >/dev/null ;;
-  'ps -a '*) ;;
+  'ps -a '*)
+    # What runs, as the door reads whose each container is: dir/psrows, nothing without it; a
+    # read that fails with dir/psfails, and one slow by dir/psslow's seconds, dir/listing made
+    # as it starts.
+    [ ! -f `+in("psslow")+` ] || { : >`+in("listing")+`; sleep "$(cat `+in("psslow")+`)"; }
+    [ -f `+in("psfails")+` ] && exit 1
+    cat `+in("psrows")+` 2>/dev/null; true ;;
   'ps -aq --no-trunc --filter '*) cut -d'|' -f1 `+in("containers")+` 2>/dev/null ;;
   'inspect --type container '*)
     [ -f `+in("inspectfails")+` ] && exit 1
@@ -1542,6 +1561,8 @@ case "$all" in
     # The file's descriptor was written and then handed over at its end: from its start.
     perl -e 'open(F, "<&=", $ARGV[0]) or die; seek(F, 0, 0); print while <F>;' "${f#/dev/fd/}" ;;
   'image inspect '*)
+    # With dir/inspectdown, Docker's daemon does not answer the read, as Docker says it.
+    [ -f `+in("inspectdown")+` ] && { echo "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?" >&2; exit 1; }
     e=$(entry "$ref"); [ -n "$e" ] || { echo "Error: No such image: $ref" >&2; exit 1; }
     id=$(field "$e" 2); ds=$(field "$e" 3); ts=$(field "$e" 4); ls=$(field "$e" 5); [ -n "$ls" ] || ls='{}'
     case "$all" in
@@ -2303,7 +2324,21 @@ func doorComposeHelper(dir string) {
 		}
 	}
 	// Its prod's directory, whose claim the side holds (testShopClaims), unless a test says.
-	os.Exit(side.compose(filepath.Join(dir, "none.json"), file, os.Getenv("DEVOPSY_TEST_DOOR_PROFILES"), cmp.Or(os.Getenv("DEVOPSY_TEST_DOOR_DIR"), filepath.Join(dir, "prod")), strings.Fields(os.Getenv("DEVOPSY_TEST_DOOR_VERB"))))
+	at := cmp.Or(os.Getenv("DEVOPSY_TEST_DOOR_DIR"), filepath.Join(dir, "prod"))
+	// A judge instead, an ask, of the images with DEVOPSY_TEST_DOOR_JUDGE=images, else of the
+	// vets, under the shared bound DEVOPSY_TEST_DOOR_BOUND gives (TestDoorJudgeNeverGuessesItsReleasesMode).
+	// A claim's registry read's own time, a test's short one (TestDoorPullPastFailuresWarns).
+	if d, err := time.ParseDuration(os.Getenv("DEVOPSY_TEST_DOOR_REGISTRY_WAIT")); err == nil {
+		side.registryWait = d
+	}
+	if judge, ok := os.LookupEnv("DEVOPSY_TEST_DOOR_JUDGE"); ok {
+		side.handedOver = false
+		if d, err := time.ParseDuration(os.Getenv("DEVOPSY_TEST_DOOR_BOUND")); err == nil {
+			side.bound = newSharedBound(d)
+		}
+		os.Exit(side.judge(filepath.Join(dir, "none.json"), file, os.Getenv("DEVOPSY_TEST_DOOR_PROFILES"), at, judge == "images"))
+	}
+	os.Exit(side.compose(filepath.Join(dir, "none.json"), file, os.Getenv("DEVOPSY_TEST_DOOR_PROFILES"), at, strings.Fields(os.Getenv("DEVOPSY_TEST_DOOR_VERB"))))
 }
 
 // The door's clone and mark take only a clone's directory or a take's in it (door.CloneDir):
@@ -2547,8 +2582,9 @@ func TestDoorFindsTheReleaseOfARequest(t *testing.T) {
 }
 
 // A compose request takes its release's mode from the directory it runs in: a sharer of an
-// image two services build refuses a request in a release that builds, and is no refusal in
-// one in image mode, whose builds a registry serves. In a helper process (doorComposeHelper).
+// image two services build refuses a request in a release that builds, one with no record
+// included, and is no refusal in one in image mode, whose builds a registry serves. In a helper
+// process (doorComposeHelper).
 func TestDoorComposeTakesTheReleasesMode(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -2556,12 +2592,13 @@ func TestDoorComposeTakesTheReleasesMode(t *testing.T) {
 		dir = r
 	}
 	doorImageFake(t, dir)
-	// The project user's reads: a path is itself, and a file reads as it is.
+	// The project user's reads: a path is itself, and a file reads as it is, none as the door's
+	// read says it (doorReadNone).
 	write(t, filepath.Join(dir, "sudo"), `#!/bin/sh
 shift 5
 case "$1" in
   real) printf '%s\n' "$2" ;;
-  cat) exec cat -- "$2" ;;
+  cat) [ -e "$2" ] || exit `+strconv.Itoa(doorReadNone)+`; exec cat -- "$2" ;;
   *) exit 1 ;;
 esac
 `, 0o755)
@@ -2586,6 +2623,189 @@ esac
 	write(t, filepath.Join(rel, images.RecordFile), `{"mode":"image"}`, 0o644)
 	if out, err := run(); err != nil || !strings.Contains(out, "ARGS: compose ") {
 		t.Errorf("a release in image mode refused a sharer of two builds (%v):\n%s", err, out)
+	}
+}
+
+// A judge never guesses its release's mode (imageMode, its record read as the project user under
+// the judge's shared bound): a read its time ended is a wait that ran out, doorWaitRanOut, as
+// every other read the bound ends is (runCut.ended, waitOr), and a read that failed otherwise
+// refuses, where build mode guessed would judge a release in image mode by the build devopsy
+// would make, refusing it as not here or passing a plain judge in the wrong mode. In a helper
+// process (doorComposeHelper).
+func TestDoorJudgeNeverGuessesItsReleasesMode(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		judge, record string
+		want          int
+	}{
+		"its time ended the read": {"images", `: >"$(dirname "$0")/reading"; exec sleep 30`, doorWaitRanOut},
+		"the read failed":         {"vets", `: >"$(dirname "$0")/reading"; exit 1`, doorAskRefused},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			if r, err := filepath.EvalSymlinks(dir); err == nil {
+				dir = r
+			}
+			doorImageFake(t, dir)
+			// The project user's reads: a path is itself, a file reads as it is, but the
+			// release's record, as the case says.
+			write(t, filepath.Join(dir, "sudo"), `#!/bin/sh
+shift 5
+case "$1" in
+  real) printf '%s\n' "$2" ;;
+  cat) case "$2" in */`+images.RecordFile+`) `+c.record+` ;; esac; exec cat -- "$2" ;;
+  *) exit 1 ;;
+esac
+`, 0o755)
+			rel := filepath.Join(dir, "prod", "releases", "1")
+			code := filepath.Join(rel, "code")
+			if err := os.MkdirAll(code, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			write(t, filepath.Join(rel, images.RecordFile), `{"mode":"image"}`, 0o644)
+			file := `{"name":"shop-prod","services":{"web":{"image":"registry.example.com/shop/web:1","build":{"context":"` + code + `"},"user":"10001:10001","security_opt":["no-new-privileges"]}}}`
+			h := exec.Command(os.Args[0], "-test.run", "^$")
+			h.Env = append(os.Environ(), "DEVOPSY_TEST_DOOR_COMPOSE="+dir, "DEVOPSY_TEST_DOOR_JUDGE="+c.judge, "DEVOPSY_TEST_DOOR_BOUND=1s", "DEVOPSY_TEST_DOOR_FILE="+file,
+				"DEVOPSY_TEST_DOOR_DIR="+code, "DEVOPSY_TEST_DOOR_LOG="+filepath.Join(dir, "refused.log"), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+			start := time.Now()
+			out, err := h.CombinedOutput()
+			exit := 0
+			if ee := (*exec.ExitError)(nil); errors.As(err, &ee) {
+				exit = ee.ExitCode()
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if !fileExists(filepath.Join(dir, "reading")) || time.Since(start) > 20*time.Second {
+				t.Fatalf("the control: the judge read its release's record %v, exit %d after %s:\n%s", fileExists(filepath.Join(dir, "reading")), exit, time.Since(start).Round(time.Second), out)
+			}
+			if exit != c.want {
+				t.Errorf("exit %d, want %d, said:\n%s", exit, c.want, out)
+			}
+		})
+	}
+}
+
+// A judge whose request's directory its project user did not resolve (Real) could not tell,
+// doorCouldNotTell, and says it as the failure to read it is, never as a refusal of the
+// directory. In a helper process (doorComposeHelper).
+func TestDoorJudgeWhoseDirectoryDidNotResolve(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if r, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = r
+	}
+	doorImageFake(t, dir)
+	write(t, filepath.Join(dir, "sudo"), "#!/bin/sh\nexit 1\n", 0o755)
+	code := filepath.Join(dir, "prod", "releases", "1", "code")
+	h := exec.Command(os.Args[0], "-test.run", "^$")
+	h.Env = append(os.Environ(), "DEVOPSY_TEST_DOOR_COMPOSE="+dir, "DEVOPSY_TEST_DOOR_JUDGE=vets", "DEVOPSY_TEST_DOOR_FILE="+`{"name":"shop-prod","services":{}}`,
+		"DEVOPSY_TEST_DOOR_DIR="+code, "DEVOPSY_TEST_DOOR_LOG="+filepath.Join(dir, "refused.log"), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	out, err := h.CombinedOutput()
+	exit := 0
+	if ee := (*exec.ExitError)(nil); errors.As(err, &ee) {
+		exit = ee.ExitCode()
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	if want := "devopsy: error: cannot resolve " + code + "\n"; exit != doorCouldNotTell || string(out) != want {
+		t.Errorf("exit %d, want %d, said:\n%swant:\n%s", exit, doorCouldNotTell, out, want)
+	}
+}
+
+// Every wait a request ends on says one line (waitLine), of the moment, to try again, in the
+// wait's own words alone (a claim's record's lock, naming the project and never the door's
+// space; a read the request's time ended; a start's record), whatever error carries it, and
+// exits as a wait that ran out (exitOf).
+func TestDoorSaysEveryWaitOneWay(t *testing.T) {
+	t.Parallel()
+	read := runCut{what: "resolving /home/devopsy-shop/shop/prod/code", bound: time.Second, short: true}.ended(true, errors.New("signal: killed"))
+	// The record's lock held, a second edit waits for it the judge's 200ms.
+	record := filepath.Join(t.TempDir(), "images", "shop")
+	if err := os.MkdirAll(filepath.Dir(record), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	quiet := report.New(io.Discard, false, 0)
+	held, err := recordLock(quiet, "shop", record, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Unlock()
+	_, locked := recordLock(quiet, "shop", record, newSharedBound(200*time.Millisecond))
+	edit := ""
+	if w := waitEnded(""); errors.As(locked, &w) && strings.HasPrefix(string(w), "another edit of shop's claimed images did not end in ") {
+		edit = string(w)
+	} else {
+		t.Fatalf("a second edit of the record, its wait not in the project's words: %v", locked)
+	}
+	for name, c := range map[string]struct {
+		err  error
+		says string
+	}{
+		"a claim's lock": {fmt.Errorf("refused: registry.example.com/shop/web:1: %w", locked), edit},
+		"a read's wait":  {fmt.Errorf("refused: web: %w", read), "resolving /home/devopsy-shop/shop/prod/code did not end in what was left of this check's time (a second)"},
+		"a start":        {fmt.Errorf("the live users' list /space/users: %w", waitEnded("the live users' list did not end in a minute")), "the live users' list did not end in a minute"},
+	} {
+		for _, side := range []string{"refused", "startFailed"} {
+			var said bytes.Buffer
+			s := &doorSide{judging: true, log: report.New(&said, false, 0)}
+			code := doorRefusedOn(s.log, s.exitOf(c.err), c.err)
+			if side == "startFailed" {
+				said.Reset()
+				code = s.startFailed(c.err)
+			}
+			if want := "devopsy: error: refused for now: " + c.says + ": try again\n"; said.String() != want || code != doorWaitRanOut {
+				t.Errorf("%s through %s: exit %d, said:\n%swant:\n%s", name, side, code, said.String(), want)
+			}
+		}
+	}
+	if line := vetCutShort("vetted.", true); !strings.HasPrefix(line, "refused for now: ") || !strings.HasSuffix(line, ": try again") {
+		t.Errorf("a vet the request's time cut short: %s", line)
+	}
+}
+
+// A judge's refusal decided after its shared bound ran out, by a check that waited on nothing
+// (CheckFile, after an unbounded read of the server's containers, foreign, that outlasted the
+// bound), exits as the refusal it says, doorAskRefused, never doorWaitRanOut: the exit and the
+// words are one verdict, so the release's activity says refused and its restart says to fix
+// it, never busy and try again under a line that says no wait: one classifier, the error's mark
+// (doorKindOf), never the clock. In a helper process (doorComposeHelper).
+func TestDoorJudgeRefusalPastItsBoundStaysARefusal(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if r, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = r
+	}
+	doorImageFake(t, dir)
+	// The server's containers, read past the judge's second.
+	write(t, filepath.Join(dir, "psslow"), "2\n", 0o644)
+	// The project user's reads: a path is itself.
+	write(t, filepath.Join(dir, "sudo"), "#!/bin/sh\nshift 5\ncase \"$1\" in\n  real) printf '%s\\n' \"$2\" ;;\n  *) exit 1 ;;\nesac\n", 0o755)
+	code := filepath.Join(dir, "prod", "releases", "1", "code")
+	if err := os.MkdirAll(code, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A capability no project user's container may hold, refused by the file's own rules.
+	file := `{"name":"shop-prod","services":{"web":{"image":"registry.example.com/shop/web:1","user":"10001:10001","security_opt":["no-new-privileges"],"cap_add":["SYS_ADMIN"]}}}`
+	h := exec.Command(os.Args[0], "-test.run", "^$")
+	h.Env = append(os.Environ(), "DEVOPSY_TEST_DOOR_COMPOSE="+dir, "DEVOPSY_TEST_DOOR_JUDGE=vets", "DEVOPSY_TEST_DOOR_BOUND=1s", "DEVOPSY_TEST_DOOR_FILE="+file,
+		"DEVOPSY_TEST_DOOR_DIR="+code, "DEVOPSY_TEST_DOOR_LOG="+filepath.Join(dir, "refused.log"), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	start := time.Now()
+	out, err := h.CombinedOutput()
+	exit := 0
+	if ee := (*exec.ExitError)(nil); errors.As(err, &ee) {
+		exit = ee.ExitCode()
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(start); !fileExists(filepath.Join(dir, "listing")) || took < time.Second || took > 20*time.Second {
+		t.Fatalf("the control: the judge read the server's containers %v, past its bound, exit %d after %s:\n%s", fileExists(filepath.Join(dir, "listing")), exit, took.Round(100*time.Millisecond), out)
+	}
+	if !strings.Contains(string(out), "cap_add") || strings.Contains(string(out), "try again") {
+		t.Fatalf("the control: the judge refused the capability, no wait said:\n%s", out)
+	}
+	if exit != doorAskRefused {
+		t.Errorf("a refusal said past the judge's bound: exit %d, want %d (doorAskRefused), said:\n%s", exit, doorAskRefused, out)
 	}
 }
 
@@ -2735,5 +2955,52 @@ func TestDoorEntriesMakeNoNameUnderTheTemporaryPrefix(t *testing.T) {
 	}
 	if fileExists(planted) {
 		t.Fatalf("the entries request made %s, a name under the prefix kept for entries being made", filepath.Base(planted))
+	}
+}
+
+// A request the door refuses before it reads it (its own setup, its settings, the space, the
+// firewall, the claims) exits as one that kept the door from telling: a judge doorCouldNotTell,
+// a request handed over 1 and any other ask doorAskRefused, as for any refusal of theirs.
+func TestDoorUntoldExits(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		args []string
+		want int
+	}{
+		{[]string{"judge", "", "file", "", "/tree/prod"}, doorCouldNotTell},
+		{[]string{"compose", "", "file", "", "/tree/prod", "up"}, 1},
+		{[]string{"uids"}, doorAskRefused},
+		{nil, doorAskRefused},
+	} {
+		if got := doorUntold(c.args); got != c.want {
+			t.Errorf("%q: exit %d, want %d", c.args, got, c.want)
+		}
+	}
+	// The door run as another user than the deploy user (a sudo that took the rule's group as
+	// enough), refused before it reads the request, by the same exits.
+	if os.Getuid() == 61000 {
+		t.Skip("the test's deploy user is this user")
+	}
+	root := t.TempDir()
+	write(t, filepath.Join(root, "etc/passwd"), "app:x:61000:61000::/home/app:/bin/sh\n", 0o644)
+	write(t, filepath.Join(root, setup.DeployUserFile), "app\n", 0o644)
+	for _, c := range []struct {
+		args []string
+		want int
+	}{
+		{[]string{"judge", "", "file", "", "/tree/prod"}, doorCouldNotTell},
+		{[]string{"compose", "", "file", "", "/tree/prod", "up"}, 1},
+		{[]string{"uids", "/tree/prod"}, doorAskRefused},
+	} {
+		cmd := exec.Command(binary, append([]string{"--door"}, c.args...)...)
+		cmd.Env = []string{"PATH=/usr/bin:/bin", remote.HostRootEnv + "=" + root}
+		out, err := cmd.CombinedOutput()
+		code := 0
+		if ee := (*exec.ExitError)(nil); errors.As(err, &ee) {
+			code = ee.ExitCode()
+		}
+		if code != c.want || !strings.Contains(string(out), "the door runs as app, the deploy user") {
+			t.Errorf("%q, run as another than the deploy user: exit %d, want %d, said:\n%s", c.args, code, c.want, out)
+		}
 	}
 }

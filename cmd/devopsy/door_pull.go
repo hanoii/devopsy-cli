@@ -16,7 +16,7 @@ import (
 // pull is compose's pull verb for a project user: the door's own claim of each image the verb
 // selects (door.PlanPull), never compose's pull, which would have Docker's daemon contact the
 // registries the project names. Every refusal of the file comes before the first claim
-// (CheckFile's, PlanPull's); a claim its registry fails (registryFailure) is a release's event,
+// (CheckFile's, PlanPull's); a claim its registry fails (registryFailure, a silent one's too) is a release's event,
 // said with the registry's words and unlogged: the pull stops there with 1, or with
 // --ignore-pull-failures says each and ends with 0, as compose does. A claim the door refuses
 // for what its registry served ends the pull as any refusal does, logged. What it says goes to stderr, as compose's

@@ -91,10 +91,10 @@ func startChecks(projectName string, run bool, env, refuse string, flags ...stri
 `
 }
 
-// nothingSaid is a refusal of startChecks that says nothing (what) changed, and exits 1: the
-// check said its own error (saidOutcome).
+// nothingSaid is a refusal of startChecks that says nothing (what) changed, and exits as the
+// check did (checkedExit): the check said its own error (saidOutcome).
 func nothingSaid(what string) string {
-	return `{ ` + saidOutcome(what) + `; exit 1; }`
+	return `{ ns_x=$?; ` + saidOutcome(what) + `; exit ` + checkedExit("$ns_x") + `; }`
 }
 
 // saidOutcome is shell saying msg, the outcome of what a check refused after the check said

@@ -471,7 +471,8 @@ func keepAcrossExec(locks []*uids.Lock) error {
 // and its file's name are of (dirOwners) and of their projects, then reads the project's claims again under them,
 // for the check and the exec that follow, and the owners then: a --destroy frees a claim only
 // with its lock exclusive. When the owners changed in between (one claimed or freed
-// meanwhile), it takes them again. A side with no claims directory (a test's) takes none.
+// meanwhile), it takes them again, three takes in all, then refuses for now (forNow). A side
+// with no claims directory (a test's) takes none.
 func (s *doorSide) startLocks(real, name string) ([]uids.Owner, []*uids.Lock, error) {
 	owners := dirOwners(s.policy.Project, s.policy.Tree, real, name, s.claims)
 	if s.uidRoot == "" {
@@ -496,7 +497,7 @@ func (s *doorSide) startLocks(real, name string) ([]uids.Owner, []*uids.Lock, er
 		closeLocks(locks)
 		owners = now
 	}
-	return nil, nil, errors.New("its claims kept changing: run it again")
+	return nil, nil, forNow{errors.New("its claims kept changing: run it again")}
 }
 
 // uidFacts are the claims under root, for --server-info: the directory, and each entry.

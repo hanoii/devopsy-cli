@@ -21,9 +21,10 @@ import (
 //     what it says of it (a say that fails, the session gone, still ends it so) and its exit;
 //     act_prev the release current again, for rolled-back and rolled-back-down.
 //   - act_checked <exit>: act_result for a check that failed with exit (CheckRefusedExit, or
-//     --check-start's CheckStartAgain, refused; LockGaveUpExit busy; 130 cancelled; any other
-//     failed, the check crashed or could not tell), and act_cx the script's exit for it: the
-//     lock's kept, any other 1, a code between devopsy's pieces never reaching the operator.
+//     --check-start's CheckStartAgain, refused; LockGaveUpExit busy, a lock's or a wait of the
+//     door's at --check-start; 130 cancelled; any other failed, the check crashed or could not
+//     tell), and act_cx the script's exit for it: the lock's kept, any other 1, a code between
+//     devopsy's pieces never reaching the operator.
 //   - act_release <id>: the release, once picked (a rollback's, a restore's), in the record.
 //   - act_leave: no end from the script (an activation left as one cut off past its switch): the
 //     next lock-taker's sweep writes its cut.
@@ -67,10 +68,10 @@ act_start() {
 }
 act_result() { act_r=$1; act_step=${2:-}; }
 act_checked() {
-  act_cx=1
+  act_cx=` + checkedExit("$1") + `
   case $1 in
     ` + refusedCodes + `) act_result refused ;;
-    ` + strconv.Itoa(LockGaveUpExit) + `) act_result busy; act_cx=$1 ;;
+    ` + strconv.Itoa(LockGaveUpExit) + `) act_result busy ;;
     130) act_result cancelled ;;
     *) act_result failed ;;
   esac

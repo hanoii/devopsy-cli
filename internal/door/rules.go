@@ -8,6 +8,7 @@
 package door
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -65,8 +66,9 @@ type Policy struct {
 	// so neither does the render name them as built here; asked only of a file with a sharer
 	// or a build devopsy's own file does not name, nil for none. A release's record is the project
 	// user's to write, and either mode names only images of the project's own or claims one
-	// with its logins.
-	ImageMode func() bool
+	// with its logins. Its error, a mode that did not read (a read the request's time ended
+	// among them), refuses with that error in the refusal's chain: the mode is never guessed.
+	ImageMode func() (bool, error)
 	// Vets are the prefixes of the server's vets (door: vets:), whose labels a vet judges at a
 	// start, and Labels the prefixes its admin lets through with no vet (door: labels:): at a
 	// start a service's label under neither, nor devopsy's own, is refused (UncheckedLabel).
@@ -259,13 +261,21 @@ type Paths interface {
 	Within(root, rel string) error
 }
 
-// Refusal is a request the door turns down.
-type Refusal struct{ Why string }
+// Refusal is a request the door turns down, the error it was made from in its chain (Unwrap):
+// what a caller's Paths answered (a read whose time ran out) keeps its kind there.
+type Refusal struct {
+	Why string
+	err error
+}
 
 func (r *Refusal) Error() string { return "refused: " + r.Why }
 
+func (r *Refusal) Unwrap() error { return r.err }
+
+// refuse is a Refusal in format's words, an error args give by %w kept in its chain.
 func refuse(format string, args ...any) error {
-	return &Refusal{fmt.Sprintf(format, args...)}
+	e := fmt.Errorf(format, args...)
+	return &Refusal{Why: e.Error(), err: errors.Unwrap(e)}
 }
 
 // topKeys and serviceKeys are what a rendered file may hold. What compose does
@@ -313,7 +323,11 @@ func CheckFile(file map[string]any, p Policy, verb string, paths Paths) []error 
 	checkTopVolumes(file, name, fail)
 	checkTopNetworks(file, name, p, fail)
 	services, _ := file["services"].(map[string]any)
-	shared := sharers(name, services, p)
+	shared, err := sharers(name, services, p)
+	if err != nil {
+		fail("the release's mode: %w", err)
+		return errs
+	}
 	for _, svc := range sortedKeys(services) {
 		s, ok := services[svc].(map[string]any)
 		if !ok {
@@ -349,9 +363,9 @@ func uncheckedLabels(svc string, s map[string]any, p Policy) error {
 
 // sharers are the services of a file that share a build's image (images.Shared: no build:,
 // their image: the name a service's build has), each with the services that build it, in a
-// release that builds (none in image mode, as its listing names none); one devopsy's own
-// file names (named) keeps its name.
-func sharers(name string, services map[string]any, p Policy) map[string][]string {
+// release that builds (none in image mode, as its listing names none), else the error of a
+// mode that did not read; one devopsy's own file names (named) keeps its name.
+func sharers(name string, services map[string]any, p Policy) (map[string][]string, error) {
 	specs := map[string]images.ImageSpec{}
 	for svc, v := range services {
 		s, _ := v.(map[string]any)
@@ -364,15 +378,21 @@ func sharers(name string, services map[string]any, p Policy) map[string][]string
 			delete(shared, svc)
 		}
 	}
-	if len(shared) == 0 || p.imageMode() {
-		return nil
+	if len(shared) == 0 {
+		return nil, nil
 	}
-	return shared
+	if image, err := p.imageMode(); err != nil || image {
+		return nil, err
+	}
+	return shared, nil
 }
 
 // imageMode is ImageMode's answer, false without one.
-func (p Policy) imageMode() bool {
-	return p.ImageMode != nil && p.ImageMode()
+func (p Policy) imageMode() (bool, error) {
+	if p.ImageMode == nil {
+		return false, nil
+	}
+	return p.ImageMode()
 }
 
 // named says whether image is one devopsy's own file gives a service, which the render keeps:
@@ -524,8 +544,18 @@ func checkService(file map[string]any, name, svc string, s map[string]any, share
 		// in image mode, where a registry serves its image: (a build only under a profile,
 		// which no release pulls and devopsy's file does not pin), claimed as any registry's.
 		delete(s, "build")
-		if image, _ := s["image"].(string); !p.named(image) && (image == "" || !p.imageMode()) {
-			s["image"] = images.DoorBuild(name, svc)
+		if image, _ := s["image"].(string); !p.named(image) {
+			registry := false
+			if image != "" {
+				var err error
+				if registry, err = p.imageMode(); err != nil {
+					fail("%s: the release's mode: %w", svc, err)
+					break
+				}
+			}
+			if !registry {
+				s["image"] = images.DoorBuild(name, svc)
+			}
 		}
 	}
 	for _, k := range sortedKeys(s) {
@@ -798,7 +828,7 @@ func checkBind(svc, name string, v map[string]any, p Policy, paths Paths, seal b
 	src, _ := v["source"].(string)
 	real, err := paths.Real(src)
 	if err != nil {
-		fail("%s: %s: %v", svc, src, err)
+		fail("%s: %s: %w", svc, src, err)
 		return
 	}
 	// Believed only clean: a `..` in it would mean something else to the daemon.
@@ -870,7 +900,7 @@ func checkBuild(svc string, b map[string]any, services map[string]any, p Policy,
 	ctx, _ := b["context"].(string)
 	real, err := paths.Real(ctx)
 	if err != nil {
-		fail("%s: build: %s: %v", svc, ctx, err)
+		fail("%s: build: %s: %w", svc, ctx, err)
 		return
 	}
 	if !p.InTree(real) {
@@ -883,7 +913,7 @@ func checkBuild(svc string, b map[string]any, services map[string]any, p Policy,
 	}
 	df, err := paths.Real(filepath.Join(real, dockerfile))
 	if err != nil {
-		fail("%s: build: %s: %v", svc, dockerfile, err)
+		fail("%s: build: %s: %w", svc, dockerfile, err)
 		return
 	}
 	if !strings.HasPrefix(df, real+"/") {

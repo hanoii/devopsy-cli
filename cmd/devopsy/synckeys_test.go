@@ -12,6 +12,23 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/remote"
 )
 
+// A wait for a keys file's lock (takeKeysLock) names a project user's keys and sync keys by
+// that user, never by their path in the door's directory, which the door would say to the
+// project user (waitLine); the deploy user's own authorized_keys keeps its path.
+func TestKeysLockWaitNamesNoDoorPath(t *testing.T) {
+	t.Parallel()
+	own := filepath.Join(t.TempDir(), ".ssh", "authorized_keys")
+	for file, want := range map[string]string{
+		remote.DoorSyncKeysFile("devopsy-shop"): "devopsy-shop's sync keys",
+		remote.DoorKeysFile("devopsy-shop"):     "devopsy-shop's keys",
+		own:                                     own,
+	} {
+		if got := keysName(file); got != want {
+			t.Errorf("the wait for %s's lock names %q, want %q", file, got, want)
+		}
+	}
+}
+
 // A sync's key goes in beside the file's other lines, one per sync: a second for one sync
 // is refused, the keys whose expiry passed go with the next add, and remove drops only that
 // sync's, a removal of none being no error (what settles a cut sync removes whatever is

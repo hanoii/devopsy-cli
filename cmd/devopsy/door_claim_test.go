@@ -478,7 +478,7 @@ func TestDoorClaimReadEndsAtItsTime(t *testing.T) {
 	defer g.end()
 	c := exec.Command("sh", "-c", "sleep 30 & echo $! >"+filepath.Join(dir, "child")+"; wait")
 	start := time.Now()
-	if err := g.runWithin(c, 200*time.Millisecond); err == nil || time.Since(start) > 5*time.Second {
+	if err := g.runUnder(c, side.bound.cut("reading", 200*time.Millisecond)); err == nil || time.Since(start) > 5*time.Second {
 		t.Errorf("a read bounded to 200ms ended after %s (%v)", time.Since(start).Round(100*time.Millisecond), err)
 	}
 	pid, _ := strconv.Atoi(strings.TrimSpace(readString(filepath.Join(dir, "child"))))
@@ -640,19 +640,30 @@ func TestCheckLayoutRefusesASizeBelowZero(t *testing.T) {
 }
 
 // A bounded read (doorAnswer) with no session of its own still ends at its time: its kill goes
-// to the read's own process group, which it gets.
+// to the read's own process group, which it gets. Ended by what was left of a judge's shared
+// bound, less than its own, it is a wait that ran out (waitEnded, runCut.ended), for its kind;
+// ended by its own, it fails as it did.
 func TestDoorAnswerEndsAReadWithNoSessionAtItsTime(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	fake := filepath.Join(dir, "docker")
 	write(t, fake, "#!/bin/sh\nexec sleep 5\n", 0o755)
 	side := &doorSide{real: fake}
-	// As registryRead builds it.
-	c := side.docker("buildx", "imagetools", "inspect", "--raw", "registry.example.com/app:1")
-	start := time.Now()
-	_, err := doorAnswer(c, maxManifest, 200*time.Millisecond)
-	if took := time.Since(start); err == nil || took > 3*time.Second {
-		t.Errorf("a manifest's read bounded to 200ms ended after %s (%v)", took.Round(100*time.Millisecond), err)
+	for _, c := range []struct {
+		name string
+		cut  runCut
+		wait bool
+	}{
+		{"its own", runAlone(200 * time.Millisecond), false},
+		{"the judge's", newSharedBound(200*time.Millisecond).cut("reading its manifest", time.Minute), true},
+	} {
+		// As registryRead builds it.
+		cmd := side.docker("buildx", "imagetools", "inspect", "--raw", "registry.example.com/app:1")
+		start := time.Now()
+		_, err := doorAnswer(cmd, maxManifest, c.cut)
+		if took := time.Since(start); err == nil || took > 3*time.Second || errors.As(err, new(waitEnded)) != c.wait {
+			t.Errorf("a manifest's read bounded to 200ms by %s bound ended after %s (%v), a wait %v", c.name, took.Round(100*time.Millisecond), err, errors.As(err, new(waitEnded)))
+		}
 	}
 }
 
@@ -701,25 +712,58 @@ const (
 	noSuchImageFix = "devopsy: | to fix it:\ndevopsy: | log in to the registry as devopsy-shop on the server (docker login, the password on stdin), or correct the image's name, then try again\n"
 )
 
-// Under --ignore-pull-failures the pull says each failed claim as a warning and exits 0: an
-// error is what fails the command, and a line in red in a release that succeeded reads as a
-// failure; with what may be wrong and the way out, as the error has.
+// Under --ignore-pull-failures the pull says each claim its registry failed as a warning, goes
+// on to the next and exits 0, logging none: an error is what fails the command, and a line in
+// red in a release that succeeded reads as a failure. A registry that gives the logins nothing
+// is said with what may be wrong and the way out, as the error has; one silent past the read's
+// time (registryWait, runCut.stalls) is the registry's failure too (registryFailure), never the
+// door's refusal of what it served, which would end the pull, logged, past the flag.
 func TestDoorPullPastFailuresWarns(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	doorImageFake(t, dir)
-	write(t, filepath.Join(dir, "sudo"), "#!/bin/sh\nshift 5\n[ \"$1\" = real ] || exit 1\nprintf '%s\\n' \"$2\"\n", 0o755)
-	file := `{"name":"shop-prod","services":{"web":{"image":"registry.example.com/gone:1","user":"10001:10001","security_opt":["no-new-privileges"]}}}`
-	c := exec.Command(os.Args[0], "-test.run", "^$")
-	c.Env = append(os.Environ(), "DEVOPSY_TEST_DOOR_COMPOSE="+dir, "DEVOPSY_TEST_DOOR_VERB=pull --ignore-pull-failures", "DEVOPSY_TEST_DOOR_FILE="+file,
-		"DEVOPSY_TEST_DOOR_LOG="+filepath.Join(dir, "refused.log"), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	out, err := c.CombinedOutput()
-	var exit *exec.ExitError
-	if err != nil && !errors.As(err, &exit) {
-		t.Fatal(err)
-	}
-	if c.ProcessState.ExitCode() != 0 || strings.Contains(string(out), "devopsy: error: ") || !strings.Contains(string(out), "devopsy: warning: registry.example.com/gone:1: "+noSuchImage) || !strings.Contains(string(out), noSuchImageFix) {
-		t.Errorf("a pull past its failures (exit %d) says:\n%s", c.ProcessState.ExitCode(), out)
+	for name, c := range map[string]struct {
+		image, says string
+		slow        bool
+	}{
+		"no such image":     {"registry.example.com/gone:1", "registry.example.com/gone:1: " + noSuchImage + noSuchImageFix, false},
+		"a silent registry": {"registry.example.com/shop/api:1", "registry.example.com/shop/api:1: the registry of registry.example.com/shop/api:1 did not answer within 200ms\n", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			doorImageFake(t, dir)
+			write(t, filepath.Join(dir, "sudo"), "#!/bin/sh\nshift 5\n[ \"$1\" = real ] || exit 1\nprintf '%s\\n' \"$2\"\n", 0o755)
+			// After the failed claim (api before web, as the pull takes services by name), one its
+			// registry serves.
+			fakeManifest(t, dir, plainManifest("web"), "registry.example.com/shop/web:1")
+			if c.slow {
+				fakeManifest(t, dir, plainManifest("api"), c.image)
+				write(t, filepath.Join(dir, "slowread"), c.image+"\n", 0o644)
+			}
+			safe := `"user":"10001:10001","security_opt":["no-new-privileges"]`
+			file := `{"name":"shop-prod","services":{"api":{"image":"` + c.image + `",` + safe + `},"web":{"image":"registry.example.com/shop/web:1",` + safe + `}}}`
+			log := filepath.Join(dir, "refused.log")
+			cmd := exec.Command(os.Args[0], "-test.run", "^$")
+			cmd.Env = append(os.Environ(), "DEVOPSY_TEST_DOOR_COMPOSE="+dir, "DEVOPSY_TEST_DOOR_VERB=pull --ignore-pull-failures", "DEVOPSY_TEST_DOOR_FILE="+file,
+				"DEVOPSY_TEST_DOOR_REGISTRY_WAIT=200ms", "DEVOPSY_TEST_DOOR_LOG="+log, "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+			start := time.Now()
+			out, err := cmd.CombinedOutput()
+			var exit *exec.ExitError
+			if err != nil && !errors.As(err, &exit) {
+				t.Fatal(err)
+			}
+			if c.slow && (!fileExists(filepath.Join(dir, "reading")) || time.Since(start) > 20*time.Second) {
+				t.Fatalf("the control: the pull's read of its silent registry (after %s):\n%s", time.Since(start), out)
+			}
+			if cmd.ProcessState.ExitCode() != 0 || strings.Contains(string(out), "devopsy: error: ") || !strings.Contains(string(out), "devopsy: warning: "+c.says) {
+				t.Errorf("a pull past its failure (exit %d) says:\n%s", cmd.ProcessState.ExitCode(), out)
+			}
+			if !strings.Contains(readString(filepath.Join(dir, "calls")), "imagetools inspect --raw registry.example.com/shop/web:1") {
+				t.Errorf("a pull past its failure stopped claiming:\n%s", readString(filepath.Join(dir, "calls")))
+			}
+			if fileExists(log) {
+				t.Errorf("a registry's failure logged as a refusal:\n%s", readString(log))
+			}
+		})
 	}
 }
 
@@ -776,7 +820,7 @@ func TestDoorKeepsNothingOfAUserWithNoKey(t *testing.T) {
 	go func() {
 		recorded <- side.record("sha256:"+strings.Repeat("ab", 32), "registry.example.com/app:1", true)
 	}()
-	for start := time.Now(); !strings.Contains(readString(said.Name()), "devopsy: waiting for another edit of "+side.policy.ImagesFile()+", up to 10 minutes\n"); time.Sleep(50 * time.Millisecond) {
+	for start := time.Now(); !strings.Contains(readString(said.Name()), "devopsy: waiting for another edit of shop's claimed images, up to 10 minutes\n"); time.Sleep(50 * time.Millisecond) {
 		if time.Since(start) > startWait {
 			t.Fatalf("the record never said it waits for the record's lock:\n%s", readString(said.Name()))
 		}
@@ -1053,5 +1097,89 @@ func TestDoorRecordLockWithinTheJudgesBound(t *testing.T) {
 		t.Error("a judge's wait for the record's lock went on 5s past its shared bound of 1s")
 		_ = syscall.Flock(int(held.Fd()), syscall.LOCK_UN)
 		<-done
+	}
+}
+
+// A judge's claim cut by what was left of the judge's shared bound (doorSide.bound), its
+// manifest's read (a minute its own), its copy or its load (none of their own), is a wait that
+// ran out, doorWaitRanOut, as a vet cut the same way is (vetVerdict), never the registry's
+// refusal or a load that failed: the request's time ran out, and the same check may pass when
+// asked again. So is a registry silent past its read's own time with the judge's time left
+// (registryWait, runCut.stalls): the door ended it, and says so.
+func TestDoorJudgeClaimCutByItsBoundIsAWait(t *testing.T) {
+	t.Parallel()
+	// What holds the claim past the judge's bound, by the file that says the claim got there.
+	for name, c := range map[string]struct {
+		reached      string
+		bound        time.Duration
+		registryWait time.Duration
+		says         string
+	}{
+		"its registry's read": {"reading", 3 * time.Second, 0, "reading the manifest of registry.example.com/shop/web:1 did not end in what was left of this check's time"},
+		"its registry silent": {"reading", time.Minute, 200 * time.Millisecond, "the registry of registry.example.com/shop/web:1 did not answer within 200ms"},
+		"its copy":            {"copying", 3 * time.Second, 0, "copying the image from its registry did not end in what was left"},
+		"its load":            {"loading", 3 * time.Second, 0, "loading the image did not end in what was left"},
+	} {
+		reached := c.reached
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			fake := doorImageFake(t, dir)
+			image := "registry.example.com/shop/web"
+			fakeManifest(t, dir, plainManifest("web"), image+":1")
+			switch reached {
+			case "copying":
+				write(t, filepath.Join(dir, "slowcopy"), "", 0o644)
+			case "loading":
+				write(t, filepath.Join(dir, "slowload"), "", 0o644)
+			default:
+				write(t, filepath.Join(dir, "slowread"), image+":1\n", 0o644)
+			}
+			var said bytes.Buffer
+			side := &doorSide{policy: door.Policy{Project: "shop", User: "devopsy-shop", Space: filepath.Join(dir, "space")}, real: fake, imagesRoot: dir,
+				env: []string{"PATH=" + os.Getenv("PATH")}, log: report.New(&said, false, 0), judging: true, bound: newSharedBound(c.bound), registryWait: c.registryWait}
+			file := map[string]any{"name": "shop-prod", "services": map[string]any{"web": map[string]any{"image": image + ":1"}}}
+			// What a judge of the images does with its claim's error (startChecks).
+			start := time.Now()
+			err := side.checkImageLabels(file, filepath.Join(dir, "none.json"), nil)
+			if err == nil || time.Since(start) > 20*time.Second {
+				t.Fatalf("a claim that outlasts its time: %v after %s", err, time.Since(start))
+			}
+			if !fileExists(filepath.Join(dir, reached)) {
+				t.Fatalf("the control: its time ended the claim before %s (%v):\n%s", name, err, readString(filepath.Join(dir, "calls")))
+			}
+			if code := side.refusedLabels(err, err); code != doorWaitRanOut || !strings.Contains(said.String(), "devopsy: error: refused for now: "+c.says) {
+				t.Errorf("a judge's claim its time ended: exit %d, want %d (doorWaitRanOut), said:\n%s", code, doorWaitRanOut, said.String())
+			}
+		})
+	}
+}
+
+// A judge's claim on a server whose buildx the claim's DOCKER_CONFIG (the logins' directory)
+// does not find, the only one in the deploy user's own ~/.docker, is the host's floor
+// (hostReady), what kept the judge from telling, doorCouldNotTell: checked before the manifest's
+// read (platformManifest, buildx under that same DOCKER_CONFIG), whose failure is the registry's
+// refusal of the project's logins (errNoRead), which no login or name passes.
+func TestDoorJudgeClaimWithoutTheCopysBuildxCouldNotTell(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	fake := doorImageFake(t, dir)
+	image := "registry.example.com/shop/web"
+	fakeManifest(t, dir, plainManifest("web"), image+":1")
+	// Docker's CLI with buildx in the deploy user's ~/.docker alone: found without a
+	// DOCKER_CONFIG, never under another.
+	docker := filepath.Join(dir, "nobuildx")
+	write(t, docker, "#!/bin/sh\nif [ \"$1\" = buildx ] && [ -n \"${DOCKER_CONFIG:-}\" ]; then echo \"docker: 'buildx' is not a docker command.\" >&2; exit 1; fi\nexec '"+fake+"' \"$@\"\n", 0o755)
+	var said bytes.Buffer
+	side := &doorSide{policy: door.Policy{Project: "shop", User: "devopsy-shop", Space: filepath.Join(dir, "space")}, real: docker, imagesRoot: dir,
+		env: []string{"PATH=" + os.Getenv("PATH")}, log: report.New(&said, false, 0), judging: true, bound: newSharedBound(time.Minute)}
+	file := map[string]any{"name": "shop-prod", "services": map[string]any{"web": map[string]any{"image": image + ":1"}}}
+	// What a judge of the images does with its claim's error (startChecks).
+	err := side.checkImageLabels(file, filepath.Join(dir, "none.json"), nil)
+	if err == nil {
+		t.Fatal("a claim with no buildx under the copy's DOCKER_CONFIG passed")
+	}
+	if code := side.refusedLabels(err, err); code != doorCouldNotTell {
+		t.Errorf("a judge's claim with no buildx under the copy's DOCKER_CONFIG: exit %d, want %d (doorCouldNotTell), said:\n%s", code, doorCouldNotTell, said.String())
 	}
 }

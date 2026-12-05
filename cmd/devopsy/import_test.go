@@ -263,7 +263,8 @@ func TestImportJudgedBeforeStdin(t *testing.T) {
 	}
 	s := newImportSetup(t)
 	write(t, s.log+".shop-prod", "FAKE_DB=mnt+own\n", 0o644)
-	// Behind the door: its docker is devopsy, and sudo the door, whose judge refuses.
+	// Behind the door: its docker is devopsy, and sudo the door, whose judge refuses, with the
+	// exit door/exit holds when there is one.
 	door := filepath.Join(s.tmp, "door")
 	if err := os.MkdirAll(door, 0o755); err != nil {
 		t.Fatal(err)
@@ -271,20 +272,37 @@ func TestImportJudgedBeforeStdin(t *testing.T) {
 	if err := os.Symlink(binary, filepath.Join(door, "docker")); err != nil {
 		t.Fatal(err)
 	}
-	write(t, filepath.Join(door, "sudo"), "#!/bin/sh\nfor a; do\n  [ \"$a\" != judge ] || { echo 'devopsy: error: refused by the judge' >&2; exit 2; }\n  [ \"$a\" != uids ] || { echo '2000000001 1900000001'; exit 0; }\ndone\nexit 0\n", 0o755)
+	exit := filepath.Join(door, "exit")
+	write(t, filepath.Join(door, "sudo"), "#!/bin/sh\nfor a; do\n  [ \"$a\" != judge ] || { echo 'devopsy: error: refused by the judge' >&2; exit \"$(cat '"+exit+"' 2>/dev/null || echo 2)\"; }\n  [ \"$a\" != uids ] || { echo '2000000001 1900000001'; exit 0; }\ndone\nexit 0\n", 0o755)
 	prod := filepath.Join(s.base, "current")
-	server := exec.Command(binary, "--import", "db", "--yes")
-	server.Dir = prod
-	server.Env = append(append(append([]string{}, s.syncSetup.env...), s.env...), "PWD="+prod, "COMPOSE_PROJECT_NAME=shop-prod")
-	for i, kv := range server.Env {
-		if p, ok := strings.CutPrefix(kv, "PATH="); ok {
-			server.Env[i] = "PATH=" + door + ":" + p
+	judged := func() (string, int) {
+		t.Helper()
+		server := exec.Command(binary, "--import", "db", "--yes")
+		server.Dir = prod
+		server.Env = append(append(append([]string{}, s.syncSetup.env...), s.env...), "PWD="+prod, "COMPOSE_PROJECT_NAME=shop-prod")
+		for i, kv := range server.Env {
+			if p, ok := strings.CutPrefix(kv, "PATH="); ok {
+				server.Env[i] = "PATH=" + door + ":" + p
+			}
 		}
+		server.Stdin = strings.NewReader("not a tar")
+		out, err := server.CombinedOutput()
+		var ee *exec.ExitError
+		if err != nil && !errors.As(err, &ee) {
+			t.Fatal(err)
+		}
+		return string(out), server.ProcessState.ExitCode()
 	}
-	server.Stdin = strings.NewReader("not a tar")
-	out, err := server.CombinedOutput()
-	if err == nil || !strings.Contains(string(out), "devopsy: error: refused by the judge\ndevopsy: nothing imported\n") || strings.Count(string(out), "devopsy: error: ") != 1 || strings.Contains(string(out), "not a complete tar") || len(s.stopped()) > 0 {
-		t.Errorf("refused by the judge (%v), stopped %v:\n%s", err, s.stopped(), out)
+	out, code := judged()
+	if code == 0 || !strings.Contains(out, "devopsy: error: refused by the judge\ndevopsy: nothing imported\n") || strings.Count(out, "devopsy: error: ") != 1 || strings.Contains(out, "not a complete tar") || len(s.stopped()) > 0 {
+		t.Errorf("refused by the judge (%d), stopped %v:\n%s", code, s.stopped(), out)
+	}
+	// A judge whose wait ran out (the door's doorWaitRanOut) is --check-start's
+	// remote.LockGaveUpExit, and the import's exit too: nothing was read, stopped or imported, as
+	// at its images lock's wait right after (importLandingCheck, lockGaveUp).
+	write(t, exit, "5\n", 0o644)
+	if out, code := judged(); code != remote.LockGaveUpExit || !strings.Contains(out, "devopsy: nothing imported\n") || len(s.stopped()) > 0 {
+		t.Errorf("a judge whose wait ran out: exit %d, want %d, stopped %v:\n%s", code, remote.LockGaveUpExit, s.stopped(), out)
 	}
 }
 

@@ -23,7 +23,6 @@ import (
 	"strings"
 	"sync"
 	"syscall"
-	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/pathlock"
@@ -56,6 +55,11 @@ func (s *doorSide) claim(ref, config string) (string, images.Image, error) {
 	if err != nil {
 		return "", images.Image{}, err
 	}
+	// The floor first, under the logins as the manifest's read and the copy run (both buildx):
+	// a read that failed for want of it would read as the registry's refusal of the logins.
+	if err := s.hostReady(d); err != nil {
+		return "", images.Image{}, fmt.Errorf("refused: %s: %w", ref, err)
+	}
 	// A project user logs in on the server alone (docker login, through the door), so the
 	// way out is said in words: a command offered would run on the operator's machine.
 	refused := &report.Failure{
@@ -68,7 +72,7 @@ func (s *doorSide) claim(ref, config string) (string, images.Image, error) {
 	m, err := s.platformManifest(g, ref, d)
 	if err != nil {
 		if err == errNoRead {
-			return "", images.Image{}, registryFailure{refused}
+			return "", images.Image{}, registryFailed(refused)
 		}
 		return "", images.Image{}, fmt.Errorf("refused: %s: %w", ref, err)
 	}
@@ -91,9 +95,6 @@ func (s *doorSide) claim(ref, config string) (string, images.Image, error) {
 		return m, img, nil
 	}
 	unlock()
-	if err := s.hostReady(d); err != nil {
-		return "", images.Image{}, fmt.Errorf("refused: %s: %w", ref, err)
-	}
 	if s.onFetch != nil {
 		s.onFetch()
 	}
@@ -116,7 +117,7 @@ func (s *doorSide) claim(ref, config string) (string, images.Image, error) {
 	// On the containerd store an image's id is its manifest's digest: any other is not what
 	// the door loaded.
 	if img.ID != m {
-		return "", images.Image{}, fmt.Errorf("refused: %s: %s goes by %s, not the %s loaded", ref, pinned, img.ID, m)
+		return "", images.Image{}, report.Refused(fmt.Errorf("refused: %s: %s goes by %s, not the %s loaded", ref, pinned, img.ID, m))
 	}
 	if err := s.hold(pinned, m); err != nil {
 		return "", images.Image{}, fmt.Errorf("refused: %s: %w", ref, err)
@@ -158,16 +159,25 @@ func (s *doorSide) hold(pinned, m string) error {
 }
 
 // registryFailure is a claim's failure that is its registry's (a tag or a platform it does not
-// have, logins it refuses, an image it does not serve to the copy), never the door's refusal of
-// what it served: a release's event, which the pull verb says and does not log (doorSide.pull).
+// have, logins it refuses, an image it does not serve to the copy, a read it left unanswered
+// past its time), never the door's refusal of what it served: a release's event, which the pull
+// verb says and does not log (doorSide.pull). Made by registryFailed, and for a silent registry
+// by registryRead, a wait that ran out.
 type registryFailure struct{ error }
 
 func (r registryFailure) Unwrap() error { return r.error }
 
+// registryFailed is err as a registryFailure, a refusal of the check's (report.Refused): what
+// the project asks (an image's name, its tag, the logins it gave) is not what its registry
+// serves it, for the project to fix, as its words say. A registry that failed the read reads the
+// same, its error the same errNoRead; one the door ended, silent past its read's time, is a
+// registryFailure of a wait that ran out, no refusal (registryRead).
+func registryFailed(err error) registryFailure { return registryFailure{report.Refused(err)} }
+
 // hostReady is the floor a claim needs (dockerFloor: the containerd image store and buildx)
-// for this door process, read once, its buildx the one that copies: read under the logins'
-// DOCKER_CONFIG, as the copy runs, since Docker finds a plugin in $DOCKER_CONFIG/cli-plugins
-// first, so the deploy user's ~/.docker could hold another buildx than the one that copies.
+// for this door process, read once, its buildx the one that reads the manifest and copies: read
+// under the logins' DOCKER_CONFIG, as those run, since Docker finds a plugin in
+// $DOCKER_CONFIG/cli-plugins first, so the deploy user's ~/.docker could hold another buildx.
 func (s *doorSide) hostReady(logins string) error {
 	_, err := s.hostChecked.get(func() (struct{}, error) {
 		env := append(slices.Clone(s.env), "DOCKER_CONFIG="+logins)
@@ -237,7 +247,7 @@ func (g *claimCut) cutBy(sig os.Signal) {
 	g.mu.Lock()
 	g.cut = true
 	if g.child != nil && g.child.Process != nil {
-		// Its waiter, runWithin's or runSaid's, reaps it meanwhile.
+		// Its waiter, runUnder's or runSaid's, reaps it meanwhile.
 		stopGroup(g.child.Process.Pid)
 	}
 	g.s.madeMu.Lock()
@@ -259,19 +269,20 @@ func (g *claimCut) workDir() (string, error) {
 	return d, err
 }
 
-// run runs c in a process group of its own, which a signal stops whole, or not at all once a
-// signal came.
-func (g *claimCut) run(c *exec.Cmd) error { return g.runWithin(c, 0) }
+// run runs c, what it does in a wait's words, in a process group of its own, which a signal
+// stops whole, or not at all once a signal came, bounded only by the request's shared bound
+// (runUnder).
+func (g *claimCut) run(c *exec.Cmd, what string) error { return g.runUnder(c, g.s.bound.cut(what, 0)) }
 
-// runWithin is run, its process group killed once within passed (none when 0), or what is left
-// of the request's shared bound when that is less (a judge's claim, doorSide.bound).
-func (g *claimCut) runWithin(c *exec.Cmd, within time.Duration) error {
+// runUnder is run, its process group killed once r's bound passed (none when 0): its own, or what
+// is left of the request's shared bound when that is less (a judge's claim, doorSide.bound),
+// which makes its end a wait that ran out, as its own does for a run that stalls (runCut.ended).
+func (g *claimCut) runUnder(c *exec.Cmd, r runCut) error {
 	if err := g.start(c); err != nil {
 		return err
 	}
 	defer g.ended()
-	defer killGroupAfter(c, g.s.bound.within(within))()
-	return c.Wait()
+	return r.wait(c)
 }
 
 // runSaid is run, waited for through w, said and bounded as every wait is, ending the moment
@@ -347,7 +358,7 @@ func (g *claimCut) end() {
 // CA) and the project's logins, under the door's group, which the firewall holds.
 // --prefer-index=false keeps pinned's manifest as it is, never wrapped in an index of another
 // digest. What it says goes to stderr on a failure.
-func (s *doorSide) copyImage(run func(*exec.Cmd) error, pinned, dir, logins string) error {
+func (s *doorSide) copyImage(run func(*exec.Cmd, string) error, pinned, dir, logins string) error {
 	b, err := s.builder()
 	if err != nil {
 		return unrefused(err)
@@ -356,9 +367,9 @@ func (s *doorSide) copyImage(run func(*exec.Cmd) error, pinned, dir, logins stri
 	c := s.docker("buildx", "imagetools", "create", "--prefer-index=false", "--tag", "oci-layout://"+dir+":claim", pinned)
 	c.Env = append(append(slices.Clone(s.env), b...), "DOCKER_CONFIG="+logins)
 	c.Stdout, c.Stderr = &said, &said
-	if run(c) != nil {
+	if err := run(c, "copying the image from its registry"); err != nil {
 		os.Stderr.Write(said.Bytes())
-		return registryFailure{errors.New("its registry did not serve the image to this project's logins")}
+		return waitOr(err, registryFailed(errors.New("its registry did not serve the image to this project's logins")))
 	}
 	return nil
 }
@@ -457,6 +468,9 @@ const zstdWindow = 128 << 20
 // another's over layers of junk would run another's files. With every layer's content its
 // diff_id, an image lands only on content its registry served whole.
 func checkLayout(dir, m string) ([]string, string, error) {
+	// Its verdicts on what the registry served are the check's refusals; a file of the copy
+	// that does not read is none.
+	refused := func(format string, a ...any) error { return report.Refused(fmt.Errorf(format, a...)) }
 	var index struct {
 		Manifests []struct {
 			Digest string `json:"digest"`
@@ -468,7 +482,7 @@ func checkLayout(dir, m string) ([]string, string, error) {
 	}) bool {
 		return d.Digest == m
 	}) {
-		return nil, "", fmt.Errorf("the copy of its registry's image names no manifest %s", m)
+		return nil, "", refused("the copy of its registry's image names no manifest %s", m)
 	}
 	// blob checks one blob, hashed as it streams (a layer may be larger than the door's
 	// memory): its size the manifest's (any up to max for the manifest's own, whose size is
@@ -477,15 +491,15 @@ func checkLayout(dir, m string) ([]string, string, error) {
 	// (layerContent), in the same read. A size below 0 is no descriptor's.
 	blob := func(digest string, size, max int64, unpack layerRead) ([]byte, string, error) {
 		if !ociDigest.MatchString(digest) {
-			return nil, "", fmt.Errorf("a blob of no sha256: %q", digest)
+			return nil, "", refused("a blob of no sha256: %q", digest)
 		}
 		if size < 0 && size != anySize {
-			return nil, "", fmt.Errorf("the blob %s has a size below 0", digest)
+			return nil, "", refused("the blob %s has a size below 0", digest)
 		}
 		path := filepath.Join(dir, "blobs", "sha256", strings.TrimPrefix(digest, "sha256:"))
 		fi, err := os.Lstat(path)
 		if err != nil || !fi.Mode().IsRegular() || size != anySize && fi.Size() != size || max > 0 && fi.Size() > max {
-			return nil, "", fmt.Errorf("the copy of its registry's image lacks the blob %s", digest)
+			return nil, "", refused("the copy of its registry's image lacks the blob %s", digest)
 		}
 		f, err := os.Open(path)
 		if err != nil {
@@ -502,7 +516,7 @@ func checkLayout(dir, m string) ([]string, string, error) {
 		content := ""
 		if unpack != notALayer {
 			if content, err = layerContent(r, unpack == compressedLayer); err != nil {
-				return nil, "", fmt.Errorf("the layer %s of the copy does not unpack: %w", digest, err)
+				return nil, "", refused("the layer %s of the copy does not unpack: %w", digest, err)
 			}
 		}
 		// What the decompressor left unread is the blob's too.
@@ -510,7 +524,7 @@ func checkLayout(dir, m string) ([]string, string, error) {
 			return nil, "", err
 		}
 		if "sha256:"+hex.EncodeToString(h.Sum(nil)) != digest {
-			return nil, "", fmt.Errorf("the blob %s of the copy is not its hash", digest)
+			return nil, "", refused("the blob %s of the copy is not its hash", digest)
 		}
 		return kept.Bytes(), content, nil
 	}
@@ -520,7 +534,7 @@ func checkLayout(dir, m string) ([]string, string, error) {
 	}
 	var manifest layoutManifest
 	if json.Unmarshal(data, &manifest) != nil || len(manifest.Manifests) > 0 || manifest.Config == nil {
-		return nil, "", fmt.Errorf("%s is no image manifest", m)
+		return nil, "", refused("%s is no image manifest", m)
 	}
 	config, _, err := blob(manifest.Config.Digest, manifest.Config.Size, maxConfig, notALayer)
 	if err != nil {
@@ -533,10 +547,10 @@ func checkLayout(dir, m string) ([]string, string, error) {
 		} `json:"rootfs"`
 	}
 	if err := json.Unmarshal(config, &image); err != nil {
-		return nil, "", fmt.Errorf("%s's config is no image config", m)
+		return nil, "", refused("%s's config is no image config", m)
 	}
 	if len(image.RootFS.DiffIDs) != len(manifest.Layers) {
-		return nil, "", fmt.Errorf("%s names %d layers and its config %d", m, len(manifest.Layers), len(image.RootFS.DiffIDs))
+		return nil, "", refused("%s names %d layers and its config %d", m, len(manifest.Layers), len(image.RootFS.DiffIDs))
 	}
 	blobs := []string{m, manifest.Config.Digest}
 	// A blob named twice is read as each kind it is named (containerd reads each position by
@@ -549,7 +563,7 @@ func checkLayout(dir, m string) ([]string, string, error) {
 	for i, l := range manifest.Layers {
 		compressed, ok := layerKinds[l.MediaType]
 		if !ok {
-			return nil, "", fmt.Errorf("the layer %s is of a kind the door does not take: %q", l.Digest, l.MediaType)
+			return nil, "", refused("the layer %s is of a kind the door does not take: %q", l.Digest, l.MediaType)
 		}
 		key := read{l.Digest, plainLayer}
 		if compressed {
@@ -567,7 +581,7 @@ func checkLayout(dir, m string) ([]string, string, error) {
 			}
 		}
 		if content != image.RootFS.DiffIDs[i] {
-			return nil, "", fmt.Errorf("the layer %s is not the content its config names (%s): it unpacks to %s", l.Digest, image.RootFS.DiffIDs[i], content)
+			return nil, "", refused("the layer %s is not the content its config names (%s): it unpacks to %s", l.Digest, image.RootFS.DiffIDs[i], content)
 		}
 	}
 	mediaType := manifest.MediaType
@@ -583,7 +597,7 @@ func checkLayout(dir, m string) ([]string, string, error) {
 // hashed, nothing else of the directory. A load succeeded only when it exits 0 and says
 // exactly one line, `Loaded image: ` and the familiar name: docker load exits 0 when a blob is
 // missing, its unpacking failed said on stdout.
-func (s *doorSide) loadImage(run func(*exec.Cmd) error, pinned, m, mediaType, dir string, blobs []string) error {
+func (s *doorSide) loadImage(run func(*exec.Cmd, string) error, pinned, m, mediaType, dir string, blobs []string) error {
 	size := func(digest string) int64 {
 		fi, err := os.Stat(filepath.Join(dir, "blobs", "sha256", strings.TrimPrefix(digest, "sha256:")))
 		if err != nil {
@@ -608,13 +622,13 @@ func (s *doorSide) loadImage(run func(*exec.Cmd) error, pinned, m, mediaType, di
 	var out, said bytes.Buffer
 	c := s.docker("load")
 	c.Stdin, c.Stdout, c.Stderr = r, &out, &said
-	err = run(c)
+	err = run(c, "loading the image")
 	r.Close()
 	want := "Loaded image: " + images.Familiar(pinned)
 	if err != nil || strings.TrimSpace(out.String()) != want {
 		os.Stderr.Write(said.Bytes())
 		os.Stderr.Write(out.Bytes())
-		return errors.New("its image did not load")
+		return waitOr(err, errors.New("its image did not load"))
 	}
 	return nil
 }
@@ -673,7 +687,7 @@ func (s *doorSide) recordHeld(pinned, m, ref string, load bool) error {
 // moved onto its line from any other (recordedName), for what the door reads that name by
 // after (door.Policy.ImageRef). A skip (not load) writes only a name that moved, and never
 // puts back an id a failed load dropped meanwhile (unrecord), which no later claim may skip
-// onto: that refuses the claim.
+// onto: that refuses the claim for now (forNow), the next one loading it again.
 func (s *doorSide) record(id, ref string, load bool) error {
 	name := recordedName(ref, id)
 	if !load && (name == "" || s.policy.Names[name] == id) {
@@ -686,7 +700,7 @@ func (s *doorSide) record(id, ref string, load bool) error {
 		i := slices.IndexFunc(lines, func(l claimed) bool { return l.id == id })
 		if i < 0 {
 			if !load {
-				return nil, fmt.Errorf("refused: %s: a load that failed dropped its claim meanwhile", ref)
+				return nil, forNow{fmt.Errorf("refused: %s: a load that failed dropped its claim meanwhile", ref)}
 			}
 			lines, i = append(lines, claimed{id: id}), len(lines)
 		}
@@ -753,7 +767,7 @@ func (s *doorSide) whileAUser(write func() error) error {
 	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 		return err
 	}
-	lock, err := recordLock(cmp.Or(s.log, report.Default()), file, s.bound)
+	lock, err := recordLock(cmp.Or(s.log, report.Default()), s.policy.Project, file, s.bound)
 	if err != nil {
 		return err
 	}
@@ -764,13 +778,14 @@ func (s *doorSide) whileAUser(write func() error) error {
 	return write()
 }
 
-// recordLock takes the lock beside record, a project's record of claimed images
+// recordLock takes the lock beside record, project's record of claimed images
 // (door.ImagesFileOf), exclusive, its wait said and bounded (waitBound, or what is left of
 // bound, a judge's), again where the path is when it was removed meanwhile (takeLock): the door
 // writes what it keeps for its user under it (whileAUser), and a removal takes it to remove
-// that, the lock's file last (removeKept).
-func recordLock(log *report.Logger, record string, bound *sharedBound) (*pathlock.Lock, error) {
-	return takeLock(record+".lock", syscall.LOCK_EX, boundedWait{what: "another edit of " + record, bound: bound.within(waitBound)}, log)
+// that, the lock's file last (removeKept). Its wait names the project, never the path, which is
+// in the door's space: the project user is told it (waitLine).
+func recordLock(log *report.Logger, project, record string, bound *sharedBound) (*pathlock.Lock, error) {
+	return takeLock(record+".lock", syscall.LOCK_EX, boundedWait{what: "another edit of " + project + "'s claimed images", bound: bound.within(waitBound)}, log)
 }
 
 // writeRecord writes file, a record of claimed images, as edit makes it, by rename, and nothing

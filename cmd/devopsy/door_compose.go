@@ -69,15 +69,19 @@ func (c startChecked) release() {
 // every service; then the vets, on the file marshalled after all that (none for judgeImages).
 // A vet is given the same environment either way, so one policy judges both: what differs on
 // its stdin is the door's (a pin of image:, a sealed bind's source). A pull is answered here,
-// after the file's check. Its code is the request's exit, 0 to go on: doorForNow for a
-// refusal of the moment at a judge, the request's refusal (doorRefusal) for any other, both
-// said.
+// after the file's check. Its code is the request's exit, 0 to go on, said: a judge's by the
+// kind of what refused it (doorExit), any other request's refusal (doorRefusal).
 func (s *doorSide) startChecks(config string, file map[string]any, profiles, dir string, argv []string, ask startAsk) (c startChecked, code int) {
 	// A claim's copy is a work directory too, which a door killed mid-start leaves.
 	s.sweepWork()
 	real, err := s.Real(dir)
-	if err != nil || (real != s.policy.Tree && !s.policy.InTree(real)) {
-		return c, s.refused(errors.New("refused: not this project's directory: " + dir))
+	if err != nil {
+		// Its user's read did not answer, what kept the door from telling, or the request's
+		// time ran out for it, in Real's words.
+		return c, s.refused(err)
+	}
+	if real != s.policy.Tree && !s.policy.InTree(real) {
+		return c, s.refused(report.Refused(errors.New("refused: not this project's directory: " + dir)))
 	}
 	c.real = real
 	// What its containers may run as: the claims of the environment the request's directory
@@ -88,11 +92,7 @@ func (s *doorSide) startChecks(config string, file map[string]any, profiles, dir
 	starts := door.StartsContainers(argv[0])
 	if starts {
 		if owners, c.locks, err = s.startLocks(real, c.name); err != nil {
-			// A wait that gave up is for now (startFailed); any other failure the file's.
-			var ended waitEnded
-			if errors.As(err, &ended) {
-				return c, s.startFailed(err)
-			}
+			// By its kind: a wait that gave up, its claims that kept changing, or that did not read.
 			return c, s.refused(fmt.Errorf("refused: the start locks of %s: %w", real, err))
 		}
 		// The project's current generation, before its vets, kept to compose's end as the start
@@ -104,7 +104,7 @@ func (s *doorSide) startChecks(config string, file map[string]any, profiles, dir
 		}
 	}
 	s.policy.UIDs = uidsOfOwners(s.claims, owners)
-	s.policy.ImageMode = sync.OnceValue(func() bool { return s.imageMode(real) })
+	s.policy.ImageMode = sync.OnceValues(func() (bool, error) { return s.imageMode(real) })
 	if ask == askCompose {
 		if err := s.policy.CheckVerb(argv); err != nil {
 			return c, s.refused(err)
@@ -175,22 +175,13 @@ type unsealed struct{ *doorSide }
 
 func (unsealed) Seal(path string) (string, error) { return path, nil }
 
-// startExit is a compose request's exit for what startChecks gave: a refusal of the moment
-// is a refusal like any other there.
-func (s *doorSide) startExit(code int) int {
-	if code == doorForNow {
-		return doorRefusal(s.handedOver)
-	}
-	return code
-}
-
 // judge is a start's checks with nothing started (startChecks): `up` naming no service, on a
 // file rendered as its `up` would be, in its project directory dir, with its profiles. Without
 // images it runs the vets, skipping the image labels, and with images it judges the image
 // labels of what the `up` would start (mayStart, checkImageLabels, claiming as a start does)
 // and runs no vet. It seals nothing, makes no entry, builds nothing and execs nothing, its
-// locks let go as it returns: its answer is its exit, 0 when a start would pass, doorForNow
-// for a refusal of the moment, else doorAskRefused.
+// locks let go as it returns: its answer is its exit, 0 when a start would pass, else the kind
+// of what refused it (doorExit).
 func (s *doorSide) judge(config string, file map[string]any, profiles, dir string, images bool) int {
 	s.judging = true
 	ask := judgeVets
@@ -208,7 +199,7 @@ func (s *doorSide) judge(config string, file map[string]any, profiles, dir strin
 func (s *doorSide) compose(config string, file map[string]any, profiles, dir string, argv []string) int {
 	c, code := s.startChecks(config, file, profiles, dir, argv, askCompose)
 	if c.answered || code != 0 {
-		return s.startExit(code)
+		return code
 	}
 	real, name, locks, gen, checked := c.real, c.name, c.locks, c.gen, c.checked
 	starts := door.StartsContainers(argv[0])
@@ -416,14 +407,24 @@ func releaseOf(tree, real string) (rel string, ok bool) {
 // imageMode says whether real, a request's directory, is in a release in image mode
 // (releaseOf), its record read as the project user (doorAnswer: the deploy user never reads
 // the project's tree, whose user can make the record a FIFO); build mode, devopsy's default,
-// for any other directory or a record that does not read.
-func (s *doorSide) imageMode(real string) bool {
+// for any other directory or a release with no record (doorReadNone). A record whose read
+// failed, the request's time ending it included (waitOr), is an error, which refuses
+// (door.Policy.ImageMode): a mode guessed would judge a release in another mode than it runs
+// in, passing what its start refuses or refusing what it passes.
+func (s *doorSide) imageMode(real string) (bool, error) {
 	rel, ok := releaseOf(s.policy.Tree, real)
 	if !ok {
-		return false
+		return false, nil
 	}
-	out, err := doorAnswer(s.read("cat", filepath.Join(rel, images.RecordFile)), maxRecord, s.bound.within(doorReadWait))
-	return err == nil && images.ModeIn(out) == images.ModeImage
+	record := filepath.Join(rel, images.RecordFile)
+	out, err := doorAnswer(s.read("cat", record), maxRecord, s.bound.cut("reading the release's record", doorReadWait))
+	if ee := (*exec.ExitError)(nil); errors.As(err, &ee) && ee.ExitCode() == doorReadNone {
+		return false, nil
+	}
+	if err != nil {
+		return false, waitOr(err, fmt.Errorf("cannot read %s", record))
+	}
+	return images.ModeIn(out) == images.ModeImage, nil
 }
 
 // checkImageLabels refuses an image that labels its containers with what devopsy or a
@@ -465,11 +466,11 @@ func (s *doorSide) checkImageLabels(file map[string]any, config string, may map[
 			}
 		}
 		if len(details) > 1 {
-			return imageLabelsRefused{&report.Failure{
+			return report.Refused(imageLabelsRefused{&report.Failure{
 				Msg:      "service " + svc + ": its image sets a label this server does not take",
 				Details:  append(details, "it comes from the image itself (a LABEL in its Dockerfile, or its base image's), not from the compose file"),
 				Remedies: []report.Remedy{report.Fix("remove the LABEL and build the image again, or use an image without it")},
-			}, unchecked}
+			}, unchecked})
 		}
 	}
 	return nil
@@ -490,14 +491,14 @@ func (r imageLabelsRefused) Unwrap() []error {
 	return []error{r.Failure, r.unchecked}
 }
 
-// refusedLabels refuses with err through the side's logger (doorRefusedOn), then, when a
-// refusal among why is of a label under no prefix the server checks or lets through
-// (door.UncheckedLabel), says the admin's code for the project user to pass on
+// refusedLabels refuses with err through the side's logger (doorRefusedOn), by its kind
+// (exitOf), then, when a refusal among why is of a label under no prefix the server checks or
+// lets through (door.UncheckedLabel), says the admin's code for the project user to pass on
 // (report.LabelUnchecked): the project may remove the label, and only the admin can give its
 // prefix a vet (door: vets:) or let it through (door: labels:).
 func (s *doorSide) refusedLabels(err error, why ...error) int {
 	l := s.logger()
-	code := doorRefusedOn(l, doorRefusal(s.handedOver), err)
+	code := doorRefusedOn(l, s.exitOf(err), err)
 	for _, e := range why {
 		var u *door.UncheckedLabel
 		if errors.As(e, &u) {
@@ -523,12 +524,15 @@ func (s *doorSide) refusedLabels(err error, why ...error) int {
 // image is gone, is claimed too, with this project's logins, and one
 // still missing refuses the start: compose would pull or build it after this check.
 func (s *doorSide) startImage(svc, image, config string) (string, map[string]string, error) {
-	missing := fmt.Errorf("refused: %s: its image %s is not here: build or pull it first", svc, image)
+	missing := report.Refused(fmt.Errorf("refused: %s: its image %s is not here: build or pull it first", svc, image))
 	read, own := s.policy.ImageRef(image, doorKnown())
 	if own {
 		img, err := s.inspectImage(image)
-		if err != nil || img.ID == "" {
+		if errors.Is(err, images.ErrNoImage) || err == nil && img.ID == "" {
 			return "", nil, missing
+		}
+		if err != nil {
+			return "", nil, fmt.Errorf("%s: %w", svc, err)
 		}
 		return img.ID, img.Labels, nil
 	}

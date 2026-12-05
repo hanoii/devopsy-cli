@@ -19,13 +19,17 @@ var testPolicy = Policy{
 }
 
 // fakePaths answers as a project user's tree would: links lists where a path
-// ends, and anything else ends where it says.
+// ends, fails the paths whose read fails, and anything else ends where it says.
 type fakePaths struct {
 	links  map[string]string
+	fails  map[string]error
 	sealed []string
 }
 
 func (f *fakePaths) Real(path string) (string, error) {
+	if err, ok := f.fails[path]; ok {
+		return "", err
+	}
 	if r, ok := f.links[path]; ok {
 		return r, nil
 	}
@@ -617,6 +621,27 @@ func TestCheckFileBuildOnAnotherServicesBuild(t *testing.T) {
 	}
 }
 
+// A bind's source, a build's context or its Dockerfile whose read failed (Paths.Real) refuses,
+// that read's error kept in the refusal's chain: its caller tells a read that ran out of its
+// request's time from a refusal of the path.
+func TestCheckFileKeepsWhyAPathDidNotRead(t *testing.T) {
+	t.Parallel()
+	ran := errors.New("the read ran out of time")
+	ctx := "/home/devopsy-shop/shop/prod/code"
+	for path, svc := range map[string]string{
+		ctx + "/conf":       safe(`,"volumes":[{"type":"bind","source":"` + ctx + `/conf","target":"/c","read_only":true}]`),
+		ctx:                 safe(`,"build":{"context":"` + ctx + `"}`),
+		ctx + "/Dockerfile": safe(`,"build":{"context":"` + ctx + `"}`),
+	} {
+		file := parse(t, `{"name":"shop-prod","services":{"web":`+svc+`}}`)
+		errs := CheckFile(file, testPolicy, "build", &fakePaths{fails: map[string]error{path: ran}})
+		var r *Refusal
+		if len(errs) != 1 || !errors.As(errs[0], &r) || !errors.Is(errs[0], ran) {
+			t.Errorf("%s not read: %v", path, errs)
+		}
+	}
+}
+
 // A build takes no labels of its own, as checkLabels reads a service's only: a build's go
 // on the image and from there on every container of it, as an image's LABEL does (`docker
 // inspect` shows them in .Config.Labels), which is what imports read for a role and what a
@@ -885,7 +910,7 @@ func TestCheckFileLeavesAnImageModeSharerAsItsListingDoes(t *testing.T) {
 		}
 	}
 	imageMode := testPolicy
-	imageMode.ImageMode = func() bool { return true }
+	imageMode.ImageMode = func() (bool, error) { return true, nil }
 	file := parse(t, config)
 	if errs := CheckFile(file, imageMode, "run", &fakePaths{}); len(errs) != 0 {
 		t.Fatal(errs)
@@ -902,6 +927,43 @@ func TestCheckFileLeavesAnImageModeSharerAsItsListingDoes(t *testing.T) {
 	}
 }
 
+// A release's mode that did not read (Policy.ImageMode's error, a read the request's time ended
+// among them) refuses, that error in the refusal's chain, never guessed: build mode would run a
+// build's name where the release runs its registry's image, and drop a sharer's claim. Asked
+// only of a file with a build devopsy's own file does not name or a sharer, as before.
+func TestCheckFileRefusesAModeThatDidNotRead(t *testing.T) {
+	t.Parallel()
+	unread := errors.New("the record did not read")
+	p := testPolicy
+	p.ImageMode = func() (bool, error) { return false, unread }
+	const image = "registry.example.com/shop/web:1"
+	svc := func(keys string) string {
+		return `{` + keys + `"user":"10001:10001","security_opt":["no-new-privileges"]}`
+	}
+	build := `"build":{"context":"/home/devopsy-shop/shop/prod/releases/20260101000000/code"},`
+	for name, config := range map[string]string{
+		"a build":   `{"name":"shop-prod","services":{"web":` + svc(`"image":"`+image+`",`+build) + `}}`,
+		"a sharer":  `{"name":"shop-prod","services":{"web":` + svc(`"image":"`+image+`",`+build) + `,"worker":` + svc(`"image":"`+image+`",`) + `}}`,
+		"no build":  `{"name":"shop-prod","services":{"web":` + svc(`"image":"`+image+`",`) + `}}`,
+		"its build": `{"name":"shop-prod","services":{"web":` + svc(build) + `}}`,
+	} {
+		file := parse(t, config)
+		errs := CheckFile(file, p, "up", &fakePaths{})
+		asked := name == "a build" || name == "a sharer"
+		var r *Refusal
+		if asked && (len(errs) == 0 || !errors.As(errs[0], &r) || !errors.Is(errs[0], unread)) || !asked && len(errs) != 0 {
+			t.Errorf("%s: %v", name, errs)
+		}
+		if got, _ := file["services"].(map[string]any)["web"].(map[string]any)["image"].(string); asked && got != image {
+			t.Errorf("%s: web runs %q, a mode guessed", name, got)
+		}
+	}
+	file := parse(t, `{"name":"shop-prod","services":{"web":`+svc(`"image":"`+image+`",`+build)+`,"worker":`+svc(`"image":"`+image+`",`)+`}}`)
+	if _, err := PlanPull(file, []string{"web", "worker"}, []string{"pull"}, p); !errors.Is(err, unread) {
+		t.Errorf("a pull of a sharer, its mode not read: %v", err)
+	}
+}
+
 // In image mode a registry serves a project's builds: a service with build: runs the image:
 // it names, claimed as any registry's is, so one devopsy's own file does not pin (a build
 // only under a profile, which no release pulls) keeps that name for a start; a build by hand
@@ -910,7 +972,7 @@ func TestCheckFileKeepsAnImageModeBuildsRegistryName(t *testing.T) {
 	t.Parallel()
 	const tool = "registry.example.com/shop/tool:1"
 	imageMode := testPolicy
-	imageMode.ImageMode = func() bool { return true }
+	imageMode.ImageMode = func() (bool, error) { return true, nil }
 	for verb, want := range map[string]string{"run": tool, "up": tool, "build": "devopsy.internal/shop-prod/tool"} {
 		file := parse(t, `{"name":"shop-prod","services":{"tool":{"image":"`+tool+`","profiles":["tools"],"build":{"context":"/home/devopsy-shop/shop/prod/releases/20260101000000/code"},"user":"10001:10001","security_opt":["no-new-privileges"]}}}`)
 		if errs := CheckFile(file, imageMode, verb, &fakePaths{}); len(errs) != 0 {

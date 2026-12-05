@@ -463,17 +463,15 @@ func (a *activation) checkStart() string {
 }
 
 // checkStartImages is the server's judge of the images' own labels (--check-start images) in the
-// fetch's chain, run in the release ($1), a refusal setting fr_refused (fr_refuses), its failure
-// 1 whatever its exit: passed on, a code between devopsy's pieces would reach the operator.
+// fetch's chain, run in the release ($1), its failure read by fr_checked.
 func checkStartImages(project string) string {
-	return `{ (cd "$1/` + CodeDir + `" && ` + checkStartCall(project, true) + `) || { fr_rc=$?; fr_refuses; false; }; }`
+	return `{ (cd "$1/` + CodeDir + `" && ` + checkStartCall(project, true) + `) || { fr_rc=$?; fr_checked; }; }`
 }
 
-// imgRefusing is the fetch's chain running img_checked with args, a refusal of its check
-// (CheckRefusedExit) setting fr_refused (fr_refuses), any failure 1, its exit kept in fr_rc (a rollback's
-// rebuild, ImagesRebuildExit).
+// imgRefusing is the fetch's chain running img_checked with args, its failure read by
+// fr_checked, its exit kept in fr_rc.
 func imgRefusing(args string) string {
-	return `{ img_checked ` + args + ` || { fr_rc=$?; fr_refuses; false; }; }`
+	return `{ img_checked ` + args + ` || { fr_rc=$?; fr_checked; }; }`
 }
 
 // fetch gets the release's images, the last stretch that a session gone
@@ -501,15 +499,16 @@ func (a *activation) fetch() string {
 	// it builds is gone (ImagesRebuildExit); a full restore checks nothing (--restore:
 	// its data and their history come back from the snapshot). A signal
 	// during either (img ignores it) skips the fetch.
-	// A check's refusal (CheckRefusedExit) sets fr_refused for the activity's result, the chain
-	// failing with 1 as for any failure.
+	// A check's failure sets the activity's result and the chain's exit through act_checked
+	// (fr_checked), a rollback's restore too once its exit is not the rebuild's, tested first:
+	// a rebuild goes on, its result not yet decided.
 	fetchStep := `{ [ -z "$fetch_sig" ] && ` + imgRefusing(`check `+a.sync.againArg()+`"$1"`) + ` && [ -z "$fetch_sig" ] && fetch_images "$1" && img record "$1" ${prev:+"$base/$prev"}; }`
 	if a.rollback {
 		restoreFlag := ""
 		if a.restore != nil {
 			restoreFlag = "--restore "
 		}
-		fetchStep = `{ ` + imgRefusing(`restore `+restoreFlag+`"$1" "$base/$rb_from"`) + ` || { [ "$fr_rc" -eq ` + strconv.Itoa(ImagesRebuildExit) + ` ] && [ -z "$fetch_sig" ] && fetch_images "$1" && ` + imgRefusing(`restore `+restoreFlag+`--fetched "$1" "$base/$rb_from"`) + `; }; }`
+		fetchStep = `{ img_checked restore ` + restoreFlag + `"$1" "$base/$rb_from" || { fr_rc=$?; if [ "$fr_rc" -eq ` + strconv.Itoa(ImagesRebuildExit) + ` ]; then [ -z "$fetch_sig" ] && fetch_images "$1" && ` + imgRefusing(`restore `+restoreFlag+`--fetched "$1" "$base/$rb_from"`) + `; else fr_checked; fi; }; }`
 	}
 	// The images' own labels, judged by the server's door once they are here (--check-start
 	// images: a LABEL of an image the first judge never read), in the fetch's chain whole, so a
@@ -571,9 +570,14 @@ func (a *activation) fetch() string {
   image_unlock
   return "$fr"
 }
-fetch_sig= fi_failed= fr_refused=
-# A check's refusal in the fetch's chain (its exit in fr_rc) is the activity's refused.
-fr_refuses() { case $fr_rc in ` + refusedCodes + `) fr_refused=1 ;; esac; }
+fetch_sig= fi_failed=
+# A check's failure in the fetch's chain, its exit in fr_rc: the activity's result and the
+# chain's exit act_checked's (a refusal refused, a wait that ran out busy, its 75 kept), nothing
+# live having changed.
+fr_checked() {
+  act_checked "$fr_rc"
+  return "$act_cx"
+}
 trap 'fetch_sig=1' INT TERM HUP
 trap '' PIPE
 `
@@ -595,7 +599,8 @@ rm -f "$rel/` + FetchingFile + `"
 # Each failure of the fetch's chain said its own error (img check, the
 # images' judge, a lock given up, an interrupt) but compose's (fi_failed).
 if [ "$fr" -ne 0 ]; then
-  [ -z "$fr_refused" ] || act_result refused
+  # An interrupt ends it cancelled, over what a check it cut gave (fr_checked), but a refusal.
+  [ -z "$fetch_sig" ] || [ "${act_r:-}" = ` + activity.ResultRefused + ` ] || act_result ` + activity.ResultCancelled + `
   [ -z "${fi_failed:-}" ] || [ -n "$fetch_sig" ] || not_live "$fr" "its images' fetch"
   not_live "$fr" ` + NotLiveSaid + `
 fi
@@ -732,7 +737,7 @@ func (a *activation) restartPrevious() string {
 	// labels, as get_images left them), before anything of it changes:
 	// its run step may stop services or raise a hold page before its up.
 	s += a.restartGate([]string{checkStartCall(a.project, false), checkStartCall(a.project, true)},
-		"this server's check refuses it too, for what it says above", "what the failed release left running still runs, as its run step left it, until a release goes live", true)
+		"this server's check refuses it too, for what it says above", "what the failed release left running still runs, as its run step left it, until a release goes live")
 	// Its entries of mnt to their owners, by its own labels: the new
 	// release's may have given them to others. A warning: it goes on, and
 	// the outcome is failed_end's error.
@@ -742,7 +747,7 @@ func (a *activation) restartPrevious() string {
 	// the data as the failed release left it (a sync's copy, a restore's):
 	// as a rollback checks before its switch (review).
 	s += a.restartGate([]string{devopsyCall(a.project, []string{"--check-mounts", "restored", "restart"}, false)},
-		"what the failed release started still runs, from its code, until a release goes live", "", false)
+		"what the failed release started still runs, from its code, until a release goes live", "")
 	s += `    devopsy --say info "restarting ${prev#releases/} with its own run step"
     restart_failed=
     ` + inDir(`"$base/current"`, devopsyCall(a.project, []string{"--release-steps", "restart", "run"}, false), `{ devopsy --say warning "restarting ${prev#releases/} failed too ($?): its services may be down" `+sayRemedies(SeeHint(HintAddress(a.t), "what runs", "--status"))+`; restart_failed=1; }`) + `    img ran "$base" "$base/$prev" || true
@@ -758,10 +763,9 @@ func (a *activation) restartPrevious() string {
 // restartGate is a check of the restart after a failed release, checks run in current one after
 // the other until one fails, that refuses the restart in one shape: "not restarting <id>:
 // <why>", its detail when there is one, and the fix to release again once what the check says
-// is fixed, or, with forNow and the failed check's exit CheckStartAgain (a refusal of the
-// moment), to try the release again; then the activation's mark goes and the failure's exit
-// stands.
-func (a *activation) restartGate(checks []string, why, detail string, forNow bool) string {
+// is fixed, or, for a failed check's exit of the moment (againCodes), to try the release again;
+// then the activation's mark goes and the failure's exit stands.
+func (a *activation) restartGate(checks []string, why, detail string) string {
 	release := "devopsy @" + HintAddress(a.t) + " --release"
 	say := func(fix string) string {
 		// A warning: the outcome is failed_end's error, said last.
@@ -771,27 +775,24 @@ func (a *activation) restartGate(checks []string, why, detail string, forNow boo
 		}
 		return line + " " + sayRemedies(report.Fix(fix, release))
 	}
-	s := `    rg=0
+	return `    rg=0
     (cd "$base/current" && ` + strings.Join(checks, " && ") + `) || rg=$?
     if [ "$rg" -ne 0 ]; then
       act_result ` + activity.ResultRolledBackDown + ` "$act_fs"
-`
-	if forNow {
-		s += `      if [ "$rg" -eq ` + fmt.Sprint(CheckStartAgain) + ` ]; then
-        ` + say("try again:") + `
-      else
-        ` + say("once what the check says is fixed:") + `
-      fi
-`
-	} else {
-		s += `      ` + say("once what the check says is fixed:") + `
-`
-	}
-	return s + `      failed_end "${prev#releases/} is current again, not restarted"
+      case $rg in
+        ` + againCodes + `) ` + say("try again:") + ` ;;
+        *) ` + say("once what the check says is fixed:") + ` ;;
+      esac
+      failed_end "${prev#releases/} is current again, not restarted"
       rm -f "$base/` + ActivatingFile + `"; exit "$status"
     fi
 `
 }
+
+// againCodes is the case pattern of a check's exits of the moment, which the same release may
+// pass later (restartGate): --check-start's refusal of the moment (CheckStartAgain) and any
+// check's wait that ran out (LockGaveUpExit).
+var againCodes = strconv.Itoa(CheckStartAgain) + "|" + strconv.Itoa(LockGaveUpExit)
 
 // runStretch is what runs on the new release: owners, a sync, the run step.
 func (a *activation) runStretch() string {
@@ -1019,9 +1020,10 @@ func checkStartCall(projectName string, images bool) string {
 	return checkCall(projectName, args)
 }
 
-// CheckStartAgain is --check-start's exit for a refusal of the moment (a check that did not
-// run in time, a wait for a lock that ran out), which the same release may pass later: the
-// restart after a failed release then says to try again, never to fix something first.
+// CheckStartAgain is --check-start's exit for a refusal of the moment (a vet's refusal for now,
+// the user's keys changed during the check), which the same release may pass later: the restart
+// after a failed release then says to try again, never to fix something first, as for its
+// LockGaveUpExit, a wait of the door's that ran out.
 const CheckStartAgain = 6
 
 // NotLive is not_live <code> [<what failed>|said|checked|told], for a new release that does not go

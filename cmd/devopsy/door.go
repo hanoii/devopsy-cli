@@ -142,12 +142,78 @@ func refuseSettings(l *report.Logger, who string, code int, err error) int {
 	return code
 }
 
-// doorForNow is a judge's exit for a refusal of the moment, which the same request may pass
-// later: a vet's refusal for now or its verdict of the admin's (vetVerdict: it did not start,
-// ended past its bound, failed) or a wait for a lock that ran out (the live users' list, the
-// start locks, the generations). A start, handed over, exits 1 for it as for any refusal
-// (doorSide.startExit).
-const doorForNow = 4
+// A judge's exits past 0 and doorAskRefused, one per kind of its refusal (doorExit), which its
+// caller tells apart (judgeExit): doorForNow for a refusal of the moment, which the same request
+// may pass later (a vet's refusal for now, forNow); doorWaitRanOut for a wait of its side that
+// ran out (waitEnded: the live users' list, the start locks, the generations, a claim's locks, a
+// vet cut short by the request's bound); doorCouldNotTell for what kept it from telling (the
+// door's own setup, the admin's settings or vet, a read, Docker), said by the door. Between
+// devopsy's pieces only; any other request refuses every kind alike (doorRefusal).
+const (
+	doorCouldNotTell = 3
+	doorForNow       = 4
+	doorWaitRanOut   = 5
+)
+
+// doorKind is what a refusal of the door is, decided where its error is made, by the marks every
+// check uses (doorKindOf), and told to a judge's caller by its exit (doorExit).
+type doorKind int
+
+const (
+	// refusedToFix: what the door checks is wrong (report.Refusal, or internal/door's own
+	// door.Refusal), for the project to fix.
+	refusedToFix doorKind = iota
+	// refusedForNow: wrong for the moment only (forNow, a vet's refusal for now).
+	refusedForNow
+	// waitRanOut: a wait that ran out (waitEnded).
+	waitRanOut
+	// couldNotTell: what kept the door from telling, any error unmarked.
+	couldNotTell
+)
+
+// doorKindOf is the kind of err, a refusal of the door's, by its marks: an error none marks is
+// one that kept the door from telling, so a mark forgotten reads as that, the checks' default.
+func doorKindOf(err error) doorKind {
+	switch {
+	case errors.As(err, new(waitEnded)):
+		return waitRanOut
+	case errors.As(err, new(forNow)):
+		return refusedForNow
+	case errors.As(err, new(*report.Refusal)), errors.As(err, new(*door.Refusal)):
+		return refusedToFix
+	}
+	return couldNotTell
+}
+
+// forNow marks an error as a refusal of the moment, which the same request passes when asked
+// again (the user's keys changed during it): a judge's doorForNow.
+type forNow struct{ error }
+
+func (f forNow) Unwrap() error { return f.error }
+
+// doorExit is the door's exit for a refusal of kind k: a judge's (judging) one per kind,
+// doorAskRefused, doorForNow, doorWaitRanOut or doorCouldNotTell, so the restart after a failed
+// release tells "try again" from a fix by it and the activity a refusal from a wait or a
+// failure; any other request's doorRefusal, whatever the kind.
+func doorExit(judging, handedOver bool, k doorKind) int {
+	if !judging {
+		return doorRefusal(handedOver)
+	}
+	return [...]int{refusedToFix: doorAskRefused, refusedForNow: doorForNow, waitRanOut: doorWaitRanOut, couldNotTell: doorCouldNotTell}[k]
+}
+
+// isJudge says whether args, the door's request, is a judge.
+func isJudge(args []string) bool { return len(args) > 0 && args[0] == "judge" }
+
+// doorUntold is the exit of a request args the door refuses before it reads the request (its own
+// setup, its settings, the space, the firewall, the claims), which kept it from telling.
+func doorUntold(args []string) int { return doorExit(isJudge(args), handedOver(args), couldNotTell) }
+
+// exit is s's doorExit for k, by its request.
+func (s *doorSide) exit(k doorKind) int { return doorExit(s.judging, s.handedOver, k) }
+
+// exitOf is s's exit for err, by its kind (doorKindOf).
+func (s *doorSide) exitOf(err error) int { return s.exit(doorKindOf(err)) }
 
 // doorLog, once the server's space is known, keeps what was refused and who asked:
 // what a leaked key tried is worth having, and a real release asks for nothing refused.
@@ -176,11 +242,20 @@ func doorRefusal(handedOver bool) int {
 // doorRefused says and records the door's refusal err, and is its exit, code.
 func doorRefused(code int, err error) int { return doorRefusedOn(report.Default(), code, err) }
 
-// doorRefusedOn is doorRefused, said through l.
+// doorRefusedOn is doorRefused, said through l: a wait that ran out (doorKindOf) in the one
+// line for it (waitLine), by the wait's own words alone (waitEnded, each wait's what), since the
+// error around them may name the deploy user's paths; any other refusal whole.
 func doorRefusedOn(l *report.Logger, code int, err error) int {
-	l.Fail(err)
+	if doorKindOf(err) == waitRanOut {
+		var ended waitEnded
+		errors.As(err, &ended)
+		l.Error(waitLine(string(ended)))
+	} else {
+		l.Fail(err)
+	}
 	what := err.Error()
-	if f, ok := err.(*report.Failure); ok {
+	// A Failure under a mark of its kind (report.Refused) keeps its details in the log too.
+	if f := (*report.Failure)(nil); errors.As(err, &f) {
 		details := f.Details
 		if c := f.Cause(); c != nil {
 			details = append(details[:len(details):len(details)], report.OneLine(c))
@@ -193,21 +268,32 @@ func doorRefusedOn(l *report.Logger, code int, err error) int {
 	return code
 }
 
-// refusals is a compose file's refusals (door.CheckFile) as one error: one's own words, or
-// "refused" once with each refusal its own detail.
+// refusals is a compose file's refusals (door.CheckFile) as one error, the check's refusal
+// (report.Refused): one's own words, or "refused" once with each refusal its own detail, a
+// refusal to fix among waits that ran out a refusal.
 func refusals(refused []error) error {
 	if len(refused) == 1 {
+		return report.Refused(refused[0])
+	}
+	// Each a read the request's time ended (every bind's and build's past the first that ran
+	// out): the check's time ran out at the first, said as it is, a wait.
+	if !slices.ContainsFunc(refused, func(r error) bool { return doorKindOf(r) != waitRanOut }) {
 		return refused[0]
 	}
 	f := &report.Failure{Msg: "refused: the server refuses what the compose file asks"}
 	for _, r := range refused {
 		f.Details = append(f.Details, strings.TrimPrefix(r.Error(), "refused: "))
 	}
-	return f
+	return report.Refused(f)
 }
 
-// refused is s's doorRefused, with its request's code (doorRefusal).
-func (s *doorSide) refused(err error) int { return doorRefused(doorRefusal(s.handedOver), err) }
+// refused is s's doorRefused, with its request's code for err's kind (exitOf).
+func (s *doorSide) refused(err error) int { return doorRefused(s.exitOf(err), err) }
+
+// waitLine is the door's one line for a wait a request ended on, what (a waitEnded's words, a
+// vet the request's time cut short): of the moment, so it says to try again, the next try
+// having its whole time.
+func waitLine(what string) string { return "refused for now: " + what + ": try again" }
 
 func doorRecord(what string) {
 	if doorLog == "" {
@@ -226,17 +312,18 @@ var doorWho string
 // runDoor is the deploy user's side, from sudo: who asks comes from sudo and what
 // they may from this server's config, and every word of theirs is hostile.
 func runDoor(args []string) int {
+	// Every refusal before the request is read kept the door from telling.
+	refusal := doorUntold(args)
 	// Before anything of the environment or a config is read: which user's config this is, is
 	// whose process this is.
 	if err := doorAsOwner(deployUserHost(), selfPath(), os.Getuid(), os.Geteuid(), args); err != nil {
 		report.Fail(err)
-		return 2
+		return refusal
 	}
 	// A caller's umask comes through sudo, and the door's modes are its own: none for its group
 	// (doorDirMode), each mode another user needs set where it is made.
 	syscall.Umask(0o077)
 	holdStops()
-	refusal := doorRefusal(handedOver(args))
 	if err := doorLimits(); err != nil {
 		report.Fail(err)
 		return refusal
@@ -285,7 +372,7 @@ func runDoor(args []string) int {
 	if len(args) != 1 || args[0] != "firewall" {
 		if err := refuseUnloaded(report.Default(), remote.FirewallMark); err != nil {
 			doorRecord(err.Error())
-			return 2
+			return refusal
 		}
 	}
 	// A project user with no key left logs in no more, and what it left running gets nothing
@@ -302,24 +389,24 @@ func runDoor(args []string) int {
 	policy.ProjectUIDs = claimedUIDs(claims)
 	policy.EnvUID = func(name string) (uint32, bool) { return envUID(claims, name) }
 	side := &doorSide{handedOver: handedOver(args), policy: policy, claims: claims, uidRoot: releases.Root, imagesRoot: releases.Root, real: realDocker(), env: os.Environ(), vets: settings.Vets, keysAt: keysAt, keysFile: remote.DoorKeysFile(doorWho), asked: asked, bound: bound}
-	// With no key left, or an end pending: what a removed key left running gets nothing.
-	if err := side.stillAsked(); err != nil {
-		return side.refused(fmt.Errorf("refused: %w", err))
-	}
 	if code := side.begin(serverDoorUsers(), args); code != 0 {
 		return code
 	}
 	return side.answer(args, rendered, renderErr)
 }
 
-// begin is a request's start past its stillAsked, args its words: the live users' list
-// rewritten, the vets' to read, a user under door: users: given its id first when it has none
-// (doorUsers.atStart), and the user's id and generations taken from users. Its code is the
-// request's exit, 0 to go on, any failure said by startFailed: a wait for the list's lock that
-// ran out is of the moment, a judge's doorForNow, and any other request's refusal (doorRefusal).
+// begin is a request's start, args its words: the user still asking (stillAsked: with no key
+// left, or an end pending, what a removed key left running gets nothing), then the live users'
+// list rewritten, the vets' to read, a user under door: users: given its id first when it has
+// none (doorUsers.atStart), and the user's id and generations taken from users. Its code is the
+// request's exit, 0 to go on, a judge's by the kind of what refused it (doorExit): a wait for the
+// list's lock that ran out said by startFailed, as its other failures.
 func (s *doorSide) begin(users doorUsers, args []string) int {
 	users.bound = s.bound
-	s.judging = len(args) > 0 && args[0] == "judge"
+	s.judging = isJudge(args)
+	if err := s.stillAsked(); err != nil {
+		return s.refused(fmt.Errorf("refused: %w", err))
+	}
 	var err error
 	if s.projectID, err = users.atStart(s.policy.Project); err != nil {
 		return s.startFailed(err)
@@ -338,36 +425,31 @@ func (s *doorSide) builderTiming() builderTiming {
 }
 
 // startFailed refuses a request whose start failed on what the door keeps for its users (the
-// live users' list, a project's record of its starts: err), and is its exit: a wait that gave
-// up (waitEnded) in its own words, which name no path, for now, to try again; the door's
-// settings or its users' ids that do not read (remote.DoorUnread, what doorServes judges) by
-// W0014; anything else by W0015, for the admin. The whole error goes to the refusals' log alone: it names the deploy user's
-// paths.
+// live users' list, a project's record of its starts: err), and is its exit by err's kind
+// (exitOf): a wait that gave up as every refusal's (doorRefusedOn); the door's settings or its
+// users' ids that do not read (remote.DoorUnread, what doorServes judges) by W0014; anything
+// else by W0015, for the admin. The whole error goes to the refusals' log alone: it names the
+// deploy user's paths.
 func (s *doorSide) startFailed(err error) int {
-	doorRecord(fmt.Sprintf("refused: %v", err))
-	l, code := s.logger(), doorRefusal(s.handedOver)
-	var ended waitEnded
-	if errors.As(err, &ended) {
-		l.Error("refused for now: " + string(ended) + ": try again")
-		if s.judging {
-			return doorForNow
-		}
-		return code
-	}
+	l := s.logger()
 	var unread *remote.DoorUnread
-	if errors.As(err, &unread) {
+	switch {
+	case doorKindOf(err) == waitRanOut:
+		return doorRefusedOn(l, s.exitOf(err), err)
+	case errors.As(err, &unread):
 		l.SayForAdmin(report.ErrorLevel, report.DoorConfigUnread)
-		return code
+	default:
+		l.SayForAdmin(report.ErrorLevel, report.DoorRecordsUnwritten)
 	}
-	l.SayForAdmin(report.ErrorLevel, report.DoorRecordsUnwritten)
-	return code
+	doorRecord(fmt.Sprintf("refused: %v", err))
+	return s.exitOf(err)
 }
 
 // judgeBound is the one bound a request's waits share, from its start, for a judge (args its
 // words): an ask, its caller waiting doorAskWait at most, so every wait of its side, one after
 // another, shares waitBound; nil for any other request, each wait its own bound.
 func judgeBound(args []string) *sharedBound {
-	if len(args) > 0 && args[0] == "judge" {
+	if isJudge(args) {
 		return newSharedBound(waitBound)
 	}
 	return nil
@@ -488,24 +570,25 @@ func (s *doorSide) syncKey(args []string) int {
 // days), finds the file changed, and acts no further. Every request asks before it acts on the
 // user's behalf: before Docker or compose runs, before what the door keeps for the user is
 // written (whileAUser), before a sync key goes in. A key added meanwhile renews the file too,
-// so such a request is refused and asked again.
+// so such a request is refused and asked again: for now (forNow), every other answer a refusal
+// (report.Refused).
 func (s *doorSide) stillAsked() error {
 	if s.keysFile == "" {
 		return nil
 	}
 	now, err := os.Stat(s.keysFile)
 	if err != nil || !remote.KeysLeft(s.keysFile) {
-		return errors.New(s.policy.User + " has no key left")
+		return report.Refused(errors.New(s.policy.User + " has no key left"))
 	}
 	if s.keysAt == nil || !os.SameFile(now, s.keysAt) || !now.ModTime().Equal(s.keysAt.ModTime()) || now.Size() != s.keysAt.Size() {
-		return errors.New(s.policy.User + "'s keys changed during this request: ask again")
+		return forNow{errors.New(s.policy.User + "'s keys changed during this request: ask again")}
 	}
 	if _, err := os.Lstat(remote.DoorDestroyingFile(s.policy.User)); err == nil {
-		return errors.New(s.policy.User + " is being removed with all it holds")
+		return report.Refused(errors.New(s.policy.User + " is being removed with all it holds"))
 	}
 	for _, mark := range []string{remote.DoorEndingFile(s.policy.User), remote.DoorRemovingFile(s.policy.User)} {
 		if _, err := os.Lstat(mark); err == nil {
-			return errors.New("a removal of " + s.policy.User + "'s did not complete: the next listing or edit of its keys completes it")
+			return report.Refused(errors.New("a removal of " + s.policy.User + "'s did not complete: the next listing or edit of its keys completes it"))
 		}
 	}
 	return nil
@@ -655,18 +738,19 @@ func hostIDs(deploy *user.User, users []string) []int {
 	return slices.Compact(ids)
 }
 
-// takeFile reads a rendered file by the caller's rights, and removes it.
+// takeFile reads a rendered file by the caller's rights, and removes it: a file that does not
+// read, or reads as no JSON, kept the door from telling, a failure to read in its words.
 func takeFile(who, path string, bound *sharedBound) (map[string]any, error) {
-	out, err := doorAnswer(doorRead(who, "take", path), maxRendered, bound.within(doorReadWait))
+	out, err := doorAnswer(doorRead(who, "take", path), maxRendered, bound.cut("reading the rendered file", doorReadWait))
 	if err != nil {
-		return nil, errors.New("refused: not a file this project's user can read")
+		return nil, waitOr(err, errors.New("cannot read the rendered file as this project's user"))
 	}
 	d := json.NewDecoder(bytes.NewReader(out))
 	// A large number stays as written: compose reads what this writes back.
 	d.UseNumber()
 	file := map[string]any{}
 	if err := d.Decode(&file); err != nil {
-		return nil, errors.New("refused: not a rendered compose file")
+		return nil, fmt.Errorf("cannot read the rendered file as JSON: %w", err)
 	}
 	return file, nil
 }
@@ -722,7 +806,11 @@ func (s *doorSide) logins(config string) (string, error) {
 
 // writeLogins writes the logins' directory (logins).
 func (s *doorSide) writeLogins(config string) (string, error) {
-	out, err := doorAnswer(s.read("cat", config), maxLogins, s.bound.within(doorReadWait))
+	out, err := doorAnswer(s.read("cat", config), maxLogins, s.bound.cut("reading the project's logins", doorReadWait))
+	// Logins that do not read are none, but a read the request's time ended tells nothing.
+	if w := waitOr(err, nil); w != nil {
+		return "", w
+	}
 	auths := map[string]map[string]string{}
 	if err == nil {
 		var parsed struct {

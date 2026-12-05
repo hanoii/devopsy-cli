@@ -7,7 +7,7 @@
 - Every image a release runs stays until its last release goes.
 - A release fetches its images before the switch (`fetchImages`, through `devopsy --`, past project commands), by its own mode (`img mode`, its record's), in build mode `ProfilePull` (`--profile '*' pull --ignore-buildable`) then `build --pull`, in image mode `pull` then `ProfilePull`: a build or pull in the run step would run after the switch, and in a sync after the copy.
 - Image mode's `pull` pulls buildable services with an `image:` too and fails on a missing tag.
-- A rollback or a restart restores its images (`img restore`) and fetches, by the restored release's mode, only when an image it builds is gone.
+- A rollback or a restart restores its images (`img restore`) and fetches, by the restored release's mode, only when an image it builds is gone (`remote.ImagesRebuildExit`), a rollback's restore failing otherwise exiting as any check in the fetch's chain (`fr_checked`, 75 kept).
 - Every release pulls every profile's non-buildable services, pull only, while the listing stays the default services': a profile-only tool pulled once on first use never gets a patch.
 - A profile's buildable services are never built or pulled by a release, so a tool nobody pushed never fails one; a profile's non-buildable one that fails to pull fails it before the switch.
 - Image mode asks the registry twice for its default third-party tags; accepted.

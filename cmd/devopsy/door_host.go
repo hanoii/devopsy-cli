@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -74,10 +75,12 @@ type doorSide struct {
 	// asked is what the caller's session carries (doorEnvironment), for the commands its
 	// remedies offer alone: never in a refusal's log, never a decision.
 	asked remote.Session
-	// timing is the builders' waits (builderTiming), a test's own when set, and vetWait a vet's
-	// bound (vetWait when 0).
-	timing  builderTiming
-	vetWait time.Duration
+	// timing is the builders' waits (builderTiming), a test's own when set, vetWait a vet's
+	// bound (vetWait when 0), and registryWait a claim's read of its registry's (doorReadWait
+	// when 0).
+	timing       builderTiming
+	vetWait      time.Duration
+	registryWait time.Duration
 	// bound is a judge's one bound for every wait of its side, one after another (begin), so
 	// the door never waits on past its caller's doorAskWait; nil, each wait its own bound.
 	bound *sharedBound
@@ -137,9 +140,9 @@ func carriesLabel(file map[string]any, prefix string) bool {
 // a link the user made, and every caller (an entry's parent, a bind, a build's context) would
 // believe it otherwise.
 func (s *doorSide) Real(path string) (string, error) {
-	out, err := doorAnswer(s.read("real", path), maxPath, s.bound.within(doorReadWait))
+	out, err := doorAnswer(s.read("real", path), maxPath, s.bound.cut("resolving "+path, doorReadWait))
 	if err != nil {
-		return "", fmt.Errorf("cannot resolve %s", path)
+		return "", waitOr(err, fmt.Errorf("cannot resolve %s", path))
 	}
 	real := strings.TrimSuffix(string(out), "\n")
 	if !filepath.IsAbs(real) || filepath.Clean(real) != real {
@@ -652,7 +655,7 @@ func (s *doorSide) platformManifest(g *claimCut, ref, logins string) (string, er
 	// A ref by digest, an index's as a manifest's, is those bytes or nothing: an index not
 	// checked would name any entry its registry chose.
 	if _, digest, ok := strings.Cut(ref, "@"); ok && digestOf(data) != digest {
-		return "", fmt.Errorf("its registry served other bytes than %s", digest)
+		return "", report.Refused(fmt.Errorf("its registry served other bytes than %s", digest))
 	}
 	var m manifest
 	if json.Unmarshal(data, &m) != nil {
@@ -660,7 +663,7 @@ func (s *doorSide) platformManifest(g *claimCut, ref, logins string) (string, er
 	}
 	if len(m.Manifests) == 0 {
 		if m.Config == nil {
-			return "", errors.New("its registry serves no image manifest for it")
+			return "", report.Refused(errors.New("its registry serves no image manifest for it"))
 		}
 		return digestOf(data), nil
 	}
@@ -676,7 +679,7 @@ func (s *doorSide) platformManifest(g *claimCut, ref, logins string) (string, er
 		}
 	}
 	if entry == "" {
-		return "", registryFailure{fmt.Errorf("no image for %s/%s in its index", goos, arch)}
+		return "", registryFailed(fmt.Errorf("no image for %s/%s in its index", goos, arch))
 	}
 	data, err = raw(images.ByDigest(ref, entry))
 	if err != nil && err != errNoRead {
@@ -684,7 +687,7 @@ func (s *doorSide) platformManifest(g *claimCut, ref, logins string) (string, er
 	}
 	m = manifest{}
 	if err != nil || digestOf(data) != entry || json.Unmarshal(data, &m) != nil || len(m.Manifests) > 0 || m.Config == nil {
-		return "", fmt.Errorf("its index's entry for %s/%s, %s, is no image manifest", goos, arch, entry)
+		return "", report.Refused(fmt.Errorf("its index's entry for %s/%s, %s, is no image manifest", goos, arch, entry))
 	}
 	return entry, nil
 }
@@ -695,8 +698,10 @@ func (s *doorSide) platformManifest(g *claimCut, ref, logins string) (string, er
 // firewall keeps off the host's loopback and the metadata services (remote.DoorRunGroup), as a
 // registry the project user names answers as it likes (a redirect, a token's realm). A
 // registry's refusal is errNoRead, what it said on stderr, as a refused pull's. Each read is
-// the claim's child (g), bounded in size and time: a registry that answers and then says
-// nothing would hold the door.
+// the claim's child (g), bounded in size and time (registryWait): a registry that answers and
+// then says nothing would hold the door, so the door ends it (runCut.stalls), the registry's
+// failure (registryFailure, the pull verb's) and a wait that ran out by its kind (waitEnded,
+// doorKindOf), for any request; a read the request's shared bound cut is a wait alone.
 func (s *doorSide) registryRead(g *claimCut, logins string) (func(ref string) ([]byte, error), error) {
 	b, err := s.builder()
 	if err != nil {
@@ -709,9 +714,11 @@ func (s *doorSide) registryRead(g *claimCut, logins string) (func(ref string) ([
 		out := capBuffer{max: maxManifest}
 		c.Stdout, c.Stderr = &out, &said
 		c.WaitDelay = time.Second
-		if err := g.runWithin(c, doorReadWait); err != nil {
+		r := s.bound.cut("reading the manifest of "+ref, cmp.Or(s.registryWait, doorReadWait))
+		r = r.stalls(registryFailure{waitEnded("the registry of " + ref + " did not answer within " + boundWords(r.bound))})
+		if err := g.runUnder(c, r); err != nil {
 			os.Stderr.Write(said.Bytes())
-			return nil, errNoRead
+			return nil, waitOr(err, errNoRead)
 		}
 		return out.Bytes(), nil
 	}, nil
@@ -741,13 +748,21 @@ func (s *doorSide) platform() (goos, arch, variant string, err error) {
 	return goos, arch, variant, nil
 }
 
-// inspectImage is ref's image as Docker has it now, read once.
+// inspectImage is ref's image as Docker has it now, read once: images.ErrNoImage for one Docker
+// says it has not (images.NoSuchImage), any other failure (Docker not answering) in Docker's
+// words, unmarked, what kept the door from telling.
 func (s *doorSide) inspectImage(ref string) (images.Image, error) {
 	out, err := s.docker("image", "inspect", "--format", images.InspectFormat, ref).Output()
-	if err != nil {
-		return images.Image{}, fmt.Errorf("no image %s", ref)
+	if err == nil {
+		return images.ParseImage(out)
 	}
-	return images.ParseImage(out)
+	if ee := (*exec.ExitError)(nil); errors.As(err, &ee) && len(ee.Stderr) > 0 {
+		if slices.ContainsFunc(strings.Split(string(ee.Stderr), "\n"), images.NoSuchImage) {
+			return images.Image{}, fmt.Errorf("no image %s: %w", ref, images.ErrNoImage)
+		}
+		err = errors.New(oneLine(string(ee.Stderr)))
+	}
+	return images.Image{}, fmt.Errorf("cannot read the image %s: %w", ref, err)
 }
 
 // claimed is a line of a project user's record of claimed images (door.Policy.ImagesFile):

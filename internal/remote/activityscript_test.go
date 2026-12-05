@@ -108,7 +108,8 @@ func TestKeepRefusalSetsItsResultBeforeItSays(t *testing.T) {
 
 // A check's exit decides the activity's result (not_live's checked mode, act_checked): only the
 // checks' refusal codes read as refused, a lock given up as busy (its 75 the script's exit), an
-// interrupt as cancelled, and anything else, a check that crashed, as failed.
+// interrupt as cancelled, and anything else, a check that crashed, as failed. The script's exit
+// is the check's as Go gives it too (CheckedExit, checkedExit): one rule on both sides.
 func TestCheckExitDecidesTheResult(t *testing.T) {
 	t.Parallel()
 	if _, err := exec.LookPath("flock"); err != nil {
@@ -157,6 +158,9 @@ func TestCheckExitDecidesTheResult(t *testing.T) {
 			}
 			if code := cmd.ProcessState.ExitCode(); code != c.code || strings.Contains(string(out), "went on") {
 				t.Errorf("a check's exit %s ended the script %d, want %d:\n%s", c.exit, code, c.code, out)
+			}
+			if n, _ := strconv.Atoi(c.exit); CheckedExit(n) != c.code {
+				t.Errorf("a check's exit %s as Go gives it: %d, want %d", c.exit, CheckedExit(n), c.code)
 			}
 		})
 	}
