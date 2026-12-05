@@ -1523,7 +1523,9 @@ case "$all" in
   'buildx build '*) cat >/dev/null ;;
   'ps -a '*)
     # What runs, as the door reads whose each container is: dir/psrows, nothing without it; a
-    # read that fails with dir/psfails.
+    # read that fails with dir/psfails, and one slow by dir/psslow's seconds, dir/listing made
+    # as it starts.
+    [ ! -f `+in("psslow")+` ] || { : >`+in("listing")+`; sleep "$(cat `+in("psslow")+`)"; }
     [ -f `+in("psfails")+` ] && exit 1
     cat `+in("psrows")+` 2>/dev/null; true ;;
   'ps -aq --no-trunc --filter '*) cut -d'|' -f1 `+in("containers")+` 2>/dev/null ;;
@@ -2751,6 +2753,55 @@ func TestDoorJudgedOnceItsTimeRanOut(t *testing.T) {
 	}
 	if got := spent.judged(0); got != 0 {
 		t.Errorf("a pass once its time ran out: %d", got)
+	}
+}
+
+// A judge's refusal decided after its shared bound ran out, by a check that waited on nothing
+// (CheckFile, after an unbounded read of the server's containers, foreign, that outlasted the
+// bound), exits as the refusal it says, doorAskRefused, never doorWaitRanOut: the exit and the
+// words are one verdict, so the release's activity says refused and its restart says to fix
+// it, never busy and try again under a line that says no wait. In a helper process
+// (doorComposeHelper).
+//
+// Bug, kept failing until fixed: judged turns any failure once the bound ran out into
+// doorWaitRanOut, over the kind its error's mark decided (doorKindOf), so the door says the
+// refusal and exits a wait.
+func TestDoorJudgeRefusalPastItsBoundStaysARefusal(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if r, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = r
+	}
+	doorImageFake(t, dir)
+	// The server's containers, read past the judge's second.
+	write(t, filepath.Join(dir, "psslow"), "2\n", 0o644)
+	// The project user's reads: a path is itself.
+	write(t, filepath.Join(dir, "sudo"), "#!/bin/sh\nshift 5\ncase \"$1\" in\n  real) printf '%s\\n' \"$2\" ;;\n  *) exit 1 ;;\nesac\n", 0o755)
+	code := filepath.Join(dir, "prod", "releases", "1", "code")
+	if err := os.MkdirAll(code, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A capability no project user's container may hold, refused by the file's own rules.
+	file := `{"name":"shop-prod","services":{"web":{"image":"registry.example.com/shop/web:1","user":"10001:10001","security_opt":["no-new-privileges"],"cap_add":["SYS_ADMIN"]}}}`
+	h := exec.Command(os.Args[0], "-test.run", "^$")
+	h.Env = append(os.Environ(), "DEVOPSY_TEST_DOOR_COMPOSE="+dir, "DEVOPSY_TEST_DOOR_JUDGE=vets", "DEVOPSY_TEST_DOOR_BOUND=1s", "DEVOPSY_TEST_DOOR_FILE="+file,
+		"DEVOPSY_TEST_DOOR_DIR="+code, "DEVOPSY_TEST_DOOR_LOG="+filepath.Join(dir, "refused.log"), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	start := time.Now()
+	out, err := h.CombinedOutput()
+	exit := 0
+	if ee := (*exec.ExitError)(nil); errors.As(err, &ee) {
+		exit = ee.ExitCode()
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(start); !fileExists(filepath.Join(dir, "listing")) || took < time.Second || took > 20*time.Second {
+		t.Fatalf("the control: the judge read the server's containers %v, past its bound, exit %d after %s:\n%s", fileExists(filepath.Join(dir, "listing")), exit, took.Round(100*time.Millisecond), out)
+	}
+	if !strings.Contains(string(out), "cap_add") || strings.Contains(string(out), "try again") {
+		t.Fatalf("the control: the judge refused the capability, no wait said:\n%s", out)
+	}
+	if exit != doorAskRefused {
+		t.Errorf("a refusal said past the judge's bound: exit %d, want %d (doorAskRefused), said:\n%s", exit, doorAskRefused, out)
 	}
 }
 
