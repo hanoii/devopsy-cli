@@ -158,7 +158,7 @@
 - The system's restart flag after a restart not confirmed is raised then, by a second root run, never before the restart, which would ask a reboot for nothing; with Docker down that run cannot start, and the error says nothing was flagged.
 - A change not restarted now raises the restart marker (`setup.RestartMarker`, with the `InvocationID` read just before the run, the one source of it) and the system's flag, through `restart_flag`, only when the run changed `daemon.json`.
 - systemctl refusing from the chroot never leads to a privileged container in the host's pid namespace (internals/door.md): the run marks the change and names the restart for the admin.
-- The reboot's call to logind is the one root run without Docker's AppArmor profile (`hostRun.Unconfined`), and only where the host's AppArmor rules dbus-daemon (the kernel's `features/dbus`): `docker-default` is refused the system bus there, and the run is otherwise as every other.
+- A root run goes without Docker's AppArmor profile (`hostRun.Unconfined`) only where `docker-default` refuses it what it needs: the reboot's call to logind, where the host's AppArmor rules dbus-daemon (the kernel's `features/dbus`), refused the system bus; the door's pieces and the firewall, refused the ptrace read of another user's process (internals/door.md).
 
 ## Rebooting
 

@@ -32,15 +32,15 @@ func TestHostRunArgs(t *testing.T) {
 			[]string{"run", "--rm", "--network", "none", "-i", "--pid", "host", "--cap-add", "SYS_PTRACE", "--security-opt", "apparmor=unconfined", "-v", "/:/host", "--pull", "never", remote.UtilImage,
 				"chroot", "/host", "/bin/sh", "-c", remote.ProofRead() + remote.DoorPiecesScript("deploy", "/opt/bin/devopsy"), "sh", ""}},
 		{"firewall read", firewallRun("read it", false),
-			[]string{"run", "--rm", "--network", "host", "-i", "--pid", "host", "--cgroupns", "host", "--cap-add", "NET_ADMIN", "--cap-add", "SYS_PTRACE", "-v", "/:/host:ro", "--pull", "never", remote.UtilImage,
+			[]string{"run", "--rm", "--network", "host", "-i", "--pid", "host", "--cgroupns", "host", "--cap-add", "NET_ADMIN", "--cap-add", "SYS_PTRACE", "--security-opt", "apparmor=unconfined", "-v", "/:/host:ro", "--pull", "never", remote.UtilImage,
 				"chroot", "/host", "/bin/sh", "-c", remote.ProofRead() + "read it"}},
 		// The chains' read every check makes, the door's for a project user too: devopsy's
 		// script, nothing of a caller's.
 		{"firewall chains", firewallReadRun("/usr/bin/docker", remote.FirewallChainsRead),
-			[]string{"run", "--rm", "--network", "host", "-i", "--pid", "host", "--cgroupns", "host", "--cap-add", "NET_ADMIN", "--cap-add", "SYS_PTRACE", "-v", "/:/host:ro", "--pull", "never", remote.UtilImage,
+			[]string{"run", "--rm", "--network", "host", "-i", "--pid", "host", "--cgroupns", "host", "--cap-add", "NET_ADMIN", "--cap-add", "SYS_PTRACE", "--security-opt", "apparmor=unconfined", "-v", "/:/host:ro", "--pull", "never", remote.UtilImage,
 				"chroot", "/host", "/bin/sh", "-c", remote.ProofRead() + remote.FirewallChainsRead}},
 		{"firewall load", firewallRun("load it", true),
-			[]string{"run", "--rm", "--network", "host", "-i", "--pid", "host", "--cgroupns", "host", "--cap-add", "NET_ADMIN", "--cap-add", "SYS_PTRACE", "-v", "/:/host", "--pull", "never", remote.UtilImage,
+			[]string{"run", "--rm", "--network", "host", "-i", "--pid", "host", "--cgroupns", "host", "--cap-add", "NET_ADMIN", "--cap-add", "SYS_PTRACE", "--security-opt", "apparmor=unconfined", "-v", "/:/host", "--pull", "never", remote.UtilImage,
 				"chroot", "/host", "/bin/sh", "-c", remote.ProofRead() + "load it"}},
 		// The setup's root run: the host's network and NET_ADMIN for sysctl, its pids for
 		// systemctl, which refuses a peer it cannot see.

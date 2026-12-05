@@ -98,6 +98,17 @@ func (r hostRun) run(stdout io.Writer, failed func(error) error) error {
 	return r.runReady(context.Background(), stdout, failed)
 }
 
+// runSaid runs r (run), its stdout and stderr one writer (runLines): each line into out, said
+// with say as it comes unless quiet drops it, every line held with no say. The writer is
+// returned flushed, with what it held.
+func (r hostRun) runSaid(out io.Writer, say func(string) bool, quiet func() bool, failed func(error) error) (*lineWriter, error) {
+	w := runLines(out, say, quiet)
+	r.Stderr = w
+	err := r.run(w, failed)
+	w.Flush()
+	return w, err
+}
+
 // read runs r as a read of the host as root, through a Docker that is this host's alone
 // (Here): with build, the util image readied first, said as building when it is made (a setup's
 // facts, a read it cannot go without); without, only where it is there already (runIfReady).
@@ -175,9 +186,10 @@ func (r hostRun) stderrSink() report.Sink {
 // firewallRun runs script as root on the host with its network, its processes and its
 // cgroups (writing the host's files when write): the project users' firewall finds Docker's
 // daemon and names its cgroup as the host has them, dockerd's process seen where a host
-// hides other users' (Ptrace).
+// hides other users' and ss naming each listener's process (Ptrace, and Unconfined, which
+// Docker's AppArmor profile otherwise denies the ptrace read).
 func firewallRun(script string, write bool) hostRun {
-	return hostRun{Write: write, Network: true, PID: true, Cgroup: true, NetAdmin: true, Ptrace: true, Script: script}
+	return hostRun{Write: write, Network: true, PID: true, Cgroup: true, NetAdmin: true, Ptrace: true, Unconfined: true, Script: script}
 }
 
 // addUserRun is --project-users add's host step (remote.DoorHostScript), with no network: id

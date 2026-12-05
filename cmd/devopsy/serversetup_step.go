@@ -1645,11 +1645,7 @@ func rootSetupRun(h setupHost, root string, daemon []byte, sysctl, dropin, deplo
 	run := setupRun(h.root, owner, flag(give), root, string(daemon), sysctl, dropin, flag(raise), after, invocation, strings.Join(flags, "\n"), token, deployUser, selfPath(), level)
 	// Once the restart is queued, the docker client's words on the cut are the restart's, no
 	// failure: dropped.
-	w := runLines(q, say, q.isQueued)
-	run.Stderr = w
-	err := run.run(w, func(err error) error { return fmt.Errorf("the setup's run as root: %w", err) })
-	w.Flush()
-	return w, err
+	return run.runSaid(q, say, q.isQueued, func(err error) error { return fmt.Errorf("the setup's run as root: %w", err) })
 }
 
 // runToken is a root run's own token, which a restart's marker carries after the id.
