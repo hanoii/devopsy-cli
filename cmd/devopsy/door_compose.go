@@ -109,7 +109,7 @@ func (s *doorSide) startChecks(config string, file map[string]any, profiles, dir
 		}
 	}
 	s.policy.UIDs = uidsOfOwners(s.claims, owners)
-	s.policy.ImageMode = sync.OnceValue(func() bool { return s.imageMode(real) })
+	s.policy.ImageMode = sync.OnceValues(func() (bool, error) { return s.imageMode(real) })
 	if ask == askCompose {
 		if err := s.policy.CheckVerb(argv); err != nil {
 			return c, s.refused(err)
@@ -195,6 +195,19 @@ func (s *doorSide) judge(config string, file map[string]any, profiles, dir strin
 	}
 	c, code := s.startChecks(config, file, profiles, dir, []string{"up"}, ask)
 	c.release()
+	return s.judged(code)
+}
+
+// judged is a judge's answer, code, but any failure once its shared bound ran out (ranOut) a
+// wait that ran out, doorWaitRanOut, whatever its error said; a pass stays a pass. Every read
+// and run under the bound keeps a cut's mark itself (runCut.ended, waitOr, the release's mode's
+// error), so the judge decides what it decides after that read rightly, never in a mode it
+// guessed; this is for the kind alone, so a bounded run added later that drops the mark still
+// tells its caller to try again.
+func (s *doorSide) judged(code int) int {
+	if code != 0 && s.bound.ranOut() {
+		return doorWaitRanOut
+	}
 	return code
 }
 
@@ -412,14 +425,24 @@ func releaseOf(tree, real string) (rel string, ok bool) {
 // imageMode says whether real, a request's directory, is in a release in image mode
 // (releaseOf), its record read as the project user (doorAnswer: the deploy user never reads
 // the project's tree, whose user can make the record a FIFO); build mode, devopsy's default,
-// for any other directory or a record that does not read.
-func (s *doorSide) imageMode(real string) bool {
+// for any other directory or a release with no record (doorReadNone). A record whose read
+// failed, the request's time ending it included (waitOr), is an error, which refuses
+// (door.Policy.ImageMode): a mode guessed would judge a release in another mode than it runs
+// in, passing what its start refuses or refusing what it passes (judged keeps the kind).
+func (s *doorSide) imageMode(real string) (bool, error) {
 	rel, ok := releaseOf(s.policy.Tree, real)
 	if !ok {
-		return false
+		return false, nil
 	}
-	out, err := doorAnswer(s.read("cat", filepath.Join(rel, images.RecordFile)), maxRecord, s.bound.cut("reading the release's record", doorReadWait))
-	return err == nil && images.ModeIn(out) == images.ModeImage
+	record := filepath.Join(rel, images.RecordFile)
+	out, err := doorAnswer(s.read("cat", record), maxRecord, s.bound.cut("reading the release's record", doorReadWait))
+	if ee := (*exec.ExitError)(nil); errors.As(err, &ee) && ee.ExitCode() == doorReadNone {
+		return false, nil
+	}
+	if err != nil {
+		return false, waitOr(err, fmt.Errorf("cannot read %s", record))
+	}
+	return images.ModeIn(out) == images.ModeImage, nil
 }
 
 // checkImageLabels refuses an image that labels its containers with what devopsy or a

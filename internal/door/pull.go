@@ -59,7 +59,10 @@ func PlanPull(file map[string]any, active []string, argv []string, p Policy) (Pu
 	}
 	slices.Sort(selected)
 	project, _ := file["name"].(string)
-	shared := sharers(project, services, p)
+	shared, err := sharers(project, services, p)
+	if err != nil {
+		return Pull{}, refuse("pull: the release's mode: %w", err)
+	}
 	pulled := map[string]bool{}
 	for _, name := range slices.Compact(selected) {
 		s, _ := services[name].(map[string]any)
