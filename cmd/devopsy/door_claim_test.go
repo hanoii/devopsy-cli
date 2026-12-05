@@ -1058,37 +1058,54 @@ func TestDoorRecordLockWithinTheJudgesBound(t *testing.T) {
 
 // A judge's claim cut by what was left of the judge's shared bound (doorSide.bound) is a wait
 // that ran out, doorWaitRanOut, as a vet cut the same way is (vetVerdict): the request's time
-// ran out, its registry refused nothing, and the same check passes when asked again.
+// ran out, its registry refused nothing, and the same check may pass when asked again.
 //
 // The bug this proves (review of fix/door-judge-codes): only a vet's run tells the request's
-// bound from its own (vetRun.short). A claim's copy the bound cut says "its registry did not
-// serve the image to this project's logins" and exits doorAskRefused, so the activity logs
-// refused and the restart after a failed release says "once what the check says is fixed:";
-// its registry read cut the same way says the registry gives the project's logins no such
-// image, and the door's reads as the project user (Real) that its directory is not the
-// project's.
+// bound from its own (vetRun.short). A claim's registry read the bound cut says the registry
+// gives the project's logins no such image, to fix by a login, and its copy that the registry
+// did not serve the image, both doorAskRefused, so the activity logs refused and the restart
+// after a failed release says "once what the check says is fixed:"; a load cut the same way,
+// and the door's reads as the project user (Real), read as what kept the door from telling.
 func TestDoorJudgeClaimCutByItsBoundIsAWait(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	fake := doorImageFake(t, dir)
-	image := "registry.example.com/shop/web"
-	fakeManifest(t, dir, plainManifest("web"), image+":1")
-	// Its registry serves the manifest and holds the copy past the judge's bound.
-	write(t, filepath.Join(dir, "slowcopy"), "", 0o644)
-	var said bytes.Buffer
-	side := &doorSide{policy: door.Policy{Project: "shop", User: "devopsy-shop", Space: filepath.Join(dir, "space")}, real: fake, imagesRoot: dir,
-		env: []string{"PATH=" + os.Getenv("PATH")}, log: report.New(&said, false, 0), judging: true, bound: newSharedBound(3 * time.Second)}
-	file := map[string]any{"name": "shop-prod", "services": map[string]any{"web": map[string]any{"image": image + ":1"}}}
-	// What a judge of the images does with its claim's error (startChecks).
-	start := time.Now()
-	err := side.checkImageLabels(file, filepath.Join(dir, "none.json"), nil)
-	if err == nil || time.Since(start) > 20*time.Second {
-		t.Fatalf("a claim whose copy outlasts the judge's bound: %v after %s", err, time.Since(start))
-	}
-	if !fileExists(filepath.Join(dir, "copying")) {
-		t.Fatalf("the control: the bound ended the claim before its copy started (%v):\n%s", err, readString(filepath.Join(dir, "calls")))
-	}
-	if code := side.refusedLabels(err, err); code != doorWaitRanOut {
-		t.Errorf("a judge's claim cut by the judge's bound: exit %d, want %d (doorWaitRanOut), said:\n%s", code, doorWaitRanOut, said.String())
+	// What its registry holds past the judge's bound, and the file that says the claim got there.
+	for name, reached := range map[string]string{
+		// Its manifest's read, a minute its own (doorReadWait): the door says the registry gives
+		// the project's logins no such image, to fix by a login.
+		"its registry's read": "reading",
+		// Its copy, with no bound of its own: the door says the registry did not serve it.
+		"its copy": "copying",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			fake := doorImageFake(t, dir)
+			image := "registry.example.com/shop/web"
+			fakeManifest(t, dir, plainManifest("web"), image+":1")
+			if reached == "copying" {
+				write(t, filepath.Join(dir, "slowcopy"), "", 0o644)
+			} else {
+				// The fake's registry, slow to answer a manifest's read.
+				slow := filepath.Join(dir, "slow")
+				write(t, slow, "#!/bin/sh\ncase \"$*\" in 'buildx imagetools inspect --raw '*) touch '"+filepath.Join(dir, reached)+"'; exec sleep 30 ;; esac\nexec '"+fake+"' \"$@\"\n", 0o755)
+				fake = slow
+			}
+			var said bytes.Buffer
+			side := &doorSide{policy: door.Policy{Project: "shop", User: "devopsy-shop", Space: filepath.Join(dir, "space")}, real: fake, imagesRoot: dir,
+				env: []string{"PATH=" + os.Getenv("PATH")}, log: report.New(&said, false, 0), judging: true, bound: newSharedBound(3 * time.Second)}
+			file := map[string]any{"name": "shop-prod", "services": map[string]any{"web": map[string]any{"image": image + ":1"}}}
+			// What a judge of the images does with its claim's error (startChecks).
+			start := time.Now()
+			err := side.checkImageLabels(file, filepath.Join(dir, "none.json"), nil)
+			if err == nil || time.Since(start) > 20*time.Second {
+				t.Fatalf("a claim that outlasts the judge's bound: %v after %s", err, time.Since(start))
+			}
+			if !fileExists(filepath.Join(dir, reached)) {
+				t.Fatalf("the control: the bound ended the claim before %s (%v):\n%s", name, err, readString(filepath.Join(dir, "calls")))
+			}
+			if code := side.refusedLabels(err, err); code != doorWaitRanOut {
+				t.Errorf("a judge's claim cut by the judge's bound: exit %d, want %d (doorWaitRanOut), said:\n%s", code, doorWaitRanOut, said.String())
+			}
+		})
 	}
 }
