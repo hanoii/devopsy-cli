@@ -2737,35 +2737,12 @@ func TestDoorSaysEveryWaitOneWay(t *testing.T) {
 	}
 }
 
-// A judge that fails once its shared bound ran out answers a wait that ran out, doorWaitRanOut,
-// whatever its error said (judged), so a bounded run that drops a cut's mark still tells its
-// caller to try again; a pass stays a pass, and a judge with time left answers as it decided.
-func TestDoorJudgedOnceItsTimeRanOut(t *testing.T) {
-	t.Parallel()
-	spent, left := &doorSide{bound: &sharedBound{deadline: time.Now().Add(-time.Second)}}, &doorSide{bound: newSharedBound(time.Minute)}
-	for _, code := range []int{doorAskRefused, doorForNow, doorCouldNotTell, doorWaitRanOut} {
-		if got := spent.judged(code); got != doorWaitRanOut {
-			t.Errorf("%d once its time ran out: %d", code, got)
-		}
-		if got := left.judged(code); got != code {
-			t.Errorf("%d with time left: %d", code, got)
-		}
-	}
-	if got := spent.judged(0); got != 0 {
-		t.Errorf("a pass once its time ran out: %d", got)
-	}
-}
-
 // A judge's refusal decided after its shared bound ran out, by a check that waited on nothing
 // (CheckFile, after an unbounded read of the server's containers, foreign, that outlasted the
 // bound), exits as the refusal it says, doorAskRefused, never doorWaitRanOut: the exit and the
 // words are one verdict, so the release's activity says refused and its restart says to fix
-// it, never busy and try again under a line that says no wait. In a helper process
-// (doorComposeHelper).
-//
-// Bug, kept failing until fixed: judged turns any failure once the bound ran out into
-// doorWaitRanOut, over the kind its error's mark decided (doorKindOf), so the door says the
-// refusal and exits a wait.
+// it, never busy and try again under a line that says no wait: one classifier, the error's mark
+// (doorKindOf), never the clock. In a helper process (doorComposeHelper).
 func TestDoorJudgeRefusalPastItsBoundStaysARefusal(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

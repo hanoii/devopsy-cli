@@ -190,19 +190,6 @@ func (s *doorSide) judge(config string, file map[string]any, profiles, dir strin
 	}
 	c, code := s.startChecks(config, file, profiles, dir, []string{"up"}, ask)
 	c.release()
-	return s.judged(code)
-}
-
-// judged is a judge's answer, code, but any failure once its shared bound ran out (ranOut) a
-// wait that ran out, doorWaitRanOut, whatever its error said; a pass stays a pass. Every read
-// and run under the bound keeps a cut's mark itself (runCut.ended, waitOr, the release's mode's
-// error), so the judge decides what it decides after that read rightly, never in a mode it
-// guessed; this is for the kind alone, so a bounded run added later that drops the mark still
-// tells its caller to try again.
-func (s *doorSide) judged(code int) int {
-	if code != 0 && s.bound.ranOut() {
-		return doorWaitRanOut
-	}
 	return code
 }
 
@@ -423,7 +410,7 @@ func releaseOf(tree, real string) (rel string, ok bool) {
 // for any other directory or a release with no record (doorReadNone). A record whose read
 // failed, the request's time ending it included (waitOr), is an error, which refuses
 // (door.Policy.ImageMode): a mode guessed would judge a release in another mode than it runs
-// in, passing what its start refuses or refusing what it passes (judged keeps the kind).
+// in, passing what its start refuses or refusing what it passes.
 func (s *doorSide) imageMode(real string) (bool, error) {
 	rel, ok := releaseOf(s.policy.Tree, real)
 	if !ok {

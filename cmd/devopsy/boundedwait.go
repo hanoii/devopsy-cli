@@ -107,9 +107,6 @@ func newSharedBound(total time.Duration) *sharedBound {
 	return &sharedBound{deadline: time.Now().Add(total)}
 }
 
-// ranOut says whether b, a request's shared bound, has no time left: never for a nil b.
-func (b *sharedBound) ranOut() bool { return b != nil && !time.Now().Before(b.deadline) }
-
 // wait is w's wait, bounded by what is left of b, or w's own bound when it is less (within).
 func (b *sharedBound) wait(w boundedWait, ctx context.Context, log *report.Logger, try func() (bool, error)) error {
 	w.bound = b.within(cmp.Or(w.bound, waitBound))
