@@ -709,7 +709,7 @@ esac`,
 	}{
 		"no sshd listening": {state{noPid: true}, 0, "", 0},
 		// No systemd to reload through: the admin's to reload, the pieces put all the same.
-		"no systemd":              {state{noSystemd: true}, 0, "warning: sshd has not read " + DoorSSHDropIn + ": devopsy reloads it only through systemd", 0},
+		"no systemd":              {state{noSystemd: true}, 0, "warning: " + SSHDBehindMsg + ": devopsy reloads it only through systemd", 0},
 		"no sshd's service":       {state{otherCommand: true}, RootSaid, "error: sshd runs under no service devopsy found", 0},
 		"a reload refused":        {state{refuse: true}, RootSaid, "error: systemd did not reload ssh.service", 1},
 		"an sshd not back, gone":  {state{stuck: true, inactive: true}, RootSaid, "error: sshd did not come back from its reload (ssh.service)", 1},

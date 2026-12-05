@@ -215,7 +215,12 @@ if [ -n "$spf" ]; then
   spid=$(head -n 1 "$host_root$spf" 2>/dev/null || :)
   case $spid in '' | *[!0-9]*) spf= ;; *) [ -d "$host_root/proc/$spid" ] || spf= ;; esac
 fi
-behind() { [ -n "$(find "$host_root"` + sshdConfig + ` "$host_root"` + path.Dir(DoorSSHDropIn) + ` -newer "$host_root$spf" 2>/dev/null)" ]; }
+# A file dated ahead of the clock (written on a clock since set back) says nothing of what sshd
+# read: it would stay newer than the pid file whatever sshd's reloads.
+now=$(date -u '+%Y-%m-%d %H:%M:%S UTC')
+behind() { [ -n "$(find "$host_root"` + sshdConfig + ` "$host_root"` + path.Dir(DoorSSHDropIn) + ` -newer "$host_root$spf" ! -newermt "$now" 2>/dev/null)" ]; }
+# unread: sshd has not read its config, a drop-in this run wrote whatever the times say.
+unread() { [ -n "$spf" ] && { [ -n "${wrote:-}" ] || behind; }; }
 `
 
 // modeIs is mode_is <path> <mode>: whether the file at path, through a link, has exactly mode,
@@ -479,14 +484,14 @@ func SSHDRefusesMsg(said string) string { return "sshd refuses its config: " + s
 // DoorSSHDReloaded and the unit. On a host whose init is not systemd it reloads nothing, said
 // as a warning, its reload the admin's.
 var sshdTake = sdFunc + sshdPidFile + `if [ -n "$refused" ]; then
-  ` + sshdRefusesLine(SSHDRefusesMsg("$refused")+", so devopsy did not have it read "+DoorSSHDropIn) + `
+  ` + sshdRefusesLine(SSHDRefusesMsg("$refused")+", so devopsy did not reload it") + `
   echo ` + DoorSSHDPending + `
   exit ` + strconv.Itoa(RootSaid) + `
 fi
-if [ -n "$spf" ] && { [ -n "${wrote:-}" ] || behind; } && [ ! -d "$host_root/run/systemd/system" ]; then
-  ` + echoLine(report.WarnLevel, "sshd has not read "+DoorSSHDropIn+": devopsy reloads it only through systemd, which is not this host's init", report.Fix(SSHDReloadByHand)) + `
+if unread && [ ! -d "$host_root/run/systemd/system" ]; then
+  ` + echoLine(report.WarnLevel, SSHDBehindMsg+": devopsy reloads it only through systemd, which is not this host's init", report.Fix(SSHDReloadByHand)) + `
   echo ` + DoorSSHDPending + `
-elif [ -n "$spf" ] && { [ -n "${wrote:-}" ] || behind; }; then
+elif unread; then
   unit=
   if units=$(sd show --type=service --state=active -p Id -p MainPID '*' 2>/dev/null); then
     unit=$(printf '%s\n\n' "$units" | {
@@ -506,7 +511,7 @@ elif [ -n "$spf" ] && { [ -n "${wrote:-}" ] || behind; }; then
     case $(sd show -p ExecStart --value "$unit" 2>/dev/null) in *sshd*) ;; *) unit= ;; esac
   fi
   if [ -z "$unit" ]; then
-    ` + echoLine(report.ErrorLevel, "sshd runs under no service devopsy found, so devopsy did not reload it: it reads "+DoorSSHDropIn+" at its next start", report.Fix(SSHDReloadByHand)) + `
+    ` + echoLine(report.ErrorLevel, "sshd runs under no service devopsy found, so devopsy did not reload it: it reads its config at its next start", report.Fix(SSHDReloadByHand)) + `
     echo ` + DoorSSHDPending + `
     exit ` + strconv.Itoa(RootSaid) + `
   elif ! said=$(sshd -t 2>&1); then
@@ -514,9 +519,13 @@ elif [ -n "$spf" ] && { [ -n "${wrote:-}" ] || behind; }; then
     ` + sshdRefusesLine("sshd refuses its config, so devopsy did not reload it ($unit)") + `
     echo ` + DoorSSHDPending + `
     exit ` + strconv.Itoa(RootSaid) + `
-  elif ! mark=$(mktemp "$host_root/run/devopsy-sshd-reload.XXXXXX") || ! said=$(sd reload "$unit" 2>&1); then
+  elif ! mark=$(mktemp "$host_root/run/devopsy-sshd-reload.XXXXXX"); then
+    ` + echoLine(report.ErrorLevel, "devopsy could not write the mark its reload of sshd is checked against in /run, so it did not reload it ($unit)", report.Fix(SSHDReloadByHand)) + `
+    echo ` + DoorSSHDPending + `
+    exit ` + strconv.Itoa(RootSaid) + `
+  elif ! said=$(sd reload "$unit" 2>&1); then
     [ -z "$said" ] || printf '%s\n' "$said" >&2
-    ` + echoLine(report.ErrorLevel, "systemd did not reload $unit, so sshd has not read "+DoorSSHDropIn, report.Fix("reload it, as root, once what systemd said is fixed:", "systemctl reload $unit")) + `
+    ` + echoLine(report.ErrorLevel, "systemd did not reload $unit, so "+SSHDBehindMsg, report.Fix("reload it, as root, once what systemd said is fixed:", "systemctl reload $unit")) + `
     echo ` + DoorSSHDPending + `
     exit ` + strconv.Itoa(RootSaid) + `
   else
@@ -641,12 +650,12 @@ if piece ` + drop.Path + ` ` + drop.Mode + ` ` + Quote(drop.Check) + ` ` + Quote
   if ! sshd -t; then
     if [ -n "$old" ]; then
       mv -f "$old" "$host_root"` + drop.Path + `; old=
-      touch -r "$dref" "$host_root"` + path.Dir(drop.Path) + `
       ` + sshdRefusesLine("sshd refuses its config with the new "+drop.Path+", so devopsy put the drop-in back as it was") + `
     else
       rm -f "$host_root"` + drop.Path + `
       ` + sshdRefusesLine("sshd refuses its config with the new "+drop.Path+", so devopsy removed it") + `
     fi
+    touch -r "$dref" "$host_root"` + path.Dir(drop.Path) + `
     exit ` + strconv.Itoa(RootSaid) + `
   fi
 fi

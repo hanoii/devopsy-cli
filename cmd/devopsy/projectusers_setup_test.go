@@ -449,7 +449,7 @@ esac
 	write(t, filepath.Join(host, "refuse"), "", 0o644)
 	out, code = s.run(nil, "@devopsy@one:", "--project-users", "setup", "--yes")
 	if code != 1 || !strings.Contains(out, remote.SSHDBehindMsg+": devopsy reloads it\n") || strings.Contains(out, "devopsy: wrote ") ||
-		!strings.Contains(out, "Job for ssh.service failed\n") || !strings.Contains(out, "devopsy: error: systemd did not reload ssh.service, so sshd has not read "+remote.DoorSSHDropIn+"\n") ||
+		!strings.Contains(out, "Job for ssh.service failed\n") || !strings.Contains(out, "devopsy: error: systemd did not reload ssh.service, so "+remote.SSHDBehindMsg+"\n") ||
 		strings.Count(out, "devopsy: error: ") != 2 || !strings.HasSuffix(out, "devopsy: error: this server is not ready for project users\n") || strings.Contains(out, "reloaded sshd") {
 		t.Errorf("an sshd behind, its reload refused (%d):\n%s", code, out)
 	}
