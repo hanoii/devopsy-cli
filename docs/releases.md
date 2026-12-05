@@ -187,7 +187,8 @@ project's to undo.
   release again once what the check says is fixed, or to try again
   when the refusal may pass on its own: the check refused for now, or
   it ran out of time while it waited (for a lock, another release or
-  start, an image's copy or load, or a vet it cut short).
+  start, an image's copy or load, a registry that did not answer, or a
+  vet it cut short).
 - A first release has nothing to go back to: it takes down what it
   started (`down`, volumes and `mnt` kept), and `--status` says the
   release failed.
