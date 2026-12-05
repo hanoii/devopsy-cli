@@ -375,16 +375,14 @@ user, the reason and the request.
 - A service holds none of compose's labels (`com.docker.compose.*`) or
   the ones devopsy sets on what it runs, and a role (`devopsy.role`)
   only one given to the project.
-- A service that starts (`up`, `create`, `run`) holds labels under
-  `devopsy.`, under a vet's prefix, under a prefix the server's admin
-  lets through (`door: labels:`, [Shared networks, roles and
-  vets](#shared-networks-roles-and-vets)), or of image metadata
-  (`org.opencontainers.*`, `org.label-schema.*` and `maintainer`), and
-  no other: devopsy cannot tell which other labels a tool on the server
-  acts on (Traefik routes by them). An image's own labels land on its
-  containers past the file's check, so they pass only as image metadata
-  or under a `door: labels:` prefix (compose's own aside). Any other
-  label refuses the start with
+- A service that starts (`up`, `create`, `run`) holds only labels
+  under `devopsy.`, a vet's, ones the admin lets through
+  (`door: labels:`) and image metadata ([Shared networks, roles and
+  vets](#shared-networks-roles-and-vets)): devopsy cannot tell which
+  other labels a tool on the server acts on (Traefik routes by them).
+  An image's own labels reach its containers without the file's check,
+  so they pass only as image metadata, as `door: labels:` entries or as
+  compose's own. Any other label refuses the start with
   [`W0013`](codes.md#w0013), for the project user to pass on to the
   admin; other commands (`logs`, `ps`, `down`) still run.
 - The file's `name:` is one of the project's compose names, and no
@@ -726,13 +724,14 @@ for example. `roles` lists the roles its services may claim
 
 devopsy knows no URL, so it cannot tell whether a Traefik label routes
 another project's domain. A program of the server's own can: `vets` in
-the deploy user's config names programs for labels under a prefix.
+the deploy user's config names a program for each `label`, a key or,
+with a trailing `*`, every key starting with what is before it.
 
 ```yaml
 door:
   space: /var/lib/devopsy-door
   vets:
-    - prefix: traefik.
+    - label: traefik.*
       command: /home/deploy/traefik/prod/current/.devopsy/lib/vet
 ```
 
@@ -743,28 +742,56 @@ The command names the script in the current release, so a rollback of
 Traefik rolls its vet back. Without it, every project user's `traefik.*`
 label is refused.
 
-A label under no vet's prefix is refused at a start, unless `labels`
-lists its prefix: a label no program on the server acts on, which needs
-no vet, such as an image vendor's own (`com.nvidia.` for example):
+A label that no vet matches is refused at a start, unless `labels`
+lists it. List there a label no program on the server acts on, such as
+an image vendor's own: it needs no vet. An entry is a key, or every key
+starting with what is before a trailing `*`:
 
 ```yaml
 door:
-  labels: [com.nvidia.]
+  labels: [com.nvidia.*, version_major_minor]
 ```
 
-Image metadata needs no listing: `org.opencontainers.*`,
-`org.label-schema.*` and `maintainer` pass on a service and on an image,
-since a base image gives them to every image built on it and a build
-cannot remove an inherited label.
+Image metadata needs no listing, and a server cannot turn it off. It
+passes on a service and on an image, regardless of case, since a base image
+gives it to every image built on it and a build cannot remove an
+inherited label. These are labels that describe an image or its build,
+and that no program acts on in a running container:
 
-A prefix there, or a vet's, matches in any case and is not empty. A vet's
-does not overlap another vet's, a `labels` prefix or image metadata, and
-neither overlaps `devopsy.` or `com.docker.compose.`: devopsy refuses
-such a config.
+- `org.opencontainers.*`, `org.label-schema.*`;
+- builders' records, `io.buildah.*` and `io.buildpacks.*`;
+- OpenShift's and Red Hat's, `io.openshift.*`, `io.s2i.*`,
+  `com.redhat.*`, `io.k8s.description` and `io.k8s.display-name`;
+- `maintainer`, and the keys Red Hat's images describe themselves by:
+  `name`, `version`, `release`, `architecture`, `build-date`, `vendor`,
+  `url`, `summary`, `description`, `usage`, `vcs-type`, `vcs-url`,
+  `vcs-ref`, `authoritative-source-url`, `distribution-scope`,
+  `changelog-url` and `cpe`.
 
-When a file that starts containers (`up`, `create`, `run`) has labels
-under a vet's prefix, the door runs its program with the file as the
-door checked and rewrote it, as JSON, on stdin, and these variables:
+A label that a program on a host can act on is not image metadata, nor
+one whose namespace names no reader: the rest of `io.k8s.*`,
+`io.containers.*` (Podman's), and `help`, `run` and `install`, which the
+Atomic CLI runs as commands. Listing one is the admin's choice, where
+nothing on the server acts on it. A vet cannot take a namespace that
+holds image metadata, such as `io.k8s.*`.
+
+An entry in `labels` or of a vet matches regardless of case. devopsy
+refuses a config with:
+
+- an empty entry, or a `*` alone or anywhere but at the end;
+- an entry ending in a dot, a namespace without its `*`: write
+  `traefik.*`, not `traefik.`;
+- a vet's entry that overlaps another vet's, a `labels` entry or image
+  metadata;
+- an entry of either kind that overlaps `devopsy.*` or
+  `com.docker.compose.*`.
+
+Two entries overlap when a label matches both: `name` and `name.*` do
+not.
+
+When a file that starts containers (`up`, `create`, `run`) has labels a
+vet matches, the door runs the vet's program. It gets the file, as the
+door checked and rewrote it, as JSON on stdin, and these variables:
 
 - `DEVOPSY_DOOR_PROJECT`, the project;
 - `DEVOPSY_DOOR_JOINABLE`, its joinable networks, separated by commas;

@@ -75,7 +75,7 @@ func TestReleaseSettingsSaysWhatDoesNotRead(t *testing.T) {
 	out, err := cmd.CombinedOutput()
 	var ee *exec.ExitError
 	if !errors.As(err, &ee) || ee.ExitCode() != remote.SettingsRefusedExit ||
-		!strings.Contains(string(out), "devopsy: error: "+report.DoorConfigUnread.Msg()+"\ndevopsy: | ") || !strings.Contains(string(out), "an empty prefix") {
+		!strings.Contains(string(out), "devopsy: error: "+report.DoorConfigUnread.Msg()+"\ndevopsy: | ") || !strings.Contains(string(out), "an empty label") {
 		t.Errorf("a door: that does not read (%v):\n%s", err, out)
 	}
 	write(t, filepath.Join(home, "config.yaml"), "releases:\n  keep: many\n", 0o600)

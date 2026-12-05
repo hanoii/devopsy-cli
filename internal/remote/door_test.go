@@ -34,12 +34,12 @@ func TestServerDoorReadsUserEntries(t *testing.T) {
 	if _, err := ServerDoor(); err == nil || !strings.Contains(err.Error(), "no door:") {
 		t.Errorf("an entry with no door: %v", err)
 	}
-	write(ConfigFile, "door:\n  space: /space\n  labels: [org.opencontainers.]\n  users:\n    devopsy-shop: {project: shop}\n")
+	write(ConfigFile, "door:\n  space: /space\n  labels: [org.opencontainers.*]\n  users:\n    devopsy-shop: {project: shop}\n")
 	u, err := DoorSettingsOf("devopsy-blog")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if u.Project != "blog" || u.Space != "/space" || !slices.Equal(u.Joinable, []string{"tunnel"}) || !slices.Contains(u.Others, "shop") || !slices.Equal(u.Labels, []string{"org.opencontainers."}) {
+	if u.Project != "blog" || u.Space != "/space" || !slices.Equal(u.Joinable, []string{"tunnel"}) || !slices.Contains(u.Others, "shop") || !slices.Equal(u.Labels, []string{"org.opencontainers.*"}) {
 		t.Errorf("the entry's user: %+v", u)
 	}
 	if u, err := DoorSettingsOf("devopsy-shop"); err != nil || !slices.Contains(u.Others, "blog") {
@@ -94,13 +94,11 @@ func TestDoorUserIsNamedForItsProject(t *testing.T) {
 	}
 }
 
-// door: labels: lists the prefixes of labels the admin lets through with no vet, and door:
-// vets: the prefixes its programs judge, each a prefix that reads one way only
-// (checkDoorPrefixes): none empty or missing, which would cover every label (a vet with none
-// turned the door's default for labels under no prefix off), none of a vet's covering or
-// covered by another vet's or a labels: prefix, and none covering or covered by devopsy's or
-// compose's, in any case, as the door matches them.
-func TestDoorPrefixesRead(t *testing.T) {
+// door: labels: lists the labels the admin lets through with no vet, and each of door: vets:
+// the label its program judges and its command (checkDoorLabels): no vet with no label or no
+// command, said before its label's own mistakes, and whatever door.CheckLabels refuses of the
+// entries, both lists as they read.
+func TestDoorLabelsRead(t *testing.T) {
 	t.Parallel()
 	decode := func(conf string) (*Door, error) {
 		var n yaml.Node
@@ -112,26 +110,18 @@ func TestDoorPrefixesRead(t *testing.T) {
 		}
 		return decodeDoor(*n.Content[0])
 	}
-	d, err := decode("labels: [org.opencontainers., maintainer]\nvets:\n  - {prefix: traefik., command: /bin/true}\n")
-	if err != nil || !slices.Equal(d.Labels, []string{"org.opencontainers.", "maintainer"}) {
+	d, err := decode("labels: [org.opencontainers.*, maintainer, name]\nvets:\n  - {label: traefik.*, command: /bin/true}\n")
+	if err != nil || !slices.Equal(d.Labels, []string{"org.opencontainers.*", "maintainer", "name"}) || len(d.Vets) != 1 || d.Vets[0].Label != "traefik.*" {
 		t.Errorf("labels: %+v %v", d, err)
 	}
 	for conf, want := range map[string]string{
-		"labels: ['']\n": "labels: an empty prefix",
-		"labels: [Traefik.http.]\nvets:\n  - {prefix: traefik., command: /bin/true}\n": "labels: Traefik.http. overlaps the vet prefix traefik.",
-		"labels: [tr]\nvets:\n  - {prefix: traefik., command: /bin/true}\n":            "labels: tr overlaps the vet prefix traefik.",
-		"labels: [devopsy.x]\n":                         "labels: devopsy.x overlaps devopsy.",
-		"labels: [com.docker.]\n":                       "labels: com.docker. overlaps com.docker.compose.",
-		"labels: [a., a.b.]\n":                          "",
-		"vets:\n  - {prefix: '', command: /bin/true}\n": "vets: a vet with no prefix",
-		"vets:\n  - {command: /bin/true}\n":             "vets: a vet with no prefix",
-		"vets:\n  - {prefix: traefik., command: /a}\n  - {prefix: Traefik.http., command: /b}\n": "vets: traefik. overlaps the vet prefix Traefik.http.",
-		"vets:\n  - {prefix: devopsy.x., command: /a}\n":                                         "vets: devopsy.x. overlaps devopsy.",
-		"vets:\n  - {prefix: a., command: /a}\n  - {prefix: '', command: /b}\n":                  "vets: a vet with no prefix",
-		"vets:\n  - {prefix: a.}\n":                                                              "vets: the vet of a. has no command",
-		"vets:\n  - {prefix: org., command: /a}\n":                                               "vets: org. overlaps org.opencontainers., image metadata",
-		"vets:\n  - {prefix: maintainer, command: /a}\n":                                         "vets: maintainer overlaps maintainer, image metadata",
-		"labels: org.opencontainers.\n":                                                          "cannot unmarshal",
+		"vets:\n  - {label: '', command: /bin/true}\n":                                  "vets: a vet with no label",
+		"vets:\n  - {command: /bin/true}\n":                                             "vets: a vet with no label",
+		"vets:\n  - {label: a.*, command: /a}\n  - {label: '', command: /b}\n":          "vets: a vet with no label",
+		"vets:\n  - {label: a.*}\n":                                                     "vets: the vet of a.* has no command",
+		"labels: [Traefik.http.*]\nvets:\n  - {label: traefik.*, command: /bin/true}\n": "labels: Traefik.http.* overlaps the vet of traefik.*",
+		"vets:\n  - {label: traefik., command: /a}\n":                                   "vets: traefik.: a namespace ends in *",
+		"labels: org.opencontainers.*\n":                                                "cannot unmarshal",
 	} {
 		_, err := decode(conf)
 		if want == "" {

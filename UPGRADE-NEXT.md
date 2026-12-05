@@ -1,0 +1,31 @@
+## Before you upgrade
+
+This release has a breaking change. The full list of changes follows below.
+
+### Servers with project users: the door's labels are keys or namespaces
+
+An entry of `door: labels:`, and a vet's, is now a key, matched whole, or a namespace, with a trailing `*` matching every key that starts with what is before it ([Project users](https://github.com/hanoii/devopsy-cli/blob/main/docs/project-users.md#shared-networks-roles-and-vets)). A vet's `prefix:` is now `label:`. An entry ending in a dot is refused.
+
+Before upgrading, rewrite the `door:` section of the deploy user's `~/.config/devopsy/config.yaml` on every server with project users. For example:
+
+```yaml
+door:
+  vets:
+    - prefix: traefik.
+      command: /home/deploy/traefik/prod/current/.devopsy/lib/vet
+  labels: [com.nvidia.]
+```
+
+becomes:
+
+```yaml
+door:
+  vets:
+    - label: traefik.*
+      command: /home/deploy/traefik/prod/current/.devopsy/lib/vet
+  labels: [com.nvidia.*]
+```
+
+Until it is rewritten, the door does not read its settings and refuses every project user's request with `W0014`.
+
+More labels now pass with no listing, as image metadata: builders' records (`io.buildah.*`, `io.buildpacks.*`), OpenShift's and Red Hat's (`io.openshift.*`, `io.s2i.*`, `com.redhat.*`, `io.k8s.description`, `io.k8s.display-name`), and the keys Red Hat's images describe themselves by (`name`, `version`, `vendor` and others). An entry of `door: labels:` listing one of them can be removed.
