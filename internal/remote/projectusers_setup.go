@@ -100,8 +100,7 @@ var ProjectUsersSetupScript = `set -u
 umask 022
 host_root=$1 owner=$2 space=$3 give=$4 mode=$5 unit=$6 unit_text=$7 mount=$8 dropin=$9 procs=${10}
 user=${11} proc_text=${12} polkit=${13} unit_word=${14} dropin_bare=${15}
-sd() { SYSTEMD_IGNORE_CHROOT=1 systemctl "$@"; }
-` + doorSetupPut + safePath + `reload= failed= held=1
+` + sdFunc + doorSetupPut + safePath + `reload= failed= held=1
 # The space's step ends where it fails: no mount, and the drop-in without the space.
 space_stop() { give= mode= unit_text= mount= held= failed=1; echo "` + DoorSetupSpaceFailed + `"; }
 if [ -n "$give$mode$unit_text$mount" ] && ! safe_path; then
@@ -202,4 +201,9 @@ if [ -n "$procs" ]; then
   fi
 fi
 [ -z "$failed" ] || exit ` + strconv.Itoa(RootSaid) + `
+`
+
+// sdFunc is sd, systemctl as a root run calls it from its chroot into the host, which
+// systemctl otherwise refuses to act from.
+const sdFunc = `sd() { SYSTEMD_IGNORE_CHROOT=1 systemctl "$@"; }
 `

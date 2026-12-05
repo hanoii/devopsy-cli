@@ -350,7 +350,11 @@ func TestServerInfoReport(t *testing.T) {
 		// An sshd that has not read the door's drop-in: what that leaves, and setup, which
 		// reloads it.
 		{"door sshd behind", func(i *remote.ServerInfo) { i.Door = &remote.DoorFacts{Space: "/space", SSHDBehind: true} }, "",
-			"sshd has not read the door's drop-in since devopsy changed it, " + remote.DoorSSHDropIn + "\nuntil it does, project users log in by the settings it read before, or not at all where it read none|have devopsy reload sshd, which keeps open sessions:\n$ devopsy @vm1: --project-users setup"},
+			"sshd has not read the door's drop-in since it last changed, " + remote.DoorSSHDropIn + "\nuntil it does, project users log in by the settings it read before, or not at all where it read none|have devopsy reload sshd, which keeps open sessions:\n$ devopsy @vm1: --project-users setup"},
+		// An sshd that refuses its config: the admin's to fix, never a reload of devopsy's.
+		{"door sshd refuses", func(i *remote.ServerInfo) {
+			i.Door = &remote.DoorFacts{Space: "/space", SSHDRefuses: "line 3: Bad configuration option: Bogus"}
+		}, "", "sshd refuses its config: line 3: Bad configuration option: Bogus\nits next reload or start ends every new login, and devopsy reloads it for none of the door's changes|see what it refuses, as root:\n$ sshd -t"},
 		// The door's pieces that differ from this devopsy's, each named, and setup, which
 		// writes them again.
 		{"door pieces stale", func(i *remote.ServerInfo) {

@@ -425,3 +425,34 @@ func TestActivityRootScriptPutsTheRotationAfterTheLogFailed(t *testing.T) {
 		t.Errorf("%s: %v", setup.LogrotateFile, err)
 	}
 }
+
+// The restart flag marks what waits for a restart, empty or holding what it is given, and
+// raises the system's flag with devopsy in its .pkgs once, keeping the packages there.
+func TestHostRestartFlag(t *testing.T) {
+	t.Parallel()
+	if out, err := exec.Command("sh", "-n", "-c", hostRestartFlag).CombinedOutput(); err != nil {
+		t.Fatalf("sh -n: %v\n%s", err, out)
+	}
+	host := t.TempDir()
+	if err := os.Mkdir(filepath.Join(host, "run"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pkgs := filepath.Join(host, RebootRequired+".pkgs")
+	if err := os.WriteFile(pkgs, []byte("linux-image-amd64\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c := exec.Command("sh", "-c", "set -eu\n"+hostRestartFlag+`restart_flag /run/door-mark
+restart_flag /run/docker-mark "$1"
+restart_flag /run/docker-mark "$1"`, "sh", "id-1")
+	c.Env = append(os.Environ(), "host_root="+host)
+	if out, err := c.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for file, want := range map[string]string{
+		"/run/door-mark": "", "/run/docker-mark": "id-1\n", RebootRequired: "", RebootRequired + ".pkgs": "linux-image-amd64\ndevopsy\n",
+	} {
+		if data, err := os.ReadFile(filepath.Join(host, file)); err != nil || string(data) != want {
+			t.Errorf("%s holds %q (%v), want %q", file, data, err, want)
+		}
+	}
+}

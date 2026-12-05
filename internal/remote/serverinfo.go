@@ -220,6 +220,8 @@ type DoorFacts struct {
 	Users     int    `json:"users"`
 	// SSHDBehind: the live sshd has not read the door's drop-in since it changed (DoorHost).
 	SSHDBehind bool `json:"sshd_behind,omitempty"`
+	// SSHDRefuses: what sshd said refusing its config (DoorHost).
+	SSHDRefuses string `json:"sshd_refuses,omitempty"`
 	// Stale are the door's host pieces the host has otherwise than this devopsy writes them
 	// (DoorPieces), read as root, by name, and StaleUnread why they could not be read:
 	// --project-users setup writes them again.

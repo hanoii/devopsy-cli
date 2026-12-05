@@ -289,10 +289,12 @@ install: --project-users setup and --project-users add refuse a server
 without any of them, as they refuse a Docker below what every server runs
 (the docker topic). --project-users setup sets the rest: the door's
 directory on a mount of its own with nosuid and nodev, its name in the
-deploy user's config, and every user's processes hidden from the others.
---server-info warns of each tool missing, and only notes sudo, visudo or
-setfacl while the server has no project user. Steps 4 to 6 are for a server
-set up by hand in place of step 3, where a line in /etc/fstab is fine.
+deploy user's config, every user's processes hidden from the others, and the
+door on the host (its groups, its sudo rules, sshd's part, which it has sshd
+read). --server-info warns of each tool missing, and only notes sudo, visudo
+or setfacl while the server has no project user. Steps 4 to 6 are for a
+server set up by hand in place of step 3, where a line in /etc/fstab is
+fine.
 
 Run each step as root on the server, Debian or Ubuntu with systemd. A step
 that starts "From the operator's machine" runs there, where devopsy
@@ -342,10 +344,10 @@ sets the values to change, if it has any (for example user=devopsy).
 6. By hand, in place of step 3: hide every user's processes from the others,
    as the processes topic says.
 
-7. From the operator's machine, add project users with --project-users add,
-   and reboot the server after the first (--reboot): sshd reads what the add
-   wrote for it only at the next boot, and until then no project user logs
-   in.
+7. From the operator's machine, run --project-users setup for this server
+   even so, once the steps above are done: the door on the host is its
+   alone, and it finds the rest in place. Then add project users with
+   --project-users add.
 
 To check it: the three tools are found, the directory is mounted with nosuid
 and nodev, and --server-info no longer says either of them.

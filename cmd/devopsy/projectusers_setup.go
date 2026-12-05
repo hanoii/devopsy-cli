@@ -340,7 +340,14 @@ func readDoorSetup(h setupHost, dir, ref string) (doorSetupRead, error) {
 	docker := dockerFacts()
 	f.Refusals = append(f.Refusals, dockerAnswers(docker)...)
 	if docker.Error == "" {
-		f.Refusals = append(f.Refusals, hostRefusals(h, docker, "--project-users setup mounts the project users' directory and /proc with")...)
+		if r := dockerHereRefusal(docker); r != nil {
+			f.Refusals = append(f.Refusals, *r)
+		}
+	}
+	// The door's pieces need no systemd: they go on a host without it, the rest refused.
+	if r := systemdRefusal(h, "--project-users setup mounts the project users' directory and /proc with"); r != nil {
+		r.Stops = setup.RefusalSystemd
+		f.Refusals = append(f.Refusals, *r)
 	}
 	if refusal := releaseRootRefusal(r.Root, ref); refusal != nil {
 		f.Refusals = append(f.Refusals, *refusal)
@@ -414,7 +421,8 @@ func readDoorSetup(h setupHost, dir, ref string) (doorSetupRead, error) {
 		f.DropInWithout = text != rd.dropinBare && string(have) == rd.dropinBare
 	}
 	readProcesses(h, f)
-	if docker.Error == "" {
+	// Read as root through a Docker that is this host's alone, as hostRefusals asks.
+	if dockerHere(docker) {
 		readPieces(h, f)
 	}
 	return rd, nil
@@ -435,15 +443,20 @@ func readPieces(h setupHost, f *setup.DoorFacts) {
 	}
 	for _, u := range []string{"root", deployUserName()} {
 		if _, _, member := groupOf(remote.DoorGroup, u); member {
-			refuse(u+" is in "+remote.DoorGroup+", and sshd would ignore its own keys for devopsy's", "take it out first, as root:", "gpasswd -d "+u+" "+remote.DoorGroup)
+			refuse(remote.DoorInGroupMsg(u), remote.DoorInGroupFix, remote.DoorInGroupCommand(u))
 		}
 	}
 	if fi, err := os.Lstat(h.path(remote.DoorDockerLink)); err == nil && fi.Mode()&os.ModeSymlink == 0 {
-		refuse(remote.DoorDockerLink+" is a real docker: project users would reach the socket through it", "move it to another directory in PATH, since devopsy puts its own docker there", "")
+		refuse(remote.DoorRealDockerMsg, remote.DoorRealDockerFix, "")
 	}
 	host, unread := doorPiecesStale(h, true)
 	stale := host.Stale
 	f.SSHDBehind, f.SSHDListens = host.SSHDBehind, host.SSHDListens
+	if host.SSHDRefuses != "" {
+		// sshd would end on the reload the pieces' run makes, and on its next start whatever
+		// devopsy does: nothing of the pieces goes until the admin fixes its config.
+		refuse("sshd refuses its config: "+host.SSHDRefuses, "see what it refuses, as root:", "sshd -t")
+	}
 	if unread != "" {
 		// A root run that does not run fails every step's the same way: as Docker's refusal,
 		// which stops them all, said once.

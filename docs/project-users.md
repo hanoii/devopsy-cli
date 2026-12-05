@@ -495,7 +495,9 @@ choice. It sets:
   sshd's configuration by `sshd -t`, and put back as it was when sshd
   refuses it). A piece that differs from this devopsy's, one edited by
   hand included, is written again: after devopsy is upgraded on a
-  server, its older pieces stay until the setup runs. The setup refuses
+  server, its older pieces stay until the setup runs. They need no
+  systemd: on a host without it, the setup puts them and refuses the
+  rest, set up by hand there. The setup refuses
   root or the deploy user in `devopsy-projects`, which would have sshd
   ignore their own keys, a real `docker` at `/usr/local/bin/docker`, and
   a devopsy at a path sudo's rules cannot name: one with a space, `,`,
@@ -508,8 +510,11 @@ choice. It sets:
   also reads any other change to its configuration it had not read yet,
   which the setup says before it asks. A reload devopsy cannot do (sshd
   under no service, systemd refusing it), or an sshd that does not come
-  back from it, fails the setup, with what to do by hand; until sshd
-  reads its part, no project user logs in.
+  back from it, fails the setup, with what to do by hand. Until sshd
+  reads its part, project users log in by the settings it read before,
+  or not at all where it read none. sshd checks its configuration right
+  before each reload, and one it refuses stops the setup's door on the
+  host until it is fixed: its next reload or start would end on it.
 
 What is set another way is left as it is, judged by what the mounts
 say, never by whose file made it: a space already on a mount with
@@ -566,7 +571,6 @@ The first `add` also puts the firewall on the server. `add` refuses:
 - while the door's pieces on the host differ from what this devopsy
   writes, naming each, with `--project-users setup`, which writes them,
   as the fix;
-
 - while the release root is not a directory of the deploy user's, which
   `--server-setup` makes it;
 - while Docker is below its floor ([Docker](servers.md#docker));
@@ -602,7 +606,8 @@ project users, and whether the sshd that listens has read its part
 since it changed. It reads the door's pieces as root and warns of each
 that differs from what the server's devopsy writes, and of an sshd that
 has not read its part, offering `--project-users setup`, which writes
-the pieces again and reloads sshd.
+the pieces again and reloads sshd; and of an sshd that refuses its
+configuration, which only the admin fixes (`sshd -t` shows what).
 
 ## Releasing as a project user
 

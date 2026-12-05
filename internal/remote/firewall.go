@@ -470,7 +470,7 @@ func FirewallFiles(withDoor bool) map[string]FirewallFile {
 func FirewallInstall(withDoor bool) string {
 	s := "set -eu\numask 022\nhost_root=${1:-} fail_level=${2:-}\n"
 	if withDoor {
-		s += hostGroup
+		s += doorGroups(false)
 	}
 	s += hostPut + firewallPieceSh
 	files := FirewallFiles(withDoor)

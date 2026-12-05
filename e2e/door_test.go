@@ -16,7 +16,6 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/remote"
-	"github.com/hanoii/devopsy-cli/internal/setup"
 	"github.com/hanoii/devopsy-cli/internal/uids"
 )
 
@@ -2534,19 +2533,18 @@ volumes:
 	if out, _ := op(t, "/", "devopsy @devopsy@doorsrv2: --server-info 2>&1"); !regexp.MustCompile(`\n  door +`+regexp.QuoteMeta(doorSpace)+`, 1 project user\n`).MatchString(out) || strings.Contains(out, "firewall") {
 		t.Errorf("--server-info on a door server:\n%s", out)
 	}
-	// add refuses a name sharing compose names with a project there, and refuses while the
-	// deploy user is in the project users' group, which has sshd ignore its own keys: once sshd
-	// has the door that locks its logins out at once, so the add is asked on the server.
+	// add refuses a name sharing compose names with a project there.
 	if out, code := op(t, "/", "devopsy @devopsy@doorsrv2: --project-users add doorpair-eu 2>&1"); code == 0 || !strings.Contains(out, "doorpair-eu would share compose names with doorpair") {
 		t.Errorf("a name extending another project's (%d): %s", code, out)
 	}
-	// The deploy user is the one the server's record names, as --server-setup writes it: in the
-	// group by mistake it is still that user, not a project user (resetLane removes the record).
-	execIn(t, []string{second}, "mkdir -p /etc/devopsy && printf '%s' "+quote(setup.DeployUserText("devopsy"))+" >"+setup.DeployUserFile+" && usermod -aG devopsy-projects devopsy")
-	out, code := execIn(t, []string{"-u", "devopsy", "-w", "/home/devopsy", second}, "devopsy --project-users-step add doorpairb 2>&1")
-	execIn(t, []string{second}, "gpasswd -d devopsy devopsy-projects >/dev/null; rm -f "+setup.DeployUserFile)
-	if code == 0 || !strings.Contains(out, "devopsy is in devopsy-projects") {
-		t.Errorf("an add with the deploy user in the group (%d): %s", code, out)
+	// The setup's pieces refuse while the deploy user is in the project users' group, which has
+	// sshd ignore its own keys: once sshd has the door that locks its logins out at once, so the
+	// pieces' run is asked on the server, as root.
+	execIn(t, []string{second}, "usermod -aG devopsy-projects devopsy")
+	out, code := execIn(t, []string{"-w", "/", second}, "sh -c "+quote(remote.DoorPiecesScript("devopsy", "/usr/local/bin/devopsy"))+" sh '' 2>&1")
+	execIn(t, []string{second}, "gpasswd -d devopsy devopsy-projects >/dev/null")
+	if code != remote.RootSaid || !strings.Contains(out, "devopsy is in devopsy-projects") {
+		t.Errorf("the door's pieces with the deploy user in the group (%d): %s", code, out)
 	}
 }
 

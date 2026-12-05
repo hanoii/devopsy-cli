@@ -264,13 +264,14 @@ what `config.yaml` sets.
   the server set up for them once with `devopsy @devopsy@<server>:
   --project-users setup`, after `--server-setup` (the directory where devopsy keeps their data
   on a mount with nosuid and nodev, `door: space:` in the deploy user's
-  config, each user's processes hidden from the others; `sudo` and `acl`
-  installed first),
+  config, each user's processes hidden from the others, the door on the
+  host with sshd reloaded to read its part; `sudo` and `acl` installed
+  first),
   then each made as the deploy user with `devopsy @devopsy@<server>:
   --project-users add <project>`, its keys `--ssh-keys --for <project>
-  add <key>.pub` (or `--ssh-keys-generate --for <project>`, a new pair). A project user cannot edit its own keys. The first
-  `add` on a server waits for a reboot (`--reboot`) before project users
-  log in.
+  add <key>.pub` (or `--ssh-keys-generate --for <project>`, a new pair). A project user cannot edit its own keys.
+  `add` refuses while the door on the host differs from what the
+  server's devopsy puts there, with `--project-users setup` as its fix.
   `--project-users remove <project>` drops its keys and keeps the rest;
   `--destroy` after it removes everything the user holds, its Unix user
   last, listed and asked by the project's name first (`--yes` asks

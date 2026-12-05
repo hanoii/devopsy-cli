@@ -305,3 +305,7 @@ var hostRestartFlag = `restart_flag() {
   grep -qx devopsy "${host_root:-}` + RebootRequired + `.pkgs" 2>/dev/null || echo devopsy >>"${host_root:-}` + RebootRequired + `.pkgs"
 }
 `
+
+// RebootRequired is the system's restart flag, which unattended-upgrades takes at its reboot
+// time (devopsy-server's DEVOPSY_AUTO_REBOOT_TIME), its .pkgs naming what asked for it.
+const RebootRequired = "/run/reboot-required"

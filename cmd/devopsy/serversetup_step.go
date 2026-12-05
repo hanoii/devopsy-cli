@@ -991,13 +991,31 @@ func setupDocker(h setupHost, d remote.DockerFacts) (dockerSetup, []setup.Refusa
 // systemd, which what says the setup needs it for.
 func hostRefusals(h setupHost, d remote.DockerFacts, what string) []setup.Refusal {
 	var refusals []setup.Refusal
-	if !dockerHere(d) {
-		refusals = append(refusals, setup.Refusal{Item: setup.RefusalDocker, Message: "the Docker devopsy reaches is not this host's docker.service (rootless, or another host's: " + d.Name + ")", Fix: "unset DOCKER_HOST and DOCKER_CONTEXT for the deploy user"})
+	if r := dockerHereRefusal(d); r != nil {
+		refusals = append(refusals, *r)
 	}
-	if !systemdHere(h) {
-		refusals = append(refusals, setup.Refusal{Item: setup.RefusalDocker, Message: "systemd is not this host's init, which " + what})
+	if r := systemdRefusal(h, what); r != nil {
+		refusals = append(refusals, *r)
 	}
 	return refusals
+}
+
+// dockerHereRefusal is the refusal of a Docker, answering (d), that is not this host's, nil for
+// one that is: a root container run through it would act on another machine.
+func dockerHereRefusal(d remote.DockerFacts) *setup.Refusal {
+	if dockerHere(d) {
+		return nil
+	}
+	return &setup.Refusal{Item: setup.RefusalDocker, Message: "the Docker devopsy reaches is not this host's docker.service (rootless, or another host's: " + d.Name + ")", Fix: "unset DOCKER_HOST and DOCKER_CONTEXT for the deploy user"}
+}
+
+// systemdRefusal is the refusal of a host whose init is not systemd, which what needs, nil on
+// one whose is; it stops every step, as Docker's.
+func systemdRefusal(h setupHost, what string) *setup.Refusal {
+	if systemdHere(h) {
+		return nil
+	}
+	return &setup.Refusal{Item: setup.RefusalDocker, Message: "systemd is not this host's init, which " + what}
 }
 
 // systemdHere says whether systemd is the host's init.

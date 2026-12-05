@@ -181,8 +181,7 @@ func runProjectUsersStep(args []string) int {
 
 // listProjectUsers prints each project user: its project, whether its Unix user is there,
 // how many keys it has and its project id; says each id that does not read, and each user with
-// no key that still holds something (keylessUsers); and whether sshd waits for a reboot to take
-// the door.
+// no key that still holds something (keylessUsers).
 func listProjectUsers(d *remote.Door) int {
 	if d == nil || len(d.Users) == 0 {
 		report.Info("no project users on this server")
@@ -432,7 +431,7 @@ func addProjectUser(d *remote.Door, project, who, entry, ref string) int {
 	// user made beside an older devopsy's would be served by rules this one does not write.
 	host, unread := doorPiecesStale(setupHost{root: os.Getenv(remote.HostRootEnv)}, true)
 	if unread != "" {
-		report.Fail(fmt.Errorf("the door's pieces on the host could not be read: %s: no project user made", unread))
+		report.Fail(&report.Failure{Msg: "the door's pieces on the host could not be read: no project user made", Details: []string{unread}})
 		return 1
 	}
 	if len(host.Stale) > 0 {
@@ -549,7 +548,10 @@ func addProjectUser(d *remote.Door, project, who, entry, ref string) int {
 			sayTakenOver(report.Default(), who, project, dirs, claims)
 		}
 	}
-	if host.SSHDBehind {
+	if host.SSHDRefuses != "" {
+		lines, fix := sshdRefusesWarning(host.SSHDRefuses)
+		report.Say(report.WarnLevel, lines[0], lines[1:], fix)
+	} else if host.SSHDBehind {
 		lines := sshdBehindLines()
 		report.Say(report.WarnLevel, lines[0], lines[1:], sshdReloadFix(ref))
 	}

@@ -414,6 +414,10 @@ func TestProjectUsersSetupReloadsSSHD(t *testing.T) {
 	write(t, filepath.Join(host, "usr", "sbin", "sshd"), "#!/bin/sh\n[ \"$1\" != -T ] || echo 'pidfile /run/sshd.pid'\n", 0o755)
 	old := func() {
 		write(t, pid, "4242\n", 0o644)
+		// The sshd of the pid file runs.
+		if err := os.MkdirAll(filepath.Join(filepath.Dir(filepath.Dir(pid)), "proc", "4242"), 0o755); err != nil {
+			t.Fatal(err)
+		}
 		past := time.Now().Add(-time.Hour)
 		if err := os.Chtimes(pid, past, past); err != nil {
 			t.Fatal(err)

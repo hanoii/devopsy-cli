@@ -96,6 +96,22 @@ func (r hostRun) run(stdout io.Writer, failed func(error) error) error {
 	return r.runReady(context.Background(), stdout, failed)
 }
 
+// read runs r as a read of the host as root, through a Docker that is this host's alone
+// (Here): with build, the util image readied first, said as building when it is made (a setup's
+// facts, a read it cannot go without); without, only where it is there already (runIfReady).
+func (r hostRun) read(ctx context.Context, build bool, building string, stdout io.Writer, failed func(error) error) error {
+	r.Here = true
+	if build {
+		if !dockerHere(dockerInfoWith(ctx, cmp.Or(r.Docker, "docker"))) {
+			return errNotThisHost
+		}
+		if err := ensureUtilImageSaying(ctx, building, cmp.Or(r.Docker, "docker")); err != nil {
+			return err
+		}
+	}
+	return r.runIfReady(ctx, stdout, failed)
+}
+
 // errNoUtilImage is runIfReady's when the util image is not there, errNotThisHost when the
 // Docker is not this host's (Here).
 var (

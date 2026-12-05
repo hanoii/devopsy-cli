@@ -149,10 +149,10 @@ func toolFix(door bool) report.Remedy {
 	return toolsFix
 }
 
-// doorFacts are the server's door, nil with none: its space's mount, its users, whether sshd
-// waits for a reboot to take it, the host's listeners from read, the root read of the
-// firewall ("" when none was made), and, with pieces, which of its host pieces differ from
-// this devopsy's (doorPiecesStale).
+// doorFacts are the server's door, nil with none: its space's mount, its users, the host's
+// listeners from read, the root read of the firewall ("" when none was made), and, with
+// pieces, which of its host pieces differ from this devopsy's and sshd's state
+// (doorPiecesStale).
 func doorFacts(read string, pieces bool) *remote.DoorFacts {
 	d, err := remote.ServerDoor()
 	if err != nil || d == nil || d.Space == "" {
@@ -167,16 +167,16 @@ func doorFacts(read string, pieces bool) *remote.DoorFacts {
 	}
 	if pieces {
 		host, unread := doorPiecesStale(setupHost{root: os.Getenv(remote.HostRootEnv)}, false)
-		f.Stale, f.SSHDBehind, f.StaleUnread = doorPiecesNames(host.Stale), host.SSHDBehind, unread
+		f.Stale, f.SSHDBehind, f.SSHDRefuses, f.StaleUnread = doorPiecesNames(host.Stale), host.SSHDBehind, host.SSHDRefuses, unread
 	}
 	return f
 }
 
 // doorPiecesStale is what the host, under h's root, has of the door's pieces: those it has
-// otherwise than this devopsy, its deploy user's, writes them (remote.DoorPieces), and whether
-// the live sshd read the drop-in, read as root, or why they could not be read. With build the
-// util image is readied first (setup, add); without, they are read only where it is there
-// already and the Docker is this host's (--server-info). --project-users setup writes them.
+// otherwise than this devopsy, its deploy user's, writes them (remote.DoorPieces), and sshd's
+// state, read as root (hostRun.read), or why they could not be read. With build the util image
+// is readied first (setup, add); without, they are read only where it is there already
+// (--server-info). --project-users setup writes them.
 func doorPiecesStale(h setupHost, build bool) (remote.DoorHost, string) {
 	me, err := user.Current()
 	if err != nil {
@@ -184,16 +184,10 @@ func doorPiecesStale(h setupHost, build bool) (remote.DoorHost, string) {
 	}
 	pieces := remote.DoorPieces(me.Username, devopsyPath())
 	var out, errOut bytes.Buffer
-	run := hostRun{Here: !build, Script: remote.DoorPiecesRead, Args: remote.DoorPiecesArgs(h.root, pieces), Stderr: &errOut}
-	failed := func(err error) error {
+	run := hostRun{Script: remote.DoorPiecesRead, Args: remote.DoorPiecesArgs(h.root, pieces), Stderr: &errOut}
+	if err := run.read(context.Background(), build, "building devopsy's util image, to read the door's pieces on the host as root", &out, func(err error) error {
 		return fmt.Errorf("its run as root: %w %s", err, strings.TrimSpace(errOut.String()))
-	}
-	if build {
-		err = run.run(&out, failed)
-	} else {
-		err = run.runIfReady(context.Background(), &out, failed)
-	}
-	if err != nil {
+	}); err != nil {
 		return remote.DoorHost{}, err.Error()
 	}
 	host, err := remote.DoorPiecesStale(pieces, out.String())
@@ -217,11 +211,18 @@ func doorStaleLines(stale []string) []string {
 	return append([]string{"the door's pieces on the host differ from this devopsy's"}, stale...)
 }
 
-// sshdBehindLines is the warning of an sshd that has not read the door's drop-in since it
+// sshdBehindLines is the warning of an sshd that has not read the door's drop-in since it last
 // changed (remote.DoorHost.SSHDBehind), as --server-info and --project-users add say it.
 func sshdBehindLines() []string {
-	return []string{"sshd has not read the door's drop-in since devopsy changed it, " + remote.DoorSSHDropIn,
+	return []string{"sshd has not read the door's drop-in since it last changed, " + remote.DoorSSHDropIn,
 		"until it does, project users log in by the settings it read before, or not at all where it read none"}
+}
+
+// sshdRefusesWarning is the warning of an sshd that refuses its config (remote.DoorHost.
+// SSHDRefuses, said what it said), as --server-info and --project-users add say it, and its fix.
+func sshdRefusesWarning(said string) ([]string, report.Remedy) {
+	return []string{"sshd refuses its config: " + said, "its next reload or start ends every new login, and devopsy reloads it for none of the door's changes"},
+		report.Fix("see what it refuses, as root:", "sshd -t")
 }
 
 // sshdReloadFix is the way to have sshd read the door's drop-in: the setup, which reloads it.
@@ -664,6 +665,10 @@ func serverInfoReport(info remote.ServerInfo, host, ref, local string, now time.
 		if dr.Unguarded != "" {
 			es = append(es, remote.StatusEntry{Level: remote.StatusWarning, Key: key, Lines: []string{report.SpaceUnguarded.Msg(), dr.Unguarded + ", so the door refuses every request"},
 				Remedies: projectUsersSetup(report.Fix, ref, howto.ProjectUsers)})
+		}
+		if dr.SSHDRefuses != "" {
+			lines, fix := sshdRefusesWarning(dr.SSHDRefuses)
+			es = append(es, remote.StatusEntry{Level: remote.StatusWarning, Key: key, Lines: lines, Remedies: []report.Remedy{fix}})
 		}
 		if dr.SSHDBehind {
 			es = append(es, remote.StatusEntry{Level: remote.StatusWarning, Key: key, Lines: sshdBehindLines(), Remedies: []report.Remedy{sshdReloadFix(ref)}})

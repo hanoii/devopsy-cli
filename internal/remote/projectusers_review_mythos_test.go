@@ -19,7 +19,7 @@ import (
 func TestDoorPiecesScriptPutsADropInBackAsSSHDReadIt(t *testing.T) {
 	t.Parallel()
 	s := DoorPiecesScript("deploy", "/opt/bin/devopsy")
-	from := strings.Index(s, "old=$(cat ")
+	from := strings.Index(s, "\nold=\n")
 	if from < 0 {
 		t.Fatalf("the drop-in's lines not found in the pieces script:\n%s", s)
 	}
@@ -42,6 +42,9 @@ esac
 	const older = "# an older devopsy's\nMatch Group devopsy-projects\n\tAuthorizedKeysFile none\n"
 	write(t, dropIn, older)
 	write(t, pid, "4242\n")
+	if err := os.MkdirAll(filepath.Join(host, "proc", "4242"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	for f, age := range map[string]time.Duration{dropIn: 2 * time.Hour, pid: time.Hour} {
 		at := time.Now().Add(-age)
 		if err := os.Chtimes(f, at, at); err != nil {
@@ -103,6 +106,10 @@ esac`,
 		}
 	}
 	write(t, pid, "4242\n")
+	// The sshd of the pid file runs.
+	if err := os.MkdirAll(filepath.Join(filepath.Dir(filepath.Dir(pid)), "proc", "4242"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	old := time.Now().Add(-time.Hour)
 	if err := os.Chtimes(pid, old, old); err != nil {
 		t.Fatal(err)
@@ -119,7 +126,7 @@ esac`,
 func TestDoorPiecesScriptReloadsNoSSHDOnAConfigItRefuses(t *testing.T) {
 	t.Parallel()
 	s := DoorPiecesScript("deploy", "/opt/bin/devopsy")
-	from := strings.Index(s, "old=$(cat ")
+	from := strings.Index(s, "\nold=\n")
 	if from < 0 {
 		t.Fatalf("the drop-in's lines not found in the pieces script:\n%s", s)
 	}

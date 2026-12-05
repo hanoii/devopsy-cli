@@ -45,6 +45,9 @@ func TestDoorPiecesScript(t *testing.T) {
 		"visudo -cqf",
 		"sshd -t",
 		"for g in devopsy-projects devopsy-door; do",
+		// A groupadd that fails ends the run: alone on its line, never in an and-or list,
+		// where set -e lets it go.
+		"\n  groupadd --system \"$g\"\n",
 		// The door's entrance for a project user, never over a real docker.
 		"piece_link '/opt/bin/devopsy' /usr/local/bin/docker",
 		"/usr/local/bin/docker is a real docker",
@@ -59,7 +62,9 @@ func TestDoorPiecesScript(t *testing.T) {
 	for _, step := range []string{
 		"sshd would ignore its own keys", "is a real docker", "groupadd --system",
 		"piece /etc/sudoers.d/devopsy-projects 440 'visudo -cqf \"$1\"'", "piece /usr/local/libexec/devopsy-authorized-keys 755 'sh -n \"$1\"'",
-		"if piece /etc/ssh/sshd_config.d/devopsy.conf 644 true", "if ! sshd -t; then", "put back as it was", `sd reload "$unit"`,
+		"if piece /etc/ssh/sshd_config.d/devopsy.conf 644 'true'", "if ! sshd -t; then", "put back as it was",
+		// sshd checks its config right before each reload, a drop-in unchanged included.
+		`elif ! said=$(sshd -t 2>&1); then`, `sd reload "$unit"`,
 	} {
 		i := strings.Index(s, step)
 		if i < last {
@@ -117,37 +122,6 @@ func TestDoorHostScript(t *testing.T) {
 	}
 }
 
-// The restart flag marks what waits for a restart, empty or holding what it is given, and
-// raises the system's flag with devopsy in its .pkgs once, keeping the packages there.
-func TestHostRestartFlag(t *testing.T) {
-	t.Parallel()
-	if out, err := exec.Command("sh", "-n", "-c", hostRestartFlag).CombinedOutput(); err != nil {
-		t.Fatalf("sh -n: %v\n%s", err, out)
-	}
-	host := t.TempDir()
-	if err := os.Mkdir(filepath.Join(host, "run"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	pkgs := filepath.Join(host, RebootRequired+".pkgs")
-	if err := os.WriteFile(pkgs, []byte("linux-image-amd64\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	c := exec.Command("sh", "-c", "set -eu\n"+hostRestartFlag+`restart_flag /run/door-mark
-restart_flag /run/docker-mark "$1"
-restart_flag /run/docker-mark "$1"`, "sh", "id-1")
-	c.Env = append(os.Environ(), "host_root="+host)
-	if out, err := c.CombinedOutput(); err != nil {
-		t.Fatalf("%v\n%s", err, out)
-	}
-	for file, want := range map[string]string{
-		"/run/door-mark": "", "/run/docker-mark": "id-1\n", RebootRequired: "", RebootRequired + ".pkgs": "linux-image-amd64\ndevopsy\n",
-	} {
-		if data, err := os.ReadFile(filepath.Join(host, file)); err != nil || string(data) != want {
-			t.Errorf("%s holds %q (%v), want %q", file, data, err, want)
-		}
-	}
-}
-
 // A door piece setup writes, a file or a link, under the host root, is said on stdout as put
 // with its path as the host names it, for setup to say and judge; one it leaves as it is says
 // nothing.
@@ -200,10 +174,11 @@ func TestDoorPiecesStale(t *testing.T) {
 	pieces := []DoorPiece{
 		{Group: "devopsy-projects"},
 		{Group: "devopsy-door"},
-		{Path: "/same", Text: "rule\n"},
-		{Path: "/other", Text: "rule\n"},
-		{Path: "/missing", Text: "rule\n"},
-		{Path: "/through-link", Text: "rule\n"},
+		{Path: "/same", Text: "rule\n", Mode: "600"},
+		{Path: "/other", Text: "rule\n", Mode: "600"},
+		{Path: "/missing", Text: "rule\n", Mode: "600"},
+		{Path: "/through-link", Text: "rule\n", Mode: "600"},
+		{Path: "/mode", Text: "rule\n", Mode: "440"},
 		{Path: "/link-same", Link: "/opt/devopsy"},
 		{Path: "/link-other", Link: "/opt/devopsy"},
 		{Path: "/link-missing", Link: "/opt/devopsy"},
@@ -212,7 +187,7 @@ func TestDoorPiecesStale(t *testing.T) {
 	if err := os.Mkdir(at("etc"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for name, text := range map[string]string{"same": "rule\n", "other": "old rule\n", "real": "rule\n", "link-a-file": "x", "etc/group": "devopsy-projects:x:990:\n"} {
+	for name, text := range map[string]string{"same": "rule\n", "mode": "rule\n", "other": "old rule\n", "real": "rule\n", "link-a-file": "x", "etc/group": "devopsy-projects:x:990:\n"} {
 		if err := os.WriteFile(at(name), []byte(text), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -234,7 +209,7 @@ func TestDoorPiecesStale(t *testing.T) {
 	for _, p := range stale.Stale {
 		got = append(got, fmt.Sprintf("%s %v", p.Name(), p.Missing))
 	}
-	want := []string{"the group devopsy-door true", "/other false", "/missing true", "/link-other false", "/link-missing true", "/link-a-file false"}
+	want := []string{"the group devopsy-door true", "/other false", "/missing true", "/mode false", "/link-other false", "/link-missing true", "/link-a-file false"}
 	if !slices.Equal(got, want) {
 		t.Errorf("stale %v, want %v", got, want)
 	}
@@ -248,6 +223,9 @@ func TestDoorPiecesStale(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, at("run/sshd.pid"), "4242\n")
+	if err := os.MkdirAll(at("proc/4242"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	write(t, at(DoorSSHDropIn), "Match Group devopsy-projects\n")
 	old := time.Now().Add(-time.Hour)
 	if err := os.Chtimes(at("run/sshd.pid"), old, old); err != nil {
@@ -259,6 +237,17 @@ func TestDoorPiecesStale(t *testing.T) {
 		t.Fatalf("the read: %v", err)
 	} else if got, err := DoorPiecesStale(pieces, string(out)); err != nil || !got.SSHDBehind || !got.SSHDListens {
 		t.Errorf("an sshd started before the drop-in: %+v %v", got, err)
+	}
+	// A pid file whose pid runs no more is no listening sshd.
+	if err := os.Remove(at("proc/4242")); err != nil {
+		t.Fatal(err)
+	}
+	c = exec.Command("sh", append([]string{"-c", DoorPiecesRead, "sh"}, DoorPiecesArgs(host, pieces)...)...)
+	c.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
+	if out, err := c.Output(); err != nil {
+		t.Fatalf("the read: %v", err)
+	} else if got, err := DoorPiecesStale(pieces, string(out)); err != nil || got.SSHDBehind || got.SSHDListens || got.SSHDRefuses != "" {
+		t.Errorf("a pid file left by an sshd gone: %+v %v", got, err)
 	}
 	// A read cut short is no judgment.
 	if _, err := DoorPiecesStale(pieces, "none\n"); err == nil {
@@ -586,7 +575,7 @@ esac
 func TestDoorPiecesScriptReloadsSSHD(t *testing.T) {
 	t.Parallel()
 	s := DoorPiecesScript("deploy", "/opt/bin/devopsy")
-	from := strings.Index(s, "old=$(cat ")
+	from := strings.Index(s, "\nold=\n")
 	if from < 0 {
 		t.Fatalf("the drop-in's lines not found in the pieces script:\n%s", s)
 	}
@@ -639,6 +628,10 @@ esac`,
 		if keep == "" {
 			// An sshd started before the drop-in.
 			write(t, pid, "4242\n")
+			// The sshd of the pid file runs.
+			if err := os.MkdirAll(filepath.Join(filepath.Dir(filepath.Dir(pid)), "proc", "4242"), 0o755); err != nil {
+				t.Fatal(err)
+			}
 			old := time.Now().Add(-time.Hour)
 			if err := os.Chtimes(pid, old, old); err != nil {
 				t.Fatal(err)

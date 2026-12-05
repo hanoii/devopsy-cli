@@ -184,8 +184,10 @@ const (
 
 // What a refusal of --project-users setup stops, beside RefusalDocker, RefusalPlugins and
 // RefusalMountsPath: the door's tools missing stop every step, the space refused stops the
-// space and what names it (the drop-in, the config).
+// space and what names it (the drop-in, the config), and no systemd stops every step but the
+// door's pieces, which need none.
 const (
+	RefusalSystemd   = "systemd"
 	RefusalDoorTools = "door's tools"
 	RefusalSpace     = ItemSpace
 	RefusalProcesses = ItemProcesses
@@ -211,11 +213,11 @@ var DoorSteps = []Step{StepSpace, StepDoorDrop, StepProcesses, StepPieces, StepC
 // is a state nobody chose, and a server --project-users add then refuses is not ready for
 // project users), Docker's plugins and floor included.
 var doorNeeds = map[Step][]string{
-	StepSpace:     {RefusalDoorTools, RefusalDocker, RefusalPlugins, RefusalRoot, RefusalSpace},
-	StepDoorDrop:  {RefusalDoorTools, RefusalDocker, RefusalPlugins, RefusalRoot, RefusalSpace, RefusalMountsPath},
-	StepProcesses: {RefusalDoorTools, RefusalDocker, RefusalPlugins, RefusalRoot, RefusalProcesses},
+	StepSpace:     {RefusalDoorTools, RefusalDocker, RefusalSystemd, RefusalPlugins, RefusalRoot, RefusalSpace},
+	StepDoorDrop:  {RefusalDoorTools, RefusalDocker, RefusalSystemd, RefusalPlugins, RefusalRoot, RefusalSpace, RefusalMountsPath},
+	StepProcesses: {RefusalDoorTools, RefusalDocker, RefusalSystemd, RefusalPlugins, RefusalRoot, RefusalProcesses},
 	StepPieces:    {RefusalDoorTools, RefusalDocker, RefusalPlugins, RefusalRoot, RefusalPieces},
-	StepConfig:    {RefusalDoorTools, RefusalDocker, RefusalPlugins, RefusalRoot, RefusalSpace},
+	StepConfig:    {RefusalDoorTools, RefusalDocker, RefusalSystemd, RefusalPlugins, RefusalRoot, RefusalSpace},
 }
 
 // Refused is every item that refuses in f, by what each stops.
