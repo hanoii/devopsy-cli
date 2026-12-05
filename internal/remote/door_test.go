@@ -96,7 +96,8 @@ func TestDoorUserIsNamedForItsProject(t *testing.T) {
 
 // door: labels: lists the labels the admin lets through with no vet, and each of door: vets:
 // the label its program judges and its command (checkDoorLabels): no vet with no label or no
-// command, said before its label's own mistakes, and whatever door.CheckLabels refuses of the
+// command, said before its label's own mistakes, a key it does not know said before both (a
+// renamed prefix: is no vet with no label), and whatever door.CheckLabels refuses of the
 // entries, both lists as they read.
 func TestDoorLabelsRead(t *testing.T) {
 	t.Parallel()
@@ -119,6 +120,7 @@ func TestDoorLabelsRead(t *testing.T) {
 		"vets:\n  - {command: /bin/true}\n":                                             "vets: a vet with no label",
 		"vets:\n  - {label: a.*, command: /a}\n  - {label: '', command: /b}\n":          "vets: a vet with no label",
 		"vets:\n  - {label: a.*}\n":                                                     "vets: the vet of a.* has no command",
+		"vets:\n  - {prefix: traefik., command: /a}\n":                                  `vets: unknown key "prefix" (label, command)`,
 		"labels: [Traefik.http.*]\nvets:\n  - {label: traefik.*, command: /bin/true}\n": "labels: Traefik.http.* overlaps the vet of traefik.*",
 		"vets:\n  - {label: traefik., command: /a}\n":                                   "vets: traefik.: a namespace ends in *",
 		"labels: org.opencontainers.*\n":                                                "cannot unmarshal",

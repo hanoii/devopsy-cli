@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/hanoii/devopsy-cli/internal/door"
@@ -73,13 +74,19 @@ func decodeDoor(node yaml.Node) (*Door, error) {
 	if err := node.Decode(&keys); err != nil {
 		return nil, err
 	}
-	var top map[string]yaml.Node
-	if err := node.Decode(&top); err != nil {
+	if err := knownKeys(node, "space", "vets", "labels", "users"); err != nil {
 		return nil, err
 	}
-	for k := range top {
-		if k != "space" && k != "users" && k != "vets" && k != "labels" {
-			return nil, fmt.Errorf("unknown key %q (space, vets, labels, users)", k)
+	// A vet's keys before its label, so one written with another key (prefix:) is said by it,
+	// never as a vet with no label.
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		if node.Content[i].Value != "vets" {
+			continue
+		}
+		for _, v := range node.Content[i+1].Content {
+			if err := knownKeys(*v, "label", "command"); err != nil {
+				return nil, fmt.Errorf("vets: %w", err)
+			}
 		}
 	}
 	if err := checkDoorLabels(keys.Vets, keys.Labels); err != nil {
@@ -94,6 +101,17 @@ func decodeDoor(node yaml.Node) (*Door, error) {
 		d.Users[name] = u
 	}
 	return d, nil
+}
+
+// knownKeys refuses the first key of n, a mapping, that is none of keys, naming them all: a
+// key misspelled or renamed would otherwise be ignored.
+func knownKeys(n yaml.Node, keys ...string) error {
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if k := n.Content[i].Value; !slices.Contains(keys, k) {
+			return fmt.Errorf("unknown key %q (%s)", k, strings.Join(keys, ", "))
+		}
+	}
+	return nil
 }
 
 // checkDoorLabels refuses a vet with no label or no command, then whatever door.CheckLabels
@@ -119,12 +137,8 @@ func decodeDoorUser(name string, n yaml.Node) (DoorUser, error) {
 	if err := n.Decode(&fields); err != nil {
 		return DoorUser{}, fmt.Errorf("%s: %w", name, err)
 	}
-	for k := range fields {
-		switch k {
-		case "project", "tree", "joinable", "roles":
-		default:
-			return DoorUser{}, fmt.Errorf("%s: unknown key %q (project, tree, joinable, roles)", name, k)
-		}
+	if err := knownKeys(n, "project", "tree", "joinable", "roles"); err != nil {
+		return DoorUser{}, fmt.Errorf("%s: %w", name, err)
 	}
 	var u DoorUser
 	if err := n.Decode(&u); err != nil {
