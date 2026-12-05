@@ -1117,13 +1117,11 @@ func TestDoorJudgeClaimCutByItsBoundIsAWait(t *testing.T) {
 	}
 }
 
-// A judge's claim on a server whose buildx the copy's DOCKER_CONFIG (the logins' directory)
+// A judge's claim on a server whose buildx the claim's DOCKER_CONFIG (the logins' directory)
 // does not find, the only one in the deploy user's own ~/.docker, is the host's floor
-// (hostReady), what kept the judge from telling, doorCouldNotTell. Bug: the claim reads its
-// manifest (platformManifest, buildx under that same DOCKER_CONFIG) before hostReady checks the
-// floor, and a read that fails is errNoRead, read as the registry's refusal of the project's
-// logins, for the project to fix (doorAskRefused): "log in to the registry ... or correct the
-// image's name", which no login or name passes.
+// (hostReady), what kept the judge from telling, doorCouldNotTell: checked before the manifest's
+// read (platformManifest, buildx under that same DOCKER_CONFIG), whose failure is the registry's
+// refusal of the project's logins (errNoRead), which no login or name passes.
 func TestDoorJudgeClaimWithoutTheCopysBuildxCouldNotTell(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

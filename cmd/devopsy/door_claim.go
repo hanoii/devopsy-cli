@@ -56,6 +56,11 @@ func (s *doorSide) claim(ref, config string) (string, images.Image, error) {
 	if err != nil {
 		return "", images.Image{}, err
 	}
+	// The floor first, under the logins as the manifest's read and the copy run (both buildx):
+	// a read that failed for want of it would read as the registry's refusal of the logins.
+	if err := s.hostReady(d); err != nil {
+		return "", images.Image{}, fmt.Errorf("refused: %s: %w", ref, err)
+	}
 	// A project user logs in on the server alone (docker login, through the door), so the
 	// way out is said in words: a command offered would run on the operator's machine.
 	refused := &report.Failure{
@@ -91,9 +96,6 @@ func (s *doorSide) claim(ref, config string) (string, images.Image, error) {
 		return m, img, nil
 	}
 	unlock()
-	if err := s.hostReady(d); err != nil {
-		return "", images.Image{}, fmt.Errorf("refused: %s: %w", ref, err)
-	}
 	if s.onFetch != nil {
 		s.onFetch()
 	}
@@ -172,9 +174,9 @@ func (r registryFailure) Unwrap() error { return r.error }
 func registryFailed(err error) registryFailure { return registryFailure{report.Refused(err)} }
 
 // hostReady is the floor a claim needs (dockerFloor: the containerd image store and buildx)
-// for this door process, read once, its buildx the one that copies: read under the logins'
-// DOCKER_CONFIG, as the copy runs, since Docker finds a plugin in $DOCKER_CONFIG/cli-plugins
-// first, so the deploy user's ~/.docker could hold another buildx than the one that copies.
+// for this door process, read once, its buildx the one that reads the manifest and copies: read
+// under the logins' DOCKER_CONFIG, as those run, since Docker finds a plugin in
+// $DOCKER_CONFIG/cli-plugins first, so the deploy user's ~/.docker could hold another buildx.
 func (s *doorSide) hostReady(logins string) error {
 	_, err := s.hostChecked.get(func() (struct{}, error) {
 		env := append(slices.Clone(s.env), "DOCKER_CONFIG="+logins)
