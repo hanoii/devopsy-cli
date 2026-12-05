@@ -139,10 +139,10 @@ func (b *sharedBound) within(own time.Duration) time.Duration {
 // request's shared bound, less than the run's own or than none, so that the run's end at it is
 // the request's time running out, a wait that ran out (ended), never the run's own failure.
 type runCut struct {
-	what   string
-	bound  time.Duration
-	short  bool
-	silent string
+	what  string
+	bound time.Duration
+	short bool
+	stall error
 }
 
 // cut is the runCut of a run, what, whose own bound is own (0 for none), under b (within).
@@ -155,25 +155,26 @@ func (b *sharedBound) cut(what string, own time.Duration) runCut {
 // shared bound.
 func runAlone(within time.Duration) runCut { return runCut{bound: within} }
 
-// stalls is r with its run's end at its own bound a wait that ran out too, said as who did not
-// answer within it (ended): a run the door ends for its silence (a registry that answers
-// nothing), which the door tells from the run's own failure since it did the killing.
-func (r runCut) stalls(who string) runCut {
-	r.silent = who
+// stalls is r with stall its run's end at its own bound (ended), the caller's error for a run
+// the door ends for its silence (a registry that answers nothing), which the door tells from
+// the run's own failure since it did the killing: a wait that ran out in its chain (waitEnded),
+// in the caller's kind (registryRead's, a registry's failure).
+func (r runCut) stalls(stall error) runCut {
+	r.stall = stall
 	return r
 }
 
 // ended is the error of a run under r that failed with err, killed saying its bound ended it: a
-// wait that ran out (waitEnded) when that bound was the request's time left (short), or its own
-// for a run that stalls (silent), else err.
+// wait that ran out (waitEnded) when that bound was the request's time left (short), the
+// caller's stall at its own for a run that stalls, else err.
 func (r runCut) ended(killed bool, err error) error {
 	switch {
 	case err == nil || !killed:
 		return err
 	case r.short:
 		return waitEnded(r.what + " did not end in what was left of this check's time (" + boundWords(r.bound) + ")")
-	case r.silent != "":
-		return waitEnded(r.silent + " did not answer within " + boundWords(r.bound))
+	case r.stall != nil:
+		return r.stall
 	}
 	return err
 }

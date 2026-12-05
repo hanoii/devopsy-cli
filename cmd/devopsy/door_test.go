@@ -1449,7 +1449,7 @@ func TestDoorRefusesWhatItDidNotMake(t *testing.T) {
 // by spaces, a ref with no line not here, so a name and the digest it holds are separate
 // lines, which a test moves apart); its registry dir/registry, `<ref>|<digest>` a line,
 // what a pull of the ref gets, printed as docker pull prints it (`Digest: ...`), and what
-// buildx imagetools inspect answers; a pull of a ref listed in dir/fails fails. A claim's copy
+// buildx imagetools inspect answers (dir/slowread's refs never); a pull of a ref listed in dir/fails fails. A claim's copy
 // (imagetools create) is the layout fakeManifest wrote for the ref (spoilCopy spoils one), and
 // its load puts the image in the store (see the cases). It logs
 // every call in dir/calls, and answers compose with its arguments
@@ -1483,7 +1483,10 @@ case "$all" in
       *) echo "$ref: Pulling from a registry"; d=$(registry "$ref"); case $ref in *@*) d=${ref#*@} ;; esac; [ -n "$d" ] && echo "Digest: $d"; echo "Status: Downloaded newer image for $ref" ;;
     esac ;;
   'buildx imagetools inspect --raw '*)
-    # What a registry serves for a ref (fakeManifest), nothing for one it does not know.
+    # What a registry serves for a ref (fakeManifest), nothing for one it does not know; the
+    # read of a ref listed in dir/slowread says dir/reading and hangs on a child of its own, a
+    # registry that answers nothing.
+    grep -qxF -- "$ref" `+in("slowread")+` 2>/dev/null && { sleep 30 & touch `+in("reading")+`; wait; }
     f=`+in("raw")+`/$(printf '%s' "$ref" | tr '/:@' '___'); [ -f "$f" ] || exit 1; cat "$f" ;;
   'version --format '*) echo "linux amd64" ;;
   'container inspect --format {{range .NetworkSettings.Networks}}'*|'network ls -q --no-trunc --filter '*) echo netid ;;
@@ -2324,6 +2327,10 @@ func doorComposeHelper(dir string) {
 	at := cmp.Or(os.Getenv("DEVOPSY_TEST_DOOR_DIR"), filepath.Join(dir, "prod"))
 	// A judge instead, an ask, of the images with DEVOPSY_TEST_DOOR_JUDGE=images, else of the
 	// vets, under the shared bound DEVOPSY_TEST_DOOR_BOUND gives (TestDoorJudgeNeverGuessesItsReleasesMode).
+	// A claim's registry read's own time, a test's short one (TestDoorPullPastFailuresWarns).
+	if d, err := time.ParseDuration(os.Getenv("DEVOPSY_TEST_DOOR_REGISTRY_WAIT")); err == nil {
+		side.registryWait = d
+	}
 	if judge, ok := os.LookupEnv("DEVOPSY_TEST_DOOR_JUDGE"); ok {
 		side.handedOver = false
 		if d, err := time.ParseDuration(os.Getenv("DEVOPSY_TEST_DOOR_BOUND")); err == nil {

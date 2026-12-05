@@ -699,8 +699,9 @@ func (s *doorSide) platformManifest(g *claimCut, ref, logins string) (string, er
 // registry the project user names answers as it likes (a redirect, a token's realm). A
 // registry's refusal is errNoRead, what it said on stderr, as a refused pull's. Each read is
 // the claim's child (g), bounded in size and time (registryWait): a registry that answers and
-// then says nothing would hold the door, so the door ends it, a wait that ran out, the registry
-// silent past its time (runCut.stalls).
+// then says nothing would hold the door, so the door ends it (runCut.stalls), the registry's
+// failure (registryFailure, the pull verb's) and a wait that ran out by its kind (waitEnded,
+// doorKindOf), for any request; a read the request's shared bound cut is a wait alone.
 func (s *doorSide) registryRead(g *claimCut, logins string) (func(ref string) ([]byte, error), error) {
 	b, err := s.builder()
 	if err != nil {
@@ -713,7 +714,8 @@ func (s *doorSide) registryRead(g *claimCut, logins string) (func(ref string) ([
 		out := capBuffer{max: maxManifest}
 		c.Stdout, c.Stderr = &out, &said
 		c.WaitDelay = time.Second
-		r := s.bound.cut("reading the manifest of "+ref, cmp.Or(s.registryWait, doorReadWait)).stalls("the registry of " + ref)
+		r := s.bound.cut("reading the manifest of "+ref, cmp.Or(s.registryWait, doorReadWait))
+		r = r.stalls(registryFailure{waitEnded("the registry of " + ref + " did not answer within " + boundWords(r.bound))})
 		if err := g.runUnder(c, r); err != nil {
 			os.Stderr.Write(said.Bytes())
 			return nil, waitOr(err, errNoRead)
