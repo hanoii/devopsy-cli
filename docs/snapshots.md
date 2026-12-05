@@ -115,7 +115,10 @@ right before its switch, of the data as the replaced release left it:
   background;
 - the services stay stopped until the new release's run step starts them
   under its code. devopsy starts what the run step leaves stopped, and
-  says so. A restore's run step works the same way.
+  says so. A restore's run step works the same way. One that still does
+  not start fails the release, or the restore, once the rest of it went
+  through (its after steps included): it stays live, and the error names
+  what is down with the `up -d` that starts it.
 
 The downtime is that stop, the switch and the `up`; without a mirror it
 also includes writing the tars. A lost session or a Ctrl-C before the

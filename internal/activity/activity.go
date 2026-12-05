@@ -33,24 +33,27 @@ const (
 // Results of an end: ok, failed, refused (a check, before anything changed), cancelled (a
 // drop, an interrupt or a silence before anything live changed), busy (a lock waited for in
 // vain), cut (written by the sweep, for an operation that ended with no end of its own); past
-// a release's switch, after-failed (live, a step after it failed), back (the previous release
-// live again), back-down (current again, its restart failed or not run) and down (nothing current).
+// a release's switch, each where it ended and what is wrong: live-step-failed (live, a step after
+// it failed), live-services-down (live, services it stopped not started again), rolled-back (its
+// run step failed, the previous release live again), rolled-back-down (current again, its restart
+// failed or not run) and none-live (a first release's run step failed: nothing current).
 const (
-	ResultOK          = "ok"
-	ResultFailed      = "failed"
-	ResultRefused     = "refused"
-	ResultCancelled   = "cancelled"
-	ResultBusy        = "busy"
-	ResultCut         = "cut"
-	ResultAfterFailed = "after-failed"
-	ResultBack        = "back"
-	ResultBackDown    = "back-down"
-	ResultDown        = "down"
+	ResultOK               = "ok"
+	ResultFailed           = "failed"
+	ResultRefused          = "refused"
+	ResultCancelled        = "cancelled"
+	ResultBusy             = "busy"
+	ResultCut              = "cut"
+	ResultLiveStepFailed   = "live-step-failed"
+	ResultLiveServicesDown = "live-services-down"
+	ResultRolledBack       = "rolled-back"
+	ResultRolledBackDown   = "rolled-back-down"
+	ResultNoneLive         = "none-live"
 )
 
 // Results are every result an end may carry.
 var Results = []string{ResultOK, ResultFailed, ResultRefused, ResultCancelled, ResultBusy, ResultCut,
-	ResultAfterFailed, ResultBack, ResultBackDown, ResultDown}
+	ResultLiveStepFailed, ResultLiveServicesDown, ResultRolledBack, ResultRolledBackDown, ResultNoneLive}
 
 // Where a cut operation was, as the sweep found it where --status does (Line.At): past its
 // switch, in the restart of the release before after its failure, live with what follows its
@@ -103,6 +106,9 @@ type Line struct {
 	// the release restarted, on a cut at its restart.
 	Role string `json:"role,omitempty"`
 	Prev string `json:"prev,omitempty"`
+	// Down are the services an operation stopped that did not start again, on its left-down
+	// note and its end.
+	Down []string `json:"down,omitempty"`
 	// Changed are what an operation changed, by name, the first MaxList (Count the rest).
 	Changed []string `json:"changed,omitempty"`
 	More    int      `json:"more,omitempty"`
@@ -161,11 +167,13 @@ const (
 	KindRestore     = "restore"
 	KindRestoreData = "restore-data"
 	KindReload      = "reload"
-	// Notes: a release's upload, a switch, a role that changed holder, a pruning that failed.
-	KindUpload = "upload"
-	KindSwitch = "switch"
-	KindRole   = "role"
-	KindPrune  = "prune"
+	// Notes: a release's upload, a switch, a role that changed holder, a pruning that failed,
+	// services stopped that did not start again.
+	KindUpload   = "upload"
+	KindSwitch   = "switch"
+	KindRole     = "role"
+	KindPrune    = "prune"
+	KindLeftDown = "left-down"
 )
 
 // Kinds is the registry, every kind once, which docs/activity.md lists: a line of another kind
@@ -233,6 +241,7 @@ var Kinds = []Kind{
 	{KindPrune, func(l Line) string {
 		return "pruning after release " + l.Release + " failed" + exitWords(l) + ": the release is live"
 	}},
+	{KindLeftDown, func(l Line) string { return strings.Join(l.Down, ", ") + " did not start again" }},
 }
 
 // short is a commit's first 12 characters.
@@ -284,6 +293,17 @@ func exitWords(l Line) string {
 	return " (" + strings.Join(w, ", ") + ")"
 }
 
+// wentThrough is how an operation of l's kind that went through says so.
+func wentThrough(l Line) string {
+	switch l.Kind {
+	case KindRelease, KindRestore:
+		return " went live"
+	case KindRollback:
+		return " went through"
+	}
+	return " done"
+}
+
 // operationWords are the words of an operation's start and end, for every kind of one.
 func operationWords(l Line) string {
 	s := subject(l)
@@ -292,13 +312,9 @@ func operationWords(l Line) string {
 	}
 	switch l.Result {
 	case ResultOK:
-		switch l.Kind {
-		case KindRelease, KindRestore:
-			return s + " went live"
-		case KindRollback:
-			return s + " went through"
-		}
-		return s + " done"
+		return s + wentThrough(l)
+	case ResultLiveServicesDown:
+		return s + wentThrough(l) + ", but " + strings.Join(l.Down, ", ") + " did not start again" + exitWords(l)
 	case ResultRefused:
 		return s + " refused before anything changed"
 	case ResultCancelled:
@@ -307,7 +323,7 @@ func operationWords(l Line) string {
 		return s + " gave up waiting for a lock, nothing changed"
 	case ResultCut:
 		return CutWords(l)
-	case ResultAfterFailed:
+	case ResultLiveStepFailed:
 		w := s + " went live, then a step failed"
 		if l.Step != "" {
 			w = s + " went live, then its " + l.Step + " step failed"
@@ -316,11 +332,11 @@ func operationWords(l Line) string {
 			w += fmt.Sprintf(" (exit %d)", *l.Exit)
 		}
 		return w
-	case ResultBack:
+	case ResultRolledBack:
 		return s + " did not stay live" + exitWords(l) + ": " + l.Prev + " is live again"
-	case ResultBackDown:
+	case ResultRolledBackDown:
 		return s + " did not stay live" + exitWords(l) + ": " + l.Prev + " is current again, but its services may be down"
-	case ResultDown:
+	case ResultNoneLive:
 		return s + " did not stay live" + exitWords(l) + ": nothing is current"
 	}
 	if l.Kind == KindReload {

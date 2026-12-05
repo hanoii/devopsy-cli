@@ -33,10 +33,12 @@ func TestOperationWords(t *testing.T) {
 		{Line{Kind: KindRestore, Phase: PhaseEnd, Result: ResultCut, Snapshot: "s1", Release: "r2", At: AtData}, "the restore of snapshot s1 as r2 was cut off in its data: nothing runs on it until a restore completes"},
 		{Line{Kind: KindRelease, Phase: PhaseEnd, Result: ResultCut, Release: "r2", At: AtData}, "release r2 was cut off in its sync: nothing runs on it until a sync completes"},
 		{Line{Kind: KindRelease, Phase: PhaseEnd, Result: ResultCut, Release: "r2", At: AtStopped}, "release r2 was cut off before its switch, with what it stopped down: the next release, sync, import or snapshot here starts it"},
-		{Line{Kind: KindRelease, Phase: PhaseEnd, Result: ResultAfterFailed, Release: "r2", Step: "after", Exit: &one}, "release r2 went live, then its after step failed (exit 1)"},
-		{Line{Kind: KindRelease, Phase: PhaseEnd, Result: ResultBack, Release: "r2", Step: "run", Exit: &one, Prev: "r1"}, "release r2 did not stay live (its run step, exit 1): r1 is live again"},
-		{Line{Kind: KindRelease, Phase: PhaseEnd, Result: ResultBackDown, Release: "r2", Step: "run", Prev: "r1"}, "release r2 did not stay live (its run step): r1 is current again, but its services may be down"},
-		{Line{Kind: KindRelease, Phase: PhaseEnd, Result: ResultDown, Release: "r1", Step: "run"}, "release r1 did not stay live (its run step): nothing is current"},
+		{Line{Kind: KindRelease, Phase: PhaseEnd, Result: ResultLiveStepFailed, Release: "r2", Step: "after", Exit: &one}, "release r2 went live, then its after step failed (exit 1)"},
+		{Line{Kind: KindRelease, Phase: PhaseEnd, Result: ResultLiveServicesDown, Release: "r2", Exit: &one, Down: []string{"app", "db"}}, "release r2 went live, but app, db did not start again (exit 1)"},
+		{Line{Kind: KindRestoreData, Phase: PhaseEnd, Result: ResultLiveServicesDown, Release: "r2", Snapshot: "s1", Exit: &one, Down: []string{"db"}}, "the restore of snapshot s1's data done, but db did not start again (exit 1)"},
+		{Line{Kind: KindRelease, Phase: PhaseEnd, Result: ResultRolledBack, Release: "r2", Step: "run", Exit: &one, Prev: "r1"}, "release r2 did not stay live (its run step, exit 1): r1 is live again"},
+		{Line{Kind: KindRelease, Phase: PhaseEnd, Result: ResultRolledBackDown, Release: "r2", Step: "run", Prev: "r1"}, "release r2 did not stay live (its run step): r1 is current again, but its services may be down"},
+		{Line{Kind: KindRelease, Phase: PhaseEnd, Result: ResultNoneLive, Release: "r1", Step: "run"}, "release r1 did not stay live (its run step): nothing is current"},
 		{Line{Kind: KindRollback, Phase: PhaseEnd, Result: ResultRefused}, "the rollback refused before anything changed"},
 		{Line{Kind: KindRollback, Phase: PhaseEnd, Result: ResultOK, Release: "r1"}, "the rollback to r1 went through"},
 		{Line{Kind: KindRestore, Phase: PhaseStart, Snapshot: "s1"}, "the restore of snapshot s1 started"},
@@ -50,6 +52,7 @@ func TestOperationWords(t *testing.T) {
 		{Line{Kind: KindSwitch, Phase: PhaseNote, Release: "r2"}, "current is now r2"},
 		{Line{Kind: KindRole, Phase: PhaseNote, Role: "web", Env: "shop/prod"}, "role web taken by shop/prod"},
 		{Line{Kind: KindPrune, Phase: PhaseNote, Release: "r2", Exit: &one}, "pruning after release r2 failed (exit 1): the release is live"},
+		{Line{Kind: KindLeftDown, Phase: PhaseNote, Down: []string{"app", "db"}}, "app, db did not start again"},
 	} {
 		k, _ := KindOf(c.l.Kind)
 		if got := k.Words(c.l); got != c.want {

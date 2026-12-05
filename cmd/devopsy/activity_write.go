@@ -136,9 +136,10 @@ func activitySet(args []string) int {
 }
 
 // activityEnd is --activity-write end --record <file> --result <result> [--step <step>]
-// [--exit <code>]: the operation's end, written once, by whoever takes its record first.
+// [--exit <code>] [--prev <id>] [--down <services>]: the operation's end, written once, by
+// whoever takes its record first.
 func activityEnd(args []string) int {
-	_, opts, code := activityArgs("end", args, 0, "record", "result", "step", "exit", "prev")
+	_, opts, code := activityArgs("end", args, 0, "record", "result", "step", "exit", "prev", "down")
 	if code >= 0 {
 		return code
 	}
@@ -150,7 +151,7 @@ func activityEnd(args []string) int {
 		return usage(nil, cli.UsageError{Flag: remote.ActivityWriteFlag + " end --exit", Word: opts["exit"], Usage: activityWriteUsage})
 	}
 	activityLog().End(opts["record"], time.Now(), func(l *activity.Line) {
-		l.Result, l.Step, l.Prev = opts["result"], opts["step"], opts["prev"]
+		l.Result, l.Step, l.Prev, l.Down = opts["result"], opts["step"], opts["prev"], strings.Fields(opts["down"])
 		if opts["exit"] != "" {
 			l.Exit = &exit
 		}
@@ -169,21 +170,21 @@ func validResult(r string) bool {
 }
 
 // activityNote is --activity-write note <kind> --env <env> --pid <pid> [--release <id>]
-// [--release-dir <dir>] [--exit <code>]: a line alone, within its operation (its pid, its
-// script's): an upload's, its fields from the release's record in <dir>; a switch's; a failed
-// prune's.
+// [--release-dir <dir>] [--exit <code>] [--role <role>] [--down <services>]: a line alone,
+// within its operation (its pid, its script's): an upload's, its fields from the release's
+// record in <dir>; a switch's; a failed prune's; a role's; services left down.
 func activityNote(args []string) int {
-	words, opts, code := activityArgs("note", args, 1, "env", "pid", "release", "release-dir", "exit", "role")
+	words, opts, code := activityArgs("note", args, 1, "env", "pid", "release", "release-dir", "exit", "role", "down")
 	if code >= 0 {
 		return code
 	}
 	switch words[0] {
-	case activity.KindUpload, activity.KindSwitch, activity.KindPrune, activity.KindRole:
+	case activity.KindUpload, activity.KindSwitch, activity.KindPrune, activity.KindRole, activity.KindLeftDown:
 	default:
 		return usage(nil, cli.UsageError{Flag: remote.ActivityWriteFlag + " note", Word: words[0], Usage: activityWriteUsage})
 	}
 	l := activityLine(words[0], activity.PhaseNote)
-	l.Env, l.Release, l.Role = opts["env"], opts["release"], opts["role"]
+	l.Env, l.Release, l.Role, l.Down = opts["env"], opts["release"], opts["role"], strings.Fields(opts["down"])
 	if pid := activityPid(opts["pid"]); pid != 0 {
 		l.Pid = pid
 	}

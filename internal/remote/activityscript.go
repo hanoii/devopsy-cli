@@ -19,7 +19,7 @@ import (
 //     record cannot be made, the script goes on with no lines.
 //   - act_result <result> [<step>]: the end's result, set where the script decides it, before
 //     what it says of it (a say that fails, the session gone, still ends it so) and its exit;
-//     act_prev the release current again, for back and back-down.
+//     act_prev the release current again, for rolled-back and rolled-back-down.
 //   - act_checked <exit>: act_result for a check that failed with exit (CheckRefusedExit, or
 //     --check-start's CheckStartAgain, refused; LockGaveUpExit busy; 130 cancelled; any other
 //     failed, the check crashed or could not tell), and act_cx the script's exit for it: the
@@ -30,6 +30,9 @@ import (
 //   - act_end <status>, on_exit's (NoExit255): the end, at most once (the writer takes the
 //     record), by act_result, else by state (actByState).
 //   - act_note <kind> [<writer's options>]: a note in this operation.
+//   - act_left_down <exit>: for a step past the switch that exited exit, true where it went
+//     through with services left down (LeftDownExit): their names from LeftDownFile into
+//     act_down, which the end carries, and a left-down note at once; false for any other exit.
 //
 // activityWrite is a script's call of --activity-write, its stderr /dev/null at each site: no
 // token, as mutedDevopsyCall's, since it says nothing the session reads (TestScriptsDevopsyCalls).
@@ -38,7 +41,7 @@ const activityWrite = "command devopsy " + ActivityWriteFlag
 // act_ph is the phase the script is in, which a failure nothing named carries as its step.
 func activityHelpers(kind, env string) string {
 	return `act_rec="$base/` + activity.RecordPrefix + kind + `.$$"
-act_started= act_r= act_step= act_prev= act_ph= act_left=
+act_started= act_r= act_step= act_prev= act_ph= act_left= act_down=
 act_start() {
   # Made first in a subshell, whose failure is quiet, kept from other users (it holds the
   # session's claims, as the log does), then opened by a plain exec: an exec's own redirection
@@ -80,6 +83,12 @@ act_note() {
   act_n=$1; shift
   ` + activityWrite + ` note "$act_n" --env ` + Quote(env) + ` --pid "$$" "$@" 4>&- </dev/null >/dev/null 2>&1 || true
 }
+act_left_down() {
+  [ "$1" = ` + strconv.Itoa(LeftDownExit) + ` ] || return 1
+  act_down=$(cat "$base/` + LeftDownFile + `" 2>/dev/null | tr '\n' ' ')
+  rm -f "$base/` + LeftDownFile + `"
+  act_note ` + activity.KindLeftDown + ` --down "$act_down"
+}
 act_end() {
   [ -n "$act_started" ] && [ -z "$act_left" ] || return 0
   # The watcher took the session for gone (its file fired, not by this script's own silence):
@@ -91,10 +100,10 @@ act_end() {
   act_x=
   [ "$1" = 0 ] || [ "$act_r" = ok ] || act_x=$1
   case $act_r in
-    failed|after-failed|back|back-down|down) act_step=${act_step:-$act_ph} ;;
+    ` + activity.ResultFailed + `|` + activity.ResultLiveStepFailed + `|` + activity.ResultRolledBack + `|` + activity.ResultRolledBackDown + `|` + activity.ResultNoneLive + `) act_step=${act_step:-$act_ph} ;;
     *) act_step= ;;
   esac
-  ` + activityWrite + ` end --record "$act_rec" --result "$act_r" ${act_step:+--step "$act_step"} ${act_x:+--exit "$act_x"} ${act_prev:+--prev "$act_prev"} 4>&- </dev/null >/dev/null 2>&1 || true
+  ` + activityWrite + ` end --record "$act_rec" --result "$act_r" ${act_step:+--step "$act_step"} ${act_x:+--exit "$act_x"} ${act_prev:+--prev "$act_prev"} ${act_down:+--down "$act_down"} 4>&- </dev/null >/dev/null 2>&1 || true
 }
 `
 }

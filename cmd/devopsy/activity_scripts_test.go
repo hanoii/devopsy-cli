@@ -115,8 +115,8 @@ func TestActivityOfScripts(t *testing.T) {
 	}
 	step(nil, "upload note r=R1 | release start r=R1 | switch note r=R1 | release end ok r=R1", "@prod", "--release")
 	step(nil, "rollback start | rollback end refused exit=1", "@prod", "--rollback")
-	step([]string{"FAKE_FAIL_ONCE=" + once}, "upload note r=R2 | release start r=R2 | switch note r=R2 | release end back step=run exit=3 prev=R1 r=R2", "@prod", "--release")
-	step([]string{"FAKE_FAIL_DEPLOY=1"}, "upload note r=R3 | release start r=R3 | switch note r=R3 | release end back-down step=run exit=3 prev=R1 r=R3", "@prod", "--release")
+	step([]string{"FAKE_FAIL_ONCE=" + once}, "upload note r=R2 | release start r=R2 | switch note r=R2 | release end rolled-back step=run exit=3 prev=R1 r=R2", "@prod", "--release")
+	step([]string{"FAKE_FAIL_DEPLOY=1"}, "upload note r=R3 | release start r=R3 | switch note r=R3 | release end rolled-back-down step=run exit=3 prev=R1 r=R3", "@prod", "--release")
 	step(nil, "reload start r=R1 | reload end ok r=R1", "@prod", "--reload")
 	// A snapshot's take writes nothing: no kind of its own yet.
 	m := snapshotID.FindStringSubmatch(step(nil, "", "@prod", "--snapshot"))
@@ -132,7 +132,7 @@ func TestActivityOfScripts(t *testing.T) {
 	// --activity: an operation a row, its notes under it, and why the last release that failed
 	// did, by its log.
 	out, code := s.run(nil, "@prod", "--activity")
-	rows := regexp.MustCompile(`(?m)^\S+ \S+ +shop/prod +release +back-down +`).FindAllString(out, -1)
+	rows := regexp.MustCompile(`(?m)^\S+ \S+ +shop/prod +release +rolled-back-down +`).FindAllString(out, -1)
 	if code != 0 || len(rows) != 1 || !regexp.MustCompile(`(?m)^\S+ \S+ +upload +note `).MatchString(out) || !strings.Contains(out, "$ devopsy @prod --log "+at(ids, 2)+"\n") {
 		t.Errorf("--activity (%d):\n%s", code, out)
 	}

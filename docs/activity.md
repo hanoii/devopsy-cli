@@ -69,7 +69,8 @@ Its keys come in this order, each where it has a value:
 | `v`, `was` | the server's devopsy, on a start and on the setup's lines, and the one before it on an upgrade |
 | `commit`, `branch`, `dirty`, `mode` | on an upload's note: the commit and branch the release was made from, whether the checkout had changes not committed, and its images' mode |
 | `role` | on a role's note, the role |
-| `prev` | on an end that went `back` or `back-down`, the release current again, and on a cut at its `restart`, the release restarted |
+| `prev` | on an end that went `rolled-back` or `rolled-back-down`, the release current again, and on a cut at its `restart`, the release restarted |
+| `down` | on a `left-down` note and the end after it, the services that did not start again |
 | `changed` | what it changed, by name, at most 20, the rest counted in `more` |
 | `user` | the login that ran it |
 | `by` | who the session says runs it: the operator's user and host, or the CI's user |
@@ -95,10 +96,11 @@ An end's `result` is one of:
 | `cancelled` | the session dropped, went silent or was interrupted before anything live changed |
 | `busy` | it gave up waiting for a lock, nothing changed (exit 75) |
 | `cut` | it ended with no end of its own (killed outright, a reboot, Docker not answering past its switch): written by the next command that locks the environment, in the words `--status` says it in |
-| `after-failed` | it went live, then a step after the switch failed: it stays live |
-| `back` | its run step failed past the switch, and the release before is live again |
-| `back-down` | its run step failed past the switch, and the release before is current again, but its restart failed or could not run, so its services may be down |
-| `down` | a first release's run step failed: nothing is current |
+| `live-step-failed` | it went live, then a step after the switch failed (an after step, a restore's own last step): it stays live |
+| `live-services-down` | it went through, its after steps included, but services it stopped (a release snapshot, a restore) did not start again, named in `down`: it exits 1, and `devopsy @<env> up -d` starts them |
+| `rolled-back` | its run step failed past the switch, and the release before is live again |
+| `rolled-back-down` | its run step failed past the switch, and the release before is current again, but its restart failed or could not run, so its services may be down |
+| `none-live` | a first release's run step failed: nothing is current |
 
 ## An operation's lines
 
@@ -131,6 +133,7 @@ long as it runs.
 | `switch` | a note, at an activation's switch | `current is now <release>` |
 | `role` | a note, at the switch of a release that takes a role no running container held | `role <role> taken by <env>` |
 | `prune` | a note, when pruning after a release failed: the release stays live | `pruning after release <release> failed` |
+| `left-down` | a note, once services a release snapshot or a restore stopped did not start again past its run step | `<services> did not start again` |
 
 `changed` names the setup's items as `--server-setup` shows them (for
 example `socket buffers`, `daemon.json's logs`, `Docker's restart`).

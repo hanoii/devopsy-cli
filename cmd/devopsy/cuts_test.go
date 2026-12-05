@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 )
 
@@ -74,26 +75,39 @@ func TestRestoreAgainBringsBackRemoved(t *testing.T) {
 
 // What a release snapshot or a restore stopped and could not start again past
 // its run step stays in the record, so the next lock-taker starts it: the
-// warning alone left it down for good, the mark and the record gone.
+// warning alone left it down for good, the mark and the record gone. The
+// operation finishes, then fails (exit 1), its end live-services-down naming
+// them, as its left-down note does once they were found: it ended ok with a
+// service down. In the restart of the release before, after a release's run
+// step failed, they leave it rolled-back-down.
 func TestLeftDownStartFailsStaysRecorded(t *testing.T) {
 	t.Parallel()
-	for _, c := range []struct {
-		name, config string
-		args         func(s *syncSetup) []string
-	}{
-		{"a release snapshot", "{snapshots: {release: true, mirror: true}}", func(*syncSetup) []string { return []string{"--release"} }},
-		{"a restore", "", func(s *syncSetup) []string {
+	restore := func(more ...string) func(s *syncSetup) []string {
+		return func(s *syncSetup) []string {
 			out, code := s.run(nil, "@prod", "--snapshot")
 			m := snapshotID.FindStringSubmatch(out)
 			if code != 0 || m == nil {
 				s.t.Fatalf("take (%d):\n%s", code, out)
 			}
-			return []string{"--snapshots", "restore", m[1], "--yes"}
-		}},
+			return append([]string{"--snapshots", "restore", m[1], "--yes"}, more...)
+		}
+	}
+	release := func(*syncSetup) []string { return []string{"--release"} }
+	snaps := "{snapshots: {release: true, mirror: true}}"
+	for _, c := range []struct {
+		name, config, kind, result string
+		failOnce                   bool
+		code                       int
+		args                       func(s *syncSetup) []string
+	}{
+		{"a release snapshot", snaps, activity.KindRelease, activity.ResultLiveServicesDown, false, 1, release},
+		{"a restore", "", activity.KindRestore, activity.ResultLiveServicesDown, false, 1, restore()},
+		{"a --no-code restore", "", activity.KindRestoreData, activity.ResultLiveServicesDown, false, 1, restore("--no-code")},
+		{"the restart after a failed release", snaps, activity.KindRelease, activity.ResultRolledBackDown, true, 3, release},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			s := newSyncSetup(t)
+			s, host := activitySetup(t)
 			if c.config != "" {
 				s.envConfig("prod", c.config)
 			}
@@ -101,16 +115,39 @@ func TestLeftDownStartFailsStaysRecorded(t *testing.T) {
 			s.releaseProd(nil)
 			base := filepath.Join(s.root, "shop", "prod")
 			args := append([]string{"@prod"}, c.args(s)...)
-			out, code := s.run([]string{"FAIL_START=shop-prod"}, args...)
+			from := len(activityLines(t, host))
+			env := []string{"FAIL_START=shop-prod"}
+			if c.failOnce {
+				env = append(env, "FAKE_FAIL_ONCE="+filepath.Join(t.TempDir(), "failed-once"))
+			}
+			out, code := s.run(env, args...)
 			s.waitReleaseTars()
-			if code != 0 || !strings.Contains(out, "they stay stopped") {
-				t.Fatalf("the start past the run step failing (%d):\n%s", code, out)
+			down := strings.Fields(readString(s.log + ".stopped.shop-prod"))
+			if code != c.code || !strings.Contains(out, "they stay stopped") || len(down) == 0 {
+				t.Fatalf("the start past the run step failing (%d), %v down:\n%s", code, down, out)
 			}
 			rec := readString(filepath.Join(base, syncState))
-			for _, d := range strings.Fields(readString(s.log + ".stopped.shop-prod")) {
+			for _, d := range down {
 				if !strings.Contains(rec, "stop "+d+"\n") {
 					t.Errorf("%s is down, and not in the record %q:\n%s", d, rec, out)
 				}
+			}
+			var end *activity.Line
+			var note []string
+			for _, l := range activityLines(t, host)[from:] {
+				switch {
+				case l.Kind == c.kind && l.Phase == activity.PhaseEnd:
+					end = &l
+				case l.Kind == activity.KindLeftDown:
+					note = l.Down
+				}
+			}
+			slices.Sort(down)
+			if end == nil || end.Result != c.result || !slices.Equal(end.Down, down) || !slices.Equal(note, down) {
+				t.Errorf("its end %+v, its note %v, %v down", end, note, down)
+			}
+			if fileExists(filepath.Join(base, remote.LeftDownFile)) {
+				t.Errorf("the names passed to the script stayed")
 			}
 			if out, code := s.run(nil, "@prod", "--release"); code != 0 {
 				t.Fatalf("the next release (%d):\n%s", code, out)

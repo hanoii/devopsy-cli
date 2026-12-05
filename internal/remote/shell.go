@@ -320,6 +320,11 @@ func serverPrelude(t *Target) string {
 // sysexits' EX_TEMPFAIL.
 const LockGaveUpExit = 75
 
+// LeftDownExit is a --snapshot-step's exit (release-record done, restored) when it went through
+// but services the operation stopped did not start again, named in LeftDownFile: its script
+// goes on, then ends live-services-down, exiting 1. Between devopsy's pieces only.
+const LeftDownExit = 7
+
 // SnapshotSkippedExit is --snapshot-step release-check's exit when the release takes no
 // snapshot (said), which its script goes on from: between devopsy's pieces only.
 const SnapshotSkippedExit = 3

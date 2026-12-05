@@ -419,7 +419,9 @@ func runSnapshotStep(cwd string, args []string) int {
 		if len(args) != 3 || (args[1] != "live" && args[1] != "done") {
 			return usage(nil, cli.WordsError(remote.SnapshotStepFlag, args, "release-record", "live|done", "<next release>"))
 		}
-		if err := releaseRecord(cwd, args[1], args[2]); err != nil {
+		if err := releaseRecord(cwd, args[1], args[2]); errors.Is(err, errLeftDown) {
+			return remote.LeftDownExit
+		} else if err != nil {
 			return failErr(err)
 		}
 		return 0
@@ -427,7 +429,9 @@ func runSnapshotStep(cwd string, args []string) int {
 		if len(args) != 2 {
 			return usage(nil, cli.WordsError(remote.SnapshotStepFlag, args, "restored", "<snapshot>"))
 		}
-		if err := snapshotRestored(cwd, p, args[1]); err != nil {
+		if err := snapshotRestored(cwd, p, args[1]); errors.Is(err, errLeftDown) {
+			return remote.LeftDownExit
+		} else if err != nil {
 			return failErr(err)
 		}
 		return 0

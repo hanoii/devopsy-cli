@@ -594,7 +594,7 @@ func activityHints(t *remote.Target, es []activity.Entry) {
 // once it began, past a refusal or a cancel.
 func releaseFailed(result string) bool {
 	switch result {
-	case activity.ResultFailed, activity.ResultAfterFailed, activity.ResultBack, activity.ResultBackDown, activity.ResultDown, activity.ResultCut:
+	case activity.ResultFailed, activity.ResultLiveStepFailed, activity.ResultLiveServicesDown, activity.ResultRolledBack, activity.ResultRolledBackDown, activity.ResultNoneLive, activity.ResultCut:
 		return true
 	}
 	return false
