@@ -204,7 +204,8 @@ if command -v sshd >/dev/null 2>&1; then
       # OpenSSH checks its privilege separation directory before the config, and a socket's
       # sshd not started yet has not made it: no sshd listens, and its start makes it.
       *'Missing privilege separation directory'*) ;;
-      *) refused=$(printf '%s\n' "$cfg" | sed '/^$/d' | head -n 1)
+      # OpenSSH ends each line it logs to stderr with a carriage return.
+      *) refused=$(printf '%s\n' "$cfg" | tr -d '\r' | sed '/^$/d' | head -n 1)
         refused=${refused:-it said nothing} ;;
     esac
   fi

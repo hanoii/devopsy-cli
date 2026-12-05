@@ -255,6 +255,28 @@ func TestDoorPiecesStale(t *testing.T) {
 	}
 }
 
+// A config sshd refuses reads as its refusal, said by sshd's first line, the one that names the
+// file, line and option, without the carriage return OpenSSH ends each stderr line with.
+func TestDoorPiecesReadSaysSSHDsRefusal(t *testing.T) {
+	t.Parallel()
+	host := t.TempDir()
+	bin := filepath.Join(host, "bin")
+	write(t, filepath.Join(bin, "sshd"), "#!/bin/sh\nprintf '/etc/ssh/sshd_config.d/x.conf: line 1: Bad configuration option: Bogus\\r\\n/etc/ssh/sshd_config.d/x.conf: terminating, 1 bad configuration options\\r\\n' >&2\nexit 255\n")
+	if err := os.Chmod(filepath.Join(bin, "sshd"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c := exec.Command("sh", "-c", DoorPiecesRead, "sh", host)
+	c.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
+	out, err := c.Output()
+	if err != nil {
+		t.Fatalf("the read: %v", err)
+	}
+	got, err := DoorPiecesStale(nil, string(out))
+	if want := "/etc/ssh/sshd_config.d/x.conf: line 1: Bad configuration option: Bogus"; err != nil || got.SSHDRefuses != want || got.SSHDListens {
+		t.Errorf("a config sshd refuses reads as %+v (%v), want its refusal %q", got, err, want)
+	}
+}
+
 // Every door piece the reads compare is one setup's pieces script writes, a file or a link
 // through piece or piece_link and a group in its loop, so a piece added to one list is in the
 // other.
