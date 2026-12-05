@@ -92,12 +92,7 @@ func (s *doorSide) startChecks(config string, file map[string]any, profiles, dir
 	starts := door.StartsContainers(argv[0])
 	if starts {
 		if owners, c.locks, err = s.startLocks(real, c.name); err != nil {
-			// A wait that gave up is said as a start's (startFailed); any other failure by its
-			// kind (its claims kept changing, or did not read).
-			var ended waitEnded
-			if errors.As(err, &ended) {
-				return c, s.startFailed(err)
-			}
+			// By its kind: a wait that gave up, its claims that kept changing, or that did not read.
 			return c, s.refused(fmt.Errorf("refused: the start locks of %s: %w", real, err))
 		}
 		// The project's current generation, before its vets, kept to compose's end as the start

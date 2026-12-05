@@ -242,9 +242,17 @@ func doorRefusal(handedOver bool) int {
 // doorRefused says and records the door's refusal err, and is its exit, code.
 func doorRefused(code int, err error) int { return doorRefusedOn(report.Default(), code, err) }
 
-// doorRefusedOn is doorRefused, said through l.
+// doorRefusedOn is doorRefused, said through l: a wait that ran out (doorKindOf) in the one
+// line for it (waitLine), by the wait's own words alone (waitEnded, each wait's what), since the
+// error around them may name the deploy user's paths; any other refusal whole.
 func doorRefusedOn(l *report.Logger, code int, err error) int {
-	l.Fail(err)
+	if doorKindOf(err) == waitRanOut {
+		var ended waitEnded
+		errors.As(err, &ended)
+		l.Error(waitLine(string(ended)))
+	} else {
+		l.Fail(err)
+	}
 	what := err.Error()
 	// A Failure under a mark of its kind (report.Refused) keeps its details in the log too.
 	if f := (*report.Failure)(nil); errors.As(err, &f) {
@@ -281,6 +289,11 @@ func refusals(refused []error) error {
 
 // refused is s's doorRefused, with its request's code for err's kind (exitOf).
 func (s *doorSide) refused(err error) int { return doorRefused(s.exitOf(err), err) }
+
+// waitLine is the door's one line for a wait a request ended on, what (a waitEnded's words, a
+// vet the request's time cut short): of the moment, so it says to try again, the next try
+// having its whole time.
+func waitLine(what string) string { return "refused for now: " + what + ": try again" }
 
 func doorRecord(what string) {
 	if doorLog == "" {
@@ -412,26 +425,24 @@ func (s *doorSide) builderTiming() builderTiming {
 }
 
 // startFailed refuses a request whose start failed on what the door keeps for its users (the
-// live users' list, a project's record of its starts: err), and is its exit (exit): a wait that
-// gave up (waitEnded) in its own words, which name no path, for now, to try again; the door's
-// settings or its users' ids that do not read (remote.DoorUnread, what doorServes judges) by
-// W0014; anything else by W0015, for the admin, both what kept the door from telling. The whole
-// error goes to the refusals' log alone: it names the deploy user's paths.
+// live users' list, a project's record of its starts: err), and is its exit by err's kind
+// (exitOf): a wait that gave up as every refusal's (doorRefusedOn); the door's settings or its
+// users' ids that do not read (remote.DoorUnread, what doorServes judges) by W0014; anything
+// else by W0015, for the admin. The whole error goes to the refusals' log alone: it names the
+// deploy user's paths.
 func (s *doorSide) startFailed(err error) int {
-	doorRecord(fmt.Sprintf("refused: %v", err))
 	l := s.logger()
-	var ended waitEnded
-	if errors.As(err, &ended) {
-		l.Error("refused for now: " + string(ended) + ": try again")
-		return s.exit(waitRanOut)
-	}
 	var unread *remote.DoorUnread
-	if errors.As(err, &unread) {
+	switch {
+	case doorKindOf(err) == waitRanOut:
+		return doorRefusedOn(l, s.exitOf(err), err)
+	case errors.As(err, &unread):
 		l.SayForAdmin(report.ErrorLevel, report.DoorConfigUnread)
-		return s.exit(couldNotTell)
+	default:
+		l.SayForAdmin(report.ErrorLevel, report.DoorRecordsUnwritten)
 	}
-	l.SayForAdmin(report.ErrorLevel, report.DoorRecordsUnwritten)
-	return s.exit(couldNotTell)
+	doorRecord(fmt.Sprintf("refused: %v", err))
+	return s.exitOf(err)
 }
 
 // judgeBound is the one bound a request's waits share, from its start, for a judge (args its

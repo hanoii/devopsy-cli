@@ -210,7 +210,7 @@ func vetForNow(prefix string, judging bool) string {
 // vetCutShort is the door's line for a vet ended when a judge's time ran out, spent on what
 // it waited for before (doorSide.bound): of the moment, the next try having its whole time.
 func vetCutShort(prefix string, judging bool) string {
-	return "refused for now: " + vetWhat(prefix) + " had too little of this check's time left, spent waiting for other work on the server" + vetEnd(judging) + ": try again"
+	return waitLine(vetWhat(prefix) + " had too little of this check's time left, spent waiting for other work on the server" + vetEnd(judging))
 }
 
 // vetEnd is how the door's line after a vet's refusal ends: nothing started, or at a judge

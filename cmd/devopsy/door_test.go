@@ -2675,6 +2675,38 @@ esac
 	}
 }
 
+// Every wait a request ends on says one line (waitLine), of the moment, to try again, in the
+// wait's own words alone (a claim's lock, a read the request's time ended, a start's record),
+// whatever error carries it, and exits as a wait that ran out (exitOf).
+func TestDoorSaysEveryWaitOneWay(t *testing.T) {
+	t.Parallel()
+	read := runCut{what: "resolving /home/devopsy-shop/shop/prod/code", bound: time.Second, short: true}.ended(true, errors.New("signal: killed"))
+	for name, c := range map[string]struct {
+		err  error
+		says string
+	}{
+		"a claim's lock": {fmt.Errorf("refused: registry.example.com/shop/web:1: %w", waitEnded("another edit of /space/images did not end in 10 minutes")), "another edit of /space/images did not end in 10 minutes"},
+		"a read's wait":  {fmt.Errorf("refused: web: %w", read), "resolving /home/devopsy-shop/shop/prod/code did not end in what was left of this check's time (a second)"},
+		"a start":        {fmt.Errorf("the live users' list /space/users: %w", waitEnded("the live users' list did not end in a minute")), "the live users' list did not end in a minute"},
+	} {
+		for _, side := range []string{"refused", "startFailed"} {
+			var said bytes.Buffer
+			s := &doorSide{judging: true, log: report.New(&said, false, 0)}
+			code := doorRefusedOn(s.log, s.exitOf(c.err), c.err)
+			if side == "startFailed" {
+				said.Reset()
+				code = s.startFailed(c.err)
+			}
+			if want := "devopsy: error: refused for now: " + c.says + ": try again\n"; said.String() != want || code != doorWaitRanOut {
+				t.Errorf("%s through %s: exit %d, said:\n%swant:\n%s", name, side, code, said.String(), want)
+			}
+		}
+	}
+	if line := vetCutShort("vetted.", true); !strings.HasPrefix(line, "refused for now: ") || !strings.HasSuffix(line, ": try again") {
+		t.Errorf("a vet the request's time cut short: %s", line)
+	}
+}
+
 // A judge that fails once its shared bound ran out answers a wait that ran out, doorWaitRanOut,
 // whatever its error said (judged), so a bounded run that drops a cut's mark still tells its
 // caller to try again; a pass stays a pass, and a judge with time left answers as it decided.
