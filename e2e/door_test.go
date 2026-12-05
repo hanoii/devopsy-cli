@@ -3294,7 +3294,8 @@ func TestDoorPiecesWrittenAgain(t *testing.T) {
 		t.Fatalf("the drop-in touched (%d): %s", code, out)
 	}
 	t.Cleanup(func() { doorRoot(t, doorSSHDReload) })
-	if out := info(); !saysWords(out, behind) || !strings.Contains(out, setup) {
+	// The suite's servers run no systemd, so the reload is the admin's, by hand.
+	if out := info(); !saysWords(out, behind) || !saysWords(out, remote.SSHDReloadByHand) {
 		t.Errorf("--server-info with sshd behind the drop-in:\n%s", out)
 	}
 	if out, code := doorRoot(t, doorSSHDReload); code != 0 {
