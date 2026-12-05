@@ -5,10 +5,12 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 )
 
 // leaderExitEnv makes the test binary a process whose main thread has exited while its other
@@ -22,20 +24,70 @@ func init() {
 		return
 	}
 	signal.Ignore(syscall.SIGTERM)
+	// The runtime never learns the main thread is gone, which holds its scheduler's share for
+	// good: a collection would wait for it, and a timer or a goroutine parked there would never
+	// run. So there is no collection, and the goroutine never waits through the runtime, only
+	// in raw system calls.
+	debug.SetGCPercent(-1)
+	running := make(chan struct{})
 	go func() {
+		close(running)
 		// Once the main thread is gone: /proc shows it a zombie from then.
-		for {
-			if stat, err := os.ReadFile("/proc/self/stat"); err == nil && statState(string(stat)) == "Z" {
-				break
-			}
-			time.Sleep(5 * time.Millisecond)
+		for !mainThreadGone() {
+			rawSleep(5 * time.Millisecond)
 		}
-		_ = os.WriteFile(ready, nil, 0o600)
-		time.Sleep(time.Minute)
-		os.Exit(0)
+		if fd, err := rawOpen(ready, syscall.O_WRONLY|syscall.O_CREAT|syscall.O_CLOEXEC); err == nil {
+			_, _, _ = syscall.RawSyscall(syscall.SYS_CLOSE, uintptr(fd), 0, 0)
+		}
+		rawSleep(time.Minute)
+		_, _, _ = syscall.RawSyscall(syscall.SYS_EXIT_GROUP, 0, 0, 0)
 	}()
-	// An init runs on the main thread: exit, the thread's own, never the process's.
+	// An init runs on the main thread, locked to it: the goroutine runs on another thread, and
+	// only once it does is the main thread's exit its own, never the process's.
+	<-running
 	_, _, _ = syscall.RawSyscall(syscall.SYS_EXIT, 0, 0, 0)
+}
+
+// mainThreadGone says whether /proc/self/stat shows this process a zombie, read through raw
+// system calls only.
+func mainThreadGone() bool {
+	fd, err := rawOpen("/proc/self/stat", syscall.O_RDONLY|syscall.O_CLOEXEC)
+	if err != nil {
+		return false
+	}
+	var buf [1024]byte
+	n, _, errno := syscall.RawSyscall(syscall.SYS_READ, uintptr(fd), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	_, _, _ = syscall.RawSyscall(syscall.SYS_CLOSE, uintptr(fd), 0, 0)
+	return errno == 0 && statState(string(buf[:n])) == "Z"
+}
+
+// rawOpen opens path with a raw openat.
+func rawOpen(path string, flags int) (int, error) {
+	p, err := syscall.BytePtrFromString(path)
+	if err != nil {
+		return -1, err
+	}
+	fd, _, errno := syscall.RawSyscall6(syscall.SYS_OPENAT, atFDCWD, uintptr(unsafe.Pointer(p)), uintptr(flags), 0o600, 0, 0)
+	if errno != 0 {
+		return -1, errno
+	}
+	return int(fd), nil
+}
+
+// atFDCWD is openat's AT_FDCWD (-100), its directory for a path relative to the working
+// directory.
+var atFDCWD = ^uintptr(99)
+
+// rawSleep sleeps d with a raw nanosleep, no timer of the runtime's, going on after a signal
+// (the runtime's preemption) cut it with what was left.
+func rawSleep(d time.Duration) {
+	ts := syscall.NsecToTimespec(int64(d))
+	for {
+		_, _, errno := syscall.RawSyscall(syscall.SYS_NANOSLEEP, uintptr(unsafe.Pointer(&ts)), uintptr(unsafe.Pointer(&ts)), 0)
+		if errno != syscall.EINTR {
+			return
+		}
+	}
 }
 
 // statState is the state field of a /proc/<pid>/stat.

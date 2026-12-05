@@ -58,13 +58,18 @@ var syncBinOnce = sync.OnceValues(func() (string, error) {
 		// unzstd prints a snapshot's tar file plain, what the util image's zstd -dc does (the
 		// test binary's unzstdHelper).
 		"unzstd": "#!/bin/sh\nDEVOPSY_TEST_UNZSTD=1 exec " + remote.Quote(os.Args[0]) + " \"$1\"\n",
-		// sshd runs a session's command as a server does, behind the ssh that relays it (the
-		// test binary's sshdHelper); sshd mux <command> behind an ssh that is a ControlMaster's
-		// mux client. The signals it came with ignored, which a shell keeps and its children
-		// inherit, go with its mode: Go keeps no inherited SIGTERM's ignore.
-		"sshd": "#!/bin/sh\nmode=ssh; [ \"$1\" != mux ] || { mode=mux; shift; }\n" +
-			"for s in INT TERM HUP; do [ \"$({ sh -c \"kill -$s \\$\\$; echo y\"; } 2>/dev/null)\" != y ] || mode=\"$mode $s\"; done\n" +
-			sshdEnv + "=$mode exec " + remote.Quote(os.Args[0]) + " \"$@\"\n",
+		// sshd runs a session's command as a server does, behind the ssh that relays it
+		// (internal/testsshd); sshd mux <command> behind an ssh that is a ControlMaster's mux
+		// client. The signals it came with ignored, which a shell keeps and its children
+		// inherit, go with its mode: Go keeps no inherited SIGTERM's ignore. They are read
+		// from its SigIgn where /proc has one (bit n-1 for signal n, its low 32 bits only, which
+		// the shell's arithmetic holds), with no process per signal, else tried each in a shell.
+		"sshd": "#!/bin/sh\nmode=ssh; [ \"$1\" != mux ] || { mode=mux; shift; }\nign=\n" +
+			"if [ -r /proc/$$/status ]; then while read -r k v; do [ \"$k\" != SigIgn: ] || ign=${v#????????}; done </proc/$$/status; fi\n" +
+			"if [ -n \"$ign\" ]; then\n" +
+			"  [ $((0x$ign >> 1 & 1)) = 0 ] || mode=\"$mode INT\"\n  [ $((0x$ign >> 14 & 1)) = 0 ] || mode=\"$mode TERM\"\n  [ $((0x$ign & 1)) = 0 ] || mode=\"$mode HUP\"\n" +
+			"else\n  for s in INT TERM HUP; do [ \"$({ sh -c \"kill -$s \\$\\$; echo y\"; } 2>/dev/null)\" != y ] || mode=\"$mode $s\"; done\nfi\n" +
+			sshdEnv + "=$mode exec " + remote.Quote(sshdBinary) + " \"$@\"\n",
 	} {
 		if err := testfile.Write(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
 			return "", err

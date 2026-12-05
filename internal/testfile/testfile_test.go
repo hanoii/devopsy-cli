@@ -5,7 +5,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -16,7 +18,8 @@ import (
 // seconds went by, once its test's directory is gone, or once the test binary is, and a wait for
 // the test's end alone (waitEnd) with the last two: a wait its test never ends (the test failed,
 // or its binary was killed or timed out) never holds the fake, and whatever waits on it, past
-// the test and its run. Without any of them it waits.
+// the test and its run. Without any of them it waits. Its seconds gone by first, and only then,
+// it writes what it waited on where the test binary's TestMain reads it (BoundsReached).
 func TestWaitsEndWithTheirTest(t *testing.T) {
 	t.Parallel()
 	gone := func(t *testing.T, dir string, _ *exec.Cmd) {
@@ -75,7 +78,8 @@ func TestWaitsEndWithTheirTest(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = binary.Process.Kill(); _ = binary.Wait() })
 			fake := filepath.Join(tmp, "fake")
-			if err := Write(fake, []byte("#!/bin/sh\n"+waits(binary.Process.Pid)+c.wait+" \"$1\" $2\n"), 0o755); err != nil {
+			reached := filepath.Join(tmp, "bounds")
+			if err := Write(fake, []byte("#!/bin/sh\n"+waits(binary.Process.Pid, reached)+c.wait+" \"$1\" $2\n"), 0o755); err != nil {
 				t.Fatal(err)
 			}
 			on := filepath.Join(dir, "go")
@@ -104,8 +108,72 @@ func TestWaitsEndWithTheirTest(t *testing.T) {
 			case <-time.After(2 * time.Second):
 				t.Fatal("the wait went on")
 			}
+			got, err := os.ReadFile(reached)
+			if err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			want := ""
+			if c.seconds != "" {
+				want = on + "\n"
+			}
+			if string(got) != want {
+				t.Errorf("the bounds reached read %q, want %q", got, want)
+			}
 		})
 	}
+}
+
+// A bound's timer ends with the fake waiting on it: a fake killed mid-wait (its group ended by a
+// SIGKILL, no trap run) leaves no timer running out its seconds on its own, a process past its
+// test that a setup's cleanup would wait for.
+func TestWaitsTimerEndsWithItsFake(t *testing.T) {
+	t.Parallel()
+	tmp := t.TempDir()
+	fake := filepath.Join(tmp, "fake")
+	if err := Write(fake, []byte("#!/bin/sh\n"+waits(os.Getpid(), filepath.Join(tmp, "bounds"))+"waitFor \"$1\" 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(fake, filepath.Join(tmp, "go"))
+	// A group of its own, so what it started is found by the group once it is gone.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	group := strconv.Itoa(cmd.Process.Pid)
+	t.Cleanup(func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
+	// The group's processes still running, the fake's own aside.
+	running := func() []string {
+		out, err := exec.Command("ps", "-A", "-o", "pid=,pgid=,stat=,command=").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var in []string
+		for _, line := range strings.Split(string(out), "\n") {
+			f := strings.Fields(line)
+			if len(f) > 3 && f[1] == group && f[0] != group && !strings.HasPrefix(f[2], "Z") {
+				in = append(in, line)
+			}
+		}
+		return in
+	}
+	// Its timer started: a sleep in its group.
+	for start := time.Now(); !strings.Contains(strings.Join(running(), "\n"), "sleep"); time.Sleep(50 * time.Millisecond) {
+		if time.Since(start) > time.Minute {
+			t.Fatal("the fake's timer never started")
+		}
+	}
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = cmd.Wait()
+	// A second of the timer's and a poll's fork: two and a half.
+	var left []string
+	for start := time.Now(); time.Since(start) < 2500*time.Millisecond; time.Sleep(100 * time.Millisecond) {
+		if left = running(); len(left) == 0 {
+			return
+		}
+	}
+	t.Errorf("the fake killed, its group still runs:\n%s", strings.Join(left, "\n"))
 }
 
 // A fake's wait that only its test ends goes through Waits: an endless loop of sleeps, a wait on

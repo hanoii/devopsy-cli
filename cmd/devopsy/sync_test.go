@@ -3672,6 +3672,9 @@ func TestSyncSecondInterruptEndsItsSession(t *testing.T) {
 			t.Fatalf("the session's ssh outlives devopsy after a second Ctrl-C (%v, the step still held: %v):\n%s", sessions, !fileExists(hold+".go"), said())
 		}
 	}
+	// What the step was held for is checked: let go before the copy's case, which takes its
+	// own time.
+	write(t, hold+".go", "", 0o644)
 	// During the copy, the second one ends the push's session at once, never after the
 	// remote.SSHKillDelay its first one gave the push to end in order: here the push outlives
 	// its grace, its export ignoring the end it is sent.

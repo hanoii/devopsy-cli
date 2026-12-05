@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -32,6 +31,12 @@ import (
 // what it received.
 
 var binary string
+
+// sshdBinary is the sync fakes' sshd (internal/testsshd), built beside binary.
+var sshdBinary string
+
+// sshdEnv is testsshd's mode, then the signals its sshd script came with ignored.
+const sshdEnv = "DEVOPSY_TEST_SSHD"
 
 // startWait bounds a test's wait for what it then acts on (a hook
 // started, a lock waited for): it only decides how soon a test that
@@ -86,10 +91,6 @@ func TestMain(m *testing.M) {
 		g.end()
 		os.Exit(0)
 	}
-	if mode, ok := os.LookupEnv(sshdEnv); ok && len(os.Args) > 1 {
-		mode, ignored, _ := strings.Cut(mode, " ")
-		sshdHelper(mode, ignored, os.Args[1:]) // the sync fakes' sshd
-	}
 	// An upgrade's apply exec'd by a devopsy holding the session's token (TestApplyAfterUpgradeProves).
 	if exe := os.Getenv("DEVOPSY_TEST_APPLY"); exe != "" {
 		proveWith(proofToken)
@@ -121,6 +122,10 @@ func TestMain(m *testing.M) {
 	if out, err := build.CombinedOutput(); err != nil {
 		panic(string(out))
 	}
+	sshdBinary = filepath.Join(dir, "testsshd")
+	if out, err := exec.Command("go", "build", "-o", sshdBinary, "../../internal/testsshd").CombinedOutput(); err != nil {
+		panic(string(out))
+	}
 	// Every test shares the process's environment: one that changes it (code that clears or
 	// sets it, run in process) changes what every parallel test after it sees, t.TempDir's
 	// TMPDIR included, so the run fails, whatever passed.
@@ -128,6 +133,12 @@ func TestMain(m *testing.M) {
 	code := m.Run()
 	if now := os.Environ(); !slices.Equal(now, environ) {
 		fmt.Fprintf(os.Stderr, "the tests left the environment changed:\nbefore: %q\nafter: %q\n", environ, now)
+		code = 1
+	}
+	// A fake's wait whose bound came first: a hold its test never let go, which costs every run
+	// that bound (Checks).
+	if reached, err := testfile.BoundsReached(); err != nil || reached != "" {
+		fmt.Fprintf(os.Stderr, "fakes' waits reached their bound, their holds never let go by their tests (%v):\n%s", err, reached)
 		code = 1
 	}
 	// A call a fake docker refused fails a test only through devopsy's exit or words, which
@@ -2626,86 +2637,4 @@ func TestInterruptsWrapErrInterrupted(t *testing.T) {
 	if code := failErr(fmt.Errorf("%w: nothing copied", errInterrupted)); code != 130 {
 		t.Errorf("an interrupt exits %d", code)
 	}
-}
-
-// sshdEnv runs the test binary as the sync fakes' sshd (sshdHelper): its value is the mode,
-// then the signals it came with ignored.
-const sshdEnv = "DEVOPSY_TEST_SSHD"
-
-// sshdHelper is the operator's ssh and the server's sshd at once. The server's part runs args
-// as sshd runs a session's command: in a session of its own, which it leads, its signals at
-// their defaults, over pipes of its own, never the operator's streams. The ssh's part relays
-// them and exits with the command's exit, 255 for one killed by a signal; on SIGINT, SIGTERM
-// or SIGHUP it exits 255 at once, as OpenSSH's client loop does, unless it started with that
-// signal ignored (remote.Call's NoInterrupt), which OpenSSH keeps: ignored names
-// them, as the sshd script found them, since Go keeps an inherited SIGTERM's ignore from no
-// program. The command is then left to its stdin's EOF and its output's broken pipe, as a
-// server's is when its client goes.
-//
-// With mode "mux", the ssh is a ControlMaster's mux client (ssh -o ControlMaster=auto with a
-// master already up, what --ssh-config suggests): OpenSSH's mux_client_request_session
-// installs its own handler for SIGHUP, SIGINT and SIGTERM whatever it inherited, and exits 255
-// on any of them (mux.c, control_client_sighandler).
-func sshdHelper(mode, ignored string, args []string) {
-	sigs := map[string]os.Signal{"INT": syscall.SIGINT, "TERM": syscall.SIGTERM, "HUP": syscall.SIGHUP}
-	takes := map[os.Signal]bool{}
-	for name, sig := range sigs {
-		takes[sig] = !slices.Contains(strings.Fields(ignored), name) || mode == "mux"
-	}
-	// All caught, so the command's are at their defaults: exec resets a caught signal, never
-	// an ignored one.
-	got := make(chan os.Signal, len(sigs))
-	for _, sig := range sigs {
-		signal.Notify(got, sig)
-	}
-	cmd := exec.Command(args[0], args[1:]...)
-	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, sshdEnv+"=") })
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	// Pipes of this process's, not the files, which close with it. sshd ignores SIGPIPE: a
-	// client gone fails a copy to it and never kills sshd, which closes its end of the
-	// command's pipe, so the command's next write there breaks, and its exit is still this one's.
-	signal.Ignore(syscall.SIGPIPE)
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		panic(err)
-	}
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		panic(err)
-	}
-	in, err := cmd.StdinPipe()
-	if err != nil {
-		panic(err)
-	}
-	if err := cmd.Start(); err != nil {
-		panic(err)
-	}
-	var copies sync.WaitGroup
-	for _, c := range []struct {
-		dst io.Writer
-		src io.ReadCloser
-	}{{os.Stdout, stdout}, {os.Stderr, stderr}} {
-		copies.Add(1)
-		go func() {
-			defer copies.Done()
-			if _, err := io.Copy(c.dst, c.src); err != nil {
-				_ = c.src.Close()
-			}
-		}()
-	}
-	// Never waited for: ssh ends with its command, whatever its stdin still holds.
-	go func() { _, _ = io.Copy(in, os.Stdin); _ = in.Close() }()
-	go func() {
-		for sig := range got {
-			if takes[sig] {
-				os.Exit(255)
-			}
-		}
-	}()
-	copies.Wait()
-	_ = cmd.Wait()
-	if st, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); ok && st.Signaled() {
-		os.Exit(255)
-	}
-	os.Exit(cmd.ProcessState.ExitCode())
 }

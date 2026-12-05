@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/hanoii/devopsy-cli/internal/testfile"
 )
 
 // realDevopsy is this checkout's devopsy, built once: release scripts call
@@ -43,6 +45,12 @@ func TestMain(m *testing.M) {
 	code := m.Run()
 	if leaks, err := os.ReadFile(proofLeaks); err == nil && len(leaks) > 0 {
 		fmt.Fprintf(os.Stderr, "a session's frame, announcement or line of devopsy's passed its reader unproven:\n%s", leaks)
+		code = 1
+	}
+	// A fake's wait whose bound came first: a hold its test never let go, which costs every run
+	// that bound (Checks).
+	if reached, err := testfile.BoundsReached(); err != nil || reached != "" {
+		fmt.Fprintf(os.Stderr, "fakes' waits reached their bound, their holds never let go by their tests (%v):\n%s", err, reached)
 		code = 1
 	}
 	if bin, err := varsBin(); err == nil {

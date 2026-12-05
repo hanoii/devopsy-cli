@@ -1,0 +1,142 @@
+#!/bin/sh
+# check [affected|full|macos|e2e] [<go test arguments>...]: the Checks of AGENTS.md, run from the
+# repository's root.
+#
+#   affected (the default): go vet, every in-process package under the race detector and
+#     internal/layout through go's test cache (a package with no change is not run again), and of
+#     cmd/devopsy and internal/remote the tests the branch's changes reach: those in a changed
+#     test file, in the test file named for a changed source file, and those whose names hold a
+#     changed file's name (imagelock.go: TestImageLock...), in its package and, for
+#     internal/remote, in cmd/devopsy, which drives its scripts. A change to what every script
+#     test shares (a TestMain, the fakes, internal/report, internal/testfile) runs both whole.
+#     The arguments are more patterns to run (Sync|Inherit), the area the change touched.
+#   full: the Checks' command, whole, on Linux in Docker as the runner's uid.
+#   macos: the whole suite on this machine (macOS), alone.
+#   e2e: the end-to-end suite, the arguments go test's (-run '^TestSync').
+#
+# CHECK_PRINT=1 prints what affected would run instead. The changes are the branch's since main,
+# committed or not. full, macos and e2e take one lock
+# for the whole machine, waited for with what holds it said, 30 minutes at most: two suites at
+# once slow each other past their timeouts.
+set -eu
+tier=${1:-affected}
+[ $# -eq 0 ] || shift
+
+# linux <script>: script run in the Checks' container, on the checkout, as the runner's uid.
+linux() {
+	docker run --rm -v "$PWD:/src:ro" -w /src -e GOFLAGS=-buildvcs=false \
+		-v devopsy-gocache-runner1001:/home/runner/.cache -v devopsy-gomod:/go/pkg/mod \
+		golang:1.26-trixie sh -c 'groupadd docker && useradd -u 1001 -G docker runner &&
+		chown runner /home/runner /home/runner/.cache && go mod download &&
+		HOME=/home/runner setpriv --reuid runner --regid runner --init-groups sh -c "$1"' sh "$1"
+}
+
+lock=${XDG_CACHE_HOME:-$HOME/.cache}/devopsy-checks.lock
+# take: the machine's lock, a directory holding who took it; one whose process is gone is taken
+# over. Let go when this script exits.
+take() {
+	mkdir -p "${lock%/*}"
+	waited=0
+	until mkdir "$lock" 2>/dev/null; do
+		holder=$(cat "$lock/holder" 2>/dev/null || true)
+		pid=${holder%% *}
+		if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
+			rm -rf "$lock"
+			continue
+		fi
+		if [ "$waited" -eq 0 ]; then
+			echo "check: waiting for the checks' lock, held by: ${holder:-(starting)}" >&2
+		fi
+		if [ "$waited" -ge 1800 ]; then
+			echo "check: the checks' lock still held after 30 minutes: ${holder:-(starting)}" >&2
+			exit 1
+		fi
+		sleep 5
+		waited=$((waited + 5))
+	done
+	trap 'rm -rf "$lock"' EXIT
+	trap 'exit 130' INT
+	trap 'exit 143' TERM
+	echo "$$ $tier in $PWD since $(date '+%H:%M')" >"$lock/holder"
+	if [ "$waited" -gt 0 ]; then
+		echo "check: the lock taken after ${waited}s" >&2
+	fi
+}
+
+# Expanded in the container, by the script linux runs.
+# shellcheck disable=SC2016
+race='$(go list ./... | grep -v -e /cmd/devopsy -e /internal/remote -e /internal/layout -e /e2e)'
+
+case $tier in
+full)
+	take
+	linux "go vet ./... &&
+	go test -count=1 -parallel 16 ./cmd/devopsy ./internal/remote ./internal/layout &&
+	go test -count=1 -race $race"
+	docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:stable -s sh install.sh scripts/release-header scripts/test-times scripts/test-shard scripts/check
+	;;
+macos)
+	take
+	go vet ./... && go test -count=1 -timeout 20m ./...
+	;;
+e2e)
+	take
+	E2E_LANES=${E2E_LANES:-2} go test -tags e2e -count=1 -v -timeout 40m "$@" ./e2e
+	;;
+affected)
+	base=$(git merge-base main HEAD)
+	changed=$({
+		git diff --name-only "$base"
+		git ls-files --others --exclude-standard
+	} | sort -u)
+	# tests <package>: the top-level test names of package.
+	tests() { sed -n 's/^func \(Test[A-Za-z0-9_]*\)(t \*testing\.T).*/\1/p' "$1"/*_test.go | sort -u; }
+	whole=
+	picked=
+	for f in $changed; do
+		case $f in
+		cmd/devopsy/main_test.go | cmd/devopsy/fakes_test.go | internal/remote/main_test.go | internal/report/* | internal/testfile/*)
+			whole=yes
+			;;
+		cmd/devopsy/*.go | internal/remote/*.go)
+			pkg=${f%/*}
+			stem=$(basename "$f" .go)
+			stem=${stem%_test}
+			own=$pkg/${stem}_test.go
+			[ -e "$own" ] && picked="$picked $(sed -n 's/^func \(Test[A-Za-z0-9_]*\)(t \*testing\.T).*/\1/p' "$own")"
+			[ "${f%_test.go}" = "$f" ] || [ ! -e "$f" ] || picked="$picked $(sed -n 's/^func \(Test[A-Za-z0-9_]*\)(t \*testing\.T).*/\1/p' "$f")"
+			name=$(echo "$stem" | sed -E 's/_(linux|darwin|other)$//; s/_//g')
+			for p in $pkg $([ "$pkg" = internal/remote ] && echo cmd/devopsy); do
+				picked="$picked $(tests "$p" | grep -i -- "$name" || true)"
+			done
+			;;
+		esac
+	done
+	for extra in "$@"; do
+		for p in cmd/devopsy internal/remote; do
+			picked="$picked $(tests "$p" | grep -E -- "$extra" || true)"
+		done
+	done
+	picked=$(echo "$picked" | tr ' ' '\n' | grep . | sort -u || true)
+	script="go vet ./... && go test -race $race && go test ./internal/layout"
+	if [ -n "$whole" ]; then
+		echo "check: a change to what every script test shares: cmd/devopsy and internal/remote whole" >&2
+		script="$script && go test -parallel 16 ./cmd/devopsy ./internal/remote"
+	elif [ -n "$picked" ]; then
+		echo "check: $(echo "$picked" | wc -l | tr -d ' ') tests of cmd/devopsy and internal/remote: $(echo "$picked" | tr '\n' ' ')" >&2
+		run="^($(echo "$picked" | paste -sd '|' -))\$"
+		script="$script && go test -parallel 16 -run '$run' ./cmd/devopsy ./internal/remote"
+	else
+		echo "check: no test of cmd/devopsy or internal/remote reached; name the area's with a pattern" >&2
+	fi
+	if [ -n "${CHECK_PRINT:-}" ]; then
+		echo "$script"
+	else
+		linux "$script"
+	fi
+	;;
+*)
+	echo "check: no tier $tier (affected, full, macos, e2e)" >&2
+	exit 2
+	;;
+esac

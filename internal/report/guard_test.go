@@ -386,28 +386,34 @@ func TestRaceFreePackagesHaveNoConcurrency(t *testing.T) {
 	}
 }
 
-// raceSplit reads a Checks command (ci.yml's steps, AGENTS.md's command): the packages its go
-// test line without -race names (./x as x), and those its -race line leaves out (grep -v -e /x).
+// raceSplit reads a Checks command (ci.yml's steps, through scripts/test-times, AGENTS.md's command): the packages its go
+// test lines without -race name (./x as x, sorted), and those its -race line leaves out (grep -v -e /x).
 func raceSplit(text string) (plain []string, raced map[string]bool, ok bool) {
 	raced = map[string]bool{}
 	seenPlain, seenRace := false, false
 	for _, line := range strings.Split(text, "\n") {
 		switch {
-		case strings.Contains(line, "go test -count=1 -parallel 16 ") && !strings.Contains(line, "-race"):
+		case testLine(line, "-count=1 -parallel 16 ") && !strings.Contains(line, "-race"):
 			seenPlain = true
 			for _, w := range strings.Fields(line) {
 				if strings.HasPrefix(w, "./") {
 					plain = append(plain, strings.TrimPrefix(w, "./"))
 				}
 			}
-		case strings.Contains(line, "go test -count=1 -race "):
+		case testLine(line, "-count=1 -race "):
 			seenRace = true
 			for _, m := range regexp.MustCompile(`-e /([a-z0-9/_-]+)`).FindAllStringSubmatch(line, -1) {
 				raced[m[1]] = true
 			}
 		}
 	}
+	slices.Sort(plain)
 	return plain, raced, seenPlain && seenRace
+}
+
+// testLine is whether line runs go test with flags, itself or through scripts/test-times (CI).
+func testLine(line, flags string) bool {
+	return strings.Contains(line, "go test "+flags) || strings.Contains(line, "scripts/test-times "+flags)
 }
 
 // concurrency is every node of f that runs or syncs code at once: a go statement, a channel's

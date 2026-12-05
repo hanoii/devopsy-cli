@@ -51,7 +51,7 @@
 - A session gone, SIGINT, SIGTERM, SIGHUP or SIGPIPE cancels the push: the same-server rsync container is removed (`dockerRun`; killing the docker client leaves the container copying), the `-R` session ends, a running export (its own process group, `runDataHook`) and import get SIGTERM, spools go, no export starts, and the parent's services are restored; from then on `errOut` also appends to the parent's `$base/.devopsy-sync.log` (`quietWriter.keep`).
 - What runs inside a container on its own (an import in `docker exec`) runs to its end.
 - A server's command writes to `errOut`, never an `*os.File`: a gone session cannot kill it with a broken pipe.
-- In the tests the fake ssh runs the server's command in a session of its own (`sshdHelper`), as sshd does, so a kill of the fake's ssh leaves that command to the server's watcher.
+- In the tests the fake ssh runs the server's command in a session of its own (`internal/testsshd`), as sshd does, so a kill of the fake's ssh leaves that command to the server's watcher.
 
 ## The child guard
 
