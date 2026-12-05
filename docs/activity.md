@@ -94,7 +94,7 @@ An end's `result` is one of:
 | `failed` | it failed: for an activation, before its switch, nothing live changed, but a restore whose data step or a `--no-code` restore whose run step failed leaves its mark, which `--status` says |
 | `refused` | a check refused it before anything changed; a check that could not tell (for example Docker not answering) ends it `failed` |
 | `cancelled` | the session dropped, went silent or was interrupted before anything live changed |
-| `busy` | it gave up waiting for a lock, nothing changed (exit 75) |
+| `busy` | it gave up waiting for a lock or another process, nothing changed (exit 75) |
 | `cut` | it ended with no end of its own (killed outright, a reboot, Docker not answering past its switch): written by the next command that locks the environment, in the words `--status` says it in |
 | `live-step-failed` | it went live, then a step after the switch failed (an after step, a restore's own last step): it stays live |
 | `live-services-down` | it went through, its after steps included, but services it stopped (a release snapshot, a restore) did not start again, named in `down`: it exits 1, and `devopsy @<env> up -d` starts them |
