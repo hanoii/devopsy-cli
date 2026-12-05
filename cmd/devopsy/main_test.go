@@ -895,6 +895,17 @@ func TestCompletion(t *testing.T) {
 	if code != 0 || out != want {
 		t.Fatalf("--complete (%d):\n%s", code, out)
 	}
+	// One candidate a line, value, description and group, whatever lines a flag's help
+	// description takes: a shell reads each line as a candidate.
+	for _, words := range [][]string{{"-"}, {"@prod", "-"}, {"--ai-skill", ""}} {
+		out, _ = runDevopsy(t, root, env, append([]string{"--complete"}, words...)...)
+		lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+		for _, l := range lines[:len(lines)-1] {
+			if f := strings.Split(l, "\t"); len(f) != 3 || f[0] == "" || f[2] == "" {
+				t.Errorf("--complete %q: a line no candidate: %q", words, l)
+			}
+		}
+	}
 	out, _ = runDevopsy(t, root, env, "--complete", "deploy", "")
 	if out != ":0\n" {
 		t.Fatalf("a project command's arguments are files:\n%s", out)

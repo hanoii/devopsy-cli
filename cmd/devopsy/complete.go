@@ -34,6 +34,8 @@ func runComplete(cwd string, words []string) int {
 		}
 		seen[value] = true
 		b.WriteString(value)
+		// One line a candidate: a description laid out on several lines for help is one here.
+		desc = strings.Join(strings.Fields(desc), " ")
 		if desc != "" || group != "" {
 			b.WriteString("\t" + desc)
 		}
