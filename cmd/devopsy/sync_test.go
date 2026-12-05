@@ -5127,7 +5127,7 @@ func TestSyncCloneSaysTheDoorsLines(t *testing.T) {
 		t.Skip("this machine's Docker socket is writable: every user here reaches Docker")
 	}
 	bin, base := t.TempDir(), t.TempDir()
-	lines := "devopsy: error: W0014: the server's settings for project users do not read\ndevopsy: | report W0014 to the server's admin\n"
+	lines := "devopsy: error: W0014: the server's settings for project users cannot be read, so every project user is refused\ndevopsy: | report W0014 to the server's admin\n"
 	write(t, filepath.Join(bin, "said"), lines, 0o644)
 	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\n"+doorSays(filepath.Join(bin, "said"))+"exit 2\n", 0o755)
 	t.Setenv("PATH", bin+":/usr/bin:/bin")

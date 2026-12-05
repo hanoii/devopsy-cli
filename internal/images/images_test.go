@@ -1497,7 +1497,7 @@ func TestRemoveByDigestKeepsAToolsName(t *testing.T) {
 // a code's first line would no longer be the first.
 func TestImagesPassTheDoorsLinesOn(t *testing.T) {
 	t.Parallel()
-	lines := "devopsy: error: W0014: the server's settings for project users do not read\ndevopsy: | report W0014 to the server's admin"
+	lines := "devopsy: error: W0014: the server's settings for project users cannot be read, so every project user is refused\ndevopsy: | report W0014 to the server's admin"
 	warned := strings.Replace(lines, report.Head(report.ErrorLevel), report.Head(report.WarnLevel), 1)
 	var out bytes.Buffer
 	s := &Set{Docker: &fakeDocker{containersErr: &report.Said{Held: heldOf(lines)}}, Name: "shop-prod", Out: &out}
@@ -1565,7 +1565,7 @@ func (d refusingPulls) Pull(string) error { return d.err }
 // (report.OneLine).
 func TestImagesNeverFoldTheDoorsLines(t *testing.T) {
 	t.Parallel()
-	lines := "devopsy: error: W0014: the server's settings for project users do not read\ndevopsy: | report W0014 to the server's admin"
+	lines := "devopsy: error: W0014: the server's settings for project users cannot be read, so every project user is refused\ndevopsy: | report W0014 to the server's admin"
 	warned := strings.Replace(lines, report.Head(report.ErrorLevel), report.Head(report.WarnLevel), 1)
 	// folded says whether a line of text holds devopsy's prefix past its start: one of
 	// devopsy's lines inside another.

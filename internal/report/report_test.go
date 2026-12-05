@@ -263,7 +263,7 @@ func heldOf(lines string) *Held {
 // what the caller says failed, or what it left, is said too, and the held line is the one error.
 func TestFailPassesSaidLinesOn(t *testing.T) {
 	t.Parallel()
-	lines := "devopsy: error: W0014: the server's settings for project users do not read\ndevopsy: | report W0014 to the server's admin\n"
+	lines := "devopsy: error: W0014: the server's settings for project users cannot be read, so every project user is refused\ndevopsy: | report W0014 to the server's admin\n"
 	said := func() *Said { return &Said{Held: heldOf(lines), Err: errors.New("exit status 2")} }
 	var out bytes.Buffer
 	New(&out, false, 0).Fail(said())
