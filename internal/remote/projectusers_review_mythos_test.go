@@ -76,3 +76,79 @@ esac
 		t.Errorf("a drop-in put back as it was, which sshd read, reads as %q, want %q", got, DoorSSHDRead)
 	}
 }
+
+// refusingSSHD is a host root whose sshd refuses its config in both test modes, as a real sshd
+// does (-T runs -t's checks before it prints anything: OpenSSH 10.0 by hand, a bad option in a
+// drop-in, prints nothing and exits 255), beside a pid file older than devopsy's drop-in, and
+// a systemd whose ssh.service runs that sshd and logs each reload in the host's reloads file.
+func refusingSSHD(t *testing.T) (host, bin string) {
+	t.Helper()
+	host = t.TempDir()
+	bin = filepath.Join(host, "bin")
+	pid := filepath.Join(host, "run", "sshd.pid")
+	for name, body := range map[string]string{
+		"sshd": `echo "/etc/ssh/sshd_config line 3: Bad configuration option: Bogus" >&2; exit 255`,
+		"systemctl": `case "$*" in
+  "show --type=service --state=active -p Id -p MainPID *") printf 'MainPID=4242\nId=ssh.service\n' ;;
+  "show -p ExecStart --value ssh.service") echo '{ path=/usr/sbin/sshd ; argv[]=/usr/sbin/sshd -D }' ;;
+  "show -p MainPID --value ssh.service") echo 4242 ;;
+  "show -p ActiveState --value ssh.service") echo active ;;
+  "reload ssh.service") echo reload >>"` + host + `/reloads"; touch -t 209901010000 "` + pid + `" ;;
+esac`,
+		"sleep": ":",
+	} {
+		write(t, filepath.Join(bin, name), "#!/bin/sh\n"+body+"\n")
+		if err := os.Chmod(filepath.Join(bin, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(t, pid, "4242\n")
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(pid, old, old); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(host, DoorSSHDropIn), doorDropIn("deploy"))
+	return host, bin
+}
+
+// The pieces' run reloads no sshd on a config sshd refuses, its drop-in in sync and not written
+// by this run (so with no sshd -t of the run's own): the pid file's path comes from sshd -T,
+// which prints nothing for a config it refuses, so no pid file is known and nothing is
+// reloaded. That read is the one check before such a reload: a pid file found another way
+// would reload sshd on a config never checked, and sshd reloaded on one it refuses exits.
+func TestDoorPiecesScriptReloadsNoSSHDOnAConfigItRefuses(t *testing.T) {
+	t.Parallel()
+	s := DoorPiecesScript("deploy", "/opt/bin/devopsy")
+	from := strings.Index(s, "old=$(cat ")
+	if from < 0 {
+		t.Fatalf("the drop-in's lines not found in the pieces script:\n%s", s)
+	}
+	host, bin := refusingSSHD(t)
+	c := exec.Command("sh", "-c", "set -eu\nhost_root="+host+"\n"+hostPut+doorPieceSh+s[from:])
+	c.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
+	out, _ := c.CombinedOutput()
+	if b, _ := os.ReadFile(filepath.Join(host, "reloads")); len(b) > 0 {
+		t.Errorf("sshd reloaded on a config it refuses (exit %d):\n%s", c.ProcessState.ExitCode(), out)
+	}
+}
+
+// BUG (review round 1, Mythos): a config sshd refuses reads as no sshd listening. sshdPidFile
+// drops what sshd -T says on stderr and takes its failure for "it names no pid file", so the
+// read's last line is DoorSSHDNone: with the drop-in in sync, the setup's facts have nothing
+// to change and it ends on "ready for project users", exit 0, and --server-info says nothing,
+// while the sshd that listens has not read the drop-in and its config does not parse (by hand
+// on OpenSSH 10.0: a bad option in another drop-in, the door's touched, the pieces' run says
+// nothing and exits 0). What devopsy cannot tell is no sshd that does not listen.
+func TestDoorPiecesReadTellsAConfigSSHDRefusesFromNoSSHD(t *testing.T) {
+	t.Parallel()
+	host, bin := refusingSSHD(t)
+	c := exec.Command("sh", "-c", DoorPiecesRead, "sh", host)
+	c.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
+	out, err := c.CombinedOutput()
+	if err != nil {
+		t.Fatalf("the read: %v\n%s", err, out)
+	}
+	if got := strings.TrimSpace(string(out)); got == DoorSSHDNone {
+		t.Errorf("an sshd that refuses its config, its pid file older than the drop-in, reads as %q: no sshd listening", got)
+	}
+}
