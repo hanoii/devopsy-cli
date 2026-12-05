@@ -23,10 +23,10 @@ jobs:
     timeout-minutes: 40
     strategy:
       fail-fast: false
-      # Two jobs, each running half the tests (E2E_SHARD) on two lanes of
-      # servers at once (E2E_LANES): a runner's four CPUs.
+      # Four jobs, each running a quarter of the tests (E2E_SHARD) on two
+      # lanes of servers at once (E2E_LANES): a runner's four CPUs.
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3, 4]
     steps:
       - id: last
         if: github.event_name == 'schedule'
@@ -58,7 +58,7 @@ jobs:
         env:
           E2E_BEAT: ${{ inputs.beat || '1' }}
           E2E_LANES: "2"
-          E2E_SHARD: ${{ matrix.shard }}/2
+          E2E_SHARD: ${{ matrix.shard }}/4
         run: go test -tags e2e -count=1 -v -timeout 35m ./e2e
 
   # An activation cut at each docker call it makes (TestActivationCuts):
