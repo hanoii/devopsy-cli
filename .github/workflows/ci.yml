@@ -29,7 +29,7 @@ jobs:
       # not one per CPU.
       - run: go test -count=1 -parallel 16 ./cmd/devopsy ./internal/remote ./internal/layout
       - run: go test -count=1 -race $(go list ./... | grep -v -e /cmd/devopsy -e /internal/remote -e /internal/layout -e /e2e)
-      - run: shellcheck -s sh install.sh
+      - run: shellcheck -s sh install.sh scripts/release-header
   # The operator's side runs on macOS: the same tests there (bash 3.2 and
   # zsh come with it; fish's completion is checked on Linux).
   macos:
