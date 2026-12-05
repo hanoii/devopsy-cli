@@ -344,12 +344,12 @@ what `config.yaml` sets.
   does not take or lacks, named on the error's first line with the
   flag's usage under it: nothing ran, so fix the command line and run it
   again), 3 when `--status`, `--server-info` or `--gc` found something
-  that needs attention, 75 when a wait for a lock gave up (nothing
-  changed: run it again), 130 when interrupted (Ctrl-C, a TERM, as a
-  timeout sends, or a closed terminal, here or on a server), 254 when a
-  step exited 255 (ssh's own code); a command devopsy runs (compose, a
-  project command, a step) exits with its own code, any of these
-  included.
+  that needs attention, 75 when a wait for a lock or another process
+  gave up (nothing changed: run it again), 130 when interrupted (Ctrl-C,
+  a TERM, as a timeout sends, or a closed terminal, here or on a
+  server), 254 when a step exited 255 (ssh's own code); a command
+  devopsy runs (compose, a project command, a step) exits with its own
+  code, any of these included.
 - `nothing came from @<target> for 1m00s` means the command still runs
   and its server has said nothing for that long (a step waiting, a
   copy, a lock): it is no reason to interrupt it.
