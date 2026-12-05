@@ -500,14 +500,15 @@ func (a *activation) fetch() string {
 	// its data and their history come back from the snapshot). A signal
 	// during either (img ignores it) skips the fetch.
 	// A check's refusal (CheckRefusedExit) sets fr_refused for the activity's result, the chain
-	// failing with 1 as for any failure but a wait that ran out (fr_checked).
+	// failing with 1 as for any failure but a wait that ran out (fr_checked), a rollback's restore
+	// too when its exit is not the rebuild's (fr_checked again, its exit the chain's).
 	fetchStep := `{ [ -z "$fetch_sig" ] && ` + imgRefusing(`check `+a.sync.againArg()+`"$1"`) + ` && [ -z "$fetch_sig" ] && fetch_images "$1" && img record "$1" ${prev:+"$base/$prev"}; }`
 	if a.rollback {
 		restoreFlag := ""
 		if a.restore != nil {
 			restoreFlag = "--restore "
 		}
-		fetchStep = `{ ` + imgRefusing(`restore `+restoreFlag+`"$1" "$base/$rb_from"`) + ` || { [ "$fr_rc" -eq ` + strconv.Itoa(ImagesRebuildExit) + ` ] && [ -z "$fetch_sig" ] && fetch_images "$1" && ` + imgRefusing(`restore `+restoreFlag+`--fetched "$1" "$base/$rb_from"`) + `; }; }`
+		fetchStep = `{ ` + imgRefusing(`restore `+restoreFlag+`"$1" "$base/$rb_from"`) + ` || if [ "$fr_rc" -eq ` + strconv.Itoa(ImagesRebuildExit) + ` ]; then [ -z "$fetch_sig" ] && fetch_images "$1" && ` + imgRefusing(`restore `+restoreFlag+`--fetched "$1" "$base/$rb_from"`) + `; else fr_checked; fi; }`
 	}
 	// The images' own labels, judged by the server's door once they are here (--check-start
 	// images: a LABEL of an image the first judge never read), in the fetch's chain whole, so a

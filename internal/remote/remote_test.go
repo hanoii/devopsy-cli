@@ -4340,7 +4340,8 @@ func TestReleasesBoxKeepsStatesNearTheirRows(t *testing.T) {
 // is a code between devopsy's own pieces, read by the restart's gate alone, and passed on it
 // would reach the operator as a code docs/local.md gives a report that found something. A judge
 // whose wait ran out (LockGaveUpExit) makes it exit 75, busy, nothing live changed, at either
-// judge; one that could not tell 1, failed.
+// judge; one that could not tell 1, failed. A rollback's restore of its images, the check in its
+// fetch's chain, exits so too, any exit but its rebuild's (ImagesRebuildExit) the chain's.
 func TestJudgeExitsReachTheRelease(t *testing.T) {
 	t.Parallel()
 	bin := t.TempDir()
@@ -4362,13 +4363,23 @@ exit 0
 `
 	write(t, filepath.Join(bin, "devopsy"), fake)
 	fakeImageTools(t, bin)
+	// With FAIL_RESTORE, a rollback's restore of its images (the real --images', fakeImageTools)
+	// exits that.
+	router := readFile(filepath.Join(bin, "devopsy"))
+	if err := testfile.Write(filepath.Join(bin, "devopsy"), []byte("#!/bin/sh\nif [ \"$1\" = --images ] && [ -n \"${FAIL_RESTORE:-}\" ]; then case \" $* \" in *\" restore \"*) exit \"$FAIL_RESTORE\" ;; esac; fi\n"+strings.TrimPrefix(router, "#!/bin/sh\n")), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	build := &Target{Name: "prod", Path: "app/prod", Mode: ModeBuild}
 	root := t.TempDir()
 	base := filepath.Join(root, build.Path)
 	release := func(id string, extra ...string) (string, int) {
 		t.Helper()
-		write(t, filepath.Join(base, "releases", id, CodeDir, ".devopsy", "compose.yaml"), "services: {}\n")
-		cmd := exec.Command("sh", "-c", ActivateScript(build, id, false, "app-prod", Phases{Run: []string{"deploy"}}, nil))
+		script := ActivateScript(build, "", true, "app-prod", Phases{Run: []string{"deploy"}}, nil)
+		if id != "" {
+			write(t, filepath.Join(base, "releases", id, CodeDir, ".devopsy", "compose.yaml"), "services: {}\n")
+			script = ActivateScript(build, id, false, "app-prod", Phases{Run: []string{"deploy"}}, nil)
+		}
+		cmd := exec.Command("sh", "-c", script)
 		cmd.Env = append([]string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_ROOT=" + root, "FAKE_ACTIVITY=" + filepath.Join(root, "activity")}, extra...)
 		out, err := cmd.CombinedOutput()
 		var ee *exec.ExitError
@@ -4415,6 +4426,28 @@ exit 0
 			if end := end(); noFlock == nil && !strings.Contains(end+" ", "--result "+c.result+" ") {
 				t.Errorf("%s=%d: the activity ended %q, want %s:\n%s", judge, c.exit, end, c.result, out)
 			}
+		}
+	}
+	// A rollback ("" for its id) from a release that went live back to 1.
+	if out, code := release(strconv.Itoa(id)); code != 0 {
+		t.Fatalf("release %d exits %d:\n%s", id, code, out)
+	}
+	for _, c := range []struct {
+		exit   int
+		code   int
+		result string
+	}{
+		{CheckRefusedExit, 1, activity.ResultRefused},
+		{LockGaveUpExit, LockGaveUpExit, activity.ResultBusy},
+		{1, 1, activity.ResultFailed},
+	} {
+		os.Remove(filepath.Join(root, "activity"))
+		out, code := release("", "FAIL_RESTORE="+strconv.Itoa(c.exit))
+		if code != c.code || !strings.Contains(out, "nothing changed: current is still") {
+			t.Errorf("a rollback whose restore exits %d: exits %d, want %d:\n%s", c.exit, code, c.code, out)
+		}
+		if end := end(); noFlock == nil && !strings.Contains(end+" ", "--result "+c.result+" ") {
+			t.Errorf("a rollback whose restore exits %d: the activity ended %q, want %s:\n%s", c.exit, end, c.result, out)
 		}
 	}
 }
