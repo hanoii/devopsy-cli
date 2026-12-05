@@ -18,6 +18,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
+	"github.com/hanoii/devopsy-cli/internal/testfile"
 	"github.com/hanoii/devopsy-cli/internal/uids"
 )
 
@@ -282,7 +283,7 @@ func TestDoorVetCutBySignal(t *testing.T) {
 	dir := t.TempDir()
 	for _, c := range []struct{ name, script string }{
 		{"trapped", trappedVet(filepath.Join(dir, "tmp"), filepath.Join(dir, "trapped.child"))},
-		{"stubborn", "#!/bin/sh\ntrap '' TERM\necho $$ >" + filepath.Join(dir, "stubborn.child") + ".new\nmv " + filepath.Join(dir, "stubborn.child") + ".new " + filepath.Join(dir, "stubborn.child") + "\nwhile :; do sleep 0.1; done\n"},
+		{"stubborn", "#!/bin/sh\ntrap '' TERM\necho $$ >" + filepath.Join(dir, "stubborn.child") + ".new\nmv " + filepath.Join(dir, "stubborn.child") + ".new " + filepath.Join(dir, "stubborn.child") + "\n" + testfile.Waits + "waitEnd " + dir + "\n"},
 	} {
 		vet, child := filepath.Join(dir, c.name), filepath.Join(dir, c.name+".child")
 		write(t, vet, c.script, 0o755)

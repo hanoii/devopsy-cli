@@ -1034,11 +1034,11 @@ func TestActivateSync(t *testing.T) {
 	// The fake devopsy logs its calls (cwd basename and arguments), and fails
 	// --sync-services prepare when told.
 	fake := `#!/bin/sh
-if [ "$1" = --release-settings ]; then printf 'root=%s\nimages=%s\nkeep=5\nmax_keep=5\n' "$FAKE_ROOT" "$FAKE_ROOT"; exit; fi
+` + testfile.Waits + `if [ "$1" = --release-settings ]; then printf 'root=%s\nimages=%s\nkeep=5\nmax_keep=5\n' "$FAKE_ROOT" "$FAKE_ROOT"; exit; fi
 echo "$* from=${DEVOPSY_SYNC_FROM_TARGET:-} to=${DEVOPSY_SYNC_TO_TARGET:-}${DEVOPSY_INTERNAL_INHERIT_FILE:+ file=$DEVOPSY_INTERNAL_INHERIT_FILE}" >> "$FAKE_ROOT/calls"
 if [ "${1:-} ${2:-}" = "--sync-services prepare" ] && [ -n "${FAKE_HANGUP:-}" ]; then
   echo PREPARING >&2
-  while [ ! -e "$FAKE_ROOT/closed" ]; do sleep 0.05; done
+  waitFor "$FAKE_ROOT/closed"
 fi
 # What the push writes into the child, as if during the copy.
 if [ "${1:-} ${2:-}" = "--sync-services prepare" ] && [ -n "${FAKE_WRITE:-}" ]; then
@@ -1380,10 +1380,10 @@ exit 0
 	// The holder's release lock is busy until $FAKE_ROOT/free exists;
 	// everything else's is free.
 	write(t, filepath.Join(bin, "flock"), `#!/bin/sh
-if [ -n "${FAKE_WAIT:-}" ]; then
+`+testfile.Waits+`if [ -n "${FAKE_WAIT:-}" ]; then
   case " $* " in
     *" -n 9 ") exit 1 ;;
-    *" -w 600 9 ") : >"$FAKE_ROOT/waiting"; while [ ! -e "$FAKE_ROOT/free" ]; do sleep 0.05; done ;;
+    *" -w 600 9 ") : >"$FAKE_ROOT/waiting"; waitFor "$FAKE_ROOT/free" ;;
   esac
 fi
 exit 0
@@ -2413,7 +2413,7 @@ func TestFetchInterrupted(t *testing.T) {
 	t.Parallel()
 	bin := t.TempDir()
 	write(t, filepath.Join(bin, "devopsy"), `#!/bin/sh
-if [ "$1" = --release-settings ]; then printf 'root=%s\nimages=%s\nkeep=5\nmax_keep=5\n' "$FAKE_ROOT" "$FAKE_ROOT"; exit; fi
+`+testfile.Waits+`if [ "$1" = --release-settings ]; then printf 'root=%s\nimages=%s\nkeep=5\nmax_keep=5\n' "$FAKE_ROOT" "$FAKE_ROOT"; exit; fi
 id=$(pwd -P); id=${id%/code}; id=${id##*/}
 mkdir -p "$FAKE_ROOT/images"
 case "$*" in
@@ -2423,7 +2423,7 @@ case "$*" in
     if [ -n "${FAKE_HANG:-}" ]; then touch "$FAKE_ROOT/building"; sleep 30; exit 1; fi
     if [ -n "${FAKE_DROP:-}" ]; then
       touch "$FAKE_ROOT/building"
-      while [ ! -e "$FAKE_ROOT/dropped" ]; do sleep 0.05; done
+      waitFor "$FAKE_ROOT/dropped"
     fi
     `+fakeFetchTag+`echo "$id" >"$FAKE_ROOT/images/${t:-app-prod-app}" ;;
 esac
@@ -2857,7 +2857,7 @@ func TestImageLockAcrossUsers(t *testing.T) {
 		ready, goOn := filepath.Join(dir, "ready"), filepath.Join(dir, "go")
 		fetch := exec.Command("sh", "-c", "set -eu\nroot=$R\nimages_dir=$R\n"+releaseImages(c.fetchName, target(c.fetchName))+`image_lock shared fetching
 : >"$READY"
-while [ ! -e "$GO" ]; do sleep 0.05; done
+`+testfile.Waits+`waitFor "$GO"
 `)
 		fetch.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "R=" + c.fetchRoot, "READY=" + ready, "GO=" + goOn}
 		if err := fetch.Start(); err != nil {
@@ -3053,14 +3053,14 @@ func TestAfterSwitchSurvives(t *testing.T) {
 	}
 	bin := t.TempDir()
 	write(t, filepath.Join(bin, "devopsy"), `#!/bin/sh
-if [ "$1" = --release-settings ]; then printf 'root=%s\nimages=%s\nkeep=5\nmax_keep=5\n' "$FAKE_ROOT" "$FAKE_ROOT"; exit; fi
+`+testfile.Waits+`if [ "$1" = --release-settings ]; then printf 'root=%s\nimages=%s\nkeep=5\nmax_keep=5\n' "$FAKE_ROOT" "$FAKE_ROOT"; exit; fi
 case "$*" in
   "-- config --format json"|"-- --profile * config --format json") printf '%s' '`+cfgJSON("app-prod-app")+`' ;;
   "-- build --pull") id=$(pwd -P); id=${id%/code}; `+fakeFetchTag+`echo "${id##*/}" >"$FAKE_ROOT/images/${t:-app-prod-app}" ;;
   deploy)
     if [ -n "${FAKE_WAIT:-}" ]; then
       touch "$FAKE_ROOT/running"
-      while [ ! -e "$FAKE_ROOT/go" ]; do sleep 0.05; done
+      waitFor "$FAKE_ROOT/go"
     fi
     [ -z "${FAKE_FAIL:-}" ] || exit 1
     [ -z "${FAKE_LATE:-}" ] || { echo "deployed late"; exit 0; }

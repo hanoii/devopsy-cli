@@ -26,6 +26,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
+	"github.com/hanoii/devopsy-cli/internal/testfile"
 	"github.com/hanoii/devopsy-cli/internal/uids"
 	"github.com/hanoii/devopsy-cli/internal/vocab"
 )
@@ -1555,7 +1556,7 @@ func TestSyncInterruptWhileItsInheritWriteWaits(t *testing.T) {
 	// cut write's script ends on its wait, writing nothing while the test's directories go.
 	busy := filepath.Join(t.TempDir(), "busy")
 	write(t, busy, "", 0o644)
-	s.fake("flock", "#!/bin/sh\necho \"flock $*\" >> \"$DOCKER_LOG\"\nif [ -e \"$FAKE_LOCK_BUSY\" ]; then\n  case \"$*\" in\n    '-n 9') exit 1 ;;\n    '-w 600 9') while [ -e \"$FAKE_LOCK_BUSY\" ]; do sleep 0.1; done; exit 1 ;;\n  esac\nfi\nexit 0\n")
+	s.fake("flock", "#!/bin/sh\n"+testfile.Waits+"echo \"flock $*\" >> \"$DOCKER_LOG\"\nif [ -e \"$FAKE_LOCK_BUSY\" ]; then\n  case \"$*\" in\n    '-n 9') exit 1 ;;\n    '-w 600 9') waitGone \"$FAKE_LOCK_BUSY\"; exit 1 ;;\n  esac\nfi\nexit 0\n")
 	cmd := exec.Command(binary, "@dev", "--sync", "--yes")
 	cmd.Dir = s.project
 	cmd.Env = append(append([]string{}, s.env...), "FAKE_LOCK_BUSY="+busy)
@@ -5010,7 +5011,7 @@ func TestHookEndsWithinWritersWait(t *testing.T) {
 	}
 	s := newImportSetup(t)
 	ready := filepath.Join(s.tmp, "ready")
-	write(t, filepath.Join(s.dot, "capabilities", "data", "export"), "#!/bin/sh\ntrap '' TERM\necho $$ >"+ready+".tmp\nmv "+ready+".tmp "+ready+"\nsleep 120\n", 0o755)
+	write(t, filepath.Join(s.dot, "capabilities", "data", "export"), "#!/bin/sh\n"+testfile.Waits+"trap '' TERM\necho $$ >"+ready+".tmp\nmv "+ready+".tmp "+ready+"\nwaitEnd "+s.tmp+"\n", 0o755)
 	cmd := exec.Command(binary, "--export", "db")
 	cmd.Dir = s.project
 	cmd.Env = append(append([]string{}, s.syncSetup.env...), "FAKE_DB=stream")

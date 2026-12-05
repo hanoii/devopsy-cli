@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/hanoii/devopsy-cli/internal/testfile"
 )
 
 // promptCancelEnv runs the test binary as promptCancelHelper, its value the session's host.
@@ -39,7 +41,7 @@ func TestSSHCancelAtAPassphrasePromptRestoresTheTerminal(t *testing.T) {
 	}
 	dir := t.TempDir()
 	fake := filepath.Join(dir, "ssh")
-	write(t, fake, "#!/bin/sh\nstty -echo </dev/tty\nprintf 'Enter passphrase: ' >/dev/tty\nexec sleep 3600\n")
+	write(t, fake, "#!/bin/sh\n"+testfile.Waits+"stty -echo </dev/tty\nprintf 'Enter passphrase: ' >/dev/tty\nwaitEnd "+Quote(dir)+"\n")
 	if err := os.Chmod(fake, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +108,7 @@ func TestSSHCancelInTheBackgroundLeavesTheTerminalAlone(t *testing.T) {
 	dir := t.TempDir()
 	started := filepath.Join(dir, "started")
 	fake := filepath.Join(dir, "ssh")
-	write(t, fake, "#!/bin/sh\n: >"+Quote(started)+"\nexec sleep 3600\n")
+	write(t, fake, "#!/bin/sh\n"+testfile.Waits+": >"+Quote(started)+"\nwaitEnd "+Quote(dir)+"\n")
 	if err := os.Chmod(fake, 0o755); err != nil {
 		t.Fatal(err)
 	}

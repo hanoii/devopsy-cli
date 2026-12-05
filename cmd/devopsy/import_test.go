@@ -21,19 +21,20 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/remote"
+	"github.com/hanoii/devopsy-cli/internal/testfile"
 )
 
 // importHook is a data capability's import for the fake project: it
 // records its pid and its parent's (the server's devopsy), which of the
 // release's lock descriptors it got, waits for $FAKE_HOOK_WAIT.go when
 // told, then takes stdin, failing with FAKE_FAIL_IMPORT.
-const importHook = `#!/bin/sh
-# A sync's import on the same server gets none of these: a clean
+var importHook = `#!/bin/sh
+` + testfile.Waits + `# A sync's import on the same server gets none of these: a clean
 # environment.
 echo $$ >"${FAKE_HOOK_PID:-/dev/null}"
 echo $PPID >"${FAKE_HOOK_PPID:-/dev/null}"
 for fd in 8 9; do [ ! -e /dev/fd/$fd ] || [ -z "${FAKE_HOOK_PID:-}" ] || echo "$fd" >>"$FAKE_HOOK_PID.fds"; done
-if [ -n "${FAKE_HOOK_WAIT:-}" ]; then : >"$FAKE_HOOK_WAIT"; while [ ! -e "$FAKE_HOOK_WAIT.go" ]; do sleep 0.1; done; fi
+if [ -n "${FAKE_HOOK_WAIT:-}" ]; then : >"$FAKE_HOOK_WAIT"; waitFor "$FAKE_HOOK_WAIT.go"; fi
 { echo "import $1 into $COMPOSE_PROJECT_NAME"; cat; } >"${FAKE_IMPORTED:-/dev/null}"
 [ -z "${FAKE_FAIL_IMPORT:-}" ] || exit 4
 `
@@ -922,7 +923,7 @@ func TestImportCutWhileWaitingForLock(t *testing.T) {
 	// wait lasts until the busy file goes.
 	busy := filepath.Join(s.tmp, "busy")
 	write(t, busy, "", 0o644)
-	s.fake("flock", "#!/bin/sh\necho \"flock $*\" >> \"$DOCKER_LOG\"\nif [ -e \"$FAKE_LOCK_BUSY\" ]; then\n  case \"$*\" in\n    '-n 9') exit 1 ;;\n    '-w 600 9') while [ -e \"$FAKE_LOCK_BUSY\" ]; do sleep 0.1; done ;;\n  esac\nfi\nexit 0\n")
+	s.fake("flock", "#!/bin/sh\n"+testfile.Waits+"echo \"flock $*\" >> \"$DOCKER_LOG\"\nif [ -e \"$FAKE_LOCK_BUSY\" ]; then\n  case \"$*\" in\n    '-n 9') exit 1 ;;\n    '-w 600 9') waitGone \"$FAKE_LOCK_BUSY\" ;;\n  esac\nfi\nexit 0\n")
 	cmd, errs := s.start([]string{"FAKE_LOCK_BUSY=" + busy}, []byte("rows\n"), "@prod", "--import", "db", "--yes")
 	for start := time.Now(); !strings.Contains(errs.String(), "waiting for the release running on"); time.Sleep(50 * time.Millisecond) {
 		if time.Since(start) > startWait {
@@ -2170,7 +2171,7 @@ func TestImportInterruptedIsNotCalledKilled(t *testing.T) {
 	s := newImportSetup(t)
 	// The fake's build holds until <wait>.go, having said who runs it.
 	hold := `  "build "*)
-    if [ -n "${FAKE_BUILD_WAIT:-}" ]; then echo "$PPID" >"$FAKE_BUILD_WAIT.pid"; mv "$FAKE_BUILD_WAIT.pid" "$FAKE_BUILD_WAIT"; n=0; while [ ! -e "$FAKE_BUILD_WAIT.go" ] && [ $n -lt 200 ]; do sleep 0.1; n=$((n + 1)); done; fi
+    if [ -n "${FAKE_BUILD_WAIT:-}" ]; then echo "$PPID" >"$FAKE_BUILD_WAIT.pid"; mv "$FAKE_BUILD_WAIT.pid" "$FAKE_BUILD_WAIT"; waitFor "$FAKE_BUILD_WAIT.go" 20; fi
 `
 	if !strings.Contains(syncFakeDocker, "  \"build \"*)\n") {
 		t.Fatal("the fake docker has no build case to hold")

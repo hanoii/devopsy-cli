@@ -6,8 +6,37 @@ package testfile
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"syscall"
 )
+
+// Waits is the shell functions a fake waits with on its test (a hold's <file>.go, a session's
+// loss, a lock let go, or a process the test ends itself): waitFor <file> [<seconds>] returns
+// once the file exists, waitGone <file> [<seconds>] once it does not, waitEnd <dir> only with
+// the test, each once the seconds went by when given, or once the test is gone, by its directory
+// (a t.TempDir, which its test's end removes: the file's, or waitEnd's dir) or by the test
+// binary that wrote the fake (killed or timed out, so no cleanup of its runs): nothing else ends
+// a wait its test never ends, and the fake would hold whatever waits on it (a server's script,
+// its session, devopsy) past its test and its run.
+var Waits = waits(os.Getpid())
+
+// waits is Waits for the test binary pid.
+func waits(pid int) string {
+	// The bound reads the clock, never counts polls: under a parallel suite's load a poll takes
+	// several times its sleep. Whole seconds, so it ends between its seconds and one more.
+	on := `kill -0 ` + strconv.Itoa(pid) + ` 2>/dev/null && { [ -z "$wf_end" ] || [ "$(date +%s)" -le "$wf_end" ]; }; do sleep 0.05; done`
+	start := `wf_end=; [ -z "${2:-}" ] || wf_end=$(($(date +%s) + $2))`
+	return `waitFor() {
+  ` + start + `
+  while [ ! -e "$1" ] && [ -d "${1%/*}" ] && ` + on + `
+}
+waitGone() {
+  ` + start + `
+  while [ -e "$1" ] && ` + on + `
+}
+waitEnd() { waitFor "$1/.devopsy-test-end"; }
+`
+}
 
 // Write is os.WriteFile for a file a test runs (a fake, a script), holding
 // off every fork of the test binary until the file is closed. A fork while

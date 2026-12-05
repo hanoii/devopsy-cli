@@ -8,6 +8,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/hanoii/devopsy-cli/internal/testfile"
 )
 
 // A process group devopsy ends (a vet's, a data hook's leftovers, an import a killed devopsy
@@ -44,7 +46,7 @@ func TestEnding(t *testing.T) {
 	trapped, ready := filepath.Join(dir, "trapped"), filepath.Join(dir, "ready")
 	// Short sleeps: a SIGTERM landing in a child between its fork and its exec is lost (dash's
 	// trap handler takes it, the exec drops it), and a long one would then run out its time.
-	c := start("trap 'echo >" + trapped + "; exit 0' TERM; echo >" + ready + "; while :; do sleep 0.05; done")
+	c := start(testfile.Waits + "trap 'echo >" + trapped + "; exit 0' TERM; echo >" + ready + "; waitEnd " + dir)
 	reaped := make(chan struct{})
 	go func() { _ = c.Wait(); close(reaped) }()
 	started(ready)
@@ -60,7 +62,7 @@ func TestEnding(t *testing.T) {
 	<-reaped
 
 	ignoring := filepath.Join(dir, "ignoring")
-	c = start("trap '' TERM; echo >" + ignoring + "; while :; do sleep 0.1; done")
+	c = start(testfile.Waits + "trap '' TERM; echo >" + ignoring + "; waitEnd " + dir)
 	go func() { _ = c.Wait() }()
 	started(ignoring)
 	begin = time.Now()

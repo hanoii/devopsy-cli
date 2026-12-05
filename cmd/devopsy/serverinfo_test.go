@@ -1376,7 +1376,7 @@ func TestStatusHintNamesTheProjectUser(t *testing.T) {
 func TestServerInfoWaitsForNoProjectUsersRead(t *testing.T) {
 	bin := t.TempDir()
 	pid := filepath.Join(bin, "pid")
-	if err := testfile.Write(filepath.Join(bin, "sudo"), []byte("#!/bin/sh\necho $$ >"+pid+"\nexec sleep 300\n"), 0o755); err != nil {
+	if err := testfile.Write(filepath.Join(bin, "sudo"), []byte("#!/bin/sh\n"+testfile.Waits+"echo $$ >"+pid+"\nwaitEnd "+bin+"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))

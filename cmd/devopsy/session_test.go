@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/remote"
+	"github.com/hanoii/devopsy-cli/internal/testfile"
 )
 
 // saidCommand prints what a session carries for a server's hints, as the server's
@@ -286,7 +287,7 @@ func TestDestroyInterruptedPastItsGateNeverSaysNothingRemoved(t *testing.T) {
 	tmp := t.TempDir()
 	in, hold := filepath.Join(tmp, "in"), filepath.Join(tmp, "hold")
 	write(t, hold, "", 0o644)
-	write(t, filepath.Join(s.dot, "commands", "teardown"), "#!/bin/sh\necho $$ > \"$FAKE_IN_TEARDOWN.tmp\" && mv \"$FAKE_IN_TEARDOWN.tmp\" \"$FAKE_IN_TEARDOWN\"\nwhile [ -e \"$FAKE_HOLD_TEARDOWN\" ]; do sleep 0.1; done\n", 0o755)
+	write(t, filepath.Join(s.dot, "commands", "teardown"), "#!/bin/sh\n"+testfile.Waits+"echo $$ > \"$FAKE_IN_TEARDOWN.tmp\" && mv \"$FAKE_IN_TEARDOWN.tmp\" \"$FAKE_IN_TEARDOWN\"\nwaitGone \"$FAKE_HOLD_TEARDOWN\"\n", 0o755)
 	s.releaseProd(nil)
 	cmd := exec.Command(binary, "@prod", "--destroy", "--yes")
 	cmd.Dir = s.project
