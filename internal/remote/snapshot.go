@@ -346,7 +346,7 @@ out="$base/$cur/` + ServerLogFile + `"
 rs=0
 (cd "$base/current" && ` + devopsyCall(projectName, []string{"--release-steps", "release", "run"}, false) + `) || rs=$?
 if [ "$rs" = 0 ]; then
-  ` + step("restored", `"$snap"`) + ` || { rs=1; act_result after-failed restored; }
+  ` + step("restored", `"$snap"`) + ` || { rs=1; act_result ` + activity.ResultLiveStepFailed + ` restored; }
   # Once restored started the set on the images it holds: a data service
   # the run step left as it was still ran the replaced data (ActivateScript).
   [ "$rs" != 0 ] || img ran "$base" "$base/$cur" || true

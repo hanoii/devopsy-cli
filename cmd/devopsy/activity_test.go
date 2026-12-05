@@ -692,7 +692,7 @@ func TestActivityViewPairs(t *testing.T) {
 		line("1.a", "release", "start", "shop/prod", 11, `,"release":"r1"`),
 		line("2.b", "release", "start", "shop/dev", 20, `,"release":"r2"`),
 		line("1.a", "switch", "note", "shop/prod", 11, `,"release":"r1"`),
-		line("1.a", "release", "end", "shop/prod", 11, `,"result":"back","release":"r1","took":1500`),
+		line("1.a", "release", "end", "shop/prod", 11, `,"result":"rolled-back","release":"r1","took":1500`),
 		line("3.c", "reload", "end", "shop/prod", 30, `,"result":"ok"`),
 		line("4.d", "upload", "note", "shop/prod", 40, `,"release":"r4"`),
 		line("5.e", "rollback", "start", "shop/prod", 50, ``),
@@ -713,7 +713,7 @@ func TestActivityViewPairs(t *testing.T) {
 		got = append(got, strings.TrimSpace(row))
 	}
 	want := []string{
-		"shop/prod release back 1s +upload +switch",
+		"shop/prod release rolled-back 1s +upload +switch",
 		"shop/dev release running",
 		"shop/prod reload ok",
 		"shop/prod upload note",
@@ -941,7 +941,7 @@ func TestActivityBackOnceTheRestartRan(t *testing.T) {
 	base := filepath.Join(s.root, "shop", "prod")
 	mark := readString(filepath.Join(base, remote.ActivatingFile))
 	ops := opsSummary(t, activityLines(t, host), before)
-	if strings.Contains(mark, "\trestart\t") && strings.Contains(strings.Join(ops, "\n"), " end back ") {
+	if strings.Contains(mark, "\trestart\t") && strings.Contains(strings.Join(ops, "\n"), " end rolled-back ") {
 		t.Errorf("its restart's mark kept (%q: --status says the restart was cut off), its end says the release before is live again: %q\n%s", mark, ops, out)
 	}
 }

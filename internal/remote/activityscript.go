@@ -19,7 +19,7 @@ import (
 //     record cannot be made, the script goes on with no lines.
 //   - act_result <result> [<step>]: the end's result, set where the script decides it, before
 //     what it says of it (a say that fails, the session gone, still ends it so) and its exit;
-//     act_prev the release current again, for back and back-down.
+//     act_prev the release current again, for rolled-back and rolled-back-down.
 //   - act_checked <exit>: act_result for a check that failed with exit (CheckRefusedExit, or
 //     --check-start's CheckStartAgain, refused; LockGaveUpExit busy; 130 cancelled; any other
 //     failed, the check crashed or could not tell), and act_cx the script's exit for it: the
@@ -91,7 +91,7 @@ act_end() {
   act_x=
   [ "$1" = 0 ] || [ "$act_r" = ok ] || act_x=$1
   case $act_r in
-    failed|after-failed|back|back-down|down) act_step=${act_step:-$act_ph} ;;
+    ` + activity.ResultFailed + `|` + activity.ResultLiveStepFailed + `|` + activity.ResultLiveServicesDown + `|` + activity.ResultRolledBack + `|` + activity.ResultRolledBackDown + `|` + activity.ResultNoneLive + `) act_step=${act_step:-$act_ph} ;;
     *) act_step= ;;
   esac
   ` + activityWrite + ` end --record "$act_rec" --result "$act_r" ${act_step:+--step "$act_step"} ${act_x:+--exit "$act_x"} ${act_prev:+--prev "$act_prev"} 4>&- </dev/null >/dev/null 2>&1 || true

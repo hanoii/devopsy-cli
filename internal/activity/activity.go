@@ -33,24 +33,27 @@ const (
 // Results of an end: ok, failed, refused (a check, before anything changed), cancelled (a
 // drop, an interrupt or a silence before anything live changed), busy (a lock waited for in
 // vain), cut (written by the sweep, for an operation that ended with no end of its own); past
-// a release's switch, after-failed (live, a step after it failed), back (the previous release
-// live again), back-down (current again, its restart failed or not run) and down (nothing current).
+// a release's switch, each where it ended and what is wrong: live-step-failed (live, a step after
+// it failed), live-services-down (live, services it stopped not started again), rolled-back (its
+// run step failed, the previous release live again), rolled-back-down (current again, its restart
+// failed or not run) and none-live (a first release's run step failed: nothing current).
 const (
-	ResultOK          = "ok"
-	ResultFailed      = "failed"
-	ResultRefused     = "refused"
-	ResultCancelled   = "cancelled"
-	ResultBusy        = "busy"
-	ResultCut         = "cut"
-	ResultAfterFailed = "after-failed"
-	ResultBack        = "back"
-	ResultBackDown    = "back-down"
-	ResultDown        = "down"
+	ResultOK               = "ok"
+	ResultFailed           = "failed"
+	ResultRefused          = "refused"
+	ResultCancelled        = "cancelled"
+	ResultBusy             = "busy"
+	ResultCut              = "cut"
+	ResultLiveStepFailed   = "live-step-failed"
+	ResultLiveServicesDown = "live-services-down"
+	ResultRolledBack       = "rolled-back"
+	ResultRolledBackDown   = "rolled-back-down"
+	ResultNoneLive         = "none-live"
 )
 
 // Results are every result an end may carry.
 var Results = []string{ResultOK, ResultFailed, ResultRefused, ResultCancelled, ResultBusy, ResultCut,
-	ResultAfterFailed, ResultBack, ResultBackDown, ResultDown}
+	ResultLiveStepFailed, ResultLiveServicesDown, ResultRolledBack, ResultRolledBackDown, ResultNoneLive}
 
 // Where a cut operation was, as the sweep found it where --status does (Line.At): past its
 // switch, in the restart of the release before after its failure, live with what follows its
@@ -307,7 +310,7 @@ func operationWords(l Line) string {
 		return s + " gave up waiting for a lock, nothing changed"
 	case ResultCut:
 		return CutWords(l)
-	case ResultAfterFailed:
+	case ResultLiveStepFailed:
 		w := s + " went live, then a step failed"
 		if l.Step != "" {
 			w = s + " went live, then its " + l.Step + " step failed"
@@ -316,11 +319,11 @@ func operationWords(l Line) string {
 			w += fmt.Sprintf(" (exit %d)", *l.Exit)
 		}
 		return w
-	case ResultBack:
+	case ResultRolledBack:
 		return s + " did not stay live" + exitWords(l) + ": " + l.Prev + " is live again"
-	case ResultBackDown:
+	case ResultRolledBackDown:
 		return s + " did not stay live" + exitWords(l) + ": " + l.Prev + " is current again, but its services may be down"
-	case ResultDown:
+	case ResultNoneLive:
 		return s + " did not stay live" + exitWords(l) + ": nothing is current"
 	}
 	if l.Kind == KindReload {

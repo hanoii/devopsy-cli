@@ -694,7 +694,7 @@ func (a *activation) restartPrevious() string {
 		return "not restarting ${prev#releases/}: " + MarkSays(kind, "$mk_from", "", "the data", "", IncompleteWhy)
 	}
 	s := `    if read_mark; then
-      act_result back-down "$act_fs"
+      act_result ` + activity.ResultRolledBackDown + ` "$act_fs"
       if [ "$mk_kind" = ` + IncompleteImport + ` ]; then
         devopsy --say warning "` + says(IncompleteImport) + `" ` + importFixes(a.t, "mk_from") + `
       elif [ "$mk_kind" = ` + IncompleteRestore + ` ]; then
@@ -760,7 +760,7 @@ func (a *activation) restartGate(checks []string, why, detail string, forNow boo
 	s := `    rg=0
     (cd "$base/current" && ` + strings.Join(checks, " && ") + `) || rg=$?
     if [ "$rg" -ne 0 ]; then
-      act_result back-down "$act_fs"
+      act_result ` + activity.ResultRolledBackDown + ` "$act_fs"
 `
 	if forNow {
 		s += `      if [ "$rg" -eq ` + fmt.Sprint(CheckStartAgain) + ` ]; then
@@ -895,15 +895,15 @@ fi
       devopsy --say error "` + a.what() + ` did not stay live: $failed failed ($status)" "$1" ` + sayRemedies(report.Hint("see why:", "devopsy @"+HintAddress(a.t)+" --log $id")) + `
     }
 ` + a.restartPrevious() + `    if [ -n "$restart_failed" ]; then
-      act_result back-down "$act_fs"
+      act_result ` + activity.ResultRolledBackDown + ` "$act_fs"
       failed_end "${prev#releases/} is current again, but its restart failed: its services may be down"
     else
-      act_result back "$act_fs"
+      act_result ` + activity.ResultRolledBack + ` "$act_fs"
       failed_end "${prev#releases/} is live again, restarted by its own run step"
     fi
   else
 ` + firstDown(a.project) + `    rm -f "$base/current"
-    act_result down "$act_fs"
+    act_result ` + activity.ResultNoneLive + ` "$act_fs"
     devopsy --say error "$failed failed ($status), no previous release to go back to"
   fi
   # The activation ended, failed: no cut one (ActivatingFile).
@@ -919,7 +919,7 @@ func (a *activation) complete() string {
 	s := ""
 	if a.restore != nil {
 		// Its mark and record go once the run step started the set.
-		s += a.snapStep("restored", `"$snap"`) + " || { rm -f \"$base/" + ActivatingFile + "\"; act_result after-failed restored; exit 1; }\n"
+		s += a.snapStep("restored", `"$snap"`) + " || { rm -f \"$base/" + ActivatingFile + "\"; act_result " + activity.ResultLiveStepFailed + " restored; exit 1; }\n"
 		s += `img ran "$base" "$rel" || true
 `
 	}
@@ -979,7 +979,7 @@ act_ph=after
 // afterSteps run once it is live: a failure leaves it so.
 func (a *activation) afterSteps() string {
 	s := ""
-	afterFail := `{ s=$?; act_result after-failed after; devopsy --say error "an after step failed ($s): it stays live"; exit "$s"; }`
+	afterFail := `{ s=$?; act_result ` + activity.ResultLiveStepFailed + ` after; devopsy --say error "an after step failed ($s): it stays live"; exit "$s"; }`
 	if a.rollback {
 		s += inDir(`"$base/current"`, a.steps("after"), afterFail)
 	}
