@@ -350,6 +350,7 @@ func releaseRecord(cwd, how, next string) error {
 	if !ok {
 		return nil
 	}
+	var down []string
 	switch how {
 	case "live":
 		for _, name := range rec.snaps {
@@ -363,11 +364,34 @@ func releaseRecord(cwd, how, next string) error {
 		names := strings.Fields(string(data))
 		// What it could not start stays in the record, for whatever takes
 		// the lock next: nothing else would start it.
-		down := startLeftDown(cwd, intersect(names, rec.stops))
+		down = startLeftDown(cwd, intersect(names, rec.stops))
 		rec.stops = slices.DeleteFunc(rec.stops, func(s string) bool { return slices.Contains(names, s) && !slices.Contains(down, s) })
 	}
+	var err error
 	if !rec.first && len(rec.stops) == 0 && len(rec.own) == 0 && len(rec.snaps) == 0 && len(rec.writers) == 0 {
-		return removeIfThere(filepath.Join(filepath.Dir(cwd), syncState))
+		err = removeIfThere(filepath.Join(filepath.Dir(cwd), syncState))
+	} else {
+		err = rec.write(cwd)
 	}
-	return rec.write(cwd)
+	if err != nil {
+		return err
+	}
+	return leftDown(filepath.Dir(cwd), down)
+}
+
+// errLeftDown is a step past the switch that went through but left services down, named in
+// remote.LeftDownFile (leftDown): it exits remote.LeftDownExit.
+var errLeftDown = errors.New("services left down")
+
+// leftDown names down, services an operation stopped that did not start again, to its script
+// in the environment's directory base, as errLeftDown; nil when none.
+func leftDown(base string, down []string) error {
+	if len(down) == 0 {
+		return nil
+	}
+	down = slices.Sorted(slices.Values(down))
+	if err := os.WriteFile(filepath.Join(base, remote.LeftDownFile), []byte(strings.Join(down, " ")+"\n"), 0o644); err != nil {
+		return err
+	}
+	return errLeftDown
 }

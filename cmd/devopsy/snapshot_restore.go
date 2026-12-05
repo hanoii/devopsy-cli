@@ -1062,7 +1062,7 @@ func snapshotRestored(cwd string, p snapshotPaths, snap string) error {
 				return err
 			}
 			report.Info("the restore of snapshot " + id + " is complete")
-			return nil
+			return leftDown(p.base, down)
 		}
 	}
 	if err := os.Remove(filepath.Join(p.base, syncState)); err != nil && !errors.Is(err, os.ErrNotExist) {

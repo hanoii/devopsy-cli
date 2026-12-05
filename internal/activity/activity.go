@@ -106,6 +106,9 @@ type Line struct {
 	// the release restarted, on a cut at its restart.
 	Role string `json:"role,omitempty"`
 	Prev string `json:"prev,omitempty"`
+	// Down are the services an operation stopped that did not start again, on its left-down
+	// note and its end.
+	Down []string `json:"down,omitempty"`
 	// Changed are what an operation changed, by name, the first MaxList (Count the rest).
 	Changed []string `json:"changed,omitempty"`
 	More    int      `json:"more,omitempty"`
@@ -164,11 +167,13 @@ const (
 	KindRestore     = "restore"
 	KindRestoreData = "restore-data"
 	KindReload      = "reload"
-	// Notes: a release's upload, a switch, a role that changed holder, a pruning that failed.
-	KindUpload = "upload"
-	KindSwitch = "switch"
-	KindRole   = "role"
-	KindPrune  = "prune"
+	// Notes: a release's upload, a switch, a role that changed holder, a pruning that failed,
+	// services stopped that did not start again.
+	KindUpload   = "upload"
+	KindSwitch   = "switch"
+	KindRole     = "role"
+	KindPrune    = "prune"
+	KindLeftDown = "left-down"
 )
 
 // Kinds is the registry, every kind once, which docs/activity.md lists: a line of another kind
@@ -236,6 +241,7 @@ var Kinds = []Kind{
 	{KindPrune, func(l Line) string {
 		return "pruning after release " + l.Release + " failed" + exitWords(l) + ": the release is live"
 	}},
+	{KindLeftDown, func(l Line) string { return strings.Join(l.Down, ", ") + " did not start again" }},
 }
 
 // short is a commit's first 12 characters.
@@ -287,6 +293,17 @@ func exitWords(l Line) string {
 	return " (" + strings.Join(w, ", ") + ")"
 }
 
+// wentThrough is how an operation of l's kind that went through says so.
+func wentThrough(l Line) string {
+	switch l.Kind {
+	case KindRelease, KindRestore:
+		return " went live"
+	case KindRollback:
+		return " went through"
+	}
+	return " done"
+}
+
 // operationWords are the words of an operation's start and end, for every kind of one.
 func operationWords(l Line) string {
 	s := subject(l)
@@ -295,13 +312,9 @@ func operationWords(l Line) string {
 	}
 	switch l.Result {
 	case ResultOK:
-		switch l.Kind {
-		case KindRelease, KindRestore:
-			return s + " went live"
-		case KindRollback:
-			return s + " went through"
-		}
-		return s + " done"
+		return s + wentThrough(l)
+	case ResultLiveServicesDown:
+		return s + wentThrough(l) + ", but " + strings.Join(l.Down, ", ") + " did not start again" + exitWords(l)
 	case ResultRefused:
 		return s + " refused before anything changed"
 	case ResultCancelled:

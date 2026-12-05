@@ -96,6 +96,10 @@ func proofsKept(dir string) string {
 // than help.
 const ActivatingFile = ".devopsy-activating"
 
+// LeftDownFile, in an environment's directory, names the services a step past the switch could
+// not start again (LeftDownExit), one a line, for its script to read and remove.
+const LeftDownFile = ".devopsy-left-down"
+
 // clearCut is the shell that removes ActivatingFile when it names the
 // release id (a shell word) as a cut release, full restore or restart,
 // for a script that just ran that release's run step again (a sync's

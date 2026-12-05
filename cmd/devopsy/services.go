@@ -611,17 +611,17 @@ func startLeftDown(cwd string, names []string) (down []string) {
 	if len(s.names) == 0 {
 		return nil
 	}
+	// What stays down is said as the operation's error once it ended, with the way to start it.
 	report.Warn("the run step left " + strings.Join(s.names, ", ") + " stopped, which devopsy stopped before it: starting them")
-	fix := offer(report.Fix, "", sessionHint(cwd).On("up -d"), "start them with an up on this environment")
 	if err := s.remake(cwd); err != nil {
-		report.SayErr(report.WarnLevel, fmt.Errorf("%w: %s stay stopped", err, strings.Join(s.again, ", ")), fix)
+		report.SayErr(report.WarnLevel, fmt.Errorf("%w: %s stay stopped", err, strings.Join(s.again, ", ")))
 		down = s.again
 	}
 	if len(s.start) == 0 {
 		return down
 	}
 	if err := s.started(cwd); err != nil {
-		report.SayErr(report.WarnLevel, fmt.Errorf("%w: they stay stopped", err), fix)
+		report.SayErr(report.WarnLevel, fmt.Errorf("%w: they stay stopped", err))
 		return append(down, s.start...)
 	}
 	if err := waitHealthy(cwd, s.start); err != nil {

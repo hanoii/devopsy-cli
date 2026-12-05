@@ -82,7 +82,20 @@ func activateScript(t *Target, id string, rollback bool, projectName string, p P
 		a.failure() +
 		a.complete() +
 		a.prune() +
-		a.afterSteps()
+		a.afterSteps() +
+		leftDownEnd(t, a.what()+" went live")
+}
+
+// leftDownEnd ends a script that went through but left services it stopped down (act_down,
+// act_left_down), once everything else ran: live-services-down, said with the way to start
+// them, exit 1.
+func leftDownEnd(t *Target, what string) string {
+	return `if [ -n "$act_down" ]; then
+  act_result ` + activity.ResultLiveServicesDown + `
+  devopsy --say error "` + what + `, but $(printf '%s' "$act_down" | sed 's/ *$//; s/ /, /g') did not start again" ` + sayRemedies(report.Fix("", "devopsy @"+HintAddress(t)+" up -d")) + `
+  exit 1
+fi
+`
 }
 
 // toBase is every link's way up, from releases/<id>/code/.devopsy to $base,
@@ -735,7 +748,8 @@ func (a *activation) restartPrevious() string {
     ` + inDir(`"$base/current"`, devopsyCall(a.project, []string{"--release-steps", "restart", "run"}, false), `{ devopsy --say warning "restarting ${prev#releases/} failed too ($?): its services may be down" `+sayRemedies(SeeHint(HintAddress(a.t), "what runs", "--status"))+`; restart_failed=1; }`) + `    img ran "$base" "$base/$prev" || true
 `
 	if a.releaseSnap() {
-		s += `    [ -z "${rs_id:-}" ] || ` + a.snapStep("release-record", Quote("done"), `"$rel"`) + ` || true
+		// Services the restart did not start again leave the release before down.
+		s += `    [ -z "${rs_id:-}" ] || ` + a.snapStep("release-record", Quote("done"), `"$rel"`) + ` || { act_left_down $? && restart_failed=1; } || true
 `
 	}
 	return s
@@ -842,7 +856,7 @@ fi
 		// Only once something started them: the run step, else the restart
 		// of the release before (below). A cut sync's copy or a failed
 		// restore keeps them down, its record saying so.
-		s += `[ -z "${rs_id:-}" ] || [ "$status" != 0 ] || ` + a.snapStep("release-record", Quote("done"), `"$rel"`) + ` || true
+		s += `[ -z "${rs_id:-}" ] || [ "$status" != 0 ] || ` + a.snapStep("release-record", Quote("done"), `"$rel"`) + ` || act_left_down $? || true
 `
 	}
 	// A restore records what ran only once restored started its set on
@@ -919,7 +933,7 @@ func (a *activation) complete() string {
 	s := ""
 	if a.restore != nil {
 		// Its mark and record go once the run step started the set.
-		s += a.snapStep("restored", `"$snap"`) + " || { rm -f \"$base/" + ActivatingFile + "\"; act_result " + activity.ResultLiveStepFailed + " restored; exit 1; }\n"
+		s += a.snapStep("restored", `"$snap"`) + " || act_left_down $? || { rm -f \"$base/" + ActivatingFile + "\"; act_result " + activity.ResultLiveStepFailed + " restored; exit 1; }\n"
 		s += `img ran "$base" "$rel" || true
 `
 	}

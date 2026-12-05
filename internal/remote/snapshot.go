@@ -346,7 +346,7 @@ out="$base/$cur/` + ServerLogFile + `"
 rs=0
 (cd "$base/current" && ` + devopsyCall(projectName, []string{"--release-steps", "release", "run"}, false) + `) || rs=$?
 if [ "$rs" = 0 ]; then
-  ` + step("restored", `"$snap"`) + ` || { rs=1; act_result ` + activity.ResultLiveStepFailed + ` restored; }
+  ` + step("restored", `"$snap"`) + ` || act_left_down $? || { rs=1; act_result ` + activity.ResultLiveStepFailed + ` restored; }
   # Once restored started the set on the images it holds: a data service
   # the run step left as it was still ran the replaced data (ActivateScript).
   [ "$rs" != 0 ] || img ran "$base" "$base/$cur" || true
@@ -359,7 +359,7 @@ else
 ` + firstDown(projectName) + `  rd_snapshot=` + Quote(r.Snapshot) + `
   devopsy --say error "the run step failed ($rs): what it started is down, the restore stays marked" ` + restoreFixes(t, "rd_snapshot") + ` || true
 fi
-exit "$rs"
+` + leftDownEnd(t, "the restore of snapshot "+inDQ(r.Snapshot)+" went through") + `exit "$rs"
 `
 	return s
 }
