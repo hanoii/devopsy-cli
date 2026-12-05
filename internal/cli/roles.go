@@ -173,19 +173,19 @@ func ProjectRoles(projectDir string) (role string, imports []Import, err error) 
 			switch {
 			case k == RoleLabel:
 				if !roleName.MatchString(v) {
-					return "", nil, fmt.Errorf("%s: %s=%s: a role is lowercase letters, digits, - and _", service, k, v)
+					return "", nil, report.Refused(fmt.Errorf("%s: %s=%s: a role is lowercase letters, digits, - and _", service, k, v))
 				}
 				if role != "" && role != v {
-					return "", nil, fmt.Errorf("two roles, %s and %s: a project holds one", role, v)
+					return "", nil, report.Refused(fmt.Errorf("two roles, %s and %s: a project holds one", role, v))
 				}
 				role = v
 			case strings.HasPrefix(k, ImportPrefix):
 				imp, err := parseImport(strings.TrimPrefix(k, ImportPrefix), v)
 				if err != nil {
-					return "", nil, fmt.Errorf("%s: %s=%s: %w", service, k, v, err)
+					return "", nil, report.Refused(fmt.Errorf("%s: %s=%s: %w", service, k, v, err))
 				}
 				if prev, ok := byVar[imp.Var]; ok && prev != imp {
-					return "", nil, fmt.Errorf("%s is imported twice: %s and %s", imp.Var, prev, imp)
+					return "", nil, report.Refused(fmt.Errorf("%s is imported twice: %s and %s", imp.Var, prev, imp))
 				}
 				byVar[imp.Var] = imp
 			}
@@ -243,7 +243,7 @@ func (h Host) Resolve(imp Import) (Exporter, error) {
 			list = h.Project(holders[0].Project)
 		}
 	default:
-		return e, fmt.Errorf("role %s is held by several: %s", imp.Source, strings.Join(sortedKeys(projects), ", "))
+		return e, report.Refused(fmt.Errorf("role %s is held by several: %s", imp.Source, strings.Join(sortedKeys(projects), ", ")))
 	}
 	if len(list) == 0 {
 		return e, nil
@@ -255,7 +255,7 @@ func (h Host) Resolve(imp Import) (Exporter, error) {
 			continue
 		}
 		if e.Found && v != e.Value {
-			return e, fmt.Errorf("%s exports %s twice, %q and %q", e.Project, imp.Key, e.Value, v)
+			return e, report.Refused(fmt.Errorf("%s exports %s twice, %q and %q", e.Project, imp.Key, e.Value, v))
 		}
 		e.Value, e.Found = v, true
 	}
@@ -338,7 +338,7 @@ func PrepareRelease(cwd string, environ []string, reload bool) (said []string, t
 		holders := host.Holders(role)
 		for _, c := range holders {
 			if c.Project != self {
-				return nil, "", fmt.Errorf("role %s is held by %s on this host: one compose project per role (%s=%s)", role, c.Name(), RoleLabel, role)
+				return nil, "", report.Refused(fmt.Errorf("role %s is held by %s on this host: one compose project per role (%s=%s)", role, c.Name(), RoleLabel, role))
 			}
 		}
 		if len(holders) == 0 && !reload {
@@ -384,13 +384,13 @@ func PrepareRelease(cwd string, environ []string, reload bool) (said []string, t
 		}
 		if !e.Found {
 			if !imp.Optional {
-				return said, "", &report.Failure{Msg: fmt.Sprintf("%s: %s", imp, e.Why(imp)), Remedies: []report.Remedy{report.Fix(e.Fix(imp)), report.Fix(fmt.Sprintf("set %s for this target (empty for none)", imp.Var)), report.Fix(fmt.Sprintf("make the import optional for every target, a ? at the end of its label in compose.yaml:\n- %s?", imp))}}
+				return said, "", report.Refused(&report.Failure{Msg: fmt.Sprintf("%s: %s", imp, e.Why(imp)), Remedies: []report.Remedy{report.Fix(e.Fix(imp)), report.Fix(fmt.Sprintf("set %s for this target (empty for none)", imp.Var)), report.Fix(fmt.Sprintf("make the import optional for every target, a ? at the end of its label in compose.yaml:\n- %s?", imp))}})
 			}
 			said = append(said, fmt.Sprintf("%s: %s, not imported (optional)", imp.Var, e.Why(imp)))
 			continue
 		}
 		if err := checkValue(e.Value); err != nil {
-			return said, "", fmt.Errorf("%s: %w", imp, err)
+			return said, "", report.Refused(fmt.Errorf("%s: %w", imp, err))
 		}
 		lines = append(lines, DotenvLine(imp.Var, e.Value))
 		from := imp.Source

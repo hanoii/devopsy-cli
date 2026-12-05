@@ -338,10 +338,28 @@ const (
 // devopsy's exiting 1.
 const ImagesRebuildExit = 4
 
-// ImagesRefusedExit is --images check's and restore's exit when a check refused the release
-// (images.ErrRefused, said), which an activation's activity writes as refused: between
-// devopsy's pieces only, the activation exiting 1 as for any failure.
-const ImagesRefusedExit = 5
+// CheckRefusedExit is the exit of a check a release's, reload's or restore's script runs
+// (--prepare-release, --missing-vars, --check-names, --check-mounts, --check-images,
+// --check-start, --images check and restore, the snapshot steps' checks) when it refused, having
+// said why (report.Refusal), which the script's activity writes as refused, any other failure
+// of the check as failed (act_checked): between devopsy's pieces only, the script exiting 1 as
+// for any failure. A check exits it only on a call that asks (CheckCodesEnv).
+const CheckRefusedExit = 5
+
+// CheckCodesEnv set on a check's call (checkCall) asks for its refusal's codes, CheckRefusedExit
+// and CheckStartAgain, which the script reads (act_checked, fr_refuses, a restart's gate); a call
+// without it gets 1 for any failure: a code between devopsy's pieces never reaches whoever ran a
+// check that does not read it (a snapshot's take, a check run in place).
+const CheckCodesEnv = "DEVOPSY_INTERNAL_CHECK_CODES"
+
+// refusedCodes is the case pattern of a check's refusal codes, as a script reads them
+// (act_checked, fr_refuses).
+var refusedCodes = strconv.Itoa(CheckRefusedExit) + "|" + strconv.Itoa(CheckStartAgain)
+
+// checkCall is devopsyCall for a check whose refusal's code the script reads (CheckCodesEnv).
+func checkCall(projectName string, args []string) string {
+	return devopsyCommand(proofAssign+CheckCodesEnv+"=1 ", projectName, args, false)
+}
 
 // SettingsRefusedExit is --release-settings' exit when it refused the environment it was
 // given, having said why: the script then stops without a line of its own.

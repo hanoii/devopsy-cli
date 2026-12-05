@@ -393,7 +393,7 @@ func TestRoleHoldersChecksServer(t *testing.T) {
 func TestImagesAgain(t *testing.T) {
 	t.Parallel()
 	s := allScripts()
-	if !strings.Contains(s["activate+sync"], `img check --again '--release-sync' "$1"`) {
+	if !strings.Contains(s["activate+sync"], `img_checked check --again '--release-sync' "$1"`) {
 		t.Errorf("a release that syncs: no --again on its img check")
 	}
 	if !strings.Contains(s["holder"], `(export `+InheritPendingEnv+`="$base"/'.devopsy-sync.inherit.1.2.env'; img sync-check --again '--reset' "$rel")`) {
@@ -531,15 +531,15 @@ func TestDataChecksFirst(t *testing.T) {
 		}
 	}
 	release := ActivateScript(tg, "20261005120000", false, "app", Phases{Run: []string{"deploy"}}, nil)
-	order(release, `img check "$1"`, `fetch_images "$1"`, `img record "$1"`)
+	order(release, `img_checked check "$1"`, `fetch_images "$1"`, `img record "$1"`)
 	if strings.Contains(release, "img names") {
 		t.Errorf("a release still saves its names")
 	}
 	rollback := ActivateScript(tg, "", true, "app", Phases{Run: []string{"deploy"}}, nil)
-	order(rollback, `id=$(img rollback-target "$base") || {`, `'rollback' 'before'`, `'rollback' 'prepare'`, `img restore "$1" "$base/$rb_from"`)
+	order(rollback, `id=$(img_checked rollback-target "$base") || {`, `'rollback' 'before'`, `'rollback' 'prepare'`, `img_checked restore "$1" "$base/$rb_from"`)
 	order(release, `img restore --restart "$1" "$2"`, `img restore --restart --fetched "$1" "$2"`, `img restore --restart --as-built "$1" "$2"`)
 	full := RestoreScript(tg, "app", &RestoreOptions{Snapshot: "20261025120000"})
-	order(full, `img restore --restore "$1" "$base/$rb_from"`, `img restore --restore --fetched "$1"`)
+	order(full, `img_checked restore --restore "$1" "$base/$rb_from"`, `img_checked restore --restore --fetched "$1"`)
 	data := RestoreDataScript(tg, "app", &RestoreOptions{Snapshot: "20261025120000"})
 	order(data, "export "+ImagesAcceptEnv, `'--check-images' '--restore' '20261025120000'`, `'restore-data'`)
 }
@@ -1812,7 +1812,7 @@ exit 0
 	// The restart's judge refusing: the previous release not
 	// restarted, in the check's words, nothing of it changed (its
 	// owners, its run step); to try again for a refusal of the moment.
-	for _, c := range []struct{ exit, fix, not string }{{"1", "once what the check says is fixed:", "try again:"}, {"3", "try again:", "once what the check says is fixed:"}} {
+	for _, c := range []struct{ exit, fix, not string }{{"1", "once what the check says is fixed:", "try again:"}, {strconv.Itoa(CheckStartAgain), "try again:", "once what the check says is fixed:"}} {
 		out, err := release("343"+c.exit, "FAIL_RUN=4", "FAIL_RESTART_START="+c.exit)
 		if err == nil || current() != "releases/1/code" || !strings.Contains(out, "not restarting 1: this server's check refuses it too, for what it says above") ||
 			!strings.Contains(out, "what the failed release left running still runs, as its run step left it, until a release goes live") || !strings.Contains(out, c.fix) || strings.Contains(out, c.not) {
@@ -3760,6 +3760,60 @@ func TestRestartLastResortHolds(t *testing.T) {
 	}
 	if l := readFile(filepath.Join(base, "releases", "1", "devopsy-images")); !strings.Contains(l, "mariadb@I2") || !strings.Contains(l, "12.1") {
 		t.Errorf("release 1's listing does not record the held image:\n%s", l)
+	}
+}
+
+// The restart's get_images reads no check's code (it says its exit in a warning, "getting the
+// images of <id> failed (<exit>)"), so its img restore calls never ask for one (CheckCodesEnv),
+// while the fetch's img check, read by fr_refuses, does (img_checked): a refused restore never
+// shows the operator a code between devopsy's pieces.
+func TestRestartImagesNeverAskForCheckCodes(t *testing.T) {
+	t.Parallel()
+	bin := t.TempDir()
+	write(t, filepath.Join(bin, "devopsy"), oldHoldsFake)
+	fakeImageTools(t, bin)
+	// Every --images call logged with its ask (0 for none), then on to the dispatcher.
+	if err := os.Rename(filepath.Join(bin, "devopsy"), filepath.Join(bin, "devopsy.images")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(bin, "devopsy"), "#!/bin/sh\ncase \"$1\" in --images) printf '%s %s\\n' \"${"+CheckCodesEnv+":-0}\" \"$*\" >>\"$FAKE_ROOT/images.calls\" ;; esac\nexec \"$(dirname \"$0\")/devopsy.images\" \"$@\"\n")
+	if err := os.Chmod(filepath.Join(bin, "devopsy"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	tg := &Target{Name: "prod", Path: "app/prod", Mode: ModeBuild, Address: "vm1:prod", Project: &Project{Name: "app"}}
+	base := filepath.Join(root, tg.Path)
+	release := func(id string, env ...string) (string, error) {
+		t.Helper()
+		write(t, filepath.Join(base, "releases", id, CodeDir, ".devopsy", "compose.yaml"), "services: {}\n")
+		cmd := exec.Command("sh", "-c", ActivateScript(tg, id, false, "app-prod", Phases{Run: []string{"deploy"}}, nil))
+		cmd.Env = append([]string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_ROOT=" + root}, env...)
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	if out, err := release("1", "IMG=I1"); err != nil {
+		t.Fatalf("release 1 (%v):\n%s", err, out)
+	}
+	if out, err := release("2", "IMG=I2", "FAIL_RUN=4"); err == nil || !strings.Contains(out, "restarting 1 with its own run step") {
+		t.Fatalf("release 2's run step did not fail into the restart (%v):\n%s", err, out)
+	}
+	restores, checks := 0, 0
+	for _, l := range strings.Split(readFile(filepath.Join(root, "images.calls")), "\n") {
+		switch {
+		case strings.Contains(l, " restore --restart "):
+			restores++
+			if !strings.HasPrefix(l, "0 ") {
+				t.Errorf("the restart's get_images asks for a check's codes, which it never reads: %s", l)
+			}
+		case strings.Contains(l, " check "):
+			checks++
+			if !strings.HasPrefix(l, "1 ") {
+				t.Errorf("the fetch's img check does not ask for its refusal's code, which fr_refuses reads: %s", l)
+			}
+		}
+	}
+	if restores == 0 || checks == 0 {
+		t.Errorf("no restart's img restore (%d) or fetch's img check (%d) logged:\n%s", restores, checks, readFile(filepath.Join(root, "images.calls")))
 	}
 }
 

@@ -963,7 +963,8 @@ func TestSnapshotRestoreFailsAfterMark(t *testing.T) {
 }
 
 // A take that would not fit refuses before anything stops, naming the
-// sizes.
+// sizes, and exits 1, as any command that ran and failed: a check's
+// refusal code is between devopsy's pieces (remote.CheckCodesEnv).
 func TestSnapshotSpace(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
@@ -971,7 +972,7 @@ func TestSnapshotSpace(t *testing.T) {
 	// 2^40 kB a path: more than any test machine has.
 	out, code := s.run([]string{"FAKE_DU=1099511627776"}, "@prod", "--snapshot")
 	docker, _ := s.logs()
-	if code == 0 || !strings.Contains(out, "not enough space for a snapshot at") || !strings.Contains(out, "nothing stopped") || strings.Contains(docker, " stop ") ||
+	if code != 1 || !strings.Contains(out, "not enough space for a snapshot at") || !strings.Contains(out, "nothing stopped") || strings.Contains(docker, " stop ") ||
 		!strings.Contains(out, "| make room there: remove snapshots it no longer needs") {
 		t.Errorf("too big (%d):\n%s\n%s", code, out, docker)
 	}

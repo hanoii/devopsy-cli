@@ -26,11 +26,11 @@ const (
 // (a reload, a sync's or a restore's run step) neither builds nor pulls,
 // so a variable that would give a service another image (an image:
 // name, a build argument, a profile turned on) is refused, naming it,
-// exit 3, the release to run as the fix (named by the session's address,
+// remote.CheckRefusedExit, the release to run as the fix (named by the session's address,
 // sessionHint; --sync, a sync's holder: a release that syncs, which inherits
 // first; --restore <snapshot>, a --no-code restore: its data services
 // checked against the snapshot's data once its images pass
-// (images.Set.CheckLanding, exit 3, its fix --again, what the operator
+// (images.Set.CheckLanding, remote.CheckRefusedExit, its fix --again, what the operator
 // ran), and with --with-env the fixes the full restore, or the restore
 // without the snapshot's variables). With --hint (after --vars set or unset, which refuse nothing), it
 // says nothing and prints on stdout, for the operator to word the
@@ -93,7 +93,7 @@ func runCheckImages(cwd string, args []string) int {
 			// one through.
 			s.Address, s.Accept, s.Again = sessionHint(cwd).Hint, acceptedImages(), again
 			if err := s.CheckLanding(rel, snapshotLanding(s, filepath.Join(s.Snapshots, snapshot))); errors.Is(err, images.ErrRefused) {
-				return checkImagesExit
+				return checkCode(remote.CheckRefusedExit)
 			} else if err != nil {
 				return failErr(err)
 			}
@@ -137,5 +137,5 @@ func runCheckImages(cwd string, args []string) int {
 		Details:  needs,
 		Remedies: fixes,
 	})
-	return checkImagesExit
+	return checkCode(remote.CheckRefusedExit)
 }

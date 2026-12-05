@@ -262,8 +262,10 @@ func SnapshotsRemoveScript(t *Target, projectName string, ids []string) string {
 // the deployed run step again, its output in the current release's
 // server log, as a sync's.
 func RestoreDataScript(t *Target, projectName string, r *RestoreOptions) string {
+	// Its steps are checks (check-fit, check-tars, release-check), whose refusal's code it
+	// reads, or no check, which never exits it.
 	step := func(word string, args ...string) string {
-		return "(cd \"$base/current\" && " + devopsyCall(projectName, []string{SnapshotStepFlag, word}, false) + " " + strings.Join(args, " ") + ")"
+		return "(cd \"$base/current\" && " + checkCall(projectName, []string{SnapshotStepFlag, word}) + " " + strings.Join(args, " ") + ")"
 	}
 	s := prelude(t, false) + "exec 1>&2\n" + NoExit255
 	// Current read once, the release lock held: nothing changes it before the restore's end.
@@ -279,8 +281,8 @@ export ` + RestoreByEnv + `=` + Quote(r.By)
 	}
 	s += `
 ` + watchSession(false) + syncLock("", "") + settleSync(projectName) + snapshotLock(false) + releaseImages(projectName, t) + recoverFetch + `devopsy --say info "restoring snapshot ` + inDQ(r.Snapshot) + `'s data under ${cur#releases/}"
-` + timerStart("restore_t") + step("check-fit", `"$snap"`) + ` || { act_result refused; exit 1; }
-` + step("check-tars", `"$snap"`) + ` || { act_result refused; exit 1; }
+` + timerStart("restore_t") + step("check-fit", `"$snap"`) + ` || { ` + actChecked("$?") + `; }
+` + step("check-tars", `"$snap"`) + ` || { ` + actChecked("$?") + `; }
 `
 	// Its run step starts the current release's images on the variables
 	// it leaves: with --with-env, the snapshot's. And the current
@@ -298,7 +300,7 @@ export ` + RestoreByEnv + `=` + Quote(r.By)
 		again += " --with-env"
 	}
 	s += `[ -z "${` + ImagesAcceptEnv + `:-}" ] || export ` + ImagesAcceptEnv + `
-` + startChecks(projectName, true, env, `{ act_result refused; `+saidOutcome("nothing restored")+`; exit 1; }`, "--restore", r.Snapshot, "--again", again)
+` + startChecks(projectName, true, env, `{ act_checked $?; `+saidOutcome("nothing restored")+`; exit "$act_cx"; }`, "--restore", r.Snapshot, "--again", again)
 	// With release snapshots on, the data it replaces first, as a
 	// release's: what it stops stays down for the data step, and anything
 	// that ends this before it starts them again (rd_unsnap).
@@ -306,7 +308,7 @@ export ` + RestoreByEnv + `=` + Quote(r.By)
 	if t.SnapshotsRelease.Enabled {
 		s += `export ` + snapshotEnv(t, t.SnapshotsManual.Keep) + `
 rs_id=
-` + releaseCheck(step("release-check"), actRefused("exit 1")) + `rd_unsnap() {
+` + releaseCheck(step("release-check"), actChecked(`"$rs"`)) + `rd_unsnap() {
 ` + indent(settleTaken(projectName), "  ") + `}
 if [ -n "$rs_id" ]; then
   # A take from here to its detached tar's end (fd 6): the holding file

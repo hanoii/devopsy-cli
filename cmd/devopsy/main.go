@@ -41,6 +41,7 @@ func run() int {
 	// The session's token, out of the environment before anything reads it or starts anything
 	// (remote.ProofEnv): this devopsy's own lines are proven with it, and nothing it runs gets it.
 	takeProof()
+	takeCheckCodes()
 	color := styleFor(os.Stderr).on
 	args := os.Args[1:]
 	// Before anything reads a project or the environment: every word here is a
@@ -281,12 +282,14 @@ func run() int {
 		if len(args) != 2 {
 			return usage(nil, cli.WordsError(cli.CheckNamesFlag, args[1:], "<environment directory>"))
 		}
+		// Each a refusal: what they cannot read (Docker not answering, compose failing) they leave
+		// to the release's up.
 		err := cli.ProjectConflict(cwd, args[1], os.Environ())
 		if err == nil {
 			err = cli.NetworkConflicts(cwd, os.Environ())
 		}
 		if err != nil {
-			return failErr(err)
+			return failCheck(report.Refused(err))
 		}
 		return 0
 	}
@@ -381,6 +384,10 @@ func run() int {
 		return 0
 	case errors.As(err, &exitErr):
 		report.Fail(exitErr)
+		if args[0] == "--missing-vars" {
+			// A check a release's script runs: its refusal told apart (failCheck).
+			return checkExit(err, exitErr.Code)
+		}
 		return exitErr.Code
 	case err != nil:
 		return failErr(err)

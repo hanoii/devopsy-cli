@@ -2319,6 +2319,10 @@ func TestUsageErrors(t *testing.T) {
 		// Both of the step's usages name every word an apply takes (applyUsage).
 		{[]string{remote.ServerSetupFlag, "apply", "--bogus"}, "devopsy: error: " + remote.ServerSetupFlag + " apply takes no --bogus\ndevopsy: | usage: devopsy " + remote.ServerSetupFlag + " apply " + applyUsage + "\n", false},
 		{[]string{remote.ServerSetupFlag, "apply", "--upgraded-from=0.1.0"}, "devopsy: error: " + remote.ServerSetupFlag + " apply takes no --upgraded-from=0.1.0\ndevopsy: | usage: devopsy " + remote.ServerSetupFlag + " apply " + applyUsage + "\ndevopsy: | it goes with --upgrade only\n", false},
+		{[]string{remote.ServerSetupFlag, "apply", "--upgrade", "--upgraded-from=" + strings.Repeat("9", 65)}, "devopsy: error: " + remote.ServerSetupFlag + " apply takes no --upgraded-from=" + strings.Repeat("9", 65) + "\ndevopsy: | usage: devopsy " + remote.ServerSetupFlag + " apply " + applyUsage + "\ndevopsy: | it takes a version of at most 64 bytes\n", false},
+		// A hidden flag's words judged before anything is read: outside a release too.
+		{[]string{cli.ReleaseStepsFlag, "rollback", "x"}, "devopsy: error: " + cli.ReleaseStepsFlag + " rollback takes no x\n", false},
+		{[]string{cli.ReleaseStepsFlag, "sideways", "run"}, "devopsy: error: " + cli.ReleaseStepsFlag + " takes no sideways\n", false},
 		{[]string{remote.ServerSetupFlag, "bogus"}, "devopsy: error: " + remote.ServerSetupFlag + " takes no bogus\ndevopsy: | usage: devopsy " + remote.ServerSetupFlag + " facts [--root <path>] | apply " + applyUsage + "\n", false},
 		{[]string{remote.RebootStepFlag, "look", "5"}, "devopsy: error: " + remote.RebootStepFlag + " look takes no 5\n", false},
 		// What devopsy runs on servers says it the same way, a usage of its own.

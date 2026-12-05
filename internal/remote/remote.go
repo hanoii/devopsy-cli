@@ -202,7 +202,7 @@ func HintAddress(t *Target) string {
 // noted once the release is current (goLive).
 const PrepareScript = `pr_role=
 if grep -qsE '^[^#]*devopsy\.(role|import\.)' "$code"/.devopsy/compose.yaml "$code"/.devopsy/compose.override.y*ml; then
-  pr_role=$(cd "$code" && %s) || not_live 1 ` + NotLiveRefused + `
+  pr_role=$(cd "$code" && %s) || not_live $? ` + NotLiveChecked + `
 fi
 `
 

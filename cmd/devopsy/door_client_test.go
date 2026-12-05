@@ -520,9 +520,9 @@ esac
 // --check-start renders the project's up as `devopsy -- up` would, every profile's services in
 // it and the env capability's variables in its environment, and asks the door's judge on that file, in the project's directory, images after it when
 // asked, passing the door's lines on: its exit is 0 when the judge allows, CheckStartAgain for
-// a refusal of the moment, 1 for any other refusal, said by the door alone, and 1 with one error
-// of its own for a sudo that failed. The render is gone after. A user with Docker of its own,
-// behind no door, gets 0 with nothing said and nothing asked.
+// a refusal of the moment, remote.CheckRefusedExit for any other refusal (both 1 on a call
+// that does not ask for them), said by the door alone, and 1 with one error of its own for a sudo that failed. The render is gone after. A
+// user with Docker of its own, behind no door, gets 0 with nothing said and nothing asked.
 func TestCheckStartAsksTheDoorsJudge(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -549,27 +549,36 @@ func TestCheckStartAsksTheDoorsJudge(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\nprintf '%s\\n' \"$@\" >"+asked+"\nwhile [ \"$1\" != judge ]; do shift; done\ncp \"$3\" "+dir+"/rendered\necho 'devopsy: error: the door says no' >&2\nexit $(cat "+dir+"/exit)\n", 0o755)
-	write(t, filepath.Join(real, "docker"), "#!/bin/sh\necho \"$*\" >"+dir+"/render\necho \"${SITE_RULE:-}\" >"+dir+"/site\necho '{\"name\":\"project\",\"services\":{}}'\n", 0o755)
+	write(t, filepath.Join(real, "docker"), "#!/bin/sh\necho \"$*\" >"+dir+"/render\necho \"${SITE_RULE:-}\" >"+dir+"/site\necho \"${"+remote.CheckCodesEnv+":-}\" >"+dir+"/codes\necho '{\"name\":\"project\",\"services\":{}}'\n", 0o755)
 	env := []string{"PATH=" + bin + ":" + real + ":/usr/bin:/bin"}
+	// The refusals' codes only for a call that asks for them, as a script that reads them does
+	// (remote.CheckCodesEnv), which nothing the check runs gets; 1 for one that does not.
 	for _, c := range []struct {
 		args       []string
+		codes      bool
 		door, code int
 		said       string
 	}{
-		{nil, 0, 0, "devopsy: error: the door says no\n"},
-		{[]string{"images"}, 0, 0, "devopsy: error: the door says no\n"},
-		{nil, doorForNow, remote.CheckStartAgain, "devopsy: error: the door says no\n"},
-		{nil, 2, 1, "devopsy: error: the door says no\n"},
-		{nil, 1, 1, "devopsy: error: the door says no\ndevopsy: error: this server's check of what would start did not run: exit status 1\n"},
+		{nil, true, 0, 0, "devopsy: error: the door says no\n"},
+		{[]string{"images"}, true, 0, 0, "devopsy: error: the door says no\n"},
+		{nil, true, doorForNow, remote.CheckStartAgain, "devopsy: error: the door says no\n"},
+		{nil, true, doorAskRefused, remote.CheckRefusedExit, "devopsy: error: the door says no\n"},
+		{nil, false, doorForNow, 1, "devopsy: error: the door says no\n"},
+		{nil, false, doorAskRefused, 1, "devopsy: error: the door says no\n"},
+		{nil, true, 1, 1, "devopsy: error: the door says no\ndevopsy: error: this server's check of what would start did not run: exit status 1\n"},
 	} {
 		write(t, filepath.Join(dir, "exit"), strconv.Itoa(c.door)+"\n", 0o644)
+		env := env
+		if c.codes {
+			env = append(slices.Clip(env), remote.CheckCodesEnv+"=1")
+		}
 		out, code := runDevopsy(t, project, env, append([]string{"--check-start"}, c.args...)...)
 		words := strings.Split(strings.TrimSuffix(readString(asked), "\n"), "\n")
 		i := slices.Index(words, "--door")
 		// --door judge <config> <file> <profiles> <dir> [images]
 		if code != c.code || out != c.said || i < 0 || len(words) != i+6+len(c.args) || words[i+1] != "judge" || words[i+4] != "" ||
 			!strings.HasSuffix(words[i+5], "project") || !slices.Equal(words[i+6:], c.args) {
-			t.Errorf("%v, the door exiting %d: exit %d, asked %q, said:\n%s", c.args, c.door, code, readString(asked), out)
+			t.Errorf("%v (codes asked %v), the door exiting %d: exit %d, asked %q, said:\n%s", c.args, c.codes, c.door, code, readString(asked), out)
 			continue
 		}
 		if readString(filepath.Join(dir, "rendered")) != "{\"name\":\"project\",\"services\":{}}\n" || !strings.Contains(readString(filepath.Join(dir, "render")), "--profile * config --format json") {
@@ -578,6 +587,10 @@ func TestCheckStartAsksTheDoorsJudge(t *testing.T) {
 		// A start's labels come from what the env capability computes (a site's host rule).
 		if got := readString(filepath.Join(dir, "site")); got != "computed\n" {
 			t.Errorf("%v: rendered without the env capability's variables: %q", c.args, got)
+		}
+		// The ask for the codes is the check's alone: nothing it runs gets it.
+		if got := readString(filepath.Join(dir, "codes")); got != "\n" {
+			t.Errorf("%v: the render got %s=%q", c.args, remote.CheckCodesEnv, got)
 		}
 		if fileExists(words[i+3]) {
 			t.Errorf("%v: the render %s stays", c.args, words[i+3])

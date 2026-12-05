@@ -14,10 +14,13 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/hanoii/devopsy-cli/internal/testfile"
 )
 
 // TestEncode keeps a line's form: its keys in a fixed order, the time first, empty fields
-// left out, its words from its kind's, and a kind not in the registry refused.
+// left out, its words from its kind's (an upgrade to an older release worded as the downgrade
+// it is), and a kind not in the registry refused.
 func TestEncode(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 12, 1, 14, 2, 11, 412_000_000, time.UTC)
@@ -28,6 +31,9 @@ func TestEncode(t *testing.T) {
 	want := `{"t":"2026-12-01T14:02:11.412Z","op":"1764597611.3fa2c1","kind":"upgrade","phase":"end","result":"ok","v":"v0.80.0","was":"v0.79.1","user":"devopsy","msg":"devopsy upgraded from v0.79.1 to v0.80.0"}` + "\n"
 	if string(b) != want {
 		t.Errorf("got\n%s\nwant\n%s", b, want)
+	}
+	if k, _ := KindOf(KindUpgrade); k.Words(Line{Kind: KindUpgrade, Phase: PhaseEnd, Result: ResultOK, V: "0.79.1", Was: "0.80.0"}) != "devopsy downgraded from 0.80.0 to 0.79.1" {
+		t.Errorf("a downgrade's words: %q", k.Words(Line{Kind: KindUpgrade, Phase: PhaseEnd, Result: ResultOK, V: "0.79.1", Was: "0.80.0"}))
 	}
 	if _, err := Encode(Line{Kind: "nothing", Phase: PhaseEnd}, now, MaxLine); err == nil {
 		t.Error("a kind not in the registry was encoded")
@@ -601,6 +607,176 @@ func TestFollowAfterARotationSinceTheRead(t *testing.T) {
 	}
 	if seen() != "1.old 2.new" {
 		t.Errorf("followed %q, want %q: the line written to the old file after the read is lost", seen(), "1.old 2.new")
+	}
+}
+
+// ReadSince reads every line once through a rotation in the middle of its read (readSince's
+// moved, after its first file): the live log it opened, renamed to path.1, is read whole, the
+// rotated file before it under its new name, and the new log too.
+func TestReadSinceThroughARotation(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "activity.log")
+	line := func(op string) string { return `{"op":"` + op + `","kind":"upload","phase":"note"}` + "\n" }
+	write := func(p, s string) {
+		t.Helper()
+		if err := testfile.Write(p, []byte(s), 0o640); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(path+".1", line("1.old"))
+	write(path, line("2.live"))
+	rotations := 0
+	r, err := readSince(path, time.Time{}, func() {
+		if rotations++; rotations > 1 {
+			return
+		}
+		for _, mv := range [][2]string{{path + ".1", path + ".2"}, {path, path + ".1"}} {
+			if err := os.Rename(mv[0], mv[1]); err != nil {
+				t.Fatal(err)
+			}
+		}
+		write(path, line("3.new"))
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range r.Entries {
+		got = append(got, e.Line.Op)
+	}
+	if strings.Join(got, " ") != "1.old 2.live 3.new" {
+		t.Errorf("read %q through a rotation, want %q", strings.Join(got, " "), "1.old 2.live 3.new")
+	}
+	// logrotate shifts the rotated files before it renames the live log: a read that listed them
+	// before the shift and opens them after reads them again, nothing lost or unread.
+	path = filepath.Join(t.TempDir(), "activity.log")
+	write(path+".2", line("1.old"))
+	write(path+".1", line("2.rotated"))
+	write(path, line("3.live"))
+	shifts := 0
+	r, err = readSince(path, time.Time{}, func() {
+		if shifts++; shifts > 1 {
+			return
+		}
+		for _, mv := range [][2]string{{path + ".2", path + ".3"}, {path + ".1", path + ".2"}} {
+			if err := os.Rename(mv[0], mv[1]); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	got = nil
+	for _, e := range r.Entries {
+		got = append(got, e.Line.Op)
+	}
+	if err != nil || strings.Join(got, " ") != "1.old 2.rotated 3.live" || len(r.Unread) > 0 {
+		t.Errorf("read %q, unread %q (%v) through a shift, want each line once and nothing unread", strings.Join(got, " "), r.Unread, err)
+	}
+}
+
+// ReadSince reads through a rotation's first moment, the log renamed and its new one not made
+// yet (openPast), as the writer does: never an error, which says the server has no log.
+func TestReadSinceThroughARotationsRename(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "activity.log")
+	line := `{"op":"1.a","kind":"upload","phase":"note"}` + "\n"
+	if err := testfile.Write(path+".1", []byte(line), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	made := make(chan error, 1)
+	go func() {
+		time.Sleep(20 * time.Millisecond)
+		made <- testfile.Write(path, nil, 0o640)
+	}()
+	r, err := ReadSince(path, time.Time{})
+	if err := <-made; err != nil {
+		t.Fatal(err)
+	}
+	if err != nil || len(r.Entries) != 1 {
+		t.Errorf("a read during a rotation's rename: %v, %d lines", err, len(r.Entries))
+	}
+}
+
+// ReadSince reads every line once while logrotate compresses a rotated file (delaycompress's
+// path.2, after the rotation's create): its compresscmd writes path.2.gz beside path.2, which
+// logrotate removes only once gzip ended, so for a moment both are there, path.2.gz cut short
+// while gzip writes, then whole: one file per number is read (rotatedFiles), path.2, never
+// path.2.gz listed as unread nor path.2's lines read twice.
+func TestReadSinceWhileARotatedFileIsCompressed(t *testing.T) {
+	t.Parallel()
+	line := func(op string) string { return `{"op":"` + op + `","kind":"upload","phase":"note"}` + "\n" }
+	var gz bytes.Buffer
+	z := gzip.NewWriter(&gz)
+	if _, err := z.Write([]byte(line("1.old"))); err != nil {
+		t.Fatal(err)
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for name, compressed := range map[string][]byte{"gzip writing": gz.Bytes()[:gz.Len()-8], "gzip ended": gz.Bytes()} {
+		path := filepath.Join(t.TempDir(), "activity.log")
+		for p, b := range map[string][]byte{path + ".2": []byte(line("1.old")), path + ".2.gz": compressed, path + ".1": []byte(line("2.rotated")), path: []byte(line("3.live"))} {
+			if err := testfile.Write(p, b, 0o640); err != nil {
+				t.Fatal(err)
+			}
+		}
+		r, err := ReadSince(path, time.Time{})
+		var got []string
+		for _, e := range r.Entries {
+			got = append(got, e.Line.Op)
+		}
+		if err != nil || strings.Join(got, " ") != "1.old 2.rotated 3.live" || len(r.Unread) > 0 {
+			t.Errorf("%s: read %q, unread %q (%v), want each line once and nothing unread", name, strings.Join(got, " "), r.Unread, err)
+		}
+	}
+}
+
+// Follow reads to its end the file it was reading when the log rotates, whatever name that file
+// has by then: a line written to it after Follow's last poll is followed even where the file is
+// no longer path.1 (rotated again, or compressed, before the next poll).
+func TestFollowReadsTheOldFileByWhatItHolds(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "activity.log")
+	appendTo := func(p, s string) {
+		t.Helper()
+		f, err := os.OpenFile(p, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o640)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.WriteString(s); err != nil {
+			t.Fatal(err)
+		}
+		f.Close()
+	}
+	line := func(op string) string { return `{"op":"` + op + `","kind":"upload","phase":"note"}` + "\n" }
+	appendTo(path, line("0.read"))
+	r, err := ReadSince(path, time.Time{})
+	if err != nil || len(r.Entries) != 1 {
+		t.Fatalf("%v %+v", err, r)
+	}
+	appendTo(path, line("1.a"))
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var got []string
+	// Each line is given between two polls: on the first, a line written to the file read, the
+	// file moved past path.1 and a new log with a line of its own.
+	err = Follow(ctx, path, r.Live, time.Millisecond, func(e Entry) {
+		got = append(got, e.Line.Op)
+		switch e.Line.Op {
+		case "1.a":
+			appendTo(path, line("2.b"))
+			if err := os.Rename(path, path+".2"); err != nil {
+				t.Fatal(err)
+			}
+			appendTo(path, line("3.c"))
+		case "3.c":
+			cancel()
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(got, " ") != "1.a 2.b 3.c" {
+		t.Errorf("followed %q, want %q", strings.Join(got, " "), "1.a 2.b 3.c")
 	}
 }
 

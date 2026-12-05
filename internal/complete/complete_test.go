@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/howto"
 	"github.com/hanoii/devopsy-cli/internal/testfile"
 )
@@ -149,7 +150,7 @@ func TestComplete(t *testing.T) {
 		{[]string{"@prod", "--import", "database", "--accept-image", ""}, []string{"web"}, nil, DirectiveNoFileComp},
 		{[]string{"--import", ""}, []string{"--help", "--yes"}, nil, DirectiveNoFileComp},
 		{[]string{"--export", "-"}, []string{"--help"}, nil, DirectiveNoFileComp},
-		{[]string{"@prod", "--rollback", "-"}, []string{"--help"}, nil, DirectiveNoFileComp},
+		{[]string{"@prod", "--rollback", "-"}, []string{"--accept-image", "--yes", "--help"}, nil, DirectiveNoFileComp},
 		{[]string{"@prod", "--vars", ""}, []string{"get", "set", "unset"}, nil, DirectiveNoFileComp},
 		{[]string{"@prod", "--vars", "set", "TOKEN", ""}, []string{"USER_NAME"}, nil, DirectiveNoFileComp},
 		{[]string{"@prod", "--shell", ""}, []string{"web"}, nil, DirectiveNoFileComp},
@@ -205,6 +206,60 @@ func TestComplete(t *testing.T) {
 	if got := r.Delegate.Args; !slices.Equal(got, []string{"docker", "__complete", "compose", ""}) {
 		t.Errorf("outside a project: delegate %q", got)
 	}
+}
+
+// Every flag whose usage in cli.Flags takes --yes among its first options (Args, outside any
+// word's own options) is offered it, in each of its scope's forms (without an address, on a
+// target, on a server): completion keeps to what each flag takes.
+//
+// Not parallel: its setup sets DEVOPSY_HOME and HOME.
+func TestCompleteOffersEveryFlagsYes(t *testing.T) {
+	root := setup(t)
+	forms := map[cli.Scope][]string{cli.Local: {""}, cli.LocalOrTarget: {"", "@prod"}, cli.Target: {"@prod"}, cli.Server: {"@vm1:"}, cli.LocalOrServer: {"", "@vm1:"}}
+	for _, g := range cli.Flags {
+		for _, f := range g.Flags {
+			if !takesYes(f.Args) {
+				continue
+			}
+			if len(forms[f.Scope]) == 0 {
+				t.Errorf("%s: scope %v has no form here", f.Name, f.Scope)
+			}
+			for _, at := range forms[f.Scope] {
+				words := []string{f.Name, ""}
+				if at != "" {
+					words = append([]string{at}, words...)
+				}
+				if got := values(Complete(root, words, os.Environ())); !slices.Contains(got, "--yes") {
+					t.Errorf("%q: candidates %q, want --yes among them (%s %s)", words, got, f.Name, f.Args)
+				}
+			}
+		}
+	}
+}
+
+// takesYes says whether args, a flag's usage, are options alone, [--yes] one of them.
+func takesYes(args string) bool {
+	depth, group, yes := 0, "", false
+	for _, r := range args {
+		switch {
+		case r == '[':
+			depth++
+		case r == ']':
+			depth--
+		}
+		if depth == 0 && r != ']' && r != ' ' {
+			return false
+		}
+		group += string(r)
+		if depth == 0 && r == ']' {
+			yes = yes || group == "[--yes]"
+			group = ""
+		}
+		if depth == 0 && r == ' ' {
+			group = ""
+		}
+	}
+	return yes
 }
 
 func TestScripts(t *testing.T) {

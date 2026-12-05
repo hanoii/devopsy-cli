@@ -462,7 +462,7 @@ func addProjectUser(d *remote.Door, project, who, entry, ref string) int {
 		return failErr(err)
 	}
 	// The project users' firewall, loaded and checked before any project user can log in.
-	wrong, err := doorFirewall(remote.FirewallInstall(true), true)
+	wrong, err := doorFirewallLoad(firewallRun(remote.FirewallInstall(true), true))
 	if err != nil {
 		return failErr(err)
 	}

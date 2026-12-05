@@ -290,7 +290,7 @@ func runImages(args []string) int {
 			return imagesUsage(words, "<release>")
 		}
 		if err := s.Check(rest[0]); errors.Is(err, images.ErrRefused) {
-			return remote.ImagesRefusedExit
+			return checkCode(remote.CheckRefusedExit)
 		} else if err != nil {
 			return 1
 		}
@@ -308,7 +308,7 @@ func runImages(args []string) int {
 		if err := s.Restore(rest[0], rest[1], fetched); errors.Is(err, images.ErrGone) {
 			return remote.ImagesRebuildExit
 		} else if errors.Is(err, images.ErrRefused) {
-			return remote.ImagesRefusedExit
+			return checkCode(remote.CheckRefusedExit)
 		} else if err != nil {
 			return 1
 		}
@@ -417,13 +417,13 @@ func runImages(args []string) int {
 			if above := images.RolledBackAbove(rest[0]); above != "" {
 				report.Say(report.ErrorLevel, "no release before the current one", []string{above + ", the newer one, was rolled back, and a rollback never goes to it again"},
 					offer(report.Hint, "to go forward, release again:", remote.SessionFrom(os.Getenv).Releasing("--release"), "to go forward, release again"))
-				return 1
+				return checkCode(remote.CheckRefusedExit)
 			}
 			report.Error("no release before the current one")
-			return 1
+			return checkCode(remote.CheckRefusedExit)
 		}
 		if errors.Is(s.CheckRollback(filepath.Join(rest[0], "releases", id)), images.ErrRefused) {
-			return 1
+			return checkCode(remote.CheckRefusedExit)
 		}
 		fmt.Println(id)
 	case "remove-releases":

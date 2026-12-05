@@ -178,6 +178,12 @@ func Complete(cwd string, words []string, environ []string) Result {
 		return activityWords(words, cur, false)
 	case first == "--export" || first == "--import":
 		return dataFlags(projectDir, words, cur, false)
+	case first == "--destroy":
+		r := Result{Directive: DirectiveNoFileComp}
+		if len(words) == 2 {
+			r.Candidates = []Candidate{{"--yes", "do not ask first", GroupDevopsy}}
+		}
+		return filter(r, cur)
 	case first == "--completion":
 		if len(words) == 2 {
 			var r Result
@@ -333,7 +339,7 @@ func completeRemote(cwd, projectDir, name string, words []string, environ []stri
 	}
 	help := helpCandidate
 	switch words[0] {
-	case "--release", "--release-sync":
+	case "--release", "--release-sync", "--release-no-sync", "--rollback":
 		// It takes no command: its steps are in config.yaml.
 		if len(words) > 2 && words[len(words)-2] == "--accept-image" {
 			return shellServices(projectDir, cur)
@@ -348,10 +354,14 @@ func completeRemote(cwd, projectDir, name string, words []string, environ []stri
 				return none
 			}
 		}
+		yes := Candidate{"--yes", "create a new instance, or replace a child's data, without asking", GroupDevopsy}
+		if words[0] == "--rollback" {
+			yes.Description = "accepted for scripts: a rollback never asks"
+		}
 		var r Result
 		for _, c := range []Candidate{
 			{"--accept-image", "run a database's image its data never ran, or moved past", GroupDevopsy},
-			{"--yes", "create a new instance, or replace a child's data, without asking", GroupDevopsy},
+			yes,
 			help,
 		} {
 			if !slices.Contains(given, c.Value) && (c.Value != "--help" || len(given) == 0) {
@@ -361,8 +371,11 @@ func completeRemote(cwd, projectDir, name string, words []string, environ []stri
 		r = filter(r, cur)
 		r.Directive = DirectiveNoFileComp
 		return r
-	case "--release-no-sync", "--rollback", "--reload", "--inherit":
+	case "--reload", "--inherit":
 		return flags([]Candidate{help})
+	case "--destroy":
+		return flags([]Candidate{{"--yes", "do not ask for the environment's name", GroupDevopsy},
+			{"--purge", "the project's and instance's .env too, once no environment is left", GroupDevopsy}, help})
 	case "--status", "--server-info":
 		// One of --json, --borders and --no-borders.
 		if slices.ContainsFunc(words, func(w string) bool { return w == "--json" || w == "--borders" || w == "--no-borders" }) {

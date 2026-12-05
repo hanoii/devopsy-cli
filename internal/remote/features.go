@@ -63,7 +63,7 @@ var namedFeatures = []struct {
 	// '--images' line, found by its '--name': it passes --address too,
 	// which an older devopsy refuses as usage, removals included, after
 	// taking the locks).
-	{DataImagesFeature, regexp.MustCompile(`\bimg (record|restore|ran|data|sync-check|sync-done)\b|'--images' '--name'`)},
+	{DataImagesFeature, regexp.MustCompile(`\bimg(_checked)? (record|restore|ran|data|sync-check|sync-done)\b|'--images' '--name'`)},
 	// Data following its version (devopsy.data.version) and tag: a
 	// release's img check before its fetch, a rollback's checks
 	// (rollback-target, restore), the restart's restore --restart and a
@@ -75,7 +75,7 @@ var namedFeatures = []struct {
 	// --check-images --restore. An older server would check by image
 	// identity, hold every data service by digest, and read or write the
 	// lines without their versions.
-	{DataVersionFeature, regexp.MustCompile(`\bimg (check|rollback-target|ran|data|sync-check|sync-done|hold)\b|\bimg restore --(restart|restore)\b|devopsy[ '\\]{1,8}--(export|import)\b|devopsy[ '\\]{1,8}--check-images[ '\\]{1,8}--restore\b`)},
+	{DataVersionFeature, regexp.MustCompile(`\bimg(_checked)? (check|rollback-target|ran|data|sync-check|sync-done|hold)\b|\bimg(_checked)? restore --(restart|restore)\b|devopsy[ '\\]{1,8}--(export|import)\b|devopsy[ '\\]{1,8}--check-images[ '\\]{1,8}--restore\b`)},
 	// The server's own images settings: each release's mode from its
 	// record (images.ModeOf), the image lock and the project's record
 	// from the release root, found by the server's devopsy itself
@@ -139,10 +139,16 @@ var namedFeatures = []struct {
 	{InheritTakesFeature, regexp.MustCompile(`devopsy[ '\\]{1,8}--release-inherit[ '\\]{1,8}takes\b`)},
 	// --project-users setup: an older server's step would read the word as a usage error.
 	{ProjectUsersSetupFeature, regexp.MustCompile(`devopsy[ '\\]{1,8}` + ProjectUsersFlag + `[ '\\]{1,8}setup\b`)},
+	// --release-steps' check phase: an older server's devopsy would read the word as a usage
+	// error, and a rollback would fail before anything changed.
+	{StepsCheckFeature, regexp.MustCompile(`devopsy[ '\\]{1,8}--release-steps[ '\\]{1,8}\S+?[ '\\]{1,8}check\b`)},
 }
 
 // ServerReadyRefuseFeature is --server-ready's refuse word's named feature.
 const ServerReadyRefuseFeature = "server-ready-refuse"
+
+// StepsCheckFeature is --release-steps' check phase's named feature.
+const StepsCheckFeature = "release-steps-check"
 
 // InheritTakesFeature is --release-inherit takes's named feature.
 const InheritTakesFeature = "inherit-takes"

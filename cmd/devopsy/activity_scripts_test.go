@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
+	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/setup"
 )
@@ -345,6 +347,141 @@ func TestActivityStepExitIsTheProjects(t *testing.T) {
 		}
 		if end.Result != activity.ResultFailed || end.Step != "prepare" || end.Exit == nil || *end.Exit != code {
 			t.Errorf("a prepare step exiting %d ends the release as %s (step %q): %q, want failed in its prepare step", code, end.Result, end.Step, end.Msg)
+		}
+	}
+}
+
+// A check before the switch ends its operation as refused only for what it judges wrong (its
+// refusal's exit, remote.CheckRefusedExit), and as failed for what kept it from telling: a
+// mount the release would replace refuses a release and a reload; the util image the owners
+// need, not had and not built, fails the release. The operator's exit is 1 either way.
+// Each script's call of a check asks for that exit (remote.CheckCodesEnv), or its refusal
+// would end failed: a network another project owns (--check-names) and a data version lower
+// than its data's (--images check) refuse a release, that version a rollback too (--images
+// rollback-target), and a snapshot the current labels do not fit a --no-code restore
+// (--snapshot-step check-fit).
+func TestActivityCheckRefusesOrFails(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	// A rollback's steps are its release's: every release here has one.
+	write(t, filepath.Join(s.dot, "config.yaml"), strings.Replace(readString(filepath.Join(s.dot, "config.yaml")), "  release: deploy\n", "  release: deploy\n  rollback: deploy\n", 1), 0o644)
+	s.releaseProd(nil)
+	s.releaseProd(nil)
+	out, _ := s.run(nil, "@prod", "--snapshot")
+	m := snapshotID.FindStringSubmatch(out)
+	if m == nil {
+		t.Fatalf("no snapshot taken:\n%s", out)
+	}
+	// db ran at 12 on its data (img ran, which the fakes' containers do not make).
+	write(t, filepath.Join(s.root, "shop", "prod", images.HistoryFile), "1\tdb\tran\tshop-prod-db\tsha256:b\t\t12\t\n", 0o644)
+	write(t, s.log+".shop-slow", "FAKE_APP_OWNER=10001:10001\n", 0o644)
+	for _, c := range []struct {
+		extra  []string
+		args   []string
+		kind   string
+		result string
+	}{
+		{[]string{"FAKE_APP_MOUNT=/../cache"}, []string{"@prod", "--release"}, activity.KindRelease, activity.ResultRefused},
+		{[]string{"FAKE_APP_MOUNT=/../cache"}, []string{"@prod", "--reload"}, activity.KindReload, activity.ResultRefused},
+		{[]string{"FAKE_NETWORK_OWNER=other-prod"}, []string{"@prod", "--release"}, activity.KindRelease, activity.ResultRefused},
+		{[]string{"FAKE_DB_VERSION=11"}, []string{"@prod", "--release"}, activity.KindRelease, activity.ResultRefused},
+		{[]string{"FAKE_DB_VERSION=11"}, []string{"@prod", "--rollback", "--yes"}, activity.KindRollback, activity.ResultRefused},
+		{[]string{"FAKE_DB=none"}, []string{"@prod", "--snapshots", "restore", m[1], "--no-code", "--yes"}, activity.KindRestoreData, activity.ResultRefused},
+		{[]string{"FAKE_UTIL_MISSING=1", "FAIL_UTIL_BUILD=1"}, []string{"@slow", "--release"}, activity.KindRelease, activity.ResultFailed},
+	} {
+		before := len(activityLines(t, host))
+		out, code := s.run(c.extra, c.args...)
+		var end *activity.Line
+		for _, l := range activityLines(t, host)[before:] {
+			if l.Kind == c.kind && l.Phase == activity.PhaseEnd {
+				end = &l
+			}
+		}
+		if code != 1 || end == nil || end.Result != c.result {
+			t.Errorf("%v %v (%d): ended as %+v, want %s\n%s", c.extra, c.args, code, end, c.result, out)
+		}
+	}
+}
+
+// A data label the current release's labels refuse (cli.SyncServices marks it a refusal) ends
+// refused whichever check meets it: a reload's mounts check, and a release's check of the
+// snapshot it takes of the release it replaces (--snapshot-step release-check), which reads the
+// current release's labels, here the only ones wrong (the new release's read well), as that
+// check's own refusal, too little room, ends: never failed, as if devopsy could not tell.
+func TestActivityReleaseSnapshotCheckRefusesALabel(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.snapshotted("prod", "true", false)
+	s.releaseProd(nil)
+	for _, c := range []struct {
+		extra []string
+		label string
+		args  []string
+		kind  string
+		says  string
+	}{
+		// The check's own refusal, too little room for the snapshot (2^40 kB a path), ends
+		// refused: its call asks for the code.
+		{[]string{"FAKE_DU=1099511627776"}, "", []string{"@prod", "--release"}, activity.KindRelease, "not enough space for a snapshot"},
+		// The current release's code alone: devopsy.data=pause, neither true nor false.
+		{nil, "FAKE_APP=pause\n", []string{"@prod", "--reload"}, activity.KindReload, "devopsy.data=pause"},
+		{nil, "FAKE_APP=pause\n", []string{"@prod", "--release"}, activity.KindRelease, "devopsy.data=pause"},
+	} {
+		write(t, s.log+".current.shop-prod", c.label, 0o644)
+		before := len(activityLines(t, host))
+		out, code := s.run(c.extra, c.args...)
+		var end *activity.Line
+		for _, l := range activityLines(t, host)[before:] {
+			if l.Kind == c.kind && l.Phase == activity.PhaseEnd {
+				end = &l
+			}
+		}
+		if code != 1 || !strings.Contains(out, c.says) || end == nil || end.Result != activity.ResultRefused {
+			t.Errorf("%v %v (%d): ended as %+v, want %s\n%s", c.extra, c.args, code, end, activity.ResultRefused, out)
+		}
+	}
+}
+
+// A release whose server log cannot be made, before its switch, ends failed in a step of its
+// own, log, never in the phase it ran in (images): nothing of its images failed.
+func TestActivityServerLogUnmade(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	config := filepath.Join(s.dot, "config.yaml")
+	write(t, config, readString(config)+"  nolog: {release: {prepare: [nolog], run: deploy}}\n", 0o644)
+	// A directory where the server log goes: its creation fails.
+	write(t, filepath.Join(s.dot, "commands", "nolog"), "#!/bin/sh\n## Description: takes the server log's place\nmkdir \"$DEVOPSY_PROJECT_DIR/../../"+remote.ServerLogFile+"\"\n", 0o755)
+	out, code := s.run(nil, "@nolog", "--release")
+	var end *activity.Line
+	for _, l := range activityLines(t, host) {
+		if l.Kind == activity.KindRelease && l.Phase == activity.PhaseEnd {
+			end = &l
+		}
+	}
+	if code != 1 || end == nil || end.Result != activity.ResultFailed || end.Step != "log" {
+		t.Errorf("a server log unmade (%d): ended as %+v, want failed in step log\n%s", code, end, out)
+	}
+}
+
+// A rollback to a release whose config gives it no rollback run step is refused before anything
+// changes, said by one error, never failed in its before step. No run step is --release-steps'
+// check phase's refusal alone; another phase fails with 1.
+func TestActivityRollbackWithNoStepsRefused(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	s.releaseProd(nil)
+	before := len(activityLines(t, host))
+	out, code := s.run(nil, "@prod", "--rollback", "--yes")
+	ops := opsSummary(t, activityLines(t, host), before)
+	if code != 1 || len(ops) != 1 || !strings.HasPrefix(ops[0], "rollback start | rollback end refused ") || strings.Count(out, "devopsy: error: ") != 1 || !strings.Contains(out, "no rollback run step") {
+		t.Errorf("a rollback with no rollback run step (%d): %q\n%s", code, ops, out)
+	}
+	current := filepath.Join(s.root, "shop", "prod", "current")
+	asking := append(slices.Clip(s.env), remote.CheckCodesEnv+"=1")
+	for phase, want := range map[string]int{"check": remote.CheckRefusedExit, "run": 1, "after": 1} {
+		if out, code := runDevopsy(t, current, asking, "--release-steps", "rollback", phase); code != want {
+			t.Errorf("--release-steps rollback %s with no rollback run step: exit %d, want %d\n%s", phase, code, want, out)
 		}
 	}
 }

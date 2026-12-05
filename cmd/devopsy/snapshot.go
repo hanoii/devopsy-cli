@@ -245,10 +245,10 @@ func runSnapshotStep(cwd string, args []string) int {
 		defer stop()
 		d, err := readSnapshotData(ctx, cwd)
 		if err != nil {
-			return failErr(interrupted(ctx, err))
+			return failCheck(interrupted(ctx, err))
 		}
 		if err := snapshotCheckCopy(ctx, cwd, p, d); err != nil {
-			return failErr(interrupted(ctx, err))
+			return failCheck(interrupted(ctx, err))
 		}
 		return 0
 	case "mirror":
@@ -316,7 +316,7 @@ func runSnapshotStep(cwd string, args []string) int {
 			return usage(nil, cli.WordsError(remote.SnapshotStepFlag, args, "check-fit", "<snapshot>"))
 		}
 		if err := snapshotCheckFit(cwd, p, args[1]); err != nil {
-			return failErr(err)
+			return failCheck(err)
 		}
 		return 0
 	case "restore-look":
@@ -344,7 +344,7 @@ func runSnapshotStep(cwd string, args []string) int {
 			return usage(nil, cli.WordsError(remote.SnapshotStepFlag, args, "check-tars", "<snapshot>"))
 		}
 		if err := snapshotCheckTars(cwd, p, args[1], true); err != nil {
-			return failErr(err)
+			return failCheck(err)
 		}
 		return 0
 	case "restore-data":
@@ -376,14 +376,14 @@ func runSnapshotStep(cwd string, args []string) int {
 		}
 		d, err := readSnapshotData(ctx, cwd)
 		if err != nil {
-			return failErr(interrupted(ctx, err))
+			return failCheck(interrupted(ctx, err))
 		}
 		if len(d.data) == 0 {
 			report.Info("no release snapshot: no service has data (" + cli.DataLabel + "=true)")
 			return remote.SnapshotSkippedExit
 		}
 		if err := snapshotCheckCopy(ctx, cwd, p, d); err != nil {
-			return failErr(interrupted(ctx, err))
+			return failCheck(interrupted(ctx, err))
 		}
 		return 0
 	case "release-stopped":
@@ -457,7 +457,7 @@ func runSnapshotStep(cwd string, args []string) int {
 // (volumes are root's).
 func snapshotCheck(ctx context.Context, cwd string, p snapshotPaths, d *snapshotData, mirror bool) error {
 	if len(d.data) == 0 {
-		return errors.New("nothing to snapshot: no service has data (" + cli.DataLabel + "=true)")
+		return report.Refused(errors.New("nothing to snapshot: no service has data (" + cli.DataLabel + "=true)"))
 	}
 	var bad []string
 	for _, s := range d.data {
@@ -469,7 +469,7 @@ func snapshotCheck(ctx context.Context, cwd string, p snapshotPaths, d *snapshot
 		}
 	}
 	if len(bad) > 0 {
-		return &report.Failure{Msg: "no snapshot taken", Details: bad, Remedies: []report.Remedy{report.Fix("mount its data from ./mnt/<name> or a named volume, or that path read-only (:ro), or label a service without data " + cli.DataLabel + "=false")}}
+		return report.Refused(&report.Failure{Msg: "no snapshot taken", Details: bad, Remedies: []report.Remedy{report.Fix("mount its data from ./mnt/<name> or a named volume, or that path read-only (:ro), or label a service without data " + cli.DataLabel + "=false")}})
 	}
 	if err := ensureUtilImage(ctx); err != nil {
 		return err
@@ -490,8 +490,8 @@ func snapshotCheck(ctx context.Context, cwd string, p snapshotPaths, d *snapshot
 		need += max(data-mirrored, 0) * 11 / 10
 	}
 	if free := freeBytes(p.snaps); free < need {
-		return &report.Failure{Msg: fmt.Sprintf("not enough space for a snapshot at %s: %s needed (the data is %s), %s free: nothing stopped", p.snaps, size(need), size(data), size(free)),
-			Remedies: []report.Remedy{report.Fix("make room there: remove snapshots it no longer needs (--snapshots lists them, --snapshots remove removes one), or move the server's snapshots: root to a larger disk")}}
+		return report.Refused(&report.Failure{Msg: fmt.Sprintf("not enough space for a snapshot at %s: %s needed (the data is %s), %s free: nothing stopped", p.snaps, size(need), size(data), size(free)),
+			Remedies: []report.Remedy{report.Fix("make room there: remove snapshots it no longer needs (--snapshots lists them, --snapshots remove removes one), or move the server's snapshots: root to a larger disk")}})
 	}
 	return nil
 }

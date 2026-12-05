@@ -80,8 +80,13 @@ func releaseImages(projectName string, t *Target) string {
 	if holder == "" {
 		holder = "a release"
 	}
+	// img_checked is img for a check whose refusal's code the script reads (CheckCodesEnv: check,
+	// restore and rollback-target in the fetch's chain and a rollback's start).
+	imgArgs := []string{"--images", "--name", name, "--address", HintAddress(t)}
+	accept := ` ${` + ImagesAcceptEnv + `:+--accept "$` + ImagesAcceptEnv + `"} "$@"; }`
 	return fetch + `il_busy=
-img() { ` + devopsyCall(projectName, []string{"--images", "--name", name, "--address", HintAddress(t)}, false) + ` ${` + ImagesAcceptEnv + `:+--accept "$` + ImagesAcceptEnv + `"} "$@"; }
+img() { ` + devopsyCall(projectName, imgArgs, false) + accept + `
+img_checked() { ` + checkCall(projectName, imgArgs) + accept + `
 image_holders() {
   ih=
   ih_now=$(date +%s)

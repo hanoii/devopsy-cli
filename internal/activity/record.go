@@ -125,7 +125,8 @@ func OpenRecord(path string) (start Line, state string, ok bool) {
 	if start, ok = readRecord(f); !ok {
 		return Line{}, "", false
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); errors.Is(err, syscall.EWOULDBLOCK) {
+	// Shared, and let go with the file: a reader never holds off a sweep's test (Locked).
+	if held, _ := lockTest(f, syscall.LOCK_SH, 0); held {
 		return start, OpenRunning, true
 	}
 	return start, OpenCut, true
@@ -227,17 +228,28 @@ func Locked(path string) (locked bool, f *os.File) {
 	if err != nil {
 		return false, nil
 	}
-	for deadline := time.Now().Add(readerHold); ; time.Sleep(5 * time.Millisecond) {
-		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-		if !errors.Is(err, syscall.EWOULDBLOCK) || !time.Now().Before(deadline) {
-			break
-		}
-	}
-	if err != nil {
+	held, err := lockTest(f, syscall.LOCK_EX, readerHold)
+	if held || err != nil {
 		f.Close()
-		return errors.Is(err, syscall.EWOULDBLOCK), nil
+		return held, nil
 	}
 	return false, f
+}
+
+// lockTest is the one test of an operation's lock on f, the record's or a name around it: a lock
+// of how (flock's LOCK_SH or LOCK_EX), tried again for up to hold while another holds one. held
+// when another still does; else the lock is f's, until f is closed, or err where flock failed
+// otherwise.
+func lockTest(f *os.File, how int, hold time.Duration) (held bool, err error) {
+	for deadline := time.Now().Add(hold); ; time.Sleep(5 * time.Millisecond) {
+		err = syscall.Flock(int(f.Fd()), how|syscall.LOCK_NB)
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			return false, err
+		}
+		if !time.Now().Before(deadline) {
+			return true, nil
+		}
+	}
 }
 
 // Records are the records in dir by name, their names' parts (ParseRecordName): none for a dir

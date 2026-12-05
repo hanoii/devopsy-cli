@@ -336,6 +336,24 @@ func (e *Failure) Error() string {
 
 func (e *Failure) Unwrap() error { return e.Err }
 
+// Refusal marks Err as a check's refusal: what it checks is wrong (a role held, a variable
+// missing, a bind leaving its entry), against a check that could not tell (Docker not
+// answering, a file unreadable). Said as Err is; a check run by a server's script exits
+// remote.CheckRefusedExit for one (failCheck in cmd/devopsy), which its activity writes as
+// refused, any other failure as failed.
+type Refusal struct{ Err error }
+
+func (r *Refusal) Error() string { return r.Err.Error() }
+func (r *Refusal) Unwrap() error { return r.Err }
+
+// Refused is err marked as a check's refusal (Refusal), nil for nil.
+func Refused(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &Refusal{Err: err}
+}
+
 // Cause is the cause e says after its details, nil when its message holds it (Wrapf) or it
 // has none.
 func (e *Failure) Cause() error {

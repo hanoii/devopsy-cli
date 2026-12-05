@@ -19,7 +19,8 @@ import (
 // own labels of what the up would start, claiming them as a start does, after a fetch. For a
 // user with Docker of its own, behind no door, it says nothing and exits 0: its compose meets
 // no vet. Its exit is 0 when a start would pass, remote.CheckStartAgain for a refusal of the
-// moment, 1 for any other, a sudo or a door that failed with no refusal said by one error.
+// moment, remote.CheckRefusedExit for any other, 1 when it could not tell, a sudo or a door that
+// failed with no refusal said by one error.
 func runCheckStart(cwd string, args []string) int {
 	if len(args) > 1 || len(args) == 1 && args[0] != "images" {
 		return usage(nil, cli.WordsError(remote.CheckStartFlag, args, "[images]"))
@@ -63,9 +64,9 @@ func judgeExit(err error) int {
 	case err == nil:
 		return 0
 	case errors.As(err, &ee) && ee.ExitCode() == doorForNow:
-		return remote.CheckStartAgain
+		return checkCode(remote.CheckStartAgain)
 	case errors.As(err, &ee) && ee.ExitCode() == doorAskRefused:
-		return 1
+		return checkCode(remote.CheckRefusedExit)
 	}
 	report.Fail(fmt.Errorf("this server's check of what would start did not run: %w", err))
 	return 1

@@ -361,12 +361,15 @@ func warnProcesses(l *report.Logger, h setupHost, ref string, groups groupLookup
 	}
 }
 
-// doorFirewall runs script as root on the host with its network, through the util image
-// (writing the host's files when write), and says what of the project users' firewall the
-// host lacks from what it prints (remote.FirewallRead): the deploy user can neither
-// read nor change it.
-func doorFirewall(script string, write bool) ([]string, error) {
-	_, wrong, err := firewallJudged(context.Background(), firewallRun(script, write), true, true)
+// doorFirewallLoad loads the project users' firewall through run (remote.FirewallInstall's, as
+// root on the host through the util image) and says what of the chains it read is not as
+// devopsy loads them. A failure the run said itself (scriptExit) comes back as the outcome
+// alone (saidAbove): one error per failure.
+func doorFirewallLoad(run hostRun) ([]string, error) {
+	_, wrong, err := firewallJudged(context.Background(), run, true, true)
+	if scriptExit(err) {
+		return nil, saidAbove{msg: "the project users' firewall did not load: nothing else changed"}
+	}
 	return wrong, err
 }
 

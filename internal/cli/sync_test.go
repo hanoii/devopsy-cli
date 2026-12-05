@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,7 +17,9 @@ import (
 
 // SyncServices reads compose's configuration: data and stop from the
 // labels, binds under mnt as their top-level entries, profile services
-// included, depends_on and the restart policy.
+// included, depends_on and the restart policy. Labels it refuses are a
+// check's refusal (report.Refusal), what it could not read (no project,
+// compose failing) no refusal.
 //
 // Not parallel: it sets ComposeConfig.
 func TestSyncServices(t *testing.T) {
@@ -74,6 +77,25 @@ func TestSyncServices(t *testing.T) {
 	dir, services, err := SyncServices(root, []string{"A=1"})
 	if err != nil || dir != dot || len(gotEnv) != 1 {
 		t.Fatalf("%v %s %v", err, dir, gotEnv)
+	}
+	for name, c := range map[string]struct {
+		cwd     string
+		config  func(string, []string) ([]byte, error)
+		refusal bool
+	}{
+		"labels": {root, func(string, []string) ([]byte, error) {
+			return []byte(`{"services":{"x":{"labels":{"devopsy.data":"pause"}}}}`), nil
+		}, true},
+		"compose":    {root, func(string, []string) ([]byte, error) { return nil, ErrComposeConfig }, false},
+		"no project": {t.TempDir(), ComposeConfig, false},
+	} {
+		was := ComposeConfig
+		ComposeConfig = c.config
+		_, _, err := SyncServices(c.cwd, nil)
+		ComposeConfig = was
+		if err == nil || errors.As(err, new(*report.Refusal)) != c.refusal {
+			t.Errorf("%s: %v, a refusal %v, want %v", name, err, errors.As(err, new(*report.Refusal)), c.refusal)
+		}
 	}
 	want := []SyncService{
 		// logs excluded by its label.

@@ -72,43 +72,108 @@ type Position struct {
 const maxRead = 64 << 10
 
 // ReadSince reads the log at path and its rotated files (path.N, path.N.gz, the highest
-// oldest) for the lines since since: a rotated file last written before it is not opened.
+// oldest) for the lines since since: a rotated file last written before it is not read.
 // The log missing is an error (no log on this server); a rotated file that cannot be read is
 // listed in Unread.
-func ReadSince(path string, since time.Time) (Read, error) {
-	var r Read
-	rotated, err := rotatedFiles(path)
-	if err != nil {
-		return r, err
-	}
-	for _, f := range rotated {
-		if fi, err := os.Stat(f); err == nil && fi.ModTime().Before(since) {
-			continue
+func ReadSince(path string, since time.Time) (Read, error) { return readSince(path, since, nil) }
+
+// rereads bounds readSince's tries: a rotation is rare, two during one read rarer still.
+const rereads = 5
+
+// readSince is ReadSince, moved called after each try's listing of the rotated files (a test's
+// rotation). The live log is opened first (openPast, through a rotation's moments), then the
+// rotated files, all held while read: a rotation meanwhile (once all are open, the live log's
+// path another file or none, or the rotated files listed again not the ones held, which
+// logrotate shifts and compresses before it renames the live log) has every file read again,
+// as names have moved, so that each line is read once.
+func readSince(path string, since time.Time, moved func()) (Read, error) {
+	for try := 1; ; try++ {
+		r, again, err := readSinceOnce(path, since, moved, try < rereads)
+		if !again {
+			return r, err
 		}
-		if err := r.readFile(f, since); err != nil {
-			r.Unread = append(r.Unread, f)
-		}
 	}
-	if err := r.readLive(path, since); err != nil {
-		return r, err
-	}
-	return r, nil
 }
 
-// readLive reads the live log as readFile does, and where it stopped.
-func (r *Read) readLive(path string, since time.Time) error {
-	f, err := openRegular(path, os.O_RDONLY)
+// readSinceOnce is one try of readSince; again where a rotation moved the files during it and
+// another try is left (more), the last reading what it holds.
+func readSinceOnce(path string, since time.Time, moved func(), more bool) (r Read, again bool, err error) {
+	live, err := openPast(path, os.O_RDONLY)
 	if err != nil {
-		return err
+		return r, false, err
 	}
-	defer f.Close()
-	es, n, err := readLines(f, since, false)
+	defer live.Close()
+	rotated, err := rotatedFiles(path)
 	if err != nil {
-		return err
+		return r, false, err
+	}
+	if moved != nil {
+		moved()
+	}
+	var hs []held
+	defer func() {
+		for _, h := range hs {
+			if h.f != nil {
+				h.f.Close()
+			}
+		}
+	}()
+	for _, name := range rotated {
+		f, _ := openRegular(name, os.O_RDONLY)
+		hs = append(hs, held{name, f})
+	}
+	if fi, err := os.Lstat(path); more && (err != nil || !sameFile(fi, live) || rotatedMoved(path, hs)) {
+		return r, true, nil
+	}
+	for _, h := range hs {
+		if h.f == nil {
+			if fi, err := os.Stat(h.name); err != nil || !fi.ModTime().Before(since) {
+				r.Unread = append(r.Unread, h.name)
+			}
+			continue
+		}
+		if fi, err := h.f.Stat(); err == nil && fi.ModTime().Before(since) {
+			continue
+		}
+		if err := r.readFile(h.f, h.name, since); err != nil {
+			r.Unread = append(r.Unread, h.name)
+		}
+	}
+	es, n, err := readLines(live, since, false)
+	if err != nil {
+		return r, false, err
 	}
 	r.Entries = append(r.Entries, es...)
-	r.Live = Position{Ino: inoOf(f), Offset: n}
-	return nil
+	r.Live = Position{Ino: inoOf(live), Offset: n}
+	return r, false, nil
+}
+
+// held is a rotated file listed, f nil where it could not be opened.
+type held struct {
+	name string
+	f    *os.File
+}
+
+// rotatedMoved says whether path's rotated files, listed again, are no longer hs: another
+// listing, or a name another file now than the one opened, or gone since.
+func rotatedMoved(path string, hs []held) bool {
+	now, err := rotatedFiles(path)
+	if err != nil || len(now) != len(hs) {
+		return true
+	}
+	for i, h := range hs {
+		fi, err := os.Lstat(h.name)
+		if now[i] != h.name || err != nil || (h.f != nil && !sameFile(fi, h.f)) {
+			return true
+		}
+	}
+	return false
+}
+
+// sameFile says whether fi, a path's, is f's file, by its inode.
+func sameFile(fi os.FileInfo, f *os.File) bool {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return ok && uint64(st.Ino) == inoOf(f)
 }
 
 // inoOf is f's inode, 0 where it cannot tell.
@@ -121,44 +186,43 @@ func inoOf(f *os.File) uint64 {
 	return 0
 }
 
-// rotatedFiles are path's rotated files, the oldest (the highest number) first.
+// rotatedFiles are path's rotated files, one per number, the oldest (the highest number)
+// first: path.N over path.N.gz, which gzip writes beside it, cut short until it ends, path.N
+// removed only then.
 func rotatedFiles(path string) ([]string, error) {
 	names, err := filepath.Glob(path + ".*")
 	if err != nil {
 		return nil, err
 	}
-	type rotated struct {
-		name string
-		n    int
-	}
-	var rs []rotated
+	byNum := map[int]string{}
 	for _, name := range names {
-		num := strings.TrimSuffix(strings.TrimPrefix(name, path+"."), ".gz")
+		num, gz := strings.CutSuffix(strings.TrimPrefix(name, path+"."), ".gz")
 		n, err := strconv.Atoi(num)
 		if err != nil || n <= 0 {
 			continue
 		}
-		rs = append(rs, rotated{name, n})
+		if _, ok := byNum[n]; !ok || !gz {
+			byNum[n] = name
+		}
 	}
-	sort.Slice(rs, func(i, j int) bool { return rs[i].n > rs[j].n })
-	out := make([]string, len(rs))
-	for i, x := range rs {
-		out[i] = x.name
+	nums := make([]int, 0, len(byNum))
+	for n := range byNum {
+		nums = append(nums, n)
+	}
+	sort.Sort(sort.Reverse(sort.IntSlice(nums)))
+	out := make([]string, len(nums))
+	for i, n := range nums {
+		out[i] = byNum[n]
 	}
 	return out, nil
 }
 
-// readFile adds the lines of file since since, a .gz one decompressed, its last line kept with
-// no newline (a rotated file is written no more). Only a regular file is read, opened without
-// waiting: a pipe at its path would hold the reader.
-func (r *Read) readFile(file string, since time.Time) error {
-	f, err := openRegular(file, os.O_RDONLY)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
+// readFile adds the lines of f, the rotated file name, since since, a .gz one decompressed, its
+// last line kept with no newline (a rotated file is written no more). Only a regular file is
+// read, opened without waiting (openRegular): a pipe at its path would hold the reader.
+func (r *Read) readFile(f *os.File, name string, since time.Time) error {
 	var in io.Reader = f
-	if strings.HasSuffix(file, ".gz") {
+	if strings.HasSuffix(name, ".gz") {
 		z, err := gzip.NewReader(f)
 		if err != nil {
 			return err
@@ -280,37 +344,75 @@ func Parse(raw string) Entry {
 }
 
 // ReadOn reads the live log at path past pos (where a read ended, Read.Live): its whole lines,
-// a line still being written left for the next read, and where it ended. A rotation since pos
-// (the path another file) has the file read found as path.1 by its inode and read past pos to
-// its end, its last line kept, then the new file from its start; a file cut shorter than pos is
-// read from its start. The log missing, or new and not yet the reader's (a rotation's moments,
-// rotationGap, the writer's too), reads nothing, pos kept; an error only where it cannot be
-// opened otherwise.
+// a line still being written left for the next read, and where it ended (tail.read, which says
+// what a rotation since pos reads).
 func ReadOn(path string, pos Position) ([]Entry, Position, error) {
-	f, err := openRegular(path, os.O_RDONLY)
-	if errors.Is(err, fs.ErrNotExist) || rotationGap(path, err) {
-		return nil, pos, nil
+	t := tail{path: path, pos: pos}
+	defer t.close()
+	es, err := t.read()
+	return es, t.pos, err
+}
+
+// tail is a read of the live log at path past pos, the file read held in f across reads
+// (Follow) once opened: a rotation moves it under any name, and it is still the file read.
+type tail struct {
+	path string
+	f    *os.File
+	pos  Position
+}
+
+// read is the whole lines past t.pos, a line still being written left for the next read. A
+// rotation (the path another file) has the file read read to its end, its last line kept,
+// then the new file from its start: the file held, else the one found as path.1 by its inode
+// (a rotation before the first read); a file cut shorter than pos is read from its start. The
+// log missing, or new and not yet the reader's (a rotation's moments, rotationGap, the
+// writer's too), reads on in the file held, else nothing, pos kept; an error only where it
+// cannot be opened otherwise.
+func (t *tail) read() ([]Entry, error) {
+	nf, err := openRegular(t.path, os.O_RDONLY)
+	switch {
+	case errors.Is(err, fs.ErrNotExist) || rotationGap(t.path, err):
+		nf = nil
+	case err != nil:
+		return nil, err
 	}
-	if err != nil {
-		return nil, pos, err
-	}
-	defer f.Close()
 	var es []Entry
-	switch fi, serr := f.Stat(); {
-	case inoOf(f) != pos.Ino:
-		if pos.Ino != 0 {
-			es = readOld(path+".1", pos)
+	switch {
+	case nf == nil:
+	case inoOf(nf) != t.pos.Ino:
+		switch {
+		case t.f != nil:
+			es = readRest(t.f, t.pos)
+			t.close()
+		case t.pos.Ino != 0:
+			es = readOld(t.path+".1", t.pos)
 		}
-		pos = Position{Ino: inoOf(f)}
-	case serr == nil && fi.Size() < pos.Offset:
-		pos.Offset = 0
+		t.f, t.pos = nf, Position{Ino: inoOf(nf)}
+	case t.f == nil:
+		t.f = nf
+	default:
+		nf.Close()
 	}
-	if _, err := f.Seek(pos.Offset, io.SeekStart); err != nil {
-		return es, pos, err
+	if t.f == nil {
+		return es, nil
 	}
-	more, n, err := readLines(f, time.Time{}, false)
-	pos.Offset += n
-	return append(es, more...), pos, err
+	if fi, err := t.f.Stat(); err == nil && fi.Size() < t.pos.Offset {
+		t.pos.Offset = 0
+	}
+	if _, err := t.f.Seek(t.pos.Offset, io.SeekStart); err != nil {
+		return es, err
+	}
+	more, n, err := readLines(t.f, time.Time{}, false)
+	t.pos.Offset += n
+	return append(es, more...), err
+}
+
+// close lets the file held go.
+func (t *tail) close() {
+	if t.f != nil {
+		t.f.Close()
+		t.f = nil
+	}
 }
 
 // readOld is the lines of old past pos, to its end, its last line kept, where it is the file pos
@@ -324,6 +426,12 @@ func readOld(old string, pos Position) []Entry {
 	if inoOf(f) != pos.Ino {
 		return nil
 	}
+	return readRest(f, pos)
+}
+
+// readRest is the lines of f past pos, to its end, its last line kept: a file the log's
+// rotation moved, written no more.
+func readRest(f *os.File, pos Position) []Entry {
 	if _, err := f.Seek(pos.Offset, io.SeekStart); err != nil {
 		return nil
 	}
@@ -332,19 +440,21 @@ func readOld(old string, pos Position) []Entry {
 }
 
 // Follow calls fn with each whole line written to the live log at path past pos, polling it
-// every each (ReadOn), until ctx ends. An error only where the log cannot be opened.
+// every each (tail.read, the file read held across polls), until ctx ends. An error only where
+// the log cannot be opened.
 func Follow(ctx context.Context, path string, pos Position, each time.Duration, fn func(Entry)) error {
+	t := tail{path: path, pos: pos}
+	defer t.close()
 	tick := time.NewTicker(each)
 	defer tick.Stop()
 	for {
-		es, next, err := ReadOn(path, pos)
+		es, err := t.read()
 		if err != nil {
 			return err
 		}
 		for _, e := range es {
 			fn(e)
 		}
-		pos = next
 		select {
 		case <-ctx.Done():
 			return nil
