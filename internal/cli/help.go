@@ -247,7 +247,7 @@ instance and project .env come below it.
     dev:
       parent: prod
 `,
-	"--init": `Usage: devopsy --init [project]
+	"--init": `Usage: devopsy --init [<project>]
 
 Writes .devopsy/config.yaml in the project devopsy finds from here, else
 in a new .devopsy/ here: the project's name on servers (its directory and
@@ -408,7 +408,7 @@ Without a target, --reload runs the reload step under defaults: in place,
 once compose's required variables are set.
 `,
 	"--releases": `Usage: devopsy @<target> --releases [--borders | --no-borders]
-       devopsy @<target> --releases remove <id|failed>... [--yes]
+       devopsy @<target> --releases remove <id>|failed... [--yes]
 
 Lists the releases on the target, newest first: id, who made it, mode,
 branch and commit (+dirty when made with uncommitted changes), FAILED
@@ -525,8 +525,8 @@ your checkout). The values of the
 variables the release's config.yaml names in secrets: print as ***, unless
 --show.
 `,
-	"--debug": `Usage: devopsy @<target> --debug [env [--show] [VAR...] | capabilities | labels | imports]
-       devopsy --debug [topic]
+	"--debug": `Usage: devopsy @<target> --debug [env [--show] [<VAR>...] | capabilities | labels | imports]
+       devopsy --debug [<topic>]
 
 devopsy --debug, run in the current release on the server: without a topic,
 the server's devopsy and docker versions and the project; env, where each
@@ -560,8 +560,8 @@ releases when they are pruned.
 Local steps' own output is not in it: it stays on your screen, which
 keeps their terminal (docker's progress, colors).
 `,
-	"--shell": `Usage: devopsy @<target> --shell [service] [exec options...] [-- command...]
-       devopsy --shell [service] [exec options...] [-- command...]
+	"--shell": `Usage: devopsy @<target> --shell [<service>] [<exec options>...] [-- <command>...]
+       devopsy --shell [<service>] [<exec options>...] [-- <command>...]
 
 A shell in a container of the current release, as devopsy --shell runs it
 ` + vocab.NoTarget + `: the project's shell capability
@@ -629,8 +629,8 @@ environments' DEVOPSY_SERVER_<ENVIRONMENT> and
 DEVOPSY_SERVER_<INSTANCE>__<ENVIRONMENT> name (the caller's environment, then
 .devopsy/.env).
 `,
-	"--upgrade": `Usage: devopsy @<server> --upgrade [vX.Y.Z]
-       devopsy --upgrade [vX.Y.Z]
+	"--upgrade": `Usage: devopsy @<server> --upgrade [<vX.Y.Z>]
+       devopsy --upgrade [<vX.Y.Z>]
 
 Replaces the server's devopsy with the latest release, or vX.Y.Z, as the
 deploy user, who owns it. devopsy --upgrade does the same where it runs. On a
@@ -843,7 +843,7 @@ User and Port as the target and ssh -G resolve them, then suggestions,
 commented out: connection sharing (one connection for all of a release's
 sessions instead of a handshake each) and keepalives. It never connects.
 `,
-	"--vars": `Usage: devopsy @<target> --vars [--show | get KEY | set [--show] KEY... | unset KEY...]
+	"--vars": `Usage: devopsy @<target> --vars [--show | get <KEY> | set [--show] <KEY>... | unset <KEY>...]
        devopsy @<target> --vars-instance [...]
        devopsy @<server> --vars-project [...]
 
@@ -988,7 +988,8 @@ Examples:
   devopsy @devopsy@vm1: --project-users
 `,
 	"--ssh-keys": `Usage: devopsy @<server> --ssh-keys [--for <project>] [list | add <public key file> [--restricted] | remove <fingerprint or comment>]
-       devopsy [@<server>] --ssh-keys-generate [<name>] [--out <file>] [--for <project>] [--restricted]
+       devopsy --ssh-keys-generate [<name>] [--out <file>]
+       devopsy @<server> --ssh-keys-generate [<name>] [--out <file>] [--for <project>] [--restricted]
 
 The keys that may log in as the deploy user on the server: its
 ~/.ssh/authorized_keys, edited over the usual session as that user, no
@@ -1044,7 +1045,7 @@ shell's startup file:
 The script asks devopsy at every Tab, so it follows the installed version,
 and never connects to a server.
 `,
-	"--context-hash": `Usage: devopsy --context-hash [service]
+	"--context-hash": `Usage: devopsy --context-hash [<service>]
 
 Prints a hash of what the service's image is built from at HEAD (the
 only service with a build: when none is named): the build context as
@@ -1111,15 +1112,15 @@ func init() {
 }
 
 // DebugHelp is `devopsy --debug --help`.
-const DebugHelp = `Usage: devopsy --debug [topic]
+const DebugHelp = `Usage: devopsy --debug [<topic>]
 
 What devopsy sees and computes. Without a topic: versions, the project,
 environments and aliases. Topics:
 
-  environments [name] [--yaml]
+  environments [<name>] [--yaml]
                  environments and aliases with where each value comes from
                  (any address resolved)
-  env [--show] [VAR...]
+  env [--show] [<VAR>...]
                  the variables devopsy loads and computes (or the ones
                  named), with every place that defines each: the one in
                  use first, then the overridden ones. Secrets masked

@@ -83,7 +83,7 @@ func runVars(t *remote.Target, flag string, args []string, lookup func(string) (
 	switch action {
 	case "", "list", "get":
 		if action == "get" && len(args) == 0 {
-			return usage(t, cli.UsageError{Flag: flag + " get", Needs: "KEY"})
+			return usage(t, cli.UsageError{Flag: flag + " get", Needs: "<KEY>"})
 		}
 		if action == "get" && len(args) > 1 {
 			return usage(t, cli.UsageError{Flag: flag + " get", Word: args[1]})
@@ -168,7 +168,7 @@ func runVars(t *remote.Target, flag string, args []string, lookup func(string) (
 
 	case "set":
 		if len(args) == 0 {
-			return usage(t, cli.UsageError{Flag: flag + " set", Needs: "KEY..."})
+			return usage(t, cli.UsageError{Flag: flag + " set", Needs: "<KEY>..."})
 		}
 		args = unique(args)
 		if t.Project != nil && t.Project.Dir != "" {
@@ -192,7 +192,7 @@ func runVars(t *remote.Target, flag string, args []string, lookup func(string) (
 
 	case "unset":
 		if len(args) == 0 {
-			return usage(t, cli.UsageError{Flag: flag + " unset", Needs: "KEY..."})
+			return usage(t, cli.UsageError{Flag: flag + " unset", Needs: "<KEY>..."})
 		}
 		args = unique(args)
 		return editVars(t, level, remote.VarsUnsetScript(t, level, args), strings.Join(args, "\n")+"\n", "unset", args, nil)
