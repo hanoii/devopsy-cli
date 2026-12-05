@@ -4,9 +4,12 @@
 package testfile
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 )
 
@@ -18,10 +21,28 @@ import (
 // binary that wrote the fake (killed or timed out, so no cleanup of its runs): nothing else ends
 // a wait its test never ends, and the fake would hold whatever waits on it (a server's script,
 // its session, devopsy) past its test and its run.
-var Waits = waits(os.Getpid())
+var Waits = waits(os.Getpid(), bounds)
 
-// waits is Waits for the test binary pid.
-func waits(pid int) string {
+// bounds is where a wait whose seconds went by first, its file not there (waitFor) or still there
+// (waitGone), writes that file's path, a line each: a hold its test never let go, which costs the
+// run its whole bound (the Checks), where the path's test directory names the test.
+var bounds = filepath.Join(os.TempDir(), fmt.Sprintf("devopsy-test-bounds-%d", os.Getpid()))
+
+// BoundsReached is what the waits that reached their bound in this test binary waited on, a
+// line each, and empties it: the binary's TestMain fails the run on any.
+func BoundsReached() (string, error) {
+	data, err := os.ReadFile(bounds)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return string(data), os.Remove(bounds)
+}
+
+// waits is Waits for the test binary pid, writing a bound reached to the file reached.
+func waits(pid int, reached string) string {
 	alive := `kill -0 ` + strconv.Itoa(pid) + ` 2>/dev/null`
 	// A bound is one timer, a sleep of its seconds checked with the kill builtin, never the
 	// clock read on every poll nor polls counted: under a parallel suite's load a poll takes
@@ -32,14 +53,17 @@ func waits(pid int) string {
 	return `wf_start() { wf_t=; [ -z "${1:-}" ] || { sleep "$1" </dev/null >/dev/null 2>&1 & wf_t=$!; }; }
 wf_on() { ` + alive + ` && { [ -z "$wf_t" ] || kill -0 "$wf_t" 2>/dev/null; }; }
 wf_stop() { [ -z "$wf_t" ] || kill "$wf_t" 2>/dev/null; wf_t=; return 0; }
+wf_reached() { [ -n "$wf_t" ] && ! kill -0 "$wf_t" 2>/dev/null && ` + alive + ` && echo "$1" >>` + quote(reached) + ` 2>/dev/null; return 0; }
 waitFor() {
   wf_start "${2:-}"
   while [ ! -e "$1" ] && [ -d "${1%/*}" ] && wf_on; do sleep 0.1; done
+  [ -e "$1" ] || [ ! -d "${1%/*}" ] || wf_reached "$1"
   wf_stop
 }
 waitGone() {
   wf_start "${2:-}"
   while [ -e "$1" ] && wf_on; do sleep 0.1; done
+  [ ! -e "$1" ] || wf_reached "$1"
   wf_stop
 }
 waitEnd() {
@@ -47,6 +71,11 @@ waitEnd() {
   return 0
 }
 `
+}
+
+// quote is s as one word of sh.
+func quote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // Write is os.WriteFile for a file a test runs (a fake, a script), holding

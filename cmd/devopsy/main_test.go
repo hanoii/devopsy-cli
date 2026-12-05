@@ -130,6 +130,12 @@ func TestMain(m *testing.M) {
 		fmt.Fprintf(os.Stderr, "the tests left the environment changed:\nbefore: %q\nafter: %q\n", environ, now)
 		code = 1
 	}
+	// A fake's wait whose bound came first: a hold its test never let go, which costs every run
+	// that bound (Checks).
+	if reached, err := testfile.BoundsReached(); err != nil || reached != "" {
+		fmt.Fprintf(os.Stderr, "fakes' waits reached their bound, their holds never let go by their tests (%v):\n%s", err, reached)
+		code = 1
+	}
 	// A call a fake docker refused fails a test only through devopsy's exit or words, which
 	// may take the refusal for an answer: every one recorded fails the run, and so does a fake
 	// that saw the session's proof (proofKept), a frame the operator showed unread and a line

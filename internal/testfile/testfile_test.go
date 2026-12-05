@@ -16,7 +16,8 @@ import (
 // seconds went by, once its test's directory is gone, or once the test binary is, and a wait for
 // the test's end alone (waitEnd) with the last two: a wait its test never ends (the test failed,
 // or its binary was killed or timed out) never holds the fake, and whatever waits on it, past
-// the test and its run. Without any of them it waits.
+// the test and its run. Without any of them it waits. Its seconds gone by first, and only then,
+// it writes what it waited on where the test binary's TestMain reads it (BoundsReached).
 func TestWaitsEndWithTheirTest(t *testing.T) {
 	t.Parallel()
 	gone := func(t *testing.T, dir string, _ *exec.Cmd) {
@@ -75,7 +76,8 @@ func TestWaitsEndWithTheirTest(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = binary.Process.Kill(); _ = binary.Wait() })
 			fake := filepath.Join(tmp, "fake")
-			if err := Write(fake, []byte("#!/bin/sh\n"+waits(binary.Process.Pid)+c.wait+" \"$1\" $2\n"), 0o755); err != nil {
+			reached := filepath.Join(tmp, "bounds")
+			if err := Write(fake, []byte("#!/bin/sh\n"+waits(binary.Process.Pid, reached)+c.wait+" \"$1\" $2\n"), 0o755); err != nil {
 				t.Fatal(err)
 			}
 			on := filepath.Join(dir, "go")
@@ -103,6 +105,17 @@ func TestWaitsEndWithTheirTest(t *testing.T) {
 			case <-ended:
 			case <-time.After(2 * time.Second):
 				t.Fatal("the wait went on")
+			}
+			got, err := os.ReadFile(reached)
+			if err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			want := ""
+			if c.seconds != "" {
+				want = on + "\n"
+			}
+			if string(got) != want {
+				t.Errorf("the bounds reached read %q, want %q", got, want)
 			}
 		})
 	}
