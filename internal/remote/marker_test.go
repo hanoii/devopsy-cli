@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/report"
+	"github.com/hanoii/devopsy-cli/internal/testfile"
 )
 
 // recorded is a report.Sink keeping what it took as one string: plain bytes as they came, a
@@ -305,12 +306,12 @@ func TestSSHNoInterrupt(t *testing.T) {
 		}
 	}()
 	for _, script := range []string{
-		"echo running; exec sleep 3600",
+		testfile.Waits + "echo running; waitEnd " + Quote(bin),
 		// Its output held by another process past ssh's end, as a ControlMaster holds a mux
 		// client's until the session's command ends.
-		"sleep 3600 & echo $! >" + Quote(holder) + "; echo running; exec sleep 3600",
+		testfile.Waits + "waitEnd " + Quote(bin) + " & echo $! >" + Quote(holder) + "; echo running; waitEnd " + Quote(bin),
 		// An ssh that takes every signal it can, none of which may be the cancel.
-		"for s in INT TERM HUP QUIT USR1 USR2 ALRM; do trap \"echo $s >>" + Quote(caught) + "\" $s; done; echo running; while :; do sleep 0.1; done",
+		testfile.Waits + "for s in INT TERM HUP QUIT USR1 USR2 ALRM; do trap \"echo $s >>" + Quote(caught) + "\" $s; done; echo running; waitEnd " + Quote(bin),
 	} {
 		ctx, cancel := context.WithCancel(context.Background())
 		type result struct {
@@ -363,7 +364,8 @@ func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
 // Not parallel: it sets DEVOPSY_SSH_COMMAND (t.Setenv).
 func TestSSHInterruptWindowFromSSHsEnd(t *testing.T) {
 	sessionEndSSH(t)
-	holder := filepath.Join(t.TempDir(), "holder")
+	dir := t.TempDir()
+	holder := filepath.Join(dir, "holder")
 	defer func() {
 		if pid, err := strconv.Atoi(strings.TrimSpace(readFile(holder))); err == nil {
 			_ = syscall.Kill(pid, syscall.SIGKILL)
@@ -373,7 +375,7 @@ func TestSSHInterruptWindowFromSSHsEnd(t *testing.T) {
 	interrupts.Took()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	code, err := Call{Target: &Target{Host: "h"}, Script: "sleep 3600 & echo $! >" + Quote(holder) + "; exit 255", Stdin: strings.NewReader(""),
+	code, err := Call{Target: &Target{Host: "h"}, Script: testfile.Waits + "waitEnd " + Quote(dir) + " & echo $! >" + Quote(holder) + "; exit 255", Stdin: strings.NewReader(""),
 		Stdout: io.Discard, Stderr: io.Discard, Steered: true, Interrupted: interrupts}.Run(ctx)
 	if code != InterruptedExit || err != nil {
 		t.Errorf("a session that ended 255 right after its caller's interrupt, its output held: %d %v, want %d", code, err, InterruptedExit)

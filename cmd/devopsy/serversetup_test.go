@@ -2442,21 +2442,19 @@ func TestServerSetupHoldsBesideALoadUnderWay(t *testing.T) {
 	bin := filepath.Join(filepath.Dir(host), "bin")
 	moveAside(t, bin, "systemctl")
 	write(t, filepath.Join(bin, "systemctl"), `#!/bin/sh
-h=$DEVOPSY_INTERNAL_HOST_ROOT
+`+testfile.Waits+`h=$DEVOPSY_INTERNAL_HOST_ROOT
 if [ "$*" = "show -p ControlGroup --value docker.service" ] && [ ! -e "$h/other-load.began" ] && [ -e "$h/fwresult" ]; then
   ( FAKE_OTHER_LOAD=1 "$h`+remote.FirewallScript+`" >"$h/other-load.out" 2>&1 </dev/null; : >"$h/other-load.done" ) >/dev/null 2>&1 </dev/null &
-  n=0
-  while [ ! -e "$h/other-load.began" ] && [ "$n" -lt 3000 ]; do sleep 0.02; n=$((n + 1)); done
+  waitFor "$h/other-load.began" 60
 fi
 exec "$(dirname "$0")/orig/systemctl" "$@"
 `, 0o755)
 	moveAside(t, bin, "iptables-restore")
 	write(t, filepath.Join(bin, "iptables-restore"), `#!/bin/sh
-h=$DEVOPSY_INTERNAL_HOST_ROOT
+`+testfile.Waits+`h=$DEVOPSY_INTERNAL_HOST_ROOT
 if [ -n "${FAKE_OTHER_LOAD:-}" ]; then
   : >"$h/other-load.began"
-  n=0
-  while [ ! -e "$h/other-load.go" ] && [ "$n" -lt 3000 ]; do sleep 0.02; n=$((n + 1)); done
+  waitFor "$h/other-load.go" 60
 fi
 exec "$(dirname "$0")/orig/iptables-restore" "$@"
 `, 0o755)

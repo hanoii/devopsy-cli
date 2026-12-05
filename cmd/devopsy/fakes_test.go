@@ -1,5 +1,7 @@
 package main
 
+import "github.com/hanoii/devopsy-cli/internal/testfile"
+
 // syncFakeDocker logs every call, with its compose project, to
 // $DOCKER_LOG, answers compose config and ps for a project whose app
 // has data copied as volumes (devopsy.data=true) and db too, stopped own
@@ -21,7 +23,7 @@ package main
 // is app's devopsy.mnt.owner, FAKE_DB_OWNER db's. devopsy-util is there
 // and fresh unless FAKE_UTIL_* say otherwise (below).
 var syncFakeDocker = `#!/bin/sh
-` + dockerKept + killParent + `# devopsy's own compose file (images.ComposeFile) is left out of the log:
+` + dockerKept + killParent + testfile.Waits + `# devopsy's own compose file (images.ComposeFile) is left out of the log:
 # the tests here match the project's compose commands. A sed only where
 # it has something to do: the fake runs thousands of times, and macOS
 # makes every process dear. printf, not echo: dash's echo would turn a script's \036 into the
@@ -199,7 +201,7 @@ vols="$DOCKER_LOG.vol"
 ` + fakeRequired + `# FAKE_RUN_WAIT: a docker run whose arguments hold $FAKE_RUN_WAIT_ON (a
 # long check, copy or tar) takes until $FAKE_RUN_WAIT.go exists, or its
 # client is killed.
-if [ -n "${FAKE_RUN_WAIT:-}" ]; then case "$*" in "run "*"$FAKE_RUN_WAIT_ON"*) : >"$FAKE_RUN_WAIT"; n=0; while [ ! -e "$FAKE_RUN_WAIT.go" ] && [ $n -lt 200 ]; do sleep 0.1; n=$((n + 1)); done ;; esac; fi
+if [ -n "${FAKE_RUN_WAIT:-}" ]; then case "$*" in "run "*"$FAKE_RUN_WAIT_ON"*) : >"$FAKE_RUN_WAIT"; waitFor "$FAKE_RUN_WAIT.go" 20 ;; esac; fi
 case "$*" in
   # A root run on the host (hostRun): its chrooted script run here, on the test's host root
   # (remote.HostRootEnv) as the script's first argument already says.
@@ -260,8 +262,8 @@ case "$*" in
     # rename: a test that sees it reads the pid, never an empty file.
     # FAKE_STOPPED_WAIT: the same once the services are stopped (a
     # devopsy killed then: its orphaned stop never races the settle).
-    if [ -n "${FAKE_STOPPED_WAIT:-}" ]; then after stop "$@" >> "$stopped"; echo $PPID >"$FAKE_STOPPED_WAIT.pid" && mv "$FAKE_STOPPED_WAIT.pid" "$FAKE_STOPPED_WAIT"; n=0; while [ ! -e "$FAKE_STOPPED_WAIT.go" ] && [ $n -lt 200 ]; do sleep 0.1; n=$((n + 1)); done; exit 0; fi
-    if [ -n "${FAKE_STOP_WAIT:-}" ]; then echo $PPID >"$FAKE_STOP_WAIT.pid" && mv "$FAKE_STOP_WAIT.pid" "$FAKE_STOP_WAIT"; n=0; while [ ! -e "$FAKE_STOP_WAIT.go" ] && [ $n -lt 200 ]; do sleep 0.1; n=$((n + 1)); done; fi
+    if [ -n "${FAKE_STOPPED_WAIT:-}" ]; then after stop "$@" >> "$stopped"; echo $PPID >"$FAKE_STOPPED_WAIT.pid" && mv "$FAKE_STOPPED_WAIT.pid" "$FAKE_STOPPED_WAIT"; waitFor "$FAKE_STOPPED_WAIT.go" 20; exit 0; fi
+    if [ -n "${FAKE_STOP_WAIT:-}" ]; then echo $PPID >"$FAKE_STOP_WAIT.pid" && mv "$FAKE_STOP_WAIT.pid" "$FAKE_STOP_WAIT"; waitFor "$FAKE_STOP_WAIT.go" 20; fi
     after stop "$@" >> "$stopped"
     # FAIL_STOP: a stop that fails partway, its services stopped.
     [ "${FAIL_STOP:-}" != "${COMPOSE_PROJECT_NAME:-}" ] || exit 1
@@ -270,7 +272,7 @@ case "$*" in
     [ -z "${FAIL_STOP_IF:-}" ] || [ ! -e "$FAIL_STOP_IF" ] || exit 1 ;;
   *" start "*)
     # FAKE_START_WAIT: a start that takes until $FAKE_START_WAIT.go exists.
-    if [ -n "${FAKE_START_WAIT:-}" ]; then : >"$FAKE_START_WAIT"; n=0; while [ ! -e "$FAKE_START_WAIT.go" ] && [ $n -lt 200 ]; do sleep 0.1; n=$((n + 1)); done; fi
+    if [ -n "${FAKE_START_WAIT:-}" ]; then : >"$FAKE_START_WAIT"; waitFor "$FAKE_START_WAIT.go" 20; fi
     # FAKE_KILL_START: the devopsy starting them killed outright (SIGKILL,
     # the OOM killer) as they start.
     [ -z "${FAKE_KILL_START:-}" ] || { killParent; exit 137; }
@@ -331,7 +333,7 @@ case "$*" in
     # until $FAKE_UP_WAIT.go exists.
     # Its caller killed meanwhile, it changes nothing: the script's settle
     # then starts what was stopped, never raced by this one's state write.
-    if [ -n "${FAKE_UP_WAIT:-}" ]; then echo $PPID >"$FAKE_UP_WAIT.pid" && mv "$FAKE_UP_WAIT.pid" "$FAKE_UP_WAIT"; n=0; while [ ! -e "$FAKE_UP_WAIT.go" ] && [ $n -lt 200 ]; do sleep 0.1; n=$((n + 1)); done; kill -0 "$PPID" 2>/dev/null || exit 1; fi
+    if [ -n "${FAKE_UP_WAIT:-}" ]; then echo $PPID >"$FAKE_UP_WAIT.pid" && mv "$FAKE_UP_WAIT.pid" "$FAKE_UP_WAIT"; waitFor "$FAKE_UP_WAIT.go" 20; kill -0 "$PPID" 2>/dev/null || exit 1; fi
     # FAKE_UP_MKDIR: an up that makes that directory (where a file
     # devopsy writes next goes, so the write fails).
     [ -z "${FAKE_UP_MKDIR:-}" ] || mkdir -p "$FAKE_UP_MKDIR"
@@ -456,7 +458,7 @@ case "$*" in
   # path to give (give, ownEntry's) unless FAKE_OWNED says all is owned.
   # FAKE_OWNERS_WAIT: each takes until $FAKE_OWNERS_WAIT.go exists.
   "run --rm --name devopsy-owners-"*|"run --rm --name devopsy-sync-"*"-owners-"*|"run --rm --name devopsy-import-"*"-owners-"*)
-    if [ -n "${FAKE_OWNERS_WAIT:-}" ]; then : >"$FAKE_OWNERS_WAIT"; n=0; while [ ! -e "$FAKE_OWNERS_WAIT.go" ] && [ $n -lt 200 ]; do sleep 0.1; n=$((n + 1)); done; fi
+    if [ -n "${FAKE_OWNERS_WAIT:-}" ]; then : >"$FAKE_OWNERS_WAIT"; waitFor "$FAKE_OWNERS_WAIT.go" 20; fi
     [ -n "${FAKE_OWNED:-}" ] || echo give
     [ -z "${FAIL_OWNERS:-}" ] || exit "$FAIL_OWNERS" ;;
   "run --rm --name devopsy-sync-"*"-wipe "*)
@@ -529,7 +531,7 @@ case "$*" in
     # outright (SIGKILL, the OOM killer).
     [ -z "${FAKE_KILL_SNAPSHOT_TAR:-}" ] || { killParent; exit 137; }
     # FAKE_SLOW_TAR: a tar that takes until $FAKE_SLOW_TAR.go exists.
-    if [ -n "${FAKE_SLOW_TAR:-}" ]; then : >"$FAKE_SLOW_TAR"; n=0; while [ ! -e "$FAKE_SLOW_TAR.go" ] && [ $n -lt 200 ]; do sleep 0.1; n=$((n + 1)); done; fi
+    if [ -n "${FAKE_SLOW_TAR:-}" ]; then : >"$FAKE_SLOW_TAR"; waitFor "$FAKE_SLOW_TAR.go" 20; fi
     # From the mirror (-v <mirror>:/m:ro), or a take without one from the
     # data itself: -v <mnt>:/m/mnt:ro, -v <volume>:/m/volumes/<key>:ro.
     # ... sh <dir> <entry> <file> <uid:gid>, the file in -v <dir>:/o.
@@ -562,7 +564,7 @@ case "$*" in
   "run --rm --name devopsy-sync-"*|"run --rm --name devopsy-snapshot-"*)
     [ -z "${FAIL_RSYNC:-}" ] || exit "$FAIL_RSYNC"
     # FAKE_SLOW_RSYNC: the copy says nothing until $FAKE_SLOW_RSYNC.go exists, 20 s at most.
-    if [ -n "${FAKE_SLOW_RSYNC:-}" ]; then touch "$FAKE_SLOW_RSYNC"; n=0; while [ ! -e "$FAKE_SLOW_RSYNC.go" ] && [ $n -lt 200 ]; do sleep 0.1; n=$((n + 1)); done; fi
+    if [ -n "${FAKE_SLOW_RSYNC:-}" ]; then touch "$FAKE_SLOW_RSYNC"; waitFor "$FAKE_SLOW_RSYNC.go" 20; fi
     # FAKE_SLOW_STOPPED: a snapshot's stopped pass that takes 20 s.
     case "$*" in *-stopped-*) [ -z "${FAKE_SLOW_STOPPED:-}" ] || { touch "$FAKE_SLOW_STOPPED"; exec sleep 20; } ;; esac
     # $DOCKER_LOG.mirrorhook: what happens on the server while a take's
@@ -672,8 +674,8 @@ exit 0
 // syncFakeSSH runs a session's script here (its last argument) through sshd, as a server's
 // sshd would, logging the options of each, and answers ssh -G from the destination and its
 // -p. Like a server, it forwards the agent only when asked.
-const syncFakeSSH = `#!/bin/sh
-if [ "$1" = -G ]; then
+var syncFakeSSH = `#!/bin/sh
+` + testfile.Waits + `if [ "$1" = -G ]; then
   port=22
   [ "$2" != -p ] || { port=$3; shift 2; }
   case $2 in *@*) echo "user ${2%@*}" ;; esac
@@ -729,7 +731,7 @@ case "$s" in *"--import "*) if [ -n "${FAKE_SSH_LOST_RUNNING:-}" ]; then
   sshd sh -c "$s" <&3 >"$fifo" 2>&1 &
   cat "$fifo" >&2 &
   reader=$!
-  while [ ! -e "$FAKE_SSH_LOST_RUNNING" ]; do sleep 0.1; done
+  waitFor "$FAKE_SSH_LOST_RUNNING"
   kill $reader 2>/dev/null
   echo "Read from remote host one: Operation timed out" >&2
   exit 255
@@ -746,7 +748,7 @@ case "$s" in *sync-services*import*) if [ -n "${FAKE_IMPORT_DETACH:-}" ]; then s
 # file named exists), as a dropped connection would end it.
 case "$s" in *"ready for sync in"*) if [ -n "${FAKE_HOLDER_DIE:-}" ]; then
   sshd sh -c "$s" <&3 & pid=$!
-  while [ ! -e "$FAKE_HOLDER_DIE" ]; do sleep 0.1; done
+  waitFor "$FAKE_HOLDER_DIE"
   # dash runs the inner sh as a child instead of exec'ing it: kill both, the sshd by SIGKILL,
   # since a dropped connection ends it whatever signals its ssh came with ignored.
   pkill -P $pid 2>/dev/null; kill -9 $pid 2>/dev/null; wait $pid 2>/dev/null; exit 255
