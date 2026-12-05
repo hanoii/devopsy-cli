@@ -734,6 +734,42 @@ func TestDoorPullPastFailuresWarns(t *testing.T) {
 	}
 }
 
+// A registry that does not answer a claim's read within its time (registryWait, runCut.stalls)
+// is the registry's failure at the pull verb, as one that refuses the read is: under
+// --ignore-pull-failures the pull goes on past it and exits 0, never ending as the door's
+// refusal of what a registry served, which is logged and ends the pull past the flag.
+// Bug (fourth review round): since the stall became a wait (02c6b8e) it is a waitEnded and no
+// registryFailure, so doorSide.pull ends on it as the door's refusal, exit 1 and logged in
+// refused.log, whatever --ignore-pull-failures says; it read as errNoRead before, a registry's
+// failure.
+func TestDoorPullPastASilentRegistry(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	fake := doorImageFake(t, dir)
+	image := "registry.example.com/shop/web:1"
+	fakeManifest(t, dir, plainManifest("web"), image)
+	// The fake's registry, silent on a manifest's read past the read's time.
+	slow := filepath.Join(dir, "slow")
+	write(t, slow, "#!/bin/sh\ncase \"$*\" in 'buildx imagetools inspect --raw '*) touch '"+filepath.Join(dir, "reading")+"'; exec sleep 30 ;; esac\nexec '"+fake+"' \"$@\"\n", 0o755)
+	// As doorComposeHelper's side, a request handed over, with the read's time short.
+	side := &doorSide{handedOver: true, policy: door.Policy{Project: "shop", User: "devopsy-shop", Space: filepath.Join(dir, "space"), Tree: dir, ForbiddenIDs: []int{0}},
+		real: slow, imagesRoot: dir, env: []string{"PATH=" + os.Getenv("PATH")}, registryWait: 200 * time.Millisecond}
+	file := map[string]any{"name": "shop-prod", "services": map[string]any{"web": map[string]any{
+		"image": image, "user": "10001:10001", "security_opt": []any{"no-new-privileges"},
+	}}}
+	start := time.Now()
+	code := side.pull(filepath.Join(dir, "none.json"), file, "", dir, []string{"pull", "--ignore-pull-failures"})
+	if time.Since(start) > 20*time.Second {
+		t.Fatalf("the pull outlasted its registry's read time: %s", time.Since(start))
+	}
+	if !fileExists(filepath.Join(dir, "reading")) {
+		t.Fatalf("the control: the pull never read its registry:\n%s", readString(filepath.Join(dir, "calls")))
+	}
+	if code != 0 {
+		t.Errorf("a pull past a registry silent past its read's time: exit %d, want 0 (--ignore-pull-failures)", code)
+	}
+}
+
 // What the door keeps for its user (its logins, its record of claimed images) is written only
 // while the user has a key, under the record's lock: --project-users remove empties its keys
 // and then takes that lock to remove both, so a request past its sudo before the removal
