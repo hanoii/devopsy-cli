@@ -78,7 +78,8 @@ func TestRestoreAgainBringsBackRemoved(t *testing.T) {
 // warning alone left it down for good, the mark and the record gone. The
 // operation finishes, then fails (exit 1), its end live-services-down naming
 // them, as its left-down note does once they were found: it ended ok with a
-// service down. In the restart of the release before, after a release's run
+// service down. A release runs its local after steps before it fails, as its
+// remote ones. In the restart of the release before, after a release's run
 // step failed, they leave it rolled-back-down.
 func TestLeftDownStartFailsStaysRecorded(t *testing.T) {
 	t.Parallel()
@@ -114,6 +115,12 @@ func TestLeftDownStartFailsStaysRecorded(t *testing.T) {
 			s.releaseProd(nil)
 			s.releaseProd(nil)
 			base := filepath.Join(s.root, "shop", "prod")
+			ran := filepath.Join(t.TempDir(), "after-ran")
+			if c.kind == activity.KindRelease {
+				config := filepath.Join(s.dot, "config.yaml")
+				write(t, config, strings.Replace(readString(config), "  release: deploy\n", "  release: {run: deploy, after: [local: noted]}\n", 1), 0o644)
+				write(t, filepath.Join(s.dot, "commands", "noted"), "#!/bin/sh\n: >"+ran+"\n", 0o755)
+			}
 			args := append([]string{"@prod"}, c.args(s)...)
 			from := len(activityLines(t, host))
 			env := []string{"FAIL_START=shop-prod"}
@@ -145,6 +152,9 @@ func TestLeftDownStartFailsStaysRecorded(t *testing.T) {
 			slices.Sort(down)
 			if end == nil || end.Result != c.result || !slices.Equal(end.Down, down) || !slices.Equal(note, down) {
 				t.Errorf("its end %+v, its note %v, %v down", end, note, down)
+			}
+			if c.result == activity.ResultLiveServicesDown && c.kind == activity.KindRelease && !fileExists(ran) {
+				t.Errorf("its local after step did not run:\n%s", out)
 			}
 			if fileExists(filepath.Join(base, remote.LeftDownFile)) {
 				t.Errorf("the names passed to the script stayed")

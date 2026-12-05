@@ -83,17 +83,26 @@ func activateScript(t *Target, id string, rollback bool, projectName string, p P
 		a.complete() +
 		a.prune() +
 		a.afterSteps() +
-		leftDownEnd(t, a.what()+" went live")
+		leftDownEnd(t, a.what()+" went live", a.leftDownExit())
+}
+
+// leftDownExit is the script's exit when it went through with services left down: a new
+// release's operator has its local after steps still to run (LiveServicesDownExit).
+func (a *activation) leftDownExit() int {
+	if a.rollback {
+		return 1
+	}
+	return LiveServicesDownExit
 }
 
 // leftDownEnd ends a script that went through but left services it stopped down (act_down,
 // act_left_down), once everything else ran: live-services-down, said with the way to start
-// them, exit 1.
-func leftDownEnd(t *Target, what string) string {
+// them, exiting exit.
+func leftDownEnd(t *Target, what string, exit int) string {
 	return `if [ -n "$act_down" ]; then
   act_result ` + activity.ResultLiveServicesDown + `
   devopsy --say error "` + what + `, but $(printf '%s' "$act_down" | sed 's/ *$//; s/ /, /g') did not start again" ` + sayRemedies(report.Fix("", "devopsy @"+HintAddress(t)+" up -d")) + `
-  exit 1
+  exit ` + strconv.Itoa(exit) + `
 fi
 `
 }
