@@ -88,7 +88,7 @@ func TestDoorHostScript(t *testing.T) {
 		t.Fatalf("sh -n: %v\n%s", err, out)
 	}
 	for _, want := range []string{
-		"sshd -T -C",
+		"sshd_dump -C",
 		"for f in /etc/cron.deny /etc/at.deny; do",
 		`rm -f "/var/lib/systemd/linger/$user"`,
 		// No user manager, and a login shell that reads nothing of the home.
@@ -111,7 +111,7 @@ func TestDoorHostScript(t *testing.T) {
 	last := -1
 	for _, step := range []string{
 		"is there already, and no project user", "is there already, and not $1's",
-		"no id given for $user", "groupadd -g", "useradd ", "sshd -T -C", "/etc/cron.deny",
+		"no id given for $user", "groupadd -g", "useradd ", "sshd_dump -C", "/etc/cron.deny",
 		`if [ -n "$made" ] && [ -n "$root" ]; then`, `runuser -u "$user" -- sh -c`,
 	} {
 		i := strings.Index(s, step)

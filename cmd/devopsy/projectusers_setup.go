@@ -257,7 +257,11 @@ func doorItemLines(f setup.DoorFacts, s setup.Step, plan bool) []string {
 			lines = append(lines, remote.SSHDBehindMsg+", and devopsy reloads it only through systemd, which is not this host's init: "+remote.SSHDReloadByHand)
 		}
 		if dropInRefused(f) {
-			say(remote.SSHDRefusesMsg(f.SSHDRefuses), "devopsy writes its drop-in, then reloads sshd if sshd takes it, else puts the old one back and fails")
+			then := "devopsy writes its drop-in, then reloads sshd if sshd takes it, else puts the old one back and fails"
+			if !f.Systemd() {
+				then = "devopsy writes its drop-in, for sshd's reload by hand if sshd takes it, else puts the old one back and fails"
+			}
+			say(remote.SSHDRefusesMsg(f.SSHDRefuses), then)
 		}
 	case setup.StepConfig:
 		say(f.ConfigFile+" does not name the project users' directory", "devopsy adds the two lines below")
@@ -842,8 +846,9 @@ func applyDoorSetup(h setupHost, dir string, said []string, ref string) int {
 		}
 	}
 
-	// A reload of sshd the pieces' run could not do or confirm, it said itself.
-	if hasLine(piecesOut.String(), remote.DoorSSHDPending) {
+	// A reload of sshd the pieces' run could not do or confirm, it said itself; one it confirmed
+	// by the pid file written after its own mark, whatever the clock says of sshd's files.
+	if hasLine(piecesOut.String(), remote.DoorSSHDPending) || hasLine(piecesOut.String(), remote.DoorSSHDReloaded) {
 		again.facts.SSHDBehind = false
 	}
 	// The checks again: what was applied must read in sync now, what the run did not do or said

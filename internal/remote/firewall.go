@@ -368,8 +368,8 @@ WantedBy=multi-user.target
 // door's as the loader reads them, then each family's tables as iptables -S does, a
 // "# <iptables> <table>" line before each, or "# ip6tables off" where the kernel has no IPv6;
 // then sshd's ports and, last, the host's TCP listeners, for DoorListeners.
-var FirewallRead = FirewallChainsRead + `echo "# sshd ports"
-sshd -T 2>/dev/null | awk '$1 == "port" { print $2 }' || :
+var FirewallRead = FirewallChainsRead + sshdDump + `echo "# sshd ports"
+sshd_dump 2>/dev/null | awk '$1 == "port" { print $2 }' || :
 ` + firewallListenersLine + `
 ss -Htlnp 2>/dev/null || :
 `

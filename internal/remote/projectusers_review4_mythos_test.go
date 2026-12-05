@@ -131,14 +131,14 @@ func TestDoorSSHDTakesWhateverSSHDTsCase(t *testing.T) {
 // doc comment says is never listed.
 func TestFirewallReadFindsSSHDsPortsWhateverSSHDTsCase(t *testing.T) {
 	t.Parallel()
-	i := strings.Index(FirewallRead, "\nsshd -T ")
+	i := strings.Index(FirewallRead, "\nsshd_dump ")
 	if i < 0 {
 		t.Fatalf("the read of sshd's ports not found in FirewallRead:\n%s", FirewallRead)
 	}
 	line, _, _ := strings.Cut(FirewallRead[i+1:], "\n")
 	dump := strings.Replace(sshdDump104, "Port 22\n", "Port 2222\n", 1)
 	for name, d := range map[string]string{"the control, lowercase as up to OpenSSH 10.3": strings.ToLower(dump), "capitalised as OpenSSH 10.4 and later": dump} {
-		out, err := exec.Command("sh", "-c", "sshd() { printf '"+strings.ReplaceAll(d, "%", "%%")+"'; }\n"+line).Output()
+		out, err := exec.Command("sh", "-c", "sshd() { printf '"+strings.ReplaceAll(d, "%", "%%")+"'; }\n"+sshdDump+line).Output()
 		if err != nil {
 			t.Fatalf("%s: %v\n%s", name, err, out)
 		}

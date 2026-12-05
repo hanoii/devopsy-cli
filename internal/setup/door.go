@@ -282,7 +282,13 @@ func (f DoorFacts) Changes(s Step) bool {
 // Reloads says whether the pieces' run reloads the sshd that listens, through systemd, which a
 // host with none refuses (RefusalSystemd): there an sshd behind is the admin's to reload.
 func (f DoorFacts) Reloads() bool {
-	return f.SSHDListens && !slices.Contains(f.Refused(), RefusalSystemd)
+	return f.SSHDListens && f.Systemd()
+}
+
+// Systemd says whether the host's init is systemd, through which alone the pieces' run reloads
+// sshd: one whose config sshd refuses is read as listening once the run's drop-in fixed it.
+func (f DoorFacts) Systemd() bool {
+	return !slices.Contains(f.Refused(), RefusalSystemd)
 }
 
 // PiecesRead says whether f holds the door's pieces as read, none when they could not be.

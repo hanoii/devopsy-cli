@@ -195,9 +195,9 @@ fi
 // behind, which says whether the door's drop-in is newer than that file: sshd writes it at
 // each start and reload, so such a drop-in is one the live sshd has not read, which sshd -T,
 // reading the files, cannot tell. A mode changed alone changes no modification time.
-var sshdPidFile = `spf= spid= refused=
+var sshdPidFile = sshdDump + `spf= spid= refused=
 if command -v sshd >/dev/null 2>&1; then
-  if cfg=$(sshd -T 2>&1); then
+  if cfg=$(sshd_dump); then
     spf=$(printf '%s\n' "$cfg" | sed -n 's/^pidfile //p')
   else
     case $cfg in
@@ -215,10 +215,7 @@ if [ -n "$spf" ]; then
   spid=$(head -n 1 "$host_root$spf" 2>/dev/null || :)
   case $spid in '' | *[!0-9]*) spf= ;; *) [ -d "$host_root/proc/$spid" ] || spf= ;; esac
 fi
-# A file dated ahead of the clock (written on a clock since set back) says nothing of what sshd
-# read: it would stay newer than the pid file whatever sshd's reloads.
-now=$(date -u '+%Y-%m-%d %H:%M:%S UTC')
-behind() { [ -n "$(find "$host_root"` + sshdConfig + ` "$host_root"` + path.Dir(DoorSSHDropIn) + ` -newer "$host_root$spf" ! -newermt "$now" 2>/dev/null)" ]; }
+behind() { [ -n "$(find "$host_root"` + sshdConfig + ` "$host_root"` + path.Dir(DoorSSHDropIn) + ` -newer "$host_root$spf" 2>/dev/null)" ]; }
 # unread: sshd has not read its config, a drop-in this run wrote whatever the times say.
 unread() { [ -n "$spf" ] && { [ -n "${wrote:-}" ] || behind; }; }
 `
@@ -226,6 +223,15 @@ unread() { [ -n "$spf" ] && { [ -n "${wrote:-}" ] || behind; }; }
 // modeIs is mode_is <path> <mode>: whether the file at path, through a link, has exactly mode,
 // the one judgment of a piece's mode for the read (DoorPiecesRead) and put.
 const modeIs = `mode_is() { [ -n "$(find -L "$1" -prune -perm "$2" 2>/dev/null)" ]; }
+`
+
+// sshdDump defines sshd_dump, sshd -T with its arguments, each keyword in lowercase whatever
+// OpenSSH prints (from 10.4 on it keeps their capitals), values as they are; on a refusal what
+// sshd said, and its failure.
+const sshdDump = `sshd_dump() {
+  _sd=$(sshd -T "$@" 2>&1) || { printf '%s\n' "$_sd"; return 1; }
+  printf '%s\n' "$_sd" | awk '{ k = $1; sub(/^[^ ]*/, ""); print tolower(k) $0 }'
+}
 `
 
 // sshdConfig is sshd's main config file; behind judges it and sshd_config.d, the directory's
@@ -557,8 +563,8 @@ fi
 // and leaves the user on its own ~/.ssh/authorized_keys, where a leaked key adds a second one.
 // The user stays with no keys: its entry is written only after this script.
 func doorSSHDTakes(deploy string) string {
-	return `[ -d /run/sshd ] || mkdir -p -m 755 /run/sshd
-eff=$(sshd -T -C "user=$user,host=devopsy,addr=127.0.0.1" 2>&1) || { ` + echoLine(report.ErrorLevel, "sshd -T for $user failed: $eff") + `; exit 1; }
+	return sshdDump + `[ -d /run/sshd ] || mkdir -p -m 755 /run/sshd
+eff=$(sshd_dump -C "user=$user,host=devopsy,addr=127.0.0.1") || { ` + echoLine(report.ErrorLevel, "sshd -T for $user failed: $eff") + `; exit 1; }
 if ! { printf '%s\n' "$eff" | grep -qx 'authorizedkeysfile none' &&
   printf '%s\n' "$eff" | grep -qxF 'authorizedkeyscommand ` + DoorKeysCommand + ` %u' &&
   printf '%s\n' "$eff" | grep -qxF 'authorizedkeyscommanduser '` + Quote(deploy) + `; }; then
