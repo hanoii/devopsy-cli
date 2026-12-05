@@ -458,7 +458,7 @@ func (h envState) entries(at envAt) []remote.StatusEntry {
 		}
 		warn("data", "from a sync that did not complete: "+h.partial+": nothing runs on it until one does", fixes...)
 	case h.left != "":
-		warn("data", "an operation cut off recorded "+h.left+" as stopped: the next release, sync, import or snapshot here starts what of them is down")
+		warn("data", "an earlier operation recorded "+h.left+" as stopped: the next release, sync, import or snapshot here starts what of them is down")
 	}
 	return es
 }

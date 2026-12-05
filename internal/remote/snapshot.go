@@ -359,7 +359,7 @@ else
 ` + firstDown(projectName) + `  rd_snapshot=` + Quote(r.Snapshot) + `
   devopsy --say error "the run step failed ($rs): what it started is down, the restore stays marked" ` + restoreFixes(t, "rd_snapshot") + ` || true
 fi
-` + leftDownEnd(t, "the restore of snapshot "+inDQ(r.Snapshot)+" went through") + `exit "$rs"
+` + leftDownEnd(t, "the restore of snapshot "+inDQ(r.Snapshot)+" went through", 1) + `exit "$rs"
 `
 	return s
 }

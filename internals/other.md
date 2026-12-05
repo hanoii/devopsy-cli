@@ -68,6 +68,7 @@ Code: `cmd/devopsy/status.go`, `serverinfo.go` (and its `_linux.go`, `_darwin.go
 ## Completion and the skill
 
 - Completion lives in Go and never connects to a server (`internal/complete`): the shell scripts only pass words to the hidden `--complete` and show what it prints (cobra's protocol), so compose's own completion passes through.
+- `--complete` prints one candidate a line, a description help lays out on several lines joined into one (`runComplete`): a shell reads each line as a candidate.
 - Completion runs nothing of the checkout's: compose's completion gets the caller's environment and what devopsy computes (`cli.Compose`, `Env.unfiled`), never what the project's `.env` sets, which compose reads itself for interpolation: the docker CLI runs every plugin of a `DOCKER_CONFIG` a checkout's `.env` names.
 - After `@` it offers `~/.ssh/config`'s hosts as `@<host>:` (`sshHosts`), read in Go so every shell gets the same; bash splits words at `:`, so its script rebuilds them from `COMP_LINE`.
 - A new subcommand's words go in `complete.go`, its help in `cli.RemoteCommandHelp`; `TestCompletionShells` runs the scripts in every installed shell (bash, macOS's bash 3.2, zsh with `_describe` stubbed, fish), and CI installs zsh and fish.

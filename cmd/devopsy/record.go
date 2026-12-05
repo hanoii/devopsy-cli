@@ -308,7 +308,7 @@ func settleStops(cwd, base string) error {
 	if stops {
 		start := intersect(rec.stops, names)
 		if len(start) > 0 {
-			report.Info("starting what an operation cut off left stopped: " + strings.Join(start, " "))
+			report.Info("starting what an earlier operation left stopped: " + strings.Join(start, " "))
 		}
 		if err := startStops(cwd, start); err != nil {
 			report.Warn(report.Default().Words(err), "they stay down, recorded, for the next release, sync, import or snapshot here to start")

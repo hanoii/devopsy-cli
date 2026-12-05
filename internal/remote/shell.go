@@ -325,6 +325,11 @@ const LockGaveUpExit = 75
 // goes on, then ends live-services-down, exiting 1. Between devopsy's pieces only.
 const LeftDownExit = 7
 
+// LiveServicesDownExit is a new release's script's exit when it went through but left services
+// down (live-services-down, said): its operator runs the release's local after steps, then
+// exits 1. Between devopsy's pieces only; a restore, with no local after steps, exits 1.
+const LiveServicesDownExit = 78
+
 // SnapshotSkippedExit is --snapshot-step release-check's exit when the release takes no
 // snapshot (said), which its script goes on from: between devopsy's pieces only.
 const SnapshotSkippedExit = 3

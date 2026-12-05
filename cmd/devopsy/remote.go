@@ -730,10 +730,11 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 		}
 		return code
 	}
+	// A release that went live with services left down (said) runs its local after steps still,
+	// then fails.
+	code = 0
 	if job == nil {
-		if code := session(imagesAccept(accept) + remote.ActivateScript(t, id, false, projectName, phases, nil)); code != 0 {
-			return save(id, code)
-		}
+		code = session(imagesAccept(accept) + remote.ActivateScript(t, id, false, projectName, phases, nil))
 	} else {
 		log.Info(fmt.Sprintf("syncing @%s's data into it before its run step (--release-no-sync skips it)", targetRef(job.parent)))
 		flag := "--release-sync"
@@ -741,12 +742,16 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 			flag = "--release"
 		}
 		script := imagesAccept(accept) + remote.ActivateScript(t, id, false, projectName, phases, job.sameServer(&remote.SyncOptions{From: job.parent.Address, ID: job.id, Images: job.images, Again: flag}))
-		if code := runSyncSession(job, script, true, rlog); code != 0 {
-			return save(id, code)
-		}
+		code = runSyncSession(job, script, true, rlog)
+	}
+	if code != 0 && code != remote.LiveServicesDownExit {
+		return save(id, code)
 	}
 	if code := local("after", remote.Commands(steps.After, false), commit); code != 0 {
 		log.Error(fmt.Sprintf("an after step failed (%d): the release stays", code))
+		return save(id, 1)
+	}
+	if code == remote.LiveServicesDownExit {
 		return save(id, 1)
 	}
 	total.Stop("released " + id)
