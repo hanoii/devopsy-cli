@@ -299,15 +299,13 @@ var doorWho string
 // runDoor is the deploy user's side, from sudo: who asks comes from sudo and what
 // they may from this server's config, and every word of theirs is hostile.
 func runDoor(args []string) int {
-	// Every refusal before the request is read kept the door from telling: a judge's
-	// doorCouldNotTell. The owner's and the firewall's exit an ask's refusal at any other request,
-	// handed over or not.
-	refusal, unowned := doorUntold(args), doorExit(isJudge(args), false, couldNotTell)
+	// Every refusal before the request is read kept the door from telling.
+	refusal := doorUntold(args)
 	// Before anything of the environment or a config is read: which user's config this is, is
 	// whose process this is.
 	if err := doorAsOwner(deployUserHost(), selfPath(), os.Getuid(), os.Geteuid(), args); err != nil {
 		report.Fail(err)
-		return unowned
+		return refusal
 	}
 	// A caller's umask comes through sudo, and the door's modes are its own: none for its group
 	// (doorDirMode), each mode another user needs set where it is made.
@@ -361,7 +359,7 @@ func runDoor(args []string) int {
 	if len(args) != 1 || args[0] != "firewall" {
 		if err := refuseUnloaded(report.Default(), remote.FirewallMark); err != nil {
 			doorRecord(err.Error())
-			return unowned
+			return refusal
 		}
 	}
 	// A project user with no key left logs in no more, and what it left running gets nothing
