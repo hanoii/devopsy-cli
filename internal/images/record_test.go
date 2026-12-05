@@ -585,7 +585,7 @@ func TestRecordSaysTheDoorsLineOnce(t *testing.T) {
 	}{
 		{"a refused own bookmark", "devopsy: error: refused: a tag of another project's image",
 			func(d *fakeDocker, err error) Docker { return refusedTag{d, err} }, true, []report.Level{report.ErrorLevel}},
-		{"a refused check of an image", "devopsy: error: W0014: the server's settings for project users do not read",
+		{"a refused check of an image", "devopsy: error: W0014: the server's settings for project users cannot be read, so every project user is refused",
 			func(d *fakeDocker, err error) Docker { return refusedInspect{d, "sha256:l1", err} }, false, []report.Level{report.WarnLevel, report.ErrorLevel}},
 	} {
 		const token = "f0123456789abcde0123456789abcde0"

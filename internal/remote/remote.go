@@ -211,9 +211,10 @@ fi
 `
 
 // enter changes to where commands run: the current release, or the path
-// itself for a plain devopsy directory (a project maintained in place).
-func enter(t *Target) string {
-	return basePrelude(t) + `if [ -d "$base/current" ]; then
+// itself for a plain devopsy directory (a project maintained in place), for a login shell
+// when shell is set (basePreludeOf).
+func enter(t *Target, shell bool) string {
+	return basePreludeOf(t, shell) + `if [ -d "$base/current" ]; then
   cd "$base/current"
 elif [ -d "$base/.devopsy" ]; then
   cd "$base"
@@ -229,13 +230,13 @@ func RunScript(t *Target, projectName string, args []string) string {
 	// The operator's own arguments, through "$@": never read as the
 	// script's needs (Needs), since a server's devopsy that lacks one
 	// says so itself.
-	return "set -eu\n" + enter(t) + "set -- " + quoteAll(args) + "\n" + devopsyCall(projectName, nil, true) + `"$@"` + "\n"
+	return "set -eu\n" + enter(t, false) + "set -- " + quoteAll(args) + "\n" + devopsyCall(projectName, nil, true) + `"$@"` + "\n"
 }
 
 // ShellScript opens the user's login shell where commands run: the current
 // release, or the path itself for a plain directory.
 func ShellScript(t *Target) string {
-	return "set -eu\n" + enter(t) + `exec "${SHELL:-/bin/sh}" -l` + "\n"
+	return "set -eu\n" + enter(t, true) + `exec "${SHELL:-/bin/sh}" -l` + "\n"
 }
 
 // RootShellScript opens the user's login shell in the server's release

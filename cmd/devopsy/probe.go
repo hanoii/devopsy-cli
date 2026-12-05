@@ -91,7 +91,8 @@ func runPrepareRelease(cwd string, args []string) int {
 // and the features it has (remote.FeaturesList), as key=value lines. Given an environment's
 // project and compose name, it refuses the deploy user one whose name is a project user's
 // (doorNameOwner), or that of a project sharing compose names with a project user's
-// (doorProjectClash), before the script
+// (doorProjectClash), or any while the door's settings do not read but for a login shell
+// (remote.ShellOpensEnv), which it warns, before the script
 // changes anything, with remote.SettingsRefusedExit: compose acts on a project by its name
 // alone, so a --destroy there takes that user's containers and volumes down. Before anything,
 // it refuses a login that is not the server's deploy user (checkDeployUser) the same way.
@@ -117,9 +118,14 @@ func runReleaseSettings(args []string) int {
 		return remote.SettingsRefusedExit
 	}
 	if len(args) == 2 && !behindDoor() {
-		// A door that does not read stops the script: its names are then no one's to tell.
+		// A door that does not read stops the script: its names are then no one's to tell. A
+		// login shell opens with a warning, where its admin fixes the door's settings.
 		d, err := remote.ServerDoor()
-		if err != nil {
+		var unread *remote.DoorUnread
+		switch {
+		case errors.As(err, &unread) && os.Getenv(remote.ShellOpensEnv) != "":
+			sayDoorUnread(report.Default(), report.WarnLevel, err)
+		case err != nil:
 			saySettingsUnread(err)
 			return remote.SettingsRefusedExit
 		}

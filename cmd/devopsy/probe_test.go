@@ -64,26 +64,40 @@ func TestReleaseSettingsPrints(t *testing.T) {
 
 // A deploy user's config that does not read stops a session's --release-settings with its
 // words said and the exit that has the script add no line of its own (no "upgrade it": the
-// server's devopsy said why): its door's own settings by the code its project users are
-// refused with, the error its detail.
+// server's devopsy said why). Its door's own settings (door:) stop only an environment's
+// session, whose names they tell from a project user's, by the code its project users are
+// refused with, the error its detail; a server's session goes on, and so does a login shell on
+// an environment, with that code as a warning: those are where the admin fixes them.
 func TestReleaseSettingsSaysWhatDoesNotRead(t *testing.T) {
 	t.Parallel()
 	home := t.TempDir()
-	write(t, filepath.Join(home, "config.yaml"), "door:\n  space: /space\n  labels: ['']\n", 0o600)
-	cmd := exec.Command(binary, "--release-settings")
-	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + home, "DEVOPSY_HOME=" + home}
-	out, err := cmd.CombinedOutput()
-	var ee *exec.ExitError
-	if !errors.As(err, &ee) || ee.ExitCode() != remote.SettingsRefusedExit ||
-		!strings.Contains(string(out), "devopsy: error: "+report.DoorConfigUnread.Msg()+"\ndevopsy: | ") || !strings.Contains(string(out), "an empty label") {
-		t.Errorf("a door: that does not read (%v):\n%s", err, out)
+	write(t, filepath.Join(home, "config.yaml"), "releases:\n  keep: 3\ndoor:\n  space: /space\n  labels: ['']\n", 0o600)
+	settings := func(env []string, args ...string) (string, int) {
+		t.Helper()
+		cmd := exec.Command(binary, append([]string{"--release-settings"}, args...)...)
+		cmd.Env = append([]string{"PATH=/usr/bin:/bin", "HOME=" + home, "DEVOPSY_HOME=" + home}, env...)
+		out, err := cmd.CombinedOutput()
+		var ee *exec.ExitError
+		if err != nil && !errors.As(err, &ee) {
+			t.Fatal(err)
+		}
+		return string(out), cmd.ProcessState.ExitCode()
+	}
+	unread := report.DoorConfigUnread.Msg() + "\ndevopsy: | "
+	if out, code := settings(nil, "shop", "shop-prod"); code != remote.SettingsRefusedExit ||
+		!strings.Contains(out, "devopsy: error: "+unread) || !strings.Contains(out, "an empty label") {
+		t.Errorf("an environment's session beside a door: that does not read (exit %d):\n%s", code, out)
+	}
+	if out, code := settings(nil); code != 0 || !strings.Contains(out, "keep=3\n") || strings.Contains(out, "devopsy: ") {
+		t.Errorf("a server's session beside a door: that does not read (exit %d):\n%s", code, out)
+	}
+	if out, code := settings([]string{remote.ShellOpensEnv + "=1"}, "shop", "shop-prod"); code != 0 || !strings.Contains(out, "keep=3\n") ||
+		!strings.Contains(out, "devopsy: warning: "+unread) || !strings.Contains(out, "an empty label") {
+		t.Errorf("a login shell beside a door: that does not read (exit %d):\n%s", code, out)
 	}
 	write(t, filepath.Join(home, "config.yaml"), "releases:\n  keep: many\n", 0o600)
-	cmd = exec.Command(binary, "--release-settings")
-	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + home, "DEVOPSY_HOME=" + home}
-	out, err = cmd.CombinedOutput()
-	if !errors.As(err, &ee) || ee.ExitCode() != remote.SettingsRefusedExit || strings.Contains(string(out), "W0014") || !strings.Contains(string(out), "devopsy: error: ") {
-		t.Errorf("a releases: that does not read (%v):\n%s", err, out)
+	if out, code := settings([]string{remote.ShellOpensEnv + "=1"}); code != remote.SettingsRefusedExit || strings.Contains(out, "W0014") || !strings.Contains(out, "devopsy: error: ") {
+		t.Errorf("a releases: that does not read (exit %d):\n%s", code, out)
 	}
 }
 

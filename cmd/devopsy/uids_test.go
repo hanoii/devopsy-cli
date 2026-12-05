@@ -679,7 +679,7 @@ func TestDoorUIDClaimsReadBack(t *testing.T) {
 // Not parallel: it sets PATH and report's default logger.
 func TestDoorClaimsRefusedGoOnWithAWarning(t *testing.T) {
 	bin := t.TempDir()
-	write(t, filepath.Join(bin, "said"), "devopsy: error: W0014: the server's settings for project users do not read\ndevopsy: | report W0014 to the server's admin\n", 0o644)
+	write(t, filepath.Join(bin, "said"), "devopsy: error: W0014: the server's settings for project users cannot be read, so every project user is refused\ndevopsy: | report W0014 to the server's admin\n", 0o644)
 	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\n"+doorSays(filepath.Join(bin, "said"))+"exit 2\n", 0o755)
 	t.Setenv("PATH", bin+":/usr/bin:/bin")
 	old := report.Default()
@@ -687,7 +687,7 @@ func TestDoorClaimsRefusedGoOnWithAWarning(t *testing.T) {
 	var said strings.Builder
 	report.SetDefault(report.New(&said, false, 0))
 	got := askDoorClaims()
-	if want := "devopsy: warning: W0014: the server's settings for project users do not read\ndevopsy: | report W0014 to the server's admin\n"; said.String() != want {
+	if want := "devopsy: warning: W0014: the server's settings for project users cannot be read, so every project user is refused\ndevopsy: | report W0014 to the server's admin\n"; said.String() != want {
 		t.Errorf("a refused ask said:\n%s\nwant:\n%s", said.String(), want)
 	}
 	if len(got) != 1 || got[0].Bad != "the door gave none: as said above" {

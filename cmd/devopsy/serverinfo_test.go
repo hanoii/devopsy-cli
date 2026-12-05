@@ -536,7 +536,7 @@ func TestServerInfoReport(t *testing.T) {
 		// refused with, the error its detail.
 		{"door unread", func(i *remote.ServerInfo) {
 			i.DoorUnread = "door/users/devopsy-shop.yaml: unknown key \"shell\""
-		}, "", "W0014: the server's settings for project users do not read\ndoor/users/devopsy-shop.yaml: unknown key \"shell\"|"},
+		}, "", "W0014: the server's settings for project users cannot be read, so every project user is refused\ndoor/users/devopsy-shop.yaml: unknown key \"shell\"|"},
 		{"environments unread", func(i *remote.ServerInfo) {
 			i.EnvironmentsUnread = "open /home/devopsy/blog: permission denied"
 		}, "", "not every environment could be read: open /home/devopsy/blog: permission denied|"},

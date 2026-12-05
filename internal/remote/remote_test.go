@@ -1495,7 +1495,7 @@ fi
 # itself saying them is Docker failing); with warning, a warning alone, no refusal. With
 # FAKE_DOOR_WARNS, its version answers after that warning.
 if [ -n "${FAKE_DOOR_REFUSES:-}" ] || { [ "$1" = version ] && [ -n "${FAKE_DOOR_WARNS:-}" ]; }; then
-  set -- "devopsy: error: W0014: the server's settings for project users do not read" "devopsy: | report W0014 to the server's admin"
+  set -- "devopsy: error: W0014: the server's settings for project users cannot be read, so every project user is refused" "devopsy: | report W0014 to the server's admin"
   [ "${FAKE_DOOR_REFUSES:-warning}" != warning ] || set -- "devopsy: warning: W0001: the server's firewall is not loaded as devopsy loads it"
   for l; do
     if [ -n "${DEVOPSY_INTERNAL_PROOF:-}" ]; then printf '\036%s:%s\037%s\n' "$DEVOPSY_INTERNAL_PROOF" "$l" "$DEVOPSY_INTERNAL_PROOF" >&2; else printf '%s\n' "$l" >&2; fi
@@ -2191,7 +2191,7 @@ exit 0
 		t.Fatal(err)
 	}
 	said, err := inSession(DestroyScript(target("a"), ""), "FAKE_DOOR_REFUSES=1", "PATH="+door+":"+bin+":/usr/bin:/bin")
-	if proven := strings.Join(said.proven, "\n"); err == nil || !strings.Contains(proven, "devopsy: error: W0014: the server's settings for project users do not read\ndevopsy: | report W0014") ||
+	if proven := strings.Join(said.proven, "\n"); err == nil || !strings.Contains(proven, "devopsy: error: W0014: the server's settings for project users cannot be read, so every project user is refused\ndevopsy: | report W0014") ||
 		strings.Contains(proven+said.plain.String(), "Docker is not answering") || !exists("app/a/prod/releases/2") {
 		t.Errorf("destroy with the door refusing (%v):\n%q\n%s", err, said.proven, said.plain.String())
 	}
@@ -4214,17 +4214,26 @@ func TestServerScriptsExportNoEnvironmentDirectories(t *testing.T) {
 }
 
 // --shell-host as a login checks it as every session does, by the prelude's --release-settings,
-// whether on a server or an environment; --shell-host --root, root's own shell, runs none, the
-// way in when the deploy user's record shuts every other login out (W0010).
+// whether on a server or an environment, an environment's asking as a login shell
+// (ShellOpensEnv), which opens beside a door whose settings do not read, and no other script on
+// it; --shell-host --root, root's own shell, runs none, the way in when the deploy user's record
+// shuts every other login out (W0010).
 func TestShellHostChecksTheDeployUserButRoots(t *testing.T) {
 	t.Parallel()
+	env := &Target{Host: "h", Name: "prod", Path: "app/prod", Project: &Project{Name: "app"}}
 	for name, s := range map[string]string{
 		"a server":       RootShellScript(&Target{Host: "h"}),
-		"an environment": ShellScript(&Target{Host: "h", Name: "prod", Path: "app/prod", Project: &Project{Name: "app"}}),
+		"an environment": ShellScript(env),
 	} {
 		if !strings.Contains(s, "devopsy --release-settings") {
 			t.Errorf("--shell-host on %s runs no --release-settings, the deploy user's check", name)
 		}
+	}
+	if !strings.Contains(ShellScript(env), ShellOpensEnv+"=1 command devopsy --release-settings") {
+		t.Error("--shell-host on an environment does not ask as a login shell")
+	}
+	if strings.Contains(RunScript(env, "app", []string{"ps"}), ShellOpensEnv) {
+		t.Error("a command on an environment asks as a login shell")
 	}
 	if strings.Contains(RootUserShellScript(), "devopsy") {
 		t.Error("--shell-host --root runs devopsy, which root's shell must never need")

@@ -75,6 +75,20 @@ func TestServerDoorReadsUserEntries(t *testing.T) {
 	if _, err := ServerDoor(); err != nil {
 		t.Errorf("a door: with no space: does not read: %v", err)
 	}
+	// A door: that does not read is the door's alone: its error is ServerDoor's, by its code
+	// (DoorUnread), and the deploy user's other reads of the config (its release settings, its
+	// aliases) go on, so the sessions it opens to fix it (--shell-host, --server-info) still run.
+	write(ConfigFile, "releases:\n  keep: 4\naliases:\n  shop: {project: shop, to: \"vm1:prod\"}\ndoor:\n  space: /space\n  vets:\n    - {prefix: traefik., command: /bin/true}\n")
+	var unread *DoorUnread
+	if _, err := ServerDoor(); !errors.As(err, &unread) {
+		t.Errorf("a door: that does not read, not the door's error: %v", err)
+	}
+	if r, err := ReleaseSettings(); err != nil || r.Keep != 4 {
+		t.Errorf("the release settings beside a door: that does not read: %+v %v", r, err)
+	}
+	if c, err := LoadConfig(""); err != nil || c.Aliases["shop"].Project != "shop" {
+		t.Errorf("the aliases beside a door: that does not read: %v", err)
+	}
 }
 
 // A project user's entry names it for its project (door.UserOf): every name of the user's (its
@@ -96,7 +110,8 @@ func TestDoorUserIsNamedForItsProject(t *testing.T) {
 
 // door: labels: lists the labels the admin lets through with no vet, and each of door: vets:
 // the label its program judges and its command (checkDoorLabels): no vet with no label or no
-// command, said before its label's own mistakes, and whatever door.CheckLabels refuses of the
+// command, said before its label's own mistakes, a key it does not know said before both (a
+// renamed prefix: is no vet with no label), and whatever door.CheckLabels refuses of the
 // entries, both lists as they read.
 func TestDoorLabelsRead(t *testing.T) {
 	t.Parallel()
@@ -119,6 +134,7 @@ func TestDoorLabelsRead(t *testing.T) {
 		"vets:\n  - {command: /bin/true}\n":                                             "vets: a vet with no label",
 		"vets:\n  - {label: a.*, command: /a}\n  - {label: '', command: /b}\n":          "vets: a vet with no label",
 		"vets:\n  - {label: a.*}\n":                                                     "vets: the vet of a.* has no command",
+		"vets:\n  - {prefix: traefik., command: /a}\n":                                  `vets: unknown key "prefix" (label, command)`,
 		"labels: [Traefik.http.*]\nvets:\n  - {label: traefik.*, command: /bin/true}\n": "labels: Traefik.http.* overlaps the vet of traefik.*",
 		"vets:\n  - {label: traefik., command: /a}\n":                                   "vets: traefik.: a namespace ends in *",
 		"labels: org.opencontainers.*\n":                                                "cannot unmarshal",

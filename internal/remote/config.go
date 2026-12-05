@@ -618,17 +618,20 @@ func (s ServerSnapshots) MirrorsOff() bool { return s.Mirror != nil && !*s.Mirro
 
 // configFile is one config file as read.
 type configFile struct {
-	project       string
-	instances     *bool
-	keep          int
-	secrets       []string
-	public        []string
-	releases      *Releases
-	snapshots     *ServerSnapshots
-	firewall      *ServerFirewall
-	gc            *ServerGC
-	activity      *ServerActivity
-	door          *Door
+	project   string
+	instances *bool
+	keep      int
+	secrets   []string
+	public    []string
+	releases  *Releases
+	snapshots *ServerSnapshots
+	firewall  *ServerFirewall
+	gc        *ServerGC
+	activity  *ServerActivity
+	door      *Door
+	// doorErr is door:'s error, a DoorUnread: the door's alone (ServerDoor), every other
+	// reader of the config going on without it.
+	doorErr       error
 	defaults      *Target
 	defaultsNulls map[string]bool
 	environments  map[string]*Target
@@ -699,7 +702,8 @@ func parseConfigFile(file string, data []byte, user bool) (*configFile, error) {
 		case key == "door" && user:
 			d, err := decodeDoor(node)
 			if err != nil {
-				return nil, fmt.Errorf("%s: door: %w", file, &DoorUnread{Err: err})
+				f.doorErr = fmt.Errorf("%s: door: %w", file, &DoorUnread{Err: err})
+				continue
 			}
 			f.door = d
 		case key == "firewall" && !user:

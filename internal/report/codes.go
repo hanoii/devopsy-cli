@@ -59,7 +59,7 @@ var LabelUnchecked = Code{"W0013", "a project's label is one the server neither 
 // DoorConfigUnread: the deploy user's config of the door (config.yaml's door:, its users'
 // entries) does not read (a key it does not know, a label that overlaps another), so the door
 // answers no project user's request.
-var DoorConfigUnread = Code{"W0014", "the server's settings for project users do not read"}
+var DoorConfigUnread = Code{"W0014", "the server's settings for project users cannot be read, so every project user is refused"}
 
 // DoorRecordsUnwritten: the door could not write what it keeps for its project users at a
 // request's start (the live users' list, a project's record of its starts), for another cause
