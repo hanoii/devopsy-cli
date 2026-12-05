@@ -68,10 +68,10 @@ act_start() {
 }
 act_result() { act_r=$1; act_step=${2:-}; }
 act_checked() {
-  act_cx=1
+  act_cx=` + checkedExit("$1") + `
   case $1 in
     ` + refusedCodes + `) act_result refused ;;
-    ` + strconv.Itoa(LockGaveUpExit) + `) act_result busy; act_cx=$1 ;;
+    ` + strconv.Itoa(LockGaveUpExit) + `) act_result busy ;;
     130) act_result cancelled ;;
     *) act_result failed ;;
   esac

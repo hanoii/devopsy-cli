@@ -571,15 +571,11 @@ func (a *activation) fetch() string {
 }
 fetch_sig= fi_failed= fr_refused=
 # A check's failure in the fetch's chain, its exit in fr_rc: a refusal the activity's refused
-# (fr_refused), the chain failing with 1; a wait that ran out its exit kept, the chain's and the
-# script's (busy: actByState), nothing live having changed; any other 1, so no other code
-# between devopsy's pieces leaves the script.
+# (fr_refused); the chain's exit the check's as the script's, a wait that ran out kept (busy:
+# actByState), nothing live having changed.
 fr_checked() {
-  case $fr_rc in
-    ` + refusedCodes + `) fr_refused=1 ;;
-    ` + strconv.Itoa(LockGaveUpExit) + `) return "$fr_rc" ;;
-  esac
-  return 1
+  case $fr_rc in ` + refusedCodes + `) fr_refused=1 ;; esac
+  return ` + checkedExit("$fr_rc") + `
 }
 trap 'fetch_sig=1' INT TERM HUP
 trap '' PIPE

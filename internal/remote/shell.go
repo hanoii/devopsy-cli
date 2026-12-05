@@ -359,6 +359,15 @@ const CheckRefusedExit = 5
 // door's that ran out).
 const CheckCodesEnv = "DEVOPSY_INTERNAL_CHECK_CODES"
 
+// checkedExit is shell for a check's exit, code (a shell word holding a number), as the script's
+// exit: LockGaveUpExit kept, a wait that ran out with nothing changed (docs/local.md), any other
+// 1, so no other code between devopsy's pieces leaves the script (act_checked, fr_checked, a
+// sync holder's start checks, nothingSaid).
+func checkedExit(code string) string {
+	gaveUp := strconv.Itoa(LockGaveUpExit)
+	return `$((` + code + ` == ` + gaveUp + ` ? ` + gaveUp + ` : 1))`
+}
+
 // refusedCodes is the case pattern of a check's refusal codes, as a script reads them
 // (act_checked, fr_checked).
 var refusedCodes = strconv.Itoa(CheckRefusedExit) + "|" + strconv.Itoa(CheckStartAgain)

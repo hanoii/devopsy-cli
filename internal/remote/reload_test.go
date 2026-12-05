@@ -20,12 +20,8 @@ import (
 // server's devopsy to have --check-start, as every activation does, so an older one refuses
 // before anything changes. A judge whose wait of the door's ran out (LockGaveUpExit, which
 // --check-start gives asked or not) ends the script with 75 as its own lock waits do, nothing
-// changed, run it again (docs/local.md), its activity busy where it writes one.
-//
-// Bug (review, door-judge-codes): the sync holder ends its start checks through nothingSaid,
-// which exits 1 whatever the check's exit, so a sync whose door judge's wait ran out exits 1,
-// a failure, where its release lock's and image lock's waits exit 75; the reload's and the
-// --no-code restore's refusal (act_checked's act_cx) keep it.
+// changed, run it again (docs/local.md), its activity busy where it writes one, and any other
+// failure 1 (checkedExit).
 func TestStartsJudgedBeforeStops(t *testing.T) {
 	t.Parallel()
 	for name, script := range map[string]string{
