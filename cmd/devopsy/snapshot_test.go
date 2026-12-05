@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -2320,46 +2321,61 @@ func TestReleaseSnapshotCases(t *testing.T) {
 	})
 }
 
-// waitReleaseTars waits until no detached release-tar of the setup's
-// environments runs: on Linux by /proc (their directory), elsewhere by
-// ps -E (their environment, the setup's DOCKER_LOG).
+// waitReleaseTars waits until nothing of the setup's server runs: on Linux every process working
+// under its release root (a release's detached tar, a cancelled release's script still settling),
+// by /proc, elsewhere a detached release-tar, by ps -E (its environment, the setup's DOCKER_LOG).
 func (s *syncSetup) waitReleaseTars() {
 	s.t.Helper()
-	for start := time.Now(); s.releaseTarRuns(); time.Sleep(100 * time.Millisecond) {
+	for start := time.Now(); ; time.Sleep(100 * time.Millisecond) {
+		left := s.serverRuns()
+		if left == "" {
+			return
+		}
 		if time.Since(start) > startWait {
-			s.t.Fatal("a release's detached tar still runs")
+			s.t.Fatalf("the setup's server still runs: %s", left)
 		}
 	}
 }
 
-// releaseTarRuns says a detached release-tar of the setup's environments
-// runs.
-func (s *syncSetup) releaseTarRuns() bool {
+// serverRuns is a process of the setup's server still running, its pid and command, or "".
+func (s *syncSetup) serverRuns() string {
 	procs, _ := filepath.Glob("/proc/[0-9]*")
+	self := strconv.Itoa(os.Getpid())
 	for _, p := range procs {
-		cmd, _ := os.ReadFile(filepath.Join(p, "cmdline"))
-		cwd, _ := os.Readlink(filepath.Join(p, "cwd"))
-		if strings.Contains(string(cmd), "release-tar") && strings.HasPrefix(cwd, s.root) {
-			return true
+		if filepath.Base(p) == self {
+			continue
 		}
+		cwd, _ := os.Readlink(filepath.Join(p, "cwd"))
+		if cwd != s.root && !strings.HasPrefix(cwd, s.root+"/") {
+			continue
+		}
+		// A zombie has ended: only its parent's wait is left.
+		if stat, _ := os.ReadFile(filepath.Join(p, "stat")); strings.Contains(string(stat), ") Z ") {
+			continue
+		}
+		cmd, _ := os.ReadFile(filepath.Join(p, "cmdline"))
+		return filepath.Base(p) + " " + strings.ReplaceAll(string(cmd), "\x00", " ")
 	}
 	if len(procs) == 0 {
 		out, _ := exec.Command("ps", "-E", "-A", "-o", "command=").Output()
 		for _, line := range strings.Split(string(out), "\n") {
 			if strings.Contains(line, "release-tar") && strings.Contains(line, "DOCKER_LOG="+s.log) {
-				return true
+				return line
 			}
 		}
 	}
-	return false
+	return ""
 }
 
-// A test ending while its release's detached tar still writes under the
-// test's directory fails its cleanup ("directory not empty") or leaves the
-// tar running into the next: a setup waits for them whatever the test does.
+// A test ending while its server still writes under the test's directory (a release's detached
+// tar, a cancelled release's script settling) fails its cleanup ("directory not empty") or leaves
+// it running into the next: a setup waits for them whatever the test does, on Linux for every
+// process working under its release root.
 func TestSetupWaitsForReleaseTars(t *testing.T) {
 	t.Parallel()
-	started := filepath.Join(t.TempDir(), "started")
+	outer := t.TempDir()
+	started := filepath.Join(outer, "started")
+	late := filepath.Join(outer, "late")
 	var s *syncSetup
 	t.Run("setup", func(t *testing.T) {
 		s = newSyncSetup(t)
@@ -2372,9 +2388,21 @@ func TestSetupWaitsForReleaseTars(t *testing.T) {
 		// Runs before the setup's own cleanups: the tar goes on only as the
 		// test ends.
 		t.Cleanup(func() { write(t, started+".go", "", 0o644) })
+		if runtime.GOOS == "linux" {
+			// A script of the server's still settling as the test ends, its last write a second on.
+			script := exec.Command("sh", "-c", "sleep 1; : >"+late)
+			script.Dir = filepath.Join(s.root, "shop", "prod")
+			if err := script.Start(); err != nil {
+				t.Fatal(err)
+			}
+			go func() { _ = script.Wait() }()
+		}
 	})
-	if s.releaseTarRuns() {
-		t.Errorf("the setup's cleanup left a release's tar running")
+	if left := s.serverRuns(); left != "" {
+		t.Errorf("the setup's cleanup left its server running: %s", left)
+	}
+	if runtime.GOOS == "linux" && !fileExists(late) {
+		t.Errorf("the setup's cleanup went on before its server's script ended")
 	}
 }
 
