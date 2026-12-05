@@ -131,7 +131,7 @@ func TestDoorPiecesReadSaysAnSSHDThatHasNotReadItsConfig(t *testing.T) {
 func TestDoorPiecesScriptHasSSHDReadADropInItJustWrote(t *testing.T) {
 	t.Parallel()
 	s := DoorPiecesScript("deploy", "/opt/bin/devopsy")
-	from := strings.Index(s, "\nold= mark= wrote=\n")
+	from := strings.Index(s, "\nold= wrote=\n")
 	if from < 0 {
 		t.Fatalf("the drop-in's lines not found in the pieces script:\n%s", s)
 	}

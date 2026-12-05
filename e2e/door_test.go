@@ -3279,7 +3279,8 @@ func TestDoorPiecesWrittenAgain(t *testing.T) {
 	if out, code := doorRoot(t, "echo 'Bogus yes' >"+bogus); code != 0 {
 		t.Fatalf("a config sshd refuses (%d): %s", code, out)
 	}
-	refuses := "sshd refuses its config: " + bogus + ": line 1: Bad configuration option: Bogus"
+	// What sshd said, its lines joined.
+	refuses := "sshd refuses its config: " + bogus + ": line 1: Bad configuration option: Bogus; " + bogus + ": terminating, 1 bad configuration options"
 	if out := info(); !saysWords(out, refuses) {
 		t.Errorf("--server-info with a config sshd refuses:\n%s", out)
 	}

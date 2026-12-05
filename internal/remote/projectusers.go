@@ -205,7 +205,9 @@ if command -v sshd >/dev/null 2>&1; then
       # started yet has not made: no sshd listens, and its start makes it.
       *'Missing privilege separation directory'*) ;;
       # OpenSSH ends each line it logs to stderr with a carriage return.
-      *) refused=$(printf '%s\n' "$cfg" | tr -d '\r' | sed '/^$/d' | head -n 1)
+      # Every line sshd said, joined: no one line is its refusal by its place (a notice of
+      # an option it takes may come first, a count of what it refused last).
+      *) refused=$(printf '%s\n' "$cfg" | tr -d '\r' | sed '/^$/d' | head -n 5 | awk 'NR > 1 { printf "; " } { printf "%s", $0 }')
         refused=${refused:-it said nothing} ;;
     esac
   fi
@@ -637,35 +639,83 @@ if [ ! -L "$host_root"` + DoorDockerLink + ` ] && [ -e "$host_root"` + DoorDocke
   exit ` + strconv.Itoa(RootSaid) + `
 fi
 ` + doorGroups(true) + hostPut + doorPieceSh + mkdirs + `
-` + puts + `# sshd -t refuses with no privilege separation directory, which a socket's sshd not started
-# yet has not made (Debian's).
-[ -d "$host_root/run/sshd" ] || mkdir -p -m 755 "$host_root/run/sshd"
-# The drop-in there before, kept as it is, its time included, and its directory's time, to put
-# back when sshd refuses the new one: put back otherwise, it would read as one the live sshd has
-# not read (behind).
-old= mark= wrote=
-dref=$(mktemp "$host_root"` + sshdBeside + `.XXXXXX)
-trap 'rm -f "$dref"; [ -z "$old" ] || rm -f "$old"; [ -z "$mark" ] || rm -f "$mark"' EXIT
-touch -r "$host_root"` + path.Dir(drop.Path) + ` "$dref"
-if [ -e "$host_root"` + drop.Path + ` ]; then
-  old=$(mktemp "$host_root"` + sshdBeside + `.XXXXXX)
-  cp -p "$host_root"` + drop.Path + ` "$old"
-fi
-if piece ` + drop.Path + ` ` + drop.Mode + ` ` + Quote(drop.Check) + ` ` + Quote(drop.Text) + ` "$host_root"` + sshdBeside + `; then
+` + puts + doorDropInSh(drop) + `if ` + dropInPiece(drop) + `; then
   wrote=1
   if ! sshd -t; then
     if [ -n "$old" ]; then
-      mv -f "$old" "$host_root"` + drop.Path + `; old=
+      drop_in_back
       ` + sshdRefusesLine("sshd refuses its config with the new "+drop.Path+", so devopsy put the drop-in back as it was") + `
     else
-      rm -f "$host_root"` + drop.Path + `
+      drop_in_back
       ` + sshdRefusesLine("sshd refuses its config with the new "+drop.Path+", so devopsy removed it") + `
     fi
-    touch -r "$dref" "$host_root"` + path.Dir(drop.Path) + `
     exit ` + strconv.Itoa(RootSaid) + `
   fi
 fi
 ` + sshdTake
+}
+
+// DoorDropInTakes is DoorDropInTryScript's line when sshd takes its config with devopsy's
+// drop-in.
+const DoorDropInTakes = "drop-in-takes"
+
+// DoorDropInTryScript is what --project-users setup runs as root, before any other change, on
+// a host whose sshd refuses its config while its drop-in differs from devopsy's: it writes
+// devopsy's drop-in, has sshd check its config (sshd -t, its words passed on), and puts the
+// drop-in there before back, file and directory times included, whatever sshd said. Taken,
+// it prints DoorDropInTakes and the setup goes on; refused, sshd refuses another file than
+// the drop-in, said, and the setup changes nothing. sshd's own check decides, never its words.
+func DoorDropInTryScript(deploy string) string {
+	var drop DoorPiece
+	for _, p := range DoorPieces(deploy, "") {
+		if p.Path == DoorSSHDropIn {
+			drop = p
+		}
+	}
+	return `set -eu
+umask 022
+host_root=$1
+` + hostPut + doorPieceSh + `mkdir -p "$host_root"` + path.Dir(drop.Path) + `
+mark=
+` + doorDropInSh(drop) + `if ` + dropInPiece(drop) + `; then wrote=1; fi
+took=
+if sshd -t; then took=1; fi
+[ -z "$wrote" ] || drop_in_back
+if [ -z "$took" ]; then
+  ` + sshdRefusesLine("sshd refuses its config with devopsy's drop-in too, so devopsy changed nothing") + `
+  exit ` + strconv.Itoa(RootSaid) + `
+fi
+echo ` + DoorDropInTakes + `
+`
+}
+
+// dropInPiece is the call that writes sshd's drop-in, drop (piece), its temporary file beside
+// sshd's config (sshdBeside).
+func dropInPiece(drop DoorPiece) string {
+	return "piece " + drop.Path + " " + drop.Mode + " " + Quote(drop.Check) + " " + Quote(drop.Text) + ` "$host_root"` + sshdBeside
+}
+
+// doorDropInSh sets up the writing of sshd's drop-in, drop (dropInPiece): drop_in_back puts the drop-in there before back (none: removed), file and directory times
+// included, which would otherwise read as a config the live sshd has not read (behind). The
+// run's own copies go beside sshd's config (sshdBeside), never in sshd_config.d.
+func doorDropInSh(drop DoorPiece) string {
+	dir := path.Dir(drop.Path)
+	return `# sshd -t refuses with no privilege separation directory, which a socket's sshd not started
+# yet has not made (Debian's).
+[ -d "$host_root/run/sshd" ] || mkdir -p -m 755 "$host_root/run/sshd"
+old= wrote=
+dref=$(mktemp "$host_root"` + sshdBeside + `.XXXXXX)
+trap 'rm -f "$dref"; [ -z "$old" ] || rm -f "$old"; [ -z "${mark:-}" ] || rm -f "$mark"' EXIT
+touch -r "$host_root"` + dir + ` "$dref"
+if [ -e "$host_root"` + drop.Path + ` ]; then
+  old=$(mktemp "$host_root"` + sshdBeside + `.XXXXXX)
+  cp -p "$host_root"` + drop.Path + ` "$old"
+fi
+drop_in_back() {
+  if [ -n "$old" ]; then mv -f "$old" "$host_root"` + drop.Path + `; old=; else rm -f "$host_root"` + drop.Path + `; fi
+  touch -r "$dref" "$host_root"` + dir + `
+}
+`
 }
 
 // DoorHostScript is what --project-users add does as root on the host, through the util

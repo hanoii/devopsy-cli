@@ -78,7 +78,8 @@ fi
 // with round 3's fix, makes it again.
 func TestProjectUsersSetupPromisesNoReloadOfARefusedDropInItCannotDo(t *testing.T) {
 	t.Parallel()
-	const promise = "then reloads sshd if sshd takes it"
+	// The plan's line with systemd ends here; with none it goes on to leave the reload to the admin.
+	const promise = "changes nothing unless sshd takes its config with it\n"
 	text := review4DropIn(t)
 	// setup is a first setup of a server whose sshd listens and refuses its config while
 	// devopsy's drop-in holds a line of the admin's.

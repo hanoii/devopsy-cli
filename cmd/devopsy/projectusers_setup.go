@@ -256,10 +256,10 @@ func doorItemLines(f setup.DoorFacts, s setup.Step, plan bool) []string {
 		case f.SSHDBehind:
 			lines = append(lines, remote.SSHDBehindMsg+", and devopsy reloads it only through systemd, which is not this host's init: "+remote.SSHDReloadByHand)
 		}
-		if dropInRefused(f) {
-			then := "devopsy writes its drop-in, then reloads sshd if sshd takes it, else puts the old one back and fails"
+		if triesDropIn(f) {
+			then := "devopsy first tries its own drop-in, and changes nothing unless sshd takes its config with it"
 			if !f.Systemd() {
-				then = "devopsy writes its drop-in, for sshd's reload by hand if sshd takes it, else puts the old one back and fails"
+				then += ", then leaves sshd's reload to the admin"
 			}
 			say(remote.SSHDRefusesMsg(f.SSHDRefuses), then)
 		}
@@ -483,40 +483,27 @@ func readPieces(h setupHost, f *setup.DoorFacts) {
 		}
 		f.Files = append(f.Files, x)
 	}
-	// A config sshd refuses for another file than devopsy's drop-in is only its admin's to fix:
-	// the door on the host goes once sshd takes it. A drop-in edited into the line sshd refuses,
-	// which sshd names, is the run's to check (sshd -t), devopsy's text replacing it.
-	if host.SSHDRefuses != "" && !dropInRefused(*f) {
+	// A config sshd refuses with devopsy's drop-in in place refuses another file, only its admin's
+	// to fix: the door on the host goes once sshd takes it. With a drop-in that differs, the
+	// apply first tries devopsy's (DoorDropInTryScript): sshd's own check decides.
+	if host.SSHDRefuses != "" && !dropInChanges(*f) {
 		f.Refusals = append(f.Refusals, setup.Refusal{Item: setup.ItemPieces, Message: remote.SSHDRefusesMsg(host.SSHDRefuses),
 			Fix: remote.SSHDRefusesFix, Command: remote.SSHDRefusesCommand, Stops: setup.RefusalSSHD})
 	}
 }
 
-// dropInFact is the fact of sshd's drop-in when it differs from devopsy's text (not its mode
-// alone, which no reload follows).
-func dropInFact(f setup.DoorFacts) (setup.FileFact, bool) {
-	i := slices.IndexFunc(f.Files, func(x setup.FileFact) bool {
+// dropInChanges says whether the pieces' run writes sshd's drop-in a new text, which has sshd
+// read it again: a mode set back alone is no new text.
+func dropInChanges(f setup.DoorFacts) bool {
+	return slices.ContainsFunc(f.Files, func(x setup.FileFact) bool {
 		return x.Path == remote.DoorSSHDropIn && !x.InSync && x.Mode == ""
 	})
-	if i < 0 {
-		return setup.FileFact{}, false
-	}
-	return f.Files[i], true
 }
 
-// dropInChanges says whether the pieces' run writes sshd's drop-in a new text, which has sshd
-// read it again.
-func dropInChanges(f setup.DoorFacts) bool {
-	_, ok := dropInFact(f)
-	return ok
-}
-
-// dropInRefused says whether what sshd refuses is devopsy's drop-in there with another text:
-// sshd's line starts with the file it refuses, "<file>: line N:" or "<file> line N:" by the
-// check that refuses.
-func dropInRefused(f setup.DoorFacts) bool {
-	x, ok := dropInFact(f)
-	return ok && !x.Missing && (strings.HasPrefix(f.SSHDRefuses, remote.DoorSSHDropIn+":") || strings.HasPrefix(f.SSHDRefuses, remote.DoorSSHDropIn+" line "))
+// triesDropIn says whether the apply tries devopsy's drop-in before any change: sshd refuses its
+// config while the drop-in there differs, which may be what sshd refuses.
+func triesDropIn(f setup.DoorFacts) bool {
+	return f.SSHDRefuses != "" && dropInChanges(f)
 }
 
 // readSpace judges the door's space, sm the mount it is on (spaceMount), anew the fix of a
@@ -778,6 +765,32 @@ func applyDoorSetup(h setupHost, dir string, said []string, ref string) int {
 	if err != nil {
 		return failErr(err)
 	}
+	// sshd refusing its config with a drop-in that differs: devopsy's tried first, put back
+	// whatever sshd says, and nothing changes unless sshd takes its config with it.
+	if triesDropIn(f) {
+		if !f.Goes(setup.StepPieces) {
+			report.Default().Say(report.ErrorLevel, remote.SSHDRefusesMsg(f.SSHDRefuses), nil, report.Fix(remote.SSHDRefusesFix, remote.SSHDRefusesCommand))
+			report.Info(nothingChanged)
+			return 1
+		}
+		var tryOut bytes.Buffer
+		_, err := hostRun{Write: true, Script: remote.DoorDropInTryScript(me.Username), Args: []string{h.root}}.runSaid(&tryOut,
+			// The try's own lines, its writing and its putting back, are no change to say.
+			func(l string) bool {
+				word, _, _ := strings.Cut(l, " ")
+				return l == remote.DoorDropInTakes || word == remote.SetupPut || word == remote.DoorPieceMode
+			}, nil,
+			func(err error) error {
+				return fmt.Errorf("devopsy could not try its drop-in for sshd as root: %w", err)
+			})
+		if err != nil || !hasLine(tryOut.String(), remote.DoorDropInTakes) {
+			if err != nil && !scriptExit(err) {
+				report.Fail(err)
+			}
+			report.Info(nothingChanged)
+			return 1
+		}
+	}
 	var out bytes.Buffer
 	var runErr error
 	if space || dropin != "" || procs {
@@ -785,10 +798,7 @@ func applyDoorSetup(h setupHost, dir string, said []string, ref string) int {
 		run := doorSetupRun(h.root, owner, f.Space, flag(space && f.SpaceAction != ""), flag(space && f.SpaceMode != ""), rd.unit, unitText, flag(mount),
 			dropin, flag(procs), me.Username, procText, polkit, remote.QuoteWord(filepath.Base(rd.unit)), rd.dropinBare)
 		// Each line said as the run prints it, in order with what the run says itself.
-		w := runLines(&out, func(l string) bool { return doorSetupLine(l, me.Username, f) }, nil)
-		run.Stderr = w
-		runErr = run.run(w, func(err error) error { return err })
-		w.Flush()
+		_, runErr = run.runSaid(&out, func(l string) bool { return doorSetupLine(l, me.Username, f) }, nil, func(err error) error { return err })
 		if runErr != nil && rootFailure(fmt.Errorf("devopsy could not run its setup as root: %w", runErr), fail) {
 			failures++
 		}
@@ -798,11 +808,8 @@ func applyDoorSetup(h setupHost, dir string, said []string, ref string) int {
 	var piecesOut bytes.Buffer
 	var piecesErr error
 	if pieces {
-		run := doorPiecesRun(me.Username, devopsyPath(), h.root)
-		w := runLines(&piecesOut, func(l string) bool { return doorSetupLine(l, me.Username, f) }, nil)
-		run.Stderr = w
-		piecesErr = run.run(w, func(err error) error { return err })
-		w.Flush()
+		_, piecesErr = doorPiecesRun(me.Username, devopsyPath(), h.root).runSaid(&piecesOut,
+			func(l string) bool { return doorSetupLine(l, me.Username, f) }, nil, func(err error) error { return err })
 		if piecesErr != nil && rootFailure(fmt.Errorf("devopsy could not put the door's pieces as root: %w", piecesErr), fail) {
 			failures++
 		}

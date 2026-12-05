@@ -1,7 +1,9 @@
 package remote
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"os/user"
@@ -255,8 +257,8 @@ func TestDoorPiecesStale(t *testing.T) {
 	}
 }
 
-// A config sshd refuses reads as its refusal, said by sshd's first line, the one that names the
-// file, line and option, without the carriage return OpenSSH ends each stderr line with.
+// A config sshd refuses reads as what sshd said, its lines joined, without the carriage return
+// OpenSSH ends each stderr line with: no one line is its refusal by its place.
 func TestDoorPiecesReadSaysSSHDsRefusal(t *testing.T) {
 	t.Parallel()
 	host := t.TempDir()
@@ -272,8 +274,8 @@ func TestDoorPiecesReadSaysSSHDsRefusal(t *testing.T) {
 		t.Fatalf("the read: %v", err)
 	}
 	got, err := DoorPiecesStale(nil, string(out))
-	if want := "/etc/ssh/sshd_config.d/x.conf: line 1: Bad configuration option: Bogus"; err != nil || got.SSHDRefuses != want || got.SSHDListens {
-		t.Errorf("a config sshd refuses reads as %+v (%v), want its refusal %q", got, err, want)
+	if want := "/etc/ssh/sshd_config.d/x.conf: line 1: Bad configuration option: Bogus; /etc/ssh/sshd_config.d/x.conf: terminating, 1 bad configuration options"; err != nil || got.SSHDRefuses != want || got.SSHDListens {
+		t.Errorf("a config sshd refuses reads as %+v (%v), want what it said, its lines joined, %q", got, err, want)
 	}
 }
 
@@ -605,7 +607,7 @@ esac
 func TestDoorPiecesScriptReloadsSSHD(t *testing.T) {
 	t.Parallel()
 	s := DoorPiecesScript("deploy", "/opt/bin/devopsy")
-	from := strings.Index(s, "\nold= mark= wrote=\n")
+	from := strings.Index(s, "\nold= wrote=\n")
 	if from < 0 {
 		t.Fatalf("the drop-in's lines not found in the pieces script:\n%s", s)
 	}
@@ -903,6 +905,67 @@ func TestDoorHostScriptGoesOnFromAGroupLeftWithNoUser(t *testing.T) {
 	for _, g := range []string{"devopsy-shop:x:50001:\n", "devopsy-shop:x:50002:alice\n"} {
 		if out, code, made := run(g); code != 1 || made || !strings.Contains(out, "no project user's left") {
 			t.Errorf("an add over %q (%d), its user made %v:\n%s", g, code, made, out)
+		}
+	}
+}
+
+// The setup's try of devopsy's drop-in, on a host whose sshd refuses its config, leaves sshd's
+// config as it found it, file and directory times included, whatever sshd says: taken, it says
+// so; refused, sshd refuses another file, said with sshd's own words, and the run fails.
+func TestDoorDropInTryPutsTheDropInBack(t *testing.T) {
+	t.Parallel()
+	past := time.Now().Add(-time.Hour).Truncate(time.Second)
+	for name, c := range map[string]struct {
+		old   string // the drop-in there before, "" for none
+		sshd  string // sshd's check, which may read the drop-in there
+		takes bool
+	}{
+		"an edited drop-in sshd refuses": {"# the admin's\nBogus yes\n", `! grep -q Bogus "$H` + DoorSSHDropIn + `" || { echo "` + DoorSSHDropIn + `: line 2: Bad configuration option: Bogus" >&2; exit 255; }`, true},
+		"another file sshd refuses":      {"# the admin's\n", `echo "/etc/ssh/sshd_config.d/zz.conf: line 1: Bad configuration option: Bogus" >&2; exit 255`, false},
+		"no drop-in, another file":       {"", `echo "/etc/ssh/sshd_config.d/zz.conf: line 1: Bad configuration option: Bogus" >&2; exit 255`, false},
+	} {
+		host, bin := t.TempDir(), t.TempDir()
+		write(t, filepath.Join(bin, "sshd"), "#!/bin/sh\nH="+Quote(host)+"\n"+c.sshd+"\n")
+		if err := os.Chmod(filepath.Join(bin, "sshd"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		dir := filepath.Join(host, filepath.Dir(DoorSSHDropIn))
+		if err := os.MkdirAll(filepath.Join(host, "run", "sshd"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		dropIn := filepath.Join(host, DoorSSHDropIn)
+		if c.old != "" {
+			write(t, dropIn, c.old)
+			if err := os.Chtimes(dropIn, past, past); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Chtimes(dir, past, past); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("sh", "-c", DoorDropInTryScript("deploy"), "sh", host)
+		cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
+		out, _ := cmd.CombinedOutput()
+		code := cmd.ProcessState.ExitCode()
+		if took := strings.Contains(string(out), "\n"+DoorDropInTakes+"\n"); took != c.takes || (code == 0) != c.takes {
+			t.Errorf("%s: taken %v (%d), want %v:\n%s", name, took, code, c.takes, out)
+		}
+		if !c.takes && (!strings.Contains(string(out), "zz.conf: line 1: Bad configuration option: Bogus") || !strings.Contains(string(out), "devopsy changed nothing")) {
+			t.Errorf("%s: a refusal not said with sshd's words:\n%s", name, out)
+		}
+		if got, err := os.ReadFile(dropIn); c.old == "" && !errors.Is(err, fs.ErrNotExist) || c.old != "" && (err != nil || string(got) != c.old) {
+			t.Errorf("%s: the drop-in not put back as it was: %q (%v)", name, got, err)
+		}
+		for _, p := range append([]string{dir}, map[bool][]string{true: {dropIn}}[c.old != ""]...) {
+			if fi, err := os.Stat(p); err != nil || !fi.ModTime().Equal(past) {
+				t.Errorf("%s: %s's time not put back: %v (%v)", name, p, fi.ModTime(), err)
+			}
+		}
+		if left, _ := filepath.Glob(filepath.Join(host, sshdBeside) + ".*"); len(left) != 0 {
+			t.Errorf("%s: the try's own files left: %v", name, left)
 		}
 	}
 }
