@@ -1,6 +1,6 @@
 ## Before you upgrade
 
-This release has a breaking change. The full list of changes follows below.
+This release needs two manual steps, both on servers with project users. The full list of changes follows below.
 
 ### Servers with project users
 
