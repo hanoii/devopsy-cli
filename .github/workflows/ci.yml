@@ -29,7 +29,7 @@ jobs:
       # fakes and the scripts' own polls), so 16 at once, not one per CPU.
       # scripts/test-times writes what each took to the job's summary.
       - run: scripts/test-times -count=1 -parallel 16 ./internal/remote ./internal/layout
-      - run: shellcheck -s sh install.sh scripts/release-header scripts/test-times scripts/test-shard
+      - run: shellcheck -s sh install.sh scripts/release-header scripts/test-times scripts/test-shard scripts/check
       - uses: actions/upload-artifact@v7
         if: always()
         with:
