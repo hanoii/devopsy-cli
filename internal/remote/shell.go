@@ -352,7 +352,7 @@ const ImagesRebuildExit = 4
 const CheckRefusedExit = 5
 
 // CheckCodesEnv set on a check's call (checkCall) asks for its refusal's codes, CheckRefusedExit
-// and CheckStartAgain, which the script reads (act_checked, fr_checked, a restart's gate); a call
+// and CheckStartAgain, which the script reads (act_checked, a restart's gate); a call
 // without it gets 1 for any failure: a code between devopsy's pieces never reaches whoever ran a
 // check that does not read it (a snapshot's take, a check run in place). LockGaveUpExit, a
 // documented code, is no refusal's and needs no asking (--check-start's for a wait of the
@@ -370,14 +370,14 @@ func CheckedExit(code int) int {
 }
 
 // checkedExit is CheckedExit in shell, code a shell word holding a check's failed exit
-// (act_checked, fr_checked, a sync holder's start checks, nothingSaid).
+// (act_checked, and so fr_checked, a sync holder's start checks, nothingSaid).
 func checkedExit(code string) string {
 	gaveUp := strconv.Itoa(LockGaveUpExit)
 	return `$((` + code + ` == ` + gaveUp + ` ? ` + gaveUp + ` : 1))`
 }
 
 // refusedCodes is the case pattern of a check's refusal codes, as a script reads them
-// (act_checked, fr_checked).
+// (act_checked).
 var refusedCodes = strconv.Itoa(CheckRefusedExit) + "|" + strconv.Itoa(CheckStartAgain)
 
 // checkCall is devopsyCall for a check whose refusal's code the script reads (CheckCodesEnv).

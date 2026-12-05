@@ -469,7 +469,7 @@ func checkStartImages(project string) string {
 }
 
 // imgRefusing is the fetch's chain running img_checked with args, its failure read by
-// fr_checked, its exit kept in fr_rc (a rollback's rebuild, ImagesRebuildExit).
+// fr_checked, its exit kept in fr_rc.
 func imgRefusing(args string) string {
 	return `{ img_checked ` + args + ` || { fr_rc=$?; fr_checked; }; }`
 }
@@ -499,16 +499,16 @@ func (a *activation) fetch() string {
 	// it builds is gone (ImagesRebuildExit); a full restore checks nothing (--restore:
 	// its data and their history come back from the snapshot). A signal
 	// during either (img ignores it) skips the fetch.
-	// A check's refusal (CheckRefusedExit) sets fr_refused for the activity's result, the chain
-	// failing with 1 as for any failure but a wait that ran out (fr_checked), a rollback's restore
-	// too when its exit is not the rebuild's (fr_checked again, its exit the chain's).
+	// A check's failure sets the activity's result and the chain's exit through act_checked
+	// (fr_checked), a rollback's restore too once its exit is not the rebuild's, tested first:
+	// a rebuild goes on, its result not yet decided.
 	fetchStep := `{ [ -z "$fetch_sig" ] && ` + imgRefusing(`check `+a.sync.againArg()+`"$1"`) + ` && [ -z "$fetch_sig" ] && fetch_images "$1" && img record "$1" ${prev:+"$base/$prev"}; }`
 	if a.rollback {
 		restoreFlag := ""
 		if a.restore != nil {
 			restoreFlag = "--restore "
 		}
-		fetchStep = `{ ` + imgRefusing(`restore `+restoreFlag+`"$1" "$base/$rb_from"`) + ` || if [ "$fr_rc" -eq ` + strconv.Itoa(ImagesRebuildExit) + ` ]; then [ -z "$fetch_sig" ] && fetch_images "$1" && ` + imgRefusing(`restore `+restoreFlag+`--fetched "$1" "$base/$rb_from"`) + `; else fr_checked; fi; }`
+		fetchStep = `{ img_checked restore ` + restoreFlag + `"$1" "$base/$rb_from" || { fr_rc=$?; if [ "$fr_rc" -eq ` + strconv.Itoa(ImagesRebuildExit) + ` ]; then [ -z "$fetch_sig" ] && fetch_images "$1" && ` + imgRefusing(`restore `+restoreFlag+`--fetched "$1" "$base/$rb_from"`) + `; else fr_checked; fi; }; }`
 	}
 	// The images' own labels, judged by the server's door once they are here (--check-start
 	// images: a LABEL of an image the first judge never read), in the fetch's chain whole, so a
@@ -570,13 +570,13 @@ func (a *activation) fetch() string {
   image_unlock
   return "$fr"
 }
-fetch_sig= fi_failed= fr_refused=
-# A check's failure in the fetch's chain, its exit in fr_rc: a refusal the activity's refused
-# (fr_refused); the chain's exit the check's as the script's, a wait that ran out kept (busy:
-# actByState), nothing live having changed.
+fetch_sig= fi_failed=
+# A check's failure in the fetch's chain, its exit in fr_rc: the activity's result and the
+# chain's exit act_checked's (a refusal refused, a wait that ran out busy, its 75 kept), nothing
+# live having changed.
 fr_checked() {
-  case $fr_rc in ` + refusedCodes + `) fr_refused=1 ;; esac
-  return ` + checkedExit("$fr_rc") + `
+  act_checked "$fr_rc"
+  return "$act_cx"
 }
 trap 'fetch_sig=1' INT TERM HUP
 trap '' PIPE
@@ -599,7 +599,8 @@ rm -f "$rel/` + FetchingFile + `"
 # Each failure of the fetch's chain said its own error (img check, the
 # images' judge, a lock given up, an interrupt) but compose's (fi_failed).
 if [ "$fr" -ne 0 ]; then
-  [ -z "$fr_refused" ] || act_result refused
+  # An interrupt ends it cancelled, over what a check it cut gave (fr_checked), but a refusal.
+  [ -z "$fetch_sig" ] || [ "${act_r:-}" = ` + activity.ResultRefused + ` ] || act_result ` + activity.ResultCancelled + `
   [ -z "${fi_failed:-}" ] || [ -n "$fetch_sig" ] || not_live "$fr" "its images' fetch"
   not_live "$fr" ` + NotLiveSaid + `
 fi
