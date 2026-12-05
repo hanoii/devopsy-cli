@@ -787,7 +787,7 @@ func TestDoorKeepsNothingOfAUserWithNoKey(t *testing.T) {
 	go func() {
 		recorded <- side.record("sha256:"+strings.Repeat("ab", 32), "registry.example.com/app:1", true)
 	}()
-	for start := time.Now(); !strings.Contains(readString(said.Name()), "devopsy: waiting for another edit of "+side.policy.ImagesFile()+", up to 10 minutes\n"); time.Sleep(50 * time.Millisecond) {
+	for start := time.Now(); !strings.Contains(readString(said.Name()), "devopsy: waiting for another edit of shop's claimed images, up to 10 minutes\n"); time.Sleep(50 * time.Millisecond) {
 		if time.Since(start) > startWait {
 			t.Fatalf("the record never said it waits for the record's lock:\n%s", readString(said.Name()))
 		}

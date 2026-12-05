@@ -743,7 +743,7 @@ func closeDeployProjects(root, space string, uid int) ([]string, error) {
 // under that lock.
 func removeKept(space, project string) error {
 	record := door.ImagesFileOf(space, project)
-	lock, err := recordLock(report.Default(), record, nil)
+	lock, err := recordLock(report.Default(), project, record, nil)
 	if errors.Is(err, os.ErrNotExist) {
 		// No record was ever written, so no lock: only its logins, if any.
 		return os.RemoveAll(door.LoginsDirOf(space, project))

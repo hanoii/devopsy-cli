@@ -10,6 +10,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -2706,16 +2707,35 @@ func TestDoorJudgeWhoseDirectoryDidNotResolve(t *testing.T) {
 }
 
 // Every wait a request ends on says one line (waitLine), of the moment, to try again, in the
-// wait's own words alone (a claim's lock, a read the request's time ended, a start's record),
-// whatever error carries it, and exits as a wait that ran out (exitOf).
+// wait's own words alone (a claim's record's lock, naming the project and never the door's
+// space; a read the request's time ended; a start's record), whatever error carries it, and
+// exits as a wait that ran out (exitOf).
 func TestDoorSaysEveryWaitOneWay(t *testing.T) {
 	t.Parallel()
 	read := runCut{what: "resolving /home/devopsy-shop/shop/prod/code", bound: time.Second, short: true}.ended(true, errors.New("signal: killed"))
+	// The record's lock held, a second edit waits for it the judge's 200ms.
+	record := filepath.Join(t.TempDir(), "images", "shop")
+	if err := os.MkdirAll(filepath.Dir(record), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	quiet := report.New(io.Discard, false, 0)
+	held, err := recordLock(quiet, "shop", record, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Unlock()
+	_, locked := recordLock(quiet, "shop", record, newSharedBound(200*time.Millisecond))
+	edit := ""
+	if w := waitEnded(""); errors.As(locked, &w) && strings.HasPrefix(string(w), "another edit of shop's claimed images did not end in ") {
+		edit = string(w)
+	} else {
+		t.Fatalf("a second edit of the record, its wait not in the project's words: %v", locked)
+	}
 	for name, c := range map[string]struct {
 		err  error
 		says string
 	}{
-		"a claim's lock": {fmt.Errorf("refused: registry.example.com/shop/web:1: %w", waitEnded("another edit of /space/images did not end in 10 minutes")), "another edit of /space/images did not end in 10 minutes"},
+		"a claim's lock": {fmt.Errorf("refused: registry.example.com/shop/web:1: %w", locked), edit},
 		"a read's wait":  {fmt.Errorf("refused: web: %w", read), "resolving /home/devopsy-shop/shop/prod/code did not end in what was left of this check's time (a second)"},
 		"a start":        {fmt.Errorf("the live users' list /space/users: %w", waitEnded("the live users' list did not end in a minute")), "the live users' list did not end in a minute"},
 	} {
