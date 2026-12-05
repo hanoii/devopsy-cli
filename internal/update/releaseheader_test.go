@@ -14,8 +14,9 @@ import (
 // UPGRADE-NEXT.md opens a release as its "Before you upgrade" section (scripts/release-header,
 // run by release.yml with the latest release GitHub published): its path is printed when it holds
 // the section, nothing when it is empty, and a tag is refused when the file still holds steps the
-// published release did, never emptied since, new steps added to them or not. A tag after one
-// whose release failed, which published nothing, and a run again of the published tag pass.
+// published release did, never emptied since, new steps added to them or not, or when that
+// release has no tag to read the file against. A tag after one whose release failed, which
+// published nothing, and a run again of the published tag pass.
 func TestReleaseHeader(t *testing.T) {
 	t.Parallel()
 	script, err := os.ReadFile(filepath.Join(sources.Root(t), "scripts", "release-header"))
@@ -70,6 +71,10 @@ func TestReleaseHeader(t *testing.T) {
 	}
 	if out, ok := header("v0.2.0", ""); !ok || out != "UPGRADE-NEXT.md\n" {
 		t.Errorf("steps with no release published yet: %q %v", out, ok)
+	}
+	// A published release with no tag here leaves nothing to read the file against.
+	if out, ok := header("v0.2.0", "v9.9.9"); ok {
+		t.Errorf("a published release with no tag here: %q", out)
 	}
 	// v0.2.0's release failed: v0.2.1, the file unchanged, still has its steps to publish.
 	commit(steps, "v0.2.1")

@@ -10,6 +10,10 @@ tag=$1
 published=$2
 file=UPGRADE-NEXT.md
 [ -s "$file" ] || exit 0
+if [ -n "$published" ] && ! git rev-parse -q --verify "$published^{commit}" >/dev/null; then
+	echo "the published release $published has no tag here, to read $file against" >&2
+	exit 1
+fi
 # The file's size at a commit, 0 when the commit has none.
 size() { git cat-file -s "$1:$file" 2>/dev/null || echo 0; }
 if [ -n "$published" ] && [ "$published" != "$tag" ] && [ "$(size "$published")" -gt 0 ]; then
