@@ -93,13 +93,10 @@ func runImport(cwd string, args []string) int {
 		// service whose held image changed) meets the server's door, which may refuse it: judged
 		// before stdin is read, nothing of the tar needed.
 		if code := runCheckStart(cwd, nil); code != 0 {
-			// The check said its error: this is the outcome, and a wait of the door's that ran out
-			// its exit, before stdin is read or anything changed (lockGaveUp's meaning).
+			// The check said its error: this is the outcome, its exit the check's (a wait of the
+			// door's that ran out kept), before stdin is read or anything changed.
 			report.Info("nothing imported")
-			if code == remote.LockGaveUpExit {
-				return code
-			}
-			return 1
+			return remote.CheckedExit(code)
 		}
 	}
 	ctx, stop := interruptible()
