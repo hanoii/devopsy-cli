@@ -8,7 +8,8 @@ import (
 )
 
 // Each root run on a host gets what it declares and nothing more: --project-users add's host
-// step writes the host's files with no network, the setup's pieces run in the host's pids, the firewall's read and load have the host's
+// step writes the host's files with no network, the setup's pieces run in the host's pids with
+// SYS_PTRACE and no AppArmor profile (sshd's /proc entry under the setup's own hiding), the firewall's read and load have the host's
 // network, processes, cgroups, NET_ADMIN and SYS_PTRACE, its read only a read-only root, the
 // setup's root run the host's network, NET_ADMIN and pids, and the activity log's run no
 // network and LINUX_IMMUTABLE alone; none pulls its image, and each reads its token on its
@@ -28,7 +29,7 @@ func TestHostRunArgs(t *testing.T) {
 			[]string{"run", "--rm", "--network", "none", "-i", "-v", "/:/host", "--pull", "never", remote.UtilImage,
 				"chroot", "/host", "/bin/sh", "-c", remote.ProofRead() + script, "sh", "devopsy-shop", "", "", ""}},
 		{"the door's pieces", doorPiecesRun("deploy", "/opt/bin/devopsy", ""),
-			[]string{"run", "--rm", "--network", "none", "-i", "--pid", "host", "-v", "/:/host", "--pull", "never", remote.UtilImage,
+			[]string{"run", "--rm", "--network", "none", "-i", "--pid", "host", "--cap-add", "SYS_PTRACE", "--security-opt", "apparmor=unconfined", "-v", "/:/host", "--pull", "never", remote.UtilImage,
 				"chroot", "/host", "/bin/sh", "-c", remote.ProofRead() + remote.DoorPiecesScript("deploy", "/opt/bin/devopsy"), "sh", ""}},
 		{"firewall read", firewallRun("read it", false),
 			[]string{"run", "--rm", "--network", "host", "-i", "--pid", "host", "--cgroupns", "host", "--cap-add", "NET_ADMIN", "--cap-add", "SYS_PTRACE", "-v", "/:/host:ro", "--pull", "never", remote.UtilImage,

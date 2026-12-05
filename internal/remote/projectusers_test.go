@@ -349,26 +349,34 @@ func TestHostPut(t *testing.T) {
 		t.Errorf("its mode put back: %v (%v)", fi.Mode(), err)
 	}
 	holds("a piece whose mode was put back", "rule two\n")
-	// A link with the same text is left as it is, the file it names keeping its mode: a file
-	// devopsy may not own.
+	// A link to the same text in the same mode is left as it is; in another mode, a file of
+	// devopsy's takes its place, the file it names untouched: a file devopsy may not own, whose
+	// mode the read would otherwise call wrong at every run.
 	target := filepath.Join(t.TempDir(), "named")
 	write(t, target, "rule two\n")
-	if err := os.Chmod(target, 0o600); err != nil {
-		t.Fatal(err)
-	}
 	link := filepath.Join(dir, "link")
 	if err := os.Symlink(target, link); err != nil {
 		t.Fatal(err)
 	}
-	c := exec.Command("sh", "-c", "set -eu\n"+hostPut+`put "$1" 640 true "$2"`, "sh", link, "rule two\n")
-	if out, _ := c.CombinedOutput(); c.ProcessState.ExitCode() != 1 {
-		t.Errorf("a link to the same text (%d): %s", c.ProcessState.ExitCode(), out)
+	for _, mode := range []os.FileMode{0o640, 0o600} {
+		if err := os.Chmod(target, mode); err != nil {
+			t.Fatal(err)
+		}
+		c := exec.Command("sh", "-c", "set -eu\n"+hostPut+`put "$1" 640 true "$2"`, "sh", link, "rule two\n")
+		out, _ := c.CombinedOutput()
+		fi, err := os.Lstat(link)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if mode == 0o640 && (c.ProcessState.ExitCode() != 1 || fi.Mode()&os.ModeSymlink == 0) {
+			t.Errorf("a link to the same text in the same mode (%d, %v): %s", c.ProcessState.ExitCode(), fi.Mode(), out)
+		}
+		if mode == 0o600 && (c.ProcessState.ExitCode() != 0 || fi.Mode()&os.ModeSymlink != 0 || fi.Mode().Perm() != 0o640) {
+			t.Errorf("a link to the same text in another mode (%d, %v): %s", c.ProcessState.ExitCode(), fi.Mode(), out)
+		}
 	}
 	if fi, err := os.Stat(target); err != nil || fi.Mode().Perm() != 0o600 {
 		t.Errorf("the linked file's mode: %v (%v)", fi.Mode(), err)
-	}
-	if fi, err := os.Lstat(link); err != nil || fi.Mode()&os.ModeSymlink == 0 {
-		t.Errorf("the link replaced: %v (%v)", fi.Mode(), err)
 	}
 	if err := os.Remove(link); err != nil {
 		t.Fatal(err)
@@ -377,7 +385,7 @@ func TestHostPut(t *testing.T) {
 	if err := os.Chmod(f, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	c = exec.Command("sh", "-c", "set -eu\n"+hostPut+`put "$1" keep:640 true "$2"`, "sh", f, "rule two\n")
+	c := exec.Command("sh", "-c", "set -eu\n"+hostPut+`put "$1" keep:640 true "$2"`, "sh", f, "rule two\n")
 	if out, _ := c.CombinedOutput(); c.ProcessState.ExitCode() != 1 {
 		t.Errorf("keep: on the same text (%d): %s", c.ProcessState.ExitCode(), out)
 	}
@@ -579,7 +587,7 @@ func TestDoorPiecesScriptReloadsSSHD(t *testing.T) {
 	if from < 0 {
 		t.Fatalf("the drop-in's lines not found in the pieces script:\n%s", s)
 	}
-	type state struct{ noPid, refuse, stuck, inactive, otherCommand bool }
+	type state struct{ noPid, refuse, stuck, inactive, otherCommand, noSystemd bool }
 	run := func(st state, keep string) (out string, code int, host string) {
 		t.Helper()
 		host = keep
@@ -625,6 +633,12 @@ esac`,
 		if err := os.MkdirAll(filepath.Join(host, filepath.Dir(DoorSSHDropIn)), 0o755); err != nil {
 			t.Fatal(err)
 		}
+		// systemd the host's init, unless the state says not.
+		if !st.noSystemd {
+			if err := os.MkdirAll(filepath.Join(host, "run", "systemd", "system"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
 		if keep == "" {
 			// An sshd started before the drop-in.
 			write(t, pid, "4242\n")
@@ -667,7 +681,9 @@ esac`,
 		said    string
 		reloads int
 	}{
-		"no sshd listening":       {state{noPid: true}, 0, "", 0},
+		"no sshd listening": {state{noPid: true}, 0, "", 0},
+		// No systemd to reload through: the admin's to reload, the pieces put all the same.
+		"no systemd":              {state{noSystemd: true}, 0, "warning: sshd has not read " + DoorSSHDropIn + ": devopsy reloads it only through systemd", 0},
 		"no sshd's service":       {state{otherCommand: true}, RootSaid, "error: sshd runs under no service devopsy found", 0},
 		"a reload refused":        {state{refuse: true}, RootSaid, "error: systemd did not reload ssh.service", 1},
 		"an sshd not back, gone":  {state{stuck: true, inactive: true}, RootSaid, "error: sshd did not come back from its reload (ssh.service)", 1},

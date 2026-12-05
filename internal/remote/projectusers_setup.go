@@ -57,7 +57,7 @@ safe_path() {
 `
 
 // hostPutAs is hostPut under another name, for a script that wraps it.
-func hostPutAs(name string) string { return name + strings.TrimPrefix(hostPut, "put") }
+func hostPutAs(name string) string { return modeIs + name + strings.TrimPrefix(hostPutFunc, "put") }
 
 // doorSetupPut is put for ProjectUsersSetupScript: hostPut's in a subshell, so a put that fails
 // (its check, its write) says why and exits 4 or 5, which ends only that subshell; the run is

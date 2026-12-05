@@ -32,7 +32,9 @@ type hostRun struct {
 	// Immutable adds CAP_LINUX_IMMUTABLE, for the activity log's append-only flag alone.
 	Immutable bool
 	// Unconfined runs without Docker's AppArmor profile, which a host whose dbus-daemon applies
-	// AppArmor's rules refuses the system bus: the reboot's call to logind alone.
+	// AppArmor's rules refuses the system bus (the reboot's call to logind), and which lets a
+	// container ptrace, so see under /proc's hidepid, only its own peers (the door's pieces'
+	// look at sshd).
 	Unconfined bool
 	// Script runs as /bin/sh -c, its arguments after "sh" as $0.
 	Script string
@@ -108,6 +110,7 @@ func (r hostRun) read(ctx context.Context, build bool, building string, stdout i
 		if err := ensureUtilImageSaying(ctx, building, cmp.Or(r.Docker, "docker")); err != nil {
 			return err
 		}
+		return r.runReady(ctx, stdout, failed)
 	}
 	return r.runIfReady(ctx, stdout, failed)
 }
@@ -187,7 +190,7 @@ func addUserRun(deploy, who, tree, root, id string) hostRun {
 // (remote.DoorPiecesScript), with no network, in the host's pid namespace, on the host whose
 // root is hostRoot ("" on the host itself).
 func doorPiecesRun(deploy, devopsy, hostRoot string) hostRun {
-	return hostRun{Write: true, PID: true, Script: remote.DoorPiecesScript(deploy, devopsy), Args: []string{hostRoot}}
+	return hostRun{Write: true, PID: true, Ptrace: true, Unconfined: true, Script: remote.DoorPiecesScript(deploy, devopsy), Args: []string{hostRoot}}
 }
 
 // doorSetupRun is --project-users setup's root run (remote.ProjectUsersSetupScript), with no

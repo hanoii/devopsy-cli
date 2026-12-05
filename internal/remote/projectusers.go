@@ -158,7 +158,7 @@ func DoorPieces(deploy, devopsy string) []DoorPiece {
 // and "file" for one with another text; "other" for something else there (a file where a link
 // goes, a directory), and "none" for nothing. A text is compared by cmp, as put does, which
 // every server has, where a hash's tool may be missing. Then sshd's line (sshdState).
-var DoorPiecesRead = `host_root=$1; shift
+var DoorPiecesRead = modeIs + `host_root=$1; shift
 while [ $# -gt 0 ]; do
   a=$1; shift
   p=${a#?:}
@@ -169,7 +169,7 @@ while [ $# -gt 0 ]; do
     *) t=$1 m=$2; shift 2
       if [ -f "$host_root$p" ]; then
         if ! printf '%s' "$t" | cmp -s - "$host_root$p"; then echo file
-        elif [ -n "$(find -L "$host_root$p" -prune -perm "$m" 2>/dev/null)" ]; then echo same
+        elif mode_is "$host_root$p" "$m"; then echo same
         else echo mode; fi
       elif [ -e "$host_root$p" ] || [ -L "$host_root$p" ]; then echo other; else echo none; fi ;;
   esac
@@ -185,8 +185,10 @@ else
 fi
 `
 
-// sshdPidFile reads sshd's config as sshd -T resolves it, under $host_root: $refused what sshd
-// said when it refuses it, "" when it does not or the host has no sshd; $spf the pid file of
+// sshdPidFile reads sshd's config as sshd -T resolves it, under $host_root: $refused the first
+// line sshd said when it refuses it (OpenSSH's names the file, line and option; its last only
+// counts them), "" when it does not, the host has no sshd, or it has no
+// privilege separation directory yet; $spf the pid file of
 // the sshd that listens and $spid its pid, $spf "" when it names none, there is none, or its
 // pid runs no more (no listener: a socket's sshd not started yet, an sshd stopped); and
 // behind, which says whether the door's drop-in is newer than that file: sshd writes it at
@@ -197,7 +199,13 @@ if command -v sshd >/dev/null 2>&1; then
   if cfg=$(sshd -T 2>&1); then
     spf=$(printf '%s\n' "$cfg" | sed -n 's/^pidfile //p')
   else
-    refused=$(printf '%s\n' "$cfg" | tail -n 1)
+    case $cfg in
+      # OpenSSH checks its privilege separation directory before the config, and a socket's
+      # sshd not started yet has not made it: no sshd listens, and its start makes it.
+      *'Missing privilege separation directory'*) ;;
+      *) refused=$(printf '%s\n' "$cfg" | sed '/^$/d' | head -n 1)
+        refused=${refused:-it said nothing} ;;
+    esac
   fi
 fi
 case $spf in /*) [ -e "$host_root$spf" ] || spf= ;; *) spf= ;; esac
@@ -206,6 +214,11 @@ if [ -n "$spf" ]; then
   case $spid in '' | *[!0-9]*) spf= ;; *) [ -d "$host_root/proc/$spid" ] || spf= ;; esac
 fi
 behind() { [ -n "$(find "$host_root"` + DoorSSHDropIn + ` -prune -newer "$host_root$spf" 2>/dev/null)" ]; }
+`
+
+// modeIs is mode_is <path> <mode>: whether the file at path, through a link, has exactly mode,
+// the one judgment of a piece's mode for the read (DoorPiecesRead) and put.
+const modeIs = `mode_is() { [ -n "$(find -L "$1" -prune -perm "$2" 2>/dev/null)" ]; }
 `
 
 // DoorSSHDBehind, DoorSSHDRead and DoorSSHDNone are DoorPiecesRead's last line: the live sshd
@@ -339,12 +352,16 @@ func DoorInGroupCommand(user string) string { return "gpasswd -d " + user + " " 
 // a file beside it would be read: /etc/logrotate.d/), checked before it lands, succeeding only then (a check that refuses ends the run with RootPutRefused,
 // a write that fails with RootPutUnwritten); when the text is the same it fails, its mode set
 // back first when only that differs and the file is no link, which no caller reads as a new
-// text (a reboot, a reload). A link with the same text stays as it is; with another, any mode
-// but keep: puts a file of devopsy's in its place. A mode keep:<mode> keeps the file as its
+// text (a reboot, a reload). A link to the same text in the same mode (modeIs) stays as it is;
+// to another text or mode, any mode but keep: puts a file of devopsy's in its place, never
+// changing the file it names, one devopsy may not own. A mode keep:<mode> keeps the file as its
 // admin has it: a link stays, the file it names written; its own mode and owner, <mode>
 // (root's) only for a file it makes. Never in a pipeline, whose subshell an exit would leave
 // alone.
-var hostPut = `put() {
+var hostPut = modeIs + hostPutFunc
+
+// hostPutFunc is put itself, hostPut without the helper it calls.
+var hostPutFunc = `put() {
   pf=$1
   case $2 in
     keep:*)
@@ -368,12 +385,11 @@ var hostPut = `put() {
     keep:*) [ -e "$pf" ] || chmod "${2#keep:}" "$tmp" ;;
     *) chmod "$2" "$tmp" ;;
   esac || { rm -f "$tmp"; ` + failLine("$1 could not be written") + `; exit ` + strconv.Itoa(RootPutUnwritten) + `; }
-  if cmp -s "$tmp" "$pf" 2>/dev/null; then
+  if cmp -s "$tmp" "$pf" 2>/dev/null && case $2 in keep:*) ;; *) [ ! -L "$pf" ] || mode_is "$pf" "$2" ;; esac; then
     rm -f "$tmp"
     # The same text in another mode (a loader that lost its exec bit) takes the mode back, the
-    # text unchanged, reporting nothing new; a link's file keeps its mode, a file devopsy may
-    # not own.
-    case $2 in keep:*) ;; *) [ -L "$pf" ] || [ -z "$(find "$pf" -prune ! -perm "$2")" ] || chmod "$2" "$pf" ;; esac
+    # text unchanged, reporting nothing new.
+    case $2 in keep:*) ;; *) mode_is "$pf" "$2" || chmod "$2" "$pf" ;; esac
     return 1
   fi
   # The check's own words only when it refuses: a tool that says it passed (sudo-rs's visudo,
@@ -408,6 +424,16 @@ const (
 	DoorSSHDPending  = "pending"
 )
 
+// SSHDRefusesFix and SSHDRefusesCommand are the fix of a config sshd refuses, wherever devopsy
+// says it.
+const (
+	SSHDRefusesFix     = "see what it refuses, as root:"
+	SSHDRefusesCommand = "sshd -t"
+)
+
+// SSHDRefusesMsg says sshd refuses its config, said what it said.
+func SSHDRefusesMsg(said string) string { return "sshd refuses its config: " + said }
+
 // sshdTake has the live sshd read the door's drop-in where it has not (sshdPidFile): a reload,
 // through systemd, of the active service whose main process is the one in sshd's pid file and
 // whose command is an sshd, so the distribution's own reload runs, whatever the service is
@@ -418,13 +444,17 @@ const (
 // could not do (no service found, systemd refusing it) or an sshd that did not come back it
 // says as an error, exiting RootSaid, one it cannot confirm (sshd still running, its pid file
 // not written again) as a warning, each printing DoorSSHDPending; a reload confirmed prints
-// DoorSSHDReloaded and the unit.
+// DoorSSHDReloaded and the unit. On a host whose init is not systemd it reloads nothing, said
+// as a warning, its reload the admin's.
 var sshdTake = sdFunc + sshdPidFile + `if [ -n "$refused" ]; then
-  ` + echoLine(report.ErrorLevel, "sshd refuses its config ($refused), so devopsy did not have it read "+DoorSSHDropIn, report.Fix("see what it refuses, as root:", "sshd -t")) + `
+  ` + echoLine(report.ErrorLevel, SSHDRefusesMsg("$refused")+", so devopsy did not have it read "+DoorSSHDropIn, report.Fix(SSHDRefusesFix, SSHDRefusesCommand)) + `
   echo ` + DoorSSHDPending + `
   exit ` + strconv.Itoa(RootSaid) + `
 fi
-if [ -n "$spf" ] && behind; then
+if [ -n "$spf" ] && behind && [ ! -d "$host_root/run/systemd/system" ]; then
+  ` + echoLine(report.WarnLevel, "sshd has not read "+DoorSSHDropIn+": devopsy reloads it only through systemd, which is not this host's init", report.Fix("reload it, as root, or reboot the server at a quiet time")) + `
+  echo ` + DoorSSHDPending + `
+elif [ -n "$spf" ] && behind; then
   unit=
   if units=$(sd show --type=service --state=active -p Id -p MainPID '*' 2>/dev/null); then
     unit=$(printf '%s\n\n' "$units" | {
@@ -449,7 +479,7 @@ if [ -n "$spf" ] && behind; then
     exit ` + strconv.Itoa(RootSaid) + `
   elif ! said=$(sshd -t 2>&1); then
     [ -z "$said" ] || printf '%s\n' "$said" >&2
-    ` + echoLine(report.ErrorLevel, "sshd refuses its config, so devopsy did not reload it ($unit)", report.Fix("see what it refuses, as root:", "sshd -t")) + `
+    ` + echoLine(report.ErrorLevel, "sshd refuses its config, so devopsy did not reload it ($unit)", report.Fix(SSHDRefusesFix, SSHDRefusesCommand)) + `
     echo ` + DoorSSHDPending + `
     exit ` + strconv.Itoa(RootSaid) + `
   elif ! said=$(sd reload "$unit" 2>&1); then

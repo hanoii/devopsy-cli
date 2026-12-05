@@ -10,7 +10,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"os/user"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -123,7 +122,7 @@ func doorSetupNotes(f setup.DoorFacts) {
 		report.Info("this adds to "+f.ConfigFile+":", strings.Split(strings.TrimSuffix(f.Config, "\n"), "\n")...)
 	}
 	dropIn := slices.ContainsFunc(f.Files, func(x setup.FileFact) bool { return x.Path == remote.DoorSSHDropIn && !x.InSync })
-	if f.SSHDListens && (dropIn || f.SSHDBehind) && f.Goes(setup.StepPieces) {
+	if f.Reloads() && (dropIn || f.SSHDBehind) && f.Goes(setup.StepPieces) {
 		report.Info("devopsy reloads sshd through systemd once its drop-in is in place: open sessions stay",
 			"sshd then also reads any other change to its config it has not read yet")
 	}
@@ -163,7 +162,8 @@ func doorSetupEntries(f setup.DoorFacts) []remote.StatusEntry {
 	}
 	add(setup.ItemProcesses, doorItemLines(f, setup.StepProcesses, true), same)
 	same = "the door's sudo rules, sshd's drop-in, keys command and links are as this devopsy writes them"
-	if refused(setup.ItemPieces) {
+	// Pieces never read (a Docker that is not this host's) are not said to be in place.
+	if refused(setup.ItemPieces) || !f.PiecesRead() {
 		same = ""
 	}
 	add(setup.ItemPieces, doorItemLines(f, setup.StepPieces, true), same)
@@ -250,8 +250,14 @@ func doorItemLines(f setup.DoorFacts, s setup.Step, plan bool) []string {
 		files(setup.ItemProcesses)
 	case setup.StepPieces:
 		files(setup.ItemPieces)
-		if f.SSHDBehind {
+		switch {
+		case f.SSHDBehind && f.Reloads():
 			say("sshd has not read "+remote.DoorSSHDropIn+" since it changed", "devopsy reloads it")
+		case f.SSHDBehind:
+			say("sshd has not read "+remote.DoorSSHDropIn+" since it changed", "devopsy reloads sshd only through systemd, which is not this host's init: reload it, as root")
+		}
+		if f.SSHDRefuses != "" {
+			say(remote.SSHDRefusesMsg(f.SSHDRefuses), "devopsy reloads it only once it takes its whole config")
 		}
 	case setup.StepConfig:
 		say(f.ConfigFile+" does not name the project users' directory", "devopsy adds the two lines below")
@@ -451,19 +457,16 @@ func readPieces(h setupHost, f *setup.DoorFacts) {
 	}
 	host, unread := doorPiecesStale(h, true)
 	stale := host.Stale
-	f.SSHDBehind, f.SSHDListens = host.SSHDBehind, host.SSHDListens
-	if host.SSHDRefuses != "" {
-		// sshd would end on the reload the pieces' run makes, and on its next start whatever
-		// devopsy does: nothing of the pieces goes until the admin fixes its config.
-		refuse("sshd refuses its config: "+host.SSHDRefuses, "see what it refuses, as root:", "sshd -t")
-	}
+	// A config sshd refuses is no refusal here: the pieces' run checks the drop-in it writes,
+	// devopsy's own text fixing one edited by hand, and reloads nothing sshd refuses.
+	f.SSHDBehind, f.SSHDListens, f.SSHDRefuses = host.SSHDBehind, host.SSHDListens, host.SSHDRefuses
 	if unread != "" {
 		// A root run that does not run fails every step's the same way: as Docker's refusal,
 		// which stops them all, said once.
 		f.Refusals = append(f.Refusals, setup.Refusal{Item: setup.ItemPieces, Message: "the door's pieces on the host could not be read: " + unread, Stops: setup.RefusalDocker})
 		return
 	}
-	me, err := user.Current()
+	me, err := currentUser()
 	if err != nil {
 		refuse(err.Error(), "", "")
 		return
@@ -816,6 +819,17 @@ func applyDoorSetup(h setupHost, dir string, said []string, ref string) int {
 		case !did[s]:
 		// A drop-in that lacks only the space is the space's own failure, said by its lines.
 		case s == setup.StepDoorDrop && again.facts.DropInWithout:
+		// Pieces the check could not read again are no pieces that hold: why is its refusal's.
+		case s == setup.StepPieces && !again.facts.PiecesRead():
+			n := len(left)
+			for _, r := range again.facts.Refusals {
+				if r.Item == setup.ItemPieces {
+					left = append(left, r.Message)
+				}
+			}
+			if len(left) == n {
+				left = append(left, "the door's pieces on the host could not be read again")
+			}
 		default:
 			left = append(left, doorItemLines(again.facts, s, false)...)
 		}

@@ -496,8 +496,9 @@ choice. It sets:
   refuses it). A piece that differs from this devopsy's, one edited by
   hand included, is written again: after devopsy is upgraded on a
   server, its older pieces stay until the setup runs. They need no
-  systemd: on a host without it, the setup puts them and refuses the
-  rest, set up by hand there. The setup refuses
+  systemd: on a host without it, the setup puts them, refuses the rest,
+  set up by hand there, and leaves sshd's reload to the admin, said as a
+  warning. The setup refuses
   root or the deploy user in `devopsy-projects`, which would have sshd
   ignore their own keys, a real `docker` at `/usr/local/bin/docker`, and
   a devopsy at a path sudo's rules cannot name: one with a space, `,`,
@@ -513,8 +514,10 @@ choice. It sets:
   back from it, fails the setup, with what to do by hand. Until sshd
   reads its part, project users log in by the settings it read before,
   or not at all where it read none. sshd checks its configuration right
-  before each reload, and one it refuses stops the setup's door on the
-  host until it is fixed: its next reload or start would end on it.
+  before each reload, and devopsy reloads nothing it refuses: the setup
+  writes its own drop-in again over one edited into a line sshd
+  refuses, and fails, with what sshd said, while sshd refuses another
+  file.
 
 What is set another way is left as it is, judged by what the mounts
 say, never by whose file made it: a space already on a mount with
@@ -575,6 +578,8 @@ The first `add` also puts the firewall on the server. `add` refuses:
   `--server-setup` makes it;
 - while Docker is below its floor ([Docker](servers.md#docker));
 - while `<space>` is not mounted `nosuid,nodev`;
+- while sshd refuses its configuration, which the check below would fail
+  on;
 - on a server whose sshd would not read its part for the project user:
   an `sshd_config` with no `Include /etc/ssh/sshd_config.d/*.conf` at its
   top, before any `Match`;

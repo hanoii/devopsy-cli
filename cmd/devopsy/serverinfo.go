@@ -10,7 +10,6 @@ import (
 	"maps"
 	"os"
 	"os/exec"
-	"os/user"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -178,13 +177,15 @@ func doorFacts(read string, pieces bool) *remote.DoorFacts {
 // is readied first (setup, add); without, they are read only where it is there already
 // (--server-info). --project-users setup writes them.
 func doorPiecesStale(h setupHost, build bool) (remote.DoorHost, string) {
-	me, err := user.Current()
+	me, err := currentUser()
 	if err != nil {
 		return remote.DoorHost{}, err.Error()
 	}
 	pieces := remote.DoorPieces(me.Username, devopsyPath())
 	var out, errOut bytes.Buffer
-	run := hostRun{Script: remote.DoorPiecesRead, Args: remote.DoorPiecesArgs(h.root, pieces), Stderr: &errOut}
+	// SYS_PTRACE and no AppArmor profile, or a /proc hiding other users' processes (the setup's
+	// own) hides sshd's.
+	run := hostRun{Ptrace: true, Unconfined: true, Script: remote.DoorPiecesRead, Args: remote.DoorPiecesArgs(h.root, pieces), Stderr: &errOut}
 	if err := run.read(context.Background(), build, "building devopsy's util image, to read the door's pieces on the host as root", &out, func(err error) error {
 		return fmt.Errorf("its run as root: %w %s", err, strings.TrimSpace(errOut.String()))
 	}); err != nil {
@@ -221,8 +222,8 @@ func sshdBehindLines() []string {
 // sshdRefusesWarning is the warning of an sshd that refuses its config (remote.DoorHost.
 // SSHDRefuses, said what it said), as --server-info and --project-users add say it, and its fix.
 func sshdRefusesWarning(said string) ([]string, report.Remedy) {
-	return []string{"sshd refuses its config: " + said, "its next reload or start ends every new login, and devopsy reloads it for none of the door's changes"},
-		report.Fix("see what it refuses, as root:", "sshd -t")
+	return []string{remote.SSHDRefusesMsg(said), "its next reload or start ends every new login, and devopsy reloads it for none of the door's changes"},
+		report.Fix(remote.SSHDRefusesFix, remote.SSHDRefusesCommand)
 }
 
 // sshdReloadFix is the way to have sshd read the door's drop-in: the setup, which reloads it.

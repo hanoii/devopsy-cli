@@ -153,6 +153,9 @@ type DoorFacts struct {
 	// SSHDListens: an sshd listens, which the pieces' run reloads when it has not read the
 	// door's drop-in.
 	SSHDListens bool `json:"sshd_listens,omitempty"`
+	// SSHDRefuses: what sshd said refusing its config, which the pieces' run reloads it for
+	// only once it takes it.
+	SSHDRefuses string `json:"sshd_refuses,omitempty"`
 	// Files are the files and links devopsy writes for these items, each in sync or not.
 	Files    []FileFact `json:"files"`
 	Refusals []Refusal  `json:"refusals,omitempty"`
@@ -267,11 +270,22 @@ func (f DoorFacts) Changes(s Step) bool {
 		p := f.Processes
 		return !p.Other && (p.Group == "" || !p.Member || !p.Hides() || f.FilesDiffer(ItemProcesses))
 	case StepPieces:
-		return f.FilesDiffer(ItemPieces) || f.SSHDBehind
+		return f.FilesDiffer(ItemPieces) || f.SSHDBehind && f.Reloads()
 	case StepConfig:
 		return f.Config != ""
 	}
 	return false
+}
+
+// Reloads says whether the pieces' run reloads the sshd that listens, through systemd, which a
+// host with none refuses (RefusalSystemd): there an sshd behind is the admin's to reload.
+func (f DoorFacts) Reloads() bool {
+	return f.SSHDListens && !slices.Contains(f.Refused(), RefusalSystemd)
+}
+
+// PiecesRead says whether f holds the door's pieces as read, none when they could not be.
+func (f DoorFacts) PiecesRead() bool {
+	return slices.ContainsFunc(f.Files, func(x FileFact) bool { return x.Item == ItemPieces })
 }
 
 // Mounts says whether the space step mounts the space: it is not on a mount with nosuid and

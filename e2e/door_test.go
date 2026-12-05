@@ -108,15 +108,16 @@ su -s /bin/sh devopsy -c 'devopsy --util-image'
 }
 
 // doorPieces puts the door's pieces on a door server (its container's name) as --project-users
-// setup does, by its own script (remote.DoorPiecesScript), which setup cannot run there, the
-// server having no systemd: sshd, no service's, said so by the script, is reloaded by hand
-// (doorSSHDReload), as an admin would.
+// setup does, by its own script (remote.DoorPiecesScript): the server has no systemd, so the
+// setup refuses its other steps and fails, and sshd, which the script then leaves to the admin
+// (DoorSSHDPending), is reloaded by hand (doorSSHDReload), as an admin would.
 func doorPieces(t *testing.T, name string) {
 	t.Helper()
 	script := remote.DoorPiecesScript("devopsy", "/usr/local/bin/devopsy")
 	out, code := execIn(t, []string{"-w", "/", name}, `out=$(sh -c `+remote.Quote(script)+` sh '' 2>&1) && code=0 || code=$?
 printf '%s\n' "$out"
 case $code:$out in
+  0:*'`+remote.DoorSSHDPending+`'*) `+doorSSHDReload+` ;;
   0:*) ;;
   `+strconv.Itoa(remote.RootSaid)+`:*"runs under no service devopsy found"*) `+doorSSHDReload+` ;;
   *) exit 1 ;;
@@ -3238,7 +3239,7 @@ func TestDoorSudoKeepsNoVariable(t *testing.T) {
 func TestDoorPiecesWrittenAgain(t *testing.T) {
 	doorUser(t, "doorpieces")
 	const stale = "the door's pieces on the host differ from this devopsy's"
-	behind := "sshd has not read the door's drop-in since devopsy changed it, " + remote.DoorSSHDropIn
+	behind := "sshd has not read the door's drop-in since it last changed, " + remote.DoorSSHDropIn
 	info := func() string {
 		t.Helper()
 		out, code := op(t, "/", "devopsy @devopsy@doorsrv: --server-info 2>&1")
@@ -3271,6 +3272,23 @@ func TestDoorPiecesWrittenAgain(t *testing.T) {
 	}
 	if out, code := op(t, "/", "devopsy @devopsy@doorsrv: --project-users add doorpieces 2>&1"); code != 0 {
 		t.Errorf("the add after the pieces written (%d):\n%s", code, out)
+	}
+	// A config sshd refuses: --server-info warns of it, and add refuses it before anything
+	// changes, the live sshd taking logins all the while.
+	const bogus = "/etc/ssh/sshd_config.d/zz-bogus.conf"
+	t.Cleanup(func() { doorRoot(t, "rm -f "+bogus) })
+	if out, code := doorRoot(t, "echo 'Bogus yes' >"+bogus); code != 0 {
+		t.Fatalf("a config sshd refuses (%d): %s", code, out)
+	}
+	refuses := "sshd refuses its config: " + bogus + ": line 1: Bad configuration option: Bogus"
+	if out := info(); !saysWords(out, refuses) {
+		t.Errorf("--server-info with a config sshd refuses:\n%s", out)
+	}
+	if out, code := op(t, "/", "devopsy @devopsy@doorsrv: --project-users add doorpieces3 2>&1"); code != 1 || !saysWords(out, refuses+": no project user made") {
+		t.Errorf("an add with a config sshd refuses (%d):\n%s", code, out)
+	}
+	if out, _ := doorRoot(t, "id devopsy-doorpieces3 2>&1; rm -f "+bogus); !strings.Contains(out, "no such user") {
+		t.Errorf("the refused add made its user: %s", out)
 	}
 	// A drop-in sshd has not read since it changed, then read.
 	if out, code := doorRoot(t, "touch "+remote.DoorSSHDropIn); code != 0 {

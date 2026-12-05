@@ -438,6 +438,13 @@ func addProjectUser(d *remote.Door, project, who, entry, ref string) int {
 		report.Fail(&report.Failure{Msg: "the door's pieces on the host differ from this devopsy's: no project user made", Details: doorPiecesNames(host.Stale)}, doorPiecesFix(ref))
 		return 1
 	}
+	// sshd checks the user's settings as it resolves them before the entry is written
+	// (doorSSHDTakes), which a config it refuses fails: said before anything changes.
+	if host.SSHDRefuses != "" {
+		lines, fix := sshdRefusesWarning(host.SSHDRefuses)
+		report.Fail(&report.Failure{Msg: lines[0] + ": no project user made", Details: lines[1:]}, fix)
+		return 1
+	}
 	if u, ok := d.Users[who]; ok && u.Project != project {
 		return fail(who + " is " + u.Project + "'s already")
 	}
@@ -548,10 +555,7 @@ func addProjectUser(d *remote.Door, project, who, entry, ref string) int {
 			sayTakenOver(report.Default(), who, project, dirs, claims)
 		}
 	}
-	if host.SSHDRefuses != "" {
-		lines, fix := sshdRefusesWarning(host.SSHDRefuses)
-		report.Say(report.WarnLevel, lines[0], lines[1:], fix)
-	} else if host.SSHDBehind {
+	if host.SSHDBehind {
 		lines := sshdBehindLines()
 		report.Say(report.WarnLevel, lines[0], lines[1:], sshdReloadFix(ref))
 	}
