@@ -478,7 +478,7 @@ func TestDoorClaimReadEndsAtItsTime(t *testing.T) {
 	defer g.end()
 	c := exec.Command("sh", "-c", "sleep 30 & echo $! >"+filepath.Join(dir, "child")+"; wait")
 	start := time.Now()
-	if err := g.runWithin(c, "reading", 200*time.Millisecond); err == nil || time.Since(start) > 5*time.Second {
+	if err := g.runUnder(c, side.bound.cut("reading", 200*time.Millisecond)); err == nil || time.Since(start) > 5*time.Second {
 		t.Errorf("a read bounded to 200ms ended after %s (%v)", time.Since(start).Round(100*time.Millisecond), err)
 	}
 	pid, _ := strconv.Atoi(strings.TrimSpace(readString(filepath.Join(dir, "child"))))
@@ -1071,15 +1071,23 @@ func TestDoorRecordLockWithinTheJudgesBound(t *testing.T) {
 // manifest's read (a minute its own), its copy or its load (none of their own), is a wait that
 // ran out, doorWaitRanOut, as a vet cut the same way is (vetVerdict), never the registry's
 // refusal or a load that failed: the request's time ran out, and the same check may pass when
-// asked again.
+// asked again. So is a registry silent past its read's own time with the judge's time left
+// (registryWait, runCut.stalls): the door ended it, and says so.
 func TestDoorJudgeClaimCutByItsBoundIsAWait(t *testing.T) {
 	t.Parallel()
 	// What holds the claim past the judge's bound, by the file that says the claim got there.
-	for name, reached := range map[string]string{
-		"its registry's read": "reading",
-		"its copy":            "copying",
-		"its load":            "loading",
+	for name, c := range map[string]struct {
+		reached      string
+		bound        time.Duration
+		registryWait time.Duration
+		says         string
+	}{
+		"its registry's read": {"reading", 3 * time.Second, 0, "reading the manifest of registry.example.com/shop/web:1 did not end in what was left of this check's time"},
+		"its registry silent": {"reading", time.Minute, 200 * time.Millisecond, "the registry of registry.example.com/shop/web:1 did not answer within 200ms"},
+		"its copy":            {"copying", 3 * time.Second, 0, "copying the image from its registry did not end in what was left"},
+		"its load":            {"loading", 3 * time.Second, 0, "loading the image did not end in what was left"},
 	} {
+		reached := c.reached
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
@@ -1099,19 +1107,19 @@ func TestDoorJudgeClaimCutByItsBoundIsAWait(t *testing.T) {
 			}
 			var said bytes.Buffer
 			side := &doorSide{policy: door.Policy{Project: "shop", User: "devopsy-shop", Space: filepath.Join(dir, "space")}, real: fake, imagesRoot: dir,
-				env: []string{"PATH=" + os.Getenv("PATH")}, log: report.New(&said, false, 0), judging: true, bound: newSharedBound(3 * time.Second)}
+				env: []string{"PATH=" + os.Getenv("PATH")}, log: report.New(&said, false, 0), judging: true, bound: newSharedBound(c.bound), registryWait: c.registryWait}
 			file := map[string]any{"name": "shop-prod", "services": map[string]any{"web": map[string]any{"image": image + ":1"}}}
 			// What a judge of the images does with its claim's error (startChecks).
 			start := time.Now()
 			err := side.checkImageLabels(file, filepath.Join(dir, "none.json"), nil)
 			if err == nil || time.Since(start) > 20*time.Second {
-				t.Fatalf("a claim that outlasts the judge's bound: %v after %s", err, time.Since(start))
+				t.Fatalf("a claim that outlasts its time: %v after %s", err, time.Since(start))
 			}
 			if !fileExists(filepath.Join(dir, reached)) {
-				t.Fatalf("the control: the bound ended the claim before %s (%v):\n%s", name, err, readString(filepath.Join(dir, "calls")))
+				t.Fatalf("the control: its time ended the claim before %s (%v):\n%s", name, err, readString(filepath.Join(dir, "calls")))
 			}
-			if code := side.refusedLabels(err, err); code != doorWaitRanOut {
-				t.Errorf("a judge's claim cut by the judge's bound: exit %d, want %d (doorWaitRanOut), said:\n%s", code, doorWaitRanOut, said.String())
+			if code := side.refusedLabels(err, err); code != doorWaitRanOut || !strings.Contains(said.String(), "devopsy: error: refused for now: "+c.says) {
+				t.Errorf("a judge's claim its time ended: exit %d, want %d (doorWaitRanOut), said:\n%s", code, doorWaitRanOut, said.String())
 			}
 		})
 	}

@@ -23,7 +23,6 @@ import (
 	"strings"
 	"sync"
 	"syscall"
-	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/pathlock"
@@ -169,8 +168,9 @@ func (r registryFailure) Unwrap() error { return r.error }
 
 // registryFailed is err as a registryFailure, a refusal of the check's (report.Refused): what
 // the project asks (an image's name, its tag, the logins it gave) is not what its registry
-// serves it, for the project to fix, as its words say. A registry that did not answer reads the
-// same, its error the same errNoRead.
+// serves it, for the project to fix, as its words say. A registry that failed the read reads the
+// same, its error the same errNoRead; one the door ended, silent past its read's time, is a wait
+// that ran out (registryRead).
 func registryFailed(err error) registryFailure { return registryFailure{report.Refused(err)} }
 
 // hostReady is the floor a claim needs (dockerFloor: the containerd image store and buildx)
@@ -271,17 +271,17 @@ func (g *claimCut) workDir() (string, error) {
 // run runs c, what it does in a wait's words, in a process group of its own, which a signal
 // stops whole, or not at all once a signal came, bounded only by the request's shared bound
 // (runWithin).
-func (g *claimCut) run(c *exec.Cmd, what string) error { return g.runWithin(c, what, 0) }
+func (g *claimCut) run(c *exec.Cmd, what string) error { return g.runUnder(c, g.s.bound.cut(what, 0)) }
 
-// runWithin is run, its process group killed once within passed (none when 0), or what is left
-// of the request's shared bound when that is less (a judge's claim, doorSide.bound), which
-// makes its end a wait that ran out (runCut.ended).
-func (g *claimCut) runWithin(c *exec.Cmd, what string, within time.Duration) error {
+// runUnder is run, its process group killed once r's bound passed (none when 0): its own, or what
+// is left of the request's shared bound when that is less (a judge's claim, doorSide.bound),
+// which makes its end a wait that ran out, as its own does for a run that stalls (runCut.ended).
+func (g *claimCut) runUnder(c *exec.Cmd, r runCut) error {
 	if err := g.start(c); err != nil {
 		return err
 	}
 	defer g.ended()
-	return g.s.bound.cut(what, within).wait(c)
+	return r.wait(c)
 }
 
 // runSaid is run, waited for through w, said and bounded as every wait is, ending the moment

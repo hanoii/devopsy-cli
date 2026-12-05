@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -74,10 +75,12 @@ type doorSide struct {
 	// asked is what the caller's session carries (doorEnvironment), for the commands its
 	// remedies offer alone: never in a refusal's log, never a decision.
 	asked remote.Session
-	// timing is the builders' waits (builderTiming), a test's own when set, and vetWait a vet's
-	// bound (vetWait when 0).
-	timing  builderTiming
-	vetWait time.Duration
+	// timing is the builders' waits (builderTiming), a test's own when set, vetWait a vet's
+	// bound (vetWait when 0), and registryWait a claim's read of its registry's (doorReadWait
+	// when 0).
+	timing       builderTiming
+	vetWait      time.Duration
+	registryWait time.Duration
 	// bound is a judge's one bound for every wait of its side, one after another (begin), so
 	// the door never waits on past its caller's doorAskWait; nil, each wait its own bound.
 	bound *sharedBound
@@ -695,8 +698,9 @@ func (s *doorSide) platformManifest(g *claimCut, ref, logins string) (string, er
 // firewall keeps off the host's loopback and the metadata services (remote.DoorRunGroup), as a
 // registry the project user names answers as it likes (a redirect, a token's realm). A
 // registry's refusal is errNoRead, what it said on stderr, as a refused pull's. Each read is
-// the claim's child (g), bounded in size and time: a registry that answers and then says
-// nothing would hold the door.
+// the claim's child (g), bounded in size and time (registryWait): a registry that answers and
+// then says nothing would hold the door, so the door ends it, a wait that ran out, the registry
+// silent past its time (runCut.stalls).
 func (s *doorSide) registryRead(g *claimCut, logins string) (func(ref string) ([]byte, error), error) {
 	b, err := s.builder()
 	if err != nil {
@@ -709,7 +713,8 @@ func (s *doorSide) registryRead(g *claimCut, logins string) (func(ref string) ([
 		out := capBuffer{max: maxManifest}
 		c.Stdout, c.Stderr = &out, &said
 		c.WaitDelay = time.Second
-		if err := g.runWithin(c, "reading its manifest from its registry", doorReadWait); err != nil {
+		r := s.bound.cut("reading the manifest of "+ref, cmp.Or(s.registryWait, doorReadWait)).stalls("the registry of " + ref)
+		if err := g.runUnder(c, r); err != nil {
 			os.Stderr.Write(said.Bytes())
 			return nil, waitOr(err, errNoRead)
 		}
