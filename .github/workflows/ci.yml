@@ -1,9 +1,11 @@
 name: ci
 
+# Every pushed branch, so a branch's checks run here while its work goes on; by hand at any ref.
 on:
   push:
-    branches: [main]
+    branches: ["**"]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -19,17 +21,36 @@ jobs:
       # The completion scripts are tested in each shell found (bash is there).
       - run: sudo apt-get update -q && sudo apt-get install -yq zsh fish
       - run: go vet ./...
-      # Every package once: the scripts' timing tests (cmd/devopsy,
-      # internal/remote) fail under the race detector's slowdown, not on
-      # a race, and internal/layout has no concurrency for it to find
-      # (TestRaceFreePackagesHaveNoConcurrency), so those run without it;
-      # the rest, testing in process, only with it (the same tests,
-      # nothing builds otherwise under -race). The script tests mostly
-      # wait (on their fakes and the scripts' own polls), so 16 at once,
-      # not one per CPU.
-      - run: go test -count=1 -parallel 16 ./cmd/devopsy ./internal/remote ./internal/layout
-      - run: go test -count=1 -race $(go list ./... | grep -v -e /cmd/devopsy -e /internal/remote -e /internal/layout -e /e2e)
-      - run: shellcheck -s sh install.sh scripts/release-header
+      # The scripts' timing tests (cmd/devopsy, internal/remote) fail under
+      # the race detector's slowdown, not on a race, and internal/layout has
+      # no concurrency for it to find (TestRaceFreePackagesHaveNoConcurrency),
+      # so those run without it, here; the rest only with it, in the race
+      # job. The script tests mostly wait (on their fakes and the scripts'
+      # own polls), so 16 at once, not one per CPU. scripts/test-times
+      # writes what each took to the job's summary.
+      - run: scripts/test-times -count=1 -parallel 16 ./cmd/devopsy ./internal/remote ./internal/layout
+      - run: shellcheck -s sh install.sh scripts/release-header scripts/test-times
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: test-times-linux
+          path: test-times.log
+  # The packages that test in process, under the race detector (the same
+  # tests, nothing builds otherwise under -race), beside the test job.
+  race:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: sudo apt-get update -q && sudo apt-get install -yq zsh fish
+      - run: scripts/test-times -count=1 -race $(go list ./... | grep -v -e /cmd/devopsy -e /internal/remote -e /internal/layout -e /e2e)
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: test-times-race
+          path: test-times.log
   # The operator's side runs on macOS: the same tests there (bash 3.2 and
   # zsh come with it; fish's completion is checked on Linux).
   macos:
@@ -43,4 +64,9 @@ jobs:
       # Past go test's default 10 minutes on this runner's few CPUs: each new
       # script's first run costs seconds on macOS, and cmd/devopsy writes
       # thousands of them.
-      - run: go test -count=1 -timeout 20m ./...
+      - run: scripts/test-times -count=1 -timeout 20m ./...
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: test-times-macos
+          path: test-times.log

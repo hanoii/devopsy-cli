@@ -1,0 +1,33 @@
+#!/bin/sh
+# test-times <go test arguments>: runs go test -v with them, its output as it comes, and fails as
+# it fails. Then writes to $GITHUB_STEP_SUMMARY (stdout without one) what each package took, the
+# CPU every process of the run spent (the shell's times, its children's user and system seconds),
+# the tests that failed and the 20 slowest top-level tests. The whole output stays in
+# $TEST_TIMES_LOG (test-times.log by default), kept by CI as an artifact, so a run's times can be
+# set against another's without timing anything on a busy machine.
+set -u
+log=${TEST_TIMES_LOG:-test-times.log}
+status=$log.status
+{ go test -v "$@" 2>&1; echo $? >"$status"; } | tee "$log"
+code=$(cat "$status")
+# times in this shell, never in a command substitution, whose subshell has no children of its own.
+times >"$status"
+cpu=$(tail -n 1 "$status")
+rm -f "$status"
+out=${GITHUB_STEP_SUMMARY:-/dev/stdout}
+{
+	echo "### go test $*"
+	echo
+	echo "CPU of the run's processes, user and system: \`$cpu\`"
+	echo
+	echo '```'
+	grep -E '^(ok|FAIL|---|panic:)' "$log" | grep -Ev '^--- (PASS|SKIP)' | grep -Ev '^ ' || true
+	echo '```'
+	echo
+	echo "Slowest top-level tests:"
+	echo
+	echo '```'
+	sed -n 's/^--- [A-Z]*: \([^ ]*\) (\([0-9.]*\)s)$/\2 \1/p' "$log" | sort -rn | head -n 20
+	echo '```'
+} >>"$out"
+exit "$code"
