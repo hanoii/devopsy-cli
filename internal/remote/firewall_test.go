@@ -314,6 +314,31 @@ func TestDoorListeners(t *testing.T) {
 	}
 }
 
+// The firewall's read takes sshd's ports from sshd -T whatever the case of its keyword (Port
+// from OpenSSH 10.4 on, port before): with none read, sshd is taken for listening on 22, and
+// on another port --server-info would name sshd itself among what every container reaches.
+func TestFirewallReadFindsSSHDsPortsWhateverSSHDTsCase(t *testing.T) {
+	t.Parallel()
+	i := strings.Index(FirewallRead, "\nsshd_dump ")
+	if i < 0 {
+		t.Fatalf("the read of sshd's ports not found in FirewallRead:\n%s", FirewallRead)
+	}
+	line, _, _ := strings.Cut(FirewallRead[i+1:], "\n")
+	dump := strings.Replace(sshdDump104, "Port 22\n", "Port 2222\n", 1)
+	for name, d := range map[string]string{"lowercase, as up to OpenSSH 10.3": strings.ToLower(dump), "capitalised, as OpenSSH 10.4 and later": dump} {
+		out, err := exec.Command("sh", "-c", "sshd() { printf '"+strings.ReplaceAll(d, "%", "%%")+"'; }\n"+sshdDump+line).Output()
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", name, err, out)
+		}
+		// FirewallRead's last two sections, as its script prints them (ss -Htlnp for the second).
+		read := "# sshd ports\n" + string(out) + "# listeners\n" +
+			`LISTEN 0      128          0.0.0.0:2222      0.0.0.0:*    users:(("sshd",pid=812,fd=3))` + "\n"
+		if l := DoorListeners(read); len(l) != 0 {
+			t.Errorf("%s: sshd's own port is listed among what containers reach on the host: %q, its ports read as %q", name, l, out)
+		}
+	}
+}
+
 // At boot the firewall's loader runs before docker.service, whose cgroup is not there yet: it
 // loads every chain and jump, IPv6's included, and leaves the daemon's jump for Docker's own
 // start (FirewallDockerDropIn), never stopping at it. The kernel takes a cgroup's rule only

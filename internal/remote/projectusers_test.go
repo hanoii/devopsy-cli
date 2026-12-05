@@ -257,25 +257,33 @@ func TestDoorPiecesStale(t *testing.T) {
 	}
 }
 
-// A config sshd refuses reads as what sshd said, its lines joined, without the carriage return
-// OpenSSH ends each stderr line with: no one line is its refusal by its place.
+// A config sshd refuses reads as what sshd said, never as no sshd listening, whatever the times
+// of its pid file and the drop-in: its lines joined, without the carriage return OpenSSH ends
+// each stderr line with, a notice of an option it takes kept before what it refuses, and an
+// sshd -T that fails saying nothing still a refusal, since its exit says it failed. No one
+// line is its refusal by its place: a notice may come first (an option OpenSSH dropped, still
+// in sshd_config), a count of what it refused last.
 func TestDoorPiecesReadSaysSSHDsRefusal(t *testing.T) {
 	t.Parallel()
-	host := t.TempDir()
-	bin := filepath.Join(host, "bin")
-	write(t, filepath.Join(bin, "sshd"), "#!/bin/sh\nprintf '/etc/ssh/sshd_config.d/x.conf: line 1: Bad configuration option: Bogus\\r\\n/etc/ssh/sshd_config.d/x.conf: terminating, 1 bad configuration options\\r\\n' >&2\nexit 255\n")
-	if err := os.Chmod(filepath.Join(bin, "sshd"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	c := exec.Command("sh", "-c", DoorPiecesRead, "sh", host)
-	c.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
-	out, err := c.Output()
-	if err != nil {
-		t.Fatalf("the read: %v", err)
-	}
-	got, err := DoorPiecesStale(nil, string(out))
-	if want := "/etc/ssh/sshd_config.d/x.conf: line 1: Bad configuration option: Bogus; /etc/ssh/sshd_config.d/x.conf: terminating, 1 bad configuration options"; err != nil || got.SSHDRefuses != want || got.SSHDListens {
-		t.Errorf("a config sshd refuses reads as %+v (%v), want what it said, its lines joined, %q", got, err, want)
+	const notice = `/etc/ssh/sshd_config line 5: Deprecated option UsePrivilegeSeparation`
+	const refusal = DoorSSHDropIn + ` line 9: unsupported option "maybe".`
+	for name, c := range map[string]struct {
+		sshd string
+		want string // "" for anything sshd's failure reads as, so long as it is a refusal
+	}{
+		"its lines joined": {`printf '/etc/ssh/sshd_config.d/x.conf: line 1: Bad configuration option: Bogus\r\n/etc/ssh/sshd_config.d/x.conf: terminating, 1 bad configuration options\r\n' >&2; exit 255`,
+			"/etc/ssh/sshd_config.d/x.conf: line 1: Bad configuration option: Bogus; /etc/ssh/sshd_config.d/x.conf: terminating, 1 bad configuration options"},
+		"a refusal alone":           {`echo '` + refusal + `' >&2; exit 255`, refusal},
+		"a notice before a refusal": {`echo '` + notice + `' >&2; echo '` + refusal + `' >&2; exit 255`, notice + "; " + refusal},
+		"a failure with no words":   {`exit 255`, ""},
+	} {
+		// An sshd that listens, its pid file older than the drop-in.
+		host, bin := sshdHost(t, c.sshd, time.Now().Add(-time.Hour))
+		write(t, filepath.Join(host, DoorSSHDropIn), doorDropIn("deploy"))
+		got := sshdRead(t, host, bin)
+		if got.SSHDListens || got.SSHDBehind || got.SSHDRefuses == "" || c.want != "" && got.SSHDRefuses != c.want {
+			t.Errorf("%s: a config sshd refuses reads as %+v, want what it said, its lines joined, %q", name, got, c.want)
+		}
 	}
 }
 
@@ -450,7 +458,8 @@ func TestHostPut(t *testing.T) {
 // and checked alone, each forwarding's beside DisableForwarding: sshd before OpenSSH 10.0 still
 // forwarded X11 and an agent under DisableForwarding alone, and before 10.4 a tunnel, so a line
 // dropped as covered would give that forwarding back on such a server, drop-in and check both
-// silent.
+// silent. sshd -T's keywords are read whatever their case, as OpenSSH 10.4 and later print them
+// capitalised (sshdDump104), and a value keeps its case: a user in another case is another user.
 func TestDoorSSHDTakes(t *testing.T) {
 	t.Parallel()
 	login := []string{"permituserrc no", "disableforwarding yes", "allowagentforwarding no", "x11forwarding no",
@@ -465,6 +474,18 @@ func TestDoorSSHDTakes(t *testing.T) {
 		"no include":       {"authorizedkeyscommand none\nauthorizedkeyscommanduser none\nauthorizedkeysfile .ssh/authorized_keys .ssh/authorized_keys2\n", false},
 		"another's user":   {strings.Replace(taken, "user deploy", "user nobody", 1), false},
 		"its own keys too": {strings.Replace(taken, "authorizedkeysfile none", "authorizedkeysfile none .ssh/authorized_keys", 1), false},
+		// sshd -T as OpenSSH up to 10.3 prints it, and as 10.4 and later do.
+		"all of it, lowercase":   {strings.ToLower(sshdDump104), true},
+		"all of it, capitalised": {sshdDump104, true},
+		// What must still refuse, in that case.
+		"capitalised, no include": {strings.NewReplacer("AuthorizedKeysFile none", "AuthorizedKeysFile .ssh/authorized_keys .ssh/authorized_keys2",
+			"AuthorizedKeysCommand "+DoorKeysCommand+" %u", "AuthorizedKeysCommand none", "AuthorizedKeysCommandUser deploy", "AuthorizedKeysCommandUser none").Replace(sshdDump104), false},
+		"capitalised, its own keys too":           {strings.Replace(sshdDump104, "AuthorizedKeysFile none", "AuthorizedKeysFile none .ssh/authorized_keys", 1), false},
+		"capitalised, a user in another case":     {strings.Replace(sshdDump104, "AuthorizedKeysCommandUser deploy", "AuthorizedKeysCommandUser Deploy", 1), false},
+		"capitalised, a command in another case":  {strings.Replace(sshdDump104, DoorKeysCommand+" %u", strings.ToUpper(DoorKeysCommand)+" %u", 1), false},
+		"capitalised, another value taken first":  {strings.Replace(sshdDump104, "PermitUserRC no", "PermitUserRC yes", 1), false},
+		"capitalised, a forwarding taken first":   {strings.Replace(sshdDump104, "AllowAgentForwarding no", "AllowAgentForwarding yes", 1), false},
+		"capitalised, a setting sshd never named": {strings.Replace(sshdDump104, "PermitTunnel no\n", "", 1), false},
 	}
 	dropIn := strings.ToLower(doorDropIn("deploy"))
 	for _, l := range login {
@@ -602,16 +623,13 @@ esac
 // no sshd listening (no pid file). A reload it cannot do (no service runs that sshd, or one
 // whose command is no sshd, a pid file left), one systemd refuses and an sshd that does not
 // come back are errors, the run exiting RootSaid; an sshd still running whose pid file was not
-// written again is a warning. The script's own lines for the
-// drop-in run here, under a host root, against a fake sshd and systemctl.
+// written again is a warning. A drop-in this run wrote is one the listening sshd has not read,
+// whatever the times say: a pid file dated ahead of the clock (a clock stepped back since sshd
+// started) would make the new drop-in the older file. The script's own lines for the drop-in
+// run here, under a host root, against a fake sshd and systemctl.
 func TestDoorPiecesScriptReloadsSSHD(t *testing.T) {
 	t.Parallel()
-	s := DoorPiecesScript("deploy", "/opt/bin/devopsy")
-	from := strings.Index(s, "\nold= wrote=\n")
-	if from < 0 {
-		t.Fatalf("the drop-in's lines not found in the pieces script:\n%s", s)
-	}
-	type state struct{ noPid, refuse, stuck, inactive, otherCommand, noSystemd bool }
+	type state struct{ noPid, refuse, stuck, inactive, otherCommand, noSystemd, ahead bool }
 	run := func(st state, keep string) (out string, code int, host string) {
 		t.Helper()
 		host = keep
@@ -664,30 +682,33 @@ esac`,
 			}
 		}
 		if keep == "" {
-			// An sshd started before the drop-in.
+			// An sshd started before the drop-in, or with its pid file an hour ahead of the clock.
 			write(t, pid, "4242\n")
 			// The sshd of the pid file runs.
 			if err := os.MkdirAll(filepath.Join(filepath.Dir(filepath.Dir(pid)), "proc", "4242"), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			old := time.Now().Add(-time.Hour)
-			if err := os.Chtimes(pid, old, old); err != nil {
+			at := time.Now().Add(-time.Hour)
+			if st.ahead {
+				at = time.Now().Add(time.Hour)
+			}
+			if err := os.Chtimes(pid, at, at); err != nil {
 				t.Fatal(err)
 			}
 		}
-		cmd := exec.Command("sh", "-c", "set -eu\nhost_root="+host+"\n"+hostPut+doorPieceSh+s[from:])
-		cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
-		b, _ := cmd.CombinedOutput()
-		return string(b), cmd.ProcessState.ExitCode(), host
+		out, code = dropInRun(t, host, bin)
+		return out, code, host
 	}
-	reloads := func(host string) int {
-		b, _ := os.ReadFile(filepath.Join(host, "reloads"))
-		return strings.Count(string(b), "reload")
-	}
+	reloads := hostReloads
 	// The control: a new drop-in, sshd listening, reloaded and confirmed.
 	out, code, host := run(state{}, "")
 	if code != 0 || !strings.Contains(out, SetupPut+" "+DoorSSHDropIn+"\n") || !strings.Contains(out, DoorSSHDReloaded+" ssh.service\n") || reloads(host) != 1 {
 		t.Fatalf("a new drop-in (%d, %d reloads):\n%s", code, reloads(host), out)
+	}
+	// The same, sshd's pid file dated ahead of the clock: the drop-in this run wrote, reloaded.
+	if out, code, host := run(state{ahead: true}, ""); code != 0 || !fileThere(filepath.Join(host, DoorSSHDropIn)) || !strings.Contains(out, SetupPut+" "+DoorSSHDropIn+"\n") ||
+		!strings.Contains(out, DoorSSHDReloaded+" ssh.service\n") || reloads(host) != 1 {
+		t.Errorf("a new drop-in under a pid file dated ahead of the clock (%d, %d reloads):\n%s", code, reloads(host), out)
 	}
 	// The same drop-in again, and in another mode: sshd read it, no reload.
 	if out, code, _ := run(state{}, host); code != 0 || out != "" || reloads(host) != 1 {
@@ -967,5 +988,274 @@ func TestDoorDropInTryPutsTheDropInBack(t *testing.T) {
 		if left, _ := filepath.Glob(filepath.Join(host, sshdBeside) + ".*"); len(left) != 0 {
 			t.Errorf("%s: the try's own files left: %v", name, left)
 		}
+	}
+}
+
+// writeFakes writes an executable fake into bin for each name, its body a shell script's.
+func writeFakes(t *testing.T, bin string, fakes map[string]string) {
+	t.Helper()
+	for name, body := range fakes {
+		write(t, filepath.Join(bin, name), "#!/bin/sh\n"+body+"\n")
+		if err := os.Chmod(filepath.Join(bin, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// sshdHost is a host root for the pieces' read and run: an sshd that listens (pid 4242, its
+// pid file /run/sshd.pid dated pidAt), run by systemd's ssh.service, whose reload has sshd
+// write its pid file again and is counted in the host's reloads file (hostReloads); sshd's own
+// body is sshd.
+func sshdHost(t *testing.T, sshd string, pidAt time.Time) (host, bin string) {
+	t.Helper()
+	host = t.TempDir()
+	bin = filepath.Join(host, "bin")
+	pid := filepath.Join(host, "run", "sshd.pid")
+	writeFakes(t, bin, map[string]string{
+		"sshd": sshd,
+		"systemctl": `case "$*" in
+  "show --type=service --state=active -p Id -p MainPID *") printf 'MainPID=4242\nId=ssh.service\n' ;;
+  "show -p ExecStart --value ssh.service") echo '{ path=/usr/sbin/sshd ; argv[]=/usr/sbin/sshd -D }' ;;
+  "show -p MainPID --value ssh.service") echo 4242 ;;
+  "show -p ActiveState --value ssh.service") echo active ;;
+  "reload ssh.service") echo reload >>"` + host + `/reloads"; touch -t 209901010000 "` + pid + `" ;;
+esac`,
+		"sleep": ":",
+	})
+	write(t, pid, "4242\n")
+	for _, dir := range []string{"proc/4242", "run/systemd/system", filepath.Dir(DoorSSHDropIn)} {
+		if err := os.MkdirAll(filepath.Join(host, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chtimes(pid, pidAt, pidAt); err != nil {
+		t.Fatal(err)
+	}
+	return host, bin
+}
+
+// hostReloads is how many times systemd reloaded sshd on a test's host, by its reloads file.
+func hostReloads(host string) int {
+	b, _ := os.ReadFile(filepath.Join(host, "reloads"))
+	return strings.Count(string(b), "reload")
+}
+
+// sshdRead is what DoorPiecesRead finds of sshd on host, no piece asked.
+func sshdRead(t *testing.T, host, bin string) DoorHost {
+	t.Helper()
+	c := exec.Command("sh", "-c", DoorPiecesRead, "sh", host)
+	c.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
+	out, err := c.Output()
+	if err != nil {
+		t.Fatalf("the read: %v\n%s", err, out)
+	}
+	h, err := DoorPiecesStale(nil, string(out))
+	if err != nil {
+		t.Fatalf("the read's lines: %v\n%q", err, out)
+	}
+	return h
+}
+
+// dropInRun runs the pieces script's own lines for sshd's drop-in, from the drop-in's writing
+// on, under host as the host root with bin first in PATH: what it said, and its exit.
+func dropInRun(t *testing.T, host, bin string) (string, int) {
+	t.Helper()
+	s := DoorPiecesScript("deploy", "/opt/bin/devopsy")
+	from := strings.Index(s, "\nold= wrote=\n")
+	if from < 0 {
+		t.Fatalf("the drop-in's lines not found in the pieces script:\n%s", s)
+	}
+	c := exec.Command("sh", "-c", "set -eu\nhost_root="+host+"\n"+hostPut+doorPieceSh+s[from:])
+	c.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
+	out, _ := c.CombinedOutput()
+	return string(out), c.ProcessState.ExitCode()
+}
+
+// sshdDump104 is what sshd -T prints of the settings devopsy reads, as OpenSSH 10.4 and later
+// print them for a member of the door's group under devopsy's drop-in (sshd -T -C user=...):
+// keywords in the capitals of sshd_config(5), where every release up to 10.3 printed them in
+// lowercase. The values are as before.
+const sshdDump104 = `Port 22
+X11Forwarding no
+PermitUserRC no
+AllowTcpForwarding no
+AllowAgentForwarding no
+DisableForwarding yes
+AllowStreamLocalForwarding no
+PidFile /run/sshd.pid
+AuthorizedKeysCommand ` + DoorKeysCommand + ` %u
+AuthorizedKeysCommandUser deploy
+AuthorizedKeysFile none
+PermitTunnel no
+`
+
+// A drop-in sshd refuses is put back as sshd read it, its text and its time with its
+// directory's, or removed with the directory's time kept when there was none before: the read
+// then takes sshd, whose config is as it was, for having read it. Written back anew, its
+// modification time would read as a config the live sshd has not read, and --server-info, add
+// and the setup would ask for a reload of a config nobody changed.
+func TestDoorPiecesScriptPutsADropInBackAsSSHDReadIt(t *testing.T) {
+	t.Parallel()
+	for name, old := range map[string]string{
+		"an older devopsy's drop-in": "# an older devopsy's\nMatch Group devopsy-projects\n\tAuthorizedKeysFile none\n",
+		"no drop-in before":          "",
+	} {
+		now := time.Now()
+		// An sshd started an hour ago, after its config, that refuses any config with this
+		// devopsy's drop-in (an option of it this sshd does not know).
+		host, bin := sshdHost(t, `case $1 in
+  -T) echo "pidfile /run/sshd.pid" ;;
+  -t) if grep -q AuthorizedKeysCommandUser "$(dirname "$0")/..`+DoorSSHDropIn+`" 2>/dev/null; then
+      echo "`+DoorSSHDropIn+`: line 6: Bad configuration option: DisableForwarding" >&2; exit 255
+    fi ;;
+esac`, now.Add(-time.Hour))
+		drop := filepath.Join(host, DoorSSHDropIn)
+		if old != "" {
+			write(t, drop, old)
+			if err := os.Chtimes(drop, now.Add(-2*time.Hour), now.Add(-2*time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Chtimes(filepath.Dir(drop), now.Add(-2*time.Hour), now.Add(-2*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		// The control: sshd read the config it started on.
+		if h := sshdRead(t, host, bin); !h.SSHDListens || h.SSHDBehind {
+			t.Fatalf("%s: an sshd started after its config, before the run: %+v", name, h)
+		}
+		out, code := dropInRun(t, host, bin)
+		got, err := os.ReadFile(drop)
+		if code != RootSaid || old != "" && (string(got) != old || !strings.Contains(out, "put the drop-in back as it was")) || old == "" && !os.IsNotExist(err) {
+			t.Fatalf("%s: the drop-in after sshd refused the new one (%d, %v): %q\n%s", name, code, err, got, out)
+		}
+		if h := sshdRead(t, host, bin); !h.SSHDListens || h.SSHDBehind {
+			t.Errorf("%s: sshd's config put back as sshd read it, and the read takes sshd for behind it: %+v\n%s", name, h, out)
+		}
+	}
+}
+
+// The pieces' run reloads no sshd on a config sshd refuses, its drop-in in sync and not
+// written by this run (so with no sshd -t of the run's own for it): where sshd -T refuses too
+// it prints nothing, so no pid file is known, and where it passes, sshd -t right before the
+// reload refuses. A unit whose ExecReload is a bare kill -HUP has sshd re-exec on a config it
+// refuses and exit, letting no new login in.
+func TestDoorPiecesScriptReloadsNoSSHDOnAConfigItRefuses(t *testing.T) {
+	t.Parallel()
+	const refusal = `echo "/etc/ssh/sshd_config line 3: Bad configuration option: Bogus" >&2; exit 255`
+	for name, sshd := range map[string]string{
+		"sshd -T refusing too": refusal,
+		"sshd -t alone":        "case $1 in\n  -T) echo \"pidfile /run/sshd.pid\" ;;\n  -t) " + refusal + " ;;\nesac",
+	} {
+		// The drop-in as this devopsy writes it, newer than what the live sshd read.
+		host, bin := sshdHost(t, sshd, time.Now().Add(-time.Hour))
+		write(t, filepath.Join(host, DoorSSHDropIn), doorDropIn("deploy"))
+		if out, code := dropInRun(t, host, bin); hostReloads(host) != 0 {
+			t.Errorf("%s: sshd reloaded %d times on a config it refuses (exit %d):\n%s", name, hostReloads(host), code, out)
+		}
+	}
+}
+
+// The pieces' run stops at a groupadd that fails (a gid range spent, a locked /etc/group),
+// writing nothing after it and exiting non-zero: a groupadd before && in an and-or list is one
+// set -e lets go, and the run would write the sudo rules and sshd's drop-in for a group that
+// is not there, the setup counting its exit 0 as the step done.
+func TestDoorPiecesScriptStopsAtAGroupNotMade(t *testing.T) {
+	t.Parallel()
+	host := t.TempDir()
+	bin := filepath.Join(host, "bin")
+	writeFakes(t, bin, map[string]string{
+		"id":       `echo users`,
+		"getent":   `exit 2`,
+		"groupadd": `echo "groupadd: cannot lock /etc/group; try again later." >&2; exit 10`,
+		"visudo":   `:`,
+		"sshd":     `:`,
+	})
+	cmd := exec.Command("sh", "-c", DoorPiecesScript("deploy", "/opt/bin/devopsy"), "sh", host)
+	cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
+	out, _ := cmd.CombinedOutput()
+	_, err := os.Stat(filepath.Join(host, DoorSudoers))
+	if code := cmd.ProcessState.ExitCode(); code == 0 || err == nil {
+		t.Errorf("groupadd failed, and the run went on (exit %d, sudo rules written: %v):\n%s", code, err == nil, out)
+	}
+}
+
+// The read takes the live sshd for behind its config when any file of it changed since sshd
+// last read it, not the drop-in alone: sshd reads the drop-in only as the rest of its config
+// has it (the Include in sshd_config, what it reads before the drop-in), and add's fixes are
+// edits of those files. Once made, nothing else says the sshd that listens has not read them.
+func TestDoorPiecesReadSaysAnSSHDThatHasNotReadItsConfig(t *testing.T) {
+	t.Parallel()
+	for name, edit := range map[string]struct{ file, text string }{
+		// add's fix for a sshd_config that includes no sshd_config.d.
+		"the Include added to sshd_config": {"etc/ssh/sshd_config", "Include /etc/ssh/sshd_config.d/*.conf\nPermitRootLogin prohibit-password\n"},
+		// add's fix for a setting an earlier file sets first for the project users' group.
+		"a setting dropped from a file sshd reads first": {"etc/ssh/sshd_config.d/00-site.conf", "# Match Group devopsy-projects\n#\tPermitUserRC yes\n"},
+	} {
+		now := time.Now()
+		// sshd reloaded an hour ago, after the drop-in and the rest of its config were written.
+		host, bin := sshdHost(t, `case $1 in -T) echo "pidfile /run/sshd.pid" ;; esac`, now.Add(-time.Hour))
+		for file, text := range map[string]string{
+			DoorSSHDropIn:                        doorDropIn("deploy"),
+			"etc/ssh/sshd_config":                "PermitRootLogin prohibit-password\n",
+			"etc/ssh/sshd_config.d/00-site.conf": "Match Group devopsy-projects\n\tPermitUserRC yes\n",
+		} {
+			write(t, filepath.Join(host, file), text)
+			if err := os.Chtimes(filepath.Join(host, file), now.Add(-2*time.Hour), now.Add(-2*time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// sshd_config.d itself as old as its files: its time counts too (a file removed).
+		if err := os.Chtimes(filepath.Join(host, "etc/ssh/sshd_config.d"), now.Add(-2*time.Hour), now.Add(-2*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		// The control: an sshd started after every file of its config has read them.
+		if h := sshdRead(t, host, bin); !h.SSHDListens || h.SSHDBehind {
+			t.Fatalf("%s: the control, an sshd started after its config and the drop-in: %+v", name, h)
+		}
+		// The admin's edit, as add's fix says, and sshd not reloaded.
+		write(t, filepath.Join(host, edit.file), edit.text)
+		if h := sshdRead(t, host, bin); !h.SSHDBehind {
+			t.Errorf("%s since sshd started, and the read takes sshd for having read the door's drop-in: %+v", name, h)
+		}
+	}
+}
+
+// The read and the pieces' run find sshd's pid file whatever the case of sshd -T's keyword
+// (PidFile from OpenSSH 10.4 on, pidfile before): sshd's keywords are case-insensitive, and
+// with no pid file found every sshd reads as none listening, so the run would write the
+// drop-in and reload nothing, and nothing would say sshd is behind its config.
+func TestDoorPiecesFindSSHDsPidFileWhateverSSHDTsCase(t *testing.T) {
+	t.Parallel()
+	// try is the read of a host whose sshd started an hour ago and whose sshd_config changed
+	// since, then the pieces' run there, which writes the drop-in: the reloads it made.
+	try := func(dump string) (DoorHost, int, string) {
+		t.Helper()
+		now := time.Now()
+		host, bin := sshdHost(t, `case $1 in -T) cat "$(dirname "$0")/sshd-T" ;; esac`, now.Add(-time.Hour))
+		write(t, filepath.Join(bin, "sshd-T"), dump)
+		config := filepath.Join(host, "etc/ssh/sshd_config")
+		write(t, config, "Include /etc/ssh/sshd_config.d/*.conf\n")
+		for file, age := range map[string]time.Duration{config: 30 * time.Minute, filepath.Join(host, "etc/ssh/sshd_config.d"): 2 * time.Hour} {
+			if err := os.Chtimes(file, now.Add(-age), now.Add(-age)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		h := sshdRead(t, host, bin)
+		out, _ := dropInRun(t, host, bin)
+		if _, err := os.Stat(filepath.Join(host, DoorSSHDropIn)); err != nil {
+			t.Fatalf("the drop-in was not written: %v\n%s", err, out)
+		}
+		return h, hostReloads(host), out
+	}
+	// The control: the same lines in lowercase, as every OpenSSH up to 10.3 prints them.
+	if h, reloads, out := try(strings.ToLower(sshdDump104)); !h.SSHDListens || !h.SSHDBehind || reloads != 1 || !strings.Contains(out, DoorSSHDReloaded+" ssh.service\n") {
+		t.Fatalf("the control, sshd -T in lowercase: the read %+v, %d reloads:\n%s", h, reloads, out)
+	}
+	h, reloads, out := try(sshdDump104)
+	if !h.SSHDListens || !h.SSHDBehind {
+		t.Errorf("sshd -T names its pid file as OpenSSH 10.4 does (PidFile), and the read takes the sshd that listens behind its config for %+v", h)
+	}
+	if reloads != 1 || !strings.Contains(out, DoorSSHDReloaded+" ssh.service\n") {
+		t.Errorf("sshd -T names its pid file as OpenSSH 10.4 does (PidFile), and the run wrote sshd's drop-in without having the sshd that listens read it (%d reloads):\n%s", reloads, out)
 	}
 }

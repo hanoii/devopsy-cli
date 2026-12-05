@@ -1830,3 +1830,40 @@ projects
 		t.Errorf("got:%s\nwant:%s", out[max(i, 0):], want)
 	}
 }
+
+// --server-info offers the setup as the fix for an sshd behind the door's drop-in only where
+// the setup reloads it, on a host whose init is systemd: on another, that command reloads
+// nothing, and the warning it was offered for stays, run after run.
+func TestServerInfoOffersNoReloadTheSetupCannotDo(t *testing.T) {
+	t.Parallel()
+	s, host, space := doorSetupServer(t)
+	bin := filepath.Join(filepath.Dir(s.root), "bin")
+	old := listeningSSHD(t, host, bin)
+	noSystemd(t, host, bin)
+	if out, _ := s.run(nil, "@devopsy@one:", "--project-users", "setup", space, "--yes"); !fileExists(filepath.Join(host, remote.DoorSSHDropIn)) {
+		t.Fatalf("a first setup with no systemd put no drop-in:\n%s", out)
+	}
+	// The rest set up by hand, as the project-users topic says for such a host: the space named
+	// in the deploy user's config, which the setup refuses to add there.
+	if err := os.MkdirAll(space, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, configFile(s), readString(configFile(s))+"\ndoor:\n  space: "+space+"\n", 0o644)
+	old()
+	info, _ := s.run(nil, "@devopsy@one:", "--server-info")
+	// The control: --server-info sees the sshd behind the drop-in.
+	i := strings.Index(info, remote.SSHDBehindMsg)
+	if i < 0 {
+		t.Fatalf("the control, --server-info with sshd behind the drop-in:\n%s", info)
+	}
+	// That warning's own entry, up to the blank line after it.
+	entry, _, _ := strings.Cut(info[i:], "\n\n")
+	if !strings.Contains(entry, "$ devopsy @devopsy@one: --project-users setup") {
+		return
+	}
+	// The fix offered, run as offered.
+	fixed, code := s.run(nil, "@devopsy@one:", "--project-users", "setup", "--yes")
+	if sshdReloads(host) == 0 {
+		t.Errorf("--server-info offers the setup to reload an sshd behind the drop-in, which on a host with no systemd reloads nothing:\n%s\nthe setup (%d):\n%s", entry, code, fixed)
+	}
+}
