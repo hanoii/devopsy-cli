@@ -3817,7 +3817,7 @@ func TestTakeStartsLeftoverStops(t *testing.T) {
 			record := filepath.Join(s.root, "shop", "prod", ".devopsy-sync.services")
 			write(t, record, rec, 0o644)
 			write(t, s.log+".stopped.shop-prod", "db\napp\n", 0o644)
-			if out, _ := s.run(nil, "@prod", "--status"); !strings.Contains(out, "an operation cut off recorded db app as stopped") {
+			if out, _ := s.run(nil, "@prod", "--status"); !strings.Contains(out, "an earlier operation recorded db app as stopped") {
 				t.Errorf("--status over %s named nothing left stopped:\n%s", name, out)
 			}
 			out, code := s.run(nil, "@prod", "--snapshot")
@@ -3865,7 +3865,7 @@ func TestLeftStopsAfterReboot(t *testing.T) {
 				t.Errorf("%v changed what was left stopped, record %q:\n%s", args, readString(record), out)
 			}
 		}
-		if out, _ := s.run(nil, "@dev", "--status"); !strings.Contains(out, "an operation cut off recorded db app as stopped: the next release, sync, import or snapshot here starts what of them is down") {
+		if out, _ := s.run(nil, "@dev", "--status"); !strings.Contains(out, "an earlier operation recorded db app as stopped: the next release, sync, import or snapshot here starts what of them is down") {
 			t.Errorf("--status after a reboot:\n%s", out)
 		}
 	})
@@ -3905,7 +3905,7 @@ func TestExportKilledLeavesItsStops(t *testing.T) {
 	if !slices.Contains(stopped, "db") {
 		t.Fatalf("the killed export left nothing stopped (%v), the fake did not kill it:\n%s", stopped, errs)
 	}
-	if out, _ := s.run(nil, "@prod", "--status"); !strings.Contains(out, "an operation cut off recorded") {
+	if out, _ := s.run(nil, "@prod", "--status"); !strings.Contains(out, "an earlier operation recorded") {
 		t.Errorf("--status after an export killed outright named nothing left stopped (%v):\n%s", stopped, out)
 	}
 	out, code := s.run(nil, "@prod", "--snapshot")

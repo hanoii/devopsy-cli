@@ -450,7 +450,7 @@ func TestServerInfoReport(t *testing.T) {
 		{"import", func(i *remote.ServerInfo) {
 			i.Environments[1].Status += "partial\t" + remote.IncompleteLine("2026-10-27 11:00:00", "db", remote.IncompleteImport, "the import was cut")
 		}, "", "the import of db did not complete: the import was cut|"},
-		{"left", func(i *remote.ServerInfo) { i.Environments[1].Status += "left\tdb app \n" }, "", "an operation cut off recorded db app as stopped|"},
+		{"left", func(i *remote.ServerInfo) { i.Environments[1].Status += "left\tdb app \n" }, "", "an earlier operation recorded db app as stopped|"},
 		{"restarting", func(i *remote.ServerInfo) {
 			i.Containers = append(i.Containers, remote.HostContainer{Project: "shop-prod", Service: "db", State: "restarting"}, remote.HostContainer{Project: "shop-prod", Service: "worker", State: "running", Health: "unhealthy"})
 		}, "", "db restarting, worker unhealthy|"},
