@@ -387,7 +387,7 @@ func TestRaceFreePackagesHaveNoConcurrency(t *testing.T) {
 }
 
 // raceSplit reads a Checks command (ci.yml's steps, through scripts/test-times, AGENTS.md's command): the packages its go
-// test line without -race names (./x as x), and those its -race line leaves out (grep -v -e /x).
+// test lines without -race name (./x as x, sorted), and those its -race line leaves out (grep -v -e /x).
 func raceSplit(text string) (plain []string, raced map[string]bool, ok bool) {
 	raced = map[string]bool{}
 	seenPlain, seenRace := false, false
@@ -407,6 +407,7 @@ func raceSplit(text string) (plain []string, raced map[string]bool, ok bool) {
 			}
 		}
 	}
+	slices.Sort(plain)
 	return plain, raced, seenPlain && seenRace
 }
 

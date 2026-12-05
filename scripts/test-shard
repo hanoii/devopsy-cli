@@ -1,0 +1,12 @@
+#!/bin/sh
+# test-shard <k>/<n> <package>: a go test -run pattern for the k-th of n shares of the package's
+# top-level tests, every n-th by name from the k-th, so CI runs one package as n jobs at once.
+# By name, tests of one area spread over every share. Fails when the package lists no test, so a
+# share never runs everything by an empty pattern.
+set -eu
+k=${1%/*}
+n=${1#*/}
+pkg=$2
+go test -list '.*' "$pkg" | grep -E '^(Test|Example|Fuzz)' | sort | awk -v k="$k" -v n="$n" '
+	(NR - k) % n == 0 { p = p (p == "" ? "" : "|") $0 }
+	END { if (p == "") exit 1; print "^(" p ")$" }'

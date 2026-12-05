@@ -24,16 +24,37 @@ jobs:
       # The scripts' timing tests (cmd/devopsy, internal/remote) fail under
       # the race detector's slowdown, not on a race, and internal/layout has
       # no concurrency for it to find (TestRaceFreePackagesHaveNoConcurrency),
-      # so those run without it, here; the rest only with it, in the race
-      # job. The script tests mostly wait (on their fakes and the scripts'
-      # own polls), so 16 at once, not one per CPU. scripts/test-times
-      # writes what each took to the job's summary.
-      - run: scripts/test-times -count=1 -parallel 16 ./cmd/devopsy ./internal/remote ./internal/layout
-      - run: shellcheck -s sh install.sh scripts/release-header scripts/test-times
+      # so those run without it, here and in the devopsy job; the rest only
+      # with it, in the race job. The script tests mostly wait (on their
+      # fakes and the scripts' own polls), so 16 at once, not one per CPU.
+      # scripts/test-times writes what each took to the job's summary.
+      - run: scripts/test-times -count=1 -parallel 16 ./internal/remote ./internal/layout
+      - run: shellcheck -s sh install.sh scripts/release-header scripts/test-times scripts/test-shard
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: test-times-linux
+          path: test-times.log
+  # cmd/devopsy, the slowest package by far, as jobs at once, a share of
+  # its tests each (scripts/test-shard).
+  devopsy:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: sudo apt-get update -q && sudo apt-get install -yq zsh fish
+      - run: echo "SHARD=$(scripts/test-shard ${{ matrix.shard }}/2 ./cmd/devopsy)" >>"$GITHUB_ENV"
+      - run: scripts/test-times -count=1 -parallel 16 -run "$SHARD" ./cmd/devopsy
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: test-times-linux-devopsy-${{ matrix.shard }}
           path: test-times.log
   # The packages that test in process, under the race detector (the same
   # tests, nothing builds otherwise under -race), beside the test job.
@@ -52,21 +73,30 @@ jobs:
           name: test-times-race
           path: test-times.log
   # The operator's side runs on macOS: the same tests there (bash 3.2 and
-  # zsh come with it; fish's completion is checked on Linux).
+  # zsh come with it; fish's completion is checked on Linux). Every package
+  # but cmd/devopsy in shard 0, cmd/devopsy as three shares beside it: each
+  # new script's first run costs seconds on macOS, and cmd/devopsy writes
+  # thousands of them, so on this runner's few CPUs it alone passes go
+  # test's default 10 minutes.
   macos:
     runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - run: go vet ./...
-      # Past go test's default 10 minutes on this runner's few CPUs: each new
-      # script's first run costs seconds on macOS, and cmd/devopsy writes
-      # thousands of them.
-      - run: scripts/test-times -count=1 -timeout 20m ./...
+      - if: matrix.shard == 0
+        run: go vet ./... && scripts/test-times -count=1 $(go list ./... | grep -v -e /cmd/devopsy -e /e2e)
+      - if: matrix.shard != 0
+        run: echo "SHARD=$(scripts/test-shard ${{ matrix.shard }}/3 ./cmd/devopsy)" >>"$GITHUB_ENV"
+      - if: matrix.shard != 0
+        run: scripts/test-times -count=1 -timeout 20m -run "$SHARD" ./cmd/devopsy
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: test-times-macos
+          name: test-times-macos-${{ matrix.shard }}
           path: test-times.log
