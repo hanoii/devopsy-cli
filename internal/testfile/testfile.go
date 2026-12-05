@@ -44,13 +44,22 @@ func BoundsReached() (string, error) {
 // waits is Waits for the test binary pid, writing a bound reached to the file reached.
 func waits(pid int, reached string) string {
 	alive := `kill -0 ` + strconv.Itoa(pid) + ` 2>/dev/null`
-	// A bound is one timer, a sleep of its seconds checked with the kill builtin, never the
-	// clock read on every poll nor polls counted: under a parallel suite's load a poll takes
-	// several times its sleep, and every fork a poll makes slows every test beside it. The timer
-	// keeps no descriptor of the fake's, which a reader would wait on, and goes with its wait.
+	// A bound is one timer, checked with the kill builtin, never the clock read on every poll
+	// nor the polls counted: under a parallel suite's load a poll takes several times its sleep,
+	// and every fork a poll makes slows every test beside it. The timer counts its seconds a
+	// sleep of one at a time, which a load stretches by a fork's time only, and ends with the
+	// shell that waits ($$), so a fake killed mid-wait leaves it a second at most; it keeps no
+	// descriptor of the fake's, which a reader would wait on, and goes with its wait.
 	// waitEnd, which only its test ends, polls once a second through wait, which a trapped
 	// signal interrupts at once: a held fake costs a fork a second for its test's whole life.
-	return `wf_start() { wf_t=; [ -z "${1:-}" ] || { sleep "$1" </dev/null >/dev/null 2>&1 & wf_t=$!; }; }
+	return `wf_start() {
+  wf_t=
+  [ -z "${1:-}" ] || {
+    wf_n=$1
+    while [ "$wf_n" -gt 0 ] && kill -0 $$ 2>/dev/null; do sleep 1; wf_n=$((wf_n - 1)); done </dev/null >/dev/null 2>&1 &
+    wf_t=$!
+  }
+}
 wf_on() { ` + alive + ` && { [ -z "$wf_t" ] || kill -0 "$wf_t" 2>/dev/null; }; }
 wf_stop() { [ -z "$wf_t" ] || kill "$wf_t" 2>/dev/null; wf_t=; return 0; }
 wf_reached() { [ -n "$wf_t" ] && ! kill -0 "$wf_t" 2>/dev/null && ` + alive + ` && echo "$1" >>` + quote(reached) + ` 2>/dev/null; return 0; }
