@@ -1811,8 +1811,13 @@ exit 0
 
 	// The restart's judge refusing: the previous release not
 	// restarted, in the check's words, nothing of it changed (its
-	// owners, its run step); to try again for a refusal of the moment.
-	for _, c := range []struct{ exit, fix, not string }{{"1", "once what the check says is fixed:", "try again:"}, {strconv.Itoa(CheckStartAgain), "try again:", "once what the check says is fixed:"}} {
+	// owners, its run step); to try again for a refusal of the moment
+	// or a wait that ran out.
+	for _, c := range []struct{ exit, fix, not string }{
+		{"1", "once what the check says is fixed:", "try again:"},
+		{strconv.Itoa(CheckStartAgain), "try again:", "once what the check says is fixed:"},
+		{strconv.Itoa(LockGaveUpExit), "try again:", "once what the check says is fixed:"},
+	} {
 		out, err := release("343"+c.exit, "FAIL_RUN=4", "FAIL_RESTART_START="+c.exit)
 		if err == nil || current() != "releases/1/code" || !strings.Contains(out, "not restarting 1: this server's check refuses it too, for what it says above") ||
 			!strings.Contains(out, "what the failed release left running still runs, as its run step left it, until a release goes live") || !strings.Contains(out, c.fix) || strings.Contains(out, c.not) {
@@ -3765,7 +3770,7 @@ func TestRestartLastResortHolds(t *testing.T) {
 
 // The restart's get_images reads no check's code (it says its exit in a warning, "getting the
 // images of <id> failed (<exit>)"), so its img restore calls never ask for one (CheckCodesEnv),
-// while the fetch's img check, read by fr_refuses, does (img_checked): a refused restore never
+// while the fetch's img check, read by fr_checked, does (img_checked): a refused restore never
 // shows the operator a code between devopsy's pieces.
 func TestRestartImagesNeverAskForCheckCodes(t *testing.T) {
 	t.Parallel()
@@ -3808,7 +3813,7 @@ func TestRestartImagesNeverAskForCheckCodes(t *testing.T) {
 		case strings.Contains(l, " check "):
 			checks++
 			if !strings.HasPrefix(l, "1 ") {
-				t.Errorf("the fetch's img check does not ask for its refusal's code, which fr_refuses reads: %s", l)
+				t.Errorf("the fetch's img check does not ask for its refusal's code, which fr_checked reads: %s", l)
 			}
 		}
 	}
@@ -4330,11 +4335,13 @@ func TestReleasesBoxKeepsStatesNearTheirRows(t *testing.T) {
 	}
 }
 
-// A release the server's judge refuses for now fails with 1, the images' judge in the fetch's
-// chain (checkStartImages) as the file's before it: CheckStartAgain is a code between devopsy's
-// own pieces, read by the restart's gate alone, and passed on it would reach the operator as a
-// code docs/local.md gives a report that found something.
-func TestJudgeForNowFailsTheReleaseWithOne(t *testing.T) {
+// A release the server's judge refuses fails with 1, for now or not, the images' judge in the
+// fetch's chain (checkStartImages) as the file's before it, its activity refused: CheckStartAgain
+// is a code between devopsy's own pieces, read by the restart's gate alone, and passed on it
+// would reach the operator as a code docs/local.md gives a report that found something. A judge
+// whose wait ran out (LockGaveUpExit) makes it exit 75, busy, nothing live changed, at either
+// judge; one that could not tell 1, failed.
+func TestJudgeExitsReachTheRelease(t *testing.T) {
 	t.Parallel()
 	bin := t.TempDir()
 	fake := `#!/bin/sh
@@ -4362,7 +4369,7 @@ exit 0
 		t.Helper()
 		write(t, filepath.Join(base, "releases", id, CodeDir, ".devopsy", "compose.yaml"), "services: {}\n")
 		cmd := exec.Command("sh", "-c", ActivateScript(build, id, false, "app-prod", Phases{Run: []string{"deploy"}}, nil))
-		cmd.Env = append([]string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_ROOT=" + root}, extra...)
+		cmd.Env = append([]string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_ROOT=" + root, "FAKE_ACTIVITY=" + filepath.Join(root, "activity")}, extra...)
 		out, err := cmd.CombinedOutput()
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
@@ -4376,11 +4383,39 @@ exit 0
 	if out, code := release("1"); code != 0 {
 		t.Fatalf("a first release exits %d:\n%s", code, out)
 	}
-	againExit := strconv.Itoa(CheckStartAgain)
-	_, file := release("2", "FAIL_START="+againExit)
-	out, imgs := release("3", "FAIL_START_IMAGES="+againExit)
-	if file != 1 || imgs != file {
-		t.Errorf("the judge refusing for now: of the file the release exits %d, of the images %d (CheckStartAgain is %d), want both 1:\n%s", file, imgs, CheckStartAgain, out)
+	// The activity's record is taken under flock; without it the script writes none.
+	_, noFlock := exec.LookPath("flock")
+	end := func() string {
+		end := ""
+		for _, l := range strings.Split(readFile(filepath.Join(root, "activity")), "\n") {
+			if strings.HasPrefix(l, "end ") {
+				end = l
+			}
+		}
+		return end
+	}
+	id := 2
+	for _, c := range []struct {
+		exit   int
+		code   int
+		result string
+	}{
+		{CheckRefusedExit, 1, activity.ResultRefused},
+		{CheckStartAgain, 1, activity.ResultRefused},
+		{LockGaveUpExit, LockGaveUpExit, activity.ResultBusy},
+		{1, 1, activity.ResultFailed},
+	} {
+		for _, judge := range []string{"FAIL_START", "FAIL_START_IMAGES"} {
+			os.Remove(filepath.Join(root, "activity"))
+			out, code := release(strconv.Itoa(id), judge+"="+strconv.Itoa(c.exit))
+			id++
+			if code != c.code || !strings.Contains(out, "not made current") {
+				t.Errorf("%s=%d: the release exits %d, want %d:\n%s", judge, c.exit, code, c.code, out)
+			}
+			if end := end(); noFlock == nil && !strings.Contains(end+" ", "--result "+c.result+" ") {
+				t.Errorf("%s=%d: the activity ended %q, want %s:\n%s", judge, c.exit, end, c.result, out)
+			}
+		}
 	}
 }
 

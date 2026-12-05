@@ -80,7 +80,7 @@ func vetWhat(prefix string) string {
 }
 
 // vet runs v on checked, the file compose is to run, and says its verdict: 0 when it allows,
-// else the door's exit, doorForNow for what is of the moment, everything said (vetVerdict).
+// else the door's exit by the verdict's kind (doorSide.exit), everything said (vetVerdict).
 // The user is asked for again before each run (stillAsked): a vet writes on the user's behalf.
 // Its bump lines are honoured after every run, whatever its exit (generations.bump), and a run
 // that asked to be run again (its again line) runs once more after them, under its own bound,
@@ -90,7 +90,7 @@ func vetWhat(prefix string) string {
 func (s *doorSide) vet(v remote.DoorVet, checked []byte) int {
 	for rerun := false; ; rerun = true {
 		if err := s.stillAsked(); err != nil {
-			return doorRefusedOn(s.logger(), doorRefusal(s.handedOver), fmt.Errorf("refused: %w", err))
+			return doorRefusedOn(s.logger(), s.exitOf(err), fmt.Errorf("refused: %w", err))
 		}
 		run := s.runVet(v, checked, rerun)
 		if err := s.gens.bump(run.bumps); err != nil {
@@ -144,13 +144,13 @@ func (s *doorSide) runVet(v remote.DoorVet, checked []byte, rerun bool) vetRun {
 	return run
 }
 
-// vetVerdict says what run gave and is the door's exit for it, 0 when it allows: a refusal of
-// the project's ends with the door's own line (vetRefusal), the request's refusal (doorRefusal),
-// one for now with the door's line
-// saying to try again (vetForNow), doorForNow, and what is the admin's is said for the admin,
-// by its code (report.VetFailed, report.VetTimedOut), the vet's words above it, doorForNow: the
-// project has nothing to change for either. The refusals' log keeps the verdict and the vet's
-// words.
+// vetVerdict says what run gave and is the door's exit for it (doorSide.exit), 0 when it
+// allows: a refusal of the project's ends with the door's own line (vetRefusal), refusedToFix;
+// one for now with the door's line saying to try again (vetForNow), refusedForNow; a run cut
+// short by the request's shared bound, of the moment too, waitRanOut; and what is the admin's is
+// said for the admin, by its code (report.VetFailed, report.VetTimedOut), the vet's words above
+// it, couldNotTell: the project has nothing to change for it, and only the admin can. The
+// refusals' log keeps the verdict and the vet's words.
 func (s *doorSide) vetVerdict(v remote.DoorVet, run vetRun) int {
 	log := s.logger()
 	switch {
@@ -163,6 +163,7 @@ func (s *doorSide) vetVerdict(v remote.DoorVet, run vetRun) int {
 		line := vetCutShort(v.Prefix, s.judging)
 		log.Error(line)
 		doorRecord(fmt.Sprintf("%s: the vet %s had %s left: %s", line, v.Command, boundWords(run.bound), run.said))
+		return s.exit(waitRanOut)
 	case run.killed:
 		log.SayForAdmin(report.ErrorLevel, report.VetTimedOut)
 		doorRecord(fmt.Sprintf("refused: the vet %s did not end in %s: %s", v.Command, boundWords(cmp.Or(s.vetWait, vetWait)), run.said))
@@ -175,16 +176,17 @@ func (s *doorSide) vetVerdict(v remote.DoorVet, run vetRun) int {
 		line := vetForNow(v.Prefix, s.judging)
 		log.Error(line)
 		doorRecord(line + ": " + run.said)
+		return s.exit(refusedForNow)
 	case run.status == vetRefused:
 		line := vetRefusal(v.Prefix, run.problems, s.judging)
 		log.Error(line)
 		doorRecord(line + ": " + run.said)
-		return doorRefusal(s.handedOver)
+		return s.exit(refusedToFix)
 	default:
 		log.SayForAdmin(report.ErrorLevel, report.VetFailed)
 		doorRecord(fmt.Sprintf("refused: the vet %s exited %d: %s", v.Command, run.status, run.said))
 	}
-	return doorForNow
+	return s.exit(couldNotTell)
 }
 
 // vetRefusal is the door's line after a refusal of the project's: built from the vet's prefix,

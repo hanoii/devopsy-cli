@@ -352,13 +352,15 @@ const ImagesRebuildExit = 4
 const CheckRefusedExit = 5
 
 // CheckCodesEnv set on a check's call (checkCall) asks for its refusal's codes, CheckRefusedExit
-// and CheckStartAgain, which the script reads (act_checked, fr_refuses, a restart's gate); a call
+// and CheckStartAgain, which the script reads (act_checked, fr_checked, a restart's gate); a call
 // without it gets 1 for any failure: a code between devopsy's pieces never reaches whoever ran a
-// check that does not read it (a snapshot's take, a check run in place).
+// check that does not read it (a snapshot's take, a check run in place). LockGaveUpExit, a
+// documented code, is no refusal's and needs no asking (--check-start's for a wait of the
+// door's that ran out).
 const CheckCodesEnv = "DEVOPSY_INTERNAL_CHECK_CODES"
 
 // refusedCodes is the case pattern of a check's refusal codes, as a script reads them
-// (act_checked, fr_refuses).
+// (act_checked, fr_checked).
 var refusedCodes = strconv.Itoa(CheckRefusedExit) + "|" + strconv.Itoa(CheckStartAgain)
 
 // checkCall is devopsyCall for a check whose refusal's code the script reads (CheckCodesEnv).

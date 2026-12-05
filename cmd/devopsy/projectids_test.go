@@ -105,9 +105,9 @@ func TestLiveUsersList(t *testing.T) {
 }
 
 // A rewrite of the live users' list waits for another, said and bounded, and leaves the list as
-// it was when the wait runs out. A request's start (doorSide.begin) is then refused, of the
-// moment at a judge (doorForNow), so the restart after a failed release says to try again, and
-// like any refusal at another request.
+// it was when the wait runs out. A request's start (doorSide.begin) is then refused, a wait
+// that ran out at a judge (doorWaitRanOut), so the release says it ran out and the restart after
+// a failed release says to try again, and like any refusal at another request.
 func TestLiveUsersListWaitsForAnother(t *testing.T) {
 	t.Parallel()
 	u := testDoorUsers(t, map[string]remote.DoorUser{"devopsy-shop": {Project: "shop"}})
@@ -123,7 +123,7 @@ func TestLiveUsersListWaitsForAnother(t *testing.T) {
 		said.String() != "devopsy: waiting for another rewrite of the live project users' list, up to 300ms\n" || fileExists(door.LiveUsersOf(u.dir)) {
 		t.Errorf("a rewrite beside another: %v, said:\n%s", err, said.String())
 	}
-	for request, want := range map[string]int{"judge": doorForNow, "compose": 2} {
+	for request, want := range map[string]int{"judge": doorWaitRanOut, "compose": 2} {
 		var refused bytes.Buffer
 		if code := vetSide(t, &refused).begin(u, []string{request}); code != want {
 			t.Errorf("a %s request's start beside another rewrite: exit %d, want %d, said:\n%s", request, code, want, refused.String())

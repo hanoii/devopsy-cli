@@ -185,7 +185,8 @@ project's to undo.
   judges the previous release before it restarts. When it refuses, the
   previous release stays down the same way, and the message says to
   release again once what the check says is fixed, or to try again
-  when the check could not answer then.
+  when the refusal may pass on its own (the check refused for now, or
+  its wait for another release or start ran out).
 - A first release has nothing to go back to: it takes down what it
   started (`down`, volumes and `mnt` kept), and `--status` says the
   release failed.

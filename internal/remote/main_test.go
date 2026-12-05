@@ -58,6 +58,9 @@ func sayCase() string {
 	// A step's words through RunStepFlag are the step's own, as the real one execs them (runStep).
 	return "[ \"$1\" != " + RunStepFlag + " ] || shift\n" + "if [ \"$1\" = --mnt-ready ]; then mkdir -p \"$2/shared/mnt\"; exit 0; fi\n" + "[ \"$1\" != " + SayFlag + " ] || exec " + Quote(realDevopsy) + " \"$@\"\n" +
 		// The activity's writer is the real one: with no server set up, it writes nothing and its
-		// start says so, so a script runs as on a server with no log.
-		"[ \"$1\" != " + ActivityWriteFlag + " ] || exec " + Quote(realDevopsy) + " \"$@\"\n"
+		// start says so, so a script runs as on a server with no log. With FAKE_ACTIVITY, a test
+		// reading what the script asks of it, its calls go there, one a line, each written.
+		"if [ \"$1\" = " + ActivityWriteFlag + " ]; then\n" +
+		"  [ -z \"${FAKE_ACTIVITY:-}\" ] || { shift; printf '%s\\n' \"$*\" >>\"$FAKE_ACTIVITY\"; exit 0; }\n" +
+		"  exec " + Quote(realDevopsy) + " \"$@\"\nfi\n"
 }

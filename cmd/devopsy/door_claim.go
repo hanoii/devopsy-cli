@@ -68,7 +68,7 @@ func (s *doorSide) claim(ref, config string) (string, images.Image, error) {
 	m, err := s.platformManifest(g, ref, d)
 	if err != nil {
 		if err == errNoRead {
-			return "", images.Image{}, registryFailure{refused}
+			return "", images.Image{}, registryFailed(refused)
 		}
 		return "", images.Image{}, fmt.Errorf("refused: %s: %w", ref, err)
 	}
@@ -116,7 +116,7 @@ func (s *doorSide) claim(ref, config string) (string, images.Image, error) {
 	// On the containerd store an image's id is its manifest's digest: any other is not what
 	// the door loaded.
 	if img.ID != m {
-		return "", images.Image{}, fmt.Errorf("refused: %s: %s goes by %s, not the %s loaded", ref, pinned, img.ID, m)
+		return "", images.Image{}, report.Refused(fmt.Errorf("refused: %s: %s goes by %s, not the %s loaded", ref, pinned, img.ID, m))
 	}
 	if err := s.hold(pinned, m); err != nil {
 		return "", images.Image{}, fmt.Errorf("refused: %s: %w", ref, err)
@@ -160,9 +160,16 @@ func (s *doorSide) hold(pinned, m string) error {
 // registryFailure is a claim's failure that is its registry's (a tag or a platform it does not
 // have, logins it refuses, an image it does not serve to the copy), never the door's refusal of
 // what it served: a release's event, which the pull verb says and does not log (doorSide.pull).
+// Made by registryFailed.
 type registryFailure struct{ error }
 
 func (r registryFailure) Unwrap() error { return r.error }
+
+// registryFailed is err as a registryFailure, a refusal of the check's (report.Refused): what
+// the project asks (an image's name, its tag, the logins it gave) is not what its registry
+// serves it, for the project to fix, as its words say. A registry that did not answer reads the
+// same, its error the same errNoRead.
+func registryFailed(err error) registryFailure { return registryFailure{report.Refused(err)} }
 
 // hostReady is the floor a claim needs (dockerFloor: the containerd image store and buildx)
 // for this door process, read once, its buildx the one that copies: read under the logins'
@@ -358,7 +365,7 @@ func (s *doorSide) copyImage(run func(*exec.Cmd) error, pinned, dir, logins stri
 	c.Stdout, c.Stderr = &said, &said
 	if run(c) != nil {
 		os.Stderr.Write(said.Bytes())
-		return registryFailure{errors.New("its registry did not serve the image to this project's logins")}
+		return registryFailed(errors.New("its registry did not serve the image to this project's logins"))
 	}
 	return nil
 }
@@ -457,6 +464,9 @@ const zstdWindow = 128 << 20
 // another's over layers of junk would run another's files. With every layer's content its
 // diff_id, an image lands only on content its registry served whole.
 func checkLayout(dir, m string) ([]string, string, error) {
+	// Its verdicts on what the registry served are the check's refusals; a file of the copy
+	// that does not read is none.
+	refused := func(format string, a ...any) error { return report.Refused(fmt.Errorf(format, a...)) }
 	var index struct {
 		Manifests []struct {
 			Digest string `json:"digest"`
@@ -468,7 +478,7 @@ func checkLayout(dir, m string) ([]string, string, error) {
 	}) bool {
 		return d.Digest == m
 	}) {
-		return nil, "", fmt.Errorf("the copy of its registry's image names no manifest %s", m)
+		return nil, "", refused("the copy of its registry's image names no manifest %s", m)
 	}
 	// blob checks one blob, hashed as it streams (a layer may be larger than the door's
 	// memory): its size the manifest's (any up to max for the manifest's own, whose size is
@@ -477,15 +487,15 @@ func checkLayout(dir, m string) ([]string, string, error) {
 	// (layerContent), in the same read. A size below 0 is no descriptor's.
 	blob := func(digest string, size, max int64, unpack layerRead) ([]byte, string, error) {
 		if !ociDigest.MatchString(digest) {
-			return nil, "", fmt.Errorf("a blob of no sha256: %q", digest)
+			return nil, "", refused("a blob of no sha256: %q", digest)
 		}
 		if size < 0 && size != anySize {
-			return nil, "", fmt.Errorf("the blob %s has a size below 0", digest)
+			return nil, "", refused("the blob %s has a size below 0", digest)
 		}
 		path := filepath.Join(dir, "blobs", "sha256", strings.TrimPrefix(digest, "sha256:"))
 		fi, err := os.Lstat(path)
 		if err != nil || !fi.Mode().IsRegular() || size != anySize && fi.Size() != size || max > 0 && fi.Size() > max {
-			return nil, "", fmt.Errorf("the copy of its registry's image lacks the blob %s", digest)
+			return nil, "", refused("the copy of its registry's image lacks the blob %s", digest)
 		}
 		f, err := os.Open(path)
 		if err != nil {
@@ -502,7 +512,7 @@ func checkLayout(dir, m string) ([]string, string, error) {
 		content := ""
 		if unpack != notALayer {
 			if content, err = layerContent(r, unpack == compressedLayer); err != nil {
-				return nil, "", fmt.Errorf("the layer %s of the copy does not unpack: %w", digest, err)
+				return nil, "", refused("the layer %s of the copy does not unpack: %w", digest, err)
 			}
 		}
 		// What the decompressor left unread is the blob's too.
@@ -510,7 +520,7 @@ func checkLayout(dir, m string) ([]string, string, error) {
 			return nil, "", err
 		}
 		if "sha256:"+hex.EncodeToString(h.Sum(nil)) != digest {
-			return nil, "", fmt.Errorf("the blob %s of the copy is not its hash", digest)
+			return nil, "", refused("the blob %s of the copy is not its hash", digest)
 		}
 		return kept.Bytes(), content, nil
 	}
@@ -520,7 +530,7 @@ func checkLayout(dir, m string) ([]string, string, error) {
 	}
 	var manifest layoutManifest
 	if json.Unmarshal(data, &manifest) != nil || len(manifest.Manifests) > 0 || manifest.Config == nil {
-		return nil, "", fmt.Errorf("%s is no image manifest", m)
+		return nil, "", refused("%s is no image manifest", m)
 	}
 	config, _, err := blob(manifest.Config.Digest, manifest.Config.Size, maxConfig, notALayer)
 	if err != nil {
@@ -533,10 +543,10 @@ func checkLayout(dir, m string) ([]string, string, error) {
 		} `json:"rootfs"`
 	}
 	if err := json.Unmarshal(config, &image); err != nil {
-		return nil, "", fmt.Errorf("%s's config is no image config", m)
+		return nil, "", refused("%s's config is no image config", m)
 	}
 	if len(image.RootFS.DiffIDs) != len(manifest.Layers) {
-		return nil, "", fmt.Errorf("%s names %d layers and its config %d", m, len(manifest.Layers), len(image.RootFS.DiffIDs))
+		return nil, "", refused("%s names %d layers and its config %d", m, len(manifest.Layers), len(image.RootFS.DiffIDs))
 	}
 	blobs := []string{m, manifest.Config.Digest}
 	// A blob named twice is read as each kind it is named (containerd reads each position by
@@ -549,7 +559,7 @@ func checkLayout(dir, m string) ([]string, string, error) {
 	for i, l := range manifest.Layers {
 		compressed, ok := layerKinds[l.MediaType]
 		if !ok {
-			return nil, "", fmt.Errorf("the layer %s is of a kind the door does not take: %q", l.Digest, l.MediaType)
+			return nil, "", refused("the layer %s is of a kind the door does not take: %q", l.Digest, l.MediaType)
 		}
 		key := read{l.Digest, plainLayer}
 		if compressed {
@@ -567,7 +577,7 @@ func checkLayout(dir, m string) ([]string, string, error) {
 			}
 		}
 		if content != image.RootFS.DiffIDs[i] {
-			return nil, "", fmt.Errorf("the layer %s is not the content its config names (%s): it unpacks to %s", l.Digest, image.RootFS.DiffIDs[i], content)
+			return nil, "", refused("the layer %s is not the content its config names (%s): it unpacks to %s", l.Digest, image.RootFS.DiffIDs[i], content)
 		}
 	}
 	mediaType := manifest.MediaType
@@ -673,7 +683,7 @@ func (s *doorSide) recordHeld(pinned, m, ref string, load bool) error {
 // moved onto its line from any other (recordedName), for what the door reads that name by
 // after (door.Policy.ImageRef). A skip (not load) writes only a name that moved, and never
 // puts back an id a failed load dropped meanwhile (unrecord), which no later claim may skip
-// onto: that refuses the claim.
+// onto: that refuses the claim for now (forNow), the next one loading it again.
 func (s *doorSide) record(id, ref string, load bool) error {
 	name := recordedName(ref, id)
 	if !load && (name == "" || s.policy.Names[name] == id) {
@@ -686,7 +696,7 @@ func (s *doorSide) record(id, ref string, load bool) error {
 		i := slices.IndexFunc(lines, func(l claimed) bool { return l.id == id })
 		if i < 0 {
 			if !load {
-				return nil, fmt.Errorf("refused: %s: a load that failed dropped its claim meanwhile", ref)
+				return nil, forNow{fmt.Errorf("refused: %s: a load that failed dropped its claim meanwhile", ref)}
 			}
 			lines, i = append(lines, claimed{id: id}), len(lines)
 		}

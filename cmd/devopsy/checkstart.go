@@ -18,9 +18,10 @@ import (
 // come. Without images the door runs its vets on the file; with images it judges the images'
 // own labels of what the up would start, claiming them as a start does, after a fetch. For a
 // user with Docker of its own, behind no door, it says nothing and exits 0: its compose meets
-// no vet. Its exit is 0 when a start would pass, remote.CheckStartAgain for a refusal of the
-// moment, remote.CheckRefusedExit for any other, 1 when it could not tell, a sudo or a door that
-// failed with no refusal said by one error.
+// no vet. Its exit is the kind of the door's answer (judgeExit): 0 when a start would pass,
+// remote.CheckStartAgain for a refusal of the moment, remote.CheckRefusedExit for any other,
+// remote.LockGaveUpExit for a wait of the door's that ran out, 1 when it could not tell, a sudo
+// or a door that failed with no word of the door's said by one error.
 func runCheckStart(cwd string, args []string) int {
 	if len(args) > 1 || len(args) == 1 && args[0] != "images" {
 		return usage(nil, cli.WordsError(remote.CheckStartFlag, args, "[images]"))
@@ -55,18 +56,27 @@ func runCheckStart(cwd string, args []string) int {
 	return judgeExit(err)
 }
 
-// judgeExit is --check-start's exit for how the door's judge ended (err, the run of its sudo):
-// its refusals said already by the door, one of the moment told apart (doorForNow), and a sudo
-// or a door that ended otherwise said by one error.
+// judgeExit is --check-start's exit for how the door's judge ended (err, the run of its sudo),
+// one to one with the door's exit for each kind (doorExit), all said already by the door: a
+// refusal to fix remote.CheckRefusedExit and one of the moment remote.CheckStartAgain, both 1
+// for a caller that does not ask (checkCode); a wait that ran out remote.LockGaveUpExit, nothing
+// live changed, run it again, for any caller; what kept the door from telling 1. A sudo or a
+// door that ended otherwise (sudo's own failure, a door killed) is said by one error, 1.
 func judgeExit(err error) int {
-	var ee *exec.ExitError
-	switch {
-	case err == nil:
+	if err == nil {
 		return 0
-	case errors.As(err, &ee) && ee.ExitCode() == doorForNow:
-		return checkCode(remote.CheckStartAgain)
-	case errors.As(err, &ee) && ee.ExitCode() == doorAskRefused:
-		return checkCode(remote.CheckRefusedExit)
+	}
+	if ee := (*exec.ExitError)(nil); errors.As(err, &ee) {
+		switch ee.ExitCode() {
+		case doorAskRefused:
+			return checkCode(remote.CheckRefusedExit)
+		case doorForNow:
+			return checkCode(remote.CheckStartAgain)
+		case doorWaitRanOut:
+			return remote.LockGaveUpExit
+		case doorCouldNotTell:
+			return 1
+		}
 	}
 	report.Fail(fmt.Errorf("this server's check of what would start did not run: %w", err))
 	return 1

@@ -518,11 +518,15 @@ esac
 }
 
 // --check-start renders the project's up as `devopsy -- up` would, every profile's services in
-// it and the env capability's variables in its environment, and asks the door's judge on that file, in the project's directory, images after it when
-// asked, passing the door's lines on: its exit is 0 when the judge allows, CheckStartAgain for
-// a refusal of the moment, remote.CheckRefusedExit for any other refusal (both 1 on a call
-// that does not ask for them), said by the door alone, and 1 with one error of its own for a sudo that failed. The render is gone after. A
-// user with Docker of its own, behind no door, gets 0 with nothing said and nothing asked.
+// it and the env capability's variables in its environment, and asks the door's judge on that
+// file, in the project's directory, images after it when asked, passing the door's lines on: its
+// exit is one to one with the door's for each kind, 0 when the judge allows, CheckStartAgain for
+// a refusal of the moment, remote.CheckRefusedExit for any other refusal (both 1 on a call that
+// does not ask for them), remote.LockGaveUpExit for a wait of the door's that ran out (asked or
+// not: a documented code, nothing changed), 1 for what kept the door from telling, each said by
+// the door alone, and 1 with one error of its own for a sudo that failed. The render is gone
+// after. A user with Docker of its own, behind no door, gets 0 with nothing said and nothing
+// asked.
 func TestCheckStartAsksTheDoorsJudge(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -565,6 +569,9 @@ func TestCheckStartAsksTheDoorsJudge(t *testing.T) {
 		{nil, true, doorAskRefused, remote.CheckRefusedExit, "devopsy: error: the door says no\n"},
 		{nil, false, doorForNow, 1, "devopsy: error: the door says no\n"},
 		{nil, false, doorAskRefused, 1, "devopsy: error: the door says no\n"},
+		{nil, true, doorWaitRanOut, remote.LockGaveUpExit, "devopsy: error: the door says no\n"},
+		{[]string{"images"}, false, doorWaitRanOut, remote.LockGaveUpExit, "devopsy: error: the door says no\n"},
+		{nil, true, doorCouldNotTell, 1, "devopsy: error: the door says no\n"},
 		{nil, true, 1, 1, "devopsy: error: the door says no\ndevopsy: error: this server's check of what would start did not run: exit status 1\n"},
 	} {
 		write(t, filepath.Join(dir, "exit"), strconv.Itoa(c.door)+"\n", 0o644)

@@ -1512,7 +1512,11 @@ case "$all" in
   'image ls '*) cat `+in("names")+` 2>/dev/null ;;
   'buildx inspect '*) ;;
   'buildx build '*) cat >/dev/null ;;
-  'ps -a '*) ;;
+  'ps -a '*)
+    # What runs, as the door reads whose each container is: dir/psrows, nothing without it; a
+    # read that fails with dir/psfails.
+    [ -f `+in("psfails")+` ] && exit 1
+    cat `+in("psrows")+` 2>/dev/null; true ;;
   'ps -aq --no-trunc --filter '*) cut -d'|' -f1 `+in("containers")+` 2>/dev/null ;;
   'inspect --type container '*)
     [ -f `+in("inspectfails")+` ] && exit 1

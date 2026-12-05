@@ -652,7 +652,7 @@ func (s *doorSide) platformManifest(g *claimCut, ref, logins string) (string, er
 	// A ref by digest, an index's as a manifest's, is those bytes or nothing: an index not
 	// checked would name any entry its registry chose.
 	if _, digest, ok := strings.Cut(ref, "@"); ok && digestOf(data) != digest {
-		return "", fmt.Errorf("its registry served other bytes than %s", digest)
+		return "", report.Refused(fmt.Errorf("its registry served other bytes than %s", digest))
 	}
 	var m manifest
 	if json.Unmarshal(data, &m) != nil {
@@ -660,7 +660,7 @@ func (s *doorSide) platformManifest(g *claimCut, ref, logins string) (string, er
 	}
 	if len(m.Manifests) == 0 {
 		if m.Config == nil {
-			return "", errors.New("its registry serves no image manifest for it")
+			return "", report.Refused(errors.New("its registry serves no image manifest for it"))
 		}
 		return digestOf(data), nil
 	}
@@ -676,7 +676,7 @@ func (s *doorSide) platformManifest(g *claimCut, ref, logins string) (string, er
 		}
 	}
 	if entry == "" {
-		return "", registryFailure{fmt.Errorf("no image for %s/%s in its index", goos, arch)}
+		return "", registryFailed(fmt.Errorf("no image for %s/%s in its index", goos, arch))
 	}
 	data, err = raw(images.ByDigest(ref, entry))
 	if err != nil && err != errNoRead {
@@ -684,7 +684,7 @@ func (s *doorSide) platformManifest(g *claimCut, ref, logins string) (string, er
 	}
 	m = manifest{}
 	if err != nil || digestOf(data) != entry || json.Unmarshal(data, &m) != nil || len(m.Manifests) > 0 || m.Config == nil {
-		return "", fmt.Errorf("its index's entry for %s/%s, %s, is no image manifest", goos, arch, entry)
+		return "", report.Refused(fmt.Errorf("its index's entry for %s/%s, %s, is no image manifest", goos, arch, entry))
 	}
 	return entry, nil
 }
