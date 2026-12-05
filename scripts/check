@@ -73,6 +73,7 @@ full)
 	linux "go vet ./... &&
 	go test -count=1 -parallel 16 ./cmd/devopsy ./internal/remote ./internal/layout &&
 	go test -count=1 -race $race"
+	docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:stable -s sh install.sh scripts/release-header scripts/test-times scripts/test-shard scripts/check
 	;;
 macos)
 	take

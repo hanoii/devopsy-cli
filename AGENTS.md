@@ -10,11 +10,11 @@ devopsy-cli is `devopsy`, a Go CLI in front of Docker Compose for projects with 
 - A commit made with an AI agent ends with one line naming it, `Assisted-by: <agent>:<model> [<effort>]` (for example `Assisted-by: claude-code:claude-opus-5-5 high`), never a session link (for example `Claude-Session`) or `Co-Authored-By`, even when a tool asks for one: GitHub shows a co-author as a person.
 - Any word with an `@` in a commit message or a doc goes in backticks (for example `@prod`, `deploy@host`): GitHub links a bare `@name` to that user.
 - Commit each change once it is finished and checked, without waiting to be asked: work left uncommitted is lost with its worktree or its session, or mixed into the next change.
-- Push and tag only when asked: a push publishes, a tag releases.
+- A task's branch is pushed with each part checked and committed, so CI checks it while the work goes on; `main` is pushed and a tag made only when asked: a push of `main` publishes, a tag releases.
 - A change of one commit (for example a quick fix) goes straight onto `main`, in the main checkout.
 - Any larger task gets one branch, `<type>/<slug>`, its type what it brings to `main` whatever its commits' types (for example `feat/snapshots`, `docs/readme`).
 - All of a task's work goes on its branch, reviews' failing tests and their fixes included; never a branch off a task's branch.
-- A finished branch is rebased onto `main`, merged with `--no-ff` and deleted.
+- A finished branch is rebased onto `main`, merged with `--no-ff` once CI passed on its last push, and deleted, on the remote too: `main` stays releasable.
 - A partial merge, only when asked, is rebased and merged the same way and keeps the branch and its worktree, rebased at once onto the merge for the rest of the task.
 - A merge takes git's default message, the agent writing none, `Assisted-by` included (`git merge --no-ff --no-edit <branch>`): a conventional subject would repeat its branch's commits in the release notes.
 - A branch is worked in a worktree of its own, `.worktrees/<slug>` (`git worktree add .worktrees/<slug> -b <type>/<slug>`), removed once merged: inside the repository, a worktree is within the directories the agent may use.
@@ -27,6 +27,7 @@ devopsy-cli is `devopsy`, a Go CLI in front of Docker Compose for projects with 
 
 - Every change carries its test, a fix's failing without it, a feature's checking what it promises, and a behavior a change touches with no test gets one then: a test is what keeps a fix fixed.
 - A fix's test is run against the code before the fix, and the summary says it failed there.
+- While building, a session runs the checks its change reaches (the repository's Checks say how), leaves the whole suites to CI, watched in the background (`gh run watch --exit-status`) while the work goes on, and fixes on the branch what CI finds: whole suites from several sessions at once on one machine slow each other past their timeouts.
 - Unit tests first; an end-to-end test only for what needs a real system (for example Docker, sshd, the network, a terminal or timing).
 - One test per behavior: extend the test that covers it before adding another, and never test one thing at both levels.
 - A test checks a behavior by what it does or returns (for example an exit code, a file, a call logged, a parsed result), and words only where the words are what it checks: a check that words are absent passes whatever is said once they change.
@@ -67,7 +68,7 @@ devopsy-cli is `devopsy`, a Go CLI in front of Docker Compose for projects with 
 - How a script or a function works, step by step, goes in its comments, never in an AGENTS.md or area: a comment changes with its code.
 - A commit's reason goes in its body; only a decision a later session must respect becomes a rule, in its area or the root, its story in the history, in the same commit: anywhere else, the next session rediscovers it or contradicts it.
 - Before adding a rule, find any line it repeats or contradicts, in its file and the root, and change that line instead: two lines on one thing drift apart.
-- A line written or changed in an AGENTS.md or area is checked before its commit (for example `Push and tag only when asked: a push publishes, a tag releases.`):
+- A line written or changed in an AGENTS.md or area is checked before its commit (for example `Linux and macOS only; few dependencies, the standard library first.`):
   - one rule, imperative, no bold, no prose around it;
   - a why only when something real breaks without it, saying what breaks, never an invented one, which an agent takes for a reason;
   - examples written "(for example ...)" before the colon, and one colon at most outside code;
@@ -199,18 +200,19 @@ docker run --rm -v "$PWD:/src:ro" -w /src -e GOFLAGS=-buildvcs=false \
   go vet ./... &&
   go test -count=1 -parallel 16 ./cmd/devopsy ./internal/remote ./internal/layout &&
   go test -count=1 -race \$(go list ./... | grep -v -e /cmd/devopsy -e /internal/remote -e /internal/layout -e /e2e)"'
-docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:stable -s sh install.sh scripts/release-header
+docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:stable -s sh install.sh scripts/release-header scripts/test-times scripts/test-shard scripts/check
 ```
 
-- CI (`ci.yml`) runs them on every push, on Linux (with zsh and fish for completion, the race detector and shellcheck) and on macOS; run them on macOS too (`go vet ./... && go test -count=1 ./...`) for a change to what runs on the operator's machine, where owners are never checked and there is no GNU `tail`.
-- Run `TestActivationCuts` (`DEVOPSY_TEST_CUTS=1`, on Linux, nightly in `e2e.yml`) for a change to an activation's order or failure paths: it cuts each docker call in turn, too slow for every run.
+- `scripts/check` runs the checks by tier: `affected`, the default, while building and before each commit (the tests a branch's changes reach, with the area's patterns as arguments); `full`, the command above, for a change every script test shares (a TestMain, the fakes, `internal/report`, `internal/testfile`, the scripts' prelude) and before a release; `macos`; `e2e`; the last three take one lock for the machine.
+- CI (`ci.yml`) runs them on every pushed branch, on Linux (with zsh and fish for completion, the race detector and shellcheck) and on macOS, `cmd/devopsy` as shares of its tests (`scripts/test-shard`), each job's times in its summary and an artifact (`scripts/test-times`); macOS, where owners are never checked and there is no GNU `tail`, runs on this machine only to debug a failure CI found there, alone (`scripts/check macos`).
+- `TestActivationCuts` (`DEVOPSY_TEST_CUTS=1`, on Linux, nightly in `e2e.yml`) runs for a change to an activation's order or failure paths on GitHub, started on the branch (`gh workflow run e2e.yml --ref <branch>`): it cuts each docker call in turn, too slow for every run.
 - A fake user in a test has a uid no login has, 61000 and up, or the running user's own (`loginLine`), never one in the login range (`TestFakeUsersOwnNoLoginUID`): a machine's real user there makes a test pass on one machine and fail on another.
 - A test writes a file it then runs through `testfile.Write`, or a helper on it (`write`), never `os.WriteFile`: a parallel test's fork can leave the file busy, and its first call fails (`TestWrittenFakeRunsBesideForks`, `DEVOPSY_TEST_FORKS=1`, nightly in `e2e.yml`).
-- End to end (`e2e/`, build tag `e2e`) runs servers in Docker: `go test -tags e2e -count=1 -v -timeout 40m ./e2e` runs the suite on four lanes, `-run '^TestName$'` one test; read `internals/e2e.md` before writing or changing one.
+- End to end (`e2e/`, build tag `e2e`) runs servers in Docker: `go test -tags e2e -count=1 -v -timeout 40m ./e2e` runs the suite on four lanes, `-run '^TestName$'` one test; on this machine only the tests of the area a change touched run (`scripts/check e2e -run <pattern>`), and the whole suite on GitHub, started on the branch for a big change before its merge (`gh workflow run e2e.yml --ref <branch>`) and nightly; read `internals/e2e.md` before writing or changing one.
 - Never sleep for something to happen: poll for it (`eventually` in `e2e/`, 250 ms; a loop on the file or the state in a unit test), so a test takes as long as the behavior, not the worst case.
 - A wait the heartbeat or a quiet time bounds is shortened through `DEVOPSY_INTERNAL_HEARTBEAT_EVERY` (`HeartbeatEnv=1` in unit tests, `fast()` and `quiet()` in `e2e/`), never by a constant of the test's own: `E2E_BEAT=5` runs the suite with the real timeouts.
 - Extend the fake or the helper that exists (`fakeBin`, the sync tests' docker that remembers stops and starts, `realDevopsy`, `project`, `twoReleases`, `sources.Go` for a test reading the repository's own files) rather than write another, and use small images (`busybox:1.37`) for what only needs to run.
-- A way to make the suite faster that checks the same things is taken whatever the task, the one refactor beyond a task that needs no agreement (Refactors): measure it before and after with the same tests passing (`go test -v` results compared), and record it in `internals/checks.history.md`.
+- A way to make the suite faster that checks the same things is taken whatever the task, the one refactor beyond a task that needs no agreement (Refactors): measure it before and after with the same tests passing (`go test -v` results compared, from CI's `scripts/test-times` artifacts rather than a machine other work loads), and record it in `internals/checks.history.md`.
 - A unit test starts with `t.Parallel()` and owns everything it changes (a `t.TempDir()`, the command's `Env`, a root or a fake passed as an argument); `TestTestsParallel` (`internal/report`) fails one that neither starts so nor says why not, and a parallel one that assigns a package-level variable.
 - A test that sets the environment (`t.Setenv`) or a package-level variable (a function swapped for a fake, `ComposeConfig`, `ComposeCommands`) is serial, with a `// Not parallel: <what it sets>` line in its doc comment; better than a serial test, what it changes becomes an argument (`TestVarsScripts` takes its release root), and a helper that sets either makes every caller serial, so helpers take what they change as parameters.
 - Code that changes the environment for good (the door's `doorEnvironment`) is tested through the binary, never in process: `TestMain` fails a run that leaves the environment changed, since every parallel test after it would lose its `TMPDIR`.
