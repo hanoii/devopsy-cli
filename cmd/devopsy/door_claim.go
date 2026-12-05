@@ -246,7 +246,7 @@ func (g *claimCut) cutBy(sig os.Signal) {
 	g.mu.Lock()
 	g.cut = true
 	if g.child != nil && g.child.Process != nil {
-		// Its waiter, runWithin's or runSaid's, reaps it meanwhile.
+		// Its waiter, runUnder's or runSaid's, reaps it meanwhile.
 		stopGroup(g.child.Process.Pid)
 	}
 	g.s.madeMu.Lock()
@@ -270,7 +270,7 @@ func (g *claimCut) workDir() (string, error) {
 
 // run runs c, what it does in a wait's words, in a process group of its own, which a signal
 // stops whole, or not at all once a signal came, bounded only by the request's shared bound
-// (runWithin).
+// (runUnder).
 func (g *claimCut) run(c *exec.Cmd, what string) error { return g.runUnder(c, g.s.bound.cut(what, 0)) }
 
 // runUnder is run, its process group killed once r's bound passed (none when 0): its own, or what
