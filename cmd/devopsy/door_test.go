@@ -414,11 +414,12 @@ func doorFakes(t *testing.T) (acl, docker string) {
 	acl, docker = filepath.Join(bin, "acl.log"), filepath.Join(bin, "docker.log")
 	for name, script := range map[string]string{
 		// A read whose op has a slow-<op> file beside it answers nothing for 30 seconds, for its
-		// bound to end it.
+		// bound to end it, and one with a fail-<op> file fails at once.
 		"sudo": `#!/bin/sh
 shift 5
 op=$1; shift
 [ ! -e "$(dirname "$0")/slow-$op" ] || exec sleep 30
+[ ! -e "$(dirname "$0")/fail-$op" ] || exit 1
 case $op in
   real) printf '%s\n' "$1" ;;
   isdir) [ -d "$1" ] ;;
@@ -2672,6 +2673,33 @@ esac
 				t.Errorf("exit %d, want %d, said:\n%s", exit, c.want, out)
 			}
 		})
+	}
+}
+
+// A judge whose request's directory its project user did not resolve (Real) could not tell,
+// doorCouldNotTell, and says it as the failure to read it is, never as a refusal of the
+// directory. In a helper process (doorComposeHelper).
+func TestDoorJudgeWhoseDirectoryDidNotResolve(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if r, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = r
+	}
+	doorImageFake(t, dir)
+	write(t, filepath.Join(dir, "sudo"), "#!/bin/sh\nexit 1\n", 0o755)
+	code := filepath.Join(dir, "prod", "releases", "1", "code")
+	h := exec.Command(os.Args[0], "-test.run", "^$")
+	h.Env = append(os.Environ(), "DEVOPSY_TEST_DOOR_COMPOSE="+dir, "DEVOPSY_TEST_DOOR_JUDGE=vets", "DEVOPSY_TEST_DOOR_FILE="+`{"name":"shop-prod","services":{}}`,
+		"DEVOPSY_TEST_DOOR_DIR="+code, "DEVOPSY_TEST_DOOR_LOG="+filepath.Join(dir, "refused.log"), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	out, err := h.CombinedOutput()
+	exit := 0
+	if ee := (*exec.ExitError)(nil); errors.As(err, &ee) {
+		exit = ee.ExitCode()
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	if want := "devopsy: error: cannot resolve " + code + "\n"; exit != doorCouldNotTell || string(out) != want {
+		t.Errorf("exit %d, want %d, said:\n%swant:\n%s", exit, doorCouldNotTell, out, want)
 	}
 }
 

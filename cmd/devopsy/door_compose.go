@@ -74,14 +74,14 @@ func (c startChecked) release() {
 func (s *doorSide) startChecks(config string, file map[string]any, profiles, dir string, argv []string, ask startAsk) (c startChecked, code int) {
 	// A claim's copy is a work directory too, which a door killed mid-start leaves.
 	s.sweepWork()
-	notHere := errors.New("refused: not this project's directory: " + dir)
 	real, err := s.Real(dir)
 	if err != nil {
-		// Its user's read did not answer, or the request's time ran out for it.
-		return c, s.refused(waitOr(err, notHere))
+		// Its user's read did not answer, what kept the door from telling, or the request's
+		// time ran out for it, in Real's words.
+		return c, s.refused(err)
 	}
 	if real != s.policy.Tree && !s.policy.InTree(real) {
-		return c, s.refused(report.Refused(notHere))
+		return c, s.refused(report.Refused(errors.New("refused: not this project's directory: " + dir)))
 	}
 	c.real = real
 	// What its containers may run as: the claims of the environment the request's directory

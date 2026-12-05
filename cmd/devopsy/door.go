@@ -738,18 +738,19 @@ func hostIDs(deploy *user.User, users []string) []int {
 	return slices.Compact(ids)
 }
 
-// takeFile reads a rendered file by the caller's rights, and removes it.
+// takeFile reads a rendered file by the caller's rights, and removes it: a file that does not
+// read, or reads as no JSON, kept the door from telling, a failure to read in its words.
 func takeFile(who, path string, bound *sharedBound) (map[string]any, error) {
 	out, err := doorAnswer(doorRead(who, "take", path), maxRendered, bound.cut("reading the rendered file", doorReadWait))
 	if err != nil {
-		return nil, waitOr(err, errors.New("refused: not a file this project's user can read"))
+		return nil, waitOr(err, errors.New("cannot read the rendered file as this project's user"))
 	}
 	d := json.NewDecoder(bytes.NewReader(out))
 	// A large number stays as written: compose reads what this writes back.
 	d.UseNumber()
 	file := map[string]any{}
 	if err := d.Decode(&file); err != nil {
-		return nil, errors.New("refused: not a rendered compose file")
+		return nil, fmt.Errorf("cannot read the rendered file as JSON: %w", err)
 	}
 	return file, nil
 }

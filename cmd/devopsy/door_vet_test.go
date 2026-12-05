@@ -470,6 +470,18 @@ func TestDoorJudgeStartsNothing(t *testing.T) {
 	if code := j.answer([]string{"judge", "", "file", "", filepath.Join(tree, "prod")}, nil, err); code != doorWaitRanOut {
 		t.Errorf("a judge whose time ended the read of its rendered file (%v): exit %d, want %d", err, code, doorWaitRanOut)
 	}
+	// A rendered file that did not read, or read as no JSON (this fake's take answers nothing),
+	// kept the judge from telling, a failure to read, never in a refusal's words.
+	write(t, filepath.Join(bin, "fail-take"), "", 0o644)
+	for _, hook := range []string{"fail-take", ""} {
+		_, err = takeFile("devopsy-shop", filepath.Join(dir, "rendered"), newSharedBound(time.Second))
+		os.Remove(filepath.Join(bin, "fail-take"))
+		j = side()
+		j.judging = true
+		if code := j.answer([]string{"judge", "", "file", "", filepath.Join(tree, "prod")}, nil, err); code != doorCouldNotTell || err == nil || strings.HasPrefix(err.Error(), "refused") {
+			t.Errorf("a judge whose rendered file did not read (%s: %v): exit %d, want %d", hook, err, code, doorCouldNotTell)
+		}
+	}
 	// Its claim waiting for the server's images, which a removal holds past the judge's bound.
 	held, err := os.OpenFile(filepath.Join(dir, remote.ImagesLock), os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
