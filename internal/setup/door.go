@@ -147,6 +147,12 @@ type DoorFacts struct {
 	Config     string `json:"config,omitempty"`
 	// Processes is /proc's hiding as found.
 	Processes ProcFact `json:"processes"`
+	// SSHDBehind: the live sshd has not read the door's drop-in since it changed, which the
+	// pieces' run reloads it for.
+	SSHDBehind bool `json:"sshd_behind,omitempty"`
+	// SSHDListens: an sshd listens, which the pieces' run reloads when it has not read the
+	// door's drop-in.
+	SSHDListens bool `json:"sshd_listens,omitempty"`
 	// Files are the files and links devopsy writes for these items, each in sync or not.
 	Files    []FileFact `json:"files"`
 	Refusals []Refusal  `json:"refusals,omitempty"`
@@ -172,6 +178,7 @@ type ProcFact struct {
 const (
 	ItemSpace     = "project users' directory"
 	ItemProcesses = "processes"
+	ItemPieces    = "door's pieces"
 	ItemConfig    = "config"
 )
 
@@ -182,19 +189,22 @@ const (
 	RefusalDoorTools = "door's tools"
 	RefusalSpace     = ItemSpace
 	RefusalProcesses = ItemProcesses
+	RefusalPieces    = ItemPieces
 )
 
 // The steps of --project-users setup's apply, in its order: the root run's (the space, the
-// drop-in, the processes), then the config, the deploy user's own file, once the space is.
+// drop-in, the processes), the door's pieces' run (its groups, sudo rules, sshd's drop-in, keys
+// command and links), then the config, the deploy user's own file, once the space is.
 const (
 	StepSpace     Step = "the project users' directory"
 	StepDoorDrop  Step = "Docker's wait at boot for that directory"
 	StepProcesses Step = "process hiding"
+	StepPieces    Step = "the door on the host"
 	StepConfig    Step = "door: space: in the config"
 )
 
 // DoorSteps are --project-users setup's steps, in its order.
-var DoorSteps = []Step{StepSpace, StepDoorDrop, StepProcesses, StepConfig}
+var DoorSteps = []Step{StepSpace, StepDoorDrop, StepProcesses, StepPieces, StepConfig}
 
 // doorNeeds is what each of DoorSteps needs, by what a refusal stops: the tools, Docker and
 // the release root refuse first, with nothing applied (a setup half done by a missing package
@@ -204,6 +214,7 @@ var doorNeeds = map[Step][]string{
 	StepSpace:     {RefusalDoorTools, RefusalDocker, RefusalPlugins, RefusalRoot, RefusalSpace},
 	StepDoorDrop:  {RefusalDoorTools, RefusalDocker, RefusalPlugins, RefusalRoot, RefusalSpace, RefusalMountsPath},
 	StepProcesses: {RefusalDoorTools, RefusalDocker, RefusalPlugins, RefusalRoot, RefusalProcesses},
+	StepPieces:    {RefusalDoorTools, RefusalDocker, RefusalPlugins, RefusalRoot, RefusalPieces},
 	StepConfig:    {RefusalDoorTools, RefusalDocker, RefusalPlugins, RefusalRoot, RefusalSpace},
 }
 
@@ -253,6 +264,8 @@ func (f DoorFacts) Changes(s Step) bool {
 	case StepProcesses:
 		p := f.Processes
 		return !p.Other && (p.Group == "" || !p.Member || !p.Hides() || f.FilesDiffer(ItemProcesses))
+	case StepPieces:
+		return f.FilesDiffer(ItemPieces) || f.SSHDBehind
 	case StepConfig:
 		return f.Config != ""
 	}

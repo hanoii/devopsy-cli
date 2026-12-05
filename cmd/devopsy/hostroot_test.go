@@ -8,25 +8,28 @@ import (
 )
 
 // Each root run on a host gets what it declares and nothing more: --project-users add's host
-// step writes the host's files with no network, the firewall's read and load have the host's
+// step writes the host's files with no network, the setup's pieces run in the host's pids, the firewall's read and load have the host's
 // network, processes, cgroups, NET_ADMIN and SYS_PTRACE, its read only a read-only root, the
 // setup's root run the host's network, NET_ADMIN and pids, and the activity log's run no
 // network and LINUX_IMMUTABLE alone; none pulls its image, and each reads its token on its
 // stdin first (remote.ProofRead), never in docker's arguments or environment.
 func TestHostRunArgs(t *testing.T) {
 	t.Parallel()
-	script := remote.DoorHostScript("deploy", "/opt/bin/devopsy")
+	script := remote.DoorHostScript("deploy")
 	for _, c := range []struct {
 		name string
 		run  hostRun
 		want []string
 	}{
-		{"add", addUserRun("deploy", "/opt/bin/devopsy", "devopsy-shop", "/srv/shop", "/srv", "50001"),
+		{"add", addUserRun("deploy", "devopsy-shop", "/srv/shop", "/srv", "50001"),
 			[]string{"run", "--rm", "--network", "none", "-i", "-v", "/:/host", "--pull", "never", remote.UtilImage,
 				"chroot", "/host", "/bin/sh", "-c", remote.ProofRead() + script, "sh", "devopsy-shop", "/srv/shop", "/srv", "50001"}},
-		{"add in the home, its user there", addUserRun("deploy", "/opt/bin/devopsy", "devopsy-shop", "", "", ""),
+		{"add in the home, its user there", addUserRun("deploy", "devopsy-shop", "", "", ""),
 			[]string{"run", "--rm", "--network", "none", "-i", "-v", "/:/host", "--pull", "never", remote.UtilImage,
 				"chroot", "/host", "/bin/sh", "-c", remote.ProofRead() + script, "sh", "devopsy-shop", "", "", ""}},
+		{"the door's pieces", doorPiecesRun("deploy", "/opt/bin/devopsy", ""),
+			[]string{"run", "--rm", "--network", "none", "-i", "--pid", "host", "-v", "/:/host", "--pull", "never", remote.UtilImage,
+				"chroot", "/host", "/bin/sh", "-c", remote.ProofRead() + remote.DoorPiecesScript("deploy", "/opt/bin/devopsy"), "sh", ""}},
 		{"firewall read", firewallRun("read it", false),
 			[]string{"run", "--rm", "--network", "host", "-i", "--pid", "host", "--cgroupns", "host", "--cap-add", "NET_ADMIN", "--cap-add", "SYS_PTRACE", "-v", "/:/host:ro", "--pull", "never", remote.UtilImage,
 				"chroot", "/host", "/bin/sh", "-c", remote.ProofRead() + "read it"}},

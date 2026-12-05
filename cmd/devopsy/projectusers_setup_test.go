@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/howto"
 	"github.com/hanoii/devopsy-cli/internal/remote"
@@ -14,8 +15,8 @@ import (
 )
 
 // doorSetupServer is setupServer with what --project-users setup needs beside it: its release
-// root, as --server-setup makes it, the door's tools (sudo, visudo, setfacl, fakes), and the
-// space it sets, a path of the test's.
+// root, as --server-setup makes it, the door's tools (sudo, visudo, setfacl, fakes), sshd, and
+// the space it sets, a path of the test's.
 func doorSetupServer(t *testing.T) (s *syncSetup, host, space string) {
 	t.Helper()
 	s, host = setupServer(t)
@@ -26,6 +27,8 @@ func doorSetupServer(t *testing.T) (s *syncSetup, host, space string) {
 	for _, tool := range []string{"sudo", "visudo", "setfacl"} {
 		write(t, filepath.Join(bin, tool), "#!/bin/sh\nexit 0\n", 0o755)
 	}
+	// The host's sshd checks every config and names no pid file: no sshd listens to reload.
+	write(t, filepath.Join(host, "usr", "sbin", "sshd"), "#!/bin/sh\nexit 0\n", 0o755)
 	return s, host, filepath.Join(filepath.Dir(s.root), "door")
 }
 
@@ -37,9 +40,10 @@ func configFile(s *syncSetup) string {
 // --project-users setup --yes on a new server, in two sessions: the space made and bound on
 // itself with nosuid and nodev by a mount unit of devopsy's, Docker's mounts drop-in naming it
 // beside the release root, /proc hidden by devopsy-proc.service with the group's number, the
-// deploy user in the group (from its next login, said), and door: space: appended to the
-// config as text, a config that is a link written at the file it names, the link kept. A second
-// run changes nothing and opens no second session.
+// deploy user in the group (from its next login, said), the door's pieces on the host (its
+// groups, files and links, no reload of an sshd that does not listen), and door: space:
+// appended to the config as text, a config that is a link written at the file it names, the
+// link kept. A second run changes nothing and opens no second session.
 func TestProjectUsersSetupYes(t *testing.T) {
 	t.Parallel()
 	s, host, space := doorSetupServer(t)
@@ -77,6 +81,9 @@ func TestProjectUsersSetupYes(t *testing.T) {
 		"devopsy: wrote " + setup.ProcUnit + "\n",
 		"devopsy: bind-mounted " + space + " on itself with nosuid and nodev\n",
 		"devopsy: hid each user's processes from the others; members of devopsy-proc see all\n",
+		"devopsy: made the group " + remote.DoorGroup + "\ndevopsy: made the group " + remote.DoorRunGroup + "\n",
+		"devopsy: wrote " + remote.DoorSudoers + "\n", "devopsy: wrote " + remote.DoorKeysCommand + "\n",
+		"devopsy: wrote " + remote.DoorSSHDropIn + "\n", "devopsy: wrote " + remote.DoorDockerLink + "\n", "devopsy: wrote " + remote.DoorShell + "\n",
 		"devopsy: added the project users' directory to " + configFile(s) + "\n",
 		"devopsy: Docker now waits for the release root's filesystem and the project users' directory before it starts\n",
 		"devopsy: " + me.Username + " sees every process from its next login\ndevopsy: | a session open now, a shared SSH connection's included, sees only its own processes until it is opened again\n",
@@ -88,6 +95,21 @@ func TestProjectUsersSetupYes(t *testing.T) {
 	}
 	if code != 0 {
 		t.Fatalf("exit %d:\n%s", code, out)
+	}
+	if strings.Contains(out, "reload") {
+		t.Errorf("an sshd that does not listen reloaded:\n%s", out)
+	}
+	self, err := filepath.EvalSymlinks(binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range remote.DoorPieces(me.Username, self) {
+		if p.Text != "" && readString(filepath.Join(host, p.Path)) != p.Text {
+			t.Errorf("%s on the host:\n%s", p.Path, readString(filepath.Join(host, p.Path)))
+		}
+		if l, _ := os.Readlink(filepath.Join(host, p.Path)); p.Link != "" && l != p.Link {
+			t.Errorf("%s on the host names %q, want %q", p.Path, l, p.Link)
+		}
 	}
 	if got := readString(configFile(s)); got != before+"door:\n  space: "+space+"\n" {
 		t.Errorf("the config:\n%s", got)
@@ -161,7 +183,7 @@ func TestProjectUsersSetupRefusesWithoutWhatAddNeeds(t *testing.T) {
 	}
 	out, code := s.run([]string{"PATH=" + pathWithout(t, bin, "sudo")}, "@devopsy@one:", "--project-users", "setup", space, "--yes")
 	if code != 1 || !strings.Contains(out, "devopsy: error: tools: no sudo in PATH, which project users need\ndevopsy: | to fix it:\ndevopsy: | install sudo and acl with the system's packages; this prints the steps:\ndevopsy: | $ "+howto.Command(howto.ProjectUsers)+"\n") ||
-		!strings.Contains(out, "devopsy: devopsy left the project users' directory, Docker's wait at boot for that directory, process hiding and door: space: in the config as they are\n") || !unchanged() {
+		!strings.Contains(out, "devopsy: devopsy left the project users' directory, Docker's wait at boot for that directory, process hiding, the door on the host and door: space: in the config as they are\n") || !unchanged() {
 		t.Errorf("no sudo (%d):\n%s", code, out)
 	}
 	out, code = s.run([]string{"FAKE_BUILDX_VERSION=0.29.1"}, "@devopsy@one:", "--project-users", "setup", space, "--yes")
@@ -380,6 +402,55 @@ func TestProjectUsersSetupMountsItsSpaceAgain(t *testing.T) {
 	}
 }
 
+// --project-users setup has a listening sshd read the door's drop-in, said before it asks: a
+// reload of its service, found by the pid in its pid file, said with the unit, once the
+// drop-in is written; again for a drop-in in sync that sshd has not read since it changed; a
+// reload systemd refuses is said once, as an error with its fix, and the server is not ready.
+func TestProjectUsersSetupReloadsSSHD(t *testing.T) {
+	t.Parallel()
+	s, host, space := doorSetupServer(t)
+	bin := filepath.Join(filepath.Dir(s.root), "bin")
+	pid := filepath.Join(host, "run", "sshd.pid")
+	write(t, filepath.Join(host, "usr", "sbin", "sshd"), "#!/bin/sh\n[ \"$1\" != -T ] || echo 'pidfile /run/sshd.pid'\n", 0o755)
+	old := func() {
+		write(t, pid, "4242\n", 0o644)
+		past := time.Now().Add(-time.Hour)
+		if err := os.Chtimes(pid, past, past); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old()
+	// systemd's ssh.service runs that sshd; a reload has sshd write its pid file again, unless
+	// the host's refuse file says systemd refuses it.
+	write(t, filepath.Join(bin, "systemctl-real"), readString(filepath.Join(bin, "systemctl")), 0o755)
+	write(t, filepath.Join(bin, "systemctl"), `#!/bin/sh
+case "$*" in
+  "show --type=service --state=active -p Id -p MainPID *") printf 'Id=cron.service\nMainPID=10\n\nId=ssh.service\nMainPID=4242\n' ;;
+  "show -p ExecStart --value ssh.service") echo '{ path=/usr/sbin/sshd ; argv[]=/usr/sbin/sshd -D }' ;;
+  "show -p MainPID --value ssh.service") echo 4242 ;;
+  "reload ssh.service")
+    [ ! -e `+remote.Quote(filepath.Join(host, "refuse"))+` ] || { echo "Job for ssh.service failed" >&2; exit 1; }
+    touch -t 209901010000 `+remote.Quote(pid)+` ;;
+  *) exec "$(dirname "$0")/systemctl-real" "$@" ;;
+esac
+`, 0o755)
+	out, code := s.run(nil, "@devopsy@one:", "--project-users", "setup", space, "--yes")
+	if code != 0 || !strings.Contains(out, "devopsy: devopsy reloads sshd through systemd once its drop-in is in place: open sessions stay\n") ||
+		!strings.Contains(out, "devopsy: wrote "+remote.DoorSSHDropIn+"\n") || !strings.Contains(out, "devopsy: reloaded sshd (ssh.service), which now reads "+remote.DoorSSHDropIn+"\n") {
+		t.Fatalf("a first setup (%d):\n%s", code, out)
+	}
+	// An sshd started again from an older config (a snapshot's): the drop-in in sync, sshd
+	// behind it, and systemd refusing the reload.
+	old()
+	write(t, filepath.Join(host, "refuse"), "", 0o644)
+	out, code = s.run(nil, "@devopsy@one:", "--project-users", "setup", "--yes")
+	if code != 1 || !strings.Contains(out, "sshd has not read "+remote.DoorSSHDropIn+" since it changed: devopsy reloads it\n") || strings.Contains(out, "devopsy: wrote ") ||
+		!strings.Contains(out, "Job for ssh.service failed\n") || !strings.Contains(out, "devopsy: error: systemd did not reload ssh.service, so sshd has not read "+remote.DoorSSHDropIn+"\n") ||
+		strings.Count(out, "devopsy: error: ") != 2 || !strings.HasSuffix(out, "devopsy: error: this server is not ready for project users\n") || strings.Contains(out, "reloaded sshd") {
+		t.Errorf("an sshd behind, its reload refused (%d):\n%s", code, out)
+	}
+}
+
 // Each step goes by its own result: a /proc systemd cannot remount (the run's last step) fails
 // the processes alone, and the space made and mounted is named in the config, so --server-setup
 // wants the drop-in with the space as this run put it; a /proc left unhidden is never said to
@@ -423,12 +494,19 @@ func TestProjectUsersSetupEndsOnAnError(t *testing.T) {
 
 // Each failure of an apply is said once: a root run that never ran (the util image's container
 // failing to start) is said as that alone, nothing it was asked judged again as "did not hold",
-// the config it left waiting said in the run's last words; a config that cannot be written is
-// said as that alone, never again as a config that does not name the directory.
+// the config it left waiting said in the run's last words; a root run that does not run as the
+// facts are read (the door's pieces') refuses every step, said once, nothing changed; a config
+// that cannot be written is said as that alone, never again as a config that does not name the
+// directory.
 func TestProjectUsersSetupSaysEachFailureOnce(t *testing.T) {
 	t.Parallel()
-	s, _, space := doorSetupServer(t)
+	s, host, space := doorSetupServer(t)
 	out, code := s.run([]string{"FAKE_ROOT_RUN_FAILS=1"}, "@devopsy@one:", "--project-users", "setup", space, "--yes")
+	if entries, _ := os.ReadDir(filepath.Join(host, "etc")); code != 1 || strings.Count(out, "devopsy: error: ") != 1 ||
+		!strings.Contains(out, "devopsy: error: door's pieces: the door's pieces on the host could not be read: its run as root: exit status 125 the run failed\n") || len(entries) > 0 || fileExists(space) {
+		t.Errorf("a root run that does not run as the facts are read (%d, %v):\n%s", code, entries, out)
+	}
+	out, code = s.run([]string{"FAKE_ROOT_RUN_FAILS=1", "FAKE_ROOT_RUN_FAILS_ON=" + setup.ProcUnit}, "@devopsy@one:", "--project-users", "setup", space, "--yes")
 	if code != 1 || !strings.Contains(out, "devopsy: error: devopsy could not run its setup as root: ") || strings.Contains(out, "what was applied did not hold") || strings.Count(out, "devopsy: error: ") != 2 ||
 		!strings.Contains(out, "devopsy: error: this server is not ready for project users\ndevopsy: | door: space: is not added to "+configFile(s)+" while the project users' directory is not set up\n") {
 		t.Errorf("a root run that never ran (%d):\n%s", code, out)
@@ -529,5 +607,19 @@ func TestMountsDropInKeepsALostSpace(t *testing.T) {
 	write(t, filepath.Join(host, setup.MountsDropIn), with, 0o644)
 	if want, _ := mountsDropInWant(h, root, space, false); want != with {
 		t.Errorf("a space whose mount is lost, wanted:\n%s", want)
+	}
+}
+
+// --project-users setup refuses the door's pieces over a real docker where the door's goes,
+// which would put project users on the socket, nothing of them written, the other steps going
+// on, and the run failing.
+func TestProjectUsersSetupRefusesARealDocker(t *testing.T) {
+	t.Parallel()
+	s, host, space := doorSetupServer(t)
+	write(t, filepath.Join(host, remote.DoorDockerLink), "#!/bin/sh\n", 0o755)
+	out, code := s.run(nil, "@devopsy@one:", "--project-users", "setup", space, "--yes")
+	if code != 1 || !strings.Contains(out, "devopsy: error: door's pieces: "+remote.DoorDockerLink+" is a real docker: project users would reach the socket through it\n") ||
+		fileExists(filepath.Join(host, remote.DoorSudoers)) || !strings.Contains(out, "devopsy: made the project users' directory "+space+"\n") {
+		t.Errorf("a real docker (%d):\n%s", code, out)
 	}
 }

@@ -1,6 +1,7 @@
 package remote
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"os/user"
@@ -9,16 +10,23 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
-// What --project-users add runs as root on the host is POSIX sh, and what it writes names the
-// deploy user and the devopsy it found: the door's two sudo rules, the script sshd runs, and
-// sshd's block for the project users' group alone.
-func TestDoorHostScript(t *testing.T) {
+// What --project-users setup runs as root on the host for the door's pieces is POSIX sh, and
+// what it writes names the deploy user and the devopsy it found: the groups, the door's two sudo
+// rules, the script sshd runs, sshd's block for the project users' group alone, and the
+// door's docker and login shell, devopsy itself. Each check comes before what it protects: who
+// is in the group and a real docker before anything lands, each piece's own check inside put,
+// and sshd's of the whole config before the drop-in stays and before sshd is reloaded.
+func TestDoorPiecesScript(t *testing.T) {
 	t.Parallel()
-	s := DoorHostScript("deploy", "/opt/bin/devopsy")
+	s := DoorPiecesScript("deploy", "/opt/bin/devopsy")
 	if out, err := exec.Command("sh", "-n", "-c", s).CombinedOutput(); err != nil {
 		t.Fatalf("sh -n: %v\n%s", err, out)
+	}
+	if strings.Contains(s, "restart_flag") || strings.Contains(s, RebootRequired) {
+		t.Error("the pieces' run asks for a reboot, which a reload makes needless")
 	}
 	for _, want := range []string{
 		"Cmnd_Alias DEVOPSY_DOOR = /opt/bin/devopsy --door *",
@@ -31,6 +39,50 @@ func TestDoorHostScript(t *testing.T) {
 		"Defaults!DEVOPSY_DOOR_READ env_reset, !env_keep, !setenv",
 		"deploy ALL=(%devopsy-projects) NOPASSWD: DEVOPSY_DOOR_READ",
 		"--authorized-keys",
+		"Match Group devopsy-projects",
+		"AuthorizedKeysFile none",
+		"AuthorizedKeysCommandUser deploy",
+		"visudo -cqf",
+		"sshd -t",
+		"for g in devopsy-projects devopsy-door; do",
+		// The door's entrance for a project user, never over a real docker.
+		"piece_link '/opt/bin/devopsy' /usr/local/bin/docker",
+		"/usr/local/bin/docker is a real docker",
+		// sshd reads the drop-in at a reload by its service, never at a reboot asked.
+		`sd reload "$unit"`,
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("no %q", want)
+		}
+	}
+	last := -1
+	for _, step := range []string{
+		"sshd would ignore its own keys", "is a real docker", "groupadd --system",
+		"piece /etc/sudoers.d/devopsy-projects 440 'visudo -cqf \"$1\"'", "piece /usr/local/libexec/devopsy-authorized-keys 755 'sh -n \"$1\"'",
+		"if piece /etc/ssh/sshd_config.d/devopsy.conf 644 true", "if ! sshd -t; then", "put back as it was", `sd reload "$unit"`,
+	} {
+		i := strings.Index(s, step)
+		if i < last {
+			t.Errorf("%q comes too early, or is not there (%d, after %d)", step, i, last)
+		}
+		last = max(last, i)
+	}
+}
+
+// What --project-users add runs as root on the host is POSIX sh, and makes the user alone, the
+// door's pieces being --project-users setup's: its user and group by the id given, no
+// subordinate ids, no cron or at job, no user manager, devopsy as its login shell, sshd's
+// reading of the user checked, and its own config written as that user. Each check comes
+// before what it protects: whose the user and the tree are before anything lands, sshd's
+// reading of the user before its cron ban and its home, and the user's config written as that
+// user, only for one made here.
+func TestDoorHostScript(t *testing.T) {
+	t.Parallel()
+	s := DoorHostScript("deploy")
+	if out, err := exec.Command("sh", "-n", "-c", s).CombinedOutput(); err != nil {
+		t.Fatalf("sh -n: %v\n%s", err, out)
+	}
+	for _, want := range []string{
 		"sshd -T -C",
 		"for f in /etc/cron.deny /etc/at.deny; do",
 		`rm -f "/var/lib/systemd/linger/$user"`,
@@ -38,35 +90,23 @@ func TestDoorHostScript(t *testing.T) {
 		`ln -sfn /dev/null "/etc/systemd/system/user@$uid.service"`,
 		"--shell " + DoorShell + " ",
 		"usermod -s " + DoorShell + ` "$user"`,
-		"Match Group devopsy-projects",
-		"AuthorizedKeysFile none",
-		"AuthorizedKeysCommandUser deploy",
-		"visudo -cqf",
-		"sshd -t",
 		// No subordinate ids, for a user made here or one that was there; its uid and its
 		// group's gid the one id the deploy user gave it, never one useradd picks.
 		`groupadd -g "$id" "$user"`,
 		`useradd -K SUB_UID_COUNT=0 -K SUB_GID_COUNT=0 -u "$id" -g "$id" `,
 		"for f in /etc/subuid /etc/subgid; do",
-		// The door's entrance for a project user, never over a real docker.
-		"piece_link '/opt/bin/devopsy' /usr/local/bin/docker",
-		"/usr/local/bin/docker is a real docker",
-		// sshd takes the drop-in at a reboot, which empties /run (hostRestartFlag).
-		"restart_flag /run/devopsy-door-reboot\n", hostRestartFlag,
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("no %q", want)
 		}
 	}
-	// Each check comes before what it protects: who is in the group and whose the user and
-	// the tree are before anything lands, each piece's own check inside put, sshd's reading
-	// of the user before its cron ban and its home, and the user's config written as that
-	// user, only for one made here.
+	if strings.Contains(s, "piece") || strings.Contains(s, DoorSudoers) || strings.Contains(s, "groupadd --system") {
+		t.Error("add writes the door's pieces, setup's")
+	}
 	last := -1
 	for _, step := range []string{
-		"sshd would ignore its own keys", "is there already, and no project user", "is there already, and not $1's",
-		"is a real docker", "piece /etc/sudoers.d/devopsy-projects 440 'visudo -cqf \"$1\"'", "piece /usr/local/libexec/devopsy-authorized-keys 755 'sh -n \"$1\"'",
-		"if piece /etc/ssh/sshd_config.d/devopsy.conf 644 true", "if ! sshd -t; then", "put back as it was", "no id given for $user", "groupadd -g", "useradd ", "sshd -T -C", "/etc/cron.deny",
+		"is there already, and no project user", "is there already, and not $1's",
+		"no id given for $user", "groupadd -g", "useradd ", "sshd -T -C", "/etc/cron.deny",
 		`if [ -n "$made" ] && [ -n "$root" ]; then`, `runuser -u "$user" -- sh -c`,
 	} {
 		i := strings.Index(s, step)
@@ -108,16 +148,15 @@ restart_flag /run/docker-mark "$1"`, "sh", "id-1")
 	}
 }
 
-// A door piece add writes again, a file or a link that was there otherwise, is said on stdout
-// with its path, for add to tell what differed from this devopsy's; one it makes, or leaves as it
-// is, says nothing.
-func TestDoorPieceSaysWhatItUpdated(t *testing.T) {
+// A door piece setup writes, a file or a link, under the host root, is said on stdout as put
+// with its path as the host names it, for setup to say and judge; one it leaves as it is says
+// nothing.
+func TestDoorPieceSaysWhatItPut(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	f, l := filepath.Join(dir, "rule"), filepath.Join(dir, "link")
+	host := t.TempDir()
 	run := func(call string, args ...string) string {
 		t.Helper()
-		out, err := exec.Command("sh", append([]string{"-c", "set -eu\n" + hostPut + doorPieceSh + call, "sh"}, args...)...).CombinedOutput()
+		out, err := exec.Command("sh", append([]string{"-c", "set -eu\nhost_root=" + host + "\n" + hostPut + doorPieceSh + call, "sh"}, args...)...).CombinedOutput()
 		if err != nil {
 			t.Fatalf("%s: %v\n%s", call, err, out)
 		}
@@ -130,43 +169,50 @@ func TestDoorPieceSaysWhatItUpdated(t *testing.T) {
 		args       []string
 		want       string
 	}{
-		{"a file made", file, []string{f, "one\n"}, ""},
-		{"a file the same", file, []string{f, "one\n"}, ""},
-		{"a file written again", file, []string{f, "two\n"}, DoorUpdatedPrefix + f + "\n"},
-		{"a link made", link, []string{"/opt/a", l}, ""},
-		{"a link the same", link, []string{"/opt/a", l}, ""},
-		{"a link to another", link, []string{"/opt/b", l}, DoorUpdatedPrefix + l + "\n"},
+		{"a file made", file, []string{"/rule", "one\n"}, SetupPut + " /rule\n"},
+		{"a file the same", file, []string{"/rule", "one\n"}, ""},
+		{"a file written again", file, []string{"/rule", "two\n"}, SetupPut + " /rule\n"},
+		{"a link made", link, []string{"/opt/a", "/link"}, SetupPut + " /link\n"},
+		{"a link the same", link, []string{"/opt/a", "/link"}, ""},
+		{"a link to another", link, []string{"/opt/b", "/link"}, SetupPut + " /link\n"},
 	} {
 		if got := run(c.call, c.args...); got != c.want {
 			t.Errorf("%s: said %q, want %q", c.what, got, c.want)
 		}
 	}
-	if data, _ := os.ReadFile(f); string(data) != "two\n" {
+	if data, _ := os.ReadFile(filepath.Join(host, "rule")); string(data) != "two\n" {
 		t.Errorf("the file holds %q", data)
 	}
-	if target, _ := os.Readlink(l); target != "/opt/b" {
+	if target, _ := os.Readlink(filepath.Join(host, "link")); target != "/opt/b" {
 		t.Errorf("the link names %q", target)
 	}
 }
 
-// --server-info's root read of the door's pieces tells each one the host has otherwise than
-// this devopsy writes it, a missing one included, and none that is the same, a file's text
-// through a link (put leaves a link with the same text) as well.
+// The root read of the door's pieces (--project-users setup's, add's, --server-info's), under
+// the host root, tells each one the host has otherwise than this devopsy writes it, a missing
+// one said so, and none that is the same, a file's text through a link (put leaves a link with
+// the same text) as well, and a group by the group file; and whether the live sshd read the
+// door's drop-in, by its pid file.
 func TestDoorPiecesStale(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	at := func(name string) string { return filepath.Join(dir, name) }
+	host := t.TempDir()
+	at := func(name string) string { return filepath.Join(host, name) }
 	pieces := []DoorPiece{
-		{Path: at("same"), Text: "rule\n"},
-		{Path: at("other"), Text: "rule\n"},
-		{Path: at("missing"), Text: "rule\n"},
-		{Path: at("through-link"), Text: "rule\n"},
-		{Path: at("link-same"), Link: "/opt/devopsy"},
-		{Path: at("link-other"), Link: "/opt/devopsy"},
-		{Path: at("link-missing"), Link: "/opt/devopsy"},
-		{Path: at("link-a-file"), Link: "/opt/devopsy"},
+		{Group: "devopsy-projects"},
+		{Group: "devopsy-door"},
+		{Path: "/same", Text: "rule\n"},
+		{Path: "/other", Text: "rule\n"},
+		{Path: "/missing", Text: "rule\n"},
+		{Path: "/through-link", Text: "rule\n"},
+		{Path: "/link-same", Link: "/opt/devopsy"},
+		{Path: "/link-other", Link: "/opt/devopsy"},
+		{Path: "/link-missing", Link: "/opt/devopsy"},
+		{Path: "/link-a-file", Link: "/opt/devopsy"},
 	}
-	for name, text := range map[string]string{"same": "rule\n", "other": "old rule\n", "real": "rule\n", "link-a-file": "x"} {
+	if err := os.Mkdir(at("etc"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, text := range map[string]string{"same": "rule\n", "other": "old rule\n", "real": "rule\n", "link-a-file": "x", "etc/group": "devopsy-projects:x:990:\n"} {
 		if err := os.WriteFile(at(name), []byte(text), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -176,7 +222,7 @@ func TestDoorPiecesStale(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	out, err := exec.Command("sh", append([]string{"-c", DoorPiecesRead, "sh"}, DoorPiecesArgs(pieces)...)...).Output()
+	out, err := exec.Command("sh", append([]string{"-c", DoorPiecesRead, "sh"}, DoorPiecesArgs(host, pieces)...)...).Output()
 	if err != nil {
 		t.Fatalf("the read: %v", err)
 	}
@@ -184,32 +230,70 @@ func TestDoorPiecesStale(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{at("other"), at("missing"), at("link-other"), at("link-missing"), at("link-a-file")}
-	if !slices.Equal(stale, want) {
-		t.Errorf("stale %v, want %v", stale, want)
+	var got []string
+	for _, p := range stale.Stale {
+		got = append(got, fmt.Sprintf("%s %v", p.Name(), p.Missing))
+	}
+	want := []string{"the group devopsy-door true", "/other false", "/missing true", "/link-other false", "/link-missing true", "/link-a-file false"}
+	if !slices.Equal(got, want) {
+		t.Errorf("stale %v, want %v", got, want)
+	}
+	if stale.SSHDBehind || stale.SSHDListens {
+		t.Errorf("no sshd listening: %+v", stale)
+	}
+	// An sshd whose pid file is older than the drop-in has not read it.
+	bin := filepath.Join(host, "bin")
+	write(t, filepath.Join(bin, "sshd"), "#!/bin/sh\necho 'pidfile /run/sshd.pid'\n")
+	if err := os.Chmod(filepath.Join(bin, "sshd"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, at("run/sshd.pid"), "4242\n")
+	write(t, at(DoorSSHDropIn), "Match Group devopsy-projects\n")
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(at("run/sshd.pid"), old, old); err != nil {
+		t.Fatal(err)
+	}
+	c := exec.Command("sh", append([]string{"-c", DoorPiecesRead, "sh"}, DoorPiecesArgs(host, pieces)...)...)
+	c.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
+	if out, err := c.Output(); err != nil {
+		t.Fatalf("the read: %v", err)
+	} else if got, err := DoorPiecesStale(pieces, string(out)); err != nil || !got.SSHDBehind || !got.SSHDListens {
+		t.Errorf("an sshd started before the drop-in: %+v %v", got, err)
 	}
 	// A read cut short is no judgment.
 	if _, err := DoorPiecesStale(pieces, "none\n"); err == nil {
-		t.Error("a read of one line for eight pieces passed")
+		t.Error("a read of one line for ten pieces passed")
 	}
 }
 
-// Every door piece --server-info compares is one add's host script writes, and through piece
-// or piece_link, so a piece added to one list is in the other.
-func TestDoorPiecesAreWhatAddWrites(t *testing.T) {
+// Every door piece the reads compare is one setup's pieces script writes, a file or a link
+// through piece or piece_link and a group in its loop, so a piece added to one list is in the
+// other.
+func TestDoorPiecesAreWhatSetupWrites(t *testing.T) {
 	t.Parallel()
-	s := DoorHostScript("deploy", "/opt/bin/devopsy")
-	for _, p := range DoorPieces("deploy", "/opt/bin/devopsy") {
+	s := DoorPiecesScript("deploy", "/opt/bin/devopsy")
+	pieces := DoorPieces("deploy", "/opt/bin/devopsy")
+	var groups []string
+	files := 0
+	for _, p := range pieces {
+		if p.Group != "" {
+			groups = append(groups, p.Group)
+			continue
+		}
+		files++
 		call := "piece " + p.Path + " "
 		if p.Link != "" {
 			call = "piece_link '" + p.Link + "' " + p.Path + "\n"
 		}
 		if !strings.Contains(s, call) {
-			t.Errorf("add writes no %s as %q", p.Path, call)
+			t.Errorf("setup writes no %s as %q", p.Path, call)
 		}
 	}
-	if n := len(regexp.MustCompile(`(?m)^(if )?piece(_link)? `).FindAllString(s, -1)); n != len(DoorPieces("deploy", "/opt/bin/devopsy")) {
-		t.Errorf("add writes %d pieces, %d compared", n, len(DoorPieces("deploy", "/opt/bin/devopsy")))
+	if !strings.Contains(s, "for g in "+strings.Join(groups, " ")+"; do") {
+		t.Errorf("setup makes not the groups %v", groups)
+	}
+	if n := len(regexp.MustCompile(`(?m)^(if )?piece(_link)? `).FindAllString(s, -1)); n != files {
+		t.Errorf("setup writes %d pieces, %d compared", n, files)
 	}
 }
 
@@ -490,54 +574,124 @@ esac
 	}
 }
 
-// --project-users add asks a reboot for the sshd drop-in only when sshd has a new text to
-// take: a drop-in with devopsy's text in another mode (a hardening script's 600 on
-// sshd_config.d) changes nothing sshd reads, so its mode is put back with no reboot marker,
-// no restart flag and no word that project users wait for a reboot. The script's own lines
-// for the drop-in run here, its paths moved into a directory.
-func TestDoorHostScriptAsksNoRebootForADropInsMode(t *testing.T) {
+// The pieces' run has the live sshd read the door's drop-in where it has not, by its pid file
+// being older than the drop-in: a reload of the active service whose main process is that
+// pid's, whatever its name, confirmed by sshd writing its pid file again; nothing for a drop-in
+// sshd read already (its mode alone changed: a hardening script's 600 on sshd_config.d) or with
+// no sshd listening (no pid file). A reload it cannot do (no service runs that sshd, or one
+// whose command is no sshd, a pid file left), one systemd refuses and an sshd that does not
+// come back are errors, the run exiting RootSaid; an sshd still running whose pid file was not
+// written again is a warning. The script's own lines for the
+// drop-in run here, under a host root, against a fake sshd and systemctl.
+func TestDoorPiecesScriptReloadsSSHD(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	s := DoorHostScript("deploy", "/opt/bin/devopsy")
-	from, to := strings.Index(s, "old=$(cat "+DoorSSHDropIn), strings.Index(s, "made=\n")
-	if from < 0 || to < from {
-		t.Fatalf("the drop-in's lines not found in the host script:\n%s", s)
+	s := DoorPiecesScript("deploy", "/opt/bin/devopsy")
+	from := strings.Index(s, "old=$(cat ")
+	if from < 0 {
+		t.Fatalf("the drop-in's lines not found in the pieces script:\n%s", s)
 	}
-	dropIn := filepath.Join(dir, "devopsy.conf")
-	lines := strings.ReplaceAll(s[from:to], DoorSSHDropIn, dropIn)
-	write(t, filepath.Join(dir, "bin", "sshd"), "#!/bin/sh\nexit 0\n")
-	if err := os.Chmod(filepath.Join(dir, "bin", "sshd"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	run := func() string {
+	type state struct{ noPid, refuse, stuck, inactive, otherCommand bool }
+	run := func(st state, keep string) (out string, code int, host string) {
 		t.Helper()
-		cmd := exec.Command("sh", "-c", "set -eu\n"+hostPut+doorPieceSh+"restart_flag() { echo \"flagged $1\"; }\n"+lines)
-		cmd.Env = []string{"PATH=" + filepath.Join(dir, "bin") + ":/usr/bin:/bin"}
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("%v: %s", err, out)
+		host = keep
+		if host == "" {
+			host = t.TempDir()
 		}
-		return string(out)
+		bin := filepath.Join(host, "bin")
+		pid := filepath.Join(host, "run", "sshd.pid")
+		flag := func(b bool) string {
+			if b {
+				return "1"
+			}
+			return ""
+		}
+		command := "{ path=/usr/sbin/sshd ; argv[]=/usr/sbin/sshd -D }"
+		if st.otherCommand {
+			command = "{ path=/usr/sbin/cron ; argv[]=/usr/sbin/cron -f }"
+		}
+		active := "active"
+		if st.inactive {
+			active = "failed"
+		}
+		for name, body := range map[string]string{
+			"sshd": `case $1 in -T) [ -n "` + flag(st.noPid) + `" ] || echo "pidfile /run/sshd.pid" ;; esac`,
+			// sshd writes its pid file again at a reload, later than the drop-in.
+			"systemctl": `case "$*" in
+  "show --type=service --state=active -p Id -p MainPID *") printf 'Id=cron.service\nMainPID=10\n\nId=ssh.service\nMainPID=4242\n' ;;
+  "show -p ExecStart --value ssh.service") echo '` + command + `' ;;
+  "show -p MainPID --value ssh.service") echo 4242 ;;
+  "show -p ActiveState --value ssh.service") echo ` + active + ` ;;
+  "reload ssh.service")
+    echo reload >>"` + host + `/reloads"
+    [ -z "` + flag(st.refuse) + `" ] || { echo "Job for ssh.service failed" >&2; exit 1; }
+    [ -n "` + flag(st.stuck) + `" ] || touch -t 209901010000 "` + pid + `" ;;
+esac`,
+			"sleep": ":",
+		} {
+			write(t, filepath.Join(bin, name), "#!/bin/sh\n"+body+"\n")
+			if err := os.Chmod(filepath.Join(bin, name), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.MkdirAll(filepath.Join(host, filepath.Dir(DoorSSHDropIn)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if keep == "" {
+			// An sshd started before the drop-in.
+			write(t, pid, "4242\n")
+			old := time.Now().Add(-time.Hour)
+			if err := os.Chtimes(pid, old, old); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cmd := exec.Command("sh", "-c", "set -eu\nhost_root="+host+"\n"+hostPut+doorPieceSh+s[from:])
+		cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
+		b, _ := cmd.CombinedOutput()
+		return string(b), cmd.ProcessState.ExitCode(), host
 	}
-	// The control: a drop-in not there is put, and a reboot asked.
-	if out := run(); !strings.Contains(out, "reboot") || !strings.Contains(out, "flagged "+DoorRebootMarker) {
-		t.Fatalf("a new drop-in asked no reboot:\n%s", out)
+	reloads := func(host string) int {
+		b, _ := os.ReadFile(filepath.Join(host, "reloads"))
+		return strings.Count(string(b), "reload")
 	}
-	if out := run(); out != "" {
-		t.Fatalf("the same drop-in again:\n%s", out)
+	// The control: a new drop-in, sshd listening, reloaded and confirmed.
+	out, code, host := run(state{}, "")
+	if code != 0 || !strings.Contains(out, SetupPut+" "+DoorSSHDropIn+"\n") || !strings.Contains(out, DoorSSHDReloaded+" ssh.service\n") || reloads(host) != 1 {
+		t.Fatalf("a new drop-in (%d, %d reloads):\n%s", code, reloads(host), out)
 	}
-	if err := os.Chmod(dropIn, 0o600); err != nil {
+	// The same drop-in again, and in another mode: sshd read it, no reload.
+	if out, code, _ := run(state{}, host); code != 0 || out != "" || reloads(host) != 1 {
+		t.Errorf("the same drop-in again (%d, %d reloads):\n%s", code, reloads(host), out)
+	}
+	if err := os.Chmod(filepath.Join(host, DoorSSHDropIn), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if out := run(); out != "" {
-		t.Errorf("the drop-in's text as devopsy's, its mode 600: a reboot asked for nothing:\n%s", out)
+	if out, code, _ := run(state{}, host); code != 0 || out != "" || reloads(host) != 1 {
+		t.Errorf("the drop-in's text as devopsy's, its mode 600: a reload for nothing (%d, %d reloads):\n%s", code, reloads(host), out)
+	}
+	for name, c := range map[string]struct {
+		st      state
+		code    int
+		said    string
+		reloads int
+	}{
+		"no sshd listening":       {state{noPid: true}, 0, "", 0},
+		"no sshd's service":       {state{otherCommand: true}, RootSaid, "error: sshd runs under no service devopsy found", 0},
+		"a reload refused":        {state{refuse: true}, RootSaid, "error: systemd did not reload ssh.service", 1},
+		"an sshd not back, gone":  {state{stuck: true, inactive: true}, RootSaid, "error: sshd did not come back from its reload (ssh.service)", 1},
+		"an sshd not back, there": {state{stuck: true}, 0, "warning: devopsy cannot tell whether sshd read", 1},
+	} {
+		out, code, host := run(c.st, "")
+		pending := strings.Contains(out, "\n"+DoorSSHDPending+"\n")
+		if code != c.code || reloads(host) != c.reloads || !strings.Contains(out, c.said) || pending != (c.said != "") || strings.Contains(out, DoorSSHDReloaded) {
+			t.Errorf("%s (%d, %d reloads):\n%s", name, code, reloads(host), out)
+		}
 	}
 }
 
-// Each piece --project-users add's host step puts ends the step when it cannot be written (a
+// Each piece --project-users setup's pieces run puts ends the run when it cannot be written (a
 // full disk, a read-only file system), as each is called: put's exit 5 goes through its
 // `|| :` and its if, never read as the same text, so no step after it runs on a piece missing.
-func TestDoorHostScriptStopsAtAPieceNotWritten(t *testing.T) {
+func TestDoorPiecesScriptStopsAtAPieceNotWritten(t *testing.T) {
 	t.Parallel()
 	bin := t.TempDir()
 	for name, body := range map[string]string{"mv": "#!/bin/sh\nexit 1\n", "visudo": "#!/bin/sh\n", "sshd": "#!/bin/sh\n"} {
@@ -548,7 +702,7 @@ func TestDoorHostScriptStopsAtAPieceNotWritten(t *testing.T) {
 	}
 	// Each call from its start to its end, its quoted text across lines: put's own lines and
 	// what it is called by.
-	script := DoorHostScript("deploy", "/opt/bin/devopsy")
+	script := DoorPiecesScript("deploy", "/opt/bin/devopsy")
 	n := 0
 	for _, at := range regexp.MustCompile(`(?m)^\s*(if )?(put|piece) `).FindAllStringIndex(script, -1) {
 		call := script[at[0]:]
@@ -559,7 +713,7 @@ func TestDoorHostScriptStopsAtAPieceNotWritten(t *testing.T) {
 		ifCall := strings.HasPrefix(strings.TrimSpace(call), "if ")
 		name, args, _ := strings.Cut(strings.TrimPrefix(strings.TrimSpace(call[:cut]), "if "), " ")
 		target, args, _ := strings.Cut(args, " ")
-		if target == `"$@"` {
+		if target == `"$host_root$pp"` {
 			continue // piece's own put (doorPieceSh)
 		}
 		n++
@@ -570,7 +724,7 @@ func TestDoorHostScriptStopsAtAPieceNotWritten(t *testing.T) {
 			piece += " || :"
 		}
 		f := filepath.Join(t.TempDir(), filepath.Base(target))
-		c := exec.Command("sh", "-c", "set -eu\n"+hostPut+doorPieceSh+piece+"\necho after", "sh", f)
+		c := exec.Command("sh", "-c", "set -eu\nhost_root=\n"+hostPut+doorPieceSh+piece+"\necho after", "sh", f)
 		c.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
 		out, _ := c.CombinedOutput()
 		if code := c.ProcessState.ExitCode(); code != RootPutUnwritten || !strings.Contains(string(out), "could not be written") || strings.Contains(string(out), "after") {
@@ -676,7 +830,7 @@ func TestDoorUserDeleteScript(t *testing.T) {
 // the id given and no member is the user's left; any other is refused, no user made.
 func TestDoorHostScriptGoesOnFromAGroupLeftWithNoUser(t *testing.T) {
 	t.Parallel()
-	script := DoorHostScript("deploy", "/opt/bin/devopsy")
+	script := DoorHostScript("deploy")
 	from, to := strings.Index(script, "made=\n"), strings.Index(script, "  made=1\nfi\n")
 	if from < 0 || to < from {
 		t.Fatal("the script's making of the user was not found")

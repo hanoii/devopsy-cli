@@ -163,8 +163,15 @@ func firewallRun(script string, write bool) hostRun {
 
 // addUserRun is --project-users add's host step (remote.DoorHostScript), with no network: id
 // is what a user made there takes (takeProjectID), "" when it is there.
-func addUserRun(deploy, devopsy, who, tree, root, id string) hostRun {
-	return hostRun{Write: true, Script: remote.DoorHostScript(deploy, devopsy), Args: []string{who, tree, root, id}}
+func addUserRun(deploy, who, tree, root, id string) hostRun {
+	return hostRun{Write: true, Script: remote.DoorHostScript(deploy), Args: []string{who, tree, root, id}}
+}
+
+// doorPiecesRun is --project-users setup's root run for the door's pieces
+// (remote.DoorPiecesScript), with no network, in the host's pid namespace, on the host whose
+// root is hostRoot ("" on the host itself).
+func doorPiecesRun(deploy, devopsy, hostRoot string) hostRun {
+	return hostRun{Write: true, PID: true, Script: remote.DoorPiecesScript(deploy, devopsy), Args: []string{hostRoot}}
 }
 
 // doorSetupRun is --project-users setup's root run (remote.ProjectUsersSetupScript), with no

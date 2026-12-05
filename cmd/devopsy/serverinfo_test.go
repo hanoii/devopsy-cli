@@ -347,12 +347,15 @@ func TestServerInfoReport(t *testing.T) {
 		{"door unguarded", func(i *remote.ServerInfo) {
 			i.Door = &remote.DoorFacts{Space: "/space", Unguarded: "the project users' directory /space is not on a mount with nosuid and nodev"}
 		}, "", "W0002: the project users' directory is not on a mount with nosuid and nodev\nthe project users' directory /space is not on a mount with nosuid and nodev, so the door refuses every request|set the server up for project users:\n$ devopsy @vm1: --project-users setup"},
-		{"door reboot", func(i *remote.ServerInfo) { i.Door = &remote.DoorFacts{Space: "/space", Reboot: true} }, "", "sshd takes the door at the next reboot|reboot it"},
-		// The door's pieces that differ from this devopsy's: each named, the add that writes them
-		// again, and sshd's reboot after it when its drop-in is among them.
+		// An sshd that has not read the door's drop-in: what that leaves, and setup, which
+		// reloads it.
+		{"door sshd behind", func(i *remote.ServerInfo) { i.Door = &remote.DoorFacts{Space: "/space", SSHDBehind: true} }, "",
+			"sshd has not read the door's drop-in since devopsy changed it, " + remote.DoorSSHDropIn + "\nuntil it does, project users log in by the settings it read before, or not at all where it read none|have devopsy reload sshd, which keeps open sessions:\n$ devopsy @vm1: --project-users setup"},
+		// The door's pieces that differ from this devopsy's, each named, and setup, which
+		// writes them again.
 		{"door pieces stale", func(i *remote.ServerInfo) {
-			i.Door = &remote.DoorFacts{Space: "/space", Users: 1, Stale: []string{remote.DoorSudoers, remote.DoorSSHDropIn}, AddProject: "shop"}
-		}, "", "the door's pieces on the host differ from this devopsy's\n" + remote.DoorSudoers + "\n" + remote.DoorSSHDropIn + "\nsshd takes the drop-in only at the next reboot after the add|write them again as this devopsy does, by an add of a project user the server has:\n$ devopsy @vm1: --project-users add shop"},
+			i.Door = &remote.DoorFacts{Space: "/space", Users: 1, Stale: []string{"the group " + remote.DoorRunGroup, remote.DoorSudoers}}
+		}, "", "the door's pieces on the host differ from this devopsy's\nthe group " + remote.DoorRunGroup + "\n" + remote.DoorSudoers + "|write them as this devopsy does:\n$ devopsy @vm1: --project-users setup"},
 		{"door pieces unread", func(i *remote.ServerInfo) {
 			i.Door = &remote.DoorFacts{Space: "/space", Users: 1, StaleUnread: "devopsy.internal/util:5 is not here"}
 		}, "", "the door's pieces on the host were not checked: devopsy.internal/util:5 is not here|"},

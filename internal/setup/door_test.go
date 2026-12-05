@@ -154,12 +154,13 @@ func TestPlainPath(t *testing.T) {
 }
 
 // Each item's state as the facts hold it: what changes, and what a refusal stops (the tools
-// and Docker every step, the space its steps, /proc another way's its own).
+// and Docker every step, the space its steps, /proc another way's its own, the door's pieces
+// theirs).
 func TestDoorFactsSteps(t *testing.T) {
 	t.Parallel()
 	inSync := DoorFacts{Space: "/srv/door", Guarded: true,
 		Processes: ProcFact{HidePID: "invisible", GID: "990", Group: "990", Member: true},
-		Files:     []FileFact{{Item: ItemSpace, InSync: true}, {Item: ItemMounts, InSync: true}, {Item: ItemProcesses, InSync: true}}}
+		Files:     []FileFact{{Item: ItemSpace, InSync: true}, {Item: ItemMounts, InSync: true}, {Item: ItemProcesses, InSync: true}, {Item: ItemPieces, InSync: true}}}
 	if c := inSync.Changing(); len(c) != 0 || inSync.Applies() {
 		t.Errorf("in sync: changing %v", c)
 	}
@@ -183,6 +184,7 @@ func TestDoorFactsSteps(t *testing.T) {
 		"no group":           {func(f *DoorFacts) { f.Processes.Group = "" }, StepProcesses},
 		"no member":          {func(f *DoorFacts) { f.Processes.Member = false }, StepProcesses},
 		"/proc's unit":       {func(f *DoorFacts) { f.Files[2].InSync = false }, StepProcesses},
+		"a door's piece":     {func(f *DoorFacts) { f.Files[3].InSync = false }, StepPieces},
 		"no door: in config": {func(f *DoorFacts) { f.Config = DoorConfigLines(f.Space) }, StepConfig},
 	} {
 		f := inSync
@@ -194,18 +196,20 @@ func TestDoorFactsSteps(t *testing.T) {
 	}
 	all := inSync
 	all.SpaceAction, all.Config, all.Processes.HidePID = RootMake, "x", "off"
-	all.Files = []FileFact{{Item: ItemSpace}, {Item: ItemMounts}, {Item: ItemProcesses}}
+	all.Files = []FileFact{{Item: ItemSpace}, {Item: ItemMounts}, {Item: ItemProcesses}, {Item: ItemPieces}}
+	every := []string{string(StepSpace), string(StepDoorDrop), string(StepProcesses), string(StepPieces), string(StepConfig)}
 	for name, c := range map[string]struct {
 		r     Refusal
 		stops []string
 	}{
-		"tools":     {Refusal{Item: RefusalTools, Stops: RefusalDoorTools}, []string{string(StepSpace), string(StepDoorDrop), string(StepProcesses), string(StepConfig)}},
-		"docker":    {Refusal{Item: RefusalDocker}, []string{string(StepSpace), string(StepDoorDrop), string(StepProcesses), string(StepConfig)}},
-		"floor":     {Refusal{Item: RefusalDocker, Stops: RefusalPlugins}, []string{string(StepSpace), string(StepDoorDrop), string(StepProcesses), string(StepConfig)}},
+		"tools":     {Refusal{Item: RefusalTools, Stops: RefusalDoorTools}, every},
+		"docker":    {Refusal{Item: RefusalDocker}, every},
+		"floor":     {Refusal{Item: RefusalDocker, Stops: RefusalPlugins}, every},
 		"space":     {Refusal{Item: ItemSpace, Stops: RefusalSpace}, []string{string(StepSpace), string(StepDoorDrop), string(StepConfig)}},
 		"config":    {Refusal{Item: ItemConfig, Stops: RefusalSpace}, []string{string(StepSpace), string(StepDoorDrop), string(StepConfig)}},
 		"path":      {Refusal{Item: RefusalRoot, Stops: RefusalMountsPath}, []string{string(StepDoorDrop)}},
 		"processes": {Refusal{Item: ItemProcesses, Stops: RefusalProcesses}, []string{string(StepProcesses)}},
+		"pieces":    {Refusal{Item: ItemPieces, Stops: RefusalPieces}, []string{string(StepPieces)}},
 	} {
 		f := all
 		f.Refusals = []Refusal{c.r}
