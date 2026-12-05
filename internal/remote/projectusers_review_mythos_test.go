@@ -19,7 +19,7 @@ import (
 func TestDoorPiecesScriptPutsADropInBackAsSSHDReadIt(t *testing.T) {
 	t.Parallel()
 	s := DoorPiecesScript("deploy", "/opt/bin/devopsy")
-	from := strings.Index(s, "\nold=\n")
+	from := strings.Index(s, "\nold= mark= wrote=\n")
 	if from < 0 {
 		t.Fatalf("the drop-in's lines not found in the pieces script:\n%s", s)
 	}
@@ -45,7 +45,7 @@ esac
 	if err := os.MkdirAll(filepath.Join(host, "proc", "4242"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for f, age := range map[string]time.Duration{dropIn: 2 * time.Hour, pid: time.Hour} {
+	for f, age := range map[string]time.Duration{dropIn: 2 * time.Hour, filepath.Dir(dropIn): 2 * time.Hour, pid: time.Hour} {
 		at := time.Now().Add(-age)
 		if err := os.Chtimes(f, at, at); err != nil {
 			t.Fatal(err)
@@ -126,7 +126,7 @@ esac`,
 func TestDoorPiecesScriptReloadsNoSSHDOnAConfigItRefuses(t *testing.T) {
 	t.Parallel()
 	s := DoorPiecesScript("deploy", "/opt/bin/devopsy")
-	from := strings.Index(s, "\nold=\n")
+	from := strings.Index(s, "\nold= mark= wrote=\n")
 	if from < 0 {
 		t.Fatalf("the drop-in's lines not found in the pieces script:\n%s", s)
 	}

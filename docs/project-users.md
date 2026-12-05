@@ -503,9 +503,11 @@ choice. It sets:
   ignore their own keys, a real `docker` at `/usr/local/bin/docker`, and
   a devopsy at a path sudo's rules cannot name: one with a space, `,`,
   `:`, `=`, `\`, `*`, `?`, `[`, `]`, `#`, `!` or a quote.
-- sshd reading its part: when the sshd that listens has not read it
-  since it changed (its pid file is older than the drop-in), devopsy
-  reloads the systemd service that runs it, found by the pid in that
+- sshd reading its part: when the sshd that listens has not read its
+  configuration since it changed (its pid file is older than
+  `/etc/ssh/sshd_config`, `/etc/ssh/sshd_config.d` or a file in it,
+  since sshd takes its part only as the rest has it), or when the setup
+  just wrote its part, devopsy reloads the systemd service that runs it, found by the pid in that
   file whatever the service's name, and waits up to 10 seconds for sshd
   to write its pid file again. A reload keeps open sessions, and sshd
   also reads any other change to its configuration it had not read yet,
@@ -516,8 +518,8 @@ choice. It sets:
   or not at all where it read none. sshd checks its configuration right
   before each reload, and devopsy reloads nothing it refuses: the setup
   writes its own drop-in again over one edited into a line sshd
-  refuses, and refuses the door on the host, with what sshd said, while
-  sshd refuses another file. A piece with devopsy's text in another mode
+  refuses, and refuses every step before changing anything, with what
+  sshd said, while sshd refuses another file. A piece with devopsy's text in another mode
   gets its mode back, which sshd needs no reload for.
 
 What is set another way is left as it is, judged by what the mounts
@@ -608,8 +610,8 @@ and directories in the door's space), as `--server-info` does, and each
 whose `remove --destroy` did not complete, with that command, which
 completes it, instead. `--server-info` also checks that `<space>` is
 mounted `nosuid,nodev`, that other users' processes are hidden from
-project users, and whether the sshd that listens has read its part
-since it changed. It reads the door's pieces as root and warns of each
+project users, and whether the sshd that listens has read its
+configuration since it changed, its part included. It reads the door's pieces as root and warns of each
 that differs from what the server's devopsy writes, and of an sshd that
 has not read its part, offering `--project-users setup`, which writes
 the pieces again and reloads sshd, or on a host whose init is not

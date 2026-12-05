@@ -195,14 +195,14 @@ fi
 // behind, which says whether the door's drop-in is newer than that file: sshd writes it at
 // each start and reload, so such a drop-in is one the live sshd has not read, which sshd -T,
 // reading the files, cannot tell. A mode changed alone changes no modification time.
-const sshdPidFile = `spf= spid= refused=
+var sshdPidFile = `spf= spid= refused=
 if command -v sshd >/dev/null 2>&1; then
   if cfg=$(sshd -T 2>&1); then
     spf=$(printf '%s\n' "$cfg" | sed -n 's/^pidfile //p')
   else
     case $cfg in
-      # OpenSSH checks its privilege separation directory before the config, and a socket's
-      # sshd not started yet has not made it: no sshd listens, and its start makes it.
+      # OpenSSH refuses with no privilege separation directory, which a socket's sshd not
+      # started yet has not made: no sshd listens, and its start makes it.
       *'Missing privilege separation directory'*) ;;
       # OpenSSH ends each line it logs to stderr with a carriage return.
       *) refused=$(printf '%s\n' "$cfg" | tr -d '\r' | sed '/^$/d' | head -n 1)
@@ -215,7 +215,7 @@ if [ -n "$spf" ]; then
   spid=$(head -n 1 "$host_root$spf" 2>/dev/null || :)
   case $spid in '' | *[!0-9]*) spf= ;; *) [ -d "$host_root/proc/$spid" ] || spf= ;; esac
 fi
-behind() { [ -n "$(find "$host_root"` + DoorSSHDropIn + ` -prune -newer "$host_root$spf" 2>/dev/null)" ]; }
+behind() { [ -n "$(find "$host_root"` + sshdConfig + ` "$host_root"` + path.Dir(DoorSSHDropIn) + ` -newer "$host_root$spf" 2>/dev/null)" ]; }
 `
 
 // modeIs is mode_is <path> <mode>: whether the file at path, through a link, has exactly mode,
@@ -223,8 +223,20 @@ behind() { [ -n "$(find "$host_root"` + DoorSSHDropIn + ` -prune -newer "$host_r
 const modeIs = `mode_is() { [ -n "$(find -L "$1" -prune -perm "$2" 2>/dev/null)" ]; }
 `
 
+// sshdConfig is sshd's main config file; behind judges it and sshd_config.d, the directory's
+// own time included, which a file removed changes: sshd takes the drop-in only as the rest of
+// its config has it (an Include of the directory, no Match ahead of it), which add's fixes edit.
+const sshdConfig = "/etc/ssh/sshd_config"
+
+// sshdBeside is where a root run puts its files beside sshd's config, never in sshd_config.d,
+// whose time behind reads: put's temporary file and the drop-in kept to put back.
+const sshdBeside = "/etc/ssh/.devopsy-drop-in"
+
+// SSHDBehindMsg says the live sshd has not read its config since it last changed.
+const SSHDBehindMsg = "sshd has not read its config since it last changed"
+
 // DoorSSHDBehind, DoorSSHDRead and DoorSSHDNone are DoorPiecesRead's last line: the live sshd
-// has not read the door's drop-in since it last changed, it has, or no sshd listens (it reads
+// has not read its config since it last changed (sshd_config, sshd_config.d), it has, or no sshd listens (it reads
 // the drop-in at its start); DoorSSHDRefused, followed by what sshd said, when sshd refuses its
 // config, which its next reload or start would end on.
 const (
@@ -252,8 +264,8 @@ func DoorPiecesArgs(hostRoot string, pieces []DoorPiece) []string {
 }
 
 // DoorHost is what DoorPiecesRead found: the pieces the host has otherwise than devopsy writes
-// them, SSHDListens when an sshd listens, SSHDBehind when it has not read the door's drop-in
-// since it last changed, and SSHDRefuses what sshd said when it refuses its config.
+// them, SSHDListens when an sshd listens, SSHDBehind when it has not read its config since it
+// last changed, and SSHDRefuses what sshd said when it refuses its config.
 type DoorHost struct {
 	Stale       []StalePiece
 	SSHDListens bool
@@ -471,10 +483,10 @@ var sshdTake = sdFunc + sshdPidFile + `if [ -n "$refused" ]; then
   echo ` + DoorSSHDPending + `
   exit ` + strconv.Itoa(RootSaid) + `
 fi
-if [ -n "$spf" ] && behind && [ ! -d "$host_root/run/systemd/system" ]; then
+if [ -n "$spf" ] && { [ -n "${wrote:-}" ] || behind; } && [ ! -d "$host_root/run/systemd/system" ]; then
   ` + echoLine(report.WarnLevel, "sshd has not read "+DoorSSHDropIn+": devopsy reloads it only through systemd, which is not this host's init", report.Fix(SSHDReloadByHand)) + `
   echo ` + DoorSSHDPending + `
-elif [ -n "$spf" ] && behind; then
+elif [ -n "$spf" ] && { [ -n "${wrote:-}" ] || behind; }; then
   unit=
   if units=$(sd show --type=service --state=active -p Id -p MainPID '*' 2>/dev/null); then
     unit=$(printf '%s\n\n' "$units" | {
@@ -502,19 +514,20 @@ elif [ -n "$spf" ] && behind; then
     ` + sshdRefusesLine("sshd refuses its config, so devopsy did not reload it ($unit)") + `
     echo ` + DoorSSHDPending + `
     exit ` + strconv.Itoa(RootSaid) + `
-  elif ! said=$(sd reload "$unit" 2>&1); then
+  elif ! mark=$(mktemp "$host_root/run/devopsy-sshd-reload.XXXXXX") || ! said=$(sd reload "$unit" 2>&1); then
     [ -z "$said" ] || printf '%s\n' "$said" >&2
     ` + echoLine(report.ErrorLevel, "systemd did not reload $unit, so sshd has not read "+DoorSSHDropIn, report.Fix("reload it, as root, once what systemd said is fixed:", "systemctl reload $unit")) + `
     echo ` + DoorSSHDPending + `
     exit ` + strconv.Itoa(RootSaid) + `
   else
     n=0
-    while [ "$n" -lt 50 ] && { behind || [ "$(head -n 1 "$host_root$spf" 2>/dev/null || :)" != "$(sd show -p MainPID --value "$unit" 2>/dev/null || :)" ]; }; do
+    while [ "$n" -lt 50 ] && { [ -z "$(find "$host_root$spf" -newer "$mark" 2>/dev/null)" ] || [ "$(head -n 1 "$host_root$spf" 2>/dev/null || :)" != "$(sd show -p MainPID --value "$unit" 2>/dev/null || :)" ]; }; do
       if [ "$n" -eq 0 ]; then
         ` + echoLine(report.InfoLevel, "waiting up to 10 seconds for sshd to read its config again ($unit)") + `
       fi
       n=$((n + 1)); sleep 0.2
     done
+    rm -f "$mark"; mark=
     if [ "$n" -lt 50 ]; then
       echo "` + DoorSSHDReloaded + ` $unit"
     elif [ "$(sd show -p ActiveState --value "$unit" 2>/dev/null || :)" != active ]; then
@@ -612,18 +625,28 @@ fi
 ` + puts + `# sshd -t refuses with no privilege separation directory, which a socket's sshd not started
 # yet has not made (Debian's).
 [ -d "$host_root/run/sshd" ] || mkdir -p -m 755 "$host_root/run/sshd"
-# The drop-in there before, kept as it is, its time included, to put back when sshd refuses
-# the new one: put back otherwise, it would read as one the live sshd has not read.
-old=
-trap '[ -z "$old" ] || rm -f "$old"' EXIT
+# The drop-in there before, kept as it is, its time included, and its directory's time, to put
+# back when sshd refuses the new one: put back otherwise, it would read as one the live sshd has
+# not read (behind).
+old= mark= wrote=
+dref=$(mktemp "$host_root"` + sshdBeside + `.XXXXXX)
+trap 'rm -f "$dref"; [ -z "$old" ] || rm -f "$old"; [ -z "$mark" ] || rm -f "$mark"' EXIT
+touch -r "$host_root"` + path.Dir(drop.Path) + ` "$dref"
 if [ -e "$host_root"` + drop.Path + ` ]; then
-  old=$(mktemp "$host_root"` + drop.Path + `.XXXXXX)
+  old=$(mktemp "$host_root"` + sshdBeside + `.XXXXXX)
   cp -p "$host_root"` + drop.Path + ` "$old"
 fi
-if piece ` + drop.Path + ` ` + drop.Mode + ` ` + Quote(drop.Check) + ` ` + Quote(drop.Text) + `; then
+if piece ` + drop.Path + ` ` + drop.Mode + ` ` + Quote(drop.Check) + ` ` + Quote(drop.Text) + ` "$host_root"` + sshdBeside + `; then
+  wrote=1
   if ! sshd -t; then
-    if [ -n "$old" ]; then mv -f "$old" "$host_root"` + drop.Path + `; old=; else rm -f "$host_root"` + drop.Path + `; fi
-    ` + sshdRefusesLine("sshd refuses its config with the new "+drop.Path+", so devopsy put the drop-in back as it was") + `
+    if [ -n "$old" ]; then
+      mv -f "$old" "$host_root"` + drop.Path + `; old=
+      touch -r "$dref" "$host_root"` + path.Dir(drop.Path) + `
+      ` + sshdRefusesLine("sshd refuses its config with the new "+drop.Path+", so devopsy put the drop-in back as it was") + `
+    else
+      rm -f "$host_root"` + drop.Path + `
+      ` + sshdRefusesLine("sshd refuses its config with the new "+drop.Path+", so devopsy removed it") + `
+    fi
     exit ` + strconv.Itoa(RootSaid) + `
   fi
 fi

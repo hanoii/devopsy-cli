@@ -101,6 +101,10 @@ func TestDoorPiecesReadSaysAnSSHDThatHasNotReadItsConfig(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		// sshd_config.d itself as old as its files: its time counts too (a file removed).
+		if err := os.Chtimes(filepath.Join(host, "etc/ssh/sshd_config.d"), now.Add(-2*time.Hour), now.Add(-2*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
 		// The control: an sshd started after every file of its config has read them.
 		if h := review3Read(t, host, bin); !h.SSHDListens || h.SSHDBehind {
 			t.Fatalf("%s: the control, an sshd started after its config and the drop-in: %+v", name, h)
@@ -127,7 +131,7 @@ func TestDoorPiecesReadSaysAnSSHDThatHasNotReadItsConfig(t *testing.T) {
 func TestDoorPiecesScriptHasSSHDReadADropInItJustWrote(t *testing.T) {
 	t.Parallel()
 	s := DoorPiecesScript("deploy", "/opt/bin/devopsy")
-	from := strings.Index(s, "\nold=\n")
+	from := strings.Index(s, "\nold= mark= wrote=\n")
 	if from < 0 {
 		t.Fatalf("the drop-in's lines not found in the pieces script:\n%s", s)
 	}

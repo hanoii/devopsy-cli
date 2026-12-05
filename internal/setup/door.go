@@ -147,7 +147,7 @@ type DoorFacts struct {
 	Config     string `json:"config,omitempty"`
 	// Processes is /proc's hiding as found.
 	Processes ProcFact `json:"processes"`
-	// SSHDBehind: the live sshd has not read the door's drop-in since it changed, which the
+	// SSHDBehind: the live sshd has not read its config since it last changed, which the
 	// pieces' run reloads it for.
 	SSHDBehind bool `json:"sshd_behind,omitempty"`
 	// SSHDListens: an sshd listens, which the pieces' run reloads when it has not read the
@@ -188,8 +188,10 @@ const (
 // What a refusal of --project-users setup stops, beside RefusalDocker, RefusalPlugins and
 // RefusalMountsPath: the door's tools missing stop every step, the space refused stops the
 // space and what names it (the drop-in, the config), and no systemd stops every step but the
-// door's pieces, which need none.
+// door's pieces, which need none; a config sshd refuses stops every step, as the tools do: add
+// refuses such a server, so a setup half applied over it is a state nobody chose.
 const (
+	RefusalSSHD      = "sshd"
 	RefusalSystemd   = "systemd"
 	RefusalDoorTools = "door's tools"
 	RefusalSpace     = ItemSpace
@@ -216,11 +218,11 @@ var DoorSteps = []Step{StepSpace, StepDoorDrop, StepProcesses, StepPieces, StepC
 // is a state nobody chose, and a server --project-users add then refuses is not ready for
 // project users), Docker's plugins and floor included.
 var doorNeeds = map[Step][]string{
-	StepSpace:     {RefusalDoorTools, RefusalDocker, RefusalSystemd, RefusalPlugins, RefusalRoot, RefusalSpace},
-	StepDoorDrop:  {RefusalDoorTools, RefusalDocker, RefusalSystemd, RefusalPlugins, RefusalRoot, RefusalSpace, RefusalMountsPath},
-	StepProcesses: {RefusalDoorTools, RefusalDocker, RefusalSystemd, RefusalPlugins, RefusalRoot, RefusalProcesses},
-	StepPieces:    {RefusalDoorTools, RefusalDocker, RefusalPlugins, RefusalRoot, RefusalPieces},
-	StepConfig:    {RefusalDoorTools, RefusalDocker, RefusalSystemd, RefusalPlugins, RefusalRoot, RefusalSpace},
+	StepSpace:     {RefusalDoorTools, RefusalSSHD, RefusalDocker, RefusalSystemd, RefusalPlugins, RefusalRoot, RefusalSpace},
+	StepDoorDrop:  {RefusalDoorTools, RefusalSSHD, RefusalDocker, RefusalSystemd, RefusalPlugins, RefusalRoot, RefusalSpace, RefusalMountsPath},
+	StepProcesses: {RefusalDoorTools, RefusalSSHD, RefusalDocker, RefusalSystemd, RefusalPlugins, RefusalRoot, RefusalProcesses},
+	StepPieces:    {RefusalDoorTools, RefusalSSHD, RefusalDocker, RefusalPlugins, RefusalRoot, RefusalPieces},
+	StepConfig:    {RefusalDoorTools, RefusalSSHD, RefusalDocker, RefusalSystemd, RefusalPlugins, RefusalRoot, RefusalSpace},
 }
 
 // Refused is every item that refuses in f, by what each stops.

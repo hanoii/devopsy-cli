@@ -49,11 +49,11 @@ exec "$(dirname "$0")/docker-real" "$@"
 	// An sshd behind its drop-in, /proc hidden: --server-info's read sees it, and so do the
 	// setup's facts and its run.
 	old()
-	if info, _ := s.run(nil, "@devopsy@one:", "--server-info"); !strings.Contains(info, "sshd has not read the door's drop-in since it last changed") {
+	if info, _ := s.run(nil, "@devopsy@one:", "--server-info"); !strings.Contains(info, remote.SSHDBehindMsg) {
 		t.Errorf("--server-info with sshd behind its drop-in on a host hiding processes under AppArmor:\n%s", info)
 	}
 	out, code = s.run(nil, "@devopsy@one:", "--project-users", "setup", "--yes")
-	if code != 0 || !strings.Contains(out, "sshd has not read "+remote.DoorSSHDropIn+" since it changed: devopsy reloads it\n") || !strings.Contains(out, reloaded) || sshdReloads(host) != 2 {
+	if code != 0 || !strings.Contains(out, remote.SSHDBehindMsg+": devopsy reloads it\n") || !strings.Contains(out, reloaded) || sshdReloads(host) != 2 {
 		t.Errorf("a setup with sshd behind its drop-in on a host hiding processes under AppArmor (%d, %d reloads):\n%s", code, sshdReloads(host), out)
 	}
 }

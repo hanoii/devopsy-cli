@@ -214,10 +214,10 @@ func doorStaleLines(stale []string) []string {
 	return append([]string{"the door's pieces on the host differ from this devopsy's"}, stale...)
 }
 
-// sshdBehindLines is the warning of an sshd that has not read the door's drop-in since it last
-// changed (remote.DoorHost.SSHDBehind), as --server-info and --project-users add say it.
+// sshdBehindLines is the warning of an sshd that has not read its config since it last changed
+// (remote.DoorHost.SSHDBehind), as --server-info and --project-users add say it.
 func sshdBehindLines() []string {
-	return []string{"sshd has not read the door's drop-in since it last changed, " + remote.DoorSSHDropIn,
+	return []string{remote.SSHDBehindMsg + ", " + remote.DoorSSHDropIn + " or another of its files",
 		"until it does, project users log in by the settings it read before, or not at all where it read none"}
 }
 

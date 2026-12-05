@@ -218,7 +218,7 @@ type DoorFacts struct {
 	// refusing every request; empty when it has nosuid and nodev.
 	Unguarded string `json:"unguarded,omitempty"`
 	Users     int    `json:"users"`
-	// SSHDBehind: the live sshd has not read the door's drop-in since it changed (DoorHost).
+	// SSHDBehind: the live sshd has not read its config since it last changed (DoorHost).
 	SSHDBehind bool `json:"sshd_behind,omitempty"`
 	// SSHDRefuses: what sshd said refusing its config (DoorHost).
 	SSHDRefuses string `json:"sshd_refuses,omitempty"`

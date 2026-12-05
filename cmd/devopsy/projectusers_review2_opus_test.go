@@ -78,7 +78,7 @@ exec "$(dirname "$0")/docker-real" "$@"
 	// An sshd behind its drop-in on a host already hiding processes: the read sees none.
 	old()
 	out, code = s.run(nil, "@devopsy@one:", "--project-users", "setup", "--yes")
-	if code != 0 || !strings.Contains(out, "sshd has not read "+remote.DoorSSHDropIn+" since it changed: devopsy reloads it\n") ||
+	if code != 0 || !strings.Contains(out, remote.SSHDBehindMsg+": devopsy reloads it\n") ||
 		!strings.Contains(out, "devopsy: reloaded sshd (ssh.service), which now reads "+remote.DoorSSHDropIn+"\n") {
 		t.Errorf("an sshd behind on a host hiding processes, not seen (%d):\n%s", code, out)
 	}

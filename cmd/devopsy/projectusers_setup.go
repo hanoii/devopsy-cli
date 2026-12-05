@@ -252,12 +252,12 @@ func doorItemLines(f setup.DoorFacts, s setup.Step, plan bool) []string {
 		files(setup.ItemPieces)
 		switch {
 		case f.SSHDBehind && f.Reloads():
-			say("sshd has not read "+remote.DoorSSHDropIn+" since it changed", "devopsy reloads it")
+			say(remote.SSHDBehindMsg, "devopsy reloads it")
 		case f.SSHDBehind:
-			lines = append(lines, "sshd has not read "+remote.DoorSSHDropIn+" since it changed, and devopsy reloads it only through systemd, which is not this host's init: "+remote.SSHDReloadByHand)
+			lines = append(lines, remote.SSHDBehindMsg+", and devopsy reloads it only through systemd, which is not this host's init: "+remote.SSHDReloadByHand)
 		}
-		if f.SSHDRefuses != "" && dropInChanges(f) {
-			say(remote.SSHDRefusesMsg(f.SSHDRefuses), "devopsy reloads it only once it takes its whole config")
+		if f.SSHDRefuses != "" && dropInEdited(f) {
+			say(remote.SSHDRefusesMsg(f.SSHDRefuses), "devopsy writes its drop-in, then reloads sshd if sshd takes it, else puts the old one back and fails")
 		}
 	case setup.StepConfig:
 		say(f.ConfigFile+" does not name the project users' directory", "devopsy adds the two lines below")
@@ -479,12 +479,21 @@ func readPieces(h setupHost, f *setup.DoorFacts) {
 		}
 		f.Files = append(f.Files, x)
 	}
-	// devopsy's own drop-in in place, a config sshd refuses is another file's, which only its
-	// admin fixes: the door on the host goes once sshd takes it. A drop-in to write is checked
-	// by the run itself (sshd -t), devopsy's text replacing one edited into a refusal.
-	if host.SSHDRefuses != "" && !dropInChanges(*f) {
-		refuse(remote.SSHDRefusesMsg(host.SSHDRefuses), remote.SSHDRefusesFix, remote.SSHDRefusesCommand)
+	// A config sshd refuses is another file's unless the drop-in there has another text, which
+	// only its admin fixes: the door on the host goes once sshd takes it. A drop-in edited into
+	// a refusal is the run's to check (sshd -t), devopsy's text replacing it.
+	if host.SSHDRefuses != "" && !dropInEdited(*f) {
+		f.Refusals = append(f.Refusals, setup.Refusal{Item: setup.ItemPieces, Message: remote.SSHDRefusesMsg(host.SSHDRefuses),
+			Fix: remote.SSHDRefusesFix, Command: remote.SSHDRefusesCommand, Stops: setup.RefusalSSHD})
 	}
+}
+
+// dropInEdited says whether sshd's drop-in is there with another text than devopsy's, which
+// may be what sshd refuses.
+func dropInEdited(f setup.DoorFacts) bool {
+	return slices.ContainsFunc(f.Files, func(x setup.FileFact) bool {
+		return x.Path == remote.DoorSSHDropIn && !x.InSync && !x.Missing && x.Mode == ""
+	})
 }
 
 // dropInChanges says whether the pieces' run writes sshd's drop-in a new text, which has sshd

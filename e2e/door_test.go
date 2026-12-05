@@ -3238,7 +3238,7 @@ func TestDoorSudoKeepsNoVariable(t *testing.T) {
 func TestDoorPiecesWrittenAgain(t *testing.T) {
 	doorUser(t, "doorpieces")
 	const stale = "the door's pieces on the host differ from this devopsy's"
-	behind := "sshd has not read the door's drop-in since it last changed, " + remote.DoorSSHDropIn
+	behind := remote.SSHDBehindMsg + ", " + remote.DoorSSHDropIn + " or another of its files"
 	info := func() string {
 		t.Helper()
 		out, code := op(t, "/", "devopsy @devopsy@doorsrv: --server-info 2>&1")

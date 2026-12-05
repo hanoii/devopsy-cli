@@ -104,7 +104,7 @@ func TestProjectUsersSetupSaysNoPiecesInPlaceItNeverRead(t *testing.T) {
 func TestProjectUsersSetupPromisesNoReloadItCannotDo(t *testing.T) {
 	t.Parallel()
 	const note = "devopsy reloads sshd through systemd once its drop-in is in place"
-	planned := "sshd has not read " + remote.DoorSSHDropIn + " since it changed: devopsy reloads it"
+	planned := remote.SSHDBehindMsg + ": devopsy reloads it"
 	// The control, with systemd: these are the words, and devopsy does what they say.
 	s, host, space := doorSetupServer(t)
 	old := listeningSSHD(t, host, filepath.Join(filepath.Dir(s.root), "bin"))

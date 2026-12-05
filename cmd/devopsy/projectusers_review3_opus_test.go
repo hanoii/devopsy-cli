@@ -85,7 +85,7 @@ func TestServerInfoOffersNoReloadTheSetupCannotDo(t *testing.T) {
 	old()
 	info, _ := s.run(nil, "@devopsy@one:", "--server-info")
 	// The control: --server-info sees the sshd behind the drop-in.
-	i := strings.Index(info, "sshd has not read the door's drop-in since it last changed")
+	i := strings.Index(info, remote.SSHDBehindMsg)
 	if i < 0 {
 		t.Fatalf("the control, --server-info with sshd behind the drop-in:\n%s", info)
 	}
