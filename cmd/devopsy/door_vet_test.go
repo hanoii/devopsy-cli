@@ -18,6 +18,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
+	"github.com/hanoii/devopsy-cli/internal/setup"
 	"github.com/hanoii/devopsy-cli/internal/uids"
 )
 
@@ -557,6 +558,38 @@ func TestDoorUntoldExits(t *testing.T) {
 	} {
 		if got := doorUntold(c.args); got != c.want {
 			t.Errorf("%q: exit %d, want %d", c.args, got, c.want)
+		}
+	}
+	// The door run as another user than the deploy user (a sudo that took the rule's group as
+	// enough), refused before it reads the request, by the same exits.
+	//
+	// Bug (review, door-judge-codes): the owner's check, and W0001 after it, exit an ask's
+	// refusal (runDoor's unowned, 2) at a request handed over too, where every other refusal of
+	// one exits 1 (internals/door.md): that exit is the project user's command's, a release
+	// step's among them, and 2 is docs/local.md's usage error.
+	if os.Getuid() == 61000 {
+		t.Skip("the test's deploy user is this user")
+	}
+	root := t.TempDir()
+	write(t, filepath.Join(root, "etc/passwd"), "app:x:61000:61000::/home/app:/bin/sh\n", 0o644)
+	write(t, filepath.Join(root, setup.DeployUserFile), "app\n", 0o644)
+	for _, c := range []struct {
+		args []string
+		want int
+	}{
+		{[]string{"judge", "", "file", "", "/tree/prod"}, doorCouldNotTell},
+		{[]string{"compose", "", "file", "", "/tree/prod", "up"}, 1},
+		{[]string{"uids", "/tree/prod"}, doorAskRefused},
+	} {
+		cmd := exec.Command(binary, append([]string{"--door"}, c.args...)...)
+		cmd.Env = []string{"PATH=/usr/bin:/bin", remote.HostRootEnv + "=" + root}
+		out, err := cmd.CombinedOutput()
+		code := 0
+		if ee := (*exec.ExitError)(nil); errors.As(err, &ee) {
+			code = ee.ExitCode()
+		}
+		if code != c.want || !strings.Contains(string(out), "the door runs as app, the deploy user") {
+			t.Errorf("%q, run as another than the deploy user: exit %d, want %d, said:\n%s", c.args, code, c.want, out)
 		}
 	}
 }
