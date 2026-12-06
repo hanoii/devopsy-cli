@@ -1,6 +1,8 @@
 package remote
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -36,5 +38,33 @@ func TestDoorPiecesReadSaysSSHDsRefusalAfterItsNotices(t *testing.T) {
 		if !strings.Contains(got.SSHDRefuses, refusal) {
 			t.Errorf("%s: what sshd refuses is not in what devopsy says it said: %q", name, got.SSHDRefuses)
 		}
+	}
+}
+
+// BUG (review 5): the try keeps the drop-in there before only when its path leads to a file
+// ([ -e ]), so a link to nothing, which sshd refuses its config for (checked on OpenSSH 10.0:
+// "No such file or directory"), is not kept: the try writes devopsy's drop-in over it, and its
+// put-back removes that, the link gone, while it says devopsy changed nothing where sshd
+// refuses another file too. A link that leads to a file comes back as a copy
+// (TestDoorDropInPutBackKeepsALinkALink), by the same following of the link.
+func TestDoorDropInTryPutsBackALinkToNothing(t *testing.T) {
+	t.Parallel()
+	host, bin := sshdHost(t, refusesAnotherFile, time.Now().Add(-time.Hour))
+	if err := os.MkdirAll(filepath.Join(host, "run", "sshd"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// The admin's drop-in, a link whose file is gone.
+	const link = "../site/devopsy.conf"
+	drop := filepath.Join(host, DoorSSHDropIn)
+	if err := os.Symlink(link, drop); err != nil {
+		t.Fatal(err)
+	}
+	out, code := tryRun(t, host, bin)
+	// The control: sshd refused with devopsy's drop-in too, and the try said it changed nothing.
+	if code != RootSaid || !strings.Contains(out, "devopsy changed nothing") {
+		t.Fatalf("the try, sshd refusing another file (%d):\n%s", code, out)
+	}
+	if got, err := os.Readlink(drop); err != nil || got != link {
+		t.Errorf("the try said devopsy changed nothing, and the drop-in there before, a link to %s, is %q (%v):\n%s", link, got, err, out)
 	}
 }
