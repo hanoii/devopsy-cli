@@ -470,7 +470,7 @@ func readPieces(h setupHost, f *setup.DoorFacts) {
 	if fi, err := os.Lstat(h.path(remote.DoorDockerLink)); err == nil && fi.Mode()&os.ModeSymlink == 0 {
 		refuse(remote.DoorRealDockerMsg, remote.DoorRealDockerFix, "")
 	}
-	host, unread := doorPiecesStale(h, true)
+	host, unread := doorPiecesStale(h, true, true)
 	stale := host.Stale
 	f.SSHDBehind, f.SSHDListens, f.SSHDRefuses, f.DropInTakes = host.SSHDBehind, host.SSHDListens, host.SSHDRefuses, host.DropInTakes
 	if unread != "" {
@@ -496,23 +496,28 @@ func readPieces(h setupHost, f *setup.DoorFacts) {
 	}
 	// A config sshd refuses, with devopsy's drop-in as it writes it (checked on a copy of sshd's
 	// config, DoorPiecesRead), refuses every step, only its admin's to fix: add refuses such a
-	// server, so a setup applied in part over it is a state nobody chose. One sshd takes with
-	// devopsy's drop-in goes, whatever sshd says of the host's config now. The refusal names
+	// server, so a setup applied in part over it is a state nobody chose. The refusal names
 	// devopsy's drop-in only when sshd takes the host's config as it is: otherwise another file is
-	// what sshd refuses.
+	// what sshd refuses. A check that could not run refuses the pieces, and a config sshd refuses
+	// as it is still refuses every step, unless the check said sshd takes it with devopsy's
+	// drop-in and the pieces' step, which writes it, goes.
 	sshdRefuses := func(msg string) {
 		f.Refusals = append(f.Refusals, setup.Refusal{Item: setup.ItemPieces, Message: msg,
 			Fix: remote.SSHDRefusesFix, Command: remote.SSHDRefusesCommand, Stops: setup.RefusalSSHD})
 	}
 	switch {
-	case host.DropInRefuses != "" && host.SSHDRefuses == "":
+	case host.DropInRefuses != "" && host.DropInAtFault:
 		sshdRefuses(remote.DropInRefusesMsg(host.DropInRefuses))
 	case host.DropInRefuses != "":
 		sshdRefuses(remote.SSHDRefusesMsg(host.DropInRefuses))
-	case host.DropInUnchecked != "":
-		refuse(remote.DropInUncheckedMsg(host.DropInUnchecked), "", "")
-	case host.SSHDRefuses != "" && !host.DropInTakes:
-		sshdRefuses(remote.SSHDRefusesMsg(host.SSHDRefuses))
+	default:
+		if host.DropInUnchecked != "" {
+			refuse(remote.DropInUncheckedMsg(host.DropInUnchecked), "", "")
+		}
+		piecesGo := !slices.ContainsFunc(f.Refusals, func(r setup.Refusal) bool { return r.Item == setup.ItemPieces })
+		if host.SSHDRefuses != "" && !(host.DropInTakes && piecesGo) {
+			sshdRefuses(remote.SSHDRefusesMsg(host.SSHDRefuses))
+		}
 	}
 }
 

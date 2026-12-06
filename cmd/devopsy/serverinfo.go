@@ -166,7 +166,7 @@ func doorFacts(read string, pieces bool) *remote.DoorFacts {
 	}
 	if pieces {
 		h := setupHost{root: os.Getenv(remote.HostRootEnv)}
-		host, unread := doorPiecesStale(h, false)
+		host, unread := doorPiecesStale(h, false, false)
 		f.Stale, f.SSHDBehind, f.SSHDRefuses, f.StaleUnread = doorPiecesNames(host.Stale), host.SSHDBehind, host.SSHDRefuses, unread
 		f.NoSystemd = !systemdHere(h)
 	}
@@ -177,8 +177,9 @@ func doorFacts(read string, pieces bool) *remote.DoorFacts {
 // otherwise than this devopsy, its deploy user's, writes them (remote.DoorPieces), and sshd's
 // state, read as root (hostRun.read), or why they could not be read. With build the util image
 // is readied first (setup, add); without, they are read only where it is there already
-// (--server-info). --project-users setup writes them.
-func doorPiecesStale(h setupHost, build bool) (remote.DoorHost, string) {
+// (--server-info). With check sshd's check of devopsy's drop-in runs too (remote.DoorHost's
+// DropIn fields), which only the setup decides by. --project-users setup writes them.
+func doorPiecesStale(h setupHost, build, check bool) (remote.DoorHost, string) {
 	me, err := currentUser()
 	if err != nil {
 		return remote.DoorHost{}, err.Error()
@@ -186,8 +187,8 @@ func doorPiecesStale(h setupHost, build bool) (remote.DoorHost, string) {
 	pieces := remote.DoorPieces(me.Username, devopsyPath())
 	var out, errOut bytes.Buffer
 	// SYS_PTRACE and no AppArmor profile, or a /proc hiding other users' processes (the setup's
-	// own) hides sshd's; SYS_ADMIN for the drop-in's check in a mount namespace of its own.
-	run := hostRun{Ptrace: true, Mounts: true, Unconfined: true, Script: remote.DoorPiecesRead, Args: remote.DoorPiecesArgs(h.root, pieces), Stderr: &errOut}
+	// own) hides sshd's; SYS_ADMIN only for the drop-in's check, in a mount namespace of its own.
+	run := hostRun{Ptrace: true, Mounts: check, Unconfined: true, Script: remote.DoorPiecesRead, Args: remote.DoorPiecesArgs(h.root, check, pieces), Stderr: &errOut}
 	if err := run.read(context.Background(), build, "building devopsy's util image, to read the door's pieces on the host as root", &out, func(err error) error {
 		return fmt.Errorf("its run as root: %w %s", err, strings.TrimSpace(errOut.String()))
 	}); err != nil {

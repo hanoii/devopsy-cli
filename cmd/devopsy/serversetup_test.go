@@ -48,6 +48,10 @@ func setupServer(t *testing.T) (*syncSetup, string) {
 		t.Fatal(err)
 	}
 	write(t, filepath.Join(host, "run", "systemd", "system", ".keep"), "", 0o644)
+	// Every host has a /tmp, where the drop-in's check mounts its copy.
+	if err := os.MkdirAll(filepath.Join(host, "tmp"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	write(t, filepath.Join(host, "invocation"), "inv1\n", 0o644)
 	for _, k := range setup.BufferKeys {
 		write(t, filepath.Join(host, setup.BufferPath(k)), "212992\n", 0o644)

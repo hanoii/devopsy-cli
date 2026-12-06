@@ -1143,6 +1143,52 @@ func TestProjectUsersSetupAppliesWhatItsFactsSayGoesWhileSSHDRefuses(t *testing.
 	}
 }
 
+// A config sshd refuses stops every step, said with what sshd said, unless sshd takes it with
+// devopsy's drop-in and the pieces' step, which writes it, goes: a check of the drop-in that
+// could not run (a directory where it goes, no mount namespace allowed) never said sshd takes
+// it, and pieces refused for something else (a real docker where the door's goes) write no
+// drop-in, so a setup applied in part would leave a server add refuses.
+func TestProjectUsersSetupStopsEveryStepWhileSSHDRefusesItsConfig(t *testing.T) {
+	t.Parallel()
+	const refusal = `echo "/etc/ssh/sshd_config.d/zz.conf: line 1: Bad configuration option: Bogus" >&2; exit 255`
+	for name, c := range map[string]struct {
+		sshd string
+		more func(s *syncSetup, host string)
+	}{
+		"a directory where the drop-in goes": {refusal, func(_ *syncSetup, host string) {
+			if err := os.MkdirAll(filepath.Join(host, remote.DoorSSHDropIn), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		"no mount namespace allowed": {refusal, func(s *syncSetup, _ string) {
+			replaceFake(t, filepath.Join(filepath.Dir(s.root), "bin", "unshare"), "#!/bin/sh\necho 'unshare: unshare failed: Operation not permitted' >&2\nexit 1\n")
+		}},
+		// sshd takes its config with devopsy's drop-in, which these pieces would not write.
+		"a real docker where the door's goes": {`grep -qs AuthorizedKeysCommandUser "$` + remote.HostRootEnv + remote.DoorSSHDropIn + `" || { ` + refusal + `; }`, func(_ *syncSetup, host string) {
+			write(t, filepath.Join(host, remote.DoorDockerLink), "#!/bin/sh\n", 0o755)
+		}},
+	} {
+		s, host, space := doorSetupServer(t)
+		c.more(s, host)
+		write(t, filepath.Join(host, "usr", "sbin", "sshd"), "#!/bin/sh\n"+c.sshd+"\n", 0o755)
+		f := doorFactsOf(t, s, space)
+		// The control: sshd's refusal read, the pieces refused.
+		if f.SSHDRefuses == "" || f.Goes(setup.StepPieces) {
+			t.Fatalf("%s: the control, the facts (refuses %q, takes %v): %+v", name, f.SSHDRefuses, f.DropInTakes, f.Refusals)
+		}
+		if !f.NoneGoes() {
+			t.Errorf("%s: the facts let steps go over a config sshd refuses: %+v", name, f.Refusals)
+		}
+		out, code := s.run(nil, "@devopsy@one:", "--project-users", "setup", space, "--yes")
+		if !strings.Contains(out, remote.SSHDRefusesMsg("/etc/ssh/sshd_config.d/zz.conf")) {
+			t.Errorf("%s: the setup does not say sshd refuses its config (%d):\n%s", name, code, out)
+		}
+		if fileExists(space) || strings.Contains(out, "hid each user's processes from the others") {
+			t.Errorf("%s: the setup changed the server over a config sshd refuses (%d):\n%s", name, code, out)
+		}
+	}
+}
+
 // Something other than a file or a link where sshd's drop-in goes (a directory, a link to one)
 // refuses the pieces in the facts, before anything is written, sshd's check unable to write the
 // drop-in in its copy: the plan says so, and the apply writes no sudo rules before failing on the

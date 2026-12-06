@@ -492,8 +492,8 @@ choice. It sets:
   that is devopsy at `/usr/local/bin/docker`, a project user's login
   shell, and sshd's part, which asks devopsy for a project user's keys
   (`/etc/ssh/sshd_config.d/devopsy.conf`, checked with the rest of
-  sshd's configuration by `sshd -t` on a copy of `/etc/ssh`, so the
-  host's files do not change for the check). A piece that differs from this devopsy's, one edited by
+  sshd's configuration by `sshd -t` on a copy of its directory, so the
+  host's files do not change for the check, wherever a link puts it). A piece that differs from this devopsy's, one edited by
   hand included, is written again: after devopsy is upgraded on a
   server, its older pieces stay until the setup runs. They need no
   systemd: on a host without it, the setup puts them, refuses the rest,

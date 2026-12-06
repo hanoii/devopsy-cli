@@ -158,11 +158,10 @@ func DoorPieces(deploy, devopsy string) []DoorPiece {
 // (no link, which put replaces) and "file" for one with another text; "other" for something else there (a file where a link
 // goes, a directory), and "none" for nothing. A text is compared by cmp, as put does, which
 // every server has, where a hash's tool may be missing. Then sshd's line (sshdState), and the
-// drop-in's check (dropInTakes) when its text differs: DoorDropInTakes, DoorDropInRefused or
-// DoorDropInUnchecked with what was said, DoorDropInSame when nothing is to check (the drop-in's
-// text in place, or no sshd).
-var DoorPiecesRead = modeIs + sshdDump + sshdSaid + dropInTakes + `host_root=$1; shift
-drop_st= drop_t=
+// drop-in's line: its check (dropInTakes) when the second argument is "check", else
+// DoorDropInUnasked.
+var DoorPiecesRead = modeIs + sshdDump + sshdSaid + dropInTakes + `host_root=$1 check=$2; shift 2
+drop_t=
 while [ $# -gt 0 ]; do
   a=$1; shift
   p=${a#?:}
@@ -177,7 +176,7 @@ while [ $# -gt 0 ]; do
         elif [ -L "$host_root$p" ]; then st=file
         else st=mode; fi
       elif [ -e "$host_root$p" ] || [ -L "$host_root$p" ]; then st=other; else st=none; fi
-      [ "$p" != ` + DoorSSHDropIn + ` ] || drop_st=$st drop_t=$t
+      [ "$p" != ` + DoorSSHDropIn + ` ] || drop_t=$t
       echo "$st" ;;
   esac
 done
@@ -190,13 +189,17 @@ elif behind; then
 else
   echo ` + DoorSSHDRead + `
 fi
-case $drop_st in
-  same | mode | '') echo ` + Quote(DoorDropInSame) + ` ;;
-  *) if ! command -v sshd >/dev/null 2>&1; then echo ` + Quote(DoorDropInSame) + `
-    elif drop_in_takes "$drop_t"; then echo ` + Quote(DoorDropInTakes) + `
-    elif [ $? -eq 1 ]; then printf '%s %s\n' ` + Quote(DoorDropInRefused) + ` "$said"
-    else printf '%s %s\n' ` + Quote(DoorDropInUnchecked) + ` "$said"; fi ;;
-esac
+if [ "$check" != check ]; then echo ` + Quote(DoorDropInUnasked) + `
+else
+  drop_in_takes "$drop_t" && dt=0 || dt=$?
+  case $dt in
+    0) echo ` + Quote(DoorDropInTakes) + ` ;;
+    1) printf '%s %s\n' ` + Quote(DoorDropInRefused) + ` "$said" ;;
+    3) printf '%s %s\n' ` + Quote(DoorDropInConfigRefused) + ` "$said" ;;
+    4) echo ` + Quote(DoorDropInSame) + ` ;;
+    *) printf '%s %s\n' ` + Quote(DoorDropInUnchecked) + ` "$said" ;;
+  esac
+fi
 `
 
 // sshdPidFile reads sshd's config as sshd -T resolves it (sshd_dump), under $host_root:
@@ -261,70 +264,104 @@ sshd_check() {
 `
 
 // dropInTakes defines drop_in_takes <text>: whether sshd takes its config with text as
-// devopsy's drop-in, checked by sshd -t in a mount namespace of the run's own (unshare -m, the
-// run's SYS_ADMIN) where /etc/ssh is a copy on a tmpfs with that drop-in: the host's files never
-// change, and the copy goes with the namespace whatever ends the run, a kill included. A host
-// with no privilege separation directory (a socket's sshd not started) gets one there too, and
-// one with no /etc/ssh (an sshd built to read its config elsewhere) is checked as it is, since
-// the drop-in there changes nothing sshd reads. It
-// returns 0 when sshd takes it; 1 when it refuses, $said what it said; 2 when the check could not
-// run (no mount allowed, the drop-in's path a directory), $said why.
+// devopsy's drop-in, the one judgment of it for the read (DoorPiecesRead) and the pieces' run
+// (DoorPiecesScript). It checks by sshd -t in a mount namespace of the run's own (unshare -m, the
+// run's SYS_ADMIN, dropInCheck), on a copy of the directory the drop-in lands in, so the host's
+// files never change, and the copy goes with the namespace whatever ends the run, a kill
+// included. It returns 0 when sshd takes it; 1 when it refuses it and takes the host's config as
+// it is, so devopsy's drop-in is what it refuses; 3 when it refuses either; each $said what sshd
+// said with the drop-in; 2 when the check could not run, $said why; 4 when nothing is to check:
+// no sshd, or the drop-in's text already there, which is all sshd reads of it.
 var dropInTakes = `drop_in_takes() {
+  command -v sshd >/dev/null 2>&1 || return 4
+  [ -z "$1" ] && return 4
+  if [ -f "$host_root"` + DoorSSHDropIn + ` ] && printf '%s' "$1" | cmp -s - "$host_root"` + DoorSSHDropIn + `; then
+    return 4
+  fi
   _dt=$(unshare -m sh -c ` + Quote(dropInCheck) + ` sh "$host_root" "$1" 2>&1) && _ds=0 || _ds=$?
   if printf '%s\n' "$_dt" | grep -qx ` + dropInChecking + `; then
     said=$(printf '%s\n' "$_dt" | awk 'f; $0 == "` + dropInChecking + `" { f = 1 }' | sshd_said)
-    [ "$_ds" -ne 0 ] || return 0
-    return 1
+    case $_ds in
+      0) return 0 ;;
+      1) return 1 ;;
+      4) return 3 ;;
+    esac
   fi
   said=$(printf '%s\n' "$_dt" | sshd_said)
   return 2
 }
 `
 
-// dropInChecking is the line dropInCheck prints once its copy is in place, right before sshd -t:
-// what follows is sshd's.
+// dropInChecking is the line dropInCheck prints once its copy is in place, right before what
+// sshd said with it: what follows is sshd's.
 const dropInChecking = "devopsy-drop-in-check"
 
 // dropInCheck is drop_in_takes's script in its mount namespace, its arguments the host root and
-// the drop-in's text.
+// the drop-in's text. sshd checks the host's config as it is first. Where it says its privilege
+// separation directory is missing (a socket's sshd not started yet), a tmpfs over that
+// directory's parent gives it one, and it checks again. Then the directory the drop-in lands
+// in, as the host resolves it (a link on the way followed, the drop-in's own directory or, with
+// none, /etc/ssh), is copied to a tmpfs, the drop-in written in the copy, the copy bound over
+// it, and sshd checks once more: nothing is written but into what the check made, whatever is
+// a link. A host with no /etc/ssh (an sshd built to read its config elsewhere) is checked as it
+// is, since the drop-in there changes nothing sshd reads. Once it printed what sshd said with
+// the drop-in it exits 0 when sshd took the config with it, 1 when it took it only without, 4
+// when it took neither; before, any failure means the check could not run. Every mount is
+// -n, so a util-linux mount writes nothing of it on the host (/run/mount).
 var dropInCheck = `set -e
 r=$1
-c=$r/tmp/devopsy-ssh
+o=$(sshd -t 2>&1) && hs=0 || hs=$?
+p=$(printf '%s\n' "$o" | tr -d '\r' | sed -n 's/.*Missing privilege separation directory: *//p' | head -n 1)
+if [ -n "$p" ] && [ ! -e "$r$p" ]; then
+  mount -n -t tmpfs devopsy-run "$r${p%/*}"
+  mkdir -p -m 755 "$r$p"
+  o=$(sshd -t 2>&1) && hs=0 || hs=$?
+fi
+if [ -d "$r` + DoorSSHDropIn + `" ]; then
+  echo "` + DoorSSHDropIn + ` is a directory"
+  exit 3
+fi
 if [ -d "$r/etc/ssh" ]; then
-  mount -t tmpfs devopsy-drop-in "$r/tmp"
-  cp -a "$r/etc/ssh" "$c"
-  d=$c` + strings.TrimPrefix(DoorSSHDropIn, "/etc/ssh") + `
-  if [ -d "$d" ]; then
-    echo "` + DoorSSHDropIn + ` is a directory"
-    exit 3
-  fi
+  e=` + path.Dir(DoorSSHDropIn) + `
+  [ -d "$r$e" ] || e=/etc/ssh
+  t=$(cd -P "$r$e" && pwd -P)
+  mount -n -t tmpfs devopsy-drop-in "$r/tmp"
+  c=$r/tmp/devopsy-ssh
+  cp -a "$t" "$c"
+  d=` + DoorSSHDropIn + `
+  d=$c${d#"$e"}
   mkdir -p "${d%/*}"
   rm -f "$d"
   printf '%s' "$2" >"$d"
   chmod 644 "$d"
-  mount --bind "$c" "$r/etc/ssh"
+  mount -n --bind "$c" "$t"
 fi
-if [ ! -d "$r/run/sshd" ]; then
-  mount -t tmpfs devopsy-run "$r/run"
-  mkdir -m 755 "$r/run/sshd"
-fi
+w=$(sshd -t 2>&1) && ws=0 || ws=$?
 echo ` + dropInChecking + `
-exec sshd -t
+printf '%s\n' "$w"
+[ "$ws" -ne 0 ] || exit 0
+[ "$hs" -ne 0 ] || exit 1
+exit 4
 `
 
-// DoorDropInTakes, DoorDropInRefused, DoorDropInUnchecked and DoorDropInSame are
-// DoorPiecesRead's line of the drop-in's check (dropInTakes): sshd takes its config with
-// devopsy's drop-in, refuses it (followed by what it said), the check could not run (followed by
-// why), or nothing was to check.
+// DoorDropInTakes, DoorDropInRefused, DoorDropInConfigRefused, DoorDropInUnchecked,
+// DoorDropInSame and DoorDropInUnasked are DoorPiecesRead's line of the drop-in's check
+// (dropInTakes): sshd takes its config with devopsy's drop-in; refuses it with the drop-in only
+// (followed by what it said), or without it too (the same); the check could not run (followed by
+// why); nothing was to check; or the check was not asked.
 const (
-	DoorDropInTakes     = "drop-in takes"
-	DoorDropInRefused   = "drop-in refused"
-	DoorDropInUnchecked = "drop-in unchecked"
-	DoorDropInSame      = "drop-in same"
+	DoorDropInTakes         = "drop-in takes"
+	DoorDropInRefused       = "drop-in refused"
+	DoorDropInConfigRefused = "drop-in config-refused"
+	DoorDropInUnchecked     = "drop-in unchecked"
+	DoorDropInSame          = "drop-in same"
+	DoorDropInUnasked       = "drop-in unasked"
 )
 
 // DropInRefusesMsg says sshd refuses its config with devopsy's drop-in, said what it said.
-func DropInRefusesMsg(said string) string { return "sshd refuses its config with devopsy's drop-in: " + said }
+func DropInRefusesMsg(said string) string {
+	return "sshd refuses its config with devopsy's drop-in: " + said
+}
 
 // DropInUncheckedMsg says devopsy could not check its drop-in with sshd, said why.
 func DropInUncheckedMsg(why string) string {
@@ -355,9 +392,12 @@ const (
 )
 
 // DoorPiecesArgs are DoorPiecesRead's arguments for pieces, on the host whose root is
-// hostRoot ("" on the host itself).
-func DoorPiecesArgs(hostRoot string, pieces []DoorPiece) []string {
-	args := []string{hostRoot}
+// hostRoot ("" on the host itself), with the drop-in's check when check is set.
+func DoorPiecesArgs(hostRoot string, check bool, pieces []DoorPiece) []string {
+	args := []string{hostRoot, ""}
+	if check {
+		args[1] = "check"
+	}
 	for _, p := range pieces {
 		switch {
 		case p.Group != "":
@@ -380,9 +420,11 @@ type DoorHost struct {
 	SSHDBehind  bool
 	SSHDRefuses string
 	// DropInTakes: sshd takes its config with devopsy's drop-in, whose text differs on the host;
-	// DropInRefuses what sshd said refusing it; DropInUnchecked why the check could not run.
+	// DropInRefuses what sshd said refusing it, DropInAtFault when it takes the host's config as
+	// it is, so devopsy's drop-in is what it refuses; DropInUnchecked why the check could not run.
 	DropInTakes     bool
 	DropInRefuses   string
+	DropInAtFault   bool
 	DropInUnchecked string
 }
 
@@ -408,10 +450,12 @@ func DoorPiecesStale(pieces []DoorPiece, read string) (DoorHost, error) {
 	case drop == DoorDropInTakes:
 		h.DropInTakes = true
 	case strings.HasPrefix(drop, DoorDropInRefused+" "):
-		h.DropInRefuses = strings.TrimPrefix(drop, DoorDropInRefused+" ")
+		h.DropInRefuses, h.DropInAtFault = strings.TrimPrefix(drop, DoorDropInRefused+" "), true
+	case strings.HasPrefix(drop, DoorDropInConfigRefused+" "):
+		h.DropInRefuses = strings.TrimPrefix(drop, DoorDropInConfigRefused+" ")
 	case strings.HasPrefix(drop, DoorDropInUnchecked+" "):
 		h.DropInUnchecked = strings.TrimPrefix(drop, DoorDropInUnchecked+" ")
-	case drop != DoorDropInSame:
+	case drop != DoorDropInSame && drop != DoorDropInUnasked:
 		return DoorHost{}, fmt.Errorf("the read of the door's pieces gave %d lines for %d pieces, sshd's and the drop-in's check", len(lines), len(pieces))
 	}
 	refuses, refused := strings.CutPrefix(sshd, DoorSSHDRefused+" ")
@@ -645,7 +689,8 @@ elif unread; then
     ` + sshdRefusesLine(SSHDRefusesMsg("$said")+", so devopsy did not reload it ($unit)") + `
     echo ` + DoorSSHDPending + `
     exit ` + strconv.Itoa(RootSaid) + `
-  elif ! { mark=$(mktemp "$host_root/run/devopsy-sshd-reload.XXXXXX") && touch -r "$host_root$spf" "$mark"; }; then
+  elif ! { trap '[ -z "${mark:-}" ] || rm -f "$mark"' EXIT && trap 'exit 1' HUP INT TERM &&
+    mark=$(mktemp "$host_root/run/devopsy-sshd-reload.XXXXXX") && touch -r "$host_root$spf" "$mark"; }; then
     ` + echoLine(report.ErrorLevel, "devopsy could not write the mark its reload of sshd is checked against in /run, so it did not reload it ($unit)", report.Fix(SSHDReloadByHand)) + `
     echo ` + DoorSSHDPending + `
     exit ` + strconv.Itoa(RootSaid) + `
@@ -655,7 +700,6 @@ elif unread; then
     echo ` + DoorSSHDPending + `
     exit ` + strconv.Itoa(RootSaid) + `
   else
-    trap 'rm -f "$mark"' EXIT
     n=0
     while [ "$n" -lt 50 ] && { pid_same || [ "$(head -n 1 "$host_root$spf" 2>/dev/null || :)" != "$(sd show -p MainPID --value "$unit" 2>/dev/null || :)" ]; }; do
       if [ "$n" -eq 0 ]; then
@@ -756,24 +800,19 @@ if [ ! -L "$host_root"` + DoorDockerLink + ` ] && [ -e "$host_root"` + DoorDocke
   ` + echoLine(report.ErrorLevel, DoorRealDockerMsg, report.Fix(DoorRealDockerFix)) + `
   exit ` + strconv.Itoa(RootSaid) + `
 fi
-` + sshdDump + sshdSaid + dropInTakes + `drop_text=` + Quote(drop.Text) + `
-if command -v sshd >/dev/null 2>&1 && ! { [ -f "$host_root"` + drop.Path + ` ] && printf '%s' "$drop_text" | cmp -s - "$host_root"` + drop.Path + `; }; then
-  if drop_in_takes "$drop_text"; then :
-  elif [ $? -eq 1 ]; then
-    refused=$said
-    if sshd_check; then
-      said=$refused
-      ` + sshdRefusesLine(DropInRefusesMsg("$said")+", so devopsy changed nothing") + `
-    else
-      said=$refused
-      ` + sshdRefusesLine(SSHDRefusesMsg("$said")+", so devopsy changed nothing") + `
-    fi
-    exit ` + strconv.Itoa(RootSaid) + `
-  else
+` + sshdDump + sshdSaid + dropInTakes + `drop_in_takes ` + Quote(drop.Text) + ` && dt=0 || dt=$?
+case $dt in
+  0 | 4) ;;
+  1)
+    ` + sshdRefusesLine(DropInRefusesMsg("$said")+", so devopsy changed nothing") + `
+    exit ` + strconv.Itoa(RootSaid) + ` ;;
+  3)
+    ` + sshdRefusesLine(SSHDRefusesMsg("$said")+", so devopsy changed nothing") + `
+    exit ` + strconv.Itoa(RootSaid) + ` ;;
+  *)
     ` + echoLine(report.ErrorLevel, DropInUncheckedMsg("$said")+", so devopsy changed nothing") + `
-    exit ` + strconv.Itoa(RootSaid) + `
-  fi
-fi
+    exit ` + strconv.Itoa(RootSaid) + ` ;;
+esac
 ` + doorGroups(true) + hostPut + doorPieceSh + mkdirs + `
 ` + puts + `wrote=
 if ` + dropInPiece(drop) + `; then wrote=1; fi

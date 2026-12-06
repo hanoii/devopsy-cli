@@ -133,7 +133,7 @@
 
 ## Root on the host
 
-- Every root step on a host is one `hostRun`, declaring what it needs (a writable root, the host's network, `NET_ADMIN`, the pid and cgroup namespaces, `SYS_ADMIN` for a mount namespace of its own) and getting nothing more; `remote.EndUserArgs` is apart, as it runs devopsy itself.
+- Every root step on a host is one `hostRun`, declaring what it needs (a writable root, the host's network, `NET_ADMIN`, the pid and cgroup namespaces, `SYS_ADMIN` for a mount namespace of its own, only in a run that makes one) and getting nothing more; `remote.EndUserArgs` is apart, as it runs devopsy itself.
 - An apply is one root run of `SetupRootScript`, its arguments what to put, the root to make or give, the buffers to raise, and the restart or the marker; it prints a line per change, which the server's devopsy words.
 - That run has the host's network and `NET_ADMIN`, for `sysctl`, and its pid namespace, for `systemctl`: systemd refuses a peer it cannot see. Docker's own AppArmor profile, `docker-default`, refuses neither.
 - The root script's system paths sit under its host root argument, "" on a host (`remote.HostRootEnv` in tests), so its tests run it on a temporary directory; the release root is passed as the host names it.

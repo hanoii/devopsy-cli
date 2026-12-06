@@ -1867,3 +1867,58 @@ func TestServerInfoOffersNoReloadTheSetupCannotDo(t *testing.T) {
 		t.Errorf("--server-info offers the setup to reload an sshd behind the drop-in, which on a host with no systemd reloads nothing:\n%s\nthe setup (%d):\n%s", entry, code, fixed)
 	}
 }
+
+// piecesReadRun is the docker call of the door's pieces' read (remote.DoorPiecesRead) in a
+// fake docker's log, its first line alone, the rest being its script: "" when the log has none.
+func piecesReadRun(docker string) string {
+	// The read's own words, which the pieces' run (remote.DoorPiecesScript) does not hold.
+	i := strings.Index(docker, "echo "+remote.DoorSSHDNone+"\n")
+	if i < 0 {
+		return ""
+	}
+	j := strings.LastIndex(docker[:i], " chroot /host ")
+	if j < 0 {
+		return ""
+	}
+	return docker[strings.LastIndex(docker[:j], "\n")+1 : j]
+}
+
+// Only the setup's read of the door's pieces holds SYS_ADMIN and has sshd check devopsy's
+// drop-in in a mount namespace: --server-info reads the pieces as root without either, since it
+// decides nothing by the check (a root run gets what it needs and nothing more, hostRun), and
+// --project-users add's read is the same call.
+func TestServerInfoReadsThePiecesWithNoCheckOfTheDropIn(t *testing.T) {
+	t.Parallel()
+	s, host, space := doorSetupServer(t)
+	bin := filepath.Join(filepath.Dir(s.root), "bin")
+	if out, code := s.run(nil, "@devopsy@one:", "--project-users", "setup", space, "--yes"); code != 0 {
+		t.Fatalf("the setup (%d):\n%s", code, out)
+	}
+	// The drop-in edited by hand: its text differs, which the setup's read has sshd check.
+	drop := filepath.Join(host, remote.DoorSSHDropIn)
+	write(t, drop, readString(drop)+"# edited\n", 0o644)
+	// Each mount namespace made is counted on the host.
+	unshared := filepath.Join(host, "unshared")
+	replaceFake(t, filepath.Join(bin, "unshare"), "#!/bin/sh\necho unshare >>"+remote.Quote(unshared)+"\n"+strings.TrimPrefix(readString(filepath.Join(bin, "unshare")), "#!/bin/sh\n"))
+	// The control: the setup's facts read the pieces with SYS_ADMIN, and the check runs.
+	s.logs()
+	f := doorFactsOf(t, s)
+	docker, _ := s.logs()
+	if run := piecesReadRun(docker); !f.DropInTakes || !strings.Contains(run, " --cap-add SYS_ADMIN ") || readString(unshared) == "" {
+		t.Fatalf("the control, the setup's facts over an edited drop-in (takes %v, namespaces made %q):\n%s", f.DropInTakes, readString(unshared), run)
+	}
+	replaceFake(t, unshared, "")
+	out, code := s.run(nil, "@devopsy@one:", "--server-info")
+	docker, _ = s.logs()
+	run := piecesReadRun(docker)
+	// The control: the pieces read as root, and said to differ.
+	if run == "" || !strings.Contains(out, "the door's pieces on the host differ from this devopsy's") {
+		t.Fatalf("the control, the pieces read and said to differ (%d):\n%s\n%s", code, out, run)
+	}
+	if strings.Contains(run, " --cap-add SYS_ADMIN ") {
+		t.Errorf("--server-info's read of the door's pieces holds SYS_ADMIN, for a check whose verdict it drops:\n%s", run)
+	}
+	if readString(unshared) != "" {
+		t.Errorf("--server-info's read of the door's pieces made a mount namespace and had sshd check devopsy's drop-in, for a verdict it drops:\n%s", out)
+	}
+}

@@ -429,7 +429,7 @@ func addProjectUser(d *remote.Door, project, who, entry, ref string) int {
 	}
 	// The door's pieces on the host as this devopsy writes them (--project-users setup's): a
 	// user made beside an older devopsy's would be served by rules this one does not write.
-	host, unread := doorPiecesStale(setupHost{root: os.Getenv(remote.HostRootEnv)}, true)
+	host, unread := doorPiecesStale(setupHost{root: os.Getenv(remote.HostRootEnv)}, true, false)
 	if unread != "" {
 		report.Fail(&report.Failure{Msg: "the door's pieces on the host could not be read: no project user made", Details: []string{unread}})
 		return 1

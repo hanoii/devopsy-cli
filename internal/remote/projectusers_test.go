@@ -67,7 +67,7 @@ func TestDoorPiecesScript(t *testing.T) {
 	last := -1
 	for _, step := range []string{
 		// sshd checks devopsy's drop-in, on a copy of its config, before anything is written.
-		"sshd would ignore its own keys", "is a real docker", `drop_in_takes "$drop_text"`, "groupadd --system",
+		"sshd would ignore its own keys", "is a real docker", "&& dt=0 || dt=$?", "groupadd --system",
 		"piece /etc/sudoers.d/devopsy-projects 440 'visudo -cqf \"$1\"'", "piece /usr/local/libexec/devopsy-authorized-keys 755 'sh -n \"$1\"'",
 		"if piece /etc/ssh/sshd_config.d/devopsy.conf 644 'true'",
 		// sshd checks its config right before each reload, a drop-in unchanged included.
@@ -204,7 +204,7 @@ func TestDoorPiecesStale(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	out, err := exec.Command("sh", append([]string{"-c", DoorPiecesRead, "sh"}, DoorPiecesArgs(host, pieces)...)...).Output()
+	out, err := exec.Command("sh", append([]string{"-c", DoorPiecesRead, "sh"}, DoorPiecesArgs(host, true, pieces)...)...).Output()
 	if err != nil {
 		t.Fatalf("the read: %v", err)
 	}
@@ -238,7 +238,7 @@ func TestDoorPiecesStale(t *testing.T) {
 	if err := os.Chtimes(at("run/sshd.pid"), old, old); err != nil {
 		t.Fatal(err)
 	}
-	c := exec.Command("sh", append([]string{"-c", DoorPiecesRead, "sh"}, DoorPiecesArgs(host, pieces)...)...)
+	c := exec.Command("sh", append([]string{"-c", DoorPiecesRead, "sh"}, DoorPiecesArgs(host, true, pieces)...)...)
 	c.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
 	if out, err := c.Output(); err != nil {
 		t.Fatalf("the read: %v", err)
@@ -249,7 +249,7 @@ func TestDoorPiecesStale(t *testing.T) {
 	if err := os.Remove(at("proc/4242")); err != nil {
 		t.Fatal(err)
 	}
-	c = exec.Command("sh", append([]string{"-c", DoorPiecesRead, "sh"}, DoorPiecesArgs(host, pieces)...)...)
+	c = exec.Command("sh", append([]string{"-c", DoorPiecesRead, "sh"}, DoorPiecesArgs(host, true, pieces)...)...)
 	c.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
 	if out, err := c.Output(); err != nil {
 		t.Fatalf("the read: %v", err)
@@ -698,6 +698,9 @@ esac`,
 			}
 		}
 		writeMountFakes(t, bin)
+		if err := os.MkdirAll(filepath.Join(host, "tmp"), 0o755); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.MkdirAll(filepath.Join(host, filepath.Dir(DoorSSHDropIn)), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -767,6 +770,10 @@ esac`,
 		"an sshd not back, there, its pid file dated ahead": {state{stuck: true, ahead: true}, 0, "warning: devopsy cannot tell whether sshd read", 1},
 	} {
 		out, code, host := run(c.st, "")
+		// The reload's mark goes however the run ends, a reload refused included.
+		if left, _ := filepath.Glob(filepath.Join(host, "run", "devopsy-sshd-reload.*")); len(left) > 0 {
+			t.Errorf("%s: the reload's mark left on the host: %v", name, left)
+		}
 		pending := strings.Contains(out, "\n"+DoorSSHDPending+"\n")
 		if code != c.code || reloads(host) != c.reloads || !strings.Contains(out, c.said) || pending != (c.said != "") || strings.Contains(out, DoorSSHDReloaded) ||
 			!fileThere(filepath.Join(host, DoorSSHDropIn)) {
@@ -1006,7 +1013,7 @@ esac`,
 	})
 	writeMountFakes(t, bin)
 	write(t, pid, "4242\n")
-	for _, dir := range []string{"proc/4242", "run/systemd/system", filepath.Dir(DoorSSHDropIn)} {
+	for _, dir := range []string{"proc/4242", "run/systemd/system", "tmp", filepath.Dir(DoorSSHDropIn)} {
 		if err := os.MkdirAll(filepath.Join(host, dir), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -1038,7 +1045,7 @@ func hostReloads(host string) int {
 // sshdRead is what DoorPiecesRead finds of sshd on host, no piece asked.
 func sshdRead(t *testing.T, host, bin string) DoorHost {
 	t.Helper()
-	c := exec.Command("sh", "-c", DoorPiecesRead, "sh", host)
+	c := exec.Command("sh", append([]string{"-c", DoorPiecesRead, "sh"}, DoorPiecesArgs(host, false, nil)...)...)
 	c.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
 	out, err := c.Output()
 	if err != nil {
@@ -1057,7 +1064,7 @@ func sshdRead(t *testing.T, host, bin string) DoorHost {
 func dropInRun(t *testing.T, host, bin string) (string, int) {
 	t.Helper()
 	s := DoorPiecesScript("deploy", "/opt/bin/devopsy")
-	check, groups, write := strings.Index(s, "\ndrop_text="), strings.Index(s, "\nfor g in "), strings.Index(s, "\nwrote=\n")
+	check, groups, write := strings.Index(s, "\ndrop_in_takes "), strings.Index(s, "\nfor g in "), strings.Index(s, "\nwrote=\n")
 	if check < 0 || groups < check || write < groups {
 		t.Fatalf("the drop-in's lines not found in the pieces script:\n%s", s)
 	}
@@ -1072,7 +1079,7 @@ func dropInRun(t *testing.T, host, bin string) (string, int) {
 func dropInRead(t *testing.T, host, bin string) DoorHost {
 	t.Helper()
 	drop := []DoorPiece{doorDropInPiece("deploy", "/opt/bin/devopsy")}
-	c := exec.Command("sh", append([]string{"-c", DoorPiecesRead, "sh"}, DoorPiecesArgs(host, drop)...)...)
+	c := exec.Command("sh", append([]string{"-c", DoorPiecesRead, "sh"}, DoorPiecesArgs(host, true, drop)...)...)
 	c.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
 	out, err := c.Output()
 	if err != nil {
@@ -1085,37 +1092,61 @@ func dropInRead(t *testing.T, host, bin string) DoorHost {
 	return h
 }
 
-// hostTree is every entry under host's etc, run and tmp, a line each: its path, type, mode,
-// modification time, link target and text, by which a host left as it was is told. The three
-// directories' own times are left out: the fake mount (testfile.MountFakes) renames in them.
+// hostTree is every entry under host, a line each: its path, type, mode, modification time,
+// link target and text, by which a host left as it was is told.
 func hostTree(t *testing.T, host string) string {
 	t.Helper()
 	var b strings.Builder
-	for _, top := range []string{"etc", "run", "tmp"} {
-		_ = filepath.WalkDir(filepath.Join(host, top), func(p string, d fs.DirEntry, err error) error {
-			if err != nil || p == filepath.Join(host, top) {
-				return nil
-			}
-			fi, err := os.Lstat(p)
-			if err != nil {
-				return nil
-			}
-			target, _ := os.Readlink(p)
-			text := ""
-			if fi.Mode().IsRegular() {
-				text = readFile(p)
-			}
-			fmt.Fprintf(&b, "%s %v %d %q %q\n", strings.TrimPrefix(p, host), fi.Mode(), fi.ModTime().UnixNano(), target, text)
+	_ = filepath.WalkDir(host, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || p == host {
 			return nil
-		})
-	}
+		}
+		fi, err := os.Lstat(p)
+		if err != nil {
+			return nil
+		}
+		target, _ := os.Readlink(p)
+		text := ""
+		if fi.Mode().IsRegular() {
+			text = readFile(p)
+		}
+		fmt.Fprintf(&b, "%s %v %d %q %q\n", strings.TrimPrefix(p, host), fi.Mode(), fi.ModTime().UnixNano(), target, text)
+		return nil
+	})
 	return b.String()
+}
+
+// sshd's check of devopsy's drop-in sees the host's /run, where an Include, a host key or a
+// socket may be, unless sshd says its privilege separation directory is missing (a socket's sshd
+// not started yet): only then does a tmpfs over that directory's parent give it one, wherever
+// sshd says it is, the host left as it was. Its name is sshd's own, never a distribution's.
+func TestDoorDropInCheckGivesSSHDItsDirectoryOnlyWhereItSaysSo(t *testing.T) {
+	t.Parallel()
+	for name, needs := range map[string]string{
+		// No /run/sshd on the host, which this sshd does not use: it reads the host's /run.
+		"an sshd reading a file in /run":  `[ -f "$(dirname "$0")/../run/included.conf" ] || { echo "/etc/ssh/sshd_config line 1: Include /run/included.conf: not found" >&2; exit 255; }`,
+		"an sshd missing /run/sshd":       `[ -d "$(dirname "$0")/../run/sshd" ] || { echo "Missing privilege separation directory: /run/sshd" >&2; exit 255; }`,
+		"an sshd missing /var/empty/sshd": `[ -d "$(dirname "$0")/../var/empty/sshd" ] || { echo "Missing privilege separation directory: /var/empty/sshd" >&2; exit 255; }`,
+	} {
+		host, bin := sshdHost(t, "case $1 in\n  -T) echo \"pidfile /run/sshd.pid\" ;;\n  -t) "+needs+" ;;\nesac", time.Now().Add(-time.Hour))
+		write(t, filepath.Join(host, "run", "included.conf"), "")
+		if err := os.MkdirAll(filepath.Join(host, "var", "empty"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		before := hostTree(t, host)
+		if h := dropInRead(t, host, bin); !h.DropInTakes {
+			t.Errorf("%s: the read's check %+v, want takes", name, h)
+		}
+		if after := hostTree(t, host); after != before {
+			t.Errorf("%s: the read changed the host:\nbefore:\n%safter:\n%s", name, before, after)
+		}
+	}
 }
 
 // sshd's check of devopsy's drop-in, in the read and in the pieces' run before anything is
 // written, runs on a copy of sshd's config the host never sees: whatever the drop-in there is (an
 // admin's text, a link to a file a configuration tool keeps, a link to nothing, none, no
-// sshd_config.d at all) and whatever sshd says, every file, link and time under etc, run and tmp
+// sshd_config.d at all) and whatever sshd says, every file, link and time under the host root
 // is as it was after the read, and after the run that sshd refuses, which says so with sshd's
 // words, naming devopsy's drop-in only where sshd takes the host's config as it is, and writes
 // nothing. A drop-in sshd takes is written by the run; a path the check cannot
@@ -1136,6 +1167,8 @@ func TestDoorDropInCheckLeavesTheHostAsItWas(t *testing.T) {
 		link    string // what the drop-in there before links to, from its directory
 		dir     bool   // a directory at the link's target, or at the drop-in's path
 		noDir   bool   // no sshd_config.d on the host
+		linked  string // a directory on the way to the drop-in moved elsewhere, a link to it left
+		abs     bool   // that link absolute, else relative
 		sshd    string
 		noMount bool // mounts refused
 		want    want
@@ -1152,6 +1185,14 @@ func TestDoorDropInCheckLeavesTheHostAsItWas(t *testing.T) {
 		"a directory at the drop-in's path":               {dir: true, sshd: refusesBogus, want: unchecked, said: DoorSSHDropIn + " is a directory"},
 		"a link to a directory":                           {link: "../site", dir: true, sshd: refusesBogus, want: unchecked, said: DoorSSHDropIn + " is a directory"},
 		"mounts refused":                                  {old: "# the admin's\n", sshd: refusesBogus, noMount: true, want: unchecked, said: "only root can do that"},
+		// A directory on the way to the drop-in a link (a site keeping sshd's config elsewhere):
+		// the check copies the directory the drop-in lands in as the host resolves it, so it
+		// writes nothing through the link, and judges the drop-in there, where put writes it.
+		"sshd_config.d an absolute link, another file":              {old: "# the admin's\n", linked: "etc/ssh/sshd_config.d", abs: true, sshd: refusesAnotherFile, want: refused, said: "Bogus"},
+		"sshd_config.d a relative link, devopsy's taken":            {old: "# the admin's\nBogus yes\n", linked: "etc/ssh/sshd_config.d", sshd: refusesBogus, want: takes},
+		"/etc/ssh an absolute link, devopsy's refused":              {old: "# an older devopsy's\n", linked: "etc/ssh", abs: true, sshd: refusesDevopsysDropIn, want: refused, said: "DisableForwarding"},
+		"/etc/ssh a relative link, another file":                    {old: "# the admin's\n", linked: "etc/ssh", sshd: refusesAnotherFile, want: refused, said: "Bogus"},
+		"/etc/ssh an absolute link, no sshd_config.d, another file": {noDir: true, linked: "etc/ssh", abs: true, sshd: refusesAnotherFile, want: refused, said: "Bogus"},
 	} {
 		host, bin := sshdHost(t, c.sshd, time.Now().Add(-time.Hour))
 		if c.noMount {
@@ -1180,6 +1221,26 @@ func TestDoorDropInCheckLeavesTheHostAsItWas(t *testing.T) {
 			}
 		case c.old != "":
 			write(t, file, c.old)
+		}
+		if c.linked != "" {
+			at := filepath.Join(host, c.linked)
+			moved := filepath.Join(host, "srv", filepath.Base(c.linked))
+			if err := os.MkdirAll(filepath.Dir(moved), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(at, moved); err != nil {
+				t.Fatal(err)
+			}
+			to, err := filepath.Rel(filepath.Dir(at), moved)
+			if c.abs {
+				to = moved
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(to, at); err != nil {
+				t.Fatal(err)
+			}
 		}
 		for _, p := range []string{file, filepath.Join(host, "etc", "ssh", "sshd_config"), dir} {
 			_ = os.Chtimes(p, past, past)
