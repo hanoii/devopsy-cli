@@ -797,17 +797,21 @@ func TestProjectUsersSetupPromisesNoReloadItCannotDo(t *testing.T) {
 	}
 }
 
-// The plan's line for a drop-in sshd refuses promises a reload once sshd takes it only where
-// the run reloads, with systemd; with none, the run writes the drop-in again and says the
-// reload is the admin's.
-func TestProjectUsersSetupPromisesNoReloadOfARefusedDropInItCannotDo(t *testing.T) {
+// The setup says it reloads sshd for a drop-in sshd refuses only where the run reloads, with
+// systemd, and there says it before it asks: the reload has sshd read every other change to its
+// config it had not read yet, so the admin is told before agreeing. The plan's line promises a
+// reload once sshd takes the drop-in; with no systemd, the run writes the drop-in again and says
+// the reload is the admin's. With no terminal the setup stops at its question, so what it
+// printed then is what it says before it asks.
+func TestProjectUsersSetupSaysTheReloadOfARefusedDropInWhereItReloads(t *testing.T) {
 	t.Parallel()
 	// The plan's line with systemd ends here; with none it goes on to leave the reload to the admin.
 	const promise = "changes nothing unless sshd takes its config with it\n"
 	text := doorPieceText(t, remote.DoorSSHDropIn)
 	// first is a first setup of a server whose sshd listens and refuses its config while
-	// devopsy's drop-in holds a line of the admin's.
-	first := func(systemd bool) (out string, code int, host, dropIn string) {
+	// devopsy's drop-in holds a line of the admin's: what it said stopped at its question, then
+	// what it said with --yes.
+	first := func(systemd bool) (asked, out string, code int, host, dropIn string) {
 		t.Helper()
 		s, host, space := doorSetupServer(t)
 		bin := filepath.Join(filepath.Dir(s.root), "bin")
@@ -824,14 +828,23 @@ if grep -q '^Foo' "$`+remote.HostRootEnv+remote.DoorSSHDropIn+`" 2>/dev/null; th
 fi
 [ "$1" != -T ] || echo 'pidfile /run/sshd.pid'
 `, 0o755)
+		asked, code = s.run(nil, "@devopsy@one:", "--project-users", "setup", space)
+		// The control: the setup showed its plan and stopped at its question, nothing changed.
+		if code != 1 || !strings.Contains(asked, "asks first, and there is no terminal to ask at") || !strings.Contains(asked, remote.SSHDRefusesMsg(remote.DoorSSHDropIn)) || readString(dropIn) == text {
+			t.Fatalf("the control, a setup stopped at its question, systemd %v (%d):\n%s", systemd, code, asked)
+		}
 		out, code = s.run(nil, "@devopsy@one:", "--project-users", "setup", space, "--yes")
-		return out, code, host, dropIn
+		return asked, out, code, host, dropIn
 	}
 	// The control, with systemd: these are the words, and devopsy does what they say.
-	if out, code, host, dropIn := first(true); code != 0 || !strings.Contains(out, promise) || readString(dropIn) != text || sshdReloads(host) != 1 {
+	asked, out, code, host, dropIn := first(true)
+	if code != 0 || !strings.Contains(out, promise) || readString(dropIn) != text || sshdReloads(host) != 1 {
 		t.Fatalf("the control, a refused drop-in with systemd (%d, %d reloads):\n%s", code, sshdReloads(host), out)
 	}
-	out, code, host, dropIn := first(false)
+	if !strings.Contains(asked, "reload") {
+		t.Errorf("the setup reloads sshd once sshd takes its drop-in, and said nothing of a reload before it asked:\n%s", asked)
+	}
+	_, out, code, host, dropIn = first(false)
 	// The control: the drop-in is written again, and the run says who reloads sshd.
 	if readString(dropIn) != text || sshdReloads(host) != 0 || !strings.Contains(out, "devopsy reloads it only through systemd, which is not this host's init") {
 		t.Fatalf("a refused drop-in with no systemd (%d, %d reloads):\n%s", code, sshdReloads(host), out)
@@ -1015,7 +1028,9 @@ func TestProjectUsersSetupJudgesALinkedPieceAsItPutsIt(t *testing.T) {
 // never called ready: on a first setup, with a piece to write, with every piece in sync, and
 // with devopsy's drop-in edited and another step to apply. sshd names the file it refuses, so
 // an edited drop-in is no reason to go on; a setup applied in part is a state nobody chose,
-// and add refuses such a server all the same.
+// and add refuses such a server all the same. With no drop-in of devopsy's there, the setup
+// asks nothing and tries no drop-in, reading the host as root read-only and never writing it:
+// a drop-in that is not there is not what sshd refuses.
 func TestProjectUsersSetupChangesNothingWhileSSHDRefusesAnotherFile(t *testing.T) {
 	t.Parallel()
 	refusing := func(host, file string) {
@@ -1025,9 +1040,23 @@ func TestProjectUsersSetupChangesNothingWhileSSHDRefusesAnotherFile(t *testing.T
 	// A first setup, sshd refusing a file of the admin's before devopsy wrote anything there.
 	s, host, space := doorSetupServer(t)
 	refusing(host, bogus)
-	out, code := s.run(nil, "@devopsy@one:", "--project-users", "setup", space, "--yes")
-	if code == 0 || !strings.Contains(out, remote.SSHDRefusesMsg("")) {
-		t.Fatalf("a first setup on a server whose sshd refuses its config (%d):\n%s", code, out)
+	out, code := s.run(nil, "@devopsy@one:", "--project-users", "setup", space)
+	// The control: the setup fails with what sshd said, the server as it was.
+	if code != 1 || !strings.Contains(out, remote.SSHDRefusesMsg(bogus+": line 1: Bad configuration option: Bogus")) || fileExists(space) {
+		t.Fatalf("the control, a first setup with sshd refusing its config (%d):\n%s", code, out)
+	}
+	if strings.Contains(out, "asks first") {
+		t.Errorf("the setup asks to apply a plan that sshd's config stops whole (%d):\n%s", code, out)
+	}
+	s.logs()
+	out, code = s.run(nil, "@devopsy@one:", "--project-users", "setup", space, "--yes")
+	docker, _ := s.logs()
+	// The control: the setup fails, the pieces read as root, the host's root read-only.
+	if code != 1 || !strings.Contains(out, remote.SSHDRefusesMsg("")) || !strings.Contains(docker, " -v /:/host:ro --pull never ") {
+		t.Fatalf("a first setup on a server whose sshd refuses its config (%d):\n%s\n%s", code, out, docker)
+	}
+	if strings.Contains(docker, " -v /:/host --pull never ") {
+		t.Errorf("a first setup that sshd's config stops wrote the host as root, with no drop-in of devopsy's there (%d):\n%s", code, out)
 	}
 	var made []string
 	for what, path := range map[string]string{
@@ -1085,6 +1114,67 @@ func TestProjectUsersSetupChangesNothingWhileSSHDRefusesAnotherFile(t *testing.T
 	}
 	if readString(unit) != edited {
 		t.Errorf("the setup changed the server though sshd refuses another file than devopsy's drop-in, then failed on it (%d):\n%s", code, out)
+	}
+}
+
+// While sshd refuses its config and devopsy's drop-in is not in place (a first setup, or one
+// edited), with the pieces refused for something else (a real docker where the door's goes),
+// the apply makes what the facts say goes and nothing else: the facts decide whether the
+// drop-in is tried, so the plan shown and the question asked are what runs.
+func TestProjectUsersSetupAppliesWhatItsFactsSayGoesWhileSSHDRefuses(t *testing.T) {
+	t.Parallel()
+	s, host, space := doorSetupServer(t)
+	// A real docker where the door's goes: the pieces refused, the other steps going, as
+	// TestProjectUsersSetupRefusesARealDocker has them.
+	write(t, filepath.Join(host, remote.DoorDockerLink), "#!/bin/sh\n", 0o755)
+	// sshd refusing a file of the admin's, devopsy's drop-in not there yet.
+	write(t, filepath.Join(host, "usr", "sbin", "sshd"), "#!/bin/sh\necho \"/etc/ssh/sshd_config.d/zz.conf: line 1: Bad configuration option: Bogus\" >&2\nexit 255\n", 0o755)
+	f := doorFactsOf(t, s, space)
+	// The control: sshd's refusal read, the pieces refused, the drop-in not in place.
+	if f.SSHDRefuses == "" || f.Goes(setup.StepPieces) || !dropInChanges(f) {
+		t.Fatalf("the control, the facts (refuses %q, pieces go %v, drop-in changes %v): %+v", f.SSHDRefuses, f.Goes(setup.StepPieces), dropInChanges(f), f.Refusals)
+	}
+	out, code := s.run(nil, "@devopsy@one:", "--project-users", "setup", space, "--yes")
+	if made := fileExists(space); made != f.Goes(setup.StepSpace) {
+		t.Errorf("the facts say the project users' directory goes: %v; the apply made it: %v (%d):\n%s", f.Goes(setup.StepSpace), made, code, out)
+	}
+	if hid := strings.Contains(out, "hid each user's processes from the others"); hid != f.Goes(setup.StepProcesses) {
+		t.Errorf("the facts say process hiding goes: %v; the apply hid them: %v (%d):\n%s", f.Goes(setup.StepProcesses), hid, code, out)
+	}
+}
+
+// The apply says nothing was changed only after a try whose own exit says so (a refusal said, a
+// put not written): a try cut from outside after it wrote devopsy's drop-in (its container
+// killed: out of memory, Docker stopping) may leave that drop-in in place of the admin's.
+func TestProjectUsersSetupSaysNothingChangedOnlyOfATryItSawEnd(t *testing.T) {
+	t.Parallel()
+	text := doorPieceText(t, remote.DoorSSHDropIn)
+	s, host, space := doorSetupServer(t)
+	dropIn := filepath.Join(host, remote.DoorSSHDropIn)
+	admins := text + "Foo yes\n"
+	write(t, dropIn, admins, 0o644)
+	// sshd refuses its config, and the try's root run is killed while sshd checks devopsy's
+	// drop-in: sshd -t, which only the try reaches, kills the script that runs it, the highest
+	// process up from sshd with the try's text (a shell may run sshd in a subshell, a fork with
+	// the same arguments).
+	write(t, filepath.Join(host, "usr", "sbin", "sshd"), `#!/bin/sh
+if [ "$1" = -t ]; then
+  try() { case $(ps -ww -o args= -p "$1") in *`+remote.DoorDropInTakes+`*) ;; *) return 1 ;; esac; }
+  p=$PPID
+  while up=$(ps -o ppid= -p "$p" | tr -d ' ') && try "$up"; do p=$up; done
+  ! try "$p" || kill -9 "$p"
+  exit 255
+fi
+echo "`+remote.DoorSSHDropIn+`: line 14: Bad configuration option: Foo" >&2
+exit 255
+`, 0o755)
+	out, code := s.run(nil, "@devopsy@one:", "--project-users", "setup", space, "--yes")
+	// The control: the setup failed, its try cut with devopsy's drop-in in place of the admin's.
+	if code != 1 || readString(dropIn) != text || fileExists(space) {
+		t.Fatalf("the control, a try cut after its write (%d), the drop-in %q:\n%s", code, readString(dropIn), out)
+	}
+	if strings.Contains(out, "devopsy: "+nothingChanged+"\n") {
+		t.Errorf("the try was cut with devopsy's drop-in in place of the admin's, and the setup says nothing was changed (%d):\n%s", code, out)
 	}
 }
 
