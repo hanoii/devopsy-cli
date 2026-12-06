@@ -5,6 +5,7 @@ package e2e
 import (
 	"encoding/json"
 	"fmt"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -16,7 +17,6 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/remote"
-	"github.com/hanoii/devopsy-cli/internal/setup"
 	"github.com/hanoii/devopsy-cli/internal/uids"
 )
 
@@ -104,7 +104,27 @@ su -s /bin/sh devopsy -c 'devopsy --util-image'
 	if code != 0 {
 		t.Fatalf("the door's setup on %s (%d): %s", alias, code, out)
 	}
+	doorPieces(t, name)
 	return name
+}
+
+// doorPieces puts the door's pieces on a door server (its container's name) as --project-users
+// setup does, by its own script (remote.DoorPiecesScript): the server has no systemd, so the
+// setup refuses its other steps and fails, and sshd, which the script then leaves to the admin
+// (DoorSSHDPending), is reloaded by hand (doorSSHDReload), as an admin would.
+func doorPieces(t *testing.T, name string) {
+	t.Helper()
+	script := remote.DoorPiecesScript("devopsy", "/usr/local/bin/devopsy")
+	out, code := execIn(t, []string{"-w", "/", name}, `out=$(sh -c `+remote.Quote(script)+` sh '' 2>&1) && code=0 || code=$?
+printf '%s\n' "$out"
+case $code:$out in
+  0:*'`+remote.DoorSSHDPending+`'*) `+doorSSHDReload+` ;;
+  0:*) ;;
+  *) exit 1 ;;
+esac`)
+	if code != 0 {
+		t.Fatalf("the door's pieces on %s (%d): %s", name, code, out)
+	}
 }
 
 // doorVetHold is the file the door server's vet waits on while it is there, for a label
@@ -232,12 +252,6 @@ func doorRemoveClaims(t *testing.T, user string) {
 // doorUser is doorUserOn the lane's door server.
 func doorUser(t *testing.T, project string) string { return doorUserOn(t, "doorsrv", project) }
 
-// doorReboot is a door server's reboot, as far as the door goes: sshd takes a drop-in the
-// marker says it has not, and the marker goes as a boot would take it. A script that clears
-// the marker does it through this, or sshd keeps running without the drop-in for every later
-// test on the lane, its project users unable to log in.
-const doorReboot = `if [ -e ` + remote.DoorRebootMarker + ` ]; then ` + doorSSHDReload + `; rm -f ` + remote.DoorRebootMarker + ` /run/reboot-required /run/reboot-required.pkgs; fi`
-
 // doorSSHDReload has a door server's sshd read its configuration again, as at a boot: it starts
 // again on the HUP, refusing logins for a moment.
 const doorSSHDReload = `kill -HUP "$(cat /run/sshd.pid)"`
@@ -279,8 +293,8 @@ func doorFirstDropIn(t *testing.T, alias, name, conf string, reload bool) func()
 
 // doorUserOn makes a project's user on a door server the way an admin does, from the
 // operator: --project-users add, then the operator's key for it (--ssh-keys --for), then the
-// admin's joinable: [shared] in its entry. The first add puts the door on the host, sshd's
-// part taken at a reboot (doorReboot).
+// admin's joinable: [shared] in its entry. The door's pieces are on the host already
+// (doorPieces).
 func doorUserOn(t *testing.T, alias, project string) string {
 	t.Helper()
 	user := "devopsy-" + project
@@ -292,10 +306,8 @@ func doorUserOn(t *testing.T, alias, project string) string {
 		t.Fatalf("--ssh-keys --for %s on %s (%d): %s", project, alias, code, out)
 	}
 	entry := "/home/devopsy/.config/devopsy/door/users/" + user + ".yaml"
-	if out, code := execIn(t, []string{"-w", "/", name}, `set -e
-`+doorReboot+`
-grep -q joinable `+entry+` || echo 'joinable: [shared]' >>`+entry); code != 0 {
-		t.Fatalf("the reboot and the entry on %s (%d): %s", alias, code, out)
+	if out, code := execIn(t, []string{"-w", "/", name}, `grep -q joinable `+entry+` || echo 'joinable: [shared]' >>`+entry); code != 0 {
+		t.Fatalf("the entry on %s (%d): %s", alias, code, out)
 	}
 	eventually(t, time.Minute, user+"'s login on "+alias, func() bool {
 		_, code := op(t, "/", "ssh -o BatchMode=yes "+user+"@"+alias+" true")
@@ -2200,7 +2212,7 @@ sshd -t`); code != 0 {
 		t.Fatalf("taking the Include out (%d): %s", code, out)
 	}
 	t.Cleanup(func() {
-		root("cp /tmp/sshd_config.doorinc /etc/ssh/sshd_config; " + doorReboot)
+		root("cp /tmp/sshd_config.doorinc /etc/ssh/sshd_config")
 		op(t, "/", "devopsy @devopsy@doorsrv2: --project-users remove "+project)
 		root("pkill -u " + user + "; userdel -r " + user + " 2>/dev/null; rm -f /home/devopsy/.config/devopsy/door/users/" + user + ".yaml; true")
 	})
@@ -2522,19 +2534,18 @@ volumes:
 	if out, _ := op(t, "/", "devopsy @devopsy@doorsrv2: --server-info 2>&1"); !regexp.MustCompile(`\n  door +`+regexp.QuoteMeta(doorSpace)+`, 1 project user\n`).MatchString(out) || strings.Contains(out, "firewall") {
 		t.Errorf("--server-info on a door server:\n%s", out)
 	}
-	// add refuses a name sharing compose names with a project there, and refuses while the
-	// deploy user is in the project users' group, which has sshd ignore its own keys: once sshd
-	// has the door that locks its logins out at once, so the add is asked on the server.
+	// add refuses a name sharing compose names with a project there.
 	if out, code := op(t, "/", "devopsy @devopsy@doorsrv2: --project-users add doorpair-eu 2>&1"); code == 0 || !strings.Contains(out, "doorpair-eu would share compose names with doorpair") {
 		t.Errorf("a name extending another project's (%d): %s", code, out)
 	}
-	// The deploy user is the one the server's record names, as --server-setup writes it: in the
-	// group by mistake it is still that user, not a project user (resetLane removes the record).
-	execIn(t, []string{second}, "mkdir -p /etc/devopsy && printf '%s' "+quote(setup.DeployUserText("devopsy"))+" >"+setup.DeployUserFile+" && usermod -aG devopsy-projects devopsy")
-	out, code := execIn(t, []string{"-u", "devopsy", "-w", "/home/devopsy", second}, "devopsy --project-users-step add doorpairb 2>&1")
-	execIn(t, []string{second}, "gpasswd -d devopsy devopsy-projects >/dev/null; rm -f "+setup.DeployUserFile)
-	if code == 0 || !strings.Contains(out, "devopsy is in devopsy-projects") {
-		t.Errorf("an add with the deploy user in the group (%d): %s", code, out)
+	// The setup's pieces refuse while the deploy user is in the project users' group, which has
+	// sshd ignore its own keys: once sshd has the door that locks its logins out at once, so the
+	// pieces' run is asked on the server, as root.
+	execIn(t, []string{second}, "usermod -aG devopsy-projects devopsy")
+	out, code := execIn(t, []string{"-w", "/", second}, "sh -c "+quote(remote.DoorPiecesScript("devopsy", "/usr/local/bin/devopsy"))+" sh '' 2>&1")
+	execIn(t, []string{second}, "gpasswd -d devopsy devopsy-projects >/dev/null")
+	if code != remote.RootSaid || !strings.Contains(out, "devopsy is in devopsy-projects") {
+		t.Errorf("the door's pieces with the deploy user in the group (%d): %s", code, out)
 	}
 }
 
@@ -3221,12 +3232,14 @@ func TestDoorSudoKeepsNoVariable(t *testing.T) {
 }
 
 // The door's pieces that differ from this devopsy's are told by --server-info, read as root (the
-// sudo rule is root's alone), with the add that writes them again, which says each piece it
-// updated; once written, --server-info says nothing of them. A piece added to the rule stands
-// for an older text: a comment visudo takes and sudo ignores.
+// sudo rule is root's alone), with the setup that writes them again as its fix, and refuse an
+// add before anything changes; once written, --server-info says nothing of them and the add
+// goes on. A piece added to the rule stands for an older text: a comment visudo takes and sudo
+// ignores. A drop-in newer than what the live sshd read is told as such until sshd reads it.
 func TestDoorPiecesWrittenAgain(t *testing.T) {
 	doorUser(t, "doorpieces")
 	const stale = "the door's pieces on the host differ from this devopsy's"
+	behind := remote.SSHDBehindMsg + ": " + remote.SSHDConfig + " or a file in " + path.Dir(remote.DoorSSHDropIn)
 	info := func() string {
 		t.Helper()
 		out, code := op(t, "/", "devopsy @devopsy@doorsrv: --server-info 2>&1")
@@ -3235,24 +3248,62 @@ func TestDoorPiecesWrittenAgain(t *testing.T) {
 		}
 		return out
 	}
-	if out := info(); strings.Contains(out, stale) {
-		t.Fatalf("the control: the pieces as add wrote them read as stale:\n%s", out)
+	if out := info(); strings.Contains(out, stale) || strings.Contains(out, behind) {
+		t.Fatalf("the control: the pieces as the setup wrote them read as stale:\n%s", out)
 	}
 	t.Cleanup(func() { doorRoot(t, "sed -i '/^# an earlier devopsy/d' "+remote.DoorSudoers) })
 	if out, code := doorRoot(t, "echo '# an earlier devopsy' >>"+remote.DoorSudoers+" && visudo -cq"); code != 0 {
 		t.Fatalf("the older rule (%d): %s", code, out)
 	}
-	if out := info(); !saysWords(out, stale) || !strings.Contains(out, remote.DoorSudoers) || strings.Contains(out, remote.DoorSSHDropIn) ||
-		!strings.Contains(out, "--project-users add ") {
+	setup := "$ devopsy @devopsy@doorsrv: --project-users setup"
+	if out := info(); !saysWords(out, stale) || !strings.Contains(out, remote.DoorSudoers) || strings.Contains(out, remote.DoorSSHDropIn) || !strings.Contains(out, setup) {
 		t.Errorf("--server-info on an older rule:\n%s", out)
 	}
-	out, code := op(t, "/", "devopsy @devopsy@doorsrv: --project-users add doorpieces 2>&1")
-	if code != 0 || !saysWords(out, "updated "+remote.DoorSudoers+": it differed from this devopsy's") || strings.Contains(out, "updated "+remote.DoorSSHDropIn) {
-		t.Errorf("the add again (%d):\n%s", code, out)
+	out, code := op(t, "/", "devopsy @devopsy@doorsrv: --project-users add doorpieces2 2>&1")
+	if code != 1 || !saysWords(out, stale+": no project user made") || !strings.Contains(out, setup) {
+		t.Errorf("an add over an older rule (%d):\n%s", code, out)
 	}
+	if out, _ := doorRoot(t, "id devopsy-doorpieces2 2>&1"); !strings.Contains(out, "no such user") {
+		t.Errorf("the refused add made its user: %s", out)
+	}
+	doorPieces(t, doorServerAs(t, "doorsrv"))
 	if out := info(); strings.Contains(out, stale) {
-		t.Errorf("--server-info after the add:\n%s", out)
+		t.Errorf("--server-info after the pieces written:\n%s", out)
 	}
+	if out, code := op(t, "/", "devopsy @devopsy@doorsrv: --project-users add doorpieces 2>&1"); code != 0 {
+		t.Errorf("the add after the pieces written (%d):\n%s", code, out)
+	}
+	// A config sshd refuses: --server-info warns of it, and add refuses it before anything
+	// changes, the live sshd taking logins all the while.
+	const bogus = "/etc/ssh/sshd_config.d/zz-bogus.conf"
+	t.Cleanup(func() { doorRoot(t, "rm -f "+bogus) })
+	if out, code := doorRoot(t, "echo 'Bogus yes' >"+bogus); code != 0 {
+		t.Fatalf("a config sshd refuses (%d): %s", code, out)
+	}
+	// What sshd said, its lines joined.
+	refuses := "sshd refuses its config: " + bogus + ": line 1: Bad configuration option: Bogus; " + bogus + ": terminating, 1 bad configuration options"
+	if out := info(); !saysWords(out, refuses) {
+		t.Errorf("--server-info with a config sshd refuses:\n%s", out)
+	}
+	if out, code := op(t, "/", "devopsy @devopsy@doorsrv: --project-users add doorpieces3 2>&1"); code != 1 || !saysWords(out, refuses+": no project user made") {
+		t.Errorf("an add with a config sshd refuses (%d):\n%s", code, out)
+	}
+	if out, _ := doorRoot(t, "id devopsy-doorpieces3 2>&1; rm -f "+bogus); !strings.Contains(out, "no such user") {
+		t.Errorf("the refused add made its user: %s", out)
+	}
+	// A drop-in sshd has not read since it changed, then read.
+	if out, code := doorRoot(t, "touch "+remote.DoorSSHDropIn); code != 0 {
+		t.Fatalf("the drop-in touched (%d): %s", code, out)
+	}
+	t.Cleanup(func() { doorRoot(t, doorSSHDReload) })
+	// The suite's servers run no systemd, so the reload is the admin's, by hand.
+	if out := info(); !saysWords(out, behind) || !saysWords(out, remote.SSHDReloadByHand) {
+		t.Errorf("--server-info with sshd behind the drop-in:\n%s", out)
+	}
+	if out, code := doorRoot(t, doorSSHDReload); code != 0 {
+		t.Fatalf("sshd reloaded (%d): %s", code, out)
+	}
+	eventually(t, 10*time.Second, "sshd read the drop-in", func() bool { return !strings.Contains(info(), behind) })
 }
 
 // The door's sudo keeps what a session carries for its hints, by name: a restart over a file

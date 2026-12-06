@@ -133,7 +133,7 @@
 
 ## Root on the host
 
-- Every root step on a host is one `hostRun`, declaring what it needs (a writable root, the host's network, `NET_ADMIN`, the pid and cgroup namespaces) and getting nothing more; `remote.EndUserArgs` is apart, as it runs devopsy itself.
+- Every root step on a host is one `hostRun`, declaring what it needs (a writable root, the host's network, `NET_ADMIN`, the pid and cgroup namespaces, `SYS_ADMIN` for a mount namespace of its own, only in a run that makes one) and getting nothing more; `remote.EndUserArgs` is apart, as it runs devopsy itself.
 - An apply is one root run of `SetupRootScript`, its arguments what to put, the root to make or give, the buffers to raise, and the restart or the marker; it prints a line per change, which the server's devopsy words.
 - That run has the host's network and `NET_ADMIN`, for `sysctl`, and its pid namespace, for `systemctl`: systemd refuses a peer it cannot see. Docker's own AppArmor profile, `docker-default`, refuses neither.
 - The root script's system paths sit under its host root argument, "" on a host (`remote.HostRootEnv` in tests), so its tests run it on a temporary directory; the release root is passed as the host names it.
@@ -158,7 +158,7 @@
 - The system's restart flag after a restart not confirmed is raised then, by a second root run, never before the restart, which would ask a reboot for nothing; with Docker down that run cannot start, and the error says nothing was flagged.
 - A change not restarted now raises the restart marker (`setup.RestartMarker`, with the `InvocationID` read just before the run, the one source of it) and the system's flag, through `restart_flag`, only when the run changed `daemon.json`.
 - systemctl refusing from the chroot never leads to a privileged container in the host's pid namespace (internals/door.md): the run marks the change and names the restart for the admin.
-- The reboot's call to logind is the one root run without Docker's AppArmor profile (`hostRun.Unconfined`), and only where the host's AppArmor rules dbus-daemon (the kernel's `features/dbus`): `docker-default` is refused the system bus there, and the run is otherwise as every other.
+- A root run goes without Docker's AppArmor profile (`hostRun.Unconfined`) only where `docker-default` refuses it what it needs: the reboot's call to logind, where the host's AppArmor rules dbus-daemon (the kernel's `features/dbus`), refused the system bus; the door's pieces and the firewall, refused the ptrace read of another user's process, and the door's pieces the mounts of sshd's check (internals/door.md).
 
 ## Rebooting
 
@@ -185,8 +185,8 @@
 
 ## --project-users setup
 
-- `--project-users setup` sets the door's items alone (the tools, Docker, the release root, the space, the config, the processes), in two sessions as `--server-setup`'s, facts then apply under the same apply lock (`applyLock`), an older server refusing in the first (`ProjectUsersSetupFeature`), and neither `--server-setup` nor `--upgrade` runs it: project users are a choice.
-- Its facts are `setup.DoorFacts`, its steps `setup.DoorSteps`, what stops each `doorNeeds`, on the model's own helpers (`refusedItems`, `blocks`): the tools, Docker and the release root stop every step, so nothing is applied, and a server it calls ready is one `add` goes on; the space refused, or a `door:` without `space:`, stops the space, the drop-in and the config; `/proc` set another way and wrong stops the processes alone. A space refused before it is judged (`swappable`) has a change not known, which counts as one its refusal stopped (`setup.DoorFacts.SpaceUnjudged`), as a step of `--server-setup`'s does.
+- `--project-users setup` sets the door's items alone (the tools, Docker, the release root, the space, the config, the processes, the door's pieces on the host), in two sessions as `--server-setup`'s, facts then apply under the same apply lock (`applyLock`), an older server refusing in the first (`ProjectUsersSetupFeature`), and neither `--server-setup` nor `--upgrade` runs it: project users are a choice.
+- Its facts are `setup.DoorFacts`, its steps `setup.DoorSteps`, what stops each `doorNeeds`, on the model's own helpers (`refusedItems`, `blocks`): the tools, Docker and the release root stop every step, so nothing is applied, and a server it calls ready is one `add` goes on; the space refused, or a `door:` without `space:`, stops the space, the drop-in and the config; `/proc` set another way and wrong stops the processes alone; what refuses the pieces (internals/door.md) stops them alone, and a read of them that does not run as root stops every step, as Docker's refusal, since every root run would fail the same way. A space refused before it is judged (`swappable`) has a change not known, which counts as one its refusal stopped (`setup.DoorFacts.SpaceUnjudged`), as a step of `--server-setup`'s does.
 - A setting there another way is in sync: the space's mount and `/proc`'s hiding are read from the host's `/proc/mounts` (`mountOf`, `spaceMount`, `procMount`), never from whose file made them, and nothing of devopsy's goes beside them; a unit of devopsy's found there is judged as devopsy's.
 - Accepted: a setting made live only, by hand, with nothing that restores it at boot (a hand remount of `/proc`, a hand bind of the space) reads in sync and is lost at the next reboot: the checks go by what the mounts say, never by what made them.
 - The setup's `/proc/mounts` and the door's `statfs` of the space are two reads, the setup's telling also whose mount it is and reading under the host root, judged by one function of the options (`guards`), so they never disagree on what guarded means.
@@ -202,7 +202,8 @@
 - The words say the project users' directory, never the door's space, but where the config key is meant (`door: space:`).
 - An apply with no failure ends on the server ready for project users, naming `--project-users add` in words while the door has no user, the project's name being the operator's to choose; one that exits 1 ends on an error, the line of what a refusal stopped, else that the server is not ready for project users, as its exit goes.
 - One root run (`ProjectUsersSetupScript`, `doorSetupRun`): the host's root writable and its pids, for `systemctl`, no network and no capability added; every mount goes through systemd from the chroot (`daemon-reload`, `enable --now`), never `mount` in the container, whose namespace a mount would not leave; `enable` runs `--quiet`, the run saying its own line per change, never systemd's own lines.
-- That run has no `set -e`: each command that fails, a `put`'s exit in its subshell included, fails its step alone, said, the rest of that step left and the other steps going on, and the run then exits `remote.RootSaid`, a code no tool returns through it, so a tool's own exit never passes for a failure devopsy worded.
+- The door's pieces are a root run of their own after it (`DoorPiecesScript`, `doorPiecesRun`), with the host's pids for `systemctl`, `set -e`, stopping at its first failure, which it says; it is judged as done only when it exits 0, and sshd's reload it said it could not do is not judged again.
+- That first run has no `set -e`: each command that fails, a `put`'s exit in its subshell included, fails its step alone, said, the rest of that step left and the other steps going on, and the run then exits `remote.RootSaid`, a code no tool returns through it, so a tool's own exit never passes for a failure devopsy worded.
 
 ## --server-setup-howto
 

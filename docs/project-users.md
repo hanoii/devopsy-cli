@@ -434,11 +434,6 @@ address the server by its deploy user, `devopsy@vm1`.
    `--ssh-option IdentityFile=~/.ssh/devopsy-shop` before each command
    ([CI](servers.md#ci)).
 
-4. Reboot the server after the first `add` (`devopsy @<server>
-   --reboot`). sshd takes devopsy's part of its configuration at the next
-   boot, and until then no project user logs in; `--project-users` says
-   so.
-
 ### `--project-users setup`
 
 `devopsy @devopsy@vm1: --project-users setup [<directory>] [--yes]` runs
@@ -491,6 +486,46 @@ choice. It sets:
   own until it is opened again. A tool that runs as another user and
   reads `/proc` (a monitoring agent) sees only its own processes until
   it is put in `devopsy-proc`.
+- The door's pieces on the host, each checked before it lands: the
+  `devopsy-projects` and `devopsy-door` groups, the door's sudo rules
+  (`/etc/sudoers.d/devopsy-projects`, checked by `visudo`), a `docker`
+  that is devopsy at `/usr/local/bin/docker`, a project user's login
+  shell, and sshd's part, which asks devopsy for a project user's keys
+  (`/etc/ssh/sshd_config.d/devopsy.conf`, checked with the rest of
+  sshd's configuration by `sshd -t` on a copy of its directory, so the
+  host's files do not change for the check, wherever a link puts it). A piece that differs from this devopsy's, one edited by
+  hand included, is written again: after devopsy is upgraded on a
+  server, its older pieces stay until the setup runs. They need no
+  systemd: on a host without it, the setup puts them, refuses the rest,
+  set up by hand there, and leaves sshd's reload to the admin, said as a
+  warning. The setup refuses
+  root or the deploy user in `devopsy-projects`, which would have sshd
+  ignore their own keys, a real `docker` at `/usr/local/bin/docker`, and
+  a devopsy at a path sudo's rules cannot name: one with a space, `,`,
+  `:`, `=`, `\`, `*`, `?`, `[`, `]`, `#`, `!` or a quote.
+- sshd reading its part: when the sshd that listens has not read its
+  configuration since it changed (its pid file is older than
+  `/etc/ssh/sshd_config`, `/etc/ssh/sshd_config.d` or a file in it,
+  since sshd takes its part only as the rest has it), or when the setup
+  just wrote its part, devopsy reloads the systemd service that runs it, found by the pid in that
+  file whatever the service's name, and waits up to 10 seconds for sshd
+  to write its pid file again. A reload keeps open sessions, and sshd
+  also reads any other change to its configuration it had not read yet,
+  which the setup says before it asks. A reload devopsy cannot do (sshd
+  under no service, systemd refusing it), or an sshd that does not come
+  back from it, fails the setup, with what to do by hand. Until sshd
+  reads its part, project users log in by the settings it read before,
+  or not at all where it read none. sshd checks its configuration right
+  before each reload, and devopsy reloads nothing it refuses. When
+  devopsy's part is to be written, the setup has sshd check its
+  configuration with it as it reads the server, so the plan says
+  whether sshd takes it: the setup writes its part over one edited into
+  a line sshd refuses, and refuses before it asks, with what sshd said,
+  while sshd refuses its configuration with devopsy's part, whichever
+  file it refuses. A check devopsy cannot make (a directory where its
+  part goes) refuses the pieces too. A piece with
+  devopsy's text in another mode gets its mode back, which sshd needs no
+  reload for.
 
 What is set another way is left as it is, judged by what the mounts
 say, never by whose file made it: a space already on a mount with
@@ -522,9 +557,9 @@ stopped after it made the user's group goes on from that group, its id
 the group's, when asked again; a group of that name with members, or
 with a gid outside the range, is refused. An `add` of a project user
 that is there already, one `remove` kept included, is no failure: it
-says the user is there already, puts on the server again what the
-first `add` does, and names the way to the user's keys while it has
-none.
+says the user is there already, makes again what is missing of the
+user (its home, its tree, its entry), and names the way to the user's
+keys while it has none.
 When the release root (`releases: root`) is outside the deploy user's
 home, it also makes the project's tree under that root. The project
 user's entry goes in the deploy user's config directory ([Shared
@@ -542,28 +577,23 @@ door request refuses, and so does an `add` of that user while it is
 there, until the file is removed, and an `add` then gives the user a new
 id. `remove` keeps the id, and `remove --destroy` removes it.
 
-The first `add` also puts on the server what the door needs, each piece
-checked before it lands: the `devopsy-projects` and `devopsy-door`
-groups, the door's sudo rules, a `docker` that is devopsy, sshd's part, which asks devopsy for a
-project user's keys, and the firewall. A later `add` writes again each
-piece that differs from this devopsy's, one edited by hand included, and
-names each (`updated /etc/sudoers.d/devopsy-projects`): after devopsy is
-upgraded on a server, its older pieces stay until then. `add` refuses:
+The first `add` also puts the firewall on the server. `add` refuses:
 
+- while the door's pieces on the host differ from what this devopsy
+  writes, naming each, with `--project-users setup`, which writes them,
+  as the fix;
 - while the release root is not a directory of the deploy user's, which
   `--server-setup` makes it;
 - while Docker is below its floor ([Docker](servers.md#docker));
 - while `<space>` is not mounted `nosuid,nodev`;
-- while the deploy user or root is in `devopsy-projects`, which would
-  have sshd ignore their own keys;
+- while sshd refuses its configuration, which the check below would fail
+  on;
 - on a server whose sshd would not read its part for the project user:
   an `sshd_config` with no `Include /etc/ssh/sshd_config.d/*.conf` at its
   top, before any `Match`;
-- over a real `docker` at `/usr/local/bin/docker`;
 - a Unix user `devopsy-<project>` that is there already and is no
   project user, someone's own account;
-- a devopsy at a path sudo's rules cannot name: one with a space, `,`,
-  `:`, `=`, `\`, `*`, `?`, `[`, `]`, `#`, `!` or a quote;
+- a devopsy that is not static, which a project user's login shell is;
 - a project's name that is another's followed by a dash, or the start
   of another's (`shop` and `shop-admin`): compose names are flat, so
   `shop`'s environment `admin-prod` would be `shop-admin`'s `prod`;
@@ -585,11 +615,13 @@ and directories in the door's space), as `--server-info` does, and each
 whose `remove --destroy` did not complete, with that command, which
 completes it, instead. `--server-info` also checks that `<space>` is
 mounted `nosuid,nodev`, that other users' processes are hidden from
-project users, and whether sshd waits for a reboot. It reads the door's
-pieces as root and warns of each that differs from what the server's
-devopsy writes, offering an `add` of a project user the server has,
-which writes them again; when sshd's part is among them, sshd takes it
-only at the next reboot after the add.
+project users, and whether the sshd that listens has read its
+configuration since it changed, its part included. It reads the door's pieces as root and warns of each
+that differs from what the server's devopsy writes, and of an sshd that
+has not read its part, offering `--project-users setup`, which writes
+the pieces again and reloads sshd, or on a host whose init is not
+systemd says to reload it by hand; and of an sshd that refuses its
+configuration, which only the admin fixes (`sshd -t` shows what).
 
 ## Releasing as a project user
 

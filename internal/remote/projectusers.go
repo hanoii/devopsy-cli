@@ -1,10 +1,10 @@
 package remote
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
+	"maps"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -22,12 +22,8 @@ func ProjectUsersScript(t *Target, args []string) string {
 	return "set -eu\n" + serverPrelude(t) + askedAsProjectUser + devopsyCall("", append([]string{ProjectUsersFlag}, args...), true) + "\n"
 }
 
-// DoorRebootMarker says sshd has not taken the door's drop-in yet: /run is emptied at boot,
-// so it goes by itself with the reboot that takes it.
-const DoorRebootMarker = "/run/devopsy-door-reboot"
-
 // DoorSSHDropIn, DoorKeysCommand and DoorSudoers are what devopsy puts on a host for its
-// project users, all of them devopsy's own interface: written by --project-users add.
+// project users, all of them devopsy's own interface: written by --project-users setup.
 const (
 	DoorSSHDropIn   = "/etc/ssh/sshd_config.d/devopsy.conf"
 	DoorKeysCommand = "/usr/local/libexec/devopsy-authorized-keys"
@@ -55,7 +51,7 @@ var doorLogin = [][2]string{
 // doorDropIn is sshd's part: a project user's keys are its deploy user's, asked of devopsy,
 // never its own ~/.ssh/authorized_keys, then doorLogin. A Match ends with its included file.
 func doorDropIn(deploy string) string {
-	s := "# Written by devopsy (devopsy @<server> --project-users add): a project user's keys are\n" +
+	s := "# Written by devopsy (devopsy @<server> --project-users setup): a project user's keys are\n" +
 		"# its deploy user's, asked of devopsy, never its own ~/.ssh/authorized_keys.\n" +
 		"Match Group " + DoorGroup + "\n" +
 		"\tAuthorizedKeysFile none\n" +
@@ -85,7 +81,7 @@ var doorKept = []string{AddressEnv, HintAddressEnv, ProofEnv}
 // doorKeysCommand is the root-owned script sshd runs, since it refuses a command root does
 // not own, and the binary is the deploy user's so that it upgrades itself.
 func doorKeysCommand(devopsy string) string {
-	return "#!/bin/sh\n# Written by devopsy (devopsy @<server> --project-users add): sshd's\n" +
+	return "#!/bin/sh\n# Written by devopsy (devopsy @<server> --project-users setup): sshd's\n" +
 		"# AuthorizedKeysCommand for project users.\nexec " + Quote(devopsy) + " --authorized-keys \"$1\"\n"
 }
 
@@ -105,7 +101,7 @@ func doorKeysCommand(devopsy string) string {
 // caller's terminal, and the door's target is the deploy user; the read's, the project user,
 // keeps it, though a read runs in a session of its own with no terminal (doorRead).
 func doorSudoers(deploy, devopsy string) string {
-	return "# Written by devopsy (devopsy @<server> --project-users add): the door's rules.\n" +
+	return "# Written by devopsy (devopsy @<server> --project-users setup): the door's rules.\n" +
 		"Cmnd_Alias DEVOPSY_DOOR = " + devopsy + " --door *\n" +
 		"Defaults!DEVOPSY_DOOR env_reset, !env_keep, env_keep = \"" + strings.Join(doorKept, " ") + "\", !setenv, !use_pty\n" +
 		"%" + DoorGroup + " ALL=(" + deploy + " : " + DoorRunGroup + ") NOPASSWD: DEVOPSY_DOOR\n" +
@@ -114,69 +110,376 @@ func doorSudoers(deploy, devopsy string) string {
 		deploy + " ALL=(%" + DoorGroup + ") NOPASSWD: DEVOPSY_DOOR_READ\n"
 }
 
-// DoorPiece is one of what --project-users add puts on the host for the door (DoorHostScript):
-// a file with its text, or a link with the path it names.
-type DoorPiece struct{ Path, Text, Link string }
+// DoorPiece is one of what --project-users setup puts on the host for the door
+// (DoorPiecesScript): a group, a file with its text, or a link with the path it names.
+type DoorPiece struct {
+	Path, Text, Link, Group string
+	// Mode is a file's mode, as put sets it and the read compares it, and Check what put runs on
+	// it before it lands ($1 its temporary file).
+	Mode, Check string
+}
 
-// DoorPieces are the door's host pieces as this devopsy writes them, the one list --server-info
-// compares the host's with (DoorPiecesStale): a server upgraded keeps what an older add wrote
-// until an add writes them again.
+// Name is how devopsy names p in what it says: its path, or the group's name for a group.
+func (p DoorPiece) Name() string {
+	if p.Group != "" {
+		return "the group " + p.Group
+	}
+	return p.Path
+}
+
+// DoorPieces are the door's host pieces as this devopsy writes them, the one list
+// --project-users setup writes and judges, --server-info and add compare the host's with
+// (DoorPiecesStale): a server upgraded keeps what an older devopsy wrote until a setup writes
+// them again.
 func DoorPieces(deploy, devopsy string) []DoorPiece {
 	return []DoorPiece{
-		{Path: DoorSudoers, Text: doorSudoers(deploy, devopsy)},
-		{Path: DoorKeysCommand, Text: doorKeysCommand(devopsy)},
-		{Path: DoorSSHDropIn, Text: doorDropIn(deploy)},
+		{Group: DoorGroup},
+		{Group: DoorRunGroup},
+		{Path: DoorSudoers, Text: doorSudoers(deploy, devopsy), Mode: "440", Check: `visudo -cqf "$1"`},
+		{Path: DoorKeysCommand, Text: doorKeysCommand(devopsy), Mode: "755", Check: `sh -n "$1"`},
+		// sshd checks it with the rest of its config once it lands (DoorPiecesScript).
+		{Path: DoorSSHDropIn, Text: doorDropIn(deploy), Mode: "644", Check: "true"},
+		// A project user's docker is devopsy, which asks the door; the deploy user's goes through
+		// it to Docker.
 		{Path: DoorDockerLink, Link: devopsy},
+		// A project user's login shell is devopsy too (its runDoorShell): static, nothing a
+		// login's environment names (LD_PRELOAD from a home's ~/.pam_environment) loads into it,
+		// and it hands /bin/sh an environment of its own.
 		{Path: DoorShell, Link: devopsy},
 	}
 }
 
-// DoorPiecesRead prints, as root on the host, one line per argument, in their order: an
-// argument l:<path> a link's "link <what it names>", f:<path> a file's "file <its sha256>"
-// (through a link, as put leaves one with the same text), and "none" for neither. Only the
-// sudo rule needs root (0440), the others read the same way.
-const DoorPiecesRead = `for a in "$@"; do
+// DoorPiecesRead prints, as root on the host, one line per piece after its first argument, the
+// host root ("" on the host itself), in their order (DoorPiecesArgs): for g:<name> "group" for
+// a group the host has, by getent as groupadd's caller judges it (a group a directory serves
+// included), else by the group file; for l:<path> a link's "link <what it names>"; for f:<path>
+// followed by the text devopsy writes there and its mode "same" for a file with that text and
+// mode (through a link, as put leaves one with the same text), "mode" for one in another mode
+// (no link, which put replaces) and "file" for one with another text; "other" for something else there (a file where a link
+// goes, a directory), and "none" for nothing. A text is compared by cmp, as put does, which
+// every server has, where a hash's tool may be missing. Then sshd's line (sshdState), and the
+// drop-in's line: its check (dropInTakes) when the second argument is "check", else
+// DoorDropInUnasked.
+var DoorPiecesRead = modeIs + sshdDump + sshdSaid + dropInTakes + `host_root=$1 check=$2; shift 2
+drop_t=
+while [ $# -gt 0 ]; do
+  a=$1; shift
   p=${a#?:}
   case $a in
-    l:*) if [ -L "$p" ]; then printf 'link %s\n' "$(readlink "$p")"; else echo none; fi ;;
-    *) if [ -f "$p" ]; then printf 'file %s\n' "$(sha256sum <"$p" | cut -d' ' -f1)"; else echo none; fi ;;
+    g:*) if getent group "$p" >/dev/null 2>&1 || cut -d: -f1 "$host_root/etc/group" 2>/dev/null | grep -qxF "$p"; then echo group; else echo none; fi ;;
+    l:*) if [ -L "$host_root$p" ]; then printf 'link %s\n' "$(readlink "$host_root$p")"
+      elif [ -e "$host_root$p" ]; then echo other; else echo none; fi ;;
+    *) t=$1 m=$2; shift 2
+      if [ -f "$host_root$p" ]; then
+        if ! printf '%s' "$t" | cmp -s - "$host_root$p"; then st=file
+        elif mode_is "$host_root$p" "$m"; then st=same
+        elif [ -L "$host_root$p" ]; then st=file
+        else st=mode; fi
+      elif [ -e "$host_root$p" ] || [ -L "$host_root$p" ]; then st=other; else st=none; fi
+      [ "$p" != ` + DoorSSHDropIn + ` ] || drop_t=$t
+      echo "$st" ;;
   esac
 done
+` + sshdPidFile + `if [ -n "$refused" ]; then
+  printf '%s %s\n' ` + Quote(DoorSSHDRefused) + ` "$refused"
+elif [ -z "$spf" ]; then
+  echo ` + DoorSSHDNone + `
+elif behind; then
+  echo ` + DoorSSHDBehind + `
+else
+  echo ` + DoorSSHDRead + `
+fi
+if [ "$check" != check ]; then echo ` + Quote(DoorDropInUnasked) + `
+else
+  drop_in_takes "$drop_t" && dt=0 || dt=$?
+  case $dt in
+    0) echo ` + Quote(DoorDropInTakes) + ` ;;
+    1) printf '%s %s\n' ` + Quote(DoorDropInRefused) + ` "$said" ;;
+    3) printf '%s %s\n' ` + Quote(DoorDropInConfigRefused) + ` "$said" ;;
+    4) echo ` + Quote(DoorDropInSame) + ` ;;
+    *) printf '%s %s\n' ` + Quote(DoorDropInUnchecked) + ` "$said" ;;
+  esac
+fi
 `
 
-// DoorPiecesArgs are DoorPiecesRead's arguments for pieces.
-func DoorPiecesArgs(pieces []DoorPiece) []string {
-	args := make([]string, len(pieces))
-	for i, p := range pieces {
-		kind := "f:"
-		if p.Link != "" {
-			kind = "l:"
+// sshdPidFile reads sshd's config as sshd -T resolves it (sshd_dump), under $host_root:
+// $refused what sshd said when it refuses it (sshd_said), "" when it does not, the host has no
+// sshd, or it has no privilege separation directory yet; $spf the pid file of
+// the sshd that listens and $spid its pid, $spf "" when it names none, there is none, or its
+// pid runs no more (no listener: a socket's sshd not started yet, an sshd stopped); and
+// behind, which says whether the door's drop-in is newer than that file: sshd writes it at
+// each start and reload, so such a drop-in is one the live sshd has not read, which sshd -T,
+// reading the files, cannot tell. A mode changed alone changes no modification time.
+var sshdPidFile = `spf= spid= refused=
+if command -v sshd >/dev/null 2>&1; then
+  if cfg=$(sshd_dump); then
+    spf=$(printf '%s\n' "$cfg" | sed -n 's/^pidfile //p')
+  else
+    case $cfg in
+      # OpenSSH refuses with no privilege separation directory, which a socket's sshd not
+      # started yet has not made: no sshd listens, and its start makes it.
+      *'Missing privilege separation directory'*) ;;
+      *) refused=$(printf '%s\n' "$cfg" | sshd_said) ;;
+    esac
+  fi
+fi
+case $spf in /*) [ -e "$host_root$spf" ] || spf= ;; *) spf= ;; esac
+if [ -n "$spf" ]; then
+  spid=$(head -n 1 "$host_root$spf" 2>/dev/null || :)
+  case $spid in '' | *[!0-9]*) spf= ;; *) [ -d "$host_root/proc/$spid" ] || spf= ;; esac
+fi
+behind() { [ -n "$(find "$host_root"` + SSHDConfig + ` "$host_root"` + path.Dir(DoorSSHDropIn) + ` -newer "$host_root$spf" 2>/dev/null)" ]; }
+# unread: sshd has not read its config, a drop-in this run wrote whatever the times say.
+unread() { [ -n "$spf" ] && { [ -n "${wrote:-}" ] || behind; }; }
+`
+
+// modeIs is mode_is <path> <mode>: whether the file at path, through a link, has exactly mode,
+// the one judgment of a piece's mode for the read (DoorPiecesRead) and put.
+const modeIs = `mode_is() { [ -n "$(find -L "$1" -prune -perm "$2" 2>/dev/null)" ]; }
+`
+
+// sshdDump defines sshd_dump, sshd -T with its arguments, each keyword in lowercase whatever
+// OpenSSH prints (from 10.4 on it keeps their capitals), values as they are; on a refusal what
+// sshd said, and its failure.
+const sshdDump = `sshd_dump() {
+  _sd=$(sshd -T "$@" 2>&1) || { printf '%s\n' "$_sd"; return 1; }
+  printf '%s\n' "$_sd" | awk '{ k = $1; sub(/^[^ ]*/, ""); print tolower(k) $0 }'
+}
+`
+
+// sshdSaid defines sshd_said, what sshd said, on its stdin, as one line: its last five lines
+// joined with "; ", each line's carriage return dropped (OpenSSH ends each line it logs to
+// stderr with one), "it said nothing" for none. sshd says its notices as it parses (an option
+// it dropped, still in sshd_config) and what ends it last, so the end holds its refusal, never
+// one line by its place. And sshd_check, sshd -t: on a refusal $said is what it said.
+const sshdSaid = `sshd_said() {
+  _ss=$(tr -d '\r' | sed '/^$/d' | tail -n 5 | awk 'NR > 1 { printf "; " } { printf "%s", $0 }')
+  printf '%s\n' "${_ss:-it said nothing}"
+}
+sshd_check() {
+  _sc=$(sshd -t 2>&1) && return 0
+  said=$(printf '%s\n' "$_sc" | sshd_said)
+  return 1
+}
+`
+
+// dropInTakes defines drop_in_takes <text>: whether sshd takes its config with text as
+// devopsy's drop-in, the one judgment of it for the read (DoorPiecesRead) and the pieces' run
+// (DoorPiecesScript). It checks by sshd -t in a mount namespace of the run's own (unshare -m, the
+// run's SYS_ADMIN, dropInCheck), on a copy of the directory the drop-in lands in, so the host's
+// files never change, and the copy goes with the namespace whatever ends the run, a kill
+// included. It returns 0 when sshd takes it; 1 when it refuses it and takes the host's config as
+// it is, so devopsy's drop-in is what it refuses; 3 when it refuses either; each $said what sshd
+// said with the drop-in; 2 when the check could not run, $said why; 4 when nothing is to check:
+// no sshd, or the drop-in's text already there, which is all sshd reads of it.
+var dropInTakes = `drop_in_takes() {
+  command -v sshd >/dev/null 2>&1 || return 4
+  [ -z "$1" ] && return 4
+  if [ -f "$host_root"` + DoorSSHDropIn + ` ] && printf '%s' "$1" | cmp -s - "$host_root"` + DoorSSHDropIn + `; then
+    return 4
+  fi
+  _dt=$(unshare -m sh -c ` + Quote(dropInCheck) + ` sh "$host_root" "$1" 2>&1) && _ds=0 || _ds=$?
+  if printf '%s\n' "$_dt" | grep -qx ` + dropInChecking + `; then
+    said=$(printf '%s\n' "$_dt" | awk 'f; $0 == "` + dropInChecking + `" { f = 1 }' | sshd_said)
+    case $_ds in
+      0) return 0 ;;
+      1) return 1 ;;
+      4) return 3 ;;
+    esac
+  fi
+  said=$(printf '%s\n' "$_dt" | sshd_said)
+  return 2
+}
+`
+
+// dropInChecking is the line dropInCheck prints once its copy is in place, right before what
+// sshd said with it: what follows is sshd's.
+const dropInChecking = "devopsy-drop-in-check"
+
+// dropInCheck is drop_in_takes's script in its mount namespace, its arguments the host root and
+// the drop-in's text. sshd checks the host's config as it is first. Where it says its privilege
+// separation directory is missing (a socket's sshd not started yet), a tmpfs over that
+// directory's parent gives it one, and it checks again. Then the directory the drop-in lands
+// in, as the host resolves it (a link on the way followed, the drop-in's own directory or, with
+// none, /etc/ssh), is copied to a tmpfs, the drop-in written in the copy, the copy bound over
+// it, and sshd checks once more: nothing is written but into what the check made, whatever is
+// a link. A host with no /etc/ssh (an sshd built to read its config elsewhere) is checked as it
+// is, since the drop-in there changes nothing sshd reads. Once it printed what sshd said with
+// the drop-in it exits 0 when sshd took the config with it, 1 when it took it only without, 4
+// when it took neither; before, any failure means the check could not run. Every mount is
+// -n, so a util-linux mount writes nothing of it on the host (/run/mount).
+var dropInCheck = `set -e
+r=$1
+o=$(sshd -t 2>&1) && hs=0 || hs=$?
+p=$(printf '%s\n' "$o" | tr -d '\r' | sed -n 's/.*Missing privilege separation directory: *//p' | head -n 1)
+if [ -n "$p" ] && [ ! -e "$r$p" ]; then
+  mount -n -t tmpfs devopsy-run "$r${p%/*}"
+  mkdir -p -m 755 "$r$p"
+  o=$(sshd -t 2>&1) && hs=0 || hs=$?
+fi
+if [ -d "$r` + DoorSSHDropIn + `" ]; then
+  echo "` + DoorSSHDropIn + ` is a directory"
+  exit 3
+fi
+if [ -d "$r/etc/ssh" ]; then
+  e=` + path.Dir(DoorSSHDropIn) + `
+  [ -d "$r$e" ] || e=/etc/ssh
+  t=$(cd -P "$r$e" && pwd -P)
+  mount -n -t tmpfs devopsy-drop-in "$r/tmp"
+  c=$r/tmp/devopsy-ssh
+  cp -a "$t" "$c"
+  d=` + DoorSSHDropIn + `
+  d=$c${d#"$e"}
+  mkdir -p "${d%/*}"
+  rm -f "$d"
+  printf '%s' "$2" >"$d"
+  chmod 644 "$d"
+  mount -n --bind "$c" "$t"
+fi
+w=$(sshd -t 2>&1) && ws=0 || ws=$?
+echo ` + dropInChecking + `
+printf '%s\n' "$w"
+[ "$ws" -ne 0 ] || exit 0
+[ "$hs" -ne 0 ] || exit 1
+exit 4
+`
+
+// DoorDropInTakes, DoorDropInRefused, DoorDropInConfigRefused, DoorDropInUnchecked,
+// DoorDropInSame and DoorDropInUnasked are DoorPiecesRead's line of the drop-in's check
+// (dropInTakes): sshd takes its config with devopsy's drop-in; refuses it with the drop-in only
+// (followed by what it said), or without it too (the same); the check could not run (followed by
+// why); nothing was to check; or the check was not asked.
+const (
+	DoorDropInTakes         = "drop-in takes"
+	DoorDropInRefused       = "drop-in refused"
+	DoorDropInConfigRefused = "drop-in config-refused"
+	DoorDropInUnchecked     = "drop-in unchecked"
+	DoorDropInSame          = "drop-in same"
+	DoorDropInUnasked       = "drop-in unasked"
+)
+
+// DropInRefusesMsg says sshd refuses its config with devopsy's drop-in, said what it said.
+func DropInRefusesMsg(said string) string {
+	return "sshd refuses its config with devopsy's drop-in: " + said
+}
+
+// DropInUncheckedMsg says devopsy could not check its drop-in with sshd, said why.
+func DropInUncheckedMsg(why string) string {
+	return "devopsy could not check its drop-in with sshd: " + why
+}
+
+// SSHDConfig is sshd's main config file; behind judges it and sshd_config.d, the directory's
+// own time included, which a file removed changes: sshd takes the drop-in only as the rest of
+// its config has it (an Include of the directory, no Match ahead of it), which add's fixes edit.
+const SSHDConfig = "/etc/ssh/sshd_config"
+
+// SSHDBeside is where a root run puts its files beside sshd's config, never in sshd_config.d,
+// whose time behind reads: put's temporary file for the drop-in.
+const SSHDBeside = "/etc/ssh/.devopsy-drop-in"
+
+// SSHDBehindMsg says the live sshd has not read its config since it last changed.
+const SSHDBehindMsg = "sshd has not read its config since it last changed"
+
+// DoorSSHDBehind, DoorSSHDRead and DoorSSHDNone are DoorPiecesRead's last line: the live sshd
+// has not read its config since it last changed (sshd_config, sshd_config.d), it has, or no sshd listens (it reads
+// the drop-in at its start); DoorSSHDRefused, followed by what sshd said, when sshd refuses its
+// config, which its next reload or start would end on.
+const (
+	DoorSSHDBehind  = "sshd behind"
+	DoorSSHDRead    = "sshd read"
+	DoorSSHDNone    = "sshd none"
+	DoorSSHDRefused = "sshd refused"
+)
+
+// DoorPiecesArgs are DoorPiecesRead's arguments for pieces, on the host whose root is
+// hostRoot ("" on the host itself), with the drop-in's check when check is set.
+func DoorPiecesArgs(hostRoot string, check bool, pieces []DoorPiece) []string {
+	args := []string{hostRoot, ""}
+	if check {
+		args[1] = "check"
+	}
+	for _, p := range pieces {
+		switch {
+		case p.Group != "":
+			args = append(args, "g:"+p.Group)
+		case p.Link != "":
+			args = append(args, "l:"+p.Path)
+		default:
+			args = append(args, "f:"+p.Path, p.Text, p.Mode)
 		}
-		args[i] = kind + p.Path
 	}
 	return args
 }
 
-// DoorPiecesStale are the paths of pieces the host has otherwise than they are, missing ones
-// included, from DoorPiecesRead's output for them; an error when the output is not one line
-// per piece.
-func DoorPiecesStale(pieces []DoorPiece, read string) ([]string, error) {
+// DoorHost is what DoorPiecesRead found: the pieces the host has otherwise than devopsy writes
+// them, SSHDListens when an sshd listens, SSHDBehind when it has not read its config since it
+// last changed, and SSHDRefuses what sshd said when it refuses its config.
+type DoorHost struct {
+	Stale       []StalePiece
+	SSHDListens bool
+	SSHDBehind  bool
+	SSHDRefuses string
+	// DropInTakes: sshd takes its config with devopsy's drop-in, whose text differs on the host;
+	// DropInRefuses what sshd said refusing it, DropInAtFault when it takes the host's config as
+	// it is, so devopsy's drop-in is what it refuses; DropInUnchecked why the check could not run.
+	DropInTakes     bool
+	DropInRefuses   string
+	DropInAtFault   bool
+	DropInUnchecked string
+}
+
+// StalePiece is a piece the host has otherwise than devopsy writes it, Missing when it has none,
+// ModeOnly when it has its text in another mode, which put sets back with no new text.
+type StalePiece struct {
+	DoorPiece
+	Missing, ModeOnly bool
+}
+
+// DoorPiecesStale is what the host has of pieces, from DoorPiecesRead's output for them: those
+// it has otherwise than they are, missing ones included, whether sshd read the drop-in, and
+// whether it takes devopsy's; an error when the output is not one line per piece, sshd's and the
+// drop-in's check.
+func DoorPiecesStale(pieces []DoorPiece, read string) (DoorHost, error) {
 	lines := strings.Split(strings.TrimSuffix(read, "\n"), "\n")
-	if len(lines) != len(pieces) {
-		return nil, fmt.Errorf("the read of the door's pieces gave %d lines for %d pieces", len(lines), len(pieces))
+	sshd, drop := "", ""
+	if len(lines) == len(pieces)+2 {
+		sshd, drop = lines[len(pieces)], lines[len(pieces)+1]
 	}
-	var stale []string
+	var h DoorHost
+	switch {
+	case drop == DoorDropInTakes:
+		h.DropInTakes = true
+	case strings.HasPrefix(drop, DoorDropInRefused+" "):
+		h.DropInRefuses, h.DropInAtFault = strings.TrimPrefix(drop, DoorDropInRefused+" "), true
+	case strings.HasPrefix(drop, DoorDropInConfigRefused+" "):
+		h.DropInRefuses = strings.TrimPrefix(drop, DoorDropInConfigRefused+" ")
+	case strings.HasPrefix(drop, DoorDropInUnchecked+" "):
+		h.DropInUnchecked = strings.TrimPrefix(drop, DoorDropInUnchecked+" ")
+	case drop != DoorDropInSame && drop != DoorDropInUnasked:
+		return DoorHost{}, fmt.Errorf("the read of the door's pieces gave %d lines for %d pieces, sshd's and the drop-in's check", len(lines), len(pieces))
+	}
+	refuses, refused := strings.CutPrefix(sshd, DoorSSHDRefused+" ")
+	if !refused {
+		refuses = ""
+	}
+	if !refused && sshd != DoorSSHDBehind && sshd != DoorSSHDRead && sshd != DoorSSHDNone {
+		return DoorHost{}, fmt.Errorf("the read of the door's pieces gave %d lines for %d pieces, sshd's and the drop-in's check", len(lines), len(pieces))
+	}
+	var stale []StalePiece
 	for i, p := range pieces {
 		want := "link " + p.Link
-		if p.Link == "" {
-			sum := sha256.Sum256([]byte(p.Text))
-			want = "file " + hex.EncodeToString(sum[:])
+		switch {
+		case p.Group != "":
+			want = "group"
+		case p.Link == "":
+			want = "same"
 		}
 		if lines[i] != want {
-			stale = append(stale, p.Path)
+			stale = append(stale, StalePiece{DoorPiece: p, Missing: lines[i] == "none", ModeOnly: lines[i] == "mode"})
 		}
 	}
-	return stale, nil
+	h.Stale, h.SSHDListens, h.SSHDBehind, h.SSHDRefuses = stale, sshd == DoorSSHDBehind || sshd == DoorSSHDRead, sshd == DoorSSHDBehind, refuses
+	return h, nil
 }
 
 // doorTreeCheck refuses a tree that is there and not the user's ($1 the user, $2 the tree): it
@@ -200,21 +503,50 @@ var doorUserCheck = `if id -u "$1" >/dev/null 2>&1 && ! id -nG "$1" | tr ' ' '\n
 fi
 `
 
-// hostGroup makes the project users' group when it is not there yet.
-var hostGroup = "getent group " + DoorGroup + " >/dev/null || groupadd --system " + DoorGroup + "\n" +
-	"getent group " + DoorRunGroup + " >/dev/null || groupadd --system " + DoorRunGroup + "\n"
+// doorGroups makes the door's groups where getent finds none, each said as DoorSetupGroup when
+// say: a groupadd that fails ends the run, so it stands alone, never in an and-or list, where
+// set -e ignores it.
+func doorGroups(say bool) string {
+	s := "for g in " + DoorGroup + " " + DoorRunGroup + "; do\n  if getent group \"$g\" >/dev/null; then continue; fi\n  groupadd --system \"$g\"\n"
+	if say {
+		s += "  echo \"" + DoorSetupGroup + " $g\"\n"
+	}
+	return s + "done\n"
+}
+
+// The refusals of the door's pieces, as the setup's facts and its root run say them: root or
+// the deploy user in the project users' group, whose own keys sshd would then ignore for
+// devopsy's, and a real docker where the door's goes, which would put project users on the
+// socket.
+const (
+	DoorInGroupFix    = "take it out first, as root:"
+	DoorRealDockerMsg = DoorDockerLink + " is a real docker: project users would reach the socket through it"
+	DoorRealDockerFix = "move it to another directory in PATH, since devopsy puts its own docker there"
+)
+
+// DoorInGroupMsg is the refusal of user in the project users' group, DoorInGroupCommand its fix.
+func DoorInGroupMsg(user string) string {
+	return user + " is in " + DoorGroup + ", and sshd would ignore its own keys for devopsy's"
+}
+
+// DoorInGroupCommand takes user out of the project users' group.
+func DoorInGroupCommand(user string) string { return "gpasswd -d " + user + " " + DoorGroup }
 
 // hostPut is put <file> <mode> <check> <content> [<temp>]: content into file when it differs,
 // written first to a temporary file beside it, or starting with temp (on its filesystem, where
 // a file beside it would be read: /etc/logrotate.d/), checked before it lands, succeeding only then (a check that refuses ends the run with RootPutRefused,
 // a write that fails with RootPutUnwritten); when the text is the same it fails, its mode set
 // back first when only that differs and the file is no link, which no caller reads as a new
-// text (a reboot, a reload). A link with the same text stays as it is; with another, any mode
-// but keep: puts a file of devopsy's in its place. A mode keep:<mode> keeps the file as its
+// text (a reboot, a reload). A link to the same text in the same mode (modeIs) stays as it is;
+// to another text or mode, any mode but keep: puts a file of devopsy's in its place, never
+// changing the file it names, one devopsy may not own. A mode keep:<mode> keeps the file as its
 // admin has it: a link stays, the file it names written; its own mode and owner, <mode>
 // (root's) only for a file it makes. Never in a pipeline, whose subshell an exit would leave
 // alone.
-var hostPut = `put() {
+var hostPut = modeIs + hostPutFunc
+
+// hostPutFunc is put itself, hostPut without the helper it calls.
+var hostPutFunc = `put() {
   pf=$1
   case $2 in
     keep:*)
@@ -228,17 +560,21 @@ var hostPut = `put() {
   # Called in an if, set -e holds nothing here: each step's failure (a full disk, a
   # read-only file system) fails the run itself, never reads as the same text.
   tmp=$(mktemp "${5:-$pf}.XXXXXX") || { ` + failLine("$1 could not be written") + `; exit ` + strconv.Itoa(RootPutUnwritten) + `; }
+  # The text first, while the file is mktemp's, 600 and root's, then its mode: a mode with no
+  # owner's write (sudoers' 440) would refuse the text to any user but root.
   case $2 in
-    keep:*) if [ -e "$pf" ]; then cp -p "$pf" "$tmp"; else chmod "${2#keep:}" "$tmp"; fi ;;
-    *) chmod "$2" "$tmp" ;;
+    keep:*) if [ -e "$pf" ]; then cp -p "$pf" "$tmp"; fi ;;
   esac || { rm -f "$tmp"; ` + failLine("$1 could not be written") + `; exit ` + strconv.Itoa(RootPutUnwritten) + `; }
   printf '%s' "$4" >"$tmp" || { rm -f "$tmp"; ` + failLine("$1 could not be written") + `; exit ` + strconv.Itoa(RootPutUnwritten) + `; }
-  if cmp -s "$tmp" "$pf" 2>/dev/null; then
+  case $2 in
+    keep:*) [ -e "$pf" ] || chmod "${2#keep:}" "$tmp" ;;
+    *) chmod "$2" "$tmp" ;;
+  esac || { rm -f "$tmp"; ` + failLine("$1 could not be written") + `; exit ` + strconv.Itoa(RootPutUnwritten) + `; }
+  if cmp -s "$tmp" "$pf" 2>/dev/null && case $2 in keep:*) ;; *) [ ! -L "$pf" ] || mode_is "$pf" "$2" ;; esac; then
     rm -f "$tmp"
     # The same text in another mode (a loader that lost its exec bit) takes the mode back, the
-    # text unchanged, reporting nothing new; a link's file keeps its mode, a file devopsy may
-    # not own.
-    case $2 in keep:*) ;; *) [ -L "$pf" ] || [ -z "$(find "$pf" -prune ! -perm "$2")" ] || chmod "$2" "$pf" ;; esac
+    # text unchanged, reporting nothing new.
+    case $2 in keep:*) ;; *) mode_is "$pf" "$2" || chmod "$2" "$pf" ;; esac
     return 1
   fi
   # The check's own words only when it refuses: a tool that says it passed (sudo-rs's visudo,
@@ -252,43 +588,138 @@ var hostPut = `put() {
 `
 
 // doorPieceSh is piece <path> <mode> <check> <content>, put for a door piece (DoorPieces), and
-// piece_link <target> <link>, a link to target: each written only when missing or different,
-// and one that was there before said on stdout as "updated <path>" (DoorUpdatedPrefix), for add
-// to tell what an older devopsy wrote and this one changed.
+// piece_link <target> <link>, a link to target: each under $host_root, written only when missing
+// or different, and said on stdout as SetupPut and its path when written.
 var doorPieceSh = `piece() {
-  pw=
-  if [ -e "$1" ] || [ -L "$1" ]; then pw=1; fi
-  put "$@" || return 1
-  [ -z "$pw" ] || echo "` + DoorUpdatedPrefix + `$1"
+  pp=$1; shift
+  pm=; [ -L "$host_root$pp" ] || mode_is "$host_root$pp" "$1" || pm=1
+  if ! put "$host_root$pp" "$@"; then
+    # The same text in another mode: put set the mode back, with no new text.
+    [ -z "$pm" ] || [ ! -e "$host_root$pp" ] || echo "` + DoorPieceMode + ` $pp $1"
+    return 1
+  fi
+  echo "` + SetupPut + ` $pp"
 }
 piece_link() {
-  [ "$(readlink "$2" 2>/dev/null || :)" != "$1" ] || return 0
-  pw=
-  if [ -e "$2" ] || [ -L "$2" ]; then pw=1; fi
-  ln -sfn "$1" "$2"
-  [ -z "$pw" ] || echo "` + DoorUpdatedPrefix + `$2"
+  [ "$(readlink "$host_root$2" 2>/dev/null || :)" != "$1" ] || return 0
+  ln -sfn "$1" "$host_root$2"
+  echo "` + SetupPut + ` $2"
 }
 `
 
-// DoorUpdatedPrefix starts DoorHostScript's line for a piece it wrote again (doorPieceSh), and
-// DoorRebootLine is its line when sshd takes the door at the next reboot.
+// DoorPieceMode is DoorPiecesScript's line for a piece whose mode alone it set back, with its
+// path and mode.
+const DoorPieceMode = "piece-mode"
+
+// SSHDReloadByHand is the fix of an sshd devopsy cannot reload (no systemd, no service of its).
+const SSHDReloadByHand = "reload it, as root, or reboot the server at a quiet time"
+
+// DoorSSHDReloaded is DoorPiecesScript's line for sshd reloaded, with its unit, and
+// DoorSSHDPending its line for a reload it could not do or confirm, said by the script itself.
 const (
-	DoorUpdatedPrefix = "updated "
-	DoorRebootLine    = "reboot"
+	DoorSSHDReloaded = "reloaded"
+	DoorSSHDPending  = "pending"
 )
 
-// RebootRequired is the system's restart flag, which unattended-upgrades takes at its reboot
-// time (devopsy-server's DEVOPSY_AUTO_REBOOT_TIME), its .pkgs naming what asked for it.
-const RebootRequired = "/run/reboot-required"
+// SSHDRefusesFix and SSHDRefusesCommand are the fix of a config sshd refuses, wherever devopsy
+// says it.
+const (
+	SSHDRefusesFix     = "see what it refuses, as root:"
+	SSHDRefusesCommand = "sshd -t"
+)
 
-// hostRestartFlag is restart_flag <marker> [<content>]: the marker of what waits for a
-// restart, empty or holding content, and the system's restart flag raised with devopsy in its
-// .pkgs, once. Its paths are under $host_root, unset on the host itself.
-var hostRestartFlag = `restart_flag() {
-  if [ $# -gt 1 ]; then printf '%s\n' "$2" >"${host_root:-}$1"; else touch "${host_root:-}$1"; fi
-  touch "${host_root:-}` + RebootRequired + `"
-  grep -qx devopsy "${host_root:-}` + RebootRequired + `.pkgs" 2>/dev/null || echo devopsy >>"${host_root:-}` + RebootRequired + `.pkgs"
+// sshdRefusesLine is a root run's error of a config sshd refuses, msg its words, with its fix.
+func sshdRefusesLine(msg string) string {
+	return echoLine(report.ErrorLevel, msg, report.Fix(SSHDRefusesFix, SSHDRefusesCommand))
 }
+
+// SSHDRefusesMsg says sshd refuses its config, said what it said.
+func SSHDRefusesMsg(said string) string { return "sshd refuses its config: " + said }
+
+// sshdTake has the live sshd read the door's drop-in where it has not (sshdPidFile): a reload,
+// through systemd, of the active service whose main process is the one in sshd's pid file and
+// whose command is an sshd, so the distribution's own reload runs, whatever the service is
+// named, and sshd's open connections stay; then a wait, said, of up to 10 seconds for sshd to
+// write its pid file again, its own sign that it read its config, told by the file's time
+// changing from what it was before the reload. sshd -t runs right before
+// the reload, the one check before it on a distribution whose unit has none: sshd reloaded on
+// a config it refuses exits, and no new login gets in. A config sshd refuses, a reload it
+// could not do (no service found, systemd refusing it) or an sshd that did not come back it
+// says as an error, exiting RootSaid, one it cannot confirm (sshd still running, its pid file
+// not written again) as a warning, each printing DoorSSHDPending; a reload confirmed prints
+// DoorSSHDReloaded and the unit. On a host whose init is not systemd it reloads nothing, said
+// as a warning, its reload the admin's.
+var sshdTake = sdFunc + sshdPidFile + `# pid_same: sshd's pid file has the time it had before the reload, kept on $mark, neither
+# newer nor older: one dated ahead of the clock is newer than anything written now.
+pid_same() {
+  [ -z "$(find "$host_root$spf" -newer "$mark" 2>/dev/null)" ] && [ -z "$(find "$mark" -newer "$host_root$spf" 2>/dev/null)" ]
+}
+if [ -n "$refused" ]; then
+  ` + sshdRefusesLine(SSHDRefusesMsg("$refused")+", so devopsy did not reload it") + `
+  echo ` + DoorSSHDPending + `
+  exit ` + strconv.Itoa(RootSaid) + `
+fi
+if unread && [ ! -d "$host_root/run/systemd/system" ]; then
+  ` + echoLine(report.WarnLevel, SSHDBehindMsg+": devopsy reloads it only through systemd, which is not this host's init", report.Fix(SSHDReloadByHand)) + `
+  echo ` + DoorSSHDPending + `
+elif unread; then
+  unit=
+  if units=$(sd show --type=service --state=active -p Id -p MainPID '*' 2>/dev/null); then
+    unit=$(printf '%s\n\n' "$units" | {
+      id='' mp='' found=''
+      while IFS= read -r l; do
+        # Each pattern opens with its parenthesis: inside $(...), bash takes a bare one's
+        # closing parenthesis for the substitution's end.
+        case $l in
+          (Id=*) id=${l#Id=} ;;
+          (MainPID=*) mp=${l#MainPID=} ;;
+          ('') [ "$mp" != "$spid" ] || found=$id; id='' mp='' ;;
+        esac
+      done
+      printf '%s\n' "$found"
+    })
+    # A service whose main pid is the one in a pid file left behind, that pid another's now.
+    case $(sd show -p ExecStart --value "$unit" 2>/dev/null) in *sshd*) ;; *) unit= ;; esac
+  fi
+  if [ -z "$unit" ]; then
+    ` + echoLine(report.ErrorLevel, "sshd runs under no service devopsy found, so devopsy did not reload it: it reads its config at its next start", report.Fix(SSHDReloadByHand)) + `
+    echo ` + DoorSSHDPending + `
+    exit ` + strconv.Itoa(RootSaid) + `
+  elif ! sshd_check; then
+    ` + sshdRefusesLine(SSHDRefusesMsg("$said")+", so devopsy did not reload it ($unit)") + `
+    echo ` + DoorSSHDPending + `
+    exit ` + strconv.Itoa(RootSaid) + `
+  elif ! { trap '[ -z "${mark:-}" ] || rm -f "$mark"' EXIT && trap 'exit 1' HUP INT TERM &&
+    mark=$(mktemp "$host_root/run/devopsy-sshd-reload.XXXXXX") && touch -r "$host_root$spf" "$mark"; }; then
+    ` + echoLine(report.ErrorLevel, "devopsy could not write the mark its reload of sshd is checked against in /run, so it did not reload it ($unit)", report.Fix(SSHDReloadByHand)) + `
+    echo ` + DoorSSHDPending + `
+    exit ` + strconv.Itoa(RootSaid) + `
+  elif ! said=$(sd reload "$unit" 2>&1); then
+    [ -z "$said" ] || printf '%s\n' "$said" >&2
+    ` + echoLine(report.ErrorLevel, "systemd did not reload $unit, so "+SSHDBehindMsg, report.Fix("reload it, as root, once what systemd said is fixed:", "systemctl reload $unit")) + `
+    echo ` + DoorSSHDPending + `
+    exit ` + strconv.Itoa(RootSaid) + `
+  else
+    n=0
+    while [ "$n" -lt 50 ] && { pid_same || [ "$(head -n 1 "$host_root$spf" 2>/dev/null || :)" != "$(sd show -p MainPID --value "$unit" 2>/dev/null || :)" ]; }; do
+      if [ "$n" -eq 0 ]; then
+        ` + echoLine(report.InfoLevel, "waiting up to 10 seconds for sshd to read its config again ($unit)") + `
+      fi
+      n=$((n + 1)); sleep 0.2
+    done
+    rm -f "$mark"; mark=
+    if [ "$n" -lt 50 ]; then
+      echo "` + DoorSSHDReloaded + ` $unit"
+    elif [ "$(sd show -p ActiveState --value "$unit" 2>/dev/null || :)" != active ]; then
+      ` + echoLine(report.ErrorLevel, "sshd did not come back from its reload ($unit): no new login gets in until it runs again, and open sessions stay", report.Fix("check its config, then start it, as root:", "sshd -t && systemctl restart $unit")) + `
+      echo ` + DoorSSHDPending + `
+      exit ` + strconv.Itoa(RootSaid) + `
+    else
+      ` + echoLine(report.WarnLevel, "devopsy cannot tell whether sshd read "+DoorSSHDropIn+": $unit did not write its pid file again within 10 seconds", report.Fix("reload it, as root:", "systemctl reload $unit")) + `
+      echo ` + DoorSSHDPending + `
+    fi
+  fi
+fi
 `
 
 // doorSSHDTakes fails unless sshd takes the drop-in for $user, as it resolves that user's
@@ -297,8 +728,8 @@ var hostRestartFlag = `restart_flag() {
 // and leaves the user on its own ~/.ssh/authorized_keys, where a leaked key adds a second one.
 // The user stays with no keys: its entry is written only after this script.
 func doorSSHDTakes(deploy string) string {
-	return `[ -d /run/sshd ] || mkdir -p -m 755 /run/sshd
-eff=$(sshd -T -C "user=$user,host=devopsy,addr=127.0.0.1" 2>&1) || { ` + echoLine(report.ErrorLevel, "sshd -T for $user failed: $eff") + `; exit 1; }
+	return sshdDump + `[ -d /run/sshd ] || mkdir -p -m 755 /run/sshd
+eff=$(sshd_dump -C "user=$user,host=devopsy,addr=127.0.0.1") || { ` + echoLine(report.ErrorLevel, "sshd -T for $user failed: $eff") + `; exit 1; }
 if ! { printf '%s\n' "$eff" | grep -qx 'authorizedkeysfile none' &&
   printf '%s\n' "$eff" | grep -qxF 'authorizedkeyscommand ` + DoorKeysCommand + ` %u' &&
   printf '%s\n' "$eff" | grep -qxF 'authorizedkeyscommanduser '` + Quote(deploy) + `; }; then
@@ -326,51 +757,97 @@ func DoorDevopsyPath(p string) error {
 	return nil
 }
 
+// DoorPiecesScript is --project-users setup's root run for the door's pieces (DoorPieces), as
+// root on the host through the util image chrooted into it, its system paths under its one
+// argument, the host root ("" on the host itself): it refuses while root or the deploy user is
+// in the project users' group, whose keys sshd would then take from devopsy, a real docker
+// where the door's docker goes, which would put project users on the socket, and a drop-in sshd
+// would refuse its config with (dropInTakes, checked before anything is written, so nothing is
+// ever put back); then it makes the groups, and puts each piece only when missing or different,
+// checked before it lands (visudo, sh -n), each said on stdout (DoorSetupGroup, SetupPut), a
+// refusal said and exiting RootSaid; then sshd made to read the drop-in where it has not
+// (sshdTake).
+func DoorPiecesScript(deploy, devopsy string) string {
+	drop := doorDropInPiece(deploy, devopsy)
+	puts := ""
+	dirs := map[string]bool{}
+	for _, p := range DoorPieces(deploy, devopsy) {
+		switch {
+		case p.Group != "", p.Path == DoorSSHDropIn:
+		case p.Link != "":
+			puts += "piece_link " + Quote(p.Link) + " " + p.Path + "\n"
+		default:
+			puts += "piece " + p.Path + " " + p.Mode + " " + Quote(p.Check) + " " + Quote(p.Text) + " || :\n"
+		}
+		if p.Path != "" {
+			dirs[path.Dir(p.Path)] = true
+		}
+	}
+	mkdirs := "mkdir -p"
+	for _, d := range slices.Sorted(maps.Keys(dirs)) {
+		mkdirs += ` "$host_root"` + d
+	}
+	return `set -eu
+umask 022
+host_root=$1
+for u in root ` + Quote(deploy) + `; do
+  if id -nG "$u" 2>/dev/null | tr ' ' '\n' | grep -qx ` + DoorGroup + `; then
+    ` + echoLine(report.ErrorLevel, DoorInGroupMsg("$u"), report.Fix(DoorInGroupFix, DoorInGroupCommand("$u"))) + `
+    exit ` + strconv.Itoa(RootSaid) + `
+  fi
+done
+if [ ! -L "$host_root"` + DoorDockerLink + ` ] && [ -e "$host_root"` + DoorDockerLink + ` ]; then
+  ` + echoLine(report.ErrorLevel, DoorRealDockerMsg, report.Fix(DoorRealDockerFix)) + `
+  exit ` + strconv.Itoa(RootSaid) + `
+fi
+` + sshdDump + sshdSaid + dropInTakes + `drop_in_takes ` + Quote(drop.Text) + ` && dt=0 || dt=$?
+case $dt in
+  0 | 4) ;;
+  1)
+    ` + sshdRefusesLine(DropInRefusesMsg("$said")+", so devopsy changed nothing") + `
+    exit ` + strconv.Itoa(RootSaid) + ` ;;
+  3)
+    ` + sshdRefusesLine(SSHDRefusesMsg("$said")+", so devopsy changed nothing") + `
+    exit ` + strconv.Itoa(RootSaid) + ` ;;
+  *)
+    ` + echoLine(report.ErrorLevel, DropInUncheckedMsg("$said")+", so devopsy changed nothing") + `
+    exit ` + strconv.Itoa(RootSaid) + ` ;;
+esac
+` + doorGroups(true) + hostPut + doorPieceSh + mkdirs + `
+` + puts + `wrote=
+if ` + dropInPiece(drop) + `; then wrote=1; fi
+` + sshdTake
+}
+
+// doorDropInPiece is sshd's drop-in among the door's pieces (DoorPieces).
+func doorDropInPiece(deploy, devopsy string) DoorPiece {
+	for _, p := range DoorPieces(deploy, devopsy) {
+		if p.Path == DoorSSHDropIn {
+			return p
+		}
+	}
+	panic("no drop-in among the door's pieces")
+}
+
+// dropInPiece is the call that writes sshd's drop-in, drop (piece), its temporary file beside
+// sshd's config (SSHDBeside).
+func dropInPiece(drop DoorPiece) string {
+	return "piece " + drop.Path + " " + drop.Mode + " " + Quote(drop.Check) + " " + Quote(drop.Text) + ` "$host_root"` + SSHDBeside
+}
+
 // DoorHostScript is what --project-users add does as root on the host, through the util
-// image (chroot into /host): the door's pieces when missing or different, each checked before
-// it lands (visudo, sshd -t), then the user, its home and its tree. Its arguments: the user,
-// the tree to make ("" for the home's default), the release root the project user's own
-// config names ("" for none), and the id a user made here takes, uid and gid ("" when the user
-// is there). The deploy user and root are never in the
-// group: sshd would then ignore their own keys. A drop-in written says DoorRebootLine on
-// stdout, and a piece written again DoorUpdatedPrefix and its path (doorPieceSh).
-func DoorHostScript(deploy, devopsy string) string {
+// image (chroot into /host), once the door's pieces are as this devopsy writes them
+// (DoorPiecesScript, --project-users setup's): the user, its home and its tree. Its arguments:
+// the user, the tree to make ("" for the home's default), the release root the project user's
+// own config names ("" for none), and the id a user made here takes, uid and gid ("" when the
+// user is there).
+func DoorHostScript(deploy string) string {
 	return `set -eu
 umask 022
 user=$1 tree=$2 root=$3 id=$4
 group=` + DoorGroup + `
-` + hostGroup + `for u in root ` + Quote(deploy) + `; do
-  if id -nG "$u" | tr ' ' '\n' | grep -qx "$group"; then
-    ` + echoLine(report.ErrorLevel, "$u is in $group, and sshd would ignore its own keys for devopsy's", report.Fix("take it out first:", "gpasswd -d $u $group")) + `
-    exit 1
-  fi
-done
 (set -- "$user" "$tree"
 ` + doorUserCheck + doorTreeCheck + `)
-` + hostPut + hostRestartFlag + doorPieceSh + `# A project user's docker is devopsy, which asks the door; the deploy user's goes through it to
-# Docker. A real docker there would put the project users on the socket.
-if [ ! -L ` + DoorDockerLink + ` ] && [ -e ` + DoorDockerLink + ` ]; then
-  ` + echoLine(report.ErrorLevel, DoorDockerLink+" is a real docker: project users would reach the socket through it") + `
-  exit 1
-fi
-piece_link ` + Quote(devopsy) + ` ` + DoorDockerLink + `
-mkdir -p ` + path.Dir(DoorKeysCommand) + ` ` + path.Dir(DoorSSHDropIn) + `
-piece ` + DoorSudoers + ` 440 'visudo -cqf "$1"' ` + Quote(doorSudoers(deploy, devopsy)) + ` || :
-piece ` + DoorKeysCommand + ` 755 'sh -n "$1"' ` + Quote(doorKeysCommand(devopsy)) + ` || :
-# A project user's login shell is devopsy too (its runDoorShell): static, nothing a login's
-# environment names (LD_PRELOAD from a home's ~/.pam_environment) loads into it, and it hands
-# /bin/sh an environment of its own.
-piece_link ` + Quote(devopsy) + ` ` + DoorShell + `
-old=$(cat ` + DoorSSHDropIn + ` 2>/dev/null || :)
-if piece ` + DoorSSHDropIn + ` 644 true ` + Quote(doorDropIn(deploy)) + `; then
-  if ! sshd -t; then
-    if [ -n "$old" ]; then printf '%s\n' "$old" >` + DoorSSHDropIn + `; else rm -f ` + DoorSSHDropIn + `; fi
-    ` + echoLine(report.ErrorLevel, "sshd refused "+DoorSSHDropIn+": put back as it was") + `
-    exit 1
-  fi
-  restart_flag ` + DoorRebootMarker + `
-  echo ` + DoorRebootLine + `
-fi
 made=
 if ! id -u "$user" >/dev/null 2>&1; then
   # Its uid and its group's gid one id of the project users' range, which no container of the

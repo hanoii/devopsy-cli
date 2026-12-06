@@ -218,14 +218,17 @@ type DoorFacts struct {
 	// refusing every request; empty when it has nosuid and nodev.
 	Unguarded string `json:"unguarded,omitempty"`
 	Users     int    `json:"users"`
-	// Reboot: sshd takes the door at the next reboot (DoorRebootMarker).
-	Reboot bool `json:"reboot,omitempty"`
+	// SSHDBehind: the live sshd has not read its config since it last changed (DoorHost).
+	SSHDBehind bool `json:"sshd_behind,omitempty"`
+	// SSHDRefuses: what sshd said refusing its config (DoorHost).
+	SSHDRefuses string `json:"sshd_refuses,omitempty"`
+	// NoSystemd: systemd is not the host's init, so no setup reloads sshd there.
+	NoSystemd bool `json:"no_systemd,omitempty"`
 	// Stale are the door's host pieces the host has otherwise than this devopsy writes them
-	// (DoorPieces), read as root, and StaleUnread why they could not be read; AddProject is a
-	// project user's project, whose add writes them again.
+	// (DoorPieces), read as root, by name, and StaleUnread why they could not be read:
+	// --project-users setup writes them again.
 	Stale       []string `json:"stale,omitempty"`
 	StaleUnread string   `json:"stale_unread,omitempty"`
-	AddProject  string   `json:"add_project,omitempty"`
 	// Listeners are the host's TCP listeners every container reaches (DoorListeners), from the
 	// firewall's root read.
 	Listeners []string `json:"listeners,omitempty"`

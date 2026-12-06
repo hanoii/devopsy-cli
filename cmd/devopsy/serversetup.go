@@ -331,6 +331,8 @@ func fileWords(x setup.FileFact) string {
 		return x.Path + " names " + x.User + ", but not in the form devopsy writes"
 	case x.Missing:
 		return x.Path + " does not exist yet"
+	case x.Mode != "":
+		return x.Path + " has devopsy's text, not in mode " + x.Mode
 	}
 	return x.Path + " differs from what devopsy writes"
 }

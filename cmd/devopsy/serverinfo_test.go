@@ -347,12 +347,19 @@ func TestServerInfoReport(t *testing.T) {
 		{"door unguarded", func(i *remote.ServerInfo) {
 			i.Door = &remote.DoorFacts{Space: "/space", Unguarded: "the project users' directory /space is not on a mount with nosuid and nodev"}
 		}, "", "W0002: the project users' directory is not on a mount with nosuid and nodev\nthe project users' directory /space is not on a mount with nosuid and nodev, so the door refuses every request|set the server up for project users:\n$ devopsy @vm1: --project-users setup"},
-		{"door reboot", func(i *remote.ServerInfo) { i.Door = &remote.DoorFacts{Space: "/space", Reboot: true} }, "", "sshd takes the door at the next reboot|reboot it"},
-		// The door's pieces that differ from this devopsy's: each named, the add that writes them
-		// again, and sshd's reboot after it when its drop-in is among them.
+		// An sshd that has not read the door's drop-in: what that leaves, and setup, which
+		// reloads it.
+		{"door sshd behind", func(i *remote.ServerInfo) { i.Door = &remote.DoorFacts{Space: "/space", SSHDBehind: true} }, "",
+			remote.SSHDBehindMsg + ": " + remote.SSHDConfig + " or a file in " + filepath.Dir(remote.DoorSSHDropIn) + "\nuntil it does, project users log in by the settings it read before, or not at all where it read none|have devopsy reload sshd, which keeps open sessions:\n$ devopsy @vm1: --project-users setup"},
+		// An sshd that refuses its config: the admin's to fix, never a reload of devopsy's.
+		{"door sshd refuses", func(i *remote.ServerInfo) {
+			i.Door = &remote.DoorFacts{Space: "/space", SSHDRefuses: "line 3: Bad configuration option: Bogus"}
+		}, "", "sshd refuses its config: line 3: Bad configuration option: Bogus\nits next reload or start ends every new login, and devopsy reloads it for none of the door's changes|see what it refuses, as root:\n$ sshd -t"},
+		// The door's pieces that differ from this devopsy's, each named, and setup, which
+		// writes them again.
 		{"door pieces stale", func(i *remote.ServerInfo) {
-			i.Door = &remote.DoorFacts{Space: "/space", Users: 1, Stale: []string{remote.DoorSudoers, remote.DoorSSHDropIn}, AddProject: "shop"}
-		}, "", "the door's pieces on the host differ from this devopsy's\n" + remote.DoorSudoers + "\n" + remote.DoorSSHDropIn + "\nsshd takes the drop-in only at the next reboot after the add|write them again as this devopsy does, by an add of a project user the server has:\n$ devopsy @vm1: --project-users add shop"},
+			i.Door = &remote.DoorFacts{Space: "/space", Users: 1, Stale: []string{"the group " + remote.DoorRunGroup, remote.DoorSudoers}}
+		}, "", "the door's pieces on the host differ from this devopsy's\nthe group " + remote.DoorRunGroup + "\n" + remote.DoorSudoers + "|write them as this devopsy does:\n$ devopsy @vm1: --project-users setup"},
 		{"door pieces unread", func(i *remote.ServerInfo) {
 			i.Door = &remote.DoorFacts{Space: "/space", Users: 1, StaleUnread: "devopsy.internal/util:5 is not here"}
 		}, "", "the door's pieces on the host were not checked: devopsy.internal/util:5 is not here|"},
@@ -1821,5 +1828,97 @@ projects
 `
 	if i := strings.Index(out, "\nprojects\n"); i < 0 || out[i:] != want {
 		t.Errorf("got:%s\nwant:%s", out[max(i, 0):], want)
+	}
+}
+
+// --server-info offers the setup as the fix for an sshd behind the door's drop-in only where
+// the setup reloads it, on a host whose init is systemd: on another, that command reloads
+// nothing, and the warning it was offered for stays, run after run.
+func TestServerInfoOffersNoReloadTheSetupCannotDo(t *testing.T) {
+	t.Parallel()
+	s, host, space := doorSetupServer(t)
+	bin := filepath.Join(filepath.Dir(s.root), "bin")
+	old := listeningSSHD(t, host, bin)
+	noSystemd(t, host, bin)
+	if out, _ := s.run(nil, "@devopsy@one:", "--project-users", "setup", space, "--yes"); !fileExists(filepath.Join(host, remote.DoorSSHDropIn)) {
+		t.Fatalf("a first setup with no systemd put no drop-in:\n%s", out)
+	}
+	// The rest set up by hand, as the project-users topic says for such a host: the space named
+	// in the deploy user's config, which the setup refuses to add there.
+	if err := os.MkdirAll(space, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, configFile(s), readString(configFile(s))+"\ndoor:\n  space: "+space+"\n", 0o644)
+	old()
+	info, _ := s.run(nil, "@devopsy@one:", "--server-info")
+	// The control: --server-info sees the sshd behind the drop-in.
+	i := strings.Index(info, remote.SSHDBehindMsg)
+	if i < 0 {
+		t.Fatalf("the control, --server-info with sshd behind the drop-in:\n%s", info)
+	}
+	// That warning's own entry, up to the blank line after it.
+	entry, _, _ := strings.Cut(info[i:], "\n\n")
+	if !strings.Contains(entry, "$ devopsy @devopsy@one: --project-users setup") {
+		return
+	}
+	// The fix offered, run as offered.
+	fixed, code := s.run(nil, "@devopsy@one:", "--project-users", "setup", "--yes")
+	if sshdReloads(host) == 0 {
+		t.Errorf("--server-info offers the setup to reload an sshd behind the drop-in, which on a host with no systemd reloads nothing:\n%s\nthe setup (%d):\n%s", entry, code, fixed)
+	}
+}
+
+// piecesReadRun is the docker call of the door's pieces' read (remote.DoorPiecesRead) in a
+// fake docker's log, its first line alone, the rest being its script: "" when the log has none.
+func piecesReadRun(docker string) string {
+	// The read's own words, which the pieces' run (remote.DoorPiecesScript) does not hold.
+	i := strings.Index(docker, "echo "+remote.DoorSSHDNone+"\n")
+	if i < 0 {
+		return ""
+	}
+	j := strings.LastIndex(docker[:i], " chroot /host ")
+	if j < 0 {
+		return ""
+	}
+	return docker[strings.LastIndex(docker[:j], "\n")+1 : j]
+}
+
+// Only the setup's read of the door's pieces holds SYS_ADMIN and has sshd check devopsy's
+// drop-in in a mount namespace: --server-info reads the pieces as root without either, since it
+// decides nothing by the check (a root run gets what it needs and nothing more, hostRun), and
+// --project-users add's read is the same call.
+func TestServerInfoReadsThePiecesWithNoCheckOfTheDropIn(t *testing.T) {
+	t.Parallel()
+	s, host, space := doorSetupServer(t)
+	bin := filepath.Join(filepath.Dir(s.root), "bin")
+	if out, code := s.run(nil, "@devopsy@one:", "--project-users", "setup", space, "--yes"); code != 0 {
+		t.Fatalf("the setup (%d):\n%s", code, out)
+	}
+	// The drop-in edited by hand: its text differs, which the setup's read has sshd check.
+	drop := filepath.Join(host, remote.DoorSSHDropIn)
+	write(t, drop, readString(drop)+"# edited\n", 0o644)
+	// Each mount namespace made is counted on the host.
+	unshared := filepath.Join(host, "unshared")
+	replaceFake(t, filepath.Join(bin, "unshare"), "#!/bin/sh\necho unshare >>"+remote.Quote(unshared)+"\n"+strings.TrimPrefix(readString(filepath.Join(bin, "unshare")), "#!/bin/sh\n"))
+	// The control: the setup's facts read the pieces with SYS_ADMIN, and the check runs.
+	s.logs()
+	f := doorFactsOf(t, s)
+	docker, _ := s.logs()
+	if run := piecesReadRun(docker); !f.DropInTakes || !strings.Contains(run, " --cap-add SYS_ADMIN ") || readString(unshared) == "" {
+		t.Fatalf("the control, the setup's facts over an edited drop-in (takes %v, namespaces made %q):\n%s", f.DropInTakes, readString(unshared), run)
+	}
+	replaceFake(t, unshared, "")
+	out, code := s.run(nil, "@devopsy@one:", "--server-info")
+	docker, _ = s.logs()
+	run := piecesReadRun(docker)
+	// The control: the pieces read as root, and said to differ.
+	if run == "" || !strings.Contains(out, "the door's pieces on the host differ from this devopsy's") {
+		t.Fatalf("the control, the pieces read and said to differ (%d):\n%s\n%s", code, out, run)
+	}
+	if strings.Contains(run, " --cap-add SYS_ADMIN ") {
+		t.Errorf("--server-info's read of the door's pieces holds SYS_ADMIN, for a check whose verdict it drops:\n%s", run)
+	}
+	if readString(unshared) != "" {
+		t.Errorf("--server-info's read of the door's pieces made a mount namespace and had sshd check devopsy's drop-in, for a verdict it drops:\n%s", out)
 	}
 }

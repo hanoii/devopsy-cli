@@ -991,13 +991,31 @@ func setupDocker(h setupHost, d remote.DockerFacts) (dockerSetup, []setup.Refusa
 // systemd, which what says the setup needs it for.
 func hostRefusals(h setupHost, d remote.DockerFacts, what string) []setup.Refusal {
 	var refusals []setup.Refusal
-	if !dockerHere(d) {
-		refusals = append(refusals, setup.Refusal{Item: setup.RefusalDocker, Message: "the Docker devopsy reaches is not this host's docker.service (rootless, or another host's: " + d.Name + ")", Fix: "unset DOCKER_HOST and DOCKER_CONTEXT for the deploy user"})
+	if r := dockerHereRefusal(d); r != nil {
+		refusals = append(refusals, *r)
 	}
-	if !systemdHere(h) {
-		refusals = append(refusals, setup.Refusal{Item: setup.RefusalDocker, Message: "systemd is not this host's init, which " + what})
+	if r := systemdRefusal(h, what); r != nil {
+		refusals = append(refusals, *r)
 	}
 	return refusals
+}
+
+// dockerHereRefusal is the refusal of a Docker, answering (d), that is not this host's, nil for
+// one that is: a root container run through it would act on another machine.
+func dockerHereRefusal(d remote.DockerFacts) *setup.Refusal {
+	if dockerHere(d) {
+		return nil
+	}
+	return &setup.Refusal{Item: setup.RefusalDocker, Message: "the Docker devopsy reaches is not this host's docker.service (rootless, or another host's: " + d.Name + ")", Fix: "unset DOCKER_HOST and DOCKER_CONTEXT for the deploy user"}
+}
+
+// systemdRefusal is the refusal of a host whose init is not systemd, which what needs, nil on
+// one whose is; it stops every step, as Docker's.
+func systemdRefusal(h setupHost, what string) *setup.Refusal {
+	if systemdHere(h) {
+		return nil
+	}
+	return &setup.Refusal{Item: setup.RefusalDocker, Message: "systemd is not this host's init, which " + what}
 }
 
 // systemdHere says whether systemd is the host's init.
@@ -1627,11 +1645,7 @@ func rootSetupRun(h setupHost, root string, daemon []byte, sysctl, dropin, deplo
 	run := setupRun(h.root, owner, flag(give), root, string(daemon), sysctl, dropin, flag(raise), after, invocation, strings.Join(flags, "\n"), token, deployUser, selfPath(), level)
 	// Once the restart is queued, the docker client's words on the cut are the restart's, no
 	// failure: dropped.
-	w := runLines(q, say, q.isQueued)
-	run.Stderr = w
-	err := run.run(w, func(err error) error { return fmt.Errorf("the setup's run as root: %w", err) })
-	w.Flush()
-	return w, err
+	return run.runSaid(q, say, q.isQueued, func(err error) error { return fmt.Errorf("the setup's run as root: %w", err) })
 }
 
 // runToken is a root run's own token, which a restart's marker carries after the id.

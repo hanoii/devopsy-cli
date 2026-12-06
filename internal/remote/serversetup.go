@@ -295,3 +295,16 @@ if [ -n "$rotate" ]; then
 fi
 [ -z "$failed" ] || exit ` + strconv.Itoa(RootSaid) + `
 `
+
+// hostRestartFlag is restart_flag <marker> <content>: the marker of what waits for a restart,
+// holding content, and the system's restart flag raised with devopsy in its .pkgs, once. Its paths are under $host_root, unset on the host itself.
+var hostRestartFlag = `restart_flag() {
+  printf '%s\n' "$2" >"${host_root:-}$1"
+  touch "${host_root:-}` + RebootRequired + `"
+  grep -qx devopsy "${host_root:-}` + RebootRequired + `.pkgs" 2>/dev/null || echo devopsy >>"${host_root:-}` + RebootRequired + `.pkgs"
+}
+`
+
+// RebootRequired is the system's restart flag, which unattended-upgrades takes at its reboot
+// time (devopsy-server's DEVOPSY_AUTO_REBOOT_TIME), its .pkgs naming what asked for it.
+const RebootRequired = "/run/reboot-required"

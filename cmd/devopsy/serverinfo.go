@@ -10,7 +10,6 @@ import (
 	"maps"
 	"os"
 	"os/exec"
-	"os/user"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -149,10 +148,10 @@ func toolFix(door bool) report.Remedy {
 	return toolsFix
 }
 
-// doorFacts are the server's door, nil with none: its space's mount, its users, whether sshd
-// waits for a reboot to take it, the host's listeners from read, the root read of the
-// firewall ("" when none was made), and, with pieces, which of its host pieces differ from
-// this devopsy's (doorPiecesStale).
+// doorFacts are the server's door, nil with none: its space's mount, its users, the host's
+// listeners from read, the root read of the firewall ("" when none was made), and, with
+// pieces, which of its host pieces differ from this devopsy's and sshd's state
+// (doorPiecesStale).
 func doorFacts(read string, pieces bool) *remote.DoorFacts {
 	d, err := remote.ServerDoor()
 	if err != nil || d == nil || d.Space == "" {
@@ -162,64 +161,86 @@ func doorFacts(read string, pieces bool) *remote.DoorFacts {
 	if err := spaceGuarded(d.Space); err != nil {
 		f.Unguarded = err.Error()
 	}
-	if _, err := os.Stat(remote.DoorRebootMarker); err == nil {
-		f.Reboot = true
-	}
 	if read != "" {
 		f.Listeners = remote.DoorListeners(read)
 	}
-	if pieces && len(d.Users) > 0 {
-		f.Stale, f.StaleUnread = doorPiecesStale()
-		for _, u := range slices.Sorted(maps.Keys(d.Users)) {
-			f.AddProject = d.Users[u].Project
-			break
-		}
+	if pieces {
+		h := setupHost{root: os.Getenv(remote.HostRootEnv)}
+		host, unread := doorPiecesStale(h, false, false)
+		f.Stale, f.SSHDBehind, f.SSHDRefuses, f.StaleUnread = doorPiecesNames(host.Stale), host.SSHDBehind, host.SSHDRefuses, unread
+		f.NoSystemd = !systemdHere(h)
 	}
 	return f
 }
 
-// doorPiecesStale are the door's host pieces the host has otherwise than this devopsy, its
-// deploy user's, writes them (remote.DoorPieces), read as root where the util image is there
-// already, or why they could not be read: an add on a server upgraded since writes them again.
-func doorPiecesStale() ([]string, string) {
-	me, err := user.Current()
+// doorPiecesStale is what the host, under h's root, has of the door's pieces: those it has
+// otherwise than this devopsy, its deploy user's, writes them (remote.DoorPieces), and sshd's
+// state, read as root (hostRun.read), or why they could not be read. With build the util image
+// is readied first (setup, add); without, they are read only where it is there already
+// (--server-info). With check sshd's check of devopsy's drop-in runs too (remote.DoorHost's
+// DropIn fields), which only the setup decides by. --project-users setup writes them.
+func doorPiecesStale(h setupHost, build, check bool) (remote.DoorHost, string) {
+	me, err := currentUser()
 	if err != nil {
-		return nil, err.Error()
+		return remote.DoorHost{}, err.Error()
 	}
 	pieces := remote.DoorPieces(me.Username, devopsyPath())
 	var out, errOut bytes.Buffer
-	run := hostRun{Here: true, Script: remote.DoorPiecesRead, Args: remote.DoorPiecesArgs(pieces), Stderr: &errOut}
-	if err := run.runIfReady(context.Background(), &out, func(err error) error {
+	// SYS_PTRACE and no AppArmor profile, or a /proc hiding other users' processes (the setup's
+	// own) hides sshd's; SYS_ADMIN only for the drop-in's check, in a mount namespace of its own.
+	run := hostRun{Ptrace: true, Mounts: check, Unconfined: true, Script: remote.DoorPiecesRead, Args: remote.DoorPiecesArgs(h.root, check, pieces), Stderr: &errOut}
+	if err := run.read(context.Background(), build, "building devopsy's util image, to read the door's pieces on the host as root", &out, func(err error) error {
 		return fmt.Errorf("its run as root: %w %s", err, strings.TrimSpace(errOut.String()))
 	}); err != nil {
-		return nil, err.Error()
+		return remote.DoorHost{}, err.Error()
 	}
-	stale, err := remote.DoorPiecesStale(pieces, out.String())
+	host, err := remote.DoorPiecesStale(pieces, out.String())
 	if err != nil {
-		return nil, err.Error()
+		return remote.DoorHost{}, err.Error()
 	}
-	return stale, ""
+	return host, ""
 }
 
-// doorStaleLines is --server-info's warning of the door's pieces stale on the host, each named,
-// and sshd's reboot after the add when its drop-in is among them.
+// doorPiecesNames are the names of pieces, as devopsy says them (remote.DoorPiece.Name).
+func doorPiecesNames(pieces []remote.StalePiece) []string {
+	names := make([]string, len(pieces))
+	for i, p := range pieces {
+		names[i] = p.Name()
+	}
+	return names
+}
+
+// doorStaleLines is the warning of the door's pieces stale on the host, each named.
 func doorStaleLines(stale []string) []string {
-	lines := append([]string{"the door's pieces on the host differ from this devopsy's"}, stale...)
-	if slices.Contains(stale, remote.DoorSSHDropIn) {
-		lines = append(lines, "sshd takes the drop-in only at the next reboot after the add")
-	}
-	return lines
+	return append([]string{"the door's pieces on the host differ from this devopsy's"}, stale...)
 }
 
-// doorAddFix is the way to write the door's pieces again: an add of a project user there
-// already, which puts them back as this devopsy writes them.
-func doorAddFix(ref, project string) report.Remedy {
-	cmd := ""
-	if ref != "" && project != "" {
-		cmd = "devopsy @" + ref + " --project-users add " + project
+// sshdBehindLines is the warning of an sshd that has not read its config since it last changed
+// (remote.DoorHost.SSHDBehind), as --server-info and --project-users add say it.
+func sshdBehindLines() []string {
+	return []string{remote.SSHDBehindMsg + ": " + remote.SSHDConfig + " or a file in " + path.Dir(remote.DoorSSHDropIn),
+		"until it does, project users log in by the settings it read before, or not at all where it read none"}
+}
+
+// sshdRefusesWarning is the warning of an sshd that refuses its config (remote.DoorHost.
+// SSHDRefuses, said what it said), as --server-info and --project-users add say it, and its fix.
+func sshdRefusesWarning(said string) ([]string, report.Remedy) {
+	return []string{remote.SSHDRefusesMsg(said), "its next reload or start ends every new login, and devopsy reloads it for none of the door's changes"},
+		report.Fix(remote.SSHDRefusesFix, remote.SSHDRefusesCommand)
+}
+
+// sshdReloadFix is the way to have sshd read the door's drop-in: the setup, which reloads it
+// through systemd, or by hand on a host whose init is not systemd.
+func sshdReloadFix(ref string, systemd bool) report.Remedy {
+	if !systemd {
+		return report.Fix(remote.SSHDReloadByHand)
 	}
-	return offer(report.Fix, "write them again as this devopsy does, by an add of a project user the server has:", cmd,
-		"write them again as this devopsy does, by --project-users add of a project user this server has")
+	return setupOffer(report.Fix, ref, "have devopsy reload sshd, which keeps open sessions:", "have devopsy reload sshd, by --project-users setup for this server")
+}
+
+// doorPiecesFix is the way to write the door's pieces as this devopsy does: the setup.
+func doorPiecesFix(ref string) report.Remedy {
+	return setupOffer(report.Fix, ref, "write them as this devopsy does:", "write them as this devopsy does, by --project-users setup for this server")
 }
 
 // procMounts is the file a host's mounts are read from, /proc's options among them, under the
@@ -322,12 +343,18 @@ func processesShown(hidepid string) bool { return hidepid != "" && !processesHid
 // report.Hint): the setup on ref, the server as typed, in words where it is "", then topic's
 // steps as a hint for doing it by hand.
 func projectUsersSetup(kind func(string, ...string) report.Remedy, ref string, topic howto.Name) []report.Remedy {
+	return []report.Remedy{setupOffer(kind, ref, "set the server up for project users:", "run --project-users setup for this server, as its deploy user"),
+		byHandHint("set it up", topic)}
+}
+
+// setupOffer is the one offer of --project-users setup on ref, the server's address, its text
+// what it does there, in words with no address known.
+func setupOffer(kind func(string, ...string) report.Remedy, ref, text, words string) report.Remedy {
 	cmd := ""
 	if ref != "" {
 		cmd = "devopsy @" + ref + " --project-users setup"
 	}
-	return []report.Remedy{offer(kind, "set the server up for project users:", cmd, "run --project-users setup for this server, as its deploy user"),
-		byHandHint("set it up", topic)}
+	return offer(kind, text, cmd, words)
 }
 
 // processesShownWarning is the one wording, in --server-info and --project-users add, of a host
@@ -633,7 +660,7 @@ func serverInfoReport(info remote.ServerInfo, host, ref, local string, now time.
 	}
 	if info.RebootRequired {
 		// Named by its flag, as what waits for it says it (pendingWords): devopsy among the
-		// packages when the setup or the door asked for it.
+		// packages when the setup asked for it.
 		why := remote.RebootRequired
 		if len(info.RebootPackages) > 0 {
 			why += ", for " + strings.Join(info.RebootPackages, ", ")
@@ -647,12 +674,15 @@ func serverInfoReport(info remote.ServerInfo, host, ref, local string, now time.
 			es = append(es, remote.StatusEntry{Level: remote.StatusWarning, Key: key, Lines: []string{report.SpaceUnguarded.Msg(), dr.Unguarded + ", so the door refuses every request"},
 				Remedies: projectUsersSetup(report.Fix, ref, howto.ProjectUsers)})
 		}
-		if dr.Reboot {
-			warn("sshd takes the door at the next reboot: until then no project user logs in",
-				rebootFix(ref))
+		if dr.SSHDRefuses != "" {
+			lines, fix := sshdRefusesWarning(dr.SSHDRefuses)
+			es = append(es, remote.StatusEntry{Level: remote.StatusWarning, Key: key, Lines: lines, Remedies: []report.Remedy{fix}})
+		}
+		if dr.SSHDBehind {
+			es = append(es, remote.StatusEntry{Level: remote.StatusWarning, Key: key, Lines: sshdBehindLines(), Remedies: []report.Remedy{sshdReloadFix(ref, !dr.NoSystemd)}})
 		}
 		if len(dr.Stale) > 0 {
-			es = append(es, remote.StatusEntry{Level: remote.StatusWarning, Key: key, Lines: doorStaleLines(dr.Stale), Remedies: []report.Remedy{doorAddFix(ref, dr.AddProject)}})
+			es = append(es, remote.StatusEntry{Level: remote.StatusWarning, Key: key, Lines: doorStaleLines(dr.Stale), Remedies: []report.Remedy{doorPiecesFix(ref)}})
 		}
 		if dr.StaleUnread != "" {
 			warn("the door's pieces on the host were not checked: " + dr.StaleUnread)

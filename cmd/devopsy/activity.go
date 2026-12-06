@@ -369,10 +369,7 @@ func applyActivity(h setupHost, f setup.Facts, rd setupRead, level string) (acti
 		return true
 	}
 	run := activityRun(h.root, owner, cmp.Or(me.name, strconv.Itoa(me.uid)), group, rotate, strings.Join(actions, " "), level)
-	w := runLines(&out, say, nil)
-	run.Stderr = w
-	err := run.run(w, func(err error) error { return fmt.Errorf("the activity log's run as root: %w", err) })
-	w.Flush()
+	_, err := run.runSaid(&out, say, nil, func(err error) error { return fmt.Errorf("the activity log's run as root: %w", err) })
 	a.log = rootRunDid(len(actions) > 0, err, out.String(), remote.ActivityLogFailed, remote.ActivityMadeDir, remote.ActivityOwnedDir, remote.ActivityMadeLog,
 		remote.ActivityOwnedLog, remote.ActivityFlagged, remote.ActivityJoined)
 	a.rotated = rootRunDid(rotate != "", err, out.String(), remote.ActivityRotateFailed, remote.ActivityPutRotate)

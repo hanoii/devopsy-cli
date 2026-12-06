@@ -121,6 +121,21 @@ func doorSetupNotes(f setup.DoorFacts) {
 	if f.Config != "" && f.Goes(setup.StepConfig) {
 		report.Info("this adds to "+f.ConfigFile+":", strings.Split(strings.TrimSuffix(f.Config, "\n"), "\n")...)
 	}
+	if f.Goes(setup.StepPieces) {
+		reload := ""
+		switch {
+		case f.Reloads() && dropInChanges(f):
+			reload = "devopsy reloads sshd through systemd once its drop-in is in place"
+		case f.Reloads() && f.SSHDBehind:
+			reload = "devopsy reloads sshd through systemd"
+		// sshd's refusal leaves unread whether it listens: the run reloads one that does.
+		case f.SSHDRefuses != "" && f.DropInTakes && f.Systemd():
+			reload = "devopsy reloads sshd through systemd, where it runs, once its drop-in is in place"
+		}
+		if reload != "" {
+			report.Info(reload+": open sessions stay", "sshd then also reads any other change to its config it has not read yet")
+		}
+	}
 	if f.Changes(setup.StepProcesses) && f.Goes(setup.StepProcesses) {
 		report.Info("once hidden, each user sees only its own processes; the deploy user and members of "+setup.ProcGroup+" see all",
 			"a tool running as another user that reads /proc (a monitoring agent) sees only its own processes until it is put in "+setup.ProcGroup)
@@ -156,6 +171,12 @@ func doorSetupEntries(f setup.DoorFacts) []remote.StatusEntry {
 		same = ""
 	}
 	add(setup.ItemProcesses, doorItemLines(f, setup.StepProcesses, true), same)
+	same = "the door's sudo rules, sshd's drop-in, keys command and links are as this devopsy writes them"
+	// Pieces never read (a Docker that is not this host's) are not said to be in place.
+	if refused(setup.ItemPieces) || !f.PiecesRead() {
+		same = ""
+	}
+	add(setup.ItemPieces, doorItemLines(f, setup.StepPieces, true), same)
 	same = "door: space: " + f.Space
 	if refused(setup.ItemConfig) {
 		same = ""
@@ -168,7 +189,8 @@ func doorSetupEntries(f setup.DoorFacts) []remote.StatusEntry {
 // session shows (plan, each with what devopsy does about it while the step goes) and what an
 // apply that did not hold names (only what differs).
 func doorItemLines(f setup.DoorFacts, s setup.Step, plan bool) []string {
-	if !f.Changes(s) {
+	// An sshd behind that devopsy does not reload (no systemd) is no change, said all the same.
+	if !f.Changes(s) && (s != setup.StepPieces || !f.SSHDBehind) {
 		return nil
 	}
 	does := plan && f.Goes(s)
@@ -237,6 +259,21 @@ func doorItemLines(f setup.DoorFacts, s setup.Step, plan bool) []string {
 			say("the deploy user is not in "+setup.ProcGroup, "devopsy adds it")
 		}
 		files(setup.ItemProcesses)
+	case setup.StepPieces:
+		files(setup.ItemPieces)
+		switch {
+		case f.SSHDBehind && f.Reloads():
+			say(remote.SSHDBehindMsg, "devopsy reloads it")
+		case f.SSHDBehind:
+			lines = append(lines, remote.SSHDBehindMsg+", and devopsy reloads it only through systemd, which is not this host's init: "+remote.SSHDReloadByHand)
+		}
+		if f.SSHDRefuses != "" && f.DropInTakes {
+			then := "it takes it with devopsy's drop-in, which devopsy writes"
+			if !f.Systemd() {
+				then += ", then leaves sshd's reload to the admin"
+			}
+			say(remote.SSHDRefusesMsg(f.SSHDRefuses), then)
+		}
 	case setup.StepConfig:
 		say(f.ConfigFile+" does not name the project users' directory", "devopsy adds the two lines below")
 	}
@@ -324,7 +361,14 @@ func readDoorSetup(h setupHost, dir, ref string) (doorSetupRead, error) {
 	docker := dockerFacts()
 	f.Refusals = append(f.Refusals, dockerAnswers(docker)...)
 	if docker.Error == "" {
-		f.Refusals = append(f.Refusals, hostRefusals(h, docker, "--project-users setup mounts the project users' directory and /proc with")...)
+		if r := dockerHereRefusal(docker); r != nil {
+			f.Refusals = append(f.Refusals, *r)
+		}
+	}
+	// The door's pieces need no systemd: they go on a host without it, the rest refused.
+	if r := systemdRefusal(h, "--project-users setup mounts the project users' directory and /proc with"); r != nil {
+		r.Stops = setup.RefusalSystemd
+		f.Refusals = append(f.Refusals, *r)
 	}
 	if refusal := releaseRootRefusal(r.Root, ref); refusal != nil {
 		f.Refusals = append(f.Refusals, *refusal)
@@ -398,7 +442,91 @@ func readDoorSetup(h setupHost, dir, ref string) (doorSetupRead, error) {
 		f.DropInWithout = text != rd.dropinBare && string(have) == rd.dropinBare
 	}
 	readProcesses(h, f)
+	// Read as root through a Docker that is this host's alone, as hostRefusals asks.
+	if dockerHere(docker) {
+		readPieces(h, f)
+	}
 	return rd, nil
+}
+
+// readPieces judges the door's pieces on the host (remote.DoorPieces), each a file fact of
+// setup.ItemPieces by its name: first what refuses writing them (a devopsy at a path sudo's
+// rules cannot name; root or the deploy user in the project users' group, whose own keys sshd
+// would then ignore; a real docker where the door's goes), then each as the host has it, and
+// whether sshd listens and read the drop-in, read as root (doorPiecesStale), a read that does
+// not run refusing every step.
+func readPieces(h setupHost, f *setup.DoorFacts) {
+	refuse := func(msg, fix, command string) {
+		f.Refusals = append(f.Refusals, setup.Refusal{Item: setup.ItemPieces, Message: msg, Fix: fix, Command: command, Stops: setup.RefusalPieces})
+	}
+	if err := remote.DoorDevopsyPath(devopsyPath()); err != nil {
+		refuse(err.Error(), "", "")
+	}
+	for _, u := range []string{"root", deployUserName()} {
+		if _, _, member := groupOf(remote.DoorGroup, u); member {
+			refuse(remote.DoorInGroupMsg(u), remote.DoorInGroupFix, remote.DoorInGroupCommand(u))
+		}
+	}
+	if fi, err := os.Lstat(h.path(remote.DoorDockerLink)); err == nil && fi.Mode()&os.ModeSymlink == 0 {
+		refuse(remote.DoorRealDockerMsg, remote.DoorRealDockerFix, "")
+	}
+	host, unread := doorPiecesStale(h, true, true)
+	stale := host.Stale
+	f.SSHDBehind, f.SSHDListens, f.SSHDRefuses, f.DropInTakes = host.SSHDBehind, host.SSHDListens, host.SSHDRefuses, host.DropInTakes
+	if unread != "" {
+		// A root run that does not run fails every step's the same way: as Docker's refusal,
+		// which stops them all, said once.
+		f.Refusals = append(f.Refusals, setup.Refusal{Item: setup.ItemPieces, Message: "the door's pieces on the host could not be read: " + unread, Stops: setup.RefusalDocker})
+		return
+	}
+	me, err := currentUser()
+	if err != nil {
+		refuse(err.Error(), "", "")
+		return
+	}
+	for _, p := range remote.DoorPieces(me.Username, devopsyPath()) {
+		x := setup.FileFact{Item: setup.ItemPieces, Path: p.Name(), InSync: true}
+		if i := slices.IndexFunc(stale, func(sp remote.StalePiece) bool { return sp.DoorPiece == p }); i >= 0 {
+			x.InSync, x.Missing = false, stale[i].Missing
+			if stale[i].ModeOnly {
+				x.Mode = p.Mode
+			}
+		}
+		f.Files = append(f.Files, x)
+	}
+	// A config sshd refuses, with devopsy's drop-in as it writes it (checked on a copy of sshd's
+	// config, DoorPiecesRead), refuses every step, only its admin's to fix: add refuses such a
+	// server, so a setup applied in part over it is a state nobody chose. The refusal names
+	// devopsy's drop-in only when sshd takes the host's config as it is: otherwise another file is
+	// what sshd refuses. A check that could not run refuses the pieces, and a config sshd refuses
+	// as it is still refuses every step, unless the check said sshd takes it with devopsy's
+	// drop-in and the pieces' step, which writes it, goes.
+	sshdRefuses := func(msg string) {
+		f.Refusals = append(f.Refusals, setup.Refusal{Item: setup.ItemPieces, Message: msg,
+			Fix: remote.SSHDRefusesFix, Command: remote.SSHDRefusesCommand, Stops: setup.RefusalSSHD})
+	}
+	switch {
+	case host.DropInRefuses != "" && host.DropInAtFault:
+		sshdRefuses(remote.DropInRefusesMsg(host.DropInRefuses))
+	case host.DropInRefuses != "":
+		sshdRefuses(remote.SSHDRefusesMsg(host.DropInRefuses))
+	default:
+		if host.DropInUnchecked != "" {
+			refuse(remote.DropInUncheckedMsg(host.DropInUnchecked), "", "")
+		}
+		piecesGo := !slices.ContainsFunc(f.Refusals, func(r setup.Refusal) bool { return r.Item == setup.ItemPieces })
+		if host.SSHDRefuses != "" && !(host.DropInTakes && piecesGo) {
+			sshdRefuses(remote.SSHDRefusesMsg(host.SSHDRefuses))
+		}
+	}
+}
+
+// dropInChanges says whether the pieces' run writes sshd's drop-in a new text, which has sshd
+// read it again: a mode set back alone is no new text.
+func dropInChanges(f setup.DoorFacts) bool {
+	return slices.ContainsFunc(f.Files, func(x setup.FileFact) bool {
+		return x.Path == remote.DoorSSHDropIn && !x.InSync && x.Mode == ""
+	})
 }
 
 // readSpace judges the door's space, sm the mount it is on (spaceMount), anew the fix of a
@@ -667,11 +795,19 @@ func applyDoorSetup(h setupHost, dir string, said []string, ref string) int {
 		run := doorSetupRun(h.root, owner, f.Space, flag(space && f.SpaceAction != ""), flag(space && f.SpaceMode != ""), rd.unit, unitText, flag(mount),
 			dropin, flag(procs), me.Username, procText, polkit, remote.QuoteWord(filepath.Base(rd.unit)), rd.dropinBare)
 		// Each line said as the run prints it, in order with what the run says itself.
-		w := runLines(&out, func(l string) bool { return doorSetupLine(l, me.Username, f) }, nil)
-		run.Stderr = w
-		runErr = run.run(w, func(err error) error { return err })
-		w.Flush()
+		_, runErr = run.runSaid(&out, func(l string) bool { return doorSetupLine(l, me.Username, f) }, nil, func(err error) error { return err })
 		if runErr != nil && rootFailure(fmt.Errorf("devopsy could not run its setup as root: %w", runErr), fail) {
+			failures++
+		}
+	}
+	// The door's pieces, a run of their own, which needs nothing of the space's or the processes'.
+	pieces := does(setup.StepPieces)
+	var piecesOut bytes.Buffer
+	var piecesErr error
+	if pieces {
+		_, piecesErr = doorPiecesRun(me.Username, devopsyPath(), h.root).runSaid(&piecesOut,
+			func(l string) bool { return doorSetupLine(l, me.Username, f) }, nil, func(err error) error { return err })
+		if piecesErr != nil && rootFailure(fmt.Errorf("devopsy could not put the door's pieces as root: %w", piecesErr), fail) {
 			failures++
 		}
 	}
@@ -683,6 +819,8 @@ func applyDoorSetup(h setupHost, dir string, said []string, ref string) int {
 		setup.StepDoorDrop: rootRunDid(dropin != "", runErr, out.String(), "", remote.SetupPut+" "+setup.MountsDropIn),
 		setup.StepProcesses: rootRunDid(procs, runErr, out.String(), remote.DoorSetupProcsFailed, remote.DoorSetupGroup, remote.DoorSetupMember,
 			remote.SetupPut+" "+setup.ProcUnit, remote.SetupPut+" "+setup.PolkitDropIn, remote.DoorSetupHidden),
+		// The pieces' run stops at its first failure, which it said.
+		setup.StepPieces: pieces && piecesErr == nil,
 	}
 	// Each step judged by its own result, read again: the config, the deploy user's own file,
 	// last, once the space it names is made and mounted, whatever else of the run failed (the
@@ -712,6 +850,11 @@ func applyDoorSetup(h setupHost, dir string, said []string, ref string) int {
 		}
 	}
 
+	// A reload of sshd the pieces' run could not do or confirm, it said itself; one it confirmed
+	// by the pid file written after its own mark, whatever the clock says of sshd's files.
+	if hasLine(piecesOut.String(), remote.DoorSSHDPending) || hasLine(piecesOut.String(), remote.DoorSSHDReloaded) {
+		again.facts.SSHDBehind = false
+	}
 	// The checks again: what was applied must read in sync now, what the run did not do or said
 	// failed, a refused step's and a config not added (said) left aside.
 	var left []string
@@ -720,6 +863,17 @@ func applyDoorSetup(h setupHost, dir string, said []string, ref string) int {
 		case !did[s]:
 		// A drop-in that lacks only the space is the space's own failure, said by its lines.
 		case s == setup.StepDoorDrop && again.facts.DropInWithout:
+		// Pieces the check could not read again are no pieces that hold: why is its refusal's.
+		case s == setup.StepPieces && !again.facts.PiecesRead():
+			n := len(left)
+			for _, r := range again.facts.Refusals {
+				if r.Item == setup.ItemPieces {
+					left = append(left, r.Message)
+				}
+			}
+			if len(left) == n {
+				left = append(left, "the door's pieces on the host could not be read again")
+			}
 		default:
 			left = append(left, doorItemLines(again.facts, s, false)...)
 		}
@@ -793,6 +947,13 @@ func doorSetupLine(l, who string, f setup.DoorFacts) bool {
 			report.Info("hid each user's processes from the others; members of " + setup.ProcGroup + " see all")
 		case remote.DoorSetupPolkit:
 			report.Info("restarted polkit so it sees every process")
+		case remote.DoorPieceMode:
+			path, mode, _ := strings.Cut(rest, " ")
+			report.Info("set " + path + " back to mode " + mode)
+		case remote.DoorSSHDReloaded:
+			report.Info("reloaded sshd (" + rest + "), which now reads " + remote.DoorSSHDropIn)
+		case remote.DoorSSHDPending:
+			// A reload not done or not confirmed, said by the run.
 		case "failed":
 			// A step's failure, said by the run (DoorSetupSpaceFailed, DoorSetupProcsFailed).
 		default:

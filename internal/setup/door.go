@@ -147,6 +147,18 @@ type DoorFacts struct {
 	Config     string `json:"config,omitempty"`
 	// Processes is /proc's hiding as found.
 	Processes ProcFact `json:"processes"`
+	// SSHDBehind: the live sshd has not read its config since it last changed, which the
+	// pieces' run reloads it for.
+	SSHDBehind bool `json:"sshd_behind,omitempty"`
+	// SSHDListens: an sshd listens, which the pieces' run reloads when it has not read the
+	// door's drop-in.
+	SSHDListens bool `json:"sshd_listens,omitempty"`
+	// SSHDRefuses: what sshd said refusing its config, which the pieces' run reloads it for
+	// only once it takes it.
+	SSHDRefuses string `json:"sshd_refuses,omitempty"`
+	// DropInTakes: sshd takes its config with devopsy's drop-in, whose text differs on the host,
+	// checked on a copy of its config the host never sees.
+	DropInTakes bool `json:"drop_in_takes,omitempty"`
 	// Files are the files and links devopsy writes for these items, each in sync or not.
 	Files    []FileFact `json:"files"`
 	Refusals []Refusal  `json:"refusals,omitempty"`
@@ -172,39 +184,48 @@ type ProcFact struct {
 const (
 	ItemSpace     = "project users' directory"
 	ItemProcesses = "processes"
+	ItemPieces    = "door's pieces"
 	ItemConfig    = "config"
 )
 
 // What a refusal of --project-users setup stops, beside RefusalDocker, RefusalPlugins and
 // RefusalMountsPath: the door's tools missing stop every step, the space refused stops the
-// space and what names it (the drop-in, the config).
+// space and what names it (the drop-in, the config), and no systemd stops every step but the
+// door's pieces, which need none; a config sshd refuses stops every step, as the tools do: add
+// refuses such a server, so a setup half applied over it is a state nobody chose.
 const (
+	RefusalSSHD      = "sshd"
+	RefusalSystemd   = "systemd"
 	RefusalDoorTools = "door's tools"
 	RefusalSpace     = ItemSpace
 	RefusalProcesses = ItemProcesses
+	RefusalPieces    = ItemPieces
 )
 
 // The steps of --project-users setup's apply, in its order: the root run's (the space, the
-// drop-in, the processes), then the config, the deploy user's own file, once the space is.
+// drop-in, the processes), the door's pieces' run (its groups, sudo rules, sshd's drop-in, keys
+// command and links), then the config, the deploy user's own file, once the space is.
 const (
 	StepSpace     Step = "the project users' directory"
 	StepDoorDrop  Step = "Docker's wait at boot for that directory"
 	StepProcesses Step = "process hiding"
+	StepPieces    Step = "the door on the host"
 	StepConfig    Step = "door: space: in the config"
 )
 
 // DoorSteps are --project-users setup's steps, in its order.
-var DoorSteps = []Step{StepSpace, StepDoorDrop, StepProcesses, StepConfig}
+var DoorSteps = []Step{StepSpace, StepDoorDrop, StepProcesses, StepPieces, StepConfig}
 
 // doorNeeds is what each of DoorSteps needs, by what a refusal stops: the tools, Docker and
 // the release root refuse first, with nothing applied (a setup half done by a missing package
 // is a state nobody chose, and a server --project-users add then refuses is not ready for
 // project users), Docker's plugins and floor included.
 var doorNeeds = map[Step][]string{
-	StepSpace:     {RefusalDoorTools, RefusalDocker, RefusalPlugins, RefusalRoot, RefusalSpace},
-	StepDoorDrop:  {RefusalDoorTools, RefusalDocker, RefusalPlugins, RefusalRoot, RefusalSpace, RefusalMountsPath},
-	StepProcesses: {RefusalDoorTools, RefusalDocker, RefusalPlugins, RefusalRoot, RefusalProcesses},
-	StepConfig:    {RefusalDoorTools, RefusalDocker, RefusalPlugins, RefusalRoot, RefusalSpace},
+	StepSpace:     {RefusalDoorTools, RefusalSSHD, RefusalDocker, RefusalSystemd, RefusalPlugins, RefusalRoot, RefusalSpace},
+	StepDoorDrop:  {RefusalDoorTools, RefusalSSHD, RefusalDocker, RefusalSystemd, RefusalPlugins, RefusalRoot, RefusalSpace, RefusalMountsPath},
+	StepProcesses: {RefusalDoorTools, RefusalSSHD, RefusalDocker, RefusalSystemd, RefusalPlugins, RefusalRoot, RefusalProcesses},
+	StepPieces:    {RefusalDoorTools, RefusalSSHD, RefusalDocker, RefusalPlugins, RefusalRoot, RefusalPieces},
+	StepConfig:    {RefusalDoorTools, RefusalSSHD, RefusalDocker, RefusalSystemd, RefusalPlugins, RefusalRoot, RefusalSpace},
 }
 
 // Refused is every item that refuses in f, by what each stops.
@@ -253,10 +274,29 @@ func (f DoorFacts) Changes(s Step) bool {
 	case StepProcesses:
 		p := f.Processes
 		return !p.Other && (p.Group == "" || !p.Member || !p.Hides() || f.FilesDiffer(ItemProcesses))
+	case StepPieces:
+		return f.FilesDiffer(ItemPieces) || f.SSHDBehind && f.Reloads()
 	case StepConfig:
 		return f.Config != ""
 	}
 	return false
+}
+
+// Reloads says whether the pieces' run reloads the sshd that listens, through systemd, which a
+// host with none refuses (RefusalSystemd): there an sshd behind is the admin's to reload.
+func (f DoorFacts) Reloads() bool {
+	return f.SSHDListens && f.Systemd()
+}
+
+// Systemd says whether the host's init is systemd, through which alone the pieces' run reloads
+// sshd: one whose config sshd refuses is read as listening once the run's drop-in fixed it.
+func (f DoorFacts) Systemd() bool {
+	return !slices.Contains(f.Refused(), RefusalSystemd)
+}
+
+// PiecesRead says whether f holds the door's pieces as read, none when they could not be.
+func (f DoorFacts) PiecesRead() bool {
+	return slices.ContainsFunc(f.Files, func(x FileFact) bool { return x.Item == ItemPieces })
 }
 
 // Mounts says whether the space step mounts the space: it is not on a mount with nosuid and

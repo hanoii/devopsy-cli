@@ -951,21 +951,21 @@ Then setup sets up the rest.
                             devopsy keeps their data (/var/lib/devopsy-door
                             unless named), bind-mounted with nosuid and
                             nodev at every boot and named as door: space:
-                            in the deploy user's config, and each user's
-                            processes hidden from the others. Shows what is
+                            in the deploy user's config, each user's
+                            processes hidden from the others, and the door
+                            on the host (its groups, its sudo rules, sshd's
+                            part, sshd reloaded to read it). Shows what is
                             missing and asks once (--yes asks nothing); a
                             second run changes nothing. What is set up
                             another way (an fstab line) is left as it is.
   --project-users add <p>   make devopsy-<p>, its home and, with releases:
                             root elsewhere than the deploy user's home, its
                             tree there, and its entry in the deploy user's
-                            config directory. The first one also puts the
-                            door on the host (its group, its sudo rules, and
-                            sshd's part, which sshd takes at the next
-                            reboot). A name that extends another project's,
-                            or another extends, is refused: compose names
-                            are flat, so shop's admin-prod is shop-admin's
-                            prod.
+                            config directory, once the door on the host is
+                            as setup puts it. A name that extends another
+                            project's, or another extends, is refused:
+                            compose names are flat, so shop's admin-prod is
+                            shop-admin's prod.
   --project-users remove <p>
                             drop devopsy-<p>'s keys: it logs in no more and
                             the door answers it no more. Its entry, holding

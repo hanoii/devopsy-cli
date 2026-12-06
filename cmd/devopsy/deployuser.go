@@ -524,19 +524,11 @@ func wouldRecord(who, other string) string {
 // apply read, which then say it unread.
 func rootReadOther(h setupHost, build bool) func(me login, root string) (string, error) {
 	return func(me login, root string) (string, error) {
-		ctx := context.Background()
-		if build {
-			if !dockerHere(dockerInfoWith(ctx, "docker")) {
-				return "", errNotThisHost
-			}
-			if err := ensureUtilImageSaying(ctx, "building devopsy's util image, to read the other docker users' homes as root", "docker"); err != nil {
-				return "", err
-			}
-		}
 		var out bytes.Buffer
-		run := hostRun{Here: true, Script: remote.HostRootEnv + `="$1" ` + remote.ProofAssign + `exec "$2" ` + remote.DeployUserOtherFlag + ` "$3" "$4" "$5"`,
+		run := hostRun{Script: remote.HostRootEnv + `="$1" ` + remote.ProofAssign + `exec "$2" ` + remote.DeployUserOtherFlag + ` "$3" "$4" "$5"`,
 			Args: []string{h.root, selfPath(), me.name, strconv.Itoa(me.uid), root}}
-		err := run.runIfReady(ctx, &out, func(err error) error { return fmt.Errorf("its run as root: %w", err) })
+		err := run.read(context.Background(), build, "building devopsy's util image, to read the other docker users' homes as root", &out,
+			func(err error) error { return fmt.Errorf("its run as root: %w", err) })
 		return out.String(), err
 	}
 }

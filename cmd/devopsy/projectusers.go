@@ -181,8 +181,7 @@ func runProjectUsersStep(args []string) int {
 
 // listProjectUsers prints each project user: its project, whether its Unix user is there,
 // how many keys it has and its project id; says each id that does not read, and each user with
-// no key that still holds something (keylessUsers); and whether sshd waits for a reboot to take
-// the door.
+// no key that still holds something (keylessUsers).
 func listProjectUsers(d *remote.Door) int {
 	if d == nil || len(d.Users) == 0 {
 		report.Info("no project users on this server")
@@ -229,9 +228,6 @@ func listProjectUsers(d *remote.Door) int {
 	for _, who := range slices.Sorted(maps.Keys(destroying)) {
 		report.Default().Say(report.WarnLevel, who+": the destroy of "+destroying[who]+"'s project user did not complete, and the door answers it nothing", nil,
 			destroyPendingHint(sessionServer(), destroying[who]))
-	}
-	if _, err := os.Stat(remote.DoorRebootMarker); err == nil {
-		report.Say(report.WarnLevel, "sshd takes the door at the next reboot: until then no project user logs in", nil, rebootFix(sessionServer()))
 	}
 	return 0
 }
@@ -431,6 +427,24 @@ func addProjectUser(d *remote.Door, project, who, entry, ref string) int {
 		}
 		return 1
 	}
+	// The door's pieces on the host as this devopsy writes them (--project-users setup's): a
+	// user made beside an older devopsy's would be served by rules this one does not write.
+	host, unread := doorPiecesStale(setupHost{root: os.Getenv(remote.HostRootEnv)}, true, false)
+	if unread != "" {
+		report.Fail(&report.Failure{Msg: "the door's pieces on the host could not be read: no project user made", Details: []string{unread}})
+		return 1
+	}
+	if len(host.Stale) > 0 {
+		report.Fail(&report.Failure{Msg: "the door's pieces on the host differ from this devopsy's: no project user made", Details: doorPiecesNames(host.Stale)}, doorPiecesFix(ref))
+		return 1
+	}
+	// sshd checks the user's settings as it resolves them before the entry is written
+	// (doorSSHDTakes), which a config it refuses fails: said before anything changes.
+	if host.SSHDRefuses != "" {
+		lines, fix := sshdRefusesWarning(host.SSHDRefuses)
+		report.Fail(&report.Failure{Msg: lines[0] + ": no project user made", Details: lines[1:]}, fix)
+		return 1
+	}
 	if u, ok := d.Users[who]; ok && u.Project != project {
 		return fail(who + " is " + u.Project + "'s already")
 	}
@@ -457,9 +471,6 @@ func addProjectUser(d *remote.Door, project, who, entry, ref string) int {
 	tree, root := "", ""
 	if r.Root != me.HomeDir {
 		tree, root = filepath.Join(r.Root, project), r.Root
-	}
-	if err := remote.DoorDevopsyPath(devopsyPath()); err != nil {
-		return failErr(err)
 	}
 	// The project users' firewall, loaded and checked before any project user can log in.
 	wrong, err := doorFirewallLoad(firewallRun(remote.FirewallInstall(true), true))
@@ -507,7 +518,7 @@ func addProjectUser(d *remote.Door, project, who, entry, ref string) int {
 		return 1
 	}
 	var out bytes.Buffer
-	if err := addUserRun(me.Username, devopsyPath(), who, tree, root, id).run(&out, func(err error) error {
+	if err := addUserRun(me.Username, who, tree, root, id).run(&out, func(err error) error {
 		return fmt.Errorf("making %s failed: %w", who, err)
 	}); err != nil {
 		return failErr(err)
@@ -544,11 +555,9 @@ func addProjectUser(d *remote.Door, project, who, entry, ref string) int {
 			sayTakenOver(report.Default(), who, project, dirs, claims)
 		}
 	}
-	updated, reboot := hostScriptSaid(out.String())
-	sayUpdated(report.Default(), updated)
-	if reboot {
-		report.Say(report.WarnLevel, "sshd takes the door at the next reboot: until then no project user logs in",
-			[]string{"any reboot takes it, one the server does by itself for /run/reboot-required included"}, rebootFix(ref))
+	if host.SSHDBehind {
+		lines := sshdBehindLines()
+		report.Say(report.WarnLevel, lines[0], lines[1:], sshdReloadFix(ref, systemdHere(setupHost{root: os.Getenv(remote.HostRootEnv)})))
 	}
 	warnProcesses(report.Default(), setupHost{root: os.Getenv(remote.HostRootEnv)}, ref, groupOf)
 	return 0
@@ -649,27 +658,6 @@ func leftGroupID(group, who string) (gid int, left bool, err error) {
 		return n, true, nil
 	}
 	return 0, false, nil
-}
-
-// hostScriptSaid is what DoorHostScript's stdout says: the door's pieces it wrote again, by
-// path, and whether sshd takes the door at the next reboot.
-func hostScriptSaid(out string) (updated []string, reboot bool) {
-	for line := range strings.SplitSeq(out, "\n") {
-		if p, ok := strings.CutPrefix(line, remote.DoorUpdatedPrefix); ok {
-			updated = append(updated, p)
-		} else if line == remote.DoorRebootLine {
-			reboot = true
-		}
-	}
-	return updated, reboot
-}
-
-// sayUpdated says each of the door's pieces add wrote again, one that differed from this
-// devopsy's (an earlier devopsy's, an admin's edit).
-func sayUpdated(l *report.Logger, updated []string) {
-	for _, p := range updated {
-		l.Say(report.InfoLevel, "updated "+p+": it differed from this devopsy's", nil)
-	}
 }
 
 // sayAdded says on l that add made project's user who, its entry at entry, or that it was there

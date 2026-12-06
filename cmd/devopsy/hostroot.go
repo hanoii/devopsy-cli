@@ -31,8 +31,14 @@ type hostRun struct {
 	Ptrace bool
 	// Immutable adds CAP_LINUX_IMMUTABLE, for the activity log's append-only flag alone.
 	Immutable bool
+	// Mounts adds CAP_SYS_ADMIN, for a mount namespace of the run's own (unshare -m): the
+	// door's pieces' check of devopsy's drop-in with sshd, on a copy of sshd's config the host
+	// never sees. Docker's AppArmor profile refuses mounts, so it goes with Unconfined.
+	Mounts bool
 	// Unconfined runs without Docker's AppArmor profile, which a host whose dbus-daemon applies
-	// AppArmor's rules refuses the system bus: the reboot's call to logind alone.
+	// AppArmor's rules refuses the system bus (the reboot's call to logind), and which lets a
+	// container ptrace, so see under /proc's hidepid, only its own peers (the door's pieces'
+	// look at sshd).
 	Unconfined bool
 	// Script runs as /bin/sh -c, its arguments after "sh" as $0.
 	Script string
@@ -70,6 +76,9 @@ func (r hostRun) dockerArgs() []string {
 	if r.Immutable {
 		a = append(a, "--cap-add", "LINUX_IMMUTABLE")
 	}
+	if r.Mounts {
+		a = append(a, "--cap-add", "SYS_ADMIN")
+	}
 	if r.Unconfined {
 		a = append(a, "--security-opt", "apparmor=unconfined")
 	}
@@ -94,6 +103,34 @@ func (r hostRun) run(stdout io.Writer, failed func(error) error) error {
 		return err
 	}
 	return r.runReady(context.Background(), stdout, failed)
+}
+
+// runSaid runs r (run), its stdout and stderr one writer (runLines): each line into out, said
+// with say as it comes unless quiet drops it, every line held with no say. The writer is
+// returned flushed, with what it held.
+func (r hostRun) runSaid(out io.Writer, say func(string) bool, quiet func() bool, failed func(error) error) (*lineWriter, error) {
+	w := runLines(out, say, quiet)
+	r.Stderr = w
+	err := r.run(w, failed)
+	w.Flush()
+	return w, err
+}
+
+// read runs r as a read of the host as root, through a Docker that is this host's alone
+// (Here): with build, the util image readied first, said as building when it is made (a setup's
+// facts, a read it cannot go without); without, only where it is there already (runIfReady).
+func (r hostRun) read(ctx context.Context, build bool, building string, stdout io.Writer, failed func(error) error) error {
+	r.Here = true
+	if build {
+		if !dockerHere(dockerInfoWith(ctx, cmp.Or(r.Docker, "docker"))) {
+			return errNotThisHost
+		}
+		if err := ensureUtilImageSaying(ctx, building, cmp.Or(r.Docker, "docker")); err != nil {
+			return err
+		}
+		return r.runReady(ctx, stdout, failed)
+	}
+	return r.runIfReady(ctx, stdout, failed)
 }
 
 // errNoUtilImage is runIfReady's when the util image is not there, errNotThisHost when the
@@ -156,15 +193,23 @@ func (r hostRun) stderrSink() report.Sink {
 // firewallRun runs script as root on the host with its network, its processes and its
 // cgroups (writing the host's files when write): the project users' firewall finds Docker's
 // daemon and names its cgroup as the host has them, dockerd's process seen where a host
-// hides other users' (Ptrace).
+// hides other users' and ss naming each listener's process (Ptrace, and Unconfined, which
+// Docker's AppArmor profile otherwise denies the ptrace read).
 func firewallRun(script string, write bool) hostRun {
-	return hostRun{Write: write, Network: true, PID: true, Cgroup: true, NetAdmin: true, Ptrace: true, Script: script}
+	return hostRun{Write: write, Network: true, PID: true, Cgroup: true, NetAdmin: true, Ptrace: true, Unconfined: true, Script: script}
 }
 
 // addUserRun is --project-users add's host step (remote.DoorHostScript), with no network: id
 // is what a user made there takes (takeProjectID), "" when it is there.
-func addUserRun(deploy, devopsy, who, tree, root, id string) hostRun {
-	return hostRun{Write: true, Script: remote.DoorHostScript(deploy, devopsy), Args: []string{who, tree, root, id}}
+func addUserRun(deploy, who, tree, root, id string) hostRun {
+	return hostRun{Write: true, Script: remote.DoorHostScript(deploy), Args: []string{who, tree, root, id}}
+}
+
+// doorPiecesRun is --project-users setup's root run for the door's pieces
+// (remote.DoorPiecesScript), with no network, in the host's pid namespace, on the host whose
+// root is hostRoot ("" on the host itself).
+func doorPiecesRun(deploy, devopsy, hostRoot string) hostRun {
+	return hostRun{Write: true, PID: true, Ptrace: true, Mounts: true, Unconfined: true, Script: remote.DoorPiecesScript(deploy, devopsy), Args: []string{hostRoot}}
 }
 
 // doorSetupRun is --project-users setup's root run (remote.ProjectUsersSetupScript), with no

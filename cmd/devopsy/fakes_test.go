@@ -204,11 +204,16 @@ vols="$DOCKER_LOG.vol"
 if [ -n "${FAKE_RUN_WAIT:-}" ]; then case "$*" in "run "*"$FAKE_RUN_WAIT_ON"*) : >"$FAKE_RUN_WAIT"; waitFor "$FAKE_RUN_WAIT.go" 20 ;; esac; fi
 case "$*" in
   # A root run on the host (hostRun): its chrooted script run here, on the test's host root
-  # (remote.HostRootEnv) as the script's first argument already says.
+  # (remote.HostRootEnv) as the script's first argument already says, with the host's own
+  # tools there first (its usr/sbin, an sshd a test gives it), as the chroot finds them.
   "run --rm --network "*" -v /:/host"*" chroot /host /bin/sh -c "*)
+    PATH=${DEVOPSY_INTERNAL_HOST_ROOT:-/nonexistent}/usr/sbin:$PATH
     [ ! -e "${DEVOPSY_INTERNAL_HOST_ROOT:-/nonexistent}/docker-down" ] || { echo "Cannot connect to the Docker daemon" >&2; exit 1; }
-    # FAKE_ROOT_RUN_FAILS: the run fails, Docker answering.
-    [ -z "${FAKE_ROOT_RUN_FAILS:-}" ] || { echo "the run failed" >&2; exit 125; }
+    # FAKE_ROOT_RUN_FAILS: the run fails, Docker answering; with FAKE_ROOT_RUN_FAILS_ON, only
+    # a run whose arguments hold it.
+    if [ -n "${FAKE_ROOT_RUN_FAILS:-}" ]; then
+      case "$*" in *"${FAKE_ROOT_RUN_FAILS_ON:-}"*) echo "the run failed" >&2; exit 125 ;; esac
+    fi
     while [ "$1" != -c ]; do shift; done
     script=$2; shift 2
     # FAKE_CUT_AFTER_ROOT: the devopsy that ran it killed outright once it is done.
