@@ -85,3 +85,28 @@ func TestReview7DropInCheckThroughALinkedDirectory(t *testing.T) {
 		}
 	}
 }
+
+// BUG (review 7): the pieces' run leaves its reload's mark in the host's /run when systemd
+// refuses the reload: the mark is made right before the reload, and since the try's EXIT trap
+// (drop_in_end, which removed it whatever ended the run) went with the try, the only trap that
+// removes it is set once the reload went through. Each refused reload leaves another
+// /run/devopsy-sshd-reload.* on the host.
+func TestReview7PiecesRunLeavesNoMarkOfAReloadRefused(t *testing.T) {
+	t.Parallel()
+	host, bin := sshdHost(t, `case $1 in -T) echo "pidfile /run/sshd.pid" ;; esac`, time.Now().Add(-time.Hour))
+	writeFakes(t, bin, map[string]string{"systemctl": `case "$*" in
+  "show --type=service --state=active -p Id -p MainPID *") printf 'MainPID=4242\nId=ssh.service\n' ;;
+  "show -p ExecStart --value ssh.service") echo '{ path=/usr/sbin/sshd ; argv[]=/usr/sbin/sshd -D }' ;;
+  "show -p MainPID --value ssh.service") echo 4242 ;;
+  "show -p ActiveState --value ssh.service") echo active ;;
+  "reload ssh.service") echo "Job for ssh.service failed" >&2; exit 1 ;;
+esac`})
+	out, code := dropInRun(t, host, bin)
+	// The control: the drop-in written, its reload refused.
+	if code != RootSaid || !strings.Contains(out, "systemd did not reload ssh.service") {
+		t.Fatalf("the control, a reload refused (%d):\n%s", code, out)
+	}
+	if left, _ := filepath.Glob(filepath.Join(host, "run", "devopsy-sshd-reload.*")); len(left) > 0 {
+		t.Errorf("a reload refused left its mark on the host: %v", left)
+	}
+}
