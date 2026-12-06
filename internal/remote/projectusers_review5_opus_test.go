@@ -145,3 +145,36 @@ PATH=/usr/bin:/bin exec mv "$@"`})
 		}
 	}
 }
+
+// BUG (review 5): the pieces' run confirms a reload by sshd's pid file being newer than a mark it
+// makes just before (sshdTake), and the apply's check now trusts that confirmation alone; but a
+// pid file dated ahead of the clock (sshd started on a clock since stepped back, the case the
+// run reloads a drop-in it wrote for) is newer than the mark before any reload, so the run says
+// sshd reloaded and read the drop-in at once, though sshd never wrote its pid file again (a
+// reload systemd ran that sshd did not act on), where it says it cannot tell otherwise.
+func TestDoorPiecesScriptConfirmsNoReloadUnderAPidFileDatedAhead(t *testing.T) {
+	t.Parallel()
+	for name, ahead := range map[string]bool{"the control, a pid file an hour old": false, "a pid file an hour ahead": true} {
+		at := time.Now().Add(-time.Hour)
+		if ahead {
+			at = time.Now().Add(time.Hour)
+		}
+		host, bin := sshdHost(t, `case $1 in -T) echo "pidfile /run/sshd.pid" ;; esac`, at)
+		// systemd runs the reload, and sshd does not act on it: its pid file stays as it was.
+		writeFakes(t, bin, map[string]string{"systemctl": `case "$*" in
+  "show --type=service --state=active -p Id -p MainPID *") printf 'MainPID=4242\nId=ssh.service\n' ;;
+  "show -p ExecStart --value ssh.service") echo '{ path=/usr/sbin/sshd ; argv[]=/usr/sbin/sshd -D }' ;;
+  "show -p MainPID --value ssh.service") echo 4242 ;;
+  "show -p ActiveState --value ssh.service") echo active ;;
+  "reload ssh.service") echo reload >>"` + host + `/reloads" ;;
+esac`})
+		out, code := dropInRun(t, host, bin)
+		// The control: the drop-in written and sshd reloaded once.
+		if !fileThere(filepath.Join(host, DoorSSHDropIn)) || hostReloads(host) != 1 {
+			t.Fatalf("%s: the drop-in not written, or sshd not reloaded once (%d, %d reloads):\n%s", name, code, hostReloads(host), out)
+		}
+		if strings.Contains(out, DoorSSHDReloaded+" ssh.service\n") || !strings.Contains(out, "devopsy cannot tell whether sshd read") {
+			t.Errorf("%s: sshd never wrote its pid file again, and the run says its reload is confirmed (%d):\n%s", name, code, out)
+		}
+	}
+}
