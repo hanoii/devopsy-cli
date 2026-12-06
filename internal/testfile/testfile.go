@@ -128,3 +128,40 @@ my $end = time + $wait;
 until (flock($fh, LOCK_EX | LOCK_NB)) { exit 1 if time >= $end; sleep 0.02; }
 exit 0;
 `
+
+// MountFakes are an unshare and a mount for a script that checks a copy of a host's files in a
+// mount namespace of its own (the door's drop-in's check), on a test's host root as a user who
+// may mount nothing: unshare -m <command>... runs the command, then undoes each mount the fake
+// mount made, last first, as a namespace's end does; mount -t tmpfs <name> <dir> moves dir aside
+// and puts an empty one there, mount --bind <from> <dir> a copy of from, each moved back by
+// unshare's undo, so the host root's files come back with their times. A mount outside the fake
+// unshare fails, as a user's does.
+var MountFakes = map[string]string{
+	"unshare": `#!/bin/sh
+[ "$1" = -m ] || { echo "fake unshare: only -m: $*" >&2; exit 64; }
+shift
+FAKE_MOUNTS=$(mktemp "${TMPDIR:-/tmp}/fake-mounts.XXXXXX") || exit 1
+export FAKE_MOUNTS
+"$@"
+st=$?
+awk '{ l[NR] = $0 } END { for (i = NR; i > 0; i--) print l[i] }' "$FAKE_MOUNTS" | sh
+rm -f "$FAKE_MOUNTS"
+exit "$st"
+`,
+	"mount": `#!/bin/sh
+[ -n "${FAKE_MOUNTS:-}" ] || { echo "mount: only root can do that" >&2; exit 32; }
+case $1 in
+  -t) from= dir=$4 ;;
+  --bind) from=$2 dir=$3 ;;
+  *) echo "fake mount: $*" >&2; exit 64 ;;
+esac
+if [ -e "$dir" ]; then
+  mv "$dir" "$dir.fake-mount" || exit 32
+  printf "rm -rf '%s' && mv '%s.fake-mount' '%s'\n" "$dir" "$dir" "$dir" >>"$FAKE_MOUNTS"
+else
+  printf "rm -rf '%s'\n" "$dir" >>"$FAKE_MOUNTS"
+fi
+mkdir "$dir" || exit 32
+[ -z "$from" ] || cp -a "$from/." "$dir/" || exit 32
+`,
+}

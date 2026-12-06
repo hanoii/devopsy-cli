@@ -492,8 +492,8 @@ choice. It sets:
   that is devopsy at `/usr/local/bin/docker`, a project user's login
   shell, and sshd's part, which asks devopsy for a project user's keys
   (`/etc/ssh/sshd_config.d/devopsy.conf`, checked with the rest of
-  sshd's configuration by `sshd -t`, and put back as it was when sshd
-  refuses it). A piece that differs from this devopsy's, one edited by
+  sshd's configuration by `sshd -t` on a copy of `/etc/ssh`, so the
+  host's files do not change for the check). A piece that differs from this devopsy's, one edited by
   hand included, is written again: after devopsy is upgraded on a
   server, its older pieces stay until the setup runs. They need no
   systemd: on a host without it, the setup puts them, refuses the rest,
@@ -516,14 +516,14 @@ choice. It sets:
   back from it, fails the setup, with what to do by hand. Until sshd
   reads its part, project users log in by the settings it read before,
   or not at all where it read none. sshd checks its configuration right
-  before each reload, and devopsy reloads nothing it refuses. While sshd
-  refuses its configuration with a drop-in of another text in place of
-  devopsy's, the setup first tries its own drop-in there, puts the old
-  one back, and goes on only if sshd takes its configuration with
-  devopsy's: so it writes its drop-in again over one edited into a line
-  sshd refuses, and changes nothing, with what sshd said, while sshd
-  refuses another file. With devopsy's drop-in in place, or none there,
-  sshd refuses another file, and the setup refuses before it asks. A piece with
+  before each reload, and devopsy reloads nothing it refuses. When
+  devopsy's part is to be written, the setup has sshd check its
+  configuration with it as it reads the server, so the plan says
+  whether sshd takes it: the setup writes its part over one edited into
+  a line sshd refuses, and refuses before it asks, with what sshd said,
+  while sshd refuses its configuration with devopsy's part, whichever
+  file it refuses. A check devopsy cannot make (a directory where its
+  part goes) refuses the pieces too. A piece with
   devopsy's text in another mode gets its mode back, which sshd needs no
   reload for.
 

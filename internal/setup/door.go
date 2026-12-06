@@ -156,6 +156,9 @@ type DoorFacts struct {
 	// SSHDRefuses: what sshd said refusing its config, which the pieces' run reloads it for
 	// only once it takes it.
 	SSHDRefuses string `json:"sshd_refuses,omitempty"`
+	// DropInTakes: sshd takes its config with devopsy's drop-in, whose text differs on the host,
+	// checked on a copy of its config the host never sees.
+	DropInTakes bool `json:"drop_in_takes,omitempty"`
 	// Files are the files and links devopsy writes for these items, each in sync or not.
 	Files    []FileFact `json:"files"`
 	Refusals []Refusal  `json:"refusals,omitempty"`

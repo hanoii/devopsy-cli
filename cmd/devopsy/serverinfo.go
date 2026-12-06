@@ -186,8 +186,8 @@ func doorPiecesStale(h setupHost, build bool) (remote.DoorHost, string) {
 	pieces := remote.DoorPieces(me.Username, devopsyPath())
 	var out, errOut bytes.Buffer
 	// SYS_PTRACE and no AppArmor profile, or a /proc hiding other users' processes (the setup's
-	// own) hides sshd's.
-	run := hostRun{Ptrace: true, Unconfined: true, Script: remote.DoorPiecesRead, Args: remote.DoorPiecesArgs(h.root, pieces), Stderr: &errOut}
+	// own) hides sshd's; SYS_ADMIN for the drop-in's check in a mount namespace of its own.
+	run := hostRun{Ptrace: true, Mounts: true, Unconfined: true, Script: remote.DoorPiecesRead, Args: remote.DoorPiecesArgs(h.root, pieces), Stderr: &errOut}
 	if err := run.read(context.Background(), build, "building devopsy's util image, to read the door's pieces on the host as root", &out, func(err error) error {
 		return fmt.Errorf("its run as root: %w %s", err, strings.TrimSpace(errOut.String()))
 	}); err != nil {

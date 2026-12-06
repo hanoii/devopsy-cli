@@ -31,6 +31,10 @@ type hostRun struct {
 	Ptrace bool
 	// Immutable adds CAP_LINUX_IMMUTABLE, for the activity log's append-only flag alone.
 	Immutable bool
+	// Mounts adds CAP_SYS_ADMIN, for a mount namespace of the run's own (unshare -m): the
+	// door's pieces' check of devopsy's drop-in with sshd, on a copy of sshd's config the host
+	// never sees. Docker's AppArmor profile refuses mounts, so it goes with Unconfined.
+	Mounts bool
 	// Unconfined runs without Docker's AppArmor profile, which a host whose dbus-daemon applies
 	// AppArmor's rules refuses the system bus (the reboot's call to logind), and which lets a
 	// container ptrace, so see under /proc's hidepid, only its own peers (the door's pieces'
@@ -71,6 +75,9 @@ func (r hostRun) dockerArgs() []string {
 	}
 	if r.Immutable {
 		a = append(a, "--cap-add", "LINUX_IMMUTABLE")
+	}
+	if r.Mounts {
+		a = append(a, "--cap-add", "SYS_ADMIN")
 	}
 	if r.Unconfined {
 		a = append(a, "--security-opt", "apparmor=unconfined")
@@ -202,14 +209,7 @@ func addUserRun(deploy, who, tree, root, id string) hostRun {
 // (remote.DoorPiecesScript), with no network, in the host's pid namespace, on the host whose
 // root is hostRoot ("" on the host itself).
 func doorPiecesRun(deploy, devopsy, hostRoot string) hostRun {
-	return hostRun{Write: true, PID: true, Ptrace: true, Unconfined: true, Script: remote.DoorPiecesScript(deploy, devopsy), Args: []string{hostRoot}}
-}
-
-// doorDropInTryRun is --project-users setup's root run that tries devopsy's drop-in for sshd
-// before any change (remote.DoorDropInTryScript), with no network, on the host whose root is
-// hostRoot ("" on the host itself).
-func doorDropInTryRun(deploy, hostRoot string) hostRun {
-	return hostRun{Write: true, Script: remote.DoorDropInTryScript(deploy), Args: []string{hostRoot}}
+	return hostRun{Write: true, PID: true, Ptrace: true, Mounts: true, Unconfined: true, Script: remote.DoorPiecesScript(deploy, devopsy), Args: []string{hostRoot}}
 }
 
 // doorSetupRun is --project-users setup's root run (remote.ProjectUsersSetupScript), with no

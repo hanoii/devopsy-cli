@@ -157,8 +157,12 @@ func DoorPieces(deploy, devopsy string) []DoorPiece {
 // mode (through a link, as put leaves one with the same text), "mode" for one in another mode
 // (no link, which put replaces) and "file" for one with another text; "other" for something else there (a file where a link
 // goes, a directory), and "none" for nothing. A text is compared by cmp, as put does, which
-// every server has, where a hash's tool may be missing. Then sshd's line (sshdState).
-var DoorPiecesRead = modeIs + sshdDump + sshdSaid + `host_root=$1; shift
+// every server has, where a hash's tool may be missing. Then sshd's line (sshdState), and the
+// drop-in's check (dropInTakes) when its text differs: DoorDropInTakes, DoorDropInRefused or
+// DoorDropInUnchecked with what was said, DoorDropInSame when nothing is to check (the drop-in's
+// text in place, or no sshd).
+var DoorPiecesRead = modeIs + sshdDump + sshdSaid + dropInTakes + `host_root=$1; shift
+drop_st= drop_t=
 while [ $# -gt 0 ]; do
   a=$1; shift
   p=${a#?:}
@@ -168,11 +172,13 @@ while [ $# -gt 0 ]; do
       elif [ -e "$host_root$p" ]; then echo other; else echo none; fi ;;
     *) t=$1 m=$2; shift 2
       if [ -f "$host_root$p" ]; then
-        if ! printf '%s' "$t" | cmp -s - "$host_root$p"; then echo file
-        elif mode_is "$host_root$p" "$m"; then echo same
-        elif [ -L "$host_root$p" ]; then echo file
-        else echo mode; fi
-      elif [ -e "$host_root$p" ] || [ -L "$host_root$p" ]; then echo other; else echo none; fi ;;
+        if ! printf '%s' "$t" | cmp -s - "$host_root$p"; then st=file
+        elif mode_is "$host_root$p" "$m"; then st=same
+        elif [ -L "$host_root$p" ]; then st=file
+        else st=mode; fi
+      elif [ -e "$host_root$p" ] || [ -L "$host_root$p" ]; then st=other; else st=none; fi
+      [ "$p" != ` + DoorSSHDropIn + ` ] || drop_st=$st drop_t=$t
+      echo "$st" ;;
   esac
 done
 ` + sshdPidFile + `if [ -n "$refused" ]; then
@@ -184,6 +190,13 @@ elif behind; then
 else
   echo ` + DoorSSHDRead + `
 fi
+case $drop_st in
+  same | mode | '') echo ` + Quote(DoorDropInSame) + ` ;;
+  *) if ! command -v sshd >/dev/null 2>&1; then echo ` + Quote(DoorDropInSame) + `
+    elif drop_in_takes "$drop_t"; then echo ` + Quote(DoorDropInTakes) + `
+    elif [ $? -eq 1 ]; then printf '%s %s\n' ` + Quote(DoorDropInRefused) + ` "$said"
+    else printf '%s %s\n' ` + Quote(DoorDropInUnchecked) + ` "$said"; fi ;;
+esac
 `
 
 // sshdPidFile reads sshd's config as sshd -T resolves it (sshd_dump), under $host_root:
@@ -247,13 +260,84 @@ sshd_check() {
 }
 `
 
+// dropInTakes defines drop_in_takes <text>: whether sshd takes its config with text as
+// devopsy's drop-in, checked by sshd -t in a mount namespace of the run's own (unshare -m, the
+// run's SYS_ADMIN) where /etc/ssh is a copy on a tmpfs with that drop-in: the host's files never
+// change, and the copy goes with the namespace whatever ends the run, a kill included. A host
+// with no privilege separation directory (a socket's sshd not started) gets one there too, and
+// one with no /etc/ssh (an sshd built to read its config elsewhere) is checked as it is, since
+// the drop-in there changes nothing sshd reads. It
+// returns 0 when sshd takes it; 1 when it refuses, $said what it said; 2 when the check could not
+// run (no mount allowed, the drop-in's path a directory), $said why.
+var dropInTakes = `drop_in_takes() {
+  _dt=$(unshare -m sh -c ` + Quote(dropInCheck) + ` sh "$host_root" "$1" 2>&1) && _ds=0 || _ds=$?
+  if printf '%s\n' "$_dt" | grep -qx ` + dropInChecking + `; then
+    said=$(printf '%s\n' "$_dt" | awk 'f; $0 == "` + dropInChecking + `" { f = 1 }' | sshd_said)
+    [ "$_ds" -ne 0 ] || return 0
+    return 1
+  fi
+  said=$(printf '%s\n' "$_dt" | sshd_said)
+  return 2
+}
+`
+
+// dropInChecking is the line dropInCheck prints once its copy is in place, right before sshd -t:
+// what follows is sshd's.
+const dropInChecking = "devopsy-drop-in-check"
+
+// dropInCheck is drop_in_takes's script in its mount namespace, its arguments the host root and
+// the drop-in's text.
+var dropInCheck = `set -e
+r=$1
+c=$r/tmp/devopsy-ssh
+if [ -d "$r/etc/ssh" ]; then
+  mount -t tmpfs devopsy-drop-in "$r/tmp"
+  cp -a "$r/etc/ssh" "$c"
+  d=$c` + strings.TrimPrefix(DoorSSHDropIn, "/etc/ssh") + `
+  if [ -d "$d" ]; then
+    echo "` + DoorSSHDropIn + ` is a directory"
+    exit 3
+  fi
+  mkdir -p "${d%/*}"
+  rm -f "$d"
+  printf '%s' "$2" >"$d"
+  chmod 644 "$d"
+  mount --bind "$c" "$r/etc/ssh"
+fi
+if [ ! -d "$r/run/sshd" ]; then
+  mount -t tmpfs devopsy-run "$r/run"
+  mkdir -m 755 "$r/run/sshd"
+fi
+echo ` + dropInChecking + `
+exec sshd -t
+`
+
+// DoorDropInTakes, DoorDropInRefused, DoorDropInUnchecked and DoorDropInSame are
+// DoorPiecesRead's line of the drop-in's check (dropInTakes): sshd takes its config with
+// devopsy's drop-in, refuses it (followed by what it said), the check could not run (followed by
+// why), or nothing was to check.
+const (
+	DoorDropInTakes     = "drop-in takes"
+	DoorDropInRefused   = "drop-in refused"
+	DoorDropInUnchecked = "drop-in unchecked"
+	DoorDropInSame      = "drop-in same"
+)
+
+// DropInRefusesMsg says sshd refuses its config with devopsy's drop-in, said what it said.
+func DropInRefusesMsg(said string) string { return "sshd refuses its config with devopsy's drop-in: " + said }
+
+// DropInUncheckedMsg says devopsy could not check its drop-in with sshd, said why.
+func DropInUncheckedMsg(why string) string {
+	return "devopsy could not check its drop-in with sshd: " + why
+}
+
 // SSHDConfig is sshd's main config file; behind judges it and sshd_config.d, the directory's
 // own time included, which a file removed changes: sshd takes the drop-in only as the rest of
 // its config has it (an Include of the directory, no Match ahead of it), which add's fixes edit.
 const SSHDConfig = "/etc/ssh/sshd_config"
 
 // SSHDBeside is where a root run puts its files beside sshd's config, never in sshd_config.d,
-// whose time behind reads: put's temporary file and the drop-in kept to put back.
+// whose time behind reads: put's temporary file for the drop-in.
 const SSHDBeside = "/etc/ssh/.devopsy-drop-in"
 
 // SSHDBehindMsg says the live sshd has not read its config since it last changed.
@@ -295,6 +379,11 @@ type DoorHost struct {
 	SSHDListens bool
 	SSHDBehind  bool
 	SSHDRefuses string
+	// DropInTakes: sshd takes its config with devopsy's drop-in, whose text differs on the host;
+	// DropInRefuses what sshd said refusing it; DropInUnchecked why the check could not run.
+	DropInTakes     bool
+	DropInRefuses   string
+	DropInUnchecked string
 }
 
 // StalePiece is a piece the host has otherwise than devopsy writes it, Missing when it has none,
@@ -305,20 +394,32 @@ type StalePiece struct {
 }
 
 // DoorPiecesStale is what the host has of pieces, from DoorPiecesRead's output for them: those
-// it has otherwise than they are, missing ones included, and whether sshd read the drop-in; an
-// error when the output is not one line per piece and sshd's.
+// it has otherwise than they are, missing ones included, whether sshd read the drop-in, and
+// whether it takes devopsy's; an error when the output is not one line per piece, sshd's and the
+// drop-in's check.
 func DoorPiecesStale(pieces []DoorPiece, read string) (DoorHost, error) {
 	lines := strings.Split(strings.TrimSuffix(read, "\n"), "\n")
-	sshd := ""
-	if len(lines) == len(pieces)+1 {
-		sshd = lines[len(pieces)]
+	sshd, drop := "", ""
+	if len(lines) == len(pieces)+2 {
+		sshd, drop = lines[len(pieces)], lines[len(pieces)+1]
+	}
+	var h DoorHost
+	switch {
+	case drop == DoorDropInTakes:
+		h.DropInTakes = true
+	case strings.HasPrefix(drop, DoorDropInRefused+" "):
+		h.DropInRefuses = strings.TrimPrefix(drop, DoorDropInRefused+" ")
+	case strings.HasPrefix(drop, DoorDropInUnchecked+" "):
+		h.DropInUnchecked = strings.TrimPrefix(drop, DoorDropInUnchecked+" ")
+	case drop != DoorDropInSame:
+		return DoorHost{}, fmt.Errorf("the read of the door's pieces gave %d lines for %d pieces, sshd's and the drop-in's check", len(lines), len(pieces))
 	}
 	refuses, refused := strings.CutPrefix(sshd, DoorSSHDRefused+" ")
 	if !refused {
 		refuses = ""
 	}
 	if !refused && sshd != DoorSSHDBehind && sshd != DoorSSHDRead && sshd != DoorSSHDNone {
-		return DoorHost{}, fmt.Errorf("the read of the door's pieces gave %d lines for %d pieces and sshd's", len(lines), len(pieces))
+		return DoorHost{}, fmt.Errorf("the read of the door's pieces gave %d lines for %d pieces, sshd's and the drop-in's check", len(lines), len(pieces))
 	}
 	var stale []StalePiece
 	for i, p := range pieces {
@@ -333,7 +434,8 @@ func DoorPiecesStale(pieces []DoorPiece, read string) (DoorHost, error) {
 			stale = append(stale, StalePiece{DoorPiece: p, Missing: lines[i] == "none", ModeOnly: lines[i] == "mode"})
 		}
 	}
-	return DoorHost{Stale: stale, SSHDListens: sshd == DoorSSHDBehind || sshd == DoorSSHDRead, SSHDBehind: sshd == DoorSSHDBehind, SSHDRefuses: refuses}, nil
+	h.Stale, h.SSHDListens, h.SSHDBehind, h.SSHDRefuses = stale, sshd == DoorSSHDBehind || sshd == DoorSSHDRead, sshd == DoorSSHDBehind, refuses
+	return h, nil
 }
 
 // doorTreeCheck refuses a tree that is there and not the user's ($1 the user, $2 the tree): it
@@ -553,6 +655,7 @@ elif unread; then
     echo ` + DoorSSHDPending + `
     exit ` + strconv.Itoa(RootSaid) + `
   else
+    trap 'rm -f "$mark"' EXIT
     n=0
     while [ "$n" -lt 50 ] && { pid_same || [ "$(head -n 1 "$host_root$spf" 2>/dev/null || :)" != "$(sd show -p MainPID --value "$unit" 2>/dev/null || :)" ]; }; do
       if [ "$n" -eq 0 ]; then
@@ -613,12 +716,13 @@ func DoorDevopsyPath(p string) error {
 // DoorPiecesScript is --project-users setup's root run for the door's pieces (DoorPieces), as
 // root on the host through the util image chrooted into it, its system paths under its one
 // argument, the host root ("" on the host itself): it refuses while root or the deploy user is
-// in the project users' group, whose keys sshd would then take from devopsy, and a real docker
-// where the door's docker goes, which would put project users on the socket; then it makes the
-// groups, and puts each piece only when missing or different, checked before it lands (visudo,
-// sh -n, sshd -t, the drop-in there before put back on a refusal: doorDropInSh), each said on stdout
-// (DoorSetupGroup, SetupPut), a refusal said and exiting RootSaid; then sshd made to read the
-// drop-in where it has not (sshdTake).
+// in the project users' group, whose keys sshd would then take from devopsy, a real docker
+// where the door's docker goes, which would put project users on the socket, and a drop-in sshd
+// would refuse its config with (dropInTakes, checked before anything is written, so nothing is
+// ever put back); then it makes the groups, and puts each piece only when missing or different,
+// checked before it lands (visudo, sh -n), each said on stdout (DoorSetupGroup, SetupPut), a
+// refusal said and exiting RootSaid; then sshd made to read the drop-in where it has not
+// (sshdTake).
 func DoorPiecesScript(deploy, devopsy string) string {
 	drop := doorDropInPiece(deploy, devopsy)
 	puts := ""
@@ -652,52 +756,28 @@ if [ ! -L "$host_root"` + DoorDockerLink + ` ] && [ -e "$host_root"` + DoorDocke
   ` + echoLine(report.ErrorLevel, DoorRealDockerMsg, report.Fix(DoorRealDockerFix)) + `
   exit ` + strconv.Itoa(RootSaid) + `
 fi
-` + doorGroups(true) + hostPut + doorPieceSh + sshdDump + sshdSaid + mkdirs + `
-` + puts + doorDropInSh(drop) + `pending=1
-if ` + dropInPiece(drop) + `; then
-  wrote=1
-  if ! sshd_check; then
-    if [ -n "$old" ]; then
-      drop_in_back || exit ` + strconv.Itoa(RootSaid) + `
-      ` + sshdRefusesLine("sshd refuses its config with devopsy's new drop-in: $said, so devopsy put the one there before back") + `
+` + sshdDump + sshdSaid + dropInTakes + `drop_text=` + Quote(drop.Text) + `
+if command -v sshd >/dev/null 2>&1 && ! { [ -f "$host_root"` + drop.Path + ` ] && printf '%s' "$drop_text" | cmp -s - "$host_root"` + drop.Path + `; }; then
+  if drop_in_takes "$drop_text"; then :
+  elif [ $? -eq 1 ]; then
+    refused=$said
+    if sshd_check; then
+      said=$refused
+      ` + sshdRefusesLine(DropInRefusesMsg("$said")+", so devopsy changed nothing") + `
     else
-      drop_in_back || exit ` + strconv.Itoa(RootSaid) + `
-      ` + sshdRefusesLine("sshd refuses its config with devopsy's new drop-in: $said, so devopsy removed it") + `
+      said=$refused
+      ` + sshdRefusesLine(SSHDRefusesMsg("$said")+", so devopsy changed nothing") + `
     fi
+    exit ` + strconv.Itoa(RootSaid) + `
+  else
+    ` + echoLine(report.ErrorLevel, DropInUncheckedMsg("$said")+", so devopsy changed nothing") + `
     exit ` + strconv.Itoa(RootSaid) + `
   fi
 fi
-pending=
+` + doorGroups(true) + hostPut + doorPieceSh + mkdirs + `
+` + puts + `wrote=
+if ` + dropInPiece(drop) + `; then wrote=1; fi
 ` + sshdTake
-}
-
-// DoorDropInTakes is DoorDropInTryScript's line when sshd takes its config with devopsy's
-// drop-in.
-const DoorDropInTakes = "drop-in-takes"
-
-// DoorDropInTryScript is what --project-users setup runs as root, before any other change, on
-// a host whose sshd refuses its config while its drop-in differs from devopsy's: it writes
-// devopsy's drop-in, has sshd check its config (sshd -t, its words passed on), and puts the
-// drop-in there before back, file and directory times included, whatever sshd said. Taken,
-// it prints DoorDropInTakes and the setup goes on; refused, sshd refuses another file than
-// the drop-in, said with sshd's words, and the setup changes nothing. sshd's own check decides,
-// never its words.
-func DoorDropInTryScript(deploy string) string {
-	drop := doorDropInPiece(deploy, "")
-	return `set -eu
-umask 022
-host_root=$1
-` + hostPut + doorPieceSh + sshdSaid + doorDropInSh(drop) + `pending=1
-if ! ` + dropInPiece(drop) + `; then pending=; fi
-took=
-if sshd_check; then took=1; fi
-[ -z "$pending" ] || drop_in_back || exit ` + strconv.Itoa(RootSaid) + `
-if [ -z "$took" ]; then
-  ` + sshdRefusesLine("sshd refuses its config with devopsy's drop-in too: $said, so devopsy changed nothing") + `
-  exit ` + strconv.Itoa(RootSaid) + `
-fi
-echo ` + DoorDropInTakes + `
-`
 }
 
 // doorDropInPiece is sshd's drop-in among the door's pieces (DoorPieces).
@@ -714,66 +794,6 @@ func doorDropInPiece(deploy, devopsy string) DoorPiece {
 // sshd's config (SSHDBeside).
 func dropInPiece(drop DoorPiece) string {
 	return "piece " + drop.Path + " " + drop.Mode + " " + Quote(drop.Check) + " " + Quote(drop.Text) + ` "$host_root"` + SSHDBeside
-}
-
-// doorDropInSh sets up the writing of sshd's drop-in, drop (dropInPiece), and its putting
-// back: the drop-in there before kept beside sshd's config (SSHDBeside, never in sshd_config.d)
-// as the entry it is, a link a link, a link to nothing included, with its times; sshd_config.d
-// made when the host has none. drop_in_back puts that entry back (none: devopsy's removed, and
-// a directory it made with it), sshd_config.d's time included, which would otherwise read as a
-// config the live sshd has not read (behind); a put-back that fails says where the one before
-// is kept, and keeps it there. While $pending is set (the caller sets it before its write and
-// clears it once sshd takes the drop-in), the run's end puts the drop-in back whatever ends it:
-// a failure under set -e, or a signal, each trapped to exit so the EXIT trap runs.
-func doorDropInSh(drop DoorPiece) string {
-	dir := path.Dir(drop.Path)
-	return `# sshd -t refuses with no privilege separation directory, which a socket's sshd not started
-# yet has not made (Debian's).
-[ -d "$host_root/run/sshd" ] || mkdir -p -m 755 "$host_root/run/sshd"
-old= old_kept= pending= wrote= dir_made=
-dref=$(mktemp "$host_root"` + SSHDBeside + `.XXXXXX)
-drop_in_back() {
-  pending=
-  if [ -n "$old" ]; then
-    if ! mv -f "$old" "$host_root"` + drop.Path + `; then
-      old_kept=1 kept=${old#"$host_root"}
-      ` + echoLine(report.ErrorLevel, "devopsy could not put back "+drop.Path+": the one there before is kept as $kept, devopsy's in its place") + `
-      return 1
-    fi
-    old=
-  elif ! rm -f "$host_root"` + drop.Path + `; then
-    ` + echoLine(report.ErrorLevel, "devopsy could not remove its "+drop.Path+", which was not there before") + `
-    return 1
-  fi
-  if [ -n "$dir_made" ]; then
-    rmdir "$host_root"` + dir + ` 2>/dev/null || :
-  else
-    touch -r "$dref" "$host_root"` + dir + `
-  fi
-}
-drop_in_end() {
-  [ -z "$pending" ] || drop_in_back || :
-  rm -f "$dref"
-  [ -z "$old" ] || [ -n "$old_kept" ] || rm -f "$old"
-  [ -z "${mark:-}" ] || rm -f "$mark"
-}
-trap drop_in_end EXIT
-trap 'exit 129' HUP
-trap 'exit 130' INT
-trap 'exit 143' TERM
-if [ -d "$host_root"` + dir + ` ]; then
-  touch -r "$host_root"` + dir + ` "$dref"
-else
-  mkdir -p "$host_root"` + dir + `
-  dir_made=1
-fi
-if [ -e "$host_root"` + drop.Path + ` ] || [ -L "$host_root"` + drop.Path + ` ]; then
-  old=$(mktemp "$host_root"` + SSHDBeside + `.XXXXXX)
-  # cp -P copies a link as the link; it would not replace mktemp's file with one.
-  rm -f "$old"
-  cp -P -p "$host_root"` + drop.Path + ` "$old"
-fi
-`
 }
 
 // DoorHostScript is what --project-users add does as root on the host, through the util

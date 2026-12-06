@@ -799,14 +799,14 @@ func TestProjectUsersSetupPromisesNoReloadItCannotDo(t *testing.T) {
 
 // The setup says it reloads sshd for a drop-in sshd refuses only where the run reloads, with
 // systemd, and there says it before it asks: the reload has sshd read every other change to its
-// config it had not read yet, so the admin is told before agreeing. The plan's line promises a
-// reload once sshd takes the drop-in; with no systemd, the run writes the drop-in again and says
-// the reload is the admin's. With no terminal the setup stops at its question, so what it
-// printed then is what it says before it asks.
+// config it had not read yet, so the admin is told before agreeing. The plan's line says sshd
+// takes its config with devopsy's drop-in, checked on a copy before anything is written; with no
+// systemd, the run writes the drop-in again and says the reload is the admin's. With no terminal
+// the setup stops at its question, so what it printed then is what it says before it asks.
 func TestProjectUsersSetupSaysTheReloadOfARefusedDropInWhereItReloads(t *testing.T) {
 	t.Parallel()
 	// The plan's line with systemd ends here; with none it goes on to leave the reload to the admin.
-	const promise = "changes nothing unless sshd takes its config with it\n"
+	const promise = "it takes it with devopsy's drop-in, which devopsy writes\n"
 	text := doorPieceText(t, remote.DoorSSHDropIn)
 	// first is a first setup of a server whose sshd listens and refuses its config while
 	// devopsy's drop-in holds a line of the admin's: what it said stopped at its question, then
@@ -1028,9 +1028,9 @@ func TestProjectUsersSetupJudgesALinkedPieceAsItPutsIt(t *testing.T) {
 // never called ready: on a first setup, with a piece to write, with every piece in sync, and
 // with devopsy's drop-in edited and another step to apply. sshd names the file it refuses, so
 // an edited drop-in is no reason to go on; a setup applied in part is a state nobody chose,
-// and add refuses such a server all the same. With no drop-in of devopsy's there, the setup
-// asks nothing and tries no drop-in, reading the host as root read-only and never writing it:
-// a drop-in that is not there is not what sshd refuses.
+// and add refuses such a server all the same. sshd checks devopsy's drop-in on a copy of its
+// config as the facts are read, so the setup asks nothing, reading the host as root read-only
+// and never writing it.
 func TestProjectUsersSetupChangesNothingWhileSSHDRefusesAnotherFile(t *testing.T) {
 	t.Parallel()
 	refusing := func(host, file string) {
@@ -1119,8 +1119,8 @@ func TestProjectUsersSetupChangesNothingWhileSSHDRefusesAnotherFile(t *testing.T
 
 // While sshd refuses its config and devopsy's drop-in is not in place (a first setup, or one
 // edited), with the pieces refused for something else (a real docker where the door's goes),
-// the apply makes what the facts say goes and nothing else: the facts decide whether the
-// drop-in is tried, so the plan shown and the question asked are what runs.
+// the apply makes what the facts say goes and nothing else: sshd's check of devopsy's drop-in is
+// in the facts, so the plan shown and the question asked are what runs.
 func TestProjectUsersSetupAppliesWhatItsFactsSayGoesWhileSSHDRefuses(t *testing.T) {
 	t.Parallel()
 	s, host, space := doorSetupServer(t)
@@ -1143,38 +1143,24 @@ func TestProjectUsersSetupAppliesWhatItsFactsSayGoesWhileSSHDRefuses(t *testing.
 	}
 }
 
-// The apply says nothing was changed only after a try whose own exit says so (a refusal said, a
-// put not written): a try cut from outside after it wrote devopsy's drop-in (its container
-// killed: out of memory, Docker stopping) may leave that drop-in in place of the admin's.
-func TestProjectUsersSetupSaysNothingChangedOnlyOfATryItSawEnd(t *testing.T) {
+// Something other than a file or a link where sshd's drop-in goes (a directory, a link to one)
+// refuses the pieces in the facts, before anything is written, sshd's check unable to write the
+// drop-in in its copy: the plan says so, and the apply writes no sudo rules before failing on the
+// drop-in, as the facts refuse a real docker where the door's goes.
+func TestProjectUsersSetupPlansNoDropInItCannotWrite(t *testing.T) {
 	t.Parallel()
-	text := doorPieceText(t, remote.DoorSSHDropIn)
 	s, host, space := doorSetupServer(t)
 	dropIn := filepath.Join(host, remote.DoorSSHDropIn)
-	admins := text + "Foo yes\n"
-	write(t, dropIn, admins, 0o644)
-	// sshd refuses its config, and the try's root run is killed while sshd checks devopsy's
-	// drop-in: sshd -t, which only the try reaches, kills the script that runs it, the highest
-	// process up from sshd with the try's text (a shell may run sshd in a subshell, a fork with
-	// the same arguments).
-	write(t, filepath.Join(host, "usr", "sbin", "sshd"), `#!/bin/sh
-if [ "$1" = -t ]; then
-  try() { case $(ps -ww -o args= -p "$1") in *`+remote.DoorDropInTakes+`*) ;; *) return 1 ;; esac; }
-  p=$PPID
-  while up=$(ps -o ppid= -p "$p" | tr -d ' ') && try "$up"; do p=$up; done
-  ! try "$p" || kill -9 "$p"
-  exit 255
-fi
-echo "`+remote.DoorSSHDropIn+`: line 14: Bad configuration option: Foo" >&2
-exit 255
-`, 0o755)
-	out, code := s.run(nil, "@devopsy@one:", "--project-users", "setup", space, "--yes")
-	// The control: the setup failed, its try cut with devopsy's drop-in in place of the admin's.
-	if code != 1 || readString(dropIn) != text || fileExists(space) {
-		t.Fatalf("the control, a try cut after its write (%d), the drop-in %q:\n%s", code, readString(dropIn), out)
+	if err := os.MkdirAll(dropIn, 0o755); err != nil {
+		t.Fatal(err)
 	}
-	if strings.Contains(out, "devopsy: "+nothingChanged+"\n") {
-		t.Errorf("the try was cut with devopsy's drop-in in place of the admin's, and the setup says nothing was changed (%d):\n%s", code, out)
+	f := doorFactsOf(t, s, space)
+	if f.Goes(setup.StepPieces) {
+		t.Errorf("the facts let the pieces go over a directory where sshd's drop-in goes: %+v", f.Refusals)
+	}
+	out, code := s.run(nil, "@devopsy@one:", "--project-users", "setup", space, "--yes")
+	if code == 0 || fileExists(filepath.Join(host, remote.DoorSudoers)) || !strings.Contains(out, remote.DropInUncheckedMsg(remote.DoorSSHDropIn+" is a directory")) {
+		t.Errorf("a setup over a directory where sshd's drop-in goes (%d):\n%s", code, out)
 	}
 }
 

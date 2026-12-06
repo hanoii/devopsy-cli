@@ -75,6 +75,12 @@ var syncBinOnce = sync.OnceValues(func() (string, error) {
 			return "", err
 		}
 	}
+	// A root run's check in a mount namespace of its own (the door's drop-in's).
+	for name, script := range testfile.MountFakes {
+		if err := testfile.Write(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
+			return "", err
+		}
+	}
 	return bin, readOnly(bin)
 })
 
@@ -93,7 +99,7 @@ func newSyncSetup(t *testing.T) *syncSetup {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"fakessh", "docker", "flock", "id", "mv", "unzstd", "sshd"} {
+	for _, name := range []string{"fakessh", "docker", "flock", "id", "mv", "unzstd", "sshd", "unshare", "mount"} {
 		if err := os.Link(filepath.Join(shared, name), filepath.Join(bin, name)); err != nil {
 			t.Fatal(err)
 		}

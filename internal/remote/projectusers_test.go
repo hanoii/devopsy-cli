@@ -1,9 +1,9 @@
 package remote
 
 import (
-	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"os/user"
@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/hanoii/devopsy-cli/internal/testfile"
 )
 
 // What --project-users setup runs as root on the host for the door's pieces is POSIX sh, and
@@ -64,9 +66,10 @@ func TestDoorPiecesScript(t *testing.T) {
 	}
 	last := -1
 	for _, step := range []string{
-		"sshd would ignore its own keys", "is a real docker", "groupadd --system",
+		// sshd checks devopsy's drop-in, on a copy of its config, before anything is written.
+		"sshd would ignore its own keys", "is a real docker", `drop_in_takes "$drop_text"`, "groupadd --system",
 		"piece /etc/sudoers.d/devopsy-projects 440 'visudo -cqf \"$1\"'", "piece /usr/local/libexec/devopsy-authorized-keys 755 'sh -n \"$1\"'",
-		"if piece /etc/ssh/sshd_config.d/devopsy.conf 644 'true'", "if ! sshd_check; then", "put the one there before back",
+		"if piece /etc/ssh/sshd_config.d/devopsy.conf 644 'true'",
 		// sshd checks its config right before each reload, a drop-in unchanged included.
 		`elif ! sshd_check; then`, `sd reload "$unit"`,
 	} {
@@ -694,6 +697,7 @@ esac`,
 				t.Fatal(err)
 			}
 		}
+		writeMountFakes(t, bin)
 		if err := os.MkdirAll(filepath.Join(host, filepath.Dir(DoorSSHDropIn)), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -955,98 +959,6 @@ func TestDoorHostScriptGoesOnFromAGroupLeftWithNoUser(t *testing.T) {
 	}
 }
 
-// The setup's try of devopsy's drop-in, on a host whose sshd refuses its config, leaves sshd's
-// config as it found it, whatever sshd says: the drop-in there before is put back as the entry
-// it was, a link staying a link (to a file a configuration tool keeps, whose later edits would
-// no longer reach sshd through a copy, or to nothing), the file it names untouched; none is
-// left where there was none, nor sshd_config.d where the host had none (an older RHEL's sshd
-// includes none, and the read would take a directory newer than sshd's pid file for a change
-// of its config); file and directory times are put back too. Taken, it says so; refused, sshd
-// refuses another file, said with sshd's own words, and the run fails.
-func TestDoorDropInTryPutsTheDropInBack(t *testing.T) {
-	t.Parallel()
-	past := time.Now().Add(-time.Hour).Truncate(time.Second)
-	const site = "# kept by the site's configuration tool\nMatch Group devopsy-projects\n\tAuthorizedKeysFile none\n"
-	for name, c := range map[string]struct {
-		old   string // the drop-in's text there before, "" for none
-		link  string // what the drop-in there before links to, from its directory, "" for no link
-		noDir bool   // no sshd_config.d on the host before the try
-		sshd  string // sshd's check, which may read the drop-in there
-		takes bool
-	}{
-		"an edited drop-in sshd refuses":  {old: "# the admin's\nBogus yes\n", sshd: `! grep -q Bogus "$H` + DoorSSHDropIn + `" || { echo "` + DoorSSHDropIn + `: line 2: Bad configuration option: Bogus" >&2; exit 255; }`, takes: true},
-		"another file sshd refuses":       {old: "# the admin's\n", sshd: refusesAnotherFile},
-		"no drop-in, another file":        {sshd: refusesAnotherFile},
-		"a link, another file":            {old: site, link: "../site/devopsy.conf", sshd: refusesAnotherFile},
-		"a link to nothing, another file": {link: "../site/devopsy.conf", sshd: refusesAnotherFile},
-		"no sshd_config.d, another file":  {noDir: true, sshd: refusesAnotherFile},
-	} {
-		host, bin := t.TempDir(), t.TempDir()
-		writeFakes(t, bin, map[string]string{"sshd": "H=" + Quote(host) + "\n" + c.sshd})
-		dir := filepath.Join(host, filepath.Dir(DoorSSHDropIn))
-		if err := os.MkdirAll(filepath.Join(host, "run", "sshd"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if c.noDir {
-			write(t, filepath.Join(host, "etc", "ssh", "sshd_config"), "PermitRootLogin prohibit-password\n")
-		} else if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		dropIn := filepath.Join(host, DoorSSHDropIn)
-		// What holds the text there before: the drop-in, or the file its link names.
-		file := dropIn
-		if c.link != "" {
-			file = filepath.Join(dir, c.link)
-			if err := os.Symlink(c.link, dropIn); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if c.old != "" {
-			write(t, file, c.old)
-			if err := os.Chtimes(file, past, past); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if !c.noDir {
-			if err := os.Chtimes(dir, past, past); err != nil {
-				t.Fatal(err)
-			}
-		}
-		out, code := tryRun(t, host, bin)
-		if took := strings.Contains(out, "\n"+DoorDropInTakes+"\n"); took != c.takes || (code == 0) != c.takes || !c.takes && code != RootSaid {
-			t.Errorf("%s: taken %v (%d), want %v:\n%s", name, took, code, c.takes, out)
-		}
-		if !c.takes && (!strings.Contains(out, "zz.conf: line 1: Bad configuration option: Bogus") || !strings.Contains(out, "sshd refuses its config") || !strings.Contains(out, "devopsy changed nothing")) {
-			t.Errorf("%s: a refusal not said with sshd's words:\n%s", name, out)
-		}
-		if got, err := os.ReadFile(dropIn); c.old == "" && !errors.Is(err, fs.ErrNotExist) || c.old != "" && (err != nil || string(got) != c.old) {
-			t.Errorf("%s: the drop-in not put back as it was: %q (%v)", name, got, err)
-		}
-		if got, err := os.Readlink(dropIn); c.link != "" && (err != nil || got != c.link) {
-			fi, _ := os.Lstat(dropIn)
-			t.Errorf("%s: the drop-in there before, a link to %s, put back as %v (readlink %q, %v):\n%s", name, c.link, fi, got, err, out)
-		}
-		var times []string
-		if !c.noDir {
-			times = append(times, dir)
-		}
-		if c.old != "" {
-			times = append(times, file)
-		}
-		for _, p := range times {
-			if fi, err := os.Stat(p); err != nil || !fi.ModTime().Equal(past) {
-				t.Errorf("%s: %s's time not put back: %v (%v)", name, p, fi.ModTime(), err)
-			}
-		}
-		if fi, err := os.Lstat(dir); c.noDir && err == nil {
-			t.Errorf("%s: the try made %s, and left it (%v):\n%s", name, filepath.Dir(DoorSSHDropIn), fi.Mode(), out)
-		}
-		if left, _ := filepath.Glob(filepath.Join(host, SSHDBeside) + ".*"); len(left) != 0 {
-			t.Errorf("%s: the try's own files left: %v", name, left)
-		}
-	}
-}
-
 // refusesAnotherFile is an sshd whose check refuses a file of the admin's, whatever the drop-in
 // says.
 const refusesAnotherFile = `echo "/etc/ssh/sshd_config.d/zz.conf: line 1: Bad configuration option: Bogus" >&2; exit 255`
@@ -1060,16 +972,6 @@ const refusesDevopsysDropIn = `case $1 in
       echo "` + DoorSSHDropIn + `: line 6: Bad configuration option: DisableForwarding" >&2; exit 255
     fi ;;
 esac`
-
-// tryRun runs DoorDropInTryScript under host as the host root with bin first in PATH: what it
-// said, and its exit.
-func tryRun(t *testing.T, host, bin string) (string, int) {
-	t.Helper()
-	c := exec.Command("sh", "-c", DoorDropInTryScript("deploy"), "sh", host)
-	c.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
-	out, _ := c.CombinedOutput()
-	return string(out), c.ProcessState.ExitCode()
-}
 
 // writeFakes writes an executable fake into bin for each name, its body a shell script's.
 func writeFakes(t *testing.T, bin string, fakes map[string]string) {
@@ -1102,6 +1004,7 @@ func sshdHost(t *testing.T, sshd string, pidAt time.Time) (host, bin string) {
 esac`,
 		"sleep": ":",
 	})
+	writeMountFakes(t, bin)
 	write(t, pid, "4242\n")
 	for _, dir := range []string{"proc/4242", "run/systemd/system", filepath.Dir(DoorSSHDropIn)} {
 		if err := os.MkdirAll(filepath.Join(host, dir), 0o755); err != nil {
@@ -1112,6 +1015,18 @@ esac`,
 		t.Fatal(err)
 	}
 	return host, bin
+}
+
+// writeMountFakes writes into bin the unshare and mount the drop-in's check runs under
+// (testfile.MountFakes).
+func writeMountFakes(t *testing.T, bin string) {
+	t.Helper()
+	for name, script := range testfile.MountFakes {
+		write(t, filepath.Join(bin, name), script)
+		if err := os.Chmod(filepath.Join(bin, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 // hostReloads is how many times systemd reloaded sshd on a test's host, by its reloads file.
@@ -1136,19 +1051,175 @@ func sshdRead(t *testing.T, host, bin string) DoorHost {
 	return h
 }
 
-// dropInRun runs the pieces script's own lines for sshd's drop-in, from the drop-in's writing
-// on, under host as the host root with bin first in PATH: what it said, and its exit.
+// dropInRun runs the pieces script's own lines for sshd's drop-in, its check and its writing
+// on, the groups and the other pieces left out, under host as the host root with bin first in
+// PATH: what it said, and its exit.
 func dropInRun(t *testing.T, host, bin string) (string, int) {
 	t.Helper()
 	s := DoorPiecesScript("deploy", "/opt/bin/devopsy")
-	from := strings.Index(s, "\nold= old_kept=")
-	if from < 0 {
+	check, groups, write := strings.Index(s, "\ndrop_text="), strings.Index(s, "\nfor g in "), strings.Index(s, "\nwrote=\n")
+	if check < 0 || groups < check || write < groups {
 		t.Fatalf("the drop-in's lines not found in the pieces script:\n%s", s)
 	}
-	c := exec.Command("sh", "-c", "set -eu\nhost_root="+host+"\n"+hostPut+doorPieceSh+sshdDump+sshdSaid+s[from:])
+	c := exec.Command("sh", "-c", "set -eu\nhost_root="+host+"\n"+sshdDump+sshdSaid+dropInTakes+s[check:groups]+"\n"+hostPut+doorPieceSh+s[write:])
 	c.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
 	out, _ := c.CombinedOutput()
 	return string(out), c.ProcessState.ExitCode()
+}
+
+// dropInRead runs the pieces' read for sshd's drop-in alone under host as the host root, with
+// bin first in PATH: what it read of the drop-in, sshd and the drop-in's check.
+func dropInRead(t *testing.T, host, bin string) DoorHost {
+	t.Helper()
+	drop := []DoorPiece{doorDropInPiece("deploy", "/opt/bin/devopsy")}
+	c := exec.Command("sh", append([]string{"-c", DoorPiecesRead, "sh"}, DoorPiecesArgs(host, drop)...)...)
+	c.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
+	out, err := c.Output()
+	if err != nil {
+		t.Fatalf("the read: %v\n%s", err, out)
+	}
+	h, err := DoorPiecesStale(drop, string(out))
+	if err != nil {
+		t.Fatalf("the read's lines: %v\n%q", err, out)
+	}
+	return h
+}
+
+// hostTree is every entry under host's etc, run and tmp, a line each: its path, type, mode,
+// modification time, link target and text, by which a host left as it was is told. The three
+// directories' own times are left out: the fake mount (testfile.MountFakes) renames in them.
+func hostTree(t *testing.T, host string) string {
+	t.Helper()
+	var b strings.Builder
+	for _, top := range []string{"etc", "run", "tmp"} {
+		_ = filepath.WalkDir(filepath.Join(host, top), func(p string, d fs.DirEntry, err error) error {
+			if err != nil || p == filepath.Join(host, top) {
+				return nil
+			}
+			fi, err := os.Lstat(p)
+			if err != nil {
+				return nil
+			}
+			target, _ := os.Readlink(p)
+			text := ""
+			if fi.Mode().IsRegular() {
+				text = readFile(p)
+			}
+			fmt.Fprintf(&b, "%s %v %d %q %q\n", strings.TrimPrefix(p, host), fi.Mode(), fi.ModTime().UnixNano(), target, text)
+			return nil
+		})
+	}
+	return b.String()
+}
+
+// sshd's check of devopsy's drop-in, in the read and in the pieces' run before anything is
+// written, runs on a copy of sshd's config the host never sees: whatever the drop-in there is (an
+// admin's text, a link to a file a configuration tool keeps, a link to nothing, none, no
+// sshd_config.d at all) and whatever sshd says, every file, link and time under etc, run and tmp
+// is as it was after the read, and after the run that sshd refuses, which says so with sshd's
+// words, naming devopsy's drop-in only where sshd takes the host's config as it is, and writes
+// nothing. A drop-in sshd takes is written by the run; a path the check cannot
+// write (a directory, a link to one) or a mount refused is said, and nothing written.
+func TestDoorDropInCheckLeavesTheHostAsItWas(t *testing.T) {
+	t.Parallel()
+	past := time.Now().Add(-2 * time.Hour).Truncate(time.Second)
+	const site = "# kept by the site's configuration tool\nMatch Group devopsy-projects\n\tAuthorizedKeysFile none\n"
+	const refusesBogus = `case $1 in -T) echo "pidfile /run/sshd.pid" ;; -t) ! grep -qs Bogus "$(dirname "$0")/..` + DoorSSHDropIn + `" || { echo "` + DoorSSHDropIn + `: line 2: Bad configuration option: Bogus" >&2; exit 255; } ;; esac`
+	type want int
+	const (
+		takes want = iota
+		refused
+		unchecked
+	)
+	for name, c := range map[string]struct {
+		old     string // the drop-in's text there before, "" for none
+		link    string // what the drop-in there before links to, from its directory
+		dir     bool   // a directory at the link's target, or at the drop-in's path
+		noDir   bool   // no sshd_config.d on the host
+		sshd    string
+		noMount bool // mounts refused
+		want    want
+		said    string
+	}{
+		"an edited drop-in sshd refuses, devopsy's taken": {old: "# the admin's\nBogus yes\n", sshd: refusesBogus, want: takes},
+		"another file sshd refuses":                       {old: "# the admin's\n", sshd: refusesAnotherFile, want: refused, said: "zz.conf: line 1: Bad configuration option: Bogus"},
+		"devopsy's drop-in sshd refuses":                  {old: "# an older devopsy's\n", sshd: refusesDevopsysDropIn, want: refused, said: "line 6: Bad configuration option: DisableForwarding"},
+		"no drop-in, another file":                        {sshd: refusesAnotherFile, want: refused, said: "Bogus"},
+		"a link, another file":                            {old: site, link: "../site/devopsy.conf", sshd: refusesAnotherFile, want: refused, said: "Bogus"},
+		"a link to nothing, another file":                 {link: "../site/devopsy.conf", sshd: refusesAnotherFile, want: refused, said: "Bogus"},
+		"a link, devopsy's drop-in refused":               {old: site, link: "../site/devopsy.conf", sshd: refusesDevopsysDropIn, want: refused, said: "DisableForwarding"},
+		"no sshd_config.d, another file":                  {noDir: true, sshd: refusesAnotherFile, want: refused, said: "Bogus"},
+		"a directory at the drop-in's path":               {dir: true, sshd: refusesBogus, want: unchecked, said: DoorSSHDropIn + " is a directory"},
+		"a link to a directory":                           {link: "../site", dir: true, sshd: refusesBogus, want: unchecked, said: DoorSSHDropIn + " is a directory"},
+		"mounts refused":                                  {old: "# the admin's\n", sshd: refusesBogus, noMount: true, want: unchecked, said: "only root can do that"},
+	} {
+		host, bin := sshdHost(t, c.sshd, time.Now().Add(-time.Hour))
+		if c.noMount {
+			writeFakes(t, bin, map[string]string{"unshare": `shift; exec "$@"`})
+		}
+		dir := filepath.Join(host, filepath.Dir(DoorSSHDropIn))
+		drop := filepath.Join(host, DoorSSHDropIn)
+		if c.noDir {
+			if err := os.Remove(dir); err != nil {
+				t.Fatal(err)
+			}
+		}
+		write(t, filepath.Join(host, "etc", "ssh", "sshd_config"), "Include /etc/ssh/sshd_config.d/*.conf\n")
+		// What holds the text there before: the drop-in, or what its link names.
+		file := drop
+		if c.link != "" {
+			file = filepath.Join(dir, c.link)
+			if err := os.Symlink(c.link, drop); err != nil {
+				t.Fatal(err)
+			}
+		}
+		switch {
+		case c.dir:
+			if err := os.MkdirAll(file, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		case c.old != "":
+			write(t, file, c.old)
+		}
+		for _, p := range []string{file, filepath.Join(host, "etc", "ssh", "sshd_config"), dir} {
+			_ = os.Chtimes(p, past, past)
+		}
+		if c.link != "" {
+			at := unix.NsecToTimeval(past.UnixNano())
+			if err := unix.Lutimes(drop, []unix.Timeval{at, at}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		before := hostTree(t, host)
+		h := dropInRead(t, host, bin)
+		got := map[want]bool{takes: h.DropInTakes, refused: h.DropInRefuses != "", unchecked: h.DropInUnchecked != ""}
+		if !got[c.want] || len(slices.DeleteFunc(slices.Collect(maps.Values(got)), func(b bool) bool { return !b })) != 1 {
+			t.Errorf("%s: the read's check %+v, want %v", name, h, c.want)
+		}
+		if said := h.DropInRefuses + h.DropInUnchecked; !strings.Contains(said, c.said) {
+			t.Errorf("%s: what the read's check said, %q, does not hold %q", name, said, c.said)
+		}
+		if after := hostTree(t, host); after != before {
+			t.Errorf("%s: the read changed the host:\nbefore:\n%safter:\n%s", name, before, after)
+		}
+		out, code := dropInRun(t, host, bin)
+		if c.want == takes {
+			if code != 0 || readFile(drop) != doorDropInPiece("deploy", "/opt/bin/devopsy").Text {
+				t.Errorf("%s: a drop-in sshd takes not written (%d):\n%s", name, code, out)
+			}
+			continue
+		}
+		if code != RootSaid || !strings.Contains(out, c.said) || !strings.Contains(out, "devopsy changed nothing") {
+			t.Errorf("%s: the run's refusal (%d) not said with %q:\n%s", name, code, c.said, out)
+		}
+		// The refusal names devopsy's drop-in only where sshd takes the host's config as it is.
+		if own := strings.Contains(c.said, "DisableForwarding"); c.want == refused && strings.Contains(out, DropInRefusesMsg("")) != own {
+			t.Errorf("%s: the run's refusal names devopsy's drop-in: %v, want %v:\n%s", name, !own, own, out)
+		}
+		if after := hostTree(t, host); after != before {
+			t.Errorf("%s: the refused run changed the host:\nbefore:\n%safter:\n%s", name, before, after)
+		}
+	}
 }
 
 // sshdDump104 is what sshd -T prints of the settings devopsy reads, as OpenSSH 10.4 and later
@@ -1168,117 +1239,6 @@ AuthorizedKeysCommandUser deploy
 AuthorizedKeysFile none
 PermitTunnel no
 `
-
-// A drop-in sshd refuses is put back as sshd read it, its text and its time with its
-// directory's, a link as that link (the file it names untouched), or removed with the
-// directory's time kept when there was none before: the read then takes sshd, whose config is
-// as it was, for having read it. Written back anew, its modification time would read as a
-// config the live sshd has not read, and --server-info, add and the setup would ask for a
-// reload of a config nobody changed; a link written back as a copy no longer follows the file
-// a configuration tool keeps.
-func TestDoorPiecesScriptPutsADropInBackAsSSHDReadIt(t *testing.T) {
-	t.Parallel()
-	for name, c := range map[string]struct {
-		old  string // the drop-in's text there before, "" for none
-		link string // what the drop-in there before links to, from its directory, "" for no link
-	}{
-		"an older devopsy's drop-in": {old: "# an older devopsy's\nMatch Group devopsy-projects\n\tAuthorizedKeysFile none\n"},
-		"an admin's drop-in, a link": {old: "# kept by the site's configuration tool\nMatch Group devopsy-projects\n\tAuthorizedKeysFile none\n", link: "../site/devopsy.conf"},
-		"no drop-in before":          {},
-	} {
-		now := time.Now()
-		// An sshd started an hour ago, after its config, that refuses any config with this
-		// devopsy's drop-in.
-		host, bin := sshdHost(t, refusesDevopsysDropIn, now.Add(-time.Hour))
-		drop := filepath.Join(host, DoorSSHDropIn)
-		// What holds the text there before: the drop-in, or the file its link names.
-		file := drop
-		if c.link != "" {
-			file = filepath.Join(filepath.Dir(drop), c.link)
-			if err := os.Symlink(c.link, drop); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if c.old != "" {
-			write(t, file, c.old)
-			if err := os.Chtimes(file, now.Add(-2*time.Hour), now.Add(-2*time.Hour)); err != nil {
-				t.Fatal(err)
-			}
-		}
-		// The link as old as its file: the read goes by the link's own time.
-		if c.link != "" {
-			at := unix.NsecToTimeval(now.Add(-2 * time.Hour).UnixNano())
-			if err := unix.Lutimes(drop, []unix.Timeval{at, at}); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if err := os.Chtimes(filepath.Dir(drop), now.Add(-2*time.Hour), now.Add(-2*time.Hour)); err != nil {
-			t.Fatal(err)
-		}
-		// The control: sshd read the config it started on.
-		if h := sshdRead(t, host, bin); !h.SSHDListens || h.SSHDBehind {
-			t.Fatalf("%s: an sshd started after its config, before the run: %+v", name, h)
-		}
-		out, code := dropInRun(t, host, bin)
-		got, err := os.ReadFile(drop)
-		if code != RootSaid || !strings.Contains(out, "sshd refuses its config") || c.old != "" && (string(got) != c.old || !strings.Contains(out, "put the one there before back")) || c.old == "" && !os.IsNotExist(err) {
-			t.Fatalf("%s: the drop-in after sshd refused the new one (%d, %v): %q\n%s", name, code, err, got, out)
-		}
-		if got, err := os.Readlink(drop); c.link != "" && (err != nil || got != c.link) {
-			fi, _ := os.Lstat(drop)
-			t.Errorf("%s: the drop-in there before, a link to %s, put back as %v (readlink %q, %v):\n%s", name, c.link, fi, got, err, out)
-		}
-		if h := sshdRead(t, host, bin); !h.SSHDListens || h.SSHDBehind {
-			t.Errorf("%s: sshd's config put back as sshd read it, and the read takes sshd for behind it: %+v\n%s", name, h, out)
-		}
-	}
-}
-
-// A put-back that fails (its mv refused: a read-only remount, a drop-in made immutable
-// meanwhile, a full file system) keeps the drop-in there before on the host, in the try and in
-// the pieces' run after sshd refuses devopsy's drop-in: the copy kept to put back is removed
-// only once it went back.
-func TestDoorDropInKeepsTheDropInBeforeWhenItsPutBackFails(t *testing.T) {
-	t.Parallel()
-	const admins = "# the admin's\nMatch Group devopsy-projects\n\tAuthorizedKeysFile none\n"
-	for name, c := range map[string]struct {
-		sshd string
-		run  func(t *testing.T, host, bin string) (string, int)
-	}{
-		"the try, sshd refusing another file":              {refusesAnotherFile, tryRun},
-		"the pieces' run, sshd refusing devopsy's drop-in": {refusesDevopsysDropIn, dropInRun},
-	} {
-		host, bin := sshdHost(t, c.sshd, time.Now().Add(-time.Hour))
-		if err := os.MkdirAll(filepath.Join(host, "run", "sshd"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		drop := filepath.Join(host, DoorSSHDropIn)
-		write(t, drop, admins)
-		// mv onto the drop-in goes the first time (put's) and fails the second (the put-back's).
-		writeFakes(t, bin, map[string]string{"mv": `case $# in 3) to=$3 ;; *) to=$2 ;; esac
-case $to in
-  ` + Quote(drop) + `)
-    n=$(cat ` + Quote(filepath.Join(host, "mvs")) + ` 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" >` + Quote(filepath.Join(host, "mvs")) + `
-    [ "$n" -lt 2 ] || { echo "mv: cannot move to '$to': Read-only file system" >&2; exit 1; } ;;
-esac
-PATH=/usr/bin:/bin exec mv "$@"`})
-		out, code := c.run(t, host, bin)
-		// The control: the put-back was tried, and failed.
-		if n := strings.TrimSpace(readFile(filepath.Join(host, "mvs"))); n != "2" || code == 0 {
-			t.Fatalf("%s: the put-back not tried, or not failed (%s moves, exit %d):\n%s", name, n, code, out)
-		}
-		kept := false
-		_ = filepath.WalkDir(filepath.Join(host, "etc"), func(p string, d fs.DirEntry, err error) error {
-			if err == nil && d.Type().IsRegular() && readFile(p) == admins {
-				kept = true
-			}
-			return nil
-		})
-		if !kept {
-			t.Errorf("%s: the put-back failed, and the admin's drop-in is nowhere on the host any more, devopsy's in its place (%q):\n%s", name, readFile(drop), out)
-		}
-	}
-}
 
 // The pieces' run reloads no sshd on a config sshd refuses, its drop-in in sync and not
 // written by this run (so with no sshd -t of the run's own for it): where sshd -T refuses too
