@@ -76,3 +76,33 @@ func TestProjectUsersSetupTriesNoDropInWhereSSHDRefusesWithNone(t *testing.T) {
 		t.Errorf("a first setup that sshd's config stops wrote the host as root, with no drop-in there whose file sshd's check could decide (%d):\n%s", code, out)
 	}
 }
+
+// BUG (review 5): the apply says "nothing was changed" after any try that does not say sshd
+// takes its config, whatever ended it: a try cut after it wrote devopsy's drop-in (its
+// container killed: out of memory, Docker stopping) leaves devopsy's drop-in in place of the
+// admin's, the admin's copy beside sshd's config, and devopsy saying nothing was changed, which
+// it did not see. Only the try's own exits (a refusal said, a put not written) are ones it
+// knows changed nothing.
+func TestProjectUsersSetupSaysNothingChangedOnlyOfATryItSawEnd(t *testing.T) {
+	t.Parallel()
+	text := doorPieceText(t, remote.DoorSSHDropIn)
+	s, host, space := doorSetupServer(t)
+	dropIn := filepath.Join(host, remote.DoorSSHDropIn)
+	admins := text + "Foo yes\n"
+	write(t, dropIn, admins, 0o644)
+	// sshd refuses its config, and the try's root run is killed while sshd checks devopsy's
+	// drop-in: sshd -t, which only the try reaches, kills the script that runs it.
+	write(t, filepath.Join(host, "usr", "sbin", "sshd"), `#!/bin/sh
+[ "$1" != -t ] || { kill -9 "$PPID"; exit 255; }
+echo "`+remote.DoorSSHDropIn+`: line 14: Bad configuration option: Foo" >&2
+exit 255
+`, 0o755)
+	out, code := s.run(nil, "@devopsy@one:", "--project-users", "setup", space, "--yes")
+	// The control: the setup failed, its try cut with devopsy's drop-in in place of the admin's.
+	if code != 1 || readString(dropIn) != text || fileExists(space) {
+		t.Fatalf("the control, a try cut after its write (%d), the drop-in %q:\n%s", code, readString(dropIn), out)
+	}
+	if strings.Contains(out, "devopsy: "+nothingChanged+"\n") {
+		t.Errorf("the try was cut with devopsy's drop-in in place of the admin's, and the setup says nothing was changed (%d):\n%s", code, out)
+	}
+}
