@@ -517,11 +517,13 @@ choice. It sets:
   reads its part, project users log in by the settings it read before,
   or not at all where it read none. sshd checks its configuration right
   before each reload, and devopsy reloads nothing it refuses. While sshd
-  refuses its configuration, the setup first tries its own drop-in in
-  place of the one there, puts the old one back, and goes on only if
-  sshd takes its configuration with devopsy's: so it writes its drop-in
-  again over one edited into a line sshd refuses, and changes nothing,
-  with what sshd said, while sshd refuses another file. A piece with
+  refuses its configuration with a drop-in of another text in place of
+  devopsy's, the setup first tries its own drop-in there, puts the old
+  one back, and goes on only if sshd takes its configuration with
+  devopsy's: so it writes its drop-in again over one edited into a line
+  sshd refuses, and changes nothing, with what sshd said, while sshd
+  refuses another file. With devopsy's drop-in in place, or none there,
+  sshd refuses another file, and the setup refuses before it asks. A piece with
   devopsy's text in another mode gets its mode back, which sshd needs no
   reload for.
 

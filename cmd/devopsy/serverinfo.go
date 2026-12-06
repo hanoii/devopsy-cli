@@ -217,7 +217,7 @@ func doorStaleLines(stale []string) []string {
 // sshdBehindLines is the warning of an sshd that has not read its config since it last changed
 // (remote.DoorHost.SSHDBehind), as --server-info and --project-users add say it.
 func sshdBehindLines() []string {
-	return []string{remote.SSHDBehindMsg + ", " + remote.DoorSSHDropIn + " or another of its files",
+	return []string{remote.SSHDBehindMsg + ": " + remote.SSHDConfig + " or a file in " + path.Dir(remote.DoorSSHDropIn),
 		"until it does, project users log in by the settings it read before, or not at all where it read none"}
 }
 

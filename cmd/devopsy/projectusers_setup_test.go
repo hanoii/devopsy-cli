@@ -632,7 +632,7 @@ case "$*" in
   "reload ssh.service")
     echo reload >>`+remote.Quote(filepath.Join(host, "reloads"))+`
     [ ! -e `+remote.Quote(filepath.Join(host, "refuse"))+` ] || { echo "Job for ssh.service failed" >&2; exit 1; }
-    touch -t 209901010000 `+remote.Quote(pid)+` ;;
+    touch `+remote.Quote(pid)+` ;;
   *) exec "$(dirname "$0")/systemctl-real" "$@" ;;
 esac
 `, 0o755)
@@ -1097,14 +1097,9 @@ func TestProjectUsersSetupHoldsAReloadUnderAConfigFileDatedAhead(t *testing.T) {
 	s, host, space := doorSetupServer(t)
 	bin := filepath.Join(filepath.Dir(s.root), "bin")
 	listeningSSHD(t, host, bin)
-	// systemd's reload has sshd write its pid file by the clock, as sshd does, not in 2099: a few
-	// minutes on, past the run's marker beyond any file system's granularity.
+	// systemd's reload has sshd write its pid file by the clock, as sshd does (listeningSSHD's),
+	// older than the one it wrote on the clock ahead.
 	now := time.Now()
-	systemctl := readString(filepath.Join(bin, "systemctl"))
-	if !strings.Contains(systemctl, "touch -t 209901010000 ") {
-		t.Fatalf("listeningSSHD's systemctl:\n%s", systemctl)
-	}
-	write(t, filepath.Join(bin, "systemctl"), strings.Replace(systemctl, "touch -t 209901010000 ", "touch -t "+now.Add(5*time.Minute).Format("200601021504.05")+" ", 1), 0o755)
 	// A boot on a clock an hour ahead, stepped back since: a file of sshd's config written then,
 	// sshd started after it.
 	ahead := now.Add(time.Hour)

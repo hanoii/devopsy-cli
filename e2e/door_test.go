@@ -5,6 +5,7 @@ package e2e
 import (
 	"encoding/json"
 	"fmt"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -3238,7 +3239,7 @@ func TestDoorSudoKeepsNoVariable(t *testing.T) {
 func TestDoorPiecesWrittenAgain(t *testing.T) {
 	doorUser(t, "doorpieces")
 	const stale = "the door's pieces on the host differ from this devopsy's"
-	behind := remote.SSHDBehindMsg + ", " + remote.DoorSSHDropIn + " or another of its files"
+	behind := remote.SSHDBehindMsg + ": " + remote.SSHDConfig + " or a file in " + path.Dir(remote.DoorSSHDropIn)
 	info := func() string {
 		t.Helper()
 		out, code := op(t, "/", "devopsy @devopsy@doorsrv: --server-info 2>&1")

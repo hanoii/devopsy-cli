@@ -64,9 +64,9 @@ func TestDoorPiecesScript(t *testing.T) {
 	for _, step := range []string{
 		"sshd would ignore its own keys", "is a real docker", "groupadd --system",
 		"piece /etc/sudoers.d/devopsy-projects 440 'visudo -cqf \"$1\"'", "piece /usr/local/libexec/devopsy-authorized-keys 755 'sh -n \"$1\"'",
-		"if piece /etc/ssh/sshd_config.d/devopsy.conf 644 'true'", "if ! sshd -t; then", "put the drop-in back as it was",
+		"if piece /etc/ssh/sshd_config.d/devopsy.conf 644 'true'", "if ! sshd_check; then", "put the one there before back",
 		// sshd checks its config right before each reload, a drop-in unchanged included.
-		`elif ! said=$(sshd -t 2>&1); then`, `sd reload "$unit"`,
+		`elif ! sshd_check; then`, `sd reload "$unit"`,
 	} {
 		i := strings.Index(s, step)
 		if i < last {
@@ -663,7 +663,7 @@ func TestDoorPiecesScriptReloadsSSHD(t *testing.T) {
   "reload ssh.service")
     echo reload >>"` + host + `/reloads"
     [ -z "` + flag(st.refuse) + `" ] || { echo "Job for ssh.service failed" >&2; exit 1; }
-    [ -n "` + flag(st.stuck) + `" ] || touch -t 209901010000 "` + pid + `" ;;
+    [ -n "` + flag(st.stuck) + `" ] || touch "` + pid + `" ;;
 esac`,
 			"sleep": ":",
 		} {
@@ -985,7 +985,7 @@ func TestDoorDropInTryPutsTheDropInBack(t *testing.T) {
 				t.Errorf("%s: %s's time not put back: %v (%v)", name, p, fi.ModTime(), err)
 			}
 		}
-		if left, _ := filepath.Glob(filepath.Join(host, sshdBeside) + ".*"); len(left) != 0 {
+		if left, _ := filepath.Glob(filepath.Join(host, SSHDBeside) + ".*"); len(left) != 0 {
 			t.Errorf("%s: the try's own files left: %v", name, left)
 		}
 	}
@@ -1018,7 +1018,7 @@ func sshdHost(t *testing.T, sshd string, pidAt time.Time) (host, bin string) {
   "show -p ExecStart --value ssh.service") echo '{ path=/usr/sbin/sshd ; argv[]=/usr/sbin/sshd -D }' ;;
   "show -p MainPID --value ssh.service") echo 4242 ;;
   "show -p ActiveState --value ssh.service") echo active ;;
-  "reload ssh.service") echo reload >>"` + host + `/reloads"; touch -t 209901010000 "` + pid + `" ;;
+  "reload ssh.service") echo reload >>"` + host + `/reloads"; touch "` + pid + `" ;;
 esac`,
 		"sleep": ":",
 	})
@@ -1061,11 +1061,11 @@ func sshdRead(t *testing.T, host, bin string) DoorHost {
 func dropInRun(t *testing.T, host, bin string) (string, int) {
 	t.Helper()
 	s := DoorPiecesScript("deploy", "/opt/bin/devopsy")
-	from := strings.Index(s, "\nold= wrote=\n")
+	from := strings.Index(s, "\nold= old_kept=")
 	if from < 0 {
 		t.Fatalf("the drop-in's lines not found in the pieces script:\n%s", s)
 	}
-	c := exec.Command("sh", "-c", "set -eu\nhost_root="+host+"\n"+hostPut+doorPieceSh+s[from:])
+	c := exec.Command("sh", "-c", "set -eu\nhost_root="+host+"\n"+hostPut+doorPieceSh+sshdDump+sshdSaid+s[from:])
 	c.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
 	out, _ := c.CombinedOutput()
 	return string(out), c.ProcessState.ExitCode()
@@ -1125,7 +1125,7 @@ esac`, now.Add(-time.Hour))
 		}
 		out, code := dropInRun(t, host, bin)
 		got, err := os.ReadFile(drop)
-		if code != RootSaid || old != "" && (string(got) != old || !strings.Contains(out, "put the drop-in back as it was")) || old == "" && !os.IsNotExist(err) {
+		if code != RootSaid || old != "" && (string(got) != old || !strings.Contains(out, "put the one there before back")) || old == "" && !os.IsNotExist(err) {
 			t.Fatalf("%s: the drop-in after sshd refused the new one (%d, %v): %q\n%s", name, code, err, got, out)
 		}
 		if h := sshdRead(t, host, bin); !h.SSHDListens || h.SSHDBehind {

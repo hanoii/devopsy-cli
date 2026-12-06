@@ -205,6 +205,13 @@ func doorPiecesRun(deploy, devopsy, hostRoot string) hostRun {
 	return hostRun{Write: true, PID: true, Ptrace: true, Unconfined: true, Script: remote.DoorPiecesScript(deploy, devopsy), Args: []string{hostRoot}}
 }
 
+// doorDropInTryRun is --project-users setup's root run that tries devopsy's drop-in for sshd
+// before any change (remote.DoorDropInTryScript), with no network, on the host whose root is
+// hostRoot ("" on the host itself).
+func doorDropInTryRun(deploy, hostRoot string) hostRun {
+	return hostRun{Write: true, Script: remote.DoorDropInTryScript(deploy), Args: []string{hostRoot}}
+}
+
 // doorSetupRun is --project-users setup's root run (remote.ProjectUsersSetupScript), with no
 // network and no added capability, in the host's pid namespace for systemctl: systemd refuses
 // a peer it cannot see, and every mount goes through it.

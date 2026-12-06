@@ -91,9 +91,17 @@ func TestProjectUsersSetupSaysNothingChangedOnlyOfATryItSawEnd(t *testing.T) {
 	admins := text + "Foo yes\n"
 	write(t, dropIn, admins, 0o644)
 	// sshd refuses its config, and the try's root run is killed while sshd checks devopsy's
-	// drop-in: sshd -t, which only the try reaches, kills the script that runs it.
+	// drop-in: sshd -t, which only the try reaches, kills the script that runs it, the highest
+	// process up from sshd with the try's text (a shell may run sshd in a subshell, a fork with
+	// the same arguments).
 	write(t, filepath.Join(host, "usr", "sbin", "sshd"), `#!/bin/sh
-[ "$1" != -t ] || { kill -9 "$PPID"; exit 255; }
+if [ "$1" = -t ]; then
+  try() { case $(ps -ww -o args= -p "$1") in *`+remote.DoorDropInTakes+`*) ;; *) return 1 ;; esac; }
+  p=$PPID
+  while up=$(ps -o ppid= -p "$p" | tr -d ' ') && try "$up"; do p=$up; done
+  ! try "$p" || kill -9 "$p"
+  exit 255
+fi
 echo "`+remote.DoorSSHDropIn+`: line 14: Bad configuration option: Foo" >&2
 exit 255
 `, 0o755)
