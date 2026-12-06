@@ -45,3 +45,34 @@ fi
 		t.Errorf("the setup reloads sshd once sshd takes its drop-in, and said nothing of a reload before it asked:\n%s", asked)
 	}
 }
+
+// BUG (review 5): a first setup of a server whose sshd refuses its config has no drop-in of
+// devopsy's there, so what sshd refuses is another file, with nothing for sshd's check to
+// decide; the facts took that for a refusal of every step (setup.RefusalSSHD) until the try
+// came in. Now every step goes in the facts, the operator is asked to apply a plan no apply can
+// make, and the apply writes devopsy's drop-in into sshd's config as root and removes it, to
+// learn what the read already said. internals/door.md still says such a first setup is refused.
+func TestProjectUsersSetupTriesNoDropInWhereSSHDRefusesWithNone(t *testing.T) {
+	t.Parallel()
+	s, host, space := doorSetupServer(t)
+	const refusal = "/etc/ssh/sshd_config.d/zz-bogus.conf: line 1: Bad configuration option: Bogus"
+	write(t, filepath.Join(host, "usr", "sbin", "sshd"), "#!/bin/sh\necho \""+refusal+"\" >&2\nexit 255\n", 0o755)
+	out, code := s.run(nil, "@devopsy@one:", "--project-users", "setup", space)
+	// The control: the setup fails with what sshd said, the server as it was.
+	if code != 1 || !strings.Contains(out, remote.SSHDRefusesMsg(refusal)) || fileExists(space) {
+		t.Fatalf("the control, a first setup with sshd refusing its config (%d):\n%s", code, out)
+	}
+	if strings.Contains(out, "asks first") {
+		t.Errorf("the setup asks to apply a plan that sshd's config stops whole (%d):\n%s", code, out)
+	}
+	s.logs()
+	out, code = s.run(nil, "@devopsy@one:", "--project-users", "setup", space, "--yes")
+	docker, _ := s.logs()
+	// The control: the pieces were read as root, the host's root read-only.
+	if code != 1 || !strings.Contains(docker, " -v /:/host:ro --pull never ") {
+		t.Fatalf("the control, a first setup with --yes (%d):\n%s\n%s", code, out, docker)
+	}
+	if strings.Contains(docker, " -v /:/host --pull never ") {
+		t.Errorf("a first setup that sshd's config stops wrote the host as root, with no drop-in there whose file sshd's check could decide (%d):\n%s", code, out)
+	}
+}
