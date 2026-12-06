@@ -51,7 +51,7 @@ fi
 // decide; the facts took that for a refusal of every step (setup.RefusalSSHD) until the try
 // came in. Now every step goes in the facts, the operator is asked to apply a plan no apply can
 // make, and the apply writes devopsy's drop-in into sshd's config as root and removes it, to
-// learn what the read already said. internals/door.md still says such a first setup is refused.
+// learn what the read already said: a drop-in that is not there is not what sshd refuses.
 func TestProjectUsersSetupTriesNoDropInWhereSSHDRefusesWithNone(t *testing.T) {
 	t.Parallel()
 	s, host, space := doorSetupServer(t)
