@@ -470,3 +470,33 @@ func TestDoorRetrySaysRemovedOnlyWhatWent(t *testing.T) {
 		t.Errorf("the retry says it removed a name the door left on its image (%v):\n%s", d.left, out.String())
 	}
 }
+
+// BUG (behind the door, before this branch too): the undo of a fetch that failed or was cut
+// claims the images the fetch never got. Undo bookmarks what the release's names hold
+// (Bookmark, entries), reading each service's image by its name, and the door answers a read
+// of a name the project has not claimed, or whose image is gone, by claiming it: the registry
+// read and the whole image loaded, for a release that failed, with the signals ignored
+// (runImages). img recover does the same for a fetch cut without a signal, before a release,
+// a --releases remove and a --destroy. The same pattern as the retry's read of a recorded
+// name: a read that asks whether an image is there is, behind the door, a fetch of it.
+func TestDoorUndoClaimsNothing(t *testing.T) {
+	t.Parallel()
+	d := newDoor("shop")
+	var out bytes.Buffer
+	prod := newDoorEnv(t, d, "shop-prod", filepath.Join(t.TempDir(), LeftFile), &out)
+	d.publish("caddy:2-alpine", "sha256:c1")
+	d.publish("mariadb:11", "sha256:b1")
+	// The fetch claimed its first image and was cut before the second.
+	id := prod.newRelease("caddy:2-alpine", "mariadb:11")
+	if _, err := d.claim("caddy:2-alpine"); err != nil {
+		t.Fatal(err)
+	}
+	fetched := len(d.claims)
+	prod.set.Undo(prod.rel(id), false)
+	if claimed := d.claims[fetched:]; len(claimed) > 0 || d.images["sha256:b1"] {
+		t.Errorf("the undo claimed %v, which its fetch never got: %v\n%s", claimed, d.names, out.String())
+	}
+	if got := d.names[familiar("caddy:devopsy-shop-prod-"+id)]; got != "sha256:c1" {
+		t.Errorf("the undo left what the fetch got without its bookmark (%q): %v\n%s", got, d.names, out.String())
+	}
+}
