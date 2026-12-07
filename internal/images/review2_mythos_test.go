@@ -3,6 +3,8 @@ package images
 import (
 	"bytes"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -122,5 +124,65 @@ func TestDoorUndoInImageModeReadsNoBuildsName(t *testing.T) {
 	prod.set.Undo(prod.rel(id), false)
 	if len(d.claims) > 0 || d.images["sha256:c1"] {
 		t.Errorf("the undo of a fetch that got nothing claimed %v: %v\n%s", d.claims, d.names, out.String())
+	}
+}
+
+// builtRelease is a release of a door environment whose fetch built image anew, as the door
+// lands a build on devopsy's name for it (DoorBuild, a ref services reads as built), and
+// claimed the rest, recorded and made current.
+func builtRelease(t *testing.T, e *doorEnv, build, image string, pulled ...string) string {
+	t.Helper()
+	id := e.newRelease(append([]string{build}, pulled...)...)
+	e.d.images[image], e.d.names[familiar(build)] = true, image
+	for _, ref := range pulled {
+		if _, err := e.d.claim(ref); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := e.set.Record(e.rel(id), ""); err != nil {
+		t.Fatal(err)
+	}
+	e.current = id
+	return id
+}
+
+// Behind the door a removal takes the one name of a release's repositories the project
+// writes, its build's (takes): a build an older release ran goes with that release's
+// bookmark, the environment's name having moved on, and the last release takes the name
+// itself, said removed and gone, while a registry's name beside it is never asked of the
+// door. A build a container still uses stays, its name recorded as Docker shows it, and the
+// pruning after the container went takes it, claiming nothing.
+func TestDoorRemovalTakesItsBuilds(t *testing.T) {
+	t.Parallel()
+	d := newDoor("shop")
+	var out bytes.Buffer
+	prod := newDoorEnv(t, d, "shop-prod", filepath.Join(t.TempDir(), LeftFile), &out)
+	web := DoorBuild("shop-prod", "web-app")
+	d.publish("mariadb:11", "sha256:b1")
+	r1 := builtRelease(t, prod, web, "sha256:f1", "mariadb:11")
+	r2 := builtRelease(t, prod, web, "sha256:f2", "mariadb:11")
+	if claimed := prod.prune(t, r1); len(claimed) > 0 || d.images["sha256:f1"] || !d.images["sha256:f2"] || !d.images["sha256:b1"] {
+		t.Fatalf("pruning the older release claimed %v and left %v\n%s", claimed, d.names, out.String())
+	}
+	// The environment goes while a stopped container of it is still there.
+	prod.run()
+	d.containers = slices.DeleteFunc(d.containers, func(c container) bool { return c.image != "sha256:f2" })
+	out.Reset()
+	if claimed := prod.prune(t, r2); len(claimed) > 0 || !d.images["sha256:f2"] || d.images["sha256:b1"] {
+		t.Fatalf("removing the last release claimed %v and left %v\n%s", claimed, d.names, out.String())
+	}
+	var recorded []string
+	for _, l := range readLeft(prod.set.Left) {
+		recorded = append(recorded, l.ref)
+	}
+	if want := []string{familiar(web)}; !slices.Equal(recorded, want) || len(d.left) > 0 {
+		t.Errorf("with a container on the build, the record holds %v, want %v, and the door was asked to remove %v\n%s", recorded, want, d.left, out.String())
+	}
+	d.containers = nil
+	out.Reset()
+	claimed := len(d.claims)
+	prod.set.Prune()
+	if len(d.claims) > claimed || len(d.images) > 0 || len(readLeft(prod.set.Left)) > 0 || len(saidRemovedStays(d, out.String())) > 0 || !strings.Contains(out.String(), "removed "+familiar(web)) {
+		t.Errorf("once the container went, the pruning left %v, recorded %v, claimed %v\n%s", d.names, readLeft(prod.set.Left), d.claims[claimed:], out.String())
 	}
 }
