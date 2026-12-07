@@ -646,7 +646,7 @@ case "$*" in
   # What devopsy asks that answers nothing here: no such container, image, volume or network
   # listed, a removal, a tag or a prune done.
   version|"version --format "*|"ps -q --no-trunc"|"ps -aq --no-trunc"|"ps -a --no-trunc --format "*|"ps -a --filter label=com.docker.compose.project="*" --format "*) ;;
-  "rm -f "*|"image prune -f"|"image ls "*|"image inspect --format {{range .RepoTags}}"*|"volume ls "*|"volume inspect "*|"network ls "*) ;;
+  "rm -f "*|"image prune -f"|"image ls "*|"volume ls "*|"volume inspect "*|"network ls "*) ;;
   # compose's own commands, a project's through devopsy (pull, ps, run...) and a release's
   # pulls: logged, nothing more.
   # compose's pulls: each image: of its files and of the config's services (FAKE_APP_IMAGE,

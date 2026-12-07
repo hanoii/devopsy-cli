@@ -365,11 +365,10 @@ case "$*" in
   'system df -v --format {{json .}}') echo '{"BuildCache":[{"ID":"a","Size":"1.5MB","LastUsedAt":"2026-01-01 00:00:00 +0000 UTC","InUse":"false","Shared":"false"}]}' ;;
   'buildx prune --builder ctx1 -a -f --filter until='*) printf 'ID\tRECLAIMABLE\nTotal:\t1.5MB\n' ;;
   'image inspect --format {{.Id}} shop-web:'*) gone "$5" && { echo "Error: No such image: $5" >&2; exit 1; }; [ "$5" = shop-web:old ] && echo sha256:aaa || echo sha256:bbb ;;
-  'image inspect --format {{range .RepoTags}}{{println .}}{{end}} sha256:aaa') echo shop-web:old ;;
-  'image inspect --format {{range .RepoTags}}{{println .}}{{end}} sha256:bbb') echo shop-web:older ;;
   'ps -a --filter ancestor=sha256:'*) ;;
-  'image inspect --format {{json .}} shop-web:old') echo '{"Id":"sha256:aaa","RepoTags":["shop-web:old"],"Size":100000000}' ;;
-  'image inspect --format {{json .}} shop-web:older') echo '{"Id":"sha256:bbb","RepoTags":["shop-web:older"],"Size":100000000}' ;;
+  # By name or by id (the retry's read of a recorded image), no image once its name went.
+  'image inspect --format {{json .}} shop-web:old'|'image inspect --format {{json .}} sha256:aaa') gone shop-web:old && { echo "Error: No such image: $5" >&2; exit 1; }; echo '{"Id":"sha256:aaa","RepoTags":["shop-web:old"],"Size":100000000}' ;;
+  'image inspect --format {{json .}} shop-web:older'|'image inspect --format {{json .}} sha256:bbb') gone shop-web:older && { echo "Error: No such image: $5" >&2; exit 1; }; echo '{"Id":"sha256:bbb","RepoTags":["shop-web:older"],"Size":100000000}' ;;
   'image rm '*) touch "`+state+`/rm-$(printf %s "$3" | tr :/ __)" ;;
   'image ls -q --no-trunc --filter dangling=true') gone sha256:d1 || echo sha256:d1; new && ! gone sha256:d2 && echo sha256:d2; true ;;
   'image ls --no-trunc --format {{.ID}} {{.Repository}}:{{.Tag}} {{.Size}}') echo 'sha256:u5 '`+remote.UtilImage+`' 25MB'

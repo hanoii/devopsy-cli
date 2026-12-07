@@ -89,6 +89,7 @@
 - `img hold` (`LastHold`) writes what a file can without the image lock or Docker when `get_images` failed: a pulled hold by digest, for the run step's `up` to pull, a built one by a bookmark that already names it, and one with no bookmark is said, with the release that fixes forward.
 - A restore never changes another environment: pulled names never move back, and own names are never moved at all.
 - `img undo` bookmarks a new release's fetch so it goes with the release and marks it (`FetchFailedFile`), and leaves a rollback's target alone (its names may hold the live release's images); the live release runs its own by its bookmarks, which no fetch moves.
+- Behind the door the undo reads only a failed fetch's names the project writes (`entries`, by `Set.takes`), in image mode too, never a registry's, which the door would claim, a pull of what the fetch never got: what the fetch claimed keeps its claim hold until the project's pruning.
 
 ## A copy that lands
 
@@ -112,7 +113,7 @@
 ## Removals
 
 - A removal (`Remove`) untags the going release's bookmarks, its tools' too, then decides per image from Docker's state:
-  - held by another bookmark (never one the record holds), it stays, its names in repositories no holder is in recorded;
+  - held by another bookmark (never one the record holds), it stays, its names recorded, since a holder takes no name in another repository and one behind the door, or a claim hold, no registry's name;
   - used by a container, its names are recorded, never stripped;
   - else its listed names and its other names in the same repositories go (`mariadb:11` with `mariadb:11.4`);
   - a name that moved on stays, but for a tool's, judged on the image it holds now (never behind the door, whose read of a name claims it, a pull);
@@ -126,6 +127,8 @@
 - Removals are idempotent, and one cut off anywhere is finished by the next; Docker failing (anything but a missing image) stops one with exit 1 and the release stays, `RemoveReleases` removing a directory only after its images, and `--destroy` then keeps the directory and says to run it again.
 - A release's removals scan no directory, sweep nothing server-wide and keep no trash directory: a removal decides from its release's listing and Docker's state, and reads nothing above its project. `--gc` and a project user's destroy are the sweeps: `--gc` by each of the deploy user's projects' records and Docker's own rule (internals/other.md), the destroy by the names only that project writes (`Policy.OwnRef`, internals/door.md).
 - What could not go is recorded in `images.LeftFile` (`<release root>/<project>/.devopsy-images-left`), listed by `--releases` and retried by `img prune` for this project's lines only and by `--gc` for every deploy user's project's (`Set.Retry`, `Retryable` listing beforehand what it removes), a line dropped once its name is gone, moved on or removed.
+- A retry reads each line by the image it recorded, never by its name, and so does a removal checking that a name is still on its image (`Image.named`, one inspect by id): behind the door a read of a name whose image is gone claims it, a pull from the registry.
+- Behind the door a removal and a retry take, record and say removed only the names the project writes, its bookmarks and builds (`Set.takes`): any other name in its repositories is the server's, which the door's `image rm` leaves as it is and answers as done.
 - The record is appended in one `O_APPEND` write (`leftAdd`, before it says), since two environments of a project record under the shared lock; only the retry, alone under the lock, rewrites it.
 - `LeftoverScript` treats the record like the project's `.env`, and `--purge` says what it forgets (internals/data.md).
 - `images/releases.go` decides which releases go, unit-tested on directories: `ToPrune` (older than the `keep`-th live one; current and fetching ones stay), `RollbackTarget`, `RemoveReleases` by id.

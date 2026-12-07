@@ -1012,6 +1012,41 @@ func TestDataRestartLastResort(t *testing.T) {
 	}
 }
 
+// Behind the door the restart's last resort records only the names a door Set takes (takes):
+// the registry's name of the image its hold replaces in the listing is the server's, which
+// the door's retry would drop unread while --releases listed it as the project's.
+func TestDoorLastHoldRecordsOnlyItsOwnNames(t *testing.T) {
+	t.Parallel()
+	d := newFake()
+	var out bytes.Buffer
+	m := newSim(t, d, "shop-prod", &out)
+	d.publish("mariadb:11.8", "I1")
+	r1, _ := m.release(false, db118)
+	d.publish("mariadb:12.1", "J1")
+	r2 := m.e.release(dbSvc("mariadb:12.1"))
+	if err := m.e.set.Check(m.e.rel(r2)); err != nil {
+		m.fail("r2: %v", err)
+	}
+	m.fetchID(r2)
+	if err := m.e.set.Record(m.e.rel(r2), m.prev()); err != nil {
+		m.fail("r2's record: %v", err)
+	}
+	m.cur = r2
+	m.up()
+	m.e.set.Ran(m.base(), m.e.rel(r2))
+	before := len(readLeft(m.e.set.Left))
+	// A project user's restart: LastHold reads no Docker, so only the Set's Door changes.
+	m.e.set.Door = true
+	if err := m.e.set.LastHold(m.e.rel(r1), m.e.rel(r2)); err != nil {
+		m.fail("the last resort: %v", err)
+	}
+	for _, l := range readLeft(m.e.set.Left)[before:] {
+		if !isBookmark(l.ref) && !m.e.set.takes(l.ref) {
+			t.Errorf("behind the door the last resort recorded %s, a name the door's Set never takes\n%s", l.ref, out.String())
+		}
+	}
+}
+
 // The last resort rewrites the compose file only with what it can write,
 // and every hold already there keeps its mark: a built one held under its
 // own name (no image:, only devopsy.held) is no less held because a
@@ -3608,5 +3643,42 @@ func TestDoorRecordNeedsItsBuild(t *testing.T) {
 	imgs, _, _ := composeFacts(rel)
 	if err == nil {
 		t.Errorf("a door project's record went through with no image of web: listed %+v, its file names %q", readList(rel), imgs["web"])
+	}
+}
+
+// Behind the door the undo of a fetch that failed or was cut (img undo, and img recover before
+// a release, a --releases remove and a --destroy) claims nothing the fetch never got: it reads
+// no registry's name, which the door answers by claiming it, a pull with the signals ignored,
+// and bookmarks only what it reads by the project's own names (takes). In image mode that is a
+// build's too, which a registry serves under its image:, or under compose's own name for one
+// with none. What the fetch claimed keeps its claim hold until the project's pruning.
+func TestDoorUndoClaimsNothing(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{ModeBuild, ModeImage} {
+		d := newDoor("shop")
+		var out bytes.Buffer
+		prod := newDoorEnv(t, d, "shop-prod", filepath.Join(t.TempDir(), LeftFile), &out)
+		d.publish("caddy:2-alpine", "sha256:c1")
+		d.publish("mariadb:11", "sha256:b1")
+		refs := []string{"caddy:2-alpine", "mariadb:11"}
+		if mode == ModeImage {
+			// services reads a ref ending in -app as a service with a build: section.
+			d.publish("registry.example.com/shop/web-app", "sha256:w1")
+			refs = append(refs, "registry.example.com/shop/web-app", "shop-prod-worker-app")
+		}
+		// The fetch claimed its first image and was cut before the others.
+		id := prod.newRelease(refs...)
+		writeRecord(prod.rel(id), mode)
+		if _, err := d.claim("caddy:2-alpine"); err != nil {
+			t.Fatal(err)
+		}
+		fetched := len(d.claims)
+		prod.set.Undo(prod.rel(id), false)
+		if claimed := d.claims[fetched:]; len(claimed) > 0 || d.images["sha256:b1"] || d.images["sha256:w1"] {
+			t.Errorf("%s mode: the undo claimed %v, which its fetch never got: %v\n%s", mode, claimed, d.names, out.String())
+		}
+		if !d.images["sha256:c1"] {
+			t.Errorf("%s mode: the undo lost what the fetch claimed: %v\n%s", mode, d.names, out.String())
+		}
 	}
 }
