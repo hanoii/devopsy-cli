@@ -91,8 +91,12 @@ func serverImages(cwd, name string, out io.Writer) (*images.Set, error) {
 	door := behindDoor()
 	list := func(rel string) ([]images.Service, error) { return images.ListCompose(rel, door, errOut) }
 	listAll := func(rel string) ([]images.Service, error) { return images.ListComposeAll(rel, door, errOut) }
-	return &images.Set{Docker: images.CLI{Door: behindDoor()}, Name: name, Out: out, List: list, ListAll: listAll, Door: door, Copied: copiedServices,
-		Left: filepath.Join(root, project, images.LeftFile), Base: base, Snapshots: snapshotsOf(base)}, nil
+	set := &images.Set{Docker: images.CLI{Door: behindDoor()}, Name: name, Out: out, List: list, ListAll: listAll, Door: door, Copied: copiedServices,
+		Left: filepath.Join(root, project, images.LeftFile), Base: base, Snapshots: snapshotsOf(base)}
+	if door {
+		set.Project = project
+	}
+	return set, nil
 }
 
 // projectImages is a Set of the project at dir's record of names left (images.LeftFile) alone,

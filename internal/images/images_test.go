@@ -89,7 +89,8 @@ func (d *fakeDocker) Inspect(ref string) (Image, error) {
 			return Image{}, err
 		}
 	}
-	return Image{ID: id, Digests: d.digests[id], Created: d.created[id], Version: d.versions[id]}, nil
+	tags, _ := d.tags(id)
+	return Image{ID: id, Digests: d.digests[id], Tags: tags, Created: d.created[id], Version: d.versions[id]}, nil
 }
 
 // byDigest is the image a <repository>@<digest> reference names among the
@@ -126,6 +127,11 @@ func (d *fakeDocker) Tags(id string) ([]string, error) {
 	if err := d.failing("Tags"); err != nil {
 		return nil, err
 	}
+	return d.tags(id)
+}
+
+// tags are an image's names, as Tags and Inspect give them.
+func (d *fakeDocker) tags(id string) ([]string, error) {
 	if !d.images[id] {
 		return nil, ErrNoImage
 	}
@@ -188,7 +194,13 @@ func (d *fakeDocker) Remove(ref string) error {
 	ref = familiar(ref)
 	id, ok := d.names[ref]
 	if !ok {
-		return ErrNoImage
+		// A reference by digest that is no name of its own, Docker resolves as inspect does
+		// (RepoDigests), then removes every name of the image in that repository.
+		i, found := d.byDigest(ref)
+		if !found || !slices.ContainsFunc(d.digests[i], func(x string) bool { return familiar(x) == ref }) {
+			return ErrNoImage
+		}
+		d.names[ref], id = i, i
 	}
 	if strings.Contains(ref, "@") {
 		// By digest, Docker's containerd store removes every name of the
@@ -431,9 +443,11 @@ func TestNamesTag(t *testing.T) {
 	}
 }
 
-// A claim's hold is a hold by HoldOf, so every removal takes its image for held, its project
-// read back from it, and no bookmark of the project's (an environment named claim's included)
-// is one: a hold within 128 characters for the longest project name.
+// A claim's hold is a hold by HoldOf, so every removal takes its image for held, the deploy
+// user's and another project's behind the door, but never its own project's behind the door,
+// whose pruning takes it (holding); its project read back from it, and no bookmark of the
+// project's (an environment named claim's included) is one: a hold within 128 characters for
+// the longest project name.
 func TestClaimHold(t *testing.T) {
 	t.Parallel()
 	d := "sha256:" + strings.Repeat("ab", 32)
@@ -444,8 +458,16 @@ func TestClaimHold(t *testing.T) {
 	if p, ok := ClaimHoldOf(h); !ok || p != "my-shop" {
 		t.Errorf("ClaimHoldOf(%q): %q %v", h, p, ok)
 	}
-	if !isBookmark(h) || len(holding([]string{h}, nil, nil)) != 1 {
-		t.Errorf("%s holds nothing", h)
+	for _, set := range []*Set{{}, {Door: true, Project: "shop"}} {
+		if !isBookmark(h) || len(set.holding([]string{h}, nil, nil)) != 1 {
+			t.Errorf("%s holds nothing for %+v", h, set)
+		}
+	}
+	if own := (&Set{Door: true, Project: "my-shop"}).holding([]string{h}, nil, nil); len(own) != 0 {
+		t.Errorf("%s holds its image for its own project's removals: %v", h, own)
+	}
+	if !OwnClaimHold(h, "my-shop") || OwnClaimHold(h, "my") || OwnClaimHold("busybox:devopsy-my-shop-prod-20260101000000", "my-shop") {
+		t.Errorf("OwnClaimHold reads %s as another's, or a bookmark as a claim's hold", h)
 	}
 	for _, b := range []string{"busybox:devopsy-my-shop-claim-20260101000000", "busybox:devopsy-my-shop-prod-20260101000000-123", "busybox:devopsy-my-shop-prod-s20260101000000", "busybox:claim.abababababab", "busybox:1.37"} {
 		if p, ok := ClaimHoldOf(b); ok {
@@ -962,7 +984,7 @@ func TestRemoveDockerFails(t *testing.T) {
 	d.pull("app:1", "sha256:1")
 	id := e.newRelease("app:1")
 	e.set.Bookmark(e.rel(id))
-	d.fail = map[string]bool{"Tags": true}
+	d.fail = map[string]bool{"Inspect": true}
 	if err := e.set.Remove(e.rel(id)); err == nil {
 		t.Fatalf("no error with Docker failing\n%s", out.String())
 	}
@@ -1357,16 +1379,31 @@ func TestNameMovingBetweenListingAndToolsIsNoNameLeft(t *testing.T) {
 	}
 }
 
-// namesRead is a fakeDocker noting every plain name read (ID, Inspect): none a hold, a
-// reference by digest or an id, which the door answers without a claim.
+// namesRead is a fakeDocker behind the door, noting every read (ID, Inspect) the door answers
+// by claiming the name first, a pull: any name but a hold or an id, a reference by digest
+// included when no image there has it (the door reads one there as the project's). With
+// project set, a claim loads the registry's image as the door's does, held by the project's
+// claim hold (images.ClaimHold).
 type namesRead struct {
 	*fakeDocker
-	read []string
+	read    []string
+	project string
 }
 
 func (d *namesRead) note(ref string) {
-	if !isBookmark(ref) && !Pinned(ref) && !strings.HasPrefix(ref, "sha256:") {
-		d.read = append(d.read, ref)
+	if isBookmark(ref) || strings.HasPrefix(ref, "sha256:") {
+		return
+	}
+	if Pinned(ref) {
+		if _, err := d.fakeDocker.Inspect(ref); err == nil {
+			return
+		}
+	}
+	d.read = append(d.read, ref)
+	if d.project != "" && d.fakeDocker.Pull(ref) == nil {
+		if id, err := d.fakeDocker.Inspect(ref); err == nil {
+			d.names[familiar(ClaimHold(RepoOf(ref), d.project, id.ID))] = id.ID
+		}
 	}
 }
 
@@ -1378,6 +1415,47 @@ func (d *namesRead) ID(ref string) (string, error) {
 func (d *namesRead) Inspect(ref string) (Image, error) {
 	d.note(ref)
 	return d.fakeDocker.Inspect(ref)
+}
+
+// Behind the door a prune's retry reads every name it recorded by the image the line recorded,
+// never the name: the door claims a name whose image is gone, a pull with the registry's
+// round trips, and its claim hold would then keep the line for the next prune, whose read
+// claims it again. An image gone takes its line, a name still held keeps its own, and a claim
+// hold of the project's own holds nothing for it (holding).
+func TestDoorRetryClaimsNothing(t *testing.T) {
+	t.Parallel()
+	d := &namesRead{fakeDocker: newFake(), project: "shop"}
+	var out bytes.Buffer
+	set := &Set{Docker: d, Name: "shop-prod", Left: filepath.Join(t.TempDir(), LeftFile), Out: &out, Door: true, Project: "shop"}
+	// app@sha256:a1: the registry still has it, but its last bookmark went with its release.
+	d.publish("app@sha256:a1", "sha256:a1")
+	set.record("app@sha256:a1", "sha256:a1", "20261201000000", "another release holds its image under another name")
+	// mariadb@sha256:b1: shop-eu-prod's release still bookmarks it.
+	d.pull("mariadb@sha256:b1", "sha256:b1")
+	d.names[familiar("mariadb:devopsy-shop-eu-prod-20261201000000")] = "sha256:b1"
+	set.record("mariadb@sha256:b1", "sha256:b1", "20261201000000", "another release holds its image under another name")
+	// redis@sha256:e1: only the project's own claim hold, from an earlier read, is on it.
+	d.pull("redis@sha256:e1", "sha256:e1")
+	d.names[familiar(ClaimHold("redis", "shop", "sha256:e1"))] = "sha256:e1"
+	set.record("redis@sha256:e1", "sha256:e1", "20261201000000", "another release holds its image under another name")
+	set.Prune()
+	if len(d.read) > 0 {
+		t.Errorf("the retry claimed %v\n%s", d.read, out.String())
+	}
+	// Said before its reads, so a slow one never reads as the release hanging.
+	if first, _, _ := strings.Cut(out.String(), "\n"); first != "devopsy: checking the 3 image names earlier releases left" {
+		t.Errorf("the retry starts without saying so: %q", out.String())
+	}
+	var kept []string
+	for _, l := range readLeft(set.Left) {
+		kept = append(kept, l.ref)
+	}
+	if !slices.Equal(kept, []string{"mariadb@sha256:b1"}) {
+		t.Errorf("the record keeps %v, want only mariadb@sha256:b1, which a release holds\n%s", kept, out.String())
+	}
+	if d.images["sha256:a1"] {
+		t.Errorf("the retry loaded app@sha256:a1 again: %v", d.names)
+	}
 }
 
 // Behind the door a removal reads no tool by its plain name, as only a record does there: the

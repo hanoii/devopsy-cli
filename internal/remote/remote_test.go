@@ -1519,17 +1519,26 @@ case "$1 $2" in
       fi
       cat "$(f "$5")"
     elif [ "$4" = '{{json .}}' ]; then
-      # Every name's repository gets the image's id as its digest, as on
-      # Docker's containerd store.
-      [ -f "$(f "$5")" ] || { echo "Error response from daemon: No such image: $5" >&2; exit 1; }
-      id=$(cat "$(f "$5")") ds=
+      # By a name, or by an image's id, as Docker answers: its names as its RepoTags, and every
+      # name's repository with the image's id as its digest, as on Docker's containerd store.
+      id=
+      if [ -f "$(f "$5")" ]; then
+        id=$(cat "$(f "$5")")
+      else
+        for t in "$FAKE_ROOT"/images/*; do
+          [ -f "$t" ] && [ "$(cat "$t")" = "$5" ] && { id=$5; break; }
+        done
+      fi
+      [ -n "$id" ] || { echo "Error response from daemon: No such image: $5" >&2; exit 1; }
+      ds= ts=
       for t in "$FAKE_ROOT"/images/*; do
         [ -f "$t" ] && [ "$(cat "$t")" = "$id" ] || continue
         n=${t##*/}
+        ts="$ts${ts:+,}\"$(echo "${n%:*}" | tr '_' '/'):${n##*:}\""
         case $n in *@*) ds="$ds${ds:+,}\"$(echo "$n" | tr '_' '/')\""; continue ;; esac
         ds="$ds${ds:+,}\"$(echo "${n%:*}" | tr '_' '/')@$id\""
       done
-      printf '{"Id":"%s","RepoDigests":[%s],"Created":"","Config":{"Labels":{}}}\n' "$id" "$ds"
+      printf '{"Id":"%s","RepoTags":[%s],"RepoDigests":[%s],"Created":"","Config":{"Labels":{}}}\n' "$id" "$ts" "$ds"
     else
       for t in "$FAKE_ROOT"/images/*; do
         [ -f "$t" ] && [ "$(cat "$t")" = "$5" ] || continue

@@ -137,7 +137,7 @@ func (s *doorSide) unclaim(ref string) {
 		return
 	}
 	for _, t := range img.Tags {
-		if p, ok := images.ClaimHoldOf(t); ok && p == s.policy.Project {
+		if images.OwnClaimHold(t, s.policy.Project) {
 			_ = s.docker("image", "rm", t).Run()
 		}
 	}
@@ -153,7 +153,7 @@ func (s *doorSide) dropClaimHolds() {
 		return
 	}
 	for _, t := range strings.Fields(string(out)) {
-		if p, ok := images.ClaimHoldOf(t); ok && p == s.policy.Project {
+		if images.OwnClaimHold(t, s.policy.Project) {
 			_ = s.docker("image", "rm", t).Run()
 		}
 	}
