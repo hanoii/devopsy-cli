@@ -100,3 +100,27 @@ func TestServersNamesOutliveADoorHolder(t *testing.T) {
 		gone(t, d, app, &out)
 	})
 }
+
+// BUG (review round 2 of fix/prune-retry, Mythos; Set.entries, the undo's skip): behind the
+// door, in image mode, the undo of a fetch that failed, was cut or never began (a refused img
+// check) still claims the image of every service with a build: section. The skip tells a
+// registry's name by the service having no build:, and in image mode a registry serves the
+// builds, under the image: the file says (doorBuildsIn), or under compose's own name for one
+// with none, which no registry has. So the undo pulls the release's own images, the ones its
+// fetch never got, signals ignored, and asks the door for a name it refuses. The names a
+// project writes are told one way by takes (IsDoorBuild) and another here.
+func TestDoorUndoInImageModeReadsNoBuildsName(t *testing.T) {
+	t.Parallel()
+	d := newDoor("shop")
+	var out bytes.Buffer
+	prod := newDoorEnv(t, d, "shop-prod", filepath.Join(t.TempDir(), LeftFile), &out)
+	// services reads a ref ending in -app as a service with a build: section.
+	pushed, unnamed := "registry.example.com/shop/web-app", "shop-prod-worker-app"
+	d.publish(pushed, "sha256:c1")
+	id := prod.newRelease(pushed, unnamed, "mariadb:11")
+	writeRecord(prod.rel(id), ModeImage)
+	prod.set.Undo(prod.rel(id), false)
+	if len(d.claims) > 0 || d.images["sha256:c1"] {
+		t.Errorf("the undo of a fetch that got nothing claimed %v: %v\n%s", d.claims, d.names, out.String())
+	}
+}
