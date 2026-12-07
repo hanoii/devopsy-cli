@@ -2,6 +2,7 @@ package images
 
 import (
 	"bytes"
+	"errors"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -139,4 +140,32 @@ func namesOf(d *fakeDocker, id string) []string {
 	}
 	slices.Sort(ns)
 	return ns
+}
+
+// Bug (the fake): fakeDocker keeps an image's names by digest in a repository (RepoDigests,
+// fakeDocker.digests) once it has no name left there, which Docker's containerd store drops
+// (checked on Docker 29.9.3 with that store, 2026-12-07: RepoDigests lists a repository only
+// while the image has a name in it, and an inspect or a removal by that digest then answers
+// "No such image"). On the fake Image.named reads such a name as the image's still, so a retry
+// "removes" it and says so, and Remove answers done where Docker answers no such image.
+func TestReview2FakeDropsADigestWithItsRepository(t *testing.T) {
+	t.Parallel()
+	d := newFake()
+	d.pull("db:11", "sha256:d1")
+	if err := d.Tag("db:11", "mirror.example/db:11"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Remove("db:11"); err != nil {
+		t.Fatal(err)
+	}
+	img, err := d.Inspect("sha256:d1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if img.named("db@sha256:d1") {
+		t.Errorf("the image has no name in db, yet its digests are %v", img.Digests)
+	}
+	if err := d.Remove("db@sha256:d1"); !errors.Is(err, ErrNoImage) {
+		t.Errorf("removing db@sha256:d1 with no name in db: %v, want no such image", err)
+	}
 }
