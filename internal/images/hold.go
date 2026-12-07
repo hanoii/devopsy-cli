@@ -195,9 +195,11 @@ func (s *Set) source(rel, service string, l ran) (entry, string) {
 	return src, historyHeld
 }
 
-// here says whether Docker has src's image.
+// here says whether Docker has src's image: a pulled one by its name by digest, which a hold
+// runs it by, and behind the door by its id, whose read the door answers only for an image the
+// project holds, as a read of a name claims it, a pull or a copy.
 func (s *Set) here(src entry) bool {
-	if src.Kind != KindOwn && src.Digest != "" {
+	if src.Kind != KindOwn && src.Digest != "" && !s.Door {
 		_, err := s.Docker.Inspect(src.Digest)
 		return s.probed(err) == nil
 	}

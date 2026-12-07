@@ -3682,3 +3682,34 @@ func TestDoorUndoClaimsNothing(t *testing.T) {
 		}
 	}
 }
+
+// Behind the door whether the server has a pulled image (here, for the restart's last try and
+// a landing) is read by the image's id, which the door answers only for an image the project
+// holds: a read by its name by digest would claim it, a pull or a copy, for an image the
+// server lacks or another project's alone, and say the server had it.
+func TestDoorHereClaimsNothing(t *testing.T) {
+	t.Parallel()
+	digest := "mariadb@sha256:b1"
+	for _, c := range []struct {
+		name string
+		on   func(d *doorDocker)
+		want bool
+	}{
+		{"absent", func(d *doorDocker) {}, false},
+		{"another project's", func(d *doorDocker) { d.fakeDocker.pull("mariadb:11", "sha256:b1") }, false},
+		{"the project's", func(d *doorDocker) {
+			if _, err := d.claim("mariadb:11"); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
+	} {
+		d := newDoor("shop")
+		d.publish("mariadb:11", "sha256:b1")
+		c.on(d)
+		claimed := len(d.claims)
+		s := &Set{Docker: d, Name: "shop-prod", Door: true}
+		if got := s.here(entry{Ref: "mariadb:11", ID: "sha256:b1", Service: "db", Kind: KindPulled, Digest: digest}); got != c.want || len(d.claims) > claimed {
+			t.Errorf("%s: here %v, want %v, and it claimed %v", c.name, got, c.want, d.claims[claimed:])
+		}
+	}
+}
