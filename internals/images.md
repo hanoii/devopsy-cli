@@ -89,7 +89,7 @@
 - `img hold` (`LastHold`) writes what a file can without the image lock or Docker when `get_images` failed: a pulled hold by digest, for the run step's `up` to pull, a built one by a bookmark that already names it, and one with no bookmark is said, with the release that fixes forward.
 - A restore never changes another environment: pulled names never move back, and own names are never moved at all.
 - `img undo` bookmarks a new release's fetch so it goes with the release and marks it (`FetchFailedFile`), and leaves a rollback's target alone (its names may hold the live release's images); the live release runs its own by its bookmarks, which no fetch moves.
-- Behind the door the undo reads none of a failed fetch's registry names (`entries`), which the door would claim, a pull of what the fetch never got, and bookmarks only the project's builds: what the fetch claimed keeps its claim hold until the project's pruning.
+- Behind the door the undo reads only a failed fetch's names the project writes (`entries`, by `Set.takes`), in image mode too, never a registry's, which the door would claim, a pull of what the fetch never got: what the fetch claimed keeps its claim hold until the project's pruning.
 
 ## A copy that lands
 
@@ -113,7 +113,7 @@
 ## Removals
 
 - A removal (`Remove`) untags the going release's bookmarks, its tools' too, then decides per image from Docker's state:
-  - held by another bookmark (never one the record holds), it stays, its names in repositories no holder is in recorded;
+  - held by another bookmark (never one the record holds), it stays, its names recorded, since a holder takes no name in another repository and one behind the door, or a claim hold, no registry's name;
   - used by a container, its names are recorded, never stripped;
   - else its listed names and its other names in the same repositories go (`mariadb:11` with `mariadb:11.4`);
   - a name that moved on stays, but for a tool's, judged on the image it holds now (never behind the door, whose read of a name claims it, a pull);

@@ -2007,7 +2007,8 @@ exit 0
 
 	// b's next release prunes both of b's earlier ones: X loses its last
 	// bookmark, so registry/app:abc goes; mariadb:11 moved on to Y and
-	// stays, and Y is held by a's and b's live releases.
+	// stays, and Y is held by a's and b's live releases: b's release 2's
+	// name of it is recorded, retried until nothing holds Y.
 	out = release("b", "3", "def", "Y")
 	if exists("app/b/prod/releases/1") || exists("app/b/prod/releases/2") {
 		t.Errorf("b's releases 1 and 2 not pruned:\n%s", out)
@@ -2107,14 +2108,14 @@ exit 0
 	if out, err := run(ReleasesRemoveScript(target("a"), "", []string{"1"}, false), "FAKE_IN_USE=mariadb:devopsy-app-a-prod-1"); err != nil || exists("app/a/prod/releases/1") || !strings.Contains(out, "removed release 1") || !strings.Contains(out, "mariadb:devopsy-app-a-prod-1 stays: conflict") || !strings.Contains(out, "removed registry/app:def, left by release 3 of app-b-prod") || strings.Contains(out, "other:1") || !exists(filepath.Join("other", ImagesLeftFile)) {
 		t.Errorf("remove 1 (%v):\n%s", err, out)
 	}
-	if got := readFile(left); strings.Contains(got, "registry/app:def") || strings.Count(got, "\n") != 1 || !strings.Contains(got, "\tapp-a-prod\t1\tmariadb:devopsy-app-a-prod-1\tW\t") {
+	if got := readFile(left); strings.Contains(got, "registry/app:def") || strings.Count(got, "\n") != 2 || !strings.Contains(got, "\tapp-a-prod\t1\tmariadb:devopsy-app-a-prod-1\tW\t") || !strings.Contains(got, "\tapp-b-prod\t2\tmariadb:11\tY\t") {
 		t.Errorf("record after the retry: %q", got)
 	}
 	out, err = run(ReleasesScript(target("a")))
 	if err != nil {
 		t.Fatalf("releases (%v):\n%s", err, out)
 	}
-	if l := ParseLeft(out); len(l) != 1 || l[0].Ref != "mariadb:devopsy-app-a-prod-1" || l[0].Name != "app-a-prod" || l[0].Release != "1" || !strings.HasPrefix(l[0].Why, "conflict") {
+	if l := ParseLeft(out); len(l) != 2 || l[1].Ref != "mariadb:devopsy-app-a-prod-1" || l[1].Name != "app-a-prod" || l[1].Release != "1" || !strings.HasPrefix(l[1].Why, "conflict") {
 		t.Errorf("left parsed: %+v\n%s", l, out)
 	}
 	if rs := ParseReleases(out); len(rs) != 1 || rs[0].ID != "2" {
@@ -2218,10 +2219,9 @@ exit 0
 	}
 
 	// Once its container is gone, the next removal removes what was left,
-	// and the record goes with its last line, even one cut short of its
-	// newline.
+	// even a line cut short of its newline.
 	write(t, left, strings.TrimSuffix(readFile(left), "\n"))
-	if out, err := run(ReleasesScript(target("a"))); err != nil || len(ParseReleases(out)) != 1 || len(ParseLeft(out)) != 1 {
+	if out, err := run(ReleasesScript(target("a"))); err != nil || len(ParseReleases(out)) != 1 || len(ParseLeft(out)) != 2 {
 		t.Errorf("releases with a record cut short (%v):\n%s", err, out)
 	}
 	// Holder files are for messages only: one that cannot be written
@@ -2229,8 +2229,13 @@ exit 0
 	os.RemoveAll(filepath.Join(root, ImagesHolders))
 	write(t, filepath.Join(root, ImagesHolders), "")
 	out, err = run(DestroyScript(target("a"), ""))
-	if err != nil || !strings.Contains(out, "removed mariadb:devopsy-app-a-prod-1, left by release 1 of app-a-prod") || exists(filepath.Join("app", ImagesLeftFile)) {
+	if err != nil || !strings.Contains(out, "removed mariadb:devopsy-app-a-prod-1, left by release 1 of app-a-prod") {
 		t.Errorf("destroy a (%v):\n%s", err, out)
+	}
+	// b's name of Y stays recorded: the bookmarks of a's release 2 and b's release 3, whose
+	// listings were rewritten above, still hold Y.
+	if got := readFile(left); strings.Count(got, "\n") != 1 || !strings.Contains(got, "\tapp-b-prod\t2\tmariadb:11\tY\t") || fakeImage(root, "mariadb:devopsy-app-b-prod-3") != "Y" {
+		t.Errorf("after destroying a, the record holds %q", got)
 	}
 }
 

@@ -694,7 +694,7 @@ func (s *Set) entries(rel string, strict bool) ([]entry, error) {
 			if _, err := s.Docker.ID(ref); s.probed(err) != nil {
 				return nil, fmt.Errorf("%s: %w (%s)", svc.Name, errFetchedNone, ref)
 			}
-		} else if !strict && s.Door && !svc.Build && svc.Shares == "" {
+		} else if !strict && !s.takes(ref) {
 			// A failed fetch's, behind the door: a registry's name is never read, which the door
 			// answers by claiming it when the project has no claim of it, a pull of what the fetch
 			// never got. What it got keeps its claim hold until the project's pruning.
@@ -1288,23 +1288,15 @@ func (s *Set) remove(rel string) (stay, gone []string, err error) {
 		}
 		rm = slices.DeleteFunc(left, func(r string) bool { return strings.Contains(r, "@") && toolRepos[repoKey(r)] })
 		if holders := holding(tags, mine, dead[img]); len(holders) > 0 {
-			// The releases holding it take the names in their own
-			// repositories when they go, a name by digest with its tags
-			// (Docker's containerd store takes a repository's names by
-			// digest with its last tag there); the ones in others (a
-			// mirror beside bitnami/redis) would outlive them all:
-			// recorded, retried once nothing holds the image.
-			repos := map[string]bool{}
-			for _, h := range holders {
-				repos[repoKey(h)] = true
-			}
+			// Recorded, all of them, retried once nothing holds the image:
+			// a holder takes no name of another repository (a mirror beside
+			// bitnami/redis), and one behind the door takes no registry's
+			// name at all (takes), nor does the drop of a claim hold.
 			for _, r := range refs[img] {
 				stay = appendNew(stay, r)
 			}
 			for _, r := range rm {
-				if !repos[repoKey(r)] {
-					s.record(r, img, id, "another release holds its image under another name")
-				}
+				s.record(r, img, id, "another release holds its image")
 			}
 			continue
 		}
@@ -1340,8 +1332,7 @@ func (s *Set) remove(rel string) (stay, gone []string, err error) {
 // takes says whether a removal or a retry takes ref, a name of a release's repositories that
 // is no bookmark: behind the door only a build's name, which the project alone writes
 // (DoorBuild). Any other there is a registry's name, which the door leaves as it is and
-// answers as removed: never removed, recorded or said removed, it is the server's, and goes
-// with the image's last name in its repository.
+// answers as removed: never removed, recorded or said removed, it is the server's.
 func (s *Set) takes(ref string) bool {
 	if !s.Door {
 		return true
@@ -1556,7 +1547,7 @@ func (s *Set) RetryOnly(only func(Retried) bool) {
 	if len(ls) > 1 {
 		what = fmt.Sprintf("the %d image names earlier releases left", len(ls))
 	}
-	s.say(report.InfoLevel, "checking %s", what)
+	s.say(report.DebugLevel, "checking %s", what)
 	var keep []left
 	for _, l := range ls {
 		switch s.retried(l) {

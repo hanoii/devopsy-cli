@@ -223,7 +223,7 @@ func (s *Set) allowedHere(rel, service string, line ran) (entry, string, bool) {
 			if _, err := os.Stat(filepath.Join(d, FetchFailedFile)); err == nil {
 				break
 			}
-			if e.Service == service && !e.held() && e.DataVersion != "" && e.DataVersion != AnyVersion && s.here(e) && rule([]ran{line}, e.DataVersion, e.Tag, "its") == "" {
+			if e.Service == service && !e.held() && e.DataVersion != "" && e.DataVersion != AnyVersion && rule([]ran{line}, e.DataVersion, e.Tag, "its") == "" && s.here(e) {
 				return e, filepath.Base(d), true
 			}
 		}
@@ -606,7 +606,7 @@ func (s *Set) LastHold(target, against string) error {
 			// listing gives it now: recorded, as keep records them, or they
 			// would outlive every release (no Docker here: the next pruning
 			// retries them).
-			if e.ID != "" && e.ID != src.ID && !e.held() {
+			if e.ID != "" && e.ID != src.ID && !e.held() && s.takes(digestRef(e.Ref)) {
 				s.record(digestRef(e.Ref), e.ID, tid, "no release lists it any more")
 			}
 			ne := entry{Ref: o.Ref, ID: cmp.Or(src.ID, h.line.ID), Service: e.Service, Kind: src.Kind, Digest: src.Digest, Version: src.Version, DataVersion: h.line.Version, Tag: h.line.Tag}
