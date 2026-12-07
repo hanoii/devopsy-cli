@@ -442,3 +442,31 @@ func TestRetryDropsALineWithoutItsImageUnread(t *testing.T) {
 		t.Errorf("the record keeps %v, and the retry claimed %v\n%s", kept, d.read, out.String())
 	}
 }
+
+// BUG (behind the door, before this branch too): a retry says it removed a name the door left
+// as it was. The door takes only a hold of the project's own (door.Policy.OwnRef) and answers
+// any other removal as done, so Retry's Remove of a registry's name or one by digest does
+// nothing, and the retry says "removed <name>" and drops the line while the name is still on
+// its image. Here the image stays for good, under a tag the deploy user's own pull gave it. A
+// removal (Set.remove) says the same of such a name in what it removed.
+func TestDoorRetrySaysRemovedOnlyWhatWent(t *testing.T) {
+	t.Parallel()
+	d := newDoor("shop")
+	var out bytes.Buffer
+	prod := newDoorEnv(t, d, "shop-prod", filepath.Join(t.TempDir(), LeftFile), &out)
+	d.publish("redis:8", "sha256:e1")
+	if _, err := d.claim("redis:8"); err != nil {
+		t.Fatal(err)
+	}
+	// The deploy user pulled the same image by its tag, and an earlier pruning took the claim's
+	// hold: no hold of anyone's, and no container.
+	d.names[familiar("redis:8")] = "sha256:e1"
+	if _, err := d.Prune(); err != nil {
+		t.Fatal(err)
+	}
+	prod.set.record("redis@sha256:e1", "sha256:e1", "20261201000000", "another release holds its image under another name")
+	prod.set.Prune()
+	if _, there := d.names[familiar("redis@sha256:e1")]; there && strings.Contains(out.String(), "removed redis@sha256:e1") {
+		t.Errorf("the retry says it removed a name the door left on its image (%v):\n%s", d.left, out.String())
+	}
+}
