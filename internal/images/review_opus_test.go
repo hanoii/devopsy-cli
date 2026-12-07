@@ -3,6 +3,7 @@ package images
 import (
 	"bytes"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -146,5 +147,30 @@ func TestReviewOpusDoorUndoClaimsNothing(t *testing.T) {
 	e.set.Undo(e.rel(id), false)
 	if len(d.read) > 0 || d.images["sha256:r1"] {
 		t.Errorf("the undo claimed %v, a pull: %v\n%s", d.read, d.names, out.String())
+	}
+}
+
+// Behind the door a listing written again that drops an image (keepIn: a restart's after a
+// variable moved a service to another image) reads what it gives up by the id its old listing
+// recorded, never by its name: the old bookmark it untags first was that image's last name
+// there, and the door claims a name whose last claim's image is gone, a pull of an image no
+// service runs any more. The fix's change to keepIn, which no test of the fix reached.
+func TestReviewOpusDoorRelistingClaimsNothing(t *testing.T) {
+	t.Parallel()
+	d := &namesRead{fakeDocker: newFake(), project: "shop"}
+	var out bytes.Buffer
+	e := newEnv(t, d.fakeDocker, "shop-prod", filepath.Join(t.TempDir(), LeftFile), &out)
+	e.set.Door, e.set.Project = true, "shop"
+	d.pull("redis:7", "sha256:r1")
+	d.names[familiar("redis@sha256:r1")] = "sha256:r1"
+	d.pull("valkey:8", "sha256:v1")
+	id := e.newRelease("redis:7")
+	e.set.Bookmark(e.rel(id))
+	delete(d.names, familiar("redis:7")) // a claim writes no plain name
+	e.set.Docker = d
+	e.lists[id] = []string{"valkey:8"}
+	e.set.Bookmark(e.rel(id))
+	if slices.Contains(d.read, "redis:7") {
+		t.Errorf("the listing read redis:7 by its name, which the door claims: %v\n%s", d.read, out.String())
 	}
 }
