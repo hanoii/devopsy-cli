@@ -93,10 +93,10 @@ func TestReview2DigestNameOutlivesADoorHolder(t *testing.T) {
 
 // Bug: behind the door the restart's last resort (img hold, LastHold) records the registry's
 // name of the image its hold replaces in the listing, a name the door's Set never takes
-// (takes): the door's retry drops it unread, but the record lists it as the project's name
-// left (--releases), and the deploy user's --gc, which retries every project's lines with
-// Door false, removes the deploy user's own tag of that name, which the door project never
-// wrote, once nothing holds its image.
+// (takes), against what internals/images.md says of a door Set's record: the door's next
+// retry drops it unread (no one else retries a door project's record: --gc reads only the
+// deploy user's own projects, ownProjects), and until then --releases lists it as a name the
+// project left. One writer of the record of four not going through takes.
 func TestReview2DoorLastHoldRecordsOnlyItsOwnNames(t *testing.T) {
 	t.Parallel()
 	d := newFake()
