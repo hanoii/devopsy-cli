@@ -993,8 +993,10 @@ func TestRemoveDockerFails(t *testing.T) {
 }
 
 // An image a release ran under a name in another repository than the
-// release holding it (a mirror), or by digest, is recorded when the
-// release goes, and removed once nothing holds it.
+// release holding it (a mirror), or by digest, goes once nothing holds it:
+// a name in a repository no holder is in is recorded when its release goes,
+// and one in a holder's repository, by digest too, is not, since it goes
+// with the holder's names there.
 func TestRemoveOtherRepository(t *testing.T) {
 	t.Parallel()
 	for _, c := range [][2]any{{"bitnami/redis:7", false}, {"bitnami/redis:7", true}, {"mirror.example/bitnami/redis@sha256:abc", false}, {"mirror.example/bitnami/redis@sha256:abc", true}, {"bitnami/redis@sha256:abc", false}, {"bitnami/redis@sha256:abc", true}} {
@@ -1012,14 +1014,21 @@ func TestRemoveOtherRepository(t *testing.T) {
 		if newestFirst { // pruning's order
 			order = []string{newer, older}
 		}
-		for _, id := range order {
+		for i, id := range order {
 			if err := e.set.Remove(e.rel(id)); err != nil {
 				t.Fatal(err)
 			}
+			if i == 0 {
+				for _, l := range readLeft(e.set.Left) {
+					if repoKey(l.ref) == repoKey(readList(e.rel(order[1]))[0].Ref) {
+						t.Errorf("%s, newest first %v: %s recorded, in the repository of %s, which holds it", first, newestFirst, l.ref, order[1])
+					}
+				}
+			}
 			e.set.Prune()
 		}
-		if len(d.images) != 0 {
-			t.Errorf("%s, newest first %v: left: %v\n%s", first, newestFirst, d.names, out.String())
+		if len(d.images) != 0 || len(readLeft(e.set.Left)) != 0 {
+			t.Errorf("%s, newest first %v: left: %v, recorded %v\n%s", first, newestFirst, d.names, readLeft(e.set.Left), out.String())
 		}
 	}
 }

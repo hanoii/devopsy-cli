@@ -1289,8 +1289,10 @@ func (s *Set) remove(rel string) (stay, gone []string, err error) {
 		rm = slices.DeleteFunc(left, func(r string) bool { return strings.Contains(r, "@") && toolRepos[repoKey(r)] })
 		if holders := holding(tags, mine, dead[img]); len(holders) > 0 {
 			// The releases holding it take the names in their own
-			// repositories when they go; the ones in others (a mirror
-			// beside bitnami/redis, a digest) would outlive them all:
+			// repositories when they go, a name by digest with its tags
+			// (Docker's containerd store takes a repository's names by
+			// digest with its last tag there); the ones in others (a
+			// mirror beside bitnami/redis) would outlive them all:
 			// recorded, retried once nothing holds the image.
 			repos := map[string]bool{}
 			for _, h := range holders {
@@ -1300,7 +1302,7 @@ func (s *Set) remove(rel string) (stay, gone []string, err error) {
 				stay = appendNew(stay, r)
 			}
 			for _, r := range rm {
-				if !repos[repoKey(r)] || strings.Contains(r, "@") {
+				if !repos[repoKey(r)] {
 					s.record(r, img, id, "another release holds its image under another name")
 				}
 			}
