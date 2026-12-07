@@ -129,3 +129,22 @@ func TestReviewOpusDoorSaysRemovedTheServersNames(t *testing.T) {
 		t.Errorf("said removed, still there: %v (%v)\n%s", stays, d.names, out.String())
 	}
 }
+
+// Bug (pre-existing, review round 1 of fix/prune-retry, Set.Undo through Bookmark's entries):
+// behind the door the undo of a fetch that failed or was cut before its record (img undo, and
+// img recover at the next activation, --destroy and --releases remove) reads every service's
+// image by its name to bookmark it, which the door answers by claiming a name it has no claim
+// of: a pull of every image the fetch did not get, the one a Ctrl-C meant to stop.
+func TestReviewOpusDoorUndoClaimsNothing(t *testing.T) {
+	t.Parallel()
+	d := &namesRead{fakeDocker: newFake(), project: "shop"}
+	var out bytes.Buffer
+	e := newEnv(t, d.fakeDocker, "shop-prod", filepath.Join(t.TempDir(), LeftFile), &out)
+	e.set.Docker, e.set.Door, e.set.Project = d, true, "shop"
+	d.publish("redis:7", "sha256:r1")
+	id := e.newRelease("redis:7")
+	e.set.Undo(e.rel(id), false)
+	if len(d.read) > 0 || d.images["sha256:r1"] {
+		t.Errorf("the undo claimed %v, a pull: %v\n%s", d.read, d.names, out.String())
+	}
+}
