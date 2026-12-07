@@ -2,6 +2,9 @@ package images
 
 import (
 	"bytes"
+	"fmt"
+	"maps"
+	"math/rand"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -184,5 +187,178 @@ func TestDoorRemovalTakesItsBuilds(t *testing.T) {
 	prod.set.Prune()
 	if len(d.claims) > claimed || len(d.images) > 0 || len(readLeft(prod.set.Left)) > 0 || len(saidRemovedStays(d, out.String())) > 0 || !strings.Contains(out.String(), "removed "+familiar(web)) {
 		t.Errorf("once the container went, the pruning left %v, recorded %v, claimed %v\n%s", d.names, readLeft(prod.set.Left), d.claims[claimed:], out.String())
+	}
+}
+
+// BUG (review round 2 of fix/prune-retry, Mythos): the mixed history fails for the bug
+// TestServersNamesOutliveADoorHolder names, the deploy user's names left for good once a door
+// project's hold on their image went, in about two seeds of three. A server's images through
+// random histories of two projects, each with two environments and a record of its own,
+// sharing a registry's tags and a pull by digest: no pruning claims or says removed a name
+// that stays, a current release keeps its images, and once every release and container went
+// and each project pruned, no image and no line is left. Mixed, the second project is a
+// project user's, behind the door, with a build of its own per environment, pulls by hand,
+// and --gc retrying the deploy user's record alone, as it reads no other.
+func TestMixedServerRandomHistory(t *testing.T) {
+	t.Parallel()
+	for seed := int64(1); seed <= int64(seeds(100)); seed++ {
+		t.Run(fmt.Sprint(seed), func(t *testing.T) { serverRandomHistory(t, seed, true) })
+	}
+}
+
+// Both projects the deploy user's: what one's removal leaves to the other's holds, the
+// other's removal or either's retry takes.
+func TestTwoProjectsRandomHistory(t *testing.T) {
+	t.Parallel()
+	for seed := int64(1); seed <= int64(seeds(50)); seed++ {
+		t.Run(fmt.Sprint(seed), func(t *testing.T) { serverRandomHistory(t, seed, false) })
+	}
+}
+
+// historyEnv is an environment of a server's random history: the door's when its project is
+// a project user's, with the releases it keeps.
+type historyEnv struct {
+	*env
+	door *doorEnv
+	kept []string
+}
+
+func serverRandomHistory(t *testing.T, seed int64, door bool) {
+	rng := rand.New(rand.NewSource(seed))
+	d := newDoor("shop")
+	var out bytes.Buffer
+	lefts := []string{filepath.Join(t.TempDir(), LeftFile), filepath.Join(t.TempDir(), LeftFile)}
+	var envs []*historyEnv
+	for _, name := range []string{"app-prod", "app-stage"} {
+		envs = append(envs, &historyEnv{env: newEnv(t, d.fakeDocker, name, lefts[0], &out)})
+	}
+	for _, name := range []string{"shop-prod", "shop-stage"} {
+		if door {
+			e := newDoorEnv(t, d, name, lefts[1], &out)
+			envs = append(envs, &historyEnv{env: e.env, door: e})
+		} else {
+			envs = append(envs, &historyEnv{env: newEnv(t, d.fakeDocker, name, lefts[1], &out)})
+		}
+	}
+	tags := []string{"mariadb:11", "redis:8", "registry.example.com/shop/app:1", "caddy@sha256:c0de"}
+	img := 0
+	newImage := func(kind string) string { img++; return fmt.Sprintf("sha256:%s%04x", kind, img) }
+	for _, tag := range tags[:3] {
+		d.publish(tag, newImage("a"))
+	}
+	d.publish(tags[3], "sha256:c0de")
+	var log []string
+	fail := func(format string, args ...any) {
+		t.Helper()
+		t.Fatalf("%s\nafter: %s\nnames: %v\nrecords: %v, %v\n%s", fmt.Sprintf(format, args...), strings.Join(log, "; "), d.names, readLeft(lefts[0]), readLeft(lefts[1]), out.String())
+	}
+	// prune removes every release of e's but its current one and prunes, as a release's
+	// pruning does.
+	prune := func(e *historyEnv) {
+		out.Reset()
+		claimed := len(d.claims)
+		var stay []string
+		for _, id := range e.kept {
+			if id == e.current {
+				stay = append(stay, id)
+			} else if err := e.set.Remove(e.rel(id)); err != nil {
+				fail("removing %s of %s: %v", id, e.set.Name, err)
+			}
+		}
+		e.kept = stay
+		e.set.Prune()
+		if len(d.claims) > claimed {
+			fail("the pruning of %s claimed %v", e.set.Name, d.claims[claimed:])
+		}
+		if stays := saidRemovedStays(d, out.String()); len(stays) > 0 {
+			fail("the pruning of %s said removed what stays: %v", e.set.Name, stays)
+		}
+	}
+	for range 50 {
+		e := envs[rng.Intn(len(envs))]
+		switch rng.Intn(8) {
+		case 0:
+			tag := tags[rng.Intn(3)]
+			d.publish(tag, newImage("a"))
+			log = append(log, "the registry moves "+tag)
+		case 1, 2: // a release: some of the tags, behind the door its build too
+			refs := slices.DeleteFunc(slices.Clone(tags), func(string) bool { return rng.Intn(3) == 0 })
+			if len(refs) == 0 {
+				refs = tags[:1]
+			}
+			if e.door != nil {
+				build := DoorBuild(e.set.Name, "web-app")
+				image, err := d.fakeDocker.ID(build)
+				if err != nil || rng.Intn(3) > 0 {
+					image = newImage("f")
+				}
+				e.kept = append(e.kept, builtRelease(t, e.door, build, image, refs...))
+			} else {
+				for _, ref := range refs {
+					if err := d.fakeDocker.Pull(ref); err != nil {
+						fail("pulling %s: %v", ref, err)
+					}
+				}
+				id := e.newRelease(refs...)
+				e.set.Bookmark(e.rel(id))
+				e.current = id
+				e.kept = append(e.kept, id)
+			}
+			log = append(log, e.set.Name+" releases "+strings.Join(refs, " "))
+		case 3, 4:
+			log = append(log, e.set.Name+" prunes")
+			prune(e)
+		case 5: // a pull by hand, a project user's: a claim no release follows
+			if door {
+				tag := tags[rng.Intn(len(tags))]
+				if _, err := d.claim(tag); err != nil {
+					fail("claiming %s: %v", tag, err)
+				}
+				log = append(log, "shop pulls "+tag+" by hand")
+			}
+		case 6: // its current release's containers
+			if e.current != "" {
+				cs := slices.DeleteFunc(slices.Clone(d.containers), func(c container) bool { return c.project == e.set.Name })
+				for _, listed := range readList(e.rel(e.current)) {
+					if listed.ID != "" {
+						cs = append(cs, container{image: listed.ID, project: e.set.Name, service: listed.Service})
+					}
+				}
+				d.containers = cs
+				log = append(log, e.set.Name+" starts")
+			}
+		case 7: // --gc: the deploy user's records, never a project user's
+			for i, left := range lefts {
+				if i == 0 || !door {
+					(&Set{Docker: d.fakeDocker, Left: left, Out: &out}).Retry()
+				}
+			}
+			log = append(log, "--gc")
+		}
+		for _, e := range envs {
+			if e.current == "" {
+				continue
+			}
+			for _, listed := range readList(e.rel(e.current)) {
+				if listed.ID != "" && !d.images[listed.ID] {
+					fail("%s's current release %s lost %s (%s)", e.set.Name, e.current, listed.Ref, listed.ID)
+				}
+			}
+		}
+	}
+	// Everything goes, in any order, then each project's later prunings.
+	d.containers = nil
+	for _, i := range rng.Perm(len(envs)) {
+		envs[i].current = ""
+		log = append(log, envs[i].set.Name+" goes")
+		prune(envs[i])
+	}
+	for range 2 {
+		for _, e := range envs {
+			prune(e)
+		}
+	}
+	if len(d.images) > 0 || len(readLeft(lefts[0])) > 0 || len(readLeft(lefts[1])) > 0 {
+		fail("once every release went, the images %v are left", slices.Sorted(maps.Keys(d.images)))
 	}
 }
