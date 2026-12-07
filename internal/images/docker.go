@@ -78,11 +78,6 @@ func (d CLI) ID(ref string) (string, error) {
 	return strings.TrimSpace(out), err
 }
 
-func (d CLI) Tags(id string) ([]string, error) {
-	out, err := d.run("image", "inspect", "--format", "{{range .RepoTags}}{{println .}}{{end}}", id)
-	return strings.Fields(out), err
-}
-
 func (d CLI) RepoTags(repo string) ([]string, error) {
 	out, err := d.run("image", "ls", "--format", "{{.Repository}}:{{.Tag}}", repo)
 	return strings.Fields(out), err

@@ -123,14 +123,7 @@ func (d *fakeDocker) ID(ref string) (string, error) {
 	return "", ErrNoImage
 }
 
-func (d *fakeDocker) Tags(id string) ([]string, error) {
-	if err := d.failing("Tags"); err != nil {
-		return nil, err
-	}
-	return d.tags(id)
-}
-
-// tags are an image's names, as Tags and Inspect give them.
+// tags are an image's names, as Inspect gives them (RepoTags).
 func (d *fakeDocker) tags(id string) ([]string, error) {
 	if !d.images[id] {
 		return nil, ErrNoImage
@@ -190,36 +183,46 @@ func (d *fakeDocker) Tag(src, dst string) error {
 	return nil
 }
 
+// Remove removes a name as Docker's containerd store does (checked on Docker 29.9 with that
+// store, 2026-12-07): by digest, every name of the image in that repository, the digest found as
+// inspect finds one that is no name of its own (RepoDigests); a tag, itself, and with it the
+// repository's names by digest once the image has no other tag there. The image goes with its
+// last name, refused whole while a container, even a stopped one, uses it.
 func (d *fakeDocker) Remove(ref string) error {
 	ref = familiar(ref)
-	id, ok := d.names[ref]
-	if !ok {
-		// A reference by digest that is no name of its own, Docker resolves as inspect does
-		// (RepoDigests), then removes every name of the image in that repository.
-		i, found := d.byDigest(ref)
-		if !found || !slices.ContainsFunc(d.digests[i], func(x string) bool { return familiar(x) == ref }) {
-			return ErrNoImage
-		}
-		d.names[ref], id = i, i
-	}
-	if strings.Contains(ref, "@") {
-		// By digest, Docker's containerd store removes every name of the
-		// image in that repository.
-		for n, i := range d.names {
-			if i == id && n != ref && repoKey(n) == repoKey(ref) {
-				if err := d.Remove(n); err != nil {
-					return err
-				}
-			}
+	byDigest := strings.Contains(ref, "@")
+	id, named := d.names[ref]
+	if !named && byDigest {
+		if i, found := d.byDigest(ref); found && slices.ContainsFunc(d.digests[i], func(x string) bool { return familiar(x) == ref }) {
+			id = i
 		}
 	}
-	n := 0
-	for _, i := range d.names {
-		if i == id {
-			n++
+	if id == "" {
+		return ErrNoImage
+	}
+	var gone, digests []string
+	all, lastTag := 0, true
+	for n, i := range d.names {
+		if i != id {
+			continue
+		}
+		all++
+		switch {
+		case n == ref:
+			gone = append(gone, n)
+		case repoKey(n) != repoKey(ref):
+		case byDigest:
+			gone = append(gone, n)
+		case strings.Contains(n, "@"):
+			digests = append(digests, n)
+		default:
+			lastTag = false
 		}
 	}
-	if n == 1 {
+	if !byDigest && lastTag {
+		gone = append(gone, digests...)
+	}
+	if len(gone) == all {
 		for _, c := range d.containers {
 			if c.image == id {
 				return fmt.Errorf("conflict: unable to delete %s (must be forced) - container is using its referenced image %s", ref, id)
@@ -227,7 +230,9 @@ func (d *fakeDocker) Remove(ref string) error {
 		}
 		delete(d.images, id)
 	}
-	delete(d.names, ref)
+	for _, n := range gone {
+		delete(d.names, n)
+	}
 	return nil
 }
 
@@ -443,11 +448,10 @@ func TestNamesTag(t *testing.T) {
 	}
 }
 
-// A claim's hold is a hold by HoldOf, so every removal takes its image for held, the deploy
-// user's and another project's behind the door, but never its own project's behind the door,
-// whose pruning takes it (holding); its project read back from it, and no bookmark of the
-// project's (an environment named claim's included) is one: a hold within 128 characters for
-// the longest project name.
+// A claim's hold is a hold by HoldOf, so every removal takes its image for held, its project
+// read back from it (ClaimHoldOf, OwnClaimHold), and no bookmark of the project's (an
+// environment named claim's included) is one: a hold within 128 characters for the longest
+// project name.
 func TestClaimHold(t *testing.T) {
 	t.Parallel()
 	d := "sha256:" + strings.Repeat("ab", 32)
@@ -458,13 +462,8 @@ func TestClaimHold(t *testing.T) {
 	if p, ok := ClaimHoldOf(h); !ok || p != "my-shop" {
 		t.Errorf("ClaimHoldOf(%q): %q %v", h, p, ok)
 	}
-	for _, set := range []*Set{{}, {Door: true, Project: "shop"}} {
-		if !isBookmark(h) || len(set.holding([]string{h}, nil, nil)) != 1 {
-			t.Errorf("%s holds nothing for %+v", h, set)
-		}
-	}
-	if own := (&Set{Door: true, Project: "my-shop"}).holding([]string{h}, nil, nil); len(own) != 0 {
-		t.Errorf("%s holds its image for its own project's removals: %v", h, own)
+	if !isBookmark(h) || len(holding([]string{h}, nil, nil)) != 1 {
+		t.Errorf("%s holds nothing", h)
 	}
 	if !OwnClaimHold(h, "my-shop") || OwnClaimHold(h, "my") || OwnClaimHold("busybox:devopsy-my-shop-prod-20260101000000", "my-shop") {
 		t.Errorf("OwnClaimHold reads %s as another's, or a bookmark as a claim's hold", h)
@@ -787,7 +786,7 @@ func randomHistory(t *testing.T, seed int64) {
 						if isBookmark(n) {
 							continue
 						}
-						tags, _ := d.Tags(i)
+						tags, _ := d.tags(i)
 						for _, tg := range tags {
 							if isBookmark(tg) && !strings.HasSuffix(tg, "-"+id) && !strings.Contains(tg, "-"+id+"-") {
 								held[n] = i
@@ -1379,82 +1378,230 @@ func TestNameMovingBetweenListingAndToolsIsNoNameLeft(t *testing.T) {
 	}
 }
 
-// namesRead is a fakeDocker behind the door, noting every read (ID, Inspect) the door answers
-// by claiming the name first, a pull: any name but a hold or an id, a reference by digest
-// included when no image there has it (the door reads one there as the project's). With
-// project set, a claim loads the registry's image as the door's does, held by the project's
-// claim hold (images.ClaimHold).
-type namesRead struct {
+// doorDocker is a fakeDocker as a project user's docker reaches it, through the door
+// (internal/door's decideImage) on Docker's containerd store, both as checked on Docker 29.9
+// with that store (2026-12-07):
+//
+//   - a read of a name of the project's own (a hold of its own, its build's) goes to Docker as
+//     it is; one by an id answers only an image the project owns (claimed by its id, or under
+//     a name of its own), any other is no image; any other name is read by the project's
+//     record of its last claim of it, and claimed first when the record lacks it or its image
+//     is gone: the registry's image loaded under its name by digest alone, held by the
+//     project's claim hold, a plain name never written;
+//   - a removal takes only a name of the project's own, any other left as it is and answered
+//     as done;
+//   - an image prune takes the project's claim holds, nothing else;
+//   - a tag onto a hold of the project's own drops its claim holds of that image.
+type doorDocker struct {
 	*fakeDocker
-	read    []string
 	project string
+	// claimed are the ids the project claimed (door.Policy.Images), last each name's last
+	// claim (door.Policy.Names).
+	claimed map[string]bool
+	last    map[string]string
+	// claims are the names claimed, in order: each a read of the registry and a load.
+	claims []string
+	// left are the names a removal was asked to take that the door left as they were.
+	left []string
 }
 
-func (d *namesRead) note(ref string) {
-	if isBookmark(ref) || strings.HasPrefix(ref, "sha256:") {
-		return
+func newDoor(project string) *doorDocker { return behindDoor(newFake(), project) }
+
+// behindDoor is d as project's user reaches it.
+func behindDoor(d *fakeDocker, project string) *doorDocker {
+	return &doorDocker{fakeDocker: d, project: project, claimed: map[string]bool{}, last: map[string]string{}}
+}
+
+// own says whether ref is a name only the project writes (door.Policy.OwnRef): a hold of its
+// own, or its build's.
+func (d *doorDocker) own(ref string) bool {
+	if strings.Contains(ref, "@") {
+		return false
 	}
-	if Pinned(ref) {
-		if _, err := d.fakeDocker.Inspect(ref); err == nil {
-			return
+	if rest, ok := HoldOf(ref); ok {
+		return strings.HasPrefix(rest, d.project+"-")
+	}
+	name, _, ok := IsDoorBuild(ref)
+	return ok && strings.HasPrefix(name, d.project+"-")
+}
+
+// owned says whether the image id is the project's (door.Policy.OwnsImageOf).
+func (d *doorDocker) owned(id string) bool {
+	tags, err := d.tags(id)
+	return err == nil && (d.claimed[id] || slices.ContainsFunc(tags, d.own))
+}
+
+// read is the image the door answers a read of ref with, claimed first when it must be.
+func (d *doorDocker) read(ref string) (string, error) {
+	switch {
+	case d.own(ref):
+		return d.fakeDocker.ID(ref)
+	case strings.HasPrefix(ref, "sha256:"):
+		if d.owned(ref) {
+			return ref, nil
+		}
+		return "", ErrNoImage
+	}
+	by := ""
+	if id, ok := d.last[familiar(ref)]; ok {
+		if d.claimed[id] {
+			by = ByDigest(ref, id)
+		}
+	} else if Pinned(ref) {
+		by = ref
+	}
+	if by != "" {
+		if img, err := d.fakeDocker.Inspect(by); err == nil && d.owned(img.ID) {
+			return img.ID, nil
 		}
 	}
-	d.read = append(d.read, ref)
-	if d.project != "" && d.fakeDocker.Pull(ref) == nil {
-		if id, err := d.fakeDocker.Inspect(ref); err == nil {
-			d.names[familiar(ClaimHold(RepoOf(ref), d.project, id.ID))] = id.ID
+	return d.claim(ref)
+}
+
+// claim is the door's claim of ref: the registry's image for it, loaded under its name by
+// digest and held by the project's claim hold.
+func (d *doorDocker) claim(ref string) (string, error) {
+	d.claims = append(d.claims, ref)
+	id, ok := d.upstream[familiar(ref)]
+	if digest := digestOf(ref); digest != "" {
+		ok = false
+		for i, ds := range d.registry {
+			if slices.ContainsFunc(ds, func(x string) bool { return digestOf(x) == digest && repoKey(x) == repoKey(ref) }) {
+				id, ok = i, true
+			}
 		}
 	}
+	if !ok {
+		return "", fmt.Errorf("refused: %s: its registry gives this project's logins no such image", ref)
+	}
+	pinned := familiar(ByDigest(ref, id))
+	d.images[id], d.claimed[id] = true, true
+	d.names[pinned] = id
+	d.digests[id] = appendNew(d.digests[id], pinned)
+	d.names[familiar(ClaimHold(RepoOf(ref), d.project, id))] = id
+	if familiar(digestRef(ref)) != pinned {
+		d.last[familiar(ref)] = id
+	}
+	return id, nil
 }
 
-func (d *namesRead) ID(ref string) (string, error) {
-	d.note(ref)
-	return d.fakeDocker.ID(ref)
+func (d *doorDocker) ID(ref string) (string, error) { return d.read(ref) }
+
+func (d *doorDocker) Inspect(ref string) (Image, error) {
+	id, err := d.read(ref)
+	if err != nil {
+		return Image{}, err
+	}
+	return d.fakeDocker.Inspect(id)
 }
 
-func (d *namesRead) Inspect(ref string) (Image, error) {
-	d.note(ref)
-	return d.fakeDocker.Inspect(ref)
+func (d *doorDocker) Tag(src, dst string) error {
+	if !d.own(dst) {
+		return fmt.Errorf("refused: docker tag %s %s: not a hold of this project's", src, dst)
+	}
+	id, err := d.read(src)
+	if err != nil {
+		return err
+	}
+	if err := d.fakeDocker.Tag(id, dst); err != nil {
+		return err
+	}
+	if !OwnClaimHold(dst, d.project) {
+		return d.dropClaimHolds(id)
+	}
+	return nil
 }
 
-// Behind the door a prune's retry reads every name it recorded by the image the line recorded,
-// never the name: the door claims a name whose image is gone, a pull with the registry's
-// round trips, and its claim hold would then keep the line for the next prune, whose read
-// claims it again. An image gone takes its line, a name still held keeps its own, and a claim
-// hold of the project's own holds nothing for it (holding).
+func (d *doorDocker) Remove(ref string) error {
+	if !d.own(ref) {
+		d.left = append(d.left, ref)
+		return nil
+	}
+	return d.fakeDocker.Remove(ref)
+}
+
+// Prune is the door's answer to an image prune: the project's claim holds go.
+func (d *doorDocker) Prune() (string, error) { return "", d.dropClaimHolds("") }
+
+// dropClaimHolds removes the project's claim holds, of the image id or of every image.
+func (d *doorDocker) dropClaimHolds(id string) error {
+	var holds []string
+	for n, i := range d.names {
+		if OwnClaimHold(n, d.project) && (id == "" || i == id) {
+			holds = append(holds, n)
+		}
+	}
+	slices.Sort(holds)
+	for _, h := range holds {
+		if err := d.fakeDocker.Remove(h); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// saidRemovedStays are the names out says were removed ("removed <names>: ..." of a removal,
+// "removed <name>, left by ..." of a retry) that d still has.
+func saidRemovedStays(d *doorDocker, out string) []string {
+	var stays []string
+	for _, line := range strings.Split(out, "\n") {
+		rest, ok := strings.CutPrefix(line, "devopsy: removed ")
+		if !ok {
+			continue
+		}
+		var names []string
+		if n, _, retry := strings.Cut(rest, ", left by release "); retry {
+			names = []string{n}
+		} else {
+			list, _, _ := strings.Cut(rest, ": ")
+			names = strings.Split(list, ", ")
+		}
+		for _, n := range names {
+			if _, ok := d.names[familiar(n)]; ok {
+				stays = append(stays, n)
+			}
+		}
+	}
+	return stays
+}
+
+// Behind the door a prune's retry claims nothing: it reads a line by the image it recorded,
+// never by its name, which the door answers by claiming it when its image is gone, a pull, and
+// a registry's name, the server's, goes from the record unread. A build's name of the
+// project's stays while a container uses its image and goes once the image went; the retry
+// says what it checks before it reads.
 func TestDoorRetryClaimsNothing(t *testing.T) {
 	t.Parallel()
-	d := &namesRead{fakeDocker: newFake(), project: "shop"}
+	d := newDoor("shop")
 	var out bytes.Buffer
-	set := &Set{Docker: d, Name: "shop-prod", Left: filepath.Join(t.TempDir(), LeftFile), Out: &out, Door: true, Project: "shop"}
+	set := &Set{Docker: d, Name: "shop-prod", Left: filepath.Join(t.TempDir(), LeftFile), Out: &out, Door: true}
 	// app@sha256:a1: the registry still has it, but its last bookmark went with its release.
 	d.publish("app@sha256:a1", "sha256:a1")
 	set.record("app@sha256:a1", "sha256:a1", "20261201000000", "another release holds its image under another name")
-	// mariadb@sha256:b1: shop-eu-prod's release still bookmarks it.
+	// mariadb@sha256:b1: shop-stage's release still bookmarks it.
 	d.pull("mariadb@sha256:b1", "sha256:b1")
-	d.names[familiar("mariadb:devopsy-shop-eu-prod-20261201000000")] = "sha256:b1"
+	d.names[familiar("mariadb:devopsy-shop-stage-20261201000000")] = "sha256:b1"
 	set.record("mariadb@sha256:b1", "sha256:b1", "20261201000000", "another release holds its image under another name")
-	// redis@sha256:e1: only the project's own claim hold, from an earlier read, is on it.
-	d.pull("redis@sha256:e1", "sha256:e1")
-	d.names[familiar(ClaimHold("redis", "shop", "sha256:e1"))] = "sha256:e1"
-	set.record("redis@sha256:e1", "sha256:e1", "20261201000000", "another release holds its image under another name")
+	// The project's builds: prod's web still runs in a container, stage's went.
+	web, gone := DoorBuild("shop-prod", "web")+":20261201000000", DoorBuild("shop-stage", "web")+":20261201000000"
+	d.images["sha256:f1"], d.names[familiar(web)] = true, "sha256:f1"
+	d.containers = append(d.containers, container{image: "sha256:f1", project: "shop-prod", service: "web"})
+	set.record(web, "sha256:f1", "20261201000000", "a container of shop-prod uses its image")
+	set.record(gone, "sha256:f2", "20261201000000", "a container of shop-stage uses its image")
 	set.Prune()
-	if len(d.read) > 0 {
-		t.Errorf("the retry claimed %v\n%s", d.read, out.String())
+	if len(d.claims) > 0 {
+		t.Errorf("the retry claimed %v\n%s", d.claims, out.String())
 	}
 	// Said before its reads, so a slow one never reads as the release hanging.
-	if first, _, _ := strings.Cut(out.String(), "\n"); first != "devopsy: checking the 3 image names earlier releases left" {
+	if first, _, _ := strings.Cut(out.String(), "\n"); first != "devopsy: checking the 4 image names earlier releases left" {
 		t.Errorf("the retry starts without saying so: %q", out.String())
 	}
 	var kept []string
 	for _, l := range readLeft(set.Left) {
 		kept = append(kept, l.ref)
 	}
-	if !slices.Equal(kept, []string{"mariadb@sha256:b1"}) {
-		t.Errorf("the record keeps %v, want only mariadb@sha256:b1, which a release holds\n%s", kept, out.String())
-	}
-	if d.images["sha256:a1"] {
-		t.Errorf("the retry loaded app@sha256:a1 again: %v", d.names)
+	if !slices.Equal(kept, []string{web}) || len(d.left) > 0 {
+		t.Errorf("the record keeps %v, want only %s, and the door was asked to remove %v\n%s", kept, web, d.left, out.String())
 	}
 }
 
@@ -1481,16 +1628,16 @@ func TestDoorRemovalReadsNoToolByName(t *testing.T) {
 	if got := d.names[toolTag("shop-prod", r1, jq.Ref)]; got != "sha256:j1" {
 		t.Fatalf("the tool's bookmark holds %q", got)
 	}
-	reads := &namesRead{fakeDocker: d}
-	e.set.Docker = reads
+	door := behindDoor(d, "shop")
+	e.set.Docker = door
 	if err := e.set.Remove(e.rel(r1)); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := d.names[toolTag("shop-prod", r1, jq.Ref)]; ok {
 		t.Errorf("the tool's bookmark stays after its release's removal")
 	}
-	if slices.Contains(reads.read, jq.Ref) {
-		t.Errorf("behind the door, a removal read its tool by its name, which claims it (a pull): %v", reads.read)
+	if len(door.claims) > 0 {
+		t.Errorf("behind the door, a removal read a name the door claims (a pull): %v", door.claims)
 	}
 }
 
@@ -1871,5 +2018,307 @@ func TestComposeSaidKeepsComposeInside(t *testing.T) {
 	}
 	if err := composeSaid(heldOf("", ""), errors.New("exit status 1"), report.Proving(&said, token)); err == nil || err.Error() != "compose config: exit status 1" {
 		t.Errorf("nothing said: %v", err)
+	}
+}
+
+// doorEnv is an environment of a door project's, its releases fetched as a project user's are:
+// each image claimed whatever the project has (the door's pull verb), then bookmarked.
+type doorEnv struct {
+	*env
+	d *doorDocker
+}
+
+func newDoorEnv(t *testing.T, d *doorDocker, name, left string, out *bytes.Buffer) *doorEnv {
+	e := &doorEnv{env: newEnv(t, d.fakeDocker, name, left, out), d: d}
+	e.set.Docker, e.set.Door = d, true
+	return e
+}
+
+// release fetches and records a new release of refs, and makes it current.
+func (e *doorEnv) release(t *testing.T, refs ...string) string {
+	t.Helper()
+	id := e.newRelease(refs...)
+	for _, ref := range refs {
+		if _, err := e.d.claim(ref); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := e.set.Record(e.rel(id), ""); err != nil {
+		t.Fatal(err)
+	}
+	e.current = id
+	return id
+}
+
+// run gives the environment's containers the images its current release lists.
+func (e *doorEnv) run() {
+	cs := slices.DeleteFunc(slices.Clone(e.d.containers), func(c container) bool { return c.project == e.set.Name })
+	for _, listed := range readList(e.rel(e.current)) {
+		if listed.ID != "" {
+			cs = append(cs, container{image: listed.ID, project: e.set.Name, service: listed.Service})
+		}
+	}
+	e.d.containers = cs
+}
+
+// prune removes the release id and prunes, as a release's pruning does (img remove-releases,
+// img prune), and gives the names it claimed meanwhile.
+func (e *doorEnv) prune(t *testing.T, id string) []string {
+	t.Helper()
+	before := len(e.d.claims)
+	if err := e.set.Remove(e.rel(id)); err != nil {
+		t.Fatal(err)
+	}
+	e.set.Prune()
+	return slices.Clone(e.d.claims[before:])
+}
+
+// Two environments of a door project that share a pulled image: each release's pruning claims
+// nothing, whatever the other still holds, and the name a removal recorded while the other
+// held the image goes from the record once the image went with its last bookmark, never put
+// back by a claim. Through the door and Docker's containerd store as doorDocker has them: the
+// removal of the last bookmark takes the image with its name by digest, and a read of that
+// name then would be a claim, whose hold the pruning's image prune drops with the image.
+func TestDoorPruningOfASharedImageClaimsNothing(t *testing.T) {
+	t.Parallel()
+	d := newDoor("shop")
+	var out bytes.Buffer
+	left := filepath.Join(t.TempDir(), LeftFile)
+	prod, stage := newDoorEnv(t, d, "shop-prod", left, &out), newDoorEnv(t, d, "shop-stage", left, &out)
+	d.publish("mariadb:11", "sha256:b1")
+	p1 := prod.release(t, "mariadb:11")
+	s1 := stage.release(t, "mariadb:11")
+	// The tag moves on: prod's next release runs the new image, stage still the old one.
+	d.publish("mariadb:11", "sha256:b2")
+	prod.release(t, "mariadb:11")
+	if claimed := prod.prune(t, p1); len(claimed) > 0 {
+		t.Errorf("prod's pruning claimed %v\n%s", claimed, out.String())
+	}
+	if !d.images["sha256:b1"] {
+		t.Fatalf("stage's image went with prod's release: %v\n%s", d.names, out.String())
+	}
+	// Stage follows: its old release's bookmark was the old image's last, and Docker deletes
+	// the image with it.
+	stage.release(t, "mariadb:11")
+	for range 2 {
+		if claimed := stage.prune(t, s1); len(claimed) > 0 {
+			t.Errorf("stage's pruning claimed %v\n%s", claimed, out.String())
+		}
+	}
+	if d.images["sha256:b1"] {
+		t.Errorf("the old image is back, or never went: %v\n%s", d.names, out.String())
+	}
+	for _, l := range readLeft(left) {
+		if l.id == "sha256:b1" {
+			t.Errorf("the record still holds %s of the image that went\n%s", l.ref, out.String())
+		}
+	}
+}
+
+// Three environments of a door project that share registry tags release, run, are pulled by
+// hand (a claim no bookmark follows) and prune their older releases at random while the
+// registry moves the tags on, through the door and Docker's containerd store as doorDocker has
+// them. At every step no pruning claims a name (a pull), and no current release loses an image
+// it lists; once every release and container is gone, no image and no line of the record is
+// left.
+func TestDoorRandomHistory(t *testing.T) {
+	t.Parallel()
+	for seed := int64(1); seed <= 100; seed++ {
+		t.Run(fmt.Sprint(seed), func(t *testing.T) { doorRandomHistory(t, seed) })
+	}
+}
+
+func doorRandomHistory(t *testing.T, seed int64) {
+	rng := rand.New(rand.NewSource(seed))
+	d := newDoor("shop")
+	var out bytes.Buffer
+	left := filepath.Join(t.TempDir(), LeftFile)
+	envs := []*doorEnv{newDoorEnv(t, d, "shop-prod", left, &out), newDoorEnv(t, d, "shop-stage", left, &out), newDoorEnv(t, d, "shop-dev", left, &out)}
+	tags := []string{"mariadb:11", "redis:8", "registry.example.com/shop/app:1"}
+	img := 0
+	publish := func(tag string) {
+		img++
+		d.publish(tag, fmt.Sprintf("sha256:a%04x", img))
+	}
+	for _, tag := range tags {
+		publish(tag)
+	}
+	var log []string
+	fail := func(format string, args ...any) {
+		t.Helper()
+		t.Fatalf("%s\nsteps: %s\nnames: %v\nrecord: %v\n%s", fmt.Sprintf(format, args...), strings.Join(log, "; "), d.names, readLeft(left), out.String())
+	}
+	kept := map[*doorEnv][]string{}
+	// prune removes e's releases but its current one, then prunes, as a release's pruning.
+	prune := func(e *doorEnv) {
+		before := len(d.claims)
+		var stay []string
+		for _, id := range kept[e] {
+			if id == e.current {
+				stay = append(stay, id)
+			} else if err := e.set.Remove(e.rel(id)); err != nil {
+				fail("removing %s of %s: %v", id, e.set.Name, err)
+			}
+		}
+		kept[e] = stay
+		e.set.Prune()
+		if claimed := d.claims[before:]; len(claimed) > 0 {
+			fail("the pruning of %s claimed %v", e.set.Name, claimed)
+		}
+	}
+	for range 40 {
+		e := envs[rng.Intn(len(envs))]
+		switch rng.Intn(6) {
+		case 0:
+			tag := tags[rng.Intn(len(tags))]
+			publish(tag)
+			log = append(log, "the registry moves "+tag)
+		case 1, 2:
+			refs := tags[:1]
+			if picked := slices.DeleteFunc(slices.Clone(tags), func(string) bool { return rng.Intn(3) == 0 }); len(picked) > 0 {
+				refs = picked
+			}
+			kept[e] = append(kept[e], e.release(t, refs...))
+			log = append(log, e.set.Name+" releases "+strings.Join(refs, " "))
+		case 3:
+			log = append(log, e.set.Name+" prunes")
+			prune(e)
+		case 4:
+			tag := tags[rng.Intn(len(tags))]
+			if _, err := d.claim(tag); err != nil {
+				fail("claiming %s: %v", tag, err)
+			}
+			log = append(log, "a pull of "+tag+" by hand")
+		case 5:
+			if e.current != "" {
+				e.run()
+				log = append(log, e.set.Name+" runs its current release")
+			}
+		}
+		for _, e := range envs {
+			if e.current == "" {
+				continue
+			}
+			for _, listed := range readList(e.rel(e.current)) {
+				if listed.ID != "" && !d.images[listed.ID] {
+					fail("%s's current release %s lost %s (%s)", e.set.Name, e.current, listed.Ref, listed.ID)
+				}
+			}
+		}
+	}
+	log = append(log, "everything goes")
+	d.containers = nil
+	for _, e := range envs {
+		e.current = ""
+		prune(e)
+	}
+	prune(envs[0])
+	if len(d.images) > 0 || len(readLeft(left)) > 0 {
+		fail("once every release went, the images %v are left", d.images)
+	}
+}
+
+// A retry keeps a line whose image Docker could not read (anything but a missing image: the
+// daemon not answering, a door's refusal for now) and takes nothing by it; the next one reads
+// it again.
+func TestRetryKeepsALineDockerCannotRead(t *testing.T) {
+	t.Parallel()
+	d := newFake()
+	var out bytes.Buffer
+	set := &Set{Docker: d, Name: "app-prod", Left: filepath.Join(t.TempDir(), LeftFile), Out: &out}
+	d.pull("app:1", "sha256:a1")
+	set.record("app:1", "sha256:a1", "20261201000000", "a container of app-prod uses its image")
+	d.fail = map[string]bool{"Inspect": true}
+	set.Retry()
+	if kept := readLeft(set.Left); len(kept) != 1 || d.names[familiar("app:1")] != "sha256:a1" {
+		t.Fatalf("with Docker failing, the record keeps %v and app:1 is on %q\n%s", kept, d.names[familiar("app:1")], out.String())
+	}
+	set.Retry()
+	if kept := readLeft(set.Left); len(kept) != 0 || d.images["sha256:a1"] {
+		t.Errorf("once Docker answers, the record keeps %v and the image is there: %v\n%s", kept, d.images["sha256:a1"], out.String())
+	}
+}
+
+// A line that names no image, which no writer of the record leaves, goes, its name never read
+// in its place nor removed.
+func TestRetryDropsALineWithoutItsImage(t *testing.T) {
+	t.Parallel()
+	d := newFake()
+	var out bytes.Buffer
+	set := &Set{Docker: d, Name: "app-prod", Left: filepath.Join(t.TempDir(), LeftFile), Out: &out}
+	d.pull("app:1", "sha256:a1")
+	set.record("app:1", "", "20261201000000", "in use")
+	set.Retry()
+	if kept := readLeft(set.Left); len(kept) != 0 || d.names[familiar("app:1")] != "sha256:a1" {
+		t.Errorf("the record keeps %v, and app:1 is on %q\n%s", kept, d.names[familiar("app:1")], out.String())
+	}
+}
+
+// Behind the door a removal and a retry take only the names the project writes (takes): a
+// registry's name on the image, by digest or a tag the deploy user's own pull left there, is
+// the server's, which the door leaves as it is and answers as removed. It is never asked
+// removed, recorded or said removed, whether nothing else holds the image or only the
+// project's own claim hold does.
+func TestDoorTakesOnlyItsOwnNames(t *testing.T) {
+	t.Parallel()
+	for name, hold := range map[string]string{"the server's tag": "redis:7", "its own claim hold": ClaimHold("redis", "shop", "sha256:e1")} {
+		t.Run("removal, "+name, func(t *testing.T) {
+			t.Parallel()
+			d := newDoor("shop")
+			var out bytes.Buffer
+			prod := newDoorEnv(t, d, "shop-prod", filepath.Join(t.TempDir(), LeftFile), &out)
+			d.publish("redis:7", "sha256:e1")
+			id := prod.release(t, "redis:7")
+			d.names[familiar(hold)] = "sha256:e1"
+			if err := prod.set.Remove(prod.rel(id)); err != nil {
+				t.Fatal(err)
+			}
+			if stays := saidRemovedStays(d, out.String()); len(stays) > 0 || len(d.left) > 0 || len(readLeft(prod.set.Left)) > 0 {
+				t.Errorf("said removed %v, still there; asked the door to remove %v; recorded %v\n%s", stays, d.left, readLeft(prod.set.Left), out.String())
+			}
+		})
+	}
+	t.Run("retry", func(t *testing.T) {
+		t.Parallel()
+		d := newDoor("shop")
+		var out bytes.Buffer
+		prod := newDoorEnv(t, d, "shop-prod", filepath.Join(t.TempDir(), LeftFile), &out)
+		d.pull("redis:7", "sha256:e1")
+		d.names[familiar("redis@sha256:e1")] = "sha256:e1"
+		prod.set.record("redis@sha256:e1", "sha256:e1", "20261201000000", "another release holds its image under another name")
+		prod.set.Prune()
+		if stays := saidRemovedStays(d, out.String()); len(stays) > 0 || len(d.left) > 0 || len(readLeft(prod.set.Left)) > 0 {
+			t.Errorf("said removed %v, still there; asked the door to remove %v; kept %v\n%s", stays, d.left, readLeft(prod.set.Left), out.String())
+		}
+	})
+}
+
+// Behind the door a listing written again that drops an image (keepIn: a restart's after a
+// variable moved a service to another image) reads what it gives up by the id its old listing
+// recorded, never by its name: the old bookmark it untags first was that image's last name
+// there, and the door claims a name whose last claim's image is gone, a pull of an image no
+// service runs any more.
+func TestDoorRelistingClaimsNothing(t *testing.T) {
+	t.Parallel()
+	d := newDoor("shop")
+	var out bytes.Buffer
+	prod := newDoorEnv(t, d, "shop-prod", filepath.Join(t.TempDir(), LeftFile), &out)
+	d.publish("redis:7", "sha256:e1")
+	d.publish("valkey:8", "sha256:f1")
+	id := prod.release(t, "redis:7")
+	// Written again: the fetch claims what the listing now names, then the record lists it.
+	prod.lists[id] = []string{"valkey:8"}
+	if _, err := d.claim("valkey:8"); err != nil {
+		t.Fatal(err)
+	}
+	fetched := len(d.claims)
+	if err := prod.set.Record(prod.rel(id), ""); err != nil {
+		t.Fatal(err)
+	}
+	if claimed := d.claims[fetched:]; len(claimed) > 0 {
+		t.Errorf("the listing read a name the door claims: %v\n%s", claimed, out.String())
+	}
+	if _, there := d.names[familiar("redis:"+bookmarkPrefix("shop-prod")+id)]; there {
+		t.Errorf("the listing kept the bookmark of the image it dropped: %v\n%s", d.names, out.String())
 	}
 }

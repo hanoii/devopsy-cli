@@ -39,7 +39,7 @@
 - A re-listing that drops an image records its names as left (`keep`): otherwise the names other releases counted on it to take leak.
 - Snapshots' bookmarks count as the environment's own (`images.Set.own`, internals/snapshots.md).
 - Whose a release's tag is (a bookmark, a snapshot's, a fetch tag) is decided anchored, by the name: `bookmarkPrefix(<name>)`, then `s?` and 14 digits, then the tag's end or `-` (`images.NamesTag`), never by the prefix alone, which takes `shop-stage-2`'s tags for `shop-stage`'s; a name read back from a tag (`images.NameOfTag`) is for display and grouping only, since a long name comes back cut and hashed and an environment named with 14 digits may split wrongly.
-- A project user's claim holds the image it lands as `<repo>:devopsy-<project>-claim.<12 hex of its digest>` (`images.ClaimHold`, `ClaimHoldOf`), a hold by `HoldOf` that no compose name's bookmark can be (a compose name has no dot), so every removal counts it with no reading above its project, until the project's bookmark replaces it or its pruning takes it (internals/door.md), but behind the door its own project's removals and retries do not (`Set.holding`, `OwnClaimHold`): it keeps its image whatever they take, and counted it keeps the names recorded.
+- A project user's claim holds the image it lands as `<repo>:devopsy-<project>-claim.<12 hex of its digest>` (`images.ClaimHold`, `ClaimHoldOf`), a hold by `HoldOf` that no compose name's bookmark can be (a compose name has no dot), so every removal counts it with no reading above its project, until the project's bookmark replaces it or its pruning takes it (internals/door.md).
 
 ## Data follows its version
 
@@ -89,6 +89,7 @@
 - `img hold` (`LastHold`) writes what a file can without the image lock or Docker when `get_images` failed: a pulled hold by digest, for the run step's `up` to pull, a built one by a bookmark that already names it, and one with no bookmark is said, with the release that fixes forward.
 - A restore never changes another environment: pulled names never move back, and own names are never moved at all.
 - `img undo` bookmarks a new release's fetch so it goes with the release and marks it (`FetchFailedFile`), and leaves a rollback's target alone (its names may hold the live release's images); the live release runs its own by its bookmarks, which no fetch moves.
+- Behind the door the undo reads none of a failed fetch's registry names (`entries`), which the door would claim, a pull of what the fetch never got, and bookmarks only the project's builds: what the fetch claimed keeps its claim hold until the project's pruning.
 
 ## A copy that lands
 
@@ -127,6 +128,7 @@
 - A release's removals scan no directory, sweep nothing server-wide and keep no trash directory: a removal decides from its release's listing and Docker's state, and reads nothing above its project. `--gc` and a project user's destroy are the sweeps: `--gc` by each of the deploy user's projects' records and Docker's own rule (internals/other.md), the destroy by the names only that project writes (`Policy.OwnRef`, internals/door.md).
 - What could not go is recorded in `images.LeftFile` (`<release root>/<project>/.devopsy-images-left`), listed by `--releases` and retried by `img prune` for this project's lines only and by `--gc` for every deploy user's project's (`Set.Retry`, `Retryable` listing beforehand what it removes), a line dropped once its name is gone, moved on or removed.
 - A retry reads each line by the image it recorded, never by its name, and so does a removal checking that a name is still on its image (`Image.named`, one inspect by id): behind the door a read of a name whose image is gone claims it, a pull from the registry.
+- Behind the door a removal and a retry take, record and say removed only the names the project writes, its bookmarks and builds (`Set.takes`): any other name in its repositories is the server's, which the door's `image rm` leaves as it is and answers as done.
 - The record is appended in one `O_APPEND` write (`leftAdd`, before it says), since two environments of a project record under the shared lock; only the retry, alone under the lock, rewrites it.
 - `LeftoverScript` treats the record like the project's `.env`, and `--purge` says what it forgets (internals/data.md).
 - `images/releases.go` decides which releases go, unit-tested on directories: `ToPrune` (older than the `keep`-th live one; current and fetching ones stay), `RollbackTarget`, `RemoveReleases` by id.

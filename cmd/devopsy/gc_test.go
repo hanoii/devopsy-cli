@@ -365,8 +365,6 @@ case "$*" in
   'system df -v --format {{json .}}') echo '{"BuildCache":[{"ID":"a","Size":"1.5MB","LastUsedAt":"2026-01-01 00:00:00 +0000 UTC","InUse":"false","Shared":"false"}]}' ;;
   'buildx prune --builder ctx1 -a -f --filter until='*) printf 'ID\tRECLAIMABLE\nTotal:\t1.5MB\n' ;;
   'image inspect --format {{.Id}} shop-web:'*) gone "$5" && { echo "Error: No such image: $5" >&2; exit 1; }; [ "$5" = shop-web:old ] && echo sha256:aaa || echo sha256:bbb ;;
-  'image inspect --format {{range .RepoTags}}{{println .}}{{end}} sha256:aaa') echo shop-web:old ;;
-  'image inspect --format {{range .RepoTags}}{{println .}}{{end}} sha256:bbb') echo shop-web:older ;;
   'ps -a --filter ancestor=sha256:'*) ;;
   # By name or by id (the retry's read of a recorded image), no image once its name went.
   'image inspect --format {{json .}} shop-web:old'|'image inspect --format {{json .}} sha256:aaa') gone shop-web:old && { echo "Error: No such image: $5" >&2; exit 1; }; echo '{"Id":"sha256:aaa","RepoTags":["shop-web:old"],"Size":100000000}' ;;

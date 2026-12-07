@@ -91,8 +91,6 @@ var ErrNoImage = errors.New("no such image")
 type Docker interface {
 	// ID is the image a name or id points to, or ErrNoImage.
 	ID(ref string) (string, error)
-	// Tags are the image's names (RepoTags).
-	Tags(id string) ([]string, error)
 	// RepoTags are every name in a repository, of any image.
 	RepoTags(repo string) ([]string, error)
 	// Tag points dst at src's image (a name or an id).
@@ -230,9 +228,6 @@ type Set struct {
 	// Door: the project's user goes through the door, which names its builds
 	// itself and refuses a tag of devopsy's: its fetch has no fetch file (WriteFetch).
 	Door bool
-	// Project is the project's name behind the door, whose own claim holds hold nothing for
-	// its removals and retries (holding).
-	Project string
 	// ListAll lists every profile's (ListComposeAll), for the labels of what
 	// a copy writes. List without it.
 	ListAll func(rel string) ([]Service, error)
@@ -699,6 +694,11 @@ func (s *Set) entries(rel string, strict bool) ([]entry, error) {
 			if _, err := s.Docker.ID(ref); s.probed(err) != nil {
 				return nil, fmt.Errorf("%s: %w (%s)", svc.Name, errFetchedNone, ref)
 			}
+		} else if !strict && s.Door && !svc.Build && svc.Shares == "" {
+			// A failed fetch's, behind the door: a registry's name is never read, which the door
+			// answers by claiming it when the project has no claim of it, a pull of what the fetch
+			// never got. What it got keeps its claim hold until the project's pruning.
+			ref = ""
 		}
 		es = append(es, s.entryOf(svc, ref, mode))
 	}
@@ -706,7 +706,7 @@ func (s *Set) entries(rel string, strict bool) ([]entry, error) {
 }
 
 // entryOf is svc's entry, its image the one Docker has as ref (its own
-// name, or a digest holding it), in a release of mode.
+// name, or a digest holding it), in a release of mode; with no ref, none.
 func (s *Set) entryOf(svc Service, ref, mode string) entry {
 	e := entry{Ref: svc.Ref, Service: svc.Name, Kind: KindPulled}
 	if svc.Data {
@@ -717,6 +717,9 @@ func (s *Set) entryOf(svc Service, ref, mode string) entry {
 		if svc.Build {
 			e.Build = svc.BuildKey
 		}
+	}
+	if ref == "" {
+		return e
 	}
 	img, err := s.Docker.Inspect(ref)
 	if s.probed(err) != nil {
@@ -1027,11 +1030,11 @@ func (s *Set) keepIn(rel string, es []entry, k listKind, others []entry) error {
 			// its image.
 			img, err := s.Docker.Inspect(e.ID)
 			s.probed(err)
-			if img.named(digestRef(e.Ref)) && !named[familiar(digestRef(e.Ref))+" "+e.ID] {
+			if img.named(digestRef(e.Ref)) && !named[familiar(digestRef(e.Ref))+" "+e.ID] && s.takes(digestRef(e.Ref)) {
 				s.record(digestRef(e.Ref), e.ID, id, "no release lists it any more")
 			}
 			for _, t := range img.Tags {
-				if !isBookmark(t) && repoKey(t) == repoKey(e.Ref) && !named[familiar(t)+" "+e.ID] {
+				if !isBookmark(t) && repoKey(t) == repoKey(e.Ref) && !named[familiar(t)+" "+e.ID] && s.takes(t) {
 					s.record(t, e.ID, id, "no release lists it any more")
 				}
 			}
@@ -1264,6 +1267,7 @@ func (s *Set) remove(rel string) (stay, gone []string, err error) {
 				rm = appendNew(rm, t)
 			}
 		}
+		rm = slices.DeleteFunc(rm, func(r string) bool { return !s.takes(r) })
 		// A name another release's tool runs by stays, recorded, so a retry takes it once no
 		// tool tag names it, whichever release had the tag (a project user's never takes a
 		// plain name); and so does its image's digest in its repository, whose removal would
@@ -1283,7 +1287,7 @@ func (s *Set) remove(rel string) (stay, gone []string, err error) {
 			}
 		}
 		rm = slices.DeleteFunc(left, func(r string) bool { return strings.Contains(r, "@") && toolRepos[repoKey(r)] })
-		if holders := s.holding(tags, mine, dead[img]); len(holders) > 0 {
+		if holders := holding(tags, mine, dead[img]); len(holders) > 0 {
 			// The releases holding it take the names in their own
 			// repositories when they go; the ones in others (a mirror
 			// beside bitnami/redis, a digest) would outlive them all:
@@ -1329,6 +1333,19 @@ func (s *Set) remove(rel string) (stay, gone []string, err error) {
 		}
 	}
 	return stay, gone, nil
+}
+
+// takes says whether a removal or a retry takes ref, a name of a release's repositories that
+// is no bookmark: behind the door only a build's name, which the project alone writes
+// (DoorBuild). Any other there is a registry's name, which the door leaves as it is and
+// answers as removed: never removed, recorded or said removed, it is the server's, and goes
+// with the image's last name in its repository.
+func (s *Set) takes(ref string) bool {
+	if !s.Door {
+		return true
+	}
+	_, _, ok := IsDoorBuild(ref)
+	return ok
 }
 
 // toolTagOf matches a release's tool tag (toolTag), its cksum after -t: never a snapshot's
@@ -1407,16 +1424,12 @@ func (s *Set) releaseEntries(rel string) ([]entry, []string) {
 	return append(slices.Clip(listed), tools...), append(bookmarks(listed, s.Name, id), toolBookmarks(tools, s.Name, id)...)
 }
 
-// holding are the bookmarks among an image's tags that hold it for a removal or a retry: none
-// in mine nor dead, nor, behind the door, a claim hold of the project's own (OwnClaimHold).
-// That one only bridges a claim to the project's bookmark, and keeps its image whatever the
-// removal or retry takes, since the door takes it only at the project's pruning: counted, it
-// would keep the names recorded, and the next retry's read of one, a claim of it when its
-// image went, would put it back.
-func (s *Set) holding(tags []string, mine, dead map[string]bool) []string {
+// holding are the bookmarks among an image's tags that are not in mine
+// nor dead.
+func holding(tags []string, mine, dead map[string]bool) []string {
 	var hs []string
 	for _, t := range tags {
-		if isBookmark(t) && !mine[familiar(t)] && !dead[familiar(t)] && !(s.Door && OwnClaimHold(t, s.Project)) {
+		if isBookmark(t) && !mine[familiar(t)] && !dead[familiar(t)] {
 			hs = append(hs, t)
 		}
 	}
@@ -1580,13 +1593,14 @@ const (
 )
 
 // retried is what Retry does with the line l, read by the image the line recorded, never by
-// its name (Image.named): a line whose image is gone, or no longer has the name, goes. A name
+// its name (Image.named): a line whose image is gone, or no longer has the name, goes, and so
+// does one of a name the set never takes (takes), unread. A name
 // a release holds again stays recorded, since that release's removal only removes the names
 // it listed, and so does one whose image a container uses (taking a name from it frees
 // nothing). Any error but a missing image keeps the line.
 func (s *Set) retried(l left) int {
-	if l.id == "" {
-		return leftDropped // every writer records the image: no line of theirs
+	if l.id == "" || (!isBookmark(l.ref) && !s.takes(l.ref)) {
+		return leftDropped // every writer records the image; no name the set takes
 	}
 	img, err := s.Docker.Inspect(l.id)
 	switch {
@@ -1626,7 +1640,7 @@ func (s *Set) Retryable() []Retried {
 
 // held says whether a bookmark holds img (holding), as one read of it gave its tags.
 func (s *Set) held(img Image) bool {
-	return len(s.holding(img.Tags, nil, s.leftBookmarks()[img.ID])) > 0
+	return len(holding(img.Tags, nil, s.leftBookmarks()[img.ID])) > 0
 }
 
 // leftBookmarks are the bookmarks the project's record holds, per image

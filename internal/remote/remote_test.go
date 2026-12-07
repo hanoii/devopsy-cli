@@ -1456,7 +1456,7 @@ func readFile(path string) string {
 
 // fakeImageTools writes into bin a docker whose image store is a file per
 // tag under $FAKE_ROOT/images, holding the image's id (the id of the
-// release that built or pulled it): tag, inspect (with the Id and RepoTags
+// release that built or pulled it): tag, inspect (with the Id and JSON
 // formats), image ls of a repository's names, rm (refused for the tags in $FAKE_IN_USE, as for a container's
 // image), image prune (logged in $FAKE_ROOT/pruned) and ps -a --filter
 // ancestor=<id> (the compose projects in $FAKE_ROOT/users/<id>), every command
@@ -1539,13 +1539,6 @@ case "$1 $2" in
         ds="$ds${ds:+,}\"$(echo "${n%:*}" | tr '_' '/')@$id\""
       done
       printf '{"Id":"%s","RepoTags":[%s],"RepoDigests":[%s],"Created":"","Config":{"Labels":{}}}\n' "$id" "$ts" "$ds"
-    else
-      for t in "$FAKE_ROOT"/images/*; do
-        [ -f "$t" ] && [ "$(cat "$t")" = "$5" ] || continue
-        n=${t##*/}
-        echo "$(echo "${n%:*}" | tr '_' '/'):${n##*:}"
-      done
-      exit 0
     fi ;;
   "image rm")
     case " ${FAKE_IN_USE:-} " in *" $3 "*) echo "conflict: a container uses $3" >&2; exit 1 ;; esac

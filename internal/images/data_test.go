@@ -3610,3 +3610,30 @@ func TestDoorRecordNeedsItsBuild(t *testing.T) {
 		t.Errorf("a door project's record went through with no image of web: listed %+v, its file names %q", readList(rel), imgs["web"])
 	}
 }
+
+// Behind the door the undo of a fetch that failed or was cut (img undo, and img recover before
+// a release, a --releases remove and a --destroy) claims nothing the fetch never got: it reads
+// no registry's name, which the door answers by claiming it, a pull with the signals ignored,
+// and bookmarks only what it reads by the project's own names. What the fetch claimed keeps
+// its claim hold until the project's pruning.
+func TestDoorUndoClaimsNothing(t *testing.T) {
+	t.Parallel()
+	d := newDoor("shop")
+	var out bytes.Buffer
+	prod := newDoorEnv(t, d, "shop-prod", filepath.Join(t.TempDir(), LeftFile), &out)
+	d.publish("caddy:2-alpine", "sha256:c1")
+	d.publish("mariadb:11", "sha256:b1")
+	// The fetch claimed its first image and was cut before the second.
+	id := prod.newRelease("caddy:2-alpine", "mariadb:11")
+	if _, err := d.claim("caddy:2-alpine"); err != nil {
+		t.Fatal(err)
+	}
+	fetched := len(d.claims)
+	prod.set.Undo(prod.rel(id), false)
+	if claimed := d.claims[fetched:]; len(claimed) > 0 || d.images["sha256:b1"] {
+		t.Errorf("the undo claimed %v, which its fetch never got: %v\n%s", claimed, d.names, out.String())
+	}
+	if !d.images["sha256:c1"] {
+		t.Errorf("the undo lost what the fetch claimed: %v\n%s", d.names, out.String())
+	}
+}
