@@ -4,7 +4,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 )
 
@@ -94,5 +96,37 @@ func TestReview2AHooksImportGoesOnUnderTheMarkItsSyncCompletes(t *testing.T) {
 	out, code := s.run(nil, "@dev", "--sync", "--yes")
 	if m := readMark(dev); code != 0 || m != nil {
 		t.Errorf("a sync over an import's mark of app, whose app hook imports db itself (%d), left the mark %+v; want it complete, the mark gone:\n%s", code, m, out)
+	}
+}
+
+// A sync that ended partial leaves what it stopped down under its mark, each stop line its own
+// by its id (an own line), until a sync completes. An operation killed outright on that
+// environment afterwards, having stopped nothing, is swept as cut before it changed anything:
+// the lines left are the sync's, by their id, never its own.
+//
+// BUG (review 2, Mythos): since the left lines print under a mark (CutLines) and every kind but
+// a sync reads them all as its own (sweptAt's leftStops, stoppedUnder), an export, an import, a
+// push or a release killed on a partly synced child is swept "stopped", its words "with what it
+// stopped down: the data's mark keeps it down", though an own line gives every stop to the
+// mark's sync. Before, a mark hid the lines and these said "before". A sweep by existence where
+// an id exists.
+func TestReview2ACutUnderASyncsMarkOwnsNoStopOfThatSync(t *testing.T) {
+	t.Parallel()
+	env, host := activityHost(t)
+	const sync = "1764500000.000001"
+	for _, c := range []struct{ kind, more string }{
+		{activity.KindExport, `,"service":"db"`},
+		{activity.KindImport, `,"service":"db"`},
+		{activity.KindPush, `,"child":"vm2:dev"`},
+		{activity.KindRelease, `,"release":"r2"`},
+	} {
+		base := t.TempDir()
+		// What a sync whose copy failed leaves, as its own end writes it.
+		write(t, filepath.Join(base, remote.SyncIncompleteFile), remote.IncompleteLine("2026-11-30 09:00:00", "vm1:prod", remote.IncompleteCopy, "the copy from vm1:prod was cut: the data is partly the parent's, partly what it was", sync), 0o600)
+		write(t, filepath.Join(base, remote.SyncStateFile), "stop db\nstop app\nown "+sync+" db\nown "+sync+" app\n", 0o600)
+		l := sweptRecord(t, env, host, base, c.kind, time.Now().Add(-time.Minute), `,"op":"1764597611.3fa2c1"`+c.more)
+		if l.At != activity.AtBefore || l.Mark != "" {
+			t.Errorf("a %s killed where a partial sync's own stops stay down under its mark: at %q, mark %q, %q; want %q, the stops the sync's by their id", c.kind, l.At, l.Mark, l.Msg, activity.AtBefore)
+		}
 	}
 }
