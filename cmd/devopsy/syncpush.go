@@ -134,7 +134,9 @@ func runSyncPush(cwd string, args []string) int {
 		if herr := runDataHook(context.Background(), cwd, projectDir, env, nil, nil, nil, "finish", "parent", answer); herr != nil {
 			herr = fmt.Errorf("the data capability's finish parent %s: %w", answer, herr)
 			code = failErr(herr)
-			if err == nil {
+			// Its failure is the push's, but for an earlier one's: a refusal or a cancel whose
+			// hook failed ends failed in its finish.
+			if r, _ := resultOf(err, op.changed, op.phase); r != activity.ResultFailed {
 				err, op.phase = herr, pushFinish
 			}
 		}

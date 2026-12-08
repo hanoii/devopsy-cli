@@ -1092,3 +1092,28 @@ func TestActivityOfAPushInterruptedOnItsServer(t *testing.T) {
 		t.Errorf("a push interrupted on its server before anything was copied: its sync does not end cancelled as the push does\n%s\n%s", got, readString(outFile.Name()))
 	}
 }
+
+// A push refused whose finish parent abort hook then fails ends failed in its finish, exit 1,
+// the hook's failure said, as a finish hook failing elsewhere does: never refused, which says
+// the hook ran clean.
+func TestActivityOfARefusedPushWhoseFinishHookFails(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	write(t, filepath.Join(s.dot, "capabilities", "data", "finish"), "#!/bin/sh\n[ \"$1 $2\" != \"parent abort\" ] || exit 3\n", 0o755)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	// The child's entry is a file, the parent's a directory: the push refuses.
+	if err := os.RemoveAll(filepath.Join(s.mnt("dev"), "storage")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(s.mnt("dev"), "storage"), "a file\n", 0o644)
+	before := len(activityLines(t, host))
+	out, _ := s.run(nil, "@dev", "--sync", "--yes")
+	ls := activityLines(t, host)[before:]
+	push, sync := syncEnd(ls, activity.KindPush, "shop/prod"), syncEnd(ls, activity.KindSync, "shop/dev")
+	if push == nil || push.Result != activity.ResultFailed || push.Step != "finish" || push.Exit == nil || *push.Exit != 1 || sync == nil || sync.Result != activity.ResultFailed || !strings.Contains(out, "finish parent abort") {
+		t.Errorf("a refused push whose finish hook failed:\n%s\n%s", strings.Join(opsSummary(t, ls, 0), "\n"), out)
+	}
+}
