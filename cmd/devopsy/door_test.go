@@ -2965,8 +2965,9 @@ func TestDoorEntriesMakeNoNameUnderTheTemporaryPrefix(t *testing.T) {
 }
 
 // A request the door refuses before it reads it (its own setup, its settings, the space, the
-// firewall, the claims) exits as one that kept the door from telling: a judge doorCouldNotTell,
-// a request handed over 1 and any other ask doorAskRefused, as for any refusal of theirs.
+// firewall, the claims) exits as one that kept the door from telling: a judge and a uids ask,
+// which answer by kind, doorCouldNotTell, a request handed over 1 and any other ask
+// doorAskRefused, as for any refusal of theirs.
 func TestDoorUntoldExits(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -2975,7 +2976,8 @@ func TestDoorUntoldExits(t *testing.T) {
 	}{
 		{[]string{"judge", "", "file", "", "/tree/prod"}, doorCouldNotTell},
 		{[]string{"compose", "", "file", "", "/tree/prod", "up"}, 1},
-		{[]string{"uids"}, doorAskRefused},
+		{[]string{"uids"}, doorCouldNotTell},
+		{[]string{"free", "/tree/prod"}, doorAskRefused},
 		{nil, doorAskRefused},
 	} {
 		if got := doorUntold(c.args); got != c.want {
@@ -2996,7 +2998,7 @@ func TestDoorUntoldExits(t *testing.T) {
 	}{
 		{[]string{"judge", "", "file", "", "/tree/prod"}, doorCouldNotTell},
 		{[]string{"compose", "", "file", "", "/tree/prod", "up"}, 1},
-		{[]string{"uids", "/tree/prod"}, doorAskRefused},
+		{[]string{"uids", "/tree/prod"}, doorCouldNotTell},
 	} {
 		cmd := exec.Command(binary, append([]string{"--door"}, c.args...)...)
 		cmd.Env = []string{"PATH=/usr/bin:/bin", remote.HostRootEnv + "=" + root}
@@ -3007,6 +3009,32 @@ func TestDoorUntoldExits(t *testing.T) {
 		}
 		if code != c.want || !strings.Contains(string(out), "the door runs as app, the deploy user") {
 			t.Errorf("%q, run as another than the deploy user: exit %d, want %d, said:\n%s", c.args, code, c.want, out)
+		}
+	}
+}
+
+// A uids ask answers by the kind of its refusal, as a judge does (doorExit, kindExits): every
+// load of a release asks it first, and a check run before anything changes exits busy for a
+// wait that ran out there (lockGaveUp); a request handed over and any other ask keep one exit.
+func TestDoorUIDsAnswersByKind(t *testing.T) {
+	t.Parallel()
+	users := doorUsers{dir: t.TempDir(), read: func() (*remote.Door, error) { return &remote.Door{}, nil }, log: report.New(io.Discard, false, 0)}
+	for _, c := range []struct {
+		args               []string
+		wait, refused, odd int
+	}{
+		{[]string{"uids", "/tree/prod"}, doorWaitRanOut, doorAskRefused, doorCouldNotTell},
+		{[]string{"judge", "", "file", "", "/tree/prod"}, doorWaitRanOut, doorAskRefused, doorCouldNotTell},
+		{[]string{"free", "/tree/prod"}, doorAskRefused, doorAskRefused, doorAskRefused},
+		{[]string{"compose", "", "file", "", "/tree/prod", "up"}, 1, 1, 1},
+	} {
+		side := &doorSide{policy: door.Policy{Project: "shop"}, log: report.New(io.Discard, false, 0), handedOver: handedOver(c.args)}
+		if code := side.begin(users, c.args); code != 0 {
+			t.Fatalf("%s: begin exit %d", c.args[0], code)
+		}
+		wait, refused, odd := fmt.Errorf("refused: %w", waitEnded("another edit")), report.Refused(errors.New("refused: no")), errors.New("refused: unread")
+		if got := []int{side.exitOf(wait), side.exitOf(refused), side.exitOf(odd)}; !slices.Equal(got, []int{c.wait, c.refused, c.odd}) {
+			t.Errorf("%s: exits %v for a wait, a refusal and the rest, want %v", c.args[0], got, []int{c.wait, c.refused, c.odd})
 		}
 	}
 }

@@ -383,11 +383,11 @@ func run() int {
 		fmt.Print(output.Text)
 		return 0
 	case errors.As(err, &exitErr):
-		report.Fail(exitErr)
 		if args[0] == "--missing-vars" {
-			// A check a release's script runs: its refusal told apart (failCheck).
-			return checkExit(err, exitErr.Code)
+			// A check a release's script runs: its refusal and a wait told apart.
+			return failCheck(err)
 		}
+		report.Fail(exitErr)
 		return exitErr.Code
 	case err != nil:
 		return failErr(err)

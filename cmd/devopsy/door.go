@@ -191,26 +191,39 @@ type forNow struct{ error }
 
 func (f forNow) Unwrap() error { return f.error }
 
-// doorExit is the door's exit for a refusal of kind k: a judge's (judging) one per kind,
-// doorAskRefused, doorForNow, doorWaitRanOut or doorCouldNotTell, so the restart after a failed
-// release tells "try again" from a fix by it and the activity a refusal from a wait or a
-// failure; any other request's doorRefusal, whatever the kind.
-func doorExit(judging, handedOver bool, k doorKind) int {
-	if !judging {
+// doorExit is the door's exit for a refusal of kind k: an ask's that answers by kind (byKind,
+// answersByKind) one per kind, doorAskRefused, doorForNow, doorWaitRanOut or doorCouldNotTell
+// (kindExits), so the restart after a failed release tells "try again" from a fix by it and
+// the activity a refusal from a wait or a failure; any other request's doorRefusal, whatever
+// the kind.
+func doorExit(byKind, handedOver bool, k doorKind) int {
+	if !byKind {
 		return doorRefusal(handedOver)
 	}
-	return [...]int{refusedToFix: doorAskRefused, refusedForNow: doorForNow, waitRanOut: doorWaitRanOut, couldNotTell: doorCouldNotTell}[k]
+	return kindExits[k]
 }
+
+// kindExits is the exit of each kind for an ask that answers by kind (doorExit).
+var kindExits = [...]int{refusedToFix: doorAskRefused, refusedForNow: doorForNow, waitRanOut: doorWaitRanOut, couldNotTell: doorCouldNotTell}
 
 // isJudge says whether args, the door's request, is a judge.
 func isJudge(args []string) bool { return len(args) > 0 && args[0] == "judge" }
 
+// answersByKind says whether args, the door's request, answers by the kind of its refusal
+// (doorExit): a judge, and the uids every load of a release asks for, whose caller may be a
+// check run before anything changes, which exits busy for a wait (lockGaveUp).
+func answersByKind(args []string) bool {
+	return isJudge(args) || len(args) > 0 && args[0] == "uids"
+}
+
 // doorUntold is the exit of a request args the door refuses before it reads the request (its own
 // setup, its settings, the space, the firewall, the claims), which kept it from telling.
-func doorUntold(args []string) int { return doorExit(isJudge(args), handedOver(args), couldNotTell) }
+func doorUntold(args []string) int {
+	return doorExit(answersByKind(args), handedOver(args), couldNotTell)
+}
 
 // exit is s's doorExit for k, by its request.
-func (s *doorSide) exit(k doorKind) int { return doorExit(s.judging, s.handedOver, k) }
+func (s *doorSide) exit(k doorKind) int { return doorExit(s.judging || s.byKind, s.handedOver, k) }
 
 // exitOf is s's exit for err, by its kind (doorKindOf).
 func (s *doorSide) exitOf(err error) int { return s.exit(doorKindOf(err)) }
@@ -403,7 +416,7 @@ func runDoor(args []string) int {
 // list's lock that ran out said by startFailed, as its other failures.
 func (s *doorSide) begin(users doorUsers, args []string) int {
 	users.bound = s.bound
-	s.judging = isJudge(args)
+	s.judging, s.byKind = isJudge(args), answersByKind(args)
 	if err := s.stillAsked(); err != nil {
 		return s.refused(fmt.Errorf("refused: %w", err))
 	}

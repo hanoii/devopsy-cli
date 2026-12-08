@@ -585,6 +585,22 @@ func doorEntry(mnt, e string, file bool) error {
 	return err
 }
 
+// exitKind is the kind an ask that answers by kind exits for (kindExits), read from err, the
+// run of its sudo; ok unset for an exit that is none of them (sudo's own failure, a door
+// killed), of which the door said nothing.
+func exitKind(err error) (k doorKind, ok bool) {
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) {
+		return 0, false
+	}
+	for kind, code := range kindExits {
+		if code == ee.ExitCode() {
+			return doorKind(kind), true
+		}
+	}
+	return 0, false
+}
+
 // doorRefusedIt says whether an ask got as far as the door, whose refusal is doorAskRefused: the
 // one test of a refusal, by the door's exit, never by its words (report.SaidIn, doorWords), so one
 // it said nothing of, or proved none of, is a refusal still. sudo with no rule for this user

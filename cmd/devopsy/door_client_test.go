@@ -517,6 +517,47 @@ esac
 	}
 }
 
+// A check a release's script runs (--check-start, --missing-vars, --check-mounts,
+// --prepare-release) loads the project first, and a project user's load asks the door for its
+// uids: a wait of the door's that ran out there exits remote.LockGaveUpExit, nothing changed, as
+// the judge's own wait does, so the script ends busy; any other refusal of the door's exits 1.
+// The door says it, and the check only the outcome after it, as info: one refusal, one error.
+func TestChecksLoadWaitIsBusy(t *testing.T) {
+	t.Parallel()
+	if syscall.Access(dockerSocket, 2) == nil {
+		t.Skip("this user reaches Docker's socket: its docker is no door")
+	}
+	root := t.TempDir()
+	rel := filepath.Join(root, "shop", "prod", "releases", "1")
+	code := filepath.Join(rel, remote.CodeDir)
+	write(t, filepath.Join(code, ".devopsy", "compose.yaml"), "services:\n  web:\n    image: busybox:1.37\n", 0o644)
+	write(t, filepath.Join(rel, remote.TargetEnvFile), "COMPOSE_PROJECT_NAME='shop-prod'\nDEVOPSY_PROJECT='shop'\nDEVOPSY_ENVIRONMENT='prod'\n", 0o644)
+	bin, exit := t.TempDir(), filepath.Join(t.TempDir(), "exit")
+	if err := os.Symlink(binary, filepath.Join(bin, "docker")); err != nil {
+		t.Fatal(err)
+	}
+	// The door, behind sudo: its uids refused with the exit the test sets, saying so.
+	write(t, filepath.Join(bin, "sudo"), `#!/bin/sh
+while [ "$1" != `+doorFlag+` ]; do shift; done
+echo 'devopsy: error: the door says no' >&2
+exit $(cat `+exit+`)
+`, 0o755)
+	env := []string{"PATH=" + bin + ":/usr/bin:/bin", remote.CheckCodesEnv + "=1"}
+	for _, check := range [][]string{{"--check-start"}, {"--missing-vars"}, {"--check-mounts"}, {"--prepare-release"}} {
+		for _, c := range []struct{ door, code int }{
+			{doorWaitRanOut, remote.LockGaveUpExit},
+			{doorAskRefused, 1},
+			{doorCouldNotTell, 1},
+		} {
+			write(t, exit, strconv.Itoa(c.door)+"\n", 0o644)
+			out, got := runDevopsy(t, code, env, check...)
+			if got != c.code || strings.Count(out, "devopsy: error: ") != 1 || !strings.HasPrefix(out, "devopsy: error: the door says no\n") {
+				t.Errorf("%s, the door's uids exiting %d: exit %d, want %d, said:\n%s", check[0], c.door, got, c.code, out)
+			}
+		}
+	}
+}
+
 // --check-start renders the project's up as `devopsy -- up` would, every profile's services in
 // it and the env capability's variables in its environment, and asks the door's judge on that
 // file, in the project's directory, images after it when asked, passing the door's lines on: its

@@ -504,10 +504,16 @@ func valueMissing(args []string, i int) bool {
 }
 
 // saidAbove is an error whose cause a check said above as its own error (a server's script
-// that refused): said again, it is the outcome, info (failErr), so one refusal says one error.
-type saidAbove struct{ msg string }
+// that refused, the door): said again, it is the outcome, info (failErr), so one refusal says
+// one error. err, when set, is a mark its cause keeps (a wait that ran out, waitEnded), never
+// said.
+type saidAbove struct {
+	msg string
+	err error
+}
 
 func (e saidAbove) Error() string { return e.msg }
+func (e saidAbove) Unwrap() error { return e.err }
 
 // failErr says err whole (report.Fail: its details, fixes and the
 // failures it carries, each data service without its version among them)
@@ -537,13 +543,16 @@ func failErr(err error, more ...report.Remedy) int {
 
 // failCheck is failErr for a check a server's script runs (a release's, reload's or restore's):
 // remote.CheckRefusedExit when err is the check's refusal (report.Refusal), which the script's
-// activity writes as refused, any other failure as failed (act_checked).
-func failCheck(err error) int { return checkExit(err, failErr(err)) }
+// activity writes as refused, remote.LockGaveUpExit for a wait that gave up (lockGaveUp: a
+// check runs before anything of its script changes, and changes nothing itself), busy, any other
+// failure as failed (act_checked).
+func failCheck(err error) int { return checkExit(err, failErr(lockGaveUp(err))) }
 
 // checkExit is code, a check's exit for err, or remote.CheckRefusedExit for a failure that is
-// its refusal (report.Refusal), through checkCode.
+// its refusal (report.Refusal), through checkCode, unless a wait that gave up is in it (a
+// refusal made of a wait, cli.ProjectConflict's of a load): a wait first, as doorKindOf reads.
 func checkExit(err error, code int) int {
-	if code != 0 && errors.As(err, new(*report.Refusal)) {
+	if code != 0 && !errors.As(err, new(waitEnded)) && errors.As(err, new(*report.Refusal)) {
 		return checkCode(remote.CheckRefusedExit)
 	}
 	return code
@@ -571,8 +580,8 @@ func takeCheckCodes() {
 
 // lockGaveUp marks err, a command's first act's, as remote.LockGaveUpExit when it is a lock wait
 // that gave up (waitEnded): nothing changed, run it again. Only a site whose wait comes before
-// anything it changes marks its error, saying why in a comment; failErr infers it from no
-// chain, so a wait reached after a change exits 1.
+// anything it changes marks its error, saying why in a comment (a check, failCheck); failErr
+// infers it from no chain, so a wait reached after a change exits 1.
 func lockGaveUp(err error) error {
 	if errors.As(err, new(waitEnded)) {
 		return &cli.ExitError{Code: remote.LockGaveUpExit, Err: err}

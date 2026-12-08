@@ -87,6 +87,9 @@ type doorSide struct {
 	// judging is a judge's request (doorSide.judge): the door's own line after a vet's refusal
 	// says that nothing would start, never that nothing started. The vet is told nothing of it.
 	judging bool
+	// byKind is a request that answers by the kind of its refusal (answersByKind), as a judge
+	// does.
+	byKind bool
 }
 
 // memo is a value a door process reads once, its answer (an error included) kept for the
