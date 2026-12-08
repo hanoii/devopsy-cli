@@ -4899,7 +4899,7 @@ func TestRemovalEnd(t *testing.T) {
 		err, code := removalEnd(2, c.removed, c.refusal, c.failure, c.wait)
 		result := activity.ResultOK
 		if err != nil {
-			result, _ = resultOf(err, len(c.removed) > 0, phaseRemove)
+			result, _, code = resultOf(err, len(c.removed) > 0, phaseRemove, code)
 		}
 		if result != c.result || code != c.code {
 			t.Errorf("%v gone, refusal %v, failure %v, wait %v: %s exit %d, want %s exit %d", c.removed, c.refusal, c.failure, c.wait, result, code, c.result, c.code)

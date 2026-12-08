@@ -136,7 +136,7 @@ func runSyncPush(cwd string, args []string) int {
 			code = failErr(herr)
 			// Its failure is the push's, but for an earlier one's: a refusal or a cancel whose
 			// hook failed ends failed in its finish.
-			if r, _ := resultOf(err, op.changed, op.phase); r != activity.ResultFailed {
+			if r, _, _ := resultOf(err, op.changed, op.phase, code); r != activity.ResultFailed {
 				err, op.phase = herr, phaseFinish
 			}
 		}
@@ -407,11 +407,10 @@ func pushChecks(ctx context.Context, cwd, projectDir string, reset bool) (*pushI
 		}
 	}
 	// Labels that do not read refuse it (marked where they are read); compose not answering
-	// fails it; a wait in the load that gave up (a uid claim's, the door's), before anything
-	// changed, is a give-up.
+	// fails it.
 	_, services, err := cli.SyncServices(cwd, os.Environ())
 	if err != nil {
-		return nil, lockGaveUp(err)
+		return nil, err
 	}
 	streams, err := cli.SyncCustomServices(services)
 	if err != nil {

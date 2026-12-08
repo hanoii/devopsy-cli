@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
+	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/setup"
@@ -488,44 +489,53 @@ func TestActivitySweepFirstReleaseWithNothingCurrent(t *testing.T) {
 	}
 }
 
-// A Go operation's result is its error's kind, as its site marked it, before its first change
-// (a refusal refused, an interrupt cancelled, a wait given up busy), and failed in the phase it
-// was in for any other, and for every one past its first change.
+// A Go operation's end and its exit are one reading (resultOf) of its error, before its first
+// change (a refusal refused, an interrupt cancelled, a wait that gave up busy, whatever its site
+// marked, the door's too), and failed in the phase it was in for any other, and for every one
+// past its first change: busy exits remote.LockGaveUpExit and nothing else does, whatever exit
+// its caller made of the error (failErr's 1 for a wait no site marked, a check's 75).
 func TestResultOf(t *testing.T) {
 	t.Parallel()
 	refusal := report.Refused(errors.New("labels differ"))
 	interrupt := fmt.Errorf("%w: nothing copied", errInterrupted)
 	busy := lockGaveUp(waitEnded("the release lock"))
+	unmarked := fmt.Errorf("%w: nothing copied", waitEnded("the release lock"))
+	// A project's load whose ask for the uids ran out, as setUIDs returns it (exitOf), in a
+	// load after the check phase's (an import's uid map, the ps a stop starts with).
+	load := fmt.Errorf("docker compose ps: %w: nothing imported", &cli.ExitError{Code: 1, Err: fmt.Errorf("the uids of shop/prod: %w", doorSaid("the door gave no uids", waitRanOut))})
 	other := errors.New("docker failed")
 	for _, c := range []struct {
 		err          error
 		changed      bool
+		code         int
 		result, step string
+		exit         int
 	}{
-		{nil, false, activity.ResultOK, ""},
-		{nil, true, activity.ResultOK, ""},
-		{refusal, false, activity.ResultRefused, ""},
+		{nil, false, 0, activity.ResultOK, "", 0},
+		{nil, true, 0, activity.ResultOK, "", 0},
+		{refusal, false, 1, activity.ResultRefused, "", 1},
 		// The start gate's failure, as checkStartBinds makes it, marked by the gate (gateBeforeStop).
-		{fmt.Errorf("the parent: %w", gateRefusal(&report.Failure{Msg: "nothing started: app's bind leads out"})), false, activity.ResultRefused, ""},
-		{interrupt, false, activity.ResultCancelled, ""},
+		{fmt.Errorf("the parent: %w", gateRefusal(&report.Failure{Msg: "nothing started: app's bind leads out"})), false, 1, activity.ResultRefused, "", 1},
+		{interrupt, false, 130, activity.ResultCancelled, "", 130},
 		// The session's end said in its own words, exit 1 (sessionEnded).
-		{fmt.Errorf("%w: nothing imported", sessionEnded{errors.New("the data stopped before its end")}), false, activity.ResultCancelled, ""},
-		{busy, false, activity.ResultBusy, ""},
+		{fmt.Errorf("%w: nothing imported", sessionEnded{errors.New("the data stopped before its end")}), false, 1, activity.ResultCancelled, "", 1},
+		{busy, false, remote.LockGaveUpExit, activity.ResultBusy, "", remote.LockGaveUpExit},
+		{unmarked, false, 1, activity.ResultBusy, "", remote.LockGaveUpExit},
+		{load, false, 1, activity.ResultBusy, "", remote.LockGaveUpExit},
 		// The door's answers, told by its exit and marked again (doorMarked): a refusal of either
 		// kind refused, a wait that ran out busy.
-		{doorMarked(errors.New("a vet refused"), refusedForNow), false, activity.ResultRefused, ""},
-		{doorMarked(errors.New("a vet refused"), refusedToFix), false, activity.ResultRefused, ""},
-		{doorMarked(errors.New("the vets' wait"), waitRanOut), false, activity.ResultBusy, ""},
-		// A wait no site marked as coming before anything changed is no give-up, as its exit 1
-		// says (failErr).
-		{fmt.Errorf("%w: nothing copied", waitEnded("the release lock")), false, activity.ResultFailed, "copy"},
-		{other, false, activity.ResultFailed, "copy"},
-		{refusal, true, activity.ResultFailed, "copy"},
-		{interrupt, true, activity.ResultFailed, "copy"},
-		{busy, true, activity.ResultFailed, "copy"},
+		{doorMarked(errors.New("a vet refused"), refusedForNow), false, remote.CheckStartAgain, activity.ResultRefused, "", remote.CheckStartAgain},
+		{doorMarked(errors.New("a vet refused"), refusedToFix), false, remote.CheckRefusedExit, activity.ResultRefused, "", remote.CheckRefusedExit},
+		{doorMarked(errors.New("the vets' wait"), waitRanOut), false, remote.LockGaveUpExit, activity.ResultBusy, "", remote.LockGaveUpExit},
+		{other, false, 1, activity.ResultFailed, "copy", 1},
+		{refusal, true, 1, activity.ResultFailed, "copy", 1},
+		{interrupt, true, 130, activity.ResultFailed, "copy", 130},
+		// Past its first change a wait that gave up is no "nothing changed".
+		{busy, true, remote.LockGaveUpExit, activity.ResultFailed, "copy", 1},
+		{load, true, 1, activity.ResultFailed, "copy", 1},
 	} {
-		if r, s := resultOf(c.err, c.changed, "copy"); r != c.result || s != c.step {
-			t.Errorf("%v (changed %v): %s %q, want %s %q", c.err, c.changed, r, s, c.result, c.step)
+		if r, s, exit := resultOf(c.err, c.changed, "copy", c.code); r != c.result || s != c.step || exit != c.exit {
+			t.Errorf("%v (changed %v, exit %d): %s %q exit %d, want %s %q exit %d", c.err, c.changed, c.code, r, s, exit, c.result, c.step, c.exit)
 		}
 	}
 }

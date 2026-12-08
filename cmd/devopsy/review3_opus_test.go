@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -9,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
-	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 )
 
@@ -49,29 +47,6 @@ func TestReview3OpusAHooksImportLeavesUpWhatTheRecordKeepsDown(t *testing.T) {
 	rec, _ := readSyncRecord(filepath.Join(dev, "current"))
 	if stopped := strings.Fields(readString(s.log + ".stopped.shop-dev")); !slices.Contains(stopped, "db") {
 		t.Errorf("a partial sync whose hook's own import of db completed: db, which the record keeps down under the mark (%s, record %v), runs (stopped: %v)\n%s", m.Code, rec.stops, stopped, out)
-	}
-}
-
-// Review 3 bug: a Go operation's end and its exit read a door's wait that ran out apart. resultOf
-// reads the door's mark (waitMarked) as busy at any site before the first change, while failErr
-// exits 75 only where the site marked it (lockGaveUp): a project user's import whose second load,
-// the uid map it takes after the tar's check (ownMap), or the ps its stop starts with
-// (stopSet's upServices, every in-process compose call loads the project), meets the door's wait
-// running out ends busy with exit 1. a842df8 marked the check phase's load alone.
-func TestReview3OpusBusyEndsWith75(t *testing.T) {
-	t.Parallel()
-	// A project's load whose ask for the uids ran out, as setUIDs returns it (exitOf).
-	load := &cli.ExitError{Code: 1, Err: fmt.Errorf("the uids of shop/prod: %w", doorSaid("the door gave no uids", waitRanOut))}
-	for _, err := range []error{
-		// runImport's ownMap, in its tar phase.
-		fmt.Errorf("this environment's own uids, which its data takes: %w: nothing imported", load),
-		// stopSet's upServices, before anything stops (before).
-		fmt.Errorf("docker compose ps: %w: nothing imported", load),
-	} {
-		result, _ := resultOf(err, false, phaseTar)
-		if code := failErr(err); (result == activity.ResultBusy) != (code == remote.LockGaveUpExit) {
-			t.Errorf("%v: ends %s with exit %d: busy is exit %d, and exit %d busy", err, result, code, remote.LockGaveUpExit, remote.LockGaveUpExit)
-		}
 	}
 }
 

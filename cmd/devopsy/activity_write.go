@@ -647,10 +647,10 @@ func (op *goOp) ok() int {
 // fail says err as failErr does and ends op by it (resultOf), its exit failErr's.
 func (op *goOp) fail(err error) int { return op.exit(err, failErr(err)) }
 
-// exit ends op by err (resultOf), said already, with code, its process's exit, which it returns:
-// ok for a nil err.
+// exit ends op by err (resultOf), said already, with code, its process's exit as its caller made
+// it, and returns the exit resultOf gives with the end: ok for a nil err.
 func (op *goOp) exit(err error, code int) int {
-	result, step := resultOf(err, op.changed, op.phase)
+	result, step, code := resultOf(err, op.changed, op.phase, code)
 	op.end(result, step, code, nil)
 	return code
 }
@@ -658,7 +658,7 @@ func (op *goOp) exit(err error, code int) int {
 // exitRefusing is exit, its code refused where op ends refused (resultOf): one decision for
 // the end and the exit, so neither a failure nor a cancel exits as a refusal.
 func (op *goOp) exitRefusing(err error, code, refused int) int {
-	result, step := resultOf(err, op.changed, op.phase)
+	result, step, code := resultOf(err, op.changed, op.phase, code)
 	if result == activity.ResultRefused {
 		code = refused
 	}
@@ -693,29 +693,34 @@ func (op *goOp) failedDown(step string, names []string, code int) int {
 	return code
 }
 
-// resultOf is a Go operation's result for the error it ends with, by what the error is marked
-// where it was made, and whether the operation changed anything yet: before its first change, a
+// resultOf is a Go operation's end and its exit for the error it ends with, from the exit its
+// caller made of it (code: failErr's, or a check's), in one reading, by what the error is marked
+// where it was made and whether the operation changed anything yet: before its first change, a
 // refusal (report.Refusal, a door's of either kind, doorKindOf) refused, an interrupt
-// (errInterrupted, the session gone too: sessionEnded) cancelled, a wait that gave up where its
-// site marked it so (exit 75, lockGaveUp, or the door's answer that its wait ran out, waitMarked)
-// busy, as failErr exits; any other failed, a wait no site marked included, and every one past
-// the first change, its step the phase it was in.
-func resultOf(err error, changed bool, phase string) (result, step string) {
+// (errInterrupted, the session gone too: sessionEnded) cancelled, a wait that gave up (waitEnded,
+// the door's answer that its wait ran out too, whatever its site marked, or exit 75) busy; any
+// other failed, and every one past the first change, its step the phase it was in. Busy exits
+// remote.LockGaveUpExit, and nothing else does: an operation knows whether it changed anything,
+// which no site's mark does.
+func resultOf(err error, changed bool, phase string, code int) (result, step string, exit int) {
 	if err == nil {
-		return activity.ResultOK, ""
+		return activity.ResultOK, "", code
 	}
 	if !changed {
 		var e *cli.ExitError
 		switch k := doorKindOf(err); {
 		case k == refusedToFix, k == refusedForNow:
-			return activity.ResultRefused, ""
+			return activity.ResultRefused, "", code
 		case errors.Is(err, errInterrupted), errors.As(err, new(sessionEnded)):
-			return activity.ResultCancelled, ""
-		case errors.As(err, new(waitMarked)), errors.As(err, &e) && e.Code == remote.LockGaveUpExit:
-			return activity.ResultBusy, ""
+			return activity.ResultCancelled, "", code
+		case k == waitRanOut, errors.As(err, &e) && e.Code == remote.LockGaveUpExit:
+			return activity.ResultBusy, "", remote.LockGaveUpExit
 		}
 	}
-	return activity.ResultFailed, phase
+	if code == remote.LockGaveUpExit {
+		code = 1
+	}
+	return activity.ResultFailed, phase, code
 }
 
 // goNote writes a note of kind on the environment at base, in this devopsy's operation (its
