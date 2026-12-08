@@ -2,6 +2,7 @@ package main
 
 import (
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -100,5 +101,52 @@ func TestReview1MythosFirstLineOfAHolderCutBeforeItsCopyMakesServices(t *testing
 	if left := fakeDown(s, "shop-dev"); strings.Join(left, " ") != "app db" || len(mythosNotes(ls, activity.KindStartedAgain, "shop/dev")) > 0 {
 		t.Errorf("a child down before a sync that copied nothing has its services made by the next snapshot: %q still down, started-again notes %+v\n%s\n%s",
 			left, mythosNotes(ls, activity.KindStartedAgain, "shop/dev"), next, docker)
+	}
+}
+
+// Bug: a push interrupted once it stopped the parent's services (its session gone, the
+// watcher's signal), whose start of them again then fails, ends cancelled, "the copy to <child>
+// cancelled before anything was copied", with no down on its end and no left-down note:
+// resultOf reads changed as the copy's first write alone, and finish passes what is down only
+// after a complete copy. The parent's services stay down under an end that says nothing live
+// changed (docs/activity.md's cancelled), where internals/activity.md has an end carry what it
+// left down whatever its result.
+func TestReview1MythosPushCancelledWithTheParentsServicesDown(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	// The parent's stop alone held, once its services are stopped: the child's is not.
+	held := filepath.Join(t.TempDir(), "stopped")
+	write(t, s.log+".shop-prod", "FAKE_STOPPED_WAIT="+held+"\n", 0o644)
+	before := len(activityLines(t, host))
+	cmd, out := s.start([]string{"FAIL_START=shop-prod"}, nil, "@dev", "--sync", "--yes")
+	waitFile(t, held, "the push's stop of the parent's services", startWait, out.String)
+	push, err := strconv.Atoi(strings.TrimSpace(readString(held)))
+	if err != nil {
+		t.Fatalf("the push's pid: %v", err)
+	}
+	// The push's devopsy interrupted, as the watcher of its session gone does it.
+	if err := syscall.Kill(push, syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	write(t, held+".go", "", 0o644)
+	_ = cmd.Wait()
+	if left := fakeDown(s, "shop-prod"); len(left) == 0 {
+		t.Fatalf("the parent's services all run: the case is not staged\n%s", out.String())
+	}
+	ls := activityLines(t, host)[before:]
+	end := mythosEnd(ls, activity.KindPush, "shop/prod")
+	if end == nil {
+		t.Fatalf("no end of the push:\n%s", out.String())
+	}
+	if end.Result == activity.ResultFailed && end.Step == pushCopy {
+		t.Fatalf("the push copied before its interrupt (%s %s): the case is not staged\n%s", end.Result, end.Step, out.String())
+	}
+	if len(end.Down) == 0 || len(mythosNotes(ls, activity.KindLeftDown, "shop/prod")) == 0 {
+		t.Errorf("a push interrupted with the parent's services stopped, their start failing, ends %s (%q) with down %v and %d left-down notes: %v stay down\n%s",
+			end.Result, end.Msg, end.Down, len(mythosNotes(ls, activity.KindLeftDown, "shop/prod")), fakeDown(s, "shop-prod"), out.String())
 	}
 }
