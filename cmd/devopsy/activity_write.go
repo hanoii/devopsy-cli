@@ -344,10 +344,15 @@ func activatingID(base string) (id string, there bool) {
 // parent's stop lines), else before. None for another kind, or a --no-code restore that left
 // neither (its kind's own cut words).
 func sweptAt(base string, start activity.Line, state envState) (at, prev, mark string) {
+	idIn := func(path string) string {
+		data, _ := os.ReadFile(path)
+		return strings.TrimSpace(string(data))
+	}
 	switch start.Kind {
 	case activity.KindSync, activity.KindReset:
-		// A reset cut in its wipe, by its file alone (WipingCut reads the lock, the sweeper's).
-		if start.Kind == activity.KindReset && fileExists(filepath.Join(base, remote.SyncWipingFile)) {
+		// A reset cut in its own wipe, by the id its file names (WipingCut reads the lock, the
+		// sweeper's): beside another's, it was cut before its claim.
+		if start.Kind == activity.KindReset && start.Op != "" && idIn(filepath.Join(base, remote.SyncWipingFile)) == start.Op {
 			return activity.AtWipe, "", ""
 		}
 		switch {

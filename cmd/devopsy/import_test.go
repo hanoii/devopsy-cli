@@ -2137,6 +2137,13 @@ func TestResetCutDuringItsWipe(t *testing.T) {
 		t.Fatalf("release (%d):\n%s", code, out)
 	}
 	dev := filepath.Join(s.root, "shop", "dev")
+	// A reset whose wipe fails leaves its wipe's file, naming the reset's sync (the activity's
+	// sweep tells its own wipe from another's by it).
+	write(t, s.log+".shop-dev", "FAIL_DOWN=1\n", 0o644)
+	if out, code := s.run(nil, "@dev", "--reset", "--yes"); code == 0 || !remote.SyncIDPattern.MatchString(strings.TrimSpace(readString(filepath.Join(dev, remote.SyncWipingFile)))) {
+		t.Errorf("a reset whose wipe failed (%d): its wipe's file %q\n%s", code, readString(filepath.Join(dev, remote.SyncWipingFile)), out)
+	}
+	os.Remove(s.log + ".shop-dev")
 	// What a reset cut in its wipe leaves: its mark and its wipe's.
 	write(t, filepath.Join(dev, remote.SyncIncompleteFile), remote.IncompleteLine("2026-11-29 20:00:00", "devopsy@one:prod", remote.IncompleteCopy, "the copy was cut", ""), 0o644)
 	write(t, filepath.Join(dev, remote.SyncWipingFile), "", 0o644)

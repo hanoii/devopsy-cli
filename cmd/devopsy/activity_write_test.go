@@ -227,7 +227,7 @@ func TestActivitySweepSyncs(t *testing.T) {
 		{activity.KindSync, `,"parent":"vm1:prod"`, map[string]string{remote.SyncIncompleteFile: remote.IncompleteLine("2026-11-30 09:00:00", "vm1:prod", remote.IncompleteCopy, "the copy was cut", "1764500000.000001")}, activity.AtBefore, ""},
 		// Its own files under another's mark (an earlier holder's, kept by its settle).
 		{activity.KindSync, `,"parent":"vm1:prod"`, map[string]string{remote.SyncTakenFile: "vm1:prod 1764597611.3fa2c1\n", remote.SyncIncompleteFile: remote.IncompleteLine("2026-11-30 09:00:00", "vm1:prod", remote.IncompleteCopy, "the copy was cut", "1764500000.000001")}, activity.AtData, ""},
-		{activity.KindReset, `,"parent":"vm1:prod"`, map[string]string{remote.SyncStartedFile: "vm1:prod 1764597611.3fa2c1\n", remote.SyncWipingFile: ""}, activity.AtWipe, ""},
+		{activity.KindReset, `,"parent":"vm1:prod"`, map[string]string{remote.SyncStartedFile: "vm1:prod 1764597611.3fa2c1\n", remote.SyncWipingFile: "1764597611.3fa2c1\n"}, activity.AtWipe, ""},
 		// Past its complete copy, its finish accepted (in its run step): the last sync is its own,
 		// by id, never another's.
 		{activity.KindSync, `,"parent":"vm1:prod"`, map[string]string{remote.SyncedFile: "2026-12-01 14:02:12\tvm1:prod\tsame\t1764597611.3fa2c1\n"}, activity.AtCopied, ""},
@@ -512,6 +512,31 @@ func TestResultOf(t *testing.T) {
 	} {
 		if r, s := resultOf(c.err, c.changed, "copy"); r != c.result || s != c.step {
 			t.Errorf("%v (changed %v): %s %q, want %s %q", c.err, c.changed, r, s, c.result, c.step)
+		}
+	}
+}
+
+// A reset is swept in its wipe only when the wipe's file names it (its sync's id): beside
+// another reset's wipe, whose files or mark name that one, it was cut before its claim.
+func TestActivitySweepOfAResetBesideAnothersWipe(t *testing.T) {
+	t.Parallel()
+	env, host := activityHost(t)
+	const other = "1764500000.000001"
+	for _, c := range []struct {
+		what  string
+		files map[string]string
+	}{
+		{"another reset's files", map[string]string{remote.SyncWipingFile: other + "\n", remote.SyncStartedFile: "vm1:prod " + other + "\n"}},
+		{"another reset's mark, its files settled", map[string]string{remote.SyncWipingFile: other + "\n", remote.SyncIncompleteFile: remote.IncompleteLine("2026-11-30 09:00:00", "vm1:prod", remote.IncompleteCopy, "the reset from vm1:prod was cut in its wipe", other)}},
+		{"another reset's settled mark", map[string]string{remote.SyncWipingFile: other + "\n", remote.SyncIncompleteFile: remote.IncompleteLine("2026-11-30 09:00:00", "vm1:prod", remote.IncompleteSettled, "a sync's holder ended before it decided: the data may be anything from untouched to complete", other)}},
+	} {
+		base := t.TempDir()
+		for name, text := range c.files {
+			write(t, filepath.Join(base, name), text, 0o600)
+		}
+		l := sweptRecord(t, env, host, base, activity.KindReset, time.Now().Add(-time.Minute), `,"op":"1764597611.3fa2c1","parent":"vm1:prod"`)
+		if l.At != activity.AtBefore {
+			t.Errorf("a reset killed before its claim beside %s: swept at %q (%q), want %q", c.what, l.At, l.Msg, activity.AtBefore)
 		}
 	}
 }

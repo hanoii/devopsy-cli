@@ -1115,9 +1115,11 @@ func wipeData(p place) error {
 		who = "@" + to
 	}
 	report.Info("resetting " + who + ": every container and volume goes and mnt is emptied; its shared/.env stays")
-	// From here to its end a cut leaves what only a reset completes.
+	// From here to its end a cut leaves what only a reset completes, the file naming the reset
+	// (its sync's id) for the activity's sweep.
+	id := os.Getenv(remote.SyncIDEnv)
 	wiping := filepath.Join(p.base, remote.SyncWipingFile)
-	if err := os.WriteFile(wiping, nil, 0o600); err != nil {
+	if err := os.WriteFile(wiping, []byte(id+"\n"), 0o600); err != nil {
 		return err
 	}
 	if err := removeLeft(composeName(p.cwd), remote.TaskImport); err != nil {
@@ -1128,7 +1130,6 @@ func wipeData(p place) error {
 	}
 	// The sync's task, so a holder deciding meanwhile removes it
 	// (endWriters): no write outlives its sync.
-	id := os.Getenv(remote.SyncIDEnv)
 	wipe := newContainer("sync", composeName(p.cwd), id+"-wipe", remote.SyncTask(id))
 	if err := emptyMnt(context.Background(), p.projectDir, wipe); err != nil {
 		return err

@@ -75,7 +75,8 @@ const (
 	SyncIncompleteFile = ".devopsy-sync.incomplete"
 	// SyncWipingFile marks a reset's wipe from its start to its end (wipeData): left, the
 	// reset was cut while it took the containers down and emptied mnt, before it gave the
-	// owners back, which only a reset completes.
+	// owners back, which only a reset completes. It names that reset's sync id, for the
+	// activity's sweep.
 	SyncWipingFile = ".devopsy-sync.wiping"
 	// SyncImportingFile says an --import holds the environment's release
 	// lock (ImportScript writes it once it holds it, and removes it on
