@@ -460,8 +460,8 @@ func TestInheritWriteFailsWhenTakesCannotBeRead(t *testing.T) {
 }
 
 // An --inherit writes its one activity line right after its file's mv, ok and naming the keys
-// written, read before: whatever ends the script after (here its stdout gone, which the takes
-// lines it prints then fail on), the line says the write it made, and none comes after it.
+// written, read before: whatever ends the script after (here its stdout open for reading only,
+// which it fails on), the line says the write it made, and none comes after it.
 func TestInheritLineFollowsItsWrite(t *testing.T) {
 	t.Parallel()
 	root, bin := t.TempDir(), t.TempDir()
@@ -482,7 +482,7 @@ func TestInheritLineFollowsItsWrite(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	cmd := exec.Command("sh", "-c", "exec >&-\n"+InheritWriteScript(tg, nil, "", "vm1:prod"))
+	cmd := exec.Command("sh", "-c", "exec 1</dev/null\n"+InheritWriteScript(tg, nil, "", "vm1:prod"))
 	cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_ACTIVITY=" + lines}
 	cmd.Stdin = strings.NewReader(GatedInput("A='new'\n"))
 	out, err := cmd.CombinedOutput()
