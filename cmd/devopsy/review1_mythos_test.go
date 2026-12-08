@@ -225,3 +225,91 @@ func TestReview1MythosResetWhoseServicesWereNotMadeNotesNoneDown(t *testing.T) {
 			end.Result, end.Msg, end.Down, len(mythosNotes(ls, activity.KindLeftDown, "shop/dev")), fakeDown(s, "shop-dev"), out)
 	}
 }
+
+// A holder's start comes before its wait for the child's release lock, so the wait has its end
+// whatever comes of it: given up, busy with exit 75; its session gone meanwhile, cancelled by
+// its watcher, once, the script's own exit after it writing none; the lock had, the sync's own.
+// Its record is there through the wait and gone at its end (its lock is the fake flock's
+// here: TestActivitySweep has a held record skipped). The lock is busy only for the holder: a
+// sync's first wait for it is the write of what it inherits, which writes no line.
+func TestReview1MythosHolderWaitingForTheLock(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		mode, flock string
+		want, exit  string
+	}{
+		{"given up", "1", activity.ResultBusy, "75"},
+		{"had", "0", activity.ResultOK, ""},
+		{"its session gone", "1", activity.ResultCancelled, ""},
+	} {
+		t.Run(c.mode, func(t *testing.T) {
+			t.Parallel()
+			s, host := activitySetup(t)
+			s.releaseProd(nil)
+			if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+				t.Fatalf("dev (%d):\n%s", code, out)
+			}
+			// The release lock (fd 9) is free for the first script that asks (the inherit's
+			// write) and held for the second, the holder, whose wait takes until waited.go.
+			dir := t.TempDir()
+			asked, waited := filepath.Join(dir, "asked"), filepath.Join(dir, "waited")
+			s.fake("flock", "#!/bin/sh\n"+testfile.Waits+`echo "flock $*" >> "$DOCKER_LOG"
+case "$*" in
+  '-n 9') echo asked >>`+remote.Quote(asked)+`; [ "$(wc -l <`+remote.Quote(asked)+` | tr -d ' ')" != 2 ] || exit 1 ;;
+  '-w 600 9') : >`+remote.Quote(waited)+`; waitFor `+remote.Quote(waited+".go")+` 20; exit `+c.flock+` ;;
+esac
+exit 0
+`)
+			dev := filepath.Join(s.root, "shop", "dev")
+			before := len(activityLines(t, host))
+			cmd, out := s.start(nil, nil, "@dev", "--sync", "--yes")
+			waitFile(t, waited, "the holder's wait for the lock", startWait, out.String)
+			ends := func() (n int, last activity.Line) {
+				for _, l := range activityLines(t, host)[before:] {
+					if l.Kind == activity.KindSync && l.Phase == activity.PhaseEnd {
+						n, last = n+1, l
+					}
+				}
+				return n, last
+			}
+			records := 0
+			for _, r := range activity.Records(dev) {
+				if r.Kind == activity.KindSync && !r.New && !r.Taken {
+					records++
+				}
+			}
+			if n, _ := ends(); records != 1 || n != 0 {
+				t.Errorf("the holder waiting for the lock: %d records of its own, %d ends; want its record and no end yet\n%s", records, n, out.String())
+			}
+			if c.want == activity.ResultCancelled {
+				// The operator killed outright: the session's end reaches the watcher.
+				_ = cmd.Process.Kill()
+				_ = cmd.Wait()
+				for start := time.Now(); ; time.Sleep(50 * time.Millisecond) {
+					if n, _ := ends(); n > 0 {
+						break
+					}
+					if time.Since(start) > 20*time.Second {
+						t.Fatalf("the watcher never ended the holder whose session went:\n%s", out.String())
+					}
+				}
+			}
+			write(t, waited+".go", "", 0o644)
+			_ = cmd.Wait()
+			// The script's exit, its record gone with its end.
+			for start := time.Now(); len(activity.Records(dev)) > 0; time.Sleep(50 * time.Millisecond) {
+				if time.Since(start) > 20*time.Second {
+					t.Fatalf("the holder's record stayed: %v\n%s", activity.Records(dev), out.String())
+				}
+			}
+			n, end := ends()
+			exit := ""
+			if end.Exit != nil {
+				exit = strconv.Itoa(*end.Exit)
+			}
+			if n != 1 || end.Result != c.want || exit != c.exit {
+				t.Errorf("the holder's ends: %d, the last %s exit %q; want one, %s exit %q\n%s", n, end.Result, exit, c.want, c.exit, out.String())
+			}
+		})
+	}
+}
