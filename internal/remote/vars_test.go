@@ -489,7 +489,14 @@ func TestInheritLineFollowsItsWrite(t *testing.T) {
 	if got := readFile(filepath.Join(base, "shared", InheritFile)); got != "A='new'\n" {
 		t.Fatalf("the inherited variables: %q (%v)\n%s", got, err, out)
 	}
-	if got := strings.TrimSpace(readFile(lines)); !strings.HasPrefix(got, "line inherit ") || strings.Contains(got, "\n") ||
+	// The lock's own sweep (heldAlone) runs before the write: the write's lines are the rest.
+	var written []string
+	for _, l := range strings.Split(strings.TrimSpace(readFile(lines)), "\n") {
+		if !strings.HasPrefix(l, "sweep ") {
+			written = append(written, l)
+		}
+	}
+	if got := strings.Join(written, "\n"); !strings.HasPrefix(got, "line inherit ") || strings.Contains(got, "\n") ||
 		!strings.Contains(got, "--result ok --exit 0 --parent vm1:prod --changed A") {
 		t.Errorf("the write's activity (%v): %q, want one line, ok, naming A", err, got)
 	}
