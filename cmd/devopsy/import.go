@@ -95,7 +95,7 @@ func runImport(cwd string, args []string) int {
 		return op.fail(fmt.Errorf("%w: nothing imported", err))
 	}
 	var prior syncRecord
-	// inSync: a data hook's own import inside the sync whose mark is there (importOnTarget).
+	// inSync: a data hook's own import inside its sync (importInSync).
 	inSync := false
 	if onTarget {
 		var err error
@@ -278,8 +278,8 @@ func runImport(cwd string, args []string) int {
 	// From its mark on, every failure is a change's (resultOf).
 	op.phase, op.changed = phaseWrite, true
 	run := importRun{cwd: cwd, base: base, projectDir: projectDir, name: name, spool: spool, rel: rel, record: record,
-		services: services, custom: s.Copy == cli.CopyCustom, onTarget: onTarget, wasUp: wasUp,
-		tar: it, owners: owners, set: set, stopped: stopped, imgs: imgs, prior: prior, uidMap: idmap}
+		services: services, custom: s.Copy == cli.CopyCustom, onTarget: onTarget, wasUp: wasUp, inSync: inSync,
+		tar: it, owners: owners, set: set, stopped: stopped, restore: restore, imgs: imgs, prior: prior, uidMap: idmap}
 	timer := report.Default().Timer()
 	if err := run.write(ctx); err != nil {
 		err = interrupted(ctx, err)
@@ -295,6 +295,13 @@ func runImport(cwd string, args []string) int {
 		timer.Stop("imported " + name)
 	}
 	return code
+}
+
+// importInSync is whether this import, in the environment at base, is a data hook's own inside
+// its sync: the sync of its op claimed the environment (childClaimed).
+func importInSync(base string) bool {
+	op := invocationOp()
+	return op != "" && childClaimed(base, op)
 }
 
 // importOnTarget is what a target's import does under the release lock
@@ -314,15 +321,14 @@ func importOnTarget(cwd, base, name string, services []cli.SyncService) (prior s
 	// lock-taker waits for it instead of racing it (Docker finishes a
 	// stop whose client went).
 	composeLock = os.NewFile(9, "release lock")
-	if m := readMark(base); m != nil {
-		switch op := invocationOp(); {
+	// A data hook's own import inside its sync, by the sync's claim on the environment (its op,
+	// childClaimed), whatever mark is there: part of that sync, whose end decides what the data
+	// is. It ends no leftover writer: the sync's own hook, its caller, is one.
+	inSync = importInSync(base)
+	if m := readMark(base); m != nil && !inSync {
+		switch {
 		case m.IsRestore():
 			return syncRecord{}, false, report.Refused(errors.New("the restore of snapshot " + m.From + " did not complete, and only a restore completes it: nothing imported"))
-		case !m.IsImport() && op != "" && (m.Op == op || childClaimed(base, op)):
-			// A data hook's own import inside the sync that completes this mark (its op: the
-			// mark's, or the sync claiming the environment over an earlier one's): part of that
-			// sync, going on under the mark.
-			inSync = true
 		case !m.IsImport():
 			return syncRecord{}, false, report.Refused(errors.New("this environment's data is from a sync that did not complete, and only a sync completes it: nothing imported"))
 		case m.From != name:
@@ -476,12 +482,17 @@ type importRun struct {
 	cwd, base, projectDir, name, spool, rel, record string
 	services                                        []cli.SyncService
 	custom, onTarget, wasUp                         bool
-	tar                                             importTar
-	owners                                          map[string]string
-	set                                             []cli.Stopped
-	stopped                                         []string
-	imgs                                            *images.Set
-	prior                                           syncRecord
+	// inSync: a data hook's own import inside its sync (importInSync), which starts only what it
+	// stopped itself (restore) and leaves the record's other stops and the mark to its sync.
+	inSync  bool
+	tar     importTar
+	owners  map[string]string
+	set     []cli.Stopped
+	stopped []string
+	// restore starts what it stopped itself, its own stop lines with them (stopSet).
+	restore func() error
+	imgs    *images.Set
+	prior   syncRecord
 	// uidMap is the environment's own uids, which what it extracts takes.
 	uidMap uids.Map
 }
@@ -555,10 +566,19 @@ func (r importRun) complete(op *goOp, down func() error) int {
 				report.Fail(stopErr)
 			}
 			op.phase = phaseLand
-			return op.exit(err, failErr(fmt.Errorf("the import of %s completed, but %w: what it stopped stays down, and the mark until an import of %s completes", r.name, err, r.name),
+			return op.exit(err, failErr(fmt.Errorf("the import of %s completed, but %w: what it stopped stays down, and the mark until %s completes", r.name, err, r.completer()),
 				offer(report.Fix, "once that is fixed (the registry, Docker), accept the data and start them:", sessionHint(r.cwd).On(cli.ImportFlag+" "+r.name+" --resolved"),
 					"once that is fixed (the registry, Docker), accept the data and start them with "+cli.ImportFlag+"'s --resolved on this environment")))
 		}
+	}
+	if r.inSync {
+		// Inside its sync, only what it stopped itself comes back: the record's other stops and
+		// the mark are its sync's, whose finish decides.
+		if err := r.restore(); err != nil {
+			code := failErr(fmt.Errorf("%w: the import completed inside its sync, and what it stopped did not all come back", err))
+			return op.leftDown(r.stopped, code)
+		}
+		return op.exit(downErr, code)
 	}
 	if err := restoreServices(r.cwd, r.services, restoreOpts{recreate: r.imgs != nil, written: []string{r.name}}); err != nil {
 		code := failErr(report.Wrapf([]report.Remedy{offer(report.Fix, "start them:", sessionHint(r.cwd).On(cli.ImportFlag+" "+r.name+" --resolved"), "start them with "+cli.ImportFlag+"'s --resolved on this environment")}, "%w: the import completed, and what it stopped did not all come back: the mark stays until it does", err))
@@ -662,8 +682,17 @@ func (r importRun) failed(cause error) int {
 		report.Fail(&report.Failure{Msg: "the import of " + r.name + " did not complete: its data may be partial, and " + what, Remedies: fixes})
 		return exit
 	}
-	report.Say(report.ErrorLevel, "the import of "+r.name+" did not complete: its data may be partial, and "+what+": nothing runs on it until an import of "+r.name+" completes", nil, seeHint(sessionHint(r.cwd), "the ways out", "--status"))
+	report.Say(report.ErrorLevel, "the import of "+r.name+" did not complete: its data may be partial, and "+what+": nothing runs on it until "+r.completer()+" completes", nil, seeHint(sessionHint(r.cwd), "the ways out", "--status"))
 	return exit
+}
+
+// completer is what completes the data r leaves partial, in words: inside its sync that sync,
+// else an import of its service.
+func (r importRun) completer() string {
+	if r.inSync {
+		return "the sync it is part of"
+	}
+	return "an import of " + r.name
 }
 
 // clearImportMark removes the environment's mark at base while it is

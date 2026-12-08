@@ -413,7 +413,7 @@ func sweptAt(base string, start activity.Line, state envState) (at, prev, mark s
 			return activity.AtData, "", ""
 		case len(state.leftStops) > 0:
 			return stoppedUnder(state)
-		case m != nil && !m.IsImport() && start.Op != "" && (m.Op == start.Op || state.filesID == start.Op):
+		case m != nil && start.Op != "" && (m.Op == start.Op || state.filesID == start.Op):
 			return "", "", ""
 		}
 		return activity.AtBefore, "", ""
