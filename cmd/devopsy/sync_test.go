@@ -3963,21 +3963,21 @@ func TestClaimWrite(t *testing.T) {
 	// its time and says its own why, unless told to keep it.
 	mark := filepath.Join(base, remote.SyncIncompleteFile)
 	write(t, mark, remote.IncompleteLine("2026-10-01 00:00:00", "x", remote.IncompleteCopy, "cut", ""), 0o644)
-	if err := markIncomplete(base, "", remote.IncompleteFinish, "refused", "", true); err != nil || readString(mark) != "2026-10-01 00:00:00\tx\tcopy\tcut\n" {
+	if err := markIncomplete(base, "", remote.IncompleteFinish, "refused", "", true); err != nil || readString(mark) != "2026-10-01 00:00:00\tx\tcopy\tcut\t\n" {
 		t.Errorf("kept mark %q (%v)", readString(mark), err)
 	}
-	if err := markIncomplete(base, "", remote.IncompleteFinish, "refused", "", false); err != nil || readString(mark) != "2026-10-01 00:00:00\tvm1:prod\tfinish\trefused\n" {
+	if err := markIncomplete(base, "", remote.IncompleteFinish, "refused", "", false); err != nil || readString(mark) != "2026-10-01 00:00:00\tvm1:prod\tfinish\trefused\t\n" {
 		t.Errorf("mark %q (%v)", readString(mark), err)
 	}
 	// An import's mark names its service. A sync's replaces it even when
 	// told to keep one, its time kept: the data is partly a sync's from
 	// then on, and only a sync clears it.
 	write(t, mark, remote.IncompleteLine("2026-10-02 00:00:00", "db", remote.IncompleteImport, "cut", ""), 0o644)
-	if err := markIncomplete(base, "", remote.IncompleteSettled, "killed", "", true); err != nil || readString(mark) != "2026-10-02 00:00:00\tvm1:prod\tsettled\tkilled\n" {
+	if err := markIncomplete(base, "", remote.IncompleteSettled, "killed", "", true); err != nil || readString(mark) != "2026-10-02 00:00:00\tvm1:prod\tsettled\tkilled\t\n" {
 		t.Errorf("a sync's mark over an import's %q (%v)", readString(mark), err)
 	}
 	os.Remove(mark)
-	if err := markIncomplete(base, "db", remote.IncompleteImport, "cut", "", false); err != nil || !strings.HasSuffix(readString(mark), "\tdb\timport\tcut\n") {
+	if err := markIncomplete(base, "db", remote.IncompleteImport, "cut", "", false); err != nil || !strings.HasSuffix(readString(mark), "\tdb\timport\tcut\t\n") {
 		t.Errorf("an import's mark %q (%v)", readString(mark), err)
 	}
 }
