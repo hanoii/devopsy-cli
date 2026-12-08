@@ -745,7 +745,7 @@ func TestActivityOfSyncsLeavingServicesDown(t *testing.T) {
 	if left := fakeDown(s, "shop-prod"); len(left) == 0 {
 		t.Fatalf("the parent's services all run: the case is not staged")
 	}
-	if push := syncEnd(ls, activity.KindPush, "shop/prod"); code != 1 || push == nil || push.Result != activity.ResultFailed || push.Step != pushStart || len(push.Down) == 0 ||
+	if push := syncEnd(ls, activity.KindPush, "shop/prod"); code != 1 || push == nil || push.Result != activity.ResultFailed || push.Step != phaseStart || len(push.Down) == 0 ||
 		len(notesOf(ls, activity.KindLeftDown, "shop/prod")) != 1 || !strings.HasSuffix(push.Msg, strings.Join(push.Down, ", ")+" did not start again") {
 		t.Errorf("a push whose copy failed, the parent's services not started again (%d): its end %+v, %d left-down notes\n%s", code, push, len(notesOf(ls, activity.KindLeftDown, "shop/prod")), out)
 	}
@@ -801,10 +801,10 @@ func TestActivityOfAPushInterruptedLeavingServicesDown(t *testing.T) {
 	if end == nil {
 		t.Fatalf("no end of the push:\n%s", out.String())
 	}
-	if end.Result == activity.ResultFailed && end.Step == pushCopy {
+	if end.Result == activity.ResultFailed && end.Step == phaseCopy {
 		t.Fatalf("the push copied before its interrupt (%s %s): the case is not staged\n%s", end.Result, end.Step, out.String())
 	}
-	if end.Result != activity.ResultFailed || end.Step != pushStart || len(end.Down) == 0 || len(notesOf(ls, activity.KindLeftDown, "shop/prod")) != 1 {
+	if end.Result != activity.ResultFailed || end.Step != phaseStart || len(end.Down) == 0 || len(notesOf(ls, activity.KindLeftDown, "shop/prod")) != 1 {
 		t.Errorf("a push interrupted with the parent's services stopped, their start failing, ends %s (%q) with down %v and %d left-down notes: %v stay down\n%s",
 			end.Result, end.Msg, end.Down, len(notesOf(ls, activity.KindLeftDown, "shop/prod")), fakeDown(s, "shop-prod"), out.String())
 	}
@@ -1211,5 +1211,46 @@ func TestActivityOfAPushSignalledBeforeTheChildsClaim(t *testing.T) {
 		t.Fatalf("the sync did not end with nothing written: the case is not staged\n%s\n%s", got, readString(outFile.Name()))
 	case pe.Result != se.Result || pe.Result != activity.ResultCancelled:
 		t.Errorf("a push signalled before the child's claim ends %s, its sync %s: one sync, two outcomes\n%s\n%s", pe.Result, se.Result, got, readString(outFile.Name()))
+	}
+}
+
+// An export on a target is an operation of the log's, on the environment it reads, naming its
+// service: one that went through; a service the project has not, refused before anything
+// stopped; its stop failing; its tar failing; what it stopped not starting again once exported.
+func TestActivityOfExports(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	step := func(extra []string, want string, args ...string) []activity.Line {
+		t.Helper()
+		before := len(activityLines(t, host))
+		out, _ := s.run(extra, args...)
+		ls := activityLines(t, host)[before:]
+		if got := strings.Join(opsSummary(t, ls, 0), "\n"); got != want {
+			t.Errorf("%v %v:\n%s\nwant:\n%s\nsaid:\n%s", extra, args, got, want, out)
+		}
+		return ls
+	}
+	for _, l := range step(nil, "export start | export end ok", "@prod", "--export", "db") {
+		if l.Env != "shop/prod" || l.Service != "db" {
+			t.Errorf("%s %s: env %q, service %q", l.Kind, l.Phase, l.Env, l.Service)
+		}
+	}
+	step(nil, "export start | export end refused exit=1", "@prod", "--export", "nope")
+	step([]string{"FAIL_STOP=shop-prod"}, "export start | export end failed step=stop exit=1", "@prod", "--export", "db")
+	step([]string{"FAIL_TAR=1"}, "export start | export end failed step=export exit=1", "@prod", "--export", "db")
+	step([]string{"FAIL_START=shop-prod"}, "export start | left-down note | export end live-services-down exit=1", "@prod", "--export", "db")
+	// Killed outright in its tar, what it stopped left down: the next export ends it cut before
+	// its own start, and before it starts what it left.
+	// It starts what the export before left down first.
+	step([]string{"FAKE_KILL_EXPORT=1"}, "export start | started-again note", "@prod", "--export", "db")
+	before := len(activityLines(t, host))
+	out, code := s.run(nil, "@prod", "--export", "db")
+	var order []string
+	for _, l := range activityLines(t, host)[before:] {
+		order = append(order, strings.TrimSpace(l.Kind+" "+l.Phase+" "+l.Result+" "+l.At))
+	}
+	if want := "export end cut stopped, export start, started-again note, export end ok"; code != 0 || strings.Join(order, ", ") != want {
+		t.Errorf("an export after one killed in its tar (%d): %q, want %q\n%s", code, order, want, out)
 	}
 }

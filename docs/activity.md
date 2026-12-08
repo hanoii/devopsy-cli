@@ -7,7 +7,8 @@ and `--upgrade` makes it on a server set up before it.
 
 What writes to it so far, once the server was set up: a release, a
 rollback, a full or `--no-code` restore, a reload, a sync and a reset
-(on the child, and their copy on the parent), a line as each starts and
+(on the child, and their copy on the parent), an `--export` on a target,
+a line as each starts and
 one as it ends, with notes between them (the upload, the switch, a role
 taken, a pruning that failed, a mark written or cleared, services
 started again); `--inherit`, one line; and `--server-setup` and
@@ -142,6 +143,13 @@ after a complete copy its finish accepted, else `failed`, in its
 is ended `cut` by the next push or export from that parent, or the next
 command that locks it; with nothing left stopped on the parent, its words leave what reached
 the child to the child's own end.
+
+An `--export` on a target is an `export` of the environment it reads,
+naming its `service`. It changes no data there, so an interrupt is
+`cancelled` wherever it comes; what it stopped that did not start again
+is noted `left-down`, its end `live-services-down` once exported, else
+`failed` in its `start` step. One cut off is ended `cut` by the next
+push or export from that environment, or the next command that locks it.
 
 ## Kinds
 

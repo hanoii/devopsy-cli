@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 )
@@ -214,10 +215,10 @@ func TestCloneCheckCancelStopsNothing(t *testing.T) {
 
 // An export on a target cancelled during its reflink check (its session gone: the operator
 // killed) stops nothing, says "interrupted: nothing exported" and exits 130, as every
-// interrupt does.
+// interrupt does, its operation's end cancelled.
 func TestCloneCheckCancelExportsNothing(t *testing.T) {
 	t.Parallel()
-	s := newSyncSetup(t)
+	s, host := activitySetup(t)
 	s.releaseProd(nil)
 	s.logs()
 	wait := filepath.Join(t.TempDir(), "check")
@@ -237,6 +238,9 @@ func TestCloneCheckCancelExportsNothing(t *testing.T) {
 	docker, _ := s.logs()
 	if got := strings.TrimSpace(readString(exits)); got != "130" || strings.Contains(docker, " stop db") {
 		t.Errorf("an export cancelled during its reflink check exits %q, not 130, or stopped db:\n%s", got, docker)
+	}
+	if end := syncEnd(activityLines(t, host), activity.KindExport, "shop/prod"); end == nil || end.Result != activity.ResultCancelled || end.Exit == nil || *end.Exit != 130 {
+		t.Errorf("an export cancelled during its reflink check ends %+v, not cancelled with 130", end)
 	}
 }
 

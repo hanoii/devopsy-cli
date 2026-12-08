@@ -368,8 +368,19 @@ func sweptAt(base string, start activity.Line, state envState) (at, prev, mark s
 			return activity.AtStopped, "", mark
 		}
 		return activity.AtBefore, "", ""
-	case activity.KindPush:
-		// The parent's: it changes no data there, and its own stops are plain stop lines.
+	case activity.KindPush, activity.KindExport:
+		// The parent's, or the environment an export reads: it changes no data there, and its own
+		// stops are plain stop lines.
+		if len(state.leftStops) > 0 {
+			return activity.AtStopped, "", ""
+		}
+		return activity.AtBefore, "", ""
+	case activity.KindImport:
+		// Its own mark from its first write (markIncomplete, by its op), else its stops, plain stop
+		// lines as an export's.
+		if ownMark(start, state) {
+			return activity.AtData, "", ""
+		}
 		if len(state.leftStops) > 0 {
 			return activity.AtStopped, "", ""
 		}
@@ -414,6 +425,28 @@ func sweptAt(base string, start activity.Line, state envState) (at, prev, mark s
 	}
 	return activity.AtBefore, "", ""
 }
+
+// A Go operation's phases, the step its failure carries: a push's (check, prepare, stop, clone,
+// copy, streams, start, finish), an export's (check, stop, clone, export, start), an import's
+// (check, spool, tar, images, stop, write, land, start), a release snapshot's (tar), a removal's
+// (remove).
+const (
+	phaseCheck   = "check"
+	phasePrepare = "prepare"
+	phaseStop    = "stop"
+	phaseClone   = "clone"
+	phaseCopy    = "copy"
+	phaseStreams = "streams"
+	phaseStart   = "start"
+	phaseFinish  = "finish"
+	phaseExport  = "export"
+	phaseSpool   = "spool"
+	phaseTar     = "tar"
+	phaseImages  = "images"
+	phaseWrite   = "write"
+	phaseLand    = "land"
+	phaseRemove  = "remove"
+)
 
 // goOp is a Go operation's activity (a push's): its record in its environment's directory, made
 // and locked by this process, the lock kept on a file it holds open for the operation's life
@@ -604,7 +637,7 @@ func markNote(base, kind string, m *remote.Incomplete) {
 		l.Mark = m.Code
 		switch m.Code {
 		case remote.IncompleteImport:
-			l.Service = m.From
+			setService(l, m.From)
 		case remote.IncompleteRestore:
 			l.Snapshot = m.From
 		default:

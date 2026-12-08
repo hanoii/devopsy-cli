@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/remote"
@@ -19,33 +21,49 @@ import (
 // --export on the server: one service's data to stdout, its services stopped around the copy.
 
 // runExport implements devopsy --export <service>: its data on stdout,
-// everything said on stderr.
+// everything said on stderr. On a target it is an operation of the activity log's (export),
+// started once it catches signals and before its checks, so every return ends it.
 func runExport(cwd string, args []string) int {
 	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
 		return usage(nil, cli.WordsError(cli.ExportFlag, args, "<service>"))
 	}
 	name := args[0]
-	if term.IsTerminal(int(os.Stdout.Fd())) {
-		return fail(cli.ExportFlag + " writes " + name + "'s data to stdout: redirect it (> " + name + ".data) or pipe it (| devopsy " + cli.ImportFlag + " " + name + ")")
-	}
-	projectDir, services, err := cli.SyncServices(cwd, os.Environ())
+	projectDir, err := cli.FindProjectDir(cwd)
 	if err != nil {
 		return failErr(err)
+	}
+	base := filepath.Dir(cwd)
+	onTarget := cli.InRelease(projectDir)
+	// On a target, what an operation cut off here left (killed outright) is ended first, as cut,
+	// under the sync lock ExportScript holds (the release lock held shared, no script sweeps),
+	// before this export's own record is made: no start replaces a record, and settleStops
+	// starts what one left stopped after its cut, as a push sweeps.
+	if onTarget {
+		sweepHeld(base, "")
+	}
+	ctx, stop := interruptible()
+	defer stop()
+	op := startOp(projectDir, base, activity.KindExport, func(l *activity.Line) { setService(l, name) })
+	op.phase = phaseCheck
+	if term.IsTerminal(int(os.Stdout.Fd())) {
+		return op.fail(report.Refused(errors.New(cli.ExportFlag + " writes " + name + "'s data to stdout: redirect it (> " + name + ".data) or pipe it (| devopsy " + cli.ImportFlag + " " + name + ")")))
+	}
+	_, services, err := cli.SyncServices(cwd, os.Environ())
+	if err != nil {
+		return op.fail(err)
 	}
 	s, err := dataService(services, name)
 	if err != nil {
-		return failErr(err)
+		return op.fail(err)
 	}
 	// On a target, what a snapshot's take or a push killed outright left stopped starts again
-	// first (ExportScript holds the release lock shared and the sync lock), the operation that
-	// left it ended as cut before, as a push sweeps.
-	if cli.InRelease(projectDir) {
-		sweepHeld(filepath.Dir(cwd), "")
-		if err := settleStops(cwd, filepath.Dir(cwd)); err != nil {
-			return failErr(err)
+	// first (ExportScript holds the release lock shared and the sync lock).
+	if onTarget {
+		if err := settleStops(cwd, base); err != nil {
+			return op.fail(err)
 		}
 	}
-	if data, err := os.ReadFile(filepath.Join(filepath.Dir(cwd), remote.SyncIncompleteFile)); err == nil {
+	if data, err := os.ReadFile(filepath.Join(base, remote.SyncIncompleteFile)); err == nil {
 		if m := remote.ParseMark(string(data)); m.IsImport() {
 			report.Warn("the import of " + m.From + " into this environment did not complete: exporting the data as it is")
 		} else if m.IsRestore() {
@@ -54,8 +72,6 @@ func runExport(cwd string, args []string) int {
 			report.Warn("this environment's data is from a sync that did not complete: exporting it anyway")
 		}
 	}
-	ctx, stop := interruptible()
-	defer stop()
 	// From devopsy @<target> --export: its stdin is a pipe devopsy keeps
 	// open, with a heartbeat, so a session gone, even silently, stops
 	// the export and restores what it stopped.
@@ -69,11 +85,11 @@ func runExport(cwd string, args []string) int {
 	switch s.Copy {
 	case cli.CopyCustom:
 		if !isExecutable(dataHookFile(projectDir, "export")) {
-			return fail(fmt.Sprintf("%s is labeled %s=%s: the project needs an executable .devopsy/capabilities/%s/export", name, cli.DataCopyLabel, cli.CopyCustom, cli.DataCapability))
+			return op.fail(report.Refused(fmt.Errorf("%s is labeled %s=%s: the project needs an executable .devopsy/capabilities/%s/export", name, cli.DataCopyLabel, cli.CopyCustom, cli.DataCapability)))
 		}
 	default:
 		if mnt, err = dataMnt(projectDir); err != nil {
-			return failErr(fmt.Errorf("the project's mnt: %w", err))
+			return op.fail(fmt.Errorf("the project's mnt: %w", err))
 		}
 		for _, d := range s.Dirs {
 			if _, err := os.Lstat(filepath.Join(mnt, d)); err != nil {
@@ -85,7 +101,7 @@ func runExport(cwd string, args []string) int {
 		for _, v := range s.Volumes {
 			ok, err := volumeExists(ctx, v.Name)
 			if err != nil {
-				return failErr(err)
+				return op.fail(interrupted(ctx, err))
 			}
 			if !ok {
 				report.Info("the volume " + v.Key + " does not exist: skipped")
@@ -94,13 +110,13 @@ func runExport(cwd string, args []string) int {
 			vols = append(vols, v)
 		}
 		if len(entries) == 0 && len(vols) == 0 {
-			return fail("nothing to export: " + name + " mounts nothing that exists under .devopsy/mnt, nor a named volume")
+			return op.fail(report.Refused(errors.New("nothing to export: " + name + " mounts nothing that exists under .devopsy/mnt, nor a named volume")))
 		}
 		if e := symlinkEntry(mnt, entries); e != "" {
-			return fail("mnt/" + e + " is a symlink: a tar would carry only the link: make it a directory, mounting what it points to there, to export it")
+			return op.fail(report.Refused(errors.New("mnt/" + e + " is a symlink: a tar would carry only the link: make it a directory, mounting what it points to there, to export it")))
 		}
 		if err := ensureUtilImage(ctx); err != nil {
-			return failErr(err)
+			return op.fail(interrupted(ctx, err))
 		}
 	}
 	// What ran on the data goes with it (images.ExportData), for an
@@ -113,9 +129,9 @@ func runExport(cwd string, args []string) int {
 	set := cli.DataStops(services, cli.ExportOne, name)
 	// On a target what it stops it starts again on the same data: refused
 	// before anything stops when that start would be (checkStartBinds).
-	if cli.InRelease(projectDir) {
+	if onTarget {
 		if err := gateBeforeStop(cwd, cwd, set); err != nil {
-			return failErr(err)
+			return op.fail(err)
 		}
 	}
 	// On a target recorded, as a push's stops are: an export killed
@@ -123,7 +139,6 @@ func runExport(cwd string, args []string) int {
 	// them meanwhile (review round 6: prod stayed down, unrecorded).
 	// A clone an earlier export or push left (its devopsy killed
 	// outright): ExportScript holds the sync lock, so none is in use.
-	onTarget := cli.InRelease(projectDir)
 	// On a target where the data clones by reflinks, what it stops is
 	// down for the clone only, the tar made from it (as a sync's copy):
 	// checked before anything stops.
@@ -131,36 +146,52 @@ func runExport(cwd string, args []string) int {
 	id := fmt.Sprintf("export.%d", os.Getpid())
 	canClone := false
 	if onTarget && s.Copy == cli.CopyVolumes {
-		if err := removeLeftoverClones(composeName(cwd), filepath.Dir(cwd)); err != nil {
-			return failErr(err)
+		if err := removeLeftoverClones(composeName(cwd), base); err != nil {
+			return op.fail(err)
 		}
-		canClone = slices.Contains(cli.StoppedNames(set), name) && cloneCheck(ctx, composeName(cwd), filepath.Dir(cwd), id, d)
+		canClone = slices.Contains(cli.StoppedNames(set), name) && cloneCheck(ctx, composeName(cwd), base, id, d)
 	}
-	checked := filepath.Join(filepath.Dir(cwd), remote.SyncClonePrefix+id)
+	checked := filepath.Join(base, remote.SyncClonePrefix+id)
 	if ctx.Err() != nil {
 		// Cancelled before anything stops (during the check, say).
 		_ = os.Remove(checked)
-		return failErr(fmt.Errorf("export %s: %w: nothing exported", name, errInterrupted))
+		return op.fail(fmt.Errorf("export %s: %w: nothing exported", name, errInterrupted))
+	}
+	// What it stopped comes back: what the record still names after a restore that failed is
+	// left down, on its end (live-services-down once exported, else failed in its start).
+	var restoreErr error
+	restored := false
+	ends := func(err error, code int) int {
+		if restoreErr != nil {
+			code = failErr(restoreErr)
+			var down []string
+			if onTarget {
+				rec, _ := readSyncRecord(cwd)
+				down = rec.stops
+			}
+			if err == nil {
+				return op.leftDown(down, code)
+			}
+			return op.failedDown(phaseStart, down, code)
+		}
+		return op.exit(err, code)
 	}
 	timer := report.Default().Timer()
+	op.phase = phaseStop
 	stopped, restore, err := stopSet(cwd, set, onTarget)
 	if err != nil {
 		if canClone {
 			_ = os.Remove(checked)
 		}
 		code := failErr(err)
-		if err := restore(); err != nil {
-			failErr(err)
-		}
-		return code
+		restoreErr = restore()
+		return ends(err, code)
 	}
-	code := 0
-	var restoreErr error
-	restored := false
 	if canClone && slices.Contains(stopped, name) {
-		if clone, ok := syncClone(ctx, composeName(cwd), filepath.Dir(cwd), id, d); ok {
+		op.phase = phaseClone
+		if clone, ok := syncClone(ctx, composeName(cwd), base, id, d); ok {
 			defer func() {
-				if err := removeClone(context.Background(), cloneContainer(composeName(cwd), id).with("-unclone"), filepath.Dir(cwd), filepath.Base(clone)); err != nil {
+				if err := removeClone(context.Background(), cloneContainer(composeName(cwd), id).with("-unclone"), base, filepath.Base(clone)); err != nil {
 					report.SayErr(report.WarnLevel, fmt.Errorf("removing the export's clone: %w", err))
 				}
 			}()
@@ -171,6 +202,7 @@ func runExport(cwd string, args []string) int {
 	} else if canClone {
 		_ = os.Remove(checked)
 	}
+	op.phase = phaseExport
 	if s.Copy == cli.CopyCustom {
 		report.Info("exporting " + name)
 		err = runDataHook(ctx, cwd, projectDir, dataHookEnv(services, cli.StoppedNames(set)), nil, os.Stdout, nil, "export", name)
@@ -200,31 +232,33 @@ func runExport(cwd string, args []string) int {
 			for _, e := range entries {
 				m, merr := bindMount(filepath.Join(mnt, e), "/x/"+e)
 				if merr != nil {
-					return failErr(merr)
+					err = merr
+					break
 				}
 				run = append(run, "--mount", m+",readonly")
 			}
-			for _, v := range vols {
-				run = append(run, "-v", v.Name+":/x/"+v.Key+":ro")
+			if err == nil {
+				for _, v := range vols {
+					run = append(run, "-v", v.Name+":/x/"+v.Key+":ro")
+				}
+				run = append(append(run, remote.UtilImage, "sh", "-c", exportTarScript, "sh"), append(entries, cli.VolumeKeys(vols)...)...)
+				err = dockerRunIO(ctx, newContainer("export", composeName(cwd), strconv.Itoa(os.Getpid()), remote.TaskExport), nil, os.Stdout, run...)
 			}
-			run = append(append(run, remote.UtilImage, "sh", "-c", exportTarScript, "sh"), append(entries, cli.VolumeKeys(vols)...)...)
-			err = dockerRunIO(ctx, newContainer("export", composeName(cwd), strconv.Itoa(os.Getpid()), remote.TaskExport), nil, os.Stdout, run...)
 		}
 	}
+	code := 0
 	if err != nil {
 		err = interrupted(ctx, err)
-		code = failErr(fmt.Errorf("export %s: %w: what was written is incomplete", name, err))
+		err = fmt.Errorf("export %s: %w: what was written is incomplete", name, err)
+		code = failErr(err)
 	}
 	if !restored {
 		restoreErr = restore()
 	}
-	if restoreErr != nil {
-		code = failErr(restoreErr)
-	}
-	if code == 0 {
+	if code == 0 && restoreErr == nil {
 		timer.Stop("exported " + name)
 	}
-	return code
+	return ends(err, code)
 }
 
 // exportRecord is what an mnt export of name records of the images that

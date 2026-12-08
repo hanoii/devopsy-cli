@@ -68,6 +68,14 @@ func setSides(l *activity.Line, parent, child string) {
 	}
 }
 
+// setService fills l's service only where name reads as a compose service's (serviceName): a
+// word an operator typed for one that is none is dropped, the line still written.
+func setService(l *activity.Line, name string) {
+	if serviceName.MatchString(name) {
+		l.Service = name
+	}
+}
+
 // invocationOp is the id this devopsy's lines carry: its session's, else its own.
 func invocationOp() string {
 	return cmp.Or(remote.SessionFrom(os.Getenv).Op, remote.Op)
