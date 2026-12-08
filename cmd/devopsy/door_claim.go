@@ -371,9 +371,19 @@ func (s *doorSide) copyImage(run func(*exec.Cmd, string) error, pinned, dir, log
 	c.Stdout, c.Stderr = &said, &said
 	if err := run(c, "copying the image from its registry"); err != nil {
 		os.Stderr.Write(said.Bytes())
-		return waitOr(err, registryError(said.Bytes(), registryFailed(errors.New("its registry did not serve the image to this project's logins"))))
+		return waitOr(err, registryError(said.Bytes(), registryFailed(copyRefused())))
 	}
 	return nil
+}
+
+// copyRefused is a claim's copy its registry refused, the manifest read: a blob's refusal often
+// comes from the store the registry sends its content from, so a login is named as one cause
+// only, never promised as the fix.
+func copyRefused() error {
+	return &report.Failure{
+		Msg:     "its registry refused the image's content to this project",
+		Details: []string{"this project's logins to it may be the cause, or the store the registry serves its content from"},
+	}
 }
 
 // ociDigest is a blob's name in a layout, a sha256.

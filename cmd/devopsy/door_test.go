@@ -1460,7 +1460,8 @@ func TestDoorRefusesWhatItDidNotMake(t *testing.T) {
 // its ref with / : @ as _, failing with what it says, as a copy of one does, one it does not
 // know buildx's not found); a pull of a ref listed in dir/fails fails. A claim's copy
 // (imagetools create) is the layout fakeManifest wrote for the ref (spoilCopy spoils one), one
-// it has none of refused with buildx's 403, and
+// listed in dir/uncopied refused with buildx's words for a blob's 403, one it has none of with
+// buildx's for a blob not found, and
 // its load puts the image in the store (see the cases). It logs
 // every call in dir/calls, and answers compose with its arguments
 // and the file it was given, for a door that execs it (doorComposeHelper). Image
@@ -1519,9 +1520,11 @@ case "$all" in
     # the copy is there and then hangs on a child of its own (as the docker CLI runs its
     # buildx plugin), its pid in dir/child, for a signal to cut it.
     dest=; while [ $# -gt 0 ]; do [ "$1" = --tag ] && dest=${2#oci-layout://} && dest=${dest%:claim}; shift; done
-    refused() { echo "ERROR: unexpected status from HEAD request to https://${ref%%/*}/v2/x/manifests/${ref#*@}: 403 Forbidden" >&2; exit 1; }
+    # As buildx says a copy's blob refused (403) and one its registry has not.
+    refused() { echo "ERROR: httpReadSeeker: failed open: unexpected status from GET request to https://${ref%%/*}/v2/x/blobs/${ref#*@}: 403 Forbidden" >&2; exit 1; }
     grep -qxF -- "$ref" `+in("uncopied")+` 2>/dev/null && refused
-    l=`+in("layouts")+`/$(printf '%s' "$ref" | tr '/:@' '___'); [ -d "$l" ] || refused
+    l=`+in("layouts")+`/$(printf '%s' "$ref" | tr '/:@' '___')
+    [ -d "$l" ] || { echo "ERROR: httpReadSeeker: failed open: could not fetch content descriptor ${ref#*@} (application/vnd.oci.image.config.v1+json) from remote: not found" >&2; exit 1; }
     mkdir -p "$dest" && cp -R "$l/." "$dest" || exit 1
     [ -f `+in("slowcopy")+` ] && { sleep 30 & echo $! >`+in("child")+`; touch `+in("copying")+`; wait; }
     true ;;

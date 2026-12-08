@@ -639,10 +639,15 @@ var errUntold = errors.New("its registry could not be reached, or failed")
 
 // refusalFrame is buildx's first error line (imagetools, 0.37) for a registry that answered and
 // refused: a 401, 403 or 404 status, the token's request's included, a pull access denied, a
-// manifest not found. It reads buildx's own words up to the registry's, never the registry's
-// after them (a 403's body on the next line, a challenge's "server message"), which a
-// registry the project names chooses.
-var refusalFrame = regexp.MustCompile(`^ERROR: (?:(?:failed to authorize: failed to fetch (?:oauth|anonymous) token: )?unexpected status from [A-Z]+ request to \S+: (?:401|403|404)(?: |$)|pull access denied, repository does not exist or may require authorization: |\S+: not found$)`)
+// manifest not found; and a GET's (a manifest's, a copy's blob, under "httpReadSeeker: failed
+// open: "): a 401 or 403 status, content not found, a blob's descriptor not found. It reads
+// buildx's own words up to the registry's, never the registry's after them (a 403's body on the
+// next line, a challenge's "server message"), which a registry the project names chooses.
+var refusalFrame = regexp.MustCompile(`^ERROR: (?:` +
+	`httpReadSeeker: failed open: (?:content at \S+ not found|could not fetch content descriptor \S+ \(\S+\) from remote): not found$|` +
+	`(?:httpReadSeeker: failed open: |failed to authorize: failed to fetch (?:oauth|anonymous) token: )?unexpected status from [A-Z]+ request to \S+: (?:401|403|404)(?: |$)|` +
+	`pull access denied, repository does not exist or may require authorization: |` +
+	`\S+: not found$)`)
 
 // registryError is a registry run's failure by what buildx said (said): refused, the caller's
 // refusal, for the project to fix, when its first error line is a refusal's (refusalFrame), else

@@ -511,7 +511,7 @@ func TestDoorClaimFailedCopyKeepsTheRecord(t *testing.T) {
 	}
 	// The mirror serves the manifest, then not its blobs.
 	write(t, filepath.Join(dir, "uncopied"), mirror+"@"+d+"\n", 0o644)
-	if _, _, err := side.claim(mirror+":1", filepath.Join(dir, "none.json")); err == nil || !strings.Contains(err.Error(), "did not serve") {
+	if _, _, err := side.claim(mirror+":1", filepath.Join(dir, "none.json")); err == nil || !strings.Contains(err.Error(), "refused the image's content") {
 		t.Fatalf("the control, a copy that fails: %v", err)
 	}
 	if strings.Contains(readString(filepath.Join(dir, "calls")), "\nload "+mirror) {
@@ -1177,10 +1177,11 @@ const registrysGoWords = `Get "https://registry.example.com/v2/": dial tcp: look
 
 // A registry run's failure is the caller's refusal, for the project to fix, only for buildx's
 // first error line of a refusal (a 401, 403 or 404 status, the token's included, a pull access
-// denied, a manifest not found), read up to the registry's own words, which a registry the
-// project names chooses; any other, no answer, a 5xx, a 429, buildx's own failure, nothing
-// said, is the registry's failure, what kept the door from telling. The lines are buildx
-// 0.37.2's, read from a registry on the loopback.
+// denied, a manifest not found; a GET's 401 or 403, its content not found, a copy's blob's
+// descriptor not found), read up to the registry's own words, which a registry the project
+// names chooses; any other, no answer, a 5xx, a 429, buildx's own failure, nothing said, is
+// the registry's failure, what kept the door from telling. The lines are buildx 0.37.2's, read
+// from a registry on the loopback, for the read (imagetools inspect) and the copy (create).
 func TestRegistryErrorReadsBuildxsRefusals(t *testing.T) {
 	t.Parallel()
 	refusals := map[string]string{
@@ -1191,13 +1192,19 @@ func TestRegistryErrorReadsBuildxsRefusals(t *testing.T) {
 		"the token":     "ERROR: failed to authorize: failed to fetch oauth token: unexpected status from GET request to http://127.0.0.1:5000/token?scope=repository%3Ashop%2Fweb%3Apull&service=registry: 401 Unauthorized\n",
 		"anonymous":     "ERROR: failed to authorize: failed to fetch anonymous token: unexpected status from GET request to http://127.0.0.1:5000/token?scope=repository%3Ashop%2Fweb%3Apull&service=registry: 401 Unauthorized\n",
 		"pull denied":   "ERROR: pull access denied, repository does not exist or may require authorization: server message: insufficient_scope: authorization failed\n",
+		"a GET's 401":   "ERROR: httpReadSeeker: failed open: unexpected status from GET request to http://127.0.0.1:5000/v2/shop/web/manifests/sha256:" + strings.Repeat("a", 64) + ": 401 Unauthorized\ndenied: no\n",
+		"a GET's 403":   "ERROR: httpReadSeeker: failed open: unexpected status from GET request to http://127.0.0.1:5000/v2/shop/web/manifests/sha256:" + strings.Repeat("a", 64) + ": 403 Forbidden\ndenied: no\n",
+		"a GET's 404":   "ERROR: httpReadSeeker: failed open: content at http://127.0.0.1:5000/v2/shop/web/manifests/sha256:" + strings.Repeat("a", 64) + " not found: not found\n",
+		"a blob's 401":  "ERROR: httpReadSeeker: failed open: unexpected status from GET request to http://127.0.0.1:5000/v2/shop/web/blobs/sha256:" + strings.Repeat("a", 64) + ": 401 Unauthorized\ndenied: no\n",
+		"a blob's 403":  "ERROR: httpReadSeeker: failed open: unexpected status from GET request to http://127.0.0.1:5000/v2/shop/web/blobs/sha256:" + strings.Repeat("a", 64) + ": 403 Forbidden\ndenied: no\n",
+		"a blob's 404":  "ERROR: httpReadSeeker: failed open: could not fetch content descriptor sha256:" + strings.Repeat("a", 64) + " (application/vnd.oci.image.config.v1+json) from remote: not found\n",
 		// A 403 whose words come after buildx's, as Go's for a request with no answer.
 		"403, Go's words": "ERROR: unexpected status from HEAD request to https://registry.example.com/v2/shop/web/manifests/1: 403 Forbidden\ndenied: Head \"https://registry.example.com/v2/x\": dial tcp: lookup registry.example.com: no such host\n",
 	}
 	for name, words := range registryAnswers {
 		refusals[name] = words
 	}
-	refused := registryFailed(errors.New("its registry did not serve the image to this project's logins"))
+	refused := registryFailed(copyRefused())
 	for name, said := range refusals {
 		if err := registryError([]byte(said), errNoRead); err != errNoRead {
 			t.Errorf("%s: read as %v, want the caller's refusal", name, err)
@@ -1214,6 +1221,7 @@ func TestRegistryErrorReadsBuildxsRefusals(t *testing.T) {
 		"502":                "ERROR: unexpected status from HEAD request to http://127.0.0.1:5000/v2/shop/web/manifests/1: 502 Bad Gateway\n",
 		"503":                "ERROR: unexpected status from HEAD request to http://127.0.0.1:5000/v2/shop/web/manifests/1: 503 Service Unavailable\n",
 		"503, a 404 after":   "ERROR: unexpected status from HEAD request to http://127.0.0.1:5000/v2/shop/web/manifests/1: 503 Service Unavailable\nERROR: x: not found\n",
+		"a GET's 503":        "ERROR: httpReadSeeker: failed open: unexpected status from GET request to http://127.0.0.1:5000/v2/shop/web/blobs/sha256:" + strings.Repeat("a", 64) + ": 503 Service Unavailable\ndenied: no\n",
 		"not json":           "ERROR: invalid character 'o' in literal null (expecting 'u')\n",
 		"no builder":         "ERROR: no builder \"x\" found\n",
 		"nothing said":       "",
@@ -1226,9 +1234,11 @@ func TestRegistryErrorReadsBuildxsRefusals(t *testing.T) {
 
 // The words registryAnswers and TestRegistryErrorReadsBuildxsRefusals hold are buildx's own: a
 // registry on this machine's loopback answers as each case says, and the docker PATH finds reads
-// a manifest from it (buildx imagetools inspect, in the client, which contacts that registry
-// alone and changes nothing of Docker's), each read by its kind. It runs the real Docker, so only
-// when DEVOPSY_TEST_BUILDX is set.
+// a manifest from it (buildx imagetools inspect) or copies the image into an OCI layout in a
+// temporary directory (create, as copyImage does), in the client, which contacts that registry
+// alone and changes nothing of Docker's, each failure read by its kind: the read's HEAD, its GET
+// once the HEAD passed, the copy's blob once the manifest served. It runs the real Docker, so
+// only when DEVOPSY_TEST_BUILDX is set.
 func TestBuildxSaysARegistrysWords(t *testing.T) {
 	t.Parallel()
 	if os.Getenv("DEVOPSY_TEST_BUILDX") == "" {
@@ -1242,8 +1252,31 @@ func TestBuildxSaysARegistrysWords(t *testing.T) {
 			fmt.Fprint(w, body)
 		}
 	}
+	// An image of a config and no layers, which a registry serves by its digest.
+	config := []byte(`{"architecture":"amd64","os":"linux","rootfs":{"type":"layers","diff_ids":[]}}`)
+	manifest := []byte(fmt.Sprintf(`{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":"%s","size":%d},"layers":[]}`, digestOf(config), len(config)))
+	digest := digestOf(manifest)
+	// serving answers a manifest's HEAD with it, and its GET too unless get, which then answers as
+	// refuse does, as it answers a blob.
+	serving := func(get bool, refuse http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if !strings.Contains(r.URL.Path, "/manifests/") || get && r.Method == http.MethodGet {
+				refuse(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "application/vnd.oci.image.manifest.v1+json")
+			w.Header().Set("Docker-Content-Digest", digest)
+			w.Header().Set("Content-Length", strconv.Itoa(len(manifest)))
+			if r.Method != http.MethodHead {
+				w.Write(manifest)
+			}
+		}
+	}
+	denied := `{"errors":[{"code":"DENIED","message":"no"}]}`
 	for name, c := range map[string]struct {
 		answer http.HandlerFunc
+		// copy is a copy's case (create), else a read's (inspect).
+		copy bool
 		// frame is what buildx says right before a registry's own words, for a case of
 		// registryAnswers.
 		frame   string
@@ -1260,28 +1293,42 @@ func TestBuildxSaysARegistrysWords(t *testing.T) {
 			}
 			w.Header().Set("WWW-Authenticate", challenge)
 			status(http.StatusUnauthorized, `{"errors":[{"code":"UNAUTHORIZED","message":"authentication required"}]}`)(w, r)
-		}, "server message: ", true},
-		"an answer's body": {status(http.StatusForbidden, `{"errors":[{"code":"DENIED","message":"`+quoted+`"}]}`), "denied: ", true},
-		"401":              {status(http.StatusUnauthorized, `{"errors":[{"code":"UNAUTHORIZED","message":"no"}]}`), "", true},
-		"404":              {status(http.StatusNotFound, `{"errors":[{"code":"MANIFEST_UNKNOWN","message":"manifest unknown"}]}`), "", true},
-		"429":              {status(http.StatusTooManyRequests, `{"errors":[{"code":"TOOMANYREQUESTS","message":"`+quoted+`"}]}`), "", false},
-		"503":              {status(http.StatusServiceUnavailable, "pull access denied, repository does not exist or may require authorization: "), "", false},
+		}, false, "server message: ", true},
+		"an answer's body": {status(http.StatusForbidden, `{"errors":[{"code":"DENIED","message":"`+quoted+`"}]}`), false, "denied: ", true},
+		"401":              {status(http.StatusUnauthorized, `{"errors":[{"code":"UNAUTHORIZED","message":"no"}]}`), false, "", true},
+		"404":              {status(http.StatusNotFound, `{"errors":[{"code":"MANIFEST_UNKNOWN","message":"manifest unknown"}]}`), false, "", true},
+		"429":              {status(http.StatusTooManyRequests, `{"errors":[{"code":"TOOMANYREQUESTS","message":"`+quoted+`"}]}`), false, "", false},
+		"503":              {status(http.StatusServiceUnavailable, "pull access denied, repository does not exist or may require authorization: "), false, "", false},
+		"a GET's 401":      {serving(true, status(http.StatusUnauthorized, denied)), false, "", true},
+		"a GET's 403":      {serving(true, status(http.StatusForbidden, denied)), false, "", true},
+		"a GET's 404":      {serving(true, status(http.StatusNotFound, denied)), false, "", true},
+		"a GET's 503":      {serving(true, status(http.StatusServiceUnavailable, denied)), false, "", false},
+		"a blob's 401":     {serving(false, status(http.StatusUnauthorized, denied)), true, "", true},
+		"a blob's 403":     {serving(false, status(http.StatusForbidden, denied)), true, "", true},
+		"a blob's 404":     {serving(false, status(http.StatusNotFound, denied)), true, "", true},
+		"a blob's 503":     {serving(false, status(http.StatusServiceUnavailable, denied)), true, "", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			registry := httptest.NewServer(c.answer)
 			defer registry.Close()
-			cmd := exec.Command("docker", "buildx", "imagetools", "inspect", "--raw", strings.TrimPrefix(registry.URL, "http://")+"/shop/web:1")
+			host := strings.TrimPrefix(registry.URL, "http://")
+			cmd := exec.Command("docker", "buildx", "imagetools", "inspect", "--raw", host+"/shop/web:1")
+			refused := errNoRead
+			if c.copy {
+				cmd = exec.Command("docker", "buildx", "imagetools", "create", "--prefer-index=false", "--tag", "oci-layout://"+t.TempDir()+":claim", host+"/shop/web@"+digest)
+				refused = registryFailed(copyRefused())
+			}
 			var said bytes.Buffer
 			cmd.Stderr = &said
 			if err := cmd.Run(); err == nil {
-				t.Fatal("the read of a registry that refuses passed")
+				t.Fatal("the run against a registry that refuses passed")
 			}
 			// As registryAnswers has them, but for the registry's address.
 			if c.frame != "" && (!strings.Contains(said.String(), c.frame+registrysGoWords) || !strings.Contains(registryAnswers[name], c.frame+registrysGoWords)) {
 				t.Fatalf("buildx says a registry's refusal otherwise than registryAnswers has it (%q before its words):\n%s", c.frame, said.String())
 			}
-			if err := registryError(said.Bytes(), errNoRead); (err == errNoRead) != c.refusal {
+			if err := registryError(said.Bytes(), refused); (err == refused) != c.refusal {
 				t.Errorf("read as %v, a refusal %v, buildx saying:\n%s", err, c.refusal, said.String())
 			}
 		})
@@ -1299,6 +1346,7 @@ func TestDoorJudgeClaimReadsItsRegistrysFailureByKind(t *testing.T) {
 	image := "registry.example.com/shop/web"
 	untold := "devopsy: error: web: refused: " + image + ":1: its registry could not be reached, or failed\n"
 	refused := "devopsy: error: web: refused: " + image + ":1: " + noSuchImage + noSuchImageFix
+	copyRefusedWords := "devopsy: error: web: refused: " + image + ":1: its registry refused the image's content to this project\ndevopsy: | this project's logins to it may be the cause, or the store the registry serves its content from\n"
 	read := func(string) string { return image + ":1" }
 	copied := func(pinned string) string { return pinned }
 	for name, c := range map[string]struct {
@@ -1308,13 +1356,14 @@ func TestDoorJudgeClaimReadsItsRegistrysFailureByKind(t *testing.T) {
 		code int
 		want string
 	}{
-		"unreached at its read": {read, "", doorCouldNotTell, untold},
-		"unreached at its copy": {copied, "", doorCouldNotTell, untold},
-		"a 503 at its read":     {read, "ERROR: unexpected status from HEAD request to https://registry.example.com/v2/shop/web/manifests/1: 503 Service Unavailable\n", doorCouldNotTell, untold},
-		"a 429 at its copy":     {copied, "ERROR: unexpected status from HEAD request to https://registry.example.com/v2/shop/web/manifests/1: 429 Too Many Requests\n", doorCouldNotTell, untold},
-		"not found":             {nil, "", doorAskRefused, refused},
-		"a challenge's error":   {read, registryAnswers["a challenge's error"], doorAskRefused, refused},
-		"an answer's body":      {read, registryAnswers["an answer's body"], doorAskRefused, refused},
+		"unreached at its read":      {read, "", doorCouldNotTell, untold},
+		"unreached at its copy":      {copied, "", doorCouldNotTell, untold},
+		"a 503 at its read":          {read, "ERROR: unexpected status from HEAD request to https://registry.example.com/v2/shop/web/manifests/1: 503 Service Unavailable\n", doorCouldNotTell, untold},
+		"a 429 at its copy":          {copied, "ERROR: unexpected status from HEAD request to https://registry.example.com/v2/shop/web/manifests/1: 429 Too Many Requests\n", doorCouldNotTell, untold},
+		"a blob refused at its copy": {copied, "ERROR: httpReadSeeker: failed open: unexpected status from GET request to https://registry.example.com/v2/shop/web/blobs/sha256:" + strings.Repeat("a", 64) + ": 403 Forbidden\ndenied: no\n", doorAskRefused, copyRefusedWords},
+		"not found":                  {nil, "", doorAskRefused, refused},
+		"a challenge's error":        {read, registryAnswers["a challenge's error"], doorAskRefused, refused},
+		"an answer's body":           {read, registryAnswers["an answer's body"], doorAskRefused, refused},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
