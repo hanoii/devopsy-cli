@@ -71,7 +71,7 @@ Its keys come in this order, each where it has a value:
 | `phase` | `start`, `end`, or `note` (a line within an operation); an operation of one line has its `end` alone |
 | `result` | on an end, below |
 | `step`, `exit` | on an end that is not `ok`: the step it failed in and its exit code |
-| `at` | on a `cut` end: where it was cut off, `switch` (past its switch), `restart` (bringing the release before back after a failure), `live` (once live, what follows its switch, its after steps and the prune, left), `down` (a first release whose run step failed, cut off as it was taken down: nothing is current), `data` (its data left incomplete, an import's too), `wipe` (a reset in its wipe: only a reset completes it), `copied` (a sync or a reset past its complete copy: the data is the parent's, its run step may not have run), `stopped` (with what it stopped down), `tars` (a snapshot past its stopped pass, not yet in place: the next snapshot here finishes or removes it), `taken` (a snapshot in place, its pruning left) or `before` (before its switch, or before anything changed); a `--no-code` restore's is `data` or `stopped`, or none; a destroy's `before` (before its gate let it on, once it held its locks: nothing changed), `destroying` (past its gate, before the environment's directory went: what it took down may be gone), `removing` (while it removed that directory) or `removed` (once it went, its uid perhaps not freed) |
+| `at` | on a `cut` end: where it was cut off, `switch` (past its switch), `restart` (bringing the release before back after a failure), `live` (once live, what follows its switch, its after steps and the prune, left), `down` (a first release whose run step failed, cut off as it was taken down: nothing is current), `data` (its data left incomplete, an import's too), `wipe` (a reset in its wipe: only a reset completes it), `copied` (a sync or a reset past its complete copy: the data is the parent's, its run step may not have run), `stopped` (with what it stopped down), `tars` (a snapshot past its stopped pass, not yet in place: the next snapshot here finishes or removes it), `taken` (a snapshot in place, its pruning left) or `before` (before its switch, or before anything changed); a `--no-code` restore's is `data` or `stopped`, or none; a destroy's, by its own progress, `before` (before its gate let it on, its lock waits included: nothing changed), `destroying` (past its gate, before the environment's directory went: what it took down may be gone), `removing` (while it removed that directory), `moved-aside` (the same, what was left of it still moved aside, which the next `--destroy` there removes) or `removed` (once it went, its uid's claim perhaps left) |
 | `env` | the environment, as its directory under the release root: `<project>/[<instance>/]<environment>`; a project's or an instance's level, `<project>/` or `<project>/<instance>/`, for a line of that level; none for the server's own |
 | `release`, `snapshot` | the release and the snapshot it is on, by id |
 | `service` | the service it is on, by name |
@@ -214,15 +214,18 @@ environment gone while it waited, a line it could not say), all with
 nothing changed; past its gate, any failure is `failed` in its step
 (`data`, `images`, `remove` or `uid`), since what it took down may be
 gone, and a `--destroy` again removes the rest. With nothing at the
-environment it ends `ok`, its uid freed, or `failed` in its `uid` step.
+environment it ends `ok`, its uid freed, or `failed` in its `uid` step;
+it goes on then even with its session gone, since it was confirmed.
 While one runs, its file is beside the deploy user's `server.yaml`, in
 `activity/<project>.[<instance>.]<environment>/`, since the
 environment's directory goes; one cut off is ended `cut`, at `before`,
-`destroying`, `removing` or `removed`, by whatever takes the
-environment's release lock next (a release, a rollback, a sync, another
-`--destroy`), or by the next `--destroy` once the environment is gone,
-and what a cut one left moved aside is a `moved-removed` note in the
-next. `--destroy --purge` notes each project's or
+`destroying`, `removing`, `moved-aside` or `removed`, where its file
+says it got, by whatever takes the environment's release lock next (a
+release, a rollback, a sync, another `--destroy`; never an edit of a
+project's or an instance's variables), or by the next `--destroy` once
+the environment is gone. A cut's words offer no `--destroy`, since a
+release may have made the environment again since; what a cut one left
+moved aside is a `moved-removed` note in the next. `--destroy --purge` notes each project's or
 instance's directory it removes, `leftover-removed`, its `env` that
 level and its `changed` what it held, and one it can only empty,
 `leftover-emptied`.

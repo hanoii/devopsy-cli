@@ -207,22 +207,21 @@ else
 // exclusively: --activity-write sweep, which words each operation killed outright as cut where
 // --status finds it (SweepState), before staleHolders removes what it reads, skipping the
 // script's own record by its name (--self, a holder's, made before its lock; none for a script
-// writing no operation), fd 4, its lock, closed for it; then the same for the environment's
-// destroys' records beside server.yaml ($act_destroys, basePrelude's), worded by its base
-// (--base): a destroy cut before it removed the environment is settled by whatever takes the
-// lock next, as any other operation. Each behind a glob, so no devopsy starts where no record is.
-var ActivitySweep = sweepIn(`"$base"`, "") + sweepIn(`"${act_destroys:-}"`, ` --base "$base"`)
-
-// sweepIn is the sweep of the records in dir (a shell word, none swept where it is empty), more
-// the writer's options after the dir's own.
-func sweepIn(dir, more string) string {
-	return `for act_f in ` + dir + `/` + activity.RecordPrefix + `*; do
-  [ -e "$act_f" ] || break
-  ` + activityWrite + ` sweep ` + dir + more + ` --self "${act_rec:-}" 4>&- </dev/null >/dev/null 2>&1 || true
-  break
-done
+// writing no operation), fd 4, its lock, closed for it; then the environment's destroys'
+// records beside server.yaml, which the writer finds from $base alone, so it runs for every
+// environment, records or not. A level's base (act_level, a project's or an instance's edit)
+// names no environment: its sweep is its own records' alone (--level), behind a glob, so no
+// devopsy starts where none is.
+var ActivitySweep = `if [ -z "${act_level:-}" ]; then
+  ` + activityWrite + ` sweep "$base" --self "${act_rec:-}" 4>&- </dev/null >/dev/null 2>&1 || true
+else
+  for act_f in "$base"/` + activity.RecordPrefix + `*; do
+    [ -e "$act_f" ] || break
+    ` + activityWrite + ` sweep "$base" --level 1 --self "${act_rec:-}" 4>&- </dev/null >/dev/null 2>&1 || true
+    break
+  done
+fi
 `
-}
 
 // DestroysName is the name of the directory beside server.yaml where the destroys of the
 // environment at path (Target.Path) keep their records: <project>.[<instance>.]<environment>.
@@ -304,9 +303,6 @@ func basePreludeOf(t *Target, shell bool) string {
 	if t.Path != "" {
 		envExport = `# The images' rules count a snapshot's bookmarks as the environment's own.
 export ` + images.SnapshotsEnv + `="$snaps" ` + images.BaseEnv + `="$base"
-# Where its destroys keep their records, none on a server writing no activity.
-act_destroys=$(setting destroys)
-[ -z "$act_destroys" ] || act_destroys="$act_destroys"/` + Quote(DestroysName(t.Path)) + `
 ` + envOn + readMark
 	}
 	// The detached update check would inherit the scripts' locks (fds 8

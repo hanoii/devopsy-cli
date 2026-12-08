@@ -77,12 +77,13 @@ const (
 	AtTars = "tars"
 	// AtTaken is a snapshot cut off once in place: its pruning may not have run.
 	AtTaken = "taken"
-	// A destroy's, past its gate (before it, before): cut off before the environment's directory
-	// went (what it took down, its containers, volumes, data or images, may be gone), while it
-	// removed that directory (moved aside, the next destroy removes the rest), or once it went
-	// (its uid perhaps not freed).
+	// A destroy's, past its gate (before it, before), its own progress: cut off before the
+	// environment's directory went (what it took down, its containers, volumes, data or images,
+	// may be gone), while it removed that directory, with what was left of it still moved aside
+	// (the next destroy there removes it), or once it went (its uid perhaps not freed).
 	AtDestroying = "destroying"
 	AtRemoving   = "removing"
+	AtMovedAside = "moved-aside"
 	AtRemoved    = "removed"
 )
 
@@ -873,17 +874,21 @@ func dataCutWords(l Line) string {
 	return s + " was cut off"
 }
 
-// destroyCutWords is CutWords for a destroy: cut off before it held its locks, before the
-// environment's directory went, while it removed it, once it went, or with no place.
+// destroyCutWords is CutWords for a destroy, by its own progress: cut off before its gate let it
+// on, before the environment's directory went, while it removed it (what was left of it still
+// moved aside, or not), once it went, or with no place. None offers a --destroy: the
+// environment may be there again, made by a release since, which it would remove.
 func destroyCutWords(l Line) string {
 	const s = "the destroy was cut off"
 	switch l.At {
 	case AtDestroying:
-		return s + " before the environment's directory went: what it took down may be gone, and --destroy again removes the rest"
+		return s + " before the environment's directory went: what it took down, its containers, volumes and images, may be gone"
 	case AtRemoving:
-		return s + " while it removed the environment's directory: the next --destroy here removes the rest"
+		return s + " while it removed the environment's directory: what it took down may be gone, its directory perhaps with it"
+	case AtMovedAside:
+		return s + " while it removed the environment's directory: what is left of it stays moved aside, and the next --destroy here removes it"
 	case AtRemoved:
-		return s + " once the environment was removed: its uid may not be freed, and --destroy again frees it"
+		return s + " once the environment was removed: its uid's claim may be left"
 	case AtBefore:
 		return s + " before its gate let it on: nothing changed"
 	}

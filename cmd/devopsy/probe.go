@@ -150,13 +150,8 @@ func runReleaseSettings(args []string) int {
 		failErr(err)
 		return remote.SettingsRefusedExit
 	}
-	// Where destroys keep their records (destroyRecordsRoot), none where no activity is written.
-	destroys := ""
-	if activityLog().Path != "" {
-		destroys = destroyRecordsRoot()
-	}
-	fmt.Printf("root=%s\nimages=%s\nkeep=%d\nmax_keep=%d\nsnapshot_root=%s\nsnapshot_max_keep=%d\nsnapshot_mirror=%t\ndestroys=%s\nfeatures=%s\n", r.Root, images, r.Keep, r.MaxKeep, r.Snapshots.Root, r.Snapshots.MaxKeep, !r.Snapshots.MirrorsOff(),
-		destroys, remote.FeaturesList())
+	fmt.Printf("root=%s\nimages=%s\nkeep=%d\nmax_keep=%d\nsnapshot_root=%s\nsnapshot_max_keep=%d\nsnapshot_mirror=%t\nfeatures=%s\n", r.Root, images, r.Keep, r.MaxKeep, r.Snapshots.Root, r.Snapshots.MaxKeep, !r.Snapshots.MirrorsOff(),
+		remote.FeaturesList())
 	return 0
 }
 

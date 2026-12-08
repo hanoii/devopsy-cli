@@ -154,11 +154,10 @@ var namedFeatures = []struct {
 	// as usage, which the scripts silence, so their lines would go unwritten.
 	{ActivityDataFeature, regexp.MustCompile(`devopsy[ '\\]{1,8}` + ActivityWriteFlag + `[ '\\]{1,8}start[ '\\]{1,8}(` + activity.KindSnapshot + `|` + activity.KindSnapshotExport + `|` + activity.KindSnapshotImport + `)[ '\\]|\bact_set[ '\\]{1,8}snapshot\b`)},
 	// The activity of the removals: a destroy's and a removal of releases' starts, a destroy's
-	// records beside server.yaml, its place set past its gate, and the notes of what a destroy
+	// records beside server.yaml, its places set as it goes, and the notes of what a destroy
 	// removes. An older writer refuses each as usage, which the scripts silence, so their lines
-	// would go unwritten. The sweep of those records (--base) is none of it: it runs only where
-	// the server's devopsy names their directory (basePrelude's act_destroys), a writer that
-	// has --base.
+	// would go unwritten. The sweep of those records is none of it:
+	// the writer finds them itself, from the base it sweeps.
 	{ActivityRemovalsFeature, regexp.MustCompile(`devopsy[ '\\]{1,8}` + ActivityWriteFlag + `[ '\\]{1,8}(start[ '\\]{1,8}(` + activity.KindDestroy + `|` + activity.KindReleasesRemove + `)[ '\\]|records\b|note[ '\\]{1,8}(` + activity.KindLeftoverRemoved + `|` + activity.KindLeftoverEmptied + `)\b)|\bact_note[ '\\]{1,8}` + activity.KindMovedRemoved + `\b|\bact_set[ '\\]{1,8}at\b`)},
 }
 

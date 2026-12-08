@@ -40,7 +40,7 @@ act_start
 ` + untilAckGate + `if [ ! -d "$base" ]; then
   # No environment to lock: what a destroy cut off left of it is settled here, before what it
   # left moved aside goes, which the sweep reads for where it was cut.
-  ` + indent(sweepIn(`"$act_dir"`, ` --base "$base"`), "  ") + indent(removeMoved, "  ") + `  # A part of $base's path under the root that is a link to no directory
+  ` + indent(ActivitySweep, "  ") + indent(removeMoved, "  ") + `  # A part of $base's path under the root that is a link to no directory
   # is a disk not mounted, its environment back once it is: nothing is
   # freed. Anything else not there (containers of the name included: a
   # cut destroy's rerun, an environment removed by hand) is nothing at it.
@@ -57,6 +57,7 @@ act_start
     [ -d "$d_at" ] || break
   done
   devopsy --say info "nothing at $base" || :
+  act_set at ` + activity.AtRemoved + `
   ` + free + `  exit 0
 fi
 if [ "$base" = "$root" ] || [ "$base" = / ]; then
@@ -112,10 +113,12 @@ if [ -n "$d_fail" ]; then
 fi
 cd /
 act_ph=remove
+act_set at ` + activity.AtRemoving + `
 ` + removeBase + ` || {
   devopsy --say error "could not remove everything in $base"
   exit 1
 }
+act_set at ` + activity.AtRemoved + `
 # Snapshots outside $base (the server's snapshot root): their directory.
 case "$snaps" in "$base"/*) ;; *) rm -rf "$snaps" || { devopsy --say error "could not remove $snaps"; exit 1; } ;; esac
 ` + free + `act_result ok

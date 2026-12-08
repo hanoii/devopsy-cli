@@ -135,7 +135,7 @@ func activitySet(args []string) int {
 	if code >= 0 {
 		return code
 	}
-	known := words[0] == "release" || words[0] == "snapshot" || words[0] == "at" && words[1] == activity.AtDestroying
+	known := words[0] == "release" || words[0] == "snapshot" || words[0] == "at" && destroyPlace(words[1])
 	if !known || opts["record"] == "" {
 		return usage(nil, cli.UsageError{Flag: remote.ActivityWriteFlag + " set", Word: words[0], Usage: activityWriteUsage})
 	}
@@ -252,17 +252,21 @@ func activityOneLine(args []string) int {
 	return 0
 }
 
-// activitySweep is --activity-write sweep <dir> [--self <record>] [--base <base>], run by
-// whatever takes an environment's release lock exclusively, once it holds it, on its base
-// (sweepHeld), its own record, the script's of that name ("" for a script with none), left
-// alone; and on its environment's destroys' records beside server.yaml (activityRecords), that
-// environment's base given, by the same taker, or by a destroy finding no environment to lock.
+// activitySweep is --activity-write sweep <base> [--self <record>] [--level 1], run by whatever
+// takes an environment's release lock exclusively, once it holds it, on its base (sweepHeld),
+// its own record, the script's of that name ("" for a script with none), left alone; then on
+// the destroys' records of the environment at base, beside server.yaml (sweepDestroys), unless
+// base is a project's or an instance's level (--level), which names no environment. A destroy
+// finding no environment to lock runs it too, on the base it would have locked.
 func activitySweep(args []string) int {
-	words, opts, code := activityArgs("sweep", args, 1, "self", "base")
+	words, opts, code := activityArgs("sweep", args, 1, "self", "level")
 	if code >= 0 {
 		return code
 	}
-	sweepHeld(words[0], opts["self"], false, opts["base"])
+	sweepHeld(words[0], opts["self"], false, "")
+	if opts["level"] == "" {
+		sweepDestroys(words[0], opts["self"])
+	}
 	return 0
 }
 
@@ -324,6 +328,19 @@ func destroyRecords(env string) string {
 	return filepath.Join(root, remote.DestroysName(env))
 }
 
+// sweepDestroys sweeps the destroys' records of the environment at base, found from base alone
+// (envPathOf, destroyRecords), never from a script's target: what a destroy left is read against
+// the one directory it removes. A directory the sweep emptied by ending its last record goes,
+// as a destroy's own end removes it (act_post_end).
+func sweepDestroys(base, self string) {
+	dir := destroyRecords(envPathOf(base))
+	if dir == "" {
+		return
+	}
+	if sweepHeld(dir, self, false, base) {
+		_ = os.Remove(dir)
+	}
+}
 
 // sweepHeld sweeps the records in base, its caller holding the lock that keeps a new operation
 // from starting there (the release lock exclusively, a push's sync lock): each record whose lock
@@ -339,7 +356,8 @@ func destroyRecords(env string) string {
 // tars (snapshotKind) and only those, under any other lock every other: what a snapshot left
 // (its .tmp, which words its cut) is settled by the snapshot lock's holder alone. A destroy's
 // records, beside server.yaml, are of the environment at of (destroyAt), "" for records in base.
-func sweepHeld(base, self string, snapshots bool, of string) {
+// It says whether it ended any record.
+func sweepHeld(base, self string, snapshots bool, of string) (ended bool) {
 	var state *envState
 	g := activityLog()
 	for path, r := range activity.Records(base) {
@@ -363,9 +381,10 @@ func sweepHeld(base, self string, snapshots bool, of string) {
 		if r.Kind == activity.KindDestroy {
 			// Beside server.yaml, its environment's directory perhaps gone: worded from it alone.
 			start, _ := activity.ReadRecord(path)
-			at := destroyAt(of, r.Pid, start.At != "")
+			at := destroyAt(of, r.Pid, start.At)
 			g.End(path, time.Now(), func(l *activity.Line) { l.Result, l.At, l.Took = activity.ResultCut, at, nil })
 			f.Close()
+			ended = true
 			continue
 		}
 		if state == nil {
@@ -386,26 +405,32 @@ func sweepHeld(base, self string, snapshots bool, of string) {
 			}
 		})
 		f.Close()
+		ended = true
 	}
+	return ended
 }
 
 // destroyAt is where a destroy run by pid on the environment at base was cut off, by its own
-// move of the directory (removeBase's base.rm.<pid>, its script's pid, the record's): while it
-// removed it; else, with the directory there, before it went once past its gate (gated, its
-// record's at), else before its gate, nothing changed; else once it went (the destroy's last
-// step, its uid's claim, may not have run). None for no base.
-func destroyAt(base string, pid int, gated bool) string {
-	switch {
-	case base == "":
-		return ""
-	case fileExists(base + ".rm." + strconv.Itoa(pid)):
-		return activity.AtRemoving
-	case fileExists(base) && gated:
-		return activity.AtDestroying
-	case fileExists(base):
+// progress, its record's at (at): set at each step that changes what is there, never read from
+// the directory, which a release may have made again since. Its at removing is moved aside when
+// its own move (removeBase's base.rm.<pid>, its script's pid) is still there, which the next
+// destroy there removes (removeMoved), the one place read from the disk. No at is before its
+// gate, nothing changed.
+func destroyAt(base string, pid int, at string) string {
+	switch at {
+	case "":
 		return activity.AtBefore
+	case activity.AtRemoving:
+		if base != "" && fileExists(base+".rm."+strconv.Itoa(pid)) {
+			return activity.AtMovedAside
+		}
 	}
-	return activity.AtRemoved
+	return at
+}
+
+// destroyPlace is whether at is a place a destroy sets in its record as it goes (act_set at).
+func destroyPlace(at string) bool {
+	return at == activity.AtDestroying || at == activity.AtRemoving || at == activity.AtRemoved
 }
 
 // snapshotKind is whether kind is a take's or a release snapshot's tars', the records the
