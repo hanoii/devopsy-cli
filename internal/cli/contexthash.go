@@ -26,7 +26,7 @@ import (
 // changes every hash instead of silently matching old ones.
 const contextHashVersion = "devopsy context-hash 2"
 
-// ContextHash is `devopsy --context-hash [service]`: a hash of what a
+// ContextHash is `devopsy --context-hash [<service>]`: a hash of what a
 // service's image is built from, at the git commit HEAD. Like Platform's tree
 // id, it only changes when the image's inputs change, so a project can reuse
 // an image across commits that only touch other files. It covers:

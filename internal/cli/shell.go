@@ -39,7 +39,7 @@ var RunningServices = func(p *loadedProject) ([]string, error) {
 	return strings.Fields(string(out)), nil
 }
 
-// shell plans `devopsy --shell [service] [exec options...] [-- command...]`:
+// shell plans `devopsy --shell [<service>] [<exec options>...] [-- <command>...]`:
 // a shell in a container, as its service's user, or with a command after
 // `--`, that command, run directly like docker compose exec runs it. The
 // project's shell capability (capabilities/shell/open) replaces it, with the
