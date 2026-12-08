@@ -43,11 +43,11 @@ func dataService(services []cli.SyncService, name string) (cli.SyncService, erro
 		if len(names) > 0 {
 			msg += " (with data a copy carries: " + strings.Join(names, ", ") + ")"
 		}
-		return s, errors.New(msg)
+		return s, report.Refused(errors.New(msg))
 	case !s.HasData:
-		return s, fmt.Errorf("%s has no data: label it %s=true (its entries of mnt are copied; %s=%s for the data capability's scripts)", name, cli.DataLabel, cli.DataCopyLabel, cli.CopyCustom)
+		return s, report.Refused(fmt.Errorf("%s has no data: label it %s=true (its entries of mnt are copied; %s=%s for the data capability's scripts)", name, cli.DataLabel, cli.DataCopyLabel, cli.CopyCustom))
 	case !s.Copies():
-		return s, fmt.Errorf("%s has data no copy carries (%s=%s): %s and %s leave it out", name, cli.DataCopyLabel, cli.CopyNone, cli.ExportFlag, cli.ImportFlag)
+		return s, report.Refused(fmt.Errorf("%s has data no copy carries (%s=%s): %s and %s leave it out", name, cli.DataCopyLabel, cli.CopyNone, cli.ExportFlag, cli.ImportFlag))
 	}
 	return s, nil
 }

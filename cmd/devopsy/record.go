@@ -150,13 +150,33 @@ func recordWrite(base, line string) error {
 	return nil
 }
 
+// opStopper is this process's own operation's record id (activity.RecordID), set by startOp
+// whether or not it writes a record: what it stops is its own, never its script's.
+var opStopper string
+
+// stopper is what a stop line this process writes first names as the one that stopped its
+// service: its own operation (opStopper), else the operation its script runs in
+// (remote.StopperEnv), else "-", a process in none, whose lines no cut owns and only a settle
+// starts.
+func stopper() string {
+	if opStopper != "" {
+		return opStopper
+	}
+	if s := os.Getenv(remote.StopperEnv); s != "" && !strings.ContainsAny(s, " \t\n") {
+		return s
+	}
+	return "-"
+}
+
 // syncFirst is the record's line for a child's first release: it had no
 // container at all when the sync started.
 const syncFirst = "first"
 
 // syncRecord is the record a sync or an import keeps (syncState):
 // whether a sync started on a child's first release (no container at
-// all: syncFirst), the services it stopped ("stop <name>" lines), those
+// all: syncFirst), the services it stopped ("stop <name> <stopper>"
+// lines, the stopper the record id of the process's operation that wrote
+// it first, stopper: a cut owns only its own), those
 // of them a sync stopped itself, by its id ("own <sync id> <name>": what
 // a sync that writes nothing starts again; the rest is an earlier sync's
 // or import's, kept down under a mark, else started by the next settle:
@@ -178,6 +198,7 @@ type syncRecord struct {
 	sync       string
 	make       []string
 	stops      []string
+	stopBy     map[string]string
 	own        []string
 	ownID      string
 	writers    []int
@@ -199,8 +220,14 @@ func readSyncRecord(cwd string) (rec syncRecord, ok bool) {
 			rec.first = true
 		case action == "sync" && name != "":
 			rec.sync = name
-		case action == "stop" && name != "" && !slices.Contains(rec.stops, name):
-			rec.stops = append(rec.stops, name)
+		case action == "stop":
+			if svc, by, ok := strings.Cut(name, " "); ok && svc != "" && by != "" && !slices.Contains(rec.stops, svc) {
+				rec.stops = append(rec.stops, svc)
+				if rec.stopBy == nil {
+					rec.stopBy = map[string]string{}
+				}
+				rec.stopBy[svc] = by
+			}
 		case action == "make" && name != "" && !slices.Contains(rec.make, name):
 			rec.make = append(rec.make, name)
 		case action == "own":
@@ -305,7 +332,11 @@ func (rec syncRecord) write(cwd string) error {
 		b.WriteString("sync " + rec.sync + "\n")
 	}
 	for _, name := range rec.stops {
-		b.WriteString("stop " + name + "\n")
+		by := rec.stopBy[name]
+		if by == "" {
+			by = stopper()
+		}
+		b.WriteString("stop " + name + " " + by + "\n")
 	}
 	for _, name := range rec.own {
 		b.WriteString("own " + rec.ownID + " " + name + "\n")

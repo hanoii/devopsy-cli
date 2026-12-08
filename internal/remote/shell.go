@@ -341,6 +341,11 @@ const LiveServicesDownExit = 78
 // snapshot (said), which its script goes on from: between devopsy's pieces only.
 const SnapshotSkippedExit = 3
 
+// SnapshotReceiveCutExit is --snapshot-step receive's exit when its stream ended before its
+// end-of-archive blocks (said), its session's end with nothing stored, which a snapshot's import
+// ends cancelled: between devopsy's pieces only, its script exiting 1.
+const SnapshotReceiveCutExit = 3
+
 // CheckImagesReleaseExit is --check-images' exit when something needs another image than
 // the release fetched (a release applies it), and CheckImagesMissingExit --hint's when compose
 // requires a variable that is not set (neither a reload nor a release goes until it is): read

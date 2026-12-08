@@ -25,8 +25,16 @@ func runCheckStart(cwd string, args []string) int {
 	if len(args) > 1 || len(args) == 1 && args[0] != "images" {
 		return usage(nil, cli.WordsError(remote.CheckStartFlag, args, "[images]"))
 	}
+	code, _ := checkStart(cwd, len(args) == 1)
+	return code
+}
+
+// checkStart is runCheckStart's check, with images as its word: its exit, and the error it said,
+// marked by its kind (doorMarked) for a caller in process that ends an operation by it
+// (resultOf), nil for a start that would pass.
+func checkStart(cwd string, images bool) (int, error) {
 	if !behindDoor() {
-		return 0
+		return 0, nil
 	}
 	// Built as `devopsy -- up` is, the env capability's variables included: a start's labels
 	// come from them (a site's host rule), and a judge of another file would pass what the
@@ -35,26 +43,31 @@ func runCheckStart(cwd string, args []string) int {
 	// the judge's.
 	plan, err := cli.Build(cwd, []string{"--", "up"}, os.Environ())
 	if err != nil {
-		return failCheck(err)
+		return failCheck(err), err
 	}
 	// The plan is docker compose <globals...> up, as main would exec it.
 	a, _, err := readComposeAsk(plan.Args[2:], plan.Env, cwd)
 	if err != nil {
-		return failCheck(err)
+		return failCheck(err), err
 	}
 	f, err := a.render(realDocker(), plan.Env)
 	if err != nil {
-		return failCheck(fmt.Errorf("the compose file does not render: %w", err))
+		err = fmt.Errorf("the compose file does not render: %w", err)
+		return failCheck(err), err
 	}
 	defer os.Remove(f)
 	ask := a.door("judge", f)
-	if len(args) == 1 {
+	if images {
 		ask = append(ask, "images")
 	}
 	// The judge answers by its exit alone, its lines on stderr, passed on as they come; it may
 	// wait on the vets, bounded on the door's side, within doorAskWait.
 	_, err = doorAnswered(true, maxPath, doorAskWait, ask...)
-	return judgeExit(err)
+	code := judgeExit(err)
+	if k, ok := exitKind(err); ok {
+		err = doorMarked(err, k)
+	}
+	return code, err
 }
 
 // judgeExit is --check-start's exit for how the door's judge ended (err, the run of its sudo),

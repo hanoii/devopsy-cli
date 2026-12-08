@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
+	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/setup"
@@ -134,7 +135,9 @@ func TestActivityWriteSweep(t *testing.T) {
 		// Before its switch, its data left marked, or what it stopped left down.
 		{"r2", "", "r1", remote.SyncIncompleteFile, mark, activity.AtData, ""},
 		{"r2", "", "r1", remote.SyncIncompleteFile, another, activity.AtBefore, ""},
-		{"r2", "", "r1", remote.SyncStateFile, "stop app\n", activity.AtStopped, ""},
+		// Its own stop lines name its record (<by>); another's are no stop of its own.
+		{"r2", "", "r1", remote.SyncStateFile, "stop app <by>\n", activity.AtStopped, ""},
+		{"r2", "", "r1", remote.SyncStateFile, "stop app export.1\n", activity.AtBefore, ""},
 		// What a finish could not make (make lines) was stopped by nobody.
 		{"r2", "", "r1", remote.SyncStateFile, "make app\n", activity.AtBefore, ""},
 	} {
@@ -143,7 +146,7 @@ func TestActivityWriteSweep(t *testing.T) {
 			write(t, filepath.Join(base, remote.ActivatingFile), c.activating, 0o600)
 		}
 		if c.file != "" {
-			write(t, filepath.Join(base, c.file), c.text, 0o600)
+			write(t, filepath.Join(base, c.file), strings.ReplaceAll(c.text, "<by>", activity.RecordID(activity.KindRelease, dead)), 0o600)
 		}
 		if err := os.Symlink(filepath.Join("releases", c.current, remote.CodeDir), filepath.Join(base, "current")); err != nil {
 			t.Fatal(err)
@@ -211,7 +214,7 @@ func TestActivityWriteSweep(t *testing.T) {
 // stopped itself left down (its own lines, by its op),
 // mark or not, the mark's code then on its end, which says the mark keeps them down, else
 // before anything was copied (another sync's files or mark: a holder queued behind it); a push
-// with the parent's stop lines left, else before. The script's own record, passed as --self, is
+// with its own stop lines on the parent left, else before. The script's own record, passed as --self, is
 // never swept, though its lock is free here.
 func TestActivitySweepSyncs(t *testing.T) {
 	t.Parallel()
@@ -235,14 +238,17 @@ func TestActivitySweepSyncs(t *testing.T) {
 		{activity.KindSync, `,"parent":"vm1:prod"`, map[string]string{remote.SyncedFile: "2026-12-01 14:02:12\tvm1:prod\tsame\t1764597611.3fa2c1\n"}, activity.AtCopied, ""},
 		{activity.KindReset, `,"parent":"vm1:prod"`, map[string]string{remote.SyncedFile: "2026-12-01 14:02:12\tvm1:prod\tsame\t1764597611.3fa2c1\n"}, activity.AtCopied, ""},
 		{activity.KindSync, `,"parent":"vm1:prod"`, map[string]string{remote.SyncedFile: "2026-12-01 14:02:12\tvm1:prod\tsame\t1764500000.000001\n"}, activity.AtBefore, ""},
-		{activity.KindSync, `,"parent":"vm1:prod"`, map[string]string{remote.SyncStateFile: "stop db\nown 1764597611.3fa2c1 db\n"}, activity.AtStopped, ""},
+		{activity.KindSync, `,"parent":"vm1:prod"`, map[string]string{remote.SyncStateFile: "stop db <by>\nown 1764597611.3fa2c1 db\n"}, activity.AtStopped, ""},
 		// Under an import's mark, which a sync runs on to complete it: what the holder stopped
 		// itself stays down, the mark keeping it so.
-		{activity.KindSync, `,"parent":"vm1:prod"`, map[string]string{remote.SyncIncompleteFile: importMark, remote.SyncStateFile: "stop db\nstop app\nown 1764597611.3fa2c1 app\n"}, activity.AtStopped, remote.IncompleteImport},
+		{activity.KindSync, `,"parent":"vm1:prod"`, map[string]string{remote.SyncIncompleteFile: importMark, remote.SyncStateFile: "stop db import.1\nstop app <by>\nown 1764597611.3fa2c1 app\n"}, activity.AtStopped, remote.IncompleteImport},
 		// Another sync's own lines are no stop of this one's.
-		{activity.KindSync, `,"parent":"vm1:prod"`, map[string]string{remote.SyncStateFile: "stop db\nown 1764500000.000001 db\n"}, activity.AtBefore, ""},
+		{activity.KindSync, `,"parent":"vm1:prod"`, map[string]string{remote.SyncStateFile: "stop db sync.1\nown 1764500000.000001 db\n"}, activity.AtBefore, ""},
 		{activity.KindReset, `,"parent":"vm1:prod"`, nil, activity.AtBefore, ""},
-		{activity.KindPush, `,"child":"vm2:dev"`, map[string]string{remote.SyncStateFile: "stop db\n"}, activity.AtStopped, ""},
+		// Its own stop lines name its record (<by>); a hook's export's, under the push's op, are
+		// its export's.
+		{activity.KindPush, `,"child":"vm2:dev"`, map[string]string{remote.SyncStateFile: "stop db <by>\n"}, activity.AtStopped, ""},
+		{activity.KindPush, `,"child":"vm2:dev"`, map[string]string{remote.SyncStateFile: "stop db export.1\n"}, activity.AtBefore, ""},
 		{activity.KindPush, `,"child":"vm2:dev"`, map[string]string{remote.SyncStateFile: "make db\n"}, activity.AtBefore, ""},
 		{activity.KindPush, `,"child":"vm2:dev"`, nil, activity.AtBefore, ""},
 	} {
@@ -271,14 +277,15 @@ func TestActivitySweepSyncs(t *testing.T) {
 }
 
 // What an operation cut off left stopped is read per owner (remote.CutLines' left lines): the
-// sweep reads the record's stop lines, a take's and a sync's own apart, --status them joined,
-// each service once.
+// sweep reads the record's stop lines by their stopper, a take's and each sync's own apart,
+// --status them joined, each service once.
 func TestCutLinesLeftByOwner(t *testing.T) {
 	t.Parallel()
 	base := t.TempDir()
-	write(t, filepath.Join(base, remote.SyncStateFile), "stop db\nstop app\nown 1764597611.3fa2c1 db\nsnapshot 20261201000000 web\nsnapshot 20261201000000 db\n", 0o600)
+	write(t, filepath.Join(base, remote.SyncStateFile), "stop db sync.7\nstop app import.8\nstop web sync.7\nown 1764597611.3fa2c1 db\nown 1764500000.000001 app\nsnapshot 20261201000000 web\nsnapshot 20261201000000 db\n", 0o600)
 	h := sweepState(base)
-	if strings.Join(h.leftStops, " ") != "db app" || h.leftOwnID != "1764597611.3fa2c1" || strings.Join(h.leftOwn, " ") != "db" ||
+	if strings.Join(h.leftStops, " ") != "db app web" || len(h.leftOwn) != 2 || strings.Join(h.leftOwn["1764597611.3fa2c1"], " ") != "db" || strings.Join(h.leftOwn["1764500000.000001"], " ") != "app" ||
+		len(h.leftBy) != 2 || strings.Join(h.leftBy["sync.7"], " ") != "db web" || strings.Join(h.leftBy["import.8"], " ") != "app" ||
 		h.leftSnapID != "20261201000000" || strings.Join(h.leftSnaps, " ") != "web db" || h.left != "db app web" {
 		t.Errorf("%+v", h)
 	}
@@ -386,6 +393,10 @@ func sweptRecord(t *testing.T, env []string, host, base, kind string, start time
 	if err := os.Symlink(filepath.Join("releases", "r1", remote.CodeDir), filepath.Join(base, "current")); err != nil {
 		t.Fatal(err)
 	}
+	// A stop line staged as the record's own names it by <by>, its pid known only here.
+	if rec := filepath.Join(base, remote.SyncStateFile); fileExists(rec) {
+		write(t, rec, strings.ReplaceAll(readString(rec), "<by>", activity.RecordID(kind, dead)), 0o600)
+	}
 	record := filepath.Join(base, activity.RecordName(kind, dead))
 	write(t, record, `{"t":"`+activity.Time(start)+`","kind":"`+kind+`","phase":"start"`+more+`,"pid":`+strconv.Itoa(dead)+"}\n", 0o600)
 	before := len(activityLines(t, host))
@@ -446,7 +457,7 @@ func TestActivitySweepRestoreDataCutWhereStatusSays(t *testing.T) {
 				t.Fatal(err)
 			}
 		default:
-			write(t, filepath.Join(base, c.file), "stop app\n", 0o600)
+			write(t, filepath.Join(base, c.file), "stop app <by>\n", 0o600)
 		}
 		l := sweptRecord(t, env, host, base, activity.KindRestoreData, start, `,"op":"1764597611.3fa2c1","release":"r1","snapshot":"20261130090000"`)
 		if l.At != c.at || !strings.Contains(l.Msg, c.words) {
@@ -488,34 +499,53 @@ func TestActivitySweepFirstReleaseWithNothingCurrent(t *testing.T) {
 	}
 }
 
-// A Go operation's result is its error's kind, as its site marked it, before its first change
-// (a refusal refused, an interrupt cancelled, a wait given up busy), and failed in the phase it
-// was in for any other, and for every one past its first change.
+// A Go operation's end and its exit are one reading (resultOf) of its error, before its first
+// change (a refusal refused, an interrupt cancelled, a wait that gave up busy, whatever its site
+// marked, the door's too), and failed in the phase it was in for any other, and for every one
+// past its first change: busy exits remote.LockGaveUpExit and nothing else does, whatever exit
+// its caller made of the error (failErr's 1 for a wait no site marked, a check's 75).
 func TestResultOf(t *testing.T) {
 	t.Parallel()
 	refusal := report.Refused(errors.New("labels differ"))
 	interrupt := fmt.Errorf("%w: nothing copied", errInterrupted)
 	busy := lockGaveUp(waitEnded("the release lock"))
+	unmarked := fmt.Errorf("%w: nothing copied", waitEnded("the release lock"))
+	// A project's load whose ask for the uids ran out, as setUIDs returns it (exitOf), in a
+	// load after the check phase's (an import's uid map, the ps a stop starts with).
+	load := fmt.Errorf("docker compose ps: %w: nothing imported", &cli.ExitError{Code: 1, Err: fmt.Errorf("the uids of shop/prod: %w", doorSaid("the door gave no uids", waitRanOut))})
 	other := errors.New("docker failed")
 	for _, c := range []struct {
 		err          error
 		changed      bool
+		code         int
 		result, step string
+		exit         int
 	}{
-		{nil, false, activity.ResultOK, ""},
-		{nil, true, activity.ResultOK, ""},
-		{refusal, false, activity.ResultRefused, ""},
+		{nil, false, 0, activity.ResultOK, "", 0},
+		{nil, true, 0, activity.ResultOK, "", 0},
+		{refusal, false, 1, activity.ResultRefused, "", 1},
 		// The start gate's failure, as checkStartBinds makes it, marked by the gate (gateBeforeStop).
-		{fmt.Errorf("the parent: %w", gateRefusal(&report.Failure{Msg: "nothing started: app's bind leads out"})), false, activity.ResultRefused, ""},
-		{interrupt, false, activity.ResultCancelled, ""},
-		{busy, false, activity.ResultBusy, ""},
-		{other, false, activity.ResultFailed, "copy"},
-		{refusal, true, activity.ResultFailed, "copy"},
-		{interrupt, true, activity.ResultFailed, "copy"},
-		{busy, true, activity.ResultFailed, "copy"},
+		{fmt.Errorf("the parent: %w", gateRefusal(&report.Failure{Msg: "nothing started: app's bind leads out"})), false, 1, activity.ResultRefused, "", 1},
+		{interrupt, false, 130, activity.ResultCancelled, "", 130},
+		// The session's end said in its own words, exit 1 (sessionEnded).
+		{fmt.Errorf("%w: nothing imported", sessionEnded{errors.New("the data stopped before its end")}), false, 1, activity.ResultCancelled, "", 1},
+		{busy, false, remote.LockGaveUpExit, activity.ResultBusy, "", remote.LockGaveUpExit},
+		{unmarked, false, 1, activity.ResultBusy, "", remote.LockGaveUpExit},
+		{load, false, 1, activity.ResultBusy, "", remote.LockGaveUpExit},
+		// The door's answers, told by its exit and marked again (doorMarked): a refusal of either
+		// kind refused, a wait that ran out busy.
+		{doorMarked(errors.New("a vet refused"), refusedForNow), false, remote.CheckStartAgain, activity.ResultRefused, "", remote.CheckStartAgain},
+		{doorMarked(errors.New("a vet refused"), refusedToFix), false, remote.CheckRefusedExit, activity.ResultRefused, "", remote.CheckRefusedExit},
+		{doorMarked(errors.New("the vets' wait"), waitRanOut), false, remote.LockGaveUpExit, activity.ResultBusy, "", remote.LockGaveUpExit},
+		{other, false, 1, activity.ResultFailed, "copy", 1},
+		{refusal, true, 1, activity.ResultFailed, "copy", 1},
+		{interrupt, true, 130, activity.ResultFailed, "copy", 130},
+		// Past its first change a wait that gave up is no "nothing changed".
+		{busy, true, remote.LockGaveUpExit, activity.ResultFailed, "copy", 1},
+		{load, true, 1, activity.ResultFailed, "copy", 1},
 	} {
-		if r, s := resultOf(c.err, c.changed, "copy"); r != c.result || s != c.step {
-			t.Errorf("%v (changed %v): %s %q, want %s %q", c.err, c.changed, r, s, c.result, c.step)
+		if r, s, exit := resultOf(c.err, c.changed, "copy", c.code); r != c.result || s != c.step || exit != c.exit {
+			t.Errorf("%v (changed %v, exit %d): %s %q exit %d, want %s %q exit %d", c.err, c.changed, c.code, r, s, exit, c.result, c.step, c.exit)
 		}
 	}
 }
@@ -541,6 +571,92 @@ func TestActivitySweepOfAResetBesideAnothersWipe(t *testing.T) {
 		l := sweptRecord(t, env, host, base, activity.KindReset, time.Now().Add(-time.Minute), `,"op":"1764597611.3fa2c1","parent":"vm1:prod"`)
 		if l.At != activity.AtBefore {
 			t.Errorf("a reset killed before its claim beside %s: swept at %q (%q), want %q", c.what, l.At, l.Msg, activity.AtBefore)
+		}
+	}
+}
+
+// A start never replaces a record: one under its name already, an earlier process's of the same
+// pid, is ended cut with no place first, for a script's start and a Go operation's alike
+// (endEarlier); with none there, nothing is written.
+func TestEndEarlierRecord(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	g := activity.Log{Path: filepath.Join(dir, "activity.log")}
+	write(t, g.Path, "", 0o600)
+	pid := goneProcess(t)
+	record := filepath.Join(dir, activity.RecordName(activity.KindSnapshotRemove, pid))
+	endEarlier(g, record)
+	if got := readString(g.Path); got != "" {
+		t.Fatalf("no record, yet the log has %q", got)
+	}
+	write(t, record, "", 0o600)
+	if err := activity.WriteRecord(record, activity.Line{T: activity.Time(time.Now()), Op: "1764597611.000001", Kind: activity.KindSnapshotRemove, Phase: activity.PhaseStart, Env: "shop/prod", Pid: pid}); err != nil {
+		t.Fatal(err)
+	}
+	endEarlier(g, record)
+	var ends []activity.Line
+	for _, raw := range strings.Split(strings.TrimSpace(readString(g.Path)), "\n") {
+		if e := activity.Parse(raw); e.Parsed && e.Line.Phase == activity.PhaseEnd {
+			ends = append(ends, e.Line)
+		}
+	}
+	if len(ends) != 1 || ends[0].Result != activity.ResultCut || ends[0].At != "" || ends[0].Op != "1764597611.000001" || fileExists(record) {
+		t.Errorf("an earlier record under the name: ends %+v, record left %v", ends, fileExists(record))
+	}
+}
+
+// An export, an import, a push or a release killed outright on a partly synced child, having
+// stopped nothing, is swept before: the stop lines left name the sync's holder's record, never
+// the cut's, whether the sync owns them by its own lines or not (a partial's endWriters writes
+// none), and, a data hook's export or a push, whatever its op (a hook's operation shares its
+// sync's; a release that syncs does too, and that sync's mark is its own).
+func TestActivitySweepACutUnderASyncsMarkOwnsNoStopOfThatSync(t *testing.T) {
+	t.Parallel()
+	env, host := activityHost(t)
+	const sync = "1764500000.000001"
+	for _, c := range []struct {
+		kind, more string
+		hook       bool
+	}{
+		{activity.KindExport, `,"service":"db"`, true},
+		{activity.KindImport, `,"service":"db"`, true},
+		{activity.KindPush, `,"child":"vm2:dev"`, true},
+		{activity.KindRelease, `,"release":"r2"`, false},
+	} {
+		ops := []string{"1764597611.3fa2c1"}
+		if c.hook {
+			ops = append(ops, sync)
+		}
+		for _, record := range []string{
+			"stop db sync.1\nstop app sync.1\nown " + sync + " db\nown " + sync + " app\n",
+			"stop db sync.1\nstop app sync.1\n",
+		} {
+			for _, op := range ops {
+				base := t.TempDir()
+				// What a sync whose copy failed leaves, as its own end writes it.
+				write(t, filepath.Join(base, remote.SyncIncompleteFile), remote.IncompleteLine("2026-11-30 09:00:00", "vm1:prod", remote.IncompleteCopy, "the copy from vm1:prod was cut: the data is partly the parent's, partly what it was", sync), 0o600)
+				write(t, filepath.Join(base, remote.SyncStateFile), record, 0o600)
+				l := sweptRecord(t, env, host, base, c.kind, time.Now().Add(-time.Minute), `,"op":"`+op+`"`+c.more)
+				if l.At != activity.AtBefore || l.Mark != "" {
+					t.Errorf("a %s of op %s killed where a partial sync's stops stay down under its mark (%q): at %q, mark %q, %q; want %q, the stops the sync's by their stopper", c.kind, op, record, l.At, l.Mark, l.Msg, activity.AtBefore)
+				}
+			}
+		}
+	}
+}
+
+// A removal's cut says what went, from its record's ids removed so far, as its other ends do:
+// "nothing removed", or "after it removed <ids>".
+func TestActivitySweepARemovalsCutSaysWhatWent(t *testing.T) {
+	t.Parallel()
+	env, host := activityHost(t)
+	for _, c := range []struct{ more, want string }{
+		{``, "nothing removed"},
+		{`,"changed":["20261201000000"]`, "removed 20261201000000"},
+	} {
+		l := sweptRecord(t, env, host, t.TempDir(), activity.KindSnapshotRemove, time.Now().Add(-time.Minute), `,"op":"1764597611.3fa2c1"`+c.more)
+		if strings.Contains(l.Msg, "  ") || !strings.Contains(l.Msg, c.want) {
+			t.Errorf("a removal killed with %q in its record says %q; want it to say %q, as its other ends do", c.more, l.Msg, c.want)
 		}
 	}
 }

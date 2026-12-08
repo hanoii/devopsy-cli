@@ -26,7 +26,9 @@ func init() { cli.ClaimUIDs = claimUIDs }
 
 // claimUIDs looks up a release's two uids and its project id: a project user asks the door,
 // which holds the claims and the ids; the deploy user looks the uids up in root's claims
-// directory itself, and its project has no id.
+// directory itself, and its project has no id. Either's wait that gave up is left unmarked: a
+// load comes before a typed command's first change, which marks it there (main, lockGaveUp), but
+// a hidden step's load may come after one (a finish after a complete copy, a settle).
 func claimUIDs(root string, env uids.Owner) (uint32, uint32, string, error) {
 	if behindDoor() {
 		return askDoorUIDs(filepath.Join(root, env.Project, env.Instance, env.Env))

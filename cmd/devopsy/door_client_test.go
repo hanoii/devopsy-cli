@@ -594,18 +594,34 @@ func TestChecksExitByTheirLoadsKind(t *testing.T) {
 }
 
 // A command that is no check (compose's, --env, --shell) whose load the door refused says the
-// door's error and its outcome after it as info, exit 1: one refusal, one error.
+// door's error and its outcome after it as info, exit 1: one refusal, one error. A wait of the
+// door's that ran out exits remote.LockGaveUpExit for a typed command, whose Build comes before
+// anything it changes (main marks it, lockGaveUp, and the load keeps its code): run it again;
+// for a hidden step that may load after a change (a sync's settle, its finish), 1; for an export
+// or an import, whose load is in their check phase, a give-up too (marked at that load).
 func TestLoadsDoorRefusalIsOneError(t *testing.T) {
 	t.Parallel()
 	if syscall.Access(dockerSocket, 2) == nil {
 		t.Skip("this user reaches Docker's socket: its docker is no door")
 	}
 	_, rel, env, exit := loadRefusedBy(t)
-	write(t, exit, strconv.Itoa(doorAskRefused)+"\n", 0o644)
-	for _, args := range [][]string{{"--", "ps"}, {"--env"}, {"--shell"}} {
-		out, got := runDevopsy(t, filepath.Join(rel, remote.CodeDir), env, args...)
-		if got != 1 || strings.Count(out, "devopsy: error: ") != 1 || !strings.Contains(out, "devopsy: error: the door on the uids, in its own words\n") {
-			t.Errorf("%s, the door refusing its uids: exit %d, want 1 with the door's error alone as an error, said:\n%s", strings.Join(args, " "), got, out)
+	for _, c := range []struct{ door, want int }{{doorAskRefused, 1}, {doorWaitRanOut, remote.LockGaveUpExit}} {
+		write(t, exit, strconv.Itoa(c.door)+"\n", 0o644)
+		for _, args := range [][]string{{"--", "ps"}, {"--env"}, {"--shell"}} {
+			out, got := runDevopsy(t, filepath.Join(rel, remote.CodeDir), env, args...)
+			if got != c.want || strings.Count(out, "devopsy: error: ") != 1 || !strings.Contains(out, "devopsy: error: the door on the uids, in its own words\n") {
+				t.Errorf("%s, the door's exit %d for its uids: exit %d, want %d with the door's error alone as an error, said:\n%s", strings.Join(args, " "), c.door, got, c.want, out)
+			}
+		}
+	}
+	write(t, exit, strconv.Itoa(doorWaitRanOut)+"\n", 0o644)
+	if out, got := runDevopsy(t, filepath.Join(rel, remote.CodeDir), env, cli.SyncServicesFlag, "end-import", "web"); got != 1 || !strings.Contains(out, "the door on the uids, in its own words") {
+		t.Errorf("a hidden step's load whose door wait ran out: exit %d, want 1, said:\n%s", got, out)
+	}
+	// An export's and an import's load is in their check phase, before anything changed: a give-up.
+	for _, args := range [][]string{{cli.ExportFlag, "web"}, {cli.ImportFlag, "web", "--yes"}} {
+		if out, got := runDevopsy(t, filepath.Join(rel, remote.CodeDir), env, args...); got != remote.LockGaveUpExit || !strings.Contains(out, "the door on the uids, in its own words") {
+			t.Errorf("%s, its load's door wait ran out: exit %d, want %d, said:\n%s", strings.Join(args, " "), got, remote.LockGaveUpExit, out)
 		}
 	}
 }

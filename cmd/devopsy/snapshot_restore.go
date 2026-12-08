@@ -553,14 +553,15 @@ func linkAtBind(e tarEntry, services []cli.SyncService) error {
 // snapshotImported takes the snapshot an import extracted into tmp: one
 // directory, a snapshot's id, of a format this devopsy knows, its tars
 // whole; renamed into place under a new id (the server's), a manual
-// snapshot of this environment's from then on.
-func snapshotImported(cwd string, p snapshotPaths, tmp string) error {
+// snapshot of this environment's from then on, which it returns. What it
+// refuses is marked so (report.Refused).
+func snapshotImported(cwd string, p snapshotPaths, tmp string) (string, error) {
 	ents, err := os.ReadDir(tmp)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if len(ents) != 1 || !ents[0].IsDir() || !remote.ReleaseIDFormat.MatchString(ents[0].Name()) {
-		return errors.New("stdin is no snapshot (one directory named by its id): nothing imported")
+		return "", report.Refused(errors.New("stdin is no snapshot (one directory named by its id): nothing imported"))
 	}
 	old := ents[0].Name()
 	dir := filepath.Join(tmp, old)
@@ -584,24 +585,24 @@ func snapshotImported(cwd string, p snapshotPaths, tmp string) error {
 		}
 		return nil
 	}); err != nil {
-		return fmt.Errorf("the snapshot holds what a snapshot never does (%w): nothing imported", err)
+		return "", report.Refused(fmt.Errorf("the snapshot holds what a snapshot never does (%w): nothing imported", err))
 	}
 	m, err := readManifest(dir)
 	if err != nil {
-		return fmt.Errorf("the snapshot has no manifest (%w): nothing imported", err)
+		return "", report.Refused(fmt.Errorf("the snapshot has no manifest (%w): nothing imported", err))
 	}
 	if m.format != remote.SnapshotFormat {
-		return fmt.Errorf("the snapshot is of a format this devopsy does not know (%s): upgrade the server's devopsy: nothing imported", cmp.Or(m.format, "none"))
+		return "", report.Refused(fmt.Errorf("the snapshot is of a format this devopsy does not know (%s): upgrade the server's devopsy: nothing imported", cmp.Or(m.format, "none")))
 	}
 	if err := snapshotCheckTars(cwd, p, dir, false); err != nil {
-		return err
+		return "", err
 	}
 	// Its listing cut to the current release's services and their
 	// repositories (FilterImported): the images it names are anyone's.
 	if cur := remote.ReleaseFile(filepath.Join(cwd, cli.ProjectDirName), images.ListFile); cur == "" {
-		return errors.New("the current release cannot be found: nothing imported")
+		return "", errors.New("the current release cannot be found: nothing imported")
 	} else if err := images.FilterImported(dir, filepath.Dir(cur)); err != nil {
-		return err
+		return "", err
 	}
 	var ids []string
 	if es, err := os.ReadDir(p.snaps); err == nil {
@@ -615,12 +616,12 @@ func snapshotImported(cwd string, p snapshotPaths, tmp string) error {
 	// command's first act's (lockGaveUp).
 	unlock, err := imagesShared(context.Background())
 	if err != nil {
-		return lockGaveUp(fmt.Errorf("%w: nothing imported", err))
+		return "", lockGaveUp(fmt.Errorf("%w: nothing imported", err))
 	}
 	defer unlock()
 	set, err := serverImages(cwd, composeName(cwd), io.Discard)
 	if err != nil {
-		return fmt.Errorf("%w: nothing imported", err)
+		return "", fmt.Errorf("%w: nothing imported", err)
 	}
 	// Imported, it is a snapshot someone chose to bring, as a take is: a
 	// release snapshot's release is not here, and pruning would take it for
@@ -628,10 +629,10 @@ func snapshotImported(cwd string, p snapshotPaths, tmp string) error {
 	// Marked imported: how it was copied says nothing of the takes here.
 	mf := filepath.Join(dir, remote.SnapshotManifest)
 	if err := os.WriteFile(mf, []byte(strings.Replace(fileText(mf), "\nkind\t"+m.kind+"\n", "\nkind\tmanual\n", 1)+"imported\t"+time.Now().UTC().Format(time.RFC3339)+"\n"), 0o600); err != nil {
-		return err
+		return "", err
 	}
 	if err := os.Rename(dir, filepath.Join(p.snaps, id)); err != nil {
-		return err
+		return "", err
 	}
 	_ = os.RemoveAll(tmp)
 	// Its listing as the snapshot's (BookmarkFrom): its ids cleared
@@ -640,7 +641,7 @@ func snapshotImported(cwd string, p snapshotPaths, tmp string) error {
 	// from its code.
 	_ = set.BookmarkFrom(filepath.Join(p.snaps, id), filepath.Join(p.snaps, id))
 	report.Say(report.InfoLevel, "imported snapshot "+old+" as "+id+" (taken "+m.taken+" in release "+m.release+")", nil, offer(report.Hint, "to restore it:", sessionHint(cwd).Releasing("--snapshots restore "+id), "to restore it, --snapshots restore on this environment"))
-	return nil
+	return id, nil
 }
 
 // snapshotCheckFit refuses a --no-code restore whose snapshot the current
@@ -1007,13 +1008,20 @@ func snapshotReceive(in io.Reader, dir string) error {
 		_, rerr = io.Copy(tw, in)
 	}
 	_ = w.Close()
-	if err := cmd.Wait(); err != nil {
-		return fmt.Errorf("stdin is not a complete snapshot: tar: %w: nothing imported", err)
+	err = cmd.Wait()
+	switch {
+	case err != nil:
+		err = fmt.Errorf("stdin is not a complete snapshot: tar: %w: nothing imported", err)
+	case rerr != nil:
+		err = fmt.Errorf("stdin is not a complete snapshot: %w: nothing imported", rerr)
 	}
-	if rerr != nil {
-		return fmt.Errorf("stdin is not a complete snapshot: %w: nothing imported", rerr)
+	// A stream that ends before its end-of-archive blocks, inside a member or at a member's
+	// boundary, is its session's end (a Ctrl-C, a connection dropped, its guard's silence),
+	// whatever tar made of it: nothing is stored, as for an import of data cut so.
+	if err != nil && (errors.Is(rerr, errNoTarEnd) || errors.Is(rerr, io.ErrUnexpectedEOF)) {
+		return sessionEnded{err}
 	}
-	return nil
+	return err
 }
 
 // lenientWriter passes writes on until one fails, then takes the rest

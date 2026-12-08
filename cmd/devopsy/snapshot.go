@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/remote"
@@ -236,7 +237,15 @@ func runSnapshotStep(cwd string, args []string) int {
 	p := snapshotPathsOf(cwd)
 	switch args[0] {
 	case "leftovers":
-		if err := snapshotLeftovers(cwd, p); err != nil {
+		// A take's, its record (remote.SnapshotScript's) after it.
+		if len(args) > 2 {
+			return usage(nil, cli.WordsError(remote.SnapshotStepFlag, args, "leftovers", "[<record>]"))
+		}
+		// Signals caught, none cuts a settle (an end, a rename, a tar) halfway: it runs to its
+		// end, and the take's script reads its watcher after it.
+		_, stop := interruptible()
+		defer stop()
+		if err := snapshotLeftovers(cwd, p, strings.Join(args[1:], "")); err != nil {
 			return failErr(err)
 		}
 		return 0
@@ -283,18 +292,7 @@ func runSnapshotStep(cwd string, args []string) int {
 		if len(args) < 2 {
 			return usage(nil, cli.WordsError(remote.SnapshotStepFlag, args, "remove", "<id>..."))
 		}
-		code := 0
-		for _, id := range args[1:] {
-			if err := removeSnapshot(cwd, p, id); err != nil {
-				report.Fail(err)
-				code = 1
-			}
-		}
-		// And the release snapshots whose release is gone, as a take's
-		// pruning removes them (counts need the environment's keeps,
-		// which only a take is sent).
-		pruneGone(p, snapshotRemover(cwd, p, 10*time.Minute))
-		return code
+		return runSnapshotsRemove(cwd, p, args[1:])
 	case "make-release":
 		if len(args) != 3 {
 			return usage(nil, cli.WordsError(remote.SnapshotStepFlag, args, "make-release", "<snapshot>", "<release>"))
@@ -307,9 +305,12 @@ func runSnapshotStep(cwd string, args []string) int {
 		if len(args) != 2 {
 			return usage(nil, cli.WordsError(remote.SnapshotStepFlag, args, "imported", "<directory>"))
 		}
-		if err := snapshotImported(cwd, p, args[1]); err != nil {
-			return failErr(err)
+		// The new id on stdout, for its script's activity; a failure by its kind (failCheck).
+		id, err := snapshotImported(cwd, p, args[1])
+		if err != nil {
+			return failCheck(err)
 		}
+		fmt.Println(id)
 		return 0
 	case "check-fit":
 		if len(args) != 2 {
@@ -357,7 +358,11 @@ func runSnapshotStep(cwd string, args []string) int {
 			return usage(nil, cli.WordsError(remote.SnapshotStepFlag, args, "receive", "<directory>"))
 		}
 		if err := snapshotReceive(os.Stdin, args[1]); err != nil {
-			return failErr(err)
+			code := failErr(err)
+			if errors.As(err, new(sessionEnded)) {
+				return remote.SnapshotReceiveCutExit
+			}
+			return code
 		}
 		return 0
 	case "release-check":
@@ -367,7 +372,7 @@ func runSnapshotStep(cwd string, args []string) int {
 		// outright left is settled first, as a manual take's leftovers.
 		ctx, stop := interruptible()
 		defer stop()
-		if err := snapshotLeftovers(cwd, p); err != nil {
+		if err := snapshotLeftovers(cwd, p, ""); err != nil {
 			report.SayErr(report.WarnLevel, fmt.Errorf("a leftover snapshot: %w", err))
 		}
 		if readMark(p.base) != nil {
@@ -395,13 +400,27 @@ func runSnapshotStep(cwd string, args []string) int {
 		// Detached, after a release's stopped pass: the tars from the
 		// mirror (a take without one wrote them already), then, once the
 		// activation (pid) ended, the pruning, which needs the image lock
-		// it held.
+		// it held. An operation of the activity log's (release-snapshot), in
+		// the activation's op, started while that still holds the release
+		// lock; a pruning that fails leaves it ok, its notes said.
 		if len(args) != 3 {
 			return usage(nil, cli.WordsError(remote.SnapshotStepFlag, args, "release-tar", "<id>", "<pid>"))
 		}
 		signal.Ignore(syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGPIPE)
-		if err := snapshotTar(cwd, p, args[1]); err != nil {
-			return failErr(err)
+		id := args[1]
+		projectDir, _ := cli.FindProjectDir(cwd)
+		op := startOp(projectDir, p.base, activity.KindReleaseSnapshot, func(l *activity.Line) {
+			l.Snapshot = id
+			for _, dir := range []string{id + ".tmp", id} {
+				if m, err := readManifest(filepath.Join(p.snaps, dir)); err == nil {
+					l.Release = m.release
+					break
+				}
+			}
+		})
+		op.phase = phaseTar
+		if err := snapshotTar(cwd, p, id); err != nil {
+			return op.fail(err)
 		}
 		if pid, err := strconv.Atoi(args[2]); err == nil {
 			for start := time.Now(); syscall.Kill(pid, 0) == nil && time.Since(start) < time.Hour; time.Sleep(time.Second) {
@@ -410,7 +429,7 @@ func runSnapshotStep(cwd string, args []string) int {
 		// The release current is now (the activation's or the one it went
 		// back to): what its run step left of the record is no take's.
 		pruneSnapshots(p, snapshotRemover(filepath.Join(p.base, "current"), p, 10*time.Minute))
-		return 0
+		return op.ok()
 	case "release-record":
 		// After a release's switch (live): its snapshot's lines become
 		// the release's own stop lines, which a settle never starts; once
@@ -752,15 +771,11 @@ func snapshotStopped(cwd string, p snapshotPaths, id, rel, next string) int {
 			return failErr(err)
 		}
 	}
+	// Complete without a mirror or a clone (its tars written, snapshotTarredFile), it stays
+	// <id>.tmp all the same: the tar step renames it, so a take cut from here, or cancelled by its
+	// watcher before its disarm, leaves a .tmp the next leftovers finish, whatever its copy.
 	if err := writeSnapshotDir(cwd, p, d, tmp, id, rel, kind, how); err != nil {
 		return failErr(err)
-	}
-	if how == "none" {
-		// Complete already: the tar step only prunes.
-		if err := os.Rename(tmp, filepath.Join(p.snaps, id)); err != nil {
-			return failErr(err)
-		}
-		snapshotTaken(id)
 	}
 	return 0
 }
@@ -923,13 +938,20 @@ func readManifest(dir string) (*manifest, error) {
 
 // snapshotTar makes a snapshot's tars from the mirror, one .tar.zst per
 // entry and volume (tarInto), then renames <id>.tmp into place: only
-// then is it a snapshot. A take without a mirror wrote its tars while
-// stopped and renamed it already (dataTars).
+// then is it a snapshot. A take without a mirror or a clone wrote its tars
+// while stopped (dataTars, snapshotTarredFile): it is only renamed.
 func snapshotTar(cwd string, p snapshotPaths, id string) error {
 	if fileExists(filepath.Join(p.snaps, id, remote.SnapshotManifest)) {
 		return nil
 	}
 	tmp := filepath.Join(p.snaps, id+".tmp")
+	if fileExists(filepath.Join(tmp, snapshotTarredFile)) {
+		if err := os.Rename(tmp, filepath.Join(p.snaps, id)); err != nil {
+			return err
+		}
+		snapshotTaken(id)
+		return nil
+	}
 	m, err := readManifest(tmp)
 	if err != nil {
 		return fmt.Errorf("snapshot %s's manifest: %w", id, err)

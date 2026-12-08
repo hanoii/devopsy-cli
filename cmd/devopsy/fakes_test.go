@@ -386,7 +386,9 @@ case "$*" in
   # FAKE_NAMES: space separated <name>=<id>, the image a name points to
   # (images.CLI's ID); else what a pull, a build or a tag made it ($DOCKER_LOG.built, its
   # last line for the name, - once removed); any other name is no image, as Docker answers it.
+  # FAKE_INSPECT_WAIT: one that writes the file and takes until $FAKE_INSPECT_WAIT.go exists.
   "image inspect --format {{.Id}} "*)
+    if [ -n "${FAKE_INSPECT_WAIT:-}" ]; then : >"$FAKE_INSPECT_WAIT"; waitFor "$FAKE_INSPECT_WAIT.go" 20; fi
     if id=$(image_id "$5"); then echo "$id"; exit 0; fi
     echo "Error: No such image: $5" >&2; exit 1 ;;
   # A tag points its name at its source's image (an id, or a name's), remembered; a source
@@ -647,7 +649,11 @@ case "$*" in
     exec tar -C "${src%/"$e"}" -xf "$in" "$@" ;;
   # What devopsy asks that answers nothing here: no such container, image, volume or network
   # listed, a removal, a tag or a prune done.
-  version|"version --format "*|"ps -q --no-trunc"|"ps -aq --no-trunc"|"ps -a --no-trunc --format "*|"ps -a --filter label=com.docker.compose.project="*" --format "*) ;;
+  # FAKE_VERSION_WAIT: an exclusive image lock's check of Docker, the lock taken, that writes
+  # the file and takes until $FAKE_VERSION_WAIT.go exists.
+  version)
+    if [ -n "${FAKE_VERSION_WAIT:-}" ]; then : >"$FAKE_VERSION_WAIT"; waitFor "$FAKE_VERSION_WAIT.go" 20; fi ;;
+  "version --format "*|"ps -q --no-trunc"|"ps -aq --no-trunc"|"ps -a --no-trunc --format "*|"ps -a --filter label=com.docker.compose.project="*" --format "*) ;;
   "rm -f "*|"image prune -f"|"image ls "*|"volume ls "*|"volume inspect "*|"network ls "*) ;;
   # compose's own commands, a project's through devopsy (pull, ps, run...) and a release's
   # pulls: logged, nothing more.

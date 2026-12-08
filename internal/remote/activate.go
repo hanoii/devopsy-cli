@@ -277,7 +277,7 @@ func (a *activation) pick() string {
 ` + settleSync(a.project) + syncLock("", "") + snapshotLock(false) + `[ -f "$snap/` + SnapshotManifest + `" ] || { act_result refused; devopsy --say error "$base has no snapshot ` + inDQ(a.restore.Snapshot) + `"; exit 1; }
 export ` + RestoreByEnv + `=` + Quote(a.restore.By) + map[bool]string{true: " " + RestoreEnvEnv + "=1"}[a.restore.WithEnv] + `
 id=$(devopsy ` + ReleaseIDFlag + ` "$base/releases")
-act_release "$id"
+act_set release "$id"
 act_ph=prepare
 devopsy --say info "restoring snapshot ` + inDQ(a.restore.Snapshot) + ` as release $id"
 ` + timerStart("restore_t") + NotLive + a.snapStep("make-release", `"$snap"`, `"$base/releases/$id"`) + ` || { rm -rf "$base/releases/$id"; exit 1; }
@@ -302,7 +302,7 @@ if [ -z "$id" ]; then
   id=$(img_checked rollback-target "$base") || { ` + actChecked("$?") + `; }
   devopsy --say info "rolling back to $id"
 fi
-act_release "$id"
+act_set release "$id"
 ` + RollbackNotLive
 	default:
 		s += "id=" + Quote(a.id) + "\n" + NotLive
@@ -1346,7 +1346,7 @@ exec 7<&-
 func partialGuard(t *Target, projectName, refuse string) string {
 	return `if [ -n "$prev" ]; then
 ` + settleSync(projectName) + `fi
-` + markRefusal(t, "nothing changed", syncFixes(t, releaseSyncFix(t)), activity.ResultRefused, refuse)
+` + markRefusal(t, "nothing changed", syncFixes(t, ReleaseSyncFix(HintAddress(t))), activity.ResultRefused, refuse)
 }
 
 // recoverFetch finishes what a release's fetch killed outright left (img

@@ -75,7 +75,7 @@ func spoolUntil(in <-chan chunk, w io.Writer, end string, quiet time.Duration) (
 			}
 			if c.err == io.EOF {
 				if end != "" {
-					return n, nil, errors.New("the data stopped before its end (the session was cut)")
+					return n, nil, sessionEnded{errors.New("the data stopped before its end (the session was cut)")}
 				}
 				return n, nil, write(window)
 			}
@@ -92,7 +92,7 @@ func spoolUntil(in <-chan chunk, w io.Writer, end string, quiet time.Duration) (
 				timer.Reset(quiet)
 			}
 		case <-fired:
-			return n, nil, fmt.Errorf("nothing came for %s, the session is gone", quiet)
+			return n, nil, sessionEnded{fmt.Errorf("nothing came for %s, the session is gone", quiet)}
 		}
 	}
 }

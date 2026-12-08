@@ -25,7 +25,8 @@ import (
 //     door's for its load included; 130 cancelled; any other failed, the check crashed or could
 //     not tell), and act_cx the script's exit for it: the lock's kept, any other 1, a code between
 //     devopsy's pieces never reaching the operator.
-//   - act_release <id>: the release, once picked (a rollback's, a restore's), in the record.
+//   - act_set <field> <id>: a field known only once the operation runs, in the record: the
+//     release, once picked (a rollback's, a restore's, a take's), or the snapshot (a take's).
 //   - act_leave: no end from the script (an activation left as one cut off past its switch): the
 //     next lock-taker's sweep writes its cut.
 //   - act_end <status>, on_exit's (NoExit255): the end, at most once (the writer takes the
@@ -41,9 +42,15 @@ import (
 // token, as mutedDevopsyCall's, since it says nothing the session reads (TestScriptsDevopsyCalls).
 const activityWrite = "command devopsy " + ActivityWriteFlag
 
+// StopperEnv is the operation a script's devopsy runs in, its record's id
+// (activity.RecordID), exported by activityHelpers: a step that stops a service names it on its
+// stop line (cmd/devopsy's stopper), unless it runs an operation of its own.
+const StopperEnv = "DEVOPSY_INTERNAL_STOPPER"
+
 // act_ph is the phase the script is in, which a failure nothing named carries as its step.
 func activityHelpers(kind, env string) string {
 	return `act_rec="$base/` + activity.RecordPrefix + kind + `.$$"
+` + StopperEnv + `=` + kind + `.$$; export ` + StopperEnv + `
 act_started= act_r= act_step= act_prev= act_ph= act_left= act_down=
 act_start() {
   # Made first in a subshell, whose failure is quiet, kept from other users (it holds the
@@ -78,8 +85,8 @@ act_checked() {
     *) act_result failed ;;
   esac
 }
-act_release() {
-  [ -z "$act_started" ] || ` + activityWrite + ` set release "$1" --record "$act_rec" 4>&- </dev/null >/dev/null 2>&1 || true
+act_set() {
+  [ -z "$act_started" ] || ` + activityWrite + ` set "$1" "$2" --record "$act_rec" 4>&- </dev/null >/dev/null 2>&1 || true
 }
 act_leave() { act_left=1; }
 act_note() {

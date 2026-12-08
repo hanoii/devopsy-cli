@@ -141,7 +141,7 @@ exit 0
 	// Its data step killed outright before its first write, with what it
 	// stopped recorded: the settle that starts it again (killedSays) runs
 	// the live release's own build, which its bookmark still holds.
-	write(t, filepath.Join(base, SyncStateFile), "stop db\n")
+	write(t, filepath.Join(base, SyncStateFile), "stop db release.1\n")
 	out, err = run(RestoreScript(tg, "app-prod", &RestoreOptions{Snapshot: "20261025000000"}), "FAIL_RESTORE_DATA=137")
 	if got := readFile(filepath.Join(root, "settled-on")); err == nil || strings.TrimSpace(got) != "2" {
 		t.Errorf("a restore killed in its data step (%v) settled with app-prod-app on %q's image, not the live release 2's:\n%s", err, strings.TrimSpace(got), out)

@@ -84,11 +84,11 @@ func runSyncPush(cwd string, args []string) int {
 	// sync lock this push holds (the release lock is held shared, so no script's sweep runs),
 	// before this push's own record is made and before its checks: no start replaces a record,
 	// and settleStops starts what one left stopped after its cut.
-	sweepHeld(base, "")
+	sweepHeld(base, "", false)
 	// The push's activity, on the parent's environment, named by the child's address: every
 	// return from here ends it (op.exit, op.ok, op.leftDown).
 	op := startOp(projectDir, base, activity.KindPush, func(l *activity.Line) { setSides(l, "", os.Getenv(remote.SyncToTargetEnv)) })
-	op.phase = pushCheck
+	op.phase = phaseCheck
 
 	// Every end of the push and its exit are one decision (exitRefusing): refused before
 	// writing anything, said, the sync's other ends say no more of it (PushRefusedExit);
@@ -136,8 +136,8 @@ func runSyncPush(cwd string, args []string) int {
 			code = failErr(herr)
 			// Its failure is the push's, but for an earlier one's: a refusal or a cancel whose
 			// hook failed ends failed in its finish.
-			if r, _ := resultOf(err, op.changed, op.phase); r != activity.ResultFailed {
-				err, op.phase = herr, pushFinish
+			if r, _, _ := resultOf(err, op.changed, op.phase, code); r != activity.ResultFailed {
+				err, op.phase = herr, phaseFinish
 			}
 		}
 		switch {
@@ -145,13 +145,13 @@ func runSyncPush(cwd string, args []string) int {
 		case copied && err == nil:
 			return op.leftDown(down, code)
 		default:
-			return op.failedDown(pushStart, down, code)
+			return op.failedDown(phaseStart, down, code)
 		}
 		return ends(err, code)
 	}
 	// fails says err and finishes with it, nothing copied.
 	fails := func(err error) int { return finish(err, failErr(err), false) }
-	op.phase = pushPrepare
+	op.phase = phasePrepare
 	// What a take killed outright left stopped here starts first, as for
 	// an export (PushScript holds the release lock, shared, so no take's
 	// stopped pass runs): the push's restore removes the record whole, its
@@ -172,7 +172,7 @@ func runSyncPush(cwd string, args []string) int {
 	// The parent starts again on its own data what it stops: refused
 	// before anything stops when that start would be (gateBeforeStop:
 	// nothing when none of the set runs, as for a take and an export).
-	op.phase = pushStop
+	op.phase = phaseStop
 	if err := gateBeforeStop(cwd, cwd, set); err != nil {
 		return fails(fmt.Errorf("the parent: %w", err))
 	}
@@ -222,7 +222,7 @@ func runSyncPush(cwd string, args []string) int {
 	}
 	from, cloned := src, false
 	if canClone && copiesStopped(stopped) {
-		op.phase = pushClone
+		op.phase = phaseClone
 		var clone string
 		if clone, cloned = syncClone(ctx, project, base, id, src); cloned {
 			from = src.in(clone)
@@ -248,7 +248,7 @@ func runSyncPush(cwd string, args []string) int {
 	}
 	copyFiles := func(last bool) {
 		if copyErr == nil && len(dirs)+len(vols) > 0 {
-			op.phase = pushCopy
+			op.phase = phaseCopy
 			if ctx.Err() != nil {
 				// Before the rsync's claim: none of its files written.
 				failed(fmt.Errorf("%w: the files not copied", errInterrupted))
@@ -266,7 +266,7 @@ func runSyncPush(cwd string, args []string) int {
 			if copyErr != nil {
 				break
 			}
-			op.phase = pushStreams
+			op.phase = phaseStreams
 			if ctx.Err() != nil {
 				failed(fmt.Errorf("%w: %s not %s", errInterrupted, name, verb))
 				break
@@ -308,7 +308,7 @@ func runSyncPush(cwd string, args []string) int {
 				exportStreams(env)
 			}
 		case startStep:
-			op.phase = pushStart
+			op.phase = phaseStart
 			restoreErr = restoreParent()
 		case importStep:
 			importStreams(step.last)
@@ -325,7 +325,7 @@ func runSyncPush(cwd string, args []string) int {
 		}
 		// The copy completed and the parent's services did not all start again: what its
 		// record still names stays down, said as it is.
-		op.phase = pushStart
+		op.phase = phaseStart
 		if len(down) == 0 {
 			return finish(restoreErr, code, true)
 		}
@@ -333,18 +333,6 @@ func runSyncPush(cwd string, args []string) int {
 	}
 	return finish(copyErr, copyCode, copied)
 }
-
-// A push's phases, the step its failure carries.
-const (
-	pushCheck   = "check"
-	pushPrepare = "prepare"
-	pushStop    = "stop"
-	pushClone   = "clone"
-	pushCopy    = "copy"
-	pushStreams = "streams"
-	pushStart   = "start"
-	pushFinish  = "finish"
-)
 
 // A copy's steps, in the order copyOrder gives them.
 const (

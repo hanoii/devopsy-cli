@@ -1227,11 +1227,11 @@ func (g *gcScope) remove(p gcPlan) int {
 			continue
 		}
 		r := &snapshotRemoval{cwd: filepath.Join(base, "current"), name: composeNameOf(rel), of: rel, p: envSnapshotPaths(base), wait: waitBound}
-		listed := func(id, why string) bool {
+		listed := func(id, gone, why string) bool {
 			if !slices.ContainsFunc(p.Snapshots, func(s gcSnapshot) bool { return s.Base == base && s.ID == id }) {
 				return true // not listed: it stays
 			}
-			return r.remove(id, why)
+			return r.remove(id, gone, why)
 		}
 		if !pruneGone(r.p, listed) {
 			left = true

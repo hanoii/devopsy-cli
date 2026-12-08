@@ -317,16 +317,22 @@ fi
 `
 }
 
-// syncFixes are a sync mark's ways out: a sync, more, a reset.
-func syncFixes(t *Target, more ...report.Remedy) string {
-	fixes := append([]report.Remedy{report.Fix("sync it again:", "devopsy @"+HintAddress(t)+" --sync")}, more...)
-	return sayRemedies(append(fixes, ResetFix(HintAddress(t)))...)
+// SyncFixes are a sync mark's ways out on the environment at ref (HintAddress): a sync, more, a
+// reset.
+func SyncFixes(ref string, more ...report.Remedy) []report.Remedy {
+	fixes := append([]report.Remedy{report.Fix("sync it again:", "devopsy @"+ref+" --sync")}, more...)
+	return append(fixes, ResetFix(ref))
 }
 
-// releaseSyncFix is the way out of a sync mark for a release: one that
-// syncs.
-func releaseSyncFix(t *Target) report.Remedy {
-	return report.Fix("release with a sync:", "devopsy @"+HintAddress(t)+" --release-sync")
+// syncFixes are SyncFixes as --say's words.
+func syncFixes(t *Target, more ...report.Remedy) string {
+	return sayRemedies(SyncFixes(HintAddress(t), more...)...)
+}
+
+// ReleaseSyncFix is the way out of a sync mark on the environment at ref for a release: one
+// that syncs (a child's first release refuses --sync).
+func ReleaseSyncFix(ref string) report.Remedy {
+	return report.Fix("release with a sync:", "devopsy @"+ref+" --release-sync")
 }
 
 // importFixes are ImportFixes as --say's words, the service the shell's
@@ -1382,6 +1388,10 @@ fi
 export ` + ImportEndEnv + "=" + Quote(end) + "\n" + acceptLine + devopsyCall(projectName, []string{"--import", service, "--yes"}, false) + ` || {
   im_status=$?
   set +e
+  # A devopsy killed outright wrote no end: its operation is ended cut
+  # first, before any note of what follows.
+  if ` + wasKilled("im_status") + `; then
+` + indent(ActivitySweep, "    ") + `  fi
   # A devopsy killed outright leaves its spool too, which only the next
   # import, --resolved or sync would remove.
   rm -f "$base/` + StreamSpoolPrefix + `"` + Quote(service) + `.*
@@ -1407,14 +1417,14 @@ var settleNeeded = `{ [ -e "$base/` + SyncStartedFile + `" ] || [ -e "$base/` + 
 // read-only: "importing" while an import holds the lock, "settle" for
 // a sync's files no holder decided on (the next lock-taker makes them a
 // sync's mark), the mark's line ("mark", a tab and the line) and the
-// record's "stop <service>" lines (SyncStateFile), for the operator's
+// record's stop lines as "stop <service>" (SyncStateFile), for the operator's
 // prompt. It never waits for the lock.
 func ResolvedCheckScript(t *Target) string {
 	return "set -eu\n" + basePrelude(t) + `[ -d "$base/current/.devopsy" ] || { devopsy --say error "$base has no current release: nothing to resolve"; exit 1; }
 if ` + ImportRunning + `; then echo importing; fi
 if { [ -e "$base/` + SyncStartedFile + `" ] || [ -e "$base/` + SyncTakenFile + `" ]; } && ! ` + LockBusy + `; then echo settle; fi
 if [ -e "$base/` + SyncIncompleteFile + `" ]; then printf 'mark\t%s\n' "$(cat "$base/` + SyncIncompleteFile + `")"; fi
-grep '^stop ' "$base/` + SyncStateFile + `" 2>/dev/null || true
+awk '$1 == "stop" && NF == 3 { print "stop " $2 }' "$base/` + SyncStateFile + `" 2>/dev/null || true
 `
 }
 
@@ -1439,8 +1449,8 @@ exit "$rv_status"
 
 // SyncStateFile is the record of what a sync, an import or a snapshot
 // stopped, in the environment's directory (cmd/devopsy's syncRecord):
-// "stop <service>" lines, what restoring brings back and what --resolved
-// names; "own <sync id> <service>" for what a sync stopped itself,
+// "stop <service> <stopper>" lines, what restoring brings back and what
+// --resolved names, by the record id of the operation that stopped it; "own <sync id> <service>" for what a sync stopped itself,
 // "snapshot <id> <service>" for a take's or a release snapshot's stops,
 // "writer <pgid> [down]" for an import's writer, and "first" for a
 // child's first release.

@@ -3,7 +3,9 @@ package main
 import (
 	"archive/tar"
 	"bytes"
+	"context"
 	"crypto/rand"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -17,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/layout"
@@ -999,7 +1002,7 @@ func TestPruneKeepsRestoreMarkedSnapshot(t *testing.T) {
 	mark := filepath.Join(base, remote.SyncIncompleteFile)
 	write(t, mark, remote.IncompleteLine("2026-10-25 00:00:00", ids[0], remote.IncompleteRestore, "the restore of snapshot "+ids[0]+" did not complete", ""), 0o644)
 	var removed []string
-	remove := func(id, why string) bool { removed = append(removed, id); return true }
+	remove := func(id, _, _ string) bool { removed = append(removed, id); return true }
 	pruneSnapshots(p, remove)
 	if !slices.Equal(removed, ids[1:2]) {
 		t.Errorf("pruned %v: the oldest past the keep but the one the restore's mark names (%s)", removed, ids[0])
@@ -1016,7 +1019,7 @@ func TestPruneKeepsRestoreMarkedSnapshot(t *testing.T) {
 	if len(removed) != 0 {
 		t.Errorf("with a mark that does not read, pruned %v", removed)
 	}
-	if err := removeSnapshot(filepath.Join(base, "current"), p, ids[0]); err == nil || !strings.Contains(err.Error(), "mark") || !fileExists(filepath.Join(p.snaps, ids[0])) {
+	if err := removeSnapshot(context.Background(), filepath.Join(base, "current"), p, ids[0]); err == nil || !strings.Contains(err.Error(), "mark") || !fileExists(filepath.Join(p.snaps, ids[0])) {
 		t.Errorf("removed by hand beside a mark that does not read: %v", err)
 	}
 	// A release snapshot goes once its release is gone, never while whether it is does not
@@ -2449,7 +2452,7 @@ func TestReleaseSnapshotSyncPartialKeepsStops(t *testing.T) {
 			t.Errorf("the release's stopped services started before its copy: %s\n%s", line, out)
 		}
 	}
-	if rec := readString(filepath.Join(dev, ".devopsy-sync.services")); !strings.Contains(rec, "stop db\n") || !strings.Contains(rec, "stop app\n") {
+	if rec := readString(filepath.Join(dev, ".devopsy-sync.services")); !strings.Contains(rec, "stop db ") || !strings.Contains(rec, "stop app ") {
 		t.Errorf("db and app stay down on the partial copy, and the record no longer says so (nothing would start them before the next sync's finish hook):\n%q", rec)
 	}
 }
@@ -3145,6 +3148,53 @@ func TestRestoreRefusedStartsReleaseSnapshotSet(t *testing.T) {
 	}
 }
 
+// The leftovers step, the first act of a snapshot lock's holder, settles what an earlier take
+// left to its end whatever signal comes (interruptible, set before it): a take cut after its
+// stopped pass is finished from its clone, its record's end and its note written whole, though a
+// TERM came while it tarred; killed there, it would leave a .tmp half tarred and an end half done.
+func TestSnapshotLeftoversGoOnThroughASignal(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	snaps := filepath.Join(s.root, "shop", "prod", "snapshots")
+	reflink := []string{"FAKE_REFLINK=1"}
+	out, code := s.run(reflink, "@prod", "--snapshot")
+	m := snapshotID.FindStringSubmatch(out)
+	if code != 0 || m == nil {
+		t.Fatalf("take (%d):\n%s", code, out)
+	}
+	cut := remote.NextReleaseID(time.Now(), manualSnapshots(snapshotPaths{snaps: snaps}))
+	if out, err := exec.Command("cp", "-a", filepath.Join(snaps, m[1]), filepath.Join(snaps, cut+".tmp")).CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	tars, _ := filepath.Glob(filepath.Join(snaps, cut+".tmp", "data", "*.tar.zst"))
+	for _, f := range tars {
+		os.Remove(f)
+	}
+	clone := filepath.Join(snaps, ".clone", cut)
+	write(t, filepath.Join(clone, "mnt", "storage", "file.txt"), "cloned\n", 0o644)
+	write(t, filepath.Join(clone, "mnt", "db", "ibdata"), "rows\n", 0o644)
+	write(t, filepath.Join(clone, remote.SnapshotComplete), cut+"\n", 0o600)
+	hold := filepath.Join(t.TempDir(), "tar")
+	prod := filepath.Join(s.root, "shop", "prod", "current")
+	cmd := exec.Command(binary, remote.SnapshotStepFlag, "leftovers")
+	cmd.Dir = prod
+	cmd.Env = append(append([]string{}, s.env...), "PWD="+prod, "COMPOSE_PROJECT_NAME=shop-prod", "FAKE_REFLINK=1", "FAKE_RUN_WAIT="+hold, "FAKE_RUN_WAIT_ON=-tar ")
+	var said bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &said, &said
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waitFile(t, hold, "the leftover's tar", startWait, func() string { return said.String() })
+	_ = cmd.Process.Signal(syscall.SIGTERM)
+	write(t, hold+".go", "", 0o644)
+	err := cmd.Wait()
+	if err != nil || !fileExists(filepath.Join(snaps, cut, remote.SnapshotManifest)) || fileExists(filepath.Join(snaps, cut+".tmp")) {
+		t.Errorf("the leftovers step signalled while it finished a take (%v): snapshot in place %v, .tmp left %v:\n%s", err,
+			fileExists(filepath.Join(snaps, cut, remote.SnapshotManifest)), fileExists(filepath.Join(snaps, cut+".tmp")), said.String())
+	}
+}
+
 // Where the data clones by reflinks, a take clones it while stopped (no
 // first pass, whatever its mirror setting), makes the tars from the clone
 // once the services are back, and removes the clone; a mirror left from
@@ -3635,7 +3685,7 @@ func TestRestoredStartsOnHeldImage(t *testing.T) {
 	write(t, filepath.Join(base, s.current("prod"), "devopsy-compose.yaml"),
 		"services:\n  \"db\":\n    image: \"y@sha256:snap\"\n    labels:\n      \"devopsy.digest\": \"y@sha256:snap\"\n", 0o644)
 	write(t, s.log+".containers.shop-prod", "db y@sha256:old\n", 0o644)
-	write(t, filepath.Join(base, ".devopsy-sync.services"), "stop db\n", 0o644)
+	write(t, filepath.Join(base, ".devopsy-sync.services"), "stop db release.1\n", 0o644)
 	write(t, s.log+".stopped.shop-prod", "db\n", 0o644)
 	cmd := exec.Command(binary, remote.SnapshotStepFlag, "restored", filepath.Join(base, "snapshots", "20261026000000"))
 	cmd.Dir = filepath.Join(base, "current")
@@ -3835,8 +3885,8 @@ func TestReleaseSnapshotGateJudgesTheNewRelease(t *testing.T) {
 func TestTakeStartsLeftoverStops(t *testing.T) {
 	t.Parallel()
 	for name, rec := range map[string]string{
-		"a push killed outright":       "stop db\nstop app\nown 1793075295.e34744 db\nown 1793075295.e34744 app\n",
-		"a release killed past switch": "stop db\nstop app\n",
+		"a push killed outright":       "stop db push.1\nstop app push.1\nown 1793075295.e34744 db\nown 1793075295.e34744 app\n",
+		"a release killed past switch": "stop db release.1\nstop app release.1\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -3874,7 +3924,7 @@ func TestLeftStopsAfterReboot(t *testing.T) {
 			t.Fatalf("dev's first release (%d):\n%s", code, out)
 		}
 		record := filepath.Join(s.root, "shop", "dev", ".devopsy-sync.services")
-		write(t, record, "stop db\nstop app\n", 0o644)
+		write(t, record, "stop db release.1\nstop app release.1\n", 0o644)
 		write(t, s.log+".stopped.shop-dev", "db\napp\n", 0o644)
 		s.logs()
 		return s, record
@@ -3889,7 +3939,7 @@ func TestLeftStopsAfterReboot(t *testing.T) {
 		s, record := setup(t)
 		for _, args := range [][]string{{"--status"}, {"--releases"}, {"--log"}, {"--snapshots"}, {"--status"}} {
 			out, _ := s.run(nil, append([]string{"@dev"}, args...)...)
-			if !down(s) || readString(record) != "stop db\nstop app\n" {
+			if !down(s) || readString(record) != "stop db release.1\nstop app release.1\n" {
 				t.Errorf("%v changed what was left stopped, record %q:\n%s", args, readString(record), out)
 			}
 		}
@@ -3964,7 +4014,7 @@ func TestSettleStopsStartsCurrentImages(t *testing.T) {
 	write(t, filepath.Join(base, s.current("prod"), "devopsy-compose.yaml"),
 		"services:\n  \"app\":\n    labels:\n      \"devopsy.digest\": \"x@sha256:new\"\n", 0o644)
 	write(t, s.log+".containers.shop-prod", "app x@sha256:old\n", 0o644)
-	write(t, filepath.Join(base, ".devopsy-sync.services"), "stop db\nstop app\n", 0o644)
+	write(t, filepath.Join(base, ".devopsy-sync.services"), "stop db release.1\nstop app release.1\n", 0o644)
 	write(t, s.log+".stopped.shop-prod", "db\napp\n", 0o644)
 	s.logs()
 	out, code := s.run(nil, "@prod", "--snapshot")
@@ -4013,8 +4063,8 @@ func TestSettleStopsRecordsWhatRanOnTheData(t *testing.T) {
 		record string
 		next   []string
 	}{
-		{"the run step never ran", "db y@sha256:old sha256:old\n", "db\n", "stop db\n", []string{"--snapshot"}},
-		{"the run step killed after its up", "db y@sha256:new sha256:new\n", "", "stop db\n", []string{"--snapshot"}},
+		{"the run step never ran", "db y@sha256:old sha256:old\n", "db\n", "stop db release.1\n", []string{"--snapshot"}},
+		{"the run step killed after its up", "db y@sha256:new sha256:new\n", "", "stop db release.1\n", []string{"--snapshot"}},
 		{"no release snapshots, the next activation", "db y@sha256:new sha256:new\n", "", "", []string{"--rollback"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -4093,7 +4143,7 @@ func TestKilledDataStepSaysMark(t *testing.T) {
 				if down := strings.Fields(readString(s.log + ".stopped.shop-prod")); !slices.Contains(down, "app") {
 					t.Errorf("the killed import said nothing runs on its data, and %v alone is down:\n%s", down, errs)
 				}
-				if rec := readString(filepath.Join(base, syncState)); !strings.Contains(rec, "stop app\n") {
+				if rec := readString(filepath.Join(base, syncState)); !strings.Contains(rec, "stop app ") {
 					t.Errorf("app is not in the record %q:\n%s", rec, errs)
 				}
 			} else {
@@ -4747,7 +4797,7 @@ func TestPruneGoneSaysWhyAReleaseDoesNotRead(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(base, "releases"), []byte("not a directory\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if pruneGone(p, func(id, why string) bool { return true }) {
+	if pruneGone(p, func(_, _, _ string) bool { return true }) {
 		t.Fatal("pruned with the releases not read")
 	}
 	if !strings.Contains(said.String(), "not a directory") {
@@ -4785,5 +4835,74 @@ func TestFullRestoreSaysInheritedDiffersByTheCodeItBringsBack(t *testing.T) {
 	out, _ = s.run(nil, "@dev", "--snapshots", "restore", m[1])
 	if !strings.Contains(out, "the snapshot's shared/inherit.env differs from the environment's in PW") {
 		t.Errorf("a full restore whose code takes PW again, its value another now, says nothing of it:\n%s", out)
+	}
+}
+
+// A removal is cut by an interrupt only between its ids or in an id's removal that the interrupt
+// made fail (removeAsked): one that comes while the last id goes, which went, cuts nothing, so the
+// removal ends by what went and prunes; one that comes between ids cuts it, the ids after not
+// tried.
+func TestRemoveAskedCutOnlyBeforeItsLastID(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name    string
+		cancel  string // the id whose removal the interrupt comes during
+		fails   bool   // whether that removal fails by it
+		removed string
+		cut     bool
+	}{
+		{"during the last, which went", "s2", false, "s1 s2", false},
+		{"during the first, which went", "s1", false, "s1", true},
+		{"during the last, which it failed", "s2", true, "s1", true},
+	} {
+		ctx, cancel := context.WithCancel(context.Background())
+		var went []string
+		r := removeAsked(ctx, []string{"s1", "s2"}, func(ctx context.Context, id string) error {
+			if id == c.cancel {
+				cancel()
+				if c.fails {
+					return ctx.Err()
+				}
+			}
+			return nil
+		}, func(removed []string) { went = slices.Clone(removed) })
+		cancel()
+		if strings.Join(r.removed, " ") != c.removed || strings.Join(went, " ") != c.removed || r.cut != c.cut {
+			t.Errorf("an interrupt %s: removed %v (said %v), cut %v; want %s, cut %v", c.name, r.removed, went, r.cut, c.removed, c.cut)
+		}
+	}
+}
+
+// A --snapshots remove ends by what went and why the others did not: ok when all went;
+// failed, exit 1, when one failed or when some went beside a refusal or a wait that gave up;
+// none gone, refused for a refusal and busy, exit 75, for a wait for the image lock that gave
+// up, since nothing changed.
+func TestRemovalEnd(t *testing.T) {
+	t.Parallel()
+	refused := report.Refused(errors.New("no snapshot x"))
+	failed := errors.New("rm: permission denied")
+	waited := waitEnded("the server's images did not end in 10 minutes")
+	for _, c := range []struct {
+		removed                []string
+		refusal, failure, wait error
+		result                 string
+		code                   int
+	}{
+		{[]string{"a", "b"}, nil, nil, nil, activity.ResultOK, 0},
+		{nil, refused, nil, nil, activity.ResultRefused, 1},
+		{nil, nil, nil, waited, activity.ResultBusy, remote.LockGaveUpExit},
+		{nil, refused, nil, waited, activity.ResultBusy, remote.LockGaveUpExit},
+		{nil, refused, failed, nil, activity.ResultFailed, 1},
+		{[]string{"a"}, refused, nil, nil, activity.ResultFailed, 1},
+		{[]string{"a"}, nil, nil, waited, activity.ResultFailed, 1},
+	} {
+		err, code := removalEnd(2, c.removed, c.refusal, c.failure, c.wait)
+		result := activity.ResultOK
+		if err != nil {
+			result, _, code = resultOf(err, len(c.removed) > 0, phaseRemove, code)
+		}
+		if result != c.result || code != c.code {
+			t.Errorf("%v gone, refusal %v, failure %v, wait %v: %s exit %d, want %s exit %d", c.removed, c.refusal, c.failure, c.wait, result, code, c.result, c.code)
+		}
 	}
 }

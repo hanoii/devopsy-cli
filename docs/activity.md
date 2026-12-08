@@ -7,8 +7,10 @@ and `--upgrade` makes it on a server set up before it.
 
 What writes to it so far, once the server was set up: a release, a
 rollback, a full or `--no-code` restore, a reload, a sync and a reset
-(on the child, and their copy on the parent), a line as each starts and
-one as it ends, with notes between them (the upload, the switch, a role
+(on the child, and their copy on the parent), an `--export`, an
+`--import` and its `--resolved` on a target, a snapshot's take, a
+release snapshot's tars, and a snapshot's removal, export and import,
+a line as each starts and one as it ends, with notes between them (the upload, the switch, a role
 taken, a pruning that failed, a mark written or cleared, services
 started again); `--inherit`, one line; and `--server-setup` and
 `--upgrade`, a line each when their apply ends.
@@ -27,7 +29,9 @@ devopsy @vm1: --activity --json        # the lines as the log holds them
 a day. The view lists an operation a row, the oldest first: its time in
 the operator's zone, the environment (`(server)` for the server's own),
 the kind, its result, how long it took, who ran it and its words. Its
-notes (the upload, the switch, a role) follow it, indented. An
+notes on its environment (the upload, the switch, a role, a mark
+written or cleared) follow it, indented, with no environment of their
+own; `--json` gives each line's. An
 operation with no end yet is `running` while it runs, or `cut` when it
 was killed and the next command to lock its environment has not ended
 it yet; one whose end was never written says `no end written`. An
@@ -64,12 +68,12 @@ Its keys come in this order, each where it has a value:
 | `phase` | `start`, `end`, or `note` (a line within an operation); an operation of one line has its `end` alone |
 | `result` | on an end, below |
 | `step`, `exit` | on an end that is not `ok`: the step it failed in and its exit code |
-| `at` | on a `cut` end: where it was cut off, `switch` (past its switch), `restart` (bringing the release before back after a failure), `live` (once live, what follows its switch, its after steps and the prune, left), `down` (a first release whose run step failed, cut off as it was taken down: nothing is current), `data` (its data left incomplete), `wipe` (a reset in its wipe: only a reset completes it), `copied` (a sync or a reset past its complete copy: the data is the parent's, its run step may not have run), `stopped` (with what it stopped down) or `before` (before its switch, nothing live changed); a `--no-code` restore's is `data` or `stopped`, or none |
+| `at` | on a `cut` end: where it was cut off, `switch` (past its switch), `restart` (bringing the release before back after a failure), `live` (once live, what follows its switch, its after steps and the prune, left), `down` (a first release whose run step failed, cut off as it was taken down: nothing is current), `data` (its data left incomplete, an import's too), `wipe` (a reset in its wipe: only a reset completes it), `copied` (a sync or a reset past its complete copy: the data is the parent's, its run step may not have run), `stopped` (with what it stopped down), `tars` (a snapshot past its stopped pass, not yet in place: the next snapshot here finishes or removes it), `taken` (a snapshot in place, its pruning left) or `before` (before its switch, or before anything changed); a `--no-code` restore's is `data` or `stopped`, or none |
 | `env` | the environment, as its directory under the release root: `<project>/[<instance>/]<environment>`; none for the server's own |
 | `release`, `snapshot` | the release and the snapshot it is on, by id |
 | `service` | the service it is on, by name |
 | `parent`, `child` | a sync's other side, by its address as the operator named it (`<server>:[<instance>/]<environment>`): where the data came from on the child's lines, where it went on the parent's |
-| `mark` | on a `marked` or `cleared` note, and on a sync's `cut` end at `stopped` whose services the data's mark keeps down, why the data is marked: `copy` (a copy cut), `settled` (a sync cut off before it decided), `finish` (a complete copy whose finish failed), `import` or `restore` (one that did not complete) |
+| `mark` | on a `marked` or `cleared` note, and on a `cut` end at `stopped` whose services the data's mark keeps down, why the data is marked: `copy` (a copy cut), `settled` (a sync cut off before it decided), `finish` (a complete copy whose finish failed), `import` or `restore` (one that did not complete) |
 | `took` | on an end but a `cut` one, the milliseconds since its start |
 | `v`, `was` | the server's devopsy, on a start and on the setup's lines, and the one before it on an upgrade |
 | `commit`, `branch`, `dirty`, `mode` | on an upload's note: the commit and branch the release was made from, whether the checkout had changes not committed, and its images' mode |
@@ -143,6 +147,61 @@ is ended `cut` by the next push or export from that parent, or the next
 command that locks it; with nothing left stopped on the parent, its words leave what reached
 the child to the child's own end.
 
+An `--export` on a target is an `export` of the environment it reads,
+naming its `service`. It changes no data there, so an interrupt is
+`cancelled` wherever it comes; what it stopped that did not start again
+is noted `left-down`, its end `live-services-down` once exported, else
+`failed` in its `start` step. One cut off is ended `cut` by the next
+push or export from that environment, or the next command that locks it.
+
+An `--import` on a target is an `import`, naming its `service`, and
+`--resolved` an `import-resolved`; a data hook's own export or import
+is one too, in the op of the sync or the command that runs the hook.
+Before its first write an import changes nothing: refused, `cancelled`
+(interrupted, or its session gone before the data or the go to write
+it came), or `failed` with what it stopped started again; what of that
+did not start again is noted `left-down`, its end `failed` in its
+`start` step. From its first write it marks the environment (a `marked`
+note) and a failure is `failed` in its step: `write` while it writes,
+`land` when what runs on its data could not be worked out, `start` when
+what it brought up for itself did not stop again. Its data in, what did
+not start again is noted `left-down` and its end is
+`live-services-down`, the mark kept. One cut
+off is ended `cut` by its own script, in its write (`data`) where its
+mark is there, else with what it stopped left down or before it stopped
+anything.
+
+A `--snapshot` is a `snapshot`, its `release` and `snapshot` set once it
+holds its locks. Before its stopped pass ends, a signal or its session
+gone cancels it and its services start again. A session gone as they
+start, before the take went on, ends it `cancelled` too: what it left is
+no snapshot until the next snapshot or release snapshot here finishes
+it, a `snapshot-finished` note, or removes it. Past that, the snapshot
+finishes on its own. One cut off is ended `cut` by the next snapshot or
+release snapshot here, before it finishes or removes what that one
+left: `stopped` with what it stopped still down, `tars` with its tars
+unfinished, `taken` once in place, `before` with no snapshot yet named.
+What the holder finishes or removes is a `snapshot-finished` or
+`snapshot-dropped` note, and every snapshot pruning removes a
+`snapshot-pruned` note.
+
+A release snapshot's tars, once its release's activation left them
+running, are a `release-snapshot` in that release's operation, on the
+release it replaced; a pruning after them that fails leaves it `ok`.
+A `--snapshots remove` is a `snapshot-remove`, the ids asked in its
+start's `changed` and the ids removed in its end's: `refused` when none
+went and the server refused each, `busy` when none went and a wait for
+the image lock gave up, whatever the server refused besides,
+`cancelled` when interrupted before the first went, and `failed` when
+one did not go or an interrupt came after one went. Its words, a cut's
+too, end with what went: `nothing removed`, or `after it removed
+<ids>`. A
+`--snapshots export` is a `snapshot-export`, `cancelled` when its
+reader went; a `--snapshots import` is a `snapshot-import`, its
+`snapshot` the new id, `refused` when what came is no snapshot this
+devopsy takes, `cancelled` when it was cut short (nothing stored), and
+`failed` in its `receive` when what came is no tar.
+
 ## Kinds
 
 | Kind | Written | Its words |
@@ -167,6 +226,17 @@ the child to the child's own end.
 | `cleared` | a note, when that mark is removed | `mark cleared: <why it was there>` |
 | `started-again` | a note, when services an earlier operation left down (cut off, or unable to start or make them) are started or made again | `<services> started again, left down by an earlier operation`, or `left stopped by snapshot <id>, cut off` |
 | `writer-ended` | a note, when an import's writer left running is ended | `the writer an import of <service> left running ended` |
+| `export` | as an `--export` on a target starts and ends | `the export of <service>'s data started`, `<service>'s data exported`, or how it ended |
+| `import` | as an `--import` on a target starts and ends | `the import of <service>'s data started`, `<service>'s data imported`, or how it ended |
+| `import-resolved` | as an `--import <service> --resolved` starts and ends | `resolving the import of <service> started`, `the import of <service> resolved: its data accepted as it is`, or how it ended |
+| `snapshot` | as a `--snapshot` starts and ends | `a snapshot started`, `snapshot <snapshot> of <release> taken`, or how it ended |
+| `release-snapshot` | as a release snapshot's tars and the pruning after them start and end, once its release's activation left them running | `release snapshot <snapshot> of <release>: its tars started`, `done`, or how they ended |
+| `snapshot-remove` | as a `--snapshots remove` starts and ends | `removing snapshots <ids>`, `snapshots <ids> removed`, or how it ended and which it removed |
+| `snapshot-export` | as a `--snapshots export` starts and ends | `the export of snapshot <snapshot> started`, `snapshot <snapshot> exported`, or how it ended |
+| `snapshot-import` | as a `--snapshots import` starts and ends | `the import of a snapshot started`, `a snapshot imported as <snapshot>`, or how it ended |
+| `snapshot-finished` | a note, when a snapshot cut off past its stopped pass is finished by the next snapshot or release snapshot | `snapshot <snapshot>, cut off past its stopped pass, finished` |
+| `snapshot-dropped` | a note, when a snapshot cut off before it was complete is removed | `snapshot <snapshot>, cut off before it was complete, removed` |
+| `snapshot-pruned` | a note, when pruning removes a snapshot past its keep, or a release snapshot whose release is gone | `snapshot <snapshot> pruned past keep`, or `release snapshot <snapshot> pruned: its release <release> is gone` |
 
 `changed` names the setup's items as `--server-setup` shows them (for
 example `socket buffers`, `daemon.json's logs`, `Docker's restart`).

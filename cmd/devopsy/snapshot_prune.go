@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
+	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
@@ -29,7 +31,7 @@ import (
 // remote.KeepAll for every one whose release is kept), never the one a
 // restore's mark names (running that restore again is the way out of
 // it; it still counts), each by remove (snapshotRemover).
-func pruneSnapshots(p snapshotPaths, remove func(id, why string) bool) {
+func pruneSnapshots(p snapshotPaths, remove snapshotPrune) {
 	keep, _ := strconv.Atoi(os.Getenv(remote.SnapshotKeepEnv))
 	if keep < 1 {
 		keep = remote.DefaultManualSnapshots.Keep
@@ -49,7 +51,7 @@ func pruneSnapshots(p snapshotPaths, remove func(id, why string) bool) {
 		if i < 0 {
 			break
 		}
-		if !remove(ids[i], "keep "+strconv.Itoa(keep)) {
+		if !remove(ids[i], "", "keep "+strconv.Itoa(keep)) {
 			return
 		}
 		ids = slices.Delete(ids, i, i+1)
@@ -73,17 +75,22 @@ func pruneSnapshots(p snapshotPaths, remove func(id, why string) bool) {
 		if i < 0 {
 			break
 		}
-		if !remove(kept[i], "keep "+strconv.Itoa(rkeep)+" release snapshots") {
+		if !remove(kept[i], "", "keep "+strconv.Itoa(rkeep)+" release snapshots") {
 			return
 		}
 		kept = slices.Delete(kept, i, i+1)
 	}
 }
 
+// snapshotPrune is how pruning removes the snapshot id, a release snapshot
+// whose release gone is gone ("" for one past its keep), said with why: false
+// when it failed.
+type snapshotPrune func(id, gone, why string) bool
+
 // snapshotRemover is how pruning removes a snapshot of p by its id: said
 // with why, a failure warned, false then. wait bounds a wait for the
 // image lock.
-func snapshotRemover(cwd string, p snapshotPaths, wait time.Duration) func(id, why string) bool {
+func snapshotRemover(cwd string, p snapshotPaths, wait time.Duration) snapshotPrune {
 	return (&snapshotRemoval{cwd: cwd, p: p, wait: wait}).remove
 }
 
@@ -92,34 +99,43 @@ func snapshotRemover(cwd string, p snapshotPaths, wait time.Duration) func(id, w
 // environment's path, for a removal across environments), its image lock waited for up to wait.
 // ended says a wait for that lock ended without it.
 type snapshotRemoval struct {
+	// ctx ends its waits for the image lock, none when nil.
+	ctx           context.Context
 	cwd, name, of string
 	p             snapshotPaths
 	wait          time.Duration
 	ended         bool
 }
 
-// remove removes the snapshot id, said with why, a failure warned: false then.
-func (r *snapshotRemoval) remove(id, why string) bool {
+// remove removes the snapshot id, said with why, a failure warned: false then; once removed, a
+// snapshot-pruned note on its environment, naming gone, the release a release snapshot outlived.
+func (r *snapshotRemoval) remove(id, gone, why string) bool {
 	which := id
 	if r.of != "" {
 		which = r.of + " " + id
 	}
+	// Interrupted (ctx), between two: the rest stays for the next take, removal or --gc.
+	if r.ctx != nil && r.ctx.Err() != nil {
+		report.Info("snapshot " + which + " stays, interrupted: the next take, removal or --gc prunes it")
+		return false
+	}
 	report.Info("removing snapshot " + which + " (" + why + ")")
-	if err := removeSnapshotDir(r.cwd, r.name, r.p, filepath.Join(r.p.snaps, id), r.wait); err != nil {
+	if err := removeSnapshotDir(cmp.Or[context.Context](r.ctx, context.Background()), r.cwd, r.name, r.p, filepath.Join(r.p.snaps, id), r.wait); err != nil {
 		r.ended = r.ended || errors.As(err, new(waitEnded))
 		report.SayErr(report.WarnLevel, err)
 		return false
 	}
+	goNote(r.p.base, activity.KindSnapshotPruned, func(l *activity.Line) { l.Snapshot, l.Release = id, gone })
 	return true
 }
 
 // pruneGone removes by remove (snapshotRemover), under the snapshot
 // lock, every release snapshot whose release is gone (goneSnapshots); false
 // when a removal failed, or what decides does not read (said).
-func pruneGone(p snapshotPaths, remove func(id, why string) bool) bool {
+func pruneGone(p snapshotPaths, remove snapshotPrune) bool {
 	gone, err := goneSnapshots(p)
 	for _, rs := range gone {
-		if !remove(rs.id, "its release "+rs.release+" is gone") {
+		if !remove(rs.id, rs.release, "its release "+rs.release+" is gone") {
 			return false
 		}
 	}
@@ -190,10 +206,17 @@ func releaseSnapshots(p snapshotPaths) []releaseSnapshot {
 	return rs
 }
 
-// snapshotLeftovers is what a snapshot lock's holder does first: a take
-// cut after its stopped pass (the mirror's marker names it) is finished
-// from the mirror, any other .tmp removed with its bookmarks.
-func snapshotLeftovers(cwd string, p snapshotPaths) error {
+// snapshotLeftovers is what a snapshot lock's holder does first: a take or
+// a release snapshot's tars cut off are ended as cut (sweepHeld, self the
+// caller's own record, a take's), before anything changes what words their
+// cut; a take cut after its stopped pass (the mirror's marker names it) is
+// finished from the mirror, any other .tmp removed with its bookmarks, each
+// a note (snapshot-finished, snapshot-dropped).
+func snapshotLeftovers(cwd string, p snapshotPaths, self string) error {
+	sweepHeld(p.base, self, true)
+	note := func(kind, id string) {
+		goNote(p.base, kind, func(l *activity.Line) { l.Snapshot = id })
+	}
 	// An import holds the snapshot lock from before its extraction to its
 	// end, so one found while holding it was killed outright: nothing of
 	// it is bookmarked before it is renamed into place.
@@ -208,15 +231,14 @@ func snapshotLeftovers(cwd string, p snapshotPaths) error {
 	marker, _ := os.ReadFile(filepath.Join(p.mirror, remote.SnapshotComplete))
 	for _, tmp := range tmps {
 		id := strings.TrimSuffix(filepath.Base(tmp), ".tmp")
-		// Complete but for its tars: its manifest, written last, and the
-		// images listing a restore needs.
-		complete := fileExists(filepath.Join(tmp, remote.SnapshotManifest)) && fileExists(filepath.Join(tmp, images.ListFile))
+		complete := takeComplete(tmp)
 		cloned := strings.TrimSpace(fileText(filepath.Join(p.clone(), id, remote.SnapshotComplete))) == id
 		if complete && (strings.TrimSpace(string(marker)) == id || cloned) {
 			report.Info("finishing snapshot " + id + ", cut off after its stopped pass")
 			if err := snapshotTar(cwd, p, id); err != nil {
 				return err
 			}
+			note(activity.KindSnapshotFinished, id)
 			continue
 		}
 		// A take without a mirror marks its tars complete before its
@@ -226,11 +248,14 @@ func snapshotLeftovers(cwd string, p snapshotPaths) error {
 			if err := os.Rename(tmp, filepath.Join(p.snaps, id)); err != nil {
 				return err
 			}
+			note(activity.KindSnapshotFinished, id)
 			continue
 		}
 		report.Info("removing snapshot " + id + ", cut off before it was complete")
-		if err := removeSnapshotDir(cwd, "", p, tmp, 0); err != nil {
+		if err := removeSnapshotDir(context.Background(), cwd, "", p, tmp, 0); err != nil {
 			report.SayErr(report.WarnLevel, err)
+		} else {
+			note(activity.KindSnapshotDropped, id)
 		}
 	}
 	// A FIFO's directory a devopsy killed outright left (unzstd): only
@@ -262,12 +287,18 @@ func snapshotLeftovers(cwd string, p snapshotPaths) error {
 	return nil
 }
 
+// takeComplete is whether a take's .tmp at tmp is complete but for its tars, past its stopped
+// pass: its manifest, written last, and the images listing a restore needs.
+func takeComplete(tmp string) bool {
+	return fileExists(filepath.Join(tmp, remote.SnapshotManifest)) && fileExists(filepath.Join(tmp, images.ListFile))
+}
+
 // removeSnapshotDir removes a snapshot's directory, its bookmarks first,
 // under the exclusive image lock, waited for up to wait, never when zero
 // (else it stays, for the next holder of the snapshot lock); one an
 // export holds locked stays. name is the environment's compose name, the
 // release's at cwd when empty (composeName).
-func removeSnapshotDir(cwd, name string, p snapshotPaths, dir string, wait time.Duration) error {
+func removeSnapshotDir(ctx context.Context, cwd, name string, p snapshotPaths, dir string, wait time.Duration) error {
 	// An export reading it holds its directory locked (SnapshotExportScript):
 	// it stays, never waited for.
 	if d, err := os.Open(dir); err == nil {
@@ -281,7 +312,7 @@ func removeSnapshotDir(cwd, name string, p snapshotPaths, dir string, wait time.
 	if err != nil {
 		return err
 	}
-	unlock, err := imagesLock{root: root, how: syscall.LOCK_EX, bound: wait, now: wait == 0}.take(context.Background(), report.Default())
+	unlock, err := imagesLock{root: root, how: syscall.LOCK_EX, bound: wait, now: wait == 0}.take(ctx, report.Default())
 	switch {
 	case errors.Is(err, errImagesBusy):
 		return fmt.Errorf("%w: %s stays until the next snapshot", err, filepath.Base(dir))
@@ -300,22 +331,135 @@ func removeSnapshotDir(cwd, name string, p snapshotPaths, dir string, wait time.
 }
 
 // removeSnapshot removes the snapshot id by hand (--snapshots remove),
-// waiting for the server's images up to 10 minutes; one a restore's mark
-// names stays.
-func removeSnapshot(cwd string, p snapshotPaths, id string) error {
+// waiting for the server's images up to 10 minutes or until ctx ends; one a
+// restore's mark names stays.
+func removeSnapshot(ctx context.Context, cwd string, p snapshotPaths, id string) error {
 	dir := filepath.Join(p.snaps, id)
 	if !remote.ReleaseIDFormat.MatchString(id) || !fileExists(filepath.Join(dir, remote.SnapshotManifest)) {
-		return errors.New("no snapshot " + id + ": nothing removed")
+		return report.Refused(errors.New("no snapshot " + id + ": nothing removed"))
 	}
 	marked, err := restoreMarked(p.base)
 	if err != nil {
 		return fmt.Errorf("%w: nothing removed", err)
 	}
 	if marked == id {
-		return &report.Failure{Msg: "the restore of snapshot " + id + " did not complete: it stays until a restore completes", Remedies: restoreRemedies(cwd, id)}
+		return report.Refused(&report.Failure{Msg: "the restore of snapshot " + id + " did not complete: it stays until a restore completes", Remedies: restoreRemedies(cwd, id)})
 	}
 	report.Info("removing snapshot " + id)
-	return removeSnapshotDir(cwd, "", p, dir, 10*time.Minute)
+	return removeSnapshotDir(ctx, cwd, "", p, dir, 10*time.Minute)
+}
+
+// runSnapshotsRemove is --snapshot-step remove <id>...: each snapshot removed in turn
+// (removeSnapshot), then, once one went, the release snapshots whose release is gone, as a
+// take's pruning removes them (counts need the environment's keeps, which only a take is sent).
+// An operation of the activity log's (snapshot-remove), the ids asked on its start and the ids
+// removed on its end, its record learning each as it goes: ok when all went; refused when none
+// went and each was refused; busy, exit 75, when none went, none failed and a wait for the image
+// lock gave up, since nothing changed; failed else. A signal or its session gone stops it
+// between ids and ends its wait: cancelled before the first went, failed past it. One taken once
+// the last id went, or during the prune that follows, skips the rest of the prune, which the next
+// take, removal or --gc prunes, the removal ending by what went.
+func runSnapshotsRemove(cwd string, p snapshotPaths, ids []string) int {
+	ctx, stop := interruptible()
+	defer stop()
+	projectDir, _ := cli.FindProjectDir(cwd)
+	op := startOp(projectDir, p.base, activity.KindSnapshotRemove, func(l *activity.Line) {
+		for _, id := range ids {
+			if remote.ReleaseIDFormat.MatchString(id) {
+				l.Changed = append(l.Changed, id)
+			}
+		}
+	})
+	op.phase = phaseRemove
+	// From here the record holds the ids removed, set as each goes: a removal cut, or ended by
+	// whoever takes its record, names what went.
+	op.set(func(l *activity.Line) { l.Changed = nil })
+	r := removeAsked(ctx, ids, func(ctx context.Context, id string) error { return removeSnapshot(ctx, cwd, p, id) }, func(removed []string) {
+		op.changed = true
+		op.set(func(l *activity.Line) { l.Changed = slices.Clone(removed) })
+	})
+	removed := r.removed
+	if r.cut {
+		// Cancelled before the first went, failed past it, as any Go operation.
+		return op.fail(fmt.Errorf("%w: %s", errInterrupted, removedWords(removed)))
+	}
+	// The release snapshots whose release is gone go with a removal that removed one of its own:
+	// a refused or busy removal removes nothing. Under the removal's own interrupt: one taken
+	// during the last id, which cut nothing, skips the prune, and one during it ends its wait and
+	// skips the rest, so a dead session never holds the snapshot lock through a wait.
+	if len(removed) > 0 {
+		pruneGone(p, (&snapshotRemoval{ctx: ctx, cwd: cwd, p: p, wait: 10 * time.Minute}).remove)
+	}
+	err, code := removalEnd(len(ids), removed, r.refusal, r.failure, r.wait)
+	if err == nil {
+		return op.ok()
+	}
+	return op.exit(err, code)
+}
+
+// asked is what a removal of asked ids did: the ids removed, whether an interrupt cut it, and its
+// last refusal, failure and wait for the image lock that gave up, each said as it came.
+type asked struct {
+	removed                []string
+	cut                    bool
+	refusal, failure, wait error
+}
+
+// removeAsked removes each of ids through remove, in order, calling went with the ids removed so
+// far after each: an interrupt (ctx) cuts it only between ids or in an id's removal that it made
+// fail, never once the last id went.
+func removeAsked(ctx context.Context, ids []string, remove func(context.Context, string) error, went func([]string)) asked {
+	var r asked
+	for _, id := range ids {
+		if ctx.Err() != nil {
+			r.cut = true
+			break
+		}
+		err := remove(ctx, id)
+		switch {
+		case err == nil:
+			r.removed = append(r.removed, id)
+			went(r.removed)
+			continue
+		case ctx.Err() != nil:
+			r.cut = true
+			continue
+		case errors.As(err, new(waitEnded)):
+			r.wait = err
+		case errors.As(err, new(*report.Refusal)):
+			r.refusal = err
+		default:
+			r.failure = err
+		}
+		report.Fail(err)
+	}
+	return r
+}
+
+// removedWords says which snapshots a removal removed before it stopped.
+func removedWords(removed []string) string {
+	if len(removed) == 0 {
+		return "nothing removed"
+	}
+	return "snapshots " + strings.Join(removed, ", ") + " removed"
+}
+
+// removalEnd is how a removal of asked snapshots that removed these ends, from its last
+// refusal, failure and wait for the image lock that gave up: nil when all went; a failure, or
+// with some gone a refusal or a wait, fails it whole; none gone, a wait is a give-up (75,
+// nothing changed), else the refusal its own.
+func removalEnd(asked int, removed []string, refusal, failure, wait error) (error, int) {
+	switch {
+	case len(removed) == asked:
+		return nil, 0
+	case failure != nil:
+		return failure, 1
+	case len(removed) > 0:
+		return cmp.Or(wait, refusal), 1
+	case wait != nil:
+		return lockGaveUp(wait), remote.LockGaveUpExit
+	}
+	return refusal, 1
 }
 
 // snapshotList prints p's snapshots for SnapshotsScript, newest first:

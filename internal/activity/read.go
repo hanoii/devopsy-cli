@@ -45,6 +45,9 @@ type openLine struct {
 // OpenLine is what the reader prints for an open record in state, its start's fields l, with
 // its start's words (a record holds no msg): shown alone where its start was not read.
 func OpenLine(state string, l Line) string {
+	// A record's At is where its operation got so far (an import's first write), never printed:
+	// at is a cut end's field alone.
+	l.At = ""
 	if k, ok := KindOf(l.Kind); ok && l.Msg == "" {
 		l.Msg = k.Words(l)
 	}

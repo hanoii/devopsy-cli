@@ -378,6 +378,9 @@ func run() int {
 
 	plan, err := cli.Build(cwd, args, os.Environ())
 	tellLoadKind(err)
+	// A typed command's Build comes before anything it changes: a wait in its load that gave up
+	// (a uid claim's, the door's) is a give-up.
+	err = lockGaveUp(err)
 	var exitErr *cli.ExitError
 	var output *cli.Output
 	switch {

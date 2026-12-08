@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/remote"
@@ -59,48 +60,61 @@ func runImport(cwd string, args []string) int {
 		}
 		return runResolved(cwd, name)
 	}
-	if term.IsTerminal(int(os.Stdin.Fd())) {
-		return failErr(stdinFailure(name))
-	}
-	projectDir, services, err := cli.SyncServices(cwd, os.Environ())
+	projectDir, err := cli.FindProjectDir(cwd)
 	if err != nil {
 		return failErr(err)
+	}
+	// On a target the import keeps a mark and a record next to the
+	// release (none without a target: a release in place has nothing
+	// to guard), and is an operation of the activity log's (import),
+	// started once it catches signals and before its checks, so every
+	// return ends it.
+	onTarget := cli.InRelease(projectDir)
+	base := filepath.Dir(cwd)
+	ctx, stop := interruptible()
+	defer stop()
+	op := startOp(projectDir, base, activity.KindImport, func(l *activity.Line) { setService(l, name) })
+	op.phase = phaseCheck
+	if term.IsTerminal(int(os.Stdin.Fd())) {
+		return op.fail(report.Refused(stdinFailure(name)))
+	}
+	_, services, err := cli.SyncServices(cwd, os.Environ())
+	if err != nil {
+		return op.fail(err)
 	}
 	s, err := dataService(services, name)
 	if err != nil {
-		return failErr(err)
+		return op.fail(err)
 	}
 	if s.Copy == cli.CopyCustom && !isExecutable(dataHookFile(projectDir, "import")) {
-		return fail(fmt.Sprintf("%s is labeled %s=%s: the project needs an executable .devopsy/capabilities/%s/import", name, cli.DataCopyLabel, cli.CopyCustom, cli.DataCapability))
+		return op.fail(report.Refused(fmt.Errorf("%s is labeled %s=%s: the project needs an executable .devopsy/capabilities/%s/import", name, cli.DataCopyLabel, cli.CopyCustom, cli.DataCapability)))
 	}
 	// What an mnt import extracts goes to its owner.
 	owners, err := cli.MntOwners(services)
 	if err != nil {
-		return failErr(fmt.Errorf("%w: nothing imported", err))
+		return op.fail(fmt.Errorf("%w: nothing imported", err))
 	}
-	// On a target the import keeps a mark and a record next to the
-	// release (none without a target: a release in place has nothing
-	// to guard).
-	onTarget := cli.InRelease(projectDir)
-	base := filepath.Dir(cwd)
 	var prior syncRecord
+	// inSync: a data hook's own import inside its sync (importInSync).
+	inSync := false
 	if onTarget {
 		var err error
-		if prior, err = importOnTarget(cwd, base, name, services); err != nil {
-			return failErr(err)
+		if prior, inSync, err = importOnTarget(cwd, base, name, services); err != nil {
+			return op.fail(err)
 		}
 		// What it starts again after its stop (a custom stream's up, a volumes import's up for a
 		// service whose held image changed) meets the server's door, which may refuse it: judged
 		// before stdin is read, nothing of the tar needed.
-		if code := runCheckStart(cwd, nil); code != 0 {
+		if code, err := checkStart(cwd, false); code != 0 {
 			// The check said its error: this is the outcome, its exit the check's (a wait of the
 			// door's that ran out kept), before stdin is read or anything changed.
 			report.Info("nothing imported")
-			return remote.CheckedExit(code)
+			return op.exit(err, remote.CheckedExit(code))
 		}
 	}
-	ctx, stop := interruptible()
-	defer stop()
+	if ctx.Err() != nil {
+		return op.fail(fmt.Errorf("%w: nothing imported", errInterrupted))
+	}
 
 	// stdin first, whole, into the spool: nothing changes before it is
 	// all here. From devopsy @<target> --import (its end line set), the
@@ -108,9 +122,10 @@ func runImport(cwd string, args []string) int {
 	// session gone, silently (the release lock is held meanwhile), and
 	// stdin stays open after the end line, for the byte the first write
 	// waits for.
+	op.phase = phaseSpool
 	f, err := importSpool(projectDir, name)
 	if err != nil {
-		return failErr(fmt.Errorf("the spool for %s: %w", name, err))
+		return op.fail(fmt.Errorf("the spool for %s: %w", name, err))
 	}
 	spool := f.Name()
 	defer os.Remove(spool)
@@ -125,7 +140,7 @@ func runImport(cwd string, args []string) int {
 	receiving := report.Default().Start("receiving " + name + "'s data (nothing stops until it is all here)")
 	rest, err := readSpool(ctx, in, f, end, quiet)
 	if err != nil {
-		return failErr(err)
+		return op.fail(err)
 	}
 	if fi, err := os.Stat(spool); err == nil {
 		receiving.Stop("received " + humanBytes(fi.Size()))
@@ -134,12 +149,13 @@ func runImport(cwd string, args []string) int {
 	var it importTar
 	var idmap uids.Map
 	if s.Copy == cli.CopyVolumes {
+		op.phase = phaseTar
 		if it, err = checkImportTar(ctx, s, services, projectDir, spool); err != nil {
-			return failErr(err)
+			return op.fail(interrupted(ctx, err))
 		}
 		// The environment's own uids, which what the tar carries takes (extractEntry).
 		if idmap, err = ownMap(cwd); err != nil {
-			return failErr(fmt.Errorf("this environment's own uids, which its data takes: %w: nothing imported", err))
+			return op.fail(fmt.Errorf("this environment's own uids, which its data takes: %w: nothing imported", err))
 		}
 	}
 	// The data lands on a target (images.Landing): the service's labels
@@ -151,11 +167,13 @@ func runImport(cwd string, args []string) int {
 	var record string
 	rel := remote.ReleaseFile(filepath.Join(cwd, cli.ProjectDirName), "")
 	if s.Copy == cli.CopyVolumes && onTarget {
+		op.phase = phaseImages
 		imgs, record, err = importLandingCheck(ctx, cwd, base, rel, name, spool)
 		if errors.Is(err, images.ErrRefused) {
-			return 1
+			// Said by the landing's check.
+			return op.exit(report.Refused(err), 1)
 		} else if err != nil {
-			return failErr(fmt.Errorf("%w: nothing imported", interrupted(ctx, err)))
+			return op.fail(fmt.Errorf("%w: nothing imported", interrupted(ctx, err)))
 		}
 	}
 
@@ -174,17 +192,22 @@ func runImport(cwd string, args []string) int {
 			}
 		}
 		if err := cli.CheckLeavingBinds(services, carried, "the import: nothing imported"); err != nil {
-			return failErr(err)
+			return op.fail(report.Refused(err))
 		}
 	}
+	op.phase = phaseStop
 	stopped, restore, err := stopSet(cwd, set, onTarget)
 	// What was stopped comes back (and a stream's up undone), as a local
-	// import's end does; what does not is said, with who starts it.
+	// import's end does; what does not is said, with who starts it. It
+	// returns its exit, what it left down, and whether its own up stayed (down failed: what it
+	// brought up for itself may still run).
 	down := func() error { return nil }
-	bringBack := func() int {
+	bringBack := func() (int, []string, bool) {
 		code := 0
+		var left []string
+		upLeft := false
 		if err := down(); err != nil {
-			code = failErr(err)
+			code, upLeft = failErr(err), true
 		}
 		if err := restore(); err != nil {
 			who := "devopsy start " + strings.Join(stopped, " ")
@@ -192,14 +215,28 @@ func runImport(cwd string, args []string) int {
 				who = "the next release or import starts them"
 			}
 			code = failErr(fmt.Errorf("%w: %s stay down: %s", err, strings.Join(stopped, ", "), who))
+			left = stopped
+			if rec, ok := readSyncRecord(cwd); onTarget && ok {
+				left = rec.stops
+			}
 		}
-		return code
+		return code, left, upLeft
 	}
-	// Up to the first write, a failure brings them back.
+	// Up to the first write, a failure brings them back, and ends the
+	// operation by err, failed in its start where what it stopped stays
+	// down, or where its own up stays (a change: what it started may
+	// run), with bringBack's exit.
 	before := func(err error) int {
 		code := failErr(fmt.Errorf("%w: nothing imported", err))
-		bringBack()
-		return code
+		back, left, upLeft := bringBack()
+		switch {
+		case len(left) > 0:
+			return op.failedDown(phaseStart, left, code)
+		case upLeft:
+			op.changed, op.phase = true, phaseStart
+			return op.exit(err, back)
+		}
+		return op.exit(err, code)
 	}
 	if err != nil {
 		return before(err)
@@ -213,7 +250,7 @@ func runImport(cwd string, args []string) int {
 	if s.Copy == cli.CopyCustom && !slices.Contains(cli.StoppedNames(set), name) {
 		var was string
 		if down, was, err = upFor(ctx, cwd, name, false, true); err != nil {
-			return before(err)
+			return before(interrupted(ctx, err))
 		}
 		wasUp = was == "running"
 	}
@@ -227,7 +264,7 @@ func runImport(cwd string, args []string) int {
 			_, _ = io.WriteString(errOut, remote.ImportMarker+"\n")
 		}
 		if !awaitByte(ctx, in, rest, quiet) {
-			return before(errors.New("the session ended before the import started"))
+			return before(sessionEnded{errors.New("the session ended before the import started")})
 		}
 	}
 	if ctx.Err() != nil {
@@ -237,22 +274,32 @@ func runImport(cwd string, args []string) int {
 		signal.Ignore(syscall.SIGPIPE, syscall.SIGHUP, syscall.SIGINT)
 		errOut.keep(base)
 		report.Info("from here the import of " + name + " goes on whatever happens to the session (its output also goes to " + filepath.Join(base, syncLog) + ")")
-		if err := markIncomplete(base, name, remote.IncompleteImport, "it failed or was cut after its first write: its data may be partial", invocationOp(), false); err != nil {
-			return before(err)
+		op.phase = phaseWrite
+		// Inside its sync, the sync's mark covers what it writes: a mark of its own would replace
+		// it, then clear it at its end.
+		if !inSync {
+			if err := markIncomplete(base, name, remote.IncompleteImport, "it failed or was cut after its first write: its data may be partial", invocationOp(), false); err != nil {
+				return before(err)
+			}
 		}
 	}
+	// From its mark on, every failure is a change's (resultOf), and its record knows it wrote: a
+	// cut there is never before its first write, mark or not (inside its sync it writes none).
+	op.phase, op.changed = phaseWrite, true
+	op.set(func(l *activity.Line) { l.At = activity.AtData })
 	run := importRun{cwd: cwd, base: base, projectDir: projectDir, name: name, spool: spool, rel: rel, record: record,
-		services: services, custom: s.Copy == cli.CopyCustom, onTarget: onTarget, wasUp: wasUp,
-		tar: it, owners: owners, set: set, stopped: stopped, imgs: imgs, prior: prior, uidMap: idmap}
+		services: services, custom: s.Copy == cli.CopyCustom, onTarget: onTarget, wasUp: wasUp, inSync: inSync,
+		tar: it, owners: owners, set: set, stopped: stopped, restore: restore, imgs: imgs, prior: prior, uidMap: idmap}
 	timer := report.Default().Timer()
 	if err := run.write(ctx); err != nil {
-		return run.failed(interrupted(ctx, err))
+		err = interrupted(ctx, err)
+		return op.exit(err, run.failed(err))
 	}
 	var code int
 	if !onTarget {
-		code = bringBack()
+		code, _, _ = bringBack()
 	} else {
-		code = run.complete(down)
+		code = run.complete(op, down)
 	}
 	if code == 0 {
 		timer.Stop("imported " + name)
@@ -260,11 +307,19 @@ func runImport(cwd string, args []string) int {
 	return code
 }
 
+// importInSync is whether this import, in the environment at base, is a data hook's own inside
+// its sync: the sync of its op claimed the environment (childClaimed).
+func importInSync(base string) bool {
+	op := invocationOp()
+	return op != "" && childClaimed(base, op)
+}
+
 // importOnTarget is what a target's import does under the release lock
 // before it reads stdin: the fds its children must not keep, composeLock,
-// the refusals of an earlier copy's mark, and an end to what a killed import
-// of this service left running. It returns the record as that leaves it.
-func importOnTarget(cwd, base, name string, services []cli.SyncService) (syncRecord, error) {
+// the refusals of an earlier copy's mark (report.Refused), and an end to
+// what a killed import of this service left running. It returns the record
+// as that leaves it.
+func importOnTarget(cwd, base, name string, services []cli.SyncService) (prior syncRecord, inSync bool, err error) {
 	// The writer never holds the release lock (fd 9, from
 	// ImportScript), nor fd 8, a script's image lock should one that
 	// holds it run this: one a killed devopsy left would block every
@@ -276,24 +331,28 @@ func importOnTarget(cwd, base, name string, services []cli.SyncService) (syncRec
 	// lock-taker waits for it instead of racing it (Docker finishes a
 	// stop whose client went).
 	composeLock = os.NewFile(9, "release lock")
-	if m := readMark(base); m != nil {
-		if m.IsRestore() {
-			return syncRecord{}, errors.New("the restore of snapshot " + m.From + " did not complete, and only a restore completes it: nothing imported")
-		}
-		if !m.IsImport() {
-			return syncRecord{}, errors.New("this environment's data is from a sync that did not complete, and only a sync completes it: nothing imported")
-		}
-		if m.From != name {
-			return syncRecord{}, errors.New("the import of " + m.From + " did not complete, and only " + m.From + " can be imported until one does: nothing imported")
-		}
-		// Holding the lock, no import runs: what a killed one left
-		// may still load.
-		if err := endLeftoverImport(cwd, base, services, name); err != nil {
-			return syncRecord{}, fmt.Errorf("%w: nothing imported", err)
+	// A data hook's own import inside its sync, by the sync's claim on the environment (its op,
+	// childClaimed), whatever mark is there: part of that sync, whose end decides what the data
+	// is. It ends no leftover writer: the sync's own hook, its caller, is one.
+	inSync = importInSync(base)
+	if m := readMark(base); m != nil && !inSync {
+		switch {
+		case m.IsRestore():
+			return syncRecord{}, false, report.Refused(errors.New("the restore of snapshot " + m.From + " did not complete, and only a restore completes it: nothing imported"))
+		case !m.IsImport():
+			return syncRecord{}, false, report.Refused(errors.New("this environment's data is from a sync that did not complete, and only a sync completes it: nothing imported"))
+		case m.From != name:
+			return syncRecord{}, false, report.Refused(errors.New("the import of " + m.From + " did not complete, and only " + m.From + " can be imported until one does: nothing imported"))
+		default:
+			// Holding the lock, no import runs: what a killed one left
+			// may still load.
+			if err := endLeftoverImport(cwd, base, services, name); err != nil {
+				return syncRecord{}, false, fmt.Errorf("%w: nothing imported", err)
+			}
 		}
 	}
-	prior, _ := readSyncRecord(cwd)
-	return prior, nil
+	prior, _ = readSyncRecord(cwd)
+	return prior, inSync, nil
 }
 
 // readSpool reads stdin whole into f, closed then. It returns what came
@@ -322,7 +381,7 @@ func readSpool(ctx context.Context, in <-chan chunk, f *os.File, end string, qui
 		return nil, fmt.Errorf("%w: nothing imported", c.err)
 	}
 	if c.n == 0 {
-		return nil, errors.New("nothing on stdin: nothing imported")
+		return nil, report.Refused(errors.New("nothing on stdin: nothing imported"))
 	}
 	return c.rest, nil
 }
@@ -336,39 +395,39 @@ type importTar struct {
 }
 
 // checkImportTar reads the spool and refuses a tar that does not fit the
-// service, before anything stops, making sure of the image that will extract
-// it on the way. Each error is the whole message.
+// service (report.Refused), before anything stops, making sure of the image
+// that will extract it on the way. Each error is the whole message.
 func checkImportTar(ctx context.Context, s cli.SyncService, services []cli.SyncService, projectDir, spool string) (importTar, error) {
 	var it importTar
 	var err error
 	var failed copyFailure
 	if it.entries, err = canonSpool(ctx, spool); errors.Is(err, errOutside) || errors.Is(err, errMember) {
-		return it, fmt.Errorf("the tar has %w: nothing imported", err)
+		return it, report.Refused(fmt.Errorf("the tar has %w: nothing imported", err))
 	} else if errors.As(err, &failed) || errors.Is(err, context.Canceled) {
 		// Cancelled, an interrupt as every other: its words and its exit (130).
 		return it, fmt.Errorf("%w: nothing imported", interrupted(ctx, err))
 	} else if err != nil {
-		return it, fmt.Errorf("stdin is not a complete tar (%w): nothing imported", err)
+		return it, report.Refused(fmt.Errorf("stdin is not a complete tar (%w): nothing imported", err))
 	}
 	// The image extracts the tar.
 	if err := ensureUtilImage(ctx); err != nil {
 		return it, err
 	}
 	if it.names, err = importEntries(it.entries, s, services); err != nil {
-		return it, err
+		return it, report.Refused(err)
 	}
 	if it.mnt, err = dataMnt(projectDir); err != nil {
 		return it, fmt.Errorf("the project's mnt: %w", err)
 	}
 	if e := symlinkEntry(it.mnt, it.names); e != "" {
-		return it, errors.New("mnt/" + e + " is a symlink: the import would not reach what it points to: make it a directory, mounting that there, to import into it: nothing imported")
+		return it, report.Refused(errors.New("mnt/" + e + " is a symlink: the import would not reach what it points to: make it a directory, mounting that there, to import into it: nothing imported"))
 	}
 	for _, e := range it.entries {
 		if e.volume != nil {
 			continue
 		}
 		if as, is, differs := entryKindDiffers(it.mnt, e.name, e.file); differs {
-			return it, fmt.Errorf("the tar carries mnt/%s as %s, and it is %s here: nothing imported", e.name, as, is)
+			return it, report.Refused(fmt.Errorf("the tar carries mnt/%s as %s, and it is %s here: nothing imported", e.name, as, is))
 		}
 	}
 	return it, nil
@@ -433,12 +492,17 @@ type importRun struct {
 	cwd, base, projectDir, name, spool, rel, record string
 	services                                        []cli.SyncService
 	custom, onTarget, wasUp                         bool
-	tar                                             importTar
-	owners                                          map[string]string
-	set                                             []cli.Stopped
-	stopped                                         []string
-	imgs                                            *images.Set
-	prior                                           syncRecord
+	// inSync: a data hook's own import inside its sync (importInSync), which starts only what it
+	// stopped itself (restore) and leaves the record's other stops and the mark to its sync.
+	inSync  bool
+	tar     importTar
+	owners  map[string]string
+	set     []cli.Stopped
+	stopped []string
+	// restore starts what it stopped itself, its own stop lines with them (stopSet).
+	restore func() error
+	imgs    *images.Set
+	prior   syncRecord
 	// uidMap is the environment's own uids, which what it extracts takes.
 	uidMap uids.Map
 }
@@ -488,11 +552,19 @@ func (r importRun) write(ctx context.Context) error {
 // failure), and only once all of it is healthy do the mark and the record
 // go. A service in the record that was down before stays up: the earlier
 // import stopped it.
-func (r importRun) complete(down func() error) int {
+//
+// It ends op: ok, failed in its land or its start step, or live-services-down where what it
+// stopped did not all come back.
+func (r importRun) complete(op *goOp, down func() error) int {
 	code := 0
-	if !slices.Contains(r.prior.stops, r.name) {
-		if err := down(); err != nil {
-			code = failErr(err)
+	var downErr error
+	op.phase = phaseStart
+	// What it brought up for itself goes down again, but for a plain import a service the record
+	// keeps down, which its restoreServices starts next; inside its sync nothing follows, and
+	// what the record keeps down stays down.
+	if r.inSync || !slices.Contains(r.prior.stops, r.name) {
+		if downErr = down(); downErr != nil {
+			code = failErr(downErr)
 		}
 	}
 	// It lands before anything starts on it: the data's version is the
@@ -506,13 +578,25 @@ func (r importRun) complete(down func() error) int {
 			if _, stopErr := endImport(r.cwd, r.name, r.services, true, r.wasUp); stopErr != nil {
 				report.Fail(stopErr)
 			}
-			return failErr(fmt.Errorf("the import of %s completed, but %w: what it stopped stays down, and the mark until an import of %s completes", r.name, err, r.name),
-				offer(report.Fix, "once that is fixed (the registry, Docker), accept the data and start them:", sessionHint(r.cwd).On(cli.ImportFlag+" "+r.name+" --resolved"),
-					"once that is fixed (the registry, Docker), accept the data and start them with "+cli.ImportFlag+"'s --resolved on this environment"))
+			op.phase = phaseLand
+			return op.exit(err, failErr(fmt.Errorf("the import of %s completed, but %w: what it stopped stays down, and the mark until %s completes", r.name, err, r.completer()),
+				r.landedFix(sessionHint(r.cwd))...))
 		}
 	}
+	if r.inSync {
+		// Inside its sync, only what it stopped itself comes back: the record's other stops and
+		// the mark are its sync's, whose finish decides.
+		if err := r.restore(); err != nil {
+			code := failErr(fmt.Errorf("%w: the import completed inside its sync, and what it stopped did not all come back", err))
+			return op.leftDown(r.stopped, code)
+		}
+		return op.exit(downErr, code)
+	}
 	if err := restoreServices(r.cwd, r.services, restoreOpts{recreate: r.imgs != nil, written: []string{r.name}}); err != nil {
-		return failErr(report.Wrapf([]report.Remedy{offer(report.Fix, "start them:", sessionHint(r.cwd).On(cli.ImportFlag+" "+r.name+" --resolved"), "start them with "+cli.ImportFlag+"'s --resolved on this environment")}, "%w: the import completed, and what it stopped did not all come back: the mark stays until it does", err))
+		code := failErr(report.Wrapf([]report.Remedy{offer(report.Fix, "start them:", sessionHint(r.cwd).On(cli.ImportFlag+" "+r.name+" --resolved"), "start them with "+cli.ImportFlag+"'s --resolved on this environment")}, "%w: the import completed, and what it stopped did not all come back: the mark stays until it does", err))
+		// Its data is in: what did not start again is left down, live-services-down.
+		rec, _ := readSyncRecord(r.cwd)
+		return op.leftDown(rec.stops, code)
 	}
 	if r.imgs != nil {
 		// What runs on the data now, for whatever reads its history next
@@ -520,7 +604,7 @@ func (r importRun) complete(down func() error) int {
 		_ = r.imgs.RanCut(r.base, r.rel)
 	}
 	clearImportMark(r.base, r.name)
-	return code
+	return op.exit(downErr, code)
 }
 
 // acceptedImages are the services the operator's --accept-image named
@@ -556,9 +640,10 @@ func land(set *images.Set, base, rel string, l images.Landing) error {
 }
 
 // resolvedLanding lands an mnt import of name, accepted as it is, whose
-// mark is since (images.Set.ResolvedLanding). A stream's goes through the
-// service's own image, which keeps its history.
-func resolvedLanding(cwd, base, name string, services []cli.SyncService, since time.Time) error {
+// mark is since (images.Set.ResolvedLanding), calling changing before the
+// landing. A stream's goes through the service's own image, which keeps
+// its history.
+func resolvedLanding(cwd, base, name string, services []cli.SyncService, since time.Time, changing func()) error {
 	s, ok := cli.SyncFind(services, name)
 	if !ok || s.Copy != cli.CopyVolumes {
 		return nil
@@ -567,6 +652,7 @@ func resolvedLanding(cwd, base, name string, services []cli.SyncService, since t
 	if err != nil {
 		return err
 	}
+	changing()
 	return land(set, base, remote.ReleaseFile(filepath.Join(cwd, cli.ProjectDirName), ""), set.ResolvedLanding(name, since))
 }
 
@@ -608,8 +694,33 @@ func (r importRun) failed(cause error) int {
 		report.Fail(&report.Failure{Msg: "the import of " + r.name + " did not complete: its data may be partial, and " + what, Remedies: fixes})
 		return exit
 	}
-	report.Say(report.ErrorLevel, "the import of "+r.name+" did not complete: its data may be partial, and "+what+": nothing runs on it until an import of "+r.name+" completes", nil, seeHint(sessionHint(r.cwd), "the ways out", "--status"))
+	report.Say(report.ErrorLevel, "the import of "+r.name+" did not complete: its data may be partial, and "+what+": nothing runs on it until "+r.completer()+" completes", nil, seeHint(sessionHint(r.cwd), "the ways out", "--status"))
 	return exit
+}
+
+// completer is what completes the data r leaves partial, in words: inside its sync that sync,
+// else an import of its service.
+func (r importRun) completer() string {
+	if r.inSync {
+		return "the sync it is part of"
+	}
+	return "an import of " + r.name
+}
+
+// landedFix is the way out of a landing that failed once r completed, by h's address, else in
+// words: inside its sync, the sync mark's (remote.SyncFixes: a sync, a release that syncs, a
+// reset), never --resolved, which refuses a sync's mark; else --resolved, which accepts the
+// data and starts what it stopped.
+func (r importRun) landedFix(h remote.Session) []report.Remedy {
+	const fixed = "once that is fixed (the registry, Docker), "
+	if r.inSync {
+		if h.Hint == "" {
+			return []report.Remedy{report.Fix(fixed + "the sync it is part of completes it, run again")}
+		}
+		return remote.SyncFixes(h.Hint, remote.ReleaseSyncFix(h.Hint))
+	}
+	return []report.Remedy{offer(report.Fix, fixed+"accept the data and start them:", h.On(cli.ImportFlag+" "+r.name+" --resolved"),
+		fixed+"accept the data and start them with "+cli.ImportFlag+"'s --resolved on this environment")}
 }
 
 // clearImportMark removes the environment's mark at base while it is
@@ -644,31 +755,48 @@ func markOf(base string) (*remote.Incomplete, error) {
 // did not complete, and the data as it is now is accepted. It checks the
 // mark again, ends a writer a killed devopsy left, starts what the
 // record holds and only once all of it is healthy removes the mark and
-// the record. Without a target there is neither: refused.
+// the record. Without a target there is neither: refused. It is an
+// operation of the activity log's (import-resolved), started before its
+// checks; an interrupt stops it between its steps, the mark kept.
 func runResolved(cwd, name string) int {
 	projectDir, err := cli.FindProjectDir(cwd)
 	if err != nil {
 		return failErr(err)
 	}
 	base := filepath.Dir(cwd)
+	ctx, stop := interruptible()
+	defer stop()
+	signal.Ignore(syscall.SIGPIPE, syscall.SIGHUP)
+	op := startOp(projectDir, base, activity.KindImportResolved, func(l *activity.Line) { setService(l, name) })
+	op.phase = phaseCheck
 	m := readMark(base)
 	switch {
 	case m == nil:
-		return fail("no import of " + name + " to resolve: the environment has no mark")
+		return op.fail(report.Refused(errors.New("no import of " + name + " to resolve: the environment has no mark")))
 	case m.IsRestore():
-		return failErr(&report.Failure{Msg: "the restore of snapshot " + m.From + " did not complete: --resolved is for imports: nothing resolved", Remedies: restoreRemedies(cwd, m.From)})
+		return op.fail(report.Refused(&report.Failure{Msg: "the restore of snapshot " + m.From + " did not complete: --resolved is for imports: nothing resolved", Remedies: restoreRemedies(cwd, m.From)}))
 	case !m.IsImport():
-		return failErr(&report.Failure{Msg: "this environment's data is from a sync that did not complete, and only a sync completes it: nothing resolved", Remedies: []report.Remedy{offer(report.Fix, "sync it:", sessionHint(cwd).Releasing("--sync"), "sync it with --sync on this environment")}})
+		return op.fail(report.Refused(&report.Failure{Msg: "this environment's data is from a sync that did not complete, and only a sync completes it: nothing resolved", Remedies: []report.Remedy{offer(report.Fix, "sync it:", sessionHint(cwd).Releasing("--sync"), "sync it with --sync on this environment")}}))
 	case m.From != name:
-		return fail("the import that did not complete is " + m.From + "'s, not " + name + "'s: nothing resolved")
+		return op.fail(report.Refused(errors.New("the import that did not complete is " + m.From + "'s, not " + name + "'s: nothing resolved")))
 	}
 	_, services, err := cli.SyncServices(cwd, os.Environ())
 	if err != nil {
-		return failErr(err)
+		return op.fail(err)
 	}
-	signal.Ignore(syscall.SIGPIPE, syscall.SIGHUP)
+	// Between its steps, an interrupt stops it, the mark kept.
+	cut := func() int {
+		return op.fail(fmt.Errorf("%w: the mark stays", errInterrupted))
+	}
+	if ctx.Err() != nil {
+		return cut()
+	}
+	// What a killed import left ends first, the earlier import's to settle, never a change of
+	// this one's: its own first change is the first of its steps that writes (an owner given, its
+	// landing, its start), each setting op.changed as it begins.
+	op.phase = phaseStart
 	if err := endLeftoverImport(cwd, base, services, name); err != nil {
-		return failErr(err)
+		return op.fail(err)
 	}
 	removeSpools(base, name)
 	// The command the operator ran, else this one on its environment.
@@ -678,8 +806,13 @@ func runResolved(cwd, name string) int {
 	// What an mnt import may have extracted goes to its owners first, as
 	// a complete import does: a tar made anywhere carries its maker's
 	// owners, and the services would start on them.
-	if err := resolvedOwners(cwd, projectDir, services, name); err != nil {
-		return failErr(fmt.Errorf("%w: the mark stays", err), again)
+	op.phase = phaseLand
+	if ctx.Err() != nil {
+		return cut()
+	}
+	if err := resolvedOwners(cwd, projectDir, services, name, func() { op.changed = true }); err != nil {
+		err = interrupted(ctx, err)
+		return op.exit(err, failErr(fmt.Errorf("%w: the mark stays", err), again))
 	}
 	// The data accepted as it is: its history started over (unless the
 	// import took the export's over since its mark), its hold derived
@@ -691,16 +824,26 @@ func runResolved(cwd, name string) int {
 	// One that fails keeps the mark, and what the import kept down down
 	// (review round 4: it warned, then started the held image on the
 	// imported data).
-	if err := resolvedLanding(cwd, base, name, services, since); err != nil {
-		return failErr(fmt.Errorf("%s's imported data did not land, as %w: the mark stays, and what the import kept down stays down", name, err),
-			offer(report.Fix, "once that is fixed (the registry, Docker), run it again:", rerun, "once that is fixed (the registry, Docker), run it again"))
+	if ctx.Err() != nil {
+		return cut()
+	}
+	if err := resolvedLanding(cwd, base, name, services, since, func() { op.changed = true }); err != nil {
+		return op.exit(err, failErr(fmt.Errorf("%s's imported data did not land, as %w: the mark stays, and what the import kept down stays down", name, err),
+			offer(report.Fix, "once that is fixed (the registry, Docker), run it again:", rerun, "once that is fixed (the registry, Docker), run it again")))
 	}
 	// Made again where devopsy's compose file gives a service another
 	// image than its container's (another activation's container, a hold
 	// gone): started, the old container would run its image on the
 	// imported data.
+	op.phase = phaseStart
+	if ctx.Err() != nil {
+		return cut()
+	}
+	op.changed = true
 	if err := restoreServices(cwd, services, restoreOpts{recreate: true, written: []string{name}}); err != nil {
-		return failErr(fmt.Errorf("%w: the mark stays", err), again)
+		code := failErr(fmt.Errorf("%w: the mark stays", err), again)
+		rec, _ := readSyncRecord(cwd)
+		return op.failedDown(phaseStart, rec.stops, code)
 	}
 	// What runs on the data now, as after an import that completed.
 	if s, ok := cli.SyncFind(services, name); ok && s.Copy == cli.CopyVolumes {
@@ -710,13 +853,14 @@ func runResolved(cwd, name string) int {
 	}
 	clearImportMark(base, name)
 	report.Info("resolved: " + name + "'s data is accepted as it is, and what the import kept down runs again")
-	return 0
+	return op.ok()
 }
 
 // resolvedOwners gives the owned entries of name, when it is an mnt
 // service, to their owners (ownMnt), in containers named as an import's
-// owners' are (importContainer), for --resolved.
-func resolvedOwners(cwd, projectDir string, services []cli.SyncService, name string) error {
+// owners' are (importContainer), for --resolved, calling changing before
+// the first entry is made or given.
+func resolvedOwners(cwd, projectDir string, services []cli.SyncService, name string, changing func()) error {
 	s, ok := cli.SyncFind(services, name)
 	if !ok || s.Copy != cli.CopyVolumes {
 		return nil
@@ -733,5 +877,6 @@ func resolvedOwners(cwd, projectDir string, services []cli.SyncService, name str
 	if err != nil {
 		return err
 	}
+	changing()
 	return ownMnt(context.Background(), mnt, owned, importContainer(cwd).with("-owners"))
 }

@@ -27,7 +27,14 @@ const (
 
 // RecordName is the record's name for an operation of kind run by pid.
 func RecordName(kind string, pid int) string {
-	return RecordPrefix + kind + "." + strconv.Itoa(pid)
+	return RecordPrefix + RecordID(kind, pid)
+}
+
+// RecordID is the record's name for an operation of kind run by pid without its prefix,
+// <kind>.<pid>: what names one process's operation in what it leaves elsewhere (a stop line's
+// stopper), even where a data hook's operation shares its sync's op.
+func RecordID(kind string, pid int) string {
+	return kind + "." + strconv.Itoa(pid)
 }
 
 // RecordFile is a file in an environment's directory whose name is a record's, or one of the

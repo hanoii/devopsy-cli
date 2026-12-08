@@ -4,6 +4,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/hanoii/devopsy-cli/internal/activity"
 )
 
 // featureFlags and namedFeatures are what a script may need from the
@@ -147,11 +149,19 @@ var namedFeatures = []struct {
 	// (--self), which every script taking the release lock exclusively runs. An older writer
 	// refuses each as usage, which the scripts silence, so their lines would go unwritten.
 	{ActivitySyncsFeature, regexp.MustCompile(`devopsy[ '\\]{1,8}` + ActivityWriteFlag + `[ '\\]{1,8}(start[ '\\]{1,8}(sync|reset)\b|line[ '\\]{1,8}inherit\b|note[ '\\]{1,8}(marked|cleared)\b|sweep\b[^\n]*--self\b)|\bact_start\b[^\n]*--parent\b`)},
+	// The activity of the data's operations a script writes: a take's, a snapshot's export's
+	// and import's starts, a take's snapshot set in its record. An older writer refuses each
+	// as usage, which the scripts silence, so their lines would go unwritten.
+	{ActivityDataFeature, regexp.MustCompile(`devopsy[ '\\]{1,8}` + ActivityWriteFlag + `[ '\\]{1,8}start[ '\\]{1,8}(` + activity.KindSnapshot + `|` + activity.KindSnapshotExport + `|` + activity.KindSnapshotImport + `)[ '\\]|\bact_set[ '\\]{1,8}snapshot\b`)},
 }
 
 // ActivitySyncsFeature is the named feature of the activity of syncs, their marks and the
 // sweep's --self.
 const ActivitySyncsFeature = "activity-syncs"
+
+// ActivityDataFeature is the named feature of the activity of snapshots' takes, exports and
+// imports.
+const ActivityDataFeature = "activity-data"
 
 // ServerReadyRefuseFeature is --server-ready's refuse word's named feature.
 const ServerReadyRefuseFeature = "server-ready-refuse"
