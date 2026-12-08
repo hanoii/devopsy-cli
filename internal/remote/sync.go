@@ -906,7 +906,8 @@ func KindsFix() report.Remedy {
 // shared/inherit.env (which every release links), so what follows reads
 // them there; otherwise they go. Then --sync-services finish, which
 // starts what was stopped (not on partial) and runs the data
-// capability's finish child.
+// capability's finish child. sync_fx is the last finish's exit: one
+// that left services down exits non-zero, LeftDownFile naming them.
 func syncFinish(projectName string) string {
 	pending := `"$` + InheritPendingEnv + `"`
 	shared := `"$base/shared/` + InheritFile + `"`
@@ -918,7 +919,7 @@ func syncFinish(projectName string) string {
   else
     rm -f ` + pending + `
   fi
-  ` + devopsyCall(projectName, []string{"--sync-services", "finish"}, false) + ` "$1"
+  ` + devopsyCall(projectName, []string{"--sync-services", "finish"}, false) + ` "$1" || { sync_fx=$?; return "$sync_fx"; }
 }
 `
 }
@@ -988,7 +989,7 @@ func syncBlock(projectName, failed string, release bool) string {
 	// The sync's id, in the gate and in the copy's last write
 	// (DoneLine).
 	return syncFinish(projectName) + markWrite + timerStart("sync_t") + `sync_id=$` + SyncIDEnv + `
-sync_r= sync_step=
+sync_r= sync_step= sync_fx=0
 : >"$base/` + SyncHoldingFile + `"
 ` + syncKinds + `[ "$status" = 0 ] || sync_r=` + activity.ResultRefused + `
 # Across servers, the host keys the push checks this server by, before
@@ -1231,11 +1232,14 @@ devopsy --say info "syncing into $id"
 ` + o.exports(t) + `cd "$base/current"
 status=0
 act_ph=run
-` + syncBlock(projectName, "the run step does not run", false) + `# The sync's result, as syncBlock decided it. Services its finish left down (LeftDownFile,
-# whatever the copy) are noted and on its end: live-services-down only after a complete copy its
-# finish accepted, else failed in its finish, never cancelled or refused; the run step does not
-# run.
-if [ -e "$base/` + LeftDownFile + `" ]; then
+# A left-down file is a finish's of this holder alone: one an earlier holder, killed before it
+# read its own, left goes first (the release lock is held exclusively).
+rm -f "$base/` + LeftDownFile + `"
+` + syncBlock(projectName, "the run step does not run", false) + `# The sync's result, as syncBlock decided it. Services its finish left down (LeftDownFile, read
+# only when that finish exited non-zero, whatever the copy) are noted and on its end:
+# live-services-down only after a complete copy its finish accepted, else failed in its finish,
+# never cancelled or refused; the run step does not run.
+if [ "$sync_fx" != 0 ] && [ -e "$base/` + LeftDownFile + `" ]; then
   act_left_down ` + strconv.Itoa(LeftDownExit) + ` || true
   [ "$sync_r" = ` + activity.ResultLiveServicesDown + ` ] || { sync_r=` + activity.ResultFailed + `; sync_step=finish; }
 fi
