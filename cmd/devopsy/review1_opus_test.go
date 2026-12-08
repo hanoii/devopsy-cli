@@ -70,3 +70,35 @@ func TestReview1OpusReleaseSyncLeftDownExitReachesOperator(t *testing.T) {
 		t.Errorf("a release whose sync left the child's services down (%d), want 1:\n%s", code, out)
 	}
 }
+
+// Bug: Docker not answering on the parent while the push reads its labels is no refusal (what
+// keeps a check from telling is a failure, internals/activity.md), yet the push ends refused:
+// pushChecks wraps every error of cli.SyncServices in report.Refused at its call, where the rule
+// is "marked where it is made, never by a caller" (cli.SyncServices marks its own refusals and
+// leaves compose's failure unmarked). The holder then ends refused too: PushRefusedExit carries
+// any failure of the push's checks that exits 1, which the holder reads as a refusal.
+func TestReview1OpusPushLabelsReadFailureEndsRefused(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	// The parent's compose config fails in the push alone (its DEVOPSY_SYNC_TO_DIR), and only
+	// as cli.SyncServices reads it, from current with devopsy's compose file (pushChecks' label
+	// read): the data's windows read before it (ParentData, from the release's directory, or
+	// current with no second file) still answer.
+	write(t, s.log+".shop-prod", `if [ -n "${DEVOPSY_SYNC_TO_DIR:-}" ] && [ "$1" = compose ]; then
+  case " $* " in *"/current/.devopsy/compose.yaml -f "*" config "*) echo "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?" >&2; exit 1 ;; esac
+fi
+`, 0o644)
+	out, _ := s.run(nil, "@dev", "--sync", "--yes")
+	ls := activityLines(t, host)
+	push, holder := syncEnd(ls, activity.KindPush, "shop/prod"), syncEnd(ls, activity.KindSync, "shop/dev")
+	if push == nil || push.Result != activity.ResultFailed {
+		t.Errorf("the push whose labels' read failed: %+v, want failed\n%s", push, out)
+	}
+	if holder == nil || holder.Result == activity.ResultRefused {
+		t.Errorf("the holder of a push whose labels' read failed: %+v, want no refusal\n%s", holder, out)
+	}
+}
