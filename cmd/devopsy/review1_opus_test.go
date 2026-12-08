@@ -102,3 +102,29 @@ fi
 		t.Errorf("the holder of a push whose labels' read failed: %+v, want no refusal\n%s", holder, out)
 	}
 }
+
+// Bug: Docker not answering on the parent while the push reads its data's windows ends the
+// push refused, saying the parent's data changed while the sync waited: ParentData swallows
+// its listing's failure (a warning, "") and pushChecks takes the sum's difference for a
+// refusal, now marked report.Refused, so the activity logs a refusal for a Docker that did not
+// answer.
+func TestReview1OpusPushDataSumFailureEndsRefused(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	write(t, s.log+".shop-prod", pushConfigFails, 0o644)
+	out, _ := s.run(nil, "@dev", "--sync", "--yes")
+	push := syncEnd(activityLines(t, host), activity.KindPush, "shop/prod")
+	if push == nil || push.Result != activity.ResultFailed {
+		t.Errorf("the push whose data's windows did not read: %+v, want failed\n%s", push, out)
+	}
+}
+
+// pushConfigFails is a fake docker's part (sourced) failing compose config in a push.
+const pushConfigFails = `if [ -n "${DEVOPSY_SYNC_TO_DIR:-}" ] && [ "$1" = compose ]; then
+  case " $* " in *" config "*) echo "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?" >&2; exit 1 ;; esac
+fi
+`
