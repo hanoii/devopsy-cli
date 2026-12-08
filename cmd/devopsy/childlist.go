@@ -107,12 +107,12 @@ func kindMismatch(src dataSet, child []childService, reset, across bool) error {
 		}
 		switch k := kinds[e]; {
 		case k == "link" && across:
-			return fmt.Errorf("the child's mnt/%s is a symbolic link: nothing copied", e)
+			return report.Refused(fmt.Errorf("the child's mnt/%s is a symbolic link: nothing copied", e))
 		case k == "empty" && want == "file" && across:
-			return fmt.Errorf("the child's mnt/%s is a directory and the parent's a file: make it a file there, or start it over (--reset): nothing copied", e)
+			return report.Refused(fmt.Errorf("the child's mnt/%s is a directory and the parent's a file: make it a file there, or start it over (--reset): nothing copied", e))
 		case k == "link", k == "empty":
 		case k != "" && k != want:
-			return fmt.Errorf("the child's mnt/%s is a %s and the parent's a %s: make it a %s there, or start it over (--reset): nothing copied", e, kindName(k), kindName(want), kindName(want))
+			return report.Refused(fmt.Errorf("the child's mnt/%s is a %s and the parent's a %s: make it a %s there, or start it over (--reset): nothing copied", e, kindName(k), kindName(want), kindName(want)))
 		}
 	}
 	return nil

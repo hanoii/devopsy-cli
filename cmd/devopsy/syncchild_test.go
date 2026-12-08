@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -134,5 +135,25 @@ func TestSyncKinds(t *testing.T) {
 	docker, _ := s.logs()
 	if code == 0 || !strings.Contains(out, "the parent's user is a project user and the child's is not") || strings.Contains(docker, " stop ") || strings.Contains(out, "copying") {
 		t.Fatalf("a sync from a project user's parent (%d):\n%s\n%s", code, out, docker)
+	}
+}
+
+// A push across servers counts its first change from the receive session's first byte, its
+// rsync's, which the child sends only once it claimed its gate (receiveSession): a session that
+// ends before saying anything (refused, or cut before its claim) changed nothing.
+func TestReceiveCountsChangeFromItsFirstByte(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		in      string
+		changed bool
+	}{{"", false}, {"@RSYNCD: 31.0\n", true}} {
+		calls := 0
+		r := &firstByte{r: strings.NewReader(c.in), on: func() { calls++ }}
+		if got, err := io.ReadAll(r); err != nil || string(got) != c.in {
+			t.Fatalf("%q read as %q (%v)", c.in, got, err)
+		}
+		if (calls == 1) != c.changed || calls > 1 {
+			t.Errorf("a session saying %q: changing called %d times", c.in, calls)
+		}
 	}
 }

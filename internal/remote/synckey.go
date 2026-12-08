@@ -29,7 +29,7 @@ const (
 	SyncChildFlag = "--sync-child"
 )
 
-// SyncIDPattern is a sync's id (cmd/devopsy's newSyncID: the time, a dot,
+// SyncIDPattern is a sync's id, the invocation's (NewOp: the time, a dot,
 // six hex digits), checked wherever an id is put in a key's line or read
 // from one: a " or a , would end the line's quoted option.
 var SyncIDPattern = regexp.MustCompile(`^[0-9]{1,20}\.[0-9a-f]{6}$`)

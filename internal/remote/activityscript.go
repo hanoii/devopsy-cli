@@ -31,6 +31,8 @@ import (
 //   - act_end <status>, on_exit's (NoExit255): the end, at most once (the writer takes the
 //     record), by act_result, else by state (actByState).
 //   - act_note <kind> [<writer's options>]: a note in this operation.
+//   - act_line <result> [<writer's options>]: the operation's one line, an end with no start
+//     (an --inherit's), its exit from on_exit's act_pre_end.
 //   - act_left_down <exit>: for a step past the switch that exited exit, true where it went
 //     through with services left down (LeftDownExit): their names from LeftDownFile into
 //     act_down, which the end carries, and a left-down note at once; false for any other exit.
@@ -83,6 +85,10 @@ act_leave() { act_left=1; }
 act_note() {
   act_n=$1; shift
   ` + activityWrite + ` note "$act_n" --env ` + Quote(env) + ` --pid "$$" "$@" 4>&- </dev/null >/dev/null 2>&1 || true
+}
+act_line() {
+  act_n=$1; shift
+  ` + activityWrite + ` line ` + kind + ` --env ` + Quote(env) + ` --pid "$$" --result "$act_n" "$@" 4>&- </dev/null >/dev/null 2>&1 || true
 }
 act_left_down() {
   [ "$1" = ` + strconv.Itoa(LeftDownExit) + ` ] || return 1

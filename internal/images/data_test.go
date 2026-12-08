@@ -800,7 +800,7 @@ func TestDataReleaseSyncChecksFirst(t *testing.T) {
 	prod.release(false, dbSvc("mariadb:12.1"))
 	d.publish("mariadb:11.8", "I1")
 	dev.release(false, db118)
-	dev.e.set.SyncData = prod.e.set.ParentData(prod.base(), prod.e.rel(prod.cur))
+	dev.e.set.SyncData = dataOf(prod.e.set.ParentData(prod.base(), prod.e.rel(prod.cur)))
 	defer func() { dev.e.set.SyncData = "" }()
 	d.publish("mariadb:11.8", "I2")
 	out.Reset()
@@ -838,7 +838,7 @@ func TestDataReleaseSyncAcceptedRestart(t *testing.T) {
 	d.publish("mariadb:11", "R1")
 	r1, _ := dev.release(false, dbSvc("mariadb:11"))
 	d.publish("mariadb:11.8", "R2")
-	data := prod.e.set.ParentData(prod.base(), prod.e.rel(prod.cur))
+	data := dataOf(prod.e.set.ParentData(prod.base(), prod.e.rel(prod.cur)))
 	dev.e.set.SyncData, dev.e.set.Accept = data, map[string]bool{"database": true}
 	r2 := dev.e.release(dbSvc("mariadb:11.8"))
 	rel := dev.e.rel(r2)
@@ -939,7 +939,7 @@ func TestDataRestartHolds(t *testing.T) {
 	}
 	m.e.svcs[r1] = was
 	// The child of a held parent takes the held version.
-	if p := parseParentData(m.e.set.ParentData(m.base(), m.e.rel(r1)))["database"]; p == nil || windowVersion(p.window()) != "12.1" {
+	if p := parseParentData(dataOf(m.e.set.ParentData(m.base(), m.e.rel(r1))))["database"]; p == nil || windowVersion(p.window()) != "12.1" {
 		t.Errorf("ParentData of the held environment: %+v", p)
 	}
 }
@@ -1494,7 +1494,7 @@ func TestStatusLinesRollbackCutPastSwitch(t *testing.T) {
 // (Land), then the child's run step on its own images.
 func syncInto(t *testing.T, parent, child *sim, yes bool) error {
 	t.Helper()
-	data := parent.e.set.ParentData(parent.base(), parent.e.rel(parent.cur))
+	data := dataOf(parent.e.set.ParentData(parent.base(), parent.e.rel(parent.cur)))
 	if yes {
 		child.e.set.Accept = acceptAll(child.e.svcs[child.cur])
 	}
@@ -1617,7 +1617,7 @@ func TestDataSync(t *testing.T) {
 	}
 	// Entries all missing on the parent: nothing of its is sent.
 	prod.e.set.Copied = func(string, bool) ([]string, error) { return nil, nil }
-	if data := prod.e.set.ParentData(prod.base(), prod.e.rel(prod.cur)); data != "" {
+	if data := dataOf(prod.e.set.ParentData(prod.base(), prod.e.rel(prod.cur))); data != "" {
 		t.Errorf("ParentData of a service whose entries are missing: %q", data)
 	}
 }
@@ -1641,7 +1641,7 @@ func TestDataSyncCustom(t *testing.T) {
 	}
 	d.publish("mariadb:11.8", "I1")
 	prod.release(false, custom("mariadb:11.8"))
-	if data := prod.e.set.ParentData(prod.base(), prod.e.rel(prod.cur)); data != "" {
+	if data := dataOf(prod.e.set.ParentData(prod.base(), prod.e.rel(prod.cur))); data != "" {
 		t.Errorf("ParentData of a custom copy: %q", data)
 	}
 	// dev held on 12.1, its own 11.8.
@@ -1666,7 +1666,7 @@ func TestDataSyncCustom(t *testing.T) {
 	none := dbSvc("mariadb:12.1")
 	none.Method = "none"
 	prod.release(false, none)
-	if data := prod.e.set.ParentData(prod.base(), prod.e.rel(prod.cur)); data != "" {
+	if data := dataOf(prod.e.set.ParentData(prod.base(), prod.e.rel(prod.cur))); data != "" {
 		t.Errorf("ParentData of a copy of none: %q", data)
 	}
 }
@@ -1689,7 +1689,7 @@ func TestParentDataBounded(t *testing.T) {
 	if err := h.write(m.base()); err != nil {
 		t.Fatal(err)
 	}
-	data := m.e.set.ParentData(m.base(), m.e.rel(m.cur))
+	data := dataOf(m.e.set.ParentData(m.base(), m.e.rel(m.cur)))
 	p := parseParentData(data)["database"]
 	if p == nil || len(p.History) == 0 || len(p.History) > ParentHistoryLines || p.History[0].How != Forced || windowVersion(p.window()) != "12.1" {
 		t.Fatalf("ParentData: %+v\n%.300s", p, data)
@@ -1925,7 +1925,7 @@ func TestDataCopyDropsHold(t *testing.T) {
 	}
 	delete(d.images, own)
 	out.Reset()
-	if err := qa.e.set.CheckLanding(qa.e.rel(qa.cur), qa.e.set.SyncLanding(prod.e.set.ParentData(prod.base(), prod.e.rel(prod.cur)), "")); !errors.Is(err, ErrRefused) || !strings.Contains(out.String(), "a sync builds nothing: nothing changed") || !strings.Contains(out.String(), "devopsy @vm1:qa --release-sync\n") {
+	if err := qa.e.set.CheckLanding(qa.e.rel(qa.cur), qa.e.set.SyncLanding(dataOf(prod.e.set.ParentData(prod.base(), prod.e.rel(prod.cur))), "")); !errors.Is(err, ErrRefused) || !strings.Contains(out.String(), "a sync builds nothing: nothing changed") || !strings.Contains(out.String(), "devopsy @vm1:qa --release-sync\n") {
 		qa.fail("a sync into a held qa whose own build is gone (%v)", err)
 	}
 	out.Reset()
@@ -2572,7 +2572,7 @@ func dataRandomMode(t *testing.T, seed int64, mode string) {
 			db := dbOf(ss)
 			yes := rng.Intn(3) == 0
 			refused := verdict(model[o], db)
-			data := o.e.set.ParentData(o.base(), o.e.rel(o.cur))
+			data := dataOf(o.e.set.ParentData(o.base(), o.e.rel(o.cur)))
 			m.e.set.SyncData = data
 			if yes {
 				m.e.set.Accept = acceptAll(ss)
@@ -3712,4 +3712,12 @@ func TestDoorHereClaimsNothing(t *testing.T) {
 			t.Errorf("%s: here %v, want %v, and it claimed %v", c.name, got, c.want, d.claims[claimed:])
 		}
 	}
+}
+
+// dataOf is ParentData's data, a test failing outright (a panic) on its error.
+func dataOf(data string, err error) string {
+	if err != nil {
+		panic(err)
+	}
+	return data
 }

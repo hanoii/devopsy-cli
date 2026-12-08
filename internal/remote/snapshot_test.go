@@ -275,7 +275,7 @@ func TestSyncDecisionRestoreMark(t *testing.T) {
 			t.Fatal(err)
 		}
 		if c.mark != "" {
-			if err := os.WriteFile(incomplete, []byte(IncompleteLine("2026-10-26 00:00:00", "20261026000000", c.mark, "why")), 0o644); err != nil {
+			if err := os.WriteFile(incomplete, []byte(IncompleteLine("2026-10-26 00:00:00", "20261026000000", c.mark, "why", "")), 0o644); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -295,7 +295,7 @@ func TestSyncDecisionRestoreMark(t *testing.T) {
 		t.Fatal(err)
 	}
 	mark := filepath.Join(base, SyncIncompleteFile)
-	if err := os.WriteFile(mark, []byte(IncompleteLine("2026-10-26 00:00:00", "20261026000000", IncompleteRestore, "why")), 0o644); err != nil {
+	if err := os.WriteFile(mark, []byte(IncompleteLine("2026-10-26 00:00:00", "20261026000000", IncompleteRestore, "why", "")), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	block := syncBlock("app-dev", "the sync fails", false)

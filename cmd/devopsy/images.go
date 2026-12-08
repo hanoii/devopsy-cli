@@ -334,13 +334,22 @@ func runImages(args []string) int {
 			report.Fail(fmt.Errorf("could not read the labels of %s: %w", filepath.Base(rest[1]), err))
 			return 1
 		}
-		fmt.Print(s.ParentData(rest[0], rest[1]))
+		data, err := s.ParentData(rest[0], rest[1])
+		if err != nil {
+			report.Fail(err)
+			return 1
+		}
+		fmt.Print(data)
 	case "sync-check":
 		if len(rest) != 1 {
 			return imagesUsage(words, "<release>")
 		}
-		if s.CheckLanding(rest[0], s.SyncLanding(s.SyncData, "")) != nil {
-			return 1
+		// A holder's check (img_checked sync-check): its refusal is the check's, a holder's
+		// refused, any other failure exits by its kind, as check's.
+		if err := s.CheckLanding(rest[0], s.SyncLanding(s.SyncData, "")); errors.Is(err, images.ErrRefused) {
+			return checkCode(remote.CheckRefusedExit)
+		} else if err != nil {
+			return kindExit(loadMarked(err), 1)
 		}
 	case "sync-done":
 		if len(rest) != 2 {

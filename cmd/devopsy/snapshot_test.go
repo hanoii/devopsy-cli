@@ -997,7 +997,7 @@ func TestPruneKeepsRestoreMarkedSnapshot(t *testing.T) {
 		write(t, filepath.Join(p.snaps, id, remote.SnapshotManifest), "format\t1\nkind\tmanual\n", 0o600)
 	}
 	mark := filepath.Join(base, remote.SyncIncompleteFile)
-	write(t, mark, remote.IncompleteLine("2026-10-25 00:00:00", ids[0], remote.IncompleteRestore, "the restore of snapshot "+ids[0]+" did not complete"), 0o644)
+	write(t, mark, remote.IncompleteLine("2026-10-25 00:00:00", ids[0], remote.IncompleteRestore, "the restore of snapshot "+ids[0]+" did not complete", ""), 0o644)
 	var removed []string
 	remove := func(id, why string) bool { removed = append(removed, id); return true }
 	pruneSnapshots(p, remove)
@@ -1089,7 +1089,7 @@ func TestSnapshotRefusalOnSyncMarkSaysFix(t *testing.T) {
 	if out, code := s.run(nil, "@dev", "--release"); code != 0 {
 		t.Fatalf("dev's release (%d):\n%s", code, out)
 	}
-	write(t, filepath.Join(s.root, "shop", "dev", remote.SyncIncompleteFile), remote.IncompleteLine("2026-10-27 12:55:45", "devopsy@one:prod", remote.IncompleteCopy, "the copy was cut"), 0o644)
+	write(t, filepath.Join(s.root, "shop", "dev", remote.SyncIncompleteFile), remote.IncompleteLine("2026-10-27 12:55:45", "devopsy@one:prod", remote.IncompleteCopy, "the copy was cut", ""), 0o644)
 	out, code := s.run(nil, "@dev", "--snapshot")
 	if code == 0 || !strings.Contains(out, "did not complete") {
 		t.Fatalf("a take on a marked child went through (%d):\n%s", code, out)
@@ -3312,7 +3312,7 @@ func TestRestoreMarkedSnapshotLacksVolume(t *testing.T) {
 		t.Fatal(err)
 	}
 	base := filepath.Join(s.root, "shop", "prod")
-	write(t, filepath.Join(base, remote.SyncIncompleteFile), remote.IncompleteLine("2026-10-22 10:00:00", "vm1:live", remote.IncompleteCopy, "the copy was cut"), 0o644)
+	write(t, filepath.Join(base, remote.SyncIncompleteFile), remote.IncompleteLine("2026-10-22 10:00:00", "vm1:live", remote.IncompleteCopy, "the copy was cut", ""), 0o644)
 	s.logs()
 	out, code = s.run(nil, "@prod", "--snapshots", "restore", m[1], "--yes")
 	docker, _ := s.logs()

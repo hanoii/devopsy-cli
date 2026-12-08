@@ -785,7 +785,7 @@ func TestUnlabeledDependents(t *testing.T) {
 }
 
 // Stream services go in depends_on order, dependencies first, through
-// services of any label, ties alphabetical; a cycle is an error.
+// services of any label, ties alphabetical; a cycle is a refusal, the labels' own.
 func TestSyncStreamOrder(t *testing.T) {
 	t.Parallel()
 	services := []SyncService{
@@ -801,7 +801,7 @@ func TestSyncStreamOrder(t *testing.T) {
 	}
 	services[1].DependsOn = []string{"c"}
 	services[2].DependsOn = []string{"b"}
-	if _, err := SyncCustomServices(services); err == nil || !strings.Contains(err.Error(), "cycle among b, c") {
+	if _, err := SyncCustomServices(services); !errors.As(err, new(*report.Refusal)) || !strings.Contains(err.Error(), "cycle among b, c") {
 		t.Errorf("cycle: %v", err)
 	}
 	// The lists still name them, alphabetically.

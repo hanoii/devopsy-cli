@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/setup"
+	"github.com/hanoii/devopsy-cli/internal/testfile"
 )
 
 // activitySetup is a sync setup whose server is set up (its setup record) with an empty
@@ -40,6 +42,7 @@ var releasedID = regexp.MustCompile(`(?:uploaded|as release) ([0-9]{14})`)
 
 // opsSummary are the log's lines since the first from, each as its kind, phase and what an end
 // says (result, step, exit, release, prev), "|" between the lines of one op; a start and its end
+// (an operation's kind on its environment: one op may hold several, a sync's holder and push)
 // must share their pid, and a note its op.
 func opsSummary(t *testing.T, ls []activity.Line, from int) []string {
 	t.Helper()
@@ -66,11 +69,12 @@ func opsSummary(t *testing.T, ls []activity.Line, from int) []string {
 		if l.Snapshot != "" {
 			w += " s=" + l.Snapshot
 		}
+		key := l.Op + " " + l.Kind + " " + l.Env
 		switch l.Phase {
 		case activity.PhaseStart:
-			pids[l.Op] = l.Pid
+			pids[key] = l.Pid
 		case activity.PhaseEnd:
-			if p, ok := pids[l.Op]; !ok || p != l.Pid {
+			if p, ok := pids[key]; !ok || p != l.Pid {
 				t.Errorf("%s: its end's pid %d, its start's %d", w, l.Pid, p)
 			}
 		}
@@ -123,18 +127,141 @@ func TestActivityOfScripts(t *testing.T) {
 	if m == nil {
 		t.Fatal("no snapshot taken")
 	}
-	step(nil, strings.ReplaceAll("restore-data start r=R1 s=S | restore-data end ok r=R1 s=S", "S", m[1]), "@prod", "--snapshots", "restore", m[1], "--no-code", "--yes")
-	step(nil, strings.ReplaceAll("restore start s=S | switch note r=R4 | restore end ok r=R4 s=S", "S", m[1]), "@prod", "--snapshots", "restore", m[1], "--yes")
+	// A restore marks the data until it completes, each a note.
+	step(nil, strings.ReplaceAll("restore-data start r=R1 s=S | marked note s=S | cleared note s=S | restore-data end ok r=R1 s=S", "S", m[1]), "@prod", "--snapshots", "restore", m[1], "--no-code", "--yes")
+	step(nil, strings.ReplaceAll("restore start s=S | marked note s=S | switch note r=R4 | cleared note s=S | restore end ok r=R4 s=S", "S", m[1]), "@prod", "--snapshots", "restore", m[1], "--yes")
 	step(nil, "rollback start | switch note r=R1 | rollback end ok r=R1", "@prod", "--rollback", "--yes")
-	// Nor does a sync, its holder included.
+	// A sync: its holder on the child and its push on the parent, in one op.
 	step(nil, "upload note r=R5 | release start r=R5 | switch note r=R5 | release end ok r=R5", "@dev", "--release-no-sync")
-	step(nil, "", "@dev", "--sync", "--yes")
+	step(nil, "sync start | push start | push end ok | sync end ok", "@dev", "--sync", "--yes")
 	// --activity: an operation a row, its notes under it, and why the last release that failed
 	// did, by its log.
 	out, code := s.run(nil, "@prod", "--activity")
 	rows := regexp.MustCompile(`(?m)^\S+ \S+ +shop/prod +release +rolled-back-down +`).FindAllString(out, -1)
 	if code != 0 || len(rows) != 1 || !regexp.MustCompile(`(?m)^\S+ \S+ +upload +note `).MatchString(out) || !strings.Contains(out, "$ devopsy @prod --log "+at(ids, 2)+"\n") {
 		t.Errorf("--activity (%d):\n%s", code, out)
+	}
+}
+
+// A sync's operations, one op on both sides: the holder's sync or reset on the child, from its
+// parent, and the push on the parent, to its child, each ending as its own side went: the
+// parent's stop failing (nothing written, the holder failed in its copy), the copy cut (the
+// child marked), the next sync clearing the mark, a release cut off on the parent (the push
+// ends it cut before it starts what it left), the run step failing, a check refusing before
+// anything stops, the push refusing; a release that syncs is one release naming its parent;
+// services left down after a complete copy, on either side.
+func TestActivityOfSyncs(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	step := func(extra []string, want string, args ...string) []activity.Line {
+		t.Helper()
+		before := len(activityLines(t, host))
+		out, _ := s.run(extra, args...)
+		ls := activityLines(t, host)[before:]
+		if got := strings.Join(opsSummary(t, ls, 0), "\n"); got != want {
+			t.Errorf("%v %v:\n%s\nwant:\n%s\nsaid:\n%s", extra, args, got, want, out)
+		}
+		return ls
+	}
+	// stepR is step for a release, R its id.
+	stepR := func(extra []string, want string, args ...string) []activity.Line {
+		t.Helper()
+		before := len(activityLines(t, host))
+		out, _ := s.run(extra, args...)
+		ls := activityLines(t, host)[before:]
+		r := ""
+		if m := releasedID.FindStringSubmatch(out); m != nil {
+			r = m[1]
+		}
+		if got, want := strings.Join(opsSummary(t, ls, 0), "\n"), strings.ReplaceAll(want, "R", r); got != want {
+			t.Errorf("%v %v:\n%s\nwant:\n%s\nsaid:\n%s", extra, args, got, want, out)
+		}
+		return ls
+	}
+	ls := step(nil, "reset start | push start | push end ok | reset end ok", "@dev", "--reset", "--yes")
+	for _, l := range ls {
+		if l.Kind == activity.KindReset && l.Parent != "devopsy@one:prod" || l.Kind == activity.KindPush && (l.Child != "devopsy@one:dev" || l.Env != "shop/prod") {
+			t.Errorf("%s %s: parent %q, child %q, env %q", l.Kind, l.Phase, l.Parent, l.Child, l.Env)
+		}
+	}
+	step([]string{"FAIL_STOP=shop-prod"}, "sync start | push start | push end failed step=stop exit=1 | sync end failed step=copy exit=1", "@dev", "--sync", "--yes")
+	step([]string{"FAIL_RSYNC=23"}, "sync start | push start | push end failed step=copy exit=1 | marked note | sync end failed step=copy exit=1", "@dev", "--sync", "--yes")
+	step(nil, "sync start | push start | push end ok | cleared note | sync end ok", "@dev", "--sync", "--yes")
+	// A release on the parent killed outright, what it stopped left down: the push, under the
+	// parent's sync lock, ends it cut before its own start and checks, and before it starts what
+	// it left.
+	prod := filepath.Join(s.root, "shop", "prod")
+	cut := filepath.Join(prod, activity.RecordName(activity.KindRelease, 4242))
+	write(t, cut, "", 0o600)
+	if err := activity.WriteRecord(cut, activity.Line{T: activity.Time(time.Now()), Op: "1764597611.3fa2c1", Kind: activity.KindRelease, Phase: activity.PhaseStart, Env: "shop/prod", Pid: 4242, Release: strings.TrimPrefix(s.current("prod"), "releases/")}); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(prod, remote.SyncStateFile), "stop db\n", 0o644)
+	before := len(activityLines(t, host))
+	out, code := s.run(nil, "@dev", "--sync", "--yes")
+	var order []string
+	for _, l := range activityLines(t, host)[before:] {
+		switch {
+		case l.Op == "1764597611.3fa2c1":
+			order = append(order, l.Kind+" "+l.Result)
+		case l.Kind == activity.KindStartedAgain || l.Kind == activity.KindPush:
+			order = append(order, l.Kind+" "+l.Phase+" "+strings.Join(l.Changed, " "))
+		}
+	}
+	if code != 0 || strings.Join(order, ", ") != "release cut, push start , started-again note db, push end " {
+		t.Errorf("the parent's cut release and the push's start of what it left (%d): %q\n%s", code, order, out)
+	}
+	// A push killed outright on the parent, what it stopped left down: an export from it ends it
+	// cut, as a push does, before it starts what it left.
+	cutPush := filepath.Join(prod, activity.RecordName(activity.KindPush, 4243))
+	write(t, cutPush, "", 0o600)
+	if err := activity.WriteRecord(cutPush, activity.Line{T: activity.Time(time.Now()), Op: "1764597611.4bb2c1", Kind: activity.KindPush, Phase: activity.PhaseStart, Env: "shop/prod", Pid: 4243}); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(prod, remote.SyncStateFile), "stop db\n", 0o644)
+	before = len(activityLines(t, host))
+	out, code = s.run(nil, "@prod", "--export", "app")
+	order = nil
+	for _, l := range activityLines(t, host)[before:] {
+		order = append(order, l.Kind+" "+l.Result+" "+l.At)
+	}
+	if code != 0 || len(order) == 0 || order[0] != "push cut stopped" {
+		t.Errorf("an export after a push cut on its environment (%d): %q\n%s", code, order, out)
+	}
+	step([]string{"FAKE_FAIL_DEPLOY=1"}, "sync start | push start | push end ok | sync end live-step-failed step=run exit=3", "@dev", "--sync", "--yes")
+	// The child's data services must allow the parent's data (db ran at 12 on prod's data, 11 on
+	// dev's): refused before anything stops.
+	write(t, s.log+".shop-prod", "FAKE_DB_VERSION=12\n", 0o644)
+	write(t, s.log+".shop-dev", "FAKE_DB_VERSION=11\n", 0o644)
+	write(t, filepath.Join(s.root, "shop", "prod", images.HistoryFile), "1\tdb\tran\tshop-prod-db\tsha256:b\t\t12\t\n", 0o644)
+	step(nil, "sync start | sync end refused exit=1", "@dev", "--sync", "--yes")
+	os.Remove(filepath.Join(s.root, "shop", "prod", images.HistoryFile))
+	// A stream the parent has no export for (the child, released again, has its import): the
+	// push refuses, and so does the holder.
+	write(t, filepath.Join(s.dot, "capabilities", "data", "import"), "#!/bin/sh\ncat >/dev/null\n", 0o755)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev with its import (%d):\n%s", code, out)
+	}
+	s.labels("FAKE_DB=stream+own")
+	step(nil, "sync start | push start | push end refused exit="+strconv.Itoa(remote.PushRefusedExit)+" | sync end refused exit=1", "@dev", "--sync", "--yes")
+	s.labels("")
+	ls = stepR(nil, "upload note r=R | release start r=R | switch note r=R | push start | push end ok | release end ok r=R", "@dev", "--release-sync", "--yes")
+	if len(ls) > 1 && ls[1].Parent != "devopsy@one:prod" {
+		t.Errorf("a release that syncs: its start's parent %q", ls[1].Parent)
+	}
+	// The parent's services not started again after a complete copy: the push leaves them down,
+	// noted, and the child goes on; the next push starts them first. The child's not started
+	// again after it: the holder leaves them down, noted.
+	step([]string{"FAIL_START=shop-prod"}, "sync start | push start | left-down note | push end live-services-down exit=1 | sync end ok", "@dev", "--sync", "--yes")
+	step([]string{"FAIL_START=shop-dev"}, "sync start | push start | started-again note | push end ok | left-down note | sync end live-services-down exit=1", "@dev", "--sync", "--yes")
+	// A release that syncs whose finish left the child's services down rolls back as any failed
+	// sync, exit 1: LeftDownExit, between devopsy's pieces, never reaches the operator.
+	if out, code := s.run([]string{"FAIL_START=shop-dev"}, "@dev", "--release-sync", "--yes"); code != 1 || strings.Contains(out, "failed (7)") {
+		t.Errorf("a release whose sync left the child's services down (%d), want 1:\n%s", code, out)
 	}
 }
 
@@ -483,5 +610,606 @@ func TestActivityRollbackWithNoStepsRefused(t *testing.T) {
 		if out, code := runDevopsy(t, current, asking, "--release-steps", "rollback", phase); code != want {
 			t.Errorf("--release-steps rollback %s with no rollback run step: exit %d, want %d\n%s", phase, code, want, out)
 		}
+	}
+}
+
+// A push whose check fails without refusing (Docker not answering on the parent, as it reads
+// its labels or its data's windows) ends failed, never refused, and exits 1: the operator
+// answers abort, and the holder ends failed, step copy.
+func TestActivityOfPushChecksFailing(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ name, fake string }{
+		// The labels' read alone fails, from current with devopsy's compose file: the data's
+		// windows, read before it from the release's directory, still answer.
+		{"labels", `if [ -n "${DEVOPSY_SYNC_TO_DIR:-}" ] && [ "$1" = compose ]; then
+  case " $* " in *"/current/.devopsy/compose.yaml -f "*" config "*) echo "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?" >&2; exit 1 ;; esac
+fi
+`},
+		{"data's windows", `if [ -n "${DEVOPSY_SYNC_TO_DIR:-}" ] && [ "$1" = compose ]; then
+  case " $* " in *" config "*) echo "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?" >&2; exit 1 ;; esac
+fi
+`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			s, host := activitySetup(t)
+			s.releaseProd(nil)
+			if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+				t.Fatalf("dev (%d):\n%s", code, out)
+			}
+			write(t, s.log+".shop-prod", c.fake, 0o644)
+			before := len(activityLines(t, host))
+			out, _ := s.run(nil, "@dev", "--sync", "--yes")
+			if got, want := strings.Join(opsSummary(t, activityLines(t, host)[before:], 0), "\n"), "sync start | push start | push end failed step=check exit=1 | sync end failed step=copy exit=1"; got != want {
+				t.Errorf("a push whose %s did not read:\n%s\nwant:\n%s\n%s", c.name, got, want, out)
+			}
+		})
+	}
+}
+
+// A sync's holder killed outright in its run step, past its complete copy (its mark cleared, its
+// record gone), is swept by the next lock-taker as cut past its copy, by the last sync's id: the
+// child holds the parent's data, its run step perhaps not run.
+func TestActivityOfAHolderCutInItsRunStep(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "linux" {
+		t.Skip("FAKE_KILL_RUN reads /proc")
+	}
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	killed := filepath.Join(t.TempDir(), "killed")
+	out, _ := s.run([]string{"FAKE_KILL_RUN=" + killed}, "@dev", "--sync", "--yes")
+	if !fileExists(killed) {
+		t.Fatalf("the holder's run step never ran:\n%s", out)
+	}
+	if next, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("the next release (%d):\n%s", code, next)
+	}
+	var end *activity.Line
+	for _, l := range activityLines(t, host) {
+		if l.Kind == activity.KindSync && l.Env == "shop/dev" && l.Phase == activity.PhaseEnd {
+			end = &l
+		}
+	}
+	if end == nil || end.Result != activity.ResultCut || end.At != activity.AtCopied {
+		t.Errorf("the holder killed in its run step: %+v, want cut past its copy\n%s", end, out)
+	}
+}
+
+// A reset whose copy went in whole (its mark cleared) and whose services could not be made ends
+// live-services-down, exit 1, those it was to make (its record's make lines) on its end and in
+// its left-down note: its wipe left no stop line to name them.
+func TestActivityOfAResetWhoseServicesWereNotMade(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	before := len(activityLines(t, host))
+	out, _ := s.run([]string{"FAIL_UP=shop-dev"}, "@dev", "--reset", "--yes")
+	ls := activityLines(t, host)[before:]
+	dev := filepath.Join(s.root, "shop", "dev")
+	if left := fakeDown(s, "shop-dev"); len(left) == 0 || readMark(dev) != nil {
+		t.Fatalf("the reset's copy complete and its services not made is not staged: %q down, its mark %+v\n%s", left, readMark(dev), out)
+	}
+	end := syncEnd(ls, activity.KindReset, "shop/dev")
+	if end == nil {
+		t.Fatalf("no end of the reset:\n%s", out)
+	}
+	if end.Result != activity.ResultLiveServicesDown || end.Exit == nil || *end.Exit != 1 || len(end.Down) == 0 || len(notesOf(ls, activity.KindLeftDown, "shop/dev")) == 0 {
+		t.Errorf("a reset whose services were not made ends %s (%q) with down %v and %d left-down notes: %v have no container\n%s",
+			end.Result, end.Msg, end.Down, len(notesOf(ls, activity.KindLeftDown, "shop/dev")), fakeDown(s, "shop-dev"), out)
+	}
+}
+
+// syncEnd is the last end of kind on env among ls, nil with none.
+func syncEnd(ls []activity.Line, kind, env string) *activity.Line {
+	for i := len(ls) - 1; i >= 0; i-- {
+		if l := ls[i]; l.Kind == kind && l.Env == env && l.Phase == activity.PhaseEnd {
+			return &ls[i]
+		}
+	}
+	return nil
+}
+
+// notesOf are the notes of kind on env among ls.
+func notesOf(ls []activity.Line, kind, env string) []activity.Line {
+	var notes []activity.Line
+	for _, l := range ls {
+		if l.Kind == kind && l.Env == env && l.Phase == activity.PhaseNote {
+			notes = append(notes, l)
+		}
+	}
+	return notes
+}
+
+// Services a sync stopped that do not start again are noted at once and on its end whatever
+// came of its copy, live-services-down only after a complete copy its finish accepted, else
+// failed in its start (the push) or its finish (the holder): a push whose copy failed, the
+// parent's services not started again; a holder whose push failed before writing, the child's
+// services not started again by its abort.
+func TestActivityOfSyncsLeavingServicesDown(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	before := len(activityLines(t, host))
+	out, code := s.run([]string{"FAIL_RSYNC=23", "FAIL_START=shop-prod"}, "@dev", "--sync", "--yes")
+	ls := activityLines(t, host)[before:]
+	if left := fakeDown(s, "shop-prod"); len(left) == 0 {
+		t.Fatalf("the parent's services all run: the case is not staged")
+	}
+	if push := syncEnd(ls, activity.KindPush, "shop/prod"); code != 1 || push == nil || push.Result != activity.ResultFailed || push.Step != pushStart || len(push.Down) == 0 ||
+		len(notesOf(ls, activity.KindLeftDown, "shop/prod")) != 1 || !strings.HasSuffix(push.Msg, strings.Join(push.Down, ", ")+" did not start again") {
+		t.Errorf("a push whose copy failed, the parent's services not started again (%d): its end %+v, %d left-down notes\n%s", code, push, len(notesOf(ls, activity.KindLeftDown, "shop/prod")), out)
+	}
+	if out, code := s.run(nil, "@prod", "--release"); code != 0 {
+		t.Fatalf("prod again (%d):\n%s", code, out)
+	}
+	if out, code := s.run(nil, "@dev", "--sync", "--yes"); code != 0 {
+		t.Fatalf("dev synced again (%d):\n%s", code, out)
+	}
+	before = len(activityLines(t, host))
+	out, code = s.run([]string{"FAIL_STOP=shop-prod", "FAIL_START=shop-dev"}, "@dev", "--sync", "--yes")
+	ls = activityLines(t, host)[before:]
+	if left := fakeDown(s, "shop-dev"); len(left) == 0 {
+		t.Fatalf("the child's services all run: the case is not staged\n%s", out)
+	}
+	if holder := syncEnd(ls, activity.KindSync, "shop/dev"); code != 1 || holder == nil || holder.Result != activity.ResultFailed || holder.Step != "finish" || len(holder.Down) == 0 ||
+		len(notesOf(ls, activity.KindLeftDown, "shop/dev")) != 1 {
+		t.Errorf("a holder whose push failed, the child's services not started again by its abort (%d): its end %+v, %d left-down notes\n%s", code, holder, len(notesOf(ls, activity.KindLeftDown, "shop/dev")), out)
+	}
+}
+
+// A push interrupted once it stopped the parent's services (its session gone, the watcher's
+// signal), whose start of them again then fails, ends failed in its start, never cancelled,
+// those services on its end and in its left-down note: they are down.
+func TestActivityOfAPushInterruptedLeavingServicesDown(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	// The parent's stop alone held, once its services are stopped: the child's is not.
+	held := filepath.Join(t.TempDir(), "stopped")
+	write(t, s.log+".shop-prod", "FAKE_STOPPED_WAIT="+held+"\n", 0o644)
+	before := len(activityLines(t, host))
+	cmd, out := s.start([]string{"FAIL_START=shop-prod"}, nil, "@dev", "--sync", "--yes")
+	waitFile(t, held, "the push's stop of the parent's services", startWait, out.String)
+	push, err := strconv.Atoi(strings.TrimSpace(readString(held)))
+	if err != nil {
+		t.Fatalf("the push's pid: %v", err)
+	}
+	// The push's devopsy interrupted, as the watcher of its session gone does it.
+	if err := syscall.Kill(push, syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	write(t, held+".go", "", 0o644)
+	_ = cmd.Wait()
+	if left := fakeDown(s, "shop-prod"); len(left) == 0 {
+		t.Fatalf("the parent's services all run: the case is not staged\n%s", out.String())
+	}
+	ls := activityLines(t, host)[before:]
+	end := syncEnd(ls, activity.KindPush, "shop/prod")
+	if end == nil {
+		t.Fatalf("no end of the push:\n%s", out.String())
+	}
+	if end.Result == activity.ResultFailed && end.Step == pushCopy {
+		t.Fatalf("the push copied before its interrupt (%s %s): the case is not staged\n%s", end.Result, end.Step, out.String())
+	}
+	if end.Result != activity.ResultFailed || end.Step != pushStart || len(end.Down) == 0 || len(notesOf(ls, activity.KindLeftDown, "shop/prod")) != 1 {
+		t.Errorf("a push interrupted with the parent's services stopped, their start failing, ends %s (%q) with down %v and %d left-down notes: %v stay down\n%s",
+			end.Result, end.Msg, end.Down, len(notesOf(ls, activity.KindLeftDown, "shop/prod")), fakeDown(s, "shop-prod"), out.String())
+	}
+}
+
+// A holder's start comes before its wait for the child's release lock, so the wait has its end
+// whatever comes of it: given up, busy with exit 75; its session gone meanwhile, cancelled by
+// its watcher, once, the script's own exit after it writing none; the lock had, the sync's own.
+// Its record is there through the wait and gone at its end (its lock is the fake flock's
+// here: TestActivitySweep has a held record skipped). The lock is busy only for the holder: a
+// sync's first wait for it is the write of what it inherits, which writes no line.
+func TestActivityOfAHolderWaitingForTheLock(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		mode, flock string
+		want, exit  string
+	}{
+		{"given up", "1", activity.ResultBusy, "75"},
+		{"had", "0", activity.ResultOK, ""},
+		{"its session gone", "1", activity.ResultCancelled, ""},
+	} {
+		t.Run(c.mode, func(t *testing.T) {
+			t.Parallel()
+			s, host := activitySetup(t)
+			s.releaseProd(nil)
+			if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+				t.Fatalf("dev (%d):\n%s", code, out)
+			}
+			// The release lock (fd 9) is free for the first script that asks (the inherit's
+			// write) and held for the second, the holder, whose wait takes until waited.go.
+			dir := t.TempDir()
+			asked, waited := filepath.Join(dir, "asked"), filepath.Join(dir, "waited")
+			s.fake("flock", "#!/bin/sh\n"+testfile.Waits+`echo "flock $*" >> "$DOCKER_LOG"
+case "$*" in
+  '-n 9') echo asked >>`+remote.Quote(asked)+`; [ "$(wc -l <`+remote.Quote(asked)+` | tr -d ' ')" != 2 ] || exit 1 ;;
+  '-w 600 9') : >`+remote.Quote(waited)+`; waitFor `+remote.Quote(waited+".go")+` 20; exit `+c.flock+` ;;
+esac
+exit 0
+`)
+			dev := filepath.Join(s.root, "shop", "dev")
+			before := len(activityLines(t, host))
+			cmd, out := s.start(nil, nil, "@dev", "--sync", "--yes")
+			waitFile(t, waited, "the holder's wait for the lock", startWait, out.String)
+			ends := func() (n int, last activity.Line) {
+				for _, l := range activityLines(t, host)[before:] {
+					if l.Kind == activity.KindSync && l.Phase == activity.PhaseEnd {
+						n, last = n+1, l
+					}
+				}
+				return n, last
+			}
+			records := 0
+			for _, r := range activity.Records(dev) {
+				if r.Kind == activity.KindSync && !r.New && !r.Taken {
+					records++
+				}
+			}
+			if n, _ := ends(); records != 1 || n != 0 {
+				t.Errorf("the holder waiting for the lock: %d records of its own, %d ends; want its record and no end yet\n%s", records, n, out.String())
+			}
+			if c.want == activity.ResultCancelled {
+				// The operator killed outright: the session's end reaches the watcher.
+				_ = cmd.Process.Kill()
+				_ = cmd.Wait()
+				for start := time.Now(); ; time.Sleep(50 * time.Millisecond) {
+					if n, _ := ends(); n > 0 {
+						break
+					}
+					if time.Since(start) > 20*time.Second {
+						t.Fatalf("the watcher never ended the holder whose session went:\n%s", out.String())
+					}
+				}
+			}
+			write(t, waited+".go", "", 0o644)
+			_ = cmd.Wait()
+			// The script's exit, its record gone with its end.
+			for start := time.Now(); len(activity.Records(dev)) > 0; time.Sleep(50 * time.Millisecond) {
+				if time.Since(start) > 20*time.Second {
+					t.Fatalf("the holder's record stayed: %v\n%s", activity.Records(dev), out.String())
+				}
+			}
+			n, end := ends()
+			exit := ""
+			if end.Exit != nil {
+				exit = strconv.Itoa(*end.Exit)
+			}
+			if n != 1 || end.Result != c.want || exit != c.exit {
+				t.Errorf("the holder's ends: %d, the last %s exit %q; want one, %s exit %q\n%s", n, end.Result, exit, c.want, c.exit, out.String())
+			}
+		})
+	}
+}
+
+// A sync refused past the push's checks (here an entry the child has as another kind) ends
+// both sides refused, the push exiting PushRefusedExit as for its checks' refusals, and says
+// one error, the refusal's own, its outcome after it as info.
+func TestActivityOfASyncRefusedForAnEntryOfAnotherKind(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	// The child's entry is a file, the parent's a directory.
+	if err := os.RemoveAll(filepath.Join(s.mnt("dev"), "storage")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(s.mnt("dev"), "storage"), "a file\n", 0o644)
+	before := len(activityLines(t, host))
+	out, _ := s.run(nil, "@dev", "--sync", "--yes")
+	got := strings.Join(opsSummary(t, activityLines(t, host)[before:], 0), "\n")
+	if want := "sync start | push start | push end refused exit=" + strconv.Itoa(remote.PushRefusedExit) + " | sync end refused exit=1"; got != want || strings.Count(out, "devopsy: error: ") != 1 {
+		t.Errorf("a sync refused for an entry of another kind, %d errors:\n%s\nwant:\n%s\n%s", strings.Count(out, "devopsy: error: "), got, want, out)
+	}
+}
+
+// A left-down file is a finish's of its own holder alone: one an earlier holder left (killed
+// before it read it) never fails a sync that went through.
+func TestActivityOfASyncOverAnotherHoldersLeftDownFile(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	write(t, filepath.Join(s.root, "shop", "dev", remote.LeftDownFile), "db\n", 0o644)
+	before := len(activityLines(t, host))
+	out, code := s.run(nil, "@dev", "--sync", "--yes")
+	got := strings.Join(opsSummary(t, activityLines(t, host)[before:], 0), "\n")
+	if want := "sync start | push start | push end ok | sync end ok"; code != 0 || got != want {
+		t.Errorf("a sync that went through over a left-down file left by another (%d):\n%s\nwant:\n%s\n%s", code, got, want, out)
+	}
+}
+
+// A finish abort whose labels do not read (Docker failing for that devopsy alone) goes on with
+// the record: it starts again what the sync stopped on the child; what does not start ends the
+// holder failed in its finish, those services on its end and in one left-down note, never
+// refused or cancelled with them down. Here the push refuses (a stream the parent has no
+// export for), the child's import past its list.
+func TestActivityOfAFinishAbortWhoseLabelsDoNotRead(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		what string
+		env  []string
+	}{
+		{"its services started again", nil},
+		{"its services not starting", []string{"FAIL_START=shop-dev"}},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			t.Parallel()
+			s, host := activitySetup(t)
+			s.releaseProd(nil)
+			write(t, filepath.Join(s.dot, "capabilities", "data", "import"), "#!/bin/sh\ncat >/dev/null\n", 0o755)
+			// The finish hooks say what they are told is stopped.
+			hooks := filepath.Join(t.TempDir(), "hooks")
+			write(t, filepath.Join(s.dot, "capabilities", "data", "finish"), "#!/bin/sh\necho \"$1 $2 ${DEVOPSY_DATA_STOP:-}\" >> \""+hooks+"\"\n", 0o755)
+			if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+				t.Fatalf("dev (%d):\n%s", code, out)
+			}
+			s.labels("FAKE_DB=stream+own")
+			// The child's compose config fails for the devopsy that runs its finish alone: its
+			// prepare and its list read the labels.
+			unread := filepath.Join(t.TempDir(), "unread")
+			write(t, s.log+".shop-dev", "FAKE_DB=stream+own\n"+`case "$*" in *" config --format json")
+  case "$({ tr '\0' ' ' <"/proc/$PPID/cmdline"; } 2>/dev/null || ps -o args= -p "$PPID" 2>/dev/null)" in
+    *"--sync-services finish "*) : >`+unread+`; FAIL_CONFIG=shop-dev ;;
+  esac ;;
+esac
+`, 0o644)
+			s.logs()
+			before := len(activityLines(t, host))
+			out, code := s.run(c.env, "@dev", "--sync", "--yes")
+			ls := activityLines(t, host)[before:]
+			docker, _ := s.logs()
+			if !fileExists(unread) || !regexp.MustCompile(`(?m)^shop-dev .* stop `).MatchString(docker) {
+				t.Fatalf("the child's finish read its labels (%v), or its prepare stopped nothing: the case is not staged (%d)\n%s", !fileExists(unread), code, out)
+			}
+			end, down := syncEnd(ls, activity.KindSync, "shop/dev"), fakeDown(s, "shop-dev")
+			notes := notesOf(ls, activity.KindLeftDown, "shop/dev")
+			switch {
+			case end == nil:
+				t.Fatalf("no end of the sync (%d):\n%s", code, out)
+			case c.env == nil && (len(down) != 0 || end.Result != activity.ResultRefused || len(notes) != 0):
+				t.Errorf("an abort whose labels did not read: %v down, the sync ends %s (%q), %d left-down notes\n%s", down, end.Result, end.Msg, len(notes), out)
+			case c.env != nil && (len(down) == 0 || end.Result != activity.ResultFailed || end.Step != "finish" || len(end.Down) == 0 || len(notes) != 1):
+				t.Errorf("an abort whose labels did not read, its start failing: %v down, the sync ends %s %s (%q) with down %v, %d left-down notes\n%s", down, end.Result, end.Step, end.Msg, end.Down, len(notes), out)
+			}
+			// The child's hook is told what its abort starts: what the sync stopped itself.
+			if h := readString(hooks); !regexp.MustCompile(`(?m)^child abort \S`).MatchString(h) {
+				t.Errorf("the finish child abort hook is told nothing stopped:\n%s", h)
+			}
+		})
+	}
+}
+
+// The parent's start gate refusing a push (a bind source leading out of its entry through a
+// link, the parent's set running) is a refusal before anything stops: both sides end refused,
+// and the run says one error, the gate's own.
+func TestActivityOfAPushRefusedByTheParentsStartGate(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	write(t, s.log+".shop-prod", "FAKE_APP_MOUNT2=/storage/public\n", 0o644)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	if err := os.Symlink("/", filepath.Join(s.mnt("prod"), "storage", "public")); err != nil {
+		t.Fatal(err)
+	}
+	s.logs()
+	before := len(activityLines(t, host))
+	out, _ := s.run(nil, "@dev", "--sync", "--yes")
+	docker, _ := s.logs()
+	if !strings.Contains(out, "nothing started") || strings.Contains(readString(s.log+".stopped.shop-prod"), "db") {
+		t.Fatalf("the parent's start gate did not refuse before its stop: the case is not staged\n%s\n%s", out, docker)
+	}
+	got := strings.Join(opsSummary(t, activityLines(t, host)[before:], 0), "\n")
+	if want := "sync start | push start | push end refused exit=" + strconv.Itoa(remote.PushRefusedExit) + " | sync end refused exit=1"; got != want || strings.Count(out, "devopsy: error: ") != 1 {
+		t.Errorf("a sync refused by the parent's start gate, %d errors:\n%s\nwant:\n%s\n%s", strings.Count(out, "devopsy: error: "), got, want, out)
+	}
+}
+
+// A push interrupted on its own server (a signal to the push there, the operator untouched)
+// before anything was copied ends cancelled, exiting 130, which the operator answers as a cancel:
+// both sides end cancelled, as one interrupted from the operator's side does.
+func TestActivityOfAPushInterruptedOnItsServer(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "linux" {
+		t.Skip("finds the push by its command line in /proc")
+	}
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	s.logs()
+	dir := t.TempDir()
+	wait, pidFile := filepath.Join(dir, "check"), filepath.Join(dir, "push")
+	// The parent's reflink check names the devopsy that runs it: the push.
+	write(t, s.log+".shop-prod", `case "$*" in "run "*"-reflink "*) echo "$PPID" >`+pidFile+` ;; esac`+"\n", 0o644)
+	before := len(activityLines(t, host))
+	outFile, err := os.CreateTemp(t.TempDir(), "out")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(binary, "@dev", "--sync", "--yes")
+	cmd.Dir, cmd.Stdin, cmd.Stdout, cmd.Stderr = s.project, strings.NewReader(""), outFile, outFile
+	cmd.Env = append(append([]string{}, s.env...), "FAKE_REFLINK=1", "FAKE_RUN_WAIT="+wait, "FAKE_RUN_WAIT_ON=-reflink ")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(done) }()
+	defer func() {
+		write(t, wait+".go", "", 0o644)
+		select {
+		case <-done:
+		case <-time.After(startWait):
+			_ = cmd.Process.Kill()
+			<-done
+		}
+	}()
+	waitFile(t, wait, "the push's reflink check", startWait, func() string { return readString(outFile.Name()) })
+	pid, _ := strconv.Atoi(strings.TrimSpace(readString(pidFile)))
+	cmdline, _ := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cmdline")
+	if pid <= 1 || !strings.Contains(string(cmdline), "--sync-push") {
+		t.Fatalf("the reflink check's parent is no push (%d %q): the case is not staged\n%s", pid, cmdline, readString(outFile.Name()))
+	}
+	// A signal to the push alone, as one on the parent's server would send it.
+	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(startWait):
+		t.Fatalf("the sync never ended:\n%s", readString(outFile.Name()))
+	}
+	ls := activityLines(t, host)[before:]
+	got := strings.Join(opsSummary(t, ls, 0), "\n")
+	push, sync := syncEnd(ls, activity.KindPush, "shop/prod"), syncEnd(ls, activity.KindSync, "shop/dev")
+	switch {
+	case push == nil || push.Result != activity.ResultCancelled:
+		t.Fatalf("the push did not end cancelled: the case is not staged\n%s\n%s", got, readString(outFile.Name()))
+	case push.Exit == nil || *push.Exit != 130 || sync == nil || sync.Result != activity.ResultCancelled:
+		t.Errorf("a push interrupted on its server before anything was copied: its sync does not end cancelled as the push does\n%s\n%s", got, readString(outFile.Name()))
+	}
+}
+
+// A refused sync whose finish abort hook then fails, on either side, ends failed in its finish,
+// the hook's failure said, as a finish hook failing elsewhere does: never refused, which says the
+// hook ran clean. The parent's failing ends the push failed, exit 1; the child's, the holder.
+func TestActivityOfARefusedSyncWhoseFinishHookFails(t *testing.T) {
+	t.Parallel()
+	for _, side := range []string{"parent", "child"} {
+		t.Run(side, func(t *testing.T) {
+			t.Parallel()
+			s, host := activitySetup(t)
+			write(t, filepath.Join(s.dot, "capabilities", "data", "finish"), "#!/bin/sh\n[ \"$1 $2\" != \""+side+" abort\" ] || exit 3\n", 0o755)
+			s.releaseProd(nil)
+			if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+				t.Fatalf("dev (%d):\n%s", code, out)
+			}
+			// The child's entry is a file, the parent's a directory: the push refuses.
+			if err := os.RemoveAll(filepath.Join(s.mnt("dev"), "storage")); err != nil {
+				t.Fatal(err)
+			}
+			write(t, filepath.Join(s.mnt("dev"), "storage"), "a file\n", 0o644)
+			before := len(activityLines(t, host))
+			out, _ := s.run(nil, "@dev", "--sync", "--yes")
+			ls := activityLines(t, host)[before:]
+			push, sync := syncEnd(ls, activity.KindPush, "shop/prod"), syncEnd(ls, activity.KindSync, "shop/dev")
+			got := strings.Join(opsSummary(t, ls, 0), "\n")
+			if push == nil || sync == nil || !strings.Contains(out, "finish "+side+" abort") {
+				t.Fatalf("the sync did not end, or its finish hook did not fail: the case is not staged\n%s\n%s", got, out)
+			}
+			wantPush := activity.ResultRefused
+			if side == "parent" {
+				wantPush = activity.ResultFailed
+				if push.Step != "finish" || push.Exit == nil || *push.Exit != 1 {
+					t.Errorf("the push whose finish hook failed ends in %q, exit %v", push.Step, push.Exit)
+				}
+			}
+			if push.Result != wantPush || sync.Result != activity.ResultFailed || (side == "child" && sync.Step != "finish") {
+				t.Errorf("a refused sync whose finish %s abort hook failed:\n%s\n%s", side, got, out)
+			}
+		})
+	}
+}
+
+// A push signalled on its own server before the child claimed its gate (a stream's import
+// waiting in its up, nothing rsynced) wrote nothing: it ends as its sync does, cancelled, its
+// first change counted only from the child's claim (childClaimed on one server).
+func TestActivityOfAPushSignalledBeforeTheChildsClaim(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "linux" {
+		t.Skip("finds the push by its process tree in /proc")
+	}
+	s, host := activitySetup(t)
+	caps := filepath.Join(s.dot, "capabilities", "data")
+	write(t, filepath.Join(caps, "export"), "#!/bin/sh\necho dump of $1\n", 0o755)
+	write(t, filepath.Join(caps, "import"), "#!/bin/sh\ncat >/dev/null\n", 0o755)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	s.logs()
+	up := filepath.Join(t.TempDir(), "up")
+	write(t, s.log+".shop-prod", "FAKE_APP=keep\nFAKE_DB=stream\n", 0o644)
+	write(t, s.log+".shop-dev", "FAKE_APP=keep\nFAKE_DB=stream\nFAKE_UP_WAIT="+up+"\n", 0o644)
+	before := len(activityLines(t, host))
+	outFile, err := os.CreateTemp(t.TempDir(), "out")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(binary, "@dev", "--sync", "--yes")
+	cmd.Dir, cmd.Stdin, cmd.Stdout, cmd.Stderr = s.project, strings.NewReader(""), outFile, outFile
+	cmd.Env = append([]string{}, s.env...)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(done) }()
+	defer func() {
+		write(t, up+".go", "", 0o644)
+		select {
+		case <-done:
+		case <-time.After(startWait):
+			_ = cmd.Process.Kill()
+			<-done
+		}
+	}()
+	waitFile(t, up, "the child's import's up", startWait, func() string { return readString(outFile.Name()) })
+	// The push is an ancestor of the import's devopsy, which ran the up.
+	push := 0
+	pid, _ := strconv.Atoi(strings.TrimSpace(readString(up)))
+	for p := pid; p > 1 && push == 0; {
+		if cmdline, _ := os.ReadFile("/proc/" + strconv.Itoa(p) + "/cmdline"); strings.Contains(string(cmdline), "--sync-push") {
+			push = p
+		}
+		stat := readString("/proc/" + strconv.Itoa(p) + "/stat")
+		f := strings.Fields(stat[strings.LastIndexByte(stat, ')')+1:])
+		if len(f) < 2 {
+			break
+		}
+		p, _ = strconv.Atoi(f[1])
+	}
+	if push == 0 {
+		t.Fatalf("no push above the import's up (%d): the case is not staged\n%s", pid, readString(outFile.Name()))
+	}
+	if err := syscall.Kill(push, syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	write(t, up+".go", "", 0o644)
+	select {
+	case <-done:
+	case <-time.After(startWait):
+		t.Fatalf("the sync never ended:\n%s", readString(outFile.Name()))
+	}
+	ls := activityLines(t, host)[before:]
+	got := strings.Join(opsSummary(t, ls, 0), "\n")
+	pe, se := syncEnd(ls, activity.KindPush, "shop/prod"), syncEnd(ls, activity.KindSync, "shop/dev")
+	switch {
+	case pe == nil || se == nil || fileExists(filepath.Join(s.root, "shop", "dev", remote.SyncIncompleteFile)):
+		t.Fatalf("the sync did not end with nothing written: the case is not staged\n%s\n%s", got, readString(outFile.Name()))
+	case pe.Result != se.Result || pe.Result != activity.ResultCancelled:
+		t.Errorf("a push signalled before the child's claim ends %s, its sync %s: one sync, two outcomes\n%s\n%s", pe.Result, se.Result, got, readString(outFile.Name()))
 	}
 }

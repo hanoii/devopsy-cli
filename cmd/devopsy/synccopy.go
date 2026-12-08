@@ -246,7 +246,15 @@ func (d dataSet) in(dir string) dataSet {
 // daemon on this server with no network, and per entry or volume an SSH
 // session with the sync's key whose stdin and stdout are the daemon's, the
 // child's rsync at the other end (receiveOne).
-func syncRsync(ctx context.Context, src dataSet, parent string, owners map[string]string, shares map[string]bool, m uids.Map, last bool) error {
+func syncRsync(ctx context.Context, src dataSet, parent string, owners map[string]string, shares map[string]bool, m uids.Map, last bool, changing func()) error {
+	// Before its first write into the child, a failure is the interrupt once ctx ended (what
+	// ran under it says only "signal: killed"), and nothing was copied.
+	before := func(err error) error {
+		if interrupted(ctx, err) == errInterrupted {
+			return fmt.Errorf("%w: nothing copied", errInterrupted)
+		}
+		return err
+	}
 	toDir, _, err := syncEnv(cli.SyncPushFlag)
 	if err != nil {
 		return err
@@ -270,7 +278,7 @@ func syncRsync(ctx context.Context, src dataSet, parent string, owners map[strin
 			// and makes them again.)
 			for _, v := range volumes {
 				if ok, err := volumeExists(ctx, toProject+"_"+v.Key); err != nil {
-					return err
+					return before(err)
 				} else if !ok {
 					return fmt.Errorf("the child's volume %s_%s is missing: nothing copied", toProject, v.Key)
 				}
@@ -280,6 +288,8 @@ func syncRsync(ctx context.Context, src dataSet, parent string, owners map[strin
 		if err != nil {
 			return err
 		}
+		// The claim of the child's gate is its first write there.
+		changing()
 		if first && reset {
 			if err := wipeChild(ctx); err != nil {
 				return err
@@ -340,7 +350,7 @@ func syncRsync(ctx context.Context, src dataSet, parent string, owners map[strin
 	// A daemon an earlier push left (its devopsy killed outright) goes:
 	// this push holds the parent's sync lock, so no other is serving.
 	if err := removeLeft(parent, remote.TaskSource); err != nil {
-		return err
+		return before(err)
 	}
 	daemon := append(append([]string{"run", "--rm", "-d", "--network", "none"}, newContainer("sync", parent, syncID+"-daemon", remote.TaskSource).runArgs()...), "-v", src.mnt+":/mnt:ro")
 	var keys []string
@@ -358,7 +368,7 @@ func syncRsync(ctx context.Context, src dataSet, parent string, owners map[strin
 	out, err := startCmd.Output()
 	id := strings.TrimSpace(string(out))
 	if err != nil {
-		return fmt.Errorf("starting the rsync daemon: %w", err)
+		return before(fmt.Errorf("starting the rsync daemon: %w", err))
 	}
 	if id == "" {
 		return errors.New("starting the rsync daemon: docker named no container")
@@ -375,11 +385,11 @@ func syncRsync(ctx context.Context, src dataSet, parent string, owners map[strin
 	ready := false
 	for i := 0; i < 50 && !ready; i++ {
 		if err := ctx.Err(); err != nil {
-			return err
+			return before(err)
 		}
 		c, err := daemonListing(ctx, id)
 		if err != nil {
-			return err
+			return before(err)
 		}
 		out, _ := c.Output()
 		c.Stdin.(*os.File).Close()
@@ -399,8 +409,10 @@ func syncRsync(ctx context.Context, src dataSet, parent string, owners map[strin
 		items = append(items, syncReceive{Volume: k})
 	}
 	items[len(items)-1].Last = last
+	// The first receive session claims the child's gate before its rsync says a word: changing
+	// once a byte of it comes (receiveSession).
 	for _, it := range items {
-		if err := receiveSession(ctx, to, id, it); err != nil {
+		if err := receiveSession(ctx, to, id, it, changing); err != nil {
 			return err
 		}
 	}

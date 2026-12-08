@@ -875,7 +875,7 @@ func snapshotRestoreData(cwd string, p snapshotPaths, snap, rel string, noCode b
 	if err != nil {
 		return before(err)
 	}
-	if err := markIncomplete(p.base, id, remote.IncompleteRestore, "it failed or was cut after its first write: its data may be partial", false); err != nil {
+	if err := markIncomplete(p.base, id, remote.IncompleteRestore, "it failed or was cut after its first write: its data may be partial", invocationOp(), false); err != nil {
 		return before(err)
 	}
 	// From the mark on, the restore rule: whatever fails keeps the set
@@ -1041,15 +1041,14 @@ func restoreRemedies(cwd, id string) []report.Remedy {
 }
 
 // snapshotRestored completes a restore once its run step went through:
-// its mark (still its own) and the record of what it stopped, whole (a
+// its mark (still its own) and the record's stop lines, every one (a
 // restore run again after a cut one stopped nothing itself: the lines
-// are the first one's, and the run step started them all).
+// are the first one's, and the run step started them all); the record's
+// other lines stay, for whatever settles next.
 func snapshotRestored(cwd string, p snapshotPaths, snap string) error {
 	id := filepath.Base(snap)
-	if m := readMark(p.base); m != nil && m.Code == remote.IncompleteRestore && m.From == id {
-		if err := os.Remove(filepath.Join(p.base, remote.SyncIncompleteFile)); err != nil {
-			return err
-		}
+	if err := clearMark(p.base, func(m *remote.Incomplete) bool { return m.Code == remote.IncompleteRestore && m.From == id }); err != nil {
+		return err
 	}
 	// What the restore stopped and its run step left down (a run step
 	// need not up every service) is started, said, as a release
@@ -1065,8 +1064,12 @@ func snapshotRestored(cwd string, p snapshotPaths, snap string) error {
 			return leftDown(p.base, down)
 		}
 	}
-	if err := os.Remove(filepath.Join(p.base, syncState)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+	// Every stop line started: what else the record holds stays (save).
+	if rec, ok := readSyncRecord(cwd); ok {
+		rec.stops, rec.own, rec.ownID = nil, nil, ""
+		if err := rec.save(cwd); err != nil {
+			return err
+		}
 	}
 	report.Info("the restore of snapshot " + id + " is complete")
 	return nil

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
@@ -28,10 +29,12 @@ const syncState = remote.SyncStateFile
 // on, or whose import did not complete (remote.SyncIncompleteFile,
 // remote.IncompleteLine): code and why say what happened, from the
 // parent's address (a sync's: "" takes it from the sync's record or
-// environment) or the imported service. An earlier mark gives its time
-// (since when); keep leaves a sync's as it is, and replaces an import's:
-// the data is partly a sync's now.
-func markIncomplete(base, from, code, why string, keep bool) error {
+// environment) or the imported service, op the operation it marks (its
+// activity's id: this devopsy's, invocationOp, or a settle's the files'
+// sync). An earlier mark gives its time (since when); keep leaves a sync's
+// as it is, its op its own, and replaces an import's: the data is partly a
+// sync's now. A mark written is noted (marked).
+func markIncomplete(base, from, code, why, op string, keep bool) error {
 	path := filepath.Join(base, remote.SyncIncompleteFile)
 	since := time.Now().UTC().Format("2006-01-02 15:04:05")
 	if old, err := os.ReadFile(path); err == nil {
@@ -56,10 +59,11 @@ func markIncomplete(base, from, code, why string, keep bool) error {
 		from, _, _ = strings.Cut(strings.TrimSpace(string(record)), " ")
 		from = cmp.Or(from, os.Getenv(remote.SyncFromTargetEnv), "unknown")
 	}
-	line := remote.IncompleteLine(since, from, code, why)
+	line := remote.IncompleteLine(since, from, code, why, op)
 	if err := os.WriteFile(path, []byte(line), 0o644); err != nil {
 		return fmt.Errorf("marking %s as partial: %w", base, err)
 	}
+	markNote(base, activity.KindMarked, &remote.Incomplete{Code: code, From: from})
 	return nil
 }
 
@@ -79,7 +83,24 @@ func claimWrite(base string) (first bool, err error) {
 	if recordOf(started, id) {
 		return false, nil
 	}
-	return false, fmt.Errorf("the child's side ended already (%s): nothing copied", base)
+	return false, report.Refused(fmt.Errorf("the child's side ended already (%s): nothing copied", base))
+}
+
+// childClaimed is whether sync id claimed the child's gate in its directory base (claimWrite):
+// its record, taken by its holder or not, names it.
+func childClaimed(base, id string) bool {
+	return id != "" && (recordOf(filepath.Join(base, remote.SyncStartedFile), id) || recordOf(filepath.Join(base, remote.SyncTakenFile), id))
+}
+
+// filesSync is the sync whose gate or record path is, by the id its
+// first line names ("<from> <id>"), "" where it does not read.
+func filesSync(path string) string {
+	data, _ := os.ReadFile(path)
+	first, _, _ := strings.Cut(string(data), "\n")
+	if f := strings.Fields(first); len(f) == 2 {
+		return f[1]
+	}
+	return ""
 }
 
 // recordOf reports whether the gate or record at path is sync id's: its
@@ -144,9 +165,18 @@ const syncFirst = "first"
 // before the import: writerDown), and what a snapshot's stopped pass
 // stopped ("snapshot <id> <name>": started again by its own end, or, a
 // take killed outright, by the next settle unless the environment is
-// marked: settleStops).
+// marked: settleStops), and the services a finish go was to make that do
+// not run ("make <name>": made by the next settle with no mark and no
+// sync's files, or the next finish go, makeServices; kept by an abort;
+// dropped once they run, and by a reset's wipe). A sync whose prepare got
+// past its settle names itself ("sync <id>", startSyncState): its finish
+// abort then restores the whole record, any other only its own lines.
+// The first and sync lines are facts of a sync running, gone with its
+// finish, or with the next settle that finds no sync's files.
 type syncRecord struct {
 	first      bool
+	sync       string
+	make       []string
 	stops      []string
 	own        []string
 	ownID      string
@@ -167,8 +197,12 @@ func readSyncRecord(cwd string) (rec syncRecord, ok bool) {
 		switch {
 		case line == syncFirst:
 			rec.first = true
+		case action == "sync" && name != "":
+			rec.sync = name
 		case action == "stop" && name != "" && !slices.Contains(rec.stops, name):
 			rec.stops = append(rec.stops, name)
+		case action == "make" && name != "" && !slices.Contains(rec.make, name):
+			rec.make = append(rec.make, name)
 		case action == "own":
 			if id, svc, ok := strings.Cut(name, " "); ok && svc != "" {
 				rec.ownID = id
@@ -190,41 +224,75 @@ func readSyncRecord(cwd string) (rec syncRecord, ok bool) {
 	return rec, true
 }
 
-// startSyncState makes sure a record exists (syncState) before a sync's
-// prepare changes or asks anything: without one, restoring brings back
-// the side's whole set, a service down on purpose included. The
-// stops of one left by an earlier sync that could not restore stay: their
-// services come back with this one's. first is what the sync finds now:
-// an earlier first release's mark goes once containers exist.
+// startSyncState writes the record (syncState), naming this sync (its
+// sync line), once its prepare settled and before it changes or asks
+// anything: its finish abort restores the whole record only then
+// (ofSync). The stops of one left by an earlier sync that could not
+// restore stay: their services come back with this one's. first is what
+// the sync finds now: an earlier first release's mark goes once
+// containers exist.
 func startSyncState(cwd string, first bool) error {
 	rec, _ := readSyncRecord(cwd)
-	rec.first = first
+	rec.first, rec.sync = first, os.Getenv(remote.SyncIDEnv)
 	return rec.write(cwd)
+}
+
+// ofSync is whether the record names the sync this devopsy runs in: its
+// prepare got past its settle (startSyncState).
+func (rec syncRecord) ofSync() bool {
+	id := os.Getenv(remote.SyncIDEnv)
+	return id != "" && rec.sync == id
+}
+
+// endSyncFacts drops the record's first and sync lines once the sync that
+// wrote them finished: neither is read past its finish.
+func endSyncFacts(cwd string) error {
+	rec, ok := readSyncRecord(cwd)
+	if !ok || !rec.ofSync() {
+		return nil
+	}
+	rec.first, rec.sync = false, ""
+	return rec.save(cwd)
 }
 
 // restoreOwnStops starts what a sync that wrote nothing stopped itself
 // (the record's own lines with its id: none when its prepare failed
-// before stopping, or another sync's) and keeps the rest recorded.
-func restoreOwnStops(cwd string) error {
+// before stopping, or another sync's) and keeps the rest recorded, for
+// whatever settles next. own are its own lines, started or not.
+func restoreOwnStops(cwd string) (own []string, err error) {
 	rec, ok := readSyncRecord(cwd)
 	id := os.Getenv(remote.SyncIDEnv)
 	if !ok || id == "" || rec.ownID != id {
-		return nil
+		return nil, nil
 	}
-	own := rec.own
+	own = rec.own
 	s, err := planStarts(cwd, own, startOpts{exited: true})
 	if err != nil {
-		return err
+		return own, err
 	}
 	if len(s.start) > 0 {
 		report.Info("starting " + strings.Join(s.start, ", ") + ": nothing was written into their data")
 		if err := s.startWaiting(cwd); err != nil {
-			return err
+			return own, err
 		}
 	}
 	rec.stops = slices.DeleteFunc(rec.stops, func(name string) bool { return slices.Contains(own, name) })
 	rec.own, rec.ownID = nil, ""
+	return own, rec.save(cwd)
+}
+
+// save writes the record, or removes it once it holds no line (empty).
+func (rec syncRecord) save(cwd string) error {
+	if rec.empty() {
+		return removeIfThere(filepath.Join(filepath.Dir(cwd), syncState))
+	}
 	return rec.write(cwd)
+}
+
+// empty is whether the record holds no line: the one test of whether it goes rather than being
+// written (save).
+func (rec syncRecord) empty() bool {
+	return !rec.first && rec.sync == "" && len(rec.stops)+len(rec.own)+len(rec.make)+len(rec.snaps)+len(rec.writers) == 0
 }
 
 // write replaces the record whole.
@@ -233,11 +301,17 @@ func (rec syncRecord) write(cwd string) error {
 	if rec.first {
 		b.WriteString(syncFirst + "\n")
 	}
+	if rec.sync != "" {
+		b.WriteString("sync " + rec.sync + "\n")
+	}
 	for _, name := range rec.stops {
 		b.WriteString("stop " + name + "\n")
 	}
 	for _, name := range rec.own {
 		b.WriteString("own " + rec.ownID + " " + name + "\n")
+	}
+	for _, name := range rec.make {
+		b.WriteString("make " + name + "\n")
 	}
 	for _, name := range rec.snaps {
 		b.WriteString("snapshot " + rec.snapID + " " + name + "\n")
@@ -263,7 +337,8 @@ func (rec syncRecord) write(cwd string) error {
 // unless the environment is marked (a mark keeps its set down): a take's
 // snapshot lines, and the stop lines a push, an import before its mark
 // or a release past its switch left (a release snapshot's, which
-// release-record live made stop lines). Every caller holds the release
+// release-record live made stop lines), and makes the services a finish
+// go could not make (make lines). Every caller holds the release
 // lock (a push and an export shared, with the sync lock) and runs it
 // before it stops anything, so such a line is a leftover by
 // construction, but for a killed sync holder's (its files are there:
@@ -279,12 +354,20 @@ func settleStops(cwd, base string) error {
 	// be half the parent's, and the settle after this marks it (review
 	// round 6: started here first, the database ran on it before the mark).
 	syncing := fileExists(filepath.Join(base, remote.SyncStartedFile)) || fileExists(filepath.Join(base, remote.SyncTakenFile))
-	stops := len(rec.stops) > 0 && len(rec.writers) == 0 && !syncing && os.Getenv(remote.HeldStopsEnv) == ""
-	if !ok || (len(rec.snaps) == 0 && !stops) {
-		return nil
+	settles := len(rec.writers) == 0 && !syncing && os.Getenv(remote.HeldStopsEnv) == ""
+	stops := len(rec.stops) > 0 && settles
+	makes := len(rec.make) > 0 && settles
+	// A first or sync line with no sync's files is a leftover (a sync's
+	// finish drops its own): no settle reads it.
+	leftover := func() error {
+		if syncing || (!rec.first && rec.sync == "") {
+			return nil
+		}
+		rec.first, rec.sync = false, ""
+		return rec.save(cwd)
 	}
-	if readMark(base) != nil {
-		return nil
+	if !ok || (len(rec.snaps) == 0 && !stops && !makes) || readMark(base) != nil {
+		return leftover()
 	}
 	// Only what the current release has: compose start refuses a service
 	// it lacks (a release that dropped one, killed outright before its
@@ -302,6 +385,7 @@ func settleStops(cwd, base string) error {
 		if err := startStops(cwd, start); err != nil {
 			return err
 		}
+		goNote(base, activity.KindStartedAgain, func(l *activity.Line) { l.Snapshot = rec.snapID; l.SetChanged(start) })
 	}
 	rec, _ = readSyncRecord(cwd)
 	rec.snaps, rec.snapID = nil, ""
@@ -313,14 +397,24 @@ func settleStops(cwd, base string) error {
 		if err := startStops(cwd, start); err != nil {
 			report.Warn(report.Default().Words(err), "they stay down, recorded, for the next release, sync, import or snapshot here to start")
 		} else {
+			if len(start) > 0 {
+				goNote(base, activity.KindStartedAgain, func(l *activity.Line) { l.SetChanged(start) })
+			}
 			rec.stops, rec.own, rec.ownID = nil, nil, ""
 		}
 	}
-	ranOnData(cwd, base)
-	if !rec.first && len(rec.stops) == 0 && len(rec.own) == 0 && len(rec.writers) == 0 {
-		return removeIfThere(filepath.Join(filepath.Dir(cwd), syncState))
+	if makes {
+		if _, err := makeServices(cwd, services, rec.make, true); err != nil {
+			report.Warn(report.Default().Words(err), "they stay down, recorded, for the next release, sync, import or snapshot here to make")
+		} else {
+			rec.make = nil
+		}
 	}
-	return rec.write(cwd)
+	ranOnData(cwd, base)
+	if !syncing {
+		rec.first, rec.sync = false, ""
+	}
+	return rec.save(cwd)
 }
 
 // ranOnData records in the data's history what the current release's
@@ -367,13 +461,7 @@ func releaseRecord(cwd, how, next string) error {
 		down = startLeftDown(cwd, intersect(names, rec.stops))
 		rec.stops = slices.DeleteFunc(rec.stops, func(s string) bool { return slices.Contains(names, s) && !slices.Contains(down, s) })
 	}
-	var err error
-	if !rec.first && len(rec.stops) == 0 && len(rec.own) == 0 && len(rec.snaps) == 0 && len(rec.writers) == 0 {
-		err = removeIfThere(filepath.Join(filepath.Dir(cwd), syncState))
-	} else {
-		err = rec.write(cwd)
-	}
-	if err != nil {
+	if err := rec.save(cwd); err != nil {
 		return err
 	}
 	return leftDown(filepath.Dir(cwd), down)

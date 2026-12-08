@@ -142,7 +142,16 @@ var namedFeatures = []struct {
 	// --release-steps' check phase: an older server's devopsy would read the word as a usage
 	// error, and a rollback would fail before anything changed.
 	{StepsCheckFeature, regexp.MustCompile(`devopsy[ '\\]{1,8}--release-steps[ '\\]{1,8}\S+?[ '\\]{1,8}check\b`)},
+	// The activity of syncs: a holder's sync or reset, an --inherit's line, a mark's note, a
+	// release's start naming its parent, and the sweep skipping its script's own record
+	// (--self), which every script taking the release lock exclusively runs. An older writer
+	// refuses each as usage, which the scripts silence, so their lines would go unwritten.
+	{ActivitySyncsFeature, regexp.MustCompile(`devopsy[ '\\]{1,8}` + ActivityWriteFlag + `[ '\\]{1,8}(start[ '\\]{1,8}(sync|reset)\b|line[ '\\]{1,8}inherit\b|note[ '\\]{1,8}(marked|cleared)\b|sweep\b[^\n]*--self\b)|\bact_start\b[^\n]*--parent\b`)},
 }
+
+// ActivitySyncsFeature is the named feature of the activity of syncs, their marks and the
+// sweep's --self.
+const ActivitySyncsFeature = "activity-syncs"
 
 // ServerReadyRefuseFeature is --server-ready's refuse word's named feature.
 const ServerReadyRefuseFeature = "server-ready-refuse"

@@ -304,6 +304,10 @@ sync, release or rollback to take its lock settles it as not completed.
 A release or a rollback then refuses (a release that syncs counts as a
 sync).
 
+Each server's activity log keeps how its side ended, both under the
+sync's one id, and every mark written or cleared on the child
+([Activity](activity.md#an-operations-lines)).
+
 Starting services again means starting what the sync stopped, which is
 recorded in `<environment>/.devopsy-sync.services` meanwhile. A service
 that was down before the sync, stopped for maintenance for example,
@@ -342,7 +346,8 @@ until a release takes its label.
 
 The parent's data then goes in as on a first release: the services with
 data are created before `finish child go`, and the run step starts the
-rest. The release, its images and the child's `shared/.env`, with its
+rest; when creating them fails, the next release, sync, import or
+snapshot here creates them. The release, its images and the child's `shared/.env`, with its
 secrets, stay.
 
 From the wipe until its run step is done, no service of the child

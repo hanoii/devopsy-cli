@@ -24,7 +24,7 @@ func TestRefusalsSetTheirResultBeforeTheySay(t *testing.T) {
 	for name, c := range map[string]struct {
 		file, text, refusal string
 	}{
-		"mark": {SyncIncompleteFile, IncompleteLine("2026-12-01 14:02:11", "vm1:prod", IncompleteCopy, "the sync was cut"),
+		"mark": {SyncIncompleteFile, IncompleteLine("2026-12-01 14:02:11", "vm1:prod", IncompleteCopy, "the sync was cut", ""),
 			markRefusal(tg, "nothing reloaded", syncFixes(tg), activity.ResultRefused, "exit 1")},
 		"cut": {ActivatingFile, "r2\trelease\tr1\t\n", cutRefusal(tg)},
 	} {

@@ -237,7 +237,7 @@ func runImport(cwd string, args []string) int {
 		signal.Ignore(syscall.SIGPIPE, syscall.SIGHUP, syscall.SIGINT)
 		errOut.keep(base)
 		report.Info("from here the import of " + name + " goes on whatever happens to the session (its output also goes to " + filepath.Join(base, syncLog) + ")")
-		if err := markIncomplete(base, name, remote.IncompleteImport, "it failed or was cut after its first write: its data may be partial", false); err != nil {
+		if err := markIncomplete(base, name, remote.IncompleteImport, "it failed or was cut after its first write: its data may be partial", invocationOp(), false); err != nil {
 			return before(err)
 		}
 	}
@@ -615,9 +615,7 @@ func (r importRun) failed(cause error) int {
 // clearImportMark removes the environment's mark at base while it is
 // still the import of name's: never a sync's that replaced it.
 func clearImportMark(base, name string) {
-	if m := readMark(base); m.IsImport() && m.From == name {
-		_ = os.Remove(filepath.Join(base, remote.SyncIncompleteFile))
-	}
+	_ = clearMark(base, func(m *remote.Incomplete) bool { return m.IsImport() && m.From == name })
 }
 
 // readMark is the environment's mark at base, nil without one or when it

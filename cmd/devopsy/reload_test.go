@@ -71,7 +71,7 @@ func TestReload(t *testing.T) {
 	refused("another image", "db's image is mariadb:12 now, the release fetched shop-prod-db", "$ devopsy @prod --release")
 	s.labels("")
 
-	write(t, filepath.Join(base, remote.SyncIncompleteFile), remote.IncompleteLine("2026-10-27 10:00:00", "db", remote.IncompleteImport, "cut"), 0o644)
+	write(t, filepath.Join(base, remote.SyncIncompleteFile), remote.IncompleteLine("2026-10-27 10:00:00", "db", remote.IncompleteImport, "cut", ""), 0o644)
 	refused("a marked environment", "the import of db into @prod did not complete")
 	os.Remove(filepath.Join(base, remote.SyncIncompleteFile))
 
@@ -588,7 +588,7 @@ func TestVarsHintMarkedNoReload(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
 	s.releaseProd(nil)
-	write(t, filepath.Join(s.root, "shop", "prod", remote.SyncIncompleteFile), remote.IncompleteLine("2026-10-27 10:00:00", "db", remote.IncompleteImport, "cut"), 0o644)
+	write(t, filepath.Join(s.root, "shop", "prod", remote.SyncIncompleteFile), remote.IncompleteLine("2026-10-27 10:00:00", "db", remote.IncompleteImport, "cut", ""), 0o644)
 	out, code := s.run([]string{"SITE_NAME=shop"}, "@prod", "--vars", "set", "SITE_NAME")
 	if code != 0 {
 		t.Fatalf("--vars set (%d):\n%s", code, out)
@@ -654,7 +654,7 @@ func TestVarsHintMarkedWayOut(t *testing.T) {
 	s.logs()
 	for _, env := range []string{"prod", "dev"} {
 		base := filepath.Join(s.root, "shop", env)
-		write(t, filepath.Join(base, remote.SyncIncompleteFile), remote.IncompleteLine("2026-10-27 10:00:00", "db", remote.IncompleteImport, "cut"), 0o644)
+		write(t, filepath.Join(base, remote.SyncIncompleteFile), remote.IncompleteLine("2026-10-27 10:00:00", "db", remote.IncompleteImport, "cut", ""), 0o644)
 	}
 	reload, rcode := s.run(nil, "@prod", "--reload")
 	if rcode == 0 || !strings.Contains(reload, "did not complete") {

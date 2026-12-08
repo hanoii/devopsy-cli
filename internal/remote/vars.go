@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/hanoii/devopsy-cli/internal/activity"
 )
 
 // VarNameRe is what `--vars` accepts as a variable name.
@@ -439,8 +441,11 @@ const InheritFile = "inherit.env"
 // takes, the server's own devopsy), refused without one or when that read fails. It prints a takes line for each key the
 // child takes, and a shadowed line for each written that the child's own shared/.env also
 // sets, which wins over it. With pendingID, a re-sync's: into that sync's SyncInheritPending
-// instead, which it reads and moves into place on go.
-func InheritWriteScript(t *Target, takes []string, pendingID string) string {
+// instead, which it reads and moves into place on go. An --inherit's (takes nil, no pendingID)
+// writes its one activity line right after its file's mv, ok, from parent (its resolved address),
+// naming the keys written, else at its exit by its result; a sync's and a first release's write
+// is theirs and writes none.
+func InheritWriteScript(t *Target, takes []string, pendingID, parent string) string {
 	target := `"$base/shared/` + InheritFile + `"`
 	if pendingID != "" {
 		target = `"$base"/` + Quote(SyncInheritPending(pendingID))
@@ -452,27 +457,48 @@ func InheritWriteScript(t *Target, takes []string, pendingID string) string {
 	if first {
 		ready = serverReady(t, ServerReadyRefuseWord)
 	}
+	// An --inherit's activity: its line once its file is in place, ok, naming the keys written,
+	// read from the file before the mv: whatever ends the script after (the takes lines on a
+	// session gone) changes nothing of what it wrote. Before then, at the exit, by its result,
+	// else by its exit (a lock given up busy, any other failure failed).
+	act, refused, read := "", "", "iw_in=$(gated_read)\n"
+	written, logged := "", ""
+	if takes == nil && pendingID == "" {
+		act = NoExit255 + activityHelpers(activity.KindInherit, t.Path) + `iw_written= iw_logged=
+act_pre_end() {
+  [ -z "$iw_logged" ] || return 0
+  if [ -z "$act_r" ]; then
+` + actByState + `  fi
+  act_line "$act_r" --exit "$1" --parent ` + Quote(parent) + ` ${iw_written:+--changed "$iw_written"}
+}
+`
+		refused = "act_result " + activity.ResultRefused + "; "
+		// gated_read runs in a subshell: its session gone sets no result there.
+		read = "iw_in=$(gated_read) || { act_result " + activity.ResultCancelled + "; exit 1; }\n"
+		written = "iw_written=$(sed -n 's/^\\([A-Za-z_][A-Za-z0-9_]*\\)=.*/\\1/p' " + target + ".tmp | tr '\\n' ' ')\n"
+		logged = "act_line " + activity.ResultOK + " --exit 0 --parent " + Quote(parent) + ` ${iw_written:+--changed "$iw_written"}; iw_logged=1
+`
+	}
 	if takes == nil {
 		// Checked before the lock, which then never makes $base, and again once it is held, as
 		// the holder does; read before anything is written, so a read that fails ends the script
 		// with the file as it was.
-		current = `[ -d "$base/current/.devopsy" ] || { ` + noCurrentSays(t) + `; exit 1; }
+		current = `[ -d "$base/current/.devopsy" ] || { ` + refused + noCurrentSays(t) + `; exit 1; }
 `
 		names = current + releaseInherit("iw_takes", InheritTakesWord)
 	}
-	return "set -eu\n" + basePrelude(t) + ready + `if ` + plainDir + `; then
-  devopsy --say error "$base is a plain directory: nothing of a parent's goes into it"
+	return "set -eu\n" + basePrelude(t) + act + ready + `if ` + plainDir + `; then
+  ` + refused + `devopsy --say error "$base is a plain directory: nothing of a parent's goes into it"
   exit 1
 fi
 ` + current + gatedRead + releaseLock(false, first) + names + `mkdir -p "$base/shared"
 # The parent's secrets: never readable by others, on their way either,
 # and in memory until they reach their file.
 umask 077
-iw_in=$(gated_read)
-{ [ -z "$iw_in" ] || printf '%s\n' "$iw_in"; } | awk -v t=" $iw_takes " '{ k = substr($0, 1, index($0, "=") - 1) } k != "" && index(t, " " k " ") > 0' > ` + target + `.tmp
+` + read + `{ [ -z "$iw_in" ] || printf '%s\n' "$iw_in"; } | awk -v t=" $iw_takes " '{ k = substr($0, 1, index($0, "=") - 1) } k != "" && index(t, " " k " ") > 0' > ` + target + `.tmp
 chmod 600 ` + target + `.tmp
-mv -f ` + target + `.tmp ` + target + `
-` + envSets + `for k in $iw_takes; do
+` + written + `mv -f ` + target + `.tmp ` + target + `
+` + logged + envSets + `for k in $iw_takes; do
   printf 'takes\t%s\n' "$k"
   ! sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' ` + target + ` | grep -qx "$k" || ! env_sets "$k" "$base/shared/.env" || printf 'shadowed\t%s\n' "$k"
 done

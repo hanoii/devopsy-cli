@@ -865,7 +865,7 @@ func TestImportResolved(t *testing.T) {
 	}
 	write(t, s.log+".shop-prod", "FAKE_DB=stream\nFAKE_APP=mnt+import\nFAKE_WORKER=none\n", 0o644)
 	// A sync's mark: only a sync.
-	write(t, filepath.Join(s.base, remote.SyncIncompleteFile), remote.IncompleteLine("2026-10-22 10:00:00", "vm1:live", remote.IncompleteCopy, "the copy was cut"), 0o644)
+	write(t, filepath.Join(s.base, remote.SyncIncompleteFile), remote.IncompleteLine("2026-10-22 10:00:00", "vm1:live", remote.IncompleteCopy, "the copy was cut", ""), 0o644)
 	if _, out, code := s.runIO(nil, nil, "@prod", "--import", "db", "--resolved", "--yes"); code == 0 || !strings.Contains(out, "only a sync completes it: nothing resolved") || !strings.Contains(out, "--sync") {
 		t.Errorf("a sync's mark (%d):\n%s", code, out)
 	}
@@ -881,7 +881,7 @@ func TestImportResolved(t *testing.T) {
 	// and refuses; --resolved must not clear the import's mark and start
 	// everything over them, with --status then saying a sync was cut and
 	// nothing runs on it.
-	write(t, filepath.Join(s.base, remote.SyncIncompleteFile), remote.IncompleteLine("2026-10-22 10:00:00", "db", remote.IncompleteImport, "it failed or was cut after its first write: its data may be partial"), 0o644)
+	write(t, filepath.Join(s.base, remote.SyncIncompleteFile), remote.IncompleteLine("2026-10-22 10:00:00", "db", remote.IncompleteImport, "it failed or was cut after its first write: its data may be partial", ""), 0o644)
 	write(t, filepath.Join(s.base, syncState), "stop app\n", 0o644)
 	write(t, filepath.Join(s.base, remote.SyncStartedFile), "devopsy@one:live 1.2\nwriter import db 999 running\n", 0o644)
 	s.logs()
@@ -1286,7 +1286,8 @@ func TestRestoreSurvivesCtrlC(t *testing.T) {
 // first, then at the copy's first write every container and volume goes
 // and mnt is emptied (entries the labels do not copy included), the copy
 // goes in as on a first release, the services with data are created and
-// the run step runs; any mark goes once it completes. A parent that
+// the run step runs; any mark goes once it completes, and the services
+// a failing start left unmade are made by the next lock-taker. A parent that
 // refuses, or has nothing to copy, wipes nothing; an environment without
 // a parent, and no terminal without --yes, refuse.
 func TestSyncReset(t *testing.T) {
@@ -1355,6 +1356,21 @@ func TestSyncReset(t *testing.T) {
 	docker, _ = s.logs()
 	if code != 0 || !strings.Contains(docker, "rm -f devopsy-import-shop-dev-42-extract-0\n") || strings.Contains(docker, "rm -f devopsy-import-shop-dev-1-42") || strings.Index(docker, "rm -f devopsy-import-shop-dev-42-extract-0") > strings.Index(docker, " down --volumes") {
 		t.Errorf("a reset over an import's leftover containers (%d):\n%s\n%s", code, out, docker)
+	}
+	// Its copy in whole, making its services fails: the record names each it was to make (make
+	// lines), which --status says are down, and the next lock-taker makes them (the run step
+	// here ups nothing), dropping the lines.
+	if out, code := s.run([]string{"FAIL_UP=shop-dev"}, "@dev", "--reset", "--yes"); code == 0 || readMark(dev) != nil || !strings.Contains(readString(filepath.Join(dev, syncState)), "make db\n") {
+		t.Fatalf("a reset whose up fails (%d), record %q:\n%s", code, readString(filepath.Join(dev, syncState)), out)
+	}
+	if out, _ := s.run(nil, "@dev", "--status"); !strings.Contains(out, "an earlier operation left ") || !strings.Contains(out, " unmade: ") || !strings.Contains(out, "db") {
+		t.Errorf("--status after a reset that could not make its services:\n%s", out)
+	}
+	s.logs()
+	out, code = s.run(nil, "@dev", "--release-no-sync")
+	docker, _ = s.logs()
+	if left := fakeDown(s, "shop-dev"); code != 0 || len(left) != 0 || fileExists(filepath.Join(dev, syncState)) || !strings.Contains(docker, " up -d --wait ") {
+		t.Errorf("the release after it (%d), %v down, record %q:\n%s\n%s", code, left, readString(filepath.Join(dev, syncState)), out, docker)
 	}
 }
 
@@ -2066,7 +2082,7 @@ func TestSyncHoldsNotDerived(t *testing.T) {
 	if code == 0 || !strings.Contains(out, "the copy is complete, but what runs on it could not be derived from its history") || strings.Contains(out, "its history could not be written") {
 		t.Fatalf("a sync with its holds not derived (%d):\n%s", code, out)
 	}
-	if _, _, mc, why := remote.ParseIncomplete(readString(filepath.Join(dev, remote.SyncIncompleteFile))); mc != remote.IncompleteFinish || !strings.Contains(why, "what runs on it could not be derived from its history") {
+	if m := remote.ParseMark(readString(filepath.Join(dev, remote.SyncIncompleteFile))); m.Code != remote.IncompleteFinish || !strings.Contains(m.Why, "what runs on it could not be derived from its history") {
 		t.Errorf("the mark: %q", readString(filepath.Join(dev, remote.SyncIncompleteFile)))
 	}
 }
@@ -2085,12 +2101,12 @@ func TestRemediesThroughAliasNameHintAddress(t *testing.T) {
 		t.Errorf("--vars set's release hint through an alias without source (%d):\n%s", code, out)
 	}
 	base := filepath.Join(s.root, "shop", "prod")
-	write(t, filepath.Join(base, remote.SyncIncompleteFile), remote.IncompleteLine("2026-10-22 10:00:00", "20261020100000", remote.IncompleteRestore, "it was cut"), 0o644)
+	write(t, filepath.Join(base, remote.SyncIncompleteFile), remote.IncompleteLine("2026-10-22 10:00:00", "20261020100000", remote.IncompleteRestore, "it was cut", ""), 0o644)
 	out, code = s.run(nil, "@a-shop", "--import", "db", "--resolved", "--yes")
 	if code == 0 || !strings.Contains(out, "$ devopsy @devopsy@one:prod --snapshots restore 20261020100000") || strings.Contains(out, "$ devopsy @a-shop --snapshots") {
 		t.Errorf("--resolved on a restore's mark through an alias without source (%d):\n%s", code, out)
 	}
-	write(t, filepath.Join(base, remote.SyncIncompleteFile), remote.IncompleteLine("2026-10-22 10:00:00", "vm1:live", remote.IncompleteCopy, "the copy was cut"), 0o644)
+	write(t, filepath.Join(base, remote.SyncIncompleteFile), remote.IncompleteLine("2026-10-22 10:00:00", "vm1:live", remote.IncompleteCopy, "the copy was cut", ""), 0o644)
 	out, code = s.run(nil, "@a-shop", "--import", "db", "--resolved", "--yes")
 	if code == 0 || !strings.Contains(out, "$ devopsy @devopsy@one:prod --sync") || !strings.Contains(out, "$ devopsy @devopsy@one:prod --reset") || strings.Contains(out, "$ devopsy @a-shop --") {
 		t.Errorf("--resolved on a sync's mark through an alias without source (%d):\n%s", code, out)
@@ -2121,8 +2137,15 @@ func TestResetCutDuringItsWipe(t *testing.T) {
 		t.Fatalf("release (%d):\n%s", code, out)
 	}
 	dev := filepath.Join(s.root, "shop", "dev")
+	// A reset whose wipe fails leaves its wipe's file, naming the reset's sync (the activity's
+	// sweep tells its own wipe from another's by it).
+	write(t, s.log+".shop-dev", "FAIL_DOWN=1\n", 0o644)
+	if out, code := s.run(nil, "@dev", "--reset", "--yes"); code == 0 || !remote.SyncIDPattern.MatchString(strings.TrimSpace(readString(filepath.Join(dev, remote.SyncWipingFile)))) {
+		t.Errorf("a reset whose wipe failed (%d): its wipe's file %q\n%s", code, readString(filepath.Join(dev, remote.SyncWipingFile)), out)
+	}
+	os.Remove(s.log + ".shop-dev")
 	// What a reset cut in its wipe leaves: its mark and its wipe's.
-	write(t, filepath.Join(dev, remote.SyncIncompleteFile), remote.IncompleteLine("2026-11-29 20:00:00", "devopsy@one:prod", remote.IncompleteCopy, "the copy was cut"), 0o644)
+	write(t, filepath.Join(dev, remote.SyncIncompleteFile), remote.IncompleteLine("2026-11-29 20:00:00", "devopsy@one:prod", remote.IncompleteCopy, "the copy was cut", ""), 0o644)
 	write(t, filepath.Join(dev, remote.SyncWipingFile), "", 0o644)
 	const says = "@dev was being reset when it was cut: its containers may be gone and its data partly emptied, and only a reset completes it"
 	s.logs()
@@ -2285,5 +2308,28 @@ func TestImportInterruptedInItsWriteExits130(t *testing.T) {
 	_ = cmd.Wait()
 	if code := cmd.ProcessState.ExitCode(); code != 130 || !strings.Contains(readString(log), "devopsy: error: import db: interrupted") {
 		t.Errorf("an import interrupted in its write (%d):\n%s", code, readString(log))
+	}
+}
+
+// A restore that completes takes from the record only what it started: a take killed in its
+// stopped pass left db down and its line, the import's settle failed to start db (a snapshot line
+// that fails to start fails the settle, which ImportScript's settleSync goes on past), and the
+// import of app completed. Its restore keeps db's line, for the next settle to start, which
+// --status names meanwhile.
+func TestImportCompletedRestoreKeepsWhatItDidNotStart(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	base := filepath.Join(s.root, "shop", "prod")
+	write(t, filepath.Join(base, remote.SyncStateFile), "snapshot 20261201000000 db\n", 0o644)
+	write(t, s.log+".stopped.shop-prod", "db\n", 0o644)
+	// db's first start fails (the fake's FAIL_START, for that call alone): the settle's.
+	write(t, s.log+".shop-prod", "case \"$*\" in *\" start db\") [ -e \"$DOCKER_LOG.db-failed\" ] || { : >\"$DOCKER_LOG.db-failed\"; FAIL_START=shop-prod; } ;; esac\n", 0o644)
+	_, errs, code := s.runIO(nil, tarOf(t, map[string]string{"storage/new.txt": "new\n"}), "@prod", "--import", "app", "--yes")
+	if code != 0 || !fileExists(s.log+".db-failed") || !strings.Contains(readString(s.log+".stopped.shop-prod"), "db\n") {
+		t.Fatalf("the import did not complete past a settle that failed to start db (%d): the case is not staged\n%s", code, errs)
+	}
+	if rec := readString(filepath.Join(base, remote.SyncStateFile)); !strings.Contains(rec, "snapshot 20261201000000 db\n") {
+		t.Errorf("the import's completed restore removed the killed take's line, db still down: no settle starts it and --status names nothing (record %q)\n%s", rec, errs)
 	}
 }

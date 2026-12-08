@@ -270,12 +270,20 @@ func Records(dir string) map[string]RecordFile {
 
 // Leftover says whether the file at path, a record's name around it (r.New or r.Taken), is left
 // over: its lock free, the script that made it is gone (the record's lock is its for its life,
-// under both names, and every maker and sweeper holds the environment's release lock, so a
-// start between its new name and its lock is never seen). A leftover is removed with no line:
-// a start never written, or an end its taker wrote or never will, which the view then says.
+// under both names). A new name is judged only once older than NewAge, its age read before its
+// lock is tested: a record made outside the environment's release lock (a holder's, before its
+// lock wait) may be between its name and its lock, and the test's own lock would make its
+// maker's fail. A leftover is removed with no line: a start never written, or an end its taker
+// wrote or never will, which the view then says.
 func Leftover(path string, r RecordFile) bool {
 	if !r.New && !r.Taken {
 		return false
+	}
+	if r.New {
+		fi, err := os.Lstat(path)
+		if err != nil || time.Since(fi.ModTime()) < NewAge {
+			return false
+		}
 	}
 	locked, f := Locked(path)
 	if f != nil {
@@ -283,3 +291,7 @@ func Leftover(path string, r RecordFile) bool {
 	}
 	return !locked && f != nil
 }
+
+// NewAge is how old a record's new name is before a sweep judges it: its maker locks it within
+// moments.
+const NewAge = time.Minute

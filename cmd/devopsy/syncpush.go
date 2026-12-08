@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/remote"
@@ -78,73 +80,114 @@ func runSyncPush(cwd string, args []string) int {
 	// is $base/current, as the push script's cd left it.
 	ctx, kept := keptOnCut(ctx, base)
 	defer kept()
+	// What an operation cut off here left (killed outright) is ended first, as cut, under the
+	// sync lock this push holds (the release lock is held shared, so no script's sweep runs),
+	// before this push's own record is made and before its checks: no start replaces a record,
+	// and settleStops starts what one left stopped after its cut.
+	sweepHeld(base, "")
+	// The push's activity, on the parent's environment, named by the child's address: every
+	// return from here ends it (op.exit, op.ok, op.leftDown).
+	op := startOp(projectDir, base, activity.KindPush, func(l *activity.Line) { setSides(l, "", os.Getenv(remote.SyncToTargetEnv)) })
+	op.phase = pushCheck
 
-	in, code := pushChecks(ctx, cwd, projectDir, reset)
+	// Every end of the push and its exit are one decision (exitRefusing): refused before
+	// writing anything, said, the sync's other ends say no more of it (PushRefusedExit);
+	// interrupted, 130 (failErr's), which the operator answers as a cancel; any other failure
+	// exits its own code.
+	ends := func(err error, code int) int { return op.exitRefusing(err, code, remote.PushRefusedExit) }
+	in, err := pushChecks(ctx, cwd, projectDir, reset)
+	if err != nil {
+		return ends(err, failErr(err))
+	}
 	if in == nil {
-		if code == 1 || code == 130 {
-			// Refused, or interrupted, before writing anything, said: the sync's other ends say
-			// no more of it.
-			return remote.PushRefusedExit
-		}
-		return code
+		return op.ok()
 	}
 	services, streams, dirs, vols, child, childUIDs := in.services, in.streams, in.dirs, in.vols, in.child, in.childUIDs
 
 	set := cli.DataStops(services, cli.SyncParent, "")
-	// What it stopped comes back: restoring reads the containers' state.
+	// What it stopped comes back: restoring reads the containers' state. down is what the
+	// record still names after a restore that failed (nil after one that did), noted at once.
+	var down []string
 	restoreParent := func() error {
-		return restoreServices(cwd, services, restoreOpts{fallback: cli.StoppedNames(set)})
+		err := restoreServices(cwd, services, restoreOpts{fallback: cli.StoppedNames(set)})
+		down = nil
+		if err != nil {
+			rec, _ := readSyncRecord(cwd)
+			down = rec.stops
+			op.noteDown(down)
+		}
+		return err
 	}
 	env := dataHookEnv(services, cli.StoppedNames(set))
 	// finish parent runs whatever happened, after the services are back,
 	// and never with the sync's context: it restores too. Its word is the
 	// copy's, as the child's: go once the copy completed, even when a
-	// service here did not come back (that fails the command, said).
-	finish := func(code int, copied bool) int {
+	// service here did not come back (that fails the command, said). err
+	// is what failed before it, said already, code its exit; what the
+	// parent left stopped (down) is on its end, live-services-down after a
+	// complete copy its finish accepted, else failed in its start.
+	finish := func(err error, code int, copied bool) int {
 		answer := "go"
 		if !copied {
 			answer = "abort"
 		}
-		if err := runDataHook(context.Background(), cwd, projectDir, env, nil, nil, nil, "finish", "parent", answer); err != nil {
-			code = failErr(fmt.Errorf("the data capability's finish parent %s: %w", answer, err))
+		if herr := runDataHook(context.Background(), cwd, projectDir, env, nil, nil, nil, "finish", "parent", answer); herr != nil {
+			herr = fmt.Errorf("the data capability's finish parent %s: %w", answer, herr)
+			code = failErr(herr)
+			// Its failure is the push's, but for an earlier one's: a refusal or a cancel whose
+			// hook failed ends failed in its finish.
+			if r, _ := resultOf(err, op.changed, op.phase); r != activity.ResultFailed {
+				err, op.phase = herr, pushFinish
+			}
 		}
-		return code
+		switch {
+		case len(down) == 0:
+		case copied && err == nil:
+			return op.leftDown(down, code)
+		default:
+			return op.failedDown(pushStart, down, code)
+		}
+		return ends(err, code)
 	}
+	// fails says err and finishes with it, nothing copied.
+	fails := func(err error) int { return finish(err, failErr(err), false) }
+	op.phase = pushPrepare
 	// What a take killed outright left stopped here starts first, as for
 	// an export (PushScript holds the release lock, shared, so no take's
 	// stopped pass runs): the push's restore removes the record whole, its
 	// snapshot lines with it (review of 2026-10-25, round 3).
 	if err := settleStops(cwd, base); err != nil {
-		return finish(failErr(err), false)
+		return fails(err)
 	}
 	if err := runDataHook(ctx, cwd, projectDir, env, nil, nil, nil, "prepare", "parent"); err != nil {
-		return finish(failErr(fmt.Errorf("the data capability's prepare parent: %w", err)), false)
+		return fails(fmt.Errorf("the data capability's prepare parent: %w", err))
 	}
 	// On the same server, a child that decided already (its gate closed)
 	// is seen before anything stops here: the claim would refuse later.
 	if os.Getenv(remote.SyncToEnv) == "" {
 		if toBase := os.Getenv(remote.SyncToBaseEnv); !fileExists(filepath.Join(toBase, remote.SyncOpenFile(os.Getenv(remote.SyncIDEnv)))) && !fileExists(filepath.Join(toBase, remote.SyncStartedFile)) {
-			return finish(fail("the child's side ended already ("+toBase+"): nothing copied"), false)
+			return fails(report.Refused(errors.New("the child's side ended already (" + toBase + "): nothing copied")))
 		}
 	}
 	// The parent starts again on its own data what it stops: refused
 	// before anything stops when that start would be (gateBeforeStop:
 	// nothing when none of the set runs, as for a take and an export).
+	op.phase = pushStop
 	if err := gateBeforeStop(cwd, cwd, set); err != nil {
-		return finish(failErr(fmt.Errorf("the parent: %w", err)), false)
+		return fails(fmt.Errorf("the parent: %w", err))
 	}
 	// What an earlier push or export left (its devopsy killed outright):
 	// this push holds the sync lock, so nothing else is using it.
 	if err := removeLeftoverClones(project, base); err != nil {
-		return finish(failErr(err), false)
+		return fails(err)
 	}
 	var src dataSet
 	if len(dirs)+len(vols) > 0 {
 		if src, err = syncData(ctx, projectDir, dirs, vols); err != nil {
-			return finish(failErr(err), false)
+			return fails(err)
 		}
 		if err := kindMismatch(src, child, reset, os.Getenv(remote.SyncToEnv) != ""); err != nil {
-			return finish(failErr(err), false)
+			return fails(err)
 		}
 	}
 	// Where the data clones by reflinks, the services stopped for its
@@ -164,7 +207,7 @@ func runSyncPush(cwd string, args []string) int {
 	if ctx.Err() != nil {
 		// Cancelled during the check: nothing stopped, nothing copied.
 		_ = os.Remove(checked)
-		return finish(failErr(fmt.Errorf("%w: nothing copied", errInterrupted)), false)
+		return fails(fmt.Errorf("%w: nothing copied", errInterrupted))
 	}
 	stopped, err := stopServices(cwd, set)
 	if err != nil {
@@ -172,13 +215,14 @@ func runSyncPush(cwd string, args []string) int {
 		// What it stopped before failing comes back: restoring reads the
 		// containers' state, not what stopping did.
 		code := failErr(err)
-		if err := restoreParent(); err != nil {
-			failErr(err)
+		if rerr := restoreParent(); rerr != nil {
+			failErr(rerr)
 		}
-		return finish(code, false)
+		return finish(err, code, false)
 	}
 	from, cloned := src, false
 	if canClone && copiesStopped(stopped) {
+		op.phase = pushClone
 		var clone string
 		if clone, cloned = syncClone(ctx, project, base, id, src); cloned {
 			from = src.in(clone)
@@ -195,39 +239,57 @@ func runSyncPush(cwd string, args []string) int {
 	// The child's side writes remote.SyncStartedFile before its first
 	// change and SyncDoneFile after the last (the rsync's or the last
 	// import's): what its holder decides from, answer or not.
+	// copyErr is the copy's first failure, said where it comes, copyCode its exit, copyPhase
+	// the phase it came in, its end's step.
+	var copyErr error
+	copyCode, copyPhase := 0, ""
+	failed := func(err error) {
+		copyErr, copyCode, copyPhase = err, failErr(err), op.phase
+	}
 	copyFiles := func(last bool) {
-		if code == 0 && len(dirs)+len(vols) > 0 {
+		if copyErr == nil && len(dirs)+len(vols) > 0 {
+			op.phase = pushCopy
 			if ctx.Err() != nil {
 				// Before the rsync's claim: none of its files written.
-				code = failErr(fmt.Errorf("%w: the files not copied", errInterrupted))
+				failed(fmt.Errorf("%w: the files not copied", errInterrupted))
 				return
 			}
-			if err := syncRsync(ctx, from, project, childOwners(child), childShares(child), childUIDs, last); err != nil {
-				code = failErr(err)
+			// The copy says when it starts changing the child: its claim of the child's gate on
+			// one server, its first receive session across servers.
+			if err := syncRsync(ctx, from, project, childOwners(child), childShares(child), childUIDs, last, func() { op.changed = true }); err != nil {
+				failed(err)
 			}
 		}
 	}
-	eachStream := func(verb string, do func(i int, name string) error) {
+	eachStream := func(verb string, writes bool, do func(i int, name string) error) {
 		for i, name := range streams {
-			if code != 0 {
+			if copyErr != nil {
 				break
 			}
+			op.phase = pushStreams
 			if ctx.Err() != nil {
-				code = failErr(fmt.Errorf("%w: %s not %s", errInterrupted, name, verb))
+				failed(fmt.Errorf("%w: %s not %s", errInterrupted, name, verb))
 				break
 			}
-			if err := do(i, name); err != nil {
-				code = failErr(err)
+			// An import's claim of the child's gate is its first write there: on one server read
+			// from the child's files once the import ended (childClaimed); across servers no sign
+			// of it comes back, so the push counts it from the import's start.
+			sameServer := os.Getenv(remote.SyncToEnv) == ""
+			op.changed = op.changed || (writes && !sameServer)
+			err := do(i, name)
+			op.changed = op.changed || (writes && sameServer && childClaimed(os.Getenv(remote.SyncToBaseEnv), os.Getenv(remote.SyncIDEnv)))
+			if err != nil {
+				failed(err)
 			}
 		}
 	}
 	exportStreams := func(env []string) {
-		eachStream("exported", func(_ int, name string) error {
+		eachStream("exported", false, func(_ int, name string) error {
 			return exportStream(ctx, cwd, projectDir, name, env)
 		})
 	}
 	importStreams := func(last bool) {
-		eachStream("imported", func(i int, name string) error {
+		eachStream("imported", true, func(i int, name string) error {
 			return importStream(ctx, name, last && i == len(streams)-1)
 		})
 	}
@@ -246,17 +308,43 @@ func runSyncPush(cwd string, args []string) int {
 				exportStreams(env)
 			}
 		case startStep:
+			op.phase = pushStart
 			restoreErr = restoreParent()
 		case importStep:
 			importStreams(step.last)
 		}
 	}
-	copied := code == 0
-	if restoreErr != nil {
-		code = failErr(restoreErr)
+	copied := copyErr == nil
+	if !copied {
+		op.phase = copyPhase
 	}
-	return finish(code, copied)
+	if restoreErr != nil {
+		code := failErr(restoreErr)
+		if !copied {
+			return finish(copyErr, code, false)
+		}
+		// The copy completed and the parent's services did not all start again: what its
+		// record still names stays down, said as it is.
+		op.phase = pushStart
+		if len(down) == 0 {
+			return finish(restoreErr, code, true)
+		}
+		return finish(nil, code, true)
+	}
+	return finish(copyErr, copyCode, copied)
 }
+
+// A push's phases, the step its failure carries.
+const (
+	pushCheck   = "check"
+	pushPrepare = "prepare"
+	pushStop    = "stop"
+	pushClone   = "clone"
+	pushCopy    = "copy"
+	pushStreams = "streams"
+	pushStart   = "start"
+	pushFinish  = "finish"
+)
 
 // A copy's steps, in the order copyOrder gives them.
 const (
@@ -304,9 +392,9 @@ type pushInputs struct {
 }
 
 // pushChecks is everything that can refuse a push before it changes
-// anything on this side. A nil result ends the push with the code: a
-// refusal, or nothing to copy.
-func pushChecks(ctx context.Context, cwd, projectDir string, reset bool) (*pushInputs, int) {
+// anything on this side: its error, not said, a refusal marked so where it
+// is made (report.Refused); nil and no error is nothing to copy.
+func pushChecks(ctx context.Context, cwd, projectDir string, reset bool) (*pushInputs, error) {
 	// The data's history the child's side checked and takes over: this
 	// side's must be the ones the preflight read (a release of this
 	// environment since would copy data another image wrote).
@@ -314,25 +402,31 @@ func pushChecks(ctx context.Context, cwd, projectDir string, reset bool) (*pushI
 		rel := remote.ReleaseFile(projectDir, "")
 		set, err := serverImages(cwd, composeName(cwd), errOut)
 		if err != nil {
-			return nil, failErr(err)
+			return nil, err
 		}
-		if images.Sum(set.ParentData(filepath.Dir(cwd), rel)) != sum {
+		data, err := set.ParentData(filepath.Dir(cwd), rel)
+		if err != nil {
+			return nil, err
+		}
+		if images.Sum(data) != sum {
 			h := sessionHint(cwd)
 			who := "this environment"
 			if h.Address != "" {
 				who = "@" + h.Address
 			}
-			return nil, failErr(&report.Failure{Msg: who + "'s data changed while this sync waited (a release of it, a restore or an import): nothing copied",
+			return nil, report.Refused(&report.Failure{Msg: who + "'s data changed while this sync waited (a release of it, a restore or an import): nothing copied",
 				Remedies: []report.Remedy{offer(report.Fix, "sync again:", h.Command, "sync again")}})
 		}
 	}
+	// Labels that do not read refuse it (marked where they are read); compose not answering
+	// fails it.
 	_, services, err := cli.SyncServices(cwd, os.Environ())
 	if err != nil {
-		return nil, failErr(err)
+		return nil, err
 	}
 	streams, err := cli.SyncCustomServices(services)
 	if err != nil {
-		return nil, failErr(err)
+		return nil, err
 	}
 	dirs := cli.SyncDirs(services)
 	vols := copiedVolumes(services)
@@ -344,7 +438,7 @@ func pushChecks(ctx context.Context, cwd, projectDir string, reset bool) (*pushI
 	// nothing to copy here, for that mark.
 	child, mark, restoreMark, childUIDs, err := childServices(ctx)
 	if err != nil {
-		return nil, failErr(err)
+		return nil, err
 	}
 	// One plan for the copy, on one server or across two: an entry or a volume the child's
 	// labels do not name (its release mounts another) is not copied, said here, before
@@ -360,10 +454,9 @@ func pushChecks(ctx context.Context, cwd, projectDir string, reset bool) (*pushI
 			}
 		}
 		if len(missing) > 0 {
-			report.Fail(&report.Failure{Msg: "a restore into the child did not complete, and the parent does not copy all of " + strings.Join(missing, ", ") + ": a sync completes it only by copying every service of the snapshot: nothing changed",
+			return nil, report.Refused(&report.Failure{Msg: "a restore into the child did not complete, and the parent does not copy all of " + strings.Join(missing, ", ") + ": a sync completes it only by copying every service of the snapshot: nothing changed",
 				Remedies: []report.Remedy{report.Fix("restore it again on the child (its snapshots):", "devopsy @"+childHint()+" --snapshots"),
 					report.Fix("start it over from the parent:", "devopsy @"+childHint()+" --reset")}})
-			return nil, 1
 		}
 	}
 	// A reset wipes the child whatever its mark: completed, it starts
@@ -382,8 +475,7 @@ func pushChecks(ctx context.Context, cwd, projectDir string, reset bool) (*pushI
 			if len(missing) > 0 {
 				msg = "the import of " + mark + " into the child did not complete, and the parent does not copy " + strings.Join(missing, ", ") + ", which the child's " + mark + " mounts: a sync completes it only by copying all of it: nothing changed"
 			}
-			report.Fail(&report.Failure{Msg: msg, Remedies: fixes})
-			return nil, 1
+			return nil, report.Refused(&report.Failure{Msg: msg, Remedies: fixes})
 		}
 	}
 	nothing := !slices.ContainsFunc(services, cli.SyncService.Copies) || len(dirs) == 0 && len(vols) == 0 && len(streams) == 0
@@ -397,19 +489,19 @@ func pushChecks(ctx context.Context, cwd, projectDir string, reset bool) (*pushI
 	}
 	if nothing && reset {
 		// It would only empty the child: --destroy and a release do that.
-		return nil, fail("the parent has no data to start the child over from (no service with " + cli.DataLabel + "=true whose copy carries entries of mnt or named volumes, or runs its scripts): nothing reset")
+		return nil, report.Refused(errors.New("the parent has no data to start the child over from (no service with " + cli.DataLabel + "=true whose copy carries entries of mnt or named volumes, or runs its scripts): nothing reset"))
 	}
 	if !slices.ContainsFunc(services, cli.SyncService.Copies) {
 		report.Info("nothing to sync: no service has data a copy carries (" + cli.DataLabel + "=true, " + cli.DataCopyLabel + " not " + cli.CopyNone + ")")
-		return nil, 0
+		return nil, nil
 	}
 	if len(dirs) == 0 && len(vols) == 0 && len(streams) == 0 {
 		report.Info("nothing to sync: no bind mounts under .devopsy/mnt or named volumes for the services copied as " + cli.DataCopyLabel + "=" + cli.CopyVolumes)
-		return nil, 0
+		return nil, nil
 	}
 	// Everything that can refuse, before anything changes on this side.
 	if len(streams) > 0 && !isExecutable(dataHookFile(projectDir, "export")) {
-		return nil, fail(fmt.Sprintf("%s labeled %s=%s: the parent's release needs an executable .devopsy/capabilities/%s/export", strings.Join(streams, ", "), cli.DataCopyLabel, cli.CopyCustom, cli.DataCapability))
+		return nil, report.Refused(fmt.Errorf("%s labeled %s=%s: the parent's release needs an executable .devopsy/capabilities/%s/export", strings.Join(streams, ", "), cli.DataCopyLabel, cli.CopyCustom, cli.DataCapability))
 	}
 	// A reset takes the child's services down before it copies: none
 	// runs under the copy.
@@ -426,26 +518,25 @@ func pushChecks(ctx context.Context, cwd, projectDir string, reset bool) (*pushI
 		if len(conflicts) > 0 {
 			fixes = append(fixes, report.Fix(cli.DataStopLabel+"="+cli.StopImport+" on the child's service, to stop it for the sync"), report.Fix(cli.DataLabel+"=true on the child's service ("+cli.DataCopyLabel+"="+cli.CopyVolumes+"), to copy under it running"))
 		}
-		report.Fail(&report.Failure{Msg: "the child's data labels do not match the parent's: nothing changed", Details: append(conflicts, mismatches...), Remedies: fixes})
-		return nil, 1
+		return nil, report.Refused(&report.Failure{Msg: "the child's data labels do not match the parent's: nothing changed", Details: append(conflicts, mismatches...), Remedies: fixes})
 	}
 	for _, msg := range stopMismatches(services, child) {
 		report.Warn(msg)
 	}
 	if len(dirs)+len(vols) > 0 {
 		if err := ensureUtilImage(ctx); err != nil {
-			return nil, failErr(err)
+			return nil, err
 		}
 		// Across servers the child's too, before anything stops here: a
 		// weekly rebuild there (a pull of its base) would otherwise lengthen
 		// this side's downtime, in its receive script.
 		if os.Getenv(remote.SyncToEnv) != "" {
 			if err := childUtilImage(ctx); err != nil {
-				return nil, failErr(err)
+				return nil, err
 			}
 		}
 	}
-	return &pushInputs{services, streams, dirs, vols, child, childUIDs}, 0
+	return &pushInputs{services, streams, dirs, vols, child, childUIDs}, nil
 }
 
 // cloneContainer starts the containers of a push's or an export's clone

@@ -28,7 +28,7 @@ func TestScriptsHoldIDsQuoted(t *testing.T) {
 		"ClaimWriteScript":     ClaimWriteScript("/srv/shop/dev", hostile),
 		"SnapshotExportScript": SnapshotExportScript(tg, hostile),
 		"LogSaveScript":        LogSaveScript(tg, hostile, false),
-		"InheritWriteScript":   InheritWriteScript(tg, nil, hostile),
+		"InheritWriteScript":   InheritWriteScript(tg, nil, hostile, hostile),
 		"ActivateScript":       ActivateScript(tg, "20261005120000", false, "shop", Phases{Run: []string{"deploy"}}, &SyncOptions{From: "vm2:prod", ID: hostile}),
 		"RestoreScript":        RestoreScript(tg, "shop", &RestoreOptions{Snapshot: hostile}),
 		"RestoreDataScript":    RestoreDataScript(tg, "shop", &RestoreOptions{Snapshot: hostile}),

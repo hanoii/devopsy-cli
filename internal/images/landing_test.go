@@ -64,7 +64,7 @@ func TestRestartAsBuiltHoldOnParentsBuiltImage(t *testing.T) {
 		dev.fail("dev: %v", err)
 	}
 	own := dev.runs("database")
-	data := prod.e.set.ParentData(prod.base(), prod.e.rel(prod.cur))
+	data := dataOf(prod.e.set.ParentData(prod.base(), prod.e.rel(prod.cur)))
 	dev.e.set.SyncData = data
 	r2 := dev.e.release(builtDB("app-dev", "12.1"))
 	rel := dev.e.rel(r2)
@@ -208,7 +208,7 @@ func TestRestartImageModeHoldsByDigest(t *testing.T) {
 	}
 	// The registry serves the parent's image too, not pulled here yet.
 	d.publish("registry.example.com/db:c2", "C2")
-	data := prod.e.set.ParentData(prod.base(), prod.e.rel(prod.cur))
+	data := dataOf(prod.e.set.ParentData(prod.base(), prod.e.rel(prod.cur)))
 	dev.e.set.SyncData = data
 	d.publish("registry.example.com/db:c3", "C3")
 	r2 := dev.e.release(built("registry.example.com/db:c3", "12.1"))
@@ -306,7 +306,7 @@ func TestLandingRefusesHeldServiceComposeLacksBeforeStop(t *testing.T) {
 	}
 	// The database leaves compose's config under the same release.
 	dev.e.svcs[r1] = []Service{proxySvc}
-	data := prod.e.set.ParentData(prod.base(), prod.e.rel(prod.cur))
+	data := dataOf(prod.e.set.ParentData(prod.base(), prod.e.rel(prod.cur)))
 	rel := dev.e.rel(r1)
 	out.Reset()
 	checked := dev.e.set.CheckLanding(rel, dev.e.set.SyncLanding(data, ""))
@@ -392,7 +392,7 @@ func TestRestartLastTryOwnByBookmark(t *testing.T) {
 		dev.fail("dev: %v", err)
 	}
 	own := dev.runs("database")
-	data := prod.e.set.ParentData(prod.base(), prod.e.rel(prod.cur))
+	data := dataOf(prod.e.set.ParentData(prod.base(), prod.e.rel(prod.cur)))
 	dev.e.set.SyncData = data
 	r2 := dev.e.release(shared("12.1"))
 	rel := dev.e.rel(r2)
@@ -509,7 +509,7 @@ func TestRestartImageModeHoldOnParentsLocalBuild(t *testing.T) {
 	if err != nil {
 		dev.fail("dev: %v", err)
 	}
-	data := prod.e.set.ParentData(prod.base(), prod.e.rel(prod.cur))
+	data := dataOf(prod.e.set.ParentData(prod.base(), prod.e.rel(prod.cur)))
 	dev.e.set.SyncData = data
 	r2Svc := Service{Name: "database", Ref: "registry.example.com/db:two", Build: true, Data: true, Method: CopyVolumes, DataVersion: "12.1"}
 	d.publish("registry.example.com/db:two", "J2")
@@ -688,7 +688,7 @@ func otherAt(t *testing.T, out *bytes.Buffer, name, ref string) string {
 	if _, err := other.release(false, dbSvc(ref)); err != nil {
 		other.fail("the other environment: %v", err)
 	}
-	return other.e.set.ParentData(other.base(), other.e.rel(other.cur))
+	return dataOf(other.e.set.ParentData(other.base(), other.e.rel(other.cur)))
 }
 
 // Bug: derive keeps a held service its compose no longer gives (a profile
@@ -757,7 +757,7 @@ func TestLandingOutsideTheListingKeepsNoWindow(t *testing.T) {
 	if _, err := prod.release(false, dbSvc("mariadb:12.1")); err != nil {
 		prod.fail("prod: %v", err)
 	}
-	data := prod.e.set.ParentData(prod.base(), prod.e.rel(prod.cur))
+	data := dataOf(prod.e.set.ParentData(prod.base(), prod.e.rel(prod.cur)))
 	dev := newSim(t, d, "app-dev", &out)
 	d.publish("caddy:2-alpine", "C1")
 	if _, err := dev.release(false, proxySvc); err != nil {
@@ -976,12 +976,12 @@ func TestDataNoHistorySendsItsLabel(t *testing.T) {
 	if err := os.Remove(filepath.Join(m.base(), HistoryFile)); err != nil {
 		t.Fatal(err)
 	}
-	data := m.e.set.ParentData(m.base(), m.e.rel(m.cur))
+	data := dataOf(m.e.set.ParentData(m.base(), m.e.rel(m.cur)))
 	p := parseParentData(data)["database"]
 	if p == nil || windowVersion(p.window()) != "12.1" {
 		t.Fatalf("no history, what it sends: %q", data)
 	}
-	if again := m.e.set.ParentData(m.base(), m.e.rel(m.cur)); again != data {
+	if again := dataOf(m.e.set.ParentData(m.base(), m.e.rel(m.cur))); again != data {
 		t.Errorf("it changes between the preflight and the push, whose checksum would refuse: %q, then %q", data, again)
 	}
 }
@@ -1105,7 +1105,7 @@ func TestAllowedHereSkipsAFailedFetch(t *testing.T) {
 	dev.e.set.Undo(dev.e.rel(r2), false)
 	os.WriteFile(filepath.Join(dev.e.rel(r2), failedFile), nil, 0o644)
 	// A release that syncs, its data service's version now any.
-	data := prod.e.set.ParentData(prod.base(), prod.e.rel(prod.cur))
+	data := dataOf(prod.e.set.ParentData(prod.base(), prod.e.rel(prod.cur)))
 	dev.e.set.SyncData = data
 	r3 := dev.e.release(builtDB("app-dev", AnyVersion))
 	rel := dev.e.rel(r3)
@@ -1162,7 +1162,7 @@ func TestAsBuiltHoldOverRunsItsOwnBuild(t *testing.T) {
 	if heldIn(dev.e.rel(r1))["database"] == "" {
 		dev.fail("setup: %s is not held", r1)
 	}
-	data := prod.e.set.ParentData(prod.base(), prod.e.rel(prod.cur))
+	data := dataOf(prod.e.set.ParentData(prod.base(), prod.e.rel(prod.cur)))
 	dev.e.set.SyncData = data
 	r3 := dev.e.release(builtDB("app-dev", "11.8"))
 	rel := dev.e.rel(r3)
@@ -1266,7 +1266,7 @@ func syncedAndFailed(t *testing.T, out *bytes.Buffer) (dev *sim, d *fakeDocker, 
 	if err != nil {
 		dev.fail("dev: %v", err)
 	}
-	data := prod.e.set.ParentData(prod.base(), prod.e.rel(prod.cur))
+	data := dataOf(prod.e.set.ParentData(prod.base(), prod.e.rel(prod.cur)))
 	dev.e.set.SyncData = data
 	failed = dev.e.release(builtDB("app-dev", "12.1"))
 	rel := dev.e.rel(failed)
@@ -1367,7 +1367,7 @@ func TestParentDataNeverMadeVolumeKeepsWindow(t *testing.T) {
 	if _, err := dev.release(false, dbSvc("mariadb:11.8"), search("search:9", "9")); err != nil {
 		dev.fail("dev: %v", err)
 	}
-	data := prod.e.set.ParentData(prod.base(), prod.e.rel(prod.cur))
+	data := dataOf(prod.e.set.ParentData(prod.base(), prod.e.rel(prod.cur)))
 	rel := dev.e.rel(dev.cur)
 	if err := dev.e.set.CheckLanding(rel, dev.e.set.SyncLanding(data, "")); err != nil {
 		dev.fail("sync-check: %v", err)
@@ -1407,7 +1407,7 @@ func heldThenOver(t *testing.T, out *bytes.Buffer) (dev *sim, r1, r3, own string
 	if heldIn(dev.e.rel(r1))["database"] == "" {
 		dev.fail("setup: %s is not held", r1)
 	}
-	data := prod.e.set.ParentData(prod.base(), prod.e.rel(prod.cur))
+	data := dataOf(prod.e.set.ParentData(prod.base(), prod.e.rel(prod.cur)))
 	dev.e.set.SyncData = data
 	r3 = dev.e.release(builtDB("app-dev", "11.8"))
 	rel := dev.e.rel(r3)
@@ -1492,7 +1492,7 @@ func TestAsBuiltHoldOverSameImage(t *testing.T) {
 	if heldIn(dev.e.rel(r1))["database"] == "" {
 		dev.fail("setup: %s is not held", r1)
 	}
-	data := prod.e.set.ParentData(prod.base(), prod.e.rel(prod.cur))
+	data := dataOf(prod.e.set.ParentData(prod.base(), prod.e.rel(prod.cur)))
 	dev.e.set.SyncData = data
 	r3 := dev.e.release(builtDB("app-dev", "11.8"))
 	rel := dev.e.rel(r3)
@@ -1541,7 +1541,7 @@ func TestHoldOnParentsNameFollowsItsNextBuild(t *testing.T) {
 		dev.fail("dev: %v", err)
 	}
 	// A release that syncs, whose run step fails before its database ran.
-	data := prod.e.set.ParentData(prod.base(), prod.e.rel(prod.cur))
+	data := dataOf(prod.e.set.ParentData(prod.base(), prod.e.rel(prod.cur)))
 	dev.e.set.SyncData = data
 	failed := dev.e.release(builtDB("app-dev", "12.1"))
 	rel := dev.e.rel(failed)
@@ -1674,7 +1674,7 @@ func heldByBookmark(t *testing.T, out *bytes.Buffer) (dev *sim, d *fakeDocker, r
 	if err != nil {
 		dev.fail("dev: %v", err)
 	}
-	data := prod.e.set.ParentData(prod.base(), prod.e.rel(prod.cur))
+	data := dataOf(prod.e.set.ParentData(prod.base(), prod.e.rel(prod.cur)))
 	dev.e.set.SyncData = data
 	failed := dev.e.release(builtDB("app-dev", "13"))
 	rel := dev.e.rel(failed)

@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/remote"
@@ -629,7 +630,7 @@ func TestSyncOneServerTwoNames(t *testing.T) {
 // receive's sessions, none forwarding anything, and the daemon removed.
 func TestSyncDifferentHosts(t *testing.T) {
 	t.Parallel()
-	s := newSyncSetup(t)
+	s, host := activitySetup(t)
 	s.releaseProd(nil)
 	env := []string{"DEVOPSY_SERVER_PROD=devopsy@one"}
 	agent := env
@@ -662,6 +663,20 @@ func TestSyncDifferentHosts(t *testing.T) {
 	}
 	if got := readString(filepath.Join(s.mnt("dev"), "storage", "file.txt")); got != "from prod\n" {
 		t.Errorf("not copied: %q\n%s", got, docker)
+	}
+	// One op on both servers: the release on the child, naming its parent, and the push on the
+	// parent, naming its child, the op the sync's id (its key's).
+	ops := map[string]string{}
+	for _, l := range activityLines(t, host) {
+		switch {
+		case l.Kind == activity.KindRelease && l.Phase == activity.PhaseStart && l.Env == "shop/dev":
+			ops["release"] = l.Op + " " + l.Parent
+		case l.Kind == activity.KindPush && l.Phase == activity.PhaseEnd:
+			ops["push"] = l.Op + " " + l.Child + " " + l.Result
+		}
+	}
+	if m := regexp.MustCompile(`devopsy-sync-key\.([0-9]+\.[0-9a-f]{6})/key`).FindStringSubmatch(ssh); m == nil || ops["release"] != m[1]+" devopsy@one:prod" || ops["push"] != m[1]+" devopsy@two:dev ok" {
+		t.Errorf("the sync's lines on both servers: %q, its id %q", ops, m)
 	}
 	// The parent's marker (TestSyncOneServerTwoNames) goes with its push.
 	if left, _ := filepath.Glob(s.sshLog + ".shm.one/devopsy-same.*"); len(left) != 0 {
@@ -1234,7 +1249,7 @@ func TestInheritRefusesParentPortOverridden(t *testing.T) {
 
 func TestSyncInherit(t *testing.T) {
 	t.Parallel()
-	s := newSyncSetup(t)
+	s, host := activitySetup(t)
 	write(t, filepath.Join(s.dot, "config.yaml"), "project: shop\ninstances: true\ndefaults:\n  mode: image\n  release: deploy\nenvironments:\n  prod: {inherit: [SHARED_KEY, INST_KEY, PROJ_KEY, MISSING_KEY]}\n  dev: {parent: prod}\n", 0o644)
 	if out, code := s.run(nil, "@a/prod", "--release", "--yes"); code != 0 {
 		t.Fatalf("prod (%d):\n%s", code, out)
@@ -1316,6 +1331,10 @@ func TestSyncInherit(t *testing.T) {
 		write(t, filepath.Join(s.dot, "config.yaml"), strings.Replace(config, "{inherit: [SHARED_KEY, INST_KEY, PROJ_KEY, MISSING_KEY]}", inherit, 1), 0o644)
 		if out, code := s.run(nil, "@a/dev", "--inherit"); code != 0 || !strings.Contains(out, "devopsy: inherited SHARED_KEY, INST_KEY, PROJ_KEY from") || readString(childInherit) != "SHARED_KEY='s2'\nINST_KEY='i 1'\nPROJ_KEY='p1'\n" {
 			t.Errorf("--inherit, the checkout's prod %s (%d): %q\n%s", inherit, code, readString(childInherit), out)
+		}
+		// Its activity line names the keys it wrote, never their values.
+		if ls := activityLines(t, host); strings.Join(ls[len(ls)-1].Changed, " ") != "SHARED_KEY INST_KEY PROJ_KEY" || ls[len(ls)-1].Kind != activity.KindInherit {
+			t.Errorf("--inherit's line: %+v", ls[len(ls)-1])
 		}
 	}
 	write(t, filepath.Join(s.dot, "config.yaml"), config, 0o644)
@@ -1754,12 +1773,12 @@ func TestSyncInterrupt(t *testing.T) {
 }
 
 // Interrupted before the copy (here in the child's prepare), devopsy
-// answers abort and waits, as for a release: the holder finishes in the
+// answers cancel and waits, as for a release: the holder finishes in the
 // session, which shows it, nothing is copied and the child is no partial
-// copy.
+// copy, its sync cancelled.
 func TestSyncInterruptPrepare(t *testing.T) {
 	t.Parallel()
-	s := newSyncSetup(t)
+	s, host := activitySetup(t)
 	started := filepath.Join(t.TempDir(), "started")
 	caps := filepath.Join(s.dot, "capabilities", "data")
 	write(t, filepath.Join(caps, "prepare"), "#!/bin/sh\nif [ \"$1\" = child ] && [ -n \"${FAKE_STARTED:-}\" ]; then touch \"$FAKE_STARTED\"; sleep 2; fi\n", 0o755)
@@ -1801,6 +1820,40 @@ func TestSyncInterruptPrepare(t *testing.T) {
 	}
 	if strings.Contains(readString(filepath.Join(dev, ".devopsy-sync.log")), "no answer") || fileExists(filepath.Join(dev, remote.SyncIncompleteFile)) {
 		t.Errorf("the holder lost its session, or marked dev:\n%s", readString(filepath.Join(dev, ".devopsy-sync.log")))
+	}
+	ls := activityLines(t, host)
+	if end := ls[len(ls)-1]; end.Kind != activity.KindSync || end.Result != activity.ResultCancelled || !strings.Contains(out, "interrupted before anything was copied: what the sync stopped starts again") {
+		t.Errorf("the holder's end: %s %s, want sync cancelled:\n%s", end.Kind, end.Result, out)
+	}
+
+	// Across servers, interrupted in the copy before its first receive session (starting the
+	// parent's rsync daemon): nothing reached the child, so the push ends cancelled too.
+	write(t, filepath.Join(caps, "prepare"), "#!/bin/sh\n", 0o755)
+	waiting := filepath.Join(t.TempDir(), "daemon")
+	before := len(ls)
+	cmd = exec.Command(binary, "@devopsy@two:dev", "--sync", "--yes")
+	cmd.Dir = s.project
+	cmd.Env = append(append([]string{}, s.env...), "DEVOPSY_SERVER_PROD=devopsy@one", "SSH_AUTH_SOCK=/tmp/agent.sock", "FAKE_RUN_WAIT="+waiting, "FAKE_RUN_WAIT_ON=-daemon ")
+	cmd.Stdin = strings.NewReader("")
+	if err := outFile.Truncate(0); err != nil {
+		t.Fatal(err)
+	}
+	cmd.Stdout, cmd.Stderr = outFile, outFile
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	for start := time.Now(); !fileExists(waiting); time.Sleep(50 * time.Millisecond) {
+		if time.Since(start) > startWait {
+			_ = cmd.Process.Kill()
+			t.Fatalf("the daemon never started:\n%s", readString(outFile.Name()))
+		}
+	}
+	_ = cmd.Process.Signal(syscall.SIGTERM)
+	_ = cmd.Wait()
+	write(t, waiting+".go", "", 0o644)
+	got := strings.Join(opsSummary(t, activityLines(t, host)[before:], 0), "\n")
+	if want := "sync start | push start | push end cancelled exit=130 | sync end cancelled exit=1"; got != want {
+		t.Errorf("a push interrupted before its first receive session (%d):\n%s\nwant:\n%s\n%s", cmd.ProcessState.ExitCode(), got, want, readString(outFile.Name()))
 	}
 }
 
@@ -2296,13 +2349,14 @@ func TestSyncPushLostSaysCopyDecides(t *testing.T) {
 	where := func() []string {
 		return strings.Split(strings.TrimSpace(readString(filepath.Join(s.root, "shop", "dev", remote.SyncedFile))), "\t")
 	}
-	if f := where(); len(f) != 3 || f[2] != "same" {
+	// Its fourth field is the sync's id, which the sweep tells a holder cut past its copy by.
+	if f := where(); len(f) != 4 || f[2] != "same" || !remote.SyncIDPattern.MatchString(f[3]) {
 		t.Errorf("the sync's record on one server: %q", f)
 	}
 	if out, code := s.run([]string{"DEVOPSY_SERVER_PROD=devopsy@one", "SSH_AUTH_SOCK=/tmp/agent.sock"}, "@devopsy@two:dev", "--sync", "--yes"); code != 0 {
 		t.Fatalf("a sync across servers (%d):\n%s", code, out)
 	}
-	if f := where(); len(f) != 3 || f[1] != "devopsy@one:prod" || f[2] != "other" {
+	if f := where(); len(f) != 4 || f[1] != "devopsy@one:prod" || f[2] != "other" {
 		t.Errorf("the sync's record across servers: %q", f)
 	}
 
@@ -2409,7 +2463,7 @@ func TestStatusRestoreRunning(t *testing.T) {
 	s := newSyncSetup(t)
 	s.releaseProd(nil)
 	base := filepath.Join(s.root, "shop", "prod")
-	write(t, filepath.Join(base, remote.SyncIncompleteFile), remote.IncompleteLine("2026-10-27 11:00:00", "20261020000000", remote.IncompleteRestore, "restoring"), 0o644)
+	write(t, filepath.Join(base, remote.SyncIncompleteFile), remote.IncompleteLine("2026-10-27 11:00:00", "20261020000000", remote.IncompleteRestore, "restoring", ""), 0o644)
 	// The release lock held: the probes of it (LockBusy, flock -n -s
 	// .lock) fail.
 	bin := filepath.Join(t.TempDir(), "bin")
@@ -3754,12 +3808,12 @@ func TestSyncSettle(t *testing.T) {
 	if fileExists(spool) {
 		t.Errorf("the settle of an undecided sync left its stream's spool %s", spool)
 	}
-	if _, _, code, _ := remote.ParseIncomplete(readString(filepath.Join(dev, remote.SyncIncompleteFile))); code != remote.IncompleteSettled {
+	if code := remote.ParseMark(readString(filepath.Join(dev, remote.SyncIncompleteFile))).Code; code != remote.IncompleteSettled {
 		t.Errorf("the mark of an undecided sync: %q", readString(filepath.Join(dev, remote.SyncIncompleteFile)))
 	}
 
 	// A partial copy is no parent.
-	write(t, filepath.Join(prod, remote.SyncIncompleteFile), remote.IncompleteLine("2026-10-18 00:00:00", "x", remote.IncompleteCopy, "cut"), 0o644)
+	write(t, filepath.Join(prod, remote.SyncIncompleteFile), remote.IncompleteLine("2026-10-18 00:00:00", "x", remote.IncompleteCopy, "cut", ""), 0o644)
 	if out, code := s.run(nil, "@dev", "--sync", "--yes"); code == 0 || !strings.Contains(out, "did not complete") {
 		t.Errorf("a sync from a partial copy (%d):\n%s", code, out)
 	}
@@ -3770,7 +3824,7 @@ func TestSyncSettle(t *testing.T) {
 	if out, code := s.run([]string{"FAIL_FINISH=child go"}, "@dev", "--sync", "--yes"); code == 0 || !fileExists(filepath.Join(dev, remote.SyncIncompleteFile)) {
 		t.Errorf("a failing finish child go (%d):\n%s", code, out)
 	}
-	if _, from, code, why := remote.ParseIncomplete(readString(filepath.Join(dev, remote.SyncIncompleteFile))); code != remote.IncompleteFinish || from != "devopsy@one:prod" || !strings.Contains(why, "finish child go failed") {
+	if m := remote.ParseMark(readString(filepath.Join(dev, remote.SyncIncompleteFile))); m.Code != remote.IncompleteFinish || m.From != "devopsy@one:prod" || !strings.Contains(m.Why, "finish child go failed") {
 		t.Errorf("the mark of a refused copy: %q", readString(filepath.Join(dev, remote.SyncIncompleteFile)))
 	}
 	if out, code := s.run(nil, "@dev", "--rollback"); code == 0 || !strings.Contains(out, "the copy completed, but the project's data capability refused it: finish child go failed") {
@@ -3908,22 +3962,22 @@ func TestClaimWrite(t *testing.T) {
 	// The mark names the parent that wrote, and why; a later one keeps
 	// its time and says its own why, unless told to keep it.
 	mark := filepath.Join(base, remote.SyncIncompleteFile)
-	write(t, mark, remote.IncompleteLine("2026-10-01 00:00:00", "x", remote.IncompleteCopy, "cut"), 0o644)
-	if err := markIncomplete(base, "", remote.IncompleteFinish, "refused", true); err != nil || readString(mark) != "2026-10-01 00:00:00\tx\tcopy\tcut\n" {
+	write(t, mark, remote.IncompleteLine("2026-10-01 00:00:00", "x", remote.IncompleteCopy, "cut", ""), 0o644)
+	if err := markIncomplete(base, "", remote.IncompleteFinish, "refused", "", true); err != nil || readString(mark) != "2026-10-01 00:00:00\tx\tcopy\tcut\t\n" {
 		t.Errorf("kept mark %q (%v)", readString(mark), err)
 	}
-	if err := markIncomplete(base, "", remote.IncompleteFinish, "refused", false); err != nil || readString(mark) != "2026-10-01 00:00:00\tvm1:prod\tfinish\trefused\n" {
+	if err := markIncomplete(base, "", remote.IncompleteFinish, "refused", "", false); err != nil || readString(mark) != "2026-10-01 00:00:00\tvm1:prod\tfinish\trefused\t\n" {
 		t.Errorf("mark %q (%v)", readString(mark), err)
 	}
 	// An import's mark names its service. A sync's replaces it even when
 	// told to keep one, its time kept: the data is partly a sync's from
 	// then on, and only a sync clears it.
-	write(t, mark, remote.IncompleteLine("2026-10-02 00:00:00", "db", remote.IncompleteImport, "cut"), 0o644)
-	if err := markIncomplete(base, "", remote.IncompleteSettled, "killed", true); err != nil || readString(mark) != "2026-10-02 00:00:00\tvm1:prod\tsettled\tkilled\n" {
+	write(t, mark, remote.IncompleteLine("2026-10-02 00:00:00", "db", remote.IncompleteImport, "cut", ""), 0o644)
+	if err := markIncomplete(base, "", remote.IncompleteSettled, "killed", "", true); err != nil || readString(mark) != "2026-10-02 00:00:00\tvm1:prod\tsettled\tkilled\t\n" {
 		t.Errorf("a sync's mark over an import's %q (%v)", readString(mark), err)
 	}
 	os.Remove(mark)
-	if err := markIncomplete(base, "db", remote.IncompleteImport, "cut", false); err != nil || !strings.HasSuffix(readString(mark), "\tdb\timport\tcut\n") {
+	if err := markIncomplete(base, "db", remote.IncompleteImport, "cut", "", false); err != nil || !strings.HasSuffix(readString(mark), "\tdb\timport\tcut\t\n") {
 		t.Errorf("an import's mark %q (%v)", readString(mark), err)
 	}
 }
@@ -4335,10 +4389,11 @@ func TestSyncAbortRecreatesNothing(t *testing.T) {
 	write(t, filepath.Join(s.root, "shop", "dev", s.current("dev"), "devopsy-compose.yaml"),
 		"services:\n  \"db\":\n    image: \"y@sha256:new\"\n    labels:\n      \"devopsy.digest\": \"y@sha256:new\"\n", 0o644)
 	write(t, s.log+".containers.shop-dev", "db y@sha256:old\n", 0o644)
-	write(t, filepath.Join(s.root, "shop", "dev", ".devopsy-sync.services"), "stop db\n", 0o644)
+	// The record of a sync whose prepare settled (its sync line): its abort restores it whole.
+	write(t, filepath.Join(s.root, "shop", "dev", ".devopsy-sync.services"), "sync 1.2\nstop db\n", 0o644)
 	cmd := exec.Command(binary, "--sync-services", "finish", "abort")
 	cmd.Dir = filepath.Join(s.root, "shop", "dev", "current")
-	cmd.Env = append(append([]string{}, s.env...), "COMPOSE_PROJECT_NAME=shop-dev", "PWD="+cmd.Dir, "FAKE_DB_DOWN=1")
+	cmd.Env = append(append([]string{}, s.env...), "COMPOSE_PROJECT_NAME=shop-dev", "PWD="+cmd.Dir, "FAKE_DB_DOWN=1", remote.SyncIDEnv+"=1.2")
 	out, err := cmd.CombinedOutput()
 	docker, _ := s.logs()
 	if err != nil || !strings.Contains(docker, " start db") || strings.Contains(docker, "up -d --no-deps --wait db") {
@@ -4996,7 +5051,7 @@ func TestSyncLandingHeldIsNoLockGiveUp(t *testing.T) {
 	if !strings.Contains(out, "the copy is complete, but the server's images stayed held") {
 		t.Fatalf("the sync's landing was not held (%d):\n%s", code, out)
 	}
-	if _, _, mc, _ := remote.ParseIncomplete(readString(filepath.Join(dev, remote.SyncIncompleteFile))); mc != remote.IncompleteFinish {
+	if mc := remote.ParseMark(readString(filepath.Join(dev, remote.SyncIncompleteFile))).Code; mc != remote.IncompleteFinish {
 		t.Fatalf("the mark: %q", readString(filepath.Join(dev, remote.SyncIncompleteFile)))
 	}
 	if code == remote.LockGaveUpExit {
@@ -5467,4 +5522,217 @@ func TestSyncDaemonWithNoIDSaysSo(t *testing.T) {
 	if !strings.Contains(out, "starting the rsync daemon: docker named no container") || strings.Contains(out, "%!") || strings.Contains(out, "<nil>") {
 		t.Errorf("the failure says a nil error as its reason:\n%s", out)
 	}
+}
+
+// A holder killed outright between its prepare's first line, for a child with no container, and
+// its copy's first write leaves that line with nothing copied: the next command that locks the
+// child (here a snapshot) makes nothing, the child down on purpose before the sync staying down,
+// and notes nothing started again; the holder's end, swept, says nothing was copied. The first
+// line is a fact of the sync running, which no settle reads.
+func TestSyncHolderCutBeforeItsCopyMakesNothing(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	held := filepath.Join(t.TempDir(), "held")
+	write(t, filepath.Join(s.dot, "capabilities", "data", "prepare"), "#!/bin/sh\n"+testfile.Waits+
+		`if [ "$1" = child ] && [ -n "${FAKE_HELD:-}" ]; then : >"$FAKE_HELD"; waitFor "$FAKE_HELD.go" 20; fi`+"\n", 0o755)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	// The child taken down on purpose: none of its services has a container.
+	if out, code := s.run(nil, "@dev", "down", "--remove-orphans"); code != 0 {
+		t.Fatalf("dev down (%d):\n%s", code, out)
+	}
+	if left := fakeDown(s, "shop-dev"); strings.Join(left, " ") != "app db" {
+		t.Fatalf("dev's services after its down: %q down", left)
+	}
+	dev := filepath.Join(s.root, "shop", "dev")
+
+	cmd, out := s.start([]string{"FAKE_HELD=" + held}, nil, "@dev", "--sync", "--yes")
+	waitFile(t, held, "the child's prepare hook", startWait, out.String)
+	if rec := readString(filepath.Join(dev, remote.SyncStateFile)); !regexp.MustCompile(`^first\nsync \S+\n$`).MatchString(rec) {
+		t.Fatalf("the record in the child's prepare: %q, want its first line and its sync's alone", rec)
+	}
+	// The holder killed outright (a reboot, the OOM killer) in its prepare, by its record's pid.
+	holder := 0
+	for _, r := range activity.Records(dev) {
+		if r.Kind == activity.KindSync && !r.New && !r.Taken {
+			holder = r.Pid
+		}
+	}
+	if holder == 0 {
+		t.Fatalf("no record of the holder in %s", dev)
+	}
+	if err := syscall.Kill(holder, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	write(t, held+".go", "", 0o644)
+	_ = cmd.Wait()
+	if fileExists(filepath.Join(dev, remote.SyncIncompleteFile)) || fileExists(filepath.Join(dev, remote.SyncStartedFile)) || fileExists(filepath.Join(dev, remote.SyncTakenFile)) {
+		t.Fatalf("the killed holder's sync wrote into the child: the case is not staged\n%s", out.String())
+	}
+	s.logs()
+
+	before := len(activityLines(t, host))
+	next, code := s.run(nil, "@dev", "--snapshot")
+	if code != 0 {
+		t.Fatalf("the snapshot after the killed holder (%d):\n%s", code, next)
+	}
+	ls := activityLines(t, host)[before:]
+	if l := syncEnd(ls, activity.KindSync, "shop/dev"); l == nil || l.Result != activity.ResultCut || l.At != activity.AtBefore {
+		t.Fatalf("the killed holder's end: %+v, want cut before its copy\n%s", l, next)
+	}
+	docker, _ := s.logs()
+	if left := fakeDown(s, "shop-dev"); strings.Join(left, " ") != "app db" || len(notesOf(ls, activity.KindStartedAgain, "shop/dev")) > 0 {
+		t.Errorf("a child down before a sync that copied nothing has its services made by the next snapshot: %q still down, started-again notes %+v\n%s\n%s",
+			left, notesOf(ls, activity.KindStartedAgain, "shop/dev"), next, docker)
+	}
+}
+
+// A finish abort restores the whole record only when its prepare got past its settle (the record
+// names its sync); after one that returned before (its labels unread, a settle that failed, no
+// record at all), or with its own labels unread, it starts only what its own sync stopped, the
+// rest of the record left to whatever settles next. A holder killed while its copy wrote keeps
+// its stops down, its files unsettled, as the settle keeps them
+// (TestSyncSettleKeepsKilledHolderStopsDown); a take killed outright keeps its snapshot lines,
+// which a settle starts; a service down before a sync that stopped nothing stays down. The
+// child's labels are a value devopsy refuses (devopsy.data=pause), which compose itself takes:
+// the sync fails in its prepare.
+func TestSyncFinishAbortStartsOnlyItsOwnUnlessItsPrepareSettled(t *testing.T) {
+	t.Parallel()
+	t.Run("its labels unread at the abort", func(t *testing.T) {
+		t.Parallel()
+		staged := func(t *testing.T, record string, files map[string]string, stopped string) (s *syncSetup, dev string) {
+			t.Helper()
+			s = newSyncSetup(t)
+			s.releaseProd(nil)
+			if out, code := s.run(nil, "@dev", "--release"); code != 0 {
+				t.Fatalf("release (%d):\n%s", code, out)
+			}
+			dev = filepath.Join(s.root, "shop", "dev")
+			write(t, filepath.Join(dev, remote.SyncStateFile), record, 0o644)
+			for name, text := range files {
+				write(t, filepath.Join(dev, name), text, 0o644)
+			}
+			write(t, s.log+".stopped.shop-dev", stopped, 0o644)
+			write(t, s.log+".shop-dev", "FAKE_APP=pause\n", 0o644)
+			s.logs()
+			return s, dev
+		}
+		t.Run("a killed holder's stops, its files unsettled", func(t *testing.T) {
+			t.Parallel()
+			s, dev := staged(t, "stop db\nstop app\nown 1.2 db\nown 1.2 app\n",
+				map[string]string{remote.SyncStartedFile: "devopsy@one:prod 1.2\n" + remote.WriterLine("db", 999999, "running") + "\n"}, "db\napp\n")
+			out, code := s.run(nil, "@dev", "--sync", "--yes")
+			docker, _ := s.logs()
+			if code == 0 {
+				t.Fatalf("the sync went through with labels that do not read: the case is not staged\n%s", out)
+			}
+			down := readString(s.log + ".stopped.shop-dev")
+			if strings.Contains(docker, "shop-dev compose -f "+filepath.Join(dev, "current", ".devopsy", "compose.yaml")+" start ") || !strings.Contains(down, "db\n") || !strings.Contains(down, "app\n") {
+				t.Errorf("the abort started what the killed holder stopped, on a copy that may be half the parent's (down: %q):\n%s\n%s", down, out, docker)
+			}
+			if rec := readString(filepath.Join(dev, remote.SyncStateFile)); !strings.Contains(rec, "stop db\n") || !strings.Contains(rec, "stop app\n") {
+				t.Errorf("the record no longer names what the killed holder stopped, its files still unsettled (%v): %q\n%s", fileExists(filepath.Join(dev, remote.SyncStartedFile)), rec, out)
+			}
+		})
+		t.Run("a killed take's lines", func(t *testing.T) {
+			t.Parallel()
+			s, dev := staged(t, "snapshot 20261201000000 db\n", nil, "db\n")
+			out, code := s.run(nil, "@dev", "--sync", "--yes")
+			if code == 0 {
+				t.Fatalf("the sync went through with labels that do not read: the case is not staged\n%s", out)
+			}
+			down, rec := readString(s.log+".stopped.shop-dev"), readString(filepath.Join(dev, remote.SyncStateFile))
+			if strings.Contains(down, "db\n") && !strings.Contains(rec, "snapshot 20261201000000 db\n") {
+				t.Errorf("db, which the killed take stopped, is still down and the record no longer names it (%q): no settle starts it\n%s", rec, out)
+			}
+		})
+	})
+	// A re-sync that inherits: the prepare reads its labels with the sync's pending inherited
+	// variables, which sync_finish removes before finish abort runs, so a parent's value the
+	// child's labels refuse fails the prepare alone, and the abort reads them from the child's
+	// inherit.env as it was.
+	t.Run("its labels read at the abort", func(t *testing.T) {
+		t.Parallel()
+		// staged is a child released and synced once, its app's devopsy.data the inherited
+		// DATA_WORD, then left with record (none when empty), files and stopped, the parent's value
+		// now parentWord.
+		staged := func(t *testing.T, record string, files map[string]string, stopped, parentWord string) (s *syncSetup, dev string) {
+			t.Helper()
+			s = newSyncSetup(t)
+			write(t, filepath.Join(s.dot, "config.yaml"), "project: shop\ndefaults:\n  mode: image\n  release: deploy\nenvironments:\n  prod: {inherit: [DATA_WORD]}\n  dev: {parent: prod}\n", 0o644)
+			s.releaseProd(nil)
+			write(t, filepath.Join(s.root, "shop", "prod", "shared", ".env"), "DATA_WORD=mnt\n", 0o600)
+			write(t, s.log+".shop-dev", "FAKE_APP=${DATA_WORD:-mnt}\n", 0o644)
+			if out, code := s.run(nil, "@dev", "--release"); code != 0 {
+				t.Fatalf("release (%d):\n%s", code, out)
+			}
+			dev = filepath.Join(s.root, "shop", "dev")
+			if record != "" {
+				write(t, filepath.Join(dev, remote.SyncStateFile), record, 0o644)
+			}
+			for name, text := range files {
+				write(t, filepath.Join(dev, name), text, 0o644)
+			}
+			write(t, s.log+".stopped.shop-dev", stopped, 0o644)
+			write(t, filepath.Join(s.root, "shop", "prod", "shared", ".env"), "DATA_WORD="+parentWord+"\n", 0o600)
+			s.logs()
+			return s, dev
+		}
+		// The sync fails in its prepare, and its finish abort reads its labels (no record alone).
+		failed := func(t *testing.T, s *syncSetup, env []string) string {
+			t.Helper()
+			out, code := s.run(env, "@dev", "--sync", "--yes")
+			docker, _ := s.logs()
+			if code == 0 || !strings.Contains(out, "preparing the sync failed") || strings.Contains(out, "with the record alone") || strings.Contains(docker, "shop-dev compose -f "+filepath.Join(filepath.Join(s.root, "shop", "dev"), "current", ".devopsy", "compose.yaml")+" stop ") {
+				t.Fatalf("the sync did not fail in its prepare, nothing stopped, its abort's labels read (%d): the case is not staged\n%s\n%s", code, out, docker)
+			}
+			return out
+		}
+		// pause is a devopsy.data devopsy refuses, which compose itself takes: only the sync's
+		// pending inherited variables carry it to the child.
+		t.Run("a killed holder's stops, its files unsettled", func(t *testing.T) {
+			t.Parallel()
+			s, dev := staged(t, "stop db\nstop app\nown 1.2 db\nown 1.2 app\n",
+				map[string]string{remote.SyncStartedFile: "devopsy@one:prod 1.2\n" + remote.WriterLine("db", 999999, "running") + "\n"}, "db\napp\n", "pause")
+			out := failed(t, s, nil)
+			if down := readString(s.log + ".stopped.shop-dev"); !strings.Contains(down, "db\n") || !strings.Contains(down, "app\n") {
+				t.Errorf("the abort started what the killed holder stopped, on a copy that may be half the parent's (down: %q):\n%s", down, out)
+			}
+			if rec := readString(filepath.Join(dev, remote.SyncStateFile)); !strings.Contains(rec, "stop db\n") || !strings.Contains(rec, "stop app\n") {
+				t.Errorf("the record no longer names what the killed holder stopped, its files still unsettled (%v): %q\n%s", fileExists(filepath.Join(dev, remote.SyncStartedFile)), rec, out)
+			}
+		})
+		t.Run("a killed take's lines", func(t *testing.T) {
+			t.Parallel()
+			s, dev := staged(t, "snapshot 20261201000000 db\n", nil, "db\n", "pause")
+			out := failed(t, s, nil)
+			down, rec := readString(s.log+".stopped.shop-dev"), readString(filepath.Join(dev, remote.SyncStateFile))
+			if strings.Contains(down, "db\n") && !strings.Contains(rec, "snapshot 20261201000000 db\n") {
+				t.Errorf("db, which the killed take stopped, is still down and the record no longer names it (%q): no settle starts it\n%s", rec, out)
+			}
+		})
+		// No label unread: a prepare whose settle fails (a take's line that does not start fails
+		// it, kept for the next settle to try again) returns before it stops anything too.
+		t.Run("a killed take's lines whose start fails", func(t *testing.T) {
+			t.Parallel()
+			s, dev := staged(t, "snapshot 20261201000000 db\n", nil, "db\n", "mnt")
+			out := failed(t, s, []string{"FAIL_START=shop-dev"})
+			down, rec := readString(s.log+".stopped.shop-dev"), readString(filepath.Join(dev, remote.SyncStateFile))
+			if strings.Contains(down, "db\n") && !strings.Contains(rec, "snapshot 20261201000000 db\n") {
+				t.Errorf("db, which the killed take stopped, is still down and the record no longer names it (%q): no settle starts it\n%s", rec, out)
+			}
+		})
+		// With no record at all, the commonest case: the abort starts its side's whole set, a
+		// service down on purpose before the sync included, though its sync stopped nothing.
+		t.Run("a service down before the sync, no record", func(t *testing.T) {
+			t.Parallel()
+			s, _ := staged(t, "", nil, "db\n", "pause")
+			out := failed(t, s, nil)
+			if down := readString(s.log + ".stopped.shop-dev"); !strings.Contains(down, "db\n") {
+				t.Errorf("the abort started db, down before a sync that stopped nothing (down: %q):\n%s", down, out)
+			}
+		})
+	})
 }

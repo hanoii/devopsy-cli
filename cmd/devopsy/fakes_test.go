@@ -259,6 +259,8 @@ case "$*" in
   "network inspect "*) [ -n "${FAKE_NETWORK_OWNER:-}" ] || exit 1; echo "$FAKE_NETWORK_OWNER" ;;
   # down removes every container, until an up creates them again.
   *" down "*)
+    # FAIL_DOWN: down fails, nothing removed.
+    [ -z "${FAIL_DOWN:-}" ] || exit "$FAIL_DOWN"
     rm -f "$DOCKER_LOG.up.${COMPOSE_PROJECT_NAME:-}"; for s in $svcs; do echo "$s"; done > "$DOCKER_LOG.down.${COMPOSE_PROJECT_NAME:-}"
     case "$* " in *" --volumes "*) rm -rf "$vols/${COMPOSE_PROJECT_NAME:-}"_* ;; esac ;;
   *" stop "*)

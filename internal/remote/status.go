@@ -145,6 +145,7 @@ if [ -z "$cur" ] || [ ! -d "$base/$cur/.devopsy" ]; then
   printf 'synced\t%%s\n' "$(cut -f1 "$base/`+SyncedFile+`" 2>/dev/null)"
   # Its parent then, and whether it was on this server.
   if [ -s "$base/`+SyncedFile+`" ]; then printf 'synced-from\t%%s\n' "$(cut -f2,3 "$base/`+SyncedFile+`")"; fi
+`+strings.ReplaceAll(SyncedID, "%", "%%")+`
   # Where the release went and its parent, as its release resolved both:
   # --server-info nests a child under the environment its parent is here.
   sed -n "s/^DEVOPSY_TARGET='\(.*\)'\$/target`+"\t"+`\1/p; s/^DEVOPSY_PARENT_TARGET='\(.*\)'\$/parent`+"\t"+`\1/p" "$base/$cur/`+TargetEnvFile+`" 2>/dev/null || true
@@ -152,6 +153,12 @@ fi
 `+partialStatus+`
 if `+LockBusy+`; then echo busy; fi
 `, RecordFile)
+
+// SyncedID prints the id of the last sync that completed (SyncedFile's fourth field) as
+// "synced-id", for EnvStatus and SweepState alike: the sweep tells a holder cut past its copy by
+// it, --status reads nothing of it.
+const SyncedID = `if [ -s "$base/` + SyncedFile + `" ]; then printf 'synced-id\t%s\n' "$(cut -f4 "$base/` + SyncedFile + `")"; fi
+`
 
 // noneStatus prints the line of an environment with nothing current: "none", with the newest
 // release's id when it failed (a first one that did not go live, or was taken down).
@@ -180,26 +187,43 @@ elif `+SourceBusy+`; then
   echo source
 fi
 if `+WipingCut+`; then echo wiping; fi
-`+CutLines(LockBusy), "%", "%%")
+`+CutLines(LockBusy, SourceBusy), "%", "%%")
 
 // CutLines prints what an operation cut off left in $base, the lines --status reads of it
-// (parseStatus) and the activity's sweep words a cut from (heldAlone): "cut" with the activating
+// (parseStatus) and the activity's sweep words a cut from (SweepState): "cut" with the activating
 // mark (ActivatingFile) once its release is current (one cut before its switch is still pending,
 // as --releases' CUT says); "partial" with the mark (SyncIncompleteFile), or empty for a sync's
-// files no holder settled; else "left" with what one killed outright left stopped, unmarked (the
-// next lock-taker starts it, settleStops). All but the mark only where busy, the shell's test of
-// the release lock held by another, fails.
-func CutLines(busy string) string {
+// files no holder settled; else what one killed outright left stopped, unmarked (the next
+// lock-taker starts it, settleStops), by who stopped it: "left" with the record's stop lines (a
+// sync's own among them), "left-make" with its make lines (what a finish could not make),
+// "left-snapshot" with a take's id and its services. Then, mark or not,
+// "files" with the id of the sync whose files no holder settled, and "left-own" with a sync's id
+// and the services it stopped itself: the sweep tells a holder's own by them. All but the mark
+// only where busy, the shell's test of the release lock held by another, fails, the left lines
+// also only where source, its test of a sync from the environment running (SourceBusy), fails.
+func CutLines(busy, source string) string {
 	return `cl_cur=$(readlink "$base/current" 2>/dev/null || true)
 cl_cur=${cl_cur%/` + CodeDir + `}
 if [ -e "$base/` + ActivatingFile + `" ] && ! ` + busy + ` && [ "$(cut -f1 "$base/` + ActivatingFile + `")" = "${cl_cur#releases/}" ]; then printf 'cut\t%s\n' "$(cat "$base/` + ActivatingFile + `")"; fi
+cl_files=
+{ [ -e "$base/` + SyncStartedFile + `" ] || [ -e "$base/` + SyncTakenFile + `" ]; } && ! ` + busy + ` && cl_files=1
+cl_left=
+[ -s "$base/` + SyncStateFile + `" ] && ! ` + busy + ` && ! ` + source + ` && cl_left=1
 if [ -e "$base/` + SyncIncompleteFile + `" ]; then
   printf 'partial\t%s\n' "$(cat "$base/` + SyncIncompleteFile + `" 2>/dev/null)"
-elif { [ -e "$base/` + SyncStartedFile + `" ] || [ -e "$base/` + SyncTakenFile + `" ]; } && ! ` + busy + `; then
+elif [ -n "$cl_files" ]; then
   printf 'partial\t\n'
-elif [ -s "$base/` + SyncStateFile + `" ] && ! ` + busy + ` && ! ` + SourceBusy + `; then
-  cl_left=$(sed -n -e 's/^stop //p' -e 's/^snapshot [^ ]* //p' "$base/` + SyncStateFile + `" | awk '!seen[$0]++' | tr '\n' ' ')
-  [ -z "$cl_left" ] || printf 'left\t%s\n' "$cl_left"
+elif [ -n "$cl_left" ]; then
+  awk '$1 == "stop" && NF == 2 && index(" " s, " " $2 " ") == 0 { s = s $2 " " }
+    $1 == "make" && NF == 2 && index(" " m, " " $2 " ") == 0 { m = m $2 " " }
+    $1 == "snapshot" && NF == 3 { n[$2] = n[$2] $3 " " }
+    END { if (s != "") printf "left\t%s\n", s; if (m != "") printf "left-make\t%s\n", m; for (i in n) printf "left-snapshot\t%s\t%s\n", i, n[i] }' "$base/` + SyncStateFile + `"
+fi
+if [ -n "$cl_files" ]; then
+  cat "$base/` + SyncStartedFile + `" "$base/` + SyncTakenFile + `" 2>/dev/null | awk 'NR == 1 && NF == 2 { printf "files\t%s\n", $2 } { exit }'
+fi
+if [ -n "$cl_left" ]; then
+  awk '$1 == "own" && NF == 3 { o[$2] = o[$2] $3 " " } END { for (i in o) printf "left-own\t%s\t%s\n", i, o[i] }' "$base/` + SyncStateFile + `"
 fi
 `
 }

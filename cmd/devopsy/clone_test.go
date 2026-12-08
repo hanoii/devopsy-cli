@@ -158,7 +158,8 @@ func TestCloneStreamExportToldWhatIsStopped(t *testing.T) {
 // A push cancelled during the reflink check (cloneCheck: a docker run,
 // then du over the data; Ctrl-C or the session gone kills its container)
 // finds reflinks false, and stops nothing: the parent's db stays up once
-// the push's context is done, and the push exits 130, as every interrupt does.
+// the push's context is done, and the push ends cancelled, exiting 130 as an interrupt before
+// its first change does (the operator answers it as a cancel).
 func TestCloneCheckCancelStopsNothing(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)

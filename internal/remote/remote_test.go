@@ -199,7 +199,8 @@ func TestNextReleaseID(t *testing.T) {
 }
 
 // Every file a sync leaves in an environment's directory starts with
-// .devopsy-sync., so they read as one family there.
+// .devopsy-sync., so they read as one family there; its activity record is
+// the activity's family (activity.RecordPrefix), every operation's.
 func TestSyncFilesPrefixed(t *testing.T) {
 	t.Parallel()
 	tg := &Target{Name: "prod", Host: "h", Path: "app/prod", Project: &Project{Name: "app"}}
@@ -207,7 +208,7 @@ func TestSyncFilesPrefixed(t *testing.T) {
 		ExportScript(tg, "app-prod", "db") + ImportScript(tg, "app-prod", "db", "end", "") + StatusScript(tg) +
 		ClaimWriteScript("$base", "1.2") + SyncClaimScript("$base", "1.2", "db", "app-dev", "wipe")
 	for _, m := range regexp.MustCompile(`\$base/(\.[A-Za-z0-9_.-]*sync[A-Za-z0-9_.-]*)`).FindAllStringSubmatch(scripts, -1) {
-		if !strings.HasPrefix(m[1], ".devopsy-sync.") {
+		if !strings.HasPrefix(m[1], ".devopsy-sync.") && !strings.HasPrefix(m[1], activity.RecordPrefix) {
 			t.Errorf("a sync's file not prefixed: %s", m[1])
 		}
 	}
@@ -240,9 +241,10 @@ func allScripts() map[string]string {
 		"vars set":        VarsSetScript(tg, nil, []string{"A", "B"}),
 		"vars unset":      VarsUnsetScript(tg, &Level{Name: "project", Dir: "app"}, []string{"A"}),
 		"parent read":     ParentReadScript(&Target{Path: "app/a/prod", Levels: []Level{{Name: "project", Dir: "app"}, {Name: "instance", Dir: "app/a"}}}),
-		"inherit write":   InheritWriteScript(tg, []string{"A", "B"}, ""),
-		"inherit pending": InheritWriteScript(tg, []string{"A", "B"}, "1.2"),
-		"inherit current": InheritWriteScript(tg, nil, "1.2"),
+		"inherit write":   InheritWriteScript(tg, []string{"A", "B"}, "", "vm1:prod"),
+		"inherit pending": InheritWriteScript(tg, []string{"A", "B"}, "1.2", "vm1:prod"),
+		"inherit current": InheritWriteScript(tg, nil, "1.2", "vm1:prod"),
+		"inherit only":    InheritWriteScript(tg, nil, "", "vm1:prod"),
 		"keys read":       KeysReadScript("", ""),
 		"status":          StatusScript(tg),
 		"server info":     ServerInfoScript(&Target{Host: "h"}),
@@ -396,7 +398,7 @@ func TestImagesAgain(t *testing.T) {
 	if !strings.Contains(s["activate+sync"], `img_checked check --again '--release-sync' "$1"`) {
 		t.Errorf("a release that syncs: no --again on its img check")
 	}
-	if !strings.Contains(s["holder"], `(export `+InheritPendingEnv+`="$base"/'.devopsy-sync.inherit.1.2.env'; img sync-check --again '--reset' "$rel")`) {
+	if !strings.Contains(s["holder"], `(export `+InheritPendingEnv+`="$base"/'.devopsy-sync.inherit.1.2.env'; img_checked sync-check --again '--reset' "$rel")`) {
 		t.Errorf("a --reset: no --again on its img sync-check")
 	}
 	// A reset's wipe lands on every data service, whatever the parent's
@@ -1196,9 +1198,10 @@ exit 0
 			t.Errorf("%s left", f)
 		}
 	}
-	// The mark names the parent that wrote, never the sync's id, and why.
+	// The mark names the parent that wrote, never the sync's id, and why; its op is the sync's
+	// id, which the sweep tells its own mark by.
 	mark := readFile(filepath.Join(root, tg.Path, SyncIncompleteFile))
-	if _, from, code, why := ParseIncomplete(mark); from != "vm1:prod" || code != IncompleteCopy || !strings.Contains(why, "was cut") {
+	if m := ParseMark(mark); m.From != "vm1:prod" || m.Code != IncompleteCopy || !strings.Contains(m.Why, "was cut") || m.Op != opts.ID {
 		t.Errorf("the mark: %q", mark)
 	}
 	// Nothing but a sync runs on it.
@@ -3466,7 +3469,7 @@ func TestImportMarkRefusals(t *testing.T) {
 		out, err := cmd.CombinedOutput()
 		return string(out), err
 	}
-	importMark := IncompleteLine("2026-10-22 10:00:00", "db", IncompleteImport, "it failed or was cut after its first write: its data may be partial")
+	importMark := IncompleteLine("2026-10-22 10:00:00", "db", IncompleteImport, "it failed or was cut after its first write: its data may be partial", "")
 	write(t, mark, importMark)
 	// Its ways out as a local error's: numbered, under "to fix it".
 	wantImport := []string{"the import of db into @vm1:prod did not complete",
@@ -3514,7 +3517,7 @@ func TestImportMarkRefusals(t *testing.T) {
 		t.Errorf("the holding file stayed")
 	}
 	// A sync's mark: only a sync.
-	write(t, mark, IncompleteLine("2026-10-22 10:00:00", "vm1:live", IncompleteCopy, "the copy was cut"))
+	write(t, mark, IncompleteLine("2026-10-22 10:00:00", "vm1:live", IncompleteCopy, "the copy was cut", ""))
 	if out, err := run(ImportScript(tg, "app-prod", "db", "END", ""), "data"); err == nil || strings.Contains(out, "ran: --import") || !strings.Contains(out, "only a sync completes it: nothing imported") || !strings.Contains(out, "$ devopsy @vm1:prod --sync") {
 		t.Errorf("an import over a sync's mark (%v):\n%s", err, out)
 	}

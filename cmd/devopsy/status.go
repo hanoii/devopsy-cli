@@ -457,8 +457,13 @@ func (h envState) entries(at envAt) []remote.StatusEntry {
 			fixes = []report.Remedy{report.Fix("release it: a first release syncs", "devopsy @"+at.hint+" --release")}
 		}
 		warn("data", "from a sync that did not complete: "+h.partial+": nothing runs on it until one does", fixes...)
-	case h.left != "":
-		warn("data", "an earlier operation recorded "+h.left+" as stopped: the next release, sync, import or snapshot here starts what of them is down")
+	case h.left != "" || len(h.leftMake) > 0:
+		if h.left != "" {
+			warn("data", "an earlier operation recorded "+h.left+" as stopped: the next release, sync, import or snapshot here starts what of them is down")
+		}
+		if len(h.leftMake) > 0 {
+			warn("data", "an earlier operation left "+strings.Join(h.leftMake, " ")+" unmade: the next release, sync, import or snapshot here makes what of them does not run")
+		}
 	}
 	return es
 }
@@ -627,11 +632,20 @@ type envState struct {
 	kept, synced, partial, left              string
 	target, parent                           string // the release's address and its parent's
 	syncedFrom, syncedWhere                  string // the last sync's parent, and "same" when on this server
+	syncedID                                 string // the last sync's id (remote.SyncedID)
 	cut                                      *remote.Activating
 	syncing, source, importing, snapshotting bool
 	busy                                     bool // its release lock held
 	wiping                                   bool // a reset cut in its wipe (remote.SyncWipingFile)
 	mark                                     *remote.Incomplete
+	filesID                                  string // the sync whose files no holder settled
+	// What an operation cut off left stopped, by who stopped it (remote.CutLines' left lines):
+	// the record's stop lines, a take's (its id), a sync's own (its id); leftMake what a finish
+	// could not make (its make lines), down but stopped by nobody, which --status words apart.
+	// left joins the stops and the take's, each service once.
+	leftStops, leftMake   []string
+	leftSnapID, leftOwnID string
+	leftSnaps, leftOwn    []string
 }
 
 // stopSaid says what the environment's state already says of services stopped: a mark, a
@@ -663,6 +677,8 @@ func parseStatus(header string) envState {
 			h.synced = value
 		case "synced-from":
 			h.syncedFrom, h.syncedWhere, _ = strings.Cut(value, "\t")
+		case "synced-id":
+			h.syncedID = value
 		case "target":
 			h.target = value
 		case "parent":
@@ -678,7 +694,17 @@ func parseStatus(header string) envState {
 				h.partial = h.mark.Why + " (since " + h.mark.Since + " UTC, from @" + h.mark.From + ")"
 			}
 		case "left":
-			h.left = strings.TrimSpace(value)
+			h.leftStops = strings.Fields(value)
+		case "left-make":
+			h.leftMake = strings.Fields(value)
+		case "left-snapshot":
+			id, names, _ := strings.Cut(value, "\t")
+			h.leftSnapID, h.leftSnaps = id, strings.Fields(names)
+		case "files":
+			h.filesID = value
+		case "left-own":
+			id, names, _ := strings.Cut(value, "\t")
+			h.leftOwnID, h.leftOwn = id, strings.Fields(names)
 		case "cut":
 			h.cut = remote.ParseActivating(value)
 		case "syncing":
@@ -695,6 +721,13 @@ func parseStatus(header string) envState {
 			h.wiping = true
 		}
 	}
+	var left []string
+	for _, name := range slices.Concat(h.leftStops, h.leftSnaps) {
+		if !slices.Contains(left, name) {
+			left = append(left, name)
+		}
+	}
+	h.left = strings.Join(left, " ")
 	return h
 }
 

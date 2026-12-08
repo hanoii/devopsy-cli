@@ -6,10 +6,12 @@ environments it names. `--server-setup` makes it ([Servers](servers.md#--server-
 and `--upgrade` makes it on a server set up before it.
 
 What writes to it so far, once the server was set up: a release, a
-rollback, a full or `--no-code` restore and a reload, a line as each
-starts and one as it ends, with notes between them (the upload, the
-switch, a role taken, a pruning that failed); and
-`--server-setup` and `--upgrade`, a line each when their apply ends.
+rollback, a full or `--no-code` restore, a reload, a sync and a reset
+(on the child, and their copy on the parent), a line as each starts and
+one as it ends, with notes between them (the upload, the switch, a role
+taken, a pruning that failed, a mark written or cleared, services
+started again); `--inherit`, one line; and `--server-setup` and
+`--upgrade`, a line each when their apply ends.
 
 ## Reading it
 
@@ -57,14 +59,17 @@ Its keys come in this order, each where it has a value:
 | Key | What |
 |---|---|
 | `t` | the server's clock, UTC, to the millisecond |
-| `op` | the invocation's id, the same in every session one devopsy opens; a server's devopsy that opens a session of its own (a sync across servers) gives it its own |
+| `op` | the invocation's id, the same in every session one devopsy opens, and the sync's id: a sync's lines on both servers carry it |
 | `kind` | what it was, one of the kinds below |
 | `phase` | `start`, `end`, or `note` (a line within an operation); an operation of one line has its `end` alone |
 | `result` | on an end, below |
 | `step`, `exit` | on an end that is not `ok`: the step it failed in and its exit code |
-| `at` | on a `cut` end: where it was cut off, `switch` (past its switch), `restart` (bringing the release before back after a failure), `live` (once live, what follows its switch, its after steps and the prune, left), `down` (a first release whose run step failed, cut off as it was taken down: nothing is current), `data` (its data left incomplete), `stopped` (with what it stopped down) or `before` (before its switch, nothing live changed); a `--no-code` restore's is `data` or `stopped`, or none |
+| `at` | on a `cut` end: where it was cut off, `switch` (past its switch), `restart` (bringing the release before back after a failure), `live` (once live, what follows its switch, its after steps and the prune, left), `down` (a first release whose run step failed, cut off as it was taken down: nothing is current), `data` (its data left incomplete), `wipe` (a reset in its wipe: only a reset completes it), `copied` (a sync or a reset past its complete copy: the data is the parent's, its run step may not have run), `stopped` (with what it stopped down) or `before` (before its switch, nothing live changed); a `--no-code` restore's is `data` or `stopped`, or none |
 | `env` | the environment, as its directory under the release root: `<project>/[<instance>/]<environment>`; none for the server's own |
 | `release`, `snapshot` | the release and the snapshot it is on, by id |
+| `service` | the service it is on, by name |
+| `parent`, `child` | a sync's other side, by its address as the operator named it (`<server>:[<instance>/]<environment>`): where the data came from on the child's lines, where it went on the parent's |
+| `mark` | on a `marked` or `cleared` note, and on a sync's `cut` end at `stopped` whose services the data's mark keeps down, why the data is marked: `copy` (a copy cut), `settled` (a sync cut off before it decided), `finish` (a complete copy whose finish failed), `import` or `restore` (one that did not complete) |
 | `took` | on an end but a `cut` one, the milliseconds since its start |
 | `v`, `was` | the server's devopsy, on a start and on the setup's lines, and the one before it on an upgrade |
 | `commit`, `branch`, `dirty`, `mode` | on an upload's note: the commit and branch the release was made from, whether the checkout had changes not committed, and its images' mode |
@@ -105,18 +110,38 @@ An end's `result` is one of:
 ## An operation's lines
 
 A release, a rollback, a restore and a reload write a `start` once they
-hold the environment's lock, and one `end`, whoever is left to write it:
+hold the environment's lock, a sync and a reset before they wait for it,
+and one `end`, whoever is left to write it:
 the operation itself on any exit; the session's watcher, `cancelled`,
 when the session drops before the switch; or, for one killed outright,
 the next command that locks the environment, `cut`. A refusal before the
 lock (another release running, a wait for it given up) writes nothing:
-a release that stops there has its upload's note alone. In the rare case
+a release that stops there has its upload's note alone; its holder's wait
+given up ends it `busy`; the wait of its inherited variables' write,
+before it, writes nothing (exit 75). In the rare case
 of a writer killed while it writes the end, the operation keeps its
 `start` and no end, which the view says.
 
 While one runs, a file in the environment's directory,
 `.devopsy-activity.<kind>.<pid>`, holds its start's fields, locked for as
 long as it runs.
+
+A sync is two operations in one `op`, its id: the `sync` (or `reset`)
+on the child's server, from `parent`, and the `push` on the parent's,
+to `child`, each with its own end. Its copy into the child is the
+child's to decide: the push's `ok` says the copy went, the child's end
+what came of it. Interrupted before anything was copied, both end
+`cancelled`, but for a push across servers interrupted in a `custom`
+service's import: no word of whether the child had started writing
+comes back to it, so the push ends `failed` while the sync ends
+`cancelled`. Services either side stopped that did not start again are
+noted `left-down` and named in its end's `down`: `live-services-down`
+after a complete copy its finish accepted, else `failed`, in its
+`start` step (the push) or its `finish` step (the sync). A release that syncs is one `release`, its start naming its
+`parent`, its failure step `sync` where the sync failed. A push cut off
+is ended `cut` by the next push or export from that parent, or the next
+command that locks it; with nothing left stopped on the parent, its words leave what reached
+the child to the child's own end.
 
 ## Kinds
 
@@ -133,7 +158,15 @@ long as it runs.
 | `switch` | a note, at an activation's switch | `current is now <release>` |
 | `role` | a note, at the switch of a release that takes a role no running container held | `role <role> taken by <env>` |
 | `prune` | a note, when pruning after a release failed: the release stays live | `pruning after release <release> failed` |
-| `left-down` | a note, once services a release snapshot or a restore stopped did not start again past its run step | `<services> did not start again` |
+| `left-down` | a note, once services a release snapshot, a restore or a sync stopped did not start again | `<services> did not start again` |
+| `sync` | as a sync into an environment (`--sync`) starts and ends, on the child | `the sync from <parent> started`, `data synced from <parent>`, or how it ended |
+| `reset` | as a `--reset` starts and ends, on the child | `the reset from <parent> started`, `started over from <parent>'s data`, or how it ended |
+| `push` | as a sync's copy starts and ends on the parent, for a `--sync`, a `--reset` or a release that syncs | `the copy to <child> started`, `data copied to <child>`, or how it ended |
+| `inherit` | one line, as `--inherit` ends | `inherited from <parent>: <keys>`, or that it inherited nothing, or how it ended |
+| `marked` | a note, when an environment's data is marked as not complete | `marked: <why>`, for example `the copy from <parent> did not complete` |
+| `cleared` | a note, when that mark is removed | `mark cleared: <why it was there>` |
+| `started-again` | a note, when services an earlier operation left down (cut off, or unable to start or make them) are started or made again | `<services> started again, left down by an earlier operation`, or `left stopped by snapshot <id>, cut off` |
+| `writer-ended` | a note, when an import's writer left running is ended | `the writer an import of <service> left running ended` |
 
 `changed` names the setup's items as `--server-setup` shows them (for
 example `socket buffers`, `daemon.json's logs`, `Docker's restart`).

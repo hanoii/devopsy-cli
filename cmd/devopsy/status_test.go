@@ -333,7 +333,7 @@ func TestStatusHeaderFixes(t *testing.T) {
 		{"a sync cut", "release\t20261107000000\t{\"mode\":\"image\",\"time\":\"2026-11-07T00:00:00Z\",\"by\":\"me\"}\nkept\t1\npartial\t\n", "--sync"},
 		{"a failed first release", "none\t20261107000000\n", "--log"},
 		{"a cut rollback", "release\t20261107000000\t{}\ncut\t20261107000000\trollback\t\t\n", "--rollback"},
-		{"an import that did not complete", "release\t20261107000000\t{}\npartial\t" + remote.IncompleteLine("2026-11-07 00:00:00", "db", remote.IncompleteImport, "it was cut") + "\n", "--import db --resolved"},
+		{"an import that did not complete", "release\t20261107000000\t{}\npartial\t" + remote.IncompleteLine("2026-11-07 00:00:00", "db", remote.IncompleteImport, "it was cut", "") + "\n", "--import db --resolved"},
 	} {
 		var r statusReport
 		r.addHeader(parseStatus(c.header), tgt)
@@ -528,8 +528,8 @@ func TestStatusHeaderFixesHintAddress(t *testing.T) {
 		{"a cut rollback", rel + "cut\t20261107000000\trollback\t20261108000000\t\n"},
 		{"a cut restore", rel + "cut\t20261107000000\trestore\t20261106000000\t20261105000000\n"},
 		{"a cut release with a sync's partial copy", rel + "cut\t20261107000000\trelease\t20261106000000\t\npartial\t\n"},
-		{"a restore that did not complete", rel + "partial\t" + remote.IncompleteLine("2026-11-07 00:00:00", "20261105000000", remote.IncompleteRestore, "it was cut")},
-		{"an import that did not complete, on a child", rel + "partial\t" + remote.IncompleteLine("2026-11-07 00:00:00", "db", remote.IncompleteImport, "it was cut")},
+		{"a restore that did not complete", rel + "partial\t" + remote.IncompleteLine("2026-11-07 00:00:00", "20261105000000", remote.IncompleteRestore, "it was cut", "")},
+		{"an import that did not complete, on a child", rel + "partial\t" + remote.IncompleteLine("2026-11-07 00:00:00", "db", remote.IncompleteImport, "it was cut", "")},
 		{"a sync that did not complete", rel + "partial\t\n"},
 	} {
 		var r statusReport

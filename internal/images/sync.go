@@ -33,7 +33,7 @@ const (
 // its own version and tag against and takes over with the data (rule,
 // CheckLanding, Land). Lines, tab separated: "data" and the service,
 // then "ran" and a history line, per line of its window.
-func (s *Set) ParentData(base, rel string) string {
+func (s *Set) ParentData(base, rel string) (string, error) {
 	return s.parentData(base, rel, "", false)
 }
 
@@ -42,22 +42,29 @@ func (s *Set) ParentData(base, rel string) string {
 // the window a --no-code restore checks the current release against, and
 // that a restore brings back with the data.
 func (s *Set) SnapshotData(base, rel string) string {
-	return s.parentData(base, rel, "", true)
+	return s.keptOn(s.parentData(base, rel, "", true))
+}
+
+// keptOn is data, or with err, said as a warning, nothing: what reads it keeps its history.
+func (s *Set) keptOn(data string, err error) string {
+	if err != nil {
+		s.say(report.WarnLevel, "%v: the child keeps its history", err)
+		return ""
+	}
+	return data
 }
 
 // parentData is ParentData, of the service only when only is set, of
-// every data service with all.
-func (s *Set) parentData(base, rel, only string, all bool) string {
+// every data service with all; an error when the services or what a copy writes do not read.
+func (s *Set) parentData(base, rel, only string, all bool) (string, error) {
 	h := readHistory(base)
 	svcs, err := s.written(rel)
 	if err != nil {
-		s.say(report.WarnLevel, "could not list the services of %s (%v): the child keeps its history", filepath.Base(rel), err)
-		return ""
+		return "", fmt.Errorf("could not list the services of %s (%w)", filepath.Base(rel), err)
 	}
 	written, err := s.copiedNames(rel, svcs, all)
 	if err != nil {
-		s.say(report.WarnLevel, "could not tell what a copy of %s writes (%v): the child keeps its history", filepath.Base(rel), err)
-		return ""
+		return "", fmt.Errorf("could not tell what a copy of %s writes (%w)", filepath.Base(rel), err)
 	}
 	var copied []string
 	for _, svc := range svcs {
@@ -90,7 +97,7 @@ func (s *Set) parentData(base, rel, only string, all bool) string {
 			b.WriteString("ran\t" + r.line())
 		}
 	}
-	return b.String()
+	return b.String(), nil
 }
 
 // copiedNames are the services a copy of rel writes (Set.Copied): nothing
@@ -185,7 +192,7 @@ const ExportKey = "DEVOPSY.data-images"
 // name).
 func (s *Set) ExportData(base, rel, service string) string {
 	if rel != "" {
-		return s.parentData(base, rel, service, false)
+		return s.keptOn(s.parentData(base, rel, service, false))
 	}
 	if s.List == nil && s.ListAll == nil {
 		return ""

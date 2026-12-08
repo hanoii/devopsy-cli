@@ -29,10 +29,23 @@ func TestProjectFeatures(t *testing.T) {
 func TestServerReadyRefuseIsANamedFeature(t *testing.T) {
 	t.Parallel()
 	tg := &Target{Name: "dev", Host: "vm1", Path: "shop/dev"}
-	if needs := Needs(InheritWriteScript(tg, []string{"KEY"}, "")); !slices.Contains(needs, ServerReadyRefuseFeature) {
+	if needs := Needs(InheritWriteScript(tg, []string{"KEY"}, "", "vm1:prod")); !slices.Contains(needs, ServerReadyRefuseFeature) {
 		t.Errorf("a first release's write needs %v, not %s", needs, ServerReadyRefuseFeature)
 	}
 	if needs := Needs(UploadScript(tg, true)); slices.Contains(needs, ServerReadyRefuseFeature) {
 		t.Errorf("the upload needs %s: %v", ServerReadyRefuseFeature, needs)
+	}
+}
+
+// Every script that takes the release lock exclusively sweeps with --self, which an older
+// writer refuses as usage the script silences: it needs activity-syncs, refused before
+// anything changes. A shared hold sweeps nothing and needs none.
+func TestExclusiveLockNeedsActivitySyncs(t *testing.T) {
+	t.Parallel()
+	if needs := Needs(releaseLock(false, false)); !slices.Contains(needs, ActivitySyncsFeature) {
+		t.Errorf("an exclusive release lock needs %v, not %s", needs, ActivitySyncsFeature)
+	}
+	if needs := Needs(releaseLock(true, false)); slices.Contains(needs, ActivitySyncsFeature) {
+		t.Errorf("a shared release lock needs %s: %v", ActivitySyncsFeature, needs)
 	}
 }

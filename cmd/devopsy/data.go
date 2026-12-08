@@ -61,7 +61,16 @@ func gateBeforeStop(cwd, judged string, set []cli.Stopped) error {
 	if err != nil || len(intersect(cli.StoppedNames(set), up)) == 0 {
 		return nil
 	}
-	return checkStartBinds(judged)
+	return gateRefusal(checkStartBinds(judged))
+}
+
+// gateRefusal is the start gate's failure (checkStartBinds) before anything stops, a refusal:
+// never past a stop, where the restarts that check (startWaiting) fail.
+func gateRefusal(err error) error {
+	if err == nil {
+		return nil
+	}
+	return report.Refused(err)
 }
 
 // stopSet stops what of set runs, in one docker compose stop, so Compose
@@ -92,7 +101,7 @@ func stopSetFor(cwd string, set []cli.Stopped, record bool, snapshot string) (st
 	if len(stopped) == 0 {
 		return nil, restore, nil
 	}
-	prior, hadRecord := readSyncRecord(cwd)
+	prior, _ := readSyncRecord(cwd)
 	lines := func(rec *syncRecord) *[]string {
 		if snapshot != "" {
 			rec.snapID = snapshot
@@ -131,11 +140,7 @@ func stopSetFor(cwd string, set []cli.Stopped, record bool, snapshot string) (st
 			*l = slices.DeleteFunc(*l, func(s string) bool {
 				return slices.Contains(stopped, s) && !slices.Contains(before, s)
 			})
-			if !hadRecord && !rec.first && len(rec.stops) == 0 && len(rec.snaps) == 0 && len(rec.writers) == 0 {
-				_ = os.Remove(filepath.Join(filepath.Dir(cwd), syncState))
-				return nil
-			}
-			return rec.write(cwd)
+			return rec.save(cwd)
 		}
 		return nil
 	}

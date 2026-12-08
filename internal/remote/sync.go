@@ -8,9 +8,11 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/images"
 
 	"github.com/hanoii/devopsy-cli/internal/report"
@@ -73,7 +75,8 @@ const (
 	SyncIncompleteFile = ".devopsy-sync.incomplete"
 	// SyncWipingFile marks a reset's wipe from its start to its end (wipeData): left, the
 	// reset was cut while it took the containers down and emptied mnt, before it gave the
-	// owners back, which only a reset completes.
+	// owners back, which only a reset completes. It names that reset's sync id, for the
+	// activity's sweep.
 	SyncWipingFile = ".devopsy-sync.wiping"
 	// SyncImportingFile says an --import holds the environment's release
 	// lock (ImportScript writes it once it holds it, and removes it on
@@ -82,7 +85,9 @@ const (
 	// SyncedFile is the child's record of its last sync that completed
 	// (finish child go accepted it): its UTC time, the parent's address
 	// and whether the parent was on the child's server ("same", else
-	// "other", as the sync found it), tab separated, written by the
+	// "other", as the sync found it), and the sync's id (SyncIDEnv, which
+	// the activity's sweep tells a holder cut past its copy by: SyncedID),
+	// tab separated, written by the
 	// child's devopsy itself, so
 	// --status's "last synced" holds whatever happened to the operator's
 	// session (its log, which said it before, is saved only by a session
@@ -174,27 +179,22 @@ const (
 // first mark's: a later one keeps it), the parent's address (for an
 // import, IncompleteImport, the service's name; for a restore,
 // IncompleteRestore, the snapshot's id), the code and why, for people,
-// tab separated.
-func IncompleteLine(since, from, code, why string) string {
-	return since + "\t" + from + "\t" + code + "\t" + why + "\n"
+// and the op of the operation it marks (the activity's id, a sync's its
+// id), tab separated.
+func IncompleteLine(since, from, code, why, op string) string {
+	return since + "\t" + from + "\t" + code + "\t" + why + "\t" + op + "\n"
 }
 
-// ParseIncomplete reads IncompleteLine.
-func ParseIncomplete(s string) (since, from, code, why string) {
-	f := strings.SplitN(strings.TrimRight(s, "\n"), "\t", 4)
-	f = append(f, "", "", "", "")
-	return f[0], f[1], f[2], f[3]
-}
-
-// ParseMark is ParseIncomplete as an Incomplete.
+// ParseMark reads IncompleteLine.
 func ParseMark(s string) *Incomplete {
-	since, from, code, why := ParseIncomplete(s)
-	return &Incomplete{since, from, code, why}
+	f := strings.SplitN(strings.TrimRight(s, "\n"), "\t", 5)
+	f = append(f, "", "", "", "", "")
+	return &Incomplete{f[0], f[1], f[2], f[3], f[4]}
 }
 
 // Incomplete is a mark, parsed (ParseMark). Code is empty for a sync's
 // files no holder settled (no mark yet).
-type Incomplete struct{ Since, From, Code, Why string }
+type Incomplete struct{ Since, From, Code, Why, Op string }
 
 // IsImport reports an import's mark: From is its service.
 func (m *Incomplete) IsImport() bool { return m != nil && m.Code == IncompleteImport }
@@ -290,7 +290,8 @@ func (o *SyncOptions) wipingGuard(t *Target, result, refuse string) string {
 
 // PushRefusedExit is a push's exit when it refused before writing anything, having said
 // why (pushChecks): the operator's devopsy then says nothing more of it, and answers the
-// holder PushRefused, which says only what it restores. Between devopsy's pieces only.
+// holder PushRefused, which says only what it restores. Between devopsy's pieces only; a
+// push interrupted exits 130, which the operator answers SyncCancel.
 const PushRefusedExit = 79
 
 // PushRefused is the operator's answer to a holder whose push refused (PushRefusedExit): an
@@ -907,7 +908,8 @@ func KindsFix() report.Remedy {
 // shared/inherit.env (which every release links), so what follows reads
 // them there; otherwise they go. Then --sync-services finish, which
 // starts what was stopped (not on partial) and runs the data
-// capability's finish child.
+// capability's finish child. sync_fx is the last finish's exit: one
+// that left services down exits non-zero, LeftDownFile naming them.
 func syncFinish(projectName string) string {
 	pending := `"$` + InheritPendingEnv + `"`
 	shared := `"$base/shared/` + InheritFile + `"`
@@ -919,7 +921,7 @@ func syncFinish(projectName string) string {
   else
     rm -f ` + pending + `
   fi
-  ` + devopsyCall(projectName, []string{"--sync-services", "finish"}, false) + ` "$1"
+  ` + devopsyCall(projectName, []string{"--sync-services", "finish"}, false) + ` "$1" || { sync_fx=$?; return "$sync_fx"; }
 }
 `
 }
@@ -979,24 +981,33 @@ func syncDecision(taken, incomplete string) string {
 // end (devopsy's answer, or none), then finish with what the files say
 // was written; $status says how it went. failed says what a failure
 // means here; release is an activation's, which may be a first release
-// (syncPrepare).
+// (syncPrepare). It sets sync_r, the sync's result where it decides one,
+// and sync_step, the step it is in (prepare, copy, images, finish), for a
+// holder's activity, never act_result or act_ph: an activation runs it at
+// its own phase, and its outcome is the release's. A mark it writes goes
+// through mark_write, with its note.
 func syncBlock(projectName, failed string, release bool) string {
 	open, started, taken, incomplete := `"$base/`+SyncOpenPrefix+`$sync_id"`, `"$base/`+SyncStartedFile+`"`, `"$base/`+SyncTakenFile+`"`, `"$base/`+SyncIncompleteFile+`"`
 	// The sync's id, in the gate and in the copy's last write
 	// (DoneLine).
-	return syncFinish(projectName) + timerStart("sync_t") + `sync_id=$` + SyncIDEnv + `
+	return syncFinish(projectName) + markWrite + timerStart("sync_t") + `sync_id=$` + SyncIDEnv + `
+sync_r= sync_step= sync_fx=0
 : >"$base/` + SyncHoldingFile + `"
-` + syncKinds + `# Across servers, the host keys the push checks this server by, before
+` + syncKinds + `[ "$status" = 0 ] || sync_r=` + activity.ResultRefused + `
+# Across servers, the host keys the push checks this server by, before
 # anything stops.
 if [ "$status" = 0 ] && [ -n "${` + SyncKeyEnv + `:-}" ]; then
   sync_hostkeys=$(` + hostKeys + `)
   if [ -z "$sync_hostkeys" ]; then
     status=1
+    sync_r=` + activity.ResultRefused + `
     devopsy --say error "no ssh_host_*_key.pub in ${` + HostKeysDirEnv + `:-/etc/ssh}: the parent's server could not check it reaches this one: nothing changed" || true
   fi
 fi
 if [ "$status" = 0 ]; then
-` + syncPrepare(projectName, release) + `fi
+  sync_step=prepare
+` + syncPrepare(projectName, release) + `  [ "$status" = 0 ] || sync_r=` + activity.ResultFailed + `
+fi
 # Across servers, the key the push reaches this side with, once prepared:
 # without its gate open it does nothing. Failing, what was stopped comes back.
 if [ "$status" = 0 ] && [ -n "${` + SyncKeyEnv + `:-}" ]; then
@@ -1004,11 +1015,13 @@ if [ "$status" = 0 ] && [ -n "${` + SyncKeyEnv + `:-}" ]; then
   [ -z "${` + SyncResetEnv + `:-}" ] || sk_reset=reset
   devopsy ` + SyncKeyFlag + ` add "$sync_id" "$base" "$` + SyncToTargetEnv + `" "$sk_reset" "$` + SyncKeyEnv + `" || status=$?
   if [ "$status" != 0 ]; then
+    sync_r=` + activity.ResultFailed + `
     sync_finish abort || true
     devopsy --say error "authorizing the sync's key failed ($status): nothing changed" || true
   fi
 fi
 if [ "$status" = 0 ]; then
+  sync_step=copy
   printf '%s %s\n' "$` + SyncFromTargetEnv + `" "$sync_id" >` + open + `
 ` + syncWait() + `  # Closed first: a write that has not claimed it never starts (one
   # rename or the unlink wins), so nothing is written into what abort
@@ -1021,6 +1034,7 @@ if [ "$status" = 0 ]; then
     go.go) ;;
     *.go) devopsy --say info "the copy had completed: going on with it" || true ;;
     *.partial)
+      sync_r=` + activity.ResultFailed + `
       # Marked before the files go: a kill in between leaves one or
       # the other. A mark keeps the first one's time.
       read_mark || true
@@ -1034,10 +1048,10 @@ if [ "$status" = 0 ]; then
         devopsy --say error "the copy did not complete what the restore of snapshot $mk_from left: what it stopped stays down until a sync from a parent that copies every service of it, or a restore, completes, and ` + failed + `" || true
       elif [ -e ` + taken + ` ] && [ -e "$base/` + SyncWipingFile + `" ]; then
         devopsy --say error "the reset was cut while it wiped the data: its containers may be gone and its data partly emptied, only a reset completes it, and ` + failed + `" ` + sayRemedies(ResetFix("${"+SyncToHintEnv+":-$"+SyncToTargetEnv+"}")) + ` || true
-        printf '%s\t%s\t` + IncompleteCopy + `\t%s\n' "$sync_since" "${sync_from:-$` + SyncFromTargetEnv + `}" "the reset from ${sync_from:-$` + SyncFromTargetEnv + `} was cut in its wipe" >` + incomplete + ` || true
+        mark_write ` + IncompleteCopy + ` "$sync_since" "${sync_from:-$` + SyncFromTargetEnv + `}" "the reset from ${sync_from:-$` + SyncFromTargetEnv + `} was cut in its wipe"
       elif [ -e ` + taken + ` ]; then
         devopsy --say error "the copy was cut: the services it stopped stay down until a sync completes, and ` + failed + `" || true
-        printf '%s\t%s\t` + IncompleteCopy + `\t%s\n' "$sync_since" "${sync_from:-$` + SyncFromTargetEnv + `}" "the copy from ${sync_from:-$` + SyncFromTargetEnv + `} was cut: the data is partly the parent's, partly what it was" >` + incomplete + ` || true
+        mark_write ` + IncompleteCopy + ` "$sync_since" "${sync_from:-$` + SyncFromTargetEnv + `}" "the copy from ${sync_from:-$` + SyncFromTargetEnv + `} was cut: the data is partly the parent's, partly what it was"
       elif [ "$mk_kind" = ` + IncompleteImport + ` ]; then
         devopsy --say error "nothing was copied, and the data is still from an import of $mk_from that did not complete: what it stopped stays down until a sync writes that service, and ` + failed + `" || true
       elif [ "$mk_kind" = ` + IncompleteRestore + ` ]; then
@@ -1047,11 +1061,20 @@ if [ "$status" = 0 ]; then
       fi
       ;;
     *)
-      if [ "$reply" = ` + PushRefused + ` ]; then
-        devopsy --say info "nothing was copied: what the sync stopped starts again, and ` + failed + `" || true
-      else
-        devopsy --say error "the copy from the parent failed before writing anything: restoring what was stopped, and ` + failed + `" || true
-      fi ;;
+      # Nothing written: the answer says why (cancel on an interrupt, read as abort; none, the
+      # session gone).
+      case $reply in
+        ` + PushRefused + `)
+          sync_r=` + activity.ResultRefused + `
+          devopsy --say info "nothing was copied: what the sync stopped starts again, and ` + failed + `" || true ;;
+        ` + SyncCancel + `)
+          sync_r=` + activity.ResultCancelled + `
+          devopsy --say info "interrupted before anything was copied: what the sync stopped starts again, and ` + failed + `" || true ;;
+        *)
+          sync_r=` + activity.ResultFailed + `
+          [ -n "$reply" ] || sync_r=` + activity.ResultCancelled + `
+          devopsy --say error "the copy from the parent failed before writing anything: restoring what was stopped, and ` + failed + `" || true ;;
+      esac ;;
   esac
   # finish partial ends what the record names, then it goes.
   if [ "$sync_word" = go ]; then
@@ -1059,6 +1082,7 @@ if [ "$status" = 0 ]; then
     # sync-done, what lands it: images.Land), whatever the answer or
     # finish child go says, before finish starts the services on it.
     if [ -n "${` + images.SyncImagesEnv + `:-}" ]; then
+      sync_step=images
       sd_why=
       if image_lock shared syncing; then
         sd_why=$(img sync-done "$base" "$rel") || status=$?
@@ -1072,14 +1096,30 @@ if [ "$status" = 0 ]; then
       if [ "$status" != 0 ]; then
         # Nothing runs on it (one policy: images.Landing).
         sd_why="the copy is complete, but ${sd_why:-its history did not land}"
+        sync_r=` + activity.ResultFailed + `
         devopsy --say error "$sd_why ($status): the services stay down until a sync completes" || true
-        printf '%s\t%s\t` + IncompleteFinish + `\t%s\n' "$(date -u '+%Y-%m-%d %H:%M:%S')" "$` + SyncFromTargetEnv + `" "$sd_why" >` + incomplete + ` || true
+        mark_write ` + IncompleteFinish + ` "$(date -u '+%Y-%m-%d %H:%M:%S')" "$` + SyncFromTargetEnv + `" "$sd_why"
         sync_finish partial || true
       fi
     fi
-    [ "$status" != 0 ] || sync_finish go || status=$?
+    if [ "$status" = 0 ]; then
+      sync_step=finish
+      sync_finish go || status=$?
+      # Its services not started again once the copy completed (LeftDownExit): the data is
+      # the parent's, what stayed down in LeftDownFile.
+      case $status in
+        0) ;;
+        ` + strconv.Itoa(LeftDownExit) + `) sync_r=` + activity.ResultLiveServicesDown + ` ;;
+        *) sync_r=` + activity.ResultFailed + ` ;;
+      esac
+    fi
   else
-    sync_finish "$sync_word" || true
+    # A finish that fails after a refusal or a cancel ends the sync failed in its finish, as
+    # the push's does: refused or cancelled says its restore went through. An earlier failure
+    # keeps its own step.
+    sync_finish "$sync_word" || case $sync_r in
+      ` + activity.ResultRefused + `|` + activity.ResultCancelled + `) sync_r=` + activity.ResultFailed + ` sync_step=finish ;;
+    esac
     status=1
   fi
   rm -f ` + taken + `
@@ -1089,6 +1129,19 @@ fi
 rm -f "$base/` + SyncHoldingFile + `"
 [ "$status" != 0 ] || ` + sayTook("sync_t", `"data synced"`) + syncRestorePipe
 }
+
+// markWrite is mark_write <code> <since> <from> <why>, the one way syncBlock marks the child's
+// data (SyncIncompleteFile, its fields in its order, the sync's id its op), the marked note
+// after it, in the operation of the script that runs the block (a holder's, a release's).
+var markWrite = `mark_write() {
+  printf '%s\t%s\t%s\t%s\t%s\n' "$2" "$3" "$1" "$4" "$sync_id" >"$base/` + SyncIncompleteFile + `" || return 0
+  act_note ` + activity.KindMarked + ` --mark "$1" --parent "$3"
+}
+`
+
+// SyncCancel is the operator's answer to a holder on an interrupt (runSyncSession): the holder
+// reads it as abort, and where nothing was written, its sync ends cancelled.
+const SyncCancel = "cancel"
 
 // syncRestorePipe ends syncPrepare's SIGPIPE exemption, before the run
 // step, which runs as release steps always do, and the sync's variables
@@ -1131,42 +1184,75 @@ var trimSyncLog = fmt.Sprintf(`{ [ ! -f "$base/.devopsy-sync.log" ] || [ "$(wc -
 // go or abort, finishes and, with run, runs the run step of the release
 // (its own config's release:, --release-steps release run: what is
 // deployed decides, never the checkout). o says where from (From, the
-// parent's address).
+// parent's address). Its activity is the sync's or the reset's, its
+// parent o.From, written into the script (SyncFromTargetEnv is exported
+// only once it is disarmed), started before its lock: a lock given up is
+// busy.
 func HolderScript(t *Target, projectName string, o *SyncOptions, run bool) string {
+	kind := activity.KindSync
+	if o.Reset {
+		kind = activity.KindReset
+	}
+	refuse := `{ act_checked $?; ` + saidOutcome("nothing changed") + `; exit "$act_cx"; }`
 	s := "set -eu\n" + NoExit255 + basePrelude(t) + `if ` + plainDir + `; then
   devopsy --say error "$base is a plain devopsy directory, not managed with releases: nothing to sync into"
   exit 1
 fi
 [ -d "$base/current/.devopsy" ] || { ` + noCurrentSays(t) + `; exit 1; }
+` + activityHelpers(kind, t.Path) + `# The step syncBlock was in, or its result, where the script exits with none of its own.
+act_pre_end() {
+  [ -z "$act_r" ] || return 0
+  if [ -n "${sync_r:-}" ]; then
+    act_result "$sync_r" "$sync_step"
+  elif [ -n "${sync_step:-}" ]; then
+    act_ph=$sync_step
+  fi
+}
+act_start --parent ` + Quote(o.From) + `
 ` + releaseImages(projectName, t) + watchSession(true) + releaseLock(false, false) + `exec 1>&2
 # A child's first release failing while this waited takes current away.
-[ -d "$base/current/.devopsy" ] || { devopsy --say error "$base has no current release any more: its release failed while this sync waited"; exit 1; }
-` + o.wipingGuard(t, "", "exit 1") + `
+[ -d "$base/current/.devopsy" ] || { act_result ` + activity.ResultRefused + `; devopsy --say error "$base has no current release any more: its release failed while this sync waited"; exit 1; }
+` + o.wipingGuard(t, activity.ResultRefused, "exit 1") + `
 id=$(readlink "$base/current"); id=${id#releases/}; id=${id%/` + CodeDir + `}
 rel="$base/releases/$id"
-` + o.sameServerExport() + recoverFetch + startChecks(projectName, run, InheritPendingEnv+`="$base"/`+Quote(SyncInheritPending(o.ID))+" ", nothingSaid("nothing changed"), append([]string{"--sync"}, o.againFlags()...)...) + o.imagesExport() + `# Before anything stops, still armed: the child's data services'
+act_ph=check
+` + o.sameServerExport() + recoverFetch + startChecks(projectName, run, InheritPendingEnv+`="$base"/`+Quote(SyncInheritPending(o.ID))+" ", refuse, append([]string{"--sync"}, o.againFlags()...)...) + o.imagesExport() + `# Before anything stops, still armed: the child's data services'
 # versions and tags must allow the parent's data (img sync-check), as
 # their labels read with the pending inherited variables: an abort or a
 # session gone meanwhile ends this, nothing stopped.
 if [ -n "${` + images.SyncImagesEnv + `:-}" ]` + o.resetOr() + `; then
   image_lock shared syncing || exit $?
   sc=0
-  (export ` + InheritPendingEnv + `="$base"/` + Quote(SyncInheritPending(o.ID)) + `; ` + o.resetExport() + `img sync-check ` + o.againArg() + `"$rel") || sc=$?
+  (export ` + InheritPendingEnv + `="$base"/` + Quote(SyncInheritPending(o.ID)) + `; ` + o.resetExport() + `img_checked sync-check ` + o.againArg() + `"$rel") || sc=$?
   image_unlock
   # Its every refusal says "nothing changed" itself (CheckLanding).
-  [ "$sc" = 0 ] || exit "$sc"
+  [ "$sc" = 0 ] || { ` + actChecked(`"$sc"`) + `; }
 fi
 # Armed only while it waits for the lock and its check, when
 # nothing changed yet: a session gone then ends it; from here on it
 # restores on its own. With a heartbeat, disarmed only on the session's
 # next byte (waitBeat): a session that went silent while this waited
 # ends it too, never noticed only once the services are stopped.
-` + waitBeat(`{ devopsy --say error "the session ended while this waited for the release lock or its check: nothing changed"; exit 1; }`) + `# A holder its watcher ended while it waited leaves its .fired.
+` + waitBeat(`{ act_result `+activity.ResultCancelled+`; devopsy --say error "the session ended while this waited for the release lock or its check: nothing changed"; exit 1; }`) + `# A holder its watcher ended while it waited leaves its .fired.
 rm -f "$ws_armed.off" "$base"/.devopsy-watch.*.fired
 devopsy --say info "syncing into $id"
 ` + o.exports(t) + `cd "$base/current"
 status=0
-` + syncBlock(projectName, "the run step does not run", false) + `[ "$status" = 0 ] || exit "$status"
+act_ph=run
+# A left-down file is a finish's of this holder alone: one an earlier holder, killed before it
+# read its own, left goes first (the release lock is held exclusively).
+rm -f "$base/` + LeftDownFile + `"
+` + syncBlock(projectName, "the run step does not run", false) + `# The sync's result, as syncBlock decided it. Services its finish left down (LeftDownFile, read
+# only when that finish exited non-zero, whatever the copy) are noted and on its end:
+# live-services-down only after a complete copy its finish accepted, else failed in its finish,
+# never cancelled or refused; the run step does not run.
+if [ "$sync_fx" != 0 ] && [ -e "$base/` + LeftDownFile + `" ]; then
+  act_left_down ` + strconv.Itoa(LeftDownExit) + ` || true
+  [ "$sync_r" = ` + activity.ResultLiveServicesDown + ` ] || { sync_r=` + activity.ResultFailed + `; sync_step=finish; }
+fi
+[ "$status" != ` + strconv.Itoa(LeftDownExit) + ` ] || status=1
+[ -z "$sync_r" ] || act_result "$sync_r" "$sync_step"
+[ "$status" = 0 ] || exit "$status"
 `
 	if run {
 		// The run step goes on whatever happens to the session, after
@@ -1175,6 +1261,7 @@ status=0
 trap '' PIPE
 ` + followOutput
 		s += "rs=0\n" + devopsyCall(projectName, []string{"--release-steps", "release", "run"}, false) + " || rs=$?\n"
+		s += "[ \"$rs\" = 0 ] || act_result " + activity.ResultLiveStepFailed + " run\n"
 		// What ran on the data, as after a release's run step; and an
 		// activation cut off past its switch has had its run step now,
 		// the one it skipped (clearCut).
@@ -1310,9 +1397,11 @@ export ` + ImportEndEnv + "=" + Quote(end) + "\n" + acceptLine + devopsyCall(pro
 
 // settleNeeded succeeds when something killed outright left what
 // --sync-services settle settles ($base set): a sync's record, claimed or
-// taken, or its gate alone (its key would answer while it stays), or a
-// take's or an operation's recorded stops.
-var settleNeeded = `{ [ -e "$base/` + SyncStartedFile + `" ] || [ -e "$base/` + SyncTakenFile + `" ] || ls "$base"/` + SyncOpenPrefix + `* >/dev/null 2>&1 || grep -q -e '^snapshot ' -e '^stop ' "$base/` + SyncStateFile + `" 2>/dev/null; }`
+// taken, or its gate alone (its key would answer while it stays), a
+// take's or an operation's recorded stops, the services a finish go
+// could not make, or a sync's facts (its sync and first lines) a holder
+// killed outright left in the record.
+var settleNeeded = `{ [ -e "$base/` + SyncStartedFile + `" ] || [ -e "$base/` + SyncTakenFile + `" ] || ls "$base"/` + SyncOpenPrefix + `* >/dev/null 2>&1 || grep -q -e '^snapshot ' -e '^stop ' -e '^make ' -e '^sync ' -e '^first$' "$base/` + SyncStateFile + `" 2>/dev/null; }`
 
 // ResolvedCheckScript is --import <service> --resolved's first session,
 // read-only: "importing" while an import holds the lock, "settle" for

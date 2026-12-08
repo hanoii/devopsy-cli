@@ -123,7 +123,7 @@ func inheritVars(ctx context.Context, job *syncJob, rlog *releaseLog, pending bo
 	// Its code kept: a wait for the child's lock that gave up, the first wait of every sync,
 	// exits remote.LockGaveUpExit, nothing changed.
 	cut.failed = fmt.Sprintf("could not write @%s's inherited variables", targetRef(c))
-	if _, err := gatedSession(c, remote.InheritWriteScript(c, takes, pendingID), strings.NewReader(remote.GatedInput(lines.String())), &res, cut); err != nil {
+	if _, err := gatedSession(c, remote.InheritWriteScript(c, takes, pendingID, p.Address), strings.NewReader(remote.GatedInput(lines.String())), &res, cut); err != nil {
 		return err
 	}
 	takes, shadowed := remote.ParseInheritWritten(res.String())
