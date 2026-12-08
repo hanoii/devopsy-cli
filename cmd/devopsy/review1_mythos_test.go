@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
+	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/testfile"
 )
 
@@ -87,5 +89,81 @@ func TestReview1MythosAbandonedDestroyIsEndedWhileItsEnvironmentLives(t *testing
 	left, _ := filepath.Glob(filepath.Join(destroysOf(s, "prod"), activity.RecordPrefix+"*"))
 	if e == nil || len(left) != 0 {
 		t.Errorf("a destroy abandoned at its lock wait, its environment released again since: its end %+v, its records left %v; want its own cancelled, or a cut by the release's sweep, and no record", e, left)
+	}
+}
+
+// Bug: a destroy sweeps its environment's records first thing, before its locks, when what a
+// destroy killed outright started may still run and hold that one's record locked (the script's
+// children inherit fd 4, as they do the release lock on fd 9: its --destroy-data, its rm -rf).
+// The next destroy then takes the record for a live one's, waits for the release lock those
+// children hold, removes the environment and never looks again: the cut destroy's start has no
+// end, and its record stays beside server.yaml with no destroy left to sweep it. Every other
+// kind is swept under the release lock, which nothing a cut operation started still holds.
+func TestReview1MythosCutDestroySweptOnceItsChildrenEnded(t *testing.T) {
+	t.Parallel()
+	flock, err := exec.LookPath("flock")
+	if err != nil {
+		t.Skip("no flock")
+	}
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	shared, err := syncBinOnce()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The first emptying of mnt holds until the test lets it go.
+	hold := filepath.Join(t.TempDir(), "hold")
+	replaceFake(t, filepath.Join(filepath.Dir(s.root), "bin", "docker"), "#!/bin/sh\n"+testfile.Waits+
+		"case \"$*\" in \"run --rm --name devopsy-destroy-\"*) if [ ! -e \"$FAKE_HOLD_DESTROY.go\" ]; then : >\"$FAKE_HOLD_DESTROY\"; waitFor \"$FAKE_HOLD_DESTROY.go\"; fi ;; esac\n"+
+		"exec "+remote.Quote(filepath.Join(shared, "docker"))+" \"$@\"\n")
+	env := []string{"FAKE_REAL_FLOCK=" + flock, "FAKE_HOLD_DESTROY=" + hold}
+	before := len(activityLines(t, host))
+	first, firstSaid := s.start(env, nil, "@prod", "--destroy", "--yes")
+	firstDone := make(chan struct{})
+	go func() { _ = first.Wait(); close(firstDone) }()
+	let := func() { write(t, hold+".go", "", 0o644) }
+	defer let()
+	for start := time.Now(); !fileExists(hold); time.Sleep(50 * time.Millisecond) {
+		if time.Since(start) > startWait {
+			t.Fatalf("the destroy never emptied its mnt:\n%s", firstSaid.String())
+		}
+	}
+	// Its script killed outright, its --destroy-data left running.
+	pid := destroyRecordPid(t, s, "prod")
+	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	// The next destroy, while what the first started still runs: it waits for the release lock.
+	second, secondSaid := s.start(env, nil, "@prod", "--destroy", "--yes")
+	secondDone := make(chan struct{})
+	go func() { _ = second.Wait(); close(secondDone) }()
+	for start := time.Now(); !strings.Contains(secondSaid.String(), "waiting for the release running on"); time.Sleep(50 * time.Millisecond) {
+		if time.Since(start) > startWait {
+			let()
+			<-secondDone
+			t.Fatalf("the next destroy never waited for the release lock the first's children hold:\n%s", secondSaid.String())
+		}
+	}
+	let()
+	for _, c := range []struct {
+		name string
+		done chan struct{}
+		cmd  *exec.Cmd
+	}{{"the next destroy", secondDone, second}, {"the first destroy's session", firstDone, first}} {
+		select {
+		case <-c.done:
+		case <-time.After(startWait):
+			_ = c.cmd.Process.Kill()
+			<-c.done
+			t.Fatalf("%s never ended:\n%s\n---\n%s", c.name, firstSaid.String(), secondSaid.String())
+		}
+	}
+	if second.ProcessState.ExitCode() != 0 || fileExists(filepath.Join(s.root, "shop", "prod")) {
+		t.Fatalf("the next destroy (%d):\n%s", second.ProcessState.ExitCode(), secondSaid.String())
+	}
+	e := destroyEndOf(activityLines(t, host)[before:], pid)
+	left, _ := filepath.Glob(filepath.Join(destroysOf(s, "prod"), activity.RecordPrefix+"*"))
+	if e == nil || e.Result != activity.ResultCut || len(left) != 0 {
+		t.Errorf("a destroy killed outright, the next destroy run while its children still ran: its end %+v, its records left %v; want it cut, by the destroy that then removed the environment, and no record", e, left)
 	}
 }
