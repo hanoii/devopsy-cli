@@ -85,8 +85,8 @@ func TestRollbackTarget(t *testing.T) {
 	}
 }
 
-// Every id is checked before anything goes, one gone or current refused (ErrRefused); then each
-// with its images, each told once it went.
+// Every id is checked before anything goes, one gone or current refused (ErrRefused), said as
+// one error and its outcome; then each with its images, each told once it went.
 func TestRemoveReleases(t *testing.T) {
 	t.Parallel()
 	d := newFake()
@@ -94,8 +94,13 @@ func TestRemoveReleases(t *testing.T) {
 	s := &Set{Docker: d, Name: "app-prod", Left: filepath.Join(t.TempDir(), LeftFile), Out: &out}
 	base := layout(t, "3", "1", "2", "3")
 	for _, ids := range [][]string{{"1", "3"}, {"1", "8"}} {
+		out.Reset()
 		if err := s.RemoveReleases(base, ids, false, false, func(id string) { t.Errorf("%s went", id) }); !errors.Is(err, ErrRefused) || !exists(filepath.Join(base, "releases", "1")) {
 			t.Errorf("%v: not refused (%v)\n%s", ids, err, out.String())
+		}
+		// One error, the refusal's, its outcome after it.
+		if strings.Count(out.String(), "devopsy: error: ") != 1 || !strings.HasSuffix(out.String(), "devopsy: nothing removed\n") {
+			t.Errorf("%v: said\n%s", ids, out.String())
 		}
 	}
 	var went []string

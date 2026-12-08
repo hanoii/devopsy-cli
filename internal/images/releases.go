@@ -126,18 +126,26 @@ func (s *Set) RemoveReleases(base string, ids []string, quiet, goneOK bool, went
 	for _, r := range releases(base) {
 		rs[r.id] = r
 	}
+	// A refusal is the removal's one error, its outcome after it; a pruning's goes on, a warning.
+	refuse := func(why string) error {
+		if quiet {
+			s.say(report.WarnLevel, "%s: nothing pruned", why)
+		} else {
+			s.say(report.ErrorLevel, "%s", why)
+			s.say(report.InfoLevel, "nothing removed")
+		}
+		return fmt.Errorf("%s: %w", why, ErrRefused)
+	}
 	for _, id := range ids {
 		r, ok := rs[id]
 		if !ok && goneOK {
 			continue
 		}
 		if !ok {
-			s.say(report.WarnLevel, "release %s is gone: nothing removed", id)
-			return fmt.Errorf("release %s is gone: %w", id, ErrRefused)
+			return refuse("release " + id + " is gone")
 		}
 		if r.current {
-			s.say(report.WarnLevel, "release %s is current: nothing removed", id)
-			return fmt.Errorf("release %s is current: %w", id, ErrRefused)
+			return refuse("release " + id + " is current")
 		}
 	}
 	var failed []string
