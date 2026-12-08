@@ -551,3 +551,33 @@ func TestActivitySweepOfAResetBesideAnothersWipe(t *testing.T) {
 		}
 	}
 }
+
+// A start never replaces a record: one under its name already, an earlier process's of the same
+// pid, is ended cut with no place first, for a script's start and a Go operation's alike
+// (endEarlier); with none there, nothing is written.
+func TestEndEarlierRecord(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	g := activity.Log{Path: filepath.Join(dir, "activity.log")}
+	write(t, g.Path, "", 0o600)
+	pid := goneProcess(t)
+	record := filepath.Join(dir, activity.RecordName(activity.KindSnapshotRemove, pid))
+	endEarlier(g, record)
+	if got := readString(g.Path); got != "" {
+		t.Fatalf("no record, yet the log has %q", got)
+	}
+	write(t, record, "", 0o600)
+	if err := activity.WriteRecord(record, activity.Line{T: activity.Time(time.Now()), Op: "1764597611.000001", Kind: activity.KindSnapshotRemove, Phase: activity.PhaseStart, Env: "shop/prod", Pid: pid}); err != nil {
+		t.Fatal(err)
+	}
+	endEarlier(g, record)
+	var ends []activity.Line
+	for _, raw := range strings.Split(strings.TrimSpace(readString(g.Path)), "\n") {
+		if e := activity.Parse(raw); e.Parsed && e.Line.Phase == activity.PhaseEnd {
+			ends = append(ends, e.Line)
+		}
+	}
+	if len(ends) != 1 || ends[0].Result != activity.ResultCut || ends[0].At != "" || ends[0].Op != "1764597611.000001" || fileExists(record) {
+		t.Errorf("an earlier record under the name: ends %+v, record left %v", ends, fileExists(record))
+	}
+}

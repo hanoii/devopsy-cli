@@ -110,11 +110,7 @@ func activityStart(args []string) int {
 	l.T, l.Pid, l.Env, l.Release, l.Snapshot, l.V = activity.Time(time.Now()), activityPid(opts["pid"]), opts["env"], opts["release"], opts["snapshot"], version
 	setSides(&l, opts["parent"], "")
 	record := opts["record"]
-	// A record under its name already is an earlier process's of the same pid (a reboot, its
-	// pid reused): ended first, as cut where nothing says more, so no start replaces another.
-	if fi, err := os.Lstat(record); err == nil && fi.Mode().IsRegular() {
-		g.End(record, time.Now(), func(l *activity.Line) { l.Result, l.At, l.Took = activity.ResultCut, "", nil })
-	}
+	endEarlier(g, record)
 	if activity.WriteRecord(record+activity.NewSuffix, l) != nil || os.Rename(record+activity.NewSuffix, record) != nil {
 		// No record: no start either, and nothing ends it.
 		return remote.ActivityOffExit
@@ -548,6 +544,7 @@ func startOp(projectDir, base, kind string, set func(*activity.Line)) *goOp {
 	if set != nil {
 		set(&l)
 	}
+	endEarlier(g, record)
 	if activity.WriteRecord(made, l) != nil || os.Rename(made, record) != nil {
 		f.Close()
 		_ = os.Remove(made)
@@ -556,6 +553,15 @@ func startOp(projectDir, base, kind string, set func(*activity.Line)) *goOp {
 	g.Append(l)
 	op.record, op.f = record, f
 	return op
+}
+
+// endEarlier ends a record already under record's name, an earlier process's of the same pid (a
+// reboot, its pid reused), as cut where nothing says more, before a start takes that name: no
+// start replaces another, a script's (activityStart) or a Go operation's (startOp).
+func endEarlier(g activity.Log, record string) {
+	if fi, err := os.Lstat(record); err == nil && fi.Mode().IsRegular() {
+		g.End(record, time.Now(), func(l *activity.Line) { l.Result, l.At, l.Took = activity.ResultCut, "", nil })
+	}
 }
 
 // envPathOf is the environment at base in its directory form (an activity line's env): base
