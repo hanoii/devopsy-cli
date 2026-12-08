@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -208,5 +209,68 @@ func TestActivitySyncsE2E(t *testing.T) {
 				t.Errorf("open on %s after the next sync: %s", a, e.Raw)
 			}
 		}
+	}
+}
+
+// The activity of the data's operations on a real server: a take, an export piped into an
+// import of the same service, and a snapshot's export piped into its import, each one
+// operation that ends ok, the import's mark written and cleared, the snapshot imported under a
+// new id.
+func TestActivityDataE2E(t *testing.T) {
+	activityLog(t)
+	dir := snapshotProject(t, "actdata", "{}")
+	if out, code := op(t, dir, "devopsy @prod --release"); code != 0 {
+		t.Fatalf("prod (%d):\n%s", code, out)
+	}
+	last := func() []string {
+		ops, order := opLines(t, dir, "@prod")
+		return ops[order[len(order)-1]]
+	}
+	out, code := op(t, dir, "devopsy @prod --snapshot")
+	m := takenID.FindStringSubmatch(out)
+	if code != 0 || m == nil {
+		t.Fatalf("take (%d):\n%s", code, out)
+	}
+	if got, want := strings.Join(last(), ", "), "snapshot start, snapshot end ok"; got != want {
+		t.Errorf("the take: %q, want %q", got, want)
+	}
+	es := activityJSON(t, dir, "@prod")
+	if l := es[len(es)-1].Line; l.Snapshot != m[1] || l.Release == "" {
+		t.Errorf("the take's end: %+v", l)
+	}
+
+	if out, code := op(t, dir, "devopsy @prod --export db | devopsy @prod --import db --yes"); code != 0 {
+		t.Fatalf("an export into an import (%d):\n%s", code, out)
+	}
+	ops, order := opLines(t, dir, "@prod")
+	if len(order) < 2 {
+		t.Fatalf("the export and the import: %q", ops)
+	}
+	pair := []string{strings.Join(ops[order[len(order)-2]], ", "), strings.Join(ops[order[len(order)-1]], ", ")}
+	slices.Sort(pair)
+	if got, want := strings.Join(pair, " | "), "export start, export end ok | import start, marked note, cleared note, import end ok"; got != want {
+		t.Errorf("an export into an import: %q, want %q", got, want)
+	}
+
+	if out, code := op(t, dir, "devopsy @prod --snapshots export "+m[1]+" | devopsy @prod --snapshots import"); code != 0 {
+		t.Fatalf("a snapshot's export into an import (%d):\n%s", code, out)
+	}
+	ops, order = opLines(t, dir, "@prod")
+	pair = []string{strings.Join(ops[order[len(order)-2]], ", "), strings.Join(ops[order[len(order)-1]], ", ")}
+	slices.Sort(pair)
+	if got, want := strings.Join(pair, " | "), "snapshot-export start, snapshot-export end ok | snapshot-import start, snapshot-import end ok"; got != want {
+		t.Errorf("a snapshot's export into an import: %q, want %q", got, want)
+	}
+	imported := ""
+	for _, e := range activityJSON(t, dir, "@prod") {
+		if e.Open != "" {
+			t.Errorf("open after them: %s", e.Raw)
+		}
+		if e.Line.Kind == activity.KindSnapshotImport && e.Line.Phase == activity.PhaseEnd {
+			imported = e.Line.Snapshot
+		}
+	}
+	if imported == "" || imported == m[1] {
+		t.Errorf("the snapshot imported as %q, from %s", imported, m[1])
 	}
 }

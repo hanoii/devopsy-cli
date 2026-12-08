@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -18,12 +19,17 @@ import (
 
 // cutRun runs devopsy bounded: a killed script's children may hold its output.
 func cutRun(s *syncSetup, extra []string, args ...string) (string, int) {
+	return cutRunIn(s, extra, nil, args...)
+}
+
+// cutRunIn is cutRun with stdin.
+func cutRunIn(s *syncSetup, extra []string, stdin []byte, args ...string) (string, int) {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, binary, args...)
 	cmd.Dir = s.project
 	cmd.Env = append(append([]string{}, s.env...), extra...)
-	cmd.Stdin = strings.NewReader("")
+	cmd.Stdin = bytes.NewReader(stdin)
 	cmd.WaitDelay = 2 * time.Second
 	out, _ := cmd.CombinedOutput()
 	return string(out), cmd.ProcessState.ExitCode()
@@ -175,8 +181,10 @@ func TestLeftDownStartFailsStaysRecorded(t *testing.T) {
 // happens: current is a whole release, and the next release settles what is
 // left and goes through with nothing left down, marked or cut; the activity
 // log has one end for each operation it started (a sync's holder and its
-// push each), its own or the next lock-taker's cut. Hundreds of
-// runs, so only when DEVOPSY_TEST_CUTS is set (e2e.yml).
+// push each), its own or the next lock-taker's cut. A data operation is cut
+// the same way, a take's own cut ended by the next take, which holds the
+// snapshot lock its sweep needs. Hundreds of runs, so only when
+// DEVOPSY_TEST_CUTS is set (e2e.yml).
 func TestActivationCuts(t *testing.T) {
 	t.Parallel()
 	if os.Getenv("DEVOPSY_TEST_CUTS") == "" {
@@ -186,36 +194,62 @@ func TestActivationCuts(t *testing.T) {
 	if runtime.GOOS == "linux" {
 		how = append(how, "kill")
 	}
+	// A snapshot to import, taken once from a setup of its own.
+	var exported []byte
+	snapshotTar := func(s *syncSetup) []byte {
+		if exported == nil {
+			out, code := s.run(nil, "@prod", "--snapshot")
+			m := snapshotID.FindStringSubmatch(out)
+			if code != 0 || m == nil {
+				s.t.Fatalf("take (%d):\n%s", code, out)
+			}
+			var errs string
+			if exported, errs, code = s.runIO(nil, nil, "@prod", "--snapshots", "export", m[1]); code != 0 {
+				s.t.Fatalf("export (%d):\n%s", code, errs)
+			}
+		}
+		return exported
+	}
 	modes := map[string]struct {
 		config string
 		env    string
 		args   func(s *syncSetup) []string
+		// stdin is what the command reads, none when nil.
+		stdin func(s *syncSetup) []byte
+		// next is what settles a cut before the next release, when the release alone does not.
+		next []string
 	}{
-		"release":  {"", "prod", func(*syncSetup) []string { return []string{"--release"} }},
-		"snapshot": {"{snapshots: {release: true, mirror: true}}", "prod", func(*syncSetup) []string { return []string{"--release"} }},
-		"rollback": {"{rollback: deploy}", "prod", func(*syncSetup) []string { return []string{"--rollback", "--yes"} }},
-		"sync": {"", "dev", func(s *syncSetup) []string {
+		"take":   {config: "", env: "prod", args: func(*syncSetup) []string { return []string{"--snapshot"} }, next: []string{"--snapshot"}},
+		"export": {config: "", env: "prod", args: func(*syncSetup) []string { return []string{"--export", "db"} }},
+		"import": {config: "", env: "prod", args: func(*syncSetup) []string { return []string{"--import", "db", "--yes"} }, stdin: func(s *syncSetup) []byte {
+			return tarOf(s.t, map[string]string{"db/ibdata": "rows\n"})
+		}},
+		"snapshot-import": {config: "", env: "prod", args: func(*syncSetup) []string { return []string{"--snapshots", "import"} }, stdin: snapshotTar, next: []string{"--snapshot"}},
+		"release":         {config: "", env: "prod", args: func(*syncSetup) []string { return []string{"--release"} }},
+		"snapshot":        {config: "{snapshots: {release: true, mirror: true}}", env: "prod", args: func(*syncSetup) []string { return []string{"--release"} }},
+		"rollback":        {config: "{rollback: deploy}", env: "prod", args: func(*syncSetup) []string { return []string{"--rollback", "--yes"} }},
+		"sync": {config: "", env: "dev", args: func(s *syncSetup) []string {
 			if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
 				s.t.Fatalf("dev's release (%d):\n%s", code, out)
 			}
 			s.logs()
 			return []string{"--sync", "--yes"}
 		}},
-		"reset": {"", "dev", func(s *syncSetup) []string {
+		"reset": {config: "", env: "dev", args: func(s *syncSetup) []string {
 			if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
 				s.t.Fatalf("dev's release (%d):\n%s", code, out)
 			}
 			s.logs()
 			return []string{"--reset", "--yes"}
 		}},
-		"release-sync": {"", "dev", func(s *syncSetup) []string {
+		"release-sync": {config: "", env: "dev", args: func(s *syncSetup) []string {
 			if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
 				s.t.Fatalf("dev's release (%d):\n%s", code, out)
 			}
 			s.logs()
 			return []string{"--release-sync", "--yes"}
 		}},
-		"restore": {"", "prod", func(s *syncSetup) []string {
+		"restore": {config: "", env: "prod", args: func(s *syncSetup) []string {
 			out, code := s.run(nil, "@prod", "--snapshot")
 			m := snapshotID.FindStringSubmatch(out)
 			if code != 0 || m == nil {
@@ -237,7 +271,11 @@ func TestActivationCuts(t *testing.T) {
 		// How many calls this mode makes.
 		s, _ := setup(t, m.config)
 		count := filepath.Join(t.TempDir(), "count")
-		if out, code := cutRun(s, []string{"FAKE_CUT_COUNT=" + count}, append([]string{"@" + m.env}, m.args(s)...)...); code != 0 {
+		var stdin []byte
+		if m.stdin != nil {
+			stdin = m.stdin(s)
+		}
+		if out, code := cutRunIn(s, []string{"FAKE_CUT_COUNT=" + count}, stdin, append([]string{"@" + m.env}, m.args(s)...)...); code != 0 {
 			t.Fatalf("%s (%d):\n%s", name, code, out)
 		}
 		s.waitReleaseTars()
@@ -249,11 +287,15 @@ func TestActivationCuts(t *testing.T) {
 					t.Parallel()
 					s, host := setup(t, m.config)
 					args := m.args(s)
+					var stdin []byte
+					if m.stdin != nil {
+						stdin = m.stdin(s)
+					}
 					from := len(activityLines(t, host))
 					base := filepath.Join(s.root, "shop", m.env)
 					was := s.current(m.env)
 					count := filepath.Join(t.TempDir(), "count")
-					out, code := cutRun(s, []string{"FAKE_CUT_COUNT=" + count, fmt.Sprintf("FAKE_CUT_AT=%d", at), "FAKE_CUT_HOW=" + h}, append([]string{"@" + m.env}, args...)...)
+					out, code := cutRunIn(s, []string{"FAKE_CUT_COUNT=" + count, fmt.Sprintf("FAKE_CUT_AT=%d", at), "FAKE_CUT_HOW=" + h}, stdin, append([]string{"@" + m.env}, args...)...)
 					to := len(activityLines(t, host))
 					cutAt := readString(count)
 					if n := strings.Split(strings.TrimSpace(cutAt), "\n"); len(n) >= at {
@@ -284,6 +326,8 @@ func TestActivationCuts(t *testing.T) {
 						way := []string{"--sync", "--yes"}
 						if mark := readMark(base); mark != nil && mark.IsRestore() {
 							way = []string{"--snapshots", "restore", mark.From, "--yes"}
+						} else if mark.IsImport() {
+							way = []string{"--import", mark.From, "--resolved", "--yes"}
 						} else if fileExists(filepath.Join(base, remote.SyncWipingFile)) {
 							way = []string{"--reset", "--yes"}
 						}
@@ -293,6 +337,11 @@ func TestActivationCuts(t *testing.T) {
 					}
 					if readMark(base) != nil || fileExists(filepath.Join(base, remote.SyncWipingFile)) {
 						wayOut()
+					}
+					if m.next != nil {
+						if again, c := cutRun(s, nil, append([]string{"@" + m.env}, m.next...)...); c != 0 {
+							t.Errorf("what settles it, %v (%d):\n%s\n%s", m.next, c, again, said())
+						}
 					}
 					nextArgs := []string{"@" + m.env, "--release"}
 					if m.env == "dev" {
