@@ -492,6 +492,15 @@ func removalWords(l Line) string {
 	return "removing " + what + " failed" + exitWords(l) + removed
 }
 
+// openRemovalWords are the words of an open removal shown from its record, which holds the ids
+// that went so far (RecordOf), none at first.
+func openRemovalWords(l Line) string {
+	if len(l.Changed) == 0 {
+		return "removing " + removalOf(l) + ", nothing removed yet"
+	}
+	return "removing " + removalOf(l) + ", " + listWords(l) + " removed so far"
+}
+
 // removalOf is what a removal l removes, in words: snapshots, or releases.
 func removalOf(l Line) string {
 	if l.Kind == KindReleasesRemove {

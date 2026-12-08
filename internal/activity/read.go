@@ -50,6 +50,10 @@ func OpenLine(state string, l Line) string {
 	l.At = ""
 	if k, ok := KindOf(l.Kind); ok && l.Msg == "" {
 		l.Msg = k.Words(l)
+		if IsRemoval(l.Kind) {
+			// A removal's record holds what went, never what was asked (RecordOf).
+			l.Msg = openRemovalWords(l)
+		}
 	}
 	b, _ := json.Marshal(openLine{Open: &l, State: state})
 	return string(b)

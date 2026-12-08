@@ -129,7 +129,7 @@ The server's activity log, `/var/lib/devopsy/activity.log`, and `--activity`. Co
 ## Reading
 
 - `--activity` reads through the server's hidden `--activity-read <age>` (a feature, so an older server refuses with the gate's words), which prints the lines as they are; the operator's devopsy filters an environment's and lays them out.
-- An open record is printed with its start's words (`activity.OpenLine`): a record holds no `msg`, and one whose start was not read is shown alone.
+- An open record is printed with its start's words (`activity.OpenLine`), a removal's with what went so far (its record's list, `RecordOf`): a record holds no `msg`, and one whose start was not read is shown alone.
 - `--activity-read` prints, after the lines, one JSON line per open record of the deploy user's environments (`openRecords`, `activity.OpenLine`), its state `running` while its lock is held and `cut` once it is free: the view never judges an environment's state a second way.
 - The view pairs a start with its end by op, kind, environment and pid (`activityOps`), a start with neither an end nor an open record shown as `no end written`; notes go under their op's operation on their environment, an upload with none a row of its own.
 - `--activity-read` and `--activity` without a server read through one `activitySnapshot`: the log, then the open records (taken names included), then the log's rest (`activity.ReadOn`), of which only the ends of starts read are shown, the rest left to `--follow` or the next read: a record is in place before its start is written and its taken name until its end is, so no operation reads as `no end written` by a race with its writers.

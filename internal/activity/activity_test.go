@@ -410,6 +410,24 @@ func TestOpenLineParses(t *testing.T) {
 	}
 }
 
+// An open removal shown from its record alone (its start not read: rotated out, or older than
+// the window asked) says what it removed so far, from a record that holds the ids that went
+// (RecordOf): nothing at first, then those ids, never as the ones asked or being removed.
+func TestOpenRemovalFromItsRecordSaysWhatWent(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{KindReleasesRemove, KindSnapshotRemove} {
+		record := RecordOf(Line{Op: "1.a", Kind: kind, Phase: PhaseStart, Env: "shop/prod", Pid: 7, Changed: []string{"20261201000000", "20261202000000"}})
+		if msg := Parse(OpenLine(OpenRunning, record)).Line.Msg; msg != strings.TrimSpace(msg) || strings.HasSuffix(msg, "removing "+removalOf(record)) {
+			t.Errorf("an open %s shown from its record, nothing removed yet, says %q: a list of no ids", kind, msg)
+		}
+		// Its first id went, the second is being removed.
+		record.Changed = []string{"20261201000000"}
+		if msg := Parse(OpenLine(OpenRunning, record)).Line.Msg; strings.HasPrefix(msg, "removing "+removalOf(record)+" 20261201000000") {
+			t.Errorf("an open %s shown from its record, 20261201000000 removed and 20261202000000 next, says %q: the id that went as the one being removed", kind, msg)
+		}
+	}
+}
+
 // Follow gives the lines written past where a read ended, a line still being written once
 // whole, and through a rotation the old file's last lines, then the new file's.
 func TestFollow(t *testing.T) {
