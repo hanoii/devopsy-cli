@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"crypto/rand"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -17,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/layout"
@@ -4785,5 +4787,39 @@ func TestFullRestoreSaysInheritedDiffersByTheCodeItBringsBack(t *testing.T) {
 	out, _ = s.run(nil, "@dev", "--snapshots", "restore", m[1])
 	if !strings.Contains(out, "the snapshot's shared/inherit.env differs from the environment's in PW") {
 		t.Errorf("a full restore whose code takes PW again, its value another now, says nothing of it:\n%s", out)
+	}
+}
+
+// A --snapshots remove ends by what went and why the others did not: ok when all went;
+// failed, exit 1, when one failed or when some went beside a refusal or a wait that gave up;
+// none gone, refused for a refusal and busy, exit 75, for a wait for the image lock that gave
+// up, since nothing changed.
+func TestRemovalEnd(t *testing.T) {
+	t.Parallel()
+	refused := report.Refused(errors.New("no snapshot x"))
+	failed := errors.New("rm: permission denied")
+	waited := waitEnded("the server's images did not end in 10 minutes")
+	for _, c := range []struct {
+		removed                []string
+		refusal, failure, wait error
+		result                 string
+		code                   int
+	}{
+		{[]string{"a", "b"}, nil, nil, nil, activity.ResultOK, 0},
+		{nil, refused, nil, nil, activity.ResultRefused, 1},
+		{nil, nil, nil, waited, activity.ResultBusy, remote.LockGaveUpExit},
+		{nil, refused, nil, waited, activity.ResultBusy, remote.LockGaveUpExit},
+		{nil, refused, failed, nil, activity.ResultFailed, 1},
+		{[]string{"a"}, refused, nil, nil, activity.ResultFailed, 1},
+		{[]string{"a"}, nil, nil, waited, activity.ResultFailed, 1},
+	} {
+		err, code := removalEnd(2, c.removed, c.refusal, c.failure, c.wait)
+		result := activity.ResultOK
+		if err != nil {
+			result, _ = resultOf(err, len(c.removed) > 0, phaseRemove)
+		}
+		if result != c.result || code != c.code {
+			t.Errorf("%v gone, refusal %v, failure %v, wait %v: %s exit %d, want %s exit %d", c.removed, c.refusal, c.failure, c.wait, result, code, c.result, c.code)
+		}
 	}
 }

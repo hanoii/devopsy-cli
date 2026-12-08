@@ -374,18 +374,29 @@ func runSnapshotsRemove(cwd string, p snapshotPaths, ids []string) int {
 	pruneGone(p, snapshotRemover(cwd, p, 10*time.Minute))
 	op.set(func(l *activity.Line) { l.Changed = removed })
 	op.changed = len(removed) > 0
-	switch {
-	case len(removed) == len(ids):
+	err, code := removalEnd(len(ids), removed, refusal, failure, wait)
+	if err == nil {
 		return op.ok()
-	case failure != nil:
-		return op.exit(failure, 1)
-	case op.changed:
-		// Some went: a wait that gave up or a refusal fails the whole.
-		return op.exit(cmp.Or(wait, refusal), 1)
-	case wait != nil:
-		return op.exit(lockGaveUp(waitEnded("the image lock")), remote.LockGaveUpExit)
 	}
-	return op.exit(refusal, 1)
+	return op.exit(err, code)
+}
+
+// removalEnd is how a removal of asked snapshots that removed these ends, from its last
+// refusal, failure and wait for the image lock that gave up: nil when all went; a failure, or
+// with some gone a refusal or a wait, fails it whole; none gone, a wait is a give-up (75,
+// nothing changed), else the refusal its own.
+func removalEnd(asked int, removed []string, refusal, failure, wait error) (error, int) {
+	switch {
+	case len(removed) == asked:
+		return nil, 0
+	case failure != nil:
+		return failure, 1
+	case len(removed) > 0:
+		return cmp.Or(wait, refusal), 1
+	case wait != nil:
+		return lockGaveUp(wait), remote.LockGaveUpExit
+	}
+	return refusal, 1
 }
 
 // snapshotList prints p's snapshots for SnapshotsScript, newest first:
