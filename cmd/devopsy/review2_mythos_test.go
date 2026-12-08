@@ -130,3 +130,25 @@ func TestReview2ACutUnderASyncsMarkOwnsNoStopOfThatSync(t *testing.T) {
 		}
 	}
 }
+
+// A removal's record holds the ids removed so far from its start on (runSnapshotsRemove resets
+// it, then sets it as each goes), and every end of a removal says so: "nothing removed", or
+// "after it removed <ids>". Its cut, which the sweep words from that record, says the same.
+//
+// BUG (review 2, Mythos): the cut's words take the record's ids for the ids asked (dataCutWords,
+// "removing snapshots <ids> was cut off"): a removal killed before any went reads "removing
+// snapshots  was cut off", naming none and never saying nothing went, and one killed once the
+// first of two went reads as if that removal was what was cut, where it is the one that went.
+func TestReview2ARemovalsCutSaysWhatWent(t *testing.T) {
+	t.Parallel()
+	env, host := activityHost(t)
+	for _, c := range []struct{ more, want string }{
+		{``, "nothing removed"},
+		{`,"changed":["20261201000000"]`, "removed 20261201000000"},
+	} {
+		l := sweptRecord(t, env, host, t.TempDir(), activity.KindSnapshotRemove, time.Now().Add(-time.Minute), `,"op":"1764597611.3fa2c1"`+c.more)
+		if strings.Contains(l.Msg, "  ") || !strings.Contains(l.Msg, c.want) {
+			t.Errorf("a removal killed with %q in its record says %q; want it to say %q, as its other ends do", c.more, l.Msg, c.want)
+		}
+	}
+}
