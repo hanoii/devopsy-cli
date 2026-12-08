@@ -21,9 +21,15 @@ var activityDir = filepath.Dir(activity.Path)
 // the test (resetLane too).
 func activityLog(t *testing.T) {
 	t.Helper()
-	setupRecord(t)
-	t.Cleanup(func() { asRoot(t, server, "rm -rf "+activityDir) })
-	if out, code := asRoot(t, server, "install -d -m 0751 -o root -g devopsy "+activityDir+" && install -m 0640 -o devopsy -g devopsy /dev/null "+activity.Path); code != 0 {
+	activityLogOn(t, server, srv)
+}
+
+// activityLogOn is activityLog on the server name, run running as its deploy user (srv, srv2).
+func activityLogOn(t *testing.T, name string, run func(*testing.T, string) (string, int)) {
+	t.Helper()
+	setupRecordOn(t, run)
+	t.Cleanup(func() { asRoot(t, name, "rm -rf "+activityDir) })
+	if out, code := asRoot(t, name, "install -d -m 0751 -o root -g devopsy "+activityDir+" && install -m 0640 -o devopsy -g devopsy /dev/null "+activity.Path); code != 0 {
 		t.Fatalf("the activity log (%d): %s", code, out)
 	}
 }
@@ -114,5 +120,93 @@ func TestActivityE2E(t *testing.T) {
 	view, code := op(t, dir, "devopsy @server:prod --activity")
 	if rows := regexp.MustCompile(`(?m)^\S+ \S+ +activitye2e/prod +release +(ok|cut) `).FindAllString(view, -1); code != 0 || len(rows) != 3 {
 		t.Errorf("--activity (%d):\n%s", code, view)
+	}
+}
+
+// opLines is what --activity --json lists of the address by operation, a line each as
+// "<kind> <phase or note> <result>", an open operation's state an entry after its lines
+// ("<kind> start <state>"), and the operations' ids in order.
+func opLines(t *testing.T, dir, address string) (map[string][]string, []string) {
+	t.Helper()
+	ops, order := map[string][]string{}, []string(nil)
+	for _, e := range activityJSON(t, dir, address) {
+		l := e.Line
+		if _, ok := ops[l.Op]; !ok {
+			order = append(order, l.Op)
+		}
+		ops[l.Op] = append(ops[l.Op], strings.Join(strings.Fields(l.Kind+" "+l.Phase+" "+l.Result+" "+e.Open), " "))
+	}
+	return ops, order
+}
+
+// The activity of syncs across two servers, through real sessions and the sync key's forced
+// command: one op on both servers' lines, the child's sync naming its parent and the parent's
+// push naming its child; a sync whose holder is killed outright mid-copy is cut until the next
+// sync locks the child, which ends it cut, marks the child partial as it settles and clears the
+// mark once its own copy is complete.
+func TestActivitySyncsE2E(t *testing.T) {
+	secondServer(t)
+	activityLog(t)
+	activityLogOn(t, server2, srv2)
+	dir := acrossReleased(t, "actsyncs")
+	t.Cleanup(func() { srv2(t, "rm -f import-wait-actsyncs-dev importing-actsyncs-dev") })
+
+	if out, code := op(t, dir, noAgent+" devopsy @dev --sync --yes"); code != 0 {
+		t.Fatalf("a sync (%d):\n%s", code, out)
+	}
+	child, order := opLines(t, dir, "@dev")
+	parent, _ := opLines(t, dir, "@prod")
+	id := order[len(order)-1]
+	if got, want := strings.Join(child[id], ", "), "sync start, sync end ok"; got != want {
+		t.Errorf("the sync on the child's server: %q, want %q", got, want)
+	}
+	if got, want := strings.Join(parent[id], ", "), "push start, push end ok"; got != want {
+		t.Errorf("the push on the parent's server, by the sync's op %s: %q, want %q (all: %q)", id, got, want, parent)
+	}
+	es := activityJSON(t, dir, "@dev")
+	if l := es[len(es)-1].Line; l.Parent != "server:prod" {
+		t.Errorf("the sync's parent: %+v", l)
+	}
+	es = activityJSON(t, dir, "@prod")
+	if l := es[len(es)-1].Line; l.Child != "server2:2222:dev" {
+		t.Errorf("the push's child: %+v", l)
+	}
+
+	// The holder killed outright while the import writes: cut, by its record, until the next sync.
+	srv2(t, "rm -f importing-actsyncs-dev; echo 10 >import-wait-actsyncs-dev")
+	background(t, dir, fast()+" "+noAgent+" devopsy @dev --sync --yes; echo exit=$?", "/tmp/actsyncs.log")
+	eventually(t, time.Minute, "the import running", func() bool { return exists2(t, "importing-actsyncs-dev") })
+	if out, code := srv2(t, `for r in actsyncs/dev/.devopsy-activity.sync.*; do kill -KILL "${r##*.}"; done`); code != 0 {
+		t.Fatalf("killing the holder (%d): %s", code, out)
+	}
+	eventually(t, quiet(18, time.Minute), "the operator's devopsy ended", func() bool {
+		out, _ := op(t, "/", "cat /tmp/actsyncs.log")
+		return strings.Contains(out, "exit=")
+	})
+	srv2(t, "rm -f import-wait-actsyncs-dev")
+	eventually(t, quiet(18, time.Minute), "the child's lock free", func() bool { return free2(t, "actsyncs/dev/.lock") })
+	child, order = opLines(t, dir, "@dev")
+	killed := order[len(order)-1]
+	if got := strings.Join(child[killed], ", "); got != "sync start, sync start cut" {
+		log, _ := op(t, "/", "cat /tmp/actsyncs.log")
+		t.Fatalf("the killed sync: %q\n%s", got, log)
+	}
+	if out, code := op(t, dir, noAgent+" devopsy @dev --sync --yes"); code != 0 {
+		t.Fatalf("the next sync (%d):\n%s", code, out)
+	}
+	child, order = opLines(t, dir, "@dev")
+	if got, want := strings.Join(child[killed], ", "), "sync start, sync end cut"; got != want {
+		t.Errorf("the killed sync after the next: %q, want %q", got, want)
+	}
+	if got, want := strings.Join(child[order[len(order)-1]], ", "), "sync start, marked note, cleared note, sync end ok"; got != want {
+		t.Errorf("the next sync: %q, want %q", got, want)
+	}
+	// Nothing open on either server: the killed holder's push ended on its own.
+	for _, a := range []string{"@dev", "@prod"} {
+		for _, e := range activityJSON(t, dir, a) {
+			if e.Open != "" {
+				t.Errorf("open on %s after the next sync: %s", a, e.Raw)
+			}
+		}
 	}
 }

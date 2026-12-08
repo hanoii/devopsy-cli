@@ -26,10 +26,16 @@ func recordDeployUser(t *testing.T, name, user string) {
 // sign of a server --server-setup set up, removed after the test (resetLane too).
 func setupRecord(t *testing.T) {
 	t.Helper()
+	setupRecordOn(t, srv)
+}
+
+// setupRecordOn is setupRecord on the server run runs on (srv, srv2).
+func setupRecordOn(t *testing.T, run func(*testing.T, string) (string, int)) {
+	t.Helper()
 	t.Cleanup(func() {
-		srv(t, "[ ! -e ~/.config/devopsy/server.yaml.e2e-made ] || rm -f ~/.config/devopsy/server.yaml ~/.config/devopsy/server.yaml.e2e-made")
+		run(t, "[ ! -e ~/.config/devopsy/server.yaml.e2e-made ] || rm -f ~/.config/devopsy/server.yaml ~/.config/devopsy/server.yaml.e2e-made")
 	})
-	if out, code := srv(t, "mkdir -p ~/.config/devopsy && if [ ! -e ~/.config/devopsy/server.yaml ]; then echo '{}' >~/.config/devopsy/server.yaml && touch ~/.config/devopsy/server.yaml.e2e-made; fi"); code != 0 {
+	if out, code := run(t, "mkdir -p ~/.config/devopsy && if [ ! -e ~/.config/devopsy/server.yaml ]; then echo '{}' >~/.config/devopsy/server.yaml && touch ~/.config/devopsy/server.yaml.e2e-made; fi"); code != 0 {
 		t.Fatalf("the deploy user's setup record (%d): %s", code, out)
 	}
 }
