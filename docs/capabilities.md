@@ -144,6 +144,11 @@ Reads that data from stdin, complete: on the child's server in a sync,
 and in `devopsy --import`. Unless the service is in `DEVOPSY_DATA_STOP`,
 it is up when the import runs: devopsy first brings it up alone.
 
+A hook that runs `devopsy --import` itself in a sync imports under that
+sync's mark: the import writes no mark of its own, and the sync's end
+decides whether the child's data is complete. Any other import into an
+environment whose data is from a sync that did not complete is refused.
+
 ### `finish parent|child go|abort|partial`
 
 Runs on each side once the sync has ended.

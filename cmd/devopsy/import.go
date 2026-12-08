@@ -95,9 +95,11 @@ func runImport(cwd string, args []string) int {
 		return op.fail(fmt.Errorf("%w: nothing imported", err))
 	}
 	var prior syncRecord
+	// inSync: a data hook's own import inside the sync whose mark is there (importOnTarget).
+	inSync := false
 	if onTarget {
 		var err error
-		if prior, err = importOnTarget(cwd, base, name, services); err != nil {
+		if prior, inSync, err = importOnTarget(cwd, base, name, services); err != nil {
 			return op.fail(err)
 		}
 		// What it starts again after its stop (a custom stream's up, a volumes import's up for a
@@ -265,8 +267,12 @@ func runImport(cwd string, args []string) int {
 		errOut.keep(base)
 		report.Info("from here the import of " + name + " goes on whatever happens to the session (its output also goes to " + filepath.Join(base, syncLog) + ")")
 		op.phase = phaseWrite
-		if err := markIncomplete(base, name, remote.IncompleteImport, "it failed or was cut after its first write: its data may be partial", invocationOp(), false); err != nil {
-			return before(err)
+		// Inside its sync, the sync's mark covers what it writes: a mark of its own would replace
+		// it, then clear it at its end.
+		if !inSync {
+			if err := markIncomplete(base, name, remote.IncompleteImport, "it failed or was cut after its first write: its data may be partial", invocationOp(), false); err != nil {
+				return before(err)
+			}
 		}
 	}
 	// From its mark on, every failure is a change's (resultOf).
@@ -296,7 +302,7 @@ func runImport(cwd string, args []string) int {
 // the refusals of an earlier copy's mark (report.Refused), and an end to
 // what a killed import of this service left running. It returns the record
 // as that leaves it.
-func importOnTarget(cwd, base, name string, services []cli.SyncService) (syncRecord, error) {
+func importOnTarget(cwd, base, name string, services []cli.SyncService) (prior syncRecord, inSync bool, err error) {
 	// The writer never holds the release lock (fd 9, from
 	// ImportScript), nor fd 8, a script's image lock should one that
 	// holds it run this: one a killed devopsy left would block every
@@ -309,23 +315,28 @@ func importOnTarget(cwd, base, name string, services []cli.SyncService) (syncRec
 	// stop whose client went).
 	composeLock = os.NewFile(9, "release lock")
 	if m := readMark(base); m != nil {
-		if m.IsRestore() {
-			return syncRecord{}, report.Refused(errors.New("the restore of snapshot " + m.From + " did not complete, and only a restore completes it: nothing imported"))
-		}
-		if !m.IsImport() {
-			return syncRecord{}, report.Refused(errors.New("this environment's data is from a sync that did not complete, and only a sync completes it: nothing imported"))
-		}
-		if m.From != name {
-			return syncRecord{}, report.Refused(errors.New("the import of " + m.From + " did not complete, and only " + m.From + " can be imported until one does: nothing imported"))
-		}
-		// Holding the lock, no import runs: what a killed one left
-		// may still load.
-		if err := endLeftoverImport(cwd, base, services, name); err != nil {
-			return syncRecord{}, fmt.Errorf("%w: nothing imported", err)
+		switch op := invocationOp(); {
+		case m.IsRestore():
+			return syncRecord{}, false, report.Refused(errors.New("the restore of snapshot " + m.From + " did not complete, and only a restore completes it: nothing imported"))
+		case !m.IsImport() && op != "" && (m.Op == op || childClaimed(base, op)):
+			// A data hook's own import inside the sync that completes this mark (its op: the
+			// mark's, or the sync claiming the environment over an earlier one's): part of that
+			// sync, going on under the mark.
+			inSync = true
+		case !m.IsImport():
+			return syncRecord{}, false, report.Refused(errors.New("this environment's data is from a sync that did not complete, and only a sync completes it: nothing imported"))
+		case m.From != name:
+			return syncRecord{}, false, report.Refused(errors.New("the import of " + m.From + " did not complete, and only " + m.From + " can be imported until one does: nothing imported"))
+		default:
+			// Holding the lock, no import runs: what a killed one left
+			// may still load.
+			if err := endLeftoverImport(cwd, base, services, name); err != nil {
+				return syncRecord{}, false, fmt.Errorf("%w: nothing imported", err)
+			}
 		}
 	}
-	prior, _ := readSyncRecord(cwd)
-	return prior, nil
+	prior, _ = readSyncRecord(cwd)
+	return prior, inSync, nil
 }
 
 // readSpool reads stdin whole into f, closed then. It returns what came

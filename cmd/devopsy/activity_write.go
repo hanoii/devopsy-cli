@@ -402,13 +402,18 @@ func sweptAt(base string, start activity.Line, state envState) (at, prev, mark s
 		}
 		return activity.AtBefore, "", ""
 	case activity.KindImport:
-		// Its own mark from its first write (markIncomplete, by its op), else its stops, plain stop
-		// lines as an export's.
-		if ownMark(start, state) {
+		// Its own mark from its first write (markIncomplete: an import's, of its service, by its
+		// op), else its stops, plain stop lines as an export's. A data hook's own import inside its
+		// sync writes no mark of its own: under a sync's mark that sync completes (the mark's op
+		// its own, or its sync's files), what it wrote is the sync's to complete, and no place
+		// says more; with no mark, it would have marked its first write, so it wrote nothing.
+		switch m := state.mark; {
+		case m.IsImport() && start.Op != "" && m.Op == start.Op && m.From == start.Service:
 			return activity.AtData, "", ""
-		}
-		if len(state.leftStops) > 0 {
+		case len(state.leftStops) > 0:
 			return stoppedUnder(state)
+		case m != nil && !m.IsImport() && start.Op != "" && (m.Op == start.Op || state.filesID == start.Op):
+			return "", "", ""
 		}
 		return activity.AtBefore, "", ""
 	case activity.KindRelease, activity.KindRollback, activity.KindRestore:

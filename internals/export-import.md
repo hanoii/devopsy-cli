@@ -52,7 +52,7 @@ Code: `cmd/devopsy/data.go` (what an export and an import share), `export.go`, `
 
 ## Marks
 
-- While an import's mark is there only its service can be imported (`ImportScript` in shell under the lock after its `settle`, before devopsy reads stdin, and again in Go), and any import refuses on a sync's mark: two partial services would need a rule per combination, and an import's mark over a sync's would lift the guard off its partial copy.
+- While an import's mark is there only its service can be imported (`ImportScript` in shell under the lock after its `settle`, before devopsy reads stdin, and again in Go), and any import refuses on a sync's mark but a data hook's own inside the sync that completes it (`importOnTarget`'s `inSync`: the mark's op its op, or that sync claiming the child, `childClaimed`), which writes no mark of its own and goes on under the sync's: two partial services would need a rule per combination, and an import's mark over a sync's would lift the guard off its partial copy.
 - A sync's mark replaces an import's, never the reverse (`markIncomplete`: `keep` keeps a sync's only, the holder's `copy` line writes over it, `finish partial` keeps any mark when nothing was written), and from then on only a sync clears it.
 - A sync clears an import's mark only by copying that service (`copiesService`: a `custom` one, or every entry the child's service mounts, from the child's list, copied and present on the parent), refusing before it stops anything otherwise; a sync whose parent writes nothing stays partial.
 - A failed data write under a mark goes through one function per side of the mark, never its own words at each site (for example `before` and `importRun.failed`, `before` and `stayDown`): a site on its own forgets the ways out.

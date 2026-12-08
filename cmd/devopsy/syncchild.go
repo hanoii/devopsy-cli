@@ -689,7 +689,7 @@ func runSyncServices(cwd string, args []string) int {
 		return 0
 	case "end-import":
 		signal.Ignore(syscall.SIGPIPE, syscall.SIGHUP, syscall.SIGINT)
-		if _, err := importOnTarget(cwd, base, args[1], services); err != nil {
+		if _, _, err := importOnTarget(cwd, base, args[1], services); err != nil {
 			return failErr(err)
 		}
 		return 0
