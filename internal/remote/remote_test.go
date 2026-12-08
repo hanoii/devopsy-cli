@@ -199,7 +199,8 @@ func TestNextReleaseID(t *testing.T) {
 }
 
 // Every file a sync leaves in an environment's directory starts with
-// .devopsy-sync., so they read as one family there.
+// .devopsy-sync., so they read as one family there; its activity record is
+// the activity's family (activity.RecordPrefix), every operation's.
 func TestSyncFilesPrefixed(t *testing.T) {
 	t.Parallel()
 	tg := &Target{Name: "prod", Host: "h", Path: "app/prod", Project: &Project{Name: "app"}}
@@ -207,7 +208,7 @@ func TestSyncFilesPrefixed(t *testing.T) {
 		ExportScript(tg, "app-prod", "db") + ImportScript(tg, "app-prod", "db", "end", "") + StatusScript(tg) +
 		ClaimWriteScript("$base", "1.2") + SyncClaimScript("$base", "1.2", "db", "app-dev", "wipe")
 	for _, m := range regexp.MustCompile(`\$base/(\.[A-Za-z0-9_.-]*sync[A-Za-z0-9_.-]*)`).FindAllStringSubmatch(scripts, -1) {
-		if !strings.HasPrefix(m[1], ".devopsy-sync.") {
+		if !strings.HasPrefix(m[1], ".devopsy-sync.") && !strings.HasPrefix(m[1], activity.RecordPrefix) {
 			t.Errorf("a sync's file not prefixed: %s", m[1])
 		}
 	}
@@ -240,9 +241,10 @@ func allScripts() map[string]string {
 		"vars set":        VarsSetScript(tg, nil, []string{"A", "B"}),
 		"vars unset":      VarsUnsetScript(tg, &Level{Name: "project", Dir: "app"}, []string{"A"}),
 		"parent read":     ParentReadScript(&Target{Path: "app/a/prod", Levels: []Level{{Name: "project", Dir: "app"}, {Name: "instance", Dir: "app/a"}}}),
-		"inherit write":   InheritWriteScript(tg, []string{"A", "B"}, ""),
-		"inherit pending": InheritWriteScript(tg, []string{"A", "B"}, "1.2"),
-		"inherit current": InheritWriteScript(tg, nil, "1.2"),
+		"inherit write":   InheritWriteScript(tg, []string{"A", "B"}, "", "vm1:prod"),
+		"inherit pending": InheritWriteScript(tg, []string{"A", "B"}, "1.2", "vm1:prod"),
+		"inherit current": InheritWriteScript(tg, nil, "1.2", "vm1:prod"),
+		"inherit only":    InheritWriteScript(tg, nil, "", "vm1:prod"),
 		"keys read":       KeysReadScript("", ""),
 		"status":          StatusScript(tg),
 		"server info":     ServerInfoScript(&Target{Host: "h"}),
@@ -396,7 +398,7 @@ func TestImagesAgain(t *testing.T) {
 	if !strings.Contains(s["activate+sync"], `img_checked check --again '--release-sync' "$1"`) {
 		t.Errorf("a release that syncs: no --again on its img check")
 	}
-	if !strings.Contains(s["holder"], `(export `+InheritPendingEnv+`="$base"/'.devopsy-sync.inherit.1.2.env'; img sync-check --again '--reset' "$rel")`) {
+	if !strings.Contains(s["holder"], `(export `+InheritPendingEnv+`="$base"/'.devopsy-sync.inherit.1.2.env'; img_checked sync-check --again '--reset' "$rel")`) {
 		t.Errorf("a --reset: no --again on its img sync-check")
 	}
 	// A reset's wipe lands on every data service, whatever the parent's

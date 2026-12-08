@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
@@ -401,6 +402,9 @@ func endLeftoverImport(cwd, base string, services []cli.SyncService, name string
 	}}
 	leftover.term(alive)
 	leftover.rest(alive)
+	if len(alive) > 0 {
+		goNote(base, activity.KindWriterEnded, func(l *activity.Line) { l.Service = name })
+	}
 	if len(rec.writers) > 0 {
 		if err := recordWriter(cwd, 0, false, false); err != nil {
 			return err

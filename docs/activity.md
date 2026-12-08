@@ -6,10 +6,12 @@ environments it names. `--server-setup` makes it ([Servers](servers.md#--server-
 and `--upgrade` makes it on a server set up before it.
 
 What writes to it so far, once the server was set up: a release, a
-rollback, a full or `--no-code` restore and a reload, a line as each
-starts and one as it ends, with notes between them (the upload, the
-switch, a role taken, a pruning that failed); and
-`--server-setup` and `--upgrade`, a line each when their apply ends.
+rollback, a full or `--no-code` restore, a reload, a sync and a reset
+(on the child, and their copy on the parent), a line as each starts and
+one as it ends, with notes between them (the upload, the switch, a role
+taken, a pruning that failed, a mark written or cleared, services
+started again); `--inherit`, one line; and `--server-setup` and
+`--upgrade`, a line each when their apply ends.
 
 ## Reading it
 
@@ -108,18 +110,29 @@ An end's `result` is one of:
 ## An operation's lines
 
 A release, a rollback, a restore and a reload write a `start` once they
-hold the environment's lock, and one `end`, whoever is left to write it:
+hold the environment's lock, a sync and a reset before they wait for it,
+and one `end`, whoever is left to write it:
 the operation itself on any exit; the session's watcher, `cancelled`,
 when the session drops before the switch; or, for one killed outright,
 the next command that locks the environment, `cut`. A refusal before the
 lock (another release running, a wait for it given up) writes nothing:
-a release that stops there has its upload's note alone. In the rare case
+a release that stops there has its upload's note alone; a sync's wait
+given up ends it `busy`. In the rare case
 of a writer killed while it writes the end, the operation keeps its
 `start` and no end, which the view says.
 
 While one runs, a file in the environment's directory,
 `.devopsy-activity.<kind>.<pid>`, holds its start's fields, locked for as
 long as it runs.
+
+A sync is two operations in one `op`, its id: the `sync` (or `reset`)
+on the child's server, from `parent`, and the `push` on the parent's,
+to `child`, each with its own end. Its copy into the child is the
+child's to decide: the push's `ok` says the copy went, the child's end
+what came of it. Interrupted before anything was copied, both end
+`cancelled`. A release that syncs is one `release`, its start naming its
+`parent`, its failure step `sync` where the sync failed. A push cut off
+is ended `cut` by the next sync from that parent.
 
 ## Kinds
 

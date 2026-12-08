@@ -357,7 +357,8 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog)
 			Steered: true, Interrupted: taken, Silence: silence}.Run(holderCtx)
 		done <- result{code, err}
 	}()
-	// Interrupted before the marker, devopsy answers abort at once and
+	// Interrupted before the marker, devopsy answers cancel (read as abort,
+	// the sync then cancelled where nothing was written) at once and
 	// closes the holder's stdin, then waits for it, as for a release:
 	// waiting for the lock, its watcher ends it; past it, it reads the
 	// abort after its prepare and restores in this session; a release
@@ -383,7 +384,7 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog)
 			log.Error("interrupted: aborting the sync into @" + targetRef(job.child) + ", which comes back as it was")
 		}
 		stopBeat()
-		_, _ = w.WriteString("abort\n")
+		_, _ = w.WriteString(remote.SyncCancel + "\n")
 		w.Close()
 		slow := time.After(5 * time.Second)
 		for {
@@ -469,7 +470,7 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog)
 			rlog.Line(remote.SyncCopied + job.parent.Address)
 		}
 		if interrupted {
-			answer = "abort\n"
+			answer = remote.SyncCancel + "\n"
 		} else if code == sshLost {
 			// The push's session is gone, not necessarily the push: what
 			// the copy wrote decides, never the answer.

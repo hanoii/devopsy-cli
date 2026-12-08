@@ -225,7 +225,7 @@ func TestInheritWriteMode(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	cmd := exec.Command("sh", "-c", "umask 022\n"+InheritWriteScript(tg, []string{"A"}, ""))
+	cmd := exec.Command("sh", "-c", "umask 022\n"+InheritWriteScript(tg, []string{"A"}, "", "vm1:prod"))
 	cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
 	cmd.Stdin = strings.NewReader(GatedInput("A='secret'\n"))
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -446,7 +446,7 @@ func TestInheritWriteFailsWhenTakesCannotBeRead(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		cmd := exec.Command("sh", "-c", InheritWriteScript(tg, nil, pending))
+		cmd := exec.Command("sh", "-c", InheritWriteScript(tg, nil, pending, "vm1:prod"))
 		cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
 		cmd.Stdin = strings.NewReader(GatedInput("A='new'\n"))
 		out, err := cmd.CombinedOutput()

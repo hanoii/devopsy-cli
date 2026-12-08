@@ -29,7 +29,7 @@ func TestProjectFeatures(t *testing.T) {
 func TestServerReadyRefuseIsANamedFeature(t *testing.T) {
 	t.Parallel()
 	tg := &Target{Name: "dev", Host: "vm1", Path: "shop/dev"}
-	if needs := Needs(InheritWriteScript(tg, []string{"KEY"}, "")); !slices.Contains(needs, ServerReadyRefuseFeature) {
+	if needs := Needs(InheritWriteScript(tg, []string{"KEY"}, "", "vm1:prod")); !slices.Contains(needs, ServerReadyRefuseFeature) {
 		t.Errorf("a first release's write needs %v, not %s", needs, ServerReadyRefuseFeature)
 	}
 	if needs := Needs(UploadScript(tg, true)); slices.Contains(needs, ServerReadyRefuseFeature) {

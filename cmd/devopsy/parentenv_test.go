@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/hanoii/devopsy-cli/internal/activity"
 )
 
 // A child on another server gets nothing of its parent's server's instance and project .env:
@@ -40,19 +42,32 @@ func TestParentServerLevelsNotCopied(t *testing.T) {
 
 // --inherit into a child whose parent inherits nothing empties the child's shared/inherit.env;
 // a write that fails on the server in its shell (its exit, no ssh error, no word of devopsy's
-// there) is the operator's error, with the exit code, never one it does not have. Skipped as root, which writes into a read-only directory; the checks run
-// as a plain user.
+// there) is the operator's error, with the exit code, never one it does not have. Each writes
+// its one activity line, an end with no start, from the parent's resolved address. Skipped as
+// root, which writes into a read-only directory; the checks run as a plain user.
 func TestInheritNothingFailureSaysItsExit(t *testing.T) {
 	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("root writes into a read-only directory")
 	}
-	s := newSyncSetup(t)
+	s, host := activitySetup(t)
 	s.releaseProd(nil)
 	if out, code := s.run(nil, "@dev", "--release"); code != 0 {
 		t.Fatalf("dev's release (%d):\n%s", code, out)
 	}
 	s.logs()
+	inherited := func(want string) {
+		t.Helper()
+		ls := activityLines(t, host)
+		l := ls[len(ls)-1]
+		if l.Kind != activity.KindInherit || l.Phase != activity.PhaseEnd || l.Result != want || l.Parent != "devopsy@one:prod" || l.Env != "shop/dev" {
+			t.Errorf("--inherit's line: %+v, want %s", l, want)
+		}
+	}
+	if out, code := s.run(nil, "@dev", "--inherit"); code != 0 {
+		t.Fatalf("--inherit (%d):\n%s", code, out)
+	}
+	inherited(activity.ResultOK)
 	shared := filepath.Join(s.root, "shop", "dev", "shared")
 	if err := os.Chmod(shared, 0o555); err != nil {
 		t.Fatal(err)
@@ -65,6 +80,7 @@ func TestInheritNothingFailureSaysItsExit(t *testing.T) {
 	if !strings.Contains(out, "devopsy: error: inherit: could not write @dev's inherited variables (") || strings.Contains(out, "%!") {
 		t.Errorf("the failure says no exit code, or a formatting error of Go's (a nil error wrapped with %%w):\n%s", out)
 	}
+	inherited(activity.ResultFailed)
 }
 
 // --inherit whose parent's check refuses (here in its prelude, a feature its script needs taken

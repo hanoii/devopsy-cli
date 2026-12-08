@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
@@ -30,7 +31,7 @@ const syncState = remote.SyncStateFile
 // parent's address (a sync's: "" takes it from the sync's record or
 // environment) or the imported service. An earlier mark gives its time
 // (since when); keep leaves a sync's as it is, and replaces an import's:
-// the data is partly a sync's now.
+// the data is partly a sync's now. A mark written is noted (marked).
 func markIncomplete(base, from, code, why string, keep bool) error {
 	path := filepath.Join(base, remote.SyncIncompleteFile)
 	since := time.Now().UTC().Format("2006-01-02 15:04:05")
@@ -60,6 +61,7 @@ func markIncomplete(base, from, code, why string, keep bool) error {
 	if err := os.WriteFile(path, []byte(line), 0o644); err != nil {
 		return fmt.Errorf("marking %s as partial: %w", base, err)
 	}
+	markNote(base, activity.KindMarked, &remote.Incomplete{Code: code, From: from})
 	return nil
 }
 
@@ -302,6 +304,7 @@ func settleStops(cwd, base string) error {
 		if err := startStops(cwd, start); err != nil {
 			return err
 		}
+		goNote(base, activity.KindStartedAgain, func(l *activity.Line) { l.Snapshot = rec.snapID; l.SetChanged(start) })
 	}
 	rec, _ = readSyncRecord(cwd)
 	rec.snaps, rec.snapID = nil, ""
@@ -313,6 +316,9 @@ func settleStops(cwd, base string) error {
 		if err := startStops(cwd, start); err != nil {
 			report.Warn(report.Default().Words(err), "they stay down, recorded, for the next release, sync, import or snapshot here to start")
 		} else {
+			if len(start) > 0 {
+				goNote(base, activity.KindStartedAgain, func(l *activity.Line) { l.SetChanged(start) })
+			}
 			rec.stops, rec.own, rec.ownID = nil, nil, ""
 		}
 	}

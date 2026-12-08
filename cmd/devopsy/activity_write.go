@@ -16,21 +16,22 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/remote"
+	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
 // activityWriteUsage is --activity-write's usage, for its usage errors.
-const activityWriteUsage = remote.ActivityWriteFlag + " start|set|end|note|sweep ..."
+const activityWriteUsage = remote.ActivityWriteFlag + " start|set|end|note|line|sweep ..."
 
 // runActivityWrite implements the hidden --activity-write, the one way a script writes the
 // activity log (internals/activity.md): an operation's start, a field set after it, its end, a
-// note, the sweep of the records left. It ignores the terminal's and a session's signals from
+// note, an operation's one line (an end with no start), the sweep of the records left. It ignores the terminal's and a session's signals from
 // its start (a group kill of the script never cuts a line half written), writes nothing to
 // stdout or stderr, and exits 0 whatever the log did with the line, but a start where nothing
 // is written (remote.ActivityOffExit) and a usage error.
 func runActivityWrite(args []string) int {
 	signal.Ignore(syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGPIPE)
 	if len(args) == 0 {
-		return usage(nil, cli.UsageError{Flag: remote.ActivityWriteFlag, Needs: "start|set|end|note|sweep", Usage: activityWriteUsage})
+		return usage(nil, cli.UsageError{Flag: remote.ActivityWriteFlag, Needs: "start|set|end|note|line|sweep", Usage: activityWriteUsage})
 	}
 	word, rest := args[0], args[1:]
 	switch word {
@@ -42,6 +43,8 @@ func runActivityWrite(args []string) int {
 		return activityEnd(rest)
 	case "note":
 		return activityNote(rest)
+	case "line":
+		return activityOneLine(rest)
 	case "sweep":
 		return activitySweep(rest)
 	}
@@ -88,12 +91,12 @@ func activityPid(s string) int {
 }
 
 // activityStart is --activity-write start <kind> --record <file> --pid <pid> --env <env>
-// [--release <id>] [--snapshot <id>]: the start's fields into the record its script opened and
+// [--release <id>] [--snapshot <id>] [--parent <address>]: the start's fields into the record its script opened and
 // locked under <file>.new, which it then renames to <file>, and only then the start's line, so
 // no start goes without a record to end it. Nothing where this server writes no log (a project
 // user, a server never set up): remote.ActivityOffExit, its script removing what it opened.
 func activityStart(args []string) int {
-	words, opts, code := activityArgs("start", args, 1, "record", "pid", "env", "release", "snapshot")
+	words, opts, code := activityArgs("start", args, 1, "record", "pid", "env", "release", "snapshot", "parent")
 	if code >= 0 {
 		return code
 	}
@@ -105,7 +108,7 @@ func activityStart(args []string) int {
 		return remote.ActivityOffExit
 	}
 	l := activityLine(words[0], activity.PhaseStart)
-	l.T, l.Pid, l.Env, l.Release, l.Snapshot, l.V = activity.Time(time.Now()), activityPid(opts["pid"]), opts["env"], opts["release"], opts["snapshot"], version
+	l.T, l.Pid, l.Env, l.Release, l.Snapshot, l.Parent, l.V = activity.Time(time.Now()), activityPid(opts["pid"]), opts["env"], opts["release"], opts["snapshot"], opts["parent"], version
 	record := opts["record"]
 	if activity.WriteRecord(record+activity.NewSuffix, l) != nil || os.Rename(record+activity.NewSuffix, record) != nil {
 		// No record: no start either, and nothing ends it.
@@ -170,21 +173,22 @@ func validResult(r string) bool {
 }
 
 // activityNote is --activity-write note <kind> --env <env> --pid <pid> [--release <id>]
-// [--release-dir <dir>] [--exit <code>] [--role <role>] [--down <services>]: a line alone,
-// within its operation (its pid, its script's): an upload's, its fields from the release's
-// record in <dir>; a switch's; a failed prune's; a role's; services left down.
+// [--release-dir <dir>] [--exit <code>] [--role <role>] [--down <services>] [--mark <code>
+// --parent <address>]: a line alone, within its operation (its pid, its script's): an upload's,
+// its fields from the release's record in <dir>; a switch's; a failed prune's; a role's;
+// services left down; a sync's mark written.
 func activityNote(args []string) int {
-	words, opts, code := activityArgs("note", args, 1, "env", "pid", "release", "release-dir", "exit", "role", "down")
+	words, opts, code := activityArgs("note", args, 1, "env", "pid", "release", "release-dir", "exit", "role", "down", "mark", "parent")
 	if code >= 0 {
 		return code
 	}
 	switch words[0] {
-	case activity.KindUpload, activity.KindSwitch, activity.KindPrune, activity.KindRole, activity.KindLeftDown:
+	case activity.KindUpload, activity.KindSwitch, activity.KindPrune, activity.KindRole, activity.KindLeftDown, activity.KindMarked:
 	default:
 		return usage(nil, cli.UsageError{Flag: remote.ActivityWriteFlag + " note", Word: words[0], Usage: activityWriteUsage})
 	}
 	l := activityLine(words[0], activity.PhaseNote)
-	l.Env, l.Release, l.Role, l.Down = opts["env"], opts["release"], opts["role"], strings.Fields(opts["down"])
+	l.Env, l.Release, l.Role, l.Down, l.Mark, l.Parent = opts["env"], opts["release"], opts["role"], strings.Fields(opts["down"]), opts["mark"], opts["parent"]
 	if pid := activityPid(opts["pid"]); pid != 0 {
 		l.Pid = pid
 	}
@@ -196,6 +200,31 @@ func activityNote(args []string) int {
 		}
 	}
 	if e, err := strconv.Atoi(opts["exit"]); err == nil {
+		l.Exit = &e
+	}
+	activityLog().Append(l)
+	return 0
+}
+
+// activityOneLine is --activity-write line <kind> --env <env> --pid <pid> --result <result>
+// [--exit <code>] [--parent <address>] [--changed <names>]: an operation's one line, an end
+// with no start and no record, for an operation that cannot be cut halfway (an --inherit's
+// write, one mv under the lock).
+func activityOneLine(args []string) int {
+	words, opts, code := activityArgs("line", args, 1, "env", "pid", "result", "exit", "parent", "changed")
+	if code >= 0 {
+		return code
+	}
+	if words[0] != activity.KindInherit || !validResult(opts["result"]) {
+		return usage(nil, cli.UsageError{Flag: remote.ActivityWriteFlag + " line", Word: words[0], Usage: activityWriteUsage})
+	}
+	l := activityLine(words[0], activity.PhaseEnd)
+	l.Env, l.Result, l.Parent = opts["env"], opts["result"], opts["parent"]
+	l.SetChanged(strings.Fields(opts["changed"]))
+	if pid := activityPid(opts["pid"]); pid != 0 {
+		l.Pid = pid
+	}
+	if e, err := strconv.Atoi(opts["exit"]); err == nil && opts["result"] != activity.ResultOK {
 		l.Exit = &e
 	}
 	activityLog().Append(l)
@@ -383,4 +412,186 @@ func sweptAt(base string, start activity.Line, state envState) (at, prev string)
 		return "", ""
 	}
 	return activity.AtBefore, ""
+}
+
+// goOp is a Go operation's activity (a push's): its record in its environment's directory, made
+// and locked by this process, the lock kept on a file it holds open for the operation's life
+// (close-on-exec, as Go opens every file: no hook or container client it runs holds it), its
+// phase, which a failure carries as its step, and whether it changed anything yet. One with no
+// record (startOp wrote nothing) ends nothing.
+type goOp struct {
+	record  string
+	f       *os.File
+	phase   string
+	changed bool
+}
+
+// startOp starts a Go operation of kind on the environment at base, from the release at
+// projectDir, set filling its start's own fields: its record made under its new name (O_EXCL,
+// 0600, its claims kept from other users as the log keeps them), locked, filled and renamed,
+// then its start. Nothing outside a release (cli.InRelease: a laptop's devopsy writes no
+// server's log), on a server writing no log, or for a base outside the release root. Called
+// once its caller catches signals (interruptible), so none kills it between its record and its
+// start.
+func startOp(projectDir, base, kind string, set func(*activity.Line)) *goOp {
+	op := &goOp{}
+	if !cli.InRelease(projectDir) {
+		return op
+	}
+	g := activityLog()
+	env := envPathOf(base)
+	if g.Path == "" || env == "" {
+		return op
+	}
+	record := filepath.Join(base, activity.RecordName(kind, os.Getpid()))
+	made := record + activity.NewSuffix
+	f, err := os.OpenFile(made, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return op
+	}
+	if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+		f.Close()
+		_ = os.Remove(made)
+		return op
+	}
+	l := activityLine(kind, activity.PhaseStart)
+	l.T, l.Env, l.V = activity.Time(time.Now()), env, version
+	if set != nil {
+		set(&l)
+	}
+	if activity.WriteRecord(made, l) != nil || os.Rename(made, record) != nil {
+		f.Close()
+		_ = os.Remove(made)
+		return op
+	}
+	g.Append(l)
+	op.record, op.f = record, f
+	return op
+}
+
+// envPathOf is the environment at base in its directory form (an activity line's env): base
+// made relative to this server's release root, the deploy user's releases: (never a variable,
+// which a caller could set), "" for a base outside it.
+func envPathOf(base string) string {
+	settings, err := remote.ReleaseSettings()
+	if err != nil {
+		return ""
+	}
+	rel, err := filepath.Rel(filepath.Clean(settings.Root), filepath.Clean(base))
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, "../") {
+		return ""
+	}
+	return rel
+}
+
+// end ends op with result, its step, the exit where it is not ok, the services it left down;
+// at most once.
+func (op *goOp) end(result, step string, exit int, down []string) {
+	if op.f == nil {
+		return
+	}
+	activityLog().End(op.record, time.Now(), func(l *activity.Line) {
+		l.Result, l.Step, l.Down = result, step, down
+		if exit != 0 && result != activity.ResultOK {
+			l.Exit = &exit
+		}
+	})
+	op.f.Close()
+	op.f = nil
+}
+
+// ok ends op ok, its exit 0.
+func (op *goOp) ok() int {
+	op.end(activity.ResultOK, "", 0, nil)
+	return 0
+}
+
+// fail says err as failErr does and ends op by it (resultOf), its exit failErr's.
+func (op *goOp) fail(err error) int { return op.exit(err, failErr(err)) }
+
+// exit ends op by err (resultOf), said already, with code, its process's exit, which it returns:
+// ok for a nil err.
+func (op *goOp) exit(err error, code int) int {
+	result, step := resultOf(err, op.changed, op.phase)
+	op.end(result, step, code, nil)
+	return code
+}
+
+// leftDown ends op live-services-down with a left-down note, names the services it stopped and
+// could not start again, its exit code.
+func (op *goOp) leftDown(names []string, code int) int {
+	if op.f != nil {
+		goNote(filepath.Dir(op.record), activity.KindLeftDown, func(l *activity.Line) { l.Down = names })
+	}
+	op.end(activity.ResultLiveServicesDown, "", code, names)
+	return code
+}
+
+// resultOf is a Go operation's result for the error it ends with, by what the error is marked
+// where it was made, and whether the operation changed anything yet: before its first change, a
+// refusal (report.Refusal) refused, an interrupt (errInterrupted, the session gone too)
+// cancelled, a wait that gave up (exit 75, lockGaveUp) busy; any other failed, and every one
+// past the first change, its step the phase it was in.
+func resultOf(err error, changed bool, phase string) (result, step string) {
+	if err == nil {
+		return activity.ResultOK, ""
+	}
+	if !changed {
+		var e *cli.ExitError
+		switch {
+		case errors.As(err, new(*report.Refusal)):
+			return activity.ResultRefused, ""
+		case errors.Is(err, errInterrupted):
+			return activity.ResultCancelled, ""
+		case errors.As(err, &e) && e.Code == remote.LockGaveUpExit:
+			return activity.ResultBusy, ""
+		}
+	}
+	return activity.ResultFailed, phase
+}
+
+// goNote writes a note of kind on the environment at base, in this devopsy's operation (its
+// session's op, its pid), set filling its own fields: nothing on a server writing no log, or for
+// a base outside the release root (a laptop's devopsy).
+func goNote(base, kind string, set func(*activity.Line)) {
+	g := activityLog()
+	env := envPathOf(base)
+	if g.Path == "" || env == "" {
+		return
+	}
+	l := activityLine(kind, activity.PhaseNote)
+	l.Env = env
+	set(&l)
+	g.Append(l)
+}
+
+// markNote writes the note of kind (marked, cleared) of the mark m on the environment at base:
+// its code, and what it is from in the field that names it (a parent's address, an imported
+// service, a restored snapshot).
+func markNote(base, kind string, m *remote.Incomplete) {
+	goNote(base, kind, func(l *activity.Line) {
+		l.Mark = m.Code
+		switch m.Code {
+		case remote.IncompleteImport:
+			l.Service = m.From
+		case remote.IncompleteRestore:
+			l.Snapshot = m.From
+		default:
+			l.Parent = m.From
+		}
+	})
+}
+
+// clearMark removes the environment's mark at base where mine says it is the caller's to
+// clear, and notes it cleared: the one way devopsy's Go removes a mark.
+func clearMark(base string, mine func(*remote.Incomplete) bool) error {
+	m := readMark(base)
+	if m == nil || !mine(m) {
+		return nil
+	}
+	if err := os.Remove(filepath.Join(base, remote.SyncIncompleteFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	markNote(base, activity.KindCleared, m)
+	return nil
 }

@@ -846,6 +846,7 @@ func childFinish(p place, services []cli.SyncService, set []cli.Stopped, env []s
 		word = "partial"
 	}
 	hookEnv := env
+	var leftStops []string
 	if word == "go" {
 		// The copy may have brought a symbolic link that makes a bind
 		// source lead out of its entry (the parent's data, a restored
@@ -881,7 +882,7 @@ func childFinish(p place, services []cli.SyncService, set []cli.Stopped, env []s
 			break
 		}
 		// Complete: whatever an earlier sync or import left is replaced.
-		_ = os.Remove(incomplete)
+		_ = clearMark(p.base, func(*remote.Incomplete) bool { return true })
 		var written []string
 		for _, s := range services {
 			if s.Copy == cli.CopyVolumes {
@@ -890,6 +891,11 @@ func childFinish(p place, services []cli.SyncService, set []cli.Stopped, env []s
 		}
 		if err := restoreServices(p.cwd, services, restoreOpts{create: true, recreate: true, fallback: cli.StoppedNames(set), written: written}); err != nil {
 			code = failErr(err)
+			// The data is complete and unmarked: what the record still names stays down, named
+			// to the holder (leftDown) once the finish below accepts the copy.
+			if rec, _ := readSyncRecord(p.cwd); len(rec.stops) > 0 {
+				leftStops = rec.stops
+			}
 		}
 	case "abort":
 		// A first release's services are not created on empty data: it
@@ -948,6 +954,11 @@ func childFinish(p place, services []cli.SyncService, set []cli.Stopped, env []s
 		line := time.Now().UTC().Format("2006-01-02 15:04:05") + "\t" + os.Getenv(remote.SyncFromTargetEnv) + "\t" + where + "\n"
 		if err := os.WriteFile(filepath.Join(p.base, remote.SyncedFile), []byte(line), 0o644); err != nil {
 			report.SayErr(report.WarnLevel, fmt.Errorf("could not record the sync for --status: %w", err))
+		}
+		// Synced, its services not all started again: remote.LeftDownExit, their names for
+		// the holder's activity.
+		if errors.Is(leftDown(p.base, leftStops), errLeftDown) {
+			return remote.LeftDownExit
 		}
 	}
 	return code

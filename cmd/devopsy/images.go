@@ -339,8 +339,12 @@ func runImages(args []string) int {
 		if len(rest) != 1 {
 			return imagesUsage(words, "<release>")
 		}
-		if s.CheckLanding(rest[0], s.SyncLanding(s.SyncData, "")) != nil {
-			return 1
+		// A holder's check (img_checked sync-check): its refusal is the check's, a holder's
+		// refused, any other failure exits by its kind, as check's.
+		if err := s.CheckLanding(rest[0], s.SyncLanding(s.SyncData, "")); errors.Is(err, images.ErrRefused) {
+			return checkCode(remote.CheckRefusedExit)
+		} else if err != nil {
+			return kindExit(loadMarked(err), 1)
 		}
 	case "sync-done":
 		if len(rest) != 2 {

@@ -174,8 +174,8 @@ func TestLeftDownStartFailsStaysRecorded(t *testing.T) {
 // its script killed outright, keeps the promises a release makes whatever
 // happens: current is a whole release, and the next release settles what is
 // left and goes through with nothing left down, marked or cut; the activity
-// log has one end for each operation it started, its own or the next
-// lock-taker's cut. Hundreds of
+// log has one end for each operation it started (a sync's holder and its
+// push each), its own or the next lock-taker's cut. Hundreds of
 // runs, so only when DEVOPSY_TEST_CUTS is set (e2e.yml).
 func TestActivationCuts(t *testing.T) {
 	t.Parallel()
@@ -200,6 +200,13 @@ func TestActivationCuts(t *testing.T) {
 			}
 			s.logs()
 			return []string{"--sync", "--yes"}
+		}},
+		"reset": {"", "dev", func(s *syncSetup) []string {
+			if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+				s.t.Fatalf("dev's release (%d):\n%s", code, out)
+			}
+			s.logs()
+			return []string{"--reset", "--yes"}
 		}},
 		"release-sync": {"", "dev", func(s *syncSetup) []string {
 			if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
@@ -270,18 +277,21 @@ func TestActivationCuts(t *testing.T) {
 					}
 					// A mark has its own way out, which a release refuses by
 					// design, and so has a killed holder's sync, whose files the
-					// next lock-taker reads as one that did not complete.
+					// next lock-taker reads as one that did not complete; a reset
+					// cut in its wipe has a reset alone.
 					wayOut := func() {
 						t.Helper()
 						way := []string{"--sync", "--yes"}
 						if mark := readMark(base); mark != nil && mark.IsRestore() {
 							way = []string{"--snapshots", "restore", mark.From, "--yes"}
+						} else if fileExists(filepath.Join(base, remote.SyncWipingFile)) {
+							way = []string{"--reset", "--yes"}
 						}
 						if again, c := cutRun(s, nil, append([]string{"@" + m.env}, way...)...); c != 0 {
 							t.Errorf("the mark's way out %v (%d):\n%s\n%s", way, c, again, said())
 						}
 					}
-					if readMark(base) != nil {
+					if readMark(base) != nil || fileExists(filepath.Join(base, remote.SyncWipingFile)) {
 						wayOut()
 					}
 					nextArgs := []string{"@" + m.env, "--release"}

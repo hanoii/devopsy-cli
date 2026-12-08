@@ -304,6 +304,10 @@ sync, release or rollback to take its lock settles it as not completed.
 A release or a rollback then refuses (a release that syncs counts as a
 sync).
 
+Each server's activity log keeps how its side ended, both under the
+sync's one id, and every mark written or cleared on the child
+([Activity](activity.md#an-operations-lines)).
+
 Starting services again means starting what the sync stopped, which is
 recorded in `<environment>/.devopsy-sync.services` meanwhile. A service
 that was down before the sync, stopped for maintenance for example,

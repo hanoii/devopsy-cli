@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/remote"
@@ -629,7 +630,7 @@ func TestSyncOneServerTwoNames(t *testing.T) {
 // receive's sessions, none forwarding anything, and the daemon removed.
 func TestSyncDifferentHosts(t *testing.T) {
 	t.Parallel()
-	s := newSyncSetup(t)
+	s, host := activitySetup(t)
 	s.releaseProd(nil)
 	env := []string{"DEVOPSY_SERVER_PROD=devopsy@one"}
 	agent := env
@@ -662,6 +663,20 @@ func TestSyncDifferentHosts(t *testing.T) {
 	}
 	if got := readString(filepath.Join(s.mnt("dev"), "storage", "file.txt")); got != "from prod\n" {
 		t.Errorf("not copied: %q\n%s", got, docker)
+	}
+	// One op on both servers: the release on the child, naming its parent, and the push on the
+	// parent, naming its child, the op the sync's id (its key's).
+	ops := map[string]string{}
+	for _, l := range activityLines(t, host) {
+		switch {
+		case l.Kind == activity.KindRelease && l.Phase == activity.PhaseStart && l.Env == "shop/dev":
+			ops["release"] = l.Op + " " + l.Parent
+		case l.Kind == activity.KindPush && l.Phase == activity.PhaseEnd:
+			ops["push"] = l.Op + " " + l.Child + " " + l.Result
+		}
+	}
+	if m := regexp.MustCompile(`devopsy-sync-key\.([0-9]+\.[0-9a-f]{6})/key`).FindStringSubmatch(ssh); m == nil || ops["release"] != m[1]+" devopsy@one:prod" || ops["push"] != m[1]+" devopsy@two:dev ok" {
+		t.Errorf("the sync's lines on both servers: %q, its id %q", ops, m)
 	}
 	// The parent's marker (TestSyncOneServerTwoNames) goes with its push.
 	if left, _ := filepath.Glob(s.sshLog + ".shm.one/devopsy-same.*"); len(left) != 0 {
@@ -1234,7 +1249,7 @@ func TestInheritRefusesParentPortOverridden(t *testing.T) {
 
 func TestSyncInherit(t *testing.T) {
 	t.Parallel()
-	s := newSyncSetup(t)
+	s, host := activitySetup(t)
 	write(t, filepath.Join(s.dot, "config.yaml"), "project: shop\ninstances: true\ndefaults:\n  mode: image\n  release: deploy\nenvironments:\n  prod: {inherit: [SHARED_KEY, INST_KEY, PROJ_KEY, MISSING_KEY]}\n  dev: {parent: prod}\n", 0o644)
 	if out, code := s.run(nil, "@a/prod", "--release", "--yes"); code != 0 {
 		t.Fatalf("prod (%d):\n%s", code, out)
@@ -1316,6 +1331,10 @@ func TestSyncInherit(t *testing.T) {
 		write(t, filepath.Join(s.dot, "config.yaml"), strings.Replace(config, "{inherit: [SHARED_KEY, INST_KEY, PROJ_KEY, MISSING_KEY]}", inherit, 1), 0o644)
 		if out, code := s.run(nil, "@a/dev", "--inherit"); code != 0 || !strings.Contains(out, "devopsy: inherited SHARED_KEY, INST_KEY, PROJ_KEY from") || readString(childInherit) != "SHARED_KEY='s2'\nINST_KEY='i 1'\nPROJ_KEY='p1'\n" {
 			t.Errorf("--inherit, the checkout's prod %s (%d): %q\n%s", inherit, code, readString(childInherit), out)
+		}
+		// Its activity line names the keys it wrote, never their values.
+		if ls := activityLines(t, host); strings.Join(ls[len(ls)-1].Changed, " ") != "SHARED_KEY INST_KEY PROJ_KEY" || ls[len(ls)-1].Kind != activity.KindInherit {
+			t.Errorf("--inherit's line: %+v", ls[len(ls)-1])
 		}
 	}
 	write(t, filepath.Join(s.dot, "config.yaml"), config, 0o644)
@@ -1754,12 +1773,12 @@ func TestSyncInterrupt(t *testing.T) {
 }
 
 // Interrupted before the copy (here in the child's prepare), devopsy
-// answers abort and waits, as for a release: the holder finishes in the
+// answers cancel and waits, as for a release: the holder finishes in the
 // session, which shows it, nothing is copied and the child is no partial
-// copy.
+// copy, its sync cancelled.
 func TestSyncInterruptPrepare(t *testing.T) {
 	t.Parallel()
-	s := newSyncSetup(t)
+	s, host := activitySetup(t)
 	started := filepath.Join(t.TempDir(), "started")
 	caps := filepath.Join(s.dot, "capabilities", "data")
 	write(t, filepath.Join(caps, "prepare"), "#!/bin/sh\nif [ \"$1\" = child ] && [ -n \"${FAKE_STARTED:-}\" ]; then touch \"$FAKE_STARTED\"; sleep 2; fi\n", 0o755)
@@ -1801,6 +1820,10 @@ func TestSyncInterruptPrepare(t *testing.T) {
 	}
 	if strings.Contains(readString(filepath.Join(dev, ".devopsy-sync.log")), "no answer") || fileExists(filepath.Join(dev, remote.SyncIncompleteFile)) {
 		t.Errorf("the holder lost its session, or marked dev:\n%s", readString(filepath.Join(dev, ".devopsy-sync.log")))
+	}
+	ls := activityLines(t, host)
+	if end := ls[len(ls)-1]; end.Kind != activity.KindSync || end.Result != activity.ResultCancelled || !strings.Contains(out, "interrupted before anything was copied: what the sync stopped starts again") {
+		t.Errorf("the holder's end: %s %s, want sync cancelled:\n%s", end.Kind, end.Result, out)
 	}
 }
 

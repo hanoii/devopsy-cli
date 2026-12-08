@@ -40,6 +40,7 @@ var releasedID = regexp.MustCompile(`(?:uploaded|as release) ([0-9]{14})`)
 
 // opsSummary are the log's lines since the first from, each as its kind, phase and what an end
 // says (result, step, exit, release, prev), "|" between the lines of one op; a start and its end
+// (an operation's kind on its environment: one op may hold several, a sync's holder and push)
 // must share their pid, and a note its op.
 func opsSummary(t *testing.T, ls []activity.Line, from int) []string {
 	t.Helper()
@@ -66,11 +67,12 @@ func opsSummary(t *testing.T, ls []activity.Line, from int) []string {
 		if l.Snapshot != "" {
 			w += " s=" + l.Snapshot
 		}
+		key := l.Op + " " + l.Kind + " " + l.Env
 		switch l.Phase {
 		case activity.PhaseStart:
-			pids[l.Op] = l.Pid
+			pids[key] = l.Pid
 		case activity.PhaseEnd:
-			if p, ok := pids[l.Op]; !ok || p != l.Pid {
+			if p, ok := pids[key]; !ok || p != l.Pid {
 				t.Errorf("%s: its end's pid %d, its start's %d", w, l.Pid, p)
 			}
 		}
@@ -123,12 +125,13 @@ func TestActivityOfScripts(t *testing.T) {
 	if m == nil {
 		t.Fatal("no snapshot taken")
 	}
-	step(nil, strings.ReplaceAll("restore-data start r=R1 s=S | restore-data end ok r=R1 s=S", "S", m[1]), "@prod", "--snapshots", "restore", m[1], "--no-code", "--yes")
-	step(nil, strings.ReplaceAll("restore start s=S | switch note r=R4 | restore end ok r=R4 s=S", "S", m[1]), "@prod", "--snapshots", "restore", m[1], "--yes")
+	// A restore marks the data until it completes, each a note.
+	step(nil, strings.ReplaceAll("restore-data start r=R1 s=S | marked note s=S | cleared note s=S | restore-data end ok r=R1 s=S", "S", m[1]), "@prod", "--snapshots", "restore", m[1], "--no-code", "--yes")
+	step(nil, strings.ReplaceAll("restore start s=S | marked note s=S | switch note r=R4 | cleared note s=S | restore end ok r=R4 s=S", "S", m[1]), "@prod", "--snapshots", "restore", m[1], "--yes")
 	step(nil, "rollback start | switch note r=R1 | rollback end ok r=R1", "@prod", "--rollback", "--yes")
-	// Nor does a sync, its holder included.
+	// A sync: its holder on the child and its push on the parent, in one op.
 	step(nil, "upload note r=R5 | release start r=R5 | switch note r=R5 | release end ok r=R5", "@dev", "--release-no-sync")
-	step(nil, "", "@dev", "--sync", "--yes")
+	step(nil, "sync start | push start | push end ok | sync end ok", "@dev", "--sync", "--yes")
 	// --activity: an operation a row, its notes under it, and why the last release that failed
 	// did, by its log.
 	out, code := s.run(nil, "@prod", "--activity")
@@ -136,6 +139,105 @@ func TestActivityOfScripts(t *testing.T) {
 	if code != 0 || len(rows) != 1 || !regexp.MustCompile(`(?m)^\S+ \S+ +upload +note `).MatchString(out) || !strings.Contains(out, "$ devopsy @prod --log "+at(ids, 2)+"\n") {
 		t.Errorf("--activity (%d):\n%s", code, out)
 	}
+}
+
+// A sync's operations, one op on both sides: the holder's sync or reset on the child, from its
+// parent, and the push on the parent, to its child, each ending as its own side went: the
+// parent's stop failing (nothing written, the holder failed in its copy), the copy cut (the
+// child marked), the next sync clearing the mark, a release cut off on the parent (the push
+// ends it cut before it starts what it left), the run step failing, a check refusing before
+// anything stops, the push refusing; a release that syncs is one release naming its parent;
+// services left down after a complete copy, on either side.
+func TestActivityOfSyncs(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	step := func(extra []string, want string, args ...string) []activity.Line {
+		t.Helper()
+		before := len(activityLines(t, host))
+		out, _ := s.run(extra, args...)
+		ls := activityLines(t, host)[before:]
+		if got := strings.Join(opsSummary(t, ls, 0), "\n"); got != want {
+			t.Errorf("%v %v:\n%s\nwant:\n%s\nsaid:\n%s", extra, args, got, want, out)
+		}
+		return ls
+	}
+	// stepR is step for a release, R its id.
+	stepR := func(extra []string, want string, args ...string) []activity.Line {
+		t.Helper()
+		before := len(activityLines(t, host))
+		out, _ := s.run(extra, args...)
+		ls := activityLines(t, host)[before:]
+		r := ""
+		if m := releasedID.FindStringSubmatch(out); m != nil {
+			r = m[1]
+		}
+		if got, want := strings.Join(opsSummary(t, ls, 0), "\n"), strings.ReplaceAll(want, "R", r); got != want {
+			t.Errorf("%v %v:\n%s\nwant:\n%s\nsaid:\n%s", extra, args, got, want, out)
+		}
+		return ls
+	}
+	ls := step(nil, "reset start | push start | push end ok | reset end ok", "@dev", "--reset", "--yes")
+	for _, l := range ls {
+		if l.Kind == activity.KindReset && l.Parent != "devopsy@one:prod" || l.Kind == activity.KindPush && (l.Child != "devopsy@one:dev" || l.Env != "shop/prod") {
+			t.Errorf("%s %s: parent %q, child %q, env %q", l.Kind, l.Phase, l.Parent, l.Child, l.Env)
+		}
+	}
+	step([]string{"FAIL_STOP=shop-prod"}, "sync start | push start | push end failed step=stop exit=1 | sync end failed step=copy exit=1", "@dev", "--sync", "--yes")
+	step([]string{"FAIL_RSYNC=23"}, "sync start | push start | push end failed step=copy exit=1 | marked note | sync end failed step=copy exit=1", "@dev", "--sync", "--yes")
+	step(nil, "sync start | push start | push end ok | cleared note | sync end ok", "@dev", "--sync", "--yes")
+	// A release on the parent killed outright, what it stopped left down: the push, under the
+	// parent's sync lock, ends it cut before it starts what it left.
+	prod := filepath.Join(s.root, "shop", "prod")
+	cut := filepath.Join(prod, activity.RecordName(activity.KindRelease, 4242))
+	write(t, cut, "", 0o600)
+	if err := activity.WriteRecord(cut, activity.Line{T: activity.Time(time.Now()), Op: "1764597611.3fa2c1", Kind: activity.KindRelease, Phase: activity.PhaseStart, Env: "shop/prod", Pid: 4242, Release: strings.TrimPrefix(s.current("prod"), "releases/")}); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(prod, remote.SyncStateFile), "stop db\n", 0o644)
+	before := len(activityLines(t, host))
+	out, code := s.run(nil, "@dev", "--sync", "--yes")
+	var order []string
+	for _, l := range activityLines(t, host)[before:] {
+		switch {
+		case l.Op == "1764597611.3fa2c1":
+			order = append(order, l.Kind+" "+l.Result)
+		case l.Kind == activity.KindStartedAgain || l.Kind == activity.KindPush:
+			order = append(order, l.Kind+" "+l.Phase+" "+strings.Join(l.Changed, " "))
+		}
+	}
+	if code != 0 || strings.Join(order, ", ") != "push start , release cut, started-again note db, push end " {
+		t.Errorf("the parent's cut release and the push's start of what it left (%d): %q\n%s", code, order, out)
+	}
+	step([]string{"FAKE_FAIL_DEPLOY=1"}, "sync start | push start | push end ok | sync end live-step-failed step=run exit=3", "@dev", "--sync", "--yes")
+	// The child's data services must allow the parent's data (db ran at 12 on prod's data, 11 on
+	// dev's): refused before anything stops.
+	write(t, s.log+".shop-prod", "FAKE_DB_VERSION=12\n", 0o644)
+	write(t, s.log+".shop-dev", "FAKE_DB_VERSION=11\n", 0o644)
+	write(t, filepath.Join(s.root, "shop", "prod", images.HistoryFile), "1\tdb\tran\tshop-prod-db\tsha256:b\t\t12\t\n", 0o644)
+	step(nil, "sync start | sync end refused exit=1", "@dev", "--sync", "--yes")
+	os.Remove(filepath.Join(s.root, "shop", "prod", images.HistoryFile))
+	// A stream the parent has no export for (the child, released again, has its import): the
+	// push refuses, and so does the holder.
+	write(t, filepath.Join(s.dot, "capabilities", "data", "import"), "#!/bin/sh\ncat >/dev/null\n", 0o755)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev with its import (%d):\n%s", code, out)
+	}
+	s.labels("FAKE_DB=stream+own")
+	step(nil, "sync start | push start | push end refused exit="+strconv.Itoa(remote.PushRefusedExit)+" | sync end refused exit=1", "@dev", "--sync", "--yes")
+	s.labels("")
+	ls = stepR(nil, "upload note r=R | release start r=R | switch note r=R | push start | push end ok | release end ok r=R", "@dev", "--release-sync", "--yes")
+	if len(ls) > 1 && ls[1].Parent != "devopsy@one:prod" {
+		t.Errorf("a release that syncs: its start's parent %q", ls[1].Parent)
+	}
+	// The parent's services not started again after a complete copy: the push leaves them down,
+	// noted, and the child goes on; the next push starts them first. The child's not started
+	// again after it: the holder leaves them down, noted.
+	step([]string{"FAIL_START=shop-prod"}, "sync start | push start | left-down note | push end live-services-down exit=1 | sync end ok", "@dev", "--sync", "--yes")
+	step([]string{"FAIL_START=shop-dev"}, "sync start | push start | started-again note | push end ok | left-down note | sync end live-services-down exit=1", "@dev", "--sync", "--yes")
 }
 
 // at is ids[i], "" past its end.

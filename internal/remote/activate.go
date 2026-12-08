@@ -207,6 +207,9 @@ func (a *activation) head() string {
 		s += "act_start --snapshot " + Quote(a.restore.Snapshot) + "\n"
 	case a.rollback:
 		s += "act_start\n"
+	case a.sync != nil:
+		// A release that syncs: the sync is the release's, its parent on its start.
+		s += "act_start --release " + Quote(a.id) + " --parent " + Quote(a.sync.From) + "\n"
 	default:
 		s += "act_start --release " + Quote(a.id) + "\n"
 	}
@@ -834,6 +837,8 @@ func (a *activation) runStretch() string {
 ` + a.sync.exports(a.t) + `cd "$base/current"
 ` + syncBlock(a.project, "the release does not go live", true) + `cd "$base"
 [ "$status" = 0 ] || { failed="the sync"; act_fs=sync; }
+# A finish that left services down rolls the release back as any failed sync: its file never stays.
+[ "$status" != ` + strconv.Itoa(LeftDownExit) + ` ] || rm -f "$base/` + LeftDownFile + `"
 else
   [ -z "${` + InheritPendingEnv + `:-}" ] || rm -f "$` + InheritPendingEnv + `"
 fi
@@ -1513,12 +1518,14 @@ func bgClosed(keep ...int) string {
 // NoExit255 is the EXIT trap of every script that has one, on_exit: the exit status kept off
 // 255, ssh's for a connection that failed or was lost (sshLost on the operator's side), so a
 // step that exits 255 (drush on a PHP error) ends the script with 254; then its parts, each run
-// where the script defined it: the activity's end where the script wrote a start (act_end,
+// where the script defined it: what the script adds to its end (act_pre_end: a sync holder's
+// step, an --inherit's one line), the activity's end where the script wrote a start (act_end,
 // activityHelpers), the server's part's end once followOutput went (fo_exit). Every part has
 // the status the script exits with.
 const NoExit255 = `on_exit() {
   oe_s=$1
   [ "$oe_s" != 255 ] || oe_s=254
+  ! command -v act_pre_end >/dev/null 2>&1 || act_pre_end "$oe_s"
   ! command -v act_end >/dev/null 2>&1 || act_end "$oe_s"
   ! command -v fo_exit >/dev/null 2>&1 || fo_exit "$oe_s"
   exit "$oe_s"

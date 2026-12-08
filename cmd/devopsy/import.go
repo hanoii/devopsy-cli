@@ -615,9 +615,7 @@ func (r importRun) failed(cause error) int {
 // clearImportMark removes the environment's mark at base while it is
 // still the import of name's: never a sync's that replaced it.
 func clearImportMark(base, name string) {
-	if m := readMark(base); m.IsImport() && m.From == name {
-		_ = os.Remove(filepath.Join(base, remote.SyncIncompleteFile))
-	}
+	_ = clearMark(base, func(m *remote.Incomplete) bool { return m.IsImport() && m.From == name })
 }
 
 // readMark is the environment's mark at base, nil without one or when it

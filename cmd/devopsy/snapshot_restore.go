@@ -1046,10 +1046,8 @@ func restoreRemedies(cwd, id string) []report.Remedy {
 // are the first one's, and the run step started them all).
 func snapshotRestored(cwd string, p snapshotPaths, snap string) error {
 	id := filepath.Base(snap)
-	if m := readMark(p.base); m != nil && m.Code == remote.IncompleteRestore && m.From == id {
-		if err := os.Remove(filepath.Join(p.base, remote.SyncIncompleteFile)); err != nil {
-			return err
-		}
+	if err := clearMark(p.base, func(m *remote.Incomplete) bool { return m.Code == remote.IncompleteRestore && m.From == id }); err != nil {
+		return err
 	}
 	// What the restore stopped and its run step left down (a run step
 	// need not up every service) is started, said, as a release
