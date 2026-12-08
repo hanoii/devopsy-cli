@@ -132,7 +132,7 @@ child's to decide: the push's `ok` says the copy went, the child's end
 what came of it. Interrupted before anything was copied, both end
 `cancelled`. A release that syncs is one `release`, its start naming its
 `parent`, its failure step `sync` where the sync failed. A push cut off
-is ended `cut` by the next sync from that parent.
+is ended `cut` by the next push or export from that parent, or the next command that locks it.
 
 ## Kinds
 

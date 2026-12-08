@@ -80,6 +80,11 @@ func runSyncPush(cwd string, args []string) int {
 	// is $base/current, as the push script's cd left it.
 	ctx, kept := keptOnCut(ctx, base)
 	defer kept()
+	// What an operation cut off here left (killed outright) is ended first, as cut, under the
+	// sync lock this push holds (the release lock is held shared, so no script's sweep runs),
+	// before this push's own record is made and before its checks: no start replaces a record,
+	// and settleStops starts what one left stopped after its cut.
+	sweepHeld(base, "")
 	// The push's activity, on the parent's environment, named by the child's address: every
 	// return from here ends it (op.exit, op.ok, op.leftDown).
 	op := startOp(projectDir, base, activity.KindPush, func(l *activity.Line) { setSides(l, "", os.Getenv(remote.SyncToTargetEnv)) })
@@ -128,10 +133,6 @@ func runSyncPush(cwd string, args []string) int {
 	}
 	// fails says err and finishes with it, nothing copied.
 	fails := func(err error) int { return finish(err, failErr(err), false, nil) }
-	// What an operation cut off here left (killed outright) is ended first, as cut, under the
-	// sync lock this push holds: the release lock is held shared, so no script's sweep runs,
-	// and settleStops starts what it left stopped, after its cut.
-	sweepHeld(base, os.Getpid())
 	op.phase = pushPrepare
 	// What a take killed outright left stopped here starts first, as for
 	// an export (PushScript holds the release lock, shared, so no take's

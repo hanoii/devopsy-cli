@@ -111,6 +111,11 @@ func activityStart(args []string) int {
 	l.T, l.Pid, l.Env, l.Release, l.Snapshot, l.V = activity.Time(time.Now()), activityPid(opts["pid"]), opts["env"], opts["release"], opts["snapshot"], version
 	setSides(&l, opts["parent"], "")
 	record := opts["record"]
+	// A record under its name already is an earlier process's of the same pid (a reboot, its
+	// pid reused): ended first, as cut where nothing says more, so no start replaces another.
+	if fi, err := os.Lstat(record); err == nil && fi.Mode().IsRegular() {
+		g.End(record, time.Now(), func(l *activity.Line) { l.Result, l.At, l.Took = activity.ResultCut, "", nil })
+	}
 	if activity.WriteRecord(record+activity.NewSuffix, l) != nil || os.Rename(record+activity.NewSuffix, record) != nil {
 		// No record: no start either, and nothing ends it.
 		return remote.ActivityOffExit
@@ -234,21 +239,15 @@ func activityOneLine(args []string) int {
 	return 0
 }
 
-// activitySweep is --activity-write sweep <base> [--self <pid>], run by whatever takes an
+// activitySweep is --activity-write sweep <base> [--self <record>], run by whatever takes an
 // environment's release lock exclusively, once it holds it (sweepHeld), its own record, the
-// script's of pid, left alone.
+// script's of that name ("" for a script with none), left alone.
 func activitySweep(args []string) int {
 	words, opts, code := activityArgs("sweep", args, 1, "self")
 	if code >= 0 {
 		return code
 	}
-	self := 0
-	if s, ok := opts["self"]; ok {
-		if self = activityPid(s); self == 0 {
-			return usage(nil, cli.UsageError{Flag: remote.ActivityWriteFlag + " sweep --self", Word: s, Usage: activityWriteUsage})
-		}
-	}
-	sweepHeld(words[0], self)
+	sweepHeld(words[0], opts["self"])
 	return 0
 }
 
@@ -258,12 +257,13 @@ func activitySweep(args []string) int {
 // reboot, Docker not answering past its switch), ended here as cut, where it was found as
 // --status finds it (sweptAt); a record's name around it that a process gone left is removed
 // with no line. The record of self (the caller's own, or the script's it runs under) is skipped:
-// its lock is held by the caller, and Locked would try it for its whole hold.
-func sweepHeld(base string, self int) {
+// its lock is held by the caller, and Locked would try it for its whole hold. By its name, never
+// a pid alone: another's record of a pid reused is no caller's.
+func sweepHeld(base, self string) {
 	var state *envState
 	g := activityLog()
 	for path, r := range activity.Records(base) {
-		if self != 0 && r.Pid == self && !r.Taken {
+		if self != "" && (path == filepath.Join(base, filepath.Base(self)) || path == filepath.Join(base, filepath.Base(self))+activity.NewSuffix) {
 			continue
 		}
 		if r.New || r.Taken {

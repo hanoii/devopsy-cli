@@ -206,11 +206,12 @@ else
 // ActivitySweep is the activity's sweep, run by whoever holds the environment's release lock
 // exclusively: --activity-write sweep, which words each operation killed outright as cut where
 // --status finds it (SweepState), before staleHolders removes what it reads, skipping the
-// script's own record (--self, a holder's, made before its lock), fd 4, its lock, closed for it;
+// script's own record by its name (--self, a holder's, made before its lock; none for a script
+// writing no operation), fd 4, its lock, closed for it;
 // behind a glob, so no devopsy starts where no record is.
 var ActivitySweep = `for act_f in "$base"/` + activity.RecordPrefix + `*; do
   [ -e "$act_f" ] || break
-  ` + activityWrite + ` sweep "$base" --self "$$" 4>&- </dev/null >/dev/null 2>&1 || true
+  ` + activityWrite + ` sweep "$base" --self "${act_rec:-}" 4>&- </dev/null >/dev/null 2>&1 || true
   break
 done
 `

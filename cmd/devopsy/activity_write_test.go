@@ -246,8 +246,14 @@ func TestActivitySweepSyncs(t *testing.T) {
 	self := filepath.Join(base, activity.RecordName(activity.KindSync, 4242))
 	write(t, self, `{"kind":"sync","phase":"start","pid":4242}`+"\n", 0o600)
 	before := len(activityLines(t, host))
-	if out, code := activityWrite(t, env, "sweep", base, "--self", "4242"); code != 0 || out != "" || !fileExists(self) || len(activityLines(t, host)) != before {
+	if out, code := activityWrite(t, env, "sweep", base, "--self", self); code != 0 || out != "" || !fileExists(self) || len(activityLines(t, host)) != before {
 		t.Errorf("the sweep's own record (%d, %q): there %v, %d lines more", code, out, fileExists(self), len(activityLines(t, host))-before)
+	}
+	// By its name, never its pid: another kind's record of the same pid is swept.
+	other := filepath.Join(base, activity.RecordName(activity.KindRelease, 4242))
+	write(t, other, `{"kind":"release","phase":"start","pid":4242}`+"\n", 0o600)
+	if out, code := activityWrite(t, env, "sweep", base, "--self", self); code != 0 || out != "" || !fileExists(self) || fileExists(other) || len(activityLines(t, host)) != before+1 {
+		t.Errorf("another's record of the self's pid (%d, %q): self there %v, other there %v, %d lines more", code, out, fileExists(self), fileExists(other), len(activityLines(t, host))-before)
 	}
 }
 
@@ -268,7 +274,8 @@ func TestCutLinesLeftByOwner(t *testing.T) {
 // A note is a line alone, in its script's operation (its pid): an upload's carries what the
 // release's record says of its checkout; a mark's its code and what it is from. A start names
 // a sync's parent, and an --inherit's one line is an end with no start, its keys its changed; a
-// parent that is no address is dropped, its line still written.
+// parent that is no address is dropped, its line still written. A start never replaces a record:
+// one under its name is ended first, cut.
 func TestActivityWriteNotes(t *testing.T) {
 	t.Parallel()
 	env, host := activityHost(t)
@@ -285,6 +292,8 @@ func TestActivityWriteNotes(t *testing.T) {
 	base := t.TempDir()
 	record := filepath.Join(base, activity.RecordName(activity.KindSync, 4242))
 	write(t, record+activity.NewSuffix, "", 0o600)
+	// An earlier process's record of the same pid (a reboot): the start ends it first, cut.
+	write(t, record, `{"t":"2026-12-01T14:02:11.412Z","op":"1764500000.000001","kind":"sync","phase":"start","env":"shop/dev","pid":4242}`+"\n", 0o600)
 	for _, args := range [][]string{
 		{"note", activity.KindMarked, "--env", "shop/dev", "--pid", "4242", "--mark", activity.MarkCopy, "--parent", "vm1:prod"},
 		{"start", activity.KindSync, "--record", record, "--pid", "4242", "--env", "shop/dev", "--parent", "vm1:prod"},
@@ -296,6 +305,10 @@ func TestActivityWriteNotes(t *testing.T) {
 		}
 	}
 	ls = activityLines(t, host)[1:]
+	if len(ls) != 5 || ls[1].Op != "1764500000.000001" || ls[1].Result != activity.ResultCut || ls[1].At != "" {
+		t.Fatalf("the earlier record under the start's name: %+v", ls)
+	}
+	ls = append(ls[:1], ls[2:]...)
 	if len(ls) != 4 || ls[0].Msg != "marked: the copy from vm1:prod did not complete" || ls[0].Pid != 4242 ||
 		ls[1].Phase != activity.PhaseStart || ls[1].Parent != "vm1:prod" || ls[1].Msg != "the sync from vm1:prod started" ||
 		ls[2].Phase != activity.PhaseEnd || ls[2].Pid != 4243 || ls[2].Exit != nil || strings.Join(ls[2].Changed, " ") != "A B" || ls[2].Msg != "inherited from vm1:prod: A, B" ||

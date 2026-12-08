@@ -190,7 +190,8 @@ func TestActivityOfSyncs(t *testing.T) {
 	step([]string{"FAIL_RSYNC=23"}, "sync start | push start | push end failed step=copy exit=1 | marked note | sync end failed step=copy exit=1", "@dev", "--sync", "--yes")
 	step(nil, "sync start | push start | push end ok | cleared note | sync end ok", "@dev", "--sync", "--yes")
 	// A release on the parent killed outright, what it stopped left down: the push, under the
-	// parent's sync lock, ends it cut before it starts what it left.
+	// parent's sync lock, ends it cut before its own start and checks, and before it starts what
+	// it left.
 	prod := filepath.Join(s.root, "shop", "prod")
 	cut := filepath.Join(prod, activity.RecordName(activity.KindRelease, 4242))
 	write(t, cut, "", 0o600)
@@ -209,8 +210,25 @@ func TestActivityOfSyncs(t *testing.T) {
 			order = append(order, l.Kind+" "+l.Phase+" "+strings.Join(l.Changed, " "))
 		}
 	}
-	if code != 0 || strings.Join(order, ", ") != "push start , release cut, started-again note db, push end " {
+	if code != 0 || strings.Join(order, ", ") != "release cut, push start , started-again note db, push end " {
 		t.Errorf("the parent's cut release and the push's start of what it left (%d): %q\n%s", code, order, out)
+	}
+	// A push killed outright on the parent, what it stopped left down: an export from it ends it
+	// cut, as a push does, before it starts what it left.
+	cutPush := filepath.Join(prod, activity.RecordName(activity.KindPush, 4243))
+	write(t, cutPush, "", 0o600)
+	if err := activity.WriteRecord(cutPush, activity.Line{T: activity.Time(time.Now()), Op: "1764597611.4bb2c1", Kind: activity.KindPush, Phase: activity.PhaseStart, Env: "shop/prod", Pid: 4243}); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(prod, remote.SyncStateFile), "stop db\n", 0o644)
+	before = len(activityLines(t, host))
+	out, code = s.run(nil, "@prod", "--export", "app")
+	order = nil
+	for _, l := range activityLines(t, host)[before:] {
+		order = append(order, l.Kind+" "+l.Result+" "+l.At)
+	}
+	if code != 0 || len(order) == 0 || order[0] != "push cut stopped" {
+		t.Errorf("an export after a push cut on its environment (%d): %q\n%s", code, order, out)
 	}
 	step([]string{"FAKE_FAIL_DEPLOY=1"}, "sync start | push start | push end ok | sync end live-step-failed step=run exit=3", "@dev", "--sync", "--yes")
 	// The child's data services must allow the parent's data (db ran at 12 on prod's data, 11 on

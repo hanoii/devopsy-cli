@@ -36,9 +36,11 @@ func runExport(cwd string, args []string) int {
 	if err != nil {
 		return failErr(err)
 	}
-	// On a target, what a snapshot's take killed outright left stopped
-	// starts again first (ExportScript holds the release lock).
+	// On a target, what a snapshot's take or a push killed outright left stopped starts again
+	// first (ExportScript holds the release lock shared and the sync lock), the operation that
+	// left it ended as cut before, as a push sweeps.
 	if cli.InRelease(projectDir) {
+		sweepHeld(filepath.Dir(cwd), "")
 		if err := settleStops(cwd, filepath.Dir(cwd)); err != nil {
 			return failErr(err)
 		}
