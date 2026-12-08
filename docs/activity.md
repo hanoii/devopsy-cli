@@ -29,7 +29,9 @@ devopsy @vm1: --activity --json        # the lines as the log holds them
 a day. The view lists an operation a row, the oldest first: its time in
 the operator's zone, the environment (`(server)` for the server's own),
 the kind, its result, how long it took, who ran it and its words. Its
-notes (the upload, the switch, a role) follow it, indented. An
+notes on its environment (the upload, the switch, a role, a mark
+written or cleared) follow it, indented, with no environment of their
+own; `--json` gives each line's. An
 operation with no end yet is `running` while it runs, or `cut` when it
 was killed and the next command to lock its environment has not ended
 it yet; one whose end was never written says `no end written`. An
