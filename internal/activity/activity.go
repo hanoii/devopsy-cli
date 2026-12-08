@@ -666,9 +666,9 @@ func CutWords(l Line) string {
 		return s + " was cut off in its sync: nothing runs on it until a sync completes"
 	case AtStopped:
 		if l.Kind == KindRestoreData {
-			return s + " was cut off with what it stopped down: the next release, sync, import or snapshot here starts it"
+			return stoppedWords(s+" was cut off", l)
 		}
-		return s + " was cut off before its switch, with what it stopped down: the next release, sync, import or snapshot here starts it"
+		return stoppedWords(s+" was cut off before its switch,", l)
 	case AtBefore:
 		return s + " was cut off before its switch: nothing live changed"
 	}
@@ -688,10 +688,7 @@ func syncCutWords(l Line) string {
 	case AtCopied:
 		return s + " was cut off past its copy: the data is the parent's, its run step may not have run"
 	case AtStopped:
-		if l.Mark != "" {
-			return s + " was cut off with what it stopped down: the data's mark keeps it down"
-		}
-		return s + " was cut off with what it stopped down: the next release, sync, import or snapshot here starts it"
+		return stoppedWords(s+" was cut off", l)
 	case AtBefore:
 		if l.Kind == KindPush {
 			// The child decides what its copy wrote: a push cut off says only what it left here.
@@ -718,7 +715,7 @@ func dataCutWords(l Line) string {
 	}
 	switch l.At {
 	case AtStopped:
-		return s + " was cut off with what it stopped down: the next release, sync, import or snapshot here starts it"
+		return stoppedWords(s+" was cut off", l)
 	case AtData:
 		return s + " was cut off in its write: nothing runs on it until an import of " + l.Service + " completes"
 	case AtTars:
@@ -735,6 +732,16 @@ func dataCutWords(l Line) string {
 		return s + " was cut off before it stopped anything: nothing changed"
 	}
 	return s + " was cut off"
+}
+
+// stoppedWords is a cut l that left what it stopped down in words, after cut, its subject and
+// how it was cut: under a mark (l.Mark), through which no settle starts it, the mark keeps it
+// down; else the next lock-taker starts it.
+func stoppedWords(cut string, l Line) string {
+	if l.Mark != "" {
+		return cut + " with what it stopped down: the data's mark keeps it down"
+	}
+	return cut + " with what it stopped down: the next release, sync, import or snapshot here starts it"
 }
 
 // listWords is l's Changed in words, with how many more.

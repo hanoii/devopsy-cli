@@ -391,18 +391,14 @@ func sweptAt(base string, start activity.Line, state envState) (at, prev, mark s
 		case start.Op != "" && state.syncedID == start.Op:
 			return activity.AtCopied, "", ""
 		case state.leftOwnID != "" && state.leftOwnID == start.Op:
-			// Under another's mark, no settle starts what it stopped: the mark keeps it down.
-			if state.mark != nil {
-				mark = state.mark.Code
-			}
-			return activity.AtStopped, "", mark
+			return stoppedUnder(state)
 		}
 		return activity.AtBefore, "", ""
 	case activity.KindPush, activity.KindExport:
 		// The parent's, or the environment an export reads: it changes no data there, and its own
 		// stops are plain stop lines.
 		if len(state.leftStops) > 0 {
-			return activity.AtStopped, "", ""
+			return stoppedUnder(state)
 		}
 		return activity.AtBefore, "", ""
 	case activity.KindImport:
@@ -412,7 +408,7 @@ func sweptAt(base string, start activity.Line, state envState) (at, prev, mark s
 			return activity.AtData, "", ""
 		}
 		if len(state.leftStops) > 0 {
-			return activity.AtStopped, "", ""
+			return stoppedUnder(state)
 		}
 		return activity.AtBefore, "", ""
 	case activity.KindRelease, activity.KindRollback, activity.KindRestore:
@@ -451,7 +447,7 @@ func sweptAt(base string, start activity.Line, state envState) (at, prev, mark s
 			return activity.AtBefore, "", ""
 		case start.Snapshot == "":
 		case start.Kind == activity.KindSnapshot && state.leftSnapID == start.Snapshot && len(state.leftSnaps) > 0:
-			return activity.AtStopped, "", ""
+			return stoppedUnder(state)
 		case fileExists(filepath.Join(snaps, start.Snapshot+".tmp")):
 			return activity.AtTars, "", ""
 		case fileExists(filepath.Join(snaps, start.Snapshot)):
@@ -468,11 +464,21 @@ func sweptAt(base string, start activity.Line, state envState) (at, prev, mark s
 	case len(state.leftStops) > 0 || len(state.leftSnaps) > 0 && !takesLines(base, state.leftSnapID):
 		// Stopped by an operation, never a take's lines; make lines are a finish's, which stopped
 		// nothing.
-		return activity.AtStopped, "", ""
+		return stoppedUnder(state)
 	case start.Kind == activity.KindRestoreData:
 		return "", "", ""
 	}
 	return activity.AtBefore, "", ""
+}
+
+// stoppedUnder is the place of a cut that left what it stopped down, read from its own lines
+// whatever the mark (CutLines): under another's mark, through which no settle starts them, the
+// mark keeps them down, named by its code.
+func stoppedUnder(state envState) (at, prev, mark string) {
+	if state.mark != nil {
+		mark = state.mark.Code
+	}
+	return activity.AtStopped, "", mark
 }
 
 // A Go operation's phases, the step its failure carries: a push's (check, prepare, stop, clone,
