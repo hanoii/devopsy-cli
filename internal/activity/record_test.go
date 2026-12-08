@@ -53,6 +53,31 @@ func TestOperationWords(t *testing.T) {
 		{Line{Kind: KindRole, Phase: PhaseNote, Role: "web", Env: "shop/prod"}, "role web taken by shop/prod"},
 		{Line{Kind: KindPrune, Phase: PhaseNote, Release: "r2", Exit: &one}, "pruning after release r2 failed (exit 1): the release is live"},
 		{Line{Kind: KindLeftDown, Phase: PhaseNote, Down: []string{"app", "db"}}, "app, db did not start again"},
+		{Line{Kind: KindRelease, Phase: PhaseStart, Release: "r2", Parent: "vm1:prod"}, "release r2 started, with a sync from vm1:prod"},
+		{Line{Kind: KindSync, Phase: PhaseStart, Parent: "vm1:prod"}, "the sync from vm1:prod started"},
+		{Line{Kind: KindSync, Phase: PhaseEnd, Result: ResultOK, Parent: "vm1:prod"}, "data synced from vm1:prod"},
+		{Line{Kind: KindSync, Phase: PhaseEnd, Result: ResultFailed, Parent: "vm1:prod", Step: "copy", Exit: &one}, "the sync from vm1:prod failed (its copy step, exit 1)"},
+		{Line{Kind: KindSync, Phase: PhaseEnd, Result: ResultCancelled, Parent: "vm1:prod", Exit: &one}, "the sync from vm1:prod cancelled before anything was copied (exit 1)"},
+		{Line{Kind: KindSync, Phase: PhaseEnd, Result: ResultLiveServicesDown, Parent: "vm1:prod", Exit: &one, Down: []string{"db"}}, "data synced from vm1:prod, but db did not start again (exit 1)"},
+		{Line{Kind: KindSync, Phase: PhaseEnd, Result: ResultLiveStepFailed, Parent: "vm1:prod", Step: "run", Exit: &one}, "data synced from vm1:prod, then its run step failed (exit 1)"},
+		{Line{Kind: KindSync, Phase: PhaseEnd, Result: ResultCut, Parent: "vm1:prod", At: AtData}, "the sync from vm1:prod was cut off in its copy: nothing runs on it until a sync completes"},
+		{Line{Kind: KindSync, Phase: PhaseEnd, Result: ResultCut, Parent: "vm1:prod", At: AtBefore}, "the sync from vm1:prod was cut off before anything was copied: nothing changed"},
+		{Line{Kind: KindReset, Phase: PhaseEnd, Result: ResultRefused, Parent: "vm1:prod"}, "the reset from vm1:prod refused before anything changed"},
+		{Line{Kind: KindReset, Phase: PhaseEnd, Result: ResultOK, Parent: "vm1:prod"}, "started over from vm1:prod's data"},
+		{Line{Kind: KindReset, Phase: PhaseEnd, Result: ResultCut, Parent: "vm1:prod", At: AtWipe}, "the reset from vm1:prod was cut off in its wipe: only a reset completes it"},
+		{Line{Kind: KindPush, Phase: PhaseStart, Child: "vm2:dev"}, "the copy to vm2:dev started"},
+		{Line{Kind: KindPush, Phase: PhaseEnd, Result: ResultOK, Child: "vm2:dev"}, "data copied to vm2:dev"},
+		{Line{Kind: KindPush, Phase: PhaseEnd, Result: ResultCut, Child: "vm2:dev", At: AtStopped}, "the copy to vm2:dev was cut off with what it stopped down: the next release, sync, import or snapshot here starts it"},
+		{Line{Kind: KindInherit, Phase: PhaseEnd, Result: ResultOK, Parent: "vm1:prod", Changed: []string{"A", "B"}}, "inherited from vm1:prod: A, B"},
+		{Line{Kind: KindInherit, Phase: PhaseEnd, Result: ResultOK, Parent: "vm1:prod"}, "nothing inherited from vm1:prod"},
+		{Line{Kind: KindInherit, Phase: PhaseEnd, Result: ResultBusy, Parent: "vm1:prod"}, "the inherit from vm1:prod gave up waiting for a lock, nothing changed"},
+		{Line{Kind: KindMarked, Phase: PhaseNote, Mark: MarkCopy, Parent: "vm1:prod"}, "marked: the copy from vm1:prod did not complete"},
+		{Line{Kind: KindMarked, Phase: PhaseNote, Mark: MarkSettled, Parent: "vm1:prod"}, "marked: the sync from vm1:prod was cut off before it decided"},
+		{Line{Kind: KindMarked, Phase: PhaseNote, Mark: MarkImport, Service: "db"}, "marked: the import of db did not complete"},
+		{Line{Kind: KindCleared, Phase: PhaseNote, Mark: MarkRestore, Snapshot: "s1"}, "mark cleared: the restore of snapshot s1 did not complete"},
+		{Line{Kind: KindStartedAgain, Phase: PhaseNote, Changed: []string{"db", "app"}, Snapshot: "s1"}, "db, app started again, left stopped by snapshot s1, cut off"},
+		{Line{Kind: KindStartedAgain, Phase: PhaseNote, Changed: []string{"db"}}, "db started again, left stopped by an operation cut off"},
+		{Line{Kind: KindWriterEnded, Phase: PhaseNote, Service: "db"}, "the writer an import of db left running ended"},
 	} {
 		k, _ := KindOf(c.l.Kind)
 		if got := k.Words(c.l); got != c.want {
@@ -144,16 +169,23 @@ func TestEndTakesTheRecordOnce(t *testing.T) {
 }
 
 // A record's name around it is a leftover once its lock is free, whatever pid its name has (one
-// reused after a reboot keeps nothing); held, it is its script's, alive; a record itself never.
+// reused after a reboot keeps nothing); held, it is its script's, alive; a record itself never;
+// a new name younger than NewAge never, whatever its lock (its maker may be about to take it).
 func TestLeftover(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	live := os.Getpid()
-	check := func(name string, held, want bool) {
+	check := func(name string, held, want bool, age ...time.Duration) {
 		t.Helper()
 		p := filepath.Join(dir, name)
 		if err := os.WriteFile(p, nil, 0o600); err != nil {
 			t.Fatal(err)
+		}
+		if len(age) > 0 {
+			then := time.Now().Add(-age[0])
+			if err := os.Chtimes(p, then, then); err != nil {
+				t.Fatal(err)
+			}
 		}
 		if held {
 			f, err := os.Open(p)
@@ -176,8 +208,9 @@ func TestLeftover(t *testing.T) {
 	check(RecordName(KindRelease, 61001), false, false)
 	check(RecordName(KindRelease, 61002)+TakenInfix+strconv.Itoa(live), false, true)
 	check(RecordName(KindRelease, 61003)+TakenInfix+strconv.Itoa(live), true, false)
-	check(RecordName(KindReload, live)+NewSuffix, false, true)
-	check(RecordName(KindRestore, 61004)+NewSuffix, true, false)
+	check(RecordName(KindReload, live)+NewSuffix, false, true, 2*NewAge)
+	check(RecordName(KindSync, live)+NewSuffix, false, false)
+	check(RecordName(KindRestore, 61004)+NewSuffix, true, false, 2*NewAge)
 	if Leftover(filepath.Join(dir, RecordName(KindReload, 61005)+NewSuffix), RecordFile{New: true}) {
 		t.Error("a file gone is a leftover")
 	}

@@ -59,7 +59,7 @@ var Results = []string{ResultOK, ResultFailed, ResultRefused, ResultCancelled, R
 // switch, in the restart of the release before after its failure, live with what follows its
 // switch left (its after steps, the prune), taken down after its run step failed with no release
 // before to go back to, its data left incomplete (a mark), what it stopped
-// left down, or before its switch with nothing live changed.
+// left down, or before its switch with nothing live changed; a reset in its wipe.
 const (
 	AtSwitch  = "switch"
 	AtRestart = "restart"
@@ -68,6 +68,8 @@ const (
 	AtData    = "data"
 	AtStopped = "stopped"
 	AtBefore  = "before"
+	// AtWipe is a reset cut while it emptied the child's data: only a reset completes it.
+	AtWipe = "wipe"
 )
 
 // Line is one line of the log, its keys in this order, the time first. Every field but T,
@@ -88,9 +90,17 @@ type Line struct {
 	// Env is the environment's directory form, <project>/[<instance>/]<environment>, empty for
 	// a server's line.
 	Env string `json:"env,omitempty"`
-	// Release and Snapshot are what the operation is on, by id.
+	// Release and Snapshot are what the operation is on, by id; Service the service, by name.
 	Release  string `json:"release,omitempty"`
 	Snapshot string `json:"snapshot,omitempty"`
+	Service  string `json:"service,omitempty"`
+	// Parent and Child are the other side of a sync, by its resolved address
+	// (<server>:[<instance>/]<environment>, as the operator named it): where the data came
+	// from, on the child's lines, and where it went, on the parent's.
+	Parent string `json:"parent,omitempty"`
+	Child  string `json:"child,omitempty"`
+	// Mark is a mark's code (remote.IncompleteLine's), on a marked or cleared note.
+	Mark string `json:"mark,omitempty"`
 	// Took is an end's milliseconds, from its start's T.
 	Took *int64 `json:"took,omitempty"`
 	// V is the server's devopsy; Was the one before it, on an upgrade's line.
@@ -174,6 +184,29 @@ const (
 	KindRole     = "role"
 	KindPrune    = "prune"
 	KindLeftDown = "left-down"
+	// A sync's: its holder on the child (a sync, a reset, the child started over), its push on
+	// the parent; an --inherit, one line alone.
+	KindSync    = "sync"
+	KindReset   = "reset"
+	KindPush    = "push"
+	KindInherit = "inherit"
+	// Notes of what marks and settles an environment: a mark written and removed, services an
+	// operation cut off left stopped started again, an import's writer left running ended.
+	KindMarked       = "marked"
+	KindCleared      = "cleared"
+	KindStartedAgain = "started-again"
+	KindWriterEnded  = "writer-ended"
+)
+
+// The mark codes a marked or cleared note carries (Line.Mark), remote.IncompleteLine's: a copy
+// cut, a sync's holder killed before it decided, a complete copy whose finish failed, an import
+// and a restore that did not complete.
+const (
+	MarkCopy    = "copy"
+	MarkSettled = "settled"
+	MarkFinish  = "finish"
+	MarkImport  = "import"
+	MarkRestore = "restore"
 )
 
 // Kinds is the registry, every kind once, which docs/activity.md lists: a line of another kind
@@ -242,6 +275,106 @@ var Kinds = []Kind{
 		return "pruning after release " + l.Release + " failed" + exitWords(l) + ": the release is live"
 	}},
 	{KindLeftDown, func(l Line) string { return strings.Join(l.Down, ", ") + " did not start again" }},
+	{KindSync, syncWords},
+	{KindReset, syncWords},
+	{KindPush, syncWords},
+	{KindInherit, func(l Line) string {
+		s := "the inherit from " + other(l.Parent)
+		switch l.Result {
+		case ResultOK:
+			if len(l.Changed) == 0 {
+				return "nothing inherited from " + other(l.Parent)
+			}
+			return "inherited from " + other(l.Parent) + ": " + listWords(l)
+		case ResultRefused:
+			return s + " refused before anything changed"
+		case ResultCancelled:
+			return s + " cancelled before anything changed"
+		case ResultBusy:
+			return s + " gave up waiting for a lock, nothing changed"
+		}
+		return s + " failed" + exitWords(l)
+	}},
+	{KindMarked, func(l Line) string { return "marked: " + markWords(l) }},
+	{KindCleared, func(l Line) string { return "mark cleared: " + markWords(l) }},
+	{KindStartedAgain, func(l Line) string {
+		w := listWords(l) + " started again, left stopped by "
+		if l.Snapshot != "" {
+			return w + "snapshot " + l.Snapshot + ", cut off"
+		}
+		return w + "an operation cut off"
+	}},
+	{KindWriterEnded, func(l Line) string { return "the writer an import of " + l.Service + " left running ended" }},
+}
+
+// other is a sync's other side as a line names it, "its parent" or "the child" where it has
+// none.
+func other(address string) string {
+	if address == "" {
+		return "its parent"
+	}
+	return address
+}
+
+// markWords is what a mark (l.Mark) says of the data, from what it is from: a parent's address,
+// an imported service, a restored snapshot.
+func markWords(l Line) string {
+	switch l.Mark {
+	case MarkCopy:
+		return "the copy from " + other(l.Parent) + " did not complete"
+	case MarkSettled:
+		return "the sync from " + other(l.Parent) + " was cut off before it decided"
+	case MarkFinish:
+		return "the copy from " + other(l.Parent) + " completed, but its finish failed"
+	case MarkImport:
+		return "the import of " + l.Service + " did not complete"
+	case MarkRestore:
+		return "the restore of snapshot " + l.Snapshot + " did not complete"
+	}
+	return "the data did not complete"
+}
+
+// syncWords are the words of a sync's operations: its holder's on the child (sync, reset), from
+// its parent, and its push's on the parent, to its child.
+func syncWords(l Line) string {
+	s, done := "the sync from "+other(l.Parent), "data synced from "+other(l.Parent)
+	switch l.Kind {
+	case KindReset:
+		s, done = "the reset from "+other(l.Parent), "started over from "+other(l.Parent)+"'s data"
+	case KindPush:
+		child := l.Child
+		if child == "" {
+			child = "the child"
+		}
+		s, done = "the copy to "+child, "data copied to "+child
+	}
+	if l.Phase == PhaseStart {
+		return s + " started"
+	}
+	switch l.Result {
+	case ResultOK:
+		return done
+	case ResultLiveServicesDown:
+		return done + ", but " + strings.Join(l.Down, ", ") + " did not start again" + exitWords(l)
+	case ResultLiveStepFailed:
+		w := done + ", then its run step failed"
+		if l.Step != "" {
+			w = done + ", then its " + l.Step + " step failed"
+		}
+		if l.Exit != nil {
+			w += fmt.Sprintf(" (exit %d)", *l.Exit)
+		}
+		return w
+	case ResultRefused:
+		return s + " refused before anything changed"
+	case ResultCancelled:
+		return s + " cancelled before anything was copied" + exitWords(l)
+	case ResultBusy:
+		return s + " gave up waiting for a lock, nothing changed"
+	case ResultCut:
+		return CutWords(l)
+	}
+	return s + " failed" + exitWords(l)
 }
 
 // short is a commit's first 12 characters.
@@ -278,6 +411,21 @@ func subject(l Line) string {
 	return "release " + l.Release
 }
 
+// syncSubject names a sync's operation in a cut's words: the sync or the reset from its parent,
+// the copy to its child.
+func syncSubject(l Line) string {
+	switch l.Kind {
+	case KindReset:
+		return "the reset from " + other(l.Parent)
+	case KindPush:
+		if l.Child == "" {
+			return "the copy to the child"
+		}
+		return "the copy to " + l.Child
+	}
+	return "the sync from " + other(l.Parent)
+}
+
 // exitWords is an end's step and exit in words, " (its run step, exit 1)", "" with neither.
 func exitWords(l Line) string {
 	var w []string
@@ -308,6 +456,10 @@ func wentThrough(l Line) string {
 func operationWords(l Line) string {
 	s := subject(l)
 	if l.Phase == PhaseStart {
+		if l.Parent != "" {
+			// A release that syncs: its sync is its own.
+			return s + " started, with a sync from " + l.Parent
+		}
 		return s + " started"
 	}
 	switch l.Result {
@@ -350,6 +502,10 @@ func operationWords(l Line) string {
 // CutWords is a cut operation l in words, by where it was (l.At), the words --status says a cut
 // activation in too (remote.Activating.Cut).
 func CutWords(l Line) string {
+	switch l.Kind {
+	case KindSync, KindReset, KindPush:
+		return syncCutWords(l)
+	}
 	s := subject(l)
 	switch l.At {
 	case AtSwitch:
@@ -372,6 +528,24 @@ func CutWords(l Line) string {
 		return s + " was cut off before its switch, with what it stopped down: the next release, sync, import or snapshot here starts it"
 	case AtBefore:
 		return s + " was cut off before its switch: nothing live changed"
+	}
+	return s + " was cut off"
+}
+
+// syncCutWords is CutWords for a sync's operations: a holder cut in its copy (its data marked),
+// a reset in its wipe, either or a push with what it stopped left down, or before anything was
+// written.
+func syncCutWords(l Line) string {
+	s := syncSubject(l)
+	switch l.At {
+	case AtData:
+		return s + " was cut off in its copy: nothing runs on it until a sync completes"
+	case AtWipe:
+		return s + " was cut off in its wipe: only a reset completes it"
+	case AtStopped:
+		return s + " was cut off with what it stopped down: the next release, sync, import or snapshot here starts it"
+	case AtBefore:
+		return s + " was cut off before anything was copied: nothing changed"
 	}
 	return s + " was cut off"
 }
