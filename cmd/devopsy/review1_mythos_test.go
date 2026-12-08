@@ -193,3 +193,35 @@ func TestReview1MythosSweepOfAHolderOverAnotherSyncsFiles(t *testing.T) {
 		t.Errorf("a holder cut waiting for the lock, another sync's files (1764500000.000001) on the child: at %q, %q; want %q", l.At, l.Msg, activity.AtBefore)
 	}
 }
+
+// Bug: a reset whose copy went in whole (its mark cleared) and whose services could not be made
+// ends failed, step finish, with no down on its end and no left-down note: childFinish names
+// what is left down from the record's stop lines, and a reset's record holds its first line
+// alone, its wipe having removed every container. The child is left with the parent's data and
+// none of its services, which the log says nowhere (internals/activity.md: services that did
+// not start again are noted once found, and the end carries them whatever its result), and the
+// settle that makes them later notes them started-again, "left stopped by an operation cut
+// off", though the reset ended on its own.
+func TestReview1MythosResetWhoseServicesWereNotMadeNotesNoneDown(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	before := len(activityLines(t, host))
+	out, _ := s.run([]string{"FAIL_UP=shop-dev"}, "@dev", "--reset", "--yes")
+	ls := activityLines(t, host)[before:]
+	dev := filepath.Join(s.root, "shop", "dev")
+	if left := fakeDown(s, "shop-dev"); len(left) == 0 || readMark(dev) != nil {
+		t.Fatalf("the reset's copy complete and its services not made is not staged: %q down, its mark %+v\n%s", left, readMark(dev), out)
+	}
+	end := mythosEnd(ls, activity.KindReset, "shop/dev")
+	if end == nil {
+		t.Fatalf("no end of the reset:\n%s", out)
+	}
+	if len(end.Down) == 0 || len(mythosNotes(ls, activity.KindLeftDown, "shop/dev")) == 0 {
+		t.Errorf("a reset whose services were not made ends %s (%q) with down %v and %d left-down notes: %v have no container\n%s",
+			end.Result, end.Msg, end.Down, len(mythosNotes(ls, activity.KindLeftDown, "shop/dev")), fakeDown(s, "shop-dev"), out)
+	}
+}
