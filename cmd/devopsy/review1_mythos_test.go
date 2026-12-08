@@ -4,7 +4,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -78,44 +77,65 @@ func TestReview1MythosRemovalEndsWhenItsSessionIsGone(t *testing.T) {
 // and only a sync completes it.
 //
 // A cut import is in its write, an import completing it, only by an import's mark of its
-// service: under its sync's mark its cut says neither that, nor that nothing changed (it may
-// have written before the holder marked), and with the sync's files alone and no mark it never
-// wrote.
+// service: under its sync's mark its cut says neither that, nor that nothing changed (it wrote
+// before the holder marked), and with the sync's files alone and no mark it never wrote.
 func TestReview1MythosSweepTellsAnImportsMarkFromItsSyncs(t *testing.T) {
 	t.Parallel()
-	env, host := activityHost(t)
+	// A sync whose import hook of db imports app on the child, that import killed outright in
+	// its write (the hook sets the fake's kill, which no session carries to it): the holder
+	// marks the child, its own mark over the import's, and the import's record stays for the
+	// next sweep, an export's here.
+	s, host := activitySetup(t)
+	caps := filepath.Join(s.dot, "capabilities", "data")
+	write(t, filepath.Join(caps, "export"), "#!/bin/sh\n[ \"$1\" != db ] || devopsy --export app >\"$DOCKER_LOG.app\"\necho \"dump of $1\"\n", 0o755)
+	write(t, filepath.Join(caps, "import"), "#!/bin/sh\ncat >/dev/null\n[ \"$1\" != db ] || FAKE_KILL_IMPORT=1 devopsy --import app --yes <\"$DOCKER_LOG.app\"\n", 0o755)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	s.labels("FAKE_DB=stream")
+	out, code := s.run(nil, "@dev", "--sync", "--yes")
+	dev := filepath.Join(s.root, "shop", "dev")
+	records, _ := filepath.Glob(filepath.Join(dev, activity.RecordPrefix+activity.KindImport+".*[0-9]"))
+	if m := readMark(dev); code == 0 || m == nil || m.IsImport() || len(records) != 1 {
+		t.Fatalf("a sync whose hook's import was killed (%d) left the mark %+v and the records %v: the case is not staged\n%s", code, m, records, out)
+	}
+	before := len(activityLines(t, host))
+	_, said, _ := s.runIO(nil, nil, "@dev", "--export", "app")
+	var cut *activity.Line
+	for _, l := range activityLines(t, host)[before:] {
+		if l.Kind == activity.KindImport && l.Phase == activity.PhaseEnd && l.Result == activity.ResultCut {
+			cut = &l
+		}
+	}
+	if cut == nil {
+		t.Fatalf("the next export swept no cut import:\n%s", said)
+	}
+	if cut.At == activity.AtData || cut.At == activity.AtBefore {
+		t.Errorf("a hook's import killed in its write inside its sync, the holder's mark over its own: cut at %q, %q", cut.At, cut.Msg)
+	}
+
+	// The holder killed with it before the import's first write, the sync's files settled by
+	// no one yet: the state alone, as the sweep's own tests stage it.
+	env, log := activityHost(t)
 	const op = "1764597611.3fa2c1"
 	dead := goneProcess(t)
-	for _, c := range []struct {
-		what  string
-		state func(base string)
-		never []string
-	}{
-		{"its sync's mark", func(base string) {
-			write(t, filepath.Join(base, remote.SyncIncompleteFile), remote.IncompleteLine("2026-11-30 09:00:00", "vm1:prod", remote.IncompleteCopy, "the copy from vm1:prod did not complete", op), 0o600)
-		}, []string{activity.AtData, activity.AtBefore}},
-		{"its sync's files no holder settled", func(base string) {
-			write(t, filepath.Join(base, remote.SyncStartedFile), "vm1:prod "+op+"\n", 0o600)
-		}, []string{activity.AtData}},
-	} {
-		base := t.TempDir()
-		c.state(base)
-		if err := os.Symlink(filepath.Join("releases", "r1", remote.CodeDir), filepath.Join(base, "current")); err != nil {
-			t.Fatal(err)
-		}
-		record := filepath.Join(base, activity.RecordName(activity.KindImport, dead))
-		write(t, record, `{"t":"2026-12-01T14:02:11.412Z","op":"`+op+`","kind":"import","phase":"start","env":"shop/dev","service":"app","pid":`+strconv.Itoa(dead)+"}\n", 0o600)
-		before := len(activityLines(t, host))
-		if out, code := sweepOf(t, env, base); code != 0 || out != "" {
-			t.Fatalf("(%d): %q", code, out)
-		}
-		ls := activityLines(t, host)
-		if len(ls) != before+1 || ls[len(ls)-1].Result != activity.ResultCut {
-			t.Fatalf("a hook's import killed inside its sync, %s left: %d lines more, want its cut", c.what, len(ls)-before)
-		}
-		if l := ls[len(ls)-1]; slices.Contains(c.never, l.At) {
-			t.Errorf("a hook's import killed inside its sync, %s left: cut at %q, %q", c.what, l.At, l.Msg)
-		}
+	base := t.TempDir()
+	write(t, filepath.Join(base, remote.SyncStartedFile), "vm1:prod "+op+"\n", 0o600)
+	if err := os.Symlink(filepath.Join("releases", "r1", remote.CodeDir), filepath.Join(base, "current")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(base, activity.RecordName(activity.KindImport, dead)), `{"t":"2026-12-01T14:02:11.412Z","op":"`+op+`","kind":"import","phase":"start","env":"shop/dev","service":"app","pid":`+strconv.Itoa(dead)+"}\n", 0o600)
+	before = len(activityLines(t, log))
+	if out, code := sweepOf(t, env, base); code != 0 || out != "" {
+		t.Fatalf("(%d): %q", code, out)
+	}
+	ls := activityLines(t, log)
+	if len(ls) != before+1 || ls[len(ls)-1].Result != activity.ResultCut {
+		t.Fatalf("a hook's import killed with its sync's holder, before its first write: %d lines more, want its cut", len(ls)-before)
+	}
+	if l := ls[len(ls)-1]; l.At == activity.AtData {
+		t.Errorf("a hook's import killed with its sync's holder, before its first write, the sync's files left: cut at %q, %q", l.At, l.Msg)
 	}
 }
 
