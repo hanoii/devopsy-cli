@@ -1,10 +1,14 @@
 package cli
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
 // Not parallel: it sets ComposeConfig and NetworkOwner.
@@ -18,8 +22,8 @@ func TestNetworkConflicts(t *testing.T) {
 	owners := map[string]string{"traefik": "traefik-main", "backend": "other-prod", "shop-prod_default": "shop-prod"}
 	NetworkOwner = func(name string) (string, bool) { o, ok := owners[name]; return o, ok }
 	err := NetworkConflicts(".", nil)
-	if err == nil || !strings.Contains(err.Error(), "network backend is other-prod's") || strings.Contains(err.Error(), "traefik") || strings.Contains(err.Error(), "default") {
-		t.Errorf("conflicts: %v", err)
+	if err == nil || !errors.As(err, new(*report.Refusal)) || !strings.Contains(err.Error(), "network backend is other-prod's") || strings.Contains(err.Error(), "traefik") || strings.Contains(err.Error(), "default") {
+		t.Errorf("conflicts, the check's refusal: %v", err)
 	}
 	// Own, absent, or unlabeled (made by hand): fine.
 	owners = map[string]string{"shop-prod_default": "shop-prod", "backend": ""}
@@ -30,6 +34,25 @@ func TestNetworkConflicts(t *testing.T) {
 	ComposeConfig = func(string, []string) ([]byte, error) { return []byte("not json"), nil }
 	if err := NetworkConflicts(".", nil); err != nil {
 		t.Errorf("unparsable: %v", err)
+	}
+	configReadsAsTheUpsOrTheChecks(t, func() error { return NetworkConflicts(".", nil) })
+}
+
+// configReadsAsTheUpsOrTheChecks checks that check, a names' check, takes compose's own failure
+// to read the files (ErrComposeConfig) for the release's up to say, and a load that failed
+// before compose ran (a wait of the door's for the uids) for its own failure, never a refusal.
+func configReadsAsTheUpsOrTheChecks(t *testing.T, check func() error) {
+	t.Helper()
+	ComposeConfig = func(string, []string) ([]byte, error) {
+		return nil, fmt.Errorf("%w: exit status 1 yaml: line 3", ErrComposeConfig)
+	}
+	if err := check(); err != nil {
+		t.Errorf("compose failing on the files: %v", err)
+	}
+	load := errors.New("the uids of env:shop:prod: the door gave no uids")
+	ComposeConfig = func(string, []string) ([]byte, error) { return nil, load }
+	if err := check(); !errors.Is(err, load) || errors.As(err, new(*report.Refusal)) {
+		t.Errorf("a load that failed: %v", err)
 	}
 }
 
@@ -49,7 +72,7 @@ func TestProjectConflict(t *testing.T) {
 	if err := ProjectConflict(".", "/srv/shop/a/b-c", nil); err != nil {
 		t.Errorf("own: %v", err)
 	}
-	if err := ProjectConflict(".", "/srv/shop/a-b/c", nil); err == nil || !strings.Contains(err.Error(), "compose project shop-a-b-c is another environment's (its containers are in /srv/shop/a/b-c/current/.devopsy)") {
+	if err := ProjectConflict(".", "/srv/shop/a-b/c", nil); err == nil || !errors.As(err, new(*report.Refusal)) || !strings.Contains(err.Error(), "compose project shop-a-b-c is another environment's (its containers are in /srv/shop/a/b-c/current/.devopsy)") {
 		t.Errorf("another environment's: %v", err)
 	}
 	// A sibling whose name starts with the directory's is not inside it.
@@ -74,4 +97,5 @@ func TestProjectConflict(t *testing.T) {
 	if err := ProjectConflict(".", "/srv/x", nil); err != nil {
 		t.Errorf("no containers: %v", err)
 	}
+	configReadsAsTheUpsOrTheChecks(t, func() error { return ProjectConflict(".", "/srv/x", nil) })
 }

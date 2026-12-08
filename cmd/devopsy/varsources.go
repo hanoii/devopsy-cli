@@ -15,14 +15,14 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
-// runEnvTrace is the hidden cli.EnvTraceFlag [KEY...], run by --vars'
+// runEnvTrace is the hidden cli.EnvTraceFlag [<KEY>...], run by --vars'
 // scripts in a release or a plain directory on a server: the variables
 // as devopsy's commands there get them, each with its definitions by
 // level (cli.EnvTrace), as one line of JSON on stdout.
 func runEnvTrace(cwd string, args []string) int {
 	for _, a := range args {
 		if !remote.VarNameRe.MatchString(a) {
-			return usage(nil, cli.UsageError{Flag: cli.EnvTraceFlag, Word: a, Usage: cli.EnvTraceFlag + " [KEY...]"})
+			return usage(nil, cli.UsageError{Flag: cli.EnvTraceFlag, Word: a, Usage: cli.EnvTraceFlag + " [<KEY>...]"})
 		}
 	}
 	out, err := cli.EnvTrace(cwd, os.Environ(), args)

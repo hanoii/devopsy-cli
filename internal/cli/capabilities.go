@@ -74,11 +74,11 @@ var Capabilities = []Capability{
 		Name:     "shell",
 		What:     "replaces devopsy's own --shell, for a project needing more than its labels say (devopsy.shell picks the service, devopsy.shell.user the user)",
 		Who:      "any project; most need only the labels",
-		CalledBy: "devopsy [@<target>] --shell [service] [exec options...] [-- command...]",
+		CalledBy: "devopsy [@<target>] --shell [<service>] [<exec options>...] [-- <command>...]",
 		Actions: []CapabilityAction{
 			{
 				Name:  "open",
-				Usage: "open [service] [exec options...] [-- command...]",
+				Usage: "open [<service>] [<exec options>...] [-- <command>...]",
 				Does:  "gets --shell's arguments and opens an interactive shell, or runs the command after --; devopsy execs it with the terminal attached",
 			},
 		},

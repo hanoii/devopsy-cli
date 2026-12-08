@@ -289,10 +289,11 @@ func runImages(args []string) int {
 		if len(rest) != 1 {
 			return imagesUsage(words, "<release>")
 		}
+		// A check: a failure exits by its kind, its listing's load's included (kindExit).
 		if err := s.Check(rest[0]); errors.Is(err, images.ErrRefused) {
 			return checkCode(remote.CheckRefusedExit)
 		} else if err != nil {
-			return 1
+			return kindExit(loadMarked(err), 1)
 		}
 	case "record":
 		if len(rest) < 1 || len(rest) > 2 {
@@ -305,12 +306,14 @@ func runImages(args []string) int {
 		if len(rest) != 2 {
 			return imagesUsage(words, "<release>", "<release it replaces>")
 		}
+		// A rollback's check before its switch (img_checked restore): a failure exits by its kind,
+		// its listing's load's included, as check's; the restart's reads the rebuild's alone.
 		if err := s.Restore(rest[0], rest[1], fetched); errors.Is(err, images.ErrGone) {
 			return remote.ImagesRebuildExit
 		} else if errors.Is(err, images.ErrRefused) {
 			return checkCode(remote.CheckRefusedExit)
 		} else if err != nil {
-			return 1
+			return kindExit(loadMarked(err), 1)
 		}
 	case "hold":
 		// The restart's last resort, without the image lock or Docker

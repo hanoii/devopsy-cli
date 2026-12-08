@@ -160,18 +160,20 @@ func (s *doorSide) hold(pinned, m string) error {
 
 // registryFailure is a claim's failure that is its registry's (a tag or a platform it does not
 // have, logins it refuses, an image it does not serve to the copy, a read it left unanswered
-// past its time), never the door's refusal of what it served: a release's event, which the pull
-// verb says and does not log (doorSide.pull). Made by registryFailed, and for a silent registry
-// by registryRead, a wait that ran out.
+// past its time, a registry no request reached or that failed), never the door's refusal of what
+// it served: a release's event, which the pull verb says and does not log (doorSide.pull). Made
+// by registryFailed, for a silent registry by registryRead, a wait that ran out, and for one
+// buildx says no refusal of by registryError, no refusal.
 type registryFailure struct{ error }
 
 func (r registryFailure) Unwrap() error { return r.error }
 
 // registryFailed is err as a registryFailure, a refusal of the check's (report.Refused): what
 // the project asks (an image's name, its tag, the logins it gave) is not what its registry
-// serves it, for the project to fix, as its words say. A registry that failed the read reads the
-// same, its error the same errNoRead; one the door ended, silent past its read's time, is a
-// registryFailure of a wait that ran out, no refusal (registryRead).
+// serves it, for the project to fix, as its words say. A registry that failed the read
+// otherwise reads the same, its error the same errNoRead; one the door ended, silent past its
+// read's time, is a registryFailure of a wait that ran out, and one buildx says no refusal of
+// of errUntold, neither a refusal (registryRead, registryError).
 func registryFailed(err error) registryFailure { return registryFailure{report.Refused(err)} }
 
 // hostReady is the floor a claim needs (dockerFloor: the containerd image store and buildx)
@@ -369,9 +371,19 @@ func (s *doorSide) copyImage(run func(*exec.Cmd, string) error, pinned, dir, log
 	c.Stdout, c.Stderr = &said, &said
 	if err := run(c, "copying the image from its registry"); err != nil {
 		os.Stderr.Write(said.Bytes())
-		return waitOr(err, registryFailed(errors.New("its registry did not serve the image to this project's logins")))
+		return waitOr(err, registryError(said.Bytes(), registryFailed(copyRefused())))
 	}
 	return nil
+}
+
+// copyRefused is a claim's copy its registry refused, the manifest read: a blob's refusal often
+// comes from the store the registry sends its content from, so a login is named as one cause
+// only, never promised as the fix.
+func copyRefused() error {
+	return &report.Failure{
+		Msg:     "its registry refused the image's content to this project",
+		Details: []string{"this project's logins to it may be the cause, or the store the registry serves its content from"},
+	}
 }
 
 // ociDigest is a blob's name in a layout, a sha256.

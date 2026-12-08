@@ -1455,8 +1455,13 @@ func TestDoorRefusesWhatItDidNotMake(t *testing.T) {
 // by spaces, a ref with no line not here, so a name and the digest it holds are separate
 // lines, which a test moves apart); its registry dir/registry, `<ref>|<digest>` a line,
 // what a pull of the ref gets, printed as docker pull prints it (`Digest: ...`), and what
-// buildx imagetools inspect answers (dir/slowread's refs never); a pull of a ref listed in dir/fails fails. A claim's copy
-// (imagetools create) is the layout fakeManifest wrote for the ref (spoilCopy spoils one), and
+// buildx imagetools inspect answers (dir/slowread's refs never, dir/unreachable's with Go's words
+// for a request that got no answer, as a copy of one does, one with a file in dir/answers, by
+// its ref with / : @ as _, failing with what it says, as a copy of one does, one it does not
+// know buildx's not found); a pull of a ref listed in dir/fails fails. A claim's copy
+// (imagetools create) is the layout fakeManifest wrote for the ref (spoilCopy spoils one), one
+// listed in dir/uncopied refused with buildx's words for a blob's 403, one it has none of with
+// buildx's for a blob not found, and
 // its load puts the image in the store (see the cases). It logs
 // every call in dir/calls, and answers compose with its arguments
 // and the file it was given, for a door that execs it (doorComposeHelper). Image
@@ -1481,6 +1486,17 @@ entry() {
 field() { printf '%s\n' "$1" | cut -d'|' -f"$2"; }
 tojson() { printf '['; first=1; for x in $1; do [ $first = 1 ] || printf ','; printf '"%s"' "$x"; first=0; done; printf ']'; }
 registry() { awk -F'|' -v r="$1" '$1==r{print $2}' `+in("registry")+` 2>/dev/null; }
+# A registry no request reaches, as buildx says it: Go's words for a request with no answer; one
+# with an answer in dir/answers, what buildx says of it.
+case "$all" in
+  'buildx imagetools '*)
+    if grep -qxF -- "$ref" `+in("unreachable")+` 2>/dev/null; then
+      host=${ref%%/*}
+      echo "ERROR: failed to do request: Head \"https://$host/v2/x/manifests/1\": dial tcp: lookup $host on 127.0.0.53:53: no such host" >&2
+      exit 1
+    fi
+    a=`+in("answers")+`/$(printf '%s' "$ref" | tr '/:@' '___'); [ -f "$a" ] && { cat "$a" >&2; exit 1; } ;;
+esac
 case "$all" in
   'pull -q '*|'pull '*)
     grep -qxF -- "$ref" `+in("fails")+` 2>/dev/null && exit 1
@@ -1493,7 +1509,7 @@ case "$all" in
     # read of a ref listed in dir/slowread says dir/reading and hangs on a child of its own, a
     # registry that answers nothing.
     grep -qxF -- "$ref" `+in("slowread")+` 2>/dev/null && { sleep 30 & touch `+in("reading")+`; wait; }
-    f=`+in("raw")+`/$(printf '%s' "$ref" | tr '/:@' '___'); [ -f "$f" ] || exit 1; cat "$f" ;;
+    f=`+in("raw")+`/$(printf '%s' "$ref" | tr '/:@' '___'); [ -f "$f" ] || { echo "ERROR: $ref: not found" >&2; exit 1; }; cat "$f" ;;
   'version --format '*) echo "linux amd64" ;;
   'container inspect --format {{range .NetworkSettings.Networks}}'*|'network ls -q --no-trunc --filter '*) echo netid ;;
   'info --format '*) echo '[[driver-type io.containerd.snapshotter.v1]]' ;;
@@ -1504,8 +1520,11 @@ case "$all" in
     # the copy is there and then hangs on a child of its own (as the docker CLI runs its
     # buildx plugin), its pid in dir/child, for a signal to cut it.
     dest=; while [ $# -gt 0 ]; do [ "$1" = --tag ] && dest=${2#oci-layout://} && dest=${dest%:claim}; shift; done
-    grep -qxF -- "$ref" `+in("uncopied")+` 2>/dev/null && exit 1
-    l=`+in("layouts")+`/$(printf '%s' "$ref" | tr '/:@' '___'); [ -d "$l" ] || exit 1
+    # As buildx says a copy's blob refused (403) and one its registry has not.
+    refused() { echo "ERROR: httpReadSeeker: failed open: unexpected status from GET request to https://${ref%%/*}/v2/x/blobs/${ref#*@}: 403 Forbidden" >&2; exit 1; }
+    grep -qxF -- "$ref" `+in("uncopied")+` 2>/dev/null && refused
+    l=`+in("layouts")+`/$(printf '%s' "$ref" | tr '/:@' '___')
+    [ -d "$l" ] || { echo "ERROR: httpReadSeeker: failed open: could not fetch content descriptor ${ref#*@} (application/vnd.oci.image.config.v1+json) from remote: not found" >&2; exit 1; }
     mkdir -p "$dest" && cp -R "$l/." "$dest" || exit 1
     [ -f `+in("slowcopy")+` ] && { sleep 30 & echo $! >`+in("child")+`; touch `+in("copying")+`; wait; }
     true ;;
@@ -2754,7 +2773,7 @@ func TestDoorSaysEveryWaitOneWay(t *testing.T) {
 	} {
 		for _, side := range []string{"refused", "startFailed"} {
 			var said bytes.Buffer
-			s := &doorSide{judging: true, log: report.New(&said, false, 0)}
+			s := &doorSide{judging: true, byKind: true, log: report.New(&said, false, 0)}
 			code := doorRefusedOn(s.log, s.exitOf(c.err), c.err)
 			if side == "startFailed" {
 				said.Reset()
@@ -2965,8 +2984,9 @@ func TestDoorEntriesMakeNoNameUnderTheTemporaryPrefix(t *testing.T) {
 }
 
 // A request the door refuses before it reads it (its own setup, its settings, the space, the
-// firewall, the claims) exits as one that kept the door from telling: a judge doorCouldNotTell,
-// a request handed over 1 and any other ask doorAskRefused, as for any refusal of theirs.
+// firewall, the claims) exits as one that kept the door from telling: a judge and a uids ask,
+// which answer by kind, doorCouldNotTell, a request handed over 1 and any other ask
+// doorAskRefused, as for any refusal of theirs.
 func TestDoorUntoldExits(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -2975,7 +2995,8 @@ func TestDoorUntoldExits(t *testing.T) {
 	}{
 		{[]string{"judge", "", "file", "", "/tree/prod"}, doorCouldNotTell},
 		{[]string{"compose", "", "file", "", "/tree/prod", "up"}, 1},
-		{[]string{"uids"}, doorAskRefused},
+		{[]string{"uids"}, doorCouldNotTell},
+		{[]string{"free", "/tree/prod"}, doorAskRefused},
 		{nil, doorAskRefused},
 	} {
 		if got := doorUntold(c.args); got != c.want {
@@ -2996,7 +3017,7 @@ func TestDoorUntoldExits(t *testing.T) {
 	}{
 		{[]string{"judge", "", "file", "", "/tree/prod"}, doorCouldNotTell},
 		{[]string{"compose", "", "file", "", "/tree/prod", "up"}, 1},
-		{[]string{"uids", "/tree/prod"}, doorAskRefused},
+		{[]string{"uids", "/tree/prod"}, doorCouldNotTell},
 	} {
 		cmd := exec.Command(binary, append([]string{"--door"}, c.args...)...)
 		cmd.Env = []string{"PATH=/usr/bin:/bin", remote.HostRootEnv + "=" + root}
@@ -3007,6 +3028,32 @@ func TestDoorUntoldExits(t *testing.T) {
 		}
 		if code != c.want || !strings.Contains(string(out), "the door runs as app, the deploy user") {
 			t.Errorf("%q, run as another than the deploy user: exit %d, want %d, said:\n%s", c.args, code, c.want, out)
+		}
+	}
+}
+
+// A uids ask answers by the kind of its refusal, as a judge does (doorExit, kindExits): every
+// load of a release asks it first, and a check run before anything changes exits busy for a
+// wait that ran out there (lockGaveUp); a request handed over and any other ask keep one exit.
+func TestDoorUIDsAnswersByKind(t *testing.T) {
+	t.Parallel()
+	users := doorUsers{dir: t.TempDir(), read: func() (*remote.Door, error) { return &remote.Door{}, nil }, log: report.New(io.Discard, false, 0)}
+	for _, c := range []struct {
+		args               []string
+		wait, refused, odd int
+	}{
+		{[]string{"uids", "/tree/prod"}, doorWaitRanOut, doorAskRefused, doorCouldNotTell},
+		{[]string{"judge", "", "file", "", "/tree/prod"}, doorWaitRanOut, doorAskRefused, doorCouldNotTell},
+		{[]string{"free", "/tree/prod"}, doorAskRefused, doorAskRefused, doorAskRefused},
+		{[]string{"compose", "", "file", "", "/tree/prod", "up"}, 1, 1, 1},
+	} {
+		side := &doorSide{policy: door.Policy{Project: "shop"}, log: report.New(io.Discard, false, 0), handedOver: handedOver(c.args)}
+		if code := side.begin(users, c.args); code != 0 {
+			t.Fatalf("%s: begin exit %d", c.args[0], code)
+		}
+		wait, refused, odd := fmt.Errorf("refused: %w", waitEnded("another edit")), report.Refused(errors.New("refused: no")), errors.New("refused: unread")
+		if got := []int{side.exitOf(wait), side.exitOf(refused), side.exitOf(odd)}; !slices.Equal(got, []int{c.wait, c.refused, c.odd}) {
+			t.Errorf("%s: exits %v for a wait, a refusal and the rest, want %v", c.args[0], got, []int{c.wait, c.refused, c.odd})
 		}
 	}
 }

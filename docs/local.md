@@ -26,7 +26,7 @@ devopsy --release      # a release in place: defaults:' prepare, images, run
 devopsy --destroy      # containers, volumes, built images and mnt's data, after asking
 devopsy                # help: devopsy's own, the project's commands, the rest
 devopsy --env          # the variables devopsy loads and computes, secrets masked (--show)
-devopsy --shell [service] [-- command]   # a shell, or a command, in a container
+devopsy --shell [<service>] [-- <command>...]   # a shell, or a command, in a container
 devopsy -- <args>      # docker compose <args>, even if a project command has that name
 devopsy -v deploy      # what devopsy found and runs (-vv: more)
 ```
@@ -180,7 +180,7 @@ ports are on this machine already.
 
 ## Context hashes
 
-`--context-hash [service]` prints a hash of what the service's image is
+`--context-hash [<service>]` prints a hash of what the service's image is
 built from at `HEAD`, to reuse an image across commits that do not
 change it (`tag=ctx-$(devopsy --context-hash app)`). It covers:
 
@@ -362,9 +362,9 @@ whole at `-vv`.
 
 ```sh
 devopsy --debug                       # versions, the project, environments, aliases, labels
-devopsy --debug environments [name or target] [--yaml]   # computed, with each value's origin
+devopsy --debug environments [<name or target>] [--yaml]   # computed, with each value's origin
 devopsy --debug schema [--user]       # every config key, commented
-devopsy --debug env [--show] [VAR...]  # each variable: what sets it, what that overrides
+devopsy --debug env [--show] [<VAR>...]  # each variable: what sets it, what that overrides
 devopsy --debug labels | imports | capabilities
 devopsy @vm1:prod --debug             # the same, as the server sees it
 devopsy @vm1:prod --debug env         # the release's variables, traced there

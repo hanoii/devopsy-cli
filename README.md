@@ -166,7 +166,7 @@ curl -fsSL https://raw.githubusercontent.com/hanoii/devopsy-cli/main/install.sh 
 
 It installs the latest release, checksum verified, to `/usr/local/bin` when
 it can, else `~/.local/bin` (`DEVOPSY_VERSION=v0.19.0` and
-`DEVOPSY_INSTALL_DIR` choose). `devopsy --upgrade [vX.Y.Z]` replaces the
+`DEVOPSY_INSTALL_DIR` choose). `devopsy --upgrade [<vX.Y.Z>]` replaces the
 binary, with `sudo` when its directory is not yours. On servers set up
 with devopsy-server the directory is the deploy user's, and `devopsy
 @<server> --upgrade` upgrades a server from the operator's machine. `devopsy

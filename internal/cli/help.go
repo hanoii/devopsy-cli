@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/hanoii/devopsy-cli/internal/howto"
+	"github.com/hanoii/devopsy-cli/internal/layout"
 	"github.com/hanoii/devopsy-cli/internal/skill"
 	"github.com/hanoii/devopsy-cli/internal/vocab"
 )
@@ -852,38 +853,7 @@ releases (it can be set before the first release), or .devopsy/.env for a
 plain directory. These are its secrets and overrides, linked into every
 release; config.yaml's env goes to devopsy-target.env instead.
 
-  --vars-instance     the instance's .env instead, shared by its
-                      environments (<root>/<project>/<instance>/.env)
-  --vars-project      the project's .env on the server, shared by all its
-                      environments there (<root>/<project>/.env); the
-                      project is the checkout's or an alias's, so a server
-                      alone does (@vm1)
-
-The instance's and the project's are that server's: another server has
-its own, and a child on another server gets none of its parent's, only
-what the parent's inherit: names.
-
-Nearest wins: the caller, the environment's, a child's inherit.env, the
-instance's, the project's, then devopsy-target.env and what the release
-imported, then the env capability.
-
-  --vars [--show]     every variable of the file, secrets (config.yaml's
-                      secrets:, the release's or your checkout's) as ***
-                      unless --show, then how many more reach the
-                      environment from elsewhere (--env lists them all)
-  --vars get KEY      the value the environment gets, whatever defines it,
-                      on stdout, and where it comes from; --vars-instance
-                      and --vars-project get their file's
-  --vars set KEY...   each value from your environment, else the project's
-                      .env (not for aliases), else a hidden
-                      prompt, else stdin (one key only). Existing keys are
-                      replaced in place, new ones appended. A key named like
-                      a secret that config.yaml's secrets: and public: do
-                      not list asks first (fails without a terminal).
-    --show            echo what you type at the prompt, for values that are
-                      not secrets
-  --vars unset KEY... remove them, saying the value left, if any
-
+` + varsOptions() + `
 set and unset edit their file only, and say what that means against the
 others: a set over another value names the value it overrides now, with
 the unset that brings it back, and one that a nearer file hides, in each
@@ -1111,6 +1081,58 @@ func init() {
 	RemoteCommandHelp["--vars-instance"] = RemoteCommandHelp["--vars"]
 }
 
+// varsOptions is --vars' help between its first paragraph and its last ones: its two lists
+// of what to type, laid out as one grid (internal/layout) so both share one column as wide as
+// what is typed, each description two spaces after it, and the paragraphs between them.
+func varsOptions() string {
+	w := layout.NewWidths()
+	option := func(typed string, desc ...string) layout.Row {
+		return layout.Row{Cells: layout.Cells(typed, strings.Join(desc, "\n")), Widths: w, Indent: 2}
+	}
+	prose := func(lines ...string) layout.Row {
+		return layout.Row{Cells: []layout.Cell{{Text: strings.Join(lines, "\n"), Span: true}}, Break: true}
+	}
+	first := func(r layout.Row) layout.Row { r.Break = true; return r }
+	g := &layout.Grid{Rows: []layout.Row{
+		option("--vars-instance",
+			"the instance's .env instead, shared by its",
+			"environments (<root>/<project>/<instance>/.env)"),
+		option("--vars-project",
+			"the project's .env on the server, shared by all its",
+			"environments there (<root>/<project>/.env); the",
+			"project is the checkout's or an alias's, so a server",
+			"alone does (@vm1)"),
+		prose("The instance's and the project's are that server's: another server has",
+			"its own, and a child on another server gets none of its parent's, only",
+			"what the parent's inherit: names."),
+		prose("Nearest wins: the caller, the environment's, a child's inherit.env, the",
+			"instance's, the project's, then devopsy-target.env and what the release",
+			"imported, then the env capability."),
+		first(option("--vars [--show]",
+			"every variable of the file, secrets (config.yaml's",
+			"secrets:, the release's or your checkout's) as ***",
+			"unless --show, then how many more reach the",
+			"environment from elsewhere (--env lists them all)")),
+		option("--vars get <KEY>",
+			"the value the environment gets, whatever defines it,",
+			"on stdout, and where it comes from; --vars-instance",
+			"and --vars-project get their file's"),
+		option("--vars set <KEY>...",
+			"each value from your environment, else the project's",
+			".env (not for aliases), else a hidden",
+			"prompt, else stdin (one key only). Existing keys are",
+			"replaced in place, new ones appended. A key named like",
+			"a secret that config.yaml's secrets: and public: do",
+			"not list asks first (fails without a terminal)."),
+		option("  --show",
+			"echo what you type at the prompt, for values that are",
+			"not secrets"),
+		option("--vars unset <KEY>...",
+			"remove them, saying the value left, if any"),
+	}}
+	return g.String()
+}
+
 // DebugHelp is `devopsy --debug --help`.
 const DebugHelp = `Usage: devopsy --debug [<topic>]
 
@@ -1139,9 +1161,9 @@ func Usage(projectDir string) string {
 	b.WriteString(`devopsy: docker compose for projects with a .devopsy/ directory.
 
 Usage:
-  devopsy [@<target>] <command> [args...]   a project command, else compose's
-  devopsy [@<target>] --<flag>              devopsy's own, below
-  devopsy [@<target>] -- <args>             docker compose <args>, always
+  devopsy [@<target>] <command> [<args>...]   a project command, else compose's
+  devopsy [@<target>] --<flag>                devopsy's own, below
+  devopsy [@<target>] -- <args>               docker compose <args>, always
 
 Where each runs:
     @t   on a target: @[<server>:][<instance>/]<environment>, or an alias

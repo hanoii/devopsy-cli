@@ -168,3 +168,51 @@ func TestEveryFlagHasHelp(t *testing.T) {
 		}
 	}
 }
+
+// --vars' help writes each of its options as its usage does, a placeholder in <>, and its two
+// lists, laid out as one grid, start every description at one column, past the widest option,
+// every line within 80 columns.
+func TestVarsHelpOptions(t *testing.T) {
+	t.Parallel()
+	help := RemoteCommandHelp["--vars"]
+	option := regexp.MustCompile(`^ {2,4}(--\S+(?: \S+)*?)( {2,})\S`)
+	column := 0
+	var typed []string
+	for _, l := range strings.Split(help, "\n") {
+		if len(l) > 80 && !strings.HasPrefix(l, "Usage: ") {
+			t.Errorf("over 80 columns: %q", l)
+		}
+		m := option.FindStringSubmatchIndex(l)
+		if m == nil || strings.HasPrefix(l, "  devopsy ") {
+			continue
+		}
+		typed = append(typed, l[m[2]:m[3]])
+		if at := m[5]; column == 0 {
+			column = at
+		} else if at != column {
+			t.Errorf("a description at column %d, the others at %d: %q", at, column, l)
+		}
+	}
+	for _, want := range []string{"--vars-instance", "--vars-project", "--vars [--show]", "--vars get <KEY>", "--vars set <KEY>...", "--show", "--vars unset <KEY>..."} {
+		if !slices.Contains(typed, want) {
+			t.Errorf("no option %q among %q", want, typed)
+		}
+	}
+}
+
+// Help writes a placeholder in <> (`[<service>]`, `<KEY>...`), a repeated one too (`[<args>...]`):
+// one notation for what is never a literal word, so none is written bare, in the bare help,
+// --debug's or a remote command's.
+func TestHelpWritesRepeatedPlaceholdersInAngles(t *testing.T) {
+	t.Parallel()
+	bare := regexp.MustCompile(`\[[a-z][a-z ]*\.\.\.\]`)
+	helps := map[string]string{"devopsy --help": Usage(""), "--debug --help": DebugHelp}
+	for flag, h := range RemoteCommandHelp {
+		helps[flag] = h
+	}
+	for name, h := range helps {
+		for _, m := range bare.FindAllString(h, -1) {
+			t.Errorf("%s writes the placeholder %s bare", name, m)
+		}
+	}
+}

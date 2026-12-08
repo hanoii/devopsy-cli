@@ -42,6 +42,7 @@ func run() int {
 	// (remote.ProofEnv): this devopsy's own lines are proven with it, and nothing it runs gets it.
 	takeProof()
 	takeCheckCodes()
+	takeLoadKind()
 	color := styleFor(os.Stderr).on
 	args := os.Args[1:]
 	// Before anything reads a project or the environment: every word here is a
@@ -282,14 +283,14 @@ func run() int {
 		if len(args) != 2 {
 			return usage(nil, cli.WordsError(cli.CheckNamesFlag, args[1:], "<environment directory>"))
 		}
-		// Each a refusal: what they cannot read (Docker not answering, compose failing) they leave
-		// to the release's up.
+		// A conflict is their refusal; what compose cannot read they leave to the release's up,
+		// and a load that failed is the check's failure of its kind.
 		err := cli.ProjectConflict(cwd, args[1], os.Environ())
 		if err == nil {
 			err = cli.NetworkConflicts(cwd, os.Environ())
 		}
 		if err != nil {
-			return failCheck(report.Refused(err))
+			return failCheck(err)
 		}
 		return 0
 	}
@@ -376,6 +377,7 @@ func run() int {
 	}
 
 	plan, err := cli.Build(cwd, args, os.Environ())
+	tellLoadKind(err)
 	var exitErr *cli.ExitError
 	var output *cli.Output
 	switch {
@@ -383,12 +385,12 @@ func run() int {
 		fmt.Print(output.Text)
 		return 0
 	case errors.As(err, &exitErr):
-		report.Fail(exitErr)
 		if args[0] == "--missing-vars" {
-			// A check a release's script runs: its refusal told apart (failCheck).
-			return checkExit(err, exitErr.Code)
+			// A check a release's script runs: its refusal and a wait told apart.
+			return failCheck(err)
 		}
-		return exitErr.Code
+		// Its code, a refusal the door said above its outcome alone (saidAbove).
+		return failErr(exitErr)
 	case err != nil:
 		return failErr(err)
 	}

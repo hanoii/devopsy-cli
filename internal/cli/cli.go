@@ -464,7 +464,7 @@ func (p *loadedProject) typed(args, environ []string) (CommandRun, error) {
 		}
 	case "--capability":
 		if len(args) < 3 {
-			return CommandRun{}, WordsError("--capability", args[1:], "<name>", "<action>", "[args...]").Err()
+			return CommandRun{}, WordsError("--capability", args[1:], "<name>", "<action>", "[<args>...]").Err()
 		}
 	}
 	if strings.HasPrefix(args[0], "-") {
@@ -520,7 +520,7 @@ func (plan *Plan) running(secrets *Secrets) {
 // path.
 var capabilityName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
-// capability plans `devopsy --capability <name> <action> [args...]`: the
+// capability plans `devopsy --capability <name> <action> [<args>...]`: the
 // executable capabilities/<name>/<action>, with the project's environment.
 // devopsy calls it, people never do: hidden from help and completion. Its words are
 // checked before (typed).

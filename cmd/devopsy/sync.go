@@ -695,7 +695,7 @@ func readSyncWords(t *remote.Target, flag string, args []string, other func(a, n
 	return w, -1
 }
 
-// runSync implements devopsy @<child> --sync [--yes] [-- args...]: the
+// runSync implements devopsy @<child> --sync [--yes] [-- <args>...]: the
 // parent's data into the child's current release, then its run step.
 func runSync(t *remote.Target, projectName string, reset bool, args []string) int {
 	flag := "--sync"

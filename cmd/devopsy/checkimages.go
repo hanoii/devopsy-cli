@@ -57,18 +57,25 @@ func runCheckImages(cwd string, args []string) int {
 			return usage(nil, cli.UsageError{Flag: cli.CheckImagesFlag, Word: a, Usage: cli.CheckImagesFlag + " [--hint] [--sync | --restore <snapshot>] [--again <args>]"})
 		}
 	}
+	// A check a reload's, sync's or restore's script runs before anything changes: a failure
+	// exits by its kind (failCheck), its listing's load's included; --hint's caller reads it as
+	// any failure.
+	fail := func(err error) int { return failCheck(loadMarked(err)) }
+	if hint {
+		fail = func(err error) int { return failErr(err) }
+	}
 	projectDir, err := cli.FindProjectDir(cwd)
 	if err != nil {
-		return failErr(err)
+		return fail(err)
 	}
 	rel := remote.ReleaseFile(projectDir, "")
 	if rel == "" {
-		return failErr(errors.New(cli.CheckImagesFlag + " only runs in a release"))
+		return fail(errors.New(cli.CheckImagesFlag + " only runs in a release"))
 	}
 	if hint {
 		m, err := cli.CheckMissing(cwd, os.Environ())
 		if err != nil {
-			return failErr(err)
+			return fail(err)
 		}
 		if m != nil {
 			for _, l := range m.Lines() {
@@ -79,11 +86,11 @@ func runCheckImages(cwd string, args []string) int {
 	}
 	s, err := serverImages(cwd, composeName(cwd), errOut)
 	if err != nil {
-		return failErr(err)
+		return fail(err)
 	}
 	needs, err := s.ReloadCheck(rel)
 	if err != nil {
-		return failErr(err)
+		return fail(err)
 	}
 	if len(needs) == 0 {
 		if snapshot != "" {
@@ -95,7 +102,7 @@ func runCheckImages(cwd string, args []string) int {
 			if err := s.CheckLanding(rel, snapshotLanding(s, filepath.Join(s.Snapshots, snapshot))); errors.Is(err, images.ErrRefused) {
 				return checkCode(remote.CheckRefusedExit)
 			} else if err != nil {
-				return failErr(err)
+				return fail(err)
 			}
 		}
 		return 0

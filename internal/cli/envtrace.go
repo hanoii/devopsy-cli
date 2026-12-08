@@ -9,7 +9,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/remote"
 )
 
-// EnvTraceFlag is the hidden `devopsy --env-trace [KEY...]`, run in a
+// EnvTraceFlag is the hidden `devopsy --env-trace [<KEY>...]`, run in a
 // release (or a plain directory) on a server: TraceEnv as JSON
 // (EnvTrace), for what --vars says about a variable's value and where it
 // comes from. --debug env prints the same trace for people.

@@ -2,11 +2,14 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
 // CheckNamesFlag is the hidden flag the release script runs in a new
@@ -30,12 +33,12 @@ var ProjectDirs = func(name string) []string {
 // are joined with -, so two environments can end up with one
 // (<project>-<instance>-<environment>: instance a-b of c and instance a of
 // b-c), and Compose would take the other's containers, volumes and
-// network as its own. A compose configuration that cannot be read is no
-// conflict: whatever is wrong with it, the release's up says so.
+// network as its own, a conflict being the check's refusal. A compose
+// configuration compose cannot read is no conflict (configRead).
 func ProjectConflict(cwd, dir string, environ []string) error {
 	out, err := ComposeConfig(cwd, environ)
 	if err != nil {
-		return nil
+		return configRead(err)
 	}
 	var cfg struct {
 		Name string `json:"name"`
@@ -45,7 +48,7 @@ func ProjectConflict(cwd, dir string, environ []string) error {
 	}
 	for _, d := range ProjectDirs(cfg.Name) {
 		if d != "" && !within(d, dir) {
-			return fmt.Errorf("compose project %s is another environment's (its containers are in %s): names come from project, instance and environment joined with -, so rename one of them", cfg.Name, d)
+			return report.Refused(fmt.Errorf("compose project %s is another environment's (its containers are in %s): names come from project, instance and environment joined with -, so rename one of them", cfg.Name, d))
 		}
 	}
 	return nil
@@ -81,13 +84,13 @@ var NetworkOwner = func(name string) (owner string, exists bool) {
 // its own (not external) exists already as another compose project's: two
 // projects naming the same network would share it, their containers
 // reaching each other by service name, which Compose allows without a
-// word. A project that needs another's network joins it as external. A
-// compose configuration that cannot be read is no conflict: whatever is
-// wrong with it, the release's up says so.
+// word. A project that needs another's network joins it as external, a
+// conflict being the check's refusal. A compose configuration compose
+// cannot read is no conflict (configRead).
 func NetworkConflicts(cwd string, environ []string) error {
 	out, err := ComposeConfig(cwd, environ)
 	if err != nil {
-		return nil
+		return configRead(err)
 	}
 	var cfg struct {
 		Name     string `json:"name"`
@@ -116,5 +119,16 @@ func NetworkConflicts(cwd string, environ []string) error {
 	if len(conflicts) == 0 {
 		return nil
 	}
-	return fmt.Errorf("%s: a project owns the networks it names (name them from COMPOSE_PROJECT_NAME); to reach another project, join its network as external", strings.Join(conflicts, ", "))
+	return report.Refused(fmt.Errorf("%s: a project owns the networks it names (name them from COMPOSE_PROJECT_NAME); to reach another project, join its network as external", strings.Join(conflicts, ", ")))
+}
+
+// configRead is what the names' checks make of ComposeConfig's failure err: compose's own
+// (ErrComposeConfig) none, since whatever is wrong with the files the release's up says; the
+// project's load that failed before compose ran (a uids' wait of the door's, a file unread)
+// err, the check's failure of its kind (kindExit).
+func configRead(err error) error {
+	if errors.Is(err, ErrComposeConfig) {
+		return nil
+	}
+	return err
 }

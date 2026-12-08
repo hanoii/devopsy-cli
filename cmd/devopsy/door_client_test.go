@@ -20,6 +20,7 @@ import (
 
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/door"
+	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
@@ -514,6 +515,98 @@ esac
 	write(t, answer, "10001 10002 notanid\n", 0o644)
 	if out, code := env(); code == 0 || !strings.Contains(out, "no project id") {
 		t.Errorf("with another answer (%d):\n%s", code, out)
+	}
+}
+
+// loadRefusedBy is a release of shop/prod under a release root of its own, and the environment
+// of a project user's devopsy in it whose door, behind sudo, refuses every ask with the exit in
+// the file exit, saying one error line: what a load's ask for the uids meets (askDoorUIDs).
+func loadRefusedBy(t *testing.T) (base, rel string, env []string, exit string) {
+	t.Helper()
+	root := t.TempDir()
+	base = filepath.Join(root, "shop", "prod")
+	rel = filepath.Join(base, "releases", "1")
+	write(t, filepath.Join(rel, remote.CodeDir, ".devopsy", "compose.yaml"), "services:\n  web:\n    image: busybox:1.37\n", 0o644)
+	write(t, filepath.Join(rel, remote.TargetEnvFile), "COMPOSE_PROJECT_NAME='shop-prod'\nDEVOPSY_PROJECT='shop'\nDEVOPSY_ENVIRONMENT='prod'\n", 0o644)
+	// The images the release fetched, as its listing has them: --check-images compares them, and
+	// a rollback's --images restore against releases/2's, the release it leaves.
+	for _, r := range []string{rel, filepath.Join(base, "releases", "2")} {
+		write(t, filepath.Join(r, images.ListFile), "busybox:1.37\tsha256:"+strings.Repeat("1", 64)+"\tweb\n", 0o644)
+	}
+	bin := t.TempDir()
+	exit = filepath.Join(t.TempDir(), "exit")
+	// docker is the door's client, and devopsy the one a listing runs (images.ListCompose).
+	for _, name := range []string{"docker", "devopsy"} {
+		if err := os.Symlink(binary, filepath.Join(bin, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Its words proven as a door proves them, with the token its client hands it (doorKept), so a
+	// listing's devopsy's caller reads them as devopsy's (report.ProofReader).
+	write(t, filepath.Join(bin, "sudo"), `#!/bin/sh
+while [ "$1" != `+doorFlag+` ]; do shift; done
+`+filepath.Join(bin, "devopsy")+` --say error 'the door on the uids, in its own words'
+exit $(cat `+exit+`)
+`, 0o755)
+	// The release root is the home, as with no releases: root set, and the compose name is in
+	// the environment, as a script's call of a check has it (devopsyCommand).
+	return base, rel, []string{"PATH=" + bin + ":/usr/bin:/bin", remote.CheckCodesEnv + "=1", "HOME=" + root, "COMPOSE_PROJECT_NAME=shop-prod"}, exit
+}
+
+// Every check a release's script runs loads the project first, and a project user's load asks
+// the door for its uids, which answers by kind: the check exits by that kind as for its judge's
+// (kindExit), a refusal remote.CheckRefusedExit, one for now remote.CheckStartAgain, a wait
+// that ran out remote.LockGaveUpExit, nothing changed, and what kept the door from telling 1,
+// so the script's activity tells refused, busy and failed apart. That holds for a check that
+// loads in its own process, for --check-names, which leaves only compose's own failure to the
+// release's up, and for one that lists the release through a devopsy of its own (--images
+// check, a rollback's --images restore, --check-images: the listing's load's kind told for it,
+// images.LoadKindEnv). The door
+// says it, and the check only the outcome after it, as info: one refusal, one error.
+func TestChecksExitByTheirLoadsKind(t *testing.T) {
+	t.Parallel()
+	if syscall.Access(dockerSocket, 2) == nil {
+		t.Skip("this user reaches Docker's socket: its docker is no door")
+	}
+	for _, check := range [][]string{
+		{remote.CheckStartFlag}, {"--missing-vars"}, {"--check-mounts"}, {"--prepare-release"},
+		{"--check-names", "<base>"}, {"--images", "--name", "shop-prod", "check", "<rel>"}, {cli.CheckImagesFlag},
+		{"--images", "--name", "shop-prod", "restore", "<rel>", "<base>/releases/2"},
+	} {
+		t.Run(strings.Join(check, " "), func(t *testing.T) {
+			t.Parallel()
+			base, rel, env, exit := loadRefusedBy(t)
+			args := strings.Fields(strings.NewReplacer("<base>", base, "<rel>", rel).Replace(strings.Join(check, " ")))
+			for _, c := range []struct{ door, want int }{
+				{doorAskRefused, remote.CheckRefusedExit},
+				{doorForNow, remote.CheckStartAgain},
+				{doorWaitRanOut, remote.LockGaveUpExit},
+				{doorCouldNotTell, 1},
+			} {
+				write(t, exit, strconv.Itoa(c.door)+"\n", 0o644)
+				out, got := runDevopsy(t, filepath.Join(rel, remote.CodeDir), env, args...)
+				if got != c.want || strings.Count(out, "devopsy: error: ") != 1 || !strings.HasPrefix(out, "devopsy: error: the door on the uids, in its own words\n") {
+					t.Errorf("the door's exit %d for the load's ask: exit %d, want %d with the door's error alone as an error, said:\n%s", c.door, got, c.want, out)
+				}
+			}
+		})
+	}
+}
+
+// A command that is no check (compose's, --env, --shell) whose load the door refused says the
+// door's error and its outcome after it as info, exit 1: one refusal, one error.
+func TestLoadsDoorRefusalIsOneError(t *testing.T) {
+	t.Parallel()
+	if syscall.Access(dockerSocket, 2) == nil {
+		t.Skip("this user reaches Docker's socket: its docker is no door")
+	}
+	_, rel, env, exit := loadRefusedBy(t)
+	write(t, exit, strconv.Itoa(doorAskRefused)+"\n", 0o644)
+	for _, args := range [][]string{{"--", "ps"}, {"--env"}, {"--shell"}} {
+		out, got := runDevopsy(t, filepath.Join(rel, remote.CodeDir), env, args...)
+		if got != 1 || strings.Count(out, "devopsy: error: ") != 1 || !strings.Contains(out, "devopsy: error: the door on the uids, in its own words\n") {
+			t.Errorf("%s, the door refusing its uids: exit %d, want 1 with the door's error alone as an error, said:\n%s", strings.Join(args, " "), got, out)
+		}
 	}
 }
 

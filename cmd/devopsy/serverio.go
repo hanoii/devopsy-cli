@@ -423,7 +423,7 @@ func parentCheck(p *remote.Target, script string, out io.Writer) error {
 // else its own error, which says the command fails.
 func sessionFailed(said bool, msg string) error {
 	if said {
-		return saidAbove{msg}
+		return saidAbove{msg: msg}
 	}
 	return errors.New(msg)
 }

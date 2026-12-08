@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/cli"
+	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
@@ -582,6 +583,67 @@ func doorEntry(mnt, e string, file bool) error {
 		kind = "file"
 	}
 	_, err := doorAnswered(true, maxPath, doorAskWait, "entry", mnt, e, kind)
+	return err
+}
+
+// exitKind is the kind an ask that answers by kind exits for (kindExits), read from err, the
+// run of its sudo; ok unset for an exit that is none of them (sudo's own failure, a door
+// killed), of which the door said nothing.
+func exitKind(err error) (k doorKind, ok bool) {
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) {
+		return 0, false
+	}
+	return kindOfExit(ee.ExitCode())
+}
+
+// doorSaid is a refusal of kind k the door said, as this side's outcome of it (what, said as
+// info after the door's error, saidAbove), marked as doorKindOf reads that kind on the door's
+// side (report.Refused, forNow, waitEnded, none for what kept it from telling): the one reading
+// of an ask that answers by kind (exitKind), so a check exits by it (kindExit), a load's ask for
+// the uids as the judge.
+func doorSaid(what string, k doorKind) error {
+	return saidAbove{msg: what, err: doorMarked(errors.New(what), k)}
+}
+
+// doorMarked is err with the mark doorKindOf reads as kind k (report.Refused, forNow, waitEnded,
+// none for what kept the door from telling): a kind another process told by its code (sudo's
+// exit, doorSaid; a listing's devopsy's, loadMarked) made a mark again, as its own side made it.
+func doorMarked(err error, k doorKind) error {
+	switch k {
+	case refusedToFix:
+		return report.Refused(err)
+	case refusedForNow:
+		return forNow{err}
+	case waitRanOut:
+		return waitMarked{err}
+	}
+	return err
+}
+
+// waitMarked is an error that is a wait that ran out (waitEnded, in errors.As) with words of its
+// own (doorMarked).
+type waitMarked struct{ error }
+
+func (w waitMarked) Unwrap() error { return w.error }
+
+func (w waitMarked) As(target any) bool {
+	if p, ok := target.(*waitEnded); ok {
+		*p = waitEnded(w.Error())
+		return true
+	}
+	return false
+}
+
+// loadMarked is err, a listing's (images.ListCompose), with the mark of its devopsy's load's kind
+// (images.LoadFailed, doorMarked), for a check that lists to exit by it (kindExit); err as it is
+// otherwise.
+func loadMarked(err error) error {
+	if lf := (*images.LoadFailed)(nil); errors.As(err, &lf) {
+		if k, ok := kindOfExit(lf.Code); ok {
+			return doorMarked(err, k)
+		}
+	}
 	return err
 }
 

@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -202,6 +204,28 @@ const VersionLabel = "org.opencontainers.image.version"
 // wrote.
 const NoReleaseComposeEnv = "DEVOPSY_INTERNAL_NO_RELEASE_COMPOSE"
 
+// LoadKindEnv names the descriptor, the write end of a pipe the listing hands it, on which the
+// listing's devopsy writes, when its load of the project fails, the code of that failure's kind
+// (the door's codes for its kinds, cmd/devopsy's kindExits): a descriptor, never its exit, which
+// is compose's own once the load passed, any code at all, and never a file, which a signal's end
+// would leave behind and the project's code, run by the load, could find and write.
+const LoadKindEnv = "DEVOPSY_INTERNAL_LOAD_KIND"
+
+// loadKindFD is the descriptor the listing's devopsy gets the pipe's write end on (LoadKindEnv),
+// its first of cmd.ExtraFiles.
+const loadKindFD = 3
+
+// LoadFailed is a listing whose devopsy's load of the project failed, Code that failure's kind
+// as it wrote it (LoadKindEnv), so a check exits by the kind as for its own load's (the code read
+// back as the kind's mark on the check's side).
+type LoadFailed struct {
+	Code int
+	Err  error
+}
+
+func (e *LoadFailed) Error() string { return e.Err.Error() }
+func (e *LoadFailed) Unwrap() error { return e.Err }
+
 // ListCompose lists the services a release runs: compose config in its
 // code, through the server's devopsy (its environment loaded, like any
 // command there), with the release script's variables, without devopsy's
@@ -279,14 +303,29 @@ func activeOf(all, plain []Service) ([]Service, error) {
 // (a raw "error while interpolating" line would stand apart from what it fails), devopsy's own
 // lines passed on to said as they were said; on a success all of it passes on to said (compose's
 // warnings), devopsy's lines as said's own (the session's proof).
+//
+// The load's failure keeps its kind (LoadFailed), read from the pipe its devopsy wrote it on once
+// it ended (LoadKindEnv): its write end closed here after the run, and in the devopsy first
+// thing for what it runs, so the read ends with the devopsy.
 func listCompose(rel string, door bool, said report.Prover, args ...string) ([]Service, error) {
+	kind, tell, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	defer kind.Close()
 	var out bytes.Buffer
 	cmd := exec.Command("devopsy", args...)
 	cmd.Dir = filepath.Join(rel, codeDir)
-	cmd.Env = append(os.Environ(), NoReleaseComposeEnv+"=1")
+	cmd.Env = append(os.Environ(), NoReleaseComposeEnv+"=1", LoadKindEnv+"="+strconv.Itoa(loadKindFD))
 	cmd.Stdout = &out
+	cmd.ExtraFiles = []*os.File{tell}
 	h, err := heldRun(cmd, true)
+	tell.Close()
+	told, _ := io.ReadAll(io.LimitReader(kind, 16))
 	if err := composeSaid(h, err, said); err != nil {
+		if code, cerr := strconv.Atoi(strings.TrimSpace(string(told))); cerr == nil {
+			return nil, &LoadFailed{Code: code, Err: err}
+		}
 		return nil, err
 	}
 	svcs, err := ParseComposeConfig(out.Bytes(), doorBuildsIn(rel, door))

@@ -1299,7 +1299,7 @@ func TestDebugTargets(t *testing.T) {
 		t.Errorf("--yaml (%d):\n%s", code, out)
 	}
 	out, code = runDevopsy(t, filepath.Join(tmp, "app"), env, "--debug", "capabilities")
-	if code != 0 || !strings.Contains(out, "open [service]") || !strings.Contains(out, "does not implement it") || !strings.Contains(out, "finish parent|child go|abort") || !strings.Contains(out, "environment:\n    every action gets DEVOPSY_DATA_VOLUMES") {
+	if code != 0 || !strings.Contains(out, "open [<service>] [<exec options>...] [-- <command>...]") || !strings.Contains(out, "does not implement it") || !strings.Contains(out, "finish parent|child go|abort") || !strings.Contains(out, "environment:\n    every action gets DEVOPSY_DATA_VOLUMES") {
 		t.Errorf("capabilities (%d):\n%s", code, out)
 	}
 }

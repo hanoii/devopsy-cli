@@ -239,7 +239,8 @@ what `config.yaml` sets.
   this machine's 127.0.0.1 until Ctrl-C (`devopsy @prod --forward
   9000:traefik:8080`), restricted keys and project users included: use
   it rather than `ssh -L`.
-- `--status`, `--shell [service] [-- cmd]`, `--vars [get|set|unset KEY]`
+- `--status`, `--shell [<service>] [-- <command>...]`,
+  `--vars [get <KEY> | set <KEY>... | unset <KEY>...]`
   (`get`: the value the environment gets and where it comes from; the
   list, `set` and `unset`: its `shared/.env`, warning of what a value
   overrides or what overrides it), `--env` (what devopsy loads).

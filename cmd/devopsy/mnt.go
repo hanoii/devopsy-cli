@@ -18,6 +18,7 @@ import (
 	"syscall"
 
 	"github.com/hanoii/devopsy-cli/internal/cli"
+	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
@@ -504,10 +505,16 @@ func valueMissing(args []string, i int) bool {
 }
 
 // saidAbove is an error whose cause a check said above as its own error (a server's script
-// that refused): said again, it is the outcome, info (failErr), so one refusal says one error.
-type saidAbove struct{ msg string }
+// that refused, the door): said again, it is the outcome, info (failErr), so one refusal says
+// one error. err, when set, is a mark its cause keeps (a wait that ran out, waitEnded), never
+// said.
+type saidAbove struct {
+	msg string
+	err error
+}
 
 func (e saidAbove) Error() string { return e.msg }
+func (e saidAbove) Unwrap() error { return e.err }
 
 // failErr says err whole (report.Fail: its details, fixes and the
 // failures it carries, each data service without its version among them)
@@ -535,16 +542,27 @@ func failErr(err error, more ...report.Remedy) int {
 	return 1
 }
 
-// failCheck is failErr for a check a server's script runs (a release's, reload's or restore's):
-// remote.CheckRefusedExit when err is the check's refusal (report.Refusal), which the script's
-// activity writes as refused, any other failure as failed (act_checked).
-func failCheck(err error) int { return checkExit(err, failErr(err)) }
+// failCheck is failErr for a check a server's script runs (a release's, reload's or restore's),
+// its exit by err's kind (kindExit), which the script's activity reads (act_checked).
+func failCheck(err error) int { return kindExit(err, failErr(err)) }
 
-// checkExit is code, a check's exit for err, or remote.CheckRefusedExit for a failure that is
-// its refusal (report.Refusal), through checkCode.
-func checkExit(err error, code int) int {
-	if code != 0 && errors.As(err, new(*report.Refusal)) {
+// kindExit is a check's exit for err, by its kind as the marks every check uses give it
+// (doorKindOf, kindCode).
+func kindExit(err error, code int) int { return kindCode(doorKindOf(err), code) }
+
+// kindCode is a check's exit for a failure of kind k, the door's judge's (judgeExit) as any
+// other's (kindExit): a refusal remote.CheckRefusedExit, refused, and one of the moment
+// remote.CheckStartAgain, both through checkCode; a wait that gave up remote.LockGaveUpExit,
+// busy, for any caller (a check runs before anything of its script changes, and changes nothing
+// itself); what kept it from telling code, failed.
+func kindCode(k doorKind, code int) int {
+	switch k {
+	case refusedToFix:
 		return checkCode(remote.CheckRefusedExit)
+	case refusedForNow:
+		return checkCode(remote.CheckStartAgain)
+	case waitRanOut:
+		return remote.LockGaveUpExit
 	}
 	return code
 }
@@ -569,10 +587,45 @@ func takeCheckCodes() {
 	os.Unsetenv(remote.CheckCodesEnv)
 }
 
+// loadKind is the pipe a listing handed this devopsy for its load's kind (images.LoadKindEnv),
+// taken first thing (takeLoadKind), nil without one.
+var loadKind *os.File
+
+// takeLoadKind takes images.LoadKindEnv out of the environment and its descriptor, a pipe, out of
+// what this devopsy hands on (close-on-exec), first thing: nothing it runs (the env capability,
+// compose, another devopsy) gets either, so none tells a kind for its load. A descriptor that is
+// no pipe (a variable set by hand) is left alone.
+func takeLoadKind() {
+	v := os.Getenv(images.LoadKindEnv)
+	os.Unsetenv(images.LoadKindEnv)
+	fd, err := strconv.Atoi(v)
+	if err != nil || fd < 3 {
+		return
+	}
+	var st syscall.Stat_t
+	if syscall.Fstat(fd, &st) != nil || st.Mode&syscall.S_IFMT != syscall.S_IFIFO {
+		return
+	}
+	syscall.CloseOnExec(fd)
+	loadKind = os.NewFile(uintptr(fd), images.LoadKindEnv)
+}
+
+// tellLoadKind writes err's kind, a load's failure (cli.Build), as its door's code (kindExits) on
+// the pipe a listing handed (loadKind), for the check that listed to exit by it (kindExit,
+// images.LoadFailed); nothing without one, or without a failure.
+func tellLoadKind(err error) {
+	if loadKind == nil || err == nil || errors.As(err, new(*cli.Output)) {
+		return
+	}
+	if _, werr := loadKind.WriteString(strconv.Itoa(kindExits[doorKindOf(err)])); werr != nil {
+		report.SayErr(report.DebugLevel, fmt.Errorf("the load's kind, for its listing: %w", werr))
+	}
+}
+
 // lockGaveUp marks err, a command's first act's, as remote.LockGaveUpExit when it is a lock wait
 // that gave up (waitEnded): nothing changed, run it again. Only a site whose wait comes before
-// anything it changes marks its error, saying why in a comment; failErr infers it from no
-// chain, so a wait reached after a change exits 1.
+// anything it changes marks its error, saying why in a comment (a check by its kind, kindExit);
+// failErr infers it from no chain, so a wait reached after a change exits 1.
 func lockGaveUp(err error) error {
 	if errors.As(err, new(waitEnded)) {
 		return &cli.ExitError{Code: remote.LockGaveUpExit, Err: err}

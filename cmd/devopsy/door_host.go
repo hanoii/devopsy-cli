@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -87,6 +88,9 @@ type doorSide struct {
 	// judging is a judge's request (doorSide.judge): the door's own line after a vet's refusal
 	// says that nothing would start, never that nothing started. The vet is told nothing of it.
 	judging bool
+	// byKind is a request that answers by the kind of its refusal (answersByKind), as a judge
+	// does.
+	byKind bool
 }
 
 // memo is a value a door process reads once, its answer (an error included) kept for the
@@ -629,6 +633,39 @@ func (s *doorSide) Image(ref string) (string, []string, error) {
 // errNoRead is a registry that gives a project's logins nothing for a ref.
 var errNoRead = errors.New("its registry logins do not read it")
 
+// errUntold is a registry run that failed with no refusal buildx says (refusalFrame): no request
+// reached the registry, it failed or held back (a 5xx, a 429), or buildx failed on its own.
+var errUntold = errors.New("its registry could not be reached, or failed")
+
+// refusalFrame is buildx's first error line (imagetools, 0.37) for a registry that answered and
+// refused: a 401, 403 or 404 status, the token's request's included, a pull access denied, a
+// manifest not found; and a GET's (a manifest's, a copy's blob, under "httpReadSeeker: failed
+// open: "): a 401 or 403 status, content not found, a blob's descriptor not found. It reads
+// buildx's own words up to the registry's, never the registry's after them (a 403's body on the
+// next line, a challenge's "server message"), which a registry the project names chooses.
+var refusalFrame = regexp.MustCompile(`^ERROR: (?:` +
+	`httpReadSeeker: failed open: (?:content at \S+ not found|could not fetch content descriptor \S+ \(\S+\) from remote): not found$|` +
+	`(?:httpReadSeeker: failed open: |failed to authorize: failed to fetch (?:oauth|anonymous) token: )?unexpected status from [A-Z]+ request to \S+: (?:401|403|404)(?: |$)|` +
+	`pull access denied, repository does not exist or may require authorization: |` +
+	`\S+: not found$)`)
+
+// registryError is a registry run's failure by what buildx said (said): refused, the caller's
+// refusal, for the project to fix, when its first error line is a refusal's (refusalFrame), else
+// the registry's failure, no refusal (a registryFailure of errUntold), which no login or name of
+// the project's passes, so the door's kinds read it as what kept it from telling, an unmarked
+// error's kind.
+func registryError(said []byte, refused error) error {
+	for _, line := range strings.Split(string(said), "\n") {
+		if strings.HasPrefix(line, "ERROR: ") {
+			if refusalFrame.MatchString(line) {
+				return refused
+			}
+			break
+		}
+	}
+	return registryFailure{errUntold}
+}
+
 // platformManifest is the digest of the one image manifest ref comes to on this server, read
 // with the logins in the DOCKER_CONFIG dir logins: ref's own when it is a manifest, else the
 // entry of its index for the daemon's platform, itself a manifest, its bytes checked against
@@ -697,7 +734,8 @@ func (s *doorSide) platformManifest(g *claimCut, ref, logins string) (string, er
 // them to the builders; a CA from the host's store), under the door's group, which the
 // firewall keeps off the host's loopback and the metadata services (remote.DoorRunGroup), as a
 // registry the project user names answers as it likes (a redirect, a token's realm). A
-// registry's refusal is errNoRead, what it said on stderr, as a refused pull's. Each read is
+// registry's refusal is errNoRead, what it said on stderr, as a refused pull's, and any other
+// failure of the read the registry's (registryError). Each read is
 // the claim's child (g), bounded in size and time (registryWait): a registry that answers and
 // then says nothing would hold the door, so the door ends it (runCut.stalls), the registry's
 // failure (registryFailure, the pull verb's) and a wait that ran out by its kind (waitEnded,
@@ -718,7 +756,11 @@ func (s *doorSide) registryRead(g *claimCut, logins string) (func(ref string) ([
 		r = r.stalls(registryFailure{waitEnded("the registry of " + ref + " did not answer within " + boundWords(r.bound))})
 		if err := g.runUnder(c, r); err != nil {
 			os.Stderr.Write(said.Bytes())
-			return nil, waitOr(err, errNoRead)
+			if out.over {
+				// Past a registry's own limit: what it served, whatever buildx then said.
+				return nil, waitOr(err, report.Refused(fmt.Errorf("its registry served a manifest past the %d MiB a registry's own limit allows", maxManifest>>20)))
+			}
+			return nil, waitOr(err, registryError(said.Bytes(), errNoRead))
 		}
 		return out.Bytes(), nil
 	}, nil

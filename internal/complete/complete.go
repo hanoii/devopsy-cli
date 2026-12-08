@@ -310,7 +310,7 @@ func reportFlags(given []string, cur string) Result {
 	return options(given, cur, jsonCandidate, bordersCandidate, noBordersCandidate)
 }
 
-// completeCommand completes `<command> [args...]`, run without a target
+// completeCommand completes `<command> [<args>...]`, run without a target
 // or on a server: a project command's arguments are file names, anything
 // else is compose's.
 func completeCommand(cwd, projectDir string, words []string, environ []string) Result {

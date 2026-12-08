@@ -1,10 +1,8 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/remote"
@@ -20,8 +18,9 @@ import (
 // user with Docker of its own, behind no door, it says nothing and exits 0: its compose meets
 // no vet. Its exit is the kind of the door's answer (judgeExit): 0 when a start would pass,
 // remote.CheckStartAgain for a refusal of the moment, remote.CheckRefusedExit for any other,
-// remote.LockGaveUpExit for a wait of the door's that ran out, 1 when it could not tell, a sudo
-// or a door that failed with no word of the door's said by one error.
+// remote.LockGaveUpExit for a wait of the door's that ran out (its load's ask for the uids
+// included), 1 when it could not tell, a sudo or a door that failed with no word of the door's
+// said by one error.
 func runCheckStart(cwd string, args []string) int {
 	if len(args) > 1 || len(args) == 1 && args[0] != "images" {
 		return usage(nil, cli.WordsError(remote.CheckStartFlag, args, "[images]"))
@@ -31,19 +30,21 @@ func runCheckStart(cwd string, args []string) int {
 	}
 	// Built as `devopsy -- up` is, the env capability's variables included: a start's labels
 	// come from them (a site's host rule), and a judge of another file would pass what the
-	// start then refuses past the switch.
+	// start then refuses past the switch. Its load asks the door for the release's uids first,
+	// a failure there or before the judge a check's (failCheck): a wait that ran out busy, as
+	// the judge's.
 	plan, err := cli.Build(cwd, []string{"--", "up"}, os.Environ())
 	if err != nil {
-		return failErr(err)
+		return failCheck(err)
 	}
 	// The plan is docker compose <globals...> up, as main would exec it.
 	a, _, err := readComposeAsk(plan.Args[2:], plan.Env, cwd)
 	if err != nil {
-		return failErr(err)
+		return failCheck(err)
 	}
 	f, err := a.render(realDocker(), plan.Env)
 	if err != nil {
-		return failErr(fmt.Errorf("the compose file does not render: %w", err))
+		return failCheck(fmt.Errorf("the compose file does not render: %w", err))
 	}
 	defer os.Remove(f)
 	ask := a.door("judge", f)
@@ -66,17 +67,8 @@ func judgeExit(err error) int {
 	if err == nil {
 		return 0
 	}
-	if ee := (*exec.ExitError)(nil); errors.As(err, &ee) {
-		switch ee.ExitCode() {
-		case doorAskRefused:
-			return checkCode(remote.CheckRefusedExit)
-		case doorForNow:
-			return checkCode(remote.CheckStartAgain)
-		case doorWaitRanOut:
-			return remote.LockGaveUpExit
-		case doorCouldNotTell:
-			return 1
-		}
+	if k, ok := exitKind(err); ok {
+		return kindCode(k, 1)
 	}
 	report.Fail(fmt.Errorf("this server's check of what would start did not run: %w", err))
 	return 1

@@ -87,7 +87,7 @@ said by its line number at `-v`.
 
 ## shell
 
-`open [service] [exec options...] [-- command...]` replaces devopsy's own
+`open [<service>] [<exec options>...] [-- <command>...]` replaces devopsy's own
 `--shell`, with or without a target.
 
 ## data
