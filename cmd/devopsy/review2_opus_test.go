@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"testing"
 	"time"
@@ -88,5 +89,33 @@ func TestReview2OpusReleaseAfterADestroyCutInItsUIDStep(t *testing.T) {
 	}
 	if e.At != activity.AtRemoved {
 		t.Errorf("a destroy cut once the environment was removed, swept by the release that made it again, ends at %q: %q", e.At, e.Msg)
+	}
+}
+
+// Bug (review 2): an edit of the project's or an instance's variables takes that level's lock
+// through releaseLock, whose heldAlone sweeps the destroys' records of the edit's target
+// ($act_destroys, from basePrelude's t.Path) with --base the level's directory ($base), which no
+// destroy removes: a destroy of prod cut while it removed prod's directory (moved aside) is
+// ended by an edit that holds no lock of prod's, at destroying, read from $root/shop, never at
+// removing. va_apply's sweep in each environment under the level reads the target's records
+// against another environment's base the same way. The destroys' directory is the target's,
+// the base whatever the script set it to.
+func TestReview2OpusLevelEditSweepsItsTargetsDestroyAgainstTheLevel(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	base := filepath.Join(s.root, "shop", "prod")
+	dead := goneProcess(t)
+	if err := os.Rename(base, base+".rm."+strconv.Itoa(dead)); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(destroysOf(s, "prod"), activity.RecordName(activity.KindDestroy, dead)),
+		`{"t":"`+activity.Time(time.Now().Add(-time.Minute))+`","op":"1764597611.3fa2c1","kind":"destroy","phase":"start","env":"shop/prod","at":"`+activity.AtDestroying+`","pid":`+strconv.Itoa(dead)+"}\n", 0o600)
+	before := len(activityLines(t, host))
+	if out, code := s.run([]string{"X=1"}, "@prod", "--vars-project", "set", "X"); code != 0 {
+		t.Fatalf("--vars-project set (%d):\n%s", code, out)
+	}
+	if e := destroyEndOf(activityLines(t, host)[before:], dead); e != nil && e.At != activity.AtRemoving {
+		t.Errorf("a destroy of prod cut while it removed prod's directory, swept by an edit of the project's variables (prod's lock not held), ends at %q: %q", e.At, e.Msg)
 	}
 }
