@@ -65,3 +65,46 @@ func TestReview3MythosAHooksExportCutOwnsNoStopOfItsSync(t *testing.T) {
 		t.Errorf("a hook's own export killed with its push, having stopped nothing: at %q, %q; want %q, the stops its push's by their own lines", l.At, l.Msg, activity.AtBefore)
 	}
 }
+
+// Review 3 bug: a data hook's own import killed in its write is swept "before its first write:
+// nothing changed" once no mark of its sync's id is left. The sweep reads an import with no mark
+// as one that wrote nothing ("it would have marked its first write"), which no longer holds for
+// an import inside its sync, which writes no mark (importInSync) and whose record says nothing of
+// it: here the hook goes on past its killed import and the sync completes; the same where the sync
+// ends partial over a restore's mark, which stays the restore's, by its op.
+func TestReview3MythosAHooksImportCutInItsWriteIsNeverBefore(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	caps := filepath.Join(s.dot, "capabilities", "data")
+	write(t, filepath.Join(caps, "export"), "#!/bin/sh\n[ \"$1\" != db ] || devopsy --export app >\"$DOCKER_LOG.app\"\necho \"dump of $1\"\n", 0o755)
+	// db's import hook imports app itself, that import killed outright in its extraction (the
+	// fake's kill, set for it alone), and goes on.
+	write(t, filepath.Join(caps, "import"), "#!/bin/sh\ncat >/dev/null\n[ \"$1\" != db ] || FAKE_KILL_IMPORT=1 devopsy --import app --yes <\"$DOCKER_LOG.app\" || echo \"own import killed\" >>\"$DOCKER_LOG\"\n", 0o755)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	s.labels("FAKE_DB=stream")
+	s.logs()
+	out, code := s.run(nil, "@dev", "--sync", "--yes")
+	d, _ := s.logs()
+	dev := filepath.Join(s.root, "shop", "dev")
+	records, _ := filepath.Glob(filepath.Join(dev, activity.RecordPrefix+activity.KindImport+".*[0-9]"))
+	if code != 0 || readMark(dev) != nil || len(records) != 1 || !strings.Contains(d, "own import killed\n") {
+		t.Fatalf("a sync whose hook goes on past its own killed import (%d) left the mark %+v and the records %v: the case is not staged\n%s\n%s", code, readMark(dev), records, out, d)
+	}
+	before := len(activityLines(t, host))
+	_, said, _ := s.runIO(nil, nil, "@dev", "--export", "app")
+	var cut *activity.Line
+	for _, l := range activityLines(t, host)[before:] {
+		if l.Kind == activity.KindImport && l.Phase == activity.PhaseEnd && l.Result == activity.ResultCut {
+			cut = &l
+		}
+	}
+	if cut == nil {
+		t.Fatalf("the next export swept no cut import:\n%s", said)
+	}
+	if cut.At == activity.AtBefore {
+		t.Errorf("a hook's import killed in its extraction inside its sync: cut at %q, %q: it wrote", cut.At, cut.Msg)
+	}
+}
