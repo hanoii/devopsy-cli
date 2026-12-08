@@ -547,12 +547,16 @@ func failErr(err error, more ...report.Remedy) int {
 func failCheck(err error) int { return kindExit(err, failErr(err)) }
 
 // kindExit is a check's exit for err, by its kind as the marks every check uses give it
-// (doorKindOf), the door's judge's included (judgeExit): a refusal remote.CheckRefusedExit,
-// refused, and one of the moment remote.CheckStartAgain, both through checkCode; a wait that gave
-// up remote.LockGaveUpExit, busy, for any caller (a check runs before anything of its script
-// changes, and changes nothing itself); what kept it from telling code, failed.
-func kindExit(err error, code int) int {
-	switch doorKindOf(err) {
+// (doorKindOf, kindCode).
+func kindExit(err error, code int) int { return kindCode(doorKindOf(err), code) }
+
+// kindCode is a check's exit for a failure of kind k, the door's judge's (judgeExit) as any
+// other's (kindExit): a refusal remote.CheckRefusedExit, refused, and one of the moment
+// remote.CheckStartAgain, both through checkCode; a wait that gave up remote.LockGaveUpExit,
+// busy, for any caller (a check runs before anything of its script changes, and changes nothing
+// itself); what kept it from telling code, failed.
+func kindCode(k doorKind, code int) int {
+	switch k {
 	case refusedToFix:
 		return checkCode(remote.CheckRefusedExit)
 	case refusedForNow:

@@ -68,7 +68,7 @@ func judgeExit(err error) int {
 		return 0
 	}
 	if k, ok := exitKind(err); ok {
-		return kindExit(doorSaid("", k), 1)
+		return kindCode(k, 1)
 	}
 	report.Fail(fmt.Errorf("this server's check of what would start did not run: %w", err))
 	return 1

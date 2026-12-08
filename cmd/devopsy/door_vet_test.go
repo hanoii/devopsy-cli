@@ -89,7 +89,7 @@ func TestDoorVetVerdicts(t *testing.T) {
 		}
 		var said bytes.Buffer
 		side := vetSide(t, &said)
-		side.judging = true
+		side.judging, side.byKind = true, true
 		if code := side.vet(remote.DoorVet{Label: "vetted.*", Command: vet}, []byte(`{"name":"shop-prod"}`)); code != c.code || said.String() != c.said {
 			t.Errorf("%s: exit %d, said:\n%s\nwant exit %d, said:\n%s", name, code, said.String(), c.code, c.said)
 		}
@@ -182,7 +182,7 @@ func TestDoorVetEndsAtItsBound(t *testing.T) {
 		write(t, vet, trappedVet(tmp, child), 0o755)
 		var said bytes.Buffer
 		side := vetSide(t, &said)
-		side.judging = true
+		side.judging, side.byKind = true, true
 		// Long enough for the vet to start its child under the parallel tests' load.
 		want := doorCouldNotTell
 		if shared {
@@ -478,7 +478,7 @@ func TestDoorJudgeStartsNothing(t *testing.T) {
 	_, err = takeFile("devopsy-shop", filepath.Join(dir, "rendered"), newSharedBound(time.Second))
 	os.Remove(filepath.Join(bin, "slow-take"))
 	j = side()
-	j.judging = true
+	j.judging, j.byKind = true, true
 	if code := j.answer([]string{"judge", "", "file", "", filepath.Join(tree, "prod")}, nil, err); code != doorWaitRanOut {
 		t.Errorf("a judge whose time ended the read of its rendered file (%v): exit %d, want %d", err, code, doorWaitRanOut)
 	}
@@ -489,7 +489,7 @@ func TestDoorJudgeStartsNothing(t *testing.T) {
 		_, err = takeFile("devopsy-shop", filepath.Join(dir, "rendered"), newSharedBound(time.Second))
 		os.Remove(filepath.Join(bin, "fail-take"))
 		j = side()
-		j.judging = true
+		j.judging, j.byKind = true, true
 		if code := j.answer([]string{"judge", "", "file", "", filepath.Join(tree, "prod")}, nil, err); code != doorCouldNotTell || err == nil || strings.HasPrefix(err.Error(), "refused") {
 			t.Errorf("a judge whose rendered file did not read (%s: %v): exit %d, want %d", hook, err, code, doorCouldNotTell)
 		}

@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/door"
-	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
@@ -183,12 +182,6 @@ func doorKindOf(err error) doorKind {
 	case errors.As(err, new(*report.Refusal)), errors.As(err, new(*door.Refusal)):
 		return refusedToFix
 	}
-	// A listing's devopsy's load, its kind written for it (tellLoadKind).
-	if lf := (*images.LoadFailed)(nil); errors.As(err, &lf) {
-		if k, ok := kindOfExit(lf.Code); ok {
-			return k
-		}
-	}
 	return couldNotTell
 }
 
@@ -240,7 +233,7 @@ func doorUntold(args []string) int {
 }
 
 // exit is s's doorExit for k, by its request.
-func (s *doorSide) exit(k doorKind) int { return doorExit(s.judging || s.byKind, s.handedOver, k) }
+func (s *doorSide) exit(k doorKind) int { return doorExit(s.byKind, s.handedOver, k) }
 
 // exitOf is s's exit for err, by its kind (doorKindOf).
 func (s *doorSide) exitOf(err error) int { return s.exit(doorKindOf(err)) }

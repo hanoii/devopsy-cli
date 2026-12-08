@@ -1143,7 +1143,7 @@ func TestDoorJudgeClaimCutByItsBoundIsAWait(t *testing.T) {
 			}
 			var said bytes.Buffer
 			side := &doorSide{policy: door.Policy{Project: "shop", User: "devopsy-shop", Space: filepath.Join(dir, "space")}, real: fake, imagesRoot: dir,
-				env: []string{"PATH=" + os.Getenv("PATH")}, log: report.New(&said, false, 0), judging: true, bound: newSharedBound(c.bound), registryWait: c.registryWait}
+				env: []string{"PATH=" + os.Getenv("PATH")}, log: report.New(&said, false, 0), judging: true, byKind: true, bound: newSharedBound(c.bound), registryWait: c.registryWait}
 			file := map[string]any{"name": "shop-prod", "services": map[string]any{"web": map[string]any{"image": image + ":1"}}}
 			// What a judge of the images does with its claim's error (startChecks).
 			start := time.Now()
@@ -1331,7 +1331,7 @@ func TestDoorJudgeClaimReadsItsRegistrysFailureByKind(t *testing.T) {
 			}
 			var said bytes.Buffer
 			side := &doorSide{policy: door.Policy{Project: "shop", User: "devopsy-shop", Space: filepath.Join(dir, "space")}, real: fake, imagesRoot: dir,
-				env: []string{"PATH=" + os.Getenv("PATH")}, log: report.New(&said, false, 0), judging: true, bound: newSharedBound(time.Minute)}
+				env: []string{"PATH=" + os.Getenv("PATH")}, log: report.New(&said, false, 0), judging: true, byKind: true, bound: newSharedBound(time.Minute)}
 			file := map[string]any{"name": "shop-prod", "services": map[string]any{"web": map[string]any{"image": image + ":1"}}}
 			// What a judge of the images does with its claim's error (startChecks).
 			err := side.checkImageLabels(file, filepath.Join(dir, "none.json"), nil)
@@ -1362,7 +1362,7 @@ func TestDoorJudgeClaimWithoutTheCopysBuildxCouldNotTell(t *testing.T) {
 	write(t, docker, "#!/bin/sh\nif [ \"$1\" = buildx ] && [ -n \"${DOCKER_CONFIG:-}\" ]; then echo \"docker: 'buildx' is not a docker command.\" >&2; exit 1; fi\nexec '"+fake+"' \"$@\"\n", 0o755)
 	var said bytes.Buffer
 	side := &doorSide{policy: door.Policy{Project: "shop", User: "devopsy-shop", Space: filepath.Join(dir, "space")}, real: docker, imagesRoot: dir,
-		env: []string{"PATH=" + os.Getenv("PATH")}, log: report.New(&said, false, 0), judging: true, bound: newSharedBound(time.Minute)}
+		env: []string{"PATH=" + os.Getenv("PATH")}, log: report.New(&said, false, 0), judging: true, byKind: true, bound: newSharedBound(time.Minute)}
 	file := map[string]any{"name": "shop-prod", "services": map[string]any{"web": map[string]any{"image": image + ":1"}}}
 	// What a judge of the images does with its claim's error (startChecks).
 	err := side.checkImageLabels(file, filepath.Join(dir, "none.json"), nil)

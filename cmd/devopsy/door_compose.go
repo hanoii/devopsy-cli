@@ -183,7 +183,8 @@ func (unsealed) Seal(path string) (string, error) { return path, nil }
 // locks let go as it returns: its answer is its exit, 0 when a start would pass, else the kind
 // of what refused it (doorExit).
 func (s *doorSide) judge(config string, file map[string]any, profiles, dir string, images bool) int {
-	s.judging = true
+	// A judge answers by kind (answersByKind), as begin sets it for the request.
+	s.judging, s.byKind = true, true
 	ask := judgeVets
 	if images {
 		ask = judgeImages

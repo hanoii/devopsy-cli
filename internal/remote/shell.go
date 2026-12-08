@@ -356,7 +356,8 @@ const ImagesRebuildExit = 4
 // CheckRefusedExit is the exit of a check a release's, reload's or restore's script runs
 // (--prepare-release, --missing-vars, --check-names, --check-mounts, --check-images,
 // --check-start, --images check and restore, the snapshot steps' checks) when it refused, having
-// said why (report.Refusal), which the script's activity writes as refused, any other failure
+// said why (a report.Refusal, or the door's refusal of its load, by its kind), which the script's
+// activity writes as refused, any other failure
 // of the check as failed (act_checked): between devopsy's pieces only, the script exiting 1 as
 // for any failure. A check exits it only on a call that asks (CheckCodesEnv).
 const CheckRefusedExit = 5
@@ -365,8 +366,8 @@ const CheckRefusedExit = 5
 // and CheckStartAgain, which the script reads (act_checked, a restart's gate); a call
 // without it gets 1 for any failure: a code between devopsy's pieces never reaches whoever ran a
 // check that does not read it (a snapshot's take, a check run in place). LockGaveUpExit, a
-// documented code, is no refusal's and needs no asking (--check-start's for a wait of the
-// door's that ran out).
+// documented code, is no refusal's and needs no asking (any check's for a wait it gave up on, the
+// door's for its load included).
 const CheckCodesEnv = "DEVOPSY_INTERNAL_CHECK_CODES"
 
 // CheckedExit is a check's failed exit, code, as the exit of what ran the check (an import's

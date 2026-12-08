@@ -60,7 +60,7 @@ func runCheckImages(cwd string, args []string) int {
 	// A check a reload's, sync's or restore's script runs before anything changes: a failure
 	// exits by its kind (failCheck), its listing's load's included; --hint's caller reads it as
 	// any failure.
-	fail := failCheck
+	fail := func(err error) int { return failCheck(loadMarked(err)) }
 	if hint {
 		fail = func(err error) int { return failErr(err) }
 	}

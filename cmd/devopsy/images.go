@@ -293,7 +293,7 @@ func runImages(args []string) int {
 		if err := s.Check(rest[0]); errors.Is(err, images.ErrRefused) {
 			return checkCode(remote.CheckRefusedExit)
 		} else if err != nil {
-			return kindExit(err, 1)
+			return kindExit(loadMarked(err), 1)
 		}
 	case "record":
 		if len(rest) < 1 || len(rest) > 2 {

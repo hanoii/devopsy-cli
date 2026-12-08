@@ -2770,7 +2770,7 @@ func TestDoorSaysEveryWaitOneWay(t *testing.T) {
 	} {
 		for _, side := range []string{"refused", "startFailed"} {
 			var said bytes.Buffer
-			s := &doorSide{judging: true, log: report.New(&said, false, 0)}
+			s := &doorSide{judging: true, byKind: true, log: report.New(&said, false, 0)}
 			code := doorRefusedOn(s.log, s.exitOf(c.err), c.err)
 			if side == "startFailed" {
 				said.Reset()

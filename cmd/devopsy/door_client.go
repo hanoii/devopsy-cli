@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/cli"
+	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
@@ -602,16 +603,48 @@ func exitKind(err error) (k doorKind, ok bool) {
 // of an ask that answers by kind (exitKind), so a check exits by it (kindExit), a load's ask for
 // the uids as the judge.
 func doorSaid(what string, k doorKind) error {
-	said := saidAbove{msg: what}
+	return saidAbove{msg: what, err: doorMarked(errors.New(what), k)}
+}
+
+// doorMarked is err with the mark doorKindOf reads as kind k (report.Refused, forNow, waitEnded,
+// none for what kept the door from telling): a kind another process told by its code (sudo's
+// exit, doorSaid; a listing's devopsy's, loadMarked) made a mark again, as its own side made it.
+func doorMarked(err error, k doorKind) error {
 	switch k {
 	case refusedToFix:
-		said.err = report.Refused(errors.New(what))
+		return report.Refused(err)
 	case refusedForNow:
-		said.err = forNow{errors.New(what)}
+		return forNow{err}
 	case waitRanOut:
-		said.err = waitEnded(what)
+		return waitMarked{err}
 	}
-	return said
+	return err
+}
+
+// waitMarked is an error that is a wait that ran out (waitEnded, in errors.As) with words of its
+// own (doorMarked).
+type waitMarked struct{ error }
+
+func (w waitMarked) Unwrap() error { return w.error }
+
+func (w waitMarked) As(target any) bool {
+	if p, ok := target.(*waitEnded); ok {
+		*p = waitEnded(w.Error())
+		return true
+	}
+	return false
+}
+
+// loadMarked is err, a listing's (images.ListCompose), with the mark of its devopsy's load's kind
+// (images.LoadFailed, doorMarked), for a check that lists to exit by it (kindExit); err as it is
+// otherwise.
+func loadMarked(err error) error {
+	if lf := (*images.LoadFailed)(nil); errors.As(err, &lf) {
+		if k, ok := kindOfExit(lf.Code); ok {
+			return doorMarked(err, k)
+		}
+	}
+	return err
 }
 
 // doorRefusedIt says whether an ask got as far as the door, whose refusal is doorAskRefused: the
