@@ -238,6 +238,11 @@ func TestActivityOfSyncs(t *testing.T) {
 	// again after it: the holder leaves them down, noted.
 	step([]string{"FAIL_START=shop-prod"}, "sync start | push start | left-down note | push end live-services-down exit=1 | sync end ok", "@dev", "--sync", "--yes")
 	step([]string{"FAIL_START=shop-dev"}, "sync start | push start | started-again note | push end ok | left-down note | sync end live-services-down exit=1", "@dev", "--sync", "--yes")
+	// A release that syncs whose finish left the child's services down rolls back as any failed
+	// sync, exit 1: LeftDownExit, between devopsy's pieces, never reaches the operator.
+	if out, code := s.run([]string{"FAIL_START=shop-dev"}, "@dev", "--release-sync", "--yes"); code != 1 || strings.Contains(out, "failed (7)") {
+		t.Errorf("a release whose sync left the child's services down (%d), want 1:\n%s", code, out)
+	}
 }
 
 // at is ids[i], "" past its end.

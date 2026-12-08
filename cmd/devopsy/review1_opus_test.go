@@ -53,24 +53,6 @@ func TestReview1OpusHolderKilledInRunStepSweptAsBefore(t *testing.T) {
 	}
 }
 
-// Bug: a release that syncs, whose child's services did not start again after a complete copy,
-// now exits remote.LeftDownExit (7) to the operator and says "the sync failed (7)":
-// childFinish returns LeftDownExit for the holder's activity, and the activation keeps it as
-// its status (runStretch removes LeftDownFile but leaves the code), a code between devopsy's
-// pieces only reaching the operator. Before the branch it exited 1.
-func TestReview1OpusReleaseSyncLeftDownExitReachesOperator(t *testing.T) {
-	t.Parallel()
-	s, _ := activitySetup(t)
-	s.releaseProd(nil)
-	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
-		t.Fatalf("dev (%d):\n%s", code, out)
-	}
-	out, code := s.run([]string{"FAIL_START=shop-dev"}, "@dev", "--release-sync", "--yes")
-	if code != 1 || strings.Contains(out, "failed (7)") {
-		t.Errorf("a release whose sync left the child's services down (%d), want 1:\n%s", code, out)
-	}
-}
-
 // Bug: Docker not answering on the parent while the push reads its labels is no refusal (what
 // keeps a check from telling is a failure, internals/activity.md), yet the push ends refused:
 // pushChecks wraps every error of cli.SyncServices in report.Refused at its call, where the rule

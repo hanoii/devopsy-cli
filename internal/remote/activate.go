@@ -836,9 +836,11 @@ func (a *activation) runStretch() string {
 		s += owners + `if [ "$status" = 0 ]; then
 ` + a.sync.exports(a.t) + `cd "$base/current"
 ` + syncBlock(a.project, "the release does not go live", true) + `cd "$base"
+# A finish that left services down rolls the release back as any failed sync: its file never
+# stays, and its code, between devopsy's pieces, is the sync's failure, 1.
+rm -f "$base/` + LeftDownFile + `"
+[ "$status" != ` + strconv.Itoa(LeftDownExit) + ` ] || status=1
 [ "$status" = 0 ] || { failed="the sync"; act_fs=sync; }
-# A finish that left services down rolls the release back as any failed sync: its file never stays.
-[ "$status" != ` + strconv.Itoa(LeftDownExit) + ` ] || rm -f "$base/` + LeftDownFile + `"
 else
   [ -z "${` + InheritPendingEnv + `:-}" ] || rm -f "$` + InheritPendingEnv + `"
 fi
