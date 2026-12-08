@@ -199,13 +199,15 @@ func runImport(cwd string, args []string) int {
 	stopped, restore, err := stopSet(cwd, set, onTarget)
 	// What was stopped comes back (and a stream's up undone), as a local
 	// import's end does; what does not is said, with who starts it. It
-	// returns its exit and what it left down.
+	// returns its exit, what it left down, and whether its own up stayed (down failed: what it
+	// brought up for itself may still run).
 	down := func() error { return nil }
-	bringBack := func() (int, []string) {
+	bringBack := func() (int, []string, bool) {
 		code := 0
 		var left []string
+		upLeft := false
 		if err := down(); err != nil {
-			code = failErr(err)
+			code, upLeft = failErr(err), true
 		}
 		if err := restore(); err != nil {
 			who := "devopsy start " + strings.Join(stopped, " ")
@@ -218,15 +220,21 @@ func runImport(cwd string, args []string) int {
 				left = rec.stops
 			}
 		}
-		return code, left
+		return code, left, upLeft
 	}
 	// Up to the first write, a failure brings them back, and ends the
 	// operation by err, failed in its start where what it stopped stays
-	// down.
+	// down, or where its own up stays (a change: what it started may
+	// run), with bringBack's exit.
 	before := func(err error) int {
 		code := failErr(fmt.Errorf("%w: nothing imported", err))
-		if _, left := bringBack(); len(left) > 0 {
+		back, left, upLeft := bringBack()
+		switch {
+		case len(left) > 0:
 			return op.failedDown(phaseStart, left, code)
+		case upLeft:
+			op.changed, op.phase = true, phaseStart
+			return op.exit(err, back)
 		}
 		return op.exit(err, code)
 	}
@@ -289,7 +297,7 @@ func runImport(cwd string, args []string) int {
 	}
 	var code int
 	if !onTarget {
-		code, _ = bringBack()
+		code, _, _ = bringBack()
 	} else {
 		code = run.complete(op, down)
 	}
