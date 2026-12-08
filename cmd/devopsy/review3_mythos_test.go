@@ -5,6 +5,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/hanoii/devopsy-cli/internal/activity"
+	"github.com/hanoii/devopsy-cli/internal/remote"
 )
 
 // Review 3 bug: a data hook's own import inside its sync starts a service its own sync stopped
@@ -41,5 +45,23 @@ func TestReview3MythosAHooksImportLeavesUpWhatItsSyncStopped(t *testing.T) {
 	}
 	if stopped := strings.Fields(readString(s.log + ".stopped.shop-dev")); !slices.Contains(stopped, "worker") {
 		t.Errorf("a partial sync whose hook's own import of worker completed: worker, which the sync stopped and its record keeps down under the mark (%s, record %v), runs (stopped: %v)\n%s", m.Code, rec.stops, stopped, out)
+	}
+}
+
+// Review 3 bug: a data hook's own export killed with its push (a reboot of the parent's server)
+// claims the push's stops. A hook's export shares its sync's op as a hook's import does, and its
+// own stops are plain stop lines as an import's are, but cutStops gives the stop lines its op's
+// own lines name to an import alone: the export, which stopped nothing, is swept stopped, with
+// what its push stopped (on a child, what its sync's holder did).
+func TestReview3MythosAHooksExportCutOwnsNoStopOfItsSync(t *testing.T) {
+	t.Parallel()
+	env, host := activityHost(t)
+	const sync = "1764597611.3fa2c1"
+	base := t.TempDir()
+	// What a push killed outright leaves on the parent: its stops, its own by its id.
+	write(t, filepath.Join(base, remote.SyncStateFile), "stop db\nstop app\nown "+sync+" db\nown "+sync+" app\n", 0o600)
+	l := sweptRecord(t, env, host, base, activity.KindExport, time.Now().Add(-time.Minute), `,"op":"`+sync+`","service":"db"`)
+	if l.At != activity.AtBefore {
+		t.Errorf("a hook's own export killed with its push, having stopped nothing: at %q, %q; want %q, the stops its push's by their own lines", l.At, l.Msg, activity.AtBefore)
 	}
 }
