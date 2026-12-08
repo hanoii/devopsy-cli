@@ -1673,3 +1673,320 @@ func TestActivityOfSnapshotOperations(t *testing.T) {
 		}
 	}
 }
+
+// A take with neither a mirror nor reflinks (the plain take) leaves its complete .tmp from its
+// stopped pass, which its tar step renames: its watcher firing past the stopped pass's point of no
+// return, before the script's disarm, ends it cancelled with no snapshot in place, the .tmp left
+// for the next take to finish. Here the test is the watcher, as TestActivityOfTakesCancelled's: it
+// takes the armed file and writes the cancelled end while the stopped pass's stop is held, and
+// sends no signal, which the step ignores past its point of no return.
+func TestActivityOfAPlainTakeCancelledPastItsStoppedPass(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	base := filepath.Join(s.root, "shop", "prod")
+	hold := filepath.Join(t.TempDir(), "stop")
+	before := len(activityLines(t, host))
+	cmd, said := s.start([]string{"FAKE_STOP_WAIT=" + hold}, nil, "@prod", "--snapshot")
+	waitFile(t, hold, "the stopped pass's stop", startWait, said.String)
+	armed, _ := filepath.Glob(filepath.Join(base, ".devopsy-watch.*[0-9]"))
+	records, _ := filepath.Glob(filepath.Join(base, activity.RecordPrefix+activity.KindSnapshot+".*[0-9]"))
+	if len(armed) != 1 || len(records) != 1 {
+		write(t, hold+".go", "", 0o644)
+		_ = cmd.Wait()
+		t.Fatalf("armed %v, records %v:\n%s", armed, records, said.String())
+	}
+	if err := os.Rename(armed[0], armed[0]+".fired"); err != nil {
+		t.Fatal(err)
+	}
+	if out, code := activityWrite(t, s.env, "end", "--record", records[0], "--result", activity.ResultCancelled); code != 0 {
+		t.Fatalf("the watcher's end (%d): %s", code, out)
+	}
+	write(t, hold+".go", "", 0o644)
+	_ = cmd.Wait()
+	e := syncEnd(activityLines(t, host)[before:], activity.KindSnapshot, "shop/prod")
+	var inPlace []string
+	ents, _ := os.ReadDir(filepath.Join(base, "snapshots"))
+	for _, d := range ents {
+		if d.IsDir() && remote.ReleaseIDFormat.MatchString(d.Name()) {
+			inPlace = append(inPlace, d.Name())
+		}
+	}
+	if e != nil && e.Result == activity.ResultCancelled && len(inPlace) > 0 {
+		t.Errorf("a plain take whose watcher fired before its disarm ends cancelled (exit %d) with snapshot %v in place:\n%s",
+			cmd.ProcessState.ExitCode(), inPlace, said.String())
+	}
+}
+
+// A snapshot removal (--snapshot-step remove) catches signals: signalled while it waits for the
+// image lock, nothing removed, it ends its operation itself, cancelled.
+func TestActivityOfASignalledRemoval(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	out, code := s.run(nil, "@prod", "--snapshot")
+	m := snapshotID.FindStringSubmatch(out)
+	if code != 0 || m == nil {
+		t.Fatalf("take (%d):\n%s", code, out)
+	}
+	base := filepath.Join(s.root, "shop", "prod")
+	lock, err := os.OpenFile(filepath.Join(s.root, remote.ImagesLock), os.O_WRONLY|os.O_CREATE, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	before := len(activityLines(t, host))
+	cmd, said := s.start(nil, nil, "@prod", "--snapshots", "remove", "--yes", m[1])
+	done := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(done) }()
+	// The removal's own pid is its record's (startOp), once it waits for the image lock.
+	pid := 0
+	for start := time.Now(); pid == 0; time.Sleep(50 * time.Millisecond) {
+		if strings.Contains(said.String(), "waiting for the server's images") {
+			records, _ := filepath.Glob(filepath.Join(base, activity.RecordPrefix+activity.KindSnapshotRemove+".*[0-9]"))
+			if len(records) == 1 {
+				pid, _ = strconv.Atoi(records[0][strings.LastIndex(records[0], ".")+1:])
+			}
+		}
+		if time.Since(start) > startWait {
+			_ = syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
+			<-done
+			t.Fatalf("the removal never waited for the image lock:\n%s", said.String())
+		}
+	}
+	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(startWait):
+		_ = syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
+		<-done
+		t.Fatalf("the removal went on after its SIGTERM:\n%s", said.String())
+	}
+	_ = syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
+	e := syncEnd(activityLines(t, host)[before:], activity.KindSnapshotRemove, "shop/prod")
+	if e == nil || e.Result != activity.ResultCancelled {
+		t.Errorf("a removal signalled while it waited for the image lock, nothing removed, ends %+v, not cancelled:\n%s", e, said.String())
+	}
+}
+
+// A snapshot removal whose session is gone (its stdout and stderr with no reader, the SIGPIPE a
+// Ctrl-C at the operator brings) ends its operation itself: its record is never left for a sweep.
+func TestActivityOfARemovalWhoseSessionIsGone(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	out, code := s.run(nil, "@prod", "--snapshot")
+	m := snapshotID.FindStringSubmatch(out)
+	if code != 0 || m == nil {
+		t.Fatalf("a take (%d):\n%s", code, out)
+	}
+	prod := filepath.Join(s.root, "shop", "prod", "current")
+	// The session's stderr and stdout, their reader gone.
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Close()
+	cmd := exec.Command(binary, remote.SnapshotStepFlag, "remove", m[1])
+	cmd.Dir = prod
+	cmd.Env = append(append([]string{}, s.env...), "PWD="+prod, "COMPOSE_PROJECT_NAME=shop-prod")
+	cmd.Stdout, cmd.Stderr = w, w
+	before := len(activityLines(t, host))
+	_ = cmd.Run()
+	w.Close()
+	var starts, ends []activity.Line
+	for _, l := range activityLines(t, host)[before:] {
+		switch {
+		case l.Kind != activity.KindSnapshotRemove:
+		case l.Phase == activity.PhaseStart:
+			starts = append(starts, l)
+		case l.Phase == activity.PhaseEnd:
+			ends = append(ends, l)
+		}
+	}
+	if len(starts) != 1 {
+		t.Fatalf("the removal (%s) wrote %d starts", cmd.ProcessState, len(starts))
+	}
+	left, _ := filepath.Glob(filepath.Join(filepath.Dir(prod), activity.RecordPrefix+activity.KindSnapshotRemove+".*"))
+	if len(ends) != 1 {
+		t.Errorf("a removal whose session is gone (%s) wrote %d ends, its record left for a sweep: %v", cmd.ProcessState, len(ends), left)
+	}
+}
+
+// A removal that ends refused (the snapshot a restore's mark names) removed nothing: it prunes the
+// release snapshots whose release is gone only once an id it was asked went.
+func TestActivityOfARefusedRemovalRemovesNothing(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.snapshotted("prod", "true", false)
+	s.releaseProd(nil)
+	base := filepath.Join(s.root, "shop", "prod")
+	first := strings.TrimPrefix(s.current("prod"), "releases/")
+	before := len(activityLines(t, host))
+	if out, code := s.run(nil, "@prod", "--release"); code != 0 {
+		t.Fatalf("a second release (%d):\n%s", code, out)
+	}
+	s.waitReleaseTars()
+	// The release snapshot of the first release, taken by the second.
+	var held string
+	for _, l := range activityLines(t, host)[before:] {
+		if l.Kind == activity.KindReleaseSnapshot && l.Phase == activity.PhaseEnd && l.Release == first {
+			held = l.Snapshot
+		}
+	}
+	if held == "" || !fileExists(filepath.Join(base, "snapshots", held, remote.SnapshotManifest)) {
+		t.Fatalf("no release snapshot of %s in place: %q", first, held)
+	}
+	out, code := s.run(nil, "@prod", "--snapshot")
+	m := snapshotID.FindStringSubmatch(out)
+	if code != 0 || m == nil || !fileExists(filepath.Join(base, "snapshots", held, remote.SnapshotManifest)) {
+		t.Fatalf("a take (%d), the release snapshot kept:\n%s", code, out)
+	}
+	// The first release goes (as --releases remove takes it), and a restore of the take did not
+	// complete: its snapshot stays until one does.
+	if err := os.RemoveAll(filepath.Join(base, "releases", first)); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(base, remote.SyncIncompleteFile), remote.IncompleteLine("2026-11-30 09:00:00", m[1], remote.IncompleteRestore, "it failed", ""), 0o644)
+	before = len(activityLines(t, host))
+	out, _ = s.run(nil, "@prod", "--snapshots", "remove", "--yes", m[1])
+	var end *activity.Line
+	var pruned []string
+	for _, l := range activityLines(t, host)[before:] {
+		switch {
+		case l.Kind == activity.KindSnapshotRemove && l.Phase == activity.PhaseEnd:
+			end = &l
+		case l.Kind == activity.KindSnapshotPruned:
+			pruned = append(pruned, l.Snapshot)
+		}
+	}
+	if end == nil || end.Result != activity.ResultRefused {
+		t.Fatalf("a removal of the snapshot a restore's mark names ended %+v, not refused:\n%s", end, out)
+	}
+	if !fileExists(filepath.Join(base, "snapshots", held)) || len(pruned) > 0 {
+		t.Errorf("a removal ended refused (%q) removed snapshot %s, pruned %v:\n%s", end.Msg, held, pruned, out)
+	}
+}
+
+// An export killed outright with what it stopped down, under another operation's mark (an import
+// of app that did not complete, which an export warns of and goes on under), is swept stopped:
+// its stop lines are read whatever the mark (CutLines), and the mark keeps them down.
+func TestActivityOfAnExportCutUnderAMark(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	base := filepath.Join(s.root, "shop", "prod")
+	write(t, filepath.Join(base, remote.SyncIncompleteFile), remote.IncompleteLine("2026-11-30 09:00:00", "app", remote.IncompleteImport, "it failed", "1764597611.000009"), 0o644)
+	if _, errs, code := s.runIO([]string{"FAKE_KILL_EXPORT=1"}, nil, "@prod", "--export", "db"); code == 0 {
+		t.Fatalf("an export killed in its tar exits 0:\n%s", errs)
+	}
+	if rec := readString(filepath.Join(base, remote.SyncStateFile)); !strings.Contains(rec, "stop db") {
+		t.Fatalf("the killed export left no stop of db in the record (%q): the case is not staged", rec)
+	}
+	before := len(activityLines(t, host))
+	_, out, code := s.runIO(nil, nil, "@prod", "--export", "db")
+	var cut *activity.Line
+	for _, l := range activityLines(t, host)[before:] {
+		if l.Kind == activity.KindExport && l.Phase == activity.PhaseEnd && l.Result == activity.ResultCut {
+			cut = &l
+		}
+	}
+	if cut == nil || cut.At == activity.AtBefore {
+		t.Errorf("an export killed with db stopped under an import's mark is swept as %+v: nothing left stopped (%d)\n%s", cut, code, out)
+	}
+}
+
+// A cut import is in its write, an import completing it, only by an import's mark of its service
+// and its op (ownMark): a data hook's own import shares its sync's op, and killed inside that sync
+// (the holder's mark over the import's), or with the holder and the sync's files left before its
+// first write, it is never swept in its write nor, under the sync's mark, before anything.
+func TestActivitySweepTellsAnImportsMarkFromItsSyncs(t *testing.T) {
+	t.Parallel()
+	// A sync whose import hook of db imports app on the child, that import killed outright in
+	// its write (the hook sets the fake's kill, which no session carries to it): the holder
+	// marks the child, its own mark over the import's, and the import's record stays for the
+	// next sweep, an export's here.
+	s, host := activitySetup(t)
+	caps := filepath.Join(s.dot, "capabilities", "data")
+	write(t, filepath.Join(caps, "export"), "#!/bin/sh\n[ \"$1\" != db ] || devopsy --export app >\"$DOCKER_LOG.app\"\necho \"dump of $1\"\n", 0o755)
+	write(t, filepath.Join(caps, "import"), "#!/bin/sh\ncat >/dev/null\n[ \"$1\" != db ] || FAKE_KILL_IMPORT=1 devopsy --import app --yes <\"$DOCKER_LOG.app\"\n", 0o755)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	s.labels("FAKE_DB=stream")
+	out, code := s.run(nil, "@dev", "--sync", "--yes")
+	dev := filepath.Join(s.root, "shop", "dev")
+	records, _ := filepath.Glob(filepath.Join(dev, activity.RecordPrefix+activity.KindImport+".*[0-9]"))
+	if m := readMark(dev); code == 0 || m == nil || m.IsImport() || len(records) != 1 {
+		t.Fatalf("a sync whose hook's import was killed (%d) left the mark %+v and the records %v: the case is not staged\n%s", code, m, records, out)
+	}
+	before := len(activityLines(t, host))
+	_, said, _ := s.runIO(nil, nil, "@dev", "--export", "app")
+	var cut *activity.Line
+	for _, l := range activityLines(t, host)[before:] {
+		if l.Kind == activity.KindImport && l.Phase == activity.PhaseEnd && l.Result == activity.ResultCut {
+			cut = &l
+		}
+	}
+	if cut == nil {
+		t.Fatalf("the next export swept no cut import:\n%s", said)
+	}
+	if cut.At == activity.AtData || cut.At == activity.AtBefore {
+		t.Errorf("a hook's import killed in its write inside its sync, the holder's mark over its own: cut at %q, %q", cut.At, cut.Msg)
+	}
+
+	// The holder killed with it before the import's first write, the sync's files settled by
+	// no one yet: the state alone, as the sweep's own tests stage it.
+	env, log := activityHost(t)
+	const op = "1764597611.3fa2c1"
+	dead := goneProcess(t)
+	base := t.TempDir()
+	write(t, filepath.Join(base, remote.SyncStartedFile), "vm1:prod "+op+"\n", 0o600)
+	if err := os.Symlink(filepath.Join("releases", "r1", remote.CodeDir), filepath.Join(base, "current")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(base, activity.RecordName(activity.KindImport, dead)), `{"t":"2026-12-01T14:02:11.412Z","op":"`+op+`","kind":"import","phase":"start","env":"shop/dev","service":"app","pid":`+strconv.Itoa(dead)+"}\n", 0o600)
+	before = len(activityLines(t, log))
+	if out, code := sweepOf(t, env, base); code != 0 || out != "" {
+		t.Fatalf("(%d): %q", code, out)
+	}
+	ls := activityLines(t, log)
+	if len(ls) != before+1 || ls[len(ls)-1].Result != activity.ResultCut {
+		t.Fatalf("a hook's import killed with its sync's holder, before its first write: %d lines more, want its cut", len(ls)-before)
+	}
+	if l := ls[len(ls)-1]; l.At == activity.AtData {
+		t.Errorf("a hook's import killed with its sync's holder, before its first write, the sync's files left: cut at %q, %q", l.At, l.Msg)
+	}
+}
+
+// A sync of a marked child completes it, its data hook's own import (in the sync's op) going on
+// under the sync's mark with no mark of its own, which the sync then clears.
+func TestAHooksImportGoesOnUnderItsSyncsMark(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	caps := filepath.Join(s.dot, "capabilities", "data")
+	write(t, filepath.Join(caps, "export"), "#!/bin/sh\n[ \"$1\" != db ] || devopsy --export app >\"$DOCKER_LOG.app\"\necho \"dump of $1\"\n", 0o755)
+	write(t, filepath.Join(caps, "import"), "#!/bin/sh\ncat >/dev/null\n[ \"$1\" != db ] || devopsy --import app --yes <\"$DOCKER_LOG.app\"\n", 0o755)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	s.labels("FAKE_DB=stream")
+	dev := filepath.Join(s.root, "shop", "dev")
+	write(t, filepath.Join(dev, remote.SyncIncompleteFile), remote.IncompleteLine("2026-11-30 09:00:00", "devopsy@one:prod", remote.IncompleteCopy, "the copy from devopsy@one:prod was cut: the data is partly the parent's, partly what it was", ""), 0o644)
+	before := len(activityLines(t, host))
+	out, code := s.run(nil, "@dev", "--sync", "--yes")
+	imp := syncEnd(activityLines(t, host)[before:], activity.KindImport, "shop/dev")
+	if imp == nil {
+		t.Fatalf("a sync of a marked child whose import hook imports app itself (%d) wrote no end of that import:\n%s", code, out)
+	}
+	if code != 0 || imp.Result != activity.ResultOK || readMark(dev) != nil {
+		t.Errorf("a sync of a marked child whose import hook imports app itself (%d): the hook's import ended %s (%q), the mark still there %v\n%s", code, imp.Result, imp.Msg, readMark(dev) != nil, out)
+	}
+}
