@@ -3,6 +3,7 @@ package main
 import (
 	"archive/tar"
 	"bytes"
+	"context"
 	"crypto/rand"
 	"errors"
 	"io"
@@ -1018,7 +1019,7 @@ func TestPruneKeepsRestoreMarkedSnapshot(t *testing.T) {
 	if len(removed) != 0 {
 		t.Errorf("with a mark that does not read, pruned %v", removed)
 	}
-	if err := removeSnapshot(filepath.Join(base, "current"), p, ids[0]); err == nil || !strings.Contains(err.Error(), "mark") || !fileExists(filepath.Join(p.snaps, ids[0])) {
+	if err := removeSnapshot(context.Background(), filepath.Join(base, "current"), p, ids[0]); err == nil || !strings.Contains(err.Error(), "mark") || !fileExists(filepath.Join(p.snaps, ids[0])) {
 		t.Errorf("removed by hand beside a mark that does not read: %v", err)
 	}
 	// A release snapshot goes once its release is gone, never while whether it is does not
