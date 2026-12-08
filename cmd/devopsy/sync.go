@@ -478,6 +478,10 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog)
 			log.Say(report.ErrorLevel, lostSays(job.parent, "during the copy", "what the copy wrote decides how the sync ends on @"+targetRef(job.child)), nil, remote.SeeHint(targetRef(job.child), "how it ended", "--status"))
 		} else if code == remote.PushRefusedExit {
 			answer = remote.PushRefused + "\n"
+		} else if code == remote.InterruptedExit {
+			// Interrupted on its own server, said there: a cancel, never an error of this
+			// devopsy's (past its first write, what the copy wrote decides anyway).
+			answer = remote.SyncCancel + "\n"
 		} else if code != 0 {
 			answer = "abort\n"
 			log.Error(fmt.Sprintf("the copy from @%s failed (%d): aborting the sync", targetRef(job.parent), code))

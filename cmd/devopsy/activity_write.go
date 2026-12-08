@@ -520,11 +520,11 @@ func (op *goOp) exit(err error, code int) int {
 	return code
 }
 
-// exitRefusing is exit, its code refused where op ends refused or cancelled (resultOf): one
-// decision for the end and the exit, so a failure never exits as a refusal.
+// exitRefusing is exit, its code refused where op ends refused (resultOf): one decision for
+// the end and the exit, so neither a failure nor a cancel exits as a refusal.
 func (op *goOp) exitRefusing(err error, code, refused int) int {
 	result, step := resultOf(err, op.changed, op.phase)
-	if result == activity.ResultRefused || result == activity.ResultCancelled {
+	if result == activity.ResultRefused {
 		code = refused
 	}
 	op.end(result, step, code, nil)

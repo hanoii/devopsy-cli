@@ -90,9 +90,10 @@ func runSyncPush(cwd string, args []string) int {
 	op := startOp(projectDir, base, activity.KindPush, func(l *activity.Line) { setSides(l, "", os.Getenv(remote.SyncToTargetEnv)) })
 	op.phase = pushCheck
 
-	// Every end of the push and its exit are one decision (exitRefusing): refused, or
-	// interrupted, before writing anything, said, the sync's other ends say no more of it
-	// (PushRefusedExit); any other failure exits its own code.
+	// Every end of the push and its exit are one decision (exitRefusing): refused before
+	// writing anything, said, the sync's other ends say no more of it (PushRefusedExit);
+	// interrupted, 130 (failErr's), which the operator answers as a cancel; any other failure
+	// exits its own code.
 	ends := func(err error, code int) int { return op.exitRefusing(err, code, remote.PushRefusedExit) }
 	in, err := pushChecks(ctx, cwd, projectDir, reset)
 	if err != nil {

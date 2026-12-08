@@ -1026,3 +1026,69 @@ func TestActivityOfAPushRefusedByTheParentsStartGate(t *testing.T) {
 		t.Errorf("a sync refused by the parent's start gate, %d errors:\n%s\nwant:\n%s\n%s", strings.Count(out, "devopsy: error: "), got, want, out)
 	}
 }
+
+// A push interrupted on its own server (a signal to the push there, the operator untouched)
+// before anything was copied ends cancelled, exiting 130, which the operator answers as a cancel:
+// both sides end cancelled, as one interrupted from the operator's side does.
+func TestActivityOfAPushInterruptedOnItsServer(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "linux" {
+		t.Skip("finds the push by its command line in /proc")
+	}
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	s.logs()
+	dir := t.TempDir()
+	wait, pidFile := filepath.Join(dir, "check"), filepath.Join(dir, "push")
+	// The parent's reflink check names the devopsy that runs it: the push.
+	write(t, s.log+".shop-prod", `case "$*" in "run "*"-reflink "*) echo "$PPID" >`+pidFile+` ;; esac`+"\n", 0o644)
+	before := len(activityLines(t, host))
+	outFile, err := os.CreateTemp(t.TempDir(), "out")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(binary, "@dev", "--sync", "--yes")
+	cmd.Dir, cmd.Stdin, cmd.Stdout, cmd.Stderr = s.project, strings.NewReader(""), outFile, outFile
+	cmd.Env = append(append([]string{}, s.env...), "FAKE_REFLINK=1", "FAKE_RUN_WAIT="+wait, "FAKE_RUN_WAIT_ON=-reflink ")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(done) }()
+	defer func() {
+		write(t, wait+".go", "", 0o644)
+		select {
+		case <-done:
+		case <-time.After(startWait):
+			_ = cmd.Process.Kill()
+			<-done
+		}
+	}()
+	waitFile(t, wait, "the push's reflink check", startWait, func() string { return readString(outFile.Name()) })
+	pid, _ := strconv.Atoi(strings.TrimSpace(readString(pidFile)))
+	cmdline, _ := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cmdline")
+	if pid <= 1 || !strings.Contains(string(cmdline), "--sync-push") {
+		t.Fatalf("the reflink check's parent is no push (%d %q): the case is not staged\n%s", pid, cmdline, readString(outFile.Name()))
+	}
+	// A signal to the push alone, as one on the parent's server would send it.
+	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(startWait):
+		t.Fatalf("the sync never ended:\n%s", readString(outFile.Name()))
+	}
+	ls := activityLines(t, host)[before:]
+	got := strings.Join(opsSummary(t, ls, 0), "\n")
+	push, sync := syncEnd(ls, activity.KindPush, "shop/prod"), syncEnd(ls, activity.KindSync, "shop/dev")
+	switch {
+	case push == nil || push.Result != activity.ResultCancelled:
+		t.Fatalf("the push did not end cancelled: the case is not staged\n%s\n%s", got, readString(outFile.Name()))
+	case push.Exit == nil || *push.Exit != 130 || sync == nil || sync.Result != activity.ResultCancelled:
+		t.Errorf("a push interrupted on its server before anything was copied: its sync does not end cancelled as the push does\n%s\n%s", got, readString(outFile.Name()))
+	}
+}

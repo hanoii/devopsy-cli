@@ -290,7 +290,8 @@ func (o *SyncOptions) wipingGuard(t *Target, result, refuse string) string {
 
 // PushRefusedExit is a push's exit when it refused before writing anything, having said
 // why (pushChecks): the operator's devopsy then says nothing more of it, and answers the
-// holder PushRefused, which says only what it restores. Between devopsy's pieces only.
+// holder PushRefused, which says only what it restores. Between devopsy's pieces only; a
+// push interrupted exits 130, which the operator answers SyncCancel.
 const PushRefusedExit = 79
 
 // PushRefused is the operator's answer to a holder whose push refused (PushRefusedExit): an
