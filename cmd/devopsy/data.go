@@ -131,7 +131,7 @@ func stopSetFor(cwd string, set []cli.Stopped, record bool, snapshot string) (st
 			*l = slices.DeleteFunc(*l, func(s string) bool {
 				return slices.Contains(stopped, s) && !slices.Contains(before, s)
 			})
-			if !hadRecord && !rec.first && len(rec.stops) == 0 && len(rec.snaps) == 0 && len(rec.writers) == 0 {
+			if !hadRecord && rec.empty() {
 				_ = os.Remove(filepath.Join(filepath.Dir(cwd), syncState))
 				return nil
 			}

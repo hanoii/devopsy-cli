@@ -485,7 +485,7 @@ func restoreServices(cwd string, services []cli.SyncService, o restoreOpts) erro
 		if now, _ := readSyncRecord(cwd); now.first || !slices.Equal(now.make, left) {
 			now.first, now.make = false, left
 			var err error
-			if len(now.stops)+len(now.own)+len(now.make)+len(now.snaps)+len(now.writers) == 0 {
+			if now.empty() {
 				err = removeIfThere(filepath.Join(filepath.Dir(cwd), syncState))
 			} else {
 				err = now.write(cwd)

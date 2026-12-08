@@ -248,6 +248,12 @@ func restoreOwnStops(cwd string) error {
 	return rec.write(cwd)
 }
 
+// empty is whether the record holds no line: the one test of whether it goes (removeIfThere)
+// rather than being written.
+func (rec syncRecord) empty() bool {
+	return !rec.first && len(rec.stops)+len(rec.own)+len(rec.make)+len(rec.snaps)+len(rec.writers) == 0
+}
+
 // write replaces the record whole.
 func (rec syncRecord) write(cwd string) error {
 	var b strings.Builder
@@ -355,7 +361,11 @@ func settleStops(cwd, base string) error {
 		}
 	}
 	ranOnData(cwd, base)
-	if len(rec.stops) == 0 && len(rec.own) == 0 && len(rec.writers) == 0 && len(rec.make) == 0 {
+	if !syncing {
+		// A first line with no sync's files is a leftover: no settle reads it.
+		rec.first = false
+	}
+	if rec.empty() {
 		return removeIfThere(filepath.Join(filepath.Dir(cwd), syncState))
 	}
 	return rec.write(cwd)
@@ -406,7 +416,7 @@ func releaseRecord(cwd, how, next string) error {
 		rec.stops = slices.DeleteFunc(rec.stops, func(s string) bool { return slices.Contains(names, s) && !slices.Contains(down, s) })
 	}
 	var err error
-	if !rec.first && len(rec.stops) == 0 && len(rec.own) == 0 && len(rec.snaps) == 0 && len(rec.writers) == 0 {
+	if rec.empty() {
 		err = removeIfThere(filepath.Join(filepath.Dir(cwd), syncState))
 	} else {
 		err = rec.write(cwd)

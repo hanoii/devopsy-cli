@@ -135,6 +135,8 @@ func TestActivityWriteSweep(t *testing.T) {
 		{"r2", "", "r1", remote.SyncIncompleteFile, mark, activity.AtData, ""},
 		{"r2", "", "r1", remote.SyncIncompleteFile, another, activity.AtBefore, ""},
 		{"r2", "", "r1", remote.SyncStateFile, "stop app\n", activity.AtStopped, ""},
+		// What a finish could not make (make lines) was stopped by nobody.
+		{"r2", "", "r1", remote.SyncStateFile, "make app\n", activity.AtBefore, ""},
 	} {
 		base := t.TempDir()
 		if c.activating != "" {
@@ -241,6 +243,7 @@ func TestActivitySweepSyncs(t *testing.T) {
 		{activity.KindSync, `,"parent":"vm1:prod"`, map[string]string{remote.SyncStateFile: "stop db\nown 1764500000.000001 db\n"}, activity.AtBefore, ""},
 		{activity.KindReset, `,"parent":"vm1:prod"`, nil, activity.AtBefore, ""},
 		{activity.KindPush, `,"child":"vm2:dev"`, map[string]string{remote.SyncStateFile: "stop db\n"}, activity.AtStopped, ""},
+		{activity.KindPush, `,"child":"vm2:dev"`, map[string]string{remote.SyncStateFile: "make db\n"}, activity.AtBefore, ""},
 		{activity.KindPush, `,"child":"vm2:dev"`, nil, activity.AtBefore, ""},
 	} {
 		base := t.TempDir()

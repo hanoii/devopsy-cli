@@ -195,7 +195,8 @@ if `+WipingCut+`; then echo wiping; fi
 // as --releases' CUT says); "partial" with the mark (SyncIncompleteFile), or empty for a sync's
 // files no holder settled; else what one killed outright left stopped, unmarked (the next
 // lock-taker starts it, settleStops), by who stopped it: "left" with the record's stop lines (a
-// sync's own among them), "left-snapshot" with a take's id and its services. Then, mark or not,
+// sync's own among them), "left-make" with its make lines (what a finish could not make),
+// "left-snapshot" with a take's id and its services. Then, mark or not,
 // "files" with the id of the sync whose files no holder settled, and "left-own" with a sync's id
 // and the services it stopped itself: the sweep tells a holder's own by them. All but the mark
 // only where busy, the shell's test of the release lock held by another, fails, the left lines
@@ -213,9 +214,10 @@ if [ -e "$base/` + SyncIncompleteFile + `" ]; then
 elif [ -n "$cl_files" ]; then
   printf 'partial\t\n'
 elif [ -n "$cl_left" ]; then
-  awk '($1 == "stop" || $1 == "make") && NF == 2 && index(" " s, " " $2 " ") == 0 { s = s $2 " " }
+  awk '$1 == "stop" && NF == 2 && index(" " s, " " $2 " ") == 0 { s = s $2 " " }
+    $1 == "make" && NF == 2 && index(" " m, " " $2 " ") == 0 { m = m $2 " " }
     $1 == "snapshot" && NF == 3 { n[$2] = n[$2] $3 " " }
-    END { if (s != "") printf "left\t%s\n", s; for (i in n) printf "left-snapshot\t%s\t%s\n", i, n[i] }' "$base/` + SyncStateFile + `"
+    END { if (s != "") printf "left\t%s\n", s; if (m != "") printf "left-make\t%s\n", m; for (i in n) printf "left-snapshot\t%s\t%s\n", i, n[i] }' "$base/` + SyncStateFile + `"
 fi
 if [ -n "$cl_files" ]; then
   cat "$base/` + SyncStartedFile + `" "$base/` + SyncTakenFile + `" 2>/dev/null | awk 'NR == 1 && NF == 2 { printf "files\t%s\n", $2 } { exit }'

@@ -406,7 +406,8 @@ func sweptAt(base string, start activity.Line, state envState) (at, prev, mark s
 	switch {
 	case ownMark(start, state):
 		return activity.AtData, "", ""
-	case state.left != "":
+	case len(state.leftStops)+len(state.leftSnaps) > 0:
+		// Stopped by an operation; make lines are a finish's, which stopped nothing.
 		return activity.AtStopped, "", ""
 	case start.Kind == activity.KindRestoreData:
 		return "", "", ""

@@ -635,9 +635,10 @@ type envState struct {
 	mark                                     *remote.Incomplete
 	filesID                                  string // the sync whose files no holder settled
 	// What an operation cut off left stopped, by who stopped it (remote.CutLines' left lines):
-	// the record's stop lines, a take's (its id), a sync's own (its id). left joins them, each
-	// service once.
-	leftStops             []string
+	// the record's stop lines, a take's (its id), a sync's own (its id); leftMake what a finish
+	// could not make (its make lines), down but stopped by nobody. left joins the stops, the
+	// take's and leftMake, each service once, for --status.
+	leftStops, leftMake   []string
 	leftSnapID, leftOwnID string
 	leftSnaps, leftOwn    []string
 }
@@ -689,6 +690,8 @@ func parseStatus(header string) envState {
 			}
 		case "left":
 			h.leftStops = strings.Fields(value)
+		case "left-make":
+			h.leftMake = strings.Fields(value)
 		case "left-snapshot":
 			id, names, _ := strings.Cut(value, "\t")
 			h.leftSnapID, h.leftSnaps = id, strings.Fields(names)
@@ -714,7 +717,7 @@ func parseStatus(header string) envState {
 		}
 	}
 	var left []string
-	for _, name := range append(slices.Clone(h.leftStops), h.leftSnaps...) {
+	for _, name := range slices.Concat(h.leftStops, h.leftSnaps, h.leftMake) {
 		if !slices.Contains(left, name) {
 			left = append(left, name)
 		}
