@@ -1114,7 +1114,12 @@ if [ "$status" = 0 ]; then
       esac
     fi
   else
-    sync_finish "$sync_word" || true
+    # A finish that fails after a refusal or a cancel ends the sync failed in its finish, as
+    # the push's does: refused or cancelled says its restore went through. An earlier failure
+    # keeps its own step.
+    sync_finish "$sync_word" || case $sync_r in
+      ` + activity.ResultRefused + `|` + activity.ResultCancelled + `) sync_r=` + activity.ResultFailed + ` sync_step=finish ;;
+    esac
     status=1
   fi
   rm -f ` + taken + `

@@ -50,3 +50,4 @@ History, not rules: internals/activity.md wins where they differ.
 - Round 3 found one exit for two results: a cancelled push exited `PushRefusedExit` too, so a push signalled on its own server ended its sync `refused`. A cancel exits 130 again, past the first write too, which the operator answers as a cancel; what the copy wrote decides anyway.
 - Round 3 found a refused or cancelled push whose finish parent hook failed still ending refused or cancelled: the hook's failure replaced only a nil error.
 - Round 3 found `--status` naming a record's make lines among what an earlier operation "recorded as stopped", which nobody stopped: they are worded apart, as services left unmade.
+- Round 4 found round 3's rule for a failed finish hook on the push alone: the holder set its result from the answer before its finish child abort ran, and read that finish's exit only with a left-down file, so a refused sync whose child hook failed still ended refused.
