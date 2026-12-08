@@ -123,22 +123,26 @@ func activityStart(args []string) int {
 	return 0
 }
 
-// activitySet is --activity-write set --record <file> release <id>: a field known after the
-// start (the release a rollback or a restore picks), kept in the record, so whoever ends it
-// writes it. Nothing for a record taken already.
+// activitySet is --activity-write set --record <file> release|snapshot <id>: a field known after
+// the start (the release a rollback, a restore or a take picks, a take's snapshot), kept in the
+// record, so whoever ends it writes it. Nothing for a record taken already.
 func activitySet(args []string) int {
 	words, opts, code := activityArgs("set", args, 2, "record")
 	if code >= 0 {
 		return code
 	}
-	if words[0] != "release" || opts["record"] == "" {
+	if words[0] != "release" && words[0] != "snapshot" || opts["record"] == "" {
 		return usage(nil, cli.UsageError{Flag: remote.ActivityWriteFlag + " set", Word: words[0], Usage: activityWriteUsage})
 	}
 	l, ok := activity.ReadRecord(opts["record"])
 	if !ok {
 		return 0
 	}
-	l.Release = words[1]
+	if words[0] == "snapshot" {
+		l.Snapshot = words[1]
+	} else {
+		l.Release = words[1]
+	}
 	_ = activity.WriteRecord(opts["record"], l)
 	return 0
 }
@@ -246,7 +250,7 @@ func activitySweep(args []string) int {
 	if code >= 0 {
 		return code
 	}
-	sweepHeld(words[0], opts["self"])
+	sweepHeld(words[0], opts["self"], false)
 	return 0
 }
 
@@ -258,11 +262,18 @@ func activitySweep(args []string) int {
 // with no line. The record of self (the caller's own, or the script's it runs under) is skipped:
 // its lock is held by the caller, and Locked would try it for its whole hold. By its name, never
 // a pid alone: another's record of a pid reused is no caller's.
-func sweepHeld(base, self string) {
+//
+// Under the snapshot lock (snapshots) it takes the records of a take and of a release snapshot's
+// tars (snapshotKind) and only those, under any other lock every other: what a snapshot left
+// (its .tmp, which words its cut) is settled by the snapshot lock's holder alone.
+func sweepHeld(base, self string, snapshots bool) {
 	var state *envState
 	g := activityLog()
 	for path, r := range activity.Records(base) {
 		if self != "" && (path == filepath.Join(base, filepath.Base(self)) || path == filepath.Join(base, filepath.Base(self))+activity.NewSuffix) {
+			continue
+		}
+		if snapshotKind(r.Kind) != snapshots {
 			continue
 		}
 		if r.New || r.Taken {
@@ -294,6 +305,30 @@ func sweepHeld(base, self string) {
 		})
 		f.Close()
 	}
+}
+
+// snapshotKind is whether kind is a take's or a release snapshot's tars', the records the
+// snapshot lock's holder sweeps (sweepHeld).
+func snapshotKind(kind string) bool {
+	return kind == activity.KindSnapshot || kind == activity.KindReleaseSnapshot
+}
+
+// takesLines is whether the snapshot lines left in base (snapshot <id> <service>, id) are a
+// take's, by a take's record naming id, live or cut: a release's sweep never counts them as
+// what it stopped.
+func takesLines(base, id string) bool {
+	if id == "" {
+		return false
+	}
+	for path, r := range activity.Records(base) {
+		if r.Kind != activity.KindSnapshot || r.New || r.Taken {
+			continue
+		}
+		if l, ok := activity.ReadRecord(path); ok && l.Snapshot == id {
+			return true
+		}
+	}
+	return false
 }
 
 // sweepState is what --status reads of a cut in base (remote.SweepState, run through sh, base
@@ -409,6 +444,24 @@ func sweptAt(base string, start activity.Line, state envState) (at, prev, mark s
 			// comes before any mark).
 			return activity.AtDown, "", ""
 		}
+	case activity.KindSnapshot, activity.KindReleaseSnapshot:
+		// Under the snapshot lock, before its holder finishes or removes what one left: by its
+		// own snapshot lines (a take's stopped pass), its .tmp, its snapshot in place.
+		// A take with no id yet never stopped anything; one with its id and nothing left may have
+		// had its stops started by a settle under the release lock first: no place.
+		snaps := snapshotsOf(base)
+		switch {
+		case start.Snapshot == "" && start.Kind == activity.KindSnapshot:
+			return activity.AtBefore, "", ""
+		case start.Snapshot == "":
+		case start.Kind == activity.KindSnapshot && state.leftSnapID == start.Snapshot && len(state.leftSnaps) > 0:
+			return activity.AtStopped, "", ""
+		case fileExists(filepath.Join(snaps, start.Snapshot+".tmp")):
+			return activity.AtTars, "", ""
+		case fileExists(filepath.Join(snaps, start.Snapshot)):
+			return activity.AtTaken, "", ""
+		}
+		return "", "", ""
 	case activity.KindRestoreData:
 	default:
 		return "", "", ""
@@ -416,8 +469,9 @@ func sweptAt(base string, start activity.Line, state envState) (at, prev, mark s
 	switch {
 	case ownMark(start, state):
 		return activity.AtData, "", ""
-	case len(state.leftStops)+len(state.leftSnaps) > 0:
-		// Stopped by an operation; make lines are a finish's, which stopped nothing.
+	case len(state.leftStops) > 0 || len(state.leftSnaps) > 0 && !takesLines(base, state.leftSnapID):
+		// Stopped by an operation, never a take's lines; make lines are a finish's, which stopped
+		// nothing.
 		return activity.AtStopped, "", ""
 	case start.Kind == activity.KindRestoreData:
 		return "", "", ""
@@ -533,6 +587,18 @@ func (op *goOp) end(result, step string, exit int, down []string) {
 	})
 	op.f.Close()
 	op.f = nil
+}
+
+// set fills fields known only once op runs into its record (a removal's ids removed), so its
+// end, whoever writes it, carries them, as a script's act_set does.
+func (op *goOp) set(f func(*activity.Line)) {
+	if op.f == nil {
+		return
+	}
+	if l, ok := activity.ReadRecord(op.record); ok {
+		f(&l)
+		_ = activity.WriteRecord(op.record, l)
+	}
 }
 
 // ok ends op ok, its exit 0.

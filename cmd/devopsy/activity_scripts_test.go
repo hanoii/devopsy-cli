@@ -123,10 +123,15 @@ func TestActivityOfScripts(t *testing.T) {
 	step([]string{"FAKE_FAIL_ONCE=" + once}, "upload note r=R2 | release start r=R2 | switch note r=R2 | release end rolled-back step=run exit=3 prev=R1 r=R2", "@prod", "--release")
 	step([]string{"FAKE_FAIL_DEPLOY=1"}, "upload note r=R3 | release start r=R3 | switch note r=R3 | release end rolled-back-down step=run exit=3 prev=R1 r=R3", "@prod", "--release")
 	step(nil, "reload start r=R1 | reload end ok r=R1", "@prod", "--reload")
-	// A snapshot's take writes nothing: no kind of its own yet.
-	m := snapshotID.FindStringSubmatch(step(nil, "", "@prod", "--snapshot"))
+	// A take is an operation of its own, its release and its snapshot set once known.
+	before := len(activityLines(t, host))
+	out, _ := s.run(nil, "@prod", "--snapshot")
+	m := snapshotID.FindStringSubmatch(out)
 	if m == nil {
-		t.Fatal("no snapshot taken")
+		t.Fatalf("no snapshot taken:\n%s", out)
+	}
+	if got, want := strings.Join(opsSummary(t, activityLines(t, host), before), "\n"), "snapshot start | snapshot end ok r="+at(ids, 0)+" s="+m[1]; got != want {
+		t.Errorf("a take:\n%s\nwant:\n%s\nsaid:\n%s", got, want, out)
 	}
 	// A restore marks the data until it completes, each a note.
 	step(nil, strings.ReplaceAll("restore-data start r=R1 s=S | marked note s=S | cleared note s=S | restore-data end ok r=R1 s=S", "S", m[1]), "@prod", "--snapshots", "restore", m[1], "--no-code", "--yes")
@@ -1348,5 +1353,275 @@ func TestActivityOfAHooksOwnExportAndImport(t *testing.T) {
 	exp, imp := syncEnd(ls, activity.KindExport, "shop/prod"), syncEnd(ls, activity.KindImport, "shop/dev")
 	if code != 0 || sync == nil || exp == nil || imp == nil || exp.Result != activity.ResultOK || imp.Result != activity.ResultOK || exp.Op != sync.Op || imp.Op != sync.Op || exp.Service != "app" || imp.Service != "app" {
 		t.Errorf("a hook's own export and import (%d): sync %+v, export %+v, import %+v\n%s", code, sync, exp, imp, out)
+	}
+}
+
+// A take is an operation of the log's: one that went through, naming its release and its
+// snapshot; refused by a mark and by its check (too little space), before anything stopped; its
+// stopped pass failing, or killed outright, failed in it.
+func TestActivityOfTakes(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	r := strings.TrimPrefix(s.current("prod"), "releases/")
+	base := filepath.Join(s.root, "shop", "prod")
+	take := func(extra []string, want string) {
+		t.Helper()
+		before := len(activityLines(t, host))
+		out, _ := s.run(extra, "@prod", "--snapshot")
+		id := ""
+		if m := snapshotID.FindStringSubmatch(out); m != nil {
+			id = m[1]
+		}
+		if got, want := strings.Join(opsSummary(t, activityLines(t, host), before), "\n"), strings.NewReplacer("R", r, "S", id).Replace(want); got != want {
+			t.Errorf("%v:\n%s\nwant:\n%s\nsaid:\n%s", extra, got, want, out)
+		}
+	}
+	take(nil, "snapshot start | snapshot end ok r=R s=S")
+	mark := filepath.Join(base, remote.SyncIncompleteFile)
+	write(t, mark, remote.IncompleteLine("2026-11-30 09:00:00", "db", remote.IncompleteImport, "it failed", ""), 0o644)
+	take(nil, "snapshot start | snapshot end refused exit=1")
+	if err := os.Remove(mark); err != nil {
+		t.Fatal(err)
+	}
+	take([]string{"FAKE_DU=1099511627776"}, "snapshot start | snapshot end refused exit=1")
+	take([]string{"FAIL_STOP=shop-prod"}, "snapshot start | snapshot end failed step=stopped exit=1 r=R s=S")
+	// Its stopped pass killed outright (its tars written with the services stopped): what it
+	// stopped started at once, the take failed in its stopped pass.
+	take([]string{"FAKE_KILL_SNAPSHOT_TAR=1"}, "snapshot start | started-again note s=S | snapshot end failed step=stopped exit=137 r=R s=S")
+}
+
+// A take or a release snapshot's tars cut off is ended cut by the next holder of the snapshot
+// lock, before it finishes or removes what it left, by what it left: its snapshot lines (cut
+// with what it stopped down), its .tmp (in its tars), its snapshot in place (taken), nothing
+// (a take before any id, before it stopped anything). A release's sweep under the release lock
+// leaves them, never counting a take's lines as what it stopped, and its settle starts them: the
+// take's cut then has no place, never "nothing changed".
+func TestActivityOfTakesCutOff(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	base := filepath.Join(s.root, "shop", "prod")
+	snaps := filepath.Join(base, "snapshots")
+	record := func(kind, op, snapshot string) {
+		pid := goneProcess(t)
+		path := filepath.Join(base, activity.RecordName(kind, pid))
+		write(t, path, "", 0o600)
+		if err := activity.WriteRecord(path, activity.Line{T: activity.Time(time.Now()), Op: op, Kind: kind, Phase: activity.PhaseStart, Env: "shop/prod", Pid: pid, Snapshot: snapshot}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// What the cut records' ends and their notes say among the lines from before, in order.
+	cuts := func(before int) string {
+		var got []string
+		for _, l := range activityLines(t, host)[before:] {
+			switch {
+			case l.Phase == activity.PhaseEnd && strings.HasPrefix(l.Op, "1764597611."):
+				got = append(got, strings.TrimSpace(l.Op[len(l.Op)-1:]+" "+l.Result+" "+l.At))
+			case l.Kind == activity.KindSnapshotDropped || l.Kind == activity.KindStartedAgain:
+				got = append(got, l.Kind+" "+l.Snapshot)
+			}
+		}
+		slices.Sort(got[:min(4, len(got))])
+		return strings.Join(got, ", ")
+	}
+	record(activity.KindSnapshot, "1764597611.000001", "20261130090001")
+	write(t, filepath.Join(snaps, "20261130090001.tmp", "data", "db.tar"), "half", 0o600)
+	record(activity.KindSnapshot, "1764597611.000002", "20261130090002")
+	write(t, filepath.Join(base, remote.SyncStateFile), "snapshot 20261130090002 db\n", 0o644)
+	record(activity.KindReleaseSnapshot, "1764597611.000003", "20261130090003")
+	write(t, filepath.Join(snaps, "20261130090003", remote.SnapshotManifest), "format\t1\nkind\trelease\nrelease\t"+strings.TrimPrefix(s.current("prod"), "releases/")+"\n", 0o600)
+	record(activity.KindSnapshot, "1764597611.000004", "")
+	before := len(activityLines(t, host))
+	out, code := s.run(nil, "@prod", "--snapshot")
+	if want := "1 cut tars, 2 cut stopped, 3 cut taken, 4 cut before, snapshot-dropped 20261130090001, started-again 20261130090002"; code != 0 || cuts(before) != want {
+		t.Errorf("a take after others cut off (%d): %q, want %q\n%s", code, cuts(before), want, out)
+	}
+	// A release cut off before its switch, beside a cut take's lines.
+	record(activity.KindSnapshot, "1764597611.000006", "20261130090006")
+	write(t, filepath.Join(base, remote.SyncStateFile), "snapshot 20261130090006 db\n", 0o644)
+	record(activity.KindRelease, "1764597611.000005", "")
+	before = len(activityLines(t, host))
+	if out, code := s.run(nil, "@prod", "--release"); code != 0 || cuts(before) != "5 cut before, started-again 20261130090006" {
+		t.Errorf("a release's sweep beside a take's lines (%d): %q\n%s", code, cuts(before), out)
+	}
+	before = len(activityLines(t, host))
+	if out, code := s.run(nil, "@prod", "--snapshot"); code != 0 || cuts(before) != "6 cut" {
+		t.Errorf("a take after a settle started a cut take's stops (%d): %q\n%s", code, cuts(before), out)
+	}
+}
+
+// A take's session gone before its disarm is the watcher's cancelled: interrupted in its stopped
+// pass; and gone as the stopped pass ends, its watcher firing before the disarm, the take exits
+// 130 before its tars, its end still the watcher's, and the next take finishes what it left.
+func TestActivityOfTakesCancelled(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.mirrored("prod")
+	s.releaseProd(nil)
+	base := filepath.Join(s.root, "shop", "prod")
+	end := func(before int) *activity.Line {
+		return syncEnd(activityLines(t, host)[before:], activity.KindSnapshot, "shop/prod")
+	}
+	// Interrupted in its stopped pass.
+	slow := filepath.Join(t.TempDir(), "slow")
+	before := len(activityLines(t, host))
+	cmd, said := s.start([]string{"FAKE_SLOW_STOPPED=" + slow}, nil, "@prod", "--snapshot")
+	waitFile(t, slow, "the stopped pass", startWait, said.String)
+	_ = cmd.Process.Signal(syscall.SIGINT)
+	_ = cmd.Wait()
+	for start := time.Now(); end(before) == nil && time.Since(start) < startWait; time.Sleep(50 * time.Millisecond) {
+	}
+	if e := end(before); e == nil || e.Result != activity.ResultCancelled {
+		t.Errorf("a take interrupted in its stopped pass ends %+v, not cancelled:\n%s", e, said.String())
+	}
+	// Its watcher fired as the stopped pass ends (here the test is the watcher: it takes the
+	// armed file and writes the cancelled end, as --watch-session does, while the stop is held).
+	hold := filepath.Join(t.TempDir(), "stop")
+	before = len(activityLines(t, host))
+	cmd, said = s.start([]string{"FAKE_STOP_WAIT=" + hold}, nil, "@prod", "--snapshot")
+	waitFile(t, hold, "the stopped pass's stop", startWait, said.String)
+	armed, _ := filepath.Glob(filepath.Join(base, ".devopsy-watch.*[0-9]"))
+	records, _ := filepath.Glob(filepath.Join(base, activity.RecordPrefix+activity.KindSnapshot+".*[0-9]"))
+	if len(armed) != 1 || len(records) != 1 {
+		write(t, hold+".go", "", 0o644)
+		_ = cmd.Wait()
+		t.Fatalf("armed %v, records %v:\n%s", armed, records, said.String())
+	}
+	if err := os.Rename(armed[0], armed[0]+".fired"); err != nil {
+		t.Fatal(err)
+	}
+	if out, code := activityWrite(t, s.env, "end", "--record", records[0], "--result", activity.ResultCancelled); code != 0 {
+		t.Fatalf("the watcher's end (%d): %s", code, out)
+	}
+	write(t, hold+".go", "", 0o644)
+	_ = cmd.Wait()
+	if code := cmd.ProcessState.ExitCode(); code != 130 || strings.Contains(said.String(), " taken (") {
+		t.Errorf("a take whose watcher fired before its disarm (%d):\n%s", code, said.String())
+	}
+	e := end(before)
+	if e == nil || e.Result != activity.ResultCancelled || len(notesOf(activityLines(t, host)[before:], activity.KindSnapshotFinished, "shop/prod")) > 0 {
+		t.Errorf("a take whose watcher fired before its disarm ends %+v, not cancelled alone", e)
+	}
+	before = len(activityLines(t, host))
+	if out, code := s.run(nil, "@prod", "--snapshot"); code != 0 || e == nil || len(notesOf(activityLines(t, host)[before:], activity.KindSnapshotFinished, "shop/prod")) != 1 {
+		t.Errorf("the take after (%d) finished nothing:\n%s", code, out)
+	}
+}
+
+// A release snapshot's tars are an operation of the log's in the release's op, on the release it
+// replaced; a --snapshots remove, export and import each are one: the ids removed on a removal's
+// end (none on a refusal, those that went on a failure), the snapshot exported, the new id of
+// one imported; an export whose reader went cancelled; a removal the server refuses refused, an import of what is no snapshot refused
+// by its checks and one cut short failed in its receive.
+func TestActivityOfSnapshotOperations(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.snapshotted("prod", "true", false)
+	s.releaseProd(nil)
+	first := strings.TrimPrefix(s.current("prod"), "releases/")
+	before := len(activityLines(t, host))
+	if out, code := s.run(nil, "@prod", "--release"); code != 0 {
+		t.Fatalf("a second release (%d):\n%s", code, out)
+	}
+	s.waitReleaseTars()
+	var tars *activity.Line
+	var release string
+	for _, l := range activityLines(t, host)[before:] {
+		switch {
+		case l.Kind == activity.KindRelease && l.Phase == activity.PhaseStart:
+			release = l.Op
+		case l.Kind == activity.KindReleaseSnapshot && l.Phase == activity.PhaseEnd:
+			tars = &l
+		}
+	}
+	if tars == nil || tars.Result != activity.ResultOK || tars.Op != release || tars.Release != first || tars.Snapshot == "" {
+		t.Fatalf("a release snapshot's tars ended %+v, not ok in release %s of %s", tars, release, first)
+	}
+	snap := tars.Snapshot
+	ends := func(before int, kind string) []activity.Line {
+		var got []activity.Line
+		for _, l := range activityLines(t, host)[before:] {
+			if l.Kind == kind && l.Phase == activity.PhaseEnd {
+				got = append(got, l)
+			}
+		}
+		return got
+	}
+	// An export, and one of no snapshot.
+	before = len(activityLines(t, host))
+	exported, errs, code := s.runIO(nil, nil, "@prod", "--snapshots", "export", snap)
+	if e := ends(before, activity.KindSnapshotExport); code != 0 || len(e) != 1 || e[0].Result != activity.ResultOK || e[0].Snapshot != snap {
+		t.Errorf("an export (%d) ended %+v:\n%s", code, e, errs)
+	}
+	// An export whose reader is gone before it wrote: cancelled. On Linux alone: macOS's tar
+	// ignores SIGPIPE, where a server's GNU tar dies of it.
+	// Larger than the pipes on the way, so its tar still writes once they broke.
+	if runtime.GOOS == "linux" {
+		big := filepath.Join(s.root, "shop", "prod", "snapshots", snap, "big")
+		write(t, big, strings.Repeat("x", 8<<20), 0o600)
+		defer os.Remove(big)
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Close()
+		cmd := exec.Command(binary, "@prod", "--snapshots", "export", snap)
+		cmd.Dir, cmd.Env, cmd.Stdout = s.project, s.env, w
+		var said bytes.Buffer
+		cmd.Stderr = &said
+		before = len(activityLines(t, host))
+		_ = cmd.Run()
+		w.Close()
+		if e := ends(before, activity.KindSnapshotExport); cmd.ProcessState.ExitCode() == 0 || len(e) != 1 || e[0].Result != activity.ResultCancelled || e[0].Step != "" {
+			t.Errorf("an export whose reader went (%d) ended %+v:\n%s", cmd.ProcessState.ExitCode(), e, said.String())
+		}
+	}
+	// An import, one of what is no snapshot, and one cut short.
+	before = len(activityLines(t, host))
+	_, errs, code = s.runIO(nil, exported, "@prod", "--snapshots", "import")
+	imported := ends(before, activity.KindSnapshotImport)
+	if code != 0 || len(imported) != 1 || imported[0].Result != activity.ResultOK || imported[0].Snapshot == "" || imported[0].Snapshot == snap || !fileExists(filepath.Join(s.root, "shop", "prod", "snapshots", imported[0].Snapshot)) {
+		t.Fatalf("an import (%d) ended %+v:\n%s", code, imported, errs)
+	}
+	for _, c := range []struct {
+		stdin  []byte
+		result string
+		step   string
+	}{
+		{tarOf(t, map[string]string{"one/x": "x\n", "two/y": "y\n"}), activity.ResultRefused, ""},
+		{exported[:len(exported)/2], activity.ResultFailed, "receive"},
+	} {
+		before = len(activityLines(t, host))
+		_, errs, code := s.runIO(nil, c.stdin, "@prod", "--snapshots", "import")
+		e := ends(before, activity.KindSnapshotImport)
+		if code == 0 || len(e) != 1 || e[0].Result != c.result || e[0].Step != c.step || e[0].Snapshot != "" {
+			t.Errorf("an import that ends %s %s (%d) ended %+v:\n%s", c.result, c.step, code, e, errs)
+		}
+	}
+	// Removals: one of the snapshot a restore that did not complete marks, refused; it and
+	// another, the other gone, failed; it once the mark is gone, ok.
+	mark := filepath.Join(s.root, "shop", "prod", remote.SyncIncompleteFile)
+	write(t, mark, remote.IncompleteLine("2026-11-30 09:00:00", snap, remote.IncompleteRestore, "it failed", ""), 0o644)
+	for i, c := range []struct {
+		ids     []string
+		result  string
+		changed []string
+	}{
+		{[]string{snap}, activity.ResultRefused, nil},
+		{[]string{imported[0].Snapshot, snap}, activity.ResultFailed, []string{imported[0].Snapshot}},
+		{[]string{snap}, activity.ResultOK, []string{snap}},
+	} {
+		if i == 2 {
+			if err := os.Remove(mark); err != nil {
+				t.Fatal(err)
+			}
+		}
+		before = len(activityLines(t, host))
+		out, _ := s.run(nil, append([]string{"@prod", "--snapshots", "remove", "--yes"}, c.ids...)...)
+		e := ends(before, activity.KindSnapshotRemove)
+		if len(e) != 1 || e[0].Result != c.result || !slices.Equal(e[0].Changed, c.changed) {
+			t.Errorf("a removal of %v ended %+v, want %s %v:\n%s", c.ids, e, c.result, c.changed, out)
+		}
 	}
 }

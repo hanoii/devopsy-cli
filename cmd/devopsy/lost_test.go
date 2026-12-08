@@ -65,7 +65,7 @@ func TestLostSessionSays(t *testing.T) {
 	}{
 		{"'--export'", nil, []string{"@prod", "--export", "db"}},
 		{"'--import'", tarOf(t, map[string]string{"db/ibdata": "rows\n"}), []string{"@prod", "--import", "db", "--yes"}},
-		{"exec tar -C", nil, []string{"@prod", "--snapshots", "export", m[1]}},
+		{"tar -C \"$snaps\"", nil, []string{"@prod", "--snapshots", "export", m[1]}},
 		{"'receive'", []byte("not a tar"), []string{"@prod", "--snapshots", "import"}},
 		{"taking snapshot", nil, []string{"@prod", "--snapshot"}},
 		{"'--destroy-data'", nil, []string{"@prod", "--destroy", "--yes"}},

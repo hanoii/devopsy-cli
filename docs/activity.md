@@ -8,8 +8,9 @@ and `--upgrade` makes it on a server set up before it.
 What writes to it so far, once the server was set up: a release, a
 rollback, a full or `--no-code` restore, a reload, a sync and a reset
 (on the child, and their copy on the parent), an `--export`, an
-`--import` and its `--resolved` on a target, a line as each starts and
-one as it ends, with notes between them (the upload, the switch, a role
+`--import` and its `--resolved` on a target, a snapshot's take, a
+release snapshot's tars, and a snapshot's removal, export and import,
+a line as each starts and one as it ends, with notes between them (the upload, the switch, a role
 taken, a pruning that failed, a mark written or cleared, services
 started again); `--inherit`, one line; and `--server-setup` and
 `--upgrade`, a line each when their apply ends.
@@ -163,6 +164,29 @@ write it marks the environment (a `marked` note) and any failure is
 off is ended `cut` by its own script, in its write (`data`) where its
 mark is there, else with what it stopped left down or before it stopped
 anything.
+
+A `--snapshot` is a `snapshot`, its `release` and `snapshot` set once it
+holds its locks. Before its stopped pass ends, a signal or its session
+gone cancels it and its services start again; past it, the snapshot
+finishes on its own. One cut off is ended `cut` by the next snapshot or
+release snapshot here, before it finishes or removes what that one
+left: `stopped` with what it stopped still down, `tars` with its tars
+unfinished, `taken` once in place, `before` with no snapshot yet named.
+What the holder finishes or removes is a `snapshot-finished` or
+`snapshot-dropped` note, and every snapshot pruning removes a
+`snapshot-pruned` note.
+
+A release snapshot's tars, once its release's activation left them
+running, are a `release-snapshot` in that release's operation, on the
+release it replaced; a pruning after them that fails leaves it `ok`.
+A `--snapshots remove` is a `snapshot-remove`, the ids asked in its
+start's `changed` and the ids removed in its end's: `refused` when none
+went and the server refused each, `busy` when none went and a wait for
+the image lock gave up, `failed` when one did not go. A
+`--snapshots export` is a `snapshot-export`, `cancelled` when its
+reader went; a `--snapshots import` is a `snapshot-import`, its
+`snapshot` the new id, `refused` when what came is no snapshot this
+devopsy takes, `failed` in its `receive` when it was cut short.
 
 ## Kinds
 

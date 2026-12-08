@@ -39,7 +39,7 @@ func runExport(cwd string, args []string) int {
 	// before this export's own record is made: no start replaces a record, and settleStops
 	// starts what one left stopped after its cut, as a push sweeps.
 	if onTarget {
-		sweepHeld(base, "")
+		sweepHeld(base, "", false)
 	}
 	ctx, stop := interruptible()
 	defer stop()

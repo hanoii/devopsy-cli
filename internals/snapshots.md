@@ -25,7 +25,7 @@
 - The set is stopped as a sync stops it (`stopSetFor`), every service with data, any service writing what is copied with or without a label (for a take a writable mount of a copied entry or any mount of a copied volume, for a restore any service of the current release mounting what it writes), and their dependents, in one stop and one start, recorded as `snapshot <id> <name>` lines (`readSyncRecord` keeps them as their own kind).
 - A take whose stopped pass is killed outright starts them from its script at once, the locks still held; a take gone whole leaves them to the next settle (`settleStops`, internals/syncs.md), which starts only those the current release has and none on a marked environment.
 - Every stopped pass holds the release lock exclusively, so a `snapshot` line a settle sees is a leftover by construction.
-- A take's session is an activation's (`liveSession` with its words): before the end of the stopped pass a signal or a session gone cancels it and the services start again (each step runs in the background, the shell forwarding the signal, since the watcher signals the script alone where it leads no group); past it the take goes on, its output in the current release's server log (`followOutput`, tag `snapshot.<id>`).
+- A take's session is an activation's (`liveSession` with its words): before the end of the stopped pass a signal or a session gone cancels it and the services start again (each step runs in the background, the shell forwarding the signal, since the watcher signals the script alone where it leads no group); past it the take goes on, its output in the current release's server log (`followOutput`, tag `snapshot.<id>`), but where its watcher took the session for gone before its disarm (the disarm's `mv` failing, its `.fired` there): it exits 130 before its tars, its end the watcher's `cancelled`, and the next holder of the snapshot lock finishes what it left.
 - What stops services to start them again is gated before it stops anything (`gateBeforeStop`, internals/data.md).
 
 ## Reflinks and mirrors
@@ -41,7 +41,7 @@
 - A take without a mirror removes one left from before (`removeMirror`, as root), said.
 - The mirror's rsync is the sync's (`rsyncEntry`, `rsyncVolume`: `--modify-window=-1`, `--no-D`, exit 24 a notice).
 - The stopped pass of a mirror take ends by writing `.mirror/.devopsy-complete` with the id, and a take that writes its tars while stopped (the plain take, and a reflink take that fell back) writes `devopsy-tarred` into its `.tmp` once all its tars are there: a mirror take's tars come after its manifest, so the files alone never tell a complete `.tmp` from a cut one.
-- A holder of the snapshot lock settles the leftovers (`snapshotLeftovers`): a `.tmp` with its manifest and listing whose id the mirror's or its clone's `.devopsy-complete` names is finished from there; one with its manifest, listing and `devopsy-tarred` is renamed; any other `.tmp` is removed with its bookmarks, and so are a killed import's `.import.*`, a dead check's FIFO directory, a check's `.reflink.*` and a clone without its `.tmp`.
+- A holder of the snapshot lock settles the leftovers (`snapshotLeftovers`), after it swept the cut takes' and release snapshots' records (internals/activity.md): a `.tmp` with its manifest and listing whose id the mirror's or its clone's `.devopsy-complete` names is finished from there; one with its manifest, listing and `devopsy-tarred` is renamed; any other `.tmp` is removed with its bookmarks, and so are a killed import's `.import.*`, a dead check's FIFO directory, a check's `.reflink.*` and a clone without its `.tmp`.
 
 ## Locks
 
@@ -94,7 +94,7 @@
 ## Export and import
 
 - An export is one outer tar of the snapshot's directory on stdout, and an import reads one from stdin.
-- An export holds its snapshot's directory locked (fd 4, shared, taken under the snapshot lock, which goes before the tar), and a removal or pruning skips a snapshot it finds locked (`removeSnapshotDir`): nothing waits for an export, which lasts as long as its pipe.
+- An export holds its snapshot's directory locked (fd 7, shared, taken under the snapshot lock, which goes before the tar), and a removal or pruning skips a snapshot it finds locked (`removeSnapshotDir`): nothing waits for an export, which lasts as long as its pipe.
 - A release that waits for the sync or snapshot lock in vain fails through `not_live` (`lockWaitOr`), never a bare `exit 75` leaving it pending.
 - An import is gated (`lockedGate`, `--stdin-guard`), never `--import`'s marker and byte (storing a snapshot stops nothing), and extracted beside the snapshots (`receive`: GNU tar, the same stream read by `archive/tar` to its end-of-archive blocks, since GNU tar takes a stream cut at a member's boundary for complete; modes as the tar has them, `-p`, never the import's umask 077, which would strip the code's, which a restore runs).
 - Outside its `code/` an imported snapshot holds nothing but files and directories: a link among its own files would have the import read and write another snapshot's manifest.

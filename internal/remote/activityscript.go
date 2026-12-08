@@ -25,7 +25,8 @@ import (
 //     door's for its load included; 130 cancelled; any other failed, the check crashed or could
 //     not tell), and act_cx the script's exit for it: the lock's kept, any other 1, a code between
 //     devopsy's pieces never reaching the operator.
-//   - act_release <id>: the release, once picked (a rollback's, a restore's), in the record.
+//   - act_set <field> <id>: a field known only once the operation runs, in the record: the
+//     release, once picked (a rollback's, a restore's, a take's), or the snapshot (a take's).
 //   - act_leave: no end from the script (an activation left as one cut off past its switch): the
 //     next lock-taker's sweep writes its cut.
 //   - act_end <status>, on_exit's (NoExit255): the end, at most once (the writer takes the
@@ -78,8 +79,8 @@ act_checked() {
     *) act_result failed ;;
   esac
 }
-act_release() {
-  [ -z "$act_started" ] || ` + activityWrite + ` set release "$1" --record "$act_rec" 4>&- </dev/null >/dev/null 2>&1 || true
+act_set() {
+  [ -z "$act_started" ] || ` + activityWrite + ` set "$1" "$2" --record "$act_rec" 4>&- </dev/null >/dev/null 2>&1 || true
 }
 act_leave() { act_left=1; }
 act_note() {

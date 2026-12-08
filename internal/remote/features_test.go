@@ -49,3 +49,23 @@ func TestExclusiveLockNeedsActivitySyncs(t *testing.T) {
 		t.Errorf("a shared release lock needs %s: %v", ActivitySyncsFeature, needs)
 	}
 }
+
+// A take, a snapshot's export and its import write their operation, a take's and an import's
+// snapshot set in its record once given: they need activity-data, refused before anything
+// changes; a release does not.
+func TestTakeNeedsActivityData(t *testing.T) {
+	t.Parallel()
+	tg := &Target{Name: "prod", Host: "vm1", Path: "shop/prod"}
+	for name, script := range map[string]string{
+		"a take":              SnapshotScript(tg, "shop-prod", 3),
+		"a snapshot's export": SnapshotExportScript(tg, "20261130090000"),
+		"a snapshot's import": SnapshotImportScript(tg, "shop-prod"),
+	} {
+		if needs := Needs(script); !slices.Contains(needs, ActivityDataFeature) {
+			t.Errorf("%s needs %v, not %s", name, needs, ActivityDataFeature)
+		}
+	}
+	if needs := Needs(releaseLock(false, false)); slices.Contains(needs, ActivityDataFeature) {
+		t.Errorf("an exclusive release lock needs %s: %v", ActivityDataFeature, needs)
+	}
+}

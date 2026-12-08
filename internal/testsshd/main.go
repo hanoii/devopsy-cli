@@ -58,10 +58,12 @@ func sshd(mode, ignored string, args []string) {
 	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, sshdEnv+"=") })
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	// Pipes of this process's, not the files, which close with it. sshd ignores SIGPIPE: a
+	// Pipes of this process's, not the files, which close with it. sshd takes SIGPIPE itself: a
 	// client gone fails a copy to it and never kills sshd, which closes its end of the
 	// command's pipe, so the command's next write there breaks, and its exit is still this one's.
-	signal.Ignore(syscall.SIGPIPE)
+	// Caught, never ignored, as OpenSSH's child sets it back to its default: an ignore would
+	// pass to the command, whose write would then fail where a server's dies of the signal.
+	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		panic(err)

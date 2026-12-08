@@ -118,17 +118,28 @@ func SnapshotScript(t *Target, projectName string, keep int) string {
 		return s
 	}
 	// Each step in the release current is when it starts: a release may
-	// switch current while the first pass runs, with no lock held.
-	step := func(word string, shellArgs ...string) string {
-		return `( cd "$base/current" && ` + call(word, shellArgs, true) + ` ) &
+	// switch current while the first pass runs, with no lock held. Its
+	// phase is its word (act_ph), and a checked one's call carries
+	// CheckCodesEnv, as checkCall's, its failure ending the take by its
+	// kind (act_checked).
+	stepOf := func(word string, checked bool, shellArgs ...string) string {
+		c := call(word, shellArgs, true)
+		fails := `[ "$sb" = 0 ] || exit "$sb"`
+		if checked {
+			c = proofAssign + CheckCodesEnv + "=1 " + strings.TrimPrefix(c, proofAssign)
+			fails = `[ "$sb" = 0 ] || { ` + actChecked(`"$sb"`) + `; }`
+		}
+		return `act_ph=` + word + `
+( cd "$base/current" && ` + c + ` ) &
 sb_pid=$!
 trap 'kill -TERM "$sb_pid" 2>/dev/null || true' INT TERM HUP
 sb=0
 wait "$sb_pid" || sb=$?
 while kill -0 "$sb_pid" 2>/dev/null; do sb=0; wait "$sb_pid" || sb=$?; done
 trap - INT TERM HUP
-[ "$sb" = 0 ] || exit "$sb"`
+` + fails
 	}
+	step := func(word string, shellArgs ...string) string { return stepOf(word, false, shellArgs...) }
 	snapLock := `exec 6>"$base/` + SnapshotLockFile + `"
 ` + lockWait(6, false, "another snapshot of ${env_on:-$base}") + `
 : >"$base/` + SnapshotHoldingFile + `"
@@ -136,17 +147,22 @@ trap - INT TERM HUP
 	s := "set -eu\n" + basePrelude(t) + "exec 1>&2\n" + NoExit255
 	s += `[ -L "$base/current" ] || { devopsy --say error "$base has no current release" ` + releaseFirst(t, "") + `; exit 1; }
 `
+	// Its operation starts before its watcher and its locks, so a lock given up is busy; its
+	// release is known once it holds them, its id once it is given.
+	s += activityHelpers(activity.KindSnapshot, t.Path) + "act_start\n"
 	s += watchSession(false)
 	s += "export " + snapshotEnv(t, keep) + `
 umask 077
 mkdir -p "$snaps"
 cd "$base/current"
 `
-	refuse := markRefusal(t, "no snapshot taken", `"a snapshot of it would restore as complete" `+syncFixes(t), "", "exit 1")
-	s += refuse + snapLock + step("leftovers") + "\n" + step("check") + "\n" + step("mirror") + "\nexec 6>&-\n"
+	refuse := markRefusal(t, "no snapshot taken", `"a snapshot of it would restore as complete" `+syncFixes(t), activity.ResultRefused, "exit 1")
+	s += refuse + snapLock + step("leftovers", `"$act_rec"`) + "\n" + stepOf("check", true) + "\n" + step("mirror") + "\nexec 6>&-\n"
 	s += releaseLock(false, false) + syncLock("", "") + settleSync(projectName) + snapLock + refuse
 	s += `cur=$(readlink "$base/current"); cur=${cur%/` + CodeDir + `}
+act_set release "${cur#releases/}"
 id=$(devopsy ` + ReleaseIDFlag + ` "$snaps")
+act_set snapshot "$id"
 devopsy --say info "taking snapshot $id of ${cur#releases/}"
 ` + timerStart(SnapshotSinceEnv) + `export ` + SnapshotSinceEnv + `
 ` + strings.Replace(step("stopped", `"$id"`, `"$base/$cur"`), `[ "$sb" = 0 ] || exit "$sb"`, `if `+wasKilled("sb")+`; then
@@ -157,12 +173,16 @@ devopsy --say info "taking snapshot $id of ${cur#releases/}"
   `+killedLine("sb", "during the stopped pass of snapshot $id", "its services started again, and the next snapshot here finishes or removes it", "")+`fi
 [ "$sb" = 0 ] || exit "$sb"`, 1) + `
 # Past the stopped pass the snapshot is consistent in the mirror: it
-# finishes on its own, whatever happens to the session.
+# finishes on its own, whatever happens to the session, unless its
+# watcher took the session for gone first (its fired file, the disarm
+# failing): its cancelled is the end, and the next snapshot here finishes
+# or removes what it left.
 trap '' INT TERM HUP
-[ -z "${watch_pid:-}" ] || mv "$ws_armed" "$ws_armed.off" 2>/dev/null || true
+if [ -n "${watch_pid:-}" ] && ! mv "$ws_armed" "$ws_armed.off" 2>/dev/null && [ -e "$ws_armed.fired" ]; then exit 130; fi
 exec 9>&- 5>&-
 out="$base/$cur/` + ServerLogFile + `"
 fo_tag="snapshot.$id"
+act_ph=tar
 ` + followOutput + call("tar", []string{`"$id"`}, false) + "\n"
 	return s
 }
@@ -367,19 +387,31 @@ fi
 // SnapshotExportScript writes t's snapshot id as one tar on stdout, its
 // only output there (the snapshot's directory: its tars, manifest, code
 // and copies of the environment's variables). It holds the snapshot's
-// own directory locked, shared (fd 4), taken under the environment's
-// snapshot lock and kept to its end, that lock given up before the tar:
-// a removal or a pruning, holding the environment's lock, skips a
-// snapshot it finds locked (removeSnapshotDir), and nothing else waits
-// for an export, which may take as long as its pipe (an upload to a
-// bucket; review: takes and releases with release snapshots waited 10
-// minutes for one, then failed).
+// own directory locked, shared (fd 7, fd 4 being its activity record's),
+// taken under the environment's snapshot lock and kept to its end, that
+// lock given up before the tar: a removal or a pruning, holding the
+// environment's lock, skips a snapshot it finds locked
+// (removeSnapshotDir), and nothing else waits for an export, which may
+// take as long as its pipe (an upload to a bucket; review: takes and
+// releases with release snapshots waited 10 minutes for one, then
+// failed). Its operation (snapshot-export) starts once it holds the lock;
+// the tar runs without exec, so its end is written: cancelled where its
+// reader went (a signal's exit), failed else.
 func SnapshotExportScript(t *Target, id string) string {
-	return "set -eu\n" + basePrelude(t) + snapshotLock(true) + `[ -f "$snaps"/` + Quote(id) + `/` + SnapshotManifest + ` ] || { devopsy --say error "$base has no snapshot ` + inDQ(id) + `"; exit 1; }
-exec 4<"$snaps"/` + Quote(id) + `
-flock -s 4
+	return "set -eu\n" + basePrelude(t) + NoExit255 + snapshotLock(true) + activityHelpers(activity.KindSnapshotExport, t.Path) + `act_start --snapshot ` + Quote(id) + `
+[ -f "$snaps"/` + Quote(id) + `/` + SnapshotManifest + ` ] || { act_result refused; devopsy --say error "$base has no snapshot ` + inDQ(id) + `"; exit 1; }
+exec 7<"$snaps"/` + Quote(id) + `
+flock -s 7
 exec 6>&-
-exec tar -C "$snaps" -cf - ` + Quote(id) + `
+act_ph=tar
+se_x=0
+tar -C "$snaps" -cf - ` + Quote(id) + ` || se_x=$?
+case $se_x in
+  0) ;;
+  129|130|141|143) act_result cancelled ;;
+  *) act_result failed tar ;;
+esac
+exit "$se_x"
 `
 }
 
@@ -389,15 +421,23 @@ exec tar -C "$snaps" -cf - ` + Quote(id) + `
 // snapshot lock (LockedMarker, then the data through --stdin-guard),
 // extracted into a .import directory, checked whole as a restore checks
 // its tars (--snapshot-step imported), renamed into place. It needs a
-// current release, as a restore does: on a new server, release first.
+// current release, as a restore does: on a new server, release first. Its
+// operation (snapshot-import) starts once it holds the lock, the new id
+// set once imported prints it; a refusal of imported's checks is refused,
+// anything else failed (a session gone during the gate, which takes no
+// ack, reads as a stream cut short).
 func SnapshotImportScript(t *Target, projectName string) string {
-	return "set -eu\n" + basePrelude(t) + `[ -L "$base/current" ] || { devopsy --say error "$base has no current release" ` + releaseFirst(t, "release it first, then import the snapshot and restore it (--with-env brings its shared/.env back):") + `; exit 1; }
+	return "set -eu\n" + basePrelude(t) + NoExit255 + `[ -L "$base/current" ] || { devopsy --say error "$base has no current release" ` + releaseFirst(t, "release it first, then import the snapshot and restore it (--with-env brings its shared/.env back):") + `; exit 1; }
 umask 077
 mkdir -p "$snaps"
-` + snapshotLock(false) + lockedGate(false, "") + `tmp="$snaps/.import.$$"
+` + snapshotLock(false) + activityHelpers(activity.KindSnapshotImport, t.Path) + `act_start
+act_ph=receive
+` + lockedGate(false, "") + `tmp="$snaps/.import.$$"
 rm -rf "$tmp"
 mkdir -p "$tmp"
-devopsy ` + StdinGuardFlag + ` | (cd "$base/current" && ` + devopsyCall(projectName, []string{SnapshotStepFlag, "receive"}, false) + ` "$tmp") || { rm -rf "$tmp"; exit 1; }
-(cd "$base/current" && ` + devopsyCall(projectName, []string{SnapshotStepFlag, "imported"}, false) + ` "$tmp") || { s=$?; rm -rf "$tmp"; exit "$s"; }
+devopsy ` + StdinGuardFlag + ` | (cd "$base/current" && ` + devopsyCall(projectName, []string{SnapshotStepFlag, "receive"}, false) + ` "$tmp") || { act_result failed receive; rm -rf "$tmp"; exit 1; }
+act_ph=imported
+si_id=$(cd "$base/current" && ` + checkCall(projectName, []string{SnapshotStepFlag, "imported"}) + ` "$tmp") || { si_x=$?; rm -rf "$tmp"; ` + actChecked(`"$si_x"`) + `; }
+act_set snapshot "$si_id"
 `
 }

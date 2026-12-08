@@ -999,7 +999,7 @@ func TestPruneKeepsRestoreMarkedSnapshot(t *testing.T) {
 	mark := filepath.Join(base, remote.SyncIncompleteFile)
 	write(t, mark, remote.IncompleteLine("2026-10-25 00:00:00", ids[0], remote.IncompleteRestore, "the restore of snapshot "+ids[0]+" did not complete", ""), 0o644)
 	var removed []string
-	remove := func(id, why string) bool { removed = append(removed, id); return true }
+	remove := func(id, _, _ string) bool { removed = append(removed, id); return true }
 	pruneSnapshots(p, remove)
 	if !slices.Equal(removed, ids[1:2]) {
 		t.Errorf("pruned %v: the oldest past the keep but the one the restore's mark names (%s)", removed, ids[0])
@@ -4747,7 +4747,7 @@ func TestPruneGoneSaysWhyAReleaseDoesNotRead(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(base, "releases"), []byte("not a directory\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if pruneGone(p, func(id, why string) bool { return true }) {
+	if pruneGone(p, func(_, _, _ string) bool { return true }) {
 		t.Fatal("pruned with the releases not read")
 	}
 	if !strings.Contains(said.String(), "not a directory") {
