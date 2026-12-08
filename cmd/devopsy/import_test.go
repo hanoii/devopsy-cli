@@ -2310,3 +2310,26 @@ func TestImportInterruptedInItsWriteExits130(t *testing.T) {
 		t.Errorf("an import interrupted in its write (%d):\n%s", code, readString(log))
 	}
 }
+
+// A restore that completes takes from the record only what it started: a take killed in its
+// stopped pass left db down and its line, the import's settle failed to start db (a snapshot line
+// that fails to start fails the settle, which ImportScript's settleSync goes on past), and the
+// import of app completed. Its restore keeps db's line, for the next settle to start, which
+// --status names meanwhile.
+func TestImportCompletedRestoreKeepsWhatItDidNotStart(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	base := filepath.Join(s.root, "shop", "prod")
+	write(t, filepath.Join(base, remote.SyncStateFile), "snapshot 20261201000000 db\n", 0o644)
+	write(t, s.log+".stopped.shop-prod", "db\n", 0o644)
+	// db's first start fails (the fake's FAIL_START, for that call alone): the settle's.
+	write(t, s.log+".shop-prod", "case \"$*\" in *\" start db\") [ -e \"$DOCKER_LOG.db-failed\" ] || { : >\"$DOCKER_LOG.db-failed\"; FAIL_START=shop-prod; } ;; esac\n", 0o644)
+	_, errs, code := s.runIO(nil, tarOf(t, map[string]string{"storage/new.txt": "new\n"}), "@prod", "--import", "app", "--yes")
+	if code != 0 || !fileExists(s.log+".db-failed") || !strings.Contains(readString(s.log+".stopped.shop-prod"), "db\n") {
+		t.Fatalf("the import did not complete past a settle that failed to start db (%d): the case is not staged\n%s", code, errs)
+	}
+	if rec := readString(filepath.Join(base, remote.SyncStateFile)); !strings.Contains(rec, "snapshot 20261201000000 db\n") {
+		t.Errorf("the import's completed restore removed the killed take's line, db still down: no settle starts it and --status names nothing (record %q)\n%s", rec, errs)
+	}
+}

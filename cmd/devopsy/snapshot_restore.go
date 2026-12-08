@@ -1041,9 +1041,10 @@ func restoreRemedies(cwd, id string) []report.Remedy {
 }
 
 // snapshotRestored completes a restore once its run step went through:
-// its mark (still its own) and the record of what it stopped, whole (a
+// its mark (still its own) and the record's stop lines, every one (a
 // restore run again after a cut one stopped nothing itself: the lines
-// are the first one's, and the run step started them all).
+// are the first one's, and the run step started them all); the record's
+// other lines stay, for whatever settles next.
 func snapshotRestored(cwd string, p snapshotPaths, snap string) error {
 	id := filepath.Base(snap)
 	if err := clearMark(p.base, func(m *remote.Incomplete) bool { return m.Code == remote.IncompleteRestore && m.From == id }); err != nil {

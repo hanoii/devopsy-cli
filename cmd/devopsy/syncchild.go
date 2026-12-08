@@ -915,10 +915,11 @@ func childFinish(p place, services []cli.SyncService, set []cli.Stopped, env []s
 			leftStops = recordDown(p.cwd)
 		}
 	case "abort":
-		if p.recordAlone {
-			// Its labels unread: only what this sync stopped itself starts again (a prepare
-			// that did not read them settled nothing and stopped nothing), the rest of the
-			// record left to whatever settles next; the hook told what it starts.
+		if rec, _ := readSyncRecord(p.cwd); p.recordAlone || !rec.ofSync() {
+			// A prepare that returned before its settle (its labels unread, a settle that
+			// failed, no record at all), or labels unread now: only what this sync stopped
+			// itself starts again, the rest of the record left to whatever settles next; the
+			// hook told what it starts.
 			own, err := restoreOwnStops(p.cwd)
 			hookEnv = dataHookEnv(services, own)
 			if err != nil {
@@ -927,9 +928,9 @@ func childFinish(p place, services []cli.SyncService, set []cli.Stopped, env []s
 			}
 			break
 		}
-		// A first release's services are not created on empty data: it
-		// does not go live.
-		if err := restoreServices(p.cwd, services, restoreOpts{fallback: cli.StoppedNames(set)}); err != nil {
+		// Its prepare settled: the whole record is this sync's to restore. A first release's
+		// services are not created on empty data: it does not go live.
+		if err := restoreServices(p.cwd, services, restoreOpts{}); err != nil {
 			code = failErr(err)
 			leftStops = recordDown(p.cwd)
 		}
@@ -966,8 +967,11 @@ func childFinish(p place, services []cli.SyncService, set []cli.Stopped, env []s
 		}
 		hookEnv = recordHookEnv(p.cwd, services)
 	}
-	// Whatever the word: this sync's imports took their spools.
+	// Whatever the word: this sync's imports took their spools, and its facts in the record end.
 	syncLeftovers(p.base)
+	if err := endSyncFacts(p.cwd); err != nil {
+		code = failErr(err)
+	}
 	accepted := false
 	if err := runDataHook(context.Background(), p.cwd, p.projectDir, hookEnv, nil, nil, nil, "finish", "child", word); err != nil {
 		code = failErr(fmt.Errorf("the data capability's finish child %s: %w", word, err))

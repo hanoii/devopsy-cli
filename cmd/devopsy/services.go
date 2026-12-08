@@ -490,7 +490,6 @@ func restoreServices(cwd string, services []cli.SyncService, o restoreOpts) erro
 			errs = append(errs, err)
 		}
 	}
-	stateFile := filepath.Join(filepath.Dir(cwd), syncState)
 	// What a sync stopped comes back whatever its labels say now (an
 	// inherited variable may have changed them since a cut one), if the
 	// project still has it: compose start refuses a service it lacks.
@@ -528,14 +527,19 @@ func restoreServices(cwd string, services []cli.SyncService, o restoreOpts) erro
 			errs = append(errs, err)
 		}
 	}
-	if len(errs) == 0 {
-		// The make lines an abort or an import's restore makes none of stay.
-		if now, _ := readSyncRecord(cwd); len(now.make) > 0 {
-			if err := (syncRecord{make: now.make}).write(cwd); err != nil {
-				return err
-			}
-		} else {
-			_ = os.Remove(stateFile)
+	if len(errs) == 0 && recorded {
+		// What it started goes from the record, with the stop lines of services the project no
+		// longer has, which nothing can start; every other line stays (a take's, a writer's,
+		// the make lines an abort or an import's restore makes none of), for whatever settles
+		// next.
+		now, _ := readSyncRecord(cwd)
+		started := func(name string) bool { return slices.Contains(rec.stops, name) }
+		now.stops, now.own = slices.DeleteFunc(now.stops, started), slices.DeleteFunc(now.own, started)
+		if len(now.own) == 0 {
+			now.ownID = ""
+		}
+		if err := now.save(cwd); err != nil {
+			return err
 		}
 	}
 	return errors.Join(errs...)

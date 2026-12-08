@@ -101,7 +101,7 @@ func stopSetFor(cwd string, set []cli.Stopped, record bool, snapshot string) (st
 	if len(stopped) == 0 {
 		return nil, restore, nil
 	}
-	prior, hadRecord := readSyncRecord(cwd)
+	prior, _ := readSyncRecord(cwd)
 	lines := func(rec *syncRecord) *[]string {
 		if snapshot != "" {
 			rec.snapID = snapshot
@@ -140,11 +140,7 @@ func stopSetFor(cwd string, set []cli.Stopped, record bool, snapshot string) (st
 			*l = slices.DeleteFunc(*l, func(s string) bool {
 				return slices.Contains(stopped, s) && !slices.Contains(before, s)
 			})
-			if !hadRecord && rec.empty() {
-				_ = os.Remove(filepath.Join(filepath.Dir(cwd), syncState))
-				return nil
-			}
-			return rec.write(cwd)
+			return rec.save(cwd)
 		}
 		return nil
 	}

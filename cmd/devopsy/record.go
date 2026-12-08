@@ -162,9 +162,14 @@ const syncFirst = "first"
 // marked: settleStops), and the services a finish go was to make that do
 // not run ("make <name>": made by the next settle with no mark and no
 // sync's files, or the next finish go, makeServices; kept by an abort;
-// dropped once they run, and by a reset's wipe).
+// dropped once they run, and by a reset's wipe). A sync whose prepare got
+// past its settle names itself ("sync <id>", startSyncState): its finish
+// abort then restores the whole record, any other only its own lines.
+// The first and sync lines are facts of a sync running, gone with its
+// finish, or with the next settle that finds no sync's files.
 type syncRecord struct {
 	first      bool
+	sync       string
 	make       []string
 	stops      []string
 	own        []string
@@ -186,6 +191,8 @@ func readSyncRecord(cwd string) (rec syncRecord, ok bool) {
 		switch {
 		case line == syncFirst:
 			rec.first = true
+		case action == "sync" && name != "":
+			rec.sync = name
 		case action == "stop" && name != "" && !slices.Contains(rec.stops, name):
 			rec.stops = append(rec.stops, name)
 		case action == "make" && name != "" && !slices.Contains(rec.make, name):
@@ -211,16 +218,35 @@ func readSyncRecord(cwd string) (rec syncRecord, ok bool) {
 	return rec, true
 }
 
-// startSyncState makes sure a record exists (syncState) before a sync's
-// prepare changes or asks anything: without one, restoring brings back
-// the side's whole set, a service down on purpose included. The
-// stops of one left by an earlier sync that could not restore stay: their
-// services come back with this one's. first is what the sync finds now:
-// an earlier first release's mark goes once containers exist.
+// startSyncState writes the record (syncState), naming this sync (its
+// sync line), once its prepare settled and before it changes or asks
+// anything: its finish abort restores the whole record only then
+// (ofSync). The stops of one left by an earlier sync that could not
+// restore stay: their services come back with this one's. first is what
+// the sync finds now: an earlier first release's mark goes once
+// containers exist.
 func startSyncState(cwd string, first bool) error {
 	rec, _ := readSyncRecord(cwd)
-	rec.first = first
+	rec.first, rec.sync = first, os.Getenv(remote.SyncIDEnv)
 	return rec.write(cwd)
+}
+
+// ofSync is whether the record names the sync this devopsy runs in: its
+// prepare got past its settle (startSyncState).
+func (rec syncRecord) ofSync() bool {
+	id := os.Getenv(remote.SyncIDEnv)
+	return id != "" && rec.sync == id
+}
+
+// endSyncFacts drops the record's first and sync lines once the sync that
+// wrote them finished: neither is read past its finish.
+func endSyncFacts(cwd string) error {
+	rec, ok := readSyncRecord(cwd)
+	if !ok || !rec.ofSync() {
+		return nil
+	}
+	rec.first, rec.sync = false, ""
+	return rec.save(cwd)
 }
 
 // restoreOwnStops starts what a sync that wrote nothing stopped itself
@@ -260,7 +286,7 @@ func (rec syncRecord) save(cwd string) error {
 // empty is whether the record holds no line: the one test of whether it goes rather than being
 // written (save).
 func (rec syncRecord) empty() bool {
-	return !rec.first && len(rec.stops)+len(rec.own)+len(rec.make)+len(rec.snaps)+len(rec.writers) == 0
+	return !rec.first && rec.sync == "" && len(rec.stops)+len(rec.own)+len(rec.make)+len(rec.snaps)+len(rec.writers) == 0
 }
 
 // write replaces the record whole.
@@ -268,6 +294,9 @@ func (rec syncRecord) write(cwd string) error {
 	var b strings.Builder
 	if rec.first {
 		b.WriteString(syncFirst + "\n")
+	}
+	if rec.sync != "" {
+		b.WriteString("sync " + rec.sync + "\n")
 	}
 	for _, name := range rec.stops {
 		b.WriteString("stop " + name + "\n")
@@ -322,11 +351,17 @@ func settleStops(cwd, base string) error {
 	settles := len(rec.writers) == 0 && !syncing && os.Getenv(remote.HeldStopsEnv) == ""
 	stops := len(rec.stops) > 0 && settles
 	makes := len(rec.make) > 0 && settles
-	if !ok || (len(rec.snaps) == 0 && !stops && !makes) {
-		return nil
+	// A first or sync line with no sync's files is a leftover (a sync's
+	// finish drops its own): no settle reads it.
+	leftover := func() error {
+		if syncing || (!rec.first && rec.sync == "") {
+			return nil
+		}
+		rec.first, rec.sync = false, ""
+		return rec.save(cwd)
 	}
-	if readMark(base) != nil {
-		return nil
+	if !ok || (len(rec.snaps) == 0 && !stops && !makes) || readMark(base) != nil {
+		return leftover()
 	}
 	// Only what the current release has: compose start refuses a service
 	// it lacks (a release that dropped one, killed outright before its
@@ -371,8 +406,7 @@ func settleStops(cwd, base string) error {
 	}
 	ranOnData(cwd, base)
 	if !syncing {
-		// A first line with no sync's files is a leftover: no settle reads it.
-		rec.first = false
+		rec.first, rec.sync = false, ""
 	}
 	return rec.save(cwd)
 }
