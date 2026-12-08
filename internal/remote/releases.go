@@ -276,7 +276,7 @@ func ReleasesRemoveScript(t *Target, projectName string, ids []string, goneOK bo
   exit 1
 fi
 ` + NoExit255 + releaseLock(false, false) + activityHelpers(activity.KindReleasesRemove, t.Path) + `act_start --changed ` + Quote(strings.Join(ids, " ")) + `
-` + releaseImages(projectName, t) + `prev=$(readlink "$base/current" 2>/dev/null || true)
+` + untilAckGate + releaseImages(projectName, t) + `prev=$(readlink "$base/current" 2>/dev/null || true)
 prev=${prev%/` + CodeDir + `}
 act_ph=images
 image_lock exclusive removing || { il_rc=$?; ` + saidOutcome("nothing removed") + `; exit "$il_rc"; }

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
+	"github.com/hanoii/devopsy-cli/internal/sources"
 	"github.com/hanoii/devopsy-cli/internal/testfile"
 )
 
@@ -48,5 +49,31 @@ func TestMovedAsideRemovalNotedBeforeItIsSaid(t *testing.T) {
 	}
 	if !strings.Contains(readFile(calls), "note "+activity.KindMovedRemoved) {
 		t.Errorf("%s removed with no %s note, its say failing; the writer was asked:\n%s", moved, activity.KindMovedRemoved, readFile(calls))
+	}
+}
+
+// Every script with a gate taking an ack ignores SIGPIPE from its operation's start to that gate
+// (untilAckGate, undone by the gate), so a session gone while it waits for its locks is the
+// gate's to find, cancelled, never a death at a line it writes: each such script is here, and a
+// new caller of lockedGate with an ack fails until it is.
+func TestAckGatesIgnorePipeUntilTheGate(t *testing.T) {
+	t.Parallel()
+	tg := &Target{Name: "prod", Host: "vm1", Path: "shop/prod"}
+	scripts := map[string]string{
+		"a destroy":             DestroyScript(tg, "shop-prod"),
+		"a removal of releases": ReleasesRemoveScript(tg, "shop-prod", []string{"20261208120000"}, false),
+	}
+	callers := 0
+	for _, f := range sources.Go(t, false) {
+		callers += strings.Count(string(f.Data), "lockedGate(true,")
+	}
+	if callers != len(scripts) {
+		t.Errorf("%d scripts call lockedGate with an ack, %d checked here", callers, len(scripts))
+	}
+	for name, s := range scripts {
+		start, from, gate, back := strings.Index(s, "\nact_start"), strings.Index(s, untilAckGate), strings.Index(s, "lg_ack="), strings.Index(s, "trap - PIPE")
+		if start < 0 || from < start || gate < from || back < gate {
+			t.Errorf("%s: act_start at %d, SIGPIPE ignored at %d, its gate at %d, given back at %d", name, start, from, gate, back)
+		}
 	}
 }

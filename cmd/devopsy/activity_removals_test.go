@@ -350,6 +350,65 @@ func TestActivityOfADestroyKilledWhileItsChildrenRun(t *testing.T) {
 	}
 }
 
+// A --releases remove whose operator is interrupted while it waits for the server's images,
+// its start written and its record in place, removed nothing: its gate finds the session gone
+// and its own script ends it, cancelled (or failed at a line it could not say), no record left.
+func TestActivityOfAReleasesRemovalLeftAtItsImageLockWait(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	first := strings.TrimPrefix(s.current("prod"), "releases/")
+	s.releaseProd(nil)
+	base := filepath.Join(s.root, "shop", "prod")
+	// The server's image lock held by another session: flock -n 8 fails, and the wait lasts until
+	// the busy file goes.
+	busy := filepath.Join(t.TempDir(), "busy")
+	write(t, busy, "", 0o644)
+	s.fake("flock", "#!/bin/sh\n"+testfile.Waits+"if [ -e \"$FAKE_LOCK_BUSY\" ]; then\n  case \"$*\" in\n    '-n 8') exit 1 ;;\n    '-w 600 8') waitGone \"$FAKE_LOCK_BUSY\" ;;\n  esac\nfi\nexit 0\n")
+	before := len(activityLines(t, host))
+	cmd, said := s.start([]string{"FAKE_LOCK_BUSY=" + busy}, nil, "@prod", "--releases", "remove", first, "--yes")
+	defer os.Remove(busy)
+	for start := time.Now(); !strings.Contains(said.String(), "waiting for the server's images"); time.Sleep(50 * time.Millisecond) {
+		if time.Since(start) > startWait {
+			t.Fatalf("the removal never waited for the server's images:\n%s", said.String())
+		}
+	}
+	records, _ := filepath.Glob(filepath.Join(base, activity.RecordPrefix+activity.KindReleasesRemove+".*[0-9]"))
+	if len(records) != 1 {
+		t.Fatalf("the removal's record: %v", records)
+	}
+	pid, _ := strconv.Atoi(records[0][strings.LastIndex(records[0], ".")+1:])
+	_ = cmd.Process.Signal(syscall.SIGINT)
+	done := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(startWait):
+		_ = cmd.Process.Kill()
+		<-done
+		t.Fatalf("the interrupted removal went on:\n%s", said.String())
+	}
+	os.Remove(busy)
+	for start := time.Now(); syscall.Kill(pid, 0) == nil; time.Sleep(50 * time.Millisecond) {
+		if time.Since(start) > startWait {
+			t.Fatalf("the removal's script %d went on", pid)
+		}
+	}
+	if !fileExists(filepath.Join(base, "releases", first)) {
+		t.Fatalf("the abandoned removal removed release %s:\n%s", first, said.String())
+	}
+	var end *activity.Line
+	for _, l := range activityLines(t, host)[before:] {
+		if l.Kind == activity.KindReleasesRemove && l.Phase == activity.PhaseEnd && l.Pid == pid {
+			end = &l
+		}
+	}
+	left, _ := filepath.Glob(filepath.Join(base, activity.RecordPrefix+activity.KindReleasesRemove+".*"))
+	if end == nil || end.Result != activity.ResultCancelled && end.Result != activity.ResultFailed || len(end.Changed) != 0 || len(left) != 0 {
+		t.Errorf("a removal of releases whose session went at its wait for the server's images, its script gone: its end %+v, its records left %v; want its own end, cancelled, nothing removed, and no record", end, left)
+	}
+}
+
 // --destroy --purge notes the project's directory it removes once no environment is left in it,
 // in the destroy's op, with what that level held (its .env, the images its removals left); one
 // in a directory the deploy user cannot change is emptied and stays, a note of its own.

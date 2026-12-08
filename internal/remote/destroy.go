@@ -37,10 +37,7 @@ devopsy ` + FreeUIDsFlag + ` "$base" || { devopsy --say error "the uid of $base 
 ) || act_dir=
 ` + activityHelpersIn(activity.KindDestroy, t.Path, `"$act_dir"`) + `act_post_end() { [ -z "$act_dir" ] || rmdir "$act_dir" 2>/dev/null || true; }
 act_start
-# Until its gate, a session gone is the gate's to find (its ack read to its end, cancelled): a
-# line that cannot reach it fails, never kills the script.
-trap '' PIPE
-if [ ! -d "$base" ]; then
+` + untilAckGate + `if [ ! -d "$base" ]; then
   # No environment to lock: what a destroy cut off left of it is settled here, before what it
   # left moved aside goes, which the sweep reads for where it was cut.
   ` + indent(sweepIn(`"$act_dir"`, ` --base "$base"`), "  ") + indent(removeMoved, "  ") + `  # A part of $base's path under the root that is a link to no directory
@@ -73,8 +70,7 @@ if ` + plainDir + `; then
   exit 1
 fi
 ` + releaseLock(false, false) + removeMoved + syncLock("", "") + snapshotLock(false) + releaseImages(projectName, t) + `image_lock exclusive removing || { il_rc=$?; ` + saidOutcome("$base stays as it was") + `; exit "$il_rc"; }
-` + lockedGate(true, "image_unlock; act_result cancelled; ") + `trap - PIPE
-# Past the gate, what it took down may be gone: anything but its end is failed, in its phase.
+` + lockedGate(true, "image_unlock; act_result cancelled; ") + `# Past the gate, what it took down may be gone: anything but its end is failed, in its phase.
 act_result failed
 act_set at ` + activity.AtDestroying + `
 act_ph=data

@@ -461,19 +461,28 @@ const LockedMarker = "devopsy-internal-locked"
 // gated session sends (AckInput), under --stdin-guard's bound, and
 // without it runs undo (a lock to give back) and fails. A removal takes
 // it once it holds every lock it waits for, the image lock included.
-// With ack, a marker that cannot be written (the session gone, in a
-// script ignoring SIGPIPE) leaves the gate's read to find the session
-// gone, its undo run.
+// With ack, a script ignores SIGPIPE from its start to its gate
+// (untilAckGate), so a marker that cannot be written (the session gone)
+// leaves the gate's read to find the session gone, its undo run; the
+// gate gives SIGPIPE back.
 func lockedGate(ack bool, undo string) string {
 	s := framedLines(LockedMarker) + `
 `
 	if ack {
 		s = framedLines(LockedMarker) + ` || :
 lg_ack=$(devopsy ` + StdinGuardFlag + `) && [ "$lg_ack" = go ] || { ` + undo + `devopsy --say error "the session ended while this waited for the locks: nothing changed"; exit 1; }
+trap - PIPE
 `
 	}
 	return s
 }
+
+// untilAckGate is what every script with a gate taking an ack (lockedGate with ack) runs once
+// its operation started (act_start), up to that gate, which undoes it: SIGPIPE ignored, so a
+// session gone while it waits for its locks is the gate's to find, cancelled, never a death at a
+// line it writes; a line that cannot reach the session fails, as --say does.
+const untilAckGate = `trap '' PIPE
+`
 
 // AckInput is a gated session's stdin when the script takes no data
 // (lockedGate with ack).
