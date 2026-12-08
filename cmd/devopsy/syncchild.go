@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"os/exec"
@@ -17,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -411,9 +413,10 @@ func syncOpen(base, id string) (from string, ok bool) {
 }
 
 // receiveSession is one receive on the child at to, the session's stdout into the daemon's
-// stdin and the daemon's stdout into the session's stdin, through pipes: nothing of devopsy's
-// writes to either, and either end's exit ends the other's input.
-func receiveSession(ctx context.Context, to, id string, it syncReceive) error {
+// stdin and the daemon's stdout into the session's stdin: nothing of devopsy's writes to
+// either, and either end's exit ends the other's input. The session's first byte, its rsync's,
+// comes only once the child claimed its gate: changing then.
+func receiveSession(ctx context.Context, to, id string, it syncReceive, changing func()) error {
 	ssh := remote.SSHCommandContext(ctx, childSSHArgs(to, syncRequest{Receive: &it}, "ClearAllForwardings=yes")...)
 	serve := daemonServe(ctx, id)
 	toDaemon, fromSSH, err := os.Pipe()
@@ -429,7 +432,7 @@ func receiveSession(ctx context.Context, to, id string, it syncReceive) error {
 	stderr := childErr()
 	defer stderr.Flush()
 	ssh.Stdin, ssh.Stdout, ssh.Stderr = toSSH, fromSSH, stderr
-	serve.Stdin, serve.Stdout, serve.Stderr = toDaemon, fromDaemon, errOut
+	serve.Stdin, serve.Stdout, serve.Stderr = &firstByte{r: toDaemon, on: changing}, fromDaemon, errOut
 	startErr := ssh.Start()
 	if startErr == nil {
 		if startErr = serve.Start(); startErr != nil {
@@ -437,7 +440,9 @@ func receiveSession(ctx context.Context, to, id string, it syncReceive) error {
 			_ = ssh.Wait()
 		}
 	}
-	for _, f := range []*os.File{toDaemon, fromSSH, toSSH, fromDaemon} {
+	// The daemon's stdin is read by exec's copy, until the session's end: kept open until then.
+	defer toDaemon.Close()
+	for _, f := range []*os.File{fromSSH, toSSH, fromDaemon} {
 		f.Close()
 	}
 	if startErr != nil {
@@ -457,6 +462,21 @@ func receiveSession(ctx context.Context, to, id string, it syncReceive) error {
 		return interrupted(ctx, err)
 	}
 	return fmt.Errorf("copying into %s: %w", to, err)
+}
+
+// firstByte reads r, calling on once its first byte came.
+type firstByte struct {
+	r    io.Reader
+	on   func()
+	once sync.Once
+}
+
+func (f *firstByte) Read(b []byte) (int, error) {
+	n, err := f.r.Read(b)
+	if n > 0 {
+		f.once.Do(f.on)
+	}
+	return n, err
 }
 
 // daemonServe is a sync's daemon serving one connection on the command's stdin and stdout.

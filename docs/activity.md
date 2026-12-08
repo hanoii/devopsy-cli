@@ -131,6 +131,9 @@ on the child's server, from `parent`, and the `push` on the parent's,
 to `child`, each with its own end. Its copy into the child is the
 child's to decide: the push's `ok` says the copy went, the child's end
 what came of it. Interrupted before anything was copied, both end
+`cancelled`, but for a push across servers interrupted in a `custom`
+service's import: no word of whether the child had started writing
+comes back to it, so the push ends `failed` while the sync ends
 `cancelled`. Services either side stopped that did not start again are
 noted `left-down` and named in its end's `down`: `live-services-down`
 after a complete copy its finish accepted, else `failed`, in its

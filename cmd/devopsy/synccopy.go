@@ -409,10 +409,10 @@ func syncRsync(ctx context.Context, src dataSet, parent string, owners map[strin
 		items = append(items, syncReceive{Volume: k})
 	}
 	items[len(items)-1].Last = last
-	// The first receive session may claim the child's gate: changing from here.
-	changing()
+	// The first receive session claims the child's gate before its rsync says a word: changing
+	// once a byte of it comes (receiveSession).
 	for _, it := range items {
-		if err := receiveSession(ctx, to, id, it); err != nil {
+		if err := receiveSession(ctx, to, id, it, changing); err != nil {
 			return err
 		}
 	}

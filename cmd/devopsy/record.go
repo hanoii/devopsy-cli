@@ -86,6 +86,12 @@ func claimWrite(base string) (first bool, err error) {
 	return false, report.Refused(fmt.Errorf("the child's side ended already (%s): nothing copied", base))
 }
 
+// childClaimed is whether sync id claimed the child's gate in its directory base (claimWrite):
+// its record, taken by its holder or not, names it.
+func childClaimed(base, id string) bool {
+	return id != "" && (recordOf(filepath.Join(base, remote.SyncStartedFile), id) || recordOf(filepath.Join(base, remote.SyncTakenFile), id))
+}
+
 // filesSync is the sync whose gate or record path is, by the id its
 // first line names ("<from> <id>"), "" where it does not read.
 func filesSync(path string) string {

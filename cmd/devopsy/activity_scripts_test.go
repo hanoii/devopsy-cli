@@ -1133,3 +1133,83 @@ func TestActivityOfARefusedSyncWhoseFinishHookFails(t *testing.T) {
 		})
 	}
 }
+
+// A push signalled on its own server before the child claimed its gate (a stream's import
+// waiting in its up, nothing rsynced) wrote nothing: it ends as its sync does, cancelled, its
+// first change counted only from the child's claim (childClaimed on one server).
+func TestActivityOfAPushSignalledBeforeTheChildsClaim(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "linux" {
+		t.Skip("finds the push by its process tree in /proc")
+	}
+	s, host := activitySetup(t)
+	caps := filepath.Join(s.dot, "capabilities", "data")
+	write(t, filepath.Join(caps, "export"), "#!/bin/sh\necho dump of $1\n", 0o755)
+	write(t, filepath.Join(caps, "import"), "#!/bin/sh\ncat >/dev/null\n", 0o755)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	s.logs()
+	up := filepath.Join(t.TempDir(), "up")
+	write(t, s.log+".shop-prod", "FAKE_APP=keep\nFAKE_DB=stream\n", 0o644)
+	write(t, s.log+".shop-dev", "FAKE_APP=keep\nFAKE_DB=stream\nFAKE_UP_WAIT="+up+"\n", 0o644)
+	before := len(activityLines(t, host))
+	outFile, err := os.CreateTemp(t.TempDir(), "out")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(binary, "@dev", "--sync", "--yes")
+	cmd.Dir, cmd.Stdin, cmd.Stdout, cmd.Stderr = s.project, strings.NewReader(""), outFile, outFile
+	cmd.Env = append([]string{}, s.env...)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(done) }()
+	defer func() {
+		write(t, up+".go", "", 0o644)
+		select {
+		case <-done:
+		case <-time.After(startWait):
+			_ = cmd.Process.Kill()
+			<-done
+		}
+	}()
+	waitFile(t, up, "the child's import's up", startWait, func() string { return readString(outFile.Name()) })
+	// The push is an ancestor of the import's devopsy, which ran the up.
+	push := 0
+	pid, _ := strconv.Atoi(strings.TrimSpace(readString(up)))
+	for p := pid; p > 1 && push == 0; {
+		if cmdline, _ := os.ReadFile("/proc/" + strconv.Itoa(p) + "/cmdline"); strings.Contains(string(cmdline), "--sync-push") {
+			push = p
+		}
+		stat := readString("/proc/" + strconv.Itoa(p) + "/stat")
+		f := strings.Fields(stat[strings.LastIndexByte(stat, ')')+1:])
+		if len(f) < 2 {
+			break
+		}
+		p, _ = strconv.Atoi(f[1])
+	}
+	if push == 0 {
+		t.Fatalf("no push above the import's up (%d): the case is not staged\n%s", pid, readString(outFile.Name()))
+	}
+	if err := syscall.Kill(push, syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	write(t, up+".go", "", 0o644)
+	select {
+	case <-done:
+	case <-time.After(startWait):
+		t.Fatalf("the sync never ended:\n%s", readString(outFile.Name()))
+	}
+	ls := activityLines(t, host)[before:]
+	got := strings.Join(opsSummary(t, ls, 0), "\n")
+	pe, se := syncEnd(ls, activity.KindPush, "shop/prod"), syncEnd(ls, activity.KindSync, "shop/dev")
+	switch {
+	case pe == nil || se == nil || fileExists(filepath.Join(s.root, "shop", "dev", remote.SyncIncompleteFile)):
+		t.Fatalf("the sync did not end with nothing written: the case is not staged\n%s\n%s", got, readString(outFile.Name()))
+	case pe.Result != se.Result || pe.Result != activity.ResultCancelled:
+		t.Errorf("a push signalled before the child's claim ends %s, its sync %s: one sync, two outcomes\n%s\n%s", pe.Result, se.Result, got, readString(outFile.Name()))
+	}
+}

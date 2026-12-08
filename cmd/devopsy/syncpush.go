@@ -271,9 +271,14 @@ func runSyncPush(cwd string, args []string) int {
 				failed(fmt.Errorf("%w: %s not %s", errInterrupted, name, verb))
 				break
 			}
-			// An import's claim of the child's gate is its first write there.
-			op.changed = op.changed || writes
-			if err := do(i, name); err != nil {
+			// An import's claim of the child's gate is its first write there: on one server read
+			// from the child's files once the import ended (childClaimed); across servers no sign
+			// of it comes back, so the push counts it from the import's start.
+			sameServer := os.Getenv(remote.SyncToEnv) == ""
+			op.changed = op.changed || (writes && !sameServer)
+			err := do(i, name)
+			op.changed = op.changed || (writes && sameServer && childClaimed(os.Getenv(remote.SyncToBaseEnv), os.Getenv(remote.SyncIDEnv)))
+			if err != nil {
 				failed(err)
 			}
 		}
