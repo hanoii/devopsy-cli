@@ -1825,6 +1825,36 @@ func TestSyncInterruptPrepare(t *testing.T) {
 	if end := ls[len(ls)-1]; end.Kind != activity.KindSync || end.Result != activity.ResultCancelled || !strings.Contains(out, "interrupted before anything was copied: what the sync stopped starts again") {
 		t.Errorf("the holder's end: %s %s, want sync cancelled:\n%s", end.Kind, end.Result, out)
 	}
+
+	// Across servers, interrupted in the copy before its first receive session (starting the
+	// parent's rsync daemon): nothing reached the child, so the push ends cancelled too.
+	write(t, filepath.Join(caps, "prepare"), "#!/bin/sh\n", 0o755)
+	waiting := filepath.Join(t.TempDir(), "daemon")
+	before := len(ls)
+	cmd = exec.Command(binary, "@devopsy@two:dev", "--sync", "--yes")
+	cmd.Dir = s.project
+	cmd.Env = append(append([]string{}, s.env...), "DEVOPSY_SERVER_PROD=devopsy@one", "SSH_AUTH_SOCK=/tmp/agent.sock", "FAKE_RUN_WAIT="+waiting, "FAKE_RUN_WAIT_ON=-daemon ")
+	cmd.Stdin = strings.NewReader("")
+	if err := outFile.Truncate(0); err != nil {
+		t.Fatal(err)
+	}
+	cmd.Stdout, cmd.Stderr = outFile, outFile
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	for start := time.Now(); !fileExists(waiting); time.Sleep(50 * time.Millisecond) {
+		if time.Since(start) > startWait {
+			_ = cmd.Process.Kill()
+			t.Fatalf("the daemon never started:\n%s", readString(outFile.Name()))
+		}
+	}
+	_ = cmd.Process.Signal(syscall.SIGTERM)
+	_ = cmd.Wait()
+	write(t, waiting+".go", "", 0o644)
+	got := strings.Join(opsSummary(t, activityLines(t, host)[before:], 0), "\n")
+	if want := "sync start | push start | push end cancelled exit=130 | sync end cancelled exit=1"; got != want {
+		t.Errorf("a push interrupted before its first receive session (%d):\n%s\nwant:\n%s\n%s", cmd.ProcessState.ExitCode(), got, want, readString(outFile.Name()))
+	}
 }
 
 // Labels opt in: without any, nothing is copied or touched; a sync stops

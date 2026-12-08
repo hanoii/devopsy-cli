@@ -236,9 +236,9 @@ func runSyncPush(cwd string, args []string) int {
 				failed(fmt.Errorf("%w: the files not copied", errInterrupted))
 				return
 			}
-			// Its claim of the child's gate is its first write there.
-			op.changed = true
-			if err := syncRsync(ctx, from, project, childOwners(child), childShares(child), childUIDs, last); err != nil {
+			// The copy says when it starts changing the child: its claim of the child's gate on
+			// one server, its first receive session across servers.
+			if err := syncRsync(ctx, from, project, childOwners(child), childShares(child), childUIDs, last, func() { op.changed = true }); err != nil {
 				failed(err)
 			}
 		}
