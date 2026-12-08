@@ -1852,7 +1852,7 @@ func TestSyncInterruptPrepare(t *testing.T) {
 	_ = cmd.Wait()
 	write(t, waiting+".go", "", 0o644)
 	got := strings.Join(opsSummary(t, activityLines(t, host)[before:], 0), "\n")
-	if want := "sync start | push start | push end cancelled exit=130 | sync end cancelled exit=1"; got != want {
+	if want := "sync start | push start | push end cancelled exit=" + strconv.Itoa(remote.PushRefusedExit) + " | sync end cancelled exit=1"; got != want {
 		t.Errorf("a push interrupted before its first receive session (%d):\n%s\nwant:\n%s\n%s", cmd.ProcessState.ExitCode(), got, want, readString(outFile.Name()))
 	}
 }
