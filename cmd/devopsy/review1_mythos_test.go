@@ -199,3 +199,34 @@ func TestReview1MythosRefusedRemovalRemovesNothing(t *testing.T) {
 		t.Errorf("a removal ended refused (%q) removed snapshot %s, pruned %v:\n%s", end.Msg, held, pruned, out)
 	}
 }
+
+// Bug, found staging the one above and older than this branch (main has it): an import on a
+// target is refused under a sync's mark (importOnTarget, "only a sync completes it"), a data
+// hook's own import inside the sync that completes that mark included. A project whose import
+// hook imports another service itself, the hook's own import this branch logs, never syncs
+// again once a sync left its mark: the fix its refusal offers is the sync whose hook it refuses.
+//
+// A sync of a marked child completes it, its hook's own import going on under the mark.
+func TestReview1MythosAHooksImportGoesOnUnderItsSyncsMark(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	caps := filepath.Join(s.dot, "capabilities", "data")
+	write(t, filepath.Join(caps, "export"), "#!/bin/sh\n[ \"$1\" != db ] || devopsy --export app >\"$DOCKER_LOG.app\"\necho \"dump of $1\"\n", 0o755)
+	write(t, filepath.Join(caps, "import"), "#!/bin/sh\ncat >/dev/null\n[ \"$1\" != db ] || devopsy --import app --yes <\"$DOCKER_LOG.app\"\n", 0o755)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	s.labels("FAKE_DB=stream")
+	dev := filepath.Join(s.root, "shop", "dev")
+	write(t, filepath.Join(dev, remote.SyncIncompleteFile), remote.IncompleteLine("2026-11-30 09:00:00", "devopsy@one:prod", remote.IncompleteCopy, "the copy from devopsy@one:prod was cut: the data is partly the parent's, partly what it was", ""), 0o644)
+	before := len(activityLines(t, host))
+	out, code := s.run(nil, "@dev", "--sync", "--yes")
+	imp := syncEnd(activityLines(t, host)[before:], activity.KindImport, "shop/dev")
+	if imp == nil {
+		t.Fatalf("a sync of a marked child whose import hook imports app itself (%d) wrote no end of that import:\n%s", code, out)
+	}
+	if code != 0 || imp.Result != activity.ResultOK || readMark(dev) != nil {
+		t.Errorf("a sync of a marked child whose import hook imports app itself (%d): the hook's import ended %s (%q), the mark still there %v\n%s", code, imp.Result, imp.Msg, readMark(dev) != nil, out)
+	}
+}
