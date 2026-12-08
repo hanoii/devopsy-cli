@@ -14,6 +14,7 @@ The server's activity log, `/var/lib/devopsy/activity.log`, and `--activity`. Co
 ## The op
 
 - A devopsy that resolves an address makes its own op (`remote.Op`, `NewOp`, the sync's id format) and exports it into every session it opens; a devopsy in a session writes the session's (`DEVOPSY_INTERNAL_OP`).
+- The sync's id is the op of the devopsy that runs it (`syncPreflight`): one invocation holds one sync, so every file and container named by the sync's id is named by the op. It reaches the child's devopsy on one server through `cleanEnvKeys` (with `by` and `run`), and across servers `--sync-child` exports its id as the op into what it runs, with no `by` or `run`, which the holder's lines on that server give.
 - A `## Needs:` command's environment has no session's op, `by` or `run` (`cli.Build`): its devopsy calls are invocations of their own, and an outer command's id never reaches them.
 
 ## The writer

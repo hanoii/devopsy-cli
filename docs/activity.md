@@ -57,7 +57,7 @@ Its keys come in this order, each where it has a value:
 | Key | What |
 |---|---|
 | `t` | the server's clock, UTC, to the millisecond |
-| `op` | the invocation's id, the same in every session one devopsy opens; a server's devopsy that opens a session of its own (a sync across servers) gives it its own |
+| `op` | the invocation's id, the same in every session one devopsy opens, and the sync's id: a sync's lines on both servers carry it |
 | `kind` | what it was, one of the kinds below |
 | `phase` | `start`, `end`, or `note` (a line within an operation); an operation of one line has its `end` alone |
 | `result` | on an end, below |

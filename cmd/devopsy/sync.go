@@ -158,10 +158,6 @@ func nearestValue(levels map[string]map[string]string, k string) (string, bool) 
 // variables are a leftover: longer than any wait for the release lock.
 const staleInherit = time.Hour
 
-// newSyncID is a sync's id, an invocation id's form (remote.NewOp), so two syncs never share
-// one, from one operator or two.
-func newSyncID() string { return remote.NewOp() }
-
 // syncPreflight checks a sync of p, c's parent, into c can start, before
 // anything changes: c is a child with a run step, p released; across servers, a child the parent's server can
 // reach, and the sync's key pair; with the child's facts (a release's
@@ -176,7 +172,9 @@ func syncPreflight(c, p *remote.Target, projectName string, reset bool, child *r
 	if c.Release == nil || len(remote.StepArgs(c.Release.Run)) == 0 {
 		return nil, errors.New(missingSteps(c, "release"))
 	}
-	job := &syncJob{child: c, parent: p, projectName: projectName, parentName: p.ComposeName(), id: newSyncID(), reset: reset}
+	// The sync's id is the invocation's (remote.Op): one invocation holds one sync, and both
+	// servers' activity lines then carry it.
+	job := &syncJob{child: c, parent: p, projectName: projectName, parentName: p.ComposeName(), id: remote.Op, reset: reset}
 	job.sameHost = sameHost(c.Host, p.Host)
 	// Addresses that resolve apart may still be one machine: a marker the parent's check
 	// writes says so, once read back through the child's address (sameMachine).
