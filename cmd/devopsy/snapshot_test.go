@@ -4838,6 +4838,41 @@ func TestFullRestoreSaysInheritedDiffersByTheCodeItBringsBack(t *testing.T) {
 	}
 }
 
+// A removal is cut by an interrupt only between its ids or in an id's removal that the interrupt
+// made fail (removeAsked): one that comes while the last id goes, which went, cuts nothing, so the
+// removal ends by what went and prunes; one that comes between ids cuts it, the ids after not
+// tried.
+func TestRemoveAskedCutOnlyBeforeItsLastID(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name    string
+		cancel  string // the id whose removal the interrupt comes during
+		fails   bool   // whether that removal fails by it
+		removed string
+		cut     bool
+	}{
+		{"during the last, which went", "s2", false, "s1 s2", false},
+		{"during the first, which went", "s1", false, "s1", true},
+		{"during the last, which it failed", "s2", true, "s1", true},
+	} {
+		ctx, cancel := context.WithCancel(context.Background())
+		var went []string
+		r := removeAsked(ctx, []string{"s1", "s2"}, func(ctx context.Context, id string) error {
+			if id == c.cancel {
+				cancel()
+				if c.fails {
+					return ctx.Err()
+				}
+			}
+			return nil
+		}, func(removed []string) { went = slices.Clone(removed) })
+		cancel()
+		if strings.Join(r.removed, " ") != c.removed || strings.Join(went, " ") != c.removed || r.cut != c.cut {
+			t.Errorf("an interrupt %s: removed %v (said %v), cut %v; want %s, cut %v", c.name, r.removed, went, r.cut, c.removed, c.cut)
+		}
+	}
+}
+
 // A --snapshots remove ends by what went and why the others did not: ok when all went;
 // failed, exit 1, when one failed or when some went beside a refusal or a wait that gave up;
 // none gone, refused for a refusal and busy, exit 75, for a wait for the image lock that gave

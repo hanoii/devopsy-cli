@@ -419,15 +419,12 @@ func dataWords(l Line) string {
 }
 
 // removalWords are the words of a removal of snapshots: the ids asked for on its start (Changed),
-// the ids removed on its end.
+// the ids removed on its end (removedWords).
 func removalWords(l Line) string {
 	if l.Phase == PhaseStart {
 		return "removing snapshots " + listWords(l)
 	}
-	removed := ", nothing removed"
-	if len(l.Changed) > 0 {
-		removed = ", after it removed " + listWords(l)
-	}
+	removed := removedWords(l)
 	switch l.Result {
 	case ResultOK:
 		return "snapshots " + listWords(l) + " removed"
@@ -441,6 +438,15 @@ func removalWords(l Line) string {
 		return CutWords(l)
 	}
 	return "removing snapshots failed" + exitWords(l) + removed
+}
+
+// removedWords is what a removal's end l removed (its Changed, the ids that went), in words after
+// how it ended, every end's the same, its cut's included.
+func removedWords(l Line) string {
+	if len(l.Changed) > 0 {
+		return ", after it removed " + listWords(l)
+	}
+	return ", nothing removed"
 }
 
 // other is a sync's other side as a line names it, "its parent" or "the child" where it has
@@ -711,7 +717,8 @@ func dataCutWords(l Line) string {
 			s += " of " + l.Release
 		}
 	case KindSnapshotRemove:
-		s = "removing snapshots " + listWords(l)
+		// Its Changed on its end is what went, never what was asked.
+		return "removing snapshots was cut off" + removedWords(l)
 	}
 	switch l.At {
 	case AtStopped:

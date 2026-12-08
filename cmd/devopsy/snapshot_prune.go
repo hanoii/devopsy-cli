@@ -363,44 +363,65 @@ func runSnapshotsRemove(cwd string, p snapshotPaths, ids []string) int {
 	// From here the record holds the ids removed, set as each goes: a removal cut, or ended by
 	// whoever takes its record, names what went.
 	op.set(func(l *activity.Line) { l.Changed = nil })
-	var removed []string
-	var refusal, failure, wait error
-	for _, id := range ids {
-		if ctx.Err() != nil {
-			break
-		}
-		err := removeSnapshot(ctx, cwd, p, id)
-		switch {
-		case err == nil:
-			removed = append(removed, id)
-			op.changed = true
-			op.set(func(l *activity.Line) { l.Changed = slices.Clone(removed) })
-			continue
-		case ctx.Err() != nil:
-			continue
-		case errors.As(err, new(waitEnded)):
-			wait = err
-		case errors.As(err, new(*report.Refusal)):
-			refusal = err
-		default:
-			failure = err
-		}
-		report.Fail(err)
-	}
-	if ctx.Err() != nil {
+	r := removeAsked(ctx, ids, func(ctx context.Context, id string) error { return removeSnapshot(ctx, cwd, p, id) }, func(removed []string) {
+		op.changed = true
+		op.set(func(l *activity.Line) { l.Changed = slices.Clone(removed) })
+	})
+	removed := r.removed
+	if r.cut {
 		// Cancelled before the first went, failed past it, as any Go operation.
 		return op.fail(fmt.Errorf("%w: %s", errInterrupted, removedWords(removed)))
 	}
 	// The release snapshots whose release is gone go with a removal that removed one of its own:
-	// a refused or busy removal removes nothing.
+	// a refused or busy removal removes nothing. Every asked id tried, an interrupt since stops
+	// it no more.
 	if len(removed) > 0 {
-		pruneGone(p, (&snapshotRemoval{ctx: ctx, cwd: cwd, p: p, wait: 10 * time.Minute}).remove)
+		pruneGone(p, (&snapshotRemoval{ctx: context.WithoutCancel(ctx), cwd: cwd, p: p, wait: 10 * time.Minute}).remove)
 	}
-	err, code := removalEnd(len(ids), removed, refusal, failure, wait)
+	err, code := removalEnd(len(ids), removed, r.refusal, r.failure, r.wait)
 	if err == nil {
 		return op.ok()
 	}
 	return op.exit(err, code)
+}
+
+// asked is what a removal of asked ids did: the ids removed, whether an interrupt cut it, and its
+// last refusal, failure and wait for the image lock that gave up, each said as it came.
+type asked struct {
+	removed                []string
+	cut                    bool
+	refusal, failure, wait error
+}
+
+// removeAsked removes each of ids through remove, in order, calling went with the ids removed so
+// far after each: an interrupt (ctx) cuts it only between ids or in an id's removal that it made
+// fail, never once the last id went.
+func removeAsked(ctx context.Context, ids []string, remove func(context.Context, string) error, went func([]string)) asked {
+	var r asked
+	for _, id := range ids {
+		if ctx.Err() != nil {
+			r.cut = true
+			break
+		}
+		err := remove(ctx, id)
+		switch {
+		case err == nil:
+			r.removed = append(r.removed, id)
+			went(r.removed)
+			continue
+		case ctx.Err() != nil:
+			r.cut = true
+			continue
+		case errors.As(err, new(waitEnded)):
+			r.wait = err
+		case errors.As(err, new(*report.Refusal)):
+			r.refusal = err
+		default:
+			r.failure = err
+		}
+		report.Fail(err)
+	}
+	return r
 }
 
 // removedWords says which snapshots a removal removed before it stopped.

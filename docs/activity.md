@@ -189,7 +189,11 @@ release it replaced; a pruning after them that fails leaves it `ok`.
 A `--snapshots remove` is a `snapshot-remove`, the ids asked in its
 start's `changed` and the ids removed in its end's: `refused` when none
 went and the server refused each, `busy` when none went and a wait for
-the image lock gave up, `failed` when one did not go. A
+the image lock gave up, whatever the server refused besides,
+`cancelled` when interrupted before the first went, and `failed` when
+one did not go or an interrupt came after one went. Its words, a cut's
+too, end with what went: `nothing removed`, or `after it removed
+<ids>`. A
 `--snapshots export` is a `snapshot-export`, `cancelled` when its
 reader went; a `--snapshots import` is a `snapshot-import`, its
 `snapshot` the new id, `refused` when what came is no snapshot this
