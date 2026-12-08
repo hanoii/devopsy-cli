@@ -26,13 +26,15 @@ func init() { cli.ClaimUIDs = claimUIDs }
 
 // claimUIDs looks up a release's two uids and its project id: a project user asks the door,
 // which holds the claims and the ids; the deploy user looks the uids up in root's claims
-// directory itself, and its project has no id.
+// directory itself, and its project has no id. Either's wait that gave up is marked
+// (lockGaveUp): it comes in a project's load, before any command changes anything.
 func claimUIDs(root string, env uids.Owner) (uint32, uint32, string, error) {
 	if behindDoor() {
-		return askDoorUIDs(filepath.Join(root, env.Project, env.Instance, env.Env))
+		e, p, id, err := askDoorUIDs(filepath.Join(root, env.Project, env.Instance, env.Env))
+		return e, p, id, lockGaveUp(err)
 	}
 	e, p, err := claimsStore(root).LookupPair(env)
-	return e, p, "", err
+	return e, p, "", lockGaveUp(err)
 }
 
 // claimsStore is the claims directory under root, its waits announced and bounded and the

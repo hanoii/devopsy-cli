@@ -36,6 +36,15 @@ type ExitError struct {
 	Err error
 }
 
+// exitOf is err as a command's exit: the code an ExitError in its chain carries (a usage error's,
+// a wait that gave up's), else 1; nil for nil.
+func exitOf(err error) error {
+	if err == nil || errors.As(err, new(*ExitError)) {
+		return err
+	}
+	return &ExitError{Code: 1, Err: err}
+}
+
 func (e *ExitError) Error() string {
 	if e.Err != nil {
 		return e.Err.Error()
@@ -474,10 +483,7 @@ func (p *loadedProject) typed(args, environ []string) (CommandRun, error) {
 		// Where a project command runs, from its lines (## Run:, ## Needs:): a usage error
 		// as typed, a lines' error the project's (1). Build runs what this read.
 		run, err := CheckCommand(p.dir, args[0], p.where())
-		if err != nil && !errors.As(err, new(*ExitError)) {
-			err = &ExitError{Code: 1, Err: err}
-		}
-		return run, err
+		return run, exitOf(err)
 	}
 	if is, compose := isComposeCommand(args[0], p.env.Environ()); !is {
 		return CommandRun{}, &ExitError{Code: UsageCode, Msg: unknownWord(args[0], p.dir, compose)}

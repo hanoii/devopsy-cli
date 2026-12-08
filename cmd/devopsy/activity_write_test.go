@@ -516,6 +516,9 @@ func TestResultOf(t *testing.T) {
 		{doorMarked(errors.New("a vet refused"), refusedForNow), false, activity.ResultRefused, ""},
 		{doorMarked(errors.New("a vet refused"), refusedToFix), false, activity.ResultRefused, ""},
 		{doorMarked(errors.New("the vets' wait"), waitRanOut), false, activity.ResultBusy, ""},
+		// A wait no site marked as coming before anything changed is no give-up, as its exit 1
+		// says (failErr).
+		{fmt.Errorf("%w: nothing copied", waitEnded("the release lock")), false, activity.ResultFailed, "copy"},
 		{other, false, activity.ResultFailed, "copy"},
 		{refusal, true, activity.ResultFailed, "copy"},
 		{interrupt, true, activity.ResultFailed, "copy"},
