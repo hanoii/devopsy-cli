@@ -250,7 +250,7 @@ func runImport(cwd string, args []string) int {
 	if s.Copy == cli.CopyCustom && !slices.Contains(cli.StoppedNames(set), name) {
 		var was string
 		if down, was, err = upFor(ctx, cwd, name, false, true); err != nil {
-			return before(err)
+			return before(interrupted(ctx, err))
 		}
 		wasUp = was == "running"
 	}
