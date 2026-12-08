@@ -4,6 +4,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
@@ -64,5 +66,54 @@ func TestReview1MythosRemovalEndsWhenItsSessionIsGone(t *testing.T) {
 	left, _ := filepath.Glob(filepath.Join(filepath.Dir(prod), activity.RecordPrefix+activity.KindSnapshotRemove+".*"))
 	if len(ends) != 1 {
 		t.Errorf("a removal whose session is gone (%s) wrote %d ends, its record left for a sweep: %v", cmd.ProcessState, len(ends), left)
+	}
+}
+
+// Bug: the sweep takes a cut import's mark for its own by its op alone (sweptAt's import case,
+// ownMark), and a data hook's own import runs in its sync's op (the sync's id). Killed inside a
+// sync whose holder then marks the child (its own mark, over the import's), or with the sync's
+// files no holder settled, it is ended cut in its own write, "nothing runs on it until an import
+// of <service> completes": the mark is the sync's, an import of that service is refused on it,
+// and only a sync completes it.
+//
+// A cut import is in its write, an import completing it, only by an import's mark of its
+// service: under its sync's mark its cut says neither that, nor that nothing changed (it may
+// have written before the holder marked), and with the sync's files alone and no mark it never
+// wrote.
+func TestReview1MythosSweepTellsAnImportsMarkFromItsSyncs(t *testing.T) {
+	t.Parallel()
+	env, host := activityHost(t)
+	const op = "1764597611.3fa2c1"
+	dead := goneProcess(t)
+	for _, c := range []struct {
+		what  string
+		state func(base string)
+		never []string
+	}{
+		{"its sync's mark", func(base string) {
+			write(t, filepath.Join(base, remote.SyncIncompleteFile), remote.IncompleteLine("2026-11-30 09:00:00", "vm1:prod", remote.IncompleteCopy, "the copy from vm1:prod did not complete", op), 0o600)
+		}, []string{activity.AtData, activity.AtBefore}},
+		{"its sync's files no holder settled", func(base string) {
+			write(t, filepath.Join(base, remote.SyncStartedFile), "vm1:prod "+op+"\n", 0o600)
+		}, []string{activity.AtData}},
+	} {
+		base := t.TempDir()
+		c.state(base)
+		if err := os.Symlink(filepath.Join("releases", "r1", remote.CodeDir), filepath.Join(base, "current")); err != nil {
+			t.Fatal(err)
+		}
+		record := filepath.Join(base, activity.RecordName(activity.KindImport, dead))
+		write(t, record, `{"t":"2026-12-01T14:02:11.412Z","op":"`+op+`","kind":"import","phase":"start","env":"shop/dev","service":"app","pid":`+strconv.Itoa(dead)+"}\n", 0o600)
+		before := len(activityLines(t, host))
+		if out, code := sweepOf(t, env, base); code != 0 || out != "" {
+			t.Fatalf("(%d): %q", code, out)
+		}
+		ls := activityLines(t, host)
+		if len(ls) != before+1 || ls[len(ls)-1].Result != activity.ResultCut {
+			t.Fatalf("a hook's import killed inside its sync, %s left: %d lines more, want its cut", c.what, len(ls)-before)
+		}
+		if l := ls[len(ls)-1]; slices.Contains(c.never, l.At) {
+			t.Errorf("a hook's import killed inside its sync, %s left: cut at %q, %q", c.what, l.At, l.Msg)
+		}
 	}
 }
