@@ -584,3 +584,43 @@ func TestEndEarlierRecord(t *testing.T) {
 		t.Errorf("an earlier record under the name: ends %+v, record left %v", ends, fileExists(record))
 	}
 }
+
+// An export, an import, a push or a release killed outright on a partly synced child, having
+// stopped nothing, is swept before: the stop lines left are the mark's sync's by their own lines'
+// id, never the cut's (cutStops).
+func TestActivitySweepACutUnderASyncsMarkOwnsNoStopOfThatSync(t *testing.T) {
+	t.Parallel()
+	env, host := activityHost(t)
+	const sync = "1764500000.000001"
+	for _, c := range []struct{ kind, more string }{
+		{activity.KindExport, `,"service":"db"`},
+		{activity.KindImport, `,"service":"db"`},
+		{activity.KindPush, `,"child":"vm2:dev"`},
+		{activity.KindRelease, `,"release":"r2"`},
+	} {
+		base := t.TempDir()
+		// What a sync whose copy failed leaves, as its own end writes it.
+		write(t, filepath.Join(base, remote.SyncIncompleteFile), remote.IncompleteLine("2026-11-30 09:00:00", "vm1:prod", remote.IncompleteCopy, "the copy from vm1:prod was cut: the data is partly the parent's, partly what it was", sync), 0o600)
+		write(t, filepath.Join(base, remote.SyncStateFile), "stop db\nstop app\nown "+sync+" db\nown "+sync+" app\n", 0o600)
+		l := sweptRecord(t, env, host, base, c.kind, time.Now().Add(-time.Minute), `,"op":"1764597611.3fa2c1"`+c.more)
+		if l.At != activity.AtBefore || l.Mark != "" {
+			t.Errorf("a %s killed where a partial sync's own stops stay down under its mark: at %q, mark %q, %q; want %q, the stops the sync's by their id", c.kind, l.At, l.Mark, l.Msg, activity.AtBefore)
+		}
+	}
+}
+
+// A removal's cut says what went, from its record's ids removed so far, as its other ends do:
+// "nothing removed", or "after it removed <ids>".
+func TestActivitySweepARemovalsCutSaysWhatWent(t *testing.T) {
+	t.Parallel()
+	env, host := activityHost(t)
+	for _, c := range []struct{ more, want string }{
+		{``, "nothing removed"},
+		{`,"changed":["20261201000000"]`, "removed 20261201000000"},
+	} {
+		l := sweptRecord(t, env, host, t.TempDir(), activity.KindSnapshotRemove, time.Now().Add(-time.Minute), `,"op":"1764597611.3fa2c1"`+c.more)
+		if strings.Contains(l.Msg, "  ") || !strings.Contains(l.Msg, c.want) {
+			t.Errorf("a removal killed with %q in its record says %q; want it to say %q, as its other ends do", c.more, l.Msg, c.want)
+		}
+	}
+}

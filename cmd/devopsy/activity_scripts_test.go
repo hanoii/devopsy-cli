@@ -2000,3 +2000,106 @@ func TestAHooksImportGoesOnUnderItsSyncsMark(t *testing.T) {
 		t.Errorf("a sync of a marked child whose import hook imports app itself (%d): the hook's import ended %s (%q), the mark still there %v\n%s", code, imp.Result, imp.Msg, readMark(dev) != nil, out)
 	}
 }
+
+// A data hook's own import inside its sync, under an earlier sync's mark, starts nothing the mark
+// keeps down: it starts only what it stopped itself, and leaves the record's stops to its sync's
+// finish, whatever that sync then does (here it fails).
+func TestAHooksImportUnderItsSyncsMarkStartsNothingItKeepsDown(t *testing.T) {
+	t.Parallel()
+	s, _ := activitySetup(t)
+	caps := filepath.Join(s.dot, "capabilities", "data")
+	write(t, filepath.Join(caps, "export"), "#!/bin/sh\n[ \"$1\" != db ] || devopsy --export app >\"$DOCKER_LOG.app\"\necho \"dump of $1\"\n", 0o755)
+	// db's import hook imports app itself, then fails: the sync's copy does not complete.
+	write(t, filepath.Join(caps, "import"), "#!/bin/sh\ncat >/dev/null\n[ \"$1\" != db ] || { devopsy --import app --yes <\"$DOCKER_LOG.app\"; exit 1; }\n", 0o755)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	s.labels("FAKE_DB=stream")
+	dev := filepath.Join(s.root, "shop", "dev")
+	// An earlier sync's mark, and what it left stopped, which the mark keeps down.
+	write(t, filepath.Join(dev, remote.SyncIncompleteFile), remote.IncompleteLine("2026-11-30 09:00:00", "devopsy@one:prod", remote.IncompleteCopy, "the copy from devopsy@one:prod was cut: the data is partly the parent's, partly what it was", ""), 0o644)
+	write(t, filepath.Join(dev, remote.SyncStateFile), "stop app\n", 0o644)
+	write(t, s.log+".stopped.shop-dev", "app\n", 0o644)
+	out, code := s.run(nil, "@dev", "--sync", "--yes")
+	if code == 0 || readMark(dev) == nil || !strings.Contains(out, "imported app") {
+		t.Fatalf("a sync whose hook fails after its own import of app (%d) left no mark: the case is not staged\n%s", code, out)
+	}
+	for _, l := range strings.Split(readString(s.log), "\n") {
+		if strings.HasPrefix(l, "shop-dev compose ") && strings.HasSuffix(l, " start app") {
+			t.Errorf("app, kept down by the mark, was started inside the sync by its hook's own import (%q), the sync then failing:\n%s", l, out)
+		}
+	}
+}
+
+// A data hook's own import inside its sync starts nothing its sync stopped, under an earlier
+// sync's mark or none: where the sync then ends partial, what it stopped stays down and in the
+// record, since a partial copy keeps everything off the data.
+func TestAHooksImportStartsNothingItsSyncStopped(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name   string
+		marked bool
+	}{{"under an earlier sync's mark", true}, {"with no mark", false}} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			s, _ := activitySetup(t)
+			caps := filepath.Join(s.dot, "capabilities", "data")
+			write(t, filepath.Join(caps, "export"), "#!/bin/sh\n[ \"$1\" != app ] || devopsy --export db >\"$DOCKER_LOG.db\"\necho \"dump of $1\"\n", 0o755)
+			// app's import hook imports db itself, which completes, then fails loading app.
+			write(t, filepath.Join(caps, "import"), "#!/bin/sh\ncat >/dev/null\n[ \"$1\" = app ] || exit 0\ndevopsy --import db --yes <\"$DOCKER_LOG.db\" || exit 9\necho \"own import done\" >>\"$DOCKER_LOG\"\nexit 1\n", 0o755)
+			s.releaseProd(nil)
+			if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+				t.Fatalf("dev (%d):\n%s", code, out)
+			}
+			s.labels("FAKE_APP=stream\nFAKE_DB=mnt")
+			// The child's side stops both for a copy into it.
+			write(t, s.log+".shop-dev", "FAKE_APP=stream+import\nFAKE_DB=mnt+import\n", 0o644)
+			dev := filepath.Join(s.root, "shop", "dev")
+			if c.marked {
+				write(t, filepath.Join(dev, remote.SyncIncompleteFile), remote.IncompleteLine("2026-11-30 09:00:00", "devopsy@one:prod", remote.IncompleteCopy, "the copy from devopsy@one:prod was cut: the data is partly the parent's, partly what it was", ""), 0o644)
+			}
+			s.logs()
+			out, code := s.run(nil, "@dev", "--sync", "--yes")
+			d, _ := s.logs()
+			m := readMark(dev)
+			if code == 0 || m == nil || m.IsImport() || !strings.Contains(d, "own import done\n") || !strings.Contains(d, " stop db app\n") {
+				t.Fatalf("a sync whose app import hook imports db itself, then fails (%d), left the mark %+v: the case is not staged\n%s\n%s", code, m, out, d)
+			}
+			// What the sync stopped is still stopped: the fake docker's own state, and the record.
+			stopped := strings.Fields(readString(s.log + ".stopped.shop-dev"))
+			rec, _ := readSyncRecord(filepath.Join(dev, "current"))
+			if len(stopped) != 2 || len(rec.stops) != 2 {
+				t.Errorf("a partial sync whose hook's own import of db completed: of db and app, which the sync stopped, %v are still stopped and the record names %v: db runs on a partial copy under the mark (%s)\n%s", stopped, rec.stops, m.Code, out)
+			}
+			for _, l := range strings.Split(d, "\n") {
+				if strings.HasPrefix(l, "shop-dev compose ") && strings.Contains(l, " start ") {
+					t.Errorf("the hook's own import started what its sync stopped: %s", l[strings.Index(l, " start "):])
+				}
+			}
+		})
+	}
+}
+
+// A data hook's own import inside its sync is part of it by its sync's claim, whatever mark is
+// there: under an import's mark of another service, which the sync completes, it goes on, and the
+// sync clears the mark.
+func TestAHooksImportGoesOnUnderTheMarkItsSyncCompletes(t *testing.T) {
+	t.Parallel()
+	s, _ := activitySetup(t)
+	caps := filepath.Join(s.dot, "capabilities", "data")
+	write(t, filepath.Join(caps, "export"), "#!/bin/sh\n[ \"$1\" != app ] || devopsy --export db >\"$DOCKER_LOG.db\"\necho \"dump of $1\"\n", 0o755)
+	write(t, filepath.Join(caps, "import"), "#!/bin/sh\ncat >/dev/null\n[ \"$1\" != app ] || devopsy --import db --yes <\"$DOCKER_LOG.db\"\n", 0o755)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	s.labels("FAKE_APP=stream\nFAKE_DB=mnt")
+	dev := filepath.Join(s.root, "shop", "dev")
+	// An import of app into dev was cut: its mark, which a sync that copies app completes.
+	write(t, filepath.Join(dev, remote.SyncIncompleteFile), remote.IncompleteLine("2026-11-30 09:00:00", "app", remote.IncompleteImport, "it failed or was cut after its first write: its data may be partial", "1764400000.000001"), 0o644)
+	out, code := s.run(nil, "@dev", "--sync", "--yes")
+	if m := readMark(dev); code != 0 || m != nil {
+		t.Errorf("a sync over an import's mark of app, whose app hook imports db itself (%d), left the mark %+v; want it complete, the mark gone:\n%s", code, m, out)
+	}
+}
