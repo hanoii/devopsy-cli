@@ -49,9 +49,11 @@ func runExport(cwd string, args []string) int {
 	if term.IsTerminal(int(os.Stdout.Fd())) {
 		return op.fail(report.Refused(errors.New(cli.ExportFlag + " writes " + name + "'s data to stdout: redirect it (> " + name + ".data) or pipe it (| devopsy " + cli.ImportFlag + " " + name + ")")))
 	}
+	// Its load, before anything changed: a wait in it that gave up (a uid claim's, the door's)
+	// is a give-up.
 	_, services, err := cli.SyncServices(cwd, os.Environ())
 	if err != nil {
-		return op.fail(err)
+		return op.fail(lockGaveUp(err))
 	}
 	s, err := dataService(services, name)
 	if err != nil {

@@ -407,10 +407,11 @@ func pushChecks(ctx context.Context, cwd, projectDir string, reset bool) (*pushI
 		}
 	}
 	// Labels that do not read refuse it (marked where they are read); compose not answering
-	// fails it.
+	// fails it; a wait in the load that gave up (a uid claim's, the door's), before anything
+	// changed, is a give-up.
 	_, services, err := cli.SyncServices(cwd, os.Environ())
 	if err != nil {
-		return nil, err
+		return nil, lockGaveUp(err)
 	}
 	streams, err := cli.SyncCustomServices(services)
 	if err != nil {

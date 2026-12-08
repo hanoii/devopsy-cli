@@ -78,9 +78,11 @@ func runImport(cwd string, args []string) int {
 	if term.IsTerminal(int(os.Stdin.Fd())) {
 		return op.fail(report.Refused(stdinFailure(name)))
 	}
+	// Its load, before anything changed: a wait in it that gave up (a uid claim's, the door's)
+	// is a give-up.
 	_, services, err := cli.SyncServices(cwd, os.Environ())
 	if err != nil {
-		return op.fail(err)
+		return op.fail(lockGaveUp(err))
 	}
 	s, err := dataService(services, name)
 	if err != nil {
@@ -752,9 +754,10 @@ func runResolved(cwd, name string) int {
 	case m.From != name:
 		return op.fail(report.Refused(errors.New("the import that did not complete is " + m.From + "'s, not " + name + "'s: nothing resolved")))
 	}
+	// Its load, before anything changed: a wait in it that gave up is a give-up.
 	_, services, err := cli.SyncServices(cwd, os.Environ())
 	if err != nil {
-		return op.fail(err)
+		return op.fail(lockGaveUp(err))
 	}
 	// Between its steps, an interrupt stops it, the mark kept.
 	cut := func() int {
