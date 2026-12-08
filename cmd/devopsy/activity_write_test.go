@@ -42,12 +42,17 @@ func activityWrite(t *testing.T, env []string, args ...string) (string, int) {
 }
 
 // sweepOf runs the sweep on base in env as a script holding its lock does
-// (remote.ActivitySweep): given what --status reads of a cut there (remote.CutLines). Its exit
-// code and what it said.
+// (remote.ActivitySweep), which reads what --status reads of a cut there itself
+// (remote.SweepState). Its exit code and what it said.
 func sweepOf(t *testing.T, env []string, base string) (string, int) {
 	t.Helper()
-	cmd := exec.Command("sh", "-c", "{\n"+remote.SweepState+"} 2>/dev/null | \"$0\" "+remote.ActivityWriteFlag+` sweep "$base"`, binary)
+	cmd := exec.Command("sh", "-c", remote.ActivitySweep)
 	cmd.Env = append(slices.Clone(env), "base="+base)
+	for i, e := range cmd.Env {
+		if p, ok := strings.CutPrefix(e, "PATH="); ok {
+			cmd.Env[i] = "PATH=" + filepath.Dir(binary) + ":" + p
+		}
+	}
 	out, err := cmd.CombinedOutput()
 	code := 0
 	if ee, ok := err.(*exec.ExitError); ok {
@@ -176,8 +181,13 @@ func TestActivityWriteSweep(t *testing.T) {
 	mine := filepath.Join(base, activity.RecordName(activity.KindRelease, os.Getpid())+activity.TakenInfix+strconv.Itoa(os.Getpid()))
 	left := filepath.Join(base, activity.RecordName(activity.KindRelease, dead)+activity.TakenInfix+strconv.Itoa(dead))
 	newLeft := filepath.Join(base, activity.RecordName(activity.KindRelease, dead)+activity.NewSuffix)
-	for _, p := range []string{mine, left, newLeft} {
+	newYoung := filepath.Join(base, activity.RecordName(activity.KindSync, dead)+activity.NewSuffix)
+	for _, p := range []string{mine, left, newLeft, newYoung} {
 		write(t, p, "", 0o600)
+	}
+	then := time.Now().Add(-2 * activity.NewAge)
+	if err := os.Chtimes(newLeft, then, then); err != nil {
+		t.Fatal(err)
 	}
 	m, err := os.Open(mine)
 	if err != nil {
@@ -191,8 +201,64 @@ func TestActivityWriteSweep(t *testing.T) {
 	if _, code := sweepOf(t, env, base); code != 0 {
 		t.Fatalf("(%d)", code)
 	}
-	if !fileExists(held) || !fileExists(mine) || fileExists(left) || fileExists(newLeft) || len(activityLines(t, host)) != before {
-		t.Errorf("held %v, a live taker's %v, a gone taker's %v, a gone start's %v; %d lines more", fileExists(held), fileExists(mine), fileExists(left), fileExists(newLeft), len(activityLines(t, host))-before)
+	if !fileExists(held) || !fileExists(mine) || fileExists(left) || fileExists(newLeft) || !fileExists(newYoung) || len(activityLines(t, host)) != before {
+		t.Errorf("held %v, a live taker's %v, a gone taker's %v, a gone start's %v, a start's new name of moments ago %v; %d lines more",
+			fileExists(held), fileExists(mine), fileExists(left), fileExists(newLeft), fileExists(newYoung), len(activityLines(t, host))-before)
+	}
+}
+
+// A sync's operations are swept where --status finds them: a holder in its copy (its files no
+// holder settled, or a mark it wrote), a reset in its wipe, either with what it stopped itself
+// left down (its own lines, by its op), else before anything was copied; a push with the
+// parent's stop lines left, else before. The script's own record, passed as --self, is never
+// swept, though its lock is free here.
+func TestActivitySweepSyncs(t *testing.T) {
+	t.Parallel()
+	env, host := activityHost(t)
+	for _, c := range []struct {
+		kind, more string
+		files      map[string]string
+		at         string
+	}{
+		{activity.KindSync, `,"parent":"vm1:prod"`, map[string]string{remote.SyncStartedFile: "vm1:prod 1764597611.3fa2c1\n"}, activity.AtData},
+		{activity.KindSync, `,"parent":"vm1:prod"`, map[string]string{remote.SyncIncompleteFile: remote.IncompleteLine("2026-11-30 09:00:00", "vm1:prod", remote.IncompleteCopy, "the copy was cut")}, activity.AtData},
+		{activity.KindReset, `,"parent":"vm1:prod"`, map[string]string{remote.SyncStartedFile: "vm1:prod 1764597611.3fa2c1\n", remote.SyncWipingFile: ""}, activity.AtWipe},
+		{activity.KindSync, `,"parent":"vm1:prod"`, map[string]string{remote.SyncStateFile: "stop db\nown 1764597611.3fa2c1 db\n"}, activity.AtStopped},
+		// Another sync's own lines are no stop of this one's.
+		{activity.KindSync, `,"parent":"vm1:prod"`, map[string]string{remote.SyncStateFile: "stop db\nown 1764500000.000001 db\n"}, activity.AtBefore},
+		{activity.KindReset, `,"parent":"vm1:prod"`, nil, activity.AtBefore},
+		{activity.KindPush, `,"child":"vm2:dev"`, map[string]string{remote.SyncStateFile: "stop db\n"}, activity.AtStopped},
+		{activity.KindPush, `,"child":"vm2:dev"`, nil, activity.AtBefore},
+	} {
+		base := t.TempDir()
+		for name, text := range c.files {
+			write(t, filepath.Join(base, name), text, 0o600)
+		}
+		l := sweptRecord(t, env, host, base, c.kind, time.Now().Add(-time.Minute), `,"op":"1764597611.3fa2c1"`+c.more)
+		if l.At != c.at || l.Msg != activity.CutWords(l) {
+			t.Errorf("a %s cut over %v: at %q, %q; want %q", c.kind, c.files, l.At, l.Msg, c.at)
+		}
+	}
+	base := t.TempDir()
+	self := filepath.Join(base, activity.RecordName(activity.KindSync, 4242))
+	write(t, self, `{"kind":"sync","phase":"start","pid":4242}`+"\n", 0o600)
+	before := len(activityLines(t, host))
+	if out, code := activityWrite(t, env, "sweep", base, "--self", "4242"); code != 0 || out != "" || !fileExists(self) || len(activityLines(t, host)) != before {
+		t.Errorf("the sweep's own record (%d, %q): there %v, %d lines more", code, out, fileExists(self), len(activityLines(t, host))-before)
+	}
+}
+
+// What an operation cut off left stopped is read per owner (remote.CutLines' left lines): the
+// sweep reads the record's stop lines, a take's and a sync's own apart, --status them joined,
+// each service once.
+func TestCutLinesLeftByOwner(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	write(t, filepath.Join(base, remote.SyncStateFile), "stop db\nstop app\nown 1764597611.3fa2c1 db\nsnapshot 20261201000000 web\nsnapshot 20261201000000 db\n", 0o600)
+	h := sweepState(base)
+	if strings.Join(h.leftStops, " ") != "db app" || h.leftOwnID != "1764597611.3fa2c1" || strings.Join(h.leftOwn, " ") != "db" ||
+		h.leftSnapID != "20261201000000" || strings.Join(h.leftSnaps, " ") != "web db" || h.left != "db app web" {
+		t.Errorf("%+v", h)
 	}
 }
 

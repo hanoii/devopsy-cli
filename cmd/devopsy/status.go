@@ -632,6 +632,12 @@ type envState struct {
 	busy                                     bool // its release lock held
 	wiping                                   bool // a reset cut in its wipe (remote.SyncWipingFile)
 	mark                                     *remote.Incomplete
+	// What an operation cut off left stopped, by who stopped it (remote.CutLines' left lines):
+	// the record's stop lines, a take's (its id), a sync's own (its id). left joins them, each
+	// service once.
+	leftStops             []string
+	leftSnapID, leftOwnID string
+	leftSnaps, leftOwn    []string
 }
 
 // stopSaid says what the environment's state already says of services stopped: a mark, a
@@ -678,7 +684,13 @@ func parseStatus(header string) envState {
 				h.partial = h.mark.Why + " (since " + h.mark.Since + " UTC, from @" + h.mark.From + ")"
 			}
 		case "left":
-			h.left = strings.TrimSpace(value)
+			h.leftStops = strings.Fields(value)
+		case "left-snapshot":
+			id, names, _ := strings.Cut(value, "\t")
+			h.leftSnapID, h.leftSnaps = id, strings.Fields(names)
+		case "left-own":
+			id, names, _ := strings.Cut(value, "\t")
+			h.leftOwnID, h.leftOwn = id, strings.Fields(names)
 		case "cut":
 			h.cut = remote.ParseActivating(value)
 		case "syncing":
@@ -695,6 +707,13 @@ func parseStatus(header string) envState {
 			h.wiping = true
 		}
 	}
+	var left []string
+	for _, name := range append(slices.Clone(h.leftStops), h.leftSnaps...) {
+		if !slices.Contains(left, name) {
+			left = append(left, name)
+		}
+	}
+	h.left = strings.Join(left, " ")
 	return h
 }
 

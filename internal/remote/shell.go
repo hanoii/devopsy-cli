@@ -193,23 +193,24 @@ const staleHolders = `if [ -e "$base/` + SyncImportingFile + `" ] || [ -e "$base
 var heldAlone = ActivitySweep + staleHolders
 
 // SweepState is what the sweep reads of $base: what --status reads of a cut (CutLines, the
-// lock the sweep's own) and the current release, or with none the newest release when it
-// failed, in --status' lines.
-var SweepState = CutLines("false") + `if [ -n "$cl_cur" ]; then
+// release lock the sweep's caller's, and a sync from it never running for the sweep: the sweeper
+// may hold its sync lock itself) and the current release, or with none the newest release when
+// it failed, in --status' lines. The sweep runs it through sh, $base in its environment
+// (cmd/devopsy's sweepState).
+var SweepState = CutLines("false", "false") + `if [ -n "$cl_cur" ]; then
   printf 'release\t%s\n' "${cl_cur#releases/}"
 else
 ` + noneStatus + `fi
 `
 
 // ActivitySweep is the activity's sweep, run by whoever holds the environment's release lock
-// exclusively: --activity-write sweep, given what --status reads of a cut (CutLines, the lock
-// its own) and its current release (CutLines' reading, in --status' line), words each
-// operation killed outright as cut where --status finds it, before
-// staleHolders removes what it reads; behind a glob, so no devopsy starts where no record is.
+// exclusively: --activity-write sweep, which words each operation killed outright as cut where
+// --status finds it (SweepState), before staleHolders removes what it reads, skipping the
+// script's own record (--self, a holder's, made before its lock), fd 4, its lock, closed for it;
+// behind a glob, so no devopsy starts where no record is.
 var ActivitySweep = `for act_f in "$base"/` + activity.RecordPrefix + `*; do
   [ -e "$act_f" ] || break
-  {
-` + indent(SweepState, "    ") + `  } 2>/dev/null | ` + activityWrite + ` sweep "$base" >/dev/null 2>&1 || true
+  ` + activityWrite + ` sweep "$base" --self "$$" 4>&- </dev/null >/dev/null 2>&1 || true
   break
 done
 `

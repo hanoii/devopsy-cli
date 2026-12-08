@@ -3,9 +3,9 @@ package main
 import (
 	"encoding/json"
 	"errors"
-	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strconv"
@@ -202,22 +202,38 @@ func activityNote(args []string) int {
 	return 0
 }
 
-// activitySweep is --activity-write sweep <base>, run by whatever takes an environment's
-// release lock exclusively, once it holds it: each record in base whose lock it gets without
-// waiting is an operation that ended with no end of its own (killed outright, a reboot, Docker
-// not answering past its switch), ended here as cut, where it was found as --status finds it
-// (sweptAt); a record's name around it that a process gone left is removed with no line.
+// activitySweep is --activity-write sweep <base> [--self <pid>], run by whatever takes an
+// environment's release lock exclusively, once it holds it (sweepHeld), its own record, the
+// script's of pid, left alone.
 func activitySweep(args []string) int {
-	if len(args) != 1 {
-		return usage(nil, cli.UsageError{Flag: remote.ActivityWriteFlag + " sweep", Needs: "<base>", Usage: activityWriteUsage})
+	words, opts, code := activityArgs("sweep", args, 1, "self")
+	if code >= 0 {
+		return code
 	}
-	base := args[0]
-	// What --status reads of a cut, on stdin (remote.CutLines), read once: the lock is the
-	// sweep's caller's, and nothing changes it meanwhile.
-	in, _ := io.ReadAll(io.LimitReader(os.Stdin, 1<<20))
-	state := parseStatus(string(in))
+	self := 0
+	if s, ok := opts["self"]; ok {
+		if self = activityPid(s); self == 0 {
+			return usage(nil, cli.UsageError{Flag: remote.ActivityWriteFlag + " sweep --self", Word: s, Usage: activityWriteUsage})
+		}
+	}
+	sweepHeld(words[0], self)
+	return 0
+}
+
+// sweepHeld sweeps the records in base, its caller holding the lock that keeps a new operation
+// from starting there (the release lock exclusively, a push's sync lock): each record whose lock
+// it gets without waiting is an operation that ended with no end of its own (killed outright, a
+// reboot, Docker not answering past its switch), ended here as cut, where it was found as
+// --status finds it (sweptAt); a record's name around it that a process gone left is removed
+// with no line. The record of self (the caller's own, or the script's it runs under) is skipped:
+// its lock is held by the caller, and Locked would try it for its whole hold.
+func sweepHeld(base string, self int) {
+	var state *envState
 	g := activityLog()
 	for path, r := range activity.Records(base) {
+		if self != 0 && r.Pid == self && !r.Taken {
+			continue
+		}
 		if r.New || r.Taken {
 			if activity.Leftover(path, r) {
 				_ = os.Remove(path)
@@ -228,8 +244,14 @@ func activitySweep(args []string) int {
 		if locked || f == nil {
 			continue
 		}
+		if state == nil {
+			// Read once, at the first record to end: the lock is the caller's, and nothing that
+			// changes the state runs meanwhile.
+			st := sweepState(base)
+			state = &st
+		}
 		start, _ := activity.ReadRecord(path)
-		at, prev := sweptAt(base, start, state)
+		at, prev := sweptAt(base, start, *state)
 		g.End(path, time.Now(), func(l *activity.Line) {
 			l.Result, l.At, l.Took = activity.ResultCut, at, nil
 			if prev != "" {
@@ -238,13 +260,22 @@ func activitySweep(args []string) int {
 		})
 		f.Close()
 	}
-	return 0
+}
+
+// sweepState is what --status reads of a cut in base (remote.SweepState, run through sh, base
+// in its environment), parsed as --status parses it: one reading for both.
+func sweepState(base string) envState {
+	cmd := exec.Command("sh", "-c", remote.SweepState)
+	cmd.Env = append(os.Environ(), "base="+base)
+	out, _ := cmd.Output()
+	return parseStatus(string(out))
 }
 
 // ownMark says whether mark, what --status reads of an environment's data left incomplete, is
 // the operation start's own: a restore's mark for a restore, full or --no-code, a sync's (its
 // files a holder never settled included, which the release's own lock-taking settled before it
-// ran) for a release that syncs, its file written since the operation started. Another's (an
+// ran) for a release that syncs and a sync's holder, its file written since the operation
+// started. Another's (an
 // import's a restore runs on, a restore's a syncing release runs on, an earlier one no write
 // replaced) was there before it, and --status words it as its maker's. The file's time, never
 // the mark's since, which keeps the first mark's (markIncomplete).
@@ -257,7 +288,7 @@ func ownMark(base string, start activity.Line, mark *remote.Incomplete) bool {
 		if !mark.IsRestore() {
 			return false
 		}
-	case activity.KindRelease:
+	case activity.KindRelease, activity.KindSync, activity.KindReset:
 		if mark.IsRestore() || mark.IsImport() {
 			return false
 		}
@@ -289,10 +320,31 @@ func activatingID(base string) (id string, there bool) {
 // current with no activating mark (past its complete), or taken down, a first release marked
 // and failed with nothing current; else, an activation or a --no-code restore,
 // with its data left incomplete (a mark it left, ownMark), with what it stopped left down, or,
-// an activation, before its switch with nothing changed. None for another kind, or a --no-code
-// restore that left neither (its kind's own cut words).
+// an activation, before its switch with nothing changed. A sync's holder: a reset in its wipe,
+// its data left incomplete (its mark, or its files no holder settled), what it stopped itself
+// left down (its own lines, by its op, the sync's id), else before anything was copied; a push,
+// with what it stopped left down (the parent's stop lines), else before. None for another kind,
+// or a --no-code restore that left neither (its kind's own cut words).
 func sweptAt(base string, start activity.Line, state envState) (at, prev string) {
 	switch start.Kind {
+	case activity.KindSync, activity.KindReset:
+		// A reset cut in its wipe, by its file alone (WipingCut reads the lock, the sweeper's).
+		if start.Kind == activity.KindReset && fileExists(filepath.Join(base, remote.SyncWipingFile)) {
+			return activity.AtWipe, ""
+		}
+		switch {
+		case ownMark(base, start, state.mark):
+			return activity.AtData, ""
+		case state.leftOwnID != "" && state.leftOwnID == start.Op:
+			return activity.AtStopped, ""
+		}
+		return activity.AtBefore, ""
+	case activity.KindPush:
+		// The parent's: it changes no data there, and its own stops are plain stop lines.
+		if len(state.leftStops) > 0 {
+			return activity.AtStopped, ""
+		}
+		return activity.AtBefore, ""
 	case activity.KindRelease, activity.KindRollback, activity.KindRestore:
 		if a := state.cut; a != nil && start.Release != "" {
 			switch {
