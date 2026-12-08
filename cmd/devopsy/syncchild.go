@@ -625,6 +625,7 @@ func runSyncServices(cwd string, args []string) int {
 		return usage(nil, u)
 	}
 	projectDir, services, err := cli.SyncServices(cwd, os.Environ())
+	recordAlone := false
 	if err != nil {
 		if args[0] == "finish" && args[1] == "go" {
 			// Complete, but neither checked nor owned as its labels say (childFinish): nothing
@@ -635,18 +636,21 @@ func runSyncServices(cwd string, args []string) int {
 			}
 			return code
 		}
-		if args[0] != "settle" {
+		// A settle, and a finish that restores (abort, partial), go on with what the record says
+		// is down: whatever does not start again is named to the holder (childFinish).
+		verb, ok := map[string]string{"settle": "settling", "finish": "finishing"}[args[0]]
+		if !ok {
 			return failErr(err)
 		}
-		// What is down then is what the record says.
-		report.SayAll(report.WarnLevel, "", fmt.Errorf("settling with the record alone: %w", err))
+		report.SayAll(report.WarnLevel, "", fmt.Errorf("%s with the record alone: %w", verb, err))
 		if projectDir, err = cli.FindProjectDir(cwd); err != nil {
 			return failErr(err)
 		}
 		services = nil
+		recordAlone = true
 	}
 	base := filepath.Dir(cwd)
-	p := place{cwd: cwd, projectDir: projectDir, base: base}
+	p := place{cwd: cwd, projectDir: projectDir, base: base, recordAlone: recordAlone}
 	set := cli.DataStops(services, cli.SyncChild, "")
 	// The hooks' DEVOPSY_DATA_STOP: the labels' set, but what the record
 	// says is down at finish child partial and settle (recordHookEnv).
@@ -684,7 +688,11 @@ func runSyncServices(cwd string, args []string) int {
 // place is where a sync's child-side word runs: its directory in the
 // release (cwd), its project and the environment's directory, which stay
 // the same for the whole command.
-type place struct{ cwd, projectDir, base string }
+type place struct {
+	cwd, projectDir, base string
+	// recordAlone is a place whose labels did not read: what is down is what the record says.
+	recordAlone bool
+}
 
 // recordHookEnv is the hooks' environment with what the record says is down.
 func recordHookEnv(cwd string, services []cli.SyncService) []string {
@@ -909,7 +917,7 @@ func childFinish(p place, services []cli.SyncService, set []cli.Stopped, env []s
 	case "abort":
 		// A first release's services are not created on empty data: it
 		// does not go live.
-		if err := restoreServices(p.cwd, services, restoreOpts{fallback: cli.StoppedNames(set)}); err != nil {
+		if err := restoreServices(p.cwd, services, restoreOpts{fallback: cli.StoppedNames(set), recordAlone: p.recordAlone}); err != nil {
 			code = failErr(err)
 			leftStops = recordDown(p.cwd)
 		}
