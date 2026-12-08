@@ -1,8 +1,10 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -90,5 +92,31 @@ esac
 	if end.Result == activity.ResultRefused || end.Result == activity.ResultCancelled || len(end.Down) == 0 || len(notesOf(ls, activity.KindLeftDown, "shop/dev")) == 0 {
 		t.Errorf("an abort whose labels did not read, %v left down: the sync ends %s (%q), down %v, %d left-down notes\n%s",
 			down, end.Result, end.Msg, end.Down, len(notesOf(ls, activity.KindLeftDown, "shop/dev")), out)
+	}
+}
+
+// Review round 2 (Opus), bug: an entry the child has as another kind than the parent's is a
+// refusal before anything stops (kindMismatch, internals/syncs.md: it "refuses"), yet its error
+// is not marked where it is made, so the push ends failed in its stop step and the holder failed
+// in its copy. Marking it alone would not do: the push's refusals past pushChecks end through
+// fails (op.exit, failErr's 1), never exitRefusing, so the holder, answered abort, would still
+// end failed while the push ends refused.
+func TestReview2OpusEntryOfAnotherKindEndsRefused(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	// The child's entry is a file, the parent's a directory.
+	if err := os.RemoveAll(filepath.Join(s.mnt("dev"), "storage")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(s.mnt("dev"), "storage"), "a file\n", 0o644)
+	before := len(activityLines(t, host))
+	out, _ := s.run(nil, "@dev", "--sync", "--yes")
+	got := strings.Join(opsSummary(t, activityLines(t, host)[before:], 0), "\n")
+	if want := "sync start | push start | push end refused exit=" + strconv.Itoa(remote.PushRefusedExit) + " | sync end refused exit=1"; got != want {
+		t.Errorf("a sync refused for an entry of another kind:\n%s\nwant:\n%s\n%s", got, want, out)
 	}
 }
