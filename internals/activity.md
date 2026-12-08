@@ -65,6 +65,7 @@ The server's activity log, `/var/lib/devopsy/activity.log`, and `--activity`. Co
 ## Operations
 
 - A release, a rollback, a restore of either kind and a reload write a `start` once they hold the environment's release lock and one `end`, through the hidden `--activity-write` and the shell helpers of `activityHelpers`, defined only in those scripts: every other script would need the writer as a feature.
+- The activity of syncs is the named feature `activity-syncs`, found by a holder's `sync` or `reset` start, an `inherit` line, a `marked` or `cleared` note, an `act_start` naming `--parent` and the sweep's `--self`, which every script taking the release lock exclusively runs: an older writer refuses each as usage, which the scripts silence, so the lines would go unwritten.
 - `--activity-write` ignores INT, TERM, HUP and PIPE, prints nothing and exits 0 whatever the log did, but a `start` where no log is written (`ActivityOffExit`, the script then writing none): a group kill never cuts a line, and a script never fails for its log.
 - An operation's record, `.devopsy-activity.<kind>.<pid>` in its environment's directory, holds its start's fields and is locked on fd 4 for the script's life, made under its `.new` name, 0600 whatever the session's umask (it holds the session's claims), which the start renames once filled: a record without its lock is one whose operation ended.
 - Every call of the writer closes fd 4: the lock is the script's alone, and a writer outliving it would keep its operation running.

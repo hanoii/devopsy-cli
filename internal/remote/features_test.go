@@ -36,3 +36,16 @@ func TestServerReadyRefuseIsANamedFeature(t *testing.T) {
 		t.Errorf("the upload needs %s: %v", ServerReadyRefuseFeature, needs)
 	}
 }
+
+// Every script that takes the release lock exclusively sweeps with --self, which an older
+// writer refuses as usage the script silences: it needs activity-syncs, refused before
+// anything changes. A shared hold sweeps nothing and needs none.
+func TestExclusiveLockNeedsActivitySyncs(t *testing.T) {
+	t.Parallel()
+	if needs := Needs(releaseLock(false, false)); !slices.Contains(needs, ActivitySyncsFeature) {
+		t.Errorf("an exclusive release lock needs %v, not %s", needs, ActivitySyncsFeature)
+	}
+	if needs := Needs(releaseLock(true, false)); slices.Contains(needs, ActivitySyncsFeature) {
+		t.Errorf("a shared release lock needs %s: %v", ActivitySyncsFeature, needs)
+	}
+}
