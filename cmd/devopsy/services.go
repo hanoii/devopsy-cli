@@ -420,9 +420,6 @@ type restoreOpts struct {
 	fallback []string
 	// written are the services whose data the copy wrote.
 	written []string
-	// recordAlone starts what the record says was stopped whatever the labels, which did not
-	// read (services then nil).
-	recordAlone bool
 }
 
 // restoreServices starts what a sync or an import stopped and waits
@@ -484,13 +481,7 @@ func restoreServices(cwd string, services []cli.SyncService, o restoreOpts) erro
 		// outlive the sync.
 		if now, _ := readSyncRecord(cwd); now.first || !slices.Equal(now.make, left) {
 			now.first, now.make = false, left
-			var err error
-			if now.empty() {
-				err = removeIfThere(filepath.Join(filepath.Dir(cwd), syncState))
-			} else {
-				err = now.write(cwd)
-			}
-			if err != nil {
+			if err := now.save(cwd); err != nil {
 				errs = append(errs, err)
 			}
 		}
@@ -503,9 +494,7 @@ func restoreServices(cwd string, services []cli.SyncService, o restoreOpts) erro
 	// What a sync stopped comes back whatever its labels say now (an
 	// inherited variable may have changed them since a cut one), if the
 	// project still has it: compose start refuses a service it lacks.
-	if recorded && o.recordAlone {
-		stop = rec.stops
-	} else if recorded {
+	if recorded {
 		var names []string
 		for _, s := range services {
 			names = append(names, s.Name)

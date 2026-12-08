@@ -958,6 +958,9 @@ func TestActivityOfAFinishAbortWhoseLabelsDoNotRead(t *testing.T) {
 			s, host := activitySetup(t)
 			s.releaseProd(nil)
 			write(t, filepath.Join(s.dot, "capabilities", "data", "import"), "#!/bin/sh\ncat >/dev/null\n", 0o755)
+			// The finish hooks say what they are told is stopped.
+			hooks := filepath.Join(t.TempDir(), "hooks")
+			write(t, filepath.Join(s.dot, "capabilities", "data", "finish"), "#!/bin/sh\necho \"$1 $2 ${DEVOPSY_DATA_STOP:-}\" >> \""+hooks+"\"\n", 0o755)
 			if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
 				t.Fatalf("dev (%d):\n%s", code, out)
 			}
@@ -988,6 +991,10 @@ esac
 				t.Errorf("an abort whose labels did not read: %v down, the sync ends %s (%q), %d left-down notes\n%s", down, end.Result, end.Msg, len(notes), out)
 			case c.env != nil && (len(down) == 0 || end.Result != activity.ResultFailed || end.Step != "finish" || len(end.Down) == 0 || len(notes) != 1):
 				t.Errorf("an abort whose labels did not read, its start failing: %v down, the sync ends %s %s (%q) with down %v, %d left-down notes\n%s", down, end.Result, end.Step, end.Msg, end.Down, len(notes), out)
+			}
+			// The child's hook is told what its abort starts: what the sync stopped itself.
+			if h := readString(hooks); !regexp.MustCompile(`(?m)^child abort \S`).MatchString(h) {
+				t.Errorf("the finish child abort hook is told nothing stopped:\n%s", h)
 			}
 		})
 	}

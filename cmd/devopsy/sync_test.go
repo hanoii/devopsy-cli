@@ -5587,3 +5587,60 @@ func TestSyncHolderCutBeforeItsCopyMakesNothing(t *testing.T) {
 			left, notesOf(ls, activity.KindStartedAgain, "shop/dev"), next, docker)
 	}
 }
+
+// A finish abort with the record alone (its labels unread) starts only what its own sync
+// stopped, and leaves the rest of the record to whatever settles next: a prepare whose labels do
+// not read returns before its settle and stops nothing, so nothing else in the record is its
+// sync's. A holder killed while its copy wrote keeps its stops down, its files unsettled, as the
+// settle keeps them (TestSyncSettleKeepsKilledHolderStopsDown); a take killed outright keeps its
+// snapshot lines, which a settle starts. The child's labels are a value devopsy refuses
+// (devopsy.data=pause), which compose itself takes: the sync fails in its prepare.
+func TestSyncFinishAbortWithTheRecordAloneStartsOnlyItsOwn(t *testing.T) {
+	t.Parallel()
+	staged := func(t *testing.T, record string, files map[string]string, stopped string) (s *syncSetup, dev string) {
+		t.Helper()
+		s = newSyncSetup(t)
+		s.releaseProd(nil)
+		if out, code := s.run(nil, "@dev", "--release"); code != 0 {
+			t.Fatalf("release (%d):\n%s", code, out)
+		}
+		dev = filepath.Join(s.root, "shop", "dev")
+		write(t, filepath.Join(dev, remote.SyncStateFile), record, 0o644)
+		for name, text := range files {
+			write(t, filepath.Join(dev, name), text, 0o644)
+		}
+		write(t, s.log+".stopped.shop-dev", stopped, 0o644)
+		write(t, s.log+".shop-dev", "FAKE_APP=pause\n", 0o644)
+		s.logs()
+		return s, dev
+	}
+	t.Run("a killed holder's stops, its files unsettled", func(t *testing.T) {
+		t.Parallel()
+		s, dev := staged(t, "stop db\nstop app\nown 1.2 db\nown 1.2 app\n",
+			map[string]string{remote.SyncStartedFile: "devopsy@one:prod 1.2\n" + remote.WriterLine("db", 999999, "running") + "\n"}, "db\napp\n")
+		out, code := s.run(nil, "@dev", "--sync", "--yes")
+		docker, _ := s.logs()
+		if code == 0 {
+			t.Fatalf("the sync went through with labels that do not read: the case is not staged\n%s", out)
+		}
+		down := readString(s.log + ".stopped.shop-dev")
+		if strings.Contains(docker, "shop-dev compose -f "+filepath.Join(dev, "current", ".devopsy", "compose.yaml")+" start ") || !strings.Contains(down, "db\n") || !strings.Contains(down, "app\n") {
+			t.Errorf("the abort started what the killed holder stopped, on a copy that may be half the parent's (down: %q):\n%s\n%s", down, out, docker)
+		}
+		if rec := readString(filepath.Join(dev, remote.SyncStateFile)); !strings.Contains(rec, "stop db\n") || !strings.Contains(rec, "stop app\n") {
+			t.Errorf("the record no longer names what the killed holder stopped, its files still unsettled (%v): %q\n%s", fileExists(filepath.Join(dev, remote.SyncStartedFile)), rec, out)
+		}
+	})
+	t.Run("a killed take's lines", func(t *testing.T) {
+		t.Parallel()
+		s, dev := staged(t, "snapshot 20261201000000 db\n", nil, "db\n")
+		out, code := s.run(nil, "@dev", "--sync", "--yes")
+		if code == 0 {
+			t.Fatalf("the sync went through with labels that do not read: the case is not staged\n%s", out)
+		}
+		down, rec := readString(s.log+".stopped.shop-dev"), readString(filepath.Join(dev, remote.SyncStateFile))
+		if strings.Contains(down, "db\n") && !strings.Contains(rec, "snapshot 20261201000000 db\n") {
+			t.Errorf("db, which the killed take stopped, is still down and the record no longer names it (%q): no settle starts it\n%s", rec, out)
+		}
+	})
+}

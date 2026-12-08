@@ -225,31 +225,40 @@ func startSyncState(cwd string, first bool) error {
 
 // restoreOwnStops starts what a sync that wrote nothing stopped itself
 // (the record's own lines with its id: none when its prepare failed
-// before stopping, or another sync's) and keeps the rest recorded.
-func restoreOwnStops(cwd string) error {
+// before stopping, or another sync's) and keeps the rest recorded, for
+// whatever settles next. own are its own lines, started or not.
+func restoreOwnStops(cwd string) (own []string, err error) {
 	rec, ok := readSyncRecord(cwd)
 	id := os.Getenv(remote.SyncIDEnv)
 	if !ok || id == "" || rec.ownID != id {
-		return nil
+		return nil, nil
 	}
-	own := rec.own
+	own = rec.own
 	s, err := planStarts(cwd, own, startOpts{exited: true})
 	if err != nil {
-		return err
+		return own, err
 	}
 	if len(s.start) > 0 {
 		report.Info("starting " + strings.Join(s.start, ", ") + ": nothing was written into their data")
 		if err := s.startWaiting(cwd); err != nil {
-			return err
+			return own, err
 		}
 	}
 	rec.stops = slices.DeleteFunc(rec.stops, func(name string) bool { return slices.Contains(own, name) })
 	rec.own, rec.ownID = nil, ""
+	return own, rec.save(cwd)
+}
+
+// save writes the record, or removes it once it holds no line (empty).
+func (rec syncRecord) save(cwd string) error {
+	if rec.empty() {
+		return removeIfThere(filepath.Join(filepath.Dir(cwd), syncState))
+	}
 	return rec.write(cwd)
 }
 
-// empty is whether the record holds no line: the one test of whether it goes (removeIfThere)
-// rather than being written.
+// empty is whether the record holds no line: the one test of whether it goes rather than being
+// written (save).
 func (rec syncRecord) empty() bool {
 	return !rec.first && len(rec.stops)+len(rec.own)+len(rec.make)+len(rec.snaps)+len(rec.writers) == 0
 }
@@ -365,10 +374,7 @@ func settleStops(cwd, base string) error {
 		// A first line with no sync's files is a leftover: no settle reads it.
 		rec.first = false
 	}
-	if rec.empty() {
-		return removeIfThere(filepath.Join(filepath.Dir(cwd), syncState))
-	}
-	return rec.write(cwd)
+	return rec.save(cwd)
 }
 
 // ranOnData records in the data's history what the current release's
@@ -415,13 +421,7 @@ func releaseRecord(cwd, how, next string) error {
 		down = startLeftDown(cwd, intersect(names, rec.stops))
 		rec.stops = slices.DeleteFunc(rec.stops, func(s string) bool { return slices.Contains(names, s) && !slices.Contains(down, s) })
 	}
-	var err error
-	if rec.empty() {
-		err = removeIfThere(filepath.Join(filepath.Dir(cwd), syncState))
-	} else {
-		err = rec.write(cwd)
-	}
-	if err != nil {
+	if err := rec.save(cwd); err != nil {
 		return err
 	}
 	return leftDown(filepath.Dir(cwd), down)

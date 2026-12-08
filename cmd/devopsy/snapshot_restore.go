@@ -1063,8 +1063,12 @@ func snapshotRestored(cwd string, p snapshotPaths, snap string) error {
 			return leftDown(p.base, down)
 		}
 	}
-	if err := os.Remove(filepath.Join(p.base, syncState)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+	// Every stop line started: what else the record holds stays (save).
+	if rec, ok := readSyncRecord(cwd); ok {
+		rec.stops, rec.own, rec.ownID = nil, nil, ""
+		if err := rec.save(cwd); err != nil {
+			return err
+		}
 	}
 	report.Info("the restore of snapshot " + id + " is complete")
 	return nil

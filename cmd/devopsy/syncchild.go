@@ -915,9 +915,21 @@ func childFinish(p place, services []cli.SyncService, set []cli.Stopped, env []s
 			leftStops = recordDown(p.cwd)
 		}
 	case "abort":
+		if p.recordAlone {
+			// Its labels unread: only what this sync stopped itself starts again (a prepare
+			// that did not read them settled nothing and stopped nothing), the rest of the
+			// record left to whatever settles next; the hook told what it starts.
+			own, err := restoreOwnStops(p.cwd)
+			hookEnv = dataHookEnv(services, own)
+			if err != nil {
+				code = failErr(err)
+				leftStops = own
+			}
+			break
+		}
 		// A first release's services are not created on empty data: it
 		// does not go live.
-		if err := restoreServices(p.cwd, services, restoreOpts{fallback: cli.StoppedNames(set), recordAlone: p.recordAlone}); err != nil {
+		if err := restoreServices(p.cwd, services, restoreOpts{fallback: cli.StoppedNames(set)}); err != nil {
 			code = failErr(err)
 			leftStops = recordDown(p.cwd)
 		}
@@ -936,12 +948,11 @@ func childFinish(p place, services []cli.SyncService, set []cli.Stopped, env []s
 			}
 		}
 		if !fileExists(filepath.Join(p.base, remote.SyncTakenFile)) {
-			if err := restoreOwnStops(p.cwd); err != nil {
+			if own, err := restoreOwnStops(p.cwd); err != nil {
 				code = failErr(err)
 				// What it stopped itself and could not start again; the rest stays down by
 				// design, under the mark.
-				rec, _ := readSyncRecord(p.cwd)
-				leftStops = rec.own
+				leftStops = own
 			}
 		}
 		// A reset cut in its wipe took every container: nothing stays down that it stopped.
