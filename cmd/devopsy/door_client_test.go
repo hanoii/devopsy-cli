@@ -528,8 +528,11 @@ func loadRefusedBy(t *testing.T) (base, rel string, env []string, exit string) {
 	rel = filepath.Join(base, "releases", "1")
 	write(t, filepath.Join(rel, remote.CodeDir, ".devopsy", "compose.yaml"), "services:\n  web:\n    image: busybox:1.37\n", 0o644)
 	write(t, filepath.Join(rel, remote.TargetEnvFile), "COMPOSE_PROJECT_NAME='shop-prod'\nDEVOPSY_PROJECT='shop'\nDEVOPSY_ENVIRONMENT='prod'\n", 0o644)
-	// The images the release fetched, as its listing has them: --check-images compares them.
-	write(t, filepath.Join(rel, images.ListFile), "busybox:1.37\tsha256:"+strings.Repeat("1", 64)+"\tweb\n", 0o644)
+	// The images the release fetched, as its listing has them: --check-images compares them, and
+	// a rollback's --images restore against releases/2's, the release it leaves.
+	for _, r := range []string{rel, filepath.Join(base, "releases", "2")} {
+		write(t, filepath.Join(r, images.ListFile), "busybox:1.37\tsha256:"+strings.Repeat("1", 64)+"\tweb\n", 0o644)
+	}
 	bin := t.TempDir()
 	exit = filepath.Join(t.TempDir(), "exit")
 	// docker is the door's client, and devopsy the one a listing runs (images.ListCompose).
@@ -557,7 +560,8 @@ exit $(cat `+exit+`)
 // so the script's activity tells refused, busy and failed apart. That holds for a check that
 // loads in its own process, for --check-names, which leaves only compose's own failure to the
 // release's up, and for one that lists the release through a devopsy of its own (--images
-// check, --check-images: the listing's load's kind written for it, images.LoadKindEnv). The door
+// check, a rollback's --images restore, --check-images: the listing's load's kind told for it,
+// images.LoadKindEnv). The door
 // says it, and the check only the outcome after it, as info: one refusal, one error.
 func TestChecksExitByTheirLoadsKind(t *testing.T) {
 	t.Parallel()
@@ -567,8 +571,9 @@ func TestChecksExitByTheirLoadsKind(t *testing.T) {
 	for _, check := range [][]string{
 		{remote.CheckStartFlag}, {"--missing-vars"}, {"--check-mounts"}, {"--prepare-release"},
 		{"--check-names", "<base>"}, {"--images", "--name", "shop-prod", "check", "<rel>"}, {cli.CheckImagesFlag},
+		{"--images", "--name", "shop-prod", "restore", "<rel>", "<base>/releases/2"},
 	} {
-		t.Run(check[0], func(t *testing.T) {
+		t.Run(strings.Join(check, " "), func(t *testing.T) {
 			t.Parallel()
 			base, rel, env, exit := loadRefusedBy(t)
 			args := strings.Fields(strings.NewReplacer("<base>", base, "<rel>", rel).Replace(strings.Join(check, " ")))

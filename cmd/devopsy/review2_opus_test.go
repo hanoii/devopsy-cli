@@ -9,14 +9,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
-
-	"github.com/hanoii/devopsy-cli/internal/images"
-	"github.com/hanoii/devopsy-cli/internal/remote"
 )
 
 // copyRefusals are buildx 0.37.2's words for a claim's copy (imagetools create, copyImage) from
@@ -90,33 +85,5 @@ func TestReview2BuildxCopySaysABlobsRefusal(t *testing.T) {
 				t.Errorf("read as kind %d, want %d (refused), buildx saying:\n%s", k, refusedToFix, said)
 			}
 		})
-	}
-}
-
-// BUG (review 2): --images restore is a check a rollback's script runs before its switch
-// (img_checked restore, read by fr_checked, remote.CheckRefusedExit's list names it), and it
-// lists the release through a devopsy of its own as --images check does, but it exits 1 for
-// every failure but the rebuild's and its own refusal: a project user's rollback whose listing's
-// load the door refused, or whose wait for the uids ran out, ends `failed` where --images check
-// on the same load ends `refused` or `busy` (kindExit). The branch's rule is that every check
-// exits by its load's kind.
-func TestReview2ImagesRestoreExitsByItsLoadsKind(t *testing.T) {
-	t.Parallel()
-	if syscall.Access(dockerSocket, 2) == nil {
-		t.Skip("this user reaches Docker's socket: its docker is no door")
-	}
-	base, rel, env, exit := loadRefusedBy(t)
-	// The release the rollback leaves, as its listing has it.
-	from := filepath.Join(base, "releases", "2")
-	write(t, filepath.Join(from, images.ListFile), "busybox:1.37\tsha256:"+strings.Repeat("1", 64)+"\tweb\n", 0o644)
-	for _, c := range []struct{ door, want int }{
-		{doorAskRefused, remote.CheckRefusedExit},
-		{doorWaitRanOut, remote.LockGaveUpExit},
-	} {
-		write(t, exit, strconv.Itoa(c.door)+"\n", 0o644)
-		out, got := runDevopsy(t, filepath.Join(rel, remote.CodeDir), env, "--images", "--name", "shop-prod", "restore", rel, from)
-		if got != c.want {
-			t.Errorf("--images restore, the door's exit %d for its listing's load: exit %d, want %d, said:\n%s", c.door, got, c.want, out)
-		}
 	}
 }
