@@ -64,7 +64,7 @@ Its keys come in this order, each where it has a value:
 | `phase` | `start`, `end`, or `note` (a line within an operation); an operation of one line has its `end` alone |
 | `result` | on an end, below |
 | `step`, `exit` | on an end that is not `ok`: the step it failed in and its exit code |
-| `at` | on a `cut` end: where it was cut off, `switch` (past its switch), `restart` (bringing the release before back after a failure), `live` (once live, what follows its switch, its after steps and the prune, left), `down` (a first release whose run step failed, cut off as it was taken down: nothing is current), `data` (its data left incomplete), `wipe` (a reset in its wipe: only a reset completes it), `copied` (a sync or a reset past its complete copy: the data is the parent's, its run step may not have run), `stopped` (with what it stopped down) or `before` (before its switch, nothing live changed); a `--no-code` restore's is `data` or `stopped`, or none |
+| `at` | on a `cut` end: where it was cut off, `switch` (past its switch), `restart` (bringing the release before back after a failure), `live` (once live, what follows its switch, its after steps and the prune, left), `down` (a first release whose run step failed, cut off as it was taken down: nothing is current), `data` (its data left incomplete, an import's too), `wipe` (a reset in its wipe: only a reset completes it), `copied` (a sync or a reset past its complete copy: the data is the parent's, its run step may not have run), `stopped` (with what it stopped down), `tars` (a snapshot past its stopped pass, not yet in place: the next snapshot here finishes or removes it), `taken` (a snapshot in place, its pruning left) or `before` (before its switch, or before anything changed); a `--no-code` restore's is `data` or `stopped`, or none |
 | `env` | the environment, as its directory under the release root: `<project>/[<instance>/]<environment>`; none for the server's own |
 | `release`, `snapshot` | the release and the snapshot it is on, by id |
 | `service` | the service it is on, by name |
@@ -167,6 +167,17 @@ the child to the child's own end.
 | `cleared` | a note, when that mark is removed | `mark cleared: <why it was there>` |
 | `started-again` | a note, when services an earlier operation left down (cut off, or unable to start or make them) are started or made again | `<services> started again, left down by an earlier operation`, or `left stopped by snapshot <id>, cut off` |
 | `writer-ended` | a note, when an import's writer left running is ended | `the writer an import of <service> left running ended` |
+| `export` | as an `--export` on a target starts and ends | `the export of <service>'s data started`, `<service>'s data exported`, or how it ended |
+| `import` | as an `--import` on a target starts and ends | `the import of <service>'s data started`, `<service>'s data imported`, or how it ended |
+| `import-resolved` | as an `--import <service> --resolved` starts and ends | `resolving the import of <service> started`, `the import of <service> resolved: its data accepted as it is`, or how it ended |
+| `snapshot` | as a `--snapshot` starts and ends | `a snapshot started`, `snapshot <snapshot> of <release> taken`, or how it ended |
+| `release-snapshot` | as a release snapshot's tars and the pruning after them start and end, once its release's activation left them running | `release snapshot <snapshot> of <release>: its tars started`, `done`, or how they ended |
+| `snapshot-remove` | as a `--snapshots remove` starts and ends | `removing snapshots <ids>`, `snapshots <ids> removed`, or how it ended and which it removed |
+| `snapshot-export` | as a `--snapshots export` starts and ends | `the export of snapshot <snapshot> started`, `snapshot <snapshot> exported`, or how it ended |
+| `snapshot-import` | as a `--snapshots import` starts and ends | `the import of a snapshot started`, `a snapshot imported as <snapshot>`, or how it ended |
+| `snapshot-finished` | a note, when a snapshot cut off past its stopped pass is finished by the next snapshot or release snapshot | `snapshot <snapshot>, cut off past its stopped pass, finished` |
+| `snapshot-dropped` | a note, when a snapshot cut off before it was complete is removed | `snapshot <snapshot>, cut off before it was complete, removed` |
+| `snapshot-pruned` | a note, when pruning removes a snapshot past its keep, or a release snapshot whose release is gone | `snapshot <snapshot> pruned past keep`, or `release snapshot <snapshot> pruned: its release <release> is gone` |
 
 `changed` names the setup's items as `--server-setup` shows them (for
 example `socket buffers`, `daemon.json's logs`, `Docker's restart`).

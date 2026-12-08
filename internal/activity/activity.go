@@ -72,6 +72,11 @@ const (
 	AtWipe = "wipe"
 	// AtCopied is a sync's holder or a reset cut past its complete copy, its finish accepted.
 	AtCopied = "copied"
+	// AtTars is a snapshot cut off past its stopped pass, its directory not yet renamed into
+	// place: the next holder of the snapshot lock finishes or removes it.
+	AtTars = "tars"
+	// AtTaken is a snapshot cut off once in place: its pruning may not have run.
+	AtTaken = "taken"
 )
 
 // Line is one line of the log, its keys in this order, the time first. Every field but T,
@@ -198,6 +203,22 @@ const (
 	KindCleared      = "cleared"
 	KindStartedAgain = "started-again"
 	KindWriterEnded  = "writer-ended"
+	// The data's operations: one service's data out (--export) and in (--import), an import
+	// accepted as it is (--import --resolved); a snapshot taken (--snapshot), a release
+	// snapshot's tars and pruning, snapshots removed, exported and imported.
+	KindExport          = "export"
+	KindImport          = "import"
+	KindImportResolved  = "import-resolved"
+	KindSnapshot        = "snapshot"
+	KindReleaseSnapshot = "release-snapshot"
+	KindSnapshotRemove  = "snapshot-remove"
+	KindSnapshotExport  = "snapshot-export"
+	KindSnapshotImport  = "snapshot-import"
+	// Notes of what a holder of the snapshot lock settles and prunes: a snapshot cut off past its
+	// stopped pass finished, one cut off before it was complete removed, one pruned.
+	KindSnapshotFinished = "snapshot-finished"
+	KindSnapshotDropped  = "snapshot-dropped"
+	KindSnapshotPruned   = "snapshot-pruned"
 )
 
 // The mark codes a marked or cleared note carries (Line.Mark), remote.IncompleteLine's: a copy
@@ -307,6 +328,119 @@ var Kinds = []Kind{
 		return w + "left down by an earlier operation"
 	}},
 	{KindWriterEnded, func(l Line) string { return "the writer an import of " + l.Service + " left running ended" }},
+	{KindExport, dataWords},
+	{KindImport, dataWords},
+	{KindImportResolved, dataWords},
+	{KindSnapshot, dataWords},
+	{KindReleaseSnapshot, dataWords},
+	{KindSnapshotRemove, removalWords},
+	{KindSnapshotExport, dataWords},
+	{KindSnapshotImport, dataWords},
+	{KindSnapshotFinished, func(l Line) string { return "snapshot " + l.Snapshot + ", cut off past its stopped pass, finished" }},
+	{KindSnapshotDropped, func(l Line) string { return "snapshot " + l.Snapshot + ", cut off before it was complete, removed" }},
+	{KindSnapshotPruned, func(l Line) string {
+		if l.Release != "" {
+			return "release snapshot " + l.Snapshot + " pruned: its release " + l.Release + " is gone"
+		}
+		return "snapshot " + l.Snapshot + " pruned past keep"
+	}},
+}
+
+// dataSubject names a data operation l in words, and how it says it went through: the export
+// or the import of a service's data, resolving an import, a snapshot taken, a release
+// snapshot's tars, a snapshot exported or imported.
+func dataSubject(l Line) (s, done string) {
+	of := func(id string) string {
+		if id == "" {
+			return ""
+		}
+		return " of " + id
+	}
+	switch l.Kind {
+	case KindExport:
+		return "the export of " + l.Service + "'s data", l.Service + "'s data exported"
+	case KindImport:
+		return "the import of " + l.Service + "'s data", l.Service + "'s data imported"
+	case KindImportResolved:
+		return "resolving the import of " + l.Service, "the import of " + l.Service + " resolved: its data accepted as it is"
+	case KindSnapshot:
+		if l.Snapshot == "" {
+			return "the snapshot" + of(l.Release), "a snapshot" + of(l.Release) + " taken"
+		}
+		return "snapshot " + l.Snapshot + of(l.Release), "snapshot " + l.Snapshot + of(l.Release) + " taken"
+	case KindReleaseSnapshot:
+		s = "release snapshot " + l.Snapshot + of(l.Release) + ": its tars"
+		return s, s + " done"
+	case KindSnapshotExport:
+		return "the export of snapshot " + l.Snapshot, "snapshot " + l.Snapshot + " exported"
+	case KindSnapshotImport:
+		if l.Snapshot == "" {
+			return "the import of a snapshot", "a snapshot imported"
+		}
+		return "the import of a snapshot", "a snapshot imported as " + l.Snapshot
+	}
+	return l.Kind, l.Kind + " done"
+}
+
+// dataWords are the words of a data operation's start and end (dataSubject).
+func dataWords(l Line) string {
+	s, done := dataSubject(l)
+	if l.Phase == PhaseStart {
+		if l.Kind == KindSnapshot {
+			// Its id comes once it holds the locks: a snapshot starts unnamed.
+			s = strings.Replace(s, "the snapshot", "a snapshot", 1)
+		}
+		return s + " started"
+	}
+	switch l.Result {
+	case ResultOK:
+		return done
+	case ResultLiveServicesDown:
+		return done + ", but " + strings.Join(l.Down, ", ") + " did not start again" + exitWords(l)
+	case ResultRefused:
+		return s + " refused before anything changed"
+	case ResultCancelled:
+		if l.Kind == KindImport || l.Kind == KindImportResolved {
+			// Cancelled only before its first write: past it, an interrupt fails it.
+			return s + " cancelled before anything changed" + exitWords(l)
+		}
+		return s + " cancelled" + exitWords(l)
+	case ResultBusy:
+		return s + " gave up waiting for a lock, nothing changed"
+	case ResultCut:
+		return CutWords(l)
+	}
+	w := s + " failed" + exitWords(l)
+	if len(l.Down) > 0 {
+		// What it stopped and could not start again.
+		w += ", " + strings.Join(l.Down, ", ") + " did not start again"
+	}
+	return w
+}
+
+// removalWords are the words of a removal of snapshots: the ids asked for on its start (Changed),
+// the ids removed on its end.
+func removalWords(l Line) string {
+	if l.Phase == PhaseStart {
+		return "removing snapshots " + listWords(l)
+	}
+	removed := ", nothing removed"
+	if len(l.Changed) > 0 {
+		removed = ", after it removed " + listWords(l)
+	}
+	switch l.Result {
+	case ResultOK:
+		return "snapshots " + listWords(l) + " removed"
+	case ResultRefused:
+		return "removing snapshots refused" + removed
+	case ResultCancelled:
+		return "removing snapshots cancelled" + exitWords(l) + removed
+	case ResultBusy:
+		return "removing snapshots gave up waiting for a lock" + removed
+	case ResultCut:
+		return CutWords(l)
+	}
+	return "removing snapshots failed" + exitWords(l) + removed
 }
 
 // other is a sync's other side as a line names it, "its parent" or "the child" where it has
@@ -512,6 +646,8 @@ func CutWords(l Line) string {
 	switch l.Kind {
 	case KindSync, KindReset, KindPush:
 		return syncCutWords(l)
+	case KindExport, KindImport, KindImportResolved, KindSnapshot, KindReleaseSnapshot, KindSnapshotRemove, KindSnapshotExport, KindSnapshotImport:
+		return dataCutWords(l)
 	}
 	s := subject(l)
 	switch l.At {
@@ -562,6 +698,41 @@ func syncCutWords(l Line) string {
 			return s + " was cut off with nothing left stopped: what reached the child, its own end says"
 		}
 		return s + " was cut off before anything was copied: nothing changed"
+	}
+	return s + " was cut off"
+}
+
+// dataCutWords is CutWords for the data's operations: what it stopped left down, an import cut
+// in its write (its mark), a snapshot cut in its tars or once in place, or before anything
+// changed.
+func dataCutWords(l Line) string {
+	s, _ := dataSubject(l)
+	switch l.Kind {
+	case KindReleaseSnapshot:
+		s = "release snapshot " + l.Snapshot
+		if l.Release != "" {
+			s += " of " + l.Release
+		}
+	case KindSnapshotRemove:
+		s = "removing snapshots " + listWords(l)
+	}
+	switch l.At {
+	case AtStopped:
+		return s + " was cut off with what it stopped down: the next release, sync, import or snapshot here starts it"
+	case AtData:
+		return s + " was cut off in its write: nothing runs on it until an import of " + l.Service + " completes"
+	case AtTars:
+		return s + " was cut off in its tars: the next snapshot here finishes or removes it"
+	case AtTaken:
+		return s + " was cut off once taken: its pruning may not have run"
+	case AtBefore:
+		switch l.Kind {
+		case KindExport:
+			return s + " was cut off with nothing left stopped: nothing changed"
+		case KindImport:
+			return s + " was cut off before its first write: nothing changed"
+		}
+		return s + " was cut off before it stopped anything: nothing changed"
 	}
 	return s + " was cut off"
 }
