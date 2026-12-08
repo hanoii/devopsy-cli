@@ -42,6 +42,7 @@ func run() int {
 	// (remote.ProofEnv): this devopsy's own lines are proven with it, and nothing it runs gets it.
 	takeProof()
 	takeCheckCodes()
+	takeLoadKind()
 	color := styleFor(os.Stderr).on
 	args := os.Args[1:]
 	// Before anything reads a project or the environment: every word here is a
@@ -376,6 +377,7 @@ func run() int {
 	}
 
 	plan, err := cli.Build(cwd, args, os.Environ())
+	tellLoadKind(err)
 	var exitErr *cli.ExitError
 	var output *cli.Output
 	switch {

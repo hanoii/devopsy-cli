@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/door"
+	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
@@ -182,7 +183,23 @@ func doorKindOf(err error) doorKind {
 	case errors.As(err, new(*report.Refusal)), errors.As(err, new(*door.Refusal)):
 		return refusedToFix
 	}
+	// A listing's devopsy's load, its kind written for it (tellLoadKind).
+	if lf := (*images.LoadFailed)(nil); errors.As(err, &lf) {
+		if k, ok := kindOfExit(lf.Code); ok {
+			return k
+		}
+	}
 	return couldNotTell
+}
+
+// kindOfExit is the kind code is the door's exit for (kindExits), ok unset for none of them.
+func kindOfExit(code int) (k doorKind, ok bool) {
+	for kind, c := range kindExits {
+		if c == code {
+			return doorKind(kind), true
+		}
+	}
+	return 0, false
 }
 
 // forNow marks an error as a refusal of the moment, which the same request passes when asked

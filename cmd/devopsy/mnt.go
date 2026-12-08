@@ -18,6 +18,7 @@ import (
 	"syscall"
 
 	"github.com/hanoii/devopsy-cli/internal/cli"
+	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
@@ -580,6 +581,29 @@ var checkCodes bool
 func takeCheckCodes() {
 	checkCodes = os.Getenv(remote.CheckCodesEnv) != ""
 	os.Unsetenv(remote.CheckCodesEnv)
+}
+
+// loadKind is the file a listing's caller named for this devopsy's load's kind
+// (images.LoadKindEnv), taken out of the environment first thing (takeLoadKind).
+var loadKind string
+
+// takeLoadKind takes images.LoadKindEnv out of the environment: nothing this devopsy runs (the
+// env capability, compose, another devopsy) gets it.
+func takeLoadKind() {
+	loadKind = os.Getenv(images.LoadKindEnv)
+	os.Unsetenv(images.LoadKindEnv)
+}
+
+// tellLoadKind writes err's kind, a load's failure (cli.Build), as its door's code (kindExits)
+// into the file a listing named (loadKind), for the check that listed to exit by it (kindExit,
+// images.LoadFailed); nothing without one, or without a failure.
+func tellLoadKind(err error) {
+	if loadKind == "" || err == nil || errors.As(err, new(*cli.Output)) {
+		return
+	}
+	if werr := os.WriteFile(loadKind, []byte(strconv.Itoa(kindExits[doorKindOf(err)])), 0o600); werr != nil {
+		report.Debug("the load's kind, for its listing: " + werr.Error())
+	}
 }
 
 // lockGaveUp marks err, a command's first act's, as remote.LockGaveUpExit when it is a lock wait

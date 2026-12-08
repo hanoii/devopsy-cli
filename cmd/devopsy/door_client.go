@@ -593,12 +593,7 @@ func exitKind(err error) (k doorKind, ok bool) {
 	if !errors.As(err, &ee) {
 		return 0, false
 	}
-	for kind, code := range kindExits {
-		if code == ee.ExitCode() {
-			return doorKind(kind), true
-		}
-	}
-	return 0, false
+	return kindOfExit(ee.ExitCode())
 }
 
 // doorSaid is a refusal of kind k the door said, as this side's outcome of it (what, said as

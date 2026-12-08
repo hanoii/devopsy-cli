@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -202,6 +203,21 @@ const VersionLabel = "org.opencontainers.image.version"
 // wrote.
 const NoReleaseComposeEnv = "DEVOPSY_INTERNAL_NO_RELEASE_COMPOSE"
 
+// LoadKindEnv names a file the listing's devopsy writes, when its load of the project fails, the
+// code of that failure's kind into (the door's codes for its kinds, cmd/devopsy's kindExits):
+// a file, never its exit, which is compose's own once the load passed, any code at all.
+const LoadKindEnv = "DEVOPSY_INTERNAL_LOAD_KIND"
+
+// LoadFailed is a listing whose devopsy's load of the project failed, Code that failure's kind
+// as it wrote it (LoadKindEnv), so a check exits by the kind as for its own load's.
+type LoadFailed struct {
+	Code int
+	Err  error
+}
+
+func (e *LoadFailed) Error() string { return e.Err.Error() }
+func (e *LoadFailed) Unwrap() error { return e.Err }
+
 // ListCompose lists the services a release runs: compose config in its
 // code, through the server's devopsy (its environment loaded, like any
 // command there), with the release script's variables, without devopsy's
@@ -279,14 +295,27 @@ func activeOf(all, plain []Service) ([]Service, error) {
 // (a raw "error while interpolating" line would stand apart from what it fails), devopsy's own
 // lines passed on to said as they were said; on a success all of it passes on to said (compose's
 // warnings), devopsy's lines as said's own (the session's proof).
+//
+// The load's failure keeps its kind (LoadFailed), read from the file its devopsy wrote it into.
 func listCompose(rel string, door bool, said report.Prover, args ...string) ([]Service, error) {
+	kind, err := os.CreateTemp("", "devopsy-load-*")
+	if err != nil {
+		return nil, err
+	}
+	kind.Close()
+	defer os.Remove(kind.Name())
 	var out bytes.Buffer
 	cmd := exec.Command("devopsy", args...)
 	cmd.Dir = filepath.Join(rel, codeDir)
-	cmd.Env = append(os.Environ(), NoReleaseComposeEnv+"=1")
+	cmd.Env = append(os.Environ(), NoReleaseComposeEnv+"=1", LoadKindEnv+"="+kind.Name())
 	cmd.Stdout = &out
 	h, err := heldRun(cmd, true)
 	if err := composeSaid(h, err, said); err != nil {
+		if b, _ := os.ReadFile(kind.Name()); len(b) > 0 {
+			if code, cerr := strconv.Atoi(strings.TrimSpace(string(b))); cerr == nil {
+				return nil, &LoadFailed{Code: code, Err: err}
+			}
+		}
 		return nil, err
 	}
 	svcs, err := ParseComposeConfig(out.Bytes(), doorBuildsIn(rel, door))

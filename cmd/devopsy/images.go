@@ -289,10 +289,11 @@ func runImages(args []string) int {
 		if len(rest) != 1 {
 			return imagesUsage(words, "<release>")
 		}
+		// A check: a failure exits by its kind, its listing's load's included (kindExit).
 		if err := s.Check(rest[0]); errors.Is(err, images.ErrRefused) {
 			return checkCode(remote.CheckRefusedExit)
 		} else if err != nil {
-			return 1
+			return kindExit(err, 1)
 		}
 	case "record":
 		if len(rest) < 1 || len(rest) > 2 {
