@@ -356,9 +356,9 @@ func removeSnapshot(ctx context.Context, cwd string, p snapshotPaths, id string)
 // removed on its end, its record learning each as it goes: ok when all went; refused when none
 // went and each was refused; busy, exit 75, when none went, none failed and a wait for the image
 // lock gave up, since nothing changed; failed else. A signal or its session gone stops it
-// between ids and ends its wait: cancelled before the first went, failed past it. Its prune, past
-// the ids, has an interrupt of its own: one there ends its wait and skips the rest, which the
-// next take, removal or --gc prunes, the removal ending by what went.
+// between ids and ends its wait: cancelled before the first went, failed past it. One taken once
+// the last id went, or during the prune that follows, skips the rest of the prune, which the next
+// take, removal or --gc prunes, the removal ending by what went.
 func runSnapshotsRemove(cwd string, p snapshotPaths, ids []string) int {
 	ctx, stop := interruptible()
 	defer stop()
@@ -384,13 +384,11 @@ func runSnapshotsRemove(cwd string, p snapshotPaths, ids []string) int {
 		return op.fail(fmt.Errorf("%w: %s", errInterrupted, removedWords(removed)))
 	}
 	// The release snapshots whose release is gone go with a removal that removed one of its own:
-	// a refused or busy removal removes nothing. Every asked id tried, the prune is interruptible
-	// on its own (an interrupt during the last id cuts nothing): a dead session never holds the
-	// snapshot lock through its wait.
+	// a refused or busy removal removes nothing. Under the removal's own interrupt: one taken
+	// during the last id, which cut nothing, skips the prune, and one during it ends its wait and
+	// skips the rest, so a dead session never holds the snapshot lock through a wait.
 	if len(removed) > 0 {
-		pctx, pstop := interruptible()
-		pruneGone(p, (&snapshotRemoval{ctx: pctx, cwd: cwd, p: p, wait: 10 * time.Minute}).remove)
-		pstop()
+		pruneGone(p, (&snapshotRemoval{ctx: ctx, cwd: cwd, p: p, wait: 10 * time.Minute}).remove)
 	}
 	err, code := removalEnd(len(ids), removed, r.refusal, r.failure, r.wait)
 	if err == nil {
