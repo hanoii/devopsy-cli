@@ -1,0 +1,49 @@
+package main
+
+import (
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/hanoii/devopsy-cli/internal/remote"
+)
+
+// Review 3 bug: a data hook's own import of a custom service inside its sync brings the service
+// up for its import (upFor) and, where the record keeps it down (prior.stops), leaves it up:
+// complete skips its down() for a service in the record, a plain import's rule (its
+// restoreServices then starts the whole record), while inside its sync it starts only what it
+// stopped itself. The sync then ends partial, and db runs on its data under the mark, the record
+// still naming it stopped.
+func TestReview3OpusAHooksImportLeavesUpWhatTheRecordKeepsDown(t *testing.T) {
+	t.Parallel()
+	s, _ := activitySetup(t)
+	caps := filepath.Join(s.dot, "capabilities", "data")
+	write(t, filepath.Join(caps, "export"), "#!/bin/sh\necho \"dump of $1\"\n", 0o755)
+	// app's import hook imports db itself (its stream carries db's dump too), which completes,
+	// then fails loading app: the sync's copy does not complete.
+	write(t, filepath.Join(caps, "import"), "#!/bin/sh\ncat >/dev/null\n[ \"$1\" = app ] || exit 0\nprintf 'rows\\n' | devopsy --import db --yes || exit 9\necho \"own import done\" >>\"$DOCKER_LOG\"\nexit 1\n", 0o755)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	// The parent streams app alone; the child imports db as a stream too, its hook's own.
+	write(t, s.log+".shop-prod", "FAKE_APP=stream\nFAKE_DB=keep\n", 0o644)
+	write(t, s.log+".shop-dev", "FAKE_APP=stream\nFAKE_DB=stream\n", 0o644)
+	dev := filepath.Join(s.root, "shop", "dev")
+	// An earlier sync's mark, and db, which it left stopped, kept down by it.
+	write(t, filepath.Join(dev, remote.SyncIncompleteFile), remote.IncompleteLine("2026-11-30 09:00:00", "devopsy@one:prod", remote.IncompleteCopy, "the copy from devopsy@one:prod was cut: the data is partly the parent's, partly what it was", ""), 0o644)
+	write(t, filepath.Join(dev, remote.SyncStateFile), "stop db\n", 0o644)
+	write(t, s.log+".stopped.shop-dev", "db\n", 0o644)
+	s.logs()
+	out, code := s.run(nil, "@dev", "--sync", "--yes")
+	d, _ := s.logs()
+	m := readMark(dev)
+	if code == 0 || m == nil || !strings.Contains(d, "own import done\n") {
+		t.Fatalf("a sync whose app hook imports db itself, then fails (%d), left the mark %+v: the case is not staged\n%s\n%s", code, m, out, d)
+	}
+	rec, _ := readSyncRecord(filepath.Join(dev, "current"))
+	if stopped := strings.Fields(readString(s.log + ".stopped.shop-dev")); !slices.Contains(stopped, "db") {
+		t.Errorf("a partial sync whose hook's own import of db completed: db, which the record keeps down under the mark (%s, record %v), runs (stopped: %v)\n%s", m.Code, rec.stops, stopped, out)
+	}
+}
