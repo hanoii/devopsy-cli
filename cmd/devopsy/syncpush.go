@@ -87,13 +87,9 @@ func runSyncPush(cwd string, args []string) int {
 
 	in, err := pushChecks(ctx, cwd, projectDir, reset)
 	if err != nil {
-		code := failErr(err)
-		if code == 1 || code == 130 {
-			// Refused, or interrupted, before writing anything, said: the sync's other ends say
-			// no more of it.
-			code = remote.PushRefusedExit
-		}
-		return op.exit(err, code)
+		// Refused, or interrupted, before writing anything, said: the sync's other ends say no
+		// more of it (PushRefusedExit). Any other failure exits its own code.
+		return op.exitRefusing(err, failErr(err), remote.PushRefusedExit)
 	}
 	if in == nil {
 		return op.ok()
@@ -385,7 +381,11 @@ func pushChecks(ctx context.Context, cwd, projectDir string, reset bool) (*pushI
 		if err != nil {
 			return nil, err
 		}
-		if images.Sum(set.ParentData(filepath.Dir(cwd), rel)) != sum {
+		data, err := set.ParentData(filepath.Dir(cwd), rel)
+		if err != nil {
+			return nil, err
+		}
+		if images.Sum(data) != sum {
 			h := sessionHint(cwd)
 			who := "this environment"
 			if h.Address != "" {
@@ -395,14 +395,15 @@ func pushChecks(ctx context.Context, cwd, projectDir string, reset bool) (*pushI
 				Remedies: []report.Remedy{offer(report.Fix, "sync again:", h.Command, "sync again")}})
 		}
 	}
-	// Labels that do not read refuse it.
+	// Labels that do not read refuse it (marked where they are read); compose not answering
+	// fails it.
 	_, services, err := cli.SyncServices(cwd, os.Environ())
 	if err != nil {
-		return nil, report.Refused(err)
+		return nil, err
 	}
 	streams, err := cli.SyncCustomServices(services)
 	if err != nil {
-		return nil, report.Refused(err)
+		return nil, err
 	}
 	dirs := cli.SyncDirs(services)
 	vols := copiedVolumes(services)

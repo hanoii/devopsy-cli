@@ -517,6 +517,17 @@ func (op *goOp) exit(err error, code int) int {
 	return code
 }
 
+// exitRefusing is exit, its code refused where op ends refused or cancelled (resultOf): one
+// decision for the end and the exit, so a failure never exits as a refusal.
+func (op *goOp) exitRefusing(err error, code, refused int) int {
+	result, step := resultOf(err, op.changed, op.phase)
+	if result == activity.ResultRefused || result == activity.ResultCancelled {
+		code = refused
+	}
+	op.end(result, step, code, nil)
+	return code
+}
+
 // leftDown ends op live-services-down with a left-down note, names the services it stopped and
 // could not start again, its exit code.
 func (op *goOp) leftDown(names []string, code int) int {

@@ -1278,7 +1278,7 @@ func dependsOn(services []SyncService) ([]string, error) {
 					left = append(left, s.Name)
 				}
 			}
-			return nil, fmt.Errorf("depends_on has a cycle among %s", strings.Join(left, ", "))
+			return nil, report.Refused(fmt.Errorf("depends_on has a cycle among %s", strings.Join(left, ", ")))
 		}
 	}
 	return order, nil

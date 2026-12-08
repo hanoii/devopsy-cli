@@ -334,7 +334,12 @@ func runImages(args []string) int {
 			report.Fail(fmt.Errorf("could not read the labels of %s: %w", filepath.Base(rest[1]), err))
 			return 1
 		}
-		fmt.Print(s.ParentData(rest[0], rest[1]))
+		data, err := s.ParentData(rest[0], rest[1])
+		if err != nil {
+			report.Fail(err)
+			return 1
+		}
+		fmt.Print(data)
 	case "sync-check":
 		if len(rest) != 1 {
 			return imagesUsage(words, "<release>")

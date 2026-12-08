@@ -592,3 +592,37 @@ func TestActivityRollbackWithNoStepsRefused(t *testing.T) {
 		}
 	}
 }
+
+// A push whose check fails without refusing (Docker not answering on the parent, as it reads
+// its labels or its data's windows) ends failed, never refused, and exits 1: the operator
+// answers abort, and the holder ends failed, step copy.
+func TestActivityOfPushChecksFailing(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ name, fake string }{
+		// The labels' read alone fails, from current with devopsy's compose file: the data's
+		// windows, read before it from the release's directory, still answer.
+		{"labels", `if [ -n "${DEVOPSY_SYNC_TO_DIR:-}" ] && [ "$1" = compose ]; then
+  case " $* " in *"/current/.devopsy/compose.yaml -f "*" config "*) echo "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?" >&2; exit 1 ;; esac
+fi
+`},
+		{"data's windows", `if [ -n "${DEVOPSY_SYNC_TO_DIR:-}" ] && [ "$1" = compose ]; then
+  case " $* " in *" config "*) echo "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?" >&2; exit 1 ;; esac
+fi
+`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			s, host := activitySetup(t)
+			s.releaseProd(nil)
+			if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+				t.Fatalf("dev (%d):\n%s", code, out)
+			}
+			write(t, s.log+".shop-prod", c.fake, 0o644)
+			before := len(activityLines(t, host))
+			out, _ := s.run(nil, "@dev", "--sync", "--yes")
+			if got, want := strings.Join(opsSummary(t, activityLines(t, host)[before:], 0), "\n"), "sync start | push start | push end failed step=check exit=1 | sync end failed step=copy exit=1"; got != want {
+				t.Errorf("a push whose %s did not read:\n%s\nwant:\n%s\n%s", c.name, got, want, out)
+			}
+		})
+	}
+}
