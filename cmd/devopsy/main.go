@@ -282,14 +282,14 @@ func run() int {
 		if len(args) != 2 {
 			return usage(nil, cli.WordsError(cli.CheckNamesFlag, args[1:], "<environment directory>"))
 		}
-		// Each a refusal: what they cannot read (Docker not answering, compose failing) they leave
-		// to the release's up.
+		// A conflict is their refusal; what compose cannot read they leave to the release's up,
+		// and a load that failed is the check's failure of its kind.
 		err := cli.ProjectConflict(cwd, args[1], os.Environ())
 		if err == nil {
 			err = cli.NetworkConflicts(cwd, os.Environ())
 		}
 		if err != nil {
-			return failCheck(report.Refused(err))
+			return failCheck(err)
 		}
 		return 0
 	}
