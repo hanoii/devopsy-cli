@@ -466,19 +466,28 @@ func restoreServices(cwd string, services []cli.SyncService, o restoreOpts) erro
 		if first {
 			if made, err := makeServices(cwd, services, firstServices(cwd, services), false); err != nil {
 				errs = append(errs, err)
-				// What does not run is recorded, made by whatever settles next.
-				if states, serr := serviceStates(cwd); serr == nil {
-					for _, n := range made {
-						if states[n] != "running" && !slices.Contains(left, n) {
-							left = append(left, n)
-						}
+				// What does not run is recorded, made by whatever settles next: all it asked
+				// up when their state does not read (a make line's own make skips what runs).
+				states, serr := serviceStates(cwd)
+				for _, n := range made {
+					if (serr != nil || states[n] != "running") && !slices.Contains(left, n) {
+						left = append(left, n)
 					}
 				}
 			}
 		}
-		if now, _ := readSyncRecord(cwd); !slices.Equal(now.make, left) {
-			now.make = left
-			if err := now.write(cwd); err != nil {
+		// The first line is done with once its create was asked, its make lines saying what
+		// it could not make: no settle reads it, and a record left holding it alone would
+		// outlive the sync.
+		if now, _ := readSyncRecord(cwd); now.first || !slices.Equal(now.make, left) {
+			now.first, now.make = false, left
+			var err error
+			if len(now.stops)+len(now.own)+len(now.make)+len(now.snaps)+len(now.writers) == 0 {
+				err = removeIfThere(filepath.Join(filepath.Dir(cwd), syncState))
+			} else {
+				err = now.write(cwd)
+			}
+			if err != nil {
 				errs = append(errs, err)
 			}
 		}

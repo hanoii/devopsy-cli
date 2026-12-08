@@ -626,6 +626,15 @@ func runSyncServices(cwd string, args []string) int {
 	}
 	projectDir, services, err := cli.SyncServices(cwd, os.Environ())
 	if err != nil {
+		if args[0] == "finish" && args[1] == "go" {
+			// Complete, but neither checked nor owned as its labels say (childFinish): nothing
+			// runs on it, as when its owners could not be given back, until a sync completes.
+			code := failErr(err)
+			if merr := markIncomplete(filepath.Dir(cwd), "", remote.IncompleteFinish, "the copy completed, but its labels did not read: "+err.Error(), invocationOp(), false); merr != nil {
+				failErr(merr)
+			}
+			return code
+		}
 		if args[0] != "settle" {
 			return failErr(err)
 		}
