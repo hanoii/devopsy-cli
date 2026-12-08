@@ -167,3 +167,32 @@ func TestReview1MythosCutDestroySweptOnceItsChildrenEnded(t *testing.T) {
 		t.Errorf("a destroy killed outright, the next destroy run while its children still ran: its end %+v, its records left %v; want it cut, by the destroy that then removed the environment, and no record", e, left)
 	}
 }
+
+// Bug: a destroy that fails before its gate (Docker not answering its take of the image lock,
+// the environment gone while it waited behind another destroy) took nothing down, and says so
+// to its operator ("stays as it was"), yet its end's words are those of a failure past the
+// gate: "what it took down may be gone, and --destroy again removes the rest" (destroyWords
+// tells no failed end before the gate, which has no step, from one past it).
+func TestReview1MythosDestroyFailedBeforeItsGateTookNothingDown(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	shared, err := syncBinOnce()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Docker not answering the image lock's check: the destroy stops before its gate.
+	replaceFake(t, filepath.Join(filepath.Dir(s.root), "bin", "docker"), "#!/bin/sh\n[ \"$*\" != version ] || { echo 'Cannot connect to the Docker daemon' >&2; exit 1; }\nexec "+remote.Quote(filepath.Join(shared, "docker"))+" \"$@\"\n")
+	before := len(activityLines(t, host))
+	out, code := s.run(nil, "@prod", "--destroy", "--yes")
+	if code == 0 || !strings.Contains(out, "stays as it was") || !fileExists(filepath.Join(s.root, "shop", "prod", "current")) {
+		t.Fatalf("the destroy did not stop before its gate (%d):\n%s", code, out)
+	}
+	e := syncEnd(activityLines(t, host)[before:], activity.KindDestroy, "shop/prod")
+	if e == nil || e.Result != activity.ResultFailed {
+		t.Fatalf("a destroy that failed before its gate ends %+v", e)
+	}
+	if e.Step != "" || strings.Contains(e.Msg, "took down") {
+		t.Errorf("a destroy that failed before its gate, nothing taken down (its operator was told %q), ends with step %q and says %q", "stays as it was", e.Step, e.Msg)
+	}
+}
