@@ -83,7 +83,7 @@ func claimWrite(base string) (first bool, err error) {
 	if recordOf(started, id) {
 		return false, nil
 	}
-	return false, fmt.Errorf("the child's side ended already (%s): nothing copied", base)
+	return false, report.Refused(fmt.Errorf("the child's side ended already (%s): nothing copied", base))
 }
 
 // filesSync is the sync whose gate or record path is, by the id its

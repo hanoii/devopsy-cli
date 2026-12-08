@@ -505,7 +505,8 @@ func TestResultOf(t *testing.T) {
 		{nil, false, activity.ResultOK, ""},
 		{nil, true, activity.ResultOK, ""},
 		{refusal, false, activity.ResultRefused, ""},
-		{fmt.Errorf("the parent: %w", refusal), false, activity.ResultRefused, ""},
+		// The start gate's failure, as checkStartBinds makes it, marked by the gate (gateBeforeStop).
+		{fmt.Errorf("the parent: %w", gateRefusal(&report.Failure{Msg: "nothing started: app's bind leads out"})), false, activity.ResultRefused, ""},
 		{interrupt, false, activity.ResultCancelled, ""},
 		{busy, false, activity.ResultBusy, ""},
 		{other, false, activity.ResultFailed, "copy"},

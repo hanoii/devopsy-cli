@@ -61,7 +61,16 @@ func gateBeforeStop(cwd, judged string, set []cli.Stopped) error {
 	if err != nil || len(intersect(cli.StoppedNames(set), up)) == 0 {
 		return nil
 	}
-	return checkStartBinds(judged)
+	return gateRefusal(checkStartBinds(judged))
+}
+
+// gateRefusal is the start gate's failure (checkStartBinds) before anything stops, a refusal:
+// never past a stop, where the restarts that check (startWaiting) fail.
+func gateRefusal(err error) error {
+	if err == nil {
+		return nil
+	}
+	return report.Refused(err)
 }
 
 // stopSet stops what of set runs, in one docker compose stop, so Compose

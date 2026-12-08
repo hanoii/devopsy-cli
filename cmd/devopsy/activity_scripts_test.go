@@ -999,3 +999,30 @@ esac
 		})
 	}
 }
+
+// The parent's start gate refusing a push (a bind source leading out of its entry through a
+// link, the parent's set running) is a refusal before anything stops: both sides end refused,
+// and the run says one error, the gate's own.
+func TestActivityOfAPushRefusedByTheParentsStartGate(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	write(t, s.log+".shop-prod", "FAKE_APP_MOUNT2=/storage/public\n", 0o644)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	if err := os.Symlink("/", filepath.Join(s.mnt("prod"), "storage", "public")); err != nil {
+		t.Fatal(err)
+	}
+	s.logs()
+	before := len(activityLines(t, host))
+	out, _ := s.run(nil, "@dev", "--sync", "--yes")
+	docker, _ := s.logs()
+	if !strings.Contains(out, "nothing started") || strings.Contains(readString(s.log+".stopped.shop-prod"), "db") {
+		t.Fatalf("the parent's start gate did not refuse before its stop: the case is not staged\n%s\n%s", out, docker)
+	}
+	got := strings.Join(opsSummary(t, activityLines(t, host)[before:], 0), "\n")
+	if want := "sync start | push start | push end refused exit=" + strconv.Itoa(remote.PushRefusedExit) + " | sync end refused exit=1"; got != want || strings.Count(out, "devopsy: error: ") != 1 {
+		t.Errorf("a sync refused by the parent's start gate, %d errors:\n%s\nwant:\n%s\n%s", strings.Count(out, "devopsy: error: "), got, want, out)
+	}
+}
