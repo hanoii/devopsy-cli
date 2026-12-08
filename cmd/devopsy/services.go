@@ -355,6 +355,21 @@ func stopServices(cwd string, set []cli.Stopped) (stopped []string, err error) {
 	return stop, nil
 }
 
+// firstServices is what of services a child's first release gets made once its copy is in
+// (restoreServices, a settle after a start that failed): those with data and the child side's
+// set, in a profile that is up.
+func firstServices(cwd string, services []cli.SyncService) []string {
+	children := cli.StoppedNames(cli.DataStops(services, cli.SyncChild, ""))
+	profiles := composeProfiles(cwd)
+	var created []string
+	for _, s := range services {
+		if (s.Copies() || slices.Contains(children, s.Name)) && s.Active(profiles) {
+			created = append(created, s.Name)
+		}
+	}
+	return created
+}
+
 // healthyTimeout is how long restoreServices waits for a started service.
 const healthyTimeout = 5 * time.Minute
 
@@ -402,13 +417,7 @@ func restoreServices(cwd string, services []cli.SyncService, o restoreOpts) erro
 	}
 	var created []string
 	if first && o.create {
-		children := cli.StoppedNames(cli.DataStops(services, cli.SyncChild, ""))
-		profiles := composeProfiles(cwd)
-		for _, s := range services {
-			if (s.Copies() || slices.Contains(children, s.Name)) && s.Active(profiles) {
-				created = append(created, s.Name)
-			}
-		}
+		created = firstServices(cwd, services)
 	}
 	if len(created) > 0 {
 		report.Info("creating " + strings.Join(created, " "))

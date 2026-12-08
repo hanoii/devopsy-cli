@@ -346,7 +346,8 @@ until a release takes its label.
 
 The parent's data then goes in as on a first release: the services with
 data are created before `finish child go`, and the run step starts the
-rest. The release, its images and the child's `shared/.env`, with its
+rest; when creating them fails, the next release, sync, import or
+snapshot here creates them. The release, its images and the child's `shared/.env`, with its
 secrets, stay.
 
 From the wipe until its run step is done, no service of the child

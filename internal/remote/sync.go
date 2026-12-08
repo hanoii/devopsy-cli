@@ -1386,9 +1386,10 @@ export ` + ImportEndEnv + "=" + Quote(end) + "\n" + acceptLine + devopsyCall(pro
 
 // settleNeeded succeeds when something killed outright left what
 // --sync-services settle settles ($base set): a sync's record, claimed or
-// taken, or its gate alone (its key would answer while it stays), or a
-// take's or an operation's recorded stops.
-var settleNeeded = `{ [ -e "$base/` + SyncStartedFile + `" ] || [ -e "$base/` + SyncTakenFile + `" ] || ls "$base"/` + SyncOpenPrefix + `* >/dev/null 2>&1 || grep -q -e '^snapshot ' -e '^stop ' "$base/` + SyncStateFile + `" 2>/dev/null; }`
+// taken, or its gate alone (its key would answer while it stays), a
+// take's or an operation's recorded stops, or a first line a sync whose
+// services were never made left.
+var settleNeeded = `{ [ -e "$base/` + SyncStartedFile + `" ] || [ -e "$base/` + SyncTakenFile + `" ] || ls "$base"/` + SyncOpenPrefix + `* >/dev/null 2>&1 || grep -q -e '^snapshot ' -e '^stop ' -e '^first$' "$base/` + SyncStateFile + `" 2>/dev/null; }`
 
 // ResolvedCheckScript is --import <service> --resolved's first session,
 // read-only: "importing" while an import holds the lock, "settle" for

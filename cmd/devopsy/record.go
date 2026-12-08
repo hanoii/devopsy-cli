@@ -281,8 +281,12 @@ func settleStops(cwd, base string) error {
 	// be half the parent's, and the settle after this marks it (review
 	// round 6: started here first, the database ran on it before the mark).
 	syncing := fileExists(filepath.Join(base, remote.SyncStartedFile)) || fileExists(filepath.Join(base, remote.SyncTakenFile))
-	stops := len(rec.stops) > 0 && len(rec.writers) == 0 && !syncing && os.Getenv(remote.HeldStopsEnv) == ""
-	if !ok || (len(rec.snaps) == 0 && !stops) {
+	settles := len(rec.writers) == 0 && !syncing && os.Getenv(remote.HeldStopsEnv) == ""
+	stops := len(rec.stops) > 0 && settles
+	// A child's first line left with no mark: its copy went in whole (a reset's wipe or a first
+	// release had made it so), and making its services failed, which nothing else retries.
+	first := rec.first && settles
+	if !ok || (len(rec.snaps) == 0 && !stops && !first) {
 		return nil
 	}
 	if readMark(base) != nil {
@@ -322,11 +326,40 @@ func settleStops(cwd, base string) error {
 			rec.stops, rec.own, rec.ownID = nil, nil, ""
 		}
 	}
+	if first {
+		if err := startFirst(cwd, base, services); err != nil {
+			report.Warn(report.Default().Words(err), "they stay down, recorded, for the next release, sync, import or snapshot here to make")
+		} else {
+			rec.first = false
+		}
+	}
 	ranOnData(cwd, base)
 	if !rec.first && len(rec.stops) == 0 && len(rec.own) == 0 && len(rec.writers) == 0 {
 		return removeIfThere(filepath.Join(filepath.Dir(cwd), syncState))
 	}
 	return rec.write(cwd)
+}
+
+// startFirst makes what a child's first release gets (firstServices) that has no container, and
+// starts what of it is exited, noted as started again.
+func startFirst(cwd, base string, services []cli.SyncService) error {
+	names := firstServices(cwd, services)
+	s, err := planStarts(cwd, names, startOpts{exited: true, absent: true, recreate: true})
+	if err != nil {
+		return err
+	}
+	if len(s.names) == 0 {
+		return nil
+	}
+	report.Info("making what an earlier sync's copy left without its services: " + strings.Join(s.names, " "))
+	if err := s.remake(cwd); err != nil {
+		return err
+	}
+	if err := s.startWaiting(cwd); err != nil {
+		return err
+	}
+	goNote(base, activity.KindStartedAgain, func(l *activity.Line) { l.SetChanged(s.names) })
+	return nil
 }
 
 // ranOnData records in the data's history what the current release's

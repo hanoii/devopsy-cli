@@ -1286,7 +1286,8 @@ func TestRestoreSurvivesCtrlC(t *testing.T) {
 // first, then at the copy's first write every container and volume goes
 // and mnt is emptied (entries the labels do not copy included), the copy
 // goes in as on a first release, the services with data are created and
-// the run step runs; any mark goes once it completes. A parent that
+// the run step runs; any mark goes once it completes, and the services
+// a failing start left unmade are made by the next lock-taker. A parent that
 // refuses, or has nothing to copy, wipes nothing; an environment without
 // a parent, and no terminal without --yes, refuse.
 func TestSyncReset(t *testing.T) {
@@ -1355,6 +1356,17 @@ func TestSyncReset(t *testing.T) {
 	docker, _ = s.logs()
 	if code != 0 || !strings.Contains(docker, "rm -f devopsy-import-shop-dev-42-extract-0\n") || strings.Contains(docker, "rm -f devopsy-import-shop-dev-1-42") || strings.Index(docker, "rm -f devopsy-import-shop-dev-42-extract-0") > strings.Index(docker, " down --volumes") {
 		t.Errorf("a reset over an import's leftover containers (%d):\n%s\n%s", code, out, docker)
+	}
+	// Its copy in whole, making its services fails: the record keeps its first line, which the
+	// next lock-taker settles, making them (the run step here ups nothing).
+	if out, code := s.run([]string{"FAIL_UP=shop-dev"}, "@dev", "--reset", "--yes"); code == 0 || readMark(dev) != nil || !strings.Contains(readString(filepath.Join(dev, syncState)), "first") {
+		t.Fatalf("a reset whose up fails (%d), record %q:\n%s", code, readString(filepath.Join(dev, syncState)), out)
+	}
+	s.logs()
+	out, code = s.run(nil, "@dev", "--release-no-sync")
+	docker, _ = s.logs()
+	if left := fakeDown(s, "shop-dev"); code != 0 || len(left) != 0 || fileExists(filepath.Join(dev, syncState)) || !strings.Contains(docker, " up -d --no-deps --wait ") {
+		t.Errorf("the release after it (%d), %v down, record %q:\n%s\n%s", code, left, readString(filepath.Join(dev, syncState)), out, docker)
 	}
 }
 
