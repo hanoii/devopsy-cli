@@ -162,7 +162,7 @@ func TestServerHintsNameWhatTheOperatorTyped(t *testing.T) {
 			t.Errorf("%v (%d), want %q:\n%s", args, code, want, out)
 		}
 	}
-	write(t, filepath.Join(s.base, remote.SyncIncompleteFile), remote.IncompleteLine("2026-10-22 10:00:00", "vm1:live", remote.IncompleteCopy, "the copy was cut"), 0o644)
+	write(t, filepath.Join(s.base, remote.SyncIncompleteFile), remote.IncompleteLine("2026-10-22 10:00:00", "vm1:live", remote.IncompleteCopy, "the copy was cut", ""), 0o644)
 	if _, out, code := s.runIO(nil, nil, "@live", "fix"); code == 0 || !strings.Contains(out, "sync it:\ndevopsy: | $ devopsy @live --sync\n") {
 		t.Errorf("a sync's mark, by the hint's form of the address typed (%d):\n%s", code, out)
 	}
@@ -183,7 +183,7 @@ func TestShellHintsNameTheReleaseTheyRunIn(t *testing.T) {
 		t.Fatalf("dev (%d):\n%s", code, out)
 	}
 	dev := filepath.Join(s.root, "shop", "dev")
-	write(t, filepath.Join(dev, remote.SyncIncompleteFile), remote.IncompleteLine("2026-10-22 10:00:00", "devopsy@one:prod", remote.IncompleteCopy, "the copy was cut"), 0o644)
+	write(t, filepath.Join(dev, remote.SyncIncompleteFile), remote.IncompleteLine("2026-10-22 10:00:00", "devopsy@one:prod", remote.IncompleteCopy, "the copy was cut", ""), 0o644)
 
 	cmd := exec.Command(binary, "@prod", "--shell-host")
 	cmd.Dir = s.project

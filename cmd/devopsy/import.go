@@ -237,7 +237,7 @@ func runImport(cwd string, args []string) int {
 		signal.Ignore(syscall.SIGPIPE, syscall.SIGHUP, syscall.SIGINT)
 		errOut.keep(base)
 		report.Info("from here the import of " + name + " goes on whatever happens to the session (its output also goes to " + filepath.Join(base, syncLog) + ")")
-		if err := markIncomplete(base, name, remote.IncompleteImport, "it failed or was cut after its first write: its data may be partial", false); err != nil {
+		if err := markIncomplete(base, name, remote.IncompleteImport, "it failed or was cut after its first write: its data may be partial", invocationOp(), false); err != nil {
 			return before(err)
 		}
 	}

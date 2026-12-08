@@ -296,14 +296,14 @@ func TestImportMarkTimesItsLatestWrite(t *testing.T) {
 	base := t.TempDir()
 	path := filepath.Join(base, remote.SyncIncompleteFile)
 	write(t, path, "2026-01-01 00:00:00\tapp\t"+remote.IncompleteImport+"\tcut\n", 0o644)
-	if err := markIncomplete(base, "app", remote.IncompleteImport, "cut", false); err != nil {
+	if err := markIncomplete(base, "app", remote.IncompleteImport, "cut", "", false); err != nil {
 		t.Fatal(err)
 	}
 	if m := remote.ParseMark(readString(path)); strings.HasPrefix(m.Since, "2026-01-01") {
 		t.Errorf("a retried import keeps its first time: %q", m.Since)
 	}
 	write(t, path, "2026-01-01 00:00:00\tprod\t"+remote.IncompleteCopy+"\tcut\n", 0o644)
-	if err := markIncomplete(base, "prod", remote.IncompleteCopy, "cut", false); err != nil {
+	if err := markIncomplete(base, "prod", remote.IncompleteCopy, "cut", "", false); err != nil {
 		t.Fatal(err)
 	}
 	if m := remote.ParseMark(readString(path)); !strings.HasPrefix(m.Since, "2026-01-01") {

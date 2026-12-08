@@ -632,6 +632,7 @@ type envState struct {
 	busy                                     bool // its release lock held
 	wiping                                   bool // a reset cut in its wipe (remote.SyncWipingFile)
 	mark                                     *remote.Incomplete
+	filesID                                  string // the sync whose files no holder settled
 	// What an operation cut off left stopped, by who stopped it (remote.CutLines' left lines):
 	// the record's stop lines, a take's (its id), a sync's own (its id). left joins them, each
 	// service once.
@@ -688,6 +689,8 @@ func parseStatus(header string) envState {
 		case "left-snapshot":
 			id, names, _ := strings.Cut(value, "\t")
 			h.leftSnapID, h.leftSnaps = id, strings.Fields(names)
+		case "files":
+			h.filesID = value
 		case "left-own":
 			id, names, _ := strings.Cut(value, "\t")
 			h.leftOwnID, h.leftOwn = id, strings.Fields(names)

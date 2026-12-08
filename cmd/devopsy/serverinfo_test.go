@@ -452,10 +452,10 @@ func TestServerInfoReport(t *testing.T) {
 			i.Environments[1].Status += "cut\t20261026000000\trestart\t20261027115000\n"
 		}, "", "the restart of 20261026000000 after 20261027115000 failed was cut off: its run step may not have run|devopsy @vm1:prod --status"},
 		{"sync", func(i *remote.ServerInfo) {
-			i.Environments[1].Status += "partial\t" + remote.IncompleteLine("2026-10-27 11:00:00", "vm1:prod", remote.IncompleteCopy, "the copy was cut")
+			i.Environments[1].Status += "partial\t" + remote.IncompleteLine("2026-10-27 11:00:00", "vm1:prod", remote.IncompleteCopy, "the copy was cut", "")
 		}, "", "from a sync that did not complete: the copy was cut|"},
 		{"import", func(i *remote.ServerInfo) {
-			i.Environments[1].Status += "partial\t" + remote.IncompleteLine("2026-10-27 11:00:00", "db", remote.IncompleteImport, "the import was cut")
+			i.Environments[1].Status += "partial\t" + remote.IncompleteLine("2026-10-27 11:00:00", "db", remote.IncompleteImport, "the import was cut", "")
 		}, "", "the import of db did not complete: the import was cut|"},
 		{"left", func(i *remote.ServerInfo) { i.Environments[1].Status += "left\tdb app \n" }, "", "an earlier operation recorded db app as stopped|"},
 		{"restarting", func(i *remote.ServerInfo) {
@@ -479,7 +479,7 @@ func TestServerInfoReport(t *testing.T) {
 			}
 			for j := range i.Environments {
 				if i.Environments[j].Path == "shop/Staging" {
-					i.Environments[j].Status += "partial\t" + remote.IncompleteLine("2026-10-27 11:00:00", "20261020000000", remote.IncompleteRestore, "it failed")
+					i.Environments[j].Status += "partial\t" + remote.IncompleteLine("2026-10-27 11:00:00", "20261020000000", remote.IncompleteRestore, "it failed", "")
 				}
 			}
 		}, "", "the restore of snapshot 20261020000000 did not complete|"},
@@ -561,8 +561,8 @@ func TestServerInfoReport(t *testing.T) {
 	// import under way, and a restore, whose mark is there while it runs,
 	// keep what they stopped down (envState.entries).
 	for status, want := range map[string]string{
-		"importing\nbusy\npartial\t" + remote.IncompleteLine("2026-10-27 11:00:00", "db", remote.IncompleteImport, "the import was cut"): "1 of 3 running  importing|importing db: what it stopped stays down until it completes",
-		"busy\npartial\t" + remote.IncompleteLine("2026-10-27 11:00:00", "20261020000000", remote.IncompleteRestore, "restoring"):        "1 of 3 running  an operation running|restoring snapshot 20261020000000: what it stopped stays down until it completes",
+		"importing\nbusy\npartial\t" + remote.IncompleteLine("2026-10-27 11:00:00", "db", remote.IncompleteImport, "the import was cut", ""): "1 of 3 running  importing|importing db: what it stopped stays down until it completes",
+		"busy\npartial\t" + remote.IncompleteLine("2026-10-27 11:00:00", "20261020000000", remote.IncompleteRestore, "restoring", ""):        "1 of 3 running  an operation running|restoring snapshot 20261020000000: what it stopped stays down until it completes",
 	} {
 		said, warned, _ := strings.Cut(want, "|")
 		info := healthy()
@@ -852,7 +852,7 @@ func TestServerInfoReport(t *testing.T) {
 	// mark warned (review).
 	info = healthy()
 	info.Missing = []string{"flock"}
-	info.Environments[1].Status += "busy\npartial\t" + remote.IncompleteLine("2026-10-27 11:00:00", "db", remote.IncompleteImport, "the import was cut")
+	info.Environments[1].Status += "busy\npartial\t" + remote.IncompleteLine("2026-10-27 11:00:00", "db", remote.IncompleteImport, "the import was cut", "")
 	out, warnings = serverInfoSays(info, "vm1", "vm1:", "0.53.0", now)
 	if len(warnings) != 2 || !strings.Contains(warnings[1].msg, "the import of db did not complete") || strings.Contains(out, "an operation running") {
 		t.Errorf("no flock: %+v\n%s", warnings, out)
@@ -863,7 +863,7 @@ func TestServerInfoReport(t *testing.T) {
 	// are), each with the --status that shows them, said once after the
 	// last.
 	info = healthy()
-	info.Environments = append(info.Environments, remote.Environment{Path: "shop/dev", Status: "none\t20261027110000\npartial\t" + remote.IncompleteLine("2026-10-27 11:00:00", "vm1:prod", remote.IncompleteCopy, "the copy was cut")})
+	info.Environments = append(info.Environments, remote.Environment{Path: "shop/dev", Status: "none\t20261027110000\npartial\t" + remote.IncompleteLine("2026-10-27 11:00:00", "vm1:prod", remote.IncompleteCopy, "the copy was cut", "")})
 	out, warnings = serverInfoSays(info, "vm1", "vm1:", "0.53.0", now)
 	if len(warnings) != 2 || strings.Contains(warnings[0].msg+warnings[1].msg, "\n") || len(warnings[0].fixes) != 1 || len(warnings[1].fixes) != 1 ||
 		strings.Count(out, "warning: ") != 2 || strings.Count(out, "$ devopsy @vm1:dev --status") != 1 {

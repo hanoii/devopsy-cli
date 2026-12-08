@@ -1198,9 +1198,10 @@ exit 0
 			t.Errorf("%s left", f)
 		}
 	}
-	// The mark names the parent that wrote, never the sync's id, and why.
+	// The mark names the parent that wrote, never the sync's id, and why; its op is the sync's
+	// id, which the sweep tells its own mark by.
 	mark := readFile(filepath.Join(root, tg.Path, SyncIncompleteFile))
-	if _, from, code, why := ParseIncomplete(mark); from != "vm1:prod" || code != IncompleteCopy || !strings.Contains(why, "was cut") {
+	if m := ParseMark(mark); m.From != "vm1:prod" || m.Code != IncompleteCopy || !strings.Contains(m.Why, "was cut") || m.Op != opts.ID {
 		t.Errorf("the mark: %q", mark)
 	}
 	// Nothing but a sync runs on it.
@@ -3468,7 +3469,7 @@ func TestImportMarkRefusals(t *testing.T) {
 		out, err := cmd.CombinedOutput()
 		return string(out), err
 	}
-	importMark := IncompleteLine("2026-10-22 10:00:00", "db", IncompleteImport, "it failed or was cut after its first write: its data may be partial")
+	importMark := IncompleteLine("2026-10-22 10:00:00", "db", IncompleteImport, "it failed or was cut after its first write: its data may be partial", "")
 	write(t, mark, importMark)
 	// Its ways out as a local error's: numbered, under "to fix it".
 	wantImport := []string{"the import of db into @vm1:prod did not complete",
@@ -3516,7 +3517,7 @@ func TestImportMarkRefusals(t *testing.T) {
 		t.Errorf("the holding file stayed")
 	}
 	// A sync's mark: only a sync.
-	write(t, mark, IncompleteLine("2026-10-22 10:00:00", "vm1:live", IncompleteCopy, "the copy was cut"))
+	write(t, mark, IncompleteLine("2026-10-22 10:00:00", "vm1:live", IncompleteCopy, "the copy was cut", ""))
 	if out, err := run(ImportScript(tg, "app-prod", "db", "END", ""), "data"); err == nil || strings.Contains(out, "ran: --import") || !strings.Contains(out, "only a sync completes it: nothing imported") || !strings.Contains(out, "$ devopsy @vm1:prod --sync") {
 		t.Errorf("an import over a sync's mark (%v):\n%s", err, out)
 	}

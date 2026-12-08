@@ -106,37 +106,35 @@ func TestActivityWriteAnOperation(t *testing.T) {
 // The sweep ends as cut each record whose lock is free, where --status finds it (the lines it
 // reads, remote.CutLines): past its switch by the cut activation of its release, current, in
 // the restart after it; else, its release not current, in its data where a mark it left is
-// (ownMark: its kind's, written since it started), with what it stopped down, or before its
+// (ownMark: by the mark's op, the record's), with what it stopped down, or before its
 // switch; a record still locked stays, and so does a new or
 // taken name whose lock is held, while those whose lock is free go with no line.
 func TestActivityWriteSweep(t *testing.T) {
 	t.Parallel()
 	env, host := activityHost(t)
 	dead := goneProcess(t)
-	// A sync's mark: its file written since the release started, or before it (its since the
-	// first mark's whatever wrote it last, markIncomplete).
-	mark := remote.IncompleteLine("2026-11-30 09:00:00", "prod", remote.IncompleteCopy, "its copy was cut")
-	earlier := time.Date(2026, 12, 1, 14, 0, 0, 0, time.UTC)
+	// A sync's mark: the release's own, by its op, or an earlier operation's.
+	mark := remote.IncompleteLine("2026-11-30 09:00:00", "prod", remote.IncompleteCopy, "its copy was cut", "1764597611.3fa2c1")
+	another := remote.IncompleteLine("2026-11-30 09:00:00", "prod", remote.IncompleteCopy, "its copy was cut", "1764500000.000001")
 	for _, c := range []struct {
 		release, activating, current string
 		file, text                   string // another file of the environment's
-		old                          bool   // the file written before the release started
 		at, prev                     string
 	}{
-		{"r2", "r2\trelease\tr1\t\n", "r2", "", "", false, activity.AtSwitch, ""},
-		{"r2", "r1\trestart\tr2\t\n", "r1", "", "", false, activity.AtRestart, "r1"},
-		{"r2", "", "r1", "", "", false, activity.AtBefore, ""},
+		{"r2", "r2\trelease\tr1\t\n", "r2", "", "", activity.AtSwitch, ""},
+		{"r2", "r1\trestart\tr2\t\n", "r1", "", "", activity.AtRestart, "r1"},
+		{"r2", "", "r1", "", "", activity.AtBefore, ""},
 		// Current with no activating mark: past its complete, cut in what follows its switch.
-		{"r2", "", "r2", "", "", false, activity.AtLive, ""},
-		{"r2", "r0\trollback\tr1\t\n", "r2", "", "", false, "", ""},
+		{"r2", "", "r2", "", "", activity.AtLive, ""},
+		{"r2", "r0\trollback\tr1\t\n", "r2", "", "", "", ""},
 		// A mark whose release never became current is no cut past a switch (--status says none):
 		// killed between the mark and its switch, or the restart's mark and the switch back.
-		{"r2", "r2\trelease\tr1\t\n", "r1", "", "", false, activity.AtBefore, ""},
-		{"r2", "r1\trestart\tr2\t\n", "r2", "", "", false, "", ""},
+		{"r2", "r2\trelease\tr1\t\n", "r1", "", "", activity.AtBefore, ""},
+		{"r2", "r1\trestart\tr2\t\n", "r2", "", "", "", ""},
 		// Before its switch, its data left marked, or what it stopped left down.
-		{"r2", "", "r1", remote.SyncIncompleteFile, mark, false, activity.AtData, ""},
-		{"r2", "", "r1", remote.SyncIncompleteFile, mark, true, activity.AtBefore, ""},
-		{"r2", "", "r1", remote.SyncStateFile, "stop app\n", false, activity.AtStopped, ""},
+		{"r2", "", "r1", remote.SyncIncompleteFile, mark, activity.AtData, ""},
+		{"r2", "", "r1", remote.SyncIncompleteFile, another, activity.AtBefore, ""},
+		{"r2", "", "r1", remote.SyncStateFile, "stop app\n", activity.AtStopped, ""},
 	} {
 		base := t.TempDir()
 		if c.activating != "" {
@@ -144,17 +142,12 @@ func TestActivityWriteSweep(t *testing.T) {
 		}
 		if c.file != "" {
 			write(t, filepath.Join(base, c.file), c.text, 0o600)
-			if c.old {
-				if err := os.Chtimes(filepath.Join(base, c.file), earlier, earlier); err != nil {
-					t.Fatal(err)
-				}
-			}
 		}
 		if err := os.Symlink(filepath.Join("releases", c.current, remote.CodeDir), filepath.Join(base, "current")); err != nil {
 			t.Fatal(err)
 		}
 		record := filepath.Join(base, activity.RecordName(activity.KindRelease, dead))
-		write(t, record, `{"t":"2026-12-01T14:02:11.412Z","kind":"release","phase":"start","release":"`+c.release+`","pid":`+strconv.Itoa(dead)+"}\n", 0o600)
+		write(t, record, `{"t":"2026-12-01T14:02:11.412Z","op":"1764597611.3fa2c1","kind":"release","phase":"start","release":"`+c.release+`","pid":`+strconv.Itoa(dead)+"}\n", 0o600)
 		before := len(activityLines(t, host))
 		if out, code := sweepOf(t, env, base); code != 0 || out != "" {
 			t.Fatalf("(%d): %q", code, out)
@@ -210,36 +203,47 @@ func TestActivityWriteSweep(t *testing.T) {
 	}
 }
 
-// A sync's operations are swept where --status finds them: a holder in its copy (its files no
-// holder settled, or a mark it wrote), a reset in its wipe, either with what it stopped itself
-// left down (its own lines, by its op), else before anything was copied; a push with the
-// parent's stop lines left, else before. The script's own record, passed as --self, is never
-// swept, though its lock is free here.
+// A sync's operations are swept where --status finds them, all by id: a holder in its copy (its
+// files no holder settled, by the id their first line names, or a mark it wrote, by its op), a
+// reset in its wipe, either with what it stopped itself left down (its own lines, by its op),
+// mark or not, the mark's code then on its end, which says the mark keeps them down, else
+// before anything was copied (another sync's files or mark: a holder queued behind it); a push
+// with the parent's stop lines left, else before. The script's own record, passed as --self, is
+// never swept, though its lock is free here.
 func TestActivitySweepSyncs(t *testing.T) {
 	t.Parallel()
 	env, host := activityHost(t)
+	importMark := remote.IncompleteLine("2026-11-30 09:00:00", "db", remote.IncompleteImport, "it failed or was cut after its first write: its data may be partial", "1764400000.000001")
 	for _, c := range []struct {
 		kind, more string
 		files      map[string]string
-		at         string
+		at, mark   string
 	}{
-		{activity.KindSync, `,"parent":"vm1:prod"`, map[string]string{remote.SyncStartedFile: "vm1:prod 1764597611.3fa2c1\n"}, activity.AtData},
-		{activity.KindSync, `,"parent":"vm1:prod"`, map[string]string{remote.SyncIncompleteFile: remote.IncompleteLine("2026-11-30 09:00:00", "vm1:prod", remote.IncompleteCopy, "the copy was cut")}, activity.AtData},
-		{activity.KindReset, `,"parent":"vm1:prod"`, map[string]string{remote.SyncStartedFile: "vm1:prod 1764597611.3fa2c1\n", remote.SyncWipingFile: ""}, activity.AtWipe},
-		{activity.KindSync, `,"parent":"vm1:prod"`, map[string]string{remote.SyncStateFile: "stop db\nown 1764597611.3fa2c1 db\n"}, activity.AtStopped},
+		{activity.KindSync, `,"parent":"vm1:prod"`, map[string]string{remote.SyncStartedFile: "vm1:prod 1764597611.3fa2c1\n"}, activity.AtData, ""},
+		{activity.KindSync, `,"parent":"vm1:prod"`, map[string]string{remote.SyncIncompleteFile: remote.IncompleteLine("2026-11-30 09:00:00", "vm1:prod", remote.IncompleteCopy, "the copy was cut", "1764597611.3fa2c1")}, activity.AtData, ""},
+		// Another sync's files or mark: this holder waited behind it, and copied nothing.
+		{activity.KindSync, `,"parent":"vm1:prod"`, map[string]string{remote.SyncStartedFile: "vm1:prod 1764500000.000001\n"}, activity.AtBefore, ""},
+		{activity.KindSync, `,"parent":"vm1:prod"`, map[string]string{remote.SyncIncompleteFile: remote.IncompleteLine("2026-11-30 09:00:00", "vm1:prod", remote.IncompleteCopy, "the copy was cut", "1764500000.000001")}, activity.AtBefore, ""},
+		// Its own files under another's mark (an earlier holder's, kept by its settle).
+		{activity.KindSync, `,"parent":"vm1:prod"`, map[string]string{remote.SyncTakenFile: "vm1:prod 1764597611.3fa2c1\n", remote.SyncIncompleteFile: remote.IncompleteLine("2026-11-30 09:00:00", "vm1:prod", remote.IncompleteCopy, "the copy was cut", "1764500000.000001")}, activity.AtData, ""},
+		{activity.KindReset, `,"parent":"vm1:prod"`, map[string]string{remote.SyncStartedFile: "vm1:prod 1764597611.3fa2c1\n", remote.SyncWipingFile: ""}, activity.AtWipe, ""},
+		{activity.KindSync, `,"parent":"vm1:prod"`, map[string]string{remote.SyncStateFile: "stop db\nown 1764597611.3fa2c1 db\n"}, activity.AtStopped, ""},
+		// Under an import's mark, which a sync runs on to complete it: what the holder stopped
+		// itself stays down, the mark keeping it so.
+		{activity.KindSync, `,"parent":"vm1:prod"`, map[string]string{remote.SyncIncompleteFile: importMark, remote.SyncStateFile: "stop db\nstop app\nown 1764597611.3fa2c1 app\n"}, activity.AtStopped, remote.IncompleteImport},
 		// Another sync's own lines are no stop of this one's.
-		{activity.KindSync, `,"parent":"vm1:prod"`, map[string]string{remote.SyncStateFile: "stop db\nown 1764500000.000001 db\n"}, activity.AtBefore},
-		{activity.KindReset, `,"parent":"vm1:prod"`, nil, activity.AtBefore},
-		{activity.KindPush, `,"child":"vm2:dev"`, map[string]string{remote.SyncStateFile: "stop db\n"}, activity.AtStopped},
-		{activity.KindPush, `,"child":"vm2:dev"`, nil, activity.AtBefore},
+		{activity.KindSync, `,"parent":"vm1:prod"`, map[string]string{remote.SyncStateFile: "stop db\nown 1764500000.000001 db\n"}, activity.AtBefore, ""},
+		{activity.KindReset, `,"parent":"vm1:prod"`, nil, activity.AtBefore, ""},
+		{activity.KindPush, `,"child":"vm2:dev"`, map[string]string{remote.SyncStateFile: "stop db\n"}, activity.AtStopped, ""},
+		{activity.KindPush, `,"child":"vm2:dev"`, nil, activity.AtBefore, ""},
 	} {
 		base := t.TempDir()
 		for name, text := range c.files {
 			write(t, filepath.Join(base, name), text, 0o600)
 		}
 		l := sweptRecord(t, env, host, base, c.kind, time.Now().Add(-time.Minute), `,"op":"1764597611.3fa2c1"`+c.more)
-		if l.At != c.at || l.Msg != activity.CutWords(l) {
-			t.Errorf("a %s cut over %v: at %q, %q; want %q", c.kind, c.files, l.At, l.Msg, c.at)
+		if l.At != c.at || l.Mark != c.mark || l.Msg != activity.CutWords(l) {
+			t.Errorf("a %s cut over %v: at %q, mark %q, %q; want %q, mark %q", c.kind, c.files, l.At, l.Mark, l.Msg, c.at, c.mark)
 		}
 	}
 	base := t.TempDir()
@@ -335,7 +339,7 @@ func TestActivitySweepLeavesAnothersMark(t *testing.T) {
 		{activity.KindRelease, "", remote.IncompleteRestore, "20261101000000"},
 	} {
 		base := t.TempDir()
-		write(t, filepath.Join(base, remote.SyncIncompleteFile), remote.IncompleteLine("2026-11-30 09:00:00", c.from, c.mark, "it failed or was cut after its first write: its data may be partial"), 0o600)
+		write(t, filepath.Join(base, remote.SyncIncompleteFile), remote.IncompleteLine("2026-11-30 09:00:00", c.from, c.mark, "it failed or was cut after its first write: its data may be partial", ""), 0o600)
 		if err := os.Symlink(filepath.Join("releases", "r1", remote.CodeDir), filepath.Join(base, "current")); err != nil {
 			t.Fatal(err)
 		}
@@ -388,8 +392,8 @@ func sweptRecord(t *testing.T, env []string, host, base, kind string, start time
 
 // A full restore cut in its data over a mark there before it (an earlier restore's, whose fix
 // runs it again, or an import's) is cut in its data, as --status says: its first write rewrote
-// the mark, keeping the first mark's since (markIncomplete), and the mark is its own by its
-// file's time (ownMark).
+// the mark, keeping the first mark's since (markIncomplete), and the mark is its own by its op
+// (ownMark).
 func TestActivitySweepRestoreOverAnEarlierMark(t *testing.T) {
 	t.Parallel()
 	env, host := activityHost(t)
@@ -399,15 +403,15 @@ func TestActivitySweepRestoreOverAnEarlierMark(t *testing.T) {
 		{"an import's mark", remote.IncompleteImport, "db"},
 	} {
 		base := t.TempDir()
-		write(t, filepath.Join(base, remote.SyncIncompleteFile), remote.IncompleteLine(earlier, c.from, c.code, "it failed or was cut after its first write: its data may be partial"), 0o600)
+		write(t, filepath.Join(base, remote.SyncIncompleteFile), remote.IncompleteLine(earlier, c.from, c.code, "it failed or was cut after its first write: its data may be partial", ""), 0o600)
 		start := time.Now().Add(-time.Minute)
 		// The restore's first write marks the environment as its own (snapshot_restore.go), then
 		// the restore is killed outright (a reboot) in its data, before its switch.
-		if err := markIncomplete(base, "20261130090000", remote.IncompleteRestore, "it failed or was cut after its first write: its data may be partial", false); err != nil {
+		if err := markIncomplete(base, "20261130090000", remote.IncompleteRestore, "it failed or was cut after its first write: its data may be partial", "1764597611.3fa2c1", false); err != nil {
 			t.Fatal(err)
 		}
 		mark := remote.ParseMark(readString(filepath.Join(base, remote.SyncIncompleteFile)))
-		l := sweptRecord(t, env, host, base, activity.KindRestore, start, `,"release":"r2","snapshot":"20261130090000"`)
+		l := sweptRecord(t, env, host, base, activity.KindRestore, start, `,"op":"1764597611.3fa2c1","release":"r2","snapshot":"20261130090000"`)
 		if l.At != activity.AtData {
 			t.Errorf("a restore cut in its data over %s (its mark now %s, since %s): cut at %q, %q; want %q", c.what, mark.Code, mark.Since, l.At, l.Msg, activity.AtData)
 		}
@@ -429,13 +433,13 @@ func TestActivitySweepRestoreDataCutWhereStatusSays(t *testing.T) {
 		start := time.Now().Add(-time.Minute)
 		switch c.file {
 		case remote.SyncIncompleteFile:
-			if err := markIncomplete(base, "20261130090000", remote.IncompleteRestore, "it failed or was cut after its first write: its data may be partial", false); err != nil {
+			if err := markIncomplete(base, "20261130090000", remote.IncompleteRestore, "it failed or was cut after its first write: its data may be partial", "1764597611.3fa2c1", false); err != nil {
 				t.Fatal(err)
 			}
 		default:
 			write(t, filepath.Join(base, c.file), "stop app\n", 0o600)
 		}
-		l := sweptRecord(t, env, host, base, activity.KindRestoreData, start, `,"release":"r1","snapshot":"20261130090000"`)
+		l := sweptRecord(t, env, host, base, activity.KindRestoreData, start, `,"op":"1764597611.3fa2c1","release":"r1","snapshot":"20261130090000"`)
 		if l.At != c.at || !strings.Contains(l.Msg, c.words) {
 			t.Errorf("a --no-code restore cut, %s left: cut at %q, %q; want %q, words with %q", c.file, l.At, l.Msg, c.at, c.words)
 		}

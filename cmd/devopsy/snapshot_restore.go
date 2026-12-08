@@ -875,7 +875,7 @@ func snapshotRestoreData(cwd string, p snapshotPaths, snap, rel string, noCode b
 	if err != nil {
 		return before(err)
 	}
-	if err := markIncomplete(p.base, id, remote.IncompleteRestore, "it failed or was cut after its first write: its data may be partial", false); err != nil {
+	if err := markIncomplete(p.base, id, remote.IncompleteRestore, "it failed or was cut after its first write: its data may be partial", invocationOp(), false); err != nil {
 		return before(err)
 	}
 	// From the mark on, the restore rule: whatever fails keeps the set

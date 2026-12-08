@@ -51,9 +51,8 @@ func activityUnwrittenFile() string {
 // invocation's id (its session's, else its own), the login, what the session claims of who runs
 // it (by, run) and the client's address (from), its process and the boot.
 func activityLine(kind, phase string) activity.Line {
-	op := cmp.Or(remote.SessionFrom(os.Getenv).Op, remote.Op)
 	by, run := remote.Claims(os.Getenv)
-	return activity.Line{Op: op, Kind: kind, Phase: phase, User: currentLogin().name, By: by, Run: run,
+	return activity.Line{Op: invocationOp(), Kind: kind, Phase: phase, User: currentLogin().name, By: by, Run: run,
 		From: sshFrom(os.Getenv("SSH_CONNECTION")), Pid: os.Getpid(), Boot: bootIDOf(deployUserHost())}
 }
 
@@ -67,6 +66,11 @@ func setSides(l *activity.Line, parent, child string) {
 	if remote.IsAddress(child) {
 		l.Child = child
 	}
+}
+
+// invocationOp is the id this devopsy's lines carry: its session's, else its own.
+func invocationOp() string {
+	return cmp.Or(remote.SessionFrom(os.Getenv).Op, remote.Op)
 }
 
 // sshFrom is the client's address and port in SSH_CONNECTION's value (client address, client

@@ -69,7 +69,7 @@ Its keys come in this order, each where it has a value:
 | `release`, `snapshot` | the release and the snapshot it is on, by id |
 | `service` | the service it is on, by name |
 | `parent`, `child` | a sync's other side, by its address as the operator named it (`<server>:[<instance>/]<environment>`): where the data came from on the child's lines, where it went on the parent's |
-| `mark` | on a `marked` or `cleared` note, why the data is marked: `copy` (a copy cut), `settled` (a sync cut off before it decided), `finish` (a complete copy whose finish failed), `import` or `restore` (one that did not complete) |
+| `mark` | on a `marked` or `cleared` note, and on a sync's `cut` end at `stopped` whose services the data's mark keeps down, why the data is marked: `copy` (a copy cut), `settled` (a sync cut off before it decided), `finish` (a complete copy whose finish failed), `import` or `restore` (one that did not complete) |
 | `took` | on an end but a `cut` one, the milliseconds since its start |
 | `v`, `was` | the server's devopsy, on a start and on the setup's lines, and the one before it on an upgrade |
 | `commit`, `branch`, `dirty`, `mode` | on an upload's note: the commit and branch the release was made from, whether the checkout had changes not committed, and its images' mode |

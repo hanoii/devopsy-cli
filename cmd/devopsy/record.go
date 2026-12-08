@@ -29,10 +29,12 @@ const syncState = remote.SyncStateFile
 // on, or whose import did not complete (remote.SyncIncompleteFile,
 // remote.IncompleteLine): code and why say what happened, from the
 // parent's address (a sync's: "" takes it from the sync's record or
-// environment) or the imported service. An earlier mark gives its time
-// (since when); keep leaves a sync's as it is, and replaces an import's:
-// the data is partly a sync's now. A mark written is noted (marked).
-func markIncomplete(base, from, code, why string, keep bool) error {
+// environment) or the imported service, op the operation it marks (its
+// activity's id: this devopsy's, invocationOp, or a settle's the files'
+// sync). An earlier mark gives its time (since when); keep leaves a sync's
+// as it is, its op its own, and replaces an import's: the data is partly a
+// sync's now. A mark written is noted (marked).
+func markIncomplete(base, from, code, why, op string, keep bool) error {
 	path := filepath.Join(base, remote.SyncIncompleteFile)
 	since := time.Now().UTC().Format("2006-01-02 15:04:05")
 	if old, err := os.ReadFile(path); err == nil {
@@ -57,7 +59,7 @@ func markIncomplete(base, from, code, why string, keep bool) error {
 		from, _, _ = strings.Cut(strings.TrimSpace(string(record)), " ")
 		from = cmp.Or(from, os.Getenv(remote.SyncFromTargetEnv), "unknown")
 	}
-	line := remote.IncompleteLine(since, from, code, why)
+	line := remote.IncompleteLine(since, from, code, why, op)
 	if err := os.WriteFile(path, []byte(line), 0o644); err != nil {
 		return fmt.Errorf("marking %s as partial: %w", base, err)
 	}
@@ -82,6 +84,17 @@ func claimWrite(base string) (first bool, err error) {
 		return false, nil
 	}
 	return false, fmt.Errorf("the child's side ended already (%s): nothing copied", base)
+}
+
+// filesSync is the sync whose gate or record path is, by the id its
+// first line names ("<from> <id>"), "" where it does not read.
+func filesSync(path string) string {
+	data, _ := os.ReadFile(path)
+	first, _, _ := strings.Cut(string(data), "\n")
+	if f := strings.Fields(first); len(f) == 2 {
+		return f[1]
+	}
+	return ""
 }
 
 // recordOf reports whether the gate or record at path is sync id's: its

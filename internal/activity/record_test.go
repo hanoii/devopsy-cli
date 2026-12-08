@@ -68,6 +68,7 @@ func TestOperationWords(t *testing.T) {
 		{Line{Kind: KindPush, Phase: PhaseStart, Child: "vm2:dev"}, "the copy to vm2:dev started"},
 		{Line{Kind: KindPush, Phase: PhaseEnd, Result: ResultOK, Child: "vm2:dev"}, "data copied to vm2:dev"},
 		{Line{Kind: KindPush, Phase: PhaseEnd, Result: ResultCut, Child: "vm2:dev", At: AtStopped}, "the copy to vm2:dev was cut off with what it stopped down: the next release, sync, import or snapshot here starts it"},
+		{Line{Kind: KindSync, Phase: PhaseEnd, Result: ResultCut, Parent: "vm1:prod", At: AtStopped, Mark: MarkImport}, "the sync from vm1:prod was cut off with what it stopped down: the data's mark keeps it down"},
 		{Line{Kind: KindPush, Phase: PhaseEnd, Result: ResultCut, Child: "vm2:dev", At: AtBefore}, "the copy to vm2:dev was cut off with nothing left stopped: what reached the child, its own end says"},
 		{Line{Kind: KindInherit, Phase: PhaseEnd, Result: ResultOK, Parent: "vm1:prod", Changed: []string{"A", "B"}}, "inherited from vm1:prod: A, B"},
 		{Line{Kind: KindInherit, Phase: PhaseEnd, Result: ResultOK, Parent: "vm1:prod"}, "nothing inherited from vm1:prod"},

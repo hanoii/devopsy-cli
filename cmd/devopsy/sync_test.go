@@ -2462,7 +2462,7 @@ func TestStatusRestoreRunning(t *testing.T) {
 	s := newSyncSetup(t)
 	s.releaseProd(nil)
 	base := filepath.Join(s.root, "shop", "prod")
-	write(t, filepath.Join(base, remote.SyncIncompleteFile), remote.IncompleteLine("2026-10-27 11:00:00", "20261020000000", remote.IncompleteRestore, "restoring"), 0o644)
+	write(t, filepath.Join(base, remote.SyncIncompleteFile), remote.IncompleteLine("2026-10-27 11:00:00", "20261020000000", remote.IncompleteRestore, "restoring", ""), 0o644)
 	// The release lock held: the probes of it (LockBusy, flock -n -s
 	// .lock) fail.
 	bin := filepath.Join(t.TempDir(), "bin")
@@ -3807,12 +3807,12 @@ func TestSyncSettle(t *testing.T) {
 	if fileExists(spool) {
 		t.Errorf("the settle of an undecided sync left its stream's spool %s", spool)
 	}
-	if _, _, code, _ := remote.ParseIncomplete(readString(filepath.Join(dev, remote.SyncIncompleteFile))); code != remote.IncompleteSettled {
+	if code := remote.ParseMark(readString(filepath.Join(dev, remote.SyncIncompleteFile))).Code; code != remote.IncompleteSettled {
 		t.Errorf("the mark of an undecided sync: %q", readString(filepath.Join(dev, remote.SyncIncompleteFile)))
 	}
 
 	// A partial copy is no parent.
-	write(t, filepath.Join(prod, remote.SyncIncompleteFile), remote.IncompleteLine("2026-10-18 00:00:00", "x", remote.IncompleteCopy, "cut"), 0o644)
+	write(t, filepath.Join(prod, remote.SyncIncompleteFile), remote.IncompleteLine("2026-10-18 00:00:00", "x", remote.IncompleteCopy, "cut", ""), 0o644)
 	if out, code := s.run(nil, "@dev", "--sync", "--yes"); code == 0 || !strings.Contains(out, "did not complete") {
 		t.Errorf("a sync from a partial copy (%d):\n%s", code, out)
 	}
@@ -3823,7 +3823,7 @@ func TestSyncSettle(t *testing.T) {
 	if out, code := s.run([]string{"FAIL_FINISH=child go"}, "@dev", "--sync", "--yes"); code == 0 || !fileExists(filepath.Join(dev, remote.SyncIncompleteFile)) {
 		t.Errorf("a failing finish child go (%d):\n%s", code, out)
 	}
-	if _, from, code, why := remote.ParseIncomplete(readString(filepath.Join(dev, remote.SyncIncompleteFile))); code != remote.IncompleteFinish || from != "devopsy@one:prod" || !strings.Contains(why, "finish child go failed") {
+	if m := remote.ParseMark(readString(filepath.Join(dev, remote.SyncIncompleteFile))); m.Code != remote.IncompleteFinish || m.From != "devopsy@one:prod" || !strings.Contains(m.Why, "finish child go failed") {
 		t.Errorf("the mark of a refused copy: %q", readString(filepath.Join(dev, remote.SyncIncompleteFile)))
 	}
 	if out, code := s.run(nil, "@dev", "--rollback"); code == 0 || !strings.Contains(out, "the copy completed, but the project's data capability refused it: finish child go failed") {
@@ -3961,22 +3961,22 @@ func TestClaimWrite(t *testing.T) {
 	// The mark names the parent that wrote, and why; a later one keeps
 	// its time and says its own why, unless told to keep it.
 	mark := filepath.Join(base, remote.SyncIncompleteFile)
-	write(t, mark, remote.IncompleteLine("2026-10-01 00:00:00", "x", remote.IncompleteCopy, "cut"), 0o644)
-	if err := markIncomplete(base, "", remote.IncompleteFinish, "refused", true); err != nil || readString(mark) != "2026-10-01 00:00:00\tx\tcopy\tcut\n" {
+	write(t, mark, remote.IncompleteLine("2026-10-01 00:00:00", "x", remote.IncompleteCopy, "cut", ""), 0o644)
+	if err := markIncomplete(base, "", remote.IncompleteFinish, "refused", "", true); err != nil || readString(mark) != "2026-10-01 00:00:00\tx\tcopy\tcut\n" {
 		t.Errorf("kept mark %q (%v)", readString(mark), err)
 	}
-	if err := markIncomplete(base, "", remote.IncompleteFinish, "refused", false); err != nil || readString(mark) != "2026-10-01 00:00:00\tvm1:prod\tfinish\trefused\n" {
+	if err := markIncomplete(base, "", remote.IncompleteFinish, "refused", "", false); err != nil || readString(mark) != "2026-10-01 00:00:00\tvm1:prod\tfinish\trefused\n" {
 		t.Errorf("mark %q (%v)", readString(mark), err)
 	}
 	// An import's mark names its service. A sync's replaces it even when
 	// told to keep one, its time kept: the data is partly a sync's from
 	// then on, and only a sync clears it.
-	write(t, mark, remote.IncompleteLine("2026-10-02 00:00:00", "db", remote.IncompleteImport, "cut"), 0o644)
-	if err := markIncomplete(base, "", remote.IncompleteSettled, "killed", true); err != nil || readString(mark) != "2026-10-02 00:00:00\tvm1:prod\tsettled\tkilled\n" {
+	write(t, mark, remote.IncompleteLine("2026-10-02 00:00:00", "db", remote.IncompleteImport, "cut", ""), 0o644)
+	if err := markIncomplete(base, "", remote.IncompleteSettled, "killed", "", true); err != nil || readString(mark) != "2026-10-02 00:00:00\tvm1:prod\tsettled\tkilled\n" {
 		t.Errorf("a sync's mark over an import's %q (%v)", readString(mark), err)
 	}
 	os.Remove(mark)
-	if err := markIncomplete(base, "db", remote.IncompleteImport, "cut", false); err != nil || !strings.HasSuffix(readString(mark), "\tdb\timport\tcut\n") {
+	if err := markIncomplete(base, "db", remote.IncompleteImport, "cut", "", false); err != nil || !strings.HasSuffix(readString(mark), "\tdb\timport\tcut\n") {
 		t.Errorf("an import's mark %q (%v)", readString(mark), err)
 	}
 }
@@ -5049,7 +5049,7 @@ func TestSyncLandingHeldIsNoLockGiveUp(t *testing.T) {
 	if !strings.Contains(out, "the copy is complete, but the server's images stayed held") {
 		t.Fatalf("the sync's landing was not held (%d):\n%s", code, out)
 	}
-	if _, _, mc, _ := remote.ParseIncomplete(readString(filepath.Join(dev, remote.SyncIncompleteFile))); mc != remote.IncompleteFinish {
+	if mc := remote.ParseMark(readString(filepath.Join(dev, remote.SyncIncompleteFile))).Code; mc != remote.IncompleteFinish {
 		t.Fatalf("the mark: %q", readString(filepath.Join(dev, remote.SyncIncompleteFile)))
 	}
 	if code == remote.LockGaveUpExit {

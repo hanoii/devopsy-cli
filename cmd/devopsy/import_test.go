@@ -865,7 +865,7 @@ func TestImportResolved(t *testing.T) {
 	}
 	write(t, s.log+".shop-prod", "FAKE_DB=stream\nFAKE_APP=mnt+import\nFAKE_WORKER=none\n", 0o644)
 	// A sync's mark: only a sync.
-	write(t, filepath.Join(s.base, remote.SyncIncompleteFile), remote.IncompleteLine("2026-10-22 10:00:00", "vm1:live", remote.IncompleteCopy, "the copy was cut"), 0o644)
+	write(t, filepath.Join(s.base, remote.SyncIncompleteFile), remote.IncompleteLine("2026-10-22 10:00:00", "vm1:live", remote.IncompleteCopy, "the copy was cut", ""), 0o644)
 	if _, out, code := s.runIO(nil, nil, "@prod", "--import", "db", "--resolved", "--yes"); code == 0 || !strings.Contains(out, "only a sync completes it: nothing resolved") || !strings.Contains(out, "--sync") {
 		t.Errorf("a sync's mark (%d):\n%s", code, out)
 	}
@@ -881,7 +881,7 @@ func TestImportResolved(t *testing.T) {
 	// and refuses; --resolved must not clear the import's mark and start
 	// everything over them, with --status then saying a sync was cut and
 	// nothing runs on it.
-	write(t, filepath.Join(s.base, remote.SyncIncompleteFile), remote.IncompleteLine("2026-10-22 10:00:00", "db", remote.IncompleteImport, "it failed or was cut after its first write: its data may be partial"), 0o644)
+	write(t, filepath.Join(s.base, remote.SyncIncompleteFile), remote.IncompleteLine("2026-10-22 10:00:00", "db", remote.IncompleteImport, "it failed or was cut after its first write: its data may be partial", ""), 0o644)
 	write(t, filepath.Join(s.base, syncState), "stop app\n", 0o644)
 	write(t, filepath.Join(s.base, remote.SyncStartedFile), "devopsy@one:live 1.2\nwriter import db 999 running\n", 0o644)
 	s.logs()
@@ -2078,7 +2078,7 @@ func TestSyncHoldsNotDerived(t *testing.T) {
 	if code == 0 || !strings.Contains(out, "the copy is complete, but what runs on it could not be derived from its history") || strings.Contains(out, "its history could not be written") {
 		t.Fatalf("a sync with its holds not derived (%d):\n%s", code, out)
 	}
-	if _, _, mc, why := remote.ParseIncomplete(readString(filepath.Join(dev, remote.SyncIncompleteFile))); mc != remote.IncompleteFinish || !strings.Contains(why, "what runs on it could not be derived from its history") {
+	if m := remote.ParseMark(readString(filepath.Join(dev, remote.SyncIncompleteFile))); m.Code != remote.IncompleteFinish || !strings.Contains(m.Why, "what runs on it could not be derived from its history") {
 		t.Errorf("the mark: %q", readString(filepath.Join(dev, remote.SyncIncompleteFile)))
 	}
 }
@@ -2097,12 +2097,12 @@ func TestRemediesThroughAliasNameHintAddress(t *testing.T) {
 		t.Errorf("--vars set's release hint through an alias without source (%d):\n%s", code, out)
 	}
 	base := filepath.Join(s.root, "shop", "prod")
-	write(t, filepath.Join(base, remote.SyncIncompleteFile), remote.IncompleteLine("2026-10-22 10:00:00", "20261020100000", remote.IncompleteRestore, "it was cut"), 0o644)
+	write(t, filepath.Join(base, remote.SyncIncompleteFile), remote.IncompleteLine("2026-10-22 10:00:00", "20261020100000", remote.IncompleteRestore, "it was cut", ""), 0o644)
 	out, code = s.run(nil, "@a-shop", "--import", "db", "--resolved", "--yes")
 	if code == 0 || !strings.Contains(out, "$ devopsy @devopsy@one:prod --snapshots restore 20261020100000") || strings.Contains(out, "$ devopsy @a-shop --snapshots") {
 		t.Errorf("--resolved on a restore's mark through an alias without source (%d):\n%s", code, out)
 	}
-	write(t, filepath.Join(base, remote.SyncIncompleteFile), remote.IncompleteLine("2026-10-22 10:00:00", "vm1:live", remote.IncompleteCopy, "the copy was cut"), 0o644)
+	write(t, filepath.Join(base, remote.SyncIncompleteFile), remote.IncompleteLine("2026-10-22 10:00:00", "vm1:live", remote.IncompleteCopy, "the copy was cut", ""), 0o644)
 	out, code = s.run(nil, "@a-shop", "--import", "db", "--resolved", "--yes")
 	if code == 0 || !strings.Contains(out, "$ devopsy @devopsy@one:prod --sync") || !strings.Contains(out, "$ devopsy @devopsy@one:prod --reset") || strings.Contains(out, "$ devopsy @a-shop --") {
 		t.Errorf("--resolved on a sync's mark through an alias without source (%d):\n%s", code, out)
@@ -2134,7 +2134,7 @@ func TestResetCutDuringItsWipe(t *testing.T) {
 	}
 	dev := filepath.Join(s.root, "shop", "dev")
 	// What a reset cut in its wipe leaves: its mark and its wipe's.
-	write(t, filepath.Join(dev, remote.SyncIncompleteFile), remote.IncompleteLine("2026-11-29 20:00:00", "devopsy@one:prod", remote.IncompleteCopy, "the copy was cut"), 0o644)
+	write(t, filepath.Join(dev, remote.SyncIncompleteFile), remote.IncompleteLine("2026-11-29 20:00:00", "devopsy@one:prod", remote.IncompleteCopy, "the copy was cut", ""), 0o644)
 	write(t, filepath.Join(dev, remote.SyncWipingFile), "", 0o644)
 	const says = "@dev was being reset when it was cut: its containers may be gone and its data partly emptied, and only a reset completes it"
 	s.logs()

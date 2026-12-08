@@ -283,11 +283,14 @@ func sweepHeld(base, self string) {
 			state = &st
 		}
 		start, _ := activity.ReadRecord(path)
-		at, prev := sweptAt(base, start, *state)
+		at, prev, mark := sweptAt(base, start, *state)
 		g.End(path, time.Now(), func(l *activity.Line) {
 			l.Result, l.At, l.Took = activity.ResultCut, at, nil
 			if prev != "" {
 				l.Prev = prev
+			}
+			if mark != "" {
+				l.Mark = mark
 			}
 		})
 		f.Close()
@@ -303,36 +306,17 @@ func sweepState(base string) envState {
 	return parseStatus(string(out))
 }
 
-// ownMark says whether mark, what --status reads of an environment's data left incomplete, is
-// the operation start's own: a restore's mark for a restore, full or --no-code, a sync's (its
-// files a holder never settled included, which the release's own lock-taking settled before it
-// ran) for a release that syncs and a sync's holder, its file written since the operation
-// started. Another's (an
-// import's a restore runs on, a restore's a syncing release runs on, an earlier one no write
-// replaced) was there before it, and --status words it as its maker's. The file's time, never
-// the mark's since, which keeps the first mark's (markIncomplete).
-func ownMark(base string, start activity.Line, mark *remote.Incomplete) bool {
-	if mark == nil {
+// ownMark says whether the environment's data left incomplete is the operation start's own, by
+// id, never by time: the mark's op (remote.IncompleteLine's, a sync's its id, a settle's the
+// files' sync, a kept mark its own), or the sync whose files no holder settled (state.filesID,
+// their first line's id), equal to the record's op. Another's (an import's a restore runs on, a
+// restore's a syncing release runs on, an earlier one no write replaced, a sync's a queued
+// holder waited behind) was there before it, and --status words it as its maker's.
+func ownMark(start activity.Line, state envState) bool {
+	if start.Op == "" {
 		return false
 	}
-	switch start.Kind {
-	case activity.KindRestore, activity.KindRestoreData:
-		if !mark.IsRestore() {
-			return false
-		}
-	case activity.KindRelease, activity.KindSync, activity.KindReset:
-		if mark.IsRestore() || mark.IsImport() {
-			return false
-		}
-		if mark.Code == "" {
-			return true
-		}
-	default:
-		return false
-	}
-	began, ok := start.When()
-	fi, err := os.Stat(filepath.Join(base, remote.SyncIncompleteFile))
-	return ok && err == nil && !fi.ModTime().Before(began.Truncate(time.Second))
+	return state.mark != nil && state.mark.Op == start.Op || state.filesID == start.Op
 }
 
 // activatingID is the release the activating mark names (remote.ActivatingFile), and whether
@@ -353,37 +337,42 @@ func activatingID(base string) (id string, there bool) {
 // and failed with nothing current; else, an activation or a --no-code restore,
 // with its data left incomplete (a mark it left, ownMark), with what it stopped left down, or,
 // an activation, before its switch with nothing changed. A sync's holder: a reset in its wipe,
-// its data left incomplete (its mark, or its files no holder settled), what it stopped itself
-// left down (its own lines, by its op, the sync's id), else before anything was copied; a push,
-// with what it stopped left down (the parent's stop lines), else before. None for another kind,
-// or a --no-code restore that left neither (its kind's own cut words).
-func sweptAt(base string, start activity.Line, state envState) (at, prev string) {
+// its data left incomplete (its mark, or its files no holder settled, by its op), what it stopped
+// itself left down (its own lines, by its op, the sync's id), mark or not, the mark's code then
+// with it (mark), else before anything was copied; a push, with what it stopped left down (the
+// parent's stop lines), else before. None for another kind, or a --no-code restore that left
+// neither (its kind's own cut words).
+func sweptAt(base string, start activity.Line, state envState) (at, prev, mark string) {
 	switch start.Kind {
 	case activity.KindSync, activity.KindReset:
 		// A reset cut in its wipe, by its file alone (WipingCut reads the lock, the sweeper's).
 		if start.Kind == activity.KindReset && fileExists(filepath.Join(base, remote.SyncWipingFile)) {
-			return activity.AtWipe, ""
+			return activity.AtWipe, "", ""
 		}
 		switch {
-		case ownMark(base, start, state.mark):
-			return activity.AtData, ""
+		case ownMark(start, state):
+			return activity.AtData, "", ""
 		case state.leftOwnID != "" && state.leftOwnID == start.Op:
-			return activity.AtStopped, ""
+			// Under another's mark, no settle starts what it stopped: the mark keeps it down.
+			if state.mark != nil {
+				mark = state.mark.Code
+			}
+			return activity.AtStopped, "", mark
 		}
-		return activity.AtBefore, ""
+		return activity.AtBefore, "", ""
 	case activity.KindPush:
 		// The parent's: it changes no data there, and its own stops are plain stop lines.
 		if len(state.leftStops) > 0 {
-			return activity.AtStopped, ""
+			return activity.AtStopped, "", ""
 		}
-		return activity.AtBefore, ""
+		return activity.AtBefore, "", ""
 	case activity.KindRelease, activity.KindRollback, activity.KindRestore:
 		if a := state.cut; a != nil && start.Release != "" {
 			switch {
 			case a.Kind == "restart" && a.From == start.Release:
-				return activity.AtRestart, a.ID
+				return activity.AtRestart, a.ID, ""
 			case a.Kind != "restart" && a.ID == start.Release:
-				return activity.AtSwitch, ""
+				return activity.AtSwitch, "", ""
 			}
 		}
 		marked, there := activatingID(base)
@@ -393,28 +382,28 @@ func sweptAt(base string, start activity.Line, state envState) (at, prev string)
 			// Past its complete, which removes the mark; a mark of another left, a failed run step's
 			// restart killed before its switch back, is no live release's.
 			if !there {
-				return activity.AtLive, ""
+				return activity.AtLive, "", ""
 			}
-			return "", ""
+			return "", "", ""
 		case state.none && state.failed == start.Release && marked == start.Release:
 			// Its mark written before its switch, its failure after it, nothing current: a first
 			// release taken down once its run step failed (a failure before its switch, not_live,
 			// comes before any mark).
-			return activity.AtDown, ""
+			return activity.AtDown, "", ""
 		}
 	case activity.KindRestoreData:
 	default:
-		return "", ""
+		return "", "", ""
 	}
 	switch {
-	case ownMark(base, start, state.mark):
-		return activity.AtData, ""
+	case ownMark(start, state):
+		return activity.AtData, "", ""
 	case state.left != "":
-		return activity.AtStopped, ""
+		return activity.AtStopped, "", ""
 	case start.Kind == activity.KindRestoreData:
-		return "", ""
+		return "", "", ""
 	}
-	return activity.AtBefore, ""
+	return activity.AtBefore, "", ""
 }
 
 // goOp is a Go operation's activity (a push's): its record in its environment's directory, made

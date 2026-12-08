@@ -176,27 +176,22 @@ const (
 // first mark's: a later one keeps it), the parent's address (for an
 // import, IncompleteImport, the service's name; for a restore,
 // IncompleteRestore, the snapshot's id), the code and why, for people,
-// tab separated.
-func IncompleteLine(since, from, code, why string) string {
-	return since + "\t" + from + "\t" + code + "\t" + why + "\n"
+// and the op of the operation it marks (the activity's id, a sync's its
+// id), tab separated.
+func IncompleteLine(since, from, code, why, op string) string {
+	return since + "\t" + from + "\t" + code + "\t" + why + "\t" + op + "\n"
 }
 
-// ParseIncomplete reads IncompleteLine.
-func ParseIncomplete(s string) (since, from, code, why string) {
-	f := strings.SplitN(strings.TrimRight(s, "\n"), "\t", 4)
-	f = append(f, "", "", "", "")
-	return f[0], f[1], f[2], f[3]
-}
-
-// ParseMark is ParseIncomplete as an Incomplete.
+// ParseMark reads IncompleteLine.
 func ParseMark(s string) *Incomplete {
-	since, from, code, why := ParseIncomplete(s)
-	return &Incomplete{since, from, code, why}
+	f := strings.SplitN(strings.TrimRight(s, "\n"), "\t", 5)
+	f = append(f, "", "", "", "", "")
+	return &Incomplete{f[0], f[1], f[2], f[3], f[4]}
 }
 
 // Incomplete is a mark, parsed (ParseMark). Code is empty for a sync's
 // files no holder settled (no mark yet).
-type Incomplete struct{ Since, From, Code, Why string }
+type Incomplete struct{ Since, From, Code, Why, Op string }
 
 // IsImport reports an import's mark: From is its service.
 func (m *Incomplete) IsImport() bool { return m != nil && m.Code == IncompleteImport }
@@ -1126,10 +1121,10 @@ rm -f "$base/` + SyncHoldingFile + `"
 }
 
 // markWrite is mark_write <code> <since> <from> <why>, the one way syncBlock marks the child's
-// data (SyncIncompleteFile, its fields in its order), the marked note after it, in the
-// operation of the script that runs the block (a holder's, a release's).
+// data (SyncIncompleteFile, its fields in its order, the sync's id its op), the marked note
+// after it, in the operation of the script that runs the block (a holder's, a release's).
 var markWrite = `mark_write() {
-  printf '%s\t%s\t%s\t%s\n' "$2" "$3" "$1" "$4" >"$base/` + SyncIncompleteFile + `" || return 0
+  printf '%s\t%s\t%s\t%s\t%s\n' "$2" "$3" "$1" "$4" "$sync_id" >"$base/` + SyncIncompleteFile + `" || return 0
   act_note ` + activity.KindMarked + ` --mark "$1" --parent "$3"
 }
 `

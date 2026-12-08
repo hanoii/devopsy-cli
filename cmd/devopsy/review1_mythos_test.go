@@ -1,7 +1,6 @@
 package main
 
 import (
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -150,47 +149,6 @@ func TestReview1MythosPushCancelledWithTheParentsServicesDown(t *testing.T) {
 	if len(end.Down) == 0 || len(mythosNotes(ls, activity.KindLeftDown, "shop/prod")) == 0 {
 		t.Errorf("a push interrupted with the parent's services stopped, their start failing, ends %s (%q) with down %v and %d left-down notes: %v stay down\n%s",
 			end.Result, end.Msg, end.Down, len(mythosNotes(ls, activity.KindLeftDown, "shop/prod")), fakeDown(s, "shop-prod"), out.String())
-	}
-}
-
-// Bug: the sweep words a holder cut after its prepare as cut "before anything was copied:
-// nothing changed" when another's mark is on the child (an import's that did not complete,
-// which a sync runs on to complete it): remote.CutLines prints what was left stopped only with
-// no mark there (its elif), so sweptAt never sees the holder's own lines. What the holder
-// stopped itself stays down, and under a mark no settle starts it (settleStops).
-func TestReview1MythosSweepOfAHoldersStopsUnderAnothersMark(t *testing.T) {
-	t.Parallel()
-	env, host := activityHost(t)
-	base := t.TempDir()
-	mark := filepath.Join(base, remote.SyncIncompleteFile)
-	write(t, mark, remote.IncompleteLine("2026-11-30 09:00:00", "db", remote.IncompleteImport, "it failed or was cut after its first write: its data may be partial"), 0o600)
-	earlier := time.Now().Add(-time.Hour)
-	if err := os.Chtimes(mark, earlier, earlier); err != nil {
-		t.Fatal(err)
-	}
-	// The import's stop of db, then the holder's own of app, by its op.
-	write(t, filepath.Join(base, remote.SyncStateFile), "stop db\nstop app\nown 1764597611.3fa2c1 app\n", 0o600)
-	l := sweptRecord(t, env, host, base, activity.KindSync, time.Now().Add(-time.Minute), `,"op":"1764597611.3fa2c1","parent":"vm1:prod"`)
-	if l.At != activity.AtStopped || strings.Contains(l.Msg, "nothing changed") {
-		t.Errorf("a holder cut with what it stopped down, under an import's mark: at %q, %q; want %q", l.At, l.Msg, activity.AtStopped)
-	}
-}
-
-// Bug: the sweep takes a sync's files no holder settled for the swept holder's own whatever
-// sync they name (ownMark, a mark with no code), though the files' first line names their sync
-// by its id, the holder's op. A holder now starts before its lock wait, so a reboot leaves a
-// record of one that never held the lock beside the one cut in its copy, and both end cut "in
-// its copy". The same holds for a mark by its file's time: one the lock's holder wrote while
-// this holder waited is newer than this holder's start.
-func TestReview1MythosSweepOfAHolderOverAnotherSyncsFiles(t *testing.T) {
-	t.Parallel()
-	env, host := activityHost(t)
-	base := t.TempDir()
-	// Another sync's claim of the child, by its id: its holder was cut in its copy.
-	write(t, filepath.Join(base, remote.SyncStartedFile), "vm1:prod 1764500000.000001\n", 0o600)
-	l := sweptRecord(t, env, host, base, activity.KindSync, time.Now().Add(-time.Minute), `,"op":"1764597611.3fa2c1","parent":"vm1:prod"`)
-	if l.At == activity.AtData {
-		t.Errorf("a holder cut waiting for the lock, another sync's files (1764500000.000001) on the child: at %q, %q; want %q", l.At, l.Msg, activity.AtBefore)
 	}
 }
 

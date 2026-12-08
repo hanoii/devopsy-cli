@@ -188,23 +188,33 @@ if `+WipingCut+`; then echo wiping; fi
 // as --releases' CUT says); "partial" with the mark (SyncIncompleteFile), or empty for a sync's
 // files no holder settled; else what one killed outright left stopped, unmarked (the next
 // lock-taker starts it, settleStops), by who stopped it: "left" with the record's stop lines (a
-// sync's own among them), "left-snapshot" with a take's id and its services, "left-own" with a
-// sync's id and the services it stopped itself. All but the mark only where busy, the shell's
-// test of the release lock held by another, fails, the left lines also only where source, its
-// test of a sync from the environment running (SourceBusy), fails.
+// sync's own among them), "left-snapshot" with a take's id and its services. Then, mark or not,
+// "files" with the id of the sync whose files no holder settled, and "left-own" with a sync's id
+// and the services it stopped itself: the sweep tells a holder's own by them. All but the mark
+// only where busy, the shell's test of the release lock held by another, fails, the left lines
+// also only where source, its test of a sync from the environment running (SourceBusy), fails.
 func CutLines(busy, source string) string {
 	return `cl_cur=$(readlink "$base/current" 2>/dev/null || true)
 cl_cur=${cl_cur%/` + CodeDir + `}
 if [ -e "$base/` + ActivatingFile + `" ] && ! ` + busy + ` && [ "$(cut -f1 "$base/` + ActivatingFile + `")" = "${cl_cur#releases/}" ]; then printf 'cut\t%s\n' "$(cat "$base/` + ActivatingFile + `")"; fi
+cl_files=
+{ [ -e "$base/` + SyncStartedFile + `" ] || [ -e "$base/` + SyncTakenFile + `" ]; } && ! ` + busy + ` && cl_files=1
+cl_left=
+[ -s "$base/` + SyncStateFile + `" ] && ! ` + busy + ` && ! ` + source + ` && cl_left=1
 if [ -e "$base/` + SyncIncompleteFile + `" ]; then
   printf 'partial\t%s\n' "$(cat "$base/` + SyncIncompleteFile + `" 2>/dev/null)"
-elif { [ -e "$base/` + SyncStartedFile + `" ] || [ -e "$base/` + SyncTakenFile + `" ]; } && ! ` + busy + `; then
+elif [ -n "$cl_files" ]; then
   printf 'partial\t\n'
-elif [ -s "$base/` + SyncStateFile + `" ] && ! ` + busy + ` && ! ` + source + `; then
+elif [ -n "$cl_left" ]; then
   awk '$1 == "stop" && NF == 2 { s = s $2 " " }
     $1 == "snapshot" && NF == 3 { n[$2] = n[$2] $3 " " }
-    $1 == "own" && NF == 3 { o[$2] = o[$2] $3 " " }
-    END { if (s != "") printf "left\t%s\n", s; for (i in n) printf "left-snapshot\t%s\t%s\n", i, n[i]; for (i in o) printf "left-own\t%s\t%s\n", i, o[i] }' "$base/` + SyncStateFile + `"
+    END { if (s != "") printf "left\t%s\n", s; for (i in n) printf "left-snapshot\t%s\t%s\n", i, n[i] }' "$base/` + SyncStateFile + `"
+fi
+if [ -n "$cl_files" ]; then
+  cat "$base/` + SyncStartedFile + `" "$base/` + SyncTakenFile + `" 2>/dev/null | awk 'NR == 1 && NF == 2 { printf "files\t%s\n", $2 } { exit }'
+fi
+if [ -n "$cl_left" ]; then
+  awk '$1 == "own" && NF == 3 { o[$2] = o[$2] $3 " " } END { for (i in o) printf "left-own\t%s\t%s\n", i, o[i] }' "$base/` + SyncStateFile + `"
 fi
 `
 }

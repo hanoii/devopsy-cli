@@ -753,12 +753,14 @@ func childSettle(p place, services []cli.SyncService) int {
 	if fileExists(started) {
 		_ = os.Rename(started, taken)
 	}
+	// The mark is that sync's, by the id its files' first line names.
+	op := filesSync(taken)
 	if err := endWriters(p.cwd, p.base, services); err != nil {
 		code = failErr(err)
 	}
 	// A holder killed after marking it said why already; an import's
 	// mark is replaced: the data is partly a sync's now.
-	if err := markIncomplete(p.base, "", remote.IncompleteSettled, "a sync's holder ended before it decided: the data may be anything from untouched to complete", true); err != nil {
+	if err := markIncomplete(p.base, "", remote.IncompleteSettled, "a sync's holder ended before it decided: the data may be anything from untouched to complete", op, true); err != nil {
 		code = failErr(err)
 	}
 	_ = os.Remove(taken)
@@ -862,7 +864,7 @@ func childFinish(p place, services []cli.SyncService, set []cli.Stopped, env []s
 				}
 				code = fail("the copy brings a symbolic link out of its entry where a service bind-mounts: " + strings.Join(bad, ", ") + ": nothing started")
 				why := "the copy completed, but brought a symbolic link out of its entry where a service bind-mounts (" + strings.Join(bad, ", ") + "), which Docker would mount from the host: nothing runs on the data until a sync without it completes"
-				if err := markIncomplete(p.base, "", remote.IncompleteFinish, why, false); err != nil {
+				if err := markIncomplete(p.base, "", remote.IncompleteFinish, why, invocationOp(), false); err != nil {
 					failErr(err)
 				}
 				word, hookEnv = "partial", recordHookEnv(p.cwd, services)
@@ -876,7 +878,7 @@ func childFinish(p place, services []cli.SyncService, set []cli.Stopped, env []s
 		// data stays marked and its services down, as a copy that did not complete leaves them.
 		if err := ownProjectVolumes(context.Background(), p.cwd, newContainer("sync", composeName(p.cwd), "finish-owners", remote.SyncTask("finish"))); err != nil {
 			code = failErr(err)
-			if merr := markIncomplete(p.base, "", remote.IncompleteFinish, "the copy completed, but its volumes' roots could not be given to their owners: "+err.Error(), false); merr != nil {
+			if merr := markIncomplete(p.base, "", remote.IncompleteFinish, "the copy completed, but its volumes' roots could not be given to their owners: "+err.Error(), invocationOp(), false); merr != nil {
 				failErr(merr)
 			}
 			break
@@ -913,7 +915,7 @@ func childFinish(p place, services []cli.SyncService, set []cli.Stopped, env []s
 		// and what this sync stopped comes back: only what was down
 		// before stays down.
 		if readMark(p.base) == nil {
-			if err := markIncomplete(p.base, "", remote.IncompleteCopy, "the copy did not complete", false); err != nil {
+			if err := markIncomplete(p.base, "", remote.IncompleteCopy, "the copy did not complete", invocationOp(), false); err != nil {
 				code = failErr(err)
 			}
 		}
@@ -941,7 +943,7 @@ func childFinish(p place, services []cli.SyncService, set []cli.Stopped, env []s
 		// on what it left (the hook says what stays up).
 		if word == "go" {
 			why := "the copy completed, but the project's data capability refused it: finish child go failed (" + err.Error() + "); a sync completes only once its finish accepts the copy, and nothing runs on the data until one does"
-			if err := markIncomplete(p.base, "", remote.IncompleteFinish, why, false); err != nil {
+			if err := markIncomplete(p.base, "", remote.IncompleteFinish, why, invocationOp(), false); err != nil {
 				failErr(err)
 			}
 		}

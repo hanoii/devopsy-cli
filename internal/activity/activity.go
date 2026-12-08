@@ -543,6 +543,9 @@ func syncCutWords(l Line) string {
 	case AtWipe:
 		return s + " was cut off in its wipe: only a reset completes it"
 	case AtStopped:
+		if l.Mark != "" {
+			return s + " was cut off with what it stopped down: the data's mark keeps it down"
+		}
 		return s + " was cut off with what it stopped down: the next release, sync, import or snapshot here starts it"
 	case AtBefore:
 		if l.Kind == KindPush {
