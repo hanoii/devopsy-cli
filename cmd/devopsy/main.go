@@ -389,8 +389,8 @@ func run() int {
 			// A check a release's script runs: its refusal and a wait told apart.
 			return failCheck(err)
 		}
-		report.Fail(exitErr)
-		return exitErr.Code
+		// Its code, a refusal the door said above its outcome alone (saidAbove).
+		return failErr(exitErr)
 	case err != nil:
 		return failErr(err)
 	}
