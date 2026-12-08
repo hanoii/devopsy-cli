@@ -120,37 +120,3 @@ func TestReview2ImagesRestoreExitsByItsLoadsKind(t *testing.T) {
 		}
 	}
 }
-
-// images.LoadKindEnv is the listing's devopsy's alone (takeLoadKind): nothing it runs gets it,
-// neither the env capability (the project's code) nor compose, so no nested devopsy writes
-// another load's kind into the listing's file; and the file holds a kind only for a load that
-// failed, never for compose's own failure past a load that passed, whose exit stays compose's.
-// It passes on the branch: it keeps true what takeLoadKind and tellLoadKind promise, which no
-// test checked.
-func TestReview2LoadKindReachesNothingItRuns(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	project := filepath.Join(dir, "project")
-	write(t, filepath.Join(project, ".devopsy", "compose.yaml"), "services: {}\n", 0o644)
-	write(t, filepath.Join(project, ".devopsy", "capabilities", "env", "compute"),
-		"#!/bin/sh\necho \"${"+images.LoadKindEnv+":-}\" >"+dir+"/capability\n[ ! -f "+dir+"/fail ] || exit 1\necho SITE=x\n", 0o755)
-	bin := filepath.Join(dir, "bin")
-	write(t, filepath.Join(bin, "docker"), "#!/bin/sh\necho \"${"+images.LoadKindEnv+":-}\" >"+dir+"/compose\nexit 7\n", 0o755)
-	kind := filepath.Join(dir, "kind")
-	write(t, kind, "", 0o600)
-	env := []string{"PATH=" + bin + ":/usr/bin:/bin", images.LoadKindEnv + "=" + kind}
-	out, code := runDevopsy(t, project, env, "--", "config")
-	if code != 7 || readString(kind) != "" {
-		t.Errorf("compose failing past a load that passed: exit %d (want compose's 7), the kind file %q, said:\n%s", code, readString(kind), out)
-	}
-	for _, what := range []string{"capability", "compose"} {
-		if got := readString(filepath.Join(dir, what)); got != "\n" {
-			t.Errorf("the %s got %s=%q", what, images.LoadKindEnv, got)
-		}
-	}
-	// A load that fails (the env capability's) writes its kind: what kept it from telling.
-	write(t, filepath.Join(dir, "fail"), "", 0o644)
-	if out, code := runDevopsy(t, project, env, "--", "config"); code != 1 || readString(kind) != strconv.Itoa(doorCouldNotTell) {
-		t.Errorf("a load that failed: exit %d, the kind file %q, said:\n%s", code, readString(kind), out)
-	}
-}

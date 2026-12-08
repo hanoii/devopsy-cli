@@ -583,25 +583,37 @@ func takeCheckCodes() {
 	os.Unsetenv(remote.CheckCodesEnv)
 }
 
-// loadKind is the file a listing's caller named for this devopsy's load's kind
-// (images.LoadKindEnv), taken out of the environment first thing (takeLoadKind).
-var loadKind string
+// loadKind is the pipe a listing handed this devopsy for its load's kind (images.LoadKindEnv),
+// taken first thing (takeLoadKind), nil without one.
+var loadKind *os.File
 
-// takeLoadKind takes images.LoadKindEnv out of the environment: nothing this devopsy runs (the
-// env capability, compose, another devopsy) gets it.
+// takeLoadKind takes images.LoadKindEnv out of the environment and its descriptor, a pipe, out of
+// what this devopsy hands on (close-on-exec), first thing: nothing it runs (the env capability,
+// compose, another devopsy) gets either, so none tells a kind for its load. A descriptor that is
+// no pipe (a variable set by hand) is left alone.
 func takeLoadKind() {
-	loadKind = os.Getenv(images.LoadKindEnv)
+	v := os.Getenv(images.LoadKindEnv)
 	os.Unsetenv(images.LoadKindEnv)
-}
-
-// tellLoadKind writes err's kind, a load's failure (cli.Build), as its door's code (kindExits)
-// into the file a listing named (loadKind), for the check that listed to exit by it (kindExit,
-// images.LoadFailed); nothing without one, or without a failure.
-func tellLoadKind(err error) {
-	if loadKind == "" || err == nil || errors.As(err, new(*cli.Output)) {
+	fd, err := strconv.Atoi(v)
+	if err != nil || fd < 3 {
 		return
 	}
-	if werr := os.WriteFile(loadKind, []byte(strconv.Itoa(kindExits[doorKindOf(err)])), 0o600); werr != nil {
+	var st syscall.Stat_t
+	if syscall.Fstat(fd, &st) != nil || st.Mode&syscall.S_IFMT != syscall.S_IFIFO {
+		return
+	}
+	syscall.CloseOnExec(fd)
+	loadKind = os.NewFile(uintptr(fd), images.LoadKindEnv)
+}
+
+// tellLoadKind writes err's kind, a load's failure (cli.Build), as its door's code (kindExits) on
+// the pipe a listing handed (loadKind), for the check that listed to exit by it (kindExit,
+// images.LoadFailed); nothing without one, or without a failure.
+func tellLoadKind(err error) {
+	if loadKind == nil || err == nil || errors.As(err, new(*cli.Output)) {
+		return
+	}
+	if _, werr := loadKind.WriteString(strconv.Itoa(kindExits[doorKindOf(err)])); werr != nil {
 		report.SayErr(report.DebugLevel, fmt.Errorf("the load's kind, for its listing: %w", werr))
 	}
 }
