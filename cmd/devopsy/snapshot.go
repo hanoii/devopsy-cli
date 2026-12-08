@@ -763,15 +763,11 @@ func snapshotStopped(cwd string, p snapshotPaths, id, rel, next string) int {
 			return failErr(err)
 		}
 	}
+	// Complete without a mirror or a clone (its tars written, snapshotTarredFile), it stays
+	// <id>.tmp all the same: the tar step renames it, so a take cut from here, or cancelled by its
+	// watcher before its disarm, leaves a .tmp the next leftovers finish, whatever its copy.
 	if err := writeSnapshotDir(cwd, p, d, tmp, id, rel, kind, how); err != nil {
 		return failErr(err)
-	}
-	if how == "none" {
-		// Complete already: the tar step only prunes.
-		if err := os.Rename(tmp, filepath.Join(p.snaps, id)); err != nil {
-			return failErr(err)
-		}
-		snapshotTaken(id)
 	}
 	return 0
 }
@@ -934,13 +930,20 @@ func readManifest(dir string) (*manifest, error) {
 
 // snapshotTar makes a snapshot's tars from the mirror, one .tar.zst per
 // entry and volume (tarInto), then renames <id>.tmp into place: only
-// then is it a snapshot. A take without a mirror wrote its tars while
-// stopped and renamed it already (dataTars).
+// then is it a snapshot. A take without a mirror or a clone wrote its tars
+// while stopped (dataTars, snapshotTarredFile): it is only renamed.
 func snapshotTar(cwd string, p snapshotPaths, id string) error {
 	if fileExists(filepath.Join(p.snaps, id, remote.SnapshotManifest)) {
 		return nil
 	}
 	tmp := filepath.Join(p.snaps, id+".tmp")
+	if fileExists(filepath.Join(tmp, snapshotTarredFile)) {
+		if err := os.Rename(tmp, filepath.Join(p.snaps, id)); err != nil {
+			return err
+		}
+		snapshotTaken(id)
+		return nil
+	}
 	m, err := readManifest(tmp)
 	if err != nil {
 		return fmt.Errorf("snapshot %s's manifest: %w", id, err)

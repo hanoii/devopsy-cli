@@ -65,8 +65,10 @@ There are two ways to make that moment shorter:
 `--snapshots` says how the last take copied.
 
 Until the services start again, a Ctrl-C or a lost session cancels the
-take and starts them. After that, the take finishes on its own, and
-`--log` shows how. If the take's devopsy on the server is killed
+take and starts them. A session lost as they start, before the take
+went on, cancels it too: it is no snapshot until the next take or
+release snapshot of the environment, which finishes it or removes it.
+After that, the take finishes on its own, and `--log` shows how. If the take's devopsy on the server is killed
 outright, the take starts what it stopped at once and says so. If the
 whole session goes (a reboot), the next release, rollback, take, restore,
 import, export or sync of the environment starts those services first,

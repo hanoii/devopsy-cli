@@ -167,7 +167,10 @@ anything.
 
 A `--snapshot` is a `snapshot`, its `release` and `snapshot` set once it
 holds its locks. Before its stopped pass ends, a signal or its session
-gone cancels it and its services start again; past it, the snapshot
+gone cancels it and its services start again. A session gone as they
+start, before the take went on, ends it `cancelled` too: what it left is
+no snapshot until the next snapshot or release snapshot here finishes
+it, a `snapshot-finished` note, or removes it. Past that, the snapshot
 finishes on its own. One cut off is ended `cut` by the next snapshot or
 release snapshot here, before it finishes or removes what that one
 left: `stopped` with what it stopped still down, `tars` with its tars
