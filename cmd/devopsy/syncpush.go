@@ -90,11 +90,13 @@ func runSyncPush(cwd string, args []string) int {
 	op := startOp(projectDir, base, activity.KindPush, func(l *activity.Line) { setSides(l, "", os.Getenv(remote.SyncToTargetEnv)) })
 	op.phase = pushCheck
 
+	// Every end of the push and its exit are one decision (exitRefusing): refused, or
+	// interrupted, before writing anything, said, the sync's other ends say no more of it
+	// (PushRefusedExit); any other failure exits its own code.
+	ends := func(err error, code int) int { return op.exitRefusing(err, code, remote.PushRefusedExit) }
 	in, err := pushChecks(ctx, cwd, projectDir, reset)
 	if err != nil {
-		// Refused, or interrupted, before writing anything, said: the sync's other ends say no
-		// more of it (PushRefusedExit). Any other failure exits its own code.
-		return op.exitRefusing(err, failErr(err), remote.PushRefusedExit)
+		return ends(err, failErr(err))
 	}
 	if in == nil {
 		return op.ok()
@@ -142,7 +144,7 @@ func runSyncPush(cwd string, args []string) int {
 		default:
 			return op.failedDown(pushStart, down, code)
 		}
-		return op.exit(err, code)
+		return ends(err, code)
 	}
 	// fails says err and finishes with it, nothing copied.
 	fails := func(err error) int { return finish(err, failErr(err), false) }

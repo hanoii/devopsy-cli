@@ -897,3 +897,26 @@ exit 0
 		})
 	}
 }
+
+// A sync refused past the push's checks (here an entry the child has as another kind) ends
+// both sides refused, the push exiting PushRefusedExit as for its checks' refusals, and says
+// one error, the refusal's own, its outcome after it as info.
+func TestActivityOfASyncRefusedForAnEntryOfAnotherKind(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	// The child's entry is a file, the parent's a directory.
+	if err := os.RemoveAll(filepath.Join(s.mnt("dev"), "storage")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(s.mnt("dev"), "storage"), "a file\n", 0o644)
+	before := len(activityLines(t, host))
+	out, _ := s.run(nil, "@dev", "--sync", "--yes")
+	got := strings.Join(opsSummary(t, activityLines(t, host)[before:], 0), "\n")
+	if want := "sync start | push start | push end refused exit=" + strconv.Itoa(remote.PushRefusedExit) + " | sync end refused exit=1"; got != want || strings.Count(out, "devopsy: error: ") != 1 {
+		t.Errorf("a sync refused for an entry of another kind, %d errors:\n%s\nwant:\n%s\n%s", strings.Count(out, "devopsy: error: "), got, want, out)
+	}
+}
