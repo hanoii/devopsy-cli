@@ -1798,6 +1798,10 @@ func TestActivityOfSnapshotOperations(t *testing.T) {
 	if code != 0 || len(imported) != 1 || imported[0].Result != activity.ResultOK || imported[0].Snapshot == "" || imported[0].Snapshot == snap || !fileExists(filepath.Join(s.root, "shop", "prod", "snapshots", imported[0].Snapshot)) {
 		t.Fatalf("an import (%d) ended %+v:\n%s", code, imported, errs)
 	}
+	// A tar archive/tar wrote ends on its two end blocks, where a tar tool pads its last record
+	// further (macOS's): without them, it is cut at a member's boundary.
+	whole := tarOf(t, map[string]string{"one/x": "x\n"})
+	atBoundary := whole[:len(whole)-1024]
 	for _, c := range []struct {
 		stdin  []byte
 		result string
@@ -1805,7 +1809,7 @@ func TestActivityOfSnapshotOperations(t *testing.T) {
 	}{
 		{tarOf(t, map[string]string{"one/x": "x\n", "two/y": "y\n"}), activity.ResultRefused, ""},
 		{exported[:len(exported)/2], activity.ResultCancelled, ""},
-		{exported[:len(exported)-1024], activity.ResultCancelled, ""},
+		{atBoundary, activity.ResultCancelled, ""},
 		{bytes.Repeat([]byte("x"), 1024), activity.ResultFailed, "receive"},
 	} {
 		before = len(activityLines(t, host))
