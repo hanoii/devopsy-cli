@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"os/exec"
@@ -1252,5 +1253,100 @@ func TestActivityOfExports(t *testing.T) {
 	}
 	if want := "export end cut stopped, export start, started-again note, export end ok"; code != 0 || strings.Join(order, ", ") != want {
 		t.Errorf("an export after one killed in its tar (%d): %q, want %q\n%s", code, order, want, out)
+	}
+}
+
+// An import on a target is an operation of the log's, naming its service: one that went
+// through, its mark written and cleared; a service the project has not and a tar that is not its
+// data, refused before anything stopped; an empty stdin refused; its write failing, failed in
+// it and marked; the next one clearing the mark; what it stopped not starting again once its
+// data is in, live-services-down with the mark kept; --resolved accepting the data as it is; one
+// killed outright in its write, cut in its data.
+func TestActivityOfImports(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	data := tarOf(t, map[string]string{"db/ibdata": "rows\n"})
+	step := func(extra []string, stdin []byte, want string, args ...string) []activity.Line {
+		t.Helper()
+		before := len(activityLines(t, host))
+		_, errs, _ := s.runIO(extra, stdin, args...)
+		ls := activityLines(t, host)[before:]
+		if got := strings.Join(opsSummary(t, ls, 0), "\n"); got != want {
+			t.Errorf("%v %v:\n%s\nwant:\n%s\nsaid:\n%s", extra, args, got, want, errs)
+		}
+		return ls
+	}
+	for _, l := range step(nil, data, "import start | marked note | cleared note | import end ok", "@prod", "--import", "db", "--yes") {
+		if l.Env != "shop/prod" || l.Service != "db" {
+			t.Errorf("%s %s: env %q, service %q", l.Kind, l.Phase, l.Env, l.Service)
+		}
+	}
+	step(nil, data, "import start | import end refused exit=1", "@prod", "--import", "nope", "--yes")
+	step(nil, tarOf(t, map[string]string{"storage/f": "x\n"}), "import start | import end refused exit=1", "@prod", "--import", "db", "--yes")
+	step(nil, []byte{}, "import start | import end refused exit=1", "@prod", "--import", "db", "--yes")
+	step([]string{"FAIL_TAR=1"}, data, "import start | marked note | import end failed step=write exit=1", "@prod", "--import", "db", "--yes")
+	step(nil, data, "import start | marked note | cleared note | import end ok", "@prod", "--import", "db", "--yes")
+	step([]string{"FAIL_START=shop-prod"}, data, "import start | marked note | left-down note | import end live-services-down exit=1", "@prod", "--import", "db", "--yes")
+	step(nil, nil, "import-resolved start | cleared note | import-resolved end ok", "@prod", "--import", "db", "--resolved", "--yes")
+	// Its session ending before the first write, its data cut short or no byte after its end
+	// line: cancelled, the set back, exit 1.
+	prod := filepath.Join(s.root, "shop", "prod", "current")
+	for _, stdin := range [][]byte{data[:len(data)/2], append(slices.Clone(data), "END"...)} {
+		before := len(activityLines(t, host))
+		cmd := exec.Command(binary, "--import", "db", "--yes")
+		cmd.Dir, cmd.Stdin = prod, bytes.NewReader(stdin)
+		cmd.Env = append(append([]string{}, s.env...), "PWD="+prod, "COMPOSE_PROJECT_NAME=shop-prod", remote.ImportEndEnv+"=END")
+		out, _ := cmd.CombinedOutput()
+		if got := strings.Join(opsSummary(t, activityLines(t, host)[before:], 0), "\n"); got != "import start | import end cancelled exit=1" {
+			t.Errorf("an import whose session ended before its first write (%d bytes): %s\n%s", len(stdin), got, out)
+		}
+	}
+	// Signalled in its write: failed in it, exit 130, the mark kept.
+	wait := filepath.Join(t.TempDir(), "extract")
+	before := len(activityLines(t, host))
+	cmd := exec.Command(binary, "--import", "db", "--yes")
+	cmd.Dir, cmd.Stdin = prod, bytes.NewReader(data)
+	cmd.Env = append(append([]string{}, s.env...), "PWD="+prod, "COMPOSE_PROJECT_NAME=shop-prod", "FAKE_RUN_WAIT="+wait, "FAKE_RUN_WAIT_ON=devopsy-import-")
+	var said bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &said, &said
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waitFile(t, wait, "the import's extraction", startWait, func() string { return said.String() })
+	_ = cmd.Process.Signal(syscall.SIGTERM)
+	_ = cmd.Wait()
+	write(t, wait+".go", "", 0o644)
+	if got := strings.Join(opsSummary(t, activityLines(t, host)[before:], 0), "\n"); got != "import start | marked note | import end failed step=write exit=130" {
+		t.Errorf("an import signalled in its write: %s\n%s", got, said.String())
+	}
+	// Killed outright in its write: its script ends it cut in its write, by its own mark,
+	// before what it settles.
+	ls := step([]string{"FAKE_KILL_IMPORT=1"}, data, "import start | marked note | import end cut", "@prod", "--import", "db", "--yes")
+	if end := syncEnd(ls, activity.KindImport, "shop/prod"); end == nil || end.At != activity.AtData {
+		t.Errorf("an import killed in its write ends %+v, not cut in its data", end)
+	}
+}
+
+// A data hook's own --export and --import on a target write their operations, in the sync's op:
+// db's export hook exports app on the parent, its import hook imports app on the child.
+func TestActivityOfAHooksOwnExportAndImport(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	caps := filepath.Join(s.dot, "capabilities", "data")
+	write(t, filepath.Join(caps, "export"), "#!/bin/sh\n[ \"$1\" != db ] || devopsy --export app >\"$DOCKER_LOG.app\"\necho \"dump of $1\"\n", 0o755)
+	write(t, filepath.Join(caps, "import"), "#!/bin/sh\ncat >/dev/null\n[ \"$1\" != db ] || devopsy --import app --yes <\"$DOCKER_LOG.app\"\n", 0o755)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	s.labels("FAKE_DB=stream")
+	before := len(activityLines(t, host))
+	out, code := s.run(nil, "@dev", "--sync", "--yes")
+	ls := activityLines(t, host)[before:]
+	sync := syncEnd(ls, activity.KindSync, "shop/dev")
+	exp, imp := syncEnd(ls, activity.KindExport, "shop/prod"), syncEnd(ls, activity.KindImport, "shop/dev")
+	if code != 0 || sync == nil || exp == nil || imp == nil || exp.Result != activity.ResultOK || imp.Result != activity.ResultOK || exp.Op != sync.Op || imp.Op != sync.Op || exp.Service != "app" || imp.Service != "app" {
+		t.Errorf("a hook's own export and import (%d): sync %+v, export %+v, import %+v\n%s", code, sync, exp, imp, out)
 	}
 }

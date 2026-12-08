@@ -1382,6 +1382,10 @@ fi
 export ` + ImportEndEnv + "=" + Quote(end) + "\n" + acceptLine + devopsyCall(projectName, []string{"--import", service, "--yes"}, false) + ` || {
   im_status=$?
   set +e
+  # A devopsy killed outright wrote no end: its operation is ended cut
+  # first, before any note of what follows.
+  if ` + wasKilled("im_status") + `; then
+` + indent(ActivitySweep, "    ") + `  fi
   # A devopsy killed outright leaves its spool too, which only the next
   # import, --resolved or sync would remove.
   rm -f "$base/` + StreamSpoolPrefix + `"` + Quote(service) + `.*

@@ -508,7 +508,14 @@ func TestResultOf(t *testing.T) {
 		// The start gate's failure, as checkStartBinds makes it, marked by the gate (gateBeforeStop).
 		{fmt.Errorf("the parent: %w", gateRefusal(&report.Failure{Msg: "nothing started: app's bind leads out"})), false, activity.ResultRefused, ""},
 		{interrupt, false, activity.ResultCancelled, ""},
+		// The session's end said in its own words, exit 1 (sessionEnded).
+		{fmt.Errorf("%w: nothing imported", sessionEnded{errors.New("the data stopped before its end")}), false, activity.ResultCancelled, ""},
 		{busy, false, activity.ResultBusy, ""},
+		// The door's answers, told by its exit and marked again (doorMarked): a refusal of either
+		// kind refused, a wait that ran out busy.
+		{doorMarked(errors.New("a vet refused"), refusedForNow), false, activity.ResultRefused, ""},
+		{doorMarked(errors.New("a vet refused"), refusedToFix), false, activity.ResultRefused, ""},
+		{doorMarked(errors.New("the vets' wait"), waitRanOut), false, activity.ResultBusy, ""},
 		{other, false, activity.ResultFailed, "copy"},
 		{refusal, true, activity.ResultFailed, "copy"},
 		{interrupt, true, activity.ResultFailed, "copy"},

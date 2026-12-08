@@ -16,7 +16,6 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/remote"
-	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
 // activityWriteUsage is --activity-write's usage, for its usage errors.
@@ -593,21 +592,22 @@ func (op *goOp) failedDown(step string, names []string, code int) int {
 
 // resultOf is a Go operation's result for the error it ends with, by what the error is marked
 // where it was made, and whether the operation changed anything yet: before its first change, a
-// refusal (report.Refusal) refused, an interrupt (errInterrupted, the session gone too)
-// cancelled, a wait that gave up (exit 75, lockGaveUp) busy; any other failed, and every one
-// past the first change, its step the phase it was in.
+// refusal (report.Refusal, a door's of either kind, doorKindOf) refused, an interrupt
+// (errInterrupted, the session gone too: sessionEnded) cancelled, a wait that gave up (exit 75,
+// lockGaveUp, a door's wait that ran out) busy; any other failed, and every one past the first
+// change, its step the phase it was in.
 func resultOf(err error, changed bool, phase string) (result, step string) {
 	if err == nil {
 		return activity.ResultOK, ""
 	}
 	if !changed {
 		var e *cli.ExitError
-		switch {
-		case errors.As(err, new(*report.Refusal)):
+		switch k := doorKindOf(err); {
+		case k == refusedToFix, k == refusedForNow:
 			return activity.ResultRefused, ""
-		case errors.Is(err, errInterrupted):
+		case errors.Is(err, errInterrupted), errors.As(err, new(sessionEnded)):
 			return activity.ResultCancelled, ""
-		case errors.As(err, &e) && e.Code == remote.LockGaveUpExit:
+		case k == waitRanOut, errors.As(err, &e) && e.Code == remote.LockGaveUpExit:
 			return activity.ResultBusy, ""
 		}
 	}

@@ -7,8 +7,8 @@ and `--upgrade` makes it on a server set up before it.
 
 What writes to it so far, once the server was set up: a release, a
 rollback, a full or `--no-code` restore, a reload, a sync and a reset
-(on the child, and their copy on the parent), an `--export` on a target,
-a line as each starts and
+(on the child, and their copy on the parent), an `--export`, an
+`--import` and its `--resolved` on a target, a line as each starts and
 one as it ends, with notes between them (the upload, the switch, a role
 taken, a pruning that failed, a mark written or cleared, services
 started again); `--inherit`, one line; and `--server-setup` and
@@ -150,6 +150,19 @@ naming its `service`. It changes no data there, so an interrupt is
 is noted `left-down`, its end `live-services-down` once exported, else
 `failed` in its `start` step. One cut off is ended `cut` by the next
 push or export from that environment, or the next command that locks it.
+
+An `--import` on a target is an `import`, naming its `service`, and
+`--resolved` an `import-resolved`; a data hook's own export or import
+is one too, in the op of the sync or the command that runs the hook.
+Before its first write an import changes nothing: refused, `cancelled`
+(interrupted, or its session gone before the data or the go to write
+it came), or `failed` with what it stopped started again. From its first
+write it marks the environment (a `marked` note) and any failure is
+`failed`, step `write`; its data in, what did not start again is noted
+`left-down` and its end is `live-services-down`, the mark kept. One cut
+off is ended `cut` by its own script, in its write (`data`) where its
+mark is there, else with what it stopped left down or before it stopped
+anything.
 
 ## Kinds
 

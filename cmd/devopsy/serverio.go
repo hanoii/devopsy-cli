@@ -363,6 +363,13 @@ var hangupIgnored = signal.Ignored(syscall.SIGHUP)
 // watcher's SIGTERM, the session gone).
 var errInterrupted = errors.New("interrupted")
 
+// sessionEnded marks an error as its session's end (its data cut short, a silence past the quiet
+// time, no answer to a marker), said in its own words and exiting 1, never 130: an operation
+// ended by it is cancelled where nothing changed yet (resultOf), as by errInterrupted.
+type sessionEnded struct{ error }
+
+func (e sessionEnded) Unwrap() error { return e.error }
+
 // cutWords are what a gated session's caller says of it: failed, what did not happen when
 // its script failed (for example "could not remove @vm1:prod"), said with the code; before its
 // script held its lock, cut there or the session lost, nothing (for example "nothing

@@ -503,11 +503,12 @@ func daemonListing(ctx context.Context, id string) (*exec.Cmd, error) {
 // cleanEnvKeys are what the child's devopsy gets of the parent's
 // environment on the same server: the machine's, the sync's addresses
 // and arguments, SyncWatchEnv (for the child's import), the operator's
-// command and the invocation's id and claims (the activity's), passed on,
-// never the project's. The
+// command and the invocation's id and claims (the activity's), and the
+// host's root a development build reads (remote.HostRootEnv: the tests' host,
+// where the activity log is), passed on, never the project's. The
 // caller's environment wins over a project's .env, so the parent's
 // secrets and compose project must not reach the child's commands.
-var cleanEnvKeys = regexp.MustCompile(`^(PATH|HOME|USER|LOGNAME|LANG|LC_[A-Z]+|TERM|TZ|DOCKER_[A-Z_]+|DEVOPSY_VERBOSE|DEVOPSY_HOME|XDG_CONFIG_HOME|` + remote.CommandEnv + `|` + remote.SyncFromTargetEnv + `|` + remote.SyncToTargetEnv + `|` + remote.SyncToTypedEnv + `|` + remote.SyncToHintEnv + `|` + remote.SyncWatchEnv + `|` + remote.HeartbeatEnv + `|` + remote.SyncIDEnv + `|` + remote.SyncResetEnv + `|` + remote.OpEnv + `|` + remote.ByEnv + `|` + remote.RunEnv + `)=`)
+var cleanEnvKeys = regexp.MustCompile(`^(PATH|HOME|USER|LOGNAME|LANG|LC_[A-Z]+|TERM|TZ|DOCKER_[A-Z_]+|DEVOPSY_VERBOSE|DEVOPSY_HOME|XDG_CONFIG_HOME|` + remote.CommandEnv + `|` + remote.SyncFromTargetEnv + `|` + remote.SyncToTargetEnv + `|` + remote.SyncToTypedEnv + `|` + remote.SyncToHintEnv + `|` + remote.SyncWatchEnv + `|` + remote.HeartbeatEnv + `|` + remote.SyncIDEnv + `|` + remote.SyncResetEnv + `|` + remote.OpEnv + `|` + remote.ByEnv + `|` + remote.RunEnv + `|` + remote.HostRootEnv + `)=`)
 
 // childInheritEnv is the child's pending inherited variables' file
 // (remote.InheritPendingEnv), from the child's directory the push knows:
