@@ -42,9 +42,15 @@ import (
 // token, as mutedDevopsyCall's, since it says nothing the session reads (TestScriptsDevopsyCalls).
 const activityWrite = "command devopsy " + ActivityWriteFlag
 
+// StopperEnv is the operation a script's devopsy runs in, its record's id
+// (activity.RecordID), exported by activityHelpers: a step that stops a service names it on its
+// stop line (cmd/devopsy's stopper), unless it runs an operation of its own.
+const StopperEnv = "DEVOPSY_INTERNAL_STOPPER"
+
 // act_ph is the phase the script is in, which a failure nothing named carries as its step.
 func activityHelpers(kind, env string) string {
 	return `act_rec="$base/` + activity.RecordPrefix + kind + `.$$"
+` + StopperEnv + `=` + kind + `.$$; export ` + StopperEnv + `
 act_started= act_r= act_step= act_prev= act_ph= act_left= act_down=
 act_start() {
   # Made first in a subshell, whose failure is quiet, kept from other users (it holds the

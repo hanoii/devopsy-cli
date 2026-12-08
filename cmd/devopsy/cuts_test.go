@@ -143,7 +143,7 @@ func TestLeftDownStartFailsStaysRecorded(t *testing.T) {
 			}
 			rec := readString(filepath.Join(base, syncState))
 			for _, d := range down {
-				if !strings.Contains(rec, "stop "+d+"\n") {
+				if !strings.Contains(rec, "stop "+d+" ") {
 					t.Errorf("%s is down, and not in the record %q:\n%s", d, rec, out)
 				}
 			}

@@ -1411,14 +1411,14 @@ var settleNeeded = `{ [ -e "$base/` + SyncStartedFile + `" ] || [ -e "$base/` + 
 // read-only: "importing" while an import holds the lock, "settle" for
 // a sync's files no holder decided on (the next lock-taker makes them a
 // sync's mark), the mark's line ("mark", a tab and the line) and the
-// record's "stop <service>" lines (SyncStateFile), for the operator's
+// record's stop lines as "stop <service>" (SyncStateFile), for the operator's
 // prompt. It never waits for the lock.
 func ResolvedCheckScript(t *Target) string {
 	return "set -eu\n" + basePrelude(t) + `[ -d "$base/current/.devopsy" ] || { devopsy --say error "$base has no current release: nothing to resolve"; exit 1; }
 if ` + ImportRunning + `; then echo importing; fi
 if { [ -e "$base/` + SyncStartedFile + `" ] || [ -e "$base/` + SyncTakenFile + `" ]; } && ! ` + LockBusy + `; then echo settle; fi
 if [ -e "$base/` + SyncIncompleteFile + `" ]; then printf 'mark\t%s\n' "$(cat "$base/` + SyncIncompleteFile + `")"; fi
-grep '^stop ' "$base/` + SyncStateFile + `" 2>/dev/null || true
+awk '$1 == "stop" && NF == 3 { print "stop " $2 }' "$base/` + SyncStateFile + `" 2>/dev/null || true
 `
 }
 
@@ -1443,8 +1443,8 @@ exit "$rv_status"
 
 // SyncStateFile is the record of what a sync, an import or a snapshot
 // stopped, in the environment's directory (cmd/devopsy's syncRecord):
-// "stop <service>" lines, what restoring brings back and what --resolved
-// names; "own <sync id> <service>" for what a sync stopped itself,
+// "stop <service> <stopper>" lines, what restoring brings back and what
+// --resolved names, by the record id of the operation that stopped it; "own <sync id> <service>" for what a sync stopped itself,
 // "snapshot <id> <service>" for a take's or a release snapshot's stops,
 // "writer <pgid> [down]" for an import's writer, and "first" for a
 // child's first release.

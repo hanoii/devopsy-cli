@@ -3556,7 +3556,7 @@ func TestImportMarkRefusals(t *testing.T) {
 	if out, err := run("base="+Quote(base)+"\n"+releaseLock(true, false), ""); err != nil || fileExists(filepath.Join(base, SyncImportingFile)) || fileExists(filepath.Join(base, SyncHoldingFile)) {
 		t.Errorf("stale holding files after the lock (%v):\n%s", err, out)
 	}
-	write(t, filepath.Join(base, SyncStateFile), "stop db\nstop app\nwriter 123\n")
+	write(t, filepath.Join(base, SyncStateFile), "stop db import.1\nstop app import.1\nwriter 123\n")
 	if out, err := run(ResolvedCheckScript(tg), ""); err != nil || out != "mark\t"+importMark+"stop db\nstop app\n" {
 		t.Errorf("--resolved's check (%v): %q", err, out)
 	}

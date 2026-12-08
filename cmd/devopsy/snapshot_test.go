@@ -2452,7 +2452,7 @@ func TestReleaseSnapshotSyncPartialKeepsStops(t *testing.T) {
 			t.Errorf("the release's stopped services started before its copy: %s\n%s", line, out)
 		}
 	}
-	if rec := readString(filepath.Join(dev, ".devopsy-sync.services")); !strings.Contains(rec, "stop db\n") || !strings.Contains(rec, "stop app\n") {
+	if rec := readString(filepath.Join(dev, ".devopsy-sync.services")); !strings.Contains(rec, "stop db ") || !strings.Contains(rec, "stop app ") {
 		t.Errorf("db and app stay down on the partial copy, and the record no longer says so (nothing would start them before the next sync's finish hook):\n%q", rec)
 	}
 }
@@ -3685,7 +3685,7 @@ func TestRestoredStartsOnHeldImage(t *testing.T) {
 	write(t, filepath.Join(base, s.current("prod"), "devopsy-compose.yaml"),
 		"services:\n  \"db\":\n    image: \"y@sha256:snap\"\n    labels:\n      \"devopsy.digest\": \"y@sha256:snap\"\n", 0o644)
 	write(t, s.log+".containers.shop-prod", "db y@sha256:old\n", 0o644)
-	write(t, filepath.Join(base, ".devopsy-sync.services"), "stop db\n", 0o644)
+	write(t, filepath.Join(base, ".devopsy-sync.services"), "stop db release.1\n", 0o644)
 	write(t, s.log+".stopped.shop-prod", "db\n", 0o644)
 	cmd := exec.Command(binary, remote.SnapshotStepFlag, "restored", filepath.Join(base, "snapshots", "20261026000000"))
 	cmd.Dir = filepath.Join(base, "current")
@@ -3885,8 +3885,8 @@ func TestReleaseSnapshotGateJudgesTheNewRelease(t *testing.T) {
 func TestTakeStartsLeftoverStops(t *testing.T) {
 	t.Parallel()
 	for name, rec := range map[string]string{
-		"a push killed outright":       "stop db\nstop app\nown 1793075295.e34744 db\nown 1793075295.e34744 app\n",
-		"a release killed past switch": "stop db\nstop app\n",
+		"a push killed outright":       "stop db push.1\nstop app push.1\nown 1793075295.e34744 db\nown 1793075295.e34744 app\n",
+		"a release killed past switch": "stop db release.1\nstop app release.1\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -3924,7 +3924,7 @@ func TestLeftStopsAfterReboot(t *testing.T) {
 			t.Fatalf("dev's first release (%d):\n%s", code, out)
 		}
 		record := filepath.Join(s.root, "shop", "dev", ".devopsy-sync.services")
-		write(t, record, "stop db\nstop app\n", 0o644)
+		write(t, record, "stop db release.1\nstop app release.1\n", 0o644)
 		write(t, s.log+".stopped.shop-dev", "db\napp\n", 0o644)
 		s.logs()
 		return s, record
@@ -3939,7 +3939,7 @@ func TestLeftStopsAfterReboot(t *testing.T) {
 		s, record := setup(t)
 		for _, args := range [][]string{{"--status"}, {"--releases"}, {"--log"}, {"--snapshots"}, {"--status"}} {
 			out, _ := s.run(nil, append([]string{"@dev"}, args...)...)
-			if !down(s) || readString(record) != "stop db\nstop app\n" {
+			if !down(s) || readString(record) != "stop db release.1\nstop app release.1\n" {
 				t.Errorf("%v changed what was left stopped, record %q:\n%s", args, readString(record), out)
 			}
 		}
@@ -4014,7 +4014,7 @@ func TestSettleStopsStartsCurrentImages(t *testing.T) {
 	write(t, filepath.Join(base, s.current("prod"), "devopsy-compose.yaml"),
 		"services:\n  \"app\":\n    labels:\n      \"devopsy.digest\": \"x@sha256:new\"\n", 0o644)
 	write(t, s.log+".containers.shop-prod", "app x@sha256:old\n", 0o644)
-	write(t, filepath.Join(base, ".devopsy-sync.services"), "stop db\nstop app\n", 0o644)
+	write(t, filepath.Join(base, ".devopsy-sync.services"), "stop db release.1\nstop app release.1\n", 0o644)
 	write(t, s.log+".stopped.shop-prod", "db\napp\n", 0o644)
 	s.logs()
 	out, code := s.run(nil, "@prod", "--snapshot")
@@ -4063,8 +4063,8 @@ func TestSettleStopsRecordsWhatRanOnTheData(t *testing.T) {
 		record string
 		next   []string
 	}{
-		{"the run step never ran", "db y@sha256:old sha256:old\n", "db\n", "stop db\n", []string{"--snapshot"}},
-		{"the run step killed after its up", "db y@sha256:new sha256:new\n", "", "stop db\n", []string{"--snapshot"}},
+		{"the run step never ran", "db y@sha256:old sha256:old\n", "db\n", "stop db release.1\n", []string{"--snapshot"}},
+		{"the run step killed after its up", "db y@sha256:new sha256:new\n", "", "stop db release.1\n", []string{"--snapshot"}},
 		{"no release snapshots, the next activation", "db y@sha256:new sha256:new\n", "", "", []string{"--rollback"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -4143,7 +4143,7 @@ func TestKilledDataStepSaysMark(t *testing.T) {
 				if down := strings.Fields(readString(s.log + ".stopped.shop-prod")); !slices.Contains(down, "app") {
 					t.Errorf("the killed import said nothing runs on its data, and %v alone is down:\n%s", down, errs)
 				}
-				if rec := readString(filepath.Join(base, syncState)); !strings.Contains(rec, "stop app\n") {
+				if rec := readString(filepath.Join(base, syncState)); !strings.Contains(rec, "stop app ") {
 					t.Errorf("app is not in the record %q:\n%s", rec, errs)
 				}
 			} else {

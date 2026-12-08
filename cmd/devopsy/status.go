@@ -640,13 +640,15 @@ type envState struct {
 	mark                                     *remote.Incomplete
 	filesID                                  string // the sync whose files no holder settled
 	// What an operation cut off left stopped, by who stopped it (remote.CutLines' left lines):
-	// the record's stop lines, a take's (its id), each sync's own (by its id); leftMake what a
+	// the record's stop lines, each stopper's (leftBy, by its record id), a take's (its id), each
+	// sync's own (by its id); leftMake what a
 	// finish could not make (its make lines), down but stopped by nobody, which --status words
 	// apart. left joins the stops and the take's, each service once.
 	leftStops, leftMake []string
 	leftSnapID          string
 	leftSnaps           []string
 	leftOwn             map[string][]string
+	leftBy              map[string][]string
 }
 
 // stopSaid says what the environment's state already says of services stopped: a mark, a
@@ -696,6 +698,12 @@ func parseStatus(header string) envState {
 			}
 		case "left":
 			h.leftStops = strings.Fields(value)
+		case "left-by":
+			by, names, _ := strings.Cut(value, "\t")
+			if h.leftBy == nil {
+				h.leftBy = map[string][]string{}
+			}
+			h.leftBy[by] = strings.Fields(names)
 		case "left-make":
 			h.leftMake = strings.Fields(value)
 		case "left-snapshot":

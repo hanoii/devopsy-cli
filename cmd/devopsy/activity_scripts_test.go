@@ -206,7 +206,7 @@ func TestActivityOfSyncs(t *testing.T) {
 	if err := activity.WriteRecord(cut, activity.Line{T: activity.Time(time.Now()), Op: "1764597611.3fa2c1", Kind: activity.KindRelease, Phase: activity.PhaseStart, Env: "shop/prod", Pid: 4242, Release: strings.TrimPrefix(s.current("prod"), "releases/")}); err != nil {
 		t.Fatal(err)
 	}
-	write(t, filepath.Join(prod, remote.SyncStateFile), "stop db\n", 0o644)
+	write(t, filepath.Join(prod, remote.SyncStateFile), "stop db "+activity.RecordID(activity.KindRelease, 4242)+"\n", 0o644)
 	before := len(activityLines(t, host))
 	out, code := s.run(nil, "@dev", "--sync", "--yes")
 	var order []string
@@ -228,7 +228,7 @@ func TestActivityOfSyncs(t *testing.T) {
 	if err := activity.WriteRecord(cutPush, activity.Line{T: activity.Time(time.Now()), Op: "1764597611.4bb2c1", Kind: activity.KindPush, Phase: activity.PhaseStart, Env: "shop/prod", Pid: 4243}); err != nil {
 		t.Fatal(err)
 	}
-	write(t, filepath.Join(prod, remote.SyncStateFile), "stop db\n", 0o644)
+	write(t, filepath.Join(prod, remote.SyncStateFile), "stop db "+activity.RecordID(activity.KindPush, 4243)+"\n", 0o644)
 	before = len(activityLines(t, host))
 	out, code = s.run(nil, "@prod", "--export", "app")
 	order = nil
@@ -2019,7 +2019,7 @@ func TestAHooksImportUnderItsSyncsMarkStartsNothingItKeepsDown(t *testing.T) {
 	dev := filepath.Join(s.root, "shop", "dev")
 	// An earlier sync's mark, and what it left stopped, which the mark keeps down.
 	write(t, filepath.Join(dev, remote.SyncIncompleteFile), remote.IncompleteLine("2026-11-30 09:00:00", "devopsy@one:prod", remote.IncompleteCopy, "the copy from devopsy@one:prod was cut: the data is partly the parent's, partly what it was", ""), 0o644)
-	write(t, filepath.Join(dev, remote.SyncStateFile), "stop app\n", 0o644)
+	write(t, filepath.Join(dev, remote.SyncStateFile), "stop app sync.1\n", 0o644)
 	write(t, s.log+".stopped.shop-dev", "app\n", 0o644)
 	out, code := s.run(nil, "@dev", "--sync", "--yes")
 	if code == 0 || readMark(dev) == nil || !strings.Contains(out, "imported app") {

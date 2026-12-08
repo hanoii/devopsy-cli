@@ -135,7 +135,9 @@ func TestActivityWriteSweep(t *testing.T) {
 		// Before its switch, its data left marked, or what it stopped left down.
 		{"r2", "", "r1", remote.SyncIncompleteFile, mark, activity.AtData, ""},
 		{"r2", "", "r1", remote.SyncIncompleteFile, another, activity.AtBefore, ""},
-		{"r2", "", "r1", remote.SyncStateFile, "stop app\n", activity.AtStopped, ""},
+		// Its own stop lines name its record (<by>); another's are no stop of its own.
+		{"r2", "", "r1", remote.SyncStateFile, "stop app <by>\n", activity.AtStopped, ""},
+		{"r2", "", "r1", remote.SyncStateFile, "stop app export.1\n", activity.AtBefore, ""},
 		// What a finish could not make (make lines) was stopped by nobody.
 		{"r2", "", "r1", remote.SyncStateFile, "make app\n", activity.AtBefore, ""},
 	} {
@@ -144,7 +146,7 @@ func TestActivityWriteSweep(t *testing.T) {
 			write(t, filepath.Join(base, remote.ActivatingFile), c.activating, 0o600)
 		}
 		if c.file != "" {
-			write(t, filepath.Join(base, c.file), c.text, 0o600)
+			write(t, filepath.Join(base, c.file), strings.ReplaceAll(c.text, "<by>", activity.RecordID(activity.KindRelease, dead)), 0o600)
 		}
 		if err := os.Symlink(filepath.Join("releases", c.current, remote.CodeDir), filepath.Join(base, "current")); err != nil {
 			t.Fatal(err)
@@ -212,7 +214,7 @@ func TestActivityWriteSweep(t *testing.T) {
 // stopped itself left down (its own lines, by its op),
 // mark or not, the mark's code then on its end, which says the mark keeps them down, else
 // before anything was copied (another sync's files or mark: a holder queued behind it); a push
-// with the parent's stop lines left, else before. The script's own record, passed as --self, is
+// with its own stop lines on the parent left, else before. The script's own record, passed as --self, is
 // never swept, though its lock is free here.
 func TestActivitySweepSyncs(t *testing.T) {
 	t.Parallel()
@@ -236,14 +238,17 @@ func TestActivitySweepSyncs(t *testing.T) {
 		{activity.KindSync, `,"parent":"vm1:prod"`, map[string]string{remote.SyncedFile: "2026-12-01 14:02:12\tvm1:prod\tsame\t1764597611.3fa2c1\n"}, activity.AtCopied, ""},
 		{activity.KindReset, `,"parent":"vm1:prod"`, map[string]string{remote.SyncedFile: "2026-12-01 14:02:12\tvm1:prod\tsame\t1764597611.3fa2c1\n"}, activity.AtCopied, ""},
 		{activity.KindSync, `,"parent":"vm1:prod"`, map[string]string{remote.SyncedFile: "2026-12-01 14:02:12\tvm1:prod\tsame\t1764500000.000001\n"}, activity.AtBefore, ""},
-		{activity.KindSync, `,"parent":"vm1:prod"`, map[string]string{remote.SyncStateFile: "stop db\nown 1764597611.3fa2c1 db\n"}, activity.AtStopped, ""},
+		{activity.KindSync, `,"parent":"vm1:prod"`, map[string]string{remote.SyncStateFile: "stop db <by>\nown 1764597611.3fa2c1 db\n"}, activity.AtStopped, ""},
 		// Under an import's mark, which a sync runs on to complete it: what the holder stopped
 		// itself stays down, the mark keeping it so.
-		{activity.KindSync, `,"parent":"vm1:prod"`, map[string]string{remote.SyncIncompleteFile: importMark, remote.SyncStateFile: "stop db\nstop app\nown 1764597611.3fa2c1 app\n"}, activity.AtStopped, remote.IncompleteImport},
+		{activity.KindSync, `,"parent":"vm1:prod"`, map[string]string{remote.SyncIncompleteFile: importMark, remote.SyncStateFile: "stop db import.1\nstop app <by>\nown 1764597611.3fa2c1 app\n"}, activity.AtStopped, remote.IncompleteImport},
 		// Another sync's own lines are no stop of this one's.
-		{activity.KindSync, `,"parent":"vm1:prod"`, map[string]string{remote.SyncStateFile: "stop db\nown 1764500000.000001 db\n"}, activity.AtBefore, ""},
+		{activity.KindSync, `,"parent":"vm1:prod"`, map[string]string{remote.SyncStateFile: "stop db sync.1\nown 1764500000.000001 db\n"}, activity.AtBefore, ""},
 		{activity.KindReset, `,"parent":"vm1:prod"`, nil, activity.AtBefore, ""},
-		{activity.KindPush, `,"child":"vm2:dev"`, map[string]string{remote.SyncStateFile: "stop db\n"}, activity.AtStopped, ""},
+		// Its own stop lines name its record (<by>); a hook's export's, under the push's op, are
+		// its export's.
+		{activity.KindPush, `,"child":"vm2:dev"`, map[string]string{remote.SyncStateFile: "stop db <by>\n"}, activity.AtStopped, ""},
+		{activity.KindPush, `,"child":"vm2:dev"`, map[string]string{remote.SyncStateFile: "stop db export.1\n"}, activity.AtBefore, ""},
 		{activity.KindPush, `,"child":"vm2:dev"`, map[string]string{remote.SyncStateFile: "make db\n"}, activity.AtBefore, ""},
 		{activity.KindPush, `,"child":"vm2:dev"`, nil, activity.AtBefore, ""},
 	} {
@@ -272,14 +277,15 @@ func TestActivitySweepSyncs(t *testing.T) {
 }
 
 // What an operation cut off left stopped is read per owner (remote.CutLines' left lines): the
-// sweep reads the record's stop lines, a take's and each sync's own apart, --status them joined,
-// each service once.
+// sweep reads the record's stop lines by their stopper, a take's and each sync's own apart,
+// --status them joined, each service once.
 func TestCutLinesLeftByOwner(t *testing.T) {
 	t.Parallel()
 	base := t.TempDir()
-	write(t, filepath.Join(base, remote.SyncStateFile), "stop db\nstop app\nown 1764597611.3fa2c1 db\nown 1764500000.000001 app\nsnapshot 20261201000000 web\nsnapshot 20261201000000 db\n", 0o600)
+	write(t, filepath.Join(base, remote.SyncStateFile), "stop db sync.7\nstop app import.8\nstop web sync.7\nown 1764597611.3fa2c1 db\nown 1764500000.000001 app\nsnapshot 20261201000000 web\nsnapshot 20261201000000 db\n", 0o600)
 	h := sweepState(base)
-	if strings.Join(h.leftStops, " ") != "db app" || len(h.leftOwn) != 2 || strings.Join(h.leftOwn["1764597611.3fa2c1"], " ") != "db" || strings.Join(h.leftOwn["1764500000.000001"], " ") != "app" ||
+	if strings.Join(h.leftStops, " ") != "db app web" || len(h.leftOwn) != 2 || strings.Join(h.leftOwn["1764597611.3fa2c1"], " ") != "db" || strings.Join(h.leftOwn["1764500000.000001"], " ") != "app" ||
+		len(h.leftBy) != 2 || strings.Join(h.leftBy["sync.7"], " ") != "db web" || strings.Join(h.leftBy["import.8"], " ") != "app" ||
 		h.leftSnapID != "20261201000000" || strings.Join(h.leftSnaps, " ") != "web db" || h.left != "db app web" {
 		t.Errorf("%+v", h)
 	}
@@ -387,6 +393,10 @@ func sweptRecord(t *testing.T, env []string, host, base, kind string, start time
 	if err := os.Symlink(filepath.Join("releases", "r1", remote.CodeDir), filepath.Join(base, "current")); err != nil {
 		t.Fatal(err)
 	}
+	// A stop line staged as the record's own names it by <by>, its pid known only here.
+	if rec := filepath.Join(base, remote.SyncStateFile); fileExists(rec) {
+		write(t, rec, strings.ReplaceAll(readString(rec), "<by>", activity.RecordID(kind, dead)), 0o600)
+	}
 	record := filepath.Join(base, activity.RecordName(kind, dead))
 	write(t, record, `{"t":"`+activity.Time(start)+`","kind":"`+kind+`","phase":"start"`+more+`,"pid":`+strconv.Itoa(dead)+"}\n", 0o600)
 	before := len(activityLines(t, host))
@@ -447,7 +457,7 @@ func TestActivitySweepRestoreDataCutWhereStatusSays(t *testing.T) {
 				t.Fatal(err)
 			}
 		default:
-			write(t, filepath.Join(base, c.file), "stop app\n", 0o600)
+			write(t, filepath.Join(base, c.file), "stop app <by>\n", 0o600)
 		}
 		l := sweptRecord(t, env, host, base, activity.KindRestoreData, start, `,"op":"1764597611.3fa2c1","release":"r1","snapshot":"20261130090000"`)
 		if l.At != c.at || !strings.Contains(l.Msg, c.words) {
@@ -596,25 +606,41 @@ func TestEndEarlierRecord(t *testing.T) {
 }
 
 // An export, an import, a push or a release killed outright on a partly synced child, having
-// stopped nothing, is swept before: the stop lines left are the mark's sync's by their own lines'
-// id, never the cut's (cutStops).
+// stopped nothing, is swept before: the stop lines left name the sync's holder's record, never
+// the cut's, whether the sync owns them by its own lines or not (a partial's endWriters writes
+// none), and, a data hook's export or a push, whatever its op (a hook's operation shares its
+// sync's; a release that syncs does too, and that sync's mark is its own).
 func TestActivitySweepACutUnderASyncsMarkOwnsNoStopOfThatSync(t *testing.T) {
 	t.Parallel()
 	env, host := activityHost(t)
 	const sync = "1764500000.000001"
-	for _, c := range []struct{ kind, more string }{
-		{activity.KindExport, `,"service":"db"`},
-		{activity.KindImport, `,"service":"db"`},
-		{activity.KindPush, `,"child":"vm2:dev"`},
-		{activity.KindRelease, `,"release":"r2"`},
+	for _, c := range []struct {
+		kind, more string
+		hook       bool
+	}{
+		{activity.KindExport, `,"service":"db"`, true},
+		{activity.KindImport, `,"service":"db"`, false},
+		{activity.KindPush, `,"child":"vm2:dev"`, true},
+		{activity.KindRelease, `,"release":"r2"`, false},
 	} {
-		base := t.TempDir()
-		// What a sync whose copy failed leaves, as its own end writes it.
-		write(t, filepath.Join(base, remote.SyncIncompleteFile), remote.IncompleteLine("2026-11-30 09:00:00", "vm1:prod", remote.IncompleteCopy, "the copy from vm1:prod was cut: the data is partly the parent's, partly what it was", sync), 0o600)
-		write(t, filepath.Join(base, remote.SyncStateFile), "stop db\nstop app\nown "+sync+" db\nown "+sync+" app\n", 0o600)
-		l := sweptRecord(t, env, host, base, c.kind, time.Now().Add(-time.Minute), `,"op":"1764597611.3fa2c1"`+c.more)
-		if l.At != activity.AtBefore || l.Mark != "" {
-			t.Errorf("a %s killed where a partial sync's own stops stay down under its mark: at %q, mark %q, %q; want %q, the stops the sync's by their id", c.kind, l.At, l.Mark, l.Msg, activity.AtBefore)
+		ops := []string{"1764597611.3fa2c1"}
+		if c.hook {
+			ops = append(ops, sync)
+		}
+		for _, record := range []string{
+			"stop db sync.1\nstop app sync.1\nown " + sync + " db\nown " + sync + " app\n",
+			"stop db sync.1\nstop app sync.1\n",
+		} {
+			for _, op := range ops {
+				base := t.TempDir()
+				// What a sync whose copy failed leaves, as its own end writes it.
+				write(t, filepath.Join(base, remote.SyncIncompleteFile), remote.IncompleteLine("2026-11-30 09:00:00", "vm1:prod", remote.IncompleteCopy, "the copy from vm1:prod was cut: the data is partly the parent's, partly what it was", sync), 0o600)
+				write(t, filepath.Join(base, remote.SyncStateFile), record, 0o600)
+				l := sweptRecord(t, env, host, base, c.kind, time.Now().Add(-time.Minute), `,"op":"`+op+`"`+c.more)
+				if l.At != activity.AtBefore || l.Mark != "" {
+					t.Errorf("a %s of op %s killed where a partial sync's stops stay down under its mark (%q): at %q, mark %q, %q; want %q, the stops the sync's by their stopper", c.kind, op, record, l.At, l.Mark, l.Msg, activity.AtBefore)
+				}
+			}
 		}
 	}
 }

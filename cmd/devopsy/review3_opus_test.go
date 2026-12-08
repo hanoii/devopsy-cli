@@ -35,7 +35,7 @@ func TestReview3OpusAHooksImportLeavesUpWhatTheRecordKeepsDown(t *testing.T) {
 	dev := filepath.Join(s.root, "shop", "dev")
 	// An earlier sync's mark, and db, which it left stopped, kept down by it.
 	write(t, filepath.Join(dev, remote.SyncIncompleteFile), remote.IncompleteLine("2026-11-30 09:00:00", "devopsy@one:prod", remote.IncompleteCopy, "the copy from devopsy@one:prod was cut: the data is partly the parent's, partly what it was", ""), 0o644)
-	write(t, filepath.Join(dev, remote.SyncStateFile), "stop db\n", 0o644)
+	write(t, filepath.Join(dev, remote.SyncStateFile), "stop db sync.1\n", 0o644)
 	write(t, s.log+".stopped.shop-dev", "db\n", 0o644)
 	s.logs()
 	out, code := s.run(nil, "@dev", "--sync", "--yes")

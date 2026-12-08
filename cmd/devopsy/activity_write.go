@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -291,7 +290,7 @@ func sweepHeld(base, self string, snapshots bool) {
 			state = &st
 		}
 		start, _ := activity.ReadRecord(path)
-		at, prev, mark := sweptAt(base, start, *state)
+		at, prev, mark := sweptAt(base, activity.RecordID(r.Kind, r.Pid), start, *state)
 		g.End(path, time.Now(), func(l *activity.Line) {
 			l.Result, l.At, l.Took = activity.ResultCut, at, nil
 			if prev != "" {
@@ -362,20 +361,22 @@ func activatingID(base string) (id string, there bool) {
 	return strings.TrimSpace(id), true
 }
 
-// sweptAt is where an operation's record start was cut off, read from state, what --status
+// sweptAt is where an operation's record start, id by its name (activity.RecordID), was cut
+// off, read from state, what --status
 // reads of the environment (remote.CutLines, with its current release): an activation past its
 // switch by the cut activation of its release, in the restart after it, once live, its release
 // current with no activating mark (past its complete), or taken down, a first release marked
 // and failed with nothing current; else, an activation or a --no-code restore,
-// with its data left incomplete (a mark it left, ownMark), with what it stopped left down, or,
+// with its data left incomplete (a mark it left, ownMark), with what it stopped left down (the
+// stop lines naming id, or a release snapshot's lines), or,
 // an activation, before its switch with nothing changed. A sync's holder: a reset in its wipe,
 // its data left incomplete (its mark, or its files no holder settled, by its op), what it stopped
 // itself left down (its own lines, by its op, the sync's id), mark or not, the mark's code then
 // with it (mark), past its copy before that (its id the last sync's that completed: its run
-// step may not have run), else before anything was copied; a push, with what it stopped left down (the
-// parent's stop lines), else before. None for another kind, or a --no-code restore that left
+// step may not have run), else before anything was copied; a push or an export, with what it
+// stopped left down (the stop lines naming id), else before. None for another kind, or a --no-code restore that left
 // neither (its kind's own cut words).
-func sweptAt(base string, start activity.Line, state envState) (at, prev, mark string) {
+func sweptAt(base, id string, start activity.Line, state envState) (at, prev, mark string) {
 	idIn := func(path string) string {
 		data, _ := os.ReadFile(path)
 		return strings.TrimSpace(string(data))
@@ -397,22 +398,21 @@ func sweptAt(base string, start activity.Line, state envState) (at, prev, mark s
 		}
 		return activity.AtBefore, "", ""
 	case activity.KindPush, activity.KindExport:
-		// The parent's, or the environment an export reads: it changes no data there, and its own
-		// stops are plain stop lines.
-		if len(cutStops(start, state)) > 0 {
+		// The parent's, or the environment an export reads: it changes no data there.
+		if len(state.leftBy[id]) > 0 {
 			return stoppedUnder(state)
 		}
 		return activity.AtBefore, "", ""
 	case activity.KindImport:
 		// Its own mark from its first write (markIncomplete: an import's, of its service, by its
-		// op), else its stops, plain stop lines as an export's. A data hook's own import inside its
+		// op), else its stops. A data hook's own import inside its
 		// sync writes no mark of its own: under a sync's mark that sync completes (the mark's op
 		// its own, or its sync's files), what it wrote is the sync's to complete, and no place
 		// says more; with no mark, it would have marked its first write, so it wrote nothing.
 		switch m := state.mark; {
 		case m.IsImport() && start.Op != "" && m.Op == start.Op && m.From == start.Service:
 			return activity.AtData, "", ""
-		case len(cutStops(start, state)) > 0:
+		case len(state.leftBy[id]) > 0:
 			return stoppedUnder(state)
 		case m != nil && start.Op != "" && (m.Op == start.Op || state.filesID == start.Op):
 			return "", "", ""
@@ -471,7 +471,7 @@ func sweptAt(base string, start activity.Line, state envState) (at, prev, mark s
 	switch {
 	case ownMark(start, state):
 		return activity.AtData, "", ""
-	case len(cutStops(start, state)) > 0 || len(state.leftSnaps) > 0 && !takesLines(base, state.leftSnapID):
+	case len(state.leftBy[id]) > 0 || len(state.leftSnaps) > 0 && !takesLines(base, state.leftSnapID):
 		// Stopped by an operation, never a take's lines; make lines are a finish's, which stopped
 		// nothing.
 		return stoppedUnder(state)
@@ -479,21 +479,6 @@ func sweptAt(base string, start activity.Line, state envState) (at, prev, mark s
 		return "", "", ""
 	}
 	return activity.AtBefore, "", ""
-}
-
-// cutStops is what of the record's stop lines a cut operation other than a sync's holder may
-// have stopped itself: never a service an own line gives to a sync of another id (that sync's,
-// which its mark keeps down), nor, for an import, to its own op's (a hook's import shares its
-// sync's id, and its own stops are plain lines).
-func cutStops(start activity.Line, state envState) []string {
-	return slices.DeleteFunc(slices.Clone(state.leftStops), func(name string) bool {
-		for id, names := range state.leftOwn {
-			if (id != start.Op || start.Kind == activity.KindImport) && slices.Contains(names, name) {
-				return true
-			}
-		}
-		return false
-	})
 }
 
 // stoppedUnder is the place of a cut that left what it stopped down, read from its own lines
@@ -551,6 +536,7 @@ type goOp struct {
 // start.
 func startOp(projectDir, base, kind string, set func(*activity.Line)) *goOp {
 	op := &goOp{}
+	opStopper = activity.RecordID(kind, os.Getpid())
 	if !cli.InRelease(projectDir) {
 		return op
 	}

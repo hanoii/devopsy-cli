@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -108,7 +109,7 @@ func TestImportMarkOnTarget(t *testing.T) {
 	wait := filepath.Join(s.tmp, "hook")
 	cmd, errs := s.start([]string{"FAKE_HOOK_WAIT=" + wait}, []byte("rows\n"), "@prod", "--import", "db", "--yes")
 	waitFile(t, wait, "the import's hook", startWait, errs.String)
-	if m := s.mark(); !m.IsImport() || m.From != "db" || !strings.Contains(s.record(), "stop app\n") || !strings.Contains(s.record(), "writer ") {
+	if m := s.mark(); !m.IsImport() || m.From != "db" || !strings.Contains(s.record(), "stop app ") || !strings.Contains(s.record(), "writer ") {
 		t.Errorf("while it loads: mark %+v, record %q", m, s.record())
 	}
 	// The hook holds none of the release's locks.
@@ -141,7 +142,8 @@ func TestImportMarkOnTarget(t *testing.T) {
 	if m := s.mark(); code == 0 || !m.IsImport() || m.From != "db" || !strings.Contains(out, "the import of db did not complete: its data may be partial, and app, db, worker stay down") {
 		t.Fatalf("a failing import (%d), mark %+v:\n%s", code, m, out)
 	}
-	if rec := s.record(); rec != "stop app\nstop db\nstop worker\n" {
+	// Each stop line names the import's own record, its stopper.
+	if rec := s.record(); !regexp.MustCompile(`^stop app import\.[0-9]+\nstop db import\.[0-9]+\nstop worker import\.[0-9]+\n$`).MatchString(rec) {
 		t.Errorf("the record: %q", rec)
 	}
 	if !strings.Contains(docker, " stop db worker\n") || strings.Contains(docker, " start ") {
@@ -330,7 +332,7 @@ func TestImportEndStopFailsStillRecorded(t *testing.T) {
 		t.Fatalf("nothing stopped by the failed import's end:\n%s\n%s", errs, docker)
 	}
 	for _, d := range down {
-		if !strings.Contains(s.record(), "stop "+d+"\n") {
+		if !strings.Contains(s.record(), "stop "+d+" ") {
 			t.Errorf("%s is down, and not in the record %q:\n%s", d, s.record(), errs)
 		}
 		if !strings.Contains(errs, d) || !strings.Contains(errs, "stay down") {
@@ -383,7 +385,7 @@ func TestImportLandingAndEndFail(t *testing.T) {
 	if code == 0 || readMark(base) == nil || !strings.Contains(errs, "the import of app completed, but") || !strings.Contains(errs, "docker compose stop") {
 		t.Errorf("a landing and a stop both failing (%d), mark %+v:\n%s\n%s", code, readMark(base), errs, docker)
 	}
-	if rec := readString(filepath.Join(base, syncState)); !strings.Contains(rec, "stop app\n") {
+	if rec := readString(filepath.Join(base, syncState)); !strings.Contains(rec, "stop app ") {
 		t.Errorf("app left out of the record %q:\n%s\n%s", rec, errs, docker)
 	}
 }
@@ -408,7 +410,7 @@ func TestImportBeforeWriteStartFails(t *testing.T) {
 		t.Fatalf("nothing down, nothing to test:\n%s\n%s", errs, docker)
 	}
 	for _, d := range down {
-		if !strings.Contains(s.record(), "stop "+d+"\n") {
+		if !strings.Contains(s.record(), "stop "+d+" ") {
 			t.Errorf("%s is down, and not in the record %q", d, s.record())
 		}
 	}
@@ -882,7 +884,7 @@ func TestImportResolved(t *testing.T) {
 	// everything over them, with --status then saying a sync was cut and
 	// nothing runs on it.
 	write(t, filepath.Join(s.base, remote.SyncIncompleteFile), remote.IncompleteLine("2026-10-22 10:00:00", "db", remote.IncompleteImport, "it failed or was cut after its first write: its data may be partial", ""), 0o644)
-	write(t, filepath.Join(s.base, syncState), "stop app\n", 0o644)
+	write(t, filepath.Join(s.base, syncState), "stop app import.1\n", 0o644)
 	write(t, filepath.Join(s.base, remote.SyncStartedFile), "devopsy@one:live 1.2\nwriter import db 999 running\n", 0o644)
 	s.logs()
 	_, out, code = s.runIO(nil, nil, "@prod", "--import", "db", "--resolved", "--yes")
@@ -900,7 +902,7 @@ func TestImportResolvedPromptRecord(t *testing.T) {
 	t.Parallel()
 	s := newImportSetup(t)
 	write(t, s.log+".shop-prod", "FAKE_DB=stream\nFAKE_APP=mnt+import\nFAKE_WORKER=none\nFAKE_DB_DOWN=1\n", 0o644)
-	if _, out, code := s.runIO(append(s.env, "FAKE_FAIL_IMPORT=1"), []byte("rows\n"), "@prod", "--import", "db", "--yes"); code == 0 || !s.mark().IsImport() || s.record() != "stop app\nstop worker\n" {
+	if _, out, code := s.runIO(append(s.env, "FAKE_FAIL_IMPORT=1"), []byte("rows\n"), "@prod", "--import", "db", "--yes"); code == 0 || !s.mark().IsImport() || !regexp.MustCompile(`^stop app import\.[0-9]+\nstop worker import\.[0-9]+\n$`).MatchString(s.record()) {
 		t.Fatalf("a failing import of a db down before (%d), record %q:\n%s", code, s.record(), out)
 	}
 	_, out, code := s.runIO(nil, nil, "@prod", "--import", "db", "--resolved")
