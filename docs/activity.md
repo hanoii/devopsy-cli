@@ -197,7 +197,8 @@ too, end with what went: `nothing removed`, or `after it removed
 `--snapshots export` is a `snapshot-export`, `cancelled` when its
 reader went; a `--snapshots import` is a `snapshot-import`, its
 `snapshot` the new id, `refused` when what came is no snapshot this
-devopsy takes, `failed` in its `receive` when it was cut short.
+devopsy takes, `cancelled` when it was cut short (nothing stored), and
+`failed` in its `receive` when what came is no tar.
 
 ## Kinds
 

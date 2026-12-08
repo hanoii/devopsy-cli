@@ -358,7 +358,11 @@ func runSnapshotStep(cwd string, args []string) int {
 			return usage(nil, cli.WordsError(remote.SnapshotStepFlag, args, "receive", "<directory>"))
 		}
 		if err := snapshotReceive(os.Stdin, args[1]); err != nil {
-			return failErr(err)
+			code := failErr(err)
+			if errors.As(err, new(sessionEnded)) {
+				return remote.SnapshotReceiveCutExit
+			}
+			return code
 		}
 		return 0
 	case "release-check":

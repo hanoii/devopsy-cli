@@ -423,9 +423,10 @@ exit "$se_x"
 // its tars (--snapshot-step imported), renamed into place. It needs a
 // current release, as a restore does: on a new server, release first. Its
 // operation (snapshot-import) starts once it holds the lock, the new id
-// set once imported prints it; a refusal of imported's checks is refused,
-// anything else failed (a session gone during the gate, which takes no
-// ack, reads as a stream cut short).
+// set once imported prints it; a stream cut before its end-of-archive
+// blocks (SnapshotReceiveCutExit: a session gone, during the gate too,
+// which takes no ack) is cancelled, nothing stored; a refusal of
+// imported's checks refused; anything else failed.
 func SnapshotImportScript(t *Target, projectName string) string {
 	return "set -eu\n" + basePrelude(t) + NoExit255 + `[ -L "$base/current" ] || { devopsy --say error "$base has no current release" ` + releaseFirst(t, "release it first, then import the snapshot and restore it (--with-env brings its shared/.env back):") + `; exit 1; }
 umask 077
@@ -435,7 +436,13 @@ act_ph=receive
 ` + lockedGate(false, "") + `tmp="$snaps/.import.$$"
 rm -rf "$tmp"
 mkdir -p "$tmp"
-devopsy ` + StdinGuardFlag + ` | (cd "$base/current" && ` + devopsyCall(projectName, []string{SnapshotStepFlag, "receive"}, false) + ` "$tmp") || { act_result failed receive; rm -rf "$tmp"; exit 1; }
+si_x=0
+devopsy ` + StdinGuardFlag + ` | (cd "$base/current" && ` + devopsyCall(projectName, []string{SnapshotStepFlag, "receive"}, false) + ` "$tmp") || si_x=$?
+case $si_x in
+  0) ;;
+  ` + strconv.Itoa(SnapshotReceiveCutExit) + `) act_result cancelled; rm -rf "$tmp"; exit 1 ;;
+  *) act_result failed receive; rm -rf "$tmp"; exit 1 ;;
+esac
 act_ph=imported
 si_id=$(cd "$base/current" && ` + checkCall(projectName, []string{SnapshotStepFlag, "imported"}) + ` "$tmp") || { si_x=$?; rm -rf "$tmp"; ` + actChecked(`"$si_x"`) + `; }
 act_set snapshot "$si_id"

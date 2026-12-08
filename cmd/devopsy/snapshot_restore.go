@@ -1008,13 +1008,20 @@ func snapshotReceive(in io.Reader, dir string) error {
 		_, rerr = io.Copy(tw, in)
 	}
 	_ = w.Close()
-	if err := cmd.Wait(); err != nil {
-		return fmt.Errorf("stdin is not a complete snapshot: tar: %w: nothing imported", err)
+	err = cmd.Wait()
+	switch {
+	case err != nil:
+		err = fmt.Errorf("stdin is not a complete snapshot: tar: %w: nothing imported", err)
+	case rerr != nil:
+		err = fmt.Errorf("stdin is not a complete snapshot: %w: nothing imported", rerr)
 	}
-	if rerr != nil {
-		return fmt.Errorf("stdin is not a complete snapshot: %w: nothing imported", rerr)
+	// A stream that ends before its end-of-archive blocks, inside a member or at a member's
+	// boundary, is its session's end (a Ctrl-C, a connection dropped, its guard's silence),
+	// whatever tar made of it: nothing is stored, as for an import of data cut so.
+	if err != nil && (errors.Is(rerr, errNoTarEnd) || errors.Is(rerr, io.ErrUnexpectedEOF)) {
+		return sessionEnded{err}
 	}
-	return nil
+	return err
 }
 
 // lenientWriter passes writes on until one fails, then takes the rest
