@@ -123,3 +123,35 @@ func TestReview1OpusSnapshotRemoveSignalledEndsItself(t *testing.T) {
 		t.Errorf("a removal signalled while it waited for the image lock, nothing removed, ends %+v, not cancelled:\n%s", e, said.String())
 	}
 }
+
+// Review 1 (Opus), a bug: under a mark, remote.CutLines prints the mark and no left line, so an
+// export killed outright with what it stopped down is swept at before, "with nothing left
+// stopped: nothing changed", while its stop is still in the record and settleStops starts
+// nothing under a mark (it stays down until the mark's import completes). An export runs under
+// another's mark (an import of app that did not complete: it warns and goes on). The sync's twin
+// reads its own stops by id under a mark and says the mark keeps them down (sweptAt's left-own,
+// syncCutWords); the export's and the import's plain stop lines have no such reading.
+func TestReview1OpusExportCutUnderAMarkSaysNothingLeftStopped(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	base := filepath.Join(s.root, "shop", "prod")
+	write(t, filepath.Join(base, remote.SyncIncompleteFile), remote.IncompleteLine("2026-11-30 09:00:00", "app", remote.IncompleteImport, "it failed", "1764597611.000009"), 0o644)
+	if _, errs, code := s.runIO([]string{"FAKE_KILL_EXPORT=1"}, nil, "@prod", "--export", "db"); code == 0 {
+		t.Fatalf("an export killed in its tar exits 0:\n%s", errs)
+	}
+	if rec := readString(filepath.Join(base, remote.SyncStateFile)); !strings.Contains(rec, "stop db") {
+		t.Fatalf("the killed export left no stop of db in the record (%q): the case is not staged", rec)
+	}
+	before := len(activityLines(t, host))
+	_, out, code := s.runIO(nil, nil, "@prod", "--export", "db")
+	var cut *activity.Line
+	for _, l := range activityLines(t, host)[before:] {
+		if l.Kind == activity.KindExport && l.Phase == activity.PhaseEnd && l.Result == activity.ResultCut {
+			cut = &l
+		}
+	}
+	if cut == nil || cut.At == activity.AtBefore {
+		t.Errorf("an export killed with db stopped under an import's mark is swept as %+v: nothing left stopped (%d)\n%s", cut, code, out)
+	}
+}
