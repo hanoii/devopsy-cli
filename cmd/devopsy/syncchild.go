@@ -953,7 +953,7 @@ func childFinish(p place, services []cli.SyncService, set []cli.Stopped, env []s
 		if os.Getenv(remote.SyncSameServerEnv) != "" {
 			where = "same"
 		}
-		line := time.Now().UTC().Format("2006-01-02 15:04:05") + "\t" + os.Getenv(remote.SyncFromTargetEnv) + "\t" + where + "\n"
+		line := time.Now().UTC().Format("2006-01-02 15:04:05") + "\t" + os.Getenv(remote.SyncFromTargetEnv) + "\t" + where + "\t" + os.Getenv(remote.SyncIDEnv) + "\n"
 		if err := os.WriteFile(filepath.Join(p.base, remote.SyncedFile), []byte(line), 0o644); err != nil {
 			report.SayErr(report.WarnLevel, fmt.Errorf("could not record the sync for --status: %w", err))
 		}

@@ -627,6 +627,7 @@ type envState struct {
 	kept, synced, partial, left              string
 	target, parent                           string // the release's address and its parent's
 	syncedFrom, syncedWhere                  string // the last sync's parent, and "same" when on this server
+	syncedID                                 string // the last sync's id (remote.SyncedID)
 	cut                                      *remote.Activating
 	syncing, source, importing, snapshotting bool
 	busy                                     bool // its release lock held
@@ -670,6 +671,8 @@ func parseStatus(header string) envState {
 			h.synced = value
 		case "synced-from":
 			h.syncedFrom, h.syncedWhere, _ = strings.Cut(value, "\t")
+		case "synced-id":
+			h.syncedID = value
 		case "target":
 			h.target = value
 		case "parent":

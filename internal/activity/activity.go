@@ -70,6 +70,8 @@ const (
 	AtBefore  = "before"
 	// AtWipe is a reset cut while it emptied the child's data: only a reset completes it.
 	AtWipe = "wipe"
+	// AtCopied is a sync's holder or a reset cut past its complete copy, its finish accepted.
+	AtCopied = "copied"
 )
 
 // Line is one line of the log, its keys in this order, the time first. Every field but T,
@@ -542,6 +544,8 @@ func syncCutWords(l Line) string {
 		return s + " was cut off in its copy: nothing runs on it until a sync completes"
 	case AtWipe:
 		return s + " was cut off in its wipe: only a reset completes it"
+	case AtCopied:
+		return s + " was cut off past its copy: the data is the parent's, its run step may not have run"
 	case AtStopped:
 		if l.Mark != "" {
 			return s + " was cut off with what it stopped down: the data's mark keeps it down"

@@ -197,7 +197,7 @@ var heldAlone = ActivitySweep + staleHolders
 // may hold its sync lock itself) and the current release, or with none the newest release when
 // it failed, in --status' lines. The sweep runs it through sh, $base in its environment
 // (cmd/devopsy's sweepState).
-var SweepState = CutLines("false", "false") + `if [ -n "$cl_cur" ]; then
+var SweepState = CutLines("false", "false") + SyncedID + `if [ -n "$cl_cur" ]; then
   printf 'release\t%s\n' "${cl_cur#releases/}"
 else
 ` + noneStatus + `fi

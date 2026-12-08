@@ -205,7 +205,8 @@ func TestActivityWriteSweep(t *testing.T) {
 
 // A sync's operations are swept where --status finds them, all by id: a holder in its copy (its
 // files no holder settled, by the id their first line names, or a mark it wrote, by its op), a
-// reset in its wipe, either with what it stopped itself left down (its own lines, by its op),
+// reset in its wipe, either past its copy (the last sync that completed its own), with what it
+// stopped itself left down (its own lines, by its op),
 // mark or not, the mark's code then on its end, which says the mark keeps them down, else
 // before anything was copied (another sync's files or mark: a holder queued behind it); a push
 // with the parent's stop lines left, else before. The script's own record, passed as --self, is
@@ -227,6 +228,11 @@ func TestActivitySweepSyncs(t *testing.T) {
 		// Its own files under another's mark (an earlier holder's, kept by its settle).
 		{activity.KindSync, `,"parent":"vm1:prod"`, map[string]string{remote.SyncTakenFile: "vm1:prod 1764597611.3fa2c1\n", remote.SyncIncompleteFile: remote.IncompleteLine("2026-11-30 09:00:00", "vm1:prod", remote.IncompleteCopy, "the copy was cut", "1764500000.000001")}, activity.AtData, ""},
 		{activity.KindReset, `,"parent":"vm1:prod"`, map[string]string{remote.SyncStartedFile: "vm1:prod 1764597611.3fa2c1\n", remote.SyncWipingFile: ""}, activity.AtWipe, ""},
+		// Past its complete copy, its finish accepted (in its run step): the last sync is its own,
+		// by id, never another's.
+		{activity.KindSync, `,"parent":"vm1:prod"`, map[string]string{remote.SyncedFile: "2026-12-01 14:02:12\tvm1:prod\tsame\t1764597611.3fa2c1\n"}, activity.AtCopied, ""},
+		{activity.KindReset, `,"parent":"vm1:prod"`, map[string]string{remote.SyncedFile: "2026-12-01 14:02:12\tvm1:prod\tsame\t1764597611.3fa2c1\n"}, activity.AtCopied, ""},
+		{activity.KindSync, `,"parent":"vm1:prod"`, map[string]string{remote.SyncedFile: "2026-12-01 14:02:12\tvm1:prod\tsame\t1764500000.000001\n"}, activity.AtBefore, ""},
 		{activity.KindSync, `,"parent":"vm1:prod"`, map[string]string{remote.SyncStateFile: "stop db\nown 1764597611.3fa2c1 db\n"}, activity.AtStopped, ""},
 		// Under an import's mark, which a sync runs on to complete it: what the holder stopped
 		// itself stays down, the mark keeping it so.

@@ -339,7 +339,8 @@ func activatingID(base string) (id string, there bool) {
 // an activation, before its switch with nothing changed. A sync's holder: a reset in its wipe,
 // its data left incomplete (its mark, or its files no holder settled, by its op), what it stopped
 // itself left down (its own lines, by its op, the sync's id), mark or not, the mark's code then
-// with it (mark), else before anything was copied; a push, with what it stopped left down (the
+// with it (mark), past its copy before that (its id the last sync's that completed: its run
+// step may not have run), else before anything was copied; a push, with what it stopped left down (the
 // parent's stop lines), else before. None for another kind, or a --no-code restore that left
 // neither (its kind's own cut words).
 func sweptAt(base string, start activity.Line, state envState) (at, prev, mark string) {
@@ -352,6 +353,8 @@ func sweptAt(base string, start activity.Line, state envState) (at, prev, mark s
 		switch {
 		case ownMark(start, state):
 			return activity.AtData, "", ""
+		case start.Op != "" && state.syncedID == start.Op:
+			return activity.AtCopied, "", ""
 		case state.leftOwnID != "" && state.leftOwnID == start.Op:
 			// Under another's mark, no settle starts what it stopped: the mark keeps it down.
 			if state.mark != nil {

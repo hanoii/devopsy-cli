@@ -65,6 +65,7 @@ func TestOperationWords(t *testing.T) {
 		{Line{Kind: KindReset, Phase: PhaseEnd, Result: ResultRefused, Parent: "vm1:prod"}, "the reset from vm1:prod refused before anything changed"},
 		{Line{Kind: KindReset, Phase: PhaseEnd, Result: ResultOK, Parent: "vm1:prod"}, "started over from vm1:prod's data"},
 		{Line{Kind: KindReset, Phase: PhaseEnd, Result: ResultCut, Parent: "vm1:prod", At: AtWipe}, "the reset from vm1:prod was cut off in its wipe: only a reset completes it"},
+		{Line{Kind: KindSync, Phase: PhaseEnd, Result: ResultCut, Parent: "vm1:prod", At: AtCopied}, "the sync from vm1:prod was cut off past its copy: the data is the parent's, its run step may not have run"},
 		{Line{Kind: KindPush, Phase: PhaseStart, Child: "vm2:dev"}, "the copy to vm2:dev started"},
 		{Line{Kind: KindPush, Phase: PhaseEnd, Result: ResultOK, Child: "vm2:dev"}, "data copied to vm2:dev"},
 		{Line{Kind: KindPush, Phase: PhaseEnd, Result: ResultCut, Child: "vm2:dev", At: AtStopped}, "the copy to vm2:dev was cut off with what it stopped down: the next release, sync, import or snapshot here starts it"},

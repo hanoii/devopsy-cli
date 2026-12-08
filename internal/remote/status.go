@@ -145,6 +145,7 @@ if [ -z "$cur" ] || [ ! -d "$base/$cur/.devopsy" ]; then
   printf 'synced\t%%s\n' "$(cut -f1 "$base/`+SyncedFile+`" 2>/dev/null)"
   # Its parent then, and whether it was on this server.
   if [ -s "$base/`+SyncedFile+`" ]; then printf 'synced-from\t%%s\n' "$(cut -f2,3 "$base/`+SyncedFile+`")"; fi
+`+strings.ReplaceAll(SyncedID, "%", "%%")+`
   # Where the release went and its parent, as its release resolved both:
   # --server-info nests a child under the environment its parent is here.
   sed -n "s/^DEVOPSY_TARGET='\(.*\)'\$/target`+"\t"+`\1/p; s/^DEVOPSY_PARENT_TARGET='\(.*\)'\$/parent`+"\t"+`\1/p" "$base/$cur/`+TargetEnvFile+`" 2>/dev/null || true
@@ -152,6 +153,12 @@ fi
 `+partialStatus+`
 if `+LockBusy+`; then echo busy; fi
 `, RecordFile)
+
+// SyncedID prints the id of the last sync that completed (SyncedFile's fourth field) as
+// "synced-id", for EnvStatus and SweepState alike: the sweep tells a holder cut past its copy by
+// it, --status reads nothing of it.
+const SyncedID = `if [ -s "$base/` + SyncedFile + `" ]; then printf 'synced-id\t%s\n' "$(cut -f4 "$base/` + SyncedFile + `")"; fi
+`
 
 // noneStatus prints the line of an environment with nothing current: "none", with the newest
 // release's id when it failed (a first one that did not go live, or was taken down).

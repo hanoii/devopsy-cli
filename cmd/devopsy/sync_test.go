@@ -2349,13 +2349,14 @@ func TestSyncPushLostSaysCopyDecides(t *testing.T) {
 	where := func() []string {
 		return strings.Split(strings.TrimSpace(readString(filepath.Join(s.root, "shop", "dev", remote.SyncedFile))), "\t")
 	}
-	if f := where(); len(f) != 3 || f[2] != "same" {
+	// Its fourth field is the sync's id, which the sweep tells a holder cut past its copy by.
+	if f := where(); len(f) != 4 || f[2] != "same" || !remote.SyncIDPattern.MatchString(f[3]) {
 		t.Errorf("the sync's record on one server: %q", f)
 	}
 	if out, code := s.run([]string{"DEVOPSY_SERVER_PROD=devopsy@one", "SSH_AUTH_SOCK=/tmp/agent.sock"}, "@devopsy@two:dev", "--sync", "--yes"); code != 0 {
 		t.Fatalf("a sync across servers (%d):\n%s", code, out)
 	}
-	if f := where(); len(f) != 3 || f[1] != "devopsy@one:prod" || f[2] != "other" {
+	if f := where(); len(f) != 4 || f[1] != "devopsy@one:prod" || f[2] != "other" {
 		t.Errorf("the sync's record across servers: %q", f)
 	}
 

@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -642,5 +643,37 @@ fi
 				t.Errorf("a push whose %s did not read:\n%s\nwant:\n%s\n%s", c.name, got, want, out)
 			}
 		})
+	}
+}
+
+// A sync's holder killed outright in its run step, past its complete copy (its mark cleared, its
+// record gone), is swept by the next lock-taker as cut past its copy, by the last sync's id: the
+// child holds the parent's data, its run step perhaps not run.
+func TestActivityOfAHolderCutInItsRunStep(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "linux" {
+		t.Skip("FAKE_KILL_RUN reads /proc")
+	}
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	killed := filepath.Join(t.TempDir(), "killed")
+	out, _ := s.run([]string{"FAKE_KILL_RUN=" + killed}, "@dev", "--sync", "--yes")
+	if !fileExists(killed) {
+		t.Fatalf("the holder's run step never ran:\n%s", out)
+	}
+	if next, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("the next release (%d):\n%s", code, next)
+	}
+	var end *activity.Line
+	for _, l := range activityLines(t, host) {
+		if l.Kind == activity.KindSync && l.Env == "shop/dev" && l.Phase == activity.PhaseEnd {
+			end = &l
+		}
+	}
+	if end == nil || end.Result != activity.ResultCut || end.At != activity.AtCopied {
+		t.Errorf("the holder killed in its run step: %+v, want cut past its copy\n%s", end, out)
 	}
 }

@@ -84,7 +84,9 @@ const (
 	// SyncedFile is the child's record of its last sync that completed
 	// (finish child go accepted it): its UTC time, the parent's address
 	// and whether the parent was on the child's server ("same", else
-	// "other", as the sync found it), tab separated, written by the
+	// "other", as the sync found it), and the sync's id (SyncIDEnv, which
+	// the activity's sweep tells a holder cut past its copy by: SyncedID),
+	// tab separated, written by the
 	// child's devopsy itself, so
 	// --status's "last synced" holds whatever happened to the operator's
 	// session (its log, which said it before, is saved only by a session
