@@ -138,7 +138,10 @@ func TestOperationWords(t *testing.T) {
 		{Line{Kind: KindPruned, Phase: PhaseNote, Changed: []string{"r1"}}, "release r1 pruned past keep"},
 		{Line{Kind: KindFetchRecovered, Phase: PhaseNote, Release: "r3"}, "the fetch of release r3 was cut off: the release marked failed, what it fetched bookmarked"},
 		{Line{Kind: KindMovedRemoved, Phase: PhaseNote}, "what a destroy cut off left moved aside removed"},
-		{Line{Kind: KindLeftoverRemoved, Phase: PhaseNote, Env: "shop/"}, "shop/ removed with its .env: no environment is left in it"},
+		{Line{Kind: KindLeftoverRemoved, Phase: PhaseNote, Env: "shop/", Changed: []string{LeftoverEnv}}, "shop/ removed with its .env: no environment is left in it"},
+		{Line{Kind: KindLeftoverRemoved, Phase: PhaseNote, Env: "shop/eu/", Changed: []string{LeftoverImages}}, "shop/eu/ removed with its list of images left for a later pruning: no environment is left in it"},
+		{Line{Kind: KindLeftoverRemoved, Phase: PhaseNote, Env: "shop/"}, "shop/ removed: no environment is left in it"},
+		{Line{Kind: KindLeftoverEmptied, Phase: PhaseNote, Env: "shop/", Changed: []string{LeftoverEnv, LeftoverImages}}, "shop/ emptied of its .env and its list of images left for a later pruning: no environment is left in it, and it stays, in a directory not this user's"},
 	} {
 		k, _ := KindOf(c.l.Kind)
 		if got := k.Words(c.l); got != c.want {

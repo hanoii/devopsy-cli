@@ -157,7 +157,7 @@ var namedFeatures = []struct {
 	// records beside server.yaml and their sweep (--base), its place set past its gate, and the
 	// notes of what a destroy removes. An older writer refuses each as usage, which the scripts
 	// silence, so their lines would go unwritten.
-	{ActivityRemovalsFeature, regexp.MustCompile(`devopsy[ '\\]{1,8}` + ActivityWriteFlag + `[ '\\]{1,8}(start[ '\\]{1,8}(` + activity.KindDestroy + `|` + activity.KindReleasesRemove + `)[ '\\]|records\b|sweep\b[^\n]*--base\b|note[ '\\]{1,8}` + activity.KindLeftoverRemoved + `\b)|\bact_note[ '\\]{1,8}` + activity.KindMovedRemoved + `\b|\bact_set[ '\\]{1,8}at\b`)},
+	{ActivityRemovalsFeature, regexp.MustCompile(`devopsy[ '\\]{1,8}` + ActivityWriteFlag + `[ '\\]{1,8}(start[ '\\]{1,8}(` + activity.KindDestroy + `|` + activity.KindReleasesRemove + `)[ '\\]|records\b|sweep\b[^\n]*--base\b|note[ '\\]{1,8}(` + activity.KindLeftoverRemoved + `|` + activity.KindLeftoverEmptied + `)\b)|\bact_note[ '\\]{1,8}` + activity.KindMovedRemoved + `\b|\bact_set[ '\\]{1,8}at\b`)},
 }
 
 // ActivitySyncsFeature is the named feature of the activity of syncs, their marks and the

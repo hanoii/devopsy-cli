@@ -189,24 +189,26 @@ func validResult(r string) bool {
 
 // activityNote is --activity-write note <kind> --env <env> --pid <pid> [--release <id>]
 // [--release-dir <dir>] [--exit <code>] [--role <role>] [--down <services>] [--mark <code>
-// --parent <address>]: a line alone, within its operation (its pid, its script's): an upload's,
-// its fields from the release's record in <dir>; a switch's; a failed prune's; a role's;
-// services left down; a sync's mark written; what a destroy cut off left moved aside removed; a
-// level left with no environment removed (its env the level's, <project>/[<instance>/]).
+// --parent <address>] [--changed <names>]: a line alone, within its operation (its pid, its
+// script's): an upload's, its fields from the release's record in <dir>; a switch's; a failed
+// prune's; a role's; services left down; a sync's mark written; what a destroy cut off left moved
+// aside removed; a level left with no environment removed or emptied (its env the level's,
+// <project>/[<instance>/], its changed what it held, activity.LeftoverEnv, LeftoverImages).
 func activityNote(args []string) int {
-	words, opts, code := activityArgs("note", args, 1, "env", "pid", "release", "release-dir", "exit", "role", "down", "mark", "parent")
+	words, opts, code := activityArgs("note", args, 1, "env", "pid", "release", "release-dir", "exit", "role", "down", "mark", "parent", "changed")
 	if code >= 0 {
 		return code
 	}
 	switch words[0] {
 	case activity.KindUpload, activity.KindSwitch, activity.KindPrune, activity.KindRole, activity.KindLeftDown, activity.KindMarked,
-		activity.KindMovedRemoved, activity.KindLeftoverRemoved:
+		activity.KindMovedRemoved, activity.KindLeftoverRemoved, activity.KindLeftoverEmptied:
 	default:
 		return usage(nil, cli.UsageError{Flag: remote.ActivityWriteFlag + " note", Word: words[0], Usage: activityWriteUsage})
 	}
 	l := activityLine(words[0], activity.PhaseNote)
 	l.Env, l.Release, l.Role, l.Down, l.Mark = opts["env"], opts["release"], opts["role"], strings.Fields(opts["down"]), opts["mark"]
 	setSides(&l, opts["parent"], "")
+	l.SetChanged(strings.Fields(opts["changed"]))
 	if pid := activityPid(opts["pid"]); pid != 0 {
 		l.Pid = pid
 	}

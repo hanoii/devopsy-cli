@@ -205,21 +205,43 @@ func TestActivityOfADestroyCancelledAtItsGate(t *testing.T) {
 	}
 }
 
-// --destroy --purge removes the project's directory once no environment is left in it, its .env
-// with it: a note on that level (shop/), in the destroy's op.
+// --destroy --purge notes the project's directory it removes once no environment is left in it,
+// in the destroy's op, with what that level held (its .env, the images its removals left); one
+// in a directory the deploy user cannot change is emptied and stays, a note of its own.
 func TestActivityOfAPurge(t *testing.T) {
 	t.Parallel()
 	s, host := activitySetup(t)
-	s.releaseProd(nil)
-	write(t, filepath.Join(s.root, "shop", ".env"), "REGION=eu\n", 0o600)
-	before := len(activityLines(t, host))
-	if out, code := s.run(nil, "@prod", "--destroy", "--yes", "--purge"); code != 0 || fileExists(filepath.Join(s.root, "shop")) {
-		t.Fatalf("--destroy --purge (%d):\n%s", code, out)
+	purge := func(held func(), want activity.Line) {
+		t.Helper()
+		s.releaseProd(nil)
+		held()
+		before := len(activityLines(t, host))
+		if out, code := s.run(nil, "@prod", "--destroy", "--yes", "--purge"); code != 0 {
+			t.Fatalf("--destroy --purge (%d):\n%s", code, out)
+		}
+		ls := activityLines(t, host)[before:]
+		notes := notesOf(ls, want.Kind, "shop/")
+		if len(notes) != 1 || notes[0].Op != ls[0].Op || !slices.Equal(notes[0].Changed, want.Changed) || notes[0].Msg != want.Msg {
+			t.Errorf("the purge's %s notes %+v, the destroy's start %+v", want.Kind, notes, ls[0])
+		}
 	}
-	ls := activityLines(t, host)[before:]
-	notes := notesOf(ls, activity.KindLeftoverRemoved, "shop/")
-	if len(notes) != 1 || notes[0].Op != ls[0].Op || notes[0].Msg != "shop/ removed with its .env: no environment is left in it" {
-		t.Errorf("the purge's notes %+v, the destroy's op %s", notes, ls[0].Op)
+	project := filepath.Join(s.root, "shop")
+	purge(func() { write(t, filepath.Join(project, ".env"), "REGION=eu\n", 0o600) },
+		activity.Line{Kind: activity.KindLeftoverRemoved, Changed: []string{activity.LeftoverEnv}, Msg: "shop/ removed with its .env: no environment is left in it"})
+	if fileExists(project) {
+		t.Fatalf("--purge left %s", project)
+	}
+	purge(func() { write(t, filepath.Join(project, remote.ImagesLeftFile), "x\tshop\tprod\tshop-gone:1\n", 0o600) },
+		activity.Line{Kind: activity.KindLeftoverRemoved, Changed: []string{activity.LeftoverImages}, Msg: "shop/ removed with its list of images left for a later pruning: no environment is left in it"})
+	purge(func() {
+		write(t, filepath.Join(project, ".env"), "REGION=eu\n", 0o600)
+		if err := os.Chmod(s.root, 0o555); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.Chmod(s.root, 0o755) })
+	}, activity.Line{Kind: activity.KindLeftoverEmptied, Changed: []string{activity.LeftoverEnv}, Msg: "shop/ emptied of its .env: no environment is left in it, and it stays, in a directory not this user's"})
+	if !fileExists(project) || fileExists(filepath.Join(project, ".env")) {
+		t.Errorf("--purge in a directory not the deploy user's did not empty %s and keep it", project)
 	}
 }
 

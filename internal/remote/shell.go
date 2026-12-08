@@ -256,11 +256,13 @@ const removeBase = `mv "$base" "$base.rm.$$" && { rm -rf "$base.rm.$$" || { [ -e
 // removeMoved removes what a removeBase cut off during its rm -rf (killed
 // outright, a reboot) left moved aside, once its devopsy is gone: its
 // data and images went before the move. Each removal is a note in the
-// destroy's operation (act_note, DestroyScript's).
+// destroy's operation (act_note, DestroyScript's), written before it is
+// said: a say that fails (the session gone) loses no note. It runs once
+// the destroy's sweep ran, which reads it for where the cut one was.
 const removeMoved = `for m in "$base".rm.*; do
   [ -d "$m" ] || continue
   ! kill -0 "${m##*.rm.}" 2>/dev/null || continue
-  rm -rf "$m" && devopsy --say info "removed $m, left by a --destroy cut off while it removed it" && act_note ` + activity.KindMovedRemoved + `
+  rm -rf "$m" && act_note ` + activity.KindMovedRemoved + ` && devopsy --say info "removed $m, left by a --destroy cut off while it removed it" || :
 done
 `
 

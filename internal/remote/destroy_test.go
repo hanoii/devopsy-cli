@@ -12,11 +12,10 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/testfile"
 )
 
-// Bug (review 1): removeMoved writes a destroy's moved-removed note only after its say, in one
-// && list, so a say that fails (its session gone, as a Ctrl-C at the operator leaves it) skips
-// the note of a directory it did remove: a change with no line. LeftoverScript's purge writes its
-// leftover-removed note the same way, after its "removed" say.
-func TestReviewMovedRemovedNotedWhenTheSayFails(t *testing.T) {
+// What a cut destroy left moved aside is noted before its removal is said: a say that fails (its
+// session gone, as a Ctrl-C at the operator leaves it) still leaves the note of a directory that
+// went.
+func TestMovedAsideRemovalNotedBeforeItIsSaid(t *testing.T) {
 	t.Parallel()
 	if _, err := exec.LookPath("flock"); err != nil {
 		t.Skip("no flock: the record's lock")

@@ -268,7 +268,8 @@ by whatever takes the image lock next, is a `fetch-recovered` note.
 | `pruned` | a note, when an activation's pruning removes a release past keep, one a release | `release <id> pruned past keep` |
 | `fetch-recovered` | a note, when a release whose fetch was cut off is marked failed, what it fetched bookmarked | `the fetch of release <release> was cut off: the release marked failed, what it fetched bookmarked` |
 | `moved-removed` | a note, when a `--destroy` removes what one cut off left moved aside | `what a destroy cut off left moved aside removed` |
-| `leftover-removed` | a note, when `--destroy --purge` removes a project's or an instance's directory left with no environment, its `env` that level (`<project>/`, `<project>/<instance>/`) | `<level> removed with its .env: no environment is left in it` |
+| `leftover-removed` | a note, when `--destroy --purge` removes a project's or an instance's directory left with no environment, its `env` that level (`<project>/`, `<project>/<instance>/`), its `changed` what it held (`.env`, `images-left`) | `<level> removed with its .env: no environment is left in it` |
+| `leftover-emptied` | a note, when `--destroy --purge` empties such a directory that stays, since the directory it is in is not the deploy user's, its `env` and `changed` as `leftover-removed`'s | `<level> emptied of its .env: no environment is left in it, and it stays, in a directory not this user's` |
 
 `changed` names the setup's items as `--server-setup` shows them (for
 example `socket buffers`, `daemon.json's logs`, `Docker's restart`).

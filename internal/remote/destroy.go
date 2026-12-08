@@ -175,15 +175,23 @@ func LeftoverScript(t *Target, remove bool) string {
 	// its .env stays, about none).
 	act := `if [ -e "$d/.env" ]; then printf '%s\tenv\n' "$d"; elif [ -s "$d/` + ImagesLeftFile + `" ]; then printf '%s\timages\n' "$d"; else rm -f "$d/.lock" "$d/` + ImagesLeftFile + `" "$d/` + ImagesLeftFile + `.tmp" && rmdir "$d" 2>/dev/null || exit 0; fi`
 	if remove {
-		act = `if [ -s "$d/` + ImagesLeftFile + `" ]; then
+		// What went is noted before it is said: a say that fails (the session gone) loses no note.
+		note := func(kind string) string {
+			return activityWrite + ` note ` + kind + ` --env "${d#"$root"/}/" --pid "$$" --changed "$lr" 4>&- </dev/null >/dev/null 2>&1 || true`
+		}
+		act = `lr=
+[ ! -e "$d/.env" ] || lr=` + activity.LeftoverEnv + `
+[ ! -s "$d/` + ImagesLeftFile + `" ] || lr="$lr ` + activity.LeftoverImages + `"
+if [ -s "$d/` + ImagesLeftFile + `" ]; then
   devopsy --say info "forgot the images $d's removals left for a later pruning: $(cut -f 4 "$d/` + ImagesLeftFile + `" | paste -sd, - | sed 's/,/, /g')"
 fi
 rm -f "$d/.env" "$d/.lock" "$d/` + ImagesLeftFile + `" "$d/` + ImagesLeftFile + `.tmp"
 # A level in a directory this user cannot change stays: a project user's tree, which root made
 # in the deploy user's release root, is its admin's to remove.
 if [ -w "${d%/*}" ]; then
-  rmdir "$d" && devopsy --say info "removed $d" && { ` + activityWrite + ` note ` + activity.KindLeftoverRemoved + ` --env "${d#"$root"/}/" --pid "$$" 4>&- </dev/null >/dev/null 2>&1 || true; }
+  rmdir "$d" && { ` + note(activity.KindLeftoverRemoved) + `; } && devopsy --say info "removed $d"
 else
+  [ -z "$lr" ] || { ` + note(activity.KindLeftoverEmptied) + `; }
   devopsy --say info "emptied $d, which stays: the directory it is in is not this user's"
 fi`
 	}

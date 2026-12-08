@@ -231,12 +231,20 @@ const (
 	KindReleasesRemove = "releases-remove"
 	// Notes of what removals and settles remove or recover: releases pruned past keep after an
 	// activation, a release whose fetch was cut off marked failed, what a destroy cut off left
-	// moved aside removed, a project's or instance's level left with no environment removed
-	// (--purge).
+	// moved aside removed, a project's or instance's level left with no environment removed, or
+	// emptied where it stays (--purge).
 	KindPruned          = "pruned"
 	KindFetchRecovered  = "fetch-recovered"
 	KindMovedRemoved    = "moved-removed"
 	KindLeftoverRemoved = "leftover-removed"
+	KindLeftoverEmptied = "leftover-emptied"
+)
+
+// What a level left with no environment held, a leftover note's changed: its .env, and the list
+// of images its removals left for a later pruning.
+const (
+	LeftoverEnv    = ".env"
+	LeftoverImages = "images-left"
 )
 
 // The mark codes a marked or cleared note carries (Line.Mark), remote.IncompleteLine's: a copy
@@ -374,7 +382,18 @@ var Kinds = []Kind{
 		return "the fetch of release " + l.Release + " was cut off: the release marked failed, what it fetched bookmarked"
 	}},
 	{KindMovedRemoved, func(l Line) string { return "what a destroy cut off left moved aside removed" }},
-	{KindLeftoverRemoved, func(l Line) string { return l.Env + " removed with its .env: no environment is left in it" }},
+	{KindLeftoverRemoved, func(l Line) string {
+		if w := leftoverWords(l); w != "" {
+			return l.Env + " removed with " + w + ": no environment is left in it"
+		}
+		return l.Env + " removed: no environment is left in it"
+	}},
+	{KindLeftoverEmptied, func(l Line) string {
+		if w := leftoverWords(l); w != "" {
+			return l.Env + " emptied of " + w + ": no environment is left in it, and it stays, in a directory not this user's"
+		}
+		return l.Env + " emptied: no environment is left in it, and it stays, in a directory not this user's"
+	}},
 }
 
 // destroyWords are the words of a destroy's start and end: the environment is the line's own.
@@ -495,6 +514,20 @@ func removalWords(l Line) string {
 		return CutWords(l)
 	}
 	return "removing " + what + " failed" + exitWords(l) + removed
+}
+
+// leftoverWords is what a leftover note's level held (its changed), in words, "" for nothing.
+func leftoverWords(l Line) string {
+	var w []string
+	for _, c := range l.Changed {
+		switch c {
+		case LeftoverEnv:
+			w = append(w, "its .env")
+		case LeftoverImages:
+			w = append(w, "its list of images left for a later pruning")
+		}
+	}
+	return strings.Join(w, " and ")
 }
 
 // openRemovalWords are the words of an open removal shown from its record, which holds the ids
