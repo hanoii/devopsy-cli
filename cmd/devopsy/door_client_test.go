@@ -520,7 +520,8 @@ esac
 // A check a release's script runs (--check-start, --missing-vars, --check-mounts,
 // --prepare-release) loads the project first, and a project user's load asks the door for its
 // uids: a wait of the door's that ran out there exits remote.LockGaveUpExit, nothing changed, as
-// the judge's own wait does, so the script ends busy; any other refusal of the door's exits 1.
+// the judge's own wait does, so the script ends busy; a refusal remote.CheckRefusedExit, as the
+// judge's, and what kept the door from telling 1.
 // The door says it, and the check only the outcome after it, as info: one refusal, one error.
 func TestChecksLoadWaitIsBusy(t *testing.T) {
 	t.Parallel()
@@ -546,7 +547,7 @@ exit $(cat `+exit+`)
 	for _, check := range [][]string{{"--check-start"}, {"--missing-vars"}, {"--check-mounts"}, {"--prepare-release"}} {
 		for _, c := range []struct{ door, code int }{
 			{doorWaitRanOut, remote.LockGaveUpExit},
-			{doorAskRefused, 1},
+			{doorAskRefused, remote.CheckRefusedExit},
 			{doorCouldNotTell, 1},
 		} {
 			write(t, exit, strconv.Itoa(c.door)+"\n", 0o644)

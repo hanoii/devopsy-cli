@@ -601,6 +601,24 @@ func exitKind(err error) (k doorKind, ok bool) {
 	return 0, false
 }
 
+// doorSaid is a refusal of kind k the door said, as this side's outcome of it (what, said as
+// info after the door's error, saidAbove), marked as doorKindOf reads that kind on the door's
+// side (report.Refused, forNow, waitEnded, none for what kept it from telling): the one reading
+// of an ask that answers by kind (exitKind), so a check exits by it (kindExit), a load's ask for
+// the uids as the judge.
+func doorSaid(what string, k doorKind) error {
+	said := saidAbove{msg: what}
+	switch k {
+	case refusedToFix:
+		said.err = report.Refused(errors.New(what))
+	case refusedForNow:
+		said.err = forNow{errors.New(what)}
+	case waitRanOut:
+		said.err = waitEnded(what)
+	}
+	return said
+}
+
 // doorRefusedIt says whether an ask got as far as the door, whose refusal is doorAskRefused: the
 // one test of a refusal, by the door's exit, never by its words (report.SaidIn, doorWords), so one
 // it said nothing of, or proved none of, is a refusal still. sudo with no rule for this user

@@ -65,18 +65,12 @@ func claimsStoreUnder(root string, b *sharedBound) uids.Store {
 
 // askDoorUIDs asks the door's "uids" request for the environment at base, through
 // doorAnswered, its cap and its deadline: one call for the uids and the project's id. A
-// refusal the door said is the outcome (saidAbove), a wait that ran out among them kept as one
-// (waitEnded), by the door's exit for its kind (exitKind).
+// refusal the door said is the outcome, of its kind (doorSaid), so a check exits by it as by
+// its judge's (kindExit).
 func askDoorUIDs(base string) (uint32, uint32, string, error) {
 	out, err := doorAnswered(true, 64, doorAskWait, "uids", base)
 	if k, ok := exitKind(err); ok {
-		// Said by the door, which answers by kind: the outcome alone after it, a wait that
-		// ran out kept as one for a check run before anything changes (lockGaveUp).
-		said := saidAbove{msg: "the door gave no uids"}
-		if k == waitRanOut {
-			said.err = waitEnded("the door's wait for the uids")
-		}
-		return 0, 0, "", said
+		return 0, 0, "", doorSaid("the door gave no uids", k)
 	}
 	if err != nil {
 		return 0, 0, "", fmt.Errorf("the door gave no uids: %w", err)
