@@ -458,3 +458,39 @@ func TestInheritWriteFailsWhenTakesCannotBeRead(t *testing.T) {
 		}
 	}
 }
+
+// An --inherit writes its one activity line right after its file's mv, ok and naming the keys
+// written, read before: whatever ends the script after (here its stdout gone, which the takes
+// lines it prints then fail on), the line says the write it made, and none comes after it.
+func TestInheritLineFollowsItsWrite(t *testing.T) {
+	t.Parallel()
+	root, bin := t.TempDir(), t.TempDir()
+	tg := &Target{Name: "dev", Host: "h", Path: "app/dev"}
+	base := filepath.Join(root, "app", "dev")
+	for _, d := range []string{filepath.Join(base, "current", ".devopsy"), filepath.Join(base, "releases"), filepath.Join(base, "shared")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lines := filepath.Join(t.TempDir(), "lines")
+	write(t, filepath.Join(bin, "flock"), "#!/bin/sh\nexit 0\n")
+	write(t, filepath.Join(bin, "devopsy"), "#!/bin/sh\n[ \"$1\" != --stdin-guard ] || exec cat\n"+
+		"[ \"$1\" != --release-inherit ] || { echo A; exit 0; }\n"+
+		"printf 'root=%s\\nimages=%s\\nkeep=5\\nmax_keep=5\\n' \""+root+"\" \""+root+"\"\n")
+	for _, f := range []string{"flock", "devopsy"} {
+		if err := os.Chmod(filepath.Join(bin, f), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command("sh", "-c", "exec >&-\n"+InheritWriteScript(tg, nil, "", "vm1:prod"))
+	cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_ACTIVITY=" + lines}
+	cmd.Stdin = strings.NewReader(GatedInput("A='new'\n"))
+	out, err := cmd.CombinedOutput()
+	if got := readFile(filepath.Join(base, "shared", InheritFile)); got != "A='new'\n" {
+		t.Fatalf("the inherited variables: %q (%v)\n%s", got, err, out)
+	}
+	if got := strings.TrimSpace(readFile(lines)); !strings.HasPrefix(got, "line inherit ") || strings.Contains(got, "\n") ||
+		!strings.Contains(got, "--result ok --exit 0 --parent vm1:prod --changed A") {
+		t.Errorf("the write's activity (%v): %q, want one line, ok, naming A", err, got)
+	}
+}
