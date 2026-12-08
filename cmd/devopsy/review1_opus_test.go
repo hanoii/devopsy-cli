@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -11,28 +10,6 @@ import (
 
 	"github.com/hanoii/devopsy-cli/internal/remote"
 )
-
-// Bug (review 1, Opus): a registry that answers and refuses the project's logins (403) reads as
-// one no request reached when the words it sends back hold Go's for a request with no answer.
-// buildx prints the registry's own message ("denied: ...") under its status line, and noAnswer
-// matches anywhere in what buildx said, so the registry, which the project names, picks the
-// door's kind (doorCouldNotTell, `failed`) over the refusal (doorAskRefused, `refused`) and its
-// fix. The words below are buildx's own (v0.33) for such a registry, its message on the second
-// line.
-func TestRegistryRefusalWithGoWordsInItsMessageStaysARefusal(t *testing.T) {
-	t.Parallel()
-	said := "ERROR: unexpected status from HEAD request to https://registry.example.com/v2/shop/web/manifests/1: 403 Forbidden\n" +
-		"denied: Head \"https://registry.example.com/v2/x\": dial tcp: lookup registry.example.com: no such host\n"
-	refused := registryFailed(errors.New("its registry did not serve the image to this project's logins"))
-	if k := doorKindOf(registryError([]byte(said), refused)); k != refusedToFix {
-		t.Errorf("a registry's 403 read as kind %d, want the refusal's, %d", k, refusedToFix)
-	}
-	// A request that got no answer stays one (the control).
-	unreached := "ERROR: failed to do request: Head \"https://registry.example.com/v2/shop/web/manifests/1\": dial tcp: lookup registry.example.com: no such host\n"
-	if k := doorKindOf(registryError([]byte(unreached), refused)); k != couldNotTell {
-		t.Errorf("an unreachable registry read as kind %d, want %d", k, couldNotTell)
-	}
-}
 
 // Bug (review 1, Opus): internals/door.md says the uids ask a release's load makes exits by the
 // kind of what refused it so that "the activity [tells] a refusal from a wait or a failure, a

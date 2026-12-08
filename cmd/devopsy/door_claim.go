@@ -160,10 +160,10 @@ func (s *doorSide) hold(pinned, m string) error {
 
 // registryFailure is a claim's failure that is its registry's (a tag or a platform it does not
 // have, logins it refuses, an image it does not serve to the copy, a read it left unanswered
-// past its time, a registry no request reached), never the door's refusal of what it served: a
-// release's event, which the pull verb says and does not log (doorSide.pull). Made by
-// registryFailed, for a silent registry by registryRead, a wait that ran out, and for one no
-// request reached by registryError, no refusal.
+// past its time, a registry no request reached or that failed), never the door's refusal of what
+// it served: a release's event, which the pull verb says and does not log (doorSide.pull). Made
+// by registryFailed, for a silent registry by registryRead, a wait that ran out, and for one
+// buildx says no refusal of by registryError, no refusal.
 type registryFailure struct{ error }
 
 func (r registryFailure) Unwrap() error { return r.error }
@@ -172,8 +172,8 @@ func (r registryFailure) Unwrap() error { return r.error }
 // the project asks (an image's name, its tag, the logins it gave) is not what its registry
 // serves it, for the project to fix, as its words say. A registry that failed the read
 // otherwise reads the same, its error the same errNoRead; one the door ended, silent past its
-// read's time, is a registryFailure of a wait that ran out, and one no request reached of
-// errUnreached, neither a refusal (registryRead, registryError).
+// read's time, is a registryFailure of a wait that ran out, and one buildx says no refusal of
+// of errUntold, neither a refusal (registryRead, registryError).
 func registryFailed(err error) registryFailure { return registryFailure{report.Refused(err)} }
 
 // hostReady is the floor a claim needs (dockerFloor: the containerd image store and buildx)

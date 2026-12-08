@@ -1456,8 +1456,11 @@ func TestDoorRefusesWhatItDidNotMake(t *testing.T) {
 // lines, which a test moves apart); its registry dir/registry, `<ref>|<digest>` a line,
 // what a pull of the ref gets, printed as docker pull prints it (`Digest: ...`), and what
 // buildx imagetools inspect answers (dir/slowread's refs never, dir/unreachable's with Go's words
-// for a request that got no answer, as a copy of one does); a pull of a ref listed in dir/fails fails. A claim's copy
-// (imagetools create) is the layout fakeManifest wrote for the ref (spoilCopy spoils one), and
+// for a request that got no answer, as a copy of one does, one with a file in dir/answers, by
+// its ref with / : @ as _, failing with what it says, as a copy of one does, one it does not
+// know buildx's not found); a pull of a ref listed in dir/fails fails. A claim's copy
+// (imagetools create) is the layout fakeManifest wrote for the ref (spoilCopy spoils one), one
+// it has none of refused with buildx's 403, and
 // its load puts the image in the store (see the cases). It logs
 // every call in dir/calls, and answers compose with its arguments
 // and the file it was given, for a door that execs it (doorComposeHelper). Image
@@ -1482,14 +1485,16 @@ entry() {
 field() { printf '%s\n' "$1" | cut -d'|' -f"$2"; }
 tojson() { printf '['; first=1; for x in $1; do [ $first = 1 ] || printf ','; printf '"%s"' "$x"; first=0; done; printf ']'; }
 registry() { awk -F'|' -v r="$1" '$1==r{print $2}' `+in("registry")+` 2>/dev/null; }
-# A registry no request reaches, as buildx says it: Go's words for a request with no answer.
+# A registry no request reaches, as buildx says it: Go's words for a request with no answer; one
+# with an answer in dir/answers, what buildx says of it.
 case "$all" in
   'buildx imagetools '*)
     if grep -qxF -- "$ref" `+in("unreachable")+` 2>/dev/null; then
       host=${ref%%/*}
       echo "ERROR: failed to do request: Head \"https://$host/v2/x/manifests/1\": dial tcp: lookup $host on 127.0.0.53:53: no such host" >&2
       exit 1
-    fi ;;
+    fi
+    a=`+in("answers")+`/$(printf '%s' "$ref" | tr '/:@' '___'); [ -f "$a" ] && { cat "$a" >&2; exit 1; } ;;
 esac
 case "$all" in
   'pull -q '*|'pull '*)
@@ -1503,7 +1508,7 @@ case "$all" in
     # read of a ref listed in dir/slowread says dir/reading and hangs on a child of its own, a
     # registry that answers nothing.
     grep -qxF -- "$ref" `+in("slowread")+` 2>/dev/null && { sleep 30 & touch `+in("reading")+`; wait; }
-    f=`+in("raw")+`/$(printf '%s' "$ref" | tr '/:@' '___'); [ -f "$f" ] || exit 1; cat "$f" ;;
+    f=`+in("raw")+`/$(printf '%s' "$ref" | tr '/:@' '___'); [ -f "$f" ] || { echo "ERROR: $ref: not found" >&2; exit 1; }; cat "$f" ;;
   'version --format '*) echo "linux amd64" ;;
   'container inspect --format {{range .NetworkSettings.Networks}}'*|'network ls -q --no-trunc --filter '*) echo netid ;;
   'info --format '*) echo '[[driver-type io.containerd.snapshotter.v1]]' ;;
@@ -1514,8 +1519,9 @@ case "$all" in
     # the copy is there and then hangs on a child of its own (as the docker CLI runs its
     # buildx plugin), its pid in dir/child, for a signal to cut it.
     dest=; while [ $# -gt 0 ]; do [ "$1" = --tag ] && dest=${2#oci-layout://} && dest=${dest%:claim}; shift; done
-    grep -qxF -- "$ref" `+in("uncopied")+` 2>/dev/null && exit 1
-    l=`+in("layouts")+`/$(printf '%s' "$ref" | tr '/:@' '___'); [ -d "$l" ] || exit 1
+    refused() { echo "ERROR: unexpected status from HEAD request to https://${ref%%/*}/v2/x/manifests/${ref#*@}: 403 Forbidden" >&2; exit 1; }
+    grep -qxF -- "$ref" `+in("uncopied")+` 2>/dev/null && refused
+    l=`+in("layouts")+`/$(printf '%s' "$ref" | tr '/:@' '___'); [ -d "$l" ] || refused
     mkdir -p "$dest" && cp -R "$l/." "$dest" || exit 1
     [ -f `+in("slowcopy")+` ] && { sleep 30 & echo $! >`+in("child")+`; touch `+in("copying")+`; wait; }
     true ;;
