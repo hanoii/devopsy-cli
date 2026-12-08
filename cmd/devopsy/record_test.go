@@ -49,3 +49,21 @@ func TestSettleDropsALoneSyncsFacts(t *testing.T) {
 		}
 	}
 }
+
+// A holder killed outright right after its prepare wrote the sync's facts leaves the record holding
+// them alone: the next release settles (settleNeeded reads them), and the settle drops them.
+func TestReleaseSettlesALoneSyncsFacts(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	record := filepath.Join(s.root, "shop", "dev", syncState)
+	for _, facts := range []string{"sync 9.9\n", "first\n"} {
+		write(t, record, facts, 0o644)
+		if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 || fileExists(record) {
+			t.Errorf("the next release over a record holding %q (%d): %q\n%s", facts, code, readString(record), out)
+		}
+	}
+}
