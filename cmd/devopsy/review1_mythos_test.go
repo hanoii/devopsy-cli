@@ -196,3 +196,32 @@ func TestReview1MythosDestroyFailedBeforeItsGateTookNothingDown(t *testing.T) {
 		t.Errorf("a destroy that failed before its gate, nothing taken down (its operator was told %q), ends with step %q and says %q", "stays as it was", e.Step, e.Msg)
 	}
 }
+
+// Bug: what a destroy removes of a cut one's moved-aside directory is noted only when the line
+// saying so reached its session (rm -rf && --say && act_note): with the session gone, the
+// usual way a destroy is left, the directory goes with no moved-removed note, and the destroy
+// then ends, or is swept, as having changed nothing. A --purge's leftover-removed is written
+// the same way (rmdir && --say && note). A result is set before what the script says of it.
+func TestReview1MythosMovedAsideRemovedIsNotedWithItsSessionGone(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	base := filepath.Join(s.root, "shop", "prod")
+	moved := base + ".rm." + strconv.Itoa(goneProcess(t))
+	write(t, filepath.Join(moved, "shared", "left"), "x", 0o644)
+	// An ssh whose destroy session's reader is gone from its start: whatever the script says
+	// meets a closed pipe, and its stdin is at its end.
+	bin := filepath.Join(filepath.Dir(s.root), "bin")
+	gone := filepath.Join(t.TempDir(), "ssh-gone")
+	write(t, gone, "#!/bin/sh\nfor a; do s=$a; done\ncase \"$s\" in *--destroy-data*) ;; *) exec "+remote.Quote(filepath.Join(bin, "fakessh"))+" \"$@\" ;; esac\n"+
+		"d=$(mktemp -d) && mkfifo \"$d/p\" && exec 8<>\"$d/p\" 7>\"$d/p\" 8<&- || exit 99\nrm -rf \"$d\"\n"+
+		remote.Quote(filepath.Join(bin, "fakessh"))+" \"$@\" </dev/null >&7 2>&7\nexit 255\n", 0o755)
+	before := len(activityLines(t, host))
+	out, _ := s.run([]string{"DEVOPSY_SSH_COMMAND=" + gone}, "@prod", "--destroy", "--yes")
+	if fileExists(moved) || !fileExists(base) {
+		t.Fatalf("the destroy whose session was gone left %s, or removed %s:\n%s", moved, base, out)
+	}
+	if notes := notesOf(activityLines(t, host)[before:], activity.KindMovedRemoved, "shop/prod"); len(notes) != 1 {
+		t.Errorf("a destroy whose session was gone removed %s, left moved aside by a cut one: its moved-removed notes %+v, want one", filepath.Base(moved), notes)
+	}
+}
