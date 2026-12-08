@@ -595,8 +595,9 @@ func TestChecksExitByTheirLoadsKind(t *testing.T) {
 
 // A command that is no check (compose's, --env, --shell) whose load the door refused says the
 // door's error and its outcome after it as info, exit 1: one refusal, one error. A wait of the
-// door's that ran out exits remote.LockGaveUpExit, as any wait that gave up before anything
-// changed (claimUIDs marks it, lockGaveUp, and the load keeps its code): run it again.
+// door's that ran out exits remote.LockGaveUpExit for a typed command, whose Build comes before
+// anything it changes (main marks it, lockGaveUp, and the load keeps its code): run it again;
+// for a hidden step that may load after a change (a sync's settle, its finish), 1.
 func TestLoadsDoorRefusalIsOneError(t *testing.T) {
 	t.Parallel()
 	if syscall.Access(dockerSocket, 2) == nil {
@@ -611,6 +612,10 @@ func TestLoadsDoorRefusalIsOneError(t *testing.T) {
 				t.Errorf("%s, the door's exit %d for its uids: exit %d, want %d with the door's error alone as an error, said:\n%s", strings.Join(args, " "), c.door, got, c.want, out)
 			}
 		}
+	}
+	write(t, exit, strconv.Itoa(doorWaitRanOut)+"\n", 0o644)
+	if out, got := runDevopsy(t, filepath.Join(rel, remote.CodeDir), env, cli.SyncServicesFlag, "end-import", "web"); got != 1 || !strings.Contains(out, "the door on the uids, in its own words") {
+		t.Errorf("a hidden step's load whose door wait ran out: exit %d, want 1, said:\n%s", got, out)
 	}
 }
 
