@@ -1382,7 +1382,8 @@ func TestActivityOfAResolvedCutBeforeItsFirstChange(t *testing.T) {
 }
 
 // A data hook's own --export and --import on a target write their operations, in the sync's op:
-// db's export hook exports app on the parent, its import hook imports app on the child.
+// db's export hook exports app on the parent, its import hook imports app on the child. Its end
+// carries no place: the first write its record learnt is a cut's place alone.
 func TestActivityOfAHooksOwnExportAndImport(t *testing.T) {
 	t.Parallel()
 	s, host := activitySetup(t)
@@ -1399,7 +1400,7 @@ func TestActivityOfAHooksOwnExportAndImport(t *testing.T) {
 	ls := activityLines(t, host)[before:]
 	sync := syncEnd(ls, activity.KindSync, "shop/dev")
 	exp, imp := syncEnd(ls, activity.KindExport, "shop/prod"), syncEnd(ls, activity.KindImport, "shop/dev")
-	if code != 0 || sync == nil || exp == nil || imp == nil || exp.Result != activity.ResultOK || imp.Result != activity.ResultOK || exp.Op != sync.Op || imp.Op != sync.Op || exp.Service != "app" || imp.Service != "app" {
+	if code != 0 || sync == nil || exp == nil || imp == nil || exp.Result != activity.ResultOK || imp.Result != activity.ResultOK || exp.Op != sync.Op || imp.Op != sync.Op || exp.Service != "app" || imp.Service != "app" || imp.At != "" {
 		t.Errorf("a hook's own export and import (%d): sync %+v, export %+v, import %+v\n%s", code, sync, exp, imp, out)
 	}
 }

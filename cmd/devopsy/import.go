@@ -275,8 +275,10 @@ func runImport(cwd string, args []string) int {
 			}
 		}
 	}
-	// From its mark on, every failure is a change's (resultOf).
+	// From its mark on, every failure is a change's (resultOf), and its record knows it wrote: a
+	// cut there is never before its first write, mark or not (inside its sync it writes none).
 	op.phase, op.changed = phaseWrite, true
+	op.set(func(l *activity.Line) { l.At = activity.AtData })
 	run := importRun{cwd: cwd, base: base, projectDir: projectDir, name: name, spool: spool, rel: rel, record: record,
 		services: services, custom: s.Copy == cli.CopyCustom, onTarget: onTarget, wasUp: wasUp, inSync: inSync,
 		tar: it, owners: owners, set: set, stopped: stopped, restore: restore, imgs: imgs, prior: prior, uidMap: idmap}

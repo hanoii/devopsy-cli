@@ -619,7 +619,7 @@ func TestActivitySweepACutUnderASyncsMarkOwnsNoStopOfThatSync(t *testing.T) {
 		hook       bool
 	}{
 		{activity.KindExport, `,"service":"db"`, true},
-		{activity.KindImport, `,"service":"db"`, false},
+		{activity.KindImport, `,"service":"db"`, true},
 		{activity.KindPush, `,"child":"vm2:dev"`, true},
 		{activity.KindRelease, `,"release":"r2"`, false},
 	} {

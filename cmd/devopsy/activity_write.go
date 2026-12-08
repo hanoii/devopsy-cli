@@ -405,16 +405,15 @@ func sweptAt(base, id string, start activity.Line, state envState) (at, prev, ma
 		return activity.AtBefore, "", ""
 	case activity.KindImport:
 		// Its own mark from its first write (markIncomplete: an import's, of its service, by its
-		// op), else its stops. A data hook's own import inside its
-		// sync writes no mark of its own: under a sync's mark that sync completes (the mark's op
-		// its own, or its sync's files), what it wrote is the sync's to complete, and no place
-		// says more; with no mark, it would have marked its first write, so it wrote nothing.
+		// op); else its own stops; else, its record knowing it wrote (At, set at its first write:
+		// a data hook's own import inside its sync writes no mark), no place says more, its data
+		// a mark's or its sync's to complete; else before its first write.
 		switch m := state.mark; {
 		case m.IsImport() && start.Op != "" && m.Op == start.Op && m.From == start.Service:
 			return activity.AtData, "", ""
 		case len(state.leftBy[id]) > 0:
 			return stoppedUnder(state)
-		case m != nil && start.Op != "" && (m.Op == start.Op || state.filesID == start.Op):
+		case start.At == activity.AtData:
 			return "", "", ""
 		}
 		return activity.AtBefore, "", ""
@@ -603,7 +602,8 @@ func (op *goOp) end(result, step string, exit int, down []string) {
 		return
 	}
 	activityLog().End(op.record, time.Now(), func(l *activity.Line) {
-		l.Result, l.Step, l.Down = result, step, down
+		// At is where it got (an import's first write, set), a cut's place only.
+		l.Result, l.Step, l.Down, l.At = result, step, down, ""
 		if exit != 0 && result != activity.ResultOK {
 			l.Exit = &exit
 		}
@@ -612,8 +612,8 @@ func (op *goOp) end(result, step string, exit int, down []string) {
 	op.f = nil
 }
 
-// set fills fields known only once op runs into its record (a removal's ids removed), so its
-// end, whoever writes it, carries them, as a script's act_set does.
+// set fills fields known only once op runs into its record (a removal's ids removed, where an
+// import got: At), so its end, whoever writes it, carries them, as a script's act_set does.
 func (op *goOp) set(f func(*activity.Line)) {
 	if op.f == nil {
 		return
