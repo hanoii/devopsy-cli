@@ -445,19 +445,20 @@ func runImages(args []string) int {
 		if len(rest) < 2 {
 			return imagesUsage(words, "<environment>", "<id>...")
 		}
-		// A removal of releases' record (its script's, StopperEnv) holds the ids as each goes, so
-		// its end names what went whoever writes it; a pruning's are its note.
+		// A removal of releases' record (its script's, scriptOp) holds the ids as each goes, so
+		// its end names what went whoever writes it; a pruning notes each as it goes, so one cut
+		// midway leaves the notes of what went.
 		var went []string
 		record := scriptRecord(rest[0], activity.KindReleasesRemove)
 		err := s.RemoveReleases(rest[0], rest[1:], quiet, goneOK, func(id string) {
 			went = append(went, id)
+			if quiet {
+				goNote(rest[0], activity.KindPruned, func(l *activity.Line) { l.SetChanged([]string{id}); scriptPid(l) })
+			}
 			if record != "" {
 				updateRecord(record, func(l *activity.Line) { l.SetChanged(went) })
 			}
 		})
-		if quiet && len(went) > 0 {
-			goNote(rest[0], activity.KindPruned, func(l *activity.Line) { l.SetChanged(went); scriptPid(l) })
-		}
 		if errors.Is(err, images.ErrRefused) {
 			return checkCode(remote.CheckRefusedExit)
 		}

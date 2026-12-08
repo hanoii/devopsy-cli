@@ -135,6 +135,7 @@ func TestOperationWords(t *testing.T) {
 		{Line{Kind: KindReleasesRemove, Phase: PhaseEnd, Result: ResultCut}, "removing releases was cut off, nothing removed"},
 		{Line{Kind: KindReleasesRemove, Phase: PhaseEnd, Result: ResultCut, Changed: []string{"r1"}}, "removing releases was cut off, after it removed r1"},
 		{Line{Kind: KindPruned, Phase: PhaseNote, Changed: []string{"r1", "r2"}}, "releases r1, r2 pruned past keep"},
+		{Line{Kind: KindPruned, Phase: PhaseNote, Changed: []string{"r1"}}, "release r1 pruned past keep"},
 		{Line{Kind: KindFetchRecovered, Phase: PhaseNote, Release: "r3"}, "the fetch of release r3 was cut off: the release marked failed, what it fetched bookmarked"},
 		{Line{Kind: KindMovedRemoved, Phase: PhaseNote}, "what a destroy cut off left moved aside removed"},
 		{Line{Kind: KindLeftoverRemoved, Phase: PhaseNote, Env: "shop/"}, "shop/ removed with its .env: no environment is left in it"},

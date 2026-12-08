@@ -273,22 +273,33 @@ func TestActivityOfAReleasesRemoval(t *testing.T) {
 	}
 }
 
-// An activation's pruning notes the releases it removed past keep, in the release's op and
-// pid; a release whose fetch was cut off, recovered by the next script that takes the image
-// lock, is a note too.
+// An activation's pruning notes each release it removes past keep as it goes, in the release's
+// op and pid, so a pruning cut midway leaves the notes of what went; a release whose fetch was
+// cut off, recovered by the next script that takes the image lock, is a note too.
 func TestActivityOfPruningAndRecovery(t *testing.T) {
 	t.Parallel()
 	s, host := activitySetup(t)
+	var old []string
+	for range 2 {
+		s.releaseProd(nil)
+		old = append(old, strings.TrimPrefix(s.current("prod"), "releases/"))
+	}
 	s.envConfig("prod", "{releases: {keep: 1}}")
-	s.releaseProd(nil)
-	first := strings.TrimPrefix(s.current("prod"), "releases/")
 	before := len(activityLines(t, host))
 	s.releaseProd(nil)
 	ls := activityLines(t, host)[before:]
 	pruned := notesOf(ls, activity.KindPruned, "shop/prod")
 	start := ls[slices.IndexFunc(ls, func(l activity.Line) bool { return l.Kind == activity.KindRelease })]
-	if len(pruned) != 1 || strings.Join(pruned[0].Changed, " ") != first || pruned[0].Op != start.Op || pruned[0].Pid != start.Pid {
-		t.Errorf("the pruning's notes %+v, the release's start %+v", pruned, start)
+	var went []string
+	for _, n := range pruned {
+		if len(n.Changed) != 1 || n.Op != start.Op || n.Pid != start.Pid {
+			t.Errorf("a pruning's note %+v, the release's start %+v", n, start)
+		}
+		went = append(went, n.Changed...)
+	}
+	slices.Sort(went)
+	if !slices.Equal(went, old) {
+		t.Errorf("the pruning noted %v, want %v", went, old)
 	}
 	base := filepath.Join(s.root, "shop", "prod")
 	cut := filepath.Join(base, "releases", "29991231235959")

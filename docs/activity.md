@@ -224,8 +224,8 @@ level.
 A `--releases remove` is a `releases-remove`, the ids asked in its
 start's `changed` and the ids removed in its end's, worded as a
 snapshot's removal: `refused` when an id is gone or current, nothing
-removed. An activation's pruning past keep notes the releases it
-removed, `pruned`, and a release whose fetch was cut off, marked failed
+removed. An activation's pruning past keep notes each release it
+removes, `pruned`, as it goes, and a release whose fetch was cut off, marked failed
 by whatever takes the image lock next, is a `fetch-recovered` note.
 
 ## Kinds
@@ -265,7 +265,7 @@ by whatever takes the image lock next, is a `fetch-recovered` note.
 | `snapshot-pruned` | a note, when pruning removes a snapshot past its keep, or a release snapshot whose release is gone | `snapshot <snapshot> pruned past keep`, or `release snapshot <snapshot> pruned: its release <release> is gone` |
 | `destroy` | as a `--destroy` starts and ends | `the destroy started`, `the environment destroyed`, or how it ended |
 | `releases-remove` | as a `--releases remove` starts and ends | `removing releases <ids>`, `releases <ids> removed`, or how it ended and which it removed |
-| `pruned` | a note, when an activation's pruning removes releases past keep | `releases <ids> pruned past keep` |
+| `pruned` | a note, when an activation's pruning removes a release past keep, one a release | `release <id> pruned past keep` |
 | `fetch-recovered` | a note, when a release whose fetch was cut off is marked failed, what it fetched bookmarked | `the fetch of release <release> was cut off: the release marked failed, what it fetched bookmarked` |
 | `moved-removed` | a note, when a `--destroy` removes what one cut off left moved aside | `what a destroy cut off left moved aside removed` |
 | `leftover-removed` | a note, when `--destroy --purge` removes a project's or an instance's directory left with no environment, its `env` that level (`<project>/`, `<project>/<instance>/`) | `<level> removed with its .env: no environment is left in it` |

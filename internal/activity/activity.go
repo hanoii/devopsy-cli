@@ -364,7 +364,12 @@ var Kinds = []Kind{
 	}},
 	{KindDestroy, destroyWords},
 	{KindReleasesRemove, removalWords},
-	{KindPruned, func(l Line) string { return "releases " + listWords(l) + " pruned past keep" }},
+	{KindPruned, func(l Line) string {
+		if len(l.Changed) == 1 && l.More == 0 {
+			return "release " + l.Changed[0] + " pruned past keep"
+		}
+		return "releases " + listWords(l) + " pruned past keep"
+	}},
 	{KindFetchRecovered, func(l Line) string {
 		return "the fetch of release " + l.Release + " was cut off: the release marked failed, what it fetched bookmarked"
 	}},
