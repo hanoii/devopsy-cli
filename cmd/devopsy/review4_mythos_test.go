@@ -84,3 +84,45 @@ func TestReview4MythosAnImportCancelledWhoseOwnUpStaysUpIsNoCancel(t *testing.T)
 		t.Errorf("an import whose stop of the service it brought up failed ends %s (%q): what it started may still run\n%s", end.Result, end.Msg, out)
 	}
 }
+
+// Review 4 bug: an import interrupted (its session gone, the watcher's signal) while it waits
+// for the service it brought up for itself ends failed in its stop step, exit 1: upFor's
+// failure reaches before() as compose's own ("signal: killed"), never through interrupted(), as
+// every other interruptible step's does, so the cancel before its first write reads as a fault.
+func TestReview4MythosAnImportInterruptedInItsOwnUpIsCancelled(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	caps := filepath.Join(s.dot, "capabilities", "data")
+	write(t, filepath.Join(caps, "export"), "#!/bin/sh\necho \"dump of $1\"\n", 0o755)
+	write(t, filepath.Join(caps, "import"), "#!/bin/sh\ncat >/dev/null\n", 0o755)
+	s.releaseProd(nil)
+	s.labels("FAKE_DB=stream")
+	write(t, s.log+".stopped.shop-prod", "app\ndb\n", 0o644)
+	prod := filepath.Join(s.root, "shop", "prod", "current")
+	held := filepath.Join(t.TempDir(), "up")
+	before := len(activityLines(t, host))
+	cmd := exec.Command(binary, "--import", "db", "--yes")
+	cmd.Dir, cmd.Stdin = prod, bytes.NewReader([]byte("dump of db\n"))
+	cmd.Env = append(append([]string{}, s.env...), "PWD="+prod, "COMPOSE_PROJECT_NAME=shop-prod", "FAKE_UP_WAIT="+held)
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waitFile(t, held, "the import's up of db", startWait, out.String)
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	// The up killed with the import's context has ended: its hold is let go for whatever is
+	// left of it.
+	_ = cmd.Wait()
+	write(t, held+".go", "", 0o644)
+	end := syncEnd(activityLines(t, host)[before:], activity.KindImport, "shop/prod")
+	if end == nil {
+		t.Fatalf("no end of the import:\n%s", out.String())
+	}
+	if end.Result != activity.ResultCancelled || cmd.ProcessState.ExitCode() != remote.InterruptedExit {
+		t.Errorf("an import interrupted while it waits for the service it brought up ends %s step %q (%q), exit %d; want %s, exit %d\n%s",
+			end.Result, end.Step, end.Msg, cmd.ProcessState.ExitCode(), activity.ResultCancelled, remote.InterruptedExit, out.String())
+	}
+}
