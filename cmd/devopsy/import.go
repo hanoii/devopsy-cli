@@ -551,7 +551,10 @@ func (r importRun) complete(op *goOp, down func() error) int {
 	code := 0
 	var downErr error
 	op.phase = phaseStart
-	if !slices.Contains(r.prior.stops, r.name) {
+	// What it brought up for itself goes down again, but for a plain import a service the record
+	// keeps down, which its restoreServices starts next; inside its sync nothing follows, and
+	// what the record keeps down stays down.
+	if r.inSync || !slices.Contains(r.prior.stops, r.name) {
 		if downErr = down(); downErr != nil {
 			code = failErr(downErr)
 		}
