@@ -1455,7 +1455,8 @@ func TestDoorRefusesWhatItDidNotMake(t *testing.T) {
 // by spaces, a ref with no line not here, so a name and the digest it holds are separate
 // lines, which a test moves apart); its registry dir/registry, `<ref>|<digest>` a line,
 // what a pull of the ref gets, printed as docker pull prints it (`Digest: ...`), and what
-// buildx imagetools inspect answers (dir/slowread's refs never); a pull of a ref listed in dir/fails fails. A claim's copy
+// buildx imagetools inspect answers (dir/slowread's refs never, dir/unreachable's with Go's words
+// for a request that got no answer, as a copy of one does); a pull of a ref listed in dir/fails fails. A claim's copy
 // (imagetools create) is the layout fakeManifest wrote for the ref (spoilCopy spoils one), and
 // its load puts the image in the store (see the cases). It logs
 // every call in dir/calls, and answers compose with its arguments
@@ -1481,6 +1482,15 @@ entry() {
 field() { printf '%s\n' "$1" | cut -d'|' -f"$2"; }
 tojson() { printf '['; first=1; for x in $1; do [ $first = 1 ] || printf ','; printf '"%s"' "$x"; first=0; done; printf ']'; }
 registry() { awk -F'|' -v r="$1" '$1==r{print $2}' `+in("registry")+` 2>/dev/null; }
+# A registry no request reaches, as buildx says it: Go's words for a request with no answer.
+case "$all" in
+  'buildx imagetools '*)
+    if grep -qxF -- "$ref" `+in("unreachable")+` 2>/dev/null; then
+      host=${ref%%/*}
+      echo "ERROR: failed to do request: Head \"https://$host/v2/x/manifests/1\": dial tcp: lookup $host on 127.0.0.53:53: no such host" >&2
+      exit 1
+    fi ;;
+esac
 case "$all" in
   'pull -q '*|'pull '*)
     grep -qxF -- "$ref" `+in("fails")+` 2>/dev/null && exit 1

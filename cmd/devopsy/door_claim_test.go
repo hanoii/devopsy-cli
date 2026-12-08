@@ -716,8 +716,9 @@ const (
 // on to the next and exits 0, logging none: an error is what fails the command, and a line in
 // red in a release that succeeded reads as a failure. A registry that gives the logins nothing
 // is said with what may be wrong and the way out, as the error has; one silent past the read's
-// time (registryWait, runCut.stalls) is the registry's failure too (registryFailure), never the
-// door's refusal of what it served, which would end the pull, logged, past the flag.
+// time (registryWait, runCut.stalls), or one no request reached (registryError), is the
+// registry's failure too (registryFailure), never the door's refusal of what it served, which
+// would end the pull, logged, past the flag.
 func TestDoorPullPastFailuresWarns(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
@@ -726,6 +727,7 @@ func TestDoorPullPastFailuresWarns(t *testing.T) {
 	}{
 		"no such image":     {"registry.example.com/gone:1", "registry.example.com/gone:1: " + noSuchImage + noSuchImageFix, false},
 		"a silent registry": {"registry.example.com/shop/api:1", "registry.example.com/shop/api:1: the registry of registry.example.com/shop/api:1 did not answer within 200ms\n", true},
+		"no registry":       {"registry.example.com/shop/db:1", "registry.example.com/shop/db:1: its registry could not be reached\n", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -739,6 +741,7 @@ func TestDoorPullPastFailuresWarns(t *testing.T) {
 				fakeManifest(t, dir, plainManifest("api"), c.image)
 				write(t, filepath.Join(dir, "slowread"), c.image+"\n", 0o644)
 			}
+			write(t, filepath.Join(dir, "unreachable"), "registry.example.com/shop/db:1\n", 0o644)
 			safe := `"user":"10001:10001","security_opt":["no-new-privileges"]`
 			file := `{"name":"shop-prod","services":{"api":{"image":"` + c.image + `",` + safe + `},"web":{"image":"registry.example.com/shop/web:1",` + safe + `}}}`
 			log := filepath.Join(dir, "refused.log")
@@ -1150,6 +1153,50 @@ func TestDoorJudgeClaimCutByItsBoundIsAWait(t *testing.T) {
 			}
 			if code := side.refusedLabels(err, err); code != doorWaitRanOut || !strings.Contains(said.String(), "devopsy: error: refused for now: "+c.says) {
 				t.Errorf("a judge's claim its time ended: exit %d, want %d (doorWaitRanOut), said:\n%s", code, doorWaitRanOut, said.String())
+			}
+		})
+	}
+}
+
+// A judge's claim whose registry no request reached (its name not found, its connection
+// refused: buildx says Go's words for a request with no HTTP answer), at its manifest's read or
+// its copy, is the registry's failure, what kept the judge from telling, doorCouldNotTell, never
+// the registry's refusal of the project's logins, whose words and fix are the project's: no login
+// or name passes a registry that did not answer. One that answers and serves the logins nothing
+// stays that refusal, doorAskRefused, in its words.
+func TestDoorJudgeClaimOfAnUnreachableRegistryCouldNotTell(t *testing.T) {
+	t.Parallel()
+	image := "registry.example.com/shop/web"
+	for name, c := range map[string]struct {
+		unreachable func(pinned string) string
+		served      bool
+		code        int
+		says        string
+	}{
+		"its read":       {func(string) string { return image + ":1" }, true, doorCouldNotTell, "devopsy: error: web: refused: " + image + ":1: its registry could not be reached\n"},
+		"its copy":       {func(pinned string) string { return pinned }, true, doorCouldNotTell, "devopsy: error: web: refused: " + image + ":1: its registry could not be reached\n"},
+		"a refusal kept": {func(string) string { return "" }, false, doorAskRefused, "devopsy: error: web: refused: " + image + ":1: " + noSuchImage + noSuchImageFix},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			fake := doorImageFake(t, dir)
+			pinned := image + "@" + digestOf([]byte(plainManifest("web")))
+			if c.served {
+				fakeManifest(t, dir, plainManifest("web"), image+":1")
+			}
+			write(t, filepath.Join(dir, "unreachable"), c.unreachable(pinned)+"\n", 0o644)
+			var said bytes.Buffer
+			side := &doorSide{policy: door.Policy{Project: "shop", User: "devopsy-shop", Space: filepath.Join(dir, "space")}, real: fake, imagesRoot: dir,
+				env: []string{"PATH=" + os.Getenv("PATH")}, log: report.New(&said, false, 0), judging: true, bound: newSharedBound(time.Minute)}
+			file := map[string]any{"name": "shop-prod", "services": map[string]any{"web": map[string]any{"image": image + ":1"}}}
+			// What a judge of the images does with its claim's error (startChecks).
+			err := side.checkImageLabels(file, filepath.Join(dir, "none.json"), nil)
+			if err == nil {
+				t.Fatal("a claim its registry did not serve passed")
+			}
+			if code := side.refusedLabels(err, err); code != c.code || said.String() != c.says {
+				t.Errorf("exit %d, want %d, said:\n%s\nwant:\n%s", code, c.code, said.String(), c.says)
 			}
 		})
 	}

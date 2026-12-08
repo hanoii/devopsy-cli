@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -632,6 +633,26 @@ func (s *doorSide) Image(ref string) (string, []string, error) {
 // errNoRead is a registry that gives a project's logins nothing for a ref.
 var errNoRead = errors.New("its registry logins do not read it")
 
+// errUnreached is a registry no request of a run reached (noAnswer).
+var errUnreached = errors.New("its registry could not be reached")
+
+// noAnswer is Go's words for a request that got no HTTP answer (a url.Error, `Head "<url>":
+// dial tcp: ...`: the registry's name not found, its connection refused, no route to it, its
+// TLS failed), which buildx passes on as they are, the token's request's too; an answer that
+// refuses (401, 403, a manifest missing) says its status or the registry's words instead.
+var noAnswer = regexp.MustCompile(`\b(Get|Head|Post|Put) "[^"]+": `)
+
+// registryError is a registry run's failure by what it said (said): one no request reached
+// (noAnswer) the registry's failure, no refusal (a registryFailure of errUnreached), which no
+// login or name of the project's passes, so the door's kinds read it as what kept it from
+// telling; else refused, the caller's refusal, for the project to fix.
+func registryError(said []byte, refused error) error {
+	if noAnswer.Match(said) {
+		return registryFailure{errUnreached}
+	}
+	return refused
+}
+
 // platformManifest is the digest of the one image manifest ref comes to on this server, read
 // with the logins in the DOCKER_CONFIG dir logins: ref's own when it is a manifest, else the
 // entry of its index for the daemon's platform, itself a manifest, its bytes checked against
@@ -700,7 +721,8 @@ func (s *doorSide) platformManifest(g *claimCut, ref, logins string) (string, er
 // them to the builders; a CA from the host's store), under the door's group, which the
 // firewall keeps off the host's loopback and the metadata services (remote.DoorRunGroup), as a
 // registry the project user names answers as it likes (a redirect, a token's realm). A
-// registry's refusal is errNoRead, what it said on stderr, as a refused pull's. Each read is
+// registry's refusal is errNoRead, what it said on stderr, as a refused pull's, and one no
+// request reached the registry's failure (registryError). Each read is
 // the claim's child (g), bounded in size and time (registryWait): a registry that answers and
 // then says nothing would hold the door, so the door ends it (runCut.stalls), the registry's
 // failure (registryFailure, the pull verb's) and a wait that ran out by its kind (waitEnded,
@@ -721,7 +743,7 @@ func (s *doorSide) registryRead(g *claimCut, logins string) (func(ref string) ([
 		r = r.stalls(registryFailure{waitEnded("the registry of " + ref + " did not answer within " + boundWords(r.bound))})
 		if err := g.runUnder(c, r); err != nil {
 			os.Stderr.Write(said.Bytes())
-			return nil, waitOr(err, errNoRead)
+			return nil, waitOr(err, registryError(said.Bytes(), errNoRead))
 		}
 		return out.Bytes(), nil
 	}, nil
