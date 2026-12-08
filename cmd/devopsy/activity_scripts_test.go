@@ -1788,7 +1788,10 @@ func TestActivityOfSnapshotOperations(t *testing.T) {
 			t.Errorf("an export whose reader went (%d) ended %+v:\n%s", cmd.ProcessState.ExitCode(), e, said.String())
 		}
 	}
-	// An import, one of what is no snapshot, and one cut short.
+	// An import; one of what is no snapshot, refused; one cut short inside a member or at a
+	// member's boundary (no end-of-archive blocks), as a session gone before its end leaves it,
+	// cancelled with nothing stored, as an import of data cut so is; one of what is no tar,
+	// failed in its receive.
 	before = len(activityLines(t, host))
 	_, errs, code = s.runIO(nil, exported, "@prod", "--snapshots", "import")
 	imported := ends(before, activity.KindSnapshotImport)
@@ -1801,13 +1804,18 @@ func TestActivityOfSnapshotOperations(t *testing.T) {
 		step   string
 	}{
 		{tarOf(t, map[string]string{"one/x": "x\n", "two/y": "y\n"}), activity.ResultRefused, ""},
-		{exported[:len(exported)/2], activity.ResultFailed, "receive"},
+		{exported[:len(exported)/2], activity.ResultCancelled, ""},
+		{exported[:len(exported)-1024], activity.ResultCancelled, ""},
+		{bytes.Repeat([]byte("x"), 1024), activity.ResultFailed, "receive"},
 	} {
 		before = len(activityLines(t, host))
 		_, errs, code := s.runIO(nil, c.stdin, "@prod", "--snapshots", "import")
 		e := ends(before, activity.KindSnapshotImport)
 		if code == 0 || len(e) != 1 || e[0].Result != c.result || e[0].Step != c.step || e[0].Snapshot != "" {
 			t.Errorf("an import that ends %s %s (%d) ended %+v:\n%s", c.result, c.step, code, e, errs)
+		}
+		if left, _ := filepath.Glob(filepath.Join(s.root, "shop", "prod", "snapshots", ".import.*")); len(left) != 0 {
+			t.Errorf("an import that ends %s %s left %v", c.result, c.step, left)
 		}
 	}
 	// Removals: one of the snapshot a restore that did not complete marks, refused; it and
