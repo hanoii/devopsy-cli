@@ -1231,12 +1231,15 @@ devopsy --say info "syncing into $id"
 ` + o.exports(t) + `cd "$base/current"
 status=0
 act_ph=run
-` + syncBlock(projectName, "the run step does not run", false) + `# The sync's result, as syncBlock decided it; services its finish left down are noted, and
-# the run step does not run.
-if [ "$sync_r" = ` + activity.ResultLiveServicesDown + ` ]; then
-  act_left_down "$status" || true
-  status=1
+` + syncBlock(projectName, "the run step does not run", false) + `# The sync's result, as syncBlock decided it. Services its finish left down (LeftDownFile,
+# whatever the copy) are noted and on its end: live-services-down only after a complete copy its
+# finish accepted, else failed in its finish, never cancelled or refused; the run step does not
+# run.
+if [ -e "$base/` + LeftDownFile + `" ]; then
+  act_left_down ` + strconv.Itoa(LeftDownExit) + ` || true
+  [ "$sync_r" = ` + activity.ResultLiveServicesDown + ` ] || { sync_r=` + activity.ResultFailed + `; sync_step=finish; }
 fi
+[ "$status" != ` + strconv.Itoa(LeftDownExit) + ` ] || status=1
 [ -z "$sync_r" ] || act_result "$sync_r" "$sync_step"
 [ "$status" = 0 ] || exit "$status"
 `

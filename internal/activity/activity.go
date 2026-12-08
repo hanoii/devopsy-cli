@@ -376,7 +376,12 @@ func syncWords(l Line) string {
 	case ResultCut:
 		return CutWords(l)
 	}
-	return s + " failed" + exitWords(l)
+	w := s + " failed" + exitWords(l)
+	if len(l.Down) > 0 {
+		// A restore that failed before or after its copy, what it stopped still down.
+		w += ", " + strings.Join(l.Down, ", ") + " did not start again"
+	}
+	return w
 }
 
 // short is a commit's first 12 characters.

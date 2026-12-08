@@ -57,6 +57,7 @@ func TestOperationWords(t *testing.T) {
 		{Line{Kind: KindSync, Phase: PhaseStart, Parent: "vm1:prod"}, "the sync from vm1:prod started"},
 		{Line{Kind: KindSync, Phase: PhaseEnd, Result: ResultOK, Parent: "vm1:prod"}, "data synced from vm1:prod"},
 		{Line{Kind: KindSync, Phase: PhaseEnd, Result: ResultFailed, Parent: "vm1:prod", Step: "copy", Exit: &one}, "the sync from vm1:prod failed (its copy step, exit 1)"},
+		{Line{Kind: KindPush, Phase: PhaseEnd, Result: ResultFailed, Child: "vm2:dev", Step: "start", Exit: &one, Down: []string{"app", "db"}}, "the copy to vm2:dev failed (its start step, exit 1), app, db did not start again"},
 		{Line{Kind: KindSync, Phase: PhaseEnd, Result: ResultCancelled, Parent: "vm1:prod", Exit: &one}, "the sync from vm1:prod cancelled before anything was copied (exit 1)"},
 		{Line{Kind: KindSync, Phase: PhaseEnd, Result: ResultLiveServicesDown, Parent: "vm1:prod", Exit: &one, Down: []string{"db"}}, "data synced from vm1:prod, but db did not start again (exit 1)"},
 		{Line{Kind: KindSync, Phase: PhaseEnd, Result: ResultLiveStepFailed, Parent: "vm1:prod", Step: "run", Exit: &one}, "data synced from vm1:prod, then its run step failed (exit 1)"},

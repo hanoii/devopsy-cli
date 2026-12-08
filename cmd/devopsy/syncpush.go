@@ -102,19 +102,28 @@ func runSyncPush(cwd string, args []string) int {
 	services, streams, dirs, vols, child, childUIDs := in.services, in.streams, in.dirs, in.vols, in.child, in.childUIDs
 
 	set := cli.DataStops(services, cli.SyncParent, "")
-	// What it stopped comes back: restoring reads the containers' state.
+	// What it stopped comes back: restoring reads the containers' state. down is what the
+	// record still names after a restore that failed (nil after one that did), noted at once.
+	var down []string
 	restoreParent := func() error {
-		return restoreServices(cwd, services, restoreOpts{fallback: cli.StoppedNames(set)})
+		err := restoreServices(cwd, services, restoreOpts{fallback: cli.StoppedNames(set)})
+		down = nil
+		if err != nil {
+			rec, _ := readSyncRecord(cwd)
+			down = rec.stops
+			op.noteDown(down)
+		}
+		return err
 	}
 	env := dataHookEnv(services, cli.StoppedNames(set))
 	// finish parent runs whatever happened, after the services are back,
 	// and never with the sync's context: it restores too. Its word is the
 	// copy's, as the child's: go once the copy completed, even when a
 	// service here did not come back (that fails the command, said). err
-	// is what failed before it, said already, code its exit; down what the
-	// parent left stopped after a complete copy, its end then
-	// live-services-down.
-	finish := func(err error, code int, copied bool, down []string) int {
+	// is what failed before it, said already, code its exit; what the
+	// parent left stopped (down) is on its end, live-services-down after a
+	// complete copy its finish accepted, else failed in its start.
+	finish := func(err error, code int, copied bool) int {
 		answer := "go"
 		if !copied {
 			answer = "abort"
@@ -126,13 +135,17 @@ func runSyncPush(cwd string, args []string) int {
 				err, op.phase = herr, pushFinish
 			}
 		}
-		if err == nil && len(down) > 0 {
+		switch {
+		case len(down) == 0:
+		case copied && err == nil:
 			return op.leftDown(down, code)
+		default:
+			return op.failedDown(pushStart, down, code)
 		}
 		return op.exit(err, code)
 	}
 	// fails says err and finishes with it, nothing copied.
-	fails := func(err error) int { return finish(err, failErr(err), false, nil) }
+	fails := func(err error) int { return finish(err, failErr(err), false) }
 	op.phase = pushPrepare
 	// What a take killed outright left stopped here starts first, as for
 	// an export (PushScript holds the release lock, shared, so no take's
@@ -200,7 +213,7 @@ func runSyncPush(cwd string, args []string) int {
 		if rerr := restoreParent(); rerr != nil {
 			failErr(rerr)
 		}
-		return finish(err, code, false, nil)
+		return finish(err, code, false)
 	}
 	from, cloned := src, false
 	if canClone && copiesStopped(stopped) {
@@ -298,18 +311,17 @@ func runSyncPush(cwd string, args []string) int {
 	if restoreErr != nil {
 		code := failErr(restoreErr)
 		if !copied {
-			return finish(copyErr, code, false, nil)
+			return finish(copyErr, code, false)
 		}
 		// The copy completed and the parent's services did not all start again: what its
 		// record still names stays down, said as it is.
 		op.phase = pushStart
-		rec, _ := readSyncRecord(cwd)
-		if len(rec.stops) == 0 {
-			return finish(restoreErr, code, true, nil)
+		if len(down) == 0 {
+			return finish(restoreErr, code, true)
 		}
-		return finish(nil, code, true, rec.stops)
+		return finish(nil, code, true)
 	}
-	return finish(copyErr, copyCode, copied, nil)
+	return finish(copyErr, copyCode, copied)
 }
 
 // A push's phases, the step its failure carries.

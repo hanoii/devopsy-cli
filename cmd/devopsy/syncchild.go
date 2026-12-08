@@ -894,22 +894,15 @@ func childFinish(p place, services []cli.SyncService, set []cli.Stopped, env []s
 		if err := restoreServices(p.cwd, services, restoreOpts{create: true, recreate: true, fallback: cli.StoppedNames(set), written: written}); err != nil {
 			code = failErr(err)
 			// The data is complete and unmarked: what the record still names stays down (its
-			// stops, and what it could not make), named to the holder (leftDown) once the finish
-			// below accepts the copy.
-			if rec, _ := readSyncRecord(p.cwd); len(rec.stops)+len(rec.make) > 0 {
-				leftStops = rec.stops
-				for _, n := range rec.make {
-					if !slices.Contains(leftStops, n) {
-						leftStops = append(leftStops, n)
-					}
-				}
-			}
+			// stops, and what it could not make), named to the holder (leftDown).
+			leftStops = recordDown(p.cwd)
 		}
 	case "abort":
 		// A first release's services are not created on empty data: it
 		// does not go live.
 		if err := restoreServices(p.cwd, services, restoreOpts{fallback: cli.StoppedNames(set)}); err != nil {
 			code = failErr(err)
+			leftStops = recordDown(p.cwd)
 		}
 	case "partial":
 		// Whatever may still write into the data ends first.
@@ -928,6 +921,10 @@ func childFinish(p place, services []cli.SyncService, set []cli.Stopped, env []s
 		if !fileExists(filepath.Join(p.base, remote.SyncTakenFile)) {
 			if err := restoreOwnStops(p.cwd); err != nil {
 				code = failErr(err)
+				// What it stopped itself and could not start again; the rest stays down by
+				// design, under the mark.
+				rec, _ := readSyncRecord(p.cwd)
+				leftStops = rec.own
 			}
 		}
 		// A reset cut in its wipe took every container: nothing stays down that it stopped.
@@ -943,6 +940,7 @@ func childFinish(p place, services []cli.SyncService, set []cli.Stopped, env []s
 	}
 	// Whatever the word: this sync's imports took their spools.
 	syncLeftovers(p.base)
+	accepted := false
 	if err := runDataHook(context.Background(), p.cwd, p.projectDir, hookEnv, nil, nil, nil, "finish", "child", word); err != nil {
 		code = failErr(fmt.Errorf("the data capability's finish child %s: %w", word, err))
 		// A sync completes with its finish: until one does, nothing runs
@@ -963,13 +961,28 @@ func childFinish(p place, services []cli.SyncService, set []cli.Stopped, env []s
 		if err := os.WriteFile(filepath.Join(p.base, remote.SyncedFile), []byte(line), 0o644); err != nil {
 			report.SayErr(report.WarnLevel, fmt.Errorf("could not record the sync for --status: %w", err))
 		}
-		// Synced, its services not all started again: remote.LeftDownExit, their names for
-		// the holder's activity.
-		if errors.Is(leftDown(p.base, leftStops), errLeftDown) {
-			return remote.LeftDownExit
-		}
+		accepted = true
+	}
+	// Its services not all started again: their names for the holder's activity
+	// (remote.LeftDownFile), whatever the word; remote.LeftDownExit only once synced, a copy its
+	// finish accepted, else its own code.
+	if errors.Is(leftDown(p.base, leftStops), errLeftDown) && accepted {
+		return remote.LeftDownExit
 	}
 	return code
+}
+
+// recordDown is what the sync's record at cwd still names after a restore that failed: its
+// stops, and what a finish could not make.
+func recordDown(cwd string) []string {
+	rec, _ := readSyncRecord(cwd)
+	down := slices.Clone(rec.stops)
+	for _, n := range rec.make {
+		if !slices.Contains(down, n) {
+			down = append(down, n)
+		}
+	}
+	return down
 }
 
 func fileExists(path string) bool {

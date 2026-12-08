@@ -727,6 +727,89 @@ func notesOf(ls []activity.Line, kind, env string) []activity.Line {
 	return notes
 }
 
+// Services a sync stopped that do not start again are noted at once and on its end whatever
+// came of its copy, live-services-down only after a complete copy its finish accepted, else
+// failed in its start (the push) or its finish (the holder): a push whose copy failed, the
+// parent's services not started again; a holder whose push failed before writing, the child's
+// services not started again by its abort.
+func TestActivityOfSyncsLeavingServicesDown(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	before := len(activityLines(t, host))
+	out, code := s.run([]string{"FAIL_RSYNC=23", "FAIL_START=shop-prod"}, "@dev", "--sync", "--yes")
+	ls := activityLines(t, host)[before:]
+	if left := fakeDown(s, "shop-prod"); len(left) == 0 {
+		t.Fatalf("the parent's services all run: the case is not staged")
+	}
+	if push := syncEnd(ls, activity.KindPush, "shop/prod"); code != 1 || push == nil || push.Result != activity.ResultFailed || push.Step != pushStart || len(push.Down) == 0 ||
+		len(notesOf(ls, activity.KindLeftDown, "shop/prod")) != 1 || !strings.HasSuffix(push.Msg, strings.Join(push.Down, ", ")+" did not start again") {
+		t.Errorf("a push whose copy failed, the parent's services not started again (%d): its end %+v, %d left-down notes\n%s", code, push, len(notesOf(ls, activity.KindLeftDown, "shop/prod")), out)
+	}
+	if out, code := s.run(nil, "@prod", "--release"); code != 0 {
+		t.Fatalf("prod again (%d):\n%s", code, out)
+	}
+	if out, code := s.run(nil, "@dev", "--sync", "--yes"); code != 0 {
+		t.Fatalf("dev synced again (%d):\n%s", code, out)
+	}
+	before = len(activityLines(t, host))
+	out, code = s.run([]string{"FAIL_STOP=shop-prod", "FAIL_START=shop-dev"}, "@dev", "--sync", "--yes")
+	ls = activityLines(t, host)[before:]
+	if left := fakeDown(s, "shop-dev"); len(left) == 0 {
+		t.Fatalf("the child's services all run: the case is not staged\n%s", out)
+	}
+	if holder := syncEnd(ls, activity.KindSync, "shop/dev"); code != 1 || holder == nil || holder.Result != activity.ResultFailed || holder.Step != "finish" || len(holder.Down) == 0 ||
+		len(notesOf(ls, activity.KindLeftDown, "shop/dev")) != 1 {
+		t.Errorf("a holder whose push failed, the child's services not started again by its abort (%d): its end %+v, %d left-down notes\n%s", code, holder, len(notesOf(ls, activity.KindLeftDown, "shop/dev")), out)
+	}
+}
+
+// A push interrupted once it stopped the parent's services (its session gone, the watcher's
+// signal), whose start of them again then fails, ends failed in its start, never cancelled,
+// those services on its end and in its left-down note: they are down.
+func TestActivityOfAPushInterruptedLeavingServicesDown(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	// The parent's stop alone held, once its services are stopped: the child's is not.
+	held := filepath.Join(t.TempDir(), "stopped")
+	write(t, s.log+".shop-prod", "FAKE_STOPPED_WAIT="+held+"\n", 0o644)
+	before := len(activityLines(t, host))
+	cmd, out := s.start([]string{"FAIL_START=shop-prod"}, nil, "@dev", "--sync", "--yes")
+	waitFile(t, held, "the push's stop of the parent's services", startWait, out.String)
+	push, err := strconv.Atoi(strings.TrimSpace(readString(held)))
+	if err != nil {
+		t.Fatalf("the push's pid: %v", err)
+	}
+	// The push's devopsy interrupted, as the watcher of its session gone does it.
+	if err := syscall.Kill(push, syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	write(t, held+".go", "", 0o644)
+	_ = cmd.Wait()
+	if left := fakeDown(s, "shop-prod"); len(left) == 0 {
+		t.Fatalf("the parent's services all run: the case is not staged\n%s", out.String())
+	}
+	ls := activityLines(t, host)[before:]
+	end := syncEnd(ls, activity.KindPush, "shop/prod")
+	if end == nil {
+		t.Fatalf("no end of the push:\n%s", out.String())
+	}
+	if end.Result == activity.ResultFailed && end.Step == pushCopy {
+		t.Fatalf("the push copied before its interrupt (%s %s): the case is not staged\n%s", end.Result, end.Step, out.String())
+	}
+	if end.Result != activity.ResultFailed || end.Step != pushStart || len(end.Down) == 0 || len(notesOf(ls, activity.KindLeftDown, "shop/prod")) != 1 {
+		t.Errorf("a push interrupted with the parent's services stopped, their start failing, ends %s (%q) with down %v and %d left-down notes: %v stay down\n%s",
+			end.Result, end.Msg, end.Down, len(notesOf(ls, activity.KindLeftDown, "shop/prod")), fakeDown(s, "shop-prod"), out.String())
+	}
+}
+
 // A holder's start comes before its wait for the child's release lock, so the wait has its end
 // whatever comes of it: given up, busy with exit 75; its session gone meanwhile, cancelled by
 // its watcher, once, the script's own exit after it writing none; the lock had, the sync's own.

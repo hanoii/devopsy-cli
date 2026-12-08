@@ -131,10 +131,13 @@ on the child's server, from `parent`, and the `push` on the parent's,
 to `child`, each with its own end. Its copy into the child is the
 child's to decide: the push's `ok` says the copy went, the child's end
 what came of it. Interrupted before anything was copied, both end
-`cancelled`. A release that syncs is one `release`, its start naming its
+`cancelled`. Services either side stopped that did not start again are
+noted `left-down` and named in its end's `down`: `live-services-down`
+after a complete copy its finish accepted, else `failed`, in its
+`start` step (the push) or its `finish` step (the sync). A release that syncs is one `release`, its start naming its
 `parent`, its failure step `sync` where the sync failed. A push cut off
-is ended `cut` by the next push or export from that parent, or the next command that locks it;
-with nothing left stopped on the parent, its words leave what reached
+is ended `cut` by the next push or export from that parent, or the next
+command that locks it; with nothing left stopped on the parent, its words leave what reached
 the child to the child's own end.
 
 ## Kinds

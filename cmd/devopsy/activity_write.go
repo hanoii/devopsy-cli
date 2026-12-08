@@ -419,6 +419,8 @@ type goOp struct {
 	f       *os.File
 	phase   string
 	changed bool
+	// downNoted is whether its left-down note is written (noteDown).
+	downNoted bool
 }
 
 // startOp starts a Go operation of kind on the environment at base, from the release at
@@ -523,13 +525,30 @@ func (op *goOp) exitRefusing(err error, code, refused int) int {
 	return code
 }
 
-// leftDown ends op live-services-down with a left-down note, names the services it stopped and
-// could not start again, its exit code.
-func (op *goOp) leftDown(names []string, code int) int {
-	if op.f != nil {
-		goNote(filepath.Dir(op.record), activity.KindLeftDown, func(l *activity.Line) { l.Down = names })
+// noteDown writes op's left-down note, names the services it stopped and could not start again,
+// at most once: as soon as a restore that was to start them failed, whatever comes after.
+func (op *goOp) noteDown(names []string) {
+	if op.f == nil || op.downNoted || len(names) == 0 {
+		return
 	}
+	op.downNoted = true
+	goNote(filepath.Dir(op.record), activity.KindLeftDown, func(l *activity.Line) { l.Down = names })
+}
+
+// leftDown ends op live-services-down, its left-down note written (noteDown), names the services
+// it stopped and could not start again, its exit code: only after a complete, accepted copy.
+func (op *goOp) leftDown(names []string, code int) int {
+	op.noteDown(names)
 	op.end(activity.ResultLiveServicesDown, "", code, names)
+	return code
+}
+
+// failedDown ends op failed in step, its left-down note written (noteDown), names what it left
+// down, its exit code: a restore that failed where op did not go through, never cancelled or
+// refused, since what it stopped is down.
+func (op *goOp) failedDown(step string, names []string, code int) int {
+	op.noteDown(names)
+	op.end(activity.ResultFailed, step, code, names)
 	return code
 }
 
