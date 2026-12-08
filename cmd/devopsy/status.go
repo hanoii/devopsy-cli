@@ -457,8 +457,13 @@ func (h envState) entries(at envAt) []remote.StatusEntry {
 			fixes = []report.Remedy{report.Fix("release it: a first release syncs", "devopsy @"+at.hint+" --release")}
 		}
 		warn("data", "from a sync that did not complete: "+h.partial+": nothing runs on it until one does", fixes...)
-	case h.left != "":
-		warn("data", "an earlier operation recorded "+h.left+" as stopped: the next release, sync, import or snapshot here starts what of them is down")
+	case h.left != "" || len(h.leftMake) > 0:
+		if h.left != "" {
+			warn("data", "an earlier operation recorded "+h.left+" as stopped: the next release, sync, import or snapshot here starts what of them is down")
+		}
+		if len(h.leftMake) > 0 {
+			warn("data", "an earlier operation left "+strings.Join(h.leftMake, " ")+" unmade: the next release, sync, import or snapshot here makes what of them does not run")
+		}
 	}
 	return es
 }
@@ -636,8 +641,8 @@ type envState struct {
 	filesID                                  string // the sync whose files no holder settled
 	// What an operation cut off left stopped, by who stopped it (remote.CutLines' left lines):
 	// the record's stop lines, a take's (its id), a sync's own (its id); leftMake what a finish
-	// could not make (its make lines), down but stopped by nobody. left joins the stops, the
-	// take's and leftMake, each service once, for --status.
+	// could not make (its make lines), down but stopped by nobody, which --status words apart.
+	// left joins the stops and the take's, each service once.
 	leftStops, leftMake   []string
 	leftSnapID, leftOwnID string
 	leftSnaps, leftOwn    []string
@@ -717,7 +722,7 @@ func parseStatus(header string) envState {
 		}
 	}
 	var left []string
-	for _, name := range slices.Concat(h.leftStops, h.leftSnaps, h.leftMake) {
+	for _, name := range slices.Concat(h.leftStops, h.leftSnaps) {
 		if !slices.Contains(left, name) {
 			left = append(left, name)
 		}

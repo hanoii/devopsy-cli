@@ -1363,7 +1363,7 @@ func TestSyncReset(t *testing.T) {
 	if out, code := s.run([]string{"FAIL_UP=shop-dev"}, "@dev", "--reset", "--yes"); code == 0 || readMark(dev) != nil || !strings.Contains(readString(filepath.Join(dev, syncState)), "make db\n") {
 		t.Fatalf("a reset whose up fails (%d), record %q:\n%s", code, readString(filepath.Join(dev, syncState)), out)
 	}
-	if out, _ := s.run(nil, "@dev", "--status"); !strings.Contains(out, "an earlier operation recorded ") || !strings.Contains(out, "db") {
+	if out, _ := s.run(nil, "@dev", "--status"); !strings.Contains(out, "an earlier operation left ") || !strings.Contains(out, " unmade: ") || !strings.Contains(out, "db") {
 		t.Errorf("--status after a reset that could not make its services:\n%s", out)
 	}
 	s.logs()
