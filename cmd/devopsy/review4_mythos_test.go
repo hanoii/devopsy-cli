@@ -1,10 +1,12 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 )
 
@@ -99,4 +101,34 @@ func TestReview4AbortAfterAPrepareThatSettledNothing(t *testing.T) {
 			t.Errorf("the abort started db, down before a sync that stopped nothing (down: %q):\n%s", down, out)
 		}
 	})
+}
+
+// Review round 4 (Mythos). Bug: 995911f's twin on the child. A push refused whose finish parent
+// abort hook fails now ends failed in its finish, since refused "said the hook ran clean"; the
+// holder of the same sync, whose finish child abort hook fails, still ends refused: sync_r is
+// set by the answer before sync_finish abort runs, and the finish's exit is read only for a
+// left-down file.
+func TestReview4ARefusedSyncWhoseFinishChildHookFails(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	write(t, filepath.Join(s.dot, "capabilities", "data", "finish"), "#!/bin/sh\n[ \"$1 $2\" != \"child abort\" ] || exit 3\n", 0o755)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	// The child's entry is a file, the parent's a directory: the push refuses.
+	if err := os.RemoveAll(filepath.Join(s.mnt("dev"), "storage")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(s.mnt("dev"), "storage"), "a file\n", 0o644)
+	before := len(activityLines(t, host))
+	out, _ := s.run(nil, "@dev", "--sync", "--yes")
+	ls := activityLines(t, host)[before:]
+	push, sync := syncEnd(ls, activity.KindPush, "shop/prod"), syncEnd(ls, activity.KindSync, "shop/dev")
+	if push == nil || push.Result != activity.ResultRefused || sync == nil || !strings.Contains(out, "finish child abort") {
+		t.Fatalf("the push did not end refused, or the child's finish hook did not fail: the case is not staged\n%s\n%s", strings.Join(opsSummary(t, ls, 0), "\n"), out)
+	}
+	if sync.Result != activity.ResultFailed || sync.Step != "finish" {
+		t.Errorf("a refused sync whose finish child abort hook failed ends %s %s, as if the hook ran clean:\n%s\n%s", sync.Result, sync.Step, strings.Join(opsSummary(t, ls, 0), "\n"), out)
+	}
 }
