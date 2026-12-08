@@ -2,6 +2,7 @@ package main
 
 import (
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -46,5 +47,48 @@ func TestReview2OpusResetCutBeforeItsWipeOverAnEarlierWipe(t *testing.T) {
 	l := sweptRecord(t, env, host, base, activity.KindReset, time.Now().Add(-time.Minute), `,"op":"1764597611.3fa2c1","parent":"vm1:prod"`)
 	if l.At == activity.AtWipe {
 		t.Errorf("a reset cut before its own wipe, over an earlier one's: at %q, %q", l.At, l.Msg)
+	}
+}
+
+// Review round 2 (Opus), bug: --sync-services finish abort (and partial) whose labels do not
+// read returns at once (runSyncServices), with no restore and nothing named to the holder, where
+// settle falls back to the record and f0159d8 marks a finish go: the services the sync stopped
+// stay down, and the holder ends as its answer said, here refused "before anything changed",
+// with no left-down note and no down, against decision 31 (never cancelled or refused with
+// services left down).
+func TestReview2OpusAbortWhoseLabelsDoNotReadLeavesServicesDownUnnoted(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "linux" {
+		t.Skip("the fake tells the finish's compose call by /proc")
+	}
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	// A stream the parent has no export for, the child's import there: the push refuses.
+	write(t, filepath.Join(s.dot, "capabilities", "data", "import"), "#!/bin/sh\ncat >/dev/null\n", 0o755)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev with its import (%d):\n%s", code, out)
+	}
+	s.labels("FAKE_DB=stream+own")
+	// The child's labels do not read in its finish alone (Docker not answering then).
+	write(t, s.log+".shop-dev", "FAKE_DB=stream+own\n"+`case " $* " in *" config "*)
+  if tr '\0' ' ' </proc/$PPID/cmdline 2>/dev/null | grep -q -- '--sync-services finish'; then
+    echo "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?" >&2; exit 1
+  fi ;;
+esac
+`, 0o644)
+	before := len(activityLines(t, host))
+	out, _ := s.run(nil, "@dev", "--sync", "--yes")
+	ls := activityLines(t, host)[before:]
+	down := fakeDown(s, "shop-dev")
+	if len(down) == 0 {
+		t.Fatalf("nothing of the child left down: the case is not staged\n%s\n%s", strings.Join(opsSummary(t, ls, 0), "\n"), out)
+	}
+	end := syncEnd(ls, activity.KindSync, "shop/dev")
+	if end == nil {
+		t.Fatalf("no end of the sync:\n%s", out)
+	}
+	if end.Result == activity.ResultRefused || end.Result == activity.ResultCancelled || len(end.Down) == 0 || len(notesOf(ls, activity.KindLeftDown, "shop/dev")) == 0 {
+		t.Errorf("an abort whose labels did not read, %v left down: the sync ends %s (%q), down %v, %d left-down notes\n%s",
+			down, end.Result, end.Msg, end.Down, len(notesOf(ls, activity.KindLeftDown, "shop/dev")), out)
 	}
 }
