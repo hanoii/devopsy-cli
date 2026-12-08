@@ -68,8 +68,8 @@ Its keys come in this order, each where it has a value:
 | `phase` | `start`, `end`, or `note` (a line within an operation); an operation of one line has its `end` alone |
 | `result` | on an end, below |
 | `step`, `exit` | on an end that is not `ok`: the step it failed in and its exit code |
-| `at` | on a `cut` end: where it was cut off, `switch` (past its switch), `restart` (bringing the release before back after a failure), `live` (once live, what follows its switch, its after steps and the prune, left), `down` (a first release whose run step failed, cut off as it was taken down: nothing is current), `data` (its data left incomplete, an import's too), `wipe` (a reset in its wipe: only a reset completes it), `copied` (a sync or a reset past its complete copy: the data is the parent's, its run step may not have run), `stopped` (with what it stopped down), `tars` (a snapshot past its stopped pass, not yet in place: the next snapshot here finishes or removes it), `taken` (a snapshot in place, its pruning left) or `before` (before its switch, or before anything changed); a `--no-code` restore's is `data` or `stopped`, or none |
-| `env` | the environment, as its directory under the release root: `<project>/[<instance>/]<environment>`; none for the server's own |
+| `at` | on a `cut` end: where it was cut off, `switch` (past its switch), `restart` (bringing the release before back after a failure), `live` (once live, what follows its switch, its after steps and the prune, left), `down` (a first release whose run step failed, cut off as it was taken down: nothing is current), `data` (its data left incomplete, an import's too), `wipe` (a reset in its wipe: only a reset completes it), `copied` (a sync or a reset past its complete copy: the data is the parent's, its run step may not have run), `stopped` (with what it stopped down), `tars` (a snapshot past its stopped pass, not yet in place: the next snapshot here finishes or removes it), `taken` (a snapshot in place, its pruning left) or `before` (before its switch, or before anything changed); a `--no-code` restore's is `data` or `stopped`, or none; a destroy's `destroying` (before the environment's directory went: what it took down may be gone), `removing` (while it removed that directory) or `removed` (once it went, its uid perhaps not freed) |
+| `env` | the environment, as its directory under the release root: `<project>/[<instance>/]<environment>`; a project's or an instance's level, `<project>/` or `<project>/<instance>/`, for a line of that level; none for the server's own |
 | `release`, `snapshot` | the release and the snapshot it is on, by id |
 | `service` | the service it is on, by name |
 | `parent`, `child` | a sync's other side, by its address as the operator named it (`<server>:[<instance>/]<environment>`): where the data came from on the child's lines, where it went on the parent's |
@@ -237,6 +237,12 @@ devopsy takes, `cancelled` when it was cut short (nothing stored), and
 | `snapshot-finished` | a note, when a snapshot cut off past its stopped pass is finished by the next snapshot or release snapshot | `snapshot <snapshot>, cut off past its stopped pass, finished` |
 | `snapshot-dropped` | a note, when a snapshot cut off before it was complete is removed | `snapshot <snapshot>, cut off before it was complete, removed` |
 | `snapshot-pruned` | a note, when pruning removes a snapshot past its keep, or a release snapshot whose release is gone | `snapshot <snapshot> pruned past keep`, or `release snapshot <snapshot> pruned: its release <release> is gone` |
+| `destroy` | as a `--destroy` starts and ends | `the destroy started`, `the environment destroyed`, or how it ended |
+| `releases-remove` | as a `--releases remove` starts and ends | `removing releases <ids>`, `releases <ids> removed`, or how it ended and which it removed |
+| `pruned` | a note, when an activation's pruning removes releases past keep | `releases <ids> pruned past keep` |
+| `fetch-recovered` | a note, when a release whose fetch was cut off is marked failed, what it fetched bookmarked | `the fetch of release <release> was cut off: the release marked failed, what it fetched bookmarked` |
+| `moved-removed` | a note, when a `--destroy` removes what one cut off left moved aside | `what a destroy cut off left moved aside removed` |
+| `leftover-removed` | a note, when `--destroy --purge` removes a project's or an instance's directory left with no environment, its `env` that level (`<project>/`, `<project>/<instance>/`) | `<level> removed with its .env: no environment is left in it` |
 
 `changed` names the setup's items as `--server-setup` shows them (for
 example `socket buffers`, `daemon.json's logs`, `Docker's restart`).

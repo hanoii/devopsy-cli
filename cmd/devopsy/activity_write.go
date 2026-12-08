@@ -111,7 +111,7 @@ func activityStart(args []string) int {
 	setSides(&l, opts["parent"], "")
 	record := opts["record"]
 	endEarlier(g, record)
-	if activity.WriteRecord(record+activity.NewSuffix, l) != nil || os.Rename(record+activity.NewSuffix, record) != nil {
+	if activity.WriteRecord(record+activity.NewSuffix, activity.RecordOf(l)) != nil || os.Rename(record+activity.NewSuffix, record) != nil {
 		// No record: no start either, and nothing ends it.
 		return remote.ActivityOffExit
 	}
@@ -561,7 +561,7 @@ func startOp(projectDir, base, kind string, set func(*activity.Line)) *goOp {
 		set(&l)
 	}
 	endEarlier(g, record)
-	if activity.WriteRecord(made, l) != nil || os.Rename(made, record) != nil {
+	if activity.WriteRecord(made, activity.RecordOf(l)) != nil || os.Rename(made, record) != nil {
 		f.Close()
 		_ = os.Remove(made)
 		return op

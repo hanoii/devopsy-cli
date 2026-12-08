@@ -117,6 +117,25 @@ func TestOperationWords(t *testing.T) {
 		{Line{Kind: KindSnapshotDropped, Phase: PhaseNote, Snapshot: "s2"}, "snapshot s2, cut off before it was complete, removed"},
 		{Line{Kind: KindSnapshotPruned, Phase: PhaseNote, Snapshot: "s1"}, "snapshot s1 pruned past keep"},
 		{Line{Kind: KindSnapshotPruned, Phase: PhaseNote, Snapshot: "s1", Release: "r0"}, "release snapshot s1 pruned: its release r0 is gone"},
+		{Line{Kind: KindDestroy, Phase: PhaseStart}, "the destroy started"},
+		{Line{Kind: KindDestroy, Phase: PhaseEnd, Result: ResultOK}, "the environment destroyed"},
+		{Line{Kind: KindDestroy, Phase: PhaseEnd, Result: ResultRefused}, "the destroy refused before anything changed"},
+		{Line{Kind: KindDestroy, Phase: PhaseEnd, Result: ResultBusy}, "the destroy gave up waiting for a lock, nothing changed"},
+		{Line{Kind: KindDestroy, Phase: PhaseEnd, Result: ResultCancelled, Exit: &one}, "the destroy cancelled before anything changed (exit 1)"},
+		{Line{Kind: KindDestroy, Phase: PhaseEnd, Result: ResultFailed, Step: "data", Exit: &one}, "the destroy failed (its data step, exit 1): what it took down may be gone, and --destroy again removes the rest"},
+		{Line{Kind: KindDestroy, Phase: PhaseEnd, Result: ResultCut, At: AtDestroying}, "the destroy was cut off before the environment's directory went: what it took down may be gone, and --destroy again removes the rest"},
+		{Line{Kind: KindDestroy, Phase: PhaseEnd, Result: ResultCut, At: AtRemoving}, "the destroy was cut off while it removed the environment's directory: the next --destroy here removes the rest"},
+		{Line{Kind: KindDestroy, Phase: PhaseEnd, Result: ResultCut, At: AtRemoved}, "the destroy was cut off once the environment was removed: its uid may not be freed, and --destroy again frees it"},
+		{Line{Kind: KindReleasesRemove, Phase: PhaseStart, Changed: []string{"r1", "r2"}}, "removing releases r1, r2"},
+		{Line{Kind: KindReleasesRemove, Phase: PhaseEnd, Result: ResultOK, Changed: []string{"r1", "r2"}}, "releases r1, r2 removed"},
+		{Line{Kind: KindReleasesRemove, Phase: PhaseEnd, Result: ResultRefused}, "removing releases refused, nothing removed"},
+		{Line{Kind: KindReleasesRemove, Phase: PhaseEnd, Result: ResultFailed, Step: "images", Exit: &one, Changed: []string{"r1"}}, "removing releases failed (its images step, exit 1), after it removed r1"},
+		{Line{Kind: KindReleasesRemove, Phase: PhaseEnd, Result: ResultCut}, "removing releases was cut off, nothing removed"},
+		{Line{Kind: KindReleasesRemove, Phase: PhaseEnd, Result: ResultCut, Changed: []string{"r1"}}, "removing releases was cut off, after it removed r1"},
+		{Line{Kind: KindPruned, Phase: PhaseNote, Changed: []string{"r1", "r2"}}, "releases r1, r2 pruned past keep"},
+		{Line{Kind: KindFetchRecovered, Phase: PhaseNote, Release: "r3"}, "the fetch of release r3 was cut off: the release marked failed, what it fetched bookmarked"},
+		{Line{Kind: KindMovedRemoved, Phase: PhaseNote}, "what a destroy cut off left moved aside removed"},
+		{Line{Kind: KindLeftoverRemoved, Phase: PhaseNote, Env: "shop/"}, "shop/ removed with its .env: no environment is left in it"},
 	} {
 		k, _ := KindOf(c.l.Kind)
 		if got := k.Words(c.l); got != c.want {
@@ -142,6 +161,21 @@ func TestRecordNames(t *testing.T) {
 		if got, ok := ParseRecordName(name); ok {
 			t.Errorf("%s read as a record: %+v", name, got)
 		}
+	}
+}
+
+// A removal's record holds what went, none of what its start asked, so an end that reads it, a
+// cut's included, never names what was asked as removed; any other kind's holds its start whole.
+func TestRecordOf(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{KindSnapshotRemove, KindReleasesRemove} {
+		start := Line{Kind: kind, Phase: PhaseStart, Changed: []string{"r1", "r2"}, More: 3, Env: "shop/prod"}
+		if r := RecordOf(start); len(r.Changed) != 0 || r.More != 0 || r.Env != "shop/prod" {
+			t.Errorf("%s's record: %+v", kind, r)
+		}
+	}
+	if r := RecordOf(Line{Kind: KindServerSetup, Changed: []string{"a"}}); len(r.Changed) != 1 {
+		t.Errorf("a setup's record: %+v", r)
 	}
 }
 

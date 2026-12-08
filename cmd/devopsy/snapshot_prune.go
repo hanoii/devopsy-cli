@@ -371,9 +371,8 @@ func runSnapshotsRemove(cwd string, p snapshotPaths, ids []string) int {
 		}
 	})
 	op.phase = phaseRemove
-	// From here the record holds the ids removed, set as each goes: a removal cut, or ended by
-	// whoever takes its record, names what went.
-	op.set(func(l *activity.Line) { l.Changed = nil })
+	// Its record holds the ids removed (activity.RecordOf), set as each goes: a removal cut, or
+	// ended by whoever takes its record, names what went.
 	r := removeAsked(ctx, ids, func(ctx context.Context, id string) error { return removeSnapshot(ctx, cwd, p, id) }, func(removed []string) {
 		op.changed = true
 		op.set(func(l *activity.Line) { l.Changed = slices.Clone(removed) })
