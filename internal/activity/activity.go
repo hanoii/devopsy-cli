@@ -300,11 +300,11 @@ var Kinds = []Kind{
 	{KindMarked, func(l Line) string { return "marked: " + markWords(l) }},
 	{KindCleared, func(l Line) string { return "mark cleared: " + markWords(l) }},
 	{KindStartedAgain, func(l Line) string {
-		w := listWords(l) + " started again, left stopped by "
+		w := listWords(l) + " started again, "
 		if l.Snapshot != "" {
-			return w + "snapshot " + l.Snapshot + ", cut off"
+			return w + "left stopped by snapshot " + l.Snapshot + ", cut off"
 		}
-		return w + "an operation cut off"
+		return w + "left down by an earlier operation"
 	}},
 	{KindWriterEnded, func(l Line) string { return "the writer an import of " + l.Service + " left running ended" }},
 }

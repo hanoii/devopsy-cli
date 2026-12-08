@@ -5522,3 +5522,68 @@ func TestSyncDaemonWithNoIDSaysSo(t *testing.T) {
 		t.Errorf("the failure says a nil error as its reason:\n%s", out)
 	}
 }
+
+// A holder killed outright between its prepare's first line, for a child with no container, and
+// its copy's first write leaves that line with nothing copied: the next command that locks the
+// child (here a snapshot) makes nothing, the child down on purpose before the sync staying down,
+// and notes nothing started again; the holder's end, swept, says nothing was copied. The first
+// line is a fact of the sync running, which no settle reads.
+func TestSyncHolderCutBeforeItsCopyMakesNothing(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	held := filepath.Join(t.TempDir(), "held")
+	write(t, filepath.Join(s.dot, "capabilities", "data", "prepare"), "#!/bin/sh\n"+testfile.Waits+
+		`if [ "$1" = child ] && [ -n "${FAKE_HELD:-}" ]; then : >"$FAKE_HELD"; waitFor "$FAKE_HELD.go" 20; fi`+"\n", 0o755)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	// The child taken down on purpose: none of its services has a container.
+	if out, code := s.run(nil, "@dev", "down", "--remove-orphans"); code != 0 {
+		t.Fatalf("dev down (%d):\n%s", code, out)
+	}
+	if left := fakeDown(s, "shop-dev"); strings.Join(left, " ") != "app db" {
+		t.Fatalf("dev's services after its down: %q down", left)
+	}
+	dev := filepath.Join(s.root, "shop", "dev")
+
+	cmd, out := s.start([]string{"FAKE_HELD=" + held}, nil, "@dev", "--sync", "--yes")
+	waitFile(t, held, "the child's prepare hook", startWait, out.String)
+	if rec := readString(filepath.Join(dev, remote.SyncStateFile)); rec != "first\n" {
+		t.Fatalf("the record in the child's prepare: %q, want its first line alone", rec)
+	}
+	// The holder killed outright (a reboot, the OOM killer) in its prepare, by its record's pid.
+	holder := 0
+	for _, r := range activity.Records(dev) {
+		if r.Kind == activity.KindSync && !r.New && !r.Taken {
+			holder = r.Pid
+		}
+	}
+	if holder == 0 {
+		t.Fatalf("no record of the holder in %s", dev)
+	}
+	if err := syscall.Kill(holder, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	write(t, held+".go", "", 0o644)
+	_ = cmd.Wait()
+	if fileExists(filepath.Join(dev, remote.SyncIncompleteFile)) || fileExists(filepath.Join(dev, remote.SyncStartedFile)) || fileExists(filepath.Join(dev, remote.SyncTakenFile)) {
+		t.Fatalf("the killed holder's sync wrote into the child: the case is not staged\n%s", out.String())
+	}
+	s.logs()
+
+	before := len(activityLines(t, host))
+	next, code := s.run(nil, "@dev", "--snapshot")
+	if code != 0 {
+		t.Fatalf("the snapshot after the killed holder (%d):\n%s", code, next)
+	}
+	ls := activityLines(t, host)[before:]
+	if l := syncEnd(ls, activity.KindSync, "shop/dev"); l == nil || l.Result != activity.ResultCut || l.At != activity.AtBefore {
+		t.Fatalf("the killed holder's end: %+v, want cut before its copy\n%s", l, next)
+	}
+	docker, _ := s.logs()
+	if left := fakeDown(s, "shop-dev"); strings.Join(left, " ") != "app db" || len(notesOf(ls, activity.KindStartedAgain, "shop/dev")) > 0 {
+		t.Errorf("a child down before a sync that copied nothing has its services made by the next snapshot: %q still down, started-again notes %+v\n%s\n%s",
+			left, notesOf(ls, activity.KindStartedAgain, "shop/dev"), next, docker)
+	}
+}

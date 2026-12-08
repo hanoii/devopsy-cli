@@ -159,7 +159,7 @@ the child to the child's own end.
 | `inherit` | one line, as `--inherit` ends | `inherited from <parent>: <keys>`, or that it inherited nothing, or how it ended |
 | `marked` | a note, when an environment's data is marked as not complete | `marked: <why>`, for example `the copy from <parent> did not complete` |
 | `cleared` | a note, when that mark is removed | `mark cleared: <why it was there>` |
-| `started-again` | a note, when services an operation cut off left stopped are started again | `<services> started again, left stopped by <what>` |
+| `started-again` | a note, when services an earlier operation left down (cut off, or unable to start or make them) are started or made again | `<services> started again, left down by an earlier operation`, or `left stopped by snapshot <id>, cut off` |
 | `writer-ended` | a note, when an import's writer left running is ended | `the writer an import of <service> left running ended` |
 
 `changed` names the setup's items as `--server-setup` shows them (for

@@ -893,10 +893,16 @@ func childFinish(p place, services []cli.SyncService, set []cli.Stopped, env []s
 		}
 		if err := restoreServices(p.cwd, services, restoreOpts{create: true, recreate: true, fallback: cli.StoppedNames(set), written: written}); err != nil {
 			code = failErr(err)
-			// The data is complete and unmarked: what the record still names stays down, named
-			// to the holder (leftDown) once the finish below accepts the copy.
-			if rec, _ := readSyncRecord(p.cwd); len(rec.stops) > 0 {
+			// The data is complete and unmarked: what the record still names stays down (its
+			// stops, and what it could not make), named to the holder (leftDown) once the finish
+			// below accepts the copy.
+			if rec, _ := readSyncRecord(p.cwd); len(rec.stops)+len(rec.make) > 0 {
 				leftStops = rec.stops
+				for _, n := range rec.make {
+					if !slices.Contains(leftStops, n) {
+						leftStops = append(leftStops, n)
+					}
+				}
 			}
 		}
 	case "abort":
@@ -1135,7 +1141,7 @@ func wipeData(p place) error {
 		return err
 	}
 	rec, _ := readSyncRecord(p.cwd)
-	rec.first, rec.stops, rec.own, rec.snaps = true, nil, nil, nil
+	rec.first, rec.stops, rec.own, rec.snaps, rec.make = true, nil, nil, nil, nil
 	if err := rec.write(p.cwd); err != nil {
 		return err
 	}

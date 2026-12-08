@@ -18,6 +18,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/setup"
+	"github.com/hanoii/devopsy-cli/internal/testfile"
 )
 
 // activitySetup is a sync setup whose server is set up (its setup record) with an empty
@@ -675,5 +676,141 @@ func TestActivityOfAHolderCutInItsRunStep(t *testing.T) {
 	}
 	if end == nil || end.Result != activity.ResultCut || end.At != activity.AtCopied {
 		t.Errorf("the holder killed in its run step: %+v, want cut past its copy\n%s", end, out)
+	}
+}
+
+// A reset whose copy went in whole (its mark cleared) and whose services could not be made ends
+// live-services-down, exit 1, those it was to make (its record's make lines) on its end and in
+// its left-down note: its wipe left no stop line to name them.
+func TestActivityOfAResetWhoseServicesWereNotMade(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	before := len(activityLines(t, host))
+	out, _ := s.run([]string{"FAIL_UP=shop-dev"}, "@dev", "--reset", "--yes")
+	ls := activityLines(t, host)[before:]
+	dev := filepath.Join(s.root, "shop", "dev")
+	if left := fakeDown(s, "shop-dev"); len(left) == 0 || readMark(dev) != nil {
+		t.Fatalf("the reset's copy complete and its services not made is not staged: %q down, its mark %+v\n%s", left, readMark(dev), out)
+	}
+	end := syncEnd(ls, activity.KindReset, "shop/dev")
+	if end == nil {
+		t.Fatalf("no end of the reset:\n%s", out)
+	}
+	if end.Result != activity.ResultLiveServicesDown || end.Exit == nil || *end.Exit != 1 || len(end.Down) == 0 || len(notesOf(ls, activity.KindLeftDown, "shop/dev")) == 0 {
+		t.Errorf("a reset whose services were not made ends %s (%q) with down %v and %d left-down notes: %v have no container\n%s",
+			end.Result, end.Msg, end.Down, len(notesOf(ls, activity.KindLeftDown, "shop/dev")), fakeDown(s, "shop-dev"), out)
+	}
+}
+
+// syncEnd is the last end of kind on env among ls, nil with none.
+func syncEnd(ls []activity.Line, kind, env string) *activity.Line {
+	for i := len(ls) - 1; i >= 0; i-- {
+		if l := ls[i]; l.Kind == kind && l.Env == env && l.Phase == activity.PhaseEnd {
+			return &ls[i]
+		}
+	}
+	return nil
+}
+
+// notesOf are the notes of kind on env among ls.
+func notesOf(ls []activity.Line, kind, env string) []activity.Line {
+	var notes []activity.Line
+	for _, l := range ls {
+		if l.Kind == kind && l.Env == env && l.Phase == activity.PhaseNote {
+			notes = append(notes, l)
+		}
+	}
+	return notes
+}
+
+// A holder's start comes before its wait for the child's release lock, so the wait has its end
+// whatever comes of it: given up, busy with exit 75; its session gone meanwhile, cancelled by
+// its watcher, once, the script's own exit after it writing none; the lock had, the sync's own.
+// Its record is there through the wait and gone at its end (its lock is the fake flock's
+// here: TestActivitySweep has a held record skipped). The lock is busy only for the holder: a
+// sync's first wait for it is the write of what it inherits, which writes no line.
+func TestActivityOfAHolderWaitingForTheLock(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		mode, flock string
+		want, exit  string
+	}{
+		{"given up", "1", activity.ResultBusy, "75"},
+		{"had", "0", activity.ResultOK, ""},
+		{"its session gone", "1", activity.ResultCancelled, ""},
+	} {
+		t.Run(c.mode, func(t *testing.T) {
+			t.Parallel()
+			s, host := activitySetup(t)
+			s.releaseProd(nil)
+			if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+				t.Fatalf("dev (%d):\n%s", code, out)
+			}
+			// The release lock (fd 9) is free for the first script that asks (the inherit's
+			// write) and held for the second, the holder, whose wait takes until waited.go.
+			dir := t.TempDir()
+			asked, waited := filepath.Join(dir, "asked"), filepath.Join(dir, "waited")
+			s.fake("flock", "#!/bin/sh\n"+testfile.Waits+`echo "flock $*" >> "$DOCKER_LOG"
+case "$*" in
+  '-n 9') echo asked >>`+remote.Quote(asked)+`; [ "$(wc -l <`+remote.Quote(asked)+` | tr -d ' ')" != 2 ] || exit 1 ;;
+  '-w 600 9') : >`+remote.Quote(waited)+`; waitFor `+remote.Quote(waited+".go")+` 20; exit `+c.flock+` ;;
+esac
+exit 0
+`)
+			dev := filepath.Join(s.root, "shop", "dev")
+			before := len(activityLines(t, host))
+			cmd, out := s.start(nil, nil, "@dev", "--sync", "--yes")
+			waitFile(t, waited, "the holder's wait for the lock", startWait, out.String)
+			ends := func() (n int, last activity.Line) {
+				for _, l := range activityLines(t, host)[before:] {
+					if l.Kind == activity.KindSync && l.Phase == activity.PhaseEnd {
+						n, last = n+1, l
+					}
+				}
+				return n, last
+			}
+			records := 0
+			for _, r := range activity.Records(dev) {
+				if r.Kind == activity.KindSync && !r.New && !r.Taken {
+					records++
+				}
+			}
+			if n, _ := ends(); records != 1 || n != 0 {
+				t.Errorf("the holder waiting for the lock: %d records of its own, %d ends; want its record and no end yet\n%s", records, n, out.String())
+			}
+			if c.want == activity.ResultCancelled {
+				// The operator killed outright: the session's end reaches the watcher.
+				_ = cmd.Process.Kill()
+				_ = cmd.Wait()
+				for start := time.Now(); ; time.Sleep(50 * time.Millisecond) {
+					if n, _ := ends(); n > 0 {
+						break
+					}
+					if time.Since(start) > 20*time.Second {
+						t.Fatalf("the watcher never ended the holder whose session went:\n%s", out.String())
+					}
+				}
+			}
+			write(t, waited+".go", "", 0o644)
+			_ = cmd.Wait()
+			// The script's exit, its record gone with its end.
+			for start := time.Now(); len(activity.Records(dev)) > 0; time.Sleep(50 * time.Millisecond) {
+				if time.Since(start) > 20*time.Second {
+					t.Fatalf("the holder's record stayed: %v\n%s", activity.Records(dev), out.String())
+				}
+			}
+			n, end := ends()
+			exit := ""
+			if end.Exit != nil {
+				exit = strconv.Itoa(*end.Exit)
+			}
+			if n != 1 || end.Result != c.want || exit != c.exit {
+				t.Errorf("the holder's ends: %d, the last %s exit %q; want one, %s exit %q\n%s", n, end.Result, exit, c.want, c.exit, out.String())
+			}
+		})
 	}
 }

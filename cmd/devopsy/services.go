@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/remote"
@@ -370,6 +371,42 @@ func firstServices(cwd string, services []cli.SyncService) []string {
 	return created
 }
 
+// makeServices makes names with one up, waited for (restoreServices' own: compose creates what
+// has no container), only those the current release has (services): a first release's services
+// at its finish go, and the record's make lines (left: only those that do not run, noted started
+// again, left down by an earlier operation), by a settle or the next finish go. made are those it
+// asked up.
+func makeServices(cwd string, services []cli.SyncService, names []string, left bool) (made []string, err error) {
+	var have []string
+	for _, s := range services {
+		have = append(have, s.Name)
+	}
+	made = intersect(names, have)
+	if left && len(made) > 0 {
+		// What runs already (an earlier start, by hand) is no longer down.
+		states, err := serviceStates(cwd)
+		if err != nil {
+			return nil, err
+		}
+		made = slices.DeleteFunc(made, func(n string) bool { return states[n] == "running" })
+	}
+	if len(made) == 0 {
+		return nil, nil
+	}
+	if left {
+		report.Info("making what an earlier operation left down: " + strings.Join(made, " "))
+	} else {
+		report.Info("creating " + strings.Join(made, " "))
+	}
+	if err := compose(cwd, errOut, append([]string{"up", "-d", "--wait"}, made...)...); err != nil {
+		return made, fmt.Errorf("docker compose up: %w", err)
+	}
+	if left {
+		goNote(filepath.Dir(cwd), activity.KindStartedAgain, func(l *activity.Line) { l.SetChanged(made) })
+	}
+	return made, nil
+}
+
 // healthyTimeout is how long restoreServices waits for a started service.
 const healthyTimeout = 5 * time.Minute
 
@@ -392,7 +429,9 @@ type restoreOpts struct {
 // the containers' state, so it also recovers after an interrupted sync.
 // With o.create, a child's first release gets its data services and the
 // child side's set created (finish go): never on an abort, which leaves
-// it not live.
+// it not live; the services an earlier finish go could not make (the
+// record's make lines) are made then too, and those its own create could
+// not make recorded so.
 func restoreServices(cwd string, services []cli.SyncService, o restoreOpts) error {
 	stop := o.fallback
 	var errs []error
@@ -415,14 +454,37 @@ func restoreServices(cwd string, services []cli.SyncService, o restoreOpts) erro
 		}
 		first = len(states) == 0
 	}
-	var created []string
-	if first && o.create {
-		created = firstServices(cwd, services)
-	}
-	if len(created) > 0 {
-		report.Info("creating " + strings.Join(created, " "))
-		if err := compose(cwd, errOut, append([]string{"up", "-d", "--wait"}, created...)...); err != nil {
-			errs = append(errs, fmt.Errorf("docker compose up: %w", err))
+	if o.create && recorded {
+		left := rec.make
+		if len(left) > 0 {
+			if _, err := makeServices(cwd, services, left, true); err != nil {
+				errs = append(errs, err)
+			} else {
+				left = nil
+			}
+		}
+		if first {
+			if made, err := makeServices(cwd, services, firstServices(cwd, services), false); err != nil {
+				errs = append(errs, err)
+				// What does not run is recorded, made by whatever settles next.
+				if states, serr := serviceStates(cwd); serr == nil {
+					for _, n := range made {
+						if states[n] != "running" && !slices.Contains(left, n) {
+							left = append(left, n)
+						}
+					}
+				}
+			}
+		}
+		if now, _ := readSyncRecord(cwd); !slices.Equal(now.make, left) {
+			now.make = left
+			if err := now.write(cwd); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	} else if first && o.create {
+		if _, err := makeServices(cwd, services, firstServices(cwd, services), false); err != nil {
+			errs = append(errs, err)
 		}
 	}
 	stateFile := filepath.Join(filepath.Dir(cwd), syncState)
@@ -464,7 +526,14 @@ func restoreServices(cwd string, services []cli.SyncService, o restoreOpts) erro
 		}
 	}
 	if len(errs) == 0 {
-		_ = os.Remove(stateFile)
+		// The make lines an abort or an import's restore makes none of stay.
+		if now, _ := readSyncRecord(cwd); len(now.make) > 0 {
+			if err := (syncRecord{make: now.make}).write(cwd); err != nil {
+				return err
+			}
+		} else {
+			_ = os.Remove(stateFile)
+		}
 	}
 	return errors.Join(errs...)
 }

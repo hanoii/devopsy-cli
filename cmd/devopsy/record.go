@@ -159,9 +159,13 @@ const syncFirst = "first"
 // before the import: writerDown), and what a snapshot's stopped pass
 // stopped ("snapshot <id> <name>": started again by its own end, or, a
 // take killed outright, by the next settle unless the environment is
-// marked: settleStops).
+// marked: settleStops), and the services a finish go was to make that do
+// not run ("make <name>": made by the next settle with no mark and no
+// sync's files, or the next finish go, makeServices; kept by an abort;
+// dropped once they run, and by a reset's wipe).
 type syncRecord struct {
 	first      bool
+	make       []string
 	stops      []string
 	own        []string
 	ownID      string
@@ -184,6 +188,8 @@ func readSyncRecord(cwd string) (rec syncRecord, ok bool) {
 			rec.first = true
 		case action == "stop" && name != "" && !slices.Contains(rec.stops, name):
 			rec.stops = append(rec.stops, name)
+		case action == "make" && name != "" && !slices.Contains(rec.make, name):
+			rec.make = append(rec.make, name)
 		case action == "own":
 			if id, svc, ok := strings.Cut(name, " "); ok && svc != "" {
 				rec.ownID = id
@@ -254,6 +260,9 @@ func (rec syncRecord) write(cwd string) error {
 	for _, name := range rec.own {
 		b.WriteString("own " + rec.ownID + " " + name + "\n")
 	}
+	for _, name := range rec.make {
+		b.WriteString("make " + name + "\n")
+	}
 	for _, name := range rec.snaps {
 		b.WriteString("snapshot " + rec.snapID + " " + name + "\n")
 	}
@@ -278,7 +287,8 @@ func (rec syncRecord) write(cwd string) error {
 // unless the environment is marked (a mark keeps its set down): a take's
 // snapshot lines, and the stop lines a push, an import before its mark
 // or a release past its switch left (a release snapshot's, which
-// release-record live made stop lines). Every caller holds the release
+// release-record live made stop lines), and makes the services a finish
+// go could not make (make lines). Every caller holds the release
 // lock (a push and an export shared, with the sync lock) and runs it
 // before it stops anything, so such a line is a leftover by
 // construction, but for a killed sync holder's (its files are there:
@@ -296,10 +306,8 @@ func settleStops(cwd, base string) error {
 	syncing := fileExists(filepath.Join(base, remote.SyncStartedFile)) || fileExists(filepath.Join(base, remote.SyncTakenFile))
 	settles := len(rec.writers) == 0 && !syncing && os.Getenv(remote.HeldStopsEnv) == ""
 	stops := len(rec.stops) > 0 && settles
-	// A child's first line left with no mark: its copy went in whole (a reset's wipe or a first
-	// release had made it so), and making its services failed, which nothing else retries.
-	first := rec.first && settles
-	if !ok || (len(rec.snaps) == 0 && !stops && !first) {
+	makes := len(rec.make) > 0 && settles
+	if !ok || (len(rec.snaps) == 0 && !stops && !makes) {
 		return nil
 	}
 	if readMark(base) != nil {
@@ -339,40 +347,18 @@ func settleStops(cwd, base string) error {
 			rec.stops, rec.own, rec.ownID = nil, nil, ""
 		}
 	}
-	if first {
-		if err := startFirst(cwd, base, services); err != nil {
+	if makes {
+		if _, err := makeServices(cwd, services, rec.make, true); err != nil {
 			report.Warn(report.Default().Words(err), "they stay down, recorded, for the next release, sync, import or snapshot here to make")
 		} else {
-			rec.first = false
+			rec.make = nil
 		}
 	}
 	ranOnData(cwd, base)
-	if !rec.first && len(rec.stops) == 0 && len(rec.own) == 0 && len(rec.writers) == 0 {
+	if len(rec.stops) == 0 && len(rec.own) == 0 && len(rec.writers) == 0 && len(rec.make) == 0 {
 		return removeIfThere(filepath.Join(filepath.Dir(cwd), syncState))
 	}
 	return rec.write(cwd)
-}
-
-// startFirst makes what a child's first release gets (firstServices) that has no container, and
-// starts what of it is exited, noted as started again.
-func startFirst(cwd, base string, services []cli.SyncService) error {
-	names := firstServices(cwd, services)
-	s, err := planStarts(cwd, names, startOpts{exited: true, absent: true, recreate: true})
-	if err != nil {
-		return err
-	}
-	if len(s.names) == 0 {
-		return nil
-	}
-	report.Info("making what an earlier sync's copy left without its services: " + strings.Join(s.names, " "))
-	if err := s.remake(cwd); err != nil {
-		return err
-	}
-	if err := s.startWaiting(cwd); err != nil {
-		return err
-	}
-	goNote(base, activity.KindStartedAgain, func(l *activity.Line) { l.SetChanged(s.names) })
-	return nil
 }
 
 // ranOnData records in the data's history what the current release's

@@ -79,7 +79,7 @@ func TestOperationWords(t *testing.T) {
 		{Line{Kind: KindMarked, Phase: PhaseNote, Mark: MarkImport, Service: "db"}, "marked: the import of db did not complete"},
 		{Line{Kind: KindCleared, Phase: PhaseNote, Mark: MarkRestore, Snapshot: "s1"}, "mark cleared: the restore of snapshot s1 did not complete"},
 		{Line{Kind: KindStartedAgain, Phase: PhaseNote, Changed: []string{"db", "app"}, Snapshot: "s1"}, "db, app started again, left stopped by snapshot s1, cut off"},
-		{Line{Kind: KindStartedAgain, Phase: PhaseNote, Changed: []string{"db"}}, "db started again, left stopped by an operation cut off"},
+		{Line{Kind: KindStartedAgain, Phase: PhaseNote, Changed: []string{"db"}}, "db started again, left down by an earlier operation"},
 		{Line{Kind: KindWriterEnded, Phase: PhaseNote, Service: "db"}, "the writer an import of db left running ended"},
 	} {
 		k, _ := KindOf(c.l.Kind)

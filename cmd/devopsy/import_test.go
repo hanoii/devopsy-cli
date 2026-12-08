@@ -1357,15 +1357,19 @@ func TestSyncReset(t *testing.T) {
 	if code != 0 || !strings.Contains(docker, "rm -f devopsy-import-shop-dev-42-extract-0\n") || strings.Contains(docker, "rm -f devopsy-import-shop-dev-1-42") || strings.Index(docker, "rm -f devopsy-import-shop-dev-42-extract-0") > strings.Index(docker, " down --volumes") {
 		t.Errorf("a reset over an import's leftover containers (%d):\n%s\n%s", code, out, docker)
 	}
-	// Its copy in whole, making its services fails: the record keeps its first line, which the
-	// next lock-taker settles, making them (the run step here ups nothing).
-	if out, code := s.run([]string{"FAIL_UP=shop-dev"}, "@dev", "--reset", "--yes"); code == 0 || readMark(dev) != nil || !strings.Contains(readString(filepath.Join(dev, syncState)), "first") {
+	// Its copy in whole, making its services fails: the record names each it was to make (make
+	// lines), which --status says are down, and the next lock-taker makes them (the run step
+	// here ups nothing), dropping the lines.
+	if out, code := s.run([]string{"FAIL_UP=shop-dev"}, "@dev", "--reset", "--yes"); code == 0 || readMark(dev) != nil || !strings.Contains(readString(filepath.Join(dev, syncState)), "make db\n") {
 		t.Fatalf("a reset whose up fails (%d), record %q:\n%s", code, readString(filepath.Join(dev, syncState)), out)
+	}
+	if out, _ := s.run(nil, "@dev", "--status"); !strings.Contains(out, "an earlier operation recorded ") || !strings.Contains(out, "db") {
+		t.Errorf("--status after a reset that could not make its services:\n%s", out)
 	}
 	s.logs()
 	out, code = s.run(nil, "@dev", "--release-no-sync")
 	docker, _ = s.logs()
-	if left := fakeDown(s, "shop-dev"); code != 0 || len(left) != 0 || fileExists(filepath.Join(dev, syncState)) || !strings.Contains(docker, " up -d --no-deps --wait ") {
+	if left := fakeDown(s, "shop-dev"); code != 0 || len(left) != 0 || fileExists(filepath.Join(dev, syncState)) || !strings.Contains(docker, " up -d --wait ") {
 		t.Errorf("the release after it (%d), %v down, record %q:\n%s\n%s", code, left, readString(filepath.Join(dev, syncState)), out, docker)
 	}
 }

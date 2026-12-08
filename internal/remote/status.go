@@ -213,7 +213,7 @@ if [ -e "$base/` + SyncIncompleteFile + `" ]; then
 elif [ -n "$cl_files" ]; then
   printf 'partial\t\n'
 elif [ -n "$cl_left" ]; then
-  awk '$1 == "stop" && NF == 2 { s = s $2 " " }
+  awk '($1 == "stop" || $1 == "make") && NF == 2 && index(" " s, " " $2 " ") == 0 { s = s $2 " " }
     $1 == "snapshot" && NF == 3 { n[$2] = n[$2] $3 " " }
     END { if (s != "") printf "left\t%s\n", s; for (i in n) printf "left-snapshot\t%s\t%s\n", i, n[i] }' "$base/` + SyncStateFile + `"
 fi
