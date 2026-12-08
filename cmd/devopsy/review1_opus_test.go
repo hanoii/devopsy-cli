@@ -3,7 +3,11 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/remote"
@@ -55,5 +59,67 @@ func TestReview1OpusPlainTakeCancelledWithItsSnapshotInPlace(t *testing.T) {
 	if e != nil && e.Result == activity.ResultCancelled && len(inPlace) > 0 {
 		t.Errorf("a plain take whose watcher fired before its disarm ends cancelled (exit %d) with snapshot %v in place:\n%s",
 			cmd.ProcessState.ExitCode(), inPlace, said.String())
+	}
+}
+
+// Review 1 (Opus), a bug: --snapshot-step remove, a Go operation (snapshot-remove), never catches
+// signals (no interruptible(), which section 14 asks of it: cancelled before its first change,
+// failed past it, its context checked between ids, and which startOp's comment says its caller
+// has). A SIGTERM, or a SIGPIPE at its next line once its session is gone (an operator's Ctrl-C
+// while it waits for the image lock up to 10 minutes), kills it with no end written: its start
+// is left to the next sweep's cut. Its ids removed are set on its record only after the last id
+// and the pruning (op.set), so that cut cannot say which went, though internals/activity.md and
+// its history say the record learns them as it goes.
+func TestReview1OpusSnapshotRemoveSignalledEndsItself(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	out, code := s.run(nil, "@prod", "--snapshot")
+	m := snapshotID.FindStringSubmatch(out)
+	if code != 0 || m == nil {
+		t.Fatalf("take (%d):\n%s", code, out)
+	}
+	base := filepath.Join(s.root, "shop", "prod")
+	lock, err := os.OpenFile(filepath.Join(s.root, remote.ImagesLock), os.O_WRONLY|os.O_CREATE, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	before := len(activityLines(t, host))
+	cmd, said := s.start(nil, nil, "@prod", "--snapshots", "remove", "--yes", m[1])
+	done := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(done) }()
+	// The removal's own pid is its record's (startOp), once it waits for the image lock.
+	pid := 0
+	for start := time.Now(); pid == 0; time.Sleep(50 * time.Millisecond) {
+		if strings.Contains(said.String(), "waiting for the server's images") {
+			records, _ := filepath.Glob(filepath.Join(base, activity.RecordPrefix+activity.KindSnapshotRemove+".*[0-9]"))
+			if len(records) == 1 {
+				pid, _ = strconv.Atoi(records[0][strings.LastIndex(records[0], ".")+1:])
+			}
+		}
+		if time.Since(start) > startWait {
+			_ = syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
+			<-done
+			t.Fatalf("the removal never waited for the image lock:\n%s", said.String())
+		}
+	}
+	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(startWait):
+		_ = syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
+		<-done
+		t.Fatalf("the removal went on after its SIGTERM:\n%s", said.String())
+	}
+	_ = syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
+	e := syncEnd(activityLines(t, host)[before:], activity.KindSnapshotRemove, "shop/prod")
+	if e == nil || e.Result != activity.ResultCancelled {
+		t.Errorf("a removal signalled while it waited for the image lock, nothing removed, ends %+v, not cancelled:\n%s", e, said.String())
 	}
 }
