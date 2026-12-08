@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -18,6 +17,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/remote"
+	"github.com/hanoii/devopsy-cli/internal/uids"
 )
 
 // activityWriteUsage is --activity-write's usage, for its usage errors.
@@ -311,7 +311,7 @@ func destroyRecords(env string) string {
 		return ""
 	}
 	for _, p := range parts {
-		if !envPart.MatchString(p) {
+		if !uids.NameRe.MatchString(p) {
 			return ""
 		}
 	}
@@ -322,9 +322,6 @@ func destroyRecords(env string) string {
 	return filepath.Join(root, strings.Join(parts, "."))
 }
 
-// envPart is one name of an environment's directory form: a project's, an instance's or an
-// environment's, as a compose name holds it, never a dot.
-var envPart = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
 // sweepHeld sweeps the records in base, its caller holding the lock that keeps a new operation
 // from starting there (the release lock exclusively, a push's sync lock): each record whose lock
@@ -734,21 +731,21 @@ func updateRecord(path string, f func(*activity.Line)) {
 	}
 }
 
-// scriptRecord is the record of the script this devopsy runs in (remote.StopperEnv, its
-// record's id), when it is an operation of kind in base, "" otherwise.
+// scriptRecord is the record of the script this devopsy runs in (scriptOp), when it is an
+// operation of kind in base, "" otherwise.
 func scriptRecord(base, kind string) string {
-	k, pid, ok := strings.Cut(os.Getenv(remote.StopperEnv), ".")
-	if !ok || k != kind || activityPid(pid) == 0 {
+	r, ok := scriptOp()
+	if !ok || r.Kind != kind {
 		return ""
 	}
-	return filepath.Join(base, activity.RecordName(kind, activityPid(pid)))
+	return filepath.Join(base, activity.RecordName(kind, r.Pid))
 }
 
-// scriptPid puts on a note this devopsy writes the pid of the script it runs in, its operation's
-// (remote.StopperEnv), as a script's own notes carry.
+// scriptPid puts on a note this devopsy writes the pid of the script it runs in (scriptOp), as a
+// script's own notes carry.
 func scriptPid(l *activity.Line) {
-	if _, pid, ok := strings.Cut(os.Getenv(remote.StopperEnv), "."); ok && activityPid(pid) != 0 {
-		l.Pid = activityPid(pid)
+	if r, ok := scriptOp(); ok {
+		l.Pid = r.Pid
 	}
 }
 
