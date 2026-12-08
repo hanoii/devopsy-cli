@@ -18,13 +18,14 @@ import (
 // directory. A failure before the removal removes nothing.
 //
 // Its operation (destroy) keeps its record beside server.yaml (--activity-write records), since
-// the environment's directory goes with whatever is in it, and first sweeps what a destroy of
-// the same environment killed outright left there, worded by where that one was (destroyAt in
-// cmd/devopsy); the directory goes too once its end is written (act_post_end), when empty.
-// Refusals before its locks are refused, a lock given up busy, the gate's session gone
-// cancelled; past the gate (its record's at set, which a sweep of its cut reads) anything but
-// its end is failed, in its phase (data, images, remove, uid), never cancelled: what it took
-// down may be gone.
+// the environment's directory goes with whatever is in it; a destroy killed outright is swept
+// as cut by whatever takes the release lock next (heldAlone), or by the next destroy where no
+// environment is left to lock, worded by where it was (destroyAt in cmd/devopsy); the directory
+// goes too once its end is written (act_post_end), when empty. Refusals before its locks are
+// refused, a lock given up busy, the gate's session gone cancelled, any other failure before
+// the gate failed with no step (it took nothing down); past the gate (its record's at set,
+// which a sweep of its cut reads) anything but its end is failed, in its phase (data, images,
+// remove, uid), never cancelled: what it took down may be gone.
 func DestroyScript(t *Target, projectName string) string {
 	// The uid claim goes last, once the environment is gone, and with nothing left of it too, so
 	// a cut destroy's rerun frees it.
@@ -35,14 +36,14 @@ devopsy ` + FreeUIDsFlag + ` "$base" || { devopsy --say error "the uid of $base 
   ` + activityWrite + ` records --env ` + Quote(t.Path) + ` 4>&- </dev/null 2>/dev/null
 ) || act_dir=
 ` + activityHelpersIn(activity.KindDestroy, t.Path, `"$act_dir"`) + `act_post_end() { [ -z "$act_dir" ] || rmdir "$act_dir" 2>/dev/null || true; }
-for act_f in "$act_dir"/` + activity.RecordPrefix + `*; do
-  [ -n "$act_dir" ] && [ -e "$act_f" ] || break
-  ` + activityWrite + ` sweep "$act_dir" --base "$base" --self "$act_rec" 4>&- </dev/null >/dev/null 2>&1 || true
-  break
-done
 act_start
-` + removeMoved + `if [ ! -d "$base" ]; then
-  # A part of $base's path under the root that is a link to no directory
+# Until its gate, a session gone is the gate's to find (its ack read to its end, cancelled): a
+# line that cannot reach it fails, never kills the script.
+trap '' PIPE
+if [ ! -d "$base" ]; then
+  # No environment to lock: what a destroy cut off left of it is settled here, before what it
+  # left moved aside goes, which the sweep reads for where it was cut.
+  ` + indent(sweepIn(`"$act_dir"`, ` --base "$base"`), "  ") + indent(removeMoved, "  ") + `  # A part of $base's path under the root that is a link to no directory
   # is a disk not mounted, its environment back once it is: nothing is
   # freed. Anything else not there (containers of the name included: a
   # cut destroy's rerun, an environment removed by hand) is nothing at it.
@@ -58,7 +59,7 @@ act_start
     fi
     [ -d "$d_at" ] || break
   done
-  devopsy --say info "nothing at $base"
+  devopsy --say info "nothing at $base" || :
   ` + free + `  exit 0
 fi
 if [ "$base" = "$root" ] || [ "$base" = / ]; then
@@ -71,8 +72,9 @@ if ` + plainDir + `; then
   devopsy --say error "$base is a plain devopsy directory, not an environment with releases: remove it by hand"
   exit 1
 fi
-` + releaseLock(false, false) + syncLock("", "") + snapshotLock(false) + releaseImages(projectName, t) + `image_lock exclusive removing || { il_rc=$?; ` + saidOutcome("$base stays as it was") + `; exit "$il_rc"; }
-` + lockedGate(true, "image_unlock; act_result cancelled; ") + `# Past the gate, what it took down may be gone: anything but its end is failed, in its phase.
+` + releaseLock(false, false) + removeMoved + syncLock("", "") + snapshotLock(false) + releaseImages(projectName, t) + `image_lock exclusive removing || { il_rc=$?; ` + saidOutcome("$base stays as it was") + `; exit "$il_rc"; }
+` + lockedGate(true, "image_unlock; act_result cancelled; ") + `trap - PIPE
+# Past the gate, what it took down may be gone: anything but its end is failed, in its phase.
 act_result failed
 act_set at ` + activity.AtDestroying + `
 act_ph=data

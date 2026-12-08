@@ -255,8 +255,8 @@ func activityOneLine(args []string) int {
 // activitySweep is --activity-write sweep <dir> [--self <record>] [--base <base>], run by
 // whatever takes an environment's release lock exclusively, once it holds it, on its base
 // (sweepHeld), its own record, the script's of that name ("" for a script with none), left
-// alone; and by a destroy, first thing, on its environment's records beside server.yaml
-// (activityRecords), that environment's base given.
+// alone; and on its environment's destroys' records beside server.yaml (activityRecords), that
+// environment's base given, by the same taker, or by a destroy finding no environment to lock.
 func activitySweep(args []string) int {
 	words, opts, code := activityArgs("sweep", args, 1, "self", "base")
 	if code >= 0 {
@@ -321,7 +321,7 @@ func destroyRecords(env string) string {
 	if root == "" {
 		return ""
 	}
-	return filepath.Join(root, strings.Join(parts, "."))
+	return filepath.Join(root, remote.DestroysName(env))
 }
 
 
@@ -343,7 +343,8 @@ func sweepHeld(base, self string, snapshots bool, of string) {
 	var state *envState
 	g := activityLog()
 	for path, r := range activity.Records(base) {
-		if self != "" && (path == filepath.Join(base, filepath.Base(self)) || path == filepath.Join(base, filepath.Base(self))+activity.NewSuffix) {
+		// By name alone: the script's record may be in either directory it sweeps.
+		if self != "" && (filepath.Base(path) == filepath.Base(self) || filepath.Base(path) == filepath.Base(self)+activity.NewSuffix) {
 			continue
 		}
 		if snapshotKind(r.Kind) != snapshots {

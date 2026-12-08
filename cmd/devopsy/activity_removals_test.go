@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
+	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/testfile"
@@ -26,6 +27,28 @@ func destroysOf(s *syncSetup, env string) string {
 	}
 	s.t.Fatal("no DEVOPSY_HOME")
 	return ""
+}
+
+// destroyEndOf is the end among ls of the destroy pid ran, nil with none.
+func destroyEndOf(ls []activity.Line, pid int) *activity.Line {
+	for i, l := range ls {
+		if l.Kind == activity.KindDestroy && l.Phase == activity.PhaseEnd && l.Pid == pid {
+			return &ls[i]
+		}
+	}
+	return nil
+}
+
+// destroyRecordPid is the pid of the one destroy whose record is beside s's server.yaml for env,
+// its script's.
+func destroyRecordPid(t *testing.T, s *syncSetup, env string) int {
+	t.Helper()
+	records, _ := filepath.Glob(filepath.Join(destroysOf(s, env), activity.RecordPrefix+activity.KindDestroy+".*[0-9]"))
+	if len(records) != 1 {
+		t.Fatalf("the destroy's record: %v", records)
+	}
+	pid, _ := strconv.Atoi(records[0][strings.LastIndex(records[0], ".")+1:])
+	return pid
 }
 
 // A destroy writes its start and its end, its record beside server.yaml, whose directory goes
@@ -79,9 +102,10 @@ func TestActivityOfADestroy(t *testing.T) {
 }
 
 // A destroy killed outright leaves its record beside server.yaml, locked by nothing: the next
-// destroy of the environment ends it as cut, where it was by what it left (the environment
-// there, before its gate or past it, its record's at; moved aside by its pid; or gone), before
-// its own start, and what it left moved aside goes as a note in the next one's operation.
+// destroy of the environment ends it as cut once it holds its locks (or at once with no
+// environment to lock), where it was by what it left (the environment there, before its gate
+// or past it, its record's at; moved aside by its pid; or gone), and what it left moved aside
+// goes as a note in the next one's operation.
 func TestActivityOfACutDestroy(t *testing.T) {
 	t.Parallel()
 	for _, at := range []string{activity.AtBefore, activity.AtDestroying, activity.AtRemoving, activity.AtRemoved} {
@@ -112,17 +136,17 @@ func TestActivityOfACutDestroy(t *testing.T) {
 				t.Fatalf("the next destroy (%d):\n%s", code, out)
 			}
 			ls := activityLines(t, host)[before:]
-			if len(ls) < 3 || ls[0].Pid != dead || ls[0].Result != activity.ResultCut || ls[0].At != at || ls[0].Op != "1764597611.3fa2c1" {
-				t.Fatalf("the cut destroy's end, before the next one's start: %+v", ls)
+			if len(ls) < 3 || ls[0].Phase != activity.PhaseStart || ls[1].Pid != dead || ls[1].Result != activity.ResultCut || ls[1].At != at || ls[1].Op != "1764597611.3fa2c1" {
+				t.Fatalf("the next destroy's start, then the cut one's end: %+v", ls)
 			}
-			if nothing := strings.Contains(ls[0].Msg, "nothing changed"); nothing != (at == activity.AtBefore) {
-				t.Errorf("a destroy cut %s says %q", at, ls[0].Msg)
+			if nothing := strings.Contains(ls[1].Msg, "nothing changed"); nothing != (at == activity.AtBefore) {
+				t.Errorf("a destroy cut %s says %q", at, ls[1].Msg)
 			}
 			moved := notesOf(ls, activity.KindMovedRemoved, "shop/prod")
-			if (at == activity.AtRemoving) != (len(moved) == 1) || len(moved) == 1 && moved[0].Pid != ls[1].Pid {
-				t.Errorf("cut %s: moved-removed notes %+v, the next destroy's pid %d", at, moved, ls[1].Pid)
+			if (at == activity.AtRemoving) != (len(moved) == 1) || len(moved) == 1 && moved[0].Pid != ls[0].Pid {
+				t.Errorf("cut %s: moved-removed notes %+v, the next destroy's pid %d", at, moved, ls[0].Pid)
 			}
-			if e := syncEnd(ls, activity.KindDestroy, "shop/prod"); e == nil || e.Result != activity.ResultOK || e.Pid != ls[1].Pid || e.At != "" {
+			if e := syncEnd(ls, activity.KindDestroy, "shop/prod"); e == nil || e.Result != activity.ResultOK || e.Pid != ls[0].Pid || e.At != "" {
 				t.Errorf("the next destroy ends %+v", e)
 			}
 			if fileExists(dir) {
@@ -148,9 +172,11 @@ func TestActivityViewListsADestroysRecord(t *testing.T) {
 }
 
 // A destroy whose session went while it waited for its locks changed nothing: its gate's go
-// never came. Its end says so, cancelled, or, its script gone with the session (as sshd's
-// hangup ends one), the next destroy's sweep does, cut before it held its locks.
-func TestActivityOfADestroyCancelledAtItsGate(t *testing.T) {
+// never came. Its end says so, cancelled, or failed with no step where a line it says once the
+// lock came cannot reach the session, or, its script gone with the session (as sshd's hangup
+// ends one), cut before its gate by the sweep of whatever takes the release lock next: here the
+// environment's next release, since it lives on, and no record is left.
+func TestActivityOfADestroyLeftAtItsLockWait(t *testing.T) {
 	t.Parallel()
 	s, host := activitySetup(t)
 	s.releaseProd(nil)
@@ -167,11 +193,7 @@ func TestActivityOfADestroyCancelledAtItsGate(t *testing.T) {
 			t.Fatalf("the destroy never waited for the release lock:\n%s", said.String())
 		}
 	}
-	records, _ := filepath.Glob(filepath.Join(destroysOf(s, "prod"), activity.RecordPrefix+activity.KindDestroy+".*[0-9]"))
-	if len(records) != 1 {
-		t.Fatalf("the destroy's record: %v", records)
-	}
-	pid, _ := strconv.Atoi(records[0][strings.LastIndex(records[0], ".")+1:])
+	pid := destroyRecordPid(t, s, "prod")
 	_ = cmd.Process.Signal(syscall.SIGINT)
 	done := make(chan struct{})
 	go func() { _ = cmd.Wait(); close(done) }()
@@ -188,20 +210,143 @@ func TestActivityOfADestroyCancelledAtItsGate(t *testing.T) {
 			t.Fatalf("the destroy's script %d went on", pid)
 		}
 	}
-	if e := syncEnd(activityLines(t, host)[before:], activity.KindDestroy, "shop/prod"); e == nil {
-		if out, code := s.run(nil, "@prod", "--destroy", "--yes"); code != 0 {
-			t.Fatalf("the next destroy (%d):\n%s", code, out)
+	if !fileExists(filepath.Join(s.root, "shop", "prod", "current")) {
+		t.Fatalf("the abandoned destroy removed the environment:\n%s", said.String())
+	}
+	s.releaseProd(nil)
+	e := destroyEndOf(activityLines(t, host)[before:], pid)
+	if e == nil || !(e.Result == activity.ResultCancelled || e.Result == activity.ResultFailed && e.Step == "" || e.Result == activity.ResultCut && e.At == activity.AtBefore) || !strings.Contains(e.Msg, "nothing changed") && !strings.Contains(e.Msg, "before anything changed") {
+		t.Errorf("a destroy whose session went at its lock wait ends %+v:\n%s", e, said.String())
+	}
+	if left, _ := filepath.Glob(filepath.Join(destroysOf(s, "prod"), activity.RecordPrefix+"*")); len(left) != 0 {
+		t.Errorf("its records left once the environment was released again: %v", left)
+	}
+}
+
+
+// A destroy whose gate's go never comes (its session's input gone once it holds its locks) ends
+// cancelled by its own script, nothing changed, its records' directory gone with its end.
+func TestActivityOfADestroyCancelledByItsGate(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	shared, err := syncBinOnce()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The destroy's session gets no input: its gate reads an end, never the go.
+	s.fake("fakessh", "#!/bin/sh\ncase \"$*\" in *"+cli.DestroyDataFlag+"*) exec "+remote.Quote(filepath.Join(shared, "fakessh"))+" \"$@\" </dev/null ;; esac\nexec "+remote.Quote(filepath.Join(shared, "fakessh"))+" \"$@\"\n")
+	before := len(activityLines(t, host))
+	out, code := s.run(nil, "@prod", "--destroy", "--yes")
+	if code == 0 || !fileExists(filepath.Join(s.root, "shop", "prod", "current")) {
+		t.Fatalf("a destroy whose gate saw no go (%d) went through:\n%s", code, out)
+	}
+	e := syncEnd(activityLines(t, host)[before:], activity.KindDestroy, "shop/prod")
+	if e == nil || e.Result != activity.ResultCancelled || !strings.Contains(e.Msg, "before anything changed") {
+		t.Errorf("a destroy cancelled at its gate ends %+v:\n%s", e, out)
+	}
+	if dir := destroysOf(s, "prod"); fileExists(dir) {
+		t.Errorf("its records' directory %s stayed", dir)
+	}
+}
+
+// A destroy that fails before its gate (here Docker not answering its take of the image lock)
+// took nothing down and says so to its operator; its end is failed with no step, worded as
+// nothing changed, never as what it took down may be gone.
+func TestActivityOfADestroyFailedBeforeItsGate(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	shared, err := syncBinOnce()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Docker not answering the image lock's check: the destroy stops before its gate.
+	replaceFake(t, filepath.Join(filepath.Dir(s.root), "bin", "docker"), "#!/bin/sh\n[ \"$*\" != version ] || { echo 'Cannot connect to the Docker daemon' >&2; exit 1; }\nexec "+remote.Quote(filepath.Join(shared, "docker"))+" \"$@\"\n")
+	before := len(activityLines(t, host))
+	out, code := s.run(nil, "@prod", "--destroy", "--yes")
+	if code == 0 || !strings.Contains(out, "stays as it was") || !fileExists(filepath.Join(s.root, "shop", "prod", "current")) {
+		t.Fatalf("the destroy did not stop before its gate (%d):\n%s", code, out)
+	}
+	e := syncEnd(activityLines(t, host)[before:], activity.KindDestroy, "shop/prod")
+	if e == nil || e.Result != activity.ResultFailed {
+		t.Fatalf("a destroy that failed before its gate ends %+v", e)
+	}
+	if e.Step != "" || !strings.Contains(e.Msg, "nothing changed") || strings.Contains(e.Msg, "may be gone") {
+		t.Errorf("a destroy that failed before its gate, nothing taken down (its operator was told %q), ends with step %q and says %q", "stays as it was", e.Step, e.Msg)
+	}
+}
+
+// A destroy killed outright while what it started still runs (its --destroy-data holding its
+// record's lock and the release lock, inherited) is cut by the next destroy's sweep under the
+// release lock, which waits for those children, then removes the environment: its end is
+// written and no record is left beside server.yaml.
+func TestActivityOfADestroyKilledWhileItsChildrenRun(t *testing.T) {
+	t.Parallel()
+	flock, err := exec.LookPath("flock")
+	if err != nil {
+		t.Skip("no flock")
+	}
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	shared, err := syncBinOnce()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The first emptying of mnt holds until the test lets it go.
+	hold := filepath.Join(t.TempDir(), "hold")
+	replaceFake(t, filepath.Join(filepath.Dir(s.root), "bin", "docker"), "#!/bin/sh\n"+testfile.Waits+
+		"case \"$*\" in \"run --rm --name devopsy-destroy-\"*) if [ ! -e \"$FAKE_HOLD_DESTROY.go\" ]; then : >\"$FAKE_HOLD_DESTROY\"; waitFor \"$FAKE_HOLD_DESTROY.go\"; fi ;; esac\n"+
+		"exec "+remote.Quote(filepath.Join(shared, "docker"))+" \"$@\"\n")
+	env := []string{"FAKE_REAL_FLOCK=" + flock, "FAKE_HOLD_DESTROY=" + hold}
+	before := len(activityLines(t, host))
+	first, firstSaid := s.start(env, nil, "@prod", "--destroy", "--yes")
+	firstDone := make(chan struct{})
+	go func() { _ = first.Wait(); close(firstDone) }()
+	let := func() { write(t, hold+".go", "", 0o644) }
+	defer let()
+	for start := time.Now(); !fileExists(hold); time.Sleep(50 * time.Millisecond) {
+		if time.Since(start) > startWait {
+			t.Fatalf("the destroy never emptied its mnt:\n%s", firstSaid.String())
 		}
 	}
-	ls := activityLines(t, host)[before:]
-	var e *activity.Line
-	for i, l := range ls {
-		if l.Phase == activity.PhaseEnd && l.Pid == pid {
-			e = &ls[i]
+	// Its script killed outright, its --destroy-data left running.
+	pid := destroyRecordPid(t, s, "prod")
+	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	// The next destroy, while what the first started still runs: it waits for the release lock.
+	second, secondSaid := s.start(env, nil, "@prod", "--destroy", "--yes")
+	secondDone := make(chan struct{})
+	go func() { _ = second.Wait(); close(secondDone) }()
+	for start := time.Now(); !strings.Contains(secondSaid.String(), "waiting for the release running on"); time.Sleep(50 * time.Millisecond) {
+		if time.Since(start) > startWait {
+			let()
+			<-secondDone
+			t.Fatalf("the next destroy never waited for the release lock the first's children hold:\n%s", secondSaid.String())
 		}
 	}
-	if e == nil || !(e.Result == activity.ResultCancelled || e.Result == activity.ResultCut && e.At == activity.AtBefore) || !strings.Contains(e.Msg, "nothing changed") {
-		t.Errorf("a destroy whose session went at its gate ends %+v:\n%s", e, said.String())
+	let()
+	for _, c := range []struct {
+		name string
+		done chan struct{}
+		cmd  *exec.Cmd
+	}{{"the next destroy", secondDone, second}, {"the first destroy's session", firstDone, first}} {
+		select {
+		case <-c.done:
+		case <-time.After(startWait):
+			_ = c.cmd.Process.Kill()
+			<-c.done
+			t.Fatalf("%s never ended:\n%s\n---\n%s", c.name, firstSaid.String(), secondSaid.String())
+		}
+	}
+	if second.ProcessState.ExitCode() != 0 || fileExists(filepath.Join(s.root, "shop", "prod")) {
+		t.Fatalf("the next destroy (%d):\n%s", second.ProcessState.ExitCode(), secondSaid.String())
+	}
+	e := destroyEndOf(activityLines(t, host)[before:], pid)
+	left, _ := filepath.Glob(filepath.Join(destroysOf(s, "prod"), activity.RecordPrefix+"*"))
+	if e == nil || e.Result != activity.ResultCut || len(left) != 0 {
+		t.Errorf("a destroy killed outright, the next destroy run while its children still ran: its end %+v, its records left %v; want it cut, by the destroy that then removed the environment, and no record", e, left)
 	}
 }
 

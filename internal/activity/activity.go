@@ -414,7 +414,14 @@ func destroyWords(l Line) string {
 	case ResultCut:
 		return CutWords(l)
 	}
-	// Past its locks, what it took down may be gone: never "nothing changed".
+	// Every phase past its gate is a step: a failure with none came before it, nothing taken
+	// down; past it, what it took down may be gone, never "nothing changed".
+	switch l.Step {
+	case "":
+		return s + " failed" + exitWords(l) + " before it took anything down: nothing changed"
+	case "uid":
+		return s + " failed" + exitWords(l) + ": the environment is gone, its uid perhaps not freed, and --destroy again frees it"
+	}
 	return s + " failed" + exitWords(l) + ": what it took down may be gone, and --destroy again removes the rest"
 }
 
@@ -878,7 +885,7 @@ func destroyCutWords(l Line) string {
 	case AtRemoved:
 		return s + " once the environment was removed: its uid may not be freed, and --destroy again frees it"
 	case AtBefore:
-		return s + " before it held its locks: nothing changed"
+		return s + " before its gate let it on: nothing changed"
 	}
 	return s
 }

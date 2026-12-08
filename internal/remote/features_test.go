@@ -63,7 +63,9 @@ func TestRemovalsNeedActivityRemovals(t *testing.T) {
 			t.Errorf("%s needs %v, not %s", name, needs, ActivityRemovalsFeature)
 		}
 	}
-	for name, script := range map[string]string{"an exclusive release lock": releaseLock(false, false), "a leftover's listing": LeftoverScript(tg, false)} {
+	// An exclusive release lock sweeps the destroys' records too, only where the server's devopsy
+	// names their directory, so it never needs the feature.
+	for name, script := range map[string]string{"an exclusive release lock": basePrelude(tg) + releaseLock(false, false), "a leftover's listing": LeftoverScript(tg, false)} {
 		if needs := Needs(script); slices.Contains(needs, ActivityRemovalsFeature) {
 			t.Errorf("%s needs %s: %v", name, ActivityRemovalsFeature, needs)
 		}

@@ -207,14 +207,26 @@ else
 // exclusively: --activity-write sweep, which words each operation killed outright as cut where
 // --status finds it (SweepState), before staleHolders removes what it reads, skipping the
 // script's own record by its name (--self, a holder's, made before its lock; none for a script
-// writing no operation), fd 4, its lock, closed for it;
-// behind a glob, so no devopsy starts where no record is.
-var ActivitySweep = `for act_f in "$base"/` + activity.RecordPrefix + `*; do
+// writing no operation), fd 4, its lock, closed for it; then the same for the environment's
+// destroys' records beside server.yaml ($act_destroys, basePrelude's), worded by its base
+// (--base): a destroy cut before it removed the environment is settled by whatever takes the
+// lock next, as any other operation. Each behind a glob, so no devopsy starts where no record is.
+var ActivitySweep = sweepIn(`"$base"`, "") + sweepIn(`"${act_destroys:-}"`, ` --base "$base"`)
+
+// sweepIn is the sweep of the records in dir (a shell word, none swept where it is empty), more
+// the writer's options after the dir's own.
+func sweepIn(dir, more string) string {
+	return `for act_f in ` + dir + `/` + activity.RecordPrefix + `*; do
   [ -e "$act_f" ] || break
-  ` + activityWrite + ` sweep "$base" --self "${act_rec:-}" 4>&- </dev/null >/dev/null 2>&1 || true
+  ` + activityWrite + ` sweep ` + dir + more + ` --self "${act_rec:-}" 4>&- </dev/null >/dev/null 2>&1 || true
   break
 done
 `
+}
+
+// DestroysName is the name of the directory beside server.yaml where the destroys of the
+// environment at path (Target.Path) keep their records: <project>.[<instance>.]<environment>.
+func DestroysName(path string) string { return strings.ReplaceAll(path, "/", ".") }
 
 // releaseLock takes the environment's release lock on fd 9 (lockWait,
 // shared or exclusive), creating $base first with create; without it, a
@@ -250,8 +262,10 @@ done
 // aside first, so another session opening $base/.lock while rm -rf runs
 // neither locks the going directory nor puts a file in it while rm -rf
 // empties it. What rm -rf could not remove goes back to $base, unless a
-// new one exists already, so running it again finds it.
-const removeBase = `mv "$base" "$base.rm.$$" && { rm -rf "$base.rm.$$" || { [ -e "$base" ] || mv "$base.rm.$$" "$base"; false; }; }`
+// new one exists already, so running it again finds it. Its rm -rf holds
+// no activity record's lock (fd 4): a destroy killed during it is cut once
+// it is gone, its environment gone with nothing left to lock.
+const removeBase = `mv "$base" "$base.rm.$$" && { rm -rf "$base.rm.$$" 4>&- || { [ -e "$base" ] || mv "$base.rm.$$" "$base"; false; }; }`
 
 // removeMoved removes what a removeBase cut off during its rm -rf (killed
 // outright, a reboot) left moved aside, once its devopsy is gone: its
@@ -290,6 +304,9 @@ func basePreludeOf(t *Target, shell bool) string {
 	if t.Path != "" {
 		envExport = `# The images' rules count a snapshot's bookmarks as the environment's own.
 export ` + images.SnapshotsEnv + `="$snaps" ` + images.BaseEnv + `="$base"
+# Where its destroys keep their records, none on a server writing no activity.
+act_destroys=$(setting destroys)
+[ -z "$act_destroys" ] || act_destroys="$act_destroys"/` + Quote(DestroysName(t.Path)) + `
 ` + envOn + readMark
 	}
 	// The detached update check would inherit the scripts' locks (fds 8

@@ -461,11 +461,15 @@ const LockedMarker = "devopsy-internal-locked"
 // gated session sends (AckInput), under --stdin-guard's bound, and
 // without it runs undo (a lock to give back) and fails. A removal takes
 // it once it holds every lock it waits for, the image lock included.
+// With ack, a marker that cannot be written (the session gone, in a
+// script ignoring SIGPIPE) leaves the gate's read to find the session
+// gone, its undo run.
 func lockedGate(ack bool, undo string) string {
 	s := framedLines(LockedMarker) + `
 `
 	if ack {
-		s += `lg_ack=$(devopsy ` + StdinGuardFlag + `) && [ "$lg_ack" = go ] || { ` + undo + `devopsy --say error "the session ended while this waited for the locks: nothing changed"; exit 1; }
+		s = framedLines(LockedMarker) + ` || :
+lg_ack=$(devopsy ` + StdinGuardFlag + `) && [ "$lg_ack" = go ] || { ` + undo + `devopsy --say error "the session ended while this waited for the locks: nothing changed"; exit 1; }
 `
 	}
 	return s
