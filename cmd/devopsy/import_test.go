@@ -2337,25 +2337,31 @@ func TestImportCompletedRestoreKeepsWhatItDidNotStart(t *testing.T) {
 }
 
 // A landing that fails once an import completed offers its way out by the session's address,
-// else in words: inside its sync that sync again, which completes it, never --resolved, which
-// refuses a sync's mark; a plain import's --resolved.
+// else in words: inside its sync the sync mark's (a sync, a release that syncs, which a child's
+// first release needs, a reset), never --resolved, which refuses a sync's mark; a plain import's
+// --resolved.
 func TestImportLandedFix(t *testing.T) {
 	t.Parallel()
 	known := remote.Session{Address: "dev", Hint: "vm1:dev"}
 	for _, c := range []struct {
 		inSync bool
 		h      remote.Session
-		cmd    string
+		cmds   string
 		words  string
 	}{
-		{true, known, "devopsy @vm1:dev --sync", ""},
+		{true, known, "devopsy @vm1:dev --sync|devopsy @vm1:dev --release-sync|devopsy @vm1:dev --reset", ""},
 		{true, remote.Session{}, "", "the sync it is part of completes it"},
 		{false, known, "devopsy @dev --import app --resolved", ""},
 		{false, remote.Session{}, "", "--resolved"},
 	} {
-		f := importRun{name: "app", inSync: c.inSync}.landedFix(c.h)
-		if strings.Join(f.Cmds, " ") != c.cmd || c.cmd == "" && !strings.Contains(f.Text, c.words) {
-			t.Errorf("in its sync %v, address %q: %+v; want %q, else words with %q", c.inSync, c.h.Hint, f, c.cmd, c.words)
+		fixes := importRun{name: "app", inSync: c.inSync}.landedFix(c.h)
+		var cmds, words []string
+		for _, f := range fixes {
+			cmds = append(cmds, f.Cmds...)
+			words = append(words, f.Text)
+		}
+		if strings.Join(cmds, "|") != c.cmds || c.cmds == "" && !strings.Contains(strings.Join(words, " "), c.words) {
+			t.Errorf("in its sync %v, address %q: %+v; want %q, else words with %q", c.inSync, c.h.Hint, fixes, c.cmds, c.words)
 		}
 	}
 }

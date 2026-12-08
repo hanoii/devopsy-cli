@@ -580,7 +580,7 @@ func (r importRun) complete(op *goOp, down func() error) int {
 			}
 			op.phase = phaseLand
 			return op.exit(err, failErr(fmt.Errorf("the import of %s completed, but %w: what it stopped stays down, and the mark until %s completes", r.name, err, r.completer()),
-				r.landedFix(sessionHint(r.cwd))))
+				r.landedFix(sessionHint(r.cwd))...))
 		}
 	}
 	if r.inSync {
@@ -708,15 +708,19 @@ func (r importRun) completer() string {
 }
 
 // landedFix is the way out of a landing that failed once r completed, by h's address, else in
-// words: inside its sync, that sync again, which completes it (--resolved refuses a sync's
-// mark); else --resolved, which accepts the data and starts what it stopped.
-func (r importRun) landedFix(h remote.Session) report.Remedy {
+// words: inside its sync, the sync mark's (remote.SyncFixes: a sync, a release that syncs, a
+// reset), never --resolved, which refuses a sync's mark; else --resolved, which accepts the
+// data and starts what it stopped.
+func (r importRun) landedFix(h remote.Session) []report.Remedy {
 	const fixed = "once that is fixed (the registry, Docker), "
 	if r.inSync {
-		return offer(report.Fix, fixed+"sync again, which completes it:", h.Releasing("--sync"), fixed+"the sync it is part of completes it, run again")
+		if h.Hint == "" {
+			return []report.Remedy{report.Fix(fixed + "the sync it is part of completes it, run again")}
+		}
+		return remote.SyncFixes(h.Hint, remote.ReleaseSyncFix(h.Hint))
 	}
-	return offer(report.Fix, fixed+"accept the data and start them:", h.On(cli.ImportFlag+" "+r.name+" --resolved"),
-		fixed+"accept the data and start them with "+cli.ImportFlag+"'s --resolved on this environment")
+	return []report.Remedy{offer(report.Fix, fixed+"accept the data and start them:", h.On(cli.ImportFlag+" "+r.name+" --resolved"),
+		fixed+"accept the data and start them with "+cli.ImportFlag+"'s --resolved on this environment")}
 }
 
 // clearImportMark removes the environment's mark at base while it is

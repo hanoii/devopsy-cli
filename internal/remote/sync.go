@@ -317,16 +317,22 @@ fi
 `
 }
 
-// syncFixes are a sync mark's ways out: a sync, more, a reset.
-func syncFixes(t *Target, more ...report.Remedy) string {
-	fixes := append([]report.Remedy{report.Fix("sync it again:", "devopsy @"+HintAddress(t)+" --sync")}, more...)
-	return sayRemedies(append(fixes, ResetFix(HintAddress(t)))...)
+// SyncFixes are a sync mark's ways out on the environment at ref (HintAddress): a sync, more, a
+// reset.
+func SyncFixes(ref string, more ...report.Remedy) []report.Remedy {
+	fixes := append([]report.Remedy{report.Fix("sync it again:", "devopsy @"+ref+" --sync")}, more...)
+	return append(fixes, ResetFix(ref))
 }
 
-// releaseSyncFix is the way out of a sync mark for a release: one that
-// syncs.
-func releaseSyncFix(t *Target) report.Remedy {
-	return report.Fix("release with a sync:", "devopsy @"+HintAddress(t)+" --release-sync")
+// syncFixes are SyncFixes as --say's words.
+func syncFixes(t *Target, more ...report.Remedy) string {
+	return sayRemedies(SyncFixes(HintAddress(t), more...)...)
+}
+
+// ReleaseSyncFix is the way out of a sync mark on the environment at ref for a release: one
+// that syncs (a child's first release refuses --sync).
+func ReleaseSyncFix(ref string) report.Remedy {
+	return report.Fix("release with a sync:", "devopsy @"+ref+" --release-sync")
 }
 
 // importFixes are ImportFixes as --say's words, the service the shell's

@@ -1346,7 +1346,7 @@ exec 7<&-
 func partialGuard(t *Target, projectName, refuse string) string {
 	return `if [ -n "$prev" ]; then
 ` + settleSync(projectName) + `fi
-` + markRefusal(t, "nothing changed", syncFixes(t, releaseSyncFix(t)), activity.ResultRefused, refuse)
+` + markRefusal(t, "nothing changed", syncFixes(t, ReleaseSyncFix(HintAddress(t))), activity.ResultRefused, refuse)
 }
 
 // recoverFetch finishes what a release's fetch killed outright left (img
