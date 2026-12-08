@@ -455,6 +455,9 @@ func sweptAt(base string, start activity.Line, state envState) (at, prev, mark s
 		case start.Snapshot == "":
 		case start.Kind == activity.KindSnapshot && state.leftSnapID == start.Snapshot && len(state.leftSnaps) > 0:
 			return stoppedUnder(state)
+		case start.Kind == activity.KindSnapshot && fileExists(filepath.Join(snaps, start.Snapshot+".tmp")) && !takeComplete(filepath.Join(snaps, start.Snapshot+".tmp")):
+			// Cut in its stopped pass, its lines gone: a settle started its stops first.
+			return "", "", ""
 		case fileExists(filepath.Join(snaps, start.Snapshot+".tmp")):
 			return activity.AtTars, "", ""
 		case fileExists(filepath.Join(snaps, start.Snapshot)):

@@ -226,9 +226,7 @@ func snapshotLeftovers(cwd string, p snapshotPaths, self string) error {
 	marker, _ := os.ReadFile(filepath.Join(p.mirror, remote.SnapshotComplete))
 	for _, tmp := range tmps {
 		id := strings.TrimSuffix(filepath.Base(tmp), ".tmp")
-		// Complete but for its tars: its manifest, written last, and the
-		// images listing a restore needs.
-		complete := fileExists(filepath.Join(tmp, remote.SnapshotManifest)) && fileExists(filepath.Join(tmp, images.ListFile))
+		complete := takeComplete(tmp)
 		cloned := strings.TrimSpace(fileText(filepath.Join(p.clone(), id, remote.SnapshotComplete))) == id
 		if complete && (strings.TrimSpace(string(marker)) == id || cloned) {
 			report.Info("finishing snapshot " + id + ", cut off after its stopped pass")
@@ -282,6 +280,12 @@ func snapshotLeftovers(cwd string, p snapshotPaths, self string) error {
 		}
 	}
 	return nil
+}
+
+// takeComplete is whether a take's .tmp at tmp is complete but for its tars, past its stopped
+// pass: its manifest, written last, and the images listing a restore needs.
+func takeComplete(tmp string) bool {
+	return fileExists(filepath.Join(tmp, remote.SnapshotManifest)) && fileExists(filepath.Join(tmp, images.ListFile))
 }
 
 // removeSnapshotDir removes a snapshot's directory, its bookmarks first,

@@ -1441,10 +1441,11 @@ func TestActivityOfTakes(t *testing.T) {
 
 // A take or a release snapshot's tars cut off is ended cut by the next holder of the snapshot
 // lock, before it finishes or removes what it left, by what it left: its snapshot lines (cut
-// with what it stopped down), its .tmp (in its tars), its snapshot in place (taken), nothing
-// (a take before any id, before it stopped anything). A release's sweep under the release lock
-// leaves them, never counting a take's lines as what it stopped, and its settle starts them: the
-// take's cut then has no place, never "nothing changed".
+// with what it stopped down), its .tmp complete but for its tars (in its tars), its snapshot in
+// place (taken), nothing (a take before any id, before it stopped anything). A release's sweep
+// under the release lock leaves them, never counting a take's lines as what it stopped, and its
+// settle starts them: the take's cut then has no place, never "nothing changed", and so has one
+// whose .tmp is not complete, cut in its stopped pass.
 func TestActivityOfTakesCutOff(t *testing.T) {
 	t.Parallel()
 	s, host := activitySetup(t)
@@ -1475,6 +1476,8 @@ func TestActivityOfTakesCutOff(t *testing.T) {
 	}
 	record(activity.KindSnapshot, "1764597611.000001", "20261130090001")
 	write(t, filepath.Join(snaps, "20261130090001.tmp", "data", "db.tar"), "half", 0o600)
+	write(t, filepath.Join(snaps, "20261130090001.tmp", remote.SnapshotManifest), "format\t1\nkind\tmanual\n", 0o600)
+	write(t, filepath.Join(snaps, "20261130090001.tmp", images.ListFile), "", 0o600)
 	record(activity.KindSnapshot, "1764597611.000002", "20261130090002")
 	write(t, filepath.Join(base, remote.SyncStateFile), "snapshot 20261130090002 db\n", 0o644)
 	record(activity.KindReleaseSnapshot, "1764597611.000003", "20261130090003")
@@ -1496,6 +1499,13 @@ func TestActivityOfTakesCutOff(t *testing.T) {
 	before = len(activityLines(t, host))
 	if out, code := s.run(nil, "@prod", "--snapshot"); code != 0 || cuts(before) != "6 cut" {
 		t.Errorf("a take after a settle started a cut take's stops (%d): %q\n%s", code, cuts(before), out)
+	}
+	// Cut in its stopped pass, its .tmp not complete, its stops started by a settle first.
+	record(activity.KindSnapshot, "1764597611.000007", "20261130090007")
+	write(t, filepath.Join(snaps, "20261130090007.tmp", "data", "db.tar"), "half", 0o600)
+	before = len(activityLines(t, host))
+	if out, code := s.run(nil, "@prod", "--snapshot"); code != 0 || cuts(before) != "7 cut, snapshot-dropped 20261130090007" {
+		t.Errorf("a take cut in its stopped pass, its stops started by a settle (%d): %q\n%s", code, cuts(before), out)
 	}
 }
 
