@@ -157,10 +157,14 @@ An `--import` on a target is an `import`, naming its `service`, and
 is one too, in the op of the sync or the command that runs the hook.
 Before its first write an import changes nothing: refused, `cancelled`
 (interrupted, or its session gone before the data or the go to write
-it came), or `failed` with what it stopped started again. From its first
-write it marks the environment (a `marked` note) and any failure is
-`failed`, step `write`; its data in, what did not start again is noted
-`left-down` and its end is `live-services-down`, the mark kept. One cut
+it came), or `failed` with what it stopped started again; what of that
+did not start again is noted `left-down`, its end `failed` in its
+`start` step. From its first write it marks the environment (a `marked`
+note) and a failure is `failed` in its step: `write` while it writes,
+`land` when what runs on its data could not be worked out, `start` when
+what it brought up for itself did not stop again. Its data in, what did
+not start again is noted `left-down` and its end is
+`live-services-down`, the mark kept. One cut
 off is ended `cut` by its own script, in its write (`data`) where its
 mark is there, else with what it stopped left down or before it stopped
 anything.
