@@ -82,7 +82,7 @@ func runSyncPush(cwd string, args []string) int {
 	defer kept()
 	// The push's activity, on the parent's environment, named by the child's address: every
 	// return from here ends it (op.exit, op.ok, op.leftDown).
-	op := startOp(projectDir, base, activity.KindPush, func(l *activity.Line) { l.Child = os.Getenv(remote.SyncToTargetEnv) })
+	op := startOp(projectDir, base, activity.KindPush, func(l *activity.Line) { setSides(l, "", os.Getenv(remote.SyncToTargetEnv)) })
 	op.phase = pushCheck
 
 	in, err := pushChecks(ctx, cwd, projectDir, reset)

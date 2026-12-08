@@ -57,6 +57,18 @@ func activityLine(kind, phase string) activity.Line {
 		From: sshFrom(os.Getenv("SSH_CONNECTION")), Pid: os.Getpid(), Boot: bootIDOf(deployUserHost())}
 }
 
+// setSides fills l's parent and child, the other side of a sync by its resolved address, each
+// only where it reads as one (remote.IsAddress): a value a session or another server sent that
+// does not is dropped, the line still written.
+func setSides(l *activity.Line, parent, child string) {
+	if remote.IsAddress(parent) {
+		l.Parent = parent
+	}
+	if remote.IsAddress(child) {
+		l.Child = child
+	}
+}
+
 // sshFrom is the client's address and port in SSH_CONNECTION's value (client address, client
 // port, server address, server port), "" for none.
 func sshFrom(conn string) string {

@@ -108,7 +108,8 @@ func activityStart(args []string) int {
 		return remote.ActivityOffExit
 	}
 	l := activityLine(words[0], activity.PhaseStart)
-	l.T, l.Pid, l.Env, l.Release, l.Snapshot, l.Parent, l.V = activity.Time(time.Now()), activityPid(opts["pid"]), opts["env"], opts["release"], opts["snapshot"], opts["parent"], version
+	l.T, l.Pid, l.Env, l.Release, l.Snapshot, l.V = activity.Time(time.Now()), activityPid(opts["pid"]), opts["env"], opts["release"], opts["snapshot"], version
+	setSides(&l, opts["parent"], "")
 	record := opts["record"]
 	if activity.WriteRecord(record+activity.NewSuffix, l) != nil || os.Rename(record+activity.NewSuffix, record) != nil {
 		// No record: no start either, and nothing ends it.
@@ -188,7 +189,8 @@ func activityNote(args []string) int {
 		return usage(nil, cli.UsageError{Flag: remote.ActivityWriteFlag + " note", Word: words[0], Usage: activityWriteUsage})
 	}
 	l := activityLine(words[0], activity.PhaseNote)
-	l.Env, l.Release, l.Role, l.Down, l.Mark, l.Parent = opts["env"], opts["release"], opts["role"], strings.Fields(opts["down"]), opts["mark"], opts["parent"]
+	l.Env, l.Release, l.Role, l.Down, l.Mark = opts["env"], opts["release"], opts["role"], strings.Fields(opts["down"]), opts["mark"]
+	setSides(&l, opts["parent"], "")
 	if pid := activityPid(opts["pid"]); pid != 0 {
 		l.Pid = pid
 	}
@@ -219,7 +221,8 @@ func activityOneLine(args []string) int {
 		return usage(nil, cli.UsageError{Flag: remote.ActivityWriteFlag + " line", Word: words[0], Usage: activityWriteUsage})
 	}
 	l := activityLine(words[0], activity.PhaseEnd)
-	l.Env, l.Result, l.Parent = opts["env"], opts["result"], opts["parent"]
+	l.Env, l.Result = opts["env"], opts["result"]
+	setSides(&l, opts["parent"], "")
 	l.SetChanged(strings.Fields(opts["changed"]))
 	if pid := activityPid(opts["pid"]); pid != 0 {
 		l.Pid = pid
@@ -588,7 +591,7 @@ func markNote(base, kind string, m *remote.Incomplete) {
 		case remote.IncompleteRestore:
 			l.Snapshot = m.From
 		default:
-			l.Parent = m.From
+			setSides(l, m.From, "")
 		}
 	})
 }

@@ -267,7 +267,8 @@ func TestCutLinesLeftByOwner(t *testing.T) {
 
 // A note is a line alone, in its script's operation (its pid): an upload's carries what the
 // release's record says of its checkout; a mark's its code and what it is from. A start names
-// a sync's parent, and an --inherit's one line is an end with no start, its keys its changed.
+// a sync's parent, and an --inherit's one line is an end with no start, its keys its changed; a
+// parent that is no address is dropped, its line still written.
 func TestActivityWriteNotes(t *testing.T) {
 	t.Parallel()
 	env, host := activityHost(t)
@@ -288,7 +289,7 @@ func TestActivityWriteNotes(t *testing.T) {
 		{"note", activity.KindMarked, "--env", "shop/dev", "--pid", "4242", "--mark", activity.MarkCopy, "--parent", "vm1:prod"},
 		{"start", activity.KindSync, "--record", record, "--pid", "4242", "--env", "shop/dev", "--parent", "vm1:prod"},
 		{"line", activity.KindInherit, "--env", "shop/dev", "--pid", "4243", "--result", activity.ResultOK, "--exit", "0", "--parent", "vm1:prod", "--changed", "A B"},
-		{"line", activity.KindInherit, "--env", "shop/dev", "--pid", "4243", "--result", activity.ResultBusy, "--exit", "75", "--parent", "vm1:prod"},
+		{"line", activity.KindInherit, "--env", "shop/dev", "--pid", "4243", "--result", activity.ResultBusy, "--exit", "75", "--parent", "vm1:prod\n{\"x\":1}"},
 	} {
 		if out, code := activityWrite(t, env, args...); code != 0 || out != "" {
 			t.Fatalf("%v (%d): %q", args, code, out)
@@ -298,7 +299,7 @@ func TestActivityWriteNotes(t *testing.T) {
 	if len(ls) != 4 || ls[0].Msg != "marked: the copy from vm1:prod did not complete" || ls[0].Pid != 4242 ||
 		ls[1].Phase != activity.PhaseStart || ls[1].Parent != "vm1:prod" || ls[1].Msg != "the sync from vm1:prod started" ||
 		ls[2].Phase != activity.PhaseEnd || ls[2].Pid != 4243 || ls[2].Exit != nil || strings.Join(ls[2].Changed, " ") != "A B" || ls[2].Msg != "inherited from vm1:prod: A, B" ||
-		ls[3].Result != activity.ResultBusy || ls[3].Exit == nil || *ls[3].Exit != 75 {
+		ls[3].Result != activity.ResultBusy || ls[3].Exit == nil || *ls[3].Exit != 75 || ls[3].Parent != "" {
 		t.Errorf("%+v", ls)
 	}
 	for _, args := range [][]string{{}, {"later"}, {"start", "nothing", "--record", "x", "--pid", "2"}, {"end", "--record", "x", "--result", "maybe"}, {"note", activity.KindRelease}, {"set", "step", "x", "--record", "y"},
