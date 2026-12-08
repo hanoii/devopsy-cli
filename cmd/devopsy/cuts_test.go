@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"hash/fnv"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -184,11 +186,17 @@ func TestLeftDownStartFailsStaysRecorded(t *testing.T) {
 // push each), its own or the next lock-taker's cut. A data operation is cut
 // the same way, a take's own cut ended by the next take, which holds the
 // snapshot lock its sweep needs. Hundreds of runs, so only when
-// DEVOPSY_TEST_CUTS is set (e2e.yml).
+// DEVOPSY_TEST_CUTS is set (e2e.yml): 1 runs them all, <k>/<n> the k-th of
+// n shares (cutShare), so that jobs side by side each run one.
 func TestActivationCuts(t *testing.T) {
 	t.Parallel()
-	if os.Getenv("DEVOPSY_TEST_CUTS") == "" {
+	gate := os.Getenv("DEVOPSY_TEST_CUTS")
+	if gate == "" {
 		t.Skip("DEVOPSY_TEST_CUTS is not set")
+	}
+	mine, err := cutShare(gate)
+	if err != nil {
+		t.Fatal(err)
 	}
 	how := []string{"fail"}
 	if runtime.GOOS == "linux" {
@@ -283,7 +291,11 @@ func TestActivationCuts(t *testing.T) {
 		t.Logf("%s: %d calls", name, calls)
 		for _, h := range how {
 			for at := 1; at <= calls; at++ {
-				t.Run(fmt.Sprintf("%s/%s/%d", name, h, at), func(t *testing.T) {
+				sub := fmt.Sprintf("%s/%s/%d", name, h, at)
+				if !mine(sub) {
+					continue
+				}
+				t.Run(sub, func(t *testing.T) {
 					t.Parallel()
 					s, host := setup(t, m.config)
 					args := m.args(s)
@@ -385,6 +397,69 @@ func TestActivationCuts(t *testing.T) {
 					}
 				})
 			}
+		}
+	}
+}
+
+// cutShare reads DEVOPSY_TEST_CUTS: 1, every cut; <k>/<n>, the cuts whose subtest's name
+// hashes to the k-th of n shares, by the name alone, so jobs that count a mode's calls apart
+// never skip or repeat another mode's cuts.
+func cutShare(gate string) (func(name string) bool, error) {
+	if gate == "1" {
+		return func(string) bool { return true }, nil
+	}
+	ks, ns, ok := strings.Cut(gate, "/")
+	k, kerr := strconv.Atoi(ks)
+	n, nerr := strconv.Atoi(ns)
+	if !ok || kerr != nil || nerr != nil || n < 1 || k < 1 || k > n {
+		return nil, fmt.Errorf("DEVOPSY_TEST_CUTS=%q: 1, or <k>/<n> with 1 <= k <= n", gate)
+	}
+	return func(name string) bool {
+		h := fnv.New32a()
+		_, _ = h.Write([]byte(name))
+		return int(h.Sum32()%uint32(n)) == k-1
+	}, nil
+}
+
+// The shares of DEVOPSY_TEST_CUTS hold every cut once, and nearly as many each.
+func TestCutShares(t *testing.T) {
+	t.Parallel()
+	all, err := cutShare("1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shares []func(string) bool
+	for k := 1; k <= 2; k++ {
+		mine, err := cutShare(fmt.Sprintf("%d/2", k))
+		if err != nil {
+			t.Fatal(err)
+		}
+		shares = append(shares, mine)
+	}
+	counts := make([]int, len(shares))
+	for _, mode := range []string{"release", "take", "import"} {
+		for _, h := range []string{"fail", "kill"} {
+			for at := 1; at <= 100; at++ {
+				name := fmt.Sprintf("%s/%s/%d", mode, h, at)
+				in := 0
+				for i, mine := range shares {
+					if mine(name) {
+						in++
+						counts[i]++
+					}
+				}
+				if in != 1 || !all(name) {
+					t.Errorf("%s is in %d shares", name, in)
+				}
+			}
+		}
+	}
+	if counts[0] < 250 || counts[1] < 250 {
+		t.Errorf("shares of 600 cuts: %v", counts)
+	}
+	for _, bad := range []string{"0/2", "3/2", "x", "1/0", "2"} {
+		if _, err := cutShare(bad); err == nil {
+			t.Errorf("DEVOPSY_TEST_CUTS=%s taken", bad)
 		}
 	}
 }
