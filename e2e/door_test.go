@@ -1471,7 +1471,7 @@ docker exec doorclaim-reg sh -c 'for f in $(find /var/lib/registry -path "*/blob
 			t.Errorf("%s made another's image this project's (%d):\n%s", what, code, out)
 		}
 	}
-	refused("a registry serving only a manifest", reg+"/evil/x:1", "did not serve")
+	refused("a registry serving only a manifest", reg+"/evil/x:1", "refused the image's content")
 	// The second forgery: the claimant's config naming the victim's diff_ids, over junk.
 	forged, code := doorRoot(t, `set -e
 r=https://`+reg+` n=evil/b
