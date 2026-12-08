@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -43,5 +45,42 @@ func TestReview4MythosAnImportKilledPastItsStopOwnsItsStops(t *testing.T) {
 	}
 	if left := fakeDown(s, "shop-prod"); len(left) > 0 || readMark(base) != nil {
 		t.Errorf("its script left %v down and the mark %+v: it wrote nothing\n%s", left, readMark(base), out.String())
+	}
+}
+
+// Review 4 bug: an import that brought its service up for itself (a custom stream that was down
+// before), ended before its first write (its session gone), and whose stop of that service then
+// fails, ends cancelled: before() reads what bringBack left down but drops its exit, so the
+// failure of down() is said and then forgotten. Past the write the same failure ends the import
+// failed in its start (complete); before it, the end says nothing changed while the service the
+// import started may still run.
+func TestReview4MythosAnImportCancelledWhoseOwnUpStaysUpIsNoCancel(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	caps := filepath.Join(s.dot, "capabilities", "data")
+	write(t, filepath.Join(caps, "export"), "#!/bin/sh\necho \"dump of $1\"\n", 0o755)
+	write(t, filepath.Join(caps, "import"), "#!/bin/sh\ncat >/dev/null\n", 0o755)
+	s.releaseProd(nil)
+	s.labels("FAKE_DB=stream")
+	// Both down before it: nothing for its stop set to stop, and db its own to bring up and
+	// stop again.
+	write(t, s.log+".stopped.shop-prod", "app\ndb\n", 0o644)
+	prod := filepath.Join(s.root, "shop", "prod", "current")
+	before := len(activityLines(t, host))
+	// Its session ends before the go to write: no byte after its end line.
+	cmd := exec.Command(binary, "--import", "db", "--yes")
+	cmd.Dir, cmd.Stdin = prod, bytes.NewReader([]byte("dump of db\nEND"))
+	cmd.Env = append(append([]string{}, s.env...), "PWD="+prod, "COMPOSE_PROJECT_NAME=shop-prod", remote.ImportEndEnv+"=END", "FAIL_STOP=shop-prod")
+	out, _ := cmd.CombinedOutput()
+	d, _ := s.logs()
+	if !strings.Contains(d, " up -d --wait --no-deps db") || !strings.Contains(d, " stop db") {
+		t.Fatalf("the import neither brought db up nor stopped it again: the case is not staged\n%s\n%s", out, d)
+	}
+	end := syncEnd(activityLines(t, host)[before:], activity.KindImport, "shop/prod")
+	if end == nil {
+		t.Fatalf("no end of the import:\n%s", out)
+	}
+	if end.Result == activity.ResultCancelled {
+		t.Errorf("an import whose stop of the service it brought up failed ends %s (%q): what it started may still run\n%s", end.Result, end.Msg, out)
 	}
 }
