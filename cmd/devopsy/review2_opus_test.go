@@ -119,3 +119,34 @@ func TestReview2OpusLevelEditSweepsItsTargetsDestroyAgainstTheLevel(t *testing.T
 		t.Errorf("a destroy of prod cut while it removed prod's directory, swept by an edit of the project's variables (prod's lock not held), ends at %q: %q", e.At, e.Msg)
 	}
 }
+
+// Bug (review 2): a destroy cut before its gate (its record holds no at: it took nothing down),
+// whose environment another removed afterwards (a destroy that ran while what the cut one
+// started still held its record's lock, or a removal by hand), is swept by the next destroy,
+// which finds no environment, at removed: "once the environment was removed: its uid may not
+// be freed", a removal it never made. destroyAt reads gone for removed whatever the record
+// says of its gate: the place comes from a directory others change, not from the destroy's own
+// progress.
+func TestReview2OpusDestroyCutBeforeItsGateSweptAsRemoved(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	// The environment removed by another destroy, after the cut one's record was left.
+	if out, code := s.run(nil, "@prod", "--destroy", "--yes"); code != 0 {
+		t.Fatalf("destroy (%d):\n%s", code, out)
+	}
+	dead := goneProcess(t)
+	write(t, filepath.Join(destroysOf(s, "prod"), activity.RecordName(activity.KindDestroy, dead)),
+		`{"t":"`+activity.Time(time.Now().Add(-time.Minute))+`","op":"1764597611.3fa2c1","kind":"destroy","phase":"start","env":"shop/prod","pid":`+strconv.Itoa(dead)+"}\n", 0o600)
+	before := len(activityLines(t, host))
+	if out, code := s.run(nil, "@prod", "--destroy", "--yes"); code != 0 {
+		t.Fatalf("the next destroy (%d):\n%s", code, out)
+	}
+	e := destroyEndOf(activityLines(t, host)[before:], dead)
+	if e == nil || e.Result != activity.ResultCut {
+		t.Fatalf("the destroy cut before its gate, swept by the next destroy: %+v", e)
+	}
+	if e.At == activity.AtRemoved {
+		t.Errorf("a destroy cut before its gate, its environment removed by another since, ends at %q: %q", e.At, e.Msg)
+	}
+}
