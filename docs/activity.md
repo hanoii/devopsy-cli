@@ -116,8 +116,9 @@ the operation itself on any exit; the session's watcher, `cancelled`,
 when the session drops before the switch; or, for one killed outright,
 the next command that locks the environment, `cut`. A refusal before the
 lock (another release running, a wait for it given up) writes nothing:
-a release that stops there has its upload's note alone; a sync's wait
-given up ends it `busy`. In the rare case
+a release that stops there has its upload's note alone; its holder's wait
+given up ends it `busy`; the wait of its inherited variables' write,
+before it, writes nothing (exit 75). In the rare case
 of a writer killed while it writes the end, the operation keeps its
 `start` and no end, which the view says.
 
@@ -132,7 +133,9 @@ child's to decide: the push's `ok` says the copy went, the child's end
 what came of it. Interrupted before anything was copied, both end
 `cancelled`. A release that syncs is one `release`, its start naming its
 `parent`, its failure step `sync` where the sync failed. A push cut off
-is ended `cut` by the next push or export from that parent, or the next command that locks it.
+is ended `cut` by the next push or export from that parent, or the next command that locks it;
+with nothing left stopped on the parent, its words leave what reached
+the child to the child's own end.
 
 ## Kinds
 

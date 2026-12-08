@@ -545,6 +545,10 @@ func syncCutWords(l Line) string {
 	case AtStopped:
 		return s + " was cut off with what it stopped down: the next release, sync, import or snapshot here starts it"
 	case AtBefore:
+		if l.Kind == KindPush {
+			// The child decides what its copy wrote: a push cut off says only what it left here.
+			return s + " was cut off with nothing left stopped: what reached the child, its own end says"
+		}
 		return s + " was cut off before anything was copied: nothing changed"
 	}
 	return s + " was cut off"
