@@ -175,3 +175,21 @@ func TestReview1MythosSweepOfAHoldersStopsUnderAnothersMark(t *testing.T) {
 		t.Errorf("a holder cut with what it stopped down, under an import's mark: at %q, %q; want %q", l.At, l.Msg, activity.AtStopped)
 	}
 }
+
+// Bug: the sweep takes a sync's files no holder settled for the swept holder's own whatever
+// sync they name (ownMark, a mark with no code), though the files' first line names their sync
+// by its id, the holder's op. A holder now starts before its lock wait, so a reboot leaves a
+// record of one that never held the lock beside the one cut in its copy, and both end cut "in
+// its copy". The same holds for a mark by its file's time: one the lock's holder wrote while
+// this holder waited is newer than this holder's start.
+func TestReview1MythosSweepOfAHolderOverAnotherSyncsFiles(t *testing.T) {
+	t.Parallel()
+	env, host := activityHost(t)
+	base := t.TempDir()
+	// Another sync's claim of the child, by its id: its holder was cut in its copy.
+	write(t, filepath.Join(base, remote.SyncStartedFile), "vm1:prod 1764500000.000001\n", 0o600)
+	l := sweptRecord(t, env, host, base, activity.KindSync, time.Now().Add(-time.Minute), `,"op":"1764597611.3fa2c1","parent":"vm1:prod"`)
+	if l.At == activity.AtData {
+		t.Errorf("a holder cut waiting for the lock, another sync's files (1764500000.000001) on the child: at %q, %q; want %q", l.At, l.Msg, activity.AtBefore)
+	}
+}
