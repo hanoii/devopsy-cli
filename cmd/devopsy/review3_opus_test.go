@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -71,5 +72,46 @@ func TestReview3OpusBusyEndsWith75(t *testing.T) {
 		if code := failErr(err); (result == activity.ResultBusy) != (code == remote.LockGaveUpExit) {
 			t.Errorf("%v: ends %s with exit %d: busy is exit %d, and exit %d busy", err, result, code, remote.LockGaveUpExit, remote.LockGaveUpExit)
 		}
+	}
+}
+
+// Review 3 bug: a cut that stopped nothing on a partly synced child still owns the sync's stops
+// when the sync's partial recorded them as plain stop lines: endWriters stops what ran on the
+// imported data (recordStops, no own line), and cutStops drops only own lines, so an export
+// killed before it stopped anything is swept stopped under the mark, never before (Decided 59).
+func TestReview3OpusACutOwnsNoStopTheSyncsPartialRecorded(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	caps := filepath.Join(s.dot, "capabilities", "data")
+	write(t, filepath.Join(caps, "export"), "#!/bin/sh\necho \"dump of $1\"\n", 0o755)
+	// db's import fails: the copy does not complete, and the partial ends what ran on db.
+	write(t, filepath.Join(caps, "import"), "#!/bin/sh\ncat >/dev/null\nexit 1\n", 0o755)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	s.labels("FAKE_DB=stream")
+	out, code := s.run(nil, "@dev", "--sync", "--yes")
+	dev := filepath.Join(s.root, "shop", "dev")
+	rec, _ := readSyncRecord(filepath.Join(dev, "current"))
+	if m := readMark(dev); code == 0 || m == nil || len(rec.stops) == 0 || len(rec.own) > 0 {
+		t.Fatalf("a sync whose db import failed (%d) left the mark %+v and the record's stops %v, own %v: the case is not staged\n%s", code, m, rec.stops, rec.own, out)
+	}
+	// An export of db killed outright in its checks, before it stopped anything: its record alone.
+	dead := goneProcess(t)
+	write(t, filepath.Join(dev, activity.RecordName(activity.KindExport, dead)), `{"t":"2026-12-01T14:02:11.412Z","op":"1764597611.000009","kind":"export","phase":"start","env":"shop/dev","service":"db","pid":`+strconv.Itoa(dead)+"}\n", 0o600)
+	before := len(activityLines(t, host))
+	_, said, _ := s.runIO(nil, nil, "@dev", "--export", "app")
+	var cut *activity.Line
+	for _, l := range activityLines(t, host)[before:] {
+		if l.Kind == activity.KindExport && l.Phase == activity.PhaseEnd && l.Result == activity.ResultCut && l.Pid == dead {
+			cut = &l
+		}
+	}
+	if cut == nil {
+		t.Fatalf("the next export swept no cut export:\n%s", said)
+	}
+	if cut.At != activity.AtBefore {
+		t.Errorf("an export killed before it stopped anything, on a child whose sync's partial stopped %v: cut at %q (mark %q), %q; want %q", rec.stops, cut.At, cut.Mark, cut.Msg, activity.AtBefore)
 	}
 }
