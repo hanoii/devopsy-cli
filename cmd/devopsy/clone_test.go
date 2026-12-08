@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -158,7 +159,8 @@ func TestCloneStreamExportToldWhatIsStopped(t *testing.T) {
 // A push cancelled during the reflink check (cloneCheck: a docker run,
 // then du over the data; Ctrl-C or the session gone kills its container)
 // finds reflinks false, and stops nothing: the parent's db stays up once
-// the push's context is done, and the push exits 130, as every interrupt does.
+// the push's context is done, and the push exits remote.PushRefusedExit, as every cancel of
+// it does: the sync's other ends say no more of it.
 func TestCloneCheckCancelStopsNothing(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
@@ -206,8 +208,8 @@ func TestCloneCheckCancelStopsNothing(t *testing.T) {
 			t.Fatalf("the push never ended:\n%s", readString(s.log))
 		}
 	}
-	if !strings.Contains(readString(exits), "push 130\n") {
-		t.Errorf("a push cancelled during its reflink check does not exit 130:\n%s", readString(exits))
+	if !strings.Contains(readString(exits), "push "+strconv.Itoa(remote.PushRefusedExit)+"\n") {
+		t.Errorf("a push cancelled during its reflink check does not exit %d:\n%s", remote.PushRefusedExit, readString(exits))
 	}
 }
 
