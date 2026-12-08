@@ -271,14 +271,14 @@ func TestActivitySweepSyncs(t *testing.T) {
 }
 
 // What an operation cut off left stopped is read per owner (remote.CutLines' left lines): the
-// sweep reads the record's stop lines, a take's and a sync's own apart, --status them joined,
+// sweep reads the record's stop lines, a take's and each sync's own apart, --status them joined,
 // each service once.
 func TestCutLinesLeftByOwner(t *testing.T) {
 	t.Parallel()
 	base := t.TempDir()
-	write(t, filepath.Join(base, remote.SyncStateFile), "stop db\nstop app\nown 1764597611.3fa2c1 db\nsnapshot 20261201000000 web\nsnapshot 20261201000000 db\n", 0o600)
+	write(t, filepath.Join(base, remote.SyncStateFile), "stop db\nstop app\nown 1764597611.3fa2c1 db\nown 1764500000.000001 app\nsnapshot 20261201000000 web\nsnapshot 20261201000000 db\n", 0o600)
 	h := sweepState(base)
-	if strings.Join(h.leftStops, " ") != "db app" || h.leftOwnID != "1764597611.3fa2c1" || strings.Join(h.leftOwn, " ") != "db" ||
+	if strings.Join(h.leftStops, " ") != "db app" || len(h.leftOwn) != 2 || strings.Join(h.leftOwn["1764597611.3fa2c1"], " ") != "db" || strings.Join(h.leftOwn["1764500000.000001"], " ") != "app" ||
 		h.leftSnapID != "20261201000000" || strings.Join(h.leftSnaps, " ") != "web db" || h.left != "db app web" {
 		t.Errorf("%+v", h)
 	}

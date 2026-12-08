@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -391,14 +392,14 @@ func sweptAt(base string, start activity.Line, state envState) (at, prev, mark s
 			return activity.AtData, "", ""
 		case start.Op != "" && state.syncedID == start.Op:
 			return activity.AtCopied, "", ""
-		case state.leftOwnID != "" && state.leftOwnID == start.Op:
+		case start.Op != "" && len(state.leftOwn[start.Op]) > 0:
 			return stoppedUnder(state)
 		}
 		return activity.AtBefore, "", ""
 	case activity.KindPush, activity.KindExport:
 		// The parent's, or the environment an export reads: it changes no data there, and its own
 		// stops are plain stop lines.
-		if len(state.leftStops) > 0 {
+		if len(cutStops(start, state)) > 0 {
 			return stoppedUnder(state)
 		}
 		return activity.AtBefore, "", ""
@@ -411,7 +412,7 @@ func sweptAt(base string, start activity.Line, state envState) (at, prev, mark s
 		switch m := state.mark; {
 		case m.IsImport() && start.Op != "" && m.Op == start.Op && m.From == start.Service:
 			return activity.AtData, "", ""
-		case len(state.leftStops) > 0:
+		case len(cutStops(start, state)) > 0:
 			return stoppedUnder(state)
 		case m != nil && start.Op != "" && (m.Op == start.Op || state.filesID == start.Op):
 			return "", "", ""
@@ -467,7 +468,7 @@ func sweptAt(base string, start activity.Line, state envState) (at, prev, mark s
 	switch {
 	case ownMark(start, state):
 		return activity.AtData, "", ""
-	case len(state.leftStops) > 0 || len(state.leftSnaps) > 0 && !takesLines(base, state.leftSnapID):
+	case len(cutStops(start, state)) > 0 || len(state.leftSnaps) > 0 && !takesLines(base, state.leftSnapID):
 		// Stopped by an operation, never a take's lines; make lines are a finish's, which stopped
 		// nothing.
 		return stoppedUnder(state)
@@ -475,6 +476,21 @@ func sweptAt(base string, start activity.Line, state envState) (at, prev, mark s
 		return "", "", ""
 	}
 	return activity.AtBefore, "", ""
+}
+
+// cutStops is what of the record's stop lines a cut operation other than a sync's holder may
+// have stopped itself: never a service an own line gives to a sync of another id (that sync's,
+// which its mark keeps down), nor, for an import, to its own op's (a hook's import shares its
+// sync's id, and its own stops are plain lines).
+func cutStops(start activity.Line, state envState) []string {
+	return slices.DeleteFunc(slices.Clone(state.leftStops), func(name string) bool {
+		for id, names := range state.leftOwn {
+			if (id != start.Op || start.Kind == activity.KindImport) && slices.Contains(names, name) {
+				return true
+			}
+		}
+		return false
+	})
 }
 
 // stoppedUnder is the place of a cut that left what it stopped down, read from its own lines
