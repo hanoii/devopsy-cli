@@ -199,3 +199,20 @@ func TestVarsHelpOptions(t *testing.T) {
 		}
 	}
 }
+
+// Help writes a placeholder in <> (`[<service>]`, `<KEY>...`), a repeated one too (`[<args>...]`):
+// one notation for what is never a literal word, so none is written bare, in the bare help,
+// --debug's or a remote command's.
+func TestHelpWritesRepeatedPlaceholdersInAngles(t *testing.T) {
+	t.Parallel()
+	bare := regexp.MustCompile(`\[[a-z][a-z ]*\.\.\.\]`)
+	helps := map[string]string{"devopsy --help": Usage(""), "--debug --help": DebugHelp}
+	for flag, h := range RemoteCommandHelp {
+		helps[flag] = h
+	}
+	for name, h := range helps {
+		for _, m := range bare.FindAllString(h, -1) {
+			t.Errorf("%s writes the placeholder %s bare", name, m)
+		}
+	}
+}

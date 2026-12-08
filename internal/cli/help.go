@@ -1161,9 +1161,9 @@ func Usage(projectDir string) string {
 	b.WriteString(`devopsy: docker compose for projects with a .devopsy/ directory.
 
 Usage:
-  devopsy [@<target>] <command> [args...]   a project command, else compose's
-  devopsy [@<target>] --<flag>              devopsy's own, below
-  devopsy [@<target>] -- <args>             docker compose <args>, always
+  devopsy [@<target>] <command> [<args>...]   a project command, else compose's
+  devopsy [@<target>] --<flag>                devopsy's own, below
+  devopsy [@<target>] -- <args>               docker compose <args>, always
 
 Where each runs:
     @t   on a target: @[<server>:][<instance>/]<environment>, or an alias
