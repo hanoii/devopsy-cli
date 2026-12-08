@@ -257,7 +257,8 @@ func activitySweep(args []string) int {
 // --status finds it (sweptAt); a record's name around it that a process gone left is removed
 // with no line. The record of self (the caller's own, or the script's it runs under) is skipped:
 // its lock is held by the caller, and Locked would try it for its whole hold. By its name, never
-// a pid alone: another's record of a pid reused is no caller's.
+// a pid alone: another's record of a pid reused is no caller's. Its caller catches or ignores
+// signals first (interruptible, runActivityWrite), so none cuts an end halfway.
 //
 // Under the snapshot lock (snapshots) it takes the records of a take and of a release snapshot's
 // tars (snapshotKind) and only those, under any other lock every other: what a snapshot left

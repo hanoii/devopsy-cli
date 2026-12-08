@@ -3148,6 +3148,53 @@ func TestRestoreRefusedStartsReleaseSnapshotSet(t *testing.T) {
 	}
 }
 
+// The leftovers step, the first act of a snapshot lock's holder, settles what an earlier take
+// left to its end whatever signal comes (interruptible, set before it): a take cut after its
+// stopped pass is finished from its clone, its record's end and its note written whole, though a
+// TERM came while it tarred; killed there, it would leave a .tmp half tarred and an end half done.
+func TestSnapshotLeftoversGoOnThroughASignal(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	snaps := filepath.Join(s.root, "shop", "prod", "snapshots")
+	reflink := []string{"FAKE_REFLINK=1"}
+	out, code := s.run(reflink, "@prod", "--snapshot")
+	m := snapshotID.FindStringSubmatch(out)
+	if code != 0 || m == nil {
+		t.Fatalf("take (%d):\n%s", code, out)
+	}
+	cut := remote.NextReleaseID(time.Now(), manualSnapshots(snapshotPaths{snaps: snaps}))
+	if out, err := exec.Command("cp", "-a", filepath.Join(snaps, m[1]), filepath.Join(snaps, cut+".tmp")).CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	tars, _ := filepath.Glob(filepath.Join(snaps, cut+".tmp", "data", "*.tar.zst"))
+	for _, f := range tars {
+		os.Remove(f)
+	}
+	clone := filepath.Join(snaps, ".clone", cut)
+	write(t, filepath.Join(clone, "mnt", "storage", "file.txt"), "cloned\n", 0o644)
+	write(t, filepath.Join(clone, "mnt", "db", "ibdata"), "rows\n", 0o644)
+	write(t, filepath.Join(clone, remote.SnapshotComplete), cut+"\n", 0o600)
+	hold := filepath.Join(t.TempDir(), "tar")
+	prod := filepath.Join(s.root, "shop", "prod", "current")
+	cmd := exec.Command(binary, remote.SnapshotStepFlag, "leftovers")
+	cmd.Dir = prod
+	cmd.Env = append(append([]string{}, s.env...), "PWD="+prod, "COMPOSE_PROJECT_NAME=shop-prod", "FAKE_REFLINK=1", "FAKE_RUN_WAIT="+hold, "FAKE_RUN_WAIT_ON=-tar ")
+	var said bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &said, &said
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waitFile(t, hold, "the leftover's tar", startWait, func() string { return said.String() })
+	_ = cmd.Process.Signal(syscall.SIGTERM)
+	write(t, hold+".go", "", 0o644)
+	err := cmd.Wait()
+	if err != nil || !fileExists(filepath.Join(snaps, cut, remote.SnapshotManifest)) || fileExists(filepath.Join(snaps, cut+".tmp")) {
+		t.Errorf("the leftovers step signalled while it finished a take (%v): snapshot in place %v, .tmp left %v:\n%s", err,
+			fileExists(filepath.Join(snaps, cut, remote.SnapshotManifest)), fileExists(filepath.Join(snaps, cut+".tmp")), said.String())
+	}
+}
+
 // Where the data clones by reflinks, a take clones it while stopped (no
 // first pass, whatever its mirror setting), makes the tars from the clone
 // once the services are back, and removes the clone; a mirror left from

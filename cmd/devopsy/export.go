@@ -34,15 +34,16 @@ func runExport(cwd string, args []string) int {
 	}
 	base := filepath.Dir(cwd)
 	onTarget := cli.InRelease(projectDir)
+	ctx, stop := interruptible()
+	defer stop()
 	// On a target, what an operation cut off here left (killed outright) is ended first, as cut,
 	// under the sync lock ExportScript holds (the release lock held shared, no script sweeps),
-	// before this export's own record is made: no start replaces a record, and settleStops
-	// starts what one left stopped after its cut, as a push sweeps.
+	// signals caught so none cuts an end halfway, before this export's own record is made: no
+	// start replaces a record, and settleStops starts what one left stopped after its cut, as a
+	// push sweeps.
 	if onTarget {
 		sweepHeld(base, "", false)
 	}
-	ctx, stop := interruptible()
-	defer stop()
 	op := startOp(projectDir, base, activity.KindExport, func(l *activity.Line) { setService(l, name) })
 	op.phase = phaseCheck
 	if term.IsTerminal(int(os.Stdout.Fd())) {

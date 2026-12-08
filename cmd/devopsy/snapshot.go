@@ -241,6 +241,10 @@ func runSnapshotStep(cwd string, args []string) int {
 		if len(args) > 2 {
 			return usage(nil, cli.WordsError(remote.SnapshotStepFlag, args, "leftovers", "[<record>]"))
 		}
+		// Signals caught, none cuts a settle (an end, a rename, a tar) halfway: it runs to its
+		// end, and the take's script reads its watcher after it.
+		_, stop := interruptible()
+		defer stop()
 		if err := snapshotLeftovers(cwd, p, strings.Join(args[1:], "")); err != nil {
 			return failErr(err)
 		}
