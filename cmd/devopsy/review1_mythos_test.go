@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
@@ -115,5 +116,66 @@ func TestReview1MythosSweepTellsAnImportsMarkFromItsSyncs(t *testing.T) {
 		if l := ls[len(ls)-1]; slices.Contains(c.never, l.At) {
 			t.Errorf("a hook's import killed inside its sync, %s left: cut at %q, %q", c.what, l.At, l.Msg)
 		}
+	}
+}
+
+// Bug: a removal prunes the release snapshots whose release is gone whatever became of the ids
+// it was asked (runSnapshotsRemove's pruneGone), and ends by the asked ids alone: one refused
+// (the snapshot a restore that did not complete names) ends refused, "nothing removed", defined
+// as before anything changed, and one whose wait for the image lock gave up ends busy, exit 75,
+// "nothing changed", each after a snapshot went in that same operation, its snapshot-pruned note
+// between the start and that end.
+//
+// A removal that ends refused removed no snapshot.
+func TestReview1MythosRefusedRemovalRemovesNothing(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.snapshotted("prod", "true", false)
+	s.releaseProd(nil)
+	base := filepath.Join(s.root, "shop", "prod")
+	first := strings.TrimPrefix(s.current("prod"), "releases/")
+	before := len(activityLines(t, host))
+	if out, code := s.run(nil, "@prod", "--release"); code != 0 {
+		t.Fatalf("a second release (%d):\n%s", code, out)
+	}
+	s.waitReleaseTars()
+	// The release snapshot of the first release, taken by the second.
+	var held string
+	for _, l := range activityLines(t, host)[before:] {
+		if l.Kind == activity.KindReleaseSnapshot && l.Phase == activity.PhaseEnd && l.Release == first {
+			held = l.Snapshot
+		}
+	}
+	if held == "" || !fileExists(filepath.Join(base, "snapshots", held, remote.SnapshotManifest)) {
+		t.Fatalf("no release snapshot of %s in place: %q", first, held)
+	}
+	out, code := s.run(nil, "@prod", "--snapshot")
+	m := snapshotID.FindStringSubmatch(out)
+	if code != 0 || m == nil || !fileExists(filepath.Join(base, "snapshots", held, remote.SnapshotManifest)) {
+		t.Fatalf("a take (%d), the release snapshot kept:\n%s", code, out)
+	}
+	// The first release goes (as --releases remove takes it), and a restore of the take did not
+	// complete: its snapshot stays until one does.
+	if err := os.RemoveAll(filepath.Join(base, "releases", first)); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(base, remote.SyncIncompleteFile), remote.IncompleteLine("2026-11-30 09:00:00", m[1], remote.IncompleteRestore, "it failed", ""), 0o644)
+	before = len(activityLines(t, host))
+	out, _ = s.run(nil, "@prod", "--snapshots", "remove", "--yes", m[1])
+	var end *activity.Line
+	var pruned []string
+	for _, l := range activityLines(t, host)[before:] {
+		switch {
+		case l.Kind == activity.KindSnapshotRemove && l.Phase == activity.PhaseEnd:
+			end = &l
+		case l.Kind == activity.KindSnapshotPruned:
+			pruned = append(pruned, l.Snapshot)
+		}
+	}
+	if end == nil || end.Result != activity.ResultRefused {
+		t.Fatalf("a removal of the snapshot a restore's mark names ended %+v, not refused:\n%s", end, out)
+	}
+	if !fileExists(filepath.Join(base, "snapshots", held)) || len(pruned) > 0 {
+		t.Errorf("a removal ended refused (%q) removed snapshot %s, pruned %v:\n%s", end.Msg, held, pruned, out)
 	}
 }
