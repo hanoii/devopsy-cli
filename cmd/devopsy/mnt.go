@@ -602,7 +602,7 @@ func tellLoadKind(err error) {
 		return
 	}
 	if werr := os.WriteFile(loadKind, []byte(strconv.Itoa(kindExits[doorKindOf(err)])), 0o600); werr != nil {
-		report.Debug("the load's kind, for its listing: " + werr.Error())
+		report.SayErr(report.DebugLevel, fmt.Errorf("the load's kind, for its listing: %w", werr))
 	}
 }
 
