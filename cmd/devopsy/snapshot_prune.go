@@ -213,7 +213,7 @@ func releaseSnapshots(p snapshotPaths) []releaseSnapshot {
 // finished from the mirror, any other .tmp removed with its bookmarks, each
 // a note (snapshot-finished, snapshot-dropped).
 func snapshotLeftovers(cwd string, p snapshotPaths, self string) error {
-	sweepHeld(p.base, self, true)
+	sweepHeld(p.base, self, true, "")
 	note := func(kind, id string) {
 		goNote(p.base, kind, func(l *activity.Line) { l.Snapshot = id })
 	}

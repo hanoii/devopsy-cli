@@ -49,10 +49,18 @@ const StopperEnv = "DEVOPSY_INTERNAL_STOPPER"
 
 // act_ph is the phase the script is in, which a failure nothing named carries as its step.
 func activityHelpers(kind, env string) string {
-	return `act_rec="$base/` + activity.RecordPrefix + kind + `.$$"
+	return activityHelpersIn(kind, env, `"$base"`)
+}
+
+// activityHelpersIn is activityHelpers with the record in dir (a shell word), the environment's
+// base for every operation but a destroy, which removes it (DestroyScript): no directory there,
+// act_start writes nothing.
+func activityHelpersIn(kind, env, dir string) string {
+	return `act_rec=` + dir + `/` + activity.RecordPrefix + kind + `.$$
 ` + StopperEnv + `=` + kind + `.$$; export ` + StopperEnv + `
 act_started= act_r= act_step= act_prev= act_ph= act_left= act_down=
 act_start() {
+  [ -d ` + dir + ` ] || return 0
   # Made first in a subshell, whose failure is quiet, kept from other users (it holds the
   # session's claims, as the log does), then opened by a plain exec: an exec's own redirection
   # of stderr would stay the shell's, and macOS's sh (bash 3.2) loops for good on an exec in a

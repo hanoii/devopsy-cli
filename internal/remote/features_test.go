@@ -50,6 +50,26 @@ func TestExclusiveLockNeedsActivitySyncs(t *testing.T) {
 	}
 }
 
+// A destroy and a purge write their operation and notes: they need activity-removals, refused
+// before anything changes; a release's lock and a listing of what a destroy left do not.
+func TestRemovalsNeedActivityRemovals(t *testing.T) {
+	t.Parallel()
+	tg := &Target{Name: "prod", Host: "vm1", Path: "shop/prod", Levels: []Level{{Dir: "shop"}}}
+	for name, script := range map[string]string{
+		"a destroy": DestroyScript(tg, "shop-prod"),
+		"a purge":   LeftoverScript(tg, true),
+	} {
+		if needs := Needs(script); !slices.Contains(needs, ActivityRemovalsFeature) {
+			t.Errorf("%s needs %v, not %s", name, needs, ActivityRemovalsFeature)
+		}
+	}
+	for name, script := range map[string]string{"an exclusive release lock": releaseLock(false, false), "a leftover's listing": LeftoverScript(tg, false)} {
+		if needs := Needs(script); slices.Contains(needs, ActivityRemovalsFeature) {
+			t.Errorf("%s needs %s: %v", name, ActivityRemovalsFeature, needs)
+		}
+	}
+}
+
 // A take, a snapshot's export and its import write their operation, a take's and an import's
 // snapshot set in its record once given: they need activity-data, refused before anything
 // changes; a release does not.

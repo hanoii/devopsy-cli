@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -306,17 +307,21 @@ func activitySnapshot(age string) (shown, rest []activity.Entry, pos activity.Po
 	return shown, rest, pos, -1
 }
 
-// openRecords are the operations open in the deploy user's environments (deployEnvBases), each
-// as the reader prints it (activity.OpenLine): running while its record's lock is held, cut
-// once it is free (its operation killed, the next lock-taker's sweep to end it), a taken one
-// included (its end being written); a new one is none. A project user's tree holds none: its
-// scripts write no activity.
+// openRecords are the operations open in the deploy user's environments (deployEnvBases) and
+// its destroys' (destroyRecords, beside server.yaml), each as the reader prints it
+// (activity.OpenLine): running while its record's lock is held, cut once it is free (its
+// operation killed, the next lock-taker's sweep to end it), a taken one included (its end being
+// written); a new one is none. A project user's tree holds none: its scripts write no activity.
 func openRecords() []activity.Entry {
 	settings, err := remote.ReleaseSettings()
 	if err != nil {
 		return nil
 	}
 	bases, _ := deployEnvBases(settings.Root)
+	if root := destroyRecordsRoot(); root != "" {
+		dirs, _ := filepath.Glob(filepath.Join(root, "*"))
+		bases = append(bases, dirs...)
+	}
 	var es []activity.Entry
 	for _, base := range bases {
 		recs := activity.Records(base)

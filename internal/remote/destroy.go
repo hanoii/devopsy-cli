@@ -1,6 +1,9 @@
 package remote
 
-import "github.com/hanoii/devopsy-cli/internal/report"
+import (
+	"github.com/hanoii/devopsy-cli/internal/activity"
+	"github.com/hanoii/devopsy-cli/internal/report"
+)
 
 // What removes an environment, lists a project's environments, and asks the server about an
 // instance, a role and what a removal left.
@@ -13,12 +16,32 @@ import "github.com/hanoii/devopsy-cli/internal/report"
 // (img remove, under the server's image lock, taken
 // before anything goes: compose's down removes images too); then the
 // directory. A failure before the removal removes nothing.
+//
+// Its operation (destroy) keeps its record beside server.yaml (--activity-write records), since
+// the environment's directory goes with whatever is in it, and first sweeps what a destroy of
+// the same environment killed outright left there, worded by where that one was (destroyAt in
+// cmd/devopsy); the directory goes too once its end is written (act_post_end), when empty.
+// Refusals before its locks are refused, a lock given up busy, the gate's session gone
+// cancelled; past the gate (its record's at set, which a sweep of its cut reads) anything but
+// its end is failed, in its phase (data, images, remove, uid), never cancelled: what it took
+// down may be gone.
 func DestroyScript(t *Target, projectName string) string {
 	// The uid claim goes last, once the environment is gone, and with nothing left of it too, so
 	// a cut destroy's rerun frees it.
-	free := `devopsy ` + FreeUIDsFlag + ` "$base" || { devopsy --say error "the uid of $base is not freed: its --destroy frees it when run again"; exit 1; }
+	free := `act_ph=uid
+devopsy ` + FreeUIDsFlag + ` "$base" || { devopsy --say error "the uid of $base is not freed: its --destroy frees it when run again"; exit 1; }
 `
-	return "set -eu\n" + basePrelude(t) + removeMoved + `if [ ! -d "$base" ]; then
+	return "set -eu\n" + basePrelude(t) + NoExit255 + `act_dir=$(
+  ` + activityWrite + ` records --env ` + Quote(t.Path) + ` 4>&- </dev/null 2>/dev/null
+) || act_dir=
+` + activityHelpersIn(activity.KindDestroy, t.Path, `"$act_dir"`) + `act_post_end() { [ -z "$act_dir" ] || rmdir "$act_dir" 2>/dev/null || true; }
+for act_f in "$act_dir"/` + activity.RecordPrefix + `*; do
+  [ -n "$act_dir" ] && [ -e "$act_f" ] || break
+  ` + activityWrite + ` sweep "$act_dir" --base "$base" --self "$act_rec" 4>&- </dev/null >/dev/null 2>&1 || true
+  break
+done
+act_start
+` + removeMoved + `if [ ! -d "$base" ]; then
   # A part of $base's path under the root that is a link to no directory
   # is a disk not mounted, its environment back once it is: nothing is
   # freed. Anything else not there (containers of the name included: a
@@ -29,6 +52,7 @@ func DestroyScript(t *Target, projectName string) string {
     d_at="$d_at/${d_rel%%/*}"
     case $d_rel in */*) d_rel=${d_rel#*/} ;; *) d_rel= ;; esac
     if [ -L "$d_at" ] && [ ! -d "$d_at" ]; then
+      act_result refused
       devopsy --say error "$base is not there: $d_at links to no directory, a disk not mounted perhaps: nothing freed" "$d_at -> $(readlink "$d_at" || :)" ` + sayRemedies(report.Fix("mount the disk it is on, then run it again:", "devopsy @"+HintAddress(t)+" --destroy")) + `
       exit 1
     fi
@@ -38,15 +62,21 @@ func DestroyScript(t *Target, projectName string) string {
   ` + free + `  exit 0
 fi
 if [ "$base" = "$root" ] || [ "$base" = / ]; then
+  act_result refused
   devopsy --say error "refusing to remove $base"
   exit 1
 fi
 if ` + plainDir + `; then
+  act_result refused
   devopsy --say error "$base is a plain devopsy directory, not an environment with releases: remove it by hand"
   exit 1
 fi
 ` + releaseLock(false, false) + syncLock("", "") + snapshotLock(false) + releaseImages(projectName, t) + `image_lock exclusive removing || { il_rc=$?; ` + saidOutcome("$base stays as it was") + `; exit "$il_rc"; }
-` + lockedGate(true, "image_unlock; ") + `img recover "$base"
+` + lockedGate(true, "image_unlock; act_result cancelled; ") + `# Past the gate, what it took down may be gone: anything but its end is failed, in its phase.
+act_result failed
+act_set at ` + activity.AtDestroying + `
+act_ph=data
+img recover "$base"
 dir=
 if [ -d "$base/current" ]; then
   dir="$base/current"
@@ -68,6 +98,7 @@ else
   devopsy --say info "no release: nothing to take down"
 fi
 d_fail=
+act_ph=images
 # Its snapshots' bookmarks too, wherever the snapshot root puts them, in
 # the same call: it says once what all of them kept and removed.
 set -- "$base"/releases/*
@@ -82,13 +113,15 @@ if [ -n "$d_fail" ]; then
   exit 1
 fi
 cd /
+act_ph=remove
 ` + removeBase + ` || {
   devopsy --say error "could not remove everything in $base"
   exit 1
 }
 # Snapshots outside $base (the server's snapshot root): their directory.
 case "$snaps" in "$base"/*) ;; *) rm -rf "$snaps" || { devopsy --say error "could not remove $snaps"; exit 1; } ;; esac
-` + free + `devopsy --say info "removed $base"
+` + free + `act_result ok
+devopsy --say info "removed $base"
 `
 }
 
@@ -149,7 +182,7 @@ rm -f "$d/.env" "$d/.lock" "$d/` + ImagesLeftFile + `" "$d/` + ImagesLeftFile + 
 # A level in a directory this user cannot change stays: a project user's tree, which root made
 # in the deploy user's release root, is its admin's to remove.
 if [ -w "${d%/*}" ]; then
-  rmdir "$d" && devopsy --say info "removed $d"
+  rmdir "$d" && devopsy --say info "removed $d" && { ` + activityWrite + ` note ` + activity.KindLeftoverRemoved + ` --env "${d#"$root"/}/" --pid "$$" 4>&- </dev/null >/dev/null 2>&1 || true; }
 else
   devopsy --say info "emptied $d, which stays: the directory it is in is not this user's"
 fi`

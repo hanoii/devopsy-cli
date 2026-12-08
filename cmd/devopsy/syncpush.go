@@ -84,7 +84,7 @@ func runSyncPush(cwd string, args []string) int {
 	// sync lock this push holds (the release lock is held shared, so no script's sweep runs),
 	// before this push's own record is made and before its checks: no start replaces a record,
 	// and settleStops starts what one left stopped after its cut.
-	sweepHeld(base, "", false)
+	sweepHeld(base, "", false, "")
 	// The push's activity, on the parent's environment, named by the child's address: every
 	// return from here ends it (op.exit, op.ok, op.leftDown).
 	op := startOp(projectDir, base, activity.KindPush, func(l *activity.Line) { setSides(l, "", os.Getenv(remote.SyncToTargetEnv)) })

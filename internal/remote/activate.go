@@ -1522,13 +1522,15 @@ func bgClosed(keep ...int) string {
 // step that exits 255 (drush on a PHP error) ends the script with 254; then its parts, each run
 // where the script defined it: what the script adds to its end (act_pre_end: a sync holder's
 // step, an --inherit's one line), the activity's end where the script wrote a start (act_end,
-// activityHelpers), the server's part's end once followOutput went (fo_exit). Every part has
-// the status the script exits with.
+// activityHelpers), what goes once the end is written (act_post_end: a destroy's directory of
+// records), the server's part's end once followOutput went (fo_exit). Every part has the status
+// the script exits with.
 const NoExit255 = `on_exit() {
   oe_s=$1
   [ "$oe_s" != 255 ] || oe_s=254
   ! command -v act_pre_end >/dev/null 2>&1 || act_pre_end "$oe_s"
   ! command -v act_end >/dev/null 2>&1 || act_end "$oe_s"
+  ! command -v act_post_end >/dev/null 2>&1 || act_post_end "$oe_s"
   ! command -v fo_exit >/dev/null 2>&1 || fo_exit "$oe_s"
   exit "$oe_s"
 }

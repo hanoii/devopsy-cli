@@ -3,11 +3,13 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -19,18 +21,19 @@ import (
 )
 
 // activityWriteUsage is --activity-write's usage, for its usage errors.
-const activityWriteUsage = remote.ActivityWriteFlag + " start|set|end|note|line|sweep ..."
+const activityWriteUsage = remote.ActivityWriteFlag + " start|set|end|note|line|sweep|records ..."
 
 // runActivityWrite implements the hidden --activity-write, the one way a script writes the
 // activity log (internals/activity.md): an operation's start, a field set after it, its end, a
-// note, an operation's one line (an end with no start), the sweep of the records left. It ignores the terminal's and a session's signals from
-// its start (a group kill of the script never cuts a line half written), writes nothing to
-// stdout or stderr, and exits 0 whatever the log did with the line, but a start where nothing
-// is written (remote.ActivityOffExit) and a usage error.
+// note, an operation's one line (an end with no start), the sweep of the records left, and the
+// directory of a destroy's records (records). It ignores the terminal's and a session's signals
+// from its start (a group kill of the script never cuts a line half written), writes nothing to
+// stdout or stderr but records' directory, and exits 0 whatever the log did with the line, but a
+// start where nothing is written (remote.ActivityOffExit) and a usage error.
 func runActivityWrite(args []string) int {
 	signal.Ignore(syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGPIPE)
 	if len(args) == 0 {
-		return usage(nil, cli.UsageError{Flag: remote.ActivityWriteFlag, Needs: "start|set|end|note|line|sweep", Usage: activityWriteUsage})
+		return usage(nil, cli.UsageError{Flag: remote.ActivityWriteFlag, Needs: "start|set|end|note|line|sweep|records", Usage: activityWriteUsage})
 	}
 	word, rest := args[0], args[1:]
 	switch word {
@@ -46,6 +49,8 @@ func runActivityWrite(args []string) int {
 		return activityOneLine(rest)
 	case "sweep":
 		return activitySweep(rest)
+	case "records":
+		return activityRecords(rest)
 	}
 	return usage(nil, cli.UsageError{Flag: remote.ActivityWriteFlag, Word: word, Usage: activityWriteUsage})
 }
@@ -90,12 +95,13 @@ func activityPid(s string) int {
 }
 
 // activityStart is --activity-write start <kind> --record <file> --pid <pid> --env <env>
-// [--release <id>] [--snapshot <id>] [--parent <address>]: the start's fields into the record its script opened and
+// [--release <id>] [--snapshot <id>] [--parent <address>] [--changed <names>]: the start's
+// fields into the record its script opened and
 // locked under <file>.new, which it then renames to <file>, and only then the start's line, so
 // no start goes without a record to end it. Nothing where this server writes no log (a project
 // user, a server never set up): remote.ActivityOffExit, its script removing what it opened.
 func activityStart(args []string) int {
-	words, opts, code := activityArgs("start", args, 1, "record", "pid", "env", "release", "snapshot", "parent")
+	words, opts, code := activityArgs("start", args, 1, "record", "pid", "env", "release", "snapshot", "parent", "changed")
 	if code >= 0 {
 		return code
 	}
@@ -109,6 +115,7 @@ func activityStart(args []string) int {
 	l := activityLine(words[0], activity.PhaseStart)
 	l.T, l.Pid, l.Env, l.Release, l.Snapshot, l.V = activity.Time(time.Now()), activityPid(opts["pid"]), opts["env"], opts["release"], opts["snapshot"], version
 	setSides(&l, opts["parent"], "")
+	l.SetChanged(strings.Fields(opts["changed"]))
 	record := opts["record"]
 	endEarlier(g, record)
 	if activity.WriteRecord(record+activity.NewSuffix, activity.RecordOf(l)) != nil || os.Rename(record+activity.NewSuffix, record) != nil {
@@ -119,24 +126,29 @@ func activityStart(args []string) int {
 	return 0
 }
 
-// activitySet is --activity-write set --record <file> release|snapshot <id>: a field known after
-// the start (the release a rollback, a restore or a take picks, a take's snapshot), kept in the
-// record, so whoever ends it writes it. Nothing for a record taken already.
+// activitySet is --activity-write set --record <file> release|snapshot <id>, or at destroying:
+// a field known after the start (the release a rollback, a restore or a take picks, a take's
+// snapshot), kept in the record, so whoever ends it writes it; or a destroy past its gate, which
+// its sweep reads (destroyAt), and no end carries. Nothing for a record taken already.
 func activitySet(args []string) int {
 	words, opts, code := activityArgs("set", args, 2, "record")
 	if code >= 0 {
 		return code
 	}
-	if words[0] != "release" && words[0] != "snapshot" || opts["record"] == "" {
+	known := words[0] == "release" || words[0] == "snapshot" || words[0] == "at" && words[1] == activity.AtDestroying
+	if !known || opts["record"] == "" {
 		return usage(nil, cli.UsageError{Flag: remote.ActivityWriteFlag + " set", Word: words[0], Usage: activityWriteUsage})
 	}
 	l, ok := activity.ReadRecord(opts["record"])
 	if !ok {
 		return 0
 	}
-	if words[0] == "snapshot" {
+	switch words[0] {
+	case "snapshot":
 		l.Snapshot = words[1]
-	} else {
+	case "at":
+		l.At = words[1]
+	default:
 		l.Release = words[1]
 	}
 	_ = activity.WriteRecord(opts["record"], l)
@@ -159,7 +171,8 @@ func activityEnd(args []string) int {
 		return usage(nil, cli.UsageError{Flag: remote.ActivityWriteFlag + " end --exit", Word: opts["exit"], Usage: activityWriteUsage})
 	}
 	activityLog().End(opts["record"], time.Now(), func(l *activity.Line) {
-		l.Result, l.Step, l.Prev, l.Down = opts["result"], opts["step"], opts["prev"], strings.Fields(opts["down"])
+		// A place is a cut's, which its sweep writes: a destroy's in its record is for that.
+		l.Result, l.Step, l.Prev, l.Down, l.At = opts["result"], opts["step"], opts["prev"], strings.Fields(opts["down"]), ""
 		if opts["exit"] != "" {
 			l.Exit = &exit
 		}
@@ -181,14 +194,16 @@ func validResult(r string) bool {
 // [--release-dir <dir>] [--exit <code>] [--role <role>] [--down <services>] [--mark <code>
 // --parent <address>]: a line alone, within its operation (its pid, its script's): an upload's,
 // its fields from the release's record in <dir>; a switch's; a failed prune's; a role's;
-// services left down; a sync's mark written.
+// services left down; a sync's mark written; what a destroy cut off left moved aside removed; a
+// level left with no environment removed (its env the level's, <project>/[<instance>/]).
 func activityNote(args []string) int {
 	words, opts, code := activityArgs("note", args, 1, "env", "pid", "release", "release-dir", "exit", "role", "down", "mark", "parent")
 	if code >= 0 {
 		return code
 	}
 	switch words[0] {
-	case activity.KindUpload, activity.KindSwitch, activity.KindPrune, activity.KindRole, activity.KindLeftDown, activity.KindMarked:
+	case activity.KindUpload, activity.KindSwitch, activity.KindPrune, activity.KindRole, activity.KindLeftDown, activity.KindMarked,
+		activity.KindMovedRemoved, activity.KindLeftoverRemoved:
 	default:
 		return usage(nil, cli.UsageError{Flag: remote.ActivityWriteFlag + " note", Word: words[0], Usage: activityWriteUsage})
 	}
@@ -238,17 +253,81 @@ func activityOneLine(args []string) int {
 	return 0
 }
 
-// activitySweep is --activity-write sweep <base> [--self <record>], run by whatever takes an
-// environment's release lock exclusively, once it holds it (sweepHeld), its own record, the
-// script's of that name ("" for a script with none), left alone.
+// activitySweep is --activity-write sweep <dir> [--self <record>] [--base <base>], run by
+// whatever takes an environment's release lock exclusively, once it holds it, on its base
+// (sweepHeld), its own record, the script's of that name ("" for a script with none), left
+// alone; and by a destroy, first thing, on its environment's records beside server.yaml
+// (activityRecords), that environment's base given.
 func activitySweep(args []string) int {
-	words, opts, code := activityArgs("sweep", args, 1, "self")
+	words, opts, code := activityArgs("sweep", args, 1, "self", "base")
 	if code >= 0 {
 		return code
 	}
-	sweepHeld(words[0], opts["self"], false)
+	sweepHeld(words[0], opts["self"], false, opts["base"])
 	return 0
 }
+
+// activityRecords is --activity-write records --env <env>: the directory of the environment's
+// destroys' records, beside server.yaml (destroyRecords), made, printed on stdout, the one word
+// of the writer's that prints; nothing where this server writes no log. A destroy keeps its record
+// there since it removes the environment's directory with whatever is in it.
+func activityRecords(args []string) int {
+	_, opts, code := activityArgs("records", args, 0, "env")
+	if code >= 0 {
+		return code
+	}
+	dir := destroyRecords(opts["env"])
+	if dir == "" {
+		return usage(nil, cli.UsageError{Flag: remote.ActivityWriteFlag + " records --env", Word: opts["env"], Usage: activityWriteUsage})
+	}
+	if activityLog().Path == "" {
+		return 0
+	}
+	// A directory of its own, never a link another user left: the records go nowhere else.
+	os.MkdirAll(filepath.Dir(dir), 0o700)
+	os.Mkdir(dir, 0o700)
+	if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {
+		return 0
+	}
+	fmt.Println(dir)
+	return 0
+}
+
+// destroyRecordsDir is the directory beside server.yaml that holds a directory of records per
+// environment a destroy runs on, "" with no home for it.
+const destroyRecordsDir = "activity"
+
+// destroyRecordsRoot is that directory's path, "" with no home for it.
+func destroyRecordsRoot() string {
+	if c := remote.UserConfigFile(); c != "" {
+		return filepath.Join(filepath.Dir(c), destroyRecordsDir)
+	}
+	return ""
+}
+
+// destroyRecords is where the destroys of env (its directory form, two or three names a compose
+// name holds) keep their records: <project>.[<instance>.]<environment> under destroyRecordsRoot,
+// "" for an env of another form, or with no home.
+func destroyRecords(env string) string {
+	parts := strings.Split(env, "/")
+	if len(parts) < 2 || len(parts) > 3 {
+		return ""
+	}
+	for _, p := range parts {
+		if !envPart.MatchString(p) {
+			return ""
+		}
+	}
+	root := destroyRecordsRoot()
+	if root == "" {
+		return ""
+	}
+	return filepath.Join(root, strings.Join(parts, "."))
+}
+
+// envPart is one name of an environment's directory form: a project's, an instance's or an
+// environment's, as a compose name holds it, never a dot.
+var envPart = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
 // sweepHeld sweeps the records in base, its caller holding the lock that keeps a new operation
 // from starting there (the release lock exclusively, a push's sync lock): each record whose lock
@@ -262,8 +341,9 @@ func activitySweep(args []string) int {
 //
 // Under the snapshot lock (snapshots) it takes the records of a take and of a release snapshot's
 // tars (snapshotKind) and only those, under any other lock every other: what a snapshot left
-// (its .tmp, which words its cut) is settled by the snapshot lock's holder alone.
-func sweepHeld(base, self string, snapshots bool) {
+// (its .tmp, which words its cut) is settled by the snapshot lock's holder alone. A destroy's
+// records, beside server.yaml, are of the environment at of (destroyAt), "" for records in base.
+func sweepHeld(base, self string, snapshots bool, of string) {
 	var state *envState
 	g := activityLog()
 	for path, r := range activity.Records(base) {
@@ -281,6 +361,14 @@ func sweepHeld(base, self string, snapshots bool) {
 		}
 		locked, f := activity.Locked(path)
 		if locked || f == nil {
+			continue
+		}
+		if r.Kind == activity.KindDestroy {
+			// Beside server.yaml, its environment's directory perhaps gone: worded from it alone.
+			start, _ := activity.ReadRecord(path)
+			at := destroyAt(of, r.Pid, start.At != "")
+			g.End(path, time.Now(), func(l *activity.Line) { l.Result, l.At, l.Took = activity.ResultCut, at, nil })
+			f.Close()
 			continue
 		}
 		if state == nil {
@@ -302,6 +390,25 @@ func sweepHeld(base, self string, snapshots bool) {
 		})
 		f.Close()
 	}
+}
+
+// destroyAt is where a destroy run by pid on the environment at base was cut off, by its own
+// move of the directory (removeBase's base.rm.<pid>, its script's pid, the record's): while it
+// removed it; else, with the directory there, before it went once past its gate (gated, its
+// record's at), else before its gate, nothing changed; else once it went (the destroy's last
+// step, its uid's claim, may not have run). None for no base.
+func destroyAt(base string, pid int, gated bool) string {
+	switch {
+	case base == "":
+		return ""
+	case fileExists(base + ".rm." + strconv.Itoa(pid)):
+		return activity.AtRemoving
+	case fileExists(base) && gated:
+		return activity.AtDestroying
+	case fileExists(base):
+		return activity.AtBefore
+	}
+	return activity.AtRemoved
 }
 
 // snapshotKind is whether kind is a take's or a release snapshot's tars', the records the

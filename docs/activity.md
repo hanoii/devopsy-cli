@@ -9,11 +9,13 @@ What writes to it so far, once the server was set up: a release, a
 rollback, a full or `--no-code` restore, a reload, a sync and a reset
 (on the child, and their copy on the parent), an `--export`, an
 `--import` and its `--resolved` on a target, a snapshot's take, a
-release snapshot's tars, and a snapshot's removal, export and import,
-a line as each starts and one as it ends, with notes between them (the upload, the switch, a role
-taken, a pruning that failed, a mark written or cleared, services
-started again); `--inherit`, one line; and `--server-setup` and
-`--upgrade`, a line each when their apply ends.
+release snapshot's tars, a snapshot's removal, export and import, a
+`--destroy`, a line as each starts and one as
+it ends, with notes between them (the upload, the switch, a role taken,
+a pruning that failed, a mark written or cleared, services started
+again, what a destroy or a `--purge` removed); `--inherit`, one line;
+and `--server-setup` and `--upgrade`, a line each when their apply
+ends.
 
 ## Reading it
 
@@ -68,7 +70,7 @@ Its keys come in this order, each where it has a value:
 | `phase` | `start`, `end`, or `note` (a line within an operation); an operation of one line has its `end` alone |
 | `result` | on an end, below |
 | `step`, `exit` | on an end that is not `ok`: the step it failed in and its exit code |
-| `at` | on a `cut` end: where it was cut off, `switch` (past its switch), `restart` (bringing the release before back after a failure), `live` (once live, what follows its switch, its after steps and the prune, left), `down` (a first release whose run step failed, cut off as it was taken down: nothing is current), `data` (its data left incomplete, an import's too), `wipe` (a reset in its wipe: only a reset completes it), `copied` (a sync or a reset past its complete copy: the data is the parent's, its run step may not have run), `stopped` (with what it stopped down), `tars` (a snapshot past its stopped pass, not yet in place: the next snapshot here finishes or removes it), `taken` (a snapshot in place, its pruning left) or `before` (before its switch, or before anything changed); a `--no-code` restore's is `data` or `stopped`, or none; a destroy's `destroying` (before the environment's directory went: what it took down may be gone), `removing` (while it removed that directory) or `removed` (once it went, its uid perhaps not freed) |
+| `at` | on a `cut` end: where it was cut off, `switch` (past its switch), `restart` (bringing the release before back after a failure), `live` (once live, what follows its switch, its after steps and the prune, left), `down` (a first release whose run step failed, cut off as it was taken down: nothing is current), `data` (its data left incomplete, an import's too), `wipe` (a reset in its wipe: only a reset completes it), `copied` (a sync or a reset past its complete copy: the data is the parent's, its run step may not have run), `stopped` (with what it stopped down), `tars` (a snapshot past its stopped pass, not yet in place: the next snapshot here finishes or removes it), `taken` (a snapshot in place, its pruning left) or `before` (before its switch, or before anything changed); a `--no-code` restore's is `data` or `stopped`, or none; a destroy's `before` (before it held its locks), `destroying` (past them, before the environment's directory went: what it took down may be gone), `removing` (while it removed that directory) or `removed` (once it went, its uid perhaps not freed) |
 | `env` | the environment, as its directory under the release root: `<project>/[<instance>/]<environment>`; a project's or an instance's level, `<project>/` or `<project>/<instance>/`, for a line of that level; none for the server's own |
 | `release`, `snapshot` | the release and the snapshot it is on, by id |
 | `service` | the service it is on, by name |
@@ -201,6 +203,22 @@ reader went; a `--snapshots import` is a `snapshot-import`, its
 `snapshot` the new id, `refused` when what came is no snapshot this
 devopsy takes, `cancelled` when it was cut short (nothing stored), and
 `failed` in its `receive` when what came is no tar.
+
+A `--destroy` is a `destroy`: `refused` before its locks (a plain
+directory where the environment would be, a disk not mounted),
+`busy` when a wait for a lock gave up, `cancelled` when its session went
+before it held them, all with nothing changed; past them, any failure
+is `failed` in its step (`data`, `images`, `remove` or `uid`), since
+what it took down may be gone, and a `--destroy` again removes the
+rest. With nothing at the environment it ends `ok`, its uid freed.
+While one runs, its file is beside the deploy user's `server.yaml`, in
+`activity/<project>.[<instance>.]<environment>/`, since the
+environment's directory goes; one cut off is ended `cut` by the next
+`--destroy` of that environment, at `before`, `destroying`, `removing`
+or `removed`, and what a cut one left moved aside is a `moved-removed`
+note in the next. `--destroy --purge` notes each project's or
+instance's directory it removes, `leftover-removed`, its `env` that
+level.
 
 ## Kinds
 

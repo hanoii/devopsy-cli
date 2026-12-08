@@ -77,9 +77,10 @@ const (
 	AtTars = "tars"
 	// AtTaken is a snapshot cut off once in place: its pruning may not have run.
 	AtTaken = "taken"
-	// A destroy's: cut off before the environment's directory went (what it took down, its
-	// containers, volumes, data or images, may be gone), while it removed that directory (moved
-	// aside, the next destroy removes the rest), or once it went (its uid perhaps not freed).
+	// A destroy's, past its gate (before it, before): cut off before the environment's directory
+	// went (what it took down, its containers, volumes, data or images, may be gone), while it
+	// removed that directory (moved aside, the next destroy removes the rest), or once it went
+	// (its uid perhaps not freed).
 	AtDestroying = "destroying"
 	AtRemoving   = "removing"
 	AtRemoved    = "removed"
@@ -815,8 +816,8 @@ func dataCutWords(l Line) string {
 	return s + " was cut off"
 }
 
-// destroyCutWords is CutWords for a destroy: cut off before the environment's directory went,
-// while it removed it, once it went, or with no place.
+// destroyCutWords is CutWords for a destroy: cut off before it held its locks, before the
+// environment's directory went, while it removed it, once it went, or with no place.
 func destroyCutWords(l Line) string {
 	const s = "the destroy was cut off"
 	switch l.At {
@@ -826,6 +827,8 @@ func destroyCutWords(l Line) string {
 		return s + " while it removed the environment's directory: the next --destroy here removes the rest"
 	case AtRemoved:
 		return s + " once the environment was removed: its uid may not be freed, and --destroy again frees it"
+	case AtBefore:
+		return s + " before it held its locks: nothing changed"
 	}
 	return s
 }
