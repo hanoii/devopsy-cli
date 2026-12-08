@@ -647,7 +647,11 @@ case "$*" in
     exec tar -C "${src%/"$e"}" -xf "$in" "$@" ;;
   # What devopsy asks that answers nothing here: no such container, image, volume or network
   # listed, a removal, a tag or a prune done.
-  version|"version --format "*|"ps -q --no-trunc"|"ps -aq --no-trunc"|"ps -a --no-trunc --format "*|"ps -a --filter label=com.docker.compose.project="*" --format "*) ;;
+  # FAKE_VERSION_WAIT: an exclusive image lock's check of Docker, the lock taken, that writes
+  # the file and takes until $FAKE_VERSION_WAIT.go exists.
+  version)
+    if [ -n "${FAKE_VERSION_WAIT:-}" ]; then : >"$FAKE_VERSION_WAIT"; waitFor "$FAKE_VERSION_WAIT.go" 20; fi ;;
+  "version --format "*|"ps -q --no-trunc"|"ps -aq --no-trunc"|"ps -a --no-trunc --format "*|"ps -a --filter label=com.docker.compose.project="*" --format "*) ;;
   "rm -f "*|"image prune -f"|"image ls "*|"volume ls "*|"volume inspect "*|"network ls "*) ;;
   # compose's own commands, a project's through devopsy (pull, ps, run...) and a release's
   # pulls: logged, nothing more.

@@ -114,6 +114,11 @@ func (r *snapshotRemoval) remove(id, gone, why string) bool {
 	if r.of != "" {
 		which = r.of + " " + id
 	}
+	// Interrupted (ctx), between two: the rest stays for the next take, removal or --gc.
+	if r.ctx != nil && r.ctx.Err() != nil {
+		report.Info("snapshot " + which + " stays, interrupted: the next take, removal or --gc prunes it")
+		return false
+	}
 	report.Info("removing snapshot " + which + " (" + why + ")")
 	if err := removeSnapshotDir(cmp.Or[context.Context](r.ctx, context.Background()), r.cwd, r.name, r.p, filepath.Join(r.p.snaps, id), r.wait); err != nil {
 		r.ended = r.ended || errors.As(err, new(waitEnded))
@@ -351,7 +356,9 @@ func removeSnapshot(ctx context.Context, cwd string, p snapshotPaths, id string)
 // removed on its end, its record learning each as it goes: ok when all went; refused when none
 // went and each was refused; busy, exit 75, when none went, none failed and a wait for the image
 // lock gave up, since nothing changed; failed else. A signal or its session gone stops it
-// between ids and ends its wait: cancelled before the first went, failed past it.
+// between ids and ends its wait: cancelled before the first went, failed past it. Its prune, past
+// the ids, has an interrupt of its own: one there ends its wait and skips the rest, which the
+// next take, removal or --gc prunes, the removal ending by what went.
 func runSnapshotsRemove(cwd string, p snapshotPaths, ids []string) int {
 	ctx, stop := interruptible()
 	defer stop()
@@ -377,10 +384,13 @@ func runSnapshotsRemove(cwd string, p snapshotPaths, ids []string) int {
 		return op.fail(fmt.Errorf("%w: %s", errInterrupted, removedWords(removed)))
 	}
 	// The release snapshots whose release is gone go with a removal that removed one of its own:
-	// a refused or busy removal removes nothing. Every asked id tried, an interrupt since stops
-	// it no more.
+	// a refused or busy removal removes nothing. Every asked id tried, the prune is interruptible
+	// on its own (an interrupt during the last id cuts nothing): a dead session never holds the
+	// snapshot lock through its wait.
 	if len(removed) > 0 {
-		pruneGone(p, (&snapshotRemoval{ctx: context.WithoutCancel(ctx), cwd: cwd, p: p, wait: 10 * time.Minute}).remove)
+		pctx, pstop := interruptible()
+		pruneGone(p, (&snapshotRemoval{ctx: pctx, cwd: cwd, p: p, wait: 10 * time.Minute}).remove)
+		pstop()
 	}
 	err, code := removalEnd(len(ids), removed, r.refusal, r.failure, r.wait)
 	if err == nil {

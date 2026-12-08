@@ -1785,6 +1785,75 @@ func TestActivityOfASignalledRemoval(t *testing.T) {
 	}
 }
 
+// A removal's prune, past the ids asked, ends on a signal while it waits for the image lock: it
+// skips the rest (the next take, removal or --gc prunes it), never holding the snapshot lock
+// for its whole wait once its session is gone, and the removal ends by what went.
+func TestARemovalsPruneEndsOnItsSignal(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	out, code := s.run(nil, "@prod", "--snapshot")
+	m := snapshotID.FindStringSubmatch(out)
+	if code != 0 || m == nil {
+		t.Fatalf("take (%d):\n%s", code, out)
+	}
+	base := filepath.Join(s.root, "shop", "prod")
+	// A release snapshot whose release is gone: the prune's.
+	gone := filepath.Join(base, "snapshots", "20261020000001")
+	write(t, filepath.Join(gone, remote.SnapshotManifest), "format\t1\nkind\trelease\nrelease\t20261001000000\n", 0o600)
+	// The asked id's removal holds the image lock in its check of Docker, while the test puts a
+	// lock it holds in the lock's place: the prune, opening it again, waits.
+	hold := filepath.Join(t.TempDir(), "version")
+	before := len(activityLines(t, host))
+	cmd, said := s.start([]string{"FAKE_VERSION_WAIT=" + hold}, nil, "@prod", "--snapshots", "remove", "--yes", m[1])
+	done := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(done) }()
+	defer func() { write(t, hold+".go", "", 0o644); <-done }()
+	for start := time.Now(); !fileExists(hold); time.Sleep(20 * time.Millisecond) {
+		if time.Since(start) > startWait {
+			t.Fatalf("the removal never took the image lock:\n%s", said.String())
+		}
+	}
+	lockPath := filepath.Join(s.root, remote.ImagesLock)
+	lock, err := os.OpenFile(lockPath+".held", os.O_WRONLY|os.O_CREATE, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(lockPath+".held", lockPath); err != nil {
+		t.Fatal(err)
+	}
+	write(t, hold+".go", "", 0o644)
+	pid := 0
+	for start := time.Now(); pid == 0; time.Sleep(50 * time.Millisecond) {
+		if strings.Contains(said.String(), "waiting for the server's images") {
+			records, _ := filepath.Glob(filepath.Join(base, activity.RecordPrefix+activity.KindSnapshotRemove+".*[0-9]"))
+			if len(records) == 1 {
+				pid, _ = strconv.Atoi(records[0][strings.LastIndex(records[0], ".")+1:])
+			}
+		}
+		if time.Since(start) > startWait {
+			t.Fatalf("the prune never waited for the image lock:\n%s", said.String())
+		}
+	}
+	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(startWait):
+		_ = syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
+		t.Fatalf("the prune went on waiting after its SIGTERM:\n%s", said.String())
+	}
+	e := syncEnd(activityLines(t, host)[before:], activity.KindSnapshotRemove, "shop/prod")
+	if e == nil || e.Result != activity.ResultOK || fileExists(filepath.Join(base, "snapshots", m[1])) || !fileExists(gone) {
+		t.Errorf("a removal whose prune was signalled ends %+v, snapshot %s there %v, the gone release's there %v; want ok, it gone, the other left:\n%s", e, m[1], fileExists(filepath.Join(base, "snapshots", m[1])), fileExists(gone), said.String())
+	}
+}
+
 // A snapshot removal whose session is gone (its stdout and stderr with no reader, the SIGPIPE a
 // Ctrl-C at the operator brings) ends its operation itself: its record is never left for a sweep.
 func TestActivityOfARemovalWhoseSessionIsGone(t *testing.T) {
