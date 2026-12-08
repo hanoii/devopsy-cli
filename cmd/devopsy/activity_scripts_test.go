@@ -1333,6 +1333,54 @@ func TestActivityOfImports(t *testing.T) {
 	}
 }
 
+// An --import --resolved whose first step ends what a killed import left (endLeftoverImport, the
+// earlier import's to settle) has changed nothing of its own: signalled there, it ends cancelled,
+// the mark kept; its first change is the first of its steps that writes.
+func TestActivityOfAResolvedCutBeforeItsFirstChange(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	data := tarOf(t, map[string]string{"db/ibdata": "rows\n"})
+	if _, errs, code := s.runIO([]string{"FAIL_TAR=1"}, data, "@prod", "--import", "db", "--yes"); code == 0 || readMark(filepath.Join(s.root, "shop", "prod")) == nil {
+		t.Fatalf("the failed import (%d):\n%s", code, errs)
+	}
+	// db running again (a hand's start): the leftover's end stops it, held there.
+	var stopped string
+	for _, e := range s.env {
+		if v, ok := strings.CutPrefix(e, "DOCKER_LOG="); ok {
+			stopped = v + ".stopped.shop-prod"
+		}
+	}
+	var keep []string
+	for _, l := range strings.Fields(readString(stopped)) {
+		if l != "db" {
+			keep = append(keep, l)
+		}
+	}
+	write(t, stopped, strings.Join(keep, "\n")+"\n", 0o644)
+	hold := filepath.Join(t.TempDir(), "stop")
+	prod := filepath.Join(s.root, "shop", "prod", "current")
+	before := len(activityLines(t, host))
+	cmd := exec.Command(binary, "--import", "db", "--resolved", "--yes")
+	cmd.Dir = prod
+	cmd.Env = append(append([]string{}, s.env...), "PWD="+prod, "COMPOSE_PROJECT_NAME=shop-prod", "FAKE_STOP_WAIT="+hold)
+	var said bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &said, &said
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waitFile(t, hold, "the leftover's stop", startWait, func() string { return said.String() })
+	_ = cmd.Process.Signal(syscall.SIGTERM)
+	write(t, hold+".go", "", 0o644)
+	_ = cmd.Wait()
+	if got := strings.Join(opsSummary(t, activityLines(t, host)[before:], 0), "\n"); got != "import-resolved start | import-resolved end cancelled exit=130" {
+		t.Errorf("a --resolved signalled while it ended a leftover: %s\n%s", got, said.String())
+	}
+	if readMark(filepath.Join(s.root, "shop", "prod")) == nil {
+		t.Errorf("the mark went with a --resolved cut before its first change:\n%s", said.String())
+	}
+}
+
 // A data hook's own --export and --import on a target write their operations, in the sync's op:
 // db's export hook exports app on the parent, its import hook imports app on the child.
 func TestActivityOfAHooksOwnExportAndImport(t *testing.T) {

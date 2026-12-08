@@ -608,9 +608,10 @@ func land(set *images.Set, base, rel string, l images.Landing) error {
 }
 
 // resolvedLanding lands an mnt import of name, accepted as it is, whose
-// mark is since (images.Set.ResolvedLanding). A stream's goes through the
-// service's own image, which keeps its history.
-func resolvedLanding(cwd, base, name string, services []cli.SyncService, since time.Time) error {
+// mark is since (images.Set.ResolvedLanding), calling changing before the
+// landing. A stream's goes through the service's own image, which keeps
+// its history.
+func resolvedLanding(cwd, base, name string, services []cli.SyncService, since time.Time, changing func()) error {
 	s, ok := cli.SyncFind(services, name)
 	if !ok || s.Copy != cli.CopyVolumes {
 		return nil
@@ -619,6 +620,7 @@ func resolvedLanding(cwd, base, name string, services []cli.SyncService, since t
 	if err != nil {
 		return err
 	}
+	changing()
 	return land(set, base, remote.ReleaseFile(filepath.Join(cwd, cli.ProjectDirName), ""), set.ResolvedLanding(name, since))
 }
 
@@ -732,8 +734,10 @@ func runResolved(cwd, name string) int {
 	if ctx.Err() != nil {
 		return cut()
 	}
-	// From here what a killed import left ends: a change.
-	op.phase, op.changed = phaseStart, true
+	// What a killed import left ends first, the earlier import's to settle, never a change of
+	// this one's: its own first change is the first of its steps that writes (an owner given, its
+	// landing, its start), each setting op.changed as it begins.
+	op.phase = phaseStart
 	if err := endLeftoverImport(cwd, base, services, name); err != nil {
 		return op.fail(err)
 	}
@@ -749,7 +753,7 @@ func runResolved(cwd, name string) int {
 	if ctx.Err() != nil {
 		return cut()
 	}
-	if err := resolvedOwners(cwd, projectDir, services, name); err != nil {
+	if err := resolvedOwners(cwd, projectDir, services, name, func() { op.changed = true }); err != nil {
 		err = interrupted(ctx, err)
 		return op.exit(err, failErr(fmt.Errorf("%w: the mark stays", err), again))
 	}
@@ -766,7 +770,7 @@ func runResolved(cwd, name string) int {
 	if ctx.Err() != nil {
 		return cut()
 	}
-	if err := resolvedLanding(cwd, base, name, services, since); err != nil {
+	if err := resolvedLanding(cwd, base, name, services, since, func() { op.changed = true }); err != nil {
 		return op.exit(err, failErr(fmt.Errorf("%s's imported data did not land, as %w: the mark stays, and what the import kept down stays down", name, err),
 			offer(report.Fix, "once that is fixed (the registry, Docker), run it again:", rerun, "once that is fixed (the registry, Docker), run it again")))
 	}
@@ -778,6 +782,7 @@ func runResolved(cwd, name string) int {
 	if ctx.Err() != nil {
 		return cut()
 	}
+	op.changed = true
 	if err := restoreServices(cwd, services, restoreOpts{recreate: true, written: []string{name}}); err != nil {
 		code := failErr(fmt.Errorf("%w: the mark stays", err), again)
 		rec, _ := readSyncRecord(cwd)
@@ -796,8 +801,9 @@ func runResolved(cwd, name string) int {
 
 // resolvedOwners gives the owned entries of name, when it is an mnt
 // service, to their owners (ownMnt), in containers named as an import's
-// owners' are (importContainer), for --resolved.
-func resolvedOwners(cwd, projectDir string, services []cli.SyncService, name string) error {
+// owners' are (importContainer), for --resolved, calling changing before
+// the first entry is made or given.
+func resolvedOwners(cwd, projectDir string, services []cli.SyncService, name string, changing func()) error {
 	s, ok := cli.SyncFind(services, name)
 	if !ok || s.Copy != cli.CopyVolumes {
 		return nil
@@ -814,5 +820,6 @@ func resolvedOwners(cwd, projectDir string, services []cli.SyncService, name str
 	if err != nil {
 		return err
 	}
+	changing()
 	return ownMnt(context.Background(), mnt, owned, importContainer(cwd).with("-owners"))
 }
