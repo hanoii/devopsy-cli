@@ -139,19 +139,16 @@ func activitySet(args []string) int {
 	if !known || opts["record"] == "" {
 		return usage(nil, cli.UsageError{Flag: remote.ActivityWriteFlag + " set", Word: words[0], Usage: activityWriteUsage})
 	}
-	l, ok := activity.ReadRecord(opts["record"])
-	if !ok {
-		return 0
-	}
-	switch words[0] {
-	case "snapshot":
-		l.Snapshot = words[1]
-	case "at":
-		l.At = words[1]
-	default:
-		l.Release = words[1]
-	}
-	_ = activity.WriteRecord(opts["record"], l)
+	updateRecord(opts["record"], func(l *activity.Line) {
+		switch words[0] {
+		case "snapshot":
+			l.Snapshot = words[1]
+		case "at":
+			l.At = words[1]
+		default:
+			l.Release = words[1]
+		}
+	})
 	return 0
 }
 
@@ -725,9 +722,33 @@ func (op *goOp) set(f func(*activity.Line)) {
 	if op.f == nil {
 		return
 	}
-	if l, ok := activity.ReadRecord(op.record); ok {
+	updateRecord(op.record, f)
+}
+
+// updateRecord changes the fields of the record at path, its last line, by f, in a line of its
+// own: nothing for a record taken already, whose end is being written or was.
+func updateRecord(path string, f func(*activity.Line)) {
+	if l, ok := activity.ReadRecord(path); ok {
 		f(&l)
-		_ = activity.WriteRecord(op.record, l)
+		_ = activity.WriteRecord(path, l)
+	}
+}
+
+// scriptRecord is the record of the script this devopsy runs in (remote.StopperEnv, its
+// record's id), when it is an operation of kind in base, "" otherwise.
+func scriptRecord(base, kind string) string {
+	k, pid, ok := strings.Cut(os.Getenv(remote.StopperEnv), ".")
+	if !ok || k != kind || activityPid(pid) == 0 {
+		return ""
+	}
+	return filepath.Join(base, activity.RecordName(kind, activityPid(pid)))
+}
+
+// scriptPid puts on a note this devopsy writes the pid of the script it runs in, its operation's
+// (remote.StopperEnv), as a script's own notes carry.
+func scriptPid(l *activity.Line) {
+	if _, pid, ok := strings.Cut(os.Getenv(remote.StopperEnv), "."); ok && activityPid(pid) != 0 {
+		l.Pid = activityPid(pid)
 	}
 }
 

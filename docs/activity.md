@@ -10,10 +10,11 @@ rollback, a full or `--no-code` restore, a reload, a sync and a reset
 (on the child, and their copy on the parent), an `--export`, an
 `--import` and its `--resolved` on a target, a snapshot's take, a
 release snapshot's tars, a snapshot's removal, export and import, a
-`--destroy`, a line as each starts and one as
+`--destroy` and a `--releases remove`, a line as each starts and one as
 it ends, with notes between them (the upload, the switch, a role taken,
 a pruning that failed, a mark written or cleared, services started
-again, what a destroy or a `--purge` removed); `--inherit`, one line;
+again, what a destroy, a `--purge` or a pruning removed, a fetch cut
+off recovered); `--inherit`, one line;
 and `--server-setup` and `--upgrade`, a line each when their apply
 ends.
 
@@ -219,6 +220,13 @@ or `removed`, and what a cut one left moved aside is a `moved-removed`
 note in the next. `--destroy --purge` notes each project's or
 instance's directory it removes, `leftover-removed`, its `env` that
 level.
+
+A `--releases remove` is a `releases-remove`, the ids asked in its
+start's `changed` and the ids removed in its end's, worded as a
+snapshot's removal: `refused` when an id is gone or current, nothing
+removed. An activation's pruning past keep notes the releases it
+removed, `pruned`, and a release whose fetch was cut off, marked failed
+by whatever takes the image lock next, is a `fetch-recovered` note.
 
 ## Kinds
 

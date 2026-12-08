@@ -2,7 +2,9 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -10,6 +12,8 @@ import (
 	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
+	"github.com/hanoii/devopsy-cli/internal/images"
+	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/testfile"
 )
 
@@ -216,5 +220,86 @@ func TestActivityOfAPurge(t *testing.T) {
 	notes := notesOf(ls, activity.KindLeftoverRemoved, "shop/")
 	if len(notes) != 1 || notes[0].Op != ls[0].Op || notes[0].Msg != "shop/ removed with its .env: no environment is left in it" {
 		t.Errorf("the purge's notes %+v, the destroy's op %s", notes, ls[0].Op)
+	}
+}
+
+// A --releases remove writes its start, the ids asked, and its end, the ids removed; a removal
+// the server's check refuses (a release current by the time it holds the image lock) is refused
+// by the code the script reads, its record naming nothing removed, and the ids that went are
+// its record's as each goes, so a cut names them.
+func TestActivityOfAReleasesRemoval(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	first := strings.TrimPrefix(s.current("prod"), "releases/")
+	s.releaseProd(nil)
+	base := filepath.Join(s.root, "shop", "prod")
+	before := len(activityLines(t, host))
+	if out, code := s.run(nil, "@prod", "--releases", "remove", first, "--yes"); code != 0 {
+		t.Fatalf("--releases remove (%d):\n%s", code, out)
+	}
+	ls := activityLines(t, host)[before:]
+	if got := strings.Join(opsSummary(t, ls, 0), "\n"); got != "releases-remove start | releases-remove end ok" {
+		t.Errorf("a removal's lines: %q", got)
+	}
+	if len(ls) != 2 || strings.Join(ls[0].Changed, " ") != first || strings.Join(ls[1].Changed, " ") != first || ls[1].Msg != "releases "+first+" removed" {
+		t.Errorf("its start and end: %+v", ls)
+	}
+	// The server's own check, as the script runs it: its record's, made once no release's sweep
+	// would end it.
+	old := strings.TrimPrefix(s.current("prod"), "releases/")
+	s.releaseProd(nil)
+	cur := strings.TrimPrefix(s.current("prod"), "releases/")
+	record := filepath.Join(base, activity.RecordName(activity.KindReleasesRemove, 4242))
+	write(t, record, `{"kind":"releases-remove","phase":"start","env":"shop/prod","pid":4242}`+"\n", 0o600)
+	imgs := func(ids ...string) int {
+		cmd := exec.Command(binary, append([]string{imagesFlag, "--name", "shop-prod", "remove-releases", base}, ids...)...)
+		cmd.Dir = filepath.Join(base, "current")
+		cmd.Env = append(append([]string{}, s.env...), remote.CheckCodesEnv+"=1", remote.StopperEnv+"="+activity.RecordID(activity.KindReleasesRemove, 4242))
+		_ = cmd.Run()
+		return cmd.ProcessState.ExitCode()
+	}
+	if code := imgs(cur); code != remote.CheckRefusedExit {
+		t.Errorf("a removal of the current release exits %d, want %d", code, remote.CheckRefusedExit)
+	}
+	if l, _ := activity.ReadRecord(record); len(l.Changed) != 0 {
+		t.Errorf("a refused removal's record: %+v", l)
+	}
+	if code := imgs(old); code != 0 {
+		t.Fatalf("a removal of %s (%d)", old, code)
+	}
+	if l, _ := activity.ReadRecord(record); strings.Join(l.Changed, " ") != old {
+		t.Errorf("the record after %s went: %+v", old, l)
+	}
+}
+
+// An activation's pruning notes the releases it removed past keep, in the release's op and
+// pid; a release whose fetch was cut off, recovered by the next script that takes the image
+// lock, is a note too.
+func TestActivityOfPruningAndRecovery(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.envConfig("prod", "{releases: {keep: 1}}")
+	s.releaseProd(nil)
+	first := strings.TrimPrefix(s.current("prod"), "releases/")
+	before := len(activityLines(t, host))
+	s.releaseProd(nil)
+	ls := activityLines(t, host)[before:]
+	pruned := notesOf(ls, activity.KindPruned, "shop/prod")
+	start := ls[slices.IndexFunc(ls, func(l activity.Line) bool { return l.Kind == activity.KindRelease })]
+	if len(pruned) != 1 || strings.Join(pruned[0].Changed, " ") != first || pruned[0].Op != start.Op || pruned[0].Pid != start.Pid {
+		t.Errorf("the pruning's notes %+v, the release's start %+v", pruned, start)
+	}
+	base := filepath.Join(s.root, "shop", "prod")
+	cut := filepath.Join(base, "releases", "29991231235959")
+	write(t, filepath.Join(cut, images.FetchingFile), "", 0o644)
+	before = len(activityLines(t, host))
+	if out, code := s.run(nil, "@prod", "--releases", "remove", "29991231235959", "--yes"); code != 0 {
+		t.Fatalf("--releases remove (%d):\n%s", code, out)
+	}
+	ls = activityLines(t, host)[before:]
+	recovered := notesOf(ls, activity.KindFetchRecovered, "shop/prod")
+	if len(recovered) != 1 || recovered[0].Release != "29991231235959" || recovered[0].Pid != ls[0].Pid {
+		t.Errorf("the recovery's notes %+v, the removal's start %+v", recovered, ls[0])
 	}
 }

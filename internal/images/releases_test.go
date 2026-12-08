@@ -2,6 +2,7 @@ package images
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -84,7 +85,8 @@ func TestRollbackTarget(t *testing.T) {
 	}
 }
 
-// Every id is checked before anything goes; then each with its images.
+// Every id is checked before anything goes, one gone or current refused (ErrRefused); then each
+// with its images, each told once it went.
 func TestRemoveReleases(t *testing.T) {
 	t.Parallel()
 	d := newFake()
@@ -92,16 +94,17 @@ func TestRemoveReleases(t *testing.T) {
 	s := &Set{Docker: d, Name: "app-prod", Left: filepath.Join(t.TempDir(), LeftFile), Out: &out}
 	base := layout(t, "3", "1", "2", "3")
 	for _, ids := range [][]string{{"1", "3"}, {"1", "8"}} {
-		if err := s.RemoveReleases(base, ids, false, false); err == nil || !exists(filepath.Join(base, "releases", "1")) {
+		if err := s.RemoveReleases(base, ids, false, false, func(id string) { t.Errorf("%s went", id) }); !errors.Is(err, ErrRefused) || !exists(filepath.Join(base, "releases", "1")) {
 			t.Errorf("%v: not refused (%v)\n%s", ids, err, out.String())
 		}
 	}
-	if err := s.RemoveReleases(base, []string{"1", "2"}, false, false); err != nil || exists(filepath.Join(base, "releases", "1")) || !strings.Contains(out.String(), "removed release 2") {
-		t.Errorf("remove (%v)\n%s", err, out.String())
+	var went []string
+	if err := s.RemoveReleases(base, []string{"1", "2"}, false, false, func(id string) { went = append(went, id) }); err != nil || exists(filepath.Join(base, "releases", "1")) || !strings.Contains(out.String(), "removed release 2") || strings.Join(went, " ") != "1 2" {
+		t.Errorf("remove (%v), went %v\n%s", err, went, out.String())
 	}
 	// failed's ids, one taken by a pruning meanwhile: passed over.
 	base = layout(t, "3", "1", "2", "3")
-	if err := s.RemoveReleases(base, []string{"8", "2"}, false, true); err != nil || exists(filepath.Join(base, "releases", "2")) {
+	if err := s.RemoveReleases(base, []string{"8", "2"}, false, true, func(string) {}); err != nil || exists(filepath.Join(base, "releases", "2")) {
 		t.Errorf("gone ok (%v)\n%s", err, out.String())
 	}
 }

@@ -476,6 +476,9 @@ func removalWords(l Line) string {
 	removed := removedWords(l)
 	switch l.Result {
 	case ResultOK:
+		if len(l.Changed) == 0 {
+			return "no " + what + " removed: those asked were gone already"
+		}
 		return what + " " + listWords(l) + " removed"
 	case ResultRefused:
 		return "removing " + what + " refused" + removed
