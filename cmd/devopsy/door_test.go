@@ -1968,7 +1968,7 @@ func TestDoorComposeHandsTheValuesInAFileOfVariables(t *testing.T) {
 	private := "registry.example.com/blog/private"
 	p1 := fakeManifest(t, dir, plainManifest("private"), private+":1")
 	write(t, filepath.Join(dir, "store"), private+"@"+p1+"|sha256:p1|"+private+"@"+p1+"||{}\n", 0o644)
-	run := func(verb string, values map[string]string) (string, error) {
+	run := func(verb string, values map[string]string, env ...string) (string, error) {
 		f := map[string]any{"name": "shop-prod", "services": map[string]any{"web": map[string]any{
 			"image": private + ":1", "user": "10001:10001", "security_opt": []any{"no-new-privileges"},
 		}}}
@@ -1980,8 +1980,8 @@ func TestDoorComposeHandsTheValuesInAFileOfVariables(t *testing.T) {
 			t.Fatal(err)
 		}
 		c := exec.Command(os.Args[0], "-test.run", "^$")
-		c.Env = append(os.Environ(), "DEVOPSY_TEST_DOOR_COMPOSE="+dir, "DEVOPSY_TEST_DOOR_VERB="+verb, "DEVOPSY_TEST_DOOR_FILE="+string(file),
-			"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+		c.Env = append(append(os.Environ(), "DEVOPSY_TEST_DOOR_COMPOSE="+dir, "DEVOPSY_TEST_DOOR_VERB="+verb, "DEVOPSY_TEST_DOOR_FILE="+string(file),
+			"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH")), env...)
 		out, err := c.CombinedOutput()
 		return string(out), err
 	}
@@ -2015,8 +2015,15 @@ func TestDoorComposeHandsTheValuesInAFileOfVariables(t *testing.T) {
 			t.Errorf("%s with %q: compose ran (%v):\n%s", tt.verb, tt.values, err, out)
 		}
 	}
-	// The control: no values, no file of variables, compose's .env none.
-	if out, err := run("run --rm web true", nil); err != nil || strings.Contains(out, "ENVFILE<<") || !strings.Contains(out, " --env-file /dev/null ") {
+	// A compose below its floor takes every name of the file as its own setting, and one whose
+	// version it cannot read may: the door hands it no value (composeAtFloor).
+	for _, version := range []string{"2.39.2", "garbage"} {
+		if out, err := run(verb, values, "FAKE_COMPOSE_VERSION="+version); err == nil || strings.Contains(out, "ARGS: ") || !strings.Contains(out, "refused: a variable named alone: compose here ") {
+			t.Errorf("compose %s was handed the values (%v):\n%s", version, err, out)
+		}
+	}
+	// The control: no values, no file of variables, compose's .env none, whatever its version.
+	if out, err := run("run --rm web true", nil, "FAKE_COMPOSE_VERSION=2.39.2"); err != nil || strings.Contains(out, "ENVFILE<<") || !strings.Contains(out, " --env-file /dev/null ") {
 		t.Errorf("with no values compose got a file of variables (%v):\n%s", err, out)
 	}
 }
@@ -2268,8 +2275,8 @@ func TestDoorAnswersAnIDItDoesNotOwnAsGone(t *testing.T) {
 	}
 }
 
-// A build context reaches compose only when that compose reads service:<name> as another
-// service's build (v2.33.0 on): one before reads it as a path in the project's directory,
+// A build context reaches compose only when that compose is at its floor, which reads
+// service:<name> as another service's build: one before 2.33.0 reads it as a path in the project's directory,
 // the project user's to make (a link to the deploy user's keys, another project's entries),
 // which its client sends to the builder with the deploy user's rights. Unread, refused too.
 func TestDoorBuildContextNeedsAComposeThatKnowsIt(t *testing.T) {
@@ -2305,13 +2312,13 @@ esac
 		out, err := c.CombinedOutput()
 		return string(out), err
 	}
-	for _, version := range []string{"2.32.4", "v2.20.2", "garbage"} {
-		if out, err := run(version); err == nil || strings.Contains(out, "ARGS: ") || !strings.Contains(out, "a build with contexts: compose here ") || !strings.Contains(out, "devopsy needs 2.33.0 or later") {
+	for _, version := range []string{"2.32.4", "2.39.2", "v2.20.2", "garbage"} {
+		if out, err := run(version); err == nil || strings.Contains(out, "ARGS: ") || !strings.Contains(out, "a build with contexts: compose here ") || !strings.Contains(out, "devopsy needs 2.39.3 or later") {
 			t.Errorf("compose %s ran a build with a context (%v):\n%s", version, err, out)
 		}
 	}
-	if out, err := run("2.33.0"); err != nil || !strings.Contains(out, `"shop-base":"service:base"`) {
-		t.Errorf("the control, compose 2.33.0 (%v):\n%s", err, out)
+	if out, err := run("2.39.3"); err != nil || !strings.Contains(out, `"shop-base":"service:base"`) {
+		t.Errorf("the control, compose 2.39.3 (%v):\n%s", err, out)
 	}
 	waitStoppersGone(t, filepath.Join(dir, "space"), "shop")
 }

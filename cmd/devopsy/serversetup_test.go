@@ -892,7 +892,7 @@ func TestServerReady(t *testing.T) {
 		{dir, bin, []string{remote.HostRootEnv + "=" + down}, []string{"error: Docker's daemon does not answer: docker info: Cannot connect to the Docker daemon: nothing released", docker}},
 		{dir, bin, []string{"FAKE_CLASSIC_STORE=1"}, []string{"error: Docker here uses the classic image store, and devopsy needs the containerd image store: nothing released\n", "set up Docker with the containerd image store, on a new server if this one already runs projects; this prints the steps:\ndevopsy: | " + docker}},
 		{dir, bin, []string{"FAKE_BUILDX_VERSION=0.29.1"}, []string{"error: buildx here is 0.29.1, and devopsy needs 0.33.0 or later: nothing released\n", "upgrade Docker's buildx plugin; this prints the steps:\ndevopsy: | " + docker}},
-		{dir, bin, []string{"FAKE_COMPOSE_VERSION=2.32.4"}, []string{"error: compose here is 2.32.4, and devopsy needs 2.33.0 or later: nothing released\n", "upgrade Docker's compose plugin; this prints the steps:\ndevopsy: | " + docker}},
+		{dir, bin, []string{"FAKE_COMPOSE_VERSION=2.32.4"}, []string{"error: compose here is 2.32.4, and devopsy needs 2.39.3 or later: nothing released\n", "upgrade Docker's compose plugin; this prints the steps:\ndevopsy: | " + docker}},
 		{dir, bin, []string{"FAKE_NO_BUILDX=1"}, []string{"error: Docker has no buildx plugin: nothing released\n", docker}},
 	} {
 		out, code := ready(c.root, c.path, c.extra...)
@@ -1462,7 +1462,7 @@ func TestServerReadyRefusesAReleaseLeavingNothing(t *testing.T) {
 		"no release root":             {nil, "", "the release root %s is missing: nothing released"},
 		"classic store":               {[]string{"FAKE_CLASSIC_STORE=1"}, "", "Docker here uses the classic image store"},
 		"old buildx":                  {[]string{"FAKE_BUILDX_VERSION=0.32.9"}, "", "buildx here is 0.32.9, and devopsy needs 0.33.0 or later"},
-		"old compose":                 {[]string{"FAKE_COMPOSE_VERSION=2.32.4"}, "", "compose here is 2.32.4, and devopsy needs 2.33.0 or later"},
+		"old compose":                 {[]string{"FAKE_COMPOSE_VERSION=2.32.4"}, "", "compose here is 2.32.4, and devopsy needs 2.39.3 or later"},
 		"classic store, older record": {[]string{"FAKE_CLASSIC_STORE=1"}, "devopsy: 0.1.0\ndocker-floor: 0.1.0\n", "Docker here uses the classic image store"},
 		"old buildx, record unnoted":  {[]string{"FAKE_BUILDX_VERSION=0.32.9"}, "devopsy: " + version + "\n", "buildx here is 0.32.9"},
 		// A development build notes nothing and trusts no note, another one's of the same name

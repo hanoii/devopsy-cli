@@ -300,7 +300,7 @@ what `config.yaml` sets.
   loads or removes it too). A release refuses, before uploading, a server whose release
   root is missing or root's, that lacks `tar` or `flock`, or whose Docker is
   below what devopsy needs of Docker on every server (its containerd image
-  store, buildx 0.33.0, compose 2.33.0), and warns
+  store, buildx 0.33.0, compose 2.39.3), and warns
   `W0001` (docs/codes.md) where devopsy's firewall is not loaded as devopsy
   loads it, a project user's release with a line to pass to the admin. Once set up,
   `--upgrade` applies the setup once per devopsy version, asking nothing,

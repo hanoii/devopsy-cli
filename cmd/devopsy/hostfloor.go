@@ -75,12 +75,16 @@ const containerdStore = "io.containerd.snapshotter.v1"
 //   - buildx 0.33.0: its imagetools writes an OCI layout (`--tag oci-layout://<dir>:<tag>`),
 //     what a claim copies a registry's image into; an older one answers "invalid reference
 //     format", which says nothing;
-//   - compose 2.33.0: it reads a build context service:<name> as another service's build; one
-//     before reads it as a path in the project's directory (the door's checkContexts).
+//   - compose 2.39.3: it reads a build context service:<name> as another service's build (one
+//     before 2.33.0 reads it as a path in the project's directory), and takes only COMPOSE_*
+//     of a file of variables into its own environment, resolving run's -e NAME in the
+//     project's (one before takes every name there, where it and its libraries read them as
+//     its own settings, and before 2.35.0 keeps the Docker CLI's OTEL_RESOURCE_ATTRIBUTES
+//     over the caller's); both checked by the door (composeAtFloor).
 var dockerFloors = []floor{
 	{part: floorStore, fix: "set up Docker with the containerd image store, on a new server if this one already runs projects"},
 	{part: floorBuildx, name: "buildx", version: [3]int{0, 33, 0}, fix: "upgrade Docker's buildx plugin"},
-	{part: floorCompose, name: "compose", version: [3]int{2, 33, 0}, fix: "upgrade Docker's compose plugin"},
+	{part: floorCompose, name: "compose", version: [3]int{2, 39, 3}, fix: "upgrade Docker's compose plugin"},
 }
 
 // floorRead is what a Docker answered of its floor: whether docker info's driver status names

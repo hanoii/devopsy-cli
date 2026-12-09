@@ -109,7 +109,7 @@ devopsy-cli is `devopsy`, a Go CLI in front of Docker Compose for projects with 
 - Every wait for a lock or another process is announced and bounded (`lockWait` in a script, `boundedWait` in Go, a lock's file taken through `takeLock`): a silent wait reads as a hang, and an endless one keeps whatever waits from ever running.
 - An operator frozen past the quiet time (for example a laptop asleep, Ctrl-Z) is taken for gone and cancels cleanly; that is accepted.
 - Before 1.0.0 anything may change when the change is better in the long run, the basics included (for example project discovery, `.env` loading, `commands/`, passing the rest to compose): one person uses devopsy and runs every server, and 1.0.0 is when compatibility is promised.
-- Every server runs the Docker floor (`dockerFloors`, the containerd image store, buildx 0.33.0 and compose 2.33.0), read by one helper (`floorMissed`) and refused with words before anything changes, never worked around: a server runs Docker as devopsy-server installs it, on its containerd image store.
+- Every server runs the Docker floor (`dockerFloors`, the containerd image store, buildx 0.33.0 and compose 2.39.3), read by one helper (`floorMissed`) and refused with words before anything changes, never worked around: a server runs Docker as devopsy-server installs it, on its containerd image store.
 - No migration code: older files and syntax just stop working, a breaking change is marked (`feat!`, `fix!`), and a new feature means upgrading the servers.
 
 ## Conventions

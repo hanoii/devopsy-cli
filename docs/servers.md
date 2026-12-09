@@ -64,7 +64,7 @@ devopsy @vm1 --reboot            # the server rebooted, its hostname typed
 ## Docker
 
 Every server runs Docker from Docker's repository with its containerd
-image store, buildx 0.33.0 or later and compose 2.33.0 or later: the
+image store, buildx 0.33.0 or later and compose 2.39.3 or later: the
 least devopsy needs of Docker, which these docs call its floor.
 `--server-setup`, every release before its upload, `--project-users
 setup` and `--project-users add` refuse a Docker below any of them, each

@@ -354,8 +354,8 @@ user, the reason and the request.
 - A build holds only `context`, `dockerfile`, `args`, `target`, `pull`
   and `no_cache`, its context inside the release. Another build context
   is only another service of the same file that builds
-  (`additional_contexts: {base: "service:base"}`, compose 2.33.0 or
-  later, the way to build one service on another,
+  (`additional_contexts: {base: "service:base"}`, the way to build one
+  service on another,
   [Releases](releases.md)). A path is refused, since the deploy user's
   rights would read it, and so are an image and a URL, which the
   builder would fetch without the door recording them as the project's.

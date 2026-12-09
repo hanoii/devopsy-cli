@@ -23,7 +23,7 @@ var Topics = []Topic{
 		Summary: "Docker with the containerd image store, buildx and compose",
 		Title:   "Docker with the containerd image store, buildx and compose",
 		Why: "devopsy runs everything through the host's docker.service, as the deploy user, and never installs it. " +
-			"Every server runs Docker's containerd image store, buildx 0.33.0 or later and compose 2.33.0 or later: " +
+			"Every server runs Docker's containerd image store, buildx 0.33.0 or later and compose 2.39.3 or later: " +
 			"--server-setup, every release, --project-users setup and --project-users add refuse a Docker that does not answer, lacks its compose or buildx plugin, or runs below any of them, and --server-setup one that is not the host's service. " +
 			"A Docker installed from its repository runs the containerd image store. One upgraded from an older version keeps the classic image store, and a distribution's own package may run it too: devopsy refuses it, and does not move a Docker from one store to the other. " +
 			"Such a server is replaced: these steps set up a new one, and the old one's projects are released there.",
@@ -52,7 +52,7 @@ var Topics = []Topic{
 				`apt-get install -y --only-upgrade docker-buildx-plugin docker-compose-plugin`,
 			}},
 		},
-		Check: Step{Text: "Docker answers the deploy user, its driver type io.containerd.snapshotter.v1 (the classic image store shows none), buildx 0.33.0 or later and compose 2.33.0 or later, and --server-setup refuses none of it.", Cmds: []string{
+		Check: Step{Text: "Docker answers the deploy user, its driver type io.containerd.snapshotter.v1 (the classic image store shows none), buildx 0.33.0 or later and compose 2.39.3 or later, and --server-setup refuses none of it.", Cmds: []string{
 			`user=devopsy`,
 			`runuser -u "$user" -- docker version --format '{{.Server.Version}}'`,
 			`runuser -u "$user" -- docker info --format '{{.DriverStatus}}'`,

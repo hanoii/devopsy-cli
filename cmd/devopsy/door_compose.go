@@ -245,7 +245,7 @@ func (s *doorSide) compose(config string, file map[string]any, profiles, dir str
 		// Read under the build's own environment: Docker finds compose in
 		// $DOCKER_CONFIG/cli-plugins first, so another DOCKER_CONFIG may be another compose.
 		if door.HasContexts(file) {
-			if err := s.composeKnowsServiceContexts(env); err != nil {
+			if err := s.composeAtFloor(env, "a build with contexts"); err != nil {
 				return s.refused(err)
 			}
 		}
@@ -258,6 +258,9 @@ func (s *doorSide) compose(config string, file map[string]any, profiles, dir str
 	// handed over and nothing else, never the project's .env.
 	envFile := "/dev/null"
 	if len(values) > 0 {
+		if err := s.composeAtFloor(env, "a variable named alone"); err != nil {
+			return s.refused(err)
+		}
 		var b strings.Builder
 		for _, k := range slices.Sorted(maps.Keys(values)) {
 			b.WriteString(cli.DotenvLine(k, values[k]) + "\n")
@@ -331,14 +334,16 @@ func doorLimits() error {
 	return nil
 }
 
-// composeKnowsServiceContexts refuses a build with contexts (all service:<name>, CheckFile)
-// on a compose below its floor (dockerFloors), which first reads service:<name> as another
-// service's build, or one whose version cannot be read: the compose the build's environment
-// env runs, one before reading it as a path in the project's directory, the project user's to
-// make, which its client then reads with the deploy user's rights.
-func (s *doorSide) composeKnowsServiceContexts(env []string) error {
+// composeAtFloor refuses what, a request only a compose at its floor (dockerFloors) runs as
+// the door checked it, on the compose env runs below it or of a version it cannot read: one
+// before reads a build context service:<name> as a path in the project's directory, the
+// project user's to make, which its client then reads with the deploy user's rights, and takes
+// every name of a file of variables into its own environment, where compose and its libraries
+// read them as the deploy user's settings (a TZ naming a path opens that path). A server's
+// release checks the floor too, but a project user asks the door on any server it has.
+func (s *doorSide) composeAtFloor(env []string, what string) error {
 	if err := floorError(dockerFloor(s.real, env, floorCompose)); err != nil {
-		return fmt.Errorf("refused: a build with contexts: %w", err)
+		return fmt.Errorf("refused: %s: %w", what, err)
 	}
 	return nil
 }

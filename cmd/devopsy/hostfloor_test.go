@@ -17,7 +17,7 @@ func TestVersionAtLeast(t *testing.T) {
 	t.Parallel()
 	for out, want := range map[string]bool{
 		"2.40.0\n":  true,
-		"v2.33.0\n": true,
+		"v2.39.3\n": true,
 		"2.32.4\n":  false,
 		"5.7.0\n":   true,
 		"github.com/docker/buildx v0.38.2 e25e2b7a4b6a8c3f\n": true,
@@ -59,7 +59,7 @@ func TestDockerFloor(t *testing.T) {
 		"old buildx":    {containerdStatus, "github.com/docker/buildx v0.29.1 a8e5ac0f2e6c", "2.40.0", floorParts, []string{"buildx here is 0.29.1, and devopsy needs 0.33.0 or later"}},
 		"no buildx":     {containerdStatus, "", "2.40.0", floorParts, []string{"buildx here answers no version, and devopsy needs 0.33.0 or later"}},
 		"buildx unread": {containerdStatus, "buildx, a build", "2.40.0", floorParts, []string{"buildx here answers no version, and devopsy needs 0.33.0 or later"}},
-		"old compose":   {containerdStatus, buildxCurrent, "v2.20.2", floorParts, []string{"compose here is 2.20.2, and devopsy needs 2.33.0 or later"}},
+		"old compose":   {containerdStatus, buildxCurrent, "v2.20.2", floorParts, []string{"compose here is 2.20.2, and devopsy needs 2.39.3 or later"}},
 		"all three":     {classicStatus, "github.com/docker/buildx v0.29.1 a8e5ac0f2e6c", "2.32.4", floorParts, []string{"classic image store", "buildx here is 0.29.1", "compose here is 2.32.4"}},
 		// The door's build reads compose alone: an old buildx there is not its to judge.
 		"compose alone": {classicStatus, "", "2.40.0", []floorPart{floorCompose}, nil},
@@ -97,7 +97,6 @@ esac
 // -e NAME there, so a project user's -e NAME set that name for the deploy user's compose and
 // every library in it (a TZ naming a path made it open that path), and before 2.35.0 the Docker
 // CLI's own OTEL_RESOURCE_ATTRIBUTES stayed there and reached the container over the caller's.
-// Bug: the floor is 2.33.0, so a server's compose may be one of those.
 func TestFloorRefusesAComposeThatTakesAFileOfVariablesAsItsEnvironment(t *testing.T) {
 	t.Parallel()
 	for version, refused := range map[string]bool{"2.33.0": true, "2.34.0": true, "2.39.2": true, "2.39.3": false, "5.5.0": false} {
@@ -124,7 +123,7 @@ func TestDockerAnswersRefuseTheFloor(t *testing.T) {
 	}{
 		"classic store": {func(d *remote.DockerFacts) { d.Containerd = false }, []string{"Docker here uses the classic image store"}, "set up Docker with the containerd image store, on a new server if this one already runs projects"},
 		"old buildx":    {func(d *remote.DockerFacts) { d.Buildx = "0.29.1" }, []string{"buildx here is 0.29.1, and devopsy needs 0.33.0 or later"}, "upgrade Docker's buildx plugin"},
-		"old compose":   {func(d *remote.DockerFacts) { d.Compose = "2.32.4" }, []string{"compose here is 2.32.4, and devopsy needs 2.33.0 or later"}, "upgrade Docker's compose plugin"},
+		"old compose":   {func(d *remote.DockerFacts) { d.Compose = "2.32.4" }, []string{"compose here is 2.32.4, and devopsy needs 2.39.3 or later"}, "upgrade Docker's compose plugin"},
 		"no buildx":     {func(d *remote.DockerFacts) { d.Buildx = "" }, []string{"Docker has no buildx plugin"}, dockerFix},
 	} {
 		d := ready
