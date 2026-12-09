@@ -237,8 +237,10 @@ level and its `changed` what it held, and one it can only empty,
 
 A `--releases remove` is a `releases-remove`, the ids asked in its
 start's `changed` and the ids removed in its end's, worded as a
-snapshot's removal: `refused` when an id is gone or current, nothing
-removed. An activation's pruning past keep notes each release it
+snapshot's removal: `refused` when an id is gone or current by the
+time the server holds its lock, nothing removed. One the operator's
+listing already shows gone or current is refused before the server is
+asked, and writes nothing. An activation's pruning past keep notes each release it
 removes, `pruned`, as it goes, and a release whose fetch was cut off, marked failed
 by whatever takes the image lock next, is a `fetch-recovered` note.
 
