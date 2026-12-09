@@ -104,7 +104,7 @@ func TestSSHKeysGenerateWithoutATarget(t *testing.T) {
 	// Elsewhere than --ssh-config looks: its IdentityFile line in words.
 	elsewhere := filepath.Join(t.TempDir(), "k")
 	out, code = runDevopsy(t, t.TempDir(), []string{"HOME=" + home}, "--ssh-keys-generate", "devopsy-shop", "--out", elsewhere)
-	if code != 0 || !strings.HasSuffix(out, "devopsy: | then ssh offers it to devopsy-shop only when told: --ssh-config looks for ~/.ssh/devopsy-shop@<host> and ~/.ssh/devopsy-shop, so this one takes an IdentityFile line of its own in devopsy-shop's Match block\n") {
+	if code != 0 || !strings.HasSuffix(out, "devopsy: | ssh offers it to devopsy-shop only when told: --ssh-config looks for ~/.ssh/devopsy-shop@<host> and ~/.ssh/devopsy-shop, so this one takes an IdentityFile line of its own in devopsy-shop's Match block\n") {
 		t.Errorf("a project user's, elsewhere (%d):\n%s", code, out)
 	}
 	out, code = runDevopsy(t, t.TempDir(), []string{"HOME=" + home}, "--ssh-keys-generate", "mine")

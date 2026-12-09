@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -382,28 +383,20 @@ func runSSHKeysGenerate(t *remote.Target, args []string) int {
 		host, _ := os.Hostname()
 		comment = keyComment(name, operatorLogin(), host)
 	}
-	// The files --ssh-config gives a project user on t's server (remote.KeyFiles), in ~/.ssh.
-	home, homeErr := os.UserHomeDir()
-	sshDir := filepath.Join(home, ".ssh")
-	var ownNames, ownFiles []string
-	if keys.user != "" {
-		_, host, _ := remote.SSHDestination(t.Host)
-		ownNames = remote.KeyFiles(keys.user, host)
-		for _, name := range ownNames {
-			if homeErr == nil {
-				ownFiles = append(ownFiles, filepath.Join(sshDir, name))
-			}
-		}
+	// The server's host as the address names it, which --ssh-config's files for a project user
+	// there are named by (remote.KeyFiles).
+	host := ""
+	if t != nil {
+		_, host, _ = remote.SSHDestination(t.Host)
 	}
 	outTyped := out != ""
 	if !outTyped {
-		if homeErr != nil {
-			return failErr(homeErr)
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return failErr(err)
 		}
-		out = filepath.Join(sshDir, name)
+		out = filepath.Join(home, ".ssh", name)
 	}
-	// Where the pair lands, as --ssh-config would look for it.
-	at, _ := filepath.Abs(out)
 	// addLater is the --ssh-keys add of out's public half to t's server, as asked.
 	addLater := func() string {
 		cmd := "devopsy @" + targetRef(t) + " --ssh-keys"
@@ -424,8 +417,8 @@ func runSSHKeysGenerate(t *remote.Target, args []string) int {
 		// A person's pair for this server alone, which --ssh-config gives the project user here
 		// first, unless that one is there too. The path is written whole: a quoted ~ copied
 		// would make a directory named ~.
-		if len(ownFiles) > 0 && !outTyped && !restricted {
-			if own := ownFiles[0]; !exists(own) {
+		if keys.user != "" && !outTyped && !restricted {
+			if own := filepath.Join(filepath.Dir(out), remote.KeyFiles(keys.user, host)[0]); !exists(own) {
 				f.Remedies = append(f.Remedies, report.Hint("or a pair for this server alone:", "devopsy @"+targetRef(t)+" "+keys.command+" --out "+remote.QuoteWord(own)))
 			}
 		}
@@ -484,8 +477,8 @@ func runSSHKeysGenerate(t *remote.Target, args []string) int {
 			hints = []report.Remedy{report.Hint("authorize it on each server with --ssh-keys " + add + ", by the deploy user's address"), report.Hint(project), ci}
 		case door.IsProjectUser(name):
 			then := report.Hint("then --ssh-config at " + name + "'s address on that server prints the lines that give it this key")
-			if base := filepath.Base(at); homeErr != nil || filepath.Dir(at) != sshDir || base != name && !strings.HasPrefix(base, name+"@") {
-				then = report.Hint("then ssh offers it to " + name + " only when told: --ssh-config looks for ~/.ssh/" + name + "@<host> and ~/.ssh/" + name + ", so this one takes an IdentityFile line of its own in " + name + "'s Match block")
+			if !configKeyFile(name, "", out) {
+				then = toldOnly(name, "")
 			}
 			hints = []report.Remedy{report.Hint(deployUserAdds + ", with --ssh-keys --for " + project + " add " + remote.QuoteWord(out+".pub") + ", by the deploy user's address"), then}
 		default:
@@ -505,10 +498,10 @@ func runSSHKeysGenerate(t *remote.Target, args []string) int {
 	switch {
 	case restricted:
 		hints = append(hints, ci)
-	case keys.user != "" && slices.Contains(ownFiles, at):
+	case keys.user != "" && configKeyFile(keys.user, host, out):
 		hints = append(hints, report.Hint("the lines that give "+keys.user+" this key, for ~/.ssh/config:", "devopsy @"+remote.AsUser(t.Host, keys.user)+" --ssh-config"))
 	case keys.user != "":
-		hints = append(hints, report.Hint("ssh offers it to "+keys.user+" only when told: --ssh-config looks for ~/.ssh/"+strings.Join(ownNames, " and ~/.ssh/")+", so this one takes an IdentityFile line of its own in "+keys.user+"'s Match block"))
+		hints = append(hints, toldOnly(keys.user, host))
 	default:
 		hints = offeredWhenTold(out)
 	}
@@ -520,6 +513,27 @@ func runSSHKeysGenerate(t *remote.Target, args []string) int {
 // another name, a dot allowed where a project's name has none, so a name with one is never a
 // project user's (CI's, defaultKeyName).
 var keyNameRe = regexp.MustCompile(`^[a-z0-9]+([.-][a-z0-9]+)*$`)
+
+// configKeyFile says whether path is a file --ssh-config gives user's Match block on host
+// (remote.KeyFiles, in ~/.ssh under os.UserHomeDir()), on any host with host "".
+func configKeyFile(user, host, path string) bool {
+	home, err := os.UserHomeDir()
+	at, _ := filepath.Abs(path)
+	if err != nil || filepath.Dir(at) != filepath.Join(home, ".ssh") {
+		return false
+	}
+	base := filepath.Base(at)
+	if host == "" {
+		return base == user || strings.HasPrefix(base, user+"@")
+	}
+	return slices.Contains(remote.KeyFiles(user, host), base)
+}
+
+// toldOnly is the hint for user's key at a path --ssh-config does not look for on host ("" for
+// any): ssh offers it only through an IdentityFile line of its own.
+func toldOnly(user, host string) report.Remedy {
+	return report.Hint("ssh offers it to " + user + " only when told: --ssh-config looks for ~/.ssh/" + strings.Join(remote.KeyFiles(user, cmp.Or(host, "<host>")), " and ~/.ssh/") + ", so this one takes an IdentityFile line of its own in " + user + "'s Match block")
+}
 
 // defaultKeyName is the name of a pair made for user, a project user's ("" for the deploy
 // user's own), when none is given: CI's with restricted, devopsy.ci or devopsy-<project>.ci, a
