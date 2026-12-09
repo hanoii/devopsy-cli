@@ -4,14 +4,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
-	"sync"
 	"testing"
-	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/door"
-	"github.com/hanoii/devopsy-cli/internal/remote"
 )
 
 // A pair's name when none is given: CI's with --restricted, its project user's CI key with
@@ -165,88 +161,3 @@ func TestSSHKeysGenerateAsksAPassphraseAtATerminal(t *testing.T) {
 		t.Errorf("CI's key has a passphrase: %v", err)
 	}
 }
-
-// prompt is a step of atTerminalDialog: once shows is in the output after the last step's, it
-// types answer ("" types nothing).
-type prompt struct{ shows, answer string }
-
-// atTerminalDialog runs devopsy at a terminal (util-linux's script) in dir with env, typing
-// each answer only once its prompt shows, unlike atTerminalRun's answers fed up front: a
-// program that reads a terminal's passphrase (ssh-keygen) drops what was typed ahead of its
-// prompt. Each prompt is waited for startWait at most.
-func atTerminalDialog(t *testing.T, dir string, env []string, prompts []prompt, args ...string) (string, int) {
-	t.Helper()
-	path, err := exec.LookPath("script")
-	if err != nil || runtime.GOOS != "linux" {
-		t.Skip("needs util-linux's script")
-	}
-	words := []string{remote.Quote(binary)}
-	for _, a := range args {
-		words = append(words, remote.Quote(a))
-	}
-	cmd := exec.Command(path, "-qec", strings.Join(words, " "), "/dev/null")
-	cmd.Dir, cmd.Env = dir, env
-	in, err := cmd.StdinPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var mu sync.Mutex
-	var out strings.Builder
-	cmd.Stdout = writerFunc(func(p []byte) (int, error) {
-		mu.Lock()
-		defer mu.Unlock()
-		return out.Write(p)
-	})
-	cmd.Stderr = cmd.Stdout
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	// ended closes once devopsy ended and its output is whole: a prompt not there by then
-	// never shows, and the dialog fails at once instead of waiting startWait for it.
-	ended := make(chan struct{})
-	go func() {
-		cmd.Wait()
-		close(ended)
-	}()
-	seen := 0
-	for _, p := range prompts {
-		deadline := time.Now().Add(startWait)
-		for {
-			over := false
-			select {
-			case <-ended:
-				over = true
-			default:
-			}
-			mu.Lock()
-			i := strings.Index(out.String()[seen:], p.shows)
-			got := out.String()
-			mu.Unlock()
-			if i >= 0 {
-				seen += i + len(p.shows)
-				break
-			}
-			if over || time.Now().After(deadline) {
-				in.Close()
-				<-ended
-				t.Fatalf("%q never showed:\n%s", p.shows, got)
-			}
-			time.Sleep(20 * time.Millisecond)
-		}
-		if p.answer != "" {
-			if _, err := in.Write([]byte(p.answer)); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	in.Close()
-	<-ended
-	mu.Lock()
-	defer mu.Unlock()
-	return strings.ReplaceAll(out.String(), "\r\n", "\n"), cmd.ProcessState.ExitCode()
-}
-
-// writerFunc is a function as an io.Writer.
-type writerFunc func([]byte) (int, error)
-
-func (f writerFunc) Write(p []byte) (int, error) { return f(p) }

@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"os/exec"
@@ -1309,6 +1311,32 @@ func atTerminalRun(t *testing.T, s *syncSetup, answers string, args ...string) (
 // <file or >file), stderr staying the terminal.
 func atTerminalRunIO(t *testing.T, s *syncSetup, answers, io string, args ...string) (string, int) {
 	t.Helper()
+	out, code := atTerminalIn(t, s.project, append(slices.Clone(s.env), "NO_COLOR=1"), answers, nil, io, args...)
+	s.printedNoProof(nil, out)
+	return terminalText(out), code
+}
+
+// prompt is a step of atTerminalDialog: once shows is in the output after the last step's, it
+// types answer ("" types nothing).
+type prompt struct{ shows, answer string }
+
+// atTerminalDialog runs devopsy at a terminal in dir with env, typing each answer only once its
+// prompt shows, unlike atTerminalRun's answers fed up front: a program that reads a terminal's
+// passphrase (ssh-keygen) drops what was typed ahead of its prompt.
+func atTerminalDialog(t *testing.T, dir string, env []string, prompts []prompt, args ...string) (string, int) {
+	t.Helper()
+	out, code := atTerminalIn(t, dir, env, "", prompts, "", args...)
+	return terminalText(out), code
+}
+
+// atTerminalIn runs devopsy with args in dir with env at a terminal, util-linux's script giving
+// it a pseudo-terminal, with its output and exit; the test is skipped where there is no such
+// script (macOS's takes other flags). Its input is answers, fed up front, or with prompts each
+// answer typed once its prompt shows, each waited for startWait at most, and failing at once
+// when devopsy ended without it. redirect is stdin's or stdout's (shell words such as <file or
+// >file), stderr staying the terminal.
+func atTerminalIn(t *testing.T, dir string, env []string, answers string, prompts []prompt, redirect string, args ...string) ([]byte, int) {
+	t.Helper()
 	path, err := exec.LookPath("script")
 	if err != nil || runtime.GOOS != "linux" {
 		t.Skip("needs util-linux's script")
@@ -1317,21 +1345,90 @@ func atTerminalRunIO(t *testing.T, s *syncSetup, answers, io string, args ...str
 	for _, a := range args {
 		words = append(words, remote.Quote(a))
 	}
-	if io != "" {
-		words = append(words, io)
+	if redirect != "" {
+		words = append(words, redirect)
 	}
 	// A terminal wide enough that no server's row is broken at its edge (report.Stream): the
 	// tests read whole lines.
 	cmd := exec.Command(path, "-qec", "stty cols 500 2>/dev/null; "+strings.Join(words, " "), "/dev/null")
-	cmd.Dir = s.project
-	cmd.Env = append(append([]string{}, s.env...), "NO_COLOR=1")
-	cmd.Stdin = strings.NewReader(answers)
-	out, _ := cmd.CombinedOutput()
-	s.printedNoProof(nil, out)
-	// A row's end as the terminal got it: a stream ends a server's row with \r\n, which the
-	// pty's own newline makes \r\r\n.
-	return regexp.MustCompile(`\r+\n`).ReplaceAllString(string(out), "\n"), cmd.ProcessState.ExitCode()
+	cmd.Dir, cmd.Env = dir, env
+	var in io.WriteCloser = nopWriteCloser{}
+	if prompts == nil {
+		cmd.Stdin = strings.NewReader(answers)
+	} else if in, err = cmd.StdinPipe(); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var out bytes.Buffer
+	cmd.Stdout = writerFunc(func(p []byte) (int, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return out.Write(p)
+	})
+	cmd.Stderr = cmd.Stdout
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	// ended closes once devopsy ended and its output is whole: a prompt not there by then
+	// never shows.
+	ended := make(chan struct{})
+	go func() {
+		cmd.Wait()
+		close(ended)
+	}()
+	seen := 0
+	for _, p := range prompts {
+		deadline := time.Now().Add(startWait)
+		for {
+			over := false
+			select {
+			case <-ended:
+				over = true
+			default:
+			}
+			mu.Lock()
+			got := out.String()
+			mu.Unlock()
+			if i := strings.Index(got[seen:], p.shows); i >= 0 {
+				seen += i + len(p.shows)
+				break
+			}
+			if over || time.Now().After(deadline) {
+				in.Close()
+				<-ended
+				t.Fatalf("%q never showed:\n%s", p.shows, got)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		if p.answer != "" {
+			if _, err := in.Write([]byte(p.answer)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	in.Close()
+	<-ended
+	mu.Lock()
+	defer mu.Unlock()
+	return bytes.Clone(out.Bytes()), cmd.ProcessState.ExitCode()
 }
+
+// terminalText is a terminal's output with each row's end as a line's: a stream ends a server's
+// row with \r\n, which the pty's own newline makes \r\r\n.
+func terminalText(out []byte) string {
+	return regexp.MustCompile(`\r+\n`).ReplaceAllString(string(out), "\n")
+}
+
+// nopWriteCloser is a stdin with nothing to type.
+type nopWriteCloser struct{}
+
+func (nopWriteCloser) Write(p []byte) (int, error) { return len(p), nil }
+func (nopWriteCloser) Close() error                { return nil }
+
+// writerFunc is a function as an io.Writer.
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
 
 // At a terminal, --server-setup asks where releases live before it shows anything, the home
 // first and Enter's. Enter keeps the home: no facts --root session, nothing named and no volume
