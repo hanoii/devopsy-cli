@@ -271,6 +271,9 @@ what `config.yaml` sets.
   then each made as the deploy user with `devopsy @devopsy@<server>:
   --project-users add <project>`, its keys `--ssh-keys --for <project>
   add <key>.pub` (or `--ssh-keys-generate --for <project>`, a new pair). A project user cannot edit its own keys.
+  `devopsy @devopsy-<project>@<server>: --ssh-config` prints the
+  `~/.ssh/config` blocks: the server's `Host` for the deploy user, and a
+  `Match` giving the project user its key files in `~/.ssh`.
   `add` refuses while the door on the host differs from what the
   server's devopsy puts there, with `--project-users setup` as its fix.
   `--project-users remove <project>` drops its keys and keeps the rest;

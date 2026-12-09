@@ -439,11 +439,16 @@ address the server by its deploy user, `devopsy@vm1`.
    ```
 
    devopsy logs in with the operator's own `ssh`, which offers that key
-   only when told to: an `IdentityFile ~/.ssh/devopsy-shop` line in the
-   operator's ssh config (`~/.ssh/config`), under a `Host` entry for the
-   server or a `Match user devopsy-shop` entry, or
-   `--ssh-option IdentityFile=~/.ssh/devopsy-shop` before each command
-   ([CI](servers.md#ci)).
+   only when told to. `--ssh-config` at the project user's address prints
+   the lines for `~/.ssh/config` that give it the key on that server
+   ([SSH settings](servers.md#ssh-settings)):
+
+   ```sh
+   devopsy @devopsy-shop@vm1: --ssh-config
+   ```
+
+   Or `--ssh-option IdentityFile=~/.ssh/devopsy-shop` before each
+   command ([CI](servers.md#ci)).
 
 ### `--project-users setup`
 
@@ -683,6 +688,59 @@ its time on stderr, nothing with `-q`. It takes compose's `-q`,
 `--ignore-buildable`, `--ignore-pull-failures` and `--include-deps`,
 and stops at the first image that fails, where compose pulls the others
 first.
+
+## A colleague's access
+
+A colleague reaches the project user with a key of their own, added by
+whoever holds the deploy user's key:
+
+1. The colleague makes a key, or uses one they have:
+
+   ```sh
+   devopsy --ssh-keys-generate devopsy-shop
+   ```
+
+2. They send its public half (`~/.ssh/devopsy-shop.pub`) to whoever
+   holds the deploy user's key, who adds it, from a file or pasted on
+   stdin with `-`, and sends back the server's address and its host key
+   fingerprints (the loop at the end of
+   [Keys on a server](servers.md#keys-on-a-server)):
+
+   ```sh
+   devopsy @devopsy@vm1.example.com: --ssh-keys --for shop add devopsy-shop.pub
+   ```
+
+3. The colleague names the login in the checkout's `.devopsy/.env`,
+   which is not committed, so whoever added the key tells each colleague
+   the value:
+
+   ```sh
+   DEVOPSY_SERVER=devopsy-shop@vm1.example.com
+   ```
+
+   The same variable exported in their shell wins over the checkout's.
+
+4. With the key in a file of its own, they add the lines
+   `--ssh-config` prints to `~/.ssh/config`:
+
+   ```sh
+   devopsy @prod --ssh-config
+   ```
+
+5. Their first command asks to accept the server's host key: they check
+   it against the fingerprints from step 2.
+
+The deploy user's key is only for whoever runs the whole server: that
+user is Docker, so root.
+
+A colleague's key is removed by its fingerprint, when no release runs:
+removing any of a project user's keys ends every process of that user,
+another colleague's release included, and its builder with its caches:
+
+```sh
+devopsy @devopsy@vm1.example.com: --ssh-keys --for shop
+devopsy @devopsy@vm1.example.com: --ssh-keys --for shop remove SHA256:7Hq2xP
+```
 
 ## Changing a file of a running release
 
