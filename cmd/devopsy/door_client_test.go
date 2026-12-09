@@ -609,6 +609,38 @@ func TestDoorClientFindsTheFileOfVariablesComposeReads(t *testing.T) {
 	}
 }
 
+// Everything the client says while it finds a named variable's value is devopsy's own line
+// (internal/report), as everything devopsy says is: it loads compose's project environment
+// with compose's own library (composeEnvironment), which says what it finds through logrus, a
+// project directory with two compose files among them.
+//
+// BUG (review round 3): the client prints compose-go's own lines, `time=... level=warning
+// msg="Found multiple config files with supported names: ..."` and `msg="Using ..."`, on its
+// stderr, with no prefix, level or proof of devopsy's, and compose says the same once more
+// when it renders. Any other warning of the library's goes the same way (a .env it may not
+// read).
+func TestDoorClientSaysOnlyItsOwnLinesFindingAVariable(t *testing.T) {
+	t.Parallel()
+	if syscall.Access(dockerSocket, 2) == nil {
+		t.Skip("this user reaches Docker's socket: its docker is no door")
+	}
+	run := fakeDoorClient(t)
+	dir := t.TempDir()
+	for _, name := range []string{"compose.yaml", "docker-compose.yml"} {
+		write(t, filepath.Join(dir, name), "services:\n  web:\n    image: busybox:1.37\n", 0o644)
+	}
+	door, real, out := run([]string{"FOO=a b"}, "compose", "--project-directory", dir, "run", "-e", "FOO", "web", "true")
+	// The control: the client found the value, so it loaded the project's environment there.
+	if !strings.Contains(door, "--door compose ") || real != "" || handedValues(t, door)["FOO"] != "a b" {
+		t.Fatalf("the control: the door was not handed FOO (asked %q, real docker %q):\n%s", door, real, out)
+	}
+	for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
+		if line != "" && !strings.HasPrefix(line, report.Prefix) {
+			t.Errorf("the client said a line that is not devopsy's own: %s", line)
+		}
+	}
+}
+
 // The client and the door together read exec's and run's words as compose does: of every
 // command line of up to four of these words, each one the door takes from the client
 // (composeEnvNamed, then door.CheckVerb) gives compose behind the door the variables compose
