@@ -956,9 +956,9 @@ too.
 - Without a target, `devopsy --ssh-keys-generate <name>` makes an
   ed25519 pair in `~/.ssh` (`--out <file>` for elsewhere), sending
   nothing anywhere. For a person's key, at a terminal, ssh-keygen asks
-  for its passphrase (without a terminal it gets none); its comment is the name, then the login and host
-  that made it (`devopsy-shop me@laptop`), so two people's keys of one
-  name list apart. `--restricted` makes a machine's key instead, like
+  for its passphrase (without a terminal it gets none); its comment is
+  the name, then the login and host that made it (`devopsy-shop
+  me@laptop`), so two people's keys of one name list apart. `--restricted` makes a machine's key instead, like
   CI's: no passphrase, the comment the name alone, `devopsy.ci` by
   default. A name is lowercase letters and digits, a dash or a dot
   between them.

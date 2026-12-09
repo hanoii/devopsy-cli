@@ -973,7 +973,9 @@ Examples:
 	"--ssh-keys": `Usage: devopsy @<server> --ssh-keys [--for <project>] [list | add <public key file> [--restricted] | remove <fingerprint or comment>]
        devopsy --ssh-keys-generate <name> [--out <file>]
        devopsy --ssh-keys-generate --restricted [<name>] [--out <file>]
-       devopsy @<server> --ssh-keys-generate [<name>] [--out <file>] [--for <project>] [--restricted]
+       devopsy @<server> --ssh-keys-generate <name> [--out <file>] [--for <project>] [--restricted]
+       devopsy @<server> --ssh-keys-generate --for <project> [<name>] [--out <file>] [--restricted]
+       devopsy @<server> --ssh-keys-generate --restricted [<name>] [--out <file>]
 
 The keys that may log in as the deploy user on the server: its
 ~/.ssh/authorized_keys, edited over the usual session as that user, no
