@@ -113,47 +113,11 @@ func TestSSHKeysGenerateWithoutATarget(t *testing.T) {
 
 // At a terminal, ssh-keygen asks a person's key's passphrase itself, devopsy saying first what
 // one costs, and the "made" line says nothing of it; the key then opens with that passphrase
-// only. --restricted at a terminal asks nothing.
+// only. It asks at that terminal whatever the operator's askpass settings: with
+// SSH_ASKPASS_REQUIRE=force (or prefer, on a display) ssh-keygen would ask an askpass program
+// instead, and take an empty answer from one that failed or was cancelled, the key made with no
+// passphrase and no prompt shown. --restricted at a terminal asks nothing.
 func TestSSHKeysGenerateAsksAPassphraseAtATerminal(t *testing.T) {
-	t.Parallel()
-	if _, err := exec.LookPath("ssh-keygen"); err != nil {
-		t.Skip("no ssh-keygen")
-	}
-	home := t.TempDir()
-	env := []string{"PATH=/usr/bin:/bin", "HOME=" + home, "DEVOPSY_HOME=" + t.TempDir(), "NO_COLOR=1"}
-	key := filepath.Join(home, ".ssh", "devopsy-shop")
-	out, code := atTerminalDialog(t, home, env, []prompt{
-		{"unless an agent holds it", ""},
-		{"passphrase", "sesame\n"},
-		{"again", "sesame\n"},
-	}, "--ssh-keys-generate", "devopsy-shop")
-	if code != 0 || !strings.Contains(out, "devopsy: ssh-keygen asks for its passphrase") || !strings.Contains(out, "devopsy: made SHA256:") || strings.Contains(out, "without a passphrase") {
-		t.Fatalf("a person's key (%d):\n%s", code, out)
-	}
-	if exec.Command("ssh-keygen", "-y", "-P", "", "-f", key).Run() == nil {
-		t.Errorf("the key opens without its passphrase")
-	}
-	if err := exec.Command("ssh-keygen", "-y", "-P", "sesame", "-f", key).Run(); err != nil {
-		t.Errorf("the key does not open with its passphrase: %v", err)
-	}
-
-	out, code = atTerminalDialog(t, home, env, nil, "--ssh-keys-generate", "--restricted")
-	if code != 0 || strings.Contains(out, "asks for its passphrase") || !strings.Contains(out, "(devopsy.ci) without a passphrase: ") {
-		t.Errorf("--restricted (%d):\n%s", code, out)
-	}
-	if err := exec.Command("ssh-keygen", "-y", "-P", "", "-f", filepath.Join(home, ".ssh", "devopsy.ci")).Run(); err != nil {
-		t.Errorf("CI's key has a passphrase: %v", err)
-	}
-}
-
-// At a terminal a person's key's passphrase is asked for at that terminal, whatever the
-// operator's askpass settings: with SSH_ASKPASS_REQUIRE=force (or prefer, on a display)
-// ssh-keygen asks an askpass program instead, and takes an empty answer from one that failed or
-// was cancelled without a word, which is why devopsy passes -N "" without a terminal. Fails:
-// ssh-keygen runs with the operator's environment as it is, so the key is made with no
-// passphrase, no prompt shown, and the "made" line says nothing of it (review round 1 of
-// feat/ssh-setup).
-func TestSSHKeysGenerateAsksAtTheTerminalWhateverAskpass(t *testing.T) {
 	t.Parallel()
 	if _, err := exec.LookPath("ssh-keygen"); err != nil {
 		t.Skip("no ssh-keygen")
@@ -162,22 +126,34 @@ func TestSSHKeysGenerateAsksAtTheTerminalWhateverAskpass(t *testing.T) {
 	if err != nil {
 		t.Skip("no false")
 	}
-	home := t.TempDir()
-	env := []string{"PATH=/usr/bin:/bin", "HOME=" + home, "DEVOPSY_HOME=" + t.TempDir(), "NO_COLOR=1", "SSH_ASKPASS=" + askpass, "SSH_ASKPASS_REQUIRE=force"}
-	key := filepath.Join(home, ".ssh", "devopsy-shop")
-	out, code := atTerminalDialog(t, home, env, []prompt{
-		{"unless an agent holds it", ""},
-		{"passphrase", "sesame\n"},
-		{"again", "sesame\n"},
-	}, "--ssh-keys-generate", "devopsy-shop")
-	if code != 0 || !strings.Contains(out, "devopsy: made SHA256:") {
-		t.Fatalf("a person's key, an askpass forced (%d):\n%s", code, out)
+	var home string
+	var env []string
+	for _, extra := range [][]string{nil, {"SSH_ASKPASS=" + askpass, "SSH_ASKPASS_REQUIRE=force"}} {
+		home = t.TempDir()
+		env = append([]string{"PATH=/usr/bin:/bin", "HOME=" + home, "DEVOPSY_HOME=" + t.TempDir(), "NO_COLOR=1"}, extra...)
+		key := filepath.Join(home, ".ssh", "devopsy-shop")
+		out, code := atTerminalDialog(t, home, env, []prompt{
+			{"unless an agent holds it", ""},
+			{"passphrase", "sesame\n"},
+			{"again", "sesame\n"},
+		}, "--ssh-keys-generate", "devopsy-shop")
+		if code != 0 || !strings.Contains(out, "devopsy: ssh-keygen asks for its passphrase") || !strings.Contains(out, "devopsy: made SHA256:") || strings.Contains(out, "without a passphrase") {
+			t.Fatalf("a person's key, with %q (%d):\n%s", extra, code, out)
+		}
+		if exec.Command("ssh-keygen", "-y", "-P", "", "-f", key).Run() == nil {
+			t.Errorf("with %q, the key opens without its passphrase", extra)
+		}
+		if err := exec.Command("ssh-keygen", "-y", "-P", "sesame", "-f", key).Run(); err != nil {
+			t.Errorf("with %q, the key does not open with its passphrase: %v", extra, err)
+		}
 	}
-	if exec.Command("ssh-keygen", "-y", "-P", "", "-f", key).Run() == nil {
-		t.Errorf("the key opens without its passphrase")
+
+	out, code := atTerminalDialog(t, home, env, nil, "--ssh-keys-generate", "--restricted")
+	if code != 0 || strings.Contains(out, "asks for its passphrase") || !strings.Contains(out, "(devopsy.ci) without a passphrase: ") {
+		t.Errorf("--restricted (%d):\n%s", code, out)
 	}
-	if err := exec.Command("ssh-keygen", "-y", "-P", "sesame", "-f", key).Run(); err != nil {
-		t.Errorf("the key does not open with its passphrase: %v", err)
+	if err := exec.Command("ssh-keygen", "-y", "-P", "", "-f", filepath.Join(home, ".ssh", "devopsy.ci")).Run(); err != nil {
+		t.Errorf("CI's key has a passphrase: %v", err)
 	}
 }
 

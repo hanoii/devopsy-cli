@@ -418,9 +418,10 @@ func runSSHKeysGenerate(t *remote.Target, args []string) int {
 	if err := os.MkdirAll(filepath.Dir(out), 0o700); err != nil {
 		return failErr(err)
 	}
-	// A person's key at a terminal: ssh-keygen asks for its passphrase itself, which never passes
-	// through devopsy. Anywhere else devopsy chooses none: without a terminal ssh-keygen would
-	// run an askpass program, and take an empty answer from one that failed without a word.
+	// A person's key at a terminal: ssh-keygen asks for its passphrase itself, at that terminal
+	// whatever SSH_ASKPASS_REQUIRE says, so it never passes through devopsy. Anywhere else devopsy
+	// chooses none. An askpass program is never asked: ssh-keygen takes an empty answer from one
+	// that failed or was cancelled, a key with no passphrase made without a word.
 	asked := !restricted && atTerminal()
 	keygen := []string{"-q", "-t", "ed25519", "-C", comment, "-f", out}
 	if !asked {
@@ -431,6 +432,7 @@ func runSSHKeysGenerate(t *remote.Target, args []string) int {
 	if asked {
 		report.Info("ssh-keygen asks for its passphrase, empty for none: a key with one is asked for at every session unless an agent holds it")
 		cmd.Stdin = os.Stdin
+		cmd.Env = append(os.Environ(), "SSH_ASKPASS_REQUIRE=never")
 	}
 	if err := cmd.Run(); err != nil {
 		return failErr(fmt.Errorf("ssh-keygen: %w", err))
