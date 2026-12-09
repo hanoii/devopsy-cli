@@ -2054,7 +2054,7 @@ func TestRemoteSSHKeysForAProjectUser(t *testing.T) {
 	}
 	// CI's key for it, restricted, never the file --ssh-config reads as a person's: no
 	// --ssh-config hint, CI's own instead; over it, no pair for this server alone.
-	if out, code := run(false, "@devopsy@vm1:", "--ssh-keys-generate", "--for", "shop", "--restricted"); code != 0 || !strings.Contains(out, "(devopsy-shop-ci) for devopsy-shop on devopsy@vm1 in "+keys) || !strings.Contains(out, "private key "+filepath.Join(tmp, ".ssh", "devopsy-shop-ci")+",") || strings.Contains(out, "--ssh-config") || !strings.Contains(out, "for CI, store the private key") {
+	if out, code := run(false, "@devopsy@vm1:", "--ssh-keys-generate", "--for", "shop", "--restricted"); code != 0 || !strings.Contains(out, "(devopsy-shop.ci) for devopsy-shop on devopsy@vm1 in "+keys) || !strings.Contains(out, "private key "+filepath.Join(tmp, ".ssh", "devopsy-shop.ci")+",") || strings.Contains(out, "--ssh-config") || !strings.Contains(out, "for CI, store the private key") {
 		t.Errorf("generate a restricted key for a project user (%d):\n%s", code, out)
 	}
 	if out, code := run(false, "@devopsy@vm1:", "--ssh-keys-generate", "--for", "shop", "--restricted"); code != 1 || strings.Contains(out, "for this server alone") {
@@ -2333,7 +2333,9 @@ func TestUsageErrors(t *testing.T) {
 		{[]string{"--ssh-keys-generate", "--for", "shop"}, "devopsy: error: --ssh-keys-generate " + vocab.NoTarget + " takes no --for\n", false},
 		{[]string{"--ssh-keys-generate", "--out"}, "devopsy: error: --ssh-keys-generate --out needs <file>\n", false},
 		// A name is required with neither --restricted nor --for, with a target too.
-		{[]string{"--ssh-keys-generate"}, "devopsy: error: --ssh-keys-generate needs <name>\ndevopsy: | usage: devopsy --ssh-keys-generate <name> [--out <file>]\n", false},
+		{[]string{"--ssh-keys-generate"}, "devopsy: error: --ssh-keys-generate needs <name>\ndevopsy: | usage: devopsy --ssh-keys-generate <name> [--out <file>]\ndevopsy: | usage: devopsy --ssh-keys-generate --restricted [<name>] [--out <file>]\n", false},
+		// A key's name takes a dot, never first.
+		{[]string{"--ssh-keys-generate", ".ci"}, "devopsy: error: --ssh-keys-generate takes no .ci\n", false},
 		{[]string{srv, "--ssh-keys-generate", "--out", "/k"}, "devopsy: error: --ssh-keys-generate needs <name>\n", false},
 		{[]string{srv, "--project-users", "drop"}, "devopsy: error: --project-users takes no drop\n", false},
 		{[]string{srv, "--project-users", "setup", "door"}, "devopsy: error: --project-users setup takes no door\n", false},

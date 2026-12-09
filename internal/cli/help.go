@@ -1002,8 +1002,9 @@ and host that made it. --restricted makes a machine's key, like CI's: no
 passphrase, the comment the name alone. Without a target nothing is sent
 anywhere: add the .pub to each server. With a server it then adds the
 .pub there, as --ssh-keys add does, with --for and --restricted as add
-takes them. The name defaults to devopsy-ci with --restricted,
-devopsy-<project>-ci with --restricted --for <project>, and the project
+takes them. A name is lowercase letters and digits, a dash or a dot
+between them. It defaults to devopsy.ci with --restricted,
+devopsy-<project>.ci with --restricted --for <project>, and the project
 user's own, devopsy-<project>, with --for alone; otherwise it is
 required. A pair whose add fails is removed. The private key never
 leaves the machine it was made on.

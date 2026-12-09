@@ -16,7 +16,9 @@ import (
 
 // A pair's name when none is given: CI's with --restricted, its project user's CI key with
 // --for too, the project user's own with --for alone, and none with neither, a name then being
-// required.
+// required. A CI key's name is never a project user's login (door.IsProjectUser): that is the
+// file --ssh-config gives a project user as a person's key, so a project named ci would get
+// CI's pair, made for the deploy user, in its project user's Match block.
 func TestDefaultKeyName(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -24,28 +26,20 @@ func TestDefaultKeyName(t *testing.T) {
 		restricted bool
 		want       string
 	}{
-		{"", true, "devopsy-ci"},
-		{"devopsy-shop", true, "devopsy-shop-ci"},
+		{"", true, "devopsy.ci"},
+		{"devopsy-shop", true, "devopsy-shop.ci"},
 		{"devopsy-shop", false, "devopsy-shop"},
 		{"", false, ""},
 	} {
-		if got := defaultKeyName(c.user, c.restricted); got != c.want {
+		got := defaultKeyName(c.user, c.restricted)
+		if got != c.want {
 			t.Errorf("%q, restricted %v: %q, want %q", c.user, c.restricted, got, c.want)
 		}
-	}
-}
-
-// A CI key's default name is never a project user's login (door.IsProjectUser): that name is
-// the file --ssh-config gives a project user as a person's key, and the hints of a pair made
-// without a target take such a name for a project user's. Fails: devopsy-ci is project ci's
-// user, devopsy-shop-ci project shop-ci's, so for a project named ci --ssh-config names CI's
-// pair, made for the deploy user, in that project user's Match block (review round 1 of
-// feat/ssh-setup).
-func TestDefaultCIKeyNameIsNoProjectUsers(t *testing.T) {
-	t.Parallel()
-	for _, user := range []string{"", "devopsy-shop"} {
-		if name := defaultKeyName(user, true); door.IsProjectUser(name) {
-			t.Errorf("CI's default name for %q, %s, is project %s's user", user, name, door.ProjectOfUser(name))
+		if c.restricted && door.IsProjectUser(got) {
+			t.Errorf("CI's default name for %q, %s, is project %s's user", c.user, got, door.ProjectOfUser(got))
+		}
+		if got != "" && !keyNameRe.MatchString(got) {
+			t.Errorf("%q, restricted %v: %q is no name --ssh-keys-generate takes", c.user, c.restricted, got)
 		}
 	}
 }
@@ -68,7 +62,7 @@ func TestKeyComment(t *testing.T) {
 	}
 }
 
-// Without a target, --restricted makes CI's pair, devopsy-ci by default, without a passphrase
+// Without a target, --restricted makes CI's pair, devopsy.ci by default, without a passphrase
 // and its comment the name alone; a person's pair without a terminal is made without a
 // passphrase too, devopsy choosing it, its comment the name, then the login and host. The hints
 // name no address: a machine's says to add it restricted, then CI's; a project user's (by its
@@ -81,8 +75,8 @@ func TestSSHKeysGenerateWithoutATarget(t *testing.T) {
 	}
 	home := t.TempDir()
 	out, code := runDevopsy(t, t.TempDir(), []string{"HOME=" + home}, "--ssh-keys-generate", "--restricted")
-	ci := filepath.Join(home, ".ssh", "devopsy-ci")
-	if code != 0 || !strings.Contains(out, "(devopsy-ci) without a passphrase: private key "+ci+",") || !strings.HasSuffix(strings.TrimSpace(readString(ci+".pub")), " devopsy-ci") ||
+	ci := filepath.Join(home, ".ssh", "devopsy.ci")
+	if code != 0 || !strings.Contains(out, "(devopsy.ci) without a passphrase: private key "+ci+",") || !strings.HasSuffix(strings.TrimSpace(readString(ci+".pub")), " devopsy.ci") ||
 		!strings.HasSuffix(out, "devopsy: | authorize it on each server with --ssh-keys add "+ci+".pub --restricted, by the server's address\ndevopsy: | for CI, store the private key as a protected file variable, and give it to devopsy in the job with --ssh-option IdentityFile=\"$DEVOPSY_SSH_KEY\"\n") {
 		t.Errorf("--restricted (%d):\n%s", code, out)
 	}
@@ -144,10 +138,10 @@ func TestSSHKeysGenerateAsksAPassphraseAtATerminal(t *testing.T) {
 	}
 
 	out, code = atTerminalDialog(t, home, env, nil, "--ssh-keys-generate", "--restricted")
-	if code != 0 || strings.Contains(out, "asks for its passphrase") || !strings.Contains(out, "(devopsy-ci) without a passphrase: ") {
+	if code != 0 || strings.Contains(out, "asks for its passphrase") || !strings.Contains(out, "(devopsy.ci) without a passphrase: ") {
 		t.Errorf("--restricted (%d):\n%s", code, out)
 	}
-	if err := exec.Command("ssh-keygen", "-y", "-P", "", "-f", filepath.Join(home, ".ssh", "devopsy-ci")).Run(); err != nil {
+	if err := exec.Command("ssh-keygen", "-y", "-P", "", "-f", filepath.Join(home, ".ssh", "devopsy.ci")).Run(); err != nil {
 		t.Errorf("CI's key has a passphrase: %v", err)
 	}
 }
@@ -189,7 +183,7 @@ func TestSSHKeysGenerateAsksAtTheTerminalWhateverAskpass(t *testing.T) {
 
 // A machine's pair made without a target says both ways to authorize it: the deploy user's
 // keys, and a project user's with --for, the one a project's CI takes (defaultKeyName's
-// devopsy-<project>-ci, sayAdded's hint). Fails: the hint names --ssh-keys add --restricted by
+// devopsy-<project>.ci, sayAdded's hint). Fails: the hint names --ssh-keys add --restricted by
 // the server's address alone, which gives a project's CI key the deploy user's login, Docker
 // included (review round 1 of feat/ssh-setup).
 func TestSSHKeysGenerateRestrictedWithoutATargetNamesFor(t *testing.T) {
@@ -198,8 +192,8 @@ func TestSSHKeysGenerateRestrictedWithoutATargetNamesFor(t *testing.T) {
 		t.Skip("no ssh-keygen")
 	}
 	home := t.TempDir()
-	out, code := runDevopsy(t, t.TempDir(), []string{"HOME=" + home}, "--ssh-keys-generate", "--restricted", "devopsy-shop-ci")
-	if code != 0 || !strings.Contains(out, "(devopsy-shop-ci) without a passphrase") {
+	out, code := runDevopsy(t, t.TempDir(), []string{"HOME=" + home}, "--ssh-keys-generate", "--restricted", "devopsy-shop.ci")
+	if code != 0 || !strings.Contains(out, "(devopsy-shop.ci) without a passphrase") {
 		t.Fatalf("a project's CI pair, without a target (%d):\n%s", code, out)
 	}
 	if !strings.Contains(out, "--for") {

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -348,8 +349,8 @@ func runSSHKeysGenerate(t *remote.Target, args []string) int {
 			switch {
 			case strings.HasPrefix(a, "-") || name != "":
 				return usage(t, cli.UsageError{Flag: "--ssh-keys-generate", Word: a})
-			case !remote.ValidName(a):
-				return usage(t, cli.UsageError{Flag: "--ssh-keys-generate", Word: a, Details: []string{"a key's name: lowercase letters, digits and dashes"}})
+			case !keyNameRe.MatchString(a):
+				return usage(t, cli.UsageError{Flag: "--ssh-keys-generate", Word: a, Details: []string{"a key's name: lowercase letters and digits, a dash or a dot between them"}})
 			}
 			name = a
 		}
@@ -489,16 +490,22 @@ func runSSHKeysGenerate(t *remote.Target, args []string) int {
 	return 0
 }
 
+// keyNameRe is a pair's name, its file's in ~/.ssh: a project user's login (door.UserOf), or
+// another name, a dot allowed where a project's name has none, so a name with one is never a
+// project user's (CI's, defaultKeyName).
+var keyNameRe = regexp.MustCompile(`^[a-z0-9]+([.-][a-z0-9]+)*$`)
+
 // defaultKeyName is the name of a pair made for user, a project user's ("" for the deploy
-// user's own), when none is given: CI's with restricted, devopsy-ci or devopsy-<project>-ci, a
+// user's own), when none is given: CI's with restricted, devopsy.ci or devopsy-<project>.ci, a
 // person's with --for alone, the project user's own name; "" with neither, a name then being
-// required. A CI key never takes the file --ssh-config reads as a person's.
+// required. A CI key's name has a dot, which no project user's login has: it never takes the
+// file --ssh-config reads as a person's.
 func defaultKeyName(user string, restricted bool) string {
 	switch {
 	case restricted && user != "":
-		return user + "-ci"
+		return user + ".ci"
 	case restricted:
-		return "devopsy-ci"
+		return "devopsy.ci"
 	}
 	return user
 }
