@@ -735,7 +735,7 @@ func termWidth(f *os.File) int {
 // RelayName is the name a sync's push relays its child's rows under (report.NewRelay), from the
 // child's address as the operator named it: its login dropped.
 func RelayName(address string) string {
-	return cmp.Or(address[strings.LastIndex(address, "@")+1:], "child")
+	return cmp.Or(WithoutUser(address), "child")
 }
 
 // MarkName is the name a session's rows are marked with: the alias as typed, else the server's
@@ -748,7 +748,7 @@ func MarkName(t *Target) string {
 		return t.Alias
 	}
 	if dest, _, ok := ParseServer(t.Host); ok {
-		return dest[strings.LastIndex(dest, "@")+1:]
+		return WithoutUser(dest)
 	}
 	return "server"
 }

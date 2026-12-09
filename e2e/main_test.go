@@ -296,11 +296,11 @@ func runLanes(n int) (int, error) {
 
 // resetLane undoes on l what a test before may have left that the next
 // one would trip on, whatever their order: devopsy, ssh and terminals
-// still running on the operator, a dropped or slowed connection, the
+// still running on the operator, the pair --ssh-config's test makes, a dropped or slowed connection, the
 // deploy user's login shell, a port closed on the second server, devopsy's
 // firewall and its stand-in metadata service, an activity log a test made.
 func resetLane(l lane) {
-	_, _ = docker("exec", l.operator, "sh", "-c", "pkill -x devopsy; pkill -x ssh; pkill -x script; iptables -F; tc qdisc del dev eth0 root 2>/dev/null; true")
+	_, _ = docker("exec", l.operator, "sh", "-c", "pkill -x devopsy; pkill -x ssh; pkill -x script; iptables -F; tc qdisc del dev eth0 root 2>/dev/null; rm -f "+sshConfigKey+" "+sshConfigKey+".pub; true")
 	_, _ = docker("exec", l.server, "sh", "-c", remote.FirewallRemove())
 	_, _ = docker("exec", l.server, "sh", "-c", "ip link del srvfwmd0 2>/dev/null; docker rm -f srvfw-md >/dev/null 2>&1; tc qdisc del dev eth0 root 2>/dev/null; usermod -s /bin/sh devopsy; rm -f /etc/devopsy/deploy-user; rm -rf "+activityDir+"; userdel -r admin2 2>/dev/null; c=/home/devopsy/.config/devopsy; rm -rf $c/activity; [ ! -e $c/server.yaml.e2e-made ] || rm -f $c/server.yaml $c/server.yaml.e2e-made; for m in $(awk '$2 ~ \"^/home/devopsy/\" {print $2}' /proc/mounts); do umount -l \"$m\"; done; true")
 	_, _ = docker("exec", l.server2(), "sh", "-c", "iptables -F INPUT; rm -rf "+activityDir+"; c=/home/devopsy/.config/devopsy; rm -rf $c/activity; [ ! -e $c/server.yaml.e2e-made ] || rm -f $c/server.yaml $c/server.yaml.e2e-made; true")

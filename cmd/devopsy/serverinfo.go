@@ -1571,7 +1571,7 @@ func statusHint(host, root string, env remote.Environment) report.Remedy {
 		// as whoever reads this in that user's tree, where devopsy would run its programs.
 		server := "<server>"
 		if host != "" {
-			server = host[strings.LastIndex(host, "@")+1:]
+			server = remote.WithoutUser(host)
 		}
 		return report.Hint("as "+env.User+", in "+project+"'s checkout:", "devopsy @"+env.User+"@"+server+":"+remote.QuoteWord(rest)+" --status")
 	}

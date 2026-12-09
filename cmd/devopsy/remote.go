@@ -239,13 +239,7 @@ func runRemote(cwd string, args []string, verbose int) int {
 		return runMatchServerVersion(t, args[1:])
 
 	case "--ssh-config":
-		if len(args) > 1 {
-			return usage(t, cli.UsageError{Flag: "--ssh-config", Word: args[1]})
-		}
-		// ssh -G only reads config; without it the block has no "Now" lines.
-		effective, _ := remote.SSHEffective(t.Host)
-		fmt.Print(remote.SSHConfig(t, effective))
-		return 0
+		return runSSHConfig(t, args[1:])
 
 	case "--vars", "--vars-project", "--vars-instance":
 		// A user-level target belongs to no project: its values never come

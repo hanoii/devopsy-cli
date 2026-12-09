@@ -843,12 +843,83 @@ scheduled job).
 
 ## SSH settings
 
+devopsy logs in with your own `ssh`, so `~/.ssh/config` decides who it
+logs in as and with which key. None of it is needed when ssh offers the
+right key by itself (one in your agent, or a default file such as
+`~/.ssh/id_ed25519`) and the address names the login.
+
+Otherwise each server takes one `Host` block, its `User` the deploy
+user, and each project user's key on that server a `Match` block after
+it. `devopsy @<server> --ssh-config` prints them, here addressed as a
+project user whose key is in `~/.ssh/devopsy-shop`:
+
+```sh
+devopsy @devopsy-shop@vm1: --ssh-config
+```
+
+```
+Host vm1
+  Hostname 203.0.113.5
+  # The login of an address that names none: the deploy user.
+  User devopsy
+  ...
+Match host 203.0.113.5 user devopsy-shop
+  IdentityFile ~/.ssh/devopsy-shop
+  IdentitiesOnly yes
+  ...
+```
+
+- The `Host` block says where the server is (`Hostname`, `Port`) and its
+  `User`, the deploy user: the address's login unless it is a project
+  user, else the one `ssh -G` gives for the server unless it is a project
+  user or your own login, which ssh gives when nothing sets one.
+  Connection sharing
+  (`ControlMaster`, `ControlPersist`) follows, commented out.
+- An address naming a project user adds the `Match` block for that user
+  on that server. It names the key files devopsy finds in `~/.ssh`, by
+  name, `devopsy-shop@vm1` for that server alone first (named after the
+  server as the address names it), then `devopsy-shop` for every
+  server, and offers neither the agent's keys nor the default files
+  (`IdentitiesOnly yes`); an `IdentityFile` from another block or `-i`
+  still adds up. `Match host`
+  matches once `Hostname` is applied, so the block serves the server by
+  its name and by its address. With neither file there, the block is
+  commented out and devopsy says how to make one.
+- A key with a passphrase is asked for at every session unless an agent
+  holds it. `AddKeysToAgent yes`, commented out in the `Match` block,
+  asks for it once and leaves it with the agent.
+- `--ssh-config` does not connect, write or read a key.
+
+On a config that knows nothing of the server yet, the `Host` block
+holds only what the address gives: `--ssh-config` at the deploy user's
+address (`@devopsy@vm1:`) writes its `User`, and the project user's
+address then adds the `Match` block. Someone with no access as the
+deploy user needs no `User` there.
+
+The blocks go above any `Host *` in `~/.ssh/config`: ssh keeps the first
+value of each setting, so a `User` or an `IdentitiesOnly` there would
+win. A setting at the top of the file, before any `Host` line, wins over
+every block wherever they go, and pasting the blocks above it puts it
+in their last `Match` block instead: move such a setting under a
+`Host *` at the end. Append the blocks only to a config with no
+`Host *`, and paste them above it otherwise:
+
+```sh
+devopsy @devopsy-shop@vm1: --ssh-config >> ~/.ssh/config
+```
+
+A checkout gives its login once, in its `.devopsy/.env`, which is not
+committed: `DEVOPSY_SERVER=devopsy-shop@vm1` in shop's checkout,
+`DEVOPSY_SERVER=devopsy@vm1` in a project of the deploy user's. Then
+`devopsy @prod` is enough. The most specific variable wins
+([Targets](config.md#targets)), a checkout's `DEVOPSY_SERVER_PROD` over
+a `DEVOPSY_SERVER` exported in the shell; for one variable, the shell's
+wins over the checkout's.
+
 A release opens several SSH sessions (the checks, the upload, the
 activation, its log), each a new connection and handshake, which shows
-through a jump host or a VPN. `devopsy @<server> --ssh-config` prints a
-`Host` block for `~/.ssh/config`: where it connects (`Hostname`, `User`,
-`Port`), then connection sharing (`ControlMaster`, `ControlPersist`) and
-keepalives, commented out. It does not connect.
+through a jump host or a VPN: with connection sharing, most of them share
+one connection.
 
 With sharing on, a release's or a rollback's activation, a reload, a
 snapshot's take or restore, a sync and an import still open a connection
@@ -866,7 +937,8 @@ session, as that user, without root; any target on the server works
 too.
 
 - `--ssh-keys` lists the keys: fingerprint, type, comment, options.
-- `--ssh-keys add <file>` authorizes a public key. `add --restricted` is
+- `--ssh-keys add <file>` authorizes a public key, `add -` one pasted on
+  stdin. `add --restricted` is
   for a machine's key: the file's own options (a `command=`, a `from=`,
   an `expiry-time`) then `restrict` (no pty, no forwarding, no
   `~/.ssh/rc`), last, since sshd takes a later option over an earlier
@@ -883,22 +955,37 @@ too.
   its keys ends every process that user runs, a session of another key's
   included (a release cut there is marked and settled by the next one);
   its last key may go, which is how its logins stop, and the door
-  answers it no more.
-- Without a target, `devopsy --ssh-keys-generate [<name>]` makes an
-  ed25519 pair in `~/.ssh` (`devopsy-ci` by default; `--out <file>` for
-  elsewhere), sending nothing anywhere.
+  stops answering it.
+- Without a target, `devopsy --ssh-keys-generate <name>` makes an
+  ed25519 pair in `~/.ssh` (`--out <file>` for elsewhere), sending
+  nothing anywhere. For a person's key, at a terminal, ssh-keygen asks
+  for its passphrase (without a terminal it gets none); its comment is
+  the name, then the login and host that made it (`devopsy-shop
+  me@laptop`), so two people's keys of one name list apart.
+  `--restricted` makes a machine's key instead, like CI's: no
+  passphrase, the comment the name alone, `devopsy.ci` by default. A
+  name is lowercase letters and digits, a dash or a dot between them,
+  and never ends in `.pub`. A pair named as a project user's (its login,
+  or `devopsy-<project>.ci`) is for that user's keys, which the hints
+  name.
 - With a server, `devopsy @<server> --ssh-keys-generate [<name>]` makes
   the pair the same way, then adds its `.pub` there as `add` does, taking
-  `--restricted` and `--for <project>` (the name then defaulting to the
-  project user's, `devopsy-<project>`). The private key stays on the
-  operator's machine. A pair whose add fails is removed, so the same
-  command can run again.
+  `--restricted` and `--for <project>`. With `--for` the name defaults to
+  the project user's, `devopsy-<project>`, or `devopsy-<project>.ci` with
+  `--restricted`; with neither flag a name is required. A project
+  user's login as the name needs `--for` that project. The private key
+  stays on the operator's machine. A pair whose add fails is removed, so
+  the same command can run again.
 
-For CI: generate a pair, `add` the `.pub` on each server with
-`--restricted`, store the private key as a protected file variable, and
-in the job run `devopsy --ssh-option IdentityFile="$DEVOPSY_SSH_KEY"
-@prod --release`, or load it into an agent. To rotate it, generate another, add it, then
-remove the old one.
+To remove a key by its comment, quote the whole comment
+(`--ssh-keys remove 'devopsy-shop me@laptop'`); the start of its
+fingerprint is the short way.
+
+For CI: generate a pair with `--restricted`, `add` the `.pub` on each
+server with `--restricted`, store the private key as a protected file
+variable, and in the job run `devopsy --ssh-option
+IdentityFile="$DEVOPSY_SSH_KEY" @prod --release`, or load it into an
+agent. To rotate it, generate another, add it, then remove the old one.
 
 For CI's known hosts file (`UserKnownHostsFile` in
 `DEVOPSY_SSH_COMMAND`, [CI](#ci)), run `ssh-keyscan <server>` on the

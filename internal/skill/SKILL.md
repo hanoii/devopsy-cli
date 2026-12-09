@@ -256,9 +256,10 @@ what `config.yaml` sets.
   @<server> --shell-host` does, for that command (`--ssh-option
   <key=value>` goes first, repeatable, an ssh `-o` for every session).
 - CI releases with a restricted key: `devopsy @t --ssh-keys-generate
-  --restricted` (a pair on the operator's machine, its `.pub` added; without
-  `@t` only made, for `devopsy @t --ssh-keys add <key>.pub --restricted`
-  on each server); the job runs
+  --restricted` (a pair with no passphrase on the operator's machine, its
+  `.pub` added; without `@t` only made, for `devopsy @t --ssh-keys add
+  <key>.pub --restricted` on each server, `--for <project>` before `add`
+  for a project's CI as its project user); the job runs
   `devopsy --ssh-option IdentityFile=<key> @t --release`. A sync across
   servers uses a key of its own, never the agent.
 - A project with a user of its own, no Docker socket (`devopsy-<project>`):
@@ -271,6 +272,9 @@ what `config.yaml` sets.
   then each made as the deploy user with `devopsy @devopsy@<server>:
   --project-users add <project>`, its keys `--ssh-keys --for <project>
   add <key>.pub` (or `--ssh-keys-generate --for <project>`, a new pair). A project user cannot edit its own keys.
+  `devopsy @devopsy-<project>@<server>: --ssh-config` prints the
+  `~/.ssh/config` blocks: the server's `Host` for the deploy user, and a
+  `Match` giving the project user its key files in `~/.ssh`.
   `add` refuses while the door on the host differs from what the
   server's devopsy puts there, with `--project-users setup` as its fix.
   `--project-users remove <project>` drops its keys and keeps the rest;

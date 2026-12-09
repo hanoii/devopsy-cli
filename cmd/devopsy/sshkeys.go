@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -9,7 +10,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/door"
@@ -314,16 +318,19 @@ func runSSHKeys(t *remote.Target, args []string) int {
 
 // runSSHKeysGenerate implements devopsy [@<server>] --ssh-keys-generate [<name>] [--out
 // <file>] [--for <project>] [--restricted]: an ed25519 pair made with ssh-keygen on the
-// operator's machine, the private key staying where it was made. Without a target nothing is
-// sent, and the hints name --ssh-keys add; with one (t) its public half is added as --ssh-keys
-// add does, to the deploy user's keys or with --for a project user's, and a pair whose add
-// fails is removed: its name is free for the next try.
+// operator's machine, the private key staying where it was made. --restricted makes a machine's
+// key, with no passphrase; a person's is asked for one by ssh-keygen itself at a terminal.
+// Without a target nothing is sent; with one (t) its public half is added as --ssh-keys add
+// does, to the deploy user's keys or with --for a project user's, and a pair whose add fails is
+// removed: its name is free for the next try.
 func runSSHKeysGenerate(t *remote.Target, args []string) int {
 	name, out, restricted := "", "", false
 	var keys keyEditor
 	if t != nil {
 		keys = newKeyEditor(t, "--ssh-keys-generate", args)
 	}
+	// unforced is the command as typed but its --for, for a refusal's fix.
+	unforced := []string{"--ssh-keys-generate"}
 	for i := 0; i < len(args); i++ {
 		switch a := args[i]; a {
 		case "--out":
@@ -332,62 +339,96 @@ func runSSHKeysGenerate(t *remote.Target, args []string) int {
 			}
 			i++
 			out = args[i]
-		case "--for", "--restricted":
+			unforced = append(unforced, a, remote.QuoteWord(out))
+		case "--restricted":
+			restricted = true
+			unforced = append(unforced, a)
+		case "--for":
 			if t == nil {
 				return usage(nil, cli.UsageError{Flag: "--ssh-keys-generate " + vocab.NoTarget, Word: a, Details: []string{a + " adds the key to a server: its address first, before --ssh-keys-generate"}})
 			}
-			if a == "--restricted" {
-				restricted = true
-			} else if u := keys.takeFor("--ssh-keys-generate", args, &i); u != nil {
+			if u := keys.takeFor("--ssh-keys-generate", args, &i); u != nil {
 				return usage(t, *u)
 			}
 		default:
 			switch {
 			case strings.HasPrefix(a, "-") || name != "":
 				return usage(t, cli.UsageError{Flag: "--ssh-keys-generate", Word: a})
-			case !remote.ValidName(a):
-				return usage(t, cli.UsageError{Flag: "--ssh-keys-generate", Word: a, Details: []string{"a key's name: lowercase letters, digits and dashes"}})
+			case !validKeyName(a):
+				return usage(t, cli.UsageError{Flag: "--ssh-keys-generate", Word: a, Details: []string{keyNameRule}})
 			}
 			name = a
+			unforced = append(unforced, a)
 		}
 	}
 	if name == "" {
-		name = "devopsy-ci"
-		if keys.user != "" {
-			name = keys.user
+		name = defaultKeyName(keys.user, restricted)
+		if name == "" {
+			return usage(t, cli.UsageError{Flag: "--ssh-keys-generate", Needs: "<name>"})
 		}
 	}
-	if out == "" {
+	// A project user's login names that user's key, which goes to its keys: one with a target
+	// goes there or nowhere, never to the deploy user's or another project user's.
+	// Its fix runs as the deploy user, who alone edits a project user's keys.
+	if t != nil && door.IsProjectUser(name) && keys.user != name {
+		project := door.ProjectOfUser(name)
+		return usage(t, cli.UsageError{Flag: "--ssh-keys-generate", Word: name,
+			Details:  []string{name + " is project " + project + "'s user, and its key goes to that user's keys"},
+			Remedies: []report.Remedy{asDeployUser(report.Fix, deployAddress(t), "make it for that user's keys", strings.Join(append(unforced, "--for", project), " "))}})
+	}
+	comment := name
+	if !restricted {
+		host, _ := os.Hostname()
+		comment = keyComment(name, operatorLogin(), host)
+	}
+	// The server's host as the address names it, which --ssh-config's files for a project user
+	// there are named by (remote.KeyFiles).
+	host := ""
+	if t != nil {
+		_, host, _ = remote.SSHDestination(t.Host)
+	}
+	outTyped := out != ""
+	if !outTyped {
 		home, err := os.UserHomeDir()
 		if err != nil {
 			return failErr(err)
 		}
 		out = filepath.Join(home, ".ssh", name)
 	}
-	// addLater is the --ssh-keys add of out's public half to t's server, as asked.
-	addLater := func() string {
-		cmd := "devopsy @" + targetRef(t) + " --ssh-keys"
-		if keys.user != "" {
-			cmd += " --for " + keys.project
-		}
-		cmd += " add " + remote.QuoteWord(out+".pub")
-		if restricted {
-			cmd += " --restricted"
-		}
-		return cmd
-	}
 	if _, err := os.Lstat(out); err == nil {
 		f := &report.Failure{Msg: out + " exists: another name, or --out another file"}
 		if t != nil {
-			f.Remedies = []report.Remedy{report.Hint("to add that pair instead:", addLater())}
+			f.Remedies = []report.Remedy{report.Hint("to add that pair instead:", "devopsy @"+targetRef(t)+" "+keysAdd(keys.project, out+".pub", restricted))}
+		}
+		// A person's pair for this server alone, which --ssh-config gives the project user here
+		// first, unless that one is there too. The path is written whole: a quoted ~ copied
+		// would make a directory named ~.
+		if keys.user != "" && !outTyped && !restricted {
+			if own := filepath.Join(filepath.Dir(out), remote.KeyFiles(keys.user, host)[0]); !exists(own) {
+				f.Remedies = append(f.Remedies, report.Hint("or a pair for this server alone:", "devopsy @"+targetRef(t)+" "+keys.command+" --out "+remote.QuoteWord(own)))
+			}
 		}
 		return failErr(f)
 	}
 	if err := os.MkdirAll(filepath.Dir(out), 0o700); err != nil {
 		return failErr(err)
 	}
-	cmd := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", name, "-f", out)
+	// A person's key at a terminal: ssh-keygen asks for its passphrase itself, at that terminal
+	// whatever SSH_ASKPASS_REQUIRE says, so it never passes through devopsy. Anywhere else devopsy
+	// chooses none. An askpass program is never asked: ssh-keygen takes an empty answer from one
+	// that failed or was cancelled, a key with no passphrase made without a word.
+	asked := !restricted && atTerminal()
+	keygen := []string{"-q", "-t", "ed25519", "-C", comment, "-f", out}
+	if !asked {
+		keygen = append(keygen, "-N", "")
+	}
+	cmd := exec.Command("ssh-keygen", keygen...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, os.Stderr, os.Stderr
+	if asked {
+		report.Info("ssh-keygen asks for its passphrase, empty for none: a key with one is asked for at every session unless an agent holds it")
+		cmd.Stdin = os.Stdin
+		cmd.Env = append(os.Environ(), "SSH_ASKPASS_REQUIRE=never")
+	}
 	if err := cmd.Run(); err != nil {
 		return failErr(fmt.Errorf("ssh-keygen: %w", err))
 	}
@@ -400,10 +441,35 @@ func runSSHKeysGenerate(t *remote.Target, args []string) int {
 		return fail(out + ".pub: not a public key")
 	}
 	fp, _ := k.Fingerprint()
+	made := "made " + fp + " (" + k.Comment + ")"
+	if !asked {
+		made += " without a passphrase"
+	}
+	made += ": private key " + out + ", public key " + out + ".pub"
+	ci := report.Hint("for CI, store the private key as a protected file variable, and give it to devopsy in the job with --ssh-option IdentityFile=\"$DEVOPSY_SSH_KEY\"")
 	if t == nil {
-		report.Say(report.InfoLevel, "made "+fp+" ("+name+"): private key "+out+", public key "+out+".pub", nil,
-			report.Hint("authorize it on a server, --restricted for CI (no pty, no forwarding):", "devopsy @<target> --ssh-keys add "+out+".pub --restricted"),
-			report.Hint("then store the private key in CI as a protected file variable and use it in the job:", "devopsy --ssh-option IdentityFile=\"$DEVOPSY_SSH_KEY\" @<target> --release"))
+		// Where its public half goes, said in words, the address unknown: a project user's keys
+		// for a name that is its login or CI's for it (keyProject), else the deploy user's, a
+		// machine's then perhaps one project's CI's, its project in words.
+		var hints []report.Remedy
+		pub := out + ".pub"
+		switch project := keyProject(name); {
+		case project != "" && restricted:
+			hints = []report.Remedy{asDeployUser(report.Hint, "", "authorize it on each server for project "+project+"'s CI, in its project user's keys", keysAdd(project, pub, true)), ci}
+		case project != "":
+			user := door.UserOf(project)
+			then := report.Hint("then --ssh-config at " + user + "'s address on that server prints the lines that give it this key")
+			if !configKeyFile(user, "", out) {
+				then = toldOnly(user, "")
+			}
+			hints = []report.Remedy{asDeployUser(report.Hint, "", deployUserAdds, keysAdd(project, pub, false)), then}
+		case restricted:
+			hints = []report.Remedy{asDeployUser(report.Hint, "", "authorize it on each server", keysAdd("", pub, true)),
+				report.Hint("or, for one project's CI, its project user's keys instead, with --for and the project before add"), ci}
+		default:
+			hints = append([]report.Remedy{asDeployUser(report.Hint, "", "authorize it on each server", keysAdd("", pub, false))}, offeredWhenTold(out)...)
+		}
+		report.Say(report.InfoLevel, made, nil, hints...)
 		return 0
 	}
 	if code := keys.add(*k, restricted); code != 0 {
@@ -414,11 +480,179 @@ func runSSHKeysGenerate(t *remote.Target, args []string) int {
 		return code
 	}
 	var hints []report.Remedy
-	if restricted {
-		hints = append(hints, report.Hint("for CI, store the private key as a protected file variable, and give it to devopsy in the job with --ssh-option IdentityFile=\"$DEVOPSY_SSH_KEY\""))
+	switch {
+	case restricted:
+		hints = append(hints, ci)
+	case keys.user != "" && configKeyFile(keys.user, host, out):
+		hints = append(hints, report.Hint("the lines that give "+keys.user+" this key, for ~/.ssh/config:", "devopsy @"+remote.AsUser(t.Host, keys.user)+" --ssh-config"))
+	case keys.user != "":
+		hints = append(hints, toldOnly(keys.user, host))
+	default:
+		hints = offeredWhenTold(out)
 	}
-	report.Say(report.InfoLevel, "made "+fp+" ("+name+"): private key "+out+", public key "+out+".pub", nil, hints...)
+	report.Say(report.InfoLevel, made, nil, hints...)
 	return 0
+}
+
+// keyNameRe is a pair's name, its file's in ~/.ssh: a project user's login (door.UserOf), or
+// another name, a dot allowed where a project's name has none, so a name with one is never a
+// project user's (CI's, defaultKeyName). validKeyName adds the rest of the rule.
+var keyNameRe = regexp.MustCompile(`^[a-z0-9]+([.-][a-z0-9]+)*$`)
+
+// keyNameRule is a key's name's rule, for a usage error.
+const keyNameRule = "a key's name: lowercase letters and digits, a dash or a dot between them, never ending in .pub"
+
+// validKeyName says whether name may name a pair (keyNameRule): never one ending in .pub, the
+// file ssh-keygen writes the public half of the pair named without it to, asking nothing.
+func validKeyName(name string) bool {
+	return keyNameRe.MatchString(name) && !strings.HasSuffix(name, ".pub")
+}
+
+// configKeyFile says whether path is a file --ssh-config gives user's Match block on host
+// (remote.KeyFiles, in ~/.ssh under os.UserHomeDir()), on any host with host "".
+func configKeyFile(user, host, path string) bool {
+	home, err := os.UserHomeDir()
+	at, _ := filepath.Abs(path)
+	if err != nil || filepath.Dir(at) != filepath.Join(home, ".ssh") {
+		return false
+	}
+	base := filepath.Base(at)
+	if host == "" {
+		return base == user || strings.HasPrefix(base, user+"@")
+	}
+	return slices.Contains(remote.KeyFiles(user, host), base)
+}
+
+// toldOnly is the hint for user's key at a path --ssh-config does not look for on host ("" for
+// any): ssh offers it only through an IdentityFile line of its own.
+func toldOnly(user, host string) report.Remedy {
+	return report.Hint("ssh offers it to " + user + " only when told: --ssh-config looks for ~/.ssh/" + strings.Join(remote.KeyFiles(user, cmp.Or(host, "<host>")), " and ~/.ssh/") + ", so this one takes an IdentityFile line of its own in " + user + "'s Match block")
+}
+
+// defaultKeyName is the name of a pair made for user, a project user's ("" for the deploy
+// user's own), when none is given: CI's with restricted, devopsy.ci or devopsy-<project>.ci, a
+// person's with --for alone, the project user's own name; "" with neither, a name then being
+// required. A CI key's name has a dot, which no project user's login has: it never takes the
+// file --ssh-config reads as a person's.
+func defaultKeyName(user string, restricted bool) string {
+	switch {
+	case restricted && user != "":
+		return user + ciSuffix
+	case restricted:
+		return "devopsy" + ciSuffix
+	}
+	return user
+}
+
+// ciSuffix ends CI's default names (defaultKeyName).
+const ciSuffix = ".ci"
+
+// keyProject is the project whose user's keys a pair named name goes to: that user's login, or
+// CI's default name for it (defaultKeyName); "" for any other name.
+func keyProject(name string) string {
+	if user := strings.TrimSuffix(name, ciSuffix); door.IsProjectUser(user) {
+		return door.ProjectOfUser(user)
+	}
+	return ""
+}
+
+// keyComment is a person's key's comment, its name then the login and host it was made by, as
+// ssh-keygen's own default names them, so two people's keys of one name list apart; the name
+// alone when either is missing or holds a space or a control character.
+func keyComment(name, login, host string) string {
+	odd := func(s string) bool {
+		return s == "" || strings.ContainsFunc(s, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) })
+	}
+	if odd(login) || odd(host) {
+		return name
+	}
+	return name + " " + login + "@" + host
+}
+
+// deployUserAdds is where a project user's public half made elsewhere goes: the deploy user's
+// keys are the only ones that add it.
+const deployUserAdds = "its public half for whoever holds the deploy user's key to add"
+
+// offeredWhenTold are the hints for a person's pair for the deploy user at out: ssh offers it only
+// when told, by an IdentityFile line or an agent, unless it is ssh's own default file
+// (~/.ssh/id_ed25519, the type made here). --ssh-config names no IdentityFile for the deploy user.
+func offeredWhenTold(out string) []report.Remedy {
+	at, _ := filepath.Abs(out)
+	if home, err := os.UserHomeDir(); err == nil && at == filepath.Join(home, ".ssh", "id_ed25519") {
+		return nil
+	}
+	return []report.Remedy{report.Hint("ssh offers it only when told: an IdentityFile line for it under the server's Host block in ~/.ssh/config, or in this session's agent:", "ssh-add "+remote.QuoteWord(out))}
+}
+
+// keyWays are the ways to a key for project's user, for a site to say, after one of its own
+// with more (the first then starting with "or"): a pair made and its public half added as the
+// deploy user (asDeployUser, by deploy), or a pair made without a target, its public half for
+// whoever holds the deploy user's key to add.
+func keyWays(project, deploy string, more bool) []report.Remedy {
+	pair := "a pair for it, its public half added as the deploy user"
+	if more {
+		pair = "or " + pair
+	}
+	return []report.Remedy{asDeployUser(report.Hint, deploy, pair, "--ssh-keys-generate --for "+project),
+		report.Hint("or a pair made "+vocab.NoTarget+", "+deployUserAdds+":", "devopsy --ssh-keys-generate "+door.UserOf(project))}
+}
+
+// asDeployUser is kind (report.Fix or report.Hint) offering way, a devopsy command run as the
+// deploy user (command, what follows the address): by deploy, that user's address on the
+// server, or with none known ("") in words (offer, byDeployUser), the command never copied
+// without the address it needs.
+func asDeployUser(kind func(string, ...string) report.Remedy, deploy, way, command string) report.Remedy {
+	cmd := ""
+	if deploy != "" {
+		cmd = "devopsy @" + deploy + " " + command
+	}
+	return offer(kind, way+":", cmd, way+byDeployUser("", command))
+}
+
+// byDeployUser says in words how command runs as the deploy user, by deploy, that user's
+// address, or with none known (""), by its address: for a hint that cannot be a command (a file
+// the operator names) or has no address to copy.
+func byDeployUser(deploy, command string) string {
+	by := "the deploy user's address"
+	if deploy != "" {
+		by = "@" + deploy
+	}
+	return ", with " + command + " " + vocab.Operator.From + ", by " + by
+}
+
+// keysAdd is --ssh-keys add's words for the public key file pub, a project's user's keys with
+// project, and restricted: what follows the address.
+func keysAdd(project, pub string, restricted bool) string {
+	words := "--ssh-keys"
+	if project != "" {
+		words += " --for " + project
+	}
+	words += " add " + remote.QuoteWord(pub)
+	if restricted {
+		words += " --restricted"
+	}
+	return words
+}
+
+// deployAddress is the deploy user's address on t's server, for a hint: t as typed unless it
+// logs in as a project user (its login, else ssh -G's); then the server by the deploy user's
+// login (remote.DefaultLogin), "" when none is known.
+func deployAddress(t *remote.Target) string {
+	user, _, _ := remote.SSHDestination(t.Host)
+	var effective map[string]string
+	if user == "" || door.IsProjectUser(user) {
+		effective, _ = remote.SSHEffective(remote.WithoutUser(t.Host))
+	}
+	if user == "" {
+		user = effective["user"]
+	}
+	if !door.IsProjectUser(user) {
+		return targetRef(t)
+	}
+	if login := remote.DefaultLogin(t.Host, effective, operatorLogin()); login != "" {
+		return remote.AsUser(t.Host, login)
+	}
+	return ""
 }
 
 // targetRef is how the user named the target, for usage lines and

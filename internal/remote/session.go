@@ -183,13 +183,20 @@ func SessionFrom(getenv func(string) string) Session {
 // what a hint to ask as the deploy user names. An IPv6 address without a port gets its
 // brackets, which the colon after it needs.
 func AsUser(host, user string) string {
-	if i := strings.LastIndex(host, "@"); i >= 0 {
-		host = host[i+1:]
-	}
+	host = WithoutUser(host)
 	if strings.Count(host, ":") > 1 && !strings.HasPrefix(host, "[") {
 		host = "[" + host + "]"
 	}
 	return user + "@" + host + ":"
+}
+
+// WithoutUser is host, an SSH destination (Target.Host, ParseServer's form), without its login:
+// the server as ssh's config sees it, its port kept.
+func WithoutUser(host string) string {
+	if i := strings.LastIndex(host, "@"); i >= 0 {
+		return host[i+1:]
+	}
+	return host
 }
 
 // isServerAddress says whether s is an address a server's command takes, within its cap: an

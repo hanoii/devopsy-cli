@@ -12,6 +12,7 @@ import (
 	"sync"
 	"unicode"
 
+	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/vocab"
 )
@@ -178,44 +179,133 @@ var SSHEffective = func(dest string) (map[string]string, error) {
 
 var sshEffective sync.Map
 
-// SSHConfig is the ~/.ssh/config block devopsy suggests for a target's
-// host: where it connects (from the target and ssh -G, when effective is
-// not nil), then optional settings, commented out.
-func SSHConfig(t *Target, effective map[string]string) string {
-	user, host, port := SSHDestination(t.Host)
-	hostname := host
-	if v := effective["hostname"]; v != "" {
-		hostname = v
+// KeyFiles are the names in ~/.ssh a project user's key is looked for by, the server's own
+// first: <user>@<host> for one server alone (host as the address names it, SSHDestination's),
+// then <user>, shared across servers.
+func KeyFiles(user, host string) []string { return []string{user + "@" + host, user} }
+
+// UserKeys is what --ssh-config gives an address's project user: its login, the names in ~/.ssh
+// its key is looked for by (KeyFiles), and those of them found, in that order.
+type UserKeys struct {
+	User         string
+	Names, Found []string
+}
+
+// KeysFor is the UserKeys of server's (Target.Host) project user, found by found from the
+// names; nil when the address names none (door.IsProjectUser).
+func KeysFor(server string, found func(names []string) []string) *UserKeys {
+	user, host, _ := SSHDestination(server)
+	if !door.IsProjectUser(user) {
+		return nil
 	}
-	if user == "" {
-		user = effective["user"]
+	names := KeyFiles(user, host)
+	return &UserKeys{User: user, Names: names, Found: found(names)}
+}
+
+// Missing says that none of k's files was found, for the commented-out Match block and the
+// line --ssh-config says with it.
+func (k *UserKeys) Missing() string {
+	return "no key file for " + k.User + " in ~/.ssh (" + strings.Join(k.Names, ", ") + ")"
+}
+
+// OfferedByItself is a key that needs no Match block, for the same two.
+const OfferedByItself = "a key ssh offers by itself (an agent's, ~/.ssh/id_*)"
+
+// DefaultLogin is the login of an address on server (Target.Host) that names none: the User of
+// its Host block (SSHConfig), and the deploy user's login a hint names. It is the address's own
+// unless a project user's (door.IsProjectUser), written even when it is login, since it was
+// typed; else ssh -G's for the server (effective, nil when it failed) unless a project user's,
+// or login, the operator's own, which ssh gives when nothing sets one; else "".
+func DefaultLogin(server string, effective map[string]string, login string) string {
+	if user, _, _ := SSHDestination(server); user != "" && !door.IsProjectUser(user) {
+		return user
 	}
+	if user := effective["user"]; user != "" && user != login && !door.IsProjectUser(user) {
+		return user
+	}
+	return ""
+}
+
+// sshConfigHead says where the blocks go and what devopsy passes itself, after the line naming
+// the address.
+const sshConfigHead = `# These blocks go above any "Host *" in ~/.ssh/config: ssh keeps the first
+# value of each setting, so a User or an IdentitiesOnly there, or at the top
+# before any Host line, would win over these.
+# devopsy passes these itself, whatever this file says:
+# ClearAllForwardings=yes, ForwardAgent=no, PasswordAuthentication=no unless
+# ` + SSHAllowPasswordEnv + ` is set, and a bound on each connection and on
+# its silence.
+`
+
+// SSHConfig is the ~/.ssh/config blocks devopsy suggests for t's server: its Host block, where
+// it connects from the address and effective (ssh -G's answer for the server without the
+// address's login, nil when it failed), its User DefaultLogin's, then connection sharing,
+// commented out; and for an address naming a project user, a Match block giving that user the
+// key files found in ~/.ssh and no other key (keys, KeysFor's, nil for an address naming none),
+// or with none found, the same block commented out. login is the operator's own. ssh expands
+// tokens in Hostname and IdentityFile, so a % there (an IPv6 address's zone) is written %%.
+func SSHConfig(t *Target, effective map[string]string, login string, keys *UserKeys) string {
+	_, host, port := SSHDestination(t.Host)
+	hostname := cmp.Or(effective["hostname"], host)
 	port = cmp.Or(effective["port"], port)
+	deploy := DefaultLogin(t.Host, effective, login)
+	escape := func(s string) string { return strings.ReplaceAll(s, "%", "%%") }
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "# For @%s (%s). devopsy already passes ClearAllForwardings=yes, and\n# PasswordAuthentication=no unless %s is set.\n", t.Name, t.Host, SSHAllowPasswordEnv)
-	fmt.Fprintf(&b, "Host %s\n  Hostname %s\n", host, hostname)
-	if user != "" {
-		fmt.Fprintf(&b, "  User %s\n", user)
+	address := "@" + TypedAddress(t)
+	if !strings.HasPrefix(TypedAddress(t), t.Host+":") {
+		address += " (" + t.Host + ")"
+	}
+	fmt.Fprintf(&b, "# For %s, by devopsy --ssh-config.\n%s", address, sshConfigHead)
+	fmt.Fprintf(&b, "Host %s\n  Hostname %s\n", host, escape(hostname))
+	if deploy != "" {
+		fmt.Fprintf(&b, "  # The login of an address that names none: the deploy user.\n  User %s\n", deploy)
 	}
 	if port != "" && port != "22" {
 		fmt.Fprintf(&b, "  Port %s\n", port)
+	}
+	exit := "  # with: ssh -O exit " + host + "\n"
+	if keys != nil {
+		exit += "  # and " + keys.User + "'s with: ssh -O exit " + keys.User + "@" + host + "\n"
 	}
 	fmt.Fprintf(&b, `
   # Faster releases and commands: sessions reuse one open connection instead
   # of a new handshake each (seconds through a jump host or VPN; a release
   # opens several). It stays open 10 minutes after the last one; close it
-  # with: ssh -O exit %s
-  #ControlMaster auto
+%s  #ControlMaster auto
   #ControlPath ~/.ssh/cm-%%C
   #ControlPersist 10m
-
-  # No hanging on a dropped connection: ssh gives up after about 45 seconds
-  # without an answer from the server, instead of waiting on TCP.
-  #ServerAliveInterval 15
-  #ServerAliveCountMax 3
-`, host)
+`, exit)
+	if keys == nil {
+		return b.String()
+	}
+	match := "Match host " + hostname + " user " + keys.User + "\n"
+	if len(keys.Found) == 0 {
+		fmt.Fprintf(&b, "\n# %s:\n# %s needs none of this.\n", upperFirst(keys.Missing()), OfferedByItself)
+		b.WriteString("# With one in a file of its own, take the first # off each line below.\n")
+		fmt.Fprintf(&b, "#%s#  IdentityFile ~/.ssh/%s\n#  IdentitiesOnly yes\n#  #AddKeysToAgent yes\n", match, escape(keys.Names[len(keys.Names)-1]))
+		return b.String()
+	}
+	these := "this key"
+	if len(keys.Found) > 1 {
+		these = "these keys"
+	}
+	fmt.Fprintf(&b, "\n# %s on this server logs in with %s and no other:\n", keys.User, these)
+	b.WriteString("# without IdentitiesOnly ssh offers the agent's other keys too.\n" + match)
+	for _, k := range keys.Found {
+		fmt.Fprintf(&b, "  IdentityFile ~/.ssh/%s\n", escape(k))
+	}
+	b.WriteString(`  IdentitiesOnly yes
+  # A key with a passphrase is asked for at every session; with this line
+  # once, and the agent keeps it.
+  #AddKeysToAgent yes
+`)
 	return b.String()
+}
+
+// upperFirst is s with its first letter a capital, for a sentence that starts a comment.
+func upperFirst(s string) string {
+	return strings.ToUpper(s[:1]) + s[1:]
 }
 
 // ChildAddress is where a parent's server reaches a child's host for a

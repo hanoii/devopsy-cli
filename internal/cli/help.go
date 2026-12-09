@@ -839,10 +839,23 @@ Examples:
 `,
 	"--ssh-config": `Usage: devopsy @<server> --ssh-config
 
-Prints a Host block for the server, for ~/.ssh/config: Hostname,
-User and Port as the target and ssh -G resolve them, then suggestions,
-commented out: connection sharing (one connection for all of a release's
-sessions instead of a handshake each) and keepalives. It never connects.
+Prints blocks for ~/.ssh/config, to go above any "Host *" there: a
+setting there, or at the top before any Host line, wins over theirs. A Host
+block for the server: Hostname, User and Port as the address and ssh -G
+resolve them for the server without the address's login, the User the
+deploy user's and never a project user's, then connection sharing,
+commented out (one connection for all of a release's sessions instead of
+a handshake each).
+
+An address naming a project user (devopsy-<project>@<server>) adds a
+Match block after it: that user on this server logs in with its key
+files in ~/.ssh and no other, ~/.ssh/<user>@<host> for this server alone
+first, then ~/.ssh/<user>. With neither there the block is commented out,
+and stderr says how to make one; a key ssh offers by itself (an agent's,
+~/.ssh/id_*) needs none. It never connects, writes or reads a key.
+
+Example:
+  devopsy @devopsy-shop@vm1: --ssh-config
 `,
 	"--vars": `Usage: devopsy @<target> --vars [--show | get <KEY> | set [--show] <KEY>... | unset <KEY>...]
        devopsy @<target> --vars-instance [...]
@@ -958,8 +971,11 @@ Examples:
   devopsy @devopsy@vm1: --project-users
 `,
 	"--ssh-keys": `Usage: devopsy @<server> --ssh-keys [--for <project>] [list | add <public key file> [--restricted] | remove <fingerprint or comment>]
-       devopsy --ssh-keys-generate [<name>] [--out <file>]
-       devopsy @<server> --ssh-keys-generate [<name>] [--out <file>] [--for <project>] [--restricted]
+       devopsy --ssh-keys-generate <name> [--out <file>]
+       devopsy --ssh-keys-generate --restricted [<name>] [--out <file>]
+       devopsy @<server> --ssh-keys-generate <name> [--out <file>] [--for <project>] [--restricted]
+       devopsy @<server> --ssh-keys-generate --for <project> [<name>] [--out <file>] [--restricted]
+       devopsy @<server> --ssh-keys-generate --restricted [<name>] [--out <file>]
 
 The keys that may log in as the deploy user on the server: its
 ~/.ssh/authorized_keys, edited over the usual session as that user, no
@@ -972,34 +988,43 @@ root. Any target on the server does too; the keys are the server's.
                             options; any command they allow still runs as
                             the deploy user. A person's key is added plain.
   --ssh-keys remove <key>   remove the key with that fingerprint (a prefix
-                            will do) or that exact comment. The last key is
-                            never removed: it would lock everyone out.
+                            will do) or that exact comment, quoted whole.
+                            The last key is never removed: it would lock
+                            everyone out.
   --for <project>           a project user's keys instead (devopsy-<project>,
                             on a server with project users): the door's,
                             which only the deploy user edits and sshd asks
                             devopsy for. Its last key may go: that is how
                             its logins stop.
 
---ssh-keys-generate, without a target, makes a local ed25519 pair with
-ssh-keygen, ~/.ssh/<name> and .pub (default devopsy-ci; --out another
-file), the comment the name. Nothing is sent anywhere: add the .pub to
-each server. With a server it then adds the .pub there, as --ssh-keys
-add does, with --for and --restricted as add takes them; with --for the
-name defaults to the project user's (devopsy-<project>). A pair whose
-add fails is removed. The private key never leaves the machine it was
-made on.
+--ssh-keys-generate makes an ed25519 pair with ssh-keygen, ~/.ssh/<name>
+and .pub (--out another file). For a person, ssh-keygen asks for its
+passphrase at a terminal (a key with one is asked for at every session
+unless an agent holds it), and the comment is the name, then the login
+and host that made it. --restricted makes a machine's key, like CI's: no
+passphrase, the comment the name alone. Without a target nothing is sent
+anywhere: add the .pub to each server. With a server it then adds the
+.pub there, as --ssh-keys add does, with --for and --restricted as add
+takes them. A name is lowercase letters and digits, a dash or a dot
+between them, never ending in .pub. It defaults to devopsy.ci with
+--restricted, devopsy-<project>.ci with --restricted --for <project>,
+and the project user's own, devopsy-<project>, with --for alone;
+otherwise it is required. With a server, a project user's login as the
+name needs --for that project. A pair whose add fails is removed. The
+private key never leaves the machine it was made on.
 
-For CI: generate one, add the .pub with --restricted, store the private key as
-a protected file variable, and in the job run devopsy --ssh-option
-IdentityFile="$DEVOPSY_SSH_KEY" @<target> --release (or load it into an
-agent). Rotate by generating another, adding it, then removing the old one.
+For CI: generate one with --restricted, add the .pub with --restricted,
+store the private key as a protected file variable, and in the job run
+devopsy --ssh-option IdentityFile="$DEVOPSY_SSH_KEY" @<target> --release
+(or load it into an agent). Rotate by generating another, adding it,
+then removing the old one.
 
 Examples:
   devopsy @prod --ssh-keys
-  devopsy --ssh-keys-generate ci-prod1
+  devopsy --ssh-keys-generate --restricted ci-prod1
   devopsy @prod --ssh-keys add ~/.ssh/ci-prod1.pub --restricted
   devopsy @prod --ssh-keys add ~/.ssh/id_ed25519.pub
-  devopsy @prod --ssh-keys remove ci-prod1
+  devopsy @prod --ssh-keys remove SHA256:7Hq2xP
   devopsy @devopsy@vm1: --ssh-keys --for shop add ~/.ssh/id_ed25519.pub
   devopsy @devopsy@vm1: --ssh-keys-generate --for shop --restricted
 `,

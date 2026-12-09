@@ -22,7 +22,6 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/uids"
-	"github.com/hanoii/devopsy-cli/internal/vocab"
 )
 
 // runProjectUsers implements devopsy @<server> --project-users [list | add <project> |
@@ -663,9 +662,8 @@ func leftGroupID(group, who string) (gid int, left bool, err error) {
 // sayAdded says on l that add made project's user who, its entry at entry, or that it was there
 // already (had: its entry and its Unix user), or, gave not "", that it gave one there its id
 // gave (it had none, added before devopsy gave ids), with the ways to its keys while it has none
-// (keys), on ref as typed when there is one: adding a key in words, its file being the
-// operator's to name, then a pair made for it (--ssh-keys-generate) and a restricted one for
-// CI (<who>-ci) as commands, in words too with no address known.
+// (keys), by ref, the deploy user's address as typed, or in words with none: adding a key, its
+// file being the operator's to name, then keyWays' pairs and a restricted one for CI.
 func sayAdded(l *report.Logger, who, project, entry, ref string, had, keys bool, gave string) {
 	msg := "project user " + who + " for " + project + ", its entry in " + entry
 	switch {
@@ -676,19 +674,11 @@ func sayAdded(l *report.Logger, who, project, entry, ref string, had, keys bool,
 	}
 	var remedies []report.Remedy
 	if !keys {
-		way := "it has no key yet: add each public key's file with --ssh-keys --for " + project + " add"
-		pair, ci := "or make a pair for it, its public half added", "or a restricted one, for CI"
-		generate := "--ssh-keys-generate --for " + project
-		restricted := "--ssh-keys-generate " + who + "-ci --for " + project + " --restricted"
-		if ref == "" {
-			remedies = append(remedies, report.Hint(way),
-				report.Hint(pair+", with "+generate+" "+vocab.Operator.From+", by this server's address"),
-				report.Hint(ci+", with "+restricted+", the same way"))
-		} else {
-			remedies = append(remedies, report.Hint(way+", by this server's address"),
-				report.Hint(pair+":", "devopsy @"+ref+" "+generate),
-				report.Hint(ci+":", "devopsy @"+ref+" "+restricted))
-		}
+		// The ways to a key: each public key's file added, in words since the operator names the
+		// file, keyWays' pairs, then CI's.
+		remedies = append(remedies, report.Hint("it has no key yet: add each public key's file"+byDeployUser(ref, "--ssh-keys --for "+project+" add")))
+		remedies = append(remedies, keyWays(project, ref, true)...)
+		remedies = append(remedies, asDeployUser(report.Hint, ref, "or a restricted one, for CI", "--ssh-keys-generate --for "+project+" --restricted"))
 	}
 	l.Say(report.InfoLevel, msg, nil, remedies...)
 }

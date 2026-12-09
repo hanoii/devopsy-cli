@@ -1,6 +1,6 @@
 # Other features
 
-Code: `cmd/devopsy/status.go`, `serverinfo.go` (and its `_linux.go`, `_darwin.go`), `serverfacts.go`, `serverenvs.go`, `gc.go`, `sshkeys.go`, `probe.go`, `update.go`, `skill.go`; `internal/complete/`, `internal/skill/`, `internal/probe/`, `internal/update/`, `internal/cli/contexthash.go`, `internal/cli/capabilities.go`, `internal/remote/keys.go`, `internal/remote/sshconfig.go`, `internal/remote/serverinfo.go`, `internal/remote/status.go`, `internal/remote/gc.go`.
+Code: `cmd/devopsy/status.go`, `serverinfo.go` (and its `_linux.go`, `_darwin.go`), `serverfacts.go`, `serverenvs.go`, `gc.go`, `sshkeys.go`, `probe.go`, `update.go`, `skill.go`; `internal/complete/`, `internal/skill/`, `internal/probe/`, `internal/update/`, `internal/cli/contexthash.go`, `internal/cli/capabilities.go`, `internal/remote/keys.go`, `internal/remote/sshconfig.go`, `cmd/devopsy/sshconfig.go`, `internal/remote/serverinfo.go`, `internal/remote/status.go`, `internal/remote/gc.go`.
 
 ## --status
 
@@ -63,7 +63,21 @@ Code: `cmd/devopsy/status.go`, `serverinfo.go` (and its `_linux.go`, `_darwin.go
 - The same scripts edit both, the file a parameter (`keysPrelude`), and asked as a project user a `--for` script exits `AskedAsProjectUser` with the deploy user's name, for the hint: only the server knows it.
 - Lines are parsed on the operator's machine (`ParseAuthorizedKey`, the fingerprint from the blob, no ssh-keygen) and edited on the server under a lock next to the file, by blob: a comment never identifies a key.
 - `add` refuses a duplicate and `remove` the last key, each said, exit 1 (commented-out keys are none, and devopsy refuses the last key's removal on the operator's machine before opening a session); `--restricted` on `add` writes `RestrictedKeyOptions`, the one place that line is written.
-- `--ssh-keys-generate [<name>] [--out <file>]` is its own flag, the pair always made by `ssh-keygen` on the operator's machine: without a target nothing is sent; with a server the `.pub` goes through `--ssh-keys add`'s own path (`keyEditor`), `--for` and `--restricted` included, and a pair whose add fails is removed.
+- `--ssh-keys-generate [<name>] [--out <file>] [--for <project>] [--restricted]` is its own flag, the pair always made by `ssh-keygen` on the operator's machine: without a target nothing is sent; with a server the `.pub` goes through `--ssh-keys add`'s own path (`keyEditor`), `--for` and `--restricted` included, and a pair whose add fails is removed.
+- `--restricted` means a machine's key with or without a target, with no passphrase and the comment the name alone.
+- CI's default names hold a dot (`defaultKeyName`, `devopsy.ci` and `devopsy-<project>.ci`, its suffix `ciSuffix`), which a key's name takes (`keyNameRe`) and a project's never does: a CI key never takes a file `--ssh-config` gives a project user.
+- A key's name never ends in `.pub` (`validKeyName`, `keyNameRule`): `ssh-keygen` writes the public half of the pair named without it there, asking nothing.
+- With neither `--restricted` nor `--for` a name is required.
+- With a target, a project user's login as the name is refused (a usage error, before anything is made) unless `--for` names that project, its fix the same command with that `--for` as the deploy user (`deployAddress`): that user's key goes to its keys or nowhere, and only the deploy user edits them.
+- A pair made without a target named as a project user's (`keyProject`: its login, or CI's name for it) is said to go to that user's keys with `--for`; any other name to the deploy user's, a machine's perhaps to one project's CI instead, in words.
+- A person's key at a terminal (`atTerminal`) gets its passphrase from `ssh-keygen` itself, on the operator's stdin with `SSH_ASKPASS_REQUIRE=never`, never through devopsy or an argument; anywhere else devopsy passes `-N ""`: `ssh-keygen` takes an empty answer from an askpass program that failed, a key made with no passphrase without a word.
+- How a project user gets a key is said by one helper (`keyWays`: a pair made and added as the deploy user, and a pair made without a target for whoever holds the deploy user's key), at every site that says it (`--ssh-config` with no key file, `--project-users add`'s `sayAdded`), each adding only its own.
+- A hint or fix of a command run as the deploy user goes through `asDeployUser` (`offer`), by that user's address or, with none known, in words (`byDeployUser`) saying it runs from the operator's machine by that address, and one that cannot be a command (a file the operator names) through `byDeployUser` alone: a hint saying "the same way" reads as the hint before it, which may run without a target.
+- The deploy user's address is `deployAddress`'s: the target as typed unless it logs in as a project user, then the server by `remote.DefaultLogin`'s login, else none.
+- `--ssh-keys add`'s words in a hint are `keysAdd`'s.
+- A pair made says where it goes next, never with a placeholder: a project user's at a file `--ssh-config` looks for, `--ssh-config` at its address; at another path, its `IdentityFile` line in words; without a target, by its name alone, to whom its public half goes; a person's for the deploy user, that ssh offers it only when told (`offeredWhenTold`), since `--ssh-config` names no `IdentityFile` for that user; a machine's, its ways to be authorized and CI's variable.
+- The "exists" failure of a person's pair with `--for` and no `--out` offers one for that server alone while that file is not there, its path written whole: a quoted `~` copied makes a directory named `~`.
+- A person's key's comment is `<name> <login>@<host>` (`keyComment`, `operatorLogin` and `os.Hostname`, as `ssh-keygen`'s own default), the name alone when either is missing or holds a space or a control character; there is no flag for another comment, which is an edit of the `.pub` before adding it.
 
 ## Completion and the skill
 
@@ -98,6 +112,12 @@ Code: `cmd/devopsy/status.go`, `serverinfo.go` (and its `_linux.go`, `_darwin.go
 - `--forward` carries its streams over the session's stdio (`internal/forward`), never ssh's forwarding, so `ClearAllForwardings` stays on every session and a project user's key forwards nothing.
 - Every session also bounds its connection (internals/sessions.md), and `DEVOPSY_SSH_COMMAND`'s options come first, so they win: ssh keeps the first value of each option.
 - Connection sharing is the operator's SSH config, which `--ssh-config` suggests and never writes, and sessions devopsy ends itself set their own share of it (internals/sessions.md).
+- `--ssh-config` asks `ssh -G` once, for the server without the address's login, its port kept (`remote.WithoutUser`), and prints from the address alone when it fails; `remote.SSHConfig` stays pure, the operator's login (`operatorLogin`, its passwd entry as ssh reads it, never `remote.Whoami`'s `$USER`) and the key files found its arguments.
+- A project user's key files are `remote.KeysFor`'s, the one place for the names looked for and those found, and the sentence that none was found (`UserKeys.Missing`), which the commented-out block and the line on stderr share.
+- The `Host` block's `User` is `remote.DefaultLogin`'s, which the hints naming the deploy user read too: never a project user's (`door.IsProjectUser`, by its name alone), and never the operator's own login from `ssh -G`, which ssh gives when nothing sets one.
+- A project user's key goes in a `Match host <Hostname> user <user>` block after the `Host` block, naming only the files there of `remote.KeyFiles`' names (`os.Stat`, never read), as literal paths, then `IdentitiesOnly yes`, commented out with none: ssh says `no such identity` at every session for a missing `IdentityFile`, and `IdentitiesOnly` in the `Host` block would keep the agent's and the default keys from the deploy user.
+- A `%` is written `%%` where ssh expands tokens (`Hostname`, `IdentityFile`) and kept single in `Host` and `Match host`.
+- `--ssh-config` prints the blocks alone on stdout, what to do next on stderr, and no keepalive lines, which devopsy's own options override; `AddKeysToAgent` stays commented out, since keys with no passphrase would pile up in the agent, offered to every host up to the attempts a server allows.
 - Test fakes of ssh run their last argument.
 
 ## --context-hash
