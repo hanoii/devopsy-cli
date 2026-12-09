@@ -368,7 +368,12 @@ func TestDoorProjectsLife(t *testing.T) {
 `+doorService+`    command: [sleep, infinity]
     volumes: [./mnt/data:/d, ./conf:/c:ro]
     labels: {devopsy.mnt.owner: user, devopsy.data: "true", devopsy.data.version: any}
-`, map[string]string{".devopsy/conf/f": "settings\n"})
+`, map[string]string{".devopsy/conf/f": "settings\n",
+		// A variable a command on the server exports, named alone by run and exec.
+		".devopsy/commands/named": "#!/bin/sh\n## Description: runs and execs with a variable named alone\nset -e\n" +
+			"export DOOR_VALUE='a \"b\" $HOME \\'\n" +
+			"devopsy run --rm --no-deps -T -e DOOR_VALUE web sh -c 'printf \"run:%s|\\n\" \"$DOOR_VALUE\"'\n" +
+			"devopsy exec -T --env DOOR_VALUE web sh -c 'printf \"exec:%s|\\n\" \"$DOOR_VALUE\"'\n"})
 	release := func(what, args string) string {
 		t.Helper()
 		out, code := op(t, dir, "devopsy @prod "+args)
@@ -454,6 +459,11 @@ func TestDoorProjectsLife(t *testing.T) {
 	}
 	release("a compose command", "ps")
 	release("an exec", "exec -T web id")
+	// A variable a project command exports reaches the container compose behind the door
+	// starts, or the one it execs into, as it is, by its name alone.
+	if out := release("a variable named alone", "named"); !strings.Contains(out, `run:a "b" $HOME \|`) || !strings.Contains(out, `exec:a "b" $HOME \|`) {
+		t.Errorf("a variable named alone, through the door:\n%s", out)
+	}
 	entry := doorSpace + "/mnt/doorlife-prod/data/f"
 	hasData := func(after string) {
 		t.Helper()
