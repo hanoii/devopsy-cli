@@ -614,6 +614,58 @@ func TestCheckVerb(t *testing.T) {
 	}
 }
 
+// Every way compose's flags (pflag 1.0.10, compose 5.5's run and exec) read a variable named
+// alone is refused, so compose behind the door never fills one from the door's environment: the
+// shorthand with its value attached or after other shorthands, a value that is empty, a flag
+// given again after one with its value, the flag past a `--`, and the file of variables, which
+// compose would read as the deploy user. The control is the same variable with its value.
+func TestCheckVerbRefusesEverySpellingOfAVariableNamedAlone(t *testing.T) {
+	t.Parallel()
+	for _, argv := range [][]string{
+		{"run", "-eHOME", "web"},
+		{"exec", "-eHOME", "web", "sh"},
+		{"run", "-Te", "HOME", "web"},
+		{"run", "-TeHOME", "web"},
+		{"exec", "-de=HOME", "web", "sh"},
+		{"exec", "-Te=HOME", "web", "sh"},
+		{"run", "-T=true", "-e", "HOME", "web"},
+		{"run", "-e", "", "web"},
+		{"run", "-e=", "web"},
+		{"run", "--env=", "web"},
+		{"exec", "--env", "", "web", "sh"},
+		{"run", "-e"},
+		{"exec", "--env"},
+		{"run", "-e", "A=1", "-e", "HOME", "web"},
+		{"exec", "--env=A=1", "--env=HOME", "web", "sh"},
+		{"run", "-e", "A=1", "--env", "HOME", "-e", "B=2", "web"},
+		{"run", "-e", "HOME\n", "web"},
+		{"run", "-e", " HOME", "web"},
+		{"run", "--", "-e", "HOME", "web"},
+		{"run", "--ENV", "HOME", "web"},
+		{"run", "-E", "HOME", "web"},
+		{"run", "--env-from-file", "/etc/environment", "web"},
+		{"run", "--env-from-file=/etc/environment", "web"},
+		{"exec", "--env-from-file", "/etc/environment", "web", "sh"},
+	} {
+		if err := testPolicy.CheckVerb(argv); err == nil {
+			t.Errorf("%q passed: compose would resolve a variable in the door's own environment", argv)
+		}
+	}
+	for _, argv := range [][]string{
+		{"run", "-e", "HOME=/x", "web"},
+		{"exec", "-e=HOME=/x", "--env=PATH=", "web", "sh"},
+		{"run", "-e", "A=1", "--env", "B=a b\nc", "web"},
+		// Past the service the words are its command's, which compose leaves alone (run's and
+		// exec's flags are not interspersed).
+		{"run", "-e", "A=1", "web", "env", "-e", "HOME"},
+		{"exec", "web", "sh", "-e", "HOME"},
+	} {
+		if err := testPolicy.CheckVerb(argv); err != nil {
+			t.Errorf("the control: %q refused: %v", argv, err)
+		}
+	}
+}
+
 func TestNameOf(t *testing.T) {
 	t.Parallel()
 	tree := testPolicy.Tree
