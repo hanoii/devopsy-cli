@@ -90,6 +90,24 @@ esac
 	}
 }
 
+// The floor refuses a compose that takes a file of variables as its own environment: the door
+// hands compose the values of what run or exec names alone in such a file (--env-file), and
+// refuses only the names compose reads as its own settings there (door.TakeEnvValues). Before
+// 2.39.3 compose copied every name of the file into its process environment and resolved run's
+// -e NAME there, so a project user's -e NAME set that name for the deploy user's compose and
+// every library in it (a TZ naming a path made it open that path), and before 2.35.0 the Docker
+// CLI's own OTEL_RESOURCE_ATTRIBUTES stayed there and reached the container over the caller's.
+// Bug: the floor is 2.33.0, so a server's compose may be one of those.
+func TestFloorRefusesAComposeThatTakesAFileOfVariablesAsItsEnvironment(t *testing.T) {
+	t.Parallel()
+	for version, refused := range map[string]bool{"2.33.0": true, "2.34.0": true, "2.39.2": true, "2.39.3": false, "5.5.0": false} {
+		misses := floorMissed(floorRead{containerd: true, buildx: buildxCurrent, compose: version}, floorCompose)
+		if got := len(misses) > 0; got != refused {
+			t.Errorf("compose %s: refused %v, want %v: %v", version, got, refused, misses)
+		}
+	}
+}
+
 // The setup's Docker item refuses each floor missed with the docker topic's fix, and a plugin
 // missing once, as missing, never again as below its floor; the floor stops no step of the
 // setup, as the plugins do not: releases need them, and no step does.
