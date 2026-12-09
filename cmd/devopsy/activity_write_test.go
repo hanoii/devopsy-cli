@@ -662,9 +662,11 @@ func TestActivitySweepARemovalsCutSaysWhatWent(t *testing.T) {
 }
 
 // records makes and prints where a destroy of an environment keeps its record, beside
-// server.yaml, one directory per environment, kept from other users; with no log, it prints
-// nothing; an environment of another form is a usage error. A set of a destroy's place takes
-// its own place only.
+// server.yaml, one directory per environment, kept from other users, and with --pid the
+// destroy's own record in it, under its .new name, so no rmdir takes the directory away before
+// the destroy's start; with no log, it prints nothing; an environment of another form is a
+// usage error. A set of a destroy's place takes its places only, and an end the one place an end
+// gives, made-again.
 func TestActivityWriteRecords(t *testing.T) {
 	t.Parallel()
 	env, _ := activityHost(t)
@@ -680,6 +682,13 @@ func TestActivityWriteRecords(t *testing.T) {
 		if fi, err := os.Stat(dir); code != 0 || out != dir+"\n" || err != nil || fi.Mode().Perm() != 0o700 {
 			t.Errorf("records of %s (%d): %q, want %s made", env2, code, out, dir)
 		}
+	}
+	if out, code := activityWrite(t, env, "records", "--env", "shop/prod", "--pid", "4242"); code != 0 ||
+		!fileExists(filepath.Join(strings.TrimSpace(out), activity.RecordName(activity.KindDestroy, 4242)+activity.NewSuffix)) {
+		t.Errorf("records with its pid (%d): %q, its .new record not made", code, out)
+	}
+	if err := os.Remove(filepath.Join(home, destroyRecordsDir, "shop.prod")); err == nil {
+		t.Errorf("the records' directory, holding the destroy's .new record, was removable")
 	}
 	for _, bad := range []string{"shop", "shop/../prod", "a/b/c/d", "shop/.prod", "Shop/prod"} {
 		if out, code := activityWrite(t, env, "records", "--env", bad); code != 2 {
@@ -700,5 +709,13 @@ func TestActivityWriteRecords(t *testing.T) {
 	}
 	if _, code := activityWrite(t, env, "set", "at", activity.AtSwitch, "--record", record); code != 2 {
 		t.Errorf("set at %s (%d)", activity.AtSwitch, code)
+	}
+	for _, at := range []string{activity.AtRemoving, activity.AtRemoved} {
+		if _, code := activityWrite(t, env, "set", "at", at, "--record", record); code != 0 {
+			t.Errorf("set at %s (%d)", at, code)
+		}
+	}
+	if _, code := activityWrite(t, env, "end", "--record", record, "--result", activity.ResultOK, "--at", activity.AtRemoved); code != 2 {
+		t.Errorf("end at %s (%d)", activity.AtRemoved, code)
 	}
 }

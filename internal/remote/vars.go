@@ -20,7 +20,8 @@ var VarNameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 func varsPrelude(t *Target, level *Level) string {
 	s := "set -eu\n" + basePrelude(t)
 	if level != nil {
-		// A level's base names no environment: its sweep takes no destroy's records (act_level).
+		// A level's base names no environment and holds no operation's record: no sweep runs there
+		// (act_level, ActivitySweep).
 		return s + `base="$root"/` + Quote(level.Dir) + ` act_level=1
 file="$base/.env"
 plain=

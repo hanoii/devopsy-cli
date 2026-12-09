@@ -25,22 +25,39 @@ import (
 // refused, a lock given up busy, the gate's session gone cancelled, any other failure before
 // the gate failed with no step (it took nothing down); past the gate (its record's at set,
 // which a sweep of its cut reads) anything but its end is failed, in its phase (data, images,
-// remove, uid), never cancelled: what it took down may be gone.
+// remove, snapshots, uid), never cancelled: what it took down may be gone. With no environment
+// it removes what is left of one (moved aside, its snapshots elsewhere) at removing, then frees
+// its uid at removed; an environment made again by then (a release since) keeps its uid, the
+// destroy's end ok at made-again.
 func DestroyScript(t *Target, projectName string) string {
 	// The uid claim goes last, once the environment is gone, and with nothing left of it too, so
-	// a cut destroy's rerun frees it.
+	// a cut destroy's rerun frees it. An environment made again meanwhile (a release since, once
+	// the directory went) has the uid for its own: the destroy's work is done, and it is left.
 	free := `act_ph=uid
-devopsy ` + FreeUIDsFlag + ` "$base" || { devopsy --say error "the uid of $base is not freed: its --destroy frees it when run again"; exit 1; }
+if [ -e "$base" ]; then
+  act_at=` + activity.AtMadeAgain + `
+  devopsy --say info "$base was made again while this destroy ran: it keeps its uid" || :
+else
+  devopsy ` + FreeUIDsFlag + ` "$base" || { devopsy --say error "the uid of $base is not freed: its --destroy frees it when run again"; exit 1; }
+fi
+`
+	// The environment's snapshots outside its directory (the server's snapshot root), removed
+	// before its record says removed: a destroy again, finding no environment, removes them too.
+	snapsGo := `act_ph=snapshots
+case "$snaps" in
+  "$base"/*) ;;
+  *) [ ! -e "$snaps" ] || rm -rf "$snaps" || { devopsy --say error "could not remove $snaps"; exit 1; } ;;
+esac
 `
 	return "set -eu\n" + basePrelude(t) + NoExit255 + `act_dir=$(
-  ` + activityWrite + ` records --env ` + Quote(t.Path) + ` 4>&- </dev/null 2>/dev/null
+  ` + activityWrite + ` records --env ` + Quote(t.Path) + ` --pid "$$" 4>&- </dev/null 2>/dev/null
 ) || act_dir=
 ` + activityHelpersIn(activity.KindDestroy, t.Path, `"$act_dir"`) + `act_post_end() { [ -z "$act_dir" ] || rmdir "$act_dir" 2>/dev/null || true; }
 act_start
 ` + untilAckGate + `if [ ! -d "$base" ]; then
   # No environment to lock: what a destroy cut off left of it is settled here, before what it
   # left moved aside goes, which the sweep reads for where it was cut.
-  ` + indent(ActivitySweep, "  ") + indent(removeMoved, "  ") + `  # A part of $base's path under the root that is a link to no directory
+  ` + indent(ActivitySweep, "  ") + `  # A part of $base's path under the root that is a link to no directory
   # is a disk not mounted, its environment back once it is: nothing is
   # freed. Anything else not there (containers of the name included: a
   # cut destroy's rerun, an environment removed by hand) is nothing at it.
@@ -56,9 +73,11 @@ act_start
     fi
     [ -d "$d_at" ] || break
   done
-  devopsy --say info "nothing at $base" || :
+  # What is left of it goes now: what a cut destroy left moved aside, its snapshots elsewhere.
+  act_set at ` + activity.AtRemoving + `
+  ` + indent(removeMoved, "  ") + indent(snapsGo, "  ") + `  devopsy --say info "nothing at $base" || :
   act_set at ` + activity.AtRemoved + `
-  ` + free + `  exit 0
+  ` + indent(free, "  ") + `  exit 0
 fi
 if [ "$base" = "$root" ] || [ "$base" = / ]; then
   act_result refused
@@ -118,9 +137,7 @@ act_set at ` + activity.AtRemoving + `
   devopsy --say error "could not remove everything in $base"
   exit 1
 }
-act_set at ` + activity.AtRemoved + `
-# Snapshots outside $base (the server's snapshot root): their directory.
-case "$snaps" in "$base"/*) ;; *) rm -rf "$snaps" || { devopsy --say error "could not remove $snaps"; exit 1; } ;; esac
+` + snapsGo + `act_set at ` + activity.AtRemoved + `
 ` + free + `act_result ok
 devopsy --say info "removed $base"
 `

@@ -210,17 +210,8 @@ else
 // writing no operation), fd 4, its lock, closed for it; then the environment's destroys'
 // records beside server.yaml, which the writer finds from $base alone, so it runs for every
 // environment, records or not. A level's base (act_level, a project's or an instance's edit)
-// names no environment: its sweep is its own records' alone (--level), behind a glob, so no
-// devopsy starts where none is.
-var ActivitySweep = `if [ -z "${act_level:-}" ]; then
-  ` + activityWrite + ` sweep "$base" --self "${act_rec:-}" 4>&- </dev/null >/dev/null 2>&1 || true
-else
-  for act_f in "$base"/` + activity.RecordPrefix + `*; do
-    [ -e "$act_f" ] || break
-    ` + activityWrite + ` sweep "$base" --level 1 --self "${act_rec:-}" 4>&- </dev/null >/dev/null 2>&1 || true
-    break
-  done
-fi
+// names no environment and holds no operation's record: no sweep runs there.
+var ActivitySweep = `[ -n "${act_level:-}" ] || ` + activityWrite + ` sweep "$base" --self "${act_rec:-}" 4>&- </dev/null >/dev/null 2>&1 || true
 `
 
 // DestroysName is the name of the directory beside server.yaml where the destroys of the

@@ -58,7 +58,7 @@ func activityHelpers(kind, env string) string {
 func activityHelpersIn(kind, env, dir string) string {
 	return `act_rec=` + dir + `/` + activity.RecordPrefix + kind + `.$$
 ` + StopperEnv + `=` + kind + `.$$; export ` + StopperEnv + `
-act_started= act_r= act_step= act_prev= act_ph= act_left= act_down=
+act_started= act_r= act_step= act_prev= act_ph= act_left= act_down= act_at=
 act_start() {
   [ -d ` + dir + ` ] || return 0
   # Made first in a subshell, whose failure is quiet, kept from other users (it holds the
@@ -125,7 +125,7 @@ act_end() {
     ` + activity.ResultFailed + `|` + activity.ResultLiveStepFailed + `|` + activity.ResultRolledBack + `|` + activity.ResultRolledBackDown + `|` + activity.ResultNoneLive + `) act_step=${act_step:-$act_ph} ;;
     *) act_step= ;;
   esac
-  ` + activityWrite + ` end --record "$act_rec" --result "$act_r" ${act_step:+--step "$act_step"} ${act_x:+--exit "$act_x"} ${act_prev:+--prev "$act_prev"} ${act_down:+--down "$act_down"} 4>&- </dev/null >/dev/null 2>&1 || true
+  ` + activityWrite + ` end --record "$act_rec" --result "$act_r" ${act_step:+--step "$act_step"} ${act_x:+--exit "$act_x"} ${act_prev:+--prev "$act_prev"} ${act_down:+--down "$act_down"} ${act_at:+--at "$act_at"} 4>&- </dev/null >/dev/null 2>&1 || true
 }
 `
 }

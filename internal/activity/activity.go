@@ -85,6 +85,10 @@ const (
 	AtRemoving   = "removing"
 	AtMovedAside = "moved-aside"
 	AtRemoved    = "removed"
+	// AtMadeAgain is the one place an end that is no cut carries: a destroy that went through
+	// and found its environment made again (a release since) at its uid step, which leaves the
+	// new environment its uid.
+	AtMadeAgain = "made-again"
 )
 
 // Line is one line of the log, its keys in this order, the time first. Every field but T,
@@ -405,6 +409,9 @@ func destroyWords(l Line) string {
 	}
 	switch l.Result {
 	case ResultOK:
+		if l.At == AtMadeAgain {
+			return "the environment destroyed, then made again while the destroy ran, which keeps its uid"
+		}
 		return "the environment destroyed"
 	case ResultRefused:
 		return s + " refused before anything changed"
@@ -874,8 +881,8 @@ func dataCutWords(l Line) string {
 	return s + " was cut off"
 }
 
-// destroyCutWords is CutWords for a destroy, by its own progress: cut off before its gate let it
-// on, before the environment's directory went, while it removed it (what was left of it still
+// destroyCutWords is CutWords for a destroy, by its own progress: cut off before it took anything
+// down (before its gate, or with no environment before it removed what was left of one), before the environment's directory went, while it removed it (what was left of it still
 // moved aside, or not), once it went, or with no place. None offers a --destroy: the
 // environment may be there again, made by a release since, which it would remove.
 func destroyCutWords(l Line) string {
@@ -886,11 +893,11 @@ func destroyCutWords(l Line) string {
 	case AtRemoving:
 		return s + " while it removed the environment's directory: what it took down may be gone, its directory perhaps with it"
 	case AtMovedAside:
-		return s + " while it removed the environment's directory: what is left of it stays moved aside, and the next --destroy here removes it"
+		return s + " while it removed the environment's directory: what is left of it stays moved aside, beside where the directory was"
 	case AtRemoved:
 		return s + " once the environment was removed: its uid's claim may be left"
 	case AtBefore:
-		return s + " before its gate let it on: nothing changed"
+		return s + " before it took anything down: nothing changed"
 	}
 	return s
 }

@@ -435,15 +435,18 @@ func TestActivityOfADestroyCutInItsUIDStepSweptByARelease(t *testing.T) {
 	}
 }
 
-// An edit of the project's or an instance's variables takes that level's lock, which names no
-// environment: its sweep takes no destroy's records. A destroy of prod cut while it removed
-// prod's directory, or once it went (prod destroyed whole, a record past its gate left), is left
-// to prod's next lock taker (here a release, which made prod again), which ends it at its own
-// progress: moved aside, its move still there, and removed, and removes the directory it
-// emptied.
-func TestActivityOfALevelEditSweepsNoDestroy(t *testing.T) {
+// An edit of the project's variables takes the project's own lock, which names no environment
+// and runs no sweep, then checks each environment there under that environment's lock
+// (va_apply), whose sweep ends its cut destroys: one cut past its gate, prod still there, ends
+// at destroying, and the directory the sweep emptied goes. A destroy of prod cut while it
+// removed prod's directory, or once it went (prod destroyed whole), has no environment for the
+// edit to check: prod's next lock taker ends it (here a release, which made prod again), at its
+// own progress, moved aside, its move still there, or removed, its words offering no --destroy,
+// which would remove that release.
+func TestActivityOfAVariablesEditSweepsDestroys(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct{ at, want string }{
+		{activity.AtDestroying, activity.AtDestroying},
 		{activity.AtRemoving, activity.AtMovedAside},
 		{activity.AtRemoved, activity.AtRemoved},
 	} {
@@ -453,12 +456,15 @@ func TestActivityOfALevelEditSweepsNoDestroy(t *testing.T) {
 			s.releaseProd(nil)
 			base := filepath.Join(s.root, "shop", "prod")
 			dead := goneProcess(t)
-			if c.at == activity.AtRemoving {
+			switch c.at {
+			case activity.AtRemoving:
 				if err := os.Rename(base, base+".rm."+strconv.Itoa(dead)); err != nil {
 					t.Fatal(err)
 				}
-			} else if out, code := s.run(nil, "@prod", "--destroy", "--yes"); code != 0 {
-				t.Fatalf("destroy (%d):\n%s", code, out)
+			case activity.AtRemoved:
+				if out, code := s.run(nil, "@prod", "--destroy", "--yes"); code != 0 {
+					t.Fatalf("destroy (%d):\n%s", code, out)
+				}
 			}
 			write(t, filepath.Join(destroysOf(s, "prod"), activity.RecordName(activity.KindDestroy, dead)),
 				`{"t":"`+activity.Time(time.Now().Add(-time.Minute))+`","op":"1764597611.3fa2c1","kind":"destroy","phase":"start","env":"shop/prod","at":"`+c.at+`","pid":`+strconv.Itoa(dead)+"}\n", 0o600)
@@ -466,16 +472,27 @@ func TestActivityOfALevelEditSweepsNoDestroy(t *testing.T) {
 			if out, code := s.run([]string{"X=1"}, "@prod", "--vars-project", "set", "X"); code != 0 {
 				t.Fatalf("--vars-project set (%d):\n%s", code, out)
 			}
-			if e := destroyEndOf(activityLines(t, host)[before:], dead); e != nil {
-				t.Errorf("an edit of the project's variables, prod's lock not held, ended prod's cut destroy: %+v", e)
+			e := destroyEndOf(activityLines(t, host)[before:], dead)
+			if c.at == activity.AtDestroying {
+				if e == nil || e.Result != activity.ResultCut || e.At != c.want {
+					t.Errorf("an edit of the project's variables, checking prod under prod's lock, ends its destroy cut past its gate with %+v", e)
+				}
+			} else {
+				if e != nil {
+					t.Errorf("an edit of the project's variables, with no prod to check, ended prod's cut destroy: %+v", e)
+				}
+				s.releaseProd(nil)
+				e = destroyEndOf(activityLines(t, host)[before:], dead)
+				if e == nil || e.Result != activity.ResultCut || e.At != c.want || !fileExists(filepath.Join(base, "current")) {
+					t.Errorf("prod's next release ends its destroy cut at %s with %+v", c.at, e)
+				}
 			}
-			s.releaseProd(nil)
-			if e := destroyEndOf(activityLines(t, host)[before:], dead); e == nil || e.Result != activity.ResultCut || e.At != c.want || strings.Contains(e.Msg, "--destroy again") {
-				t.Errorf("prod's next release ends its destroy cut at %s with %+v", c.at, e)
+			if e != nil && strings.Contains(e.Msg, "--destroy") {
+				t.Errorf("a destroy cut at %s offers a --destroy, which would remove what is there now: %q", c.want, e.Msg)
 			}
 			// The sweep ended the directory's last record: the directory goes with it.
 			if dir := destroysOf(s, "prod"); fileExists(dir) {
-				t.Errorf("the destroys' directory %s stayed once the release's sweep emptied it", dir)
+				t.Errorf("the destroys' directory %s stayed once the sweep emptied it", dir)
 			}
 		})
 	}
@@ -537,6 +554,192 @@ func TestActivityOfAReleasesRemovalLeftAtItsImageLockWait(t *testing.T) {
 	left, _ := filepath.Glob(filepath.Join(base, activity.RecordPrefix+activity.KindReleasesRemove+".*"))
 	if end == nil || end.Result != activity.ResultCancelled && end.Result != activity.ResultFailed || len(end.Changed) != 0 || len(left) != 0 {
 		t.Errorf("a removal of releases whose session went at its wait for the server's images, its script gone: its end %+v, its records left %v; want its own end, cancelled, nothing removed, and no record", end, left)
+	}
+}
+
+// A destroy whose snapshots are under the server's snapshot root, outside the environment's
+// directory, that fails removing them ends failed in its snapshots step, worded "--destroy
+// again removes the rest", which holds: a destroy again, with no environment left, removes
+// them, its own failure there failed in the same step, never "nothing changed", and once what
+// stopped it is fixed (as an admin would) it removes them and ends ok.
+func TestActivityOfADestroyWhoseSnapshotsStay(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	snapRoot := filepath.Join(filepath.Dir(s.root), "snaps")
+	for _, e := range s.env {
+		if v, ok := strings.CutPrefix(e, "DEVOPSY_HOME="); ok {
+			write(t, filepath.Join(v, "config.yaml"), "releases:\n  root: "+s.root+"\nsnapshots:\n  root: "+snapRoot+"\n", 0o644)
+		}
+	}
+	s.releaseProd(nil)
+	snaps := filepath.Join(snapRoot, "shop", "prod")
+	// A directory the deploy user cannot empty, hidden from the images' glob ($snaps/*), so only
+	// the snapshots' own rm -rf meets it.
+	stuck := filepath.Join(snaps, ".stuck")
+	write(t, filepath.Join(stuck, "f"), "", 0o644)
+	if err := os.Chmod(stuck, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(stuck, 0o755) })
+	for _, run := range []string{"the destroy", "the destroy again, no environment left"} {
+		before := len(activityLines(t, host))
+		if out, code := s.run(nil, "@prod", "--destroy", "--yes"); code == 0 {
+			t.Fatalf("%s, its snapshots not all removable, went through:\n%s", run, out)
+		}
+		e := syncEnd(activityLines(t, host)[before:], activity.KindDestroy, "shop/prod")
+		if e == nil || e.Result != activity.ResultFailed || e.Step != "snapshots" || !strings.Contains(e.Msg, "--destroy again removes the rest") || strings.Contains(e.Msg, "nothing changed") {
+			t.Errorf("%s, failing to remove its snapshots, ends %+v", run, e)
+		}
+	}
+	if err := os.Chmod(stuck, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	before := len(activityLines(t, host))
+	if out, code := s.run(nil, "@prod", "--destroy", "--yes"); code != 0 {
+		t.Fatalf("the destroy again (%d):\n%s", code, out)
+	}
+	if e := syncEnd(activityLines(t, host)[before:], activity.KindDestroy, "shop/prod"); e == nil || e.Result != activity.ResultOK || fileExists(snaps) {
+		t.Errorf("the destroy again ends %+v, its snapshots there %t", e, fileExists(snaps))
+	}
+}
+
+// heldRm replaces s's rm with one that, asked to remove what a destroy moved aside
+// (<base>.rm.<pid>), makes FAKE_RM_HOLD and holds until its .go: before it removes anything
+// (FAKE_RM_CUT=during, and then it removes nothing), or once it removed it all (after).
+func heldRm(s *syncSetup) {
+	s.t.Helper()
+	s.fake("rm", "#!/bin/sh\n"+testfile.Waits+`case "$*" in
+  "-rf $FAKE_BASE.rm."*)
+    if [ "$FAKE_RM_CUT" = during ]; then : >"$FAKE_RM_HOLD"; waitFor "$FAKE_RM_HOLD.go"; exit 1; fi
+    /bin/rm "$@"; s=$?
+    : >"$FAKE_RM_HOLD"; waitFor "$FAKE_RM_HOLD.go"; exit "$s" ;;
+esac
+exec /bin/rm "$@"
+`)
+}
+
+// A destroy's record carries its progress where it happens: removing is set before its move
+// aside and removed only once its rm -rf ended. One killed outright while its rm -rf ran, its
+// move aside left, is swept by the release that made the environment again at moved-aside; one
+// killed once its rm -rf ended, before it set removed, at removing, nothing of it left aside.
+func TestActivityOfADestroyKilledAroundItsRemoval(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ cut, want string }{
+		{"during", activity.AtMovedAside},
+		{"after", activity.AtRemoving},
+	} {
+		t.Run(c.cut, func(t *testing.T) {
+			t.Parallel()
+			s, host := activitySetup(t)
+			s.releaseProd(nil)
+			base := filepath.Join(s.root, "shop", "prod")
+			heldRm(s)
+			hold := filepath.Join(t.TempDir(), "hold")
+			let := func() { write(t, hold+".go", "", 0o644) }
+			defer let()
+			cmd, said := s.start([]string{"FAKE_BASE=" + base, "FAKE_RM_HOLD=" + hold, "FAKE_RM_CUT=" + c.cut}, nil, "@prod", "--destroy", "--yes")
+			done := make(chan struct{})
+			go func() { _ = cmd.Wait(); close(done) }()
+			for start := time.Now(); !fileExists(hold); time.Sleep(50 * time.Millisecond) {
+				select {
+				case <-done:
+					t.Fatalf("the destroy ended before its rm -rf of what it moved aside:\n%s", said.String())
+				default:
+				}
+				if time.Since(start) > startWait {
+					t.Fatalf("the destroy never removed what it moved aside:\n%s", said.String())
+				}
+			}
+			pid := destroyRecordPid(t, s, "prod")
+			moved := base + ".rm." + strconv.Itoa(pid)
+			if fileExists(base) || fileExists(moved) != (c.cut == "during") {
+				t.Fatalf("held %s its rm -rf: the environment there %t, its move aside there %t", c.cut, fileExists(base), fileExists(moved))
+			}
+			// Its script killed outright, where its rm -rf was held.
+			if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
+				t.Fatal(err)
+			}
+			let()
+			select {
+			case <-done:
+			case <-time.After(startWait):
+				_ = cmd.Process.Kill()
+				<-done
+			}
+			before := len(activityLines(t, host))
+			s.releaseProd(nil)
+			e := destroyEndOf(activityLines(t, host)[before:], pid)
+			if e == nil || e.Result != activity.ResultCut || e.At != c.want {
+				t.Errorf("a destroy killed %s its rm -rf of the environment, swept by the release that made it again: %+v, want cut at %s", c.cut, e, c.want)
+			}
+		})
+	}
+}
+
+// A destroy whose uid step finds the environment there again (a release made it once the rm -rf
+// of what the destroy moved aside ended) leaves it its uid: the destroy removed all it was asked
+// to, and ends ok at made-again, saying so, with no --destroy offered.
+func TestActivityOfADestroyWhoseEnvironmentWasMadeAgain(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	base := filepath.Join(s.root, "shop", "prod")
+	// A release's first lock makes the directory again (its mkdir -p) once the destroy's rm -rf
+	// of what it moved aside ended.
+	s.fake("rm", `#!/bin/sh
+/bin/rm "$@"; s=$?
+case "$*" in "-rf $FAKE_BASE.rm."*) mkdir -p "$FAKE_BASE/releases" ;; esac
+exit "$s"
+`)
+	before := len(activityLines(t, host))
+	out, code := s.run([]string{"FAKE_BASE=" + base}, "@prod", "--destroy", "--yes")
+	if code != 0 || !fileExists(base) || !strings.Contains(out, base+" was made again while this destroy ran: it keeps its uid") {
+		t.Fatalf("the destroy whose environment was made again (%d):\n%s", code, out)
+	}
+	e := syncEnd(activityLines(t, host)[before:], activity.KindDestroy, "shop/prod")
+	if e == nil || e.Result != activity.ResultOK || e.At != activity.AtMadeAgain || e.Msg != "the environment destroyed, then made again while the destroy ran, which keeps its uid" {
+		t.Errorf("a destroy whose environment was made again before its uid step ends %+v", e)
+	}
+}
+
+// Every script with a gate taking an ack (a destroy, a removal of releases) whose session is
+// gone by its gate, its stderr a pipe no one reads and its stdin at its end, writes its own end,
+// cancelled, and leaves no record: it ignores SIGPIPE from its start to its gate
+// (untilAckGate), so its lines fail rather than kill it, and the gate finds no go.
+func TestActivityOfAGateWithItsSessionGone(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, kind string
+		args       func(first string) []string
+	}{
+		{"a destroy", activity.KindDestroy, func(string) []string { return []string{"--destroy", "--yes"} }},
+		{"a removal of releases", activity.KindReleasesRemove, func(first string) []string { return []string{"--releases", "remove", first, "--yes"} }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			s, host := activitySetup(t)
+			s.releaseProd(nil)
+			first := strings.TrimPrefix(s.current("prod"), "releases/")
+			s.releaseProd(nil)
+			base := filepath.Join(s.root, "shop", "prod")
+			// The gated session's script (it holds the gate's read) runs with its stderr and stdout a
+			// pipe whose reader is gone, its stdin at its end.
+			bin := filepath.Join(filepath.Dir(s.root), "bin")
+			gone := filepath.Join(t.TempDir(), "ssh-gone")
+			write(t, gone, "#!/bin/sh\nfor a; do s=$a; done\ncase \"$s\" in *lg_ack=*) ;; *) exec "+remote.Quote(filepath.Join(bin, "fakessh"))+" \"$@\" ;; esac\n"+
+				"d=$(mktemp -d) && mkfifo \"$d/p\" && exec 8<>\"$d/p\" 7>\"$d/p\" 8<&- || exit 99\nrm -rf \"$d\"\n"+
+				remote.Quote(filepath.Join(bin, "fakessh"))+" \"$@\" </dev/null >&7 2>&7\nexit 255\n", 0o755)
+			before := len(activityLines(t, host))
+			out, _ := s.run([]string{"DEVOPSY_SSH_COMMAND=" + gone}, append([]string{"@prod"}, c.args(first)...)...)
+			e := syncEnd(activityLines(t, host)[before:], c.kind, "shop/prod")
+			if e == nil || e.Result != activity.ResultCancelled {
+				t.Errorf("%s whose session was gone at its gate ends %+v:\n%s", c.name, e, out)
+			}
+			left, _ := filepath.Glob(filepath.Join(base, activity.RecordPrefix+"*"))
+			if fileExists(destroysOf(s, "prod")) || len(left) != 0 || !fileExists(filepath.Join(base, "releases", first)) {
+				t.Errorf("%s whose session was gone at its gate left records %v, its destroys' directory there %t, or removed release %s", c.name, left, fileExists(destroysOf(s, "prod")), first)
+			}
+		})
 	}
 }
 
