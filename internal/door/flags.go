@@ -1,6 +1,8 @@
 package door
 
 import (
+	"maps"
+	"slices"
 	"strings"
 )
 
@@ -40,11 +42,21 @@ func (p Policy) CheckVerb(argv []string) error {
 	if !ok {
 		return refuse("not a request: %s", verb)
 	}
+	named := map[string]bool{}
+	// Every value handed over is of a variable the command names alone.
+	unnamed := func() error {
+		for _, k := range slices.Sorted(maps.Keys(p.EnvValues)) {
+			if !named[k] {
+				return refuse("%s: a value of no variable it names: %s", verb, k)
+			}
+		}
+		return nil
+	}
 	for i := 0; i < len(rest); {
 		arg := rest[i]
 		if !strings.HasPrefix(arg, "-") || arg == "-" {
 			if verb == "exec" || verb == "run" {
-				return nil
+				return unnamed()
 			}
 			i++
 			continue
@@ -74,10 +86,13 @@ func (p Policy) CheckVerb(argv []string) error {
 		if name == "--rmi" && value != "local" {
 			return refuse("%s: --rmi takes only local", verb)
 		}
-		// Compose would give a variable named alone the door's own value: the client gives it
-		// the caller's (composeEnvNamed).
+		// A variable named alone resolves in the file of its values (EnvValues), never in the
+		// door's own environment.
 		if (name == "-e" || name == "--env") && !strings.Contains(value, "=") {
-			return refuse("%s: %s %s: a variable without its value", verb, name, value)
+			if _, ok := p.EnvValues[value]; !ok {
+				return refuse("%s: %s %s: a variable without its value", verb, name, value)
+			}
+			named[value] = true
 		}
 		// A shell's user (devopsy.shell.user) is held as a service's `user:` is.
 		if name == "-u" || name == "--user" {
@@ -87,7 +102,7 @@ func (p Policy) CheckVerb(argv []string) error {
 		}
 		i = next
 	}
-	return nil
+	return unnamed()
 }
 
 // operands are the words of a checked argv that are no flag of its verb's nor a flag's value,

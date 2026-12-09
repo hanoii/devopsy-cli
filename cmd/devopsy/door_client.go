@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -16,6 +18,7 @@ import (
 	composecli "github.com/compose-spec/compose-go/v2/cli"
 
 	"github.com/hanoii/devopsy-cli/internal/cli"
+	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
@@ -249,13 +252,15 @@ func composeHelp(rest []string) bool {
 }
 
 // composeEnvNamed is rest (a compose command, its verb first) with each -e or --env of exec's
-// or run's that names a variable alone given its value by lookup, compose's project environment
-// (composeEnvironment), and dropped when that has none, as compose resolves one: compose behind
-// the door runs in the door's environment, which holds none of the caller's (a project
-// command's export). Only exec and run have the flag: another verb's words go on as typed.
-func composeEnvNamed(rest []string, lookup func(string) (string, bool)) []string {
+// or run's that names a variable alone kept when lookup, compose's project environment
+// (composeEnvironment), has its value, which values holds, and dropped when it has none, as
+// compose resolves one: compose behind the door runs in the door's environment, which holds
+// none of the caller's (a project command's export), and gets values in a file of variables
+// (door.EnvFile), never on a command line. Only exec and run have the flag: another verb's
+// words go on as typed.
+func composeEnvNamed(rest []string, lookup func(string) (string, bool)) (out []string, values map[string]string) {
 	if len(rest) == 0 || rest[0] != "exec" && rest[0] != "run" {
-		return rest
+		return rest, nil
 	}
 	words := make([][]string, len(rest))
 	for i, w := range rest {
@@ -281,14 +286,15 @@ func composeEnvNamed(rest []string, lookup func(string) (string, bool)) []string
 			words[i], words[i+1] = nil, nil
 		case !set:
 			words[i] = nil
-		case valued:
-			words[i+1] = []string{key + "=" + v}
 		default:
-			words[i] = []string{flag + "=" + key + "=" + v}
+			if values == nil {
+				values = map[string]string{}
+			}
+			values[key] = v
 		}
 		return true
 	})
-	return slices.Concat(words...)
+	return slices.Concat(words...), values
 }
 
 // ownGroup gives c a process group of its own, unless it has a session of its own already
@@ -425,12 +431,13 @@ var composeLone = []string{"--compatibility", "--all-resources"}
 
 // composeAsk is a compose command of a project user's as the door takes it: compose's global
 // flags that change what renders (global), the profiles asked (profiles, COMPOSE_PROFILES
-// first), compose's project directory (dir) and what follows the flags (rest, its verb first,
-// a variable it names alone given its value, composeEnvNamed).
+// first), compose's project directory (dir), what follows the flags (rest, its verb first) and
+// the values of the variables it names alone (values, composeEnvNamed).
 type composeAsk struct {
 	global, profiles []string
 	dir              string
 	rest             []string
+	values           map[string]string
 }
 
 // readComposeAsk reads compose's arguments args, environ its environment (COMPOSE_PROFILES)
@@ -479,7 +486,7 @@ loop:
 		}
 	}
 	var env map[string]string
-	a.rest = composeEnvNamed(args[i:], func(key string) (string, bool) {
+	a.rest, a.values = composeEnvNamed(args[i:], func(key string) (string, bool) {
 		if env == nil {
 			if env, err = composeEnvironment(a.global, environ); err != nil {
 				env = map[string]string{}
@@ -551,12 +558,39 @@ func (a composeAsk) render(real string, environ []string) (string, error) {
 	}
 	defer f.Close()
 	c := exec.Command(real, append(append([]string{"compose"}, a.global...), "--profile", "*", "config", "--format", "json")...)
-	c.Stdout, c.Stderr, c.Env = f, os.Stderr, environ
+	var out bytes.Buffer
+	c.Stdout, c.Stderr, c.Env = &out, os.Stderr, environ
 	if err := c.Run(); err != nil {
 		os.Remove(f.Name())
 		return "", err
 	}
+	data := out.Bytes()
+	if len(a.values) > 0 {
+		var err error
+		if data, err = withEnvValues(data, a.values); err != nil {
+			os.Remove(f.Name())
+			return "", err
+		}
+	}
+	if _, err := f.Write(data); err != nil {
+		os.Remove(f.Name())
+		return "", err
+	}
 	return f.Name(), nil
+}
+
+// withEnvValues is a rendered file with values under door.EnvValuesKey, which the door takes
+// out before it reads the file: the file is this user's alone to read, and the door unlinks it.
+func withEnvValues(rendered []byte, values map[string]string) ([]byte, error) {
+	d := json.NewDecoder(bytes.NewReader(rendered))
+	// A large number stays as written, as the door reads it.
+	d.UseNumber()
+	file := map[string]any{}
+	if err := d.Decode(&file); err != nil {
+		return nil, fmt.Errorf("the rendered file is no JSON: %w", err)
+	}
+	file[door.EnvValuesKey] = values
+	return json.Marshal(file)
 }
 
 // door is the door's leading arguments for a's file f: compose's, or a judge's.

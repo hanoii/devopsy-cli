@@ -11,6 +11,7 @@ import (
 	"go/parser"
 	"go/token"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,6 +23,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/compose-spec/compose-go/v2/dotenv"
 
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/door"
@@ -1574,7 +1577,9 @@ case "$all" in
       for my $s (keys %{$f->{services}}) { my $pr = $f->{services}{$s}{profiles} or next; delete $f->{services}{$s} if @$pr && !grep { $asked{$_} } @$pr }
       print encode_json($f)' -- "$@" <`+in("configread")+` ;;
   'compose '*)
-    f=; while [ $# -gt 0 ]; do [ "$1" = -f ] && f=$2; shift; done
+    f=; e=; while [ $# -gt 0 ]; do [ "$1" = -f ] && f=$2; [ "$1" = --env-file ] && e=$2; shift; done
+    # The file of variables the door handed over, from its start, between its marks.
+    case $e in /dev/fd/*) echo "ENVFILE<<"; perl -e 'open(F, "<&=", $ARGV[0]) or die; seek(F, 0, 0); print while <F>;' "${e#/dev/fd/}"; echo ">>ENVFILE" ;; esac
     echo "ARGS: $all"
     echo "CONFIG: $DOCKER_CONFIG"
     echo "DIR: $(pwd)"
@@ -1930,6 +1935,78 @@ func TestDoorComposeHandsThePinnedFile(t *testing.T) {
 		t.Errorf("the empty config: %v %v", fi, err)
 	} else if entries, _ := os.ReadDir(empty); len(entries) > 0 {
 		t.Errorf("the empty config holds %v", entries)
+	}
+}
+
+// The values of what exec or run names alone (-e NAME) reach compose in a file of variables
+// the door writes, never on its command line: compose's parser gives each back as it is,
+// whatever its quotes, backslashes, dollars or line breaks, and the file holds nothing else.
+// A value of no variable the command names alone, a name alone with no value, a name the
+// door's own environment sets (which compose would read first) and one TakeEnvValues refuses
+// are refused, and compose does not run. In a helper process (doorComposeHelper), since the door
+// execs compose, here the fake docker.
+func TestDoorComposeHandsTheValuesInAFileOfVariables(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	doorImageFake(t, dir)
+	write(t, filepath.Join(dir, "sudo"), "#!/bin/sh\nshift 5\n[ \"$1\" = real ] || exit 1\nprintf '%s\\n' \"$2\"\n", 0o755)
+	private := "registry.example.com/blog/private"
+	p1 := fakeManifest(t, dir, plainManifest("private"), private+":1")
+	write(t, filepath.Join(dir, "store"), private+"@"+p1+"|sha256:p1|"+private+"@"+p1+"||{}\n", 0o644)
+	run := func(verb string, values map[string]string) (string, error) {
+		f := map[string]any{"name": "shop-prod", "services": map[string]any{"web": map[string]any{
+			"image": private + ":1", "user": "10001:10001", "security_opt": []any{"no-new-privileges"},
+		}}}
+		if values != nil {
+			f[door.EnvValuesKey] = values
+		}
+		file, err := json.Marshal(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := exec.Command(os.Args[0], "-test.run", "^$")
+		c.Env = append(os.Environ(), "DEVOPSY_TEST_DOOR_COMPOSE="+dir, "DEVOPSY_TEST_DOOR_VERB="+verb, "DEVOPSY_TEST_DOOR_FILE="+string(file),
+			"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+		out, err := c.CombinedOutput()
+		return string(out), err
+	}
+	values := map[string]string{
+		"QUOTES": `a "b" 'c' \' \"`, "DOLLARS": "$HOME ${PATH:-x} $$ \\$", "LINES": "one\ntwo\r\nthree\\n", "TRAILING": `x\`,
+		"SPACES": "  # not a comment  ", "EMPTY": "", "TAB": "\tv",
+	}
+	verb := "run --rm -T -e QUOTES --env DOLLARS -e=LINES --env=TRAILING -e SPACES -e EMPTY -e TAB web true"
+	out, err := run(verb, values)
+	_, rest, ok := strings.Cut(out, "ENVFILE<<\n")
+	envFile, _, ok2 := strings.Cut(rest, ">>ENVFILE\n")
+	if err != nil || !ok || !ok2 {
+		t.Fatalf("compose got no file of variables (%v):\n%s", err, out)
+	}
+	got, err := dotenv.UnmarshalBytesWithLookup([]byte(envFile), func(string) (string, bool) { return "looked up", true })
+	if err != nil || !maps.Equal(got, values) {
+		t.Errorf("compose reads the values as %q (%v), want %q:\n%s", got, err, values, envFile)
+	}
+	args := out[strings.Index(out, "ARGS: "):]
+	args, _, _ = strings.Cut(args, "\n")
+	if !strings.HasSuffix(args, " "+verb) || strings.Contains(args, "not a comment") {
+		t.Errorf("compose's command line is not the verb as asked, with no value: %s", args)
+	}
+	for _, tt := range []struct {
+		verb   string
+		values map[string]string
+	}{
+		{"run --rm -e A web true", map[string]string{"A": "1", "B": "2"}},
+		{"run --rm -e A -e B web true", map[string]string{"A": "1"}},
+		{"up -d", map[string]string{"A": "1"}},
+		{"run --rm -e PATH web true", map[string]string{"PATH": "/evil"}},
+		{"run --rm -e COMPOSE_PROFILES web true", map[string]string{"COMPOSE_PROFILES": "x"}},
+	} {
+		if out, err := run(tt.verb, tt.values); err == nil || strings.Contains(out, "ARGS: ") {
+			t.Errorf("%s with %q: compose ran (%v):\n%s", tt.verb, tt.values, err, out)
+		}
+	}
+	// The control: no values, no file of variables, compose's .env none.
+	if out, err := run("run --rm web true", nil); err != nil || strings.Contains(out, "ENVFILE<<") || !strings.Contains(out, " --env-file /dev/null ") {
+		t.Errorf("with no values compose got a file of variables (%v):\n%s", err, out)
 	}
 }
 

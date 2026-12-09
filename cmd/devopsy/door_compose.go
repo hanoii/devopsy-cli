@@ -198,6 +198,12 @@ func (s *doorSide) judge(config string, file map[string]any, profiles, dir strin
 // an unlinked file, so nothing of a project's environment stays on disk, with no .env,
 // in the release it says it is from, since devopsy reads compose's working_dir.
 func (s *doorSide) compose(config string, file map[string]any, profiles, dir string, argv []string) int {
+	// Out of the file before anything reads it: the values of what exec or run names alone.
+	values, err := door.TakeEnvValues(file)
+	if err != nil {
+		return s.refused(err)
+	}
+	s.policy.EnvValues = values
 	c, code := s.startChecks(config, file, profiles, dir, argv, askCompose)
 	if c.answered || code != 0 {
 		return code
@@ -243,11 +249,25 @@ func (s *doorSide) compose(config string, file map[string]any, profiles, dir str
 			return s.refused(fmt.Errorf("refused: %w", err))
 		}
 	}
+	// Compose resolves a variable named alone in its file of variables, holding the values
+	// handed over and nothing else, never the project's .env.
+	envFile := "/dev/null"
+	if len(values) > 0 {
+		data, err := door.EnvFile(values, env)
+		if err != nil {
+			return s.refused(err)
+		}
+		efd, err := unlinkedFile(data)
+		if err != nil {
+			return s.refused(err)
+		}
+		envFile = fmt.Sprintf("/dev/fd/%d", efd)
+	}
 	fd, err := unlinkedFile(checked)
 	if err != nil {
 		return s.refused(err)
 	}
-	cmd := slices.Concat([]string{"docker", "compose", "-p", name, "--project-directory", dir, "--env-file", "/dev/null", "-f", fmt.Sprintf("/dev/fd/%d", fd)}, profileArgs(profiles))
+	cmd := slices.Concat([]string{"docker", "compose", "-p", name, "--project-directory", dir, "--env-file", envFile, "-f", fmt.Sprintf("/dev/fd/%d", fd)}, profileArgs(profiles))
 	if err := s.stillAsked(); err != nil {
 		return s.refused(fmt.Errorf("refused: %w", err))
 	}

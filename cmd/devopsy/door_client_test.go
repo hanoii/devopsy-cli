@@ -1,10 +1,12 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"os"
 	"os/exec"
 	"os/user"
@@ -428,8 +430,9 @@ func fakeDoorClient(t *testing.T) func(env []string, args ...string) (door, real
 }
 
 // A variable exec or run names alone (-e NAME, --env NAME) takes its value from the caller's
-// environment, as compose's does, a project command's export included: the client hands the
-// door NAME=value, and drops a NAME the caller has not set, which compose would pass no value
+// environment, as compose's does, a project command's export included: the client keeps the
+// name alone and hands the door its value in the rendered file (door.EnvValuesKey), never on a
+// command line, and drops a NAME the caller has not set, which compose would pass no value
 // for. Compose behind the door runs in the door's environment, which has none of the caller's.
 // Past the service the words are its command's, never changed.
 func TestDoorClientGivesANamedVariableItsValue(t *testing.T) {
@@ -439,17 +442,43 @@ func TestDoorClientGivesANamedVariableItsValue(t *testing.T) {
 	}
 	run := fakeDoorClient(t)
 	env := []string{"FOO=a b", "EMPTY="}
-	for args, want := range map[string]string{
-		"run --rm --no-deps -T -e FOO web jq -e FOO": " run --rm --no-deps -T -e FOO=a b web jq -e FOO",
-		"exec --env FOO -e=EMPTY --env=FOO web sh":   " exec --env FOO=a b -e=EMPTY= --env=FOO=a b web sh",
-		"run -e UNSET --env=UNSET -e X=1 web true":   " run -e X=1 web true",
-		"exec -u 10001 -e FOO=given web env":         " exec -u 10001 -e FOO=given web env",
+	for _, tt := range []struct {
+		args, want string
+		values     map[string]string
+	}{
+		{"run --rm --no-deps -T -e FOO web jq -e FOO", " run --rm --no-deps -T -e FOO web jq -e FOO", map[string]string{"FOO": "a b"}},
+		{"exec --env FOO -e=EMPTY --env=FOO web sh", " exec --env FOO -e=EMPTY --env=FOO web sh", map[string]string{"FOO": "a b", "EMPTY": ""}},
+		{"run -e UNSET --env=UNSET -e X=1 web true", " run -e X=1 web true", nil},
+		{"exec -u 10001 -e FOO=given web env", " exec -u 10001 -e FOO=given web env", nil},
 	} {
-		door, real, out := run(env, append([]string{"compose"}, strings.Fields(args)...)...)
-		if !strings.Contains(door, "--door compose ") || !strings.HasSuffix(door, want) || real != "" {
-			t.Errorf("docker compose %s: the door was asked %q, want it to end %q (real docker %q):\n%s", args, door, want, real, out)
+		door, real, out := run(env, append([]string{"compose"}, strings.Fields(tt.args)...)...)
+		if !strings.Contains(door, "--door compose ") || !strings.HasSuffix(door, tt.want) || real != "" {
+			t.Errorf("docker compose %s: the door was asked %q, want it to end %q (real docker %q):\n%s", tt.args, door, tt.want, real, out)
+			continue
+		}
+		if got := handedValues(t, door); !maps.Equal(got, tt.values) {
+			t.Errorf("docker compose %s: the door was handed the values %q, want %q", tt.args, got, tt.values)
 		}
 	}
+}
+
+// handedValues are the values a compose request asked of the door (the line its sudo was
+// asked) hands over in its rendered file, nil for none.
+func handedValues(t *testing.T, asked string) map[string]string {
+	t.Helper()
+	_, after, _ := strings.Cut(asked, " "+doorFlag+" compose ")
+	words := strings.Fields(after)
+	data, err := os.ReadFile(words[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file struct {
+		Values map[string]string `json:"x-devopsy-env"`
+	}
+	if err := json.Unmarshal(data, &file); err != nil {
+		t.Fatalf("the rendered file %s: %v", words[1], err)
+	}
+	return file.Values
 }
 
 // Only exec and run have -e and --env: any other verb's -e=NAME or --env=NAME is no flag of
@@ -490,17 +519,18 @@ func TestDoorClientGivesANamedVariableItsValueFromAFileOfVariables(t *testing.T)
 	write(t, filepath.Join(dir, "other.env"), "IN_FILE=from-file\n", 0o644)
 	write(t, filepath.Join(dir, ".env"), "IN_DOTENV=from-dotenv\n", 0o644)
 	for args, want := range map[string]string{
-		"--env-file " + filepath.Join(dir, "other.env") + " run -e IN_FILE web true": " run -e IN_FILE=from-file web true",
-		"--project-directory " + dir + " exec --env=IN_DOTENV web true":              " exec --env=IN_DOTENV=from-dotenv web true",
+		"--env-file " + filepath.Join(dir, "other.env") + " run -e IN_FILE web true": "IN_FILE=from-file",
+		"--project-directory " + dir + " exec --env=IN_DOTENV web true":              "IN_DOTENV=from-dotenv",
 	} {
 		door, real, out := run(nil, append([]string{"compose"}, strings.Fields(args)...)...)
-		if !strings.Contains(door, "--door compose ") || !strings.HasSuffix(door, want) || real != "" {
-			t.Errorf("docker compose %s: the door was asked %q, want it to end %q (real docker %q):\n%s", args, door, want, real, out)
+		k, v, _ := strings.Cut(want, "=")
+		if got := handedValues(t, door); !strings.Contains(door, "--door compose ") || real != "" || !maps.Equal(got, map[string]string{k: v}) {
+			t.Errorf("docker compose %s: the door was asked %q with the values %q, want %s (real docker %q):\n%s", args, door, got, want, real, out)
 		}
 	}
 	// The control: the caller's environment wins over the file, as compose's does.
 	door, _, out := run([]string{"IN_FILE=from-the-caller"}, "compose", "--env-file", filepath.Join(dir, "other.env"), "run", "-e", "IN_FILE", "web", "true")
-	if !strings.HasSuffix(door, " run -e IN_FILE=from-the-caller web true") {
+	if got := handedValues(t, door); got["IN_FILE"] != "from-the-caller" {
 		t.Fatalf("the control: the caller's own value was not handed on: %q\n%s", door, out)
 	}
 }
@@ -517,11 +547,22 @@ func TestDoorTakesARunsWordsAsComposeReadsThem(t *testing.T) {
 	t.Parallel()
 	environ := []string{"FOO=a b"}
 	words := []string{"-e", "--env", "-e=FOO", "--env=UNSET", "-T", "-w", "FOO", "UNSET", "web", "--", "-eFOO", "-Te", "-e=", "A=1", "-", ""}
-	var policy door.Policy
 	taken, changed := 0, 0
+	// resolved is a reading's variables as compose gives them, a name alone looked up.
+	resolved := func(envs []string, lookup func(string) (string, bool)) []string {
+		var out []string
+		for _, e := range envs {
+			if v, set := lookup(e); strings.Contains(e, "=") {
+				out = append(out, e)
+			} else if set {
+				out = append(out, e+"="+v)
+			}
+		}
+		return out
+	}
 	check := func(argv []string) {
-		handed := composeEnvNamed(argv, func(k string) (string, bool) { return envLookup(environ, k) })
-		if policy.CheckVerb(handed) != nil {
+		handed, values := composeEnvNamed(argv, func(k string) (string, bool) { return envLookup(environ, k) })
+		if (door.Policy{EnvValues: values}).CheckVerb(handed) != nil {
 			return
 		}
 		taken++
@@ -529,16 +570,10 @@ func TestDoorTakesARunsWordsAsComposeReadsThem(t *testing.T) {
 			changed++
 		}
 		typed, behind := composeReads(argv), composeReads(handed)
-		var want []string
-		for _, e := range typed.envs {
-			if v, set := envLookup(environ, e); strings.Contains(e, "=") {
-				want = append(want, e)
-			} else if set {
-				want = append(want, e+"="+v)
-			}
-		}
-		if !typed.ok || !behind.ok || !slices.Equal(behind.envs, want) || !slices.Equal(behind.args, typed.args) || behind.noTTY != typed.noTTY || behind.workdir != typed.workdir {
-			t.Errorf("%q, handed to the door as %q: compose reads what was typed as %+v (its variables in the caller's environment %q) and what the door runs as %+v", argv, handed, typed, want, behind)
+		want := resolved(typed.envs, func(k string) (string, bool) { return envLookup(environ, k) })
+		got := resolved(behind.envs, func(k string) (string, bool) { v, ok := values[k]; return v, ok })
+		if !typed.ok || !behind.ok || !slices.Equal(got, want) || !slices.Equal(behind.args, typed.args) || behind.noTTY != typed.noTTY || behind.workdir != typed.workdir {
+			t.Errorf("%q, handed to the door as %q with %q: compose reads what was typed as %+v (its variables in the caller's environment %q) and what the door runs as %+v (%q)", argv, handed, values, typed, want, behind, got)
 		}
 	}
 	var walk func(depth int, argv []string)

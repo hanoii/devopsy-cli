@@ -62,6 +62,11 @@ type Policy struct {
 	// EnvUID is the uid an environment of the project's runs as, by its compose name, from
 	// its claim (DEVOPSY_UID): what a forward's relay runs as.
 	EnvUID func(composeName string) (uint32, bool)
+	// EnvValues are the values of the variables exec or run names alone (-e NAME), which the
+	// client hands over in the rendered file (TakeEnvValues): compose behind the door gets
+	// them in a file of variables (EnvFile), so a name alone resolves there, never in the
+	// door's environment, and its value is on no command line.
+	EnvValues map[string]string
 	// ImageMode says whether the request's release is in image mode, where a registry serves
 	// its builds: the listing names no sharer of one (sharers), and a build runs its image:,
 	// so neither does the render name them as built here; asked only of a file with a sharer
