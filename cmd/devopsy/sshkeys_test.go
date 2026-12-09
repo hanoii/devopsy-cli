@@ -1,0 +1,185 @@
+package main
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/hanoii/devopsy-cli/internal/remote"
+)
+
+// A pair's name when none is given: CI's with --restricted, its project user's CI key with
+// --for too, the project user's own with --for alone, and none with neither, a name then being
+// required.
+func TestDefaultKeyName(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		user       string
+		restricted bool
+		want       string
+	}{
+		{"", true, "devopsy-ci"},
+		{"devopsy-shop", true, "devopsy-shop-ci"},
+		{"devopsy-shop", false, "devopsy-shop"},
+		{"", false, ""},
+	} {
+		if got := defaultKeyName(c.user, c.restricted); got != c.want {
+			t.Errorf("%q, restricted %v: %q, want %q", c.user, c.restricted, got, c.want)
+		}
+	}
+}
+
+// A person's key's comment is its name, then the login and host that made it; the name alone
+// when either is missing or holds a space or a control character.
+func TestKeyComment(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ login, host, want string }{
+		{"me", "laptop", "devopsy-shop me@laptop"},
+		{"", "laptop", "devopsy-shop"},
+		{"me", "", "devopsy-shop"},
+		{"m e", "laptop", "devopsy-shop"},
+		{"me", "lap\ttop", "devopsy-shop"},
+		{"me", "lap\x1btop", "devopsy-shop"},
+	} {
+		if got := keyComment("devopsy-shop", c.login, c.host); got != c.want {
+			t.Errorf("%q, %q: %q, want %q", c.login, c.host, got, c.want)
+		}
+	}
+}
+
+// Without a target, --restricted makes CI's pair, devopsy-ci by default, without a passphrase
+// and its comment the name alone; a person's pair without a terminal is made without a
+// passphrase too, devopsy choosing it, its comment the name, then the login and host.
+func TestSSHKeysGenerateWithoutATarget(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("ssh-keygen"); err != nil {
+		t.Skip("no ssh-keygen")
+	}
+	home := t.TempDir()
+	out, code := runDevopsy(t, t.TempDir(), []string{"HOME=" + home}, "--ssh-keys-generate", "--restricted")
+	ci := filepath.Join(home, ".ssh", "devopsy-ci")
+	if code != 0 || !strings.Contains(out, "(devopsy-ci) without a passphrase: private key "+ci+",") || !strings.HasSuffix(strings.TrimSpace(readString(ci+".pub")), " devopsy-ci") {
+		t.Errorf("--restricted (%d):\n%s", code, out)
+	}
+	if err := exec.Command("ssh-keygen", "-y", "-P", "", "-f", ci).Run(); err != nil {
+		t.Errorf("CI's key has a passphrase: %v", err)
+	}
+	host, _ := os.Hostname()
+	comment := keyComment("devopsy-shop", operatorLogin(), host)
+	out, code = runDevopsy(t, t.TempDir(), []string{"HOME=" + home}, "--ssh-keys-generate", "devopsy-shop")
+	if code != 0 || !strings.Contains(out, "("+comment+") without a passphrase: ") || !strings.HasSuffix(strings.TrimSpace(readString(filepath.Join(home, ".ssh", "devopsy-shop.pub"))), " "+comment) {
+		t.Errorf("a person's, without a terminal (%d):\n%s", code, out)
+	}
+}
+
+// At a terminal, ssh-keygen asks a person's key's passphrase itself, devopsy saying first what
+// one costs, and the "made" line says nothing of it; the key then opens with that passphrase
+// only. --restricted at a terminal asks nothing.
+func TestSSHKeysGenerateAsksAPassphraseAtATerminal(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("ssh-keygen"); err != nil {
+		t.Skip("no ssh-keygen")
+	}
+	home := t.TempDir()
+	env := []string{"PATH=/usr/bin:/bin", "HOME=" + home, "DEVOPSY_HOME=" + t.TempDir(), "NO_COLOR=1"}
+	key := filepath.Join(home, ".ssh", "devopsy-shop")
+	out, code := atTerminalDialog(t, home, env, []prompt{
+		{"unless an agent holds it", ""},
+		{"passphrase", "sesame\n"},
+		{"again", "sesame\n"},
+	}, "--ssh-keys-generate", "devopsy-shop")
+	if code != 0 || !strings.Contains(out, "devopsy: ssh-keygen asks for its passphrase") || !strings.Contains(out, "devopsy: made SHA256:") || strings.Contains(out, "without a passphrase") {
+		t.Fatalf("a person's key (%d):\n%s", code, out)
+	}
+	if exec.Command("ssh-keygen", "-y", "-P", "", "-f", key).Run() == nil {
+		t.Errorf("the key opens without its passphrase")
+	}
+	if err := exec.Command("ssh-keygen", "-y", "-P", "sesame", "-f", key).Run(); err != nil {
+		t.Errorf("the key does not open with its passphrase: %v", err)
+	}
+
+	out, code = atTerminalDialog(t, home, env, nil, "--ssh-keys-generate", "--restricted")
+	if code != 0 || strings.Contains(out, "asks for its passphrase") || !strings.Contains(out, "(devopsy-ci) without a passphrase: ") {
+		t.Errorf("--restricted (%d):\n%s", code, out)
+	}
+	if err := exec.Command("ssh-keygen", "-y", "-P", "", "-f", filepath.Join(home, ".ssh", "devopsy-ci")).Run(); err != nil {
+		t.Errorf("CI's key has a passphrase: %v", err)
+	}
+}
+
+// prompt is a step of atTerminalDialog: once shows is in the output after the last step's, it
+// types answer ("" types nothing).
+type prompt struct{ shows, answer string }
+
+// atTerminalDialog runs devopsy at a terminal (util-linux's script) in dir with env, typing
+// each answer only once its prompt shows, unlike atTerminalRun's answers fed up front: a
+// program that reads a terminal's passphrase (ssh-keygen) drops what was typed ahead of its
+// prompt. Each prompt is waited for startWait at most.
+func atTerminalDialog(t *testing.T, dir string, env []string, prompts []prompt, args ...string) (string, int) {
+	t.Helper()
+	path, err := exec.LookPath("script")
+	if err != nil || runtime.GOOS != "linux" {
+		t.Skip("needs util-linux's script")
+	}
+	words := []string{remote.Quote(binary)}
+	for _, a := range args {
+		words = append(words, remote.Quote(a))
+	}
+	cmd := exec.Command(path, "-qec", strings.Join(words, " "), "/dev/null")
+	cmd.Dir, cmd.Env = dir, env
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var out strings.Builder
+	cmd.Stdout = writerFunc(func(p []byte) (int, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return out.Write(p)
+	})
+	cmd.Stderr = cmd.Stdout
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	for _, p := range prompts {
+		deadline := time.Now().Add(startWait)
+		for {
+			mu.Lock()
+			i := strings.Index(out.String()[seen:], p.shows)
+			got := out.String()
+			mu.Unlock()
+			if i >= 0 {
+				seen += i + len(p.shows)
+				break
+			}
+			if time.Now().After(deadline) {
+				in.Close()
+				cmd.Wait()
+				t.Fatalf("%q never showed:\n%s", p.shows, got)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		if p.answer != "" {
+			if _, err := in.Write([]byte(p.answer)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	in.Close()
+	cmd.Wait()
+	mu.Lock()
+	defer mu.Unlock()
+	return strings.ReplaceAll(out.String(), "\r\n", "\n"), cmd.ProcessState.ExitCode()
+}
+
+// writerFunc is a function as an io.Writer.
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }

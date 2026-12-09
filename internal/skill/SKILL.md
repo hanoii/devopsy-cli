@@ -256,9 +256,9 @@ what `config.yaml` sets.
   @<server> --shell-host` does, for that command (`--ssh-option
   <key=value>` goes first, repeatable, an ssh `-o` for every session).
 - CI releases with a restricted key: `devopsy @t --ssh-keys-generate
-  --restricted` (a pair on the operator's machine, its `.pub` added; without
-  `@t` only made, for `devopsy @t --ssh-keys add <key>.pub --restricted`
-  on each server); the job runs
+  --restricted` (a pair with no passphrase on the operator's machine, its
+  `.pub` added; without `@t` only made, for `devopsy @t --ssh-keys add
+  <key>.pub --restricted` on each server); the job runs
   `devopsy --ssh-option IdentityFile=<key> @t --release`. A sync across
   servers uses a key of its own, never the agent.
 - A project with a user of its own, no Docker socket (`devopsy-<project>`):

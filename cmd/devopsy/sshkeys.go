@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"unicode"
 
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/door"
@@ -314,10 +315,11 @@ func runSSHKeys(t *remote.Target, args []string) int {
 
 // runSSHKeysGenerate implements devopsy [@<server>] --ssh-keys-generate [<name>] [--out
 // <file>] [--for <project>] [--restricted]: an ed25519 pair made with ssh-keygen on the
-// operator's machine, the private key staying where it was made. Without a target nothing is
-// sent, and the hints name --ssh-keys add; with one (t) its public half is added as --ssh-keys
-// add does, to the deploy user's keys or with --for a project user's, and a pair whose add
-// fails is removed: its name is free for the next try.
+// operator's machine, the private key staying where it was made. --restricted makes a machine's
+// key, with no passphrase; a person's is asked for one by ssh-keygen itself at a terminal.
+// Without a target nothing is sent; with one (t) its public half is added as --ssh-keys add
+// does, to the deploy user's keys or with --for a project user's, and a pair whose add fails is
+// removed: its name is free for the next try.
 func runSSHKeysGenerate(t *remote.Target, args []string) int {
 	name, out, restricted := "", "", false
 	var keys keyEditor
@@ -332,13 +334,13 @@ func runSSHKeysGenerate(t *remote.Target, args []string) int {
 			}
 			i++
 			out = args[i]
-		case "--for", "--restricted":
+		case "--restricted":
+			restricted = true
+		case "--for":
 			if t == nil {
 				return usage(nil, cli.UsageError{Flag: "--ssh-keys-generate " + vocab.NoTarget, Word: a, Details: []string{a + " adds the key to a server: its address first, before --ssh-keys-generate"}})
 			}
-			if a == "--restricted" {
-				restricted = true
-			} else if u := keys.takeFor("--ssh-keys-generate", args, &i); u != nil {
+			if u := keys.takeFor("--ssh-keys-generate", args, &i); u != nil {
 				return usage(t, *u)
 			}
 		default:
@@ -352,10 +354,15 @@ func runSSHKeysGenerate(t *remote.Target, args []string) int {
 		}
 	}
 	if name == "" {
-		name = "devopsy-ci"
-		if keys.user != "" {
-			name = keys.user
+		name = defaultKeyName(keys.user, restricted)
+		if name == "" {
+			return usage(t, cli.UsageError{Flag: "--ssh-keys-generate", Needs: "<name>"})
 		}
+	}
+	comment := name
+	if !restricted {
+		host, _ := os.Hostname()
+		comment = keyComment(name, operatorLogin(), host)
 	}
 	if out == "" {
 		home, err := os.UserHomeDir()
@@ -386,8 +393,20 @@ func runSSHKeysGenerate(t *remote.Target, args []string) int {
 	if err := os.MkdirAll(filepath.Dir(out), 0o700); err != nil {
 		return failErr(err)
 	}
-	cmd := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", name, "-f", out)
+	// A person's key at a terminal: ssh-keygen asks for its passphrase itself, which never passes
+	// through devopsy. Anywhere else devopsy chooses none: without a terminal ssh-keygen would
+	// run an askpass program, and take an empty answer from one that failed without a word.
+	asked := !restricted && atTerminal()
+	keygen := []string{"-q", "-t", "ed25519", "-C", comment, "-f", out}
+	if !asked {
+		keygen = append(keygen, "-N", "")
+	}
+	cmd := exec.Command("ssh-keygen", keygen...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, os.Stderr, os.Stderr
+	if asked {
+		report.Info("ssh-keygen asks for its passphrase, empty for none: a key with one is asked for at every session unless an agent holds it")
+		cmd.Stdin = os.Stdin
+	}
 	if err := cmd.Run(); err != nil {
 		return failErr(fmt.Errorf("ssh-keygen: %w", err))
 	}
@@ -400,8 +419,13 @@ func runSSHKeysGenerate(t *remote.Target, args []string) int {
 		return fail(out + ".pub: not a public key")
 	}
 	fp, _ := k.Fingerprint()
+	made := "made " + fp + " (" + k.Comment + ")"
+	if !asked {
+		made += " without a passphrase"
+	}
+	made += ": private key " + out + ", public key " + out + ".pub"
 	if t == nil {
-		report.Say(report.InfoLevel, "made "+fp+" ("+name+"): private key "+out+", public key "+out+".pub", nil,
+		report.Say(report.InfoLevel, made, nil,
 			report.Hint("authorize it on a server, --restricted for CI (no pty, no forwarding):", "devopsy @<target> --ssh-keys add "+out+".pub --restricted"),
 			report.Hint("then store the private key in CI as a protected file variable and use it in the job:", "devopsy --ssh-option IdentityFile=\"$DEVOPSY_SSH_KEY\" @<target> --release"))
 		return 0
@@ -417,8 +441,35 @@ func runSSHKeysGenerate(t *remote.Target, args []string) int {
 	if restricted {
 		hints = append(hints, report.Hint("for CI, store the private key as a protected file variable, and give it to devopsy in the job with --ssh-option IdentityFile=\"$DEVOPSY_SSH_KEY\""))
 	}
-	report.Say(report.InfoLevel, "made "+fp+" ("+name+"): private key "+out+", public key "+out+".pub", nil, hints...)
+	report.Say(report.InfoLevel, made, nil, hints...)
 	return 0
+}
+
+// defaultKeyName is the name of a pair made for user, a project user's ("" for the deploy
+// user's own), when none is given: CI's with restricted, devopsy-ci or devopsy-<project>-ci, a
+// person's with --for alone, the project user's own name; "" with neither, a name then being
+// required. A CI key never takes the file --ssh-config reads as a person's.
+func defaultKeyName(user string, restricted bool) string {
+	switch {
+	case restricted && user != "":
+		return user + "-ci"
+	case restricted:
+		return "devopsy-ci"
+	}
+	return user
+}
+
+// keyComment is a person's key's comment, its name then the login and host it was made by, as
+// ssh-keygen's own default names them, so two people's keys of one name list apart; the name
+// alone when either is missing or holds a space or a control character.
+func keyComment(name, login, host string) string {
+	odd := func(s string) bool {
+		return s == "" || strings.ContainsFunc(s, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) })
+	}
+	if odd(login) || odd(host) {
+		return name
+	}
+	return name + " " + login + "@" + host
 }
 
 // keyWays are the ways to a key for project's user, for a site to say: a pair made and its

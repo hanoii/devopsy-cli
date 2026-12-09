@@ -142,9 +142,9 @@ func completeLocal(cwd, projectDir string, words []string, environ []string) Res
 	none := Result{Directive: DirectiveNoFileComp}
 	switch first := words[0]; {
 	case first == "--ssh-keys-generate":
-		// --for and --restricted add the key to a server: only after an address.
-		if strings.HasPrefix(cur, "-") {
-			return options(given, cur, outCandidate)
+		// --for adds the key to a server: only after an address.
+		if (len(given) == 0 || given[len(given)-1] != "--out") && strings.HasPrefix(cur, "-") {
+			return options(given, cur, restrictedCandidate, outCandidate)
 		}
 		return none
 	case first == howto.Flag:

@@ -64,6 +64,9 @@ Code: `cmd/devopsy/status.go`, `serverinfo.go` (and its `_linux.go`, `_darwin.go
 - Lines are parsed on the operator's machine (`ParseAuthorizedKey`, the fingerprint from the blob, no ssh-keygen) and edited on the server under a lock next to the file, by blob: a comment never identifies a key.
 - `add` refuses a duplicate and `remove` the last key, each said, exit 1 (commented-out keys are none, and devopsy refuses the last key's removal on the operator's machine before opening a session); `--restricted` on `add` writes `RestrictedKeyOptions`, the one place that line is written.
 - `--ssh-keys-generate [<name>] [--out <file>]` is its own flag, the pair always made by `ssh-keygen` on the operator's machine: without a target nothing is sent; with a server the `.pub` goes through `--ssh-keys add`'s own path (`keyEditor`), `--for` and `--restricted` included, and a pair whose add fails is removed.
+- `--restricted` means a machine's key with or without a target: no passphrase, the comment the name alone, and the default names CI's (`defaultKeyName`: `devopsy-ci`, `devopsy-<project>-ci`), never the file `--ssh-config` reads as a person's; with neither it nor `--for` a name is required.
+- A person's key at a terminal (`atTerminal`) gets its passphrase from `ssh-keygen` itself, on the operator's stdin, never through devopsy or an argument; anywhere else devopsy passes `-N ""`: without a terminal `ssh-keygen` would run an askpass program and take an empty answer from one that failed.
+- A person's key's comment is `<name> <login>@<host>` (`keyComment`, `operatorLogin` and `os.Hostname`, as `ssh-keygen`'s own default), the name alone when either is missing or holds a space or a control character; there is no flag for another comment, which is an edit of the `.pub` before adding it.
 
 ## Completion and the skill
 

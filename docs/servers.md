@@ -893,18 +893,28 @@ too.
   included (a release cut there is marked and settled by the next one);
   its last key may go, which is how its logins stop, and the door
   answers it no more.
-- Without a target, `devopsy --ssh-keys-generate [<name>]` makes an
-  ed25519 pair in `~/.ssh` (`devopsy-ci` by default; `--out <file>` for
-  elsewhere), sending nothing anywhere.
+- Without a target, `devopsy --ssh-keys-generate <name>` makes an
+  ed25519 pair in `~/.ssh` (`--out <file>` for elsewhere), sending
+  nothing anywhere. For a person's key, at a terminal, ssh-keygen asks
+  for its passphrase; its comment is the name, then the login and host
+  that made it (`devopsy-shop me@laptop`), so two people's keys of one
+  name list apart. `--restricted` makes a machine's key instead, like
+  CI's: no passphrase, the comment the name alone, `devopsy-ci` by
+  default.
 - With a server, `devopsy @<server> --ssh-keys-generate [<name>]` makes
   the pair the same way, then adds its `.pub` there as `add` does, taking
-  `--restricted` and `--for <project>` (the name then defaulting to the
-  project user's, `devopsy-<project>`). The private key stays on the
-  operator's machine. A pair whose add fails is removed, so the same
-  command can run again.
+  `--restricted` and `--for <project>`. With `--for` the name defaults to
+  the project user's, `devopsy-<project>`, or `devopsy-<project>-ci` with
+  `--restricted`; with neither flag a name is required. The private key
+  stays on the operator's machine. A pair whose add fails is removed, so
+  the same command can run again.
 
-For CI: generate a pair, `add` the `.pub` on each server with
-`--restricted`, store the private key as a protected file variable, and
+To remove a key by its comment, quote the whole comment
+(`--ssh-keys remove 'devopsy-shop me@laptop'`); the start of its
+fingerprint is the short way.
+
+For CI: generate a pair with `--restricted`, `add` the `.pub` on each
+server with `--restricted`, store the private key as a protected file variable, and
 in the job run `devopsy --ssh-option IdentityFile="$DEVOPSY_SSH_KEY"
 @prod --release`, or load it into an agent. To rotate it, generate another, add it, then
 remove the old one.
