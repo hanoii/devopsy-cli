@@ -2049,6 +2049,57 @@ func TestDoorRefusesTheDoorsOwnNameBeforeTheVets(t *testing.T) {
 	}
 }
 
+// A judge takes the values handed over (door.EnvValuesKey) as the start it judges does, so it
+// passes nothing that start refuses and no vet reads a value: its `up` names no variable alone,
+// which refuses a file holding any.
+// BUG: only a compose request takes the values out of the file (doorSide.compose). A judge
+// leaves them under their key, which CheckFile passes as an extension (x-): it exits 0 for a
+// file whose `up` is refused, a refusal a release then meets after its switch, and its vet
+// reads the values on its stdin.
+func TestDoorJudgeTakesTheValuesAsItsStartDoes(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	doorImageFake(t, dir)
+	write(t, filepath.Join(dir, "sudo"), "#!/bin/sh\nshift 5\n[ \"$1\" = real ] || exit 1\nprintf '%s\\n' \"$2\"\n", 0o755)
+	vet, read := filepath.Join(dir, "vet"), filepath.Join(dir, "read")
+	write(t, vet, "#!/bin/sh\ncat >"+read+"\n", 0o755)
+	run := func(values map[string]string, ask string) (out, vetRead string, err error) {
+		os.Remove(read)
+		f := map[string]any{"name": "shop-prod", "services": map[string]any{"web": map[string]any{
+			"image": "registry.example.com/blog/private:1", "user": "10001:10001", "security_opt": []any{"no-new-privileges"}, "labels": map[string]any{"vetted.x": "1"},
+		}}}
+		if values != nil {
+			f[door.EnvValuesKey] = values
+		}
+		file, err := json.Marshal(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := exec.Command(os.Args[0], "-test.run", "^$")
+		c.Env = append(os.Environ(), "DEVOPSY_TEST_DOOR_COMPOSE="+dir, ask, "DEVOPSY_TEST_DOOR_FILE="+string(file),
+			"DEVOPSY_TEST_DOOR_VET="+vet, "DEVOPSY_TEST_DOOR_GENERATIONS="+filepath.Join(dir, "door"), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+		o, err := c.CombinedOutput()
+		r, _ := os.ReadFile(read)
+		return string(o), string(r), err
+	}
+	values := map[string]string{"APP_KEY": "s3cret-value"}
+	// The control: the start refuses the file, before its vet, and the judge passes it without
+	// the values, its vet reading the file.
+	if out, vetRead, err := run(values, "DEVOPSY_TEST_DOOR_VERB=up -d"); err == nil || strings.Contains(out, "ARGS: ") || vetRead != "" {
+		t.Fatalf("the control: up -d with values handed over was not refused before its vet (%v, the vet read %q):\n%s", err, vetRead, out)
+	}
+	if out, vetRead, err := run(nil, "DEVOPSY_TEST_DOOR_JUDGE=vets"); err != nil || !strings.Contains(vetRead, "shop-prod") {
+		t.Fatalf("the control: a judge of the file without values did not pass with its vet run (%v, the vet read %q):\n%s", err, vetRead, out)
+	}
+	out, vetRead, err := run(values, "DEVOPSY_TEST_DOOR_JUDGE=vets")
+	if err == nil {
+		t.Errorf("the judge passed a file its up is refused for:\n%s", out)
+	}
+	if strings.Contains(vetRead, "s3cret-value") {
+		t.Errorf("the judge's vet read a value handed over:\n%s", vetRead)
+	}
+}
+
 // A restart or a start says which services' containers bind another copy of a read-only part
 // of the release than a start would seal now, and offers a release, which makes them again: each
 // container keeps the sealed copy it was made with. The release is read and hashed as a seal
