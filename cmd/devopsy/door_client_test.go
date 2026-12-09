@@ -373,31 +373,12 @@ func TestDoorClientKeepsACommandsOwnHelpFlag(t *testing.T) {
 	if syscall.Access(dockerSocket, 2) == nil {
 		t.Skip("this user reaches Docker's socket: its docker is no door")
 	}
-	dir := t.TempDir()
-	bin, realBin := filepath.Join(dir, "bin"), filepath.Join(dir, "real")
-	asked, direct := filepath.Join(dir, "asked"), filepath.Join(dir, "direct")
-	// The real docker renders, and records any other call: one that went past the door.
-	write(t, filepath.Join(realBin, "docker"), "#!/bin/sh\ncase \" $* \" in *' config '*) echo '{\"name\":\"shop-prod\",\"services\":{}}';; *) printf '%s\\n' \"$*\" >>"+direct+";; esac\n", 0o755)
-	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\nprintf '%s\\n' \"$*\" >>"+asked+"\n", 0o755)
-	if err := os.Symlink(binary, filepath.Join(bin, "docker")); err != nil {
-		t.Fatal(err)
-	}
-	run := func(args ...string) (door, real, out string) {
-		os.Remove(asked)
-		os.Remove(direct)
-		cmd := exec.Command(filepath.Join(bin, "docker"), args...)
-		cmd.Env = []string{"PATH=" + bin + ":" + realBin + ":/usr/bin:/bin", "HOME=" + dir, "TMPDIR=" + dir}
-		cmd.Dir = dir
-		o, _ := cmd.CombinedOutput()
-		a, _ := os.ReadFile(asked)
-		d, _ := os.ReadFile(direct)
-		return strings.TrimSpace(string(a)), strings.TrimSpace(string(d)), string(o)
-	}
+	run := fakeDoorClient(t)
 	for _, args := range [][]string{
 		{"compose", "exec", "-T", "web", "df", "-h"},
 		{"compose", "run", "--rm", "web", "drush", "--help"},
 	} {
-		door, real, out := run(args...)
+		door, real, out := run(nil, args...)
 		want := " " + strings.Join(args[1:], " ")
 		if !strings.Contains(door, "--door compose ") || !strings.HasSuffix(door, want) || real != "" {
 			t.Errorf("docker %s: the door was asked %q and the real docker %q, the command's own flag taken for compose's help:\n%s", strings.Join(args, " "), door, real, out)
@@ -405,11 +386,63 @@ func TestDoorClientKeepsACommandsOwnHelpFlag(t *testing.T) {
 	}
 	// The control: the same command without the flag reaches the door, and compose's own help,
 	// before the service, the real docker.
-	if door, real, out := run("compose", "exec", "-T", "web", "df"); !strings.HasSuffix(door, " exec -T web df") || real != "" {
+	if door, real, out := run(nil, "compose", "exec", "-T", "web", "df"); !strings.HasSuffix(door, " exec -T web df") || real != "" {
 		t.Fatalf("the control: a plain exec did not reach the door: %q, %q\n%s", door, real, out)
 	}
-	if door, real, out := run("compose", "exec", "--help"); door != "" || !strings.Contains(real, "compose exec --help") {
+	if door, real, out := run(nil, "compose", "exec", "--help"); door != "" || !strings.Contains(real, "compose exec --help") {
 		t.Fatalf("the control: compose's own help did not go to the real docker: %q, %q\n%s", door, real, out)
+	}
+}
+
+// fakeDoorClient is a project user's docker, devopsy as the door's client, with a sudo that
+// records what the door was asked and a real docker that renders an empty project and records
+// any other call, one that went past the door: run runs it with env added to its own and gives
+// both records and what it said.
+func fakeDoorClient(t *testing.T) func(env []string, args ...string) (door, real, out string) {
+	t.Helper()
+	dir := t.TempDir()
+	bin, realBin := filepath.Join(dir, "bin"), filepath.Join(dir, "real")
+	asked, direct := filepath.Join(dir, "asked"), filepath.Join(dir, "direct")
+	write(t, filepath.Join(realBin, "docker"), "#!/bin/sh\ncase \" $* \" in *' config '*) echo '{\"name\":\"shop-prod\",\"services\":{}}';; *) printf '%s\\n' \"$*\" >>"+direct+";; esac\n", 0o755)
+	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\nprintf '%s\\n' \"$*\" >>"+asked+"\n", 0o755)
+	if err := os.Symlink(binary, filepath.Join(bin, "docker")); err != nil {
+		t.Fatal(err)
+	}
+	return func(env []string, args ...string) (string, string, string) {
+		os.Remove(asked)
+		os.Remove(direct)
+		cmd := exec.Command(filepath.Join(bin, "docker"), args...)
+		cmd.Env = append([]string{"PATH=" + bin + ":" + realBin + ":/usr/bin:/bin", "HOME=" + dir, "TMPDIR=" + dir}, env...)
+		cmd.Dir = dir
+		o, _ := cmd.CombinedOutput()
+		a, _ := os.ReadFile(asked)
+		d, _ := os.ReadFile(direct)
+		return strings.TrimSpace(string(a)), strings.TrimSpace(string(d)), string(o)
+	}
+}
+
+// A variable exec or run names alone (-e NAME, --env NAME) takes its value from the caller's
+// environment, as compose's does, a project command's export included: the client hands the
+// door NAME=value, and drops a NAME the caller has not set, which compose would pass no value
+// for. Compose behind the door runs in the door's environment, which has none of the caller's.
+// Past the service the words are its command's, never changed.
+func TestDoorClientGivesANamedVariableItsValue(t *testing.T) {
+	t.Parallel()
+	if syscall.Access(dockerSocket, 2) == nil {
+		t.Skip("this user reaches Docker's socket: its docker is no door")
+	}
+	run := fakeDoorClient(t)
+	env := []string{"FOO=a b", "EMPTY="}
+	for args, want := range map[string]string{
+		"run --rm --no-deps -T -e FOO web jq -e FOO": " run --rm --no-deps -T -e FOO=a b web jq -e FOO",
+		"exec --env FOO -e=EMPTY --env=FOO web sh":   " exec --env FOO=a b -e=EMPTY= --env=FOO=a b web sh",
+		"run -e UNSET --env=UNSET -e X=1 web true":   " run -e X=1 web true",
+		"exec -u 10001 -e FOO=given web env":         " exec -u 10001 -e FOO=given web env",
+	} {
+		door, real, out := run(env, append([]string{"compose"}, strings.Fields(args)...)...)
+		if !strings.Contains(door, "--door compose ") || !strings.HasSuffix(door, want) || real != "" {
+			t.Errorf("docker compose %s: the door was asked %q, want it to end %q (real docker %q):\n%s", args, door, want, real, out)
+		}
 	}
 }
 

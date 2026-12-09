@@ -522,6 +522,14 @@ func TestCheckVerb(t *testing.T) {
 		{"run --entrypoint sh -v /:/h web", false},
 		{"run --entrypoint", false},
 		{"exec --entrypoint sh web sh", false},
+		// A variable named alone would take the door's own value: the client gives the
+		// caller's (composeEnvNamed), so one reaching the door has its value.
+		{"run -e A=1 --env B= web", true},
+		{"exec -e=A=1 --env=B=x web sh", true},
+		{"run -e HOME web", false},
+		{"exec --env HOME web sh", false},
+		{"run -e=HOME web", false},
+		{"exec --env=PATH web sh", false},
 		{"cp web:/x /y", false},
 		{"config", false},
 		{"publish x", false},

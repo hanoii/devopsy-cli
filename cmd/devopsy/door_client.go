@@ -203,30 +203,83 @@ func composeAsksHelp(args []string) bool {
 	return false
 }
 
-// composeHelp says whether a compose command (its verb first) asks for compose's help: -h or
-// --help among compose's own flags, which for exec and run stop at the service, what follows
-// it being the service's command (`exec web df -h`, `run web drush --help`), the flags that
-// take a value compose's own (cli.ComposeValueFlags), as door.CheckVerb
-// reads it.
-func composeHelp(rest []string) bool {
+// composeFlags calls each with the index in rest (a compose command, its verb first) of every
+// flag compose reads as its own, and whether it takes the next word as its value (the flags of
+// cli.ComposeValueFlags, but in their = form), until each says false: for exec and run they stop
+// at the service, what follows it being the service's command (`exec web df -h`), as
+// door.CheckVerb reads them.
+func composeFlags(rest []string, each func(i int, valued bool) bool) {
 	if len(rest) == 0 {
-		return false
+		return
 	}
 	verb, flags := rest[0], cli.ComposeValueFlags[rest[0]]
 	for i := 1; i < len(rest); i++ {
 		a := rest[i]
-		switch {
-		case a == "-h" || a == "--help":
-			return true
-		case !strings.HasPrefix(a, "-") || a == "-":
+		if !strings.HasPrefix(a, "-") || a == "-" {
 			if verb == "exec" || verb == "run" {
-				return false
+				return
 			}
-		case !strings.Contains(a, "=") && slices.Contains(flags, a):
+			continue
+		}
+		valued := !strings.Contains(a, "=") && slices.Contains(flags, a)
+		if !each(i, valued) {
+			return
+		}
+		if valued {
 			i++
 		}
 	}
-	return false
+}
+
+// composeHelp says whether a compose command (its verb first) asks for compose's help: -h or
+// --help among compose's own flags (composeFlags), never the service's command's (`run web drush
+// --help`).
+func composeHelp(rest []string) bool {
+	help := false
+	composeFlags(rest, func(i int, _ bool) bool {
+		help = rest[i] == "-h" || rest[i] == "--help"
+		return !help
+	})
+	return help
+}
+
+// composeEnvNamed is rest (a compose command, its verb first) with each -e or --env of exec's
+// or run's that names a variable alone given its value from environ, and dropped when environ
+// has none, as compose resolves one from its own environment: compose behind the door runs in
+// the door's, which holds none of the caller's (a project command's export).
+func composeEnvNamed(rest, environ []string) []string {
+	words := make([][]string, len(rest))
+	for i, w := range rest {
+		words[i] = []string{w}
+	}
+	composeFlags(rest, func(i int, valued bool) bool {
+		flag, key, inline := strings.Cut(rest[i], "=")
+		if flag != "-e" && flag != "--env" || !valued && !inline {
+			return true
+		}
+		if valued {
+			if i+1 == len(rest) {
+				return false
+			}
+			key = rest[i+1]
+		}
+		if key == "" || strings.Contains(key, "=") {
+			return true
+		}
+		v, set := envLookup(environ, key)
+		switch {
+		case !set && valued:
+			words[i], words[i+1] = nil, nil
+		case !set:
+			words[i] = nil
+		case valued:
+			words[i+1] = []string{key + "=" + v}
+		default:
+			words[i] = []string{flag + "=" + key + "=" + v}
+		}
+		return true
+	})
+	return slices.Concat(words...)
 }
 
 // ownGroup gives c a process group of its own, unless it has a session of its own already
@@ -363,7 +416,8 @@ var composeLone = []string{"--compatibility", "--all-resources"}
 
 // composeAsk is a compose command of a project user's as the door takes it: compose's global
 // flags that change what renders (global), the profiles asked (profiles, COMPOSE_PROFILES
-// first), compose's project directory (dir) and what follows the flags (rest, its verb first).
+// first), compose's project directory (dir) and what follows the flags (rest, its verb first,
+// a variable it names alone given its value, composeEnvNamed).
 type composeAsk struct {
 	global, profiles []string
 	dir              string
@@ -415,18 +469,24 @@ loop:
 			break loop
 		}
 	}
-	a.rest = args[i:]
+	a.rest = composeEnvNamed(args[i:], environ)
 	return a, false, nil
 }
 
 // envValueOf is key's value in environ, "" when unset.
 func envValueOf(environ []string, key string) string {
+	v, _ := envLookup(environ, key)
+	return v
+}
+
+// envLookup is key's value in environ, its last, and whether it is set.
+func envLookup(environ []string, key string) (string, bool) {
 	for _, kv := range slices.Backward(environ) {
 		if v, ok := strings.CutPrefix(kv, key+"="); ok {
-			return v
+			return v, true
 		}
 	}
-	return ""
+	return "", false
 }
 
 // render renders what a's compose is about with this user's rights, every profile's services

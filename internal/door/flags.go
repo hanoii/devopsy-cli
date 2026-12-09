@@ -74,6 +74,11 @@ func (p Policy) CheckVerb(argv []string) error {
 		if name == "--rmi" && value != "local" {
 			return refuse("%s: --rmi takes only local", verb)
 		}
+		// Compose would give a variable named alone the door's own value: the client gives it
+		// the caller's (composeEnvNamed).
+		if (name == "-e" || name == "--env") && !strings.Contains(value, "=") {
+			return refuse("%s: %s %s: a variable without its value", verb, name, value)
+		}
 		// A shell's user (devopsy.shell.user) is held as a service's `user:` is.
 		if name == "-u" || name == "--user" {
 			if why := p.userRefused(value, p.UIDs); why != "" {
