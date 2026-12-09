@@ -152,6 +152,61 @@ func TestSSHKeysGenerateAsksAPassphraseAtATerminal(t *testing.T) {
 	}
 }
 
+// At a terminal a person's key's passphrase is asked for at that terminal, whatever the
+// operator's askpass settings: with SSH_ASKPASS_REQUIRE=force (or prefer, on a display)
+// ssh-keygen asks an askpass program instead, and takes an empty answer from one that failed or
+// was cancelled without a word, which is why devopsy passes -N "" without a terminal. Fails:
+// ssh-keygen runs with the operator's environment as it is, so the key is made with no
+// passphrase, no prompt shown, and the "made" line says nothing of it (review round 1 of
+// feat/ssh-setup).
+func TestSSHKeysGenerateAsksAtTheTerminalWhateverAskpass(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("ssh-keygen"); err != nil {
+		t.Skip("no ssh-keygen")
+	}
+	askpass, err := exec.LookPath("false")
+	if err != nil {
+		t.Skip("no false")
+	}
+	home := t.TempDir()
+	env := []string{"PATH=/usr/bin:/bin", "HOME=" + home, "DEVOPSY_HOME=" + t.TempDir(), "NO_COLOR=1", "SSH_ASKPASS=" + askpass, "SSH_ASKPASS_REQUIRE=force"}
+	key := filepath.Join(home, ".ssh", "devopsy-shop")
+	out, code := atTerminalDialog(t, home, env, []prompt{
+		{"unless an agent holds it", ""},
+		{"passphrase", "sesame\n"},
+		{"again", "sesame\n"},
+	}, "--ssh-keys-generate", "devopsy-shop")
+	if code != 0 || !strings.Contains(out, "devopsy: made SHA256:") {
+		t.Fatalf("a person's key, an askpass forced (%d):\n%s", code, out)
+	}
+	if exec.Command("ssh-keygen", "-y", "-P", "", "-f", key).Run() == nil {
+		t.Errorf("the key opens without its passphrase")
+	}
+	if err := exec.Command("ssh-keygen", "-y", "-P", "sesame", "-f", key).Run(); err != nil {
+		t.Errorf("the key does not open with its passphrase: %v", err)
+	}
+}
+
+// A machine's pair made without a target says both ways to authorize it: the deploy user's
+// keys, and a project user's with --for, the one a project's CI takes (defaultKeyName's
+// devopsy-<project>-ci, sayAdded's hint). Fails: the hint names --ssh-keys add --restricted by
+// the server's address alone, which gives a project's CI key the deploy user's login, Docker
+// included (review round 1 of feat/ssh-setup).
+func TestSSHKeysGenerateRestrictedWithoutATargetNamesFor(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("ssh-keygen"); err != nil {
+		t.Skip("no ssh-keygen")
+	}
+	home := t.TempDir()
+	out, code := runDevopsy(t, t.TempDir(), []string{"HOME=" + home}, "--ssh-keys-generate", "--restricted", "devopsy-shop-ci")
+	if code != 0 || !strings.Contains(out, "(devopsy-shop-ci) without a passphrase") {
+		t.Fatalf("a project's CI pair, without a target (%d):\n%s", code, out)
+	}
+	if !strings.Contains(out, "--for") {
+		t.Errorf("the hint names the deploy user's keys alone, never --for:\n%s", out)
+	}
+}
+
 // prompt is a step of atTerminalDialog: once shows is in the output after the last step's, it
 // types answer ("" types nothing).
 type prompt struct{ shows, answer string }
@@ -187,10 +242,23 @@ func atTerminalDialog(t *testing.T, dir string, env []string, prompts []prompt, 
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
+	// ended closes once devopsy ended and its output is whole: a prompt not there by then
+	// never shows, and the dialog fails at once instead of waiting startWait for it.
+	ended := make(chan struct{})
+	go func() {
+		cmd.Wait()
+		close(ended)
+	}()
 	seen := 0
 	for _, p := range prompts {
 		deadline := time.Now().Add(startWait)
 		for {
+			over := false
+			select {
+			case <-ended:
+				over = true
+			default:
+			}
 			mu.Lock()
 			i := strings.Index(out.String()[seen:], p.shows)
 			got := out.String()
@@ -199,9 +267,9 @@ func atTerminalDialog(t *testing.T, dir string, env []string, prompts []prompt, 
 				seen += i + len(p.shows)
 				break
 			}
-			if time.Now().After(deadline) {
+			if over || time.Now().After(deadline) {
 				in.Close()
-				cmd.Wait()
+				<-ended
 				t.Fatalf("%q never showed:\n%s", p.shows, got)
 			}
 			time.Sleep(20 * time.Millisecond)
@@ -213,7 +281,7 @@ func atTerminalDialog(t *testing.T, dir string, env []string, prompts []prompt, 
 		}
 	}
 	in.Close()
-	cmd.Wait()
+	<-ended
 	mu.Lock()
 	defer mu.Unlock()
 	return strings.ReplaceAll(out.String(), "\r\n", "\n"), cmd.ProcessState.ExitCode()
