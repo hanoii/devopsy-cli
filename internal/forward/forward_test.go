@@ -9,7 +9,6 @@ import (
 	"net"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -87,30 +86,32 @@ func service(t *testing.T, serve func(*net.TCPConn)) int {
 	return ln.Addr().(*net.TCPAddr).Port
 }
 
-// refusingPort is a port of 127.0.0.1 that refuses every connection for the test's life: a
-// socket bound to it that never listens holds it, where a listener closed to free its port
-// left it to the next listen, the forward's own among them, whose relay then dialed its own
-// operator's listener, a stream for each connection up to MaxStreams and no reset.
+// refusingPort is a port of 127.0.0.1 that refuses every connection for the test's life: the
+// local port of a connection the test keeps, on which nothing listens. A listener closed to
+// free its port left it to the next listen, the forward's own among them, whose relay then
+// dialed its own operator's listener, a stream for each connection up to MaxStreams and no
+// reset. Linux gives no listen a port a connection holds; a socket bound and never listening
+// would hold it too, but macOS drops a connection to one unanswered, where a port only a
+// connection holds is refused there too, and its listens get ports in turn, never one just
+// given out.
 func refusingPort(t *testing.T) int {
 	t.Helper()
-	syscall.ForkLock.RLock()
-	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_STREAM, 0)
-	if err == nil {
-		syscall.CloseOnExec(fd)
-	}
-	syscall.ForkLock.RUnlock()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = syscall.Close(fd) })
-	if err := syscall.Bind(fd, &syscall.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}}); err != nil {
-		t.Fatal(err)
-	}
-	sa, err := syscall.Getsockname(fd)
+	defer ln.Close()
+	c, err := net.Dial("tcp", ln.Addr().String())
 	if err != nil {
 		t.Fatal(err)
 	}
-	return sa.(*syscall.SockaddrInet4).Port
+	t.Cleanup(func() { c.Close() })
+	peer, err := ln.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { peer.Close() })
+	return c.LocalAddr().(*net.TCPAddr).Port
 }
 
 func dial(t *testing.T, addr string) *net.TCPConn {
