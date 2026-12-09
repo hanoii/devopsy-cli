@@ -845,10 +845,19 @@ scheduled job).
 
 A release opens several SSH sessions (the checks, the upload, the
 activation, its log), each a new connection and handshake, which shows
-through a jump host or a VPN. `devopsy @<server> --ssh-config` prints a
-`Host` block for `~/.ssh/config`: where it connects (`Hostname`, `User`,
-`Port`), then connection sharing (`ControlMaster`, `ControlPersist`) and
-keepalives, commented out. It does not connect.
+through a jump host or a VPN. `devopsy @<server> --ssh-config` prints
+blocks for `~/.ssh/config`, to go above any `Host *` there. The server's
+`Host` block says where it connects (`Hostname`, `Port`) and its `User`,
+the deploy user, from the address or from `ssh -G` for the server, never
+a project user. Connection sharing (`ControlMaster`, `ControlPersist`)
+follows, commented out.
+
+An address naming a project user (`@devopsy-shop@vm1:`) adds a `Match`
+block after it for that user on that server: its key files in `~/.ssh`,
+`devopsy-shop@vm1` for that server alone first, then `devopsy-shop`, and
+no other key (`IdentitiesOnly yes`). With neither file there, the block
+is commented out and devopsy says how to make one. `--ssh-config` does
+not connect, write or read a key.
 
 With sharing on, a release's or a rollback's activation, a reload, a
 snapshot's take or restore, a sync and an import still open a connection

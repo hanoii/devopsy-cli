@@ -1,6 +1,6 @@
 # Other features
 
-Code: `cmd/devopsy/status.go`, `serverinfo.go` (and its `_linux.go`, `_darwin.go`), `serverfacts.go`, `serverenvs.go`, `gc.go`, `sshkeys.go`, `probe.go`, `update.go`, `skill.go`; `internal/complete/`, `internal/skill/`, `internal/probe/`, `internal/update/`, `internal/cli/contexthash.go`, `internal/cli/capabilities.go`, `internal/remote/keys.go`, `internal/remote/sshconfig.go`, `internal/remote/serverinfo.go`, `internal/remote/status.go`, `internal/remote/gc.go`.
+Code: `cmd/devopsy/status.go`, `serverinfo.go` (and its `_linux.go`, `_darwin.go`), `serverfacts.go`, `serverenvs.go`, `gc.go`, `sshkeys.go`, `probe.go`, `update.go`, `skill.go`; `internal/complete/`, `internal/skill/`, `internal/probe/`, `internal/update/`, `internal/cli/contexthash.go`, `internal/cli/capabilities.go`, `internal/remote/keys.go`, `internal/remote/sshconfig.go`, `cmd/devopsy/sshconfig.go`, `internal/remote/serverinfo.go`, `internal/remote/status.go`, `internal/remote/gc.go`.
 
 ## --status
 
@@ -98,6 +98,11 @@ Code: `cmd/devopsy/status.go`, `serverinfo.go` (and its `_linux.go`, `_darwin.go
 - `--forward` carries its streams over the session's stdio (`internal/forward`), never ssh's forwarding, so `ClearAllForwardings` stays on every session and a project user's key forwards nothing.
 - Every session also bounds its connection (internals/sessions.md), and `DEVOPSY_SSH_COMMAND`'s options come first, so they win: ssh keeps the first value of each option.
 - Connection sharing is the operator's SSH config, which `--ssh-config` suggests and never writes, and sessions devopsy ends itself set their own share of it (internals/sessions.md).
+- `--ssh-config` asks `ssh -G` once, for the server without the address's login, its port kept (`remote.WithoutUser`), and prints from the address alone when it fails; `remote.SSHConfig` stays pure, the operator's login (`operatorLogin`, its passwd entry as ssh reads it, never `remote.Whoami`'s `$USER`) and the key files found its arguments.
+- The `Host` block's `User` is `remote.DefaultLogin`'s, which the hints naming the deploy user read too: never a project user's (`door.IsProjectUser`, by its name alone), and never the operator's own login from `ssh -G`, which ssh gives when nothing sets one.
+- A project user's key goes in a `Match host <Hostname> user <user>` block after the `Host` block, naming only the files there of `remote.KeyFiles`' names (`os.Stat`, never read), as literal paths, then `IdentitiesOnly yes`, commented out with none: ssh says `no such identity` at every session for a missing `IdentityFile`, and `IdentitiesOnly` in the `Host` block would keep the agent's and the default keys from the deploy user.
+- A `%` is written `%%` where ssh expands tokens (`Hostname`, `IdentityFile`) and kept single in `Host` and `Match host`.
+- `--ssh-config` prints the blocks alone on stdout, what to do next on stderr, and no keepalive lines, which devopsy's own options override; `AddKeysToAgent` stays commented out, since keys with no passphrase would pile up in the agent, offered to every host up to the attempts a server allows.
 - Test fakes of ssh run their last argument.
 
 ## --context-hash

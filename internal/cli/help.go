@@ -839,10 +839,22 @@ Examples:
 `,
 	"--ssh-config": `Usage: devopsy @<server> --ssh-config
 
-Prints a Host block for the server, for ~/.ssh/config: Hostname,
-User and Port as the target and ssh -G resolve them, then suggestions,
-commented out: connection sharing (one connection for all of a release's
-sessions instead of a handshake each) and keepalives. It never connects.
+Prints blocks for ~/.ssh/config, to go above any "Host *" there. A Host
+block for the server: Hostname, User and Port as the address and ssh -G
+resolve them for the server without the address's login, the User the
+deploy user's and never a project user's, then connection sharing,
+commented out (one connection for all of a release's sessions instead of
+a handshake each).
+
+An address naming a project user (devopsy-<project>@<server>) adds a
+Match block after it: that user on this server logs in with its key
+files in ~/.ssh and no other, ~/.ssh/<user>@<host> for this server alone
+first, then ~/.ssh/<user>. With neither there the block is commented out,
+and stderr says how to make one; a key ssh offers by itself (an agent's,
+~/.ssh/id_*) needs none. It never connects, writes or reads a key.
+
+Example:
+  devopsy @devopsy-shop@vm1: --ssh-config
 `,
 	"--vars": `Usage: devopsy @<target> --vars [--show | get <KEY> | set [--show] <KEY>... | unset <KEY>...]
        devopsy @<target> --vars-instance [...]

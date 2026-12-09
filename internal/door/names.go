@@ -4,6 +4,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/hanoii/devopsy-cli/internal/uids"
 )
 
 // A project user is one project's, and every name of what is the user's comes from that
@@ -24,6 +26,14 @@ func ProjectOfUser(user string) string {
 		return ""
 	}
 	return project
+}
+
+// IsProjectUser says whether a login is a project user's by its name alone, devopsy-<project>
+// with a project's name (uids.NameRe), whatever project is at hand: a deploy user so named is
+// taken for one, those names being devopsy's own.
+func IsProjectUser(login string) bool {
+	project := ProjectOfUser(login)
+	return project != "" && uids.NameRe.MatchString(project)
 }
 
 // BuilderOf is a project's BuildKit builder, made at its first build.

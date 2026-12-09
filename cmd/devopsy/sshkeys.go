@@ -421,6 +421,20 @@ func runSSHKeysGenerate(t *remote.Target, args []string) int {
 	return 0
 }
 
+// keyWays are the ways to a key for project's user, for a site to say: a pair made and its
+// public half added as the deploy user, by deploy, that user's address on the server ("" says it
+// in words), or a pair made without a target, its public half for whoever holds the deploy
+// user's key to add.
+func keyWays(project, deploy string) []report.Remedy {
+	generate := "--ssh-keys-generate --for " + project
+	added := report.Hint("a pair for it, its public half added as the deploy user, with " + generate + " " + vocab.Operator.From + ", by the deploy user's address")
+	if deploy != "" {
+		added = report.Hint("a pair for it, its public half added as the deploy user:", "devopsy @"+deploy+" "+generate)
+	}
+	return []report.Remedy{added,
+		report.Hint("or a pair made "+vocab.NoTarget+", its public half for whoever holds the deploy user's key to add:", "devopsy --ssh-keys-generate "+door.UserOf(project))}
+}
+
 // targetRef is how the user named the target, for usage lines and
 // hints of commands that need no checkout (--status, --log, --vars): its
 // alias, else its resolved address. A hint to release, roll back or sync

@@ -102,7 +102,7 @@ var Flags = []FlagGroup{
 		{Name: "--project-users", Args: "[add <project> | remove <project> [--destroy] | setup]", Scope: Server, Desc: "project users, with no Docker socket"},
 		{Name: "--ssh-keys", Args: "[--for <project>] [list | add <file> | remove <key>]", Scope: Server, Desc: "keys of the deploy user, or a project user"},
 		{Name: "--ssh-keys-generate", Args: "[<name>] [--for <project>]", Scope: Server, Desc: "the same, its public half added to the\nserver's keys or a project user's"},
-		{Name: "--ssh-config", Scope: Server, Desc: "a ~/.ssh/config block for the server"},
+		{Name: "--ssh-config", Scope: Server, Desc: "~/.ssh/config blocks for the server, and\na project user's key on it"},
 		{Name: "--server-info", Args: "[--json | --[no-]borders]", Scope: LocalOrServer, Desc: "the server, its disks, Docker, roles and\nenvironments, and what needs attention"},
 		{Name: "--activity", Args: "[--since <age>] [--follow] [--json | --[no-]borders]", Scope: LocalOrServer, Desc: "what devopsy did on the server, from its\nactivity log: a day, or since <age>;\n--follow then shows each line as written"},
 		{Name: "--server-setup", Args: "[--yes] [--root <dir>]", Scope: Server, Desc: "the server's setup for devopsy: Docker's\ndaemon.json, buffers, the release root"},
