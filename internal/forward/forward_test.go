@@ -86,6 +86,34 @@ func service(t *testing.T, serve func(*net.TCPConn)) int {
 	return ln.Addr().(*net.TCPAddr).Port
 }
 
+// refusingPort is a port of 127.0.0.1 that refuses every connection for the test's life: the
+// local port of a connection the test keeps, on which nothing listens. A listener closed to
+// free its port left it to the next listen, the forward's own among them, whose relay then
+// dialed its own operator's listener, a stream for each connection up to MaxStreams and no
+// reset. Linux gives no listen a port a connection holds; a socket bound and never listening
+// would hold it too, but macOS drops a connection to one unanswered, where a port only a
+// connection holds is refused there too, and its listens get ports in turn, never one just
+// given out.
+func refusingPort(t *testing.T) int {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	c, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Close() })
+	peer, err := ln.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { peer.Close() })
+	return c.LocalAddr().(*net.TCPAddr).Port
+}
+
 func dial(t *testing.T, addr string) *net.TCPConn {
 	t.Helper()
 	c, err := net.Dial("tcp", addr)
@@ -228,9 +256,7 @@ func TestForwardStalledReaderHoldsOnlyItsStream(t *testing.T) {
 // forward goes on.
 func TestForwardRefusedStream(t *testing.T) {
 	t.Parallel()
-	ln, _ := net.Listen("tcp", "127.0.0.1:0")
-	port := ln.Addr().(*net.TCPAddr).Port
-	ln.Close()
+	port := refusingPort(t)
 	reasons := make(chan byte, 1)
 	addr, relayErr, _, _ := forward(t, port, time.Second, func(_ uint32, r byte) { reasons <- r })
 	// The reset may reach the client while its dial completes.
