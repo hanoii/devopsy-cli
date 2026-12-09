@@ -604,6 +604,37 @@ func TestDoorClientTakesTheProfilesComposeDoes(t *testing.T) {
 	}
 }
 
+// Compose takes a --profile's value as one name, its commas included: --profile p4,p5 is the
+// one profile "p4,p5", which takes neither p4's services nor p5's (only COMPOSE_PROFILES is a
+// list), checked against compose 5.5 by `docker compose --profile a,b config --services`.
+// Bug: the client joins the names with commas and the door splits them again (profileArgs), so
+// behind the door --profile p4,p5 runs the profiles p4 and p5, which compose alone leaves out.
+func TestDoorClientHandsAProfileWithACommaAsOneName(t *testing.T) {
+	t.Parallel()
+	if syscall.Access(dockerSocket, 2) == nil {
+		t.Skip("this user reaches Docker's socket: its docker is no door")
+	}
+	run := fakeDoorClient(t)
+	// The profiles the door would run, as it splits its word: --door compose <config> <file>
+	// <profiles> <directory> <verb>...; none when the door was not asked.
+	handed := func(args ...string) (names []string, door string) {
+		door, _, _ = run(nil, append([]string{"compose"}, args...)...)
+		if _, ask, ok := strings.Cut(door, "--door compose "); ok {
+			if words := strings.Split(ask, " "); len(words) > 2 {
+				names = strings.Split(words[2], ",")
+			}
+		}
+		return names, door
+	}
+	if names, door := handed("--profile", "p4,p5", "up", "-d"); slices.Contains(names, "p4") || slices.Contains(names, "p5") {
+		t.Errorf("docker compose --profile p4,p5 up -d: the door runs the profiles %q, which compose takes neither of: %q", names, door)
+	}
+	// The control: each name given by a --profile of its own is handed on.
+	if names, door := handed("--profile", "p4", "--profile", "p5", "up", "-d"); !slices.Equal(names, []string{"p4", "p5"}) {
+		t.Fatalf("the control: docker compose --profile p4 --profile p5 up -d handed the door %q: %q", names, door)
+	}
+}
+
 // A variable exec or run names alone takes its value from the file of variables compose itself
 // reads, which compose 5.5 chooses after it found its compose file (toProjectOptions applies
 // WithEnvFiles and WithDotEnv again after WithConfigFileEnv and WithDefaultConfigPath): the .env
