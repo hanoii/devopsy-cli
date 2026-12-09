@@ -37,3 +37,32 @@ func TestTakeEnvValues(t *testing.T) {
 		}
 	}
 }
+
+// A name compose sets in its project's environment by itself, whatever the door's environment
+// holds, is refused as one the door's environment sets is: compose 5.5 sets PWD there from its
+// working directory when its own environment has none (toProjectOptions), before it reads a
+// file of variables, which never overrides a name already set.
+// BUG: TakeEnvValues and EnvFile take a PWD handed over, since the door's environment (PATH,
+// HOME, DOCKER_CONFIG) has none, so `run -e PWD` gives the container the door's working
+// directory, the deploy user's home, never the caller's value: checked against compose 5.5 by
+// `config --environment` under the door's environment with PWD in its file of variables.
+func TestEnvFileRefusesANameComposeSetsItself(t *testing.T) {
+	t.Parallel()
+	env := []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=/home/deploy", "DOCKER_CONFIG=/srv/space/docker-empty"}
+	values, err := TakeEnvValues(map[string]any{EnvValuesKey: map[string]any{"PWD": "/home/shop/app"}})
+	var data []byte
+	if err == nil {
+		data, err = EnvFile(values, env)
+	}
+	if err == nil {
+		t.Errorf("compose is handed a PWD it reads its own in place of:\n%s", data)
+	}
+	// The control: a name compose leaves to its files of variables goes through.
+	values, err = TakeEnvValues(map[string]any{EnvValuesKey: map[string]any{"APP_KEY": "k"}})
+	if err == nil {
+		_, err = EnvFile(values, env)
+	}
+	if err != nil {
+		t.Fatalf("the control: a plain name refused: %v", err)
+	}
+}
