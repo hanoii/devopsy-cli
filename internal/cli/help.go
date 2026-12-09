@@ -839,7 +839,8 @@ Examples:
 `,
 	"--ssh-config": `Usage: devopsy @<server> --ssh-config
 
-Prints blocks for ~/.ssh/config, to go above any "Host *" there. A Host
+Prints blocks for ~/.ssh/config, to go above any "Host *" there: a
+setting there, or at the top before any Host line, wins over theirs. A Host
 block for the server: Hostname, User and Port as the address and ssh -G
 resolve them for the server without the address's login, the User the
 deploy user's and never a project user's, then connection sharing,

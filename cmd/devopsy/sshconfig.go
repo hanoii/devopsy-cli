@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
-	"strings"
 
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/door"
@@ -23,22 +22,18 @@ func runSSHConfig(t *remote.Target, args []string) int {
 	}
 	// ssh -G only reads config; without it the address alone gives the blocks.
 	effective, _ := remote.SSHEffective(remote.WithoutUser(t.Host))
-	login := operatorLogin()
-	user, host, _ := remote.SSHDestination(t.Host)
-	var keys []string
-	if door.IsProjectUser(user) {
-		keys = keyFilesThere(remote.KeyFiles(user, host))
-	}
-	fmt.Print(remote.SSHConfig(t, effective, login, keys))
-	if !door.IsProjectUser(user) || len(keys) > 0 {
+	keys := remote.KeysFor(t.Host, keyFilesThere)
+	me := operatorLogin()
+	fmt.Print(remote.SSHConfig(t, effective, me, keys))
+	if keys == nil || len(keys.Found) > 0 {
 		return 0
 	}
 	deploy := ""
-	if login := remote.DefaultLogin(t.Host, effective, login); login != "" {
+	if login := remote.DefaultLogin(t.Host, effective, me); login != "" {
 		deploy = remote.AsUser(t.Host, login)
 	}
-	report.Say(report.InfoLevel, "no key file for "+user+" in ~/.ssh ("+strings.Join(remote.KeyFiles(user, host), ", ")+"): its Match block is commented out",
-		[]string{"a key ssh offers by itself (an agent's, ~/.ssh/id_*) needs no block"}, keyWays(door.ProjectOfUser(user), deploy, false)...)
+	report.Say(report.InfoLevel, keys.Missing()+": its Match block is commented out",
+		[]string{remote.OfferedByItself + " needs no block"}, keyWays(door.ProjectOfUser(keys.User), deploy, false)...)
 	return 0
 }
 

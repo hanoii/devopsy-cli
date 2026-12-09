@@ -897,9 +897,9 @@ address then adds the `Match` block. Someone with no access as the
 deploy user needs no `User` there.
 
 The blocks go above any `Host *` in `~/.ssh/config`: ssh keeps the first
-value of each setting, so a `User` or an `IdentitiesOnly` there would
-win. Append them only to a config with no `Host *`, and paste them above
-it otherwise:
+value of each setting, so a `User` or an `IdentitiesOnly` there, or at
+the top before any `Host` line, would win. Append them only to a config
+with neither, and paste them above `Host *` otherwise:
 
 ```sh
 devopsy @devopsy-shop@vm1: --ssh-config >> ~/.ssh/config

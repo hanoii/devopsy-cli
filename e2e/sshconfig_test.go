@@ -13,8 +13,8 @@ import (
 const sshConfigKey = "/root/.ssh/devopsy-sshcfg"
 
 // What only a real ssh and sshd show: a project user's session through the blocks --ssh-config
-// prints takes the key its Match block names and no other (the operator's own default key, not
-// authorized for that user, is never offered), and ssh says nothing of a missing identity. The
+// prints logs in, which the operator's own default key alone, not authorized for that user,
+// does not, and ssh says nothing of a missing identity. The
 // control, the same block naming a missing file first, makes ssh say "no such identity" at the
 // session, which is why --ssh-config names only the files there.
 func TestSSHConfigGivesAProjectUserItsKey(t *testing.T) {
