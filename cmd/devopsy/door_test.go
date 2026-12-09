@@ -2064,6 +2064,57 @@ func TestDoorRefusesTheDoorsOwnNameBeforeTheVets(t *testing.T) {
 	}
 }
 
+// A compose below its floor is refused the values of what run names alone before anything of
+// its start runs, as a name of the door's own is (TestDoorRefusesTheDoorsOwnNameBeforeTheVets):
+// every check runs before what it protects changes, and a claim and a vet write on the user's
+// behalf (the image read from its registry, copied, loaded and tagged; a vet's bumps and its
+// own records) for a start the door then refuses.
+// Bug: the door reads compose's version only where it writes the file of variables
+// (doorSide.compose, composeAtFloor), after the start's checks, so the claim is made and the
+// vets run before the refusal.
+func TestDoorRefusesAComposeBelowItsFloorBeforeTheVets(t *testing.T) {
+	t.Parallel()
+	private := "registry.example.com/blog/private"
+	// A run -e APP_KEY of an image the project has not claimed yet, with a vet, on a server of
+	// its own whose compose is version: what the door said, what it asked Docker (the fake's
+	// calls, its claim's read of the registry among them) and whether the vet ran.
+	run := func(version string) (out, asked string, vetted bool, err error) {
+		dir := t.TempDir()
+		doorImageFake(t, dir)
+		write(t, filepath.Join(dir, "sudo"), "#!/bin/sh\nshift 5\n[ \"$1\" = real ] || exit 1\nprintf '%s\\n' \"$2\"\n", 0o755)
+		p1 := fakeManifest(t, dir, plainManifest("private"), private+":1")
+		write(t, filepath.Join(dir, "store"), private+"@"+p1+"|sha256:p1|"+private+"@"+p1+"||{}\n", 0o644)
+		vet, seen := filepath.Join(dir, "vet"), filepath.Join(dir, "seen")
+		write(t, vet, "#!/bin/sh\ncat >/dev/null\ntouch "+seen+"\n", 0o755)
+		file, err := json.Marshal(map[string]any{"name": "shop-prod", door.EnvValuesKey: map[string]string{"APP_KEY": "k"}, "services": map[string]any{"web": map[string]any{
+			"image": private + ":1", "user": "10001:10001", "security_opt": []any{"no-new-privileges"}, "labels": map[string]any{"vetted.x": "1"},
+		}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := exec.Command(os.Args[0], "-test.run", "^$")
+		c.Env = append(os.Environ(), "DEVOPSY_TEST_DOOR_COMPOSE="+dir, "DEVOPSY_TEST_DOOR_VERB=run --rm -T -e APP_KEY web true", "DEVOPSY_TEST_DOOR_FILE="+string(file),
+			"DEVOPSY_TEST_DOOR_VET="+vet, "DEVOPSY_TEST_DOOR_GENERATIONS="+filepath.Join(dir, "door"), "FAKE_COMPOSE_VERSION="+version,
+			"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+		o, err := c.CombinedOutput()
+		return string(o), readString(filepath.Join(dir, "calls")), fileExists(seen), err
+	}
+	out, asked, vetted, err := run("2.39.2")
+	if err == nil || strings.Contains(out, "ARGS: ") || !strings.Contains(out, "refused: a variable named alone: compose here is 2.39.2") {
+		t.Fatalf("compose 2.39.2 was not refused the values (%v):\n%s", err, out)
+	}
+	if vetted {
+		t.Errorf("the vet ran before the door refused a compose below its floor:\n%s", out)
+	}
+	if strings.Contains(asked, "buildx imagetools ") || strings.Contains(asked, "\nload\n") {
+		t.Errorf("the door claimed the image before it refused a compose below its floor:\n%s", asked)
+	}
+	// The control: at the floor the door claims the image, runs the vet, then compose.
+	if out, asked, vetted, err := run("2.39.3"); err != nil || !strings.Contains(out, "ARGS: ") || !vetted || !strings.Contains(asked, "buildx imagetools ") || !strings.Contains(asked, "\nload\n") {
+		t.Fatalf("the control: compose 2.39.3 did not get the claim, the vet and the run (%v, vet ran: %v):\n%s\n%s", err, vetted, out, asked)
+	}
+}
+
 // A judge refuses a file holding values handed over (door.EnvValuesKey) as the start it judges
 // does, so it passes nothing that start refuses and no vet reads a value: its `up` names no
 // variable alone, and CheckFile refuses the key, which is no compose key nor an extension.
