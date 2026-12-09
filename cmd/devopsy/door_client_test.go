@@ -641,6 +641,45 @@ func TestDoorClientSaysOnlyItsOwnLinesFindingAVariable(t *testing.T) {
 	}
 }
 
+// A named variable takes the value compose gives it where compose's loading does more than
+// read its files in order (toProjectOptions alone): compose 5.5 sets PWD from where it runs
+// when its caller has none (a unit, a cron line, `env -i`) before it reads a file of
+// variables, so `HERE=${PWD}` there is the directory, and it takes a .env's COMPOSE_* names
+// into its own environment first (setEnvWithDotEnv), so a .env that sets
+// COMPOSE_DISABLE_ENV_FILE gives its project none of its variables. Both checked against
+// compose 5.5 by `env -i PATH=... HOME=... docker compose config --environment`.
+//
+// BUG (review round 3): composeEnvironment, a second implementation of compose's loading, does
+// neither: it hands the door HERE empty, where compose alone gives the container the
+// directory, and IN_DOTENV with a value compose alone would not give.
+func TestDoorClientReadsAFileOfVariablesAsComposeDoes(t *testing.T) {
+	t.Parallel()
+	if syscall.Access(dockerSocket, 2) == nil {
+		t.Skip("this user reaches Docker's socket: its docker is no door")
+	}
+	run := fakeDoorClient(t)
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "compose.yaml"), "services:\n  web:\n    image: busybox:1.37\n", 0o644)
+	// The client runs in its HOME (fakeDoorClient), with no PWD in its environment.
+	write(t, filepath.Join(dir, ".env"), "HERE=${PWD}\nRUNS_IN=${HOME}\n", 0o644)
+	door, real, out := run(nil, "compose", "--project-directory", dir, "run", "-e", "HERE", "-e", "RUNS_IN", "web", "true")
+	got := handedValues(t, door)
+	// The control: the file is read, and a variable the caller has set is found in it.
+	if !strings.Contains(door, "--door compose ") || real != "" || got["RUNS_IN"] == "" {
+		t.Fatalf("the control: the door was not handed RUNS_IN (asked %q, real docker %q):\n%s", door, real, out)
+	}
+	// One directory, whichever of its names each side read (a temporary directory behind a link).
+	here, _ := filepath.EvalSymlinks(got["HERE"])
+	if runsIn, _ := filepath.EvalSymlinks(got["RUNS_IN"]); here != runsIn {
+		t.Errorf("the door was handed HERE=%q, where compose gives the directory it runs in, %s", got["HERE"], got["RUNS_IN"])
+	}
+	write(t, filepath.Join(dir, ".env"), "COMPOSE_DISABLE_ENV_FILE=1\nIN_DOTENV=from-dotenv\n", 0o644)
+	door, real, out = run(nil, "compose", "--project-directory", dir, "run", "-e", "IN_DOTENV", "web", "true")
+	if !strings.HasSuffix(door, " run web true") || real != "" {
+		t.Errorf("a .env that disables itself: the door was asked %q with the values %q, where compose gives IN_DOTENV no value (real docker %q):\n%s", door, handedValues(t, door), real, out)
+	}
+}
+
 // The client and the door together read exec's and run's words as compose does: of every
 // command line of up to four of these words, each one the door takes from the client
 // (composeEnvNamed, then door.CheckVerb) gives compose behind the door the variables compose
