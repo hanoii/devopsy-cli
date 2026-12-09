@@ -2010,6 +2010,45 @@ func TestDoorComposeHandsTheValuesInAFileOfVariables(t *testing.T) {
 	}
 }
 
+// A value handed over for a name the door's own environment sets is refused before the vets
+// run, as every check runs before what it protects changes: a vet writes on the user's behalf
+// (its bumps, its own records) for a start the door has not refused.
+// BUG: EnvFile refuses such a name only after startChecks (the vets, their bumps and the seals)
+// and bindEntries, though the names it refuses are the door's environment, known at the
+// request's start: `run -e PATH` runs the vet, then is refused.
+func TestDoorRefusesTheDoorsOwnNameBeforeTheVets(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	doorImageFake(t, dir)
+	write(t, filepath.Join(dir, "sudo"), "#!/bin/sh\nshift 5\n[ \"$1\" = real ] || exit 1\nprintf '%s\\n' \"$2\"\n", 0o755)
+	private := "registry.example.com/blog/private"
+	p1 := fakeManifest(t, dir, plainManifest("private"), private+":1")
+	write(t, filepath.Join(dir, "store"), private+"@"+p1+"|sha256:p1|"+private+"@"+p1+"||{}\n", 0o644)
+	vet, seen := filepath.Join(dir, "vet"), filepath.Join(dir, "seen")
+	write(t, vet, "#!/bin/sh\ncat >/dev/null\ntouch "+seen+"\n", 0o755)
+	run := func(verb string, values map[string]string) (string, error) {
+		os.Remove(seen)
+		file, err := json.Marshal(map[string]any{"name": "shop-prod", door.EnvValuesKey: values, "services": map[string]any{"web": map[string]any{
+			"image": private + ":1", "user": "10001:10001", "security_opt": []any{"no-new-privileges"}, "labels": map[string]any{"vetted.x": "1"},
+		}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := exec.Command(os.Args[0], "-test.run", "^$")
+		c.Env = append(os.Environ(), "DEVOPSY_TEST_DOOR_COMPOSE="+dir, "DEVOPSY_TEST_DOOR_VERB="+verb, "DEVOPSY_TEST_DOOR_FILE="+string(file),
+			"DEVOPSY_TEST_DOOR_VET="+vet, "DEVOPSY_TEST_DOOR_GENERATIONS="+filepath.Join(dir, "door"), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+		out, err := c.CombinedOutput()
+		return string(out), err
+	}
+	if out, err := run("run --rm -T -e PATH web true", map[string]string{"PATH": "/evil"}); err == nil || strings.Contains(out, "ARGS: ") || fileExists(seen) {
+		t.Errorf("run -e PATH: compose ran or the vet ran before the refusal (%v, vet ran: %v):\n%s", err, fileExists(seen), out)
+	}
+	// The control: a name the door's environment leaves alone runs the vet, then compose.
+	if out, err := run("run --rm -T -e APP_KEY web true", map[string]string{"APP_KEY": "k"}); err != nil || !strings.Contains(out, "ARGS: ") || !fileExists(seen) {
+		t.Fatalf("the control: run -e APP_KEY did not run the vet and compose (%v, vet ran: %v):\n%s", err, fileExists(seen), out)
+	}
+}
+
 // A restart or a start says which services' containers bind another copy of a read-only part
 // of the release than a start would seal now, and offers a release, which makes them again: each
 // container keeps the sealed copy it was made with. The release is read and hashed as a seal
