@@ -480,6 +480,38 @@ func TestDoorClientLeavesAVerbWithoutEnvItsWords(t *testing.T) {
 	}
 }
 
+// A variable exec or run names alone takes the value compose would give it: compose resolves
+// one in its project's environment, which is its own environment and then its files of
+// variables (--env-file, else the .env of its project directory), as its render reads them.
+//
+// The bug: the client looks only in its own environment, so a NAME set in a file of variables
+// is dropped and the container gets none, where compose 5.5 passes the file's value (checked
+// against it for --env-file, a .env and --project-directory's .env, for run and exec).
+func TestDoorClientGivesANamedVariableItsValueFromAFileOfVariables(t *testing.T) {
+	t.Parallel()
+	if syscall.Access(dockerSocket, 2) == nil {
+		t.Skip("this user reaches Docker's socket: its docker is no door")
+	}
+	run := fakeDoorClient(t)
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "other.env"), "IN_FILE=from-file\n", 0o644)
+	write(t, filepath.Join(dir, ".env"), "IN_DOTENV=from-dotenv\n", 0o644)
+	for args, want := range map[string]string{
+		"--env-file " + filepath.Join(dir, "other.env") + " run -e IN_FILE web true": " run -e IN_FILE=from-file web true",
+		"--project-directory " + dir + " exec --env=IN_DOTENV web true":              " exec --env=IN_DOTENV=from-dotenv web true",
+	} {
+		door, real, out := run(nil, append([]string{"compose"}, strings.Fields(args)...)...)
+		if !strings.Contains(door, "--door compose ") || !strings.HasSuffix(door, want) || real != "" {
+			t.Errorf("docker compose %s: the door was asked %q, want it to end %q (real docker %q):\n%s", args, door, want, real, out)
+		}
+	}
+	// The control: the caller's environment wins over the file, as compose's does.
+	door, _, out := run([]string{"IN_FILE=from-the-caller"}, "compose", "--env-file", filepath.Join(dir, "other.env"), "run", "-e", "IN_FILE", "web", "true")
+	if !strings.HasSuffix(door, " run -e IN_FILE=from-the-caller web true") {
+		t.Fatalf("the control: the caller's own value was not handed on: %q\n%s", door, out)
+	}
+}
+
 // A project user's `docker compose --help` (or -h) before the verb is compose's own help,
 // which no daemon is behind: it goes to the real docker, as a verb's own help does.
 func TestDoorClientGivesComposesOwnHelp(t *testing.T) {
