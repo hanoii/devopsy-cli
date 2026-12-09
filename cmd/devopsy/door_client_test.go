@@ -512,6 +512,139 @@ func TestDoorClientGivesANamedVariableItsValueFromAFileOfVariables(t *testing.T)
 	}
 }
 
+// The client and the door together read exec's and run's words as compose does: of every
+// command line of up to four of these words, each one the door takes from the client
+// (composeEnvNamed, then door.CheckVerb) gives compose behind the door the variables compose
+// would have given the caller (a variable named alone its value, none when the caller has not
+// set it), none left for the door's environment to fill, and the same service, command and
+// other flags. Three readers walk these words (the client's composeFlags, the door's CheckVerb
+// and compose's pflag), and one that placed the service elsewhere would have the client change
+// a word of the container's command, or the door pass a flag compose reads otherwise.
+func TestDoorTakesARunsWordsAsComposeReadsThem(t *testing.T) {
+	t.Parallel()
+	environ := []string{"FOO=a b"}
+	words := []string{"-e", "--env", "-e=FOO", "--env=UNSET", "-T", "-w", "FOO", "UNSET", "web", "--", "-eFOO", "-Te", "-e=", "A=1", "-", ""}
+	var policy door.Policy
+	taken, changed := 0, 0
+	check := func(argv []string) {
+		handed := composeEnvNamed(argv, environ)
+		if policy.CheckVerb(handed) != nil {
+			return
+		}
+		taken++
+		if !slices.Equal(handed, argv) {
+			changed++
+		}
+		typed, behind := composeReads(argv), composeReads(handed)
+		var want []string
+		for _, e := range typed.envs {
+			if v, set := envLookup(environ, e); strings.Contains(e, "=") {
+				want = append(want, e)
+			} else if set {
+				want = append(want, e+"="+v)
+			}
+		}
+		if !typed.ok || !behind.ok || !slices.Equal(behind.envs, want) || !slices.Equal(behind.args, typed.args) || behind.noTTY != typed.noTTY || behind.workdir != typed.workdir {
+			t.Errorf("%q, handed to the door as %q: compose reads what was typed as %+v (its variables in the caller's environment %q) and what the door runs as %+v", argv, handed, typed, want, behind)
+		}
+	}
+	var walk func(depth int, argv []string)
+	walk = func(depth int, argv []string) {
+		check(argv)
+		if depth > 0 && !t.Failed() {
+			for _, w := range words {
+				walk(depth-1, append(slices.Clip(argv), w))
+			}
+		}
+	}
+	walk(4, []string{"run"})
+	walk(4, []string{"exec"})
+	// The control: the door took command lines, some of them changed by the client.
+	if taken == 0 || changed == 0 {
+		t.Fatalf("the control: the door took %d command lines, %d of them changed by the client", taken, changed)
+	}
+}
+
+// composeRead is how compose reads a run's or an exec's words: its variables as given (a name
+// alone still alone), its service and command (args), and two more of its flags.
+type composeRead struct {
+	envs, args []string
+	noTTY      bool
+	workdir    string
+	ok         bool
+}
+
+// composeReads is compose's reading of argv (a run or an exec, the verb first), as pflag
+// parses a command's flags that are not interspersed (compose 5.5's run and exec): of its
+// flags only -e, --env, -T, -w and --workdir, any other an error (ok unset). Checked against
+// pflag 1.0.10 itself, on compose's own flag sets, over every command line of four of the
+// words TestDoorTakesARunsWordsAsComposeReadsThem walks and a dozen more.
+func composeReads(argv []string) (r composeRead) {
+	for i := 1; i < len(argv); i++ {
+		s := argv[i]
+		switch {
+		// The service: it and what follows are no flags.
+		case len(s) < 2 || s[0] != '-':
+			r.args, r.ok = append(r.args, argv[i:]...), true
+			return r
+		case s == "--":
+			r.args, r.ok = append(r.args, argv[i+1:]...), true
+			return r
+		case s[1] == '-':
+			name, value, has := strings.Cut(s[2:], "=")
+			if name != "env" && name != "workdir" {
+				return composeRead{}
+			}
+			if !has {
+				if i++; i == len(argv) {
+					return composeRead{}
+				}
+				value = argv[i]
+			}
+			if name == "env" {
+				r.envs = append(r.envs, value)
+			} else {
+				r.workdir = value
+			}
+		default:
+			// Shorthands, one after another: a flag's value is what follows an =, else for one
+			// that takes a value the rest of the word, else the next word.
+			for sh := s[1:]; sh != ""; {
+				c, value := sh[0], ""
+				switch {
+				case c != 'e' && c != 'w' && c != 'T':
+					return composeRead{}
+				case len(sh) > 2 && sh[1] == '=':
+					value, sh = sh[2:], ""
+				case c == 'T':
+					value, sh = "true", sh[1:]
+				case len(sh) > 1:
+					value, sh = sh[1:], ""
+				default:
+					if i++; i == len(argv) {
+						return composeRead{}
+					}
+					value, sh = argv[i], ""
+				}
+				switch c {
+				case 'e':
+					r.envs = append(r.envs, value)
+				case 'w':
+					r.workdir = value
+				case 'T':
+					b, err := strconv.ParseBool(value)
+					if err != nil {
+						return composeRead{}
+					}
+					r.noTTY = b
+				}
+			}
+		}
+	}
+	r.ok = true
+	return r
+}
+
 // A project user's `docker compose --help` (or -h) before the verb is compose's own help,
 // which no daemon is behind: it goes to the real docker, as a verb's own help does.
 func TestDoorClientGivesComposesOwnHelp(t *testing.T) {
