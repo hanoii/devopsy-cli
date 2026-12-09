@@ -16,6 +16,7 @@ import (
 	"sync"
 	"syscall"
 
+	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/pathlock"
@@ -198,8 +199,12 @@ func (s *doorSide) judge(config string, file map[string]any, profiles, dir strin
 // an unlinked file, so nothing of a project's environment stays on disk, with no .env,
 // in the release it says it is from, since devopsy reads compose's working_dir.
 func (s *doorSide) compose(config string, file map[string]any, profiles, dir string, argv []string) int {
-	// Out of the file before anything reads it: the values of what exec or run names alone.
-	values, err := door.TakeEnvValues(file)
+	if len(argv) == 0 {
+		return s.refused(errors.New("refused: no compose command"))
+	}
+	// Out of the file before anything reads it: the values of what exec or run names alone,
+	// for compose's environment, the door's and DOCKER_CONFIG (composeEnv).
+	values, err := door.TakeEnvValues(file, s.env)
 	if err != nil {
 		return s.refused(err)
 	}
@@ -253,11 +258,11 @@ func (s *doorSide) compose(config string, file map[string]any, profiles, dir str
 	// handed over and nothing else, never the project's .env.
 	envFile := "/dev/null"
 	if len(values) > 0 {
-		data, err := door.EnvFile(values, env)
-		if err != nil {
-			return s.refused(err)
+		var b strings.Builder
+		for _, k := range slices.Sorted(maps.Keys(values)) {
+			b.WriteString(cli.DotenvLine(k, values[k]) + "\n")
 		}
-		efd, err := unlinkedFile(data)
+		efd, err := unlinkedFile([]byte(b.String()))
 		if err != nil {
 			return s.refused(err)
 		}

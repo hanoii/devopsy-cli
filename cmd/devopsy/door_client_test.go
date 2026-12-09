@@ -490,18 +490,15 @@ func handedValues(t *testing.T, asked string) map[string]string {
 // The values handed over are the client's alone: a project's compose file may hold a top-level
 // x-devopsy-env of its own (an anchor), which compose's render keeps as it keeps every x- key,
 // and the door is handed no value but those of the variables the command names alone, none for
-// a command naming none.
-// BUG: the client hands its values under a key of the project's own namespace and writes it
-// only when it has values (withEnvValues), so a project's own x-devopsy-env reaches the door
-// under that key as values handed over: the door refuses every compose command of that project
-// (up, ps, logs, down) as "a value of no variable it names", a judge passing its up all the same.
+// a command naming none, under a key compose never renders (door.EnvValuesKey).
 func TestDoorClientHandsNoValuesOfTheProjects(t *testing.T) {
 	t.Parallel()
 	if syscall.Access(dockerSocket, 2) == nil {
 		t.Skip("this user reaches Docker's socket: its docker is no door")
 	}
 	run := fakeDoorClient(t)
-	// As compose 5.5 renders `x-devopsy-env: &devopsy-env {APP_ENV: prod}` used by a service.
+	// As compose 5.5 renders `x-devopsy-env: &devopsy-env {APP_ENV: prod}` used by a service:
+	// a key of the project's own, never the door's.
 	render := []string{`FAKE_RENDER={"name":"shop-prod","x-devopsy-env":{"APP_ENV":"prod"},"services":{"web":{"image":"busybox:1.37","environment":{"APP_ENV":"prod"}}}}`}
 	for _, args := range []string{"up -d", "ps", "run --rm -e APP_ENV web true"} {
 		door, real, out := run(render, append([]string{"compose"}, strings.Fields(args)...)...)
@@ -579,11 +576,7 @@ func TestDoorClientGivesANamedVariableItsValueFromAFileOfVariables(t *testing.T)
 // WithEnvFiles and WithDotEnv again after WithConfigFileEnv and WithDefaultConfigPath): the .env
 // beside a compose file COMPOSE_FILE names, or one a parent directory holds, and with
 // COMPOSE_ENV_FILES set empty the project directory's .env, since compose splits it dropping
-// empty names (strings.FieldsFunc).
-// BUG: composeEnvironment takes the working directory's .env alone when no -f or
-// --project-directory is given, and splits COMPOSE_ENV_FILES keeping an empty name, which reads
-// as the directory: the first drops the variable, compose giving it its value, the second fails
-// the command, compose running it. Both checked against compose 5.5 by `config --environment`.
+// empty names (strings.FieldsFunc). Both checked against compose 5.5 by `config --environment`.
 func TestDoorClientFindsTheFileOfVariablesComposeReads(t *testing.T) {
 	t.Parallel()
 	if syscall.Access(dockerSocket, 2) == nil {

@@ -1938,9 +1938,26 @@ func TestDoorComposeHandsThePinnedFile(t *testing.T) {
 	}
 }
 
+// A compose request with no verb is refused, never run: the door reads its verb before
+// CheckVerb would say it has none, and a panic there exits 2, which its caller reads as a
+// refusal with no words. In a helper process (doorComposeHelper).
+func TestDoorComposeWithNoVerbIsRefused(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	doorImageFake(t, dir)
+	write(t, filepath.Join(dir, "sudo"), "#!/bin/sh\nshift 5\n[ \"$1\" = real ] || exit 1\nprintf '%s\\n' \"$2\"\n", 0o755)
+	c := exec.Command(os.Args[0], "-test.run", "^$")
+	c.Env = append(os.Environ(), "DEVOPSY_TEST_DOOR_COMPOSE="+dir, "DEVOPSY_TEST_DOOR_VERB=", "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	out, err := c.CombinedOutput()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 || strings.Contains(string(out), "ARGS: ") || !strings.Contains(string(out), "no compose command") {
+		t.Errorf("a compose request with no verb (%v):\n%s", err, out)
+	}
+}
+
 // The values of what exec or run names alone (-e NAME) reach compose in a file of variables
-// the door writes, never on its command line: compose's parser gives each back as it is,
-// whatever its quotes, backslashes, dollars or line breaks, and the file holds nothing else.
+// the door writes, never on its command line: compose's parser gives each back as it is, and
+// the file holds nothing else.
 // A value of no variable the command names alone, a name alone with no value, a name the
 // door's own environment sets (which compose would read first) and one TakeEnvValues refuses
 // are refused, and compose does not run. In a helper process (doorComposeHelper), since the door
@@ -1970,11 +1987,9 @@ func TestDoorComposeHandsTheValuesInAFileOfVariables(t *testing.T) {
 		out, err := c.CombinedOutput()
 		return string(out), err
 	}
-	values := map[string]string{
-		"QUOTES": `a "b" 'c' \' \"`, "DOLLARS": "$HOME ${PATH:-x} $$ \\$", "LINES": "one\ntwo\r\nthree\\n", "TRAILING": `x\`,
-		"SPACES": "  # not a comment  ", "EMPTY": "", "TAB": "\tv",
-	}
-	verb := "run --rm -T -e QUOTES --env DOLLARS -e=LINES --env=TRAILING -e SPACES -e EMPTY -e TAB web true"
+	// Quoting itself is cli.DotenvLine's (TestDotenvLineRoundTrip): here, that it reaches compose.
+	values := map[string]string{"QUOTES": `a "b" 'c' \' $HOME # not a comment`, "LINES": "one\ntwo", "EMPTY": ""}
+	verb := "run --rm -T -e QUOTES --env=LINES -e EMPTY web true"
 	out, err := run(verb, values)
 	_, rest, ok := strings.Cut(out, "ENVFILE<<\n")
 	envFile, _, ok2 := strings.Cut(rest, ">>ENVFILE\n")
@@ -2012,10 +2027,7 @@ func TestDoorComposeHandsTheValuesInAFileOfVariables(t *testing.T) {
 
 // A value handed over for a name the door's own environment sets is refused before the vets
 // run, as every check runs before what it protects changes: a vet writes on the user's behalf
-// (its bumps, its own records) for a start the door has not refused.
-// BUG: EnvFile refuses such a name only after startChecks (the vets, their bumps and the seals)
-// and bindEntries, though the names it refuses are the door's environment, known at the
-// request's start: `run -e PATH` runs the vet, then is refused.
+// (its bumps, its own records) for a start the door has not refused (door.TakeEnvValues).
 func TestDoorRefusesTheDoorsOwnNameBeforeTheVets(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -2049,13 +2061,9 @@ func TestDoorRefusesTheDoorsOwnNameBeforeTheVets(t *testing.T) {
 	}
 }
 
-// A judge takes the values handed over (door.EnvValuesKey) as the start it judges does, so it
-// passes nothing that start refuses and no vet reads a value: its `up` names no variable alone,
-// which refuses a file holding any.
-// BUG: only a compose request takes the values out of the file (doorSide.compose). A judge
-// leaves them under their key, which CheckFile passes as an extension (x-): it exits 0 for a
-// file whose `up` is refused, a refusal a release then meets after its switch, and its vet
-// reads the values on its stdin.
+// A judge refuses a file holding values handed over (door.EnvValuesKey) as the start it judges
+// does, so it passes nothing that start refuses and no vet reads a value: its `up` names no
+// variable alone, and CheckFile refuses the key, which is no compose key nor an extension.
 func TestDoorJudgeTakesTheValuesAsItsStartDoes(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

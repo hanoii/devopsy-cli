@@ -503,10 +503,12 @@ loop:
 
 // composeEnvironment is the environment compose resolves a variable in for global, its global
 // flags, and environ, its own environment: environ, then its files of variables (--env-file,
-// else COMPOSE_ENV_FILES, else the .env of its project directory), by compose's own library.
+// else COMPOSE_ENV_FILES, else the .env of its project directory, read again once its compose
+// file is found, by COMPOSE_FILE or in a parent directory), by compose's own library in the
+// order compose 5.5 loads them (toProjectOptions).
 func composeEnvironment(global, environ []string) (map[string]string, error) {
 	var configs, files []string
-	var opts []composecli.ProjectOptionsFn
+	dir := ""
 	for i := 0; i < len(global); i++ {
 		name, value, valued := strings.Cut(global[i], "=")
 		if !valued && slices.Contains(cli.ComposeGlobalValueFlags, name) && i+1 < len(global) {
@@ -519,13 +521,15 @@ func composeEnvironment(global, environ []string) (map[string]string, error) {
 		case "--env-file":
 			files = append(files, value)
 		case "--project-directory":
-			opts = append(opts, composecli.WithWorkingDirectory(value))
+			dir = value
 		}
 	}
 	if v, ok := envLookup(environ, "COMPOSE_ENV_FILES"); ok && len(files) == 0 {
-		files = strings.Split(v, ",")
+		files = strings.FieldsFunc(v, func(r rune) bool { return r == ',' })
 	}
-	o, err := composecli.NewProjectOptions(configs, append(opts, composecli.WithEnv(environ), composecli.WithEnvFiles(files...), composecli.WithDotEnv)...)
+	o, err := composecli.NewProjectOptions(configs, composecli.WithWorkingDirectory(dir), composecli.WithEnv(environ),
+		composecli.WithEnvFiles(files...), composecli.WithDotEnv, composecli.WithConfigFileEnv, composecli.WithDefaultConfigPath,
+		composecli.WithEnvFiles(files...), composecli.WithDotEnv)
 	if err != nil {
 		return nil, err
 	}
