@@ -535,6 +535,48 @@ func TestDoorClientGivesANamedVariableItsValueFromAFileOfVariables(t *testing.T)
 	}
 }
 
+// A variable exec or run names alone takes its value from the file of variables compose itself
+// reads, which compose 5.5 chooses after it found its compose file (toProjectOptions applies
+// WithEnvFiles and WithDotEnv again after WithConfigFileEnv and WithDefaultConfigPath): the .env
+// beside a compose file COMPOSE_FILE names, or one a parent directory holds, and with
+// COMPOSE_ENV_FILES set empty the project directory's .env, since compose splits it dropping
+// empty names (strings.FieldsFunc).
+// BUG: composeEnvironment takes the working directory's .env alone when no -f or
+// --project-directory is given, and splits COMPOSE_ENV_FILES keeping an empty name, which reads
+// as the directory: the first drops the variable, compose giving it its value, the second fails
+// the command, compose running it. Both checked against compose 5.5 by `config --environment`.
+func TestDoorClientFindsTheFileOfVariablesComposeReads(t *testing.T) {
+	t.Parallel()
+	if syscall.Access(dockerSocket, 2) == nil {
+		t.Skip("this user reaches Docker's socket: its docker is no door")
+	}
+	run := fakeDoorClient(t)
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "compose.yaml"), "services:\n  web:\n    image: busybox:1.37\n", 0o644)
+	write(t, filepath.Join(dir, ".env"), "IN_DOTENV=from-dotenv\n", 0o644)
+	for _, tt := range []struct {
+		env  []string
+		args string
+	}{
+		{[]string{"COMPOSE_FILE=" + filepath.Join(dir, "compose.yaml")}, "run -e IN_DOTENV web true"},
+		{[]string{"COMPOSE_ENV_FILES="}, "--project-directory " + dir + " run -e IN_DOTENV web true"},
+	} {
+		door, real, out := run(tt.env, append([]string{"compose"}, strings.Fields(tt.args)...)...)
+		if !strings.Contains(door, "--door compose ") || real != "" {
+			t.Errorf("%q docker compose %s: the door was not asked (asked %q, real docker %q):\n%s", tt.env, tt.args, door, real, out)
+			continue
+		}
+		if got := handedValues(t, door); !maps.Equal(got, map[string]string{"IN_DOTENV": "from-dotenv"}) {
+			t.Errorf("%q docker compose %s: the door was handed %q, compose's own value IN_DOTENV=from-dotenv", tt.env, tt.args, got)
+		}
+	}
+	// The control: with the file named, the client finds the value.
+	door, _, out := run(nil, "compose", "--env-file", filepath.Join(dir, ".env"), "run", "-e", "IN_DOTENV", "web", "true")
+	if !strings.Contains(door, "--door compose ") || handedValues(t, door)["IN_DOTENV"] != "from-dotenv" {
+		t.Fatalf("the control: the value of a file named was not handed on: %q\n%s", door, out)
+	}
+}
+
 // The client and the door together read exec's and run's words as compose does: of every
 // command line of up to four of these words, each one the door takes from the client
 // (composeEnvNamed, then door.CheckVerb) gives compose behind the door the variables compose
