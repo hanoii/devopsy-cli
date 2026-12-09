@@ -452,6 +452,34 @@ func TestDoorClientGivesANamedVariableItsValue(t *testing.T) {
 	}
 }
 
+// Only exec and run have -e and --env: any other verb's -e=NAME or --env=NAME is no flag of
+// compose's, which refuses the command for it, so the client hands the word on as typed and
+// the door refuses it too.
+//
+// The bug: composeEnvNamed reads the = form whatever the verb. A NAME the caller has not set
+// is dropped, and the door runs the command without the word (`down -e=NAME -v` takes the
+// volumes down, where compose says unknown flag), as for a global flag the door does not take
+// (--dry-run), which the client refuses for that reason. A NAME it has set gets its value in a
+// word the door then refuses, so the value is said in the refusal and kept in refused.log.
+func TestDoorClientLeavesAVerbWithoutEnvItsWords(t *testing.T) {
+	t.Parallel()
+	if syscall.Access(dockerSocket, 2) == nil {
+		t.Skip("this user reaches Docker's socket: its docker is no door")
+	}
+	run := fakeDoorClient(t)
+	for _, args := range []string{
+		"up -d --env=UNSET",
+		"down -e=UNSET -v",
+		"up -e=FOO -d",
+		"logs --env=FOO web",
+	} {
+		door, real, out := run([]string{"FOO=a b"}, append([]string{"compose"}, strings.Fields(args)...)...)
+		if !strings.Contains(door, "--door compose ") || !strings.HasSuffix(door, " "+args) || real != "" {
+			t.Errorf("docker compose %s: the door was asked %q, want it to end %q (real docker %q):\n%s", args, door, " "+args, real, out)
+		}
+	}
+}
+
 // A project user's `docker compose --help` (or -h) before the verb is compose's own help,
 // which no daemon is behind: it goes to the real docker, as a verb's own help does.
 func TestDoorClientGivesComposesOwnHelp(t *testing.T) {
