@@ -571,6 +571,39 @@ func TestDoorClientGivesANamedVariableItsValueFromAFileOfVariables(t *testing.T)
 	}
 }
 
+// The door runs the profiles compose would: --profile's, else COMPOSE_PROFILES in compose's
+// project environment, the caller's own first, then the .env of its project directory, its
+// names trimmed and an empty one dropped (compose's WithDefaultProfiles), all checked against
+// compose 5.5 by `docker compose config --services`.
+func TestDoorClientTakesTheProfilesComposeDoes(t *testing.T) {
+	t.Parallel()
+	if syscall.Access(dockerSocket, 2) == nil {
+		t.Skip("this user reaches Docker's socket: its docker is no door")
+	}
+	run := fakeDoorClient(t)
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "compose.yaml"), "services:\n  web:\n    image: busybox:1.37\n", 0o644)
+	write(t, filepath.Join(dir, ".env"), "COMPOSE_PROFILES=\" p1 , ,p2\"\n", 0o644)
+	for _, c := range []struct {
+		env  []string
+		args string
+		want string
+	}{
+		{nil, "up -d", "p1,p2"},
+		{[]string{"COMPOSE_PROFILES=p3"}, "up -d", "p3"},
+		{[]string{"COMPOSE_PROFILES=p3"}, "--profile p4 up -d", "p4"},
+		{nil, "--profile p4 --profile=p5 up -d", "p4,p5"},
+	} {
+		door, real, out := run(c.env, append([]string{"compose", "--project-directory", dir}, strings.Fields(c.args)...)...)
+		// The door's words: --door compose <config> <file> <profiles> <directory> <verb>...
+		_, ask, ok := strings.Cut(door, "--door compose ")
+		words := strings.Split(ask, " ")
+		if !ok || real != "" || len(words) < 4 || words[2] != c.want {
+			t.Errorf("%q docker compose %s: the door was asked %q, want the profiles %q (real docker %q):\n%s", c.env, c.args, door, c.want, real, out)
+		}
+	}
+}
+
 // A variable exec or run names alone takes its value from the file of variables compose itself
 // reads, which compose 5.5 chooses after it found its compose file (toProjectOptions applies
 // WithEnvFiles and WithDotEnv again after WithConfigFileEnv and WithDefaultConfigPath): the .env

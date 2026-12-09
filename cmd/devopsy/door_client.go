@@ -432,8 +432,8 @@ func dockerConfig() string {
 var composeLone = []string{"--compatibility", "--all-resources"}
 
 // composeAsk is a compose command of a project user's as the door takes it: compose's global
-// flags that change what renders (global), the profiles asked (profiles, COMPOSE_PROFILES
-// first), compose's project directory (dir), what follows the flags (rest, its verb first) and
+// flags that change what renders (global), the profiles asked (profiles: --profile's, else
+// COMPOSE_PROFILES in compose's project environment), compose's project directory (dir), what follows the flags (rest, its verb first) and
 // the values of the variables it names alone (values, composeEnvNamed).
 type composeAsk struct {
 	global, profiles []string
@@ -452,9 +452,6 @@ type composeAsk struct {
 // the door gets the verb and what follows it, so it would run the command without.
 func readComposeAsk(args, environ []string, dir string) (a composeAsk, help bool, err error) {
 	a.profiles, a.dir = []string{}, dir
-	if p := envValueOf(environ, "COMPOSE_PROFILES"); p != "" {
-		a.profiles = append(a.profiles, p)
-	}
 	i := 0
 loop:
 	for i < len(args) {
@@ -487,18 +484,38 @@ loop:
 			break loop
 		}
 	}
+	// Compose's project environment, loaded once when a profile or a variable needs it.
 	var env map[string]string
-	a.rest, a.values = composeEnvNamed(args[i:], func(key string) (string, bool) {
+	var envErr error
+	load := func() {
 		if env == nil {
-			if env, err = a.composeEnvironment(environ); err != nil {
+			if env, envErr = a.composeEnvironment(environ); envErr != nil {
 				env = map[string]string{}
 			}
 		}
+	}
+	a.rest, a.values = composeEnvNamed(args[i:], func(key string) (string, bool) {
+		load()
 		v, ok := env[key]
 		return v, ok
 	})
-	if err != nil {
-		return a, false, fmt.Errorf("the variables of docker compose: %w", err)
+	if envErr != nil {
+		return a, false, fmt.Errorf("the variables of docker compose: %w", envErr)
+	}
+	// --profile replaces COMPOSE_PROFILES, as compose's WithDefaultProfiles does. With no
+	// environment to load (no compose file found, as for a whole project's down by its name),
+	// compose's own environment's alone: what renders then fails in compose's own words.
+	if len(a.profiles) == 0 {
+		load()
+		p, ok := env["COMPOSE_PROFILES"]
+		if !ok {
+			p = envValueOf(environ, "COMPOSE_PROFILES")
+		}
+		for _, name := range strings.Split(p, ",") {
+			if name = strings.TrimSpace(name); name != "" {
+				a.profiles = append(a.profiles, name)
+			}
+		}
 	}
 	return a, false, nil
 }
