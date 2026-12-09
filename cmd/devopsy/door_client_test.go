@@ -23,6 +23,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
+	"github.com/hanoii/devopsy-cli/internal/testfile"
 )
 
 // Every ask of the door is bounded, its wait for the answer ended at its within (doorAnswered,
@@ -83,8 +84,12 @@ func TestDoorAskPassesTheCallersEndOn(t *testing.T) {
 	if err := os.Symlink(binary, filepath.Join(bin, "docker")); err != nil {
 		t.Fatal(err)
 	}
-	started, ended := filepath.Join(dir, "started"), filepath.Join(dir, "ended")
-	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\ntrap 'echo $$ >"+ended+"; exit 143' TERM\ntouch "+started+"\nsleep 60 &\nwait\n", 0o755)
+	started, ended, reaped := filepath.Join(dir, "started"), filepath.Join(dir, "ended"), filepath.Join(dir, "reaped")
+	// The door ends once its caller was reaped, as a real one ends what it runs (a vet) first:
+	// the caller then ends by its own SIGTERM whichever member of the group the signal reaches
+	// first. macOS signals a group's members one at a time, and a door that exited at once
+	// had the caller exit 1 on its failure before the caller's own signal came.
+	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\n"+testfile.Waits+"trap 'echo $$ >"+ended+"; waitFor "+reaped+" 10; exit 143' TERM\ntouch "+started+"\nsleep 60 &\nwait\n", 0o755)
 	write(t, filepath.Join(real, "docker"), "#!/bin/sh\necho '{\"name\":\"project\",\"services\":{}}'\n", 0o755)
 	c := exec.Command(binary, "--check-start")
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -100,6 +105,7 @@ func TestDoorAskPassesTheCallersEndOn(t *testing.T) {
 		t.Fatal(err)
 	}
 	err := c.Wait()
+	write(t, reaped, "", 0o644)
 	var ee *exec.ExitError
 	if !errors.As(err, &ee) || ee.Sys().(syscall.WaitStatus).Signal() != syscall.SIGTERM {
 		t.Errorf("the caller did not end by its SIGTERM: %v", err)
