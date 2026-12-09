@@ -9,6 +9,7 @@ import (
 	"net"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -84,6 +85,32 @@ func service(t *testing.T, serve func(*net.TCPConn)) int {
 		}
 	}()
 	return ln.Addr().(*net.TCPAddr).Port
+}
+
+// refusingPort is a port of 127.0.0.1 that refuses every connection for the test's life: a
+// socket bound to it that never listens holds it, where a listener closed to free its port
+// left it to the next listen, the forward's own among them, whose relay then dialed its own
+// operator's listener, a stream for each connection up to MaxStreams and no reset.
+func refusingPort(t *testing.T) int {
+	t.Helper()
+	syscall.ForkLock.RLock()
+	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_STREAM, 0)
+	if err == nil {
+		syscall.CloseOnExec(fd)
+	}
+	syscall.ForkLock.RUnlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = syscall.Close(fd) })
+	if err := syscall.Bind(fd, &syscall.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}}); err != nil {
+		t.Fatal(err)
+	}
+	sa, err := syscall.Getsockname(fd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sa.(*syscall.SockaddrInet4).Port
 }
 
 func dial(t *testing.T, addr string) *net.TCPConn {
@@ -228,9 +255,7 @@ func TestForwardStalledReaderHoldsOnlyItsStream(t *testing.T) {
 // forward goes on.
 func TestForwardRefusedStream(t *testing.T) {
 	t.Parallel()
-	ln, _ := net.Listen("tcp", "127.0.0.1:0")
-	port := ln.Addr().(*net.TCPAddr).Port
-	ln.Close()
+	port := refusingPort(t)
 	reasons := make(chan byte, 1)
 	addr, relayErr, _, _ := forward(t, port, time.Second, func(_ uint32, r byte) { reasons <- r })
 	// The reset may reach the client while its dial completes.
