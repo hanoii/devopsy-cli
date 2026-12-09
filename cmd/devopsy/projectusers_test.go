@@ -483,15 +483,16 @@ func TestProjectUsersAddWarnsOfProcessesShown(t *testing.T) {
 // --project-users add's last line names the user and its entry, and whether it was there
 // already, a second add being no failure (it finishes a cut add, brings back a removed user);
 // while the user has no key, the ways to its keys: adding one in words, a key's file being the
-// operator's to name, on the server as typed when the session named it, and keyWays' pairs (made
-// and added as the deploy user, or made without a target) and a restricted one for CI as commands
-// by that address, in words with no address known but the pair made without a target, which
-// needs none.
+// operator's to name, by the address as typed when the session named it, then keyWays' pairs
+// (made and added as the deploy user, or made without a target), the first after an "or", and a
+// restricted one for CI. With no address known each hint that needs one says it in words, the
+// CI one too, never "the same way" after the pair made without a target, where --for is
+// refused; that pair stays a command, which needs none.
 func TestProjectUsersAddSaysTheWayToKeys(t *testing.T) {
 	t.Parallel()
 	way := "devopsy: | it has no key yet: add each public key's file with --ssh-keys --for shop add"
 	without := "devopsy: | or a pair made without a target, its public half for whoever holds the deploy user's key to add:\ndevopsy: | $ devopsy --ssh-keys-generate devopsy-shop\n"
-	generate := "devopsy: | a pair for it, its public half added as the deploy user:\ndevopsy: | $ devopsy @devopsy@one: --ssh-keys-generate --for shop\n" + without +
+	generate := "devopsy: | or a pair for it, its public half added as the deploy user:\ndevopsy: | $ devopsy @devopsy@one: --ssh-keys-generate --for shop\n" + without +
 		"devopsy: | or a restricted one, for CI:\ndevopsy: | $ devopsy @devopsy@one: --ssh-keys-generate --for shop --restricted\n"
 	for _, c := range []struct {
 		ref       string
@@ -500,9 +501,9 @@ func TestProjectUsersAddSaysTheWayToKeys(t *testing.T) {
 		want      string
 	}{
 		{"devopsy@one:", false, false, "", "devopsy: project user devopsy-shop for shop, its entry in /e\n" + way + ", by this server's address\n" + generate},
-		{"", false, false, "", "devopsy: project user devopsy-shop for shop, its entry in /e\n" + way + "\n" +
-			"devopsy: | a pair for it, its public half added as the deploy user, with --ssh-keys-generate --for shop from the operator's machine, by the deploy user's address\n" + without +
-			"devopsy: | or a restricted one, for CI, with --ssh-keys-generate --for shop --restricted, the same way\n"},
+		{"", false, false, "", "devopsy: project user devopsy-shop for shop, its entry in /e\n" + way + ", by the deploy user's address\n" +
+			"devopsy: | or a pair for it, its public half added as the deploy user, with --ssh-keys-generate --for shop from the operator's machine, by the deploy user's address\n" + without +
+			"devopsy: | or a restricted one, for CI, with --ssh-keys-generate --for shop --restricted from the operator's machine, by the deploy user's address\n"},
 		{"devopsy@one:", true, false, "", "devopsy: project user devopsy-shop for shop is there already, its entry in /e\n" + way + ", by this server's address\n" + generate},
 		{"devopsy@one:", true, true, "", "devopsy: project user devopsy-shop for shop is there already, its entry in /e\n"},
 		// One there with no id (added before devopsy gave ids) is given one, and that is said.
@@ -513,21 +514,6 @@ func TestProjectUsersAddSaysTheWayToKeys(t *testing.T) {
 		if out.String() != c.want {
 			t.Errorf("%+v: said %q, want %q", c, out.String(), c.want)
 		}
-	}
-}
-
-// With no address known, the CI hint says in words by which address its command runs: the
-// hint before it is keyWays' pair made without a target, so "the same way" there reads as
-// without one, where --for is refused (a usage error). Fails: sayAdded's CI hint ends "the same
-// way" right after the no-target command (review round 1 of feat/ssh-setup).
-func TestProjectUsersAddCIHintNamesItsAddress(t *testing.T) {
-	t.Parallel()
-	var out bytes.Buffer
-	sayAdded(report.New(&out, false, 0), "devopsy-shop", "shop", "/e", "", false, false, "")
-	lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
-	ci := lines[len(lines)-1]
-	if !strings.Contains(ci, "--restricted") || !strings.Contains(ci, "address") {
-		t.Errorf("the CI hint names no address:\n%s", out.String())
 	}
 }
 

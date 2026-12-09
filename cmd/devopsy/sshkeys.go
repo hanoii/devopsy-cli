@@ -540,18 +540,27 @@ func offeredWhenTold(out string) []report.Remedy {
 	return []report.Remedy{report.Hint("ssh offers it only when told: an IdentityFile line for it under the server's Host block in ~/.ssh/config, or in this session's agent:", "ssh-add "+remote.QuoteWord(out))}
 }
 
-// keyWays are the ways to a key for project's user, for a site to say: a pair made and its
-// public half added as the deploy user, by deploy, that user's address on the server ("" says it
-// in words), or a pair made without a target, its public half for whoever holds the deploy
-// user's key to add.
-func keyWays(project, deploy string) []report.Remedy {
-	generate := "--ssh-keys-generate --for " + project
-	added := report.Hint("a pair for it, its public half added as the deploy user, with " + generate + " " + vocab.Operator.From + ", by the deploy user's address")
-	if deploy != "" {
-		added = report.Hint("a pair for it, its public half added as the deploy user:", "devopsy @"+deploy+" "+generate)
+// keyWays are the ways to a key for project's user, for a site to say, after one of its own
+// with more (the first then starting with "or"): a pair made and its public half added as the
+// deploy user (asDeployUser, by deploy), or a pair made without a target, its public half for
+// whoever holds the deploy user's key to add.
+func keyWays(project, deploy string, more bool) []report.Remedy {
+	pair := "a pair for it, its public half added as the deploy user"
+	if more {
+		pair = "or " + pair
 	}
-	return []report.Remedy{added,
+	return []report.Remedy{asDeployUser(deploy, pair, "--ssh-keys-generate --for "+project),
 		report.Hint("or a pair made "+vocab.NoTarget+", "+deployUserAdds+":", "devopsy --ssh-keys-generate "+door.UserOf(project))}
+}
+
+// asDeployUser is the hint way, a devopsy command run as the deploy user (command, what
+// follows the address): by deploy, that user's address on the server, or with none known ("")
+// in words, the command never copied without the address it needs.
+func asDeployUser(deploy, way, command string) report.Remedy {
+	if deploy == "" {
+		return report.Hint(way + ", with " + command + " " + vocab.Operator.From + ", by the deploy user's address")
+	}
+	return report.Hint(way+":", "devopsy @"+deploy+" "+command)
 }
 
 // targetRef is how the user named the target, for usage lines and

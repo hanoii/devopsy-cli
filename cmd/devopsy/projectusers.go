@@ -662,10 +662,8 @@ func leftGroupID(group, who string) (gid int, left bool, err error) {
 // sayAdded says on l that add made project's user who, its entry at entry, or that it was there
 // already (had: its entry and its Unix user), or, gave not "", that it gave one there its id
 // gave (it had none, added before devopsy gave ids), with the ways to its keys while it has none
-// (keys), on ref as typed when there is one: adding a key in words, its file being the
-// operator's to name, then keyWays' pairs and a restricted one for CI as commands, in words
-// with no address known (keyWays' pair made without a target staying a command, which needs
-// none).
+// (keys), by ref, the deploy user's address as typed, or in words with none: adding a key, its
+// file being the operator's to name, then keyWays' pairs and a restricted one for CI.
 func sayAdded(l *report.Logger, who, project, entry, ref string, had, keys bool, gave string) {
 	msg := "project user " + who + " for " + project + ", its entry in " + entry
 	switch {
@@ -676,18 +674,14 @@ func sayAdded(l *report.Logger, who, project, entry, ref string, had, keys bool,
 	}
 	var remedies []report.Remedy
 	if !keys {
-		// The ways to a key (keyWays), as the deploy user by the session's address, then CI's.
-		way := "it has no key yet: add each public key's file with --ssh-keys --for " + project + " add"
-		ci, restricted := "or a restricted one, for CI", "--ssh-keys-generate --for "+project+" --restricted"
+		// The ways to a key: each public key's file added, keyWays' pairs, then CI's.
+		by := ", by this server's address"
 		if ref == "" {
-			remedies = append(remedies, report.Hint(way))
-			remedies = append(remedies, keyWays(project, "")...)
-			remedies = append(remedies, report.Hint(ci+", with "+restricted+", the same way"))
-		} else {
-			remedies = append(remedies, report.Hint(way+", by this server's address"))
-			remedies = append(remedies, keyWays(project, ref)...)
-			remedies = append(remedies, report.Hint(ci+":", "devopsy @"+ref+" "+restricted))
+			by = ", by the deploy user's address"
 		}
+		remedies = append(remedies, report.Hint("it has no key yet: add each public key's file with --ssh-keys --for "+project+" add"+by))
+		remedies = append(remedies, keyWays(project, ref, true)...)
+		remedies = append(remedies, asDeployUser(ref, "or a restricted one, for CI", "--ssh-keys-generate --for "+project+" --restricted"))
 	}
 	l.Say(report.InfoLevel, msg, nil, remedies...)
 }

@@ -38,7 +38,7 @@ func runSSHConfig(t *remote.Target, args []string) int {
 		deploy = remote.AsUser(t.Host, login)
 	}
 	report.Say(report.InfoLevel, "no key file for "+user+" in ~/.ssh ("+strings.Join(remote.KeyFiles(user, host), ", ")+"): its Match block is commented out",
-		[]string{"a key ssh offers by itself (an agent's, ~/.ssh/id_*) needs no block"}, keyWays(door.ProjectOfUser(user), deploy)...)
+		[]string{"a key ssh offers by itself (an agent's, ~/.ssh/id_*) needs no block"}, keyWays(door.ProjectOfUser(user), deploy, false)...)
 	return 0
 }
 
