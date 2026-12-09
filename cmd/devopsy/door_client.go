@@ -458,7 +458,9 @@ loop:
 		arg := args[i]
 		switch {
 		case arg == "--profile" && i+1 < len(args):
-			a.profiles = append(a.profiles, args[i+1])
+			if err := a.profile(args[i+1]); err != nil {
+				return a, false, err
+			}
 			i += 2
 		case slices.Contains(cli.ComposeGlobalValueFlags, arg) && i+1 < len(args):
 			a.globalValue(arg, args[i+1])
@@ -470,7 +472,9 @@ loop:
 			name, value, valued := strings.Cut(arg, "=")
 			switch {
 			case valued && name == "--profile":
-				a.profiles = append(a.profiles, value)
+				if err := a.profile(value); err != nil {
+					return a, false, err
+				}
 			case valued && slices.Contains(cli.ComposeGlobalValueFlags, name):
 				a.globalValue(name, value)
 				a.global = append(a.global, arg)
@@ -502,8 +506,8 @@ loop:
 	if envErr != nil {
 		return a, false, fmt.Errorf("the variables of docker compose: %w", envErr)
 	}
-	// --profile replaces COMPOSE_PROFILES, as compose's WithDefaultProfiles does. With no
-	// environment to load (no compose file found, as for a whole project's down by its name),
+	// --profile replaces COMPOSE_PROFILES, as compose's WithDefaultProfiles does. With an
+	// environment that does not load (a .env that does not read or parse, a missing --env-file),
 	// compose's own environment's alone: what renders then fails in compose's own words.
 	if len(a.profiles) == 0 {
 		load()
@@ -518,6 +522,16 @@ loop:
 		}
 	}
 	return a, false, nil
+}
+
+// profile takes a --profile's value, one name to compose, its commas included, which the door's
+// list of profiles (comma-separated, profileArgs) cannot carry as one.
+func (a *composeAsk) profile(name string) error {
+	if strings.Contains(name, ",") {
+		return errors.New("docker compose --profile " + name + ": a profile whose name holds a comma is not taken for a project user, whose door takes the profiles as one list split at commas")
+	}
+	a.profiles = append(a.profiles, name)
+	return nil
 }
 
 // globalValue takes what a global flag of compose's with its value says of where compose

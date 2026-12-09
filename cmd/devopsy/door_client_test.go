@@ -607,8 +607,7 @@ func TestDoorClientTakesTheProfilesComposeDoes(t *testing.T) {
 // Compose takes a --profile's value as one name, its commas included: --profile p4,p5 is the
 // one profile "p4,p5", which takes neither p4's services nor p5's (only COMPOSE_PROFILES is a
 // list), checked against compose 5.5 by `docker compose --profile a,b config --services`.
-// Bug: the client joins the names with commas and the door splits them again (profileArgs), so
-// behind the door --profile p4,p5 runs the profiles p4 and p5, which compose alone leaves out.
+// The door's list of profiles is split at commas (profileArgs), so the client refuses the name.
 func TestDoorClientHandsAProfileWithACommaAsOneName(t *testing.T) {
 	t.Parallel()
 	if syscall.Access(dockerSocket, 2) == nil {

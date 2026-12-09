@@ -23,7 +23,7 @@ const (
 )
 
 // Compose's progress line: a resource and its state, the resource a kind
-// and its name, or at 2.33 a service's name alone (` cache Pulling`,
+// and its name, or at 2.39.3 a service's name alone (` cache Pulling`,
 // ` app  Built`).
 var (
 	composeDone = regexp.MustCompile(`^ ((Container|Network|Image|Volume) .*|[\w.-]+) +(Started|Healthy|Created|Running|Built|Pulled|Recreated|Unpaused|Resumed)\s*$`)

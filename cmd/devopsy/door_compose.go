@@ -209,6 +209,17 @@ func (s *doorSide) compose(config string, file map[string]any, profiles, dir str
 		return s.refused(err)
 	}
 	s.policy.EnvValues = values
+	// What only a compose at its floor runs as the door checks it, refused before anything of
+	// the start (a claim, a vet) changes, read under the environment compose then runs with.
+	if what := floorAsked(argv[0], file, values); what != "" {
+		env, err := s.composeEnv(config, argv[0] == "build")
+		if err != nil {
+			return s.refused(err)
+		}
+		if err := s.composeAtFloor(env, what); err != nil {
+			return s.refused(err)
+		}
+	}
 	c, code := s.startChecks(config, file, profiles, dir, argv, askCompose)
 	if c.answered || code != 0 {
 		return code
@@ -242,13 +253,6 @@ func (s *doorSide) compose(config string, file map[string]any, profiles, dir str
 			return s.refused(err)
 		}
 		env = append(slices.Clone(env), b...)
-		// Read under the build's own environment: Docker finds compose in
-		// $DOCKER_CONFIG/cli-plugins first, so another DOCKER_CONFIG may be another compose.
-		if door.HasContexts(file) {
-			if err := s.composeAtFloor(env, "a build with contexts"); err != nil {
-				return s.refused(err)
-			}
-		}
 		// Ahead of the file's descriptor, which the stopper would otherwise inherit.
 		if built, err = useBuilder(s.policy.Space, s.policy.Project, devopsyPath(), s.env, s.builderTiming()); err != nil {
 			return s.refused(fmt.Errorf("refused: %w", err))
@@ -258,9 +262,6 @@ func (s *doorSide) compose(config string, file map[string]any, profiles, dir str
 	// handed over and nothing else, never the project's .env.
 	envFile := "/dev/null"
 	if len(values) > 0 {
-		if err := s.composeAtFloor(env, "a variable named alone"); err != nil {
-			return s.refused(err)
-		}
 		var b strings.Builder
 		for _, k := range slices.Sorted(maps.Keys(values)) {
 			b.WriteString(cli.DotenvLine(k, values[k]) + "\n")
@@ -334,13 +335,27 @@ func doorLimits() error {
 	return nil
 }
 
+// floorAsked names what of verb's, its file and the values handed over only a compose at its
+// floor runs as the door checks it (composeAtFloor), "" for nothing.
+func floorAsked(verb string, file map[string]any, values map[string]string) string {
+	switch {
+	case len(values) > 0:
+		return "a variable named alone"
+	case verb == "build" && door.HasContexts(file):
+		return "a build with contexts"
+	}
+	return ""
+}
+
 // composeAtFloor refuses what, a request only a compose at its floor (dockerFloors) runs as
-// the door checked it, on the compose env runs below it or of a version it cannot read: one
-// before reads a build context service:<name> as a path in the project's directory, the
-// project user's to make, which its client then reads with the deploy user's rights, and takes
-// every name of a file of variables into its own environment, where compose and its libraries
-// read them as the deploy user's settings (a TZ naming a path opens that path). A server's
-// release checks the floor too, but a project user asks the door on any server it has.
+// the door checked it, on the compose env runs below it or of a version it cannot read (Docker
+// finds compose in $DOCKER_CONFIG/cli-plugins first, so another DOCKER_CONFIG may be another
+// compose): one before reads a build context service:<name> as a path in the project's
+// directory, the project user's to make, which its client then reads with the deploy user's
+// rights, and takes every name of a file of variables into its own environment, where compose
+// and its libraries read them as the deploy user's settings (a TZ naming a path opens that
+// path). A server's release checks the floor too, but a project user asks the door on any
+// server it has.
 func (s *doorSide) composeAtFloor(env []string, what string) error {
 	if err := floorError(dockerFloor(s.real, env, floorCompose)); err != nil {
 		return fmt.Errorf("refused: %s: %w", what, err)

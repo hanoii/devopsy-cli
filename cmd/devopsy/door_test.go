@@ -2069,9 +2069,6 @@ func TestDoorRefusesTheDoorsOwnNameBeforeTheVets(t *testing.T) {
 // every check runs before what it protects changes, and a claim and a vet write on the user's
 // behalf (the image read from its registry, copied, loaded and tagged; a vet's bumps and its
 // own records) for a start the door then refuses.
-// Bug: the door reads compose's version only where it writes the file of variables
-// (doorSide.compose, composeAtFloor), after the start's checks, so the claim is made and the
-// vets run before the refusal.
 func TestDoorRefusesAComposeBelowItsFloorBeforeTheVets(t *testing.T) {
 	t.Parallel()
 	private := "registry.example.com/blog/private"
