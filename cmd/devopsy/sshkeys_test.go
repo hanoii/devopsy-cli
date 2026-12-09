@@ -161,3 +161,53 @@ func TestSSHKeysGenerateAsksAPassphraseAtATerminal(t *testing.T) {
 		t.Errorf("CI's key has a passphrase: %v", err)
 	}
 }
+
+// A machine's pair made without a target under a project user's login is that user's key, as it
+// is with a target, where it goes to that user's keys or nowhere: its hint says to add it there,
+// with --for and that project. Fails: the first hint adds it to the deploy user's keys, and the
+// project user's keys come second, "with --for and the project" in words, the project read only
+// from a name ending in .ci (review round 2 of feat/ssh-setup). Followed, the deploy user's keys
+// hold the pair at ~/.ssh/devopsy-shop, which --ssh-config then names in devopsy-shop's Match
+// block with IdentitiesOnly: what the refusal with a target keeps from happening.
+func TestSSHKeysGenerateRestrictedForAProjectUsersNameWithoutATarget(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("ssh-keygen"); err != nil {
+		t.Skip("no ssh-keygen")
+	}
+	home := t.TempDir()
+	out, code := runDevopsy(t, t.TempDir(), []string{"HOME=" + home}, "--ssh-keys-generate", "--restricted", "devopsy-shop")
+	pub := filepath.Join(home, ".ssh", "devopsy-shop.pub")
+	if code != 0 || !strings.Contains(out, "--ssh-keys --for shop add "+pub+" --restricted") {
+		t.Errorf("a machine's pair named as project shop's user (%d): no hint adds it to that user's keys:\n%s", code, out)
+	}
+}
+
+// A pair made never costs another its private key: a name takes a dot, so one may end in .pub,
+// the file ssh-keygen writes the public half of the pair named without it to, asking nothing.
+// Either that name is refused, or the pair made under it outlives the next. Fails: mine.pub's
+// private key, ~/.ssh/mine.pub, is replaced by mine's public half without a word, the "exists"
+// check looking only at the private key's own path (review round 2 of feat/ssh-setup; no name
+// held a dot before the round-1 fix).
+func TestSSHKeysGenerateKeepsAPairNamedPub(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("ssh-keygen"); err != nil {
+		t.Skip("no ssh-keygen")
+	}
+	home := t.TempDir()
+	first := filepath.Join(home, ".ssh", "mine.pub")
+	out, code := runDevopsy(t, t.TempDir(), []string{"HOME=" + home}, "--ssh-keys-generate", "mine.pub")
+	if code != 0 {
+		// Refused: nothing made.
+		if _, err := os.Lstat(first); err == nil {
+			t.Errorf("mine.pub refused (%d) and made all the same:\n%s", code, out)
+		}
+		return
+	}
+	if err := exec.Command("ssh-keygen", "-y", "-P", "", "-f", first).Run(); err != nil {
+		t.Fatalf("mine.pub's private key does not open: %v\n%s", err, out)
+	}
+	out, code = runDevopsy(t, t.TempDir(), []string{"HOME=" + home}, "--ssh-keys-generate", "mine")
+	if err := exec.Command("ssh-keygen", "-y", "-P", "", "-f", first).Run(); err != nil {
+		t.Errorf("mine.pub's private key is gone once mine was made (%d): %v\n%s", code, err, out)
+	}
+}
