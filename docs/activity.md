@@ -219,7 +219,8 @@ left moved aside, its snapshots under the server's snapshot root) and
 frees its uid, ending `ok`, or `failed` in its `snapshots` or `uid`
 step; it goes on then even with its session gone, since it was
 confirmed. An environment made again while it ran (a release since)
-keeps its uid, and the destroy ends `ok` at `made-again`.
+keeps its uid, and the destroy ends `ok` at `made-again`, with a
+warning to the operator.
 While one runs, its file is beside the deploy user's `server.yaml`, in
 `activity/<project>.[<instance>.]<environment>/`, since the
 environment's directory goes; one cut off is ended `cut`, at `before`,

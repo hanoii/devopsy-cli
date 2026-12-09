@@ -36,7 +36,7 @@ func DestroyScript(t *Target, projectName string) string {
 	free := `act_ph=uid
 if [ -e "$base" ]; then
   act_at=` + activity.AtMadeAgain + `
-  devopsy --say info "$base was made again while this destroy ran: it keeps its uid" || :
+  devopsy --say warning "$base was made again while this destroy ran, a release since: it keeps its uid" ` + sayRemedies(report.Hint("to see what runs there now:", "devopsy @"+HintAddress(t)+" --status")) + ` || :
 else
   devopsy ` + FreeUIDsFlag + ` "$base" || { devopsy --say error "the uid of $base is not freed: its --destroy frees it when run again"; exit 1; }
 fi

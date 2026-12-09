@@ -678,7 +678,8 @@ func TestActivityOfADestroyKilledAroundItsRemoval(t *testing.T) {
 
 // A destroy whose uid step finds the environment there again (a release made it once the rm -rf
 // of what the destroy moved aside ended) leaves it its uid: the destroy removed all it was asked
-// to, and ends ok at made-again, saying so, with no --destroy offered.
+// to, and ends ok at made-again, warning the operator with --status to see what runs there, and
+// with no --destroy offered.
 func TestActivityOfADestroyWhoseEnvironmentWasMadeAgain(t *testing.T) {
 	t.Parallel()
 	s, host := activitySetup(t)
@@ -693,7 +694,7 @@ exit "$s"
 `)
 	before := len(activityLines(t, host))
 	out, code := s.run([]string{"FAKE_BASE=" + base}, "@prod", "--destroy", "--yes")
-	if code != 0 || !fileExists(base) || !strings.Contains(out, base+" was made again while this destroy ran: it keeps its uid") {
+	if code != 0 || !fileExists(base) || !strings.Contains(out, "warning: "+base+" was made again while this destroy ran, a release since: it keeps its uid") || !strings.Contains(out, "$ devopsy @prod --status") {
 		t.Fatalf("the destroy whose environment was made again (%d):\n%s", code, out)
 	}
 	e := syncEnd(activityLines(t, host)[before:], activity.KindDestroy, "shop/prod")
