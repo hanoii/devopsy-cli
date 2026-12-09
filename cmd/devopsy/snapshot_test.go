@@ -2325,8 +2325,9 @@ func TestReleaseSnapshotCases(t *testing.T) {
 }
 
 // waitReleaseTars waits until nothing of the setup's server runs: on Linux every process working
-// under its release root (a release's detached tar, a cancelled release's script still settling),
-// by /proc, elsewhere a detached release-tar, by ps -E (its environment, the setup's DOCKER_LOG).
+// under its release root or carrying the setup's DOCKER_LOG (a release's detached tar, a cancelled
+// release's script still settling), by /proc, elsewhere a detached release-tar, by ps -E (its
+// environment, the same DOCKER_LOG).
 func (s *syncSetup) waitReleaseTars() {
 	s.t.Helper()
 	for start := time.Now(); ; time.Sleep(100 * time.Millisecond) {
@@ -2340,7 +2341,11 @@ func (s *syncSetup) waitReleaseTars() {
 	}
 }
 
-// serverRuns is a process of the setup's server still running, its pid and command, or "".
+// serverRuns is a process of the setup's server still running, its pid and command, or "": on
+// Linux one working under the release root, or one carrying the setup's environment (s.env's
+// DOCKER_LOG) wherever it works, since a session's script starts where fakessh ran, the
+// operator's checkout, and works there until its cd to its environment, all of a release
+// cancelled before it.
 func (s *syncSetup) serverRuns() string {
 	procs, _ := filepath.Glob("/proc/[0-9]*")
 	self := strconv.Itoa(os.Getpid())
@@ -2350,7 +2355,10 @@ func (s *syncSetup) serverRuns() string {
 		}
 		cwd, _ := os.Readlink(filepath.Join(p, "cwd"))
 		if cwd != s.root && !strings.HasPrefix(cwd, s.root+"/") {
-			continue
+			env, _ := os.ReadFile(filepath.Join(p, "environ"))
+			if !slices.Contains(strings.Split(string(env), "\x00"), "DOCKER_LOG="+s.log) {
+				continue
+			}
 		}
 		// A zombie has ended: only its parent's wait is left.
 		if stat, _ := os.ReadFile(filepath.Join(p, "stat")); strings.Contains(string(stat), ") Z ") {
@@ -2373,7 +2381,7 @@ func (s *syncSetup) serverRuns() string {
 // A test ending while its server still writes under the test's directory (a release's detached
 // tar, a cancelled release's script settling) fails its cleanup ("directory not empty") or leaves
 // it running into the next: a setup waits for them whatever the test does, on Linux for every
-// process working under its release root.
+// process working under its release root or carrying its environment.
 func TestSetupWaitsForReleaseTars(t *testing.T) {
 	t.Parallel()
 	outer := t.TempDir()
@@ -2392,20 +2400,27 @@ func TestSetupWaitsForReleaseTars(t *testing.T) {
 		// test ends.
 		t.Cleanup(func() { write(t, started+".go", "", 0o644) })
 		if runtime.GOOS == "linux" {
-			// A script of the server's still settling as the test ends, its last write a second on.
-			script := exec.Command("sh", "-c", "sleep 1; : >"+late)
-			script.Dir = filepath.Join(s.root, "shop", "prod")
-			if err := script.Start(); err != nil {
-				t.Fatal(err)
+			// A script of the server's still settling as the test ends: one working under the
+			// release root, its last write a second on, and one still where its session started
+			// (a cancelled release's before its cd), the operator's checkout, as fakessh starts
+			// sessions there, its last write a second after the first's.
+			for i, dir := range []string{filepath.Join(s.root, "shop", "prod"), s.project} {
+				script := exec.Command("sh", "-c", "sleep "+strconv.Itoa(i+1)+"; : >"+late+strconv.Itoa(i))
+				script.Dir, script.Env = dir, s.env
+				if err := script.Start(); err != nil {
+					t.Fatal(err)
+				}
+				go func() { _ = script.Wait() }()
 			}
-			go func() { _ = script.Wait() }()
 		}
 	})
 	if left := s.serverRuns(); left != "" {
 		t.Errorf("the setup's cleanup left its server running: %s", left)
 	}
-	if runtime.GOOS == "linux" && !fileExists(late) {
-		t.Errorf("the setup's cleanup went on before its server's script ended")
+	for i := range 2 {
+		if runtime.GOOS == "linux" && !fileExists(late+strconv.Itoa(i)) {
+			t.Errorf("the setup's cleanup went on before its server's script %d ended", i)
+		}
 	}
 }
 
