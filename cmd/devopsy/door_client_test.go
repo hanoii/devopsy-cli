@@ -635,6 +635,40 @@ func TestDoorClientHandsAProfileWithACommaAsOneName(t *testing.T) {
 	}
 }
 
+// An environment of compose's that does not load (here a .env that is no file of variables)
+// fails only what needs it: compose's version and a whole project's down by its name, which
+// render nothing, run as before; an up is asked with the profiles of the client's own
+// environment, names trimmed as any (compose's own render then fails for the same .env, which
+// the fake's here does not); and a variable run names alone, whose value is in that
+// environment, fails with words, nothing asked.
+func TestDoorClientAsksWithoutAnEnvironmentThatDoesNotLoad(t *testing.T) {
+	t.Parallel()
+	if syscall.Access(dockerSocket, 2) == nil {
+		t.Skip("this user reaches Docker's socket: its docker is no door")
+	}
+	run := fakeDoorClient(t)
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "compose.yaml"), "services:\n  web:\n    image: busybox:1.37\n", 0o644)
+	write(t, filepath.Join(dir, ".env"), "not a file of variables\n", 0o644)
+	env := []string{"COMPOSE_PROFILES= p3 ,", "FOO=1"}
+	in := []string{"compose", "--project-directory", dir}
+	if door, real, out := run(env, append(in, "version")...); door != "" || real != strings.Join(append(in, "version"), " ") {
+		t.Errorf("docker compose version: the door was asked %q and the real docker %q:\n%s", door, real, out)
+	}
+	if door, real, out := run(env, append(in, "-p", "shop-prod", "down")...); !strings.HasSuffix(door, " "+doorFlag+" down shop-prod") || real != "" {
+		t.Errorf("docker compose -p shop-prod down: the door was asked %q (real docker %q):\n%s", door, real, out)
+	}
+	door, real, out := run(env, append(in, "up", "-d")...)
+	_, ask, ok := strings.Cut(door, " "+doorFlag+" compose ")
+	if words := strings.Split(ask, " "); !ok || real != "" || len(words) < 4 || words[2] != "p3" {
+		t.Errorf("docker compose up -d: the door was asked %q, want the profiles %q (real docker %q):\n%s", door, "p3", real, out)
+	}
+	// The control: the environment did not load, so what needs a value from it fails.
+	if door, real, out := run(env, append(in, "run", "-e", "FOO", "web", "true")...); door != "" || real != "" || out == "" {
+		t.Fatalf("the control: docker compose run -e FOO with a .env that does not load asked the door %q, the real docker %q, and said:\n%s", door, real, out)
+	}
+}
+
 // A variable exec or run names alone takes its value from the file of variables compose itself
 // reads, which compose 5.5 chooses after it found its compose file (toProjectOptions applies
 // WithEnvFiles and WithDotEnv again after WithConfigFileEnv and WithDefaultConfigPath): the .env
@@ -1163,6 +1197,67 @@ func TestCheckStartAsksTheDoorsJudge(t *testing.T) {
 		}
 		if fileExists(words[i+3]) {
 			t.Errorf("%v: the render %s stays", c.args, words[i+3])
+		}
+	}
+}
+
+// --check-start asks its judge with the profiles the up it judges is asked with (both through
+// readComposeAsk, the judge on the plan's environment and the up on its own): the caller's
+// COMPOSE_PROFILES, else the project's .env's, names trimmed and an empty one dropped.
+// COMPOSE_DISABLE_ENV_FILE changes neither, set by the caller or by the project's .env, where
+// the judge's plan has it and its process, which compose's library reads it from, has not:
+// devopsy loads the project's .env itself. The door runs only the profiles it is handed, so a
+// judge of other profiles would pass a start the door then refuses past the switch.
+func TestCheckStartJudgesTheProfilesItsUpIsAskedWith(t *testing.T) {
+	t.Parallel()
+	if syscall.Access(dockerSocket, 2) == nil {
+		t.Skip("this machine's Docker socket is writable: every user here reaches Docker")
+	}
+	dir := t.TempDir()
+	project := filepath.Join(dir, "project")
+	write(t, filepath.Join(project, ".devopsy", "compose.yaml"), "services: {}\n", 0o644)
+	const dotenv = "COMPOSE_PROFILES=\" web , ,tools\"\n"
+	// Behind the door: its docker is devopsy, and sudo the door, which keeps what it was asked.
+	asked := filepath.Join(dir, "asked")
+	bin, real := filepath.Join(dir, "bin"), filepath.Join(dir, "real")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(binary, filepath.Join(bin, "docker")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\nprintf '%s\\n' \"$*\" >>"+asked+"\n", 0o755)
+	write(t, filepath.Join(real, "docker"), "#!/bin/sh\necho '{\"name\":\"project\",\"services\":{}}'\n", 0o755)
+	// The profiles of the door's request (judge or compose) among what sudo was asked:
+	// --door <request> <config> <file> <profiles> <directory>...
+	profiles := func(request string, env []string, args ...string) string {
+		os.Remove(asked)
+		out, code := runDevopsy(t, project, append([]string{"PATH=" + bin + ":" + real + ":/usr/bin:/bin"}, env...), args...)
+		for _, line := range strings.Split(readString(asked), "\n") {
+			if _, ask, ok := strings.Cut(line, " "+doorFlag+" "+request+" "); ok {
+				if words := strings.Split(ask, " "); len(words) > 2 {
+					return words[2]
+				}
+			}
+		}
+		t.Fatalf("devopsy %s (%q): the door got no %s request (exit %d), asked:\n%s\nsaid:\n%s", strings.Join(args, " "), env, request, code, readString(asked), out)
+		return ""
+	}
+	for _, c := range []struct {
+		dotenv string
+		env    []string
+		want   string
+	}{
+		{dotenv, nil, "web,tools"},
+		{dotenv, []string{"COMPOSE_DISABLE_ENV_FILE=1"}, "web,tools"},
+		{dotenv + "COMPOSE_DISABLE_ENV_FILE=1\n", nil, "web,tools"},
+		// The control: the caller's own environment wins over the project's .env, for both.
+		{dotenv, []string{"COMPOSE_PROFILES=ops"}, "ops"},
+	} {
+		write(t, filepath.Join(project, ".devopsy", ".env"), c.dotenv, 0o644)
+		judge, up := profiles("judge", c.env, "--check-start"), profiles("compose", c.env, "up", "-d")
+		if judge != c.want || up != c.want {
+			t.Errorf("a .env of %q under %q: the judge was asked with the profiles %q and the up with %q, want %q for both", c.dotenv, c.env, judge, up, c.want)
 		}
 	}
 }
