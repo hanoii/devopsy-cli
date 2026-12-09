@@ -403,15 +403,15 @@ func TestDoorClientKeepsACommandsOwnHelpFlag(t *testing.T) {
 }
 
 // fakeDoorClient is a project user's docker, devopsy as the door's client, with a sudo that
-// records what the door was asked and a real docker that renders an empty project and records
-// any other call, one that went past the door: run runs it with env added to its own and gives
-// both records and what it said.
+// records what the door was asked and a real docker that renders an empty project, or
+// FAKE_RENDER when set, and records any other call, one that went past the door: run runs it
+// with env added to its own and gives both records and what it said.
 func fakeDoorClient(t *testing.T) func(env []string, args ...string) (door, real, out string) {
 	t.Helper()
 	dir := t.TempDir()
 	bin, realBin := filepath.Join(dir, "bin"), filepath.Join(dir, "real")
 	asked, direct := filepath.Join(dir, "asked"), filepath.Join(dir, "direct")
-	write(t, filepath.Join(realBin, "docker"), "#!/bin/sh\ncase \" $* \" in *' config '*) echo '{\"name\":\"shop-prod\",\"services\":{}}';; *) printf '%s\\n' \"$*\" >>"+direct+";; esac\n", 0o755)
+	write(t, filepath.Join(realBin, "docker"), "#!/bin/sh\ncase \" $* \" in *' config '*) if [ -n \"${FAKE_RENDER:-}\" ]; then printf '%s\\n' \"$FAKE_RENDER\"; else echo '{\"name\":\"shop-prod\",\"services\":{}}'; fi;; *) printf '%s\\n' \"$*\" >>"+direct+";; esac\n", 0o755)
 	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\nprintf '%s\\n' \"$*\" >>"+asked+"\n", 0o755)
 	if err := os.Symlink(binary, filepath.Join(bin, "docker")); err != nil {
 		t.Fatal(err)
@@ -472,13 +472,52 @@ func handedValues(t *testing.T, asked string) map[string]string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var file struct {
-		Values map[string]string `json:"x-devopsy-env"`
-	}
+	var file map[string]json.RawMessage
 	if err := json.Unmarshal(data, &file); err != nil {
 		t.Fatalf("the rendered file %s: %v", words[1], err)
 	}
-	return file.Values
+	raw, ok := file[door.EnvValuesKey]
+	if !ok {
+		return nil
+	}
+	var values map[string]string
+	if err := json.Unmarshal(raw, &values); err != nil {
+		t.Fatalf("the rendered file %s: its %s: %v", words[1], door.EnvValuesKey, err)
+	}
+	return values
+}
+
+// The values handed over are the client's alone: a project's compose file may hold a top-level
+// x-devopsy-env of its own (an anchor), which compose's render keeps as it keeps every x- key,
+// and the door is handed no value but those of the variables the command names alone, none for
+// a command naming none.
+// BUG: the client hands its values under a key of the project's own namespace and writes it
+// only when it has values (withEnvValues), so a project's own x-devopsy-env reaches the door
+// under that key as values handed over: the door refuses every compose command of that project
+// (up, ps, logs, down) as "a value of no variable it names", a judge passing its up all the same.
+func TestDoorClientHandsNoValuesOfTheProjects(t *testing.T) {
+	t.Parallel()
+	if syscall.Access(dockerSocket, 2) == nil {
+		t.Skip("this user reaches Docker's socket: its docker is no door")
+	}
+	run := fakeDoorClient(t)
+	// As compose 5.5 renders `x-devopsy-env: &devopsy-env {APP_ENV: prod}` used by a service.
+	render := []string{`FAKE_RENDER={"name":"shop-prod","x-devopsy-env":{"APP_ENV":"prod"},"services":{"web":{"image":"busybox:1.37","environment":{"APP_ENV":"prod"}}}}`}
+	for _, args := range []string{"up -d", "ps", "run --rm -e APP_ENV web true"} {
+		door, real, out := run(render, append([]string{"compose"}, strings.Fields(args)...)...)
+		if !strings.Contains(door, "--door compose ") || real != "" {
+			t.Errorf("docker compose %s: the door was not asked (asked %q, real docker %q):\n%s", args, door, real, out)
+			continue
+		}
+		if got := handedValues(t, door); len(got) != 0 {
+			t.Errorf("docker compose %s, which names no variable it has a value for: the door was handed %q", args, got)
+		}
+	}
+	// The control: a variable the command names alone is handed over, the project's key or not.
+	door, _, out := run(append(render, "FOO=a b"), "compose", "run", "--rm", "-e", "FOO", "web", "true")
+	if got := handedValues(t, door); !maps.Equal(got, map[string]string{"FOO": "a b"}) {
+		t.Fatalf("the control: run -e FOO was handed %q, not FOO's value:\n%s", got, out)
+	}
 }
 
 // Only exec and run have -e and --env: any other verb's -e=NAME or --env=NAME is no flag of
