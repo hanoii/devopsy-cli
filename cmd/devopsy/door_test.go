@@ -2049,6 +2049,42 @@ func TestDoorRefusesTheDoorsOwnNameBeforeTheVets(t *testing.T) {
 	}
 }
 
+// A file holding a top-level x-devopsy-env of the project's own (an anchor in its compose.yaml,
+// which compose's render keeps, as it keeps every x- key) is judged as its start takes it: a
+// judge that passes a file its up then refuses moves no refusal before a release's switch.
+// BUG: the client hands its values under a key of the project's own namespace (x-), leaving
+// the project's key in the render when the command names no variable alone, and the door's
+// compose request takes it as values handed over (TakeEnvValues) where its judge never does:
+// the judge passes the file and `up -d` is refused as "a value of no variable it names", as is
+// every other compose command of such a project (ps, logs, down).
+func TestDoorJudgesAProjectsOwnEnvKeyAsItsStart(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	doorImageFake(t, dir)
+	write(t, filepath.Join(dir, "sudo"), "#!/bin/sh\nshift 5\n[ \"$1\" = real ] || exit 1\nprintf '%s\\n' \"$2\"\n", 0o755)
+	private := "registry.example.com/blog/private"
+	p1 := fakeManifest(t, dir, plainManifest("private"), private+":1")
+	write(t, filepath.Join(dir, "store"), private+"@"+p1+"|sha256:p1|"+private+"@"+p1+"||{}\n", 0o644)
+	file, err := json.Marshal(map[string]any{"name": "shop-prod", door.EnvValuesKey: map[string]any{"APP_ENV": "prod"}, "services": map[string]any{"web": map[string]any{
+		"image": private + ":1", "user": "10001:10001", "security_opt": []any{"no-new-privileges"}, "environment": map[string]any{"APP_ENV": "prod"},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(env ...string) (string, error) {
+		c := exec.Command(os.Args[0], "-test.run", "^$")
+		c.Env = append(append(os.Environ(), "DEVOPSY_TEST_DOOR_COMPOSE="+dir, "DEVOPSY_TEST_DOOR_FILE="+string(file),
+			"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH")), env...)
+		out, err := c.CombinedOutput()
+		return string(out), err
+	}
+	judged, jerr := run("DEVOPSY_TEST_DOOR_JUDGE=")
+	started, serr := run("DEVOPSY_TEST_DOOR_VERB=up -d")
+	if ran := serr == nil && strings.Contains(started, "ARGS: "); (jerr == nil) != ran {
+		t.Errorf("the judge said %v and the up %v, compose ran: %v:\njudge:\n%s\nup:\n%s", jerr, serr, ran, judged, started)
+	}
+}
+
 // A judge takes the values handed over (door.EnvValuesKey) as the start it judges does, so it
 // passes nothing that start refuses and no vet reads a value: its `up` names no variable alone,
 // which refuses a file holding any.
