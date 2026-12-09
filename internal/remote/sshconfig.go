@@ -291,7 +291,7 @@ func SSHConfig(t *Target, effective map[string]string, login string, keys *UserK
 		these = "these keys"
 	}
 	fmt.Fprintf(&b, "\n# %s on this server logs in with %s and no other:\n", keys.User, these)
-	b.WriteString("# without IdentitiesOnly ssh offers the agent's other keys too, before these.\n" + match)
+	b.WriteString("# without IdentitiesOnly ssh offers the agent's other keys too.\n" + match)
 	for _, k := range keys.Found {
 		fmt.Fprintf(&b, "  IdentityFile ~/.ssh/%s\n", escape(k))
 	}

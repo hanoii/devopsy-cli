@@ -897,9 +897,12 @@ address then adds the `Match` block. Someone with no access as the
 deploy user needs no `User` there.
 
 The blocks go above any `Host *` in `~/.ssh/config`: ssh keeps the first
-value of each setting, so a `User` or an `IdentitiesOnly` there, or at
-the top before any `Host` line, would win. Append them only to a config
-with neither, and paste them above `Host *` otherwise:
+value of each setting, so a `User` or an `IdentitiesOnly` there would
+win. A setting at the top of the file, before any `Host` line, wins over
+every block wherever they go, and pasting the blocks above it puts it
+in their last `Match` block instead: move such a setting under a
+`Host *` at the end. Append the blocks only to a config with no
+`Host *`, and paste them above it otherwise:
 
 ```sh
 devopsy @devopsy-shop@vm1: --ssh-config >> ~/.ssh/config
@@ -958,10 +961,13 @@ too.
   nothing anywhere. For a person's key, at a terminal, ssh-keygen asks
   for its passphrase (without a terminal it gets none); its comment is
   the name, then the login and host that made it (`devopsy-shop
-  me@laptop`), so two people's keys of one name list apart. `--restricted` makes a machine's key instead, like
-  CI's: no passphrase, the comment the name alone, `devopsy.ci` by
-  default. A name is lowercase letters and digits, a dash or a dot
-  between them.
+  me@laptop`), so two people's keys of one name list apart.
+  `--restricted` makes a machine's key instead, like CI's: no
+  passphrase, the comment the name alone, `devopsy.ci` by default. A
+  name is lowercase letters and digits, a dash or a dot between them,
+  and never ends in `.pub`. A pair named as a project user's (its login,
+  or `devopsy-<project>.ci`) is for that user's keys, which the hints
+  name.
 - With a server, `devopsy @<server> --ssh-keys-generate [<name>]` makes
   the pair the same way, then adds its `.pub` there as `add` does, taking
   `--restricted` and `--for <project>`. With `--for` the name defaults to
@@ -976,10 +982,10 @@ To remove a key by its comment, quote the whole comment
 fingerprint is the short way.
 
 For CI: generate a pair with `--restricted`, `add` the `.pub` on each
-server with `--restricted`, store the private key as a protected file variable, and
-in the job run `devopsy --ssh-option IdentityFile="$DEVOPSY_SSH_KEY"
-@prod --release`, or load it into an agent. To rotate it, generate another, add it, then
-remove the old one.
+server with `--restricted`, store the private key as a protected file
+variable, and in the job run `devopsy --ssh-option
+IdentityFile="$DEVOPSY_SSH_KEY" @prod --release`, or load it into an
+agent. To rotate it, generate another, add it, then remove the old one.
 
 For CI's known hosts file (`UserKnownHostsFile` in
 `DEVOPSY_SSH_COMMAND`, [CI](#ci)), run `ssh-keyscan <server>` on the

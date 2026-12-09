@@ -51,7 +51,7 @@ func TestSSHConfig(t *testing.T) {
 		"# ClearAllForwardings=yes, ForwardAgent=no, PasswordAuthentication=no unless\n# DEVOPSY_SSH_ALLOW_PASSWORD is set, and a bound on each connection",
 		"  # The login of an address that names none: the deploy user.\n  User devopsy\n",
 		"  # with: ssh -O exit vm1\n  # and devopsy-shop's with: ssh -O exit devopsy-shop@vm1\n  #ControlMaster auto\n  #ControlPath ~/.ssh/cm-%C\n  #ControlPersist 10m\n",
-		"\n# devopsy-shop on this server logs in with this key and no other:\n# without IdentitiesOnly ssh offers the agent's other keys too, before these.\n",
+		"\n# devopsy-shop on this server logs in with this key and no other:\n# without IdentitiesOnly ssh offers the agent's other keys too.\n",
 		"  IdentitiesOnly yes\n  # A key with a passphrase is asked for at every session; with this line\n  # once, and the agent keeps it.\n  #AddKeysToAgent yes\n",
 	} {
 		if !strings.Contains(got, want) {

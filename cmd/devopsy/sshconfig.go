@@ -23,17 +23,12 @@ func runSSHConfig(t *remote.Target, args []string) int {
 	// ssh -G only reads config; without it the address alone gives the blocks.
 	effective, _ := remote.SSHEffective(remote.WithoutUser(t.Host))
 	keys := remote.KeysFor(t.Host, keyFilesThere)
-	me := operatorLogin()
-	fmt.Print(remote.SSHConfig(t, effective, me, keys))
+	fmt.Print(remote.SSHConfig(t, effective, operatorLogin(), keys))
 	if keys == nil || len(keys.Found) > 0 {
 		return 0
 	}
-	deploy := ""
-	if login := remote.DefaultLogin(t.Host, effective, me); login != "" {
-		deploy = remote.AsUser(t.Host, login)
-	}
 	report.Say(report.InfoLevel, keys.Missing()+": its Match block is commented out",
-		[]string{remote.OfferedByItself + " needs no block"}, keyWays(door.ProjectOfUser(keys.User), deploy, false)...)
+		[]string{remote.OfferedByItself + " needs no block"}, keyWays(door.ProjectOfUser(keys.User), deployAddress(t), false)...)
 	return 0
 }
 

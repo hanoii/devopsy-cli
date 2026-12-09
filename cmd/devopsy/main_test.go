@@ -2069,6 +2069,25 @@ func TestRemoteSSHKeysForAProjectUser(t *testing.T) {
 			t.Errorf("a project user's name, %q (%d):\n%s", args, code, out)
 		}
 	}
+	// Asked at a project user's address, the fix runs as the deploy user, who alone edits a
+	// project user's keys: by its address when ssh -G names its login for the server, in words
+	// when not (this fake ssh answers no -G).
+	if out, code := run(false, "@devopsy-shop@vm1:", "--ssh-keys-generate", "devopsy-blog"); code != 2 || strings.Contains(out, "$ devopsy @devopsy-shop@vm1:") ||
+		!strings.HasSuffix(out, "devopsy: | make it for that user's keys, with --ssh-keys-generate devopsy-blog --for blog from the operator's machine, by the deploy user's address\n") {
+		t.Errorf("a project user's name at a project user's address, no deploy user known (%d):\n%s", code, out)
+	}
+	if ssh, err := exec.LookPath("ssh"); err == nil {
+		cfg := filepath.Join(tmp, "ssh_config")
+		write(t, cfg, "Host vm1\n  User devopsy\n", 0o644)
+		gssh := filepath.Join(bin, "gssh")
+		write(t, gssh, "#!/bin/sh\nif [ \"$1\" = -G ]; then exec "+ssh+" -F "+cfg+" \"$@\"; fi\nexec "+filepath.Join(bin, "fakessh")+" \"$@\"\n", 0o755)
+		cmd := exec.Command(binary, "@devopsy-shop@vm1:", "--ssh-keys-generate", "devopsy-blog")
+		cmd.Dir = project
+		cmd.Env = []string{"DEVOPSY_HOME=" + home, "DEVOPSY_SSH_COMMAND=" + gssh, "PATH=" + bin + ":" + fakeBin(t) + ":/usr/bin:/bin", "HOME=" + tmp}
+		if out, _ := cmd.CombinedOutput(); cmd.ProcessState.ExitCode() != 2 || !strings.HasSuffix(string(out), "devopsy: | $ devopsy @devopsy@vm1: --ssh-keys-generate devopsy-blog --for blog\n") {
+			t.Errorf("a project user's name at a project user's address, the deploy user by ssh -G (%d):\n%s", cmd.ProcessState.ExitCode(), out)
+		}
+	}
 	asUser := filepath.Join(tmp, "as-user")
 	if out, code := run(true, "@devopsy-shop@vm1:", "--ssh-keys-generate", "--for", "shop", "--out", asUser); code == 0 || !strings.Contains(out, "devopsy-shop is a project user") || !strings.Contains(out, "--ssh-keys-generate --for shop --out "+asUser) || fileExists(asUser) {
 		t.Errorf("generate asked as the project user (%d):\n%s", code, out)
@@ -2345,6 +2364,7 @@ func TestUsageErrors(t *testing.T) {
 		{[]string{"--ssh-keys-generate"}, "devopsy: error: --ssh-keys-generate needs <name>\ndevopsy: | usage: devopsy --ssh-keys-generate <name> [--out <file>]\ndevopsy: | usage: devopsy --ssh-keys-generate --restricted [<name>] [--out <file>]\n", false},
 		// A key's name takes a dot, never first.
 		{[]string{"--ssh-keys-generate", ".ci"}, "devopsy: error: --ssh-keys-generate takes no .ci\n", false},
+		{[]string{"--ssh-keys-generate", "mine.pub"}, "devopsy: error: --ssh-keys-generate takes no mine.pub\n", false},
 		{[]string{srv, "--ssh-keys-generate", "--out", "/k"}, "devopsy: error: --ssh-keys-generate needs <name>\n", false},
 		{[]string{srv, "--project-users", "drop"}, "devopsy: error: --project-users takes no drop\n", false},
 		{[]string{srv, "--project-users", "setup", "door"}, "devopsy: error: --project-users setup takes no door\n", false},

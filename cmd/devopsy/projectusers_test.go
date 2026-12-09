@@ -483,14 +483,14 @@ func TestProjectUsersAddWarnsOfProcessesShown(t *testing.T) {
 // --project-users add's last line names the user and its entry, and whether it was there
 // already, a second add being no failure (it finishes a cut add, brings back a removed user);
 // while the user has no key, the ways to its keys: adding one in words, a key's file being the
-// operator's to name, by the address as typed when the session named it, then keyWays' pairs
+// operator's to name, in words by the address as typed when the session named it, then keyWays' pairs
 // (made and added as the deploy user, or made without a target), the first after an "or", and a
 // restricted one for CI. With no address known each hint that needs one says it in words, the
 // CI one too, never "the same way" after the pair made without a target, where --for is
 // refused; that pair stays a command, which needs none.
 func TestProjectUsersAddSaysTheWayToKeys(t *testing.T) {
 	t.Parallel()
-	way := "devopsy: | it has no key yet: add each public key's file with --ssh-keys --for shop add"
+	way := "devopsy: | it has no key yet: add each public key's file, with --ssh-keys --for shop add"
 	without := "devopsy: | or a pair made without a target, its public half for whoever holds the deploy user's key to add:\ndevopsy: | $ devopsy --ssh-keys-generate devopsy-shop\n"
 	generate := "devopsy: | or a pair for it, its public half added as the deploy user:\ndevopsy: | $ devopsy @devopsy@one: --ssh-keys-generate --for shop\n" + without +
 		"devopsy: | or a restricted one, for CI:\ndevopsy: | $ devopsy @devopsy@one: --ssh-keys-generate --for shop --restricted\n"
@@ -500,11 +500,11 @@ func TestProjectUsersAddSaysTheWayToKeys(t *testing.T) {
 		gave      string
 		want      string
 	}{
-		{"devopsy@one:", false, false, "", "devopsy: project user devopsy-shop for shop, its entry in /e\n" + way + ", by this server's address\n" + generate},
-		{"", false, false, "", "devopsy: project user devopsy-shop for shop, its entry in /e\n" + way + ", by the deploy user's address\n" +
+		{"devopsy@one:", false, false, "", "devopsy: project user devopsy-shop for shop, its entry in /e\n" + way + " from the operator's machine, by @devopsy@one:\n" + generate},
+		{"", false, false, "", "devopsy: project user devopsy-shop for shop, its entry in /e\n" + way + " from the operator's machine, by the deploy user's address\n" +
 			"devopsy: | or a pair for it, its public half added as the deploy user, with --ssh-keys-generate --for shop from the operator's machine, by the deploy user's address\n" + without +
 			"devopsy: | or a restricted one, for CI, with --ssh-keys-generate --for shop --restricted from the operator's machine, by the deploy user's address\n"},
-		{"devopsy@one:", true, false, "", "devopsy: project user devopsy-shop for shop is there already, its entry in /e\n" + way + ", by this server's address\n" + generate},
+		{"devopsy@one:", true, false, "", "devopsy: project user devopsy-shop for shop is there already, its entry in /e\n" + way + " from the operator's machine, by @devopsy@one:\n" + generate},
 		{"devopsy@one:", true, true, "", "devopsy: project user devopsy-shop for shop is there already, its entry in /e\n"},
 		// One there with no id (added before devopsy gave ids) is given one, and that is said.
 		{"devopsy@one:", true, true, "00000000000000aa", "devopsy: gave project user devopsy-shop for shop its id 00000000000000aa, its entry in /e\n"},

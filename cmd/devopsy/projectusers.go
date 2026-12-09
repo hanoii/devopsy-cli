@@ -674,14 +674,11 @@ func sayAdded(l *report.Logger, who, project, entry, ref string, had, keys bool,
 	}
 	var remedies []report.Remedy
 	if !keys {
-		// The ways to a key: each public key's file added, keyWays' pairs, then CI's.
-		by := ", by this server's address"
-		if ref == "" {
-			by = ", by the deploy user's address"
-		}
-		remedies = append(remedies, report.Hint("it has no key yet: add each public key's file with --ssh-keys --for "+project+" add"+by))
+		// The ways to a key: each public key's file added, in words since the operator names the
+		// file, keyWays' pairs, then CI's.
+		remedies = append(remedies, report.Hint("it has no key yet: add each public key's file"+byDeployUser(ref, "--ssh-keys --for "+project+" add")))
 		remedies = append(remedies, keyWays(project, ref, true)...)
-		remedies = append(remedies, asDeployUser(ref, "or a restricted one, for CI", "--ssh-keys-generate --for "+project+" --restricted"))
+		remedies = append(remedies, asDeployUser(report.Hint, ref, "or a restricted one, for CI", "--ssh-keys-generate --for "+project+" --restricted"))
 	}
 	l.Say(report.InfoLevel, msg, nil, remedies...)
 }
