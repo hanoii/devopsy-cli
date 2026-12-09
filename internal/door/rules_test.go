@@ -96,6 +96,69 @@ func TestCheckFileTakesEscapedDollars(t *testing.T) {
 	}
 }
 
+// The file compose runs behind the door names no variable alone, in a service's environment
+// or a build's args, in either form (a map's null, a list's bare name): compose gives such a
+// name its own environment's value, which behind the door is the door's (the deploy user's
+// HOME, its PATH, DOCKER_CONFIG, a build's BUILDX_CONFIG), never the caller's, whose render
+// resolved every name its environment sets. So one left is refused or taken out, a value
+// given kept as it is.
+//
+// The bug: CheckFile passes both as they are, so the door refuses `run -e HOME` (CheckVerb)
+// and takes `environment: {HOME: null}`, which compose 5.5 resolves the same way (checked
+// against it: a rendered file's null entry came out with compose's own value at `config` and
+// in a `run`'s container, under --env-file /dev/null).
+func TestCheckFileLeavesNoVariableToTheDoorsEnvironment(t *testing.T) {
+	t.Parallel()
+	ctx := "/home/devopsy-shop/shop/prod/releases/1/code"
+	// alone are the variables v names with no value.
+	alone := func(v any) []string {
+		var names []string
+		switch x := v.(type) {
+		case map[string]any:
+			for _, k := range sortedKeys(x) {
+				if x[k] == nil {
+					names = append(names, k)
+				}
+			}
+		case []any:
+			for _, e := range x {
+				if s, ok := e.(string); ok && !strings.Contains(s, "=") {
+					names = append(names, s)
+				}
+			}
+		}
+		return names
+	}
+	for _, tt := range []struct{ name, verb, extra string }{
+		{"a service's environment, as compose renders it", "up", `,"environment":{"A":"b","HOME":null}`},
+		{"a service's environment, as a list", "run", `,"environment":["A=b","PATH"]`},
+		{"a service's environment at a create", "create", `,"environment":{"DOCKER_CONFIG":null}`},
+		{"a build's args, as compose renders them", "build", `,"build":{"context":"` + ctx + `","args":{"A":"b","HOME":null}}`},
+		{"a build's args, as a list", "build", `,"build":{"context":"` + ctx + `","args":["A=b","BUILDX_CONFIG"]}`},
+	} {
+		file := parse(t, `{"name":"shop-prod","services":{"web":`+safe(tt.extra)+`}}`)
+		if errs := CheckFile(file, testPolicy, tt.verb, &fakePaths{}); len(errs) != 0 {
+			continue
+		}
+		web := mapOf(mapOf(file["services"])["web"])
+		left := append(alone(web["environment"]), alone(mapOf(web["build"])["args"])...)
+		if len(left) != 0 {
+			t.Errorf("%s (%s): compose behind the door is left %v to resolve in the door's own environment", tt.name, tt.verb, left)
+		}
+	}
+	// The control: a variable with its value, an empty one included, passes as it is.
+	file := parse(t, `{"name":"shop-prod","services":{"web":`+safe(`,"environment":{"A":"b","EMPTY":""},"build":{"context":"`+ctx+`","args":{"A":"b","EMPTY":""}}`)+`}}`)
+	if errs := CheckFile(file, testPolicy, "build", &fakePaths{}); len(errs) != 0 {
+		t.Fatalf("the control: a variable with its value refused: %v", errs)
+	}
+	web := mapOf(mapOf(file["services"])["web"])
+	for _, key := range []any{web["environment"], mapOf(web["build"])["args"]} {
+		if m := mapOf(key); m["A"] != "b" || m["EMPTY"] != "" || len(m) != 2 {
+			t.Errorf("the control: a variable with its value changed: %v", m)
+		}
+	}
+}
+
 // Each is a way a compose file reaches past its project, and what refuses it.
 func TestCheckFileRefuses(t *testing.T) {
 	t.Parallel()
