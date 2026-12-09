@@ -40,9 +40,10 @@ func TestSSHConfigGivesAProjectUserItsKey(t *testing.T) {
 	if out, code := op(t, "/", "ssh -o BatchMode=yes -o IdentitiesOnly=yes -i /root/.ssh/id_ed25519 "+user+"@doorsrv true 2>&1"); code == 0 {
 		t.Errorf("the operator's own key let in as %s: %s", user, out)
 	}
-	// The control: a missing file named first, ssh says so at the session and still logs in.
-	out, code = op(t, "/", "sed 's|^  IdentityFile ~/.ssh/"+user+"$|  IdentityFile ~/.ssh/"+user+"-missing\\n&|' /tmp/sshcfg-config >/tmp/sshcfg-missing && grep -c IdentityFile /tmp/sshcfg-missing && ssh -F /tmp/sshcfg-missing -o BatchMode=yes "+user+"@doorsrv true 2>&1")
-	if code != 0 || !strings.Contains(out, "no such identity: /root/.ssh/"+user+"-missing") {
+	// The control: a missing file named first, ssh says so at the session, through devopsy as
+	// above, and still logs in: the absence above is of a line devopsy shows.
+	out, code = op(t, "/", "sed 's|^  IdentityFile ~/.ssh/"+user+"$|  IdentityFile ~/.ssh/"+user+"-missing\\n&|' /tmp/sshcfg-config >/tmp/sshcfg-missing && grep -c IdentityFile /tmp/sshcfg-missing && DEVOPSY_SSH_COMMAND='ssh -F /tmp/sshcfg-missing' devopsy @"+user+"@doorsrv: --ssh-keys --for sshcfg 2>&1")
+	if code != 1 || !strings.Contains(out, user+" is a project user") || !strings.Contains(out, "no such identity: /root/.ssh/"+user+"-missing") {
 		t.Errorf("a missing file named first (%d): %s", code, out)
 	}
 }
