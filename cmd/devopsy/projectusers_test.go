@@ -516,6 +516,21 @@ func TestProjectUsersAddSaysTheWayToKeys(t *testing.T) {
 	}
 }
 
+// With no address known, the CI hint says in words by which address its command runs: the
+// hint before it is keyWays' pair made without a target, so "the same way" there reads as
+// without one, where --for is refused (a usage error). Fails: sayAdded's CI hint ends "the same
+// way" right after the no-target command (review round 1 of feat/ssh-setup).
+func TestProjectUsersAddCIHintNamesItsAddress(t *testing.T) {
+	t.Parallel()
+	var out bytes.Buffer
+	sayAdded(report.New(&out, false, 0), "devopsy-shop", "shop", "/e", "", false, false, "")
+	lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
+	ci := lines[len(lines)-1]
+	if !strings.Contains(ci, "--restricted") || !strings.Contains(ci, "address") {
+		t.Errorf("the CI hint names no address:\n%s", out.String())
+	}
+}
+
 // A project user whose Unix user is gone already runs nothing to end: its removal goes on to
 // what the door kept rather than failing on the lookup.
 func TestEndUserOfAUserGone(t *testing.T) {

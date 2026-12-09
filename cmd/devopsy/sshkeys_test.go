@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 )
 
@@ -30,6 +31,21 @@ func TestDefaultKeyName(t *testing.T) {
 	} {
 		if got := defaultKeyName(c.user, c.restricted); got != c.want {
 			t.Errorf("%q, restricted %v: %q, want %q", c.user, c.restricted, got, c.want)
+		}
+	}
+}
+
+// A CI key's default name is never a project user's login (door.IsProjectUser): that name is
+// the file --ssh-config gives a project user as a person's key, and the hints of a pair made
+// without a target take such a name for a project user's. Fails: devopsy-ci is project ci's
+// user, devopsy-shop-ci project shop-ci's, so for a project named ci --ssh-config names CI's
+// pair, made for the deploy user, in that project user's Match block (review round 1 of
+// feat/ssh-setup).
+func TestDefaultCIKeyNameIsNoProjectUsers(t *testing.T) {
+	t.Parallel()
+	for _, user := range []string{"", "devopsy-shop"} {
+		if name := defaultKeyName(user, true); door.IsProjectUser(name) {
+			t.Errorf("CI's default name for %q, %s, is project %s's user", user, name, door.ProjectOfUser(name))
 		}
 	}
 }
