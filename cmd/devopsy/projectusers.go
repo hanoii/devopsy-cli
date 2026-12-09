@@ -22,7 +22,6 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/uids"
-	"github.com/hanoii/devopsy-cli/internal/vocab"
 )
 
 // runProjectUsers implements devopsy @<server> --project-users [list | add <project> |
@@ -664,8 +663,9 @@ func leftGroupID(group, who string) (gid int, left bool, err error) {
 // already (had: its entry and its Unix user), or, gave not "", that it gave one there its id
 // gave (it had none, added before devopsy gave ids), with the ways to its keys while it has none
 // (keys), on ref as typed when there is one: adding a key in words, its file being the
-// operator's to name, then a pair made for it (--ssh-keys-generate) and a restricted one for
-// CI (<who>-ci) as commands, in words too with no address known.
+// operator's to name, then keyWays' pairs and a restricted one for CI as commands, in words
+// with no address known (keyWays' pair made without a target staying a command, which needs
+// none).
 func sayAdded(l *report.Logger, who, project, entry, ref string, had, keys bool, gave string) {
 	msg := "project user " + who + " for " + project + ", its entry in " + entry
 	switch {
@@ -676,18 +676,17 @@ func sayAdded(l *report.Logger, who, project, entry, ref string, had, keys bool,
 	}
 	var remedies []report.Remedy
 	if !keys {
+		// The ways to a key (keyWays), as the deploy user by the session's address, then CI's.
 		way := "it has no key yet: add each public key's file with --ssh-keys --for " + project + " add"
-		pair, ci := "or make a pair for it, its public half added", "or a restricted one, for CI"
-		generate := "--ssh-keys-generate --for " + project
-		restricted := "--ssh-keys-generate " + who + "-ci --for " + project + " --restricted"
+		ci, restricted := "or a restricted one, for CI", "--ssh-keys-generate --for "+project+" --restricted"
 		if ref == "" {
-			remedies = append(remedies, report.Hint(way),
-				report.Hint(pair+", with "+generate+" "+vocab.Operator.From+", by this server's address"),
-				report.Hint(ci+", with "+restricted+", the same way"))
+			remedies = append(remedies, report.Hint(way))
+			remedies = append(remedies, keyWays(project, "")...)
+			remedies = append(remedies, report.Hint(ci+", with "+restricted+", the same way"))
 		} else {
-			remedies = append(remedies, report.Hint(way+", by this server's address"),
-				report.Hint(pair+":", "devopsy @"+ref+" "+generate),
-				report.Hint(ci+":", "devopsy @"+ref+" "+restricted))
+			remedies = append(remedies, report.Hint(way+", by this server's address"))
+			remedies = append(remedies, keyWays(project, ref)...)
+			remedies = append(remedies, report.Hint(ci+":", "devopsy @"+ref+" "+restricted))
 		}
 	}
 	l.Say(report.InfoLevel, msg, nil, remedies...)
