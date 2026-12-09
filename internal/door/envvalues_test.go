@@ -2,7 +2,10 @@ package door
 
 import (
 	"maps"
+	"strings"
 	"testing"
+
+	"github.com/compose-spec/compose-go/v2/dotenv"
 )
 
 // The values the client hands over come out of the rendered file before anything reads it,
@@ -64,5 +67,46 @@ func TestEnvFileRefusesANameComposeSetsItself(t *testing.T) {
 	}
 	if err != nil {
 		t.Fatalf("the control: a plain name refused: %v", err)
+	}
+}
+
+// EnvFile's quoting gives every value back through compose's own parser, as it is, and changes
+// no other variable of the file: every string of up to three of the characters that parser reads
+// (a backslash, the quotes, a dollar and its braces, the line breaks, a comment's mark, a space,
+// an equals sign, an escape's letter and digit), then values it could read otherwise (bytes that
+// are no UTF-8, a byte order mark, the spaces it trims, a statement of its own, a long run of
+// backslashes, of quotes, of dollars), each beside two more variables a quote left open would
+// swallow or add to, under a lookup that would show a variable interpolated.
+func TestEnvFileGivesEveryValueBack(t *testing.T) {
+	t.Parallel()
+	lookup := func(string) (string, bool) { return "looked up", true }
+	check := func(v string) {
+		values := map[string]string{"A": v, "B": "b", "Z": v}
+		data, err := EnvFile(values, []string{"PATH=/usr/bin:/bin"})
+		if err != nil {
+			t.Fatalf("%q: %v", v, err)
+		}
+		got, err := dotenv.UnmarshalBytesWithLookup(data, lookup)
+		if err != nil || !maps.Equal(got, values) {
+			t.Errorf("%q: compose reads %q (%v) from:\n%s", v, got, err, data)
+		}
+	}
+	var walk func(depth int, v string)
+	walk = func(depth int, v string) {
+		check(v)
+		if depth == 0 {
+			return
+		}
+		for _, c := range []string{`\`, `"`, "'", "$", "{", "}", "\n", "\r", "#", " ", "=", "n", "0", "A"} {
+			walk(depth-1, v+c)
+		}
+	}
+	walk(3, "")
+	for _, v := range []string{
+		"\xff\xfe", string(rune(0xFEFF)) + "A=1", string(rune(0x85)) + "x" + string(rune(0xA0)), "\t\v\f x \t\v\f", "\x01\x1b[31m\x7f",
+		"\nexport COMPOSE_PROFILES=x\n", "\"\nCOMPOSE_PROFILES=\"x", "${B:-x} $B $$B \\$B \\\\$B", `\0101 \x41 \u0041 \a\b\c\f\t\v`,
+		strings.Repeat(`\`, 1<<10+1), strings.Repeat(`"`, 1<<10+1), strings.Repeat("$", 1<<10+1) + "{B}",
+	} {
+		check(v)
 	}
 }
