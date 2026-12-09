@@ -966,7 +966,8 @@ too.
   the pair the same way, then adds its `.pub` there as `add` does, taking
   `--restricted` and `--for <project>`. With `--for` the name defaults to
   the project user's, `devopsy-<project>`, or `devopsy-<project>.ci` with
-  `--restricted`; with neither flag a name is required. The private key
+  `--restricted`; with neither flag a name is required. A project
+  user's login as the name needs `--for` that project. The private key
   stays on the operator's machine. A pair whose add fails is removed, so
   the same command can run again.
 

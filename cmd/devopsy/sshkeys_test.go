@@ -65,7 +65,9 @@ func TestKeyComment(t *testing.T) {
 // Without a target, --restricted makes CI's pair, devopsy.ci by default, without a passphrase
 // and its comment the name alone; a person's pair without a terminal is made without a
 // passphrase too, devopsy choosing it, its comment the name, then the login and host. The hints
-// name no address: a machine's says to add it restricted, then CI's; a project user's (by its
+// name no address: a machine's says to add it restricted, to the deploy user's keys or a
+// project user's with --for (its project from CI's name for it, devopsy-<project>.ci), then
+// CI's; a project user's (by its
 // name) to whom its public half goes and that --ssh-config then gives the lines; the deploy
 // user's that ssh offers it only when told.
 func TestSSHKeysGenerateWithoutATarget(t *testing.T) {
@@ -77,11 +79,18 @@ func TestSSHKeysGenerateWithoutATarget(t *testing.T) {
 	out, code := runDevopsy(t, t.TempDir(), []string{"HOME=" + home}, "--ssh-keys-generate", "--restricted")
 	ci := filepath.Join(home, ".ssh", "devopsy.ci")
 	if code != 0 || !strings.Contains(out, "(devopsy.ci) without a passphrase: private key "+ci+",") || !strings.HasSuffix(strings.TrimSpace(readString(ci+".pub")), " devopsy.ci") ||
-		!strings.HasSuffix(out, "devopsy: | authorize it on each server with --ssh-keys add "+ci+".pub --restricted, by the server's address\ndevopsy: | for CI, store the private key as a protected file variable, and give it to devopsy in the job with --ssh-option IdentityFile=\"$DEVOPSY_SSH_KEY\"\n") {
+		!strings.HasSuffix(out, "devopsy: | authorize it on each server with --ssh-keys add "+ci+".pub --restricted, by the deploy user's address\n"+
+			"devopsy: | or, for one project's CI, its project user's keys instead, with --for and the project before add\ndevopsy: | for CI, store the private key as a protected file variable, and give it to devopsy in the job with --ssh-option IdentityFile=\"$DEVOPSY_SSH_KEY\"\n") {
 		t.Errorf("--restricted (%d):\n%s", code, out)
 	}
 	if err := exec.Command("ssh-keygen", "-y", "-P", "", "-f", ci).Run(); err != nil {
 		t.Errorf("CI's key has a passphrase: %v", err)
+	}
+	// A project's CI pair by its default name: its project user's keys by that project.
+	out, code = runDevopsy(t, t.TempDir(), []string{"HOME=" + home}, "--ssh-keys-generate", "--restricted", "devopsy-shop.ci")
+	shopCI := filepath.Join(home, ".ssh", "devopsy-shop.ci")
+	if code != 0 || !strings.Contains(out, "devopsy: | or, for project shop's CI, its project user's keys instead, with --ssh-keys --for shop add "+shopCI+".pub --restricted, by the deploy user's address\n") {
+		t.Errorf("a project's CI pair (%d):\n%s", code, out)
 	}
 	host, _ := os.Hostname()
 	comment := keyComment("devopsy-shop", operatorLogin(), host)
@@ -154,26 +163,6 @@ func TestSSHKeysGenerateAsksAPassphraseAtATerminal(t *testing.T) {
 	}
 	if err := exec.Command("ssh-keygen", "-y", "-P", "", "-f", filepath.Join(home, ".ssh", "devopsy.ci")).Run(); err != nil {
 		t.Errorf("CI's key has a passphrase: %v", err)
-	}
-}
-
-// A machine's pair made without a target says both ways to authorize it: the deploy user's
-// keys, and a project user's with --for, the one a project's CI takes (defaultKeyName's
-// devopsy-<project>.ci, sayAdded's hint). Fails: the hint names --ssh-keys add --restricted by
-// the server's address alone, which gives a project's CI key the deploy user's login, Docker
-// included (review round 1 of feat/ssh-setup).
-func TestSSHKeysGenerateRestrictedWithoutATargetNamesFor(t *testing.T) {
-	t.Parallel()
-	if _, err := exec.LookPath("ssh-keygen"); err != nil {
-		t.Skip("no ssh-keygen")
-	}
-	home := t.TempDir()
-	out, code := runDevopsy(t, t.TempDir(), []string{"HOME=" + home}, "--ssh-keys-generate", "--restricted", "devopsy-shop.ci")
-	if code != 0 || !strings.Contains(out, "(devopsy-shop.ci) without a passphrase") {
-		t.Fatalf("a project's CI pair, without a target (%d):\n%s", code, out)
-	}
-	if !strings.Contains(out, "--for") {
-		t.Errorf("the hint names the deploy user's keys alone, never --for:\n%s", out)
 	}
 }
 

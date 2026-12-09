@@ -2060,6 +2060,15 @@ func TestRemoteSSHKeysForAProjectUser(t *testing.T) {
 	if out, code := run(false, "@devopsy@vm1:", "--ssh-keys-generate", "--for", "shop", "--restricted"); code != 1 || strings.Contains(out, "for this server alone") {
 		t.Errorf("generate over CI's pair (%d):\n%s", code, out)
 	}
+	// A project user's login as the name goes to that user's keys or nowhere: without --for, or
+	// with --for naming another project, --restricted too, a usage error before anything is
+	// made, its fix the same command with --for that project.
+	for _, args := range [][]string{{"devopsy-blog"}, {"devopsy-blog", "--for", "shop"}, {"--restricted", "devopsy-blog", "--out", filepath.Join(tmp, "blog")}} {
+		want := "devopsy: | $ devopsy @devopsy@vm1: --ssh-keys-generate " + strings.Join(slices.DeleteFunc(slices.Clone(args), func(w string) bool { return w == "--for" || w == "shop" }), " ") + " --for blog\n"
+		if out, code := run(false, append([]string{"@devopsy@vm1:", "--ssh-keys-generate"}, args...)...); code != 2 || !strings.HasSuffix(out, want) || fileExists(filepath.Join(tmp, ".ssh", "devopsy-blog")) || fileExists(filepath.Join(tmp, "blog")) {
+			t.Errorf("a project user's name, %q (%d):\n%s", args, code, out)
+		}
+	}
 	asUser := filepath.Join(tmp, "as-user")
 	if out, code := run(true, "@devopsy-shop@vm1:", "--ssh-keys-generate", "--for", "shop", "--out", asUser); code == 0 || !strings.Contains(out, "devopsy-shop is a project user") || !strings.Contains(out, "--ssh-keys-generate --for shop --out "+asUser) || fileExists(asUser) {
 		t.Errorf("generate asked as the project user (%d):\n%s", code, out)

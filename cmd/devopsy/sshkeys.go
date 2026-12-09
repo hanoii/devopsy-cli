@@ -361,6 +361,22 @@ func runSSHKeysGenerate(t *remote.Target, args []string) int {
 			return usage(t, cli.UsageError{Flag: "--ssh-keys-generate", Needs: "<name>"})
 		}
 	}
+	// A project user's login names that user's key, which goes to its keys: one with a target
+	// goes there or nowhere, never to the deploy user's or another project user's.
+	if t != nil && door.IsProjectUser(name) && keys.user != name {
+		project := door.ProjectOfUser(name)
+		var words []string
+		for i := 0; i < len(args); i++ {
+			if args[i] == "--for" {
+				i++
+				continue
+			}
+			words = append(words, remote.QuoteWord(args[i]))
+		}
+		return usage(t, cli.UsageError{Flag: "--ssh-keys-generate", Word: name,
+			Details:  []string{name + " is project " + project + "'s user, and its key goes to that user's keys"},
+			Remedies: []report.Remedy{report.Fix("", "devopsy @"+targetRef(t)+" --ssh-keys-generate "+strings.Join(append(words, "--for", project), " "))}})
+	}
 	comment := name
 	if !restricted {
 		host, _ := os.Hostname()
@@ -457,7 +473,15 @@ func runSSHKeysGenerate(t *remote.Target, args []string) int {
 		project := door.ProjectOfUser(name)
 		switch {
 		case restricted:
-			hints = []report.Remedy{report.Hint("authorize it on each server with --ssh-keys add " + remote.QuoteWord(out+".pub") + " --restricted, by the server's address"), ci}
+			// The deploy user's keys, or a project user's, where a project's CI runs without
+			// Docker's socket: its project by CI's name for it (defaultKeyName), else in words.
+			add := "add " + remote.QuoteWord(out+".pub") + " --restricted"
+			project := "or, for one project's CI, its project user's keys instead, with --for and the project before add"
+			if user, ok := strings.CutSuffix(name, ".ci"); ok && door.IsProjectUser(user) {
+				p := door.ProjectOfUser(user)
+				project = "or, for project " + p + "'s CI, its project user's keys instead, with --ssh-keys --for " + p + " " + add + ", by the deploy user's address"
+			}
+			hints = []report.Remedy{report.Hint("authorize it on each server with --ssh-keys " + add + ", by the deploy user's address"), report.Hint(project), ci}
 		case door.IsProjectUser(name):
 			then := report.Hint("then --ssh-config at " + name + "'s address on that server prints the lines that give it this key")
 			if base := filepath.Base(at); homeErr != nil || filepath.Dir(at) != sshDir || base != name && !strings.HasPrefix(base, name+"@") {

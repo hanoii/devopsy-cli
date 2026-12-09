@@ -1006,7 +1006,8 @@ takes them. A name is lowercase letters and digits, a dash or a dot
 between them. It defaults to devopsy.ci with --restricted,
 devopsy-<project>.ci with --restricted --for <project>, and the project
 user's own, devopsy-<project>, with --for alone; otherwise it is
-required. A pair whose add fails is removed. The private key never
+required. A project user's login as the name needs --for that project.
+A pair whose add fails is removed. The private key never
 leaves the machine it was made on.
 
 For CI: generate one with --restricted, add the .pub with --restricted,
