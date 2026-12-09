@@ -454,13 +454,9 @@ func TestDoorClientGivesANamedVariableItsValue(t *testing.T) {
 
 // Only exec and run have -e and --env: any other verb's -e=NAME or --env=NAME is no flag of
 // compose's, which refuses the command for it, so the client hands the word on as typed and
-// the door refuses it too.
-//
-// The bug: composeEnvNamed reads the = form whatever the verb. A NAME the caller has not set
-// is dropped, and the door runs the command without the word (`down -e=NAME -v` takes the
-// volumes down, where compose says unknown flag), as for a global flag the door does not take
-// (--dry-run), which the client refuses for that reason. A NAME it has set gets its value in a
-// word the door then refuses, so the value is said in the refusal and kept in refused.log.
+// the door refuses it too. Read as a variable, an unset NAME would be dropped and the door run
+// the command without it (`down -e=NAME -v` taking the volumes down), and a set one would put
+// its value in the door's refusal.
 func TestDoorClientLeavesAVerbWithoutEnvItsWords(t *testing.T) {
 	t.Parallel()
 	if syscall.Access(dockerSocket, 2) == nil {
@@ -482,11 +478,8 @@ func TestDoorClientLeavesAVerbWithoutEnvItsWords(t *testing.T) {
 
 // A variable exec or run names alone takes the value compose would give it: compose resolves
 // one in its project's environment, which is its own environment and then its files of
-// variables (--env-file, else the .env of its project directory), as its render reads them.
-//
-// The bug: the client looks only in its own environment, so a NAME set in a file of variables
-// is dropped and the container gets none, where compose 5.5 passes the file's value (checked
-// against it for --env-file, a .env and --project-directory's .env, for run and exec).
+// variables (--env-file, else the .env of its project directory), as its render reads them
+// (composeEnvironment).
 func TestDoorClientGivesANamedVariableItsValueFromAFileOfVariables(t *testing.T) {
 	t.Parallel()
 	if syscall.Access(dockerSocket, 2) == nil {
@@ -527,7 +520,7 @@ func TestDoorTakesARunsWordsAsComposeReadsThem(t *testing.T) {
 	var policy door.Policy
 	taken, changed := 0, 0
 	check := func(argv []string) {
-		handed := composeEnvNamed(argv, environ)
+		handed := composeEnvNamed(argv, func(k string) (string, bool) { return envLookup(environ, k) })
 		if policy.CheckVerb(handed) != nil {
 			return
 		}

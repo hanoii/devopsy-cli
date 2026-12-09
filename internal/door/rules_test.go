@@ -97,16 +97,11 @@ func TestCheckFileTakesEscapedDollars(t *testing.T) {
 }
 
 // The file compose runs behind the door names no variable alone, in a service's environment
-// or a build's args, in either form (a map's null, a list's bare name): compose gives such a
-// name its own environment's value, which behind the door is the door's (the deploy user's
-// HOME, its PATH, DOCKER_CONFIG, a build's BUILDX_CONFIG), never the caller's, whose render
-// resolved every name its environment sets. So one left is refused or taken out, a value
-// given kept as it is.
-//
-// The bug: CheckFile passes both as they are, so the door refuses `run -e HOME` (CheckVerb)
-// and takes `environment: {HOME: null}`, which compose 5.5 resolves the same way (checked
-// against it: a rendered file's null entry came out with compose's own value at `config` and
-// in a `run`'s container, under --env-file /dev/null).
+// or a build's args, in either form (a map's null, a list's bare name): compose gives
+// such a name its own environment's value, which behind the door is the door's (the deploy
+// user's HOME, its PATH, DOCKER_CONFIG, a build's BUILDX_CONFIG), never the caller's, whose
+// render resolved every name its environment sets. So one left is taken out (dropUnset), a
+// value given kept as it is.
 func TestCheckFileLeavesNoVariableToTheDoorsEnvironment(t *testing.T) {
 	t.Parallel()
 	ctx := "/home/devopsy-shop/shop/prod/releases/1/code"
@@ -138,6 +133,7 @@ func TestCheckFileLeavesNoVariableToTheDoorsEnvironment(t *testing.T) {
 	} {
 		file := parse(t, `{"name":"shop-prod","services":{"web":`+safe(tt.extra)+`}}`)
 		if errs := CheckFile(file, testPolicy, tt.verb, &fakePaths{}); len(errs) != 0 {
+			t.Errorf("%s (%s): refused, where only its unset variables go: %v", tt.name, tt.verb, errs)
 			continue
 		}
 		web := mapOf(mapOf(file["services"])["web"])

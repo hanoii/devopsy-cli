@@ -10,6 +10,7 @@ package door
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -325,6 +326,20 @@ func CheckFile(file map[string]any, p Policy, verb string, paths Paths) []error 
 	return errs
 }
 
+// dropUnset takes out of m's key (an environment, a build's args, in either form) every
+// variable named with no value: a map's null, a list's entry without =.
+func dropUnset(m map[string]any, key string) {
+	switch v := m[key].(type) {
+	case map[string]any:
+		maps.DeleteFunc(v, func(_ string, x any) bool { return x == nil })
+	case []any:
+		m[key] = slices.DeleteFunc(v, func(x any) bool {
+			e, ok := x.(string)
+			return ok && !strings.Contains(e, "=")
+		})
+	}
+}
+
 // uncheckedLabels is the refusal of a service's labels at a start that do not pass the door's
 // default (Policy.LabelPasses) and that the admin could let through (Policy.AdminCanLetThrough),
 // nil for none; one no admin can is refused by fail alone, as only the project can fix it. Only
@@ -494,6 +509,12 @@ func checkService(file map[string]any, name, svc string, s map[string]any, share
 	// A list entry that interpolated to nothing renders as a key compose then refuses.
 	if labels, ok := s["labels"].(map[string]any); ok {
 		delete(labels, "")
+	}
+	// A variable named with no value is one the caller's render left unset: compose behind the
+	// door would give it the door's own (the deploy user's HOME), so it goes, as unset.
+	dropUnset(s, "environment")
+	if b, ok := s["build"].(map[string]any); ok {
+		dropUnset(b, "args")
 	}
 	switch b := s["build"]; {
 	case b == nil && len(shares) > 0 && verb != "pull":

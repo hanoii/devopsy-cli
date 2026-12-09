@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"time"
 
+	composecli "github.com/compose-spec/compose-go/v2/cli"
+
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/remote"
@@ -205,9 +207,9 @@ func composeAsksHelp(args []string) bool {
 
 // composeFlags calls each with the index in rest (a compose command, its verb first) of every
 // flag compose reads as its own, and whether it takes the next word as its value (the flags of
-// cli.ComposeValueFlags, but in their = form), until each says false: for exec and run they stop
-// at the service, what follows it being the service's command (`exec web df -h`), as
-// door.CheckVerb reads them.
+// cli.ComposeValueFlags, but in their = form), until each says false: they stop at `--`, and for
+// exec and run at the service, what follows it being the service's command (`exec web df -h`),
+// as door.CheckVerb reads them.
 func composeFlags(rest []string, each func(i int, valued bool) bool) {
 	if len(rest) == 0 {
 		return
@@ -215,6 +217,9 @@ func composeFlags(rest []string, each func(i int, valued bool) bool) {
 	verb, flags := rest[0], cli.ComposeValueFlags[rest[0]]
 	for i := 1; i < len(rest); i++ {
 		a := rest[i]
+		if a == "--" {
+			return
+		}
 		if !strings.HasPrefix(a, "-") || a == "-" {
 			if verb == "exec" || verb == "run" {
 				return
@@ -244,10 +249,14 @@ func composeHelp(rest []string) bool {
 }
 
 // composeEnvNamed is rest (a compose command, its verb first) with each -e or --env of exec's
-// or run's that names a variable alone given its value from environ, and dropped when environ
-// has none, as compose resolves one from its own environment: compose behind the door runs in
-// the door's, which holds none of the caller's (a project command's export).
-func composeEnvNamed(rest, environ []string) []string {
+// or run's that names a variable alone given its value by lookup, compose's project environment
+// (composeEnvironment), and dropped when that has none, as compose resolves one: compose behind
+// the door runs in the door's environment, which holds none of the caller's (a project
+// command's export). Only exec and run have the flag: another verb's words go on as typed.
+func composeEnvNamed(rest []string, lookup func(string) (string, bool)) []string {
+	if len(rest) == 0 || rest[0] != "exec" && rest[0] != "run" {
+		return rest
+	}
 	words := make([][]string, len(rest))
 	for i, w := range rest {
 		words[i] = []string{w}
@@ -266,7 +275,7 @@ func composeEnvNamed(rest, environ []string) []string {
 		if key == "" || strings.Contains(key, "=") {
 			return true
 		}
-		v, set := envLookup(environ, key)
+		v, set := lookup(key)
 		switch {
 		case !set && valued:
 			words[i], words[i+1] = nil, nil
@@ -469,8 +478,51 @@ loop:
 			break loop
 		}
 	}
-	a.rest = composeEnvNamed(args[i:], environ)
+	var env map[string]string
+	a.rest = composeEnvNamed(args[i:], func(key string) (string, bool) {
+		if env == nil {
+			if env, err = composeEnvironment(a.global, environ); err != nil {
+				env = map[string]string{}
+			}
+		}
+		v, ok := env[key]
+		return v, ok
+	})
+	if err != nil {
+		return a, false, fmt.Errorf("the variables of docker compose: %w", err)
+	}
 	return a, false, nil
+}
+
+// composeEnvironment is the environment compose resolves a variable in for global, its global
+// flags, and environ, its own environment: environ, then its files of variables (--env-file,
+// else COMPOSE_ENV_FILES, else the .env of its project directory), by compose's own library.
+func composeEnvironment(global, environ []string) (map[string]string, error) {
+	var configs, files []string
+	var opts []composecli.ProjectOptionsFn
+	for i := 0; i < len(global); i++ {
+		name, value, valued := strings.Cut(global[i], "=")
+		if !valued && slices.Contains(cli.ComposeGlobalValueFlags, name) && i+1 < len(global) {
+			i++
+			value = global[i]
+		}
+		switch name {
+		case "-f", "--file":
+			configs = append(configs, value)
+		case "--env-file":
+			files = append(files, value)
+		case "--project-directory":
+			opts = append(opts, composecli.WithWorkingDirectory(value))
+		}
+	}
+	if v, ok := envLookup(environ, "COMPOSE_ENV_FILES"); ok && len(files) == 0 {
+		files = strings.Split(v, ",")
+	}
+	o, err := composecli.NewProjectOptions(configs, append(opts, composecli.WithEnv(environ), composecli.WithEnvFiles(files...), composecli.WithDotEnv)...)
+	if err != nil {
+		return nil, err
+	}
+	return o.Environment, nil
 }
 
 // envValueOf is key's value in environ, "" when unset.
