@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/pathlock"
@@ -395,7 +396,9 @@ func runImages(args []string) int {
 		if len(rest) != 1 {
 			return imagesUsage(words, "<environment>")
 		}
-		s.Recover(rest[0])
+		for _, id := range s.Recover(rest[0]) {
+			goNote(rest[0], activity.KindFetchRecovered, func(l *activity.Line) { l.Release = id; scriptPid(l) })
+		}
 	case "remove":
 		// Docker failing midway: the release stays (exit 1), so the next
 		// removal finds its listing again.
@@ -442,7 +445,24 @@ func runImages(args []string) int {
 		if len(rest) < 2 {
 			return imagesUsage(words, "<environment>", "<id>...")
 		}
-		if err := s.RemoveReleases(rest[0], rest[1:], quiet, goneOK); err != nil {
+		// A removal of releases' record (its script's, scriptOp) holds the ids as each goes, so
+		// its end names what went whoever writes it; a pruning notes each as it goes, so one cut
+		// midway leaves the notes of what went.
+		var went []string
+		record := scriptRecord(rest[0], activity.KindReleasesRemove)
+		err := s.RemoveReleases(rest[0], rest[1:], quiet, goneOK, func(id string) {
+			went = append(went, id)
+			if quiet {
+				goNote(rest[0], activity.KindPruned, func(l *activity.Line) { l.SetChanged([]string{id}); scriptPid(l) })
+			}
+			if record != "" {
+				updateRecord(record, func(l *activity.Line) { l.SetChanged(went) })
+			}
+		})
+		if errors.Is(err, images.ErrRefused) {
+			return checkCode(remote.CheckRefusedExit)
+		}
+		if err != nil {
 			return 1
 		}
 	default:

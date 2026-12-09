@@ -77,6 +77,18 @@ const (
 	AtTars = "tars"
 	// AtTaken is a snapshot cut off once in place: its pruning may not have run.
 	AtTaken = "taken"
+	// A destroy's, past its gate (before it, before), its own progress: cut off before the
+	// environment's directory went (what it took down, its containers, volumes, data or images,
+	// may be gone), while it removed that directory, with what was left of it still moved aside
+	// (the next destroy there removes it), or once it went (its uid perhaps not freed).
+	AtDestroying = "destroying"
+	AtRemoving   = "removing"
+	AtMovedAside = "moved-aside"
+	AtRemoved    = "removed"
+	// AtMadeAgain is the one place an end that is no cut carries: a destroy that went through
+	// and found its environment made again (a release since) at its uid step, which leaves the
+	// new environment its uid.
+	AtMadeAgain = "made-again"
 )
 
 // Line is one line of the log, its keys in this order, the time first. Every field but T,
@@ -219,6 +231,25 @@ const (
 	KindSnapshotFinished = "snapshot-finished"
 	KindSnapshotDropped  = "snapshot-dropped"
 	KindSnapshotPruned   = "snapshot-pruned"
+	// The removals: an environment destroyed (--destroy), releases removed (--releases remove).
+	KindDestroy        = "destroy"
+	KindReleasesRemove = "releases-remove"
+	// Notes of what removals and settles remove or recover: releases pruned past keep after an
+	// activation, a release whose fetch was cut off marked failed, what a destroy cut off left
+	// moved aside removed, a project's or instance's level left with no environment removed, or
+	// emptied where it stays (--purge).
+	KindPruned          = "pruned"
+	KindFetchRecovered  = "fetch-recovered"
+	KindMovedRemoved    = "moved-removed"
+	KindLeftoverRemoved = "leftover-removed"
+	KindLeftoverEmptied = "leftover-emptied"
+)
+
+// What a level left with no environment held, a leftover note's changed: its .env, and the list
+// of images its removals left for a later pruning.
+const (
+	LeftoverEnv    = ".env"
+	LeftoverImages = "images-left"
 )
 
 // The mark codes a marked or cleared note carries (Line.Mark), remote.IncompleteLine's: a copy
@@ -344,6 +375,62 @@ var Kinds = []Kind{
 		}
 		return "snapshot " + l.Snapshot + " pruned past keep"
 	}},
+	{KindDestroy, destroyWords},
+	{KindReleasesRemove, removalWords},
+	{KindPruned, func(l Line) string {
+		if len(l.Changed) == 1 && l.More == 0 {
+			return "release " + l.Changed[0] + " pruned past keep"
+		}
+		return "releases " + listWords(l) + " pruned past keep"
+	}},
+	{KindFetchRecovered, func(l Line) string {
+		return "the fetch of release " + l.Release + " was cut off: the release marked failed, what it fetched bookmarked"
+	}},
+	{KindMovedRemoved, func(l Line) string { return "what a destroy cut off left moved aside removed" }},
+	{KindLeftoverRemoved, func(l Line) string {
+		if w := leftoverWords(l); w != "" {
+			return l.Env + " removed with " + w + ": no environment is left in it"
+		}
+		return l.Env + " removed: no environment is left in it"
+	}},
+	{KindLeftoverEmptied, func(l Line) string {
+		if w := leftoverWords(l); w != "" {
+			return l.Env + " emptied of " + w + ": no environment is left in it, and it stays, in a directory not this user's"
+		}
+		return l.Env + " emptied: no environment is left in it, and it stays, in a directory not this user's"
+	}},
+}
+
+// destroyWords are the words of a destroy's start and end: the environment is the line's own.
+func destroyWords(l Line) string {
+	const s = "the destroy"
+	if l.Phase == PhaseStart {
+		return s + " started"
+	}
+	switch l.Result {
+	case ResultOK:
+		if l.At == AtMadeAgain {
+			return "the environment destroyed, then made again while the destroy ran, which keeps its uid"
+		}
+		return "the environment destroyed"
+	case ResultRefused:
+		return s + " refused before anything changed"
+	case ResultCancelled:
+		return s + " cancelled before anything changed" + exitWords(l)
+	case ResultBusy:
+		return s + " gave up waiting for a lock, nothing changed"
+	case ResultCut:
+		return CutWords(l)
+	}
+	// Every phase past its gate is a step: a failure with none came before it, nothing taken
+	// down; past it, what it took down may be gone, never "nothing changed".
+	switch l.Step {
+	case "":
+		return s + " failed" + exitWords(l) + " before it took anything down: nothing changed"
+	case "uid":
+		return s + " failed" + exitWords(l) + ": the environment is gone, its uid perhaps not freed, and --destroy again frees it"
+	}
+	return s + " failed" + exitWords(l) + ": what it took down may be gone, and --destroy again removes the rest"
 }
 
 // dataSubject names a data operation l in words, and how it says it went through: the export
@@ -418,26 +505,75 @@ func dataWords(l Line) string {
 	return w
 }
 
-// removalWords are the words of a removal of snapshots: the ids asked for on its start (Changed),
-// the ids removed on its end (removedWords).
+// removalWords are the words of a removal of snapshots or releases: the ids asked for on its
+// start (Changed), the ids removed on its end (removedWords).
 func removalWords(l Line) string {
+	what := removalOf(l)
 	if l.Phase == PhaseStart {
-		return "removing snapshots " + listWords(l)
+		return "removing " + what + " " + listWords(l)
 	}
 	removed := removedWords(l)
 	switch l.Result {
 	case ResultOK:
-		return "snapshots " + listWords(l) + " removed"
+		if len(l.Changed) == 0 {
+			return "no " + what + " removed: those asked were gone already"
+		}
+		return what + " " + listWords(l) + " removed"
 	case ResultRefused:
-		return "removing snapshots refused" + removed
+		return "removing " + what + " refused" + removed
 	case ResultCancelled:
-		return "removing snapshots cancelled" + exitWords(l) + removed
+		return "removing " + what + " cancelled" + exitWords(l) + removed
 	case ResultBusy:
-		return "removing snapshots gave up waiting for a lock" + removed
+		return "removing " + what + " gave up waiting for a lock" + removed
 	case ResultCut:
 		return CutWords(l)
 	}
-	return "removing snapshots failed" + exitWords(l) + removed
+	return "removing " + what + " failed" + exitWords(l) + removed
+}
+
+// leftoverWords is what a leftover note's level held (its changed), in words, "" for nothing.
+func leftoverWords(l Line) string {
+	var w []string
+	for _, c := range l.Changed {
+		switch c {
+		case LeftoverEnv:
+			w = append(w, "its .env")
+		case LeftoverImages:
+			w = append(w, "its list of images left for a later pruning")
+		}
+	}
+	return strings.Join(w, " and ")
+}
+
+// openRemovalWords are the words of an open removal shown from its record, which holds the ids
+// that went so far (RecordOf), none at first.
+func openRemovalWords(l Line) string {
+	if len(l.Changed) == 0 {
+		return "removing " + removalOf(l) + ", nothing removed yet"
+	}
+	return "removing " + removalOf(l) + ", " + listWords(l) + " removed so far"
+}
+
+// removalOf is what a removal l removes, in words: snapshots, or releases.
+func removalOf(l Line) string {
+	if l.Kind == KindReleasesRemove {
+		return "releases"
+	}
+	return "snapshots"
+}
+
+// IsRemoval is whether kind removes what its start names (its Changed), its record then holding
+// what went (RecordOf).
+func IsRemoval(kind string) bool { return kind == KindSnapshotRemove || kind == KindReleasesRemove }
+
+// RecordOf is the record of an operation whose start is l: its fields, but a removal's list
+// (IsRemoval), the ids that went, none at its start, so its end, a cut's included, names what
+// went and never what was asked.
+func RecordOf(l Line) Line {
+	if IsRemoval(l.Kind) {
+		l.Changed, l.More = nil, 0
+	}
+	return l
 }
 
 // removedWords is what a removal's end l removed (its Changed, the ids that went), in words after
@@ -654,6 +790,10 @@ func CutWords(l Line) string {
 		return syncCutWords(l)
 	case KindExport, KindImport, KindImportResolved, KindSnapshot, KindReleaseSnapshot, KindSnapshotRemove, KindSnapshotExport, KindSnapshotImport:
 		return dataCutWords(l)
+	case KindReleasesRemove:
+		return "removing releases was cut off" + removedWords(l)
+	case KindDestroy:
+		return destroyCutWords(l)
 	}
 	s := subject(l)
 	switch l.At {
@@ -739,6 +879,27 @@ func dataCutWords(l Line) string {
 		return s + " was cut off before it stopped anything: nothing changed"
 	}
 	return s + " was cut off"
+}
+
+// destroyCutWords is CutWords for a destroy, by its own progress: cut off before it took anything
+// down (before its gate, or with no environment before it removed what was left of one), before the environment's directory went, while it removed it (what was left of it still
+// moved aside, or not), once it went, or with no place. None offers a --destroy: the
+// environment may be there again, made by a release since, which it would remove.
+func destroyCutWords(l Line) string {
+	const s = "the destroy was cut off"
+	switch l.At {
+	case AtDestroying:
+		return s + " before the environment's directory went: what it took down, its containers, volumes and images, may be gone"
+	case AtRemoving:
+		return s + " while it removed the environment's directory: what it took down may be gone, its directory perhaps with it"
+	case AtMovedAside:
+		return s + " while it removed the environment's directory: what is left of it stays moved aside, beside where the directory was"
+	case AtRemoved:
+		return s + " once the environment was removed: its uid's claim may be left"
+	case AtBefore:
+		return s + " before it took anything down: nothing changed"
+	}
+	return s
 }
 
 // stoppedWords is a cut l that left what it stopped down in words, after cut, its subject and

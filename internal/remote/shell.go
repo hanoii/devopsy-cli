@@ -207,14 +207,16 @@ else
 // exclusively: --activity-write sweep, which words each operation killed outright as cut where
 // --status finds it (SweepState), before staleHolders removes what it reads, skipping the
 // script's own record by its name (--self, a holder's, made before its lock; none for a script
-// writing no operation), fd 4, its lock, closed for it;
-// behind a glob, so no devopsy starts where no record is.
-var ActivitySweep = `for act_f in "$base"/` + activity.RecordPrefix + `*; do
-  [ -e "$act_f" ] || break
-  ` + activityWrite + ` sweep "$base" --self "${act_rec:-}" 4>&- </dev/null >/dev/null 2>&1 || true
-  break
-done
+// writing no operation), fd 4, its lock, closed for it; then the environment's destroys'
+// records beside server.yaml, which the writer finds from $base alone, so it runs for every
+// environment, records or not. A level's base (act_level, a project's or an instance's edit)
+// names no environment and holds no operation's record: no sweep runs there.
+var ActivitySweep = `[ -n "${act_level:-}" ] || ` + activityWrite + ` sweep "$base" --self "${act_rec:-}" 4>&- </dev/null >/dev/null 2>&1 || true
 `
+
+// DestroysName is the name of the directory beside server.yaml where the destroys of the
+// environment at path (Target.Path) keep their records: <project>.[<instance>.]<environment>.
+func DestroysName(path string) string { return strings.ReplaceAll(path, "/", ".") }
 
 // releaseLock takes the environment's release lock on fd 9 (lockWait,
 // shared or exclusive), creating $base first with create; without it, a
@@ -250,16 +252,21 @@ done
 // aside first, so another session opening $base/.lock while rm -rf runs
 // neither locks the going directory nor puts a file in it while rm -rf
 // empties it. What rm -rf could not remove goes back to $base, unless a
-// new one exists already, so running it again finds it.
-const removeBase = `mv "$base" "$base.rm.$$" && { rm -rf "$base.rm.$$" || { [ -e "$base" ] || mv "$base.rm.$$" "$base"; false; }; }`
+// new one exists already, so running it again finds it. Its rm -rf holds
+// no activity record's lock (fd 4): a destroy killed during it is cut once
+// it is gone, its environment gone with nothing left to lock.
+const removeBase = `mv "$base" "$base.rm.$$" && { rm -rf "$base.rm.$$" 4>&- || { [ -e "$base" ] || mv "$base.rm.$$" "$base"; false; }; }`
 
 // removeMoved removes what a removeBase cut off during its rm -rf (killed
 // outright, a reboot) left moved aside, once its devopsy is gone: its
-// data and images went before the move.
+// data and images went before the move. Each removal is a note in the
+// destroy's operation (act_note, DestroyScript's), written before it is
+// said: a say that fails (the session gone) loses no note. It runs once
+// the destroy's sweep ran, which reads it for where the cut one was.
 const removeMoved = `for m in "$base".rm.*; do
   [ -d "$m" ] || continue
   ! kill -0 "${m##*.rm.}" 2>/dev/null || continue
-  rm -rf "$m" && devopsy --say info "removed $m, left by a --destroy cut off while it removed it"
+  rm -rf "$m" && act_note ` + activity.KindMovedRemoved + ` && devopsy --say info "removed $m, left by a --destroy cut off while it removed it" || :
 done
 `
 

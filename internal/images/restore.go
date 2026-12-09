@@ -445,9 +445,11 @@ func (s *Set) Undo(rel string, rollback bool) {
 }
 
 // Recover finishes what a release cut off mid-fetch without a signal
-// left (FetchingFile): marked failed, what it got bookmarked.
-func (s *Set) Recover(base string) {
+// left (FetchingFile): marked failed, what it got bookmarked. The ids it
+// recovered.
+func (s *Set) Recover(base string) []string {
 	marks, _ := filepath.Glob(filepath.Join(base, "releases", "*", FetchingFile))
+	var ids []string
 	for _, m := range marks {
 		rel := filepath.Dir(m)
 		s.say(report.WarnLevel, "the images' fetch of release %s was interrupted: marking it failed, its images bookmarked", filepath.Base(rel))
@@ -456,5 +458,7 @@ func (s *Set) Recover(base string) {
 			f.Close()
 		}
 		os.Remove(m)
+		ids = append(ids, filepath.Base(rel))
 	}
+	return ids
 }

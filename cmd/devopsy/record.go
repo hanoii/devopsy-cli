@@ -162,10 +162,21 @@ func stopper() string {
 	if opStopper != "" {
 		return opStopper
 	}
-	if s := os.Getenv(remote.StopperEnv); s != "" && !strings.ContainsAny(s, " \t\n") {
-		return s
+	if r, ok := scriptOp(); ok {
+		return activity.RecordID(r.Kind, r.Pid)
 	}
 	return "-"
+}
+
+// scriptOp is the operation of the script this devopsy runs in, by its record's id
+// (remote.StopperEnv, exported by the script's activity helpers), ok false where none names one:
+// what a stop line, a note's pid and a removal's record are read from.
+func scriptOp() (activity.RecordFile, bool) {
+	r, ok := activity.ParseRecordName(activity.RecordPrefix + os.Getenv(remote.StopperEnv))
+	if !ok || r.New || r.Taken {
+		return activity.RecordFile{}, false
+	}
+	return r, true
 }
 
 // syncFirst is the record's line for a child's first release: it had no

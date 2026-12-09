@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/layout"
 	"github.com/hanoii/devopsy-cli/internal/report"
@@ -259,6 +260,12 @@ func FormatReleases(out string, borders bool, wide int) string {
 //
 // goneOK (the ids came from failed) passes over a release a pruning took
 // meanwhile.
+//
+// Its operation (releases-remove) starts once it holds the release lock,
+// the ids asked its start's, the ids removed its record's as each goes
+// (--images remove-releases, by StopperEnv): a refusal of the ids is
+// refused, a wait for the image lock given up busy, the gate's session
+// gone cancelled, any other failure failed in its images step.
 func ReleasesRemoveScript(t *Target, projectName string, ids []string, goneOK bool) string {
 	flag := ""
 	if goneOK {
@@ -268,16 +275,16 @@ func ReleasesRemoveScript(t *Target, projectName string, ids []string, goneOK bo
   devopsy --say error "$base has no releases"
   exit 1
 fi
-` + releaseLock(false, false) + releaseImages(projectName, t) + `prev=$(readlink "$base/current" 2>/dev/null || true)
+` + NoExit255 + releaseLock(false, false) + activityHelpers(activity.KindReleasesRemove, t.Path) + `act_start --changed ` + Quote(strings.Join(ids, " ")) + `
+` + untilAckGate + releaseImages(projectName, t) + `prev=$(readlink "$base/current" 2>/dev/null || true)
 prev=${prev%/` + CodeDir + `}
+act_ph=images
 image_lock exclusive removing || { il_rc=$?; ` + saidOutcome("nothing removed") + `; exit "$il_rc"; }
-` + lockedGate(true, "image_unlock; ") + `img recover "$base"
-# Every id checked first (gone, current: nothing removed), then each with
-# its images (images.RemoveReleases).
-rr=0
-img remove-releases ` + flag + `"$base" ` + quoteAll(ids) + ` || rr=$?
-[ "$rr" -ne 0 ] || img prune
+` + lockedGate(true, "image_unlock; act_result cancelled; ") + `img recover "$base"
+# Every id checked first (gone, current: nothing removed, refused), then
+# each with its images (images.RemoveReleases).
+img_checked remove-releases ` + flag + `"$base" ` + quoteAll(ids) + ` || { rr=$?; image_unlock; ` + actChecked("$rr") + `; }
+img prune
 image_unlock
-exit "$rr"
 `
 }

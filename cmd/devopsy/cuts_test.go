@@ -185,7 +185,8 @@ func TestLeftDownStartFailsStaysRecorded(t *testing.T) {
 // log has one end for each operation it started (a sync's holder and its
 // push each), its own or the next lock-taker's cut. A data operation is cut
 // the same way, a take's own cut ended by the next take, which holds the
-// snapshot lock its sweep needs. Hundreds of runs, so only when
+// snapshot lock its sweep needs, and so is a destroy, finished by the next
+// destroy, which ends its cut. Hundreds of runs, so only when
 // DEVOPSY_TEST_CUTS is set (e2e.yml): 1 runs them all, <k>/<n> the k-th of
 // n shares (cutShare), so that jobs side by side each run one.
 func TestActivationCuts(t *testing.T) {
@@ -226,6 +227,9 @@ func TestActivationCuts(t *testing.T) {
 		stdin func(s *syncSetup) []byte
 		// next is what settles a cut before the next release, when the release alone does not.
 		next []string
+		// destroy is whether it removes the environment: what settles its cut is the next
+		// destroy, and nothing is current after it.
+		destroy bool
 	}{
 		"take":   {config: "", env: "prod", args: func(*syncSetup) []string { return []string{"--snapshot"} }, next: []string{"--snapshot"}},
 		"export": {config: "", env: "prod", args: func(*syncSetup) []string { return []string{"--export", "db"} }},
@@ -234,6 +238,7 @@ func TestActivationCuts(t *testing.T) {
 		}},
 		"snapshot-import": {config: "", env: "prod", args: func(*syncSetup) []string { return []string{"--snapshots", "import"} }, stdin: snapshotTar, next: []string{"--snapshot"}},
 		"release":         {config: "", env: "prod", args: func(*syncSetup) []string { return []string{"--release"} }},
+		"destroy":         {config: "", env: "prod", args: func(*syncSetup) []string { return []string{"--destroy", "--yes"} }, destroy: true},
 		"snapshot":        {config: "{snapshots: {release: true, mirror: true}}", env: "prod", args: func(*syncSetup) []string { return []string{"--release"} }},
 		"rollback":        {config: "{rollback: deploy}", env: "prod", args: func(*syncSetup) []string { return []string{"--rollback", "--yes"} }},
 		"sync": {config: "", env: "dev", args: func(s *syncSetup) []string {
@@ -317,6 +322,21 @@ func TestActivationCuts(t *testing.T) {
 					said := func() string {
 						docker, _ := s.logs()
 						return fmt.Sprintf("the cut (%d) at %q:\n%s\n--- docker since:\n%s", code, cutAt, out, docker)
+					}
+					// A destroy cut anywhere is finished by the next destroy, which removes the
+					// environment and whatever the cut one left moved aside, and ends what it
+					// left in the log: one end each.
+					if m.destroy {
+						if again, c := cutRun(s, nil, "@"+m.env, "--destroy", "--yes"); c != 0 {
+							t.Errorf("the next destroy (%d):\n%s\n%s", c, again, said())
+						}
+						if left, _ := filepath.Glob(base + "*"); len(left) != 0 {
+							t.Errorf("after the next destroy, %v left:\n%s", left, said())
+						}
+						if bad := endedOnce(t, host, from, to); bad != "" {
+							t.Errorf("after the next destroy, the cut's activity: %s\n%s", bad, said())
+						}
+						return
 					}
 					// current is a whole release.
 					cur := s.current(m.env)

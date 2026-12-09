@@ -144,7 +144,7 @@ func opLines(t *testing.T, dir, address string) (map[string][]string, []string) 
 // command: one op on both servers' lines, the child's sync naming its parent and the parent's
 // push naming its child; a sync whose holder is killed outright mid-copy is cut until the next
 // sync locks the child, which ends it cut, marks the child partial as it settles and clears the
-// mark once its own copy is complete.
+// mark once its own copy is complete; the child destroyed keeps its history in the log.
 func TestActivitySyncsE2E(t *testing.T) {
 	secondServer(t)
 	activityLog(t)
@@ -209,6 +209,27 @@ func TestActivitySyncsE2E(t *testing.T) {
 				t.Errorf("open on %s after the next sync: %s", a, e.Raw)
 			}
 		}
+	}
+
+	// The child destroyed: its history stays in the server's log, the destroy its last
+	// operation, and nothing is left open, its record beside server.yaml gone with its end.
+	if out, code := op(t, dir, noAgent+" devopsy @dev --destroy --yes"); code != 0 {
+		t.Fatalf("the destroy (%d):\n%s", code, out)
+	}
+	child, order = opLines(t, dir, "@dev")
+	if got, want := strings.Join(child[order[len(order)-1]], ", "), "destroy start, destroy end ok"; got != want {
+		t.Errorf("the destroy: %q, want %q", got, want)
+	}
+	if got, want := strings.Join(child[killed], ", "), "sync start, sync end cut"; got != want {
+		t.Errorf("the killed sync after the destroy: %q, want %q", got, want)
+	}
+	for _, e := range activityJSON(t, dir, "@dev") {
+		if e.Open != "" {
+			t.Errorf("open on @dev after its destroy: %s", e.Raw)
+		}
+	}
+	if out, _ := srv2(t, "ls -A ~/.config/devopsy/activity 2>/dev/null"); strings.TrimSpace(out) != "" {
+		t.Errorf("the destroys' records left: %q", out)
 	}
 }
 

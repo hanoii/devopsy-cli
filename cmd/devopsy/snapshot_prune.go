@@ -213,7 +213,7 @@ func releaseSnapshots(p snapshotPaths) []releaseSnapshot {
 // finished from the mirror, any other .tmp removed with its bookmarks, each
 // a note (snapshot-finished, snapshot-dropped).
 func snapshotLeftovers(cwd string, p snapshotPaths, self string) error {
-	sweepHeld(p.base, self, true)
+	sweepHeld(p.base, self, true, "")
 	note := func(kind, id string) {
 		goNote(p.base, kind, func(l *activity.Line) { l.Snapshot = id })
 	}
@@ -371,9 +371,8 @@ func runSnapshotsRemove(cwd string, p snapshotPaths, ids []string) int {
 		}
 	})
 	op.phase = phaseRemove
-	// From here the record holds the ids removed, set as each goes: a removal cut, or ended by
-	// whoever takes its record, names what went.
-	op.set(func(l *activity.Line) { l.Changed = nil })
+	// Its record holds the ids removed (activity.RecordOf), set as each goes: a removal cut, or
+	// ended by whoever takes its record, names what went.
 	r := removeAsked(ctx, ids, func(ctx context.Context, id string) error { return removeSnapshot(ctx, cwd, p, id) }, func(removed []string) {
 		op.changed = true
 		op.set(func(l *activity.Line) { l.Changed = slices.Clone(removed) })

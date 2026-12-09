@@ -153,6 +153,12 @@ var namedFeatures = []struct {
 	// and import's starts, a take's snapshot set in its record. An older writer refuses each
 	// as usage, which the scripts silence, so their lines would go unwritten.
 	{ActivityDataFeature, regexp.MustCompile(`devopsy[ '\\]{1,8}` + ActivityWriteFlag + `[ '\\]{1,8}start[ '\\]{1,8}(` + activity.KindSnapshot + `|` + activity.KindSnapshotExport + `|` + activity.KindSnapshotImport + `)[ '\\]|\bact_set[ '\\]{1,8}snapshot\b`)},
+	// The activity of the removals: a destroy's and a removal of releases' starts, a destroy's
+	// records beside server.yaml, its places set as it goes, and the notes of what a destroy
+	// removes. An older writer refuses each as usage, which the scripts silence, so their lines
+	// would go unwritten. The sweep of those records is none of it:
+	// the writer finds them itself, from the base it sweeps.
+	{ActivityRemovalsFeature, regexp.MustCompile(`devopsy[ '\\]{1,8}` + ActivityWriteFlag + `[ '\\]{1,8}(start[ '\\]{1,8}(` + activity.KindDestroy + `|` + activity.KindReleasesRemove + `)[ '\\]|records\b|note[ '\\]{1,8}(` + activity.KindLeftoverRemoved + `|` + activity.KindLeftoverEmptied + `)\b)|\bact_note[ '\\]{1,8}` + activity.KindMovedRemoved + `\b|\bact_set[ '\\]{1,8}at\b`)},
 }
 
 // ActivitySyncsFeature is the named feature of the activity of syncs, their marks and the
@@ -162,6 +168,10 @@ const ActivitySyncsFeature = "activity-syncs"
 // ActivityDataFeature is the named feature of the activity of snapshots' takes, exports and
 // imports.
 const ActivityDataFeature = "activity-data"
+
+// ActivityRemovalsFeature is the named feature of the activity of destroys and removals of
+// releases.
+const ActivityRemovalsFeature = "activity-removals"
 
 // ServerReadyRefuseFeature is --server-ready's refuse word's named feature.
 const ServerReadyRefuseFeature = "server-ready-refuse"

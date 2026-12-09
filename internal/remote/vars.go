@@ -20,7 +20,9 @@ var VarNameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 func varsPrelude(t *Target, level *Level) string {
 	s := "set -eu\n" + basePrelude(t)
 	if level != nil {
-		return s + `base="$root"/` + Quote(level.Dir) + `
+		// A level's base names no environment and holds no operation's record: no sweep runs there
+		// (act_level, ActivitySweep).
+		return s + `base="$root"/` + Quote(level.Dir) + ` act_level=1
 file="$base/.env"
 plain=
 ` + eachEnv
@@ -333,7 +335,7 @@ func varsApply(t *Target, level *Level) string {
 	fn := `# va_apply <base> <dir> [now]: the environment's VarsApplied and its lines; with now,
 # its lock taken without waiting, else held by the edit.
 va_apply() (
-  base=$1
+  base=$1 act_level=
   if [ -n "${3:-}" ]; then
     # Removed meanwhile: no environment to check.
     [ -e "$base/.lock" ] || exit 1

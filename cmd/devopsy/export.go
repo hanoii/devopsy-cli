@@ -42,7 +42,7 @@ func runExport(cwd string, args []string) int {
 	// start replaces a record, and settleStops starts what one left stopped after its cut, as a
 	// push sweeps.
 	if onTarget {
-		sweepHeld(base, "", false)
+		sweepHeld(base, "", false, "")
 	}
 	op := startOp(projectDir, base, activity.KindExport, func(l *activity.Line) { setService(l, name) })
 	op.phase = phaseCheck

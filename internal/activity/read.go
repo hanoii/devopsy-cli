@@ -46,10 +46,14 @@ type openLine struct {
 // its start's words (a record holds no msg): shown alone where its start was not read.
 func OpenLine(state string, l Line) string {
 	// A record's At is where its operation got so far (an import's first write), never printed:
-	// at is a cut end's field alone.
+	// at is an end's field alone (a cut's place, a destroy's made-again).
 	l.At = ""
 	if k, ok := KindOf(l.Kind); ok && l.Msg == "" {
 		l.Msg = k.Words(l)
+		if IsRemoval(l.Kind) {
+			// A removal's record holds what went, never what was asked (RecordOf).
+			l.Msg = openRemovalWords(l)
+		}
 	}
 	b, _ := json.Marshal(openLine{Open: &l, State: state})
 	return string(b)
