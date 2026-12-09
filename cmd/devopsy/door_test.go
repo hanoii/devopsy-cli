@@ -1958,9 +1958,7 @@ func TestDoorComposeWithNoVerbIsRefused(t *testing.T) {
 // The values of what exec or run names alone (-e NAME) reach compose in a file of variables
 // the door writes, never on its command line: compose's parser gives each back as it is, and
 // the file holds nothing else.
-// A value of no variable the command names alone, a name alone with no value, a name the
-// door's own environment sets (which compose would read first) and one TakeEnvValues refuses
-// are refused, and compose does not run. In a helper process (doorComposeHelper), since the door
+// What CheckVerb or TakeEnvValues refuses, compose does not run. In a helper process (doorComposeHelper), since the door
 // execs compose, here the fake docker.
 func TestDoorComposeHandsTheValuesInAFileOfVariables(t *testing.T) {
 	t.Parallel()
@@ -2009,10 +2007,8 @@ func TestDoorComposeHandsTheValuesInAFileOfVariables(t *testing.T) {
 		verb   string
 		values map[string]string
 	}{
+		// One of each site's refusals, which their own tests cover whole (TestCheckVerb..., TestTakeEnvValues).
 		{"run --rm -e A web true", map[string]string{"A": "1", "B": "2"}},
-		{"run --rm -e A -e B web true", map[string]string{"A": "1"}},
-		{"up -d", map[string]string{"A": "1"}},
-		{"run --rm -e PATH web true", map[string]string{"PATH": "/evil"}},
 		{"run --rm -e COMPOSE_PROFILES web true", map[string]string{"COMPOSE_PROFILES": "x"}},
 	} {
 		if out, err := run(tt.verb, tt.values); err == nil || strings.Contains(out, "ARGS: ") {

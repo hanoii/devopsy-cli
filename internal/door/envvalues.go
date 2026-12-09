@@ -41,15 +41,15 @@ func TakeEnvValues(file map[string]any, env []string) (map[string]string, error)
 		v, ok := m[k].(string)
 		switch {
 		case !envName.MatchString(k):
-			return nil, refuse("%s: not a variable's name: %q", EnvValuesKey, k)
+			return nil, refuse("-e %q: not a variable's name", k)
 		case strings.HasPrefix(k, "COMPOSE_") || strings.HasPrefix(k, "DOCKER_"):
-			return nil, refuse("%s: compose's or Docker's own setting: %s", EnvValuesKey, k)
+			return nil, refuse("-e %s: compose's or Docker's own setting", k)
 		case slices.Contains(composeSets, k) || slices.ContainsFunc(env, func(kv string) bool { return strings.HasPrefix(kv, k+"=") }):
-			return nil, refuse("%s: a name compose behind the door gives its own value: %s", EnvValuesKey, k)
+			return nil, refuse("-e %s: a name compose behind the door gives a value of its own", k)
 		case !ok:
-			return nil, refuse("%s: %s: not a string", EnvValuesKey, k)
+			return nil, refuse("-e %s: its value is not a string", k)
 		case strings.ContainsRune(v, 0):
-			return nil, refuse("%s: %s: a value no environment holds", EnvValuesKey, k)
+			return nil, refuse("-e %s: a value no environment holds", k)
 		}
 		values[k] = v
 	}

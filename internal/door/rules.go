@@ -64,7 +64,7 @@ type Policy struct {
 	EnvUID func(composeName string) (uint32, bool)
 	// EnvValues are the values of the variables exec or run names alone (-e NAME), which the
 	// client hands over in the rendered file (TakeEnvValues): compose behind the door gets
-	// them in a file of variables (EnvFile), so a name alone resolves there, never in the
+	// them in a file of variables (cli.DotenvLine), so a name alone resolves there, never in the
 	// door's environment, and its value is on no command line.
 	EnvValues map[string]string
 	// ImageMode says whether the request's release is in image mode, where a registry serves

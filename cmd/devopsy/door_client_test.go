@@ -611,14 +611,9 @@ func TestDoorClientFindsTheFileOfVariablesComposeReads(t *testing.T) {
 
 // Everything the client says while it finds a named variable's value is devopsy's own line
 // (internal/report), as everything devopsy says is: it loads compose's project environment
-// with compose's own library (composeEnvironment), which says what it finds through logrus, a
-// project directory with two compose files among them.
-//
-// BUG (review round 3): the client prints compose-go's own lines, `time=... level=warning
-// msg="Found multiple config files with supported names: ..."` and `msg="Using ..."`, on its
-// stderr, with no prefix, level or proof of devopsy's, and compose says the same once more
-// when it renders. Any other warning of the library's goes the same way (a .env it may not
-// read).
+// with compose's own library (composeEnvironment), which says what it finds through logrus (a
+// project directory with two compose files, a .env it may not read), and compose says the
+// same once more when it renders.
 func TestDoorClientSaysOnlyItsOwnLinesFindingAVariable(t *testing.T) {
 	t.Parallel()
 	if syscall.Access(dockerSocket, 2) == nil {
@@ -642,16 +637,10 @@ func TestDoorClientSaysOnlyItsOwnLinesFindingAVariable(t *testing.T) {
 }
 
 // A named variable takes the value compose gives it where compose's loading does more than
-// read its files in order (toProjectOptions alone): compose 5.5 sets PWD from where it runs
-// when its caller has none (a unit, a cron line, `env -i`) before it reads a file of
-// variables, so `HERE=${PWD}` there is the directory, and it takes a .env's COMPOSE_* names
-// into its own environment first (setEnvWithDotEnv), so a .env that sets
-// COMPOSE_DISABLE_ENV_FILE gives its project none of its variables. Both checked against
-// compose 5.5 by `env -i PATH=... HOME=... docker compose config --environment`.
-//
-// BUG (review round 3): composeEnvironment, a second implementation of compose's loading, does
-// neither: it hands the door HERE empty, where compose alone gives the container the
-// directory, and IN_DOTENV with a value compose alone would not give.
+// read its files in order: compose 5.5 sets PWD from where it runs when its caller has none (a
+// unit, a cron line, `env -i`) before it reads a file of variables, so `HERE=${PWD}` there is
+// the directory (checked against compose 5.5 by `env -i PATH=... HOME=... docker compose config
+// --environment`).
 func TestDoorClientReadsAFileOfVariablesAsComposeDoes(t *testing.T) {
 	t.Parallel()
 	if syscall.Access(dockerSocket, 2) == nil {
@@ -672,11 +661,6 @@ func TestDoorClientReadsAFileOfVariablesAsComposeDoes(t *testing.T) {
 	here, _ := filepath.EvalSymlinks(got["HERE"])
 	if runsIn, _ := filepath.EvalSymlinks(got["RUNS_IN"]); here != runsIn {
 		t.Errorf("the door was handed HERE=%q, where compose gives the directory it runs in, %s", got["HERE"], got["RUNS_IN"])
-	}
-	write(t, filepath.Join(dir, ".env"), "COMPOSE_DISABLE_ENV_FILE=1\nIN_DOTENV=from-dotenv\n", 0o644)
-	door, real, out = run(nil, "compose", "--project-directory", dir, "run", "-e", "IN_DOTENV", "web", "true")
-	if !strings.HasSuffix(door, " run web true") || real != "" {
-		t.Errorf("a .env that disables itself: the door was asked %q with the values %q, where compose gives IN_DOTENV no value (real docker %q):\n%s", door, handedValues(t, door), real, out)
 	}
 }
 

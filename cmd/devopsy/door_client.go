@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	composecli "github.com/compose-spec/compose-go/v2/cli"
+	"github.com/sirupsen/logrus"
 
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/door"
@@ -256,7 +258,7 @@ func composeHelp(rest []string) bool {
 // (composeEnvironment), has its value, which values holds, and dropped when it has none, as
 // compose resolves one: compose behind the door runs in the door's environment, which holds
 // none of the caller's (a project command's export), and gets values in a file of variables
-// (door.EnvFile), never on a command line. Only exec and run have the flag: another verb's
+// (cli.DotenvLine), never on a command line. Only exec and run have the flag: another verb's
 // words go on as typed.
 func composeEnvNamed(rest []string, lookup func(string) (string, bool)) (out []string, values map[string]string) {
 	if len(rest) == 0 || rest[0] != "exec" && rest[0] != "run" {
@@ -438,6 +440,10 @@ type composeAsk struct {
 	dir              string
 	rest             []string
 	values           map[string]string
+	// What the global flags give compose's loading of its environment (composeEnvironment):
+	// the compose files, the files of variables and the project directory as given.
+	configs, envFiles []string
+	projectDir        string
 }
 
 // readComposeAsk reads compose's arguments args, environ its environment (COMPOSE_PROFILES)
@@ -458,9 +464,7 @@ loop:
 			a.profiles = append(a.profiles, args[i+1])
 			i += 2
 		case slices.Contains(cli.ComposeGlobalValueFlags, arg) && i+1 < len(args):
-			if arg == "--project-directory" {
-				a.dir = args[i+1]
-			}
+			a.globalValue(arg, args[i+1])
 			a.global = append(a.global, arg, args[i+1])
 			i += 2
 		case arg == "-h" || arg == "--help":
@@ -471,9 +475,7 @@ loop:
 			case valued && name == "--profile":
 				a.profiles = append(a.profiles, value)
 			case valued && slices.Contains(cli.ComposeGlobalValueFlags, name):
-				if name == "--project-directory" {
-					a.dir = value
-				}
+				a.globalValue(name, value)
 				a.global = append(a.global, arg)
 			case !valued && slices.Contains(composeLone, arg):
 				a.global = append(a.global, arg)
@@ -488,7 +490,7 @@ loop:
 	var env map[string]string
 	a.rest, a.values = composeEnvNamed(args[i:], func(key string) (string, bool) {
 		if env == nil {
-			if env, err = composeEnvironment(a.global, environ); err != nil {
+			if env, err = a.composeEnvironment(environ); err != nil {
 				env = map[string]string{}
 			}
 		}
@@ -501,33 +503,37 @@ loop:
 	return a, false, nil
 }
 
-// composeEnvironment is the environment compose resolves a variable in for global, its global
-// flags, and environ, its own environment: environ, then its files of variables (--env-file,
-// else COMPOSE_ENV_FILES, else the .env of its project directory, read again once its compose
-// file is found, by COMPOSE_FILE or in a parent directory), by compose's own library in the
-// order compose 5.5 loads them (toProjectOptions).
-func composeEnvironment(global, environ []string) (map[string]string, error) {
-	var configs, files []string
-	dir := ""
-	for i := 0; i < len(global); i++ {
-		name, value, valued := strings.Cut(global[i], "=")
-		if !valued && slices.Contains(cli.ComposeGlobalValueFlags, name) && i+1 < len(global) {
-			i++
-			value = global[i]
-		}
-		switch name {
-		case "-f", "--file":
-			configs = append(configs, value)
-		case "--env-file":
-			files = append(files, value)
-		case "--project-directory":
-			dir = value
-		}
+// globalValue takes what a global flag of compose's with its value says of where compose
+// runs and what it loads.
+func (a *composeAsk) globalValue(name, value string) {
+	switch name {
+	case "--project-directory":
+		a.dir, a.projectDir = value, value
+	case "-f", "--file":
+		a.configs = append(a.configs, value)
+	case "--env-file":
+		a.envFiles = append(a.envFiles, value)
 	}
+}
+
+// composeEnvironment is the environment compose resolves a variable in for a's global flags and
+// environ, its own environment: environ (PWD from where it runs when environ has none), then its
+// files of variables (--env-file, else COMPOSE_ENV_FILES, else the .env of its project
+// directory, read again once its compose file is found, by COMPOSE_FILE or in a parent
+// directory), by compose's own library in the order compose 5.5 loads them (toProjectOptions).
+// The library's own lines go nowhere: compose says them again when it renders.
+func (a composeAsk) composeEnvironment(environ []string) (map[string]string, error) {
+	files := a.envFiles
 	if v, ok := envLookup(environ, "COMPOSE_ENV_FILES"); ok && len(files) == 0 {
 		files = strings.FieldsFunc(v, func(r rune) bool { return r == ',' })
 	}
-	o, err := composecli.NewProjectOptions(configs, composecli.WithWorkingDirectory(dir), composecli.WithEnv(environ),
+	if _, ok := envLookup(environ, "PWD"); !ok {
+		if wd, err := os.Getwd(); err == nil {
+			environ = append(slices.Clip(environ), "PWD="+wd)
+		}
+	}
+	logrus.SetOutput(io.Discard)
+	o, err := composecli.NewProjectOptions(a.configs, composecli.WithWorkingDirectory(a.projectDir), composecli.WithEnv(environ),
 		composecli.WithEnvFiles(files...), composecli.WithDotEnv, composecli.WithConfigFileEnv, composecli.WithDefaultConfigPath,
 		composecli.WithEnvFiles(files...), composecli.WithDotEnv)
 	if err != nil {
