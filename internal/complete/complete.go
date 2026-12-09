@@ -142,11 +142,12 @@ func completeLocal(cwd, projectDir string, words []string, environ []string) Res
 	none := Result{Directive: DirectiveNoFileComp}
 	switch first := words[0]; {
 	case first == "--ssh-keys-generate":
-		// --for adds the key to a server: only after an address.
-		if (len(given) == 0 || given[len(given)-1] != "--out") && strings.HasPrefix(cur, "-") {
-			return options(given, cur, restrictedCandidate, outCandidate)
+		// A name and --out's file are the user's to type; --for adds the key to a server, only
+		// after an address.
+		if (len(given) > 0 && given[len(given)-1] == "--out") || !strings.HasPrefix(cur, "-") {
+			return none
 		}
-		return none
+		return options(given, cur, restrictedCandidate, outCandidate)
 	case first == howto.Flag:
 		r := Result{Directive: DirectiveNoFileComp}
 		switch {
@@ -575,7 +576,7 @@ func remoteWords(cwd, projectDir string, words []string, user bool, environ []st
 var forCandidate = Candidate{"--for", "a project user's key", GroupDevopsy}
 
 // restrictedCandidate is the same flags' --restricted.
-var restrictedCandidate = Candidate{"--restricted", "a machine's key: commands only, no forwarding", GroupDevopsy}
+var restrictedCandidate = Candidate{"--restricted", "a machine's key, like CI's", GroupDevopsy}
 
 // shellServices completes --shell's service from the local compose files.
 func shellServices(projectDir, cur string) Result {
