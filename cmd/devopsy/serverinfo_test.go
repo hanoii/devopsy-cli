@@ -410,7 +410,7 @@ func TestServerInfoReport(t *testing.T) {
 			i.Docker.Compose = "2.32.4"
 			i.Setup = setUp("")
 			i.Setup.Refusals = dockerAnswers(i.Docker)
-		}, "", "compose here is 2.32.4, and devopsy needs 2.33.0 or later|upgrade Docker's compose plugin; this prints the steps:\n$ devopsy --server-setup-howto docker"},
+		}, "", "compose here is 2.32.4, and devopsy needs 2.39.3 or later|upgrade Docker's compose plugin; this prints the steps:\n$ devopsy --server-setup-howto docker"},
 		// Docker lists apparmor whenever the kernel has it, and needs
 		// apparmor_parser to load its profile (review).
 		{"no apparmor_parser", func(i *remote.ServerInfo) { i.AppArmorParser = false }, "", "no apparmor_parser: Docker cannot load its profile, so containers fail to start|install the apparmor package"},

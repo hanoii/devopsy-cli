@@ -16,6 +16,7 @@ import (
 	"sync"
 	"syscall"
 
+	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/pathlock"
@@ -198,6 +199,27 @@ func (s *doorSide) judge(config string, file map[string]any, profiles, dir strin
 // an unlinked file, so nothing of a project's environment stays on disk, with no .env,
 // in the release it says it is from, since devopsy reads compose's working_dir.
 func (s *doorSide) compose(config string, file map[string]any, profiles, dir string, argv []string) int {
+	if len(argv) == 0 {
+		return s.refused(errors.New("refused: no compose command"))
+	}
+	// Out of the file before anything reads it: the values of what exec or run names alone,
+	// for compose's environment, the door's and DOCKER_CONFIG (composeEnv).
+	values, err := door.TakeEnvValues(file, s.env)
+	if err != nil {
+		return s.refused(err)
+	}
+	s.policy.EnvValues = values
+	// What only a compose at its floor runs as the door checks it, refused before anything of
+	// the start (a claim, a vet) changes, read under the environment compose then runs with.
+	if what := floorAsked(argv[0], file, values); what != "" {
+		env, err := s.composeEnv(config, argv[0] == "build")
+		if err != nil {
+			return s.refused(err)
+		}
+		if err := s.composeAtFloor(env, what); err != nil {
+			return s.refused(err)
+		}
+	}
 	c, code := s.startChecks(config, file, profiles, dir, argv, askCompose)
 	if c.answered || code != 0 {
 		return code
@@ -231,23 +253,30 @@ func (s *doorSide) compose(config string, file map[string]any, profiles, dir str
 			return s.refused(err)
 		}
 		env = append(slices.Clone(env), b...)
-		// Read under the build's own environment: Docker finds compose in
-		// $DOCKER_CONFIG/cli-plugins first, so another DOCKER_CONFIG may be another compose.
-		if door.HasContexts(file) {
-			if err := s.composeKnowsServiceContexts(env); err != nil {
-				return s.refused(err)
-			}
-		}
 		// Ahead of the file's descriptor, which the stopper would otherwise inherit.
 		if built, err = useBuilder(s.policy.Space, s.policy.Project, devopsyPath(), s.env, s.builderTiming()); err != nil {
 			return s.refused(fmt.Errorf("refused: %w", err))
 		}
 	}
+	// Compose resolves a variable named alone in its file of variables, holding the values
+	// handed over and nothing else, never the project's .env.
+	envFile := "/dev/null"
+	if len(values) > 0 {
+		var b strings.Builder
+		for _, k := range slices.Sorted(maps.Keys(values)) {
+			b.WriteString(cli.DotenvLine(k, values[k]) + "\n")
+		}
+		efd, err := unlinkedFile([]byte(b.String()))
+		if err != nil {
+			return s.refused(err)
+		}
+		envFile = fmt.Sprintf("/dev/fd/%d", efd)
+	}
 	fd, err := unlinkedFile(checked)
 	if err != nil {
 		return s.refused(err)
 	}
-	cmd := slices.Concat([]string{"docker", "compose", "-p", name, "--project-directory", dir, "--env-file", "/dev/null", "-f", fmt.Sprintf("/dev/fd/%d", fd)}, profileArgs(profiles))
+	cmd := slices.Concat([]string{"docker", "compose", "-p", name, "--project-directory", dir, "--env-file", envFile, "-f", fmt.Sprintf("/dev/fd/%d", fd)}, profileArgs(profiles))
 	if err := s.stillAsked(); err != nil {
 		return s.refused(fmt.Errorf("refused: %w", err))
 	}
@@ -306,14 +335,30 @@ func doorLimits() error {
 	return nil
 }
 
-// composeKnowsServiceContexts refuses a build with contexts (all service:<name>, CheckFile)
-// on a compose below its floor (dockerFloors), which first reads service:<name> as another
-// service's build, or one whose version cannot be read: the compose the build's environment
-// env runs, one before reading it as a path in the project's directory, the project user's to
-// make, which its client then reads with the deploy user's rights.
-func (s *doorSide) composeKnowsServiceContexts(env []string) error {
+// floorAsked names what of verb's, its file and the values handed over only a compose at its
+// floor runs as the door checks it (composeAtFloor), "" for nothing.
+func floorAsked(verb string, file map[string]any, values map[string]string) string {
+	switch {
+	case len(values) > 0:
+		return "a variable named alone"
+	case verb == "build" && door.HasContexts(file):
+		return "a build with contexts"
+	}
+	return ""
+}
+
+// composeAtFloor refuses what, a request only a compose at its floor (dockerFloors) runs as
+// the door checked it, on the compose env runs below it or of a version it cannot read (Docker
+// finds compose in $DOCKER_CONFIG/cli-plugins first, so another DOCKER_CONFIG may be another
+// compose): one before reads a build context service:<name> as a path in the project's
+// directory, the project user's to make, which its client then reads with the deploy user's
+// rights, and takes every name of a file of variables into its own environment, where compose
+// and its libraries read them as the deploy user's settings (a TZ naming a path opens that
+// path). A server's release checks the floor too, but a project user asks the door on any
+// server it has.
+func (s *doorSide) composeAtFloor(env []string, what string) error {
 	if err := floorError(dockerFloor(s.real, env, floorCompose)); err != nil {
-		return fmt.Errorf("refused: a build with contexts: %w", err)
+		return fmt.Errorf("refused: %s: %w", what, err)
 	}
 	return nil
 }

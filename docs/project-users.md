@@ -354,8 +354,8 @@ user, the reason and the request.
 - A build holds only `context`, `dockerfile`, `args`, `target`, `pull`
   and `no_cache`, its context inside the release. Another build context
   is only another service of the same file that builds
-  (`additional_contexts: {base: "service:base"}`, compose 2.33.0 or
-  later, the way to build one service on another,
+  (`additional_contexts: {base: "service:base"}`, the way to build one
+  service on another,
   [Releases](releases.md)). A path is refused, since the deploy user's
   rights would read it, and so are an image and a URL, which the
   builder would fetch without the door recording them as the project's.
@@ -388,6 +388,17 @@ user, the reason and the request.
 - The file's `name:` is one of the project's compose names, and no
   `include`, `extends`, `env_file` or `provider` reaches the door: the
   render already read them.
+- A variable a service's `environment` or a build's `args` names with
+  no value, and that the project user's environment leaves unset, is
+  dropped, so the image's own value stays. Compose run by the deploy
+  user would unset it in the container instead.
+- A variable `run` or `exec` names alone (`-e NAME`) takes its value
+  from the project user's environment and files of variables, as
+  compose's does, and one with no value there is dropped. The value
+  travels to the door in the rendered file, never on a command line.
+  A name compose behind the door would give a value of its own is
+  refused: `PATH`, `HOME`, `PWD`, `COMPOSE_*` and `DOCKER_*`. So is a
+  name that is not a plain variable name (`a.b`).
 
 ## Setting up a server
 

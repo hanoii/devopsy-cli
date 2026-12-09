@@ -3,6 +3,7 @@ package door
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -658,6 +659,60 @@ func TestCheckVerbRefusesEverySpellingOfAVariableNamedAlone(t *testing.T) {
 	} {
 		if err := testPolicy.CheckVerb(argv); err != nil {
 			t.Errorf("the control: %q refused: %v", argv, err)
+		}
+	}
+}
+
+// A value handed over (Policy.EnvValues) passes only with the exec or the run that names its
+// variable alone among compose's own flags, before the service: every other verb, which has
+// no such flag, refuses it, and so do a variable given its value on the command line and one
+// named past the service, in its command's words. Compose would otherwise read a file of
+// variables holding a name nothing it runs asked for.
+func TestCheckVerbTakesAValueOnlyOfAVariableExecOrRunNames(t *testing.T) {
+	t.Parallel()
+	p := testPolicy
+	p.EnvValues = map[string]string{"A": "1"}
+	names := [][]string{{"-e", "A", "web"}, {"--env", "A", "web", "true"}, {"-e=A", "web"}, {"--env=A", "web"}, {"-T", "-e", "A", "-e", "A", "web"}}
+	others := [][]string{nil, {"web"}, {"web", "-e", "A"}, {"-e", "A=2", "web"}, {"-e", "B=1", "web"}, {"-w", "-e", "A", "web"}, {"-e"}}
+	for _, verb := range slices.Sorted(maps.Keys(Verbs)) {
+		named := verb == "exec" || verb == "run"
+		for _, rest := range names {
+			if err := p.CheckVerb(append([]string{verb}, rest...)); (err == nil) != named {
+				t.Errorf("%s %q with a value of A: %v, want it taken only by exec and run", verb, rest, err)
+			}
+		}
+		for _, rest := range others {
+			if err := p.CheckVerb(append([]string{verb}, rest...)); err == nil {
+				t.Errorf("%s %q with a value of A, which it does not name alone: taken", verb, rest)
+			}
+		}
+		// The control: the verb itself passes with no value handed over, so the value refuses it.
+		if err := testPolicy.CheckVerb([]string{verb, "web"}); err != nil {
+			t.Fatalf("the control: %s web refused with no value handed over: %v", verb, err)
+		}
+	}
+}
+
+// A service's environment or a build's args in a form compose would not render is still left
+// with no name for compose to resolve behind the door: a list's entry that is no string, which
+// compose refuses to read, stays for compose to refuse, and a name alone goes whatever is
+// beside it.
+func TestCheckFileDropsANameAloneBesideAnything(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct{ extra, want string }{
+		{`,"environment":["HOME","A=","B=1","PATH","=x"," HOME","HOME "]`, `["A=","B=1","=x"]`},
+		{`,"environment":{"HOME":null,"A":"","B":1,"C":true,"":null}`, `{"A":"","B":1,"C":true}`},
+		{`,"environment":["HOME",1,null,"A=1"]`, `[1,null,"A=1"]`},
+		{`,"environment":null`, `null`},
+	} {
+		file := parse(t, `{"name":"shop-prod","services":{"web":`+safe(tt.extra)+`}}`)
+		if errs := CheckFile(file, testPolicy, "run", &fakePaths{}); len(errs) != 0 {
+			t.Errorf("%s: refused: %v", tt.extra, errs)
+			continue
+		}
+		got, err := json.Marshal(mapOf(mapOf(file["services"])["web"])["environment"])
+		if err != nil || string(got) != tt.want {
+			t.Errorf("%s: compose is left the environment %s (%v), want %s", tt.extra, got, err, tt.want)
 		}
 	}
 }

@@ -23,7 +23,7 @@ Docker with the containerd image store, buildx and compose
 
 devopsy runs everything through the host's docker.service, as the deploy
 user, and never installs it. Every server runs Docker's containerd image
-store, buildx 0.33.0 or later and compose 2.33.0 or later: --server-setup,
+store, buildx 0.33.0 or later and compose 2.39.3 or later: --server-setup,
 every release, --project-users setup and --project-users add refuse a Docker
 that does not answer, lacks its compose or buildx plugin, or runs below any
 of them, and --server-setup one that is not the host's service. A Docker
@@ -85,7 +85,7 @@ user=devopsy).
 
 To check it: Docker answers the deploy user, its driver type
 io.containerd.snapshotter.v1 (the classic image store shows none), buildx
-0.33.0 or later and compose 2.33.0 or later, and --server-setup refuses none
+0.33.0 or later and compose 2.39.3 or later, and --server-setup refuses none
 of it.
 
 ```sh

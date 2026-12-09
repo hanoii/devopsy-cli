@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -14,8 +17,10 @@ import (
 	"time"
 
 	composecli "github.com/compose-spec/compose-go/v2/cli"
+	"github.com/sirupsen/logrus"
 
 	"github.com/hanoii/devopsy-cli/internal/cli"
+	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
@@ -249,13 +254,15 @@ func composeHelp(rest []string) bool {
 }
 
 // composeEnvNamed is rest (a compose command, its verb first) with each -e or --env of exec's
-// or run's that names a variable alone given its value by lookup, compose's project environment
-// (composeEnvironment), and dropped when that has none, as compose resolves one: compose behind
-// the door runs in the door's environment, which holds none of the caller's (a project
-// command's export). Only exec and run have the flag: another verb's words go on as typed.
-func composeEnvNamed(rest []string, lookup func(string) (string, bool)) []string {
+// or run's that names a variable alone kept when lookup, compose's project environment
+// (composeEnvironment), has its value, which values holds, and dropped when it has none, as
+// compose resolves one: compose behind the door runs in the door's environment, which holds
+// none of the caller's (a project command's export), and gets values in a file of variables
+// (cli.DotenvLine), never on a command line. Only exec and run have the flag: another verb's
+// words go on as typed.
+func composeEnvNamed(rest []string, lookup func(string) (string, bool)) (out []string, values map[string]string) {
 	if len(rest) == 0 || rest[0] != "exec" && rest[0] != "run" {
-		return rest
+		return rest, nil
 	}
 	words := make([][]string, len(rest))
 	for i, w := range rest {
@@ -281,14 +288,15 @@ func composeEnvNamed(rest []string, lookup func(string) (string, bool)) []string
 			words[i], words[i+1] = nil, nil
 		case !set:
 			words[i] = nil
-		case valued:
-			words[i+1] = []string{key + "=" + v}
 		default:
-			words[i] = []string{flag + "=" + key + "=" + v}
+			if values == nil {
+				values = map[string]string{}
+			}
+			values[key] = v
 		}
 		return true
 	})
-	return slices.Concat(words...)
+	return slices.Concat(words...), values
 }
 
 // ownGroup gives c a process group of its own, unless it has a session of its own already
@@ -424,13 +432,18 @@ func dockerConfig() string {
 var composeLone = []string{"--compatibility", "--all-resources"}
 
 // composeAsk is a compose command of a project user's as the door takes it: compose's global
-// flags that change what renders (global), the profiles asked (profiles, COMPOSE_PROFILES
-// first), compose's project directory (dir) and what follows the flags (rest, its verb first,
-// a variable it names alone given its value, composeEnvNamed).
+// flags that change what renders (global), the profiles asked (profiles: --profile's, else
+// COMPOSE_PROFILES in compose's project environment), compose's project directory (dir), what follows the flags (rest, its verb first) and
+// the values of the variables it names alone (values, composeEnvNamed).
 type composeAsk struct {
 	global, profiles []string
 	dir              string
 	rest             []string
+	values           map[string]string
+	// What the global flags give compose's loading of its environment (composeEnvironment):
+	// the compose files, the files of variables and the project directory as given.
+	configs, envFiles []string
+	projectDir        string
 }
 
 // readComposeAsk reads compose's arguments args, environ its environment (COMPOSE_PROFILES)
@@ -439,21 +452,18 @@ type composeAsk struct {
 // the door gets the verb and what follows it, so it would run the command without.
 func readComposeAsk(args, environ []string, dir string) (a composeAsk, help bool, err error) {
 	a.profiles, a.dir = []string{}, dir
-	if p := envValueOf(environ, "COMPOSE_PROFILES"); p != "" {
-		a.profiles = append(a.profiles, p)
-	}
 	i := 0
 loop:
 	for i < len(args) {
 		arg := args[i]
 		switch {
 		case arg == "--profile" && i+1 < len(args):
-			a.profiles = append(a.profiles, args[i+1])
+			if err := a.profile(args[i+1]); err != nil {
+				return a, false, err
+			}
 			i += 2
 		case slices.Contains(cli.ComposeGlobalValueFlags, arg) && i+1 < len(args):
-			if arg == "--project-directory" {
-				a.dir = args[i+1]
-			}
+			a.globalValue(arg, args[i+1])
 			a.global = append(a.global, arg, args[i+1])
 			i += 2
 		case arg == "-h" || arg == "--help":
@@ -462,11 +472,11 @@ loop:
 			name, value, valued := strings.Cut(arg, "=")
 			switch {
 			case valued && name == "--profile":
-				a.profiles = append(a.profiles, value)
-			case valued && slices.Contains(cli.ComposeGlobalValueFlags, name):
-				if name == "--project-directory" {
-					a.dir = value
+				if err := a.profile(value); err != nil {
+					return a, false, err
 				}
+			case valued && slices.Contains(cli.ComposeGlobalValueFlags, name):
+				a.globalValue(name, value)
 				a.global = append(a.global, arg)
 			case !valued && slices.Contains(composeLone, arg):
 				a.global = append(a.global, arg)
@@ -478,47 +488,85 @@ loop:
 			break loop
 		}
 	}
+	// Compose's project environment, loaded once when a profile or a variable needs it.
 	var env map[string]string
-	a.rest = composeEnvNamed(args[i:], func(key string) (string, bool) {
+	var envErr error
+	load := func() {
 		if env == nil {
-			if env, err = composeEnvironment(a.global, environ); err != nil {
+			if env, envErr = a.composeEnvironment(environ); envErr != nil {
 				env = map[string]string{}
 			}
 		}
+	}
+	a.rest, a.values = composeEnvNamed(args[i:], func(key string) (string, bool) {
+		load()
 		v, ok := env[key]
 		return v, ok
 	})
-	if err != nil {
-		return a, false, fmt.Errorf("the variables of docker compose: %w", err)
+	if envErr != nil {
+		return a, false, fmt.Errorf("the variables of docker compose: %w", envErr)
+	}
+	// --profile replaces COMPOSE_PROFILES, as compose's WithDefaultProfiles does. With an
+	// environment that does not load (a .env that does not read or parse, a missing --env-file),
+	// compose's own environment's alone: what renders then fails in compose's own words.
+	if len(a.profiles) == 0 {
+		load()
+		p, ok := env["COMPOSE_PROFILES"]
+		if !ok {
+			p = envValueOf(environ, "COMPOSE_PROFILES")
+		}
+		for _, name := range strings.Split(p, ",") {
+			if name = strings.TrimSpace(name); name != "" {
+				a.profiles = append(a.profiles, name)
+			}
+		}
 	}
 	return a, false, nil
 }
 
-// composeEnvironment is the environment compose resolves a variable in for global, its global
-// flags, and environ, its own environment: environ, then its files of variables (--env-file,
-// else COMPOSE_ENV_FILES, else the .env of its project directory), by compose's own library.
-func composeEnvironment(global, environ []string) (map[string]string, error) {
-	var configs, files []string
-	var opts []composecli.ProjectOptionsFn
-	for i := 0; i < len(global); i++ {
-		name, value, valued := strings.Cut(global[i], "=")
-		if !valued && slices.Contains(cli.ComposeGlobalValueFlags, name) && i+1 < len(global) {
-			i++
-			value = global[i]
-		}
-		switch name {
-		case "-f", "--file":
-			configs = append(configs, value)
-		case "--env-file":
-			files = append(files, value)
-		case "--project-directory":
-			opts = append(opts, composecli.WithWorkingDirectory(value))
-		}
+// profile takes a --profile's value, one name to compose, its commas included, which the door's
+// list of profiles (comma-separated, profileArgs) cannot carry as one.
+func (a *composeAsk) profile(name string) error {
+	if strings.Contains(name, ",") {
+		return errors.New("docker compose --profile " + name + ": a profile whose name holds a comma is not taken for a project user, whose door takes the profiles as one list split at commas")
 	}
+	a.profiles = append(a.profiles, name)
+	return nil
+}
+
+// globalValue takes what a global flag of compose's with its value says of where compose
+// runs and what it loads.
+func (a *composeAsk) globalValue(name, value string) {
+	switch name {
+	case "--project-directory":
+		a.dir, a.projectDir = value, value
+	case "-f", "--file":
+		a.configs = append(a.configs, value)
+	case "--env-file":
+		a.envFiles = append(a.envFiles, value)
+	}
+}
+
+// composeEnvironment is the environment compose resolves a variable in for a's global flags and
+// environ, its own environment: environ (PWD from where it runs when environ has none), then its
+// files of variables (--env-file, else COMPOSE_ENV_FILES, else the .env of its project
+// directory, read again once its compose file is found, by COMPOSE_FILE or in a parent
+// directory), by compose's own library in the order compose 5.5 loads them (toProjectOptions).
+// The library's own lines go nowhere: compose says them again when it renders.
+func (a composeAsk) composeEnvironment(environ []string) (map[string]string, error) {
+	files := a.envFiles
 	if v, ok := envLookup(environ, "COMPOSE_ENV_FILES"); ok && len(files) == 0 {
-		files = strings.Split(v, ",")
+		files = strings.FieldsFunc(v, func(r rune) bool { return r == ',' })
 	}
-	o, err := composecli.NewProjectOptions(configs, append(opts, composecli.WithEnv(environ), composecli.WithEnvFiles(files...), composecli.WithDotEnv)...)
+	if _, ok := envLookup(environ, "PWD"); !ok {
+		if wd, err := os.Getwd(); err == nil {
+			environ = append(slices.Clip(environ), "PWD="+wd)
+		}
+	}
+	logrus.SetOutput(io.Discard)
+	o, err := composecli.NewProjectOptions(a.configs, composecli.WithWorkingDirectory(a.projectDir), composecli.WithEnv(environ),
+		composecli.WithEnvFiles(files...), composecli.WithDotEnv, composecli.WithConfigFileEnv, composecli.WithDefaultConfigPath,
+		composecli.WithEnvFiles(files...), composecli.WithDotEnv)
 	if err != nil {
 		return nil, err
 	}
@@ -551,12 +599,39 @@ func (a composeAsk) render(real string, environ []string) (string, error) {
 	}
 	defer f.Close()
 	c := exec.Command(real, append(append([]string{"compose"}, a.global...), "--profile", "*", "config", "--format", "json")...)
-	c.Stdout, c.Stderr, c.Env = f, os.Stderr, environ
+	var out bytes.Buffer
+	c.Stdout, c.Stderr, c.Env = &out, os.Stderr, environ
 	if err := c.Run(); err != nil {
 		os.Remove(f.Name())
 		return "", err
 	}
+	data := out.Bytes()
+	if len(a.values) > 0 {
+		var err error
+		if data, err = withEnvValues(data, a.values); err != nil {
+			os.Remove(f.Name())
+			return "", err
+		}
+	}
+	if _, err := f.Write(data); err != nil {
+		os.Remove(f.Name())
+		return "", err
+	}
 	return f.Name(), nil
+}
+
+// withEnvValues is a rendered file with values under door.EnvValuesKey, which the door takes
+// out before it reads the file: the file is this user's alone to read, and the door unlinks it.
+func withEnvValues(rendered []byte, values map[string]string) ([]byte, error) {
+	d := json.NewDecoder(bytes.NewReader(rendered))
+	// A large number stays as written, as the door reads it.
+	d.UseNumber()
+	file := map[string]any{}
+	if err := d.Decode(&file); err != nil {
+		return nil, fmt.Errorf("the rendered file is no JSON: %w", err)
+	}
+	file[door.EnvValuesKey] = values
+	return json.Marshal(file)
 }
 
 // door is the door's leading arguments for a's file f: compose's, or a judge's.

@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -844,23 +845,47 @@ func TestVerboseLevel(t *testing.T) {
 	}
 }
 
-// DotenvLine writes a line compose's parser reads back as the value it
-// was given: --vars set, inherit and devopsy-target.env write with it,
-// and every devopsy command on the server reads those files.
-//
-// Bug: a value without a quote or a newline is written single-quoted as
-// it is, and compose's parser takes a backslash before the closing quote
-// for an escaped quote: K='x\' is "unterminated quoted value", so a
-// password ending in a backslash, set with --vars set, breaks the
-// environment's shared/.env for every command (--vars included).
+// DotenvLine writes a line compose's parser reads back as the value it was given, interpolating
+// nothing and changing no other variable of the file: --vars set, inherit and devopsy-target.env
+// write with it, every devopsy command on the server reads those files, and the door hands
+// compose the values a project user's exec or run names alone in a file of them. Every string
+// of up to three of the characters that parser reads (a backslash, the quotes, a dollar and its
+// braces, the line breaks, a comment's mark, a space, an equals sign, an escape's letter and
+// digit), then values it could read otherwise (bytes that are no UTF-8, a byte order mark, the
+// spaces it trims, a statement of its own, long runs of backslashes, quotes and dollars, a
+// backslash before the closing quote), under a lookup that would show a variable interpolated.
 func TestDotenvLineRoundTrip(t *testing.T) {
 	t.Parallel()
-	for _, v := range []string{"", "a b", " lead", "trail ", "a #b", "$HOME", `a\nb`, "it's", "a\nb", `"`, "'", `x\`, `\`, `x\\`} {
-		line := DotenvLine("K", v)
-		got, err := dotenv.UnmarshalWithLookup(line+"\n", func(string) (string, bool) { return "looked up", true })
-		if err != nil || got["K"] != v {
-			t.Errorf("%q: %s reads back as %q (%v)", v, line, got["K"], err)
+	lookup := func(string) (string, bool) { return "looked up", true }
+	check := func(v string) {
+		// Beside two more variables, which a quote left open would swallow or add to.
+		values := map[string]string{"A": v, "B": "b", "Z": v}
+		var b strings.Builder
+		for _, k := range []string{"A", "B", "Z"} {
+			b.WriteString(DotenvLine(k, values[k]) + "\n")
 		}
+		got, err := dotenv.UnmarshalWithLookup(b.String(), lookup)
+		if err != nil || !maps.Equal(got, values) {
+			t.Errorf("%q: compose reads %q (%v) from:\n%s", v, got, err, b.String())
+		}
+	}
+	var walk func(depth int, v string)
+	walk = func(depth int, v string) {
+		check(v)
+		if depth == 0 {
+			return
+		}
+		for _, c := range []string{`\`, `"`, "'", "$", "{", "}", "\n", "\r", "#", " ", "=", "n", "0", "A"} {
+			walk(depth-1, v+c)
+		}
+	}
+	walk(3, "")
+	for _, v := range []string{
+		"\xff\xfe", string(rune(0xFEFF)) + "A=1", string(rune(0x85)) + "x" + string(rune(0xA0)), "\t\v\f x \t\v\f", "\x01\x1b[31m\x7f",
+		"\nexport COMPOSE_PROFILES=x\n", "\"\nCOMPOSE_PROFILES=\"x", "${B:-x} $B $$B \\$B \\\\$B", `\0101 \x41 \u0041 \a\b\c\f\t\v`,
+		strings.Repeat(`\`, 1<<10+1), strings.Repeat(`"`, 1<<10+1), strings.Repeat("$", 1<<10+1) + "{B}", "a #b", " lead", "trail ", "it's",
+	} {
+		check(v)
 	}
 }
 

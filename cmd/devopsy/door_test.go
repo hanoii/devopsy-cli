@@ -11,6 +11,7 @@ import (
 	"go/parser"
 	"go/token"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,6 +23,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/compose-spec/compose-go/v2/dotenv"
 
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/door"
@@ -1574,7 +1577,9 @@ case "$all" in
       for my $s (keys %{$f->{services}}) { my $pr = $f->{services}{$s}{profiles} or next; delete $f->{services}{$s} if @$pr && !grep { $asked{$_} } @$pr }
       print encode_json($f)' -- "$@" <`+in("configread")+` ;;
   'compose '*)
-    f=; while [ $# -gt 0 ]; do [ "$1" = -f ] && f=$2; shift; done
+    f=; e=; while [ $# -gt 0 ]; do [ "$1" = -f ] && f=$2; [ "$1" = --env-file ] && e=$2; shift; done
+    # The file of variables the door handed over, from its start, between its marks.
+    case $e in /dev/fd/*) echo "ENVFILE<<"; perl -e 'open(F, "<&=", $ARGV[0]) or die; seek(F, 0, 0); print while <F>;' "${e#/dev/fd/}"; echo ">>ENVFILE" ;; esac
     echo "ARGS: $all"
     echo "CONFIG: $DOCKER_CONFIG"
     echo "DIR: $(pwd)"
@@ -1933,6 +1938,227 @@ func TestDoorComposeHandsThePinnedFile(t *testing.T) {
 	}
 }
 
+// A compose request with no verb is refused, never run: the door reads its verb before
+// CheckVerb would say it has none, and a panic there exits 2, which its caller reads as a
+// refusal with no words. In a helper process (doorComposeHelper).
+func TestDoorComposeWithNoVerbIsRefused(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	doorImageFake(t, dir)
+	write(t, filepath.Join(dir, "sudo"), "#!/bin/sh\nshift 5\n[ \"$1\" = real ] || exit 1\nprintf '%s\\n' \"$2\"\n", 0o755)
+	c := exec.Command(os.Args[0], "-test.run", "^$")
+	c.Env = append(os.Environ(), "DEVOPSY_TEST_DOOR_COMPOSE="+dir, "DEVOPSY_TEST_DOOR_VERB=", "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	out, err := c.CombinedOutput()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 || strings.Contains(string(out), "ARGS: ") || !strings.Contains(string(out), "no compose command") {
+		t.Errorf("a compose request with no verb (%v):\n%s", err, out)
+	}
+}
+
+// The values of what exec or run names alone (-e NAME) reach compose in a file of variables
+// the door writes, never on its command line: compose's parser gives each back as it is, and
+// the file holds nothing else.
+// What CheckVerb or TakeEnvValues refuses, compose does not run. In a helper process (doorComposeHelper), since the door
+// execs compose, here the fake docker.
+func TestDoorComposeHandsTheValuesInAFileOfVariables(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	doorImageFake(t, dir)
+	write(t, filepath.Join(dir, "sudo"), "#!/bin/sh\nshift 5\n[ \"$1\" = real ] || exit 1\nprintf '%s\\n' \"$2\"\n", 0o755)
+	private := "registry.example.com/blog/private"
+	p1 := fakeManifest(t, dir, plainManifest("private"), private+":1")
+	write(t, filepath.Join(dir, "store"), private+"@"+p1+"|sha256:p1|"+private+"@"+p1+"||{}\n", 0o644)
+	run := func(verb string, values map[string]string, env ...string) (string, error) {
+		f := map[string]any{"name": "shop-prod", "services": map[string]any{"web": map[string]any{
+			"image": private + ":1", "user": "10001:10001", "security_opt": []any{"no-new-privileges"},
+		}}}
+		if values != nil {
+			f[door.EnvValuesKey] = values
+		}
+		file, err := json.Marshal(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := exec.Command(os.Args[0], "-test.run", "^$")
+		c.Env = append(append(os.Environ(), "DEVOPSY_TEST_DOOR_COMPOSE="+dir, "DEVOPSY_TEST_DOOR_VERB="+verb, "DEVOPSY_TEST_DOOR_FILE="+string(file),
+			"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH")), env...)
+		out, err := c.CombinedOutput()
+		return string(out), err
+	}
+	// Quoting itself is cli.DotenvLine's (TestDotenvLineRoundTrip): here, that it reaches compose.
+	values := map[string]string{"QUOTES": `a "b" 'c' \' $HOME # not a comment`, "LINES": "one\ntwo", "EMPTY": ""}
+	verb := "run --rm -T -e QUOTES --env=LINES -e EMPTY web true"
+	out, err := run(verb, values)
+	_, rest, ok := strings.Cut(out, "ENVFILE<<\n")
+	envFile, _, ok2 := strings.Cut(rest, ">>ENVFILE\n")
+	if err != nil || !ok || !ok2 {
+		t.Fatalf("compose got no file of variables (%v):\n%s", err, out)
+	}
+	got, err := dotenv.UnmarshalBytesWithLookup([]byte(envFile), func(string) (string, bool) { return "looked up", true })
+	if err != nil || !maps.Equal(got, values) {
+		t.Errorf("compose reads the values as %q (%v), want %q:\n%s", got, err, values, envFile)
+	}
+	args := out[strings.Index(out, "ARGS: "):]
+	args, _, _ = strings.Cut(args, "\n")
+	if !strings.HasSuffix(args, " "+verb) || strings.Contains(args, "not a comment") {
+		t.Errorf("compose's command line is not the verb as asked, with no value: %s", args)
+	}
+	for _, tt := range []struct {
+		verb   string
+		values map[string]string
+	}{
+		// One of each site's refusals, which their own tests cover whole (TestCheckVerb..., TestTakeEnvValues).
+		{"run --rm -e A web true", map[string]string{"A": "1", "B": "2"}},
+		{"run --rm -e COMPOSE_PROFILES web true", map[string]string{"COMPOSE_PROFILES": "x"}},
+	} {
+		if out, err := run(tt.verb, tt.values); err == nil || strings.Contains(out, "ARGS: ") {
+			t.Errorf("%s with %q: compose ran (%v):\n%s", tt.verb, tt.values, err, out)
+		}
+	}
+	// A compose below its floor takes every name of the file as its own setting, and one whose
+	// version it cannot read may: the door hands it no value (composeAtFloor).
+	for _, version := range []string{"2.39.2", "garbage"} {
+		if out, err := run(verb, values, "FAKE_COMPOSE_VERSION="+version); err == nil || strings.Contains(out, "ARGS: ") || !strings.Contains(out, "refused: a variable named alone: compose here ") {
+			t.Errorf("compose %s was handed the values (%v):\n%s", version, err, out)
+		}
+	}
+	// The control: no values, no file of variables, compose's .env none, whatever its version.
+	if out, err := run("run --rm web true", nil, "FAKE_COMPOSE_VERSION=2.39.2"); err != nil || strings.Contains(out, "ENVFILE<<") || !strings.Contains(out, " --env-file /dev/null ") {
+		t.Errorf("with no values compose got a file of variables (%v):\n%s", err, out)
+	}
+}
+
+// A value handed over for a name the door's own environment sets is refused before the vets
+// run, as every check runs before what it protects changes: a vet writes on the user's behalf
+// (its bumps, its own records) for a start the door has not refused (door.TakeEnvValues).
+func TestDoorRefusesTheDoorsOwnNameBeforeTheVets(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	doorImageFake(t, dir)
+	write(t, filepath.Join(dir, "sudo"), "#!/bin/sh\nshift 5\n[ \"$1\" = real ] || exit 1\nprintf '%s\\n' \"$2\"\n", 0o755)
+	private := "registry.example.com/blog/private"
+	p1 := fakeManifest(t, dir, plainManifest("private"), private+":1")
+	write(t, filepath.Join(dir, "store"), private+"@"+p1+"|sha256:p1|"+private+"@"+p1+"||{}\n", 0o644)
+	vet, seen := filepath.Join(dir, "vet"), filepath.Join(dir, "seen")
+	write(t, vet, "#!/bin/sh\ncat >/dev/null\ntouch "+seen+"\n", 0o755)
+	run := func(verb string, values map[string]string) (string, error) {
+		os.Remove(seen)
+		file, err := json.Marshal(map[string]any{"name": "shop-prod", door.EnvValuesKey: values, "services": map[string]any{"web": map[string]any{
+			"image": private + ":1", "user": "10001:10001", "security_opt": []any{"no-new-privileges"}, "labels": map[string]any{"vetted.x": "1"},
+		}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := exec.Command(os.Args[0], "-test.run", "^$")
+		c.Env = append(os.Environ(), "DEVOPSY_TEST_DOOR_COMPOSE="+dir, "DEVOPSY_TEST_DOOR_VERB="+verb, "DEVOPSY_TEST_DOOR_FILE="+string(file),
+			"DEVOPSY_TEST_DOOR_VET="+vet, "DEVOPSY_TEST_DOOR_GENERATIONS="+filepath.Join(dir, "door"), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+		out, err := c.CombinedOutput()
+		return string(out), err
+	}
+	if out, err := run("run --rm -T -e PATH web true", map[string]string{"PATH": "/evil"}); err == nil || strings.Contains(out, "ARGS: ") || fileExists(seen) {
+		t.Errorf("run -e PATH: compose ran or the vet ran before the refusal (%v, vet ran: %v):\n%s", err, fileExists(seen), out)
+	}
+	// The control: a name the door's environment leaves alone runs the vet, then compose.
+	if out, err := run("run --rm -T -e APP_KEY web true", map[string]string{"APP_KEY": "k"}); err != nil || !strings.Contains(out, "ARGS: ") || !fileExists(seen) {
+		t.Fatalf("the control: run -e APP_KEY did not run the vet and compose (%v, vet ran: %v):\n%s", err, fileExists(seen), out)
+	}
+}
+
+// A compose below its floor is refused the values of what run names alone before anything of
+// its start runs, as a name of the door's own is (TestDoorRefusesTheDoorsOwnNameBeforeTheVets):
+// every check runs before what it protects changes, and a claim and a vet write on the user's
+// behalf (the image read from its registry, copied, loaded and tagged; a vet's bumps and its
+// own records) for a start the door then refuses.
+func TestDoorRefusesAComposeBelowItsFloorBeforeTheVets(t *testing.T) {
+	t.Parallel()
+	private := "registry.example.com/blog/private"
+	// A run -e APP_KEY of an image the project has not claimed yet, with a vet, on a server of
+	// its own whose compose is version: what the door said, what it asked Docker (the fake's
+	// calls, its claim's read of the registry among them) and whether the vet ran.
+	run := func(version string) (out, asked string, vetted bool, err error) {
+		dir := t.TempDir()
+		doorImageFake(t, dir)
+		write(t, filepath.Join(dir, "sudo"), "#!/bin/sh\nshift 5\n[ \"$1\" = real ] || exit 1\nprintf '%s\\n' \"$2\"\n", 0o755)
+		p1 := fakeManifest(t, dir, plainManifest("private"), private+":1")
+		write(t, filepath.Join(dir, "store"), private+"@"+p1+"|sha256:p1|"+private+"@"+p1+"||{}\n", 0o644)
+		vet, seen := filepath.Join(dir, "vet"), filepath.Join(dir, "seen")
+		write(t, vet, "#!/bin/sh\ncat >/dev/null\ntouch "+seen+"\n", 0o755)
+		file, err := json.Marshal(map[string]any{"name": "shop-prod", door.EnvValuesKey: map[string]string{"APP_KEY": "k"}, "services": map[string]any{"web": map[string]any{
+			"image": private + ":1", "user": "10001:10001", "security_opt": []any{"no-new-privileges"}, "labels": map[string]any{"vetted.x": "1"},
+		}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := exec.Command(os.Args[0], "-test.run", "^$")
+		c.Env = append(os.Environ(), "DEVOPSY_TEST_DOOR_COMPOSE="+dir, "DEVOPSY_TEST_DOOR_VERB=run --rm -T -e APP_KEY web true", "DEVOPSY_TEST_DOOR_FILE="+string(file),
+			"DEVOPSY_TEST_DOOR_VET="+vet, "DEVOPSY_TEST_DOOR_GENERATIONS="+filepath.Join(dir, "door"), "FAKE_COMPOSE_VERSION="+version,
+			"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+		o, err := c.CombinedOutput()
+		return string(o), readString(filepath.Join(dir, "calls")), fileExists(seen), err
+	}
+	out, asked, vetted, err := run("2.39.2")
+	if err == nil || strings.Contains(out, "ARGS: ") || !strings.Contains(out, "refused: a variable named alone: compose here is 2.39.2") {
+		t.Fatalf("compose 2.39.2 was not refused the values (%v):\n%s", err, out)
+	}
+	if vetted {
+		t.Errorf("the vet ran before the door refused a compose below its floor:\n%s", out)
+	}
+	if strings.Contains(asked, "buildx imagetools ") || strings.Contains(asked, "\nload\n") {
+		t.Errorf("the door claimed the image before it refused a compose below its floor:\n%s", asked)
+	}
+	// The control: at the floor the door claims the image, runs the vet, then compose.
+	if out, asked, vetted, err := run("2.39.3"); err != nil || !strings.Contains(out, "ARGS: ") || !vetted || !strings.Contains(asked, "buildx imagetools ") || !strings.Contains(asked, "\nload\n") {
+		t.Fatalf("the control: compose 2.39.3 did not get the claim, the vet and the run (%v, vet ran: %v):\n%s\n%s", err, vetted, out, asked)
+	}
+}
+
+// A judge refuses a file holding values handed over (door.EnvValuesKey) as the start it judges
+// does, so it passes nothing that start refuses and no vet reads a value: its `up` names no
+// variable alone, and CheckFile refuses the key, which is no compose key nor an extension.
+func TestDoorJudgeTakesTheValuesAsItsStartDoes(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	doorImageFake(t, dir)
+	write(t, filepath.Join(dir, "sudo"), "#!/bin/sh\nshift 5\n[ \"$1\" = real ] || exit 1\nprintf '%s\\n' \"$2\"\n", 0o755)
+	vet, read := filepath.Join(dir, "vet"), filepath.Join(dir, "read")
+	write(t, vet, "#!/bin/sh\ncat >"+read+"\n", 0o755)
+	run := func(values map[string]string, ask string) (out, vetRead string, err error) {
+		os.Remove(read)
+		f := map[string]any{"name": "shop-prod", "services": map[string]any{"web": map[string]any{
+			"image": "registry.example.com/blog/private:1", "user": "10001:10001", "security_opt": []any{"no-new-privileges"}, "labels": map[string]any{"vetted.x": "1"},
+		}}}
+		if values != nil {
+			f[door.EnvValuesKey] = values
+		}
+		file, err := json.Marshal(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := exec.Command(os.Args[0], "-test.run", "^$")
+		c.Env = append(os.Environ(), "DEVOPSY_TEST_DOOR_COMPOSE="+dir, ask, "DEVOPSY_TEST_DOOR_FILE="+string(file),
+			"DEVOPSY_TEST_DOOR_VET="+vet, "DEVOPSY_TEST_DOOR_GENERATIONS="+filepath.Join(dir, "door"), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+		o, err := c.CombinedOutput()
+		r, _ := os.ReadFile(read)
+		return string(o), string(r), err
+	}
+	values := map[string]string{"APP_KEY": "s3cret-value"}
+	// The control: the start refuses the file, before its vet, and the judge passes it without
+	// the values, its vet reading the file.
+	if out, vetRead, err := run(values, "DEVOPSY_TEST_DOOR_VERB=up -d"); err == nil || strings.Contains(out, "ARGS: ") || vetRead != "" {
+		t.Fatalf("the control: up -d with values handed over was not refused before its vet (%v, the vet read %q):\n%s", err, vetRead, out)
+	}
+	if out, vetRead, err := run(nil, "DEVOPSY_TEST_DOOR_JUDGE=vets"); err != nil || !strings.Contains(vetRead, "shop-prod") {
+		t.Fatalf("the control: a judge of the file without values did not pass with its vet run (%v, the vet read %q):\n%s", err, vetRead, out)
+	}
+	out, vetRead, err := run(values, "DEVOPSY_TEST_DOOR_JUDGE=vets")
+	if err == nil {
+		t.Errorf("the judge passed a file its up is refused for:\n%s", out)
+	}
+	if strings.Contains(vetRead, "s3cret-value") {
+		t.Errorf("the judge's vet read a value handed over:\n%s", vetRead)
+	}
+}
+
 // A restart or a start says which services' containers bind another copy of a read-only part
 // of the release than a start would seal now, and offers a release, which makes them again: each
 // container keeps the sealed copy it was made with. The release is read and hashed as a seal
@@ -2097,8 +2323,8 @@ func TestDoorAnswersAnIDItDoesNotOwnAsGone(t *testing.T) {
 	}
 }
 
-// A build context reaches compose only when that compose reads service:<name> as another
-// service's build (v2.33.0 on): one before reads it as a path in the project's directory,
+// A build context reaches compose only when that compose is at its floor, which reads
+// service:<name> as another service's build: one before 2.33.0 reads it as a path in the project's directory,
 // the project user's to make (a link to the deploy user's keys, another project's entries),
 // which its client sends to the builder with the deploy user's rights. Unread, refused too.
 func TestDoorBuildContextNeedsAComposeThatKnowsIt(t *testing.T) {
@@ -2134,13 +2360,13 @@ esac
 		out, err := c.CombinedOutput()
 		return string(out), err
 	}
-	for _, version := range []string{"2.32.4", "v2.20.2", "garbage"} {
-		if out, err := run(version); err == nil || strings.Contains(out, "ARGS: ") || !strings.Contains(out, "a build with contexts: compose here ") || !strings.Contains(out, "devopsy needs 2.33.0 or later") {
+	for _, version := range []string{"2.32.4", "2.39.2", "v2.20.2", "garbage"} {
+		if out, err := run(version); err == nil || strings.Contains(out, "ARGS: ") || !strings.Contains(out, "a build with contexts: compose here ") || !strings.Contains(out, "devopsy needs 2.39.3 or later") {
 			t.Errorf("compose %s ran a build with a context (%v):\n%s", version, err, out)
 		}
 	}
-	if out, err := run("2.33.0"); err != nil || !strings.Contains(out, `"shop-base":"service:base"`) {
-		t.Errorf("the control, compose 2.33.0 (%v):\n%s", err, out)
+	if out, err := run("2.39.3"); err != nil || !strings.Contains(out, `"shop-base":"service:base"`) {
+		t.Errorf("the control, compose 2.39.3 (%v):\n%s", err, out)
 	}
 	waitStoppersGone(t, filepath.Join(dir, "space"), "shop")
 }

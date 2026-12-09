@@ -181,7 +181,7 @@ func TestPaint(t *testing.T) {
 	for line, want := range map[string]string{
 		" Container x Started ":  green + " Container x Started " + reset,
 		" Container x Stopping ": dim + " Container x Stopping " + reset,
-		// A fetch's --quiet pull, at compose 5 and at the 2.33 floor
+		// A fetch's --quiet pull, at compose 5 and at the 2.39.3 floor
 		// (a service's name, no kind), and the floor's build.
 		" Image caddy:2-alpine Pulled ":  green + " Image caddy:2-alpine Pulled " + reset,
 		" Image caddy:2-alpine Pulling ": dim + " Image caddy:2-alpine Pulling " + reset,
