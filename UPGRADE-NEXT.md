@@ -1,6 +1,14 @@
 ## Before you upgrade
 
-This release has a breaking change and needs one manual step, on every server. The full list of changes follows below.
+This release has two breaking changes, each with a manual step on every server. The full list of changes follows below.
+
+### Compose 2.39.3 or later
+
+devopsy's floor for Docker's compose plugin rises from 2.33.0 to 2.39.3: a release, `--server-setup` and `--project-users` refuse a server with an older compose, and a project user's door refuses to hand it any value. Before upgrading devopsy on a server, check its compose there and upgrade Docker's compose plugin if it is older:
+
+```sh
+docker compose version
+```
 
 ### Services an operation left stopped
 
