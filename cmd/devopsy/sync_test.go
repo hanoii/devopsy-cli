@@ -2274,6 +2274,11 @@ func TestReleaseCurrentDirectory(t *testing.T) {
 	if code == 0 || !strings.Contains(out, "current is a directory, not a link to a release") || !strings.Contains(out, "rm -rf /env/current") || strings.Contains(out, "current is now") {
 		t.Errorf("release over a current directory (%d):\n%s", code, out)
 	}
+	// The command that takes its containers down names the environment's compose project,
+	// which the release knows: copied, it runs as it is.
+	if !strings.Contains(out, "$ docker compose -p shop-prod down\n") {
+		t.Errorf("the way out takes down another project than shop-prod:\n%s", out)
+	}
 }
 
 // A child's server that answers the holder's session with a marker of its own is never taken at
