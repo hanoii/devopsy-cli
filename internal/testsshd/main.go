@@ -64,21 +64,22 @@ func sshd(mode, ignored string, args []string) {
 	// Caught, never ignored, as OpenSSH's child sets it back to its default: an ignore would
 	// pass to the command, whose write would then fail where a server's dies of the signal.
 	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		panic(err)
-	}
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		panic(err)
-	}
-	in, err := cmd.StdinPipe()
-	if err != nil {
-		panic(err)
-	}
+	// Pipes made here, not by exec's StdoutPipe, which needs every read done before its Wait:
+	// sshd reaps the command as it exits, while what the command started may hold its output
+	// long after (a fake that kills it outright and waits until it is gone, killParent, which
+	// a zombie never is).
+	stdout, outW := pipe()
+	stderr, errW := pipe()
+	inR, in := pipe()
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = inR, outW, errW
 	if err := cmd.Start(); err != nil {
 		panic(err)
 	}
+	for _, f := range []*os.File{inR, outW, errW} {
+		_ = f.Close()
+	}
+	reaped := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(reaped) }()
 	var copies sync.WaitGroup
 	for _, c := range []struct {
 		dst io.Writer
@@ -102,9 +103,20 @@ func sshd(mode, ignored string, args []string) {
 		}
 	}()
 	copies.Wait()
-	_ = cmd.Wait()
+	<-reaped
+	// Its stdin closed once its output ended, not at its exit alone.
+	_ = in.Close()
 	if st, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); ok && st.Signaled() {
 		os.Exit(255)
 	}
 	os.Exit(cmd.ProcessState.ExitCode())
+}
+
+// pipe is a pipe between this process and the command: its read end and its write end.
+func pipe() (r, w *os.File) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		panic(err)
+	}
+	return r, w
 }
