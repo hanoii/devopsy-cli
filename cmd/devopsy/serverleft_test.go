@@ -448,3 +448,20 @@ func TestGoneKeyMeasuredAsItShows(t *testing.T) {
 		t.Errorf("a short name keyed gone: %+v", e)
 	}
 }
+
+// Review round 2 (bug, kept failing until fixed): a keyless project user's second way out, a
+// key added, is said in words ("--ssh-keys with --for"), while --project-users add's own hint
+// for the same user offers that command with the file's placeholder (sayAdded): the deploy
+// user's address and a public key file are what placeholders are for.
+func TestKeptUserHintsOfferTheKeysCommand(t *testing.T) {
+	t.Parallel()
+	for ref, want := range map[string]string{
+		"vm1:": "devopsy @vm1: --ssh-keys --for blog add {public-key-file}",
+		"":     "devopsy @{server}: --ssh-keys --for blog add {public-key-file}",
+	} {
+		hints := keptUserHints("blog", ref)
+		if len(hints) != 2 || len(hints[1].Cmds) != 1 || hints[1].Cmds[0] != want {
+			t.Errorf("%q: %+v, want the key's command %q", ref, hints, want)
+		}
+	}
+}
