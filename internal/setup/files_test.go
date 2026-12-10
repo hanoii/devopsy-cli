@@ -5,28 +5,33 @@ import (
 	"testing"
 )
 
-// TestSysctlText keeps the sysctl file's text: the header, then each buffer at
-// BufferSize, as sysctl reads it.
+// TestSysctlText keeps the sysctl file's text: the header, then each setting at its
+// minimum, as sysctl reads it.
 func TestSysctlText(t *testing.T) {
 	t.Parallel()
-	want := "# Written by devopsy (--server-setup).\nnet.core.rmem_max = 7500000\nnet.core.wmem_max = 7500000\n"
+	want := "# Written by devopsy (--server-setup).\nnet.core.rmem_max = 7500000\nnet.core.wmem_max = 7500000\nnet.ipv4.ip_nonlocal_bind = 1\n"
 	if got := SysctlText(); got != want {
 		t.Errorf("sysctl file:\n%s\nwant:\n%s", got, want)
 	}
-	if got := BufferPath("net.core.rmem_max"); got != "/proc/sys/net/core/rmem_max" {
-		t.Errorf("BufferPath: %s", got)
+	if got := SysctlPath("net.core.rmem_max"); got != "/proc/sys/net/core/rmem_max" {
+		t.Errorf("SysctlPath: %s", got)
 	}
 }
 
-// TestBufferAtLeast keeps a live buffer raised only when lower, never lowered.
-func TestBufferAtLeast(t *testing.T) {
+// TestSysctlMet keeps a live setting raised only when lower, never lowered.
+func TestSysctlMet(t *testing.T) {
 	t.Parallel()
-	for live, want := range map[string]bool{"212992\n": false, "7499999": false, "7500000\n": true, "16777216\n": true} {
-		if got, err := BufferAtLeast(live); err != nil || got != want {
-			t.Errorf("BufferAtLeast(%q) = %v, %v; want %v", live, got, err, want)
+	buffer, bind := Sysctl{"net.core.rmem_max", 7500000}, Sysctl{"net.ipv4.ip_nonlocal_bind", 1}
+	for _, c := range []struct {
+		s    Sysctl
+		live string
+		want bool
+	}{{buffer, "212992\n", false}, {buffer, "7499999", false}, {buffer, "7500000\n", true}, {buffer, "16777216\n", true}, {bind, "0\n", false}, {bind, "1\n", true}} {
+		if got, err := c.s.Met(c.live); err != nil || got != c.want {
+			t.Errorf("%s.Met(%q) = %v, %v; want %v", c.s.Key, c.live, got, err, c.want)
 		}
 	}
-	if _, err := BufferAtLeast(""); err == nil {
+	if _, err := buffer.Met(""); err == nil {
 		t.Error("an empty value read")
 	}
 }

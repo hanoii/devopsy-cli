@@ -402,7 +402,7 @@ func applyActivity(h setupHost, f setup.Facts, rd setupRead, level string) (acti
 
 // setupChanged names what an apply changed, by its steps' names, daemon.json's parts each by
 // its own: the activity log's lines of --server-setup and --upgrade.
-func setupChanged(parts []string, buffers, mounts, deployUser, root, restarted bool, act activityApplied, firewall bool) []string {
+func setupChanged(parts []string, sysctls, mounts, deployUser, root, restarted bool, act activityApplied, firewall bool) []string {
 	var w []string
 	if deployUser {
 		w = append(w, string(setup.StepDeployUser))
@@ -410,8 +410,8 @@ func setupChanged(parts []string, buffers, mounts, deployUser, root, restarted b
 	if root {
 		w = append(w, string(setup.StepRoot))
 	}
-	if buffers {
-		w = append(w, string(setup.StepBuffers))
+	if sysctls {
+		w = append(w, string(setup.StepSysctls))
 	}
 	if mounts {
 		w = append(w, string(setup.StepMounts))

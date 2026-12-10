@@ -26,7 +26,7 @@ type Facts struct {
 	Parts       []PartFact `json:"parts,omitempty"`
 	// Files are the files devopsy writes whole, each in sync or not.
 	Files   []FileFact   `json:"files"`
-	Buffers []BufferFact `json:"buffers"`
+	Sysctls []SysctlFact `json:"sysctls"`
 	// Firewall is the metadata firewall's, nil from a devopsy that judges none.
 	Firewall *FirewallFact `json:"firewall,omitempty"`
 	// Activity is the activity log's (its rotation among Files).
@@ -129,16 +129,17 @@ type FileFact struct {
 	User string `json:"user,omitempty"`
 }
 
-// BufferFact is a live socket buffer: Low when below BufferSize.
-type BufferFact struct {
+// SysctlFact is a kernel setting's live value: Low when below Min.
+type SysctlFact struct {
 	Key  string `json:"key"`
 	Live int64  `json:"live"`
+	Min  int64  `json:"min"`
 	Low  bool   `json:"low,omitempty"`
 }
 
 // The tunable items besides daemon.json's parts.
 const (
-	ItemBuffers = "socket buffers"
+	ItemSysctls = "kernel settings"
 	ItemMounts  = "mounts drop-in"
 )
 
