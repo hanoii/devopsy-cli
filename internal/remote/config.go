@@ -1798,6 +1798,9 @@ type address struct {
 
 func parseAddress(s string) (address, error) {
 	var a address
+	if err := braceError(s); err != nil {
+		return a, err
+	}
 	rest := s
 	// The last ':', since the instance and environment have none: a
 	// server may (a port, an IPv6 address).
@@ -1825,6 +1828,21 @@ func parseAddress(s string) (address, error) {
 	return a, nil
 }
 
+// braceError refuses an address holding a brace, which no name devopsy takes holds: a hint's
+// placeholder copied unchanged (report.Placeholders), named with what goes in its place, before
+// the address's grammar reads it or ssh gets it as a server.
+func braceError(addr string) error {
+	if !strings.ContainsAny(addr, "{}") {
+		return nil
+	}
+	f := &report.Failure{Msg: "@" + addr + ": no address holds a brace"}
+	if p, ok := report.PlaceholderIn(addr); ok {
+		f.Msg = "@" + addr + ": " + p.Word + " is a placeholder"
+		f.Remedies = []report.Remedy{report.Fix("type " + p.Named + " in place of " + p.Word)}
+	}
+	return f
+}
+
 // LoadTarget resolves an address (what follows @) for a command.
 //
 // What the address leaves out comes from variables: the server from
@@ -1843,6 +1861,9 @@ func LoadTarget(projectDir, addr string, projectEnv func(string) (string, bool))
 // no instance is needed, but a server is. A server named alone gives a
 // target without Name, its Project the checkout's (nil without one).
 func ServerTarget(projectDir, addr string, projectEnv func(string) (string, bool)) (*Target, error) {
+	if err := braceError(addr); err != nil {
+		return nil, &AddressError{err}
+	}
 	c, err := LoadConfig(projectDir)
 	if err != nil {
 		return nil, err

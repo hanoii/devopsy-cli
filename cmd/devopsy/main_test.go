@@ -2449,6 +2449,14 @@ func TestUsageErrors(t *testing.T) {
 		{[]string{"@a/b/c", "--releases"}, "devopsy: error: @a/b/c: instance \"a/b\"", true},
 		{[]string{"@Prod", "--releases"}, "devopsy: error: Prod is no environment or alias of this project; as a server, --releases needs an environment\ndevopsy: | @Prod: environment \"Prod\": names are lowercase\n", true},
 		{[]string{"@:prod", "--releases"}, "devopsy: error: @:prod: the server before : is empty", true},
+		// A hint's placeholder copied unchanged, named with what goes in its place, before ssh
+		// or the grammar's other words: bare, alone or in an environment's address.
+		{[]string{"@devopsy@{server}", "--server-info"}, "devopsy: error: @devopsy@{server}: {server} is a placeholder\ndevopsy: | to fix it:\ndevopsy: | type the server's address in place of {server}\n", true},
+		{[]string{"@devopsy@{server}:", "--server-setup"}, "devopsy: error: @devopsy@{server}:: {server} is a placeholder\n", true},
+		{[]string{"@{deploy-user}@one:", "--gc"}, "devopsy: error: @{deploy-user}@one:: {deploy-user} is a placeholder\ndevopsy: | to fix it:\ndevopsy: | type the deploy user's login in place of {deploy-user}\n", true},
+		{[]string{"@{environment}", "--releases"}, "devopsy: error: @{environment}: {environment} is a placeholder\ndevopsy: | to fix it:\ndevopsy: | type the environment's address in place of {environment}\n", true},
+		{[]string{"@one:{environment}", "--status"}, "devopsy: error: @one:{environment}: {environment} is a placeholder\n", true},
+		{[]string{"@pro{d", "--releases"}, "devopsy: error: @pro{d: no address holds a brace\n", true},
 		{[]string{"needy"}, "devopsy: error: needy needs a target", true},
 		{[]string{"aimed"}, "devopsy: error: aimed runs only on a target", true},
 		{[]string{"@prod", "here"}, "devopsy: error: here runs only " + vocab.Operator.On + " and takes no address", true},
