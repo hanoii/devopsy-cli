@@ -959,24 +959,24 @@ too.
   stops answering it.
 - Without a target, `devopsy --ssh-keys-generate <name>` makes an
   ed25519 key, a private and a public key file in `~/.ssh`
-  (`--out <file>` for elsewhere), and sends nothing anywhere. For a person's key, at a terminal, ssh-keygen asks
-  for its passphrase (without a terminal it gets none); its comment is
-  the name, then the login and host that made it (`devopsy-shop
-  me@laptop`), so two people's keys of one name list apart.
-  `--restricted` makes a machine's key instead, like CI's: no
-  passphrase, the comment the name alone, `devopsy.ci` by default. A
-  name is lowercase letters and digits, a dash or a dot between them,
-  and never ends in `.pub`. A key with a project user's name (the
-  user's login, or `devopsy-<project>.ci`) is for that user's keys, which the hints
-  name.
+  (`--out <file>` for elsewhere), and sends nothing anywhere. For a
+  person's key, at a terminal, ssh-keygen asks for its passphrase
+  (without a terminal it gets none); its comment is the name, then the
+  login and host that made it (`devopsy-shop me@laptop`), so two
+  people's keys of one name list apart. `--restricted` makes a
+  machine's key instead, like CI's: no passphrase, the comment the name
+  alone, `devopsy.ci` by default. A name is lowercase letters and
+  digits, a dash or a dot between them, and never ends in `.pub`. A key
+  with a project user's name (the user's login, or
+  `devopsy-<project>.ci`) is for that user's keys, which the hints name.
 - With a server, `devopsy @<server> --ssh-keys-generate [<name>]` makes
   the key the same way, then adds its `.pub` there as `add` does, taking
   `--restricted` and `--for <project>`. With `--for` the name defaults to
   the project user's, `devopsy-<project>`, or `devopsy-<project>.ci` with
   `--restricted`; with neither flag a name is required. A project
   user's login as the name needs `--for` that project. The private key
-  stays on the operator's machine. When the add fails, the key is removed,
-  so the same command can run again.
+  stays on the operator's machine. When the add fails, the key is
+  removed, so the same command can run again.
 
 To remove a key by its comment, quote the whole comment
 (`--ssh-keys remove 'devopsy-shop me@laptop'`); the start of its
