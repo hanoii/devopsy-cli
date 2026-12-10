@@ -1601,6 +1601,24 @@ func TestDiskUnreadNamesItsPathOnce(t *testing.T) {
 	}
 }
 
+// A full disk that holds nothing devopsy removes (no Docker data, no snapshots) says to see
+// what fills it: through a shell on the server from the operator's machine, and with no
+// command on the server itself (ref ""), whose reader is in that shell already, as every
+// other command run on the server is offered (onServerRemedy).
+// Review round 2 (bug, kept failing until fixed): on the server itself it offers
+// `devopsy @{server}: --shell-host`, a shell on the machine its reader is on, where it said
+// only what to do before placeholders.
+func TestAFullDiskOnTheServerItselfOffersNoShell(t *testing.T) {
+	t.Parallel()
+	full := remote.Disk{Paths: []string{"/=/"}, Mount: "/", Type: "ext4", Size: 100e9, Used: 97e9, Free: 3e9}
+	if u := judgeDisk(full, "", "vm1:"); len(u.fixes) != 1 || !slices.Equal(u.fixes[0].Cmds, []string{"devopsy @vm1: --shell-host"}) {
+		t.Errorf("from the operator's machine: %+v", u.fixes)
+	}
+	if u := judgeDisk(full, "", ""); u.warn == "" || len(u.fixes) != 1 || len(u.fixes[0].Cmds) != 0 {
+		t.Errorf("on the server itself, a shell on it offered: %+v", u.fixes)
+	}
+}
+
 // A project's rows go by name, what is left of a gone environment (its claim alone here)
 // among the live ones.
 func TestServerInfoProjectRowsByName(t *testing.T) {
