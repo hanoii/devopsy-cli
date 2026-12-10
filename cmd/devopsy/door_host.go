@@ -289,7 +289,7 @@ func (s *doorSide) warnSealed(file map[string]any, argv []string, dir string) {
 		return
 	}
 	report.Say(report.WarnLevel, "what these containers bind read-only differs from the release's: "+argv[0]+" keeps the copy each was made with",
-		differ, offer(report.Fix, sealedFix+":", s.asked.Releasing("--release"), sealedFix))
+		differ, report.Offer(report.Fix, sealedFix+":", s.asked.Releasing("--release")))
 }
 
 // sealedFix is the way out warnSealed offers: a release of the environment by the caller's

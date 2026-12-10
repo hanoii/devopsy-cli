@@ -76,7 +76,7 @@ func TestSessionFromTakesOnlyWhatParses(t *testing.T) {
 
 // A hint on a server names the session's address when the session is on the release's
 // environment or outside any release, else the release's DEVOPSY_TARGET (only when it
-// parses), else none: no command, never a placeholder.
+// parses), else the environment's placeholder.
 func TestSessionInTheRelease(t *testing.T) {
 	t.Parallel()
 	on := SessionFrom(getenv(map[string]string{AddressEnv: "box", HintAddressEnv: "vm1:prod", EnvironmentEnv: "shop-prod"}))
@@ -89,11 +89,11 @@ func TestSessionInTheRelease(t *testing.T) {
 		{"the session's, in its environment's release", on, "shop-prod", "vm2:prod", "devopsy @box --status", "devopsy @vm1:prod --sync"},
 		{"the session's, outside a release", on, "", "", "devopsy @box --status", "devopsy @vm1:prod --sync"},
 		{"the release's, the session on another environment", on, "shop-dev", "vm2:dev", "devopsy @vm2:dev --status", "devopsy @vm2:dev --sync"},
-		{"none, the session on another environment and no address in the release", on, "shop-dev", "", "", ""},
+		{"none, the session on another environment and no address in the release", on, "shop-dev", "", "devopsy @{environment} --status", "devopsy @{environment} --sync"},
 		{"the release's, the session naming no environment", Session{Address: "box", Hint: "vm1:prod"}, "shop-prod", "vm2:prod", "devopsy @vm2:prod --status", "devopsy @vm2:prod --sync"},
 		{"the release's, without a session", Session{}, "shop-prod", "vm2:prod", "devopsy @vm2:prod --status", "devopsy @vm2:prod --sync"},
-		{"none, a release's address that is none", Session{}, "shop-prod", "<target>", "", ""},
-		{"none", Session{}, "", "", "", ""},
+		{"none, a release's address that is none", Session{}, "shop-prod", "<target>", "devopsy @{environment} --status", "devopsy @{environment} --sync"},
+		{"none", Session{}, "", "", "devopsy @{environment} --status", "devopsy @{environment} --sync"},
 	} {
 		if s := c.s.In(c.name, c.address); s.On("--status") != c.status || s.Releasing("--sync") != c.sync {
 			t.Errorf("%s: %q, %q, want %q, %q", c.what, s.On("--status"), s.Releasing("--sync"), c.status, c.sync)
@@ -110,7 +110,7 @@ func TestSessionAddressHoldsNoControlCharacter(t *testing.T) {
 			t.Errorf("%q is taken as an address", a)
 		}
 		s := SessionFrom(getenv(map[string]string{AddressEnv: "prod", HintAddressEnv: a}))
-		if cmd := s.Releasing("--release"); cmd != "" {
+		if cmd := s.Releasing("--release"); cmd != "devopsy @{environment} --release" {
 			lines := report.Lines(report.WarnLevel, "a warning", nil, []report.Remedy{report.Fix("release again:", cmd)})
 			t.Errorf("%q is offered as a command:\n%s", a, strings.Join(lines, "\n"))
 		}

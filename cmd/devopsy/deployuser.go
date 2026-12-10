@@ -164,10 +164,7 @@ func checkDeployUser(h setupHost, me login, projectUser func() bool, s remote.Se
 	switch {
 	case err != nil:
 		// Root's own shell is the way in: --shell-host as any other login is checked too.
-		fix := report.Fix("open root's shell (--shell-host --root on this server) and " + deployRecordWrite)
-		if c := s.OnServer("--shell-host --root"); c != "" {
-			fix = report.Fix("open root's shell and "+deployRecordWrite+":", c)
-		}
+		fix := report.Offer(report.Fix, "open root's shell and "+deployRecordWrite+":", s.OnServer("--shell-host --root"))
 		return &report.Failure{Msg: report.DeployUserUnread.Msg(), Err: err, Remedies: []report.Remedy{fix}}
 	case deploy == "" || deploy == me.name:
 		return nil

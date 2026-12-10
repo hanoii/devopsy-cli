@@ -325,23 +325,6 @@ func sessionHint(cwd string) remote.Session {
 	return remote.SessionFrom(os.Getenv).In(remote.ReleaseNames(dir))
 }
 
-// seeHint is remote.SeeHint by h's address, else in words.
-func seeHint(h remote.Session, what, flag string) report.Remedy {
-	if h.Address == "" {
-		return report.Hint("see " + what + " with " + flag + " on this environment")
-	}
-	return remote.SeeHint(h.Address, what, flag)
-}
-
-// offer is kind (report.Fix or report.Hint) offering cmd under text, or words alone when
-// there is no command (no address known): never a placeholder, which copied fails.
-func offer(kind func(string, ...string) report.Remedy, text, cmd, words string) report.Remedy {
-	if cmd == "" {
-		return kind(words)
-	}
-	return kind(text, cmd)
-}
-
 // projectVar is key in the environment devopsy computes for the project
 // at cwd, "" when unset.
 func projectVar(cwd, key string) string {

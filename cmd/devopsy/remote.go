@@ -197,7 +197,7 @@ func runRemote(cwd string, args []string, verbose int) int {
 		remote.Command = ""
 		root := len(args) == 2 && args[1] == "--root"
 		if len(args) > 1 && !root {
-			u := cli.UsageError{Flag: "--shell-host", Word: args[1], Remedies: []report.Remedy{report.Fix("for one command:", "devopsy @"+targetRef(t)+" <command>")}}
+			u := cli.UsageError{Flag: "--shell-host", Word: args[1], Remedies: []report.Remedy{report.Offer(report.Fix, "for one command:", "devopsy @"+targetRef(t)+" "+report.CommandPlaceholder.Word)}}
 			if args[1] == "--root" {
 				u.Flag, u.Word = "--shell-host --root", args[2]
 			}

@@ -398,7 +398,7 @@ func destroyData(cwd string, step []string) int {
 		again = cmp.Or(h.Command, h.Releasing("--destroy"))
 	}
 	half := func(err error) int {
-		report.Fail(fmt.Errorf("%w: the destroy stopped halfway, its containers and volumes perhaps gone", err), offer(report.Fix, "", again, "run --destroy on this environment again"))
+		report.Fail(fmt.Errorf("%w: the destroy stopped halfway, its containers and volumes perhaps gone", err), report.Offer(report.Fix, "", again))
 		return 1
 	}
 	if err := composeDownProject(ctx, root, errOut, false, "--volumes", "--remove-orphans", "--rmi", "local"); err != nil {

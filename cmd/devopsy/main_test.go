@@ -1289,7 +1289,7 @@ func TestDebugTargets(t *testing.T) {
 	// --sync fails before any connection, with why and the two fixes.
 	out, code = runDevopsy(t, filepath.Join(tmp, "app"), env[:1], "@h:dev", "--sync", "--yes")
 	if code == 0 || !strings.Contains(out, "devopsy: error: dev's parent, prod, has no server\ndevopsy: | devopsy reads a parent's server from variables only:") ||
-		!strings.Contains(out, "devopsy: | to fix it, do one of these:\ndevopsy: | 1. set prod's server in .devopsy/.env, as the templates do: DEVOPSY_SERVER_PROD=<server> (or DEVOPSY_SERVER for every environment)\ndevopsy: | 2. name it for one command, before it: DEVOPSY_SERVER_PROD=<server>\n") {
+		!strings.Contains(out, "devopsy: | to fix it, do one of these:\ndevopsy: | 1. set prod's server in .devopsy/.env, as the templates do, with the server's address in place of {server}: DEVOPSY_SERVER_PROD={server} (or DEVOPSY_SERVER for every environment)\ndevopsy: | 2. set it for one command, before the command, with the server's address in place of {server}: DEVOPSY_SERVER_PROD={server}\n") {
 		t.Errorf("--sync without a parent's server (%d):\n%s", code, out)
 	}
 	out, code = runDevopsy(t, filepath.Join(tmp, "app"), env, "--debug")
@@ -2073,10 +2073,10 @@ func TestRemoteSSHKeysForAProjectUser(t *testing.T) {
 		}
 	}
 	// Asked at a project user's address, the fix runs as the deploy user, who alone edits a
-	// project user's keys: by its address when ssh -G names its login for the server, in words
-	// when not (this fake ssh answers no -G).
+	// project user's keys: by its address when ssh -G names its login for the server, by the
+	// login's placeholder when not (this fake ssh answers no -G).
 	if out, code := run(false, "@devopsy-shop@vm1:", "--ssh-keys-generate", "devopsy-blog"); code != 2 || strings.Contains(out, "$ devopsy @devopsy-shop@vm1:") ||
-		!strings.HasSuffix(out, "devopsy: | make it for that user's keys, with --ssh-keys-generate devopsy-blog --for blog from the operator's machine, by the deploy user's address\n") {
+		!strings.HasSuffix(out, "devopsy: | make it for that user's keys, with the deploy user's login in place of {deploy-user}:\ndevopsy: | $ devopsy @{deploy-user}@vm1: --ssh-keys-generate devopsy-blog --for blog\n") {
 		t.Errorf("a project user's name at a project user's address, no deploy user known (%d):\n%s", code, out)
 	}
 	if ssh, err := exec.LookPath("ssh"); err == nil {

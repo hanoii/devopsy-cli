@@ -232,8 +232,7 @@ func runRebootStep(args []string) int {
 		return failErr(err)
 	}
 	// Root's own shell is the way in, by the session's address where it carries one.
-	asRoot := offer(report.Fix, "reboot it as root, in root's shell:", remote.SessionFrom(os.Getenv).OnServer("--shell-host --root"),
-		"reboot it as root, in root's shell (--shell-host --root on this server)")
+	asRoot := report.Offer(report.Fix, "reboot it as root, in root's shell:", remote.SessionFrom(os.Getenv).OnServer("--shell-host --root"))
 	d := dockerInfo()
 	if d.Error != "" {
 		report.Say(report.ErrorLevel, "Docker's daemon does not answer, and devopsy reboots the server through it: nothing rebooted", []string{d.Error}, asRoot)
@@ -396,14 +395,9 @@ func shuttingDown() bool {
 }
 
 // rebootFix is the fix of what waits for a reboot: --reboot on ref, the server as an address
-// names it, or words with no address known.
+// names it, its placeholder with none known.
 func rebootFix(ref string) report.Remedy {
-	cmd := ""
-	if ref != "" {
-		cmd = "devopsy @" + ref + " --reboot"
-	}
-	return offer(report.Fix, "reboot it at a quiet time, its containers coming back with Docker:", cmd,
-		"reboot it at a quiet time, by --reboot for this server: its containers come back with Docker")
+	return report.Offer(report.Fix, "reboot the server at a quiet time (its containers come back with Docker):", remote.Session{Server: ref}.OnServer("--reboot"))
 }
 
 // rebootFlag is the system's restart flag under root (remote.RebootRequired, "" the host's):

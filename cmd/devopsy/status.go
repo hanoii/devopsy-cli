@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -54,7 +53,12 @@ func runStatus(cwd string, args []string) int {
 	r.addFacts(facts, "")
 	// A release on a server is meant to run; a checkout's project may be down.
 	if cli.InRelease(projectDir) {
-		r.judgeRunning(cmp.Or(sessionHint(cwd).On("--reload"), "devopsy --reload"))
+		// With no address known, the command at the release: a shell there runs it as it is.
+		reload := "devopsy --reload"
+		if h := sessionHint(cwd); h.Address != "" {
+			reload = h.On("--reload")
+		}
+		r.judgeRunning(reload)
 	}
 	return r.print(os.Stdout, styleFor(os.Stdout), "", mode)
 }
@@ -236,8 +240,8 @@ func addressCommands(entries []remote.StatusEntry, h remote.Session) {
 		for j := range entries[i].Remedies {
 			cmds := entries[i].Remedies[j].Cmds
 			for k, c := range cmds {
-				if args, ok := strings.CutPrefix(c, "devopsy "); ok && !strings.HasPrefix(args, "@") {
-					cmds[k] = cmp.Or(h.On(args), c)
+				if args, ok := strings.CutPrefix(c, "devopsy "); ok && !strings.HasPrefix(args, "@") && h.Address != "" {
+					cmds[k] = h.On(args)
 				}
 			}
 		}

@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/compose-spec/compose-go/v2/dotenv"
+
+	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
 // What every session carries for the hints a devopsy on the server says (Call.Run):
@@ -251,29 +253,22 @@ func ReleaseNames(projectDir string) (name, address string) {
 	return vars["COMPOSE_PROJECT_NAME"], vars["DEVOPSY_TARGET"]
 }
 
-// On is the command devopsy @<Address> args, "" without an address.
+// On is the command devopsy @<Address> args, the environment's placeholder in its place
+// without one (report.EnvironmentPlaceholder).
 func (s Session) On(args string) string {
-	if s.Address == "" {
-		return ""
-	}
-	return "devopsy @" + s.Address + " " + args
+	return "devopsy @" + cmp.Or(s.Address, report.EnvironmentPlaceholder.Word) + " " + args
 }
 
-// OnServer is the server's command devopsy @<Server> args, "" without an address.
+// OnServer is the server's command devopsy @<Server> args, the server's placeholder named
+// alone in its place without one (report.ServerPlaceholder).
 func (s Session) OnServer(args string) string {
-	if s.Server == "" {
-		return ""
-	}
-	return "devopsy @" + s.Server + " " + args
+	return "devopsy @" + cmp.Or(s.Server, report.ServerPlaceholder.Word+":") + " " + args
 }
 
 // Releasing is On by the address a hint to release, roll back, sync or restore names
-// (Hint), "" without one.
+// (Hint), the environment's placeholder in its place without one.
 func (s Session) Releasing(args string) string {
-	if s.Hint == "" {
-		return ""
-	}
-	return "devopsy @" + s.Hint + " " + args
+	return "devopsy @" + cmp.Or(s.Hint, report.EnvironmentPlaceholder.Word) + " " + args
 }
 
 // IsAddress says whether s is an environment's address, as typed after @, within its cap:

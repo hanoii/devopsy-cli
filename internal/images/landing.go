@@ -104,8 +104,8 @@ func (l Landing) after(now func(string) []ran) func(string) []ran {
 func (s *Set) SyncLanding(data, from string) Landing {
 	return Landing{windows: parseParentData(data), all: s.Reset, first: SyncedFrom + from, words: checkWords{
 		source: "the parent's", what: "the child would run the parent's data on an image its version does not allow", nothing: "nothing changed", flag: "--sync",
-		builds: "a sync builds nothing", rebuild: s.fix("release it with the sync, which builds its images:", "--release-sync"),
-		fetch: s.fix("release it with the sync, which fetches them:", "--release-sync")}}
+		builds: "a sync builds nothing", rebuild: s.fix("release and sync it, which builds its images:", "--release-sync"),
+		fetch: s.fix("release and sync it, which fetches its images:", "--release-sync")}}
 }
 
 // ResetLanding is a reset's wipe: the data every history described is
@@ -167,7 +167,7 @@ func (s *Set) ResolvedLanding(service string, since time.Time) Landing {
 func (s *Set) RestoreLanding(data, snapshot string, services []string) Landing {
 	l := Landing{windows: parseParentData(data), first: Imported, running: true, words: checkWords{
 		source: "the snapshot's", what: "the current release would run the snapshot's data on an image its version does not allow", nothing: "nothing restored", flag: "--snapshots restore " + snapshot + " --no-code",
-		builds: "a --no-code restore builds nothing", rebuild: s.fix("restore it with its code, which builds its images:", withEnvOf("--snapshots restore "+snapshot, s.Again)),
+		builds: "a --no-code restore builds nothing", rebuild: s.fix("restore it whole, which builds its images:", withEnvOf("--snapshots restore "+snapshot, s.Again)),
 		fetch: s.fix("release it first, which fetches them, then restore again:", "--release")}}
 	for _, svc := range services {
 		if l.windows[svc] == nil {

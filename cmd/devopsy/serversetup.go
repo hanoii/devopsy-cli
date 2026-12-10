@@ -444,7 +444,7 @@ func setupItems(f setup.Facts, show func(setup.State) setup.Show, fix, sooner *r
 
 // volumeEntries are the volume hint while where releases live is open (setup.Facts.RootOpen):
 // each volume the release root could be on, one not offered with why, then a hint per volume,
-// --server-setup --root on ref naming one offered (in words with ref ""), the fix of one not
+// --server-setup --root on ref naming one offered (its placeholder with ref ""), the fix of one not
 // offered, under volumes, or under key with volumes first when key is not "".
 func volumeEntries(f setup.Facts, ref, key string) []remote.StatusEntry {
 	if !f.RootOpen() {
@@ -452,7 +452,6 @@ func volumeEntries(f setup.Facts, ref, key string) []remote.StatusEntry {
 	}
 	lines := []string{"releases live in the deploy user's home, " + f.Root + ", while releases: root names no other; volumes that could hold them:"}
 	var hints []report.Remedy
-	words := false
 	for _, c := range f.Candidates {
 		switch {
 		case c.Refusal != nil:
@@ -460,16 +459,10 @@ func volumeEntries(f setup.Facts, ref, key string) []remote.StatusEntry {
 			for _, fix := range fixWords(*c.Refusal) {
 				hints = append(hints, report.Hint("for "+c.MountPoint+", "+fix.Text, fix.Cmds...))
 			}
-		case ref == "":
-			lines = append(lines, candidateWords(c))
-			words = true
 		default:
 			lines = append(lines, candidateWords(c))
-			hints = append(hints, report.Hint("to keep releases on "+c.MountPoint+":", "devopsy @"+ref+" --server-setup --root "+remote.QuoteWord(c.MountPoint)))
+			hints = append(hints, report.Offer(report.Hint, "to keep releases on "+c.MountPoint+":", remote.Session{Server: ref}.OnServer("--server-setup --root "+remote.QuoteWord(c.MountPoint))))
 		}
-	}
-	if words {
-		hints = append(hints, report.Hint("to keep releases on a volume, run --server-setup for this server, as its deploy user, with --root and its mount point"))
 	}
 	e := remote.StatusEntry{Level: remote.StatusInfo, Key: "volumes", Lines: lines, Remedies: hints}
 	if key != "" {

@@ -148,15 +148,6 @@ func firewallAllowed() (allow, door bool) {
 	return err == nil && r.Firewall.Metadata == remote.MetadataAllow, d != nil
 }
 
-// setupFix is the fix that runs --server-setup on the server ref names, its text before the
-// command, and words alone when no address is known.
-func setupFix(ref, text, words string) report.Remedy {
-	if ref == "" {
-		return report.Fix(words)
-	}
-	return report.Fix(text, "devopsy @"+ref+" --server-setup")
-}
-
 // warnReleaseFirewall is the deploy user's release's word on the firewall (--server-ready):
 // W0001 with --server-setup as the fix (ref the server as the session names it), nothing when
 // it is right, and a debug line when it could not be told.
@@ -167,7 +158,7 @@ func warnReleaseFirewall(h setupHost, ref string) {
 	case err != nil:
 		report.SayErr(report.DebugLevel, fmt.Errorf("the firewall not checked: %w", err))
 	case !right:
-		report.Default().SayCode(report.WarnLevel, report.FirewallNotLoaded, nil, setupFix(ref, "", "run --server-setup for this server, as its deploy user"))
+		report.Default().SayCode(report.WarnLevel, report.FirewallNotLoaded, nil, report.Offer(report.Fix, "", remote.Session{Server: ref}.OnServer("--server-setup")))
 	}
 }
 

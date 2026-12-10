@@ -697,8 +697,8 @@ func TestUserDestroyStopsAtAnImageInUse(t *testing.T) {
 	}
 	inUse := filepath.Join(s.state, "inuse")
 	write(t, inUse, "busybox:devopsy-shop-prod-20261112000000\n", 0o600)
-	if out, code := runDevopsy(t, t.TempDir(), c.env(), remote.ProjectUsersFlag, "remove", "shop", "--destroy"); code != 1 || !strings.Contains(out, "once that is fixed, its destroy run again goes on from what is left\n") || strings.Contains(out, "$ ") {
-		t.Fatalf("an image in use, its way on in words (%d):\n%s", code, out)
+	if out, code := runDevopsy(t, t.TempDir(), c.env(), remote.ProjectUsersFlag, "remove", "shop", "--destroy"); code != 1 || !strings.Contains(out, "once that is fixed, run it again, which goes on from what is left, with the server's address in place of {server}:\ndevopsy: | $ devopsy @{server}: --project-users remove shop --destroy\n") {
+		t.Fatalf("an image in use, its way on by the server's placeholder (%d):\n%s", code, out)
 	}
 	if out, code := destroy(); code != 1 || !strings.Contains(out, "image is in use") || !strings.Contains(out, "the destroy stopped at the images") || !fileExists(c.destroying) || !fileExists(s.tree) ||
 		!strings.Contains(out, "run it again, which goes on from what is left:\ndevopsy: | $ "+again+"\n") {

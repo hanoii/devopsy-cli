@@ -342,7 +342,7 @@ func TestServerInfoReport(t *testing.T) {
 		// The local devopsy judges the server's facts, and an older one reads a field it does
 		// not know as missing (buildx's version, renamed, read as no buildx plugin).
 		{"older local devopsy", func(*remote.ServerInfo) {}, "0.52.0", "the devopsy " + vocab.Operator.On + " is older than the server's\nthe server's 0.53.0, " + vocab.Operator.Poss + " 0.52.0: what it does not know of the server's facts reads as missing|$ devopsy @vm1: --match-server-version"},
-		{"reboot", func(i *remote.ServerInfo) { i.RebootRequired, i.RebootPackages = true, []string{"linux-image-amd64"} }, "", "W0004: the server needs a reboot\n/run/reboot-required, for linux-image-amd64|reboot it"},
+		{"reboot", func(i *remote.ServerInfo) { i.RebootRequired, i.RebootPackages = true, []string{"linux-image-amd64"} }, "", "W0004: the server needs a reboot\n/run/reboot-required, for linux-image-amd64|reboot the server"},
 		// The door: a space that takes setuid, sshd waiting for a reboot.
 		{"door unguarded", func(i *remote.ServerInfo) {
 			i.Door = &remote.DoorFacts{Space: "/space", Unguarded: "the project users' directory /space is not on a mount with nosuid and nodev"}
@@ -772,8 +772,8 @@ func TestServerInfoReport(t *testing.T) {
 	if len(warnings) != 1 || !warnings[0].note || fixText(warnings[0].fixes) != "to keep releases on /srv:\n$ devopsy @vm1: --server-setup --root /srv\nto keep releases on /mnt/vol 2:\n$ devopsy @vm1: --server-setup --root '/mnt/vol 2'\nfor /mnt/vol3, add it to /etc/fstab, as root, then reload systemd:\n$ systemctl daemon-reload\n" {
 		t.Errorf("set up: %+v", warnings)
 	}
-	// Without a target, with no address to name, the hint is words.
-	if es := volumeEntries(*info.Setup, "", "setup"); len(es) != 1 || fixText(es[0].Remedies) != "for /mnt/vol3, add it to /etc/fstab, as root, then reload systemd:\n$ systemctl daemon-reload\nto keep releases on a volume, run --server-setup for this server, as its deploy user, with --root and its mount point\n" {
+	// Without a target, with no address to name, each hint by the server's placeholder.
+	if es := volumeEntries(*info.Setup, "", "setup"); len(es) != 1 || fixText(es[0].Remedies) != "to keep releases on /srv, with the server's address in place of {server}:\n$ devopsy @{server}: --server-setup --root /srv\nto keep releases on /mnt/vol 2, with the server's address in place of {server}:\n$ devopsy @{server}: --server-setup --root '/mnt/vol 2'\nfor /mnt/vol3, add it to /etc/fstab, as root, then reload systemd:\n$ systemctl daemon-reload\n" {
 		t.Errorf("locally: %+v", es)
 	}
 	// Every volume refused: the hint still says each one and why, with its fix and no --root.
@@ -789,7 +789,7 @@ func TestServerInfoReport(t *testing.T) {
 		t.Errorf("json-file without max-size, judged as the logs part: %+v", warnings)
 	}
 	info.Setup.Record = ""
-	if _, warnings = serverInfoSays(info, "", "", "0.53.0", now); len(warnings) != 2 || fixText(warnings[0].fixes) != "run --server-setup for this server, as its deploy user\n" {
+	if _, warnings = serverInfoSays(info, "", "", "0.53.0", now); len(warnings) != 2 || fixText(warnings[0].fixes) != "with the server's address in place of {server}:\n$ devopsy @{server}: --server-setup\n" {
 		t.Errorf("never set up, locally: %+v", warnings)
 	}
 
@@ -1358,7 +1358,7 @@ func TestServerInfoOffersNoStatusInAProjectUsersTree(t *testing.T) {
 				if strings.HasPrefix(c, "cd "+filepath.Join(tree, "prod", "current")+" ") && strings.Contains(c, "devopsy") {
 					t.Errorf("offered to whoever reads --server-info on the server, the deploy user: %s", c)
 				}
-				if c != "devopsy @devopsy-shop@<server>:prod --status" {
+				if c != "devopsy @devopsy-shop@{server}:prod --status" {
 					t.Errorf("offered for a project user's environment: %s", c)
 				}
 			}

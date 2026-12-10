@@ -51,7 +51,53 @@ func TestNothingSaysAround(t *testing.T) {
 			}
 			t.Errorf("%s:%d says something around report: %s", f.Path, i+1, strings.TrimSpace(line))
 		}
+		angledCommands(t, f)
 	}
+}
+
+// angledCommands fails a command offered (report.Fix's, Hint's or Offer's commands, a
+// Remedy's Cmds) holding a placeholder in angle brackets: copied, a shell reads <x> as a
+// redirection. A value devopsy cannot know is a Placeholder, in braces.
+func angledCommands(t *testing.T, f sources.File) {
+	t.Helper()
+	angled := regexp.MustCompile(`<[a-z][a-z0-9 -]*>`)
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, f.Path, f.Data, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(n ast.Node) {
+		ast.Inspect(n, func(m ast.Node) bool {
+			if lit, ok := m.(*ast.BasicLit); ok && lit.Kind == token.STRING && angled.MatchString(lit.Value) {
+				t.Errorf("%s:%d offers a command with a placeholder in angle brackets: %s", f.Path, fset.Position(lit.Pos()).Line, lit.Value)
+			}
+			return true
+		})
+	}
+	ast.Inspect(file, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.CallExpr:
+			sel, ok := n.Fun.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			if x, isIdent := sel.X.(*ast.Ident); !isIdent || x.Name != "report" {
+				return true
+			}
+			// The commands follow the text: Offer's after its kind too.
+			from := map[string]int{"Fix": 1, "Hint": 1, "Offer": 2}[sel.Sel.Name]
+			for i, a := range n.Args {
+				if from > 0 && i >= from {
+					check(a)
+				}
+			}
+		case *ast.KeyValueExpr:
+			if k, ok := n.Key.(*ast.Ident); ok && k.Name == "Cmds" {
+				check(n.Value)
+			}
+		}
+		return true
+	})
 }
 
 // An error is said whole (failErr, report.Fail, report.SayErr at any level, Logger.Words for a

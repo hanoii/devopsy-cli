@@ -235,12 +235,12 @@ func sshdReloadFix(ref string, systemd bool) report.Remedy {
 	if !systemd {
 		return report.Fix(remote.SSHDReloadByHand)
 	}
-	return setupOffer(report.Fix, ref, "have devopsy reload sshd, which keeps open sessions:", "have devopsy reload sshd, by --project-users setup for this server")
+	return setupOffer(report.Fix, ref, "have devopsy reload sshd, which keeps open sessions:")
 }
 
 // doorPiecesFix is the way to write the door's pieces as this devopsy does: the setup.
 func doorPiecesFix(ref string) report.Remedy {
-	return setupOffer(report.Fix, ref, "write them as this devopsy does:", "write them as this devopsy does, by --project-users setup for this server")
+	return setupOffer(report.Fix, ref, "write them as this devopsy does:")
 }
 
 // procMounts is the file a host's mounts are read from, /proc's options among them, under the
@@ -340,21 +340,17 @@ func processesHidden(hidepid string) bool { return setup.Hiding(hidepid) }
 func processesShown(hidepid string) bool { return hidepid != "" && !processesHidden(hidepid) }
 
 // projectUsersSetup is what --project-users setup sets offered as kind (report.Fix, else
-// report.Hint): the setup on ref, the server as typed, in words where it is "", then topic's
+// report.Hint): the setup on ref, the server as typed, its placeholder where it is "", then topic's
 // steps as a hint for doing it by hand.
 func projectUsersSetup(kind func(string, ...string) report.Remedy, ref string, topic howto.Name) []report.Remedy {
-	return []report.Remedy{setupOffer(kind, ref, "set the server up for project users:", "run --project-users setup for this server, as its deploy user"),
+	return []report.Remedy{setupOffer(kind, ref, "set the server up for project users:"),
 		byHandHint("set it up", topic)}
 }
 
-// setupOffer is the one offer of --project-users setup on ref, the server's address, its text
-// what it does there, in words with no address known.
-func setupOffer(kind func(string, ...string) report.Remedy, ref, text, words string) report.Remedy {
-	cmd := ""
-	if ref != "" {
-		cmd = "devopsy @" + ref + " --project-users setup"
-	}
-	return offer(kind, text, cmd, words)
+// setupOffer is the one offer of --project-users setup on ref, the server's address, its
+// placeholder with none known, its text what it does there.
+func setupOffer(kind func(string, ...string) report.Remedy, ref, text string) report.Remedy {
+	return report.Offer(kind, text, remote.Session{Server: ref}.OnServer("--project-users setup"))
 }
 
 // processesShownWarning is the one wording, in --server-info and --project-users add, of a host
@@ -1569,11 +1565,11 @@ func statusHint(host, root string, env remote.Environment) report.Remedy {
 	if env.User != "" {
 		// A project user's: its --status runs as that user, from the project's checkout, never
 		// as whoever reads this in that user's tree, where devopsy would run its programs.
-		server := "<server>"
+		server := report.ServerPlaceholder.Word
 		if host != "" {
 			server = remote.WithoutUser(host)
 		}
-		return report.Hint("as "+env.User+", in "+project+"'s checkout:", "devopsy @"+env.User+"@"+server+":"+remote.QuoteWord(rest)+" --status")
+		return report.Offer(report.Hint, "as "+env.User+", in "+project+"'s checkout:", "devopsy @"+env.User+"@"+server+":"+remote.QuoteWord(rest)+" --status")
 	}
 	if host == "" {
 		return report.Hint("", "cd "+remote.QuoteWord(filepath.Join(root, env.Path, "current"))+" && devopsy --status")
@@ -1619,7 +1615,7 @@ func sortedKeysOf[V any](m map[string]V) []string {
 // (d) answers itself is said under docker (dockerAnswers), and the tools under tools, never
 // again here.
 func setupInfoEntries(f setup.Facts, d remote.DockerFacts, ref string) []remote.StatusEntry {
-	fix := setupFix(ref, "", "run --server-setup for this server, as its deploy user")
+	fix := report.Offer(report.Fix, "", remote.Session{Server: ref}.OnServer("--server-setup"))
 	// With every step refused, --server-setup applies nothing: the way out is the refusal's,
 	// the deploy user's by name, whose own fixes say what to run.
 	if f.NoneGoes() {

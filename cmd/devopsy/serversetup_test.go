@@ -374,7 +374,7 @@ func TestServerSetupWarnsOfToolsMissing(t *testing.T) {
 
 // pendingRebootSaid is what follows a daemon.json Docker has yet to take, the system's restart
 // flag raised: what does it, and the restart sooner.
-const pendingRebootSaid = "devopsy: | nothing is lost by waiting: the reboot the server needs (/run/reboot-required) does it\ndevopsy: | to restart Docker sooner, run --server-setup for this server\n"
+const pendingRebootSaid = "devopsy: | nothing is lost by waiting: the reboot the server needs (/run/reboot-required) does it\ndevopsy: | to restart Docker sooner:\ndevopsy: | $ devopsy @devopsy@one: --server-setup\n"
 
 // A value someone else set is kept with --yes and recorded so, every other key of the file
 // stays, and with containers running Docker is not restarted: the restart marker holds its
@@ -621,7 +621,7 @@ func TestServerSetupApplyUpgrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	if out, code := s.run(nil, remote.ServerSetupFlag, "apply", "--upgrade"); code != 0 || !strings.Contains(out, "devopsy: warning: Docker: systemd is not this host's init") ||
-		!strings.Contains(out, "devopsy: warning: nothing was changed\n") || !strings.Contains(out, "run --server-setup for this server") {
+		!strings.Contains(out, "devopsy: warning: nothing was changed\n") || !strings.Contains(out, "$ devopsy @{server}: --server-setup\n") {
 		t.Errorf("--upgrade on a failure (%d):\n%s", code, out)
 	}
 	if r, _, _ := setup.ReadRecord(filepath.Join(filepath.Dir(s.root), "home", setup.RecordFile)); r.Version != "" {
@@ -3567,7 +3567,7 @@ func TestUpgradeRefusedAsAnotherDeployUserOffersNoSetup(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "warning: deploy user: ops is set up as this server's deploy user already") {
 		t.Fatalf("--upgrade's apply not refused as another deploy user's, as a warning (%d):\n%s", code, out)
 	}
-	for _, said := range []string{"run --server-setup for this server", "--server-setup makes it the deploy user's"} {
+	for _, said := range []string{"$ devopsy @{server}: --server-setup\n", "--server-setup makes it the deploy user's"} {
 		if strings.Contains(out, said) {
 			t.Errorf("a refused --upgrade offers a setup refused the same way, %q:\n%s", said, out)
 		}

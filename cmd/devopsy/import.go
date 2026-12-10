@@ -56,7 +56,7 @@ func runImport(cwd string, args []string) int {
 		// On a server, in a release; without a target, no mark records what an import kept down.
 		if projectDir, err := cli.FindProjectDir(cwd); err == nil && !cli.InRelease(projectDir) {
 			return usage(nil, cli.UsageError{Flag: cli.ImportFlag + " " + vocab.NoTarget, Word: "--resolved", Details: []string{"--resolved works on a target only: without one nothing records what a failed import kept down"},
-				Remedies: []report.Remedy{report.Fix("start what it kept down (the import's error names it):", "devopsy start <service>...")}})
+				Remedies: []report.Remedy{report.Offer(report.Fix, "start what the import's error says it kept down:", "devopsy start "+report.ServicePlaceholder.Word)}})
 		}
 		return runResolved(cwd, name)
 	}
@@ -593,7 +593,7 @@ func (r importRun) complete(op *goOp, down func() error) int {
 		return op.exit(downErr, code)
 	}
 	if err := restoreServices(r.cwd, r.services, restoreOpts{recreate: r.imgs != nil, written: []string{r.name}}); err != nil {
-		code := failErr(report.Wrapf([]report.Remedy{offer(report.Fix, "start them:", sessionHint(r.cwd).On(cli.ImportFlag+" "+r.name+" --resolved"), "start them with "+cli.ImportFlag+"'s --resolved on this environment")}, "%w: the import completed, and what it stopped did not all come back: the mark stays until it does", err))
+		code := failErr(report.Wrapf([]report.Remedy{report.Offer(report.Fix, "start them:", sessionHint(r.cwd).On(cli.ImportFlag+" "+r.name+" --resolved"))}, "%w: the import completed, and what it stopped did not all come back: the mark stays until it does", err))
 		// Its data is in: what did not start again is left down, live-services-down.
 		rec, _ := readSyncRecord(r.cwd)
 		return op.leftDown(rec.stops, code)
@@ -694,7 +694,7 @@ func (r importRun) failed(cause error) int {
 		report.Fail(&report.Failure{Msg: "the import of " + r.name + " did not complete: its data may be partial, and " + what, Remedies: fixes})
 		return exit
 	}
-	report.Say(report.ErrorLevel, "the import of "+r.name+" did not complete: its data may be partial, and "+what+": nothing runs on it until "+r.completer()+" completes", nil, seeHint(sessionHint(r.cwd), "the ways out", "--status"))
+	report.Say(report.ErrorLevel, "the import of "+r.name+" did not complete: its data may be partial, and "+what+": nothing runs on it until "+r.completer()+" completes", nil, report.Offer(report.Hint, "see the ways out:", sessionHint(r.cwd).On("--status")))
 	return exit
 }
 
@@ -707,20 +707,17 @@ func (r importRun) completer() string {
 	return "an import of " + r.name
 }
 
-// landedFix is the way out of a landing that failed once r completed, by h's address, else in
-// words: inside its sync, the sync mark's (remote.SyncFixes: a sync, a release that syncs, a
+// landedFix is the way out of a landing that failed once r completed, by h's address, else its
+// placeholder: inside its sync, the sync mark's (remote.SyncFixes: a sync, a release that syncs, a
 // reset), never --resolved, which refuses a sync's mark; else --resolved, which accepts the
 // data and starts what it stopped.
 func (r importRun) landedFix(h remote.Session) []report.Remedy {
 	const fixed = "once that is fixed (the registry, Docker), "
 	if r.inSync {
-		if h.Hint == "" {
-			return []report.Remedy{report.Fix(fixed + "the sync it is part of completes it, run again")}
-		}
-		return remote.SyncFixes(h.Hint, remote.ReleaseSyncFix(h.Hint))
+		hint := cmp.Or(h.Hint, report.EnvironmentPlaceholder.Word)
+		return remote.SyncFixes(hint, remote.ReleaseSyncFix(hint))
 	}
-	return []report.Remedy{offer(report.Fix, fixed+"accept the data and start them:", h.On(cli.ImportFlag+" "+r.name+" --resolved"),
-		fixed+"accept the data and start them with "+cli.ImportFlag+"'s --resolved on this environment")}
+	return []report.Remedy{report.Offer(report.Fix, fixed+"accept the data and start them:", h.On(cli.ImportFlag+" "+r.name+" --resolved"))}
 }
 
 // clearImportMark removes the environment's mark at base while it is
@@ -776,7 +773,7 @@ func runResolved(cwd, name string) int {
 	case m.IsRestore():
 		return op.fail(report.Refused(&report.Failure{Msg: "the restore of snapshot " + m.From + " did not complete: --resolved is for imports: nothing resolved", Remedies: restoreRemedies(cwd, m.From)}))
 	case !m.IsImport():
-		return op.fail(report.Refused(&report.Failure{Msg: "this environment's data is from a sync that did not complete, and only a sync completes it: nothing resolved", Remedies: []report.Remedy{offer(report.Fix, "sync it:", sessionHint(cwd).Releasing("--sync"), "sync it with --sync on this environment")}}))
+		return op.fail(report.Refused(&report.Failure{Msg: "this environment's data is from a sync that did not complete, and only a sync completes it: nothing resolved", Remedies: []report.Remedy{report.Offer(report.Fix, "sync it:", sessionHint(cwd).Releasing("--sync"))}}))
 	case m.From != name:
 		return op.fail(report.Refused(errors.New("the import that did not complete is " + m.From + "'s, not " + name + "'s: nothing resolved")))
 	}
@@ -802,7 +799,7 @@ func runResolved(cwd, name string) int {
 	// The command the operator ran, else this one on its environment.
 	hint := sessionHint(cwd)
 	rerun := cmp.Or(hint.Command, hint.On(cli.ImportFlag+" "+name+" --resolved"))
-	again := offer(report.Fix, "fix what does not start, then run it again:", rerun, "fix what does not start, then run it again")
+	again := report.Offer(report.Fix, "fix what does not start, then run it again:", rerun)
 	// What an mnt import may have extracted goes to its owners first, as
 	// a complete import does: a tar made anywhere carries its maker's
 	// owners, and the services would start on them.
@@ -829,7 +826,7 @@ func runResolved(cwd, name string) int {
 	}
 	if err := resolvedLanding(cwd, base, name, services, since, func() { op.changed = true }); err != nil {
 		return op.exit(err, failErr(fmt.Errorf("%s's imported data did not land, as %w: the mark stays, and what the import kept down stays down", name, err),
-			offer(report.Fix, "once that is fixed (the registry, Docker), run it again:", rerun, "once that is fixed (the registry, Docker), run it again")))
+			report.Offer(report.Fix, "once that is fixed (the registry, Docker), run it again:", rerun)))
 	}
 	// Made again where devopsy's compose file gives a service another
 	// image than its container's (another activation's container, a hold

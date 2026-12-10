@@ -1100,7 +1100,7 @@ func applySetup(h setupHost, a setupApply) int {
 		if a.upgrade {
 			var fixes []report.Remedy
 			if setupOffered(f) {
-				fixes = append(fixes, report.Fix("run --server-setup for this server"))
+				fixes = append(fixes, report.Offer(report.Fix, "", remote.SessionFrom(os.Getenv).OnServer("--server-setup")))
 			}
 			report.SayErr(report.WarnLevel, err, fixes...)
 			return
@@ -1535,7 +1535,7 @@ func applySetup(h setupHost, a setupApply) int {
 	}
 	if again.facts.Pending && !queued && !hasLine(out.String(), remote.SetupMarked) {
 		state, detail := pendingWords(again.facts.PendingParts, again.facts.Reboot)
-		report.Say(report.InfoLevel, "Docker "+state, []string{detail}, soonerHint(""))
+		report.Say(report.InfoLevel, "Docker "+state, []string{detail}, soonerHint(sessionServer()))
 	}
 	if dropinText != "" && !queued {
 		dropInWaits(rd.space != "")
@@ -1789,12 +1789,10 @@ func pendingWords(parts []string, reboot bool) (state, detail string) {
 }
 
 // soonerHint is --server-setup offered to restart Docker before what pendingWords says does
-// it: a choice, never a fix. ref is the server as typed, "" where no address is known.
+// it: a choice, never a fix. ref is the server as typed, "" where no address is known (its
+// placeholder then).
 func soonerHint(ref string) report.Remedy {
-	if ref == "" {
-		return report.Hint("to restart Docker sooner, run --server-setup for this server")
-	}
-	return report.Hint("to restart Docker sooner:", "devopsy @"+ref+" --server-setup")
+	return report.Offer(report.Hint, "to restart Docker sooner:", remote.Session{Server: ref}.OnServer("--server-setup"))
 }
 
 // rootLineSayer says what the root run changed (remote.SetupRootScript's), one line of the run
@@ -1832,7 +1830,7 @@ func rootLineSayer(parts []string) func(string) bool {
 		case remote.SetupMarked:
 			// The run raised the system's restart flag with the marker.
 			state, detail := pendingWords(parts, true)
-			report.Say(report.InfoLevel, "Docker "+state, []string{detail}, soonerHint(""))
+			report.Say(report.InfoLevel, "Docker "+state, []string{detail}, soonerHint(sessionServer()))
 		case remote.SetupNoSystem:
 			report.Say(report.WarnLevel, "Docker was not restarted", nil, report.Fix("restart it, as root:", "systemctl restart docker"))
 		case remote.SetupAsked, remote.SetupOther, remote.SetupUnread:

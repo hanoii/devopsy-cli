@@ -61,7 +61,7 @@ func TestKeyComment(t *testing.T) {
 // Without a target, --restricted makes CI's pair, devopsy.ci by default, without a passphrase
 // and its comment the name alone; a person's pair without a terminal is made without a
 // passphrase too, devopsy choosing it, its comment the name, then the login and host. The hints
-// name no address, each saying the deploy user runs it from the operator's machine. A pair
+// name the server by its placeholder, each run as the deploy user. A pair
 // named as a project user's (its login, or CI's name for it, devopsy-<project>.ci) goes to that
 // user's keys with --for, restricted for a machine's, a person's then given its lines by
 // --ssh-config; any other name goes to the deploy user's, a machine's perhaps to one project's
@@ -76,7 +76,7 @@ func TestSSHKeysGenerateWithoutATarget(t *testing.T) {
 	out, code := runDevopsy(t, t.TempDir(), []string{"HOME=" + home}, "--ssh-keys-generate", "--restricted")
 	ci := filepath.Join(home, ".ssh", "devopsy.ci")
 	if code != 0 || !strings.Contains(out, "(devopsy.ci) without a passphrase: private key "+ci+",") || !strings.HasSuffix(strings.TrimSpace(readString(ci+".pub")), " devopsy.ci") ||
-		!strings.HasSuffix(out, "devopsy: | authorize it on each server, with --ssh-keys add "+ci+".pub --restricted from the operator's machine, by the deploy user's address\n"+
+		!strings.HasSuffix(out, "devopsy: | authorize it on each server, with the server's address in place of {server}:\ndevopsy: | $ devopsy @{server}: --ssh-keys add "+ci+".pub --restricted\n"+
 			"devopsy: | or, for one project's CI, its project user's keys instead, with --for and the project before add\ndevopsy: | for CI, store the private key as a protected file variable, and give it to devopsy in the job with --ssh-option IdentityFile=\"$DEVOPSY_SSH_KEY\"\n") {
 		t.Errorf("--restricted (%d):\n%s", code, out)
 	}
@@ -89,7 +89,7 @@ func TestSSHKeysGenerateWithoutATarget(t *testing.T) {
 		home := t.TempDir()
 		out, code := runDevopsy(t, t.TempDir(), []string{"HOME=" + home}, "--ssh-keys-generate", "--restricted", name)
 		pub := filepath.Join(home, ".ssh", name+".pub")
-		if code != 0 || !strings.HasSuffix(out, "devopsy: | authorize it on each server for project shop's CI, in its project user's keys, with --ssh-keys --for shop add "+pub+" --restricted from the operator's machine, by the deploy user's address\n"+
+		if code != 0 || !strings.HasSuffix(out, "devopsy: | authorize it on each server for project shop's CI, in its project user's keys, with the server's address in place of {server}:\ndevopsy: | $ devopsy @{server}: --ssh-keys --for shop add "+pub+" --restricted\n"+
 			"devopsy: | for CI, store the private key as a protected file variable, and give it to devopsy in the job with --ssh-option IdentityFile=\"$DEVOPSY_SSH_KEY\"\n") {
 			t.Errorf("a project's CI pair, %s (%d):\n%s", name, code, out)
 		}
@@ -99,19 +99,19 @@ func TestSSHKeysGenerateWithoutATarget(t *testing.T) {
 	out, code = runDevopsy(t, t.TempDir(), []string{"HOME=" + home}, "--ssh-keys-generate", "devopsy-shop")
 	shop := filepath.Join(home, ".ssh", "devopsy-shop")
 	if code != 0 || !strings.Contains(out, "("+comment+") without a passphrase: ") || !strings.HasSuffix(strings.TrimSpace(readString(shop+".pub")), " "+comment) ||
-		!strings.HasSuffix(out, "devopsy: | its public half for whoever holds the deploy user's key to add, with --ssh-keys --for shop add "+shop+".pub from the operator's machine, by the deploy user's address\n"+
+		!strings.HasSuffix(out, "devopsy: | its public half for whoever holds the deploy user's key to add, with the server's address in place of {server}:\ndevopsy: | $ devopsy @{server}: --ssh-keys --for shop add "+shop+".pub\n"+
 			"devopsy: | then --ssh-config at devopsy-shop's address on that server prints the lines that give it this key\n") {
 		t.Errorf("a person's, without a terminal (%d):\n%s", code, out)
 	}
 	// Elsewhere than --ssh-config looks: its IdentityFile line in words.
 	elsewhere := filepath.Join(t.TempDir(), "k")
 	out, code = runDevopsy(t, t.TempDir(), []string{"HOME=" + home}, "--ssh-keys-generate", "devopsy-shop", "--out", elsewhere)
-	if code != 0 || !strings.HasSuffix(out, "devopsy: | ssh offers it to devopsy-shop only when told: --ssh-config looks for ~/.ssh/devopsy-shop@<host> and ~/.ssh/devopsy-shop, so this one takes an IdentityFile line of its own in devopsy-shop's Match block\n") {
+	if code != 0 || !strings.HasSuffix(out, "devopsy: | ssh offers it to devopsy-shop only when told: --ssh-config looks for ~/.ssh/devopsy-shop@{host} and ~/.ssh/devopsy-shop, so this one takes an IdentityFile line of its own in devopsy-shop's Match block\n") {
 		t.Errorf("a project user's, elsewhere (%d):\n%s", code, out)
 	}
 	out, code = runDevopsy(t, t.TempDir(), []string{"HOME=" + home}, "--ssh-keys-generate", "mine")
 	mine := filepath.Join(home, ".ssh", "mine")
-	if code != 0 || !strings.HasSuffix(out, "devopsy: | authorize it on each server, with --ssh-keys add "+mine+".pub from the operator's machine, by the deploy user's address\n"+
+	if code != 0 || !strings.HasSuffix(out, "devopsy: | authorize it on each server, with the server's address in place of {server}:\ndevopsy: | $ devopsy @{server}: --ssh-keys add "+mine+".pub\n"+
 		"devopsy: | ssh offers it only when told: an IdentityFile line for it under the server's Host block in ~/.ssh/config, or in this session's agent:\ndevopsy: | $ ssh-add "+mine+"\n") {
 		t.Errorf("the deploy user's, without a target (%d):\n%s", code, out)
 	}

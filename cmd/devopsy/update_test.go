@@ -114,7 +114,7 @@ func TestApplyAfterUpgradeFails(t *testing.T) {
 	t.Parallel()
 	var out bytes.Buffer
 	if code := applyAfterUpgrade(report.New(&out, false, 0), filepath.Join(t.TempDir(), "gone"), []string{remote.ServerSetupFlag, "apply", "--upgrade"}); code != 0 ||
-		!strings.Contains(out.String(), "devopsy: warning: the server's setup was not applied: ") || !strings.Contains(out.String(), "run --server-setup for this server") {
+		!strings.Contains(out.String(), "devopsy: warning: the server's setup was not applied: ") || !strings.Contains(out.String(), "devopsy: | $ devopsy @{server}: --server-setup\n") {
 		t.Errorf("(%d):\n%s", code, out.String())
 	}
 	out.Reset()

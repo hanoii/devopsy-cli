@@ -526,7 +526,7 @@ func configKeyFile(user, host, path string) bool {
 // toldOnly is the hint for user's key at a path --ssh-config does not look for on host ("" for
 // any): ssh offers it only through an IdentityFile line of its own.
 func toldOnly(user, host string) report.Remedy {
-	return report.Hint("ssh offers it to " + user + " only when told: --ssh-config looks for ~/.ssh/" + strings.Join(remote.KeyFiles(user, cmp.Or(host, "<host>")), " and ~/.ssh/") + ", so this one takes an IdentityFile line of its own in " + user + "'s Match block")
+	return report.Hint("ssh offers it to " + user + " only when told: --ssh-config looks for ~/.ssh/" + strings.Join(remote.KeyFiles(user, cmp.Or(host, "{host}")), " and ~/.ssh/") + ", so this one takes an IdentityFile line of its own in " + user + "'s Match block")
 }
 
 // defaultKeyName is the name of a pair made for user, a project user's ("" for the deploy
@@ -599,25 +599,9 @@ func keyWays(project, deploy string, more bool) []report.Remedy {
 
 // asDeployUser is kind (report.Fix or report.Hint) offering way, a devopsy command run as the
 // deploy user (command, what follows the address): by deploy, that user's address on the
-// server, or with none known ("") in words (offer, byDeployUser), the command never copied
-// without the address it needs.
+// server, or with no server known ("") by the server's placeholder (report.Offer).
 func asDeployUser(kind func(string, ...string) report.Remedy, deploy, way, command string) report.Remedy {
-	cmd := ""
-	if deploy != "" {
-		cmd = "devopsy @" + deploy + " " + command
-	}
-	return offer(kind, way+":", cmd, way+byDeployUser("", command))
-}
-
-// byDeployUser says in words how command runs as the deploy user, by deploy, that user's
-// address, or with none known (""), by its address: for a hint that cannot be a command (a file
-// the operator names) or has no address to copy.
-func byDeployUser(deploy, command string) string {
-	by := "the deploy user's address"
-	if deploy != "" {
-		by = "@" + deploy
-	}
-	return ", with " + command + " " + vocab.Operator.From + ", by " + by
+	return report.Offer(kind, way+":", "devopsy @"+cmp.Or(deploy, report.ServerPlaceholder.Word+":")+" "+command)
 }
 
 // keysAdd is --ssh-keys add's words for the public key file pub, a project's user's keys with
@@ -636,7 +620,7 @@ func keysAdd(project, pub string, restricted bool) string {
 
 // deployAddress is the deploy user's address on t's server, for a hint: t as typed unless it
 // logs in as a project user (its login, else ssh -G's); then the server by the deploy user's
-// login (remote.DefaultLogin), "" when none is known.
+// login (remote.DefaultLogin), its placeholder when none is known.
 func deployAddress(t *remote.Target) string {
 	user, _, _ := remote.SSHDestination(t.Host)
 	var effective map[string]string
@@ -652,7 +636,7 @@ func deployAddress(t *remote.Target) string {
 	if login := remote.DefaultLogin(t.Host, effective, operatorLogin()); login != "" {
 		return remote.AsUser(t.Host, login)
 	}
-	return ""
+	return remote.AsUser(t.Host, report.DeployUserPlaceholder.Word)
 }
 
 // targetRef is how the user named the target, for usage lines and

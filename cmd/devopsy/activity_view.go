@@ -350,7 +350,7 @@ func readActivity(age string) (activity.Read, int) {
 	r, err := activity.ReadSince(deployUserHost().path(activity.Path), time.Now().Add(-d))
 	if errors.Is(err, fs.ErrNotExist) {
 		report.Default().Say(report.ErrorLevel, "this server has no activity log ("+activity.Path+"): --server-setup makes it", nil,
-			report.Fix("run --server-setup for this server, as its deploy user"))
+			report.Offer(report.Fix, "", remote.SessionFrom(os.Getenv).OnServer("--server-setup")))
 		return activity.Read{}, 1
 	}
 	if err != nil {

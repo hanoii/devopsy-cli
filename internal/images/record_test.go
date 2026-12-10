@@ -498,8 +498,8 @@ func TestModeFromRecord(t *testing.T) {
 	}
 }
 
-// A fix offers its command by the environment's address, and without one names its
-// arguments in words: never the arguments alone as a command, which copied fails.
+// A fix offers its command by the environment's address, and without one by the environment's
+// placeholder, which its text names: never the arguments alone as a command, which copied fails.
 func TestFixNeedsAnAddressForACommand(t *testing.T) {
 	t.Parallel()
 	on := (&Set{Address: "vm1:prod"}).fix("a release builds it:", "--release")
@@ -507,7 +507,7 @@ func TestFixNeedsAnAddressForACommand(t *testing.T) {
 		t.Errorf("with an address: %+v", on)
 	}
 	none := (&Set{}).fix("a release builds it:", "--release")
-	if none.Text != "a release builds it (--release on this environment)" || len(none.Cmds) != 0 {
+	if !strings.Contains(none.Text, report.EnvironmentPlaceholder.Named) || len(none.Cmds) != 1 || none.Cmds[0] != "devopsy @{environment} --release" {
 		t.Errorf("without an address: %+v", none)
 	}
 }

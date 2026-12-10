@@ -2230,7 +2230,7 @@ esac
 		for _, s := range services {
 			lines = append(lines, "devopsy: | "+s+": ./config")
 		}
-		return strings.Join(append(lines, "devopsy: | to fix it:", "devopsy: | "+sealedFix), "\n") + "\n"
+		return strings.Join(append(lines, "devopsy: | to fix it:", "devopsy: | "+sealedFix+", with the environment's address in place of {environment}:", "devopsy: | $ devopsy @{environment} --release"), "\n") + "\n"
 	}
 	if out := run("restart"); strings.Contains(out, "devopsy: warning: ") {
 		t.Errorf("a restart on the copy the release seals warned:\n%s", out)
@@ -2245,7 +2245,7 @@ esac
 		t.Errorf("restart of web alone, want:\n%s\ngot:\n%s", warning("restart", "web"), out)
 	}
 	session := []string{remote.CommandEnv + "=devopsy @box restart", remote.AddressEnv + "=box", remote.HintAddressEnv + "=devopsy@vm1:prod"}
-	offered := strings.Replace(warning("restart", "web", "worker"), "devopsy: | "+sealedFix+"\n", "devopsy: | "+sealedFix+":\ndevopsy: | $ devopsy @devopsy@vm1:prod --release\n", 1)
+	offered := strings.Replace(warning("restart", "web", "worker"), "devopsy: | "+sealedFix+", with the environment's address in place of {environment}:\ndevopsy: | $ devopsy @{environment} --release\n", "devopsy: | "+sealedFix+":\ndevopsy: | $ devopsy @devopsy@vm1:prod --release\n", 1)
 	if out := run("restart", session...); !strings.Contains(out, offered) {
 		t.Errorf("restart in a session, want:\n%s\ngot:\n%s", offered, out)
 	}

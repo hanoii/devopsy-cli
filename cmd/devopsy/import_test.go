@@ -2337,7 +2337,7 @@ func TestImportCompletedRestoreKeepsWhatItDidNotStart(t *testing.T) {
 }
 
 // A landing that fails once an import completed offers its way out by the session's address,
-// else in words: inside its sync the sync mark's (a sync, a release that syncs, which a child's
+// else by the environment's placeholder: inside its sync the sync mark's (a sync, a release that syncs, which a child's
 // first release needs, a reset), never --resolved, which refuses a sync's mark; a plain import's
 // --resolved.
 func TestImportLandedFix(t *testing.T) {
@@ -2350,9 +2350,9 @@ func TestImportLandedFix(t *testing.T) {
 		words  string
 	}{
 		{true, known, "devopsy @vm1:dev --sync|devopsy @vm1:dev --release-sync|devopsy @vm1:dev --reset", ""},
-		{true, remote.Session{}, "", "the sync it is part of completes it"},
+		{true, remote.Session{}, "devopsy @{environment} --sync|devopsy @{environment} --release-sync|devopsy @{environment} --reset", ""},
 		{false, known, "devopsy @dev --import app --resolved", ""},
-		{false, remote.Session{}, "", "--resolved"},
+		{false, remote.Session{}, "devopsy @{environment} --import app --resolved", ""},
 	} {
 		fixes := importRun{name: "app", inSync: c.inSync}.landedFix(c.h)
 		var cmds, words []string

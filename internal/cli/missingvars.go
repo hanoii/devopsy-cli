@@ -322,13 +322,11 @@ func missingVars(p *loadedProject) error {
 	// On a server, the address the operator typed (the session's), else the release's.
 	lookup := func(k string) string { v, _ := p.env.Lookup(k); return v }
 	in := remote.SessionFrom(lookup).In(remote.ReleaseNames(p.dir))
-	var cmds []string
-	for _, a := range args {
-		if cmd := in.On(a); cmd != "" {
-			cmds = append(cmds, cmd)
+	if in.Address != "" {
+		var cmds []string
+		for _, a := range args {
+			cmds = append(cmds, in.On(a))
 		}
-	}
-	if len(cmds) == len(args) {
 		fix = report.Fix(words+" in the environment's shared/.env"+others+", then try again:", cmds...)
 	}
 	failure.Remedies = []report.Remedy{fix}

@@ -77,7 +77,7 @@ func TestSSHConfigLooksForKeyFiles(t *testing.T) {
 		t.Errorf("the server's own:\n%s%s", out, said)
 	}
 
-	// ssh -G failing: the address alone, and the deploy user in words.
+	// ssh -G failing: the address alone, and the deploy user's login by its placeholder.
 	if err := os.Chmod(filepath.Join(keys, "devopsy-shop@vm1"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func TestSSHConfigLooksForKeyFiles(t *testing.T) {
 	}
 	out, said = run("false")
 	if !strings.Contains(out, "Host vm1\n  Hostname vm1\n  Port 5369\n") || strings.Contains(out, "  User ") ||
-		!strings.Contains(said, "devopsy: | a pair for it, its public half added as the deploy user, with --ssh-keys-generate --for shop from the operator's machine, by the deploy user's address\n") {
+		!strings.Contains(said, "devopsy: | a pair for it, its public half added as the deploy user, with the deploy user's login in place of {deploy-user}:\ndevopsy: | $ devopsy @{deploy-user}@vm1:5369: --ssh-keys-generate --for shop\n") {
 		t.Errorf("ssh -G failing:\n%s%s", out, said)
 	}
 }
