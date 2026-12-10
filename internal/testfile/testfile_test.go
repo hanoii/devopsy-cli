@@ -14,9 +14,10 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/sources"
 )
 
-// A fake's wait on its test ends once its file is there (waitFor) or gone (waitGone), once its
-// seconds went by, once its test's directory is gone, or once the test binary is, and a wait for
-// the test's end alone (waitEnd) with the last two: a wait its test never ends (the test failed,
+// A fake's wait on its test ends once its file is there (waitFor) or gone (waitGone), or its
+// process gone (waitPidGone), once its seconds went by, once its test's directory is gone (but
+// waitPidGone's, which waits on none), or once the test binary is, and a wait for the test's end
+// alone (waitEnd) with the last two: a wait its test never ends (the test failed,
 // or its binary was killed or timed out) never holds the fake, and whatever waits on it, past
 // the test and its run. Without any of them it waits. Its seconds gone by first, and only then,
 // it writes what it waited on where the test binary's TestMain reads it (BoundsReached).
@@ -36,6 +37,8 @@ func TestWaitsEndWithTheirTest(t *testing.T) {
 	for _, c := range []struct {
 		name, wait, seconds string
 		end                 func(t *testing.T, dir string, binary *exec.Cmd)
+		// proc: the end is the waited process's, killed and reaped.
+		proc bool
 	}{
 		{name: "the file made", wait: "waitFor", end: func(t *testing.T, dir string, _ *exec.Cmd) {
 			if err := os.WriteFile(filepath.Join(dir, "go"), nil, 0o644); err != nil {
@@ -58,6 +61,9 @@ func TestWaitsEndWithTheirTest(t *testing.T) {
 			}
 		}},
 		{name: "the test binary killed, waiting for its end", wait: "waitEnd", end: killed},
+		{name: "the process reaped", wait: "waitPidGone", proc: true},
+		{name: "its seconds gone by, the process there", wait: "waitPidGone", seconds: "1"},
+		{name: "the test binary killed, the process there", wait: "waitPidGone", end: killed},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -83,8 +89,17 @@ func TestWaitsEndWithTheirTest(t *testing.T) {
 				t.Fatal(err)
 			}
 			on := filepath.Join(dir, "go")
-			if c.wait == "waitEnd" {
+			var waited *exec.Cmd
+			switch c.wait {
+			case "waitEnd":
 				on = dir
+			case "waitPidGone":
+				waited = exec.Command("sleep", "60")
+				if err := waited.Start(); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = waited.Process.Kill(); _ = waited.Wait() })
+				on = strconv.Itoa(waited.Process.Pid)
 			}
 			cmd := exec.Command(fake, on, c.seconds)
 			if err := cmd.Start(); err != nil {
@@ -102,6 +117,12 @@ func TestWaitsEndWithTheirTest(t *testing.T) {
 			if c.end != nil {
 				c.end(t, dir, binary)
 			}
+			if c.proc {
+				if err := waited.Process.Kill(); err != nil {
+					t.Fatal(err)
+				}
+				_ = waited.Wait()
+			}
 			// A poll, a fork's time and the bound's second: two seconds.
 			select {
 			case <-ended:
@@ -115,6 +136,9 @@ func TestWaitsEndWithTheirTest(t *testing.T) {
 			want := ""
 			if c.seconds != "" {
 				want = on + "\n"
+				if waited != nil {
+					want = "process " + on + "\n"
+				}
 			}
 			if string(got) != want {
 				t.Errorf("the bounds reached read %q, want %q", got, want)

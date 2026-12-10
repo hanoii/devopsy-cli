@@ -23,13 +23,41 @@ import "github.com/hanoii/devopsy-cli/internal/testfile"
 // is app's devopsy.mnt.owner, FAKE_DB_OWNER db's. devopsy-util is there
 // and fresh unless FAKE_UTIL_* say otherwise (below).
 var syncFakeDocker = `#!/bin/sh
-` + dockerKept + killParent + testfile.Waits + `# devopsy's own compose file (images.ComposeFile) is left out of the log:
-# the tests here match the project's compose commands. A sed only where
-# it has something to do: the fake runs thousands of times, and macOS
-# makes every process dear. printf, not echo: dash's echo would turn a script's \036 into the
-# byte, which the sweep finds (sweepProofs).
+` + dockerKept + killParent + testfile.Waits + `# The fake runs thousands of times a run, its calls several times a
+# session, and every process costs (macOS's most): what it does on every
+# call, or several times a call, is done by the shell's builtins alone,
+# never by a grep or a sed.
+# unfiled <all|pinned> <arg>...: the compose project and the arguments, as
+# "${COMPOSE_PROJECT_NAME:-} $*" joins them, without each -f and its file
+# (all) or only devopsy's own (images.ComposeFile, pinned).
+unfiled() {
+  uf_which=$1; shift
+  uf_out=${COMPOSE_PROJECT_NAME:-} uf_f=
+  for uf_a; do
+    if [ -n "$uf_f" ]; then
+      uf_f=
+      case $uf_which:$uf_a in all:*|pinned:*/devopsy-compose.yaml) continue ;; esac
+      uf_out="$uf_out -f"
+    elif [ "$uf_a" = -f ]; then
+      uf_f=1; continue
+    fi
+    uf_out="$uf_out $uf_a"
+  done
+  [ -z "$uf_f" ] || uf_out="$uf_out -f"
+}
+# listed <name> <file>: whether file has a line that is name, as grep -qx
+# finds it.
+listed() {
+  [ -f "$2" ] || return 1
+  while IFS= read -r ls_l || [ -n "$ls_l" ]; do [ "$ls_l" != "$1" ] || return 0; done <"$2"
+  return 1
+}
+# devopsy's own compose file (images.ComposeFile) is left out of the log:
+# the tests here match the project's compose commands. printf, not echo:
+# dash's echo would turn a script's \036 into the byte, which the sweep
+# finds (sweepProofs).
 case "$*" in
-  *devopsy-compose.yaml*) printf '%s\n' "${COMPOSE_PROJECT_NAME:-} $*" | sed 's# -f [^ ]*/devopsy-compose\.yaml##' ;;
+  *devopsy-compose.yaml*) unfiled pinned "$@"; printf '%s\n' "$uf_out" ;;
   *) printf '%s\n' "${COMPOSE_PROJECT_NAME:-} $*" ;;
 esac >> "$DOCKER_LOG"
 # FAKE_CUT_COUNT: docker's calls counted in this file; the one FAKE_CUT_AT
@@ -81,10 +109,8 @@ fi
 # scripts open): what a devopsy killed outright leaves running holds it,
 # so the next lock-taker waits for it.
 if [ "$1" = compose ] && [ -e /dev/fd/9 ]; then
-  case " $*" in
-    *" -f "*) echo "${COMPOSE_PROJECT_NAME:-} $*" | sed 's# -f [^ ]*##g' ;;
-    *) echo "${COMPOSE_PROJECT_NAME:-} $*" ;;
-  esac >> "$DOCKER_LOG.locked"
+  unfiled all "$@"
+  echo "$uf_out" >> "$DOCKER_LOG.locked"
 fi
 # $DOCKER_LOG.current.<compose project> sets them for the current
 # release's code alone: a restore reads the restored release's too.
@@ -93,8 +119,8 @@ for a; do last2=${last:-}; last=$a; done
 # FAKE_ABSENT names services without a container (a first release),
 # until an up creates them and a down removes them again.
 absent() {
-  ! grep -qx "$1" "$DOCKER_LOG.up.${COMPOSE_PROJECT_NAME:-}" 2>/dev/null || return 1
-  ! grep -qx "$1" "$DOCKER_LOG.down.${COMPOSE_PROJECT_NAME:-}" 2>/dev/null || return 0
+  ! listed "$1" "$DOCKER_LOG.up.${COMPOSE_PROJECT_NAME:-}" || return 1
+  ! listed "$1" "$DOCKER_LOG.down.${COMPOSE_PROJECT_NAME:-}" || return 0
   case " ${FAKE_ABSENT:-} " in *" $1 "*) return 0 ;; esac; return 1
 }
 # lab: <data>[+<stop>] as labels, - for no devopsy.data, none for no
@@ -129,7 +155,7 @@ wprofile=
 # st: a service's container state, none without one.
 st() {
   if absent "$1"; then echo none
-  elif grep -qx "$1" "$stopped" 2>/dev/null; then echo exited
+  elif listed "$1" "$stopped"; then echo exited
   elif [ "$1" = db ] && [ -n "${FAKE_DB_RESTARTING:-}" ]; then echo restarting
   elif [ "$1" = db ] && [ -n "${FAKE_DB_DOWN:-}" ]; then echo exited
   else echo running
@@ -291,7 +317,7 @@ case "$*" in
   *" ps --all --format json "*)
     # What the fake stopped is exited, the rest running and healthy.
     for s in $(after json "$@"); do
-      if grep -qx "$s" "$stopped" 2>/dev/null; then
+      if listed "$s" "$stopped"; then
         printf '{"Service":"%s","State":"exited"}\n' "$s"
       else
         printf '{"Service":"%s","State":"running","Health":"healthy"}\n' "$s"

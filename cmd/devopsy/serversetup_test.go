@@ -1992,7 +1992,7 @@ func TestServerSetupApplyWaitsForAnother(t *testing.T) {
 func stoppingSystemctl(t *testing.T, s *syncSetup, extra string) {
 	t.Helper()
 	write(t, filepath.Join(filepath.Dir(s.root), "bin", "systemctl"), `#!/bin/sh
-`+killParent+`h=$DEVOPSY_INTERNAL_HOST_ROOT
+`+killParent+testfile.Waits+`h=$DEVOPSY_INTERNAL_HOST_ROOT
 echo "systemctl $*" >>"$h/systemctl.log"
 case "$*" in
   "show -p ActiveState --value docker.service") echo active ;;

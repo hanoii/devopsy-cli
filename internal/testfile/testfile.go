@@ -15,8 +15,10 @@ import (
 
 // Waits is the shell functions a fake waits with on its test (a hold's <file>.go, a session's
 // loss, a lock let go, or a process the test ends itself): waitFor <file> [<seconds>] returns
-// once the file exists, waitGone <file> [<seconds>] once it does not, waitEnd <dir> only with
-// the test, each once the seconds went by when given, or once the test is gone, by its directory
+// once the file exists, waitGone <file> [<seconds>] once it does not, waitPidGone <pid>
+// [<seconds> [<what>]] once the process is gone (a zombie is there until its parent reaps it),
+// waitEnd <dir> only with the test, each once the seconds went by when given, or once the test
+// is gone, by its directory
 // (a t.TempDir, which its test's end removes: the file's, or waitEnd's dir) or by the test
 // binary that wrote the fake (killed or timed out, so no cleanup of its runs): nothing else ends
 // a wait its test never ends, and the fake would hold whatever waits on it (a server's script,
@@ -24,8 +26,9 @@ import (
 var Waits = waits(os.Getpid(), bounds)
 
 // bounds is where a wait whose seconds went by first, its file not there (waitFor) or still there
-// (waitGone), writes that file's path, a line each: a hold its test never let go, which costs the
-// run its whole bound (the Checks), where the path's test directory names the test.
+// (waitGone), writes that file's path, and one whose process is still there (waitPidGone) its
+// what, else "process <pid>", a line each: a hold its test never let go, which costs the run its
+// whole bound (the Checks), where the path's test directory names the test.
 var bounds = filepath.Join(os.TempDir(), fmt.Sprintf("devopsy-test-bounds-%d", os.Getpid()))
 
 // BoundsReached is what the waits that reached their bound in this test binary waited on, a
@@ -73,6 +76,12 @@ waitGone() {
   wf_start "${2:-}"
   while [ -e "$1" ] && wf_on; do sleep 0.1; done
   [ ! -e "$1" ] || wf_reached "$1"
+  wf_stop
+}
+waitPidGone() {
+  wf_start "${2:-}"
+  while kill -0 "$1" 2>/dev/null && wf_on; do sleep 0.1; done
+  ! kill -0 "$1" 2>/dev/null || wf_reached "${3:-process $1}"
   wf_stop
 }
 waitEnd() {
