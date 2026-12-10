@@ -903,7 +903,7 @@ func applyDoorSetup(h setupHost, dir string, said []string, ref string) int {
 		// placeholder: its name is the operator's to choose.
 		var hints []report.Remedy
 		if d, err := remote.ServerDoor(); err == nil && (d == nil || len(d.Users) == 0) {
-			hints = append(hints, report.Offer(report.Hint, "add each project's user:", remote.ServerCommand(sessionServer(), "--project-users add "+report.ProjectPlaceholder.Word)))
+			hints = append(hints, report.Offer(report.Hint, "add each project's user:", remote.ServerCommand(sessionServer(), "--project-users add "+report.ProjectPlaceholder.Word).Holding(report.ProjectPlaceholder)))
 		}
 		report.Say(report.InfoLevel, "this server is ready for project users", nil, hints...)
 	}

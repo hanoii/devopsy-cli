@@ -689,7 +689,8 @@ esac
 		"devopsy: | the containers shop-stage-web-1\n"+
 		"devopsy: | to remove the project user and what it holds, with the server's address in place of {server}:\n"+
 		"devopsy: | $ devopsy @{server}: --project-users remove shop --destroy\n"+
-		"devopsy: | or, to keep it, add a key for it (--ssh-keys with --for)\n") ||
+		"devopsy: | or, to keep the project user, add a person's key, with the server's address in place of {server} and the public key file in place of {public-key-file}:\n"+
+		"devopsy: | $ devopsy @{server}: --ssh-keys --for shop add {public-key-file}\n") ||
 		!strings.Contains(out, "devopsy: | run the destroy again, which completes it, with the server's address in place of {server}:\n"+
 			"devopsy: | $ devopsy @{server}: --project-users remove mail --destroy\n") ||
 		!strings.Contains(out, "devopsy: devopsy-news has no key and still holds:\ndevopsy: | the volumes news-prod_db\n") ||

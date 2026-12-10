@@ -905,7 +905,7 @@ fi
 
 // DestroyCommand is project's --project-users remove --destroy by server, the address a
 // server's command takes (Session.Server, ServerRef on the operator's machine; ServerCommand).
-func DestroyCommand(server, project string) string {
+func DestroyCommand(server, project string) report.Offered {
 	return ServerCommand(server, "--project-users remove "+QuoteWord(project)+" --destroy")
 }
 

@@ -176,7 +176,7 @@ func checkDeployUser(h setupHost, me login, projectUser func() bool, s remote.Se
 	case c != "":
 		f.Remedies = append(f.Remedies, report.Fix("run it as "+deploy+":", c))
 	default:
-		f.Remedies = append(f.Remedies, report.Offer(report.Fix, "address the server as "+deploy+", as in this command:", "devopsy @"+remote.AsUser(report.HostPlaceholder.Or(s.Host), deploy)+" --server-info"))
+		f.Remedies = append(f.Remedies, report.Offer(report.Fix, "address the server as "+deploy+", as in this command:", asUserCommand(s.Host, deploy, "--server-info")))
 	}
 	f.Remedies = append(f.Remedies, followHint("to make "+me.words()+" the deploy user instead", howto.DeployUser))
 	return f
@@ -196,9 +196,11 @@ func deployUserFact(h setupHost, me login, root string, s remote.Session) (*setu
 		r := deployUnreadRefusal(err.Error())
 		return nil, &r
 	case deploy != "" && deploy != me.name:
-		return nil, &setup.Refusal{Item: setup.RefusalDeployUser, Message: "this server's deploy user is " + deploy + " (" + setup.DeployUserFile + "), and this setup runs as " + me.words(),
-			Info: "this server's deploy user is " + deploy + " (" + setup.DeployUserFile + "): a --server-setup as " + me.words() + " is refused",
-			Fix:  "run --server-setup as " + deploy + ", or make " + me.words() + " the deploy user by hand", Howto: howto.DeployUser}
+		r := &setup.Refusal{Item: setup.RefusalDeployUser, Message: "this server's deploy user is " + deploy + " (" + setup.DeployUserFile + "), and this setup runs as " + me.words(),
+			Info:  "this server's deploy user is " + deploy + " (" + setup.DeployUserFile + "): a --server-setup as " + me.words() + " is refused",
+			Howto: howto.DeployUser, HowtoAside: true}
+		r.Fix, r.Command, r.Holds = runAsFix(s, deploy)
+		return nil, r
 	case me.uid == 0 && deploy == "", me.name == "":
 		return nil, nil
 	case deploy == "":
@@ -528,6 +530,13 @@ func rootReadOther(h setupHost, build bool) func(me login, root string) (string,
 	}
 }
 
+// runAsFix is a setup refusal's fix of --server-setup run as user, on the session's host
+// (asUserCommand): its text, its command and the placeholders that holds (setup.Refusal).
+func runAsFix(s remote.Session, user string) (fix, command string, holds []string) {
+	c := asUserCommand(s.Host, user, "--server-setup")
+	return "run it as " + user + ":", c.Line, c.Words()
+}
+
 // otherDeployRefusal is the setup's refusal to record me where the server shows o set up by
 // devopsy already (otherDeployUser's, or the root run's line), with the way to run it as o on
 // the session's host, its placeholder without one, and the steps to change the deploy user. Where all
@@ -550,8 +559,7 @@ func otherDeployRefusal(o otherUser, me login, s remote.Session) setup.Refusal {
 		// An owner with no name in the passwd file: no login to run it as.
 		r.Fix = "find which login " + o.name + " is, and run --server-setup as that user"
 	default:
-		r.Command = "devopsy @" + remote.AsUser(report.HostPlaceholder.Or(s.Host), o.name) + " --server-setup"
-		r.Fix = report.Naming("run it as "+o.name+":", r.Command)
+		r.Fix, r.Command, r.Holds = runAsFix(s, o.name)
 	}
 	switch {
 	case o.bare != "":

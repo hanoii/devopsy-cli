@@ -65,7 +65,7 @@ func TestKeyComment(t *testing.T) {
 // named as a project user's (its login, or CI's name for it, devopsy-<project>.ci) goes to that
 // user's keys with --for, restricted for a machine's, a person's then given its lines by
 // --ssh-config; any other name goes to the deploy user's, a machine's perhaps to one project's
-// CI instead, in words, a person's offered by ssh only when told. A machine's pair says CI's
+// CI instead, by the project's placeholder, a person's offered by ssh only when told. A machine's pair says CI's
 // variable last.
 func TestSSHKeysGenerateWithoutATarget(t *testing.T) {
 	t.Parallel()

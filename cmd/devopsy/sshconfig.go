@@ -27,8 +27,9 @@ func runSSHConfig(t *remote.Target, args []string) int {
 	if keys == nil || len(keys.Found) > 0 {
 		return 0
 	}
+	deploy, holds := deployAddress(t)
 	report.Say(report.InfoLevel, keys.Missing()+": its Match block is commented out",
-		[]string{remote.OfferedByItself + " needs no block"}, keyWays(door.ProjectOfUser(keys.User), deployAddress(t), false)...)
+		[]string{remote.OfferedByItself + " needs no block"}, keyWays(door.ProjectOfUser(keys.User), deploy, holds, false)...)
 	return 0
 }
 

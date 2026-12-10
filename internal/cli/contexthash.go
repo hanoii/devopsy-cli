@@ -322,7 +322,7 @@ func serviceBuild(composeFile, service string) (map[string]any, string, error) {
 		}
 		sort.Strings(built)
 		if len(built) != 1 {
-			return nil, "", &report.Failure{Msg: fmt.Sprintf("%s: %d services have a build: section (%s)", composeFile, len(built), strings.Join(built, ", ")), Remedies: []report.Remedy{report.Offer(report.Fix, "name one:", "devopsy --context-hash "+report.ServicePlaceholder.Word)}}
+			return nil, "", &report.Failure{Msg: fmt.Sprintf("%s: %d services have a build: section (%s)", composeFile, len(built), strings.Join(built, ", ")), Remedies: []report.Remedy{report.Offer(report.Fix, "name one:", report.Cmd("devopsy --context-hash "+report.ServicePlaceholder.Word, report.ServicePlaceholder))}}
 		}
 		service = built[0]
 	}

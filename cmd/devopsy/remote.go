@@ -202,10 +202,18 @@ func runRemote(cwd string, args []string, verbose int) int {
 		remote.Command = ""
 		root := len(args) == 2 && args[1] == "--root"
 		if len(args) > 1 && !root {
-			u := cli.UsageError{Flag: "--shell-host", Word: args[1], Remedies: []report.Remedy{report.Offer(report.Fix, "for one command:", "devopsy @"+targetRef(t)+" "+report.CommandPlaceholder.Word)}}
+			u := cli.UsageError{Flag: "--shell-host", Word: args[1]}
 			if args[1] == "--root" {
 				u.Flag, u.Word = "--shell-host --root", args[2]
 			}
+			// A command runs at an environment: a server named alone has none to offer it at, so
+			// the fix names the words typed to replace, an environment of that server's the example.
+			ref := targetRef(t)
+			fix := report.Fix("for one command, type an environment's address " + report.Example("@"+ref+"prod") + " in place of @" + ref + " " + u.Flag)
+			if t.Name != "" {
+				fix = report.Offer(report.Fix, "for one command:", report.Cmd("devopsy @"+ref+" "+report.CommandPlaceholder.Word, report.CommandPlaceholder))
+			}
+			u.Remedies = []report.Remedy{fix}
 			return usage(t, u)
 		}
 		if root {

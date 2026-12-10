@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -391,11 +390,11 @@ func destroyData(cwd string, step []string) int {
 	report.Info("taking the containers, volumes and built images down")
 	// From the down on a failure leaves the environment half destroyed:
 	// said, with the way to finish it.
-	again := "devopsy --destroy"
+	again := report.Cmd("devopsy --destroy")
 	if cli.InRelease(projectDir) {
 		// The command the operator ran, else this one on its environment.
 		h := sessionHint(root)
-		again = cmp.Or(h.Command, h.Releasing("--destroy"))
+		again = h.Again(h.Releasing("--destroy"))
 	}
 	half := func(err error) int {
 		report.Fail(fmt.Errorf("%w: the destroy stopped halfway, its containers and volumes perhaps gone", err), report.Offer(report.Fix, "run the destroy again, which finishes it:", again))

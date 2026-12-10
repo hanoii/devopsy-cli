@@ -415,5 +415,5 @@ func again(flag string, svcs []string) string {
 // fix is a fix offering devopsy @<address> <args> under text, the environment's placeholder
 // in place of an address unknown (report.Offer).
 func (s *Set) fix(text, args string) report.Remedy {
-	return report.Offer(report.Fix, text, "devopsy @"+report.EnvironmentPlaceholder.Or(s.Address)+" "+args)
+	return report.Offer(report.Fix, text, report.Devopsy(s.Address, report.EnvironmentPlaceholder, args))
 }

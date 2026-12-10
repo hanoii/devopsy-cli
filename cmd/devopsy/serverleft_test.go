@@ -108,7 +108,7 @@ func TestServerInfoLeft(t *testing.T) {
 	gone := "| an environment removed by hand: remove what is left once none of it is needed, on the server:\n$ devopsy @vm1: --shell-host\n"
 	want := []string{
 		// Under its project's heading, never a key that widens every other.
-		"blog blog: devopsy-blog has no key and still holds:\nthe uid claims env:blog:dev\nthe volumes blog-dev_db\n| to remove the project user and what it holds:\n$ devopsy @vm1: --project-users remove blog --destroy\n| or, to keep it, add a key for it (--ssh-keys with --for)",
+		"blog blog: devopsy-blog has no key and still holds:\nthe uid claims env:blog:dev\nthe volumes blog-dev_db\n| to remove the project user and what it holds:\n$ devopsy @vm1: --project-users remove blog --destroy\n| or, to keep the project user, add a person's key, with the public key file in place of {public-key-file}:\n$ devopsy @vm1: --ssh-keys --for blog add {public-key-file}",
 		// A name of no project on the server is a project of its own, its name the line above.
 		"gone-prod : gone, no environment and no uid claim on the server, and left: containers web (exited), volumes gone-prod_db, 1 image name of its releases\n" +
 			gone + "$ docker compose -p gone-prod down\n$ docker volume rm gone-prod_db\n$ docker rmi devopsy.internal/gone-prod/web:latest",
@@ -147,7 +147,7 @@ func TestServerInfoLeft(t *testing.T) {
 		"| to see their sizes, and the build cache it would remove too, with the server's address in place of {server}:\n$ devopsy @{server}: --gc --dry-run",
 		"| remove them once nothing needs them:\n$ docker rmi busybox:1.37 alpine:3 alpine:3.22",
 		"| in shop's checkout, run the destroy again, which finishes it, with the server's address in place of {server}:\n$ devopsy @{server}:eu/old --destroy",
-		"| to remove the project user and what it holds, with the server's address in place of {server}:\n$ devopsy @{server}: --project-users remove blog --destroy\n| or, to keep it, add a key for it (--ssh-keys with --for)",
+		"| to remove the project user and what it holds, with the server's address in place of {server}:\n$ devopsy @{server}: --project-users remove blog --destroy\n| or, to keep the project user, add a person's key, with the server's address in place of {server} and the public key file in place of {public-key-file}:\n$ devopsy @{server}: --ssh-keys --for blog add {public-key-file}",
 	} {
 		if !strings.Contains(local, w) {
 			t.Errorf("local: no %q in:\n%s", w, local)
@@ -449,10 +449,9 @@ func TestGoneKeyMeasuredAsItShows(t *testing.T) {
 	}
 }
 
-// Review round 2 (bug, kept failing until fixed): a keyless project user's second way out, a
-// key added, is said in words ("--ssh-keys with --for"), while --project-users add's own hint
-// for the same user offers that command with the file's placeholder (sayAdded): the deploy
-// user's address and a public key file are what placeholders are for.
+// A keyless project user that still holds what is under its names offers, after its destroy,
+// a person's key added, as --project-users add offers it for the same user (userKeyHint): by
+// the server's address, its placeholder without one, the file by its placeholder.
 func TestKeptUserHintsOfferTheKeysCommand(t *testing.T) {
 	t.Parallel()
 	for ref, want := range map[string]string{

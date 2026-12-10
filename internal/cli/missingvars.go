@@ -323,11 +323,11 @@ func missingVars(p *loadedProject) error {
 	lookup := func(k string) string { v, _ := p.env.Lookup(k); return v }
 	in := remote.SessionFrom(lookup).In(remote.ReleaseNames(p.dir))
 	if in.Address != "" {
-		var cmds []string
+		var cmds []report.Offered
 		for _, a := range args {
 			cmds = append(cmds, in.On(a))
 		}
-		fix = report.Fix(words+" in the environment's shared/.env"+others+", then try again:", cmds...)
+		fix = report.Offer(report.Fix, words+" in the environment's shared/.env"+others+", then try again:", cmds...)
 	}
 	failure.Remedies = []report.Remedy{fix}
 	return &ExitError{Code: 1, Err: report.Refused(failure)}

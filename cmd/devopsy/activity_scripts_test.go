@@ -97,7 +97,8 @@ func opsSummary(t *testing.T, ls []activity.Line, from int) []string {
 // release, its upload, its switch and its end; one whose run step fails past its switch, back
 // to the release before (its restart ran) or with it down too; a rollback's refusal before
 // anything changed; a reload; a --no-code restore, its snapshot named; a restore as a new
-// release; a rollback that went live, naming the release it picked.
+// release; a rollback that went live, naming the release it picked. --activity offers the
+// last failed release's log, of an environment or of its server.
 func TestActivityOfScripts(t *testing.T) {
 	t.Parallel()
 	s, host := activitySetup(t)
@@ -147,6 +148,12 @@ func TestActivityOfScripts(t *testing.T) {
 	rows := regexp.MustCompile(`(?m)^\S+ \S+ +shop/prod +release +rolled-back-down +`).FindAllString(out, -1)
 	if code != 0 || len(rows) != 1 || !regexp.MustCompile(`(?m)^\S+ \S+ +upload +note `).MatchString(out) || !strings.Contains(out, "$ devopsy @prod --log "+at(ids, 2)+"\n") {
 		t.Errorf("--activity (%d):\n%s", code, out)
+	}
+	// Of the server named alone, the same log at the environment's address on that server, as
+	// typed, from its project's checkout: devopsy knows both, so no placeholder stands in.
+	out, code = s.run(nil, "@devopsy@one:", "--activity")
+	if code != 0 || !strings.Contains(out, "in shop's checkout:\ndevopsy: | $ devopsy @devopsy@one:prod --log "+at(ids, 2)+"\n") {
+		t.Errorf("--activity of the server (%d):\n%s", code, out)
 	}
 }
 
@@ -2510,24 +2517,5 @@ func TestAHooksImportGoesOnUnderTheMarkItsSyncCompletes(t *testing.T) {
 	out, code := s.run(nil, "@dev", "--sync", "--yes")
 	if m := readMark(dev); code != 0 || m != nil {
 		t.Errorf("a sync over an import's mark of app, whose app hook imports db itself (%d), left the mark %+v; want it complete, the mark gone:\n%s", code, m, out)
-	}
-}
-
-// Review round 2 (bug, kept failing until fixed): --activity on a server named alone offers why
-// the last release failed by `devopsy @{environment} --log <id>`, while devopsy knows the
-// environment (the line's env, shop/prod) and the server as typed (@devopsy@one:): the address
-// is the server's, a colon, then the environment's path in its project, as --server-info's
-// --destroy hint for a removal cut off builds it.
-func TestActivityOfServerNamesTheEnvironmentsAddress(t *testing.T) {
-	t.Parallel()
-	s, _ := activitySetup(t)
-	out, _ := s.run([]string{"FAKE_FAIL_DEPLOY=1"}, "@prod", "--release")
-	m := releasedID.FindStringSubmatch(out)
-	if m == nil {
-		t.Fatalf("no release uploaded:\n%s", out)
-	}
-	out, code := s.run(nil, "@devopsy@one:", "--activity")
-	if code != 0 || !strings.Contains(out, "$ devopsy @devopsy@one:prod --log "+m[1]+"\n") {
-		t.Errorf("--activity on the server (%d):\n%s", code, out)
 	}
 }

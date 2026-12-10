@@ -95,8 +95,8 @@ func TestSessionInTheRelease(t *testing.T) {
 		{"none, a release's address that is none", Session{}, "shop-prod", "<target>", "devopsy @{environment} --status", "devopsy @{environment} --sync"},
 		{"none", Session{}, "", "", "devopsy @{environment} --status", "devopsy @{environment} --sync"},
 	} {
-		if s := c.s.In(c.name, c.address); s.On("--status") != c.status || s.Releasing("--sync") != c.sync {
-			t.Errorf("%s: %q, %q, want %q, %q", c.what, s.On("--status"), s.Releasing("--sync"), c.status, c.sync)
+		if s := c.s.In(c.name, c.address); s.On("--status").Line != c.status || s.Releasing("--sync").Line != c.sync {
+			t.Errorf("%s: %q, %q, want %q, %q", c.what, s.On("--status").Line, s.Releasing("--sync").Line, c.status, c.sync)
 		}
 	}
 }
@@ -110,7 +110,7 @@ func TestSessionAddressHoldsNoControlCharacter(t *testing.T) {
 			t.Errorf("%q is taken as an address", a)
 		}
 		s := SessionFrom(getenv(map[string]string{AddressEnv: "prod", HintAddressEnv: a}))
-		if cmd := s.Releasing("--release"); cmd != "devopsy @{environment} --release" {
+		if cmd := s.Releasing("--release").Line; cmd != "devopsy @{environment} --release" {
 			lines := report.Lines(report.WarnLevel, "a warning", nil, []report.Remedy{report.Fix("release again:", cmd)})
 			t.Errorf("%q is offered as a command:\n%s", a, strings.Join(lines, "\n"))
 		}

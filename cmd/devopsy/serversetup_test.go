@@ -808,7 +808,8 @@ func TestReleaseRootCheck(t *testing.T) {
 	}
 	for ref, want := range map[string]string{"devopsy@vm1:": "devopsy @devopsy@vm1: --server-setup", "": "devopsy @{server}: --server-setup"} {
 		r := releaseRootRefusal(filepath.Join(dir, "missing", "releases"), ref)
-		if r == nil || r.Command != want || (ref == "") != strings.Contains(r.Fix, report.ServerPlaceholder.InPlace()) {
+		// The refusal carries the placeholders its command holds, which its fix then names.
+		if r == nil || r.Command != want || (ref == "") != strings.Contains(fixWords(*r)[0].Text, report.ServerPlaceholder.InPlace()) {
 			t.Errorf("a release root to make, ref %q: %+v", ref, r)
 		}
 	}

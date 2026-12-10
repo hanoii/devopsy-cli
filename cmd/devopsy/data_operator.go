@@ -309,7 +309,8 @@ func confirmImport(t *remote.Target, name string) error {
 }
 
 // stdinFailure is an import of name run at a terminal: it reads the data from stdin, from an
-// export or a file, in words: no file's name is known to offer a command with.
+// export or a file, in words: the unknown sits after a shell redirection or another command's
+// pipe, where devopsy cannot refuse a placeholder copied unchanged.
 func stdinFailure(name string) error {
 	return &report.Failure{Msg: cli.ImportFlag + " reads " + name + "'s data from stdin", Remedies: []report.Remedy{
 		report.Fix("pipe another environment's " + cli.ExportFlag + " " + name + " into it, or give it a file " + report.Example("< "+name+".tar")),

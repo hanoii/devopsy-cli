@@ -284,9 +284,8 @@ func TestReleaseParentWithoutServer(t *testing.T) {
 	out, code := s.run(nil, "@devopsy@one:dev", "--release")
 	for _, want := range []string{
 		"devopsy: error: dev's parent, prod, has no server\n",
-		"devopsy: | to fix it, do one of these:\ndevopsy: | 1. set prod's server in .devopsy/.env",
-		"\ndevopsy: | 2. set it for one command, before the command, with the server's address in place of {server}: DEVOPSY_SERVER_PROD={server}\n",
-		"\ndevopsy: | 3. release without prod's data for now, and sync it once its server is named:\ndevopsy: |    $ devopsy @devopsy@one:dev --release-no-sync\n",
+		"devopsy: | to fix it, do one of these:\ndevopsy: | 1. set prod's server in .devopsy/.env, as the templates do, or before one command, with the server's address in place of {server}: DEVOPSY_SERVER_PROD={server} (or DEVOPSY_SERVER for every environment)\n",
+		"\ndevopsy: | 2. release without prod's data for now, and sync it once its server is named:\ndevopsy: |    $ devopsy @devopsy@one:dev --release-no-sync\n",
 	} {
 		if code == 0 || !strings.Contains(out, want) || s.current("dev") != "" {
 			t.Fatalf("no parent server, missing %q (%d):\n%s", want, code, out)

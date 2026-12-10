@@ -1,6 +1,9 @@
 package report
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // Placeholder is a value devopsy cannot know where a command it offers needs it (no address
 // known, a file only its reader names): Word, one lowercase word in braces, stands for it in
@@ -36,18 +39,20 @@ var Placeholders = []Placeholder{EnvironmentPlaceholder, ServerPlaceholder, Depl
 // InPlace says what goes in p's place, for a text that names it.
 func (p Placeholder) InPlace() string { return p.Named + " in place of " + p.Word }
 
-// Or is address, the one known, else p as it stands in its place after @.
-func (p Placeholder) Or(address string) string {
+// Or is address, the one known, else p as it stands in its place after @, with the
+// placeholders that puts there (p, or none).
+func (p Placeholder) Or(address string) (string, []Placeholder) {
 	if address != "" {
-		return address
+		return address, nil
 	}
 	if p.address != "" {
-		return p.address
+		return p.address, []Placeholder{p}
 	}
-	return p.Word
+	return p.Word, []Placeholder{p}
 }
 
-// PlaceholderIn is the first of Placeholders s holds, false for none.
+// PlaceholderIn is the first of Placeholders s holds, false for none: for refusing what a
+// reader copied unchanged, never for telling what a command devopsy offers holds (Offered).
 func PlaceholderIn(s string) (Placeholder, bool) {
 	for _, p := range Placeholders {
 		if strings.Contains(s, p.Word) {
@@ -57,13 +62,60 @@ func PlaceholderIn(s string) (Placeholder, bool) {
 	return Placeholder{}, false
 }
 
-// Naming is text naming what goes in the place of each placeholder what holds (a command, or a
-// line to write that text shows), text as it is when it holds none: a text ending with a colon
-// keeps it after the names, and an empty one is the names alone.
-func Naming(text, what string) string {
+// PlaceholdersOf are the placeholders of words, each a placeholder's Word (a command's holds
+// carried as words, in a setup's refusal), a word that is none left out.
+func PlaceholdersOf(words []string) []Placeholder {
+	var ps []Placeholder
+	for _, p := range Placeholders {
+		if slices.Contains(words, p.Word) {
+			ps = append(ps, p)
+		}
+	}
+	return ps
+}
+
+// Words are c's placeholders by their words, for carrying them where a Placeholder cannot go
+// (PlaceholdersOf).
+func (c Offered) Words() []string {
+	var words []string
+	for _, p := range c.Holds {
+		words = append(words, p.Word)
+	}
+	return words
+}
+
+// Offered is a command devopsy offers, Line as it is copied, Holds the placeholders its site put
+// in it: never read from Line, where a word of the operator's (a command carried to run again,
+// a path) may look like one.
+type Offered struct {
+	Line  string
+	Holds []Placeholder
+}
+
+// Cmd is line, holding holds, the placeholders its site put in it (none for a command whose
+// every word devopsy knows or the operator typed).
+func Cmd(line string, holds ...Placeholder) Offered { return Offered{line, holds} }
+
+// Holding is c also holding holds, the placeholders its site put in its words.
+func (c Offered) Holding(holds ...Placeholder) Offered {
+	c.Holds = append(slices.Clip(c.Holds), holds...)
+	return c
+}
+
+// Devopsy is the command devopsy @<address> args, p in the address's place when address is ""
+// (Placeholder.Or): the form of every devopsy command offered at an address.
+func Devopsy(address string, p Placeholder, args string) Offered {
+	at, holds := p.Or(address)
+	return Cmd("devopsy @"+at+" "+args, holds...)
+}
+
+// Naming is text naming what goes in the place of each of holds (the placeholders a command or a
+// line that text shows holds), text as it is with none: a text ending with a colon keeps it
+// after the names, and an empty one is the names alone.
+func Naming(text string, holds ...Placeholder) string {
 	var named []string
 	for _, p := range Placeholders {
-		if strings.Contains(what, p.Word) {
+		if slices.Contains(holds, p) {
 			named = append(named, p.InPlace())
 		}
 	}
@@ -82,8 +134,14 @@ func Naming(text, what string) string {
 }
 
 // Offer is kind (Fix or Hint) offering cmds under text, the one way a command devopsy offers
-// says it: commands holding placeholders have text name what goes in the place of each
-// (Naming), so a command is offered whether or not devopsy knows every value it takes.
-func Offer(kind func(string, ...string) Remedy, text string, cmds ...string) Remedy {
-	return kind(Naming(text, strings.Join(cmds, "\n")), cmds...)
+// says it: the placeholders the commands hold are named in text (Naming), so a command is
+// offered whether or not devopsy knows every value it takes.
+func Offer(kind func(string, ...string) Remedy, text string, cmds ...Offered) Remedy {
+	var holds []Placeholder
+	lines := make([]string, len(cmds))
+	for i, c := range cmds {
+		lines[i] = c.Line
+		holds = append(holds, c.Holds...)
+	}
+	return kind(Naming(text, holds...), lines...)
 }

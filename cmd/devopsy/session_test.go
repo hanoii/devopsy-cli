@@ -217,10 +217,8 @@ func TestRunItAgainIsNeverACutCommand(t *testing.T) {
 }
 
 // The operator's own command offered to run again is offered as typed, its text naming no
-// placeholder: every word of it is the operator's, and none stands for a value to replace.
-// Review round 2 (bug, kept failing until fixed): report.Naming finds a placeholder by its
-// word anywhere in the command, so a word of the operator's that reads as one (an argument
-// '{service}') has the fix say "with the service's name in place of {service}".
+// placeholder (remote.Session.Again): every word of it is the operator's, a word in braces
+// ('{service}') included, and none stands for a value to replace.
 func TestRunItAgainNamesNoPlaceholderInTheOperatorsWords(t *testing.T) {
 	t.Parallel()
 	s := newImportSetup(t)

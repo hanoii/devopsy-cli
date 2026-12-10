@@ -98,7 +98,7 @@ var Flags = []FlagGroup{
 		{Name: "--debug", Args: "[<topic>]", Scope: LocalOrTarget, Desc: "what devopsy sees (--debug --help)"},
 	}},
 	{"Servers and SSH", []Flag{
-		{Name: "--ssh-keys-generate", Args: "<name> | --restricted [<name>]", Scope: Local, Desc: "an SSH key pair: a person's, or a machine's\nwith --restricted"},
+		{Name: "--ssh-keys-generate", Args: "<name> | --restricted [<name>]", Scope: Local, Desc: "an SSH key: a person's, or a machine's\nwith --restricted"},
 		{Name: "--project-users", Args: "[add <project> | remove <project> [--destroy] | setup]", Scope: Server, Desc: "project users, with no Docker socket"},
 		{Name: "--ssh-keys", Args: "[--for <project>] [list | add <file> | remove <key>]", Scope: Server, Desc: "keys of the deploy user, or a project user"},
 		{Name: "--ssh-keys-generate", Args: "[<name>] [--for <project>] [--restricted]", Scope: Server, Desc: "the same, its public key added to the\nserver's keys or a project user's; a name\nneeded with neither --for nor --restricted"},

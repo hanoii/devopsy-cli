@@ -409,7 +409,7 @@ func pushChecks(ctx context.Context, cwd, projectDir string, reset bool) (*pushI
 				again = "--reset"
 			}
 			return nil, report.Refused(&report.Failure{Msg: who + "'s data changed while this sync waited (a release of it, a restore or an import): nothing copied",
-				Remedies: []report.Remedy{report.Offer(report.Fix, "sync again:", cmp.Or(h.Command, remote.Session{Address: childHint()}.On(again)))}})
+				Remedies: []report.Remedy{report.Offer(report.Fix, "sync again:", h.Again(remote.Session{Address: childHint()}.On(again)))}})
 		}
 	}
 	// Labels that do not read refuse it (marked where they are read); compose not answering

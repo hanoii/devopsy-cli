@@ -1286,10 +1286,10 @@ func TestDebugTargets(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "parent    prod no server yet") {
 		t.Errorf("parent without a server (%d):\n%s", code, out)
 	}
-	// --sync fails before any connection, with why and the two fixes.
+	// --sync fails before any connection, with why and its fix.
 	out, code = runDevopsy(t, filepath.Join(tmp, "app"), env[:1], "@h:dev", "--sync", "--yes")
 	if code == 0 || !strings.Contains(out, "devopsy: error: dev's parent, prod, has no server\ndevopsy: | devopsy reads a parent's server from variables only:") ||
-		!strings.Contains(out, "devopsy: | to fix it, do one of these:\ndevopsy: | 1. set prod's server in .devopsy/.env, as the templates do, with the server's address in place of {server}: DEVOPSY_SERVER_PROD={server} (or DEVOPSY_SERVER for every environment)\ndevopsy: | 2. set it for one command, before the command, with the server's address in place of {server}: DEVOPSY_SERVER_PROD={server}\n") {
+		!strings.Contains(out, "devopsy: | to fix it:\ndevopsy: | set prod's server in .devopsy/.env, as the templates do, or before one command, with the server's address in place of {server}: DEVOPSY_SERVER_PROD={server} (or DEVOPSY_SERVER for every environment)\n") {
 		t.Errorf("--sync without a parent's server (%d):\n%s", code, out)
 	}
 	out, code = runDevopsy(t, filepath.Join(tmp, "app"), env, "--debug")
@@ -2274,9 +2274,9 @@ func TestReleasesRemove(t *testing.T) {
 	}
 }
 
-// Refusals offer the command meant as a fix, never in their words, and one whose address is
-// unknown says it in words, never with a placeholder: --release and --reload given arguments,
-// --environments with no server.
+// Refusals offer the command meant as a fix, never in their words, and one that edits what was
+// typed (an address to add before the flag) says it in words, with an example: --release and
+// --reload given arguments, --environments with no server.
 func TestLocalRefusalsOfferTheirCommandsAsFixes(t *testing.T) {
 	t.Parallel()
 	project := t.TempDir()
@@ -2472,6 +2472,17 @@ func TestUsageErrors(t *testing.T) {
 		out, code := s.run(nil, c.args...)
 		if code != cli.UsageCode || !strings.HasPrefix(out, c.want) || strings.Contains(out, "devopsy: | usage: ") == c.noUsage || fileExists(s.sshLog) {
 			t.Errorf("%v (%d):\n%s", c.args, code, out)
+		}
+	}
+	// A command after --shell-host runs at an environment: offered with the command's
+	// placeholder at one, in words on a server named alone, which has none to offer it at.
+	for args, want := range map[string]string{
+		"@prod --shell-host ls":                "devopsy: | for one command, with the command in place of {command}:\ndevopsy: | $ devopsy @prod {command}\n",
+		"@devopsy@one: --shell-host ls":        "devopsy: | for one command, type an environment's address (@devopsy@one:prod, say) in place of @devopsy@one: --shell-host\n",
+		"@devopsy@one: --shell-host --root ls": "in place of @devopsy@one: --shell-host --root\n",
+	} {
+		if out, code := s.run(nil, strings.Fields(args)...); code != cli.UsageCode || !strings.Contains(out, want) {
+			t.Errorf("%s (%d):\n%s", args, code, out)
 		}
 	}
 	// In a session on a server, the usage names the session's addresses, typed there by none.

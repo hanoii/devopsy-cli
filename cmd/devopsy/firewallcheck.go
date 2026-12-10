@@ -158,7 +158,7 @@ func warnReleaseFirewall(h setupHost, ref string) {
 	case err != nil:
 		report.SayErr(report.DebugLevel, fmt.Errorf("the firewall not checked: %w", err))
 	case !right:
-		report.Default().SayCode(report.WarnLevel, report.FirewallNotLoaded, nil, report.Offer(report.Fix, "run the server's setup, which loads it:", remote.ServerCommand(ref, "--server-setup")))
+		report.Default().SayCode(report.WarnLevel, report.FirewallNotLoaded, nil, setupFix(report.Fix, ref, "run the server's setup, which loads it:"))
 	}
 }
 

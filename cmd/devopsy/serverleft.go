@@ -286,12 +286,12 @@ func keysOf(who string) int {
 func keptUserLine(k remote.KeylessUser) string { return k.User + " has no key and still holds:" }
 
 // keptUserHints are the ways out of a project user with no key that still holds what is under
-// its names: its destroy, offered by the server's address ref ("" for its placeholder), and a
-// key added, in words, since a key's command takes the deploy user's address and a file.
+// its names, each by the server's address ref ("" for its placeholder): its destroy, and a
+// person's key added (userKeyHint).
 func keptUserHints(project, ref string) []report.Remedy {
 	return []report.Remedy{
 		remote.DestroyAgain(report.Hint, ref, project, "to remove the project user and what it holds:"),
-		report.Hint("or, to keep it, add a key for it (--ssh-keys with --for)"),
+		userKeyHint(ref, project, "or, to keep the project user, add a person's key"),
 	}
 }
 
@@ -304,6 +304,32 @@ func destroyPendingHint(ref, project string) report.Remedy {
 // sessionServer is the address a server's command takes from the session this devopsy runs
 // in (remote.Session.Server), "" when it carries none.
 func sessionServer() string { return remote.SessionFrom(os.Getenv).Server }
+
+// serverOr is ref, a server as typed for a report read from the operator's machine, else, on
+// the server itself (ref ""), the session's (sessionServer): the address a server's command
+// takes there, ref keeping its "" for onServerRemedy, whose reader is on the server already.
+func serverOr(ref string) string { return cmp.Or(ref, sessionServer()) }
+
+// environmentAt is the command devopsy @<server><environment> args, for the environment at
+// path (<project>/[<instance>/]<environment>) on the server host reaches (an SSH destination,
+// Target.Host's form, on the server itself the session's, remote.Session.Host), as user when
+// not "" (a project user's, remote.AsUser): the address its project's checkout takes. With no
+// host known, the placeholder of the server (of its host, for user) in its place.
+func environmentAt(host, user, path, args string) report.Offered {
+	host = cmp.Or(host, remote.SessionFrom(os.Getenv).Host)
+	_, rest, _ := strings.Cut(path, "/")
+	var server string
+	var holds []report.Placeholder
+	switch {
+	case user != "":
+		server, holds = asUserAt(host, user)
+	case host != "":
+		server = host + ":"
+	default:
+		server, holds = report.ServerPlaceholder.Or("")
+	}
+	return report.Cmd("devopsy @"+server+remote.QuoteWord(rest)+" "+args, holds...)
+}
 
 // liveNames are the compose names of what is there, for every report that goes by an
 // absence: the release root's environment directories (the deploy user's, never a read of a
@@ -412,6 +438,8 @@ func leftEntries(info remote.ServerInfo, host, ref string) (groups map[string][]
 	onServer := func(text string, cmds ...string) report.Remedy {
 		return onServerRemedy(report.Hint, ref, text, cmds...)
 	}
+	// A server's command takes the session's address on the server itself (ref "").
+	server := serverOr(ref)
 	dockerUp := info.Docker.Error == "" && !info.Docker.Door
 
 	if f := info.GC; f != nil && dockerUp {
@@ -425,7 +453,7 @@ func leftEntries(info remote.ServerInfo, host, ref string) (groups map[string][]
 			}
 		}
 		if len(what) > 0 {
-			hint := report.Offer(report.Hint, "to see their sizes, and the build cache it would remove too:", remote.ServerCommand(ref, "--gc --dry-run"))
+			hint := report.Offer(report.Hint, "to see their sizes, and the build cache it would remove too:", remote.ServerCommand(server, "--gc --dry-run"))
 			add("gc", "--gc would remove "+strings.Join(what, ", "), hint)
 		}
 		// What the count could not read is unknown, never none.
@@ -587,11 +615,7 @@ func leftEntries(info remote.ServerInfo, host, ref string) (groups map[string][]
 	for _, r := range info.Removing {
 		env := r.Path[:strings.LastIndex(r.Path, ".rm.")]
 		project, rest, _ := strings.Cut(env, "/")
-		server := host
-		if server != "" {
-			server += ":"
-		}
-		hint := report.Offer(report.Hint, "in "+project+"'s checkout, run the destroy again, which finishes it:", "devopsy @"+report.ServerPlaceholder.Or(server)+remote.QuoteWord(rest)+" --destroy")
+		hint := report.Offer(report.Hint, "in "+project+"'s checkout, run the destroy again, which finishes it:", environmentAt(host, "", env, "--destroy"))
 		// Under the environment's own name: its <base>.rm.<pid> would widen every key.
 		e := placed(project, rest, []string{"a --destroy cut off while it removed it left " + path.Base(r.Path) + ", " + humanBytes(r.Size)}, hint)
 		groups[e.Group] = append(groups[e.Group], e)
@@ -599,10 +623,10 @@ func leftEntries(info remote.ServerInfo, host, ref string) (groups map[string][]
 
 	if info.Door != nil {
 		for _, k := range info.Door.Keyless {
-			inProject(k.Project, k.Project, true, append([]string{keptUserLine(k)}, k.Held...), keptUserHints(k.Project, ref)...)
+			inProject(k.Project, k.Project, true, append([]string{keptUserLine(k)}, k.Held...), keptUserHints(k.Project, server)...)
 		}
 		for _, u := range info.Door.Destroying {
-			inProject(u.Project, u.Project, true, []string{u.User + ": its --project-users remove --destroy did not complete, and the door answers it nothing"}, destroyPendingHint(ref, u.Project))
+			inProject(u.Project, u.Project, true, []string{u.User + ": its --project-users remove --destroy did not complete, and the door answers it nothing"}, destroyPendingHint(server, u.Project))
 		}
 	}
 	return groups, leftovers

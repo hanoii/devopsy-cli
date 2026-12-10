@@ -1100,7 +1100,7 @@ func applySetup(h setupHost, a setupApply) int {
 		if a.upgrade {
 			var fixes []report.Remedy
 			if setupOffered(f) {
-				fixes = append(fixes, report.Offer(report.Fix, "run the server's setup:", remote.ServerCommand(sessionServer(), "--server-setup")))
+				fixes = append(fixes, setupFix(report.Fix, sessionServer(), "run the server's setup:"))
 			}
 			report.SayErr(report.WarnLevel, err, fixes...)
 			return
@@ -1606,7 +1606,7 @@ func fixWords(r setup.Refusal) []report.Remedy {
 	var rs []report.Remedy
 	switch {
 	case r.Command != "":
-		rs = []report.Remedy{report.Fix(r.Fix, r.Command)}
+		rs = []report.Remedy{report.Offer(report.Fix, r.Fix, report.Cmd(r.Command, report.PlaceholdersOf(r.Holds)...))}
 	case r.Howto != "" && r.Or == "" && !r.HowtoAside:
 		return []report.Remedy{stepsFix(r.Fix, r.Howto)}
 	default:
@@ -1792,7 +1792,7 @@ func pendingWords(parts []string, reboot bool) (state, detail string) {
 // it: a choice, never a fix. ref is the server as typed, "" where no address is known (its
 // placeholder then).
 func soonerHint(ref string) report.Remedy {
-	return report.Offer(report.Hint, "to restart Docker sooner:", remote.ServerCommand(ref, "--server-setup"))
+	return setupFix(report.Hint, ref, "to restart Docker sooner:")
 }
 
 // rootLineSayer says what the root run changed (remote.SetupRootScript's), one line of the run
@@ -1966,8 +1966,8 @@ func releaseRootRefusal(root, ref string) *setup.Refusal {
 	if refusal != nil || action == "" {
 		return refusal
 	}
-	command := remote.ServerCommand(ref, "--server-setup")
-	return &setup.Refusal{Item: setup.RefusalRoot, Message: rootWords(root, action), Fix: report.Naming("run the server's setup, which makes it the deploy user's:", command), Command: command}
+	c := setupCommand(ref)
+	return &setup.Refusal{Item: setup.RefusalRoot, Message: rootWords(root, action), Fix: "run the server's setup, which makes it the deploy user's:", Command: c.Line, Holds: c.Words()}
 }
 
 // releaseRootReady refuses a release root that is not a directory of this user's
