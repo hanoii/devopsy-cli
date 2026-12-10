@@ -216,6 +216,24 @@ func TestRunItAgainIsNeverACutCommand(t *testing.T) {
 	}
 }
 
+// The operator's own command offered to run again is offered as typed, its text naming no
+// placeholder: every word of it is the operator's, and none stands for a value to replace.
+// Review round 2 (bug, kept failing until fixed): report.Naming finds a placeholder by its
+// word anywhere in the command, so a word of the operator's that reads as one (an argument
+// '{service}') has the fix say "with the service's name in place of {service}".
+func TestRunItAgainNamesNoPlaceholderInTheOperatorsWords(t *testing.T) {
+	t.Parallel()
+	s := newImportSetup(t)
+	write(t, filepath.Join(s.base, "current", ".devopsy", "commands", "fix"), "#!/bin/sh\nexec devopsy --import db --resolved --yes\n", 0o755)
+	if _, out, code := s.runIO(append(s.env, "FAKE_FAIL_IMPORT=1"), []byte("rows\n"), "@prod", "--import", "db", "--yes"); code == 0 || !s.mark().IsImport() {
+		t.Fatalf("a failing import (%d):\n%s", code, out)
+	}
+	_, out, code := s.runIO([]string{"FAIL_START=shop-prod"}, nil, "@prod", "fix", "{service}")
+	if want := "devopsy: | fix what does not start, then run it again:\ndevopsy: | $ devopsy @prod fix '{service}'\n"; code == 0 || !strings.Contains(out, want) {
+		t.Errorf("a resolve that fails to start (%d), want %q:\n%s", code, want, out)
+	}
+}
+
 // Every gated session (its script prints remote.LockedMarker, then reads the operator's
 // answer through --stdin-guard) carries the heartbeat's line, so the guard counts in the
 // session's beat: one place makes it, where the gate is made (remote.Call with
