@@ -2512,3 +2512,22 @@ func TestAHooksImportGoesOnUnderTheMarkItsSyncCompletes(t *testing.T) {
 		t.Errorf("a sync over an import's mark of app, whose app hook imports db itself (%d), left the mark %+v; want it complete, the mark gone:\n%s", code, m, out)
 	}
 }
+
+// Review round 2 (bug, kept failing until fixed): --activity on a server named alone offers why
+// the last release failed by `devopsy @{environment} --log <id>`, while devopsy knows the
+// environment (the line's env, shop/prod) and the server as typed (@devopsy@one:): the address
+// is the server's, a colon, then the environment's path in its project, as --server-info's
+// --destroy hint for a removal cut off builds it.
+func TestActivityOfServerNamesTheEnvironmentsAddress(t *testing.T) {
+	t.Parallel()
+	s, _ := activitySetup(t)
+	out, _ := s.run([]string{"FAKE_FAIL_DEPLOY=1"}, "@prod", "--release")
+	m := releasedID.FindStringSubmatch(out)
+	if m == nil {
+		t.Fatalf("no release uploaded:\n%s", out)
+	}
+	out, code := s.run(nil, "@devopsy@one:", "--activity")
+	if code != 0 || !strings.Contains(out, "$ devopsy @devopsy@one:prod --log "+m[1]+"\n") {
+		t.Errorf("--activity on the server (%d):\n%s", code, out)
+	}
+}
