@@ -371,7 +371,9 @@ what `config.yaml` sets.
   step may not have run).
 - A mark `--status` shows (a release cut off past its switch, a sync, an
   import or a restore that did not complete) names its own fix, a devopsy
-  command: run it as given. Never repair by hand on the server (through
+  command: run it as given, first replacing a placeholder in braces
+  (`{server}`) with the value the line above the command names. Never
+  repair by hand on the server (through
   `--shell-host`, editing files under the releases) unless the user asks:
   devopsy settles what a cut-off command left, and a repair by hand
   leaves a state it does not know.

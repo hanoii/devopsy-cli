@@ -169,7 +169,7 @@
 - systemd stopping the system or logind preparing the shutdown (`shuttingDown`, `systemctl is-system-running` and `PreparingForShutdown` as the deploy user, the system still running while a delay inhibitor holds it off) is the reboot taken, whatever the root run's exit (Docker goes down under it) or the bound: only a system still running fails the act.
 - The act's stdout lines (`remote.RebootBoot`, `RebootAsked`, `RebootFailed`) decide how `--reboot` ends, never its exit: a reboot cuts the session, whose code is then ssh's or a signal's.
 - The wait is a `boundedWait` on the boot id (`awaitBoot`), each try a session of its own, bounded, with a short `ConnectTimeout`, no master connection and ssh's words discarded, never `BatchMode` (`internals/other.md`); a try that fails goes on waiting, and at the bound the last try tells a server still on its boot from one not answering.
-- Every line that says a reboot is needed offers `--reboot` (`rebootFix`), in words where no address is known.
+- Every line that says a reboot is needed offers `--reboot` (`rebootFix`), by the server's placeholder where no address is known.
 
 ## Sessions
 
