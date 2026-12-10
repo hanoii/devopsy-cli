@@ -15,7 +15,7 @@ import (
 // comes from the server's own User, the port from -p. The key files are looked for by name in
 // ~/.ssh, never read: none, the shared one, the server's own, both in order, and one no one may
 // read still named. With ssh -G failing, the blocks come from the address alone and the hint
-// naming the deploy user is in words.
+// names the deploy user by its login's placeholder.
 func TestSSHConfigLooksForKeyFiles(t *testing.T) {
 	t.Parallel()
 	ssh, err := exec.LookPath("ssh")

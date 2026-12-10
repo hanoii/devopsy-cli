@@ -646,7 +646,7 @@ func TestProjectUsersAddWithoutADoorNamesItsSteps(t *testing.T) {
 	}
 	// With no server named, the setup by the server's placeholder, which its text names.
 	out, _ = runDevopsy(t, t.TempDir(), nil, remote.ProjectUsersFlag, "add", "shop")
-	if !strings.Contains(out, "devopsy: | set the server up for project users, with the server's address in place of {server}:\ndevopsy: | $ devopsy @{server}: --project-users setup\n") || strings.Contains(out, "@<") {
+	if !strings.Contains(out, "devopsy: | set the server up for project users, with the server's address in place of {server}:\ndevopsy: | $ devopsy @{server}: --project-users setup\n") {
 		t.Errorf("add with no door, no server named:\n%s", out)
 	}
 }
@@ -655,9 +655,9 @@ func TestProjectUsersAddWithoutADoorNamesItsSteps(t *testing.T) {
 // remove refuses for and its destroy removes (heldBy: its claims, the containers, volumes and
 // networks under its names, its mnts, images and door directories), each a detail, a
 // container by its name, with its destroy offered
-// by the session's server, in words with none. One with a key, or holding nothing, is no such
-// line, nor one whose destroy did not complete: its own line says how to complete it, by the
-// same address, and no key takes it back while its mark holds it. Each user's line ends with its
+// by the session's server, by the server's placeholder with none. One with a key, or holding
+// nothing, is no such line, nor one whose destroy did not complete: its own line says how to
+// complete it, by the same address or placeholder, and no key takes it back while its mark holds it. Each user's line ends with its
 // project id, or no id, and an id that does not read is said with its way out.
 func TestProjectUsersListSaysKeyless(t *testing.T) {
 	t.Parallel()
@@ -687,8 +687,11 @@ esac
 	if code != 1 || !strings.HasPrefix(out, "devopsy: error: "+report.DoorConfigUnread.Msg()+"\n") || !strings.Contains(out, "devopsy: devopsy-shop has no key and still holds:\n"+
 		"devopsy: | the uid claims env:shop:prod\n"+
 		"devopsy: | the containers shop-stage-web-1\n"+
-		"devopsy: | a --project-users remove of shop with --destroy removes it with what it holds\n"+
-		"devopsy: | or a key added for it (--ssh-keys with --for) takes it back\n") ||
+		"devopsy: | to remove the project user and what it holds, with the server's address in place of {server}:\n"+
+		"devopsy: | $ devopsy @{server}: --project-users remove shop --destroy\n"+
+		"devopsy: | or, to keep it, add a key for it (--ssh-keys with --for)\n") ||
+		!strings.Contains(out, "devopsy: | run the destroy again, which completes it, with the server's address in place of {server}:\n"+
+			"devopsy: | $ devopsy @{server}: --project-users remove mail --destroy\n") ||
 		!strings.Contains(out, "devopsy: devopsy-news has no key and still holds:\ndevopsy: | the volumes news-prod_db\n") ||
 		strings.Contains(out, "devopsy-blog has") || strings.Contains(out, "devopsy-wiki has") ||
 		!strings.Contains(out, "devopsy-mail: the destroy of mail's project user did not complete") || strings.Contains(out, "devopsy-mail has") ||
@@ -700,9 +703,9 @@ esac
 	}
 	out, code = runDevopsy(t, t.TempDir(), []string{"DEVOPSY_HOME=" + home, "PATH=" + bin + ":" + fakeBin(t) + ":/usr/bin:/bin", remote.ServerEnv + "=devopsy@vm1:"}, "--project-users-step", "list")
 	if code != 1 || !strings.Contains(out, "devopsy: | the containers shop-stage-web-1\n"+
-		"devopsy: | remove it with what it holds:\n"+
+		"devopsy: | to remove the project user and what it holds:\n"+
 		"devopsy: | $ devopsy @devopsy@vm1: --project-users remove shop --destroy\n") ||
-		!strings.Contains(out, "devopsy: | run it again, which completes it:\n"+
+		!strings.Contains(out, "devopsy: | run the destroy again, which completes it:\n"+
 			"devopsy: | $ devopsy @devopsy@vm1: --project-users remove mail --destroy\n") {
 		t.Errorf("list in a session (%d):\n%s", code, out)
 	}

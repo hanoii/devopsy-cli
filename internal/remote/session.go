@@ -256,19 +256,20 @@ func ReleaseNames(projectDir string) (name, address string) {
 // On is the command devopsy @<Address> args, the environment's placeholder in its place
 // without one (report.EnvironmentPlaceholder).
 func (s Session) On(args string) string {
-	return "devopsy @" + cmp.Or(s.Address, report.EnvironmentPlaceholder.Word) + " " + args
+	return "devopsy @" + report.EnvironmentPlaceholder.Or(s.Address) + " " + args
 }
 
-// OnServer is the server's command devopsy @<Server> args, the server's placeholder named
-// alone in its place without one (report.ServerPlaceholder).
-func (s Session) OnServer(args string) string {
-	return "devopsy @" + cmp.Or(s.Server, report.ServerPlaceholder.Word+":") + " " + args
+// ServerCommand is the server's command devopsy @<server> args, server the address a server's
+// command takes (Session.Server, a server as typed), the server's placeholder in its place
+// without one (report.ServerPlaceholder): the one way a server's command is offered.
+func ServerCommand(server, args string) string {
+	return "devopsy @" + report.ServerPlaceholder.Or(server) + " " + args
 }
 
 // Releasing is On by the address a hint to release, roll back, sync or restore names
 // (Hint), the environment's placeholder in its place without one.
 func (s Session) Releasing(args string) string {
-	return "devopsy @" + cmp.Or(s.Hint, report.EnvironmentPlaceholder.Word) + " " + args
+	return "devopsy @" + report.EnvironmentPlaceholder.Or(s.Hint) + " " + args
 }
 
 // IsAddress says whether s is an environment's address, as typed after @, within its cap:

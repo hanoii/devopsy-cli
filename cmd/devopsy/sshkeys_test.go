@@ -77,7 +77,7 @@ func TestSSHKeysGenerateWithoutATarget(t *testing.T) {
 	ci := filepath.Join(home, ".ssh", "devopsy.ci")
 	if code != 0 || !strings.Contains(out, "devopsy: made "+ci+" and "+ci+".pub, SHA256:") || !strings.Contains(out, " (devopsy.ci), without a passphrase\n") || !strings.HasSuffix(strings.TrimSpace(readString(ci+".pub")), " devopsy.ci") ||
 		!strings.HasSuffix(out, "devopsy: | it cannot log in yet: as the deploy user, the server's admin adds the public key on each server, with the server's address in place of {server}:\ndevopsy: | $ devopsy @{server}: --ssh-keys add "+ci+".pub --restricted\n"+
-			"devopsy: | or, for one project's CI, to its project user's keys instead, with --for and the project before add\ndevopsy: | for CI, store the private key as a protected file variable, and give it to devopsy in the job with --ssh-option IdentityFile=\"$DEVOPSY_SSH_KEY\"\n") {
+			"devopsy: | or, for one project's CI, the server's admin adds it to the project user's keys instead, with the server's address in place of {server} and the project's name in place of {project}:\ndevopsy: | $ devopsy @{server}: --ssh-keys --for {project} add "+ci+".pub --restricted\ndevopsy: | for CI, store the private key as a protected file variable, and give it to devopsy in the job with --ssh-option IdentityFile=\"$DEVOPSY_SSH_KEY\"\n") {
 		t.Errorf("--restricted (%d):\n%s", code, out)
 	}
 	if err := exec.Command("ssh-keygen", "-y", "-P", "", "-f", ci).Run(); err != nil {
@@ -100,7 +100,7 @@ func TestSSHKeysGenerateWithoutATarget(t *testing.T) {
 	shop := filepath.Join(home, ".ssh", "devopsy-shop")
 	if code != 0 || !strings.Contains(out, " ("+comment+"), without a passphrase\n") || !strings.HasSuffix(strings.TrimSpace(readString(shop+".pub")), " "+comment) ||
 		!strings.HasSuffix(out, "devopsy: | it cannot log in yet: as the deploy user, the server's admin adds the public key, with the server's address in place of {server}:\ndevopsy: | $ devopsy @{server}: --ssh-keys --for shop add "+shop+".pub\n"+
-			"devopsy: | then, to log in as devopsy-shop with this key, print the lines for ~/.ssh/config, with the server's address in place of {server}:\ndevopsy: | $ devopsy @devopsy-shop@{server}: --ssh-config\n") {
+			"devopsy: | then, to log in as devopsy-shop with this key, print the lines for ~/.ssh/config, with the server's host in place of {host}:\ndevopsy: | $ devopsy @devopsy-shop@{host}: --ssh-config\n") {
 		t.Errorf("a person's, without a terminal (%d):\n%s", code, out)
 	}
 	// Elsewhere than --ssh-config looks: its IdentityFile line in words.

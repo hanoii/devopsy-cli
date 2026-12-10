@@ -56,7 +56,7 @@ func runImport(cwd string, args []string) int {
 		// On a server, in a release; without a target, no mark records what an import kept down.
 		if projectDir, err := cli.FindProjectDir(cwd); err == nil && !cli.InRelease(projectDir) {
 			return usage(nil, cli.UsageError{Flag: cli.ImportFlag + " " + vocab.NoTarget, Word: "--resolved", Details: []string{"--resolved works on a target only: without one nothing records what a failed import kept down"},
-				Remedies: []report.Remedy{report.Offer(report.Fix, "start what the import's error says it kept down:", "devopsy start "+report.ServicePlaceholder.Word)}})
+				Remedies: []report.Remedy{report.Offer(report.Fix, "start each service the import's error says it kept down:", "devopsy start "+report.ServicePlaceholder.Word)}})
 		}
 		return runResolved(cwd, name)
 	}
@@ -714,7 +714,7 @@ func (r importRun) completer() string {
 func (r importRun) landedFix(h remote.Session) []report.Remedy {
 	const fixed = "once that is fixed (the registry, Docker), "
 	if r.inSync {
-		hint := cmp.Or(h.Hint, report.EnvironmentPlaceholder.Word)
+		hint := report.EnvironmentPlaceholder.Or(h.Hint)
 		return remote.SyncFixes(hint, remote.ReleaseSyncFix(hint))
 	}
 	return []report.Remedy{report.Offer(report.Fix, fixed+"accept the data and start them:", h.On(cli.ImportFlag+" "+r.name+" --resolved"))}

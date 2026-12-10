@@ -786,7 +786,8 @@ func TestSetupFactsJSON(t *testing.T) {
 }
 
 // The release root is a directory of the deploy user's: made when missing, and refused when
-// it is no directory.
+// it is no directory. A root --server-setup makes is refused for what needs it as it is, its
+// fix the setup on the server's address, by the server's placeholder without one.
 func TestReleaseRootCheck(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -803,6 +804,12 @@ func TestReleaseRootCheck(t *testing.T) {
 		action, refusal := releaseRootCheck(c.root, os.Getuid())
 		if action != c.action || (refusal != nil) != c.refused {
 			t.Errorf("%s: %q, %+v", c.root, action, refusal)
+		}
+	}
+	for ref, want := range map[string]string{"devopsy@vm1:": "devopsy @devopsy@vm1: --server-setup", "": "devopsy @{server}: --server-setup"} {
+		r := releaseRootRefusal(filepath.Join(dir, "missing", "releases"), ref)
+		if r == nil || r.Command != want || (ref == "") != strings.Contains(r.Fix, report.ServerPlaceholder.InPlace()) {
+			t.Errorf("a release root to make, ref %q: %+v", ref, r)
 		}
 	}
 	// Root's: given by --server-setup only when empty, a fresh volume's lost+found aside, else
@@ -1946,7 +1953,7 @@ func TestProjectUsersAddRefusesARootNotReady(t *testing.T) {
 	c := exec.Command(binary, remote.ProjectUsersFlag, "add", "shop")
 	c.Env = []string{remote.ServerEnv + "=devopsy@vm1:", "DEVOPSY_HOME=" + home, "HOME=" + home, "PATH=" + tools + ":/usr/bin:/bin"}
 	out, _ := c.CombinedOutput()
-	if c.ProcessState.ExitCode() != 1 || !strings.Contains(string(out), "the release root "+root+" is missing: no project user made\ndevopsy: | to fix it:\ndevopsy: | set the server up:\ndevopsy: | $ devopsy @devopsy@vm1: --server-setup\n") || fileExists(root) {
+	if c.ProcessState.ExitCode() != 1 || !strings.Contains(string(out), "the release root "+root+" is missing: no project user made\ndevopsy: | to fix it:\ndevopsy: | run the server's setup, which makes it the deploy user's:\ndevopsy: | $ devopsy @devopsy@vm1: --server-setup\n") || fileExists(root) {
 		t.Errorf("(%d):\n%s", c.ProcessState.ExitCode(), out)
 	}
 }
@@ -2704,7 +2711,7 @@ func TestServerReadyWarnsOfAWipedFirewall(t *testing.T) {
 	if err := os.Remove(filepath.Join(host, "fw.iptables.jumps")); err != nil {
 		t.Fatal(err)
 	}
-	if out, _ := ready(); out != "devopsy: warning: W0001: the server's firewall is not loaded as devopsy loads it\ndevopsy: | to fix it:\ndevopsy: | $ devopsy @one: --server-setup\n" {
+	if out, _ := ready(); out != "devopsy: warning: W0001: the server's firewall is not loaded as devopsy loads it\ndevopsy: | to fix it:\ndevopsy: | run the server's setup, which loads it:\ndevopsy: | $ devopsy @one: --server-setup\n" {
 		t.Errorf("wiped:\n%s", out)
 	}
 	if out, docker := ready("FAKE_UTIL_MISSING=1"); strings.Contains(docker, "chroot /host") || strings.Contains(docker, "build ") || out != "" {
@@ -2766,7 +2773,7 @@ func TestReleaseWarnsOfAWipedFirewall(t *testing.T) {
 	name, _ := os.Hostname()
 	write(t, filepath.Join(host, "docker-info.json"), `{"Name":"`+name+`"}`, 0o644)
 	out, code := s.run([]string{remote.HostRootEnv + "=" + host}, "@prod", "--release")
-	if code != 0 || !strings.Contains(out, "devopsy: warning: W0001: the server's firewall is not loaded as devopsy loads it\ndevopsy: | to fix it:\ndevopsy: | $ devopsy @") {
+	if code != 0 || !strings.Contains(out, "devopsy: warning: W0001: the server's firewall is not loaded as devopsy loads it\ndevopsy: | to fix it:\ndevopsy: | run the server's setup, which loads it:\ndevopsy: | $ devopsy @") {
 		t.Errorf("(%d):\n%s", code, out)
 	}
 }

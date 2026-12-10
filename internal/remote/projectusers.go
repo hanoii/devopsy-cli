@@ -903,21 +903,22 @@ fi
 `
 }
 
-// DestroyAgain is kind (report.Fix or report.Hint) offering project's --project-users remove
-// --destroy under text by server, the address a server's command takes (Session.Server,
-// ServerRef on the operator's machine), or words alone when there is none: the one way every
-// line that names a project user's destroy offers it.
-func DestroyAgain(kind func(string, ...string) report.Remedy, server, project, text, words string) report.Remedy {
-	if server == "" || !ValidName(project) {
-		return kind(words)
-	}
-	return kind(text, "devopsy @"+server+" --project-users remove "+project+" --destroy")
+// DestroyCommand is project's --project-users remove --destroy by server, the address a
+// server's command takes (Session.Server, ServerRef on the operator's machine; ServerCommand).
+func DestroyCommand(server, project string) string {
+	return ServerCommand(server, "--project-users remove "+QuoteWord(project)+" --destroy")
+}
+
+// DestroyAgain is kind (report.Fix or report.Hint) offering project's destroy (DestroyCommand)
+// under text: the one way every line that names a project user's destroy offers it.
+func DestroyAgain(kind func(string, ...string) report.Remedy, server, project, text string) report.Remedy {
+	return report.Offer(kind, text, DestroyCommand(server, project))
 }
 
 // DestroyAgainFix is the fix of a refusal over project's destroy that did not complete: run it
 // again, which completes it, then what then says ("" for nothing more).
 func DestroyAgainFix(server, project, then string) report.Remedy {
-	return DestroyAgain(report.Fix, server, project, "run its destroy again, which completes it"+then+":", "run its destroy again (--project-users remove with --destroy), which completes it"+then)
+	return DestroyAgain(report.Fix, server, project, "run the destroy again, which completes it"+then+":")
 }
 
 // DoorUserDeleteScript is a --project-users remove --destroy's host step, as root on the host

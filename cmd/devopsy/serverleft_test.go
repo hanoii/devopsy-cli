@@ -57,7 +57,7 @@ func leftSays(info remote.ServerInfo, host, ref string) []string {
 // never of the admin's own compose projects; snapshots under the snapshot root), dangling
 // anonymous volumes, a cut --destroy's directory, and a project user with no key that holds
 // environments. Without a
-// target the hints say in words what needs an address. A read that failed (the images, the
+// target the hints offer what needs an address by the server's placeholder. A read that failed (the images, the
 // volumes, what --gc's count could not read, the containers an image's use is counted from) is
 // said or leaves its lines out, never taken for none.
 func TestServerInfoLeft(t *testing.T) {
@@ -108,7 +108,7 @@ func TestServerInfoLeft(t *testing.T) {
 	gone := "| an environment removed by hand: remove what is left once none of it is needed, on the server:\n$ devopsy @vm1: --shell-host\n"
 	want := []string{
 		// Under its project's heading, never a key that widens every other.
-		"blog blog: devopsy-blog has no key and still holds:\nthe uid claims env:blog:dev\nthe volumes blog-dev_db\n| remove it with what it holds:\n$ devopsy @vm1: --project-users remove blog --destroy\n| or a key added for it (--ssh-keys with --for) takes it back",
+		"blog blog: devopsy-blog has no key and still holds:\nthe uid claims env:blog:dev\nthe volumes blog-dev_db\n| to remove the project user and what it holds:\n$ devopsy @vm1: --project-users remove blog --destroy\n| or, to keep it, add a key for it (--ssh-keys with --for)",
 		// A name of no project on the server is a project of its own, its name the line above.
 		"gone-prod : gone, no environment and no uid claim on the server, and left: containers web (exited), volumes gone-prod_db, 1 image name of its releases\n" +
 			gone + "$ docker compose -p gone-prod down\n$ docker volume rm gone-prod_db\n$ docker rmi devopsy.internal/gone-prod/web:latest",
@@ -120,7 +120,7 @@ func TestServerInfoLeft(t *testing.T) {
 		// Under the project its name starts with, the longest: shop's, though wiki has a stage-2.
 		"shop stage-2: gone, no environment and no uid claim on the server, and left: 2 image names of its releases\n" +
 			gone + "$ docker rmi app:devopsy-shop-stage-2-20261101000000 app:devopsy-shop-stage-2-s20261102000000-a1",
-		"shop eu/old: a --destroy cut off while it removed it left old.rm.123, 3.0 MB\n| run it again, which resumes it, in shop's checkout:\n$ devopsy @devopsy@vm1:eu/old --destroy",
+		"shop eu/old: a --destroy cut off while it removed it left old.rm.123, 3.0 MB\n| in shop's checkout, run the destroy again, which finishes it:\n$ devopsy @devopsy@vm1:eu/old --destroy",
 		"wiki stage: gone, no environment and no uid claim on the server, and left: 1 image name of its releases\n" + gone + "$ docker rmi app:devopsy-wiki-stage-20261101000000",
 		"gc: --gc would remove 2 one-off containers, 1 image name a project's record left, 1 old util image, 3 dangling images\n| to see their sizes, and the build cache it would remove too:\n$ devopsy @vm1: --gc --dry-run",
 		// One row each, then one line for all and one rmi of every tag, to copy at once.
@@ -140,13 +140,14 @@ func TestServerInfoLeft(t *testing.T) {
 		t.Errorf("a long gone name:\n%s", got)
 	}
 
-	// Without a target, what needs an address in words, the commands run here.
+	// Without a target, what needs an address by the server's placeholder, the commands run
+	// here.
 	local := strings.Join(leftSays(info, "", ""), "\n\n")
 	for _, w := range []string{
-		"| --gc with --dry-run, run on this server from a checkout or an alias, lists their sizes, and the build cache it would remove too",
+		"| to see their sizes, and the build cache it would remove too, with the server's address in place of {server}:\n$ devopsy @{server}: --gc --dry-run",
 		"| remove them once nothing needs them:\n$ docker rmi busybox:1.37 alpine:3 alpine:3.22",
-		"| a --destroy of shop/eu/old run again from shop's checkout resumes it",
-		"| a --project-users remove of blog with --destroy removes it with what it holds\n| or a key added for it (--ssh-keys with --for) takes it back",
+		"| in shop's checkout, run the destroy again, which finishes it, with the server's address in place of {server}:\n$ devopsy @{server}:eu/old --destroy",
+		"| to remove the project user and what it holds, with the server's address in place of {server}:\n$ devopsy @{server}: --project-users remove blog --destroy\n| or, to keep it, add a key for it (--ssh-keys with --for)",
 	} {
 		if !strings.Contains(local, w) {
 			t.Errorf("local: no %q in:\n%s", w, local)

@@ -115,6 +115,9 @@ func validPort(s string) bool {
 // ServerError refuses a server ParseServer does not take (for example
 // ssh://..., vm1:prod), and is nil for any other or none.
 func ServerError(server string) error {
+	if err := placeholderError(fmt.Sprintf("server %q:", server), server, "write"); err != nil {
+		return err
+	}
 	if _, _, ok := ParseServer(server); ok || server == "" {
 		return nil
 	}

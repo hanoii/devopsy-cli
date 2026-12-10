@@ -350,7 +350,7 @@ func projectUsersSetup(kind func(string, ...string) report.Remedy, ref string, t
 // setupOffer is the one offer of --project-users setup on ref, the server's address, its
 // placeholder with none known, its text what it does there.
 func setupOffer(kind func(string, ...string) report.Remedy, ref, text string) report.Remedy {
-	return report.Offer(kind, text, remote.Session{Server: ref}.OnServer("--project-users setup"))
+	return report.Offer(kind, text, remote.ServerCommand(ref, "--project-users setup"))
 }
 
 // processesShownWarning is the one wording, in --server-info and --project-users add, of a host
@@ -627,9 +627,10 @@ func serverInfoReport(info remote.ServerInfo, host, ref, local string, now time.
 		if info.NTPService == "yes" {
 			// Its time service runs and no server answers it: a network
 			// that blocks NTP (UDP 123) out.
+			ntp := "NTP=" + report.TimeServerPlaceholder.Word
 			fixes = []report.Remedy{
 				report.Hint("its time service runs and no time server answers (UDP 123 blocked out?); what it tried:", "timedatectl timesync-status"),
-				report.Fix("name one the network has, NTP=<host> in /etc/systemd/timesyncd.conf.d/ (or chrony's sources), as root"),
+				report.Fix(report.Naming("as root, name a time server the network has in a .conf file in /etc/systemd/timesyncd.conf.d/, under [Time] (or in chrony's sources):", ntp) + " " + ntp),
 			}
 		}
 		forAdmin(report.ClockUnsynced, []string{why}, fixes...)
@@ -1528,22 +1529,14 @@ func judgeDisk(disk remote.Disk, snapshotRoot, ref string) diskUse {
 	}
 	if has("docker") || has("containerd") {
 		// --gc, the one removal of what nothing on the server owns (old build cache, one-offs,
-		// dangling images), needs an address: on the server itself, it is words.
-		if ref == "" {
-			u.fixes = append(u.fixes, report.Fix("see what Docker takes, then remove what nothing on this server owns with --gc, run on it from a checkout or an alias:", "docker system df"))
-		} else {
-			u.fixes = append(u.fixes, report.Fix("remove what nothing on the server owns, listed first with its sizes:", "devopsy @"+ref+" --gc"))
-		}
+		// dangling images), by the server's address, its placeholder on the server itself.
+		u.fixes = append(u.fixes, report.Offer(report.Fix, "remove what nothing on the server owns, which --gc lists with its sizes before it removes anything:", remote.ServerCommand(ref, "--gc")))
 	}
 	if has("snapshots") || (has("releases") && snapshotRoot == "") {
 		u.fixes = append(u.fixes, report.Fix("remove snapshots an environment no longer needs, from its project's checkout: --snapshots lists them, --snapshots remove removes one"))
 	}
 	if len(u.fixes) == 0 {
-		if ref == "" {
-			u.fixes = append(u.fixes, report.Hint("see what takes it"))
-		} else {
-			u.fixes = append(u.fixes, report.Hint("see what takes it, on the server:", "devopsy @"+ref+" --shell-host"))
-		}
+		u.fixes = append(u.fixes, report.Offer(report.Hint, "to see what fills it, open a shell on the server:", remote.ServerCommand(ref, "--shell-host")))
 	}
 	return u
 }
@@ -1565,11 +1558,7 @@ func statusHint(host, root string, env remote.Environment) report.Remedy {
 	if env.User != "" {
 		// A project user's: its --status runs as that user, from the project's checkout, never
 		// as whoever reads this in that user's tree, where devopsy would run its programs.
-		server := report.ServerPlaceholder.Word
-		if host != "" {
-			server = remote.WithoutUser(host)
-		}
-		return report.Offer(report.Hint, "as "+env.User+", in "+project+"'s checkout:", "devopsy @"+env.User+"@"+server+":"+remote.QuoteWord(rest)+" --status")
+		return report.Offer(report.Hint, "as "+env.User+", in "+project+"'s checkout:", "devopsy @"+remote.AsUser(report.HostPlaceholder.Or(host), env.User)+remote.QuoteWord(rest)+" --status")
 	}
 	if host == "" {
 		return report.Hint("", "cd "+remote.QuoteWord(filepath.Join(root, env.Path, "current"))+" && devopsy --status")
@@ -1611,11 +1600,11 @@ func sortedKeysOf[V any](m map[string]V) []string {
 
 // setupInfoEntries are --server-info's lines on the server's setup (f): under setup, whether
 // devopsy set it up and what refuses releases there, then its items (setupItems), each not
-// devopsy's fixed by --server-setup on ref (in words without a target, ref ""). What Docker
+// devopsy's fixed by --server-setup on ref (the server's placeholder without one, ref ""). What Docker
 // (d) answers itself is said under docker (dockerAnswers), and the tools under tools, never
 // again here.
 func setupInfoEntries(f setup.Facts, d remote.DockerFacts, ref string) []remote.StatusEntry {
-	fix := report.Offer(report.Fix, "", remote.Session{Server: ref}.OnServer("--server-setup"))
+	fix := report.Offer(report.Fix, "run the server's setup:", remote.ServerCommand(ref, "--server-setup"))
 	// With every step refused, --server-setup applies nothing: the way out is the refusal's,
 	// the deploy user's by name, whose own fixes say what to run.
 	if f.NoneGoes() {
@@ -1644,7 +1633,7 @@ func setupInfoEntries(f setup.Facts, d remote.DockerFacts, ref string) []remote.
 			here = " (" + x.User + " here)"
 			record = report.Hint("to record " + x.User + " as the deploy user, run --server-setup as " + x.User)
 			if len(fix.Cmds) > 0 {
-				record = report.Hint(record.Text+":", fix.Cmds...)
+				record = report.Offer(report.Hint, record.Text+":", fix.Cmds...)
 			}
 		}
 		switch {

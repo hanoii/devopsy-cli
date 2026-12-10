@@ -88,7 +88,7 @@ func TestProjectUsersSetupYes(t *testing.T) {
 		"devopsy: added the project users' directory to " + configFile(s) + "\n",
 		"devopsy: Docker now waits for the release root's filesystem and the project users' directory before it starts\n",
 		"devopsy: " + me.Username + " sees every process from its next login\ndevopsy: | a session open now, a shared SSH connection's included, sees only its own processes until it is opened again\n",
-		"devopsy: this server is ready for project users\ndevopsy: | add each project's user with --project-users add and the project's name\n",
+		"devopsy: this server is ready for project users\ndevopsy: | add each project's user, with the project's name in place of {project}:\ndevopsy: | $ devopsy @devopsy@one: --project-users add {project}\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q (%d):\n%s", want, code, out)
@@ -195,7 +195,7 @@ func TestProjectUsersSetupRefusesWithoutWhatAddNeeds(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, code = s.run(nil, "@devopsy@one:", "--project-users", "setup", space, "--yes")
-	if code != 1 || !strings.Contains(out, "devopsy: error: release root: the release root "+s.root+" is missing\ndevopsy: | to fix it:\ndevopsy: | set the server up:\ndevopsy: | $ devopsy @devopsy@one: --server-setup\n") ||
+	if code != 1 || !strings.Contains(out, "devopsy: error: release root: the release root "+s.root+" is missing\ndevopsy: | to fix it:\ndevopsy: | run the server's setup, which makes it the deploy user's:\ndevopsy: | $ devopsy @devopsy@one: --server-setup\n") ||
 		strings.Contains(out, "ready for project users") || !unchanged() {
 		t.Errorf("no release root (%d):\n%s", code, out)
 	}

@@ -1832,13 +1832,36 @@ func parseAddress(s string) (address, error) {
 // placeholder copied unchanged (report.Placeholders), named with what goes in its place, before
 // the address's grammar reads it or ssh gets it as a server.
 func braceError(addr string) error {
-	if !strings.ContainsAny(addr, "{}") {
+	addr = "@" + addr
+	// A server's address ends with its colon already, which then parts it from the words.
+	at := addr + ":"
+	if strings.HasSuffix(addr, ":") {
+		at = addr
+	}
+	return placeholderError(at, addr, "type")
+}
+
+// BraceError is braceError for the operator's address as typed (what follows @), an
+// AddressError for a usage error: refused before anything reads it otherwise.
+func BraceError(addr string) error {
+	if err := braceError(addr); err != nil {
+		return &AddressError{err}
+	}
+	return nil
+}
+
+// placeholderError refuses s holding a brace, which no address, server or name devopsy takes
+// holds, said as at (s as its message names it, ending with its colon), a placeholder named
+// with what goes in its place, put there by verb (type, write): the one check of an address
+// typed (braceError) and a server a variable holds (ServerError).
+func placeholderError(at, s, verb string) error {
+	if !strings.ContainsAny(s, "{}") {
 		return nil
 	}
-	f := &report.Failure{Msg: "@" + addr + ": no address holds a brace"}
-	if p, ok := report.PlaceholderIn(addr); ok {
-		f.Msg = "@" + addr + ": " + p.Word + " is a placeholder"
-		f.Remedies = []report.Remedy{report.Fix("type " + p.Named + " in place of " + p.Word)}
+	f := &report.Failure{Msg: at + " no address holds a brace"}
+	if p, ok := report.PlaceholderIn(s); ok {
+		f.Msg = at + " " + p.Word + " is a placeholder"
+		f.Remedies = []report.Remedy{report.Fix(verb + " " + p.InPlace())}
 	}
 	return f
 }
@@ -2121,12 +2144,13 @@ func resolveTarget(project *Project, envs map[string]*Target, a address, addr st
 	}
 	if strict && t.Host == "" {
 		if parent {
+			line := EnvironmentVar(a.env) + "=" + report.ServerPlaceholder.Word
 			// Never the child's server: a guess could sync the wrong data.
 			return nil, noParentServer{&report.Failure{
 				Msg:     "has no server",
 				Details: []string{"devopsy reads a parent's server from variables only: it never takes it from the child's address, since the parent can live on another server"},
-				Remedies: []report.Remedy{report.Fix("set " + a.env + "'s server in .devopsy/.env, as the templates do, with the server's address in place of {server}: " + EnvironmentVar(a.env) + "={server} (or " + ServerVar + " for every environment)"),
-					report.Fix("set it for one command, before the command, with the server's address in place of {server}: " + EnvironmentVar(a.env) + "={server}")},
+				Remedies: []report.Remedy{report.Fix(report.Naming("set "+a.env+"'s server in .devopsy/.env, as the templates do:", line) + " " + line + " (or " + ServerVar + " for every environment)"),
+					report.Fix(report.Naming("set it for one command, before the command:", line) + " " + line)},
 			}}
 		}
 		return nil, noServer(addr, instance, a.env)

@@ -747,7 +747,7 @@ func TestServerInfoReport(t *testing.T) {
 	info.Disks[0].Free, info.Disks[0].Used = 4e9, 76e9
 	info.Environments = append(info.Environments, remote.Environment{Path: "shop/dev", Status: "none\t20261027110000\n"})
 	_, warnings = serverInfoSays(info, "", "", "0.54.0", now)
-	if len(warnings) != 2 || !strings.HasPrefix(fixText(warnings[0].fixes), "see what Docker takes, then remove what nothing on this server owns with --gc, run on it from a checkout or an alias:\n$ docker system df\n") ||
+	if len(warnings) != 2 || !strings.HasPrefix(fixText(warnings[0].fixes), "remove what nothing on the server owns, which --gc lists with its sizes before it removes anything, with the server's address in place of {server}:\n$ devopsy @{server}: --gc\n") ||
 		strings.Contains(fixText(warnings[0].fixes), "--shell-host") ||
 		fixText(warnings[1].fixes) != "\n$ cd /home/devopsy/shop/dev/current && devopsy --status\n" {
 		t.Errorf("local: %+v", warnings)
@@ -789,7 +789,7 @@ func TestServerInfoReport(t *testing.T) {
 		t.Errorf("json-file without max-size, judged as the logs part: %+v", warnings)
 	}
 	info.Setup.Record = ""
-	if _, warnings = serverInfoSays(info, "", "", "0.53.0", now); len(warnings) != 2 || fixText(warnings[0].fixes) != "with the server's address in place of {server}:\n$ devopsy @{server}: --server-setup\n" {
+	if _, warnings = serverInfoSays(info, "", "", "0.53.0", now); len(warnings) != 2 || fixText(warnings[0].fixes) != "run the server's setup, with the server's address in place of {server}:\n$ devopsy @{server}: --server-setup\n" {
 		t.Errorf("never set up, locally: %+v", warnings)
 	}
 
@@ -809,7 +809,7 @@ func TestServerInfoReport(t *testing.T) {
 		"              warning: mounts drop-in: /etc/systemd/system/docker.service.d/devopsy-mounts.conf differs from what devopsy writes\n" +
 		"              warning: metadata firewall: containers reach the cloud's metadata services"
 	if !strings.Contains(out, want) || strings.Count(out, "$ devopsy @vm1: --server-setup") != 1 ||
-		!strings.Contains(out[strings.Index(out, "metadata firewall"):], "\n              | to fix it:\n              | $ devopsy @vm1: --server-setup\n") {
+		!strings.Contains(out[strings.Index(out, "metadata firewall"):], "\n              | to fix it:\n              | run the server's setup:\n              | $ devopsy @vm1: --server-setup\n") {
 		t.Errorf("the setup's one fix, once:\n%s", out)
 	}
 	if len(warnings) != 5 || slices.ContainsFunc(warnings, func(w said) bool { return len(w.fixes) != 1 }) {
@@ -1041,7 +1041,7 @@ exec "$(dirname "$DOCKER_LOG")/bin/docker" "$@"
 		"\nleftovers\n",
 		"  images      busybox:1.37  4.3 MB\n              no release holds it, nor any container uses it\n              | remove it once nothing needs it, on the server:\n              | $ devopsy @devopsy@one: --shell-host\n              | $ docker rmi busybox:1.37",
 		"\n  ├─ gone     gone, no environment and no uid claim on the server, and left: containers web (exited)\n",
-		"\n  ├─ old      a --destroy cut off while it removed it left old.rm.999999999, 0 B\n  │           | run it again, which resumes it, in shop's checkout:\n  │           | $ devopsy @devopsy@one:old --destroy",
+		"\n  ├─ old      a --destroy cut off while it removed it left old.rm.999999999, 0 B\n  │           | in shop's checkout, run the destroy again, which finishes it:\n  │           | $ devopsy @devopsy@one:old --destroy",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in (%d):\n%s", want, code, out)
@@ -1358,7 +1358,7 @@ func TestServerInfoOffersNoStatusInAProjectUsersTree(t *testing.T) {
 				if strings.HasPrefix(c, "cd "+filepath.Join(tree, "prod", "current")+" ") && strings.Contains(c, "devopsy") {
 					t.Errorf("offered to whoever reads --server-info on the server, the deploy user: %s", c)
 				}
-				if c != "devopsy @devopsy-shop@{server}:prod --status" {
+				if c != "devopsy @devopsy-shop@{host}:prod --status" {
 					t.Errorf("offered for a project user's environment: %s", c)
 				}
 			}

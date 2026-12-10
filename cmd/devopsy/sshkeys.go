@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -459,14 +458,14 @@ func runSSHKeysGenerate(t *remote.Target, args []string) int {
 			hints = []report.Remedy{asDeployUser(report.Hint, "", deployUserAdds+" to "+door.UserOf(project)+"'s keys, for "+project+"'s CI", keysAdd(project, pub, true)), ci}
 		case project != "":
 			user := door.UserOf(project)
-			then := report.Offer(report.Hint, "then, to log in as "+user+" with this key, print the lines for ~/.ssh/config:", "devopsy @"+remote.AsUser(report.ServerPlaceholder.Word, user)+" --ssh-config")
+			then := report.Offer(report.Hint, "then, to log in as "+user+" with this key, print the lines for ~/.ssh/config:", "devopsy @"+remote.AsUser(report.HostPlaceholder.Word, user)+" --ssh-config")
 			if !configKeyFile(user, "", out) {
 				then = toldOnly(user, "")
 			}
 			hints = []report.Remedy{asDeployUser(report.Hint, "", deployUserAdds, keysAdd(project, pub, false)), then}
 		case restricted:
 			hints = []report.Remedy{asDeployUser(report.Hint, "", deployUserAdds+" on each server", keysAdd("", pub, true)),
-				report.Hint("or, for one project's CI, to its project user's keys instead, with --for and the project before add"), ci}
+				asDeployUser(report.Hint, "", "or, for one project's CI, the server's admin adds it to the project user's keys instead", keysAdd(report.ProjectPlaceholder.Word, pub, true)), ci}
 		default:
 			hints = append([]report.Remedy{asDeployUser(report.Hint, "", deployUserAdds+" on each server", keysAdd("", pub, false))}, offeredWhenTold(out)...)
 		}
@@ -527,11 +526,8 @@ func configKeyFile(user, host, path string) bool {
 // toldOnly is the hint for user's key at a path --ssh-config does not look for on host ("" for
 // any): ssh offers it only through an IdentityFile line of its own.
 func toldOnly(user, host string) report.Remedy {
-	text := "ssh offers it as " + user + " only when told: add an IdentityFile line for it to " + user + "'s Match block, since --ssh-config looks only for ~/.ssh/" + strings.Join(remote.KeyFiles(user, cmp.Or(host, report.HostPlaceholder.Word)), " and ~/.ssh/")
-	if host == "" {
-		text += ", with " + report.HostPlaceholder.Named + " in place of " + report.HostPlaceholder.Word
-	}
-	return report.Hint(text)
+	files := "~/.ssh/" + strings.Join(remote.KeyFiles(user, report.HostPlaceholder.Or(host)), " and ~/.ssh/")
+	return report.Hint(report.Naming("ssh offers it as "+user+" only when told: add an IdentityFile line for it to "+user+"'s Match block, since --ssh-config looks only for "+files, files))
 }
 
 // defaultKeyName is the name of a pair made for user, a project user's ("" for the deploy
@@ -612,7 +608,7 @@ func madeWithout(kind func(string, ...string) report.Remedy, text, name string) 
 // deploy user (command, what follows the address): by deploy, that user's address on the
 // server, or with no server known ("") by the server's placeholder (report.Offer).
 func asDeployUser(kind func(string, ...string) report.Remedy, deploy, way, command string) report.Remedy {
-	return report.Offer(kind, way+":", "devopsy @"+cmp.Or(deploy, report.ServerPlaceholder.Word+":")+" "+command)
+	return report.Offer(kind, way+":", remote.ServerCommand(deploy, command))
 }
 
 // keysAdd is --ssh-keys add's words for the public key file pub, a project's user's keys with

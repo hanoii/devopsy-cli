@@ -1100,7 +1100,7 @@ func applySetup(h setupHost, a setupApply) int {
 		if a.upgrade {
 			var fixes []report.Remedy
 			if setupOffered(f) {
-				fixes = append(fixes, report.Offer(report.Fix, "", remote.SessionFrom(os.Getenv).OnServer("--server-setup")))
+				fixes = append(fixes, report.Offer(report.Fix, "run the server's setup:", remote.ServerCommand(sessionServer(), "--server-setup")))
 			}
 			report.SayErr(report.WarnLevel, err, fixes...)
 			return
@@ -1792,7 +1792,7 @@ func pendingWords(parts []string, reboot bool) (state, detail string) {
 // it: a choice, never a fix. ref is the server as typed, "" where no address is known (its
 // placeholder then).
 func soonerHint(ref string) report.Remedy {
-	return report.Offer(report.Hint, "to restart Docker sooner:", remote.Session{Server: ref}.OnServer("--server-setup"))
+	return report.Offer(report.Hint, "to restart Docker sooner:", remote.ServerCommand(ref, "--server-setup"))
 }
 
 // rootLineSayer says what the root run changed (remote.SetupRootScript's), one line of the run
@@ -1959,18 +1959,15 @@ func dockerReady(nothing string) []error {
 
 // releaseRootRefusal is the release root's required item for what needs it as it is (a
 // release, --project-users add and setup): a directory of this user's (releaseRootCheck), nil
-// when it is; one --server-setup makes or gives has --server-setup on ref as its fix (in words
-// when ""), anything else the check's own.
+// when it is; one --server-setup makes or gives has --server-setup on ref as its fix (the
+// server's placeholder when ""), anything else the check's own.
 func releaseRootRefusal(root, ref string) *setup.Refusal {
 	action, refusal := releaseRootCheck(root, os.Getuid())
 	if refusal != nil || action == "" {
 		return refusal
 	}
-	r := &setup.Refusal{Item: setup.RefusalRoot, Message: rootWords(root, action), Fix: "set the server up with --server-setup first, which makes it the deploy user's"}
-	if ref != "" {
-		r.Fix, r.Command = "set the server up:", "devopsy @"+ref+" --server-setup"
-	}
-	return r
+	command := remote.ServerCommand(ref, "--server-setup")
+	return &setup.Refusal{Item: setup.RefusalRoot, Message: rootWords(root, action), Fix: report.Naming("run the server's setup, which makes it the deploy user's:", command), Command: command}
 }
 
 // releaseRootReady refuses a release root that is not a directory of this user's

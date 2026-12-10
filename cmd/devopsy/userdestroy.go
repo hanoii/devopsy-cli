@@ -188,10 +188,10 @@ func (x *userDestroy) run(list bool) int {
 }
 
 // runAgain is kind offering the operator's command (remote.CommandEnv), which a session on the
-// server carries, under text, else the destroy's own on the server (remote.Session.OnServer).
+// server carries, under text, else the destroy's own on the server (remote.DestroyCommand).
 func (x *userDestroy) runAgain(kind func(string, ...string) report.Remedy, text string) report.Remedy {
 	s := remote.SessionFrom(os.Getenv)
-	return report.Offer(kind, text, cmp.Or(s.Command, s.OnServer("--project-users remove "+x.project+" --destroy")))
+	return report.Offer(kind, text, cmp.Or(s.Command, remote.DestroyCommand(s.Server, x.project)))
 }
 
 // ready refuses, before anything, a release root that reads as not there: the entry's tree

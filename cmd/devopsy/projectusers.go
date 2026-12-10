@@ -388,7 +388,7 @@ func addProjectUser(d *remote.Door, project, who, entry, ref string) int {
 	// other's.
 	if fileExists(remote.DoorDestroyingFile(who)) {
 		report.Fail(errors.New("the destroy of "+project+"'s project user did not complete, and adding the user would undo it"),
-			remote.DestroyAgainFix(sessionServer(), project, ", then add it"))
+			remote.DestroyAgainFix(sessionServer(), project, ", then add the user"))
 		return 1
 	}
 	if fileExists(remote.DoorRemovingFile(who)) || fileExists(remote.DoorEndingFile(who)) {
@@ -662,8 +662,9 @@ func leftGroupID(group, who string) (gid int, left bool, err error) {
 // sayAdded says on l that add made project's user who, its entry at entry, or that it was there
 // already (had: its entry and its Unix user), or, gave not "", that it gave one there its id
 // gave (it had none, added before devopsy gave ids), with the ways to its keys while it has none
-// (keys), by ref, the deploy user's address as typed, or in words with none: adding a key, its
-// file being the operator's to name, then keyWays' pairs and a restricted one for CI.
+// (keys), by ref, the deploy user's address as typed, or the server's placeholder with none:
+// adding a key, its file the operator's to name (its placeholder), then keyWays' and a
+// restricted one for CI.
 func sayAdded(l *report.Logger, who, project, entry, ref string, had, keys bool, gave string) {
 	msg := "project user " + who + " for " + project + ", its entry in " + entry
 	switch {
@@ -674,8 +675,8 @@ func sayAdded(l *report.Logger, who, project, entry, ref string, had, keys bool,
 	}
 	var remedies []report.Remedy
 	if !keys {
-		// The ways to a key: each public key's file added, in words since the operator names the
-		// file, keyWays' pairs, then CI's.
+		// The ways to a key: each public key's file added, by its placeholder since the operator
+		// names the file, keyWays', then CI's.
 		remedies = append(remedies, asDeployUser(report.Hint, ref, "it has no key yet: add each person's public key", "--ssh-keys --for "+project+" add "+report.PublicKeyFilePlaceholder.Word))
 		remedies = append(remedies, keyWays(project, ref, true)...)
 		remedies = append(remedies, asDeployUser(report.Hint, ref, "or make and add a restricted key, for CI", "--ssh-keys-generate --for "+project+" --restricted"))
@@ -782,7 +783,7 @@ func removeProjectUser(d *remote.Door, project, who, entry string, end func(who 
 	// them, nothing would destroy it any more.
 	if held, err := heldBy(d, project, who); err != nil || len(held) > 0 {
 		f := &report.Failure{Msg: who + "'s keys and processes are gone, and it still holds what is under its names, which its door: users: line in " + remote.UserConfigFile() + " is the one record of",
-			Details: held, Remedies: []report.Remedy{remote.DestroyAgain(report.Fix, sessionServer(), project, "remove them with it first, by its destroy, then drop the line:", "remove them with it first, by its destroy (--project-users remove with --destroy), then drop the line")}}
+			Details: held, Remedies: []report.Remedy{remote.DestroyAgain(report.Fix, sessionServer(), project, "run its destroy first, which removes it and what it holds, then drop the line:")}}
 		if err != nil {
 			f.Err = fmt.Errorf("what it holds did not read: %w", err)
 		}

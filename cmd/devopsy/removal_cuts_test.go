@@ -466,7 +466,7 @@ func TestRemovalCutsOfADestroy(t *testing.T) {
 				for name, script := range map[string]string{"a listing": remote.KeysReadScript(who, "vm1:"), "a key's add": remote.KeysAddScript(who, "")} {
 					out := c.script(script, cutKept)
 					offered := strings.Contains(out, "devopsy: | $ devopsy @vm1: --project-users remove shop --destroy\n")
-					if !strings.Contains(out, "--destroy of "+who+"'s did not complete") || !strings.Contains(out, "run its destroy again") || !fileExists(c.destroying) || remote.KeysLeft(c.keys) ||
+					if !strings.Contains(out, "--destroy of "+who+"'s did not complete") || !strings.Contains(out, "run the destroy again") || !fileExists(c.destroying) || remote.KeysLeft(c.keys) ||
 						offered != (name == "a listing") {
 						t.Errorf("%s of its keys over a destroy:\n%s", name, out)
 					}
@@ -743,7 +743,7 @@ func TestRemovalOfAConfigUserNamesItsDestroyFirst(t *testing.T) {
 	config := filepath.Join(c.home, remote.ConfigFile)
 	write(t, config, readString(config)+"  users:\n    devopsy-shop: {project: shop, tree: "+s.tree+"}\n", 0o600)
 	out, code := runDevopsy(t, t.TempDir(), c.env(), remote.ProjectUsersFlag, "remove", "shop")
-	if code != 1 || !strings.Contains(out, "it still holds what is under its names") || !strings.Contains(out, "by its destroy (--project-users remove with --destroy), then drop the line") {
+	if code != 1 || !strings.Contains(out, "it still holds what is under its names") || !strings.Contains(out, "run its destroy first, which removes it and what it holds, then drop the line, with the server's address in place of {server}:\ndevopsy: | $ devopsy @{server}: --project-users remove shop --destroy\n") {
 		t.Errorf("holding its names (%d):\n%s", code, out)
 	}
 	if out, code := runDevopsy(t, t.TempDir(), c.env(), remote.ProjectUsersFlag, "remove", "shop", "--destroy"); code != 1 || !strings.Contains(out, "still names it") {

@@ -349,8 +349,8 @@ func readActivity(age string) (activity.Read, int) {
 	d, _ := remote.ParseAge(age)
 	r, err := activity.ReadSince(deployUserHost().path(activity.Path), time.Now().Add(-d))
 	if errors.Is(err, fs.ErrNotExist) {
-		report.Default().Say(report.ErrorLevel, "this server has no activity log ("+activity.Path+"): --server-setup makes it", nil,
-			report.Offer(report.Fix, "", remote.SessionFrom(os.Getenv).OnServer("--server-setup")))
+		report.Default().Say(report.ErrorLevel, "this server has no activity log ("+activity.Path+")", nil,
+			report.Offer(report.Fix, "run the server's setup, which makes it:", remote.ServerCommand(sessionServer(), "--server-setup")))
 		return activity.Read{}, 1
 	}
 	if err != nil {
@@ -571,8 +571,8 @@ func lineCells(e activity.Entry, loc *time.Location) []string {
 }
 
 // activityHints offers why the last release in es that did not go live cleanly failed: by its
-// log on the environment of t's address, in words on a server's (no address names a project
-// there).
+// log on the environment of t's address, by the environment's placeholder on a server's (no
+// address names a project there).
 func activityHints(t *remote.Target, es []activity.Entry) {
 	var last *activity.Line
 	for i := range es {
@@ -592,7 +592,7 @@ func activityHints(t *remote.Target, es []activity.Entry) {
 		report.Say(report.InfoLevel, what, nil, remote.SeeHint(remote.HintAddress(t), "why", "--log "+last.Release))
 		return
 	}
-	report.Info(what + " on " + last.Env + ": --log " + last.Release + " on that environment shows why")
+	report.Say(report.InfoLevel, what+" on "+last.Env, nil, report.Offer(report.Hint, "see why, from its project's checkout:", "devopsy @"+report.EnvironmentPlaceholder.Word+" --log "+last.Release))
 }
 
 // releaseFailed says whether an activation's result is one its log explains: it went wrong

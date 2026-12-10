@@ -133,7 +133,7 @@ func runCheckImages(cwd string, args []string) int {
 	}
 	if snapshot != "" && os.Getenv(remote.RestoreEnvEnv) == "" && readMark(filepath.Dir(cwd)) != nil {
 		// A marked environment refuses that release: a full restore fetches.
-		fixes = []report.Remedy{report.Offer(report.Fix, "the mark refuses a release: restore it whole, which fetches its code and images:", h.Releasing("--snapshots restore "+snapshot))}
+		fixes = []report.Remedy{report.Offer(report.Fix, "the mark refuses a release, so restore the snapshot whole, which brings its code back and fetches the images:", h.Releasing("--snapshots restore "+snapshot))}
 	}
 	report.Fail(&report.Failure{
 		Msg:      "the variables now need another image than the release fetched, and only a release fetches one",

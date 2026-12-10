@@ -1040,7 +1040,7 @@ func (l *lenientWriter) Write(p []byte) (int, error) {
 // restoreRemedies are a restore mark's ways out, as commands that work
 // copied (the environment's address).
 func restoreRemedies(cwd, id string) []report.Remedy {
-	return remote.RestoreFixes(cmp.Or(sessionHint(cwd).Hint, report.EnvironmentPlaceholder.Word), id, projectVar(cwd, "DEVOPSY_PARENT") != "")
+	return remote.RestoreFixes(report.EnvironmentPlaceholder.Or(sessionHint(cwd).Hint), id, projectVar(cwd, "DEVOPSY_PARENT") != "")
 }
 
 // snapshotRestored completes a restore once its run step went through:

@@ -461,7 +461,7 @@ func volumeEntries(f setup.Facts, ref, key string) []remote.StatusEntry {
 			}
 		default:
 			lines = append(lines, candidateWords(c))
-			hints = append(hints, report.Offer(report.Hint, "to keep releases on "+c.MountPoint+":", remote.Session{Server: ref}.OnServer("--server-setup --root "+remote.QuoteWord(c.MountPoint))))
+			hints = append(hints, report.Offer(report.Hint, "to keep releases on "+c.MountPoint+":", remote.ServerCommand(ref, "--server-setup --root "+remote.QuoteWord(c.MountPoint))))
 		}
 	}
 	e := remote.StatusEntry{Level: remote.StatusInfo, Key: "volumes", Lines: lines, Remedies: hints}

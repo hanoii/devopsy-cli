@@ -22,4 +22,29 @@ func TestOfferNamesItsPlaceholders(t *testing.T) {
 			t.Errorf("%q %q: %+v, want text %q", c.text, c.cmds, r, c.want)
 		}
 	}
+	// A text that shows the line itself (no colon before a command) names its placeholders
+	// without one.
+	if got := Naming("ssh looks only for ~/.ssh/shop@{host}", "~/.ssh/shop@{host}"); got != "ssh looks only for ~/.ssh/shop@{host}, with the server's host in place of {host}" {
+		t.Errorf("no colon: %q", got)
+	}
+}
+
+// A placeholder stands after @ as its address would, a server's with the colon a server named
+// alone takes, and never where the address is known.
+func TestPlaceholderStandsForAnAddress(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		p             Placeholder
+		address, want string
+	}{
+		{ServerPlaceholder, "", "{server}:"},
+		{ServerPlaceholder, "devopsy@vm1:", "devopsy@vm1:"},
+		{EnvironmentPlaceholder, "", "{environment}"},
+		{EnvironmentPlaceholder, "vm1:prod", "vm1:prod"},
+		{HostPlaceholder, "", "{host}"},
+	} {
+		if got := c.p.Or(c.address); got != c.want {
+			t.Errorf("%s.Or(%q) = %q, want %q", c.p.Word, c.address, got, c.want)
+		}
+	}
 }

@@ -78,9 +78,9 @@ func TestCheckDeployUser(t *testing.T) {
 	if !errors.As(err, &f) || len(f.Remedies[0].Cmds) != 1 || f.Remedies[0].Cmds[0] != "devopsy @deploy@vm1:5369: --server-info" {
 		t.Errorf("an alias: %#v", err)
 	}
-	// Without the session's host, the way out in words.
+	// Without the session's host, by the host's placeholder, which the text names.
 	err = checkDeployUser(recordAt(t, setup.DeployUserText("deploy")), me, no, remote.Session{})
-	if !errors.As(err, &f) || len(f.Remedies[0].Cmds) != 0 || !strings.Contains(f.Remedies[0].Text, "as deploy") {
+	if !errors.As(err, &f) || len(f.Remedies[0].Cmds) != 1 || f.Remedies[0].Cmds[0] != "devopsy @deploy@{host}: --server-info" || !strings.Contains(f.Remedies[0].Text, report.HostPlaceholder.InPlace()) {
 		t.Errorf("no host: %#v", err)
 	}
 	// A record that names no one: W0010, with why (its cause, said as its detail) and the fix as

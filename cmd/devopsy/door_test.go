@@ -2165,8 +2165,8 @@ func TestDoorJudgeTakesTheValuesAsItsStartDoes(t *testing.T) {
 // reads it (the same content is no warning), keeping no copy; only the services the verb names
 // are compared, only in containers of the file's compose name; no other verb says it; and a
 // compare that fails loses only the warning, never the verb. The release is offered as a
-// command by the address the caller's session carries, in words without one or with one that
-// is no address, and what the session carries never reaches the refusals' log. In a helper
+// command by the address the caller's session carries, by the environment's placeholder without
+// one or with one that is no address, and what the session carries never reaches the refusals' log. In a helper
 // process (doorComposeHelper), since the door execs compose, here the fake docker.
 func TestDoorWarnsOfACopyARestartKeeps(t *testing.T) {
 	t.Parallel()

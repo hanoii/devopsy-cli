@@ -5225,7 +5225,9 @@ func TestSyncCloneSaysTheDoorsLines(t *testing.T) {
 // A parent released while a sync waited for it (its data's history moved between the sync's
 // preflight and its push) refuses the push before anything is written, and the sync ends on
 // that one error, with the sync again as its fix: nothing copied, the child back as it was.
-// The push script's own refusals alike.
+// With no command the session carries (one past its cap), the fix is the sync by the child's
+// address the push knows (childHint), never a placeholder. The push script's own refusals
+// alike.
 func TestSyncParentReleasedMeanwhile(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
@@ -5239,6 +5241,12 @@ func TestSyncParentReleasedMeanwhile(t *testing.T) {
 	if code != 1 || strings.Count(out, "devopsy: error: ") != 1 || !strings.Contains(out, "devopsy: error: @devopsy@one:prod's data changed while this sync waited (a release of it, a restore or an import): nothing copied\n") ||
 		!strings.Contains(out, "devopsy: | sync again:\ndevopsy: | $ devopsy @dev --sync --yes\n") || fileExists(filepath.Join(s.root, "shop", "dev", remote.SyncIncompleteFile)) {
 		t.Errorf("a sync whose parent was released meanwhile (%d):\n%s", code, out)
+	}
+	long := "UserKnownHostsFile=/dev/null/" + strings.Repeat("x", 2100)
+	moved = "printf '%s\\tdb\\tforced\\tx\\tsha256:another\\t\\t\\t\\n' 2 >> " + history
+	out, code = s.run([]string{"FAKE_BEFORE_PUSH=" + moved}, "--ssh-option", long, "@dev", "--sync", "--yes")
+	if code != 1 || !strings.Contains(out, "devopsy: | sync again:\ndevopsy: | $ devopsy @dev --sync\n") {
+		t.Errorf("a sync whose parent was released meanwhile, no command carried (%d):\n%s", code, out)
 	}
 	// The push's own refusals before anything is written (here a mark the parent got
 	// meanwhile) end it on their one error too.

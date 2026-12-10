@@ -899,11 +899,11 @@ func applyDoorSetup(h setupHost, dir string, said []string, ref string) int {
 		report.Error("this server is not ready for project users", waits...)
 	}
 	if !refused && failures == 0 {
-		// The first project user's add, offered only while there is none, in words: the
-		// project's name is the operator's to choose.
+		// The first project user's add, offered only while there is none, by the project's
+		// placeholder: its name is the operator's to choose.
 		var hints []report.Remedy
 		if d, err := remote.ServerDoor(); err == nil && (d == nil || len(d.Users) == 0) {
-			hints = append(hints, report.Hint("add each project's user with --project-users add and the project's name"))
+			hints = append(hints, report.Offer(report.Hint, "add each project's user:", remote.ServerCommand(sessionServer(), "--project-users add "+report.ProjectPlaceholder.Word)))
 		}
 		report.Say(report.InfoLevel, "this server is ready for project users", nil, hints...)
 	}

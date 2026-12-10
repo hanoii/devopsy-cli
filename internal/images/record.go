@@ -1,7 +1,6 @@
 package images
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -416,5 +415,5 @@ func again(flag string, svcs []string) string {
 // fix is a fix offering devopsy @<address> <args> under text, the environment's placeholder
 // in place of an address unknown (report.Offer).
 func (s *Set) fix(text, args string) report.Remedy {
-	return report.Offer(report.Fix, text, "devopsy @"+cmp.Or(s.Address, report.EnvironmentPlaceholder.Word)+" "+args)
+	return report.Offer(report.Fix, text, "devopsy @"+report.EnvironmentPlaceholder.Or(s.Address)+" "+args)
 }

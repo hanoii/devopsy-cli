@@ -63,6 +63,11 @@ func runRemote(cwd string, args []string, verbose int) int {
 	if err := cli.LoneUnknownFlag(args[1:]); err != nil {
 		return failErr(err)
 	}
+	// A placeholder copied unchanged is named as one, before what the address lacks for the
+	// command.
+	if err := remote.BraceError(addr); err != nil && !help {
+		return failErr(&cli.ExitError{Code: cli.UsageCode, Err: err})
+	}
 	load := remote.LoadTarget
 	serverOnly := false
 	switch {
