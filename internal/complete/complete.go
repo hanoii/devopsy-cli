@@ -144,7 +144,7 @@ func completeLocal(cwd, projectDir string, words []string, environ []string) Res
 	case first == "--ssh-keys-generate":
 		// A name and --out's file are the user's to type; --for adds the key to a server, only
 		// after an address.
-		if (len(given) > 0 && given[len(given)-1] == "--out") || !strings.HasPrefix(cur, "-") {
+		if after(given, "--out") || !strings.HasPrefix(cur, "-") {
 			return none
 		}
 		return options(given, cur, restrictedCandidate, outCandidate)
@@ -191,7 +191,7 @@ func completeLocal(cwd, projectDir string, words []string, environ []string) Res
 		return flagsOnly(given, cur, Candidate{"--yes", "do not ask first", GroupDevopsy})
 	case first == "--probe":
 		// --ip's address and the hosts are the user's to type.
-		if (len(given) > 0 && given[len(given)-1] == "--ip") || !strings.HasPrefix(cur, "-") {
+		if after(given, "--ip") || !strings.HasPrefix(cur, "-") {
 			return none
 		}
 		return options(given, cur, Candidate{"--ip", "the server's address, which each host should point at", GroupDevopsy})
@@ -226,7 +226,7 @@ func completeLocal(cwd, projectDir string, words []string, environ []string) Res
 // (onTarget) --resolved and --accept-image (a service).
 func dataFlags(projectDir string, words []string, cur string, onTarget bool) Result {
 	given := words[1 : len(words)-1]
-	if onTarget && words[0] == "--import" && len(given) > 0 && given[len(given)-1] == "--accept-image" {
+	if onTarget && words[0] == "--import" && after(given, "--accept-image") {
 		return shellServices(projectDir, cur)
 	}
 	var list []Candidate
@@ -250,6 +250,12 @@ func options(given []string, cur string, list ...Candidate) Result {
 		}
 	}
 	return filter(r, cur)
+}
+
+// after says the last word given is one of flags: the word typed is that flag's value, the
+// user's to type or a list of its own.
+func after(given []string, flags ...string) bool {
+	return len(given) > 0 && slices.Contains(flags, given[len(given)-1])
 }
 
 // flagsOnly is options while every word given is one of list, else nothing: a flag whose words
@@ -384,7 +390,7 @@ func remoteWords(cwd, projectDir string, words []string, user bool, environ []st
 	switch words[0] {
 	case "--release", "--release-sync", "--release-no-sync", "--rollback":
 		// It takes no command: its steps are in config.yaml.
-		if len(given) > 0 && given[len(given)-1] == "--accept-image" {
+		if after(given, "--accept-image") {
 			return shellServices(projectDir, cur)
 		}
 		for i := 0; i < len(given); i++ {
@@ -410,9 +416,9 @@ func remoteWords(cwd, projectDir string, words []string, user bool, environ []st
 		return activityWords(words, cur)
 	case "--server-setup":
 		// --root takes a directory on the server, which nothing here can list.
-		if i := slices.Index(given, "--root"); i >= 0 && i == len(given)-1 {
+		if after(given, "--root") {
 			return none
-		} else if i >= 0 {
+		} else if i := slices.Index(given, "--root"); i >= 0 {
 			given = slices.Delete(slices.Clone(given), i+1, i+2)
 		}
 		return flagsOnly(given, cur, Candidate{"--yes", "keep what someone changed, restart Docker only with no container running", GroupDevopsy},
@@ -440,14 +446,14 @@ func remoteWords(cwd, projectDir string, words []string, user bool, environ []st
 		return none
 	case "--ssh-keys-generate":
 		// A name, --for's project and --out's file are the user's to type.
-		if (len(given) > 0 && (given[len(given)-1] == "--for" || given[len(given)-1] == "--out")) || !strings.HasPrefix(cur, "-") {
+		if after(given, "--for", "--out") || !strings.HasPrefix(cur, "-") {
 			return none
 		}
 		return options(given, cur, forCandidate, restrictedCandidate, outCandidate)
 	case "--ssh-keys":
 		// --for <project> goes anywhere, its project the user's to type.
 		forGiven := slices.Contains(given, "--for")
-		if len(given) > 0 && given[len(given)-1] == "--for" {
+		if after(given, "--for") {
 			return none
 		} else if i := slices.Index(given, "--for"); i >= 0 {
 			given = slices.Delete(slices.Clone(given), i, i+2)
@@ -487,7 +493,7 @@ func remoteWords(cwd, projectDir string, words []string, user bool, environ []st
 		switch words[1] {
 		case "restore":
 			// --accept-image, which takes services, only with --no-code.
-			if given[len(given)-1] == "--accept-image" {
+			if after(given, "--accept-image") {
 				return shellServices(projectDir, cur)
 			}
 			list := []Candidate{{"--no-code", "the data alone, under the current release", GroupDevopsy}}
@@ -501,7 +507,7 @@ func remoteWords(cwd, projectDir string, words []string, user bool, environ []st
 		}
 		return none
 	case "--sync", "--reset":
-		if len(given) > 0 && given[len(given)-1] == "--accept-image" {
+		if after(given, "--accept-image") {
 			return shellServices(projectDir, cur)
 		}
 		return options(given, cur, Candidate{"--accept-image", "run a database's own image on the copy, its history over", GroupDevopsy},
@@ -713,7 +719,7 @@ func serversOnly(r Result) int {
 // the borders' flags, each once.
 func activityWords(words []string, cur string) Result {
 	given := words[1 : len(words)-1]
-	if len(given) > 0 && given[len(given)-1] == "--since" {
+	if after(given, "--since") {
 		return Result{Directive: DirectiveNoFileComp}
 	}
 	list := []Candidate{{"--since", "how far back to read: days (7d) or a duration (36h, 90m)", GroupDevopsy}, {"--follow", "then each line as it is written, until interrupted", GroupDevopsy}}
