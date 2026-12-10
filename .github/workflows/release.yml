@@ -5,7 +5,7 @@ on:
     tags: ['v*']
 
 permissions:
-  contents: write
+  contents: read
 
 # GitHub has delivered the same tag push several times (v0.5.0, v0.6.0): runs
 # for a tag queue instead of racing on the uploads.
@@ -14,15 +14,17 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
+  # UPGRADE-NEXT.md opens the release as its "Before you upgrade" section, read against the
+  # latest release GitHub published (a tag whose release failed published none); checked
+  # before the tests, so steps an earlier release did fail the tag at once.
+  header:
     runs-on: ubuntu-latest
+    outputs:
+      args: ${{ steps.header.outputs.args }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      # UPGRADE-NEXT.md opens the release as its "Before you upgrade" section, read against the
-      # latest release GitHub published (a tag whose release failed published none); checked
-      # before the tests, so steps an earlier release did fail the tag at once.
       - id: header
         env:
           GH_TOKEN: ${{ github.token }}
@@ -30,14 +32,27 @@ jobs:
           published=$(gh release view --json tagName --jq .tagName)
           header=$(scripts/release-header "$GITHUB_REF_NAME" "$published")
           echo "args=${header:+--release-header $header}" >> "$GITHUB_OUTPUT"
+  # The tag's commit tested by ci.yml's own jobs, every share on Linux and
+  # macOS: the suite is defined once, and its split keeps each job within
+  # go test's timeout.
+  test:
+    needs: header
+    uses: ./.github/workflows/ci.yml
+  release:
+    needs: [header, test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      # 16 tests at once, as ci.yml runs the scripts' tests: they mostly wait.
-      - run: go test -count=1 -parallel 16 ./...
       - uses: goreleaser/goreleaser-action@v7
         with:
           version: '~> v2'
-          args: release --clean ${{ steps.header.outputs.args }}
+          args: release --clean ${{ needs.header.outputs.args }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

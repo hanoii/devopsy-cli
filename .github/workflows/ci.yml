@@ -1,11 +1,14 @@
 name: ci
 
-# Every pushed branch, so a branch's checks run here while its work goes on; by hand at any ref.
+# Every pushed branch, so a branch's checks run here while its work goes on; by hand at any ref;
+# and called by release.yml, which tests a tag with these jobs, in its run and under its
+# concurrency, with a token no wider than both workflows' permissions.
 on:
   push:
     branches: ["**"]
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read

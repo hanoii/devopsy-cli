@@ -207,6 +207,7 @@ docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:stable -s sh install.
 
 - `scripts/check` runs the checks by tier: `affected`, the default, while building and before each commit, runs the tests whose names match the branch's changed files, and the patterns given as arguments; `full`, the command above, for a change every script test shares (a TestMain, the fakes, `internal/report`, `internal/testfile`, the scripts' prelude) and before a release; `macos`; `e2e`; the last three take one lock for the machine.
 - CI (`ci.yml`) runs them on every pushed branch, on Linux (with zsh and fish for completion, the race detector and shellcheck) and on macOS, `cmd/devopsy` as shares of its tests (`scripts/test-shard`), each job's times in its summary and an artifact (`scripts/test-times`).
+- `ci.yml` is the one definition of the suite, and every other workflow that tests the code calls it (`workflow_call`, as `release.yml` does) rather than run tests of its own: a copy falls behind when the suite's jobs change.
 - macOS, where owners are never checked and there is no GNU `tail`, runs on this machine only to debug a failure CI found there, alone (`scripts/check macos`).
 - `TestActivationCuts` (`DEVOPSY_TEST_CUTS=1`, on Linux, nightly in `e2e.yml` as two shares side by side, `DEVOPSY_TEST_CUTS=<k>/<n>`) runs for a change to an activation's order or failure paths on GitHub, started on the branch (`gh workflow run e2e.yml --ref <branch>`): it cuts each docker call in turn, too slow for every run.
 - `TestBuildxSaysARegistrysWords` (`DEVOPSY_TEST_BUILDX=1`, nightly in `e2e.yml`) runs by hand for a change to how the door reads buildx's words (`refusalFrame`), and every test gated on a `DEVOPSY_TEST_*` variable runs in a workflow (`TestEveryGatedTestRunsInAWorkflow`): a gate no workflow sets is a test that never runs.
@@ -230,7 +231,7 @@ docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:stable -s sh install.
 
 ## Releasing devopsy
 
-- Tag `vX.Y.Z` on `main` and push the tag: the release workflow (`release.yml`) tests, and GoReleaser (`.goreleaser.yaml`) publishes the binaries and `checksums.txt`.
+- Tag `vX.Y.Z` on `main` and push the tag: the release workflow (`release.yml`) checks `UPGRADE-NEXT.md`, runs `ci.yml`'s jobs on the tag, macOS's included, and once they all pass GoReleaser (`.goreleaser.yaml`) publishes the binaries and `checksums.txt`.
 - A change that needs a manual step before or after upgrading (for example a config key to rewrite, a package to install, `--project-users add` again) writes that step in `UPGRADE-NEXT.md` in the commit that makes it, and a change of behavior alone (for example an exit code, a message, a new refusal) writes none: the file is the whole "Before you upgrade" section the next release opens with (`scripts/release-header`, `release.yml`), the changelog lists only commit subjects, and a server upgraded without the step breaks.
 - Every change keeps `UPGRADE-NEXT.md` one section in order, merging its step into an earlier one on the same thing (for example a setting, a server or a command) and removing a step it makes needless: an admin reads it once, before upgrading.
 - A branch rebased across a release keeps in `UPGRADE-NEXT.md` only the steps of changes that release did not carry.
