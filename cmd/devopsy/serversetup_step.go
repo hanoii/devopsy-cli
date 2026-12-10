@@ -362,12 +362,12 @@ func readSetupAt(h setupHost, hd hostDocker, proposed string) (setupRead, error)
 		}
 	}
 
-	f.Files = append(f.Files, fileFact(h, setup.ItemBuffers, setup.SysctlFile, setup.SysctlText()))
-	for _, k := range setup.BufferKeys {
-		live, _ := os.ReadFile(h.path(setup.BufferPath(k)))
+	f.Files = append(f.Files, fileFact(h, setup.ItemSysctls, setup.SysctlFile, setup.SysctlText()))
+	for _, c := range setup.Sysctls {
+		live, _ := os.ReadFile(h.path(setup.SysctlPath(c.Key)))
 		n, _ := strconv.ParseInt(strings.TrimSpace(string(live)), 10, 64)
-		ok, err := setup.BufferAtLeast(string(live))
-		f.Buffers = append(f.Buffers, setup.BufferFact{Key: k, Live: n, Low: err != nil || !ok})
+		ok, err := c.Met(string(live))
+		f.Sysctls = append(f.Sysctls, setup.SysctlFact{Key: c.Key, Live: n, Min: c.Min, Low: err != nil || !ok})
 	}
 	d, err := remote.ServerDoor()
 	if err != nil {
@@ -1295,7 +1295,7 @@ func applySetup(h setupHost, a setupApply) int {
 		return changes
 	}
 	sysctlText, dropinText := "", ""
-	if file(setup.ItemBuffers) && f.Goes(setup.StepBuffers) {
+	if file(setup.ItemSysctls) && f.Goes(setup.StepSysctls) {
 		sysctlText = setup.SysctlText()
 	}
 	if file(setup.ItemMounts) && f.Goes(setup.StepMounts) {
@@ -1305,7 +1305,7 @@ func applySetup(h setupHost, a setupApply) int {
 	if file(setup.ItemDeployUser) && f.Goes(setup.StepDeployUser) {
 		deployText = setup.DeployUserText(loginOn(h).name)
 	}
-	raise := f.Goes(setup.StepBuffers) && slices.ContainsFunc(f.Buffers, func(b setup.BufferFact) bool { return b.Low })
+	raise := f.Goes(setup.StepSysctls) && slices.ContainsFunc(f.Sysctls, func(b setup.SysctlFact) bool { return b.Low })
 	give := !a.upgrade && f.RootAction != "" && f.Goes(setup.StepRoot)
 	// A restart only for what Docker has to take, as read under the lock: daemon.json put by
 	// this run, or a change it has not taken yet.
@@ -1491,14 +1491,14 @@ func applySetup(h setupHost, a setupApply) int {
 		}
 	}
 	for _, x := range again.facts.Files {
-		if !x.InSync && (x.Item == setup.ItemBuffers && sysctlText != "" || x.Item == setup.ItemMounts && dropinText != "" || x.Item == setup.ItemDeployUser && deployText != "" ||
+		if !x.InSync && (x.Item == setup.ItemSysctls && sysctlText != "" || x.Item == setup.ItemMounts && dropinText != "" || x.Item == setup.ItemDeployUser && deployText != "" ||
 			x.Item == setup.ItemRotation && act.rotated) {
 			left = append(left, x.Path+" still differs from what devopsy writes")
 		}
 	}
-	for _, b := range again.facts.Buffers {
+	for _, b := range again.facts.Sysctls {
 		if b.Low && raise {
-			left = append(left, fmt.Sprintf("%s is %d, below %d, until a reboot loads %s", b.Key, b.Live, setup.BufferSize, setup.SysctlFile))
+			left = append(left, fmt.Sprintf("%s is %d, below %d, until a reboot loads %s", b.Key, b.Live, b.Min, setup.SysctlFile))
 		}
 	}
 	if a := again.facts.Activity; act.log && a != nil {
@@ -1673,7 +1673,7 @@ func scriptExit(err error) bool {
 }
 
 // setupRun is remote.SetupRootScript's root run with its arguments: the host's network and
-// NET_ADMIN for the live buffers (sysctl), its pid namespace for systemctl (systemd refuses a
+// NET_ADMIN for the live kernel settings (sysctl), its pid namespace for systemctl (systemd refuses a
 // peer it cannot see), writing the host's files.
 func setupRun(args ...string) hostRun {
 	return hostRun{Write: true, Network: true, PID: true, NetAdmin: true, Script: remote.SetupRootScript, Args: args}
@@ -1826,7 +1826,7 @@ func rootLineSayer(parts []string) func(string) bool {
 		case remote.SetupGave:
 			report.Info("gave the release root " + rest + " to " + who)
 		case remote.SetupRaised:
-			report.Info(fmt.Sprintf("raised %s to %d", rest, setup.BufferSize))
+			report.Info("raised " + rest)
 		case remote.SetupQueued:
 			report.Info("restarting Docker")
 		case remote.SetupMarked:

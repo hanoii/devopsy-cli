@@ -289,7 +289,7 @@ by whatever takes the image lock next, is a `fetch-recovered` note.
 | `leftover-emptied` | a note, when `--destroy --purge` empties such a directory that stays, since the directory it is in is not the deploy user's, its `env` and `changed` as `leftover-removed`'s | `<level> emptied of its .env: no environment is left in it, and it stays, in a directory not this user's` |
 
 `changed` names the setup's items as `--server-setup` shows them (for
-example `socket buffers`, `daemon.json's logs`, `Docker's restart`).
+example `kernel settings`, `daemon.json's logs`, `Docker's restart`).
 
 A reader shows the words of a kind it does not know, from a rotated file
 of another version.

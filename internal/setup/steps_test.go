@@ -13,7 +13,7 @@ import (
 // releases need, none; the deploy user's record naming another user every one.
 func TestStepsBlockedByRefusals(t *testing.T) {
 	t.Parallel()
-	all := []Step{StepDeployUser, StepRoot, StepBuffers, StepMounts, StepParts, StepRestart, StepActivity, StepRotation, StepFirewall}
+	all := []Step{StepDeployUser, StepRoot, StepSysctls, StepMounts, StepParts, StepRestart, StepActivity, StepRotation, StepFirewall}
 	for _, c := range []struct {
 		name    string
 		f       Facts
@@ -68,7 +68,7 @@ func TestChangesCountsTheStepsThatGo(t *testing.T) {
 // beside its own refusal; one whose difference is known and none counts as nothing.
 func TestChangingCountsWhatARefusalHides(t *testing.T) {
 	t.Parallel()
-	mounts := Facts{Refusals: []Refusal{{Item: RefusalRoot, Stops: RefusalMountsPath}}, Files: []FileFact{{Item: ItemBuffers, InSync: true}}}
+	mounts := Facts{Refusals: []Refusal{{Item: RefusalRoot, Stops: RefusalMountsPath}}, Files: []FileFact{{Item: ItemSysctls, InSync: true}}}
 	if !slices.Equal(mounts.Stopped(), []string{string(StepMounts)}) {
 		t.Errorf("a root no unit holds: %v", mounts.Stopped())
 	}

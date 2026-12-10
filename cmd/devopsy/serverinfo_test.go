@@ -504,8 +504,13 @@ func TestServerInfoReport(t *testing.T) {
 		}, "", "/etc/systemd/system/docker.service.d/devopsy-mounts.conf does not exist yet|devopsy @vm1: --server-setup"},
 		{"setup buffer", func(i *remote.ServerInfo) {
 			i.Setup = setUp("")
-			i.Setup.Buffers[0].Live, i.Setup.Buffers[0].Low = 212992, true
+			i.Setup.Sysctls[0].Live, i.Setup.Sysctls[0].Low = 212992, true
 		}, "", "net.core.rmem_max is 212992, below 7500000|devopsy @vm1: --server-setup"},
+		{"setup nonlocal bind", func(i *remote.ServerInfo) {
+			i.Setup = setUp("")
+			n := len(i.Setup.Sysctls) - 1
+			i.Setup.Sysctls[n].Live, i.Setup.Sysctls[n].Low = 0, true
+		}, "", "net.ipv4.ip_nonlocal_bind is 0, below 1|devopsy @vm1: --server-setup"},
 		{"setup pending", func(i *remote.ServerInfo) { i.Setup = setUp(""); i.Setup.Pending = true }, "", "Docker: needs a restart to take daemon.json\nit waits for Docker's next restart, whoever makes it|to restart Docker sooner:\n$ devopsy @vm1: --server-setup"},
 		{"setup firewall", func(i *remote.ServerInfo) {
 			i.Setup = setUp("")
@@ -800,7 +805,7 @@ func TestServerInfoReport(t *testing.T) {
 	out, warnings = serverInfoSays(info, "vm1", "vm1:", "0.53.0", now)
 	want := "  setup       warning: never set up by devopsy: --upgrade applies nothing here\n" +
 		"              warning: Docker: Docker has no compose plugin\n              | to fix it:\n              | install Docker's compose plugin\n" +
-		"              warning: socket buffers: /etc/sysctl.d/90-devopsy-net.conf differs from what devopsy writes\n" +
+		"              warning: kernel settings: /etc/sysctl.d/90-devopsy-net.conf differs from what devopsy writes\n" +
 		"              warning: mounts drop-in: /etc/systemd/system/docker.service.d/devopsy-mounts.conf differs from what devopsy writes\n" +
 		"              warning: metadata firewall: containers reach the cloud's metadata services"
 	if !strings.Contains(out, want) || strings.Count(out, "$ devopsy @vm1: --server-setup") != 1 ||
@@ -1466,13 +1471,13 @@ func TestServerInfoReadsNoTreeOfARemovedProjectUser(t *testing.T) {
 // action rootAction.
 func setUp(rootAction string) *setup.Facts {
 	f := &setup.Facts{Root: "/home/devopsy", RootAction: rootAction, Record: "/home/devopsy/.config/devopsy/server.yaml",
-		Files: []setup.FileFact{{Item: setup.ItemBuffers, Path: setup.SysctlFile, InSync: true}, {Item: setup.ItemMounts, Path: setup.MountsDropIn, InSync: true},
+		Files: []setup.FileFact{{Item: setup.ItemSysctls, Path: setup.SysctlFile, InSync: true}, {Item: setup.ItemMounts, Path: setup.MountsDropIn, InSync: true},
 			{Item: setup.ItemDeployUser, Path: setup.DeployUserFile, InSync: true}}}
 	for _, p := range setup.Parts {
 		f.Parts = append(f.Parts, setup.PartFact{Name: p.Name, State: setup.InSync, Observed: p.Want, Want: p.Want})
 	}
-	for _, k := range setup.BufferKeys {
-		f.Buffers = append(f.Buffers, setup.BufferFact{Key: k, Live: setup.BufferSize})
+	for _, c := range setup.Sysctls {
+		f.Sysctls = append(f.Sysctls, setup.SysctlFact{Key: c.Key, Live: c.Min, Min: c.Min})
 	}
 	return f
 }

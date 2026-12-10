@@ -296,7 +296,7 @@ what `config.yaml` sets.
 - A new server is set up for devopsy as its deploy user with
   `devopsy @devopsy@<server>: --server-setup` (`--yes` asks nothing; a refusal stops only what needs it, the rest applied, exit 1; on a fresh server it asks where releases live, the home or a volume mounted at boot, a volume named as `releases: root`; `--root <dir>` answers it with no question, for `--yes` and CI):
   Docker's `daemon.json` (rotated logs, live-restore, address pools),
-  socket buffers, the release root, Docker waiting at boot for its
+  kernel settings (socket buffers, binding an address not up yet), the release root, Docker waiting at boot for its
   mounts, and containers on Docker's bridges kept off the cloud's
   metadata services, the door's chains with it where `door:` is set
   (`firewall: metadata: allow` in the deploy user's config turns it off,

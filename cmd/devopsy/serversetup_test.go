@@ -55,8 +55,13 @@ func setupServer(t *testing.T) (*syncSetup, string) {
 		t.Fatal(err)
 	}
 	write(t, filepath.Join(host, "invocation"), "inv1\n", 0o644)
-	for _, k := range setup.BufferKeys {
-		write(t, filepath.Join(host, setup.BufferPath(k)), "212992\n", 0o644)
+	// The kernel's defaults, each below devopsy's.
+	for _, c := range setup.Sysctls {
+		live := "212992\n"
+		if c.Min == 1 {
+			live = "0\n"
+		}
+		write(t, filepath.Join(host, setup.SysctlPath(c.Key)), live, 0o644)
 	}
 	write(t, filepath.Join(host, "docker-info.json"), `{"Name":"`+name+`","LoggingDriver":"json-file","LiveRestoreEnabled":false,"DockerRootDir":"/var/lib/docker","SecurityOptions":["name=seccomp"]}`, 0o644)
 	write(t, filepath.Join(host, "docker-info.after"), `{"Name":"`+name+`","LoggingDriver":"local","LiveRestoreEnabled":true,"DockerRootDir":"/var/lib/docker","DefaultAddressPools":[{"Base":"172.16.0.0/12","Size":24},{"Base":"192.168.0.0/16","Size":24}]}`, 0o644)
@@ -183,7 +188,7 @@ func readRecordOf(t *testing.T, s *syncSetup) map[string]setup.Entry {
 }
 
 // --server-setup --yes on a fresh server, in two sessions: the deploy user recorded, the
-// release root made, every part of daemon.json put and recorded, the buffers' file and live
+// release root made, every part of daemon.json put and recorded, the kernel settings' file and live
 // values, the mounts drop-in, and Docker restarted with no container running, confirmed by its
 // InvocationID and docker info. A second run changes nothing and opens no second session.
 func TestServerSetupYes(t *testing.T) {
@@ -192,7 +197,7 @@ func TestServerSetupYes(t *testing.T) {
 	me := currentLogin().name
 	out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes")
 	for _, want := range []string{"release root", me + " is now this server's deploy user (" + setup.DeployUserFile + ")", "made the release root " + s.root, "wrote " + setup.DaemonFile + ": logs, live-restore, default-address-pools",
-		"wrote " + setup.SysctlFile, "raised net.core.rmem_max to 7500000", "wrote " + setup.MountsDropIn, "this server is set up by devopsy now"} {
+		"wrote " + setup.SysctlFile, "raised net.core.rmem_max to 7500000", "raised net.ipv4.ip_nonlocal_bind to 1", "wrote " + setup.MountsDropIn, "this server is set up by devopsy now"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q (%d):\n%s", want, code, out)
 		}
@@ -661,7 +666,7 @@ func TestPlanSetup(t *testing.T) {
 	other := `{"default-address-pools":[]}`
 	facts := func(record string, running int, pending bool, states ...setup.State) setup.Facts {
 		f := setup.Facts{Root: "/srv", Record: record, Running: running, Pending: pending,
-			Files: []setup.FileFact{{Item: setup.ItemBuffers, InSync: true}}}
+			Files: []setup.FileFact{{Item: setup.ItemSysctls, InSync: true}}}
 		for i, st := range states {
 			// Each part as the server judges it, its decisions the model's (setup.FactOf).
 			s := setup.PartState{Part: setup.Parts[i], Observed: "{}", State: st}
@@ -3115,7 +3120,7 @@ func TestServerSetupLoadsTheFirewallBesideARefusal(t *testing.T) {
 }
 
 // A release root refused (a file there) stops its making and the mounts drop-in that names
-// it, never the buffers or the firewall, which go, the run failing with what it did not apply,
+// it, never the kernel settings or the firewall, which go, the run failing with what it did not apply,
 // both named.
 func TestServerSetupAppliesBesideARefusedRoot(t *testing.T) {
 	t.Parallel()
@@ -3275,7 +3280,7 @@ func TestServerSetupDockerRefusalsStopOnlyTheirSteps(t *testing.T) {
 				t.Fatalf("(%d):\n%s", code, out)
 			}
 			if !fileExists(filepath.Join(host, remote.FirewallScript)) || readString(filepath.Join(host, setup.SysctlFile)) != setup.SysctlText() {
-				t.Errorf("the firewall or the buffers stopped by a refusal they do not need:\n%s", out)
+				t.Errorf("the firewall or the kernel settings stopped by a refusal they do not need:\n%s", out)
 			}
 		})
 	}

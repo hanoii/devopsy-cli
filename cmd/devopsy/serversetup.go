@@ -388,10 +388,10 @@ func setupItems(f setup.Facts, show func(setup.State) setup.Show, fix, sooner *r
 		if !x.InSync {
 			lines = append(lines, fileWords(x))
 		}
-		if x.Item == setup.ItemBuffers {
-			for _, b := range f.Buffers {
+		if x.Item == setup.ItemSysctls {
+			for _, b := range f.Sysctls {
 				if b.Low {
-					lines = append(lines, fmt.Sprintf("%s is %d, below %d", b.Key, b.Live, setup.BufferSize))
+					lines = append(lines, fmt.Sprintf("%s is %d, below %d", b.Key, b.Live, b.Min))
 				}
 			}
 		}
@@ -594,7 +594,7 @@ func refusedWords(stopped []string) string {
 // stepPhrase is a step's name in a sentence, where its name is an item's key with no article.
 var stepPhrase = map[string]string{
 	string(setup.StepDeployUser): "the " + setup.ItemDeployUser + "'s record",
-	string(setup.StepBuffers):    "the " + setup.ItemBuffers,
+	string(setup.StepSysctls):    "the " + setup.ItemSysctls,
 	string(setup.StepMounts):     "the " + setup.ItemMounts,
 	string(setup.StepActivity):   "the " + setup.ItemActivity,
 	string(setup.StepRotation):   "the " + setup.ItemRotation,

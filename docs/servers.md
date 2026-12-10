@@ -188,7 +188,7 @@ What it keeps as devopsy wants it:
 | `daemon.json`'s logs | `"log-driver": "local"`, `"log-opts": {"max-size": "20m", "max-file": "5"}` |
 | `daemon.json`'s `live-restore` | `true` |
 | `daemon.json`'s `default-address-pools` | `172.16.0.0/12` and `192.168.0.0/16`, size 24 |
-| Socket buffers | `/etc/sysctl.d/90-devopsy-net.conf`, `net.core.rmem_max` and `wmem_max` at 7500000; a live value lower is raised, a higher one never lowered by a run (it sets 7500000 at each boot: a higher value goes in a sysctl file sorting after it). A container gets what the host allows here, and QUIC asks for more than the kernel's default: a Cloudflare Tunnel's connector warns and runs on smaller buffers without it. It changes nothing on a server with no such service |
+| Kernel settings | `/etc/sysctl.d/90-devopsy-net.conf`, set at each boot; a live value lower is raised, a higher one never lowered by a run (a higher value goes in a sysctl file sorting after it). `net.core.rmem_max` and `wmem_max` at 7500000: a container gets what the host allows here, and QUIC asks for more than the kernel's default, so a Cloudflare Tunnel's connector warns and runs on smaller buffers without it. `net.ipv4.ip_nonlocal_bind` at 1: a container published on an address that comes up after Docker at boot (a private network's, a VPN's) starts anyway and answers once the address is up, where Docker would otherwise fail its start and never retry it. Neither changes anything on a server with no such service |
 | Mounts drop-in | `/etc/systemd/system/docker.service.d/devopsy-mounts.conf`, `RequiresMountsFor=` the release root, and the project users' directory where `door: space:` names one and it is mounted with `nosuid` and `nodev`, so Docker waits at boot for the volumes they are on; putting it asks for no restart |
 | Activity log | `/var/lib/devopsy/activity.log`, append-only, its directory root's, rotated by `/etc/logrotate.d/devopsy` as the deploy user's `activity:` says, the deploy user added to `adm` to read the rotated files ([Activity](activity.md#the-file)) |
 | Metadata firewall | packets from containers on Docker's bridges (`docker0`, `br-*`) to the cloud's metadata services (`169.254.0.0/16` and the providers' others) dropped, DNS there let through; with `door:` in the server's config, or the door's firewall loaded already, the door's chains too ([Project users](project-users.md#the-firewall)); by `/usr/local/libexec/devopsy-firewall`, loaded at boot (`devopsy-firewall.service`), by `--server-setup` and `--project-users add`, and with the door's at every start of Docker |
@@ -455,7 +455,7 @@ them:
   not judge its setup yet;
 - a server never set up by devopsy, on which `--upgrade` applies nothing,
   and each item of the setup that differs from devopsy's (a release root
-  releases refuse, a part of `daemon.json`, the socket buffers, the
+  releases refuse, a part of `daemon.json`, the kernel settings, the
   mounts drop-in, the metadata firewall, `W0001`, the deploy user's
   record changed; one not written yet is a line, not a warning), each fixed by
   `--server-setup`, or, where the setup refuses every step, by what it

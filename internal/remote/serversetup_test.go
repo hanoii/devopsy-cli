@@ -15,19 +15,23 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/testfile"
 )
 
-// setupHostRoot is a host root for SetupRootScript: the live buffers low, fakes of dockerd
+// setupHostRoot is a host root for SetupRootScript: the live kernel settings low, fakes of dockerd
 // (FAKE_DOCKERD_REFUSES), sysctl and systemctl (FAKE_SYSTEMCTL_FAILS) logging to calls.
 func setupHostRoot(t *testing.T) (host, bin string) {
 	t.Helper()
 	dir := t.TempDir()
 	host, bin = filepath.Join(dir, "host"), filepath.Join(dir, "bin")
-	for _, d := range []string{"proc/sys/net/core", "run", "etc"} {
+	for _, d := range []string{"run", "etc"} {
 		if err := os.MkdirAll(filepath.Join(host, d), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, k := range setup.BufferKeys {
-		if err := os.WriteFile(filepath.Join(host, setup.BufferPath(k)), []byte("212992\n"), 0o644); err != nil {
+	// The kernel's defaults, each below devopsy's.
+	for _, c := range setup.Sysctls {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(host, setup.SysctlPath(c.Key))), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(host, setup.SysctlPath(c.Key)), []byte(kernelDefault(c)), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -48,7 +52,7 @@ func setupHostRoot(t *testing.T) (host, bin string) {
 }
 
 // The root script puts only what differs, each file after its check, daemon.json's by dockerd
-// itself, and a failed check leaves the file as it was; the live buffers rise only when lower;
+// itself, and a failed check leaves the file as it was; the live kernel settings rise only when lower;
 // the release root is made; a drop-in put is reloaded; the restart marker and the system's flag rise only when
 // daemon.json changed and Docker is not restarted now, and a restart is queued, daemon-reload
 // first, or marked when systemctl refuses.
@@ -85,7 +89,7 @@ func TestSetupRootScript(t *testing.T) {
 	}
 	all := []string{host, owner, "1", root, daemon, setup.SysctlText(), dropin, "1", "", "inv-1", "", "", setup.DeployUserText("deploy"), nothing}
 	out, code := run(nil, all...)
-	for _, want := range []string{"put " + setup.DeployUserFile + "\n", "made " + root + "\n", "put " + setup.DaemonFile + "\n", "put " + setup.SysctlFile + "\n", "raised net.core.rmem_max\n", "raised net.core.wmem_max\n", "put " + setup.MountsDropIn + "\n", "marked\n"} {
+	for _, want := range []string{"put " + setup.DeployUserFile + "\n", "made " + root + "\n", "put " + setup.DaemonFile + "\n", "put " + setup.SysctlFile + "\n", "raised net.core.rmem_max to 7500000\n", "raised net.core.wmem_max to 7500000\n", "raised net.ipv4.ip_nonlocal_bind to 1\n", "put " + setup.MountsDropIn + "\n", "marked\n"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("first run: no %q (%d):\n%s", want, code, out)
 		}
@@ -454,4 +458,13 @@ restart_flag /run/docker-mark "$1"`, "sh", "id-1")
 			t.Errorf("%s holds %q (%v), want %q", file, data, err, want)
 		}
 	}
+}
+
+// kernelDefault is a fresh kernel's value of c, below devopsy's: the socket buffers'
+// 212992, ip_nonlocal_bind's 0.
+func kernelDefault(c setup.Sysctl) string {
+	if c.Min == 1 {
+		return "0\n"
+	}
+	return "212992\n"
 }

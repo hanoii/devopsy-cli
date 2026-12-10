@@ -12,39 +12,49 @@ import (
 // own; devopsy writes or removes no other file.
 const Header = "# Written by devopsy (--server-setup)."
 
-// SysctlFile raises the socket buffers at every boot.
+// SysctlFile sets the kernel settings at every boot.
 const SysctlFile = "/etc/sysctl.d/90-devopsy-net.conf"
 
-// BufferSize is the socket buffers' maximum devopsy wants at least, in bytes: what a
-// QUIC connection asks for, which runs on the kernel's default with a warning otherwise.
-const BufferSize = 7500000
+// A Sysctl is a kernel setting devopsy wants at Min or more: a lower live value is
+// raised, a higher one never lowered.
+type Sysctl struct {
+	Key string
+	Min int64
+}
 
-// BufferKeys are the socket buffers' sysctl keys, each under /proc/sys with its dots as
-// slashes.
-var BufferKeys = []string{"net.core.rmem_max", "net.core.wmem_max"}
+// Sysctls are the kernel settings, in SysctlFile's order:
+//   - the socket buffers' maximum, at what a QUIC connection asks for, which runs on the
+//     kernel's default with a warning otherwise;
+//   - binding an IPv4 address the host does not have yet, so a container published on one
+//     (a private network's, a VPN's) starts with Docker at boot, the address coming up
+//     after: Docker never starts again a container whose start failed.
+var Sysctls = []Sysctl{
+	{"net.core.rmem_max", 7500000},
+	{"net.core.wmem_max", 7500000},
+	{"net.ipv4.ip_nonlocal_bind", 1},
+}
 
 // SysctlText is SysctlFile's text.
 func SysctlText() string {
 	s := Header + "\n"
-	for _, k := range BufferKeys {
-		s += k + " = " + strconv.Itoa(BufferSize) + "\n"
+	for _, c := range Sysctls {
+		s += c.Key + " = " + strconv.FormatInt(c.Min, 10) + "\n"
 	}
 	return s
 }
 
-// BufferPath is key's file under /proc/sys.
-func BufferPath(key string) string {
+// SysctlPath is key's file under /proc/sys.
+func SysctlPath(key string) string {
 	return "/proc/sys/" + strings.ReplaceAll(key, ".", "/")
 }
 
-// BufferAtLeast reports whether a live value (a /proc/sys file's text) is BufferSize or
-// more: a lower one is raised, a higher one never lowered.
-func BufferAtLeast(live string) (bool, error) {
+// Met reports whether a live value (a /proc/sys file's text) is c.Min or more.
+func (c Sysctl) Met(live string) (bool, error) {
 	n, err := strconv.ParseInt(strings.TrimSpace(live), 10, 64)
 	if err != nil {
 		return false, err
 	}
-	return n >= BufferSize, nil
+	return n >= c.Min, nil
 }
 
 // MountsDropIn makes Docker wait at boot for the release root's mounts, and the door's

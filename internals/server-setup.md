@@ -4,7 +4,7 @@
 
 ## Items
 
-- An item is a want, a check and, for what devopsy sets, an apply: the required ones (the release root, `tar` and `flock`, Docker) refuse what depends on them before anything changes, and the tunables (`daemon.json`'s parts, the socket buffers, the mounts drop-in, the metadata firewall, the activity log and its rotation) are applied.
+- An item is a want, a check and, for what devopsy sets, an apply: the required ones (the release root, `tar` and `flock`, Docker) refuse what depends on them before anything changes, and the tunables (`daemon.json`'s parts, the kernel settings, the mounts drop-in, the metadata firewall, the activity log and its rotation) are applied.
 - A refusal stops only the steps that need what it refuses (`setup.Facts.Goes`, a step naming its needs in `stepNeeds`, a refusal what it stops by `Refusal.Stops`), the others applied, and the run fails (a warning under `--upgrade`): a setup's items are independent settings.
 - A refusal is said once per run with its fix (`sayRefusals`): by the first session, whose apply takes the identities of those it said (`--said`, `setup.Refusal.ID`) and says every other one it finds; by an apply run alone (`--upgrade`), all of them.
 - Docker refused as not answering, not this host's, without systemd or its unit inactive stops every step; a Docker not answering or not this host's takes no chains' read or build of the util image either, its root container's host being another machine (`dockerHere`, `readsChains`), judged with or without systemd; its unit's `--config-file` stops `daemon.json`'s parts and a restart; its plugins and its floor stop nothing.
@@ -86,8 +86,8 @@
 - A release's read runs only with the util image there (never built) and Docker this host's (`hostRun.Here`, a `docker info` after the image's inspect, within the read's bound), within `firewallReadWait`, a failure or another host's Docker a debug line: it costs a release little and never fails it.
 - A release sees only the chains and a failed load, never the setup's files, links or a retired timer, which `--server-info` says; `docs/codes.md` says which W0001's causes a release sees.
 - A project user's release asks the door (its `firewall` request, `warnDoorFirewall`), which answers right, wrong or unknown from the deploy user's own read (unknown through another host's Docker), and says W0001 for the admin; on a server with project users a wipe is seen in the deploy user's releases, the project users' and `--server-info`.
-- A run raises a live socket buffer only when lower, never lowering it; one that cannot be raised fails the second check, naming the reboot that loads the file.
-- The sysctl file sets 7500000 at each boot, over an earlier file's higher value: a higher one belongs in a file sorting after `90-devopsy-net.conf`.
+- A run raises a live kernel setting (`setup.Sysctls`) only when lower than devopsy's, never lowering it; one that cannot be raised fails the second check, naming the reboot that loads the file.
+- The sysctl file sets devopsy's values at each boot, over an earlier file's higher value: a higher one belongs in a file sorting after `90-devopsy-net.conf`.
 
 ## The deploy user
 
@@ -134,7 +134,7 @@
 ## Root on the host
 
 - Every root step on a host is one `hostRun`, declaring what it needs (a writable root, the host's network, `NET_ADMIN`, the pid and cgroup namespaces, `SYS_ADMIN` for a mount namespace of its own, only in a run that makes one) and getting nothing more; `remote.EndUserArgs` is apart, as it runs devopsy itself.
-- An apply is one root run of `SetupRootScript`, its arguments what to put, the root to make or give, the buffers to raise, and the restart or the marker; it prints a line per change, which the server's devopsy words.
+- An apply is one root run of `SetupRootScript`, its arguments what to put, the root to make or give, the kernel settings to raise, and the restart or the marker; it prints a line per change, which the server's devopsy words.
 - That run has the host's network and `NET_ADMIN`, for `sysctl`, and its pid namespace, for `systemctl`: systemd refuses a peer it cannot see. Docker's own AppArmor profile, `docker-default`, refuses neither.
 - The root script's system paths sit under its host root argument, "" on a host (`remote.HostRootEnv` in tests), so its tests run it on a temporary directory; the release root is passed as the host names it.
 - `daemon.json` is put through `hostPut` with `dockerd --validate` as its check, last of the root run's puts: a refused file leaves the one there, and the puts before it stand.

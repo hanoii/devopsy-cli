@@ -44,7 +44,7 @@ const (
 	StepRoot       Step = "the release root"
 	StepParts      Step = "daemon.json's parts"
 	StepRestart    Step = "Docker's restart"
-	StepBuffers    Step = ItemBuffers
+	StepSysctls    Step = ItemSysctls
 	StepMounts     Step = ItemMounts
 	StepActivity   Step = ItemActivity
 	StepRotation   Step = ItemRotation
@@ -52,7 +52,7 @@ const (
 )
 
 // Steps are an apply's steps, in the order it takes them.
-var Steps = []Step{StepDeployUser, StepRoot, StepBuffers, StepMounts, StepParts, StepRestart, StepActivity, StepRotation, StepFirewall}
+var Steps = []Step{StepDeployUser, StepRoot, StepSysctls, StepMounts, StepParts, StepRestart, StepActivity, StepRotation, StepFirewall}
 
 // stepNeeds is what each step needs, by what a refusal stops: every step is a root run, so
 // Docker refused (not answering, not this host's) stops them all; daemon.json devopsy cannot
@@ -68,7 +68,7 @@ var Steps = []Step{StepDeployUser, StepRoot, StepBuffers, StepMounts, StepParts,
 var stepNeeds = map[Step][]string{
 	StepDeployUser: {RefusalDocker, RefusalDeployUser},
 	StepRoot:       {RefusalDocker, RefusalDeployUser, RefusalRoot},
-	StepBuffers:    {RefusalDocker, RefusalDeployUser},
+	StepSysctls:    {RefusalDocker, RefusalDeployUser},
 	StepMounts:     {RefusalDocker, RefusalDeployUser, RefusalRoot, RefusalMountsPath},
 	StepParts:      {RefusalDocker, RefusalDeployUser, RefusalDaemon, RefusalRecord},
 	StepRestart:    {RefusalDocker, RefusalDeployUser, RefusalDaemon, RefusalRecord},
@@ -164,9 +164,9 @@ func (f Facts) change(s Step) (changes, known bool) {
 		return f.FileChanges(ItemDeployUser)
 	case StepRoot:
 		return f.RootAction != "", f.RootAction != "" || !slices.Contains(f.Refused(), RefusalRoot)
-	case StepBuffers:
-		changes, _ := f.FileChanges(ItemBuffers)
-		return changes || slices.ContainsFunc(f.Buffers, func(b BufferFact) bool { return b.Low }), true
+	case StepSysctls:
+		changes, _ := f.FileChanges(ItemSysctls)
+		return changes || slices.ContainsFunc(f.Sysctls, func(b SysctlFact) bool { return b.Low }), true
 	case StepMounts:
 		return f.FileChanges(ItemMounts)
 	case StepParts:
