@@ -431,8 +431,8 @@ address the server by its deploy user, `devopsy@vm1`.
    devopsy @devopsy@vm1: --ssh-keys --for shop add ~/.ssh/id_ed25519.pub
    ```
 
-   Or make a pair for it on the operator's machine, `~/.ssh/devopsy-shop`,
-   and add its public half in one go:
+   Or make a key for the project user on the operator's machine,
+   `~/.ssh/devopsy-shop`, and add its public key in the same command:
 
    ```sh
    devopsy @devopsy@vm1: --ssh-keys-generate --for shop
@@ -691,8 +691,8 @@ first.
 
 ## A colleague's access
 
-A colleague reaches the project user with a key of their own, added by
-whoever holds the deploy user's key:
+A colleague reaches the project user with a key of their own, which the
+server's admin adds, logged in as the deploy user:
 
 1. The colleague makes a key, or uses one they have:
 
@@ -700,18 +700,19 @@ whoever holds the deploy user's key:
    devopsy --ssh-keys-generate devopsy-shop
    ```
 
-2. They send its public half (`~/.ssh/devopsy-shop.pub`) to whoever
-   holds the deploy user's key, who adds it, from a file or pasted on
-   stdin with `-`, and sends back the server's address and its host key
-   fingerprints (the loop at the end of
-   [Keys on a server](servers.md#keys-on-a-server)):
+2. The colleague sends the public key (`~/.ssh/devopsy-shop.pub`) to the
+   server's admin, who adds it, from a file or pasted on stdin with `-`:
 
    ```sh
    devopsy @devopsy@vm1.example.com: --ssh-keys --for shop add devopsy-shop.pub
    ```
 
+   The admin sends back the server's address and the server's host key
+   fingerprints (the loop at the end of
+   [Keys on a server](servers.md#keys-on-a-server) prints them).
+
 3. The colleague names the login in the checkout's `.devopsy/.env`,
-   which is not committed, so whoever added the key tells each colleague
+   which is not committed, so the server's admin tells each colleague
    the value:
 
    ```sh

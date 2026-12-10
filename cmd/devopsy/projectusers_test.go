@@ -491,12 +491,12 @@ func TestProjectUsersAddWarnsOfProcessesShown(t *testing.T) {
 func TestProjectUsersAddSaysTheWayToKeys(t *testing.T) {
 	t.Parallel()
 	way := func(ref, with string) string {
-		return "devopsy: | it has no key yet: add each public key's file, with " + with + ":\ndevopsy: | $ devopsy @" + ref + " --ssh-keys --for shop add {public-key-file}\n"
+		return "devopsy: | it has no key yet: add each person's public key, with " + with + ":\ndevopsy: | $ devopsy @" + ref + " --ssh-keys --for shop add {public-key-file}\n"
 	}
 	file := "the public key file in place of {public-key-file}"
-	without := "devopsy: | or a pair made without a target, its public half for whoever holds the deploy user's key to add:\ndevopsy: | $ devopsy --ssh-keys-generate devopsy-shop\n"
-	generate := "devopsy: | or a pair for it, its public half added as the deploy user:\ndevopsy: | $ devopsy @devopsy@one: --ssh-keys-generate --for shop\n" + without +
-		"devopsy: | or a restricted one, for CI:\ndevopsy: | $ devopsy @devopsy@one: --ssh-keys-generate --for shop --restricted\n"
+	without := "devopsy: | or make a key without a target, and the server's admin then adds it:\ndevopsy: | $ devopsy --ssh-keys-generate devopsy-shop\n"
+	generate := "devopsy: | or make a key for devopsy-shop and add it:\ndevopsy: | $ devopsy @devopsy@one: --ssh-keys-generate --for shop\n" + without +
+		"devopsy: | or make and add a restricted key, for CI:\ndevopsy: | $ devopsy @devopsy@one: --ssh-keys-generate --for shop --restricted\n"
 	for _, c := range []struct {
 		ref       string
 		had, keys bool
@@ -505,8 +505,8 @@ func TestProjectUsersAddSaysTheWayToKeys(t *testing.T) {
 	}{
 		{"devopsy@one:", false, false, "", "devopsy: project user devopsy-shop for shop, its entry in /e\n" + way("devopsy@one:", file) + generate},
 		{"", false, false, "", "devopsy: project user devopsy-shop for shop, its entry in /e\n" + way("{server}:", "the server's address in place of {server} and "+file) +
-			"devopsy: | or a pair for it, its public half added as the deploy user, with the server's address in place of {server}:\ndevopsy: | $ devopsy @{server}: --ssh-keys-generate --for shop\n" + without +
-			"devopsy: | or a restricted one, for CI, with the server's address in place of {server}:\ndevopsy: | $ devopsy @{server}: --ssh-keys-generate --for shop --restricted\n"},
+			"devopsy: | or make a key for devopsy-shop and add it, with the server's address in place of {server}:\ndevopsy: | $ devopsy @{server}: --ssh-keys-generate --for shop\n" + without +
+			"devopsy: | or make and add a restricted key, for CI, with the server's address in place of {server}:\ndevopsy: | $ devopsy @{server}: --ssh-keys-generate --for shop --restricted\n"},
 		{"devopsy@one:", true, false, "", "devopsy: project user devopsy-shop for shop is there already, its entry in /e\n" + way("devopsy@one:", file) + generate},
 		{"devopsy@one:", true, true, "", "devopsy: project user devopsy-shop for shop is there already, its entry in /e\n"},
 		// One there with no id (added before devopsy gave ids) is given one, and that is said.
@@ -780,7 +780,7 @@ func TestProjectUsersAskedAsAProjectUser(t *testing.T) {
 	for _, words := range [][]string{nil, {"list"}, {"remove", "shop", "--destroy"}, {"remove", "shop", "--destroy", "--yes"}} {
 		out, code := s.run([]string{"FAKE_PROJECT_HOST=one"}, append([]string{"@devopsy@one:", "--project-users"}, words...)...)
 		want := strings.Join(append([]string{"@one: --project-users"}, words...), " ") + "\n"
-		if code != 1 || !strings.Contains(out, "project users are the server's deploy user's") || !strings.Contains(out, want) {
+		if code != 1 || !strings.Contains(out, "only the server's deploy user may manage the server's project users") || !strings.Contains(out, want) {
 			t.Errorf("%v (%d), want %q:\n%s", words, code, want, out)
 		}
 	}

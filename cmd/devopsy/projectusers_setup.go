@@ -48,7 +48,7 @@ func runProjectUsersSetup(t *remote.Target, args []string) int {
 		return failErr(err)
 	}
 	if code == remote.AskedAsProjectUser {
-		refuseProjectUser(t, out.String(), "project users are the server's deploy user's", command)
+		refuseProjectUser(t, out.String(), "manage the server's project users", command)
 		return 1
 	}
 	if code != 0 {

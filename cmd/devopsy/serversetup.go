@@ -55,7 +55,7 @@ func runServerSetup(t *remote.Target, args []string) int {
 			return f, failErr(err)
 		}
 		if code == remote.AskedAsProjectUser {
-			refuseProjectUser(t, out.String(), "the server's setup is its deploy user's", "--server-setup")
+			refuseProjectUser(t, out.String(), "set up the server", "--server-setup")
 			return f, 1
 		}
 		if code != 0 {

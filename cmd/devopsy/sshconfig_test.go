@@ -47,10 +47,10 @@ func TestSSHConfigLooksForKeyFiles(t *testing.T) {
 		t.Errorf("no key file, stdout:\n%s", out)
 	}
 	want := "devopsy: no key file for devopsy-shop in ~/.ssh (devopsy-shop@vm1, devopsy-shop): its Match block is commented out\n" +
-		"devopsy: | a key ssh offers by itself (an agent's, ~/.ssh/id_*) needs no block\n" +
-		"devopsy: | a pair for it, its public half added as the deploy user:\n" +
+		"devopsy: | a key ssh offers by itself (ssh-agent's, ~/.ssh/id_*) needs no block\n" +
+		"devopsy: | make a key for devopsy-shop and add it, as the deploy user:\n" +
 		"devopsy: | $ devopsy @devopsy@vm1:5369: --ssh-keys-generate --for shop\n" +
-		"devopsy: | or a pair made without a target, its public half for whoever holds the deploy user's key to add:\n" +
+		"devopsy: | or make a key without a target, and the server's admin then adds it:\n" +
 		"devopsy: | $ devopsy --ssh-keys-generate devopsy-shop\n"
 	if said != want {
 		t.Errorf("no key file, stderr:\n%s", said)
@@ -86,7 +86,7 @@ func TestSSHConfigLooksForKeyFiles(t *testing.T) {
 	}
 	out, said = run("false")
 	if !strings.Contains(out, "Host vm1\n  Hostname vm1\n  Port 5369\n") || strings.Contains(out, "  User ") ||
-		!strings.Contains(said, "devopsy: | a pair for it, its public half added as the deploy user, with the deploy user's login in place of {deploy-user}:\ndevopsy: | $ devopsy @{deploy-user}@vm1:5369: --ssh-keys-generate --for shop\n") {
+		!strings.Contains(said, "devopsy: | make a key for devopsy-shop and add it, as the deploy user, with the deploy user's login in place of {deploy-user}:\ndevopsy: | $ devopsy @{deploy-user}@vm1:5369: --ssh-keys-generate --for shop\n") {
 		t.Errorf("ssh -G failing:\n%s%s", out, said)
 	}
 }

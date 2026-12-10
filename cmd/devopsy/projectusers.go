@@ -56,7 +56,7 @@ func projectUsersSession(t *remote.Target, words, typed, alsoNeeds []string) (in
 		return code, err
 	}
 	if code == remote.AskedAsProjectUser {
-		refuseProjectUser(t, out.String(), "project users are the server's deploy user's", strings.Join(append([]string{"--project-users"}, typed...), " "))
+		refuseProjectUser(t, out.String(), "manage the server's project users", strings.Join(append([]string{"--project-users"}, typed...), " "))
 		return 1, nil
 	}
 	printServers(t, out.String())
@@ -676,9 +676,9 @@ func sayAdded(l *report.Logger, who, project, entry, ref string, had, keys bool,
 	if !keys {
 		// The ways to a key: each public key's file added, in words since the operator names the
 		// file, keyWays' pairs, then CI's.
-		remedies = append(remedies, asDeployUser(report.Hint, ref, "it has no key yet: add each public key's file", "--ssh-keys --for "+project+" add "+report.PublicKeyFilePlaceholder.Word))
+		remedies = append(remedies, asDeployUser(report.Hint, ref, "it has no key yet: add each person's public key", "--ssh-keys --for "+project+" add "+report.PublicKeyFilePlaceholder.Word))
 		remedies = append(remedies, keyWays(project, ref, true)...)
-		remedies = append(remedies, asDeployUser(report.Hint, ref, "or a restricted one, for CI", "--ssh-keys-generate --for "+project+" --restricted"))
+		remedies = append(remedies, asDeployUser(report.Hint, ref, "or make and add a restricted key, for CI", "--ssh-keys-generate --for "+project+" --restricted"))
 	}
 	l.Say(report.InfoLevel, msg, nil, remedies...)
 }

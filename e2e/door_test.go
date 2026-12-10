@@ -2269,7 +2269,7 @@ echo "entry $(ls /home/devopsy/.config/devopsy/door/users/ 2>/dev/null | grep -c
 		t.Fatalf("subordinate ids for %s (%d): %s", user, code, out)
 	}
 	if out, code := op(t, "/", "devopsy @devopsy@doorsrv2: --project-users add "+project+" 2>&1"); code != 0 ||
-		!strings.Contains(out, "project user "+user+" for "+project+" is there already") || !strings.Contains(out, "add each public key's file, with --ssh-keys --for "+project) {
+		!strings.Contains(out, "project user "+user+" for "+project+" is there already") || !strings.Contains(out, "--ssh-keys --for "+project+" add {public-key-file}") {
 		t.Fatalf("add again (%d): %s", code, out)
 	}
 	if out, _ := root(host); out != made+"entry 1\n" {

@@ -160,7 +160,7 @@ func TestProjectUsersSetupAsks(t *testing.T) {
 		t.Errorf("no terminal (%d):\n%s", code, out)
 	}
 	out, code = s.run([]string{"FAKE_PROJECT_HOST=one"}, "@devopsy@one:", "--project-users", "setup", "--yes")
-	if code != 1 || !strings.Contains(out, "devopsy is a project user, and project users are the server's deploy user's") || !strings.Contains(out, "@one: --project-users setup") {
+	if code != 1 || !strings.Contains(out, "devopsy is a project user, and only the server's deploy user may manage the server's project users") || !strings.Contains(out, "@one: --project-users setup") {
 		t.Errorf("as a project user (%d):\n%s", code, out)
 	}
 	if entries, _ := os.ReadDir(filepath.Join(host, "etc")); len(entries) > 0 {

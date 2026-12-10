@@ -16,6 +16,7 @@ var (
 	ChildPlaceholder       = Placeholder{"{child}", "the child environment's address"}
 	ServerPlaceholder      = Placeholder{"{server}", "the server's address"}
 	DeployUserPlaceholder  = Placeholder{"{deploy-user}", "the deploy user's login"}
+	HostPlaceholder        = Placeholder{"{host}", "the server's host"}
 	// The rest are values only the reader names, never an address.
 	PublicKeyFilePlaceholder = Placeholder{"{public-key-file}", "the public key file"}
 	ServicePlaceholder       = Placeholder{"{service}", "the service's name"}
@@ -23,7 +24,7 @@ var (
 )
 
 // Placeholders are all of them, for PlaceholderIn.
-var Placeholders = []Placeholder{EnvironmentPlaceholder, ChildPlaceholder, ServerPlaceholder, DeployUserPlaceholder, PublicKeyFilePlaceholder, ServicePlaceholder, CommandPlaceholder}
+var Placeholders = []Placeholder{EnvironmentPlaceholder, ChildPlaceholder, ServerPlaceholder, DeployUserPlaceholder, HostPlaceholder, PublicKeyFilePlaceholder, ServicePlaceholder, CommandPlaceholder}
 
 // PlaceholderIn is the first of Placeholders s holds, false for none.
 func PlaceholderIn(s string) (Placeholder, bool) {

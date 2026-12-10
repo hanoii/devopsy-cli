@@ -65,7 +65,7 @@ func runReboot(t *remote.Target, args []string) int {
 		yes = true
 	}
 	refused := func(out string) int {
-		refuseProjectUser(t, out, "a reboot is the server's, its deploy user's", "--reboot")
+		refuseProjectUser(t, out, "reboot the server", "--reboot")
 		return 1
 	}
 	if !yes {

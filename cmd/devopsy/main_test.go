@@ -1852,7 +1852,7 @@ func TestRemoteSSHKeys(t *testing.T) {
 	// there; the private key never sent.
 	priv := filepath.Join(tmp, "ci-key")
 	out, code := run("", "--ssh-keys-generate", "--restricted", "ci-server", "--out", priv)
-	if code != 0 || !strings.Contains(out, "devopsy: made SHA256:") || !strings.Contains(out, "(ci-server) without a passphrase: private key "+priv+", public key "+priv+".pub") {
+	if code != 0 || !strings.Contains(out, "devopsy: made "+priv+" and "+priv+".pub, SHA256:") || !strings.Contains(out, " (ci-server), without a passphrase\n") {
 		t.Fatalf("generate (%d):\n%s", code, out)
 	}
 	if _, err := os.Stat(priv); err != nil {
@@ -1931,20 +1931,20 @@ func TestRemoteSSHKeys(t *testing.T) {
 	// pair there already, the hint adds it instead. Without a target, --for needs one.
 	two := filepath.Join(tmp, "ci-two")
 	out, code = run("", "@prod", "--ssh-keys-generate", "ci-two", "--out", two, "--restricted")
-	if code != 0 || !strings.Contains(out, "devopsy: authorized SHA256:") || !strings.Contains(out, "(ci-two) for devopsy@server") || !strings.Contains(out, "devopsy: | restricted:") || !strings.Contains(out, "devopsy: made SHA256:") || !strings.Contains(out, "private key "+two+", public key "+two+".pub") {
+	if code != 0 || !strings.Contains(out, "devopsy: authorized SHA256:") || !strings.Contains(out, "(ci-two) for devopsy@server") || !strings.Contains(out, "devopsy: | restricted:") || !strings.Contains(out, "devopsy: made "+two+" and "+two+".pub, SHA256:") {
 		t.Fatalf("generate and add (%d):\n%s", code, out)
 	}
 	if got := readString(authorized); !strings.Contains(got, "restrict ssh-ed25519 ") || !strings.Contains(got, " ci-two\n") || strings.Contains(got, "PRIVATE") {
 		t.Errorf("authorized_keys after generate: %q", got)
 	}
-	if out, code := run("", "@prod", "--ssh-keys-generate", "ci-two", "--out", two, "--restricted"); code == 0 || !strings.Contains(out, "exists") || !strings.Contains(out, "to add that pair instead:") || !strings.Contains(out, " --ssh-keys add "+two+".pub --restricted\n") {
+	if out, code := run("", "@prod", "--ssh-keys-generate", "ci-two", "--out", two, "--restricted"); code == 0 || !strings.Contains(out, "exists") || !strings.Contains(out, "add that key instead:") || !strings.Contains(out, " --ssh-keys add "+two+".pub --restricted\n") {
 		t.Errorf("generate over an existing pair (%d):\n%s", code, out)
 	}
-	// A person's pair for the deploy user: ssh offers it only when told, --ssh-config naming
+	// A person's key for the deploy user: ssh offers it only when told, --ssh-config naming
 	// none for that user.
 	mine := filepath.Join(tmp, "mine")
-	if out, code := run("", "@prod", "--ssh-keys-generate", "mine", "--out", mine); code != 0 || !strings.HasSuffix(out, "devopsy: | ssh offers it only when told: an IdentityFile line for it under the server's Host block in ~/.ssh/config, or in this session's agent:\ndevopsy: | $ ssh-add "+mine+"\n") {
-		t.Errorf("a person's pair for the deploy user (%d):\n%s", code, out)
+	if out, code := run("", "@prod", "--ssh-keys-generate", "mine", "--out", mine); code != 0 || !strings.HasSuffix(out, "devopsy: | ssh offers it only when told: add an IdentityFile line for it to the server's Host block in ~/.ssh/config, or add it to ssh-agent:\ndevopsy: | $ ssh-add "+mine+"\n") {
+		t.Errorf("a person's key for the deploy user (%d):\n%s", code, out)
 	}
 	if out, code := run("", "--ssh-keys-generate", "--for", "shop"); code == 0 || !strings.Contains(out, "--for adds the key to a server") {
 		t.Errorf("generate --for without a target (%d):\n%s", code, out)
@@ -2022,16 +2022,16 @@ func TestRemoteSSHKeysForAProjectUser(t *testing.T) {
 	// no user, and asked as the project user, the hint the command again.
 	// A person's pair at a file --ssh-config looks for: the lines for ~/.ssh/config a hint, at
 	// the project user's address.
-	sshConfig := "devopsy: | the lines that give devopsy-shop this key, for ~/.ssh/config:\ndevopsy: | $ devopsy @devopsy-shop@vm1: --ssh-config\n"
-	if out, code := run(false, "@devopsy@vm1:", "--ssh-keys-generate", "--for", "shop"); code != 0 || !strings.Contains(out, "(devopsy-shop ") || !strings.Contains(out, ") for devopsy-shop on devopsy@vm1 in "+keys) || !strings.Contains(out, "private key "+filepath.Join(tmp, ".ssh", "devopsy-shop")+",") || !strings.HasSuffix(out, sshConfig) {
+	sshConfig := "devopsy: | to log in as devopsy-shop with this key, print the lines for ~/.ssh/config:\ndevopsy: | $ devopsy @devopsy-shop@vm1: --ssh-config\n"
+	if out, code := run(false, "@devopsy@vm1:", "--ssh-keys-generate", "--for", "shop"); code != 0 || !strings.Contains(out, "(devopsy-shop ") || !strings.Contains(out, ") for devopsy-shop on devopsy@vm1 in "+keys) || !strings.Contains(out, "devopsy: made "+filepath.Join(tmp, ".ssh", "devopsy-shop")+" and ") || !strings.HasSuffix(out, sshConfig) {
 		t.Fatalf("generate for a project user (%d):\n%s", code, out)
 	}
-	// Again, the shared pair there: the hint adds it instead, or makes one for this server alone,
-	// its path written whole. With that one made too, the second hint is gone; and with --out,
-	// or for CI, it never shows.
+	// Again, the shared key there: the fixes add it instead, or make one for this server alone,
+	// its path written whole, or another name. With that one made too, the second fix is gone;
+	// and with --out, or for CI, it never shows.
 	own := filepath.Join(tmp, ".ssh", "devopsy-shop@vm1")
-	alone := "devopsy: | or a pair for this server alone:\ndevopsy: | $ devopsy @devopsy@vm1: --ssh-keys-generate --for shop --out " + own + "\n"
-	if out, code := run(false, "@devopsy@vm1:", "--ssh-keys-generate", "--for", "shop"); code != 1 || !strings.Contains(out, "to add that pair instead:") || !strings.HasSuffix(out, alone) {
+	alone := "devopsy: | 2. make a key for this server alone:\ndevopsy: |    $ devopsy @devopsy@vm1: --ssh-keys-generate --for shop --out " + own + "\ndevopsy: | 3. make it under another name, or with --out and another file\n"
+	if out, code := run(false, "@devopsy@vm1:", "--ssh-keys-generate", "--for", "shop"); code != 1 || !strings.Contains(out, "devopsy: | 1. add that key instead:\n") || !strings.HasSuffix(out, alone) {
 		t.Errorf("generate over the shared pair (%d):\n%s", code, out)
 	}
 	if out, code := run(false, "@devopsy@vm1:", "--ssh-keys-generate", "--for", "shop", "--out", own); code != 0 || !strings.HasSuffix(out, sshConfig) {
@@ -2045,7 +2045,7 @@ func TestRemoteSSHKeysForAProjectUser(t *testing.T) {
 	}
 	// At another path: --ssh-config would not name it, said in words.
 	other := filepath.Join(tmp, "other-key")
-	if out, code := run(false, "@devopsy@vm1:", "--ssh-keys-generate", "--for", "shop", "--out", other); code != 0 || !strings.Contains(out, "devopsy: | ssh offers it to devopsy-shop only when told: --ssh-config looks for ~/.ssh/devopsy-shop@vm1 and ~/.ssh/devopsy-shop, so this one takes an IdentityFile line of its own in devopsy-shop's Match block\n") {
+	if out, code := run(false, "@devopsy@vm1:", "--ssh-keys-generate", "--for", "shop", "--out", other); code != 0 || !strings.Contains(out, "devopsy: | ssh offers it as devopsy-shop only when told: add an IdentityFile line for it to devopsy-shop's Match block, since --ssh-config looks only for ~/.ssh/devopsy-shop@vm1 and ~/.ssh/devopsy-shop\n") {
 		t.Errorf("generate at another path (%d):\n%s", code, out)
 	}
 	if !strings.Contains(readString(keys), " devopsy-shop ") || !fileExists(filepath.Join(tmp, ".ssh", "devopsy-shop")) || fileExists(filepath.Join(tmp, ".ssh", "authorized_keys")) {
@@ -2057,7 +2057,7 @@ func TestRemoteSSHKeysForAProjectUser(t *testing.T) {
 	}
 	// CI's key for it, restricted, never the file --ssh-config reads as a person's: no
 	// --ssh-config hint, CI's own instead; over it, no pair for this server alone.
-	if out, code := run(false, "@devopsy@vm1:", "--ssh-keys-generate", "--for", "shop", "--restricted"); code != 0 || !strings.Contains(out, "(devopsy-shop.ci) for devopsy-shop on devopsy@vm1 in "+keys) || !strings.Contains(out, "private key "+filepath.Join(tmp, ".ssh", "devopsy-shop.ci")+",") || strings.Contains(out, "--ssh-config") || !strings.Contains(out, "for CI, store the private key") {
+	if out, code := run(false, "@devopsy@vm1:", "--ssh-keys-generate", "--for", "shop", "--restricted"); code != 0 || !strings.Contains(out, "(devopsy-shop.ci) for devopsy-shop on devopsy@vm1 in "+keys) || !strings.Contains(out, "devopsy: made "+filepath.Join(tmp, ".ssh", "devopsy-shop.ci")+" and ") || strings.Contains(out, "--ssh-config") || !strings.Contains(out, "for CI, store the private key") {
 		t.Errorf("generate a restricted key for a project user (%d):\n%s", code, out)
 	}
 	if out, code := run(false, "@devopsy@vm1:", "--ssh-keys-generate", "--for", "shop", "--restricted"); code != 1 || strings.Contains(out, "for this server alone") {
@@ -2065,9 +2065,11 @@ func TestRemoteSSHKeysForAProjectUser(t *testing.T) {
 	}
 	// A project user's login as the name goes to that user's keys or nowhere: without --for, or
 	// with --for naming another project, --restricted too, a usage error before anything is
-	// made, its fix the same command with --for that project.
+	// made, its fixes the same command with --for that project, or without a target.
 	for _, args := range [][]string{{"devopsy-blog"}, {"devopsy-blog", "--for", "shop"}, {"--restricted", "devopsy-blog", "--out", filepath.Join(tmp, "blog")}} {
-		want := "devopsy: | $ devopsy @devopsy@vm1: --ssh-keys-generate " + strings.Join(slices.DeleteFunc(slices.Clone(args), func(w string) bool { return w == "--for" || w == "shop" }), " ") + " --for blog\n"
+		words := strings.Join(slices.DeleteFunc(slices.Clone(args), func(w string) bool { return w == "--for" || w == "shop" }), " ")
+		want := "devopsy: |    $ devopsy @devopsy@vm1: --ssh-keys-generate " + words + " --for blog\n" +
+			"devopsy: | 2. make it without a target, and the server's admin then adds it:\ndevopsy: |    $ devopsy --ssh-keys-generate " + words + "\n"
 		if out, code := run(false, append([]string{"@devopsy@vm1:", "--ssh-keys-generate"}, args...)...); code != 2 || !strings.HasSuffix(out, want) || fileExists(filepath.Join(tmp, ".ssh", "devopsy-blog")) || fileExists(filepath.Join(tmp, "blog")) {
 			t.Errorf("a project user's name, %q (%d):\n%s", args, code, out)
 		}
@@ -2076,7 +2078,8 @@ func TestRemoteSSHKeysForAProjectUser(t *testing.T) {
 	// project user's keys: by its address when ssh -G names its login for the server, by the
 	// login's placeholder when not (this fake ssh answers no -G).
 	if out, code := run(false, "@devopsy-shop@vm1:", "--ssh-keys-generate", "devopsy-blog"); code != 2 || strings.Contains(out, "$ devopsy @devopsy-shop@vm1:") ||
-		!strings.HasSuffix(out, "devopsy: | make it for that user's keys, with the deploy user's login in place of {deploy-user}:\ndevopsy: | $ devopsy @{deploy-user}@vm1: --ssh-keys-generate devopsy-blog --for blog\n") {
+		!strings.HasSuffix(out, "devopsy: | 1. make it --for blog, with the deploy user's login in place of {deploy-user}:\ndevopsy: |    $ devopsy @{deploy-user}@vm1: --ssh-keys-generate devopsy-blog --for blog\n"+
+			"devopsy: | 2. make it without a target, and the server's admin then adds it:\ndevopsy: |    $ devopsy --ssh-keys-generate devopsy-blog\n") {
 		t.Errorf("a project user's name at a project user's address, no deploy user known (%d):\n%s", code, out)
 	}
 	if ssh, err := exec.LookPath("ssh"); err == nil {
@@ -2087,7 +2090,7 @@ func TestRemoteSSHKeysForAProjectUser(t *testing.T) {
 		cmd := exec.Command(binary, "@devopsy-shop@vm1:", "--ssh-keys-generate", "devopsy-blog")
 		cmd.Dir = project
 		cmd.Env = []string{"DEVOPSY_HOME=" + home, "DEVOPSY_SSH_COMMAND=" + gssh, "PATH=" + bin + ":" + fakeBin(t) + ":/usr/bin:/bin", "HOME=" + tmp}
-		if out, _ := cmd.CombinedOutput(); cmd.ProcessState.ExitCode() != 2 || !strings.HasSuffix(string(out), "devopsy: | $ devopsy @devopsy@vm1: --ssh-keys-generate devopsy-blog --for blog\n") {
+		if out, _ := cmd.CombinedOutput(); cmd.ProcessState.ExitCode() != 2 || !strings.Contains(string(out), "devopsy: |    $ devopsy @devopsy@vm1: --ssh-keys-generate devopsy-blog --for blog\n") {
 			t.Errorf("a project user's name at a project user's address, the deploy user by ssh -G (%d):\n%s", cmd.ProcessState.ExitCode(), out)
 		}
 	}

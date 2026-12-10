@@ -420,7 +420,7 @@ func TestServerSetupRefuses(t *testing.T) {
 		t.Errorf("no terminal (%d):\n%s", code, out)
 	}
 	out, code = s.run([]string{"FAKE_PROJECT_HOST=one"}, "@devopsy@one:", "--server-setup", "--yes")
-	if code != 1 || !strings.Contains(out, "devopsy is a project user, and the server's setup is its deploy user's") || !strings.Contains(out, "@one: --server-setup") {
+	if code != 1 || !strings.Contains(out, "devopsy is a project user, and only the server's deploy user may set up the server") || !strings.Contains(out, "@one: --server-setup") {
 		t.Errorf("as a project user (%d):\n%s", code, out)
 	}
 	// docker.service starts dockerd on a config file of its own: daemon.json is not what it

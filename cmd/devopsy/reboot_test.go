@@ -219,7 +219,7 @@ func TestRebootRefuses(t *testing.T) {
 	}{
 		{"release", "devopsy: error: a release or another change runs in ", func(s *rebootServer) { s.hold(filepath.Join(s.home, "shop", "prod", ".lock"), syscall.LOCK_EX) }, false},
 		{"setup", "devopsy: error: a setup of this server runs: nothing rebooted", func(s *rebootServer) { s.hold(filepath.Join(s.config, setup.LockFile), syscall.LOCK_EX) }, false},
-		{"project user", "is a project user, and a reboot is the server's, its deploy user's", func(s *rebootServer) {
+		{"project user", "is a project user, and only the server's deploy user may reboot the server", func(s *rebootServer) {
 			write(t, filepath.Join(s.bin, "id"), "#!/bin/sh\necho "+remote.DoorGroup+"\n", 0o755)
 		}, true},
 		// A sync's push or an export holds the release lock shared, with the sync lock.

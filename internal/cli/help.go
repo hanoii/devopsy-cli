@@ -852,8 +852,8 @@ An address naming a project user (devopsy-<project>@<server>) adds a
 Match block after it: that user on this server logs in with its key
 files in ~/.ssh and no other, ~/.ssh/<user>@<host> for this server alone
 first, then ~/.ssh/<user>. With neither there the block is commented out,
-and stderr says how to make one; a key ssh offers by itself (an agent's,
-~/.ssh/id_*) needs none. It never connects, writes or reads a key.
+and stderr says how to make one; a key ssh offers by itself
+(ssh-agent's, ~/.ssh/id_*) needs none. It never connects, writes or reads a key.
 
 Example:
   devopsy @devopsy-shop@vm1: --ssh-config
