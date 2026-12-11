@@ -179,9 +179,12 @@ devopsy runs on servers, and `DEVOPSY_NO_UPDATE_CHECK=1` turns the check
 off.
 
 To run a checkout's code beside the release, symlink `scripts/devopsy` into
-your `PATH` as `devopsy-dev` (it rebuilds on every run, instantly when
-nothing changed; needs Go). What it runs that calls `devopsy` runs the same
-build.
+your `PATH` as `devopsy-dev`. It rebuilds on every run, instantly when
+nothing changed, and anything it starts that calls `devopsy` runs the same
+build. To make the checkout's code your `devopsy` everywhere, shell
+completion included, run `scripts/install-dev`: it builds the checkout
+over the `devopsy` in your `PATH`. `devopsy --upgrade` then goes back to
+the latest release. Both scripts need Go.
 
 ### Compose's help
 
