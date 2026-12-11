@@ -671,8 +671,9 @@ func filter(r Result, prefix string) Result {
 // addresses offers addresses for cur, always with their @ (devopsy also
 // takes one without it where an address is a flag's value): the project's
 // environments, the user's aliases when aliases is set, and once an @ is
-// typed the servers in ~/.ssh/config as @<host>:, which starts any
-// address. Past a server or an instance, the environments after it.
+// typed the servers in ~/.ssh/config as @<host>:, or @<user>@<host>: past
+// a user, which starts any address. Past a server or an instance, the
+// environments after it.
 func addresses(projectDir, cur string, aliases bool) []Candidate {
 	var out []Candidate
 	if i := strings.LastIndexAny(cur, ":/"); strings.HasPrefix(cur, "@") && i >= 0 {
@@ -685,6 +686,13 @@ func addresses(projectDir, cur string, aliases bool) []Candidate {
 	}
 	if cur != "" && !strings.HasPrefix(cur, "@") {
 		return nil
+	}
+	// A server's user (@<user>@) keeps its place before the host.
+	if i := strings.LastIndex(cur, "@"); i > 0 {
+		for _, h := range sshHosts() {
+			out = append(out, Candidate{cur[:i+1] + h + ":", "server, ~/.ssh/config", GroupServer})
+		}
+		return out
 	}
 	// Environments before aliases (Targets' order).
 	for _, t := range remote.Targets(projectDir) {

@@ -84,6 +84,9 @@ func TestComplete(t *testing.T) {
 		{[]string{"@"}, []string{"@prod", "@staging", "@a-traefik", "@vm1:", "@vm 2:", "@orb:", "@builder1:"}, nil, DirectiveNoFileComp},
 		{[]string{"@vm"}, []string{"@vm1:", "@vm 2:"}, nil, DirectiveNoFileComp | DirectiveNoSpace},
 		{[]string{"@b"}, []string{"@builder1:"}, nil, DirectiveNoFileComp | DirectiveNoSpace},
+		// A server's user keeps its place before the host, as ssh's own completion does.
+		{[]string{"@deploy@"}, []string{"@deploy@vm1:", "@deploy@vm 2:", "@deploy@orb:", "@deploy@builder1:"}, nil, DirectiveNoFileComp | DirectiveNoSpace},
+		{[]string{"@deploy@vm"}, []string{"@deploy@vm1:", "@deploy@vm 2:"}, nil, DirectiveNoFileComp | DirectiveNoSpace},
 		{[]string{"--up"}, []string{"--upgrade"}, []string{"--up"}, DirectiveNoFileComp},
 		{[]string{"-v", "@st"}, []string{"@staging"}, nil, DirectiveNoFileComp},
 		{[]string{"--ssh-option", "ForwardAgent=yes", "-vv", "--ssh-option", "Port=2222", "@st"}, []string{"@staging"}, nil, DirectiveNoFileComp},

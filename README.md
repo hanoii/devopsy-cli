@@ -197,12 +197,13 @@ source <(devopsy --completion zsh)    # ~/.zshrc, after compinit
 echo 'command -q devopsy; and devopsy --completion fish | source' > ~/.config/fish/completions/devopsy.fish
 ```
 
-It completes targets (`@prod`, and environments after `@vm1:` or
-`@vm1:b/`), aliases, then servers after `@` (`@vm1:`, from the `Host`
-lines of `~/.ssh/config` and the files it includes), project commands with
-their descriptions, devopsy's flags and, through compose's own completion,
-compose's commands and services. It never connects to servers. The scripts
-ask devopsy at every Tab, so they follow the installed version.
+Tab completes targets (`@prod`), aliases, then servers after `@` (`@vm1:`,
+or `@deploy@vm1:` after a user), and environments after `@vm1:` or
+`@vm1:b/`. Servers are the `Host` lines of `~/.ssh/config` and of the files
+it includes. Completion never connects to a server. Tab also completes
+project commands with their descriptions, devopsy's flags and, through
+compose's own completion, compose's commands and services. The scripts ask
+devopsy at every Tab, so they follow the installed version.
 
 ## Documentation
 
