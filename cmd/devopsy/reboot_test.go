@@ -16,6 +16,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/setup"
+	"github.com/hanoii/devopsy-cli/internal/testfile"
 )
 
 // rebootServer is a server for --reboot: the deploy user's home (its release root) with one
@@ -51,8 +52,7 @@ func newRebootServer(t *testing.T) *rebootServer {
 	bin := t.TempDir()
 	s.bin = bin
 	write(t, filepath.Join(bin, "fakessh"), "#!/bin/sh\nfor a; do s=$a; done\nsh -c \"$s\"; rc=$?\n[ $rc -gt 128 ] && exit 255\nexit $rc\n", 0o755)
-	write(t, filepath.Join(bin, "docker"), `#!/bin/sh
-# Each call on one line of the log, a root run's script's lines joined by spaces.
+	write(t, filepath.Join(bin, "docker"), "#!/bin/sh\n"+testfile.Waits+`# Each call on one line of the log, a root run's script's lines joined by spaces.
 { printf '%s' "$*" | tr '\n' ' '; echo; } >>`+s.log+`
 case "$*" in
   version) ;;
@@ -66,7 +66,10 @@ case "$*" in
   'run --rm --network none -i --pid host '*)
     [ -e `+s.state+`/runfail ] && { echo "Failed to reboot: Access denied" >&2; exit 1; }
     [ -e `+s.state+`/blocklate ] && { : >`+s.state+`/block; echo "Call failed: Operation denied due to active block inhibitor" >&2; exit 1; }
-    if [ -e `+s.state+`/cutrun ]; then echo boot-2 >`+s.host+`/proc/sys/kernel/random/boot_id; kill -TERM $PPID; fi
+    # The cut ends the act before systemd's answer reaches it: this run returns only once the
+    # act is gone, as a cut session's would never return to it, or the act could read its
+    # success first and say the reboot was asked.
+    if [ -e `+s.state+`/cutrun ]; then echo boot-2 >`+s.host+`/proc/sys/kernel/random/boot_id; p=$PPID; kill -TERM $p; waitPidGone $p; fi
     # systemd answers, then the shutdown comes: the act says asked and holds the locks until
     # it is killed, which waits on nothing the test does.
     if [ -e `+s.state+`/shutdown ]; then echo boot-2 >`+s.host+`/proc/sys/kernel/random/boot_id; p=$PPID; (sleep 0.2; kill -TERM $p) >/dev/null 2>&1 </dev/null & fi ;;
