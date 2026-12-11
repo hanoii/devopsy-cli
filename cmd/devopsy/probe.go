@@ -141,7 +141,7 @@ func runReleaseSettings(args []string) int {
 		}
 		if who != "" {
 			failErr(&report.Failure{Msg: "compose project " + args[1] + " is project user " + who + "'s on this server: as the deploy user, devopsy would act on that user's containers and volumes",
-				Remedies: []report.Remedy{offer(report.Fix, "address it as that user:", remote.SessionFrom(os.Getenv).CommandAs(who), "address it as that user, "+who+", by its login in the address")}})
+				Remedies: []report.Remedy{asUserFix("address it as that user:", remote.SessionFrom(os.Getenv).CommandAs(who), "address it as that user, "+who+", by its login in the address")}})
 			return remote.SettingsRefusedExit
 		}
 	}
@@ -180,5 +180,15 @@ func ownProjectOnly(me, project string, s remote.Session) error {
 	user := door.UserOf(project)
 	adds := "if the server has one (its admin adds it with --project-users add " + project + ")"
 	return &report.Failure{Msg: me + " works only with project " + own + "'s environments, and this checkout's project is " + project,
-		Remedies: []report.Remedy{offer(report.Fix, "address it as "+project+"'s project user, "+adds+":", s.CommandAs(user), "address it as "+project+"'s project user, "+user+", by its login in the address, "+adds)}}
+		Remedies: []report.Remedy{asUserFix("address it as "+project+"'s project user, "+adds+":", s.CommandAs(user), "address it as "+project+"'s project user, "+user+", by its login in the address, "+adds)}}
+}
+
+// asUserFix is the fix offering cmd, the operator's command as another user (CommandAs), under
+// text, or words alone when the session carries no command: the user is known, and what is
+// missing is the rest of the command, which no placeholder stands for.
+func asUserFix(text, cmd, words string) report.Remedy {
+	if cmd == "" {
+		return report.Fix(words)
+	}
+	return report.Fix(text, cmd)
 }

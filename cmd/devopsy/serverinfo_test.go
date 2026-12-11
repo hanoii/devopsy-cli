@@ -342,7 +342,7 @@ func TestServerInfoReport(t *testing.T) {
 		// The local devopsy judges the server's facts, and an older one reads a field it does
 		// not know as missing (buildx's version, renamed, read as no buildx plugin).
 		{"older local devopsy", func(*remote.ServerInfo) {}, "0.52.0", "the devopsy " + vocab.Operator.On + " is older than the server's\nthe server's 0.53.0, " + vocab.Operator.Poss + " 0.52.0: what it does not know of the server's facts reads as missing|$ devopsy @vm1: --match-server-version"},
-		{"reboot", func(i *remote.ServerInfo) { i.RebootRequired, i.RebootPackages = true, []string{"linux-image-amd64"} }, "", "W0004: the server needs a reboot\n/run/reboot-required, for linux-image-amd64|reboot it"},
+		{"reboot", func(i *remote.ServerInfo) { i.RebootRequired, i.RebootPackages = true, []string{"linux-image-amd64"} }, "", "W0004: the server needs a reboot\n/run/reboot-required, for linux-image-amd64|reboot the server"},
 		// The door: a space that takes setuid, sshd waiting for a reboot.
 		{"door unguarded", func(i *remote.ServerInfo) {
 			i.Door = &remote.DoorFacts{Space: "/space", Unguarded: "the project users' directory /space is not on a mount with nosuid and nodev"}
@@ -747,7 +747,7 @@ func TestServerInfoReport(t *testing.T) {
 	info.Disks[0].Free, info.Disks[0].Used = 4e9, 76e9
 	info.Environments = append(info.Environments, remote.Environment{Path: "shop/dev", Status: "none\t20261027110000\n"})
 	_, warnings = serverInfoSays(info, "", "", "0.54.0", now)
-	if len(warnings) != 2 || !strings.HasPrefix(fixText(warnings[0].fixes), "see what Docker takes, then remove what nothing on this server owns with --gc, run on it from a checkout or an alias:\n$ docker system df\n") ||
+	if len(warnings) != 2 || !strings.HasPrefix(fixText(warnings[0].fixes), "remove what nothing on the server owns, which --gc lists with its sizes before it removes anything, with the server's address in place of {server}:\n$ devopsy @{server}: --gc\n") ||
 		strings.Contains(fixText(warnings[0].fixes), "--shell-host") ||
 		fixText(warnings[1].fixes) != "\n$ cd /home/devopsy/shop/dev/current && devopsy --status\n" {
 		t.Errorf("local: %+v", warnings)
@@ -772,8 +772,8 @@ func TestServerInfoReport(t *testing.T) {
 	if len(warnings) != 1 || !warnings[0].note || fixText(warnings[0].fixes) != "to keep releases on /srv:\n$ devopsy @vm1: --server-setup --root /srv\nto keep releases on /mnt/vol 2:\n$ devopsy @vm1: --server-setup --root '/mnt/vol 2'\nfor /mnt/vol3, add it to /etc/fstab, as root, then reload systemd:\n$ systemctl daemon-reload\n" {
 		t.Errorf("set up: %+v", warnings)
 	}
-	// Without a target, with no address to name, the hint is words.
-	if es := volumeEntries(*info.Setup, "", "setup"); len(es) != 1 || fixText(es[0].Remedies) != "for /mnt/vol3, add it to /etc/fstab, as root, then reload systemd:\n$ systemctl daemon-reload\nto keep releases on a volume, run --server-setup for this server, as its deploy user, with --root and its mount point\n" {
+	// Without a target, with no address to name, each hint by the server's placeholder.
+	if es := volumeEntries(*info.Setup, "", "setup"); len(es) != 1 || fixText(es[0].Remedies) != "to keep releases on /srv, with the server's address in place of {server}:\n$ devopsy @{server}: --server-setup --root /srv\nto keep releases on /mnt/vol 2, with the server's address in place of {server}:\n$ devopsy @{server}: --server-setup --root '/mnt/vol 2'\nfor /mnt/vol3, add it to /etc/fstab, as root, then reload systemd:\n$ systemctl daemon-reload\n" {
 		t.Errorf("locally: %+v", es)
 	}
 	// Every volume refused: the hint still says each one and why, with its fix and no --root.
@@ -789,7 +789,7 @@ func TestServerInfoReport(t *testing.T) {
 		t.Errorf("json-file without max-size, judged as the logs part: %+v", warnings)
 	}
 	info.Setup.Record = ""
-	if _, warnings = serverInfoSays(info, "", "", "0.53.0", now); len(warnings) != 2 || fixText(warnings[0].fixes) != "run --server-setup for this server, as its deploy user\n" {
+	if _, warnings = serverInfoSays(info, "", "", "0.53.0", now); len(warnings) != 2 || fixText(warnings[0].fixes) != "run the server's setup, with the server's address in place of {server}:\n$ devopsy @{server}: --server-setup\n" {
 		t.Errorf("never set up, locally: %+v", warnings)
 	}
 
@@ -809,7 +809,7 @@ func TestServerInfoReport(t *testing.T) {
 		"              warning: mounts drop-in: /etc/systemd/system/docker.service.d/devopsy-mounts.conf differs from what devopsy writes\n" +
 		"              warning: metadata firewall: containers reach the cloud's metadata services"
 	if !strings.Contains(out, want) || strings.Count(out, "$ devopsy @vm1: --server-setup") != 1 ||
-		!strings.Contains(out[strings.Index(out, "metadata firewall"):], "\n              | to fix it:\n              | $ devopsy @vm1: --server-setup\n") {
+		!strings.Contains(out[strings.Index(out, "metadata firewall"):], "\n              | to fix it:\n              | run the server's setup:\n              | $ devopsy @vm1: --server-setup\n") {
 		t.Errorf("the setup's one fix, once:\n%s", out)
 	}
 	if len(warnings) != 5 || slices.ContainsFunc(warnings, func(w said) bool { return len(w.fixes) != 1 }) {
@@ -1041,7 +1041,7 @@ exec "$(dirname "$DOCKER_LOG")/bin/docker" "$@"
 		"\nleftovers\n",
 		"  images      busybox:1.37  4.3 MB\n              no release holds it, nor any container uses it\n              | remove it once nothing needs it, on the server:\n              | $ devopsy @devopsy@one: --shell-host\n              | $ docker rmi busybox:1.37",
 		"\n  ├─ gone     gone, no environment and no uid claim on the server, and left: containers web (exited)\n",
-		"\n  ├─ old      a --destroy cut off while it removed it left old.rm.999999999, 0 B\n  │           | run it again, which resumes it, in shop's checkout:\n  │           | $ devopsy @devopsy@one:old --destroy",
+		"\n  ├─ old      a --destroy cut off while it removed it left old.rm.999999999, 0 B\n  │           | in shop's checkout, run the destroy again, which finishes it:\n  │           | $ devopsy @devopsy@one:old --destroy",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in (%d):\n%s", want, code, out)
@@ -1358,7 +1358,7 @@ func TestServerInfoOffersNoStatusInAProjectUsersTree(t *testing.T) {
 				if strings.HasPrefix(c, "cd "+filepath.Join(tree, "prod", "current")+" ") && strings.Contains(c, "devopsy") {
 					t.Errorf("offered to whoever reads --server-info on the server, the deploy user: %s", c)
 				}
-				if c != "devopsy @devopsy-shop@<server>:prod --status" {
+				if c != "devopsy @devopsy-shop@{host}:prod --status" {
 					t.Errorf("offered for a project user's environment: %s", c)
 				}
 			}
@@ -1598,6 +1598,21 @@ func TestDiskUnreadNamesItsPathOnce(t *testing.T) {
 	u := judgeDisk(remote.Disk{Paths: []string{"releases=/srv"}, Error: "stat /srv: permission denied"}, "", "vm1:")
 	if u.line != "releases /srv: stat /srv: permission denied" {
 		t.Errorf("a disk unread: %q", u.line)
+	}
+}
+
+// A full disk that holds nothing devopsy removes (no Docker data, no snapshots) says to see
+// what fills it: through a shell on the server from the operator's machine, and with no
+// command on the server itself (ref ""), whose reader is in a shell there already, as every
+// command run on the server is offered (onServerRemedy).
+func TestFullDiskOpensAShellOnlyFromTheOperator(t *testing.T) {
+	t.Parallel()
+	full := remote.Disk{Paths: []string{"/=/"}, Mount: "/", Type: "ext4", Size: 100e9, Used: 97e9, Free: 3e9}
+	if u := judgeDisk(full, "", "vm1:"); len(u.fixes) != 1 || !slices.Equal(u.fixes[0].Cmds, []string{"devopsy @vm1: --shell-host"}) {
+		t.Errorf("from the operator's machine: %+v", u.fixes)
+	}
+	if u := judgeDisk(full, "", ""); u.warn == "" || len(u.fixes) != 1 || len(u.fixes[0].Cmds) != 0 {
+		t.Errorf("on the server itself, a shell on it offered: %+v", u.fixes)
 	}
 }
 

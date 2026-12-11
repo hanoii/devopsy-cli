@@ -121,7 +121,7 @@ disks        /                ext4  50.0 GB free of 100.0 GB  50% used  releases
              /var/lib/docker  xfs   2.0 GB free of 100.0 GB   98% used  docker /var/lib/docker
              warning: /var/lib/docker is 98% full, 2.0 GB free: builds, pulls, uploads, logs and databases fail once it is full
              | to fix it:
-             | remove what nothing on the server owns, listed first with its sizes:
+             | remove what nothing on the server owns, which --gc lists with its sizes before it removes anything:
              | $ devopsy @vm1: --gc
 
 containers   app     running       up 3 hours (healthy)

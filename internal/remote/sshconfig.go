@@ -115,6 +115,9 @@ func validPort(s string) bool {
 // ServerError refuses a server ParseServer does not take (for example
 // ssh://..., vm1:prod), and is nil for any other or none.
 func ServerError(server string) error {
+	if err := placeholderError(fmt.Sprintf("server %q:", server), server, "write"); err != nil {
+		return err
+	}
 	if _, _, ok := ParseServer(server); ok || server == "" {
 		return nil
 	}
@@ -209,7 +212,7 @@ func (k *UserKeys) Missing() string {
 }
 
 // OfferedByItself is a key that needs no Match block, for the same two.
-const OfferedByItself = "a key ssh offers by itself (an agent's, ~/.ssh/id_*)"
+const OfferedByItself = "a key ssh offers by itself (ssh-agent's, ~/.ssh/id_*)"
 
 // DefaultLogin is the login of an address on server (Target.Host) that names none: the User of
 // its Host block (SSHConfig), and the deploy user's login a hint names. It is the address's own

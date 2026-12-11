@@ -235,12 +235,12 @@ func sshdReloadFix(ref string, systemd bool) report.Remedy {
 	if !systemd {
 		return report.Fix(remote.SSHDReloadByHand)
 	}
-	return setupOffer(report.Fix, ref, "have devopsy reload sshd, which keeps open sessions:", "have devopsy reload sshd, by --project-users setup for this server")
+	return setupOffer(report.Fix, ref, "have devopsy reload sshd, which keeps open sessions:")
 }
 
 // doorPiecesFix is the way to write the door's pieces as this devopsy does: the setup.
 func doorPiecesFix(ref string) report.Remedy {
-	return setupOffer(report.Fix, ref, "write them as this devopsy does:", "write them as this devopsy does, by --project-users setup for this server")
+	return setupOffer(report.Fix, ref, "write them as this devopsy does:")
 }
 
 // procMounts is the file a host's mounts are read from, /proc's options among them, under the
@@ -340,21 +340,26 @@ func processesHidden(hidepid string) bool { return setup.Hiding(hidepid) }
 func processesShown(hidepid string) bool { return hidepid != "" && !processesHidden(hidepid) }
 
 // projectUsersSetup is what --project-users setup sets offered as kind (report.Fix, else
-// report.Hint): the setup on ref, the server as typed, in words where it is "", then topic's
+// report.Hint): the setup on ref, the server as typed, its placeholder where it is "", then topic's
 // steps as a hint for doing it by hand.
 func projectUsersSetup(kind func(string, ...string) report.Remedy, ref string, topic howto.Name) []report.Remedy {
-	return []report.Remedy{setupOffer(kind, ref, "set the server up for project users:", "run --project-users setup for this server, as its deploy user"),
+	return []report.Remedy{setupOffer(kind, ref, "set the server up for project users:"),
 		byHandHint("set it up", topic)}
 }
 
-// setupOffer is the one offer of --project-users setup on ref, the server's address, its text
-// what it does there, in words with no address known.
-func setupOffer(kind func(string, ...string) report.Remedy, ref, text, words string) report.Remedy {
-	cmd := ""
-	if ref != "" {
-		cmd = "devopsy @" + ref + " --project-users setup"
-	}
-	return offer(kind, text, cmd, words)
+// setupCommand is --server-setup on ref, the server's address, its placeholder with none known:
+// the one form of the setup a fix or a refusal offers (setupFix).
+func setupCommand(ref string) report.Offered { return remote.ServerCommand(ref, "--server-setup") }
+
+// setupFix is kind offering --server-setup on ref (setupCommand) under text, what it does there.
+func setupFix(kind func(string, ...string) report.Remedy, ref, text string) report.Remedy {
+	return report.Offer(kind, text, setupCommand(ref))
+}
+
+// setupOffer is the one offer of --project-users setup on ref, the server's address, its
+// placeholder with none known, its text what it does there.
+func setupOffer(kind func(string, ...string) report.Remedy, ref, text string) report.Remedy {
+	return report.Offer(kind, text, remote.ServerCommand(ref, "--project-users setup"))
 }
 
 // processesShownWarning is the one wording, in --server-info and --project-users add, of a host
@@ -525,6 +530,9 @@ func (r *serverReport) print(w io.Writer, st style, heading string, mode reportM
 // keys and order), its projects (projectEntries, with what leftEntries
 // finds of each), and the leftovers that are the server's.
 func serverInfoReport(info remote.ServerInfo, host, ref, local string, now time.Time) []remote.StatusEntry {
+	// ref is "" on the server itself (onServerRemedy), where a server's command takes the
+	// session's address.
+	server := serverOr(ref)
 	var es []remote.StatusEntry
 	key := ""
 	// row adds a line under k, more one under the last row's key.
@@ -631,9 +639,10 @@ func serverInfoReport(info remote.ServerInfo, host, ref, local string, now time.
 		if info.NTPService == "yes" {
 			// Its time service runs and no server answers it: a network
 			// that blocks NTP (UDP 123) out.
+			ntp := "NTP=" + report.TimeServerPlaceholder.Word
 			fixes = []report.Remedy{
 				report.Hint("its time service runs and no time server answers (UDP 123 blocked out?); what it tried:", "timedatectl timesync-status"),
-				report.Fix("name one the network has, NTP=<host> in /etc/systemd/timesyncd.conf.d/ (or chrony's sources), as root"),
+				report.Fix(report.Naming("as root, write this line under [Time] in a .conf file in /etc/systemd/timesyncd.conf.d/:", report.TimeServerPlaceholder) + " " + ntp + " (one the network reaches; with chrony, in its sources instead)"),
 			}
 		}
 		forAdmin(report.ClockUnsynced, []string{why}, fixes...)
@@ -665,24 +674,24 @@ func serverInfoReport(info remote.ServerInfo, host, ref, local string, now time.
 		if len(info.RebootPackages) > 0 {
 			why += ", for " + strings.Join(info.RebootPackages, ", ")
 		}
-		forAdmin(report.RebootNeeded, []string{why}, rebootFix(ref))
+		forAdmin(report.RebootNeeded, []string{why}, rebootFix(server))
 	}
 
 	if dr := info.Door; dr != nil {
 		row("door", dr.Space+", "+plural(dr.Users, "project user"))
 		if dr.Unguarded != "" {
 			es = append(es, remote.StatusEntry{Level: remote.StatusWarning, Key: key, Lines: []string{report.SpaceUnguarded.Msg(), dr.Unguarded + ", so the door refuses every request"},
-				Remedies: projectUsersSetup(report.Fix, ref, howto.ProjectUsers)})
+				Remedies: projectUsersSetup(report.Fix, server, howto.ProjectUsers)})
 		}
 		if dr.SSHDRefuses != "" {
 			lines, fix := sshdRefusesWarning(dr.SSHDRefuses)
 			es = append(es, remote.StatusEntry{Level: remote.StatusWarning, Key: key, Lines: lines, Remedies: []report.Remedy{fix}})
 		}
 		if dr.SSHDBehind {
-			es = append(es, remote.StatusEntry{Level: remote.StatusWarning, Key: key, Lines: sshdBehindLines(), Remedies: []report.Remedy{sshdReloadFix(ref, !dr.NoSystemd)}})
+			es = append(es, remote.StatusEntry{Level: remote.StatusWarning, Key: key, Lines: sshdBehindLines(), Remedies: []report.Remedy{sshdReloadFix(server, !dr.NoSystemd)}})
 		}
 		if len(dr.Stale) > 0 {
-			es = append(es, remote.StatusEntry{Level: remote.StatusWarning, Key: key, Lines: doorStaleLines(dr.Stale), Remedies: []report.Remedy{doorPiecesFix(ref)}})
+			es = append(es, remote.StatusEntry{Level: remote.StatusWarning, Key: key, Lines: doorStaleLines(dr.Stale), Remedies: []report.Remedy{doorPiecesFix(server)}})
 		}
 		if dr.StaleUnread != "" {
 			warn("the door's pieces on the host were not checked: " + dr.StaleUnread)
@@ -802,7 +811,7 @@ func serverInfoReport(info remote.ServerInfo, host, ref, local string, now time.
 
 	// The server's setup, as --server-setup judges it.
 	if info.Setup != nil {
-		es = append(es, setupInfoEntries(*info.Setup, d, ref)...)
+		es = append(es, setupInfoEntries(*info.Setup, d, server)...)
 	}
 
 	// /proc's processes, under setup: --project-users setup sets them. A warning only where a
@@ -812,10 +821,10 @@ func serverInfoReport(info remote.ServerInfo, host, ref, local string, now time.
 	users := info.Door != nil && info.Door.Users > 0
 	switch r := info.ProcRefused; {
 	case processesShown(info.HidePID) && users:
-		msg, detail, fixes := processesShownWarning(ref)
+		msg, detail, fixes := processesShownWarning(server)
 		es = append(es, remote.StatusEntry{Level: remote.StatusWarning, Key: key, Lines: []string{msg, detail}, Remedies: fixes})
 	case processesShown(info.HidePID):
-		msg, hints := processesShownNote(ref)
+		msg, hints := processesShownNote(server)
 		note(msg, hints...)
 	// /proc hidden another way, judged as --project-users setup judges it, in its words.
 	case r != nil && users:
@@ -1481,7 +1490,7 @@ const diskWarnEnv = "DEVOPSY_INTERNAL_DISK_WARN"
 
 // judgeDisk is disk's row and warning, for a server with snapshotRoot,
 // ref the server as typed for its fixes (remote.ServerRef), empty for
-// this machine.
+// this machine (serverOr, onServerRemedy).
 func judgeDisk(disk remote.Disk, snapshotRoot, ref string) diskUse {
 	var u diskUse
 	mount, root := disk.Mount, false
@@ -1532,22 +1541,14 @@ func judgeDisk(disk remote.Disk, snapshotRoot, ref string) diskUse {
 	}
 	if has("docker") || has("containerd") {
 		// --gc, the one removal of what nothing on the server owns (old build cache, one-offs,
-		// dangling images), needs an address: on the server itself, it is words.
-		if ref == "" {
-			u.fixes = append(u.fixes, report.Fix("see what Docker takes, then remove what nothing on this server owns with --gc, run on it from a checkout or an alias:", "docker system df"))
-		} else {
-			u.fixes = append(u.fixes, report.Fix("remove what nothing on the server owns, listed first with its sizes:", "devopsy @"+ref+" --gc"))
-		}
+		// dangling images), by the server's address (serverOr).
+		u.fixes = append(u.fixes, report.Offer(report.Fix, "remove what nothing on the server owns, which --gc lists with its sizes before it removes anything:", remote.ServerCommand(serverOr(ref), "--gc")))
 	}
 	if has("snapshots") || (has("releases") && snapshotRoot == "") {
 		u.fixes = append(u.fixes, report.Fix("remove snapshots an environment no longer needs, from its project's checkout: --snapshots lists them, --snapshots remove removes one"))
 	}
 	if len(u.fixes) == 0 {
-		if ref == "" {
-			u.fixes = append(u.fixes, report.Hint("see what takes it"))
-		} else {
-			u.fixes = append(u.fixes, report.Hint("see what takes it, on the server:", "devopsy @"+ref+" --shell-host"))
-		}
+		u.fixes = append(u.fixes, onServerRemedy(report.Hint, ref, "see what fills it"))
 	}
 	return u
 }
@@ -1565,20 +1566,16 @@ func composeNameOf(path string) string {
 // how to fix what it warns of, in its project, or in its current release
 // under root on this machine (no host).
 func statusHint(host, root string, env remote.Environment) report.Remedy {
-	project, rest, _ := strings.Cut(env.Path, "/")
+	project, _, _ := strings.Cut(env.Path, "/")
 	if env.User != "" {
 		// A project user's: its --status runs as that user, from the project's checkout, never
 		// as whoever reads this in that user's tree, where devopsy would run its programs.
-		server := "<server>"
-		if host != "" {
-			server = remote.WithoutUser(host)
-		}
-		return report.Hint("as "+env.User+", in "+project+"'s checkout:", "devopsy @"+env.User+"@"+server+":"+remote.QuoteWord(rest)+" --status")
+		return report.Offer(report.Hint, "as "+env.User+", in "+project+"'s checkout:", environmentAt(host, env.User, env.Path, "--status"))
 	}
 	if host == "" {
 		return report.Hint("", "cd "+remote.QuoteWord(filepath.Join(root, env.Path, "current"))+" && devopsy --status")
 	}
-	return report.Hint("in "+project+"'s checkout:", "devopsy @"+host+":"+remote.QuoteWord(rest)+" --status")
+	return report.Offer(report.Hint, "in "+project+"'s checkout:", environmentAt(host, "", env.Path, "--status"))
 }
 
 // removing is a directory a --destroy cut off while removing it left
@@ -1615,11 +1612,11 @@ func sortedKeysOf[V any](m map[string]V) []string {
 
 // setupInfoEntries are --server-info's lines on the server's setup (f): under setup, whether
 // devopsy set it up and what refuses releases there, then its items (setupItems), each not
-// devopsy's fixed by --server-setup on ref (in words without a target, ref ""). What Docker
+// devopsy's fixed by --server-setup on ref (the server's placeholder without one, ref ""). What Docker
 // (d) answers itself is said under docker (dockerAnswers), and the tools under tools, never
 // again here.
 func setupInfoEntries(f setup.Facts, d remote.DockerFacts, ref string) []remote.StatusEntry {
-	fix := setupFix(ref, "", "run --server-setup for this server, as its deploy user")
+	fix := setupFix(report.Fix, ref, "run the server's setup:")
 	// With every step refused, --server-setup applies nothing: the way out is the refusal's,
 	// the deploy user's by name, whose own fixes say what to run.
 	if f.NoneGoes() {
@@ -1647,9 +1644,7 @@ func setupInfoEntries(f setup.Facts, d remote.DockerFacts, ref string) []remote.
 		if x.User != "" {
 			here = " (" + x.User + " here)"
 			record = report.Hint("to record " + x.User + " as the deploy user, run --server-setup as " + x.User)
-			if len(fix.Cmds) > 0 {
-				record = report.Hint(record.Text+":", fix.Cmds...)
-			}
+			record = setupFix(report.Hint, ref, record.Text+":")
 		}
 		switch {
 		case x.Missing && f.Record != "":

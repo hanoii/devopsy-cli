@@ -209,15 +209,15 @@ func (m *Incomplete) IsRestore() bool { return m != nil && m.Code == IncompleteR
 // report's fixes and --say's (sayRemedies) alike.
 func ImportFixes(ref, service string, child bool) []report.Remedy {
 	fixes := []report.Remedy{
-		report.Fix("import it again, a complete file on its stdin:", "devopsy @"+ref+" --import "+service),
+		report.Offer(report.Fix, "import it again, a complete file on its stdin:", envCommand(ref, "--import "+service)),
 	}
 	if child {
-		fixes = append(fixes, report.Fix("sync it from its parent:", "devopsy @"+ref+" --sync"), ResetFix(ref))
+		fixes = append(fixes, report.Offer(report.Fix, "sync it from its parent:", envCommand(ref, "--sync")), ResetFix(ref))
 	}
-	resolved := "devopsy @" + ref + " --import " + service + " --resolved"
+	resolved := envCommand(ref, "--import "+service+" --resolved")
 	return append(fixes,
-		report.Fix("go on with the data as it is:", resolved),
-		report.Fix("fix it by hand, then go on with it:", "devopsy @"+ref+" up -d --no-deps "+service, "devopsy @"+ref+" --shell "+service, resolved))
+		report.Offer(report.Fix, "go on with the data as it is:", resolved),
+		report.Offer(report.Fix, "fix it by hand, then go on with it:", envCommand(ref, "up -d --no-deps "+service), envCommand(ref, "--shell "+service), resolved))
 }
 
 // RestoreFixes are the ways out of a restore of snapshot that did not
@@ -226,14 +226,20 @@ func ImportFixes(ref, service string, child bool) []report.Remedy {
 // another snapshot, a reset on a child. Each with its command.
 func RestoreFixes(ref, snapshot string, child bool) []report.Remedy {
 	fixes := []report.Remedy{
-		report.Fix("restore it again:", "devopsy @"+ref+" --snapshots restore "+snapshot),
-		report.Fix("its data alone, under the current release:", "devopsy @"+ref+" --snapshots restore "+snapshot+" --no-code"),
-		report.Fix("another snapshot:", "devopsy @"+ref+" --snapshots"),
+		report.Offer(report.Fix, "restore it again:", envCommand(ref, "--snapshots restore "+snapshot)),
+		report.Offer(report.Fix, "its data alone, under the current release:", envCommand(ref, "--snapshots restore "+snapshot+" --no-code")),
+		report.Offer(report.Fix, "another snapshot:", envCommand(ref, "--snapshots")),
 	}
 	if child {
 		fixes = append(fixes, ResetFix(ref))
 	}
 	return fixes
+}
+
+// envCommand is devopsy @<ref> args, ref an environment's address as typed, its placeholder
+// when "" (report.Devopsy).
+func envCommand(ref, args string) report.Offered {
+	return report.Devopsy(ref, report.EnvironmentPlaceholder, args)
 }
 
 // sayRemedies are rs as --say's words, for a script: each --fix or
@@ -257,7 +263,7 @@ func sayRemedies(rs ...report.Remedy) string {
 // SeeHint is the command that shows what of ref (how it ends, whether
 // it was taken) through flag (--log, --status, --snapshots).
 func SeeHint(ref, what, flag string) report.Remedy {
-	return report.Hint("see "+what+":", "devopsy @"+ref+" "+flag)
+	return report.Offer(report.Hint, "see "+what+":", envCommand(ref, flag))
 }
 
 // LogHint is the command that shows why what failed on ref failed.
@@ -275,7 +281,7 @@ func releaseFirst(t *Target, text string) string {
 
 // ResetFix is the way out that starts a child over from its parent.
 func ResetFix(ref string) report.Remedy {
-	return report.Fix("start it over from its parent (all its data goes, its shared/.env stays):", "devopsy @"+ref+" --reset")
+	return report.Offer(report.Fix, "start it over from its parent (all its data goes, its shared/.env stays):", envCommand(ref, "--reset"))
 }
 
 // wipingGuard refuses a sync into t that is no reset over a reset cut in its wipe, refuse
@@ -320,7 +326,7 @@ fi
 // SyncFixes are a sync mark's ways out on the environment at ref (HintAddress): a sync, more, a
 // reset.
 func SyncFixes(ref string, more ...report.Remedy) []report.Remedy {
-	fixes := append([]report.Remedy{report.Fix("sync it again:", "devopsy @"+ref+" --sync")}, more...)
+	fixes := append([]report.Remedy{report.Offer(report.Fix, "sync it again:", envCommand(ref, "--sync"))}, more...)
 	return append(fixes, ResetFix(ref))
 }
 
@@ -332,7 +338,7 @@ func syncFixes(t *Target, more ...report.Remedy) string {
 // ReleaseSyncFix is the way out of a sync mark on the environment at ref for a release: one
 // that syncs (a child's first release refuses --sync).
 func ReleaseSyncFix(ref string) report.Remedy {
-	return report.Fix("release with a sync:", "devopsy @"+ref+" --release-sync")
+	return report.Offer(report.Fix, "release and sync it:", envCommand(ref, "--release-sync"))
 }
 
 // importFixes are ImportFixes as --say's words, the service the shell's

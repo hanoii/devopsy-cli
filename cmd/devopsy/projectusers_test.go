@@ -482,29 +482,32 @@ func TestProjectUsersAddWarnsOfProcessesShown(t *testing.T) {
 
 // --project-users add's last line names the user and its entry, and whether it was there
 // already, a second add being no failure (it finishes a cut add, brings back a removed user);
-// while the user has no key, the ways to its keys: adding one in words, a key's file being the
-// operator's to name, in words by the address as typed when the session named it, then keyWays' pairs
+// while the user has no key, the ways to its keys: adding one, a key's file by its placeholder,
+// the operator's to name, by the address as typed when the session named it, then keyWays' pairs
 // (made and added as the deploy user, or made without a target), the first after an "or", and a
-// restricted one for CI. With no address known each hint that needs one says it in words, the
-// CI one too, never "the same way" after the pair made without a target, where --for is
-// refused; that pair stays a command, which needs none.
+// restricted one for CI. With no address known each hint that needs one names the server by its
+// placeholder, the CI one too, never "the same way" after the pair made without a target, where
+// --for is refused; that pair stays a command, which needs none.
 func TestProjectUsersAddSaysTheWayToKeys(t *testing.T) {
 	t.Parallel()
-	way := "devopsy: | it has no key yet: add each public key's file, with --ssh-keys --for shop add"
-	without := "devopsy: | or a pair made without a target, its public half for whoever holds the deploy user's key to add:\ndevopsy: | $ devopsy --ssh-keys-generate devopsy-shop\n"
-	generate := "devopsy: | or a pair for it, its public half added as the deploy user:\ndevopsy: | $ devopsy @devopsy@one: --ssh-keys-generate --for shop\n" + without +
-		"devopsy: | or a restricted one, for CI:\ndevopsy: | $ devopsy @devopsy@one: --ssh-keys-generate --for shop --restricted\n"
+	way := func(ref, with string) string {
+		return "devopsy: | it has no key yet: add each person's public key, with " + with + ":\ndevopsy: | $ devopsy @" + ref + " --ssh-keys --for shop add {public-key-file}\n"
+	}
+	file := "the public key file in place of {public-key-file}"
+	without := "devopsy: | or make a key without a target, and the server's admin then adds it:\ndevopsy: | $ devopsy --ssh-keys-generate devopsy-shop\n"
+	generate := "devopsy: | or make a key for devopsy-shop and add it:\ndevopsy: | $ devopsy @devopsy@one: --ssh-keys-generate --for shop\n" + without +
+		"devopsy: | or make and add a restricted key, for CI:\ndevopsy: | $ devopsy @devopsy@one: --ssh-keys-generate --for shop --restricted\n"
 	for _, c := range []struct {
 		ref       string
 		had, keys bool
 		gave      string
 		want      string
 	}{
-		{"devopsy@one:", false, false, "", "devopsy: project user devopsy-shop for shop, its entry in /e\n" + way + " from the operator's machine, by @devopsy@one:\n" + generate},
-		{"", false, false, "", "devopsy: project user devopsy-shop for shop, its entry in /e\n" + way + " from the operator's machine, by the deploy user's address\n" +
-			"devopsy: | or a pair for it, its public half added as the deploy user, with --ssh-keys-generate --for shop from the operator's machine, by the deploy user's address\n" + without +
-			"devopsy: | or a restricted one, for CI, with --ssh-keys-generate --for shop --restricted from the operator's machine, by the deploy user's address\n"},
-		{"devopsy@one:", true, false, "", "devopsy: project user devopsy-shop for shop is there already, its entry in /e\n" + way + " from the operator's machine, by @devopsy@one:\n" + generate},
+		{"devopsy@one:", false, false, "", "devopsy: project user devopsy-shop for shop, its entry in /e\n" + way("devopsy@one:", file) + generate},
+		{"", false, false, "", "devopsy: project user devopsy-shop for shop, its entry in /e\n" + way("{server}:", "the server's address in place of {server} and "+file) +
+			"devopsy: | or make a key for devopsy-shop and add it, with the server's address in place of {server}:\ndevopsy: | $ devopsy @{server}: --ssh-keys-generate --for shop\n" + without +
+			"devopsy: | or make and add a restricted key, for CI, with the server's address in place of {server}:\ndevopsy: | $ devopsy @{server}: --ssh-keys-generate --for shop --restricted\n"},
+		{"devopsy@one:", true, false, "", "devopsy: project user devopsy-shop for shop is there already, its entry in /e\n" + way("devopsy@one:", file) + generate},
 		{"devopsy@one:", true, true, "", "devopsy: project user devopsy-shop for shop is there already, its entry in /e\n"},
 		// One there with no id (added before devopsy gave ids) is given one, and that is said.
 		{"devopsy@one:", true, true, "00000000000000aa", "devopsy: gave project user devopsy-shop for shop its id 00000000000000aa, its entry in /e\n"},
@@ -641,9 +644,9 @@ func TestProjectUsersAddWithoutADoorNamesItsSteps(t *testing.T) {
 			"devopsy: | or set it up by hand, with the steps this prints:\ndevopsy: | $ "+howto.Command(howto.ProjectUsers)+"\n") {
 		t.Errorf("add with no door (%d):\n%s", code, out)
 	}
-	// With no server named, the setup in words: never a placeholder.
+	// With no server named, the setup by the server's placeholder, which its text names.
 	out, _ = runDevopsy(t, t.TempDir(), nil, remote.ProjectUsersFlag, "add", "shop")
-	if !strings.Contains(out, "run --project-users setup for this server, as its deploy user\n") || strings.Contains(out, "@<") {
+	if !strings.Contains(out, "devopsy: | set the server up for project users, with the server's address in place of {server}:\ndevopsy: | $ devopsy @{server}: --project-users setup\n") {
 		t.Errorf("add with no door, no server named:\n%s", out)
 	}
 }
@@ -652,9 +655,9 @@ func TestProjectUsersAddWithoutADoorNamesItsSteps(t *testing.T) {
 // remove refuses for and its destroy removes (heldBy: its claims, the containers, volumes and
 // networks under its names, its mnts, images and door directories), each a detail, a
 // container by its name, with its destroy offered
-// by the session's server, in words with none. One with a key, or holding nothing, is no such
-// line, nor one whose destroy did not complete: its own line says how to complete it, by the
-// same address, and no key takes it back while its mark holds it. Each user's line ends with its
+// by the session's server, by the server's placeholder with none. One with a key, or holding
+// nothing, is no such line, nor one whose destroy did not complete: its own line says how to
+// complete it, by the same address or placeholder, and no key takes it back while its mark holds it. Each user's line ends with its
 // project id, or no id, and an id that does not read is said with its way out.
 func TestProjectUsersListSaysKeyless(t *testing.T) {
 	t.Parallel()
@@ -684,8 +687,12 @@ esac
 	if code != 1 || !strings.HasPrefix(out, "devopsy: error: "+report.DoorConfigUnread.Msg()+"\n") || !strings.Contains(out, "devopsy: devopsy-shop has no key and still holds:\n"+
 		"devopsy: | the uid claims env:shop:prod\n"+
 		"devopsy: | the containers shop-stage-web-1\n"+
-		"devopsy: | a --project-users remove of shop with --destroy removes it with what it holds\n"+
-		"devopsy: | or a key added for it (--ssh-keys with --for) takes it back\n") ||
+		"devopsy: | to remove the project user and what it holds, with the server's address in place of {server}:\n"+
+		"devopsy: | $ devopsy @{server}: --project-users remove shop --destroy\n"+
+		"devopsy: | or, to keep the project user, add a person's key, with the server's address in place of {server} and the public key file in place of {public-key-file}:\n"+
+		"devopsy: | $ devopsy @{server}: --ssh-keys --for shop add {public-key-file}\n") ||
+		!strings.Contains(out, "devopsy: | run the destroy again, which completes it, with the server's address in place of {server}:\n"+
+			"devopsy: | $ devopsy @{server}: --project-users remove mail --destroy\n") ||
 		!strings.Contains(out, "devopsy: devopsy-news has no key and still holds:\ndevopsy: | the volumes news-prod_db\n") ||
 		strings.Contains(out, "devopsy-blog has") || strings.Contains(out, "devopsy-wiki has") ||
 		!strings.Contains(out, "devopsy-mail: the destroy of mail's project user did not complete") || strings.Contains(out, "devopsy-mail has") ||
@@ -697,9 +704,9 @@ esac
 	}
 	out, code = runDevopsy(t, t.TempDir(), []string{"DEVOPSY_HOME=" + home, "PATH=" + bin + ":" + fakeBin(t) + ":/usr/bin:/bin", remote.ServerEnv + "=devopsy@vm1:"}, "--project-users-step", "list")
 	if code != 1 || !strings.Contains(out, "devopsy: | the containers shop-stage-web-1\n"+
-		"devopsy: | remove it with what it holds:\n"+
+		"devopsy: | to remove the project user and what it holds:\n"+
 		"devopsy: | $ devopsy @devopsy@vm1: --project-users remove shop --destroy\n") ||
-		!strings.Contains(out, "devopsy: | run it again, which completes it:\n"+
+		!strings.Contains(out, "devopsy: | run the destroy again, which completes it:\n"+
 			"devopsy: | $ devopsy @devopsy@vm1: --project-users remove mail --destroy\n") {
 		t.Errorf("list in a session (%d):\n%s", code, out)
 	}
@@ -777,7 +784,7 @@ func TestProjectUsersAskedAsAProjectUser(t *testing.T) {
 	for _, words := range [][]string{nil, {"list"}, {"remove", "shop", "--destroy"}, {"remove", "shop", "--destroy", "--yes"}} {
 		out, code := s.run([]string{"FAKE_PROJECT_HOST=one"}, append([]string{"@devopsy@one:", "--project-users"}, words...)...)
 		want := strings.Join(append([]string{"@one: --project-users"}, words...), " ") + "\n"
-		if code != 1 || !strings.Contains(out, "project users are the server's deploy user's") || !strings.Contains(out, want) {
+		if code != 1 || !strings.Contains(out, "only the server's deploy user may manage the server's project users") || !strings.Contains(out, want) {
 			t.Errorf("%v (%d), want %q:\n%s", words, code, want, out)
 		}
 	}

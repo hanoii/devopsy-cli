@@ -918,7 +918,7 @@ func TestServers(t *testing.T) {
 
 // Parents are named per environment, never in defaults:, and resolve one
 // level, at the child's instance, on the server their variables name,
-// never the child's.
+// never the child's; a placeholder copied into a server's variable is named as one.
 //
 // Not parallel: it sets DEVOPSY_HOME and the server variables
 // (t.Setenv).
@@ -947,7 +947,7 @@ environments:
 	}
 	// The parent's server is never the child's: without a variable it
 	// has none, which only a sync minds.
-	if tg := load("vm1:dev"); tg.Parent != "prod" || tg.ParentTarget != nil || tg.ParentErr == nil || tg.ParentErr.Error() != "dev's parent, prod, has no server" || len(report.Details(tg.ParentErr)) != 1 || len(report.Remedies(tg.ParentErr)) != 2 || !strings.Contains(report.Remedies(tg.ParentErr)[0].Text, "DEVOPSY_SERVER_PROD=<server> (or DEVOPSY_SERVER") || tg.From["parent"] != filepath.Join(dir, ConfigFile) {
+	if tg := load("vm1:dev"); tg.Parent != "prod" || tg.ParentTarget != nil || tg.ParentErr == nil || tg.ParentErr.Error() != "dev's parent, prod, has no server" || len(report.Details(tg.ParentErr)) != 1 || len(report.Remedies(tg.ParentErr)) != 1 || !strings.Contains(report.Remedies(tg.ParentErr)[0].Text, "DEVOPSY_SERVER_PROD={server} (or DEVOPSY_SERVER") || tg.From["parent"] != filepath.Join(dir, ConfigFile) {
 		t.Fatalf("dev: %+v %v", tg, tg.ParentErr)
 	}
 	t.Setenv("DEVOPSY_SERVER", "vm1")
@@ -991,6 +991,15 @@ environments:
 	if tg := load("vm1:dev"); tg.ParentTarget != nil || tg.ParentErr == nil || !strings.HasPrefix(tg.ParentErr.Error(), "environment dev: parent prod: server \"bad:host\"") || !strings.Contains(fmt.Sprint(report.Remedies(tg.ParentErr)), "~/.ssh/config") {
 		// Wrapped, its fixes with it.
 		t.Errorf("unresolved parent: %+v %v", tg.ParentTarget, tg.ParentErr)
+	}
+	// Its fix's placeholder copied unchanged into the variable is named as one, as in an
+	// address typed (placeholderError), for the parent and for the environment itself.
+	t.Setenv("DEVOPSY_SERVER_PROD", "{server}")
+	if tg := load("vm1:dev"); tg.ParentErr == nil || !strings.Contains(tg.ParentErr.Error(), "{server} is a placeholder") || !strings.Contains(fmt.Sprint(report.Remedies(tg.ParentErr)), "write the server's address in place of {server}") {
+		t.Errorf("a placeholder in the parent's variable: %v", tg.ParentErr)
+	}
+	if _, err := LoadTarget(dir, "prod", nil); err == nil || !strings.Contains(err.Error(), "{server} is a placeholder") {
+		t.Errorf("a placeholder in the environment's variable: %v", err)
 	}
 	t.Setenv("DEVOPSY_SERVER_PROD", "")
 	// --debug and help resolve it leniently: without a server, it has none

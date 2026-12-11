@@ -374,7 +374,7 @@ func TestServerSetupWarnsOfToolsMissing(t *testing.T) {
 
 // pendingRebootSaid is what follows a daemon.json Docker has yet to take, the system's restart
 // flag raised: what does it, and the restart sooner.
-const pendingRebootSaid = "devopsy: | nothing is lost by waiting: the reboot the server needs (/run/reboot-required) does it\ndevopsy: | to restart Docker sooner, run --server-setup for this server\n"
+const pendingRebootSaid = "devopsy: | nothing is lost by waiting: the reboot the server needs (/run/reboot-required) does it\ndevopsy: | to restart Docker sooner:\ndevopsy: | $ devopsy @devopsy@one: --server-setup\n"
 
 // A value someone else set is kept with --yes and recorded so, every other key of the file
 // stays, and with containers running Docker is not restarted: the restart marker holds its
@@ -420,7 +420,7 @@ func TestServerSetupRefuses(t *testing.T) {
 		t.Errorf("no terminal (%d):\n%s", code, out)
 	}
 	out, code = s.run([]string{"FAKE_PROJECT_HOST=one"}, "@devopsy@one:", "--server-setup", "--yes")
-	if code != 1 || !strings.Contains(out, "devopsy is a project user, and the server's setup is its deploy user's") || !strings.Contains(out, "@one: --server-setup") {
+	if code != 1 || !strings.Contains(out, "devopsy is a project user, and only the server's deploy user may set up the server") || !strings.Contains(out, "@one: --server-setup") {
 		t.Errorf("as a project user (%d):\n%s", code, out)
 	}
 	// docker.service starts dockerd on a config file of its own: daemon.json is not what it
@@ -621,7 +621,7 @@ func TestServerSetupApplyUpgrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	if out, code := s.run(nil, remote.ServerSetupFlag, "apply", "--upgrade"); code != 0 || !strings.Contains(out, "devopsy: warning: Docker: systemd is not this host's init") ||
-		!strings.Contains(out, "devopsy: warning: nothing was changed\n") || !strings.Contains(out, "run --server-setup for this server") {
+		!strings.Contains(out, "devopsy: warning: nothing was changed\n") || !strings.Contains(out, "$ devopsy @{server}: --server-setup\n") {
 		t.Errorf("--upgrade on a failure (%d):\n%s", code, out)
 	}
 	if r, _, _ := setup.ReadRecord(filepath.Join(filepath.Dir(s.root), "home", setup.RecordFile)); r.Version != "" {
@@ -786,7 +786,8 @@ func TestSetupFactsJSON(t *testing.T) {
 }
 
 // The release root is a directory of the deploy user's: made when missing, and refused when
-// it is no directory.
+// it is no directory. A root --server-setup makes is refused for what needs it as it is, its
+// fix the setup on the server's address, by the server's placeholder without one.
 func TestReleaseRootCheck(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -803,6 +804,13 @@ func TestReleaseRootCheck(t *testing.T) {
 		action, refusal := releaseRootCheck(c.root, os.Getuid())
 		if action != c.action || (refusal != nil) != c.refused {
 			t.Errorf("%s: %q, %+v", c.root, action, refusal)
+		}
+	}
+	for ref, want := range map[string]string{"devopsy@vm1:": "devopsy @devopsy@vm1: --server-setup", "": "devopsy @{server}: --server-setup"} {
+		r := releaseRootRefusal(filepath.Join(dir, "missing", "releases"), ref)
+		// The refusal carries the placeholders its command holds, which its fix then names.
+		if r == nil || r.Command != want || (ref == "") != strings.Contains(fixWords(*r)[0].Text, report.ServerPlaceholder.InPlace()) {
+			t.Errorf("a release root to make, ref %q: %+v", ref, r)
 		}
 	}
 	// Root's: given by --server-setup only when empty, a fresh volume's lost+found aside, else
@@ -1946,7 +1954,7 @@ func TestProjectUsersAddRefusesARootNotReady(t *testing.T) {
 	c := exec.Command(binary, remote.ProjectUsersFlag, "add", "shop")
 	c.Env = []string{remote.ServerEnv + "=devopsy@vm1:", "DEVOPSY_HOME=" + home, "HOME=" + home, "PATH=" + tools + ":/usr/bin:/bin"}
 	out, _ := c.CombinedOutput()
-	if c.ProcessState.ExitCode() != 1 || !strings.Contains(string(out), "the release root "+root+" is missing: no project user made\ndevopsy: | to fix it:\ndevopsy: | set the server up:\ndevopsy: | $ devopsy @devopsy@vm1: --server-setup\n") || fileExists(root) {
+	if c.ProcessState.ExitCode() != 1 || !strings.Contains(string(out), "the release root "+root+" is missing: no project user made\ndevopsy: | to fix it:\ndevopsy: | run the server's setup, which makes it the deploy user's:\ndevopsy: | $ devopsy @devopsy@vm1: --server-setup\n") || fileExists(root) {
 		t.Errorf("(%d):\n%s", c.ProcessState.ExitCode(), out)
 	}
 }
@@ -2704,7 +2712,7 @@ func TestServerReadyWarnsOfAWipedFirewall(t *testing.T) {
 	if err := os.Remove(filepath.Join(host, "fw.iptables.jumps")); err != nil {
 		t.Fatal(err)
 	}
-	if out, _ := ready(); out != "devopsy: warning: W0001: the server's firewall is not loaded as devopsy loads it\ndevopsy: | to fix it:\ndevopsy: | $ devopsy @one: --server-setup\n" {
+	if out, _ := ready(); out != "devopsy: warning: W0001: the server's firewall is not loaded as devopsy loads it\ndevopsy: | to fix it:\ndevopsy: | run the server's setup, which loads it:\ndevopsy: | $ devopsy @one: --server-setup\n" {
 		t.Errorf("wiped:\n%s", out)
 	}
 	if out, docker := ready("FAKE_UTIL_MISSING=1"); strings.Contains(docker, "chroot /host") || strings.Contains(docker, "build ") || out != "" {
@@ -2766,7 +2774,7 @@ func TestReleaseWarnsOfAWipedFirewall(t *testing.T) {
 	name, _ := os.Hostname()
 	write(t, filepath.Join(host, "docker-info.json"), `{"Name":"`+name+`"}`, 0o644)
 	out, code := s.run([]string{remote.HostRootEnv + "=" + host}, "@prod", "--release")
-	if code != 0 || !strings.Contains(out, "devopsy: warning: W0001: the server's firewall is not loaded as devopsy loads it\ndevopsy: | to fix it:\ndevopsy: | $ devopsy @") {
+	if code != 0 || !strings.Contains(out, "devopsy: warning: W0001: the server's firewall is not loaded as devopsy loads it\ndevopsy: | to fix it:\ndevopsy: | run the server's setup, which loads it:\ndevopsy: | $ devopsy @") {
 		t.Errorf("(%d):\n%s", code, out)
 	}
 }
@@ -3567,7 +3575,7 @@ func TestUpgradeRefusedAsAnotherDeployUserOffersNoSetup(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "warning: deploy user: ops is set up as this server's deploy user already") {
 		t.Fatalf("--upgrade's apply not refused as another deploy user's, as a warning (%d):\n%s", code, out)
 	}
-	for _, said := range []string{"run --server-setup for this server", "--server-setup makes it the deploy user's"} {
+	for _, said := range []string{"$ devopsy @{server}: --server-setup\n", "--server-setup makes it the deploy user's"} {
 		if strings.Contains(out, said) {
 			t.Errorf("a refused --upgrade offers a setup refused the same way, %q:\n%s", said, out)
 		}

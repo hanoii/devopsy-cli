@@ -78,9 +78,9 @@ func TestCheckDeployUser(t *testing.T) {
 	if !errors.As(err, &f) || len(f.Remedies[0].Cmds) != 1 || f.Remedies[0].Cmds[0] != "devopsy @deploy@vm1:5369: --server-info" {
 		t.Errorf("an alias: %#v", err)
 	}
-	// Without the session's host, the way out in words.
+	// Without the session's host, by the host's placeholder, which the text names.
 	err = checkDeployUser(recordAt(t, setup.DeployUserText("deploy")), me, no, remote.Session{})
-	if !errors.As(err, &f) || len(f.Remedies[0].Cmds) != 0 || !strings.Contains(f.Remedies[0].Text, "as deploy") {
+	if !errors.As(err, &f) || len(f.Remedies[0].Cmds) != 1 || f.Remedies[0].Cmds[0] != "devopsy @deploy@{host}: --server-info" || !strings.Contains(f.Remedies[0].Text, report.HostPlaceholder.InPlace()) {
 		t.Errorf("no host: %#v", err)
 	}
 	// A record that names no one: W0010, with why (its cause, said as its detail) and the fix as
@@ -227,17 +227,20 @@ func TestReleaseSettingsRefusesAnotherLogin(t *testing.T) {
 	}
 }
 
-// A project user's refusal names the deploy user the server answered in the command offered,
-// on the host as typed; with no name (no record, no owner of its devopsy) or one no address
-// takes, it says the way in words, never a placeholder.
+// A project user's refusal names the action only the deploy user may take, and offers the
+// command as the deploy user the server answered, on the host as typed; with no name (no record,
+// no owner of its devopsy) or one no address takes, by the login's placeholder, which its text
+// names. Its second fix is for a reader without that login: the server's admin runs it.
 func TestProjectUserRefusalNamesTheDeployUser(t *testing.T) {
 	t.Parallel()
 	tg := &remote.Target{Host: "devopsy-shop@vm1"}
-	if f := projectUserRefusal(tg, "deploy\n", "x", "--gc"); f.Msg != "devopsy-shop is a project user, and x" || len(f.Remedies[0].Cmds) != 1 || f.Remedies[0].Cmds[0] != "devopsy @deploy@vm1: --gc" {
+	if f := projectUserRefusal(tg, "deploy\n", "clean up the server", "--gc"); f.Msg != "devopsy-shop is a project user, and only the server's deploy user may clean up the server" ||
+		len(f.Remedies) != 2 || len(f.Remedies[0].Cmds) != 1 || f.Remedies[0].Cmds[0] != "devopsy @deploy@vm1: --gc" || len(f.Remedies[1].Cmds) != 0 {
 		t.Errorf("a deploy user named: %#v", f)
 	}
 	for _, out := range []string{"", "\n", "a b\n"} {
-		if f := projectUserRefusal(tg, out, "x", "--gc"); len(f.Remedies[0].Cmds) != 0 || strings.Contains(f.Remedies[0].Text, "<") {
+		if f := projectUserRefusal(tg, out, "clean up the server", "--gc"); len(f.Remedies[0].Cmds) != 1 || f.Remedies[0].Cmds[0] != "devopsy @{deploy-user}@vm1: --gc" ||
+			!strings.Contains(f.Remedies[0].Text, report.DeployUserPlaceholder.Named) {
 			t.Errorf("%q: %#v", out, f)
 		}
 	}

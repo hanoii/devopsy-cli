@@ -859,7 +859,7 @@ func childPrepare(p place, services []cli.SyncService, set []cli.Stopped, env []
 	// --reset, whose wipe removes it. Which entries the copy replaces
 	// is the parent's to say: one there is refused too, said.
 	if os.Getenv(remote.SyncResetEnv) == "" {
-		if err := cli.CheckLeavingBinds(services, nil, "the sync: nothing stopped, nothing copied", offer(report.Fix, "start it over from its parent (all its data goes, its shared/.env stays):", remote.Session{Address: childHint()}.On("--reset"), "start it over from its parent with --reset on the child (all its data goes, its shared/.env stays)")); err != nil {
+		if err := cli.CheckLeavingBinds(services, nil, "the sync: nothing stopped, nothing copied", report.Offer(report.Fix, "start it over from its parent (all its data goes, its shared/.env stays):", remote.Session{Address: childHint()}.On("--reset"))); err != nil {
 			return failErr(err)
 		}
 	}

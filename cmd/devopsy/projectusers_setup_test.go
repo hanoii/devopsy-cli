@@ -88,7 +88,7 @@ func TestProjectUsersSetupYes(t *testing.T) {
 		"devopsy: added the project users' directory to " + configFile(s) + "\n",
 		"devopsy: Docker now waits for the release root's filesystem and the project users' directory before it starts\n",
 		"devopsy: " + me.Username + " sees every process from its next login\ndevopsy: | a session open now, a shared SSH connection's included, sees only its own processes until it is opened again\n",
-		"devopsy: this server is ready for project users\ndevopsy: | add each project's user with --project-users add and the project's name\n",
+		"devopsy: this server is ready for project users\ndevopsy: | add each project's user, with the project's name in place of {project}:\ndevopsy: | $ devopsy @devopsy@one: --project-users add {project}\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q (%d):\n%s", want, code, out)
@@ -160,7 +160,7 @@ func TestProjectUsersSetupAsks(t *testing.T) {
 		t.Errorf("no terminal (%d):\n%s", code, out)
 	}
 	out, code = s.run([]string{"FAKE_PROJECT_HOST=one"}, "@devopsy@one:", "--project-users", "setup", "--yes")
-	if code != 1 || !strings.Contains(out, "devopsy is a project user, and project users are the server's deploy user's") || !strings.Contains(out, "@one: --project-users setup") {
+	if code != 1 || !strings.Contains(out, "devopsy is a project user, and only the server's deploy user may manage the server's project users") || !strings.Contains(out, "@one: --project-users setup") {
 		t.Errorf("as a project user (%d):\n%s", code, out)
 	}
 	if entries, _ := os.ReadDir(filepath.Join(host, "etc")); len(entries) > 0 {
@@ -195,7 +195,7 @@ func TestProjectUsersSetupRefusesWithoutWhatAddNeeds(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, code = s.run(nil, "@devopsy@one:", "--project-users", "setup", space, "--yes")
-	if code != 1 || !strings.Contains(out, "devopsy: error: release root: the release root "+s.root+" is missing\ndevopsy: | to fix it:\ndevopsy: | set the server up:\ndevopsy: | $ devopsy @devopsy@one: --server-setup\n") ||
+	if code != 1 || !strings.Contains(out, "devopsy: error: release root: the release root "+s.root+" is missing\ndevopsy: | to fix it:\ndevopsy: | run the server's setup, which makes it the deploy user's:\ndevopsy: | $ devopsy @devopsy@one: --server-setup\n") ||
 		strings.Contains(out, "ready for project users") || !unchanged() {
 		t.Errorf("no release root (%d):\n%s", code, out)
 	}

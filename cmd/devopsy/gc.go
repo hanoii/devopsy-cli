@@ -63,7 +63,7 @@ func runGC(t *remote.Target, args []string) int {
 		return failErr(err)
 	}
 	if code == remote.AskedAsProjectUser {
-		refuseProjectUser(t, out.String(), "what --gc removes is the server's, its deploy user's", "--gc")
+		refuseProjectUser(t, out.String(), "clean up the server", "--gc")
 		return 1
 	}
 	if code != 0 {
@@ -109,7 +109,7 @@ func gcRemove(t *remote.Target, script string, listing []byte) int {
 	}
 	switch code {
 	case remote.AskedAsProjectUser:
-		refuseProjectUser(t, out.String(), "what --gc removes is the server's, its deploy user's", "--gc")
+		refuseProjectUser(t, out.String(), "clean up the server", "--gc")
 		return 1
 	case sshLost:
 		// Each removal stands alone: a cut run leaves only less to remove.

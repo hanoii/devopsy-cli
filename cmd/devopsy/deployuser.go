@@ -154,7 +154,7 @@ func currentLogin() login {
 // for root, which is not checked, and for a project user (projectUser), told apart before the
 // record is read, whose devopsy asks the door; nil with no record and for the user it names;
 // else W0009, naming both users, with the address of the deploy user on the session's host
-// (s.Host), in words without one. A record that cannot be read refuses with W0010: only root
+// (s.Host), its placeholder without one. A record that cannot be read refuses with W0010: only root
 // writes it, and guessing would let any docker user through.
 func checkDeployUser(h setupHost, me login, projectUser func() bool, s remote.Session) error {
 	if me.uid == 0 || projectUser() {
@@ -164,10 +164,7 @@ func checkDeployUser(h setupHost, me login, projectUser func() bool, s remote.Se
 	switch {
 	case err != nil:
 		// Root's own shell is the way in: --shell-host as any other login is checked too.
-		fix := report.Fix("open root's shell (--shell-host --root on this server) and " + deployRecordWrite)
-		if c := s.OnServer("--shell-host --root"); c != "" {
-			fix = report.Fix("open root's shell and "+deployRecordWrite+":", c)
-		}
+		fix := report.Offer(report.Fix, "open root's shell and "+deployRecordWrite+":", remote.ServerCommand(s.Server, "--shell-host --root"))
 		return &report.Failure{Msg: report.DeployUserUnread.Msg(), Err: err, Remedies: []report.Remedy{fix}}
 	case deploy == "" || deploy == me.name:
 		return nil
@@ -178,10 +175,8 @@ func checkDeployUser(h setupHost, me login, projectUser func() bool, s remote.Se
 	switch c := s.CommandAs(deploy); {
 	case c != "":
 		f.Remedies = append(f.Remedies, report.Fix("run it as "+deploy+":", c))
-	case s.Host != "":
-		f.Remedies = append(f.Remedies, report.Fix("address the server as "+deploy+", for example:", "devopsy @"+remote.AsUser(s.Host, deploy)+" --server-info"))
 	default:
-		f.Remedies = append(f.Remedies, report.Fix("address the server as "+deploy))
+		f.Remedies = append(f.Remedies, report.Offer(report.Fix, "address the server as "+deploy+", as in this command:", asUserCommand(s.Host, deploy, "--server-info")))
 	}
 	f.Remedies = append(f.Remedies, followHint("to make "+me.words()+" the deploy user instead", howto.DeployUser))
 	return f
@@ -201,9 +196,11 @@ func deployUserFact(h setupHost, me login, root string, s remote.Session) (*setu
 		r := deployUnreadRefusal(err.Error())
 		return nil, &r
 	case deploy != "" && deploy != me.name:
-		return nil, &setup.Refusal{Item: setup.RefusalDeployUser, Message: "this server's deploy user is " + deploy + " (" + setup.DeployUserFile + "), and this setup runs as " + me.words(),
-			Info: "this server's deploy user is " + deploy + " (" + setup.DeployUserFile + "): a --server-setup as " + me.words() + " is refused",
-			Fix:  "run --server-setup as " + deploy + ", or make " + me.words() + " the deploy user by hand", Howto: howto.DeployUser}
+		r := &setup.Refusal{Item: setup.RefusalDeployUser, Message: "this server's deploy user is " + deploy + " (" + setup.DeployUserFile + "), and this setup runs as " + me.words(),
+			Info:  "this server's deploy user is " + deploy + " (" + setup.DeployUserFile + "): a --server-setup as " + me.words() + " is refused",
+			Howto: howto.DeployUser, HowtoAside: true}
+		r.Fix, r.Command, r.Holds = runAsFix(s, deploy)
+		return nil, r
 	case me.uid == 0 && deploy == "", me.name == "":
 		return nil, nil
 	case deploy == "":
@@ -533,9 +530,16 @@ func rootReadOther(h setupHost, build bool) func(me login, root string) (string,
 	}
 }
 
+// runAsFix is a setup refusal's fix of --server-setup run as user, on the session's host
+// (asUserCommand): its text, its command and the placeholders that holds (setup.Refusal).
+func runAsFix(s remote.Session, user string) (fix, command string, holds []string) {
+	c := asUserCommand(s.Host, user, "--server-setup")
+	return "run it as " + user + ":", c.Line, c.Words()
+}
+
 // otherDeployRefusal is the setup's refusal to record me where the server shows o set up by
 // devopsy already (otherDeployUser's, or the root run's line), with the way to run it as o on
-// the session's host, in words without one, and the steps to change the deploy user. Where all
+// the session's host, its placeholder without one, and the steps to change the deploy user. Where all
 // that shows o is its setup record (bare), two docker users each set up and unrecorded would
 // refuse toward each other, so the second way out is that record's removal, as root, where o was
 // set up by mistake. Where o and the login both hold environments or claims (both), no command
@@ -554,10 +558,8 @@ func otherDeployRefusal(o otherUser, me login, s remote.Session) setup.Refusal {
 	case !login:
 		// An owner with no name in the passwd file: no login to run it as.
 		r.Fix = "find which login " + o.name + " is, and run --server-setup as that user"
-	case s.Host == "":
-		r.Fix = "run --server-setup as " + o.name
 	default:
-		r.Fix, r.Command = "run it as "+o.name+":", "devopsy @"+remote.AsUser(s.Host, o.name)+" --server-setup"
+		r.Fix, r.Command, r.Holds = runAsFix(s, o.name)
 	}
 	switch {
 	case o.bare != "":

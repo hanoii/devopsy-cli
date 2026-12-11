@@ -2165,8 +2165,8 @@ func TestDoorJudgeTakesTheValuesAsItsStartDoes(t *testing.T) {
 // reads it (the same content is no warning), keeping no copy; only the services the verb names
 // are compared, only in containers of the file's compose name; no other verb says it; and a
 // compare that fails loses only the warning, never the verb. The release is offered as a
-// command by the address the caller's session carries, in words without one or with one that
-// is no address, and what the session carries never reaches the refusals' log. In a helper
+// command by the address the caller's session carries, by the environment's placeholder without
+// one or with one that is no address, and what the session carries never reaches the refusals' log. In a helper
 // process (doorComposeHelper), since the door execs compose, here the fake docker.
 func TestDoorWarnsOfACopyARestartKeeps(t *testing.T) {
 	t.Parallel()
@@ -2230,7 +2230,7 @@ esac
 		for _, s := range services {
 			lines = append(lines, "devopsy: | "+s+": ./config")
 		}
-		return strings.Join(append(lines, "devopsy: | to fix it:", "devopsy: | "+sealedFix), "\n") + "\n"
+		return strings.Join(append(lines, "devopsy: | to fix it:", "devopsy: | "+sealedFix+", with the environment's address in place of {environment}:", "devopsy: | $ devopsy @{environment} --release"), "\n") + "\n"
 	}
 	if out := run("restart"); strings.Contains(out, "devopsy: warning: ") {
 		t.Errorf("a restart on the copy the release seals warned:\n%s", out)
@@ -2245,7 +2245,7 @@ esac
 		t.Errorf("restart of web alone, want:\n%s\ngot:\n%s", warning("restart", "web"), out)
 	}
 	session := []string{remote.CommandEnv + "=devopsy @box restart", remote.AddressEnv + "=box", remote.HintAddressEnv + "=devopsy@vm1:prod"}
-	offered := strings.Replace(warning("restart", "web", "worker"), "devopsy: | "+sealedFix+"\n", "devopsy: | "+sealedFix+":\ndevopsy: | $ devopsy @devopsy@vm1:prod --release\n", 1)
+	offered := strings.Replace(warning("restart", "web", "worker"), "devopsy: | "+sealedFix+", with the environment's address in place of {environment}:\ndevopsy: | $ devopsy @{environment} --release\n", "devopsy: | "+sealedFix+":\ndevopsy: | $ devopsy @devopsy@vm1:prod --release\n", 1)
 	if out := run("restart", session...); !strings.Contains(out, offered) {
 		t.Errorf("restart in a session, want:\n%s\ngot:\n%s", offered, out)
 	}

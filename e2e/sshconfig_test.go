@@ -21,7 +21,7 @@ func TestSSHConfigGivesAProjectUserItsKey(t *testing.T) {
 	doorServer(t)
 	user := "devopsy-sshcfg"
 	t.Cleanup(func() { op(t, "/", "rm -f "+sshConfigKey+" "+sshConfigKey+".pub /tmp/sshcfg-*") })
-	if out, code := op(t, "/", "devopsy @devopsy@doorsrv: --project-users add sshcfg 2>&1 && devopsy @devopsy@doorsrv: --ssh-keys-generate --for sshcfg 2>&1"); code != 0 || !strings.Contains(out, "private key "+sshConfigKey+",") {
+	if out, code := op(t, "/", "devopsy @devopsy@doorsrv: --project-users add sshcfg 2>&1 && devopsy @devopsy@doorsrv: --ssh-keys-generate --for sshcfg 2>&1"); code != 0 || !strings.Contains(out, "devopsy: made "+sshConfigKey+" and ") {
 		t.Fatalf("a project user and its pair (%d): %s", code, out)
 	}
 	// The blocks alone on stdout, then a Host * after them, as the operator's config would have.

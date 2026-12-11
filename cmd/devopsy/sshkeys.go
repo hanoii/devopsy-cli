@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -75,7 +74,7 @@ func (o keyEditor) whose() (whose, on string) {
 func (o keyEditor) run(script string, in io.Reader, out *bytes.Buffer) (int, error) {
 	code, err := remote.Call{Target: o.t, Script: script, Stdin: in, Stdout: out}.Run(context.Background())
 	if err == nil && o.user != "" && code == remote.AskedAsProjectUser {
-		refuseProjectUser(o.t, out.String(), "a project user's keys are its deploy user's to edit", o.command)
+		refuseProjectUser(o.t, out.String(), "edit a project user's keys", o.command)
 		return 0, errSaid
 	}
 	return code, err
@@ -372,9 +371,11 @@ func runSSHKeysGenerate(t *remote.Target, args []string) int {
 	// Its fix runs as the deploy user, who alone edits a project user's keys.
 	if t != nil && door.IsProjectUser(name) && keys.user != name {
 		project := door.ProjectOfUser(name)
+		deploy, holds := deployAddress(t)
 		return usage(t, cli.UsageError{Flag: "--ssh-keys-generate", Word: name,
-			Details:  []string{name + " is project " + project + "'s user, and its key goes to that user's keys"},
-			Remedies: []report.Remedy{asDeployUser(report.Fix, deployAddress(t), "make it for that user's keys", strings.Join(append(unforced, "--for", project), " "))}})
+			Details: []string{name + " is project " + project + "'s user, and its key goes to that user's keys"},
+			Remedies: []report.Remedy{asDeployUser(report.Fix, deploy, "make it --for "+project, strings.Join(append(unforced, "--for", project), " "), holds...),
+				madeWithout(report.Fix, "make it "+vocab.NoTarget, strings.Join(unforced[1:], " "))}})
 	}
 	comment := name
 	if !restricted {
@@ -396,18 +397,19 @@ func runSSHKeysGenerate(t *remote.Target, args []string) int {
 		out = filepath.Join(home, ".ssh", name)
 	}
 	if _, err := os.Lstat(out); err == nil {
-		f := &report.Failure{Msg: out + " exists: another name, or --out another file"}
+		f := &report.Failure{Msg: out + " exists"}
 		if t != nil {
-			f.Remedies = []report.Remedy{report.Hint("to add that pair instead:", "devopsy @"+targetRef(t)+" "+keysAdd(keys.project, out+".pub", restricted))}
+			f.Remedies = []report.Remedy{report.Fix("add that key instead:", "devopsy @"+targetRef(t)+" "+keysAdd(keys.project, out+".pub", restricted))}
 		}
 		// A person's pair for this server alone, which --ssh-config gives the project user here
 		// first, unless that one is there too. The path is written whole: a quoted ~ copied
 		// would make a directory named ~.
 		if keys.user != "" && !outTyped && !restricted {
 			if own := filepath.Join(filepath.Dir(out), remote.KeyFiles(keys.user, host)[0]); !exists(own) {
-				f.Remedies = append(f.Remedies, report.Hint("or a pair for this server alone:", "devopsy @"+targetRef(t)+" "+keys.command+" --out "+remote.QuoteWord(own)))
+				f.Remedies = append(f.Remedies, report.Fix("make a key for this server alone:", "devopsy @"+targetRef(t)+" "+keys.command+" --out "+remote.QuoteWord(own)))
 			}
 		}
+		f.Remedies = append(f.Remedies, report.Fix("make it under another name, or with --out and another file"))
 		return failErr(f)
 	}
 	if err := os.MkdirAll(filepath.Dir(out), 0o700); err != nil {
@@ -425,7 +427,7 @@ func runSSHKeysGenerate(t *remote.Target, args []string) int {
 	cmd := exec.Command("ssh-keygen", keygen...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, os.Stderr, os.Stderr
 	if asked {
-		report.Info("ssh-keygen asks for its passphrase, empty for none: a key with one is asked for at every session unless an agent holds it")
+		report.Say(report.InfoLevel, "ssh-keygen asks for the key's passphrase, empty for none", []string{"with a passphrase, ssh asks for it at every session, unless ssh-agent holds the key"})
 		cmd.Stdin = os.Stdin
 		cmd.Env = append(os.Environ(), "SSH_ASKPASS_REQUIRE=never")
 	}
@@ -441,33 +443,32 @@ func runSSHKeysGenerate(t *remote.Target, args []string) int {
 		return fail(out + ".pub: not a public key")
 	}
 	fp, _ := k.Fingerprint()
-	made := "made " + fp + " (" + k.Comment + ")"
+	made := "made " + out + " and " + out + ".pub, " + fp + " (" + k.Comment + ")"
 	if !asked {
-		made += " without a passphrase"
+		made += ", without a passphrase"
 	}
-	made += ": private key " + out + ", public key " + out + ".pub"
 	ci := report.Hint("for CI, store the private key as a protected file variable, and give it to devopsy in the job with --ssh-option IdentityFile=\"$DEVOPSY_SSH_KEY\"")
 	if t == nil {
-		// Where its public half goes, said in words, the address unknown: a project user's keys
-		// for a name that is its login or CI's for it (keyProject), else the deploy user's, a
-		// machine's then perhaps one project's CI's, its project in words.
+		// Where its public key goes, the server unknown (asDeployUser's placeholder): a project
+		// user's keys for a name that is its login or CI's for it (keyProject), else the deploy
+		// user's, a machine's then perhaps one project's CI's, by the project's placeholder.
 		var hints []report.Remedy
 		pub := out + ".pub"
 		switch project := keyProject(name); {
 		case project != "" && restricted:
-			hints = []report.Remedy{asDeployUser(report.Hint, "", "authorize it on each server for project "+project+"'s CI, in its project user's keys", keysAdd(project, pub, true)), ci}
+			hints = []report.Remedy{asDeployUser(report.Hint, "", deployUserAdds+" to "+door.UserOf(project)+"'s keys, for "+project+"'s CI", keysAdd(project, pub, true)), ci}
 		case project != "":
 			user := door.UserOf(project)
-			then := report.Hint("then --ssh-config at " + user + "'s address on that server prints the lines that give it this key")
+			then := report.Offer(report.Hint, "then, to log in as "+user+" with this key, print the lines for ~/.ssh/config:", asUserCommand("", user, "--ssh-config"))
 			if !configKeyFile(user, "", out) {
 				then = toldOnly(user, "")
 			}
 			hints = []report.Remedy{asDeployUser(report.Hint, "", deployUserAdds, keysAdd(project, pub, false)), then}
 		case restricted:
-			hints = []report.Remedy{asDeployUser(report.Hint, "", "authorize it on each server", keysAdd("", pub, true)),
-				report.Hint("or, for one project's CI, its project user's keys instead, with --for and the project before add"), ci}
+			hints = []report.Remedy{asDeployUser(report.Hint, "", deployUserAdds+" on each server", keysAdd("", pub, true)),
+				asDeployUser(report.Hint, "", "or, for one project's CI, the server's admin adds it to the project user's keys instead", keysAdd(report.ProjectPlaceholder.Word, pub, true), report.ProjectPlaceholder), ci}
 		default:
-			hints = append([]report.Remedy{asDeployUser(report.Hint, "", "authorize it on each server", keysAdd("", pub, false))}, offeredWhenTold(out)...)
+			hints = append([]report.Remedy{asDeployUser(report.Hint, "", deployUserAdds+" on each server", keysAdd("", pub, false))}, offeredWhenTold(out)...)
 		}
 		report.Say(report.InfoLevel, made, nil, hints...)
 		return 0
@@ -484,7 +485,7 @@ func runSSHKeysGenerate(t *remote.Target, args []string) int {
 	case restricted:
 		hints = append(hints, ci)
 	case keys.user != "" && configKeyFile(keys.user, host, out):
-		hints = append(hints, report.Hint("the lines that give "+keys.user+" this key, for ~/.ssh/config:", "devopsy @"+remote.AsUser(t.Host, keys.user)+" --ssh-config"))
+		hints = append(hints, report.Hint("to log in as "+keys.user+" with this key, print the lines for ~/.ssh/config:", "devopsy @"+remote.AsUser(t.Host, keys.user)+" --ssh-config"))
 	case keys.user != "":
 		hints = append(hints, toldOnly(keys.user, host))
 	default:
@@ -526,7 +527,9 @@ func configKeyFile(user, host, path string) bool {
 // toldOnly is the hint for user's key at a path --ssh-config does not look for on host ("" for
 // any): ssh offers it only through an IdentityFile line of its own.
 func toldOnly(user, host string) report.Remedy {
-	return report.Hint("ssh offers it to " + user + " only when told: --ssh-config looks for ~/.ssh/" + strings.Join(remote.KeyFiles(user, cmp.Or(host, "<host>")), " and ~/.ssh/") + ", so this one takes an IdentityFile line of its own in " + user + "'s Match block")
+	at, holds := report.HostPlaceholder.Or(host)
+	files := "~/.ssh/" + strings.Join(remote.KeyFiles(user, at), " and ~/.ssh/")
+	return report.Hint(report.Naming("ssh offers it as "+user+" only when told: add an IdentityFile line for it to "+user+"'s Match block, since --ssh-config looks only for "+files, holds...))
 }
 
 // defaultKeyName is the name of a pair made for user, a project user's ("" for the deploy
@@ -569,9 +572,9 @@ func keyComment(name, login, host string) string {
 	return name + " " + login + "@" + host
 }
 
-// deployUserAdds is where a project user's public half made elsewhere goes: the deploy user's
-// keys are the only ones that add it.
-const deployUserAdds = "its public half for whoever holds the deploy user's key to add"
+// deployUserAdds is how a public key made without a target is authorized: the server's admin
+// adds it as the deploy user, whose keys alone add one.
+const deployUserAdds = "it cannot log in yet: as the deploy user, the server's admin adds the public key"
 
 // offeredWhenTold are the hints for a person's pair for the deploy user at out: ssh offers it only
 // when told, by an IdentityFile line or an agent, unless it is ssh's own default file
@@ -581,43 +584,55 @@ func offeredWhenTold(out string) []report.Remedy {
 	if home, err := os.UserHomeDir(); err == nil && at == filepath.Join(home, ".ssh", "id_ed25519") {
 		return nil
 	}
-	return []report.Remedy{report.Hint("ssh offers it only when told: an IdentityFile line for it under the server's Host block in ~/.ssh/config, or in this session's agent:", "ssh-add "+remote.QuoteWord(out))}
+	return []report.Remedy{report.Hint("ssh offers it only when told: add an IdentityFile line for it to the server's Host block in ~/.ssh/config, or add it to ssh-agent:", "ssh-add "+remote.QuoteWord(out))}
 }
 
 // keyWays are the ways to a key for project's user, for a site to say, after one of its own
-// with more (the first then starting with "or"): a pair made and its public half added as the
-// deploy user (asDeployUser, by deploy), or a pair made without a target, its public half for
-// whoever holds the deploy user's key to add.
-func keyWays(project, deploy string, more bool) []report.Remedy {
-	pair := "a pair for it, its public half added as the deploy user"
+// with more (the first then starting with "or", the deploy user's address then the reader's):
+// a key made and added as the deploy user (asDeployUser, by deploy, which holds holds), or a
+// key made without a target, which the server's admin adds (madeWithout).
+func keyWays(project, deploy string, holds []report.Placeholder, more bool) []report.Remedy {
+	user := door.UserOf(project)
+	key := "make a key for " + user + " and add it, as the deploy user"
 	if more {
-		pair = "or " + pair
+		key = "or make a key for " + user + " and add it"
 	}
-	return []report.Remedy{asDeployUser(report.Hint, deploy, pair, "--ssh-keys-generate --for "+project),
-		report.Hint("or a pair made "+vocab.NoTarget+", "+deployUserAdds+":", "devopsy --ssh-keys-generate "+door.UserOf(project))}
+	return []report.Remedy{asDeployUser(report.Hint, deploy, key, "--ssh-keys-generate --for "+project, holds...), madeWithout(report.Hint, "or make a key "+vocab.NoTarget, user)}
+}
+
+// madeWithout is kind offering a key made without a target, named name (and more of
+// --ssh-keys-generate's words), under text: the server's admin then adds it.
+func madeWithout(kind func(string, ...string) report.Remedy, text, name string) report.Remedy {
+	return kind(text+", and the server's admin then adds it:", "devopsy --ssh-keys-generate "+name)
+}
+
+// asUserAt is the server's address as user (remote.AsUser), on the server host reaches (an
+// SSH destination, Target.Host's form), its host's placeholder in its place when "", and the
+// placeholders it holds.
+func asUserAt(host, user string) (string, []report.Placeholder) {
+	h, holds := report.HostPlaceholder.Or(host)
+	return remote.AsUser(h, user), holds
+}
+
+// asUserCommand is the command devopsy @<user>@<host>: args (asUserAt).
+func asUserCommand(host, user, args string) report.Offered {
+	at, holds := asUserAt(host, user)
+	return report.Cmd("devopsy @"+at+" "+args, holds...)
 }
 
 // asDeployUser is kind (report.Fix or report.Hint) offering way, a devopsy command run as the
-// deploy user (command, what follows the address): by deploy, that user's address on the
-// server, or with none known ("") in words (offer, byDeployUser), the command never copied
-// without the address it needs.
-func asDeployUser(kind func(string, ...string) report.Remedy, deploy, way, command string) report.Remedy {
-	cmd := ""
-	if deploy != "" {
-		cmd = "devopsy @" + deploy + " " + command
-	}
-	return offer(kind, way+":", cmd, way+byDeployUser("", command))
+// deploy user (command, what follows the address, holding holds): by deploy, that user's
+// address on the server, or with no server known ("") by the server's placeholder
+// (report.Offer).
+func asDeployUser(kind func(string, ...string) report.Remedy, deploy, way, command string, holds ...report.Placeholder) report.Remedy {
+	return report.Offer(kind, way+":", remote.ServerCommand(deploy, command).Holding(holds...))
 }
 
-// byDeployUser says in words how command runs as the deploy user, by deploy, that user's
-// address, or with none known (""), by its address: for a hint that cannot be a command (a file
-// the operator names) or has no address to copy.
-func byDeployUser(deploy, command string) string {
-	by := "the deploy user's address"
-	if deploy != "" {
-		by = "@" + deploy
-	}
-	return ", with " + command + " " + vocab.Operator.From + ", by " + by
+// userKeyHint is the hint, under way, of a person's public key added to project's user by the
+// deploy user's address deploy ("" for its placeholder), the file by its placeholder: the
+// operator names the file.
+func userKeyHint(deploy, project, way string) report.Remedy {
+	return asDeployUser(report.Hint, deploy, way, "--ssh-keys --for "+project+" add "+report.PublicKeyFilePlaceholder.Word, report.PublicKeyFilePlaceholder)
 }
 
 // keysAdd is --ssh-keys add's words for the public key file pub, a project's user's keys with
@@ -636,8 +651,9 @@ func keysAdd(project, pub string, restricted bool) string {
 
 // deployAddress is the deploy user's address on t's server, for a hint: t as typed unless it
 // logs in as a project user (its login, else ssh -G's); then the server by the deploy user's
-// login (remote.DefaultLogin), "" when none is known.
-func deployAddress(t *remote.Target) string {
+// login (remote.DefaultLogin), its placeholder when none is known, with the placeholders it
+// holds.
+func deployAddress(t *remote.Target) (string, []report.Placeholder) {
 	user, _, _ := remote.SSHDestination(t.Host)
 	var effective map[string]string
 	if user == "" || door.IsProjectUser(user) {
@@ -647,12 +663,12 @@ func deployAddress(t *remote.Target) string {
 		user = effective["user"]
 	}
 	if !door.IsProjectUser(user) {
-		return targetRef(t)
+		return targetRef(t), nil
 	}
 	if login := remote.DefaultLogin(t.Host, effective, operatorLogin()); login != "" {
-		return remote.AsUser(t.Host, login)
+		return remote.AsUser(t.Host, login), nil
 	}
-	return ""
+	return remote.AsUser(t.Host, report.DeployUserPlaceholder.Word), []report.Placeholder{report.DeployUserPlaceholder}
 }
 
 // targetRef is how the user named the target, for usage lines and
@@ -664,21 +680,25 @@ func targetRef(t *remote.Target) string { return remote.TypedAddress(t) }
 
 // refuseProjectUser says a session asked as a project user (remote.AskedAsProjectUser, the
 // deploy user's name in out) was refused (projectUserRefusal).
-func refuseProjectUser(t *remote.Target, out, why, command string) {
-	report.Fail(projectUserRefusal(t, out, why, command))
+func refuseProjectUser(t *remote.Target, out, action, command string) {
+	report.Fail(projectUserRefusal(t, out, action, command))
 }
 
-// projectUserRefusal is the refusal of a session asked as a project user, why, with the command
-// again as the deploy user: only the server knows that user's name (out, the record's, else its
-// devopsy's owner), and the host is the one typed; with no name it says so in words.
-func projectUserRefusal(t *remote.Target, out, why, command string) *report.Failure {
+// projectUserRefusal is the refusal of a session asked as a project user, the action it asked
+// for being the deploy user's alone, with the command again as the deploy user: only the server
+// knows that user's name (out, the record's, else its devopsy's owner), and the host is the one
+// typed; with no name, its placeholder. A reader without the deploy user's login has the admin
+// run it.
+func projectUserRefusal(t *remote.Target, out, action, command string) *report.Failure {
 	login, _, ok := strings.Cut(t.Host, "@")
 	if !ok {
 		login = "this login"
 	}
-	fix := report.Fix("ask as the deploy user, its login in the address")
-	if deploy := strings.TrimSpace(out); remote.LoginName(deploy) {
-		fix = report.Fix("ask as the deploy user:", "devopsy @"+remote.AsUser(t.Host, deploy)+" "+command)
+	deploy, holds := strings.TrimSpace(out), []report.Placeholder(nil)
+	if !remote.LoginName(deploy) {
+		deploy, holds = report.DeployUserPlaceholder.Word, []report.Placeholder{report.DeployUserPlaceholder}
 	}
-	return &report.Failure{Msg: login + " is a project user, and " + why, Remedies: []report.Remedy{fix}}
+	return &report.Failure{Msg: login + " is a project user, and only the server's deploy user may " + action, Remedies: []report.Remedy{
+		report.Offer(report.Fix, "run it as the deploy user:", asUserCommand(t.Host, deploy, command).Holding(holds...)),
+		report.Fix("without the deploy user's login, ask the server's admin to run it")}}
 }

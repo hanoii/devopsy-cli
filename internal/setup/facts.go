@@ -79,8 +79,11 @@ type Refusal struct {
 	// the operator's devopsy offers its command after the fix's text (fixWords).
 	Howto howto.Name `json:"howto,omitempty"`
 	// Command is the fix's command, offered after its text, "" for none (for example devopsy's
-	// on the server's address as its session named it, the text saying it in words without one).
+	// on the server's address as its session named it, its placeholder without one).
 	Command string `json:"command,omitempty"`
+	// Holds are the placeholders Command holds, by their words (report.Placeholder.Word), which
+	// the fix's text names where it is offered.
+	Holds []string `json:"holds,omitempty"`
 	// Or is a second way out, offered after Fix as one of the fixes, its command OrCommand ("" for
 	// none): another deploy user's bare setup record to remove where it may be a mistake.
 	Or        string `json:"or,omitempty"`

@@ -852,8 +852,8 @@ An address naming a project user (devopsy-<project>@<server>) adds a
 Match block after it: that user on this server logs in with its key
 files in ~/.ssh and no other, ~/.ssh/<user>@<host> for this server alone
 first, then ~/.ssh/<user>. With neither there the block is commented out,
-and stderr says how to make one; a key ssh offers by itself (an agent's,
-~/.ssh/id_*) needs none. It never connects, writes or reads a key.
+and stderr says how to make one; a key ssh offers by itself
+(ssh-agent's, ~/.ssh/id_*) needs none. It never connects, writes or reads a key.
 
 Example:
   devopsy @devopsy-shop@vm1: --ssh-config
@@ -998,26 +998,31 @@ root. Any target on the server does too; the keys are the server's.
                             devopsy for. Its last key may go: that is how
                             its logins stop.
 
---ssh-keys-generate makes an ed25519 pair with ssh-keygen, ~/.ssh/<name>
-and .pub (--out another file). For a person, ssh-keygen asks for its
-passphrase at a terminal (a key with one is asked for at every session
-unless an agent holds it), and the comment is the name, then the login
-and host that made it. --restricted makes a machine's key, like CI's: no
-passphrase, the comment the name alone. Without a target nothing is sent
-anywhere: add the .pub to each server. With a server it then adds the
-.pub there, as --ssh-keys add does, with --for and --restricted as add
-takes them. A name is lowercase letters and digits, a dash or a dot
-between them, never ending in .pub. It defaults to devopsy.ci with
---restricted, devopsy-<project>.ci with --restricted --for <project>,
-and the project user's own, devopsy-<project>, with --for alone;
-otherwise it is required. With a server, a project user's login as the
-name needs --for that project. A pair whose add fails is removed. The
-private key never leaves the machine it was made on.
+--ssh-keys-generate makes an ed25519 key with ssh-keygen, the private
+key in ~/.ssh/<name> and the public key in ~/.ssh/<name>.pub (--out
+names another file). For a person, ssh-keygen asks for the key's
+passphrase at a terminal (with one, ssh asks for it at every session
+unless ssh-agent holds the key), and the comment is the name, then the
+login and host that made it. --restricted makes a machine's key, like
+CI's, with no passphrase and the name alone as its comment. The private
+key never leaves the machine it was made on.
+
+Without a target nothing is sent anywhere: add the .pub to each server
+with --ssh-keys add. With a server it then adds the .pub there, as
+--ssh-keys add does, with --for and --restricted as add takes them, and
+removes both files when the add fails.
+
+A name is lowercase letters and digits, a dash or a dot between them,
+never ending in .pub. It defaults to devopsy.ci with --restricted, to
+devopsy-<project>.ci with --restricted --for <project>, and to the
+project user's login, devopsy-<project>, with --for alone; otherwise it
+is required. With a server, a name that is a project user's login needs
+--for that project.
 
 For CI: generate one with --restricted, add the .pub with --restricted,
 store the private key as a protected file variable, and in the job run
 devopsy --ssh-option IdentityFile="$DEVOPSY_SSH_KEY" @<target> --release
-(or load it into an agent). Rotate by generating another, adding it,
+(or add it to ssh-agent). Rotate by generating another, adding it,
 then removing the old one.
 
 Examples:

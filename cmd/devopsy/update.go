@@ -183,18 +183,19 @@ func serverRelease(out string) (string, error) {
 // with no apply, it returns 0.
 func serverApply(exe, now, from string) int {
 	r, exists, _ := setup.ReadRecord(setup.RecordPath(remote.UserConfigFile()))
-	return applyAfterUpgrade(report.Default(), exe, upgradeApply(now, from, r.Version, exists))
+	return applyAfterUpgrade(report.Default(), exe, upgradeApply(now, from, r.Version, exists), sessionServer())
 }
 
 // applyAfterUpgrade replaces devopsy with exe and args (upgradeApply's), none when nil, saying
-// through log, as a warning, why it could not; it returns 0 either way: the upgrade is done.
-func applyAfterUpgrade(log *report.Logger, exe string, args []string) int {
+// through log, as a warning, why it could not, its fix the setup by server (the session's,
+// remote.ServerCommand); it returns 0 either way: the upgrade is done.
+func applyAfterUpgrade(log *report.Logger, exe string, args []string, server string) int {
 	if args == nil {
 		return 0
 	}
 	// The server's devopsy, its stderr the session's: the session's token, as the upgrade's own.
 	err := syscall.Exec(exe, append([]string{exe}, args...), proofEnv(os.Environ()))
-	log.SayErr(report.WarnLevel, fmt.Errorf("the server's setup was not applied: %w", err), report.Fix("run --server-setup for this server"))
+	log.SayErr(report.WarnLevel, fmt.Errorf("the server's setup was not applied: %w", err), setupFix(report.Fix, server, "apply it:"))
 	return 0
 }
 

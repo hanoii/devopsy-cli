@@ -220,7 +220,24 @@ when it goes on but something needs attention, `error:` when the command
 fails, `debug:` (`-v`) and `trace:` (`-vv`) for what it runs. Details
 follow on `| ` lines, then commands to copy after `$ `: the fixes under
 `to fix it:`, numbered when there are several ways out, then hints,
-worth knowing. When devopsy goes on past an error another devopsy said
+worth knowing.
+
+A word in braces in a command to copy is a placeholder for a value
+devopsy cannot know (for example `{server}` when devopsy was not given
+the server's address). The line above the command says what goes in its
+place:
+
+```
+devopsy: | to restart Docker sooner, with the server's address in place of {server}:
+devopsy: | $ devopsy @{server}: --server-setup
+```
+
+Replace the placeholder, braces included, before you run the command;
+devopsy refuses an address that still holds one. In a usage line, a
+word in angle brackets (`<name>`) stands for a word you type in its
+place.
+
+When devopsy goes on past an error another devopsy said
 (a server's door refusing a question devopsy can do without), it shows
 that error as a warning, its words kept.
 

@@ -256,7 +256,7 @@ what `config.yaml` sets.
   @<server> --shell-host` does, for that command (`--ssh-option
   <key=value>` goes first, repeatable, an ssh `-o` for every session).
 - CI releases with a restricted key: `devopsy @t --ssh-keys-generate
-  --restricted` (a pair with no passphrase on the operator's machine, its
+  --restricted` (a key with no passphrase on the operator's machine, its
   `.pub` added; without `@t` only made, for `devopsy @t --ssh-keys add
   <key>.pub --restricted` on each server, `--for <project>` before `add`
   for a project's CI as its project user); the job runs
@@ -271,7 +271,7 @@ what `config.yaml` sets.
   first),
   then each made as the deploy user with `devopsy @devopsy@<server>:
   --project-users add <project>`, its keys `--ssh-keys --for <project>
-  add <key>.pub` (or `--ssh-keys-generate --for <project>`, a new pair). A project user cannot edit its own keys.
+  add <key>.pub` (or `--ssh-keys-generate --for <project>`, a new key). A project user cannot edit its own keys.
   `devopsy @devopsy-<project>@<server>: --ssh-config` prints the
   `~/.ssh/config` blocks: the server's `Host` for the deploy user, and a
   `Match` giving the project user its key files in `~/.ssh`.
@@ -371,7 +371,9 @@ what `config.yaml` sets.
   step may not have run).
 - A mark `--status` shows (a release cut off past its switch, a sync, an
   import or a restore that did not complete) names its own fix, a devopsy
-  command: run it as given. Never repair by hand on the server (through
+  command: run it as given, first replacing a placeholder in braces
+  (`{server}`) with the value the line above the command names. Never
+  repair by hand on the server (through
   `--shell-host`, editing files under the releases) unless the user asks:
   devopsy settles what a cut-off command left, and a repair by hand
   leaves a state it does not know.

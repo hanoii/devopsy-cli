@@ -108,17 +108,23 @@ func TestUpgradeApply(t *testing.T) {
 	}
 }
 
-// An upgrade whose apply cannot start (its binary gone, say) warns, naming --server-setup, and
-// exits 0: the upgrade itself is done.
+// An upgrade whose apply cannot start (its binary gone, say) warns, offering --server-setup by
+// the session's server, by its placeholder without one, and exits 0: the upgrade itself is done.
 func TestApplyAfterUpgradeFails(t *testing.T) {
 	t.Parallel()
 	var out bytes.Buffer
-	if code := applyAfterUpgrade(report.New(&out, false, 0), filepath.Join(t.TempDir(), "gone"), []string{remote.ServerSetupFlag, "apply", "--upgrade"}); code != 0 ||
-		!strings.Contains(out.String(), "devopsy: warning: the server's setup was not applied: ") || !strings.Contains(out.String(), "run --server-setup for this server") {
-		t.Errorf("(%d):\n%s", code, out.String())
+	for server, fix := range map[string]string{
+		"devopsy@vm1:": "devopsy: | apply it:\ndevopsy: | $ devopsy @devopsy@vm1: --server-setup\n",
+		"":             "devopsy: | apply it, with the server's address in place of {server}:\ndevopsy: | $ devopsy @{server}: --server-setup\n",
+	} {
+		out.Reset()
+		if code := applyAfterUpgrade(report.New(&out, false, 0), filepath.Join(t.TempDir(), "gone"), []string{remote.ServerSetupFlag, "apply", "--upgrade"}, server); code != 0 ||
+			!strings.Contains(out.String(), "devopsy: warning: the server's setup was not applied: ") || !strings.Contains(out.String(), fix) {
+			t.Errorf("server %q (%d):\n%s", server, code, out.String())
+		}
 	}
 	out.Reset()
-	if code := applyAfterUpgrade(report.New(&out, false, 0), "/nonexistent", nil); code != 0 || out.Len() != 0 {
+	if code := applyAfterUpgrade(report.New(&out, false, 0), "/nonexistent", nil, ""); code != 0 || out.Len() != 0 {
 		t.Errorf("not set up (%d):\n%s", code, out.String())
 	}
 }

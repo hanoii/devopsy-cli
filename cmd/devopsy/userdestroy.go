@@ -150,7 +150,7 @@ func (x *userDestroy) run(list bool) int {
 			return fail("no project user for " + x.project + " here")
 		}
 		if list {
-			report.Default().Say(report.InfoLevel, "what was "+x.who+"'s is gone but its mark", nil, runAgain(report.Hint, "run it again, which checks and removes it:", "its destroy run again checks and removes it"))
+			report.Default().Say(report.InfoLevel, "what was "+x.who+"'s is gone but its mark", nil, x.runAgain(report.Hint, "run it again, which checks and removes it:"))
 			return 0
 		}
 		return x.afterEntry()
@@ -171,8 +171,7 @@ func (x *userDestroy) run(list bool) int {
 	}
 	for i, step := range []func(*destroyMark) error{x.removal, x.names, x.projectClaims, x.images, x.doorDirs, x.endCheck, x.hostStep, x.last} {
 		if err := step(&m); err != nil {
-			report.Fail(err, runAgain(report.Fix, "the destroy stopped at "+userDestroySteps[i]+", "+x.who+" held by its mark meanwhile: once that is fixed, run it again, which goes on from what is left:",
-				"the destroy stopped at "+userDestroySteps[i]+", "+x.who+" held by its mark meanwhile: once that is fixed, its destroy run again goes on from what is left"))
+			report.Fail(err, x.runAgain(report.Fix, "the destroy stopped at "+userDestroySteps[i]+", "+x.who+" held by its mark meanwhile: once that is fixed, run it again, which goes on from what is left:"))
 			return 1
 		}
 		if x.stopAfter == i+1 {
@@ -181,7 +180,7 @@ func (x *userDestroy) run(list bool) int {
 	}
 	if x.config {
 		report.Fail(errors.New(x.who+" is gone with all it held, and door: users: in "+remote.UserConfigFile()+" still names it"),
-			runAgain(report.Fix, "remove it there, then run it again, which removes its mark:", "remove it there, then run its destroy again, which removes its mark"))
+			x.runAgain(report.Fix, "remove it there, then run it again, which removes its mark:"))
 		return 1
 	}
 	report.Info("removed " + x.who + " with all it held: its environments, data, images, tree, home and Unix user")
@@ -189,10 +188,10 @@ func (x *userDestroy) run(list bool) int {
 }
 
 // runAgain is kind offering the operator's command (remote.CommandEnv), which a session on the
-// server carries, under text, or words when it carries none: a server named alone carries no
-// address to build it from.
-func runAgain(kind func(string, ...string) report.Remedy, text, words string) report.Remedy {
-	return offer(kind, text, remote.SessionFrom(os.Getenv).Command, words)
+// server carries, under text, else the destroy's own on the server (remote.DestroyCommand).
+func (x *userDestroy) runAgain(kind func(string, ...string) report.Remedy, text string) report.Remedy {
+	s := remote.SessionFrom(os.Getenv)
+	return report.Offer(kind, text, s.Again(remote.DestroyCommand(s.Server, x.project)))
 }
 
 // ready refuses, before anything, a release root that reads as not there: the entry's tree

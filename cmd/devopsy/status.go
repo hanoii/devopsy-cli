@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -54,7 +53,12 @@ func runStatus(cwd string, args []string) int {
 	r.addFacts(facts, "")
 	// A release on a server is meant to run; a checkout's project may be down.
 	if cli.InRelease(projectDir) {
-		r.judgeRunning(cmp.Or(sessionHint(cwd).On("--reload"), "devopsy --reload"))
+		// With no address known, the command at the release: a shell there runs it as it is.
+		reload := report.Cmd("devopsy --reload")
+		if h := sessionHint(cwd); h.Address != "" {
+			reload = h.On("--reload")
+		}
+		r.judgeRunning(reload)
 	}
 	return r.print(os.Stdout, styleFor(os.Stdout), "", mode)
 }
@@ -117,7 +121,7 @@ func runRemoteStatus(t *remote.Target, args []string) int {
 	r.addHeader(h, t)
 	r.addFacts(facts, remote.ServerRef(t))
 	if h.id != "" && !h.stopSaid() {
-		r.judgeRunning("devopsy @" + targetRef(t) + " --reload")
+		r.judgeRunning(report.Cmd("devopsy @" + targetRef(t) + " --reload"))
 	}
 	return r.print(os.Stdout, styleFor(os.Stdout), fmt.Sprintf("@%s (%s:%s)", targetRef(t), t.Host, t.Path), mode)
 }
@@ -236,8 +240,8 @@ func addressCommands(entries []remote.StatusEntry, h remote.Session) {
 		for j := range entries[i].Remedies {
 			cmds := entries[i].Remedies[j].Cmds
 			for k, c := range cmds {
-				if args, ok := strings.CutPrefix(c, "devopsy "); ok && !strings.HasPrefix(args, "@") {
-					cmds[k] = cmp.Or(h.On(args), c)
+				if args, ok := strings.CutPrefix(c, "devopsy "); ok && !strings.HasPrefix(args, "@") && h.Address != "" {
+					cmds[k] = h.On(args).Line
 				}
 			}
 		}
@@ -489,12 +493,12 @@ func (r *statusReport) addFacts(facts remote.StatusFacts, ref string) {
 // judgeRunning warns, before the entries after the containers, when a live release has
 // services and none of them runs (a stop, a crash: every site behind a proxy down with it),
 // with reload, the command that starts them again.
-func (r *statusReport) judgeRunning(reload string) {
+func (r *statusReport) judgeRunning(reload report.Offered) {
 	line := noneRunning(len(r.Containers), countRunning(r.Containers))
 	if line == "" {
 		return
 	}
-	e := remote.StatusEntry{Level: remote.StatusWarning, Key: "services", Lines: []string{line}, Remedies: []report.Remedy{report.Fix("start them again:", reload)}}
+	e := remote.StatusEntry{Level: remote.StatusWarning, Key: "services", Lines: []string{line}, Remedies: []report.Remedy{report.Offer(report.Fix, "start them again:", reload)}}
 	r.Entries = slices.Insert(r.Entries, r.head, e)
 }
 

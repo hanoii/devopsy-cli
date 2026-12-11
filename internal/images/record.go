@@ -167,9 +167,9 @@ func (s *Set) snapshotFix(refusals []judged) report.Remedy {
 		}
 	}
 	if newest != "" {
-		return s.fix("restore the newest snapshot of the data from before the change, with its code:", "--snapshots restore "+newest)
+		return s.fix("restore the newest snapshot of the data from before the change, its code included:", "--snapshots restore "+newest)
 	}
-	return s.fix("restore a snapshot from before the change, with its code:", "--snapshots")
+	return s.fix("restore a snapshot from before the change, its code included:", "--snapshots")
 }
 
 // SnapshotManifest is a snapshot's manifest (remote's), read for the
@@ -412,11 +412,8 @@ func again(flag string, svcs []string) string {
 	return flag + " --accept-image " + strings.Join(svcs, ",")
 }
 
-// fix is a fix offering devopsy @<address> <args> under text, or, without an address, text
-// naming args in words: never args alone as a command, which copied fails.
+// fix is a fix offering devopsy @<address> <args> under text, the environment's placeholder
+// in place of an address unknown (report.Offer).
 func (s *Set) fix(text, args string) report.Remedy {
-	if s.Address != "" {
-		return report.Fix(text, "devopsy @"+s.Address+" "+args)
-	}
-	return report.Fix(strings.TrimSuffix(text, ":") + " (" + args + " on this environment)")
+	return report.Offer(report.Fix, text, report.Devopsy(s.Address, report.EnvironmentPlaceholder, args))
 }

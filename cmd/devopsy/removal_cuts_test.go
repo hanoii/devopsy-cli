@@ -462,12 +462,11 @@ func TestRemovalCutsOfADestroy(t *testing.T) {
 				t.Error("a plain removal over a destroy passed")
 			}
 			if n == 1 {
-				// Its fix offers the destroy by the server's address, in words without one.
-				for name, script := range map[string]string{"a listing": remote.KeysReadScript(who, "vm1:"), "a key's add": remote.KeysAddScript(who, "")} {
-					out := c.script(script, cutKept)
-					offered := strings.Contains(out, "devopsy: | $ devopsy @vm1: --project-users remove shop --destroy\n")
-					if !strings.Contains(out, "--destroy of "+who+"'s did not complete") || !strings.Contains(out, "run its destroy again") || !fileExists(c.destroying) || remote.KeysLeft(c.keys) ||
-						offered != (name == "a listing") {
+				// Its fix offers the destroy by the server's address, by its placeholder without one.
+				for name, c2 := range map[string]struct{ script, server string }{"a listing": {remote.KeysReadScript(who, "vm1:"), "vm1:"}, "a key's add": {remote.KeysAddScript(who, ""), "{server}:"}} {
+					out := c.script(c2.script, cutKept)
+					if !strings.Contains(out, "--destroy of "+who+"'s did not complete") || !strings.Contains(out, "run the destroy again") || !fileExists(c.destroying) || remote.KeysLeft(c.keys) ||
+						!strings.Contains(out, "devopsy: | $ devopsy @"+c2.server+" --project-users remove shop --destroy\n") {
 						t.Errorf("%s of its keys over a destroy:\n%s", name, out)
 					}
 				}
@@ -697,8 +696,8 @@ func TestUserDestroyStopsAtAnImageInUse(t *testing.T) {
 	}
 	inUse := filepath.Join(s.state, "inuse")
 	write(t, inUse, "busybox:devopsy-shop-prod-20261112000000\n", 0o600)
-	if out, code := runDevopsy(t, t.TempDir(), c.env(), remote.ProjectUsersFlag, "remove", "shop", "--destroy"); code != 1 || !strings.Contains(out, "once that is fixed, its destroy run again goes on from what is left\n") || strings.Contains(out, "$ ") {
-		t.Fatalf("an image in use, its way on in words (%d):\n%s", code, out)
+	if out, code := runDevopsy(t, t.TempDir(), c.env(), remote.ProjectUsersFlag, "remove", "shop", "--destroy"); code != 1 || !strings.Contains(out, "once that is fixed, run it again, which goes on from what is left, with the server's address in place of {server}:\ndevopsy: | $ devopsy @{server}: --project-users remove shop --destroy\n") {
+		t.Fatalf("an image in use, its way on by the server's placeholder (%d):\n%s", code, out)
 	}
 	if out, code := destroy(); code != 1 || !strings.Contains(out, "image is in use") || !strings.Contains(out, "the destroy stopped at the images") || !fileExists(c.destroying) || !fileExists(s.tree) ||
 		!strings.Contains(out, "run it again, which goes on from what is left:\ndevopsy: | $ "+again+"\n") {
@@ -743,7 +742,7 @@ func TestRemovalOfAConfigUserNamesItsDestroyFirst(t *testing.T) {
 	config := filepath.Join(c.home, remote.ConfigFile)
 	write(t, config, readString(config)+"  users:\n    devopsy-shop: {project: shop, tree: "+s.tree+"}\n", 0o600)
 	out, code := runDevopsy(t, t.TempDir(), c.env(), remote.ProjectUsersFlag, "remove", "shop")
-	if code != 1 || !strings.Contains(out, "it still holds what is under its names") || !strings.Contains(out, "by its destroy (--project-users remove with --destroy), then drop the line") {
+	if code != 1 || !strings.Contains(out, "it still holds what is under its names") || !strings.Contains(out, "run its destroy first, which removes it and what it holds, then drop the line, with the server's address in place of {server}:\ndevopsy: | $ devopsy @{server}: --project-users remove shop --destroy\n") {
 		t.Errorf("holding its names (%d):\n%s", code, out)
 	}
 	if out, code := runDevopsy(t, t.TempDir(), c.env(), remote.ProjectUsersFlag, "remove", "shop", "--destroy"); code != 1 || !strings.Contains(out, "still names it") {

@@ -81,7 +81,7 @@ func TestSSHConfig(t *testing.T) {
 	// No key file: the block commented out, naming the files looked for and the shared one.
 	got = SSHConfig(&Target{Host: "devopsy-shop@vm1"}, eff, "me", keysOf("devopsy-shop@vm1"))
 	want := "\n# No key file for devopsy-shop in ~/.ssh (devopsy-shop@vm1, devopsy-shop):\n" +
-		"# a key ssh offers by itself (an agent's, ~/.ssh/id_*) needs none of this.\n" +
+		"# a key ssh offers by itself (ssh-agent's, ~/.ssh/id_*) needs none of this.\n" +
 		"# With one in a file of its own, take the first # off each line below.\n" +
 		"#Match host 203.0.113.5 user devopsy-shop\n#  IdentityFile ~/.ssh/devopsy-shop\n#  IdentitiesOnly yes\n#  #AddKeysToAgent yes\n"
 	if !strings.HasSuffix(got, want) {

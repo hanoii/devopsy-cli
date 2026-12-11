@@ -517,7 +517,7 @@ esac
 
 	// A project user is refused, naming the deploy user's command, before anything.
 	write(t, filepath.Join(bin, "id"), "#!/bin/sh\necho "+remote.DoorGroup+"\n", 0o755)
-	if out, code := run("--dry-run"); code != 1 || !strings.Contains(out, "is a project user, and what --gc removes is the server's, its deploy user's") {
+	if out, code := run("--dry-run"); code != 1 || !strings.Contains(out, "is a project user, and only the server's deploy user may clean up the server") {
 		t.Errorf("a project user (%d):\n%s", code, out)
 	}
 }

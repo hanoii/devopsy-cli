@@ -387,7 +387,7 @@ func envDiffers(cwd string, p snapshotPaths, snap string, noCode bool) {
 		again = "--snapshots restore " + filepath.Base(snap) + " --no-code --with-env"
 	}
 	report.Say(report.WarnLevel, what, []string{"data made under the snapshot's values (a database's password) may not work with these"},
-		offer(report.Hint, "--with-env brings it back too:", sessionHint(cwd).Releasing(again), "--with-env brings it back too, on this environment's restore"))
+		report.Offer(report.Hint, "--with-env brings it back too:", sessionHint(cwd).Releasing(again)))
 }
 
 // restoreLook says, before a restore's question, what decides whether it will work: snap's
@@ -640,7 +640,7 @@ func snapshotImported(cwd string, p snapshotPaths, tmp string) (string, error) {
 	// restore, pulled by digest in each service's own repository or built
 	// from its code.
 	_ = set.BookmarkFrom(filepath.Join(p.snaps, id), filepath.Join(p.snaps, id))
-	report.Say(report.InfoLevel, "imported snapshot "+old+" as "+id+" (taken "+m.taken+" in release "+m.release+")", nil, offer(report.Hint, "to restore it:", sessionHint(cwd).Releasing("--snapshots restore "+id), "to restore it, --snapshots restore on this environment"))
+	report.Say(report.InfoLevel, "imported snapshot "+old+" as "+id+" (taken "+m.taken+" in release "+m.release+")", nil, report.Offer(report.Hint, "to restore it:", sessionHint(cwd).Releasing("--snapshots restore "+id)))
 	return id, nil
 }
 
@@ -718,8 +718,7 @@ func snapshotCheckFit(cwd string, p snapshotPaths, snap string) error {
 		return nil
 	}
 	return report.Refused(&report.Failure{Msg: "snapshot " + filepath.Base(snap) + " does not fit the current release's labels: nothing restored", Details: bad,
-		Remedies: []report.Remedy{offer(report.Fix, "restore it whole, its code included:", sessionHint(cwd).Releasing("--snapshots restore "+filepath.Base(snap)),
-			"restore it whole, its code included, with --snapshots restore on this environment")}})
+		Remedies: []report.Remedy{report.Offer(report.Fix, "restore it whole, its code included:", sessionHint(cwd).Releasing("--snapshots restore "+filepath.Base(snap)))}})
 }
 
 // snapshotRestoreData writes snap's data into the environment, for the
@@ -1041,11 +1040,7 @@ func (l *lenientWriter) Write(p []byte) (int, error) {
 // restoreRemedies are a restore mark's ways out, as commands that work
 // copied (the environment's address).
 func restoreRemedies(cwd, id string) []report.Remedy {
-	h := sessionHint(cwd)
-	if h.Hint == "" {
-		return []report.Remedy{report.Fix("restore it again, its data alone (--no-code) or another snapshot, with --snapshots on this environment")}
-	}
-	return remote.RestoreFixes(h.Hint, id, projectVar(cwd, "DEVOPSY_PARENT") != "")
+	return remote.RestoreFixes(sessionHint(cwd).Hint, id, projectVar(cwd, "DEVOPSY_PARENT") != "")
 }
 
 // snapshotRestored completes a restore once its run step went through:

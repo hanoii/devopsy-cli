@@ -97,7 +97,8 @@ func opsSummary(t *testing.T, ls []activity.Line, from int) []string {
 // release, its upload, its switch and its end; one whose run step fails past its switch, back
 // to the release before (its restart ran) or with it down too; a rollback's refusal before
 // anything changed; a reload; a --no-code restore, its snapshot named; a restore as a new
-// release; a rollback that went live, naming the release it picked.
+// release; a rollback that went live, naming the release it picked. --activity offers the
+// last failed release's log, of an environment or of its server.
 func TestActivityOfScripts(t *testing.T) {
 	t.Parallel()
 	s, host := activitySetup(t)
@@ -147,6 +148,12 @@ func TestActivityOfScripts(t *testing.T) {
 	rows := regexp.MustCompile(`(?m)^\S+ \S+ +shop/prod +release +rolled-back-down +`).FindAllString(out, -1)
 	if code != 0 || len(rows) != 1 || !regexp.MustCompile(`(?m)^\S+ \S+ +upload +note `).MatchString(out) || !strings.Contains(out, "$ devopsy @prod --log "+at(ids, 2)+"\n") {
 		t.Errorf("--activity (%d):\n%s", code, out)
+	}
+	// Of the server named alone, the same log at the environment's address on that server, as
+	// typed, from its project's checkout: devopsy knows both, so no placeholder stands in.
+	out, code = s.run(nil, "@devopsy@one:", "--activity")
+	if code != 0 || !strings.Contains(out, "in shop's checkout:\ndevopsy: | $ devopsy @devopsy@one:prod --log "+at(ids, 2)+"\n") {
+		t.Errorf("--activity of the server (%d):\n%s", code, out)
 	}
 }
 

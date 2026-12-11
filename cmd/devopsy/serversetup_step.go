@@ -1100,7 +1100,7 @@ func applySetup(h setupHost, a setupApply) int {
 		if a.upgrade {
 			var fixes []report.Remedy
 			if setupOffered(f) {
-				fixes = append(fixes, report.Fix("run --server-setup for this server"))
+				fixes = append(fixes, setupFix(report.Fix, sessionServer(), "run the server's setup:"))
 			}
 			report.SayErr(report.WarnLevel, err, fixes...)
 			return
@@ -1535,7 +1535,7 @@ func applySetup(h setupHost, a setupApply) int {
 	}
 	if again.facts.Pending && !queued && !hasLine(out.String(), remote.SetupMarked) {
 		state, detail := pendingWords(again.facts.PendingParts, again.facts.Reboot)
-		report.Say(report.InfoLevel, "Docker "+state, []string{detail}, soonerHint(""))
+		report.Say(report.InfoLevel, "Docker "+state, []string{detail}, soonerHint(sessionServer()))
 	}
 	if dropinText != "" && !queued {
 		dropInWaits(rd.space != "")
@@ -1606,7 +1606,7 @@ func fixWords(r setup.Refusal) []report.Remedy {
 	var rs []report.Remedy
 	switch {
 	case r.Command != "":
-		rs = []report.Remedy{report.Fix(r.Fix, r.Command)}
+		rs = []report.Remedy{report.Offer(report.Fix, r.Fix, report.Cmd(r.Command, report.PlaceholdersOf(r.Holds)...))}
 	case r.Howto != "" && r.Or == "" && !r.HowtoAside:
 		return []report.Remedy{stepsFix(r.Fix, r.Howto)}
 	default:
@@ -1789,12 +1789,10 @@ func pendingWords(parts []string, reboot bool) (state, detail string) {
 }
 
 // soonerHint is --server-setup offered to restart Docker before what pendingWords says does
-// it: a choice, never a fix. ref is the server as typed, "" where no address is known.
+// it: a choice, never a fix. ref is the server as typed, "" where no address is known (its
+// placeholder then).
 func soonerHint(ref string) report.Remedy {
-	if ref == "" {
-		return report.Hint("to restart Docker sooner, run --server-setup for this server")
-	}
-	return report.Hint("to restart Docker sooner:", "devopsy @"+ref+" --server-setup")
+	return setupFix(report.Hint, ref, "to restart Docker sooner:")
 }
 
 // rootLineSayer says what the root run changed (remote.SetupRootScript's), one line of the run
@@ -1832,7 +1830,7 @@ func rootLineSayer(parts []string) func(string) bool {
 		case remote.SetupMarked:
 			// The run raised the system's restart flag with the marker.
 			state, detail := pendingWords(parts, true)
-			report.Say(report.InfoLevel, "Docker "+state, []string{detail}, soonerHint(""))
+			report.Say(report.InfoLevel, "Docker "+state, []string{detail}, soonerHint(sessionServer()))
 		case remote.SetupNoSystem:
 			report.Say(report.WarnLevel, "Docker was not restarted", nil, report.Fix("restart it, as root:", "systemctl restart docker"))
 		case remote.SetupAsked, remote.SetupOther, remote.SetupUnread:
@@ -1961,18 +1959,15 @@ func dockerReady(nothing string) []error {
 
 // releaseRootRefusal is the release root's required item for what needs it as it is (a
 // release, --project-users add and setup): a directory of this user's (releaseRootCheck), nil
-// when it is; one --server-setup makes or gives has --server-setup on ref as its fix (in words
-// when ""), anything else the check's own.
+// when it is; one --server-setup makes or gives has --server-setup on ref as its fix (the
+// server's placeholder when ""), anything else the check's own.
 func releaseRootRefusal(root, ref string) *setup.Refusal {
 	action, refusal := releaseRootCheck(root, os.Getuid())
 	if refusal != nil || action == "" {
 		return refusal
 	}
-	r := &setup.Refusal{Item: setup.RefusalRoot, Message: rootWords(root, action), Fix: "set the server up with --server-setup first, which makes it the deploy user's"}
-	if ref != "" {
-		r.Fix, r.Command = "set the server up:", "devopsy @"+ref+" --server-setup"
-	}
-	return r
+	c := setupCommand(ref)
+	return &setup.Refusal{Item: setup.RefusalRoot, Message: rootWords(root, action), Fix: "run the server's setup, which makes it the deploy user's:", Command: c.Line, Holds: c.Words()}
 }
 
 // releaseRootReady refuses a release root that is not a directory of this user's

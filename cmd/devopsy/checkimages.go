@@ -114,13 +114,12 @@ func runCheckImages(cwd string, args []string) int {
 		return checkImagesExit
 	}
 	h := sessionHint(cwd)
-	fix := offer(report.Fix, "release, which builds or pulls it:", h.Releasing("--release"), "release, which builds or pulls it")
+	fix := report.Offer(report.Fix, "release to build or pull the image:", h.Releasing("--release"))
 	if sync {
 		// A sync's variables are the parent's inherited ones too, which
 		// only a release that syncs takes before it fetches (a plain one
 		// keeps the child's inherit.env: the next sync refused again).
-		fix = offer(report.Fix, "release with the sync, which inherits the parent's variables, then builds or pulls it:", h.Releasing("--release-sync"),
-			"release with the sync (--release-sync), which inherits the parent's variables, then builds or pulls it")
+		fix = report.Offer(report.Fix, "release and sync it, which inherits the parent's variables, then builds or pulls the image:", h.Releasing("--release-sync"))
 	}
 	fixes := []report.Remedy{fix}
 	if snapshot != "" && os.Getenv(remote.RestoreEnvEnv) != "" {
@@ -128,16 +127,13 @@ func runCheckImages(cwd string, args []string) int {
 		// a release from here would not have; its full restore brings its
 		// code and images with them.
 		fixes = []report.Remedy{
-			offer(report.Fix, "restore it with its code and images, which ran on those variables:", h.Releasing("--snapshots restore "+snapshot+" --with-env"),
-				"restore it with its code and images, which ran on those variables, with --with-env"),
-			offer(report.Fix, "its data alone, under the variables there now:", h.Releasing("--snapshots restore "+snapshot+" --no-code"),
-				"its data alone, under the variables there now, with --no-code"),
+			report.Offer(report.Fix, "restore it whole, its code and images, which ran on those variables:", h.Releasing("--snapshots restore "+snapshot+" --with-env")),
+			report.Offer(report.Fix, "its data alone, under the variables there now:", h.Releasing("--snapshots restore "+snapshot+" --no-code")),
 		}
 	}
 	if snapshot != "" && os.Getenv(remote.RestoreEnvEnv) == "" && readMark(filepath.Dir(cwd)) != nil {
 		// A marked environment refuses that release: a full restore fetches.
-		fixes = []report.Remedy{offer(report.Fix, "the mark refuses a release: restore it with its code and images, which fetches them:", h.Releasing("--snapshots restore "+snapshot),
-			"the mark refuses a release: restore it with its code and images, which fetches them")}
+		fixes = []report.Remedy{report.Offer(report.Fix, "the mark refuses a release, so restore the snapshot whole, which brings its code back and fetches the images:", h.Releasing("--snapshots restore "+snapshot))}
 	}
 	report.Fail(&report.Failure{
 		Msg:      "the variables now need another image than the release fetched, and only a release fetches one",
