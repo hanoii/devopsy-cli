@@ -41,8 +41,8 @@ func runUpgrade(args []string) int {
 			return failErr(err)
 		}
 	}
-	if !update.IsRelease(version) {
-		return fail(developmentBuild())
+	if checkout != "" {
+		return fail(checkoutBuild())
 	}
 	exe, err := os.Executable()
 	if err == nil {
@@ -65,7 +65,7 @@ func runUpgrade(args []string) int {
 			return failErr(err)
 		}
 		update.Remember(update.CacheFile(), tag)
-		if !update.Newer(tag, version) {
+		if upToDate(tag, version) {
 			report.Info(fmt.Sprintf("devopsy %s is the latest release", version))
 			return serverApply(exe, version, "")
 		}
@@ -97,10 +97,17 @@ func runUpgrade(args []string) int {
 	return serverApply(exe, v, version)
 }
 
-// developmentBuild is why a development build replaces nothing: --upgrade and
-// --match-server-version.
-func developmentBuild() string {
-	return fmt.Sprintf("devopsy %s is a development build: update its checkout instead", version)
+// checkoutBuild is why a build of a checkout (scripts/devopsy) replaces nothing: --upgrade and
+// --match-server-version. Another development build (for example scripts/install-dev's) is
+// replaced by the release asked for.
+func checkoutBuild() string {
+	return fmt.Sprintf("not replacing devopsy %s, which runs from the checkout at %s: check out the version to run there instead", version, checkout)
+}
+
+// upToDate reports whether this devopsy, of version, is latest, the latest release's tag, or newer:
+// a development build never is, its version naming no release to compare.
+func upToDate(latest, version string) bool {
+	return update.IsRelease(version) && !update.Newer(latest, version)
 }
 
 // runMatchServerVersion implements devopsy @<server> --match-server-version: the server's
@@ -110,8 +117,8 @@ func runMatchServerVersion(t *remote.Target, args []string) int {
 	if len(args) > 0 {
 		return usage(t, cli.UsageError{Flag: "--match-server-version", Word: args[0]})
 	}
-	if !update.IsRelease(version) {
-		return fail(developmentBuild())
+	if checkout != "" {
+		return fail(checkoutBuild())
 	}
 	var out bytes.Buffer
 	code, err := remote.Call{Target: t, Script: remote.VersionScript(), Stdin: bytes.NewReader(nil), Stdout: &out}.Run(context.Background())
