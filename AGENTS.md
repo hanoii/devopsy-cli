@@ -205,7 +205,7 @@ docker run --rm -v "$PWD:/src:ro" -w /src -e GOFLAGS=-buildvcs=false \
   go vet ./... &&
   go test -count=1 -parallel 16 ./cmd/devopsy ./internal/remote ./internal/layout &&
   go test -count=1 -race \$(go list ./... | grep -v -e /cmd/devopsy -e /internal/remote -e /internal/layout -e /e2e)"'
-docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:stable -s sh install.sh scripts/release-header scripts/test-times scripts/test-shard scripts/check
+docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:stable -s sh install.sh scripts/release-header scripts/test-times scripts/test-shard scripts/check scripts/install-dev
 ```
 
 - `scripts/check` runs the checks by tier: `affected`, the default, while building and before each commit, runs the tests whose names match the branch's changed files, and the patterns given as arguments; `full`, the command above, for a change every script test shares (a TestMain, the fakes, `internal/report`, `internal/testfile`, the scripts' prelude) and before a release; `macos`; `e2e`; the last three take one lock for the machine.
@@ -240,7 +240,7 @@ docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:stable -s sh install.
 - A branch rebased across a release keeps in `UPGRADE-NEXT.md` only the steps of changes that release did not carry.
 - Whoever tags a release empties `UPGRADE-NEXT.md` in a `docs:` commit of its own once GoReleaser published it, and keeps it when the release failed: the release workflow refuses a tag whose file still holds the published release's steps.
 - A security fix on the operator's side raises `matchFloor` (`cmd/devopsy/update.go`) to the release that carries it: `--match-server-version` would otherwise go back to one without it when a server answers so.
-- `scripts/devopsy` runs devopsy built from the checkout, uncommitted changes included, for trying a change by hand.
+- `scripts/devopsy` runs devopsy built from the checkout, uncommitted changes included, for trying a change by hand, and `scripts/install-dev` installs that build over the devopsy in PATH, for what calls devopsy by name (for example shell completion), until `devopsy --upgrade`.
 
 ## Areas
 

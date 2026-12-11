@@ -1,0 +1,44 @@
+#!/bin/sh
+# install-dev [<file>]: builds devopsy from this checkout, uncommitted changes included, and
+# installs it over the devopsy in PATH, or over <file>, following a link to the file it names as
+# --upgrade does. What calls devopsy by name (shell completion, a project command, another
+# tool) then runs this build. devopsy --upgrade goes back to the latest release, or to the one
+# it names. Needs Go.
+set -eu
+self=$(readlink -f "$0")
+repo=$(cd "$(dirname "$self")/.." && pwd)
+
+say() { echo "install-dev: $*" >&2; }
+
+target=${1:-}
+if [ -z "$target" ]; then
+	target=$(command -v devopsy) || {
+		say "no devopsy in PATH: run it again with the file to install to, for example ~/.local/bin/devopsy"
+		exit 1
+	}
+fi
+if [ -e "$target" ]; then
+	target=$(readlink -f "$target")
+fi
+# devopsy-dev's wrapper, or its build, linked as devopsy: a build over either is replaced by
+# the wrapper's next run, or replaces the wrapper.
+case $target in
+"$repo"/* | "${XDG_CACHE_HOME:-$HOME/.cache}"/devopsy-dev/*)
+	say "$target is the checkout's own devopsy-dev: run it again with another file to install to"
+	exit 1
+	;;
+esac
+dir=$(dirname "$target")
+if [ ! -w "$dir" ]; then
+	say "cannot write to $dir: run it again with a file in a directory you can write to"
+	exit 1
+fi
+
+version=$(git -C "$repo" describe --tags --always --dirty 2>/dev/null || echo dev)
+# Built beside the target, then moved over it: a devopsy running now keeps its file.
+tmp=$(mktemp "$dir/.devopsy.XXXXXX")
+trap 'rm -f "$tmp"' EXIT
+(cd "$repo" && CGO_ENABLED=0 go build -ldflags "-X main.version=$version" -o "$tmp" ./cmd/devopsy)
+chmod 755 "$tmp"
+mv -f "$tmp" "$target"
+say "devopsy $version installed at $target"

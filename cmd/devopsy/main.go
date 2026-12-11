@@ -30,6 +30,10 @@ import (
 // Set at build time by GoReleaser.
 var version = "dev"
 
+// checkout is the checkout a build runs from, set at build time by scripts/devopsy, and by the
+// tests: a build of it is replaced by its next run, never by --upgrade.
+var checkout string
+
 func main() {
 	code := run()
 	// The file a sync keeps once its session is gone, if any, with what its reader still holds.

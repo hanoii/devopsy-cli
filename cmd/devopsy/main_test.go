@@ -116,8 +116,13 @@ func TestMain(m *testing.M) {
 	// Static, as a release builds it (.goreleaser.yaml): a project user's login shell is it.
 	// With the proof's leak check on (remote.proofLeaks): a session's frame or announcement
 	// shown unread, or a line of devopsy's unproven, is recorded beside the refused calls, and
-	// fails the run the same way.
-	build := exec.Command("go", "build", "-ldflags", "-X github.com/hanoii/devopsy-cli/internal/remote.proofLeaks="+unhandledPath, "-o", binary, ".")
+	// fails the run the same way. Marked a checkout's build, as scripts/devopsy's: a test's
+	// --upgrade never downloads a release.
+	repo, err := filepath.Abs("../..")
+	if err != nil {
+		panic(err)
+	}
+	build := exec.Command("go", "build", "-ldflags", "-X github.com/hanoii/devopsy-cli/internal/remote.proofLeaks="+unhandledPath+" -X main.checkout="+repo, "-o", binary, ".")
 	build.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := build.CombinedOutput(); err != nil {
 		panic(string(out))
@@ -704,11 +709,12 @@ func TestTargetHostFromDotenv(t *testing.T) {
 	}
 }
 
-// Builds from source (version "dev" here) never replace themselves.
+// A checkout's build (scripts/devopsy's, as the tests') never replaces itself: its refusal names
+// the checkout.
 func TestUpgradeDevelopmentBuild(t *testing.T) {
 	t.Parallel()
 	out, code := runDevopsy(t, t.TempDir(), nil, "--upgrade")
-	if code == 0 || !strings.Contains(out, "development build") {
+	if repo, _ := filepath.Abs("../.."); code != 1 || !strings.Contains(out, repo) {
 		t.Errorf("(%d):\n%s", code, out)
 	}
 	out, _ = runDevopsy(t, t.TempDir(), nil, "--help")

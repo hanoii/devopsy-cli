@@ -14,7 +14,9 @@ self=$(readlink -f "$0")
 repo=$(cd "$(dirname "$self")/.." && pwd)
 bin=${XDG_CACHE_HOME:-$HOME/.cache}/devopsy-dev/devopsy
 version=$(git -C "$repo" describe --tags --always --dirty 2>/dev/null || echo dev)
-(cd "$repo" && go build -ldflags "-X main.version=$version" -o "$bin" ./cmd/devopsy)
+# Marked as the checkout's (main.checkout): its --upgrade refuses, since the next run builds it
+# again.
+(cd "$repo" && go build -ldflags "-X main.version=$version -X 'main.checkout=$repo'" -o "$bin" ./cmd/devopsy)
 PATH=$(dirname "$bin"):$PATH
 export PATH
 exec "$bin" "$@"

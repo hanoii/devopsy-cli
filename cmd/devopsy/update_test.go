@@ -147,7 +147,7 @@ func TestApplyAfterUpgradeProves(t *testing.T) {
 
 // --match-server-version reads the server's devopsy --version in one session: a server of this
 // devopsy's version downloads nothing, a server's development build is refused, and so is a
-// local development build, before connecting.
+// checkout's build, before connecting.
 func TestMatchServerVersion(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
@@ -162,7 +162,7 @@ func TestMatchServerVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.logs()
-	if out, code := match(binary); code == 0 || !strings.Contains(out, "development build: update its checkout instead") {
+	if out, code := match(binary); code != 1 || !strings.Contains(out, "runs from the checkout at") {
 		t.Errorf("a local development build (%d):\n%s", code, out)
 	}
 	if _, ssh := s.logs(); ssh != "" {
@@ -279,5 +279,26 @@ func TestUpgradeOutsideASessionChecksNoLogin(t *testing.T) {
 	out, _ := cmd.CombinedOutput()
 	if strings.Contains(string(out), report.NotDeployUser.Msg()) {
 		t.Errorf("the operator's own --upgrade refused as a login that is not the deploy user:\n%s", out)
+	}
+}
+
+// A development build is never up to date, whatever its version says: an installed one
+// (scripts/install-dev's) upgrades to the latest release, as a release older than it does.
+func TestUpToDate(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		version string
+		want    bool
+	}{
+		{"0.9.0", true},
+		{"0.9.1", true},
+		{"0.8.9", false},
+		{"v0.9.0-2-g1a2b3c4-dirty", false},
+		{"v0.9.0", false},
+		{"dev", false},
+	} {
+		if got := upToDate("v0.9.0", c.version); got != c.want {
+			t.Errorf("upToDate(v0.9.0, %s) = %v, want %v", c.version, got, c.want)
+		}
 	}
 }
