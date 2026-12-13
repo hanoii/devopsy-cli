@@ -109,10 +109,11 @@ What devopsy requires:
   `devopsy.export.<KEY>=<value>` on the running containers (visible to
   anyone with Docker access: never a secret), and
   `devopsy.import.<VAR>=<role or project>/<KEY>[?]`, copied into each
-  release before it goes live: a source not running is waited for 30
-  seconds, then the release fails, unless the import ends in `?` or the
-  target sets `<VAR>` (empty too: `--vars set <VAR>=`), so a project is
-  released after the projects it requires imports from. For example,
+  release and full restore before it goes live: a source not running is
+  waited for 30 seconds, then the release or restore is refused before
+  anything changes, unless the import ends in `?` or the target already
+  sets `<VAR>` (empty too, for example with `--vars set`), so a project
+  is released after the projects it requires imports from. For example,
   whoami imports `PROXY_BASE_DOMAIN=proxy/BASE_DOMAIN` from the project
   holding `devopsy.role=proxy`; devopsy-template-traefik is one such proxy.
 - `devopsy.shell=true` names the service `--shell` opens, and

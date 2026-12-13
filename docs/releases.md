@@ -103,7 +103,7 @@ A full snapshot restore (`--snapshots restore <id>`) runs the variables,
 names and networks checks on the snapshot's code, as a release does. A
 check that fails refuses the restore before anything stops. In place of
 the mounts check, the restore runs a narrower check of mounts
-([Restoring](snapshots.md#restoring)).
+([The mounts check](data.md#the-mounts-check)).
 
 ## Fetching images
 

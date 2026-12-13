@@ -549,9 +549,9 @@ func debugLabels(st style, projectDir string) int {
 	for _, l := range [][2]string{
 		{cli.ShellLabel + "=true", "the service --shell opens by default"},
 		{cli.ShellUserLabel + "=<user>", "the user of its shell and --shell commands, unless --user"},
-		{cli.RoleLabel + "=<name>", "a role only one compose project per host holds, checked at --release"},
+		{cli.RoleLabel + "=<name>", "a role only one compose project per host holds, checked at --release and a restore"},
 		{cli.ExportPrefix + "<KEY>=<value>", "a fact for other projects, read from running containers"},
-		{cli.ImportPrefix + "<VAR>=<role or project>/<KEY>[?]", "at --release, into target.env unless the target sets VAR; ? if optional"},
+		{cli.ImportPrefix + "<VAR>=<role or project>/<KEY>[?]", "at --release and a restore, into target.env unless the target sets VAR; ? if optional"},
 		{cli.DataLabel + "=true|false", "whether it has data: false, or no label, none, neither copied nor touched"},
 		{cli.DataCopyLabel + "=volumes|custom|none", "how a sync, --export and --import carry its data: its mounts under mnt (volumes, the default: rsynced, a tar for --export), the data capability's export and import (custom), or never (none: a sync leaves the child's, --export and --import refuse)"},
 		{cli.DataStopLabel + "=never|own|import|always", "when it is stopped while data moves: never (the default), while its own data is exported or imported, while any data is imported, or for every copy; what depends on a stopped service stops with it"},
