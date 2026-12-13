@@ -38,6 +38,25 @@ var (
 	kindWordReaders = []string{"kindWords", "byKindWord"}
 )
 
+// kindEdit is one change of the text of one of the package's files.
+type kindEdit struct{ in, at, to string }
+
+// kindBypass is one way around byKind written into the package, which the guard must find:
+// by the rule named, in the file added or, with none added, in the first one changed.
+type kindBypass struct {
+	name, rule string
+	// added is a file beside the package's, at as when it is not kindBeside.
+	added, as string
+	edits     []kindEdit
+}
+
+const (
+	kindBeside = "internal/remote/activationkindbypass.go"
+	kindSteps  = "internal/remote/activate.go"
+	// kindInHead is a line of activation.head, which may ask a kind its word.
+	kindInHead = "\ts += activityHelpers(a.kind.word(), a.t.Path)\n"
+)
+
 // An activation's kind is told apart in activationkind.go alone. Every other site hands an
 // activation's kind to byKind, which takes one answer for each kind, each of its own type, and
 // gives each kind its own: such a site answers for every kind or does not compile, and a kind
@@ -45,7 +64,12 @@ var (
 // reaches a kind another way: by its constant, its number, a conversion, a comparison, a switch,
 // a variable, its word compared, a predicate of its own, or an answer built around forRelease,
 // forRollback and forRestore. Read on the package's types, and proved on each of those ways
-// written into the package, which must each fail it.
+// written into the package, which must each fail the rule that names it: a rule no case fails
+// could be taken out with nothing noticing.
+//
+// Its limit: a kind's word is a string once a writer handed it to one of the package's
+// functions or joined it into its script, and what is done with that string is not followed
+// (for example Quote(a.kind.word()) == "restore").
 func TestActivationKindsNamedInOneFile(t *testing.T) {
 	t.Parallel()
 	real := &kindPackage{fset: token.NewFileSet(), files: map[string]*ast.File{}}
@@ -64,17 +88,24 @@ func TestActivationKindsNamedInOneFile(t *testing.T) {
 		t.Error(f)
 	}
 
-	const beside = "internal/remote/activationkindbypass.go"
+	// method is a file beside the package's with a method of activation, and file one with decls.
+	file := func(decls string) string { return "package remote\n\n" + decls + "\n" }
 	method := func(result, body string) string {
-		return "package remote\n\nfunc (a *activation) bypass() " + result + " { " + body + " }\n"
+		return file("func (a *activation) bypass() " + result + " { " + body + " }")
 	}
-	for _, c := range []struct {
-		// name is the way around byKind, rule the rule that finds it.
-		name, rule string
-		// added is a file beside the package's; at and to a change of the text of the file in,
-		// kindHome without one.
-		added, in, at, to string
-	}{
+	// inHome is a declaration added to kindHome, inHead code added to activation.head, where a
+	// kind's word may be asked, and added a kind added to the constants and to the list.
+	inHome := func(decl string) []kindEdit {
+		return []kindEdit{{kindHome, "\n// word is", "\n" + decl + "\n\n// word is"}}
+	}
+	inHead := func(code string) []kindEdit { return []kindEdit{{kindSteps, kindInHead, kindInHead + code}} }
+	added := []kindEdit{
+		{kindHome, "\tkindRestore\n)", "\tkindRestore\n\tkindRehearsal\n)"},
+		{kindHome, "{kindRelease, kindRollback, kindRestore}", "{kindRelease, kindRollback, kindRestore, kindRehearsal}"},
+	}
+	const answers = `forRelease("a release's"), forRollback("a rollback's"), forRestore("a restore's")`
+	for _, c := range []kindBypass{
+		// A kind's value, outside the file that makes the kinds.
 		{name: "compared to a number", rule: "value", added: method("bool", "return a.kind == 2")},
 		{name: "ordered", rule: "value", added: method("bool", "return a.kind > 0")},
 		{name: "switched on", rule: "value", added: method("bool", "switch a.kind {\ncase 0:\nreturn true\n}\nreturn false")},
@@ -82,65 +113,116 @@ func TestActivationKindsNamedInOneFile(t *testing.T) {
 		{name: "compared to a listed kind", rule: "list", added: method("bool", "return a.kind != activationKinds[0]")},
 		{name: "kept in a variable", rule: "value", added: method("any", "k := a.kind\nreturn k")},
 		{name: "handed to a function", rule: "value", added: method("int", "return len(make([]int, a.kind))")},
+		{name: "handed to a function as its first argument", rule: "value",
+			added: file("func restored(k any) bool { return k == any(3) }\n\nfunc (a *activation) bypass() bool { return restored(a.kind) }")},
 		{name: "set by a number", rule: "value", added: method("", "a.kind = 2")},
-		{name: "built with a number", rule: "value", added: "package remote\n\nfunc bypass() *activation { return &activation{kind: 2} }\n"},
+		{name: "built with a number", rule: "value", added: file("func bypass() *activation { return &activation{kind: 2} }")},
+		{name: "built with a constant", rule: "value", added: file("func bypass() *activation { return &activation{kind: kindRestore} }")},
+		{name: "held by another type", rule: "type", added: file("type other struct{ kind activationKind }")},
+		{name: "in a test of the package", rule: "value", as: "internal/remote/activationkindbypass_test.go",
+			added: file("func restoreFor(a *activation) bool { return a.kind == 3 }")},
+		// A constant of the kind is no activation's own: handed to byKind or asked its word, it
+		// is a kind named, whose answer or word stands for one kind with none for the others.
+		{name: "a constant handed to byKind", rule: "value", added: method("string", "return byKind(kindRestore, "+answers+")")},
+		{name: "a number handed to byKind", rule: "value", added: method("string", "return byKind(3, "+answers+")")},
+		{name: "a constant's word written where a mark's kind is told apart", rule: "value",
+			edits: inHead("\ts += \"[ \\\"$ra_kind\\\" != \" + kindRollback.word() + \" ] || cut_from=\\n\"\n")},
+		{name: "a constant handed to byKind in the home file", rule: "value",
+			edits: inHome("func restoreOnly() string { return byKind(kindRestore, " + answers + ") }")},
+		// A kind whose type the guard cannot read, the imports being left empty, is no pass.
+		{name: "read through an import's generic", rule: "value",
+			added: file("import \"cmp\"\n\nfunc bypass(a, b *activation) bool { return cmp.Or(a, b).kind == 2 }")},
+		{name: "ranged through an import's generic", rule: "value",
+			added: file("import \"slices\"\n\nfunc bypass(as []*activation) bool {\n\tfor _, b := range slices.Clone(as) {\n\t\tif b.kind == 2 {\n\t\t\treturn true\n\t\t}\n\t}\n\treturn false\n}")},
+		// A kind's word, anywhere but written into a script by its writers.
 		{name: "its word compared to a literal", rule: "word", added: method("bool", `return a.kind.word() == "restore"`)},
 		{name: "its word compared to the activity's", rule: "word",
-			added: "package remote\n\nimport \"github.com/hanoii/devopsy-cli/internal/activity\"\n\nfunc (a *activation) bypass() bool { return a.kind.word() == activity.KindRestore }\n"},
+			added: file("import \"github.com/hanoii/devopsy-cli/internal/activity\"\n\nfunc (a *activation) bypass() bool { return a.kind.word() == activity.KindRestore }")},
 		{name: "its word kept", rule: "word", added: method("bool", "w := a.kind.word()\nreturn w == \"restore\"")},
-		{name: "its word written by another function", rule: "word", added: method("string", `return "kind " + a.kind.word()`)},
+		{name: "its word as a method value", rule: "value", added: method("bool", "w := a.kind.word\nreturn w() == \"restore\"")},
+		{name: "its word written by another function", rule: "word", added: method("string", "s := \"\"\ns += \"kind \" + a.kind.word()\nreturn s")},
 		{name: "its word written by another type's function", rule: "word",
-			added: "package remote\n\ntype other struct{ a *activation }\n\nfunc (o other) head() string { return \"kind \" + o.a.kind.word() }\n"},
-		{name: "its word compared where it is written", rule: "word", in: "internal/remote/activate.go",
-			at: "\ts += activityHelpers(a.kind.word(), a.t.Path)\n", to: "\ts += activityHelpers(a.kind.word(), a.t.Path)\n\tif a.kind.word() == \"restore\" {\n\t\ts += \"\"\n\t}\n"},
-		{name: "its word tested where it is written", rule: "word", in: "internal/remote/activate.go",
-			at: "\ts += activityHelpers(a.kind.word(), a.t.Path)\n", to: "\ts += activityHelpers(a.kind.word(), a.t.Path)\n\tif strings.HasPrefix(a.kind.word(), \"re\") {\n\t\ts += \"\"\n\t}\n"},
+			added: file("type other struct{ a *activation }\n\nfunc (o other) head() string {\n\ts := \"\"\n\ts += \"kind \" + o.a.kind.word()\n\treturn s\n}")},
+		{name: "its word returned where it is written", rule: "word", edits: inHead("\tif a.t == nil {\n\t\treturn \"kind \" + a.kind.word()\n\t}\n")},
+		{name: "its word compared where it is written", rule: "word", edits: inHead("\tif a.kind.word() == \"restore\" {\n\t\ts += \"\"\n\t}\n")},
+		{name: "its word tested where it is written", rule: "word", edits: inHead("\tif strings.HasPrefix(a.kind.word(), \"re\") {\n\t\ts += \"\"\n\t}\n")},
+		// A sum is no script until it is written: the rule reads what the whole sum is for.
+		{name: "its word joined, then compared", rule: "word", edits: inHead("\tif \"\"+a.kind.word() == \"restore\" {\n\t\ts += \"\"\n\t}\n")},
+		{name: "its word joined in parentheses, then compared", rule: "word", edits: inHead("\tif (a.kind.word() + \"\") == \"restore\" {\n\t\ts += \"\"\n\t}\n")},
+		{name: "its word joined, then switched on", rule: "word", edits: inHead("\tswitch a.kind.word() + \"\" {\n\tcase \"restore\":\n\t\ts += \"\"\n\t}\n")},
+		{name: "its word joined, then measured", rule: "word", edits: inHead("\tif len(a.kind.word()+\"\") == 7 {\n\t\ts += \"\"\n\t}\n")},
+		{name: "its word joined, then kept", rule: "word", edits: inHead("\tw := \"\" + a.kind.word()\n\tif w == \"restore\" {\n\t\ts += \"\"\n\t}\n")},
+		// The file that makes the kinds tells them apart in byKind alone.
 		{name: "a method of the kind, called", rule: "value", added: method("bool", "return a.kind.restored()"),
-			at: "\n// word is", to: "\nfunc (k activationKind) restored() bool { return k != kindRelease }\n\n// word is"},
-		{name: "a method of the kind by a constant", rule: "value",
-			at: "\n// word is", to: "\nfunc (k activationKind) restored() bool { return k != kindRelease }\n\n// word is"},
-		{name: "a method of the kind by a number", rule: "value",
-			at: "\n// word is", to: "\nfunc (k activationKind) restored() bool { return k > 1 }\n\n// word is"},
-		{name: "a function of the kind's word", rule: "word",
-			at: "\n// word is", to: "\nfunc restored(a *activation) bool { return a.kind.word() == \"restore\" }\n\n// word is"},
+			edits: inHome("func (k activationKind) restored() bool { return k != kindRelease }")},
+		{name: "a method of the kind by a constant", rule: "value", edits: inHome("func (k activationKind) restored() bool { return k != kindRelease }")},
+		{name: "a method of the kind by a number", rule: "value", edits: inHome("func (k activationKind) restored() bool { return k > 1 }")},
+		{name: "a function of the kind's word", rule: "word", edits: inHome("func restored(a *activation) bool { return a.kind.word() == \"restore\" }")},
+		// A kind under a kind key is a constructor's alone: of an activation, by a constant.
+		{name: "a kind boxed in a struct of its own in the home file", rule: "value",
+			edits: inHome("func restored(a *activation) bool {\n\tb := struct{ kind any }{kind: a.kind}\n\treturn b == struct{ kind any }{kind: kindRestore}\n}")},
+		{name: "a constant boxed in a struct of its own in the home file", rule: "value",
+			edits: inHome("func third() any { return struct{ kind any }{kind: kindRestore} }")},
+		{name: "a constant's word kept in the home file", rule: "value", edits: inHome("var restoreWord = kindRestore.word()")},
+		{name: "a kind under a map's key in the home file", rule: "value",
+			edits: inHome("func restored(a *activation) bool {\n\tkind := \"kind\"\n\treturn map[string]any{kind: a.kind}[kind] == any(kindRestore)\n}")},
+		{name: "an activation built with a number in the home file", rule: "value", edits: inHome("func third() *activation { return &activation{kind: 3} }")},
+		{name: "an activation built with another's kind in the home file", rule: "value",
+			edits: inHome("func alike(a *activation) *activation { return &activation{kind: a.kind} }")},
+		// Every package-level value of the type is a constant of the file, listed and answered.
 		{name: "a kind converted among the constants", rule: "kinds",
-			at: "\tkindRestore\n)", to: "\tkindRestore\n\tkindSync = activationKind(4)\n)"},
-		{name: "a kind converted beside the constants", rule: "kinds",
-			at: "\n// word is", to: "\nconst kindRehearsal = activationKind(4)\n\n// word is"},
-		{name: "a kind added with no answer", rule: "kinds", at: "\tkindRestore\n)", to: "\tkindRestore\n\tkindRehearsal\n)"},
-		{name: "a kind declared in another file", rule: "kinds", added: "package remote\n\nconst kindExtra activationKind = 3\n"},
-		{name: "a kind in a variable", rule: "kinds", at: "\n// word is", to: "\nvar kindLast = kindRestore\n\n// word is"},
-		{name: "a kind left out of the list", rule: "kinds", at: "{kindRelease, kindRollback, kindRestore}", to: "{kindRelease, kindRollback}"},
-		{name: "byKind's cases swapped", rule: "byKind",
-			at: "\tcase kindRollback:\n\t\treturn rollback.v\n\tcase kindRestore:\n\t\treturn restore.v\n", to: "\tcase kindRollback:\n\t\treturn restore.v\n\tcase kindRestore:\n\t\treturn rollback.v\n"},
-		{name: "byKind's last case a default", rule: "byKind", at: "\tcase kindRestore:\n\t\treturn restore.v\n", to: "\tdefault:\n\t\treturn restore.v\n"},
+			edits: []kindEdit{{kindHome, "\tkindRestore\n)", "\tkindRestore\n\tkindSync = activationKind(4)\n)"}}},
+		{name: "a kind converted beside the constants", rule: "kinds", edits: inHome("const kindRehearsal = activationKind(4)")},
+		{name: "a kind added, left out of the list", rule: "kinds", edits: added[:1]},
+		{name: "a kind declared in another file", rule: "kinds", added: file("const kindExtra activationKind = 3")},
+		{name: "a kind in a variable", rule: "kinds", edits: inHome("var kindLast = kindRestore")},
+		{name: "a kind left out of the list", rule: "kinds",
+			edits: []kindEdit{{kindHome, "{kindRelease, kindRollback, kindRestore}", "{kindRelease, kindRollback}"}}},
+		// byKind: one answer and one case a kind, each kind its own, then a panic.
+		{name: "a kind added to the constants and the list, with no answer", rule: "byKind", edits: added},
+		{name: "a kind added, answered as a restore in byKind's switch", rule: "byKind",
+			edits: append(slices.Clone(added), kindEdit{kindHome, "\tcase kindRestore:\n\t\treturn restore.v\n", "\tcase kindRestore, kindRehearsal:\n\t\treturn restore.v\n"})},
+		{name: "byKind's cases swapped", rule: "byKind", edits: []kindEdit{{kindHome,
+			"\tcase kindRollback:\n\t\treturn rollback.v\n\tcase kindRestore:\n\t\treturn restore.v\n", "\tcase kindRollback:\n\t\treturn restore.v\n\tcase kindRestore:\n\t\treturn rollback.v\n"}}},
+		{name: "byKind's kinds swapped", rule: "byKind", edits: []kindEdit{{kindHome,
+			"\tcase kindRollback:\n\t\treturn rollback.v\n\tcase kindRestore:\n\t\treturn restore.v\n", "\tcase kindRestore:\n\t\treturn rollback.v\n\tcase kindRollback:\n\t\treturn restore.v\n"}}},
+		{name: "byKind's answers' types swapped", rule: "byKind", edits: []kindEdit{{kindHome,
+			"release releaseAnswer[T], rollback rollbackAnswer[T], restore restoreAnswer[T]) T {", "release releaseAnswer[T], rollback restoreAnswer[T], restore rollbackAnswer[T]) T {"}}},
+		{name: "byKind's last case a default", rule: "byKind",
+			edits: []kindEdit{{kindHome, "\tcase kindRestore:\n\t\treturn restore.v\n", "\tdefault:\n\t\treturn restore.v\n"}}},
+		{name: "a default added to byKind", rule: "byKind",
+			edits: []kindEdit{{kindHome, "\tcase kindRestore:\n\t\treturn restore.v\n", "\tcase kindRestore:\n\t\treturn restore.v\n\tdefault:\n\t\treturn release.v\n"}}},
+		{name: "byKind switching on a constant", rule: "byKind", edits: []kindEdit{{kindHome, "\tswitch k {\n", "\tswitch kindRestore {\n"}}},
 		{name: "a test of the kind in byKind", rule: "byKind",
-			at: "\tswitch k {\n", to: "\tif k == kindRestore {\n\t\treturn rollback.v\n\t}\n\tswitch k {\n"},
+			edits: []kindEdit{{kindHome, "\tswitch k {\n", "\tif k == kindRestore {\n\t\treturn rollback.v\n\t}\n\tswitch k {\n"}}},
+		{name: "byKind answering as a release in place of its panic", rule: "byKind",
+			edits: []kindEdit{{kindHome, "\tpanic(\"remote.byKind: no activation kind \" + strconv.Itoa(int(k)))\n", "\treturn release.v\n"}}},
+		// An answer is made by its own constructor alone.
 		{name: "answers built around their types", rule: "answer",
 			added: method("string", `return byKind(a.kind, forRelease("x"), rollbackAnswer[string](forRelease("x")), restoreAnswer[string]{})`)},
 		{name: "answers built around their types in the home file", rule: "answer",
-			at: "\n// word is", to: "\nfunc alike[T any](v T) rollbackAnswer[T] { return rollbackAnswer[T](forRelease(v)) }\n\n// word is"},
+			edits: inHome("func alike[T any](v T) rollbackAnswer[T] { return rollbackAnswer[T](forRelease(v)) }")},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			p := &kindPackage{fset: real.fset, files: maps.Clone(real.files)}
-			changed, text := beside, c.added
-			if c.added != "" {
-				p.add(t, beside, c.added)
+			changed := maps.Clone(texts)
+			in := ""
+			for _, e := range c.edits {
+				if strings.Count(changed[e.in], e.at) != 1 {
+					t.Fatalf("%s holds %q %d times: the change this case makes there has nowhere to go", e.in, e.at, strings.Count(changed[e.in], e.at))
+				}
+				changed[e.in] = strings.Replace(changed[e.in], e.at, e.to, 1)
+				p.add(t, e.in, changed[e.in])
+				in = cmp.Or(in, e.in)
 			}
-			if c.at != "" {
-				in := cmp.Or(c.in, kindHome)
-				if strings.Count(texts[in], c.at) != 1 {
-					t.Fatalf("%s holds %q %d times: the change this case makes there has nowhere to go", in, c.at, strings.Count(texts[in], c.at))
-				}
-				p.add(t, in, strings.Replace(texts[in], c.at, c.to, 1))
-				if c.added == "" {
-					changed, text = in, c.to
-				}
+			if c.added != "" {
+				in = cmp.Or(c.as, kindBeside)
+				p.add(t, in, c.added)
 			}
 			found := p.broken()
-			if !slices.ContainsFunc(found, func(f kindFinding) bool { return f.rule == c.rule && f.pos.Filename == changed }) {
-				t.Errorf("the guard's %q rule passes this in %s:\n%s\nit found: %v", c.rule, changed, text, found)
+			if !slices.ContainsFunc(found, func(f kindFinding) bool { return f.rule == c.rule && f.pos.Filename == in }) {
+				t.Errorf("the guard's %q rule passes this in %s:\n%s%v\nit found: %v", c.rule, in, c.added, c.edits, found)
 			}
 		})
 	}
@@ -190,13 +272,14 @@ func (i kindImports) Import(p string) (*types.Package, error) {
 //   - byKind: byKind takes the kind and one answer for each kind, and is a switch on the kind,
 //     one case a kind returning that kind's own answer, then a panic.
 //   - value: a value of activationKind is the first argument of byKind or the receiver of word(),
-//     and nothing else, but where kindHome makes the kinds (their constants, activationKinds,
-//     byKind's switch, a constructor's kind).
-//   - type: activationKind is named by the kind field of activation, and in kindHome by the
-//     constants, activationKinds, byKind and word.
+//     never a constant there, and nothing else, but where kindHome makes the kinds (their
+//     constants, activationKinds, byKind's switch, a constant as the kind of an activation
+//     built); one whose type the guard cannot read is found too.
+//   - type: outside kindHome, activationKind is named by the kind field of activation alone.
 //   - list: activationKinds is ranged over, in kindHome.
-//   - word: word() is called by kindWordWriters outside kindHome, its result an argument of
-//     one of the package's functions or joined to a string, and by kindWordReaders in it.
+//   - word: word() is called by kindWordWriters outside kindHome, its result or what it is
+//     joined into, through every +, an argument of one of the package's functions or added
+//     to a script (+=), and by kindWordReaders in it.
 //   - answer: an answer's type is named in kindHome alone, and inside a function there only by
 //     its own constructor.
 func (p *kindPackage) broken() []kindFinding {
@@ -223,6 +306,7 @@ func (p *kindPackage) broken() []kindFinding {
 		return []kindFinding{{rule: "kinds", pos: token.Position{Filename: kindHome}, msg: "no activationKind, byKind or activationKinds"}}
 	}
 	kindType := kindName.Type()
+	activation := scope.Lookup("activation")
 	word, _, _ := types.LookupFieldOrMethod(kindType, false, pkg, "word")
 	isKind := func(e ast.Expr) bool {
 		tv, ok := info.Types[e]
@@ -293,17 +377,16 @@ func (p *kindPackage) broken() []kindFinding {
 			say("byKind", by.Pos(), "byKind is not a switch on its kind of one case an answer, then a panic")
 			cases = nil
 		}
-		cased := map[types.Object]bool{}
 		for i := 1; i < params.Len(); i++ {
-			// The kind and its answer by their place, and by their names: kindRelease returns
-			// release's, a releaseAnswer, which forRelease makes.
+			// The kind and its answer by their names, the cases in the answers' order: kindRelease
+			// returns release's, a releaseAnswer, which forRelease makes.
 			answer := params.At(i)
 			named, _ := answer.Type().(*types.Named)
-			if named == nil || i > len(kinds) {
-				say("byKind", answer.Pos(), "byKind's answer %s has no kind or no type of its own", answer.Name())
+			if named == nil || answer.Name() == "" {
+				say("byKind", answer.Pos(), "byKind's answer %d has no name or no type of its own", i)
 				continue
 			}
-			answers[named.Obj()] = "for" + strings.TrimPrefix(kinds[i-1].Name(), "kind")
+			answers[named.Obj()] = "for" + strings.ToUpper(answer.Name()[:1]) + answer.Name()[1:]
 			if cases == nil {
 				continue
 			}
@@ -323,15 +406,8 @@ func (p *kindPackage) broken() []kindFinding {
 					}
 				}
 			}
-			if kind != kinds[i-1] || returned != answer || !strings.EqualFold(kind.Name(), "kind"+answer.Name()) || !strings.EqualFold(named.Obj().Name(), answer.Name()+"Answer") {
-				say("byKind", clause.Pos(), "byKind's case %d is not %s returning its own answer, %s, an answer type named after it", i, kinds[i-1].Name(), answer.Name())
-				continue
-			}
-			cased[kind] = true
-		}
-		for _, k := range kinds {
-			if !cased[k] {
-				say("byKind", by.Pos(), "byKind has no case for %s: a kind with no case there has no answer anywhere", k.Name())
+			if kind == nil || returned != answer || !strings.EqualFold(kind.Name(), "kind"+answer.Name()) || !strings.EqualFold(named.Obj().Name(), answer.Name()+"Answer") {
+				say("byKind", clause.Pos(), "byKind's case %d is not one kind returning its own answer, %s, each named after the kind", i, answer.Name())
 			}
 		}
 	}
@@ -376,7 +452,7 @@ func (p *kindPackage) broken() []kindFinding {
 			case *ast.SelectorExpr:
 				// What the rules could not read is no pass.
 				if _, typed := info.Types[n]; n.Sel.Name == "kind" && !typed {
-					say("value", n.Pos(), "%s has no type the guard can read", types.ExprString(n))
+					say("value", n.Pos(), "%s has no type the guard can read, %s coming through an import, which the guard leaves empty: put it in a variable declared with its type first", types.ExprString(n), types.ExprString(n.X))
 				}
 			case *ast.Ident:
 				switch use := info.Uses[n]; {
@@ -385,11 +461,10 @@ func (p *kindPackage) broken() []kindFinding {
 					field, _ := up(0).(*ast.Field)
 					owner, _ := up(3).(*ast.TypeSpec)
 					switch {
-					case !home && field != nil && len(field.Names) == 1 && field.Names[0].Name == "kind" && owner != nil && owner.Name.Name == "activation":
-					case home && v != nil && (decl.Tok == token.CONST && v.Type == ast.Expr(n) || listSpec):
-					case home && fn != nil && !body && (info.Defs[fn.Name] == by || info.Defs[fn.Name] == word):
+					case home:
+					case field != nil && len(field.Names) == 1 && field.Names[0].Name == "kind" && owner != nil && owner.Name.Name == "activation":
 					default:
-						say("type", n.Pos(), "activationKind is named here: outside %s only activation's kind field holds a kind, and in it the constants, activationKinds, byKind and word", kindHome)
+						say("type", n.Pos(), "activationKind is named here: outside %s only activation's kind field holds a kind", kindHome)
 					}
 				case use == list:
 					if r, ok := up(0).(*ast.RangeStmt); !home || !ok || r.X != ast.Expr(n) {
@@ -401,22 +476,31 @@ func (p *kindPackage) broken() []kindFinding {
 					}
 				}
 			case *ast.CallExpr:
-				if id, ok := n.Fun.(*ast.Ident); ok && id.Name == "byKind" && (len(n.Args) == 0 || !isKind(n.Args[0])) {
-					say("value", n.Pos(), "byKind's kind has no type the guard can read")
-				}
 				if callee(info, n) != word || word == nil {
 					break
 				}
-				// An argument of one of the package's own functions, which builds a script.
-				arg := false
-				if to, ok := up(0).(*ast.CallExpr); ok {
-					f, _ := callee(info, to).(*types.Func)
-					arg = f != nil && f.Pkg() == pkg
+				// What the word is joined into, through every +, and whether that is written:
+				// handed to one of the package's own functions, which builds a script, or added
+				// to the script.
+				at := 0
+				for {
+					sum, _ := up(at).(*ast.BinaryExpr)
+					if sum == nil || sum.Op != token.ADD {
+						break
+					}
+					at++
 				}
-				sum, _ := up(0).(*ast.BinaryExpr)
+				written := false
+				switch to := up(at).(type) {
+				case *ast.CallExpr:
+					f, _ := callee(info, to).(*types.Func)
+					written = f != nil && f.Pkg() == pkg
+				case *ast.AssignStmt:
+					written = to.Tok == token.ADD_ASSIGN
+				}
 				switch {
 				case home && slices.Contains(kindWordReaders, name):
-				case !home && fn != nil && fn.Recv != nil && receiver(fn) == "activation" && slices.Contains(kindWordWriters, name) && (arg || sum != nil && sum.Op == token.ADD):
+				case !home && fn != nil && fn.Recv != nil && receiver(fn) == "activation" && slices.Contains(kindWordWriters, name) && written:
 				default:
 					say("word", n.Pos(), "a kind's word is asked here: outside %s it is written into a script by %v, and in it compared by %v, never read back or compared elsewhere, where a site that differs by kind answers through byKind", kindHome, kindWordWriters, kindWordReaders)
 				}
@@ -429,19 +513,24 @@ func (p *kindPackage) broken() []kindFinding {
 			sel, _ := up(0).(*ast.SelectorExpr)
 			called, _ := up(1).(*ast.CallExpr)
 			key, _ := up(0).(*ast.KeyValueExpr)
-			sw, _ := up(0).(*ast.SwitchStmt)
-			_, clause := up(0).(*ast.CaseClause)
+			// A constant is a kind named: an activation's own is the one a site may hand on.
+			constant := info.Types[e].Value != nil
+			// A constructor's kind: an activation's kind field, set to one of the constants.
+			built := false
+			if lit, ok := up(1).(*ast.CompositeLit); ok && key != nil && key.Value == e && types.ExprString(key.Key) == "kind" {
+				id, _ := e.(*ast.Ident)
+				built = activation != nil && types.Identical(info.Types[lit].Type, activation.Type()) && id != nil && slices.Contains(kinds, info.Uses[id])
+			}
 			switch {
-			case call != nil && callee(info, call) == by && len(call.Args) > 0 && call.Args[0] == e:
-			case sel != nil && sel.X == e && word != nil && info.Uses[sel.Sel] == word && called != nil && called.Fun == ast.Expr(sel):
+			case !constant && call != nil && callee(info, call) == by:
+			case !constant && sel != nil && sel.X == e && word != nil && info.Uses[sel.Sel] == word && called != nil && called.Fun == ast.Expr(sel):
 			case !home:
 				say("value", n.Pos(), "%s is a kind's value used here: a site that differs by kind answers for every kind through byKind (forRelease, forRollback, forRestore), never by telling a kind apart itself", types.ExprString(e))
 			case decl != nil && decl.Tok == token.CONST:
 			case listSpec:
-			case key != nil && key.Value == e && types.ExprString(key.Key) == "kind":
-			case fn != nil && fn == byDecl && cases != nil && (sw == cases && sw.Tag == e || clause && up(2) == ast.Node(cases) || slices.Contains(stack, ast.Node(last))):
+			case built:
+			// byKind's own, its shape checked above: its switch's tag and cases, its panic's words.
 			case fn != nil && fn == byDecl && cases != nil:
-				say("byKind", n.Pos(), "%s is a kind's value in byKind outside its switch's tag and cases", types.ExprString(e))
 			default:
 				say("value", n.Pos(), "%s is a kind's value used here: %s makes the kinds (their constants, activationKinds, byKind's switch, a constructor's kind) and otherwise hands one to byKind or asks its word, as every file does", types.ExprString(e), kindHome)
 			}
