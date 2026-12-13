@@ -671,7 +671,7 @@ func parseConfigFile(file string, data []byte, user bool) (*configFile, error) {
 			if err != nil {
 				return nil, err
 			}
-			f.instances, f.entries, f.instancesMap = &on, entries, node.Kind == yaml.MappingNode
+			f.instances, f.entries, f.instancesMap = &on, entries, entries != nil
 		case key == "secrets" && !user:
 			secrets, err := decodeSecrets(&node)
 			if err != nil {
@@ -805,9 +805,9 @@ func parseConfigFile(file string, data []byte, user bool) (*configFile, error) {
 			}
 			f.defaults, f.defaultsNulls = t, nulls
 		case key == "environments" && !user:
-			var nodes map[string]yaml.Node
-			if err := node.Decode(&nodes); err != nil {
-				return nil, fmt.Errorf("%s: environments: %w", file, err)
+			nodes, err := namedNodes(file, "environments", &node, "an environment", " or a pattern")
+			if err != nil {
+				return nil, err
 			}
 			for name, n := range nodes {
 				if !envName.MatchString(name) && !isPattern(name) {
@@ -903,17 +903,18 @@ var (
 // decodeInstances reads instances: true or false, or a map of instances by name, each entry
 // its instance's settings (decodeTarget with instanceKeys). A map turns instances on as true
 // does, true being an empty one, and never restricts names: an entry only gives its instance
-// what it sets. Null is false.
+// what it sets, entries nil for anything but a map. Null is false.
 func decodeInstances(file string, n *yaml.Node) (on bool, entries map[string]*Target, err error) {
+	n = aliased(n)
 	if n.Kind != yaml.MappingNode {
 		if err := n.Decode(&on); err != nil || n.Kind != yaml.ScalarNode {
 			return false, nil, fmt.Errorf("%s: instances: true, false, or a map of instances %s", file, report.Example("site1: {env: {KEY: value}}"))
 		}
 		return on, nil, nil
 	}
-	var nodes map[string]yaml.Node
-	if err := n.Decode(&nodes); err != nil {
-		return false, nil, fmt.Errorf("%s: instances: %w", file, err)
+	nodes, err := namedNodes(file, "instances", n, "an instance", "")
+	if err != nil {
+		return false, nil, err
 	}
 	entries = map[string]*Target{}
 	for name, node := range nodes {
@@ -935,24 +936,89 @@ func decodeInstances(file string, n *yaml.Node) (on bool, entries map[string]*Ta
 	return true, entries, nil
 }
 
+// aliased is the node n stands for: itself, or for a YAML alias (*name) the node its anchor
+// is on, which is what a decode reads. Every check of a node's keys or kind reads it through
+// this, or an alias would be decoded unchecked.
+func aliased(n *yaml.Node) *yaml.Node {
+	for n.Kind == yaml.AliasNode && n.Alias != nil {
+		n = n.Alias
+	}
+	return n
+}
+
+// namedNodes are the entries of n, the mapping under key (environments, instances), by their
+// names, each the name of what one says (an instance), or what else says (a pattern). A key
+// that is null (~, null, a key left out) is refused, in n and in a mapping it merges (<<): a
+// decode into names drops it without a word. One written null is told how to name one so,
+// the one null a pair of quotes makes a name.
+func namedNodes(file, key string, n *yaml.Node, one, orElse string) (map[string]yaml.Node, error) {
+	if k := nullKey(n); k != nil {
+		quoted := ""
+		if k.Value == "null" {
+			quoted = `, "null" in quotes for ` + one + " named null"
+		}
+		return nil, fmt.Errorf("%s: %s: a null key%s: each key is %s's name%s%s", file, key, written(k), one, orElse, quoted)
+	}
+	var nodes map[string]yaml.Node
+	if err := n.Decode(&nodes); err != nil {
+		return nil, fmt.Errorf("%s: %s: %w", file, key, err)
+	}
+	return nodes, nil
+}
+
+// written is a null key as its file writes it, in parentheses after a space, "" for one left
+// out.
+func written(k *yaml.Node) string {
+	if k.Value == "" {
+		return ""
+	}
+	return " (" + k.Value + ")"
+}
+
+// nullKey is the first null key of the mapping n or of one it merges (<<), nil without one.
+func nullKey(n *yaml.Node) *yaml.Node {
+	n = aliased(n)
+	if n.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		switch k, v := n.Content[i], aliased(n.Content[i+1]); {
+		case k.Tag == "!!null":
+			return k
+		case k.Tag == "!!merge" && v.Kind == yaml.SequenceNode:
+			for _, m := range v.Content {
+				if k := nullKey(m); k != nil {
+					return k
+				}
+			}
+		case k.Tag == "!!merge":
+			if k := nullKey(v); k != nil {
+				return k
+			}
+		}
+	}
+	return nil
+}
+
 // decodeTarget reads a target's node, defaults:, an environment or an instance's entry, which
-// takes keys alone.
+// takes keys alone, the node an alias stands for checked as one written in place.
 func decodeTarget(file, name string, n *yaml.Node, keys []string) (*Target, map[string]bool, error) {
+	n = aliased(n)
 	if n.Kind == yaml.MappingNode {
 		for i := 0; i+1 < len(n.Content); i += 2 {
-			switch k := n.Content[i].Value; {
+			switch k, v := n.Content[i].Value, aliased(n.Content[i+1]); {
 			case !slices.Contains(keys, k):
 				return nil, nil, fmt.Errorf("%s: %s: unknown key %q (%s)", file, name, k, strings.Join(keys, ", "))
 			case k == "snapshots":
-				if err := checkSnapshots(n.Content[i+1]); err != nil {
+				if err := checkSnapshots(v); err != nil {
 					return nil, nil, fmt.Errorf("%s: %s: snapshots: %w", file, name, err)
 				}
 			case k == "parent":
-				if v := n.Content[i+1]; v.Tag != "!!null" && (v.Kind != yaml.ScalarNode || !envName.MatchString(v.Value)) {
+				if v.Tag != "!!null" && (v.Kind != yaml.ScalarNode || !envName.MatchString(v.Value)) {
 					return nil, nil, fmt.Errorf("%s: %s: parent: the name of another environment (not a pattern)", file, name)
 				}
 			case k == "inherit":
-				if err := checkInherit(n.Content[i+1]); err != nil {
+				if err := checkInherit(v); err != nil {
 					return nil, nil, fmt.Errorf("%s: %s: inherit: %w", file, name, err)
 				}
 			}
@@ -1065,16 +1131,16 @@ func origins(t *Target, from string) map[string]string {
 // the built-in).
 func nullKeys(n *yaml.Node) map[string]bool {
 	nulls := map[string]bool{}
-	if n.Kind != yaml.MappingNode {
+	if n = aliased(n); n.Kind != yaml.MappingNode {
 		return nulls
 	}
 	for i := 0; i+1 < len(n.Content); i += 2 {
-		switch k, v := n.Content[i].Value, n.Content[i+1]; {
+		switch k, v := n.Content[i].Value, aliased(n.Content[i+1]); {
 		case (k == "inherit" || k == "snapshots" || k == "parent") && v.Tag == "!!null":
 			nulls[k] = true
 		case k == "snapshots" && v.Kind == yaml.MappingNode:
 			for j := 0; j+1 < len(v.Content); j += 2 {
-				kind, kv := v.Content[j].Value, v.Content[j+1]
+				kind, kv := v.Content[j].Value, aliased(v.Content[j+1])
 				if kv.Tag == "!!null" {
 					nulls["snapshots."+kind] = true
 				}
@@ -1283,10 +1349,10 @@ type Config struct {
 	// Defaults is defaults:, merged over the files; nil without one. A
 	// local --release runs its release steps.
 	Defaults *Target
-	// Instances are instances:' entries by instance name, the local file's over the
+	// Entries are instances:' entries by instance name, the local file's over the
 	// project's: what each gives its instance (env), between defaults: and an environment's
 	// own (layered). No list of the instances there are: one with no entry takes nothing.
-	Instances map[string]*Target
+	Entries map[string]*Target
 	// Aliases are the user-level config's.
 	Aliases map[string]Alias
 	// Borders is the user-level config's borders:, the reports and lists
@@ -1305,7 +1371,7 @@ func LoadConfig(projectDir string) (*Config, error) {
 
 // loadConfig is LoadConfig reading the project's files named, in order.
 func loadConfig(projectDir string, names ...string) (*Config, error) {
-	c := &Config{Environments: map[string]*Target{}, defined: map[string]*Target{}, Instances: map[string]*Target{}, Aliases: map[string]Alias{}}
+	c := &Config{Environments: map[string]*Target{}, defined: map[string]*Target{}, Entries: map[string]*Target{}, Aliases: map[string]Alias{}}
 	if file := UserConfigFile(); file != "" {
 		f, err := readConfigFile(file, true)
 		if err != nil && !os.IsNotExist(err) {
@@ -1358,10 +1424,10 @@ func loadConfig(projectDir string, names ...string) (*Config, error) {
 			c.defined[n] = t
 		}
 		for n, t := range f.entries {
-			if prev := c.Instances[n]; prev != nil {
+			if prev := c.Entries[n]; prev != nil {
 				t = mergeEnvironment(prev, t)
 			}
-			c.Instances[n] = t
+			c.Entries[n] = t
 		}
 	}
 	c.Defaults = defaults
@@ -1381,7 +1447,7 @@ func loadConfig(projectDir string, names ...string) (*Config, error) {
 // instance, and a target's (resolveTarget).
 func (c *Config) layered(t *Target, instance string) *Target {
 	base := c.Defaults
-	if entry := c.Instances[instance]; entry != nil {
+	if entry := c.Entries[instance]; entry != nil {
 		base = mergeDefaults(base, entry, entry.nulls)
 	}
 	if base == nil {
@@ -2316,10 +2382,10 @@ func resolveTarget(c *Config, a address, addr string, alias *Alias, aliasName st
 	// entry's bad key refuses only its instance's targets, and the message says where to fix it.
 	for _, k := range slices.Sorted(maps.Keys(t.Env)) {
 		if !varName.MatchString(k) {
-			return nil, fmt.Errorf("environment %q: env (%s): %q is not a variable name", a.env, t.From["env."+k], k)
+			return nil, fmt.Errorf("environment %q: env (%s): %q is not a variable name", a.env, OriginWords(t.EnvOrigin(k)), k)
 		}
 		if err := uids.Reserved(k); err != nil {
-			return nil, fmt.Errorf("environment %q: env (%s): %w", a.env, t.From["env."+k], err)
+			return nil, fmt.Errorf("environment %q: env (%s): %w", a.env, OriginWords(t.EnvOrigin(k)), err)
 		}
 	}
 	t.Address = t.Host + ":"

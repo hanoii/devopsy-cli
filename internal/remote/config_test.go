@@ -292,6 +292,35 @@ func TestConfigErrors(t *testing.T) {
 			t.Errorf("instances, %s: %v, want an error holding %q", name, err, c.want)
 		}
 	}
+	// A node written as a YAML alias (*name) is checked as the node it stands for, an
+	// instance's entry, defaults: and an environment alike: an entry takes env alone whatever
+	// its anchor's node holds, or the operator's devopsy would layer a mode and steps the
+	// server's never does. A null key (~, null) is refused where a name is, in the map and in
+	// one it merges, never dropped with its entry.
+	for name, c := range map[string]struct{ config, want string }{
+		"an entry by alias of an environment":   {"environments:\n  prod: &p {mode: image, release: deploy, inherit: [A]}\ninstances:\n  site1: *p\n", `instances: site1: unknown key "mode" (env)`},
+		"defaults by alias of an environment":   {"environments:\n  prod: {}\n  dev: &d {parent: prod}\ndefaults: *d\n", `defaults: unknown key "parent"`},
+		"an environment by alias, a bad parent": {"instances:\n  site1: {}\ndefaults:\n  env: &e {A: b}\nenvironments:\n  prod: {parent: *e}\n", "prod: parent: the name of another environment"},
+		"instances by alias of a map":           {"defaults:\n  env: &e {A: b}\ninstances: *e\nenvironments:\n  prod: {}\n", `instances: "A": lowercase letters`},
+		"a ~ key under instances":               {"instances:\n  ~: {env: {A: b}}\nenvironments:\n  prod: {}\n", "instances: a null key (~): each key is an instance's name"},
+		"a null key under instances":            {"instances:\n  null: {env: {A: b}}\nenvironments:\n  prod: {}\n", `instances: a null key (null): each key is an instance's name, "null" in quotes for an instance named null`},
+		"a null key in a map instances merges":  {"instances:\n  <<: {~: {}}\n  site1: {}\nenvironments:\n  prod: {}\n", "instances: a null key (~): each key is an instance's name"},
+		"a null key under environments":         {"instances: true\nenvironments:\n  prod: {}\n  ~: {}\n", "environments: a null key (~): each key is an environment's name or a pattern"},
+		"a key written null, environments":      {"instances: true\nenvironments:\n  prod: {}\n  null: {}\n", `environments: a null key (null): each key is an environment's name or a pattern, "null" in quotes for an environment named null`},
+		"a key left out under instances":        {"instances:\n  ?\n  : {}\nenvironments:\n  prod: {}\n", "instances: a null key: each key is an instance's name"},
+	} {
+		dir := t.TempDir()
+		write(t, filepath.Join(dir, ConfigFile), "project: app\n"+c.config)
+		if _, err := LoadTarget(dir, "vm1:site1/prod", nil); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want an error holding %q", name, err, c.want)
+		}
+	}
+	// An env written by alias removes what its ~ names, as one written in place does.
+	byAlias := t.TempDir()
+	write(t, filepath.Join(byAlias, ConfigFile), "project: app\ndefaults:\n  env: {A: one, B: two}\nenvironments:\n  dev: {env: &e {A: ~}}\n  prod: {env: *e}\n")
+	if tg, err := LoadTarget(byAlias, "vm1:prod", nil); err != nil || !maps.Equal(tg.Env, map[string]string{"B": "two"}) {
+		t.Errorf("an env by alias with a ~: %v %v, want B alone", tg, err)
+	}
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, ConfigFile), "project: app\nenvironments:\n  prod: {}\n")
 	if _, err := LoadTarget(dir, "vm1:Prod", nil); err == nil || !strings.Contains(err.Error(), "lowercase") {
@@ -444,6 +473,8 @@ environments:
       REGION: ""
   "pr-*":
     env: {SIZE: tiny}
+  bad-env:
+    env: {NOT-A-NAME: x}
 `)
 	write(t, filepath.Join(dir, LocalConfigFile), `
 instances:
@@ -527,6 +558,10 @@ instances:
 		if _, err := LoadTarget(dir, "vm1:"+instance+"/prod", nil); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s/prod: %v, want an error holding %q", instance, err, want)
 		}
+	}
+	// An environment's own key is named the same way, by the key it is under, as every origin is.
+	if _, err := LoadTarget(dir, "vm1:site1/bad-env", nil); err == nil || !strings.Contains(err.Error(), `environment "bad-env": env (environments: bad-env in `+project+`): "NOT-A-NAME" is not a variable name`) {
+		t.Errorf("site1/bad-env: %v, want the environment's key named as its origin", err)
 	}
 }
 
