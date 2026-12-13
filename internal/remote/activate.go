@@ -271,12 +271,14 @@ func (a *activation) pick() string {
 	switch {
 	case a.restore != nil:
 		// A restore goes through a mark (a complete one clears it), as a
-		// release that syncs does. Its release: made from the snapshot's
+		// release that syncs does, but for a reset's cut in its wipe, which
+		// only a reset completes: a restore leaves the data of a service
+		// the snapshot holds nothing of as the wipe left it. Its release: made from the snapshot's
 		// copy, pending until the switch, failed if it never goes live.
 		s += `snap="$snaps"/` + Quote(a.restore.Snapshot) + `
 [ -f "$snap/` + SnapshotManifest + `" ] || { act_result refused; devopsy --say error "$base has no snapshot ` + inDQ(a.restore.Snapshot) + `"; exit 1; }
 [ -L "$base/current" ] || { act_result refused; devopsy --say error "$base has no current release: release it first, then restore"; exit 1; }
-` + settleSync(a.project) + syncLock("", "") + snapshotLock(false) + `[ -f "$snap/` + SnapshotManifest + `" ] || { act_result refused; devopsy --say error "$base has no snapshot ` + inDQ(a.restore.Snapshot) + `"; exit 1; }
+` + settleSync(a.project) + syncLock("", "") + snapshotLock(false) + wipingRefusal(a.t, "nothing changed", activity.ResultRefused, "exit 1") + `[ -f "$snap/` + SnapshotManifest + `" ] || { act_result refused; devopsy --say error "$base has no snapshot ` + inDQ(a.restore.Snapshot) + `"; exit 1; }
 export ` + RestoreByEnv + `=` + Quote(a.restore.By) + map[bool]string{true: " " + RestoreEnvEnv + "=1"}[a.restore.WithEnv] + `
 id=$(devopsy ` + ReleaseIDFlag + ` "$base/releases")
 act_set release "$id"

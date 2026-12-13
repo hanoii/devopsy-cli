@@ -2128,7 +2128,8 @@ func heldIn(c, ref string) bool {
 }
 
 // A reset cut during its wipe (its containers gone, mnt partly emptied, no owners given back)
-// is completed by a reset alone: a sync, a release or a reload refuses before anything stops,
+// is completed by a reset alone: a sync, a release, a reload or a restore, full or --no-code,
+// refuses before anything stops,
 // --status says so, each naming the reset, and the reset that completes clears it. A sync
 // there started the database on an entry left root's, which never came up.
 func TestResetCutDuringItsWipe(t *testing.T) {
@@ -2139,6 +2140,11 @@ func TestResetCutDuringItsWipe(t *testing.T) {
 		t.Fatalf("release (%d):\n%s", code, out)
 	}
 	dev := filepath.Join(s.root, "shop", "dev")
+	out, code := s.run(nil, "@dev", "--snapshot")
+	snap := snapshotID.FindStringSubmatch(out)
+	if code != 0 || snap == nil {
+		t.Fatalf("take (%d):\n%s", code, out)
+	}
 	// A reset whose wipe fails leaves its wipe's file, naming the reset's sync (the activity's
 	// sweep tells its own wipe from another's by it).
 	write(t, s.log+".shop-dev", "FAIL_DOWN=1\n", 0o644)
@@ -2151,7 +2157,7 @@ func TestResetCutDuringItsWipe(t *testing.T) {
 	write(t, filepath.Join(dev, remote.SyncWipingFile), "", 0o644)
 	const says = "@dev was being reset when it was cut: its containers may be gone and its data partly emptied, and only a reset completes it"
 	s.logs()
-	for _, args := range [][]string{{"--sync", "--yes"}, {"--release"}, {"--reload"}} {
+	for _, args := range [][]string{{"--sync", "--yes"}, {"--release"}, {"--reload"}, {"--snapshots", "restore", snap[1], "--yes"}, {"--snapshots", "restore", snap[1], "--no-code", "--yes"}} {
 		out, code := s.run(nil, append([]string{"@dev"}, args...)...)
 		docker, _ := s.logs()
 		if code == 0 || !strings.Contains(out, "devopsy: error: "+says) || !strings.Contains(out, "$ devopsy @dev --reset\n") || strings.Contains(out, "sync it again") || strings.Contains(docker, " stop ") {
