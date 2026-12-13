@@ -472,9 +472,9 @@ func outcomeOf(t *remote.Target, a remote.Applied, edit cli.Edit) outcome {
 // level it was made: the keys to set again, to unset again and to set, every command
 // needed; none when no key brings it back, which the details say.
 func varsFix(t *remote.Target, level *remote.Level, e cli.Explained) []report.Remedy {
-	flag := "--vars"
+	flag := cli.VarsFlag(cli.LevelEnv)
 	if level != nil {
-		flag = "--vars-" + level.Name
+		flag = cli.VarsFlag(level.Name)
 	}
 	words, args := e.Fix(flag)
 	if len(args) == 0 {

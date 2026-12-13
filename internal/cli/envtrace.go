@@ -153,7 +153,7 @@ func LevelSays(d EnvTracedDef, own, parent string) string {
 	case LevelProject:
 		return "from the project's .env"
 	case LevelTarget:
-		return "from the release's " + remote.TargetEnvFile + " (" + cmp.Or(d.Origin, remote.ConfigFile) + ")"
+		return "from " + ConfigSays(d.Origin)
 	case LevelImported:
 		return "imported by its release"
 	case LevelComputed:
@@ -164,6 +164,23 @@ func LevelSays(d EnvTracedDef, own, parent string) string {
 		return "from the session's environment"
 	}
 	return "from " + d.Level
+}
+
+// ConfigSays is how a message names where a value the release has from the config is set,
+// the one wording of that level: the release's file, then where the config sets it (origin,
+// an EnvDef's), the config alone for a line written without one.
+func ConfigSays(origin string) string {
+	return "the release's " + remote.TargetEnvFile + " (" + cmp.Or(origin, remote.ConfigFile) + ")"
+}
+
+// VarsFlag is the flag that edits level's file, the environment's own (LevelEnv), the
+// instance's or the project's (LevelInstance, LevelProject, a remote.Level's Name): the one
+// place a level becomes its flag.
+func VarsFlag(level string) string {
+	if level == LevelEnv {
+		return "--vars"
+	}
+	return "--vars-" + level
 }
 
 // HiddenValue is the warning that k, set in oursSays, has no effect on the environment the
@@ -262,24 +279,18 @@ func sayHiddenConfig(p *loadedProject) {
 		on = "@" + in.Address
 	}
 	for _, h := range hidden {
-		ours := "the release's config"
-		if h.Origin != "" {
-			ours += " (" + h.Origin + ")"
-		}
-		msg, inherited := HiddenValue(h.Key, ours, on, in.On("--inherit"), h.Nearer, own, lookup("DEVOPSY_PARENT"))
+		msg, inherited := HiddenValue(h.Key, ConfigSays(h.Origin), on, in.On("--inherit"), h.Nearer, own, lookup("DEVOPSY_PARENT"))
 		var hints []report.Remedy
 		for _, d := range h.Nearer {
-			flag, every := "--vars", ""
+			every := ""
 			switch d.Level {
 			case LevelInherit:
 				hints = append(hints, inherited...)
 				continue
-			case LevelInstance:
-				flag, every = "--vars-instance", ", for every environment of the instance on this server"
-			case LevelProject:
-				flag, every = "--vars-project", ", for every environment of the project on this server"
+			case LevelInstance, LevelProject:
+				every = ", for every environment of the " + d.Level + " on this server"
 			}
-			hints = append(hints, report.Offer(report.Hint, "if the value "+LevelSays(d, own, "")+" is not wanted, unset it"+every+":", in.On(VarsEdit(flag, "unset", []string{h.Key}))))
+			hints = append(hints, report.Offer(report.Hint, "if the value "+LevelSays(d, own, "")+" is not wanted, unset it"+every+":", in.On(VarsEdit(VarsFlag(d.Level), "unset", []string{h.Key}))))
 		}
 		report.Say(report.WarnLevel, msg, nil, hints...)
 	}

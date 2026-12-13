@@ -90,10 +90,11 @@ func traceParent(trace *cli.EnvTraced) string {
 // environment naming everything that overrides it (cli.HiddenValue). An unset of the environment's own: the value it has
 // now, if any. Never a value: names and levels only.
 func sayLevels(t *remote.Target, level *remote.Level, verb string, keys []string, own string, traces map[string]string) {
-	ours, flag, oursSays := cli.LevelEnv, "--vars", own
+	ours, oursSays := cli.LevelEnv, own
 	if level != nil {
-		ours, flag, oursSays = level.Name, "--vars-"+level.Name, "the "+level.Name+"'s .env"
+		ours, oursSays = level.Name, "the "+level.Name+"'s .env"
 	}
+	flag := cli.VarsFlag(ours)
 	// The target itself by its address as typed; another environment under the level by its
 	// server and path, which no one typed.
 	addr := func(dir string) string {
@@ -140,11 +141,11 @@ func sayLevels(t *remote.Target, level *remote.Level, verb string, keys []string
 				// inherited one, when that file does not set it already: this set's own hint,
 				// before how the inherited value goes.
 				nearer := defs[:i]
-				level := func(l string) bool {
+				hides := func(l string) bool {
 					return slices.ContainsFunc(nearer, func(d cli.EnvTracedDef) bool { return d.Level == l })
 				}
 				msg, hints := cli.HiddenValue(k, oursSays, "@"+addr(dir), report.Cmd("devopsy @"+addr(dir)+" --inherit"), nearer, own, tr.Parent)
-				if level(cli.LevelInherit) && !level(cli.LevelEnv) {
+				if hides(cli.LevelInherit) && !hides(cli.LevelEnv) {
 					hints = append([]report.Remedy{report.Hint("to set it there instead, over the inherited value:", "devopsy @"+addr(dir)+" --vars set "+k)}, hints...)
 				}
 				report.Say(report.WarnLevel, msg, nil, hints...)
