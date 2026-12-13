@@ -91,13 +91,17 @@ func activateScript(t *Target, id string, rollback bool, projectName string, p P
 		leftDownEnd(t, a.what()+" went live", a.leftDownExit())
 }
 
-// leftDownExit is the script's exit when it went through with services left down: a new
-// release's operator has its local after steps still to run (LiveServicesDownExit).
+// leftDownExit is the script's exit when it went through with services left down.
 func (a *activation) leftDownExit() int {
-	if a.rollback {
-		return 1
-	}
-	return LiveServicesDownExit
+	return byKind(a.kind,
+		// Its operator has its local after steps still to run, and exits 1 after them
+		// (LiveServicesDownExit).
+		forRelease(LiveServicesDownExit),
+		// Never reached: nothing a rollback runs leaves services down (it takes no release
+		// snapshot and restores no data), so its script never sets act_down.
+		forRollback(1),
+		// Its operator runs no local step.
+		forRestore(1))
 }
 
 // leftDownEnd ends a script that went through but left services it stopped down (act_down,
@@ -856,16 +860,13 @@ act_note ` + activity.KindSwitch + ` --release "$id"
 	return s
 }
 
-// what names the activation in its outcome: release <id>, the rollback to <id>, the
-// restore as <id>.
+// what names the activation in its outcome.
 func (a *activation) what() string {
-	switch {
-	case a.restoring:
-		return "the restore as release $id"
-	case a.rollback:
-		return "the rollback to $id"
-	}
-	return "release $id"
+	return byKind(a.kind,
+		forRelease("release $id"),
+		forRollback("the rollback to $id"),
+		// Its release's id is the server's, said with what made it.
+		forRestore("the restore as release $id"))
 }
 
 // restartPrevious brings the release before back after a failure, in the
@@ -970,29 +971,91 @@ func (a *activation) runStretch() string {
 	s := ""
 	// The entries of mnt created when missing and given to their owners
 	// (cli.MntOwnerLabel), right after the switch, from the labels of
-	// what is now current (a rollback's restored release's): it changes
-	// live data, so never before it. Before a sync, whose first one
-	// creates the services with data before its finish hook, and before
-	// the run step. A failure is a failed run step: the usual way back.
-	// A restored release's (restored: a rollback's, the restart's) labels
-	// that this devopsy cannot read only warn: a rollback never fails for
-	// them, as it never checks roles or imports.
-	ownersArgs := []string{"--mnt-owners"}
-	if a.rollback {
-		ownersArgs = append(ownersArgs, "restored")
-	}
-	owners := `(cd "$base/current" && ` + devopsyCall(a.project, ownersArgs, false) + `) || { status=$?; failed="giving the entries of mnt and the named volumes to their owners"; act_fs=owners; }
+	// what is now current: it changes live data, so never before it.
+	// Before a sync, whose first one creates the services with data
+	// before its finish hook, and before the run step. A failure is a
+	// failed run step: the usual way back.
+	ownersBy := func(args ...string) string {
+		return `(cd "$base/current" && ` + devopsyCall(a.project, append([]string{"--mnt-owners"}, args...), false) + `) || { status=$?; failed="giving the entries of mnt and the named volumes to their owners"; act_fs=owners; }
 `
-	// failed names what failed, in the failure's words ("<failed> failed (<status>)").
-	failed := "'devopsy " + strings.Join(a.p.Run, " ") + "'"
-	if a.rollback {
-		failed = "the run step"
 	}
+	owners := byKind(a.kind,
+		// By its labels, which its mounts check passed: one that does not read fails it.
+		forRelease(ownersBy()),
+		// By the restored release's labels, where one this devopsy cannot read only warns
+		// (restored): a rollback never fails for them, as it never checks roles or imports.
+		forRollback(ownersBy("restored")),
+		// As a rollback's: its labels passed at their own release, and --no-code is the way
+		// around one this devopsy no longer reads.
+		forRestore(ownersBy("restored")))
+	// failed names what failed, in the failure's words ("<failed> failed (<status>)").
+	failed := byKind(a.kind,
+		// The checkout's run step, which its operator knows by its words.
+		forRelease("'devopsy "+strings.Join(a.p.Run, " ")+"'"),
+		// Its own, read on the server.
+		forRollback("the run step"),
+		// Its own, read on the server.
+		forRestore("the run step"))
 	// act_fs is the step a failure here names in the activity: the owners', the sync's, else
 	// the run step's.
 	s += "status=0\nfailed=" + Quote(failed) + "\nact_fs=run\n"
-	if a.sync != nil {
-		s += owners + `if [ "$status" = 0 ]; then
+	// The server's log starts here, after the switch (signals ignored
+	// from before it, and its one write tolerates a gone session) and
+	// after a sync, which has its own way through a dropped session
+	// (syncWait) and whose copy's lines reach the session's log from the
+	// push, so --log shows them in their place. PIPE is ignored again: a
+	// sync's end restores it.
+	follow := "trap '' PIPE\n" + followOutput
+	s += byKind(a.kind,
+		// The log, then the owners; when it syncs, the owners, the sync, then the log.
+		forRelease(a.ownersSyncFollow(owners, follow)),
+		forRollback(follow+owners),
+		// The owners alone: its data step started the server's log (snapshotData).
+		forRestore(owners))
+	// The run step, once the owners and a sync went through.
+	ownRun := `if [ "$status" = 0 ]; then
+  ` + inDir(`"$base/current"`, a.steps("run"), "status=$?") + `fi
+`
+	s += byKind(a.kind,
+		// The checkout's run:, said and timed.
+		forRelease(`if [ "$status" = 0 ]; then
+`+runningLine(a.p.Run, "run")+`  `+timerStart("run_t")+`  `+inDir(`"$base/current"`, stepCall(a.project, a.p.Run), "status=$?")+`  [ "$status" != 0 ] || `+sayTook("run_t", Quote("'devopsy "+strings.Join(a.p.Run, " ")+"' done"))+`fi
+`),
+		// Its own: its rollback:.
+		forRollback(ownRun),
+		// Its own: its rollback:, else its release:, as a restart's are.
+		forRestore(ownRun))
+	if a.releaseSnap() {
+		// Only once something started them: the run step, else the restart
+		// of the release before (below). A cut sync's copy or a failed
+		// restore keeps them down, its record saying so.
+		s += `[ -z "${rs_id:-}" ] || [ "$status" != 0 ] || ` + a.snapStep("release-record", Quote("done"), `"$rel"`) + ` || act_left_down $? || true
+`
+	}
+	// What ran on the data, failed or not, before a restart replaces it:
+	// the history the next activation's checks and holds go by.
+	ran := `img ran "$base" "$rel" || true
+`
+	s += byKind(a.kind,
+		forRelease(ran),
+		forRollback(ran),
+		// Not here: a restore records what ran only once restored started its set on
+		// the images it holds (complete; startLeftDown makes again what another image
+		// runs): a data service its run step left as it was is still the
+		// container that ran the replaced data, on that data's image, which would become
+		// the restored data's newest. A failed one ran
+		// nothing on the restored data but its hold.
+		forRestore(""))
+	return s
+}
+
+// ownersSyncFollow is a release's stretch between its switch and its run step: the server's
+// log (follow), then the owners; when it syncs, the owners, the sync, then the log.
+func (a *activation) ownersSyncFollow(owners, follow string) string {
+	if a.sync == nil {
+		return follow + owners
+	}
+	return owners + `if [ "$status" = 0 ]; then
 ` + a.sync.exports(a.t) + `cd "$base/current"
 ` + syncBlock(a.project, "the release does not go live", true) + `cd "$base"
 # A finish that left services down rolls the release back as any failed sync: its file never
@@ -1003,49 +1066,7 @@ rm -f "$base/` + LeftDownFile + `"
 else
   [ -z "${` + InheritPendingEnv + `:-}" ] || rm -f "$` + InheritPendingEnv + `"
 fi
-`
-	}
-	// The server's log starts here, after the switch (signals ignored
-	// from before it, and its one write tolerates a gone session) and
-	// after a sync, which has its own way through a dropped session
-	// (syncWait) and whose copy's lines reach the session's log from the
-	// push, so --log shows them in their place. PIPE is ignored again: a
-	// sync's end restores it.
-	if !a.restoring {
-		s += "trap '' PIPE\n" + followOutput
-	}
-	if a.sync == nil {
-		s += owners
-	}
-	if a.rollback {
-		s += `if [ "$status" = 0 ]; then
-  ` + inDir(`"$base/current"`, a.steps("run"), "status=$?") + `fi
-`
-	} else {
-		s += `if [ "$status" = 0 ]; then
-` + runningLine(a.p.Run, "run") + `  ` + timerStart("run_t") + `  ` + inDir(`"$base/current"`, stepCall(a.project, a.p.Run), "status=$?") + `  [ "$status" != 0 ] || ` + sayTook("run_t", Quote("'devopsy "+strings.Join(a.p.Run, " ")+"' done")) + `fi
-`
-	}
-	// What ran on the data, failed or not, before a restart replaces it:
-	// the history the next activation's checks and holds go by.
-	if a.releaseSnap() {
-		// Only once something started them: the run step, else the restart
-		// of the release before (below). A cut sync's copy or a failed
-		// restore keeps them down, its record saying so.
-		s += `[ -z "${rs_id:-}" ] || [ "$status" != 0 ] || ` + a.snapStep("release-record", Quote("done"), `"$rel"`) + ` || act_left_down $? || true
-`
-	}
-	// A restore records what ran only once restored started its set on
-	// the images it holds (startLeftDown makes again what another image
-	// runs): a data service its run step left as it was is still the
-	// container that ran the replaced data, on that data's image (review:
-	// its old image became the restored data's newest). A failed one ran
-	// nothing on the restored data but its hold.
-	if !a.restoring {
-		s += `img ran "$base" "$rel" || true
-`
-	}
-	return s
+` + follow
 }
 
 // failure is the way back from a failed run stretch.
@@ -1063,14 +1084,18 @@ func (a *activation) failure() string {
   exit "$status"
 fi
 `
-	// A restore whose run step failed keeps its mark, so the previous
-	// release is not restarted (the restart skips a marked environment):
-	// what the failed step started goes down too, never left running on
-	// the restored data (review of 2026-10-25, round 2).
-	restoreDown := ""
-	if a.restoring {
-		restoreDown = firstDown(a.project)
-	}
+	// What the failed run step started, taken down before current goes back.
+	restoreDown := byKind(a.kind,
+		// Not here: the restart of the release before replaces it, and with nothing current
+		// it goes down below.
+		forRelease(""),
+		// Not here: the restart of the release it left replaces it.
+		forRollback(""),
+		// A restore whose run step failed keeps its mark, so the previous
+		// release is not restarted (the restart skips a marked environment):
+		// what the failed step started goes down too, never left running on
+		// the restored data.
+		forRestore(firstDown(a.project)))
 	s += `if [ "$status" != 0 ]; then
   touch "$rel/` + FailedFile + `"
 ` + failureReport(a.project) + restoreDown + `  if [ -n "$prev" ]; then
@@ -1106,20 +1131,20 @@ fi
 
 // complete is the activation gone through, what follows only reporting when cut.
 func (a *activation) complete() string {
-	s := ""
-	if a.restoring {
-		// Its mark and record go once the run step started the set.
-		s += a.snapStep("restored", `"$snap"`) + " || act_left_down $? || { rm -f \"$base/" + ActivatingFile + "\"; act_result " + activity.ResultLiveStepFailed + " restored; exit 1; }\n"
-		s += `img ran "$base" "$rel" || true
-`
-	}
-	if a.rollback && !a.restoring {
-		// The release it left: never counted toward keep, never rolled back
+	s := byKind(a.kind,
+		// Nothing more: the release it replaced stays live, to roll back to.
+		forRelease(""),
+		// The release it left is marked: never counted toward keep, never rolled back
 		// to again, its log kept until pruning takes it.
-		s += `: >"$base/$prev/` + RolledBackFile + `"
+		forRollback(`: >"$base/$prev/`+RolledBackFile+`"
 devopsy --say info "${prev#releases/} is marked rolled back"
-`
-	}
+`),
+		// Its mark and record go once the run step started the set, and what ran on the
+		// restored data is recorded then (runStretch). The release it left is never marked
+		// rolled back: a rollback after it goes back there.
+		forRestore(a.snapStep("restored", `"$snap"`)+" || act_left_down $? || { rm -f \"$base/"+ActivatingFile+"\"; act_result "+activity.ResultLiveStepFailed+" restored; exit 1; }\n"+
+			`img ran "$base" "$rel" || true
+`))
 	// The activation went through: what follows (pruning, after steps)
 	// resumes or only reports when cut.
 	s += `rm -f "$base/` + ActivatingFile + `"
