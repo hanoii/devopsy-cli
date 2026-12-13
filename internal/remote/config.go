@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -69,8 +70,8 @@ type Project struct {
 	// CommittedName is config.yaml's project: alone, never config.local.yaml's: what the
 	// project's uid hashes without a target, so it matches every server's.
 	CommittedName string
-	// Instances is the project's instances: true makes every target name
-	// one, false refuses them.
+	// Instances is the project's instances: true, or a map of them, makes every target
+	// name one, false refuses them.
 	Instances bool
 	// Keep is the project's releases.keep, 0 when it sets none.
 	Keep int
@@ -620,15 +621,18 @@ func (s ServerSnapshots) MirrorsOff() bool { return s.Mirror != nil && !*s.Mirro
 type configFile struct {
 	project   string
 	instances *bool
-	keep      int
-	secrets   []string
-	public    []string
-	releases  *Releases
-	snapshots *ServerSnapshots
-	firewall  *ServerFirewall
-	gc        *ServerGC
-	activity  *ServerActivity
-	door      *Door
+	// entries are instances:' entries when it is a map (instancesMap), by instance name.
+	entries      map[string]*Target
+	instancesMap bool
+	keep         int
+	secrets      []string
+	public       []string
+	releases     *Releases
+	snapshots    *ServerSnapshots
+	firewall     *ServerFirewall
+	gc           *ServerGC
+	activity     *ServerActivity
+	door         *Door
 	// doorErr is door:'s error, a DoorUnread: the door's alone (ServerDoor), every other
 	// reader of the config going on without it.
 	doorErr       error
@@ -663,11 +667,11 @@ func parseConfigFile(file string, data []byte, user bool) (*configFile, error) {
 				return nil, fmt.Errorf("%s: project: lowercase letters, digits and -", file)
 			}
 		case key == "instances" && !user:
-			var b bool
-			if err := node.Decode(&b); err != nil {
-				return nil, fmt.Errorf("%s: instances: true or false", file)
+			on, entries, err := decodeInstances(file, &node)
+			if err != nil {
+				return nil, err
 			}
-			f.instances = &b
+			f.instances, f.entries, f.instancesMap = &on, entries, node.Kind == yaml.MappingNode
 		case key == "secrets" && !user:
 			secrets, err := decodeSecrets(&node)
 			if err != nil {
@@ -792,7 +796,7 @@ func parseConfigFile(file string, data []byte, user bool) (*configFile, error) {
 			}
 			f.snapshots = &sn
 		case key == "defaults" && !user:
-			t, nulls, err := decodeTarget(file, "defaults", &node, false)
+			t, nulls, err := decodeTarget(file, "defaults", &node, defaultsKeys)
 			if err != nil {
 				return nil, err
 			}
@@ -809,7 +813,7 @@ func parseConfigFile(file string, data []byte, user bool) (*configFile, error) {
 				if !envName.MatchString(name) && !isPattern(name) {
 					return nil, fmt.Errorf("%s: environments: %q: lowercase letters, digits and - between them, * in patterns", file, name)
 				}
-				t, nulls, err := decodeTarget(file, name, &n, true)
+				t, nulls, err := decodeTarget(file, name, &n, environmentKeys)
 				if err != nil {
 					return nil, err
 				}
@@ -887,22 +891,63 @@ func ConfigSecrets(data []byte) (secrets []string, ok bool) {
 	return secrets, err == nil
 }
 
-// decodeTarget reads an environment (env) or defaults: (not env), which
-// takes every key but parent: a parent is written where its child is.
-func decodeTarget(file, name string, n *yaml.Node, env bool) (*Target, map[string]bool, error) {
-	keys := "mode, env, release, rollback, destroy, reload, releases, snapshots, inherit"
-	if env {
-		keys = "mode, env, release, rollback, destroy, reload, releases, snapshots, parent, inherit"
+// The keys a target's node takes (decodeTarget), by what it is: defaults: takes every key but
+// parent (a parent is written where its child is), an environment all of them, and an
+// instance's entry env alone.
+var (
+	defaultsKeys    = []string{"mode", "env", "release", "rollback", "destroy", "reload", "releases", "snapshots", "inherit"}
+	environmentKeys = []string{"mode", "env", "release", "rollback", "destroy", "reload", "releases", "snapshots", "parent", "inherit"}
+	instanceKeys    = []string{"env"}
+)
+
+// decodeInstances reads instances: true or false, or a map of instances by name, each entry
+// its instance's settings (decodeTarget with instanceKeys). A map turns instances on as true
+// does, true being an empty one, and never restricts names: an entry only gives its instance
+// what it sets. Null is false.
+func decodeInstances(file string, n *yaml.Node) (on bool, entries map[string]*Target, err error) {
+	if n.Kind != yaml.MappingNode {
+		if err := n.Decode(&on); err != nil || n.Kind != yaml.ScalarNode {
+			return false, nil, fmt.Errorf("%s: instances: true, false, or a map of instances %s", file, report.Example("site1: {env: {KEY: value}}"))
+		}
+		return on, nil, nil
 	}
+	var nodes map[string]yaml.Node
+	if err := n.Decode(&nodes); err != nil {
+		return false, nil, fmt.Errorf("%s: instances: %w", file, err)
+	}
+	entries = map[string]*Target{}
+	for name, node := range nodes {
+		if !nameRe.MatchString(name) {
+			return false, nil, fmt.Errorf("%s: instances: %q: lowercase letters, digits and - between them, never a pattern", file, name)
+		}
+		t, nulls, err := decodeTarget(file, "instances: "+name, &node, instanceKeys)
+		if err != nil {
+			return false, nil, err
+		}
+		if t == nil {
+			t = &Target{}
+		}
+		t.From = origins(t, "instances: "+name+" in "+file)
+		t.nulls = nulls
+		t.File = file
+		entries[name] = t
+	}
+	return true, entries, nil
+}
+
+// decodeTarget reads a target's node, defaults:, an environment or an instance's entry, which
+// takes keys alone.
+func decodeTarget(file, name string, n *yaml.Node, keys []string) (*Target, map[string]bool, error) {
 	if n.Kind == yaml.MappingNode {
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			switch k := n.Content[i].Value; {
-			case k == "mode", k == "env", k == "release", k == "rollback", k == "destroy", k == "reload", k == "releases":
+			case !slices.Contains(keys, k):
+				return nil, nil, fmt.Errorf("%s: %s: unknown key %q (%s)", file, name, k, strings.Join(keys, ", "))
 			case k == "snapshots":
 				if err := checkSnapshots(n.Content[i+1]); err != nil {
 					return nil, nil, fmt.Errorf("%s: %s: snapshots: %w", file, name, err)
 				}
-			case k == "parent" && env:
+			case k == "parent":
 				if v := n.Content[i+1]; v.Tag != "!!null" && (v.Kind != yaml.ScalarNode || !envName.MatchString(v.Value)) {
 					return nil, nil, fmt.Errorf("%s: %s: parent: the name of another environment (not a pattern)", file, name)
 				}
@@ -910,8 +955,6 @@ func decodeTarget(file, name string, n *yaml.Node, env bool) (*Target, map[strin
 				if err := checkInherit(n.Content[i+1]); err != nil {
 					return nil, nil, fmt.Errorf("%s: %s: inherit: %w", file, name, err)
 				}
-			default:
-				return nil, nil, fmt.Errorf("%s: %s: unknown key %q (%s)", file, name, k, keys)
 			}
 		}
 	}
@@ -1050,9 +1093,10 @@ func checkInherit(n *yaml.Node) error {
 }
 
 // mergeDefaults returns over's fields on top of base's: for two defaults,
-// defaults under an environment, or a local environment over the
-// project's (mergeEnvironment). env merges key by key; nulls are over's
-// keys that remove base's.
+// defaults under an instance's entry or an environment, an entry's result
+// under an environment (Config.layered), or a local environment or entry
+// over the project's (mergeEnvironment). env merges key by key; nulls are
+// over's keys that remove base's.
 func mergeDefaults(base, over *Target, nulls map[string]bool) *Target {
 	if base == nil {
 		return over
@@ -1112,7 +1156,8 @@ func mergeDefaults(base, over *Target, nulls map[string]bool) *Target {
 	return &t
 }
 
-// mergeEnvironment is the local file's environment over the project's
+// mergeEnvironment is the local file's environment, or its instance's
+// entry, over the project's
 // one of the same name, as defaults: merge (mergeDefaults), a parent
 // too, parent: ~ removing it: each value says where it came from. What
 // either removes stays removed below, from defaults:; the file is where
@@ -1210,6 +1255,10 @@ type Config struct {
 	// Defaults is defaults:, merged over the files; nil without one. A
 	// local --release runs its release steps.
 	Defaults *Target
+	// Instances are instances:' entries by instance name, the local file's over the
+	// project's: what each gives its instance (env), between defaults: and an environment's
+	// own (layered). No list of the instances there are: one with no entry takes nothing.
+	Instances map[string]*Target
 	// Aliases are the user-level config's.
 	Aliases map[string]Alias
 	// Borders is the user-level config's borders:, the reports and lists
@@ -1228,7 +1277,7 @@ func LoadConfig(projectDir string) (*Config, error) {
 
 // loadConfig is LoadConfig reading the project's files named, in order.
 func loadConfig(projectDir string, names ...string) (*Config, error) {
-	c := &Config{Environments: map[string]*Target{}, defined: map[string]*Target{}, Aliases: map[string]Alias{}}
+	c := &Config{Environments: map[string]*Target{}, defined: map[string]*Target{}, Instances: map[string]*Target{}, Aliases: map[string]Alias{}}
 	if file := UserConfigFile(); file != "" {
 		f, err := readConfigFile(file, true)
 		if err != nil && !os.IsNotExist(err) {
@@ -1280,10 +1329,16 @@ func loadConfig(projectDir string, names ...string) (*Config, error) {
 			}
 			c.defined[n] = t
 		}
+		for n, t := range f.entries {
+			if prev := c.Instances[n]; prev != nil {
+				t = mergeEnvironment(prev, t)
+			}
+			c.Instances[n] = t
+		}
 	}
 	c.Defaults = defaults
 	for n, t := range c.defined {
-		c.Environments[n] = c.layered(t)
+		c.Environments[n] = c.layered(t, "")
 	}
 	if err := validateParents(c.Environments); err != nil {
 		return nil, err
@@ -1291,14 +1346,20 @@ func loadConfig(projectDir string, names ...string) (*Config, error) {
 	return c, nil
 }
 
-// layered is what t, an environment as the files define it (defined), comes to in c: its own
-// keys over the config's defaults:. The one layering, loadConfig's for Environments and a
-// target's (resolveTarget).
-func (c *Config) layered(t *Target) *Target {
-	if c.Defaults == nil {
+// layered is what t, an environment as the files define it (defined), comes to in c at
+// instance ("" for none, or one not known): its own keys over the instance's entry, if any,
+// over the config's defaults:, outermost first as the address's scopes are (the project, the
+// instance, the environment). The one layering, loadConfig's for Environments, with no
+// instance, and a target's (resolveTarget).
+func (c *Config) layered(t *Target, instance string) *Target {
+	base := c.Defaults
+	if entry := c.Instances[instance]; entry != nil {
+		base = mergeDefaults(base, entry, entry.nulls)
+	}
+	if base == nil {
 		return t
 	}
-	return mergeDefaults(c.Defaults, t, t.nulls)
+	return mergeDefaults(base, t, t.nulls)
 }
 
 // validateParents checks each environment's parent: a concrete environment
@@ -2068,10 +2129,11 @@ func resolveTarget(c *Config, a address, addr string, alias *Alias, aliasName st
 	project, envs := c.Project, c.defined
 	// The environment: defined, or matched by a pattern. An alias without
 	// source has no config: any environment, nothing to release.
-	var t Target
+	var found *Target
+	pattern := ""
 	if envs != nil || alias == nil || alias.Source != "" {
-		found, pattern, err := match(envs, a.env)
-		if err != nil {
+		var err error
+		if found, pattern, err = match(envs, a.env); err != nil {
 			return nil, err
 		}
 		if found == nil {
@@ -2084,23 +2146,6 @@ func resolveTarget(c *Config, a address, addr string, alias *Alias, aliasName st
 				return nil, &NoEnvironmentError{fmt.Errorf("no environment %q in %s, which has no environments yet (add one under environments)", a.env, filepath.Join(project.Dir, ConfigFile))}
 			}
 			return nil, &NoEnvironmentError{fmt.Errorf("no environment %q in %s (environments: %s)", a.env, filepath.Join(project.Dir, ConfigFile), strings.Join(names, ", "))}
-		}
-		t = *c.layered(found)
-		t.Pattern = pattern
-	}
-	t.Name = a.env
-	t.Project = project
-	defined := t.From
-	t.From = map[string]string{}
-	for k, v := range defined {
-		t.From[k] = v
-	}
-	if alias != nil {
-		// The alias names the child: a parent's hints name its own
-		// address.
-		t.User = true
-		if !parent {
-			t.Alias, t.Source = aliasName, alias.Source
 		}
 	}
 
@@ -2129,6 +2174,29 @@ func resolveTarget(c *Config, a address, addr string, alias *Alias, aliasName st
 		return nil, fmt.Errorf("%s has no instances (instances: true in %s turns them on), but %s names %s", project.Name, ConfigFile, from, instance)
 	case strict && instance == "" && project.Instances:
 		return nil, needsInstance(project.Name, a.env)
+	}
+
+	// What it comes to, once its instance is known: its own keys over its instance's entry
+	// over defaults:.
+	var t Target
+	if found != nil {
+		t = *c.layered(found, instance)
+		t.Pattern = pattern
+	}
+	t.Name = a.env
+	t.Project = project
+	defined := t.From
+	t.From = map[string]string{}
+	for k, v := range defined {
+		t.From[k] = v
+	}
+	if alias != nil {
+		// The alias names the child: a parent's hints name its own
+		// address.
+		t.User = true
+		if !parent {
+			t.Alias, t.Source = aliasName, alias.Source
+		}
 	}
 	t.Instance = instance
 	if instance != "" {
@@ -2216,12 +2284,14 @@ func resolveTarget(c *Config, a address, addr string, alias *Alias, aliasName st
 	default:
 		return nil, fmt.Errorf("environment %q: mode must be %q or %q", a.env, ModeImage, ModeBuild)
 	}
-	for k := range t.Env {
+	// Each key by where it is set (defaults:, the instance's entry, the environment): an
+	// entry's bad key refuses only its instance's targets, and the message says where to fix it.
+	for _, k := range slices.Sorted(maps.Keys(t.Env)) {
 		if !varName.MatchString(k) {
-			return nil, fmt.Errorf("environment %q: env: %q is not a variable name", a.env, k)
+			return nil, fmt.Errorf("environment %q: env (%s): %q is not a variable name", a.env, t.From["env."+k], k)
 		}
 		if err := uids.Reserved(k); err != nil {
-			return nil, fmt.Errorf("environment %q: env: %w", a.env, err)
+			return nil, fmt.Errorf("environment %q: env (%s): %w", a.env, t.From["env."+k], err)
 		}
 	}
 	t.Address = t.Host + ":"
@@ -2293,6 +2363,21 @@ func (c *Config) Inherits(name string) ([]string, error) {
 		return p.Inherit, nil
 	}
 	return nil, nil
+}
+
+// InstancesMap says whether the config a release of the checkout in projectDir carries (its
+// config.yaml, never config.local.yaml, as Inherits reads it) writes instances: as a map, an
+// empty one included: what the server's devopsy must know to read the release's config
+// (InstanceEnvFeature).
+func InstancesMap(projectDir string) (bool, error) {
+	f, err := readConfigFile(filepath.Join(projectDir, ConfigFile), false)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return f.instancesMap, nil
 }
 
 // Inherits is Config.Inherits by the config a release of the checkout in projectDir carries:

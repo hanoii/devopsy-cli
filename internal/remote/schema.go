@@ -5,20 +5,29 @@ package remote
 // reads it with readConfigFile so it never drifts from what devopsy accepts.
 const ProjectSchema = `# .devopsy/config.yaml: a project's devopsy config. Committed; no secrets,
 # no servers. .devopsy/config.local.yaml (not committed) is read over it:
-# top-level keys replace; defaults, and an environment over the one of the
-# same name, merge as defaults do (~ removes, parent: ~ too). Unknown keys
-# are errors.
+# top-level keys replace, except that defaults, an environment and an
+# instance merge over the project's of the same name, the way defaults
+# merge into environments (~ removes, parent: ~ too). Unknown keys are
+# errors.
 
 # Required for anything remote: the project's name on every server (its
 # directory under the server's release root, and the start of its compose
 # and host names). Lowercase letters, digits and -.
 project: shop
 
-# Optional. true: the project has instances (installs of the project side
-# by side on a server, like the sites of a multi-site codebase), and every
-# target names one. false, the default: targets name none. Instances are
-# never listed here: the target, DEVOPSY_INSTANCE or an alias names them.
-instances: true
+# Optional. true, or a map as here: the project has instances (installs of
+# the project side by side on a server, like the sites of a multi-site
+# codebase), and every target names one, by its address, DEVOPSY_INSTANCE
+# or an alias. false, the default: targets name none. An instance needs no
+# entry in the map: any name works, as with true, a map with no entries.
+# An entry takes one key, env: the instance's variables, in every
+# environment of that instance. They go over defaults' env and under the
+# environment's own, key by key ("" sets an empty value, ~ removes the key
+# from defaults).
+instances:
+  site1:
+    env:
+      SITE_ID: "1"
 
 # Optional. The variables whose values are secret, wherever they are set
 # (.env, shared/.env, the caller's environment): names, * for any

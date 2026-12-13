@@ -3,6 +3,7 @@ package remote
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -167,6 +168,31 @@ func TestInstancesSetting(t *testing.T) {
 	if tg, err := LoadTarget(dir, "vm1:prod", func(k string) (string, bool) { return "site2", k == "DEVOPSY_INSTANCE" }); err != nil || tg.Instance != "site2" {
 		t.Fatalf("required, from .env: %+v %v", tg, err)
 	}
+	// A map turns instances on as true does, an empty one too, and never restricts names: an
+	// instance it does not list resolves like any, taking nothing.
+	for name, instances := range map[string]string{"a map": "instances:\n  site1:\n    env: {SIZE: big}\n", "an empty map": "instances: {}\n"} {
+		mapped := t.TempDir()
+		write(t, filepath.Join(mapped, ConfigFile), "project: shop\n"+instances+"environments:\n  prod: {}\n")
+		if _, err := LoadTarget(mapped, "vm1:prod", nil); err == nil || !strings.Contains(err.Error(), "shop needs an instance") {
+			t.Errorf("%s, no instance named: %v", name, err)
+		}
+		if tg, err := LoadTarget(mapped, "vm1:site2/prod", nil); err != nil || tg.Path != "shop/site2/prod" || len(tg.Env) != 0 {
+			t.Errorf("%s, an instance it does not list: %+v %v", name, tg, err)
+		}
+		// true in the local file is an empty map: instances stay on, the project's entries kept.
+		write(t, filepath.Join(mapped, LocalConfigFile), "instances: true\n")
+		if tg, err := LoadTarget(mapped, "vm1:site1/prod", nil); err != nil || (tg.Env["SIZE"] == "big") != (name == "a map") {
+			t.Errorf("%s under true in the local file: %+v %v", name, tg, err)
+		}
+		// false there turns them off on that machine, over a map too.
+		write(t, filepath.Join(mapped, LocalConfigFile), "instances: false\n")
+		if _, err := LoadTarget(mapped, "vm1:site1/prod", nil); err == nil || !strings.Contains(err.Error(), "shop has no instances") {
+			t.Errorf("%s under false in the local file: %v", name, err)
+		}
+		if tg, err := LoadTarget(mapped, "vm1:prod", nil); err != nil || tg.Path != "shop/prod" {
+			t.Errorf("%s under false in the local file, no instance named: %+v %v", name, tg, err)
+		}
+	}
 	write(t, filepath.Join(dir, LocalConfigFile), "instances: false\n")
 	if _, err := LoadTarget(dir, "vm1:a/prod", nil); err == nil || !strings.Contains(err.Error(), "shop has no instances (instances: true in config.yaml turns them on), but the address names a") {
 		t.Fatalf("false: %v", err)
@@ -247,6 +273,23 @@ func TestConfigErrors(t *testing.T) {
 		write(t, filepath.Join(dir, ConfigFile), config)
 		if _, err := LoadTarget(dir, "vm1:prod", nil); err == nil {
 			t.Errorf("%s: want an error", name)
+		}
+	}
+	// instances: is true, false or a map whose keys are instances' names, never a pattern,
+	// each entry taking env alone: the error names what it takes. Resolved at an instance,
+	// which the config alone would refuse otherwise.
+	for name, c := range map[string]struct{ instances, want string }{
+		"neither a bool nor a map": {"[site1]", "instances: true, false, or a map of instances"},
+		"a key that is no name":    {"{Site_1: {}}", `instances: "Site_1": lowercase letters, digits and - between them, never a pattern`},
+		"a pattern":                {`{"site-*": {}}`, `instances: "site-*": lowercase letters, digits and - between them, never a pattern`},
+		"an entry's unknown key":   {"{site1: {mode: image}}", `instances: site1: unknown key "mode" (env)`},
+		"an entry that is no map":  {"{site1: big}", "instances: site1: "},
+		"an entry's env no map":    {"{site1: {env: [A]}}", "instances: site1: "},
+	} {
+		dir := t.TempDir()
+		write(t, filepath.Join(dir, ConfigFile), "project: app\ninstances: "+c.instances+"\nenvironments:\n  prod: {}\n")
+		if _, err := LoadTarget(dir, "vm1:site1/prod", nil); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("instances, %s: %v, want an error holding %q", name, err, c.want)
 		}
 	}
 	dir := t.TempDir()
@@ -354,6 +397,119 @@ environments:
 	}
 }
 
+// An instance's entry gives its instance its env between defaults: and an environment's own,
+// outermost first as the address's scopes are: an environment that sets a key itself wins over
+// its instance's entry, which wins over defaults:. ~ removes a key from the level below, ""
+// stays an empty value, the local file's entry merges over the project's, each value says
+// where it came from, and with no instance known (a lenient resolve) no entry applies. A name
+// devopsy reserves, or that is no variable's, is refused for its entry's instance alone, the
+// message naming the entry.
+//
+// Not parallel: it sets DEVOPSY_HOME (t.Setenv).
+func TestInstanceEnv(t *testing.T) {
+	t.Setenv("DEVOPSY_HOME", t.TempDir())
+	t.Setenv("DEVOPSY_INSTANCE", "")
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, ConfigFile), `
+project: shop
+defaults:
+  release: deploy
+  env:
+    SIZE: medium
+    REGION: eu
+    GONE: default
+    EMPTIED: default
+    LOCAL: default
+instances:
+  site1:
+    env:
+      SIZE: big
+      SITE_ID: "1"
+      GONE: ~
+      EMPTIED: ""
+      DROPPED: by-site1
+      LOCAL: project
+  site2: {}
+  site3: ~
+  bad-name:
+    env: {NOT-A-NAME: x}
+  reserved:
+    env: {DEVOPSY_UID: "1"}
+environments:
+  prod: {}
+  dev:
+    env:
+      SIZE: small
+      DROPPED: ~
+      REGION: ""
+`)
+	write(t, filepath.Join(dir, LocalConfigFile), `
+instances:
+  site1:
+    env:
+      LOCAL: mine
+      SITE_ID: ~
+  site4:
+    env: {SIZE: huge}
+`)
+	project, local := filepath.Join(dir, ConfigFile), filepath.Join(dir, LocalConfigFile)
+	load := func(addr string) *Target {
+		t.Helper()
+		tg, err := LoadTarget(dir, addr, nil)
+		if err != nil {
+			t.Fatalf("%s: %v", addr, err)
+		}
+		return tg
+	}
+	same := func(what string, tg *Target, env, from map[string]string) {
+		t.Helper()
+		if !maps.Equal(tg.Env, env) {
+			t.Errorf("%s: env %v, want %v", what, tg.Env, env)
+		}
+		for k, want := range from {
+			if got := tg.From["env."+k]; got != want {
+				t.Errorf("%s: %s comes from %q, want %q", what, k, got, want)
+			}
+		}
+	}
+	entry := func(name, file string) string { return "instances: " + name + " in " + file }
+	// The entry over defaults:, the local file's entry over the project's: its ~ removes
+	// defaults:' key, the local file's ~ the project's entry's.
+	same("site1/prod", load("vm1:site1/prod"),
+		map[string]string{"SIZE": "big", "REGION": "eu", "EMPTIED": "", "DROPPED": "by-site1", "LOCAL": "mine"},
+		map[string]string{"SIZE": entry("site1", project), "REGION": "defaults in " + project, "EMPTIED": entry("site1", project), "LOCAL": entry("site1", local), "GONE": "", "SITE_ID": ""})
+	// The environment's own over its instance's entry: its value, its empty value and its ~,
+	// which removes the entry's key and defaults:' alike.
+	same("site1/dev", load("vm1:site1/dev"),
+		map[string]string{"SIZE": "small", "REGION": "", "EMPTIED": "", "LOCAL": "mine"},
+		map[string]string{"SIZE": project, "REGION": project, "DROPPED": "", "LOCAL": entry("site1", local)})
+	// An entry with nothing ({} or ~), and an instance with none, take defaults: alone.
+	for _, instance := range []string{"site2", "site3", "site9"} {
+		same(instance+"/prod", load("vm1:"+instance+"/prod"),
+			map[string]string{"SIZE": "medium", "REGION": "eu", "GONE": "default", "EMPTIED": "default", "LOCAL": "default"},
+			map[string]string{"SIZE": "defaults in " + project})
+	}
+	// An entry of the local file alone.
+	if tg := load("vm1:site4/prod"); tg.Env["SIZE"] != "huge" || tg.From["env.SIZE"] != entry("site4", local) {
+		t.Errorf("site4/prod: %v %v", tg.Env, tg.From)
+	}
+	// No instance known: no entry applies, and nothing is refused.
+	tg, err := DescribeTarget(dir, "prod", nil)
+	if err != nil || tg.Env["SIZE"] != "medium" || tg.Env["DROPPED"] != "" {
+		t.Errorf("no instance known: %+v %v", tg, err)
+	}
+	// A name no variable has, or one devopsy reserves, refuses its entry's instance alone, by
+	// the entry.
+	for instance, want := range map[string]string{
+		"bad-name": `environment "prod": env (` + entry("bad-name", project) + `): "NOT-A-NAME" is not a variable name`,
+		"reserved": `environment "prod": env (` + entry("reserved", project) + `): DEVOPSY_UID is devopsy's`,
+	} {
+		if _, err := LoadTarget(dir, "vm1:"+instance+"/prod", nil); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s/prod: %v, want an error holding %q", instance, err, want)
+		}
+	}
+}
+
 // Not parallel: it sets DEVOPSY_HOME (t.Setenv).
 func TestAliases(t *testing.T) {
 	home := t.TempDir()
@@ -383,6 +539,23 @@ aliases:
 	if _, err := LoadTarget("", "nothing", nil); err == nil {
 		t.Fatal("alias without source or project")
 	}
+	// An alias with source: takes its source's config whole, its instances' entries included,
+	// at the instance its to: names; one with project: alone has no config, so none.
+	sites := t.TempDir()
+	write(t, filepath.Join(sites, ".devopsy", ConfigFile), "project: shop\ninstances:\n  site1:\n    env: {SITE_ID: \"1\"}\nenvironments:\n  prod: {}\n")
+	write(t, filepath.Join(home, ConfigFile), "aliases:\n  site1: {source: "+sites+", to: \"vm1:site1/prod\"}\n  site2: {source: "+sites+", to: \"vm1:site2/prod\"}\n  bare: {project: shop, to: \"vm2:site1/prod\"}\n")
+	for alias, want := range map[string]string{"site1": "1", "site2": "", "bare": ""} {
+		if tg, err := LoadTarget("", alias, nil); err != nil || tg.Env["SITE_ID"] != want {
+			t.Errorf("alias %s: SITE_ID %q, want %q (%v)", alias, tg.Env["SITE_ID"], want, err)
+		}
+	}
+	write(t, filepath.Join(home, ConfigFile), `
+aliases:
+  vm1-traefik: {source: `+src+`, to: "vm1:main"}
+  bare: {project: thing, to: "vm2:x/live"}
+  prod: {project: thing, to: "vm3:live"}
+  nothing: {to: "vm1:main"}
+`)
 	if _, err := LoadTarget("", "missing", nil); err == nil || !strings.Contains(err.Error(), "vm1-traefik") {
 		t.Fatalf("missing alias should list the others: %v", err)
 	}
@@ -967,6 +1140,14 @@ environments:
 	write(t, filepath.Join(dir, LocalConfigFile), "instances: true\n")
 	if tg := load("vm1:x/dev"); tg.ParentTarget.Address != "vm1:x/prod" || tg.ParentTarget.Path != "shop/x/prod" {
 		t.Errorf("instance kept: %+v", tg.ParentTarget)
+	}
+	// A child and its parent resolve at one instance, each taking that instance's entry.
+	write(t, filepath.Join(dir, LocalConfigFile), "instances:\n  x:\n    env: {SITE_ID: \"7\"}\n")
+	if tg := load("vm1:x/dev"); tg.Env["SITE_ID"] != "7" || tg.ParentTarget.Env["SITE_ID"] != "7" {
+		t.Errorf("an instance's entry: the child's env %v, its parent's %v", tg.Env, tg.ParentTarget.Env)
+	}
+	if tg := load("vm1:y/dev"); tg.Env["SITE_ID"] != "" || tg.ParentTarget.Env["SITE_ID"] != "" {
+		t.Errorf("another instance: the child's env %v, its parent's %v", tg.Env, tg.ParentTarget.Env)
 	}
 	if err := os.Remove(filepath.Join(dir, LocalConfigFile)); err != nil {
 		t.Fatal(err)

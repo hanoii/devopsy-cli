@@ -489,7 +489,12 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	if err != nil {
 		return failErr(err)
 	}
-	readsUIDs := cli.ReadsUIDs(names)
+	// What the project needs of the server's devopsy that no script's text shows: a server
+	// that gives the uids its compose files read, and one that reads its config's instances.
+	projectNeeds, err := cli.ProjectNeeds(projectDir, names)
+	if err != nil {
+		return failErr(err)
+	}
 	for k := range t.Env {
 		names = append(names, k)
 	}
@@ -506,11 +511,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	// The activation's own: a sync's are checked where it is decided
 	// (the child's current), and a release that does not sync runs on a
 	// server lacking them.
-	early := remote.NeedsOf(remote.ActivateScript(t, "0", projectName, phases, nil))
-	// A project whose compose files read a uid needs a server that gives them.
-	if readsUIDs {
-		early = append(early, remote.UIDsFeature)
-	}
+	early := append(remote.NeedsOf(remote.ActivateScript(t, "0", projectName, phases, nil)), projectNeeds...)
 
 	// A role taken by another compose project on the server fails before
 	// anything is uploaded (--prepare-release checks it again, under the
@@ -704,10 +705,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	if job != nil {
 		syncOpts = &remote.SyncOptions{}
 	}
-	upNeeds := remote.NeedsOf(remote.ActivateScript(t, "0", projectName, phases, syncOpts))
-	if readsUIDs {
-		upNeeds = append(upNeeds, remote.UIDsFeature)
-	}
+	upNeeds := append(remote.NeedsOf(remote.ActivateScript(t, "0", projectName, phases, syncOpts)), projectNeeds...)
 	// Its stderr alone is logged: its stdout is the server's answer, a result.
 	code, err := remote.Call{Target: t, Script: remote.UploadScript(t, job != nil), Stdin: pr, Stdout: &idOut, Stderr: report.Sinks(progress.before(errOut), rlog),
 		AlsoNeeds: upNeeds, Gate: true, GateOpened: gate, NoInterrupt: true}.Run(upCtx)

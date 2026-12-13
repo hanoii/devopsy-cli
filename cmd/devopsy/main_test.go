@@ -1455,8 +1455,8 @@ func TestReleaseBuildModeNeedsGit(t *testing.T) {
 	}
 }
 
-// Instances, the server's release root, the project's .env, --environments and
-// --destroy, with an ssh that runs the scripts here.
+// Instances, an instance's env from its entry in the config, the server's release root, the
+// project's .env, --environments and --destroy, with an ssh that runs the scripts here.
 func TestInstancesEndToEnd(t *testing.T) {
 	t.Parallel()
 	tmp, err := filepath.EvalSymlinks(t.TempDir())
@@ -1473,9 +1473,9 @@ func TestInstancesEndToEnd(t *testing.T) {
 	project := filepath.Join(tmp, "app")
 	dot := filepath.Join(project, ".devopsy")
 	write(t, filepath.Join(dot, "compose.yaml"), "services: {}\n", 0o644)
-	write(t, filepath.Join(dot, "config.yaml"), "project: shop\ninstances: true\ndefaults:\n  mode: image\n  release: deploy\nenvironments:\n  prod: {}\n  \"pr-*\": {}\n", 0o644)
+	write(t, filepath.Join(dot, "config.yaml"), "project: shop\ninstances:\n  b:\n    env: {SIZE: big}\ndefaults:\n  mode: image\n  release: deploy\n  env: {SIZE: medium}\nenvironments:\n  prod: {}\n  \"pr-*\": {}\n", 0o644)
 	write(t, filepath.Join(dot, ".env"), "DEVOPSY_SERVER=devopsy@server\n", 0o644)
-	write(t, filepath.Join(dot, "commands", "deploy"), "#!/bin/sh\necho \"deploy shared=$SHARED project=$DEVOPSY_PROJECT instance=$DEVOPSY_INSTANCE env=$DEVOPSY_ENVIRONMENT\"\n", 0o755)
+	write(t, filepath.Join(dot, "commands", "deploy"), "#!/bin/sh\necho \"deploy shared=$SHARED project=$DEVOPSY_PROJECT instance=$DEVOPSY_INSTANCE env=$DEVOPSY_ENVIRONMENT size=$SIZE\"\n", 0o755)
 	env := []string{"DEVOPSY_SSH_COMMAND=" + filepath.Join(bin, "fakessh"), "PATH=" + bin + ":" + fakeBin(t) + ":/usr/bin:/bin", "HOME=" + tmp, "DEVOPSY_HOME=" + home}
 	run := func(extra []string, args ...string) (string, int) {
 		t.Helper()
@@ -1578,6 +1578,15 @@ func TestInstancesEndToEnd(t *testing.T) {
 	if out, code := run(lacking, "@devopsy@server", "--environments"); code != 0 || strings.Contains(out, "lacks") {
 		t.Fatalf("a server lacking a feature, what does not need it (%d):\n%s", code, out)
 	}
+	// One whose devopsy does not read instances: as a map (instance-env), which no script's
+	// text shows, refuses the release of a config that writes one before its upload: its
+	// devopsy would fail on that config in every command of the release.
+	unmapped := filepath.Join(tmp, "unmapped")
+	write(t, filepath.Join(unmapped, "devopsy"), "#!/bin/sh\nif [ \"$1\" = --release-settings ]; then "+binary+" --release-settings | sed 's/ "+remote.InstanceEnvFeature+" / /'; exit; fi\nexec "+binary+" \"$@\"\n", 0o755)
+	write(t, filepath.Join(bin, "unmappedssh"), "#!/bin/sh\nfor a; do s=$a; done\nPATH="+unmapped+":$PATH exec sh -c \"$s\"\n", 0o755)
+	if out, code := run([]string{"DEVOPSY_SSH_COMMAND=" + filepath.Join(bin, "unmappedssh")}, "@b/prod", "--release", "--yes"); code == 0 || !strings.Contains(out, "the server's devopsy lacks what this needs ("+remote.InstanceEnvFeature+")\n") || strings.Contains(out, "uploaded") {
+		t.Fatalf("a server lacking instance-env (%d):\n%s", code, out)
+	}
 	// One that would not take the session's token out of its environment (proven-lines) refuses
 	// every session that sends one, before anything runs: it would hand the token to what it
 	// starts.
@@ -1592,18 +1601,20 @@ func TestInstancesEndToEnd(t *testing.T) {
 		t.Fatalf("new instance (%d):\n%s", code, out)
 	}
 	out, code := run(nil, "@b/prod", "--release", "--yes")
-	if code != 0 || !strings.Contains(out, "to @b/prod (devopsy@server:shop/b/prod)") || !strings.Contains(out, "deploy shared=yes project=shop instance=b env=prod") {
+	// Its run step on the server gets what the config's entry gives instance b.
+	if code != 0 || !strings.Contains(out, "to @b/prod (devopsy@server:shop/b/prod)") || !strings.Contains(out, "deploy shared=yes project=shop instance=b env=prod size=big\n") {
 		t.Fatalf("release (%d):\n%s", code, out)
 	}
 	data, _ := os.ReadFile(releaseFile(t, filepath.Join(root, "shop", "b", "prod", "current"), remote.TargetEnvFile))
-	if !strings.Contains(string(data), "COMPOSE_PROJECT_NAME='shop-b-prod'") || !strings.Contains(string(data), "DEVOPSY_TARGET='devopsy@server:b/prod'") {
+	if !strings.Contains(string(data), "COMPOSE_PROJECT_NAME='shop-b-prod'") || !strings.Contains(string(data), "DEVOPSY_TARGET='devopsy@server:b/prod'") || !strings.Contains(string(data), "SIZE='big'\n") {
 		t.Errorf("target.env:\n%s", data)
 	}
 	// Known now: no question.
 	if out, code := run(nil, "@b/prod", "--release"); code != 0 {
 		t.Fatalf("second release (%d):\n%s", code, out)
 	}
-	if out, code := run([]string{"DEVOPSY_INSTANCE=c"}, "@pr-12", "--release", "--yes"); code != 0 || !strings.Contains(out, "instance=c env=pr-12") {
+	// Another instance, named by the variable and with no entry, gets defaults:' value.
+	if out, code := run([]string{"DEVOPSY_INSTANCE=c"}, "@pr-12", "--release", "--yes"); code != 0 || !strings.Contains(out, "instance=c env=pr-12 size=medium\n") {
 		t.Fatalf("pattern environment (%d):\n%s", code, out)
 	}
 	// The levels' sets warn against the other levels, in each
