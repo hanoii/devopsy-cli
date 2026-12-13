@@ -50,7 +50,7 @@ A release uploads the project as a new directory, then one activation session sw
 
 ## Activation
 
-`activateScript`, one session whatever the activation's kind, a release (`ActivateScript`), a rollback (`RollbackScript`) or a full restore (`RestoreScript`), in this order; each area named holds the step's rules.
+`activateScript`, one session whatever the activation's kind, a release (`ActivateScript`), a rollback (`RollbackScript`) or a full restore (`RestoreScript`), in this order; each area named holds the step's rules, and internals/snapshots.md a full restore's own steps (its pick under its locks with `make-release`, `check-tars`, its data between the images and the switch, `restored` at its end).
 
 1. The release lock (Locks), the watcher (internals/sessions.md), `img recover` of a release left fetching.
 2. A rollback's target is the newest live release older than current (`img rollback-target`); `partialGuard` refuses a rollback, and a release that does not sync, on a partial copy (internals/syncs.md).

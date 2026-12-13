@@ -129,9 +129,11 @@ How a release notices its operator gone, what a signal may stop, how a release g
 - During the upload (`interruptibleSession`) a Ctrl-C ends the progress line, and nothing changed.
 - A signal during the fetch only sets `fetch_sig` (INT, TERM, HUP); the fetch's child gets it too and fails, and the same path undoes it under the image lock with signals ignored from there on, exit 130, so a second Ctrl-C cannot stop the undo.
 - PIPE is ignored from the fetch on: dash writes "Terminated" to the dead session.
-- `FetchingFile` marks a new release's fetch until a line says its images are ready, and until then the release counts as failed.
+- `FetchingFile` marks a release's fetch, an uploaded release's alone, until a line says its images are ready, and until then the release counts as failed.
 - `img recover` (`recoverFetch`), run after the lock by every activation, a sync's holder, a `--no-code` restore, `--destroy` and `--releases remove`, marks such a release failed and bookmarks its images by its fetch's tags.
 - A rollback never writes `FetchingFile`: it would mark a good release failed.
+- A full restore never writes `FetchingFile` either: `img recover` settles a marked fetch as a release's, bookmarking what its names hold over its listing, and a restore's listing is its snapshot's.
+- A full restore killed outright in its fetch leaves its release pending, INCOMPLETE in `--releases`, as a release cut between its upload and its activation is (internals/releases.md).
 - From the end of a fetch that went through, INT, TERM and HUP are ignored to the script's end, the run step included: a trapped signal still kills the foreground child (the `ln` and `mv` of `make_current`), which `set -e` turns into the script's end halfway through the switch.
 - What kills the shell past the switch leaves `ActivatingFile` (`$base/.devopsy-activating`: id, kind, the release replaced, a restore's snapshot), written right before the pending file goes and `make_current`, and removed wherever the activation ends, its failure paths included.
 - An `ActivatingFile` naming current while nothing holds the release lock is an activation cut off past its switch (the OOM killer, a reboot), whose run step may not have run; one naming another release was cut before its switch and is still pending.

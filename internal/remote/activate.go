@@ -391,7 +391,7 @@ func (a *activation) beforeSteps() string {
 		forRelease(a.checkoutBefore()),
 		// Its own: the restored release's rollback:.
 		forRollback(own),
-		// Its own: the restored release's rollback:, else its release:, as a restart's are.
+		// Its own steps (stepsWord), the restored release's.
 		forRestore(own))
 }
 
@@ -488,7 +488,7 @@ func (a *activation) checks() string {
 		forRelease(a.checkoutPrepare()),
 		// Its own, read from its config on the server: its rollback:.
 		forRollback(ownPrepare),
-		// Its own: its rollback:, else its release:, as a restart's.
+		// Its own steps (stepsWord).
 		forRestore(ownPrepare))
 
 	// 3. The variables compose requires (--missing-vars), never found missing once live.
@@ -720,7 +720,9 @@ trap '' PIPE
 		forRollback(""),
 		// None: img recover settles a marked fetch as a release's, bookmarking what its names
 		// hold over its listing, and a restore's listing is its snapshot's own. Killed
-		// outright in its fetch, its release stays pending, never recovered.
+		// outright in its fetch, its release is left pending, INCOMPLETE in --releases, as a
+		// release cut between its upload and its activation is: a cut before the switch,
+		// with nothing live changed.
 		forRestore(""))
 	s += `fr=0
 fetch_release "$rel" || fr=$?
@@ -993,7 +995,7 @@ func (a *activation) runStretch() string {
 `),
 		// Its own: its rollback:.
 		forRollback(ownRun),
-		// Its own: its rollback:, else its release:, as a restart's are.
+		// Its own steps (stepsWord).
 		forRestore(ownRun))
 	if a.releaseSnap() {
 		// Only once something started them: the run step, else the restart
@@ -1174,7 +1176,7 @@ func (a *activation) afterSteps() string {
 		forRelease(checkout),
 		// Its own, read from its config on the server: its rollback:.
 		forRollback(own),
-		// Its own: its rollback:, else its release:, as a restart's are.
+		// Its own steps (stepsWord).
 		forRestore(own))
 }
 
