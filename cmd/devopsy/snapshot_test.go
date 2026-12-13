@@ -1620,7 +1620,7 @@ func TestSnapshotRestoreReleaseFiles(t *testing.T) {
 // current release's another code's, and the restore reads its own.
 func TestRestoredReleaseTargetEnv(t *testing.T) {
 	t.Parallel()
-	snap := "# Written by devopsy from the \"prod\" environment in config.yaml. Do not edit:\n# change config.yaml and release again, or override in .env.\n" +
+	snap := "# Written by devopsy from the project's config, for the \"prod\" environment.\n# Do not edit: change the config and release again, or override in shared/.env.\n" +
 		"COMPOSE_PROJECT_NAME='shop-prod'\nDEVOPSY_PROJECT='shop'\nDEVOPSY_INSTANCE=''\nDEVOPSY_ENVIRONMENT='prod'\nDEVOPSY_TARGET='vm2:prod'\n" +
 		"DEVOPSY_RELEASE_COMMIT='aaaaaaa'\nEMPTY=''\n" + cli.OriginLine("defaults in config.yaml") + "\nWILDCARD='shop.example.com'\n" +
 		cli.ImportedMarker + "\nMAIL='smtp.vm2.example.com'\n"

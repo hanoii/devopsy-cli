@@ -58,6 +58,7 @@ History, not rules: `internals/releases.md` wins where they differ.
 - Only a file with another value hides a config value (2026-12-13, the warning's review). The first build named every file that came before the config's line once the nearest differed, so with `shared/.env` differing and the project's `.env` holding the config's own value the warning offered `--vars-project unset`, which takes a value from every environment of the project and changes nothing where it was said.
 - One wording for a value from the config (2026-12-13, the same review): `--vars get` and a set's warning said "the release's devopsy-target.env (...)" and the check's warning "the release's config (...)", two names a reader met for one state. The file's name won: every sibling names a file on the server, and "the release's config" already means the uploaded `config.yaml`, which never holds the local file's values.
 - The session read from the caller's environment (2026-12-13, the same review): the variables check read the session's address from the loaded environment, where a project's or a server's file could set it, while `--env`'s usage and the operator's side read the caller's.
+- The header of `devopsy-target.env` names the config (2026-12-13, the same review): it said "from the prod environment in config.yaml" over lines that now come from `defaults:`, an instance's entry and the local file.
 
 ## Locks
 

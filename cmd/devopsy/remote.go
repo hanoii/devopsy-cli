@@ -980,8 +980,10 @@ and after steps can go around it. See 'devopsy @%s --%s --help'.`,
 // which the variables check tells them from the config's.
 func targetEnv(t *remote.Target, projectName, commit string) []byte {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# Written by devopsy from the %q environment in config.yaml. Do not edit:\n", t.Name)
-	fmt.Fprintf(&b, "# change config.yaml and release again, or override in .env.\n")
+	// The config, never one file of it: a line comes from defaults:, an instance's entry or the
+	// environment, in config.yaml or the local file, as the comment over it says.
+	fmt.Fprintf(&b, "# Written by devopsy from the project's config, for the %q environment.\n", t.Name)
+	fmt.Fprintf(&b, "# Do not edit: change the config and release again, or override in shared/.env.\n")
 	// The project's name, when devopsy derives it: so it is the same however
 	// devopsy runs on the server, not "current".
 	if projectName != "" && t.Env["COMPOSE_PROJECT_NAME"] == "" {

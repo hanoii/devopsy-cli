@@ -762,6 +762,11 @@ func TestTargetEnv(t *testing.T) {
 			"env.D": "instances: b in " + local,
 		}}
 	got = string(targetEnv(from, "app-b-pr-12", ""))
+	// Its header names the config, no one file or key of it: the lines under it come from
+	// defaults:, an instance's entry and the local file too, each saying which.
+	if header := "# Written by devopsy from the project's config, for the \"pr-12\" environment.\n# Do not edit: change the config and release again, or override in shared/.env.\n"; !strings.HasPrefix(got, header) {
+		t.Errorf("the file's header, want:\n%s\ngot:\n%s", header, got)
+	}
 	lines := "# From defaults in config.yaml\nA='from defaults'\n" +
 		"# From instances: b in config.yaml\nB='from the instance'\n" +
 		"# From environments: pr-* in config.yaml\nC='its own'\n" +
