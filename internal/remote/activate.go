@@ -398,77 +398,115 @@ done
 	return s
 }
 
-// checks are prepare and what refuses a release before its images.
+// checks are prepare and what refuses an activation before its images: after a syncing
+// release's exports, seven rows in the order they run, each answered for every kind. A new
+// check is a row copied, so it is never written for two kinds with the third left out.
 func (a *activation) checks() string {
 	s := "act_ph=prepare\n"
-	if a.sync != nil && a.sync.Images != "" {
+	// A release that syncs: its sync's exports, read by the checks below.
+	s += byKind(a.kind, forRelease(a.syncChecksExports()), forRollback(""), forRestore(""))
+
+	checked := func(call string) string {
+		return "(cd \"$code\" && " + call + ") || not_live $? " + NotLiveChecked + "\n"
+	}
+
+	// 1. Its role and its imports (--prepare-release, internals/roles.md).
+	prepare := fmt.Sprintf(PrepareScript, checkCall(a.project, []string{"--prepare-release"}))
+	s += byKind(a.kind,
+		forRelease(prepare),
+		// Never: the check would fail a rollback exactly when one is needed, the proxy down,
+		// and its release keeps the imports it was released with.
+		forRollback(""),
+		// Its release is new, made from a snapshot of another moment or server, with no
+		// imports of its own.
+		forRestore(prepare))
+
+	// 2. Its prepare steps, in the release it makes current.
+	ownPrepare := inDir(`"$code"`, a.steps("prepare"), "not_live $? "+Quote("its prepare step"))
+	s += byKind(a.kind,
+		// The checkout's prepare:.
+		forRelease(a.checkoutPrepare()),
+		// Its own, read from its config on the server: its rollback:.
+		forRollback(ownPrepare),
+		// Its own: its rollback:, else its release:, as a restart's.
+		forRestore(ownPrepare))
+
+	// 3. The variables compose requires (--missing-vars), never found missing once live.
+	missing := checked(checkCall(a.project, []string{"--missing-vars"}))
+	s += byKind(a.kind, forRelease(missing), forRollback(missing), forRestore(missing))
+
+	// 4. Its names (--check-names): another environment's compose project of the same name, or
+	// a network the project names that another project owns already, which they would share
+	// (cli.ProjectConflict, cli.NetworkConflicts). It reads compose's configuration, which
+	// fails while a required variable is unset: after the prepare steps that make them (a
+	// first release's secrets) and --missing-vars, or it would pass unchecked.
+	names := checked(checkCall(a.project, []string{"--check-names"}) + ` "$base"`)
+	s += byKind(a.kind,
+		forRelease(names),
+		// Never: its code was checked at its own release here.
+		forRollback(""),
+		// Its code, an older snapshot's or another server's, was never checked against what
+		// owns the networks here now.
+		forRestore(names))
+
+	// 5. Its mounts (--check-mounts, internals/data.md), reading compose's configuration as
+	// the names do.
+	s += byKind(a.kind,
+		// Mounts whose data would not be what the labels say: a writable one in the release's
+		// tree, data or an owner with no entry, an entry with two owners, ./mnt whole
+		// writable, an owned path through a link (cli.CheckMounts); and the util image the
+		// owners' step needs after the switch.
+		forRelease(checked(checkCall(a.project, []string{"--check-mounts"}))),
+		// What the restored release's owners' step needs after the switch, and only that (its
+		// labels refuse nothing): the util image, which may have been pruned since, and no
+		// owned entry a link.
+		forRollback(checked(checkCall(a.project, []string{"--check-mounts", "restored"}))),
+		// The same, its labels read as leniently: they passed at their own release, and
+		// --no-code is the way around one this devopsy no longer reads. It names its
+		// snapshot: the entries it carries are replaced, their links checked in its tars (6).
+		forRestore(checked(checkCall(a.project, []string{"--check-mounts", "restored"})+` "$snap"`)))
+
+	// 6. Its snapshot's tars (check-tars), read and checked whole before anything stops
+	// (devopsy's own, still checked: they sit on disk), in the restored code, whose binds the
+	// restored data meets.
+	s += byKind(a.kind,
+		// Never: it brings no data.
+		forRelease(""),
+		// Never: it brings no data.
+		forRollback(""),
+		forRestore(checked(checkCall(a.project, []string{SnapshotStepFlag, "check-tars"})+` "$snap"`)))
+
+	// 7. What its up would start, judged by the server's door (checkStart), last: a refused
+	// activation builds and pulls nothing.
+	s += byKind(a.kind, forRelease(a.checkStart()), forRollback(a.checkStart()), forRestore(a.checkStart()))
+	return s
+}
+
+// syncChecksExports are what a release that syncs exports before its checks, nothing for one
+// that does not.
+func (a *activation) syncChecksExports() string {
+	if a.sync == nil {
+		return ""
+	}
+	s := ""
+	if a.sync.Images != "" {
 		// The parent's data's windows, for the check before the fetch (img
 		// check) and the take-over once the copy is complete.
 		s += a.sync.imagesExport()
 	}
-	if a.sync != nil {
-		// What the sync inherits this time, in the pending files (the
-		// operator's, or the child's own from a parent on its server):
-		// the checks before the switch (prepare, --missing-vars, the
-		// images) see what the release will run with, as a first
-		// release's do in inherit.env. Read only where they exist.
-		s += a.sync.sameServerExport() + "export " + InheritPendingEnv + "=\"$base\"/" + Quote(SyncInheritPending(a.sync.ID)) + "\n"
-	}
-	if a.newRelease() {
-		// A restore too: its release is new, made from a snapshot of another
-		// moment or server, with no imports of its own, where a rollback's
-		// release keeps the ones it was released with.
-		s += fmt.Sprintf(PrepareScript, checkCall(a.project, []string{"--prepare-release"}))
-	}
-	if a.rollback {
-		s += inDir(`"$code"`, a.steps("prepare"), "not_live $? "+Quote("its prepare step"))
-	}
+	// What the sync inherits this time, in the pending files (the
+	// operator's, or the child's own from a parent on its server):
+	// the checks before the switch (prepare, --missing-vars, the
+	// images) see what the release will run with, as a first
+	// release's do in inherit.env. Read only where they exist.
+	return s + a.sync.sameServerExport() + "export " + InheritPendingEnv + "=\"$base\"/" + Quote(SyncInheritPending(a.sync.ID)) + "\n"
+}
+
+// checkoutPrepare are a release's prepare steps, the checkout's, run in the new release.
+func (a *activation) checkoutPrepare() string {
+	s := ""
 	for _, args := range a.p.Prepare {
 		s += a.step("prepare", `"$code"`, args, "not_live $? "+Quote("its prepare step 'devopsy "+strings.Join(args, " ")+"'"))
-	}
-	s += fmt.Sprintf("(cd \"$code\" && %s) || not_live $? "+NotLiveChecked+"\n", checkCall(a.project, []string{"--missing-vars"}))
-	if a.newRelease() {
-		// The checks reading compose's configuration, which fails while a
-		// required variable is unset: after the prepare steps that make
-		// them (a first release's secrets) and --missing-vars, or they
-		// would pass unchecked. Another environment's compose project of
-		// the same name, or a network the project names that another
-		// project owns already: they would share it (cli.ProjectConflict,
-		// cli.NetworkConflicts). A restore too: its code, an older
-		// snapshot's or another server's, was never checked against what
-		// owns the networks here now.
-		s += "(cd \"$code\" && " + checkCall(a.project, []string{"--check-names"}) + " \"$base\") || not_live $? " + NotLiveChecked + "\n"
-	}
-	if a.rollback {
-		// What the restored release's owners' step needs after the
-		// switch, and only that (its labels refuse nothing): the util
-		// image, which may have been pruned since, and no owned entry a
-		// link.
-		// A restore's names its snapshot: the entries it carries are
-		// replaced, their links checked in its tars (check-tars).
-		snapArg := ""
-		if a.restoring {
-			snapArg = ` "$snap"`
-		}
-		s += "(cd \"$code\" && " + checkCall(a.project, []string{"--check-mounts", "restored"}) + snapArg + ") || not_live $? " + NotLiveChecked + "\n"
-	}
-	if a.restoring {
-		// The snapshot's tars read and checked whole, before anything
-		// stops (devopsy's own, still checked: they sit on disk), in the
-		// restored code, whose binds the restored data meets.
-		s += "(cd \"$code\" && " + checkCall(a.project, []string{SnapshotStepFlag, "check-tars"}) + " \"$snap\") || not_live $? " + NotLiveChecked + "\n"
-	}
-	if a.rollback {
-		s += a.checkStart()
-	}
-	if !a.rollback {
-		// Mounts whose data would not be what the labels say: a writable
-		// one in the release's tree, data or an owner with no entry, an
-		// entry with two owners, ./mnt whole writable, an owned path
-		// through a link (cli.CheckMounts); and the util image the owners'
-		// step needs after the switch.
-		s += "(cd \"$code\" && " + checkCall(a.project, []string{"--check-mounts"}) + ") || not_live $? " + NotLiveChecked + "\n"
-		s += a.checkStart()
 	}
 	return s
 }
