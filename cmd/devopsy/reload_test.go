@@ -325,7 +325,7 @@ func TestReleaseStepWordTypo(t *testing.T) {
 // no release to reload: an up alone would start its code without it. The
 // reload refuses, in --status' words (Activating.Cut), naming what
 // finishes it by the kind of activation cut: a failed run step's restart
-// of current too.
+// of current too, and a kind this devopsy does not know as a release.
 func TestReloadCut(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
@@ -337,6 +337,7 @@ func TestReloadCut(t *testing.T) {
 		id + "\trollback\t\t\n":              {"the rollback to " + id + " was cut off past its switch", "finish it:\ndevopsy: | $ devopsy @prod --rollback\n"},
 		id + "\trestart\t29990101000000\t\n": {"the restart of " + id + " after 29990101000000 failed was cut off", "release it again:\ndevopsy: | $ devopsy @prod --release\n"},
 		id + "\trestore\t\t20261027000000\n": {"the restore of snapshot 20261027000000 as " + id + " was cut off past its switch", "run it again:\ndevopsy: | $ devopsy @prod --snapshots restore 20261027000000\n"},
+		id + "\trehearsal\t\t\n":             {"release " + id + " was cut off past its switch", "release it again:\ndevopsy: | $ devopsy @prod --release\n"},
 	} {
 		write(t, filepath.Join(base, remote.ActivatingFile), line, 0o644)
 		out, code := s.run(nil, "@prod", "--reload")
