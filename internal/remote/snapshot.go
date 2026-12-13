@@ -300,7 +300,7 @@ export ` + RestoreByEnv + `=` + Quote(r.By)
 		s += " " + RestoreEnvEnv + "=1"
 	}
 	s += `
-` + watchSession(false) + syncLock("", "") + settleSync(projectName) + snapshotLock(false) + releaseImages(projectName, t) + recoverFetch + `devopsy --say info "restoring snapshot ` + inDQ(r.Snapshot) + `'s data under ${cur#releases/}"
+` + watchSession(false) + syncLock("", "") + settleSync(projectName) + snapshotLock(false) + wipingRefusal(t, "nothing changed", activity.ResultRefused, "exit 1") + releaseImages(projectName, t) + recoverFetch + `devopsy --say info "restoring snapshot ` + inDQ(r.Snapshot) + `'s data under ${cur#releases/}"
 ` + timerStart("restore_t") + step("check-fit", `"$snap"`) + ` || { ` + actChecked("$?") + `; }
 ` + step("check-tars", `"$snap"`) + ` || { ` + actChecked("$?") + `; }
 `

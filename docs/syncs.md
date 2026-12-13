@@ -360,9 +360,10 @@ Everything a sync checks runs first, and the child is wiped only at the
 copy's first write, so a parent that refuses or cannot be reached leaves
 the child as it was. A reset cut after that leaves the child down and
 marked, as after a sync cut mid-copy, until a sync or a reset completes.
-A reset cut during its wipe, before it gave the entries back to their
-owners, is completed by a reset alone: a sync, a release or a reload
-refuses there, and `--status` says so.
+A reset cut while it wipes the child's data, before it gave the entries
+back to their owners, is completed only by a reset: until then a sync, a
+release, a reload and a snapshot restore, with or without `--no-code`,
+refuse before anything changes, and `--status` says so.
 
 A reset whose parent has no data to copy is refused. Only children can
 be reset: an environment without a parent starts over with `--destroy`
