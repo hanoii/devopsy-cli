@@ -138,17 +138,30 @@ func (a *activation) newRelease() bool {
 	return !a.rollback || a.restoring
 }
 
-// releaseSnap says a snapshot of what this activation replaces is taken.
+// releaseSnap says a snapshot of the data this activation replaces is taken, where the
+// environment takes release snapshots (internals/snapshots.md).
 func (a *activation) releaseSnap() bool {
-	return a.newRelease() && a.t.SnapshotsRelease.Enabled
+	return a.t.SnapshotsRelease.Enabled && byKind(a.kind,
+		// Of the data the release it replaces ran on, before its own run step changes it.
+		forRelease(true),
+		// Never: it leaves the data as it is.
+		forRollback(false),
+		// Of the data it replaces.
+		forRestore(true))
 }
 
-// undo settles a failed fetch of rel (img undo).
+// undo settles a failed fetch of rel (img undo, images.Set.Undo).
 func (a *activation) undo(rel string) string {
-	if a.rollback {
-		return `img undo --rollback ` + rel
-	}
-	return `img undo ` + rel
+	return byKind(a.kind,
+		// Its own images are bookmarked, so they go with it, its listing marked as a fetch
+		// that never finished.
+		forRelease(`img undo `+rel),
+		// Nothing bookmarked: the names may hold the live release's images, which would
+		// become its target's.
+		forRollback(`img undo --rollback `+rel),
+		// As a rollback's: its images come from its snapshot's bookmarks, and the names may
+		// hold the live release's.
+		forRestore(`img undo --rollback `+rel))
 }
 
 // undoLocked is undo past the fetch, whose image lock is gone: under the
@@ -631,14 +644,19 @@ func (a *activation) fetch() string {
 	// A check's failure sets the activity's result and the chain's exit through act_checked
 	// (fr_checked), a rollback's restore too once its exit is not the rebuild's, tested first:
 	// a rebuild goes on, its result not yet decided.
-	fetchStep := `{ [ -z "$fetch_sig" ] && ` + imgRefusing(`check `+a.sync.againArg()+`"$1"`) + ` && [ -z "$fetch_sig" ] && fetch_images "$1" && img record "$1" ${prev:+"$base/$prev"}; }`
-	if a.rollback {
-		restoreFlag := ""
-		if a.restoring {
-			restoreFlag = "--restore "
-		}
-		fetchStep = `{ img_checked restore ` + restoreFlag + `"$1" "$base/$rb_from" || { fr_rc=$?; if [ "$fr_rc" -eq ` + strconv.Itoa(ImagesRebuildExit) + ` ]; then [ -z "$fetch_sig" ] && fetch_images "$1" && ` + imgRefusing(`restore `+restoreFlag+`--fetched "$1" "$base/$rb_from"`) + `; else fr_checked; fi; }; }`
+	restored := func(flag string) string {
+		return `{ img_checked restore ` + flag + `"$1" "$base/$rb_from" || { fr_rc=$?; if [ "$fr_rc" -eq ` + strconv.Itoa(ImagesRebuildExit) + ` ]; then [ -z "$fetch_sig" ] && fetch_images "$1" && ` + imgRefusing(`restore `+flag+`--fetched "$1" "$base/$rb_from"`) + `; else fr_checked; fi; }; }`
 	}
+	fetchStep := byKind(a.kind,
+		// Checked against its data's history, fetched, recorded; a sync says what the operator
+		// ran, for the refusal's words (--again).
+		forRelease(`{ [ -z "$fetch_sig" ] && `+imgRefusing(`check `+a.sync.againArg()+`"$1"`)+` && [ -z "$fetch_sig" ] && fetch_images "$1" && img record "$1" ${prev:+"$base/$prev"}; }`),
+		// Restored from its bookmarks against the release it leaves, its data services
+		// checked first.
+		forRollback(restored("")),
+		// Restored from its snapshot's bookmarks, nothing checked: its data and their history
+		// come back together.
+		forRestore(restored("--restore ")))
 	// The images' own labels, judged by the server's door once they are here (--check-start
 	// images: a LABEL of an image the first judge never read), in the fetch's chain whole, so a
 	// refusal is the fetch's failure: undone under the image lock still held, a release
@@ -652,14 +670,22 @@ func (a *activation) fetch() string {
 	// mirror after, detached (release-tar).
 	// A restore takes one too, of the data it replaces (its first write
 	// turns the snapshot's lines into its own: restore-data).
+	// The sync and snapshot locks the snapshot is taken under.
+	locksHeld := byKind(a.kind,
+		// Taken for it, and given up once its stopped pass ran.
+		forRelease(false),
+		// Never asked: it takes no release snapshot.
+		forRollback(false),
+		// Held already, from its pick to its end.
+		forRestore(true))
 	if a.releaseSnap() {
-		s += releaseSnapshotSetup(a.t, a.project, a.restoring)
+		s += releaseSnapshotSetup(a.t, a.project, locksHeld)
 	}
 	s += `fetch_release() {
   image_lock shared fetching || return $?
   fr=0
 ` + map[bool]string{true: releaseSnapshotFirstPass(a.project), false: ""}[a.releaseSnap()] + `  ` + fetchStep + ` || fr=$?
-` + map[bool]string{true: releaseSnapshotStopped(a.project, a.restoring), false: ""}[a.releaseSnap()] + `
+` + map[bool]string{true: releaseSnapshotStopped(a.project, locksHeld), false: ""}[a.releaseSnap()] + `
   # Disarmed here, under the lock, by taking the watcher's file away,
   # atomically against the watcher, which takes it before it signals:
   # when it got there first, its SIGTERM is on its way, or here, and the
@@ -710,10 +736,18 @@ fr_checked() {
 trap 'fetch_sig=1' INT TERM HUP
 trap '' PIPE
 `
-	if !a.rollback {
-		s += `: >"$rel/` + FetchingFile + `"
+	fetching := `: >"$rel/` + FetchingFile + `"
 `
-	}
+	s += byKind(a.kind,
+		// Marked until its images are ready: killed outright meanwhile, the next holder of
+		// the lock marks it failed and bookmarks what it got (img recover).
+		forRelease(fetching),
+		// Never: it would mark a good release failed.
+		forRollback(""),
+		// None: img recover settles a marked fetch as a release's, bookmarking what its names
+		// hold over its listing, and a restore's listing is its snapshot's own. Killed
+		// outright in its fetch, its release stays pending, never recovered.
+		forRestore(""))
 	s += `fr=0
 fetch_release "$rel" || fr=$?
 [ "$fr" -eq 0 ] || [ -z "$fetch_sig" ] || fr=130
@@ -744,17 +778,26 @@ fi
 	return s
 }
 
-// restoreData is a restore's data step.
+// restoreData is the data step, between the images and the switch.
 func (a *activation) restoreData() string {
-	s := ""
-	if a.restoring {
-		// The data, once the images are ready and past the point a session
-		// gone cancels: before its first write a failure starts the set
-		// again; from it the set stays down under a restore mark. Nothing
-		// interrupts it, so its output goes to the server's log from here
-		// (followOutput's marker tells the operator's devopsy it goes on),
-		// and a failure settles the fetch as the log check does.
-		s += "act_ph=data\ntrap '' PIPE\n" + followOutput + `ln -sfn "` + toBase + `shared/.env" "$code/.devopsy/.env"
+	return byKind(a.kind,
+		// None: it brings no data, and a sync's copy comes once it is current (runStretch).
+		forRelease(""),
+		// None: it brings no data.
+		forRollback(""),
+		forRestore(a.snapshotData()))
+}
+
+// snapshotData is a restore's data step: its snapshot's data written under the current
+// release, before the switch.
+func (a *activation) snapshotData() string {
+	// The data, once the images are ready and past the point a session
+	// gone cancels: before its first write a failure starts the set
+	// again; from it the set stays down under a restore mark. Nothing
+	// interrupts it, so its output goes to the server's log from here
+	// (followOutput's marker tells the operator's devopsy it goes on),
+	// and a failure settles the fetch as the log check does.
+	return "act_ph=data\ntrap '' PIPE\n" + followOutput + `ln -sfn "` + toBase + `shared/.env" "$code/.devopsy/.env"
 ln -sfn "` + toBase + `shared/` + InheritFile + `" "$code/.devopsy/` + InheritFile + `"
 [ -z "${rs_id:-}" ] || export ` + RestoreSnapshotEnv + `="$rs_id"
 rd_status=0
@@ -770,21 +813,21 @@ if [ "$rd_status" != 0 ]; then
   not_live 1 "$rd_said"
 fi
 ` + sayTook("restore_t", `"snapshot `+inDQ(a.restore.Snapshot)+`'s data restored"`)
-	}
-	return s
 }
 
 // goLive is the switch.
 func (a *activation) goLive() string {
 	s := ""
-	snapField := ""
-	switch {
-	case a.restoring:
-		snapField = a.restore.Snapshot
-	case a.rollback:
-		// From the switch on, $prev is what a failure goes back to.
-		s += "prev=$rb_from\n"
-	}
+	// From the switch on, $prev is what a failure goes back to.
+	s += byKind(a.kind,
+		// The release it replaces, as it is.
+		forRelease(""),
+		// The release it leaves, which for a cut rollback it finishes is not current (pick).
+		forRollback("prev=$rb_from\n"),
+		// The release it replaces, as it is.
+		forRestore(""))
+	// The mark's last field: a restore's snapshot.
+	snapField := byKind(a.kind, forRelease(""), forRollback(""), forRestore(a.restore.Snapshot))
 	// The mark before the pending file goes: a shell killed between them
 	// leaves a release still INCOMPLETE, whose mark --status and
 	// --releases ignore (its id is not current).
@@ -794,7 +837,7 @@ func (a *activation) goLive() string {
 printf '%s\t%s\t%s\t%s\n' "$id" ` + a.kind.word() + ` "${prev#releases/}" ` + Quote(snapField) + ` >"$base/` + ActivatingFile + `" || not_live 1 "the activating mark's write"
 act_ph=live
 `
-	if a.newRelease() {
+	if a.pending() {
 		s += `rm -f "$rel/` + PendingFile + `"
 exec 7<&-
 `
@@ -1485,12 +1528,13 @@ fi
 // release), the sync and snapshot locks, the check (3: skipped, said),
 // the snapshot's id, the server log made (a full disk fails here), and
 // not_live's hook, which starts what a stopped pass left stopped.
-func releaseSnapshotSetup(t *Target, projectName string, restore bool) string {
-	// A restore holds the sync and snapshot locks already, to its end.
+func releaseSnapshotSetup(t *Target, projectName string, locksHeld bool) string {
+	// With locksHeld, the script holds the sync and snapshot locks already, to its end (a
+	// restore): none is taken, none given up.
 	notLive := "not_live " + strconv.Itoa(LockGaveUpExit) + " " + NotLiveSaid
 	locks := indent(syncLock("", notLive)+snapshotLockOr(false, notLive), "  ")
 	unlock := "    exec 6>&- 5>&-\n"
-	if restore {
+	if locksHeld {
 		locks, unlock = "", "    :\n"
 	}
 	return `rs_id=
@@ -1569,10 +1613,10 @@ func releaseSnapshotFirstPass(projectName string) string {
 // from the mirror started detached, holding the snapshot lock alone and
 // nothing of the session's (its output to the release's server log),
 // then the locks this script held for it given up.
-func releaseSnapshotStopped(projectName string, restore bool) string {
+func releaseSnapshotStopped(projectName string, locksHeld bool) string {
 	unlock := "    exec 6>&- 5>&-\n"
-	if restore {
-		// A restore keeps them to its data step.
+	if locksHeld {
+		// Held before the snapshot and past it (a restore, to its data step): kept.
 		unlock = ""
 	}
 	return `  if [ -n "${rs_pid:-}" ]; then
