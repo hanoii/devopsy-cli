@@ -1,12 +1,15 @@
 package cli
 
 import (
+	"cmp"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/hanoii/devopsy-cli/internal/remote"
+	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
 // EnvTraceFlag is the hidden `devopsy --env-trace [<KEY>...]`, run in a
@@ -129,4 +132,61 @@ func (t EnvTraced) Lookup(name string) []EnvTracedDef {
 		}
 	}
 	return nil
+}
+
+// LevelSays is where the value of definition d comes from, after "the value":
+// own is the environment's own file as messages name it, parent its parent's name. A value
+// the release has from the config names where the config sets it (d.Origin), and the config
+// alone in a release written without origins.
+func LevelSays(d EnvTracedDef, own, parent string) string {
+	switch d.Level {
+	case LevelEnv:
+		return "from " + own
+	case LevelInherit:
+		if parent == "" {
+			return "inherited from its parent (shared/" + remote.InheritFile + ")"
+		}
+		return "inherited from " + parent + " (shared/" + remote.InheritFile + ")"
+	case LevelInstance:
+		return "from the instance's .env"
+	case LevelProject:
+		return "from the project's .env"
+	case LevelTarget:
+		return "from the release's " + remote.TargetEnvFile + " (" + cmp.Or(d.Origin, remote.ConfigFile) + ")"
+	case LevelImported:
+		return "imported by its release"
+	case LevelComputed:
+		return "computed by the env capability"
+	case LevelDevopsy:
+		return "set by devopsy"
+	case LevelCaller:
+		return "from the session's environment"
+	}
+	return "from " + d.Level
+}
+
+// HiddenValue is the warning that k, set in oursSays, has no effect on the environment at
+// addr, where the nearer definitions override it (by precedence), each named by LevelSays,
+// and its hint when an inherited value is among them: how the inherited value goes (the
+// parent's inherit:, then --inherit). Never a value, and its caller adds the hints of its
+// own.
+func HiddenValue(k, oursSays, addr string, nearer []EnvTracedDef, own, parent string) (msg string, hints []report.Remedy) {
+	says := make([]string, 0, len(nearer))
+	inherited := false
+	for _, d := range nearer {
+		says = append(says, "the value "+LevelSays(d, own, parent))
+		inherited = inherited || d.Level == LevelInherit
+	}
+	verb := "overrides"
+	if len(says) > 1 {
+		verb = "override"
+	}
+	if inherited {
+		from := "its parent"
+		if parent != "" {
+			from = parent
+		}
+		hints = append(hints, report.Hint(fmt.Sprintf("to stop inheriting it: drop %s from %s's inherit: in config.yaml and release %s, then:", k, from, from), "devopsy @"+addr+" --inherit"))
+	}
+	return fmt.Sprintf("%s in %s has no effect on @%s: %s %s it", k, oursSays, addr, report.JoinAnd(says), verb), hints
 }
