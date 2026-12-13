@@ -15,7 +15,7 @@ between projects, like the Traefik template's.
 
 - `devopsy.role=<name>`: only one compose project per server may hold a
   role. A release claiming one that is taken fails before uploading
-  anything.
+  anything, and a full restore before anything stops.
 - `devopsy.export.<KEY>=<value>`: a fact on the running containers. Anyone
   with Docker access can read it, so never export secrets.
 - `devopsy.import.<VAR>=<role or project>/<KEY>[?]`: each release and
@@ -24,8 +24,8 @@ between projects, like the Traefik template's.
   is waited for 30 seconds, then the release or the restore fails before
   anything changes, unless the import ends in `?`, which makes it
   optional. Nothing is imported when the environment already sets
-  `<VAR>` (`env:` in the config, or `--vars set`), even to an empty
-  value, which is how to opt out. An empty export is a value like any
+  `<VAR>` (for example `env:` in the config, or `--vars set`), even to
+  an empty value, which is how to opt out. An empty export is a value like any
   other.
 
 Each release keeps what it imported, so a changed export reaches a project
