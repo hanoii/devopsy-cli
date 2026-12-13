@@ -10,9 +10,11 @@ import (
 // other site that differs by kind answers for all of them through byKind.
 type activationKind int
 
+// The kinds start past the zero value: an activation whose kind was never set answers for none
+// (byKind panics), never as a release.
 const (
 	// kindRelease: new code, uploaded, made current.
-	kindRelease activationKind = iota
+	kindRelease activationKind = iota + 1
 	// kindRollback: the newest live release older than current, current again.
 	kindRollback
 	// kindRestore: a new release made from a snapshot's copy, its data with it.
@@ -57,16 +59,16 @@ func (k activationKind) word() string {
 	return byKind(k, forRelease(activity.KindRelease), forRollback(activity.KindRollback), forRestore(activity.KindRestore))
 }
 
-// kindByWord is the kind word names (activationKind.word), false for any other word, with a
-// value that is no kind, which byKind panics on: a mark read from a server holds whatever was
-// written there, and a caller that does not ask gets no kind's answer for it.
+// kindByWord is the kind word names (activationKind.word), false for any other word, with the
+// zero value, which is no kind and byKind panics on: a mark read from a server holds whatever
+// was written there, and a caller that does not ask gets no kind's answer for it.
 func kindByWord(word string) (activationKind, bool) {
 	for _, k := range activationKinds {
 		if k.word() == word {
 			return k, true
 		}
 	}
-	return -1, false
+	return 0, false
 }
 
 // ActivateScript is a release's activation (activateScript): release id, uploaded, made

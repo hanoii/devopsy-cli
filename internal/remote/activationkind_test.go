@@ -11,6 +11,20 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/sources"
 )
 
+// An activation whose kind was never set answers for none: the kinds start past the zero
+// value, so byKind panics on it as on any value that is no kind, where a kind at zero would
+// give every such activation a release's answers without a word.
+func TestActivationWithoutAKindAnswersForNone(t *testing.T) {
+	t.Parallel()
+	var a activation
+	defer func() {
+		if recover() == nil {
+			t.Errorf("an activation with no kind set answers as a %q", a.kind.word())
+		}
+	}()
+	_ = a.kind.word()
+}
+
 // An activation's kind is named in activationkind.go alone, and byKind there takes one answer
 // for each kind and gives each kind its own: every other site of the package then answers for
 // every kind or does not compile, and a kind added without its answer in byKind fails here,
