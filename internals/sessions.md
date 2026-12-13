@@ -131,8 +131,8 @@ How a release notices its operator gone, what a signal may stop, how a release g
 - PIPE is ignored from the fetch on: dash writes "Terminated" to the dead session.
 - `FetchingFile` marks a release's fetch, an uploaded release's alone, until a line says its images are ready, and until then the release counts as failed.
 - `img recover` (`recoverFetch`), run after the lock by every activation, a sync's holder, a `--no-code` restore, `--destroy` and `--releases remove`, marks such a release failed and bookmarks its images by its fetch's tags.
-- A rollback never writes `FetchingFile`: it would mark a good release failed.
-- A full restore never writes `FetchingFile` either: `img recover` settles a marked fetch as a release's, bookmarking what its names hold over its listing, and a restore's listing is its snapshot's.
+- On a rollback's fetch the mark would count a good release as failed.
+- On a full restore's fetch `img recover` would settle the mark as a release's, bookmarking what its names hold over its listing, and a restore's listing is its snapshot's.
 - A full restore killed outright in its fetch leaves its release pending, INCOMPLETE in `--releases`, as a release cut between its upload and its activation is (internals/releases.md).
 - From the end of a fetch that went through, INT, TERM and HUP are ignored to the script's end, the run step included: a trapped signal still kills the foreground child (the `ln` and `mv` of `make_current`), which `set -e` turns into the script's end halfway through the switch.
 - What kills the shell past the switch leaves `ActivatingFile` (`$base/.devopsy-activating`: id, kind, the release replaced, a restore's snapshot), written right before the pending file goes and `make_current`, and removed wherever the activation ends, its failure paths included.
