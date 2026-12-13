@@ -186,7 +186,9 @@ first:
 5. the release's `devopsy-target.env`, written from the config, with
    `COMPOSE_PROJECT_NAME`, `DEVOPSY_PROJECT`, `DEVOPSY_INSTANCE`,
    `DEVOPSY_ENVIRONMENT`, `DEVOPSY_TARGET` and `DEVOPSY_RELEASE_COMMIT`
-   (and a child's `DEVOPSY_PARENT` and `DEVOPSY_PARENT_TARGET`).
+   (and a child's `DEVOPSY_PARENT` and `DEVOPSY_PARENT_TARGET`). A
+   comment above each of the config's variables names the key that set
+   it (`# From instances: b in config.yaml`).
 
 A rollback brings back its release's `devopsy-target.env`.
 
@@ -217,7 +219,9 @@ devopsy @vm1 --vars-project set SHARED_KEY        # the project's .env on vm1
 `--vars` lists the environment's own file. `--vars get` prints on stdout
 the value the environment gets, wherever it is defined (inherited, the
 instance's or the project's, from `devopsy-target.env`, imported or
-computed, as `--env` shows it), and says where it comes from.
+computed, as `--env` shows it), and says where it comes from. For a value
+from the config, it also names the key that set it
+(`environments: prod in config.yaml`).
 
 An edit changes only its flag's file, and devopsy says how the other
 files affect it:

@@ -44,6 +44,7 @@ Code: `internal/remote/config.go` (the files, targets, aliases, patterns), `inte
 - A parent that cannot be resolved goes into `ParentErr` instead of failing the load, so every other command works on the child; `DescribeTarget` resolves it leniently (internals/syncs.md for what fails with it).
 - An address a session carries (internals/sessions.md) is taken only within its cap and when it parses as an environment's (a server's command's also as a server named alone), its server as `remote.ParseServer` takes one, which takes no control character (`remote.IsAddress`, `SessionFrom`), and dropped otherwise, never an error: it only names a command in a hint, and a hint then offers the address's placeholder.
 - A target's `From` holds each value's origin, and `Env` every definition of a variable as it loads (`EnvDef`, `TraceEnv`), what `--debug env` prints.
+- An `env` key's origin is the config key it is under and its file (`Target.EnvOrigin`), `defaults`, `instances: <name>` or `environments: <key>` with the key as written, and its words are `remote.OriginWords`' wherever it is said (`--debug environments`, a release's `devopsy-target.env`).
 
 ## Release settings
 

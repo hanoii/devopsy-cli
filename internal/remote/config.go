@@ -223,7 +223,7 @@ func (t *Target) KeepsOff() []KeepOff {
 	var off []KeepOff
 	own := func(key string) bool {
 		from := t.From["snapshots."+key]
-		return from != "" && !strings.HasPrefix(from, "defaults in ")
+		return from != "" && !strings.HasPrefix(from, defaultsFrom)
 	}
 	for _, k := range []struct {
 		name string
@@ -801,7 +801,7 @@ func parseConfigFile(file string, data []byte, user bool) (*configFile, error) {
 				return nil, err
 			}
 			if t != nil {
-				t.From = origins(t, "defaults in "+file)
+				t.From = origins(t, defaultsFrom+file)
 			}
 			f.defaults, f.defaultsNulls = t, nulls
 		case key == "environments" && !user:
@@ -927,7 +927,7 @@ func decodeInstances(file string, n *yaml.Node) (on bool, entries map[string]*Ta
 		if t == nil {
 			t = &Target{}
 		}
-		t.From = origins(t, "instances: "+name+" in "+file)
+		t.From = origins(t, instanceFrom(name)+file)
 		t.nulls = nulls
 		t.File = file
 		entries[name] = t
@@ -1004,6 +1004,34 @@ func checkSnapshots(n *yaml.Node) error {
 	}
 	return nil
 }
+
+// defaultsFrom and instanceFrom start the origin (From) of a value defaults: or an instance's
+// entry sets, the file after them; an environment's own is its file alone.
+const defaultsFrom = "defaults in "
+
+func instanceFrom(name string) string { return "instances: " + name + " in " }
+
+// EnvOrigin is where t's config sets its env's k: the config key it is under (defaults, its
+// instance's instances: <name>, or its own environments: <key>, the key as written, a
+// pattern's too) and the file, both "" for a key no config sets.
+func (t *Target) EnvOrigin(k string) (key, file string) {
+	from := t.From["env."+k]
+	if from == "" {
+		return "", ""
+	}
+	if file, ok := strings.CutPrefix(from, defaultsFrom); ok {
+		return "defaults", file
+	}
+	if file, ok := strings.CutPrefix(from, instanceFrom(t.Instance)); ok && t.Instance != "" {
+		return "instances: " + t.Instance, file
+	}
+	return "environments: " + cmp.Or(t.Pattern, t.Name), from
+}
+
+// OriginWords are the words of where a config sets a value, the config key it is under in
+// file: the one wording of an origin, a release's file's (file by its base name, the
+// operator's paths staying off the server) and --debug environments'.
+func OriginWords(key, file string) string { return key + " in " + file }
 
 // origins marks every value t sets as coming from from.
 func origins(t *Target, from string) map[string]string {

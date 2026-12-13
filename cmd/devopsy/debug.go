@@ -379,8 +379,13 @@ func debugTargets(st style, projectDir, name string, asYAML bool) int {
 			keys = append(keys, k)
 		}
 		sort.Strings(keys)
+		// Each with the key that set it, as the release's file names it (remote.OriginWords).
 		for _, k := range keys {
-			row("env", cli.DotenvLine(k, t.Env[k]), t.From["env."+k])
+			from := ""
+			if key, file := t.EnvOrigin(k); key != "" {
+				from = remote.OriginWords(key, file)
+			}
+			row("env", cli.DotenvLine(k, t.Env[k]), from)
 		}
 		fmt.Print(rows.String())
 	}
@@ -463,6 +468,10 @@ func debugEnv(st style, cwd string, args []string) int {
 			return "devopsy, from " + tilde(d.Source)
 		case cli.EnvComputed:
 			return file(d.Source) + ", computed"
+		}
+		// A line the release has from the config: where the config sets it.
+		if d.Origin != "" {
+			return file(d.Source) + ", from " + d.Origin
 		}
 		return file(d.Source)
 	}

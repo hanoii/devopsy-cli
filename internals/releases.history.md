@@ -50,6 +50,7 @@ History, not rules: `internals/releases.md` wins where they differ.
 - A `set` warns with no list of unsets (decided with the maintainer): the list was confusing and rarely what is wanted; only the `--vars set` on the environment and how an inherited value goes are named.
 - The trace comes from `--env-trace` rather than a second reading of the files: a second reading was what `--debug env` already showed, done again and drifting from it.
 - `gated_read` held what the operator sent in `shared/.env.vars` and `shared/.devopsy-parent-vars.<pid>` until 2026-11-20, and a cut session left them, secrets included, where every later release linked them; it holds them in memory since, and a release's prelude sweeps devopsy's own `.tmp` names there, never `*.tmp`, which the project may use.
+- A config value names the key that set it (2026-12-13). With an instance's `env` a value in `devopsy-target.env` has three places it can come from in two files, and "(config.yaml)" stopped telling which to edit. The origin is written by the operator's devopsy as a comment over each line, the file a plain dotenv still. The server working it out from the release's own `config.yaml` was weighed and dropped: `config.local.yaml` is never uploaded, so a value it set would be named as another key's or as none's. The file's base name alone is written, so an operator's paths stay off the server. A release written before this has no comments and keeps the older words, with no feature in the gate: nothing fails for an older server, which reads a comment as a comment.
 
 ## Locks
 

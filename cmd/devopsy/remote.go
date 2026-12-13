@@ -974,8 +974,9 @@ and after steps can go around it. See 'devopsy @%s --%s --help'.`,
 }
 
 // targetEnv renders a target's env as the release's devopsy-target.env
-// (remote.TargetEnvFile, beside its code/). commit is the release's git
-// commit, if any.
+// (remote.TargetEnvFile, beside its code/), each line from the config under a comment naming
+// where the config sets it (cli.OriginLine), which the loader reads back. commit is the
+// release's git commit, if any.
 func targetEnv(t *remote.Target, projectName, commit string) []byte {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Written by devopsy from the %q environment in config.yaml. Do not edit:\n", t.Name)
@@ -1011,6 +1012,10 @@ func targetEnv(t *remote.Target, projectName, commit string) []byte {
 	}
 	sort.Strings(keys)
 	for _, k := range keys {
+		// The file by its base name: the operator's paths stay off the server.
+		if key, file := t.EnvOrigin(k); key != "" {
+			b.WriteString(cli.OriginLine(remote.OriginWords(key, filepath.Base(file))) + "\n")
+		}
 		b.WriteString(cli.DotenvLine(k, t.Env[k]) + "\n")
 	}
 	return []byte(b.String())

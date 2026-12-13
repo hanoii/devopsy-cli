@@ -442,6 +442,8 @@ environments:
       SIZE: small
       DROPPED: ~
       REGION: ""
+  "pr-*":
+    env: {SIZE: tiny}
 `)
 	write(t, filepath.Join(dir, LocalConfigFile), `
 instances:
@@ -492,6 +494,24 @@ instances:
 	// An entry of the local file alone.
 	if tg := load("vm1:site4/prod"); tg.Env["SIZE"] != "huge" || tg.From["env.SIZE"] != entry("site4", local) {
 		t.Errorf("site4/prod: %v %v", tg.Env, tg.From)
+	}
+	// Each value's origin, the config key it is under and its file: defaults, the instance's
+	// entry, or the environment's own key as written, a pattern's too, and none for a key no
+	// config sets.
+	for _, c := range []struct{ addr, k, key, file string }{
+		{"vm1:site1/prod", "REGION", "defaults", project},
+		{"vm1:site1/prod", "SIZE", "instances: site1", project},
+		{"vm1:site1/prod", "LOCAL", "instances: site1", local},
+		{"vm1:site1/dev", "SIZE", "environments: dev", project},
+		{"vm1:site1/pr-12", "SIZE", "environments: pr-*", project},
+		{"vm1:site1/pr-12", "SITE_ID", "", ""},
+	} {
+		if key, file := load(c.addr).EnvOrigin(c.k); key != c.key || file != c.file {
+			t.Errorf("%s: %s's origin is %q in %q, want %q in %q", c.addr, c.k, key, file, c.key, c.file)
+		}
+	}
+	if got := OriginWords("instances: site1", "config.yaml"); got != "instances: site1 in config.yaml" {
+		t.Errorf("an origin's words: %q", got)
 	}
 	// No instance known: no entry applies, and nothing is refused.
 	tg, err := DescribeTarget(dir, "prod", nil)

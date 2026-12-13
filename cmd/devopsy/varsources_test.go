@@ -55,7 +55,7 @@ func TestVarsSources(t *testing.T) {
 	if out, says := get("dev", "GREETING"); out != "hello-prod\n" || !strings.Contains(says, "GREETING: the value inherited from prod (shared/inherit.env)") {
 		t.Errorf("get of an inherited value: %q\n%s", out, says)
 	}
-	if out, says := get("dev", "MODE"); out != "cfg\n" || !strings.Contains(says, "the value from the release's devopsy-target.env (config.yaml)") {
+	if out, says := get("dev", "MODE"); out != "cfg\n" || !strings.Contains(says, "MODE: the value from the release's devopsy-target.env (environments: dev in config.yaml)\n") {
 		t.Errorf("get of config's env: %q\n%s", out, says)
 	}
 	if _, stderr, code := s.runIO(nil, nil, "@dev", "--vars", "get", "NOWHERE"); code == 0 || !strings.Contains(stderr, "NOWHERE is not set in @dev") {
@@ -112,7 +112,7 @@ func TestVarsSources(t *testing.T) {
 	}
 	// The project's over config's env:, on the one environment it has.
 	out = set("proj\n", "@prod", "--vars-project", "set", "MODE")
-	if !strings.Contains(out, "warning: MODE in the project's .env overrides, on @devopsy@one:dev, the value from the release's devopsy-target.env (config.yaml)\ndevopsy: | to use that value again:\ndevopsy: | $ devopsy @prod --vars-project unset MODE") || strings.Contains(out, "no effect") {
+	if !strings.Contains(out, "warning: MODE in the project's .env overrides, on @devopsy@one:dev, the value from the release's devopsy-target.env (environments: dev in config.yaml)\ndevopsy: | to use that value again:\ndevopsy: | $ devopsy @prod --vars-project unset MODE") || strings.Contains(out, "no effect") {
 		t.Errorf("a project's set over config's env:\n%s", out)
 	}
 	// Over a value on several environments: each named.

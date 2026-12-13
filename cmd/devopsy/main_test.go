@@ -723,6 +723,9 @@ func TestUpgradeDevelopmentBuild(t *testing.T) {
 	}
 }
 
+// A release's devopsy-target.env: devopsy's own lines, then the config's, each under a comment
+// naming the config key that set it and its file by its base name (the operator's paths stay
+// off the server), a line whose origin is unknown under none.
 func TestTargetEnv(t *testing.T) {
 	t.Parallel()
 	tg := &remote.Target{Name: "prod", Env: map[string]string{"DEVOPSY_DOMAINS": "example.org"}}
@@ -731,6 +734,27 @@ func TestTargetEnv(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in:\n%s", want, got)
 		}
+	}
+	if strings.Contains(got, cli.OriginMarker) {
+		t.Errorf("an origin over a line with none:\n%s", got)
+	}
+	file := filepath.Join(t.TempDir(), "app", ".devopsy", "config.yaml")
+	local := filepath.Join(filepath.Dir(file), "config.local.yaml")
+	from := &remote.Target{Name: "pr-12", Pattern: "pr-*", Instance: "b",
+		Env: map[string]string{"A": "from defaults", "B": "from the instance", "C": "its own", "D": "local"},
+		From: map[string]string{
+			"env.A": "defaults in " + file,
+			"env.B": "instances: b in " + file,
+			"env.C": file,
+			"env.D": "instances: b in " + local,
+		}}
+	got = string(targetEnv(from, "app-b-pr-12", ""))
+	lines := "# From defaults in config.yaml\nA='from defaults'\n" +
+		"# From instances: b in config.yaml\nB='from the instance'\n" +
+		"# From environments: pr-* in config.yaml\nC='its own'\n" +
+		"# From instances: b in config.local.yaml\nD='local'\n"
+	if !strings.HasSuffix(got, lines) || strings.Contains(got, filepath.Dir(file)) {
+		t.Errorf("the config's lines and their origins, want the file to end with:\n%s\ngot:\n%s", lines, got)
 	}
 	// Outside git there is no commit; a target's own value wins.
 	if got := string(targetEnv(tg, "", "")); strings.Contains(got, "DEVOPSY_RELEASE_COMMIT") {
@@ -1276,7 +1300,7 @@ func TestDebugTargets(t *testing.T) {
 	write(t, filepath.Join(dot, "config.yaml"), "project: app\ndefaults:\n  mode: image\n  env:\n    A: one\nenvironments:\n  prod:\n    inherit: [DB]\n    env:\n      B: two\n  dev: {parent: prod}\n", 0o644)
 	env := []string{"DEVOPSY_HOME=" + t.TempDir(), "DEVOPSY_SERVER=h"}
 	out, code := runDevopsy(t, filepath.Join(tmp, "app"), env, "--debug", "environments", "prod")
-	for _, want := range []string{"prod  (", "mode      image  (defaults in ", "env       A='one'  (defaults in ", "env       B='two'  (" + filepath.Join(dot, "config.yaml")} {
+	for _, want := range []string{"prod  (", "mode      image  (defaults in ", "env       A='one'  (defaults in " + filepath.Join(dot, "config.yaml"), "env       B='two'  (environments: prod in " + filepath.Join(dot, "config.yaml")} {
 		if code != 0 || !strings.Contains(out, want) {
 			t.Errorf("missing %q (%d):\n%s", want, code, out)
 		}
@@ -1337,7 +1361,7 @@ func TestDebugEnv(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, filepath.Join(dot, "project.env"), "LEVEL=project\nDB_PASSWORD=oldoldoldold\n", 0o644)
-	write(t, filepath.Join(rel, remote.TargetEnvFile), "COMPOSE_PROJECT_NAME='shop-prod'\nDEVOPSY_PROJECT='shop'\nDEVOPSY_ENVIRONMENT='prod'\nLEVEL=target\n"+cli.ImportedMarker+"\nDEVOPSY_WILDCARD_DOMAIN='vm1.example.com'\n", 0o644)
+	write(t, filepath.Join(rel, remote.TargetEnvFile), "COMPOSE_PROJECT_NAME='shop-prod'\nDEVOPSY_PROJECT='shop'\nDEVOPSY_ENVIRONMENT='prod'\n"+cli.OriginLine("defaults in config.yaml")+"\nLEVEL=target\n"+cli.OriginLine("environments: prod in config.yaml")+"\nFROM_CONFIG=yes\n"+cli.ImportedMarker+"\nDEVOPSY_WILDCARD_DOMAIN='vm1.example.com'\n", 0o644)
 	write(t, filepath.Join(dot, "capabilities", "env", "compute"), "#!/bin/sh\necho \"SITE_URL='https://$COMPOSE_PROJECT_NAME.$DEVOPSY_WILDCARD_DOMAIN'\"\necho LEVEL=computed\n", 0o755)
 	dir := filepath.Join(tmp, "current")
 	// PWD as a shell sets it: commands run through current.
@@ -1346,7 +1370,9 @@ func TestDebugEnv(t *testing.T) {
 		"COMPOSE_PROJECT_NAME='shop-prod'\n  set by      devopsy-target.env\n",
 		"DEVOPSY_WILDCARD_DOMAIN='vm1.example.com'\n  set by      devopsy-target.env, imported at release\n",
 		"SITE_URL='https://shop-prod.vm1.example.com'\n  set by      capabilities/env/compute, computed\n",
-		"LEVEL='shared'\n  set by      .env (-> " + filepath.Join(tmp, "shared", ".env") + ")\n  overridden  project.env: 'project'\n  overridden  devopsy-target.env: 'target'\n  overridden  capabilities/env/compute, computed: 'computed'\n",
+		"LEVEL='shared'\n  set by      .env (-> " + filepath.Join(tmp, "shared", ".env") + ")\n  overridden  project.env: 'project'\n  overridden  devopsy-target.env, from defaults in config.yaml: 'target'\n  overridden  capabilities/env/compute, computed: 'computed'\n",
+		// A line the release has from the config: the key that set it.
+		"FROM_CONFIG='yes'\n  set by      devopsy-target.env, from environments: prod in config.yaml\n",
 		"CALLED='caller'\n  set by      the caller's environment\n  overridden  .env (",
 		"DB_PASSWORD='***'\n",
 		"overridden  project.env: '***'\n",

@@ -125,11 +125,11 @@ func runVars(t *remote.Target, flag string, args []string, lookup func(string) (
 				printServers(t, v+"\n")
 				return 0
 			}
-			v, where, ok := varsGet(args[0], vars, read, trace)
+			v, from, ok := varsGet(args[0], vars, read, trace)
 			if !ok {
 				return fail(fmt.Sprintf("%s is not set in @%s", args[0], targetRef(t)))
 			}
-			report.Info(fmt.Sprintf("%s: the value %s", args[0], levelSays(where, ownFile(file), traceParent(trace))))
+			report.Info(fmt.Sprintf("%s: the value %s", args[0], levelSays(from, ownFile(file), traceParent(trace))))
 			printServers(t, v+"\n")
 			return 0
 		}

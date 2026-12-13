@@ -73,12 +73,14 @@ type EnvTracedVar struct {
 	Defs []EnvTracedDef `json:"defs"`
 }
 
-// EnvTracedDef is one definition: its Level and value. The value is
+// EnvTracedDef is one definition: its Level and value, and for a line the release has from
+// the config where the config sets it (EnvDef.Origin). The value is
 // bytes, which JSON carries in base64: as a string, JSON would replace
 // what is not UTF-8 (a value in Latin-1) and --vars get print another.
 type EnvTracedDef struct {
-	Level string `json:"level"`
-	Value []byte `json:"value"`
+	Level  string `json:"level"`
+	Value  []byte `json:"value"`
+	Origin string `json:"origin,omitempty"`
 }
 
 // EnvTrace is TraceEnv for the names given (every variable --env prints
@@ -105,7 +107,7 @@ func EnvTrace(cwd string, environ, names []string) ([]byte, error) {
 		}
 		tv := EnvTracedVar{Name: v.Name, Defs: []EnvTracedDef{}}
 		for _, d := range v.Defs {
-			tv.Defs = append(tv.Defs, EnvTracedDef{Level: d.Level(), Value: []byte(d.Value)})
+			tv.Defs = append(tv.Defs, EnvTracedDef{Level: d.Level(), Value: []byte(d.Value), Origin: d.Origin})
 		}
 		out.Vars = append(out.Vars, tv)
 	}

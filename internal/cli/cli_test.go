@@ -674,7 +674,7 @@ func TestBuildLevelsPrecedence(t *testing.T) {
 		"instance.env": "K1=instance\nK2=instance\nK3=instance\n",
 		"project.env":  "K1=project\nK2=project\nK3=project\nK4=project\n",
 		"parent.env":   "# devopsy: copied from vm1:prod's instance and project .env\nK1=parent\nK5=parent\nK7=parent\n",
-		"target.env":   "DEVOPSY_ENVIRONMENT=dev\nK1=target\nK5=target\nK6=target\n",
+		"target.env":   "DEVOPSY_ENVIRONMENT=dev\nK1=target\n# From defaults in config.yaml\nK5=target\n# From environments: dev in config.yaml\n\nK6=target\n" + ImportedMarker + "\n# From instances: b in config.yaml\nK8=imported\n",
 	})
 	plan, err := build(root, []string{"ps"}, nil)
 	if err != nil {
@@ -704,6 +704,22 @@ func TestBuildLevelsPrecedence(t *testing.T) {
 	}
 	if defs := tr.Lookup("K1"); len(defs) != 5 || defs[4].Level != LevelTarget {
 		t.Errorf("K1's definitions: %+v", defs)
+	}
+	// A line the release has from the config carries where the config sets it, the comment
+	// right over it: none for a line with no comment, for one a blank line parts from its
+	// comment, or for an import.
+	out, err = EnvTrace(root, nil, []string{"K1", "K5", "K6", "K8"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tr, err = ParseEnvTrace(out); err != nil {
+		t.Fatal(err)
+	}
+	for k, origin := range map[string]string{"K1": "", "K5": "defaults in config.yaml", "K6": "", "K8": ""} {
+		defs := tr.Lookup(k)
+		if len(defs) == 0 || defs[len(defs)-1].Origin != origin {
+			t.Errorf("%s's origin in the trace: %+v, want %q", k, defs, origin)
+		}
 	}
 }
 

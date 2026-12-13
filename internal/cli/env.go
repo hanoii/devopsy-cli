@@ -51,6 +51,10 @@ type EnvDef struct {
 	// devopsy took the value from (EnvDevopsy).
 	Source string
 	Value  string
+	// Origin is, for a line a release's target.env has from the config, the words of where
+	// the config sets it (OriginMarker), "" for any other and for a release written without
+	// them.
+	Origin string
 }
 
 // EnvVar is a variable and its definitions by precedence: the first one is
@@ -181,13 +185,16 @@ func takenFrom(projectDir, file string) ([]string, error) {
 
 // setDotenv sets what file defined, below what env has.
 func setDotenv(env *Env, file string, vars map[string]string) error {
-	// A release's devopsy-target.env ends with what it imported.
-	imported := map[string]string{}
+	// A release's devopsy-target.env ends with what it imported, and names over each line
+	// from the config where the config sets it.
+	imported, origins := map[string]string{}, map[string]string{}
 	if b := filepath.Base(file); b == remote.TargetEnvFile || b == remote.TargetReloadFile {
 		if data, err := os.ReadFile(file); err == nil {
-			if _, after, ok := strings.Cut(string(data), ImportedMarker); ok {
+			own, after, ok := strings.Cut(string(data), ImportedMarker)
+			if ok {
 				imported, _ = dotenv.UnmarshalWithLookup(after, nil)
 			}
+			origins = targetOrigins(own)
 		}
 	}
 	keys := make([]string, 0, len(vars))
@@ -200,11 +207,11 @@ func setDotenv(env *Env, file string, vars map[string]string) error {
 			env.Set(k, vars[k])
 		}
 		env.Mark(k)
-		kind := EnvFile
+		kind, origin := EnvFile, origins[k]
 		if _, ok := imported[k]; ok {
-			kind = EnvImported
+			kind, origin = EnvImported, ""
 		}
-		env.defs[k] = append(env.defs[k], EnvDef{Kind: kind, Source: file, Value: vars[k]})
+		env.defs[k] = append(env.defs[k], EnvDef{Kind: kind, Source: file, Value: vars[k], Origin: origin})
 		if _, ok := env.origin[k]; !ok {
 			env.origin[k] = file
 		}

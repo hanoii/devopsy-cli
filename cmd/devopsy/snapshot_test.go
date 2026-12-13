@@ -1622,10 +1622,10 @@ func TestRestoredReleaseTargetEnv(t *testing.T) {
 	t.Parallel()
 	snap := "# Written by devopsy from the \"prod\" environment in config.yaml. Do not edit:\n# change config.yaml and release again, or override in .env.\n" +
 		"COMPOSE_PROJECT_NAME='shop-prod'\nDEVOPSY_PROJECT='shop'\nDEVOPSY_INSTANCE=''\nDEVOPSY_ENVIRONMENT='prod'\nDEVOPSY_TARGET='vm2:prod'\n" +
-		"DEVOPSY_RELEASE_COMMIT='aaaaaaa'\nEMPTY=''\nWILDCARD='shop.example.com'\n" +
+		"DEVOPSY_RELEASE_COMMIT='aaaaaaa'\nEMPTY=''\n" + cli.OriginLine("defaults in config.yaml") + "\nWILDCARD='shop.example.com'\n" +
 		cli.ImportedMarker + "\nMAIL='smtp.vm2.example.com'\n"
 	current := "COMPOSE_PROJECT_NAME='shop-prod'\nDEVOPSY_PROJECT='shop'\nDEVOPSY_INSTANCE=''\nDEVOPSY_ENVIRONMENT='prod'\nDEVOPSY_TARGET='vm1:prod'\n" +
-		"DEVOPSY_RELEASE_COMMIT='bbbbbbb'\nONLY_NOW='x'\n" +
+		"DEVOPSY_RELEASE_COMMIT='bbbbbbb'\n" + cli.OriginLine("environments: prod in config.yaml") + "\nONLY_NOW='x'\n" +
 		cli.ImportedMarker + "\nEMPTY='imported'\nMAIL='smtp.vm1.example.com'\nWILDCARD='vm1.example.com'\n"
 
 	tmp, err := filepath.EvalSymlinks(t.TempDir())
@@ -1644,24 +1644,27 @@ func TestRestoredReleaseTargetEnv(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	type def struct{ level, value string }
+	type def struct{ level, value, origin string }
 	got := map[string][]def{}
 	for _, v := range vars {
 		for _, d := range v.Defs {
-			got[v.Name] = append(got[v.Name], def{d.Level(), d.Value})
+			got[v.Name] = append(got[v.Name], def{d.Level(), d.Value, d.Origin})
 		}
 	}
 	for name, want := range map[string][]def{
-		"WILDCARD":               {{cli.LevelTarget, "shop.example.com"}}, // the snapshot's config
-		"EMPTY":                  {{cli.LevelTarget, ""}},                 // even empty
-		"MAIL":                   nil,                                     // neither's import
-		"DEVOPSY_TARGET":         {{cli.LevelTarget, "vm1:prod"}},         // where it runs: the current release's
-		"DEVOPSY_RELEASE_COMMIT": {{cli.LevelTarget, "aaaaaaa"}},          // the snapshot's commit
-		"ONLY_NOW":               nil,                                     // the current config's own value stays behind
+		"WILDCARD":               {{cli.LevelTarget, "shop.example.com", "defaults in config.yaml"}}, // the snapshot's config, its origin with it
+		"EMPTY":                  {{cli.LevelTarget, "", ""}},                                        // even empty, and one written with no origin
+		"MAIL":                   nil,                                                                // neither's import
+		"DEVOPSY_TARGET":         {{cli.LevelTarget, "vm1:prod", ""}},                                // where it runs: the current release's
+		"DEVOPSY_RELEASE_COMMIT": {{cli.LevelTarget, "aaaaaaa", ""}},                                 // the snapshot's commit
+		"ONLY_NOW":               nil,                                                                // the current config's own value stays behind, its origin too
 	} {
 		if len(got[name]) != len(want) || (len(want) > 0 && got[name][0] != want[0]) {
 			t.Errorf("%s in the restored release is %+v, want %+v", name, got[name], want)
 		}
+	}
+	if strings.Count(merged, cli.OriginMarker) != 1 {
+		t.Errorf("the restored release holds an origin of a line it dropped")
 	}
 	if t.Failed() {
 		t.Logf("the restored release's %s:\n%s", remote.TargetEnvFile, strings.TrimRight(merged, "\n"))

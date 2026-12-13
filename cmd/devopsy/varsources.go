@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -33,19 +34,20 @@ func runEnvTrace(cwd string, args []string) int {
 	return 0
 }
 
-// varsGet is --vars get's value of k and the level it comes from: the
+// varsGet is --vars get's value of k and the definition it comes from, its level and, for a
+// value the release has from the config, where the config sets it: the
 // environment's trace when it has one (what its commands get), else its
 // files nearest first (before its first release): its own, its inherited
 // variables, the instance's and the project's.
-func varsGet(k string, own map[string]string, read remote.VarsOutput, trace *cli.EnvTraced) (value, level string, ok bool) {
+func varsGet(k string, own map[string]string, read remote.VarsOutput, trace *cli.EnvTraced) (value string, from cli.EnvTracedDef, ok bool) {
 	if trace != nil {
 		if defs := trace.Lookup(k); len(defs) > 0 {
-			return string(defs[0].Value), defs[0].Level, true
+			return string(defs[0].Value), defs[0], true
 		}
-		return "", "", false
+		return "", from, false
 	}
 	if v, ok := own[k]; ok {
-		return v, cli.LevelEnv, true
+		return v, cli.EnvTracedDef{Level: cli.LevelEnv}, true
 	}
 	for _, l := range []string{cli.LevelInherit, cli.LevelInstance, cli.LevelProject} {
 		content, ok := read.Files[l]
@@ -57,10 +59,10 @@ func varsGet(k string, own map[string]string, read remote.VarsOutput, trace *cli
 			continue
 		}
 		if v, ok := vars[k]; ok {
-			return v, l, true
+			return v, cli.EnvTracedDef{Level: l}, true
 		}
 	}
-	return "", "", false
+	return "", from, false
 }
 
 // ownFile is how messages name the environment's own variables file:
@@ -80,10 +82,12 @@ func traceParent(trace *cli.EnvTraced) string {
 	return trace.Parent
 }
 
-// levelSays is where a value of level comes from, after "the value":
-// own is the environment's own file (ownFile), parent its parent's name.
-func levelSays(level, own, parent string) string {
-	switch level {
+// levelSays is where the value of definition d comes from, after "the value":
+// own is the environment's own file (ownFile), parent its parent's name. A value the release
+// has from the config names where the config sets it (d.Origin), and the config alone in a
+// release written without origins.
+func levelSays(d cli.EnvTracedDef, own, parent string) string {
+	switch d.Level {
 	case cli.LevelEnv:
 		return "from " + own
 	case cli.LevelInherit:
@@ -96,7 +100,7 @@ func levelSays(level, own, parent string) string {
 	case cli.LevelProject:
 		return "from the project's .env"
 	case cli.LevelTarget:
-		return "from the release's " + remote.TargetEnvFile + " (config.yaml)"
+		return "from the release's " + remote.TargetEnvFile + " (" + cmp.Or(d.Origin, remote.ConfigFile) + ")"
 	case cli.LevelImported:
 		return "imported by its release"
 	case cli.LevelComputed:
@@ -106,7 +110,7 @@ func levelSays(level, own, parent string) string {
 	case cli.LevelCaller:
 		return "from the session's environment"
 	}
-	return "from " + level
+	return "from " + d.Level
 }
 
 // sayLevels says, after a --vars set or unset (flag's level, nil for the
@@ -152,7 +156,7 @@ func sayLevels(t *remote.Target, level *remote.Level, verb string, keys []string
 			}
 			for _, dir := range dirs {
 				if defs := parsed[dir].Lookup(k); len(defs) > 0 {
-					report.Info(fmt.Sprintf("%s now has the value %s", k, levelSays(defs[0].Level, own, parsed[dir].Parent)))
+					report.Info(fmt.Sprintf("%s now has the value %s", k, levelSays(defs[0], own, parsed[dir].Parent)))
 				}
 			}
 			continue
@@ -167,7 +171,7 @@ func sayLevels(t *remote.Target, level *remote.Level, verb string, keys []string
 			case i > 0:
 				sayHidden(k, oursSays, addr(dir), defs[:i], own, tr.Parent)
 			case i == 0 && len(defs) > 1:
-				over = append(over, overridden{addr(dir), levelSays(defs[1].Level, own, tr.Parent)})
+				over = append(over, overridden{addr(dir), levelSays(defs[1], own, tr.Parent)})
 			}
 		}
 		unset := "devopsy @" + targetRef(t) + " " + flag + " unset " + k
@@ -197,7 +201,7 @@ func sayHidden(k, oursSays, addr string, nearer []cli.EnvTracedDef, own, parent 
 	says := make([]string, 0, len(nearer))
 	inherited, owned := false, false
 	for _, d := range nearer {
-		says = append(says, "the value "+levelSays(d.Level, own, parent))
+		says = append(says, "the value "+levelSays(d, own, parent))
 		inherited = inherited || d.Level == cli.LevelInherit
 		owned = owned || d.Level == cli.LevelEnv
 	}
