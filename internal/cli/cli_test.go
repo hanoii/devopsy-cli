@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"syscall"
@@ -720,6 +721,61 @@ func TestBuildLevelsPrecedence(t *testing.T) {
 		if len(defs) == 0 || defs[len(defs)-1].Origin != origin {
 			t.Errorf("%s's origin in the trace: %+v, want %q", k, defs, origin)
 		}
+	}
+}
+
+// A value the release has from the config is hidden when a server file's definition comes
+// before it and the nearest of them holds another value: named with where the config sets it
+// and every such file, nearest first, by their levels alone, in key order. Never said: a file
+// holding the config's own value, the session's environment, an import, one of devopsy's own
+// lines, a variable the release's file does not set.
+func TestHiddenConfig(t *testing.T) {
+	t.Parallel()
+	file := func(name, value string) EnvDef {
+		return EnvDef{Kind: EnvFile, Source: "/srv/shop/" + name, Value: value}
+	}
+	own, inherit, instance, project := func(v string) EnvDef { return file("prod/shared/.env", v) }, func(v string) EnvDef { return file("prod/shared/inherit.env", v) },
+		func(v string) EnvDef { return file("prod/current/.devopsy/instance.env", v) }, func(v string) EnvDef { return file("prod/current/.devopsy/project.env", v) }
+	config := func(v, origin string) EnvDef {
+		d := file("prod/releases/1/devopsy-target.env", v)
+		d.Origin = origin
+		return d
+	}
+	imported := EnvDef{Kind: EnvImported, Source: "/srv/shop/prod/releases/1/devopsy-target.env", Value: "x"}
+	caller := EnvDef{Kind: EnvCaller, Value: "session"}
+	defs := map[string][]EnvDef{
+		"A_PROJECT":              {project("server"), config("config", "instances: b in config.yaml")},
+		"B_SAME":                 {project("config"), config("config", "defaults in config.yaml")},
+		"C_NEAREST_SAME":         {own("config"), project("server"), config("config", "defaults in config.yaml")},
+		"D_FARTHER_SAME":         {own("server"), project("config"), config("config", "environments: prod in config.yaml")},
+		"E_EVERY_FILE":           {own("1"), inherit("2"), instance("3"), project("4"), config("config", "defaults in config.yaml")},
+		"F_NO_ORIGIN":            {instance("server"), config("config", "")},
+		"G_SESSION":              {caller, config("config", "defaults in config.yaml")},
+		"H_SESSION_TOO":          {caller, own("server"), config("config", "defaults in config.yaml")},
+		"I_IMPORTED":             {project("server"), imported},
+		"J_NOT_SET":              {project("server")},
+		"K_EMPTIED":              {own(""), config("config", "defaults in config.yaml")},
+		"DEVOPSY_TARGET":         {project("elsewhere"), config("vm1:prod", "")},
+		"DEVOPSY_RELEASE_COMMIT": {own("pinned"), config("0123abc", "")},
+	}
+	levels := func(ls ...string) []EnvTracedDef {
+		var out []EnvTracedDef
+		for _, l := range ls {
+			out = append(out, EnvTracedDef{Level: l})
+		}
+		return out
+	}
+	want := []ConfigHidden{
+		{"A_PROJECT", "instances: b in config.yaml", levels(LevelProject)},
+		{"D_FARTHER_SAME", "environments: prod in config.yaml", levels(LevelEnv, LevelProject)},
+		{"E_EVERY_FILE", "defaults in config.yaml", levels(LevelEnv, LevelInherit, LevelInstance, LevelProject)},
+		{"F_NO_ORIGIN", "", levels(LevelInstance)},
+		{"H_SESSION_TOO", "defaults in config.yaml", levels(LevelEnv)},
+		{"K_EMPTIED", "defaults in config.yaml", levels(LevelEnv)},
+	}
+	got := hiddenConfig(slices.Collect(maps.Keys(defs)), func(k string) []EnvDef { return defs[k] })
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("the config's hidden values:\n%+v\nwant:\n%+v", got, want)
 	}
 }
 

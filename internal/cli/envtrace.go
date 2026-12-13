@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -165,12 +166,12 @@ func LevelSays(d EnvTracedDef, own, parent string) string {
 	return "from " + d.Level
 }
 
-// HiddenValue is the warning that k, set in oursSays, has no effect on the environment at
-// addr, where the nearer definitions override it (by precedence), each named by LevelSays,
+// HiddenValue is the warning that k, set in oursSays, has no effect on the environment the
+// sentence names as on (@ and its address), where the nearer definitions override it (by precedence), each named by LevelSays,
 // and its hint when an inherited value is among them: how the inherited value goes (the
-// parent's inherit:, then --inherit). Never a value, and its caller adds the hints of its
-// own.
-func HiddenValue(k, oursSays, addr string, nearer []EnvTracedDef, own, parent string) (msg string, hints []report.Remedy) {
+// parent's inherit:, then inherit, the --inherit there as its caller offers it). Never a
+// value, and its caller adds the hints of its own.
+func HiddenValue(k, oursSays, on string, inherit report.Offered, nearer []EnvTracedDef, own, parent string) (msg string, hints []report.Remedy) {
 	says := make([]string, 0, len(nearer))
 	inherited := false
 	for _, d := range nearer {
@@ -186,7 +187,94 @@ func HiddenValue(k, oursSays, addr string, nearer []EnvTracedDef, own, parent st
 		if parent != "" {
 			from = parent
 		}
-		hints = append(hints, report.Hint(fmt.Sprintf("to stop inheriting it: drop %s from %s's inherit: in config.yaml and release %s, then:", k, from, from), "devopsy @"+addr+" --inherit"))
+		hints = append(hints, report.Offer(report.Hint, fmt.Sprintf("to stop inheriting it: drop %s from %s's inherit: in config.yaml and release %s, then:", k, from, from), inherit))
 	}
-	return fmt.Sprintf("%s in %s has no effect on @%s: %s %s it", k, oursSays, addr, report.JoinAnd(says), verb), hints
+	return fmt.Sprintf("%s in %s has no effect on %s: %s %s it", k, oursSays, on, report.JoinAnd(says), verb), hints
+}
+
+// ConfigHidden is a value a release has from the config that the server's files hide: its
+// key, where the config sets it ("" in a release written without origins) and the files'
+// definitions that come before it, nearest first, by their levels alone, never a value.
+type ConfigHidden struct {
+	Key, Origin string
+	Nearer      []EnvTracedDef
+}
+
+// hiddenConfig is, of names, each variable a release's file sets from the config that the
+// server's files hide, in key order, trace giving a variable's definitions by precedence
+// (Env.trace). A config line is told by its name, any line of the release's file that is
+// none of devopsy's own (remote.TargetOwnLine) and no import. It is hidden when definitions
+// from the environment's own file, its inherited variables, the instance's or the project's
+// .env come before it and the nearest of them holds another value: with the same value the
+// config's is the one in effect, and the session's environment is no file.
+func hiddenConfig(names []string, trace func(string) []EnvDef) []ConfigHidden {
+	var out []ConfigHidden
+	for _, k := range slices.Sorted(slices.Values(names)) {
+		if remote.TargetOwnLine(k) {
+			continue
+		}
+		defs := trace(k)
+		i := slices.IndexFunc(defs, func(d EnvDef) bool { return d.Level() == LevelTarget })
+		if i < 0 {
+			continue
+		}
+		h := ConfigHidden{Key: k, Origin: defs[i].Origin}
+		differs := false
+		for _, d := range defs[:i] {
+			switch l := d.Level(); l {
+			case LevelEnv, LevelInherit, LevelInstance, LevelProject:
+				if len(h.Nearer) == 0 {
+					differs = d.Value != defs[i].Value
+				}
+				h.Nearer = append(h.Nearer, EnvTracedDef{Level: l})
+			}
+		}
+		if differs {
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
+// sayHiddenConfig warns of each value p's release has from the config that the server's
+// files hide (hiddenConfig), one warning a key: the key, where the config sets it, the
+// environment by the address the operator typed (the session's, else the release's) and
+// every file that comes before, in HiddenValue's words. Its hints, never fixes, the override
+// maybe meant: for each hiding file, nearest first, the unset that takes its value away, an
+// instance's or a project's saying it is for every environment under it, and for an
+// inherited value, which no flag edits, the helper's own.
+func sayHiddenConfig(p *loadedProject) {
+	hidden := hiddenConfig(slices.Collect(maps.Keys(p.env.defs)), p.env.trace)
+	if len(hidden) == 0 {
+		return
+	}
+	lookup := func(k string) string { v, _ := p.env.Lookup(k); return v }
+	in := remote.SessionFrom(lookup).In(remote.ReleaseNames(p.dir))
+	const own = "shared/.env"
+	on := "this environment"
+	if in.Address != "" {
+		on = "@" + in.Address
+	}
+	for _, h := range hidden {
+		ours := "the release's config"
+		if h.Origin != "" {
+			ours += " (" + h.Origin + ")"
+		}
+		msg, inherited := HiddenValue(h.Key, ours, on, in.On("--inherit"), h.Nearer, own, lookup("DEVOPSY_PARENT"))
+		var hints []report.Remedy
+		for _, d := range h.Nearer {
+			flag, every := "--vars", ""
+			switch d.Level {
+			case LevelInherit:
+				hints = append(hints, inherited...)
+				continue
+			case LevelInstance:
+				flag, every = "--vars-instance", ", for every environment of the instance on this server"
+			case LevelProject:
+				flag, every = "--vars-project", ", for every environment of the project on this server"
+			}
+			hints = append(hints, report.Offer(report.Hint, "if the value "+LevelSays(d, own, "")+" is not wanted, unset it"+every+":", in.On(VarsEdit(flag, "unset", []string{h.Key}))))
+		}
+		report.Say(report.WarnLevel, msg, nil, hints...)
+	}
 }

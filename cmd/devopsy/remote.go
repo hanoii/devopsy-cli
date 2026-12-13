@@ -976,7 +976,8 @@ and after steps can go around it. See 'devopsy @%s --%s --help'.`,
 // targetEnv renders a target's env as the release's devopsy-target.env
 // (remote.TargetEnvFile, beside its code/), each line from the config under a comment naming
 // where the config sets it (cli.OriginLine), which the loader reads back. commit is the
-// release's git commit, if any.
+// release's git commit, if any. The lines it writes itself are remote.TargetOwnLine's, by
+// which the variables check tells them from the config's.
 func targetEnv(t *remote.Target, projectName, commit string) []byte {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Written by devopsy from the %q environment in config.yaml. Do not edit:\n", t.Name)
@@ -1003,8 +1004,8 @@ func targetEnv(t *remote.Target, projectName, commit string) []byte {
 	// The commit released, for image tags: in image mode, compose.yaml can
 	// use the image CI built from that commit, so each release, and each
 	// rollback, runs its own image.
-	if commit != "" && t.Env["DEVOPSY_RELEASE_COMMIT"] == "" {
-		b.WriteString(cli.DotenvLine("DEVOPSY_RELEASE_COMMIT", commit) + "\n")
+	if commit != "" && t.Env[remote.TargetCommitLine] == "" {
+		b.WriteString(cli.DotenvLine(remote.TargetCommitLine, commit) + "\n")
 	}
 	keys := make([]string, 0, len(t.Env))
 	for k := range t.Env {

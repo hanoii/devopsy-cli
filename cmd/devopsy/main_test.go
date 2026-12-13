@@ -738,6 +738,19 @@ func TestTargetEnv(t *testing.T) {
 	if strings.Contains(got, cli.OriginMarker) {
 		t.Errorf("an origin over a line with none:\n%s", got)
 	}
+	// The lines devopsy writes itself are the ones the list names, each of them and no
+	// other: the variables check tells a config line from them by that list.
+	child := &remote.Target{Name: "dev", Address: "vm1:b/dev", Instance: "b", Project: &remote.Project{Name: "app", Instances: true},
+		Parent: "prod", ParentTarget: &remote.Target{Name: "prod", Address: "vm1:b/prod"}}
+	var own []string
+	for _, line := range strings.Split(string(targetEnv(child, "app-b-dev", "0123abc")), "\n") {
+		if k, _, ok := strings.Cut(line, "="); ok {
+			own = append(own, k)
+		}
+	}
+	if want := append(slices.Clone(remote.TargetWhereLines), remote.TargetCommitLine); !slices.Equal(own, want) || slices.ContainsFunc(own, func(k string) bool { return !remote.TargetOwnLine(k) }) {
+		t.Errorf("devopsy's own lines of a release's file are %v, the list's %v", own, want)
+	}
 	file := filepath.Join(t.TempDir(), "app", ".devopsy", "config.yaml")
 	local := filepath.Join(filepath.Dir(file), "config.local.yaml")
 	from := &remote.Target{Name: "pr-12", Pattern: "pr-*", Instance: "b",

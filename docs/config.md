@@ -192,6 +192,15 @@ first:
 
 A rollback brings back its release's `devopsy-target.env`.
 
+The first four files win over the config, so a variable the config sets
+has no effect where one of them sets it to another value. devopsy warns
+of each such variable at every release, rollback, full restore and
+reload, and goes on. The warning names the key that set the variable in
+the config and the files that override it, and says how to remove each
+file's value, in case it is not wanted. An unset in the instance's or
+the project's `.env` reaches every environment of that instance or
+project on the server.
+
 Over all of them, the server's devopsy sets the uids an environment's
 containers run as, so its compose files can read them (`user:
 "${DEVOPSY_UID:?}:${DEVOPSY_UID:?}"`):

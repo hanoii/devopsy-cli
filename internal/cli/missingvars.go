@@ -289,7 +289,8 @@ func CheckMissing(cwd string, environ []string) (*Missing, error) {
 	return missingOf(p)
 }
 
-// missingVars is the hidden `devopsy --missing-vars`: nothing when every
+// missingVars is the hidden `devopsy --missing-vars`: nothing but a warning of each config
+// value the server's files hide (sayHiddenConfig) when every
 // required variable is set, else what is missing and the fix, failing.
 func missingVars(p *loadedProject) error {
 	m, err := missingOf(p)
@@ -301,6 +302,8 @@ func missingVars(p *loadedProject) error {
 		return &ExitError{Code: 1, Err: fmt.Errorf("--missing-vars: %w", err)}
 	}
 	if m == nil {
+		// Passed: what the config sets that the server's files hide, said every time.
+		sayHiddenConfig(p)
 		return &Output{}
 	}
 	// As --vars' follow-up words it, at the environment's own file, no edit known.

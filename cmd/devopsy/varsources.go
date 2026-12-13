@@ -143,7 +143,7 @@ func sayLevels(t *remote.Target, level *remote.Level, verb string, keys []string
 				level := func(l string) bool {
 					return slices.ContainsFunc(nearer, func(d cli.EnvTracedDef) bool { return d.Level == l })
 				}
-				msg, hints := cli.HiddenValue(k, oursSays, addr(dir), nearer, own, tr.Parent)
+				msg, hints := cli.HiddenValue(k, oursSays, "@"+addr(dir), report.Cmd("devopsy @"+addr(dir)+" --inherit"), nearer, own, tr.Parent)
 				if level(cli.LevelInherit) && !level(cli.LevelEnv) {
 					hints = append([]report.Remedy{report.Hint("to set it there instead, over the inherited value:", "devopsy @"+addr(dir)+" --vars set "+k)}, hints...)
 				}

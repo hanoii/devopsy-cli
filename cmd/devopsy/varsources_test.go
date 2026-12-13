@@ -159,3 +159,49 @@ func TestVarsSources(t *testing.T) {
 		t.Errorf("dev still inherits GREETING once prod's inherit: no longer names it: %q", got)
 	}
 }
+
+// A value the config sets that a server's file hides is said by the server's variables
+// check, at every release and reload for as long as the file hides it, one warning a key in
+// key order: the key, where the config sets it, the environment as typed and the file, with
+// the unset of that file as a hint, an instance's or a project's saying how far it reaches,
+// and never a value, a secret's included. A file holding the config's own value is not said.
+func TestHiddenConfigValueSaid(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	config := filepath.Join(s.dot, "config.yaml")
+	write(t, config, strings.Replace(strings.Replace(readString(config), "project: shop\ndefaults:\n", "project: shop\nsecrets: [DB_*]\ndefaults:\n  env: {REGION: eu, SAME: one}\n", 1), "  prod: {}\n", "  prod: {env: {DB_BUFFER: 256M-config}}\n", 1), 0o644)
+	// A first release, nothing hidden yet: no warning.
+	if out, code := s.run(nil, "@prod", "--release"); code != 0 || strings.Contains(out, "warning") {
+		t.Fatalf("prod's release (%d):\n%s", code, out)
+	}
+	set := func(value string, args ...string) {
+		t.Helper()
+		if _, out, code := s.runIO(nil, []byte(value), args...); code != 0 {
+			t.Fatalf("%v (%d):\n%s", args, code, out)
+		}
+	}
+	set("384M-server\n", "@prod", "--vars-project", "set", "DB_BUFFER")
+	set("us\n", "@prod", "--vars", "set", "REGION")
+	set("one\n", "@prod", "--vars", "set", "SAME")
+	hidden := "devopsy: warning: DB_BUFFER in the release's config (environments: prod in config.yaml) has no effect on @prod: the value from the project's .env overrides it\n" +
+		"devopsy: | if the value from the project's .env is not wanted, unset it, for every environment of the project on this server:\n" +
+		"devopsy: | $ devopsy @prod --vars-project unset DB_BUFFER\n" +
+		"devopsy: warning: REGION in the release's config (defaults in config.yaml) has no effect on @prod: the value from shared/.env overrides it\n" +
+		"devopsy: | if the value from shared/.env is not wanted, unset it:\n" +
+		"devopsy: | $ devopsy @prod --vars unset REGION\n"
+	for _, args := range [][]string{{"@prod", "--reload"}, {"@prod", "--release"}, {"@prod", "--reload"}} {
+		out, code := s.run(nil, args...)
+		if code != 0 || !strings.Contains(out, hidden) || strings.Count(out, "has no effect on") != 2 {
+			t.Errorf("%v (%d), want the config's two hidden values said:\n%s", args, code, out)
+		}
+		if strings.Contains(out, "384M-server") || strings.Contains(out, "256M-config") {
+			t.Errorf("%v says a secret's value:\n%s", args, out)
+		}
+	}
+	// Each hint followed: nothing hidden, nothing said.
+	set("", "@prod", "--vars-project", "unset", "DB_BUFFER")
+	set("", "@prod", "--vars", "unset", "REGION")
+	if out, code := s.run(nil, "@prod", "--reload"); code != 0 || strings.Contains(out, "has no effect on") {
+		t.Errorf("a reload once the files no longer set them (%d):\n%s", code, out)
+	}
+}

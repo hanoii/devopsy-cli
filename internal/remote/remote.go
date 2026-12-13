@@ -17,6 +17,7 @@ package remote
 import (
 	"cmp"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
@@ -25,6 +26,22 @@ import (
 )
 
 // A release's directory, releases/<id>, holds the project as uploaded in
+// TargetWhereLines are the lines devopsy writes itself into a release's TargetEnvFile about
+// where it runs, which a restore takes from the current release, never the snapshot's (an
+// imported snapshot names another server), and TargetCommitLine the commit released, which a
+// restore keeps from its snapshot. Together they are devopsy's own lines there
+// (TargetOwnLine): every other line above the imports is the config's.
+var TargetWhereLines = []string{"COMPOSE_PROJECT_NAME", "DEVOPSY_PROJECT", "DEVOPSY_INSTANCE", "DEVOPSY_ENVIRONMENT", "DEVOPSY_TARGET", "DEVOPSY_PARENT", "DEVOPSY_PARENT_TARGET"}
+
+// TargetCommitLine is the commit a release was made from, in its TargetEnvFile.
+const TargetCommitLine = "DEVOPSY_RELEASE_COMMIT"
+
+// TargetOwnLine says whether name is one of the lines devopsy writes itself into a release's
+// TargetEnvFile, by its name: a config env that sets one is taken for devopsy's.
+func TargetOwnLine(name string) bool {
+	return name == TargetCommitLine || slices.Contains(TargetWhereLines, name)
+}
+
 // CodeDir, where current points and the commands run, and devopsy's own
 // files beside it, never in the project's tree: a build context sees only
 // the project.
