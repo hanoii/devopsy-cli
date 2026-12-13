@@ -1201,8 +1201,12 @@ func resolveSnapshots(k *SnapshotKind, s SnapshotSetting) SnapshotSetting {
 type Config struct {
 	// Project is nil outside a project or without config.yaml.
 	Project *Project
-	// Environments by key, names and patterns, defaults applied.
+	// Environments by key, names and patterns, defaults applied (layered).
 	Environments map[string]*Target
+	// defined are the environments by key as the files define them, the local file's over
+	// the project's, before defaults: what a target resolves from (resolveTarget). nil for
+	// an alias without source, which has no config.
+	defined map[string]*Target
 	// Defaults is defaults:, merged over the files; nil without one. A
 	// local --release runs its release steps.
 	Defaults *Target
@@ -1224,7 +1228,7 @@ func LoadConfig(projectDir string) (*Config, error) {
 
 // loadConfig is LoadConfig reading the project's files named, in order.
 func loadConfig(projectDir string, names ...string) (*Config, error) {
-	c := &Config{Environments: map[string]*Target{}, Aliases: map[string]Alias{}}
+	c := &Config{Environments: map[string]*Target{}, defined: map[string]*Target{}, Aliases: map[string]Alias{}}
 	if file := UserConfigFile(); file != "" {
 		f, err := readConfigFile(file, true)
 		if err != nil && !os.IsNotExist(err) {
@@ -1271,22 +1275,30 @@ func loadConfig(projectDir string, names ...string) (*Config, error) {
 			defaults = mergeDefaults(defaults, f.defaults, f.defaultsNulls)
 		}
 		for n, t := range f.environments {
-			if prev := c.Environments[n]; prev != nil {
+			if prev := c.defined[n]; prev != nil {
 				t = mergeEnvironment(prev, t)
 			}
-			c.Environments[n] = t
+			c.defined[n] = t
 		}
 	}
 	c.Defaults = defaults
-	if defaults != nil {
-		for n, t := range c.Environments {
-			c.Environments[n] = mergeDefaults(defaults, t, t.nulls)
-		}
+	for n, t := range c.defined {
+		c.Environments[n] = c.layered(t)
 	}
 	if err := validateParents(c.Environments); err != nil {
 		return nil, err
 	}
 	return c, nil
+}
+
+// layered is what t, an environment as the files define it (defined), comes to in c: its own
+// keys over the config's defaults:. The one layering, loadConfig's for Environments and a
+// target's (resolveTarget).
+func (c *Config) layered(t *Target) *Target {
+	if c.Defaults == nil {
+		return t
+	}
+	return mergeDefaults(c.Defaults, t, t.nulls)
 }
 
 // validateParents checks each environment's parent: a concrete environment
@@ -1954,8 +1966,8 @@ func loadTarget(projectDir, addr string, projectEnv func(string) (string, bool),
 			alias, aliasName = &al, addr
 		}
 	}
-	project := c.Project
-	envs := c.Environments
+	// The config the target resolves in: the checkout's, or an alias's.
+	in := c
 	if alias != nil {
 		if err := braceErrorBy(alias.To, "write"); err != nil {
 			return nil, fmt.Errorf("alias %s: %w", aliasName, err)
@@ -1966,7 +1978,7 @@ func loadTarget(projectDir, addr string, projectEnv func(string) (string, bool),
 		// An alias's instance is its to:'s, never DEVOPSY_INSTANCE's.
 		a.instanceSet = true
 		projectEnv = nil
-		project, envs = nil, nil
+		in = &Config{}
 		switch {
 		case alias.Source != "":
 			src := &Target{Source: alias.Source}
@@ -1977,13 +1989,13 @@ func loadTarget(projectDir, addr string, projectEnv func(string) (string, bool),
 			if sc.Project == nil || sc.Project.Name == "" {
 				return nil, fmt.Errorf("alias %s: its source, %s, has no project: in .devopsy/config.yaml", aliasName, alias.Source)
 			}
-			project, envs = sc.Project, sc.Environments
+			in = sc
 		case alias.Project != "":
 			if !nameRe.MatchString(alias.Project) {
 				return nil, fmt.Errorf("alias %s: project: lowercase letters, digits and -", aliasName)
 			}
-			// No config to say: the project has instances when to: names one.
-			project = &Project{Name: alias.Project, Instances: a.instance != ""}
+			// No config to say: the project alone, with instances when to: names one.
+			in = &Config{Project: &Project{Name: alias.Project, Instances: a.instance != ""}}
 		default:
 			return nil, fmt.Errorf("alias %s: needs source: (the project's checkout) or project: (its name)", aliasName)
 		}
@@ -1996,13 +2008,13 @@ func loadTarget(projectDir, addr string, projectEnv func(string) (string, bool),
 		case !bare:
 			// With a server or an instance it can only be an environment's: none by its grammar.
 			return nil, &AddressError{err}
-		case project != nil && project.Name != "":
+		case in.Project != nil && in.Project.Name != "":
 			// A bare name could be an alias's: one that names nothing configured.
 			return nil, &NoEnvironmentError{err}
 		}
 		// Bare, with no project: the next says it is no alias either.
 	}
-	if project == nil || project.Name == "" {
+	if project := in.Project; project == nil || project.Name == "" {
 		if projectDir == "" && alias == nil {
 			names := make([]string, 0, len(c.Aliases))
 			for n := range c.Aliases {
@@ -2018,7 +2030,7 @@ func loadTarget(projectDir, addr string, projectEnv func(string) (string, bool),
 		return nil, fmt.Errorf("set project: (its name on servers) in %s", filepath.Join(projectDir, ConfigFile))
 	}
 
-	t, err := resolveTarget(project, envs, a, addr, alias, aliasName, projectEnv, strict, false)
+	t, err := resolveTarget(in, a, addr, alias, aliasName, projectEnv, strict, false)
 	if err != nil {
 		return nil, err
 	}
@@ -2029,7 +2041,7 @@ func loadTarget(projectDir, addr string, projectEnv func(string) (string, bool),
 	// when it cannot be resolved.
 	if t.Parent != "" {
 		pa := address{env: t.Parent, instance: t.Instance, instanceSet: true}
-		p, err := resolveTarget(project, envs, pa, pa.instance+"/"+pa.env, alias, aliasName, projectEnv, strict, true)
+		p, err := resolveTarget(in, pa, pa.instance+"/"+pa.env, alias, aliasName, projectEnv, strict, true)
 		if err != nil && strict {
 			t.ParentErr = fmt.Errorf("environment %s: parent %s: %w", t.Name, t.Parent, err)
 			if ns := (noParentServer{}); errors.As(err, &ns) {
@@ -2048,11 +2060,12 @@ func loadTarget(projectDir, addr string, projectEnv func(string) (string, bool),
 // sentence about the child.
 type noParentServer struct{ *report.Failure }
 
-// resolveTarget resolves address a of project, whose environments are envs
-// (nil for an alias without source), for loadTarget; addr is how errors
+// resolveTarget resolves address a in c, the config of its project (the project alone, with
+// no environments defined, for an alias without source), for loadTarget; addr is how errors
 // show it. A parent's server comes from its variables only, never from
 // its child's: a guess would copy the wrong data.
-func resolveTarget(project *Project, envs map[string]*Target, a address, addr string, alias *Alias, aliasName string, projectEnv func(string) (string, bool), strict, parent bool) (*Target, error) {
+func resolveTarget(c *Config, a address, addr string, alias *Alias, aliasName string, projectEnv func(string) (string, bool), strict, parent bool) (*Target, error) {
+	project, envs := c.Project, c.defined
 	// The environment: defined, or matched by a pattern. An alias without
 	// source has no config: any environment, nothing to release.
 	var t Target
@@ -2072,7 +2085,7 @@ func resolveTarget(project *Project, envs map[string]*Target, a address, addr st
 			}
 			return nil, &NoEnvironmentError{fmt.Errorf("no environment %q in %s (environments: %s)", a.env, filepath.Join(project.Dir, ConfigFile), strings.Join(names, ", "))}
 		}
-		t = *found
+		t = *c.layered(found)
 		t.Pattern = pattern
 	}
 	t.Name = a.env
