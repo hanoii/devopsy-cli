@@ -225,9 +225,21 @@ prev=${prev%/` + CodeDir + `}; rb_from=$prev
 	// release it left. A rollback finishes it (below); a release or a
 	// restore leaves it as it is, marking that release rolled back as
 	// the rollback would have.
+	var noneLeft []string
+	for _, word := range kindWords(
+		// Never: a release marks no release rolled back.
+		forRelease(false),
+		// Cut past its switch, it has yet to mark the release it left, which it does at its
+		// end (complete).
+		forRollback(true),
+		// Never: a restore marks no release rolled back, and a rollback after it goes back to
+		// the one it left.
+		forRestore(false)) {
+		noneLeft = append(noneLeft, `[ "$ra_kind" != `+word+` ]`)
+	}
 	s += `read_activating || true
 cut_from=$ra_from
-if [ "$ra_kind" != rollback ] || [ "releases/$ra_id" != "$prev" ] || [ ! -d "$base/releases/${cut_from:-.}" ]; then cut_from=; fi
+if ` + strings.Join(noneLeft, " && ") + ` || [ "releases/$ra_id" != "$prev" ] || [ ! -d "$base/releases/${cut_from:-.}" ]; then cut_from=; fi
 `
 	leftMarked := `if [ -n "$cut_from" ] && [ ! -e "$base/releases/$cut_from/` + RolledBackFile + `" ]; then
   : >"$base/releases/$cut_from/` + RolledBackFile + `"

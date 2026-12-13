@@ -110,19 +110,14 @@ const activatingRestart = "restart"
 // run step it may have skipped has run. The data's restore
 // mark (SyncIncompleteFile) is another file, never touched here.
 func clearCut(id string) string {
-	var cleared []string
-	for _, k := range activationKinds {
-		if byKind(k,
-			// The run step it may have skipped is its release's, which just ran.
-			forRelease(true),
-			// Never: a cut rollback stays, finished only by a --rollback, which also marks
-			// the release it left.
-			forRollback(false),
-			// As a release: its release's own run step is the one it may have skipped.
-			forRestore(true)) {
-			cleared = append(cleared, k.word())
-		}
-	}
+	cleared := kindWords(
+		// The run step it may have skipped is its release's, which just ran.
+		forRelease(true),
+		// Never: a cut rollback stays, finished only by a --rollback, which also marks
+		// the release it left.
+		forRollback(false),
+		// As a release: its release's own run step is the one it may have skipped.
+		forRestore(true))
 	// A restart's too: the release restarted is current, and its run step just ran.
 	cleared = append(cleared, activatingRestart)
 	return `if read_activating && [ "$ra_id" = ` + id + ` ]; then
@@ -163,13 +158,13 @@ func (a *Activating) Cut(ref, releaseRef string, syncPartial bool) (what string,
 		again = report.Fix("finish it with a sync:", "devopsy @"+ref+" --sync")
 	}
 	fix = again
-	if k, ok := kindByWord(a.Kind); ok {
-		fix = byKind(k,
-			forRelease(again),
-			// Only a rollback finishes it: it marks the release it left.
-			forRollback(report.Fix("finish it:", "devopsy @"+ref+" --rollback")),
-			// The restore again, from its snapshot.
-			forRestore(report.Fix("run it again:", "devopsy @"+ref+" --snapshots restore "+a.Snapshot)))
+	if own, ok := byKindWord(a.Kind,
+		forRelease(again),
+		// Only a rollback finishes it: it marks the release it left.
+		forRollback(report.Fix("finish it:", "devopsy @"+ref+" --rollback")),
+		// The restore again, from its snapshot.
+		forRestore(report.Fix("run it again:", "devopsy @"+ref+" --snapshots restore "+a.Snapshot))); ok {
+		fix = own
 	}
 	if a.Kind == activatingRestart {
 		// A failed run step's way back: current restarted.

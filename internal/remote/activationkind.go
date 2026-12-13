@@ -22,7 +22,7 @@ const (
 )
 
 // activationKinds are the kinds, for a reader of a kind's word that an activation left on a
-// server (ActivatingFile).
+// server (ActivatingFile): kindWords, byKindWord.
 var activationKinds = []activationKind{kindRelease, kindRollback, kindRestore}
 
 // releaseAnswer, rollbackAnswer and restoreAnswer are one kind's answer to a question every
@@ -59,16 +59,29 @@ func (k activationKind) word() string {
 	return byKind(k, forRelease(activity.KindRelease), forRollback(activity.KindRollback), forRestore(activity.KindRestore))
 }
 
-// kindByWord is the kind word names (activationKind.word), false for any other word, with the
-// zero value, which is no kind and byKind panics on: a mark read from a server holds whatever
-// was written there, and a caller that does not ask gets no kind's answer for it.
-func kindByWord(word string) (activationKind, bool) {
+// kindWords is the words of the kinds that answer true, in the kinds' order, for a script that
+// tells the kind its mark holds (read_activating's ra_kind) apart: a kind added answers there
+// too, or the site does not compile.
+func kindWords(release releaseAnswer[bool], rollback rollbackAnswer[bool], restore restoreAnswer[bool]) []string {
+	var words []string
 	for _, k := range activationKinds {
-		if k.word() == word {
-			return k, true
+		if byKind(k, release, rollback, restore) {
+			words = append(words, k.word())
 		}
 	}
-	return 0, false
+	return words
+}
+
+// byKindWord is byKind for the kind word names (activationKind.word), false with no answer for
+// any other word: a mark read from a server holds whatever was written there, and its reader
+// says what such a word gets.
+func byKindWord[T any](word string, release releaseAnswer[T], rollback rollbackAnswer[T], restore restoreAnswer[T]) (answer T, ok bool) {
+	for _, k := range activationKinds {
+		if k.word() == word {
+			return byKind(k, release, rollback, restore), true
+		}
+	}
+	return answer, false
 }
 
 // ActivateScript is a release's activation (activateScript): release id, uploaded, made
