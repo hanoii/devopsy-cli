@@ -234,6 +234,15 @@ func (s Session) In(name, address string) Session {
 	return s
 }
 
+// SessionIn is the session a devopsy runs in, read from getenv, for a hint about the
+// environment whose release the project at projectDir (its .devopsy/) is in (SessionFrom,
+// In, ReleaseNames): the one reading of a session for a hint. getenv is the caller's
+// environment, the session's own, never one a project's or a server's files loaded into: a
+// file setting a session's variable would put its own address in a command offered.
+func SessionIn(projectDir string, getenv func(string) string) Session {
+	return SessionFrom(getenv).In(ReleaseNames(projectDir))
+}
+
 // ReleaseNames reads, for the project at projectDir (its .devopsy/), its release's compose
 // name and DEVOPSY_TARGET from the release's own file (TargetEnvFile), never from the
 // environment, which a session opened elsewhere set; both "" when it is no release.

@@ -11,7 +11,7 @@ an existing file alone. `devopsy --debug schema` documents every key.
 
 ```yaml
 project: shop                   # its name on servers: required
-instances: true                 # optional: every target names an instance; default false: none does
+instances: true                 # optional: every target names an instance, with true or a map (Instances, below); default false: none does
 releases: {keep: 5}             # optional: releases kept per environment (live ones)
 secrets: [DB_PASSWORD, "*_TOKEN"]  # optional: variables whose values devopsy masks
 public: [SORT_KEY]              # optional: secret-like names that are not secrets
@@ -51,6 +51,8 @@ How the keys combine:
   <n>}` sets a count for release snapshots left off (not beside its own
   `enabled: false`), and `devopsy --debug environments` shows each kind
   as it applies.
+- An instance's `env`, under `instances:`, goes between `defaults:`' `env`
+  and the environment's own (Instances, below).
 - An environment's name, like a project's and an instance's, is lowercase
   letters and digits with single `-` between them: a compose name
   lowercases it, so two names differing only in case would be one set of
@@ -60,10 +62,12 @@ How the keys combine:
   characters (`"*"` matches any name). An exact name wins over a pattern,
   then the pattern with the most literal characters.
 - `.devopsy/config.local.yaml`, never committed or uploaded, is read over
-  `config.yaml` on one machine. Its `defaults:` and each of its
-  environments merge over the project's of the same name, the way
-  `defaults:` merge into environments, so it changes a key and keeps the
-  rest; `parent: ~` there removes a parent.
+  `config.yaml` on one machine. Its `defaults:`, each of its
+  environments and each instance under its `instances:` merge over the
+  project's of the same name, the way `defaults:` merge into
+  environments, so it changes a key and keeps the rest; `parent: ~` there
+  removes a parent. `instances: true` there leaves the project's map as
+  it is, and `instances: false` turns instances off on that machine.
 
 ## Targets
 
@@ -103,14 +107,39 @@ the same forms, a port included (`DEVOPSY_SERVER=devopsy@vm1:5369`).
 
 ## Instances
 
-Instances are opt in. In a project with `instances: true`, every target
-names one, by the address, `DEVOPSY_INSTANCE` or an alias's `to:`. Any
-other project refuses them, so a project's environments on a server all
-have instances, or none do.
+Instances are opt in. In a project whose `instances:` is `true` or a map,
+every target names one, by the address, `DEVOPSY_INSTANCE` or an alias's
+`to:`. Any other project refuses them, so a project's environments on a
+server all have instances, or none do.
 
-The project does not list its instances, and any name works (lowercase,
-digits, `-`). The first release of an instance the server lacks asks
-before creating it (`--release --yes` in CI).
+The project does not list its instances: any name works (lowercase,
+digits, `-`), with `true` and with a map alike. The first release of an
+instance the server lacks asks before creating it (`--release --yes` in
+CI).
+
+A map gives an instance variables of its own, in every environment of
+that instance:
+
+```yaml
+instances:
+  b:
+    env:
+      SITE_ID: "2"
+      DB_BUFFER: 192M
+```
+
+- A key is an instance's name, never a pattern, and its entry takes
+  `env:` alone. An instance the map leaves out takes nothing from it, and
+  `true` is a map with no entries.
+- An environment takes `defaults:`' `env`, then its instance's, then its
+  own, each changing the keys it sets: `@b/prod` gets `DB_BUFFER` from
+  `environments: prod` when prod sets it, else from `instances: b`, else
+  from `defaults:`.
+- `""` sets an empty value. `~` in an instance's `env` removes the key
+  `defaults:` set, and in an environment's `env` the key `defaults:` or
+  the instance set.
+- `devopsy --debug environments <target>` shows each variable with
+  where it is set.
 
 ## Where an environment lives
 
@@ -157,9 +186,20 @@ first:
 5. the release's `devopsy-target.env`, written from the config, with
    `COMPOSE_PROJECT_NAME`, `DEVOPSY_PROJECT`, `DEVOPSY_INSTANCE`,
    `DEVOPSY_ENVIRONMENT`, `DEVOPSY_TARGET` and `DEVOPSY_RELEASE_COMMIT`
-   (and a child's `DEVOPSY_PARENT` and `DEVOPSY_PARENT_TARGET`).
+   (and a child's `DEVOPSY_PARENT` and `DEVOPSY_PARENT_TARGET`). A
+   comment above each of the config's variables names the key that set
+   it (`# From instances: b in config.yaml`).
 
 A rollback brings back its release's `devopsy-target.env`.
+
+The first four files win over the config, so a variable the config sets
+has no effect where one of them sets it to another value. devopsy warns
+of each such variable at every release, rollback, full restore and
+reload, and goes on. The warning names the key that set the variable in
+the config and the files that override it, and says how to remove each
+file's value, in case it is not wanted. An unset in the instance's or
+the project's `.env` reaches every environment of that instance or
+project on the server.
 
 Over all of them, the server's devopsy sets the uids an environment's
 containers run as, so its compose files can read them (`user:
@@ -188,7 +228,9 @@ devopsy @vm1 --vars-project set SHARED_KEY        # the project's .env on vm1
 `--vars` lists the environment's own file. `--vars get` prints on stdout
 the value the environment gets, wherever it is defined (inherited, the
 instance's or the project's, from `devopsy-target.env`, imported or
-computed, as `--env` shows it), and says where it comes from.
+computed, as `--env` shows it), and says where it comes from. For a value
+from the config, it also names the key that set it
+(`environments: prod in config.yaml`).
 
 An edit changes only its flag's file, and devopsy says how the other
 files affect it:

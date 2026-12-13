@@ -391,8 +391,9 @@ devopsy @vm1:prod --debug env         # the release's variables, traced there
 definition in use first, then every one it overrides, with its value, in
 order of precedence. It names each source: the caller's environment,
 each `.env` file (on a server with what it links to, like `shared/.env`),
-`devopsy-target.env` and what the release imported into it, what devopsy
-sets itself, and what the env capability computed. Secrets are masked as
+`devopsy-target.env` (for a variable from the config, with the key that
+set it) and what the release imported into it, what devopsy sets itself,
+and what the env capability computed. Secrets are masked as
 above unless `--show`. For a target, the caller's environment is the
 server's SSH session plus the target's `COMPOSE_PROJECT_NAME`, which
 devopsy sends.

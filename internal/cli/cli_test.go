@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"syscall"
@@ -674,7 +675,7 @@ func TestBuildLevelsPrecedence(t *testing.T) {
 		"instance.env": "K1=instance\nK2=instance\nK3=instance\n",
 		"project.env":  "K1=project\nK2=project\nK3=project\nK4=project\n",
 		"parent.env":   "# devopsy: copied from vm1:prod's instance and project .env\nK1=parent\nK5=parent\nK7=parent\n",
-		"target.env":   "DEVOPSY_ENVIRONMENT=dev\nK1=target\nK5=target\nK6=target\n",
+		"target.env":   "DEVOPSY_ENVIRONMENT=dev\nK1=target\n# From defaults in config.yaml\nK5=target\n# From environments: dev in config.yaml\n\nK6=target\n" + ImportedMarker + "\n# From instances: b in config.yaml\nK8=imported\n",
 	})
 	plan, err := build(root, []string{"ps"}, nil)
 	if err != nil {
@@ -704,6 +705,80 @@ func TestBuildLevelsPrecedence(t *testing.T) {
 	}
 	if defs := tr.Lookup("K1"); len(defs) != 5 || defs[4].Level != LevelTarget {
 		t.Errorf("K1's definitions: %+v", defs)
+	}
+	// A line the release has from the config carries where the config sets it, the comment
+	// right over it: none for a line with no comment, for one a blank line parts from its
+	// comment, or for an import.
+	out, err = EnvTrace(root, nil, []string{"K1", "K5", "K6", "K8"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tr, err = ParseEnvTrace(out); err != nil {
+		t.Fatal(err)
+	}
+	for k, origin := range map[string]string{"K1": "", "K5": "defaults in config.yaml", "K6": "", "K8": ""} {
+		defs := tr.Lookup(k)
+		if len(defs) == 0 || defs[len(defs)-1].Origin != origin {
+			t.Errorf("%s's origin in the trace: %+v, want %q", k, defs, origin)
+		}
+	}
+}
+
+// A value the release has from the config is hidden when a server file's definition comes
+// before it and the nearest of them holds another value: named with where the config sets it
+// and every such file that holds another value, nearest first, by their levels alone, in key
+// order. A file holding the config's own value is never said, nor named beside one that is:
+// its unset would take a value away for nothing. Nor are the session's environment, an
+// import, one of devopsy's own lines, or a variable the release's file does not set.
+func TestHiddenConfig(t *testing.T) {
+	t.Parallel()
+	file := func(name, value string) EnvDef {
+		return EnvDef{Kind: EnvFile, Source: "/srv/shop/" + name, Value: value}
+	}
+	own, inherit, instance, project := func(v string) EnvDef { return file("prod/shared/.env", v) }, func(v string) EnvDef { return file("prod/shared/inherit.env", v) },
+		func(v string) EnvDef { return file("prod/current/.devopsy/instance.env", v) }, func(v string) EnvDef { return file("prod/current/.devopsy/project.env", v) }
+	config := func(v, origin string) EnvDef {
+		d := file("prod/releases/1/devopsy-target.env", v)
+		d.Origin = origin
+		return d
+	}
+	imported := EnvDef{Kind: EnvImported, Source: "/srv/shop/prod/releases/1/devopsy-target.env", Value: "x"}
+	caller := EnvDef{Kind: EnvCaller, Value: "session"}
+	defs := map[string][]EnvDef{
+		"A_PROJECT":              {project("server"), config("config", "instances: b in config.yaml")},
+		"B_SAME":                 {project("config"), config("config", "defaults in config.yaml")},
+		"C_NEAREST_SAME":         {own("config"), project("server"), config("config", "defaults in config.yaml")},
+		"D_FARTHER_SAME":         {own("server"), project("config"), config("config", "environments: prod in config.yaml")},
+		"E_EVERY_FILE":           {own("1"), inherit("2"), instance("3"), project("4"), config("config", "defaults in config.yaml")},
+		"E_MIDDLE_SAME":          {own("1"), inherit("config"), instance("3"), project("config"), config("config", "defaults in config.yaml")},
+		"F_NO_ORIGIN":            {instance("server"), config("config", "")},
+		"G_SESSION":              {caller, config("config", "defaults in config.yaml")},
+		"H_SESSION_TOO":          {caller, own("server"), config("config", "defaults in config.yaml")},
+		"I_IMPORTED":             {project("server"), imported},
+		"J_NOT_SET":              {project("server")},
+		"K_EMPTIED":              {own(""), config("config", "defaults in config.yaml")},
+		"DEVOPSY_TARGET":         {project("elsewhere"), config("vm1:prod", "")},
+		"DEVOPSY_RELEASE_COMMIT": {own("pinned"), config("0123abc", "")},
+	}
+	levels := func(ls ...string) []EnvTracedDef {
+		var out []EnvTracedDef
+		for _, l := range ls {
+			out = append(out, EnvTracedDef{Level: l})
+		}
+		return out
+	}
+	want := []ConfigHidden{
+		{"A_PROJECT", "instances: b in config.yaml", levels(LevelProject)},
+		{"D_FARTHER_SAME", "environments: prod in config.yaml", levels(LevelEnv)},
+		{"E_EVERY_FILE", "defaults in config.yaml", levels(LevelEnv, LevelInherit, LevelInstance, LevelProject)},
+		{"E_MIDDLE_SAME", "defaults in config.yaml", levels(LevelEnv, LevelInstance)},
+		{"F_NO_ORIGIN", "", levels(LevelInstance)},
+		{"H_SESSION_TOO", "defaults in config.yaml", levels(LevelEnv)},
+		{"K_EMPTIED", "defaults in config.yaml", levels(LevelEnv)},
+	}
+	got := hiddenConfig(slices.Collect(maps.Keys(defs)), func(k string) []EnvDef { return defs[k] })
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("the config's hidden values:\n%+v\nwant:\n%+v", got, want)
 	}
 }
 
@@ -1046,5 +1121,41 @@ func TestProjectLinkOfAnothersRefused(t *testing.T) {
 	}
 	if !strings.Contains(string(out), "refused=true") {
 		t.Errorf("a .devopsy that is another user's link to root's directory is taken for root's:\n%s", out)
+	}
+}
+
+// What a release needs of the server's devopsy for its project, beside its scripts' own needs:
+// the uids when its compose files read one, and instances: as a map when the config.yaml it
+// carries writes one, an empty one included. true is no map, and a map in config.local.yaml
+// alone is not released, so neither needs it.
+func TestProjectNeeds(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		config, local, names string
+		want                 []string
+	}{
+		"a map":                       {config: "instances:\n  site1:\n    env: {SIZE: big}\n", want: []string{remote.InstanceEnvFeature}},
+		"an empty map":                {config: "instances: {}\n", want: []string{remote.InstanceEnvFeature}},
+		"true":                        {config: "instances: true\n"},
+		"no instances":                {},
+		"a map in the local file":     {config: "instances: true\n", local: "instances:\n  site1:\n    env: {SIZE: big}\n"},
+		"a map and a uid":             {config: "instances: {}\n", names: "A DEVOPSY_UID", want: []string{remote.UIDsFeature, remote.InstanceEnvFeature}},
+		"a uid alone":                 {names: "DEVOPSY_PROJECT_UID", want: []string{remote.UIDsFeature}},
+		"a map the local file undoes": {config: "instances: {}\n", local: "instances: false\n", want: []string{remote.InstanceEnvFeature}},
+	} {
+		files := map[string]string{"compose.yaml": "services: {}\n", remote.ConfigFile: "project: shop\n" + c.config + "environments:\n  prod: {}\n"}
+		if c.local != "" {
+			files[remote.LocalConfigFile] = c.local
+		}
+		root := project(t, "shop", files)
+		got, err := ProjectNeeds(filepath.Join(root, ProjectDirName), strings.Fields(c.names))
+		if err != nil || !slices.Equal(got, c.want) {
+			t.Errorf("%s: %v %v, want %v", name, got, err, c.want)
+		}
+	}
+	// A config that does not read is the release's error, never a release that needs nothing.
+	root := project(t, "shop", map[string]string{"compose.yaml": "services: {}\n", remote.ConfigFile: "project: shop\ninstances: [a]\n"})
+	if _, err := ProjectNeeds(filepath.Join(root, ProjectDirName), nil); err == nil {
+		t.Error("a config that does not read: no error")
 	}
 }

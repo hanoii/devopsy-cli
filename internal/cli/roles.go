@@ -469,6 +469,33 @@ func writeReloadTarget(targetEnv string, lines []string) error {
 	return os.WriteFile(pending, []byte(own), fi.Mode().Perm())
 }
 
+// OriginMarker starts the comment over a line a release's target.env has from the config, the
+// words after it where the config sets it (remote.OriginWords): what the loader reads into
+// the line's definition (EnvDef.Origin), so whatever names the value names the key that set it.
+const OriginMarker = "# From "
+
+// OriginLine is the comment over a config line whose origin's words are origin.
+func OriginLine(origin string) string { return OriginMarker + origin }
+
+// targetOrigins are the origins of the lines own holds, a release's target.env above
+// ImportedMarker, by key: each OriginMarker comment's words, for the line right under it, a
+// value never reaching a second line (DotenvLine).
+func targetOrigins(own string) map[string]string {
+	origins := map[string]string{}
+	pending := ""
+	for _, line := range strings.Split(own, "\n") {
+		if o, ok := strings.CutPrefix(line, OriginMarker); ok {
+			pending = strings.TrimSpace(o)
+			continue
+		}
+		if k, _, ok := strings.Cut(line, "="); ok && pending != "" {
+			origins[strings.TrimSpace(k)] = pending
+		}
+		pending = ""
+	}
+	return origins
+}
+
 // ImportedMarker starts the imported lines in a release's target.env.
 const ImportedMarker = "# Imported at release (devopsy.import labels)."
 

@@ -491,9 +491,19 @@ func (a *activation) checks() string {
 		// Its own steps (stepsWord).
 		forRestore(ownPrepare))
 
-	// 3. The variables compose requires (--missing-vars), never found missing once live.
+	// 3. The variables compose requires (--missing-vars), never found missing once live. Once
+	// it passes, the check also warns of each value the release's file has from the config
+	// that the server's files hide (cli.sayHiddenConfig), against those files as this
+	// activation reads them: each kind answers with the check, so each says it, and a kind
+	// that had to stay silent would answer so here, the check never told the kind.
 	missing := checked(checkCall(a.project, []string{"--missing-vars"}))
-	s += byKind(a.kind, forRelease(missing), forRollback(missing), forRestore(missing))
+	s += byKind(a.kind,
+		// The config's lines as this release just wrote them.
+		forRelease(missing),
+		// The config's lines as its older release wrote them.
+		forRollback(missing),
+		// The snapshot's config lines, against the variables the restore brings.
+		forRestore(missing))
 
 	// 4. Its names (--check-names): another environment's compose project of the same name, or
 	// a network the project names that another project owns already, which they would share

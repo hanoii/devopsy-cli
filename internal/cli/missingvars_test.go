@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/uids"
 )
@@ -280,6 +281,42 @@ func TestComposeWordsMaskSecretsOfSeveralLines(t *testing.T) {
 			}
 		} else if err != nil && strings.Contains(err.Error(), "of-the-key") {
 			t.Errorf("%s: a line of the secret in the check's error: %v", c.name, err)
+		}
+	}
+}
+
+// A command the check offers names the environment by the session's address, the session's
+// own variables read from the caller's environment alone: a file of the project or the
+// server that sets them names nothing, or a file could put another address in a command an
+// operator copies. Without a session, the release's own address.
+func TestCheckOffersTheCallersSession(t *testing.T) {
+	t.Parallel()
+	said := "error while interpolating services.app.environment.[]: required variable TOKEN is missing a value: the token"
+	session := func(address string) []string {
+		return []string{remote.AddressEnv + "=" + address, remote.HintAddressEnv + "=" + address, remote.EnvironmentEnv + "=shop-prod"}
+	}
+	root := project(t, "shop", map[string]string{
+		"compose.yaml": minimalCompose,
+		"config.yaml":  "project: shop\n",
+		"target.env":   "COMPOSE_PROJECT_NAME='shop-prod'\nDEVOPSY_TARGET='vm1:prod'\n",
+		".env":         strings.Join(session("elsewhere:prod"), "\n") + "\n",
+		"bin/docker*":  fakeCompose(said, `{"TOKEN":{"Required":true}}`),
+	})
+	path := "PATH=" + filepath.Join(root, ProjectDirName, "bin") + ":/usr/bin:/bin"
+	for want, environ := range map[string][]string{
+		"devopsy @vm1:prod --vars set TOKEN": {path},
+		"devopsy @prod --vars set TOKEN":     append(session("prod"), path),
+	} {
+		p, err := loadProject(root, environ)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var failure *report.Failure
+		if err := missingVars(p); !errors.As(err, &failure) || len(failure.Remedies) != 1 {
+			t.Fatalf("%v, want a failure with its fix", err)
+		}
+		if got := failure.Remedies[0].Cmds; !slices.Equal(got, []string{want}) {
+			t.Errorf("the fix offers %q, want %q", got, want)
 		}
 	}
 }

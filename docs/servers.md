@@ -32,7 +32,7 @@ devopsy @vm2 --environments      # on one server
 `--environments` without a target asks each server that `DEVOPSY_SERVER`
 and the environments' `DEVOPSY_SERVER_<ENVIRONMENT>` name (from the
 caller's environment, then `.devopsy/.env`). It lists only the project's
-layout, `<instance>/<environment>` with `instances: true`, else
+layout, `<instance>/<environment>` for a project with instances, else
 `<environment>`.
 
 ## Server commands

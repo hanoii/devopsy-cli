@@ -11,15 +11,17 @@ import (
 // server refuses it before the upload.
 func TestProjectFeatures(t *testing.T) {
 	t.Parallel()
-	if !slices.Contains(strings.Fields(FeaturesList()), UIDsFeature) {
-		t.Errorf("%s is not reported: %s", UIDsFeature, FeaturesList())
-	}
-	also := append(NeedsOf("devopsy --say info x"), UIDsFeature)
-	if !slices.Contains(also, "say") || !slices.Contains(also, UIDsFeature) {
-		t.Errorf("needs %v", also)
-	}
-	if got := needsLine("true\n", also...); !strings.Contains(got, UIDsFeature) {
-		t.Errorf("the prelude's line %q lacks %s", got, UIDsFeature)
+	for _, feature := range []string{UIDsFeature, InstanceEnvFeature} {
+		if !slices.Contains(strings.Fields(FeaturesList()), feature) {
+			t.Errorf("%s is not reported: %s", feature, FeaturesList())
+		}
+		also := append(NeedsOf("devopsy --say info x"), feature)
+		if !slices.Contains(also, "say") || !slices.Contains(also, feature) {
+			t.Errorf("needs %v", also)
+		}
+		if got := needsLine("true\n", also...); !slices.Contains(strings.Fields(strings.Trim(strings.TrimPrefix(strings.TrimSpace(got), needsEnv+"="), "'")), feature) {
+			t.Errorf("the prelude's line %q lacks %s", got, feature)
+		}
 	}
 }
 

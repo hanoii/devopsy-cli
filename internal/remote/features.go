@@ -192,11 +192,17 @@ const ProjectUserDestroyFeature = "project-user-destroy"
 // upload.
 const UIDsFeature = "uids"
 
+// InstanceEnvFeature is the server's devopsy reading instances: as a map of instances and
+// their env in a release's config. No script calls it: a release needs it when its
+// config.yaml writes instances: as a map (InstancesMap, Call's AlsoNeeds), since an older
+// server's devopsy fails on that config in every command of the release, after the upload.
+const InstanceEnvFeature = "instance-env"
+
 // projectFeatures are named features a release needs for what its project
-// reads, never found in a script's text; sessionFeatures what every session
-// but a -t one needs (Call.Run).
+// reads or its config writes, never found in a script's text; sessionFeatures
+// what every session but a -t one needs (Call.Run).
 var (
-	projectFeatures = []string{UIDsFeature}
+	projectFeatures = []string{UIDsFeature, InstanceEnvFeature}
 	sessionFeatures = []string{ProvenLinesFeature}
 )
 

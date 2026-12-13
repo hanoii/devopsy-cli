@@ -31,15 +31,11 @@ import (
 // A restore on the server: a snapshot's release made, its tars checked, its data landed and
 // what it restored recorded.
 
-// devopsyTargetLines are the lines devopsy writes into a release's
-// devopsy-target.env about where it runs, which a restore takes from the
-// current release, never the snapshot's (an imported snapshot names
-// another server): the rest, the config's env and the commit, are the
-// snapshot's.
-var devopsyTargetLines = []string{"COMPOSE_PROJECT_NAME", "DEVOPSY_PROJECT", "DEVOPSY_INSTANCE", "DEVOPSY_ENVIRONMENT", "DEVOPSY_TARGET", "DEVOPSY_PARENT", "DEVOPSY_PARENT_TARGET"}
-
 // mergeTargetEnv is the restored release's devopsy-target.env: snap's
-// own lines but the ones devopsyTargetLines names, then current's of
+// own lines (the config's env and the commit) but the ones about where it
+// runs (remote.TargetWhereLines), each config line's
+// comment naming its origin kept with it (cli.OriginMarker) and dropped
+// with a line that is dropped, then current's of
 // those, and neither's imports: the restore reads its own before its
 // checks, as a release does (remote.PrepareScript), since the snapshot's
 // are another moment's or server's and the current release's another
@@ -54,13 +50,19 @@ func mergeTargetEnv(snap, current string) string {
 		return strings.TrimSpace(k)
 	}
 	var b strings.Builder
+	origin := ""
 	for _, l := range own(snap) {
-		if l != "" && !slices.Contains(devopsyTargetLines, key(l)) {
-			b.WriteString(l + "\n")
+		switch {
+		case strings.HasPrefix(l, cli.OriginMarker):
+			origin = l + "\n"
+			continue
+		case l != "" && !slices.Contains(remote.TargetWhereLines, key(l)):
+			b.WriteString(origin + l + "\n")
 		}
+		origin = ""
 	}
 	for _, l := range own(current) {
-		if slices.Contains(devopsyTargetLines, key(l)) {
+		if slices.Contains(remote.TargetWhereLines, key(l)) {
 			b.WriteString(l + "\n")
 		}
 	}

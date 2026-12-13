@@ -125,11 +125,11 @@ func runVars(t *remote.Target, flag string, args []string, lookup func(string) (
 				printServers(t, v+"\n")
 				return 0
 			}
-			v, where, ok := varsGet(args[0], vars, read, trace)
+			v, from, ok := varsGet(args[0], vars, read, trace)
 			if !ok {
 				return fail(fmt.Sprintf("%s is not set in @%s", args[0], targetRef(t)))
 			}
-			report.Info(fmt.Sprintf("%s: the value %s", args[0], levelSays(where, ownFile(file), traceParent(trace))))
+			report.Info(fmt.Sprintf("%s: the value %s", args[0], cli.LevelSays(from, ownFile(file), traceParent(trace))))
 			printServers(t, v+"\n")
 			return 0
 		}
@@ -472,9 +472,9 @@ func outcomeOf(t *remote.Target, a remote.Applied, edit cli.Edit) outcome {
 // level it was made: the keys to set again, to unset again and to set, every command
 // needed; none when no key brings it back, which the details say.
 func varsFix(t *remote.Target, level *remote.Level, e cli.Explained) []report.Remedy {
-	flag := "--vars"
+	flag := cli.VarsFlag(cli.LevelEnv)
 	if level != nil {
-		flag = "--vars-" + level.Name
+		flag = cli.VarsFlag(level.Name)
 	}
 	words, args := e.Fix(flag)
 	if len(args) == 0 {

@@ -289,7 +289,8 @@ func CheckMissing(cwd string, environ []string) (*Missing, error) {
 	return missingOf(p)
 }
 
-// missingVars is the hidden `devopsy --missing-vars`: nothing when every
+// missingVars is the hidden `devopsy --missing-vars`: nothing but a warning of each config
+// value the server's files hide (sayHiddenConfig) when every
 // required variable is set, else what is missing and the fix, failing.
 func missingVars(p *loadedProject) error {
 	m, err := missingOf(p)
@@ -301,6 +302,8 @@ func missingVars(p *loadedProject) error {
 		return &ExitError{Code: 1, Err: fmt.Errorf("--missing-vars: %w", err)}
 	}
 	if m == nil {
+		// Passed: what the config sets that the server's files hide, said every time.
+		sayHiddenConfig(p)
 		return &Output{}
 	}
 	// As --vars' follow-up words it, at the environment's own file, no edit known.
@@ -320,8 +323,7 @@ func missingVars(p *loadedProject) error {
 	}
 	fix := report.Fix(words + " in " + p.dotenvFile + or)
 	// On a server, the address the operator typed (the session's), else the release's.
-	lookup := func(k string) string { v, _ := p.env.Lookup(k); return v }
-	in := remote.SessionFrom(lookup).In(remote.ReleaseNames(p.dir))
+	in := p.session()
 	if in.Address != "" {
 		var cmds []report.Offered
 		for _, a := range args {

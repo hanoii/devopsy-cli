@@ -78,7 +78,10 @@ release before it goes live.
 - Variables: every variable compose requires (`${VAR:?message}`) must be
   set there, including those from the env capability. The failure lists
   the missing variables and the `--vars set` line. Generate secrets in
-  `prepare` so the check finds them, and name them in `secrets:`.
+  `prepare` so the check finds them, and name them in `secrets:`. When
+  it passes, it warns of each variable the config sets that a file on
+  the server overrides ([Variables on a
+  server](config.md#variables-on-a-server)).
 - Names: no containers of the release's compose project may come from
   another environment's directory. Names are joined with `-`, so
   instance `a-b` of `c` and instance `a` of `b-c` are both
@@ -513,7 +516,9 @@ changes nothing until everything is checked:
   as a release is, and on a release cut off past its switch, saying what
   finishes it;
 - the imports are read again, and compose's required variables, names
-  and mounts checked as before a release's switch;
+  and mounts checked as before a release's switch, with the same warning
+  of each variable the config sets that a file on the server overrides
+  ([Variables on a server](config.md#variables-on-a-server));
 - every service's image is checked: a reload runs the images the release
   fetched and never builds or pulls one. It refuses a variable that now
   names another image, changes a build argument (named, never its value)

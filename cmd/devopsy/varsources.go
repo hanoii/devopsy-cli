@@ -33,19 +33,20 @@ func runEnvTrace(cwd string, args []string) int {
 	return 0
 }
 
-// varsGet is --vars get's value of k and the level it comes from: the
+// varsGet is --vars get's value of k and the definition it comes from, its level and, for a
+// value the release has from the config, where the config sets it: the
 // environment's trace when it has one (what its commands get), else its
 // files nearest first (before its first release): its own, its inherited
 // variables, the instance's and the project's.
-func varsGet(k string, own map[string]string, read remote.VarsOutput, trace *cli.EnvTraced) (value, level string, ok bool) {
+func varsGet(k string, own map[string]string, read remote.VarsOutput, trace *cli.EnvTraced) (value string, from cli.EnvTracedDef, ok bool) {
 	if trace != nil {
 		if defs := trace.Lookup(k); len(defs) > 0 {
-			return string(defs[0].Value), defs[0].Level, true
+			return string(defs[0].Value), defs[0], true
 		}
-		return "", "", false
+		return "", from, false
 	}
 	if v, ok := own[k]; ok {
-		return v, cli.LevelEnv, true
+		return v, cli.EnvTracedDef{Level: cli.LevelEnv}, true
 	}
 	for _, l := range []string{cli.LevelInherit, cli.LevelInstance, cli.LevelProject} {
 		content, ok := read.Files[l]
@@ -57,10 +58,10 @@ func varsGet(k string, own map[string]string, read remote.VarsOutput, trace *cli
 			continue
 		}
 		if v, ok := vars[k]; ok {
-			return v, l, true
+			return v, cli.EnvTracedDef{Level: l}, true
 		}
 	}
-	return "", "", false
+	return "", from, false
 }
 
 // ownFile is how messages name the environment's own variables file:
@@ -80,49 +81,20 @@ func traceParent(trace *cli.EnvTraced) string {
 	return trace.Parent
 }
 
-// levelSays is where a value of level comes from, after "the value":
-// own is the environment's own file (ownFile), parent its parent's name.
-func levelSays(level, own, parent string) string {
-	switch level {
-	case cli.LevelEnv:
-		return "from " + own
-	case cli.LevelInherit:
-		if parent == "" {
-			return "inherited from its parent (shared/" + remote.InheritFile + ")"
-		}
-		return "inherited from " + parent + " (shared/" + remote.InheritFile + ")"
-	case cli.LevelInstance:
-		return "from the instance's .env"
-	case cli.LevelProject:
-		return "from the project's .env"
-	case cli.LevelTarget:
-		return "from the release's " + remote.TargetEnvFile + " (config.yaml)"
-	case cli.LevelImported:
-		return "imported by its release"
-	case cli.LevelComputed:
-		return "computed by the env capability"
-	case cli.LevelDevopsy:
-		return "set by devopsy"
-	case cli.LevelCaller:
-		return "from the session's environment"
-	}
-	return "from " + level
-}
-
 // sayLevels says, after a --vars set or unset (flag's level, nil for the
 // environment's own file), what the change means against the other
 // places that define its keys, from the traces the script printed (by
 // environment directory, remote.ParseVarsTraces). A set over another
 // value: a warning naming the value it overrides now, with the unset
 // that brings it back. A set that something nearer hides: a warning per
-// environment naming everything that overrides it, with the unsets that
-// let it through. An unset of the environment's own: the value it has
+// environment naming everything that overrides it (cli.HiddenValue). An unset of the environment's own: the value it has
 // now, if any. Never a value: names and levels only.
 func sayLevels(t *remote.Target, level *remote.Level, verb string, keys []string, own string, traces map[string]string) {
-	ours, flag, oursSays := cli.LevelEnv, "--vars", own
+	ours, oursSays := cli.LevelEnv, own
 	if level != nil {
-		ours, flag, oursSays = level.Name, "--vars-"+level.Name, "the "+level.Name+"'s .env"
+		ours, oursSays = level.Name, "the "+level.Name+"'s .env"
 	}
+	flag := cli.VarsFlag(ours)
 	// The target itself by its address as typed; another environment under the level by its
 	// server and path, which no one typed.
 	addr := func(dir string) string {
@@ -152,7 +124,7 @@ func sayLevels(t *remote.Target, level *remote.Level, verb string, keys []string
 			}
 			for _, dir := range dirs {
 				if defs := parsed[dir].Lookup(k); len(defs) > 0 {
-					report.Info(fmt.Sprintf("%s now has the value %s", k, levelSays(defs[0].Level, own, parsed[dir].Parent)))
+					report.Info(fmt.Sprintf("%s now has the value %s", k, cli.LevelSays(defs[0], own, parsed[dir].Parent)))
 				}
 			}
 			continue
@@ -165,9 +137,20 @@ func sayLevels(t *remote.Target, level *remote.Level, verb string, keys []string
 			i := slices.IndexFunc(defs, func(d cli.EnvTracedDef) bool { return d.Level == ours })
 			switch {
 			case i > 0:
-				sayHidden(k, oursSays, addr(dir), defs[:i], own, tr.Parent)
+				// The environment's own file, where a value of the environment's goes over an
+				// inherited one, when that file does not set it already: this set's own hint,
+				// before how the inherited value goes.
+				nearer := defs[:i]
+				hides := func(l string) bool {
+					return slices.ContainsFunc(nearer, func(d cli.EnvTracedDef) bool { return d.Level == l })
+				}
+				msg, hints := cli.HiddenValue(k, oursSays, "@"+addr(dir), report.Cmd("devopsy @"+addr(dir)+" --inherit"), nearer, own, tr.Parent)
+				if hides(cli.LevelInherit) && !hides(cli.LevelEnv) {
+					hints = append([]report.Remedy{report.Hint("to set it there instead, over the inherited value:", "devopsy @"+addr(dir)+" --vars set "+k)}, hints...)
+				}
+				report.Say(report.WarnLevel, msg, nil, hints...)
 			case i == 0 && len(defs) > 1:
-				over = append(over, overridden{addr(dir), levelSays(defs[1].Level, own, tr.Parent)})
+				over = append(over, overridden{addr(dir), cli.LevelSays(defs[1], own, tr.Parent)})
 			}
 		}
 		unset := "devopsy @" + targetRef(t) + " " + flag + " unset " + k
@@ -185,36 +168,4 @@ func sayLevels(t *remote.Target, level *remote.Level, verb string, keys []string
 			report.Say(report.WarnLevel, fmt.Sprintf("%s in %s overrides another value on %d environments", k, oursSays, len(over)), details, report.Hint("to use those values again:", unset))
 		}
 	}
-}
-
-// sayHidden warns that k, set in oursSays, has no effect on the
-// environment at addr, where nearer definitions override it (by
-// precedence). Its hints, when an inherited value hides it: the
-// environment's own file, where a value of the environment's goes over
-// the inherited one (when that file does not set it already), and how the
-// inherited value goes (the parent's inherit:, then --inherit).
-func sayHidden(k, oursSays, addr string, nearer []cli.EnvTracedDef, own, parent string) {
-	says := make([]string, 0, len(nearer))
-	inherited, owned := false, false
-	for _, d := range nearer {
-		says = append(says, "the value "+levelSays(d.Level, own, parent))
-		inherited = inherited || d.Level == cli.LevelInherit
-		owned = owned || d.Level == cli.LevelEnv
-	}
-	verb := "overrides"
-	if len(says) > 1 {
-		verb = "override"
-	}
-	var hints []report.Remedy
-	if inherited && !owned {
-		hints = []report.Remedy{report.Hint("to set it there instead, over the inherited value:", "devopsy @"+addr+" --vars set "+k)}
-	}
-	if inherited {
-		from := "its parent"
-		if parent != "" {
-			from = parent
-		}
-		hints = append(hints, report.Hint(fmt.Sprintf("to stop inheriting it: drop %s from %s's inherit: in config.yaml and release %s, then:", k, from, from), "devopsy @"+addr+" --inherit"))
-	}
-	report.Say(report.WarnLevel, fmt.Sprintf("%s in %s has no effect on @%s: %s %s it", k, oursSays, addr, report.JoinAnd(says), verb), nil, hints...)
 }

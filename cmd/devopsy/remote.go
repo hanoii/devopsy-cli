@@ -489,7 +489,12 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	if err != nil {
 		return failErr(err)
 	}
-	readsUIDs := cli.ReadsUIDs(names)
+	// What the project needs of the server's devopsy that no script's text shows: a server
+	// that gives the uids its compose files read, and one that reads its config's instances.
+	projectNeeds, err := cli.ProjectNeeds(projectDir, names)
+	if err != nil {
+		return failErr(err)
+	}
 	for k := range t.Env {
 		names = append(names, k)
 	}
@@ -506,11 +511,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	// The activation's own: a sync's are checked where it is decided
 	// (the child's current), and a release that does not sync runs on a
 	// server lacking them.
-	early := remote.NeedsOf(remote.ActivateScript(t, "0", projectName, phases, nil))
-	// A project whose compose files read a uid needs a server that gives them.
-	if readsUIDs {
-		early = append(early, remote.UIDsFeature)
-	}
+	early := append(remote.NeedsOf(remote.ActivateScript(t, "0", projectName, phases, nil)), projectNeeds...)
 
 	// A role taken by another compose project on the server fails before
 	// anything is uploaded (--prepare-release checks it again, under the
@@ -704,10 +705,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	if job != nil {
 		syncOpts = &remote.SyncOptions{}
 	}
-	upNeeds := remote.NeedsOf(remote.ActivateScript(t, "0", projectName, phases, syncOpts))
-	if readsUIDs {
-		upNeeds = append(upNeeds, remote.UIDsFeature)
-	}
+	upNeeds := append(remote.NeedsOf(remote.ActivateScript(t, "0", projectName, phases, syncOpts)), projectNeeds...)
 	// Its stderr alone is logged: its stdout is the server's answer, a result.
 	code, err := remote.Call{Target: t, Script: remote.UploadScript(t, job != nil), Stdin: pr, Stdout: &idOut, Stderr: report.Sinks(progress.before(errOut), rlog),
 		AlsoNeeds: upNeeds, Gate: true, GateOpened: gate, NoInterrupt: true}.Run(upCtx)
@@ -976,12 +974,16 @@ and after steps can go around it. See 'devopsy @%s --%s --help'.`,
 }
 
 // targetEnv renders a target's env as the release's devopsy-target.env
-// (remote.TargetEnvFile, beside its code/). commit is the release's git
-// commit, if any.
+// (remote.TargetEnvFile, beside its code/), each line from the config under a comment naming
+// where the config sets it (cli.OriginLine), which the loader reads back. commit is the
+// release's git commit, if any. The lines it writes itself are remote.TargetOwnLine's, by
+// which the variables check tells them from the config's.
 func targetEnv(t *remote.Target, projectName, commit string) []byte {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# Written by devopsy from the %q environment in config.yaml. Do not edit:\n", t.Name)
-	fmt.Fprintf(&b, "# change config.yaml and release again, or override in .env.\n")
+	// The config, never one file of it: a line comes from defaults:, an instance's entry or the
+	// environment, in config.yaml or the local file, as the comment over it says.
+	fmt.Fprintf(&b, "# Written by devopsy from the project's config, for the %q environment.\n", t.Name)
+	fmt.Fprintf(&b, "# Do not edit: change the config and release again, or override in shared/.env.\n")
 	// The project's name, when devopsy derives it: so it is the same however
 	// devopsy runs on the server, not "current".
 	if projectName != "" && t.Env["COMPOSE_PROJECT_NAME"] == "" {
@@ -1004,8 +1006,8 @@ func targetEnv(t *remote.Target, projectName, commit string) []byte {
 	// The commit released, for image tags: in image mode, compose.yaml can
 	// use the image CI built from that commit, so each release, and each
 	// rollback, runs its own image.
-	if commit != "" && t.Env["DEVOPSY_RELEASE_COMMIT"] == "" {
-		b.WriteString(cli.DotenvLine("DEVOPSY_RELEASE_COMMIT", commit) + "\n")
+	if commit != "" && t.Env[remote.TargetCommitLine] == "" {
+		b.WriteString(cli.DotenvLine(remote.TargetCommitLine, commit) + "\n")
 	}
 	keys := make([]string, 0, len(t.Env))
 	for k := range t.Env {
@@ -1013,6 +1015,10 @@ func targetEnv(t *remote.Target, projectName, commit string) []byte {
 	}
 	sort.Strings(keys)
 	for _, k := range keys {
+		// The file by its base name: the operator's paths stay off the server.
+		if key, file := t.EnvOrigin(k); key != "" {
+			b.WriteString(cli.OriginLine(remote.OriginWords(key, filepath.Base(file))) + "\n")
+		}
 		b.WriteString(cli.DotenvLine(k, t.Env[k]) + "\n")
 	}
 	return []byte(b.String())

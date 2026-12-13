@@ -55,7 +55,7 @@ func TestVarsSources(t *testing.T) {
 	if out, says := get("dev", "GREETING"); out != "hello-prod\n" || !strings.Contains(says, "GREETING: the value inherited from prod (shared/inherit.env)") {
 		t.Errorf("get of an inherited value: %q\n%s", out, says)
 	}
-	if out, says := get("dev", "MODE"); out != "cfg\n" || !strings.Contains(says, "the value from the release's devopsy-target.env (config.yaml)") {
+	if out, says := get("dev", "MODE"); out != "cfg\n" || !strings.Contains(says, "MODE: the value from the release's devopsy-target.env (environments: dev in config.yaml)\n") {
 		t.Errorf("get of config's env: %q\n%s", out, says)
 	}
 	if _, stderr, code := s.runIO(nil, nil, "@dev", "--vars", "get", "NOWHERE"); code == 0 || !strings.Contains(stderr, "NOWHERE is not set in @dev") {
@@ -112,7 +112,7 @@ func TestVarsSources(t *testing.T) {
 	}
 	// The project's over config's env:, on the one environment it has.
 	out = set("proj\n", "@prod", "--vars-project", "set", "MODE")
-	if !strings.Contains(out, "warning: MODE in the project's .env overrides, on @devopsy@one:dev, the value from the release's devopsy-target.env (config.yaml)\ndevopsy: | to use that value again:\ndevopsy: | $ devopsy @prod --vars-project unset MODE") || strings.Contains(out, "no effect") {
+	if !strings.Contains(out, "warning: MODE in the project's .env overrides, on @devopsy@one:dev, the value from the release's devopsy-target.env (environments: dev in config.yaml)\ndevopsy: | to use that value again:\ndevopsy: | $ devopsy @prod --vars-project unset MODE") || strings.Contains(out, "no effect") {
 		t.Errorf("a project's set over config's env:\n%s", out)
 	}
 	// Over a value on several environments: each named.
@@ -157,5 +157,99 @@ func TestVarsSources(t *testing.T) {
 	}
 	if got := readString(filepath.Join(s.root, "shop", "dev", "shared", "inherit.env")); strings.Contains(got, "GREETING") {
 		t.Errorf("dev still inherits GREETING once prod's inherit: no longer names it: %q", got)
+	}
+}
+
+// A value the config sets that a server's file hides is said by the server's variables
+// check, at every release and reload for as long as the file hides it, one warning a key in
+// key order: the key, where the config sets it, the environment as typed and the file, with
+// the unset of that file as a hint, an instance's or a project's saying how far it reaches,
+// and never a value, a secret's included. A file holding the config's own value is not said.
+func TestHiddenConfigValueSaid(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	config := filepath.Join(s.dot, "config.yaml")
+	write(t, config, strings.Replace(strings.Replace(readString(config), "project: shop\ndefaults:\n", "project: shop\nsecrets: [DB_*]\ndefaults:\n  env: {REGION: eu, SAME: one}\n", 1), "  prod: {}\n", "  prod: {env: {DB_BUFFER: 256M-config}}\n", 1), 0o644)
+	// A first release, nothing hidden yet: no warning.
+	if out, code := s.run(nil, "@prod", "--release"); code != 0 || strings.Contains(out, "warning") {
+		t.Fatalf("prod's release (%d):\n%s", code, out)
+	}
+	set := func(value string, args ...string) {
+		t.Helper()
+		if _, out, code := s.runIO(nil, []byte(value), args...); code != 0 {
+			t.Fatalf("%v (%d):\n%s", args, code, out)
+		}
+	}
+	set("384M-server\n", "@prod", "--vars-project", "set", "DB_BUFFER")
+	set("us\n", "@prod", "--vars", "set", "REGION")
+	set("one\n", "@prod", "--vars", "set", "SAME")
+	hidden := "devopsy: warning: DB_BUFFER in the release's devopsy-target.env (environments: prod in config.yaml) has no effect on @prod: the value from the project's .env overrides it\n" +
+		"devopsy: | if the value from the project's .env is not wanted, unset it, for every environment of the project on this server:\n" +
+		"devopsy: | $ devopsy @prod --vars-project unset DB_BUFFER\n" +
+		"devopsy: warning: REGION in the release's devopsy-target.env (defaults in config.yaml) has no effect on @prod: the value from shared/.env overrides it\n" +
+		"devopsy: | if the value from shared/.env is not wanted, unset it:\n" +
+		"devopsy: | $ devopsy @prod --vars unset REGION\n"
+	for _, args := range [][]string{{"@prod", "--reload"}, {"@prod", "--release"}, {"@prod", "--reload"}} {
+		out, code := s.run(nil, args...)
+		if code != 0 || !strings.Contains(out, hidden) || strings.Count(out, "has no effect on") != 2 {
+			t.Errorf("%v (%d), want the config's two hidden values said:\n%s", args, code, out)
+		}
+		if strings.Contains(out, "384M-server") || strings.Contains(out, "256M-config") {
+			t.Errorf("%v says a secret's value:\n%s", args, out)
+		}
+	}
+	// Each hint followed: nothing hidden, nothing said.
+	set("", "@prod", "--vars-project", "unset", "DB_BUFFER")
+	set("", "@prod", "--vars", "unset", "REGION")
+	if out, code := s.run(nil, "@prod", "--reload"); code != 0 || strings.Contains(out, "has no effect on") {
+		t.Errorf("a reload once the files no longer set them (%d):\n%s", code, out)
+	}
+}
+
+// The warning of a config value a server's file hides offers one hint a hiding file, nearest
+// first, each that file's own way out: the unset of the environment's own file, the
+// instance's unset, which says it reaches every environment of the instance, and for an
+// inherited value, which no flag unsets, how to stop inheriting it. A sync and --inherit,
+// which run no variables check, say no warning, and the child's next reload says it again.
+func TestHiddenConfigValueHintsByFile(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	config := filepath.Join(s.dot, "config.yaml")
+	write(t, config, strings.Replace(strings.Replace(readString(config), "project: shop\ndefaults:\n", "project: shop\ninstances:\n  a:\n    env: {SITE_ID: \"1\"}\ndefaults:\n  env: {REGION: eu}\n", 1), "  prod: {}\n", "  prod: {inherit: [REGION]}\n", 1), 0o644)
+	if out, code := s.run(nil, "@a/prod", "--release", "--yes"); code != 0 || strings.Contains(out, "warning") {
+		t.Fatalf("a/prod's release (%d):\n%s", code, out)
+	}
+	set := func(value string, args ...string) {
+		t.Helper()
+		if _, out, code := s.runIO(nil, []byte(value), args...); code != 0 {
+			t.Fatalf("%v (%d):\n%s", args, code, out)
+		}
+	}
+	// The instance's .env over its entry's value, and the parent's own file over defaults:',
+	// which its child inherits.
+	set("9\n", "@a/prod", "--vars-instance", "set", "SITE_ID")
+	set("us\n", "@a/prod", "--vars", "set", "REGION")
+	inherited := "devopsy: | to stop inheriting it: drop REGION from prod's inherit: in config.yaml and release prod, then:\n" +
+		"devopsy: | $ devopsy @a/dev --inherit\n"
+	instance := "devopsy: warning: SITE_ID in the release's devopsy-target.env (instances: a in config.yaml) has no effect on @a/dev: the value from the instance's .env overrides it\n" +
+		"devopsy: | if the value from the instance's .env is not wanted, unset it, for every environment of the instance on this server:\n" +
+		"devopsy: | $ devopsy @a/dev --vars-instance unset SITE_ID\n"
+	out, code := s.run(nil, "@a/dev", "--release", "--yes")
+	if want := "devopsy: warning: REGION in the release's devopsy-target.env (defaults in config.yaml) has no effect on @a/dev: the value inherited from prod (shared/inherit.env) overrides it\n" + inherited + instance; code != 0 || !strings.Contains(out, want) {
+		t.Errorf("the child's release (%d), want an inherited value's hint and the instance's unset:\n%s\ngot:\n%s", code, want, out)
+	}
+	// What runs no variables check says no warning at all.
+	for _, args := range [][]string{{"@a/dev", "--sync", "--yes"}, {"@a/dev", "--inherit"}} {
+		if out, code := s.run(nil, args...); code != 0 || strings.Contains(out, "devopsy: warning: ") {
+			t.Errorf("%v (%d), want no warning:\n%s", args, code, out)
+		}
+	}
+	// Two files hide it: both named nearest first, a hint for each in that order.
+	set("asia\n", "@a/dev", "--vars", "set", "REGION")
+	out, code = s.run(nil, "@a/dev", "--reload")
+	if want := "devopsy: warning: REGION in the release's devopsy-target.env (defaults in config.yaml) has no effect on @a/dev: the value from shared/.env and the value inherited from prod (shared/inherit.env) override it\n" +
+		"devopsy: | if the value from shared/.env is not wanted, unset it:\n" +
+		"devopsy: | $ devopsy @a/dev --vars unset REGION\n" + inherited + instance; code != 0 || !strings.Contains(out, want) {
+		t.Errorf("the child's reload (%d), want both files named and a hint for each:\n%s\ngot:\n%s", code, want, out)
 	}
 }

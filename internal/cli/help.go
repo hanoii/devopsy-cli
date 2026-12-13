@@ -623,7 +623,7 @@ or ~/.ssh/config names: root's ~/.ssh/authorized_keys must have your key.
        devopsy --environments
 
 The project's environments on the server, as addresses: <environment>, or
-<instance>/<environment> for a project with instances: true. The project is
+<instance>/<environment> for a project with instances. The project is
 the checkout's, or an alias's. Without a target, on every server
 DEVOPSY_SERVER, the instances' DEVOPSY_SERVER_<INSTANCE>__ and the
 environments' DEVOPSY_SERVER_<ENVIRONMENT> and
