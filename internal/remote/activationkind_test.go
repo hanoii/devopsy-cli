@@ -15,12 +15,13 @@ import (
 // for each kind and gives each kind its own: every other site of the package then answers for
 // every kind or does not compile, and a kind added without its answer in byKind fails here,
 // before any site could leave it out. A site testing a kind another way (a comparison, a
-// switch) names its constant, and fails here too. Read on the syntax tree.
+// switch) names its constant, and fails here too. activationKinds lists every kind once: a
+// reader of a mark's word goes through them all. Read on the syntax tree.
 func TestActivationKindsNamedInOneFile(t *testing.T) {
 	t.Parallel()
 	const home = "internal/remote/activationkind.go"
 	fset := token.NewFileSet()
-	var kinds []string
+	var kinds, listed []string
 	var by *ast.FuncDecl
 	files := map[string]*ast.File{}
 	for _, f := range sources.Go(t, true) {
@@ -43,6 +44,15 @@ func TestActivationKindsNamedInOneFile(t *testing.T) {
 			typed := false
 			for _, spec := range d.Specs {
 				v, ok := spec.(*ast.ValueSpec)
+				if ok && d.Tok == token.VAR && len(v.Names) == 1 && v.Names[0].Name == "activationKinds" && len(v.Values) == 1 {
+					if lit, ok := v.Values[0].(*ast.CompositeLit); ok {
+						for _, e := range lit.Elts {
+							if id, ok := e.(*ast.Ident); ok {
+								listed = append(listed, id.Name)
+							}
+						}
+					}
+				}
 				if !ok || d.Tok != token.CONST {
 					continue
 				}
@@ -65,6 +75,9 @@ func TestActivationKindsNamedInOneFile(t *testing.T) {
 	}
 	if len(kinds) < 3 || by == nil {
 		t.Fatalf("%s: the kinds %v, byKind %v", home, kinds, by != nil)
+	}
+	if !slices.Equal(listed, kinds) {
+		t.Errorf("activationKinds lists %v, the kinds are %v: a kind left out is one no reader of a mark's word knows", listed, kinds)
 	}
 
 	// byKind: the kind, then one answer a kind, and a case a kind returning that kind's answer.

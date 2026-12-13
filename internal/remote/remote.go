@@ -100,15 +100,33 @@ const ActivatingFile = ".devopsy-activating"
 // not start again (LeftDownExit), one a line, for its script to read and remove.
 const LeftDownFile = ".devopsy-left-down"
 
+// activatingRestart is the kind an ActivatingFile holds once a failed run step went back: no
+// activation's kind, the way back of any of them.
+const activatingRestart = "restart"
+
 // clearCut is the shell that removes ActivatingFile when it names the
-// release id (a shell word) as a cut release, full restore or restart,
-// for a script that just ran that release's run step again (a sync's
-// holder, a --no-code restore): the run step it may have skipped has run.
-// A cut rollback stays, finished only by a --rollback. The data's restore
+// release id (a shell word) as cut, for a script that just ran that
+// release's run step again (a sync's holder, a --no-code restore): the
+// run step it may have skipped has run. The data's restore
 // mark (SyncIncompleteFile) is another file, never touched here.
 func clearCut(id string) string {
+	var cleared []string
+	for _, k := range activationKinds {
+		if byKind(k,
+			// The run step it may have skipped is its release's, which just ran.
+			forRelease(true),
+			// Never: a cut rollback stays, finished only by a --rollback, which also marks
+			// the release it left.
+			forRollback(false),
+			// As a release: its release's own run step is the one it may have skipped.
+			forRestore(true)) {
+			cleared = append(cleared, k.word())
+		}
+	}
+	// A restart's too: the release restarted is current, and its run step just ran.
+	cleared = append(cleared, activatingRestart)
 	return `if read_activating && [ "$ra_id" = ` + id + ` ]; then
-  case $ra_kind in release|restore|restart) rm -f "$base/` + ActivatingFile + `" ;; esac
+  case $ra_kind in ` + strings.Join(cleared, "|") + `) rm -f "$base/` + ActivatingFile + `" ;; esac
 fi
 `
 }
@@ -137,18 +155,25 @@ func ParseActivating(line string) *Activating {
 func (a *Activating) Cut(ref, releaseRef string, syncPartial bool) (what string, fix report.Remedy) {
 	// In the activity's words for the cut it ends (activity.CutWords).
 	l := activity.Line{Kind: a.Kind, Release: a.ID, Snapshot: a.Snapshot, At: activity.AtSwitch}
-	fix = report.Fix("release it again:", "devopsy @"+releaseRef+" --release")
+	// A release again, or the sync whose run step is the release's: a release's fix, a
+	// restart's (a release whose run step failed went back to it), and that of a kind this
+	// devopsy does not know, which a mark read from a server may hold.
+	again := report.Fix("release it again:", "devopsy @"+releaseRef+" --release")
 	if syncPartial {
-		fix = report.Fix("finish it with a sync:", "devopsy @"+ref+" --sync")
+		again = report.Fix("finish it with a sync:", "devopsy @"+ref+" --sync")
 	}
-	switch a.Kind {
-	case "rollback":
-		fix = report.Fix("finish it:", "devopsy @"+ref+" --rollback")
-	case "restart":
+	fix = again
+	if k, ok := kindByWord(a.Kind); ok {
+		fix = byKind(k,
+			forRelease(again),
+			// Only a rollback finishes it: it marks the release it left.
+			forRollback(report.Fix("finish it:", "devopsy @"+ref+" --rollback")),
+			// The restore again, from its snapshot.
+			forRestore(report.Fix("run it again:", "devopsy @"+ref+" --snapshots restore "+a.Snapshot)))
+	}
+	if a.Kind == activatingRestart {
 		// A failed run step's way back: current restarted.
 		l = activity.Line{Release: a.From, Prev: a.ID, At: activity.AtRestart}
-	case "restore":
-		fix = report.Fix("run it again:", "devopsy @"+ref+" --snapshots restore "+a.Snapshot)
 	}
 	return activity.CutWords(l), fix
 }

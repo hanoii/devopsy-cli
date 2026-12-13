@@ -3979,6 +3979,8 @@ func TestParseActivating(t *testing.T) {
 		{"2\trollback\t3\t\n", false, "the rollback to 2 was cut off past its switch: its run step may not have run", "finish it:|devopsy @vm1:prod --rollback"},
 		{"2\trestart\t3\t\n", false, "the restart of 2 after 3 failed was cut off: its run step may not have run", "release it again:|devopsy @app-prod --release"},
 		{"4\trestore\t3\t1\n", false, "the restore of snapshot 1 as 4 was cut off past its switch: its run step may not have run", "run it again:|devopsy @vm1:prod --snapshots restore 1"},
+		// A kind this devopsy does not know, as a newer one may write: still said, with a release's fix.
+		{"3\trehearsal\t2\t\n", false, "release 3 was cut off past its switch: its run step may not have run", "release it again:|devopsy @app-prod --release"},
 	} {
 		a := ParseActivating(c.line)
 		if a == nil {

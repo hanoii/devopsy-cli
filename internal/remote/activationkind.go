@@ -19,6 +19,10 @@ const (
 	kindRestore
 )
 
+// activationKinds are the kinds, for a reader of a kind's word that an activation left on a
+// server (ActivatingFile).
+var activationKinds = []activationKind{kindRelease, kindRollback, kindRestore}
+
 // releaseAnswer, rollbackAnswer and restoreAnswer are one kind's answer to a question every
 // kind answers (byKind), each a type of its own: an answer given for another kind, given twice
 // or left out does not compile.
@@ -51,6 +55,18 @@ func byKind[T any](k activationKind, release releaseAnswer[T], rollback rollback
 // word is the kind's name in the activity's log and in the activating mark (ActivatingFile).
 func (k activationKind) word() string {
 	return byKind(k, forRelease(activity.KindRelease), forRollback(activity.KindRollback), forRestore(activity.KindRestore))
+}
+
+// kindByWord is the kind word names (activationKind.word), false for any other word, with a
+// value that is no kind, which byKind panics on: a mark read from a server holds whatever was
+// written there, and a caller that does not ask gets no kind's answer for it.
+func kindByWord(word string) (activationKind, bool) {
+	for _, k := range activationKinds {
+		if k.word() == word {
+			return k, true
+		}
+	}
+	return -1, false
 }
 
 // ActivateScript is a release's activation (activateScript): release id, uploaded, made
