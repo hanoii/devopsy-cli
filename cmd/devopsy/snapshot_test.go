@@ -1753,6 +1753,37 @@ func TestFullRestoreReadsItsOwnImports(t *testing.T) {
 	}
 }
 
+// Review (restore-checks, Opus): BUG, kept failing until fixed. A
+// --with-env restore reads its imports against the snapshot's shared/.env
+// (links() points .devopsy/.env there before the checks), so the way
+// through that docs/snapshots.md and the import refusal's fix give, the
+// variable set first with --vars set, does nothing: the environment's
+// value is not what the prepare reads, and the restore is refused while the
+// source is down, whatever the operator sets on the environment.
+func TestWithEnvRestoreVarsSetGetsThrough(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	write(t, filepath.Join(s.dot, "compose.yaml"), "services:\n  app:\n    image: x\n    labels: [devopsy.import.BASE=proxy/BASE_DOMAIN]\n  db:\n    image: y\n", 0o644)
+	fakeRunningProxy(s, "BASE_DOMAIN=vm1.example.com")
+	s.releaseProd(nil)
+	out, code := s.run(nil, "@prod", "--snapshot")
+	m := snapshotID.FindStringSubmatch(out)
+	if code != 0 || m == nil {
+		t.Fatalf("take (%d):\n%s", code, out)
+	}
+	before := s.current("prod")
+
+	// The source down, and the variable set on the environment, as the docs say.
+	fakeRunningProxy(s)
+	if out, code = s.run([]string{"BASE=mine.example.com"}, "@prod", "--vars", "set", "BASE"); code != 0 {
+		t.Fatalf("--vars set (%d):\n%s", code, out)
+	}
+	out, code = s.run(nil, "@prod", "--snapshots", "restore", m[1], "--with-env", "--yes")
+	if code != 0 || s.current("prod") == before {
+		t.Errorf("a --with-env restore with the variable set while its source is down (%d), current %s (was %s):\n%s", code, s.current("prod"), before, out)
+	}
+}
+
 // A full restore passes its point of no return at the end of its fetch
 // (the watcher disarmed), and writes the data after it, before its
 // switch: a Ctrl-C while it stops the services and extracts (minutes for
