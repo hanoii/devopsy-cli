@@ -2479,7 +2479,9 @@ func TestStatusRestoreRunning(t *testing.T) {
 }
 
 // A release never takes over another project's network: the networks a
-// project names are its own, or external.
+// project names are its own, or external. Nor does a full restore, whose
+// code (an older snapshot's, or another server's) was never checked
+// against what owns the networks here now.
 func TestReleaseNetworkOwned(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
@@ -2488,6 +2490,18 @@ func TestReleaseNetworkOwned(t *testing.T) {
 	}
 	if out, code := s.run([]string{"FAKE_NETWORK_OWNER=shop-prod"}, "@prod", "--release"); code != 0 || s.current("prod") == "" {
 		t.Errorf("own network (%d):\n%s", code, out)
+	}
+	out, code := s.run(nil, "@prod", "--snapshot")
+	m := snapshotID.FindStringSubmatch(out)
+	if code != 0 || m == nil {
+		t.Fatalf("take (%d):\n%s", code, out)
+	}
+	current := s.current("prod")
+	s.logs()
+	out, code = s.run([]string{"FAKE_NETWORK_OWNER=other-prod"}, "@prod", "--snapshots", "restore", m[1], "--yes")
+	docker, _ := s.logs()
+	if code == 0 || !strings.Contains(out, "network shop-prod_default is other-prod's") || s.current("prod") != current || strings.Contains(docker, " stop ") {
+		t.Errorf("a restore onto another project's network (%d), current %s (was %s):\n%s\n%s", code, s.current("prod"), current, out, docker)
 	}
 }
 
