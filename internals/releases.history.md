@@ -55,6 +55,7 @@ History, not rules: `internals/releases.md` wins where they differ.
 - Said every time (2026-12-13). A first design said it only for a value new or changed against the release replaced. It was dropped: an override meant is still worth knowing at each release, and the comparison left unsaid a value hidden later with the config unchanged.
 - A config line told by its name (2026-12-13). A first design told it by its origin's comment, which left a release from before the comment silent, a rollback's or a restore's included. The eight names devopsy writes itself are a closed list, so every other line above the imports is the config's.
 - The check offers the unsets a set does not (2026-12-13). After a set that a nearer file hides, the hidden value is the broader one just typed and the nearer one is usually meant, so a set lists no unsets. In the check the hidden value is the config's and its reader may not know a server file sets the key, so each file's unset is offered, as a hint worded for a value that is not wanted.
+- Only a file with another value hides a config value (2026-12-13, the warning's review). The first build named every file that came before the config's line once the nearest differed, so with `shared/.env` differing and the project's `.env` holding the config's own value the warning offered `--vars-project unset`, which takes a value from every environment of the project and changes nothing where it was said.
 
 ## Locks
 

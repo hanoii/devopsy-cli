@@ -194,7 +194,8 @@ func HiddenValue(k, oursSays, on string, inherit report.Offered, nearer []EnvTra
 
 // ConfigHidden is a value a release has from the config that the server's files hide: its
 // key, where the config sets it ("" in a release written without origins) and the files'
-// definitions that come before it, nearest first, by their levels alone, never a value.
+// definitions that come before it with another value, nearest first, by their levels alone,
+// never a value.
 type ConfigHidden struct {
 	Key, Origin string
 	Nearer      []EnvTracedDef
@@ -206,7 +207,9 @@ type ConfigHidden struct {
 // none of devopsy's own (remote.TargetOwnLine) and no import. It is hidden when definitions
 // from the environment's own file, its inherited variables, the instance's or the project's
 // .env come before it and the nearest of them holds another value: with the same value the
-// config's is the one in effect, and the session's environment is no file.
+// config's is the one in effect, and the session's environment is no file. A file that holds
+// the config's own value behind one that does not is left out: its unset would take a value
+// away from every environment it reaches and change nothing here.
 func hiddenConfig(names []string, trace func(string) []EnvDef) []ConfigHidden {
 	var out []ConfigHidden
 	for _, k := range slices.Sorted(slices.Values(names)) {
@@ -219,17 +222,20 @@ func hiddenConfig(names []string, trace func(string) []EnvDef) []ConfigHidden {
 			continue
 		}
 		h := ConfigHidden{Key: k, Origin: defs[i].Origin}
-		differs := false
+		files, hidden := 0, false
 		for _, d := range defs[:i] {
 			switch l := d.Level(); l {
 			case LevelEnv, LevelInherit, LevelInstance, LevelProject:
-				if len(h.Nearer) == 0 {
-					differs = d.Value != defs[i].Value
+				differs := d.Value != defs[i].Value
+				if files++; files == 1 {
+					hidden = differs
 				}
-				h.Nearer = append(h.Nearer, EnvTracedDef{Level: l})
+				if differs {
+					h.Nearer = append(h.Nearer, EnvTracedDef{Level: l})
+				}
 			}
 		}
-		if differs {
+		if hidden {
 			out = append(out, h)
 		}
 	}

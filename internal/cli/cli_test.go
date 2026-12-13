@@ -726,9 +726,10 @@ func TestBuildLevelsPrecedence(t *testing.T) {
 
 // A value the release has from the config is hidden when a server file's definition comes
 // before it and the nearest of them holds another value: named with where the config sets it
-// and every such file, nearest first, by their levels alone, in key order. Never said: a file
-// holding the config's own value, the session's environment, an import, one of devopsy's own
-// lines, a variable the release's file does not set.
+// and every such file that holds another value, nearest first, by their levels alone, in key
+// order. A file holding the config's own value is never said, nor named beside one that is:
+// its unset would take a value away for nothing. Nor are the session's environment, an
+// import, one of devopsy's own lines, or a variable the release's file does not set.
 func TestHiddenConfig(t *testing.T) {
 	t.Parallel()
 	file := func(name, value string) EnvDef {
@@ -749,6 +750,7 @@ func TestHiddenConfig(t *testing.T) {
 		"C_NEAREST_SAME":         {own("config"), project("server"), config("config", "defaults in config.yaml")},
 		"D_FARTHER_SAME":         {own("server"), project("config"), config("config", "environments: prod in config.yaml")},
 		"E_EVERY_FILE":           {own("1"), inherit("2"), instance("3"), project("4"), config("config", "defaults in config.yaml")},
+		"E_MIDDLE_SAME":          {own("1"), inherit("config"), instance("3"), project("config"), config("config", "defaults in config.yaml")},
 		"F_NO_ORIGIN":            {instance("server"), config("config", "")},
 		"G_SESSION":              {caller, config("config", "defaults in config.yaml")},
 		"H_SESSION_TOO":          {caller, own("server"), config("config", "defaults in config.yaml")},
@@ -767,8 +769,9 @@ func TestHiddenConfig(t *testing.T) {
 	}
 	want := []ConfigHidden{
 		{"A_PROJECT", "instances: b in config.yaml", levels(LevelProject)},
-		{"D_FARTHER_SAME", "environments: prod in config.yaml", levels(LevelEnv, LevelProject)},
+		{"D_FARTHER_SAME", "environments: prod in config.yaml", levels(LevelEnv)},
 		{"E_EVERY_FILE", "defaults in config.yaml", levels(LevelEnv, LevelInherit, LevelInstance, LevelProject)},
+		{"E_MIDDLE_SAME", "defaults in config.yaml", levels(LevelEnv, LevelInstance)},
 		{"F_NO_ORIGIN", "", levels(LevelInstance)},
 		{"H_SESSION_TOO", "defaults in config.yaml", levels(LevelEnv)},
 		{"K_EMPTIED", "defaults in config.yaml", levels(LevelEnv)},
