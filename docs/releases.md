@@ -99,6 +99,12 @@ The names, networks and mounts checks come after the variables check,
 because compose cannot read its files while a variable they require is
 missing.
 
+A full snapshot restore (`--snapshots restore <id>`) runs the variables,
+names and networks checks on the snapshot's code, as a release does. A
+check that fails refuses the restore before anything stops. In place of
+the mounts check, the restore runs a narrower check of mounts
+([Restoring](snapshots.md#restoring)).
+
 ## Fetching images
 
 After the checks, devopsy gets the release's images on the server, by

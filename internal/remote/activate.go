@@ -428,6 +428,18 @@ func (a *activation) checks() string {
 		s += a.step("prepare", `"$code"`, args, "not_live $? "+Quote("its prepare step 'devopsy "+strings.Join(args, " ")+"'"))
 	}
 	s += fmt.Sprintf("(cd \"$code\" && %s) || not_live $? "+NotLiveChecked+"\n", checkCall(a.project, []string{"--missing-vars"}))
+	if !a.rollback || a.restore != nil {
+		// The checks reading compose's configuration, which fails while a
+		// required variable is unset: after the prepare steps that make
+		// them (a first release's secrets) and --missing-vars, or they
+		// would pass unchecked. Another environment's compose project of
+		// the same name, or a network the project names that another
+		// project owns already: they would share it (cli.ProjectConflict,
+		// cli.NetworkConflicts). A restore too: its code, an older
+		// snapshot's or another server's, was never checked against what
+		// owns the networks here now.
+		s += "(cd \"$code\" && " + checkCall(a.project, []string{"--check-names"}) + " \"$base\") || not_live $? " + NotLiveChecked + "\n"
+	}
 	if a.rollback {
 		// What the restored release's owners' step needs after the
 		// switch, and only that (its labels refuse nothing): the util
@@ -451,14 +463,6 @@ func (a *activation) checks() string {
 		s += a.checkStart()
 	}
 	if !a.rollback {
-		// The checks reading compose's configuration, which fails while a
-		// required variable is unset: after the prepare steps that make
-		// them (a first release's secrets) and --missing-vars, or they
-		// would pass unchecked. Another environment's compose project of
-		// the same name, or a network the project names that another
-		// project owns already: they would share it (cli.ProjectConflict,
-		// cli.NetworkConflicts).
-		s += "(cd \"$code\" && " + checkCall(a.project, []string{"--check-names"}) + " \"$base\") || not_live $? " + NotLiveChecked + "\n"
 		// Mounts whose data would not be what the labels say: a writable
 		// one in the release's tree, data or an owner with no entry, an
 		// entry with two owners, ./mnt whole writable, an owned path
