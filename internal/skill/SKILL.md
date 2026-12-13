@@ -194,10 +194,9 @@ Servers are never in it, nor a list of instances: the target names them.
 `instances:` takes `true`, which turns instances on, or a map
 (`instances: {b: {env: {SITE_ID: "2"}}}`), which also gives an instance
 an `env` of its own, over `defaults:`' and under an environment's own.
-Release
-steps run in phases (`before`, `prepare` on the server in the new
-release, `run` once it is current, `after`), each a devopsy command line;
-`destroy:` runs before `--destroy` while everything is up. Secrets are
+Release steps run in phases (`before`, `prepare` on the server in the
+new release, `run` once it is current, `after`), each a devopsy command
+line; `destroy:` runs before `--destroy` while everything is up. Secrets are
 generated in a `prepare` step (the templates' `secrets` command) so the
 check of compose's required variables finds them; a value still missing
 fails the release before the switch. A name that looks secret

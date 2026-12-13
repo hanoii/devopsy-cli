@@ -25,7 +25,6 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
-// A release's directory, releases/<id>, holds the project as uploaded in
 // TargetWhereLines are the lines devopsy writes itself into a release's TargetEnvFile about
 // where it runs, which a restore takes from the current release, never the snapshot's (an
 // imported snapshot names another server), and TargetCommitLine the commit released, which a
@@ -42,6 +41,7 @@ func TargetOwnLine(name string) bool {
 	return name == TargetCommitLine || slices.Contains(TargetWhereLines, name)
 }
 
+// A release's directory, releases/<id>, holds the project as uploaded in
 // CodeDir, where current points and the commands run, and devopsy's own
 // files beside it, never in the project's tree: a build context sees only
 // the project.
