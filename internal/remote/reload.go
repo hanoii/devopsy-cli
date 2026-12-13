@@ -108,11 +108,13 @@ func saidOutcome(msg string) string {
 // may not have run, and an up alone would start its code without it. In
 // --status' words, with what finishes it (Activating.Cut, the one place
 // for both: each kind's case made from it, the mark's fields its shell
-// variables, read_activating's). A sync's partial copy never gets here: markRefusal first.
+// variables, read_activating's), the words listed here in its arms' order,
+// which is the script's text, a release's and any other word's under "*".
+// A sync's partial copy never gets here: markRefusal first.
 func cutRefusal(t *Target) string {
 	a := HintAddress(t)
 	cases := ""
-	for _, kind := range []string{"rollback", "restart", "restore", "*"} {
+	for _, kind := range []string{activity.KindRollback, ActivatingRestart, activity.KindRestore, "*"} {
 		what, fix := (&Activating{ID: "$ra_id", Kind: kind, From: "$ra_from", Snapshot: "$ra_snap"}).Cut(a, a, false)
 		cases += "    " + kind + `) devopsy --say error "` + what + `: nothing reloaded" ` + sayRemedies(fix) + ` ;;
 `

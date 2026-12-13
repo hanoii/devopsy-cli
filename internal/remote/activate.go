@@ -1070,7 +1070,7 @@ fi
   touch "$rel/` + FailedFile + `"
 ` + failureReport(a.project) + restoreDown + `  if [ -n "$prev" ]; then
     # Killed in the restart, the mark names the release restarted, current.
-    printf '%s\t` + activatingRestart + `\t%s\t\n' "${prev#releases/}" "$id" >"$base/` + ActivatingFile + `" || true
+    printf '%s\t` + ActivatingRestart + `\t%s\t\n' "${prev#releases/}" "$id" >"$base/` + ActivatingFile + `" || true
     make_current "$prev"
     act_prev=${prev#releases/}
     # Its result once its restart ran: cut before, the sweep words it from the restart's mark.

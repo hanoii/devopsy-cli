@@ -100,9 +100,10 @@ const ActivatingFile = ".devopsy-activating"
 // not start again (LeftDownExit), one a line, for its script to read and remove.
 const LeftDownFile = ".devopsy-left-down"
 
-// activatingRestart is the kind an ActivatingFile holds once a failed run step went back: no
-// activation's kind, the way back of any of them.
-const activatingRestart = "restart"
+// ActivatingRestart is the kind an ActivatingFile holds once a failed run step went back: no
+// activation's kind, the way back of any of them, its id the release restarted and its from
+// the failed one.
+const ActivatingRestart = "restart"
 
 // clearCut is the shell that removes ActivatingFile when it names the
 // release id (a shell word) as cut, for a script that just ran that
@@ -119,7 +120,7 @@ func clearCut(id string) string {
 		// As a release: its release's own run step is the one it may have skipped.
 		forRestore(true))
 	// A restart's too: the release restarted is current, and its run step just ran.
-	cleared = append(cleared, activatingRestart)
+	cleared = append(cleared, ActivatingRestart)
 	return `if read_activating && [ "$ra_id" = ` + id + ` ]; then
   case $ra_kind in ` + strings.Join(cleared, "|") + `) rm -f "$base/` + ActivatingFile + `" ;; esac
 fi
@@ -166,7 +167,7 @@ func (a *Activating) Cut(ref, releaseRef string, syncPartial bool) (what string,
 		forRestore(report.Fix("run it again:", "devopsy @"+ref+" --snapshots restore "+a.Snapshot))); ok {
 		fix = own
 	}
-	if a.Kind == activatingRestart {
+	if a.Kind == ActivatingRestart {
 		// A failed run step's way back: current restarted.
 		l = activity.Line{Release: a.From, Prev: a.ID, At: activity.AtRestart}
 	}
