@@ -25,8 +25,8 @@ import (
 func TestStartsJudgedBeforeStops(t *testing.T) {
 	t.Parallel()
 	for name, script := range map[string]string{
-		"release":  ActivateScript(&Target{Name: "prod", Path: "app/prod"}, "1", false, "app-prod", Phases{Run: []string{"deploy"}}, nil),
-		"rollback": ActivateScript(&Target{Name: "prod", Path: "app/prod"}, "", true, "app-prod", Phases{Run: []string{"deploy"}}, nil),
+		"release":  ActivateScript(&Target{Name: "prod", Path: "app/prod"}, "1", "app-prod", Phases{Run: []string{"deploy"}}, nil),
+		"rollback": RollbackScript(&Target{Name: "prod", Path: "app/prod"}, "app-prod"),
 		"restore":  RestoreScript(&Target{Name: "prod", Path: "app/prod"}, "app-prod", &RestoreOptions{Snapshot: "20261025000000"}),
 	} {
 		if !slices.Contains(Needs(script), CheckStartFlag[2:]) {

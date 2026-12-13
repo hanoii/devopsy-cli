@@ -10,26 +10,6 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
-// ActivateScript makes a release current, in one SSH session under the
-// release lock: remote before steps in the current release; shared/ and
-// the .env levels linked into the new one (for a rollback, the release
-// before current); its role and imports (a release's and a restore's);
-// prepare steps;
-// devopsy --missing-vars, so a variable compose requires is never found
-// missing once live; its images, built or pulled and bookmarked
-// (releaseImages), or a rollback's restored; the switch; the run step,
-// going back to the previous release when it fails and restarting that
-// one, its images first; pruning; remote after steps.
-// Nothing before the switch changes what is live.
-//
-// With sync, a release syncs its parent's data once current, before
-// the run step (SyncOptions): it stops the release's services labeled to,
-// prints SyncMarker and waits for devopsy's go or abort on stdin. Not for
-// rollbacks.
-func ActivateScript(t *Target, id string, rollback bool, projectName string, p Phases, sync *SyncOptions) string {
-	return activateScript(t, id, rollback, projectName, p, sync, nil)
-}
-
 // RestoreOptions are a full restore's (RestoreScript): the snapshot it
 // restores, by id.
 type RestoreOptions struct {
@@ -50,27 +30,15 @@ const (
 	RestoreLookedEnv = "DEVOPSY_INTERNAL_RESTORE_LOOKED"
 )
 
-// RestoreScript restores t's snapshot r.Snapshot whole: a new release,
-// its id the server's, made from the snapshot's copy of its release, run
-// as a rollback runs the release it restores (no upload, its own steps,
-// --check-mounts restored, its images from its bookmarks) but for its
-// role, imports and names, checked as a release's are, with the
-// snapshot's data written in the stretch a sync's copy would be, between
-// the images and the switch: the snapshot's tars checked whole before
-// anything stops, then the set stopped, each entry and volume emptied and
-// extracted, its history with it. Never
-// marks the release it leaves rolled back: a rollback after it goes back
-// there.
-func RestoreScript(t *Target, projectName string, r *RestoreOptions) string {
-	return activateScript(t, "", true, projectName, Phases{}, nil, r)
-}
-
-func activateScript(t *Target, id string, rollback bool, projectName string, p Phases, sync *SyncOptions, restore *RestoreOptions) string {
-	if !rollback && len(p.Run) == 0 {
-		// runRemote refuses a release without one (remote.Steps).
-		panic("remote.ActivateScript: a release without a run step")
-	}
-	a := &activation{t: t, id: id, rollback: rollback, project: projectName, p: p, sync: sync, restore: restore}
+// activateScript is an activation's script, its steps in order, one SSH session under the
+// release lock, whatever its kind (ActivateScript, RollbackScript, RestoreScript): remote before steps in the
+// current release; shared/ and the .env levels linked into the release it makes current; its
+// checks, each kind its own (checks); its images, built or pulled and bookmarked
+// (releaseImages), or restored from their bookmarks; a restore's data; the switch; the run
+// step, going back to the previous release when it fails and restarting that one, its images
+// first; pruning; remote after steps.
+// Nothing before the switch changes what is live.
+func activateScript(a *activation) string {
 	return a.head() +
 		a.pick() +
 		a.guards() +
@@ -85,16 +53,20 @@ func activateScript(t *Target, id string, rollback bool, projectName string, p P
 		a.complete() +
 		a.prune() +
 		a.afterSteps() +
-		leftDownEnd(t, a.what()+" went live", a.leftDownExit())
+		leftDownEnd(a.t, a.what()+" went live", a.leftDownExit())
 }
 
-// leftDownExit is the script's exit when it went through with services left down: a new
-// release's operator has its local after steps still to run (LiveServicesDownExit).
+// leftDownExit is the script's exit when it went through with services left down.
 func (a *activation) leftDownExit() int {
-	if a.rollback {
-		return 1
-	}
-	return LiveServicesDownExit
+	return byKind(a.kind,
+		// Its operator has its local after steps still to run, and exits 1 after them
+		// (LiveServicesDownExit).
+		forRelease(LiveServicesDownExit),
+		// Never reached: nothing a rollback runs leaves services down (it takes no release
+		// snapshot and restores no data), so its script never sets act_down.
+		forRollback(1),
+		// Its operator runs no local step.
+		forRestore(1))
 }
 
 // leftDownEnd ends a script that went through but left services it stopped down (act_down,
@@ -113,47 +85,45 @@ fi
 // so the release root moves with a plain mv.
 const toBase = "../../../../"
 
-// activation is what every step of one activation's script reads: a new
-// release (rollback false), a rollback, or a full restore (rollback true
-// and restore set), a sync or not.
+// activation is what every step of one activation's script reads: its kind, which every site
+// that differs by kind answers by (byKind), and each kind's own data, the zero value in
+// another kind's.
 type activation struct {
-	t        *Target
-	id       string
-	rollback bool
-	project  string
-	p        Phases
-	sync     *SyncOptions
-	restore  *RestoreOptions
+	t       *Target
+	project string
+	kind    activationKind
+	// A release's: its id, its steps from the checkout, its sync when it syncs.
+	id   string
+	p    Phases
+	sync *SyncOptions
+	// A restore's.
+	restore RestoreOptions
 }
 
-// kind is the activation's activity kind.
-func (a *activation) kind() string {
-	switch {
-	case a.restore != nil:
-		return activity.KindRestore
-	case a.rollback:
-		return activity.KindRollback
-	}
-	return activity.KindRelease
-}
-
-// newRelease says this activation makes a release of its own, which goes
-// live through a pending file: a new one or a restore's, never a rollback's.
-func (a *activation) newRelease() bool {
-	return !a.rollback || a.restore != nil
-}
-
-// releaseSnap says a snapshot of what this activation replaces is taken.
+// releaseSnap says a snapshot of the data this activation replaces is taken, where the
+// environment takes release snapshots (internals/snapshots.md).
 func (a *activation) releaseSnap() bool {
-	return a.newRelease() && a.t.SnapshotsRelease.Enabled
+	return a.t.SnapshotsRelease.Enabled && byKind(a.kind,
+		// Of the data the release it replaces ran on, before its own run step changes it.
+		forRelease(true),
+		// Never: it leaves the data as it is.
+		forRollback(false),
+		// Of the data it replaces.
+		forRestore(true))
 }
 
-// undo settles a failed fetch of rel (img undo).
+// undo settles a failed fetch of rel (img undo, images.Set.Undo).
 func (a *activation) undo(rel string) string {
-	if a.rollback {
-		return `img undo --rollback ` + rel
-	}
-	return `img undo ` + rel
+	return byKind(a.kind,
+		// Its own images are bookmarked, so they go with it, its listing marked as a fetch
+		// that never finished.
+		forRelease(`img undo `+rel),
+		// Nothing bookmarked: the names may hold the live release's images, which would
+		// become its target's.
+		forRollback(`img undo --rollback `+rel),
+		// As a rollback's: its images come from its snapshot's bookmarks, and the names may
+		// hold the live release's.
+		forRestore(`img undo --rollback `+rel))
 }
 
 // undoLocked is undo past the fetch, whose image lock is gone: under the
@@ -181,17 +151,25 @@ func (a *activation) snapStep(word string, args ...string) string {
 	return "(cd \"$base/current\" && " + devopsyCall(a.project, []string{SnapshotStepFlag, word}, false) + " " + strings.Join(args, " ") + ")"
 }
 
-// steps reads a phase's steps from the restored release's own config.
-// A restore's are its rollback:, else its release:, as a restart's are.
+// stepsWord is the word the activation's own steps are read by from its release's config on
+// the server (--release-steps <word>).
+func (a *activation) stepsWord() string {
+	return byKind(a.kind,
+		// Never asked: its steps are the checkout's, sent with it.
+		forRelease(""),
+		// Its rollback:.
+		forRollback("rollback"),
+		// Its rollback:, else its release:, as a restart's are.
+		forRestore("restart"))
+}
+
+// steps reads a phase's steps from the release's own config on the server (stepsWord): the
+// checkout's may have changed since it was released.
 func (a *activation) steps(phase string) string {
-	kind := "rollback"
-	if a.restore != nil {
-		kind = "restart"
-	}
 	if phase == "check" {
-		return checkCall(a.project, []string{"--release-steps", kind, phase})
+		return checkCall(a.project, []string{"--release-steps", a.stepsWord(), phase})
 	}
-	return devopsyCall(a.project, []string{"--release-steps", kind, phase}, false)
+	return devopsyCall(a.project, []string{"--release-steps", a.stepsWord(), phase}, false)
 }
 
 // head is what the whole script relies on, and what an earlier activation cut
@@ -203,19 +181,16 @@ func (a *activation) head() string {
 	s := prelude(a.t, false) + "exec 1>&2\n" + NoExit255
 	// The activity's start, once the lock is held and before the watcher, which takes the record
 	// when it takes the session for gone.
-	s += activityHelpers(a.kind(), a.t.Path)
-	switch {
-	case a.restore != nil:
-		s += "act_start --snapshot " + Quote(a.restore.Snapshot) + "\n"
-	case a.rollback:
-		s += "act_start\n"
-	case a.sync != nil:
-		// A release that syncs: the sync is the release's, its parent on its start.
-		s += "act_start --release " + Quote(a.id) + " --parent " + Quote(a.sync.From) + "\n"
-	default:
-		s += "act_start --release " + Quote(a.id) + "\n"
-	}
-	s += watchSession(a.sync != nil)
+	s += activityHelpers(a.kind.word(), a.t.Path)
+	s += byKind(a.kind,
+		// Its release, the operator's id, and its parent when it syncs.
+		forRelease("act_start --release "+Quote(a.id)+a.syncParent()+"\n"),
+		// Its release is picked on the server (pick), set there.
+		forRollback("act_start\n"),
+		// Its snapshot; its release's id is the server's (pick), set there.
+		forRestore("act_start --snapshot "+Quote(a.restore.Snapshot)+"\n"))
+	// The watcher takes the answer's pipe of a release that syncs (watchSession).
+	s += watchSession(byKind(a.kind, forRelease(a.sync != nil), forRollback(false), forRestore(false)))
 	// Defined first: the fetch and not_live's callers use them.
 	s += releaseImages(a.project, a.t)
 	// get_images <dir> <against>, for the restart after a failed run:
@@ -250,52 +225,73 @@ prev=${prev%/` + CodeDir + `}; rb_from=$prev
 	// release it left. A rollback finishes it (below); a release or a
 	// restore leaves it as it is, marking that release rolled back as
 	// the rollback would have.
+	var noneLeft []string
+	for _, word := range kindWords(
+		// Never: a release marks no release rolled back.
+		forRelease(false),
+		// Cut past its switch, it has yet to mark the release it left, which it does at its
+		// end (complete).
+		forRollback(true),
+		// Never: a restore marks no release rolled back, and a rollback after it goes back to
+		// the one it left.
+		forRestore(false)) {
+		noneLeft = append(noneLeft, `[ "$ra_kind" != `+word+` ]`)
+	}
 	s += `read_activating || true
 cut_from=$ra_from
-if [ "$ra_kind" != rollback ] || [ "releases/$ra_id" != "$prev" ] || [ ! -d "$base/releases/${cut_from:-.}" ]; then cut_from=; fi
+if ` + strings.Join(noneLeft, " && ") + ` || [ "releases/$ra_id" != "$prev" ] || [ ! -d "$base/releases/${cut_from:-.}" ]; then cut_from=; fi
 `
-	if a.newRelease() {
-		s += `if [ -n "$cut_from" ] && [ ! -e "$base/releases/$cut_from/` + RolledBackFile + `" ]; then
+	leftMarked := `if [ -n "$cut_from" ] && [ ! -e "$base/releases/$cut_from/` + RolledBackFile + `" ]; then
   : >"$base/releases/$cut_from/` + RolledBackFile + `"
   devopsy --say info "$cut_from is marked rolled back: the rollback from it was cut off past its switch"
 fi
 `
-	}
+	s += byKind(a.kind,
+		// It replaces the cut rollback's target: the release that rollback left is marked as
+		// the rollback would have.
+		forRelease(leftMarked),
+		// Never here: it finishes the cut rollback itself, and marks that release at its end
+		// (pick, complete).
+		forRollback(""),
+		// As a release: its own release replaces the cut rollback's target.
+		forRestore(leftMarked))
 	return s
+}
+
+// syncParent is act_start's parent field of a release that syncs (the sync is the release's),
+// nothing for one that does not.
+func (a *activation) syncParent() string {
+	if a.sync == nil {
+		return ""
+	}
+	return " --parent " + Quote(a.sync.From)
 }
 
 // pick says which release this activation makes live, with not_live for all
 // that follows: for a restore also its locks, and the release it makes.
 func (a *activation) pick() string {
-	s := ""
-	switch {
-	case a.restore != nil:
-		// A restore goes through a mark (a complete one clears it), as a
-		// release that syncs does, but for a reset's cut in its wipe, which
-		// only a reset completes: a restore leaves the data of a service
-		// the snapshot holds nothing of as the wipe left it. Its release: made from the snapshot's
-		// copy, pending until the switch, failed if it never goes live.
-		s += `snap="$snaps"/` + Quote(a.restore.Snapshot) + `
-[ -f "$snap/` + SnapshotManifest + `" ] || { act_result refused; devopsy --say error "$base has no snapshot ` + inDQ(a.restore.Snapshot) + `"; exit 1; }
-[ -L "$base/current" ] || { act_result refused; devopsy --say error "$base has no current release: release it first, then restore"; exit 1; }
-` + settleSync(a.project) + syncLock("", "") + snapshotLock(false) + wipingRefusal(a.t, "nothing changed", activity.ResultRefused, "exit 1") + `[ -f "$snap/` + SnapshotManifest + `" ] || { act_result refused; devopsy --say error "$base has no snapshot ` + inDQ(a.restore.Snapshot) + `"; exit 1; }
-export ` + RestoreByEnv + `=` + Quote(a.restore.By) + map[bool]string{true: " " + RestoreEnvEnv + "=1"}[a.restore.WithEnv] + `
-id=$(devopsy ` + ReleaseIDFlag + ` "$base/releases")
-act_set release "$id"
-act_ph=prepare
-devopsy --say info "restoring snapshot ` + inDQ(a.restore.Snapshot) + ` as release $id"
-` + timerStart("restore_t") + NotLive + a.snapStep("make-release", `"$snap"`, `"$base/releases/$id"`) + ` || { rm -rf "$base/releases/$id"; exit 1; }
-`
-	case a.rollback:
-		s += partialGuard(a.t, a.project, "exit 1")
-		// The newest live release older than current (images.RollbackTarget):
-		// never a failed, rolled-back or still fetching one.
-		// A cut rollback (cut_from) is finished, never followed by one
-		// further back: current is its target, the release it left
-		// (rb_from) the one to mark rolled back. $prev stays current until
-		// the switch (the undo, not_live's words), then becomes rb_from:
-		// what a failure goes back to.
-		s += `id=
+	return byKind(a.kind, forRelease(a.pickRelease()), forRollback(a.pickRollback()), forRestore(a.pickRestore()))
+}
+
+// pickRelease is a release's pick: the release the operator uploaded, by its id.
+func (a *activation) pickRelease() string {
+	return "id=" + Quote(a.id) + "\n" + NotLive
+}
+
+// pickRollback is a rollback's pick: the newest live release older than current, or the
+// target of a rollback cut off past its switch, which it finishes.
+func (a *activation) pickRollback() string {
+	// Refused on a marked environment here, before its target is picked: nothing of the
+	// rollback started, so a plain exit.
+	s := partialGuard(a.t, a.project, "exit 1")
+	// The newest live release older than current (images.RollbackTarget):
+	// never a failed, rolled-back or still fetching one.
+	// A cut rollback (cut_from) is finished, never followed by one
+	// further back: current is its target, the release it left
+	// (rb_from) the one to mark rolled back. $prev stays current until
+	// the switch (the undo, not_live's words), then becomes rb_from:
+	// what a failure goes back to.
+	return s + `id=
 if [ -n "$cut_from" ]; then
   id=${prev#releases/}; rb_from=releases/$cut_from
   devopsy --say info "finishing the rollback to $id from $cut_from, cut off past its switch"
@@ -308,10 +304,27 @@ if [ -z "$id" ]; then
 fi
 act_set release "$id"
 ` + RollbackNotLive
-	default:
-		s += "id=" + Quote(a.id) + "\n" + NotLive
-	}
-	return s
+}
+
+// pickRestore is a full restore's pick: its snapshot, the locks it holds to its end, and the
+// release it makes from the snapshot's copy.
+func (a *activation) pickRestore() string {
+	// A restore goes through a mark (a complete one clears it), as a
+	// release that syncs does, but for a reset's cut in its wipe, which
+	// only a reset completes: a restore leaves the data of a service
+	// the snapshot holds nothing of as the wipe left it. Its release: made from the snapshot's
+	// copy, pending until the switch, failed if it never goes live.
+	return `snap="$snaps"/` + Quote(a.restore.Snapshot) + `
+[ -f "$snap/` + SnapshotManifest + `" ] || { act_result refused; devopsy --say error "$base has no snapshot ` + inDQ(a.restore.Snapshot) + `"; exit 1; }
+[ -L "$base/current" ] || { act_result refused; devopsy --say error "$base has no current release: release it first, then restore"; exit 1; }
+` + settleSync(a.project) + syncLock("", "") + snapshotLock(false) + wipingRefusal(a.t, "nothing changed", activity.ResultRefused, "exit 1") + `[ -f "$snap/` + SnapshotManifest + `" ] || { act_result refused; devopsy --say error "$base has no snapshot ` + inDQ(a.restore.Snapshot) + `"; exit 1; }
+export ` + RestoreByEnv + `=` + Quote(a.restore.By) + map[bool]string{true: " " + RestoreEnvEnv + "=1"}[a.restore.WithEnv] + `
+id=$(devopsy ` + ReleaseIDFlag + ` "$base/releases")
+act_set release "$id"
+act_ph=prepare
+devopsy --say info "restoring snapshot ` + inDQ(a.restore.Snapshot) + ` as release $id"
+` + timerStart("restore_t") + NotLive + a.snapStep("make-release", `"$snap"`, `"$base/releases/$id"`) + ` || { rm -rf "$base/releases/$id"; exit 1; }
+`
 }
 
 // guards say where the release is, end the activation when it is gone, and
@@ -321,13 +334,15 @@ func (a *activation) guards() string {
 code="$rel/` + CodeDir + `"
 [ -d "$code" ] || { act_result refused; devopsy --say error "release $id is gone: removed while it waited for the release lock"; exit 1; }
 `
-	if a.sync == nil && !a.rollback {
-		s += partialGuard(a.t, a.project, "not_live 1 "+NotLiveSaid)
-	}
-	if a.sync != nil {
-		s += a.sync.wipingGuard(a.t, activity.ResultRefused, "not_live 1 "+NotLiveSaid)
-	}
-	if a.newRelease() {
+	// A marked environment's refusal, the release there and failed (not_live).
+	s += byKind(a.kind,
+		forRelease(a.releaseMarkGuard()),
+		// Never here: refused in its pick, before it picks its target.
+		forRollback(""),
+		// Never here: a restore runs on a mark, which a complete one clears, and a reset's
+		// cut in its wipe is refused in its pick, under its locks.
+		forRestore(""))
+	if a.pending() {
 		// Held until the switch: --releases tells this release in
 		// progress from one cut off before (ReleasesScript), whatever
 		// else holds the release lock.
@@ -340,29 +355,57 @@ fi
 	return s
 }
 
+// releaseMarkGuard is a release's refusal on a marked environment: one that does not sync
+// refuses every mark (partialGuard), and one that syncs, whose copy completes a mark, only a
+// reset cut in its wipe (wipingGuard).
+func (a *activation) releaseMarkGuard() string {
+	if a.sync == nil {
+		return partialGuard(a.t, a.project, "not_live 1 "+NotLiveSaid)
+	}
+	return a.sync.wipingGuard(a.t, activity.ResultRefused, "not_live 1 "+NotLiveSaid)
+}
+
+// pending says the activation's release is pending until its switch (PendingFile, held on fd
+// 7 from guards to goLive).
+func (a *activation) pending() bool {
+	return byKind(a.kind,
+		// Since its upload.
+		forRelease(true),
+		// Never: its release went live before, and is live.
+		forRollback(false),
+		// Since its release was made from the snapshot's copy (make-release).
+		forRestore(true))
+}
+
 // beforeSteps run in the current release, before anything changes.
 func (a *activation) beforeSteps() string {
-	s := "act_ph=before\n"
-	// A rollback's steps are the restored release's, read from its own
-	// config on the server (ReleaseStepsFlag): the checkout's may have
-	// changed since. Its before steps run in the current release, as a
-	// release's do, the release's code exported for them.
-	// A restore's are the restored release's rollback:, else its
-	// release:, as a restart's are.
-	if a.rollback {
-		// Its steps checked first: a restored release that gives it none refuses, said once.
-		s += `rb_code="$rel/` + CodeDir + `"; export rb_code
+	// Its own steps, read from its release's config on the server (steps), checked first: a
+	// restored release that gives it none refuses, said once. They run in the current
+	// release, as a release's do, the restored release's code exported for them.
+	own := `rb_code="$rel/` + CodeDir + `"; export rb_code
 (cd "$base/current" && ` + a.steps("check") + ` "$rb_code") || not_live $? ` + NotLiveChecked + `
 ` + inDir(`"$base/current"`, a.steps("before")+` "$rb_code"`, "not_live $? "+Quote("its remote before step")) + `unset rb_code
 `
-	} else if len(a.p.Before) > 0 {
-		s += "if [ -n \"$prev\" ]; then\n"
-		for _, args := range a.p.Before {
-			s += a.step("before", `"$base/current"`, args, "not_live $? "+Quote("its remote before step 'devopsy "+strings.Join(args, " ")+"'"))
-		}
-		s += "else\n  devopsy --say warning \"no current release: remote before steps skipped\"\nfi\n"
+	return "act_ph=before\n" + byKind(a.kind,
+		// The checkout's before:.
+		forRelease(a.checkoutBefore()),
+		// Its own: the restored release's rollback:.
+		forRollback(own),
+		// Its own steps (stepsWord), the restored release's.
+		forRestore(own))
+}
+
+// checkoutBefore are a release's remote before steps, the checkout's, run in the current
+// release: skipped, and said, when nothing is current.
+func (a *activation) checkoutBefore() string {
+	if len(a.p.Before) == 0 {
+		return ""
 	}
-	return s
+	s := "if [ -n \"$prev\" ]; then\n"
+	for _, args := range a.p.Before {
+		s += a.step("before", `"$base/current"`, args, "not_live $? "+Quote("its remote before step 'devopsy "+strings.Join(args, " ")+"'"))
+	}
+	return s + "else\n  devopsy --say warning \"no current release: remote before steps skipped\"\nfi\n"
 }
 
 // links give the release its shared files.
@@ -391,89 +434,139 @@ done
 		up := toBase + strings.Repeat("../", strings.Count(a.t.Path, "/")-strings.Count(l.Dir, "/"))
 		s += fmt.Sprintf("ln -sfn %s.env \"$code/.devopsy/%s\"\n", up, l.Link)
 	}
-	if a.restore != nil && a.restore.WithEnv {
-		// --with-env: the new release reads the snapshot's variables (a
-		// file it carries) from its checks to its data step, which puts
-		// them into shared/: its images are listed and fetched for them,
-		// compose's own .env read included.
-		s += `[ ! -f "$snap/` + SnapshotData + `/shared.env" ] || ln -sfn "$snap/` + SnapshotData + `/shared.env" "$code/.devopsy/.env"
-[ ! -f "$snap/` + SnapshotData + `/inherit.env" ] || ln -sfn "$snap/` + SnapshotData + `/inherit.env" "$code/.devopsy/` + InheritFile + `"
-`
-	}
+	// The snapshot's variables linked in place of the server's.
+	s += byKind(a.kind,
+		// Never: it brings no variables.
+		forRelease(""),
+		// Never: it brings no variables.
+		forRollback(""),
+		// With --with-env.
+		forRestore(a.snapshotEnvLinks()))
 	return s
 }
 
-// checks are prepare and what refuses a release before its images.
+// snapshotEnvLinks are a restore's links with --with-env, nothing without: the new release
+// reads the snapshot's variables (a file it carries) from its checks to its data step, which
+// puts them into shared/: its images are listed and fetched for them, compose's own .env read
+// included.
+func (a *activation) snapshotEnvLinks() string {
+	if !a.restore.WithEnv {
+		return ""
+	}
+	return `[ ! -f "$snap/` + SnapshotData + `/shared.env" ] || ln -sfn "$snap/` + SnapshotData + `/shared.env" "$code/.devopsy/.env"
+[ ! -f "$snap/` + SnapshotData + `/inherit.env" ] || ln -sfn "$snap/` + SnapshotData + `/inherit.env" "$code/.devopsy/` + InheritFile + `"
+`
+}
+
+// checks are prepare and what refuses an activation before its images: after a syncing
+// release's exports, seven rows in the order they run, each answered for every kind. A new
+// check is a row copied, so it is never written for two kinds with the third left out.
 func (a *activation) checks() string {
 	s := "act_ph=prepare\n"
-	if a.sync != nil && a.sync.Images != "" {
+	// A release that syncs: its sync's exports, read by the checks below.
+	s += byKind(a.kind, forRelease(a.syncChecksExports()), forRollback(""), forRestore(""))
+
+	checked := func(call string) string {
+		return "(cd \"$code\" && " + call + ") || not_live $? " + NotLiveChecked + "\n"
+	}
+
+	// 1. Its role and its imports (--prepare-release, internals/roles.md).
+	prepare := fmt.Sprintf(PrepareScript, checkCall(a.project, []string{"--prepare-release"}))
+	s += byKind(a.kind,
+		forRelease(prepare),
+		// Never: the check would fail a rollback exactly when one is needed, the proxy down,
+		// and its release keeps the imports it was released with.
+		forRollback(""),
+		// Its release is new, made from a snapshot of another moment or server, with no
+		// imports of its own.
+		forRestore(prepare))
+
+	// 2. Its prepare steps, in the release it makes current.
+	ownPrepare := inDir(`"$code"`, a.steps("prepare"), "not_live $? "+Quote("its prepare step"))
+	s += byKind(a.kind,
+		// The checkout's prepare:.
+		forRelease(a.checkoutPrepare()),
+		// Its own, read from its config on the server: its rollback:.
+		forRollback(ownPrepare),
+		// Its own steps (stepsWord).
+		forRestore(ownPrepare))
+
+	// 3. The variables compose requires (--missing-vars), never found missing once live.
+	missing := checked(checkCall(a.project, []string{"--missing-vars"}))
+	s += byKind(a.kind, forRelease(missing), forRollback(missing), forRestore(missing))
+
+	// 4. Its names (--check-names): another environment's compose project of the same name, or
+	// a network the project names that another project owns already, which they would share
+	// (cli.ProjectConflict, cli.NetworkConflicts). It reads compose's configuration, which
+	// fails while a required variable is unset: after the prepare steps that make them (a
+	// first release's secrets) and --missing-vars, or it would pass unchecked.
+	names := checked(checkCall(a.project, []string{"--check-names"}) + ` "$base"`)
+	s += byKind(a.kind,
+		forRelease(names),
+		// Never: its code was checked at its own release here.
+		forRollback(""),
+		// Its code, an older snapshot's or another server's, was never checked against what
+		// owns the networks here now.
+		forRestore(names))
+
+	// 5. Its mounts (--check-mounts, internals/data.md), reading compose's configuration as
+	// the names do.
+	s += byKind(a.kind,
+		// Mounts whose data would not be what the labels say: a writable one in the release's
+		// tree, data or an owner with no entry, an entry with two owners, ./mnt whole
+		// writable, an owned path through a link (cli.CheckMounts); and the util image the
+		// owners' step needs after the switch.
+		forRelease(checked(checkCall(a.project, []string{"--check-mounts"}))),
+		// What the restored release's owners' step needs after the switch, and only that (its
+		// labels refuse nothing): the util image, which may have been pruned since, and no
+		// owned entry a link.
+		forRollback(checked(checkCall(a.project, []string{"--check-mounts", "restored"}))),
+		// The same, its labels read as leniently: they passed at their own release, and
+		// --no-code is the way around one this devopsy no longer reads. It names its
+		// snapshot: the entries it carries are replaced, their links checked in its tars (6).
+		forRestore(checked(checkCall(a.project, []string{"--check-mounts", "restored"})+` "$snap"`)))
+
+	// 6. Its snapshot's tars (check-tars), read and checked whole before anything stops
+	// (devopsy's own, still checked: they sit on disk), in the restored code, whose binds the
+	// restored data meets.
+	s += byKind(a.kind,
+		// Never: it brings no data.
+		forRelease(""),
+		// Never: it brings no data.
+		forRollback(""),
+		forRestore(checked(checkCall(a.project, []string{SnapshotStepFlag, "check-tars"})+` "$snap"`)))
+
+	// 7. What its up would start, judged by the server's door (checkStart), last: a refused
+	// activation builds and pulls nothing.
+	s += byKind(a.kind, forRelease(a.checkStart()), forRollback(a.checkStart()), forRestore(a.checkStart()))
+	return s
+}
+
+// syncChecksExports are what a release that syncs exports before its checks, nothing for one
+// that does not.
+func (a *activation) syncChecksExports() string {
+	if a.sync == nil {
+		return ""
+	}
+	s := ""
+	if a.sync.Images != "" {
 		// The parent's data's windows, for the check before the fetch (img
 		// check) and the take-over once the copy is complete.
 		s += a.sync.imagesExport()
 	}
-	if a.sync != nil {
-		// What the sync inherits this time, in the pending files (the
-		// operator's, or the child's own from a parent on its server):
-		// the checks before the switch (prepare, --missing-vars, the
-		// images) see what the release will run with, as a first
-		// release's do in inherit.env. Read only where they exist.
-		s += a.sync.sameServerExport() + "export " + InheritPendingEnv + "=\"$base\"/" + Quote(SyncInheritPending(a.sync.ID)) + "\n"
-	}
-	if a.newRelease() {
-		// A restore too: its release is new, made from a snapshot of another
-		// moment or server, with no imports of its own, where a rollback's
-		// release keeps the ones it was released with.
-		s += fmt.Sprintf(PrepareScript, checkCall(a.project, []string{"--prepare-release"}))
-	}
-	if a.rollback {
-		s += inDir(`"$code"`, a.steps("prepare"), "not_live $? "+Quote("its prepare step"))
-	}
+	// What the sync inherits this time, in the pending files (the
+	// operator's, or the child's own from a parent on its server):
+	// the checks before the switch (prepare, --missing-vars, the
+	// images) see what the release will run with, as a first
+	// release's do in inherit.env. Read only where they exist.
+	return s + a.sync.sameServerExport() + "export " + InheritPendingEnv + "=\"$base\"/" + Quote(SyncInheritPending(a.sync.ID)) + "\n"
+}
+
+// checkoutPrepare are a release's prepare steps, the checkout's, run in the new release.
+func (a *activation) checkoutPrepare() string {
+	s := ""
 	for _, args := range a.p.Prepare {
 		s += a.step("prepare", `"$code"`, args, "not_live $? "+Quote("its prepare step 'devopsy "+strings.Join(args, " ")+"'"))
-	}
-	s += fmt.Sprintf("(cd \"$code\" && %s) || not_live $? "+NotLiveChecked+"\n", checkCall(a.project, []string{"--missing-vars"}))
-	if a.newRelease() {
-		// The checks reading compose's configuration, which fails while a
-		// required variable is unset: after the prepare steps that make
-		// them (a first release's secrets) and --missing-vars, or they
-		// would pass unchecked. Another environment's compose project of
-		// the same name, or a network the project names that another
-		// project owns already: they would share it (cli.ProjectConflict,
-		// cli.NetworkConflicts). A restore too: its code, an older
-		// snapshot's or another server's, was never checked against what
-		// owns the networks here now.
-		s += "(cd \"$code\" && " + checkCall(a.project, []string{"--check-names"}) + " \"$base\") || not_live $? " + NotLiveChecked + "\n"
-	}
-	if a.rollback {
-		// What the restored release's owners' step needs after the
-		// switch, and only that (its labels refuse nothing): the util
-		// image, which may have been pruned since, and no owned entry a
-		// link.
-		// A restore's names its snapshot: the entries it carries are
-		// replaced, their links checked in its tars (check-tars).
-		snapArg := ""
-		if a.restore != nil {
-			snapArg = ` "$snap"`
-		}
-		s += "(cd \"$code\" && " + checkCall(a.project, []string{"--check-mounts", "restored"}) + snapArg + ") || not_live $? " + NotLiveChecked + "\n"
-	}
-	if a.restore != nil {
-		// The snapshot's tars read and checked whole, before anything
-		// stops (devopsy's own, still checked: they sit on disk), in the
-		// restored code, whose binds the restored data meets.
-		s += "(cd \"$code\" && " + checkCall(a.project, []string{SnapshotStepFlag, "check-tars"}) + " \"$snap\") || not_live $? " + NotLiveChecked + "\n"
-	}
-	if a.rollback {
-		s += a.checkStart()
-	}
-	if !a.rollback {
-		// Mounts whose data would not be what the labels say: a writable
-		// one in the release's tree, data or an owner with no entry, an
-		// entry with two owners, ./mnt whole writable, an owned path
-		// through a link (cli.CheckMounts); and the util image the owners'
-		// step needs after the switch.
-		s += "(cd \"$code\" && " + checkCall(a.project, []string{"--check-mounts"}) + ") || not_live $? " + NotLiveChecked + "\n"
-		s += a.checkStart()
 	}
 	return s
 }
@@ -525,14 +618,19 @@ func (a *activation) fetch() string {
 	// A check's failure sets the activity's result and the chain's exit through act_checked
 	// (fr_checked), a rollback's restore too once its exit is not the rebuild's, tested first:
 	// a rebuild goes on, its result not yet decided.
-	fetchStep := `{ [ -z "$fetch_sig" ] && ` + imgRefusing(`check `+a.sync.againArg()+`"$1"`) + ` && [ -z "$fetch_sig" ] && fetch_images "$1" && img record "$1" ${prev:+"$base/$prev"}; }`
-	if a.rollback {
-		restoreFlag := ""
-		if a.restore != nil {
-			restoreFlag = "--restore "
-		}
-		fetchStep = `{ img_checked restore ` + restoreFlag + `"$1" "$base/$rb_from" || { fr_rc=$?; if [ "$fr_rc" -eq ` + strconv.Itoa(ImagesRebuildExit) + ` ]; then [ -z "$fetch_sig" ] && fetch_images "$1" && ` + imgRefusing(`restore `+restoreFlag+`--fetched "$1" "$base/$rb_from"`) + `; else fr_checked; fi; }; }`
+	restored := func(flag string) string {
+		return `{ img_checked restore ` + flag + `"$1" "$base/$rb_from" || { fr_rc=$?; if [ "$fr_rc" -eq ` + strconv.Itoa(ImagesRebuildExit) + ` ]; then [ -z "$fetch_sig" ] && fetch_images "$1" && ` + imgRefusing(`restore `+flag+`--fetched "$1" "$base/$rb_from"`) + `; else fr_checked; fi; }; }`
 	}
+	fetchStep := byKind(a.kind,
+		// Checked against its data's history, fetched, recorded; a sync says what the operator
+		// ran, for the refusal's words (--again).
+		forRelease(`{ [ -z "$fetch_sig" ] && `+imgRefusing(`check `+a.sync.againArg()+`"$1"`)+` && [ -z "$fetch_sig" ] && fetch_images "$1" && img record "$1" ${prev:+"$base/$prev"}; }`),
+		// Restored from its bookmarks against the release it leaves, its data services
+		// checked first.
+		forRollback(restored("")),
+		// Restored from its snapshot's bookmarks, nothing checked: its data and their history
+		// come back together.
+		forRestore(restored("--restore ")))
 	// The images' own labels, judged by the server's door once they are here (--check-start
 	// images: a LABEL of an image the first judge never read), in the fetch's chain whole, so a
 	// refusal is the fetch's failure: undone under the image lock still held, a release
@@ -546,14 +644,22 @@ func (a *activation) fetch() string {
 	// mirror after, detached (release-tar).
 	// A restore takes one too, of the data it replaces (its first write
 	// turns the snapshot's lines into its own: restore-data).
+	// The sync and snapshot locks the snapshot is taken under.
+	locksHeld := byKind(a.kind,
+		// Taken for it, and given up once its stopped pass ran.
+		forRelease(false),
+		// Never asked: it takes no release snapshot.
+		forRollback(false),
+		// Held already, from its pick to its end.
+		forRestore(true))
 	if a.releaseSnap() {
-		s += releaseSnapshotSetup(a.t, a.project, a.restore != nil)
+		s += releaseSnapshotSetup(a.t, a.project, locksHeld)
 	}
 	s += `fetch_release() {
   image_lock shared fetching || return $?
   fr=0
 ` + map[bool]string{true: releaseSnapshotFirstPass(a.project), false: ""}[a.releaseSnap()] + `  ` + fetchStep + ` || fr=$?
-` + map[bool]string{true: releaseSnapshotStopped(a.project, a.restore != nil), false: ""}[a.releaseSnap()] + `
+` + map[bool]string{true: releaseSnapshotStopped(a.project, locksHeld), false: ""}[a.releaseSnap()] + `
   # Disarmed here, under the lock, by taking the watcher's file away,
   # atomically against the watcher, which takes it before it signals:
   # when it got there first, its SIGTERM is on its way, or here, and the
@@ -604,10 +710,20 @@ fr_checked() {
 trap 'fetch_sig=1' INT TERM HUP
 trap '' PIPE
 `
-	if !a.rollback {
-		s += `: >"$rel/` + FetchingFile + `"
+	fetching := `: >"$rel/` + FetchingFile + `"
 `
-	}
+	s += byKind(a.kind,
+		// Marked until its images are ready: killed outright meanwhile, the next holder of
+		// the lock marks it failed and bookmarks what it got (img recover).
+		forRelease(fetching),
+		// Never: it would mark a good release failed.
+		forRollback(""),
+		// None: img recover settles a marked fetch as a release's, bookmarking what its names
+		// hold over its listing, and a restore's listing is its snapshot's own. Killed
+		// outright in its fetch, its release is left pending, INCOMPLETE in --releases, as a
+		// release cut between its upload and its activation is: a cut before the switch,
+		// with nothing live changed.
+		forRestore(""))
 	s += `fr=0
 fetch_release "$rel" || fr=$?
 [ "$fr" -eq 0 ] || [ -z "$fetch_sig" ] || fr=130
@@ -638,17 +754,26 @@ fi
 	return s
 }
 
-// restoreData is a restore's data step.
+// restoreData is the data step, between the images and the switch.
 func (a *activation) restoreData() string {
-	s := ""
-	if a.restore != nil {
-		// The data, once the images are ready and past the point a session
-		// gone cancels: before its first write a failure starts the set
-		// again; from it the set stays down under a restore mark. Nothing
-		// interrupts it, so its output goes to the server's log from here
-		// (followOutput's marker tells the operator's devopsy it goes on),
-		// and a failure settles the fetch as the log check does.
-		s += "act_ph=data\ntrap '' PIPE\n" + followOutput + `ln -sfn "` + toBase + `shared/.env" "$code/.devopsy/.env"
+	return byKind(a.kind,
+		// None: it brings no data, and a sync's copy comes once it is current (runStretch).
+		forRelease(""),
+		// None: it brings no data.
+		forRollback(""),
+		forRestore(a.snapshotData()))
+}
+
+// snapshotData is a restore's data step: its snapshot's data written under the current
+// release, before the switch.
+func (a *activation) snapshotData() string {
+	// The data, once the images are ready and past the point a session
+	// gone cancels: before its first write a failure starts the set
+	// again; from it the set stays down under a restore mark. Nothing
+	// interrupts it, so its output goes to the server's log from here
+	// (followOutput's marker tells the operator's devopsy it goes on),
+	// and a failure settles the fetch as the log check does.
+	return "act_ph=data\ntrap '' PIPE\n" + followOutput + `ln -sfn "` + toBase + `shared/.env" "$code/.devopsy/.env"
 ln -sfn "` + toBase + `shared/` + InheritFile + `" "$code/.devopsy/` + InheritFile + `"
 [ -z "${rs_id:-}" ] || export ` + RestoreSnapshotEnv + `="$rs_id"
 rd_status=0
@@ -664,32 +789,31 @@ if [ "$rd_status" != 0 ]; then
   not_live 1 "$rd_said"
 fi
 ` + sayTook("restore_t", `"snapshot `+inDQ(a.restore.Snapshot)+`'s data restored"`)
-	}
-	return s
 }
 
 // goLive is the switch.
 func (a *activation) goLive() string {
 	s := ""
-	activating, snapField := "release", ""
-	switch {
-	case a.restore != nil:
-		activating, snapField = "restore", a.restore.Snapshot
-	case a.rollback:
-		activating = "rollback"
-		// From the switch on, $prev is what a failure goes back to.
-		s += "prev=$rb_from\n"
-	}
+	// From the switch on, $prev is what a failure goes back to.
+	s += byKind(a.kind,
+		// The release it replaces, as it is.
+		forRelease(""),
+		// The release it leaves, which for a cut rollback it finishes is not current (pick).
+		forRollback("prev=$rb_from\n"),
+		// The release it replaces, as it is.
+		forRestore(""))
+	// The mark's last field: a restore's snapshot.
+	snapField := byKind(a.kind, forRelease(""), forRollback(""), forRestore(a.restore.Snapshot))
 	// The mark before the pending file goes: a shell killed between them
 	// leaves a release still INCOMPLETE, whose mark --status and
 	// --releases ignore (its id is not current).
 	// From the mark on, an end nothing set is left to the sweep's cut (actByState), which
 	// --status says too.
 	s += `act_ph=switch
-printf '%s\t%s\t%s\t%s\n' "$id" ` + activating + ` "${prev#releases/}" ` + Quote(snapField) + ` >"$base/` + ActivatingFile + `" || not_live 1 "the activating mark's write"
+printf '%s\t%s\t%s\t%s\n' "$id" ` + a.kind.word() + ` "${prev#releases/}" ` + Quote(snapField) + ` >"$base/` + ActivatingFile + `" || not_live 1 "the activating mark's write"
 act_ph=live
 `
-	if a.newRelease() {
+	if a.pending() {
 		s += `rm -f "$rel/` + PendingFile + `"
 exec 7<&-
 `
@@ -708,16 +832,13 @@ act_note ` + activity.KindSwitch + ` --release "$id"
 	return s
 }
 
-// what names the activation in its outcome: release <id>, the rollback to <id>, the
-// restore as <id>.
+// what names the activation in its outcome.
 func (a *activation) what() string {
-	switch {
-	case a.restore != nil:
-		return "the restore as release $id"
-	case a.rollback:
-		return "the rollback to $id"
-	}
-	return "release $id"
+	return byKind(a.kind,
+		forRelease("release $id"),
+		forRollback("the rollback to $id"),
+		// Its release's id is the server's, said with what made it.
+		forRestore("the restore as release $id"))
 }
 
 // restartPrevious brings the release before back after a failure, in the
@@ -822,29 +943,91 @@ func (a *activation) runStretch() string {
 	s := ""
 	// The entries of mnt created when missing and given to their owners
 	// (cli.MntOwnerLabel), right after the switch, from the labels of
-	// what is now current (a rollback's restored release's): it changes
-	// live data, so never before it. Before a sync, whose first one
-	// creates the services with data before its finish hook, and before
-	// the run step. A failure is a failed run step: the usual way back.
-	// A restored release's (restored: a rollback's, the restart's) labels
-	// that this devopsy cannot read only warn: a rollback never fails for
-	// them, as it never checks roles or imports.
-	ownersArgs := []string{"--mnt-owners"}
-	if a.rollback {
-		ownersArgs = append(ownersArgs, "restored")
-	}
-	owners := `(cd "$base/current" && ` + devopsyCall(a.project, ownersArgs, false) + `) || { status=$?; failed="giving the entries of mnt and the named volumes to their owners"; act_fs=owners; }
+	// what is now current: it changes live data, so never before it.
+	// Before a sync, whose first one creates the services with data
+	// before its finish hook, and before the run step. A failure is a
+	// failed run step: the usual way back.
+	ownersBy := func(args ...string) string {
+		return `(cd "$base/current" && ` + devopsyCall(a.project, append([]string{"--mnt-owners"}, args...), false) + `) || { status=$?; failed="giving the entries of mnt and the named volumes to their owners"; act_fs=owners; }
 `
-	// failed names what failed, in the failure's words ("<failed> failed (<status>)").
-	failed := "'devopsy " + strings.Join(a.p.Run, " ") + "'"
-	if a.rollback {
-		failed = "the run step"
 	}
+	owners := byKind(a.kind,
+		// By its labels, which its mounts check passed: one that does not read fails it.
+		forRelease(ownersBy()),
+		// By the restored release's labels, where one this devopsy cannot read only warns
+		// (restored): a rollback never fails for them, as it never checks roles or imports.
+		forRollback(ownersBy("restored")),
+		// As a rollback's: its labels passed at their own release, and --no-code is the way
+		// around one this devopsy no longer reads.
+		forRestore(ownersBy("restored")))
+	// failed names what failed, in the failure's words ("<failed> failed (<status>)").
+	failed := byKind(a.kind,
+		// The checkout's run step, which its operator knows by its words.
+		forRelease("'devopsy "+strings.Join(a.p.Run, " ")+"'"),
+		// Its own, read on the server.
+		forRollback("the run step"),
+		// Its own, read on the server.
+		forRestore("the run step"))
 	// act_fs is the step a failure here names in the activity: the owners', the sync's, else
 	// the run step's.
 	s += "status=0\nfailed=" + Quote(failed) + "\nact_fs=run\n"
-	if a.sync != nil {
-		s += owners + `if [ "$status" = 0 ]; then
+	// The server's log starts here, after the switch (signals ignored
+	// from before it, and its one write tolerates a gone session) and
+	// after a sync, which has its own way through a dropped session
+	// (syncWait) and whose copy's lines reach the session's log from the
+	// push, so --log shows them in their place. PIPE is ignored again: a
+	// sync's end restores it.
+	follow := "trap '' PIPE\n" + followOutput
+	s += byKind(a.kind,
+		// The log, then the owners; when it syncs, the owners, the sync, then the log.
+		forRelease(a.ownersSyncFollow(owners, follow)),
+		forRollback(follow+owners),
+		// The owners alone: its data step started the server's log (snapshotData).
+		forRestore(owners))
+	// The run step, once the owners and a sync went through.
+	ownRun := `if [ "$status" = 0 ]; then
+  ` + inDir(`"$base/current"`, a.steps("run"), "status=$?") + `fi
+`
+	s += byKind(a.kind,
+		// The checkout's run:, said and timed.
+		forRelease(`if [ "$status" = 0 ]; then
+`+runningLine(a.p.Run, "run")+`  `+timerStart("run_t")+`  `+inDir(`"$base/current"`, stepCall(a.project, a.p.Run), "status=$?")+`  [ "$status" != 0 ] || `+sayTook("run_t", Quote("'devopsy "+strings.Join(a.p.Run, " ")+"' done"))+`fi
+`),
+		// Its own: its rollback:.
+		forRollback(ownRun),
+		// Its own steps (stepsWord).
+		forRestore(ownRun))
+	if a.releaseSnap() {
+		// Only once something started them: the run step, else the restart
+		// of the release before (below). A cut sync's copy or a failed
+		// restore keeps them down, its record saying so.
+		s += `[ -z "${rs_id:-}" ] || [ "$status" != 0 ] || ` + a.snapStep("release-record", Quote("done"), `"$rel"`) + ` || act_left_down $? || true
+`
+	}
+	// What ran on the data, failed or not, before a restart replaces it:
+	// the history the next activation's checks and holds go by.
+	ran := `img ran "$base" "$rel" || true
+`
+	s += byKind(a.kind,
+		forRelease(ran),
+		forRollback(ran),
+		// Not here: a restore records what ran only once restored started its set on
+		// the images it holds (complete; startLeftDown makes again what another image
+		// runs): a data service its run step left as it was is still the
+		// container that ran the replaced data, on that data's image, which would become
+		// the restored data's newest. A failed one ran
+		// nothing on the restored data but its hold.
+		forRestore(""))
+	return s
+}
+
+// ownersSyncFollow is a release's stretch between its switch and its run step: the server's
+// log (follow), then the owners; when it syncs, the owners, the sync, then the log.
+func (a *activation) ownersSyncFollow(owners, follow string) string {
+	if a.sync == nil {
+		return follow + owners
+	}
+	return owners + `if [ "$status" = 0 ]; then
 ` + a.sync.exports(a.t) + `cd "$base/current"
 ` + syncBlock(a.project, "the release does not go live", true) + `cd "$base"
 # A finish that left services down rolls the release back as any failed sync: its file never
@@ -855,49 +1038,7 @@ rm -f "$base/` + LeftDownFile + `"
 else
   [ -z "${` + InheritPendingEnv + `:-}" ] || rm -f "$` + InheritPendingEnv + `"
 fi
-`
-	}
-	// The server's log starts here, after the switch (signals ignored
-	// from before it, and its one write tolerates a gone session) and
-	// after a sync, which has its own way through a dropped session
-	// (syncWait) and whose copy's lines reach the session's log from the
-	// push, so --log shows them in their place. PIPE is ignored again: a
-	// sync's end restores it.
-	if a.restore == nil {
-		s += "trap '' PIPE\n" + followOutput
-	}
-	if a.sync == nil {
-		s += owners
-	}
-	if a.rollback {
-		s += `if [ "$status" = 0 ]; then
-  ` + inDir(`"$base/current"`, a.steps("run"), "status=$?") + `fi
-`
-	} else {
-		s += `if [ "$status" = 0 ]; then
-` + runningLine(a.p.Run, "run") + `  ` + timerStart("run_t") + `  ` + inDir(`"$base/current"`, stepCall(a.project, a.p.Run), "status=$?") + `  [ "$status" != 0 ] || ` + sayTook("run_t", Quote("'devopsy "+strings.Join(a.p.Run, " ")+"' done")) + `fi
-`
-	}
-	// What ran on the data, failed or not, before a restart replaces it:
-	// the history the next activation's checks and holds go by.
-	if a.releaseSnap() {
-		// Only once something started them: the run step, else the restart
-		// of the release before (below). A cut sync's copy or a failed
-		// restore keeps them down, its record saying so.
-		s += `[ -z "${rs_id:-}" ] || [ "$status" != 0 ] || ` + a.snapStep("release-record", Quote("done"), `"$rel"`) + ` || act_left_down $? || true
-`
-	}
-	// A restore records what ran only once restored started its set on
-	// the images it holds (startLeftDown makes again what another image
-	// runs): a data service its run step left as it was is still the
-	// container that ran the replaced data, on that data's image (review:
-	// its old image became the restored data's newest). A failed one ran
-	// nothing on the restored data but its hold.
-	if a.restore == nil {
-		s += `img ran "$base" "$rel" || true
-`
-	}
-	return s
+` + follow
 }
 
 // failure is the way back from a failed run stretch.
@@ -915,19 +1056,23 @@ func (a *activation) failure() string {
   exit "$status"
 fi
 `
-	// A restore whose run step failed keeps its mark, so the previous
-	// release is not restarted (the restart skips a marked environment):
-	// what the failed step started goes down too, never left running on
-	// the restored data (review of 2026-10-25, round 2).
-	restoreDown := ""
-	if a.restore != nil {
-		restoreDown = firstDown(a.project)
-	}
+	// What the failed run step started, taken down before current goes back.
+	restoreDown := byKind(a.kind,
+		// Not here: the restart of the release before replaces it, and with nothing current
+		// it goes down below.
+		forRelease(""),
+		// Not here: the restart of the release it left replaces it.
+		forRollback(""),
+		// A restore whose run step failed keeps its mark, so the previous
+		// release is not restarted (the restart skips a marked environment):
+		// what the failed step started goes down too, never left running on
+		// the restored data.
+		forRestore(firstDown(a.project)))
 	s += `if [ "$status" != 0 ]; then
   touch "$rel/` + FailedFile + `"
 ` + failureReport(a.project) + restoreDown + `  if [ -n "$prev" ]; then
     # Killed in the restart, the mark names the release restarted, current.
-    printf '%s\trestart\t%s\t\n' "${prev#releases/}" "$id" >"$base/` + ActivatingFile + `" || true
+    printf '%s\t` + ActivatingRestart + `\t%s\t\n' "${prev#releases/}" "$id" >"$base/` + ActivatingFile + `" || true
     make_current "$prev"
     act_prev=${prev#releases/}
     # Its result once its restart ran: cut before, the sweep words it from the restart's mark.
@@ -958,20 +1103,20 @@ fi
 
 // complete is the activation gone through, what follows only reporting when cut.
 func (a *activation) complete() string {
-	s := ""
-	if a.restore != nil {
-		// Its mark and record go once the run step started the set.
-		s += a.snapStep("restored", `"$snap"`) + " || act_left_down $? || { rm -f \"$base/" + ActivatingFile + "\"; act_result " + activity.ResultLiveStepFailed + " restored; exit 1; }\n"
-		s += `img ran "$base" "$rel" || true
-`
-	}
-	if a.rollback && a.restore == nil {
-		// The release it left: never counted toward keep, never rolled back
+	s := byKind(a.kind,
+		// Nothing more: the release it replaced stays live, to roll back to.
+		forRelease(""),
+		// The release it left is marked: never counted toward keep, never rolled back
 		// to again, its log kept until pruning takes it.
-		s += `: >"$base/$prev/` + RolledBackFile + `"
+		forRollback(`: >"$base/$prev/`+RolledBackFile+`"
 devopsy --say info "${prev#releases/} is marked rolled back"
-`
-	}
+`),
+		// Its mark and record go once the run step started the set, and what ran on the
+		// restored data is recorded then (runStretch). The release it left is never marked
+		// rolled back: a rollback after it goes back there.
+		forRestore(a.snapStep("restored", `"$snap"`)+" || act_left_down $? || { rm -f \"$base/"+ActivatingFile+"\"; act_result "+activity.ResultLiveStepFailed+" restored; exit 1; }\n"+
+			`img ran "$base" "$rel" || true
+`))
 	// The activation went through: what follows (pruning, after steps)
 	// resumes or only reports when cut.
 	s += `rm -f "$base/` + ActivatingFile + `"
@@ -1020,15 +1165,19 @@ act_ph=after
 
 // afterSteps run once it is live: a failure leaves it so.
 func (a *activation) afterSteps() string {
-	s := ""
 	afterFail := `{ s=$?; act_result ` + activity.ResultLiveStepFailed + ` after; devopsy --say error "an after step failed ($s): it stays live"; exit "$s"; }`
-	if a.rollback {
-		s += inDir(`"$base/current"`, a.steps("after"), afterFail)
-	}
+	checkout := ""
 	for _, args := range a.p.After {
-		s += a.step("after", `"$base/current"`, args, afterFail)
+		checkout += a.step("after", `"$base/current"`, args, afterFail)
 	}
-	return s
+	own := inDir(`"$base/current"`, a.steps("after"), afterFail)
+	return byKind(a.kind,
+		// The checkout's after:.
+		forRelease(checkout),
+		// Its own, read from its config on the server: its rollback:.
+		forRollback(own),
+		// Its own steps (stepsWord).
+		forRestore(own))
 }
 
 // CheckStartFlag [images] is the hidden flag a release's scripts run in a release: what its up
@@ -1112,12 +1261,13 @@ func notLive(first, outcome, err, named string) string {
 `
 }
 
-// Phases are the remote parts of a release's or rollback's steps, as
-// devopsy arguments.
+// Phases are the remote parts of a release's steps, the checkout's, as
+// devopsy arguments: a rollback's and a restore's are read on the server
+// (activation.steps).
 type Phases struct {
 	// Before runs in the current release, before anything changes.
 	Before [][]string
-	// Prepare runs in the new (or restored) release before it goes live.
+	// Prepare runs in the new release before it goes live.
 	Prepare [][]string
 	// Run runs once it is current. When it fails, current goes back to
 	// the previous release, restarted with its own steps (ReleaseStepsFlag).
@@ -1376,12 +1526,13 @@ fi
 // release), the sync and snapshot locks, the check (3: skipped, said),
 // the snapshot's id, the server log made (a full disk fails here), and
 // not_live's hook, which starts what a stopped pass left stopped.
-func releaseSnapshotSetup(t *Target, projectName string, restore bool) string {
-	// A restore holds the sync and snapshot locks already, to its end.
+func releaseSnapshotSetup(t *Target, projectName string, locksHeld bool) string {
+	// With locksHeld, the script holds the sync and snapshot locks already, to its end (a
+	// restore): none is taken, none given up.
 	notLive := "not_live " + strconv.Itoa(LockGaveUpExit) + " " + NotLiveSaid
 	locks := indent(syncLock("", notLive)+snapshotLockOr(false, notLive), "  ")
 	unlock := "    exec 6>&- 5>&-\n"
-	if restore {
+	if locksHeld {
 		locks, unlock = "", "    :\n"
 	}
 	return `rs_id=
@@ -1460,10 +1611,10 @@ func releaseSnapshotFirstPass(projectName string) string {
 // from the mirror started detached, holding the snapshot lock alone and
 // nothing of the session's (its output to the release's server log),
 // then the locks this script held for it given up.
-func releaseSnapshotStopped(projectName string, restore bool) string {
+func releaseSnapshotStopped(projectName string, locksHeld bool) string {
 	unlock := "    exec 6>&- 5>&-\n"
-	if restore {
-		// A restore keeps them to its data step.
+	if locksHeld {
+		// Held before the snapshot and past it (a restore, to its data step): kept.
 		unlock = ""
 	}
 	return `  if [ -n "${rs_pid:-}" ]; then

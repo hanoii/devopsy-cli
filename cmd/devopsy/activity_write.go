@@ -562,9 +562,9 @@ func sweptAt(base, id string, start activity.Line, state envState) (at, prev, ma
 	case activity.KindRelease, activity.KindRollback, activity.KindRestore:
 		if a := state.cut; a != nil && start.Release != "" {
 			switch {
-			case a.Kind == "restart" && a.From == start.Release:
+			case a.Kind == remote.ActivatingRestart && a.From == start.Release:
 				return activity.AtRestart, a.ID, ""
-			case a.Kind != "restart" && a.ID == start.Release:
+			case a.Kind != remote.ActivatingRestart && a.ID == start.Release:
 				return activity.AtSwitch, "", ""
 			}
 		}

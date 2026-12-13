@@ -4412,7 +4412,8 @@ func TestKilledRestoreBeforeFirstWriteStartsSet(t *testing.T) {
 // a full restore or a restart cut off past its switch (ActivatingFile) it
 // removes the mark once that run step went through, as the sync's run step
 // does (clearCut): the release has had its run step, and neither --status
-// nor the next --reload (cutRefusal) may still take it for cut.
+// nor the next --reload (cutRefusal) may still take it for cut. A cut
+// rollback's mark stays.
 func TestNoCodeRestoreCut(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
@@ -4445,6 +4446,12 @@ func TestNoCodeRestoreCut(t *testing.T) {
 	reload, rcode := s.run(nil, "@prod", "--reload")
 	if rcode != 0 || strings.Contains(reload, "cut off past its switch") {
 		t.Errorf("the reload after the restore's run step is refused (%d):\n%s", rcode, reload)
+	}
+	// A cut rollback stays: only a --rollback finishes it, which marks the release it left.
+	write(t, cut, id+"\trollback\t20991231235959\t\n", 0o644)
+	out, code = s.run(nil, "@prod", "--snapshots", "restore", m[1], "--no-code", "--yes")
+	if _, err := os.Stat(cut); code != 0 || err != nil {
+		t.Errorf("the --no-code restore over a cut rollback (%d) took its mark (%v), which only a --rollback finishes:\n%s", code, err, out)
 	}
 }
 

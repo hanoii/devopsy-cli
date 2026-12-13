@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -77,7 +78,35 @@ func TestSnapshotLockHolders(t *testing.T) {
 	}
 }
 
-// A full restore is a rollback's activation: its fetch builds the
+// restoreFake is a devopsy for the scripts of a release, a rollback and a full restore of an
+// environment app-prod whose app is built and whose mariadb:11 is pulled, each into
+// fakeImageTools' store: a restore's release is made from $FAKE_SNAP_REL under the id 9, its
+// data step exits $FAIL_RESTORE_DATA, and a settle writes the image the live release 2 runs app
+// on into $FAKE_ROOT/settled-on. With $FAKE_CALLS, each call is a line there, where it runs
+// (current, else its release's id) and its arguments.
+var restoreFake = `#!/bin/sh
+if [ "$1" = --release-settings ]; then printf 'root=%s\nimages=%s\nkeep=5\nmax_keep=5\n' "$FAKE_ROOT" "$FAKE_ROOT"; exit; fi
+id=$(pwd -P); id=${id%/code}; id=${id##*/}
+case $PWD in */current) at=current ;; *) at=$id ;; esac
+[ -z "${FAKE_CALLS:-}" ] || echo "$at: $*" >>"$FAKE_CALLS"
+mkdir -p "$FAKE_ROOT/images"
+case "$1 ${2:-}" in
+  "--release-id "*) echo 9; exit 0 ;;
+  "--snapshot-step make-release")
+    cp -a "$FAKE_SNAP_REL" "$4" && rm -f "$4/` + FailedFile + `" && : >"$4/` + PendingFile + `"; exit ;;
+  "--snapshot-step restore-data") exit "${FAIL_RESTORE_DATA:-0}" ;;
+  # What the live release's file runs app on when a settle starts what is recorded.
+  "--sync-services settle") cp "$FAKE_ROOT/images/app-prod-app:devopsy-app-prod-2" "$FAKE_ROOT/settled-on"; exit 0 ;;
+esac
+case "$*" in
+  "-- config --format json"|"-- --profile * config --format json") printf '%s' '` + cfgJSON("app-prod-app", "mariadb:11") + `' ;;
+  "-- --profile * pull --quiet --ignore-buildable") echo "$id" > "$FAKE_ROOT/images/mariadb:11" ;;
+  "-- build --pull") ` + fakeFetchTag + `echo "$id" >"$FAKE_ROOT/images/${t:-app-prod-app}" ;;
+esac
+exit 0
+`
+
+// A full restore's fetch builds the
 // restored release's own images, moving the environment's build names
 // (app-prod-app) to them before the switch. Its data step can still
 // refuse or fail after that (a tar no service of the restored code has,
@@ -88,25 +117,7 @@ func TestSnapshotLockHolders(t *testing.T) {
 func TestRestoreDataFailureUndoesImages(t *testing.T) {
 	t.Parallel()
 	bin := t.TempDir()
-	write(t, filepath.Join(bin, "devopsy"), `#!/bin/sh
-if [ "$1" = --release-settings ]; then printf 'root=%s\nimages=%s\nkeep=5\nmax_keep=5\n' "$FAKE_ROOT" "$FAKE_ROOT"; exit; fi
-id=$(pwd -P); id=${id%/code}; id=${id##*/}
-mkdir -p "$FAKE_ROOT/images"
-case "$1 ${2:-}" in
-  "--release-id "*) echo 9; exit 0 ;;
-  "--snapshot-step make-release")
-    cp -a "$FAKE_SNAP_REL" "$4" && rm -f "$4/`+FailedFile+`" && : >"$4/`+PendingFile+`"; exit ;;
-  "--snapshot-step restore-data") exit "${FAIL_RESTORE_DATA:-0}" ;;
-  # What the live release's file runs app on when a settle starts what is recorded.
-  "--sync-services settle") cp "$FAKE_ROOT/images/app-prod-app:devopsy-app-prod-2" "$FAKE_ROOT/settled-on"; exit 0 ;;
-esac
-case "$*" in
-  "-- config --format json"|"-- --profile * config --format json") printf '%s' '`+cfgJSON("app-prod-app", "mariadb:11")+`' ;;
-  "-- --profile * pull --quiet --ignore-buildable") echo "$id" > "$FAKE_ROOT/images/mariadb:11" ;;
-  "-- build --pull") `+fakeFetchTag+`echo "$id" >"$FAKE_ROOT/images/${t:-app-prod-app}" ;;
-esac
-exit 0
-`)
+	write(t, filepath.Join(bin, "devopsy"), restoreFake)
 	fakeImageTools(t, bin)
 	root := t.TempDir()
 	tg := &Target{Name: "prod", Path: "app/prod", Mode: ModeBuild}
@@ -120,7 +131,7 @@ exit 0
 	}
 	for _, id := range []string{"1", "2"} {
 		write(t, filepath.Join(base, "releases", id, CodeDir, ".devopsy", "compose.yaml"), "services: {}\n")
-		if out, err := run(ActivateScript(tg, id, false, "app-prod", Phases{Run: []string{"deploy"}}, nil)); err != nil {
+		if out, err := run(ActivateScript(tg, id, "app-prod", Phases{Run: []string{"deploy"}}, nil)); err != nil {
 			t.Fatalf("release %s (%v):\n%s", id, err, out)
 		}
 	}
@@ -235,7 +246,7 @@ func TestReleaseSnapshotScripts(t *testing.T) {
 	phases := Phases{Run: []string{"deploy"}}
 	r := &RestoreOptions{Snapshot: "20261025120000"}
 	for name, s := range map[string]string{
-		"release":   ActivateScript(on, "20261025120000", false, "app-prod", phases, nil),
+		"release":   ActivateScript(on, "20261025120000", "app-prod", phases, nil),
 		"restore":   RestoreScript(on, "app-prod", r),
 		"--no-code": RestoreDataScript(on, "app-prod", r),
 	} {
@@ -244,8 +255,8 @@ func TestReleaseSnapshotScripts(t *testing.T) {
 		}
 	}
 	for name, s := range map[string]string{
-		"off":           ActivateScript(off, "20261025120000", false, "app-prod", phases, nil),
-		"rollback":      ActivateScript(on, "", true, "app-prod", Phases{}, nil),
+		"off":           ActivateScript(off, "20261025120000", "app-prod", phases, nil),
+		"rollback":      RollbackScript(on, "app-prod"),
 		"restore off":   RestoreScript(off, "app-prod", r),
 		"--no-code off": RestoreDataScript(off, "app-prod", r),
 	} {
@@ -315,4 +326,97 @@ func TestSyncDecisionRestoreMark(t *testing.T) {
 	if m := ParseMark(string(data)); !m.IsRestore() || m.From != "20261026000000" {
 		t.Errorf("a cut copy over a restore's mark wrote it over: %q\n%s", data, out)
 	}
+}
+
+// Each kind of activation runs its own checks before its images, in one order: a release, a
+// rollback and a full restore each make exactly the calls of their column below, in the release
+// they make current, between their remote before step and their fetch. A check a kind loses, or
+// one it gains, changes what refuses it before anything live changes: a restore without
+// --check-names would share a network another project owns here, and a rollback with
+// --prepare-release would be refused for its role exactly when it is needed.
+func TestActivationChecksByKind(t *testing.T) {
+	t.Parallel()
+	rows := []struct{ check, release, rollback, restore string }{
+		{"its role and imports", "--prepare-release", "", "--prepare-release"},
+		{"its prepare steps", "warm", "--release-steps rollback prepare", "--release-steps restart prepare"},
+		{"its variables", "--missing-vars", "--missing-vars", "--missing-vars"},
+		{"its names", "--check-names $base", "", "--check-names $base"},
+		{"its mounts", "--check-mounts", "--check-mounts restored", "--check-mounts restored $snap"},
+		{"its snapshot's tars", "", "", "--snapshot-step check-tars $snap"},
+		{"what it would start", "--check-start", "--check-start", "--check-start"},
+	}
+	bin := t.TempDir()
+	write(t, filepath.Join(bin, "devopsy"), restoreFake)
+	fakeImageTools(t, bin)
+	root := t.TempDir()
+	tg := &Target{Name: "prod", Path: "app/prod", Mode: ModeBuild}
+	base := filepath.Join(root, tg.Path)
+	const snapshot = "20261025000000"
+	snap := filepath.Join(base, "snapshots", snapshot)
+	runs := 0
+	// run runs script and gives the calls it made, one a line, the paths by their names.
+	run := func(what, script string) []string {
+		t.Helper()
+		runs++
+		calls := filepath.Join(root, "calls."+strconv.Itoa(runs))
+		cmd := exec.Command("sh", "-c", script)
+		cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_ROOT=" + root, "FAKE_SNAP_REL=" + filepath.Join(base, "releases", "1"), "FAKE_CALLS=" + calls}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%s (%v):\n%s", what, err, out)
+		}
+		return strings.Split(strings.TrimSpace(strings.NewReplacer(snap, "$snap", base, "$base").Replace(readFile(calls))), "\n")
+	}
+	// checks runs script and gives the calls it made in release id between its before step,
+	// whose call starts with before, and its fetch, which starts by listing its images
+	// (compose's config), and fails on one made anywhere else.
+	checks := func(what, script, before, id string) []string {
+		t.Helper()
+		lines := run(what, script)
+		from := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, "current: "+before) })
+		if from < 0 {
+			t.Fatalf("%s: no before step (%q) among its calls:\n%s", what, before, strings.Join(lines, "\n"))
+		}
+		var got []string
+		for _, l := range lines[from+1:] {
+			at, call, _ := strings.Cut(l, ": ")
+			if strings.HasPrefix(call, "-- ") {
+				break
+			}
+			if at != id {
+				t.Errorf("%s: %q runs in %s, not in release %s, the one it makes current", what, call, at, id)
+			}
+			got = append(got, call)
+		}
+		return got
+	}
+	want := func(column func(i int) string) []string {
+		var w []string
+		for i := range rows {
+			if c := column(i); c != "" {
+				w = append(w, c)
+			}
+		}
+		return w
+	}
+	same := func(what string, got, want []string) {
+		t.Helper()
+		if !slices.Equal(got, want) {
+			t.Errorf("%s ran, before its images:\n  %s\nnot:\n  %s", what, strings.Join(got, "\n  "), strings.Join(want, "\n  "))
+		}
+	}
+	// A role label, so --prepare-release runs where its kind asks it (PrepareScript).
+	compose := "services:\n  proxy:\n    labels:\n      devopsy.role: proxy\n"
+	p := Phases{Before: [][]string{{"hold"}}, Prepare: [][]string{{"warm"}}, Run: []string{"deploy"}}
+	// The first release has nothing current to run its before step in: the second is the one read.
+	write(t, filepath.Join(base, "releases", "1", CodeDir, ".devopsy", "compose.yaml"), compose)
+	run("release 1", ActivateScript(tg, "1", "app-prod", p, nil))
+	write(t, filepath.Join(base, "releases", "2", CodeDir, ".devopsy", "compose.yaml"), compose)
+	same("a release", checks("release 2", ActivateScript(tg, "2", "app-prod", p, nil), "hold", "2"),
+		want(func(i int) string { return rows[i].release }))
+	same("a rollback", checks("the rollback to 1", RollbackScript(tg, "app-prod"), "--release-steps rollback before", "1"),
+		want(func(i int) string { return rows[i].rollback }))
+	// The snapshot, taken in release 1, restored as release 9 (restoreFake).
+	write(t, filepath.Join(snap, SnapshotManifest), "format\t1\nkind\tmanual\nrelease\t1\n")
+	same("a full restore", checks("the restore", RestoreScript(tg, "app-prod", &RestoreOptions{Snapshot: snapshot}), "--release-steps restart before", "9"),
+		want(func(i int) string { return rows[i].restore }))
 }

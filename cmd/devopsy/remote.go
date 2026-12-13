@@ -399,7 +399,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	steps := t.Release
 	if rollback {
 		// What the server runs is the restored release's rollback:,
-		// read there (ActivateScript); the checkout's gives only its
+		// read there (RollbackScript); the checkout's gives only its
 		// local before and after steps, which run here.
 		steps = t.Rollback
 		if steps == nil {
@@ -417,10 +417,6 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	}
 	if err := checkStepScopes(t, projectDir, scoped...); err != nil {
 		return failErr(err)
-	}
-	phases := remote.RemotePhases(steps)
-	if rollback {
-		phases = remote.Phases{}
 	}
 
 	// The whole run is recorded and saved on the server once it has
@@ -463,7 +459,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 			return fail(fmt.Sprintf("a before step failed (%d): nothing changed on @%s", code, targetRef(t)))
 		}
 		total := log.Start(fmt.Sprintf("rolling back @%s (%s:%s)", targetRef(t), t.Host, t.Path))
-		if code := session(imagesAccept(accept) + remote.ActivateScript(t, "", true, projectName, phases, nil)); code != 0 {
+		if code := session(imagesAccept(accept) + remote.RollbackScript(t, projectName)); code != 0 {
 			return save("", code)
 		}
 		if code := local("after", remote.Commands(steps.After, false), ""); code != 0 {
@@ -473,6 +469,9 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 		total.Stop("rolled back @" + targetRef(t))
 		return save("", 0)
 	}
+
+	// The release's remote steps, the checkout's, sent in its script.
+	phases := remote.RemotePhases(steps)
 
 	// What the release uploads, listed before any session: build mode's
 	// list is git's, so outside a repository it fails here, not after
@@ -507,7 +506,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	// The activation's own: a sync's are checked where it is decided
 	// (the child's current), and a release that does not sync runs on a
 	// server lacking them.
-	early := remote.NeedsOf(remote.ActivateScript(t, "0", false, projectName, phases, nil))
+	early := remote.NeedsOf(remote.ActivateScript(t, "0", projectName, phases, nil))
 	// A project whose compose files read a uid needs a server that gives them.
 	if readsUIDs {
 		early = append(early, remote.UIDsFeature)
@@ -705,7 +704,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	if job != nil {
 		syncOpts = &remote.SyncOptions{}
 	}
-	upNeeds := remote.NeedsOf(remote.ActivateScript(t, "0", false, projectName, phases, syncOpts))
+	upNeeds := remote.NeedsOf(remote.ActivateScript(t, "0", projectName, phases, syncOpts))
 	if readsUIDs {
 		upNeeds = append(upNeeds, remote.UIDsFeature)
 	}
@@ -741,14 +740,14 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	// then fails.
 	code = 0
 	if job == nil {
-		code = session(imagesAccept(accept) + remote.ActivateScript(t, id, false, projectName, phases, nil))
+		code = session(imagesAccept(accept) + remote.ActivateScript(t, id, projectName, phases, nil))
 	} else {
 		log.Info(fmt.Sprintf("syncing @%s's data into it before its run step (--release-no-sync skips it)", targetRef(job.parent)))
 		flag := "--release-sync"
 		if job.first {
 			flag = "--release"
 		}
-		script := imagesAccept(accept) + remote.ActivateScript(t, id, false, projectName, phases, job.sameServer(&remote.SyncOptions{From: job.parent.Address, ID: job.id, Images: job.images, Again: flag}))
+		script := imagesAccept(accept) + remote.ActivateScript(t, id, projectName, phases, job.sameServer(&remote.SyncOptions{From: job.parent.Address, ID: job.id, Images: job.images, Again: flag}))
 		code = runSyncSession(job, script, true, rlog)
 	}
 	if code != 0 && code != remote.LiveServicesDownExit {
