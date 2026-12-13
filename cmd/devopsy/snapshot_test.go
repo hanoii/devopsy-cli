@@ -1753,17 +1753,16 @@ func TestFullRestoreReadsItsOwnImports(t *testing.T) {
 	}
 }
 
-// Review (restore-checks, Opus): BUG, kept failing until fixed. A
-// --with-env restore reads its imports against the snapshot's shared/.env
-// (links() points .devopsy/.env there before the checks), so the way
-// through that docs/snapshots.md and the import refusal's fix give, the
-// variable set first with --vars set, does nothing: the environment's
-// value is not what the prepare reads, and the restore is refused while the
-// source is down, whatever the operator sets on the environment.
-func TestWithEnvRestoreVarsSetGetsThrough(t *testing.T) {
+// A --with-env restore reads its imports against the snapshot's
+// shared/.env, which replaces the environment's: a variable set with
+// --vars set does not count there, so with the source down the refusal
+// offers what does, the project's level (--vars-project set), which
+// --with-env leaves in place, and following it gets the restore through.
+func TestWithEnvRestoreImportFix(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
 	write(t, filepath.Join(s.dot, "compose.yaml"), "services:\n  app:\n    image: x\n    labels: [devopsy.import.BASE=proxy/BASE_DOMAIN]\n  db:\n    image: y\n", 0o644)
+	write(t, filepath.Join(s.root, "shop", "prod", "shared", ".env"), "MAIL=smtp.example.com\n", 0o600)
 	fakeRunningProxy(s, "BASE_DOMAIN=vm1.example.com")
 	s.releaseProd(nil)
 	out, code := s.run(nil, "@prod", "--snapshot")
@@ -1773,14 +1772,23 @@ func TestWithEnvRestoreVarsSetGetsThrough(t *testing.T) {
 	}
 	before := s.current("prod")
 
-	// The source down, and the variable set on the environment, as the docs say.
+	// The source down, the variable set on the environment: refused, and
+	// the fix offered names the level --with-env keeps.
 	fakeRunningProxy(s)
 	if out, code = s.run([]string{"BASE=mine.example.com"}, "@prod", "--vars", "set", "BASE"); code != 0 {
 		t.Fatalf("--vars set (%d):\n%s", code, out)
 	}
 	out, code = s.run(nil, "@prod", "--snapshots", "restore", m[1], "--with-env", "--yes")
-	if code != 0 || s.current("prod") == before {
-		t.Errorf("a --with-env restore with the variable set while its source is down (%d), current %s (was %s):\n%s", code, s.current("prod"), before, out)
+	if code == 0 || s.current("prod") != before || !strings.Contains(out, "--vars-project set") {
+		t.Fatalf("a --with-env restore with BASE set only on the environment (%d), current %s (was %s):\n%s", code, s.current("prod"), before, out)
+	}
+
+	// The fix followed: the restore goes through.
+	if out, code = s.run([]string{"BASE=mine.example.com"}, "@prod", "--vars-project", "set", "BASE"); code != 0 {
+		t.Fatalf("--vars-project set (%d):\n%s", code, out)
+	}
+	if out, code = s.run(nil, "@prod", "--snapshots", "restore", m[1], "--with-env", "--yes"); code != 0 || s.current("prod") == before {
+		t.Errorf("a --with-env restore with BASE set for the project (%d), current %s (was %s):\n%s", code, s.current("prod"), before, out)
 	}
 }
 

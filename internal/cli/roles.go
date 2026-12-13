@@ -384,7 +384,7 @@ func PrepareRelease(cwd string, environ []string, reload bool) (said []string, t
 		}
 		if !e.Found {
 			if !imp.Optional {
-				return said, "", report.Refused(&report.Failure{Msg: fmt.Sprintf("%s: %s", imp, e.Why(imp)), Remedies: []report.Remedy{report.Fix(e.Fix(imp)), report.Fix(fmt.Sprintf("set %s for this target (empty for none)", imp.Var)), report.Fix(fmt.Sprintf("make the import optional for every target, a ? at the end of its label in compose.yaml:\n- %s?", imp))}})
+				return said, "", report.Refused(&report.Failure{Msg: fmt.Sprintf("%s: %s", imp, e.Why(imp)), Remedies: p.importFixes(e, imp)})
 			}
 			said = append(said, fmt.Sprintf("%s: %s, not imported (optional)", imp.Var, e.Why(imp)))
 			continue
@@ -416,6 +416,27 @@ func PrepareRelease(cwd string, environ []string, reload bool) (said []string, t
 		}
 	}
 	return said, taken, nil
+}
+
+// importFixes are the ways past a required import imp that e cannot
+// give: a release may change its code, a full restore (remote.RestoreByEnv
+// in its caller's environment) runs the snapshot's as it is, and one with
+// --with-env (remote.RestoreEnvEnv) reads the snapshot's shared/.env in
+// place of the target's, keeping the project's and the instance's.
+func (p *loadedProject) importFixes(e Exporter, imp Import) []report.Remedy {
+	fixes := []report.Remedy{report.Fix(e.Fix(imp))}
+	_, restore := p.env.caller[remote.RestoreByEnv]
+	switch {
+	case p.env.caller[remote.RestoreEnvEnv] != "":
+		return append(fixes,
+			report.Fix(fmt.Sprintf("to restore with --with-env, set %s with --vars-project set, for every environment of the project on this server: --with-env leaves that value in place", imp.Var)),
+			report.Fix(fmt.Sprintf("to restore with this environment's variables in place of the snapshot's, set %s with --vars set (an empty value counts), then restore without --with-env", imp.Var)))
+	case restore:
+		return append(fixes, report.Fix(fmt.Sprintf("to restore without importing it, set %s for this environment with --vars set (an empty value counts)", imp.Var)))
+	}
+	return append(fixes,
+		report.Fix(fmt.Sprintf("to release without importing it, set %s for this environment, in the config's env: or with --vars set (an empty value counts)", imp.Var)),
+		report.Fix(fmt.Sprintf("make the import optional for every target, a ? at the end of its label in compose.yaml:\n- %s?", imp)))
 }
 
 // setByTarget says whether the environment sets v itself: a value it
