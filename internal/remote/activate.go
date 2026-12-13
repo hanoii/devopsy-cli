@@ -70,7 +70,10 @@ func activateScript(t *Target, id string, rollback bool, projectName string, p P
 		// runRemote refuses a release without one (remote.Steps).
 		panic("remote.ActivateScript: a release without a run step")
 	}
-	a := &activation{t: t, id: id, rollback: rollback, project: projectName, p: p, sync: sync, restore: restore}
+	a := &activation{t: t, id: id, kind: kindOf(rollback, restore), rollback: rollback, project: projectName, p: p, sync: sync}
+	if restore != nil {
+		a.restoring, a.restore = true, *restore
+	}
 	return a.head() +
 		a.pick() +
 		a.guards() +
@@ -113,34 +116,26 @@ fi
 // so the release root moves with a plain mv.
 const toBase = "../../../../"
 
-// activation is what every step of one activation's script reads: a new
-// release (rollback false), a rollback, or a full restore (rollback true
-// and restore set), a sync or not.
+// activation is what every step of one activation's script reads: its kind, and with it a
+// release's id, steps and sync when it syncs, or a restore's options, by value (the zero value
+// for another kind). rollback (a rollback's and a restore's) and restoring (a restore's) are
+// the kind as its sites still read it.
 type activation struct {
-	t        *Target
-	id       string
-	rollback bool
-	project  string
-	p        Phases
-	sync     *SyncOptions
-	restore  *RestoreOptions
-}
-
-// kind is the activation's activity kind.
-func (a *activation) kind() string {
-	switch {
-	case a.restore != nil:
-		return activity.KindRestore
-	case a.rollback:
-		return activity.KindRollback
-	}
-	return activity.KindRelease
+	t         *Target
+	id        string
+	kind      activationKind
+	rollback  bool
+	restoring bool
+	project   string
+	p         Phases
+	sync      *SyncOptions
+	restore   RestoreOptions
 }
 
 // newRelease says this activation makes a release of its own, which goes
 // live through a pending file: a new one or a restore's, never a rollback's.
 func (a *activation) newRelease() bool {
-	return !a.rollback || a.restore != nil
+	return !a.rollback || a.restoring
 }
 
 // releaseSnap says a snapshot of what this activation replaces is taken.
@@ -185,7 +180,7 @@ func (a *activation) snapStep(word string, args ...string) string {
 // A restore's are its rollback:, else its release:, as a restart's are.
 func (a *activation) steps(phase string) string {
 	kind := "rollback"
-	if a.restore != nil {
+	if a.restoring {
 		kind = "restart"
 	}
 	if phase == "check" {
@@ -203,9 +198,9 @@ func (a *activation) head() string {
 	s := prelude(a.t, false) + "exec 1>&2\n" + NoExit255
 	// The activity's start, once the lock is held and before the watcher, which takes the record
 	// when it takes the session for gone.
-	s += activityHelpers(a.kind(), a.t.Path)
+	s += activityHelpers(a.kind.word(), a.t.Path)
 	switch {
-	case a.restore != nil:
+	case a.restoring:
 		s += "act_start --snapshot " + Quote(a.restore.Snapshot) + "\n"
 	case a.rollback:
 		s += "act_start\n"
@@ -269,7 +264,7 @@ fi
 func (a *activation) pick() string {
 	s := ""
 	switch {
-	case a.restore != nil:
+	case a.restoring:
 		// A restore goes through a mark (a complete one clears it), as a
 		// release that syncs does, but for a reset's cut in its wipe, which
 		// only a reset completes: a restore leaves the data of a service
@@ -391,7 +386,7 @@ done
 		up := toBase + strings.Repeat("../", strings.Count(a.t.Path, "/")-strings.Count(l.Dir, "/"))
 		s += fmt.Sprintf("ln -sfn %s.env \"$code/.devopsy/%s\"\n", up, l.Link)
 	}
-	if a.restore != nil && a.restore.WithEnv {
+	if a.restoring && a.restore.WithEnv {
 		// --with-env: the new release reads the snapshot's variables (a
 		// file it carries) from its checks to its data step, which puts
 		// them into shared/: its images are listed and fetched for them,
@@ -452,12 +447,12 @@ func (a *activation) checks() string {
 		// A restore's names its snapshot: the entries it carries are
 		// replaced, their links checked in its tars (check-tars).
 		snapArg := ""
-		if a.restore != nil {
+		if a.restoring {
 			snapArg = ` "$snap"`
 		}
 		s += "(cd \"$code\" && " + checkCall(a.project, []string{"--check-mounts", "restored"}) + snapArg + ") || not_live $? " + NotLiveChecked + "\n"
 	}
-	if a.restore != nil {
+	if a.restoring {
 		// The snapshot's tars read and checked whole, before anything
 		// stops (devopsy's own, still checked: they sit on disk), in the
 		// restored code, whose binds the restored data meets.
@@ -528,7 +523,7 @@ func (a *activation) fetch() string {
 	fetchStep := `{ [ -z "$fetch_sig" ] && ` + imgRefusing(`check `+a.sync.againArg()+`"$1"`) + ` && [ -z "$fetch_sig" ] && fetch_images "$1" && img record "$1" ${prev:+"$base/$prev"}; }`
 	if a.rollback {
 		restoreFlag := ""
-		if a.restore != nil {
+		if a.restoring {
 			restoreFlag = "--restore "
 		}
 		fetchStep = `{ img_checked restore ` + restoreFlag + `"$1" "$base/$rb_from" || { fr_rc=$?; if [ "$fr_rc" -eq ` + strconv.Itoa(ImagesRebuildExit) + ` ]; then [ -z "$fetch_sig" ] && fetch_images "$1" && ` + imgRefusing(`restore `+restoreFlag+`--fetched "$1" "$base/$rb_from"`) + `; else fr_checked; fi; }; }`
@@ -547,13 +542,13 @@ func (a *activation) fetch() string {
 	// A restore takes one too, of the data it replaces (its first write
 	// turns the snapshot's lines into its own: restore-data).
 	if a.releaseSnap() {
-		s += releaseSnapshotSetup(a.t, a.project, a.restore != nil)
+		s += releaseSnapshotSetup(a.t, a.project, a.restoring)
 	}
 	s += `fetch_release() {
   image_lock shared fetching || return $?
   fr=0
 ` + map[bool]string{true: releaseSnapshotFirstPass(a.project), false: ""}[a.releaseSnap()] + `  ` + fetchStep + ` || fr=$?
-` + map[bool]string{true: releaseSnapshotStopped(a.project, a.restore != nil), false: ""}[a.releaseSnap()] + `
+` + map[bool]string{true: releaseSnapshotStopped(a.project, a.restoring), false: ""}[a.releaseSnap()] + `
   # Disarmed here, under the lock, by taking the watcher's file away,
   # atomically against the watcher, which takes it before it signals:
   # when it got there first, its SIGTERM is on its way, or here, and the
@@ -641,7 +636,7 @@ fi
 // restoreData is a restore's data step.
 func (a *activation) restoreData() string {
 	s := ""
-	if a.restore != nil {
+	if a.restoring {
 		// The data, once the images are ready and past the point a session
 		// gone cancels: before its first write a failure starts the set
 		// again; from it the set stays down under a restore mark. Nothing
@@ -671,12 +666,11 @@ fi
 // goLive is the switch.
 func (a *activation) goLive() string {
 	s := ""
-	activating, snapField := "release", ""
+	snapField := ""
 	switch {
-	case a.restore != nil:
-		activating, snapField = "restore", a.restore.Snapshot
+	case a.restoring:
+		snapField = a.restore.Snapshot
 	case a.rollback:
-		activating = "rollback"
 		// From the switch on, $prev is what a failure goes back to.
 		s += "prev=$rb_from\n"
 	}
@@ -686,7 +680,7 @@ func (a *activation) goLive() string {
 	// From the mark on, an end nothing set is left to the sweep's cut (actByState), which
 	// --status says too.
 	s += `act_ph=switch
-printf '%s\t%s\t%s\t%s\n' "$id" ` + activating + ` "${prev#releases/}" ` + Quote(snapField) + ` >"$base/` + ActivatingFile + `" || not_live 1 "the activating mark's write"
+printf '%s\t%s\t%s\t%s\n' "$id" ` + a.kind.word() + ` "${prev#releases/}" ` + Quote(snapField) + ` >"$base/` + ActivatingFile + `" || not_live 1 "the activating mark's write"
 act_ph=live
 `
 	if a.newRelease() {
@@ -712,7 +706,7 @@ act_note ` + activity.KindSwitch + ` --release "$id"
 // restore as <id>.
 func (a *activation) what() string {
 	switch {
-	case a.restore != nil:
+	case a.restoring:
 		return "the restore as release $id"
 	case a.rollback:
 		return "the rollback to $id"
@@ -863,7 +857,7 @@ fi
 	// (syncWait) and whose copy's lines reach the session's log from the
 	// push, so --log shows them in their place. PIPE is ignored again: a
 	// sync's end restores it.
-	if a.restore == nil {
+	if !a.restoring {
 		s += "trap '' PIPE\n" + followOutput
 	}
 	if a.sync == nil {
@@ -893,7 +887,7 @@ fi
 	// container that ran the replaced data, on that data's image (review:
 	// its old image became the restored data's newest). A failed one ran
 	// nothing on the restored data but its hold.
-	if a.restore == nil {
+	if !a.restoring {
 		s += `img ran "$base" "$rel" || true
 `
 	}
@@ -920,7 +914,7 @@ fi
 	// what the failed step started goes down too, never left running on
 	// the restored data (review of 2026-10-25, round 2).
 	restoreDown := ""
-	if a.restore != nil {
+	if a.restoring {
 		restoreDown = firstDown(a.project)
 	}
 	s += `if [ "$status" != 0 ]; then
@@ -959,13 +953,13 @@ fi
 // complete is the activation gone through, what follows only reporting when cut.
 func (a *activation) complete() string {
 	s := ""
-	if a.restore != nil {
+	if a.restoring {
 		// Its mark and record go once the run step started the set.
 		s += a.snapStep("restored", `"$snap"`) + " || act_left_down $? || { rm -f \"$base/" + ActivatingFile + "\"; act_result " + activity.ResultLiveStepFailed + " restored; exit 1; }\n"
 		s += `img ran "$base" "$rel" || true
 `
 	}
-	if a.rollback && a.restore == nil {
+	if a.rollback && !a.restoring {
 		// The release it left: never counted toward keep, never rolled back
 		// to again, its log kept until pruning takes it.
 		s += `: >"$base/$prev/` + RolledBackFile + `"
