@@ -106,7 +106,7 @@ esac
 exit 0
 `
 
-// A full restore is a rollback's activation: its fetch builds the
+// A full restore's fetch builds the
 // restored release's own images, moving the environment's build names
 // (app-prod-app) to them before the switch. Its data step can still
 // refuse or fail after that (a tar no service of the restored code has,
@@ -131,7 +131,7 @@ func TestRestoreDataFailureUndoesImages(t *testing.T) {
 	}
 	for _, id := range []string{"1", "2"} {
 		write(t, filepath.Join(base, "releases", id, CodeDir, ".devopsy", "compose.yaml"), "services: {}\n")
-		if out, err := run(ActivateScript(tg, id, false, "app-prod", Phases{Run: []string{"deploy"}}, nil)); err != nil {
+		if out, err := run(ActivateScript(tg, id, "app-prod", Phases{Run: []string{"deploy"}}, nil)); err != nil {
 			t.Fatalf("release %s (%v):\n%s", id, err, out)
 		}
 	}
@@ -246,7 +246,7 @@ func TestReleaseSnapshotScripts(t *testing.T) {
 	phases := Phases{Run: []string{"deploy"}}
 	r := &RestoreOptions{Snapshot: "20261025120000"}
 	for name, s := range map[string]string{
-		"release":   ActivateScript(on, "20261025120000", false, "app-prod", phases, nil),
+		"release":   ActivateScript(on, "20261025120000", "app-prod", phases, nil),
 		"restore":   RestoreScript(on, "app-prod", r),
 		"--no-code": RestoreDataScript(on, "app-prod", r),
 	} {
@@ -255,8 +255,8 @@ func TestReleaseSnapshotScripts(t *testing.T) {
 		}
 	}
 	for name, s := range map[string]string{
-		"off":           ActivateScript(off, "20261025120000", false, "app-prod", phases, nil),
-		"rollback":      ActivateScript(on, "", true, "app-prod", Phases{}, nil),
+		"off":           ActivateScript(off, "20261025120000", "app-prod", phases, nil),
+		"rollback":      RollbackScript(on, "app-prod"),
 		"restore off":   RestoreScript(off, "app-prod", r),
 		"--no-code off": RestoreDataScript(off, "app-prod", r),
 	} {
@@ -409,11 +409,11 @@ func TestActivationChecksByKind(t *testing.T) {
 	p := Phases{Before: [][]string{{"hold"}}, Prepare: [][]string{{"warm"}}, Run: []string{"deploy"}}
 	// The first release has nothing current to run its before step in: the second is the one read.
 	write(t, filepath.Join(base, "releases", "1", CodeDir, ".devopsy", "compose.yaml"), compose)
-	run("release 1", ActivateScript(tg, "1", false, "app-prod", p, nil))
+	run("release 1", ActivateScript(tg, "1", "app-prod", p, nil))
 	write(t, filepath.Join(base, "releases", "2", CodeDir, ".devopsy", "compose.yaml"), compose)
-	same("a release", checks("release 2", ActivateScript(tg, "2", false, "app-prod", p, nil), "hold", "2"),
+	same("a release", checks("release 2", ActivateScript(tg, "2", "app-prod", p, nil), "hold", "2"),
 		want(func(i int) string { return rows[i].release }))
-	same("a rollback", checks("the rollback to 1", ActivateScript(tg, "", true, "app-prod", Phases{}, nil), "--release-steps rollback before", "1"),
+	same("a rollback", checks("the rollback to 1", RollbackScript(tg, "app-prod"), "--release-steps rollback before", "1"),
 		want(func(i int) string { return rows[i].rollback }))
 	// The snapshot, taken in release 1, restored as release 9 (restoreFake).
 	write(t, filepath.Join(snap, SnapshotManifest), "format\t1\nkind\tmanual\nrelease\t1\n")

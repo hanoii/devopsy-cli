@@ -31,7 +31,7 @@ const (
 )
 
 // activateScript is an activation's script, its steps in order, one SSH session under the
-// release lock, whatever its kind (ActivateScript, RestoreScript): remote before steps in the
+// release lock, whatever its kind (ActivateScript, RollbackScript, RestoreScript): remote before steps in the
 // current release; shared/ and the .env levels linked into the release it makes current; its
 // checks, each kind its own (checks); its images, built or pulled and bookmarked
 // (releaseImages), or restored from their bookmarks; a restore's data; the switch; the run
@@ -1247,12 +1247,13 @@ func notLive(first, outcome, err, named string) string {
 `
 }
 
-// Phases are the remote parts of a release's or rollback's steps, as
-// devopsy arguments.
+// Phases are the remote parts of a release's steps, the checkout's, as
+// devopsy arguments: a rollback's and a restore's are read on the server
+// (activation.steps).
 type Phases struct {
 	// Before runs in the current release, before anything changes.
 	Before [][]string
-	// Prepare runs in the new (or restored) release before it goes live.
+	// Prepare runs in the new release before it goes live.
 	Prepare [][]string
 	// Run runs once it is current. When it fails, current goes back to
 	// the previous release, restarted with its own steps (ReleaseStepsFlag).

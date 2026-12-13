@@ -170,7 +170,8 @@ const (
 const DestroyDataFlag = "--destroy-data"
 
 // ReleaseStepsFlag runs a rollback's or a restart's steps on a server from
-// the release's own config, hidden: run by ActivateScript.
+// the release's own config, hidden: run by an activation's script
+// (remote.RollbackScript, RestoreScript, the restart after a failed run step).
 const ReleaseStepsFlag = "--release-steps"
 
 // ReleaseInheritFlag prints the keys the inherit: of a server's release

@@ -263,8 +263,10 @@ func reloadArgs(step string) []string {
 }
 
 // runReleaseSteps is the hidden ReleaseStepsFlag:
-// <rollback|restart|release|reload> <phase> [<release>], run by
-// ActivateScript where the phase runs, by a sync's holder (release run)
+// <rollback|restart|release|reload> <phase> [<release>], run by an
+// activation's script where the phase runs (a rollback's and a full
+// restore's own steps, the restart after any failed run step), by a
+// sync's holder (release run)
 // and by a reload (reload run: its reload:, else remote.ReloadDefault). It runs
 // the phase's steps from the config of the release given (default the
 // one here), for the environment it was made for: a rollback's are the

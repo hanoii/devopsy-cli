@@ -54,22 +54,25 @@ func (k activationKind) word() string {
 }
 
 // ActivateScript is a release's activation (activateScript): release id, uploaded, made
-// current, its remote steps p the checkout's. With rollback, a rollback's instead: the newest
-// live release older than current made current again, its steps its own, read from its config
-// on the server, so it takes no id, no steps and no sync.
+// current, its remote steps p the checkout's.
 //
 // With sync, a release syncs its parent's data once current, before
 // the run step (SyncOptions): it stops the release's services labeled to,
 // prints SyncMarker and waits for devopsy's go or abort on stdin.
-func ActivateScript(t *Target, id string, rollback bool, projectName string, p Phases, sync *SyncOptions) string {
-	if rollback {
-		return activateScript(&activation{t: t, project: projectName, kind: kindRollback})
-	}
+func ActivateScript(t *Target, id string, projectName string, p Phases, sync *SyncOptions) string {
 	if len(p.Run) == 0 {
 		// runRemote refuses a release without one (remote.Steps).
 		panic("remote.ActivateScript: a release without a run step")
 	}
 	return activateScript(&activation{t: t, project: projectName, kind: kindRelease, id: id, p: p, sync: sync})
+}
+
+// RollbackScript is a rollback's activation (activateScript): the newest live release older
+// than current made current again, picked on the server, its steps its own, read from its
+// config there. It takes no id, no steps and no sync: a rollback given a release's would be a
+// state no command makes.
+func RollbackScript(t *Target, projectName string) string {
+	return activateScript(&activation{t: t, project: projectName, kind: kindRollback})
 }
 
 // RestoreScript is a full restore's activation (activateScript), of t's snapshot r.Snapshot: a

@@ -230,9 +230,9 @@ func allScripts() map[string]string {
 	return map[string]string{
 		"upload":          UploadScript(tg, false),
 		"upload sync":     UploadScript(tg, true),
-		"activate":        ActivateScript(tg, "20261005120000", false, "", Phases{Run: []string{"deploy"}}, nil),
-		"activate+cmd":    ActivateScript(tg, "20261005120000", false, "app", Phases{Before: [][]string{{"x"}}, Prepare: [][]string{{"secrets"}}, Run: []string{"deploy", "a b"}, After: [][]string{{"warm"}}}, nil),
-		"rollback+cmd":    ActivateScript(tg, "", true, "", Phases{Run: []string{"up", "-d"}}, nil),
+		"activate":        ActivateScript(tg, "20261005120000", "", Phases{Run: []string{"deploy"}}, nil),
+		"activate+cmd":    ActivateScript(tg, "20261005120000", "app", Phases{Before: [][]string{{"x"}}, Prepare: [][]string{{"secrets"}}, Run: []string{"deploy", "a b"}, After: [][]string{{"warm"}}}, nil),
+		"rollback":        RollbackScript(tg, ""),
 		"run":             RunScript(tg, "app", []string{"logs", "-f"}),
 		"releases":        ReleasesScript(tg),
 		"releases remove": ReleasesRemoveScript(tg, "app", []string{"1", "2"}, false),
@@ -265,8 +265,8 @@ func allScripts() map[string]string {
 		"role holders":    RoleHoldersScript(tg, "proxy"),
 		"root shell":      RootShellScript(&Target{Host: "h"}),
 		"upgrade":         UpgradeScript([]string{"v1.2.3"}),
-		"activate+sync":   ActivateScript(tg, "20261005120000", false, "app", Phases{Prepare: [][]string{{"secrets"}}, Run: []string{"deploy"}}, &SyncOptions{From: "vm1:prod", ID: "1.2", Again: "--release-sync"}),
-		"sync only":       ActivateScript(tg, "20261005120000", false, "app", Phases{Run: []string{"deploy"}}, &SyncOptions{From: "vm1:prod", ID: "1.2"}),
+		"activate+sync":   ActivateScript(tg, "20261005120000", "app", Phases{Prepare: [][]string{{"secrets"}}, Run: []string{"deploy"}}, &SyncOptions{From: "vm1:prod", ID: "1.2", Again: "--release-sync"}),
+		"sync only":       ActivateScript(tg, "20261005120000", "app", Phases{Run: []string{"deploy"}}, &SyncOptions{From: "vm1:prod", ID: "1.2"}),
 		"holder":          HolderScript(tg, "app-dev", &SyncOptions{From: "vm1:prod", ID: "1.2", Again: "--reset"}, true),
 		"holder plain":    HolderScript(tg, "app-dev", &SyncOptions{From: "vm1:prod", ID: "1.2"}, true),
 		"holder keyed":    HolderScript(tg, "app-dev", &SyncOptions{From: "vm1:prod", ID: "1.2", Key: "AAAAC3NzaC1lZDI1NTE5AAAAIEuaxIKUCdcH/5b0njntAmDSby4e2SdCbfB+x/kDNl8g", ParentProjectUser: true, Reset: true}, true),
@@ -428,7 +428,7 @@ func TestDataCopyFeature(t *testing.T) {
 	}
 	// A project's remote step calling --export reads labels too; settle
 	// alone does not.
-	steps := ActivateScript(&Target{Name: "prod", Host: "h", Path: "app/prod"}, "20261005120000", false, "app", Phases{Before: [][]string{{"--export", "db"}}, Run: []string{"deploy"}}, nil)
+	steps := ActivateScript(&Target{Name: "prod", Host: "h", Path: "app/prod"}, "20261005120000", "app", Phases{Before: [][]string{{"--export", "db"}}, Run: []string{"deploy"}}, nil)
 	if !slices.Contains(Needs(steps), DataCopyFeature) {
 		t.Errorf("a step calling --export: %v", Needs(steps))
 	}
@@ -453,7 +453,7 @@ func TestMntOwnerFeature(t *testing.T) {
 			t.Errorf("%s needs %s: %v", name, MntOwnerFeature, got)
 		}
 	}
-	for _, name := range []string{"activate", "activate+sync", "rollback+cmd"} {
+	for _, name := range []string{"activate", "activate+sync", "rollback"} {
 		if got := Needs(allScripts()[name]); !slices.Contains(got, "mnt-owners") || !slices.Contains(got, "check-mounts") {
 			t.Errorf("%s: %v", name, got)
 		}
@@ -489,7 +489,7 @@ func TestRsyncCopySkipsDevices(t *testing.T) {
 func TestDataImagesFeature(t *testing.T) {
 	t.Parallel()
 	for name, s := range allScripts() {
-		wants := strings.HasPrefix(name, "activate") || strings.HasPrefix(name, "holder") || name == "rollback+cmd" || name == "sync only" || name == "parent check" || name == "destroy" || name == "reload" || name == "releases remove" || strings.HasPrefix(name, "restore")
+		wants := strings.HasPrefix(name, "activate") || strings.HasPrefix(name, "holder") || name == "rollback" || name == "sync only" || name == "parent check" || name == "destroy" || name == "reload" || name == "releases remove" || strings.HasPrefix(name, "restore")
 		if slices.Contains(Needs(s), DataImagesFeature) != wants {
 			t.Errorf("%s: needs %v", name, Needs(s))
 		}
@@ -504,7 +504,7 @@ func TestDataImagesFeature(t *testing.T) {
 func TestDataVersionFeature(t *testing.T) {
 	t.Parallel()
 	for name, s := range allScripts() {
-		wants := strings.HasPrefix(name, "activate") || strings.HasPrefix(name, "holder") || name == "rollback+cmd" || name == "sync only" || name == "parent check" || name == "export" || name == "import" || name == "resolved" || name == "reload" || strings.HasPrefix(name, "restore")
+		wants := strings.HasPrefix(name, "activate") || strings.HasPrefix(name, "holder") || name == "rollback" || name == "sync only" || name == "parent check" || name == "export" || name == "import" || name == "resolved" || name == "reload" || strings.HasPrefix(name, "restore")
 		if got := slices.Contains(Needs(s), DataVersionFeature); got != wants {
 			t.Errorf("%s: needs %v", name, Needs(s))
 		}
@@ -532,12 +532,12 @@ func TestDataChecksFirst(t *testing.T) {
 			at += i + len(w)
 		}
 	}
-	release := ActivateScript(tg, "20261005120000", false, "app", Phases{Run: []string{"deploy"}}, nil)
+	release := ActivateScript(tg, "20261005120000", "app", Phases{Run: []string{"deploy"}}, nil)
 	order(release, `img_checked check "$1"`, `fetch_images "$1"`, `img record "$1"`)
 	if strings.Contains(release, "img names") {
 		t.Errorf("a release still saves its names")
 	}
-	rollback := ActivateScript(tg, "", true, "app", Phases{Run: []string{"deploy"}}, nil)
+	rollback := RollbackScript(tg, "app")
 	order(rollback, `id=$(img_checked rollback-target "$base") || {`, `'rollback' 'before'`, `'rollback' 'prepare'`, `img_checked restore "$1" "$base/$rb_from"`)
 	order(release, `img restore --restart "$1" "$2"`, `img restore --restart --fetched "$1" "$2"`, `img restore --restart --as-built "$1" "$2"`)
 	full := RestoreScript(tg, "app", &RestoreOptions{Snapshot: "20261025120000"})
@@ -605,7 +605,7 @@ func TestResetFeature(t *testing.T) {
 func TestImagesDirFeature(t *testing.T) {
 	t.Parallel()
 	tg := &Target{Name: "prod", Path: "app/prod", Project: &Project{Name: "app"}}
-	if got := Needs(ActivateScript(tg, "1", false, "app-prod", Phases{Run: []string{"deploy"}}, nil)); !slices.Contains(got, ImagesDirFeature) {
+	if got := Needs(ActivateScript(tg, "1", "app-prod", Phases{Run: []string{"deploy"}}, nil)); !slices.Contains(got, ImagesDirFeature) {
 		t.Errorf("an activation's needs: %v", got)
 	}
 	if got := Needs(ProjectUsersScript(tg, []string{"list"})); slices.Contains(got, ImagesDirFeature) {
@@ -634,7 +634,7 @@ func TestProjectUsersSetupFeature(t *testing.T) {
 func TestSayFeatures(t *testing.T) {
 	t.Parallel()
 	tg := &Target{Path: "app/prod"}
-	if got := Needs(ActivateScript(tg, "1", false, "app-prod", Phases{Run: []string{"deploy"}}, nil)); !slices.Contains(got, SaySinceFeature) || !slices.Contains(got, SayRemediesFeature) {
+	if got := Needs(ActivateScript(tg, "1", "app-prod", Phases{Run: []string{"deploy"}}, nil)); !slices.Contains(got, SaySinceFeature) || !slices.Contains(got, SayRemediesFeature) {
 		t.Errorf("an activation's needs: %v", got)
 	}
 	if got := Needs(UploadScript(tg, false)); !slices.Contains(got, SayRemediesFeature) {
@@ -758,7 +758,7 @@ func TestFeaturesCoverScripts(t *testing.T) {
 	// up -d), and a release of them must not need --profile of the
 	// server's devopsy, which no devopsy reports: every server would
 	// refuse it.
-	steps := ActivateScript(&Target{Name: "prod", Host: "h", Path: "app/prod"}, "20261005120000", false, "app", Phases{Before: [][]string{{"--profile", "tools", "run", "--rm", "jq"}}, Prepare: [][]string{{"--env-file", "x", "config"}}, Run: []string{"--profile", "web", "up", "-d"}}, nil)
+	steps := ActivateScript(&Target{Name: "prod", Host: "h", Path: "app/prod"}, "20261005120000", "app", Phases{Before: [][]string{{"--profile", "tools", "run", "--rm", "jq"}}, Prepare: [][]string{{"--env-file", "x", "config"}}, Run: []string{"--profile", "web", "up", "-d"}}, nil)
 	for _, f := range Needs(steps) {
 		if !strings.Contains(have, " "+f+" ") {
 			t.Errorf("a release step's own flag read as a need: --%s", f)
@@ -883,7 +883,7 @@ func TestPlainDirectories(t *testing.T) {
 	}
 	for name, script := range map[string]string{
 		"upload":   UploadScript(tg, false),
-		"rollback": ActivateScript(tg, "", true, "", Phases{}, nil),
+		"rollback": RollbackScript(tg, ""),
 		"releases": ReleasesScript(tg),
 	} {
 		out, err := run(script)
@@ -1069,7 +1069,7 @@ exit 0
 	run := func(root, id, stdin string, extra ...string) (stdout, stderr string, err error) {
 		t.Helper()
 		write(t, filepath.Join(root, tg.Path, "releases", id, CodeDir, ".devopsy", "compose.yaml"), "services: {}\n")
-		cmd := exec.Command("sh", "-c", ActivateScript(tg, id, false, "app-dev", phases, opts))
+		cmd := exec.Command("sh", "-c", ActivateScript(tg, id, "app-dev", phases, opts))
 		cmd.Env = append([]string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_ROOT=" + root}, extra...)
 		// As devopsy does: stdin a pipe it keeps open until the script
 		// ends, the answer in it; none means devopsy is gone.
@@ -1206,7 +1206,7 @@ exit 0
 	}
 	// Nothing but a sync runs on it.
 	write(t, filepath.Join(root, tg.Path, "releases", "4", CodeDir, ".devopsy", "compose.yaml"), "services: {}\n")
-	plain := exec.Command("sh", "-c", ActivateScript(tg, "4", false, "app-dev", phases, nil))
+	plain := exec.Command("sh", "-c", ActivateScript(tg, "4", "app-dev", phases, nil))
 	plain.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_ROOT=" + root}
 	if out, err := plain.CombinedOutput(); err == nil || !strings.Contains(string(out), "did not complete") || current(root) != "releases/2/code" || !fileExists(filepath.Join(root, tg.Path, "releases", "4", FailedFile)) {
 		t.Errorf("a release on a partial copy (%v):\n%s", err, out)
@@ -1347,7 +1347,7 @@ exit 0
 	for _, fail := range []string{"0", "3"} {
 		root := t.TempDir()
 		write(t, filepath.Join(root, tg.Path, "releases", "1", CodeDir, ".devopsy", "compose.yaml"), "services: {}\n")
-		hangup(root, ActivateScript(tg, "1", false, "app-dev", phases, &SyncOptions{From: "vm1:prod", ID: "1.2"}), "FAIL_PREPARE="+fail)
+		hangup(root, ActivateScript(tg, "1", "app-dev", phases, &SyncOptions{From: "vm1:prod", ID: "1.2"}), "FAIL_PREPARE="+fail)
 		if got := calls(root); !strings.Contains(got, "--sync-services finish") || strings.Contains(got, "deploy") {
 			t.Errorf("release, session gone, prepare exits %s: calls:\n%s", fail, got)
 		}
@@ -1696,7 +1696,10 @@ exit 0
 	fakeImageTools(t, bin)
 	phases := Phases{Run: []string{"deploy"}}
 	script := func(tg *Target, id string, rollback bool) string {
-		return ActivateScript(tg, id, rollback, "app-prod", phases, nil)
+		if rollback {
+			return RollbackScript(tg, "app-prod")
+		}
+		return ActivateScript(tg, id, "app-prod", phases, nil)
 	}
 	run := func(root, script string, extra ...string) (string, error) {
 		t.Helper()
@@ -1964,7 +1967,7 @@ exit 0
 		tg := target(instance)
 		write(t, filepath.Join(root, tg.Path, "releases", id, CodeDir, ".devopsy", "compose.yaml"), "services: {}\n")
 		writeRecord(t, filepath.Join(root, tg.Path), id, ModeImage)
-		out, err := run(ActivateScript(tg, id, false, "", Phases{Run: []string{"deploy"}}, nil), append([]string{"TAG=" + tag, "IMG=" + img}, env...)...)
+		out, err := run(ActivateScript(tg, id, "", Phases{Run: []string{"deploy"}}, nil), append([]string{"TAG=" + tag, "IMG=" + img}, env...)...)
 		if err != nil {
 			t.Fatalf("release %s of %s (%v):\n%s", id, instance, err, out)
 		}
@@ -2267,7 +2270,7 @@ exit 0
 	release := func(id string, env ...string) (string, error) {
 		t.Helper()
 		write(t, filepath.Join(base, "releases", id, CodeDir, ".devopsy", "compose.yaml"), "services: {}\n")
-		cmd := exec.Command("sh", "-c", ActivateScript(tg, id, false, "app-prod", Phases{Run: []string{"deploy"}}, nil))
+		cmd := exec.Command("sh", "-c", ActivateScript(tg, id, "app-prod", Phases{Run: []string{"deploy"}}, nil))
 		cmd.Env = append([]string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_ROOT=" + root}, env...)
 		out, err := cmd.CombinedOutput()
 		return string(out), err
@@ -2303,7 +2306,7 @@ exit 0
 	// the sync (S59).
 	parent := "data\tdb\nran\t1\tdb\tran\tmariadb:12.1\tP1\tmariadb@P1\t12.1\t12.1\n"
 	write(t, filepath.Join(base, "releases", "4", CodeDir, ".devopsy", "compose.yaml"), "services: {}\n")
-	cmd := exec.Command("sh", "-c", ActivateScript(tg, "4", false, "app-prod", Phases{Run: []string{"deploy"}}, &SyncOptions{From: "vm1:prod", ID: "1.2", Images: parent}))
+	cmd := exec.Command("sh", "-c", ActivateScript(tg, "4", "app-prod", Phases{Run: []string{"deploy"}}, &SyncOptions{From: "vm1:prod", ID: "1.2", Images: parent}))
 	cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_ROOT=" + root, "DB=mariadb:11.4", "IMG=I0"}
 	// Its stdin is the answer's pipe, open for as long as devopsy runs.
 	r, w, perr := os.Pipe()
@@ -2344,7 +2347,7 @@ exit 0
 	tg := &Target{Name: "dev", Address: "vm2:dev", Path: "app/dev", Mode: ModeBuild}
 	write(t, filepath.Join(root, tg.Path, "releases", "1", CodeDir, ".devopsy", "compose.yaml"), "services: {}\n")
 	parent := "image\tdb\tmariadb:11.8\tP1\tmariadb@P1\nran\t1\tdb\tran\tmariadb:11.8\tP1\tmariadb@P1\n"
-	cmd := exec.Command("sh", "-c", ActivateScript(tg, "1", false, "app-dev", Phases{Run: []string{"deploy"}}, &SyncOptions{From: "vm1:prod", ID: "1.2", Images: parent, Reset: true}))
+	cmd := exec.Command("sh", "-c", ActivateScript(tg, "1", "app-dev", Phases{Run: []string{"deploy"}}, &SyncOptions{From: "vm1:prod", ID: "1.2", Images: parent, Reset: true}))
 	cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_ROOT=" + root}
 	r, w, err := os.Pipe()
 	if err != nil {
@@ -2393,7 +2396,7 @@ exit 0
 	for _, id := range []string{"1", "2"} {
 		write(t, filepath.Join(root, tg.Path, "releases", id, CodeDir, ".devopsy", "compose.yaml"), "services: {}\n")
 		writeRecord(t, filepath.Join(root, tg.Path), id, ModeImage)
-		run(ActivateScript(tg, id, false, "", Phases{Run: []string{"deploy"}}, nil), "IMG="+id)
+		run(ActivateScript(tg, id, "", Phases{Run: []string{"deploy"}}, nil), "IMG="+id)
 	}
 	cksum := func(ref string) string {
 		out, err := exec.Command("sh", "-c", "printf '%s' \"$0\" | cksum | cut -d ' ' -f 1", ref).Output()
@@ -2408,7 +2411,7 @@ exit 0
 	if fakeImage(root, "x:devopsy-app-prod-1") != "D1" {
 		t.Errorf("the ref by digest has no bookmark")
 	}
-	run(ActivateScript(tg, "", true, "", Phases{}, nil))
+	run(RollbackScript(tg, ""))
 	// Pulled names under the same names in both releases go forward.
 	if fakeImage(root, "postgres:15") != "A2" || fakeImage(root, "postgres:16") != "B2" {
 		t.Errorf("rollback: postgres:15 is %q, postgres:16 %q", fakeImage(root, "postgres:15"), fakeImage(root, "postgres:16"))
@@ -2445,7 +2448,7 @@ exit 0
 	base := filepath.Join(root, tg.Path)
 	command := func(id string, env ...string) *exec.Cmd {
 		write(t, filepath.Join(base, "releases", id, CodeDir, ".devopsy", "compose.yaml"), "services: {}\n")
-		cmd := exec.Command("sh", "-c", ActivateScript(tg, id, false, "app-prod", Phases{Run: []string{"deploy"}}, nil))
+		cmd := exec.Command("sh", "-c", ActivateScript(tg, id, "app-prod", Phases{Run: []string{"deploy"}}, nil))
 		cmd.Env = append([]string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_ROOT=" + root}, env...)
 		return cmd
 	}
@@ -2544,7 +2547,7 @@ exit 0
 	for _, ref := range []string{"app-prod-app", "mariadb"} {
 		os.Remove(filepath.Join(root, "images", ref+":devopsy-app-prod-1"))
 	}
-	rollback := exec.Command("sh", "-c", ActivateScript(tg, "", true, "app-prod", Phases{}, nil))
+	rollback := exec.Command("sh", "-c", RollbackScript(tg, "app-prod"))
 	rollback.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_ROOT=" + root, "FAKE_HANG=1"}
 	outR, code := interrupt(rollback, func() {
 		if exists("releases/1/" + FetchingFile) {
@@ -2650,7 +2653,7 @@ func TestActivatePruneFailed(t *testing.T) {
 	if err := os.Symlink("releases/5/code", filepath.Join(base, "current")); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("sh", "-c", ActivateScript(tg, "6", false, "", Phases{Run: []string{"deploy"}}, nil))
+	cmd := exec.Command("sh", "-c", ActivateScript(tg, "6", "", Phases{Run: []string{"deploy"}}, nil))
 	cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_ROOT=" + root}
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("release (%v):\n%s", err, out)
@@ -2956,7 +2959,7 @@ func TestScriptsLockAndLinks(t *testing.T) {
 	if s := UploadScript(tg, false); !strings.Contains(s, `: >"$rel.tmp/`+PendingFile+`"`) || !strings.Contains(s, `rm -rf "$base"/releases/*.tmp`) || !strings.Contains(s, `for st in .env.tmp inherit.env.tmp; do rm -f "$base/shared/$st"; done`) {
 		t.Errorf("upload without its pending marker or the stale uploads' cleanup:\n%s", s)
 	}
-	act := ActivateScript(tg, "1", false, "app-prod", Phases{Run: []string{"deploy"}}, &SyncOptions{From: "devopsy@one:prod"})
+	act := ActivateScript(tg, "1", "app-prod", Phases{Run: []string{"deploy"}}, &SyncOptions{From: "devopsy@one:prod"})
 	if !strings.Contains(act, `ln -sfn "../../../../shared/`+InheritFile+`" "$code/.devopsy/`+InheritFile+`"`) {
 		t.Errorf("inherit.env not always linked")
 	}
@@ -3102,7 +3105,7 @@ exec /usr/bin/tail "$@"
 	base := filepath.Join(root, tg.Path)
 	command := func(id string, env ...string) *exec.Cmd {
 		write(t, filepath.Join(base, "releases", id, CodeDir, ".devopsy", "compose.yaml"), "services: {}\n")
-		cmd := exec.Command("sh", "-c", ActivateScript(tg, id, false, "app-prod", Phases{Run: []string{"deploy"}}, nil))
+		cmd := exec.Command("sh", "-c", ActivateScript(tg, id, "app-prod", Phases{Run: []string{"deploy"}}, nil))
 		cmd.Env = append([]string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_ROOT=" + root}, env...)
 		return cmd
 	}
@@ -3195,7 +3198,7 @@ exec /usr/bin/tail "$@"
 	}
 
 	// A rollback to 2 appends to 2's output, after its own.
-	rollback := exec.Command("sh", "-c", ActivateScript(tg, "", true, "app-prod", Phases{}, nil))
+	rollback := exec.Command("sh", "-c", RollbackScript(tg, "app-prod"))
 	rollback.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_ROOT=" + root}
 	rbOut, err := rollback.CombinedOutput()
 	if err != nil {
@@ -3232,7 +3235,7 @@ exit 0
 	tg := &Target{Name: "prod", Path: "app/prod", Mode: ModeBuild}
 	base := filepath.Join(root, tg.Path)
 	run := func(id string) (string, error) {
-		cmd := exec.Command("sh", "-c", ActivateScript(tg, id, false, "app-prod", Phases{Prepare: [][]string{{"fail"}}, Run: []string{"deploy"}}, nil))
+		cmd := exec.Command("sh", "-c", ActivateScript(tg, id, "app-prod", Phases{Prepare: [][]string{{"fail"}}, Run: []string{"deploy"}}, nil))
 		cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_ROOT=" + root}
 		out, err := cmd.CombinedOutput()
 		return string(out), err
@@ -3313,7 +3316,7 @@ exit 0
 	write(t, filepath.Join(base, "releases", "1", CodeDir, ".devopsy", "compose.yaml"), "services: {}\n")
 	pwned := filepath.Join(root, "pwned")
 	odd := []string{"--tag=$TAG", `say "hi`, "$(touch " + pwned + ")"}
-	script := ActivateScript(tg, "1", false, "app-prod", Phases{Prepare: [][]string{append([]string{"prep"}, odd...)}, Run: append([]string{"deploy"}, odd...)}, nil)
+	script := ActivateScript(tg, "1", "app-prod", Phases{Prepare: [][]string{append([]string{"prep"}, odd...)}, Run: append([]string{"deploy"}, odd...)}, nil)
 	cmd := exec.Command("sh", "-c", script)
 	cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_ROOT=" + root}
 	out, err := cmd.CombinedOutput()
@@ -3477,7 +3480,7 @@ func TestImportMarkRefusals(t *testing.T) {
 		"devopsy: |    $ devopsy @vm1:prod --import db --resolved"}
 	for name, script := range map[string]string{
 		"upload":   UploadScript(tg, false),
-		"activate": ActivateScript(tg, "1", false, "app-prod", Phases{Run: []string{"deploy"}}, nil),
+		"activate": ActivateScript(tg, "1", "app-prod", Phases{Run: []string{"deploy"}}, nil),
 		"push":     PushScript(tg, "app-prod", nil),
 	} {
 		out, err := run(script, "")
@@ -3584,7 +3587,7 @@ func TestSyncImagesOrder(t *testing.T) {
 		}
 	}
 	order(holder, images.SyncImagesEnv+"=", "img sync-check", "--sync-services' 'prepare", "img sync-done", "sync_finish go", "release-steps", "img ran")
-	activate := ActivateScript(tg, "20261005120000", false, "app-dev", Phases{Run: []string{"deploy"}}, o)
+	activate := ActivateScript(tg, "20261005120000", "app-dev", Phases{Run: []string{"deploy"}}, o)
 	order(activate, images.SyncImagesEnv+"=", "img record", "make_current", "img sync-done", "sync_finish go")
 }
 
@@ -3668,7 +3671,11 @@ func TestRollbackFetchIgnoresOldHolds(t *testing.T) {
 		if !rollback {
 			write(t, filepath.Join(base, "releases", id, CodeDir, ".devopsy", "compose.yaml"), "services: {}\n")
 		}
-		cmd := exec.Command("sh", "-c", ActivateScript(tg, id, rollback, "app-prod", Phases{Run: []string{"deploy"}}, nil))
+		script := RollbackScript(tg, "app-prod")
+		if !rollback {
+			script = ActivateScript(tg, id, "app-prod", Phases{Run: []string{"deploy"}}, nil)
+		}
+		cmd := exec.Command("sh", "-c", script)
 		cmd.Env = append([]string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_ROOT=" + root}, env...)
 		out, err := cmd.CombinedOutput()
 		return string(out), err
@@ -3715,7 +3722,7 @@ func TestRestartFetchIgnoresOldHolds(t *testing.T) {
 	release := func(id string, env ...string) (string, error) {
 		t.Helper()
 		write(t, filepath.Join(base, "releases", id, CodeDir, ".devopsy", "compose.yaml"), "services: {}\n")
-		cmd := exec.Command("sh", "-c", ActivateScript(tg, id, false, "app-prod", Phases{Run: []string{"deploy"}}, nil))
+		cmd := exec.Command("sh", "-c", ActivateScript(tg, id, "app-prod", Phases{Run: []string{"deploy"}}, nil))
 		cmd.Env = append([]string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_ROOT=" + root}, env...)
 		out, err := cmd.CombinedOutput()
 		return string(out), err
@@ -3754,7 +3761,7 @@ func TestRestartLastResortHolds(t *testing.T) {
 	release := func(id string, env ...string) (string, error) {
 		t.Helper()
 		write(t, filepath.Join(base, "releases", id, CodeDir, ".devopsy", "compose.yaml"), "services: {}\n")
-		cmd := exec.Command("sh", "-c", ActivateScript(tg, id, false, "app-prod", Phases{Run: []string{"deploy"}}, nil))
+		cmd := exec.Command("sh", "-c", ActivateScript(tg, id, "app-prod", Phases{Run: []string{"deploy"}}, nil))
 		cmd.Env = append([]string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_ROOT=" + root}, env...)
 		out, err := cmd.CombinedOutput()
 		return string(out), err
@@ -3801,7 +3808,7 @@ func TestRestartImagesNeverAskForCheckCodes(t *testing.T) {
 	release := func(id string, env ...string) (string, error) {
 		t.Helper()
 		write(t, filepath.Join(base, "releases", id, CodeDir, ".devopsy", "compose.yaml"), "services: {}\n")
-		cmd := exec.Command("sh", "-c", ActivateScript(tg, id, false, "app-prod", Phases{Run: []string{"deploy"}}, nil))
+		cmd := exec.Command("sh", "-c", ActivateScript(tg, id, "app-prod", Phases{Run: []string{"deploy"}}, nil))
 		cmd.Env = append([]string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_ROOT=" + root}, env...)
 		out, err := cmd.CombinedOutput()
 		return string(out), err
@@ -3848,7 +3855,7 @@ func TestRestartHoldSurvivesFailure(t *testing.T) {
 	release := func(id string, env ...string) (string, error) {
 		t.Helper()
 		write(t, filepath.Join(base, "releases", id, CodeDir, ".devopsy", "compose.yaml"), "services: {}\n")
-		cmd := exec.Command("sh", "-c", ActivateScript(tg, id, false, "app-prod", Phases{Run: []string{"deploy"}}, nil))
+		cmd := exec.Command("sh", "-c", ActivateScript(tg, id, "app-prod", Phases{Run: []string{"deploy"}}, nil))
 		cmd.Env = append([]string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_ROOT=" + root}, env...)
 		out, err := cmd.CombinedOutput()
 		return string(out), err
@@ -3896,7 +3903,7 @@ exit 0
 	base := filepath.Join(root, tg.Path)
 	command := func(id string, env ...string) *exec.Cmd {
 		write(t, filepath.Join(base, "releases", id, CodeDir, ".devopsy", "compose.yaml"), "services: {}\n")
-		cmd := exec.Command("sh", "-c", ActivateScript(tg, id, false, "app-prod", Phases{Run: []string{"deploy"}}, nil))
+		cmd := exec.Command("sh", "-c", ActivateScript(tg, id, "app-prod", Phases{Run: []string{"deploy"}}, nil))
 		cmd.Env = append([]string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_ROOT=" + root}, env...)
 		return cmd
 	}
@@ -3948,7 +3955,7 @@ func TestSyncScriptsFitOneArgument(t *testing.T) {
 	if n := len(WithNeeds(HolderScript(tg, "shop-dev", o, true))); n >= limit {
 		t.Errorf("the holder's script is %d bytes, over the %d one argument takes", n, limit)
 	}
-	if n := len(WithNeeds(ActivateScript(tg, "20261023000000", false, "shop-dev", Phases{Run: []string{"deploy"}}, o))); n >= limit {
+	if n := len(WithNeeds(ActivateScript(tg, "20261023000000", "shop-dev", Phases{Run: []string{"deploy"}}, o))); n >= limit {
 		t.Errorf("a release that syncs: its script is %d bytes, over the %d one argument takes", n, limit)
 	}
 }
@@ -4045,7 +4052,11 @@ exit 0
 	image := &Target{Name: "prod", Path: "app/prod", Mode: ModeImage}
 	run := func(root string, tg *Target, id string, rollback bool) (string, error) {
 		t.Helper()
-		cmd := exec.Command("sh", "-c", ActivateScript(tg, id, rollback, "app-prod", phases, nil))
+		script := RollbackScript(tg, "app-prod")
+		if !rollback {
+			script = ActivateScript(tg, id, "app-prod", phases, nil)
+		}
+		cmd := exec.Command("sh", "-c", script)
 		cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_ROOT=" + root}
 		out, err := cmd.CombinedOutput()
 		return string(out), err
@@ -4393,10 +4404,10 @@ exit 0
 	base := filepath.Join(root, build.Path)
 	release := func(id string, extra ...string) (string, int) {
 		t.Helper()
-		script := ActivateScript(build, "", true, "app-prod", Phases{Run: []string{"deploy"}}, nil)
+		script := RollbackScript(build, "app-prod")
 		if id != "" {
 			write(t, filepath.Join(base, "releases", id, CodeDir, ".devopsy", "compose.yaml"), "services: {}\n")
-			script = ActivateScript(build, id, false, "app-prod", Phases{Run: []string{"deploy"}}, nil)
+			script = ActivateScript(build, id, "app-prod", Phases{Run: []string{"deploy"}}, nil)
 		}
 		cmd := exec.Command("sh", "-c", script)
 		cmd.Env = append([]string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_ROOT=" + root, "FAKE_ACTIVITY=" + filepath.Join(root, "activity")}, extra...)
