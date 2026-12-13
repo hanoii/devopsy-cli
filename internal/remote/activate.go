@@ -13,7 +13,8 @@ import (
 // ActivateScript makes a release current, in one SSH session under the
 // release lock: remote before steps in the current release; shared/ and
 // the .env levels linked into the new one (for a rollback, the release
-// before current); its role and imports (releases only); prepare steps;
+// before current); its role and imports (a release's and a restore's);
+// prepare steps;
 // devopsy --missing-vars, so a variable compose requires is never found
 // missing once live; its images, built or pulled and bookmarked
 // (releaseImages), or a rollback's restored; the switch; the run step,
@@ -52,7 +53,8 @@ const (
 // RestoreScript restores t's snapshot r.Snapshot whole: a new release,
 // its id the server's, made from the snapshot's copy of its release, run
 // as a rollback runs the release it restores (no upload, its own steps,
-// --check-mounts restored, its images from its bookmarks), with the
+// --check-mounts restored, its images from its bookmarks) but for its
+// role, imports and names, checked as a release's are, with the
 // snapshot's data written in the stretch a sync's copy would be, between
 // the images and the switch: the snapshot's tars checked whole before
 // anything stops, then the set stopped, each entry and volume emptied and
@@ -415,7 +417,7 @@ func (a *activation) checks() string {
 		// release's do in inherit.env. Read only where they exist.
 		s += a.sync.sameServerExport() + "export " + InheritPendingEnv + "=\"$base\"/" + Quote(SyncInheritPending(a.sync.ID)) + "\n"
 	}
-	if !a.rollback || a.restore != nil {
+	if a.newRelease() {
 		// A restore too: its release is new, made from a snapshot of another
 		// moment or server, with no imports of its own, where a rollback's
 		// release keeps the ones it was released with.
@@ -428,7 +430,7 @@ func (a *activation) checks() string {
 		s += a.step("prepare", `"$code"`, args, "not_live $? "+Quote("its prepare step 'devopsy "+strings.Join(args, " ")+"'"))
 	}
 	s += fmt.Sprintf("(cd \"$code\" && %s) || not_live $? "+NotLiveChecked+"\n", checkCall(a.project, []string{"--missing-vars"}))
-	if !a.rollback || a.restore != nil {
+	if a.newRelease() {
 		// The checks reading compose's configuration, which fails while a
 		// required variable is unset: after the prepare steps that make
 		// them (a first release's secrets) and --missing-vars, or they
