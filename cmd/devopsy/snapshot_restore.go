@@ -35,39 +35,34 @@ import (
 // devopsy-target.env about where it runs, which a restore takes from the
 // current release, never the snapshot's (an imported snapshot names
 // another server): the rest, the config's env and the commit, are the
-// snapshot's, and its imports section the current release's too.
+// snapshot's.
 var devopsyTargetLines = []string{"COMPOSE_PROJECT_NAME", "DEVOPSY_PROJECT", "DEVOPSY_INSTANCE", "DEVOPSY_ENVIRONMENT", "DEVOPSY_TARGET", "DEVOPSY_PARENT", "DEVOPSY_PARENT_TARGET"}
 
 // mergeTargetEnv is the restored release's devopsy-target.env: snap's
 // own lines but the ones devopsyTargetLines names, then current's of
-// those, then current's imports.
+// those, and neither's imports: the restore reads its own before its
+// checks, as a release does (remote.PrepareScript), since the snapshot's
+// are another moment's or server's and the current release's another
+// code's.
 func mergeTargetEnv(snap, current string) string {
-	split := func(s string) (lines []string, imports string) {
-		head, tail, found := strings.Cut(s, cli.ImportedMarker)
-		if found {
-			imports = cli.ImportedMarker + tail
-		}
-		return strings.Split(strings.TrimRight(head, "\n"), "\n"), imports
+	own := func(s string) []string {
+		head, _, _ := strings.Cut(s, cli.ImportedMarker)
+		return strings.Split(strings.TrimRight(head, "\n"), "\n")
 	}
 	key := func(line string) string {
 		k, _, _ := strings.Cut(line, "=")
 		return strings.TrimSpace(k)
 	}
-	sl, _ := split(snap)
-	cl, imports := split(current)
 	var b strings.Builder
-	for _, l := range sl {
+	for _, l := range own(snap) {
 		if l != "" && !slices.Contains(devopsyTargetLines, key(l)) {
 			b.WriteString(l + "\n")
 		}
 	}
-	for _, l := range cl {
+	for _, l := range own(current) {
 		if slices.Contains(devopsyTargetLines, key(l)) {
 			b.WriteString(l + "\n")
 		}
-	}
-	if imports != "" {
-		b.WriteString(imports)
 	}
 	return b.String()
 }

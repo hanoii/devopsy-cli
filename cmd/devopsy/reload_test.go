@@ -429,13 +429,18 @@ func TestVarsHintWithoutRelease(t *testing.T) {
 }
 
 // fakeRunningProxy makes the fake docker answer, for shop-prod's calls, a
-// running proxy exporting BASE_DOMAIN=base (cli.Running: docker ps, then
-// inspect), through the file the fake sources per compose project.
-func fakeRunningProxy(s *syncSetup, base string) {
+// running proxy (cli.Running: docker ps, then inspect) exporting each
+// NAME=value given, through the file the fake sources per compose project.
+func fakeRunningProxy(s *syncSetup, exports ...string) {
 	s.t.Helper()
+	labels := `"com.docker.compose.project":"traefik-prod","devopsy.role":"proxy"`
+	for _, e := range exports {
+		k, v, _ := strings.Cut(e, "=")
+		labels += `,"devopsy.export.` + k + `":"` + v + `"`
+	}
 	write(s.t, s.log+".shop-prod", `case "$*" in
   "ps -q --no-trunc") echo proxyid; exit 0 ;;
-  "inspect --format {{.Id}} {{json .Config.Labels}} proxyid") echo 'proxyid {"com.docker.compose.project":"traefik-prod","devopsy.role":"proxy","devopsy.export.BASE_DOMAIN":"`+base+`"}'; exit 0 ;;
+  "inspect --format {{.Id}} {{json .Config.Labels}} proxyid") echo 'proxyid {`+labels+`}'; exit 0 ;;
 esac
 `, 0o644)
 }
@@ -449,7 +454,7 @@ func TestVarsHintImportUnset(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
 	write(t, filepath.Join(s.dot, "compose.yaml"), "services:\n  app:\n    image: x\n    labels: [devopsy.import.BASE=proxy/BASE_DOMAIN]\n    environment: [\"BASE=${BASE:?}\"]\n  db:\n    image: y\n", 0o644)
-	fakeRunningProxy(s, "vm1.example.com")
+	fakeRunningProxy(s, "BASE_DOMAIN=vm1.example.com")
 	write(t, filepath.Join(s.root, "shop", "prod", "shared", ".env"), "BASE=mine.example.com\n", 0o600)
 	s.releaseProd(nil)
 	out, code := s.run(nil, "@prod", "--vars", "unset", "BASE")

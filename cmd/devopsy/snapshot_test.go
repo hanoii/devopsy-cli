@@ -1614,6 +1614,145 @@ func TestSnapshotRestoreReleaseFiles(t *testing.T) {
 	}
 }
 
+// A restored release's devopsy-target.env is the snapshot's config lines
+// and commit with the current release's lines for where it runs, and no
+// import of either: the snapshot's are another moment's or server's, the
+// current release's another code's, and the restore reads its own.
+func TestRestoredReleaseTargetEnv(t *testing.T) {
+	t.Parallel()
+	snap := "# Written by devopsy from the \"prod\" environment in config.yaml. Do not edit:\n# change config.yaml and release again, or override in .env.\n" +
+		"COMPOSE_PROJECT_NAME='shop-prod'\nDEVOPSY_PROJECT='shop'\nDEVOPSY_INSTANCE=''\nDEVOPSY_ENVIRONMENT='prod'\nDEVOPSY_TARGET='vm2:prod'\n" +
+		"DEVOPSY_RELEASE_COMMIT='aaaaaaa'\nEMPTY=''\nWILDCARD='shop.example.com'\n" +
+		cli.ImportedMarker + "\nMAIL='smtp.vm2.example.com'\n"
+	current := "COMPOSE_PROJECT_NAME='shop-prod'\nDEVOPSY_PROJECT='shop'\nDEVOPSY_INSTANCE=''\nDEVOPSY_ENVIRONMENT='prod'\nDEVOPSY_TARGET='vm1:prod'\n" +
+		"DEVOPSY_RELEASE_COMMIT='bbbbbbb'\nONLY_NOW='x'\n" +
+		cli.ImportedMarker + "\nEMPTY='imported'\nMAIL='smtp.vm1.example.com'\nWILDCARD='vm1.example.com'\n"
+
+	tmp, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rel := filepath.Join(tmp, "srv", "shop", "prod", "releases", "3")
+	code := filepath.Join(rel, remote.CodeDir)
+	write(t, filepath.Join(code, ".devopsy", "compose.yaml"), "services:\n  app:\n    image: x\n", 0o644)
+	merged := mergeTargetEnv(snap, current)
+	write(t, filepath.Join(rel, remote.TargetEnvFile), merged, 0o644)
+
+	// As every command in the restored release reads it.
+	names := []string{"WILDCARD", "EMPTY", "MAIL", "DEVOPSY_TARGET", "DEVOPSY_RELEASE_COMMIT", "ONLY_NOW"}
+	_, vars, _, err := cli.TraceEnv(code, nil, names)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type def struct{ level, value string }
+	got := map[string][]def{}
+	for _, v := range vars {
+		for _, d := range v.Defs {
+			got[v.Name] = append(got[v.Name], def{d.Level(), d.Value})
+		}
+	}
+	for name, want := range map[string][]def{
+		"WILDCARD":               {{cli.LevelTarget, "shop.example.com"}}, // the snapshot's config
+		"EMPTY":                  {{cli.LevelTarget, ""}},                 // even empty
+		"MAIL":                   nil,                                     // neither's import
+		"DEVOPSY_TARGET":         {{cli.LevelTarget, "vm1:prod"}},         // where it runs: the current release's
+		"DEVOPSY_RELEASE_COMMIT": {{cli.LevelTarget, "aaaaaaa"}},          // the snapshot's commit
+		"ONLY_NOW":               nil,                                     // the current config's own value stays behind
+	} {
+		if len(got[name]) != len(want) || (len(want) > 0 && got[name][0] != want[0]) {
+			t.Errorf("%s in the restored release is %+v, want %+v", name, got[name], want)
+		}
+	}
+	if t.Failed() {
+		t.Logf("the restored release's %s:\n%s", remote.TargetEnvFile, strings.TrimRight(merged, "\n"))
+	}
+}
+
+// A full restore reads its imports itself, as a release does, for the
+// restored code's labels and config, from what runs on the server now: a
+// variable the restored code imports and the current release did not is
+// imported, one only the current release imported is not carried over, one
+// the snapshot's config sets stays the config's, a required import whose
+// source no longer exports it refuses the restore before anything stops,
+// and one the environment sets is not imported, so the restore goes
+// through with its source down.
+func TestFullRestoreReadsItsOwnImports(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	base := filepath.Join(s.root, "shop", "prod")
+	compose := func(labels string) {
+		write(t, filepath.Join(s.dot, "compose.yaml"), "services:\n  app:\n    image: x\n    labels: ["+labels+"]\n  db:\n    image: y\n", 0o644)
+	}
+	config := readString(filepath.Join(s.dot, "config.yaml"))
+	targetEnv := func() string {
+		return readString(filepath.Join(base, s.current("prod"), remote.TargetEnvFile))
+	}
+
+	// The snapshot's release: it imports BASE, and its config sets PIN, which it would import.
+	compose("devopsy.import.BASE=proxy/BASE_DOMAIN, devopsy.import.PIN=proxy/PIN")
+	write(t, filepath.Join(s.dot, "config.yaml"), strings.Replace(config, "prod: {}", "prod: {env: {PIN: mine}}", 1), 0o644)
+	fakeRunningProxy(s, "BASE_DOMAIN=vm1.example.com", "PIN=theirs", "OTHER=o")
+	s.releaseProd(nil)
+	if got := targetEnv(); !strings.Contains(got, "BASE='vm1.example.com'") || !strings.Contains(got, "PIN='mine'") || strings.Contains(got, "theirs") {
+		t.Fatalf("the first release's imports:\n%s", got)
+	}
+	out, code := s.run(nil, "@prod", "--snapshot")
+	m := snapshotID.FindStringSubmatch(out)
+	if code != 0 || m == nil {
+		t.Fatalf("take (%d):\n%s", code, out)
+	}
+
+	// The current release: no BASE label any more, OTHER imported, PIN no longer set by its config.
+	compose("devopsy.import.OTHER=proxy/OTHER, devopsy.import.PIN=proxy/PIN")
+	write(t, filepath.Join(s.dot, "config.yaml"), config, 0o644)
+	s.releaseProd(nil)
+	if got := targetEnv(); strings.Contains(got, "BASE=") || !strings.Contains(got, "OTHER='o'") || !strings.Contains(got, "PIN='theirs'") {
+		t.Fatalf("the second release's imports:\n%s", got)
+	}
+	second := s.current("prod")
+
+	// A required import whose source no longer exports it: refused, nothing stopped, current kept.
+	fakeRunningProxy(s, "PIN=theirs", "OTHER=o")
+	s.logs()
+	out, code = s.run(nil, "@prod", "--snapshots", "restore", m[1], "--yes")
+	docker, _ := s.logs()
+	if code == 0 || !strings.Contains(out, "traefik-prod does not export BASE_DOMAIN") || s.current("prod") != second || strings.Contains(docker, " stop ") || strings.Contains(docker, "-extract-") {
+		t.Errorf("a restore whose import has no source (%d), current %s (was %s):\n%s\n%s", code, s.current("prod"), second, out, docker)
+	}
+
+	// The way through with the source still down: the variable set on the
+	// environment, which the restore then does not import.
+	if out, code = s.run([]string{"BASE=mine.example.com"}, "@prod", "--vars", "set", "BASE"); code != 0 {
+		t.Fatalf("--vars set (%d):\n%s", code, out)
+	}
+	if out, code = s.run(nil, "@prod", "--snapshots", "restore", m[1], "--yes"); code != 0 || s.current("prod") == second {
+		t.Fatalf("a restore with the variable set while its source is down (%d):\n%s", code, out)
+	}
+	if got := targetEnv(); strings.Contains(got, "BASE=") {
+		t.Errorf("the restored release imported BASE over the environment's:\n%s", got)
+	}
+	if out, code = s.run(nil, "@prod", "--vars", "unset", "BASE"); code != 0 {
+		t.Fatalf("--vars unset (%d):\n%s", code, out)
+	}
+
+	// The source exports another value now: the restore imports that one.
+	fakeRunningProxy(s, "BASE_DOMAIN=vm2.example.com", "PIN=theirs", "OTHER=o")
+	if out, code = s.run(nil, "@prod", "--snapshots", "restore", m[1], "--yes"); code != 0 {
+		t.Fatalf("restore (%d):\n%s", code, out)
+	}
+	got := targetEnv()
+	for _, want := range []string{"BASE='vm2.example.com'", "PIN='mine'"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the restored release lacks %s:\n%s", want, got)
+		}
+	}
+	for _, not := range []string{"OTHER=", "theirs", "vm1.example.com"} {
+		if strings.Contains(got, not) {
+			t.Errorf("the restored release has %s:\n%s", not, got)
+		}
+	}
+}
+
 // A full restore passes its point of no return at the end of its fetch
 // (the watcher disarmed), and writes the data after it, before its
 // switch: a Ctrl-C while it stops the services and extracts (minutes for

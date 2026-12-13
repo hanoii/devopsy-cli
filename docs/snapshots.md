@@ -172,9 +172,16 @@ steps, else its `release:` steps. In order:
    its version come back together;
 5. the switch, and the run step.
 
-The restored release's `devopsy-target.env` keeps this server's lines
-(the target, the imports), because an imported snapshot's would name
-another server.
+The restored release's `devopsy-target.env` takes the target's lines
+from this server, because a snapshot from another server would name that
+server. The restore reads the imports again, as a release does ([Roles,
+exports and imports](roles.md)), from what this server exports now. When
+a required import's source is not running, the restore is refused before
+anything stops. To restore while the source is down, first set the
+import's variable with `--vars set`: a variable the environment sets is
+not imported, and the snapshot's code cannot be edited to drop the
+import. The variable stays set, so no later release imports it until
+`--vars unset` removes it.
 
 `--no-code` restores the data alone under the current release, then runs
 its run step again. It is refused when the current labels no longer fit

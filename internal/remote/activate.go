@@ -415,7 +415,10 @@ func (a *activation) checks() string {
 		// release's do in inherit.env. Read only where they exist.
 		s += a.sync.sameServerExport() + "export " + InheritPendingEnv + "=\"$base\"/" + Quote(SyncInheritPending(a.sync.ID)) + "\n"
 	}
-	if !a.rollback {
+	if !a.rollback || a.restore != nil {
+		// A restore too: its release is new, made from a snapshot of another
+		// moment or server, with no imports of its own, where a rollback's
+		// release keeps the ones it was released with.
 		s += fmt.Sprintf(PrepareScript, checkCall(a.project, []string{"--prepare-release"}))
 	}
 	if a.rollback {

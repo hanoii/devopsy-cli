@@ -18,17 +18,22 @@ between projects, like the Traefik template's.
   anything.
 - `devopsy.export.<KEY>=<value>`: a fact on the running containers. Anyone
   with Docker access can read it, so never export secrets.
-- `devopsy.import.<VAR>=<role or project>/<KEY>[?]`: at each release,
-  before it goes live, the value is copied into the release's
-  `devopsy-target.env`, unless the environment already sets `<VAR>`,
-  even to an empty value, which is how to opt out. A source that is not
-  running is waited for 30 seconds, then the release fails, unless the
-  import ends in `?`. An empty export is a value like any other.
+- `devopsy.import.<VAR>=<role or project>/<KEY>[?]`: each release and
+  each full snapshot restore copies the value into the release's
+  `devopsy-target.env` before it goes live. A source that is not running
+  is waited for 30 seconds, then the release or the restore fails before
+  anything changes, unless the import ends in `?`, which makes it
+  optional. Nothing is imported when the environment already sets
+  `<VAR>` (`env:` in the config, or `--vars set`), even to an empty
+  value, which is how to opt out. An empty export is a value like any
+  other.
 
 Each release keeps what it imported, so a changed export reaches a project
-only with its next release or `--reload`. `devopsy @vm1:prod --debug
-imports` lists every project on that server and marks as STALE the ones
-holding an outdated value.
+only with its next release, full snapshot restore or `--reload`. A
+rollback reads no import: it brings back an older release with the values
+that release imported, so it works while the source is down. `devopsy
+@vm1:prod --debug imports` lists every project on that server and marks
+as STALE the ones holding an outdated value.
 
 Roles guard against mistakes and are no security boundary, since anyone
 in the docker group is root-equivalent.
