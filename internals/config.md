@@ -47,6 +47,7 @@ Code: `internal/remote/config.go` (the files, targets, aliases, patterns), `inte
 - An address a session carries (internals/sessions.md) is taken only within its cap and when it parses as an environment's (a server's command's also as a server named alone), its server as `remote.ParseServer` takes one, which takes no control character (`remote.IsAddress`, `SessionFrom`), and dropped otherwise, never an error: it only names a command in a hint, and a hint then offers the address's placeholder.
 - A target's `From` holds each value's origin, and `Env` every definition of a variable as it loads (`EnvDef`, `TraceEnv`), what `--debug env` prints.
 - An `env` key's origin is the config key it is under and its file (`Target.EnvOrigin`), `defaults`, `instances: <name>` or `environments: <key>` with the key as written, and its words are `remote.OriginWords`' wherever it is said (`--debug environments`, a release's `devopsy-target.env`, the refusal of a name in `env`).
+- A session's values for a hint are read from the caller's environment alone, by the one reading (`remote.SessionIn`, a loaded project's `session`, `sessionHint`), never from the environment a project's or a server's files loaded into: a file setting a session's variable would put its address in a command offered.
 
 ## Release settings
 

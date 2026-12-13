@@ -272,7 +272,7 @@ func sayHiddenConfig(p *loadedProject) {
 		return
 	}
 	lookup := func(k string) string { v, _ := p.env.Lookup(k); return v }
-	in := remote.SessionFrom(lookup).In(remote.ReleaseNames(p.dir))
+	in := p.session()
 	const own = "shared/.env"
 	on := "this environment"
 	if in.Address != "" {

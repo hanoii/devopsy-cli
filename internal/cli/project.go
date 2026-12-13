@@ -91,6 +91,12 @@ func lookupOf(name string) func(*Env) string {
 
 // loadProject finds the project from cwd and loads its environment over the
 // caller's.
+// session is the session p's devopsy runs in, for a hint about p's environment
+// (remote.SessionIn), read from the caller's environment alone.
+func (p *loadedProject) session() remote.Session {
+	return remote.SessionIn(p.dir, func(k string) string { return p.env.caller[k] })
+}
+
 func loadProject(cwd string, environ []string) (*loadedProject, error) {
 	projectDir, err := FindProjectDir(cwd)
 	if err != nil {
@@ -213,4 +219,25 @@ func TraceEnv(cwd string, environ, names []string) (string, []EnvVar, *Secrets, 
 		vars = append(vars, EnvVar{Name: k, Defs: defs})
 	}
 	return p.dir, vars, secrets, nil
+}
+
+// ProjectNeeds are the named features a release of the project at projectDir (its .devopsy/)
+// needs of the server's devopsy for what the project reads or writes, never found in a
+// script's text (remote.Call's AlsoNeeds): the uids when names, the variables its compose
+// files read (ComposeVariables), hold one (ReadsUIDs), and instances: as a map when the
+// config.yaml it carries writes one (remote.InstancesMap). The one list for every session
+// of a release that checks them, so a need added reaches them all.
+func ProjectNeeds(projectDir string, names []string) ([]string, error) {
+	var needs []string
+	if ReadsUIDs(names) {
+		needs = append(needs, remote.UIDsFeature)
+	}
+	mapped, err := remote.InstancesMap(projectDir)
+	if err != nil {
+		return nil, err
+	}
+	if mapped {
+		needs = append(needs, remote.InstanceEnvFeature)
+	}
+	return needs, nil
 }

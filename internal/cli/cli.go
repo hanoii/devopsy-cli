@@ -463,7 +463,7 @@ func (p *loadedProject) typed(args, environ []string) (CommandRun, error) {
 	case "--env":
 		if u := EnvWords(args[1:]); u != nil {
 			// On a server, its usage by the session's addresses.
-			h := remote.SessionFrom(func(k string) string { v, _ := NewEnv(environ).Lookup(k); return v }).In(remote.ReleaseNames(p.dir))
+			h := p.session()
 			u.Address, u.Server = h.Address, h.Server
 			return CommandRun{}, u.Err()
 		}

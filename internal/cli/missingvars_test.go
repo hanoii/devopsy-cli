@@ -130,42 +130,6 @@ func TestReadsUIDs(t *testing.T) {
 	}
 }
 
-// What a release needs of the server's devopsy for its project, beside its scripts' own needs:
-// the uids when its compose files read one, and instances: as a map when the config.yaml it
-// carries writes one, an empty one included. true is no map, and a map in config.local.yaml
-// alone is not released, so neither needs it.
-func TestProjectNeeds(t *testing.T) {
-	t.Parallel()
-	for name, c := range map[string]struct {
-		config, local, names string
-		want                 []string
-	}{
-		"a map":                       {config: "instances:\n  site1:\n    env: {SIZE: big}\n", want: []string{remote.InstanceEnvFeature}},
-		"an empty map":                {config: "instances: {}\n", want: []string{remote.InstanceEnvFeature}},
-		"true":                        {config: "instances: true\n"},
-		"no instances":                {},
-		"a map in the local file":     {config: "instances: true\n", local: "instances:\n  site1:\n    env: {SIZE: big}\n"},
-		"a map and a uid":             {config: "instances: {}\n", names: "A DEVOPSY_UID", want: []string{remote.UIDsFeature, remote.InstanceEnvFeature}},
-		"a uid alone":                 {names: "DEVOPSY_PROJECT_UID", want: []string{remote.UIDsFeature}},
-		"a map the local file undoes": {config: "instances: {}\n", local: "instances: false\n", want: []string{remote.InstanceEnvFeature}},
-	} {
-		files := map[string]string{"compose.yaml": "services: {}\n", remote.ConfigFile: "project: shop\n" + c.config + "environments:\n  prod: {}\n"}
-		if c.local != "" {
-			files[remote.LocalConfigFile] = c.local
-		}
-		root := project(t, "shop", files)
-		got, err := ProjectNeeds(filepath.Join(root, ProjectDirName), strings.Fields(c.names))
-		if err != nil || !slices.Equal(got, c.want) {
-			t.Errorf("%s: %v %v, want %v", name, got, err, c.want)
-		}
-	}
-	// A config that does not read is the release's error, never a release that needs nothing.
-	root := project(t, "shop", map[string]string{"compose.yaml": "services: {}\n", remote.ConfigFile: "project: shop\ninstances: [a]\n"})
-	if _, err := ProjectNeeds(filepath.Join(root, ProjectDirName), nil); err == nil {
-		t.Error("a config that does not read: no error")
-	}
-}
-
 // Explain words what a change leaves missing from what the edit did and what the env
 // capability said it needs, never more: an input the edit took is set again and the
 // change is why ("so"); a change that changed nothing is "as before"; one whose outcome is
@@ -317,6 +281,42 @@ func TestComposeWordsMaskSecretsOfSeveralLines(t *testing.T) {
 			}
 		} else if err != nil && strings.Contains(err.Error(), "of-the-key") {
 			t.Errorf("%s: a line of the secret in the check's error: %v", c.name, err)
+		}
+	}
+}
+
+// A command the check offers names the environment by the session's address, the session's
+// own variables read from the caller's environment alone: a file of the project or the
+// server that sets them names nothing, or a file could put another address in a command an
+// operator copies. Without a session, the release's own address.
+func TestCheckOffersTheCallersSession(t *testing.T) {
+	t.Parallel()
+	said := "error while interpolating services.app.environment.[]: required variable TOKEN is missing a value: the token"
+	session := func(address string) []string {
+		return []string{remote.AddressEnv + "=" + address, remote.HintAddressEnv + "=" + address, remote.EnvironmentEnv + "=shop-prod"}
+	}
+	root := project(t, "shop", map[string]string{
+		"compose.yaml": minimalCompose,
+		"config.yaml":  "project: shop\n",
+		"target.env":   "COMPOSE_PROJECT_NAME='shop-prod'\nDEVOPSY_TARGET='vm1:prod'\n",
+		".env":         strings.Join(session("elsewhere:prod"), "\n") + "\n",
+		"bin/docker*":  fakeCompose(said, `{"TOKEN":{"Required":true}}`),
+	})
+	path := "PATH=" + filepath.Join(root, ProjectDirName, "bin") + ":/usr/bin:/bin"
+	for want, environ := range map[string][]string{
+		"devopsy @vm1:prod --vars set TOKEN": {path},
+		"devopsy @prod --vars set TOKEN":     append(session("prod"), path),
+	} {
+		p, err := loadProject(root, environ)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var failure *report.Failure
+		if err := missingVars(p); !errors.As(err, &failure) || len(failure.Remedies) != 1 {
+			t.Fatalf("%v, want a failure with its fix", err)
+		}
+		if got := failure.Remedies[0].Cmds; !slices.Equal(got, []string{want}) {
+			t.Errorf("the fix offers %q, want %q", got, want)
 		}
 	}
 }

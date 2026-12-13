@@ -1123,3 +1123,39 @@ func TestProjectLinkOfAnothersRefused(t *testing.T) {
 		t.Errorf("a .devopsy that is another user's link to root's directory is taken for root's:\n%s", out)
 	}
 }
+
+// What a release needs of the server's devopsy for its project, beside its scripts' own needs:
+// the uids when its compose files read one, and instances: as a map when the config.yaml it
+// carries writes one, an empty one included. true is no map, and a map in config.local.yaml
+// alone is not released, so neither needs it.
+func TestProjectNeeds(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		config, local, names string
+		want                 []string
+	}{
+		"a map":                       {config: "instances:\n  site1:\n    env: {SIZE: big}\n", want: []string{remote.InstanceEnvFeature}},
+		"an empty map":                {config: "instances: {}\n", want: []string{remote.InstanceEnvFeature}},
+		"true":                        {config: "instances: true\n"},
+		"no instances":                {},
+		"a map in the local file":     {config: "instances: true\n", local: "instances:\n  site1:\n    env: {SIZE: big}\n"},
+		"a map and a uid":             {config: "instances: {}\n", names: "A DEVOPSY_UID", want: []string{remote.UIDsFeature, remote.InstanceEnvFeature}},
+		"a uid alone":                 {names: "DEVOPSY_PROJECT_UID", want: []string{remote.UIDsFeature}},
+		"a map the local file undoes": {config: "instances: {}\n", local: "instances: false\n", want: []string{remote.InstanceEnvFeature}},
+	} {
+		files := map[string]string{"compose.yaml": "services: {}\n", remote.ConfigFile: "project: shop\n" + c.config + "environments:\n  prod: {}\n"}
+		if c.local != "" {
+			files[remote.LocalConfigFile] = c.local
+		}
+		root := project(t, "shop", files)
+		got, err := ProjectNeeds(filepath.Join(root, ProjectDirName), strings.Fields(c.names))
+		if err != nil || !slices.Equal(got, c.want) {
+			t.Errorf("%s: %v %v, want %v", name, got, err, c.want)
+		}
+	}
+	// A config that does not read is the release's error, never a release that needs nothing.
+	root := project(t, "shop", map[string]string{"compose.yaml": "services: {}\n", remote.ConfigFile: "project: shop\ninstances: [a]\n"})
+	if _, err := ProjectNeeds(filepath.Join(root, ProjectDirName), nil); err == nil {
+		t.Error("a config that does not read: no error")
+	}
+}

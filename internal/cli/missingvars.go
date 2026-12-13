@@ -323,8 +323,7 @@ func missingVars(p *loadedProject) error {
 	}
 	fix := report.Fix(words + " in " + p.dotenvFile + or)
 	// On a server, the address the operator typed (the session's), else the release's.
-	lookup := func(k string) string { v, _ := p.env.Lookup(k); return v }
-	in := remote.SessionFrom(lookup).In(remote.ReleaseNames(p.dir))
+	in := p.session()
 	if in.Address != "" {
 		var cmds []report.Offered
 		for _, a := range args {

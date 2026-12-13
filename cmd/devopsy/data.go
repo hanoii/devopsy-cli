@@ -322,7 +322,7 @@ func composeName(cwd string) string {
 // (remote.Session.In). It only ever names a command in a hint: nothing decides or acts by it.
 func sessionHint(cwd string) remote.Session {
 	dir, _ := cli.FindProjectDir(cwd)
-	return remote.SessionFrom(os.Getenv).In(remote.ReleaseNames(dir))
+	return remote.SessionIn(dir, os.Getenv)
 }
 
 // projectVar is key in the environment devopsy computes for the project
